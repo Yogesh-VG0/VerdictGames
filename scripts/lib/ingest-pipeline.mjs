@@ -19,6 +19,7 @@ import { fetchSteamReviews } from "../../src/lib/external/steam-reviews-api.mjs"
 import { chooseEnrichedHeader } from './artwork-quality.mjs';
 import { matchedIgdbArtwork, preferExistingCover, reviewedHeroArtwork, selectLandscapeArtwork, steamLibraryHeroAsset, verifiedSteamLibraryHero } from '../../src/lib/utils/artwork-policy.mjs';
 import { refreshIgdbCatalogue } from './igdb-fallback.mjs';
+import { hltbPlaytimeFields, selectHltbPlaytime } from "../../src/lib/external/hltb-playtime.mjs";
 import {igdbVerifiedReleaseFields} from '../../src/lib/external/igdb-record.mjs';
 import {steamVerifiedFullRelease} from '../../src/lib/external/steam-release-evidence.mjs';
 
@@ -376,11 +377,9 @@ async function fetchHLTB(gt) {
         gameplay: { perspective: "", flow: "", genre: "" }, rangeYear: { min: "", max: "" }, modifier: "" },
         users: { sortCategory: "postcount" }, filter: "", sort: 0, randomizer: 0 } }),
     signal: AbortSignal.timeout(10000) });
-    if (!r.ok) return null; const j = await r.json(); const gs = j?.data; if (!gs?.length) return null;
-    const n = gt.toLowerCase().trim(); const m = gs.find(g => g.game_name?.toLowerCase().trim() === n) ?? gs[0];
-    const rnd = v => v ? Math.round(v * 10) / 10 : null;
-    return { main: rnd(m.comp_main ? m.comp_main / 3600 : null), extras: rnd(m.comp_plus ? m.comp_plus / 3600 : null),
-      completionist: rnd(m.comp_100 ? m.comp_100 / 3600 : null) };
+    if (!r.ok) return null;
+    const payload = await r.json();
+    return selectHltbPlaytime(gt, payload?.data);
   } catch { return null; }
 }
 
@@ -685,8 +684,7 @@ export async function ingestGameDirect(sql, query, options = {}) {
     cheapshark_id: csId, steam_rating_label: steamRev?.review_score_desc ?? null,
     rawg_metacritic: fullGame.metacritic ?? null, rawg_rating: fullGame.rating ?? null,
     score_source: scoreSrc,
-    hltb_main: hltbData?.main ?? null, hltb_extras: hltbData?.extras ?? null,
-    hltb_completionist: hltbData?.completionist ?? null, hltb_last_fetched: hltbData ? now : null,
+    ...hltbPlaytimeFields(hltbData, now),
     last_enriched_at: now, enrichment_sources: sources,
     media_source: mediaSource,
     is_provisional: !knownFullRelease && verifiedRelease.release_status !== 'released' && !steamRev && !igdbData,

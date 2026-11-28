@@ -44,6 +44,7 @@ import { matchedIgdbArtwork, preferExistingCover, reviewedHeroArtwork, selectLan
 import { findGameWikiSummary } from "../external/wikipedia";
 import {igdbVerifiedReleaseFields} from '../external/igdb-record.mjs';
 import { fetchHLTBData } from "../external/howlongtobeat";
+import { hltbPlaytimeFields } from "../external/hltb-playtime.mjs";
 import { slugify } from "../utils/slugify";
 import { scoreToVerdict } from "../utils/score";
 import {
@@ -511,10 +512,7 @@ export async function ingestGame(options: IngestOptions): Promise<IngestResult> 
     rawg_metacritic: rawgMetacritic,
     rawg_rating: rawgRating,
     score_source: scoreSource,
-    hltb_main: hltbData?.main ?? null,
-    hltb_extras: hltbData?.extras ?? null,
-    hltb_completionist: hltbData?.completionist ?? null,
-    hltb_last_fetched: hltbData ? new Date().toISOString() : null,
+    ...hltbPlaytimeFields(hltbData, new Date().toISOString()),
     last_enriched_at: new Date().toISOString(),
     enrichment_sources: enrichmentSources,
     media_source: mediaSource,
