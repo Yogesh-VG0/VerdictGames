@@ -169,6 +169,8 @@ jobs:
         id: pressure
         env:
           SUPABASE_DB_URL: ${{ secrets.SUPABASE_DB_URL }}
+          CATALOGUE_HOST_PRESSURE_RECEIPT: ${{ vars.CATALOGUE_HOST_PRESSURE_RECEIPT }}
+          CATALOGUE_ADAPTIVE_STEAM_ENABLED: ${{ vars.CATALOGUE_ADAPTIVE_STEAM_ENABLED }}
           SCHEDULER_DB_MAX_CONNECTIONS: "1"
           SCHEDULER_DB_CONNECT_TIMEOUT_SECONDS: "5"
         run: node scripts/check-maintenance-pressure.mjs "${{ needs.resolve.outputs.job }}"
@@ -218,7 +220,7 @@ jobs:
           DISCOVERY_REFRESH_UPCOMING: ${{ vars.CATALOGUE_UPCOMING_CRON_ENABLED != 'true' }}
           CATALOGUE_UPCOMING_CRON_ENABLED: ${{ vars.CATALOGUE_UPCOMING_CRON_ENABLED }}
           CATALOGUE_BUDGET_JOB: ${{ needs.resolve.outputs.job }}
-          CATALOGUE_ADAPTIVE_STEAM_ENABLED: ${{ vars.CATALOGUE_ADAPTIVE_STEAM_ENABLED }}
+          CATALOGUE_ADAPTIVE_STEAM_ENABLED: ${{ steps.pressure.outputs.adaptive }}
           CATALOGUE_PLAYER_CRON_ENABLED: ${{ vars.CATALOGUE_PLAYER_CRON_ENABLED }}
           CATALOGUE_REVIEW_CRON_ENABLED: ${{ vars.CATALOGUE_REVIEW_CRON_ENABLED }}
           CATALOGUE_CURATED_CRON_ENABLED: ${{ vars.CATALOGUE_CURATED_CRON_ENABLED }}
@@ -256,6 +258,7 @@ jobs:
           steps.rawg_health.outputs.run_job == 'true'
         env:
           SUPABASE_DB_URL: ${{ secrets.SUPABASE_DB_URL }}
+          CATALOGUE_HOST_PRESSURE_RECEIPT: ${{ vars.CATALOGUE_HOST_PRESSURE_RECEIPT }}
           SCHEDULER_DB_MAX_CONNECTIONS: "1"
           SCHEDULER_DB_CONNECT_TIMEOUT_SECONDS: "5"
         run: node scripts/check-maintenance-pressure.mjs refresh-sitemap
