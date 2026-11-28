@@ -269,6 +269,7 @@ jobs:
         if: steps.sitemap_pressure.outputs.run_job == 'true'
         timeout-minutes: 2
         env:
+          SITEMAP_BOOTSTRAP_PATHS_SHA256: ${{ vars.SITEMAP_BOOTSTRAP_PATHS_SHA256 }}
           SUPABASE_DB_URL: ${{ secrets.SUPABASE_DB_URL }}
           SCHEDULER_DB_MAX_CONNECTIONS: "1"
           SCHEDULER_DB_CONNECT_TIMEOUT_SECONDS: "5"

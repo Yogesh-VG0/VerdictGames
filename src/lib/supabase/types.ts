@@ -970,6 +970,7 @@ export interface Database {
     };
     Views: Record<string, never>;
     Functions: {
+      read_certified_sitemap: { Args: Record<string, never>; Returns: Json };
       newest_browse_ids: {
         Args: { p_day: string; p_reviewed_slugs: string[] };
         Returns: { id: string; release_date: string }[];
