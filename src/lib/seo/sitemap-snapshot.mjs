@@ -2,11 +2,11 @@ import { GAME_DETAIL_SLUG_REDIRECTS } from '../utils/game-slug-redirects.mjs';
 import { isPublicContentAllowed } from '../utils/public-safety.mjs';
 import { slugify } from '../utils/slug-format.mjs';
 
-export const SITEMAP_SNAPSHOT_KEY = 'seo:sitemap:published:v1';
-export const SITEMAP_CHECKPOINT_KEY = 'seo:sitemap:checkpoint:v1';
+export const SITEMAP_SNAPSHOT_KEY = 'seo:sitemap:published:v2';
+export const SITEMAP_CHECKPOINT_KEY = 'seo:sitemap:checkpoint:v2';
 export const SITEMAP_PAGE_SIZE = 200;
-export const SITEMAP_REFRESH_MS = 7 * 86400_000;
-export const SITEMAP_MAX_AGE_MS = 30 * 86400_000;
+export const SITEMAP_REFRESH_MS = 6 * 86400_000;
+
 export const SITEMAP_MAX_PATHS = 49_950;
 // Keep the persisted read comfortably below the Next.js data-cache entry cap.
 export const SITEMAP_MAX_SNAPSHOT_BYTES = 1_800_000;
@@ -39,7 +39,7 @@ function isCanonicalPath(path) {
 }
 
 export function isCompleteSitemapSnapshot(value) {
-  return value?.version === 1 && value.complete === true && Array.isArray(value.paths)
+  return value?.version === 2 && /^\d+$/.test(value.sitemapRevision ?? "") && /^\d+$/.test(value.withdrawalRevision ?? "") && value.complete === true && Array.isArray(value.paths)
     && value.paths.length > 0 && value.paths.length <= SITEMAP_MAX_PATHS
     && value.count === value.paths.length && new Set(value.paths).size === value.paths.length
     && value.paths.some(path => typeof path === 'string' && path.startsWith('/game/'))
