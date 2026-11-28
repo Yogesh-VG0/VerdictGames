@@ -103,7 +103,22 @@ BEGIN
 END
 $install$;
 
-CREATE ROLE catalogue_projection_reader NOLOGIN;
+-- Roles are cluster-wide, including when migration replay uses a fresh database.
+DO $role$
+BEGIN
+  IF NOT EXISTS (SELECT FROM pg_catalog.pg_roles WHERE rolname = 'catalogue_projection_reader') THEN
+    CREATE ROLE catalogue_projection_reader NOLOGIN;
+  END IF;
+  IF EXISTS (
+    SELECT FROM pg_catalog.pg_roles r
+    WHERE r.rolname = 'catalogue_projection_reader'
+      AND (r.rolcanlogin OR r.rolsuper OR r.rolcreaterole OR r.rolcreatedb OR r.rolreplication
+        OR r.rolbypassrls OR EXISTS (SELECT FROM pg_catalog.pg_auth_members m WHERE m.member = r.oid))
+  ) THEN
+    RAISE EXCEPTION 'catalogue_projection_reader must be a dedicated unprivileged group role';
+  END IF;
+END;
+$role$;
 GRANT USAGE ON SCHEMA catalogue_source TO catalogue_projection_reader;
 
 CREATE FUNCTION catalogue_source.read_publication_head()
