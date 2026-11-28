@@ -19,7 +19,7 @@ export const CALENDAR_REVALIDATE_SECONDS = 300;
 export const CALENDAR_API_CACHE_CONTROL = `s-maxage=${CALENDAR_REVALIDATE_SECONDS}, stale-while-revalidate=3600`;
 export const CALENDAR_DEFAULT_LIMIT = 50;
 export const CALENDAR_MAX_LIMIT = 200;
-const CALENDAR_MONTH_CACHE_NAMESPACE = "calendar-month-v6-precision";
+const CALENDAR_MONTH_CACHE_NAMESPACE = "calendar-month-v7-context";
 
 export function normalizeCalendarLimit(limit?: number): number {
   return Number.isFinite(limit) && Number(limit) > 0
@@ -49,7 +49,7 @@ async function fetchCalendarContextMatches(args: {
   supabase: ReturnType<typeof getPublicSupabase>;
   slugs: string[];
   titles: string[];
-}): Promise<GameRow[]> {
+}): Promise<{ rows: GameRow[]; incomplete: boolean }> {
   const queries: Array<Promise<{ data: GameRow[] | null; error: unknown }>> = [];
 
   if (args.slugs.length > 0) {
@@ -75,12 +75,12 @@ async function fetchCalendarContextMatches(args: {
   }
 
   if (queries.length === 0) {
-    return [];
+    return { rows: [], incomplete: false };
   }
 
-  const results = await Promise.all(queries);
-  const rows = results.flatMap((result) => result.data ?? []);
-  return dedupeRowsById(rows);
+  const results = await Promise.allSettled(queries);
+  const rows = results.flatMap(result => result.status === "fulfilled" && !result.value.error ? result.value.data ?? [] : []);
+  return { rows: dedupeRowsById(rows), incomplete: results.some(result => result.status === "rejected" || Boolean(result.value.error)) };
 }
 
 async function fetchCalendarMonth(month: string, limit: number): Promise<CalendarMonthResponse> {
@@ -121,16 +121,8 @@ async function fetchCalendarMonth(month: string, limit: number): Promise<Calenda
   const gxSlugs = Array.from(new Set(gxCalendar.items.map((item) => item.slug).filter((slug): slug is string => Boolean(slug))));
   const gxTitles = Array.from(new Set(gxCalendar.items.map((item) => item.title).filter(Boolean)));
 
-  let contextRows: GameRow[] = [];
-  try {
-    contextRows = (await fetchCalendarContextMatches({
-      supabase,
-      slugs: gxSlugs,
-      titles: gxTitles,
-    })).filter((row) => isPublicSafeGame(row) && hasUsableCardImage(row));
-  } catch {
-    contextRows = [];
-  }
+  const context = await fetchCalendarContextMatches({ supabase, slugs: gxSlugs, titles: gxTitles });
+  const contextRows = context.rows.filter((row) => isPublicSafeGame(row) && hasUsableCardImage(row));
 
   const dbMonthGames = monthRows.map(mapGameRow);
   const dbContextGames = contextRows.map(mapGameRow);
@@ -169,6 +161,7 @@ async function fetchCalendarMonth(month: string, limit: number): Promise<Calenda
   }
   const unavailable = [
     ...(error ? ['catalogue'] : []),
+    ...(context.incomplete ? ['catalogue calendar matches'] : []),
     ...(gxCalendar.source === 'empty' ? ['GX calendar'] : []),
     ...(month >= getCalendarMonthKey() && (!usableUpcoming || upcoming?.degraded) ? ['upcoming snapshot'] : []),
   ];

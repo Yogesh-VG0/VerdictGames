@@ -119,12 +119,12 @@ export default function HomepageClientSections({
                 {initialNewReleases.length > 0 ? (
                   <HorizontalScroll>
                     {initialNewReleases.filter((game) => game.coverImage).map((game) => (
-                      <div key={game.id} className={CARD_WIDTH}>
-                        <div
-                        >
-                          <GameCard game={game} prefetch={false} />
-                        </div>
-                      </div>
+                      <GameCard
+                        key={game.id}
+                        game={game}
+                        prefetch={false}
+                        className={cn(CARD_WIDTH, "h-auto")}
+                      />
                     ))}
                   </HorizontalScroll>
                 ) : (

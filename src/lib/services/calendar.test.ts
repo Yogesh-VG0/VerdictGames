@@ -44,4 +44,32 @@ describe('calendar snapshot fallback', () => {
     const result = await loadCalendarMonth(month);
     expect(result).toMatchObject({ items: [], unavailable: true });
   });
+
+  it('keeps a canonical calendar match when the other lookup times out', async () => {
+    state.upcoming.mockResolvedValue({ source: 'rawg', fetchedAt: new Date().toISOString(), items: [] });
+    state.gx.mockResolvedValue({ source: 'live', items: [{
+      slug: 'calendar-game', title: 'Calendar Game', releaseDate: '2099-12-12',
+      cover: 'https://example.com/provider.jpg', platforms: [], genres: [],
+    }] });
+    const canonical = {
+      id: 'canonical-calendar-game', slug: 'calendar-game', title: 'Calendar Game',
+      release_date: '2099-12-12', cover_image: 'https://example.com/catalogue.jpg',
+      release_status: 'released', platforms: ['PC'], genres: [], tags: [],
+    };
+    const contextQuery = (result: { data: unknown[] | null; error: Error | null }, rejected = false) => {
+      const query = {
+        select: () => query, in: () => query, limit: () => query,
+        abortSignal: () => rejected ? Promise.reject(result.error) : Promise.resolve(result),
+      };
+      return query;
+    };
+    state.catalogue.mockReturnValueOnce(state.catalogue())
+      .mockReturnValueOnce(contextQuery({ data: [canonical], error: null }))
+      .mockReturnValueOnce(contextQuery({ data: null, error: new Error('timeout') }, true));
+    const result = await loadCalendarMonth(month);
+    expect(result).toMatchObject({
+      unavailable: true,
+      items: [{ slug: canonical.slug, title: canonical.title, platforms: ["PC"], coverImage: canonical.cover_image, calendarHasDetailPage: true }],
+    });
+  });
 });
