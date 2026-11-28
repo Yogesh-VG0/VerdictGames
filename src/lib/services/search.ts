@@ -468,7 +468,18 @@ async function readBrowseCards(ids: string[], projection?: 'newest' | 'trending'
   });
 }
 
-const readCachedBrowseCards = unstable_cache(readBrowseCards, ['public-browse-cards-v4'], {
+const pendingBrowseCards = new Map<string, Promise<Game[]>>();
+function readSharedBrowseCards(ids: string[], projection?: 'newest' | 'trending', scope?: SearchGamesState): Promise<Game[]> {
+  const key = JSON.stringify([ids, projection, scope]);
+  const pending = pendingBrowseCards.get(key);
+  if (pending) return pending;
+  if (pendingBrowseCards.size >= 24) return readBrowseCards(ids, projection, scope);
+  const read = readBrowseCards(ids, projection, scope).finally(() => { pendingBrowseCards.delete(key); });
+  pendingBrowseCards.set(key, read);
+  return read;
+}
+
+const readCachedBrowseCards = unstable_cache(readSharedBrowseCards, ['public-browse-cards-v4'], {
   revalidate: SEARCH_REVALIDATE_SECONDS, tags: ['public-search'],
 });
 
@@ -479,7 +490,7 @@ async function readRankedBrowsePage(state: SearchGamesState, pool: RankedBrowseP
   }
   const ids = pool.ids.slice((page - 1) * SEARCH_PAGE_SIZE, page * SEARCH_PAGE_SIZE);
   const projection = sort === 'newest' || sort === 'trending' ? sort : undefined;
-  const read = !scope && page <= 3 && sort !== 'trending' ? readCachedBrowseCards : readBrowseCards;
+  const read = !scope && page <= 3 && sort !== 'trending' ? readCachedBrowseCards : readSharedBrowseCards;
   const cards = ids.length ? await read(ids, projection, scope) : [];
   const games = new Map(cards.map(game => [game.id, game]));
   if (cards.length !== ids.length) throw new Error('Browse page changed during hydration.');
