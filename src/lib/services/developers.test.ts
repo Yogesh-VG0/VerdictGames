@@ -7,12 +7,12 @@ vi.mock('@/lib/supabase/public', () => ({ getPublicSupabase: () => ({ from: () =
   let names: string[] = [];
   const query: Record<string, unknown> = {};
   for (const method of ['not', 'neq', 'order', 'limit', 'gt', 'abortSignal']) query[method] = () => query;
-  query.select = (columns: string) => { directory = columns === 'developer'; return query; };
+  query.select = (columns: string) => { directory = columns === 'd:developer'; return query; };
   query.in = (_column: string, values: string[]) => { names = values; return query; };
   query.then = (resolve: (value: unknown) => unknown) => {
     if (directory) {
       calls.directory++;
-      return Promise.resolve({ data: ['North Studio', 'North-Studio', 'South Studio'].map(developer => ({ developer })), error: null }).then(resolve);
+      return Promise.resolve({ data: ['North Studio', 'North-Studio', 'South Studio'].map(d => ({ d })), error: null }).then(resolve);
     }
     calls.hub++;
     return Promise.resolve({ data: names.map((name, index) => ({

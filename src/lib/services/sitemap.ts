@@ -6,6 +6,22 @@ import { isPublicSafeGame } from "@/lib/utils/publicSafety";
 import { slugify } from '@/lib/utils/slugify';
 import { GAME_DETAIL_SLUG_REDIRECTS } from '@/lib/services/game-detail';
 
+import { getServerSupabase } from "@/lib/supabase/server";
+import { coalesceCatalogueRead } from "@/lib/db/cached-catalogue";
+import { isCompleteSitemapSnapshot, SITEMAP_MAX_AGE_MS, SITEMAP_SNAPSHOT_KEY } from "@/lib/seo/sitemap-snapshot.mjs";
+
+const readPublishedSnapshot = unstable_cache(coalesceCatalogueRead(async () => {
+  const { data, error } = await getServerSupabase().from('gx_cache').select('payload,fetched_at')
+    .eq('feed_key', SITEMAP_SNAPSHOT_KEY).abortSignal(AbortSignal.timeout(2_000)).maybeSingle();
+  if (error) throw error;
+  const fetchedAt = data ? Date.parse(data.fetched_at) : NaN;
+  const paths = (data?.payload as { paths?: string[] } | null)?.paths;
+  if (!Number.isFinite(fetchedAt) || !paths || !isCompleteSitemapSnapshot(data?.payload)) {
+    throw new Error('Complete sitemap snapshot unavailable');
+  }
+  return { paths, fetchedAt };
+}), ['sitemap-published-v1'], { revalidate: 21600 });
+
 const SITEMAP_REVALIDATE_SECONDS = 21600;
 
 const getCachedDynamicSitemapPages = unstable_cache(
@@ -99,6 +115,13 @@ export async function loadSitemap(): Promise<MetadataRoute.Sitemap> {
     { url: `${SITE_URL}/privacy`, changeFrequency: "yearly", priority: 0.2 },
     { url: `${SITE_URL}/terms`, changeFrequency: "yearly", priority: 0.2 },
   ];
+
+  if (process.env.SITEMAP_SNAPSHOT_ENABLED === 'true') {
+    const { paths, fetchedAt } = await readPublishedSnapshot();
+    const age = Date.now() - fetchedAt;
+    if (age < 0 || age > SITEMAP_MAX_AGE_MS) throw new Error('Complete sitemap snapshot expired');
+    return [...staticPages, ...paths.map(path => ({ url: SITE_URL + path }))];
+  }
 
   // Dynamic game pages
   // Never return a partial catalog when a batch fails.

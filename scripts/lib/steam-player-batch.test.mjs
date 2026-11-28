@@ -1,0 +1,39 @@
+﻿import assert from "node:assert/strict";
+import { test } from "node:test";
+import { isSteamObservationDue, readSteamPlayerBatch, selectSteamPriority } from "./steam-player-batch.mjs";
+
+test("keeps six high engagement anchors and rotates stale contenders within the existing quota", () => {
+  const now = Date.parse("2026-11-27T07:00:00Z");
+  const list = Array.from({ length: 36 }, (_, index) => ({ id: index + 1, steam_app_id: index + 1,
+    players_updated_at: "2026-11-27T06:00:00Z" }));
+  for (const row of list.slice(20, 26)) row.players_updated_at = "2026-11-26T21:00:00Z";
+  list[10].steam_app_id = 1;
+  const selected = selectSteamPriority(list, now);
+  assert.deepEqual(selected.map(row => row.id), [1, 2, 3, 4, 5, 6, 21, 22, 23, 24, 25, 26]);
+  assert.equal(new Set(selected.map(row => row.steam_app_id)).size, 12);
+  for (const row of selected) row.players_updated_at = new Date(now).toISOString();
+  assert.deepEqual(selectSteamPriority(list, now).map(row => row.id), [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 12, 13]);
+});
+
+test("hourly refresh skips only sufficiently recent observations and advances the scanned cursor", async () => {
+  const now = Date.parse("2026-11-28T10:00:00Z");
+  const row = (id, players, age) => ({ id, steam_app_id: id, current_players: players,
+    players_updated_at: new Date(now - age * 60_000).toISOString() });
+  const priority = Array.from({ length: 36 }, (_, i) => row(i + 1, 1000, i < 6 ? 60 : 90));
+  const rotation = Array.from({ length: 24 }, (_, i) => row(i + 37, 100, i < 8 ? 180 : 240));
+  const run = playersOnly => {
+    const reads = [priority, [], rotation];
+    return readSteamPlayerBatch(async () => reads.shift(), { playersOnly, now });
+  };
+  const full = await run(false);
+  const hourly = await run(true);
+  assert.equal(full.rows.length, 36);
+  assert.equal(hourly.rows.length, 22);
+  assert.equal(hourly.deferred, 14);
+  assert.equal(hourly.cursor, full.cursor);
+  assert.equal(Math.max(...[...full.rows].filter(item => !hourly.rows.includes(item) && item.current_players >= 1000)
+    .map(item => (now - Date.parse(item.players_updated_at)) / 60_000)), 60);
+  assert.equal(isSteamObservationDue(row(1, 100, -1), now), true);
+  assert.equal(isSteamObservationDue({ ...row(1, 1500, 60), players_updated_at: null }, now), true);
+  assert.equal(isSteamObservationDue(row(1, 1500, 90), now), true);
+});

@@ -31,14 +31,14 @@ const loadDeveloperDirectory = unstable_cache(coalesceCatalogueRead(async () => 
   const names = new Set<string>();
   let after: string | undefined;
   for (;;) {
-    let query = db.from('games').select('developer').not('developer', 'is', null)
+    let query = db.from('games').select('d:developer').not('developer', 'is', null)
       .neq('developer', '').order('developer', { ascending: true }).limit(1000);
     if (after) query = query.gt('developer', after);
     const { data, error } = await query.abortSignal(AbortSignal.timeout(PUBLIC_DATABASE_READ_TIMEOUT_MS));
     if (error) throw error;
-    for (const row of data ?? []) if (row.developer) names.add(row.developer);
+    for (const row of data ?? []) if (row.d) names.add(row.d);
     if (!data?.length || data.length < 1000) break;
-    const last = data[data.length - 1].developer;
+    const last = data[data.length - 1].d;
     if (!last || last === after) throw new Error('Developer directory cursor did not advance');
     after = last;
   }
