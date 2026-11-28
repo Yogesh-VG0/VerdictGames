@@ -306,7 +306,14 @@ async function fetchSearchResults(state: SearchGamesState,poolOnly=false): Promi
   let phase = 'initial-query';
   const started = performance.now();
   try {
-    const {query} = await createQuery(boundedCohort ? 'id' : columns, signal);
+    const indexedNewest = poolOnly && isNewest && !q && platform === 'All' && !genre && !year && monetization === 'All'
+      && process.env.CATALOGUE_INDEXED_NEWEST_ENABLED === 'true';
+    const {query} = indexedNewest
+      ? { query: getPublicSupabase().rpc('newest_browse_ids', {
+        p_day: new Date().toISOString().slice(0, 10),
+        p_reviewed_slugs: reviewedCatalogueReleases.map(game => game.slug),
+      }).order('release_date', { ascending: false }).order('id') }
+      : await createQuery(boundedCohort ? 'id' : columns, signal);
     const result = await query.range(0, requestedLimit - 1).abortSignal(signal) as unknown as {data:GameRow[]|null; error:unknown};
     if (result.error) throw result.error;
     returnedCount = result.data?.length ?? 0;

@@ -18,6 +18,7 @@ describe('calendar snapshot fallback', () => {
     genres: [], platforms: [],
   });
   beforeEach(() => {
+    state.upcoming.mockReset();
     const query: Record<string, unknown> = {};
     for (const method of ['select', 'not', 'neq', 'gte', 'lte', 'order', 'limit']) query[method] = () => query;
     query.abortSignal = () => Promise.resolve({ data: [], error: null });
@@ -71,5 +72,15 @@ describe('calendar snapshot fallback', () => {
       unavailable: true,
       items: [{ slug: canonical.slug, title: canonical.title, platforms: ["PC"], coverImage: canonical.cover_image, calendarHasDetailPage: true }],
     });
+  });
+
+  it('asks the provider to filter by release month before applying the first-page limit', async () => {
+    state.upcoming.mockResolvedValue({ source: 'rawg', hasNext: true,
+      fetchedAt: new Date().toISOString(), items: [item('Late in Year', 'month', month)],
+    });
+    const result = await loadCalendarMonth(month);
+    expect(state.upcoming).toHaveBeenCalledOnce();
+    expect(state.upcoming.mock.calls[0][8]).toMatchObject({ calendar: true, snapshotOnly: true, releaseMonth: month });
+    expect(result).toMatchObject({ unavailable: true, items: [{ title: 'Late in Year' }] });
   });
 });

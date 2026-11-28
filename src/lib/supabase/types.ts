@@ -970,6 +970,10 @@ export interface Database {
     };
     Views: Record<string, never>;
     Functions: {
+      newest_browse_ids: {
+        Args: { p_day: string; p_reviewed_slugs: string[] };
+        Returns: { id: string; release_date: string }[];
+      };
       explore_catalogue_page: {
         Args: { p_type:string; p_year?:number; p_genre?:string; p_platform?:string; p_sort?:string; p_page?:number; p_page_size?:number; p_day?:string };
         Returns: Json;
