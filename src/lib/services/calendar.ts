@@ -19,7 +19,7 @@ export const CALENDAR_REVALIDATE_SECONDS = 300;
 export const CALENDAR_API_CACHE_CONTROL = `s-maxage=${CALENDAR_REVALIDATE_SECONDS}, stale-while-revalidate=3600`;
 export const CALENDAR_DEFAULT_LIMIT = 50;
 export const CALENDAR_MAX_LIMIT = 200;
-const CALENDAR_MONTH_CACHE_NAMESPACE = "calendar-month-v7-context";
+const CALENDAR_MONTH_CACHE_NAMESPACE = "calendar-month-v8-provider-scope";
 
 export function normalizeCalendarLimit(limit?: number): number {
   return Number.isFinite(limit) && Number(limit) > 0
@@ -110,7 +110,7 @@ async function fetchCalendarMonth(month: string, limit: number): Promise<Calenda
   const [dbResult, gxResult, upcoming] = await Promise.all([
     dbQuery.catch(() => ({ data: null, error: new Error('Catalogue calendar unavailable') })),
     boundedHomepageRead(6500, () => gxFetchCalendarMonthSnapshot(month, getGXCalendar)).catch(() => null),
-    month >= getCalendarMonthKey() ? boundedHomepageRead(4200, () => loadExplore('best-of-year', 1, 100, undefined, undefined, 'oldest', '', undefined, { snapshotOnly: true, calendar: true })).catch(() => null) : null,
+    month >= getCalendarMonthKey() ? boundedHomepageRead(4200, () => loadExplore('best-of-year', 1, CALENDAR_MAX_LIMIT, undefined, undefined, 'oldest', '', undefined, { snapshotOnly: true, calendar: true, releaseMonth: month })).catch(() => null) : null,
   ]);
   const { data, error } = dbResult;
   const gxCalendar = gxResult ?? { items: [], source: 'empty' as const, fetchedAt: undefined };
@@ -163,7 +163,7 @@ async function fetchCalendarMonth(month: string, limit: number): Promise<Calenda
     ...(error ? ['catalogue'] : []),
     ...(context.incomplete ? ['catalogue calendar matches'] : []),
     ...(gxCalendar.source === 'empty' ? ['GX calendar'] : []),
-    ...(month >= getCalendarMonthKey() && (!usableUpcoming || upcoming?.degraded) ? ['upcoming snapshot'] : []),
+    ...(month >= getCalendarMonthKey() && (!usableUpcoming || upcoming?.degraded || upcoming?.hasNext) ? ['upcoming snapshot'] : []),
   ];
   const dataForMonth: CalendarMonthResponse = {
     month,
