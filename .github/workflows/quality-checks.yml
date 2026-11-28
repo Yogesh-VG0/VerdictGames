@@ -27,7 +27,7 @@ jobs:
           cache: npm
       - run: npm ci --ignore-scripts
       - run: npm test
-      - run: node --test scripts/lib/steam-player-batch.test.mjs
+      - run: node --test scripts/lib/steam-player-batch.test.mjs scripts/lib/maintenance-pressure.test.mjs
       - run: npx next typegen
       - run: npx tsc --noEmit
       - run: npm run lint
