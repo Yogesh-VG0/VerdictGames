@@ -169,6 +169,7 @@ jobs:
         id: pressure
         env:
           SUPABASE_DB_URL: ${{ secrets.SUPABASE_DB_URL }}
+          SUPABASE_METRICS_API_KEY: ${{ secrets.SUPABASE_METRICS_API_KEY }}
           CATALOGUE_HOST_PRESSURE_RECEIPT: ${{ vars.CATALOGUE_HOST_PRESSURE_RECEIPT }}
           CATALOGUE_ADAPTIVE_STEAM_ENABLED: ${{ vars.CATALOGUE_ADAPTIVE_STEAM_ENABLED }}
           SCHEDULER_DB_MAX_CONNECTIONS: "1"
@@ -258,6 +259,7 @@ jobs:
           steps.rawg_health.outputs.run_job == 'true'
         env:
           SUPABASE_DB_URL: ${{ secrets.SUPABASE_DB_URL }}
+          SUPABASE_METRICS_API_KEY: ${{ secrets.SUPABASE_METRICS_API_KEY }}
           CATALOGUE_HOST_PRESSURE_RECEIPT: ${{ vars.CATALOGUE_HOST_PRESSURE_RECEIPT }}
           SCHEDULER_DB_MAX_CONNECTIONS: "1"
           SCHEDULER_DB_CONNECT_TIMEOUT_SECONDS: "5"

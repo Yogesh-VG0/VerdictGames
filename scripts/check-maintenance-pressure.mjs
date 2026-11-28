@@ -1,6 +1,7 @@
 import { appendFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 import { connectDb, closeDb } from './lib/db-connect.mjs';
+import { checkLivePaging, pagingWithinBudget } from './lib/supabase-host-metrics.mjs';
 
 const lowerPriority = new Set([
   'seed-curated-lists', 'refresh-steam-reviews', 'backfill-mobile-android', 'backfill-mobile-ios',
@@ -13,30 +14,32 @@ export function reviewedHostIsReady(value, now = Date.now()) {
   if (!value || value.length > 4096) return false;
   let receipt;
   try { receipt = JSON.parse(value); } catch { return false; }
-  if (receipt?.version !== 1 || receipt.project !== 'vjzsvnaswronkctazarn' || receipt.approved !== true) return false;
+  if (receipt?.version !== 2 || receipt.project !== 'vjzsvnaswronkctazarn' || receipt.approved !== true) return false;
   const reviewed = Date.parse(receipt.reviewedAt);
   const expiry = Date.parse(receipt.expiresAt);
-  if (!(reviewed <= now && now < expiry && expiry - reviewed <= 6 * hour)) return false;
-  if (Date.parse(receipt.ordinary?.observedAt) === Date.parse(receipt.essential?.observedAt)) return false;
-  for (const sample of [receipt.ordinary, receipt.essential]) {
-    const observed = Date.parse(sample?.observedAt);
-    if (!(observed <= reviewed && reviewed - observed <= 24 * hour)) return false;
-    if (!Number.isFinite(sample.diskIoMinPercent) || sample.diskIoMinPercent <= 0 || sample.diskIoMinPercent > 100
+  if (!(reviewed <= now && now < expiry && expiry - reviewed <= 24 * hour)) return false;
+  const windows = [receipt.ordinary, receipt.essential];
+  for (const sample of windows) {
+    const start = Date.parse(sample?.startedAt);
+    const end = Date.parse(sample?.observedAt);
+    if (!(end <= reviewed && reviewed - start <= 24 * hour && end - start >= hour / 2)) return false;
+    if (!Number.isFinite(sample.diskIoMinPercent) || sample.diskIoMinPercent < 25 || sample.diskIoMinPercent > 100
         || !['normal', 'moderate'].includes(sample.memoryPressure)
         || sample.statementTimeouts !== 0 || sample.lockTimeouts !== 0
-        || ![sample.swapInPerSecond, sample.swapOutPerSecond, sample.majorFaultsPerSecond]
-          .every(rate => Number.isFinite(rate) && rate >= 0)) return false;
+        || !pagingWithinBudget(sample)) return false;
   }
+  if (Date.parse(windows[0].startedAt) < Date.parse(windows[1].observedAt)
+      && Date.parse(windows[1].startedAt) < Date.parse(windows[0].observedAt)) return false;
   return true;
 }
 
-export async function assessMaintenance(job, { adaptiveRequested, receipt, probe, now }) {
+export async function assessMaintenance(job, { adaptiveRequested, receipt, livePaging, probe, now }) {
   const deferable = lowerPriority.has(job);
   const adaptive = adaptiveRequested && adaptiveJobs.has(job);
   if (!deferable && !adaptive) return { runJob: true, adaptive: false };
   if (!reviewedHostIsReady(receipt, now)) return { runJob: !deferable, adaptive: false };
   try {
-    const healthy = await probe();
+    const healthy = await livePaging() && await probe();
     return { runJob: !deferable || healthy, adaptive: adaptive && healthy };
   } catch {
     return { runJob: !deferable, adaptive: false };
@@ -71,6 +74,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   const verdict = await assessMaintenance(job, {
     adaptiveRequested,
     receipt: process.env.CATALOGUE_HOST_PRESSURE_RECEIPT,
+    livePaging: () => checkLivePaging(process.env.SUPABASE_METRICS_API_KEY),
     probe: probeDatabase,
     now: Date.now(),
   });
