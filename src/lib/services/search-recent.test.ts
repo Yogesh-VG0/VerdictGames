@@ -87,11 +87,11 @@ describe('bounded Recently Added cohort',()=>{
     expect(first.items.map(row=>row.id)).toEqual(rows.slice(0,25).map(row=>row.id));
     expect(second.items.map(row=>row.id)).toEqual(rows.slice(25,50).map(row=>row.id));
     const initial=state.calls.filter(call=>!call.ids);
-    expect(initial).toHaveLength(1);expect(initial[0].columns).toBe('id');expect(initial[0].range).toEqual([0,999]);
-    const chunks=state.calls.filter(call=>call.ids && call.ids.length>25);
-    expect(chunks.map(call=>call.ids!.length)).toEqual([200,200,200,200,200]);
-    expect(state.peak).toBe(2);
-    expect(chunks.every(call=>!call.columns.includes('description') && call.columns.includes('explore_primary_safe'))).toBe(true);
+    expect(initial).toHaveLength(1);
+    expect(initial[0].range).toEqual([0,999]);
+    expect(initial[0].columns.split(',')).toContain('explore_primary_safe');
+    expect(initial[0].columns.split(',')).not.toContain('description');
+    expect(state.calls.filter(call=>call.ids).map(call=>call.ids!.length)).toEqual([25,25]);
   });
   it('loads original full safety metadata for an unclassified row and excludes classified unsafe rows',async()=>{
     const first=rows[0].explore_primary_safe,second=rows[1].explore_primary_safe;
@@ -106,7 +106,7 @@ describe('bounded Recently Added cohort',()=>{
   it('reapplies platform and release-year filters to every bounded read',async()=>{
     const result=await loadSearchResults({...request,platform:'PC',year:'2025'});
     expect(result.items).toHaveLength(25);
-    expect(state.calls).toHaveLength(6);
+    expect(state.calls).toHaveLength(2);
     for(const call of state.calls){
       expect(call.filters).toContainEqual(['contains','platforms',['PC']]);
       expect(call.filters).toContainEqual(['gte','release_date','2025-01-01']);
@@ -132,8 +132,7 @@ describe('bounded Recently Added cohort',()=>{
     expect(results.every(result=>result.total===1000)).toBe(true);
     expect(new Set(results.flatMap(result=>result.items.map(row=>row.id))).size).toBe(75);
     expect(state.calls.filter(call=>!call.ids)).toHaveLength(1);
-    expect(state.calls.filter(call=>call.ids && call.ids.length>25)).toHaveLength(5);
-    expect(state.peak).toBe(2);
+    expect(state.calls.filter(call=>call.ids).map(call=>call.ids!.length)).toEqual([25,25,25]);
   });
   it('bounds 500-row sorts after the same wide-read failure was observed in Top Rated',async()=>{
     const result=await loadSearchResults({...request,sort:'top-rated'});
@@ -144,12 +143,36 @@ describe('bounded Recently Added cohort',()=>{
     expect(state.peak).toBe(2);
   });
   it('fails the entire read on a chunk error and does not retain a partial success',async()=>{
+    const topRated = {...request,sort:'top-rated'} as const;
     state.failChunk=true;
-    await expect(loadSearchResults(request)).rejects.toEqual({code:'57014'});
+    await expect(loadSearchResults(topRated)).rejects.toEqual({code:'57014'});
     await new Promise(done=>setTimeout(done,5));
     expect(state.active).toBe(0);
     expect(state.cache.size).toBe(0);
     state.failChunk=false;
-    expect((await loadSearchResults(request)).total).toBe(1000);
+    expect((await loadSearchResults(topRated)).total).toBe(500);
+  });
+
+  it('refreshes Trending at a cache-window boundary and never reuses old cards',async()=>{
+    const trending = {...request,sort:'trending'} as const;
+    await loadSearchResults(trending);
+    vi.setSystemTime(new Date('2026-11-19T12:04:59Z'));
+    await loadSearchResults(trending);
+    expect(state.calls.filter(call=>!call.ids)).toHaveLength(1);
+    vi.setSystemTime(new Date('2026-11-19T12:05:00Z'));
+    await loadSearchResults(trending);
+    expect(state.calls.filter(call=>!call.ids)).toHaveLength(2);
+    expect(state.calls.filter(call=>call.ids?.length===25)).toHaveLength(3);
+  });
+
+  it('shares a ranked filtered cohort across pages while hydrating only each page',async()=>{
+    const filtered = {...request,platform:'PC',year:'2025',genre:'Action',monetization:'Paid'} as const;
+    const first = await loadSearchResults(filtered);
+    const second = await loadSearchResults({...filtered,page:2});
+    expect(first.items.map(game=>game.id)).toEqual(rows.slice(0,25).map(row=>row.id));
+    expect(second.items.map(game=>game.id)).toEqual(rows.slice(25,50).map(row=>row.id));
+    expect(state.calls.filter(call=>!call.ids)).toHaveLength(1);
+    expect(state.calls.filter(call=>call.ids).map(call=>call.ids!.length)).toEqual([25,25]);
+    for (const call of state.calls) expect(call.filters).toContainEqual(['eq','monetization','Paid']);
   });
 });
