@@ -264,17 +264,7 @@ async function fetchSearchResults(state: SearchGamesState,poolOnly=false): Promi
   }
 
   if(!poolOnly && !q && platform==='All' && !genre && !year && monetization==='All') {
-    const pool=await readRankedBrowsePool(sort);
-    if (sort === "trending" && (pool.observedAt == null || Date.now() - pool.observedAt > 2 * SEARCH_REVALIDATE_SECONDS * 1000)) {
-      throw new Error("Trending catalogue snapshot expired.");
-    }
-    const ids=pool.ids.slice((page-1)*SEARCH_PAGE_SIZE,page*SEARCH_PAGE_SIZE);
-    const projection = sort==='newest' || sort==='trending' ? sort : undefined;
-    const cards=ids.length?await (page<=3?readCachedBrowseCards:readBrowseCards)(ids,projection):[];
-    const games=new Map(cards.map(game=>[game.id,game]));
-    const totalIsExact=pool.totalIsExact && cards.length===ids.length;
-    return {items:ids.flatMap(id=>games.has(id)?[games.get(id)!]:[]),total:pool.ids.length,page,pageSize:SEARCH_PAGE_SIZE,
-      hasMore:page*SEARCH_PAGE_SIZE<pool.ids.length,totalIsExact,...browseNotice(sort,totalIsExact)};
+    return readRankedBrowsePage(state, await readRankedBrowsePool(sort, browseFreshnessWindow(sort)));
   }
 
   const isRelevanceWithQuery = sort === "relevance" && Boolean(q);
@@ -283,7 +273,7 @@ async function fetchSearchResults(state: SearchGamesState,poolOnly=false): Promi
   const isNewest = sort === "newest";
   const isUpcoming = sort === "upcoming";
   const isRecentlyAdded = sort === "recently-added";
-  const compactRecentPool = poolOnly && isRecentlyAdded;
+  const compactRecentPool = poolOnly && isRecentlyAdded && !q;
   const compactRelevancePool = poolOnly && sort === 'relevance' && !q;
   const usesStoredClassification = compactRecentPool || compactRelevancePool || isUpcoming;
   const start = (page - 1) * SEARCH_PAGE_SIZE;
@@ -294,7 +284,7 @@ async function fetchSearchResults(state: SearchGamesState,poolOnly=false): Promi
   const requestedLimit = compactRelevancePool ? 300 : isRelevanceWithQuery ? 150
     : isRecentlyAdded ? 1000 : isTrendingSort ? 750
       : isTopRated || isNewest || isUpcoming ? 500 : 150;
-  const boundedCohort = requestedLimit > 200 && !compactRelevancePool && !isUpcoming;
+  const boundedCohort = requestedLimit > 200 && !compactRecentPool && !compactRelevancePool && !isUpcoming;
   const createQuery = createSearchQueryFactory(state);
   const controller = new AbortController();
   const signal = AbortSignal.any([AbortSignal.timeout(10_000), controller.signal]);
@@ -429,39 +419,78 @@ async function fetchSearchResults(state: SearchGamesState,poolOnly=false): Promi
   };
 }
 
-// Only six unfiltered public discovery cohorts enter this shared cache.
-// Store IDs (~40KB maximum), never the 1,000 wide source rows. Warm pages read
-// only their 25 card records; personalized data never enters this path.
-// Next can start multiple background revalidations of the same stale entry.
-// Share their work within a function worker; retain only the six allowed sorts
-// while a read is pending, and always remove failed or completed reads.
-const pendingBrowsePools = new Map<SearchGamesState['sort'], Promise<RankedBrowsePool>>();
-function readSharedBrowsePool(sort: SearchGamesState['sort']): Promise<RankedBrowsePool> {
-  const pending = pendingBrowsePools.get(sort);
+// Cache ordered IDs. Share simultaneous builds in this process and never
+// retain settled work in memory. Scoped searches have many possible keys.
+const pendingBrowsePools = new Map<string, Promise<RankedBrowsePool>>();
+function readSharedBrowsePool(scope: SearchGamesState, window?: number): Promise<RankedBrowsePool> {
+  const key = JSON.stringify([scope, window]);
+  const pending = pendingBrowsePools.get(key);
   if (pending) return pending;
-  const read = fetchSearchResults({query:'',platform:'All',genre:'',year:'',monetization:'All',sort,page:1},true)
-    .finally(() => {pendingBrowsePools.delete(sort);});
-  pendingBrowsePools.set(sort, read);
+  if (pendingBrowsePools.size >= 24) return fetchSearchResults(scope, true);
+  const read = fetchSearchResults(scope, true).finally(() => { pendingBrowsePools.delete(key); });
+  pendingBrowsePools.set(key, read);
   return read;
 }
-const readRankedBrowsePool=unstable_cache(async(sort:SearchGamesState['sort'])=>{
-  if(!['relevance','newest','upcoming','recently-added','top-rated','trending'].includes(sort))throw new Error('Invalid public browse sort');
-  return readSharedBrowsePool(sort);
-},['public-browse-ranked-ids-v14'],{revalidate:SEARCH_REVALIDATE_SECONDS,tags:['public-search']});
+const readRankedBrowsePool = unstable_cache(async (sort: SearchGamesState['sort'], window?: number) => {
+  if (!['relevance','newest','upcoming','recently-added','top-rated','trending'].includes(sort)) throw new Error('Invalid public browse sort');
+  return readSharedBrowsePool({ query: '', platform: 'All', genre: '', year: '', monetization: 'All', sort, page: 1 }, window);
+}, ['public-browse-ranked-ids-v15'], { revalidate: SEARCH_REVALIDATE_SECONDS, tags: ['public-search'] });
 
-async function readBrowseCards(ids:string[], projection?:'newest'|'trending'):Promise<Game[]> {
-  const columns = GAME_CARD_COLUMNS_WITH_DESC + (projection==='newest' ? NEWEST_EVIDENCE_COLUMNS : '');
-  const {data,error}=await getPublicSupabase().from('games').select(columns).in('id',ids).abortSignal(AbortSignal.timeout(5000));
-  if(error)throw error;
-  const rows=((data || []) as unknown as GameRow[]).filter(row => isPublicSafeGame(row) && !hasUnavailableStatus(row));
-  if (projection!=='trending') return rows.map(row=>mapGameRow(projection==='newest'?projectReviewedRelease(row):row));
-  const now=Date.now();
-  return rows.flatMap(row=>{
-    const growth=getPlayerGrowthEvidence(row,now);
-    return growth?[{...mapGameRow(row),trendingReason:growth==='fresh'?'Trending Up':'Past Momentum'}]:[];
+function browseFreshnessWindow(sort: SearchGamesState['sort']): number | undefined {
+  // Next can return stale data during background revalidation. A new key
+  // forces a bounded foreground read when the Trending window changes.
+  return sort === 'trending' ? Math.floor(Date.now() / (SEARCH_REVALIDATE_SECONDS * 1000)) : undefined;
+}
+
+const readScopedBrowsePool = unstable_cache(
+  readSharedBrowsePool,
+  ['scoped-browse-ranked-ids-v1'],
+  { revalidate: SEARCH_REVALIDATE_SECONDS, tags: ['public-search'] },
+);
+
+async function readBrowseCards(ids: string[], projection?: 'newest' | 'trending', scope?: SearchGamesState): Promise<Game[]> {
+  const columns = GAME_CARD_COLUMNS_WITH_DESC + (projection === 'newest' ? NEWEST_EVIDENCE_COLUMNS : '');
+  const signal = AbortSignal.timeout(5000);
+  let data: GameRow[];
+  if (scope) {
+    data = await hydrateBrowseCohort(createSearchQueryFactory(scope), ids, columns, signal);
+  } else {
+    const result = await getPublicSupabase().from('games').select(columns).in('id', ids).abortSignal(signal);
+    if (result.error) throw result.error;
+    data = (result.data ?? []) as unknown as GameRow[];
+  }
+  const rows = data.filter(row => isPublicSafeGame(row) && !hasUnavailableStatus(row));
+  if (projection !== 'trending') return rows.map(row => mapGameRow(projection === 'newest' ? projectReviewedRelease(row) : row));
+  const now = Date.now();
+  return rows.flatMap(row => {
+    const growth = getPlayerGrowthEvidence(row, now);
+    return growth ? [{ ...mapGameRow(row), trendingReason: growth === 'fresh' ? 'Trending Up' : 'Past Momentum' }] : [];
   });
 }
-const readCachedBrowseCards=unstable_cache(readBrowseCards,['public-browse-cards-v3'],{revalidate:SEARCH_REVALIDATE_SECONDS,tags:['public-search']});
+
+const readCachedBrowseCards = unstable_cache(readBrowseCards, ['public-browse-cards-v4'], {
+  revalidate: SEARCH_REVALIDATE_SECONDS, tags: ['public-search'],
+});
+
+async function readRankedBrowsePage(state: SearchGamesState, pool: RankedBrowsePool, scope?: SearchGamesState): Promise<PaginatedResponse<Game>> {
+  const { page, sort } = state;
+  if (sort === 'trending' && (pool.observedAt == null || Date.now() - pool.observedAt > 2 * SEARCH_REVALIDATE_SECONDS * 1000)) {
+    throw new Error('Trending catalogue snapshot expired.');
+  }
+  const ids = pool.ids.slice((page - 1) * SEARCH_PAGE_SIZE, page * SEARCH_PAGE_SIZE);
+  const projection = sort === 'newest' || sort === 'trending' ? sort : undefined;
+  const read = !scope && page <= 3 && sort !== 'trending' ? readCachedBrowseCards : readBrowseCards;
+  const cards = ids.length ? await read(ids, projection, scope) : [];
+  const games = new Map(cards.map(game => [game.id, game]));
+  if (cards.length !== ids.length) throw new Error('Browse page changed during hydration.');
+  const totalIsExact = pool.totalIsExact;
+  return {
+    items: ids.flatMap(id => games.has(id) ? [games.get(id)!] : []),
+    total: pool.ids.length, page, pageSize: SEARCH_PAGE_SIZE,
+    hasMore: page * SEARCH_PAGE_SIZE < pool.ids.length, totalIsExact,
+    ...browseNotice(sort, totalIsExact),
+  };
+}
 
 export async function loadSearchResults(state: SearchGamesState): Promise<PaginatedResponse<Game>> {
   const expandedQuery = expandGameSearchAlias(state.query);
@@ -474,6 +503,10 @@ export async function loadSearchResults(state: SearchGamesState): Promise<Pagina
   // Next bypasses nested unstable_cache reads. Keep the cohort and small-card
   // caches outside the per-filter response cache, or every page rescans1,000 rows.
   if(!state.query && state.platform==='All' && !state.genre && !state.year && state.monetization==='All')return fetchSearchResults(state);
+  if (['newest', 'recently-added', 'trending'].includes(state.sort)) {
+    const scope = { ...state, page: 1 };
+    return readRankedBrowsePage(state, await readScopedBrowsePool(scope, browseFreshnessWindow(state.sort)), scope);
+  }
   const cacheKey = JSON.stringify(searchGamesStateToFilters(state));
   return unstable_cache(
     () => fetchSearchResults(state),
