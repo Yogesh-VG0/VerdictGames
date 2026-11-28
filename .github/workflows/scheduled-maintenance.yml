@@ -92,7 +92,7 @@ jobs:
           persist-credentials: false
 
       - name: Set up Node.js
-        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: 24
 
@@ -130,7 +130,7 @@ jobs:
           persist-credentials: false
 
       - name: Set up Node.js
-        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: 24
           cache: npm
@@ -218,6 +218,7 @@ jobs:
           DISCOVERY_REFRESH_UPCOMING: ${{ vars.CATALOGUE_UPCOMING_CRON_ENABLED != 'true' }}
           CATALOGUE_UPCOMING_CRON_ENABLED: ${{ vars.CATALOGUE_UPCOMING_CRON_ENABLED }}
           CATALOGUE_BUDGET_JOB: ${{ needs.resolve.outputs.job }}
+          CATALOGUE_ADAPTIVE_STEAM_ENABLED: ${{ vars.CATALOGUE_ADAPTIVE_STEAM_ENABLED }}
           CATALOGUE_PLAYER_CRON_ENABLED: ${{ vars.CATALOGUE_PLAYER_CRON_ENABLED }}
           CATALOGUE_REVIEW_CRON_ENABLED: ${{ vars.CATALOGUE_REVIEW_CRON_ENABLED }}
           CATALOGUE_CURATED_CRON_ENABLED: ${{ vars.CATALOGUE_CURATED_CRON_ENABLED }}
@@ -245,3 +246,25 @@ jobs:
             backfill-mobile-ios) node scripts/backfill-mobile-listings.mjs --ios-only --limit=25 ;;
             *) echo "::error::Unknown job: $JOB"; exit 1 ;;
           esac
+
+      - name: Check sitemap refresh pressure
+        id: sitemap_pressure
+        if: >-
+          vars.CATALOGUE_SITEMAP_CRON_ENABLED == 'true' &&
+          needs.resolve.outputs.job == 'refresh-player-counts' &&
+          steps.slot.outputs.claimed == 'true' &&
+          steps.rawg_health.outputs.run_job == 'true'
+        env:
+          SUPABASE_DB_URL: ${{ secrets.SUPABASE_DB_URL }}
+          SCHEDULER_DB_MAX_CONNECTIONS: "1"
+          SCHEDULER_DB_CONNECT_TIMEOUT_SECONDS: "5"
+        run: node scripts/check-maintenance-pressure.mjs refresh-sitemap
+
+      - name: Advance durable sitemap
+        if: steps.sitemap_pressure.outputs.run_job == 'true'
+        timeout-minutes: 2
+        env:
+          SUPABASE_DB_URL: ${{ secrets.SUPABASE_DB_URL }}
+          SCHEDULER_DB_MAX_CONNECTIONS: "1"
+          SCHEDULER_DB_CONNECT_TIMEOUT_SECONDS: "5"
+        run: node scripts/refresh-sitemap.mjs
