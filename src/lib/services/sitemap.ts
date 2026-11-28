@@ -25,7 +25,7 @@ const readPublishedSnapshot = unstable_cache(coalesceCatalogueRead(async () => {
 const SITEMAP_REVALIDATE_SECONDS = 21600;
 
 const getCachedDynamicSitemapPages = unstable_cache(
-  async (): Promise<MetadataRoute.Sitemap> => {
+  coalesceCatalogueRead(async (): Promise<MetadataRoute.Sitemap> => {
     const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
     const key = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
     if (!url || !key) throw new Error('Sitemap database configuration is missing');
@@ -90,7 +90,7 @@ const getCachedDynamicSitemapPages = unstable_cache(
     const profilePages: MetadataRoute.Sitemap = profiles.filter(profile => /^[a-zA-Z0-9_-]{1,50}$/.test(profile.username))
       .map(profile => ({ url: `${SITE_URL}/profile/${encodeURIComponent(profile.username)}`, changeFrequency: 'weekly', priority: 0.4 }));
     return [...gamePages, ...listPages, ...developerPages, ...profilePages];
-  },
+  }),
   ["sitemap-pages-v6"],
   { revalidate: SITEMAP_REVALIDATE_SECONDS }
 );

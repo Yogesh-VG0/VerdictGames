@@ -175,4 +175,15 @@ describe('bounded Recently Added cohort',()=>{
     expect(state.calls.filter(call=>call.ids).map(call=>call.ids!.length)).toEqual([25,25]);
     for (const call of state.calls) expect(call.filters).toContainEqual(['eq','monetization','Paid']);
   });
+
+  it('shares concurrent hydration of the same filtered page and releases it after completion',async()=>{
+    state.bypassCache=true;
+    const filtered = {...request,platform:'PC',genre:'Action'} as const;
+    const results = await Promise.all([loadSearchResults(filtered),loadSearchResults(filtered),loadSearchResults(filtered)]);
+    expect(results[0].items).toHaveLength(25);
+    expect(results).toEqual([results[0],results[0],results[0]]);
+    expect(state.calls.filter(call=>call.ids?.length===25)).toHaveLength(1);
+    await loadSearchResults(filtered);
+    expect(state.calls.filter(call=>call.ids?.length===25)).toHaveLength(2);
+  });
 });
