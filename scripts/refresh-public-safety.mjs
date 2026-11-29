@@ -5,6 +5,7 @@ import {execFileSync} from 'node:child_process';
 import {readFileSync,writeFileSync} from 'node:fs';
 import {createHash} from 'node:crypto';
 import postgres from 'postgres';
+import { assertCatalogueMaintenanceTriggers, runCatalogueWrite } from './lib/guarded-catalogue-write.mjs';
 const arg=name=>process.argv.find(value=>value.startsWith(name+'='))?.slice(name.length+1);
 const hosted=process.argv.includes('--hosted');
 const migration='supabase/migrations/20261118140247_distinguish_mature_from_adult_only.sql';
@@ -26,17 +27,18 @@ const evidence={hosted,migrationSha256:hash,updated:0,batches:[],sourceValuesPre
 const changed=`g.explore_primary_safe IS DISTINCT FROM public.explore_primary_safe(g.tags,g.genres,g.description,g.title)`;
 try {
   const triggers=await sql`SELECT tgname,tgenabled FROM pg_trigger WHERE tgrelid='public.games'::regclass AND NOT tgisinternal ORDER BY tgname`;
-  assert.deepEqual(triggers.map(row=>row.tgname),['refresh_explore_inputs','set_games_updated_at','zzz_refresh_explore_classification']);
-  assert.ok(triggers.every(row=>['O','A'].includes(row.tgenabled)));
+  assertCatalogueMaintenanceTriggers(triggers,['refresh_explore_inputs','set_games_updated_at','zzz_refresh_explore_classification']);
   // Exactly one bounded comparison; batches subsequently address known IDs.
   const pending=await sql.begin(async tx=>{await tx`SET TRANSACTION READ ONLY`;await tx`SET LOCAL statement_timeout='3s'`;return tx.unsafe(`SELECT g.id FROM public.games g WHERE ${changed} LIMIT 20001`);});
   assert.ok(pending.length<=20000,'Finite policy-refresh budget exceeded');
   evidence.pending=pending.length;
   for(let index=0;index<pending.length;index+=100) {
     const ids=pending.slice(index,index+100).map(row=>row.id);const started=performance.now();
-    const result=await sql.begin(async tx=>{
+    const result=await runCatalogueWrite(sql,'refresh-public-safety',async (tx, register)=>{
       await tx`SET LOCAL lock_timeout='500ms'`;await tx`SET LOCAL statement_timeout='3s'`;
       const rows=await tx`SELECT id,to_jsonb(g)-'explore_primary_safe' before FROM public.games g WHERE id IN ${tx(ids)} ORDER BY id FOR UPDATE`;
+      if (!rows.length) return 0;
+      register(rows.map(row=>row.id),[hash,rows]);
       await tx`UPDATE public.games SET explore_primary_safe=NULL WHERE id IN ${tx(ids)}`;
       const after=await tx`SELECT id,to_jsonb(g)-'explore_primary_safe' after FROM public.games g WHERE id IN ${tx(ids)}`;
       for(const row of rows) assert.deepEqual(after.find(value=>value.id===row.id)?.after,row.before,'Source or timestamp changed; transaction rolled back');

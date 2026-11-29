@@ -1,0 +1,111 @@
+import { createHash } from "node:crypto";
+
+const uuid = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
+const hash = value => createHash("sha256").update(JSON.stringify(value)).digest("hex");
+
+export function assertCatalogueMaintenanceTriggers(triggers, required) {
+  const guarded = process.env.CATALOGUE_SOURCE_MUTATION_GUARD === "1";
+  const optional = ["refresh_explore_inputs", "catalogue_capture_change", "dirty_projected_games_update",
+    "dirty_projected_games_membership", "dirty_truncate_games"];
+  const guard = ["preserve_game_slug_ownership", "guarded_game_delete", "guarded_game_update", "guarded_game_truncate"];
+  const expected = new Set([...required, ...optional, ...(guarded ? guard : [])]);
+  if (!triggers.every(row => expected.has(row.tgname) && ["O", "A"].includes(row.tgenabled)) ||
+      ![...required, ...(guarded ? guard : [])].every(name => triggers.some(row => row.tgname === name))) {
+    throw Error("Review unexpected or missing catalogue triggers before maintenance");
+  }
+}
+
+function commandFor(operation, actorId, ids, inputs) {
+  const games = [...ids].sort();
+  if (!games.length || games.length > 100 || games.some(id => !uuid.test(id)) ||
+      new Set(games).size !== games.length) throw Error("Invalid guarded catalogue write scope");
+  const payloadSha256 = hash([operation, games, inputs]);
+  const hex = hash(["catalogue-maintenance", actorId, payloadSha256]);
+  const id = [hex.slice(0, 8), hex.slice(8, 12), "8" + hex.slice(13, 16),
+    "8" + hex.slice(17, 20), hex.slice(20, 32)].join("-");
+  return { id, actorId, targets: { games }, payloadSha256 };
+}
+
+async function send(url, proof, command, action) {
+  const response = await fetch(url, {
+    method: "POST", redirect: "error", cache: "no-store", signal: AbortSignal.timeout(6000),
+    headers: { Authorization: "Bearer " + proof, "Content-Type": "application/json" },
+    body: JSON.stringify({ ...command, action }),
+  });
+  if (!response.ok) {
+    await response.body?.cancel();
+    throw Error("Catalogue maintenance " + action + " unavailable (" + response.status + ")");
+  }
+  const body = await response.json();
+  if (body?.success !== true) throw Error("Invalid catalogue maintenance response");
+  return body;
+}
+
+/**
+ * The write callback performs only PostgreSQL work. Register the exact
+ * bounded targets and relevant inputs before the guarded SQL statement.
+ */
+export async function runCatalogueWrite(sql, operation, write, { transaction = true } = {}) {
+  const direct = register => transaction ? sql.begin(tx => write(tx, register)) : write(sql, register);
+  if (process.env.CATALOGUE_SOURCE_MUTATION_GUARD !== "1") {
+    return direct(() => {});
+  }
+  let scope;
+  try {
+    return await direct((ids, inputs) => { scope = { ids, inputs }; });
+  } catch (error) {
+    if (error?.code !== "VG001" || !scope) throw error;
+  }
+
+  return withCatalogueReservation(operation, scope.ids, scope.inputs, async (intent, outcome) => {
+    await sql.begin(async tx => {
+      await tx`SET LOCAL statement_timeout = '1500ms'`;
+      await tx`SET LOCAL lock_timeout = '250ms'`;
+      const [{ claimed }] = await tx`SELECT catalogue_mutation.claim_automation(${intent.id},${intent.actor},${intent.digest},
+        ${tx.json(intent.targets)},${outcome}) AS claimed`;
+      if (!claimed || outcome === "cancelled") return;
+      let revalidated = false;
+      const result = await write(tx, (ids, inputs) => {
+        if (commandFor(operation, intent.actor, ids, inputs).payloadSha256 !==
+            commandFor(operation, intent.actor, scope.ids, scope.inputs).payloadSha256) {
+          throw Error("Catalogue maintenance inputs changed after reservation");
+        }
+        revalidated = true;
+      });
+      if (!revalidated) throw Error("Catalogue maintenance scope disappeared after reservation");
+      const [{ saved }] = await tx`SELECT catalogue_mutation.record_result(${intent.id},${tx.json(result ?? null)}) AS saved`;
+      if (!saved) throw Error("Could not save catalogue maintenance result");
+    });
+  });
+}
+
+export async function withCatalogueReservation(operation, ids, inputs, apply) {
+  const { CATALOGUE_SOURCE_MUTATION_ORIGIN: endpoint, CATALOGUE_SOURCE_MUTATION_MAINTENANCE_PROOF: proof,
+    CATALOGUE_SOURCE_MUTATION_MAINTENANCE_ACTOR: actorId } = process.env;
+  const origin = new URL(endpoint ?? "");
+  if (origin.protocol !== "https:" || origin.origin !== endpoint || !/^[a-f0-9]{64}$/.test(proof ?? "") ||
+      !uuid.test(actorId ?? "")) throw Error("Catalogue maintenance bridge is unconfigured");
+  const url = new URL("/internal/source/maintenance-mutation", origin);
+  const command = commandFor(operation, actorId, ids, inputs);
+  const expectedDigest = hash({ actor: actorId, payload: command.payloadSha256, targets: command.targets });
+  const { intent } = await send(url, proof, command, "reserve");
+  if (intent?.id !== command.id || intent.actor !== actorId || intent.digest !== expectedDigest) {
+    throw Error("Catalogue maintenance reservation does not match the requested intent");
+  }
+
+  const bound = { id: command.id, actor: actorId, digest: expectedDigest, targets: command.targets };
+  let writeFailure;
+  try {
+    await apply(bound, "committed");
+  } catch (error) {
+    writeFailure = error;
+    // A previously committed transaction wins against cancellation for the
+    // same command, including if the source response was interrupted.
+    await apply(bound, "cancelled");
+  }
+  const receipt = await send(url, proof, command, "settle");
+  if (receipt.commandId !== command.id || receipt.outcome !== "committed") {
+    throw writeFailure ?? Error("Catalogue maintenance command did not commit");
+  }
+  return receipt.result;
+}
