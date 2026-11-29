@@ -1,6 +1,6 @@
 import { appendFileSync, readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
-import { externalOwns, matchesSlot, maxSlotAgeMs, parsePlan, parseUtcMinute, slots } from "./slots.mjs";
+import { externalOwns, hourlyPlayersCron, matchesSlot, maxSlotAgeMs, parsePlan, parseUtcMinute, recoveryPlayerSlots, slots } from "./slots.mjs";
 
 const allowedJobs = new Set(Object.values(slots).map(([job]) => job));
 const requiredRepo = "Yogesh-VG0/VerdictGames";
@@ -29,6 +29,7 @@ export async function resolveMaintenance(env, event, now = Date.now(), lookupRun
   const plan = parsePlan(env.CATALOGUE_EXTERNAL_CRON_PLAN);
   let cron;
   let slot;
+  let recoverySlot;
   if (dispatch && mode === "external_cron") {
     if (!/^\d+$/.test(schedulerId) || actor !== schedulerId || (event.inputs?.job && event.inputs.job !== "automatic-slot") ||
         (event.inputs?.review_limit && event.inputs.review_limit !== "25") ||
@@ -42,7 +43,11 @@ export async function resolveMaintenance(env, event, now = Date.now(), lookupRun
     cron = plan?.schedules.find(schedule => matchesSlot(schedule, slot) && externalOwns(plan, schedule, slot));
   } else if (env.GITHUB_EVENT_NAME === "schedule") {
     cron = event.schedule;
-    if (plan?.schedules.includes(cron)) {
+    const handoff = plan?.schedules.includes(cron);
+    const candidates = cron === hourlyPlayersCron && !handoff
+      ? recoveryPlayerSlots(env.CATALOGUE_RECOVERY_PLAYER_ROTATION_WINDOW)
+        .filter(candidate => now >= candidate && now - candidate <= maxSlotAgeMs) : [];
+    if (handoff) {
       const createdAt = await lookupRunTime(env);
       if (!(now - createdAt >= 0 && now - createdAt <= maxSlotAgeMs)) {
         return { reason: "Scheduled delivery is outside the handoff window." };
@@ -57,13 +62,22 @@ export async function resolveMaintenance(env, event, now = Date.now(), lookupRun
       if (slot === undefined || externalOwns(plan, cron, slot)) {
         return { reason: "No recent native-owned slot was found for this schedule." };
       }
+    } else if (candidates.length) {
+      try {
+        const createdAt = await lookupRunTime(env);
+        recoverySlot = candidates.find(candidate => createdAt >= candidate && createdAt <= now);
+        slot = recoverySlot;
+      } catch {
+        // The ordinary native job can still run at its full cap.
+      }
     }
   }
 
   if (!cron || !Object.hasOwn(slots, cron)) return { reason: "Automatic source or slot is not approved." };
   const [job, gate] = slots[cron];
   if (gate && env[gate] !== "true") return { reason: `Automatic ${job} is disabled.` };
-  return { job, slot: slot === undefined ? undefined : new Date(slot).toISOString() };
+  return { job, slot: slot === undefined ? undefined : new Date(slot).toISOString(),
+    ...(recoverySlot !== undefined && { recoverySlot: new Date(recoverySlot).toISOString() }) };
 }
 
 async function githubRunCreatedAt(env) {
@@ -82,8 +96,8 @@ async function githubRunCreatedAt(env) {
 
 async function main() {
   const event = JSON.parse(readFileSync(process.env.GITHUB_EVENT_PATH, "utf8"));
-  const { job, slot, reason } = await resolveMaintenance(process.env, event);
-  appendFileSync(process.env.GITHUB_OUTPUT, `job=${job ?? ""}\nslot=${slot ?? ""}\n`);
+  const { job, slot, recoverySlot, reason } = await resolveMaintenance(process.env, event);
+  appendFileSync(process.env.GITHUB_OUTPUT, `job=${job ?? ""}\nslot=${slot ?? ""}\nrecovery_slot=${recoverySlot ?? ""}\n`);
   appendFileSync(process.env.GITHUB_STEP_SUMMARY, job ? `### Running \`${job}\`\n` : `${reason}\n`);
 }
 

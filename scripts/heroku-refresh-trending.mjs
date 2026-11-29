@@ -195,7 +195,12 @@ try {
 // Refresh a fixed-size batch without fetching global charts or ingesting games.
 const playerBatch = USE_BATCHED_OBSERVATIONS
   ? await readSteamPlayerBatch(sql, { playersOnly: PLAYERS_ONLY })
-  : await readLegacySteamPlayerBatch(sql);
+  : await readLegacySteamPlayerBatch(sql, {
+    playersOnly: PLAYERS_ONLY,
+    eventName: process.env.GITHUB_EVENT_NAME,
+    recoveryWindow: process.env.CATALOGUE_RECOVERY_PLAYER_ROTATION_WINDOW,
+    recoverySlot: process.env.CATALOGUE_RECOVERY_PLAYER_SLOT,
+  });
 const { rows: steamGames, cursor } = playerBatch;
 const steamGroups = groupSteamPlayerRows(steamGames);
 console.log(`  ${steamGroups.length} unique Steam player-count requests`);

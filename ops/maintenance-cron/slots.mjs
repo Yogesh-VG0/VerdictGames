@@ -1,10 +1,11 @@
 export const workflowCron = "9,13,17,23,29,37,43,47,51,53,57 * * * *";
 export const maxSlotAgeMs = 30 * 60_000;
+export const hourlyPlayersCron = "13 1-11,13-23 * * *";
 export const slots = {
   "17 0,12 * * *": ["refresh-trending"],
   "37 3 * * *": ["discover-standard"],
   "47 6 * * *": ["re-enrich"],
-  "13 1-11,13-23 * * *": ["refresh-player-counts", "CATALOGUE_PLAYER_CRON_ENABLED"],
+  [hourlyPlayersCron]: ["refresh-player-counts", "CATALOGUE_PLAYER_CRON_ENABLED"],
   "43 4 * * 1,4": ["refresh-steam-reviews", "CATALOGUE_REVIEW_CRON_ENABLED"],
   "23 2 * * 6": ["seed-curated-lists", "CATALOGUE_CURATED_CRON_ENABLED"],
   "29 5 * * 2": ["backfill-mobile-android", "CATALOGUE_MOBILE_CRON_ENABLED"],
@@ -41,6 +42,15 @@ export function matchesSlot(cron, timestamp) {
   const [minute, hour, , , day] = cron.split(" ");
   return matchesField(minute, date.getUTCMinutes()) &&
     matchesField(hour, date.getUTCHours()) && matchesField(day, date.getUTCDay());
+}
+
+export function recoveryPlayerSlots(value) {
+  if (typeof value !== "string" || value.length > 60) return [];
+  const [first, second, extra] = value.split("/").map(parseUtcMinute);
+  if (extra !== undefined || !Number.isFinite(first) || !Number.isFinite(second) ||
+      !matchesSlot(hourlyPlayersCron, first) || !matchesSlot(hourlyPlayersCron, second) ||
+      ![60, 120].includes((second - first) / 60_000)) return [];
+  return [first, second];
 }
 
 export function parsePlan(value) {

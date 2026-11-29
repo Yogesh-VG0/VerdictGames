@@ -31,6 +31,25 @@ test("maintains every native schedule and checks every automatic job gate", asyn
   assert.equal((await resolveMaintenance({ ...native, CATALOGUE_CRON_ENABLED: "false" }, { schedule: essential }, now)).job, undefined);
 });
 
+test("resolves only the two approved native recovery slots for an ordinary durable claim", async () => {
+  const first = "2026-11-25T07:13:00.000Z";
+  const second = "2026-11-25T08:13:00.000Z";
+  const env = { ...native, CATALOGUE_PLAYER_CRON_ENABLED: "true",
+    CATALOGUE_RECOVERY_PLAYER_ROTATION_WINDOW: first + "/" + second };
+  for (const expected of [first, second]) {
+    const current = Date.parse(expected) + 60_000;
+    assert.deepEqual(await resolveMaintenance(env, { schedule: player }, current, async () => current),
+      { job: "refresh-player-counts", slot: expected, recoverySlot: expected });
+  }
+  const expired = Date.parse(second) + 31 * 60_000;
+  assert.deepEqual(await resolveMaintenance(env, { schedule: player }, expired),
+    { job: "refresh-player-counts", slot: undefined });
+  const current = Date.parse(first) + 60_000;
+  assert.deepEqual(await resolveMaintenance(env, { schedule: player }, current, async () => { throw Error("lookup"); }),
+    { job: "refresh-player-counts", slot: undefined });
+  assert.equal((await resolveMaintenance(env, { schedule: essential }, current)).recoverySlot, undefined);
+});
+
 test("selects exact UTC weekdays and keeps Worker trigger minutes aligned", () => {
   const start = Date.parse("2026-11-22T00:00:00Z");
   let matched = 0;

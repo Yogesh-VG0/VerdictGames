@@ -155,6 +155,7 @@ jobs:
     outputs:
       job: ${{ steps.resolve.outputs.job }}
       slot: ${{ steps.resolve.outputs.slot }}
+      recovery_slot: ${{ steps.resolve.outputs.recovery_slot }}
     steps:
       - name: Check out repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -175,6 +176,7 @@ jobs:
           CATALOGUE_MANUAL_OPERATOR_IDS: ${{ vars.CATALOGUE_MANUAL_OPERATOR_IDS }}
           CATALOGUE_CRON_ENABLED: ${{ vars.CATALOGUE_CRON_ENABLED }}
           CATALOGUE_PLAYER_CRON_ENABLED: ${{ vars.CATALOGUE_PLAYER_CRON_ENABLED }}
+          CATALOGUE_RECOVERY_PLAYER_ROTATION_WINDOW: ${{ vars.CATALOGUE_RECOVERY_PLAYER_ROTATION_WINDOW }}
           CATALOGUE_REVIEW_CRON_ENABLED: ${{ vars.CATALOGUE_REVIEW_CRON_ENABLED }}
           CATALOGUE_CURATED_CRON_ENABLED: ${{ vars.CATALOGUE_CURATED_CRON_ENABLED }}
           CATALOGUE_MOBILE_CRON_ENABLED: ${{ vars.CATALOGUE_MOBILE_CRON_ENABLED }}
@@ -305,6 +307,8 @@ jobs:
           SCHEDULER_DB_IDLE_TIMEOUT_SECONDS: "30"
           # One connection remains available while the session advisory lock is held.
           SCHEDULER_INGEST_CONCURRENCY: "1"
+          CATALOGUE_RECOVERY_PLAYER_ROTATION_WINDOW: ${{ vars.CATALOGUE_RECOVERY_PLAYER_ROTATION_WINDOW }}
+          CATALOGUE_RECOVERY_PLAYER_SLOT: ${{ needs.resolve.outputs.recovery_slot }}
         run: |
           export NODE_OPTIONS="--import=./scripts/lib/maintenance-provider-budget.mjs"
           case "$JOB" in

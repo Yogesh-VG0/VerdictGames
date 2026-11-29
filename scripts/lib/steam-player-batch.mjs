@@ -1,9 +1,16 @@
+import { isFreshSlot, parseUtcMinute, recoveryPlayerSlots } from "../../ops/maintenance-cron/slots.mjs";
+
 const PRIORITY_LIMIT = 12;
 const PRIORITY_POOL_LIMIT = 36;
 const ANCHOR_LIMIT = 6;
 const PRIORITY_REFRESH_AGE_MS = 4 * 60 * 60 * 1000;
 const ROTATION_LIMIT = 24;
 const EMPTY_CURSOR = "00000000-0000-0000-0000-000000000000";
+
+export function legacySteamRotationLimit({ playersOnly, eventName, recoveryWindow, recoverySlot, now = Date.now() }) {
+  return playersOnly && eventName === "schedule" && isFreshSlot(recoverySlot, now) &&
+    recoveryPlayerSlots(recoveryWindow).includes(parseUtcMinute(recoverySlot)) ? 12 : ROTATION_LIMIT;
+}
 
 export function observedSteamPlayers(payload) {
   const { result, player_count: count } = payload?.response ?? {};
@@ -109,7 +116,8 @@ export async function readSteamPlayerBatch(sql, { playersOnly = false, now = Dat
   };
 }
 
-export async function readLegacySteamPlayerBatch(sql) {
+export async function readLegacySteamPlayerBatch(sql, options = {}) {
+  const limit = legacySteamRotationLimit(options);
   const priority = await sql`
     SELECT id, title, steam_app_id FROM public.games
     WHERE steam_app_id > 0 AND (trending IS TRUE OR is_featured_manual IS TRUE OR current_players >= 1000)
@@ -126,9 +134,9 @@ export async function readLegacySteamPlayerBatch(sql) {
   const rotating = await sql`
     SELECT id, title, steam_app_id FROM public.games
     WHERE steam_app_id > 0 AND id > ${cursor}::uuid AND id <> ALL(${priorityIds}::uuid[])
-    ORDER BY id LIMIT ${ROTATION_LIMIT}
+    ORDER BY id LIMIT ${limit}
   `;
-  const remaining = ROTATION_LIMIT - rotating.length;
+  const remaining = limit - rotating.length;
   const wrapped = remaining > 0 && cursor !== EMPTY_CURSOR ? await sql`
     SELECT id, title, steam_app_id FROM public.games
     WHERE steam_app_id > 0 AND id <= ${cursor}::uuid AND id <> ALL(${priorityIds}::uuid[])
