@@ -1,0 +1,155 @@
+{
+  "historicalIdentitySource": "8986bf82e07710fca8dbe759689f6f502d73303c7f8722fb2db6dd5754e37e59",
+  "games": [
+    {
+      "id": "f02378ff-49b1-4a94-8845-4767525e440a",
+      "slug": "antonblast",
+      "igdb_id": 201752
+    },
+    {
+      "id": "64750f88-445a-42b0-a8f3-f6c24cb091c1",
+      "slug": "balatro",
+      "igdb_id": 251833
+    },
+    {
+      "id": "95d35e79-91ee-49fa-a51d-6591981a17db",
+      "slug": "black-myth-wukong",
+      "igdb_id": 136879
+    },
+    {
+      "id": "38e3ae26-c0f1-4711-aa54-225010322377",
+      "slug": "carimara-beneath-the-forlorn-limbs",
+      "igdb_id": 339618
+    },
+    {
+      "id": "3bd6d396-e642-4cef-817e-3103d6e3936b",
+      "slug": "cat-quest-iii",
+      "igdb_id": 250622
+    },
+    {
+      "id": "4b441586-be3a-49fe-9d46-ff8e8adc6db7",
+      "slug": "clair-obscur-expedition-33",
+      "igdb_id": 305152
+    },
+    {
+      "id": "1032f35d-baa5-4dfd-8937-d840892607cd",
+      "slug": "cult-of-the-lamb",
+      "igdb_id": 165351
+    },
+    {
+      "id": "cea15f75-0d13-4af9-b35a-492559771429",
+      "slug": "dishonored",
+      "igdb_id": 533
+    },
+    {
+      "id": "cfe32e8d-ce80-4a42-ab24-d3f99d478818",
+      "slug": "dispatch",
+      "igdb_id": 339997
+    },
+    {
+      "id": "64792433-6842-41bf-9325-4e5c89bd3642",
+      "slug": "dredge",
+      "igdb_id": 164867
+    },
+    {
+      "id": "ee45fa95-a383-410b-a0b4-2da1d03fc19d",
+      "slug": "five-nights-at-freddys-into-the-pit",
+      "igdb_id": 283679
+    },
+    {
+      "id": "77f8fd50-f942-4f17-96be-53c15282f4e4",
+      "slug": "hades-ii",
+      "igdb_id": 228525
+    },
+    {
+      "id": "5bc220ee-a134-48c1-85d6-80e842ed83d6",
+      "slug": "hrot",
+      "igdb_id": 135478
+    },
+    {
+      "id": "9ea5ce16-473c-43cf-8398-399e76accdda",
+      "slug": "i-am-your-beast",
+      "igdb_id": 305180
+    },
+    {
+      "id": "94cc3b94-d7a7-4c9e-aadf-2fcaa0cca910",
+      "slug": "keep-driving",
+      "igdb_id": 310904
+    },
+    {
+      "id": "8a5db832-3165-49e9-a0b2-4afe70c250cd",
+      "slug": "little-kitty-big-city",
+      "igdb_id": 145937
+    },
+    {
+      "id": "fb4b03df-5af0-48f5-b383-b04104f37c39",
+      "slug": "look-outside",
+      "igdb_id": 328140
+    },
+    {
+      "id": "12100b9f-e810-425d-8b03-e4ff478aa4b1",
+      "slug": "marvels-spider-man-remastered",
+      "igdb_id": 138949
+    },
+    {
+      "id": "848c5f4b-805e-45e5-9a7c-469019b3e918",
+      "slug": "minishoot-adventures",
+      "igdb_id": 191761
+    },
+    {
+      "id": "92003c28-8cfc-43a5-94b7-bf7180250744",
+      "slug": "mouthwashing",
+      "igdb_id": 264410
+    },
+    {
+      "id": "c212f220-0827-41f7-bb84-9f65c5499f71",
+      "slug": "mullet-madjack",
+      "igdb_id": 252445
+    },
+    {
+      "id": "e2fa9931-2752-4ab3-bb20-380880103c09",
+      "slug": "resident-evil-2",
+      "igdb_id": 210710
+    },
+    {
+      "id": "583dc82d-2f27-4f86-abe4-4bb0032b7b0f",
+      "slug": "resident-evil-4",
+      "igdb_id": 145191
+    },
+    {
+      "id": "9228b5ab-7768-4334-971d-a4f9b2800767",
+      "slug": "rustys-retirement",
+      "igdb_id": 278251
+    },
+    {
+      "id": "b472dc09-fbd5-48f9-a324-3ab25170ff5c",
+      "slug": "satisfactory",
+      "igdb_id": 90558
+    },
+    {
+      "id": "d649af99-c927-429f-9399-affb8eeac6ef",
+      "slug": "signalis",
+      "igdb_id": 103244
+    },
+    {
+      "id": "261e14f0-80a5-491a-b2f1-948fd6b401fc",
+      "slug": "silent-hill-2",
+      "igdb_id": 222485
+    },
+    {
+      "id": "93466d59-e143-4fb4-8200-ea7ac61b9dd2",
+      "slug": "thank-goodness-youre-here",
+      "igdb_id": 262538
+    },
+    {
+      "id": "06f5d4ed-3f9b-4512-b3bb-b965b22e9d57",
+      "slug": "trails-in-the-sky-1st-chapter",
+      "igdb_id": 351131
+    },
+    {
+      "id": "48ce4b02-90b1-45d0-b41f-f041e5182790",
+      "slug": "wandering-sword",
+      "igdb_id": 202696
+    }
+  ]
+}

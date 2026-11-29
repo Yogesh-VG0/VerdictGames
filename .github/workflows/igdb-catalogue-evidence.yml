@@ -1,0 +1,35 @@
+name: Bounded IGDB catalogue evidence
+on:
+  push:
+    branches: [ops/igdb-evidence-cc03ca6]
+    paths:
+      - 'ops/igdb-evidence/**'
+      - '.github/workflows/igdb-catalogue-evidence.yml'
+permissions:
+  contents: read
+concurrency:
+  group: igdb-catalogue-evidence
+  cancel-in-progress: false
+jobs:
+  collect:
+    if: github.repository == 'Yogesh-VG0/VerdictGames' && github.actor == github.repository_owner
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Collect exact ID evidence
+        env:
+          TWITCH_CLIENT_ID: ${{ secrets.TWITCH_CLIENT_ID }}
+          TWITCH_CLIENT_SECRET: ${{ secrets.TWITCH_CLIENT_SECRET }}
+        run: >-
+          node ops/igdb-evidence/collector.mjs ops/igdb-evidence/targets.json
+          0c8e876e767c194add1f7800ed62542b673423ecb91daee364592ba7c498d85f
+          "${RUNNER_TEMP}/igdb-evidence.json" --metadata
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: igdb-exact-id-evidence
+          path: ${{ runner.temp }}/igdb-evidence.json
+          retention-days: 7
+          if-no-files-found: error
