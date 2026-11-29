@@ -970,6 +970,11 @@ export interface Database {
     };
     Views: Record<string, never>;
     Functions: {
+      apply_reserved_catalogue_ingest: {
+        Args: { p_id: string; p_actor: string; p_digest: string; p_game: string; p_slug: string;
+          p_revision: string; p_patch: Json; p_outcome: string };
+        Returns: boolean;
+      };
       read_certified_sitemap: { Args: Record<string, never>; Returns: Json };
       newest_browse_ids: {
         Args: { p_day: string; p_reviewed_slugs: string[] };

@@ -19,6 +19,7 @@ import { fetchSteamReviews } from "../../src/lib/external/steam-reviews-api.mjs"
 import { chooseEnrichedHeader } from './artwork-quality.mjs';
 import { matchedIgdbArtwork, preferExistingCover, reviewedHeroArtwork, selectLandscapeArtwork, steamLibraryHeroAsset, verifiedSteamLibraryHero } from '../../src/lib/utils/artwork-policy.mjs';
 import { refreshIgdbCatalogue } from './igdb-fallback.mjs';
+import { runCatalogueWrite } from './guarded-catalogue-write.mjs';
 import { hltbPlaytimeFields, selectHltbPlaytime } from "../../src/lib/external/hltb-playtime.mjs";
 import {igdbVerifiedReleaseFields} from '../../src/lib/external/igdb-record.mjs';
 import {steamVerifiedFullRelease} from '../../src/lib/external/steam-release-evidence.mjs';
@@ -717,7 +718,8 @@ export async function ingestGameDirect(sql, query, options = {}) {
     // Fetch current editorial values to check which ones are already set
     const [cur] = await sql`SELECT ${sql(["title","subtitle","description","cover_image",
       "screenshots","pros","cons","verdict_summary","performance_notes","monetization_notes",
-      "monetization","developer","publisher","media_source"])} FROM games WHERE id = ${existing.id}`;
+      "monetization","developer","publisher","media_source"])}, updated_at::text AS write_revision
+      FROM games WHERE id = ${existing.id}`;
 
     const upd = {};
     for (const [key, val] of Object.entries(rec)) {
@@ -762,12 +764,21 @@ export async function ingestGameDirect(sql, query, options = {}) {
     delete upd.peak_players_24h;
     if (cur?.cover_image && !Object.hasOwn(upd, 'cover_image')) upd.media_source = cur.media_source;
 
-    if (header && header !== existing.header_image) {
-      await sql`UPDATE games SET ${sql(upd)}, header_image = CASE WHEN header_image IS NOT DISTINCT FROM ${existing.header_image}
-        AND (is_featured_manual IS NOT TRUE OR NULLIF(header_image, '') IS NULL)
-        THEN ${header} ELSE header_image END WHERE id = ${existing.id}`;
-    } else if (Object.keys(upd).length > 0) {
-      await sql`UPDATE games SET ${sql(upd)} WHERE id = ${existing.id}`;
+    const updateHeader = header && header !== existing.header_image;
+    if (updateHeader || Object.keys(upd).length > 0) {
+      const guarded = process.env.CATALOGUE_SOURCE_MUTATION_GUARD === "1";
+      const affected = await runCatalogueWrite(sql, "provider-ingest", async (tx, register) => {
+        register([existing.id], [cur?.write_revision, upd, updateHeader, existing.header_image]);
+        const revision = guarded ? tx` AND updated_at = ${cur?.write_revision ?? null}::timestamptz` : tx``;
+        const result = updateHeader
+          ? await tx`UPDATE games SET ${tx(upd)}, header_image = CASE WHEN header_image IS NOT DISTINCT FROM ${existing.header_image}
+              AND (is_featured_manual IS NOT TRUE OR NULLIF(header_image, '') IS NULL)
+              THEN ${header} ELSE header_image END WHERE id = ${existing.id}${revision}`
+          : await tx`UPDATE games SET ${tx(upd)} WHERE id = ${existing.id}${revision}`;
+        if (guarded && result.count !== 1) throw Error("Provider ingest game changed before source commit");
+        return result.count;
+      }, { transaction: false });
+      if (guarded && affected !== 1) throw Error("Provider ingest game update could not be confirmed");
     }
     gameId = existing.id;
   } else {

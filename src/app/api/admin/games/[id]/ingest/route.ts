@@ -1,7 +1,9 @@
 import { NextRequest } from "next/server";
-import { jsonOk, jsonError } from "@/lib/api/response";
+import { jsonOk, jsonError, jsonUnavailable } from "@/lib/api/response";
 import { requireAdmin } from "@/lib/admin";
 import { writeAuditLog } from "@/lib/auditLog";
+import { updateGuardedGame } from "@/lib/services/source-game-mutation";
+import type { GameRow } from "@/lib/supabase/types";
 
 export async function POST(
   request: NextRequest,
@@ -25,6 +27,20 @@ export async function POST(
   try {
     const { getServerSupabase } = await import("@/lib/supabase/server");
     const supabase = getServerSupabase();
+    const guarded = process.env.CATALOGUE_SOURCE_MUTATION_GUARD === "1";
+    async function applyProviderUpdate(patch: Record<string, unknown>, snapshot: unknown, reason: string) {
+      if (!guarded) {
+        const { error } = await supabase.from("games").update({ ...patch, updated_at: new Date().toISOString() })
+          .eq("id", id);
+        return { guarded: false, error: error?.message && jsonError("Database update failed: " + error.message, 500) };
+      }
+      const current = snapshot as Pick<GameRow, "slug" | "updated_at"> | null;
+      if (!current) return { error: jsonError("Game changed. Reload before refreshing.", 409) };
+      const result = await updateGuardedGame(supabase, id, user?.profileId ?? "", current, current, patch, reason);
+      if (result.status === 409) return { error: jsonError("Game changed. Reload before refreshing.", 409) };
+      if (result.status !== 200) return { error: jsonUnavailable("Provider update could not be confirmed") };
+      return { guarded: result.guarded };
+    }
 
     const { data: game } = await supabase
       .from("games")
@@ -73,15 +89,11 @@ export async function POST(
         // Fetch old values for audit diff
         const { data: oldGame } = await supabase.from("games").select("*").eq("id", id).maybeSingle();
 
-        igdbUpdates.updated_at = new Date().toISOString();
-        // eslint-disable-next-line @typescript-eslint/no-explicit-any
-        const { error: updateError } = await (supabase.from("games") as any).update(igdbUpdates).eq("id", id);
-        if (updateError) {
-          return jsonError(`IGDB data fetched but DB update failed: ${updateError.message}`, 500);
-        }
+        const write = await applyProviderUpdate(igdbUpdates, oldGame, `IGDB reingest: ${igdbMatch.name}`);
+        if (write.error) return write.error;
 
         // Write audit log for reingest changes
-        if (oldGame) {
+        if (oldGame && !write.guarded) {
           // eslint-disable-next-line @typescript-eslint/no-explicit-any
           const fieldChanges: Record<string, { old: any; new: any }> = {};
           for (const key of fieldsToUpdate) {
@@ -190,15 +202,11 @@ export async function POST(
         // Fetch old values for audit diff
         const { data: oldGame } = await supabase.from("games").select("*").eq("id", id).maybeSingle();
 
-        rawgUpdates.updated_at = new Date().toISOString();
-        // eslint-disable-next-line @typescript-eslint/no-explicit-any
-        const { error: updateError } = await (supabase.from("games") as any).update(rawgUpdates).eq("id", id);
-        if (updateError) {
-          return jsonError(`RAWG data fetched but DB update failed: ${updateError.message}`, 500);
-        }
+        const write = await applyProviderUpdate(rawgUpdates, oldGame, `RAWG reingest: ${best.name}`);
+        if (write.error) return write.error;
 
         // Write audit log for reingest changes
-        if (oldGame) {
+        if (oldGame && !write.guarded) {
           // eslint-disable-next-line @typescript-eslint/no-explicit-any
           const fieldChanges: Record<string, { old: any; new: any }> = {};
           for (const key of rawgFieldsToUpdate) {
@@ -313,13 +321,11 @@ export async function POST(
       const gpFieldsToUpdate = Object.keys(gpUpdates).filter(k => k !== "updated_at");
 
       if (gpFieldsToUpdate.length > 0) {
-        gpUpdates.updated_at = new Date().toISOString();
-        // eslint-disable-next-line @typescript-eslint/no-explicit-any
-        const { error: updateError } = await (supabase.from("games") as any).update(gpUpdates).eq("id", id);
-        if (updateError) return jsonError(`Google Play data fetched but DB update failed: ${updateError.message}`, 500);
+        const write = await applyProviderUpdate(gpUpdates, cur, `Google Play reingest: ${app.title} (${app.appId})`);
+        if (write.error) return write.error;
 
         // Audit log
-        if (cur) {
+        if (cur && !write.guarded) {
           // eslint-disable-next-line @typescript-eslint/no-explicit-any
           const fieldChanges: Record<string, { old: any; new: any }> = {};
           for (const key of gpFieldsToUpdate) {
@@ -448,13 +454,11 @@ export async function POST(
       const asFieldsToUpdate = Object.keys(asUpdates).filter(k => k !== "updated_at");
 
       if (asFieldsToUpdate.length > 0) {
-        asUpdates.updated_at = new Date().toISOString();
-        // eslint-disable-next-line @typescript-eslint/no-explicit-any
-        const { error: updateError } = await (supabase.from("games") as any).update(asUpdates).eq("id", id);
-        if (updateError) return jsonError(`App Store data fetched but DB update failed: ${updateError.message}`, 500);
+        const write = await applyProviderUpdate(asUpdates, cur, `App Store reingest: ${app.trackName} (${app.trackId})`);
+        if (write.error) return write.error;
 
         // Audit log
-        if (cur) {
+        if (cur && !write.guarded) {
           // eslint-disable-next-line @typescript-eslint/no-explicit-any
           const fieldChanges: Record<string, { old: any; new: any }> = {};
           for (const key of asFieldsToUpdate) {
@@ -547,7 +551,7 @@ export async function POST(
           const gpApp = await getGooglePlayApp(gpAppId);
           if (gpApp) {
             // eslint-disable-next-line @typescript-eslint/no-explicit-any
-            const gpUpdates: Record<string, any> = { play_store_url: gpApp.url, updated_at: new Date().toISOString() };
+            const gpUpdates: Record<string, any> = { play_store_url: gpApp.url };
             const { data: cur } = await supabase.from("games").select("*").eq("id", id).maybeSingle();
             const curData = cur as Record<string, unknown> | null;
             const curPlatforms = (curData?.platforms as string[]) ?? [];
@@ -574,8 +578,8 @@ export async function POST(
               gpUpdates.is_free = gpApp.free;
             }
             
-            // eslint-disable-next-line @typescript-eslint/no-explicit-any
-            await (supabase.from("games") as any).update(gpUpdates).eq("id", id);
+            const write = await applyProviderUpdate(gpUpdates, cur, `Google Play reingest: ${gpApp.title} (${gpApp.appId})`);
+            if (write.error) throw new Error("Google Play game update could not be confirmed");
             try {
               // eslint-disable-next-line @typescript-eslint/no-explicit-any
               await (supabase.from("mobile_store_listings") as any).upsert({
@@ -618,7 +622,7 @@ export async function POST(
           const asApp = await lookupAppStoreById(trackId);
           if (asApp) {
             // eslint-disable-next-line @typescript-eslint/no-explicit-any
-            const asUpdates: Record<string, any> = { updated_at: new Date().toISOString() };
+            const asUpdates: Record<string, any> = {};
             const { data: cur } = await supabase.from("games").select("*").eq("id", id).maybeSingle();
             const curData = cur as Record<string, unknown> | null;
             const curPlatforms = (curData?.platforms as string[]) ?? [];
@@ -639,8 +643,10 @@ export async function POST(
               if (asApp.releaseDate) asUpdates.release_date = asApp.releaseDate.split("T")[0];
             }
             
-            // eslint-disable-next-line @typescript-eslint/no-explicit-any
-            await (supabase.from("games") as any).update(asUpdates).eq("id", id);
+            if (Object.keys(asUpdates).length) {
+              const write = await applyProviderUpdate(asUpdates, cur, `App Store reingest: ${asApp.trackName} (${asApp.trackId})`);
+              if (write.error) throw new Error("App Store game update could not be confirmed");
+            }
             try {
               // eslint-disable-next-line @typescript-eslint/no-explicit-any
               await (supabase.from("mobile_store_listings") as any).upsert({

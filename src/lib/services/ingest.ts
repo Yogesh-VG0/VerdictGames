@@ -18,7 +18,9 @@
  */
 
 import { withVerifiedEditorialModes } from '@/lib/utils/editorial-eligibility.mjs';
+import { withCatalogueReservation } from "../../../scripts/lib/guarded-catalogue-write.mjs";
 import { getServerSupabase } from "../supabase/server";
+import type { Database, Json } from "../supabase/types";
 import {
   searchRawg,
   getRawgGame,
@@ -187,11 +189,11 @@ export async function ingestGame(options: IngestOptions): Promise<IngestResult> 
   // ── Step 2: Check if game already exists ──
   const { data: existing } = await supabase
     .from("games")
-    .select("id, slug, cover_image, header_image, media_source, release_status, igdb_id, rawg_id, steam_app_id, is_featured_manual")
+    .select("id, slug, updated_at, cover_image, header_image, media_source, release_status, igdb_id, rawg_id, steam_app_id, is_featured_manual")
     .or(`slug.eq.${slug},rawg_id.eq.${bestMatch.id}`)
     .maybeSingle()
     .overrideTypes<{
-      id: string; slug: string; cover_image: string; header_image: string | null;
+      id: string; slug: string; updated_at: string; cover_image: string; header_image: string | null;
       media_source: string | null; release_status: string | null; igdb_id: number | null;
       rawg_id: number | null; steam_app_id: number | null; is_featured_manual: boolean;
     } | null, { merge: false }>();
@@ -521,7 +523,34 @@ export async function ingestGame(options: IngestOptions): Promise<IngestResult> 
   // ── Step 12: Upsert game ──
   let gameId: string;
 
-  if (existing && forceRefresh) {
+  const guarded = process.env.CATALOGUE_SOURCE_MUTATION_GUARD === "1";
+  if (existing && forceRefresh && guarded) {
+    // Keep the canonical identity pinned. A rename has a separate guarded
+    // command. The same revision protects manual artwork and metadata edits.
+    const patch: Partial<typeof gameRecord> = { ...gameRecord };
+    delete patch.slug;
+    if (!patch.header_image || patch.header_image === existing.header_image) delete patch.header_image;
+    const { data, error } = await supabase.from("games").update(patch as Database["public"]["Tables"]["games"]["Update"])
+      .eq("id", existing.id).eq("slug", existing.slug).eq("updated_at", existing.updated_at)
+      .select("id").maybeSingle();
+    if (error?.code === "VG001") {
+      const result = await withCatalogueReservation("server-provider-ingest", [existing.id],
+        [existing.slug, existing.updated_at, patch], async (
+          intent: { id: string; actor: string; digest: string }, outcome: "committed" | "cancelled",
+        ) => {
+          const { error } = await supabase.rpc("apply_reserved_catalogue_ingest", {
+            p_id: intent.id, p_actor: intent.actor, p_digest: intent.digest, p_game: existing.id,
+            p_slug: existing.slug, p_revision: existing.updated_at, p_patch: patch as Json, p_outcome: outcome,
+          });
+          if (error) throw Error("Reserved provider update failed");
+        });
+      if (result !== 1) throw Error("Reserved provider update did not confirm one game");
+    } else if (error || data?.id !== existing.id) {
+      return { success: false, gameId: null, slug: null, alreadyExisted: true,
+        message: "Provider update could not be confirmed against the current game revision." };
+    }
+    gameId = existing.id;
+  } else if (existing && forceRefresh) {
     const { header_image, ...metadata } = gameRecord;
     // Update existing record
      
@@ -640,7 +669,7 @@ export async function ingestGame(options: IngestOptions): Promise<IngestResult> 
   return {
     success: true,
     gameId,
-    slug,
+    slug: guarded && existing ? existing.slug : slug,
     message: existing
       ? `Game "${fullGame.name}" refreshed successfully.`
       : `Game "${fullGame.name}" ingested successfully.`,
