@@ -7,7 +7,7 @@ jobs:
   recover-sample:
     if: github.ref == 'refs/heads/ops/read-only-recovery-20261129'
     runs-on: ubuntu-latest
-    timeout-minutes: 4
+    timeout-minutes: 185
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -80,9 +80,9 @@ jobs:
             }
           }
           
-          function hostDelta(first, last) {
+          function hostDelta(first, last, minSeconds = 25, maxSeconds = 45) {
             const elapsedSeconds = (Date.parse(last.utc) - Date.parse(first.utc)) / 1000;
-            if (!(elapsedSeconds >= 25 && elapsedSeconds <= 45) ||
+            if (!(elapsedSeconds >= minSeconds && elapsedSeconds <= maxSeconds) ||
                 (first.bootTimeSeconds !== null && first.bootTimeSeconds !== last.bootTimeSeconds)) return null;
             const rates = {};
             for (const name of ['swapInPages', 'swapOutPages', 'majorFaults']) {
@@ -194,6 +194,31 @@ jobs:
             process.exit(0);
           }
           
+          if (process.argv[2] === '--observe-slots') {
+            const slots = process.argv.slice(3).map(value => Date.parse(value));
+            const now = Date.now();
+            if (slots.length !== 3 || slots.some((value, index) => !Number.isFinite(value) || value < now ||
+                value > now + 3 * 60 * 60_000 || (index > 0 && value - slots[index - 1] < 35 * 60_000))) {
+              throw Error('Supply one essential and two upcoming nonoverlapping slot observation windows');
+            }
+            for (const [window, slot] of slots.entries()) {
+              let previous;
+              let firstDatabase;
+              for (const offset of [0, 5, 10, 15, 20, 25, 30]) {
+                await delay(Math.max(0, slot + offset * 60_000 - Date.now()));
+                const [host, db] = await Promise.all([
+                  sampleHost(), offset === 0 || (offset === 30 && !firstDatabase?.error) ? sampleDatabase() : null,
+                ]);
+                if (offset === 0) firstDatabase = db;
+                const { cpu, ...sample } = host;
+                const interval = previous ? hostDelta(previous, host, 270, 330) : null;
+                console.log(JSON.stringify({ window, nominal: new Date(slot).toISOString(), offset, sample, interval, ...(db && { db }) }));
+                previous = host;
+              }
+            }
+            process.exit(0);
+          }
+          
           const hosts = [];
           const database = [];
           for (let index = 0; index < 3; index++) {
@@ -212,4 +237,4 @@ jobs:
           };
           console.log(JSON.stringify(summary, null, 2));
           RECOVERY_SAMPLE
-          node .recovery-sample.mjs --statement-families
+          node .recovery-sample.mjs --observe-slots 2026-11-29T12:16:00Z 2026-11-29T13:12:00Z 2026-11-29T14:12:00Z
