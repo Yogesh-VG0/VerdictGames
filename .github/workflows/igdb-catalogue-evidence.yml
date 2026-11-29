@@ -7,6 +7,7 @@ on:
       - '.github/workflows/igdb-catalogue-evidence.yml'
 permissions:
   contents: read
+  actions: read
 concurrency:
   group: igdb-catalogue-evidence
   cancel-in-progress: false
@@ -19,17 +20,21 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           persist-credentials: false
-      - name: Collect exact ID evidence
+      - name: Restore verified previous result
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh run download 46241196671 --repo "$GITHUB_REPOSITORY" --name igdb-exact-id-evidence --dir "$RUNNER_TEMP/igdb-prior"
+      - name: Collect only due exact ID evidence
         env:
           TWITCH_CLIENT_ID: ${{ secrets.TWITCH_CLIENT_ID }}
           TWITCH_CLIENT_SECRET: ${{ secrets.TWITCH_CLIENT_SECRET }}
         run: >-
-          node ops/igdb-evidence/collector.mjs ops/igdb-evidence/steam-targets.json
-          ef8aedd14cb0fd87579c18db3022f80ff113718a04e777e63078f5f633d12403
-          "${RUNNER_TEMP}/igdb-evidence.json" --resolve-steam
+          node ops/igdb-evidence/collector.mjs ops/igdb-evidence/targets.json
+          8f1f9708b10064824e72f052aa726553510848f7f716941188a0723530514904
+          "${RUNNER_TEMP}/igdb-evidence.json" --metadata-next "${RUNNER_TEMP}/igdb-prior/igdb-evidence.json"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: igdb-missing-id-evidence
+          name: igdb-incremental-evidence
           path: ${{ runner.temp }}/igdb-evidence.json
           retention-days: 7
           if-no-files-found: error

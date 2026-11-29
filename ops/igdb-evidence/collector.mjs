@@ -174,15 +174,16 @@ if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url) 
   const checkedAt = new Date(now).toISOString();
   let targets = slugs;
   let retained = [];
-  const withMetadata = slugs[0] === "--metadata";
-  if (withMetadata) {
+  const withMetadata = slugs[0] === "--metadata" || slugs[0] === "--metadata-next";
+  if (slugs[0] === "--metadata") {
     assert.equal(slugs.length, 1);
     ({ slugs: targets } = nextIgdbPlaytimeBatch(games, null, now));
     assert.equal(targets.length, games.length, "Every reference in the bounded Actions manifest must resolve exactly");
-  } else if (slugs[0] === "--next") {
+  } else if (slugs[0] === "--next" || slugs[0] === "--metadata-next") {
     assert.ok(slugs.length <= 2, "Supply at most one private prior receipt");
     const prior = slugs[1] ? JSON.parse(readFileSync(slugs[1], "utf8")) : null;
-    assert.ok(!prior || prior.published === false && Array.isArray(prior.evidence) && prior.evidence.length <= 20_000,
+    assert.ok(!prior || prior.published === false && Array.isArray(prior.evidence) &&
+      prior.evidence.length <= 20_000 && (!withMetadata || prior.evidence.every(row => Object.hasOwn(row, "igdb"))),
       "Invalid IGDB receipt");
     ({ slugs: targets, retained } = nextIgdbPlaytimeBatch(games, prior, now));
   }
