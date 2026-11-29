@@ -3,6 +3,46 @@ import { createHash } from "node:crypto";
 import { readFileSync, writeFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 
+const inventoryUrl = "https://www.verdict.games/catalogue-igdb.json";
+const maxEvidenceBytes = 16 * 1024 * 1024;
+const sha256 = bytes => createHash("sha256").update(bytes).digest("hex");
+const trustedSeeds = new Set([
+  "0c8e876e767c194add1f7800ed62542b673423ecb91daee364592ba7c498d85f",
+  "8f1f9708b10064824e72f052aa726553510848f7f716941188a0723530514904",
+]);
+
+export async function readCurrentIgdbInventory(request = fetch) {
+  const response = await request(inventoryUrl, { redirect: "error", cache: "no-store", signal: AbortSignal.timeout(8000) });
+  const digest = response.headers.get("X-Verdict-Artifact-Sha256");
+  const generation = response.headers.get("X-Verdict-Generation");
+  if (!response.ok || !/^[a-f0-9]{64}$/.test(digest ?? "") || !/^[a-f0-9]{64}$/.test(generation ?? "") ||
+      !/^application\/json(?:;|$)/i.test(response.headers.get("Content-Type") ?? "") || !response.body) {
+    await response.body?.cancel();
+    throw Error("Certified IGDB inventory unavailable");
+  }
+  const chunks = [];
+  let size = 0;
+  for await (const chunk of response.body) {
+    size += chunk.byteLength;
+    assert.ok(size <= 2 * 1024 * 1024, "Certified IGDB inventory is too large");
+    chunks.push(chunk);
+  }
+  const bytes = Buffer.concat(chunks);
+  assert.equal(sha256(bytes), digest, "Certified IGDB inventory bytes changed");
+  const data = JSON.parse(bytes);
+  const ids = new Set(), slugs = new Set(), providerIds = new Set();
+  assert.ok(Array.isArray(data.games) && data.games.length <= 20_000);
+  for (const row of data.games) {
+    assert.ok(Object.keys(row).length === 3 && /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(row.id) &&
+      /^[a-z0-9-]{1,100}$/.test(row.slug) && Number.isSafeInteger(row.igdb_id) && row.igdb_id > 0 &&
+      !ids.has(row.id) && !slugs.has(row.slug) && !providerIds.has(row.igdb_id), "Unverified IGDB inventory identity");
+    ids.add(row.id);
+    slugs.add(row.slug);
+    providerIds.add(row.igdb_id);
+  }
+  return { data, digest, generation };
+}
+
 function verifiedTargets(games, slugs) {
   const requested = new Set(slugs);
   assert.ok(requested.size === slugs.length && slugs.length >= 1 && slugs.length <= 40, "Invalid playtime batch size");
@@ -154,11 +194,18 @@ export function nextIgdbPlaytimeBatch(games, checkpoint, now) {
 
 if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url) {
   const [source, expected, output, ...slugs] = process.argv.slice(2);
-  assert.ok(source && /^[a-f0-9]{64}$/.test(expected ?? "") && output && slugs.length,
-    "Supply a verified projection, its SHA-256, a new private output path and exact slugs");
-  const bytes = readFileSync(source);
-  assert.equal(createHash("sha256").update(bytes).digest("hex"), expected, "Unverified source projection");
-  const manifest = JSON.parse(bytes);
+  const current = source === "--current";
+  assert.ok(source && (current ? expected === "verify-served-generation" : /^[a-f0-9]{64}$/.test(expected ?? "")) &&
+    output && slugs.length, "Supply a verified projection, its SHA-256, a new private output path and exact slugs");
+  let manifest, digest = expected, generation;
+  if (current) {
+    assert.equal(slugs[0], "--metadata-next", "Current inventory is only available to the bounded rotating selector");
+    ({ data: manifest, digest, generation } = await readCurrentIgdbInventory());
+  } else {
+    const bytes = readFileSync(source);
+    assert.equal(sha256(bytes), expected, "Unverified source projection");
+    manifest = JSON.parse(bytes);
+  }
   if (slugs[0] === "--resolve-steam") {
     assert.equal(slugs.length, 1);
     const evidence = await resolveIgdbSteamTargets({ targets: manifest.targets, clientId: process.env.TWITCH_CLIENT_ID,
@@ -174,6 +221,7 @@ if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url) 
   const checkedAt = new Date(now).toISOString();
   let targets = slugs;
   let retained = [];
+  let prior;
   const withMetadata = slugs[0] === "--metadata" || slugs[0] === "--metadata-next";
   if (slugs[0] === "--metadata") {
     assert.equal(slugs.length, 1);
@@ -181,7 +229,14 @@ if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url) 
     assert.equal(targets.length, games.length, "Every reference in the bounded Actions manifest must resolve exactly");
   } else if (slugs[0] === "--next" || slugs[0] === "--metadata-next") {
     assert.ok(slugs.length <= 2, "Supply at most one private prior receipt");
-    const prior = slugs[1] ? JSON.parse(readFileSync(slugs[1], "utf8")) : null;
+    if (slugs[1]) {
+      const bytes = readFileSync(slugs[1]);
+      assert.ok(bytes.length <= maxEvidenceBytes, "Prior IGDB history exceeds the evidence budget");
+      prior = JSON.parse(bytes);
+      if (current) assert.ok(trustedSeeds.has(prior.sourceSha256) ||
+        (/^[a-f0-9]{64}$/.test(prior.sourceSha256 ?? "") && /^[a-f0-9]{64}$/.test(prior.generation ?? "")),
+      "Prior evidence has no reviewed seed or certified generation");
+    }
     assert.ok(!prior || prior.published === false && Array.isArray(prior.evidence) &&
       prior.evidence.length <= 20_000 && (!withMetadata || prior.evidence.every(row => Object.hasOwn(row, "igdb"))),
       "Invalid IGDB receipt");
@@ -189,11 +244,13 @@ if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url) 
   }
   const checked = targets.length ? await prepareIgdbPlaytime({ games, slugs: targets, clientId: process.env.TWITCH_CLIENT_ID,
     clientSecret: process.env.TWITCH_CLIENT_SECRET, withMetadata }) : [];
-  const byIdentity = new Map(retained.map(row => [row.id + ":" + row.igdbId, row]));
+  const byIdentity = new Map([...(current ? prior?.evidence ?? [] : []), ...retained]
+    .map(row => [row.id + ":" + row.igdbId, row]));
   for (const row of checked) byIdentity.set(row.id + ":" + row.igdbId, { ...row, checkedAt });
   const evidence = [...byIdentity.values()];
-  writeFileSync(output, JSON.stringify({ sourceSha256: expected, checkedAt, evidence,
-    published: false }, null, 2), { flag: "wx", mode: 0o600 });
+  const result = JSON.stringify({ sourceSha256: digest, ...(generation && { generation }), checkedAt, evidence, published: false });
+  assert.ok(evidence.length <= 20_000 && Buffer.byteLength(result) <= maxEvidenceBytes, "IGDB evidence history exceeded its budget");
+  writeFileSync(output, result, { flag: "wx", mode: 0o600 });
   console.log(JSON.stringify({ checked: checked.length, retained: evidence.length,
     withEvidence: checked.filter(row => row.state === "compare-current").length }));
 }

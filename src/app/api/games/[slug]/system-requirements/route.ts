@@ -10,8 +10,10 @@ import { getSteamAppDetails, extractSystemRequirements } from "@/lib/external/st
 import { boundedHomepageRead } from "@/lib/services/homepage-budget";
 import { loadPublicSteamGame } from "@/lib/services/public-steam-game";
 import { gameApiFailureReason } from "@/lib/services/game-api-errors";
+import { createRelatedReadCoalescer } from "@/lib/services/related-read";
 
 export const maxDuration = 10;
+const coalesceAppDetails = createRelatedReadCoalescer<Awaited<ReturnType<typeof getSteamAppDetails>>>();
 
 export async function GET(
   _request: NextRequest,
@@ -25,7 +27,8 @@ export async function GET(
       const game = await loadPublicSteamGame(slug);
       if (!game?.steam_app_id) return jsonOk({ requirements: null });
       stage = "steam-app-details";
-      const appData = await getSteamAppDetails(game.steam_app_id, true);
+      const appId = game.steam_app_id;
+      const appData = await coalesceAppDetails(String(appId), () => getSteamAppDetails(appId, true));
       return jsonOk({
         title: game.title,
         steamAppId: game.steam_app_id,
