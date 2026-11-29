@@ -63,6 +63,68 @@ permissions:
   contents: read
 
 jobs:
+  igdb-evidence:
+    if: >-
+      github.repository == 'Yogesh-VG0/VerdictGames' &&
+      github.ref == 'refs/heads/main' &&
+      github.event_name == 'schedule' &&
+      github.event.schedule == '23 2 * * 6' &&
+      vars.CATALOGUE_CRON_ENABLED == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    concurrency:
+      group: bounded-igdb-evidence
+      cancel-in-progress: false
+    permissions:
+      actions: read
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
+      - name: Restore validated prior evidence
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          prior="$RUNNER_TEMP/igdb-prior"
+          run=$(gh api -X GET "repos/$GITHUB_REPOSITORY/actions/artifacts" \
+            -f name=igdb-maintenance-evidence -f per_page=10 \
+            --jq '[.artifacts[] | select(.expired == false and .size_in_bytes <= 128000 and .workflow_run.head_branch == "main")][0].workflow_run.id // empty')
+          if [[ -n "$run" ]]; then
+            path=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run" --jq '.path')
+            [[ "$path" == ".github/workflows/scheduled-maintenance.yml" ]]
+            gh run download "$run" --repo "$GITHUB_REPOSITORY" --name igdb-maintenance-evidence --dir "$prior"
+          else
+            seed=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/46241196671/artifacts" \
+              --jq '[.artifacts[] | select(.name == "igdb-exact-id-evidence" and .expired == false and .size_in_bytes <= 128000)][0].id // empty')
+            if [[ "$seed" == "15302121770" ]]; then
+              gh run download 46241196671 --repo "$GITHUB_REPOSITORY" --name igdb-exact-id-evidence --dir "$prior"
+            fi
+          fi
+      - name: Refresh bounded IGDB evidence
+        env:
+          TWITCH_CLIENT_ID: ${{ secrets.TWITCH_CLIENT_ID }}
+          TWITCH_CLIENT_SECRET: ${{ secrets.TWITCH_CLIENT_SECRET }}
+        run: |
+          args=()
+          prior="$RUNNER_TEMP/igdb-prior/igdb-evidence.json"
+          if [[ -f "$prior" ]]; then
+            node -e 'const f=require("node:fs"); const p=process.argv[1]; const b=f.readFileSync(p); const j=JSON.parse(b); if (b.length>128000 || !["0c8e876e767c194add1f7800ed62542b673423ecb91daee364592ba7c498d85f", "8f1f9708b10064824e72f052aa726553510848f7f716941188a0723530514904"].includes(j.sourceSha256)) process.exit(1)' "$prior"
+            args+=("$prior")
+          fi
+          node ops/igdb-evidence/collector.mjs ops/igdb-evidence/targets.json \
+            8f1f9708b10064824e72f052aa726553510848f7f716941188a0723530514904 \
+            "$RUNNER_TEMP/igdb-evidence.json" --metadata-next "${args[@]}"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: igdb-maintenance-evidence
+          path: ${{ runner.temp }}/igdb-evidence.json
+          retention-days: 30
+          if-no-files-found: error
+
   resolve:
     if: >-
       github.ref == 'refs/heads/main' &&
