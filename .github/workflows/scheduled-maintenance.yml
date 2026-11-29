@@ -3,12 +3,18 @@ on:
   workflow_dispatch:
 permissions:
   contents: read
-  actions: read
 jobs:
-  summarize-recovery:
-    if: github.ref == 'refs/heads/ops/read-only-recovery-20261129'
+  recover-sample:
+    if: github.ref == 'refs/heads/ops/read-only-post-uptime-20261129'
     runs-on: ubuntu-latest
-    timeout-minutes: 165
+    timeout-minutes: 95
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { cohort: post-incident-first, window_start: '2026-11-29T16:02:00Z' }
+          - { cohort: post-incident-second, window_start: '2026-11-29T16:39:00Z' }
+    name: Recovery observation ${{ matrix.cohort }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -17,136 +23,268 @@ jobs:
         with:
           node-version: 24
       - run: npm ci --omit=dev --ignore-scripts --no-audit --no-fund
-      - name: Summarize the matched windows and native slot receipts
+      - name: Collect only aggregate recovery evidence
         env:
-          GH_TOKEN: ${{ github.token }}
+          SUPABASE_METRICS_API_KEY: ${{ secrets.SUPABASE_METRICS_API_KEY }}
           SUPABASE_DB_URL: ${{ secrets.SUPABASE_DB_URL }}
+          RECOVERY_WINDOW_START: ${{ matrix.window_start }}
         run: |
-          set -euo pipefail
-          test "$GITHUB_REPOSITORY" = Yogesh-VG0/VerdictGames
-          until_epoch=$(date -u -d '2026-11-29 14:48:00' +%s)
-          now=$(date +%s)
-          if ((now < until_epoch)); then sleep "$((until_epoch-now))"; fi
-          cat > .recovery-report.mjs <<'RECOVERY_REPORT'
-          import assert from 'node:assert/strict';
-          import { readFileSync } from 'node:fs';
-          import { pathToFileURL } from 'node:url';
-          
-          export function parseObservationLog(log) {
-            const rows = [];
-            for (const line of log.split(/\r?\n/)) {
-              const start = line.indexOf('{"window":');
-              if (start < 0) continue;
-              const row = JSON.parse(line.slice(start));
-              if (Number.isInteger(row.offset) && typeof row.startedAt === 'string') rows.push(row);
-            }
-            return rows;
-          }
-          
-          function delta(before, after, keys) {
-            const result = {};
-            for (const key of keys) {
-              if (before?.[key] === null || before?.[key] === undefined || after?.[key] === null || after?.[key] === undefined) return null;
-              const value = Number(after[key]) - Number(before[key]);
-              if (!Number.isFinite(value) || value < 0) return null;
-              result[key] = Number(value.toFixed(2));
-            }
-            return result;
-          }
-          
-          export function summarizeRecoveryWindow(rows) {
-            assert.ok(rows.length === 7 && rows.every((row, index) =>
-              row.startedAt === rows[0].startedAt && row.offset === 5 * index), 'Expected one complete thirty-minute observation');
-            const first = rows[0], last = rows.at(-1);
-            const host = last.wholeWindow;
-            const validHost = host && host.elapsedSeconds >= 1770 && host.elapsedSeconds <= 1830;
-            const db = first.db;
-            const endDb = last.db;
-            const elapsedSql = (Date.parse(endDb?.sampled_at) - Date.parse(db?.sampled_at)) / 1000;
-            const sameServer = db?.server_started && db.server_started === endDb?.server_started && elapsedSql >= 1770 && elapsedSql <= 1830;
-            let statementFamilies = null;
-            const sameStatementStats = sameServer && typeof db.statements_info?.stats_reset === 'string' &&
-              db.statements_info.stats_reset === endDb.statements_info?.stats_reset &&
-              db.statements_info.dealloc === endDb.statements_info?.dealloc && db.families?.length && endDb.families?.length;
-            if (sameStatementStats) {
-              const families = new Map(endDb.families.map(row => [row.family, row]));
-              statementFamilies = Object.fromEntries(db.families.map(row => {
-                const after = families.get(row.family);
-                const counters = after?.keys >= row.keys ? delta(row, after, ['calls', 'exec_ms', 'read', 'dirtied', 'wal']) : null;
-                families.delete(row.family);
-                return [row.family, counters];
-              }));
-              for (const [family, row] of families) statementFamilies[family] = delta({calls:0, exec_ms:0, read:0, dirtied:0, wal:0}, row, ['calls', 'exec_ms', 'read', 'dirtied', 'wal']);
-            }
-            const ping = row => row.sample?.committedBytes;
-            return {
-              from: first.startedAt,
-              to: new Date(Date.parse(first.startedAt) + 30 * 60_000).toISOString(),
-              host: validHost ? host : null,
-              committedBytes: { first: ping(first) ?? null, last: ping(last) ?? null },
-              database: sameServer && db.counters?.stats_reset === endDb.counters?.stats_reset
-                ? delta(db.counters, endDb.counters, ['xact_commit', 'xact_rollback', 'blks_read', 'blks_hit', 'temp_files', 'temp_bytes']) : null,
-              statementFamilies,
-              clusterWal: sameServer && db.cluster_wal?.stats_reset && db.cluster_wal.stats_reset === endDb.cluster_wal?.stats_reset
-                ? delta(db.cluster_wal, endDb.cluster_wal, ['wal_bytes', 'wal_records']) : null,
-              activity: sameServer ? { first: db.activity, last: endDb.activity } : null,
-            };
-          }
-          
-          async function readSlotReceipts(windows) {
-            const target = process.env.SUPABASE_DB_URL;
-            if (!target) return { status: 'database-access-unavailable' };
-            const { hostname, username } = new URL(target);
-            const project = 'vjzsvnaswronkctazarn';
-            assert.ok(hostname === `db.${project}.supabase.co` ||
-              (hostname.endsWith('.pooler.supabase.com') && username.endsWith(`.${project}`)), 'Unexpected receipt lookup database');
-            const { default: postgres } = await import('postgres');
-            const sql = postgres(target, { ssl: 'require', max: 1, connect_timeout: 5, prepare: false, fetch_types: false });
+          cat > .recovery-sample.mjs <<'RECOVERY_SAMPLE'
+          import { setTimeout as delay } from 'node:timers/promises';
+          import postgres from 'postgres';
+
+          const project = 'vjzsvnaswronkctazarn';
+          const endpoint = `https://${project}.supabase.co/customer/v1/privileged/metrics`;
+          const scalar = {
+            swapInPages: 'node_vmstat_pswpin',
+            swapOutPages: 'node_vmstat_pswpout',
+            majorFaults: 'node_vmstat_pgmajfault',
+            committedBytes: 'node_memory_Committed_AS_bytes',
+            availableBytes: 'node_memory_MemAvailable_bytes',
+            totalBytes: 'node_memory_MemTotal_bytes',
+            swapFreeBytes: 'node_memory_SwapFree_bytes',
+            swapTotalBytes: 'node_memory_SwapTotal_bytes',
+            bootTimeSeconds: 'node_boot_time_seconds',
+          };
+          const diskMetrics = { read: 'node_disk_read_bytes_total', written: 'node_disk_written_bytes_total' };
+
+          async function sampleHost() {
+            const key = process.env.SUPABASE_METRICS_API_KEY;
+            if (!key) return { error: 'missing_metrics_key' };
             try {
-              const from = windows[0].from;
-              const until = new Date(Date.parse(windows.at(-1).to) + 120_000).toISOString();
-              const rows = await sql.begin('read only', async tx => {
+              const response = await fetch(endpoint, {
+                headers: { Authorization: 'Basic ' + Buffer.from(`service_role:${key}`).toString('base64') },
+                redirect: 'error', signal: AbortSignal.timeout(5000),
+              });
+              if (!response.ok) return { error: `HTTP_${response.status}` };
+              const wanted = new Set([...Object.values(scalar), ...Object.values(diskMetrics), 'node_cpu_seconds_total']);
+              const samples = new Map();
+              for (const line of (await response.text()).split('\n')) {
+                const match = /^([a-zA-Z_:][\w:]*)(?:\{([^}]*)\})?\s+([0-9.eE+-]+)(?:\s+\d+)?\s*$/.exec(line);
+                if (!match || !wanted.has(match[1])) continue;
+                const value = Number(match[3]);
+                if (!Number.isFinite(value) || value < 0) continue;
+                const entries = samples.get(match[1]) ?? [];
+                entries.push([match[2], value]);
+                samples.set(match[1], entries);
+              }
+              const cpu = new Map();
+              for (const [labels, value] of samples.get('node_cpu_seconds_total') ?? []) {
+                const id = /(?:^|,)cpu="([^"]+)"/.exec(labels)?.[1];
+                const mode = /(?:^|,)mode="([^"]+)"/.exec(labels)?.[1];
+                if (!id || !mode || mode.startsWith('guest')) continue;
+                const series = `${id}/${mode}`;
+                if (cpu.has(series)) return { error: 'duplicate_cpu_series' };
+                cpu.set(series, value);
+              }
+              const disks = {};
+              for (const [direction, metric] of Object.entries(diskMetrics)) {
+                const devices = new Map();
+                for (const [labels, value] of samples.get(metric) ?? []) {
+                  const device = /(?:^|,)device="([a-zA-Z0-9_.-]+)"/.exec(labels)?.[1];
+                  if (!device) continue;
+                  devices.set(device, devices.has(device) ? null : value);
+                }
+                disks[direction] = Object.fromEntries(devices);
+              }
+              return {
+                utc: new Date().toISOString(), cpu: Object.fromEntries(cpu), disks,
+                ...Object.fromEntries(Object.entries(scalar).map(([name, metric]) => {
+                  const values = samples.get(metric);
+                  return [name, values?.length === 1 ? values[0][1] : null];
+                })),
+              };
+            } catch {
+              return { error: 'metrics_transport' };
+            }
+          }
+
+          function hostDelta(first, last, minSeconds = 25, maxSeconds = 45) {
+            const elapsedSeconds = (Date.parse(last.utc) - Date.parse(first.utc)) / 1000;
+            if (!(elapsedSeconds >= minSeconds && elapsedSeconds <= maxSeconds) ||
+                (first.bootTimeSeconds !== null && first.bootTimeSeconds !== last.bootTimeSeconds)) return null;
+            const rates = {};
+            for (const name of ['swapInPages', 'swapOutPages', 'majorFaults']) {
+              const before = first[name];
+              const after = last[name];
+              rates[name] = Number.isFinite(before) && Number.isFinite(after) && after >= before
+                ? Number(((after - before) / elapsedSeconds).toFixed(2)) : null;
+            }
+            const keys = Object.keys(first.cpu);
+            const deltas = keys.map(key => last.cpu[key] - first.cpu[key]);
+            const total = deltas.reduce((sum, delta) => sum + delta, 0);
+            const wait = deltas.filter((_, index) => keys[index].endsWith('/iowait'));
+            const ioWaitPercent = keys.length === Object.keys(last.cpu).length && deltas.every(delta => delta >= 0) &&
+              wait.length > 0 && total > 0 ? Number((100 * wait.reduce((sum, delta) => sum + delta, 0) / total).toFixed(2)) : null;
+            const diskBytesPerSecond = {};
+            for (const direction of Object.keys(diskMetrics)) {
+              diskBytesPerSecond[direction] = Object.fromEntries(Object.entries(first.disks?.[direction] ?? {}).map(([device, before]) => {
+                const after = last.disks?.[direction]?.[device];
+                return [device, Number.isFinite(before) && Number.isFinite(after) && after >= before
+                  ? Math.round((after - before) / elapsedSeconds) : null];
+              }));
+            }
+            return { elapsedSeconds, ratesPerSecond: rates, ioWaitPercent, diskBytesPerSecond };
+          }
+
+          async function sampleDatabase(includeStatements = false) {
+            const target = process.env.SUPABASE_DB_URL;
+            if (!target) return { error: 'missing_database_url' };
+            if (!isProjectDatabase(target)) return { error: 'unexpected_database_target' };
+            let sql;
+            try {
+              sql = postgres(target, { ssl: 'require', max: 1, connect_timeout: 5, prepare: false, fetch_types: false });
+              return await sql.begin('read only', async tx => {
                 await tx`SET LOCAL statement_timeout = '1200ms'`;
                 await tx`SET LOCAL lock_timeout = '200ms'`;
-                return tx`SELECT job_name, status, started_at, finished_at, rows_scanned, rows_updated,
-                  metadata->>'steam_requests' AS steam_requests, metadata->>'job' AS claimed_job,
-                  metadata->>'nominal_slot' AS nominal_slot,
-                  error_message ~* 'statement timeout' AS statement_timeout,
-                  error_message ~* 'lock timeout' AS lock_timeout
-                  FROM public.scheduler_runs WHERE started_at >= ${from}::timestamptz AND started_at < ${until}::timestamptz
-                  AND job_name IN ('automatic-cron-slot','refresh-player-counts','refresh-trending','refresh-upcoming-snapshot',
-                    'discover-standard','re-enrich') ORDER BY started_at LIMIT 21`;
+                const [snapshot] = await tx`
+                  SELECT now() AS sampled_at, pg_postmaster_start_time() AS server_started,
+                    (SELECT to_jsonb(d) FROM (SELECT stats_reset, numbackends, blks_read, blks_hit,
+                      temp_files, temp_bytes, blk_read_time, blk_write_time, xact_commit, xact_rollback,
+                      deadlocks FROM pg_stat_database WHERE datname = current_database()) d) AS counters,
+                    (SELECT jsonb_agg(to_jsonb(a)) FROM (
+                      SELECT coalesce(backend_type, 'unknown') AS backend_type, state, wait_event_type, count(*) AS sessions,
+                        round(max(extract(epoch FROM now() - xact_start))::numeric, 2) AS longest_transaction_seconds,
+                        round(max(extract(epoch FROM now() - query_start)) FILTER (WHERE state = 'active')::numeric, 2) AS longest_active_seconds
+                      FROM pg_stat_activity WHERE datname = current_database() AND pid <> pg_backend_pid()
+                      GROUP BY 1, 2, 3 ORDER BY 1, 2, 3) a) AS activity,
+                    (SELECT count(*)::int FROM pg_stat_progress_vacuum WHERE datname = current_database()) AS active_vacuums,
+                    current_setting('track_io_timing') AS track_io_timing`;
+                if (!includeStatements) return snapshot;
+                const [resource] = await tx`
+                  WITH families AS (
+                    SELECT CASE
+                      WHEN query ILIKE '%player_snapshots%' AND query ~* '\\m(update|delete|insert)\\M' THEN 'player-write'
+                      WHEN query ILIKE '%player_snapshots%' THEN 'player-read'
+                      WHEN query ILIKE '%gx_cache%' AND query ~* '\\m(update|delete|insert)\\M' THEN 'cache-write'
+                      WHEN query ILIKE '%gx_cache%' THEN 'cache-read'
+                      WHEN query ILIKE '%games%' AND query ILIKE '%pgrst_%' AND query NOT ILIKE '%INSERT INTO%'
+                        AND query NOT ILIKE '%UPDATE %' AND query NOT ILIKE '%DELETE FROM%' THEN 'game-postgrest-read'
+                      ELSE 'other' END AS family, calls, total_exec_time, shared_blks_read, shared_blks_dirtied, wal_bytes
+                    FROM extensions.pg_stat_statements
+                    WHERE dbid = (SELECT oid FROM pg_database WHERE datname = current_database()) AND toplevel
+                  ), rollups AS (
+                    SELECT family, count(*) AS keys, sum(calls) AS calls, round(sum(total_exec_time)::numeric, 2) AS exec_ms,
+                      sum(shared_blks_read) AS read, sum(shared_blks_dirtied) AS dirtied, sum(wal_bytes) AS wal
+                    FROM families GROUP BY family ORDER BY family
+                  ) SELECT (SELECT to_jsonb(s) FROM extensions.pg_stat_statements_info s) AS statements_info,
+                    (SELECT jsonb_agg(to_jsonb(rollups)) FROM rollups) AS families,
+                    (SELECT to_jsonb(w) FROM (SELECT wal_bytes, wal_records, stats_reset FROM pg_stat_wal) w) AS cluster_wal`;
+                return { ...snapshot, ...resource };
               });
-              assert.ok(rows.length <= 20, 'Unexpected number of scheduler records');
-              return { status: 'verified-lookup', searched: { from, until }, rows };
             } catch (error) {
-              return { status: 'lookup-unavailable', code: /^[A-Z0-9_]{3,24}$/.test(error.code ?? '') ? error.code : null };
+              return { error: /^[A-Z0-9_]{3,24}$/.test(error.code ?? '') ? error.code : 'database_transport' };
+            } finally {
+              await sql?.end({ timeout: 1 });
+            }
+          }
+
+          async function sampleStatementFamilies() {
+            const target = process.env.SUPABASE_DB_URL;
+            if (!target || !isProjectDatabase(target)) return { error: 'unexpected_database_target' };
+            const sql = postgres(target, { ssl: 'require', max: 1, connect_timeout: 5, prepare: false, fetch_types: false });
+            try {
+              return await sql.begin('read only', async tx => {
+                await tx`SET LOCAL statement_timeout = '1200ms'`;
+                await tx`SET LOCAL lock_timeout = '200ms'`;
+                const [surfaces] = await tx`
+                  SELECT to_regclass('extensions.pg_stat_statements') IS NOT NULL AS extensions,
+                    to_regclass('public.pg_stat_statements') IS NOT NULL AS public,
+                    to_regclass('extensions.pg_stat_statements_info') IS NOT NULL AS extensions_info,
+                    to_regclass('public.pg_stat_statements_info') IS NOT NULL AS public_info,
+                    to_regclass('cron.job') IS NOT NULL AS cron_jobs`;
+                const schema = surfaces.extensions ? 'extensions' : surfaces.public ? 'public' : null;
+                if (!schema) return { error: 'statement_statistics_unavailable', surfaces };
+                const source = tx(`${schema}.pg_stat_statements`);
+                const reset = surfaces[`${schema}_info`]
+                  ? tx`(SELECT stats_reset FROM ${tx(`${schema}.pg_stat_statements_info`)})` : tx`NULL`;
+                const cron = surfaces.cron_jobs ? tx`(SELECT count(*) FROM cron.job WHERE active)` : tx`NULL`;
+                const [snapshot] = await tx`
+                  WITH families AS (
+                    SELECT CASE
+                      WHEN query ILIKE '%player_snapshots%' AND query ~* '\\m(update|delete|insert)\\M' THEN 'player observation and snapshot writes'
+                      WHEN query ILIKE '%player_snapshots%' THEN 'player history reads'
+                      WHEN query ILIKE '%scheduler_runs%' THEN 'scheduler bookkeeping'
+                      WHEN query ILIKE '%gx_cache%' THEN 'provider and snapshot cache'
+                      WHEN query ILIKE '%game_sources%' THEN 'provider mapping'
+                      WHEN query ILIKE '%steam_reviews%' THEN 'Steam excerpts'
+                      WHEN query ILIKE '%editorial_reviews%' THEN 'editorial'
+                      WHEN query ILIKE '%games%' AND query ILIKE '%pgrst_%' THEN 'PostgREST game statements'
+                      ELSE 'other' END AS family, calls, total_exec_time, shared_blks_read, shared_blks_hit, temp_blks_written, wal_bytes
+                    FROM ${source} WHERE dbid = (SELECT oid FROM pg_database WHERE datname = current_database())
+                  ), totals AS (
+                    SELECT family, sum(calls) AS calls, round(sum(total_exec_time)::numeric, 1) AS exec_ms,
+                      sum(shared_blks_read) AS shared_reads, sum(shared_blks_hit) AS shared_hits,
+                      sum(temp_blks_written) AS temp_writes, sum(wal_bytes) AS wal_bytes
+                    FROM families GROUP BY family ORDER BY family
+                  ) SELECT now() AS sampled_at,
+                    ${reset} AS stats_reset,
+                    (SELECT jsonb_agg(to_jsonb(totals)) FROM totals) AS families,
+                    ${cron} AS active_native_db_crons`;
+                return snapshot;
+              });
+            } catch (error) {
+              return { error: /^[A-Z0-9_]{3,24}$/.test(error.code ?? '') ? error.code : 'database_transport' };
             } finally {
               await sql.end({ timeout: 1 });
             }
           }
-          
-          if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url) {
-            const withReceipts = process.argv[2] === '--slot-receipts';
-            const paths = process.argv.slice(withReceipts ? 3 : 2);
-            assert.ok(paths.length > 0 && paths.length <= 4, 'Supply up to four individual observer job logs');
-            const windows = paths.map(path => summarizeRecoveryWindow(parseObservationLog(readFileSync(path, 'utf8'))))
-              .sort((a, b) => a.from.localeCompare(b.from));
-            const result = withReceipts ? { windows, scheduler: await readSlotReceipts(windows) } : windows;
-            console.log(JSON.stringify(result, null, 2));
+
+          function isProjectDatabase(target) {
+            const { hostname, username } = new URL(target);
+            return hostname === `db.${project}.supabase.co` ||
+              (hostname.endsWith('.pooler.supabase.com') && username.endsWith(`.${project}`));
           }
-          RECOVERY_REPORT
-          for job in 141343788416 141343788467 141343788196; do
-            [[ "$(gh api "repos/$GITHUB_REPOSITORY/actions/jobs/$job" --jq .conclusion)" == success ]]
-            gh api --allow-escape-sequences "repos/$GITHUB_REPOSITORY/actions/jobs/$job/logs" > "recovery-$job.log"
-          done
-          node .recovery-report.mjs --slot-receipts recovery-141343788416.log recovery-141343788467.log recovery-141343788196.log > recovery-report.json
-          cat recovery-report.json
-          {
-            echo '### Matched recovery evidence'
-            echo 'This is a read-only report of the approved 30-minute windows and actual native receipts.'
-            echo 'Aggregate statements, host disk throughput and WAL use separate fields.'
-            echo '~~~json'
-            cat recovery-report.json
-            echo '~~~'
-          } >> "$GITHUB_STEP_SUMMARY"
+
+          if (process.argv[2] === '--statement-families') {
+            console.log(JSON.stringify(await sampleStatementFamilies(), null, 2));
+            process.exit(0);
+          }
+
+          if (['--observe-slots', '--observe-resources'].includes(process.argv[2])) {
+            const extended = process.argv[2] === '--observe-resources';
+            const slots = process.argv.slice(3).map(value => Date.parse(value));
+            const now = Date.now();
+            if (!slots.length || slots.length > 3 || slots.some((value, index) => !Number.isFinite(value) || value < now ||
+                value > now + 3 * 60 * 60_000 || (index > 0 && value - slots[index - 1] < 35 * 60_000))) {
+              throw Error('Supply up to three upcoming nonoverlapping slot observation windows');
+            }
+            for (const [window, slot] of slots.entries()) {
+              let previous;
+              let firstHost;
+              let firstDatabase;
+              for (const offset of [0, 5, 10, 15, 20, 25, 30]) {
+                await delay(Math.max(0, slot + offset * 60_000 - Date.now()));
+                const [host, db] = await Promise.all([
+                  sampleHost(), offset === 0 || (offset === 30 && !firstDatabase?.error) ? sampleDatabase(extended) : null,
+                ]);
+                if (offset === 0) { firstDatabase = db; firstHost = host; }
+                const { cpu, ...sample } = host;
+                const interval = previous ? hostDelta(previous, host, 270, 330) : null;
+                const wholeWindow = offset === 30 ? hostDelta(firstHost, host, 1770, 1830) : undefined;
+                console.log(JSON.stringify({ window, startedAt: new Date(slot).toISOString(), offset, sample, interval, wholeWindow, ...(db && { db }) }));
+                previous = host;
+              }
+            }
+            process.exit(0);
+          }
+
+          const hosts = [];
+          const database = [];
+          for (let index = 0; index < 3; index++) {
+            if (index) await delay(30_000);
+            const [host, db] = await Promise.all([
+              sampleHost(),
+              index === 0 || (index === 2 && !database[0]?.error) ? sampleDatabase() : null,
+            ]);
+            hosts.push(host);
+            if (db) database.push(db);
+          }
+          const summary = {
+            host: hosts.map(({ cpu, ...sample }) => sample),
+            intervals: [hostDelta(hosts[0], hosts[1]), hostDelta(hosts[1], hosts[2])],
+            database,
+          };
+          console.log(JSON.stringify(summary, null, 2));
+          RECOVERY_SAMPLE
+          node .recovery-sample.mjs --observe-resources "$RECOVERY_WINDOW_START"
