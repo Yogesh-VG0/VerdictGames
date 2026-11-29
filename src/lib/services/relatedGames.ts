@@ -327,8 +327,8 @@ async function fetchRelatedRankings(game: RelatedGameTarget): Promise<RelatedRan
   return rankCandidates(game, await fetchCandidateRows(game, today), now, today);
 }
 
-/** Build the default game page recommendations from the certified public snapshot. */
-export function precomputeRelatedGames(rows: GameRow[], now: number) {
+/** Build the same ranking pools used by the live route from a certified snapshot. */
+export function precomputeRelatedRankings(rows: GameRow[], now: number, requested?: ReadonlySet<string>) {
   const today = new Date(now).toISOString().slice(0, 10);
   const desc = (a: number | null, b: number | null, missing: number) => (b ?? missing) - (a ?? missing);
   const ranked = rows.filter(row => row.cover_image).sort((a, b) =>
@@ -350,7 +350,8 @@ export function precomputeRelatedGames(rows: GameRow[], now: number) {
     }
     for (const tag of new Set(row.tags ?? [])) append("tag:" + tag, row, 18);
   }
-  return rows.map(row => {
+  const targets = requested ? rows.filter(row => requested.has(row.id)) : rows;
+  return targets.map(row => {
     const game: RelatedGameTarget = {
       id: row.id, slug: row.slug, title: row.title, genres: row.genres, tags: row.tags,
       platforms: normalizePlatforms(row.platforms as string[]), developer: row.developer, publisher: row.publisher,
@@ -361,9 +362,13 @@ export function precomputeRelatedGames(rows: GameRow[], now: number) {
       rows: (buckets.get(selection.source + ":" + (selection.exact?.value ?? selection.contains?.value)) ?? [])
         .filter(candidate => candidate.id !== game.id).slice(0, selection.limit),
     }));
-    const rankings = rankCandidates(game, mergeCandidateGroups(groups), now, today);
-    return [row.id, (rankings.quality.length >= 4 ? rankings.quality : rankings.all).slice(0, 4).map(game => game.id)] as const;
+    return [row.id, rankCandidates(game, mergeCandidateGroups(groups), now, today)] as const;
   });
+}
+
+export function precomputeRelatedGames(rows: GameRow[], now: number) {
+  return precomputeRelatedRankings(rows, now).map(([id, rankings]) =>
+    [id, (rankings.quality.length >= 4 ? rankings.quality : rankings.all).slice(0, 4).map(game => game.id)] as const);
 }
 
 const coalesceRelatedRankings = createRelatedReadCoalescer<RelatedRankings>();
