@@ -1,6 +1,7 @@
 import { unstable_cache } from "next/cache";
 import { GAME_CARD_COLUMNS_WITH_DESC } from "@/lib/db/columns";
-import { mapGameRow } from "@/lib/db/mappers";
+import { mapGameRowAt } from "@/lib/db/mappers";
+import { normalizePlatforms } from "@/lib/utils/platform";
 import { getPublicSupabase, hasPublicSupabaseEnv } from "@/lib/supabase/public";
 import type { GameRow } from "@/lib/supabase/types";
 import type { Game } from "@/lib/types";
@@ -111,12 +112,12 @@ function isSameValue(left: string | null | undefined, right: string | null | und
   return Boolean(a && b && a === b);
 }
 
-function isEligibleCandidate(target: RelatedGameTarget, row: GameRow): boolean {
+function isEligibleCandidate(target: RelatedGameTarget, row: GameRow, today: string): boolean {
   if (row.id === target.id) return false;
   if (normalizeSignal(row.title) === normalizeSignal(target.title)) return false;
   if (!isPublicSafeGame(row) || !hasUsableCardImage(row)) return false;
   if (row.is_provisional || row.verdict_label === "COMING SOON" || hasUnreleasedStatus(row)) return false;
-  if (row.release_date && row.release_date > new Date().toISOString().slice(0, 10)) return false;
+  if (row.release_date && row.release_date > today) return false;
   return true;
 }
 
@@ -201,8 +202,7 @@ async function fetchCandidateSelection(args: CandidateSelection): Promise<GameRo
 
 const coalesceCandidateSelection = createRelatedReadCoalescer<GameRow[]>();
 
-async function fetchCandidateRows(game: RelatedGameTarget): Promise<RelatedCandidateBucket[]> {
-  if (!hasPublicSupabaseEnv()) throw new RelatedDependencyError("database-unavailable");
+function candidateSelections(game: RelatedGameTarget, today: string) {
   const targetGenres = uniqueStrings(game.genres).slice(0, 3);
   const targetTags = pickSignalTags(game.tags, game.genres).slice(0, 3);
   const queries: CandidateSelection[] = [];
@@ -244,10 +244,16 @@ async function fetchCandidateRows(game: RelatedGameTarget): Promise<RelatedCandi
       source: "fallback",
       contains: { column: "genres", value: targetGenres[0] },
       limit: 40,
-      releasedBy: new Date().toISOString().slice(0, 10),
+      releasedBy: today,
     });
   }
 
+  return queries;
+}
+
+async function fetchCandidateRows(game: RelatedGameTarget, today: string): Promise<RelatedCandidateBucket[]> {
+  if (!hasPublicSupabaseEnv()) throw new RelatedDependencyError("database-unavailable");
+  const queries = candidateSelections(game, today);
   const groups: Array<{ source: RelatedCandidateSource; rows: GameRow[] }> = [];
   for (let index = 0; index < queries.length; index += 2) {
     currentHomepageSignal()?.throwIfAborted();
@@ -261,6 +267,10 @@ async function fetchCandidateRows(game: RelatedGameTarget): Promise<RelatedCandi
         rows: (game.isPreview ? rows : rows.filter(row => row.id !== game.id)).slice(0, selection.limit) };
     })));
   }
+  return mergeCandidateGroups(groups);
+}
+
+function mergeCandidateGroups(groups: Array<{ source: RelatedCandidateSource; rows: GameRow[] }>) {
   const byId = new Map<string, RelatedCandidateBucket>();
 
   for (const group of groups) {
@@ -287,9 +297,8 @@ async function fetchCandidateRows(game: RelatedGameTarget): Promise<RelatedCandi
 
 type RelatedRankings = { all: Game[]; quality: Game[] };
 
-async function fetchRelatedRankings(game: RelatedGameTarget): Promise<RelatedRankings> {
-  const buckets = await fetchCandidateRows(game);
-  const eligible = buckets.filter(candidate => isEligibleCandidate(game, candidate.row))
+function rankCandidates(game: RelatedGameTarget, buckets: RelatedCandidateBucket[], now: number, today: string): RelatedRankings {
+  const eligible = buckets.filter(candidate => isEligibleCandidate(game, candidate.row, today))
     .map(candidate => ({ row: candidate.row, score: scoreCandidate(game, candidate) }))
     .sort((left, right) => {
       const scoreDiff = right.score - left.score;
@@ -306,10 +315,60 @@ async function fetchRelatedRankings(game: RelatedGameTarget): Promise<RelatedRan
       return (right.row.current_players ?? 0) - (left.row.current_players ?? 0) || left.row.id.localeCompare(right.row.id);
     });
   return {
-    all: eligible.slice(0, 12).map(candidate => mapGameRow(candidate.row)),
+    all: eligible.slice(0, 12).map(candidate => mapGameRowAt(candidate.row, now)),
     quality: eligible.filter(candidate => isQualityGame(candidate.row, "generic"))
-      .slice(0, 12).map(candidate => mapGameRow(candidate.row)),
+      .slice(0, 12).map(candidate => mapGameRowAt(candidate.row, now)),
   };
+}
+
+async function fetchRelatedRankings(game: RelatedGameTarget): Promise<RelatedRankings> {
+  const now = Date.now();
+  const today = new Date(now).toISOString().slice(0, 10);
+  return rankCandidates(game, await fetchCandidateRows(game, today), now, today);
+}
+
+/** Build the same ranking pools used by the live route from a certified snapshot. */
+export function precomputeRelatedRankings(rows: GameRow[], now: number, requested?: ReadonlySet<string>) {
+  const today = new Date(now).toISOString().slice(0, 10);
+  const desc = (a: number | null, b: number | null, missing: number) => (b ?? missing) - (a ?? missing);
+  const ranked = rows.filter(row => row.cover_image).sort((a, b) =>
+    desc(a.verdict_score, b.verdict_score, -Infinity) || desc(a.confidence, b.confidence, -Infinity) ||
+    desc(a.score, b.score, Infinity) || (b.updated_at ?? "\uffff").localeCompare(a.updated_at ?? "\uffff") ||
+    a.id.localeCompare(b.id));
+  const buckets = new Map<string, GameRow[]>();
+  function append(key: string, row: GameRow, limit: number) {
+    const bucket = buckets.get(key) ?? [];
+    if (bucket.length < limit + 1) bucket.push(row);
+    buckets.set(key, bucket);
+  }
+  for (const row of ranked) {
+    if (row.franchise) append("franchise:" + row.franchise, row, 16);
+    if (row.developer) append("developer:" + row.developer, row, 16);
+    for (const genre of new Set(row.genres ?? [])) {
+      append("genre:" + genre, row, 24);
+      if (row.release_date && row.release_date <= today) append("fallback:" + genre, row, 40);
+    }
+    for (const tag of new Set(row.tags ?? [])) append("tag:" + tag, row, 18);
+  }
+  const targets = requested ? rows.filter(row => requested.has(row.id)) : rows;
+  return targets.map(row => {
+    const game: RelatedGameTarget = {
+      id: row.id, slug: row.slug, title: row.title, genres: row.genres, tags: row.tags,
+      platforms: normalizePlatforms(row.platforms as string[]), developer: row.developer, publisher: row.publisher,
+      franchise: row.franchise ?? undefined, releaseDate: row.release_date ?? "",
+    };
+    const groups = candidateSelections(game, today).map(selection => ({
+      source: selection.source,
+      rows: (buckets.get(selection.source + ":" + (selection.exact?.value ?? selection.contains?.value)) ?? [])
+        .filter(candidate => candidate.id !== game.id).slice(0, selection.limit),
+    }));
+    return [row.id, rankCandidates(game, mergeCandidateGroups(groups), now, today)] as const;
+  });
+}
+
+export function precomputeRelatedGames(rows: GameRow[], now: number) {
+  return precomputeRelatedRankings(rows, now).map(([id, rankings]) =>
+    [id, (rankings.quality.length >= 4 ? rankings.quality : rankings.all).slice(0, 4).map(game => game.id)] as const);
 }
 
 const coalesceRelatedRankings = createRelatedReadCoalescer<RelatedRankings>();

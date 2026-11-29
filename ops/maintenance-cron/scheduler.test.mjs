@@ -5,6 +5,7 @@ import { resolveMaintenance } from "./resolve.mjs";
 import { dispatchScheduled } from "./worker.mjs";
 import { externalOwns, isFreshSlot, matchesSlot, parsePlan, slots, workflowCron } from "./slots.mjs";
 import { handoffSchedules, preparePlan } from "./prepare-plan.mjs";
+import { expectedClaims, readClaimAudit } from "./audit-slots.mjs";
 
 const now = Date.parse("2026-11-25T06:48:00.000Z");
 const slot = "2026-11-25T06:47:00.000Z";
@@ -217,4 +218,42 @@ test("a rejected dispatch is reported once and a success carries only safe recei
   }), /GitHub dispatch HTTP 403 at 2026-11-25T06:47/);
   assert.equal(sends, 1);
   assert.equal(log.mock.callCount(), 1);
+});
+
+test("audits exact durable claims across the ownership boundaries without dispatching or writing", async () => {
+  const encodedPlan = JSON.stringify({
+    from: "2026-11-25T07:13:00.000Z", until: "2026-11-25T09:13:00.000Z", schedules: [player],
+  });
+  const flags = { CATALOGUE_CRON_ENABLED: "true", CATALOGUE_PLAYER_CRON_ENABLED: "true" };
+  const from = "2026-11-25T06:00:00.000Z";
+  const until = "2026-11-25T09:15:00.000Z";
+  const now = Date.parse(until);
+  const expected = expectedClaims({ encodedPlan, flags, from, until, now });
+  assert.deepEqual(expected.map(({ slot, expectedOwner }) => [slot.slice(11, 16), expectedOwner]), [
+    ["06:13", "github"], ["07:13", "cloudflare"], ["08:13", "cloudflare"], ["09:13", "github"],
+  ]);
+  const calls = [];
+  const report = await readClaimAudit({
+    begin(mode, read) {
+      assert.equal(mode, "read only");
+      return read((parts, ...args) => {
+        calls.push(parts.join("?"));
+        if (!args.length) return [];
+        assert.deepEqual(args[0], expected.map(row => row.id));
+        return [
+          { id: expected[0].id, job_name: "automatic-cron-slot", status: "success", claimed_job: expected[0].job,
+            nominal_slot: expected[0].slot, started_at: "2026-11-25T06:14:00.000Z" },
+          { id: expected[2].id, job_name: "automatic-cron-slot", status: "success", claimed_job: "wrong",
+            nominal_slot: expected[2].slot },
+        ];
+      });
+    },
+  }, expected);
+  assert.deepEqual(report.map(row => row.state), ["claimed", "missing-claim", "conflicting-claim", "lease-open"]);
+  assert.match(calls.at(-1), /FROM public.scheduler_runs WHERE id = ANY/);
+  assert.deepEqual(expectedClaims({ encodedPlan, flags: { ...flags, CATALOGUE_PLAYER_CRON_ENABLED: "false" },
+    from, until, now }), []);
+  assert.throws(() => expectedClaims({ encodedPlan, flags: { CATALOGUE_CRON_ENABLED: "true" }, from, until, now }),
+    /CATALOGUE_PLAYER_CRON_ENABLED/);
+  assert.throws(() => expectedClaims({ encodedPlan: handover, flags, from, until, now }), /finite/);
 });

@@ -45,7 +45,8 @@ vi.mock("@/lib/supabase/public", () => ({
   }),
 }));
 
-import { getRelatedGamesForGame } from "./relatedGames";
+import { getRelatedGamesForGame, precomputeRelatedGames } from "./relatedGames";
+import type { GameRow } from "@/lib/supabase/types";
 import { RelatedDependencyError, relatedDatabaseError, relatedFailureReason } from "./related-errors";
 
 const game = {
@@ -86,6 +87,17 @@ beforeEach(() => {
 });
 
 describe("related-games candidate", () => {
+  it("matches the default live result with the same public fixture and performs no database reads during precompute", async () => {
+    const target = row(game.id, game.title, true, {
+      slug: game.slug, genres: game.genres, tags: game.tags, platforms: game.platforms,
+      developer: game.developer, publisher: game.publisher, franchise: game.franchise,
+      release_date: game.releaseDate, is_provisional: false, updated_at: "2026-01-01T00:00:00.000Z",
+    });
+    const sorted = [...mocks.rows, target].sort((a, b) => String(a.id).localeCompare(String(b.id)));
+    const snapshot = new Map(precomputeRelatedGames(sorted as unknown as GameRow[], Date.now()));
+    expect(mocks.calls).toHaveLength(0);
+    expect(snapshot.get(game.id)).toEqual((await getRelatedGamesForGame(game)).map(row => row.id));
+  });
   it("preserves the limit-dependent pools for every supported limit and does one round of queries", async () => {
     const alwaysEligible = [...Array.from({ length: 8 }, (_, i) => "e" + i),
       ...Array.from({ length: 4 }, (_, i) => "q" + i)];

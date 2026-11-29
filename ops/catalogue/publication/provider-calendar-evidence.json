@@ -1,0 +1,104 @@
+{
+  "reviewedOn": "2026-11-29",
+  "use": "Compare these records by exact provider identity before staging any catalogue mutation. Preserve each platform or milestone separately.",
+  "records": [
+    {
+      "title": "Enshrouded",
+      "identity": { "provider": "steam", "id": "1203620" },
+      "releases": [
+        { "date": "2024-01-24", "stage": "early-access", "platforms": ["PC"], "source": "https://store.steampowered.com/app/1203620/Enshrouded/" },
+        { "date": "2026-10-15", "stage": "released", "platforms": ["PC", "PlayStation 5"], "source": "https://enshrouded.com/en-US/news/enshrouded-10-is-live-check-out-our-highlights-video", "platformSource": "https://enshrouded.com/en-US/FAQ" }
+      ]
+    },
+    {
+      "title": "The Blood of Dawnwalker",
+      "identity": { "provider": "steam", "id": "3751260" },
+      "releases": [
+        { "date": "2026-09-02", "stage": "released", "platforms": ["PC"], "scope": "Steam storefront date", "source": "https://store.steampowered.com/app/3751260/The_Blood_of_Dawnwalker/" },
+        { "date": "2026-09-03", "stage": "released", "platforms": ["PC", "PlayStation 5", "Xbox Series X|S"], "scope": "publisher launch announcement", "source": "https://en.bandainamcoent.eu/dawnwalker/news/the-blood-of-dawnwalker-now-available-pc-playstation-5-and-xbox-series-xs" }
+      ]
+    },
+    {
+      "title": "Machine Party",
+      "identity": { "provider": "xbox", "id": "9NGJSB0WDWRP" },
+      "releases": [
+        { "date": "2026-11-26", "stage": "released", "platforms": ["PC", "Xbox Series X|S"], "source": "https://www.xbox.com/en-US/games/store/-/9NGJSB0WDWRP" }
+      ]
+    },
+    {
+      "title": "Full Metal Sergeant 2",
+      "identity": { "provider": "xbox", "id": "9N051QJ2WBLS" },
+      "releases": [
+        { "date": "2026-11-26", "stage": "released", "platforms": ["PC", "Xbox One", "Xbox Series X|S"], "source": "https://www.xbox.com/en-US/games/store/full-metal-sergeant-2/9N051QJ2WBLS" }
+      ]
+    },
+    {
+      "title": "Ranger's Path: National Park Simulator",
+      "identity": { "provider": "xbox", "id": "9NF2BSCRCPFT" },
+      "releases": [
+        { "date": "2026-11-17", "stage": "released", "platforms": ["PC", "Xbox Series X|S"], "source": "https://www.xbox.com/en-US/games/store/rangers-path-national-park-simulator/9nf2bscrcpft" }
+      ]
+    },
+    {
+      "title": "Dark Rail",
+      "identity": { "provider": "xbox", "id": "9PLX7NJFQN4B" },
+      "releases": [
+        { "date": "2026-11-18", "stage": "released", "platforms": ["PC", "Xbox Series X|S"], "source": "https://www.xbox.com/en-US/games/store/dark-rail/9plx7njfqn4b" }
+      ]
+    },
+    {
+      "title": "Marupoyo",
+      "identity": { "provider": "xbox", "id": "9P1P636K85GT" },
+      "releases": [
+        { "date": "2026-11-26", "stage": "released", "platforms": ["PC", "Xbox Series X|S"], "source": "https://www.xbox.com/en-US/games/store/marupoyo/9P1P636K85GT" }
+      ]
+    },
+    {
+      "title": "FreeStyle Football 2",
+      "identity": { "provider": "xbox", "id": "9NL8MF491NRZ" },
+      "releases": [
+        { "date": "2026-12-03", "stage": "upcoming", "platforms": ["PC", "Xbox Series X|S"], "source": "https://www.xbox.com/en-US/games/store/-/9NL8MF491NRZ" }
+      ]
+    },
+    {
+      "title": "Titan Quest II",
+      "identity": { "provider": "steam", "id": "1154030" },
+      "releases": [
+        { "date": "2027-01-19", "stage": "upcoming", "scope": "Version 1.0 and console launch", "platforms": ["PC", "PlayStation 5", "Xbox Series X|S"], "source": "https://thqnordic.com/news/a-special-delivery-from-hermes-titan-quest-ii-launches-january-2027-on-pc-and-consoles", "identitySource": "https://store.steampowered.com/app/1154030/Titan_Quest_II/" }
+      ]
+    },
+    {
+      "title": "Persona 4 Revival",
+      "identity": { "provider": "steam", "id": "2963950" },
+      "releases": [
+        { "date": "2027-02-18", "stage": "upcoming", "platforms": ["PC"], "scope": "Steam standard release", "source": "https://store.steampowered.com/app/2963950/Persona_4_Revival/" }
+      ]
+    },
+    {
+      "title": "Wo Long 2: Wings of Ember",
+      "identity": { "provider": "steam", "id": "4507990" },
+      "releases": [
+        { "date": "2027-03-04", "stage": "upcoming", "platforms": ["PC"], "scope": "Steam standard release", "source": "https://store.steampowered.com/app/4507990/Wo_Long_2_Wings_of_Ember/" }
+      ]
+    },
+    {
+      "title": "Final Fantasy VII Revelation",
+      "identity": { "provider": "steam", "id": "4354570" },
+      "releases": [
+        { "date": "2027-04-08", "stage": "upcoming", "platforms": ["PC"], "scope": "Steam standard release", "source": "https://store.steampowered.com/app/4354570/FINAL_FANTASY_VII_REVELATION/" }
+      ]
+    },
+    {
+      "title": "Rustown",
+      "identity": { "provider": "steam", "id": "4209850" },
+      "releases": [
+        { "date": "2027-06-30", "stage": "upcoming", "platforms": ["PC", "Xbox Series X|S"], "scope": "Developer release announcement", "source": "https://store.steampowered.com/app/4209850/Rustown/" }
+      ]
+    }
+  ],
+  "curatedListPlaytimeWrites": [],
+  "withheld": [
+    "HowLongToBeat evidence was unavailable from the public request. Publisher estimates and Steam time played cannot populate the main-story field.",
+    "The Xbox product identities still need to be linked to current catalogue UUIDs. This receipt does not imply the games are absent from the current database."
+  ]
+}
