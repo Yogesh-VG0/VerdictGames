@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { NextRequest } from 'next/server';
 import { DELETE } from '@/app/api/admin/games/[id]/delete/route';
 
@@ -14,7 +14,7 @@ const state = vi.hoisted(() => ({
 vi.mock('@/lib/admin', () => ({
   requireAdmin: async () => state.denied
     ? { user: null, error: new Response(null, { status: 403 }) }
-    : { user: { email: 'admin@example.invalid' }, error: null },
+    : { user: { email: 'admin@example.invalid', profileId: '00000000-0000-4000-8000-000000000001' }, error: null },
 }));
 
 vi.mock('@/lib/auditLog', () => ({ writeAuditLog: state.audit }));
@@ -67,6 +67,10 @@ function request() {
 }
 
 describe('admin game deletion', () => {
+  afterEach(() => {
+    vi.unstubAllEnvs();
+    vi.unstubAllGlobals();
+  });
   beforeEach(() => {
     state.game = { ...game };
     state.children = new Set(children);
@@ -113,5 +117,29 @@ describe('admin game deletion', () => {
     expect((await request()).status).toBe(403);
     expect(state.calls).toEqual([]);
     expect(state.audit).not.toHaveBeenCalled();
+  });
+
+  it('uses the guarded coordinator without a direct delete or a cookie forward, and fails closed on outage', async () => {
+    const id = '00000000-0000-4000-8000-000000000002';
+    const commandId = '00000000-0000-4000-8000-000000000003';
+    vi.stubEnv('CATALOGUE_SOURCE_MUTATION_GUARD','1');
+    vi.stubEnv('CATALOGUE_SOURCE_MUTATION_ORIGIN','https://mutation.example.invalid');
+    vi.stubEnv('CATALOGUE_SOURCE_MUTATION_PROOF','a'.repeat(64));
+    const send = vi.fn(async (url: URL, init: RequestInit) => {
+      expect(url.pathname).toBe('/internal/source/game-mutation');
+      expect(new Headers(init.headers).get('Cookie')).toBeNull();
+      expect(JSON.parse(init.body as string).id).toBe(commandId);
+      return Response.json({ success: true, commandId, publicationPending: true, affected: [{ ...game, id }] });
+    });
+    vi.stubGlobal('fetch', send);
+    const attempt = () => DELETE(new NextRequest('http://localhost/api/admin/games/' + id + '/delete', {
+      method: 'DELETE', headers: { 'Idempotency-Key': commandId, 'X-Verdict-Expected-Slug': game.slug, Cookie: 'fixture=admin' },
+    }), { params: Promise.resolve({ id }) });
+    const response = await attempt();
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({ success: true, data: { deleted: true, slug: game.slug, title: game.title } });
+    send.mockRejectedValueOnce(new Error('coordinator unavailable'));
+    expect((await attempt()).status).toBe(503);
+    expect(state.calls).toEqual([]);
   });
 });
