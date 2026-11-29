@@ -58,6 +58,21 @@ import {loadSearchResults} from './search';
 
 const request = {query:'',platform:'All',genre:'',year:'',monetization:'All',sort:'recently-added',page:1} as const;
 describe('bounded Recently Added cohort',()=>{
+  it('shares a cached hydrate across rankings while preserving each display order', async () => {
+    const firstPage = rows.slice(0, 25);
+    const original = firstPage.map(row => row.verdict_score);
+    try {
+      for (const row of firstPage) row.verdict_score = 99;
+      const recent = await loadSearchResults(request);
+      const rated = await loadSearchResults({ ...request, sort: 'top-rated' });
+      const ids = (result: typeof recent) => result.items.map(row => row.id);
+      expect([...ids(recent)].sort()).toEqual([...ids(rated)].sort());
+      expect(ids(recent)).not.toEqual(ids(rated));
+      expect(state.calls.filter(call => call.ids?.length === 25)).toHaveLength(1);
+    } finally {
+      firstPage.forEach((row, index) => { row.verdict_score = original[index]; });
+    }
+  });
   it('orders by catalogue addition time before quality, with stable ID ties',async()=>{
     const original=rows.slice(0,3).map(row=>({...row}));
     try{

@@ -491,7 +491,9 @@ async function readRankedBrowsePage(state: SearchGamesState, pool: RankedBrowseP
   const ids = pool.ids.slice((page - 1) * SEARCH_PAGE_SIZE, page * SEARCH_PAGE_SIZE);
   const projection = sort === 'newest' || sort === 'trending' ? sort : undefined;
   const read = !scope && page <= 3 && sort !== 'trending' ? readCachedBrowseCards : readSharedBrowseCards;
-  const cards = ids.length ? await read(ids, projection, scope) : [];
+  // Hydration is a set lookup. Stable keys reuse the same public card read
+  // when two rankings display the same games in different orders.
+  const cards = ids.length ? await read([...ids].sort(), projection, scope) : [];
   const games = new Map(cards.map(game => [game.id, game]));
   if (cards.length !== ids.length) throw new Error('Browse page changed during hydration.');
   const totalIsExact = pool.totalIsExact;
