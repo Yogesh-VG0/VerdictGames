@@ -9,6 +9,7 @@ import { collectSitemapRows } from '@/lib/seo/sitemap';
 import { slugify } from '@/lib/utils/slugify';
 import { isPublicSafeGame } from '@/lib/utils/publicSafety';
 import { coalesceCatalogueRead } from '@/lib/db/cached-catalogue';
+import { createRelatedReadCoalescer } from './related-read';
 import { developerDirectoryKey, developerDirectoryMaxAge, isDeveloperDirectory } from './developer-directory-snapshot.mjs';
 
 export const DEVELOPER_PAGE_REVALIDATE_SECONDS = 3600;
@@ -73,18 +74,24 @@ const cachedDeveloperHub = unstable_cache(async (slug: string, names: string[]):
     averageScore: Math.round(games.reduce((sum, game) => sum + game.score, 0) / games.length), games };
 }, ['developer-hub-v3'], { revalidate: DEVELOPER_PAGE_REVALIDATE_SECONDS });
 
+const coalesceDeveloperHub = createRelatedReadCoalescer<DeveloperHub | null>();
+
 export const loadDeveloperHub = cache(async (slug: string): Promise<DeveloperHub | null> => {
   if (!/^[a-z0-9_-]{1,150}$/.test(slug)) return null;
+  let names: string[] | undefined;
   if (process.env.DEVELOPER_DIRECTORY_SNAPSHOT_ENABLED === 'true') {
     const directory = await loadDeveloperDirectorySnapshot();
     if (Date.now() - directory.generatedAt >= developerDirectoryMaxAge) {
       throw new Error('Developer directory snapshot expired');
     }
-    const names = Object.hasOwn(directory.groups, slug) ? directory.groups[slug] : undefined;
-    return names ? cachedDeveloperHub(slug, names) : null;
+    names = Object.hasOwn(directory.groups, slug) ? directory.groups[slug] : undefined;
+  } else {
+    // Index every spelling once per shared directory refresh, retaining their
+    // original order for the canonical name and membership query.
+    const directory = await loadDeveloperDirectory();
+    names = Object.hasOwn(directory, slug) ? directory[slug] : undefined;
   }
-  // Index every spelling once per shared directory refresh, retaining their
-  // original order for the canonical name and membership query.
-  const directory = await loadDeveloperDirectory();
-  return Object.hasOwn(directory, slug) ? cachedDeveloperHub(slug, directory[slug]) : null;
+  if (!names) return null;
+  const aliases = names;
+  return coalesceDeveloperHub(JSON.stringify([slug, aliases]), () => cachedDeveloperHub(slug, aliases));
 });

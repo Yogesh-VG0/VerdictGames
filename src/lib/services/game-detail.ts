@@ -331,6 +331,8 @@ async function fetchGameRecord(args: {
   return { row, mobileListings, releaseTiming };
 }
 
+const coalesceGameRecord = createRelatedReadCoalescer<CachedGameRecord | null>();
+
 async function getCachedGameRecord(args: {
   slug?: string | null;
   rawgId?: number | null;
@@ -341,11 +343,13 @@ async function getCachedGameRecord(args: {
     args.rawgId != null ? `rawg:${args.rawgId}` : "rawg:null",
   ];
 
-  return unstable_cache(
-    async () => fetchGameRecord(args),
-    key,
-    { revalidate: GAME_DETAIL_REVALIDATE_SECONDS }
-  )();
+  return coalesceGameRecord(JSON.stringify(key), () =>
+    unstable_cache(
+      async () => fetchGameRecord(args),
+      key,
+      { revalidate: GAME_DETAIL_REVALIDATE_SECONDS }
+    )()
+  );
 }
 
 type RawgIdValue =

@@ -101,6 +101,8 @@ describe('game-detail slug deadline with the installed SDK and Next cache', () =
     await vi.advanceTimersByTimeAsync(4900);
     const { response, revalidations } = await pending;
     await revalidations;
+    // This is the incumbent key produced by the installed Next cache for Hades.
+    expect(entries.has('async () => fetchGameRecord(args)-game-detail-v4,hades,rawg:null-[]')).toBe(true);
     const hit = await request('hades', 'fixture-session=ignored');
     expect(response.status).toBe(200);
     expect(hit.response.status).toBe(200);
@@ -122,6 +124,17 @@ describe('game-detail slug deadline with the installed SDK and Next cache', () =
       { started: 0, ended: 200, retry: null },
       { started: 1200, ended: 1400, retry: '1' },
     ]);
+  });
+
+  it('uses one database lookup for simultaneous cold requests for the same public record', async () => {
+    const attempts = useTransport({ after: 25 });
+    const pending = Promise.all([request(), request('hades', 'fixture-session=ignored')]);
+    await vi.advanceTimersByTimeAsync(25);
+    const [first, second] = await pending;
+    await Promise.all([first.revalidations, second.revalidations]);
+    expect(first.response.status).toBe(200);
+    expect(await second.response.json()).toEqual(await first.response.json());
+    expect(attempts).toHaveLength(1);
   });
 
   it('aborts one cold attempt after five seconds, leaves the cache empty, and permits a later success', async () => {
