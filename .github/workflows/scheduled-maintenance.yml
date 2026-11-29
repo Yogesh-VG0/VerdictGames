@@ -8,6 +8,14 @@ jobs:
     if: github.ref == 'refs/heads/ops/read-only-recovery-20261129'
     runs-on: ubuntu-latest
     timeout-minutes: 185
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { cohort: essential, window_start: '2026-11-29T12:16:00Z' }
+          - { cohort: trial-first, window_start: '2026-11-29T13:12:00Z' }
+          - { cohort: trial-second, window_start: '2026-11-29T14:12:00Z' }
+    name: Recovery observation ${{ matrix.cohort }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -20,6 +28,7 @@ jobs:
         env:
           SUPABASE_METRICS_API_KEY: ${{ secrets.SUPABASE_METRICS_API_KEY }}
           SUPABASE_DB_URL: ${{ secrets.SUPABASE_DB_URL }}
+          RECOVERY_WINDOW_START: ${{ matrix.window_start }}
         run: |
           cat > .recovery-sample.mjs <<'RECOVERY_SAMPLE'
           import { setTimeout as delay } from 'node:timers/promises';
@@ -197,9 +206,9 @@ jobs:
           if (process.argv[2] === '--observe-slots') {
             const slots = process.argv.slice(3).map(value => Date.parse(value));
             const now = Date.now();
-            if (slots.length !== 3 || slots.some((value, index) => !Number.isFinite(value) || value < now ||
+            if (!slots.length || slots.length > 3 || slots.some((value, index) => !Number.isFinite(value) || value < now ||
                 value > now + 3 * 60 * 60_000 || (index > 0 && value - slots[index - 1] < 35 * 60_000))) {
-              throw Error('Supply one essential and two upcoming nonoverlapping slot observation windows');
+              throw Error('Supply up to three upcoming nonoverlapping slot observation windows');
             }
             for (const [window, slot] of slots.entries()) {
               let previous;
@@ -212,7 +221,7 @@ jobs:
                 if (offset === 0) firstDatabase = db;
                 const { cpu, ...sample } = host;
                 const interval = previous ? hostDelta(previous, host, 270, 330) : null;
-                console.log(JSON.stringify({ window, nominal: new Date(slot).toISOString(), offset, sample, interval, ...(db && { db }) }));
+                console.log(JSON.stringify({ window, startedAt: new Date(slot).toISOString(), offset, sample, interval, ...(db && { db }) }));
                 previous = host;
               }
             }
@@ -237,4 +246,4 @@ jobs:
           };
           console.log(JSON.stringify(summary, null, 2));
           RECOVERY_SAMPLE
-          node .recovery-sample.mjs --observe-slots 2026-11-29T12:16:00Z 2026-11-29T13:12:00Z 2026-11-29T14:12:00Z
+          node .recovery-sample.mjs --observe-slots "$RECOVERY_WINDOW_START"
