@@ -163,58 +163,54 @@ function scoreCandidate(target: RelatedGameTarget, candidate: RelatedCandidateBu
   return score;
 }
 
-async function fetchCandidateRows(game: RelatedGameTarget): Promise<RelatedCandidateBucket[]> {
+type CandidateSelection = {
+  source: RelatedCandidateSource;
+  exact?: { column: "franchise" | "developer"; value: string };
+  contains?: { column: "genres" | "tags"; value: string };
+  limit: number;
+  releasedBy?: string;
+};
+
+async function fetchCandidateSelection(args: CandidateSelection): Promise<GameRow[]> {
   if (!hasPublicSupabaseEnv()) {
     throw new RelatedDependencyError("database-unavailable");
   }
 
-  const supabase = getPublicSupabase();
-  const today = new Date().toISOString().slice(0, 10);
+  let query = getPublicSupabase()
+    .from("games")
+    .select(SELECT_COLUMNS)
+    .not("cover_image", "is", null)
+    .neq("cover_image", "")
+    .order("verdict_score", { ascending: false, nullsFirst: false })
+    .order("confidence", { ascending: false, nullsFirst: false })
+    .order("score", { ascending: false })
+    .order("updated_at", { ascending: false })
+    .order("id", { ascending: true });
 
-  async function selectRows(args: {
-    source: RelatedCandidateSource;
-    exact?: { column: "franchise" | "developer"; value: string };
-    contains?: { column: "genres" | "tags"; value: string };
-    limit: number;
-    fallback?: boolean;
-  }): Promise<{ source: RelatedCandidateSource; rows: GameRow[] }> {
-    let query = supabase
-      .from("games")
-      .select(SELECT_COLUMNS)
-      .not("cover_image", "is", null)
-      .neq("cover_image", "")
-      .order("verdict_score", { ascending: false, nullsFirst: false })
-      .order("confidence", { ascending: false, nullsFirst: false })
-      .order("score", { ascending: false })
-      .order("updated_at", { ascending: false })
-      .order("id", { ascending: true });
+  if (args.exact) query = query.eq(args.exact.column, args.exact.value);
+  if (args.contains) query = query.contains(args.contains.column, [args.contains.value]);
+  if (args.releasedBy) query = query.lte("release_date", args.releasedBy);
 
-    // Provider previews use synthetic IDs. Candidate title safety still applies.
-    if (!game.isPreview) query = query.neq("id", game.id);
+  const overall = currentHomepageSignal();
+  const transport = AbortSignal.timeout(2200);
+  const { data, error } = await Promise.resolve(query.limit(args.limit + 1).abortSignal(homepageSignal(transport)))
+    .catch(error => { throw relatedDatabaseError(error, transport, overall); }) as unknown as { data: GameRow[] | null; error: unknown };
+  if (error) throw relatedDatabaseError(error, transport, overall);
+  return data ?? [];
+}
 
-    if (args.exact) {
-      query = query.eq(args.exact.column, args.exact.value);
-    }
+const coalesceCandidateSelection = createRelatedReadCoalescer<GameRow[]>();
+const readCandidateSelection = unstable_cache(
+  (selection: CandidateSelection) => coalesceCandidateSelection(JSON.stringify(selection), () => fetchCandidateSelection(selection)),
+  ["related-candidate-selection-v1"],
+  { revalidate: RELATED_GAMES_REVALIDATE_SECONDS },
+);
 
-    if (args.contains) {
-      query = query.contains(args.contains.column, [args.contains.value]);
-    }
-
-    if (args.fallback) {
-      query = query.lte("release_date", today);
-    }
-
-    const overall = currentHomepageSignal();
-    const transport = AbortSignal.timeout(2200);
-    const { data, error } = await Promise.resolve(query.limit(args.limit).abortSignal(homepageSignal(transport)))
-      .catch(error => { throw relatedDatabaseError(error, transport, overall); }) as unknown as { data: GameRow[] | null; error: unknown };
-    if (error) throw relatedDatabaseError(error, transport, overall);
-    return { source: args.source, rows: data ?? [] };
-  }
-
+async function fetchCandidateRows(game: RelatedGameTarget): Promise<RelatedCandidateBucket[]> {
+  if (!hasPublicSupabaseEnv()) throw new RelatedDependencyError("database-unavailable");
   const targetGenres = uniqueStrings(game.genres).slice(0, 3);
   const targetTags = pickSignalTags(game.tags, game.genres).slice(0, 3);
-  const queries: Array<Parameters<typeof selectRows>[0]> = [];
+  const queries: CandidateSelection[] = [];
 
   if (game.franchise?.trim()) {
     queries.push({
@@ -253,14 +249,20 @@ async function fetchCandidateRows(game: RelatedGameTarget): Promise<RelatedCandi
       source: "fallback",
       contains: { column: "genres", value: targetGenres[0] },
       limit: 40,
-      fallback: true,
+      releasedBy: new Date().toISOString().slice(0, 10),
     });
   }
 
   const groups: Array<{ source: RelatedCandidateSource; rows: GameRow[] }> = [];
   for (let index = 0; index < queries.length; index += 2) {
     currentHomepageSignal()?.throwIfAborted();
-    groups.push(...await Promise.all(queries.slice(index, index + 2).map(selectRows)));
+    groups.push(...await Promise.all(queries.slice(index, index + 2).map(async selection => {
+      const rows = await readCandidateSelection(selection);
+      // Read one extra row so removing the target leaves exactly the same
+      // ordered limit as the previous target-specific database query.
+      return { source: selection.source,
+        rows: (game.isPreview ? rows : rows.filter(row => row.id !== game.id)).slice(0, selection.limit) };
+    })));
   }
   const byId = new Map<string, RelatedCandidateBucket>();
 
