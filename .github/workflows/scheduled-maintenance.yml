@@ -1,350 +1,157 @@
 name: Scheduled maintenance
-
 on:
-  schedule:
-    # GitHub cron is UTC. Off-hour minutes reduce scheduler delays.
-    # Restore essential freshness first. Other jobs remain available for manual dispatch.
-    - cron: "17 0,12 * * *" # Steam players and trending, twice daily
-    - cron: "37 3 * * *" # Essential discovery, daily
-    - cron: "47 6 * * *" # Recent release and stale metadata refresh, daily
-    # These additional schedules have separate opt-in gates after capacity trials.
-    - cron: "13 1-11,13-23 * * *" # Player observations between Trending runs
-    - cron: "43 4 * * 1,4" # Steam review excerpts, twice weekly
-    - cron: "23 2 * * 6" # Curated lists, weekly
-    - cron: "29 5 * * 2" # Android verification, weekly
-    - cron: "29 5 * * 5" # iOS verification, weekly
-    - cron: "53 2,8,14,20 * * *" # Independent upcoming snapshots
-    - cron: "23 6,18 * * *" # Additional Trending passes, staggered from player observations
-    - cron: "47 13 * * *" # Second bounded enrichment cohort
-    - cron: "57 9 * * *" # Missing Steam chart games
-    - cron: "53 4 * * 3" # Incremental deep discovery
-    - cron: "51 4 * * 0" # Checkpointed historical backfill
-    - cron: "9 7 * * *" # Freshness and failure summary
   workflow_dispatch:
-    inputs:
-      mode:
-        description: Operator dispatch or approved external UTC slot
-        type: choice
-        default: manual
-        options:
-          - manual
-          - external_cron
-      scheduled_slot_utc:
-        description: Exact UTC slot for the dedicated external scheduler
-        type: string
-        required: false
-      job:
-        description: Maintenance job to run for operator dispatch
-        required: false
-        type: choice
-        default: automatic-slot
-        options:
-          - automatic-slot
-          - refresh-trending
-          - refresh-player-counts
-          - refresh-upcoming-snapshot
-          - discover-steam-popular
-          - maintenance-health
-          - refresh-steam-reviews
-          - re-enrich
-          - seed-curated-lists
-          - discover-standard
-          - discover-deep
-          - backfill-games
-          - backfill-mobile-android
-          - backfill-mobile-ios
-      review_limit:
-        description: Maximum Steam review caches to refresh (1–25)
-        required: false
-        default: "25"
-        type: string
-
 permissions:
   contents: read
-
 jobs:
-  igdb-evidence:
-    if: >-
-      github.repository == 'Yogesh-VG0/VerdictGames' &&
-      github.ref == 'refs/heads/main' &&
-      github.event_name == 'schedule' &&
-      github.event.schedule == '23 2 * * 6' &&
-      vars.CATALOGUE_CRON_ENABLED == 'true'
+  recover-sample:
+    if: github.ref == 'refs/heads/ops/read-only-recovery-20261129'
     runs-on: ubuntu-latest
-    timeout-minutes: 5
-    concurrency:
-      group: bounded-igdb-evidence
-      cancel-in-progress: false
-    permissions:
-      actions: read
-      contents: read
+    timeout-minutes: 4
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
         with:
           node-version: 24
-      - name: Restore validated prior evidence
+      - run: npm ci --omit=dev --ignore-scripts --no-audit --no-fund
+      - name: Collect only aggregate recovery evidence
         env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          prior="$RUNNER_TEMP/igdb-prior"
-          prior_artifact=$(gh api -X GET "repos/$GITHUB_REPOSITORY/actions/artifacts" \
-            -f name=igdb-maintenance-evidence -f per_page=10 \
-            --jq '[.artifacts[] | select(.expired == false and .workflow_run.head_branch == "main")][0] // empty')
-          if [[ -n "$prior_artifact" ]]; then
-            run=$(jq -er '.workflow_run.id' <<< "$prior_artifact")
-            bytes=$(jq -er '.size_in_bytes' <<< "$prior_artifact")
-            [[ "$bytes" -le 4194304 ]]
-            path=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run" --jq '.path')
-            [[ "$path" == ".github/workflows/scheduled-maintenance.yml" ]]
-            gh run download "$run" --repo "$GITHUB_REPOSITORY" --name igdb-maintenance-evidence --dir "$prior"
-          else
-            seed=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/46241196671/artifacts" \
-              --jq '[.artifacts[] | select(.name == "igdb-exact-id-evidence" and .expired == false and .size_in_bytes <= 128000)][0].id // empty')
-            if [[ "$seed" == "15302121770" ]]; then
-              gh run download 46241196671 --repo "$GITHUB_REPOSITORY" --name igdb-exact-id-evidence --dir "$prior"
-            fi
-          fi
-      - name: Refresh bounded IGDB evidence
-        env:
-          CATALOGUE_IGDB_CURRENT_INVENTORY_ENABLED: ${{ vars.CATALOGUE_IGDB_CURRENT_INVENTORY_ENABLED }}
-          TWITCH_CLIENT_ID: ${{ secrets.TWITCH_CLIENT_ID }}
-          TWITCH_CLIENT_SECRET: ${{ secrets.TWITCH_CLIENT_SECRET }}
-        run: |
-          args=()
-          prior="$RUNNER_TEMP/igdb-prior/igdb-evidence.json"
-          if [[ -f "$prior" ]]; then
-            args+=("$prior")
-          fi
-          source=(ops/igdb-evidence/targets.json 8f1f9708b10064824e72f052aa726553510848f7f716941188a0723530514904)
-          if [[ "$CATALOGUE_IGDB_CURRENT_INVENTORY_ENABLED" == "true" ]]; then
-            source=(--current verify-served-generation)
-          elif [[ -f "$prior" ]]; then
-            node -e 'const f=require("node:fs"); const p=process.argv[1]; const b=f.readFileSync(p); const j=JSON.parse(b); if (b.length>16777216 || !["0c8e876e767c194add1f7800ed62542b673423ecb91daee364592ba7c498d85f", "8f1f9708b10064824e72f052aa726553510848f7f716941188a0723530514904"].includes(j.sourceSha256) && !/^[a-f0-9]{64}$/.test(j.generation ?? "")) process.exit(1)' "$prior"
-          fi
-          node ops/igdb-evidence/collector.mjs "${source[@]}" \
-            "$RUNNER_TEMP/igdb-evidence.json" --metadata-next "${args[@]}"
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
-        with:
-          name: igdb-maintenance-evidence
-          path: ${{ runner.temp }}/igdb-evidence.json
-          retention-days: 30
-          if-no-files-found: error
-
-  resolve:
-    if: >-
-      github.ref == 'refs/heads/main' &&
-      (github.event_name == 'workflow_dispatch' ||
-      (vars.CATALOGUE_CRON_ENABLED == 'true' &&
-      (github.event.schedule != '13 1-11,13-23 * * *' || vars.CATALOGUE_PLAYER_CRON_ENABLED == 'true') &&
-      (github.event.schedule != '43 4 * * 1,4' || vars.CATALOGUE_REVIEW_CRON_ENABLED == 'true') &&
-      (github.event.schedule != '23 2 * * 6' || vars.CATALOGUE_CURATED_CRON_ENABLED == 'true') &&
-      (!contains(fromJSON('["29 5 * * 2","29 5 * * 5"]'), github.event.schedule) ||
-      vars.CATALOGUE_MOBILE_CRON_ENABLED == 'true') &&
-      (github.event.schedule != '53 2,8,14,20 * * *' || vars.CATALOGUE_UPCOMING_CRON_ENABLED == 'true') &&
-      (!contains(fromJSON('["23 6,18 * * *","47 13 * * *","57 9 * * *","53 4 * * 3","51 4 * * 0","9 7 * * *"]'), github.event.schedule) ||
-      vars.CATALOGUE_FOLLOWUP_CRON_ENABLED == 'true')))
-    name: Resolve maintenance ownership
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    permissions:
-      contents: read
-      actions: read
-    outputs:
-      job: ${{ steps.resolve.outputs.job }}
-      slot: ${{ steps.resolve.outputs.slot }}
-    steps:
-      - name: Check out repository
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
-      - name: Set up Node.js
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
-        with:
-          node-version: 24
-
-      - name: Resolve and authorize job
-        id: resolve
-        env:
-          MAINTENANCE_GITHUB_TOKEN: ${{ github.token }}
-          CATALOGUE_EXTERNAL_CRON_ACTOR_ID: ${{ vars.CATALOGUE_EXTERNAL_CRON_ACTOR_ID }}
-          CATALOGUE_EXTERNAL_CRON_PLAN: ${{ vars.CATALOGUE_EXTERNAL_CRON_PLAN }}
-          CATALOGUE_MANUAL_OPERATOR_IDS: ${{ vars.CATALOGUE_MANUAL_OPERATOR_IDS }}
-          CATALOGUE_CRON_ENABLED: ${{ vars.CATALOGUE_CRON_ENABLED }}
-          CATALOGUE_PLAYER_CRON_ENABLED: ${{ vars.CATALOGUE_PLAYER_CRON_ENABLED }}
-          CATALOGUE_REVIEW_CRON_ENABLED: ${{ vars.CATALOGUE_REVIEW_CRON_ENABLED }}
-          CATALOGUE_CURATED_CRON_ENABLED: ${{ vars.CATALOGUE_CURATED_CRON_ENABLED }}
-          CATALOGUE_MOBILE_CRON_ENABLED: ${{ vars.CATALOGUE_MOBILE_CRON_ENABLED }}
-          CATALOGUE_SOURCE_MUTATION_GUARD: ${{ vars.CATALOGUE_SOURCE_MUTATION_GUARD }}
-          CATALOGUE_SOURCE_MUTATION_ORIGIN: ${{ vars.CATALOGUE_SOURCE_MUTATION_ORIGIN }}
-          CATALOGUE_SOURCE_MUTATION_MAINTENANCE_ACTOR: ${{ vars.CATALOGUE_SOURCE_MUTATION_MAINTENANCE_ACTOR }}
-          CATALOGUE_SOURCE_MUTATION_MAINTENANCE_PROOF: ${{ secrets.CATALOGUE_SOURCE_MUTATION_MAINTENANCE_PROOF }}
-          CATALOGUE_UPCOMING_CRON_ENABLED: ${{ vars.CATALOGUE_UPCOMING_CRON_ENABLED }}
-          CATALOGUE_FOLLOWUP_CRON_ENABLED: ${{ vars.CATALOGUE_FOLLOWUP_CRON_ENABLED }}
-        run: node ops/maintenance-cron/resolve.mjs
-
-  run:
-    needs: resolve
-    if: needs.resolve.outputs.job != ''
-    concurrency:
-      # Only admitted jobs can enter the single maintenance queue.
-      group: scheduled-maintenance
-      queue: max
-      cancel-in-progress: false
-    name: ${{ needs.resolve.outputs.job }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 60
-    steps:
-      - name: Check out repository
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
-      - name: Set up Node.js
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
-        with:
-          node-version: 24
-          cache: npm
-
-      - name: Check slot before database access
-        id: lease
-        env:
-          AUTOMATIC_SLOT: ${{ needs.resolve.outputs.slot }}
-        run: |
-          node --input-type=module <<'JS'
-          import { appendFileSync } from 'node:fs';
-          import { isFreshSlot } from './ops/maintenance-cron/slots.mjs';
-          const slot = process.env.AUTOMATIC_SLOT;
-          const fresh = !slot || isFreshSlot(slot);
-          appendFileSync(process.env.GITHUB_OUTPUT, "fresh=" + fresh + "\n");
-          if (!fresh) appendFileSync(process.env.GITHUB_STEP_SUMMARY, "Maintenance slot expired before database access.\n");
-          JS
-
-      - name: Validate required secrets
-        if: steps.lease.outputs.fresh == 'true'
-        shell: bash
-        env:
-          JOB: ${{ needs.resolve.outputs.job }}
-          SUPABASE_DB_URL: ${{ secrets.SUPABASE_DB_URL }}
-          RAWG_API_KEY: ${{ secrets.RAWG_API_KEY }}
-          TWITCH_CLIENT_ID: ${{ secrets.TWITCH_CLIENT_ID }}
-          TWITCH_CLIENT_SECRET: ${{ secrets.TWITCH_CLIENT_SECRET }}
-        run: node scripts/check-maintenance-config.mjs
-
-      - name: Install production dependencies
-        if: steps.lease.outputs.fresh == 'true'
-        run: npm ci --omit=dev --ignore-scripts
-
-      - name: Check database pressure
-        if: steps.lease.outputs.fresh == 'true'
-        id: pressure
-        env:
-          SUPABASE_DB_URL: ${{ secrets.SUPABASE_DB_URL }}
           SUPABASE_METRICS_API_KEY: ${{ secrets.SUPABASE_METRICS_API_KEY }}
-          CATALOGUE_HOST_PRESSURE_RECEIPT: ${{ vars.CATALOGUE_HOST_PRESSURE_RECEIPT }}
-          CATALOGUE_ADAPTIVE_STEAM_ENABLED: ${{ vars.CATALOGUE_ADAPTIVE_STEAM_ENABLED }}
-          SCHEDULER_DB_MAX_CONNECTIONS: "1"
-          SCHEDULER_DB_CONNECT_TIMEOUT_SECONDS: "5"
-        run: node scripts/check-maintenance-pressure.mjs "${{ needs.resolve.outputs.job }}"
-
-      - name: Claim automatic UTC slot
-        id: slot
-        if: steps.pressure.outputs.run_job == 'true' && needs.resolve.outputs.slot != ''
-        env:
-          AUTOMATIC_JOB: ${{ needs.resolve.outputs.job }}
-          AUTOMATIC_SLOT: ${{ needs.resolve.outputs.slot }}
           SUPABASE_DB_URL: ${{ secrets.SUPABASE_DB_URL }}
-          SCHEDULER_DB_MAX_CONNECTIONS: "1"
-          SCHEDULER_DB_CONNECT_TIMEOUT_SECONDS: "5"
-        run: node ops/maintenance-cron/claim.mjs
-
-      - name: Check RAWG availability
-        id: rawg_health
-        if: steps.pressure.outputs.run_job == 'true' && (needs.resolve.outputs.slot == '' || steps.slot.outputs.claimed == 'true')
-        env:
-          RAWG_API_KEY: ${{ secrets.RAWG_API_KEY }}
-          TWITCH_CLIENT_ID: ${{ secrets.TWITCH_CLIENT_ID }}
-          TWITCH_CLIENT_SECRET: ${{ secrets.TWITCH_CLIENT_SECRET }}
-          SUPABASE_DB_URL: ${{ secrets.SUPABASE_DB_URL }}
-        run: node scripts/check-rawg-availability.mjs "${{ needs.resolve.outputs.job }}"
-
-      - name: Restore backfill checkpoint
-        if: needs.resolve.outputs.job == 'backfill-games' && steps.rawg_health.outputs.run_job == 'true'
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: .backfill-checkpoint.json
-          key: game-backfill-${{ github.run_id }}
-          restore-keys: |
-            game-backfill-
-
-      - name: Run maintenance job
-        if: steps.rawg_health.outputs.run_job == 'true'
-        shell: bash
-        env:
-          JOB: ${{ needs.resolve.outputs.job }}
-          DISCOVERY_PROVIDER: ${{ steps.rawg_health.outputs.discovery_provider }}
-          SUPABASE_DB_URL: ${{ secrets.SUPABASE_DB_URL }}
-          RAWG_API_KEY: ${{ secrets.RAWG_API_KEY }}
-          TWITCH_CLIENT_ID: ${{ secrets.TWITCH_CLIENT_ID }}
-          TWITCH_CLIENT_SECRET: ${{ secrets.TWITCH_CLIENT_SECRET }}
-          STEAM_API_KEY: ${{ secrets.STEAM_API_KEY }}
-          STEAM_REVIEW_LIMIT: ${{ inputs.review_limit || '25' }}
-          DISCOVERY_REFRESH_UPCOMING: ${{ vars.CATALOGUE_UPCOMING_CRON_ENABLED != 'true' }}
-          CATALOGUE_UPCOMING_CRON_ENABLED: ${{ vars.CATALOGUE_UPCOMING_CRON_ENABLED }}
-          CATALOGUE_BUDGET_JOB: ${{ needs.resolve.outputs.job }}
-          CATALOGUE_ADAPTIVE_STEAM_ENABLED: ${{ steps.pressure.outputs.adaptive }}
-          CATALOGUE_PLAYER_CRON_ENABLED: ${{ vars.CATALOGUE_PLAYER_CRON_ENABLED }}
-          CATALOGUE_REVIEW_CRON_ENABLED: ${{ vars.CATALOGUE_REVIEW_CRON_ENABLED }}
-          CATALOGUE_CURATED_CRON_ENABLED: ${{ vars.CATALOGUE_CURATED_CRON_ENABLED }}
-          CATALOGUE_MOBILE_CRON_ENABLED: ${{ vars.CATALOGUE_MOBILE_CRON_ENABLED }}
-          SCHEDULER_DB_MAX_CONNECTIONS: "2"
-          SCHEDULER_DB_CONNECT_TIMEOUT_SECONDS: "30"
-          SCHEDULER_DB_IDLE_TIMEOUT_SECONDS: "30"
-          # One connection remains available while the session advisory lock is held.
-          SCHEDULER_INGEST_CONCURRENCY: "1"
         run: |
-          export NODE_OPTIONS="--import=./scripts/lib/maintenance-provider-budget.mjs"
-          case "$JOB" in
-            refresh-trending) node scripts/heroku-refresh-trending.mjs ;;
-            refresh-player-counts) node scripts/heroku-refresh-trending.mjs --players-only ;;
-            refresh-upcoming-snapshot) node scripts/catalogue-discovery-maintenance.mjs upcoming ;;
-            maintenance-health) node scripts/maintenance-health.mjs ;;
-            refresh-steam-reviews) node scripts/refresh-steam-reviews.mjs ;;
-            re-enrich) node scripts/heroku-re-enrich.mjs --limit 10 ;;
-            seed-curated-lists) node scripts/seed-curated-lists.mjs ;;
-            discover-standard) node scripts/heroku-discover-games.mjs --essential ;;
-            discover-steam-popular) node scripts/catalogue-discovery-maintenance.mjs popular ;;
-            discover-deep) node scripts/catalogue-discovery-maintenance.mjs deep ;;
-            backfill-games) node scripts/backfill-games.mjs --limit=4 --pages=2 ;;
-            backfill-mobile-android) node scripts/backfill-mobile-listings.mjs --android-only --limit=25 ;;
-            backfill-mobile-ios) node scripts/backfill-mobile-listings.mjs --ios-only --limit=25 ;;
-            *) echo "::error::Unknown job: $JOB"; exit 1 ;;
-          esac
-
-      - name: Check sitemap refresh pressure
-        id: sitemap_pressure
-        if: >-
-          vars.CATALOGUE_SITEMAP_CRON_ENABLED == 'true' &&
-          needs.resolve.outputs.job == 'refresh-player-counts' &&
-          steps.slot.outputs.claimed == 'true' &&
-          steps.rawg_health.outputs.run_job == 'true'
-        env:
-          SUPABASE_DB_URL: ${{ secrets.SUPABASE_DB_URL }}
-          SUPABASE_METRICS_API_KEY: ${{ secrets.SUPABASE_METRICS_API_KEY }}
-          CATALOGUE_HOST_PRESSURE_RECEIPT: ${{ vars.CATALOGUE_HOST_PRESSURE_RECEIPT }}
-          SCHEDULER_DB_MAX_CONNECTIONS: "1"
-          SCHEDULER_DB_CONNECT_TIMEOUT_SECONDS: "5"
-        run: node scripts/check-maintenance-pressure.mjs refresh-sitemap
-
-      - name: Advance durable sitemap
-        if: steps.sitemap_pressure.outputs.run_job == 'true'
-        timeout-minutes: 2
-        env:
-          SITEMAP_BOOTSTRAP_PATHS_SHA256: ${{ vars.SITEMAP_BOOTSTRAP_PATHS_SHA256 }}
-          SUPABASE_DB_URL: ${{ secrets.SUPABASE_DB_URL }}
-          SCHEDULER_DB_MAX_CONNECTIONS: "1"
-          SCHEDULER_DB_CONNECT_TIMEOUT_SECONDS: "5"
-        run: node scripts/refresh-sitemap.mjs
+          cat > .recovery-sample.mjs <<'RECOVERY_SAMPLE'
+          import { setTimeout as delay } from 'node:timers/promises';
+          import postgres from 'postgres';
+          
+          const project = 'vjzsvnaswronkctazarn';
+          const endpoint = `https://${project}.supabase.co/customer/v1/privileged/metrics`;
+          const scalar = {
+            swapInPages: 'node_vmstat_pswpin',
+            swapOutPages: 'node_vmstat_pswpout',
+            majorFaults: 'node_vmstat_pgmajfault',
+            committedBytes: 'node_memory_Committed_AS_bytes',
+            availableBytes: 'node_memory_MemAvailable_bytes',
+            totalBytes: 'node_memory_MemTotal_bytes',
+            swapFreeBytes: 'node_memory_SwapFree_bytes',
+            swapTotalBytes: 'node_memory_SwapTotal_bytes',
+            bootTimeSeconds: 'node_boot_time_seconds',
+          };
+          
+          async function sampleHost() {
+            const key = process.env.SUPABASE_METRICS_API_KEY;
+            if (!key) return { error: 'missing_metrics_key' };
+            try {
+              const response = await fetch(endpoint, {
+                headers: { Authorization: 'Basic ' + Buffer.from(`service_role:${key}`).toString('base64') },
+                redirect: 'error', signal: AbortSignal.timeout(5000),
+              });
+              if (!response.ok) return { error: `HTTP_${response.status}` };
+              const wanted = new Set([...Object.values(scalar), 'node_cpu_seconds_total']);
+              const samples = new Map();
+              for (const line of (await response.text()).split('\n')) {
+                const match = /^([a-zA-Z_:][\w:]*)(?:\{([^}]*)\})?\s+([0-9.eE+-]+)(?:\s+\d+)?\s*$/.exec(line);
+                if (!match || !wanted.has(match[1])) continue;
+                const value = Number(match[3]);
+                if (!Number.isFinite(value) || value < 0) continue;
+                const entries = samples.get(match[1]) ?? [];
+                entries.push([match[2], value]);
+                samples.set(match[1], entries);
+              }
+              const cpu = new Map();
+              for (const [labels, value] of samples.get('node_cpu_seconds_total') ?? []) {
+                const id = /(?:^|,)cpu="([^"]+)"/.exec(labels)?.[1];
+                const mode = /(?:^|,)mode="([^"]+)"/.exec(labels)?.[1];
+                if (!id || !mode || mode.startsWith('guest')) continue;
+                const series = `${id}/${mode}`;
+                if (cpu.has(series)) return { error: 'duplicate_cpu_series' };
+                cpu.set(series, value);
+              }
+              return {
+                utc: new Date().toISOString(), cpu: Object.fromEntries(cpu),
+                ...Object.fromEntries(Object.entries(scalar).map(([name, metric]) => {
+                  const values = samples.get(metric);
+                  return [name, values?.length === 1 ? values[0][1] : null];
+                })),
+              };
+            } catch {
+              return { error: 'metrics_transport' };
+            }
+          }
+          
+          function hostDelta(first, last) {
+            const elapsedSeconds = (Date.parse(last.utc) - Date.parse(first.utc)) / 1000;
+            if (!(elapsedSeconds >= 25 && elapsedSeconds <= 45) ||
+                (first.bootTimeSeconds !== null && first.bootTimeSeconds !== last.bootTimeSeconds)) return null;
+            const rates = {};
+            for (const name of ['swapInPages', 'swapOutPages', 'majorFaults']) {
+              const before = first[name];
+              const after = last[name];
+              rates[name] = Number.isFinite(before) && Number.isFinite(after) && after >= before
+                ? Number(((after - before) / elapsedSeconds).toFixed(2)) : null;
+            }
+            const keys = Object.keys(first.cpu);
+            const deltas = keys.map(key => last.cpu[key] - first.cpu[key]);
+            const total = deltas.reduce((sum, delta) => sum + delta, 0);
+            const wait = deltas.filter((_, index) => keys[index].endsWith('/iowait'));
+            const ioWaitPercent = keys.length === Object.keys(last.cpu).length && deltas.every(delta => delta >= 0) &&
+              wait.length > 0 && total > 0 ? Number((100 * wait.reduce((sum, delta) => sum + delta, 0) / total).toFixed(2)) : null;
+            return { elapsedSeconds, ratesPerSecond: rates, ioWaitPercent };
+          }
+          
+          async function sampleDatabase() {
+            const target = process.env.SUPABASE_DB_URL;
+            if (!target) return { error: 'missing_database_url' };
+            const { hostname, username } = new URL(target);
+            if (hostname !== `db.${project}.supabase.co` &&
+                !(hostname.endsWith('.pooler.supabase.com') && username.endsWith(`.${project}`))) {
+              return { error: 'unexpected_database_target' };
+            }
+            let sql;
+            try {
+              sql = postgres(target, { ssl: 'require', max: 1, connect_timeout: 5, prepare: false, fetch_types: false });
+              return await sql.begin('read only', async tx => {
+                await tx`SET LOCAL statement_timeout = '1200ms'`;
+                await tx`SET LOCAL lock_timeout = '200ms'`;
+                const [snapshot] = await tx`
+                  SELECT now() AS sampled_at, pg_postmaster_start_time() AS server_started,
+                    (SELECT to_jsonb(d) FROM (SELECT stats_reset, numbackends, blks_read, blks_hit,
+                      temp_files, temp_bytes, blk_read_time, blk_write_time, xact_commit, xact_rollback,
+                      deadlocks FROM pg_stat_database WHERE datname = current_database()) d) AS counters,
+                    (SELECT jsonb_agg(to_jsonb(a)) FROM (
+                      SELECT coalesce(backend_type, 'unknown') AS backend_type, state, wait_event_type, count(*) AS sessions,
+                        round(max(extract(epoch FROM now() - xact_start))::numeric, 2) AS longest_transaction_seconds,
+                        round(max(extract(epoch FROM now() - query_start)) FILTER (WHERE state = 'active')::numeric, 2) AS longest_active_seconds
+                      FROM pg_stat_activity WHERE datname = current_database() AND pid <> pg_backend_pid()
+                      GROUP BY 1, 2, 3 ORDER BY 1, 2, 3) a) AS activity,
+                    (SELECT count(*)::int FROM pg_stat_progress_vacuum WHERE datname = current_database()) AS active_vacuums,
+                    current_setting('track_io_timing') AS track_io_timing`;
+                return snapshot;
+              });
+            } catch (error) {
+              return { error: /^[A-Z0-9_]{3,24}$/.test(error.code ?? '') ? error.code : 'database_transport' };
+            } finally {
+              await sql?.end({ timeout: 1 });
+            }
+          }
+          
+          const hosts = [];
+          const database = [];
+          for (let index = 0; index < 3; index++) {
+            if (index) await delay(30_000);
+            const [host, db] = await Promise.all([
+              sampleHost(),
+              index === 0 || (index === 2 && !database[0]?.error) ? sampleDatabase() : null,
+            ]);
+            hosts.push(host);
+            if (db) database.push(db);
+          }
+          const summary = {
+            host: hosts.map(({ cpu, ...sample }) => sample),
+            intervals: [hostDelta(hosts[0], hosts[1]), hostDelta(hosts[1], hosts[2])],
+            database,
+          };
+          console.log(JSON.stringify(summary, null, 2));
+          RECOVERY_SAMPLE
+          node .recovery-sample.mjs
