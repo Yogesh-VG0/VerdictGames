@@ -1,0 +1,17 @@
+{
+  "historicalIdentitySource": "8986bf82e07710fca8dbe759689f6f502d73303c7f8722fb2db6dd5754e37e59",
+  "targets": [
+    {
+      "id": "57f6f986-0e78-46d7-abcc-d7390c9abc09",
+      "slug": "castlevania-dominus-collection",
+      "title": "Castlevania Dominus Collection",
+      "steamAppId": 2369900
+    },
+    {
+      "id": "d820f72f-c380-40cd-bdb2-c4b715136850",
+      "slug": "the-walking-dead-season-1",
+      "title": "The Walking Dead: Season 1",
+      "steamAppId": 207610
+    }
+  ]
+}

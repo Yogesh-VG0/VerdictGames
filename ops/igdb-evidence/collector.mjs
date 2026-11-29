@@ -35,19 +35,55 @@ async function providerJson(url, options, request) {
   return JSON.parse(Buffer.concat(chunks));
 }
 
-export async function prepareIgdbPlaytime({ games, slugs, clientId, clientSecret, request = fetch, withMetadata = false }) {
-  const targets = verifiedTargets(games, slugs);
+async function igdbQuery({ clientId, clientSecret, request = fetch }) {
   assert.ok(clientId && clientSecret, "Use the existing authorized Twitch credentials in the execution environment");
   const token = await providerJson("https://id.twitch.tv/oauth2/token", {
     body: new URLSearchParams({ client_id: clientId, client_secret: clientSecret, grant_type: "client_credentials" }),
   }, request);
   assert.ok(typeof token.access_token === "string" && token.access_token.length > 0, "IGDB authentication response is incomplete");
-  const ids = targets.map(row => row.igdbId);
-  const query = (endpoint, body) => providerJson("https://api.igdb.com/v4/" + endpoint, {
+  return (endpoint, body) => providerJson("https://api.igdb.com/v4/" + endpoint, {
     headers: { "Client-ID": clientId, Authorization: "Bearer " + token.access_token, Accept: "application/json",
       "Content-Type": "text/plain" },
     body,
   }, request);
+}
+
+export async function resolveIgdbSteamTargets({ targets, ...credentials }) {
+  assert.ok(Array.isArray(targets) && targets.length >= 1 && targets.length <= 8);
+  const ids = targets.map(row => String(row.steamAppId));
+  assert.ok(ids.every(id => /^[1-9][0-9]{0,11}$/.test(id)) && new Set(ids).size === ids.length);
+  const query = await igdbQuery(credentials);
+  const sources = await query("external_game_sources", 'fields id,name; where name = "Steam"; limit 2;');
+  assert.ok(Array.isArray(sources) && sources.length === 1 && sources[0].name === "Steam" &&
+    Number.isSafeInteger(sources[0].id), "Cannot establish the official Steam mapping source");
+  const source = sources[0].id;
+  const linked = await query("external_games", `fields id,game,uid,external_game_source,url;
+    where external_game_source = ${source} & uid = (${ids.map(id => JSON.stringify(id)).join(",")}); limit 25;`);
+  assert.ok(Array.isArray(linked) && linked.length < 25, "Incomplete Steam mapping lookup");
+  for (const row of linked) assert.ok(ids.includes(row.uid) && row.external_game_source === source &&
+    Number.isSafeInteger(row.game) && Number.isSafeInteger(row.id), "Unverified returned Steam mapping");
+  const games = [...new Set(linked.map(row => row.game))];
+  const details = games.length ? await query("games", `fields id,name,slug,first_release_date,game_type;
+    where id = (${games.join(",")}); limit ${games.length + 1};`) : [];
+  assert.ok(Array.isArray(details) && details.length === games.length &&
+    new Set(details.map(row => row.id)).size === details.length &&
+    details.every(row => games.includes(row.id) && typeof row.name === "string" && typeof row.slug === "string"),
+  "Incomplete Steam-linked IGDB game details");
+  const byId = new Map(details.map(row => [row.id, row]));
+  return targets.map(target => {
+    const matches = linked.filter(row => row.uid === String(target.steamAppId));
+    const candidates = [...new Set(matches.map(row => row.game))].map(id => ({
+      ...byId.get(id), steamMappings: matches.filter(row => row.game === id).map(row => ({ id: row.id, url: row.url })),
+    }));
+    return { ...target, provider: "igdb", steamSourceId: source,
+      state: candidates.length === 1 ? "exact-steam-link" : candidates.length ? "ambiguous" : "unavailable", candidates };
+  });
+}
+
+export async function prepareIgdbPlaytime({ games, slugs, withMetadata = false, ...credentials }) {
+  const targets = verifiedTargets(games, slugs);
+  const ids = targets.map(row => row.igdbId);
+  const query = await igdbQuery(credentials);
   const reply = await query("game_time_to_beats",
     `fields game_id,hastily,count,updated_at; where game_id = (${ids.join(",")}); limit ${ids.length + 1};`);
   assert.ok(Array.isArray(reply) && reply.length <= ids.length);
@@ -122,7 +158,17 @@ if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url) 
     "Supply a verified projection, its SHA-256, a new private output path and exact slugs");
   const bytes = readFileSync(source);
   assert.equal(createHash("sha256").update(bytes).digest("hex"), expected, "Unverified source projection");
-  const { games } = JSON.parse(bytes);
+  const manifest = JSON.parse(bytes);
+  if (slugs[0] === "--resolve-steam") {
+    assert.equal(slugs.length, 1);
+    const evidence = await resolveIgdbSteamTargets({ targets: manifest.targets, clientId: process.env.TWITCH_CLIENT_ID,
+      clientSecret: process.env.TWITCH_CLIENT_SECRET });
+    writeFileSync(output, JSON.stringify({ sourceSha256: expected, checkedAt: new Date().toISOString(), evidence,
+      published: false }, null, 2), { flag: "wx", mode: 0o600 });
+    console.log(JSON.stringify({ checked: evidence.length, exact: evidence.filter(row => row.state === "exact-steam-link").length }));
+    process.exit(0);
+  }
+  const { games } = manifest;
   assert.ok(Array.isArray(games) && games.length <= 20_000);
   const now = Date.now();
   const checkedAt = new Date(now).toISOString();

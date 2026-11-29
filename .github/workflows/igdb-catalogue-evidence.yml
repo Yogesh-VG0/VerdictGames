@@ -24,12 +24,12 @@ jobs:
           TWITCH_CLIENT_ID: ${{ secrets.TWITCH_CLIENT_ID }}
           TWITCH_CLIENT_SECRET: ${{ secrets.TWITCH_CLIENT_SECRET }}
         run: >-
-          node ops/igdb-evidence/collector.mjs ops/igdb-evidence/targets.json
-          0c8e876e767c194add1f7800ed62542b673423ecb91daee364592ba7c498d85f
-          "${RUNNER_TEMP}/igdb-evidence.json" --metadata
+          node ops/igdb-evidence/collector.mjs ops/igdb-evidence/steam-targets.json
+          ef8aedd14cb0fd87579c18db3022f80ff113718a04e777e63078f5f633d12403
+          "${RUNNER_TEMP}/igdb-evidence.json" --resolve-steam
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: igdb-exact-id-evidence
+          name: igdb-missing-id-evidence
           path: ${{ runner.temp }}/igdb-evidence.json
           retention-days: 7
           if-no-files-found: error
