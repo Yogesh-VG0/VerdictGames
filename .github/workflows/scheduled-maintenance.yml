@@ -7,7 +7,7 @@ permissions:
 jobs:
   summarize-recovery:
     if: github.ref == 'refs/heads/ops/read-only-recovery-20261129'
-    runs-on: ubuntu-slim
+    runs-on: ubuntu-latest
     timeout-minutes: 165
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
