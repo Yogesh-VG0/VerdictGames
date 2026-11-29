@@ -138,7 +138,7 @@ jobs:
           RECOVERY_REPORT
           for job in 141343788416 141343788467 141343788196; do
             [[ "$(gh api "repos/$GITHUB_REPOSITORY/actions/jobs/$job" --jq .conclusion)" == success ]]
-            gh api "repos/$GITHUB_REPOSITORY/actions/jobs/$job/logs" > "recovery-$job.log"
+            gh api --allow-escape-sequences "repos/$GITHUB_REPOSITORY/actions/jobs/$job/logs" > "recovery-$job.log"
           done
           node .recovery-report.mjs --slot-receipts recovery-141343788416.log recovery-141343788467.log recovery-141343788196.log > recovery-report.json
           cat recovery-report.json
