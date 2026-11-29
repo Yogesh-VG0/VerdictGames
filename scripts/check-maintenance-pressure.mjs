@@ -80,8 +80,9 @@ async function probeDatabase() {
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const job = process.argv[2];
   const adaptiveRequested = process.env.CATALOGUE_ADAPTIVE_STEAM_ENABLED === 'true';
+  const batchWritesRequested = process.env.CATALOGUE_STEAM_BATCH_WRITES_ENABLED === 'true';
   const verdict = await assessMaintenance(job, {
-    adaptiveRequested,
+    adaptiveRequested: adaptiveRequested || batchWritesRequested,
     receipt: process.env.CATALOGUE_HOST_PRESSURE_RECEIPT,
     livePaging: () => checkLivePaging(process.env.SUPABASE_METRICS_API_KEY),
     probe: probeDatabase,
@@ -92,5 +93,9 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   } else if (adaptiveRequested && adaptiveJobs.has(job) && !verdict.adaptive) {
     appendFileSync(process.env.GITHUB_STEP_SUMMARY, '\nAdaptive refresh deferred. The existing Steam refresh remains selected.\n');
   }
-  appendFileSync(process.env.GITHUB_OUTPUT, `run_job=${verdict.runJob}\nadaptive=${verdict.adaptive}\n`);
+  if (batchWritesRequested && adaptiveJobs.has(job) && !verdict.adaptive) {
+    appendFileSync(process.env.GITHUB_STEP_SUMMARY, '\nBatched Steam writes deferred by the existing host gate.\n');
+  }
+  appendFileSync(process.env.GITHUB_OUTPUT,
+    `run_job=${verdict.runJob}\nadaptive=${adaptiveRequested && verdict.adaptive}\nbatch_writes=${batchWritesRequested && verdict.adaptive}\n`);
 }

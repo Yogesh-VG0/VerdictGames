@@ -34,7 +34,8 @@ try {
   // .env not found; use process environment variables.
 }
 
-const USE_BATCHED_OBSERVATIONS = process.env.CATALOGUE_ADAPTIVE_STEAM_ENABLED === "true";
+const USE_ADAPTIVE_SELECTION = process.env.CATALOGUE_ADAPTIVE_STEAM_ENABLED === "true";
+const USE_BATCHED_OBSERVATIONS = USE_ADAPTIVE_SELECTION || process.env.CATALOGUE_STEAM_BATCH_WRITES_ENABLED === "true";
 const PLAYERS_ONLY = process.argv.includes("--players-only");
 const JOB_NAME = PLAYERS_ONLY ? "refresh-player-counts" : "refresh-trending";
 const LOCK_NAME = "refresh-trending";
@@ -193,7 +194,7 @@ const QUALITY_FLOOR_SQL = sql`
 try {
 
 // Refresh a fixed-size batch without fetching global charts or ingesting games.
-const playerBatch = USE_BATCHED_OBSERVATIONS
+const playerBatch = USE_ADAPTIVE_SELECTION
   ? await readSteamPlayerBatch(sql, { playersOnly: PLAYERS_ONLY })
   : await readLegacySteamPlayerBatch(sql, {
     playersOnly: PLAYERS_ONLY,
@@ -244,7 +245,9 @@ if (steamGames.length > 0 && playerUpdates === 0) {
   throw new Error(`Steam current-player refresh failed for all ${steamGames.length} games`);
 }
 
-const runMetadata = { player_cursor: playerCursor, steam_requests: steamGroups.length, ...('deferred' in playerBatch ? { steam_fresh_deferred: playerBatch.deferred } : {}) };
+const runMetadata = { player_cursor: playerCursor, steam_requests: steamGroups.length,
+  steam_update_statements: applied === null ? pendingPlayerUpdates.length : Number(pendingPlayerUpdates.length > 0),
+  ...('deferred' in playerBatch ? { steam_fresh_deferred: playerBatch.deferred } : {}) };
 if (PLAYERS_ONLY) {
   await finishRun(sql, run.id, {
     rows_scanned: steamGames.length,
