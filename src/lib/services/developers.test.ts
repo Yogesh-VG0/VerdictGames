@@ -46,7 +46,8 @@ describe('developer directory cache', () => {
       await Promise.all(Object.values(store.pendingRevalidates ?? {}));
       return result;
     }
-    const [north, south] = await Promise.all([read('north-studio'), read('south-studio')]);
+    const [north, south, duplicate] = await Promise.all([read('north-studio'), read('south-studio'), read('north-studio')]);
+    expect(duplicate).toEqual(north);
     expect(north?.games.map(game => game.title)).toEqual(['North Studio', 'North-Studio']);
     expect(south?.gameCount).toBe(1);
     expect(south?.games[0]).toMatchObject({ title: 'South Studio', score: expect.any(Number), platforms: ['PC'] });
