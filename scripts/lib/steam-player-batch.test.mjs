@@ -1,6 +1,28 @@
-﻿import assert from "node:assert/strict";
+import assert from "node:assert/strict";
 import { test } from "node:test";
-import { isSteamObservationDue, readSteamPlayerBatch, selectSteamPriority } from "./steam-player-batch.mjs";
+import { isSteamObservationDue, legacySteamRotationLimit, readLegacySteamPlayerBatch, readSteamPlayerBatch, selectSteamPriority } from "./steam-player-batch.mjs";
+
+test("a short recovery window reduces only the native hourly rotation and preserves its cursor", async () => {
+  const active = { playersOnly: true, eventName: "schedule", now: Date.parse("2026-11-29T13:30:00Z"),
+    recoveryWindow: "2026-11-29T13:13:00.000Z/2026-11-29T14:13:00.000Z", recoverySlot: "2026-11-29T13:13:00.000Z" };
+  assert.equal(legacySteamRotationLimit(active), 12);
+  for (const change of [{ playersOnly: false }, { eventName: "workflow_dispatch" },
+    { now: Date.parse("2026-11-29T14:00:00Z") }, { recoveryWindow: "2026-11-29T12:00:00Z/2026-11-30T14:00:00Z" }]) {
+    assert.equal(legacySteamRotationLimit({ ...active, ...change }), 24);
+  }
+  const priority = Array.from({ length: 12 }, (_, index) => ({ id: index + 1 }));
+  const rotation = Array.from({ length: 12 }, (_, index) => ({ id: index + 13 }));
+  const reads = [priority, [], rotation];
+  const calls = [];
+  const batch = await readLegacySteamPlayerBatch(async (parts, ...values) => {
+    calls.push(values);
+    return reads.shift();
+  }, active);
+  assert.equal(calls[0].at(-1), 12);
+  assert.equal(calls[2].at(-1), 12);
+  assert.deepEqual(batch.rows, [...priority, ...rotation]);
+  assert.equal(batch.cursor, 24);
+});
 
 test("keeps six high engagement anchors and rotates stale contenders within the existing quota", () => {
   const now = Date.parse("2026-11-27T07:00:00Z");
