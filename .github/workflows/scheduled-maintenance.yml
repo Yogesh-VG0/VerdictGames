@@ -12,7 +12,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { cohort: essential, window_start: '2026-11-29T12:16:00Z' }
+          - { cohort: control, window_start: '2026-11-29T12:38:00Z' }
           - { cohort: trial-first, window_start: '2026-11-29T13:12:00Z' }
           - { cohort: trial-second, window_start: '2026-11-29T14:12:00Z' }
     name: Recovery observation ${{ matrix.cohort }}
@@ -47,6 +47,7 @@ jobs:
             swapTotalBytes: 'node_memory_SwapTotal_bytes',
             bootTimeSeconds: 'node_boot_time_seconds',
           };
+          const diskMetrics = { read: 'node_disk_read_bytes_total', written: 'node_disk_written_bytes_total' };
           
           async function sampleHost() {
             const key = process.env.SUPABASE_METRICS_API_KEY;
@@ -57,7 +58,7 @@ jobs:
                 redirect: 'error', signal: AbortSignal.timeout(5000),
               });
               if (!response.ok) return { error: `HTTP_${response.status}` };
-              const wanted = new Set([...Object.values(scalar), 'node_cpu_seconds_total']);
+              const wanted = new Set([...Object.values(scalar), ...Object.values(diskMetrics), 'node_cpu_seconds_total']);
               const samples = new Map();
               for (const line of (await response.text()).split('\n')) {
                 const match = /^([a-zA-Z_:][\w:]*)(?:\{([^}]*)\})?\s+([0-9.eE+-]+)(?:\s+\d+)?\s*$/.exec(line);
@@ -77,8 +78,18 @@ jobs:
                 if (cpu.has(series)) return { error: 'duplicate_cpu_series' };
                 cpu.set(series, value);
               }
+              const disks = {};
+              for (const [direction, metric] of Object.entries(diskMetrics)) {
+                const devices = new Map();
+                for (const [labels, value] of samples.get(metric) ?? []) {
+                  const device = /(?:^|,)device="([a-zA-Z0-9_.-]+)"/.exec(labels)?.[1];
+                  if (!device) continue;
+                  devices.set(device, devices.has(device) ? null : value);
+                }
+                disks[direction] = Object.fromEntries(devices);
+              }
               return {
-                utc: new Date().toISOString(), cpu: Object.fromEntries(cpu),
+                utc: new Date().toISOString(), cpu: Object.fromEntries(cpu), disks,
                 ...Object.fromEntries(Object.entries(scalar).map(([name, metric]) => {
                   const values = samples.get(metric);
                   return [name, values?.length === 1 ? values[0][1] : null];
@@ -106,10 +117,18 @@ jobs:
             const wait = deltas.filter((_, index) => keys[index].endsWith('/iowait'));
             const ioWaitPercent = keys.length === Object.keys(last.cpu).length && deltas.every(delta => delta >= 0) &&
               wait.length > 0 && total > 0 ? Number((100 * wait.reduce((sum, delta) => sum + delta, 0) / total).toFixed(2)) : null;
-            return { elapsedSeconds, ratesPerSecond: rates, ioWaitPercent };
+            const diskBytesPerSecond = {};
+            for (const direction of Object.keys(diskMetrics)) {
+              diskBytesPerSecond[direction] = Object.fromEntries(Object.entries(first.disks?.[direction] ?? {}).map(([device, before]) => {
+                const after = last.disks?.[direction]?.[device];
+                return [device, Number.isFinite(before) && Number.isFinite(after) && after >= before
+                  ? Math.round((after - before) / elapsedSeconds) : null];
+              }));
+            }
+            return { elapsedSeconds, ratesPerSecond: rates, ioWaitPercent, diskBytesPerSecond };
           }
           
-          async function sampleDatabase() {
+          async function sampleDatabase(includeStatements = false) {
             const target = process.env.SUPABASE_DB_URL;
             if (!target) return { error: 'missing_database_url' };
             if (!isProjectDatabase(target)) return { error: 'unexpected_database_target' };
@@ -132,7 +151,27 @@ jobs:
                       GROUP BY 1, 2, 3 ORDER BY 1, 2, 3) a) AS activity,
                     (SELECT count(*)::int FROM pg_stat_progress_vacuum WHERE datname = current_database()) AS active_vacuums,
                     current_setting('track_io_timing') AS track_io_timing`;
-                return snapshot;
+                if (!includeStatements) return snapshot;
+                const [resource] = await tx`
+                  WITH families AS (
+                    SELECT CASE
+                      WHEN query ILIKE '%player_snapshots%' AND query ~* '\\m(update|delete|insert)\\M' THEN 'player-write'
+                      WHEN query ILIKE '%player_snapshots%' THEN 'player-read'
+                      WHEN query ILIKE '%gx_cache%' AND query ~* '\\m(update|delete|insert)\\M' THEN 'cache-write'
+                      WHEN query ILIKE '%gx_cache%' THEN 'cache-read'
+                      WHEN query ILIKE '%games%' AND query ILIKE '%pgrst_%' AND query NOT ILIKE '%INSERT INTO%'
+                        AND query NOT ILIKE '%UPDATE %' AND query NOT ILIKE '%DELETE FROM%' THEN 'game-postgrest-read'
+                      ELSE 'other' END AS family, calls, total_exec_time, shared_blks_read, shared_blks_dirtied, wal_bytes
+                    FROM extensions.pg_stat_statements
+                    WHERE dbid = (SELECT oid FROM pg_database WHERE datname = current_database()) AND toplevel
+                  ), rollups AS (
+                    SELECT family, count(*) AS keys, sum(calls) AS calls, round(sum(total_exec_time)::numeric, 2) AS exec_ms,
+                      sum(shared_blks_read) AS read, sum(shared_blks_dirtied) AS dirtied, sum(wal_bytes) AS wal
+                    FROM families GROUP BY family ORDER BY family
+                  ) SELECT (SELECT to_jsonb(s) FROM extensions.pg_stat_statements_info s) AS statements_info,
+                    (SELECT jsonb_agg(to_jsonb(rollups)) FROM rollups) AS families,
+                    (SELECT to_jsonb(w) FROM (SELECT wal_bytes, wal_records, stats_reset FROM pg_stat_wal) w) AS cluster_wal`;
+                return { ...snapshot, ...resource };
               });
             } catch (error) {
               return { error: /^[A-Z0-9_]{3,24}$/.test(error.code ?? '') ? error.code : 'database_transport' };
@@ -203,7 +242,8 @@ jobs:
             process.exit(0);
           }
           
-          if (process.argv[2] === '--observe-slots') {
+          if (['--observe-slots', '--observe-resources'].includes(process.argv[2])) {
+            const extended = process.argv[2] === '--observe-resources';
             const slots = process.argv.slice(3).map(value => Date.parse(value));
             const now = Date.now();
             if (!slots.length || slots.length > 3 || slots.some((value, index) => !Number.isFinite(value) || value < now ||
@@ -212,16 +252,18 @@ jobs:
             }
             for (const [window, slot] of slots.entries()) {
               let previous;
+              let firstHost;
               let firstDatabase;
               for (const offset of [0, 5, 10, 15, 20, 25, 30]) {
                 await delay(Math.max(0, slot + offset * 60_000 - Date.now()));
                 const [host, db] = await Promise.all([
-                  sampleHost(), offset === 0 || (offset === 30 && !firstDatabase?.error) ? sampleDatabase() : null,
+                  sampleHost(), offset === 0 || (offset === 30 && !firstDatabase?.error) ? sampleDatabase(extended) : null,
                 ]);
-                if (offset === 0) firstDatabase = db;
+                if (offset === 0) { firstDatabase = db; firstHost = host; }
                 const { cpu, ...sample } = host;
                 const interval = previous ? hostDelta(previous, host, 270, 330) : null;
-                console.log(JSON.stringify({ window, startedAt: new Date(slot).toISOString(), offset, sample, interval, ...(db && { db }) }));
+                const wholeWindow = offset === 30 ? hostDelta(firstHost, host, 1770, 1830) : undefined;
+                console.log(JSON.stringify({ window, startedAt: new Date(slot).toISOString(), offset, sample, interval, wholeWindow, ...(db && { db }) }));
                 previous = host;
               }
             }
@@ -246,4 +288,4 @@ jobs:
           };
           console.log(JSON.stringify(summary, null, 2));
           RECOVERY_SAMPLE
-          node .recovery-sample.mjs --observe-slots "$RECOVERY_WINDOW_START"
+          node .recovery-sample.mjs --observe-resources "$RECOVERY_WINDOW_START"
