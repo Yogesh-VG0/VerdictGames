@@ -9,22 +9,24 @@ import SafeImage from "@/components/ui/SafeImage";
 
 /* ── API helpers ── */
 
-async function fetchGame(id: string): Promise<Game> {
+type EditableGame = Game & { editRevision: string | null };
+
+async function fetchGame(id: string): Promise<EditableGame> {
   const res = await fetch(`/api/admin/games/${id}`);
   const json = await res.json();
-  if (json.success) return json.data;
+  if (json.success) return { ...json.data, editRevision: res.headers.get("X-Verdict-Game-Revision") };
   throw new Error(json.error ?? "Failed to fetch game");
 }
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
-async function updateGame(id: string, data: Record<string, any>): Promise<Game> {
+async function updateGame(id: string, data: Record<string, any>, revision?: string | null): Promise<Game> {
   const res = await fetch(`/api/admin/games/${id}`, {
     method: "PATCH",
-    headers: { "Content-Type": "application/json" },
+    headers: { "Content-Type": "application/json", ...(revision && { "X-Verdict-Game-Revision": revision }) },
     body: JSON.stringify(data),
   });
   const json = await res.json();
-  if (json.success) return json.data;
+  if (json.success) return { ...json.data, editRevision: res.headers.get("X-Verdict-Game-Revision") };
   throw new Error(json.error ?? "Failed to update game");
 }
 
@@ -141,7 +143,7 @@ export default function AdminGameEditor({ params }: { params: Promise<{ id: stri
   const [uploading, setUploading] = useState<string | null>(null); // tracks which field is uploading
 
   // ── Sync form state from server data ──
-  const [syncedGame, setSyncedGame] = useState<Game | undefined>(undefined);
+  const [syncedGame, setSyncedGame] = useState<EditableGame | undefined>(undefined);
   if (game.data && game.data !== syncedGame) {
       setSyncedGame(game.data);
       const g = game.data;
@@ -224,7 +226,7 @@ export default function AdminGameEditor({ params }: { params: Promise<{ id: stri
         metacritic_url: form.metacritic_url,
         reddit_url: form.reddit_url,
         igdb_url: form.igdb_url,
-      });
+      }, syncedGame?.editRevision);
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["admin-game", id] });
