@@ -1,4 +1,4 @@
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 
 const uuid = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
 const hash = value => createHash("sha256").update(JSON.stringify(value)).digest("hex");
@@ -15,12 +15,12 @@ export function assertCatalogueMaintenanceTriggers(triggers, required) {
   }
 }
 
-function commandFor(operation, actorId, ids, inputs) {
+function commandFor(operation, actorId, ids, inputs, invocation = "") {
   const games = [...ids].sort();
   if (!games.length || games.length > 100 || games.some(id => !uuid.test(id)) ||
       new Set(games).size !== games.length) throw Error("Invalid guarded catalogue write scope");
   const payloadSha256 = hash([operation, games, inputs]);
-  const hex = hash(["catalogue-maintenance", actorId, payloadSha256]);
+  const hex = hash(["catalogue-maintenance", actorId, payloadSha256, invocation]);
   const id = [hex.slice(0, 8), hex.slice(8, 12), "8" + hex.slice(13, 16),
     "8" + hex.slice(17, 20), hex.slice(20, 32)].join("-");
   return { id, actorId, targets: { games }, payloadSha256 };
@@ -86,7 +86,9 @@ export async function withCatalogueReservation(operation, ids, inputs, apply) {
   if (origin.protocol !== "https:" || origin.origin !== endpoint || !/^[a-f0-9]{64}$/.test(proof ?? "") ||
       !uuid.test(actorId ?? "")) throw Error("Catalogue maintenance bridge is unconfigured");
   const url = new URL("/internal/source/maintenance-mutation", origin);
-  const command = commandFor(operation, actorId, ids, inputs);
+  // A cancelled run must not suppress the same planned work in a later
+  // scheduled run. Recovery within this request keeps this exact command.
+  const command = commandFor(operation, actorId, ids, inputs, randomUUID());
   const expectedDigest = hash({ actor: actorId, payload: command.payloadSha256, targets: command.targets });
   const { intent } = await send(url, proof, command, "reserve");
   if (intent?.id !== command.id || intent.actor !== actorId || intent.digest !== expectedDigest) {
