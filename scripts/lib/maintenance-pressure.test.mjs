@@ -7,7 +7,10 @@ const now = Date.parse('2026-11-29T12:00:00Z');
 const sample = {
   startedAt: '2026-11-29T10:30:00Z',
   observedAt: '2026-11-29T11:00:00Z',
-  diskIoMinPercent: 25,
+  diskIo: {
+    source: 'studio-disk-io-balance', firstAt: '2026-11-29T10:30:00Z',
+    stepSeconds: 300, points: [[0, 32], [300, 31], [600, 30], [900, 25], [1200, 28], [1500, 30], [1800, 35]],
+  },
   memoryPressure: 'moderate',
   swapInPerSecond: 3,
   swapOutPerSecond: 2,
@@ -16,9 +19,13 @@ const sample = {
   lockTimeouts: 0,
 };
 const receipt = {
-  version: 2, project: 'vjzsvnaswronkctazarn', approved: true,
+  version: 3, project: 'vjzsvnaswronkctazarn', approved: true,
   reviewedAt: '2026-11-29T11:30:00Z', expiresAt: '2026-11-30T11:30:00Z',
-  ordinary: sample, essential: { ...sample, startedAt: '2026-11-29T09:30:00Z', observedAt: '2026-11-29T10:00:00Z' },
+  ordinary: sample,
+  essential: {
+    ...sample, startedAt: '2026-11-29T09:30:00Z', observedAt: '2026-11-29T10:00:00Z',
+    diskIo: { ...sample.diskIo, firstAt: '2026-11-29T09:30:00Z' },
+  },
 };
 const assess = (job, options = {}) => assessMaintenance(job, {
   adaptiveRequested: true, receipt: JSON.stringify(receipt), now, livePaging: async () => true, probe: async () => true, ...options,
@@ -29,13 +36,30 @@ test('rejects missing, expired, zero balance, severe pressure and timeouts', () 
     null,
     '{',
     JSON.stringify({ ...receipt, expiresAt: '2026-11-29T11:45:00Z' }),
-    JSON.stringify({ ...receipt, ordinary: { ...sample, diskIoMinPercent: 24 } }),
     JSON.stringify({ ...receipt, ordinary: { ...sample, memoryPressure: 'severe' } }),
     JSON.stringify({ ...receipt, ordinary: { ...sample, statementTimeouts: 1 } }),
     JSON.stringify({ ...receipt, ordinary: { ...sample, swapInPerSecond: 122.74 } }),
     JSON.stringify({ ...receipt, essential: { ...sample, startedAt: '2026-11-29T10:31:00Z' } }),
   ]) assert.equal(reviewedHostIsReady(rejected, now), false);
   assert.equal(reviewedHostIsReady(JSON.stringify(receipt), now), true);
+});
+
+test('requires Studio Disk I/O Balance points spanning each window', () => {
+  const points = sample.diskIo.points;
+  for (const diskIo of [
+    undefined,
+    { ...sample.diskIo, source: 'studio-seven-day-minimum' },
+    { ...sample.diskIo, source: 'metrics-api-disk-throughput' },
+    { ...sample.diskIo, firstAt: '2026-11-29T10:25:00Z' },
+    { ...sample.diskIo, points: points.slice(0, -1) },
+    { ...sample.diskIo, points: points.map((point, index) => index === 3 ? [600, 25] : point) },
+    { ...sample.diskIo, points: points.map((point, index) => index === 3 ? [900, null] : point) },
+    { ...sample.diskIo, points: points.map((point, index) => index === 3 ? [900, 0] : point) },
+  ]) {
+    assert.equal(reviewedHostIsReady(JSON.stringify({ ...receipt, ordinary: { ...sample, diskIo, diskIoMinPercent: 99 } }), now), false);
+  }
+  assert.equal(reviewedHostIsReady(JSON.stringify({ ...receipt, version: 2 }), now), false);
+  assert.equal(reviewedHostIsReady(JSON.stringify({ ...receipt, ordinary: { ...sample, diskIoMinPercent: 0 } }), now), true);
 });
 
 test('skips database access on missing evidence and keeps essential jobs running', async () => {

@@ -10,11 +10,20 @@ const lowerPriority = new Set([
 const adaptiveJobs = new Set(['refresh-player-counts', 'refresh-trending']);
 const hour = 60 * 60 * 1000;
 
+function windowDiskIoIsReady(evidence, start, end) {
+  if (evidence?.source !== 'studio-disk-io-balance' || Date.parse(evidence.firstAt) !== start) return false;
+  const { stepSeconds, points } = evidence;
+  if (!Number.isSafeInteger(stepSeconds) || stepSeconds < 1 || !Array.isArray(points) || points.length < 3) return false;
+  return start + (points.length - 1) * stepSeconds * 1000 === end
+    && points.every((point, index) => Array.isArray(point) && point.length === 2
+      && point[0] === index * stepSeconds && Number.isFinite(point[1]) && point[1] >= 25 && point[1] <= 100);
+}
+
 export function reviewedHostIsReady(value, now = Date.now()) {
   if (!value || value.length > 4096) return false;
   let receipt;
   try { receipt = JSON.parse(value); } catch { return false; }
-  if (receipt?.version !== 2 || receipt.project !== 'vjzsvnaswronkctazarn' || receipt.approved !== true) return false;
+  if (receipt?.version !== 3 || receipt.project !== 'vjzsvnaswronkctazarn' || receipt.approved !== true) return false;
   const reviewed = Date.parse(receipt.reviewedAt);
   const expiry = Date.parse(receipt.expiresAt);
   if (!(reviewed <= now && now < expiry && expiry - reviewed <= 24 * hour)) return false;
@@ -23,7 +32,7 @@ export function reviewedHostIsReady(value, now = Date.now()) {
     const start = Date.parse(sample?.startedAt);
     const end = Date.parse(sample?.observedAt);
     if (!(end <= reviewed && reviewed - start <= 24 * hour && end - start >= hour / 2)) return false;
-    if (!Number.isFinite(sample.diskIoMinPercent) || sample.diskIoMinPercent < 25 || sample.diskIoMinPercent > 100
+    if (!windowDiskIoIsReady(sample.diskIo, start, end)
         || !['normal', 'moderate'].includes(sample.memoryPressure)
         || sample.statementTimeouts !== 0 || sample.lockTimeouts !== 0
         || !pagingWithinBudget(sample)) return false;
