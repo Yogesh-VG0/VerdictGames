@@ -120,9 +120,11 @@ describe("related-games candidate", () => {
 
   it("refreshes rankings once observed inputs for a known target identity change", async () => {
     await expect(getRelatedGamesForGame(game, 4)).resolves.toHaveLength(4);
-    await expect(getRelatedGamesForGame({ ...game, publisher: "New Publisher" }, 4)).resolves.toHaveLength(4);
+    mocks.rows = mocks.rows.filter(row => row.id !== "q0");
+    const updated = await getRelatedGamesForGame({ ...game, publisher: "New Publisher" }, 4);
+    expect(updated.map(row => row.id)).not.toContain("q0");
     expect([...mocks.cache.keys()].filter(key => key.includes("related-games-v7"))).toHaveLength(2);
-    expect(mocks.calls.filter(x => x === "candidate")).toHaveLength(8);
+    expect(mocks.calls.filter(x => x === "candidate")).toHaveLength(16);
   });
 
   it("shares selection across targets while preserving target exclusion and the final ranked limit", async () => {

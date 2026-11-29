@@ -200,11 +200,6 @@ async function fetchCandidateSelection(args: CandidateSelection): Promise<GameRo
 }
 
 const coalesceCandidateSelection = createRelatedReadCoalescer<GameRow[]>();
-const readCandidateSelection = unstable_cache(
-  (selection: CandidateSelection) => coalesceCandidateSelection(JSON.stringify(selection), () => fetchCandidateSelection(selection)),
-  ["related-candidate-selection-v1"],
-  { revalidate: RELATED_GAMES_REVALIDATE_SECONDS },
-);
 
 async function fetchCandidateRows(game: RelatedGameTarget): Promise<RelatedCandidateBucket[]> {
   if (!hasPublicSupabaseEnv()) throw new RelatedDependencyError("database-unavailable");
@@ -257,7 +252,9 @@ async function fetchCandidateRows(game: RelatedGameTarget): Promise<RelatedCandi
   for (let index = 0; index < queries.length; index += 2) {
     currentHomepageSignal()?.throwIfAborted();
     groups.push(...await Promise.all(queries.slice(index, index + 2).map(async selection => {
-      const rows = await readCandidateSelection(selection);
+      // Share only pending reads. A second settled cache would extend
+      // candidate staleness across new target rankings.
+      const rows = await coalesceCandidateSelection(JSON.stringify(selection), () => fetchCandidateSelection(selection));
       // Read one extra row so removing the target leaves exactly the same
       // ordered limit as the previous target-specific database query.
       return { source: selection.source,
