@@ -339,12 +339,6 @@ function isRetryableAttemptMessage(message) {
   return /(\b429\b|\b502\b|\b503\b|\b504\b|ECONNRESET|ETIMEDOUT|ENOTFOUND|fetch failed|timeout|timed out|temporar)/i.test(message ?? "");
 }
 
-async function rollbackCreatedGame(gameId) {
-  if (!gameId) return;
-  await sql`DELETE FROM game_sources WHERE game_id = ${gameId}`.catch(() => {});
-  await sql`DELETE FROM games WHERE id = ${gameId}`;
-}
-
 function loadCheckpoint() {
   if (NO_RESUME || !existsSync(CHECKPOINT_PATH)) return null;
   try {
@@ -490,22 +484,8 @@ try {
           const result = await ingestGameDirect(sql, candidate.query, {
             forceRefresh: FORCE_REFRESH,
             expectedSlug: candidate.expectedSlug,
+            rejectResolvedTitle: title => validateResolvedMatch(candidate.query, title).reason,
           });
-
-          const validation = result.success ? validateResolvedMatch(candidate.query, result.title) : { accepted: true, reason: null };
-          if (result.success && !validation.accepted) {
-            if (!result.alreadyExisted) {
-              await rollbackCreatedGame(result.gameId);
-            }
-            attempts.push({
-              query: candidate.query,
-              resolvedTitle: result.title,
-              message: `Rejected matched title \"${result.title ?? "unknown"}\" (${validation.reason})`,
-              success: false,
-              alreadyExisted: result.alreadyExisted,
-            });
-            break;
-          }
 
           attempts.push({
             query: candidate.query,

@@ -1,18 +1,21 @@
 import { createRequire } from 'node:module';
 import { describe, expect, it, vi } from 'vitest';
 
-const calls = vi.hoisted(() => ({ directory: 0, hub: 0 }));
+const calls = vi.hoisted(() => ({ directory: [] as Array<string | undefined>, hub: 0 }));
 vi.mock('@/lib/supabase/public', () => ({ getPublicSupabase: () => ({ from: () => {
   let directory = false;
+  let after: string | undefined;
   let names: string[] = [];
   const query: Record<string, unknown> = {};
-  for (const method of ['not', 'neq', 'order', 'limit', 'gt', 'abortSignal']) query[method] = () => query;
-  query.select = (columns: string) => { directory = columns === 'developer'; return query; };
+  for (const method of ['not', 'neq', 'order', 'limit', 'abortSignal']) query[method] = () => query;
+  query.gt = (field: string, cursor: string) => { if (field === "developer") after = cursor; return query; };
+  query.select = (columns: string) => { directory = columns === 'd:developer'; return query; };
   query.in = (_column: string, values: string[]) => { names = values; return query; };
   query.then = (resolve: (value: unknown) => unknown) => {
     if (directory) {
-      calls.directory++;
-      return Promise.resolve({ data: ['North Studio', 'North-Studio', 'South Studio'].map(developer => ({ developer })), error: null }).then(resolve);
+      calls.directory.push(after);
+      const names = after === 'A Repeated Name' ? ['North Studio', 'North-Studio', 'South Studio'] : Array<string>(1000).fill('A Repeated Name');
+      return Promise.resolve({ data: names.map(d => ({ d })), error: null }).then(resolve);
     }
     calls.hub++;
     return Promise.resolve({ data: names.map((name, index) => ({
@@ -24,7 +27,7 @@ vi.mock('@/lib/supabase/public', () => ({ getPublicSupabase: () => ({ from: () =
 } }) }));
 
 describe('developer directory cache', () => {
-  it('reuses one directory across concurrent cold hubs without losing aliases', async () => {
+  it('reuses one directory across concurrent cold hubs and pages without losing aliases', async () => {
     const require = createRequire(import.meta.url);
     require('next/dist/server/node-environment');
     const { workAsyncStorage } = require('next/dist/server/app-render/work-async-storage.external');
@@ -43,7 +46,8 @@ describe('developer directory cache', () => {
       await Promise.all(Object.values(store.pendingRevalidates ?? {}));
       return result;
     }
-    const [north, south] = await Promise.all([read('north-studio'), read('south-studio')]);
+    const [north, south, duplicate] = await Promise.all([read('north-studio'), read('south-studio'), read('north-studio')]);
+    expect(duplicate).toEqual(north);
     expect(north?.games.map(game => game.title)).toEqual(['North Studio', 'North-Studio']);
     expect(south?.gameCount).toBe(1);
     expect(south?.games[0]).toMatchObject({ title: 'South Studio', score: expect.any(Number), platforms: ['PC'] });
@@ -52,6 +56,6 @@ describe('developer directory cache', () => {
     }
     expect(await read('north-studio')).toEqual(north);
     expect(await read('../invalid')).toBeNull();
-    expect(calls).toEqual({ directory: 1, hub: 2 });
+    expect(calls).toEqual({ directory: [undefined, 'A Repeated Name'], hub: 2 });
   });
 });

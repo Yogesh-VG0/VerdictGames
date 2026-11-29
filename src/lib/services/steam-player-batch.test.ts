@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { observedSteamPlayers, readSteamPlayerBatch } from "../../../scripts/lib/steam-player-batch.mjs";
+import { observedSteamPlayers, readLegacySteamPlayerBatch } from "../../../scripts/lib/steam-player-batch.mjs";
 
 const row = (id: number) => ({
   id: `00000000-0000-0000-0000-${String(id).padStart(12, "0")}`,
@@ -20,7 +20,7 @@ describe("bounded Steam player observations", () => {
     const previousCursor = row(39).id;
     const sql = fixture([priority, [{ cursor: previousCursor }], rotating]);
 
-    await expect(readSteamPlayerBatch(sql)).resolves.toEqual({
+    await expect(readLegacySteamPlayerBatch(sql)).resolves.toEqual({
       rows: [...priority, ...rotating],
       cursor: rotating.at(-1)?.id,
     });
@@ -33,7 +33,7 @@ describe("bounded Steam player observations", () => {
     const previousCursor = row(98).id;
     const sql = fixture([[row(1)], [{ cursor: previousCursor }], [row(99)], [row(2), row(3)]]);
 
-    await expect(readSteamPlayerBatch(sql)).resolves.toEqual({
+    await expect(readLegacySteamPlayerBatch(sql)).resolves.toEqual({
       rows: [row(1), row(99), row(2), row(3)],
       cursor: row(3).id,
     });

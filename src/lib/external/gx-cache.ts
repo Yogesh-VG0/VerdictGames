@@ -28,6 +28,15 @@ type FeedKey =
   | "news_popular"
   | "news_feed";
 
+type FeedResponse<T> = { data: T; source: "live" | "cache" | "empty" };
+const acceptsFeed = (payload: unknown) => Array.isArray(payload) ? payload.length > 0 : Boolean(payload);
+const pendingFeeds = new Map<FeedKey, {
+  fetcher: () => Promise<unknown>;
+  ttl: number;
+  accept: (payload: unknown) => boolean;
+  result: Promise<FeedResponse<unknown>>;
+}>();
+
 const GX_CALENDAR_SNAPSHOT_VERSION = 2;
 
 export async function readGXDealsSnapshot(): Promise<GXDealEntry[]> {
@@ -136,8 +145,25 @@ export async function gxFetchWithCache<T>(
   feedKey: FeedKey,
   liveFetcher: () => Promise<T>,
   staleTtlMs = 6 * 60 * 60 * 1000,
-  acceptPayload: (payload: unknown) => boolean = (payload) => Array.isArray(payload) ? payload.length > 0 : Boolean(payload)
-): Promise<{ data: T; source: "live" | "cache" | "empty" }> {
+  acceptPayload: (payload: unknown) => boolean = acceptsFeed,
+): Promise<FeedResponse<T>> {
+  // A request with a parent deadline must keep its own cancellation semantics.
+  const read = () => readGXFeed(feedKey, liveFetcher, staleTtlMs, acceptPayload);
+  if (currentHomepageSignal()) return read();
+  const pending = pendingFeeds.get(feedKey);
+  if (pending) {
+    if (pending.fetcher === liveFetcher && pending.ttl === staleTtlMs && pending.accept === acceptPayload) {
+      return pending.result as Promise<FeedResponse<T>>;
+    }
+    return read();
+  }
+  const result = Promise.resolve().then(read).finally(() => pendingFeeds.delete(feedKey));
+  pendingFeeds.set(feedKey, { fetcher: liveFetcher, ttl: staleTtlMs, accept: acceptPayload, result });
+  return result;
+}
+
+async function readGXFeed<T>(feedKey: FeedKey, liveFetcher: () => Promise<T>, staleTtlMs: number,
+  acceptPayload: (payload: unknown) => boolean): Promise<FeedResponse<T>> {
   const cacheTable = hasServerSupabaseEnv()
     ? getServerSupabase().from("gx_cache")
     : null;
@@ -152,8 +178,9 @@ export async function gxFetchWithCache<T>(
       if (error) throw error;
       const parsed = parsePayload<T>(data?.payload);
       if (data && parsed !== null && acceptPayload(parsed)) {
-        stored = { data: parsed, source: 'cache' };
-        if (Date.now() - Date.parse(data.fetched_at) < staleTtlMs) return stored;
+        const age = Date.now() - Date.parse(data.fetched_at);
+        if (age >= 0 && age < staleTtlMs) return { data: parsed, source: 'cache' };
+        if (age >= 0 && age < 2 * staleTtlMs) stored = { data: parsed, source: 'cache' };
       }
     } catch {
       console.warn(`[GX Cache] Snapshot read failed for ${feedKey}`);

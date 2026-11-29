@@ -1,13 +1,123 @@
+import { isFreshSlot, parseUtcMinute, recoveryPlayerSlots } from "../../ops/maintenance-cron/slots.mjs";
+
 const PRIORITY_LIMIT = 12;
+const PRIORITY_POOL_LIMIT = 36;
+const ANCHOR_LIMIT = 6;
+const PRIORITY_REFRESH_AGE_MS = 4 * 60 * 60 * 1000;
 const ROTATION_LIMIT = 24;
 const EMPTY_CURSOR = "00000000-0000-0000-0000-000000000000";
+
+export function legacySteamRotationLimit({ playersOnly, eventName, recoveryWindow, recoverySlot, now = Date.now() }) {
+  return playersOnly && eventName === "schedule" && isFreshSlot(recoverySlot, now) &&
+    recoveryPlayerSlots(recoveryWindow).includes(parseUtcMinute(recoverySlot)) ? 12 : ROTATION_LIMIT;
+}
 
 export function observedSteamPlayers(payload) {
   const { result, player_count: count } = payload?.response ?? {};
   return result === 1 && Number.isInteger(count) && count >= 0 && count <= 2_147_483_647 ? count : null;
 }
 
-export async function readSteamPlayerBatch(sql) {
+export function selectSteamPriority(rows, now = Date.now()) {
+  const eligible = [];
+  const appIds = new Set();
+  for (const row of rows) {
+    if (appIds.has(row.steam_app_id)) continue;
+    appIds.add(row.steam_app_id);
+    eligible.push(row);
+  }
+  const anchors = eligible.slice(0, ANCHOR_LIMIT);
+  const remaining = eligible.slice(ANCHOR_LIMIT);
+  const stale = remaining.map((row, rank) => ({ row, rank,
+    observed: Date.parse(row.players_updated_at ?? '') || 0 }))
+    .filter(({ observed }) => observed <= now - PRIORITY_REFRESH_AGE_MS)
+    .sort((a, b) => a.observed - b.observed || a.rank - b.rank)
+    .slice(0, PRIORITY_LIMIT - anchors.length)
+    .map(({ row }) => row);
+  const selected = new Set(stale.map(row => row.id));
+  return [...anchors, ...stale, ...remaining.filter(row => !selected.has(row.id))].slice(0, PRIORITY_LIMIT);
+}
+
+export function isSteamObservationDue(row, now = Date.now()) {
+  const observed = Date.parse(row.players_updated_at ?? "");
+  const interval = (Number(row.current_players) >= 1000 ? 1.5 : 4) * 60 * 60 * 1000;
+  return !Number.isFinite(observed) || observed > now || now - observed >= interval;
+}
+
+export async function applySteamObservations(sql, updates, timestamp) {
+  if (updates.length > PRIORITY_LIMIT + ROTATION_LIMIT || !Number.isFinite(Date.parse(timestamp))) {
+    throw new RangeError("Invalid Steam observation batch.");
+  }
+  if (!updates.length) return [];
+  const ids = new Set();
+  for (const { id, players } of updates) {
+    if (!id || ids.has(id) || !Number.isInteger(players) || players < 0 || players > 2_147_483_647) {
+      throw new TypeError("Invalid Steam observation.");
+    }
+    ids.add(id);
+  }
+  return await sql`
+    WITH incoming AS (
+      SELECT id::uuid, count::integer FROM
+        (VALUES ${sql(updates.map(({ id, players }) => [id, players]))}) AS batch(id, count)
+    )
+    UPDATE public.games AS g
+    SET current_players = incoming.count,
+        players_updated_at = ${timestamp}::timestamptz,
+        momentum = CASE WHEN incoming.count > 0 THEN COALESCE((
+          SELECT ROUND(LN((incoming.count::numeric + 1)) - LN((snap.player_count::numeric + 1)), 4)
+          FROM public.player_snapshots AS snap
+          WHERE snap.game_id = g.id AND snap.player_count > 0
+            AND snap.recorded_at >= ${timestamp}::timestamptz - interval '36 hours'
+            AND snap.recorded_at < ${timestamp}::timestamptz - interval '5 minutes'
+          ORDER BY snap.recorded_at DESC LIMIT 1
+        ), 0) ELSE 0 END
+    FROM incoming
+    WHERE g.id = incoming.id AND (g.players_updated_at IS NULL OR g.players_updated_at < ${timestamp}::timestamptz)
+    RETURNING g.id, g.current_players
+  `;
+}
+
+export async function readSteamPlayerBatch(sql, { playersOnly = false, now = Date.now() } = {}) {
+  const priorityPool = await sql`
+    SELECT id, title, steam_app_id, players_updated_at, current_players FROM public.games
+    WHERE steam_app_id > 0 AND (trending IS TRUE OR is_featured_manual IS TRUE OR current_players >= 1000)
+    ORDER BY current_players DESC NULLS LAST, id
+    LIMIT ${PRIORITY_POOL_LIMIT}
+  `;
+  // Keep the established Trending collection intact. Hourly work can reuse a
+  // verified observation from either job until its activity interval elapses.
+  const selected = selectSteamPriority(priorityPool, now);
+  const due = row => !playersOnly || isSteamObservationDue(row, now);
+  const priority = selected.filter(due);
+  const [lastRun] = await sql`
+    SELECT metadata->>'player_cursor' AS cursor FROM public.scheduler_runs
+    WHERE job_name IN ('refresh-trending', 'refresh-player-counts') AND metadata ? 'player_cursor'
+    ORDER BY started_at DESC LIMIT 1
+  `;
+  const cursor = lastRun?.cursor ?? EMPTY_CURSOR;
+  const priorityIds = selected.map(row => row.id);
+  const rotating = await sql`
+    SELECT id, title, steam_app_id, players_updated_at, current_players FROM public.games
+    WHERE steam_app_id > 0 AND id > ${cursor}::uuid AND id <> ALL(${priorityIds}::uuid[])
+    ORDER BY id LIMIT ${ROTATION_LIMIT}
+  `;
+  const remaining = ROTATION_LIMIT - rotating.length;
+  const wrapped = remaining > 0 && cursor !== EMPTY_CURSOR ? await sql`
+    SELECT id, title, steam_app_id, players_updated_at, current_players FROM public.games
+    WHERE steam_app_id > 0 AND id <= ${cursor}::uuid AND id <> ALL(${priorityIds}::uuid[])
+    ORDER BY id LIMIT ${remaining}
+  ` : [];
+  const scannedRotation = [...rotating, ...wrapped];
+  const dueRotation = scannedRotation.filter(due);
+  return {
+    rows: [...priority, ...dueRotation],
+    deferred: selected.length - priority.length + scannedRotation.length - dueRotation.length,
+    cursor: wrapped.at(-1)?.id ?? rotating.at(-1)?.id ?? cursor,
+  };
+}
+
+export async function readLegacySteamPlayerBatch(sql, options = {}) {
+  const limit = legacySteamRotationLimit(options);
   const priority = await sql`
     SELECT id, title, steam_app_id FROM public.games
     WHERE steam_app_id > 0 AND (trending IS TRUE OR is_featured_manual IS TRUE OR current_players >= 1000)
@@ -24,9 +134,9 @@ export async function readSteamPlayerBatch(sql) {
   const rotating = await sql`
     SELECT id, title, steam_app_id FROM public.games
     WHERE steam_app_id > 0 AND id > ${cursor}::uuid AND id <> ALL(${priorityIds}::uuid[])
-    ORDER BY id LIMIT ${ROTATION_LIMIT}
+    ORDER BY id LIMIT ${limit}
   `;
-  const remaining = ROTATION_LIMIT - rotating.length;
+  const remaining = limit - rotating.length;
   const wrapped = remaining > 0 && cursor !== EMPTY_CURSOR ? await sql`
     SELECT id, title, steam_app_id FROM public.games
     WHERE steam_app_id > 0 AND id <= ${cursor}::uuid AND id <> ALL(${priorityIds}::uuid[])

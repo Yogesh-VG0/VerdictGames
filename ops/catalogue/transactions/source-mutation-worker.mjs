@@ -1,0 +1,62 @@
+import { acceptsProof } from "../edge/catalogue-proof.mjs";
+import { UUID, boundedJson, privateHeaders } from "./private-library-worker.mjs";
+
+/** Invoked by the incumbent server after authentication, never by a browser. */
+export function createSourceMutationWorker({ games, verifyAdmin, automation, verifyAutomation }) {
+  const reply = (status, data) => Response.json(data, { status, headers: {
+    ...privateHeaders, ...(status === 503 && { "Retry-After": "30" }),
+  } });
+  return { async fetch(request, env) {
+    const url = new URL(request.url);
+    const automated = url.pathname === "/internal/source/maintenance-mutation";
+    const proof = automated ? env.SOURCE_MUTATION_MAINTENANCE_PROOF : env.SOURCE_MUTATION_PROOF;
+    if (url.origin !== env.SOURCE_MUTATION_ORIGIN ||
+        (!automated && url.pathname !== "/internal/source/game-mutation") ||
+        url.search || request.method !== "POST" || request.headers.has("Origin") || request.headers.has("Cookie") ||
+        !acceptsProof(request, proof)) return reply(404, { success: false });
+    if (request.headers.get("Content-Type")?.split(";")[0].trim() !== "application/json") {
+      return reply(415, { success: false });
+    }
+    let body;
+    try { body = await boundedJson(request, automated ? 8_192 : 65_536); }
+    catch (error) { return reply(error instanceof RangeError ? 413 : 400, { success: false }); }
+    if (automated) {
+      const actorId = env.SOURCE_MUTATION_MAINTENANCE_ACTOR;
+      if (!automation || !verifyAutomation || !UUID.test(actorId ?? "") || body?.actorId !== actorId ||
+          !UUID.test(body?.id ?? "") || !["reserve", "settle"].includes(body?.action) ||
+          Object.keys(body.targets ?? {}).length !== 1 || !Array.isArray(body.targets?.games)) {
+        return reply(400, { success: false });
+      }
+      const command = { id: body.id, payloadSha256: body.payloadSha256, targets: body.targets };
+      try {
+        if (body.action === "reserve") {
+          if (await verifyAutomation(actorId) !== actorId) return reply(403, { success: false });
+          await automation.reconcileOtherPending(command.id, actorId);
+          const intent = await automation.reserveAutomation(command, { actorId, automation: true });
+          return reply(200, { success: true, intent });
+        }
+        const receipt = await automation.settleAutomation(command, { actorId, automation: true });
+        if (!receipt || receipt.actorId !== actorId || receipt.automated !== true) return reply(409, { success: false });
+        return reply(200, { success: true, commandId: receipt.id, outcome: receipt.outcome, result: receipt.result });
+      } catch {
+        return reply(503, { success: false });
+      }
+    }
+    if (!UUID.test(body?.id ?? "") || !UUID.test(body?.actorId ?? "") ||
+        !["delete", "update", "patch", "withdraw-store"].includes(body?.action) ||
+        (body.existingOnly !== undefined && (body.action !== "patch" || typeof body.existingOnly !== "boolean")) ||
+        !Array.isArray(body?.rows) || body.rows.length < 1 || body.rows.length > 100) return reply(400, { success: false });
+    try {
+      const actorId = await verifyAdmin(body.actorId.toLowerCase());
+      if (actorId !== body.actorId.toLowerCase()) return reply(403, { success: false });
+      if (!body.existingOnly) await games.reconcileOtherPending(body.id.toLowerCase());
+      const receipt = await games.mutate({ id: body.id.toLowerCase(), action: body.action, rows: body.rows },
+        { actorId }, body.existingOnly === true);
+      if (!receipt) return reply(404, { success: false });
+      if (receipt?.id !== body.id.toLowerCase() || receipt.outcome !== "committed") return reply(409, { success: false });
+      return reply(200, { success: true, commandId: receipt.id, publicationPending: true, affected: receipt.result });
+    } catch {
+      return reply(503, { success: false });
+    }
+  } };
+}

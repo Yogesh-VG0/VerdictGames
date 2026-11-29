@@ -1,0 +1,50 @@
+import { NextRequest } from "next/server";
+import { expect, it, vi } from "vitest";
+import { GET as editorial } from "@/app/api/games/[slug]/editorial/route";
+import { GET as requirements } from "@/app/api/games/[slug]/system-requirements/route";
+
+const state = vi.hoisted(() => ({
+  editorial: vi.fn(),
+  steam: vi.fn(),
+}));
+vi.mock("@/lib/supabase/public", () => ({
+  getPublicSupabase: () => ({
+    from: () => ({
+      select: () => {
+        const query = { eq: () => query, order: () => query, abortSignal: state.editorial };
+        return query;
+      },
+    }),
+  }),
+}));
+vi.mock("@/lib/external/steam", () => ({
+  getSteamAppDetails: state.steam,
+  extractSystemRequirements: () => ({ minimum: "fixture" }),
+}));
+vi.mock("@/lib/services/public-steam-game", () => ({
+  loadPublicSteamGame: async () => ({ steam_app_id: 27, title: "Fixture" }),
+}));
+
+const request = new NextRequest("https://fixture.invalid/game/public");
+const params = { params: Promise.resolve({ slug: "public" }) };
+
+it("shares concurrent published editorial reads and retries after a shared failure", async () => {
+  const log = vi.spyOn(console, "error").mockImplementation(() => {});
+  try {
+    state.editorial.mockResolvedValueOnce({ error: new Error("fixture database failure") })
+      .mockResolvedValueOnce({ data: [{ title: "Published" }] });
+    const failed = await Promise.all([editorial(request, params), editorial(request, params)]);
+    expect(failed.map(response => response.status)).toEqual([503, 503]);
+    expect(state.editorial).toHaveBeenCalledTimes(1);
+    const retry = await editorial(request, params);
+    expect(await retry.json()).toMatchObject({ success: true, data: { reviews: [{ title: "Published" }] } });
+    expect(state.editorial).toHaveBeenCalledTimes(2);
+  } finally { log.mockRestore(); }
+});
+
+it("shares concurrent Steam system requirements work by verified Steam app ID", async () => {
+  state.steam.mockResolvedValue({ steam_appid: 27 });
+  const both = await Promise.all([requirements(request, params), requirements(request, params)]);
+  expect(both.map(response => response.status)).toEqual([200, 200]);
+  expect(state.steam).toHaveBeenCalledExactlyOnceWith(27, true);
+});

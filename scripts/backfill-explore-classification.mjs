@@ -6,6 +6,7 @@ import {readFileSync,readdirSync,writeFileSync} from 'node:fs';
 import {createHash} from 'node:crypto';
 import {config} from 'dotenv';
 import postgres from 'postgres';
+import { assertCatalogueMaintenanceTriggers, runCatalogueWrite } from './lib/guarded-catalogue-write.mjs';
 import path from 'node:path';
 const hosted=process.argv.includes('--hosted-approved');
 const argument=name=>process.argv.find(value=>value.startsWith(name+'='))?.slice(name.length+1);
@@ -34,8 +35,7 @@ try{
  const attrs=await sql`SELECT attname,attgenerated FROM pg_attribute WHERE attrelid='public.games'::regclass AND attname IN ${sql(fields)} AND NOT attisdropped`;
  assert.equal(attrs.length,7);assert.ok(attrs.every(a=>a.attgenerated===''),'Backfill requires the approved ordinary derived columns');
  const triggers=await sql`SELECT tgname,tgenabled FROM pg_trigger WHERE tgrelid='public.games'::regclass AND NOT tgisinternal ORDER BY tgname`;
- assert.deepEqual(triggers.map(t=>t.tgname),['set_games_updated_at','zzz_refresh_explore_classification'],'Review unexpected triggers before source-preserving backfill');
- assert.ok(triggers.every(t=>['O','A'].includes(t.tgenabled)));
+ assertCatalogueMaintenanceTriggers(triggers,['set_games_updated_at','zzz_refresh_explore_classification']);
  evidence.before=(await sql`SELECT pg_table_size('public.games') heap,pg_indexes_size('public.games') indexes`)[0];
  // Snapshot only unfinished public-game IDs once. Repeated ordered scans of
  // the already completed prefix exceeded the hosted statement budget. Keep
@@ -50,8 +50,16 @@ try{
  for(let index=0;index<pending.length;index+=100){
   const ids=pending.slice(index,index+100).map(row=>row.id);
   const t=performance.now();
-  const result=await sql.begin(async tx=>{
+  const result=await runCatalogueWrite(sql,'backfill-explore-classification',async (tx,register)=>{
    await tx`SET LOCAL lock_timeout='500ms'`;await tx`SET LOCAL statement_timeout='3s'`;
+   let targets=ids;
+   if (process.env.CATALOGUE_SOURCE_MUTATION_GUARD === '1') {
+    const rows=await tx.unsafe(`SELECT g.id,g.updated_at::text,g.explore_primary_safe FROM public.games g
+      WHERE g.id=ANY($1::uuid[]) AND (${missing}) ORDER BY g.id LIMIT 100 FOR UPDATE SKIP LOCKED`,[ids]);
+    targets=rows.map(row=>row.id);
+    if(!targets.length) return {updated:0,preserved:true};
+    register(targets,[sha,rows]);
+   }
    const [result]=await tx.unsafe(`WITH batch AS MATERIALIZED (
     SELECT g.id,md5((to_jsonb(g)-${strip})::text) before_hash FROM public.games g
     WHERE g.id=ANY($1::uuid[]) AND (${missing}) ORDER BY g.id LIMIT 100 FOR UPDATE SKIP LOCKED
@@ -59,7 +67,7 @@ try{
     UPDATE public.games g SET explore_primary_safe=NULL FROM batch b WHERE g.id=b.id
     RETURNING g.id,md5((to_jsonb(g)-${strip})::text) after_hash
    ) SELECT count(*)::int updated,coalesce(bool_and(b.before_hash=c.after_hash),true) preserved
-     FROM changed c JOIN batch b USING(id)`,[ids]);
+     FROM changed c JOIN batch b USING(id)`,[targets]);
    if(!result.preserved)evidence.allSourceValuesPreserved=false;
    assert.equal(result.preserved,true,'Source fields or freshness timestamp changed; batch rolled back');return result;
   });

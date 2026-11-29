@@ -16,7 +16,7 @@
 import { startRun, finishRun, acquireLock, releaseLock, checkMinInterval, isInfrastructureDbError } from './lib/scheduler-logger.mjs';
 import { connectDb, closeDb } from './lib/db-connect.mjs';
 import { groupSteamPlayerRows } from './lib/steam-player-groups.mjs';
-import { observedSteamPlayers, readSteamPlayerBatch } from './lib/steam-player-batch.mjs';
+import { applySteamObservations, observedSteamPlayers, readLegacySteamPlayerBatch, readSteamPlayerBatch } from './lib/steam-player-batch.mjs';
 
 // Load .env for local development; hosted schedulers inject environment variables.
 try {
@@ -34,6 +34,8 @@ try {
   // .env not found; use process environment variables.
 }
 
+const USE_ADAPTIVE_SELECTION = process.env.CATALOGUE_ADAPTIVE_STEAM_ENABLED === "true";
+const USE_BATCHED_OBSERVATIONS = USE_ADAPTIVE_SELECTION || process.env.CATALOGUE_STEAM_BATCH_WRITES_ENABLED === "true";
 const PLAYERS_ONLY = process.argv.includes("--players-only");
 const JOB_NAME = PLAYERS_ONLY ? "refresh-player-counts" : "refresh-trending";
 const LOCK_NAME = "refresh-trending";
@@ -192,11 +194,18 @@ const QUALITY_FLOOR_SQL = sql`
 try {
 
 // Refresh a fixed-size batch without fetching global charts or ingesting games.
-const { rows: steamGames, cursor } = await readSteamPlayerBatch(sql);
+const playerBatch = USE_ADAPTIVE_SELECTION
+  ? await readSteamPlayerBatch(sql, { playersOnly: PLAYERS_ONLY })
+  : await readLegacySteamPlayerBatch(sql, {
+    playersOnly: PLAYERS_ONLY,
+    eventName: process.env.GITHUB_EVENT_NAME,
+    recoveryWindow: process.env.CATALOGUE_RECOVERY_PLAYER_ROTATION_WINDOW,
+    recoverySlot: process.env.CATALOGUE_RECOVERY_PLAYER_SLOT,
+  });
+const { rows: steamGames, cursor } = playerBatch;
 const steamGroups = groupSteamPlayerRows(steamGames);
 console.log(`  ${steamGroups.length} unique Steam player-count requests`);
 
-let playerUpdates = 0;
 const now = new Date().toISOString();
 const pendingPlayerUpdates = [];
 
@@ -229,15 +238,16 @@ for (let i = 0; i < steamGroups.length; i += 10) {
 }
 
 playerCursor = cursor;
-if (pendingPlayerUpdates.length > 0) {
-  playerUpdates = await applyPlayerCountUpdates(pendingPlayerUpdates, now);
-}
+const applied = USE_BATCHED_OBSERVATIONS ? await applySteamObservations(sql, pendingPlayerUpdates, now) : null;
+const playerUpdates = applied === null ? await applyPlayerCountUpdates(pendingPlayerUpdates, now) : applied.length;
 console.log(`  Updated ${playerUpdates} player counts`);
 if (steamGames.length > 0 && playerUpdates === 0) {
   throw new Error(`Steam current-player refresh failed for all ${steamGames.length} games`);
 }
 
-const runMetadata = { player_cursor: playerCursor, steam_requests: steamGroups.length };
+const runMetadata = { player_cursor: playerCursor, steam_requests: steamGroups.length,
+  steam_update_statements: applied === null ? pendingPlayerUpdates.length : Number(pendingPlayerUpdates.length > 0),
+  ...('deferred' in playerBatch ? { steam_fresh_deferred: playerBatch.deferred } : {}) };
 if (PLAYERS_ONLY) {
   await finishRun(sql, run.id, {
     rows_scanned: steamGames.length,
@@ -248,10 +258,10 @@ if (PLAYERS_ONLY) {
 // ── Step 2b: Compute momentum + snapshot player counts ──
 console.log("\n📸 Step 2b: Computing momentum + snapshotting player counts...");
 try {
-  const gamesWithPlayers = await sql`
+  const gamesWithPlayers = applied === null ? await sql`
     SELECT id, current_players FROM games
     WHERE players_updated_at = ${now} AND current_players IS NOT NULL AND current_players > 0
-  `;
+  ` : applied.filter(game => game.current_players > 0);
 
   if (gamesWithPlayers.length > 0) {
     // Snapshot the measured count after momentum has used the prior observation.

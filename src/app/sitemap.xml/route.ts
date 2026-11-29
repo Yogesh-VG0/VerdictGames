@@ -2,17 +2,20 @@ import { connection } from 'next/server';
 import { loadSitemap } from '@/lib/services/sitemap';
 import { serializeSitemap } from '@/lib/seo/sitemap';
 
-export const maxDuration = 10;
+export const maxDuration = 60;
 
 export async function GET() {
-  // Read one published snapshot at runtime. Cache the validated XML at the CDN.
+  // Do not query the live catalog during next build. Successful XML is cached
+  // at the CDN for an hour; stale copies remain usable during backend errors.
   await connection();
   try {
     const pages = await loadSitemap();
     return new Response(serializeSitemap(pages), {
       headers: {
         'Content-Type': 'application/xml; charset=utf-8',
-        'Cache-Control': 'public, max-age=0, s-maxage=21600, stale-while-revalidate=86400, stale-if-error=86400',
+        'Cache-Control': process.env.SITEMAP_SNAPSHOT_ENABLED === 'true'
+          ? 'no-store'
+          : 'public, max-age=0, s-maxage=21600, stale-while-revalidate=86400, stale-if-error=86400',
       },
     });
   } catch (error) {

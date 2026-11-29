@@ -1,0 +1,76 @@
+// Staged R4 envelope only. These provisional per-request holds must be
+// replaced by measured hosted bounds before opening public traffic.
+export const readLanes = Object.freeze({
+  relevance: { rows: 300_000, requests: 1_000, hold: 1_000 },
+  trending: { rows: 400_000, requests: 1_000, hold: 42_000 },
+  ranked: { rows: 650_000, requests: 1_000, hold: 42_000 },
+});
+const utcDayMs = 86_400_000;
+const boundaryMs = 120_000;
+export const admissionSchema = `CREATE TABLE IF NOT EXISTS admission (
+  slot INTEGER PRIMARY KEY CHECK(slot=1), lane TEXT NOT NULL, day INTEGER NOT NULL,
+  held INTEGER NOT NULL, permits INTEGER NOT NULL, closed INTEGER NOT NULL
+)`;
+
+export function readWindow(now) {
+  const start = Math.floor(now / utcDayMs) * utcDayMs;
+  const until = start + utcDayMs;
+  return now < until - boundaryMs ? { start, deadline: until - boundaryMs } : null;
+}
+
+export function catalogueLane(state, generation) {
+  const filtered = state.query || state.platform !== "All" || state.genre || state.year || state.monetization !== "All";
+  if ((!filtered && generation) || state.sort === "relevance" && state.query) return "relevance";
+  return state.sort === "trending" ? "trending" : "ranked";
+}
+
+export function reserveLane(sql, lane, expectedStart, clock = Date.now()) {
+  if (!Object.hasOwn(readLanes, lane)) return { ok: false };
+  const now = readWindow(clock);
+  if (!now || now.start !== expectedStart) return { ok: false };
+  const limit = readLanes[lane];
+  // One atomic statement admits, rolls the same lane forward, or denies.
+  // Permits are never refunded. A lost response cannot grant unheld work.
+  const rows = sql.exec(`INSERT INTO admission VALUES (1, ?, ?, ?, 1, 0)
+    ON CONFLICT(slot) DO UPDATE SET
+      day=excluded.day,
+      held=CASE WHEN excluded.day>admission.day THEN excluded.held ELSE admission.held+excluded.held END,
+      permits=CASE WHEN excluded.day>admission.day THEN 1 ELSE admission.permits+1 END,
+      closed=0
+    WHERE excluded.lane=admission.lane AND
+      (excluded.day>admission.day OR (excluded.day=admission.day AND admission.closed=0
+        AND admission.held+excluded.held<=? AND admission.permits<?))
+    RETURNING day,held,permits`, lane, now.start, limit.hold, limit.rows, limit.requests).toArray();
+  return rows.length ? { ok: true, start: rows[0].day, hold: limit.hold } : { ok: false };
+}
+
+export async function reserveCatalogueRead(namespace, lane, now = Date.now()) {
+  const window = readWindow(now);
+  if (!window) return { ok: false };
+  // Every instance must use the same namespace and stable lane names. Object
+  // names deliberately exclude candidate generations and request input.
+  const stub = namespace.getByName("catalogue-r4-" + lane);
+  const grant = await stub.reserve(lane, window.start);
+  if (grant?.ok !== true || grant.start !== window.start || grant.hold !== readLanes[lane].hold ||
+      Date.now() >= window.deadline) return { ok: false };
+  return { ok: true, deadline: window.deadline, hold: grant.hold, stub, start: window.start };
+}
+
+export function admittedCatalogue(db, grant) {
+  let reads = 0;
+  return { prepare(sql) {
+    return { bind(...args) {
+      return { async all() {
+        if (Date.now() >= grant.deadline || reads >= grant.hold) throw new Error("Catalogue read hold closed");
+        const result = await db.prepare(sql).bind(...args).all();
+        const rows = result.meta?.rows_read;
+        if (!Number.isSafeInteger(rows) || rows < 0 || reads + rows > grant.hold) {
+          await grant.stub.close(grant.start);
+          throw new Error("Catalogue read metering exceeded its hold or was unavailable");
+        }
+        reads += rows;
+        return result;
+      } };
+    } };
+  } };
+}

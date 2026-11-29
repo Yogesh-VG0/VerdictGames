@@ -22,15 +22,27 @@ on:
     - cron: "9 7 * * *" # Freshness and failure summary
   workflow_dispatch:
     inputs:
-      job:
-        description: Maintenance job to run
-        required: true
+      mode:
+        description: Operator dispatch or approved external UTC slot
         type: choice
+        default: manual
         options:
+          - manual
+          - external_cron
+      scheduled_slot_utc:
+        description: Exact UTC slot for the dedicated external scheduler
+        type: string
+        required: false
+      job:
+        description: Maintenance job to run for operator dispatch
+        required: false
+        type: choice
+        default: automatic-slot
+        options:
+          - automatic-slot
           - refresh-trending
           - refresh-player-counts
           - refresh-upcoming-snapshot
-          - refresh-sitemap
           - discover-steam-popular
           - maintenance-health
           - refresh-steam-reviews
@@ -51,10 +63,80 @@ permissions:
   contents: read
 
 jobs:
-  run:
-    # Let explicitly approved manual trials run before recurring work is enabled.
+  igdb-evidence:
     if: >-
-      github.event_name == 'workflow_dispatch' ||
+      github.repository == 'Yogesh-VG0/VerdictGames' &&
+      github.ref == 'refs/heads/main' &&
+      github.event_name == 'schedule' &&
+      github.event.schedule == '23 2 * * 6' &&
+      vars.CATALOGUE_CRON_ENABLED == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    concurrency:
+      group: bounded-igdb-evidence
+      cancel-in-progress: false
+    permissions:
+      actions: read
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
+      - name: Restore validated prior evidence
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          prior="$RUNNER_TEMP/igdb-prior"
+          prior_artifact=$(gh api -X GET "repos/$GITHUB_REPOSITORY/actions/artifacts" \
+            -f name=igdb-maintenance-evidence -f per_page=10 \
+            --jq '[.artifacts[] | select(.expired == false and .workflow_run.head_branch == "main")][0] // empty')
+          if [[ -n "$prior_artifact" ]]; then
+            run=$(jq -er '.workflow_run.id' <<< "$prior_artifact")
+            bytes=$(jq -er '.size_in_bytes' <<< "$prior_artifact")
+            [[ "$bytes" -le 4194304 ]]
+            path=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run" --jq '.path')
+            [[ "$path" == ".github/workflows/scheduled-maintenance.yml" ]]
+            gh run download "$run" --repo "$GITHUB_REPOSITORY" --name igdb-maintenance-evidence --dir "$prior"
+          else
+            seed=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/46241196671/artifacts" \
+              --jq '[.artifacts[] | select(.name == "igdb-exact-id-evidence" and .expired == false and .size_in_bytes <= 128000)][0].id // empty')
+            if [[ "$seed" == "15302121770" ]]; then
+              gh run download 46241196671 --repo "$GITHUB_REPOSITORY" --name igdb-exact-id-evidence --dir "$prior"
+            fi
+          fi
+      - name: Refresh bounded IGDB evidence
+        env:
+          CATALOGUE_IGDB_CURRENT_INVENTORY_ENABLED: ${{ vars.CATALOGUE_IGDB_CURRENT_INVENTORY_ENABLED }}
+          TWITCH_CLIENT_ID: ${{ secrets.TWITCH_CLIENT_ID }}
+          TWITCH_CLIENT_SECRET: ${{ secrets.TWITCH_CLIENT_SECRET }}
+        run: |
+          args=()
+          prior="$RUNNER_TEMP/igdb-prior/igdb-evidence.json"
+          if [[ -f "$prior" ]]; then
+            args+=("$prior")
+          fi
+          source=(ops/igdb-evidence/targets.json 8f1f9708b10064824e72f052aa726553510848f7f716941188a0723530514904)
+          if [[ "$CATALOGUE_IGDB_CURRENT_INVENTORY_ENABLED" == "true" ]]; then
+            source=(--current verify-served-generation)
+          elif [[ -f "$prior" ]]; then
+            node -e 'const f=require("node:fs"); const p=process.argv[1]; const b=f.readFileSync(p); const j=JSON.parse(b); if (b.length>16777216 || !["0c8e876e767c194add1f7800ed62542b673423ecb91daee364592ba7c498d85f", "8f1f9708b10064824e72f052aa726553510848f7f716941188a0723530514904"].includes(j.sourceSha256) && !/^[a-f0-9]{64}$/.test(j.generation ?? "")) process.exit(1)' "$prior"
+          fi
+          node ops/igdb-evidence/collector.mjs "${source[@]}" \
+            "$RUNNER_TEMP/igdb-evidence.json" --metadata-next "${args[@]}"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: igdb-maintenance-evidence
+          path: ${{ runner.temp }}/igdb-evidence.json
+          retention-days: 30
+          if-no-files-found: error
+
+  resolve:
+    if: >-
+      github.ref == 'refs/heads/main' &&
+      (github.event_name == 'workflow_dispatch' ||
       (vars.CATALOGUE_CRON_ENABLED == 'true' &&
       (github.event.schedule != '13 1-11,13-23 * * *' || vars.CATALOGUE_PLAYER_CRON_ENABLED == 'true') &&
       (github.event.schedule != '43 4 * * 1,4' || vars.CATALOGUE_REVIEW_CRON_ENABLED == 'true') &&
@@ -63,60 +145,91 @@ jobs:
       vars.CATALOGUE_MOBILE_CRON_ENABLED == 'true') &&
       (github.event.schedule != '53 2,8,14,20 * * *' || vars.CATALOGUE_UPCOMING_CRON_ENABLED == 'true') &&
       (!contains(fromJSON('["23 6,18 * * *","47 13 * * *","57 9 * * *","53 4 * * 3","51 4 * * 0","9 7 * * *"]'), github.event.schedule) ||
-      vars.CATALOGUE_FOLLOWUP_CRON_ENABLED == 'true'))
+      vars.CATALOGUE_FOLLOWUP_CRON_ENABLED == 'true')))
+    name: Resolve maintenance ownership
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      job: ${{ steps.resolve.outputs.job }}
+      slot: ${{ steps.resolve.outputs.slot }}
+      recovery_slot: ${{ steps.resolve.outputs.recovery_slot }}
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Node.js
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
+
+      - name: Resolve and authorize job
+        id: resolve
+        env:
+          MAINTENANCE_GITHUB_TOKEN: ${{ github.token }}
+          CATALOGUE_EXTERNAL_CRON_ACTOR_ID: ${{ vars.CATALOGUE_EXTERNAL_CRON_ACTOR_ID }}
+          CATALOGUE_EXTERNAL_CRON_PLAN: ${{ vars.CATALOGUE_EXTERNAL_CRON_PLAN }}
+          CATALOGUE_MANUAL_OPERATOR_IDS: ${{ vars.CATALOGUE_MANUAL_OPERATOR_IDS }}
+          CATALOGUE_CRON_ENABLED: ${{ vars.CATALOGUE_CRON_ENABLED }}
+          CATALOGUE_PLAYER_CRON_ENABLED: ${{ vars.CATALOGUE_PLAYER_CRON_ENABLED }}
+          CATALOGUE_RECOVERY_PLAYER_ROTATION_WINDOW: ${{ vars.CATALOGUE_RECOVERY_PLAYER_ROTATION_WINDOW }}
+          CATALOGUE_REVIEW_CRON_ENABLED: ${{ vars.CATALOGUE_REVIEW_CRON_ENABLED }}
+          CATALOGUE_CURATED_CRON_ENABLED: ${{ vars.CATALOGUE_CURATED_CRON_ENABLED }}
+          CATALOGUE_MOBILE_CRON_ENABLED: ${{ vars.CATALOGUE_MOBILE_CRON_ENABLED }}
+          CATALOGUE_SOURCE_MUTATION_GUARD: ${{ vars.CATALOGUE_SOURCE_MUTATION_GUARD }}
+          CATALOGUE_SOURCE_MUTATION_ORIGIN: ${{ vars.CATALOGUE_SOURCE_MUTATION_ORIGIN }}
+          CATALOGUE_SOURCE_MUTATION_MAINTENANCE_ACTOR: ${{ vars.CATALOGUE_SOURCE_MUTATION_MAINTENANCE_ACTOR }}
+          CATALOGUE_SOURCE_MUTATION_MAINTENANCE_PROOF: ${{ secrets.CATALOGUE_SOURCE_MUTATION_MAINTENANCE_PROOF }}
+          CATALOGUE_UPCOMING_CRON_ENABLED: ${{ vars.CATALOGUE_UPCOMING_CRON_ENABLED }}
+          CATALOGUE_FOLLOWUP_CRON_ENABLED: ${{ vars.CATALOGUE_FOLLOWUP_CRON_ENABLED }}
+        run: node ops/maintenance-cron/resolve.mjs
+
+  run:
+    needs: resolve
+    if: needs.resolve.outputs.job != ''
     concurrency:
-      # A single worker prevents different jobs competing for the free database.
+      # Only admitted jobs can enter the single maintenance queue.
       group: scheduled-maintenance
+      queue: max
       cancel-in-progress: false
-    name: ${{ inputs.job || 'Scheduled job' }}
+    name: ${{ needs.resolve.outputs.job }}
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
-      - name: Resolve job
-        id: resolve
-        shell: bash
-        env:
-          MANUAL_JOB: ${{ inputs.job }}
-          SCHEDULE: ${{ github.event.schedule }}
-        run: |
-          if [[ -n "$MANUAL_JOB" ]]; then
-            job="$MANUAL_JOB"
-          else
-            case "$SCHEDULE" in
-              "17 0,12 * * *") job="refresh-trending" ;;
-              "37 3 * * *") job="discover-standard" ;;
-              "47 6 * * *") job="re-enrich" ;;
-              "13 1-11,13-23 * * *") job="refresh-player-counts" ;;
-              "43 4 * * 1,4") job="refresh-steam-reviews" ;;
-              "23 2 * * 6") job="seed-curated-lists" ;;
-              "29 5 * * 2") job="backfill-mobile-android" ;;
-              "29 5 * * 5") job="backfill-mobile-ios" ;;
-              "53 2,8,14,20 * * *") job="refresh-upcoming-snapshot" ;;
-              "23 6,18 * * *") job="refresh-trending" ;;
-              "47 13 * * *") job="re-enrich" ;;
-              "57 9 * * *") job="discover-steam-popular" ;;
-              "53 4 * * 3") job="discover-deep" ;;
-              "51 4 * * 0") job="backfill-games" ;;
-              "9 7 * * *") job="maintenance-health" ;;
-              *) echo "::error::Unknown schedule: $SCHEDULE"; exit 1 ;;
-            esac
-          fi
-          echo "job=$job" >> "$GITHUB_OUTPUT"
-          echo "### Running \`$job\`" >> "$GITHUB_STEP_SUMMARY"
-
       - name: Check out repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Set up Node.js
-        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: 24
           cache: npm
 
+      - name: Check slot before database access
+        id: lease
+        env:
+          AUTOMATIC_SLOT: ${{ needs.resolve.outputs.slot }}
+        run: |
+          node --input-type=module <<'JS'
+          import { appendFileSync } from 'node:fs';
+          import { isFreshSlot } from './ops/maintenance-cron/slots.mjs';
+          const slot = process.env.AUTOMATIC_SLOT;
+          const fresh = !slot || isFreshSlot(slot);
+          appendFileSync(process.env.GITHUB_OUTPUT, "fresh=" + fresh + "\n");
+          if (!fresh) appendFileSync(process.env.GITHUB_STEP_SUMMARY, "Maintenance slot expired before database access.\n");
+          JS
+
       - name: Validate required secrets
+        if: steps.lease.outputs.fresh == 'true'
         shell: bash
         env:
-          JOB: ${{ steps.resolve.outputs.job }}
+          JOB: ${{ needs.resolve.outputs.job }}
           SUPABASE_DB_URL: ${{ secrets.SUPABASE_DB_URL }}
           RAWG_API_KEY: ${{ secrets.RAWG_API_KEY }}
           TWITCH_CLIENT_ID: ${{ secrets.TWITCH_CLIENT_ID }}
@@ -124,28 +237,45 @@ jobs:
         run: node scripts/check-maintenance-config.mjs
 
       - name: Install production dependencies
+        if: steps.lease.outputs.fresh == 'true'
         run: npm ci --omit=dev --ignore-scripts
 
       - name: Check database pressure
+        if: steps.lease.outputs.fresh == 'true'
         id: pressure
         env:
           SUPABASE_DB_URL: ${{ secrets.SUPABASE_DB_URL }}
+          SUPABASE_METRICS_API_KEY: ${{ secrets.SUPABASE_METRICS_API_KEY }}
+          CATALOGUE_HOST_PRESSURE_RECEIPT: ${{ vars.CATALOGUE_HOST_PRESSURE_RECEIPT }}
+          CATALOGUE_ADAPTIVE_STEAM_ENABLED: ${{ vars.CATALOGUE_ADAPTIVE_STEAM_ENABLED }}
+          CATALOGUE_STEAM_BATCH_WRITES_ENABLED: ${{ vars.CATALOGUE_STEAM_BATCH_WRITES_ENABLED }}
           SCHEDULER_DB_MAX_CONNECTIONS: "1"
           SCHEDULER_DB_CONNECT_TIMEOUT_SECONDS: "5"
-        run: node scripts/check-maintenance-pressure.mjs "${{ steps.resolve.outputs.job }}"
+        run: node scripts/check-maintenance-pressure.mjs "${{ needs.resolve.outputs.job }}"
+
+      - name: Claim automatic UTC slot
+        id: slot
+        if: steps.pressure.outputs.run_job == 'true' && needs.resolve.outputs.slot != ''
+        env:
+          AUTOMATIC_JOB: ${{ needs.resolve.outputs.job }}
+          AUTOMATIC_SLOT: ${{ needs.resolve.outputs.slot }}
+          SUPABASE_DB_URL: ${{ secrets.SUPABASE_DB_URL }}
+          SCHEDULER_DB_MAX_CONNECTIONS: "1"
+          SCHEDULER_DB_CONNECT_TIMEOUT_SECONDS: "5"
+        run: node ops/maintenance-cron/claim.mjs
 
       - name: Check RAWG availability
         id: rawg_health
-        if: steps.pressure.outputs.run_job == 'true'
+        if: steps.pressure.outputs.run_job == 'true' && (needs.resolve.outputs.slot == '' || steps.slot.outputs.claimed == 'true')
         env:
           RAWG_API_KEY: ${{ secrets.RAWG_API_KEY }}
           TWITCH_CLIENT_ID: ${{ secrets.TWITCH_CLIENT_ID }}
           TWITCH_CLIENT_SECRET: ${{ secrets.TWITCH_CLIENT_SECRET }}
           SUPABASE_DB_URL: ${{ secrets.SUPABASE_DB_URL }}
-        run: node scripts/check-rawg-availability.mjs "${{ steps.resolve.outputs.job }}"
+        run: node scripts/check-rawg-availability.mjs "${{ needs.resolve.outputs.job }}"
 
       - name: Restore backfill checkpoint
-        if: steps.resolve.outputs.job == 'backfill-games' && steps.rawg_health.outputs.run_job == 'true'
+        if: needs.resolve.outputs.job == 'backfill-games' && steps.rawg_health.outputs.run_job == 'true'
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: .backfill-checkpoint.json
@@ -157,7 +287,7 @@ jobs:
         if: steps.rawg_health.outputs.run_job == 'true'
         shell: bash
         env:
-          JOB: ${{ steps.resolve.outputs.job }}
+          JOB: ${{ needs.resolve.outputs.job }}
           DISCOVERY_PROVIDER: ${{ steps.rawg_health.outputs.discovery_provider }}
           SUPABASE_DB_URL: ${{ secrets.SUPABASE_DB_URL }}
           RAWG_API_KEY: ${{ secrets.RAWG_API_KEY }}
@@ -167,7 +297,9 @@ jobs:
           STEAM_REVIEW_LIMIT: ${{ inputs.review_limit || '25' }}
           DISCOVERY_REFRESH_UPCOMING: ${{ vars.CATALOGUE_UPCOMING_CRON_ENABLED != 'true' }}
           CATALOGUE_UPCOMING_CRON_ENABLED: ${{ vars.CATALOGUE_UPCOMING_CRON_ENABLED }}
-          CATALOGUE_BUDGET_JOB: ${{ steps.resolve.outputs.job }}
+          CATALOGUE_BUDGET_JOB: ${{ needs.resolve.outputs.job }}
+          CATALOGUE_ADAPTIVE_STEAM_ENABLED: ${{ steps.pressure.outputs.adaptive }}
+          CATALOGUE_STEAM_BATCH_WRITES_ENABLED: ${{ steps.pressure.outputs.batch_writes }}
           CATALOGUE_PLAYER_CRON_ENABLED: ${{ vars.CATALOGUE_PLAYER_CRON_ENABLED }}
           CATALOGUE_REVIEW_CRON_ENABLED: ${{ vars.CATALOGUE_REVIEW_CRON_ENABLED }}
           CATALOGUE_CURATED_CRON_ENABLED: ${{ vars.CATALOGUE_CURATED_CRON_ENABLED }}
@@ -177,13 +309,14 @@ jobs:
           SCHEDULER_DB_IDLE_TIMEOUT_SECONDS: "30"
           # One connection remains available while the session advisory lock is held.
           SCHEDULER_INGEST_CONCURRENCY: "1"
+          CATALOGUE_RECOVERY_PLAYER_ROTATION_WINDOW: ${{ vars.CATALOGUE_RECOVERY_PLAYER_ROTATION_WINDOW }}
+          CATALOGUE_RECOVERY_PLAYER_SLOT: ${{ needs.resolve.outputs.recovery_slot }}
         run: |
           export NODE_OPTIONS="--import=./scripts/lib/maintenance-provider-budget.mjs"
           case "$JOB" in
             refresh-trending) node scripts/heroku-refresh-trending.mjs ;;
             refresh-player-counts) node scripts/heroku-refresh-trending.mjs --players-only ;;
             refresh-upcoming-snapshot) node scripts/catalogue-discovery-maintenance.mjs upcoming ;;
-            refresh-sitemap) node scripts/refresh-sitemap.mjs ;;
             maintenance-health) node scripts/maintenance-health.mjs ;;
             refresh-steam-reviews) node scripts/refresh-steam-reviews.mjs ;;
             re-enrich) node scripts/heroku-re-enrich.mjs --limit 10 ;;
@@ -201,10 +334,13 @@ jobs:
         id: sitemap_pressure
         if: >-
           vars.CATALOGUE_SITEMAP_CRON_ENABLED == 'true' &&
-          steps.resolve.outputs.job == 'refresh-player-counts' &&
+          needs.resolve.outputs.job == 'refresh-player-counts' &&
+          steps.slot.outputs.claimed == 'true' &&
           steps.rawg_health.outputs.run_job == 'true'
         env:
           SUPABASE_DB_URL: ${{ secrets.SUPABASE_DB_URL }}
+          SUPABASE_METRICS_API_KEY: ${{ secrets.SUPABASE_METRICS_API_KEY }}
+          CATALOGUE_HOST_PRESSURE_RECEIPT: ${{ vars.CATALOGUE_HOST_PRESSURE_RECEIPT }}
           SCHEDULER_DB_MAX_CONNECTIONS: "1"
           SCHEDULER_DB_CONNECT_TIMEOUT_SECONDS: "5"
         run: node scripts/check-maintenance-pressure.mjs refresh-sitemap
@@ -213,6 +349,7 @@ jobs:
         if: steps.sitemap_pressure.outputs.run_job == 'true'
         timeout-minutes: 2
         env:
+          SITEMAP_BOOTSTRAP_PATHS_SHA256: ${{ vars.SITEMAP_BOOTSTRAP_PATHS_SHA256 }}
           SUPABASE_DB_URL: ${{ secrets.SUPABASE_DB_URL }}
           SCHEDULER_DB_MAX_CONNECTIONS: "1"
           SCHEDULER_DB_CONNECT_TIMEOUT_SECONDS: "5"

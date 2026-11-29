@@ -1,6 +1,8 @@
 import { unstable_cache } from 'next/cache';
 import type { SteamReviewsData } from '@/lib/api';
-import { getPublicSupabase, hasPublicSupabaseEnv } from '@/lib/supabase/public';
+import { getPublicSupabase } from '@/lib/supabase/public';
+import { homepageSignal } from './homepage-budget';
+import { loadPublicSteamGame } from './public-steam-game';
 
 const CACHE_TTL_MS = 72 * 60 * 60 * 1000;
 
@@ -11,18 +13,13 @@ const readCachedSteamReviews = unstable_cache(async (slug: string): Promise<Stea
     reviews: [], total: 0, steamAppId: null, source: 'empty',
     cache: { fetchedAt: null, ageMs: null, ttlMs: CACHE_TTL_MS, isStale: true },
   };
-  if (!hasPublicSupabaseEnv() || !/^[a-z0-9-]{1,100}$/i.test(slug)) return empty;
-  const supabase = getPublicSupabase();
-  const { data: game, error: gameError } = await supabase.from('games')
-    .select('id, steam_app_id, title, cover_image, header_image, steam_total_count')
-    .eq('slug', slug).abortSignal(AbortSignal.timeout(4000)).maybeSingle();
-  if (gameError) throw gameError;
+  const game = await loadPublicSteamGame(slug);
   if (!game?.steam_app_id) return empty;
-  const { data, error } = await supabase.from('steam_reviews')
+  const { data, error } = await getPublicSupabase().from('steam_reviews')
     .select('id, recommendation_id, voted_up, review_text, playtime_at_review, playtime_forever, author_steam_id, authored_at, votes_up, votes_funny, weighted_vote_score, steam_purchase, fetched_at')
     .eq('game_id', game.id).eq('language', 'english')
     .order('weighted_vote_score', { ascending: false }).order('votes_up', { ascending: false }).limit(21)
-    .abortSignal(AbortSignal.timeout(4000));
+    .abortSignal(homepageSignal(AbortSignal.timeout(4000)));
   if (error) throw error;
   const rows = data ?? [];
   const fetchedAt = rows[0]?.fetched_at ?? null;

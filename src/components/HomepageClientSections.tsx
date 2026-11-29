@@ -10,7 +10,7 @@ import {
 } from "@/lib/api";
 import { useAuth } from "@/hooks/useAuth";
 import { cn } from "@/lib/utils";
-import type { Game } from "@/lib/types";
+import type { GameCardData } from "@/lib/types";
 import FadeInSection from "@/components/FadeInSection";
 import GameCard from "@/components/GameCard";
 import HorizontalScroll from "@/components/HorizontalScroll";
@@ -32,12 +32,12 @@ import {
 type DiscoverTab = "new" | "deals" | "free";
 
 interface HomepageClientSectionsProps {
-  initialRecommendations: Game[];
-  initialNewReleases: Game[];
+  initialRecommendations: GameCardData[];
+  initialNewReleases: GameCardData[];
   shownGameSlugs: string;
 }
 
-const CARD_WIDTH = "shrink-0 w-44 sm:w-52 md:w-56 lg:w-60 h-full";
+const CARD_WIDTH = "shrink-0 w-44 sm:w-52 md:w-56 lg:w-60";
 
 const DISCOVER_TABS: { label: string; value: DiscoverTab; icon: ReactNode }[] = [
   { label: "New Releases", value: "new", icon: <Sparkles className="w-4 h-4" /> },
@@ -119,12 +119,12 @@ export default function HomepageClientSections({
                 {initialNewReleases.length > 0 ? (
                   <HorizontalScroll>
                     {initialNewReleases.filter((game) => game.coverImage).map((game) => (
-                      <div key={game.id} className={CARD_WIDTH}>
-                        <div
-                        >
-                          <GameCard game={game} prefetch={false} />
-                        </div>
-                      </div>
+                      <GameCard
+                        key={game.id}
+                        game={game}
+                        prefetch={false}
+                        className={CARD_WIDTH}
+                      />
                     ))}
                   </HorizontalScroll>
                 ) : (
@@ -142,7 +142,7 @@ export default function HomepageClientSections({
                     {deals.data.map((deal) => (
                       <div
                         key={deal.id}
-                        className={CARD_WIDTH}
+                        className={`${CARD_WIDTH} h-full`}
                       >
                         <GXDealCard deal={deal} />
                       </div>
@@ -186,7 +186,7 @@ export default function HomepageClientSections({
                       return (
                         <div
                           key={game.id}
-                          className={CARD_WIDTH}
+                          className={`${CARD_WIDTH} h-full`}
                         >
                           <div className="flex flex-col h-full group rounded-2xl border border-border bg-surface overflow-hidden card-shimmer hover:border-pixel-green/30 transition-all duration-300">
                             {gameHref ? (
@@ -253,7 +253,7 @@ export default function HomepageClientSections({
                 />
                 <HorizontalScroll>
                   {recommendedGames.filter((game) => game.coverImage).map((game) => (
-                    <div key={game.id} className={CARD_WIDTH}>
+                    <div key={game.id} className={`${CARD_WIDTH} h-full`}>
                       <div
                       >
                         <GameCard game={game} prefetch={false} />

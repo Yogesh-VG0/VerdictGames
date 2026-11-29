@@ -5,28 +5,30 @@
  */
 
 import { NextRequest } from "next/server";
-import { jsonOk, jsonError } from "@/lib/api/response";
+import { jsonOk, jsonUnavailable } from "@/lib/api/response";
 import { getSteamAppDetails, extractSystemRequirements } from "@/lib/external/steam";
 import { boundedHomepageRead } from "@/lib/services/homepage-budget";
-import { getPublicSupabase, hasPublicSupabaseEnv } from "@/lib/supabase/public";
+import { loadPublicSteamGame } from "@/lib/services/public-steam-game";
+import { gameApiFailureReason } from "@/lib/services/game-api-errors";
+import { createRelatedReadCoalescer } from "@/lib/services/related-read";
 
 export const maxDuration = 10;
+const coalesceAppDetails = createRelatedReadCoalescer<Awaited<ReturnType<typeof getSteamAppDetails>>>();
 
 export async function GET(
   _request: NextRequest,
   { params }: { params: Promise<{ slug: string }> }
 ) {
   const { slug } = await params;
+  let stage = "game-resolution";
 
   try {
     return await boundedHomepageRead(5000, async () => {
-      if (!hasPublicSupabaseEnv()) return jsonError("System requirements temporarily unavailable", 503);
-      const { data: game, error } = await getPublicSupabase()
-        .from("games").select("steam_app_id, title").eq("slug", slug)
-        .abortSignal(AbortSignal.timeout(1500)).maybeSingle();
-      if (error) throw error;
+      const game = await loadPublicSteamGame(slug);
       if (!game?.steam_app_id) return jsonOk({ requirements: null });
-      const appData = await getSteamAppDetails(game.steam_app_id, true);
+      stage = "steam-app-details";
+      const appId = game.steam_app_id;
+      const appData = await coalesceAppDetails(String(appId), () => getSteamAppDetails(appId, true));
       return jsonOk({
         title: game.title,
         steamAppId: game.steam_app_id,
@@ -34,7 +36,7 @@ export async function GET(
       });
     });
   } catch (err) {
-    console.error(`[API] /games/${slug}/system-requirements error:`, err);
-    return jsonError("System requirements temporarily unavailable", 503);
+    console.error("[System requirements] Request failed", { stage, reason: gameApiFailureReason(err) });
+    return jsonUnavailable("System requirements temporarily unavailable");
   }
 }

@@ -1,0 +1,147 @@
+export const schema = [
+  `CREATE TABLE game (id TEXT PRIMARY KEY, slug TEXT NOT NULL UNIQUE, title TEXT NOT NULL,
+    title_key TEXT NOT NULL, developer_key TEXT NOT NULL, publisher_key TEXT NOT NULL, rank INTEGER NOT NULL,
+    card TEXT NOT NULL, detail TEXT NOT NULL, facets TEXT NOT NULL)`,
+  `CREATE TABLE facet (kind TEXT NOT NULL, key TEXT NOT NULL, rank INTEGER NOT NULL, game_id TEXT NOT NULL REFERENCES game(id),
+    PRIMARY KEY (kind, key, rank)) WITHOUT ROWID`,
+  `CREATE VIRTUAL TABLE game_search USING fts5(title_key, developer_key, publisher_key, tokenize='trigram')`,
+];
+
+export const gameOrder = (left, right) =>
+  (right.verdict_score ?? -1) - (left.verdict_score ?? -1)
+  || (right.confidence ?? -1) - (left.confidence ?? -1)
+  || right.score - left.score || left.id.localeCompare(right.id);
+
+export function developerSlug(value) {
+  return value.toLowerCase().trim().replace(/\s+/g, '-').replace(/&/g, '-and-')
+    .replace(/[^\w-]+/g, '').replace(/--+/g, '-').replace(/^-+|-+$/g, '');
+}
+
+const normalize = value => value.normalize('NFC').toLowerCase().trim();
+const filterKinds = ['genre', 'platform', 'year', 'monetization'];
+const batchLimit = 128;
+const pageLimit = 24;
+
+export function* catalogueRows(games) {
+  let rank = 0;
+  for (const game of [...games].sort(gameOrder)) {
+    rank++;
+    const { id, slug, title, cover_image, verdict_score, confidence, score, genres, platforms,
+      developer, publisher, release_date, release_status, monetization, explore_primary_safe } = game;
+    const searchable = [title, developer, publisher].map(normalize);
+    const browse = explore_primary_safe !== false && Boolean(cover_image);
+    const facets = {
+      genre: [...new Set(genres.filter(Boolean).map(normalize))],
+      platform: [...new Set(platforms.filter(Boolean).map(normalize))],
+      year: release_date ? [release_date.slice(0, 4)] : [],
+      monetization: monetization ? [normalize(monetization)] : [],
+    };
+    const card = { id, slug, title, cover_image, verdict_score, confidence, score, genres, platforms, developer, publisher,
+      release_date, release_status, monetization };
+    const indexedFacets = browse ? [['browse', '', rank, id]] : [];
+    if (browse) for (const kind of filterKinds) {
+      for (const value of facets[kind]) indexedFacets.push([kind, value, rank, id]);
+    }
+    if (developerSlug(developer)) indexedFacets.push(['developer', developerSlug(developer), rank, id]);
+    if (developerSlug(publisher)) indexedFacets.push(['publisher', developerSlug(publisher), rank, id]);
+    yield {
+      game: [id, slug, title, ...searchable, rank, JSON.stringify(card), JSON.stringify(game), JSON.stringify(facets)],
+      search: [rank, ...searchable],
+      facets: indexedFacets,
+    };
+  }
+}
+
+export const statements = {
+  game: 'INSERT INTO game (id,slug,title,title_key,developer_key,publisher_key,rank,card,detail,facets) VALUES',
+  search: 'INSERT INTO game_search (rowid,title_key,developer_key,publisher_key) VALUES',
+  facets: 'INSERT INTO facet (kind,key,rank,game_id) VALUES',
+};
+
+export function placeholders(row) {
+  return `(${row.map(() => '?').join(',')})`;
+}
+
+export const insertRankIndex = 'CREATE UNIQUE INDEX game_rank ON game(rank)';
+
+export function compileCatalogueQuery(route, params) {
+  switch (route) {
+    case 'game': {
+      const slug = params.get('slug') ?? '';
+      if (!/^[a-z0-9-]{1,100}$/i.test(slug)) throw new RangeError('Invalid game slug.');
+      return { sql: 'SELECT detail FROM game WHERE slug = ?', params: [slug] };
+    }
+    case 'developer':
+    case 'publisher': {
+      const key = params.get('slug') ?? '';
+      if (!/^[a-z0-9_-]{1,100}$/.test(key)) throw new RangeError('Invalid directory slug.');
+      return {
+        sql: `SELECT facet.rank, game.card FROM facet JOIN game ON game.id = facet.game_id
+              WHERE facet.kind = ? AND facet.key = ? AND facet.rank > ? ORDER BY facet.rank LIMIT ?`,
+        params: [route, key, cursor(params), pageLimit],
+      };
+    }
+    case 'search': {
+      const query = normalize(params.get('q') ?? '');
+      if (Array.from(query).length < 3 || Array.from(query).length > 48 || /[\p{Cc}\p{Cf}]/u.test(query)) {
+        throw new RangeError('Search needs 3 to 48 characters.');
+      }
+      // The index's own iteration order defines the capped cohort. Limit before joining or sorting.
+      const literal = `"${query.replaceAll('"', '""')}"`;
+      return {
+        sql: `WITH candidates AS MATERIALIZED (SELECT rowid FROM game_search WHERE game_search MATCH ? LIMIT ?)
+              SELECT game.rank, game.card, (SELECT count(*) FROM candidates) AS cohort FROM candidates
+              JOIN game ON game.rank = candidates.rowid
+              ORDER BY CASE WHEN game.title_key = ? THEN 0 WHEN instr(game.title_key, ?) > 0 THEN 1 ELSE 2 END,
+                game.rank LIMIT ?`,
+        params: [literal, batchLimit + 1, query, query, pageLimit],
+      };
+    }
+    case 'browse': {
+      const filters = filterKinds.flatMap(kind => {
+        const key = normalize(params.get(kind) ?? '');
+        if (key.length > 48) throw new RangeError('Filter value is too long.');
+        return key ? [[kind, key]] : [];
+      });
+      // A selective lead term helps common combinations. Additional terms filter only within the bounded cohort.
+      const lead = filters.find(([kind]) => kind === 'year') ?? filters[0] ?? ['browse', ''];
+      const remainder = filters.filter(([kind]) => kind !== lead[0]);
+      if (remainder.length === 0) return {
+        sql: `WITH candidates AS MATERIALIZED (SELECT rank,game_id FROM facet
+                WHERE kind=? AND key=? AND rank>? ORDER BY rank LIMIT ?)
+              SELECT json_group_array(json(game.card) ORDER BY candidates.rank) AS cards,
+                max(candidates.rank) AS last_hit, max(candidates.rank) AS scanned_through, count(*) AS scanned
+              FROM candidates JOIN game ON game.id=candidates.game_id`,
+        params: [...lead, cursor(params), pageLimit],
+      };
+      const predicates = remainder.map(([kind]) => `EXISTS (SELECT 1 FROM facet AS other
+        WHERE other.kind = '${kind}' AND other.key = ? AND other.rank = candidates.rank)`);
+      return {
+        sql: `WITH candidates AS MATERIALIZED (SELECT rank, game_id FROM facet
+                 WHERE kind = ? AND key = ? AND rank > ? ORDER BY rank LIMIT ?),
+              hits AS MATERIALIZED (SELECT candidates.rank, candidates.game_id FROM candidates
+                 ${predicates.length ? `WHERE ${predicates.join(' AND ')}` : ''} ORDER BY candidates.rank LIMIT ?),
+              boundaries AS (SELECT max(rank) AS scanned_through, count(*) AS scanned FROM candidates),
+              page AS (SELECT json_group_array(json(game.card) ORDER BY hits.rank) AS cards, max(hits.rank) AS last_hit
+                FROM hits JOIN game ON game.id = hits.game_id)
+              SELECT cards, last_hit, scanned_through, scanned FROM page CROSS JOIN boundaries`,
+        params: [...lead, cursor(params), remainder.length ? batchLimit : pageLimit,
+          ...remainder.map(([, value]) => value), pageLimit],
+      };
+    }
+    default: throw new RangeError('Unknown catalogue route.');
+  }
+}
+
+export function browsePage(result, params) {
+  const cards = JSON.parse(result.cards);
+  const limit = filterKinds.filter(kind => params.get(kind)?.trim()).length > 1 ? batchLimit : pageLimit;
+  const next = cards.length === pageLimit ? result.last_hit : result.scanned >= limit ? result.scanned_through : null;
+  return { cards, next };
+}
+
+function cursor(params) {
+  const value = params.get('after') ?? '0';
+  if (!/^\d{1,9}$/.test(value)) throw new RangeError('Invalid catalogue cursor.');
+  return Number(value);
+}

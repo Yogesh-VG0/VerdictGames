@@ -19,7 +19,7 @@ describe('published sitemap eligibility', () => {
   });
 
   it('refuses incomplete, empty, duplicate, off-site or private entries', () => {
-    const snapshot = { version: 1, complete: true, count: 2, paths: ['/game/valid-game', '/lists/curated'] };
+    const snapshot = { version: 2, sitemapRevision: '1', withdrawalRevision: '0', complete: true, count: 2, paths: ['/game/valid-game', '/lists/curated'] };
     expect(isCompleteSitemapSnapshot(snapshot)).toBe(true);
     for (const sample of [
       { ...snapshot, complete: false }, { ...snapshot, count: 0, paths: [] },

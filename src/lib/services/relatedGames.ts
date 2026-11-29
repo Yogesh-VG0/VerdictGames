@@ -1,15 +1,20 @@
 import { unstable_cache } from "next/cache";
 import { GAME_CARD_COLUMNS_WITH_DESC } from "@/lib/db/columns";
-import { mapGameRow } from "@/lib/db/mappers";
+import { mapGameRowAt } from "@/lib/db/mappers";
+import { normalizePlatforms } from "@/lib/utils/platform";
 import { getPublicSupabase, hasPublicSupabaseEnv } from "@/lib/supabase/public";
 import type { GameRow } from "@/lib/supabase/types";
 import type { Game } from "@/lib/types";
 import { hasUsableCardImage } from "@/lib/utils/mediaReadiness";
 import { dedupePublicCanonicalRows } from "@/lib/utils/publicCanonical";
 import { isPublicSafeGame } from "@/lib/utils/publicSafety";
+import { hasUnreleasedStatus } from "@/lib/utils/release-status";
 import { confidenceWeightedScore, isQualityGame } from "@/lib/utils/quality";
 import { normalizeTitle } from "@/lib/utils/slugify";
 import { currentHomepageSignal, homepageSignal } from "@/lib/services/homepage-budget";
+import type { RelatedGameTarget } from "@/lib/services/game-detail";
+import { RelatedDependencyError, relatedDatabaseError } from "@/lib/services/related-errors";
+import { createRelatedReadCoalescer } from "@/lib/services/related-read";
 
 export const RELATED_GAMES_REVALIDATE_SECONDS = 300;
 export const RELATED_GAMES_API_CACHE_CONTROL = `s-maxage=${RELATED_GAMES_REVALIDATE_SECONDS}, stale-while-revalidate=300`;
@@ -107,16 +112,16 @@ function isSameValue(left: string | null | undefined, right: string | null | und
   return Boolean(a && b && a === b);
 }
 
-function isEligibleCandidate(target: Game, row: GameRow): boolean {
+function isEligibleCandidate(target: RelatedGameTarget, row: GameRow, today: string): boolean {
   if (row.id === target.id) return false;
   if (normalizeSignal(row.title) === normalizeSignal(target.title)) return false;
   if (!isPublicSafeGame(row) || !hasUsableCardImage(row)) return false;
-  if ((row.is_provisional ?? false) || row.verdict_label === "COMING SOON") return false;
-  if (row.release_date && row.release_date > new Date().toISOString().slice(0, 10)) return false;
+  if (row.is_provisional || row.verdict_label === "COMING SOON" || hasUnreleasedStatus(row)) return false;
+  if (row.release_date && row.release_date > today) return false;
   return true;
 }
 
-function scoreCandidate(target: Game, candidate: RelatedCandidateBucket): number {
+function scoreCandidate(target: RelatedGameTarget, candidate: RelatedCandidateBucket): number {
   const row = candidate.row;
   const targetGenres = uniqueStrings(target.genres);
   const targetTags = pickSignalTags(target.tags, target.genres).slice(0, 4);
@@ -148,7 +153,7 @@ function scoreCandidate(target: Game, candidate: RelatedCandidateBucket): number
   }
 
   score += getGenreMatchScore(targetGenres, candidateGenres);
-  score += Math.min(getSharedCount(targetTags, candidateTags), 4) * 10;
+  score += Math.min(getSharedCount(targetTags, candidateTags), 4) * 18;
   score += Math.min(getSharedCount(targetPlatforms, candidatePlatforms), 2) * 6;
   score += getReleaseAffinityScore(target.releaseDate, row.release_date);
   score += Math.min((row.confidence ?? 0) * 24, 24);
@@ -159,52 +164,48 @@ function scoreCandidate(target: Game, candidate: RelatedCandidateBucket): number
   return score;
 }
 
-async function fetchCandidateRows(game: Game): Promise<RelatedCandidateBucket[]> {
+type CandidateSelection = {
+  source: RelatedCandidateSource;
+  exact?: { column: "franchise" | "developer"; value: string };
+  contains?: { column: "genres" | "tags"; value: string };
+  limit: number;
+  releasedBy?: string;
+};
+
+async function fetchCandidateSelection(args: CandidateSelection): Promise<GameRow[]> {
   if (!hasPublicSupabaseEnv()) {
-    return [];
+    throw new RelatedDependencyError("database-unavailable");
   }
 
-  const supabase = getPublicSupabase();
-  const today = new Date().toISOString().slice(0, 10);
+  let query = getPublicSupabase()
+    .from("games")
+    .select(SELECT_COLUMNS)
+    .not("cover_image", "is", null)
+    .neq("cover_image", "")
+    .order("verdict_score", { ascending: false, nullsFirst: false })
+    .order("confidence", { ascending: false, nullsFirst: false })
+    .order("score", { ascending: false })
+    .order("updated_at", { ascending: false })
+    .order("id", { ascending: true });
 
-  async function selectRows(args: {
-    source: RelatedCandidateSource;
-    exact?: { column: "franchise" | "developer"; value: string };
-    contains?: { column: "genres" | "tags"; value: string };
-    limit: number;
-    fallback?: boolean;
-  }): Promise<{ source: RelatedCandidateSource; rows: GameRow[] }> {
-    let query = supabase
-      .from("games")
-      .select(SELECT_COLUMNS)
-      .neq("id", game.id)
-      .not("cover_image", "is", null)
-      .neq("cover_image", "")
-      .order("verdict_score", { ascending: false, nullsFirst: false })
-      .order("confidence", { ascending: false, nullsFirst: false })
-      .order("score", { ascending: false })
-      .order("updated_at", { ascending: false });
+  if (args.exact) query = query.eq(args.exact.column, args.exact.value);
+  if (args.contains) query = query.contains(args.contains.column, [args.contains.value]);
+  if (args.releasedBy) query = query.lte("release_date", args.releasedBy);
 
-    if (args.exact) {
-      query = query.eq(args.exact.column, args.exact.value);
-    }
+  const overall = currentHomepageSignal();
+  const transport = AbortSignal.timeout(2200);
+  const { data, error } = await Promise.resolve(query.limit(args.limit + 1).abortSignal(homepageSignal(transport)))
+    .catch(error => { throw relatedDatabaseError(error, transport, overall); }) as unknown as { data: GameRow[] | null; error: unknown };
+  if (error) throw relatedDatabaseError(error, transport, overall);
+  return data ?? [];
+}
 
-    if (args.contains) {
-      query = query.contains(args.contains.column, [args.contains.value]);
-    }
+const coalesceCandidateSelection = createRelatedReadCoalescer<GameRow[]>();
 
-    if (args.fallback) {
-      query = query.lte("release_date", today);
-    }
-
-    const { data, error } = await query.limit(args.limit).abortSignal(homepageSignal(AbortSignal.timeout(2200))) as unknown as { data: GameRow[] | null; error: unknown };
-    if (error) throw error;
-    return { source: args.source, rows: data ?? [] };
-  }
-
+function candidateSelections(game: RelatedGameTarget, today: string) {
   const targetGenres = uniqueStrings(game.genres).slice(0, 3);
   const targetTags = pickSignalTags(game.tags, game.genres).slice(0, 3);
-  const queries: Array<Parameters<typeof selectRows>[0]> = [];
+  const queries: CandidateSelection[] = [];
 
   if (game.franchise?.trim()) {
     queries.push({
@@ -243,15 +244,33 @@ async function fetchCandidateRows(game: Game): Promise<RelatedCandidateBucket[]>
       source: "fallback",
       contains: { column: "genres", value: targetGenres[0] },
       limit: 40,
-      fallback: true,
+      releasedBy: today,
     });
   }
 
+  return queries;
+}
+
+async function fetchCandidateRows(game: RelatedGameTarget, today: string): Promise<RelatedCandidateBucket[]> {
+  if (!hasPublicSupabaseEnv()) throw new RelatedDependencyError("database-unavailable");
+  const queries = candidateSelections(game, today);
   const groups: Array<{ source: RelatedCandidateSource; rows: GameRow[] }> = [];
   for (let index = 0; index < queries.length; index += 2) {
     currentHomepageSignal()?.throwIfAborted();
-    groups.push(...await Promise.all(queries.slice(index, index + 2).map(selectRows)));
+    groups.push(...await Promise.all(queries.slice(index, index + 2).map(async selection => {
+      // Share only pending reads. A second settled cache would extend
+      // candidate staleness across new target rankings.
+      const rows = await coalesceCandidateSelection(JSON.stringify(selection), () => fetchCandidateSelection(selection));
+      // Read one extra row so removing the target leaves exactly the same
+      // ordered limit as the previous target-specific database query.
+      return { source: selection.source,
+        rows: (game.isPreview ? rows : rows.filter(row => row.id !== game.id)).slice(0, selection.limit) };
+    })));
   }
+  return mergeCandidateGroups(groups);
+}
+
+function mergeCandidateGroups(groups: Array<{ source: RelatedCandidateSource; rows: GameRow[] }>) {
   const byId = new Map<string, RelatedCandidateBucket>();
 
   for (const group of groups) {
@@ -276,15 +295,13 @@ async function fetchCandidateRows(game: Game): Promise<RelatedCandidateBucket[]>
   return Array.from(byId.values()).filter((candidate) => dedupedIds.has(candidate.row.id));
 }
 
-async function fetchRelatedGames(game: Game, limit: number): Promise<Game[]> {
-  const buckets = await fetchCandidateRows(game);
-  const eligible = buckets.filter((candidate) => isEligibleCandidate(game, candidate.row));
-  const qualityEligible = eligible.filter((candidate) => isQualityGame(candidate.row, "generic"));
-  const pool = qualityEligible.length >= limit ? qualityEligible : eligible;
+type RelatedRankings = { all: Game[]; quality: Game[] };
 
-  return pool
+function rankCandidates(game: RelatedGameTarget, buckets: RelatedCandidateBucket[], now: number, today: string): RelatedRankings {
+  const eligible = buckets.filter(candidate => isEligibleCandidate(game, candidate.row, today))
+    .map(candidate => ({ row: candidate.row, score: scoreCandidate(game, candidate) }))
     .sort((left, right) => {
-      const scoreDiff = scoreCandidate(game, right) - scoreCandidate(game, left);
+      const scoreDiff = right.score - left.score;
       if (scoreDiff !== 0) return scoreDiff;
 
       const rightVerdict = right.row.verdict_score ?? right.row.score ?? 0;
@@ -295,18 +312,76 @@ async function fetchRelatedGames(game: Game, limit: number): Promise<Game[]> {
       const leftReviews = left.row.review_count ?? 0;
       if (rightReviews !== leftReviews) return rightReviews - leftReviews;
 
-      return (right.row.current_players ?? 0) - (left.row.current_players ?? 0);
-    })
-    .slice(0, limit)
-    .map((candidate) => mapGameRow(candidate.row));
+      return (right.row.current_players ?? 0) - (left.row.current_players ?? 0) || left.row.id.localeCompare(right.row.id);
+    });
+  return {
+    all: eligible.slice(0, 12).map(candidate => mapGameRowAt(candidate.row, now)),
+    quality: eligible.filter(candidate => isQualityGame(candidate.row, "generic"))
+      .slice(0, 12).map(candidate => mapGameRowAt(candidate.row, now)),
+  };
 }
 
-export async function getRelatedGamesForGame(game: Game, limit = 4): Promise<Game[]> {
-  const safeLimit = clampLimit(limit);
+async function fetchRelatedRankings(game: RelatedGameTarget): Promise<RelatedRankings> {
+  const now = Date.now();
+  const today = new Date(now).toISOString().slice(0, 10);
+  return rankCandidates(game, await fetchCandidateRows(game, today), now, today);
+}
 
-  return unstable_cache(
-    async () => fetchRelatedGames(game, safeLimit),
-    ["related-games-v4", game.id, String(safeLimit)],
-    { revalidate: RELATED_GAMES_REVALIDATE_SECONDS }
-  )();
+/** Build the same ranking pools used by the live route from a certified snapshot. */
+export function precomputeRelatedRankings(rows: GameRow[], now: number, requested?: ReadonlySet<string>) {
+  const today = new Date(now).toISOString().slice(0, 10);
+  const desc = (a: number | null, b: number | null, missing: number) => (b ?? missing) - (a ?? missing);
+  const ranked = rows.filter(row => row.cover_image).sort((a, b) =>
+    desc(a.verdict_score, b.verdict_score, -Infinity) || desc(a.confidence, b.confidence, -Infinity) ||
+    desc(a.score, b.score, Infinity) || (b.updated_at ?? "\uffff").localeCompare(a.updated_at ?? "\uffff") ||
+    a.id.localeCompare(b.id));
+  const buckets = new Map<string, GameRow[]>();
+  function append(key: string, row: GameRow, limit: number) {
+    const bucket = buckets.get(key) ?? [];
+    if (bucket.length < limit + 1) bucket.push(row);
+    buckets.set(key, bucket);
+  }
+  for (const row of ranked) {
+    if (row.franchise) append("franchise:" + row.franchise, row, 16);
+    if (row.developer) append("developer:" + row.developer, row, 16);
+    for (const genre of new Set(row.genres ?? [])) {
+      append("genre:" + genre, row, 24);
+      if (row.release_date && row.release_date <= today) append("fallback:" + genre, row, 40);
+    }
+    for (const tag of new Set(row.tags ?? [])) append("tag:" + tag, row, 18);
+  }
+  const targets = requested ? rows.filter(row => requested.has(row.id)) : rows;
+  return targets.map(row => {
+    const game: RelatedGameTarget = {
+      id: row.id, slug: row.slug, title: row.title, genres: row.genres, tags: row.tags,
+      platforms: normalizePlatforms(row.platforms as string[]), developer: row.developer, publisher: row.publisher,
+      franchise: row.franchise ?? undefined, releaseDate: row.release_date ?? "",
+    };
+    const groups = candidateSelections(game, today).map(selection => ({
+      source: selection.source,
+      rows: (buckets.get(selection.source + ":" + (selection.exact?.value ?? selection.contains?.value)) ?? [])
+        .filter(candidate => candidate.id !== game.id).slice(0, selection.limit),
+    }));
+    return [row.id, rankCandidates(game, mergeCandidateGroups(groups), now, today)] as const;
+  });
+}
+
+export function precomputeRelatedGames(rows: GameRow[], now: number) {
+  return precomputeRelatedRankings(rows, now).map(([id, rankings]) =>
+    [id, (rankings.quality.length >= 4 ? rankings.quality : rankings.all).slice(0, 4).map(game => game.id)] as const);
+}
+
+const coalesceRelatedRankings = createRelatedReadCoalescer<RelatedRankings>();
+const readCachedRelatedRankings = unstable_cache(
+  (game: RelatedGameTarget) => coalesceRelatedRankings(JSON.stringify(game), () => fetchRelatedRankings(game)),
+  ["related-games-v7"],
+  { revalidate: RELATED_GAMES_REVALIDATE_SECONDS },
+);
+
+export async function getRelatedGamesForGame(game: RelatedGameTarget, limit = 4): Promise<Game[]> {
+  const safeLimit = clampLimit(limit);
+  // Ranking inputs invalidate previously scored lists for the same identity
+  // after the shorter tracked target refresh has observed their update.
+  const rankings = await readCachedRelatedRankings(game);
+  return (rankings.quality.length >= safeLimit ? rankings.quality : rankings.all).slice(0, safeLimit);
 }

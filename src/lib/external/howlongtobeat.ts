@@ -5,6 +5,8 @@
  * Returns main story, main+extras, and completionist times.
  */
 
+import { selectHltbPlaytime } from "./hltb-playtime.mjs";
+
 interface HLTBResult {
   main: number | null;
   extras: number | null;
@@ -52,28 +54,7 @@ export async function fetchHLTBData(gameTitle: string): Promise<HLTBResult | nul
     if (!res.ok) return null;
 
     const json = await res.json();
-    const games = json?.data;
-
-    if (!games || games.length === 0) return null;
-
-    // Find best match by name similarity
-    const normalized = gameTitle.toLowerCase().trim();
-    const match = games.find(
-      (g: Record<string, unknown>) =>
-        (g.game_name as string)?.toLowerCase().trim() === normalized
-    ) ?? games[0];
-
-    // HLTB returns times in seconds or hours depending on version
-    // The API returns hours directly in recent versions
-    const main = match.comp_main ? Number(match.comp_main) / 3600 : null;
-    const extras = match.comp_plus ? Number(match.comp_plus) / 3600 : null;
-    const completionist = match.comp_100 ? Number(match.comp_100) / 3600 : null;
-
-    return {
-      main: main ? Math.round(main * 10) / 10 : null,
-      extras: extras ? Math.round(extras * 10) / 10 : null,
-      completionist: completionist ? Math.round(completionist * 10) / 10 : null,
-    };
+    return selectHltbPlaytime(gameTitle, json?.data);
   } catch (err) {
     console.warn("[HLTB] Failed to fetch data for:", gameTitle, err);
     return null;

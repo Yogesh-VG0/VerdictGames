@@ -19,6 +19,8 @@ import { fetchSteamReviews } from "../../src/lib/external/steam-reviews-api.mjs"
 import { chooseEnrichedHeader } from './artwork-quality.mjs';
 import { matchedIgdbArtwork, preferExistingCover, reviewedHeroArtwork, selectLandscapeArtwork, steamLibraryHeroAsset, verifiedSteamLibraryHero } from '../../src/lib/utils/artwork-policy.mjs';
 import { refreshIgdbCatalogue } from './igdb-fallback.mjs';
+import { runCatalogueWrite } from './guarded-catalogue-write.mjs';
+import { hltbPlaytimeFields, selectHltbPlaytime } from "../../src/lib/external/hltb-playtime.mjs";
 import {igdbVerifiedReleaseFields} from '../../src/lib/external/igdb-record.mjs';
 import {steamVerifiedFullRelease} from '../../src/lib/external/steam-release-evidence.mjs';
 
@@ -376,11 +378,9 @@ async function fetchHLTB(gt) {
         gameplay: { perspective: "", flow: "", genre: "" }, rangeYear: { min: "", max: "" }, modifier: "" },
         users: { sortCategory: "postcount" }, filter: "", sort: 0, randomizer: 0 } }),
     signal: AbortSignal.timeout(10000) });
-    if (!r.ok) return null; const j = await r.json(); const gs = j?.data; if (!gs?.length) return null;
-    const n = gt.toLowerCase().trim(); const m = gs.find(g => g.game_name?.toLowerCase().trim() === n) ?? gs[0];
-    const rnd = v => v ? Math.round(v * 10) / 10 : null;
-    return { main: rnd(m.comp_main ? m.comp_main / 3600 : null), extras: rnd(m.comp_plus ? m.comp_plus / 3600 : null),
-      completionist: rnd(m.comp_100 ? m.comp_100 / 3600 : null) };
+    if (!r.ok) return null;
+    const payload = await r.json();
+    return selectHltbPlaytime(gt, payload?.data);
   } catch { return null; }
 }
 
@@ -439,10 +439,17 @@ const BLOCKED = new Set(["grand-theft-aito-vi"]);
  * @param {object} [options]
  * @param {boolean} [options.forceRefresh] - re-enrich even if exists
  * @param {string}  [options.expectedSlug] - hint for best-match selection
+ * @param {(title: string) => string | null} [options.rejectResolvedTitle] - optional final identity check before enrichment or writes
  * @returns {Promise<{success:boolean, gameId:string|null, slug:string|null, title:string|null, rawgId:number|null, message:string, alreadyExisted:boolean}>}
  */
 export async function ingestGameDirect(sql, query, options = {}) {
-  const { forceRefresh = false, expectedSlug, expectedGameId, expectedSteamAppId, expectedRawgId } = options;
+  const { forceRefresh = false, expectedSlug, expectedGameId, expectedSteamAppId, expectedRawgId,
+    rejectResolvedTitle } = options;
+  const rejected = (game, alreadyExisted) => {
+    const reason = rejectResolvedTitle?.(game.name);
+    return reason ? { success: false, gameId: null, slug: null, title: game.name, rawgId: game.id,
+      message: `Rejected matched title "${game.name}" (${reason})`, alreadyExisted } : null;
+  };
   const [target] = expectedGameId ? await sql`SELECT id, slug, release_status, release_date, header_image, igdb_id,
     rawg_id, steam_app_id, is_featured_manual FROM games WHERE id = ${expectedGameId}` : [];
   if (expectedGameId && !target) return { success: false, message: "Expected catalogue game is missing" };
@@ -495,7 +502,8 @@ export async function ingestGameDirect(sql, query, options = {}) {
   const [matchedExisting] = target ? [] : await sql`SELECT id, slug, release_status, release_date, header_image, igdb_id, rawg_id, steam_app_id, is_featured_manual
     FROM games WHERE slug = ${slug} OR rawg_id = ${best.id} LIMIT 1`;
   const existing = target ?? matchedExisting;
-  if (existing && !forceRefresh) return { success: true, gameId: existing.id, slug: existing.slug, title: best.name, rawgId: best.id, message: "Already exists.", alreadyExisted: true };
+  if (existing && !forceRefresh) return rejected(best, true) ??
+    { success: true, gameId: existing.id, slug: existing.slug, title: best.name, rawgId: best.id, message: "Already exists.", alreadyExisted: true };
 
   // ── 4. Fetch full details ──
   const [fullGame, screenshots, storeLinks] = await Promise.all([
@@ -504,6 +512,8 @@ export async function ingestGameDirect(sql, query, options = {}) {
 
   // ── 5. Enrich from multiple sources ──
   if (fullGame?.id !== best.id) return { success: false, message: "RAWG detail identity mismatch" };
+  const rejectedIdentity = rejected(fullGame, Boolean(existing));
+  if (rejectedIdentity) return rejectedIdentity;
   const linkedSteamId = extractSteamAppId(fullGame.stores, storeLinks);
   if (expectedSteamAppId && Number(linkedSteamId) !== expectedSteamAppId) {
     return { success: false, message: "RAWG did not confirm the expected Steam app" };
@@ -685,8 +695,7 @@ export async function ingestGameDirect(sql, query, options = {}) {
     cheapshark_id: csId, steam_rating_label: steamRev?.review_score_desc ?? null,
     rawg_metacritic: fullGame.metacritic ?? null, rawg_rating: fullGame.rating ?? null,
     score_source: scoreSrc,
-    hltb_main: hltbData?.main ?? null, hltb_extras: hltbData?.extras ?? null,
-    hltb_completionist: hltbData?.completionist ?? null, hltb_last_fetched: hltbData ? now : null,
+    ...hltbPlaytimeFields(hltbData, now),
     last_enriched_at: now, enrichment_sources: sources,
     media_source: mediaSource,
     is_provisional: !knownFullRelease && verifiedRelease.release_status !== 'released' && !steamRev && !igdbData,
@@ -709,7 +718,8 @@ export async function ingestGameDirect(sql, query, options = {}) {
     // Fetch current editorial values to check which ones are already set
     const [cur] = await sql`SELECT ${sql(["title","subtitle","description","cover_image",
       "screenshots","pros","cons","verdict_summary","performance_notes","monetization_notes",
-      "monetization","developer","publisher","media_source"])} FROM games WHERE id = ${existing.id}`;
+      "monetization","developer","publisher","media_source"])}, updated_at::text AS write_revision
+      FROM games WHERE id = ${existing.id}`;
 
     const upd = {};
     for (const [key, val] of Object.entries(rec)) {
@@ -754,12 +764,21 @@ export async function ingestGameDirect(sql, query, options = {}) {
     delete upd.peak_players_24h;
     if (cur?.cover_image && !Object.hasOwn(upd, 'cover_image')) upd.media_source = cur.media_source;
 
-    if (header && header !== existing.header_image) {
-      await sql`UPDATE games SET ${sql(upd)}, header_image = CASE WHEN header_image IS NOT DISTINCT FROM ${existing.header_image}
-        AND (is_featured_manual IS NOT TRUE OR NULLIF(header_image, '') IS NULL)
-        THEN ${header} ELSE header_image END WHERE id = ${existing.id}`;
-    } else if (Object.keys(upd).length > 0) {
-      await sql`UPDATE games SET ${sql(upd)} WHERE id = ${existing.id}`;
+    const updateHeader = header && header !== existing.header_image;
+    if (updateHeader || Object.keys(upd).length > 0) {
+      const guarded = process.env.CATALOGUE_SOURCE_MUTATION_GUARD === "1";
+      const affected = await runCatalogueWrite(sql, "provider-ingest", async (tx, register) => {
+        register([existing.id], [cur?.write_revision, upd, updateHeader, existing.header_image]);
+        const revision = guarded ? tx` AND updated_at = ${cur?.write_revision ?? null}::timestamptz` : tx``;
+        const result = updateHeader
+          ? await tx`UPDATE games SET ${tx(upd)}, header_image = CASE WHEN header_image IS NOT DISTINCT FROM ${existing.header_image}
+              AND (is_featured_manual IS NOT TRUE OR NULLIF(header_image, '') IS NULL)
+              THEN ${header} ELSE header_image END WHERE id = ${existing.id}${revision}`
+          : await tx`UPDATE games SET ${tx(upd)} WHERE id = ${existing.id}${revision}`;
+        if (guarded && result.count !== 1) throw Error("Provider ingest game changed before source commit");
+        return result.count;
+      }, { transaction: false });
+      if (guarded && affected !== 1) throw Error("Provider ingest game update could not be confirmed");
     }
     gameId = existing.id;
   } else {

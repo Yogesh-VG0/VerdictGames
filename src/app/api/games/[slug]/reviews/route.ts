@@ -9,8 +9,9 @@
  */
 
 import { NextRequest } from "next/server";
-import { jsonError, jsonPrivateOk as jsonOk, jsonNotFound } from "@/lib/api/response";
-import { boundedHomepageRead } from "@/lib/services/homepage-budget";
+import { jsonUnavailable, jsonPrivateOk as jsonOk, jsonNotFound } from "@/lib/api/response";
+import { boundedHomepageRead, homepageSignal } from "@/lib/services/homepage-budget";
+import { gameApiFailureReason } from "@/lib/services/game-api-errors";
 import { getPublicSupabase } from "@/lib/supabase/public";
 import { mapReviewRow } from "@/lib/db/mappers";
 import { getAuthSupabase, getCurrentUser } from "@/lib/supabase/auth";
@@ -27,7 +28,7 @@ export async function GET(
   try {
     return await boundedHomepageRead(5500, () => readReviews(request, params));
   } catch {
-    return jsonError("Community reviews temporarily unavailable", 503);
+    return jsonUnavailable("Community reviews temporarily unavailable");
   }
 }
 
@@ -37,11 +38,11 @@ async function readReviews(request: NextRequest, params: Promise<{ slug: string 
   const sort = searchParams.get("sort") ?? "newest";
   const page = Math.min(100, Math.max(1, Number.parseInt(searchParams.get("page") ?? "1", 10) || 1));
   const includeUserVotes = searchParams.get("public") !== "1";
+  let stage = "game-resolution";
 
   try {
     if (!process.env.NEXT_PUBLIC_SUPABASE_URL || !process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY) {
-      const empty: PaginatedResponse<Review> = { items: [], total: 0, page, pageSize: PAGE_SIZE, hasMore: false };
-      return jsonOk(empty);
+      return jsonUnavailable("Community reviews temporarily unavailable");
     }
 
     const supabase = includeUserVotes ? await getAuthSupabase() : getPublicSupabase();
@@ -50,6 +51,7 @@ async function readReviews(request: NextRequest, params: Promise<{ slug: string 
       .from("games")
       .select("id")
       .eq("slug", slug)
+      .abortSignal(homepageSignal(AbortSignal.timeout(2200)))
       .maybeSingle();
     const [{ data: gameData, error: gameError }, user] = await Promise.all([
       gameLookup,
@@ -88,14 +90,17 @@ async function readReviews(request: NextRequest, params: Promise<{ slug: string 
     const start = (page - 1) * PAGE_SIZE;
     query = query.range(start, start + PAGE_SIZE - 1);
 
-    const { data, error, count } = await query;
+    stage = "review-page";
+    const { data, error, count } = await query.abortSignal(homepageSignal(AbortSignal.timeout(3500)));
 
     if (error) throw error;
 
     const reviewIds = (data ?? []).map((r: Record<string, unknown>) => r.id as string);
+    stage = "review-votes";
+    const voteSignal = homepageSignal(AbortSignal.timeout(2200));
     const [voteCounts, userVotes] = await Promise.all([
-      getReviewVoteAggregates(supabase, reviewIds),
-      getUserReviewVotes(supabase, reviewIds, user?.profileId ?? null),
+      getReviewVoteAggregates(supabase, reviewIds, voteSignal),
+      getUserReviewVotes(supabase, reviewIds, user?.profileId ?? null, voteSignal),
     ]);
 
     const reviews = (data ?? []).map((row: Record<string, unknown>) => {
@@ -118,7 +123,7 @@ async function readReviews(request: NextRequest, params: Promise<{ slug: string 
 
     return jsonOk(result);
   } catch (err) {
-    console.error(`[API] /games/${slug}/reviews error:`, err);
-    return jsonError("Community reviews temporarily unavailable", 503);
+    console.error("[Community reviews] Request failed", { stage, reason: gameApiFailureReason(err) });
+    return jsonUnavailable("Community reviews temporarily unavailable");
   }
 }

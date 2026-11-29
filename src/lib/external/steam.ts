@@ -119,9 +119,13 @@ export async function getSteamAppDetails(
     }
 
     const data: Record<string, SteamAppDetails> = await res.json();
-    const entry = data[String(appId)];
+    const entry = data?.[String(appId)];
 
-    if (!entry?.success || !entry.data) return null;
+    if (entry?.success === false) return null;
+    if (entry?.success !== true || !entry.data || (strict && entry.data.steam_appid !== appId)) {
+      if (strict) throw new Error("Steam app details returned an invalid app record");
+      return null;
+    }
     return entry.data;
   } catch (error) {
     if (strict) throw error;
@@ -342,20 +346,14 @@ export async function getSteamNews(
   count = 5,
   maxLength = 500
 ): Promise<SteamNewsItem[]> {
-  try {
-    const res = await fetch(
-      `${STEAM_API_BASE}/ISteamNews/GetNewsForApp/v2/?appid=${appId}&count=${count}&maxlength=${maxLength}&format=json`,
-      { next: { revalidate: 1800 } } // cache 30 min
-    );
-
-    if (!res.ok) return [];
-
-    const data: SteamNewsResponse = await res.json();
-    return data?.appnews?.newsitems ?? [];
-  } catch {
-    console.error(`[Steam] Failed to fetch news for ${appId}`);
-    return [];
-  }
+  const res = await fetch(
+    `${STEAM_API_BASE}/ISteamNews/GetNewsForApp/v2/?appid=${appId}&count=${count}&maxlength=${maxLength}&format=json`,
+    { next: { revalidate: 1800 }, signal: AbortSignal.timeout(4500) }
+  );
+  if (!res.ok) throw new Error(`Steam news returned HTTP ${res.status}`);
+  const data: SteamNewsResponse = await res.json();
+  if (!Array.isArray(data?.appnews?.newsitems)) throw new Error("Incomplete Steam news response");
+  return data.appnews.newsitems;
 }
 
 /* ───────── Achievement Stats API ───────── */
