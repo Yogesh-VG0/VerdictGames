@@ -438,10 +438,17 @@ const BLOCKED = new Set(["grand-theft-aito-vi"]);
  * @param {object} [options]
  * @param {boolean} [options.forceRefresh] - re-enrich even if exists
  * @param {string}  [options.expectedSlug] - hint for best-match selection
+ * @param {(title: string) => string | null} [options.rejectResolvedTitle] - optional final identity check before enrichment or writes
  * @returns {Promise<{success:boolean, gameId:string|null, slug:string|null, title:string|null, rawgId:number|null, message:string, alreadyExisted:boolean}>}
  */
 export async function ingestGameDirect(sql, query, options = {}) {
-  const { forceRefresh = false, expectedSlug, expectedGameId, expectedSteamAppId, expectedRawgId } = options;
+  const { forceRefresh = false, expectedSlug, expectedGameId, expectedSteamAppId, expectedRawgId,
+    rejectResolvedTitle } = options;
+  const rejected = (game, alreadyExisted) => {
+    const reason = rejectResolvedTitle?.(game.name);
+    return reason ? { success: false, gameId: null, slug: null, title: game.name, rawgId: game.id,
+      message: `Rejected matched title "${game.name}" (${reason})`, alreadyExisted } : null;
+  };
   const [target] = expectedGameId ? await sql`SELECT id, slug, release_status, release_date, header_image, igdb_id,
     rawg_id, steam_app_id, is_featured_manual FROM games WHERE id = ${expectedGameId}` : [];
   if (expectedGameId && !target) return { success: false, message: "Expected catalogue game is missing" };
@@ -494,7 +501,8 @@ export async function ingestGameDirect(sql, query, options = {}) {
   const [matchedExisting] = target ? [] : await sql`SELECT id, slug, release_status, release_date, header_image, igdb_id, rawg_id, steam_app_id, is_featured_manual
     FROM games WHERE slug = ${slug} OR rawg_id = ${best.id} LIMIT 1`;
   const existing = target ?? matchedExisting;
-  if (existing && !forceRefresh) return { success: true, gameId: existing.id, slug: existing.slug, title: best.name, rawgId: best.id, message: "Already exists.", alreadyExisted: true };
+  if (existing && !forceRefresh) return rejected(best, true) ??
+    { success: true, gameId: existing.id, slug: existing.slug, title: best.name, rawgId: best.id, message: "Already exists.", alreadyExisted: true };
 
   // ── 4. Fetch full details ──
   const [fullGame, screenshots, storeLinks] = await Promise.all([
@@ -503,6 +511,8 @@ export async function ingestGameDirect(sql, query, options = {}) {
 
   // ── 5. Enrich from multiple sources ──
   if (fullGame?.id !== best.id) return { success: false, message: "RAWG detail identity mismatch" };
+  const rejectedIdentity = rejected(fullGame, Boolean(existing));
+  if (rejectedIdentity) return rejectedIdentity;
   const linkedSteamId = extractSteamAppId(fullGame.stores, storeLinks);
   if (expectedSteamAppId && Number(linkedSteamId) !== expectedSteamAppId) {
     return { success: false, message: "RAWG did not confirm the expected Steam app" };
