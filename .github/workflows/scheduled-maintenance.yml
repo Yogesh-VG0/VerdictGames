@@ -136,6 +136,56 @@ jobs:
             }
           }
           
+          async function sampleStatementFamilies() {
+            const target = process.env.SUPABASE_DB_URL;
+            if (!target || !isProjectDatabase(target)) return { error: 'unexpected_database_target' };
+            const sql = postgres(target, { ssl: 'require', max: 1, connect_timeout: 5, prepare: false, fetch_types: false });
+            try {
+              return await sql.begin('read only', async tx => {
+                await tx`SET LOCAL statement_timeout = '1200ms'`;
+                await tx`SET LOCAL lock_timeout = '200ms'`;
+                const [snapshot] = await tx`
+                  WITH families AS (
+                    SELECT CASE
+                      WHEN query ILIKE '%player_snapshots%' AND query ~* '\\m(update|delete|insert)\\M' THEN 'player observation and snapshot writes'
+                      WHEN query ILIKE '%player_snapshots%' THEN 'player history reads'
+                      WHEN query ILIKE '%scheduler_runs%' THEN 'scheduler bookkeeping'
+                      WHEN query ILIKE '%gx_cache%' THEN 'provider and snapshot cache'
+                      WHEN query ILIKE '%game_sources%' THEN 'provider mapping'
+                      WHEN query ILIKE '%steam_reviews%' THEN 'Steam excerpts'
+                      WHEN query ILIKE '%editorial_reviews%' THEN 'editorial'
+                      WHEN query ILIKE '%games%' AND query ILIKE '%pgrst_%' THEN 'PostgREST game statements'
+                      ELSE 'other' END AS family, calls, total_exec_time, shared_blks_read, shared_blks_hit, temp_blks_written, wal_bytes
+                    FROM extensions.pg_stat_statements WHERE dbid = (SELECT oid FROM pg_database WHERE datname = current_database())
+                  ), totals AS (
+                    SELECT family, sum(calls) AS calls, round(sum(total_exec_time)::numeric, 1) AS exec_ms,
+                      sum(shared_blks_read) AS shared_reads, sum(shared_blks_hit) AS shared_hits,
+                      sum(temp_blks_written) AS temp_writes, sum(wal_bytes) AS wal_bytes
+                    FROM families GROUP BY family ORDER BY family
+                  ) SELECT now() AS sampled_at,
+                    (SELECT stats_reset FROM extensions.pg_stat_statements_info) AS stats_reset,
+                    (SELECT jsonb_agg(to_jsonb(totals)) FROM totals) AS families,
+                    (SELECT count(*) FROM cron.job WHERE active) AS active_native_db_crons`;
+                return snapshot;
+              });
+            } catch (error) {
+              return { error: /^[A-Z0-9_]{3,24}$/.test(error.code ?? '') ? error.code : 'database_transport' };
+            } finally {
+              await sql.end({ timeout: 1 });
+            }
+          }
+          
+          function isProjectDatabase(target) {
+            const { hostname, username } = new URL(target);
+            return hostname === `db.${project}.supabase.co` ||
+              (hostname.endsWith('.pooler.supabase.com') && username.endsWith(`.${project}`));
+          }
+          
+          if (process.argv[2] === '--statement-families') {
+            console.log(JSON.stringify(await sampleStatementFamilies(), null, 2));
+            process.exit(0);
+          }
+          
           const hosts = [];
           const database = [];
           for (let index = 0; index < 3; index++) {
@@ -154,4 +204,4 @@ jobs:
           };
           console.log(JSON.stringify(summary, null, 2));
           RECOVERY_SAMPLE
-          node .recovery-sample.mjs
+          node .recovery-sample.mjs --statement-families
