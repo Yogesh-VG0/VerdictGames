@@ -1,7 +1,8 @@
 import { NextRequest } from "next/server";
-import { jsonOk, jsonError } from "@/lib/api/response";
+import { jsonOk, jsonUnavailable } from "@/lib/api/response";
 import { getPublicSupabase } from "@/lib/supabase/public";
-import { boundedHomepageRead } from "@/lib/services/homepage-budget";
+import { boundedHomepageRead, homepageSignal } from "@/lib/services/homepage-budget";
+import { gameApiFailureReason } from "@/lib/services/game-api-errors";
 
 export const maxDuration = 10;
 
@@ -33,12 +34,12 @@ export async function GET(
       .eq("is_published", true)
       .order("is_featured", { ascending: false })
       .order("published_at", { ascending: false })
-      .abortSignal(AbortSignal.timeout(3200)));
+      .abortSignal(homepageSignal(AbortSignal.timeout(3200))));
     if (error) throw error;
 
     return jsonOk({ reviews: reviews || [] });
   } catch (error) {
-    console.error("[Editorial Reviews] Error:", error);
-    return jsonError("Editorial reviews temporarily unavailable", 503);
+    console.error("[Editorial reviews] Request failed", { stage: "published-review-query", reason: gameApiFailureReason(error) });
+    return jsonUnavailable("Editorial reviews temporarily unavailable");
   }
 }

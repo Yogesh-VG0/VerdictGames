@@ -119,9 +119,13 @@ export async function getSteamAppDetails(
     }
 
     const data: Record<string, SteamAppDetails> = await res.json();
-    const entry = data[String(appId)];
+    const entry = data?.[String(appId)];
 
-    if (!entry?.success || !entry.data) return null;
+    if (entry?.success === false) return null;
+    if (entry?.success !== true || !entry.data || (strict && entry.data.steam_appid !== appId)) {
+      if (strict) throw new Error("Steam app details returned an invalid app record");
+      return null;
+    }
     return entry.data;
   } catch (error) {
     if (strict) throw error;

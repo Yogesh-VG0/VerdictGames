@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { jsonError, jsonNotFound } from "@/lib/api/response";
+import { jsonUnavailable, jsonNotFound } from "@/lib/api/response";
 import { boundedHomepageRead } from "@/lib/services/homepage-budget";
 import { loadRelatedGameTarget } from "@/lib/services/game-detail";
 import { relatedFailureReason, type RelatedStage } from "@/lib/services/related-errors";
@@ -47,6 +47,6 @@ export async function GET(
     );
   } catch (err) {
     console.error("[Related games] Request failed", { stage, reason: relatedFailureReason(stage, err) });
-    return jsonError("Related games temporarily unavailable", 503);
+    return jsonUnavailable("Related games temporarily unavailable");
   }
 }

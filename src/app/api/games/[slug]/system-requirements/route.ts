@@ -5,10 +5,11 @@
  */
 
 import { NextRequest } from "next/server";
-import { jsonOk, jsonError } from "@/lib/api/response";
+import { jsonOk, jsonUnavailable } from "@/lib/api/response";
 import { getSteamAppDetails, extractSystemRequirements } from "@/lib/external/steam";
 import { boundedHomepageRead } from "@/lib/services/homepage-budget";
-import { getPublicSupabase, hasPublicSupabaseEnv } from "@/lib/supabase/public";
+import { loadPublicSteamGame } from "@/lib/services/public-steam-game";
+import { gameApiFailureReason } from "@/lib/services/game-api-errors";
 
 export const maxDuration = 10;
 
@@ -17,15 +18,13 @@ export async function GET(
   { params }: { params: Promise<{ slug: string }> }
 ) {
   const { slug } = await params;
+  let stage = "game-resolution";
 
   try {
     return await boundedHomepageRead(5000, async () => {
-      if (!hasPublicSupabaseEnv()) return jsonError("System requirements temporarily unavailable", 503);
-      const { data: game, error } = await getPublicSupabase()
-        .from("games").select("steam_app_id, title").eq("slug", slug)
-        .abortSignal(AbortSignal.timeout(1500)).maybeSingle();
-      if (error) throw error;
+      const game = await loadPublicSteamGame(slug);
       if (!game?.steam_app_id) return jsonOk({ requirements: null });
+      stage = "steam-app-details";
       const appData = await getSteamAppDetails(game.steam_app_id, true);
       return jsonOk({
         title: game.title,
@@ -34,7 +33,7 @@ export async function GET(
       });
     });
   } catch (err) {
-    console.error(`[API] /games/${slug}/system-requirements error:`, err);
-    return jsonError("System requirements temporarily unavailable", 503);
+    console.error("[System requirements] Request failed", { stage, reason: gameApiFailureReason(err) });
+    return jsonUnavailable("System requirements temporarily unavailable");
   }
 }

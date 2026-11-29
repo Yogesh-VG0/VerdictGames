@@ -14,16 +14,19 @@ export interface ReviewVoteAggregateRow {
 
 export async function getReviewVoteAggregates(
   supabase: SupabaseClient<Database>,
-  reviewIds: string[]
+  reviewIds: string[],
+  signal?: AbortSignal
 ): Promise<Record<string, ReviewVoteCounts>> {
   if (reviewIds.length === 0) {
     return {};
   }
 
-  const { data: voteData } = await supabase
+  const query = supabase
     .from("review_votes")
     .select("review_id, value")
     .in("review_id", reviewIds);
+  const { data: voteData, error } = await (signal ? query.abortSignal(signal) : query);
+  if (signal && error) throw error;
 
   const voteCounts: Record<string, ReviewVoteCounts> = {};
 
@@ -64,17 +67,20 @@ export function getReviewVoteCounts(
 export async function getUserReviewVotes(
   supabase: SupabaseClient<Database>,
   reviewIds: string[],
-  currentProfileId: string | null
+  currentProfileId: string | null,
+  signal?: AbortSignal
 ): Promise<Record<string, number>> {
   if (!currentProfileId || reviewIds.length === 0) {
     return {};
   }
 
-  const { data: myVotes } = await supabase
+  const query = supabase
     .from("review_votes")
     .select("review_id, value")
     .in("review_id", reviewIds)
     .eq("profile_id", currentProfileId);
+  const { data: myVotes, error } = await (signal ? query.abortSignal(signal) : query);
+  if (signal && error) throw error;
 
   const userVotes: Record<string, number> = {};
 

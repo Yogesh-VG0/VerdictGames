@@ -18,6 +18,7 @@ vi.mock("@/lib/supabase/public", () => ({
   getPublicSupabase: () => ({
     from: () => {
       let matches: (row: Record<string, unknown>) => boolean = () => true;
+      let limit = Infinity;
       const builder = {
         select: () => builder, neq: (column: string, id: string) => {
           if (column === "id") mocks.calls.push("exclude:" + id);
@@ -30,13 +31,13 @@ vi.mock("@/lib/supabase/public", () => ({
           return builder;
         },
         lte: () => builder,
-        limit: () => builder,
+        limit: (count: number) => { limit = count; return builder; },
         abortSignal: async () => {
           mocks.calls.push("candidate");
           if (mocks.fail && mocks.calls.filter(x => x === "candidate").length === 2) {
             return { data: null, error: { code: mocks.fail } };
           }
-          return { data: mocks.rows.filter(row => matches(row)), error: null };
+          return { data: mocks.rows.filter(row => matches(row)).slice(0, limit), error: null };
         },
       };
       return builder;
@@ -94,7 +95,7 @@ describe("related-games candidate", () => {
       expect(games.map(candidate => candidate.id), "limit " + limit).toEqual(pool.slice(0, limit));
     }
     expect(mocks.calls.filter(x => x === "candidate")).toHaveLength(8);
-    expect([...mocks.cache.keys()]).toHaveLength(1);
+    expect([...mocks.cache.keys()].filter(key => key.includes("related-games-v7"))).toHaveLength(1);
   });
 
   it("fails closed on a partially failed query group and does not cache it", async () => {
@@ -104,7 +105,7 @@ describe("related-games candidate", () => {
       status: "rejected",
       reason: expect.objectContaining({ reason: "database-query-cancelled" }),
     })));
-    expect(mocks.cache.size).toBe(0);
+    expect([...mocks.cache.keys()].some(key => key.includes("related-games-v7"))).toBe(false);
     expect(mocks.calls.filter(x => x === "candidate")).toHaveLength(2);
     mocks.fail = "";
     await expect(getRelatedGamesForGame(game, 4)).resolves.toHaveLength(4);
@@ -122,7 +123,20 @@ describe("related-games candidate", () => {
     mocks.rows = mocks.rows.filter(row => row.id !== "q0");
     const updated = await getRelatedGamesForGame({ ...game, publisher: "New Publisher" }, 4);
     expect(updated.map(row => row.id)).not.toContain("q0");
+    expect([...mocks.cache.keys()].filter(key => key.includes("related-games-v7"))).toHaveLength(2);
     expect(mocks.calls.filter(x => x === "candidate")).toHaveLength(16);
+  });
+
+  it("shares selection across targets while preserving target exclusion and the final ranked limit", async () => {
+    mocks.rows = [...Array.from({ length: 24 }, (_, index) => row("same-" + index, "Title " + index, true, {
+      description: "Short",
+      cover_image: null,
+    })), row("extra", "Extra title", true)];
+    const first = { ...game, genres: ["Puzzle", "Adventure"], tags: [], developer: "", franchise: undefined, id: "same-0" };
+    const second = { ...first, id: "same-1", slug: "second" };
+    const rows = await Promise.all([getRelatedGamesForGame(first), getRelatedGamesForGame(second)]);
+    expect(rows.map(group => group.map(candidate => candidate.id))).toEqual([["extra"], ["extra"]]);
+    expect(mocks.calls.filter(x => x === "candidate")).toHaveLength(3);
   });
 
   it("does not send synthetic previews to a UUID filter", async () => {
