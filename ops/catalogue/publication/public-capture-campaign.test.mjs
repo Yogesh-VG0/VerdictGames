@@ -98,3 +98,55 @@ test('incumbent maintenance accepts disabled staged triggers after rollback whil
     else process.env.CATALOGUE_SOURCE_MUTATION_GUARD = flag;
   }
 });
+
+test('pilot checkpoints two full pages per size and stops after six shared-budget attempts', async () => {
+  const f = fixture({ accelerationPilot: 'paired-25-50-100-v1', dailyLimit: 4 });
+  let nextId = 0;
+  const observed = [];
+  const read = async ({ limit, cursor }) => {
+    observed.push(limit);
+    if (nextId > 0) assert.equal(cursor, a.slice(0, -4) + String(nextId).padStart(4, '0'));
+    const ids = Array.from({ length: limit }, () => a.slice(0, -4) + String(++nextId).padStart(4, '0'));
+    return { page: page('scan', '10', ids, [], { complete: false }),
+      measurement: { transactionRoundTripMs: 100 }, telemetry: { first: { faults: 5 } } };
+  };
+  for (let i = 0; i < 4; i++) {
+    assert.equal((await f.run(read)).outcome, 'checkpointed');
+    f.tick();
+  }
+  assert.equal((await f.run(read)).outcome, 'daily-limit');
+  f.tick(24 * 60);
+  for (let i = 0; i < 2; i++) {
+    assert.equal((await f.run(read)).outcome, 'checkpointed');
+    f.tick();
+  }
+  const done = await f.run(async () => assert.fail('A seventh attempt must never start'));
+  assert.equal(done.outcome, 'pilot-complete');
+  assert.deepEqual(observed, [25, 25, 50, 50, 100, 100]);
+  assert.equal(done.pilotReceipts.length, 6);
+  assert.equal(f.journal.load().used, 2);
+  assert.ok(done.pilotReceipts.every(row => row.responseBytes > 0 && row.transactionRoundTripMs === 100));
+});
+
+test('pilot debits a failed attempt and cannot advance after an interrupted checkpoint', async () => {
+  const f = fixture({ accelerationPilot: 'paired-25-50-100-v1' });
+  const failed = await f.run(async () => {
+    throw Object.assign(new Error('Lock wait exceeded'), { code: '55P03' });
+  });
+  assert.equal(failed.outcome, 'pilot-stopped');
+  assert.equal(failed.failure.sqlState, '55P03');
+  assert.equal(f.journal.load().used, 1);
+  assert.equal(f.journal.load().notBefore, failed.resumeAt);
+  f.tick();
+  assert.equal((await f.run(async () => assert.fail('No automatic retry'))).outcome, 'pilot-stopped');
+
+  const g = fixture({ accelerationPilot: 'paired-25-50-100-v1' });
+  await g.run(async ({ limit }) => {
+    assert.equal(limit, 25);
+    return { page: null, measurement: { transactionRoundTripMs: 300 } };
+  });
+  assert.equal(g.journal.load().pilotAttempts, 1);
+  assert.equal(g.journal.load().pilotReceipts, undefined);
+  g.tick();
+  assert.equal((await g.run(async () => assert.fail('Incomplete attempt'))).outcome, 'pilot-stopped');
+});
