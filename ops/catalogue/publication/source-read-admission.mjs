@@ -41,12 +41,11 @@ export function readHostSample(body, at) {
   return { at, counters: { ...paging, ...counters } };
 }
 
-export function measureReadInterval(first, last) {
-  const seconds = (last.at - first.at) / 1000;
+function hostCounterChanges(first, last) {
   const before = first.counters;
   const after = last.counters;
-  assert.ok(seconds >= 25 && seconds <= 45 && before.node_boot_time_seconds > 0 &&
-    before.node_boot_time_seconds === after.node_boot_time_seconds, 'Stale sample or host reboot during read pilot');
+  assert.ok(before.node_boot_time_seconds > 0 && before.node_boot_time_seconds === after.node_boot_time_seconds,
+    'Host reboot during source observation');
   const keys = Object.keys(before);
   assert.equal(keys.length, Object.keys(after).length, 'Host counter set changed');
   const change = Object.fromEntries(keys.map(key => {
@@ -59,12 +58,61 @@ export function measureReadInterval(first, last) {
   const wait = /^node_cpu_seconds_total\/[^/]+\/iowait$/;
   const reads = /^node_disk_read_bytes_total\//;
   const writes = /^node_disk_written_bytes_total\//;
-  assert.ok([wait, reads, writes].every(pattern => keys.some(key => pattern.test(key))) && sum(cpu) > 0,
+  assert.ok([wait, reads, writes].every(pattern => keys.some(key => pattern.test(key))),
     'Missing CPU wait or disk throughput counters');
-  return {
+  const cores = [...new Set(keys.filter(key => cpu.test(key)).map(key => key.split('/')[1]))];
+  assert.ok(cores.every(core => Object.hasOwn(change, `node_cpu_seconds_total/${core}/idle`) &&
+    Object.hasOwn(change, `node_cpu_seconds_total/${core}/iowait`)), 'Incomplete host CPU modes');
+  const elapsedByCore = cores.map(core => keys.filter(key => key.startsWith(`node_cpu_seconds_total/${core}/`))
+    .reduce((total, key) => total + change[key], 0));
+  return { elapsedByCore, unchanged: keys.every(key => change[key] === 0), rates: seconds => ({
     ...Object.fromEntries(Object.entries(counterNames).map(([metric, key]) => [metric, change[key] / seconds])),
     ioWait: 100 * sum(wait) / sum(cpu), readMiB: sum(reads) / seconds / 2 ** 20, writeMiB: sum(writes) / seconds / 2 ** 20,
-  };
+  }) };
+}
+
+export function measureReadInterval(first, last) {
+  const seconds = (last.at - first.at) / 1000;
+  assert.ok(seconds >= 25 && seconds <= 45, 'Stale sampling interval during read pilot');
+  const changes = hostCounterChanges(first, last);
+  assert.ok(!changes.unchanged, 'Metrics API returned a repeated host snapshot');
+  assert.ok(changes.elapsedByCore.every(value => value > 0 && Math.abs(value - seconds) <= 10),
+    'Host counter interval does not match the polling interval');
+  return changes.rates(seconds);
+}
+
+export const hostPollMs = 10_000;
+const maxRefreshGapMs = 75_000;
+
+/** Sample the provider's observed host-counter cadence without treating an unchanged response as new evidence. */
+export function createPacedHostObserver({ initial, sample, validate, pause = () => delay(hostPollMs) }) {
+  let previous = initial;
+  let anchored = false;
+  async function observe() {
+    const next = await sample();
+    const clientSeconds = (next.at - previous.at) / 1000;
+    assert.ok(Number.isFinite(clientSeconds) && clientSeconds >= 0 && clientSeconds <= maxRefreshGapMs / 1000,
+      'No fresh host snapshot within 75 seconds');
+    const changes = hostCounterChanges(previous, next);
+    if (changes.unchanged) return null;
+    const hostSeconds = changes.elapsedByCore.reduce((total, value) => total + value, 0) / changes.elapsedByCore.length;
+    assert.ok(hostSeconds >= 25 && hostSeconds <= 75 && changes.elapsedByCore.every(value => Math.abs(value - hostSeconds) <= 3) &&
+      (!anchored || Math.abs(hostSeconds - clientSeconds) <= 20), 'Host CPU clocks did not agree on a fresh interval');
+    const result = { hostSeconds, ...changes.rates(hostSeconds) };
+    validate(result);
+    previous = next;
+    anchored = true;
+    return result;
+  }
+  async function awaitRefresh() {
+    for (let step = 0; step < Math.ceil(maxRefreshGapMs / hostPollMs); step++) {
+      await pause();
+      const measured = await observe();
+      if (measured) return measured;
+    }
+    throw new Error('No fresh host snapshot within 75 seconds');
+  }
+  return { observe, awaitRefresh };
 }
 
 function withinCeilings(interval) {

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { assertBackupInterval } from './capture-recovery-database.mjs';
-import { assertReadPilotApproval, measureReadInterval, readHostSample, runReadPilot } from './source-read-admission.mjs';
+import { assertReadPilotApproval, createPacedHostObserver, measureReadInterval, readHostSample, runReadPilot } from './source-read-admission.mjs';
 
 const expected = { sourceProject: 'source-project', anchorSha256: 'a'.repeat(64), after: null, pageNumber: 1 };
 const now = Date.parse('2026-11-30T05:00:00Z');
@@ -75,4 +75,38 @@ test('a database archive has a stricter budget than a single catalogue page', ()
   const pilotInterval = measureReadInterval(sample(0), sample(1));
   assert.throws(() => assertBackupInterval(pilotInterval), /Recovery export host budget/);
   assert.throws(() => assertBackupInterval({ ...pilotInterval, readMiB: NaN }), /Recovery export host budget/);
+});
+
+test('fixed polling identifies cached counters and refuses to price a 60-second update as a 30-second interval', () => {
+  const first = sample(0);
+  assert.throws(() => measureReadInterval(first, { ...first, at: 32_000 }), /repeated host snapshot/);
+  assert.throws(() => measureReadInterval(first, { ...sample(2), at: 32_000 }), /does not match/);
+});
+
+test('paced observation waits for new host counters and measures the actual producer interval', async () => {
+  const initial = sample(0);
+  const fresh = sample(2);
+  const samples = [{ ...initial, at: 10_000 }, { ...fresh, at: 20_000 }, { ...fresh, at: 30_000 },
+    { ...sample(4), at: 80_000 }];
+  const receipts = [];
+  const observer = createPacedHostObserver({ initial, sample: () => samples.shift(), pause: () => {},
+    validate: result => receipts.push(result) });
+  const first = await observer.awaitRefresh();
+  assert.equal(Math.round(first.hostSeconds), 60);
+  assert.equal(Math.round(first.swapIn), 188);
+  assert.equal(await observer.observe(), null);
+  const second = await observer.awaitRefresh();
+  assert.equal(Math.round(second.hostSeconds), 60);
+  assert.equal(receipts.length, 2);
+});
+
+test('paced observation fails on a stuck producer or an over-budget new interval', async () => {
+  const initial = sample(0);
+  let at = 0;
+  const observer = createPacedHostObserver({ initial, sample: () => ({ ...initial, at: at += 10_000 }),
+    pause: () => {}, validate: assertBackupInterval });
+  await assert.rejects(observer.awaitRefresh(), /No fresh host snapshot/);
+  const incident = createPacedHostObserver({ initial, sample: () => ({ ...sample(2), at: 40_000 }),
+    pause: () => {}, validate: assertBackupInterval });
+  await assert.rejects(incident.awaitRefresh(), /Recovery export host budget/);
 });
