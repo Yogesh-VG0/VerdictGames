@@ -9,8 +9,10 @@ export function assertCatalogueMaintenanceTriggers(triggers, required) {
     "dirty_projected_games_membership", "dirty_truncate_games"];
   const guard = ["preserve_game_slug_ownership", "guarded_game_delete", "guarded_game_update", "guarded_game_truncate"];
   const expected = new Set([...required, ...optional, ...(guarded ? guard : [])]);
-  if (!triggers.every(row => expected.has(row.tgname) && ["O", "A"].includes(row.tgenabled)) ||
-      ![...required, ...(guarded ? guard : [])].every(name => triggers.some(row => row.tgname === name))) {
+  const active = triggers.filter(row => guarded || row.tgenabled !== "D" ||
+    (!optional.includes(row.tgname) && !guard.includes(row.tgname)));
+  if (!active.every(row => expected.has(row.tgname) && ["O", "A"].includes(row.tgenabled)) ||
+      ![...required, ...(guarded ? guard : [])].every(name => active.some(row => row.tgname === name))) {
     throw Error("Review unexpected or missing catalogue triggers before maintenance");
   }
 }
