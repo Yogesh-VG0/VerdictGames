@@ -6,7 +6,7 @@ import { refreshSitemapSnapshot } from './sitemap-refresh.mjs';
 const url = new URL(process.env.DATABASE_URL);
 assert.equal(url.hostname, '127.0.0.1');
 assert.equal(url.pathname, '/verdict_catalogue_rehearsal');
-const sql = postgres(url.href, { max: 1 });
+const sql = postgres(url.href, { max: 1, fetch_types: false, prepare: false });
 const id = '01000000-0000-4000-8000-000000000001';
 const listId = '02000000-0000-4000-8000-000000000001';
 const profileId = '03000000-0000-4000-8000-000000000001';
@@ -44,6 +44,8 @@ try {
   assert.equal(await readCertifiedSitemap(), null);
   // A rename and privacy change behind the scan cursor must be replayed.
   await sql`UPDATE public.games SET slug = 'renamed-game' WHERE id = ${id}`;
+  const [other] = await sql`UPDATE public.games SET slug = 'renamed-fixture' WHERE slug = 'fixture-1' RETURNING id`;
+  assert.ok(other.id);
   await sql`UPDATE public.lists SET is_public = false WHERE id = ${listId}`;
   assert.equal((await refreshSitemapSnapshot(sql, '')).outcome, 'checkpointed');
   const changes = await sql.begin('read only', async tx => {
@@ -68,8 +70,8 @@ try {
   assert.equal(candidate.outcome, 'bootstrap-awaiting-inventory-parity');
   assert.equal(await readCertifiedSitemap(), null);
   const expected = [
-    ...Array.from({ length: 1200 }, (_, n) => '/game/fixture-' + (n + 1)),
-    '/game/renamed-game', '/developers/shared-studio', '/profile/PublicPlayer',
+    ...Array.from({ length: 1199 }, (_, n) => '/game/fixture-' + (n + 2)),
+    '/game/renamed-game', '/game/renamed-fixture', '/developers/shared-studio', '/profile/PublicPlayer',
   ].sort();
   const digest = createHash('sha256').update(expected.join('\n')).digest('hex');
   assert.equal(candidate.digest, digest);

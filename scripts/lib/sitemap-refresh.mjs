@@ -8,7 +8,7 @@ import {
 const maxPages = 6;
 
 async function readRows(tx, table, { cursor, ids } = {}) {
-  const filter = ids ? tx`AND id = ANY(${ids}::uuid[])` : cursor ? tx`AND id > ${cursor}::uuid` : tx``;
+  const filter = ids ? tx`AND id IN ${tx(ids)}` : cursor ? tx`AND id > ${cursor}::uuid` : tx``;
   await tx`SET LOCAL ROLE anon`;
   const rows = await (table === 'games' ? tx`
     SELECT id, slug, title, developer, nullif(cover_image, '') IS NOT NULL AS has_art,
@@ -22,13 +22,15 @@ async function readRows(tx, table, { cursor, ids } = {}) {
 
 async function storeMembers(tx, table, rows, replaced) {
   if (replaced?.length) await tx`DELETE FROM catalogue_source.sitemap_members
-    WHERE dataset = ${table} AND entity_id = ANY(${replaced}::uuid[])`;
+    WHERE dataset = ${table} AND entity_id IN ${tx(replaced)}`;
   const members = rows.flatMap(row => {
     const paths = sitemapRowPaths(table, row);
     return paths.length ? [{ dataset: table, entity_id: row.id, paths }] : [];
   });
-  if (members.length) await tx`INSERT INTO catalogue_source.sitemap_members
-    ${tx(members, 'dataset', 'entity_id', 'paths')}
+  // Convert JSON arrays on the server so this also works with fetch_types disabled.
+  if (members.length) await tx`INSERT INTO catalogue_source.sitemap_members (dataset, entity_id, paths)
+    SELECT dataset, entity_id, paths
+    FROM jsonb_to_recordset(${tx.json(members)}::jsonb) AS member(dataset text, entity_id uuid, paths text[])
     ON CONFLICT (dataset, entity_id) DO UPDATE SET paths = EXCLUDED.paths
     WHERE sitemap_members.paths IS DISTINCT FROM EXCLUDED.paths`;
 }
