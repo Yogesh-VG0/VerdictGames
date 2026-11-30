@@ -201,18 +201,22 @@ async function readGXFeed<T>(feedKey: FeedKey, liveFetcher: () => Promise<T>, st
     return result;
   }
 
-  if (cacheTable) {
-    try {
-      const fetchedAt = new Date().toISOString();
-      const { error } = await boundedHomepageRead(950, async () => cacheTable.upsert({
-        feed_key: feedKey, payload: liveData, fetched_at: fetchedAt, updated_at: fetchedAt,
-      }).abortSignal(currentHomepageSignal()!));
-      if (error) throw error;
-    } catch {
-      console.warn(`[GX Cache] Snapshot write failed for ${feedKey}`);
-    }
-  }
+  await writeGXFeedSnapshot(feedKey, liveData);
   return { data: liveData, source: "live" };
+}
+
+/** Preserve last-known-good provider data without adding a snapshot read. */
+export async function writeGXFeedSnapshot(feedKey: FeedKey, data: unknown, fetchedAt = new Date().toISOString()) {
+  if (!hasServerSupabaseEnv()) return;
+
+  try {
+    const { error } = await boundedHomepageRead(950, async () => getServerSupabase().from("gx_cache").upsert({
+      feed_key: feedKey, payload: data, fetched_at: fetchedAt, updated_at: fetchedAt,
+    }).abortSignal(currentHomepageSignal()!));
+    if (error) throw error;
+  } catch {
+    console.warn(`[GX Cache] Snapshot write failed for ${feedKey}`);
+  }
 }
 
 async function readCalendarMonthSnapshot(month: string): Promise<{ items: GXCalendarGame[]; fetchedAt: string; snapshotVersion: number } | null> {
