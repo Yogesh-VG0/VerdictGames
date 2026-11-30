@@ -6,11 +6,11 @@ async function readDependents(tx, games) {
   const visible = games.map(game => game.id);
   if (!visible.length) return { players: [], mobile: [] };
   const players = await tx`SELECT game_id, player_count, recorded_at::text
-    FROM public.player_snapshots WHERE game_id = ANY(${visible}::uuid[])
+    FROM public.player_snapshots WHERE game_id IN ${tx(visible)}
     ORDER BY game_id, recorded_at, player_count LIMIT 2001`;
   assert.ok(players.length <= 2000, "Projection observation budget exceeded");
   const mobile = await tx`SELECT DISTINCT game_id, store, true AS is_verified
-    FROM public.mobile_store_listings WHERE game_id = ANY(${visible}::uuid[]) AND is_verified
+    FROM public.mobile_store_listings WHERE game_id IN ${tx(visible)} AND is_verified
     ORDER BY game_id, store LIMIT 201`;
   assert.ok(mobile.length <= 200, "Projection verified store budget exceeded");
   return { players, mobile };
@@ -55,7 +55,7 @@ export async function readDirtyPublicProjectionPage(sql, { start, before: pinned
     const checkpoint = { start, before, cursor: page.cursor, complete: page.complete, ids };
     if (!ids.length) return { ...checkpoint, games: [], players: [], mobile: [] };
     const rows = await tx`SELECT to_jsonb(public_row) AS game FROM (
-      SELECT ${tx(currentPublicGameColumns)} FROM public.games WHERE id = ANY(${ids}::uuid[]) ORDER BY id
+      SELECT ${tx(currentPublicGameColumns)} FROM public.games WHERE id IN ${tx(ids)} ORDER BY id
     ) AS public_row`;
     const games = rows.map(row => projectCurrentPublicGame(row.game)).filter(Boolean);
     return { ...checkpoint, games, ...await readDependents(tx, games) };
@@ -63,12 +63,13 @@ export async function readDirtyPublicProjectionPage(sql, { start, before: pinned
 }
 
 /** Read one current UUID page only after source capture and the approved writer fence exist. */
-export async function readInitialPublicProjectionPage(sql, { before, after = null, limit = 100, sourceBinding }) {
+export async function readInitialPublicProjectionPage(sql, { before, after = null, limit = 100, sourceBinding, pilot = false }) {
   assert.match(before ?? "", /^[1-9]\d{0,19}$/, "Require a reviewed initial source cutoff");
   assert.ok(after === null || /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(after), "Invalid source UUID cursor");
   assert.ok(Number.isInteger(limit) && limit >= 1 && limit <= 100, "Invalid bootstrap page size");
   assert.ok(sourceBinding === undefined || validSourceBinding(sourceBinding), "Invalid initial source authority");
   return sql.begin("isolation level repeatable read read only", async tx => {
+    if (pilot) await tx`SET LOCAL transaction_timeout = '4500ms'`;
     await tx`SET LOCAL statement_timeout = '1500ms'`;
     await tx`SET LOCAL lock_timeout = '250ms'`;
     await tx`SET LOCAL timezone = 'UTC'`;
