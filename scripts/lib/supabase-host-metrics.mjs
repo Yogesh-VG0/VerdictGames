@@ -32,13 +32,18 @@ export function pagingBetweenSamples(first, last) {
     [key, (last.counters[name] - first.counters[name]) / elapsedSeconds])));
 }
 
+export async function readSupabaseHostMetrics(key) {
+  if (!key) throw new Error('Supabase Metrics API credentials are unavailable');
+  const headers = { Authorization: 'Basic ' + Buffer.from('service_role:' + key).toString('base64') };
+  const response = await fetch(endpoint, { headers, redirect: 'error', signal: AbortSignal.timeout(5000) });
+  if (!response.ok) throw new Error('Supabase Metrics API unavailable');
+  return response.text();
+}
+
 export async function checkLivePaging(key) {
   if (!key) return false;
-  const headers = { Authorization: 'Basic ' + Buffer.from('service_role:' + key).toString('base64') };
   const sample = async () => {
-    const response = await fetch(endpoint, { headers, redirect: 'error', signal: AbortSignal.timeout(5000) });
-    if (!response.ok) throw new Error('Supabase Metrics API unavailable');
-    const counters = parseHostCounters(await response.text());
+    const counters = parseHostCounters(await readSupabaseHostMetrics(key));
     return { at: performance.now(), counters };
   };
   let previous = await sample();
