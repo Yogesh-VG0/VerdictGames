@@ -25,7 +25,7 @@ export async function readAuthoritativePlacementBatch(sql, proposals, providerRe
     assert.equal(source?.fenced, true, "Current placement source changed before validation");
     const [{ day, sampledAt }] = await tx`SELECT (now() AT TIME ZONE 'UTC')::date::text AS day,
       now()::text AS "sampledAt"`;
-    const rows = await tx`SELECT ${tx(columns)} FROM public.games WHERE id = ANY(${ids}::uuid[]) ORDER BY id`;
+    const rows = await tx`SELECT ${tx(columns)} FROM public.games WHERE id IN ${tx(ids)} ORDER BY id`;
     const current = { day, rows };
     return { before, sampledAt, checkedIds: ids.length, returned: rows.length, published: false,
       placements: preparePlacementValidation(proposals, providerReceipt, current) };
