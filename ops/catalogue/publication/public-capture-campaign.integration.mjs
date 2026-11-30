@@ -53,6 +53,8 @@ try {
   await sql.unsafe('ROLLBACK');
   await sql`SELECT set_config('verdict.capture_rollback', 'edge-disabled-and-receipts-drained', false)`;
   await sql.unsafe(rollback);
+  const [source] = await sql`SELECT catalogue_dirty.matches_source_authority(${sourceBinding.projectRef}, ${sourceBinding.authority}) AS matched`;
+  assert.equal(source.matched, false);
   const [gameCount] = await sql`SELECT count(*)::int AS total FROM public.games`;
   assert.equal(gameCount.total, 1);
   const [trigger] = await sql`SELECT tgenabled FROM pg_trigger WHERE tgname='dirty_projected_games_update'`;
