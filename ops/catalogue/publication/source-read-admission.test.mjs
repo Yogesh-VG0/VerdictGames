@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { assertBackupInterval } from './capture-recovery-database.mjs';
 import { assertReadPilotApproval, measureReadInterval, readHostSample, runReadPilot } from './source-read-admission.mjs';
 
 const expected = { sourceProject: 'source-project', anchorSha256: 'a'.repeat(64), after: null, pageNumber: 1 };
@@ -67,4 +68,11 @@ test('a timed out or unapproved read never retries', async () => {
   await assert.rejects(runReadPilot({ sample: () => sequence.shift(), pause: () => {}, admit: () => {},
     read: () => { throw new Error('read timeout'); } }), /read timeout/);
   assert.equal(sequence.length, 0);
+});
+
+test('a database archive has a stricter budget than a single catalogue page', () => {
+  assert.doesNotThrow(() => assertBackupInterval({ swapIn: 75, swapOut: 50, faults: 89, ioWait: 2, readMiB: 2, writeMiB: 0.5 }));
+  const pilotInterval = measureReadInterval(sample(0), sample(1));
+  assert.throws(() => assertBackupInterval(pilotInterval), /Recovery export host budget/);
+  assert.throws(() => assertBackupInterval({ ...pilotInterval, readMiB: NaN }), /Recovery export host budget/);
 });
