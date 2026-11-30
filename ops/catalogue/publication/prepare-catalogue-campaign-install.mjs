@@ -9,6 +9,7 @@ export const campaignInstallPaths = [
   'supabase/migrations/20261128201800_capture_catalogue_publication.sql',
   'ops/catalogue/publication/catalogue-dirty-capture.sql',
   'ops/catalogue/transactions/guarded-source-mutations.sql',
+  'ops/catalogue/publication/catalogue-observation-outbox-batch.sql',
 ];
 
 export function buildCampaignInstall(inputs, binding) {

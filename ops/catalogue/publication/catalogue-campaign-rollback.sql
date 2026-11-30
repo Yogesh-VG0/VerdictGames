@@ -27,7 +27,7 @@ BEGIN
     JOIN pg_catalog.pg_namespace namespaces ON namespaces.oid = handler.pronamespace
     WHERE NOT trigger.tgisinternal AND targets.nspname = 'public'
       AND namespaces.nspname IN ('catalogue_source','catalogue_dirty','catalogue_mutation')
-      AND trigger.tgname IN ('catalogue_capture_change','catalogue_reject_truncate',
+      AND trigger.tgname IN ('catalogue_capture_change','catalogue_capture_observation_insert','catalogue_capture_game_update','catalogue_reject_truncate',
         'dirty_projected_games_update','dirty_projected_games_membership','dirty_player_observation_update',
         'dirty_player_observation_membership','dirty_verified_store_update','dirty_verified_store_insert',
         'dirty_verified_store_delete','dirty_truncate_games','dirty_truncate_observations','dirty_truncate_stores',
