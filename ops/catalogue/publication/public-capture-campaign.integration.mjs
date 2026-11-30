@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs';
 import postgres from 'postgres';
 import { currentPublicGameColumns } from '../database/public-catalogue-projection.mjs';
 import { buildCampaignInstall, campaignInstallPaths } from './prepare-catalogue-campaign-install.mjs';
+import { readAuthoritativePlacementBatch } from './prepare-editorial-placement-validation.mjs';
 import { readCampaignProjectionPage } from './read-dirty-public-projection.mjs';
 
 const url = new URL(process.env.DATABASE_URL);
@@ -36,6 +37,12 @@ try {
   const [{ start }] = await sql`SELECT catalogue_dirty.settled_before()::text AS start`;
   const scan = await readCampaignProjectionPage(sql, { phase: 'scan', start, cursor: null, sourceBinding });
   assert.equal(scan.games.length, 2);
+  const reviewedPlacement = await readAuthoritativePlacementBatch(sql, [
+    { list: 'best-single-player-rpgs', slug: 'old', igdbId: 10 },
+  ], { published: false, evidence: [{ id: a, slug: 'old', igdbId: 10 }] }, start);
+  assert.equal(reviewedPlacement.checkedIds, 1);
+  assert.equal(reviewedPlacement.returned, 1);
+  assert.equal(reviewedPlacement.published, false);
   await assert.rejects(sql`DELETE FROM public.games WHERE id=${a}`, { code: 'VG001' });
   await sql.begin(async tx => {
     await tx`INSERT INTO catalogue_mutation.receipts (command_id,actor_id,intent_sha256,source_xid,targets,outcome)
