@@ -55,7 +55,23 @@ try {
   assert.equal(repair.games.length, 1);
   assert.equal(repair.games[0].updated_at, 'changed-alone');
   assert.ok(repair.sourceHead);
+  const [{ beforeActivity }] = await sql`SELECT catalogue_source.read_publication_head()::text AS "beforeActivity"`;
+  await sql`UPDATE public.games SET current_players=100 WHERE id=${b}`;
+  const [{ afterActivity }] = await sql`SELECT catalogue_source.read_publication_head()::text AS "afterActivity"`;
+  assert.equal(BigInt(afterActivity), BigInt(beforeActivity) + 1n);
+  await sql`UPDATE public.games SET current_players=current_players WHERE id=${b}`;
+  assert.equal((await sql`SELECT catalogue_source.read_publication_head()::text AS head`)[0].head, afterActivity);
+  await assert.rejects(sql`UPDATE public.games SET id=${a} WHERE id=${b}`, /UUID is immutable/);
+  await sql.begin(async tx => {
+    await tx`INSERT INTO catalogue_mutation.receipts (command_id,actor_id,intent_sha256,source_xid,targets,outcome)
+      VALUES (${b},${b},${'b'.repeat(64)},pg_current_xact_id(),${tx.json({ games: { [b]: true } })},'committed')`;
+    await tx`UPDATE public.games SET title='New title', slug='new-title' WHERE id=${b}`;
+  });
   const [{ head }] = await sql`SELECT catalogue_source.read_publication_head()::text AS head`;
+  const [rename] = await sql`SELECT * FROM catalogue_source.read_changes(${afterActivity}::bigint,${head}::bigint,100)`;
+  assert.deepEqual([rename.entity_id, rename.previous_slug, rename.canonical_slug,
+    rename.sitemap_changed, rename.requires_withdrawal_check], [b,'keep','new-title',true,true]);
+
   await sql`INSERT INTO public.player_snapshots(id,game_id,recorded_at,player_count)
     VALUES (${a},${b},now(),12),(${b},${b},now(),20)`;
   const [{ tip }] = await sql`SELECT catalogue_source.read_publication_head()::text AS tip`;
@@ -86,7 +102,7 @@ try {
   assert.equal((await sql`SELECT count(*)::int AS total FROM public.player_snapshots`)[0].total, 2);
   const [outbox] = await sql`SELECT count(*)::int AS total FROM catalogue_dirty.game_keys`;
   assert.ok(outbox.total >= 2);
-  assert.equal((await sql`SELECT count(*)::int AS total FROM catalogue_mutation.receipts`)[0].total, 1);
+  assert.equal((await sql`SELECT count(*)::int AS total FROM catalogue_mutation.receipts`)[0].total, 2);
   await sql`UPDATE public.games SET title='restored incumbent write' WHERE id=${b}`;
   console.log('Native PostgreSQL verified atomic install, guarded writes, rolling capture, deletion and timestamp repair, and nondestructive rollback.');
 } finally {
