@@ -2,6 +2,7 @@
 
 Verdict Games is a game-discovery and collection app. Players can browse releases, compare titles using ratings and platform data, and manage their own games and reviews. Maintainers can curate catalogue entries, editorial content and publication rules. The design prioritizes canonical game identity, attributable data, responsive discovery, private account boundaries and a strict **$0/month infrastructure service objective**.
 
+- [Complete reference map](#complete-reference-map)
 - [Production status](#production-status)
 - [Architecture and request handling](#architecture-and-request-handling)
 - [Product and API reference](#product-and-api-reference)
@@ -13,6 +14,22 @@ Verdict Games is a game-discovery and collection app. Players can browse release
 - [Engineering improvements](#engineering-improvements)
 - [Decision history and archives](#decision-history-and-archives)
 
+## Complete reference map
+
+| Task | Authoritative reference |
+| --- | --- |
+| Install, seed, migrate or deploy the backend | [Backend setup](BACKEND_SETUP.md) · [Local verification](docs/development/local.md) |
+| Check an endpoint, method or payload | [API contracts](docs/reference/api.md) |
+| Find a table, column, constraint, index, function, trigger, RLS policy or migration | [Database dictionary](docs/reference/database-tables.md) · [Database behavior](docs/reference/database-behavior.md) |
+| Understand provider identity and enrichment | [Providers and ingestion](docs/reference/providers.md) |
+| Reproduce a Verdict score or explain an unrated title | [Scoring formulas and examples](docs/reference/scoring.md) |
+| Find pages, components, CSS tokens, React Query and model fields | [Application, UI and models](docs/reference/application.md) |
+| Trace service functions or utility exports | [Services and utilities](docs/reference/modules.md) |
+| Identify a dependency version, environment variable or job command | [Configuration and dependencies](docs/reference/configuration.md) · [Scripts and verification](docs/reference/scripts.md) |
+| Understand development phases or why a design changed | [Development history](docs/architecture/history.md) · [Architecture decisions](docs/architecture/decisions.md) |
+| Collect or check benchmark evidence | [Engineering evidence](docs/performance/evidence.md) · [Earlier measurements](docs/performance/historical-measurements.md) |
+| Verify reference completeness | [Coverage audit](docs/reference/coverage.md) |
+
 ## Production status
 
 **Verified 30 November 2026 (IST).** GitHub `main` and the latest READY Vercel production deployment agreed at `a36149bc`. The apex redirected to the canonical hostname. Read-only probes observed the homepage and sitemap at HTTP 200, anonymous session lookup at 401, and both GX news feeds on their Data Cache path. Hosted state is time-bound. [Production commit](https://github.com/Yogesh-VG0/VerdictGames/commit/a36149bc6e3bf62773874719ee80c53e146e1d97) · [PR #62](https://github.com/Yogesh-VG0/VerdictGames/pull/62) · [Probe results](docs/performance/evidence.md#production-observations)
@@ -21,7 +38,7 @@ Verdict Games is a game-discovery and collection app. Players can browse release
 | --- | --- | --- |
 | Vercel app and CDN | **Live** | [WWW](https://www.verdict.games/) is canonical. Both production aliases resolve to the READY deployment above. `hnd1` (Tokyo) is the repository's Vercel Functions region. |
 | GitHub CI and native maintenance | **Live** | Required PR jobs are `check` and `security-regression`. Recent native scheduled runs include successes and skips. Cadence and per-job execution depend on workflow gates. [Actions](https://github.com/Yogesh-VG0/VerdictGames/actions) |
-| Supabase Auth and PostgreSQL | **Live, resource-constrained** | The active project region is p-northeast-1 (Tokyo). Incumbent identity, private writes and the catalogue source remain in Supabase. The most recent reviewed pressure evidence does not certify headroom for intensive production work. |
+| Supabase Auth and PostgreSQL | **Live, resource-constrained** | The active project region is `ap-northeast-1` (Tokyo). Incumbent identity, private writes and the catalogue source remain in Supabase. The most recent reviewed pressure evidence does not certify headroom for intensive production work. |
 | Cloudflare Workers, Static Assets, D1 and Durable Objects | **Tested in isolation** | Hosted rehearsals exercised archived public data, request admission and selected routes. Production domain traffic still uses Vercel. Current D1 generation certification and scheduled writer ownership are unverified. |
 | Source guard, dirty capture and PR #60 outbox batching | **Implemented but inactive** | Reviewed code and isolated PostgreSQL qualification exist. The campaign staging receipt shows production guard installation and capture were unarmed. Later supervisor observations still reported waiting for readiness and arming. [PR #57](https://github.com/Yogesh-VG0/VerdictGames/pull/57) · [PR #60](https://github.com/Yogesh-VG0/VerdictGames/pull/60) |
 | Windows catalogue supervisor | **Staged, waiting** | Registered task returned exit code 0 during its waiting cycle. The staging receipt required interactive sign-in and has no reboot test. A successful waiting cycle establishes task execution only. |
@@ -63,7 +80,7 @@ The selected target keeps Vercel and Supabase as the incumbent for sign-in, priv
 | [SEO](src/lib/seo) | Canonicals, structured metadata, robots and sitemap. Canonical URLs and sitemap submission are discovery evidence. Indexing is verified per URL. |
 | [Accessibility and themes](src/app/layout.tsx) | Light and dark modes, responsive cards and rails, keyboard and focus behavior, form labels, and reduced-motion support. CI tests representative flows. There is no project-wide conformance claim. |
 
-Public route handlers cover catalogue search, comparison, game subresources, developers, rankings, calendars, lists, editorial content and GX surfaces. Authenticated handlers cover session state, library, settings, follows and review mutations. Server-only actions use separate admin, ingest and scheduled-job authorization. Read the handler for its parameters, status, cache policy and scope before adding a caller. [API source](src/app/api)
+The API reference inventories 72 JSON/API route files and all explicit handlers, plus the sitemap route. It records method, input, output, authorization, status, and cache behavior. Public route handlers cover catalogue search, comparison, game subresources, developers, rankings, calendars, lists, editorial content and GX surfaces. Authenticated handlers cover session state, library, settings, follows and review mutations. Server-only actions use separate admin, ingest and scheduled-job authorization. Read the handler for its parameters, status, cache policy and scope before adding a caller. [API source](src/app/api)
 
 ## Technology stack
 
@@ -85,7 +102,7 @@ OpenNext, R2, Neon and a fresh Tokyo Supabase project were evaluated against por
 
 ### PostgreSQL source of truth
 
-Use [migrations](supabase/migrations) as the ordered schema history. The checked-in [schema snapshot](supabase/schema.sql) represents an earlier baseline. The presence of migrations or operational SQL in Git does not attest to installation.
+Use the [29-table dictionary](docs/reference/database-tables.md) for column types, constraints and indexes. The [migration and policy reference](docs/reference/database-behavior.md) covers all 55 ordered files, application functions, triggers and policies. Use [migrations](supabase/migrations) as the ordered schema history. The checked-in [schema snapshot](supabase/schema.sql) represents an earlier baseline. The presence of migrations or operational SQL in Git does not attest to installation.
 
 | Data group | Main relations and invariants |
 | --- | --- |
@@ -100,7 +117,7 @@ Base updates and key-only change evidence commit together when the source captur
 
 ### Incremental publication and retention
 
-The paced reader walks a bounded UUID slice at a time through a restricted public projection. It persists encrypted checkpoints and an attempt budget. After the initial walk, complete dirty-key reconciliation repairs changed or removed titles to a settled source watermark. Certification binds independently verified inventory, exact aliases, visibility, D1 receipts, generation and artifact digests. Static documents and prepared responses are built from this projection. A complete, acknowledged checkpoint permits bounded retention; pruning must preserve every active capture and recovery horizon. [Catalogue runbook](ops/catalogue/README.md) · [Publication diagrams](docs/architecture/flows.md#catalogue-publication)
+The paced reader walks a bounded UUID slice at a time through a restricted public projection. It persists encrypted checkpoints and an attempt budget. After the initial walk, complete dirty-key reconciliation repairs changed or removed titles to a settled source watermark. Certification binds independently verified inventory, exact aliases, visibility, D1 receipts, generation and artifact digests. Static documents and prepared responses are built from this projection. A complete, acknowledged checkpoint permits bounded retention. Pruning must preserve every active capture and recovery horizon. [Catalogue runbook](ops/catalogue/README.md) · [Publication diagrams](docs/architecture/flows.md#catalogue-publication)
 
 A durable sitemap generation independently verifies canonical membership and the withdrawal watermark. The staged reader rejects expired or uncertified snapshots. Worker-first delivery checks withdrawal before serving HTML, redirects or API objects. Rollback requires a generation that still passes current withdrawal checks. The public catalogue pipeline contains no private user or Auth export material.
 
@@ -132,12 +149,12 @@ A logical database copy is one recovery input. A complete recovery point also ne
 
 ## Development and QA
 
-Start with the [local development guide](docs/development/local.md) and [environment template](.env.example). Use isolated services and synthetic data for accounts, provider outage and security testing. Test the expected entry point and verify any relevant private/public cache boundary. Run both required workflows against the PR head before integrating a change. [Repository instructions](AGENTS.md)
+Use the [backend guide](BACKEND_SETUP.md) to configure an isolated stack, verified Auth settings, provider credentials, initial ingestion, environment and rollback. The [verification catalogue](docs/reference/scripts.md) names the relevant test entry points. Start with the [local development guide](docs/development/local.md) and [environment template](.env.example). Use isolated services and synthetic data for accounts, provider outage and security testing. Test the expected entry point and verify any relevant private/public cache boundary. Run both required workflows against the PR head before integrating a change. [Repository instructions](AGENTS.md)
 
 ## Engineering improvements
 
-The [engineering evidence register](docs/performance/evidence.md) records matched comparisons, sample sizes, dates, workload and activation status. It covers production observation, local application and PostgreSQL fixtures, archived builds, and hosted Cloudflare rehearsals. Production probe bytes are decoded response sizes. Billing, CPU and traffic savings require matching production evidence.
+The [historical measurement register](docs/performance/historical-measurements.md) records early UI and SEO checks, Vercel usage, query plans, D1 import, readiness, recovery and source-tier comparisons. The [engineering evidence register](docs/performance/evidence.md) records matched comparisons, sample sizes, dates, workload and activation status. It covers production observation, local application and PostgreSQL fixtures, archived builds, and hosted Cloudflare rehearsals. Production probe bytes are decoded response sizes. Billing, CPU and traffic savings require matching production evidence.
 
 ## Decision history and archives
 
-The [decision register](docs/architecture/decisions.md) traces the evolution from the original Vercel/Supabase architecture through Signal, read optimization, staged public catalogue offloading and the post-PR #62 state. [Historical reports](docs/archive/README.md) preserve point-in-time evidence. The local [documentation maintenance skill](.agents/skills/verdict-games-documentation/SKILL.md) describes how to reconcile later releases and validate documentation changes.
+The [development history](docs/architecture/history.md) begins at the March scaffold and includes all 62 PRs from the production baseline. The [decision register](docs/architecture/decisions.md) traces the evolution from the original Vercel/Supabase architecture through Signal, read optimization, staged public catalogue offloading and the post-PR #62 state. [Historical reports](docs/archive/README.md) preserve point-in-time evidence. The local [documentation maintenance skill](.agents/skills/verdict-games-documentation/SKILL.md) describes how to reconcile later releases and validate documentation changes.

@@ -1,6 +1,6 @@
 # Engineering evidence
 
-[Technical reference](../../DOCUMENTATION.md) · [Decision history](../architecture/decisions.md)
+[Technical reference](../../DOCUMENTATION.md) · [Decision history](../architecture/decisions.md) · [Earlier measurements](historical-measurements.md)
 
 Each comparison uses the same workload within its row. Deltas are relative to the first value, rounded independently. An archive measures its own row set. Decoded payload size, compressed storage, metered D1 reads, CPU time and network latency are separate measures. A single observation has no percentage change. Sanitized private receipts are identified by workload and date so maintainers can find the originals through the private operations inventory.
 

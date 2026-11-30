@@ -31,6 +31,17 @@
 
 </details>
 
+<details>
+<summary>See a tracked game and its rating evidence</summary>
+
+[![Hades detail with game artwork, Verdict score and provider evidence](docs/assets/screenshots/hades-detail-dark.webp)](https://www.verdict.games/game/hades)
+
+</details>
+
+## How Verdict scores work
+
+A Wilson lower bound discounts small community review samples. The app blends that estimate with available critic scores using evidence-sensitive weights. Low confidence limits the verdict label, and upcoming or insufficiently rated games have distinct display states. [Scoring formulas and worked examples](docs/reference/scoring.md)
+
 ## Engineering highlights
 
 - A matched **cold Recently Added fixture went from six database reads to two**, a 66.7% reduction for that test. Ranked candidate IDs are shared across pages and filters are reapplied during hydration. [Evidence](docs/performance/evidence.md#incumbent-application)
@@ -39,10 +50,20 @@
 
 <p>
   <img src="https://img.shields.io/badge/Next.js-App%20Router-111827?logo=nextdotjs&amp;logoColor=white" alt="Next.js App Router">
+  <img src="https://img.shields.io/badge/React-UI-155B70?logo=react&amp;logoColor=white" alt="React UI">
   <img src="https://img.shields.io/badge/TypeScript-application-205A93?logo=typescript&amp;logoColor=white" alt="TypeScript application">
   <img src="https://img.shields.io/badge/Supabase-Auth%20%2B%20Postgres-176B52?logo=supabase&amp;logoColor=white" alt="Supabase Auth and Postgres">
+  <img src="https://img.shields.io/badge/PostgreSQL-data-2D5373?logo=postgresql&amp;logoColor=white" alt="PostgreSQL database">
+  <img src="https://img.shields.io/badge/Vercel-production-27272A?logo=vercel&amp;logoColor=white" alt="Vercel production hosting">
   <img src="https://img.shields.io/badge/Cloudflare-catalogue%20rehearsal-9A4311?logo=cloudflare&amp;logoColor=white" alt="Cloudflare catalogue rehearsal">
 </p>
+
+| Layer | Technologies |
+| --- | --- |
+| Application and UI | Next.js, React, TypeScript, Tailwind CSS, Framer Motion, Lucide and TanStack Query |
+| Data, identity and media | Supabase Auth and Storage, PostgreSQL, Postgres.js, verified provider adapters and optional Cloudinary |
+| Hosting and automation | Vercel, GitHub Actions, and staged Cloudflare Workers, Static Assets, Durable Objects and D1 |
+| Quality and security | Vitest, Playwright, TypeScript, ESLint, npm audit and disposable Supabase tooling |
 
 ## Architecture
 
@@ -82,5 +103,11 @@ Open [localhost:3000](http://localhost:3000). The app can start without credenti
 ## Project status
 
 The live service uses Vercel and Supabase. Catalogue capture, D1 publication, the durable sitemap reader and the external scheduler each have separate activation requirements. The project targets **$0/month in infrastructure service charges**. [Deployment status](DOCUMENTATION.md#production-status) · [Decision history](docs/architecture/decisions.md)
+
+## Documentation
+
+- [Backend setup and deployment](BACKEND_SETUP.md)
+- [API, database, UI and operations references](DOCUMENTATION.md#complete-reference-map)
+- [Development history](docs/architecture/history.md) and [engineering evidence](docs/performance/evidence.md)
 
 Game metadata and imagery are attributed in the product to their respective providers and rights holders.
