@@ -1,8 +1,8 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-const mocks = vi.hoisted(() => ({ feed: vi.fn(), popular: vi.fn(), fallback: vi.fn(), cachedValue: vi.fn() }));
+const mocks = vi.hoisted(() => ({ feed: vi.fn(), popular: vi.fn(), fallback: vi.fn(), write: vi.fn(), cachedValue: vi.fn() }));
 vi.mock("@/lib/external/gxcorner", () => ({ getGXNewsFeed: mocks.feed, getGXPopularNews: mocks.popular }));
-vi.mock("@/lib/external/gx-cache", () => ({ gxFetchWithCache: mocks.fallback }));
+vi.mock("@/lib/external/gx-cache", () => ({ gxFetchWithCache: mocks.fallback, writeGXFeedSnapshot: mocks.write }));
 vi.mock("next/cache", () => ({
   unstable_cache: (load: (key: string) => unknown) => async (key: string) => mocks.cachedValue(key) ?? load(key),
 }));
@@ -19,6 +19,7 @@ describe("public GX news data cache", () => {
     expect(await loadPublicGXNews("news_feed")).toEqual({ data: articles, source: "data-cache" });
     expect(mocks.cachedValue).toHaveBeenCalledWith("news_feed");
     expect(mocks.popular).not.toHaveBeenCalled();
+    expect(mocks.write).toHaveBeenCalledExactlyOnceWith("news_feed", articles, expect.any(String));
     expect(mocks.fallback).not.toHaveBeenCalled();
   });
 
@@ -26,6 +27,7 @@ describe("public GX news data cache", () => {
     mocks.cachedValue.mockResolvedValue({ data: articles, fetchedAt: Date.now() - 71 * 60_000 });
     expect(await loadPublicGXNews("news_popular")).toEqual({ data: articles, source: "data-cache" });
     expect(mocks.popular).not.toHaveBeenCalled();
+    expect(mocks.write).not.toHaveBeenCalled();
     expect(mocks.fallback).not.toHaveBeenCalled();
   });
 
@@ -45,5 +47,6 @@ describe("public GX news data cache", () => {
     });
     expect(await loadPublicGXNews("news_feed")).toEqual({ data: articles, source: "cache" });
     expect(mocks.feed).toHaveBeenCalledTimes(1);
+    expect(mocks.write).not.toHaveBeenCalled();
   });
 });
