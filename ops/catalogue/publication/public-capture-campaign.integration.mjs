@@ -55,6 +55,21 @@ try {
   assert.equal(repair.games.length, 1);
   assert.equal(repair.games[0].updated_at, 'changed-alone');
   assert.ok(repair.sourceHead);
+  const [{ head }] = await sql`SELECT catalogue_source.read_publication_head()::text AS head`;
+  await sql`INSERT INTO public.player_snapshots(id,game_id,recorded_at,player_count)
+    VALUES (${a},${b},now(),12),(${b},${b},now(),20)`;
+  const [{ tip }] = await sql`SELECT catalogue_source.read_publication_head()::text AS tip`;
+  assert.equal(BigInt(tip) - BigInt(head), 2n);
+  const observations = await sql`SELECT revision::text, dataset, entity_id, operation, sitemap_changed, requires_withdrawal_check
+    FROM catalogue_source.read_changes(${head}::bigint,${tip}::bigint,100) ORDER BY revision`;
+  assert.deepEqual(observations.map(row => [row.revision, row.dataset, row.entity_id, row.operation,
+    row.sitemap_changed,row.requires_withdrawal_check]), [
+    [(BigInt(head)+1n).toString(), 'player_snapshots', b, 'INSERT', false, false],
+    [tip, 'player_snapshots', b, 'INSERT', false, false],
+  ]);
+  await sql`INSERT INTO public.player_snapshots(id,game_id)
+    SELECT id,game_id FROM public.player_snapshots WHERE false`;
+  assert.equal((await sql`SELECT catalogue_source.read_publication_head()::text AS head`)[0].head, tip);
   const rollback = read('./catalogue-campaign-rollback.sql');
   await assert.rejects(sql.unsafe(rollback), /Confirm the incumbent/);
   await sql.unsafe('ROLLBACK');
@@ -66,6 +81,9 @@ try {
   assert.equal(gameCount.total, 1);
   const [trigger] = await sql`SELECT tgenabled FROM pg_trigger WHERE tgname='dirty_projected_games_update'`;
   assert.equal(trigger.tgenabled, 'D');
+  const [snapshotTrigger] = await sql`SELECT tgenabled FROM pg_trigger WHERE tgname='catalogue_capture_observation_insert'`;
+  assert.equal(snapshotTrigger.tgenabled, 'D');
+  assert.equal((await sql`SELECT count(*)::int AS total FROM public.player_snapshots`)[0].total, 2);
   const [outbox] = await sql`SELECT count(*)::int AS total FROM catalogue_dirty.game_keys`;
   assert.ok(outbox.total >= 2);
   assert.equal((await sql`SELECT count(*)::int AS total FROM catalogue_mutation.receipts`)[0].total, 1);
