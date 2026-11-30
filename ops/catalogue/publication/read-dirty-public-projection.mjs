@@ -97,7 +97,7 @@ export async function readDirtyPublicProjection(sql, start) {
 
 /** A rolling bootstrap stages candidates only. A complete settled dirty replay closes the generation. */
 export async function readCampaignProjectionPage(sql, { phase, start, cutoff, cursor, sourceBinding, limit = 25 }) {
-  assert.ok(validSourceBinding(sourceBinding) && ["scan", "repair"].includes(phase) && limit === 25 &&
+  assert.ok(validSourceBinding(sourceBinding) && ["scan", "repair"].includes(phase) && [25, 50, 100].includes(limit) &&
     /^[1-9]\d{0,19}$/.test(start), 'Invalid campaign source');
   return sql.begin("isolation level repeatable read read only", async tx => {
     await tx`SET LOCAL transaction_timeout = '4500ms'`;

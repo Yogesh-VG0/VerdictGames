@@ -11,11 +11,13 @@ const uuid = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
 const minute = 60_000;
 export const campaignWindowMs = 20 * minute;
 const maxJournalBytes = 96 * 2 ** 20;
+const pilotLimits = [25, 25, 50, 50, 100, 100];
 
 export function validateCampaign(approval) {
   const { operation, binding, start, from, until, dailyLimit, rollbackReceiptSha256 } = approval;
   assert.ok(operation === 'paced-public-catalogue-v1' && validSourceBinding(binding) && xid.test(start) &&
     hash.test(rollbackReceiptSha256) && Number.isInteger(dailyLimit) && dailyLimit >= 1 && dailyLimit <= 72 &&
+    (approval.accelerationPilot === undefined || approval.accelerationPilot === 'paired-25-50-100-v1') &&
     Date.parse(until) > Date.parse(from) && Date.parse(until) - Date.parse(from) <= 14 * 24 * 60 * minute,
   'Invalid reviewed catalogue campaign');
 }
@@ -70,11 +72,13 @@ export async function withCampaignLock(path, run) {
 const initialState = start => ({ phase: 'scan', start, cutoff: null, cursor: null, records: {},
   day: null, used: 0, lastRun: 0, notBefore: 0, sourceHead: null, lastFailure: null, failureHistory: [] });
 
-function applyPage(state, page) {
+function applyPage(state, page, limit) {
   assert.ok(page.phase === state.phase && page.start === state.start && typeof page.complete === 'boolean' &&
-    Array.isArray(page.ids) && page.ids.length <= 25 && page.ids.every(id => uuid.test(id)) &&
+    Array.isArray(page.ids) && page.ids.length <= limit && page.ids.every(id => uuid.test(id)) &&
     new Set(page.ids).size === page.ids.length && Buffer.byteLength(JSON.stringify(page)) <= 2_000_000,
   'Campaign page violates its source or size bound');
+  assert.ok(Array.isArray(page.players) && page.players.length <= 2000 &&
+    Array.isArray(page.mobile) && page.mobile.length <= 200, 'Campaign dependent observation budget exceeded');
   const touched = new Set(page.ids);
   const visible = new Set(page.games.map(game => game.id));
   assert.ok(visible.size === page.games.length && [...visible].every(id => touched.has(id)) &&
@@ -125,38 +129,57 @@ export async function runCampaignPage({ approval, journal, runRead, now = Date.n
   if (state.day !== day) { state.day = day; state.used = 0; }
   if (state.used >= approval.dailyLimit) return { outcome: 'daily-limit', resumeAt: Date.parse(day) + 24 * 60 * minute };
   if (time < state.notBefore) return { outcome: 'cooldown', resumeAt: state.notBefore };
+  const pilot = approval.accelerationPilot !== undefined;
+  const pilotAttempts = state.pilotAttempts ?? 0;
+  const pilotReceipts = state.pilotReceipts ?? [];
+  if (pilot && pilotAttempts !== pilotReceipts.length) return { outcome: 'pilot-stopped' };
+  if (pilot && pilotAttempts === pilotLimits.length) return { outcome: 'pilot-complete', pilotReceipts };
+  if (pilot && state.phase !== 'scan') return { outcome: 'pilot-stopped' };
+  const limit = pilot ? pilotLimits[pilotAttempts] : 25;
+  if (pilot) state.pilotAttempts = pilotAttempts + 1;
   state.used++;
   state.lastRun = time;
   state.notBefore = time + 10 * minute;
   journal.save(state);
   let page;
   let telemetry;
+  let measurement;
   try {
-    ({ page, telemetry } = await runRead({ phase: state.phase, start: state.start, cutoff: state.cutoff,
-      cursor: state.cursor, sourceBinding: approval.binding }, windowEndsAt));
+    ({ page, telemetry, measurement } = await runRead({ phase: state.phase, start: state.start, cutoff: state.cutoff,
+      cursor: state.cursor, sourceBinding: approval.binding, limit }, windowEndsAt));
+    if (pilot) assert.ok(page?.ids?.length === limit && Number.isFinite(measurement?.transactionRoundTripMs) &&
+      measurement.transactionRoundTripMs >= 0 && measurement.transactionRoundTripMs < 5000,
+    'Pilot needs a full page and measured transaction within the existing deadline');
   } catch (error) {
     state.lastFailure = { reason: error.message, counter: error.counter ?? null,
       measured: error.measured ?? null, limit: error.limit ?? null };
+    if (pilot) state.lastFailure.sqlState = error.code ?? null;
     state.failureHistory.push({ at: new Date(now()).toISOString(), ...state.lastFailure });
     state.notBefore = now() + 10 * minute;
     if (error.code === 'P0001' || /authority or cutoff changed/.test(error.message)) state.phase = 'halted';
     journal.save(state);
     if (state.phase === 'halted') throw error;
-    return { outcome: 'deferred', resumeAt: state.notBefore, failure: state.lastFailure };
+    return { outcome: pilot ? 'pilot-stopped' : 'deferred', resumeAt: state.notBefore, failure: state.lastFailure };
   }
   if (page) {
-    try { applyPage(state, page); }
+    try { applyPage(state, page, limit); }
     catch (error) {
       const prior = journal.load();
       journal.save({ ...prior, phase: 'halted', lastFailure: { reason: error.message } });
       throw error;
     }
   }
+  if (pilot) {
+    state.pilotReceipts = [...pilotReceipts, { limit, at: new Date(now()).toISOString(),
+      responseBytes: Buffer.byteLength(JSON.stringify(page)), observationRows: page.players.length,
+      verifiedStoreRows: page.mobile.length, transactionRoundTripMs: measurement.transactionRoundTripMs, telemetry }];
+  }
   state.lastFailure = null;
   state.notBefore = now() + minute;
   journal.save(state);
   return { outcome: state.phase === 'awaiting-certification' ? state.phase : page ? 'checkpointed' : 'no-settled-prefix',
-    phase: state.phase, before: state.start, usedToday: state.used, resumeAt: state.notBefore, telemetry };
+    phase: state.phase, before: state.start, usedToday: state.used, resumeAt: state.notBefore, telemetry,
+    ...(pilot && { pilotReceipt: state.pilotReceipts.at(-1) }) };
 }
 
 export function reopenCampaign(journal) {

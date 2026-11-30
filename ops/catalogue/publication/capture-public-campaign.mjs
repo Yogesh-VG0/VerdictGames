@@ -67,6 +67,7 @@ async function capture() {
   assert.ok(metricsKey, 'Supply the incumbent Metrics API credential');
   const sample = async () => readHostSample(await readSupabaseHostMetrics(metricsKey), performance.now());
   const runRead = async (cursor, windowEndsAt) => {
+    let measurement;
     const result = await runPacedRead({ sample,
       admit: async () => {
         await assertLiveService(project);
@@ -77,9 +78,12 @@ async function capture() {
           ssl: { rejectUnauthorized: true }, connection: { application_name: 'verdict-catalogue-campaign' } });
         let timer;
         try {
-          return await Promise.race([readCampaignProjectionPage(sql, cursor), new Promise((_, reject) => {
+          const transactionStarted = performance.now();
+          const page = await Promise.race([readCampaignProjectionPage(sql, cursor), new Promise((_, reject) => {
             timer = setTimeout(() => reject(new Error('Campaign page exceeded its five-second deadline')), 5000);
           })]);
+          measurement = { transactionRoundTripMs: performance.now() - transactionStarted };
+          return page;
         } finally {
           clearTimeout(timer);
           await sql.end({ timeout: 0 });
@@ -87,14 +91,14 @@ async function capture() {
       },
     });
     await assertLiveService(project);
-    return result;
+    return { ...result, measurement };
   };
   const until = Date.parse(approval.until);
   let windowEndsAt = Math.min(Date.now() + campaignWindowMs, until);
   for (;;) {
     const result = await runCampaignPage({ approval, journal, runRead, windowEndsAt });
     console.log(JSON.stringify(result));
-    if (['awaiting-certification', 'halted'].includes(result.outcome) || Date.now() + 6 * 60_000 >= until) return;
+    if (['awaiting-certification', 'halted', 'pilot-stopped', 'pilot-complete'].includes(result.outcome) || Date.now() + 6 * 60_000 >= until) return;
     if (command !== 'watch' && (result.outcome === 'outside-window' || result.resumeAt >= windowEndsAt)) return;
     const resume = Math.min(until, result.resumeAt ?? Math.max(windowEndsAt, Date.parse(approval.from)));
     await pause(Math.max(1000, resume - Date.now()));
