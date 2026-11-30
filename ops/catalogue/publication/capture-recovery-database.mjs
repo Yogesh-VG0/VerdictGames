@@ -103,11 +103,13 @@ async function main() {
     const start = Date.parse(approval.start);
     const expires = Date.parse(approval.expires);
     const observed = Date.parse(approval.observedAt);
-    assert.ok(approval.operation === 'full-database-recovery-v1' && approval.sourceProject === sourceProject &&
-      approval.directory === directory && approval.fenced === true && approval.gateway5xx === 0 &&
+    const authorizedScope = approval.operation === 'database-snapshot-v1' ||
+      (approval.operation === 'full-database-recovery-v1' && approval.fenced === true);
+    assert.ok(authorizedScope && approval.sourceProject === sourceProject &&
+      approval.directory === directory && approval.gateway5xx === 0 &&
       approval.statementTimeouts === 0 && approval.lockTimeouts === 0 && observed <= now && observed >= now - 5 * 60_000 &&
       start <= now && expires >= now + maxMillis + 40_000 && expires - start <= 15 * 60_000,
-    'A current owner-approved backup window, coordinated write fence and clean service evidence are required');
+    'A current owner-approved export window, matching capture scope and clean service evidence are required');
   };
   assertApproval();
   const sample = async () => readHostSample(await readSupabaseHostMetrics(SUPABASE_METRICS_API_KEY), performance.now());
