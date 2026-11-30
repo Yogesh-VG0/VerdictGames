@@ -1,0 +1,173 @@
+# Architecture and request flows
+
+[Technical reference](../../DOCUMENTATION.md) · [Decisions](decisions.md)
+
+## Production topology
+
+The live WWW origin is Vercel. PostgreSQL is both the catalogue source and the private transaction store. Supabase Auth and Storage handle identity and avatars. The apex redirects to WWW.
+
+```mermaid
+flowchart TD
+    A["Apex domain"] -->|308| B["WWW on Vercel"]
+    U["Browser"] --> B
+    B --> C["Next.js pages and API handlers"]
+    C --> K["Next data cache"]
+    C --> S["Supabase Auth and Storage"]
+    K --> P["PostgreSQL catalogue"]
+    C --> P
+    C --> E["RAWG, IGDB, Steam, GX and stores"]
+    G["GitHub Actions native schedules"] --> P
+    G --> E
+```
+
+## Public and private requests
+
+Public cacheability is decided per route. Dependency timeout and a confirmed miss have distinct responses. The news fill and outage-copy behavior is described in the [technical reference](../../DOCUMENTATION.md#incumbent-application).
+
+```mermaid
+flowchart TD
+    R["Request to Vercel"] --> P["Route and proxy policy"]
+    P -->|Public and cacheable| C{"Fresh reusable result?"}
+    C -->|Yes| O["Public response"]
+    C -->|Miss or refresh| L["Bounded load and public projection"]
+    L -->|Success| O
+    L -->|Dependency failure| F["Eligible fallback or retryable error"]
+    P -->|Private| A["Validate identity and authorization"]
+    A -->|Allowed| D["Caller-scoped data or controlled mutation"]
+    A -->|Denied| N["401 or 403"]
+    D --> Z["Private no-store response"]
+```
+
+## Authentication
+
+OAuth and email code flows converge on the Supabase session and app-side profile. Protected routes verify the current identity before accessing private data. Redirects remain bounded to trusted origins and relative application paths.
+
+```mermaid
+sequenceDiagram
+    participant B as Browser
+    participant N as Next.js Auth routes
+    participant A as Supabase Auth
+    participant P as PostgreSQL
+    B->>A: Start sign-in or request an email code
+    alt OAuth callback
+        A-->>B: Redirect with authorization code
+        B->>N: Request OAuth callback
+        N->>A: Exchange code for session
+        N-->>B: Set session cookies and redirect
+    else Email verification or recovery
+        B->>A: Submit one-time code
+        A-->>B: Verified session or error
+    end
+    B->>N: Request account data or mutation
+    N->>A: Verify caller identity
+    N->>P: Load or update authorized data
+    N-->>B: Private response
+```
+
+## Deployment and rollback
+
+Both PR checks are required by branch protection. The provider's production state and hostname assignments require separate readback. A data change requires separate acceptance and rollback.
+
+```mermaid
+flowchart TD
+    B["Branch from main"] --> P["Review pull request"]
+    P --> Q["Quality and dependency checks"]
+    P --> S["Security and browser regression"]
+    Q --> M{"Required checks, review and release gate"}
+    S --> M
+    M -->|Accepted| G["Merge to main"]
+    G --> V["Vercel Git production build"]
+    V --> H["Verify READY commit, domains and smoke probes"]
+    H -->|Rollback approved| R["Reassign prior verified deployment"]
+```
+
+## Target public delivery
+
+This topology is staged. Worker-first routing allows request normalization, visibility, and generation enforcement before assets are returned. Static cases and D1 results are public. Private and unsupported routes retain the incumbent host.
+
+```mermaid
+flowchart TD
+    U["Browser"] --> W["Worker-first router"]
+    W -->|Private or unsupported| N["Incumbent Next.js on Vercel"]
+    W --> V["Generation and withdrawal check"]
+    V -->|Uncertified or withdrawn| X["Reject or use approved incumbent path"]
+    V -->|Prepared document| A["Static Assets"]
+    V -->|Supported public API| Q["Durable Object admission"]
+    Q -->|Budget reserved| D["D1 public projection"]
+    Q -->|Budget unavailable| R["Bounded fallback or retryable response"]
+    N --> P["Supabase Auth, Storage and PostgreSQL"]
+```
+
+## Catalogue publication
+
+The catalogue tools operate under independent source, hosted acceptance and activation approvals. A captured archive stays a candidate until source reconciliation and generation certification succeed.
+
+```mermaid
+flowchart TD
+    S["Authoritative PostgreSQL public projection"] --> W["Paced UUID walk"]
+    S --> O["Transactional outbox and dirty UUIDs"]
+    W --> R["Resume and reconcile at settled fence"]
+    O --> R
+    R --> C["Check inventory, aliases and withdrawals"]
+    C --> D["Build D1 generation and prepared assets"]
+    D --> H["Verify hosted parity, admission and Auth boundary"]
+    H --> A["Activate approved routes and generation"]
+    C --> X["Build and certify durable sitemap separately"]
+```
+
+### Synchronization and withdrawals
+
+Base mutations and outbox evidence share their source transaction. The staged barrier path holds edge visibility across visibility-reducing mutations. Source and D1 receipts must agree before publication.
+
+```mermaid
+sequenceDiagram
+    participant M as Incumbent writer
+    participant P as PostgreSQL
+    participant W as Withdrawal coordinator
+    participant D as D1 visibility ledger
+    participant C as Publication worker
+    M->>P: Submit catalogue mutation
+    alt Ordinary metadata or activity
+        P-->>M: Commit base data and capture evidence
+    else Visibility reduction under enabled guard
+        P-->>M: Roll back and signal barrier required
+        M->>W: Start or resume reserved mutation
+        W->>D: Reserve visibility barrier
+        W->>P: Retry with proof and record receipt
+        W->>D: Settle from committed source evidence
+    end
+    C->>P: Read settled range and reproject dirty keys
+    C->>D: Verify withdrawals before generation certification
+```
+
+## Scheduled maintenance
+
+The native GitHub workflow is the incumbent. The staged handoff applies only to an identical, finite future ownership plan on both providers. A Windows supervisor runs outside this scheduler and waits for separate capture prerequisites.
+
+```mermaid
+flowchart TD
+    N["GitHub native scheduled event"] --> O{"Owner for the UTC slot"}
+    E["Dormant external dispatcher"] -. "Approved future plan only" .-> O
+    O -->|Correct owner and actor| F{"Fresh slot and workload gates"}
+    O -->|Mismatch| S["Skip and retain reason"]
+    F -->|Eligible| C["Durable claim where required"]
+    F -->|Deferred or stale| S
+    C --> J["Bounded maintenance job"]
+    J --> P["Provider budgets and source updates"]
+    J --> R["Job receipt and freshness report"]
+```
+
+## Recovery checkpoints
+
+Use a sealed recovery candidate and an isolated restore. A PostgreSQL-only archive has narrower coverage than a coordinated recovery point.
+
+```mermaid
+flowchart TD
+    A["Approved bounded capture"] --> D["Database snapshot"]
+    A --> M["Auth, roles, settings, Vault and Storage evidence"]
+    D --> S["Encrypt, hash and store privately"]
+    M --> S
+    S --> R["Download and restore in isolation"]
+    R --> T["Verify schema, identity, objects and route behavior"]
+    T --> G["Review exact recovery or rollback scope"]
+```
