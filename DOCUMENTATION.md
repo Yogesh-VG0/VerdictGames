@@ -20,7 +20,7 @@ Verdict Games is a game-discovery and collection app. Players can browse release
 | --- | --- |
 | Install, seed, migrate or deploy the backend | [Backend setup](BACKEND_SETUP.md) · [Local verification](docs/development/local.md) |
 | Check an endpoint, method or payload | [API contracts](docs/reference/api.md) |
-| Find a table, column, constraint, index, function, trigger, RLS policy or migration | [Database dictionary](docs/reference/database-tables.md) · [Database behavior](docs/reference/database-behavior.md) |
+| Find a table, column, constraint, index, function, trigger, RLS policy or migration | [Database dictionary](docs/reference/database-tables.md) · [Database behavior](docs/reference/database-behavior.md) · [Staged edge storage](docs/reference/edge-storage.md) |
 | Understand provider identity and enrichment | [Providers and ingestion](docs/reference/providers.md) |
 | Reproduce a Verdict score or explain an unrated title | [Scoring formulas and examples](docs/reference/scoring.md) |
 | Find pages, components, CSS tokens, React Query and model fields | [Application, UI and models](docs/reference/application.md) |

@@ -1,6 +1,6 @@
 # Database behavior and migration history
 
-[Technical reference](../../DOCUMENTATION.md) · [Table and column dictionary](database-tables.md) · [Backend setup](../../BACKEND_SETUP.md)
+[Technical reference](../../DOCUMENTATION.md) · [Table and column dictionary](database-tables.md) · [Backend setup](../../BACKEND_SETUP.md) · [Staged edge storage](edge-storage.md)
 
 ## Security model
 
