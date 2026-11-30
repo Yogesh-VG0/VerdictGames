@@ -10,6 +10,8 @@ const security = {
 const unavailable = () => new Response(null, { status: 503,
   headers: { ...noStore, "Retry-After": "60", "X-Robots-Tag": "noindex" } });
 
+const withoutTrailingSlash = path => path.endsWith("/") ? path.slice(0, -1) : path;
+
 export function createCurrentPublicDocuments(release, clock = Date.now) {
   const documents = new Map(release.documents);
   const runtime = new Set(release.runtime);
@@ -23,12 +25,12 @@ export function createCurrentPublicDocuments(release, clock = Date.now) {
       return new Response(null, { status: 405, headers: { ...noStore, Allow: "GET, HEAD" } });
     }
     const pathname = url.pathname;
-    const path = pathname.endsWith("/") ? pathname.slice(0, -1) : pathname;
-    const canonical = aliases.get(path) ?? path;
     let resource;
     try { resource = decodeURIComponent(pathname); } catch { return missing(); }
+    const path = withoutTrailingSlash(resource);
+    const canonical = aliases.get(path) ?? path;
     const igdbInventory = pathname === release.igdbInventory?.path ? release.igdbInventory : null;
-    const api = gameApi.get(pathname);
+    const api = gameApi.get(path);
     const file = documents.get(canonical) ?? igdbInventory?.path ?? api?.file ?? (runtime.has(resource) ? resource : undefined);
     if (!file) return missing();
     const expiry = api ? Math.min(api.expiresAt, release.expiresAt) : release.expiresAt;
@@ -84,12 +86,16 @@ export function createCurrentPublicRoute(release, originFetch = fetch, clock = D
   return { async fetch(request, env) {
     const url = new URL(request.url);
     if (url.origin !== release.origin) return new Response(null, { status: 404, headers: noStore });
-    const path = url.pathname.endsWith('/') ? url.pathname.slice(0, -1) : url.pathname;
-    const page = pages.has(path);
-    const api = apis.has(url.pathname);
     let resource;
     try { resource = decodeURIComponent(url.pathname); }
     catch { return new Response(null, { status: 404, headers: noStore }); }
+    const path = withoutTrailingSlash(resource);
+    const page = pages.has(path);
+    const api = apis.has(path);
+    if (resource === "/game-api-assets" || resource.startsWith("/game-api-assets/") ||
+        (path.endsWith(".html") && pages.has(path.slice(0, -5)))) {
+      return new Response(null, { status: 404, headers: noStore });
+    }
     const runtime = assets.has(resource);
     const inventory = url.pathname === release.igdbInventory?.path;
     const publicRead = request.method === 'GET' || request.method === 'HEAD';
@@ -104,9 +110,6 @@ export function createCurrentPublicRoute(release, originFetch = fetch, clock = D
     const stillCurrent = async () => env.PUBLIC_CATALOGUE_GENERATION === release.generation && clock() < release.expiresAt &&
       await visibilityPermitsServing(env.VISIBILITY, release.generation, release.generation) && clock() < release.expiresAt;
     if (needsFence && !await stillCurrent()) return unavailable();
-    if (/^\/game-api-assets\//.test(url.pathname) || url.pathname.endsWith('.html') && pages.has(url.pathname.slice(0, -5))) {
-      return new Response(null, { status: 404, headers: noStore });
-    }
     // Preserve the exact URL, verb, cookies and response from the incumbent.
     const result = await originFetch(request, { cache: 'no-store', redirect: 'manual' });
     if (needsFence && !await stillCurrent()) {

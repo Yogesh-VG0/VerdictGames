@@ -155,6 +155,52 @@ test("public documents use certified bytes, reject implementation files, and rec
   assert.equal((await send(game)).status, 503);
 });
 
+test("encoded catalogue URLs enforce the same generation and preserve original private requests", async () => {
+  const generation = "a".repeat(64);
+  const related = "/api/games/fixture-title/related";
+  const file = "/game-api-assets/fixture-title/related.json";
+  const release = { origin, generation, expiresAt: 200,
+    documents: [[game, game + ".html"], [developer, developer + ".html"]],
+    aliases: [["/game/old-fixture", game]], runtime: [],
+    gameApi: [[related, { file, slug: "fixture-title", kind: "related", expiresAt: 190 }]] };
+  let active = true;
+  const originRequests = [];
+  const worker = createCurrentPublicRoute(release, request => {
+    originRequests.push(request);
+    return new Response("incumbent");
+  }, () => 100);
+  const env = { PUBLIC_CATALOGUE_GENERATION: generation,
+    VISIBILITY: { prepare: () => ({ bind: () => ({ first: () => active ? { permitted: 1 } : null }) }) },
+    ASSETS: { fetch: request => {
+      assert.equal(new URL(request.url).pathname, file);
+      return Response.json({ all: [], quality: [] });
+    } },
+  };
+  const request = (path, headers) => new Request(origin + path, { headers });
+  const encodedGame = "/game/%66ixture-title";
+  const encodedDeveloper = "/developers/fixture%2Dstudio";
+  const encodedAlias = "/game/%6Fld-fixture";
+  const encodedRelated = "/api/games/fixture-title/%72elated";
+  for (const [path, canonical, status] of [[encodedGame, game, 308], [encodedDeveloper, developer, 308], [encodedAlias, game, 307]]) {
+    const response = await worker.fetch(request(path + "?ref=fixture"), env);
+    assert.equal(response.status, status);
+    assert.equal(response.headers.get("Location"), canonical + "?ref=fixture");
+  }
+  assert.deepEqual(await (await worker.fetch(request(encodedRelated), env)).json(), { success: true, data: [] });
+  for (const path of [encodedGame + "%2Ehtml", "/game%2Dapi-assets/fixture-title/related.json", file]) {
+    assert.equal((await worker.fetch(request(path), env)).status, 404);
+  }
+  const privateRequest = request(encodedGame, { Cookie: "session=fixture" });
+  assert.equal(await (await worker.fetch(privateRequest, env)).text(), "incumbent");
+  assert.deepEqual(originRequests, [privateRequest]);
+  active = false;
+  for (const path of [encodedGame, encodedDeveloper, encodedAlias, encodedRelated]) {
+    assert.equal((await worker.fetch(request(path), env)).status, 503);
+    assert.equal((await worker.fetch(request(path, { RSC: "1" }), env)).status, 503);
+  }
+  assert.deepEqual(originRequests, [privateRequest]);
+});
+
 test("public editorial projection includes only published rows and selected public author fields", () => {
   const review = { game_id: id, id, is_published: true, title: "Review", content: "Published",
     score: 84, verdict_label: "Recommended", pros: ["Controls"], cons: [], playtime_hours: 10,
