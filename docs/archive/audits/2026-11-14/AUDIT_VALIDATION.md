@@ -46,11 +46,11 @@ The roadmap refers to **VG-020**, but the document contains no VG-019 or VG-020 
 
 ### Production evidence in current files
 
-- [Review response caching](../../../src/app/api/reviews/route.ts:93), [recommendation caching](../../../src/app/api/recommendations/route.ts:153), [shared response helper](../../../src/lib/api/response.ts:9).
-- [Homepage cache admission](../../../src/lib/services/homepage.ts:1521), [section fallback](../../../src/lib/services/homepage.ts:1567), [bounded public reads](../../../src/lib/supabase/public.ts:28).
-- [Quality workflow](../../../.github/workflows/quality-checks.yml:25), [maintenance serialization and timeout](../../../.github/workflows/scheduled-maintenance.yml:47).
-- [RAWG circuit](../../../scripts/lib/rawg-client.mjs:57), [deferral status](../../../scripts/check-rawg-availability.mjs:50), [lock fail-open](../../../scripts/lib/scheduler-logger.mjs:124).
-- [Deletion UI](../../../src/app/settings/page.tsx:328), [avatar upload path](../../../src/app/api/profile/settings/route.ts:105), [authenticated profile role lookup](../../../src/lib/supabase/auth.ts:47).
+- [Review response caching](https://github.com/Yogesh-VG0/VerdictGames/blob/322f476/src/app/api/reviews/route.ts#L93), [recommendation caching](https://github.com/Yogesh-VG0/VerdictGames/blob/322f476/src/app/api/recommendations/route.ts#L153), [shared response helper](https://github.com/Yogesh-VG0/VerdictGames/blob/322f476/src/lib/api/response.ts#L9).
+- [Homepage cache admission](https://github.com/Yogesh-VG0/VerdictGames/blob/322f476/src/lib/services/homepage.ts#L1521), [section fallback](https://github.com/Yogesh-VG0/VerdictGames/blob/322f476/src/lib/services/homepage.ts#L1567), [bounded public reads](https://github.com/Yogesh-VG0/VerdictGames/blob/322f476/src/lib/supabase/public.ts#L28).
+- [Quality workflow](https://github.com/Yogesh-VG0/VerdictGames/blob/322f476/.github/workflows/quality-checks.yml#L25), [maintenance serialization and timeout](https://github.com/Yogesh-VG0/VerdictGames/blob/322f476/.github/workflows/scheduled-maintenance.yml#L47).
+- [RAWG circuit](https://github.com/Yogesh-VG0/VerdictGames/blob/322f476/scripts/lib/rawg-client.mjs#L57), [deferral status](https://github.com/Yogesh-VG0/VerdictGames/blob/322f476/scripts/check-rawg-availability.mjs#L50), [lock fail-open](https://github.com/Yogesh-VG0/VerdictGames/blob/322f476/scripts/lib/scheduler-logger.mjs#L124).
+- [Deletion UI](https://github.com/Yogesh-VG0/VerdictGames/blob/322f476/src/app/settings/page.tsx#L328), [avatar upload path](https://github.com/Yogesh-VG0/VerdictGames/blob/322f476/src/app/api/profile/settings/route.ts#L105), [authenticated profile role lookup](https://github.com/Yogesh-VG0/VerdictGames/blob/322f476/src/lib/supabase/auth.ts#L47).
 
 ## Frontend findings: claim-by-claim
 
@@ -74,11 +74,11 @@ The roadmap refers to **VG-020**, but the document contains no VG-019 or VG-020 
 
 ### Frontend evidence in current files
 
-- [Existing hero scrims](../../../src/components/GameDetailClientPage.tsx:431), [scrim styles](../../../src/app/globals.css:510).
-- [False con generator](../../../src/lib/services/ingest.ts:1024), [session-dependent bottom destinations](../../../src/components/BottomNav.tsx:23), [tablet breakpoint](../../../src/components/NavbarTop.tsx:470).
-- [Current auth focus restoration](../../../src/components/AuthModal.tsx:152), [dialog surface and scrim](../../../src/components/AuthModal.tsx:303).
-- [Calendar entry filtering](../../../src/lib/utils/gx-calendar.ts:367), [calendar scroller](../../../src/components/CalendarClientPage.tsx:320), [Explore scroller](../../../src/components/ExploreClientPage.tsx:207).
-- [List copy](../../../src/app/lists/page.tsx:58), [review skeletons](../../../src/app/reviews/page.tsx:184), [Compare URL state](../../../src/app/compare/page.tsx:139).
+- [Existing hero scrims](https://github.com/Yogesh-VG0/VerdictGames/blob/322f476/src/components/GameDetailClientPage.tsx#L431), [scrim styles](https://github.com/Yogesh-VG0/VerdictGames/blob/322f476/src/app/globals.css#L510).
+- [False con generator](https://github.com/Yogesh-VG0/VerdictGames/blob/322f476/src/lib/services/ingest.ts#L1024), [session-dependent bottom destinations](https://github.com/Yogesh-VG0/VerdictGames/blob/322f476/src/components/BottomNav.tsx#L23), [tablet breakpoint](https://github.com/Yogesh-VG0/VerdictGames/blob/322f476/src/components/NavbarTop.tsx#L470).
+- [Current auth focus restoration](https://github.com/Yogesh-VG0/VerdictGames/blob/322f476/src/components/AuthModal.tsx#L152), [dialog surface and scrim](https://github.com/Yogesh-VG0/VerdictGames/blob/322f476/src/components/AuthModal.tsx#L303).
+- [Calendar entry filtering](https://github.com/Yogesh-VG0/VerdictGames/blob/322f476/src/lib/utils/gx-calendar.ts#L367), [calendar scroller](https://github.com/Yogesh-VG0/VerdictGames/blob/322f476/src/components/CalendarClientPage.tsx#L320), [Explore scroller](https://github.com/Yogesh-VG0/VerdictGames/blob/322f476/src/components/ExploreClientPage.tsx#L207).
+- [List copy](https://github.com/Yogesh-VG0/VerdictGames/blob/322f476/src/app/lists/page.tsx#L58), [review skeletons](https://github.com/Yogesh-VG0/VerdictGames/blob/322f476/src/app/reviews/page.tsx#L184), [Compare URL state](https://github.com/Yogesh-VG0/VerdictGames/blob/322f476/src/app/compare/page.tsx#L139).
 
 ## Corrections required before implementation
 
