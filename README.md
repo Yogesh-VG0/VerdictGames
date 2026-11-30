@@ -1,247 +1,86 @@
 <div align="center">
-
-<img src="public/VERDICT_LOGO_main.png" alt="Verdict Games" width="80" />
-
-# verdict.games
-
-**The Verdict on Every Game**
-
-A premium, data-driven game discovery and reviews platform.
-Letterboxd for games — enriched with data from **9 external APIs** across all major platforms.
-
-[**Visit Live Site**](https://www.verdict.games)
-
-![Next.js](https://img.shields.io/badge/Next.js-16-black?logo=nextdotjs)
-![TypeScript](https://img.shields.io/badge/TypeScript-5-blue?logo=typescript)
-![Tailwind CSS](https://img.shields.io/badge/Tailwind-v4-38bdf8?logo=tailwindcss)
-![Supabase](https://img.shields.io/badge/Supabase-PostgreSQL-3ecf8e?logo=supabase)
-![Framer Motion](https://img.shields.io/badge/Framer_Motion-12-ff69b4?logo=framer)
-![Vercel](https://img.shields.io/badge/Deployed_on-Vercel-000?logo=vercel)
-
+  <img src="public/icon-192.png" width="76" height="76" alt="Verdict Games mark">
+  <h1>Verdict Games</h1>
+  <p>Find your next game, compare editions and ratings, and keep track of what you play.</p>
+  <p>
+    <a href="https://www.verdict.games/">Open Verdict Games</a> ·
+    <a href="DOCUMENTATION.md">Technical reference</a> ·
+    <a href="docs/performance/evidence.md">Engineering evidence</a>
+  </p>
+  <p>
+    <a href="https://github.com/Yogesh-VG0/VerdictGames/actions/workflows/quality-checks.yml"><img alt="Quality and dependency checks on main" src="https://github.com/Yogesh-VG0/VerdictGames/actions/workflows/quality-checks.yml/badge.svg?branch=main"></a>
+    <a href="https://github.com/Yogesh-VG0/VerdictGames/actions/workflows/security-regression.yml"><img alt="Security and browser regression workflow" src="https://github.com/Yogesh-VG0/VerdictGames/actions/workflows/security-regression.yml/badge.svg?event=pull_request"></a>
+  </p>
 </div>
 
----
+<p align="center">
+  <a href="https://www.verdict.games/"><img src="docs/assets/screenshots/homepage-dark.webp" width="1120" alt="Verdict Games dark homepage with its featured game, catalogue navigation, and release discovery"></a>
+</p>
 
-## Screenshots
+## Explore the catalogue
 
-| Homepage | Trending |
-|----------|----------|
-| ![Homepage](docs/screenshots/homepage-hero.jpg) | ![Trending](docs/screenshots/homepage-trending.jpg) |
-| Cinematic hero carousel with verdict scores | Live momentum tracking with verdict badges |
+- **Discover games.** Search by title or studio, filter and rank the catalogue in Explore, or follow upcoming launches on the release calendar.
+- **Make a pick.** Compare games, browse developer and publisher catalogues, and see related titles, score evidence, Steam activity, and store information where available.
+- **Keep a collection.** Save games in your library, track status and play time, and share reviews or public lists. Private library data and account settings stay behind authentication.
+- **Follow the release cycle.** Find trending, top-rated, anticipated and recently released games, plus curated lists, gaming news and deals.
 
-| Browse & Filter |
-|-----------------|
-| ![Browse](docs/screenshots/browse-page.jpg) |
-| 11 platforms, genre, year, 6 sort modes — 8,200+ games |
+<details>
+<summary>See Explore in light mode</summary>
 
----
+[![Verdict Games Explore in light mode with catalogue filters, sorting and game cards](docs/assets/screenshots/explore-light.webp)](https://www.verdict.games/explore)
 
-## Features
+</details>
 
-### Data & Discovery
-- **8,200+ games** with multi-source data from RAWG, Steam, IGDB, CheapShark, Wikipedia, HowLongToBeat & GX Corner
-- **Auto-discovery** — GitHub Actions discovers trending, new, and top-rated games daily
-- **Multi-source scoring** — Verdict Score combines community reviews, critic ratings, and confidence metrics
-- **Mobile store verification** — confidence-tiered matching against Google Play & App Store
+## Engineering highlights
 
-### Pages & Navigation
-- **Rich game pages** — verdict badges, pros/cons, pricing, trailers, achievements, news, Steam player reviews
-- **Search & filter** — 11 platforms, genre, year, monetization, with full-text + RAWG fallback
-- **Explore** — RAWG-powered curated lists: Most Anticipated, Best of 2025, All-Time Top 250, genre browsing
-- **Game deals** — filterable deals page with store/genre filters, 4 sort modes, powered by GX Corner
-- **Free-to-play** — free games + PS Plus / Game Pass subscription catalogs with tabbed browsing
-- **Release calendar** — merged GX + database data with platform filters and month navigation
-- **Curated lists** — 22 system-curated editorial lists with overlap enforcement and unique thumbnails
-- **Game comparison** — side-by-side comparison with scores, stats, and HLTB data
-- **Cross-navigation** — quick nav bar on deals/free-to-play pages for seamless page switching
+- A matched **cold Recently Added fixture went from six database reads to two**, a 66.7% reduction for that test. Ranked candidate IDs are shared across pages and filters are reapplied during hydration. [Evidence](docs/performance/evidence.md#incumbent-application)
+- The public sitemap returned **11,599 unique canonical URLs** in a production sample on 30 November 2026. The same run verified the apex redirect and anonymous session denial. [Evidence](docs/performance/evidence.md#production-observations)
+- An **archive-based Cloudflare rehearsal** emitted 8,342 game pages and 3,201 developer hubs. Compact output cut the file count from 69,459 to 11,744. The public site continues to run on Vercel. [Evidence](docs/performance/evidence.md#cloudflare-and-portable-catalogue)
 
-### Community & Social
-- **Community reviews** — user reviews with helpful voting + Steam player reviews integration
-- **User profiles** — follow system, activity feed, review/list/library stats
-- **User library** — personal backlog with status tracking (playing / completed / wishlist / dropped / paused)
-
-### Admin & Operations
-- **Admin dashboard** — full game editor, source-specific reingest (RAWG/IGDB), audit log with field-level diffs
-- **Cron pipeline** — GitHub Actions is the canonical recurring scheduler; dashboard/API triggers are manual fallbacks only
-
-### Design
-- **Responsive** — mobile-first with smooth horizontal scroll and native touch support
-- **Dark / Light mode** — OLED-black dark theme with full light mode support
-- **Animations** — Framer Motion scroll-reveal, animated gradient text, cinematic hero transitions
-
----
-
-## Tech Stack
-
-| Layer | Technology |
-|-------|-----------|
-| **Framework** | Next.js 16.1 (App Router, Turbopack) |
-| **Language** | TypeScript 5 (strict mode) |
-| **Styling** | Tailwind CSS v4 — 50+ custom design tokens |
-| **Animation** | Framer Motion 12 |
-| **Database** | Supabase (PostgreSQL 17) — RLS on all 21 tables, 33 migrations |
-| **State** | TanStack React Query 5 |
-| **Icons** | Lucide React |
-| **Data Sources** | RAWG, Steam, IGDB/Twitch, CheapShark, Wikipedia, HLTB, GX Corner |
-| **Hosting** | Vercel (frontend + API) · GitHub Actions (scheduler) |
-| **Analytics** | Vercel Analytics + Speed Insights |
-
----
+<p>
+  <img src="https://img.shields.io/badge/Next.js-App%20Router-111827?logo=nextdotjs&amp;logoColor=white" alt="Next.js App Router">
+  <img src="https://img.shields.io/badge/TypeScript-application-205A93?logo=typescript&amp;logoColor=white" alt="TypeScript application">
+  <img src="https://img.shields.io/badge/Supabase-Auth%20%2B%20Postgres-176B52?logo=supabase&amp;logoColor=white" alt="Supabase Auth and Postgres">
+  <img src="https://img.shields.io/badge/Cloudflare-catalogue%20rehearsal-9A4311?logo=cloudflare&amp;logoColor=white" alt="Cloudflare catalogue rehearsal">
+</p>
 
 ## Architecture
 
-```
-┌─────────────────┐      ┌──────────────────┐      ┌─────────────────┐
-│     Vercel       │─────▶│    Supabase      │◀─────│ GitHub Actions  │
-│   (Next.js 16)   │      │  (PostgreSQL 17)  │      │   (Scheduler)   │
-│  Frontend + API  │      │   RLS + Auth     │      │   8 cron jobs   │
-│  70+ routes      │      │   33 migrations  │      │                 │
-└────────┬─────────┘      └──────────────────┘      └─────────────────┘
-         │                         ▲
-         ▼                         │
-  ┌──────────────────────────────────────────┐
-  │         9 External API Clients           │
-  │                                          │
-  │  RAWG · Steam · IGDB · CheapShark       │
-  │  Wikipedia · HLTB · GX Corner            │
-  │  Google Play · App Store                 │
-  └──────────────────────────────────────────┘
+```mermaid
+flowchart TD
+    Browser["Browser"] --> App["Next.js on Vercel"]
+    App --> DB["Supabase Auth and PostgreSQL"]
+    App --> Providers["IGDB, RAWG, Steam and GX"]
+    Actions["GitHub Actions maintenance"] --> DB
+    Actions --> Providers
 ```
 
----
+Vercel serves the application and handles public caching. Supabase owns the catalogue and private transactions. GitHub Actions runs native maintenance. The staged Cloudflare design uses Worker-first delivery, Static Assets and D1 for certified public data. [Architecture and publication flow](docs/architecture/flows.md)
 
-## Getting Started
+## Run locally
 
-### Prerequisites
+Use **Node.js 24** and **npm 9+**.
 
-- **Node.js** 20.9+
-- **npm** 9+
-- A [Supabase](https://supabase.com) project (free tier works)
-- [RAWG API key](https://rawg.io/apidocs) (free — 20K requests/month)
-- [Twitch/IGDB credentials](https://dev.twitch.tv/console) (free — 4 req/sec)
-
-### Quick Start
-
-```bash
-# 1. Clone & install
+```sh
 git clone https://github.com/Yogesh-VG0/VerdictGames.git
 cd VerdictGames
-npm install
-
-# 2. Configure environment
-cp .env.example .env.local
-# Fill in: NEXT_PUBLIC_SUPABASE_URL, NEXT_PUBLIC_SUPABASE_ANON_KEY,
-#          SUPABASE_SERVICE_ROLE_KEY, SUPABASE_DB_URL, RAWG_API_KEY
-# Optional: TWITCH_CLIENT_ID, TWITCH_CLIENT_SECRET, STEAM_API_KEY, CRON_SECRET
-
-# 3. Bootstrap the database from ordered migrations
-node scripts/apply-schema.mjs
-
-# 4. Start dev server
+npm ci --ignore-scripts
 npm run dev
-
-# 5. Seed initial data
-node scripts/ingest-full-library.mjs     # ~300 curated games
-node scripts/seed-flags.mjs              # Set trending/featured flags
-node scripts/seed-curated-lists.mjs      # Create the full 22 system-curated lists
 ```
 
-### Scheduler Jobs (GitHub Actions)
+Open [localhost:3000](http://localhost:3000). The app can start without credentials. For populated catalogue pages and account flows, configure an isolated Supabase instance and copy [the environment template](.env.example) to `.env.local`. [Local setup and checks](docs/development/local.md)
 
-`.github/workflows/scheduled-maintenance.yml` is the recurring scheduler authority. `vercel.json` intentionally leaves cron schedules disabled, and the admin dashboard only exposes manual fallback runs for lightweight jobs. Standard GitHub-hosted runners are free for this public repository.
+| Path | What you’ll find |
+| --- | --- |
+| [`src/app/`](src/app) | Pages, metadata and API routes |
+| [`src/lib/`](src/lib) | Catalogue queries, ranking, caching, providers and Auth |
+| [`supabase/`](supabase) | Local configuration, migrations and policies |
+| [`scripts/`](scripts) | Ingestion, maintenance and verification |
+| [`ops/`](ops) | Staged public catalogue and scheduler tooling |
+| [`.github/workflows/`](.github/workflows) | Quality, security and native maintenance workflows |
 
-| Job | Frequency | Purpose |
-|-----|-----------|---------|
-| `refresh-trending` | Every 6 hours | Refresh Steam player counts, snapshots, momentum, and trending flags |
-| `re-enrich` | Every 12 hours | Re-enrich stale game data |
-| `seed-curated-lists` | Daily | Refresh editorial list content |
-| `discover-standard` | Daily | Discover new games from RAWG |
-| `backfill-games` | Daily | Backfill historical game data with a persisted checkpoint |
-| `backfill-mobile-android` | Weekly | Verify Google Play listings |
-| `backfill-mobile-ios` | Weekly | Verify App Store listings |
-| `discover-deep` | Weekly | Run extended RAWG discovery with an independent interval guard |
+## Project status
 
-Add the repository Actions secrets described in [BACKEND_SETUP.md](./BACKEND_SETUP.md), then use **Actions → Scheduled maintenance → Run workflow** for the first immediate player-count refresh.
+The live service uses Vercel and Supabase. Catalogue capture, D1 publication, the durable sitemap reader and the external scheduler each have separate activation requirements. The project targets **$0/month in infrastructure service charges**. [Deployment status](DOCUMENTATION.md#production-status) · [Decision history](docs/architecture/decisions.md)
 
----
-
-## Project Structure
-
-```
-src/
-├── app/                        # Next.js App Router
-│   ├── page.tsx                # Homepage (hero carousel, 11 sections)
-│   ├── admin/                  # Admin dashboard (games, reviews, users, audit)
-│   ├── api/                    # 70+ REST API routes
-│   │   ├── admin/              # Protected admin endpoints (21 routes)
-│   │   ├── cron/               # Manual fallback cron endpoints (3 routes)
-│   │   ├── games/              # Game data + deals/news/achievements
-│   │   ├── gx/                 # GX Corner proxy (8 feeds)
-│   │   └── ...                 # auth, search, reviews, lists, profile, etc.
-│   ├── game/[slug]/            # Game detail (richest page)
-│   ├── search/                 # Browse with 5 filter types
-│   ├── explore/                # RAWG curated lists (5 tabs)
-│   ├── calendar/               # Release calendar with merged month snapshots
-│   ├── deals/                  # Game deals (GX Corner, filterable grid)
-│   ├── free-to-play/           # Free games + subscription catalogs
-│   ├── compare/                # Side-by-side game comparison
-│   └── ...                     # reviews, lists, library, profile, settings
-│
-├── components/                 # 48 React components
-│   ├── ui/                     # Primitives (ScoreRing, FilterChips, Skeleton, etc.)
-│   ├── HeroCarousel.tsx        # Cinematic auto-advancing hero
-│   ├── GameCard.tsx            # Default + spotlight variants
-│   ├── GXPageNav.tsx           # Cross-navigation (Home/Deals/Free/Explore)
-│   └── ...                     # ReviewCard, SteamReviews, AuthModal, etc.
-│
-├── lib/
-│   ├── external/               # 9 API clients (RAWG, Steam, IGDB, etc.)
-│   ├── services/               # Ingestion, homepage, search, calendar, GX feeds
-│   ├── supabase/               # Database client + typed schema
-│   ├── db/                     # Row mappers, column selections
-│   └── utils/                  # Scoring, quality, trending, media readiness, public safety
-│
-├── hooks/                      # useAuth, useTheme
-│
-scripts/                        # 35 Node.js CLI scripts
-supabase/                       # Derived schema snapshot + 33 ordered migrations
-```
-
----
-
-## Scoring Algorithm
-
-> **Verdict Scoring v2** — a multi-signal composite score (0–100)
-
-```
-verdictScore = communityScore × 0.5 + criticScore × 0.3 + confidence × 20
-```
-
-| Signal | Weight | Source |
-|--------|--------|--------|
-| **Community Score** | 50% | Wilson Lower Bound of Steam positive/total reviews |
-| **Critic Score** | 30% | Average of IGDB rating + RAWG Metacritic |
-| **Confidence Bonus** | 20% | Up to 20 pts from review volume, source coverage, critic availability |
-
-| Score Range | Verdict Label |
-|-------------|---------------|
-| 90 – 100 | **MUST PLAY** |
-| 75 – 89 | **WORTH IT** |
-| 50 – 74 | **MIXED** |
-| 0 – 49 | **SKIP** |
-| Future / Provisional | **COMING SOON** |
-
----
-
-## Documentation
-
-| Document | Description |
-|----------|-------------|
-| [**DOCUMENTATION.md**](./DOCUMENTATION.md) | Full technical docs — every file, API route, database table, component, and algorithm |
-| [**BACKEND_SETUP.md**](./BACKEND_SETUP.md) | Supabase + GitHub Actions deployment guide with all env vars, migrations, and admin setup |
-
----
-
-## License
-
-This is a personal project. All game titles, trademarks, and copyrights belong to their respective owners.
+Game metadata and imagery are attributed in the product to their respective providers and rights holders.
