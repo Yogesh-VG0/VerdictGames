@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { assembleCampaignProjection, openCampaignJournal, runCampaignPage, withCampaignLock } from './public-capture-campaign.mjs';
 import { assertReadResourceBudget } from './source-read-admission.mjs';
+import { assertCatalogueMaintenanceTriggers } from '../../../scripts/lib/guarded-catalogue-write.mjs';
 
 const a = '00000000-0000-4000-8000-000000000001';
 const b = '00000000-0000-4000-8000-000000000002';
@@ -80,4 +81,20 @@ test('a changed authority halts the campaign without advancing its checkpoint', 
   f.tick();
   assert.equal((await f.run(async () => assert.fail('No source connection'))).outcome, 'halted');
   assert.equal(f.journal.load().start, '10');
+});
+
+test('incumbent maintenance accepts disabled staged triggers after rollback while original triggers stay required', () => {
+  const flag = process.env.CATALOGUE_SOURCE_MUTATION_GUARD;
+  const rows = [{ tgname: 'original', tgenabled: 'O' }, { tgname: 'guarded_game_update', tgenabled: 'D' },
+    { tgname: 'dirty_projected_games_update', tgenabled: 'D' }];
+  try {
+    delete process.env.CATALOGUE_SOURCE_MUTATION_GUARD;
+    assert.doesNotThrow(() => assertCatalogueMaintenanceTriggers(rows, ['original']));
+    assert.throws(() => assertCatalogueMaintenanceTriggers(rows.slice(1), ['original']), /unexpected or missing/);
+    process.env.CATALOGUE_SOURCE_MUTATION_GUARD = '1';
+    assert.throws(() => assertCatalogueMaintenanceTriggers(rows, ['original']), /unexpected or missing/);
+  } finally {
+    if (flag === undefined) delete process.env.CATALOGUE_SOURCE_MUTATION_GUARD;
+    else process.env.CATALOGUE_SOURCE_MUTATION_GUARD = flag;
+  }
 });
