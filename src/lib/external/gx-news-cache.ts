@@ -1,0 +1,36 @@
+import { unstable_cache } from "next/cache";
+import { gxFetchWithCache } from "@/lib/external/gx-cache";
+import { getGXNewsFeed, getGXPopularNews } from "@/lib/external/gxcorner";
+import { boundedHomepageRead } from "@/lib/services/homepage-budget";
+
+const hour = 60 * 60 * 1000;
+const fetchers = { news_feed: getGXNewsFeed, news_popular: getGXPopularNews };
+
+class NewsProviderUnavailable extends Error {}
+
+const cachedNews = unstable_cache(async (key: keyof typeof fetchers) => {
+  try {
+    const data = await boundedHomepageRead(3500, fetchers[key]);
+    if (data.length === 0) throw new NewsProviderUnavailable();
+    return { data, fetchedAt: Date.now() };
+  } catch {
+    throw new NewsProviderUnavailable("GX news is unavailable");
+  }
+}, ["verdict-games-public-gx-news-v1"], { revalidate: 60 * 60, tags: ["public-gx-news"] });
+
+export async function loadPublicGXNews(key: keyof typeof fetchers) {
+  let skipRepeatFetch = false;
+  try {
+    const result = await boundedHomepageRead(4250, () => cachedNews(key));
+    const age = Date.now() - result.fetchedAt;
+    if (age >= 0 && age < 2 * hour) {
+      return { data: result.data, source: "data-cache" as const };
+    }
+  } catch (error) {
+    skipRepeatFetch = error instanceof NewsProviderUnavailable;
+  }
+
+  // The previous durable cache remains the recovery path for stale or missing data.
+  const fetcher = skipRepeatFetch ? async () => { throw new NewsProviderUnavailable(); } : fetchers[key];
+  return gxFetchWithCache(key, fetcher, hour);
+}

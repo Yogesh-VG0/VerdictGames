@@ -1,6 +1,5 @@
 import { jsonError, jsonOk } from "@/lib/api/response";
-import { getGXNewsFeed } from "@/lib/external/gxcorner";
-import { gxFetchWithCache } from "@/lib/external/gx-cache";
+import { loadPublicGXNews } from "@/lib/external/gx-news-cache";
 import {
   GX_NEWS_API_CACHE_CONTROL,
 } from "@/lib/services/gx-feeds";
@@ -10,11 +9,7 @@ import { isRelevantGamingHeadline } from '@/lib/utils/news-relevance';
 export const dynamic = "force-dynamic";
 
 export async function GET() {
-  const { data: raw, source } = await gxFetchWithCache(
-    "news_feed",
-    getGXNewsFeed,
-    1 * 60 * 60 * 1000 // 1 hour stale TTL
-  );
+  const { data: raw, source } = await loadPublicGXNews("news_feed");
   if (source === "empty") {
     return jsonError("Gaming news is temporarily unavailable.", 503);
   }
@@ -27,5 +22,7 @@ export async function GET() {
     publisherFavicon: a.publisher_favicon,
     related: a.related,
   }));
-  return jsonOk(news, 200, { cacheControl: GX_NEWS_API_CACHE_CONTROL });
+  const response = jsonOk(news, 200, { cacheControl: GX_NEWS_API_CACHE_CONTROL });
+  response.headers.set("x-verdict-news-source", source === "data-cache" ? "data-cache-path" : "durable-fallback");
+  return response;
 }
