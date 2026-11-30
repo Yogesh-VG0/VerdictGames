@@ -94,3 +94,45 @@ export async function readDirtyPublicProjection(sql, start) {
   const tail = await readDirtyPublicProjectionPage(sql, first);
   return tail?.complete && !tail.ids.length ? first : null;
 }
+
+/** A rolling bootstrap stages candidates only. A complete settled dirty replay closes the generation. */
+export async function readCampaignProjectionPage(sql, { phase, start, cutoff, cursor, sourceBinding, limit = 25 }) {
+  assert.ok(validSourceBinding(sourceBinding) && ["scan", "repair"].includes(phase) && limit === 25 &&
+    /^[1-9]\d{0,19}$/.test(start), 'Invalid campaign source');
+  return sql.begin("isolation level repeatable read read only", async tx => {
+    await tx`SET LOCAL transaction_timeout = '4500ms'`;
+    await tx`SET LOCAL statement_timeout = '1500ms'`;
+    await tx`SET LOCAL lock_timeout = '250ms'`;
+    await tx`SET LOCAL timezone = 'UTC'`;
+    await tx`SET LOCAL ROLE catalogue_projection_reader`;
+    const [source] = await tx`SELECT catalogue_dirty.settled_before()::text AS settled,
+      catalogue_dirty.matches_source_authority(${sourceBinding.projectRef}::text, ${sourceBinding.authority}::uuid) AS matched`;
+    assert.ok(source?.matched === true && BigInt(source.settled) >= BigInt(start), 'Campaign source authority or cutoff changed');
+    if (phase === "scan") {
+      const after = cursor === null ? tx`` : tx`WHERE id > ${cursor}::uuid`;
+      const rows = await tx`SELECT to_jsonb(public_row) AS game FROM (
+        SELECT ${tx(currentPublicGameColumns)} FROM public.games ${after} ORDER BY id LIMIT ${limit}
+      ) AS public_row`;
+      const games = rows.map(row => projectCurrentPublicGame(row.game)).filter(Boolean);
+      return { phase, start, cursor: rows.at(-1)?.game.id ?? cursor, complete: rows.length < limit,
+        ids: rows.map(row => row.game.id), games, ...await readDependents(tx, games) };
+    }
+    const before = cutoff ?? source.settled;
+    if (before === start) return null;
+    const keyPage = await readDirtyCataloguePage(createDirtyCatalogueReader(tx), { start, before, cursor, limit });
+    const ids = keyPage.gameIds;
+    const rows = ids.length ? await tx`SELECT to_jsonb(public_row) AS game FROM (
+      SELECT ${tx(currentPublicGameColumns)} FROM public.games WHERE id IN ${tx(ids)} ORDER BY id
+    ) AS public_row` : [];
+    const games = rows.map(row => projectCurrentPublicGame(row.game)).filter(Boolean);
+    const dependents = await readDependents(tx, games);
+    let sourceHead = null;
+    if (keyPage.complete) {
+      const [closing] = await tx`SELECT catalogue_dirty.projection_fenced(${before}::xid8) AS fenced,
+        catalogue_source.read_publication_head()::text AS head`;
+      if (closing?.fenced === true) sourceHead = closing.head;
+    }
+    return { phase, start, before, cursor: keyPage.cursor, complete: keyPage.complete, sourceHead,
+      ids, games, ...dependents };
+  });
+}

@@ -37,7 +37,7 @@ $capture$;
 REVOKE ALL ON FUNCTION catalogue_dirty.record_game_key() FROM PUBLIC, anon, authenticated, service_role;
 
 -- Compare the explicit public projection, including ranking and classification.
--- updated_at alone is bookkeeping and cannot dirty a game.
+-- A rolling bootstrap certifies the projected bytes, including updated_at.
 DO $triggers$
 DECLARE
   game_fields text[] := ARRAY[
@@ -48,7 +48,7 @@ DECLARE
     'players_updated_at','momentum','trending','featured','is_featured_manual','is_trending_manual',
     'is_provisional','release_status','community_score','critic_score','score_source','user_score',
     'steam_rating_label','rawg_metacritic','rawg_rating','steam_app_id','created_at','description',
-    'rawg_id','igdb_id','franchise','explore_primary_safe','explore_early_access','is_adult',
+    'rawg_id','igdb_id','franchise','explore_primary_safe','explore_early_access','is_adult','updated_at',
     'screenshots','performance_notes','monetization_notes','steam_url','play_store_url','igdb_url','igdb_rating',
     'pros','cons','media_source','trailer_url','trailer_thumbnail','wikipedia_url','wikipedia_excerpt',
     'website_url','metacritic_url','reddit_url','enrichment_sources','hltb_main','hltb_extras','hltb_completionist'];
@@ -67,7 +67,7 @@ BEGIN
       'public.mobile_store_listings'::regclass) AND NOT relrowsecurity) THEN
     RAISE EXCEPTION 'Current projection requires RLS on all source tables';
   END IF;
-  EXECUTE format('GRANT SELECT (%s, updated_at) ON public.games TO catalogue_projection_reader', update_columns);
+  EXECUTE format('GRANT SELECT (%s) ON public.games TO catalogue_projection_reader', update_columns);
 END;
 $triggers$;
 GRANT USAGE ON SCHEMA public TO catalogue_projection_reader;

@@ -9,6 +9,33 @@ const ceilings = { swapIn: 200, swapOut: 180, faults: 140, ioWait: 5, readMiB: 8
 const tolerances = { swapIn: 20, swapOut: 20, faults: 15, ioWait: 1, readMiB: 1, writeMiB: 0.5 };
 const counterNames = { swapIn: 'node_vmstat_pswpin', swapOut: 'node_vmstat_pswpout', faults: 'node_vmstat_pgmajfault' };
 
+function resourceError(counter, measured, limit, reason = 'Read admission rejected') {
+  return Object.assign(new Error(`${reason} ${counter}: ${measured} (ceiling ${limit})`), { counter, measured, limit });
+}
+
+export function assertReadResourceBudget(interval, baseline) {
+  for (const [counter, ceiling] of Object.entries(ceilings)) {
+    const limit = baseline ? Math.min(ceiling, baseline[counter] + tolerances[counter]) : ceiling;
+    const measured = interval[counter];
+    if (!Number.isFinite(measured) || measured < 0 || measured > limit) {
+      throw resourceError(counter, measured, limit);
+    }
+  }
+}
+
+export async function runPacedRead({ sample, admit, read, pause }) {
+  let baseline;
+  const observer = createPacedHostObserver({ initial: await sample(), sample, pause,
+    validate: interval => assertReadResourceBudget(interval, baseline) });
+  await observer.awaitRefresh();
+  const first = await observer.awaitRefresh();
+  const second = await observer.awaitRefresh();
+  baseline = Object.fromEntries(Object.keys(ceilings).map(counter => [counter, Math.max(first[counter], second[counter])]));
+  await admit();
+  const page = await read();
+  return { page, telemetry: { first, second, after: await observer.awaitRefresh() } };
+}
+
 export function assertReadPilotApproval(approval, expected, now = Date.now()) {
   const start = Date.parse(approval?.start);
   const expires = Date.parse(approval?.expires);
@@ -91,13 +118,18 @@ export function createPacedHostObserver({ initial, sample, validate, pause = () 
   async function observe() {
     const next = await sample();
     const clientSeconds = (next.at - previous.at) / 1000;
-    assert.ok(Number.isFinite(clientSeconds) && clientSeconds >= 0 && clientSeconds <= maxRefreshGapMs / 1000,
-      'No fresh host snapshot within 75 seconds');
+    if (!Number.isFinite(clientSeconds) || clientSeconds < 0 || clientSeconds > maxRefreshGapMs / 1000) {
+      throw resourceError('hostRefreshGapSeconds', clientSeconds, 75, 'No fresh host snapshot within 75 seconds');
+    }
     const changes = hostCounterChanges(previous, next);
     if (changes.unchanged) return null;
     const hostSeconds = changes.elapsedByCore.reduce((total, value) => total + value, 0) / changes.elapsedByCore.length;
-    assert.ok(hostSeconds >= 25 && hostSeconds <= 75 && changes.elapsedByCore.every(value => Math.abs(value - hostSeconds) <= 3) &&
-      (!anchored || Math.abs(hostSeconds - clientSeconds) <= 20), 'Host CPU clocks did not agree on a fresh interval');
+    if (!(hostSeconds >= 25 && hostSeconds <= 75)) throw resourceError('hostIntervalSeconds', hostSeconds, 75);
+    const divergence = Math.max(...changes.elapsedByCore.map(value => Math.abs(value - hostSeconds)));
+    if (divergence > 3) throw resourceError('hostCpuCoreDivergenceSeconds', divergence, 3);
+    if (anchored && Math.abs(hostSeconds - clientSeconds) > 20) {
+      throw resourceError('hostClientClockDivergenceSeconds', Math.abs(hostSeconds - clientSeconds), 20);
+    }
     const result = { hostSeconds, ...changes.rates(hostSeconds) };
     validate(result);
     previous = next;
