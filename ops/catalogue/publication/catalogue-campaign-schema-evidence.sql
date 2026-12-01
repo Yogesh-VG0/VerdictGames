@@ -24,7 +24,7 @@ SELECT jsonb_build_object(
   'reservedSchemas', (SELECT coalesce(jsonb_agg(nspname ORDER BY nspname), '[]'::jsonb) FROM pg_catalog.pg_namespace
     WHERE nspname IN ('catalogue_source','catalogue_dirty','catalogue_mutation')),
   'reservedRoles', (SELECT coalesce(jsonb_agg(rolname ORDER BY rolname), '[]'::jsonb) FROM pg_catalog.pg_roles
-    WHERE rolname IN ('catalogue_projection_reader','catalogue_projection_capture','catalogue_mutation_bridge','catalogue_mutation_automation')),
+    WHERE rolname IN ('catalogue_projection_reader','catalogue_projection_capture','catalogue_mutation_bridge','catalogue_mutation_automation','catalogue_mutation_worker')),
   'reservedRpcs', (SELECT coalesce(jsonb_agg(proname ORDER BY proname), '[]'::jsonb) FROM pg_catalog.pg_proc
     JOIN pg_catalog.pg_namespace ns ON ns.oid=pronamespace WHERE ns.nspname='public'
     AND proname IN ('apply_reserved_catalogue_ingest','read_certified_sitemap'))

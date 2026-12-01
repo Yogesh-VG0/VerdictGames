@@ -22,6 +22,16 @@ export function validateCampaign(approval) {
   'Invalid reviewed catalogue campaign');
 }
 
+export function validateSinglePagePilot(approval) {
+  const { operation, binding, start, from, until, rollbackReceiptSha256, journal, studio } = approval;
+  assert.ok(operation === 'paced-public-catalogue-single-page-v1' && validSourceBinding(binding) && xid.test(start) &&
+    hash.test(rollbackReceiptSha256) && typeof journal === 'string' && journal.length > 0 &&
+    Number.isFinite(studio?.diskIoBalance) && studio.diskIoBalance >= 25 && studio.diskIoBalance <= 100 &&
+    Date.parse(studio.observedAt) <= Date.parse(from) && Date.parse(studio.observedAt) >= Date.parse(from) - 5 * minute &&
+    Date.parse(until) > Date.parse(from) && Date.parse(until) - Date.parse(from) <= 15 * minute,
+  'Invalid reviewed single-page pilot');
+}
+
 export function openCampaignJournal(path, key, approvalSha256) {
   assert.ok(Buffer.isBuffer(key) && key.length === 32 && hash.test(approvalSha256), 'Invalid campaign journal key or approval');
   const aad = Buffer.from(`verdict-catalogue-campaign-v1:${approvalSha256}`);
@@ -113,6 +123,29 @@ function applyPage(state, page, limit) {
       state.phase = 'awaiting-certification';
     }
   }
+}
+
+/** A spent pilot remains spent after a crash or any admission failure. */
+export async function runSinglePagePilot({ approval, journal, runRead, now = Date.now }) {
+  validateSinglePagePilot(approval);
+  const time = now();
+  const until = Date.parse(approval.until);
+  assert.ok(time >= Date.parse(approval.from) && time + 6 * minute <= until, 'Pilot window is closed or too short');
+  assert.equal(journal.load(), null, 'This single-page approval has already been spent');
+  journal.save({ state: 'spent', at: new Date(time).toISOString(), publishable: false });
+  const state = initialState(approval.start);
+  const { page, measurement, telemetry } = await runRead({
+    phase: 'scan', start: state.start, cutoff: null, cursor: null, sourceBinding: approval.binding, limit: 25,
+  }, until);
+  assert.ok(now() <= until && page?.ids?.length === 25 && Number.isFinite(measurement?.transactionRoundTripMs) &&
+    measurement.transactionRoundTripMs >= 0 && measurement.transactionRoundTripMs < 5000,
+  'Pilot needs a full 25-UUID page and timely verification');
+  applyPage(state, page, 25);
+  const receipt = { state: 'checkpointed', at: new Date(now()).toISOString(), ids: page.ids.length,
+    visible: page.games.length, bytes: Buffer.byteLength(JSON.stringify(page)), ...measurement, telemetry,
+    publishable: false };
+  journal.save({ ...receipt, page });
+  return receipt;
 }
 
 /** Owner authorization covers the campaign. Debit the daily budget before the first network sample. */

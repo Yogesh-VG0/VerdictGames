@@ -3,8 +3,9 @@ import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { assembleCampaignProjection, openCampaignJournal, runCampaignPage, withCampaignLock } from './public-capture-campaign.mjs';
-import { assertReadResourceBudget } from './source-read-admission.mjs';
+import { assembleCampaignProjection, openCampaignJournal, runCampaignPage, runSinglePagePilot,
+  validateCampaign, withCampaignLock } from './public-capture-campaign.mjs';
+import { assertPilotMemory, assertReadResourceBudget } from './source-read-admission.mjs';
 import { assertCatalogueMaintenanceTriggers } from '../../../scripts/lib/guarded-catalogue-write.mjs';
 
 const a = '00000000-0000-4000-8000-000000000001';
@@ -86,17 +87,56 @@ test('a changed authority halts the campaign without advancing its checkpoint', 
 test('incumbent maintenance accepts disabled staged triggers after rollback while original triggers stay required', () => {
   const flag = process.env.CATALOGUE_SOURCE_MUTATION_GUARD;
   const rows = [{ tgname: 'original', tgenabled: 'O' }, { tgname: 'guarded_game_update', tgenabled: 'D' },
-    { tgname: 'dirty_projected_games_update', tgenabled: 'D' }];
+    { tgname: 'dirty_projected_games_update', tgenabled: 'D' }, { tgname: 'catalogue_capture_game_update', tgenabled: 'O' }];
   try {
     delete process.env.CATALOGUE_SOURCE_MUTATION_GUARD;
     assert.doesNotThrow(() => assertCatalogueMaintenanceTriggers(rows, ['original']));
     assert.throws(() => assertCatalogueMaintenanceTriggers(rows.slice(1), ['original']), /unexpected or missing/);
     process.env.CATALOGUE_SOURCE_MUTATION_GUARD = '1';
     assert.throws(() => assertCatalogueMaintenanceTriggers(rows, ['original']), /unexpected or missing/);
+    const guarded = ['guarded_game_update', 'guarded_game_delete', 'guarded_game_truncate', 'preserve_game_slug_ownership'];
+    assert.doesNotThrow(() => assertCatalogueMaintenanceTriggers([
+      rows[0], rows.at(-1), ...guarded.map(tgname => ({ tgname, tgenabled: 'O' })),
+    ], ['original']));
   } finally {
     if (flag === undefined) delete process.env.CATALOGUE_SOURCE_MUTATION_GUARD;
     else process.env.CATALOGUE_SOURCE_MUTATION_GUARD = flag;
   }
+});
+
+test('single-page approval saves one encrypted private page and cannot resume a campaign', async () => {
+  const f = fixture();
+  const scoped = { ...approval, operation: 'paced-public-catalogue-single-page-v1', journal: f.path,
+    from: '2026-12-01T00:00:00Z', until: '2026-12-01T00:15:00Z',
+    studio: { diskIoBalance: 99, observedAt: '2026-12-01T00:00:00Z' } };
+  assert.throws(() => validateCampaign(scoped));
+  const ids = Array.from({ length: 25 }, (_, i) => a.slice(0, -4) + String(i + 1).padStart(4, '0'));
+  const now = () => Date.parse('2026-12-01T00:01:00Z');
+  const run = (journal, runRead) => runSinglePagePilot({ approval: scoped, journal, runRead, now });
+  const result = await run(f.journal, async ({ limit, cursor }) => {
+    assert.equal(limit, 25);
+    assert.equal(cursor, null);
+    assert.equal(f.journal.load().state, 'spent');
+    return { page: page('scan', '10', ids, [game(a, 'private-page-content')]),
+      measurement: { transactionRoundTripMs: 40 }, telemetry: { first: {}, second: {}, after: {} } };
+  });
+  assert.equal(result.publishable, false);
+  assert.equal(result.ids, 25);
+  assert.equal(result.page, undefined);
+  assert.ok(!readFileSync(f.path).includes(Buffer.from('private-page-content')));
+  await assert.rejects(run(f.journal, () => assert.fail('No duplicate read')), /already been spent/);
+  const failed = fixture();
+  await assert.rejects(run(failed.journal, async () => { throw new Error('Post-read telemetry failed'); }), /telemetry/);
+  assert.deepEqual(failed.journal.load(), { state: 'spent', at: new Date(now()).toISOString(), publishable: false });
+  await assert.rejects(run(failed.journal, () => assert.fail('No retry after telemetry failure')), /already been spent/);
+});
+
+test('pilot fails closed on severe, duplicate, or missing memory evidence', () => {
+  const total = 'node_memory_MemTotal_bytes 426196992\n';
+  assert.doesNotThrow(() => assertPilotMemory(total + 'node_memory_Committed_AS_bytes{instance="db"} 1.16e9\n'));
+  assert.throws(() => assertPilotMemory(total + 'node_memory_Committed_AS_bytes 1.42e9\n'), /memory/);
+  assert.throws(() => assertPilotMemory(total + total + 'node_memory_Committed_AS_bytes 1.16e9\n'), /memory/);
+  assert.throws(() => assertPilotMemory(total), /memory/);
 });
 
 test('pilot checkpoints two full pages per size and stops after six shared-budget attempts', async () => {
