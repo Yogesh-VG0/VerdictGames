@@ -30,6 +30,14 @@ The reader takes its connection from `VERDICT_OFFLINE_RESTORE_URL` and accepts e
 
 The historical local rehearsal indexed 8,342 games, 76,367 facets and 48,697 observations with zero foreign-key violations. It passed detail, developer, search and Browse smoke checks. The catalogue sitemap contained 8,342 game URLs and 3,201 developer URLs. Two separate reads also matched against a small synthetic PostgreSQL 17.12 restore.
 
+### Bounded hosted fallback
+
+After ingress and scheduler readback, the fallback in `read-frozen-catalogue.mjs` opens a temporary PostgreSQL snapshot lease. It holds NOWAIT SHARE locks on the reviewed catalogue relations and writes no source data. This is an additional check on the writer freeze. Verify a reachable ingress rollback before opening the lease. One extraction connection imports that immutable snapshot in short read-only transactions. Each page rechecks the exact holder and table locks. The source host must pass one advancing resource interval before the read and an advancing interval before sealing. This procedure uses no persistent source migration or background capture.
+
+Run `hold FREEZE-RECEIPT.json FREEZE-SHA256 LEASE.json` in a separate terminal, then run `read LEASE.json LEASE-SHA256 ENCRYPTED-DIRECTORY` from a second terminal. Supply the reviewed direct TLS source connection and CA, protected snapshot key and Metrics API credential through the process environment. The private evidence file must record the verified maintenance response, direct API denial, suspended schedulers and reachable restore procedure. The lease lasts at most 15 minutes, with a client release marker immediately after a successful seal. Release failed work promptly on rollback. A reader restart can resume sealed pages only within the same live lease. A new lease uses a new journal.
+
+After release, run `materialize LEASE.json LEASE-SHA256 ENCRYPTED-DIRECTORY REVIEWED-ALIASES.json NEW-PRIVATE-OUTPUT.json` twice, sequentially, for off-host comparison and staging. Keep the raw projections in private storage. This avoids a second production graph scan.
+
 ## Production execution scope
 
 1. **Prepare.** Confirm the bounded public snapshot method, recovery route and retention of the incumbent private backend. Save the Vercel release, domain bindings, writer privileges and scheduler ownership. Prepare an inactive D1 destination and reserve quota for import, readback and retry of recoverable transport failures. Preserve the historical D1 archive. Fit the final import and verification into the planned downtime before closing public traffic.

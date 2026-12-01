@@ -6,6 +6,19 @@ import { currentPublicGameColumns } from "../database/public-catalogue-projectio
 
 const maxPageBytes = 2_000_000;
 const maxCaptureBytes = 120 * 1024 ** 2;
+export const cataloguePageSizes = { games: 48, players: 400, mobile: 200 };
+
+export function readOfflineCataloguePage(tx, dataset, after) {
+  const cursor = after === null ? tx`` : tx`AND id > ${after}::uuid`;
+  if (dataset === "games") return tx`SELECT pg_catalog.to_jsonb(public_game) AS game FROM (
+    SELECT ${tx(currentPublicGameColumns)} FROM public.games WHERE true ${cursor} ORDER BY id LIMIT 48
+  ) AS public_game`;
+  if (dataset === "players") return tx`SELECT id, game_id, recorded_at::text, player_count FROM public.player_snapshots
+    WHERE true ${cursor} ORDER BY id LIMIT 400`;
+  assert.equal(dataset, "mobile", "Unknown offline catalogue dataset");
+  return tx`SELECT id, game_id, store, is_verified FROM public.mobile_store_listings
+    WHERE is_verified ${cursor} ORDER BY id LIMIT 200`;
+}
 
 export function assertOfflineConnection(value) {
   const url = new URL(value);
@@ -48,15 +61,12 @@ export async function readOfflineCatalogue(sql, { commit, freezeReceiptSha256, a
     await tx`SET LOCAL statement_timeout = '1500ms'`;
     await tx`SET LOCAL transaction_timeout = '120s'`;
     await tx`SET LOCAL timezone = 'UTC'`;
-    const games = await pages(48, after => tx`SELECT pg_catalog.to_jsonb(public_game) AS game FROM (
-      SELECT ${tx(currentPublicGameColumns)} FROM public.games
-      ${after === null ? tx`` : tx`WHERE id > ${after}::uuid`} ORDER BY id LIMIT 48
-    ) AS public_game`, item => item.game.id, item => item.game);
-    const players = await pages(400, after => tx`SELECT id, game_id, recorded_at::text, player_count FROM public.player_snapshots
-      ${after === null ? tx`` : tx`WHERE id > ${after}::uuid`} ORDER BY id LIMIT 400`, row => row.id, row => row);
-    const rawStores = await pages(200, after => tx`SELECT id, game_id, store, is_verified FROM public.mobile_store_listings
-      WHERE is_verified ${after === null ? tx`` : tx`AND id > ${after}::uuid`} ORDER BY id LIMIT 200`,
-    row => row.id, ({ game_id, store, is_verified }) => ({ game_id, store, is_verified }));
+    const games = await pages(cataloguePageSizes.games, after => readOfflineCataloguePage(tx, "games", after),
+      item => item.game.id, item => item.game);
+    const players = await pages(cataloguePageSizes.players, after => readOfflineCataloguePage(tx, "players", after),
+      row => row.id, row => row);
+    const rawStores = await pages(cataloguePageSizes.mobile, after => readOfflineCataloguePage(tx, "mobile", after),
+      row => row.id, ({ game_id, store, is_verified }) => ({ game_id, store, is_verified }));
     const mobile = [...new Map(rawStores.map(row => [row.game_id + "/" + row.store, row])).values()];
     return { games, players, aliases, mobile };
   });
