@@ -15,6 +15,10 @@ BEGIN
     ALTER ROLE catalogue_projection_capture NOLOGIN;
     REVOKE catalogue_projection_reader FROM catalogue_projection_capture;
   END IF;
+  IF EXISTS (SELECT FROM pg_catalog.pg_roles WHERE rolname = 'catalogue_mutation_worker') THEN
+    ALTER ROLE catalogue_mutation_worker NOLOGIN;
+    REVOKE catalogue_mutation_bridge FROM catalogue_mutation_worker;
+  END IF;
   IF to_regclass('catalogue_dirty.source_authority') IS NOT NULL THEN
     UPDATE catalogue_dirty.source_authority SET authority = gen_random_uuid() WHERE singleton;
   END IF;

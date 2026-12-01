@@ -1,22 +1,28 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { existsSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
-import { dirname, sep } from 'node:path';
+import { basename, dirname, isAbsolute, join, sep } from 'node:path';
 import { setTimeout as pause } from 'node:timers/promises';
 import postgres from 'postgres';
 import { readSupabaseHostMetrics } from '../../../scripts/lib/supabase-host-metrics.mjs';
 import { assembleCampaignProjection, campaignWindowMs, openCampaignJournal, reopenCampaign, runCampaignPage,
-  validateCampaign, withCampaignLock } from './public-capture-campaign.mjs';
+  runSinglePagePilot, validateCampaign, validateSinglePagePilot, withCampaignLock } from './public-capture-campaign.mjs';
 import { readCampaignProjectionPage } from './read-dirty-public-projection.mjs';
-import { readHostSample, runPacedRead } from './source-read-admission.mjs';
+import { assertPilotMemory, readHostSample, runPacedRead } from './source-read-admission.mjs';
 
-const [command, approvalPath, expectedDigest, journalPath, output] = process.argv.slice(2);
-assert.ok(['window', 'watch', 'assemble', 'reconcile', 'materialize'].includes(command) && journalPath && /^[a-f0-9]{64}$/.test(expectedDigest ?? ''),
-  'Usage: capture-public-campaign.mjs window|watch|reconcile|assemble|materialize approval.json approval-sha256 journal.enc [output]');
+const [command, approvalPath, expectedDigest, journalArg, output] = process.argv.slice(2);
+assert.ok(['single-page', 'window', 'watch', 'assemble', 'reconcile', 'materialize'].includes(command) && journalArg && /^[a-f0-9]{64}$/.test(expectedDigest ?? ''),
+  'Usage: capture-public-campaign.mjs single-page|window|watch|reconcile|assemble|materialize approval.json approval-sha256 journal.enc [output]');
 const bytes = readFileSync(approvalPath);
 assert.equal(createHash('sha256').update(bytes).digest('hex'), expectedDigest, 'Review and pin the campaign approval bytes');
 const approval = JSON.parse(bytes);
-validateCampaign(approval);
+let journalPath = journalArg;
+if (command === 'single-page') {
+  validateSinglePagePilot(approval);
+  assert.ok(isAbsolute(journalArg) && !output, 'Use the approved absolute journal path');
+  journalPath = join(realpathSync(dirname(journalArg)), basename(journalArg));
+  assert.equal(journalPath, approval.journal, 'Single-page approval binds the canonical journal');
+} else validateCampaign(approval);
 const key = Buffer.from(process.env.VERDICT_CATALOGUE_CAMPAIGN_KEY ?? '', 'base64');
 const journal = openCampaignJournal(journalPath, key, expectedDigest);
 
@@ -65,12 +71,19 @@ async function capture() {
   const url = restrictedConnection(project);
   const metricsKey = process.env.SUPABASE_METRICS_API_KEY;
   assert.ok(metricsKey, 'Supply the incumbent Metrics API credential');
-  const sample = async () => readHostSample(await readSupabaseHostMetrics(metricsKey), performance.now());
+  const sample = async () => {
+    const metrics = await readSupabaseHostMetrics(metricsKey);
+    if (command === 'single-page') assertPilotMemory(metrics);
+    return readHostSample(metrics, performance.now());
+  };
   const runRead = async (cursor, windowEndsAt) => {
     let measurement;
     const result = await runPacedRead({ sample,
       admit: async () => {
         await assertLiveService(project);
+        if (command === 'single-page') {
+          assert.ok(Date.now() - Date.parse(approval.studio.observedAt) <= 5 * 60_000, 'Pilot Studio observation expired before connection');
+        }
         assert.ok(Date.now() + 90_000 < Math.min(windowEndsAt, Date.parse(approval.until)), 'Campaign window ended before connection');
       },
       read: async () => {
@@ -93,6 +106,10 @@ async function capture() {
     await assertLiveService(project);
     return { ...result, measurement };
   };
+  if (command === 'single-page') {
+    console.log(JSON.stringify(await runSinglePagePilot({ approval, journal, runRead })));
+    return;
+  }
   const until = Date.parse(approval.until);
   let windowEndsAt = Math.min(Date.now() + campaignWindowMs, until);
   for (;;) {

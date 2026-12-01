@@ -5,7 +5,7 @@ const hash = value => createHash("sha256").update(JSON.stringify(value)).digest(
 
 export function assertCatalogueMaintenanceTriggers(triggers, required) {
   const guarded = process.env.CATALOGUE_SOURCE_MUTATION_GUARD === "1";
-  const optional = ["refresh_explore_inputs", "catalogue_capture_change", "dirty_projected_games_update",
+  const optional = ["refresh_explore_inputs", "catalogue_capture_change", "catalogue_capture_game_update", "dirty_projected_games_update",
     "dirty_projected_games_membership", "dirty_truncate_games"];
   const guard = ["preserve_game_slug_ownership", "guarded_game_delete", "guarded_game_update", "guarded_game_truncate"];
   const expected = new Set([...required, ...optional, ...(guarded ? guard : [])]);

@@ -23,6 +23,18 @@ export function assertReadResourceBudget(interval, baseline) {
   }
 }
 
+export function assertPilotMemory(body) {
+  const read = (name) => {
+    const pattern = new RegExp(`^${name}(?:\\{[^}]*\\})?\\s+(\\S+)`, 'gm');
+    const matches = [...body.matchAll(pattern)];
+    return matches.length === 1 ? Number(matches[0][1]) : NaN;
+  };
+  const total = read('node_memory_MemTotal_bytes');
+  const committed = read('node_memory_Committed_AS_bytes');
+  assert.ok(total > 0 && Number.isFinite(total) && committed > 0 &&
+    committed / (total + 2 ** 30) < 0.90, 'Pilot requires complete, non-severe host memory evidence');
+}
+
 export async function runPacedRead({ sample, admit, read, pause }) {
   let baseline;
   const observer = createPacedHostObserver({ initial: await sample(), sample, pause,
