@@ -47,7 +47,7 @@ export function buildCampaignInstall(inputs, binding) {
   return campaignFoundation(inputs, binding) + startCampaign(binding);
 }
 
-const phaseSql = name => readFileSync(new URL(`./catalogue-campaign-${name}.sql`, import.meta.url), 'utf8');
+const phaseSql = name => readFileSync(new URL(`./catalogue-campaign-${name}.sql`, import.meta.url), 'utf8').replace(/\r\n/g, '\n');
 
 export function buildDormantCampaignInstall(inputs, binding) {
   return campaignFoundation(inputs, binding) + phaseSql('dormant') + 'COMMIT;\n';
