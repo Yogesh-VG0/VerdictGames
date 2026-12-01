@@ -7,12 +7,8 @@ import { createSearchSource, searchSourceInsert, searchSourceSchema } from "../d
 import { projectCurrentPublicGame } from "../database/public-catalogue-projection.mjs";
 import { migrationDigest } from "./reconcile-current-data.mjs";
 
-/** Materialize the staging projection using the serving catalogue schema.
- * Use a new, isolated database. This offline build never writes to hosted D1.
- */
-export function buildDirtyD1Artifact(db, projection, expectedDigest) {
-  assert.equal(migrationDigest(projection), expectedDigest, "Projection digest mismatch");
-  const { games, players, mobile, before } = projection;
+/** Materialize the serving schema in a new, isolated local database. */
+export function materializeD1Catalogue(db, { games, players, mobile }, recordReceipt = () => {}) {
   assert.ok(games.length > 0, "Empty source catalogue");
   for (const game of games) {
     const allowed = projectCurrentPublicGame(game);
@@ -28,7 +24,6 @@ export function buildDirtyD1Artifact(db, projection, expectedDigest) {
     assert.deepEqual(Object.keys(row).sort(), ["game_id", "is_verified", "store"], "Unsupported mobile listing fields");
   }
   const visibleIdentitySha256 = migrationDigest(games.map(row => [row.id, row.slug]).sort());
-  const receipt = { before, projectionDigest: expectedDigest, visibleIdentitySha256 };
   db.exec("PRAGMA foreign_keys=ON");
   db.exec("BEGIN");
   try {
@@ -51,14 +46,24 @@ export function buildDirtyD1Artifact(db, projection, expectedDigest) {
       visibleIdentitySha256, "Materialized catalogue identity differs");
     assert.equal(db.prepare("SELECT count(*) AS count FROM search_source").get().count, games.length);
     assert.equal(db.prepare("PRAGMA quick_check").get().quick_check, "ok");
-    db.exec("CREATE TABLE dirty_publication_receipt (slot INTEGER PRIMARY KEY CHECK(slot=1), receipt TEXT NOT NULL)");
-    db.prepare("INSERT INTO dirty_publication_receipt VALUES (1, ?)").run(JSON.stringify(receipt));
+    const receipt = recordReceipt(visibleIdentitySha256);
     db.exec("COMMIT");
-    return receipt;
+    return receipt ?? { visibleIdentitySha256 };
   } catch (error) {
     db.exec("ROLLBACK");
     throw error;
   }
+}
+
+/** Build the existing dirty-publication artifact with its source-bound receipt. */
+export function buildDirtyD1Artifact(db, projection, expectedDigest) {
+  assert.equal(migrationDigest(projection), expectedDigest, "Projection digest mismatch");
+  return materializeD1Catalogue(db, projection, visibleIdentitySha256 => {
+    const receipt = { before: projection.before, projectionDigest: expectedDigest, visibleIdentitySha256 };
+    db.exec("CREATE TABLE dirty_publication_receipt (slot INTEGER PRIMARY KEY CHECK(slot=1), receipt TEXT NOT NULL)");
+    db.prepare("INSERT INTO dirty_publication_receipt VALUES (1, ?)").run(JSON.stringify(receipt));
+    return receipt;
+  });
 }
 
 if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url) {

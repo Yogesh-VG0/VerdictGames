@@ -1,0 +1,70 @@
+# Verdict Games offline catalogue cutover
+
+The release baseline is `d3bd2b1`. Production uses Vercel and the incumbent Supabase project. The December 1 source readback found zero active catalogue capture or enforcement triggers. The offline cutover uses a planned writer freeze and a current authoritative snapshot. It retains the incumbent for Auth and private transactions while the public catalogue moves.
+
+| Approach | Work required | Decision |
+| --- | --- | --- |
+| Live capture campaign | Re-enter the guard, qualify sustained capture, run the bridge and outbox, reconcile concurrent mutations and transfer visibility | Superseded for the initial transfer |
+| Offline cutover | Freeze writes, export a current public projection, build and check it off-host, then switch serving and writer ownership | Selected |
+| Fresh Supabase project | Recreate private schema, RLS, Auth, recovery email and game references, then transfer applications and manage the two active slots | Evaluate after public offload if the incumbent cannot support the remaining private workload |
+
+## Authoritative source
+
+R4 contains 8,342 publicly eligible games and 48,697 observations. Its verified SHA-256 is `8986bf82e07710fca8dbe759689f6f502d73303c7f8722fb2db6dd5754e37e59`. A December 1 production spot check found eight different player counts and nine different update timestamps across 12 archived UUIDs. All 12 sampled UUIDs and slugs matched. The complete changes to UUIDs, metadata, aliases, withdrawals, verified stores and observations need the frozen source.
+
+Preserve current source observation UUIDs alongside timestamps and counts. Historical R4 has timestamps and counts without observation UUIDs. Provider backfills can refresh confirmed identities after acceptance. Recover local UUID ownership, withdrawals and exact observation history from source evidence.
+
+Prefer a provider-supported current snapshot that can be verified and restored off-host. Studio confirms the active Free project has no scheduled backups. Unless a current restorable copy can be obtained through another supported path, use a bounded public-only extraction during the writer freeze. Read explicit columns in indexed keyset pages using one connection, short statements and a fixed elapsed and transfer budget. Abort the window on a read failure or resource regression. The first cutover retains private records and Storage on the incumbent. Verify a current encrypted private recovery copy and Storage objects before replacing or retiring that backend. The earlier aborted full export establishes no current recovery point. [Supabase backups](https://supabase.com/docs/guides/platform/backups)
+
+## Local staging
+
+Restore the frozen copy on a protected loopback PostgreSQL instance. Keep credentials, the freeze evidence and raw snapshot files in private recovery storage. Start the alias inventory from the incumbent redirect map and reconcile any persisted slug owners against current stable UUIDs. Keep retired aliases and withdrawals in the private review. Resolve any conflict in historical slug ownership before publication.
+
+```powershell
+node ops/catalogue/publication/read-offline-catalogue.mjs FREEZE-RECEIPT.json EXACT-SOURCE-COMMIT REVIEWED-ALIASES.json PRIVATE-READ-1.json
+node ops/catalogue/publication/read-offline-catalogue.mjs FREEZE-RECEIPT.json EXACT-SOURCE-COMMIT REVIEWED-ALIASES.json PRIVATE-READ-2.json
+node ops/catalogue/publication/offline-catalogue-staging.mjs VERIFIED-R4.json PRIVATE-READ-1.json PRIVATE-READ-2.json https://www.verdict.games NEW-PRIVATE-STAGING-DIRECTORY
+```
+
+The reader takes its connection from `VERDICT_OFFLINE_RESTORE_URL` and accepts explicit loopback addresses. Its 120-second transaction budget applies to the local restore. The staging step compares two sequential projections, calculates the R4 delta, and builds a local SQLite artifact using the D1 serving schema. It produces an alias map, a catalogue sitemap, a private withdrawal review and an observation identity sidecar. The manifest covers local staging. Hosted delivery, visibility and route verification are separate release gates.
+
+The historical local rehearsal indexed 8,342 games, 76,367 facets and 48,697 observations with zero foreign-key violations. It passed detail, developer, search and Browse smoke checks. The catalogue sitemap contained 8,342 game URLs and 3,201 developer URLs. Two separate reads also matched against a small synthetic PostgreSQL 17.12 restore.
+
+### Bounded hosted fallback
+
+After ingress and scheduler readback, the fallback in `read-frozen-catalogue.mjs` opens a temporary PostgreSQL snapshot lease. It holds NOWAIT SHARE locks on the reviewed catalogue relations and writes no source data. This is an additional check on the writer freeze. Verify a reachable ingress rollback before opening the lease. One extraction connection imports that immutable snapshot in short read-only transactions. Each page rechecks the exact holder and table locks. The source host must pass one advancing resource interval before the read and an advancing interval before sealing. This procedure uses no persistent source migration or background capture.
+
+Run `hold FREEZE-RECEIPT.json FREEZE-SHA256 LEASE.json` in a separate terminal, then run `read LEASE.json LEASE-SHA256 ENCRYPTED-DIRECTORY` from a second terminal. Supply the reviewed direct TLS source connection and CA, protected snapshot key and Metrics API credential through the process environment. The private evidence file must record the verified maintenance response, direct API denial, suspended schedulers and reachable restore procedure. The lease lasts at most 15 minutes, with a client release marker immediately after a successful seal. Release failed work promptly on rollback. A reader restart can resume sealed pages only within the same live lease. A new lease uses a new journal.
+
+After release, run `materialize LEASE.json LEASE-SHA256 ENCRYPTED-DIRECTORY REVIEWED-ALIASES.json NEW-PRIVATE-OUTPUT.json` twice, sequentially, for off-host comparison and staging. Keep the raw projections in private storage. This avoids a second production graph scan.
+
+## Production execution scope
+
+1. **Prepare.** Confirm the bounded public snapshot method, recovery route and retention of the incumbent private backend. Save the Vercel release, domain bindings, writer privileges and scheduler ownership. Prepare an inactive D1 destination and reserve quota for import, readback and retry of recoverable transport failures. Preserve the historical D1 archive. Fit the final import and verification into the planned downtime before closing public traffic.
+2. **Freeze.** Use the individual Vercel project pause and resume controls if available on the current team, or a protected maintenance deployment. Confirm the HTTP 503 on both production aliases. Supabase Studio exposes the Data API toggle. Use it to block direct REST and GraphQL writes while retaining operator SQL access. Suspend native and external catalogue schedules, provider refreshes, Vercel and Cloudflare jobs and local writers. Verify the Auth and Storage writer paths separately wherever they affect recovery or publication. Prove write denial and let active transactions drain. The source currently has no `cron.job` table. Verify the full writer inventory again during the window. [Vercel project pause and resume](https://vercel.com/docs/projects/managing-projects#pausing-a-project) · [Supabase Data API settings](https://supabase.com/docs/guides/api/securing-your-api#disable-the-data-api)
+3. **Capture.** Take the current authoritative public projection while retaining the private dataset on the incumbent. Match two off-host reads, reconcile differences against R4 and bind the snapshot and output digests. Restore the incumbent if the authoritative capture or rollback checks cannot finish safely in the window.
+4. **Validate.** Build the verified current D1 generation, static assets and full sitemap. Read back identities, counts, joins, aliases, observation UUIDs, rankings and provider mappings. Apply the deny inventory before enabling traffic. Check that retired paths also stay hidden through old versions, direct origins and cached routes.
+5. **Switch.** Stage and test the Worker and Vercel integration on a protected release. The current authoritative DNS is at Name.com and canonical `www` points to Vercel. A Cloudflare route needs traffic to reach Cloudflare. Use a verified Vercel integration if the request budget fits, or use a reviewed DNS change with its rollback. Keep Auth and private application routes on Vercel and Supabase through acceptance.
+6. **Transfer ownership.** Assign one public publisher and one player collection writer. Move provider updates and player observations to their accepted destinations before resuming schedules. Keep the incumbent catalogue writers frozen after public ownership moves. Resume essential jobs with one owner and no missed-slot catch-up. Verify a real scheduled run, ordinary use and actual resource consumption.
+
+Rollback disables the new public writer, returns traffic to the known incumbent, applies committed denies to its direct and cached routes, and restores the saved settings. Preserve new player observations and private transactions and reconcile writes from any interval already reopened. Capture, ingress, destination and writer receipts are all required before closing the migration.
+
+## Remaining acceptance
+
+| Surface | Required evidence |
+| --- | --- |
+| Cloudflare routes, static assets, search, Browse, rankings and Compare | Current hosted D1 identity and visibility readback, canonical and alias parity, all six Browse sorts, request and CPU budgets |
+| Durable sitemap and PR #29 | Full generation-bound sitemap with eligible non-catalogue routes and zero routine catalogue scans. Reconcile the open PR with the accepted implementation |
+| Player statistics | Stable UUIDs, timestamps, verified zeros, freshness and an exclusive writer with observation-preserving rollback |
+| RAWG, IGDB, Calendar, Upcoming and curated lists | Confirm provider identities and provenance against current visible games, then validate quotas and publication ownership |
+| Auth, registration, recovery, libraries, ratings and reviews | Email and session checks, two-account denial, stable UUID references and visibility-aware hydration |
+| GitHub Actions | An actual scheduled job on the deployed commit, durable claims, one owner and no catch-up |
+| Cost and cleanup | Live plans, account-wide usage, resource envelopes and verified recovery before retiring operational paths |
+
+## Supabase capacity and recovery
+
+The hosted inventory showed Verdict Games and ExpenseVision active and the Tokyo rehearsal inactive. Supabase Free permits two active projects across eligible organizations. Its current guide allows Studio resume for up to one year. Verify the exact project restore conditions before any pause. Database backups omit Storage object bytes. [Supabase billing](https://supabase.com/docs/guides/platform/billing-on-supabase) · [Project pausing](https://supabase.com/docs/guides/platform/free-project-pausing) · [Database backups](https://supabase.com/docs/guides/platform/backups)
+
+The November 29 ExpenseVision evidence covers 42 restored tables, 17 Storage objects, configuration escrow and encrypted offsite readback. Verify any newer recovery point before relying on that copy. Keep ExpenseVision active during the public migration. If a minimal private replacement becomes necessary, preserve and verify both projects, temporarily pause ExpenseVision, accept the new Verdict Games backend, then pause the old Verdict Games project and resume ExpenseVision within the two-active-project limit. Permanent deletion requires separate explicit approval.
+
+Cloudflare Free allows 100,000 D1 rows written and five million rows read per day, 500 MB per D1 database and 20,000 Static Assets per Worker version. Index updates count toward D1 writes. The verified historical local build is about 64 MiB. Check the live plan, account-wide consumption and projected import before hosted writes. [D1 pricing](https://developers.cloudflare.com/d1/platform/pricing/) · [D1 limits](https://developers.cloudflare.com/d1/platform/limits/) · [Workers limits](https://developers.cloudflare.com/workers/platform/limits/)
