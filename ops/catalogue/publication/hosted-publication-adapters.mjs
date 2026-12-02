@@ -1,0 +1,212 @@
+import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
+import { verifySourceMutationPrefix } from "../transactions/guarded-source-mutations.mjs";
+import { migrationDigest } from "./reconcile-current-data.mjs";
+import { validSourceBinding, verifyDirtyPublicationSource } from "./read-dirty-public-projection.mjs";
+
+const uuid = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
+const canonicalOrigin = "https://www.verdict.games";
+const cfRoot = "https://api.cloudflare.com/client/v4";
+const sourceAddress = /^[a-z0-9]{20}$/;
+
+async function providerJson(send, url, token, body, provider) {
+  assert.ok(token, `Missing ${provider} credential`);
+  const response = await send(url, { method: body ? "POST" : "GET", redirect: "manual",
+    headers: { Authorization: `Bearer ${token}`, Accept: "application/json", ...(body && { "Content-Type": "application/json" }) },
+    signal: AbortSignal.timeout(8_000), ...(body && { body: JSON.stringify(body) }) });
+  if (!response.ok) {
+    await response.body?.cancel();
+    throw new Error(`${provider} returned HTTP ${response.status}`);
+  }
+  return { value: await response.json(), date: response.headers.get("date") };
+}
+
+export function createPublicationD1({ accountId, databaseId, readToken, writeToken, send = fetch }) {
+  assert.ok(/^[a-f0-9]{32}$/.test(accountId ?? "") && uuid.test(databaseId ?? ""), "Invalid publication D1 binding");
+  const url = `${cfRoot}/accounts/${accountId}/d1/database/${databaseId}/query`;
+  async function query(statements) {
+    assert.ok(statements.length > 0 && statements.length <= 40, "Invalid publication D1 batch");
+    const writing = statements.some(row => !/^SELECT\b/i.test(row.sql.trim()));
+    const token = writing ? writeToken : readToken;
+    const { value } = await providerJson(send, url, token, statements.length === 1 ? statements[0] : { batch: statements }, "D1");
+    assert.ok(value.success === true && value.result?.length === statements.length &&
+      value.result.every(row => row.success === true && Array.isArray(row.results) &&
+        Number.isSafeInteger(row.meta?.rows_written) && (writing || row.meta.rows_written === 0)),
+    "D1 did not return complete metered results");
+    return value.result;
+  }
+  return {
+    prepare(sql) {
+      return { bind(...params) {
+        const statement = { sql, params };
+        const all = async () => (await query([statement]))[0];
+        return { statement, all, first: async () => (await all()).results[0] ?? null };
+      } };
+    },
+    batch: statements => query(statements.map(row => row.statement)),
+  };
+}
+
+export async function readPublicationQuota({ accountId, analyticsToken, billingToken, workersFreeProductId, otherSubscriptionIds,
+  send = fetch, clock = Date.now }) {
+  assert.ok(/^[a-f0-9]{32}$/.test(accountId ?? "") && Array.isArray(otherSubscriptionIds) &&
+    otherSubscriptionIds.every(id => typeof id === "string" && /^[a-z0-9_]+$/.test(id) && !/worker|pages|durable|\bd1\b/i.test(id)),
+    "Workers Free billing verification is unconfigured");
+  const utcDay = new Date(clock()).toISOString().slice(0, 10);
+  const query = "query($account:String!,$day:Date!){viewer{accounts(filter:{accountTag:$account}){daily:d1AnalyticsAdaptiveGroups(filter:{date:$day},limit:2){sum{rowsWritten rowsRead}}}}}";
+  const [billing, analytics] = await Promise.all([
+    providerJson(send, `${cfRoot}/accounts/${accountId}/subscriptions`, billingToken, null, "Cloudflare subscriptions"),
+    providerJson(send, `${cfRoot}/graphql`, analyticsToken, { query, variables: { account: accountId, day: utcDay } }, "D1 analytics"),
+  ]);
+  // Cloudflare represents this account's Workers Free plan without an active
+  // Workers subscription. Verify the complete list and fail on any new product.
+  const subscriptions = billing.value.result;
+  const complete = billing.value.success === true && Array.isArray(subscriptions) &&
+    (billing.value.result_info?.total_pages ?? 1) === 1 &&
+    (billing.value.result_info?.total_count ?? subscriptions.length) === subscriptions.length;
+  const plan = complete && subscriptions.every(item => ["Cancelled", "Expired"].includes(item.state) ||
+    otherSubscriptionIds.includes(item.rate_plan?.id) || (item.rate_plan?.id === workersFreeProductId &&
+    typeof workersFreeProductId === "string" && item.price === 0 && ["Provisioned", "Paid"].includes(item.state))) ? "free" : null;
+  const accounts = analytics.value.data?.viewer?.accounts;
+  const usage = accounts?.length === 1 && accounts[0].daily?.length === 1 ? accounts[0].daily[0].sum : null;
+  assert.ok(plan === "free" && !analytics.value.errors?.length && Number.isSafeInteger(usage?.rowsWritten) &&
+    Number.isSafeInteger(usage.rowsRead) && usage.rowsRead >= 0 && usage.rowsRead < 4_000_000,
+  "Complete Workers Free quota readback is unavailable");
+  return { observedAt: analytics.date, scope: "account", plan, utcDay, rowsWritten: usage.rowsWritten };
+}
+
+export function publicationSourceAddress(value, projectRef, sessionPoolerHost) {
+  assert.ok(sourceAddress.test(projectRef ?? ""), "Invalid publication source project");
+  const url = new URL(value);
+  const reader = /^(?:catalogue_projection_capture|catalogue_publisher_probe)$/;
+  const direct = url.hostname === `db.${projectRef}.supabase.co` && reader.test(url.username);
+  const session = typeof sessionPoolerHost === "string" && sessionPoolerHost.endsWith(".pooler.supabase.com") &&
+    url.hostname === sessionPoolerHost && url.username.endsWith(`.${projectRef}`) && reader.test(url.username.split(".")[0]);
+  assert.ok(["postgres:", "postgresql:"].includes(url.protocol) && (direct || session) &&
+    ["", "5432"].includes(url.port) && url.pathname === "/postgres" && url.password,
+  "Source reader must use a pinned project endpoint and restricted login");
+  url.search = "";
+  return url.href;
+}
+
+/** Only system-catalogue rows are read. Tuple revisions detect reinstalls or
+ * toggles of the reviewed freeze and deny controls during a sealed interval. */
+export async function readPublicationSourceControls(sql) {
+  return sql.begin("isolation level repeatable read read only", async tx => {
+    await tx.unsafe("SET LOCAL lock_timeout='250ms'; SET LOCAL statement_timeout='1500ms'; SET LOCAL transaction_timeout='4500ms'").simple();
+    const triggers = await tx`SELECT n.nspname,c.relname,t.tgname,t.tgenabled,t.xmin::text AS trigger_xid,
+      p.xmin::text AS function_xid,pg_get_triggerdef(t.oid) AS definition,pg_get_functiondef(p.oid) AS function_definition
+      FROM pg_trigger t JOIN pg_class c ON c.oid=t.tgrelid JOIN pg_namespace n ON n.oid=c.relnamespace
+      JOIN pg_proc p ON p.oid=t.tgfoid WHERE t.tgname LIKE 'scoped_publication_%' ORDER BY n.nspname,c.relname,t.tgname`;
+    const policies = await tx`SELECT c.relname,c.relrowsecurity,p.polpermissive,p.polcmd,p.xmin::text AS policy_xid,
+      (SELECT array_agg(rolname::text ORDER BY rolname) FROM pg_roles WHERE oid=ANY(p.polroles)) AS roles,
+      pg_get_expr(p.polqual,p.polrelid) AS definition FROM pg_policy p JOIN pg_class c ON c.oid=p.polrelid
+      WHERE c.relnamespace='public'::regnamespace AND p.polname='scoped_public_catalogue_read' ORDER BY c.relname`;
+    const [capture] = await tx`SELECT count(*)::int AS enabled FROM pg_trigger WHERE NOT tgisinternal
+      AND tgenabled<>'D' AND (tgname LIKE 'catalogue_capture%' OR tgname LIKE 'catalogue_dirty%')`;
+    const restricted = triggers.length === 5 && triggers.every(row => row.tgenabled === "A") && policies.length === 5 &&
+      policies.every(row => row.relrowsecurity === true && row.polpermissive === false && row.polcmd === "r" &&
+        row.roles?.join(",") === "anon,authenticated") && capture?.enabled === 0;
+    return { restricted, sha256: migrationDigest({ triggers, policies, capture }) };
+  });
+}
+
+export async function verifyPublicationSource(candidate, sql, visibility, clock = Date.now) {
+  const { source, active, successor, kind, plan, from } = candidate;
+  const now = clock();
+  assert.ok(Number.isSafeInteger(source?.sealedAt) && source.sealedAt <= from && source.sealedAt <= now &&
+    source.projectionSha256 === successor.projectionSha256 && source.controlsSha256 === successor.sourceControlsSha256,
+  "Source seal differs from the candidate");
+  const controls = await readPublicationSourceControls(sql);
+  assert.equal(controls.sha256, source.controlsSha256, "Source controls drifted since the sealed projection");
+  if (source.kind === "frozen-projection") {
+    assert.ok(controls.restricted && source.complete === true &&
+      (kind !== "renewal" || active.projectionSha256 === source.projectionSha256), "Frozen source evidence is incomplete");
+  } else {
+    const window = plan?.manifest.dirtySource;
+    assert.ok(kind === "generation" && source.kind === "dirty-projection" && validSourceBinding(window?.sourceBinding) &&
+      await verifyDirtyPublicationSource(sql, window.before, window.sourceBinding) &&
+      await verifySourceMutationPrefix(visibility, window.before, successor.epoch), "Dirty source cutoff or mutation prefix advanced");
+  }
+  return { checkedAt: clock(), generation: successor.generation, projectionSha256: source.projectionSha256,
+    controlsSha256: controls.sha256, restrictionsActive: controls.restricted };
+}
+
+export async function verifyStagedWorker(cloud, version, config, clock = Date.now) {
+  const got = await cloud.readVersion(version.workerVersion);
+  const resources = got.resources;
+  const bindings = Object.fromEntries((resources?.bindings ?? []).map(binding => [binding.name, binding]));
+  const text = name => bindings[name]?.type === "plain_text" ? bindings[name].text : null;
+  assert.ok(typeof version.workerContentEtag === "string" && resources?.script?.etag === version.workerContentEtag &&
+    resources.script.handlers?.includes("fetch") && text("PUBLIC_CATALOGUE_GENERATION") === version.generation &&
+    text("PUBLICATION_ASSET_SHA256") === version.assetSha256 &&
+    text("PUBLICATION_SITEMAP_SHA256") === version.sitemapSha256 &&
+    text("PUBLICATION_EXPIRES_AT") === String(version.expiresAt) &&
+    text("PUBLICATION_WORKER_FIRST") === "1" && bindings.VISIBILITY?.type === "d1" &&
+    bindings.VISIBILITY.id === config.visibilityDatabaseId && bindings.ASSETS?.type === "assets",
+  "Staged Worker bindings differ from the uploaded, certified serving bundle");
+  return { checkedAt: clock(), ...version, workerFirst: true };
+}
+
+export async function verifyPublicationRouting(config, secrets, release, send = fetch) {
+  const aliases = await Promise.all(["www.verdict.games", "verdict.games"].map(domain => {
+    const url = new URL(`https://api.vercel.com/v4/aliases/${domain}`);
+    if (config.vercelTeamId) url.searchParams.set("teamId", config.vercelTeamId);
+    return providerJson(send, url, secrets.vercelToken, null, "Vercel alias");
+  }));
+  assert.ok(aliases.every(({ value }) => value.deploymentId === release.routingVersion && value.projectId === config.vercelProjectId),
+    "Production aliases differ from the pinned route release");
+  return release.routingVersion;
+}
+
+export function publicationCanaries(config, canaries, send = fetch) {
+  const origins = { canonical: canonicalOrigin, edge: config.workerOrigin, direct: config.vercelOrigin };
+  for (const [name, value] of Object.entries(origins)) {
+    const origin = new URL(value);
+    assert.ok(origin.protocol === "https:" && origin.origin === value &&
+      (name === "canonical" || origin.hostname.endsWith(name === "edge" ? ".workers.dev" : ".vercel.app")),
+    "Unexpected production canary origin");
+  }
+  const visible = canaries.visible;
+  const denied = canaries.denied;
+  const scoped = /^\/(?:game\/[a-z0-9-]{1,100}|developers\/[a-z0-9_-]{1,150})$/;
+  assert.ok(Array.isArray(visible) && visible.length >= 2 && visible.length <= 6 && visible.every(path => scoped.test(path)) &&
+    visible.some(path => path.startsWith("/game/")) && visible.some(path => path.startsWith("/developers/")) &&
+    Array.isArray(denied) && denied.length > 0 && denied.length <= 12 && denied.every(path => scoped.test(path)) &&
+    denied.every(path => !visible.includes(path)), "Incomplete private publication canaries");
+  async function read(host, path, method = "HEAD") {
+    return send(origins[host] + path, { method, redirect: "manual", cache: "no-store",
+      headers: { "cache-control": "no-cache" }, signal: AbortSignal.timeout(6_000) });
+  }
+  const noStore = response => /\bno-store\b/i.test(response.headers.get("cache-control") ?? "");
+  async function checkDenials() {
+    for (const path of denied) {
+      const responses = await Promise.all([read("canonical", path), read("edge", path), read("direct", path),
+        read("canonical", path + "?__vg_incumbent=1")]);
+      if (!responses.every(response => [404, 410, 451, 503].includes(response.status) && noStore(response))) return false;
+    }
+    return true;
+  }
+  async function checkVisible(release) {
+    const responses = await Promise.all(visible.flatMap(path => [read("canonical", path), read("edge", path)]));
+    return responses.every(response => response.status === 200 && noStore(response) &&
+      response.headers.get("x-verdict-generation") === release.generation);
+  }
+  async function checkSitemap(release) {
+    const response = await read("canonical", "/sitemap-catalogue.xml", "GET");
+    const limit = 2 * 1024 * 1024;
+    if (response.status !== 200 || !noStore(response) || response.headers.get("x-verdict-generation") !== release.generation) {
+      await response.body?.cancel();
+      return false;
+    }
+    const hash = createHash("sha256");
+    let bytes = 0;
+    for await (const chunk of response.body) {
+      bytes += chunk.length;
+      if (bytes > limit) return false;
+      hash.update(chunk);
+    }
+    return bytes > 0 && hash.digest("hex") === release.sitemapSha256;
+  }
+  return { checkDenials, checkVisible, checkSitemap };
+}

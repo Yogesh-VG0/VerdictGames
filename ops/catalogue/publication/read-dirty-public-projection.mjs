@@ -28,6 +28,7 @@ export async function verifyDirtyPublicationSource(sql, before, binding) {
   return sql.begin("isolation level repeatable read read only", async tx => {
     await tx`SET LOCAL statement_timeout = '1500ms'`;
     await tx`SET LOCAL lock_timeout = '250ms'`;
+    await tx`SET LOCAL transaction_timeout = '4500ms'`;
     await tx`SET LOCAL ROLE catalogue_projection_reader`;
     const [row] = binding ? await tx`SELECT catalogue_dirty.projection_fenced(${before}::xid8) AND
       catalogue_dirty.matches_source_authority(${binding.projectRef}::text, ${binding.authority}::uuid) AS fenced`

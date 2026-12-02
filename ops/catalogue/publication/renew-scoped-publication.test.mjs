@@ -78,7 +78,7 @@ test("Cloudflare readback separates credentials and refuses split routing or unm
     now: () => now, send: async (url, init) => {
       requests.push({ url, ...init });
       assert.equal(new URL(url).hostname, "api.cloudflare.com");
-      assert.equal(init.redirect, "error");
+      assert.equal(init.redirect, "manual");
       const version = { percentage: 100, version_id: active.workerVersion };
       if (url.endsWith("/deployments") && init.method === "GET") {
         return Response.json({ success: true, result: { deployments: [{ versions: split ? [version, version] : [version] }] } });
