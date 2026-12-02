@@ -282,15 +282,18 @@ try {
     }
   }
 
-  const deleted = await sql`
-    DELETE FROM player_snapshots
-    WHERE id IN (
-      SELECT id FROM player_snapshots
-      WHERE recorded_at < NOW() - INTERVAL '7 days'
-      ORDER BY recorded_at LIMIT 200
-    )
-  `;
-  if (deleted.count > 0) console.log(`  🗑️ Cleaned ${deleted.count} old snapshots`);
+  // Keep the source history recoverable until the catalogue handoff is complete.
+  if (process.env.CATALOGUE_SCOPED_PUBLICATION_HOLD !== "true") {
+    const deleted = await sql`
+      DELETE FROM player_snapshots
+      WHERE id IN (
+        SELECT id FROM player_snapshots
+        WHERE recorded_at < NOW() - INTERVAL '7 days'
+        ORDER BY recorded_at LIMIT 200
+      )
+    `;
+    if (deleted.count > 0) console.log(`  🗑️ Cleaned ${deleted.count} old snapshots`);
+  }
 } catch (e) {
   if (isInfrastructureDbError(e)) throw e;
   console.log(`  ⚠ Momentum tracking error: ${e.message}`);
