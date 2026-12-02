@@ -102,7 +102,7 @@ Open [localhost:3000](http://localhost:3000). The app can start without credenti
 
 ## Project status
 
-The live service uses Vercel and Supabase. Catalogue capture, D1 publication, the durable sitemap reader and the external scheduler each have separate activation requirements. The project targets **$0/month in infrastructure service charges**. [Deployment status](DOCUMENTATION.md#production-status) · [Decision history](docs/architecture/decisions.md)
+Cloudflare serves anonymous game and developer pages and the catalogue sitemap. Vercel and Supabase still serve accounts, Search, Browse, Compare and rankings. The project targets **$0/month in infrastructure service charges**. [Deployment status](DOCUMENTATION.md#production-status) · [Decision history](docs/architecture/decisions.md)
 
 ## Documentation
 

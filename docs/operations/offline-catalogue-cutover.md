@@ -1,6 +1,14 @@
 # Verdict Games offline catalogue cutover
 
-The release baseline is `d3bd2b1`. Production uses Vercel and the incumbent Supabase project. The December 1 source readback found zero active catalogue capture or enforcement triggers. The offline cutover uses a planned writer freeze and a current authoritative snapshot. It retains the incumbent for Auth and private transactions while the public catalogue moves.
+The original offline baseline was `d3bd2b1`. The 2 December scoped release used a verified writer freeze and the existing complete D1 archive. Vercel and Supabase retain Auth, private transactions and public routes outside the release scope. [Current production status](../../DOCUMENTATION.md#production-status)
+
+## Scoped production release
+
+The scoped reconciliation updated 417 game records and inserted one in 17 batches. Readback confirmed all 418 changed records. The certified asset set covers 11,544 game and developer URLs. The 13 excluded games stayed denied during public-route and incumbent fallback checks. The community sitemap child remains on Vercel. [Sitemap](https://www.verdict.games/sitemap.xml) · [PR #29](https://github.com/Yogesh-VG0/VerdictGames/pull/29)
+
+The active scope expires at 00:00 UTC on 12 December 2026. Its hosted fallback can use the protected Vercel route for a previously certified page when the same visibility certificate still passes. Revoked or uncertified content stays closed. This recovers serving at expiry and leaves recurring catalogue publication to a separate acceptance step. [Hosted fallback](../../ops/catalogue/edge/scoped-expiry-fallback.mjs)
+
+Search, Browse, Compare and rankings stay on Vercel until current projections pass their own parity and metering checks. The source retains historical observations during the handoff, and the incumbent hosted job remains the only player writer. [Retention change](https://github.com/Yogesh-VG0/VerdictGames/pull/72)
 
 | Approach | Work required | Decision |
 | --- | --- | --- |
@@ -54,7 +62,7 @@ Rollback disables the new public writer, returns traffic to the known incumbent,
 | Surface | Required evidence |
 | --- | --- |
 | Cloudflare routes, static assets, search, Browse, rankings and Compare | Current hosted D1 identity and visibility readback, canonical and alias parity, all six Browse sorts, request and CPU budgets |
-| Durable sitemap and PR #29 | Full generation-bound sitemap with eligible non-catalogue routes and zero routine catalogue scans. Reconcile the open PR with the accepted implementation |
+| Durable sitemap renewal | Initial scoped sitemap is live and PR #29 is closed. Hosted publishing still needs a repeatable generation refresh and validation path |
 | Player statistics | Stable UUIDs, timestamps, verified zeros, freshness and an exclusive writer with observation-preserving rollback |
 | RAWG, IGDB, Calendar, Upcoming and curated lists | Confirm provider identities and provenance against current visible games, then validate quotas and publication ownership |
 | Auth, registration, recovery, libraries, ratings and reviews | Email and session checks, two-account denial, stable UUID references and visibility-aware hydration |
