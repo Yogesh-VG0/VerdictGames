@@ -256,6 +256,24 @@ test("a rejected dispatch is reported once and a success carries only safe recei
   assert.equal(log.mock.callCount(), 1);
 });
 
+test("hosted trigger seconds map only to the current nominal UTC minute", async () => {
+  const time = Date.parse(slot);
+  const env = { ENABLE_EXTERNAL_CRON: "true", CATALOGUE_EXTERNAL_CRON_PLAN: handover,
+    GITHUB_ACTIONS_DISPATCH_TOKEN: "fixture" };
+  const received = [];
+  const send = async (_url, options) => {
+    received.push(JSON.parse(options.body).inputs.scheduled_slot_utc);
+    return new Response(null, { status: 204 });
+  };
+  const attempt = (scheduledTime, wallTime) => dispatchScheduled({ cron: workflowCron, scheduledTime, noRetry() {} }, env,
+    { now: () => wallTime, send });
+  await attempt(time + 52_468, time + 53_000);
+  await attempt(time + 60_000, time + 66_000);
+  await attempt(time + 52_468, time + 301_000);
+  await attempt(time + 52_468, time + 50_000);
+  assert.deepEqual(received, [slot]);
+});
+
 test("audits exact durable claims across the ownership boundaries without dispatching or writing", async () => {
   const encodedPlan = JSON.stringify({
     from: "2026-11-25T07:13:00.000Z", until: "2026-11-25T09:13:00.000Z", schedules: [player],
