@@ -26,7 +26,8 @@ export async function dispatchScheduled(controller, env, {
   const slot = new Date(time).toISOString();
   const request = () => send(dispatchUrl, {
     method: "POST",
-    redirect: "error",
+    // Workers rejects redirect:"error" before sending. Refuse 3xx below.
+    redirect: "manual",
     headers: {
       Accept: "application/vnd.github+json",
       Authorization: `Bearer ${dispatchToken}`,

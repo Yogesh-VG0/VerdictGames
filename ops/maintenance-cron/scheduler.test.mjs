@@ -32,7 +32,7 @@ test("the hosted dispatcher can use an installation token restricted to this rep
     GITHUB_ACTIONS_DISPATCH_TOKEN: "fixture-must-not-be-used" };
   const request = async (url, options) => {
     assert.equal(url, "https://api.github.com/app/installations/12345/access_tokens");
-    assert.equal(options.redirect, "error");
+    assert.equal(options.redirect, "manual");
     assert.deepEqual(JSON.parse(options.body), { repository_ids: [1171551215], permissions: { actions: "write" } });
     const [header, payload, signature] = options.headers.Authorization.slice(7).split(".");
     assert.deepEqual(JSON.parse(Buffer.from(payload, "base64url")), { iat: now / 1000 - 60, exp: now / 1000 + 300, iss: env.GITHUB_DISPATCH_APP_CLIENT_ID });
@@ -43,6 +43,7 @@ test("the hosted dispatcher can use an installation token restricted to this rep
   assert.equal(await dispatchCredential(env, request, () => now), "fixture");
   await assert.rejects(dispatchCredential({ ...env, GITHUB_DISPATCH_APP_INSTALLATION_ID: "" }, request, () => now), /incomplete/);
   await assert.rejects(dispatchCredential(env, async () => Response.json({ token: "out-of-scope", repositories: [] }, { status: 201 }), () => now), /scope/);
+  await assert.rejects(dispatchCredential(env, async () => Response.redirect("https://example.invalid"), () => now), /HTTP 302/);
 });
 
 test("maintains every native schedule and checks every automatic job gate", async () => {
@@ -253,6 +254,15 @@ test("a rejected dispatch is reported once and a success carries only safe recei
     send: async () => { sends++; return new Response("never-log", { status: 403 }); },
   }), /GitHub dispatch HTTP 403 at 2026-11-25T06:47/);
   assert.equal(sends, 1);
+  await assert.rejects(dispatchScheduled(controller, env, {
+    now: () => now,
+    send: async (_url, options) => {
+      sends++;
+      assert.equal(options.redirect, "manual");
+      return Response.redirect("https://example.invalid");
+    },
+  }), /GitHub dispatch HTTP 302 at 2026-11-25T06:47/);
+  assert.equal(sends, 2);
   assert.equal(log.mock.callCount(), 1);
 });
 
