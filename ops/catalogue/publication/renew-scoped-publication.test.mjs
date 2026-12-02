@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { renewScopedPublication, verifyScopedRenewal } from "./renew-scoped-publication.mjs";
+import { createScopedRenewalCloudflare, renewScopedPublication, verifyScopedRenewal } from "./renew-scoped-publication.mjs";
 
 const now = Date.parse("2026-12-11T23:00:00Z");
 const active = {
@@ -67,4 +67,39 @@ test("visibility drift after claiming prevents deployment", async () => {
     readDeployment: async () => active.workerVersion, claim: async () => true,
     promote: async () => assert.fail("must never submit changed visibility"),
   }), /visibility certificate/);
+});
+
+test("Cloudflare readback separates credentials and refuses split routing or unmetered ledger results", async () => {
+  const requests = [];
+  let split = true;
+  let rowsWritten = 1;
+  const cloudflare = createScopedRenewalCloudflare({ accountId: "1".repeat(32), workerName: "scoped-test",
+    visibilityDatabaseId: active.workerVersion, workerToken: "worker-fixture", ledgerReadToken: "read-fixture",
+    now: () => now, send: async (url, init) => {
+      requests.push({ url, ...init });
+      assert.equal(new URL(url).hostname, "api.cloudflare.com");
+      assert.equal(init.redirect, "error");
+      const version = { percentage: 100, version_id: active.workerVersion };
+      if (url.endsWith("/deployments") && init.method === "GET") {
+        return Response.json({ success: true, result: { deployments: [{ versions: split ? [version, version] : [version] }] } });
+      }
+      const { checkedAt, ...receipt } = evidence.ledger;
+      if (url.includes("/d1/database/")) {
+        assert.equal(init.headers.Authorization, "Bearer read-fixture");
+        assert.match(JSON.parse(init.body).sql.trim(), /^SELECT /);
+        return Response.json({ success: true, result: [{ success: true, meta: { rows_written: rowsWritten }, results: [receipt] }] });
+      }
+      assert.equal(init.headers.Authorization, "Bearer worker-fixture");
+      assert.deepEqual(JSON.parse(init.body).versions, [{ percentage: 100, version_id: successor.workerVersion }]);
+      return Response.json({ success: true, result: {} });
+    },
+  });
+  assert.equal(await cloudflare.readDeployment(), null);
+  split = false;
+  assert.equal(await cloudflare.readDeployment(), active.workerVersion);
+  await assert.rejects(cloudflare.readLedger(), /No complete read-only visibility receipt/);
+  rowsWritten = 0;
+  assert.deepEqual(await cloudflare.readLedger(), evidence.ledger);
+  await cloudflare.promote(successor.workerVersion);
+  assert.equal(requests.length, 5);
 });
