@@ -8,6 +8,8 @@ The scoped reconciliation updated 417 game records and inserted one in 17 batche
 
 The active scope expires at 00:00 UTC on 12 December 2026. Its hosted fallback can use the protected Vercel route for a previously certified page when the same visibility certificate still passes. Revoked or uncertified content stays closed. This recovers serving at expiry and leaves recurring catalogue publication to a separate acceptance step. [Hosted fallback](../../ops/catalogue/edge/scoped-expiry-fallback.mjs)
 
+The renewal runner can promote an expiry-only successor within 90 to 15 minutes of the incumbent expiry and extend the release by up to seven days. It requires a durable claim and fresh readback of the exact source projection, active visibility certificate, staged Worker and sitemap bytes, and incumbent routing and withdrawal checks. A lost promotion response is recovered through exact live readback. A held claim prevents a repeat promotion when the result remains uncertain. The Cloudflare adapter reads the ledger without writes and rejects split deployments. Hosted orchestration still needs the claim and remaining evidence adapters. If the projection or visibility changes, prepare a new certified generation. [Renewal runner](../../ops/catalogue/publication/renew-scoped-publication.mjs)
+
 Search, Browse, Compare and rankings stay on Vercel until current projections pass their own parity and metering checks. The source retains historical observations during the handoff, and the incumbent hosted job remains the only player writer. [Retention change](https://github.com/Yogesh-VG0/VerdictGames/pull/72)
 
 ### Reuse and source authority
