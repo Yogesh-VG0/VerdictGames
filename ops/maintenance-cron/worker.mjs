@@ -9,9 +9,12 @@ export async function dispatchScheduled(controller, env, {
 } = {}) {
   controller.noRetry();
   if (env.ENABLE_EXTERNAL_CRON !== "true" || controller.cron !== workflowCron) return;
-  const time = controller.scheduledTime;
+  const scheduledTime = controller.scheduledTime;
+  if (!Number.isSafeInteger(scheduledTime) || scheduledTime > now()) return;
+  // Hosted Cron reports the trigger within its minute, with seconds and milliseconds.
+  const time = Math.floor(scheduledTime / 60_000) * 60_000;
   const age = now() - time;
-  if (!Number.isInteger(time) || time % 60_000 !== 0 || age < 0 || age > maxDispatchAgeMs) return;
+  if (age < 0 || age > maxDispatchAgeMs) return;
   const plan = parsePlan(env.CATALOGUE_EXTERNAL_CRON_PLAN);
   const cron = plan?.schedules.find(schedule => matchesSlot(schedule, time));
   if (!externalOwns(plan, cron, time)) return;
