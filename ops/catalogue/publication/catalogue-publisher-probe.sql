@@ -24,6 +24,7 @@ BEGIN
     JOIN pg_namespace n ON n.oid = c.relnamespace
     WHERE n.nspname NOT IN ('pg_catalog', 'information_schema')
       AND n.nspname NOT LIKE 'pg_%'
+      AND has_schema_privilege('catalogue_publisher_probe', n.oid, 'USAGE')
       AND CASE
         WHEN c.relkind IN ('r', 'p', 'v', 'm', 'f') THEN
           has_any_column_privilege('catalogue_publisher_probe', c.oid, 'SELECT,INSERT,UPDATE,REFERENCES') OR
