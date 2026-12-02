@@ -215,7 +215,7 @@ test("production probes insist on denial through the edge, origin and bypass and
   assert.equal(await contract.checkSitemap({ ...next, sitemapSha256: createHash("sha256").update(payload).digest("hex") }), true);
   assert.equal(await contract.checkSitemap(next), false);
   assert.equal(await contract.checkDenials(), true);
-  assert.ok(called.some(([_, query]) => query === "?__vg_incumbent=1"));
+  assert.ok(called.some(([, query]) => query === "?__vg_incumbent=1"));
   exposed = true;
   assert.equal(await contract.checkDenials(), false);
 });

@@ -83,7 +83,8 @@ test("Cloudflare readback separates credentials and refuses split routing or unm
       if (url.endsWith("/deployments") && init.method === "GET") {
         return Response.json({ success: true, result: { deployments: [{ versions: split ? [version, version] : [version] }] } });
       }
-      const { checkedAt, ...receipt } = evidence.ledger;
+      const receipt = { ...evidence.ledger };
+      delete receipt.checkedAt;
       if (url.includes("/d1/database/")) {
         assert.equal(init.headers.Authorization, "Bearer read-fixture");
         assert.match(JSON.parse(init.body).sql.trim(), /^SELECT /);

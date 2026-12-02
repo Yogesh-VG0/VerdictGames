@@ -80,6 +80,6 @@ if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url) 
   assert.ok(source && output, "Supply private reviewed recovery input and new protected output path");
   const plan = reconcilePlayerHistory(JSON.parse(readFileSync(source, "utf8").replace(/^\uFEFF/, "")));
   writeFileSync(output, JSON.stringify(plan) + "\n", { flag: "wx", mode: 0o600 });
-  const { visible, missing, ...summary } = plan;
-  console.log(JSON.stringify({ ...summary, verifiedNewerWrites: missing.length }));
+  console.log(JSON.stringify({ historySha256: plan.historySha256, eligibleCount: plan.eligibleCount,
+    complete: plan.complete, newestCutoff: plan.newestCutoff, verifiedNewerWrites: plan.missing.length }));
 }
