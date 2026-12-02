@@ -28,7 +28,7 @@ jobs:
       - run: npm ci --ignore-scripts
       - run: npm test
       - run: node --test scripts/lib/steam-player-batch.test.mjs scripts/lib/maintenance-pressure.test.mjs
-      - run: node --test ops/catalogue/publication/*.test.mjs
+      - run: node --test ops/catalogue/publication/*.test.mjs ops/catalogue/edge/scoped-expiry-fallback.test.mjs
       - run: node --test ops/maintenance-cron/scheduler.test.mjs
       - run: npx next typegen
       - run: npx tsc --noEmit
