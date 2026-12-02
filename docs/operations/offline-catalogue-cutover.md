@@ -54,7 +54,7 @@ In the repository's `catalogue-publication` GitHub environment, keep the main-on
 | `CATALOGUE_PUBLISHER_CONFIG` | Existing Cloudflare account, exact Worker and both D1 bindings, Workers Free product and allowed account subscriptions. Add the pinned source project and TLS endpoint, Vercel project and current aliased deployment, and the protected canary origins. For setup verification, set the deployment as `incumbentRoutingVersion`. |
 | `CATALOGUE_PUBLISHER_CF_READ_TOKEN` | Account Analytics Read, Billing Read, D1 Read and Workers Scripts Read on the Verdict Games Cloudflare account. |
 | `CATALOGUE_PUBLISHER_SOURCE_URL` and `CATALOGUE_PUBLISHER_SOURCE_CA` | Verified TLS address and CA for the dedicated catalogue publisher probe or projection reader. |
-| `CATALOGUE_PUBLISHER_VERCEL_READ_TOKEN` | Read access to the two Verdict Games production aliases and their project metadata. |
+| `CATALOGUE_PUBLISHER_VERCEL_CLIENT_SECRET` | Client secret for a private Vercel integration installed on the Verdict Games project only. Use Deployments Read and Projects Read with the default Integration Configuration Read. Pin `vercelIntegrationId`, `vercelInstallationId` and `vercelTeamId` in the configuration. The workflow mints an installation token per run and checks project and permission scope before verifying production aliases. |
 | `CATALOGUE_PUBLISHER_SIGNING_KEY` | Base64-encoded 32 random bytes, shared only with the protected candidate signer. |
 | `CATALOGUE_PUBLISHER_D1_WRITE_TOKEN` and `CATALOGUE_PUBLISHER_WORKER_WRITE_TOKEN` | Separate account-scoped D1 and Workers Scripts edit credentials. |
 

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { createWithdrawalLedger } from "../database/withdrawal-ledger.mjs";
-import { createPublicationD1, publicationCanaries, publicationSourceAddress, readPublicationQuota, readPublicationSourceControls,
+import { createPublicationD1, publicationCanaries, publicationSourceAddress, readPublicationQuota, readPublicationSourceControls, readVercelPublicationToken,
   verifyPublicationRouting, verifyPublicationSource, verifyStagedWorker } from "./hosted-publication-adapters.mjs";
 import { openHostedPublication, publicationSignature, runHostedPublication } from "./hosted-publication.mjs";
 import { createRenewalStager, prepareRecurringRenewal } from "./hosted-recurring-renewal.mjs";
@@ -51,13 +51,14 @@ async function run(env, allowPreparation = true) {
     phase = "protected publisher credentials and pinned incumbent routing";
     const key = Buffer.from(env.CATALOGUE_PUBLISHER_SIGNING_KEY ?? "", "base64");
     try { publicationSignature("credential-format-check", key); } finally { key.fill(0); }
-    assert.ok(config.vercelProjectId?.startsWith("prj_") && config.incumbentRoutingVersion?.startsWith("dpl_") &&
-      env.CATALOGUE_PUBLISHER_VERCEL_READ_TOKEN, "Pinned Vercel routing readback configuration is missing");
+    assert.ok(config.incumbentRoutingVersion?.startsWith("dpl_"), "Pinned Vercel deployment is missing");
+    phase = "Vercel private integration readback";
+    const vercelToken = await readVercelPublicationToken(config, env.CATALOGUE_PUBLISHER_VERCEL_CLIENT_SECRET);
     const sql = await openSource(config, env);
     try {
       phase = "protected publisher connection readback";
       const [source, , certificate, usage] = await Promise.all([readPublicationSourceControls(sql),
-        verifyPublicationRouting(config, { vercelToken: env.CATALOGUE_PUBLISHER_VERCEL_READ_TOKEN },
+        verifyPublicationRouting(config, vercelToken,
           { routingVersion: config.incumbentRoutingVersion }), cloud.readLedger(), quota()]);
       assert.ok(source.restricted && certificate.generation &&
         certificate.generation === certificate.manifestSha256 && certificate.pending === 0,
@@ -90,10 +91,12 @@ async function run(env, allowPreparation = true) {
   if (mode === "apply" && Date.now() < candidate.from) return { outcome: "outside-window" };
   const ledger = createWithdrawalLedger(control);
   const hold = createPublicationWriteBudget(control, quota, { protectedWrites: 50_000 });
+  phase = "Vercel private integration readback";
+  const vercelToken = await readVercelPublicationToken(config, env.CATALOGUE_PUBLISHER_VERCEL_CLIENT_SECRET);
   const sql = await openSource(config, env);
   try {
     const probes = publicationCanaries(config, candidate.canaries);
-    const routing = release => verifyPublicationRouting(config, { vercelToken: env.CATALOGUE_PUBLISHER_VERCEL_READ_TOKEN }, release);
+    const routing = release => verifyPublicationRouting(config, vercelToken, release);
     const evidence = {
       async read() {
         const [current, source, staged, routingVersion, withdrawalPathsPassed, canonicalReadsPassed, state] = await Promise.all([

@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
 import { hostedPublicationSchema, openHostedPublication, publicationSignature, runHostedPublication } from "./hosted-publication.mjs";
-import { createPublicationD1, publicationCanaries, publicationSourceAddress, readPublicationQuota, readPublicationSourceControls,
+import { createPublicationD1, publicationCanaries, publicationSourceAddress, readPublicationQuota, readPublicationSourceControls, readVercelPublicationToken,
   verifyPublicationRouting, verifyPublicationSource, verifyStagedWorker } from "./hosted-publication-adapters.mjs";
 import { migrationDigest } from "./reconcile-current-data.mjs";
 import { createPublicationWriteBudget, publicationWriteBudgetSchema } from "./publication-write-budget.mjs";
@@ -189,14 +189,18 @@ test("hosted REST adapters pin targets, refuse redirects and require exact meter
       result: [{ rate_plan: { id: "workers-free-fixture" }, state: "Provisioned", price: 0 }] });
     if (url.pathname.endsWith("/graphql")) return Response.json({ data: { viewer: { accounts: [{ daily: [{ sum: { rowsRead: 45, rowsWritten: 10 } }] }] } } },
       { headers: { date: new Date(instant).toUTCString() } });
-    return Response.json({ deploymentId: active.routingVersion, projectId: "prj_fixture" });
+    if (url.pathname.endsWith("/aliases")) {
+      return Response.json({ aliases: [{ alias: "www.verdict.games" }, { alias: "verdict.games" }] });
+    }
+    return Response.json({ id: active.routingVersion, project: { id: "prj_fixture" }, target: "production", readyState: "READY" });
   };
   const d1 = createPublicationD1({ accountId, databaseId, readToken: "read-fixture", writeToken: "write-fixture", send: fetchFixture });
   assert.deepEqual(await d1.prepare("SELECT found").bind().first(), { found: 1 });
   assert.match(seen[0][2], /read-fixture/);
   await d1.prepare("UPDATE fixture SET column=1").bind().first();
   assert.match(seen[1][2], /write-fixture/);
-  assert.equal(await verifyPublicationRouting({ vercelProjectId: "prj_fixture" }, { vercelToken: "route-fixture" }, active, fetchFixture), active.routingVersion);
+  assert.equal(await verifyPublicationRouting({ vercelProjectId: "prj_fixture", vercelTeamId: "team_fixture" },
+    "route-fixture", active, fetchFixture), active.routingVersion);
   const args = { accountId, analyticsToken: "analytics-fixture", billingToken: "bill-fixture", otherSubscriptionIds: ["r2_paid"],
     workersFreeProductId: "workers-free-fixture", send: fetchFixture, clock: () => instant };
   assert.equal((await readPublicationQuota(args)).rowsWritten, 10);
@@ -208,6 +212,46 @@ test("hosted REST adapters pin targets, refuse redirects and require exact meter
   const ref = "a".repeat(20);
   assert.match(publicationSourceAddress(`postgres://catalogue_publisher_probe:fixture@db.${ref}.supabase.co:5432/postgres`, ref), /^postgres:/);
   assert.throws(() => publicationSourceAddress(`postgres://postgres:fixture@db.${ref}.supabase.co:5432/postgres`, ref), /restricted login/);
+});
+
+test("Vercel auth uses one short-lived read-only token for the single pinned project", async () => {
+  const config = { vercelIntegrationId: "oac_fixture", vercelInstallationId: "icfg_fixture",
+    vercelTeamId: "team_fixture", vercelProjectId: "prj_fixture" };
+  const clientSecret = "client-secret-fixture";
+  const accessToken = "installation-token-fixture";
+  const scopes = ["read:integration-configuration", "read:deployment", "read:project"];
+  let token = { access_token: accessToken, token_type: "Bearer", expires_in: 3600,
+    team_id: config.vercelTeamId, installation_id: config.vercelInstallationId, scope: scopes.join(" ") };
+  let installation = { id: config.vercelInstallationId, integrationId: config.vercelIntegrationId, ownerId: config.vercelTeamId,
+    projectSelection: "selected", projects: [config.vercelProjectId], scopes };
+  let aliases = [{ alias: "verdict.games" }, { alias: "www.verdict.games" }];
+  const send = async (url, options) => {
+    assert.equal(url.origin, "https://api.vercel.com");
+    assert.equal(options.redirect, "manual");
+    if (url.pathname === "/v2/oauth/access_token") {
+      assert.equal(options.method, "POST");
+      assert.equal(options.headers.Authorization, `Basic ${Buffer.from(`oac_fixture:${clientSecret}`).toString("base64")}`);
+      assert.deepEqual(Object.fromEntries(options.body), { grant_type: "client_credentials", installation_id: "icfg_fixture" });
+      return Response.json(token);
+    }
+    assert.equal(options.method, "GET");
+    assert.equal(options.headers.Authorization, `Bearer ${accessToken}`);
+    assert.equal(url.searchParams.get("teamId"), "team_fixture");
+    if (url.pathname === "/v1/integrations/configuration/icfg_fixture") return Response.json(installation);
+    if (url.pathname === `/v2/deployments/${active.routingVersion}/aliases`) return Response.json({ aliases });
+    assert.equal(url.pathname, `/v13/deployments/${active.routingVersion}`);
+    return Response.json({ id: active.routingVersion, project: { id: config.vercelProjectId }, target: "production", readyState: "READY" });
+  };
+  assert.equal(await readVercelPublicationToken(config, clientSecret, send), accessToken);
+  assert.equal(await verifyPublicationRouting(config, accessToken, active, send), active.routingVersion);
+  aliases = aliases.slice(0, 1);
+  await assert.rejects(verifyPublicationRouting(config, accessToken, active, send), /aliases differ/);
+  installation = { ...installation, projectSelection: "all" };
+  await assert.rejects(readVercelPublicationToken(config, clientSecret, send), /unexpected access/);
+  token = { ...token, scope: token.scope + " write:deployment" };
+  await assert.rejects(readVercelPublicationToken(config, clientSecret, send), /outside the pinned read-only installation/);
+  const redirect = async () => new Response(null, { status: 302 });
+  await assert.rejects(readVercelPublicationToken(config, clientSecret, redirect), /HTTP 302/);
 });
 
 test("a staged Worker must bind the exact certificate, asset and sitemap digests and visibility database", async () => {
