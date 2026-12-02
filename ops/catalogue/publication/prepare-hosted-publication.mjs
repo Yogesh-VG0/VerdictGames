@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { readFileSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { readFileSync, readdirSync, statSync, writeFileSync } from "node:fs";
+import { join, relative, resolve, sep } from "node:path";
 import { pathToFileURL } from "node:url";
 import { openHostedPublication, publicationSignature } from "./hosted-publication.mjs";
 import { createPublicationD1, readPublicationQuota, verifyStagedWorker } from "./hosted-publication-adapters.mjs";
@@ -10,18 +10,38 @@ import { createPublicationWriteBudget } from "./publication-write-budget.mjs";
 import { migrationDigest } from "./reconcile-current-data.mjs";
 import { createScopedRenewalCloudflare } from "./renew-scoped-publication.mjs";
 
+const sha256 = bytes => createHash("sha256").update(bytes).digest("hex");
+
 /** Inspect the private export before stamping the metadata later read from the
- * exact immutable Cloudflare version. Upload still uses the existing Worker. */
-export async function prepareHostedPublicationArtifacts({ release, directory, source, state, hashes, settings }) {
+ * exact immutable Cloudflare version. A scoped renewal retains its previously
+ * accepted combined asset set, including the separate catalogue sitemap. */
+export async function prepareHostedPublicationArtifacts({ kind = "generation", release, active, directory, source, state, hashes, settings }) {
   assert.ok(settings?.assets?.run_worker_first === true && settings.assets.binding === "ASSETS" &&
     settings.name === "verdictgames-offline-scoped-preview", "Catalogue upload must run the Worker before every static asset");
-  assert.equal(source.origin, "https://www.verdict.games", "Unexpected canonical origin");
-  assert.equal(state.epoch, release.epoch, "Visibility epoch does not match the build");
+  assert.ok(["renewal", "generation"].includes(kind) && resolve(settings.assets.directory) === resolve(directory),
+    "Worker asset directory differs from the inspected package");
   assert.equal(migrationDigest(hashes), release.assetSha256, "Local asset inventory differs from the release");
-  const sitemap = readFileSync(join(directory, "sitemap.xml"));
-  assert.equal(createHash("sha256").update(sitemap).digest("hex"), release.sitemapSha256, "Local sitemap differs from the release");
-  const inventory = createIdentityInventory(source.games, source.aliases);
-  const verified = await inspectCompactVisibility({ directory, origin: source.origin, inventory, state, packageHashes: hashes });
+  let verified;
+  if (kind === "renewal") {
+    assert.ok(active?.generation === release.generation && active.assetSha256 === release.assetSha256 &&
+      active.sitemapSha256 === release.sitemapSha256 && hashes["sitemap-catalogue.xml"] === release.sitemapSha256,
+    "Renewal must use the exact previously accepted scoped package");
+    const entries = readdirSync(directory, { recursive: true, withFileTypes: true });
+    assert.ok(entries.every(entry => entry.isDirectory() || entry.isFile()), "Unexpected symlink in renewal assets");
+    const paths = entries.filter(entry => entry.isFile()).map(entry => join(entry.parentPath, entry.name));
+    assert.ok(paths.length <= 20_000 && paths.length === Object.keys(hashes).length, "Scoped renewal asset inventory changed");
+    for (const path of paths) {
+      const asset = relative(directory, path).split(sep).join("/");
+      assert.ok(statSync(path).size <= 25 * 1024 * 1024 && hashes[asset] === sha256(readFileSync(path)), "Scoped renewal asset changed");
+    }
+    verified = { assets: paths.length, catalogue: paths.filter(path => /[/\\](?:game|developers)[/\\][^/\\]+\.html$/.test(path)).length };
+  } else {
+    assert.equal(source.origin, "https://www.verdict.games", "Unexpected canonical origin");
+    assert.equal(state.epoch, release.epoch, "Visibility epoch does not match the build");
+    assert.equal(sha256(readFileSync(join(directory, "sitemap.xml"))), release.sitemapSha256, "Local sitemap differs from the release");
+    const inventory = createIdentityInventory(source.games, source.aliases);
+    verified = await inspectCompactVisibility({ directory, origin: source.origin, inventory, state, packageHashes: hashes });
+  }
   const vars = { ...settings.vars, PUBLIC_CATALOGUE_GENERATION: release.generation, PUBLICATION_ASSET_SHA256: release.assetSha256,
     PUBLICATION_SITEMAP_SHA256: release.sitemapSha256, PUBLICATION_EXPIRES_AT: String(release.expiresAt), PUBLICATION_WORKER_FIRST: "1" };
   return { settings: { ...settings, vars }, inspectedAssets: verified.assets, cataloguePaths: verified.catalogue };

@@ -1,4 +1,8 @@
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
+import { mkdtempSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
 import { hostedPublicationSchema, openHostedPublication, publicationSignature, runHostedPublication } from "./hosted-publication.mjs";
@@ -6,6 +10,7 @@ import { createPublicationD1, publicationCanaries, publicationSourceAddress, rea
   verifyPublicationRouting, verifyPublicationSource, verifyStagedWorker } from "./hosted-publication-adapters.mjs";
 import { migrationDigest } from "./reconcile-current-data.mjs";
 import { createPublicationWriteBudget, publicationWriteBudgetSchema } from "./publication-write-budget.mjs";
+import { prepareHostedPublicationArtifacts } from "./prepare-hosted-publication.mjs";
 
 const instant = Date.parse("2026-12-11T23:00:00Z");
 const denied = ["00000000-0000-4000-8000-000000000012"];
@@ -210,7 +215,6 @@ test("production probes insist on denial through the edge, origin and bypass and
         { status: exposed && url.hostname.endsWith(".vercel.app") ? 200 : 404, headers });
       return new Response(null, { headers });
     });
-  const { createHash } = await import("node:crypto");
   assert.equal(await contract.checkVisible(next), true);
   assert.equal(await contract.checkSitemap({ ...next, sitemapSha256: createHash("sha256").update(payload).digest("hex") }), true);
   assert.equal(await contract.checkSitemap(next), false);
@@ -218,4 +222,21 @@ test("production probes insist on denial through the edge, origin and bypass and
   assert.ok(called.some(([, query]) => query === "?__vg_incumbent=1"));
   exposed = true;
   assert.equal(await contract.checkDenials(), false);
+});
+
+test("expiry-only preparation accepts the combined sitemap package and refuses changed bytes", async () => {
+  const directory = mkdtempSync(join(tmpdir(), "vp-renewal-assets-"));
+  const sitemap = "<urlset/>";
+  const sitemapSha256 = createHash("sha256").update(sitemap).digest("hex");
+  const file = join(directory, "sitemap-catalogue.xml");
+  writeFileSync(file, sitemap);
+  const hashes = { "sitemap-catalogue.xml": sitemapSha256 };
+  const release = { ...next, assetSha256: migrationDigest(hashes), sitemapSha256 };
+  const input = { kind: "renewal", release, active: { ...release, expiresAt: next.expiresAt - 1000 }, directory, hashes,
+    settings: { name: "verdictgames-offline-scoped-preview", assets: { run_worker_first: true, binding: "ASSETS", directory } } };
+  const prepared = await prepareHostedPublicationArtifacts(input);
+  assert.equal(prepared.inspectedAssets, 1);
+  assert.equal(prepared.settings.vars.PUBLICATION_SITEMAP_SHA256, sitemapSha256);
+  writeFileSync(file, "<urlset>drift</urlset>");
+  await assert.rejects(prepareHostedPublicationArtifacts(input), /asset changed/);
 });

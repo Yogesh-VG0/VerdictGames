@@ -180,9 +180,9 @@ export function publicationCanaries(config, canaries, send = fetch) {
   }
   const noStore = response => /\bno-store\b/i.test(response.headers.get("cache-control") ?? "");
   async function checkDenials() {
-    for (const path of denied) {
-      const responses = await Promise.all([read("canonical", path), read("edge", path), read("direct", path),
-        read("canonical", path + "?__vg_incumbent=1")]);
+    for (let offset = 0; offset < denied.length; offset += 3) {
+      const responses = await Promise.all(denied.slice(offset, offset + 3).flatMap(path =>
+        [read("canonical", path), read("edge", path), read("direct", path), read("canonical", path + "?__vg_incumbent=1")]));
       if (!responses.every(response => [404, 410, 451, 503].includes(response.status) && noStore(response))) return false;
     }
     return true;
