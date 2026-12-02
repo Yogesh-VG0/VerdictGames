@@ -45,6 +45,25 @@ The local 2 December comparison used 8,342 archived games and the 8,343-game sco
 
 The hosted entry point requires the protected credentials, queue schema, accepted staged successor and a current source seal before it can activate. The existing hosted expiry fallback remains available while those checks are prepared.
 
+### Protected publisher setup
+
+In the repository's `catalogue-publication` GitHub environment, keep the main-only deployment policy. Set the following environment secrets with values from their provider or the protected operator store.
+
+| Secret | Scope |
+| --- | --- |
+| `CATALOGUE_PUBLISHER_CONFIG` | Existing Cloudflare account, exact Worker and both D1 bindings, Workers Free product and allowed account subscriptions. Add the pinned source project and TLS endpoint, Vercel project and current aliased deployment, and the protected canary origins. For setup verification, set the deployment as `incumbentRoutingVersion`. |
+| `CATALOGUE_PUBLISHER_CF_READ_TOKEN` | Account Analytics Read, Billing Read, D1 Read and Workers Scripts Read on the Verdict Games Cloudflare account. |
+| `CATALOGUE_PUBLISHER_SOURCE_URL` and `CATALOGUE_PUBLISHER_SOURCE_CA` | Verified TLS address and CA for the dedicated catalogue publisher probe or projection reader. |
+| `CATALOGUE_PUBLISHER_VERCEL_READ_TOKEN` | Read access to the two Verdict Games production aliases and their project metadata. |
+| `CATALOGUE_PUBLISHER_SIGNING_KEY` | Base64-encoded 32 random bytes, shared only with the protected candidate signer. |
+| `CATALOGUE_PUBLISHER_D1_WRITE_TOKEN` and `CATALOGUE_PUBLISHER_WORKER_WRITE_TOKEN` | Separate account-scoped D1 and Workers Scripts edit credentials. |
+
+The repository owner can run `Catalogue publication` on `main` with `verify-config` while the production enable flag is off. This verifies the restricted TLS source connection, source control configuration, visibility certificate, Vercel aliases and free-plan quota. A successful receipt establishes read access. A signed candidate and production acceptance are separate.
+
+Use `seal-generation` to prepare a signed new generation from the reconciled plan, sealed source, inspected asset directory, staged Worker and exact D1 receipt. The command checks the visibility epoch and deny inventory and verifies that the served sitemap matches the inspected export. Fresh authoritative source evidence remains required for changed fields. The existing candidate queue and hosted application enforce the budget and recheck the source at activation.
+
+Recurring expiry-only preparation runs with `CATALOGUE_AUTO_RENEWAL=true` after the first signed release is accepted and the exact upload path has passed hosted acceptance. Starting from a durably accepted frozen-source release, the job rechecks the live source controls, denials, aliases and sitemap before reserving writes. The new version changes one reviewed expiry marker and reuses the accepted assets only when Cloudflare reports consecutive version numbers and exact Worker-first routing. The same job signs, queues and accepts the successor through the existing transition. An intervening upload, an ambiguous staging result or changed source controls leaves the incumbent protected by its existing fallback. A changed-source generation needs new source evidence and staged artifacts.
+
 | Approach | Work required | Decision |
 | --- | --- | --- |
 | Live capture campaign | Re-enter the guard, qualify sustained capture, run the bridge and outbox, reconcile concurrent mutations and transfer visibility | Superseded for the initial transfer |

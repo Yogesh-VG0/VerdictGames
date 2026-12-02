@@ -8,6 +8,7 @@ import { createPublicationD1, readPublicationQuota, verifyStagedWorker } from ".
 import { inspectCompactVisibility, createIdentityInventory } from "./visibility-export.mjs";
 import { createPublicationWriteBudget } from "./publication-write-budget.mjs";
 import { migrationDigest } from "./reconcile-current-data.mjs";
+import { bindCurrentPublicDocuments } from "./build-current-public-documents.mjs";
 import { createScopedRenewalCloudflare } from "./renew-scoped-publication.mjs";
 
 const sha256 = bytes => createHash("sha256").update(bytes).digest("hex");
@@ -47,12 +48,48 @@ export async function prepareHostedPublicationArtifacts({ kind = "generation", r
   return { settings: { ...settings, vars }, inspectedAssets: verified.assets, cataloguePaths: verified.catalogue };
 }
 
-export async function enqueueHostedPublication({ envelope, id, candidate, control, cloud, hold, config, now = Date.now }) {
+export async function prepareHostedGenerationCandidate({ plan, active, worker, window, source, routes, directory,
+  state, hashes, settings, d1Receipt, canaries, distribution }) {
+  const manifest = plan?.manifest;
+  assert.ok(manifest && plan.generation === migrationDigest(manifest) && plan.manifestSha256 === plan.generation &&
+    plan.expectedActive === active.generation && plan.generation !== active.generation &&
+    manifest.epoch === state.epoch && manifest.tombstonesSha256 === migrationDigest([...state.denied].sort()),
+  "Generation plan differs from the live visibility fence");
+  const projectionSha256 = manifest.dirtySource?.projectionDigest ?? manifest.sourceDigest;
+  assert.ok(d1Receipt?.projectionDigest === projectionSha256 &&
+    d1Receipt.visibleIdentitySha256 === manifest.visibleIdentitySha256 && migrationDigest(d1Receipt) === manifest.artifacts.d1,
+  "Generation lacks the exact staged D1 receipt");
+  assert.ok(source?.projectionSha256 === projectionSha256 && source.sealedAt <= window.from &&
+    (manifest.dirtySource ? source.kind === "dirty-projection" : source.kind === "frozen-projection" && source.complete === true),
+  "Generation lacks a matching sealed source projection");
+  const denied = new Set(state.denied);
+  const visible = routes.games.filter(({ id }) => !denied.has(id)).map(({ id, slug }) => [id, slug]).sort();
+  assert.equal(migrationDigest(visible), manifest.visibleIdentitySha256, "Inspected public routes differ from the staged D1 identities");
+  const sitemapSha256 = hashes["sitemap-catalogue.xml"];
+  assert.ok(sitemapSha256 && sitemapSha256 === hashes["sitemap.xml"],
+    "The generation-bound public sitemap differs from the certified export");
+  const successor = { workerVersion: worker.workerVersion, workerContentEtag: worker.workerContentEtag,
+    generation: plan.generation, projectionSha256, sourceControlsSha256: source.controlsSha256,
+    assetSha256: manifest.artifacts.static, sitemapSha256, epoch: manifest.epoch, expiresAt: manifest.expiresAt,
+    routingVersion: active.routingVersion };
+  await prepareHostedPublicationArtifacts({ release: successor, directory, source: routes, state, hashes, settings });
+  if (manifest.dirtySource) await bindCurrentPublicDocuments(plan, directory, routes, state, hashes, window.from);
+  assert.equal(sha256(readFileSync(join(directory, "sitemap-catalogue.xml"))), sitemapSha256,
+    "The served sitemap differs from the sealed catalogue sitemap");
+  return { kind: "generation", plan, active, successor, source, from: window.from, until: window.until,
+    denied: state.denied, canaries, ...(distribution && { distribution }) };
+}
+
+export async function enqueueHostedPublication({ envelope, id, candidate, control, cloud, hold, config,
+  expectedPrevious, now = Date.now }) {
   assert.ok(now() < candidate.until && await cloud.readDeployment() === candidate.active.workerVersion,
     "No eligible incumbent deployment for the candidate queue");
   await verifyStagedWorker(cloud, candidate.successor, config, now);
   const previous = await control.prepare("SELECT signature FROM hosted_publication_candidate WHERE slot=?").bind(1).first();
   if (previous?.signature === envelope.signature) return { outcome: "already-queued", candidateSha256: id };
+  if (expectedPrevious !== undefined) {
+    assert.equal(previous?.signature, expectedPrevious, "A new signed candidate replaced the renewal base");
+  }
   assert.equal(await control.prepare("SELECT target FROM hosted_publication_transition WHERE predecessor=?")
     .bind(candidate.active.workerVersion).first(), null, "An incumbent transition already has a claim");
   const batchSha256 = migrationDigest({ purpose: "queue-publication", id });
@@ -69,17 +106,18 @@ export async function enqueueHostedPublication({ envelope, id, candidate, contro
 
 if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url) {
   const [mode, input, output] = process.argv.slice(2);
-  assert.ok(input && ["stamp", "seal", "enqueue"].includes(mode) && (mode === "enqueue" || output),
-    "Supply stamp, seal or enqueue with a private input file and an output path when producing a file");
+  assert.ok(input && ["stamp", "seal", "seal-generation", "enqueue"].includes(mode) && (mode === "enqueue" || output),
+    "Supply stamp, seal, seal-generation or enqueue with a private input file and an output path when producing a file");
   const json = readFileSync(input, "utf8").replace(/^\uFEFF/, "");
   if (mode === "stamp") {
     const { settings, inspectedAssets, cataloguePaths } = await prepareHostedPublicationArtifacts(JSON.parse(json));
     writeFileSync(output, JSON.stringify(settings) + "\n", { flag: "wx", mode: 0o600 });
     console.log(JSON.stringify({ inspectedAssets, cataloguePaths }));
-  } else if (mode === "seal") {
+  } else if (mode === "seal" || mode === "seal-generation") {
     const key = Buffer.from(process.env.CATALOGUE_PUBLISHER_SIGNING_KEY ?? "", "base64");
     try {
-      const envelope = { body: json, signature: publicationSignature(json, key) };
+      const body = mode === "seal" ? json : JSON.stringify(await prepareHostedGenerationCandidate(JSON.parse(json)));
+      const envelope = { body, signature: publicationSignature(body, key) };
       const { id } = openHostedPublication(envelope, key);
       writeFileSync(output, JSON.stringify(envelope) + "\n", { flag: "wx", mode: 0o600 });
       console.log(JSON.stringify({ candidateSha256: id }));
