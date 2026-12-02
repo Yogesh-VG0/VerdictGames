@@ -196,6 +196,8 @@ jobs:
     name: ${{ needs.resolve.outputs.job }}
     runs-on: ubuntu-latest
     timeout-minutes: 60
+    outputs:
+      persisted_job_step: ${{ steps.maintenance_job.outcome }}
     steps:
       - name: Check out repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -281,6 +283,7 @@ jobs:
             game-backfill-
 
       - name: Run maintenance job
+        id: maintenance_job
         if: steps.rawg_health.outputs.run_job == 'true'
         shell: bash
         env:
@@ -357,3 +360,11 @@ jobs:
           SCHEDULER_DB_MAX_CONNECTIONS: "1"
           SCHEDULER_DB_CONNECT_TIMEOUT_SECONDS: "5"
         run: node scripts/refresh-sitemap.mjs
+
+  catalogue-publication:
+    needs: [resolve, run]
+    if: >-
+      vars.CATALOGUE_PUBLISHER_ENABLED == 'true' && github.event.inputs.mode == 'external_cron' &&
+      github.actor_id == vars.CATALOGUE_EXTERNAL_CRON_ACTOR_ID && needs.resolve.outputs.job == 'refresh-player-counts' &&
+      needs.resolve.outputs.slot != '' && needs.run.outputs.persisted_job_step == 'success'
+    uses: ./.github/workflows/catalogue-publication.yml

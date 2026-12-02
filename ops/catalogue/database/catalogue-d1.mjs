@@ -1,3 +1,5 @@
+import { catalogueRankKeys } from './catalogue-rank-keys.mjs';
+
 export const schema = [
   `CREATE TABLE game (id TEXT PRIMARY KEY, slug TEXT NOT NULL UNIQUE, title TEXT NOT NULL,
     title_key TEXT NOT NULL, developer_key TEXT NOT NULL, publisher_key TEXT NOT NULL, rank INTEGER NOT NULL,
@@ -22,10 +24,11 @@ const filterKinds = ['genre', 'platform', 'year', 'monetization'];
 const batchLimit = 128;
 const pageLimit = 24;
 
-export function* catalogueRows(games) {
-  let rank = 0;
-  for (const game of [...games].sort(gameOrder)) {
-    rank++;
+export function* catalogueRows(games, previousRanks = []) {
+  const ordered = [...games].sort(gameOrder);
+  const ranks = catalogueRankKeys(previousRanks, ordered.map(game => game.id));
+  for (const [index, game] of ordered.entries()) {
+    const rank = ranks[index];
     const { id, slug, title, cover_image, verdict_score, confidence, score, genres, platforms,
       developer, publisher, release_date, release_status, monetization, explore_primary_safe } = game;
     const searchable = [title, developer, publisher].map(normalize);

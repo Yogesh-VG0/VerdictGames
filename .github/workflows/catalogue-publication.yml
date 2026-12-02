@@ -1,0 +1,52 @@
+name: Catalogue publication
+
+on:
+  workflow_call:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: Verify deployed dependencies or apply the currently signed candidate
+        type: choice
+        default: verify
+        options: [verify, apply]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: verdictgames-catalogue-publication
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    if: >-
+      github.repository == 'Yogesh-VG0/VerdictGames' && github.ref == 'refs/heads/main' &&
+      (vars.CATALOGUE_PUBLISHER_ENABLED == 'true' ||
+       (github.actor_id == '175027490' && github.event.inputs.mode == 'verify')) &&
+      (github.actor_id == '175027490' ||
+       (github.workflow == 'Scheduled maintenance' && github.event.inputs.mode == 'external_cron' &&
+        github.actor_id == vars.CATALOGUE_EXTERNAL_CRON_ACTOR_ID))
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    environment: catalogue-publication
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci --ignore-scripts --omit=dev
+      - name: Verify or publish the signed catalogue generation
+        env:
+          CATALOGUE_PUBLISHER_MODE: ${{ github.event.inputs.mode == 'verify' && 'verify' || 'apply' }}
+          CATALOGUE_PUBLISHER_CONFIG: ${{ secrets.CATALOGUE_PUBLISHER_CONFIG }}
+          CATALOGUE_PUBLISHER_SIGNING_KEY: ${{ secrets.CATALOGUE_PUBLISHER_SIGNING_KEY }}
+          CATALOGUE_PUBLISHER_CF_READ_TOKEN: ${{ secrets.CATALOGUE_PUBLISHER_CF_READ_TOKEN }}
+          CATALOGUE_PUBLISHER_D1_WRITE_TOKEN: ${{ secrets.CATALOGUE_PUBLISHER_D1_WRITE_TOKEN }}
+          CATALOGUE_PUBLISHER_WORKER_WRITE_TOKEN: ${{ secrets.CATALOGUE_PUBLISHER_WORKER_WRITE_TOKEN }}
+          CATALOGUE_PUBLISHER_VERCEL_READ_TOKEN: ${{ secrets.CATALOGUE_PUBLISHER_VERCEL_READ_TOKEN }}
+          CATALOGUE_PUBLISHER_SOURCE_URL: ${{ secrets.CATALOGUE_PUBLISHER_SOURCE_URL }}
+          CATALOGUE_PUBLISHER_SOURCE_CA: ${{ secrets.CATALOGUE_PUBLISHER_SOURCE_CA }}
+        run: node ops/catalogue/publication/run-hosted-publication.mjs

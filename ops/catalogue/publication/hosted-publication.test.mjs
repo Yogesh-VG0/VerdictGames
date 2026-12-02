@@ -1,0 +1,242 @@
+import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
+import { mkdtempSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
+import { test } from "node:test";
+import { hostedPublicationSchema, openHostedPublication, publicationSignature, runHostedPublication } from "./hosted-publication.mjs";
+import { createPublicationD1, publicationCanaries, publicationSourceAddress, readPublicationQuota, readPublicationSourceControls,
+  verifyPublicationRouting, verifyPublicationSource, verifyStagedWorker } from "./hosted-publication-adapters.mjs";
+import { migrationDigest } from "./reconcile-current-data.mjs";
+import { createPublicationWriteBudget, publicationWriteBudgetSchema } from "./publication-write-budget.mjs";
+import { prepareHostedPublicationArtifacts } from "./prepare-hosted-publication.mjs";
+
+const instant = Date.parse("2026-12-11T23:00:00Z");
+const denied = ["00000000-0000-4000-8000-000000000012"];
+const active = { workerVersion: "aaaaaaaa-aaaa-4aaa-aaaa-aaaaaaaaaaaa", generation: "a".repeat(64),
+  assetSha256: "b".repeat(64), sitemapSha256: "c".repeat(64), projectionSha256: "d".repeat(64),
+  sourceControlsSha256: "e".repeat(64), routingVersion: "dpl_fixtureRelease", epoch: 4, expiresAt: instant + 3_600_000 };
+const next = { ...active, workerVersion: "bbbbbbbb-bbbb-4bbb-bbbb-bbbbbbbbbbbb", workerContentEtag: "f".repeat(64),
+  expiresAt: active.expiresAt + 86_400_000 };
+const from = instant - 1_000;
+const until = instant + 1_000;
+
+function fixture(t, kind) {
+  const database = new DatabaseSync(":memory:");
+  t.after(() => database.close());
+  for (const sql of [...hostedPublicationSchema, publicationWriteBudgetSchema]) database.exec(sql);
+  const control = {
+    prepare(sql) { return { bind: (...args) => ({ first: async () => database.prepare(sql).get(...args) ?? null }) }; },
+  };
+  const manifest = { epoch: next.epoch, expiresAt: next.expiresAt, sourceDigest: next.projectionSha256,
+    tombstonesSha256: migrationDigest(denied), artifacts: { static: next.assetSha256 } };
+  const successor = { ...next, generation: kind === "renewal" ? active.generation : migrationDigest(manifest) };
+  const plan = { manifest, manifestSha256: successor.generation, generation: successor.generation, expectedActive: active.generation };
+  const candidate = { kind, active, successor, plan, from, until, denied, canaries: {} };
+  const id = migrationDigest(candidate);
+  let metered = 19_850;
+  const key = Buffer.alloc(32, 4);
+  const body = JSON.stringify(candidate);
+  const signature = publicationSignature(body, key);
+  const opened = openHostedPublication({ body, signature, candidate_sha256: id }, key);
+  assert.equal(opened.id, id);
+  database.prepare("INSERT INTO hosted_publication_candidate VALUES (1,?,?,?)").run(id, body, signature);
+  const clock = () => instant;
+  const hold = createPublicationWriteBudget(control, async () => ({ plan: "free", scope: "account", rowsWritten: metered,
+    utcDay: "2026-12-11", observedAt: new Date(instant).toISOString() }), { protectedWrites: 50_000, clock });
+  const live = { worker: active.workerVersion, generation: active.generation, epoch: active.epoch, sends: 0,
+    stateChanges: 0, readCount: 0, rejectProbe: false, failActivation: false, driftAfterPromotion: false, lostResponse: false };
+  const cloud = { readDeployment: async () => live.worker,
+    readLedger: async () => ({ generation: live.generation, manifestSha256: live.generation, epoch: live.epoch,
+      pending: 0, checkedAt: instant }),
+    promote: async version => {
+      live.sends++;
+      live.worker = version;
+      if (live.driftAfterPromotion) live.epoch++;
+      if (live.lostResponse) throw new Error("fixture interrupted after commit");
+    },
+  };
+  const evidence = {
+    async read() {
+      live.readCount++;
+      return { ledger: await cloud.readLedger(), source: { checkedAt: instant, generation: active.generation,
+        projectionSha256: active.projectionSha256, controlsSha256: active.sourceControlsSha256, restrictionsActive: true },
+      staged: { ...successor, checkedAt: instant, workerFirst: true },
+      ingress: { checkedAt: instant, routingVersion: active.routingVersion, canonicalReadsPassed: true, withdrawalPathsPassed: true } };
+    },
+    async verifyGeneration(_, proofs) { assert.equal(proofs.ledger.epoch, successor.epoch, "Source or visibility drift"); },
+    verifyProduction: async release => !live.rejectProbe && live.worker === release.workerVersion && live.generation === release.generation,
+    canRestoreWorker: async () => true,
+  };
+  const ledger = { async activate(generation, digest, epoch, prior) {
+    assert.equal(digest, generation);
+    assert.equal(epoch, live.epoch);
+    assert.equal(prior, live.generation);
+    if (live.failActivation) throw new Error("Fixture certificate rejected");
+    live.stateChanges++;
+    live.generation = generation;
+  } };
+  return { run: () => runHostedPublication({ candidate, id, control, catalogue: control, ledger, hold, cloud, evidence, clock }),
+    live, database, setMetered: value => { metered = value; } };
+}
+
+test("a signed renewal admits one promotion and persists its exact receipt after a lost Cloudflare response", async t => {
+  const fx = fixture(t, "renewal");
+  fx.live.lostResponse = true;
+  assert.equal((await fx.run()).outcome, "accepted");
+  assert.equal((await fx.run()).outcome, "already-accepted");
+  assert.equal(fx.live.sends, 1);
+  assert.equal(fx.live.stateChanges, 0);
+  assert.equal(fx.database.prepare("SELECT count(*) as count FROM hosted_publication_transition WHERE accepted_utc IS NOT NULL").get().count, 1);
+});
+
+test("a staged generation publishes a new certificate once and reconciles a failed post-publication check by readback", async t => {
+  const fx = fixture(t, "generation");
+  fx.live.rejectProbe = true;
+  await assert.rejects(fx.run(), /failed production acceptance/);
+  fx.live.rejectProbe = false;
+  assert.equal((await fx.run()).outcome, "reconciled");
+  assert.equal(fx.live.sends, 1);
+  assert.equal(fx.live.stateChanges, 1);
+});
+
+test("rollback is limited to the unchanged current certificate and never replays the claimed transition", async t => {
+  const before = fixture(t, "generation");
+  before.live.failActivation = true;
+  await assert.rejects(before.run(), /certificate rejected/);
+  assert.equal(before.live.worker, active.workerVersion);
+  assert.equal(before.live.sends, 2);
+  await assert.rejects(before.run(), /incomplete claim/);
+
+  const drift = fixture(t, "generation");
+  drift.live.driftAfterPromotion = true;
+  await assert.rejects(drift.run(), /visibility drift/);
+  assert.equal(drift.live.sends, 1);
+  assert.equal(drift.live.stateChanges, 0);
+});
+
+test("account-wide reserve and signed candidate are required before any Worker change", async t => {
+  const fx = fixture(t, "renewal");
+  fx.setMetered(19_997);
+  await assert.rejects(fx.run(), /claim/i);
+  assert.equal(fx.live.sends, 0);
+  const key = Buffer.alloc(32);
+  const body = JSON.stringify({ an: "unreviewed object" });
+  assert.throws(() => openHostedPublication({ body: body + " ", signature: publicationSignature(body, key) }, key), /signature/);
+});
+
+test("hosted REST adapters pin targets, refuse redirects and require exact metering and free subscription", async () => {
+  const accountId = "1".repeat(32);
+  const databaseId = active.workerVersion;
+  let redirected = false;
+  const seen = [];
+  const fetchFixture = async (input, options) => {
+    const url = new URL(input);
+    assert.equal(options.redirect, "manual");
+    seen.push([url.host, url.pathname, options.headers.Authorization]);
+    if (redirected) return Response.redirect("https://example.invalid");
+    if (url.pathname.endsWith("/query")) return Response.json({ success: true,
+      result: [{ success: true, meta: { rows_written: 0 }, results: [{ found: 1 }] }] });
+    if (url.pathname.endsWith("/subscriptions")) return Response.json({ success: true,
+      result: [{ rate_plan: { id: "workers-free-fixture" }, state: "Provisioned", price: 0 }] });
+    if (url.pathname.endsWith("/graphql")) return Response.json({ data: { viewer: { accounts: [{ daily: [{ sum: { rowsRead: 45, rowsWritten: 10 } }] }] } } },
+      { headers: { date: new Date(instant).toUTCString() } });
+    return Response.json({ deploymentId: active.routingVersion, projectId: "prj_fixture" });
+  };
+  const d1 = createPublicationD1({ accountId, databaseId, readToken: "read-fixture", writeToken: "write-fixture", send: fetchFixture });
+  assert.deepEqual(await d1.prepare("SELECT found").bind().first(), { found: 1 });
+  assert.match(seen[0][2], /read-fixture/);
+  await d1.prepare("UPDATE fixture SET column=1").bind().first();
+  assert.match(seen[1][2], /write-fixture/);
+  assert.equal(await verifyPublicationRouting({ vercelProjectId: "prj_fixture" }, { vercelToken: "route-fixture" }, active, fetchFixture), active.routingVersion);
+  const args = { accountId, analyticsToken: "analytics-fixture", billingToken: "bill-fixture", otherSubscriptionIds: ["r2_paid"],
+    workersFreeProductId: "workers-free-fixture", send: fetchFixture, clock: () => instant };
+  assert.equal((await readPublicationQuota(args)).rowsWritten, 10);
+  await assert.rejects(readPublicationQuota({ ...args, workersFreeProductId: "workers-other-fixture" }),
+    /Free quota readback/);
+  redirected = true;
+  await assert.rejects(d1.prepare("SELECT found").bind().first(), /D1 returned HTTP 302/);
+  assert.ok(seen.every(([host]) => ["api.cloudflare.com", "api.vercel.com"].includes(host)));
+  const ref = "a".repeat(20);
+  assert.match(publicationSourceAddress(`postgres://catalogue_publisher_probe:fixture@db.${ref}.supabase.co:5432/postgres`, ref), /^postgres:/);
+  assert.throws(() => publicationSourceAddress(`postgres://postgres:fixture@db.${ref}.supabase.co:5432/postgres`, ref), /restricted login/);
+});
+
+test("a staged Worker must bind the exact certificate, asset and sitemap digests and visibility database", async () => {
+  const plain = (name, text) => ({ name, text, type: "plain_text" });
+  const bindings = [plain("PUBLIC_CATALOGUE_GENERATION", next.generation), plain("PUBLICATION_ASSET_SHA256", next.assetSha256),
+    plain("PUBLICATION_SITEMAP_SHA256", next.sitemapSha256), plain("PUBLICATION_EXPIRES_AT", String(next.expiresAt)),
+    plain("PUBLICATION_WORKER_FIRST", "1"), { name: "VISIBILITY", type: "d1", id: active.workerVersion },
+    { name: "ASSETS", type: "assets" }];
+  const cloud = { readVersion: async () => ({ resources: { bindings, script: { etag: next.workerContentEtag, handlers: ["fetch"] } } }) };
+  assert.equal((await verifyStagedWorker(cloud, next, { visibilityDatabaseId: active.workerVersion }, () => instant)).workerFirst, true);
+  await assert.rejects(verifyStagedWorker(cloud, next, { visibilityDatabaseId: next.workerVersion }), /bindings differ/);
+});
+
+test("frozen source checks use one bounded read-only catalogue transaction and reject a changed control stamp", async () => {
+  let xid = 10;
+  const tx = async parts => {
+    const statement = parts.join("");
+    if (statement.includes("FROM pg_trigger t")) return Array.from({ length: 5 }, () => ({ tgenabled: "A", trigger_xid: xid }));
+    if (statement.includes("FROM pg_policy")) return Array.from({ length: 5 }, () => ({ relrowsecurity: true, polpermissive: false,
+      polcmd: "r", roles: ["anon", "authenticated"] }));
+    assert.match(statement, /COUNT\(\*\)/i);
+    return [{ enabled: 0 }];
+  };
+  tx.unsafe = statement => ({ simple: async () => {
+    assert.match(statement, /lock_timeout='250ms'.*statement_timeout='1500ms'.*transaction_timeout='4500ms'/);
+  } });
+  const sql = { begin: async (mode, callback) => {
+    assert.equal(mode, "isolation level repeatable read read only");
+    return callback(tx);
+  } };
+  const controls = await readPublicationSourceControls(sql);
+  const successor = { ...next, sourceControlsSha256: controls.sha256 };
+  const candidate = { kind: "renewal", active, successor, from, source: { sealedAt: from, kind: "frozen-projection",
+    projectionSha256: successor.projectionSha256, controlsSha256: controls.sha256, complete: true } };
+  assert.equal((await verifyPublicationSource(candidate, sql, null, () => instant)).restrictionsActive, true);
+  xid++;
+  await assert.rejects(verifyPublicationSource(candidate, sql, null, () => instant), /controls drifted/);
+});
+
+test("production probes insist on denial through the edge, origin and bypass and hash the actual sitemap bytes", async () => {
+  const payload = "<urlset/>";
+  const headers = { "cache-control": "no-store", "x-verdict-generation": next.generation };
+  let exposed = false;
+  const called = [];
+  const contract = publicationCanaries({ workerOrigin: "https://fixture.workers.dev", vercelOrigin: "https://fixture.vercel.app" },
+    { visible: ["/game/hades", "/developers/fixture"], denied: ["/game/private-fixture"] }, async (input, options) => {
+      const url = new URL(input);
+      called.push([url.hostname, url.search]);
+      assert.equal(options.redirect, "manual");
+      if (url.pathname === "/sitemap-catalogue.xml") return new Response(payload, { headers });
+      if (url.pathname === "/game/private-fixture") return new Response(null,
+        { status: exposed && url.hostname.endsWith(".vercel.app") ? 200 : 404, headers });
+      return new Response(null, { headers });
+    });
+  assert.equal(await contract.checkVisible(next), true);
+  assert.equal(await contract.checkSitemap({ ...next, sitemapSha256: createHash("sha256").update(payload).digest("hex") }), true);
+  assert.equal(await contract.checkSitemap(next), false);
+  assert.equal(await contract.checkDenials(), true);
+  assert.ok(called.some(([, query]) => query === "?__vg_incumbent=1"));
+  exposed = true;
+  assert.equal(await contract.checkDenials(), false);
+});
+
+test("expiry-only preparation accepts the combined sitemap package and refuses changed bytes", async () => {
+  const directory = mkdtempSync(join(tmpdir(), "vp-renewal-assets-"));
+  const sitemap = "<urlset/>";
+  const sitemapSha256 = createHash("sha256").update(sitemap).digest("hex");
+  const file = join(directory, "sitemap-catalogue.xml");
+  writeFileSync(file, sitemap);
+  const hashes = { "sitemap-catalogue.xml": sitemapSha256 };
+  const release = { ...next, assetSha256: migrationDigest(hashes), sitemapSha256 };
+  const input = { kind: "renewal", release, active: { ...release, expiresAt: next.expiresAt - 1000 }, directory, hashes,
+    settings: { name: "verdictgames-offline-scoped-preview", assets: { run_worker_first: true, binding: "ASSETS", directory } } };
+  const prepared = await prepareHostedPublicationArtifacts(input);
+  assert.equal(prepared.inspectedAssets, 1);
+  assert.equal(prepared.settings.vars.PUBLICATION_SITEMAP_SHA256, sitemapSha256);
+  writeFileSync(file, "<urlset>drift</urlset>");
+  await assert.rejects(prepareHostedPublicationArtifacts(input), /asset changed/);
+});

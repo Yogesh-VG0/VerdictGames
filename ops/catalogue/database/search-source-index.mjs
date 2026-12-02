@@ -1,3 +1,5 @@
+import { catalogueRankKeys } from "./catalogue-rank-keys.mjs";
+
 export const searchSourceSchema = [
   `CREATE TABLE search_source (ordinal INTEGER PRIMARY KEY, evidence TEXT NOT NULL)`,
   `CREATE VIRTUAL TABLE search_text USING fts5(title, developer, publisher, facets, shorts,
@@ -13,7 +15,7 @@ const sourceOrder = (a, b) => (b.verdict_score ?? -Infinity) - (a.verdict_score 
 
 const mobileStores = { Android: "google_play", iOS: "app_store" };
 
-export function createSearchSource(games, verifiedMobile) {
+export function createSearchSource(games, verifiedMobile, previousRanks = []) {
   const source = [];
   const texts = [];
   const verifiedByStore = new Map(Object.values(mobileStores).map(store => [store, new Set()]));
@@ -27,8 +29,10 @@ export function createSearchSource(games, verifiedMobile) {
       verifiedByStore.get(store).add(game_id);
     }
   }
-  for (const [index, game] of [...games].sort(sourceOrder).entries()) {
-    const ordinal = index + 1;
+  const ordered = [...games].sort(sourceOrder);
+  const ranks = catalogueRankKeys(previousRanks, ordered.map(game => game.id));
+  for (const [index, game] of ordered.entries()) {
+    const ordinal = ranks[index];
     const { id, title, cover_image, developer, publisher, franchise, steam_app_id,
       current_players, verdict_score, score, review_count, confidence, release_date,
       is_provisional, verdict_label, release_status } = game;

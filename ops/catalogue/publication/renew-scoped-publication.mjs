@@ -6,20 +6,24 @@ const minute = 60_000;
 const digestFields = ["generation", "assetSha256", "sitemapSha256", "projectionSha256", "sourceControlsSha256"];
 
 export function createScopedRenewalCloudflare({ accountId, workerName, visibilityDatabaseId,
-  workerToken, ledgerReadToken, send = fetch, now = Date.now }) {
+  workerToken, workerReadToken = workerToken, ledgerReadToken, send = fetch, now = Date.now }) {
   assert.ok(/^[a-f0-9]{32}$/.test(accountId ?? "") && /^[a-z0-9-]{1,63}$/.test(workerName ?? "") &&
-    uuid.test(visibilityDatabaseId ?? "") && workerToken && ledgerReadToken,
+    uuid.test(visibilityDatabaseId ?? "") && workerReadToken && ledgerReadToken,
   "Incomplete Cloudflare renewal configuration");
   const account = `https://api.cloudflare.com/client/v4/accounts/${accountId}`;
   const deployments = `/workers/scripts/${workerName}/deployments`;
 
   async function request(path, token, body) {
-    const response = await send(account + path, { method: body ? "POST" : "GET", redirect: "error",
+    assert.ok(token, "Cloudflare renewal credential missing for this operation");
+    const response = await send(account + path, { method: body ? "POST" : "GET", redirect: "manual",
       signal: AbortSignal.timeout(8_000), headers: { Authorization: `Bearer ${token}`,
         Accept: "application/json", ...(body && { "Content-Type": "application/json" }) },
       ...(body && { body: JSON.stringify(body) }),
     });
-    assert.ok(response.ok, `Cloudflare renewal request returned HTTP ${response.status}`);
+    if (!response.ok) {
+      await response.body?.cancel();
+      throw new Error(`Cloudflare renewal request returned HTTP ${response.status}`);
+    }
     const data = await response.json();
     assert.ok(data.success === true, "Cloudflare renewal request failed");
     return data.result;
@@ -27,7 +31,7 @@ export function createScopedRenewalCloudflare({ accountId, workerName, visibilit
 
   return {
     async readDeployment() {
-      const result = await request(deployments, workerToken);
+      const result = await request(deployments, workerReadToken);
       const versions = result?.deployments?.[0]?.versions;
       if (versions?.length !== 1 || versions[0].percentage !== 100 || !uuid.test(versions[0].version_id ?? "")) return null;
       return versions[0].version_id;
@@ -44,10 +48,17 @@ export function createScopedRenewalCloudflare({ accountId, workerName, visibilit
         readback.results?.length === 1, "No complete read-only visibility receipt");
       return { ...readback.results[0], checkedAt: now() };
     },
-    async promote(version) {
+    async readVersion(version) {
+      assert.ok(uuid.test(version ?? ""), "Invalid staged Worker version");
+      const result = await request(`/workers/scripts/${workerName}/versions/${version}`, workerReadToken);
+      assert.equal(result?.id, version, "Cloudflare returned a different Worker version");
+      return result;
+    },
+    async promote(version, kind = "renewal") {
       assert.ok(uuid.test(version ?? ""), "Invalid Worker deployment target");
       await request(deployments, workerToken, { strategy: "percentage", versions: [{ version_id: version, percentage: 100 }],
-        annotations: { "workers/message": "Expiry-only renewal of the certified public catalogue" } });
+        annotations: { "workers/message": kind === "generation" ? "Promote the certified catalogue generation" :
+          "Expiry-only renewal of the certified public catalogue" } });
     },
   };
 }
