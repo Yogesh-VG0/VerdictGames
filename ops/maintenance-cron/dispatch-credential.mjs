@@ -32,7 +32,7 @@ export async function dispatchCredential(env, send, now) {
     encodeJson({ iat: time - 60, exp: time + 300, iss: client });
   const signature = await crypto.subtle.sign(algorithm.name, key, new TextEncoder().encode(unsigned));
   const response = await send(`https://api.github.com/app/installations/${installation}/access_tokens`, {
-    method: "POST", redirect: "error", signal: AbortSignal.timeout(8_000),
+    method: "POST", redirect: "manual", signal: AbortSignal.timeout(8_000),
     headers: { Accept: "application/vnd.github+json", Authorization: `Bearer ${unsigned}.${base64url(new Uint8Array(signature))}`,
       "Content-Type": "application/json", "User-Agent": "VerdictGames-maintenance-cron", "X-GitHub-Api-Version": "2026-03-10" },
     body: JSON.stringify({ repository_ids: [repositoryId], permissions: { actions: "write" } }),
