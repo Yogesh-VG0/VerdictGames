@@ -295,6 +295,7 @@ jobs:
           DISCOVERY_REFRESH_UPCOMING: ${{ vars.CATALOGUE_UPCOMING_CRON_ENABLED != 'true' }}
           CATALOGUE_UPCOMING_CRON_ENABLED: ${{ vars.CATALOGUE_UPCOMING_CRON_ENABLED }}
           CATALOGUE_BUDGET_JOB: ${{ needs.resolve.outputs.job }}
+          CATALOGUE_SCOPED_PUBLICATION_HOLD: ${{ vars.CATALOGUE_SCOPED_PUBLICATION_HOLD }}
           CATALOGUE_ADAPTIVE_STEAM_ENABLED: ${{ steps.pressure.outputs.adaptive }}
           CATALOGUE_STEAM_BATCH_WRITES_ENABLED: ${{ steps.pressure.outputs.batch_writes }}
           CATALOGUE_PLAYER_CRON_ENABLED: ${{ vars.CATALOGUE_PLAYER_CRON_ENABLED }}
