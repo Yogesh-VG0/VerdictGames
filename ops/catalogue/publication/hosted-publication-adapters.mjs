@@ -172,18 +172,29 @@ export function publicationCanaries(config, canaries, send = fetch) {
   const scoped = /^\/(?:game\/[a-z0-9-]{1,100}|developers\/[a-z0-9_-]{1,150})$/;
   assert.ok(Array.isArray(visible) && visible.length >= 2 && visible.length <= 6 && visible.every(path => scoped.test(path)) &&
     visible.some(path => path.startsWith("/game/")) && visible.some(path => path.startsWith("/developers/")) &&
-    Array.isArray(denied) && denied.length > 0 && denied.length <= 12 && denied.every(path => scoped.test(path)) &&
+    Array.isArray(denied) && denied.length > 0 && denied.length <= 25 && denied.every(path => scoped.test(path)) &&
     denied.every(path => !visible.includes(path)), "Incomplete private publication canaries");
   async function read(host, path, method = "HEAD") {
     return send(origins[host] + path, { method, redirect: "manual", cache: "no-store",
       headers: { "cache-control": "no-cache" }, signal: AbortSignal.timeout(6_000) });
   }
   const noStore = response => /\bno-store\b/i.test(response.headers.get("cache-control") ?? "");
+  function deniedResponse(response, host) {
+    if (!noStore(response)) return false;
+    if ([404, 410, 451, 503].includes(response.status)) return true;
+    // The pinned deployment origin can redirect anonymous visitors to Vercel
+    // Authentication. Canonical, edge and protected fallback denials still
+    // require a terminal denial response. Never follow or forward credentials.
+    if (host !== "direct" || response.status !== 302 || response.headers.get("server") !== "Vercel") return false;
+    const target = URL.parse(response.headers.get("location") ?? "");
+    return target?.origin === "https://vercel.com" && target.pathname === "/sso-api";
+  }
   async function checkDenials() {
     for (let offset = 0; offset < denied.length; offset += 3) {
-      const responses = await Promise.all(denied.slice(offset, offset + 3).flatMap(path =>
-        [read("canonical", path), read("edge", path), read("direct", path), read("canonical", path + "?__vg_incumbent=1")]));
-      if (!responses.every(response => [404, 410, 451, 503].includes(response.status) && noStore(response))) return false;
+      const targets = denied.slice(offset, offset + 3).flatMap(path =>
+        [["canonical", path], ["edge", path], ["direct", path], ["canonical", path + "?__vg_incumbent=1"]]);
+      const responses = await Promise.all(targets.map(async ([host, path]) => deniedResponse(await read(host, path), host)));
+      if (!responses.every(Boolean)) return false;
     }
     return true;
   }
