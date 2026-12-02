@@ -10,6 +10,21 @@ The active scope expires at 00:00 UTC on 12 December 2026. Its hosted fallback c
 
 Search, Browse, Compare and rankings stay on Vercel until current projections pass their own parity and metering checks. The source retains historical observations during the handoff, and the incumbent hosted job remains the only player writer. [Retention change](https://github.com/Yogesh-VG0/VerdictGames/pull/72)
 
+### Reuse and source authority
+
+| Input | Reuse boundary |
+| --- | --- |
+| UUIDs, canonical slugs, aliases, public title and studio names, genres, tags, curated membership, verified stores and withdrawal eligibility | Reuse the approved scoped identity and visibility checkpoint while its source restrictions and certificate still verify. Derive FTS tokens, canonical paths and sitemap membership from these inputs. |
+| Static assets, responsive layouts, existing index schemas and previous ordering rows | Reuse the supported builders, fixtures and current asset hashes. The archived ordering rows establish the incremental baseline. Changed ordering evidence and ordinal shifts require readback before activation. |
+| Platform, monetization, release date and status, cover and media selection, franchise and description | Reuse exact reviewed fields for scoped snapshots. Fresh provider-derived values may be proposed by matching the recorded external identity. The source still decides editorial overrides, current canonical metadata and what the existing public app returns. |
+| Verdict and rank inputs | Use the current source values for `score`, `verdict_score`, `confidence`, `verdict_label`, `is_provisional`, `score_source`, review and critic evidence, creation time and any curated overrides. Ranking, sorting and eligibility can be regenerated with the existing code once those inputs match. |
+| Activity and observation continuity | Preserve UUIDs, exact timestamps, counts and measured zeroes. Use the R4 restore for its historical cutoff. Later ranges require current-source coverage and an exclusive writer boundary. Current `current_players`, `players_updated_at`, `momentum` and `trending` have independent freshness requirements. |
+| Durable provider snapshots | Upcoming, RAWG community rankings and calendar snapshots can cover their documented cohorts while source identity, expiry and visibility pass. They do not establish full-catalogue rank inputs, editorial choices or exact observation history. |
+
+The 1 December partial snapshot contains 36,000 resource-qualified observation rows. Comparison against the R4 UUID recovery matched all 26,417 overlapping eligible observations. It also found 9,542 eligible post-R4 observations for later revalidation. The partial snapshot does not seal the missing ranges or establish current writer continuity.
+
+Since D1 writes can arrive in account analytics after a batch completes, the publication budget holds a conservative allowance per batch in addition to a fresh account-wide usage readback. A transport failure requires batch readback before retrying. The publication hold preserves the priority Search and Browse reserve. [Write admission](../../ops/catalogue/publication/publication-write-budget.mjs)
+
 | Approach | Work required | Decision |
 | --- | --- | --- |
 | Live capture campaign | Re-enter the guard, qualify sustained capture, run the bridge and outbox, reconcile concurrent mutations and transfer visibility | Superseded for the initial transfer |

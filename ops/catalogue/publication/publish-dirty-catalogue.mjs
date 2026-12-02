@@ -44,7 +44,7 @@ export async function stageCurrentCatalogue(sql, prior, expectedPriorDigest) {
 /** Resume source pages and D1 delivery with a bounded number of operations.
  * The distribution namespace must already be provisioned on the isolated binding.
  */
-export async function prepareDirtyRelease({ db, reserveWrites, batchBudget = 2, ...sourceOptions }) {
+export async function prepareDirtyRelease({ db, reserveWrites, holdPublicationWrites, batchBudget = 2, ...sourceOptions }) {
   assert.ok(Number.isInteger(batchBudget) && batchBudget > 0 && batchBudget <= 4, "Invalid distribution step budget");
   const staged = await resumeDirtyStaging(sourceOptions);
   if (staged.outcome !== "staged") return staged;
@@ -53,8 +53,14 @@ export async function prepareDirtyRelease({ db, reserveWrites, batchBudget = 2, 
     .bind(plan.distribution).all();
   const existing = new Set(results.map(row => row.ordinal));
   const pending = Array.from({ length: plan.batches }, (_, ordinal) => ordinal).filter(ordinal => !existing.has(ordinal));
+  const reserve = holdPublicationWrites ? async ({ distribution, ordinal, writes }) => {
+    const batchSha256 = migrationDigest({ distribution, ordinal, writes });
+    const held = await holdPublicationWrites({ batchSha256, writes });
+    return held?.batchSha256 === batchSha256 && held.rows === writes && Date.now() < held.deadline;
+  } : reserveWrites;
+  if (typeof reserve !== "function") throw new TypeError("Publication requires a quota reservation");
   for (const ordinal of pending.slice(0, batchBudget)) {
-    await distributeDirtyBatch(db, plan, ordinal, reserveWrites);
+    await distributeDirtyBatch(db, plan, ordinal, reserve);
   }
   if (pending.length > batchBudget) return {
     outcome: "distribution-checkpointed", distribution: plan.distribution,
