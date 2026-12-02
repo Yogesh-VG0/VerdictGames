@@ -4,13 +4,17 @@
 
 ## Production topology
 
-The live WWW origin is Vercel. PostgreSQL is both the catalogue source and the private transaction store. Supabase Auth and Storage handle identity and avatars. The apex redirects to WWW.
+Vercel owns the canonical WWW entry, and the apex redirects there. Vercel routes eligible anonymous game and developer documents and the catalogue sitemap to Cloudflare. PostgreSQL is the catalogue source and the private transaction store. Supabase Auth and Storage handle identity and avatars.
 
 ```mermaid
 flowchart TD
     A["Apex domain"] -->|308| B["WWW on Vercel"]
     U["Browser"] --> B
     B --> C["Next.js pages and API handlers"]
+    B -->|Scoped anonymous documents and catalogue sitemap| W["Cloudflare Worker"]
+    W --> V["D1 visibility certificate"]
+    W --> F["Static Assets"]
+    W -.->|Certified expiry fallback| C
     C --> K["Next data cache"]
     C --> S["Supabase Auth and Storage"]
     K --> P["PostgreSQL catalogue"]
