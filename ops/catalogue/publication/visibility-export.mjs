@@ -21,7 +21,7 @@ const brandAssets = new Set([
   'icon-512.png', 'icon-maskable-512.png', 'icon.png', 'manifest.json', 'og-default.png',
   'VERDICT_LOGO_main.png', 'window.svg',
 ]);
-const knownXml = new Set(['sitemap.xml']);
+const knownXml = new Set(['sitemap.xml', 'sitemap-catalogue.xml']);
 const hash = bytes => createHash('sha256').update(bytes).digest('hex');
 const entities = { sol: '/', bsol: '\\', quot: '"', apos: "'", colon: ':', period: '.', lowbar: '_', amp: '&' };
 
@@ -106,6 +106,10 @@ export async function inspectCompactVisibility({ directory, origin, inventory, s
     }
   }
   const publication = inspectExport(root, origin, expected);
+  if (publication.files['sitemap-catalogue.xml']) {
+    assert.equal(publication.files['sitemap-catalogue.xml'].sha256, publication.files['sitemap.xml'].sha256,
+      'Published catalogue sitemap differs from the inspected sitemap');
+  }
   const entries = Object.entries(publication.files).map(([path, { sha256 }]) => ({ path, sha256 }));
   if (packageHashes) assert.deepEqual(Object.fromEntries(entries.map(({ path, sha256 }) => [path, sha256])), packageHashes);
   const gameIdsByFile = new Map();

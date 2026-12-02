@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { mkdtempSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -10,7 +10,7 @@ import { createPublicationD1, publicationCanaries, publicationSourceAddress, rea
   verifyPublicationRouting, verifyPublicationSource, verifyStagedWorker } from "./hosted-publication-adapters.mjs";
 import { migrationDigest } from "./reconcile-current-data.mjs";
 import { createPublicationWriteBudget, publicationWriteBudgetSchema } from "./publication-write-budget.mjs";
-import { prepareHostedPublicationArtifacts } from "./prepare-hosted-publication.mjs";
+import { prepareHostedGenerationCandidate, prepareHostedPublicationArtifacts } from "./prepare-hosted-publication.mjs";
 
 const instant = Date.parse("2026-12-11T23:00:00Z");
 const denied = ["00000000-0000-4000-8000-000000000012"];
@@ -21,6 +21,53 @@ const next = { ...active, workerVersion: "bbbbbbbb-bbbb-4bbb-bbbb-bbbbbbbbbbbb",
   expiresAt: active.expiresAt + 86_400_000 };
 const from = instant - 1_000;
 const until = instant + 1_000;
+
+test("generation preparation binds staged delivery, exact sitemap bytes and the reviewed source", async t => {
+  const directory = mkdtempSync(join(tmpdir(), "vp-new-generation-"));
+  const files = {};
+  const written = [];
+  const put = (path, value) => {
+    const name = join(directory, path);
+    writeFileSync(name, value);
+    written.push(name);
+    files[path] = createHash("sha256").update(value).digest("hex");
+  };
+  t.after(() => {
+    for (const path of written) rmSync(path, { force: true });
+    for (const folder of ["game", "developers"]) rmdirSync(join(directory, folder));
+    rmdirSync(directory);
+  });
+  const origin = "https://www.verdict.games";
+  const visible = "00000000-0000-4000-8000-000000000011";
+  const routes = ["/", "/about", "/calendar", "/compare", "/deals", "/explore", "/free-to-play", "/lists",
+    "/news", "/privacy", "/reviews", "/search", "/terms", "/game/eligible", "/developers/studio"];
+  mkdirSync(join(directory, "game"));
+  mkdirSync(join(directory, "developers"));
+  for (const route of routes) put(route === "/" ? "index.html" : route.slice(1) + ".html", route === "/game/eligible" ? visible : "");
+  const sitemap = "<urlset>" + routes.map(route => `<loc>${origin}${route}</loc>`).join("") + "</urlset>";
+  put("sitemap.xml", sitemap);
+  put("sitemap-catalogue.xml", sitemap);
+  const state = { denied, pending: 0, epoch: 4 };
+  const d1Receipt = { projectionDigest: next.projectionSha256, visibleIdentitySha256: migrationDigest([[visible, "eligible"]]) };
+  const manifest = { epoch: 4, expiresAt: next.expiresAt, sourceDigest: next.projectionSha256,
+    tombstonesSha256: migrationDigest(denied), visibleIdentitySha256: d1Receipt.visibleIdentitySha256,
+    artifacts: { d1: migrationDigest(d1Receipt), static: migrationDigest(files) } };
+  const generation = migrationDigest(manifest);
+  const input = { plan: { generation, manifest, manifestSha256: generation, expectedActive: active.generation }, active,
+    worker: next, d1Receipt, state, hashes: files, directory, window: { from, until },
+    source: { kind: "frozen-projection", complete: true, controlsSha256: next.sourceControlsSha256,
+      projectionSha256: next.projectionSha256, sealedAt: from },
+    routes: { origin, games: [{ id: visible, slug: "eligible", developer: "Studio", cover_image: "fixture" },
+      { id: denied[0], slug: "withdrawn" }] },
+    settings: { name: "verdictgames-offline-scoped-preview", assets: { run_worker_first: true, binding: "ASSETS", directory } },
+    canaries: { visible: ["/game/eligible", "/developers/studio"], denied: ["/game/withdrawn"] } };
+  const prepared = await prepareHostedGenerationCandidate(input);
+  assert.equal(prepared.successor.generation, generation);
+  assert.equal(prepared.successor.sitemapSha256, files["sitemap-catalogue.xml"]);
+  await assert.rejects(prepareHostedGenerationCandidate({ ...input, d1Receipt: { ...d1Receipt, projectionDigest: "wrong" } }), /exact staged D1 receipt/);
+  writeFileSync(join(directory, "sitemap-catalogue.xml"), "<urlset/>");
+  await assert.rejects(prepareHostedGenerationCandidate(input), /catalogue sitemap differs/);
+});
 
 function fixture(t, kind) {
   const database = new DatabaseSync(":memory:");
@@ -169,9 +216,13 @@ test("a staged Worker must bind the exact certificate, asset and sitemap digests
     plain("PUBLICATION_SITEMAP_SHA256", next.sitemapSha256), plain("PUBLICATION_EXPIRES_AT", String(next.expiresAt)),
     plain("PUBLICATION_WORKER_FIRST", "1"), { name: "VISIBILITY", type: "d1", id: active.workerVersion },
     { name: "ASSETS", type: "assets" }];
-  const cloud = { readVersion: async () => ({ resources: { bindings, script: { etag: next.workerContentEtag, handlers: ["fetch"] } } }) };
+  const assets = { raw_run_worker_first: true, serve_directly: false };
+  const cloud = { readVersion: async () => ({ resources: { bindings, script: { etag: next.workerContentEtag, handlers: ["fetch"] },
+    script_runtime: { assets } } }) };
   assert.equal((await verifyStagedWorker(cloud, next, { visibilityDatabaseId: active.workerVersion }, () => instant)).workerFirst, true);
   await assert.rejects(verifyStagedWorker(cloud, next, { visibilityDatabaseId: next.workerVersion }), /bindings differ/);
+  assets.serve_directly = true;
+  await assert.rejects(verifyStagedWorker(cloud, next, { visibilityDatabaseId: active.workerVersion }), /bindings differ/);
 });
 
 test("frozen source checks use one bounded read-only catalogue transaction and reject a changed control stamp", async () => {

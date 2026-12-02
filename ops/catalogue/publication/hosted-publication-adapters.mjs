@@ -143,7 +143,9 @@ export async function verifyStagedWorker(cloud, version, config, clock = Date.no
     text("PUBLICATION_SITEMAP_SHA256") === version.sitemapSha256 &&
     text("PUBLICATION_EXPIRES_AT") === String(version.expiresAt) &&
     text("PUBLICATION_WORKER_FIRST") === "1" && bindings.VISIBILITY?.type === "d1" &&
-    bindings.VISIBILITY.id === config.visibilityDatabaseId && bindings.ASSETS?.type === "assets",
+    bindings.VISIBILITY.id === config.visibilityDatabaseId && bindings.ASSETS?.type === "assets" &&
+    resources.script_runtime?.assets?.raw_run_worker_first === true &&
+    resources.script_runtime.assets.serve_directly === false,
   "Staged Worker bindings differ from the uploaded, certified serving bundle");
   return { checkedAt: clock(), ...version, workerFirst: true };
 }
