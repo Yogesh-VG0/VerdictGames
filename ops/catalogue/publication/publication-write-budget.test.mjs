@@ -1,0 +1,47 @@
+import assert from "node:assert/strict";
+import { DatabaseSync } from "node:sqlite";
+import { test } from "node:test";
+import { createPublicationWriteBudget, publicationWriteBudgetSchema } from "./publication-write-budget.mjs";
+
+const request = (digit, writes) => ({ batchSha256: digit.repeat(64), writes });
+const start = "2026-12-02T10:00:00.000Z";
+const fresh = { observedAt: start, utcDay: "2026-12-02", rowsWritten: 19_887, plan: "free", scope: "account" };
+
+function fixture(t, overrides, current = start) {
+  const db = new DatabaseSync(":memory:");
+  t.after(() => db.close());
+  db.exec(publicationWriteBudgetSchema);
+  const binding = { prepare: sql => ({ bind: (...params) => ({ first: async () => db.prepare(sql).get(...params) }) }) };
+  const budget = createPublicationWriteBudget(binding, async () => ({ ...fresh, ...overrides }),
+    { protectedWrites: 50_000, clock: () => Date.parse(current) });
+  return { budget, db };
+}
+
+test("holds preserve the Search and Browse reserve during simultaneous publication", async t => {
+  const { budget, db } = fixture(t);
+  const [first, second] = await Promise.all([budget(request("a", 80)), budget(request("b", 80))]);
+  assert.equal([first, second].filter(Boolean).length, 1);
+  const winner = first ?? second;
+  assert.equal(await budget({ ...winner, writes: winner.rows }), null);
+  assert.equal(await budget(request("c", 32)), null);
+  assert.ok(await budget(request("d", 31)));
+  assert.equal(await budget(request("e", 1)), null);
+  assert.equal(db.prepare("SELECT SUM(held_rows) AS held FROM publication_write_hold").get().held, 113);
+});
+
+test("stale, missing, partial and previous-day quota evidence cannot admit writes", async t => {
+  const cases = [
+    [{ observedAt: null }, start],
+    [{ observedAt: "2026-12-02T09:58:00.000Z" }, start],
+    [{ rowsWritten: null }, start],
+    [{ scope: "database" }, start],
+    [{ plan: "paid" }, start],
+    [{ observedAt: "2026-12-01T23:59:59.999Z" }, "2026-12-02T00:00:00.000Z"],
+    [{ observedAt: "2026-12-02T23:58:00.000Z" }, "2026-12-02T23:58:30.000Z"],
+  ];
+  for (const [sample, now] of cases) {
+    const { budget, db } = fixture(t, sample, now);
+    assert.equal(await budget(request("f", 30)), null);
+    assert.equal(db.prepare("SELECT COUNT(*) AS holds FROM publication_write_hold").get().holds, 0);
+  }
+});
