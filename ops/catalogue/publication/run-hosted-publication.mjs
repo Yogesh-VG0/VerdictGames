@@ -18,27 +18,35 @@ async function run(env) {
     env.GITHUB_RUN_ATTEMPT === "1", "Publisher requires a first-attempt canonical hosted job");
   const config = JSON.parse(env.CATALOGUE_PUBLISHER_CONFIG ?? "null");
   assert.ok(config && config.visibilityDatabaseId !== config.catalogueDatabaseId &&
-    config.workerName === workerName && config.vercelProjectId?.startsWith("prj_"), "Missing exact production bindings");
+    config.workerName === workerName, "Missing exact production bindings");
   const { accountId, visibilityDatabaseId, catalogueDatabaseId } = config;
-  const readToken = env.CATALOGUE_PUBLISHER_D1_READ_TOKEN;
+  const readToken = env.CATALOGUE_PUBLISHER_CF_READ_TOKEN;
   const writeToken = mode === "apply" ? env.CATALOGUE_PUBLISHER_D1_WRITE_TOKEN : undefined;
   const control = createPublicationD1({ accountId, databaseId: visibilityDatabaseId, readToken, writeToken });
   const catalogue = createPublicationD1({ accountId, databaseId: catalogueDatabaseId, readToken, writeToken });
+  const cloud = createScopedRenewalCloudflare({ accountId, workerName, visibilityDatabaseId,
+    workerToken: mode === "apply" ? env.CATALOGUE_PUBLISHER_WORKER_WRITE_TOKEN : undefined, workerReadToken: readToken,
+    ledgerReadToken: readToken });
+  const quota = () => readPublicationQuota({ ...config, analyticsToken: readToken, billingToken: readToken });
   const queued = await control.prepare("SELECT candidate_sha256,body,signature FROM hosted_publication_candidate WHERE slot=?").bind(1).first();
-  if (!queued) return { outcome: "no-candidate" };
+  if (!queued) {
+    if (mode === "apply") return { outcome: "no-candidate" };
+    const [version, certificate, usage] = await Promise.all([cloud.readDeployment(), cloud.readLedger(), quota()]);
+    assert.ok(version && certificate.generation && certificate.generation === certificate.manifestSha256 && certificate.pending === 0,
+      "The incumbent deployment or certificate cannot be verified");
+    const deployed = await cloud.readVersion(version);
+    assert.ok(deployed.resources?.script?.handlers?.includes("fetch"), "Incumbent Worker version is unavailable");
+    return { outcome: "provider-readback-verified", workerVersion: version, epoch: certificate.epoch, accountWrites: usage.rowsWritten };
+  }
   const key = Buffer.from(env.CATALOGUE_PUBLISHER_SIGNING_KEY ?? "", "base64");
   let opened;
   try { opened = openHostedPublication(queued, key); } finally { key.fill(0); }
   const { candidate, id } = opened;
   const { active, successor, kind } = candidate;
+  assert.ok(config.vercelProjectId?.startsWith("prj_"), "Candidate verification needs the pinned Vercel project");
   assert.equal(candidate.source?.projectRef, config.sourceProjectRef, "Candidate belongs to a different source project");
   if (mode === "apply" && Date.now() < candidate.from) return { outcome: "outside-window" };
-  const cloud = createScopedRenewalCloudflare({ accountId, workerName, visibilityDatabaseId,
-    workerToken: mode === "apply" ? env.CATALOGUE_PUBLISHER_WORKER_WRITE_TOKEN : env.CATALOGUE_PUBLISHER_WORKER_READ_TOKEN,
-    ledgerReadToken: readToken });
   const ledger = createWithdrawalLedger(control);
-  const quota = () => readPublicationQuota({ ...config, analyticsToken: env.CATALOGUE_PUBLISHER_ANALYTICS_TOKEN,
-    billingToken: env.CATALOGUE_PUBLISHER_BILLING_READ_TOKEN });
   const hold = createPublicationWriteBudget(control, quota, { protectedWrites: 50_000 });
   const sourceUrl = publicationSourceAddress(env.CATALOGUE_PUBLISHER_SOURCE_URL, config.sourceProjectRef, config.sourceSessionPoolerHost);
   const ca = env.CATALOGUE_PUBLISHER_SOURCE_CA;

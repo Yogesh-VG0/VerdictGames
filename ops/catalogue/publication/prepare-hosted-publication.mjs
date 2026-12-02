@@ -73,13 +73,13 @@ if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url) 
     const config = JSON.parse(env.CATALOGUE_PUBLISHER_CONFIG ?? "null");
     assert.ok(config?.workerName === "verdictgames-offline-scoped-preview", "Missing exact production publication configuration");
     const { accountId, visibilityDatabaseId, workerName } = config;
-    const readToken = env.CATALOGUE_PUBLISHER_D1_READ_TOKEN;
+    const readToken = env.CATALOGUE_PUBLISHER_CF_READ_TOKEN;
     const control = createPublicationD1({ accountId, databaseId: visibilityDatabaseId, readToken,
       writeToken: env.CATALOGUE_PUBLISHER_D1_WRITE_TOKEN });
     const cloud = createScopedRenewalCloudflare({ accountId, visibilityDatabaseId, workerName,
-      workerToken: env.CATALOGUE_PUBLISHER_WORKER_READ_TOKEN, ledgerReadToken: readToken });
+      workerReadToken: readToken, ledgerReadToken: readToken });
     const hold = createPublicationWriteBudget(control, () => readPublicationQuota({ ...config,
-      analyticsToken: env.CATALOGUE_PUBLISHER_ANALYTICS_TOKEN, billingToken: env.CATALOGUE_PUBLISHER_BILLING_READ_TOKEN }),
+      analyticsToken: readToken, billingToken: readToken }),
     { protectedWrites: 50_000 });
     console.log(JSON.stringify(await enqueueHostedPublication({ envelope, ...opened, control, cloud, hold, config })));
   }
