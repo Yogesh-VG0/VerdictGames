@@ -7,6 +7,7 @@ import { slugify } from '@/lib/utils/slugify';
 import { GAME_DETAIL_SLUG_REDIRECTS } from '@/lib/services/game-detail';
 
 import { getServerSupabase } from "@/lib/supabase/server";
+import { getPublicSupabase } from "@/lib/supabase/public";
 import { coalesceCatalogueRead } from "@/lib/db/cached-catalogue";
 import { isCompleteSitemapSnapshot } from "@/lib/seo/sitemap-snapshot.mjs";
 
@@ -21,7 +22,6 @@ const readPublishedSnapshot = coalesceCatalogueRead(async () => {
 const SITEMAP_REVALIDATE_SECONDS = 21600;
 
 export async function loadCommunitySitemap() {
-  const { getPublicSupabase } = await import("@/lib/supabase/public");
   const supabase = getPublicSupabase();
   const deadline = AbortSignal.timeout(10_000);
   const [lists, profiles] = await Promise.all([
@@ -56,7 +56,6 @@ const getCachedDynamicSitemapPages = unstable_cache(
     const key = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
     if (!url || !key) throw new Error('Sitemap database configuration is missing');
 
-    const { getPublicSupabase } = await import("@/lib/supabase/public");
     const supabase = getPublicSupabase();
 
     const [games, { listPages, profilePages }] = await Promise.all([
