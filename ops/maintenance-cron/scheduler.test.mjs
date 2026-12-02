@@ -32,6 +32,19 @@ test("maintains every native schedule and checks every automatic job gate", asyn
   assert.equal((await resolveMaintenance({ ...native, CATALOGUE_CRON_ENABLED: "false" }, { schedule: essential }, now)).job, undefined);
 });
 
+test("a scoped publication hold leaves existing player ownership intact and blocks catalogue writers", async () => {
+  const hold = { CATALOGUE_SCOPED_PUBLICATION_HOLD: "true" };
+  const safe = new Set(["refresh-player-counts", "refresh-trending", "refresh-upcoming-snapshot", "maintenance-health"]);
+  for (const [schedule, [job, gate]] of Object.entries(slots)) {
+    const result = await resolveMaintenance({ ...native, ...hold, [gate]: "true" }, { schedule }, now);
+    assert.equal(result.job, safe.has(job) ? job : undefined);
+  }
+  const manual = { ...external, ...hold, GITHUB_ACTOR_ID: "175027490" };
+  assert.equal((await resolveMaintenance(manual, { inputs: { job: "discover-standard" } }, now)).job, undefined);
+  assert.equal((await resolveMaintenance(manual, { inputs: { job: "refresh-player-counts" } }, now)).job, "refresh-player-counts");
+  assert.equal((await resolveMaintenance({ ...external, ...hold }, dispatch(), now)).job, undefined);
+});
+
 test("resolves only the two approved native recovery slots for an ordinary durable claim", async () => {
   const first = "2026-11-25T07:13:00.000Z";
   const second = "2026-11-25T08:13:00.000Z";

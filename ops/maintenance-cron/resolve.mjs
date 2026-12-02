@@ -3,7 +3,14 @@ import { fileURLToPath } from "node:url";
 import { externalOwns, hourlyPlayersCron, matchesSlot, maxSlotAgeMs, parsePlan, parseUtcMinute, recoveryPlayerSlots, slots } from "./slots.mjs";
 
 const allowedJobs = new Set(Object.values(slots).map(([job]) => job));
+const publicationCompatibleJobs = new Set([
+  "refresh-player-counts", "refresh-trending", "refresh-upcoming-snapshot", "maintenance-health",
+]);
 const requiredRepo = "Yogesh-VG0/VerdictGames";
+
+function publicationAllows(env, job) {
+  return env.CATALOGUE_SCOPED_PUBLICATION_HOLD !== "true" || publicationCompatibleJobs.has(job);
+}
 
 export async function resolveMaintenance(env, event, now = Date.now(), lookupRunTime = githubRunCreatedAt) {
   if (env.GITHUB_REPOSITORY !== requiredRepo || env.GITHUB_REF !== "refs/heads/main") {
@@ -19,6 +26,9 @@ export async function resolveMaintenance(env, event, now = Date.now(), lookupRun
         env.GITHUB_TRIGGERING_ACTOR !== env.GITHUB_ACTOR || event.inputs?.scheduled_slot_utc ||
         !allowedJobs.has(event.inputs?.job)) {
       return { reason: "Manual dispatch is restricted to an authorized operator and a known job." };
+    }
+    if (!publicationAllows(env, event.inputs.job)) {
+      return { reason: "This job requires the controlled catalogue publication window." };
     }
     return { job: event.inputs.job };
   }
@@ -76,6 +86,9 @@ export async function resolveMaintenance(env, event, now = Date.now(), lookupRun
   if (!cron || !Object.hasOwn(slots, cron)) return { reason: "Automatic source or slot is not approved." };
   const [job, gate] = slots[cron];
   if (gate && env[gate] !== "true") return { reason: `Automatic ${job} is disabled.` };
+  if (!publicationAllows(env, job)) {
+    return { reason: "This job requires the controlled catalogue publication window." };
+  }
   return { job, slot: slot === undefined ? undefined : new Date(slot).toISOString(),
     ...(recoverySlot !== undefined && { recoverySlot: new Date(recoverySlot).toISOString() }) };
 }
