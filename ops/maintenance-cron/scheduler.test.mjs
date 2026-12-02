@@ -1,8 +1,10 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
+import { generateKeyPairSync, verify } from "node:crypto";
 import { resolveMaintenance } from "./resolve.mjs";
 import { dispatchScheduled } from "./worker.mjs";
+import { dispatchCredential } from "./dispatch-credential.mjs";
 import { externalOwns, isFreshSlot, matchesSlot, parsePlan, slots, workflowCron } from "./slots.mjs";
 import { handoffSchedules, preparePlan } from "./prepare-plan.mjs";
 import { expectedClaims, readClaimAudit } from "./audit-slots.mjs";
@@ -22,6 +24,26 @@ const external = { ...common, GITHUB_EVENT_NAME: "workflow_dispatch", CATALOGUE_
 const native = { ...common, GITHUB_EVENT_NAME: "schedule" };
 const dispatch = (inputs = {}) => ({ inputs: { mode: "external_cron", scheduled_slot_utc: slot, ...inputs } });
 const config = new URL("../../.github/workflows/scheduled-maintenance.yml", import.meta.url);
+
+test("the hosted dispatcher can use an installation token restricted to this repository", async () => {
+  const { privateKey, publicKey } = generateKeyPairSync("rsa", { modulusLength: 2048 });
+  const env = { GITHUB_DISPATCH_APP_CLIENT_ID: "test_app_client", GITHUB_DISPATCH_APP_INSTALLATION_ID: "12345",
+    GITHUB_DISPATCH_APP_PRIVATE_KEY: privateKey.export({ format: "pem", type: "pkcs8" }),
+    GITHUB_ACTIONS_DISPATCH_TOKEN: "fixture-must-not-be-used" };
+  const request = async (url, options) => {
+    assert.equal(url, "https://api.github.com/app/installations/12345/access_tokens");
+    assert.equal(options.redirect, "error");
+    assert.deepEqual(JSON.parse(options.body), { repository_ids: [1171551215], permissions: { actions: "write" } });
+    const [header, payload, signature] = options.headers.Authorization.slice(7).split(".");
+    assert.deepEqual(JSON.parse(Buffer.from(payload, "base64url")), { iat: now / 1000 - 60, exp: now / 1000 + 300, iss: env.GITHUB_DISPATCH_APP_CLIENT_ID });
+    assert.ok(verify("sha256", Buffer.from(header + "." + payload), publicKey, Buffer.from(signature, "base64url")));
+    return Response.json({ token: "fixture", expires_at: new Date(now + 3_600_000).toISOString(),
+      permissions: { actions: "write" }, repositories: [{ id: 1171551215 }] }, { status: 201 });
+  };
+  assert.equal(await dispatchCredential(env, request, () => now), "fixture");
+  await assert.rejects(dispatchCredential({ ...env, GITHUB_DISPATCH_APP_INSTALLATION_ID: "" }, request, () => now), /incomplete/);
+  await assert.rejects(dispatchCredential(env, async () => Response.json({ token: "out-of-scope", repositories: [] }, { status: 201 }), () => now), /scope/);
+});
 
 test("maintains every native schedule and checks every automatic job gate", async () => {
   assert.deepEqual([...readFileSync(config, "utf8").matchAll(/- cron: "([^"]+)"/g)].map(match => match[1]), Object.keys(slots));

@@ -1,4 +1,5 @@
 import { externalOwns, matchesSlot, parsePlan, workflowCron } from "./slots.mjs";
+import { dispatchCredential } from "./dispatch-credential.mjs";
 
 const dispatchUrl = "https://api.github.com/repos/Yogesh-VG0/VerdictGames/actions/workflows/317757346/dispatches";
 const maxDispatchAgeMs = 5 * 60_000;
@@ -18,7 +19,9 @@ export async function dispatchScheduled(controller, env, {
   const plan = parsePlan(env.CATALOGUE_EXTERNAL_CRON_PLAN);
   const cron = plan?.schedules.find(schedule => matchesSlot(schedule, time));
   if (!externalOwns(plan, cron, time)) return;
-  if (!env.GITHUB_ACTIONS_DISPATCH_TOKEN) throw new Error("GitHub dispatch secret is missing");
+  const dispatchToken = await dispatchCredential(env, send, now);
+  if (!dispatchToken) throw new Error("GitHub dispatch secret is missing");
+  if (now() - time > maxDispatchAgeMs) return;
 
   const slot = new Date(time).toISOString();
   const request = () => send(dispatchUrl, {
@@ -26,7 +29,7 @@ export async function dispatchScheduled(controller, env, {
     redirect: "error",
     headers: {
       Accept: "application/vnd.github+json",
-      Authorization: `Bearer ${env.GITHUB_ACTIONS_DISPATCH_TOKEN}`,
+      Authorization: `Bearer ${dispatchToken}`,
       "Content-Type": "application/json",
       "User-Agent": "VerdictGames-maintenance-cron",
       "X-GitHub-Api-Version": "2026-03-10",
