@@ -28,7 +28,7 @@ function delta(oldRows, newRows, identity, replace = false) {
 
 /** Compare against accepted previous physical keys. Text tokens and Browse
  * facets keep their rows when only a game's card evidence changes. */
-export function planCatalogueIndexDelta({ previous, games, mobile, expectedProjectionSha256, expectedPriorIndexSha256 }) {
+export function planCatalogueIndexDelta({ previous, games, mobile, expectedProjectionSha256, expectedPriorIndexSha256, buildBrowseOrder }) {
   const projectionSha256 = migrationDigest({ games, mobile });
   const priorIndexSha256 = migrationDigest(previous);
   assert.equal(projectionSha256, expectedProjectionSha256, "Search and Browse candidate differs from the sealed projection");
@@ -37,6 +37,13 @@ export function planCatalogueIndexDelta({ previous, games, mobile, expectedProje
   const previousOrdinals = previous.search.source.map(([ordinal, evidence]) => [JSON.parse(evidence).id, ordinal]);
   const catalogue = [...catalogueRows(games, priorRanks)];
   const search = createSearchSource(games, mobile, previousOrdinals);
+  const browse = buildBrowseOrder?.(games, search);
+  if (previous.browseOrder !== undefined || browse !== undefined) {
+    const aligned = (rows, evidence) => Array.isArray(rows) && rows.length === evidence.length &&
+      rows.every(([ordinal, id], index) => ordinal === evidence[index][0] && id === JSON.parse(evidence[index][1]).id);
+    assert.ok(aligned(previous.browseOrder, previous.search.source) && aligned(browse, search.source),
+      "Browse and Search source ordinals do not describe the same catalogue generation");
+  }
   const rows = (side, field) => field === "facets" ? side.flatMap(row => row.facets) : side.map(row => row[field]);
   const first = row => row[0];
   const facetKey = row => JSON.stringify(row.slice(0, 3));
@@ -46,7 +53,8 @@ export function planCatalogueIndexDelta({ previous, games, mobile, expectedProje
     browseFacets: delta(rows(previous.catalogue, "facets"), rows(catalogue, "facets"), facetKey),
     evidence: delta(previous.search.source, search.source, first),
     fts: delta(previous.search.texts, search.texts, first, true),
+    ...(browse && { browseOrder: delta(previous.browseOrder, browse, first) }),
   };
-  const plan = { projectionSha256, priorIndexSha256, catalogue, search, changes };
+  const plan = { projectionSha256, priorIndexSha256, catalogue, search, ...(browse && { browseOrder: browse }), changes };
   return { ...plan, planSha256: migrationDigest(plan) };
 }

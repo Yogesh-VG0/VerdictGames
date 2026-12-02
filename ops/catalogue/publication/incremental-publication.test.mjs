@@ -16,16 +16,24 @@ test("sparse Search and Browse preserve exact ordering and avoid unchanged token
   const original = [game(1, 100), game(2, 70), game(3, 50)];
   const previousRanks = original.map(({ id }, i) => [id, (i + 1) * 10]);
   const mobile = [];
+  const order = (games, search) => search.source.map(([rank, json]) => {
+    const game = games.find(row => row.id === JSON.parse(json).id);
+    return [rank, game.id, game.current_players];
+  });
   const previous = { catalogue: [...catalogueRows(original, previousRanks)], search: createSearchSource(original, mobile, previousRanks) };
+  previous.browseOrder = order(original, previous.search);
   const games = [original[0], { ...original[1], current_players: 12 }, original[2], game(4, 90)];
   const { search, catalogue, changes } = planCatalogueIndexDelta({ previous, games, mobile,
-    expectedPriorIndexSha256: migrationDigest(previous), expectedProjectionSha256: migrationDigest({ games, mobile }) });
+    expectedPriorIndexSha256: migrationDigest(previous), expectedProjectionSha256: migrationDigest({ games, mobile }), buildBrowseOrder: order });
   assert.deepEqual(catalogue.map(row => [row.game[0], row.game[6]]), [[uuid(1), 10], [uuid(4), 11], [uuid(2), 20], [uuid(3), 30]]);
   assert.equal(changes.evidence.update.length, 1);
   assert.equal(changes.fts.remove.length, 0);
   assert.equal(changes.fts.put.length, 1);
   assert.equal(changes.browseFacets.remove.length, 0);
   assert.equal(changes.browseFacets.put.length, catalogue[1].facets.length);
+  assert.equal(changes.browseOrder.update.length, 1);
+  assert.throws(() => planCatalogueIndexDelta({ previous, games, mobile, expectedPriorIndexSha256: migrationDigest(previous),
+    expectedProjectionSha256: migrationDigest({ games, mobile }), buildBrowseOrder: () => [] }), /same catalogue generation/);
   const db = new DatabaseSync(":memory:");
   t.after(() => db.close());
   for (const statement of searchSourceSchema) db.exec(statement);
