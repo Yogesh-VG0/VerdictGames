@@ -221,6 +221,30 @@ try {
   check(comment.response.ok && comment.body.success, 'owner comment creation still works');
   const vote = await mutate(`/api/reviews/${review.id}/vote`, b, { value: 1 });
   check(vote.response.ok && vote.body.data.userVote === 1, 'owner vote mutation still works');
+  const reviewPath = `/api/reviews/${review.id}`;
+  const anonymousDelete = await fetch(`${app}${reviewPath}`, { method: 'DELETE', headers: { origin: app } });
+  check(anonymousDelete.status === 401, 'anonymous review deletion is denied');
+  const crossOriginDelete = await fetch(`${app}${reviewPath}`, { method: 'DELETE', headers: {
+    cookie: a.cookie, origin: 'https://other.example.test',
+  } });
+  check(crossOriginDelete.status === 403, 'cross-origin review deletion is denied');
+  check((await mutate(reviewPath, b, {}, 'DELETE')).response.status === 404, 'another account cannot delete the review through the app');
+  const foreignRaw = await b.client.from('reviews').delete().eq('id', review.id).select('id');
+  check(!foreignRaw.error && foreignRaw.data.length === 0, 'RLS denies direct cross-account review deletion');
+  check((await api(`/api/profile/${a.username}`)).body.data.gamesReviewed === 1, 'owner review count before deletion');
+  const removal = await mutate(reviewPath, a, {}, 'DELETE');
+  check(removal.response.ok && removal.body.data.deleted, 'review owner can delete their own review');
+  privateHeaders(removal.response);
+  check((await mutate(reviewPath, a, {}, 'DELETE')).response.status === 404, 'a repeated deletion reports a missing review');
+  const retained = await admin.from('reviews').select('id,rating').eq('game_id', game.id).single();
+  check(!retained.error && retained.data.id === newReview.body.data.id && retained.data.rating === 80, 'deletion preserves the other review and rating');
+  for (const table of ['review_comments', 'review_votes']) {
+    const related = await admin.from(table).select('review_id').eq('review_id', review.id);
+    check(!related.error && related.data.length === 0, `review deletion clears associated ${table}`);
+  }
+  const profileAfter = (await api(`/api/profile/${a.username}`)).body.data;
+  check(profileAfter.gamesReviewed === 0 && !profileAfter.recentActivity.some(item => item.id === `review-${review.id}`),
+    'profile count and rating activity reflect deletion');
   const following = await mutate('/api/follow', b, { targetProfileId: a.profileId, action: 'follow', follower_id: a.profileId });
   check(following.response.ok && following.body.data.following, 'follow mutation uses verified caller');
   const persistedFollow = await admin.from('follows').select('follower_id').eq('following_id', a.profileId).eq('follower_id', b.profileId).single();
