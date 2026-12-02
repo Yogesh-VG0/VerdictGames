@@ -204,6 +204,7 @@ test("production probes insist on denial through the edge, origin and bypass and
   const payload = "<urlset/>";
   const headers = { "cache-control": "no-store", "x-verdict-generation": next.generation };
   let exposed = false;
+  let protection = null;
   const called = [];
   const contract = publicationCanaries({ workerOrigin: "https://fixture.workers.dev", vercelOrigin: "https://fixture.vercel.app" },
     { visible: ["/game/hades", "/developers/fixture"], denied: ["/game/private-fixture"] }, async (input, options) => {
@@ -211,8 +212,11 @@ test("production probes insist on denial through the edge, origin and bypass and
       called.push([url.hostname, url.search]);
       assert.equal(options.redirect, "manual");
       if (url.pathname === "/sitemap-catalogue.xml") return new Response(payload, { headers });
-      if (url.pathname === "/game/private-fixture") return new Response(null,
-        { status: exposed && url.hostname.endsWith(".vercel.app") ? 200 : 404, headers });
+      if (url.pathname === "/game/private-fixture") {
+        if (url.hostname.endsWith(".vercel.app") && protection) return new Response(null,
+          { status: 302, headers: { ...headers, server: "Vercel", location: protection } });
+        return new Response(null, { status: exposed && url.hostname.endsWith(".vercel.app") ? 200 : 404, headers });
+      }
       return new Response(null, { headers });
     });
   assert.equal(await contract.checkVisible(next), true);
@@ -221,6 +225,10 @@ test("production probes insist on denial through the edge, origin and bypass and
   assert.equal(await contract.checkDenials(), true);
   assert.ok(called.some(([, query]) => query === "?__vg_incumbent=1"));
   exposed = true;
+  assert.equal(await contract.checkDenials(), false);
+  protection = "https://vercel.com/sso-api?fixture=1";
+  assert.equal(await contract.checkDenials(), true);
+  protection = "https://vercel.com/different-path";
   assert.equal(await contract.checkDenials(), false);
 });
 
