@@ -285,6 +285,7 @@ jobs:
         shell: bash
         env:
           JOB: ${{ needs.resolve.outputs.job }}
+          AUTOMATIC_SLOT: ${{ needs.resolve.outputs.slot }}
           DISCOVERY_PROVIDER: ${{ steps.rawg_health.outputs.discovery_provider }}
           SUPABASE_DB_URL: ${{ secrets.SUPABASE_DB_URL }}
           RAWG_API_KEY: ${{ secrets.RAWG_API_KEY }}

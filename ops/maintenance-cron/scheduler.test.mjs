@@ -212,6 +212,7 @@ test("ownership resolution runs outside the serial database job", () => {
   assert.ok(runJob.indexOf("Check slot before database access") < runJob.indexOf("Check database pressure"));
   assert.ok(runJob.indexOf("Check database pressure") < runJob.indexOf("Claim automatic UTC slot"));
   assert.ok(runJob.indexOf("Claim automatic UTC slot") < runJob.indexOf("Check RAWG availability"));
+  assert.match(runJob.slice(runJob.indexOf("Run maintenance job")), /AUTOMATIC_SLOT: \$\{\{ needs\.resolve\.outputs\.slot \}\}/);
 });
 
 test("a rejected dispatch is reported once and a success carries only safe receipt fields", async t => {

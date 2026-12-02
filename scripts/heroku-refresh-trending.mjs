@@ -175,7 +175,13 @@ if (!shouldRun) { await closeDb(sql, JOB_NAME); process.exit(0); }
 
 const locked = await acquireLock(sql, LOCK_NAME);
 if (!locked) { await closeDb(sql, JOB_NAME); process.exit(0); }
-const run = await startRun(sql, JOB_NAME);
+const githubRun = process.env.GITHUB_RUN_ID ?? "";
+const automaticSlot = process.env.AUTOMATIC_SLOT ?? "";
+const hasSlot = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:00\.000Z$/.test(automaticSlot);
+const runEvidence = process.env.GITHUB_ACTIONS === "true" && /^\d{1,20}$/.test(githubRun)
+  ? { github_run_id: githubRun, ...(hasSlot ? { nominal_slot: automaticSlot } : {}) }
+  : {};
+const run = await startRun(sql, JOB_NAME, runEvidence);
 const trendingIds = [];
 const trendingGroupKeys = new Set();
 const matched = [];
@@ -245,7 +251,7 @@ if (steamGames.length > 0 && playerUpdates === 0) {
   throw new Error(`Steam current-player refresh failed for all ${steamGames.length} games`);
 }
 
-const runMetadata = { player_cursor: playerCursor, steam_requests: steamGroups.length,
+const runMetadata = { ...runEvidence, player_cursor: playerCursor, steam_requests: steamGroups.length,
   steam_update_statements: applied === null ? pendingPlayerUpdates.length : Number(pendingPlayerUpdates.length > 0),
   ...('deferred' in playerBatch ? { steam_fresh_deferred: playerBatch.deferred } : {}) };
 if (PLAYERS_ONLY) {
@@ -438,7 +444,7 @@ console.log("✅ Done!");
   try {
     await finishRun(sql, run.id, {
       error_message: errorMessage,
-      metadata: playerCursor && !isInfrastructureDbError(err) ? { player_cursor: playerCursor } : {},
+      metadata: { ...runEvidence, ...(playerCursor && !isInfrastructureDbError(err) ? { player_cursor: playerCursor } : {}) },
     });
   } catch (logError) {
     console.error(`❌ Could not record refresh failure: ${logError.message}`);
