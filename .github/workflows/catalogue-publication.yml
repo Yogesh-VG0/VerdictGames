@@ -8,7 +8,7 @@ on:
         description: Verify the live release, check an inactive Worker, or apply the signed candidate
         type: choice
         default: verify
-        options: [verify, verify-config, verify-staged, apply]
+        options: [verify, verify-config, verify-staged, verify-provider-evidence, apply]
       staged_release:
         description: Exact Worker receipt JSON for verify-staged
         type: string
@@ -27,7 +27,8 @@ jobs:
       github.repository == 'Yogesh-VG0/VerdictGames' && github.ref == 'refs/heads/main' &&
       (vars.CATALOGUE_PUBLISHER_ENABLED == 'true' ||
        (github.actor_id == '175027490' &&
-        (github.event.inputs.mode == 'verify' || github.event.inputs.mode == 'verify-config' || github.event.inputs.mode == 'verify-staged'))) &&
+        (github.event.inputs.mode == 'verify' || github.event.inputs.mode == 'verify-config' || github.event.inputs.mode == 'verify-staged' ||
+         github.event.inputs.mode == 'verify-provider-evidence'))) &&
       (github.actor_id == '175027490' ||
        (github.workflow == 'Scheduled maintenance' && github.event.inputs.mode == 'external_cron' &&
         github.actor_id == vars.CATALOGUE_EXTERNAL_CRON_ACTOR_ID))
@@ -58,4 +59,7 @@ jobs:
           CATALOGUE_PUBLISHER_VERCEL_CLIENT_SECRET: ${{ secrets.CATALOGUE_PUBLISHER_VERCEL_CLIENT_SECRET }}
           CATALOGUE_PUBLISHER_SOURCE_URL: ${{ secrets.CATALOGUE_PUBLISHER_SOURCE_URL }}
           CATALOGUE_PUBLISHER_SOURCE_CA: ${{ secrets.CATALOGUE_PUBLISHER_SOURCE_CA }}
+          RAWG_API_KEY: ${{ github.event.inputs.mode == 'verify-provider-evidence' && secrets.RAWG_API_KEY || '' }}
+          TWITCH_CLIENT_ID: ${{ github.event.inputs.mode == 'verify-provider-evidence' && secrets.TWITCH_CLIENT_ID || '' }}
+          TWITCH_CLIENT_SECRET: ${{ github.event.inputs.mode == 'verify-provider-evidence' && secrets.TWITCH_CLIENT_SECRET || '' }}
         run: node ops/catalogue/publication/run-hosted-publication.mjs

@@ -8,6 +8,8 @@ import { enqueueHostedPublication } from "./prepare-hosted-publication.mjs";
 import { createPublicationWriteBudget } from "./publication-write-budget.mjs";
 import { migrationDigest } from "./reconcile-current-data.mjs";
 import { createScopedRenewalCloudflare, verifyScopedRenewal } from "./renew-scoped-publication.mjs";
+import { collectSteamActivity, readSteamActivityCohort } from "./regenerate-steam-activity.mjs";
+import { collectRegenerationEvidence } from "./regenerate-provider-evidence.mjs";
 
 const workerName = "verdictgames-offline-scoped-preview";
 const sourceMaxMs = 5 * 60_000;
@@ -30,7 +32,7 @@ async function openSource(config, env) {
 
 async function run(env, allowPreparation = true) {
   const mode = env.CATALOGUE_PUBLISHER_MODE;
-  assert.ok(["verify", "verify-config", "verify-staged", "apply"].includes(mode) && env.GITHUB_ACTIONS === "true" &&
+  assert.ok(["verify", "verify-config", "verify-staged", "verify-provider-evidence", "apply"].includes(mode) && env.GITHUB_ACTIONS === "true" &&
     env.GITHUB_REPOSITORY === "Yogesh-VG0/VerdictGames" && env.GITHUB_REF === "refs/heads/main" &&
     env.GITHUB_RUN_ATTEMPT === "1", "Publisher requires a first-attempt canonical hosted job");
   phase = "protected configuration";
@@ -47,6 +49,26 @@ async function run(env, allowPreparation = true) {
     workerToken: mode === "apply" ? env.CATALOGUE_PUBLISHER_WORKER_WRITE_TOKEN?.trim() : undefined, workerReadToken: readToken,
     ledgerReadToken: readToken });
   const quota = () => readPublicationQuota({ ...config, analyticsToken: readToken, billingToken: readToken });
+  if (mode === "verify-provider-evidence") {
+    phase = "read-only provider evidence regeneration";
+    const ledger = createWithdrawalLedger(control);
+    const [certificate, state, usage] = await Promise.all([cloud.readLedger(), ledger.publicationState(), quota()]);
+    assert.ok(certificate.generation && certificate.manifestSha256 === certificate.generation && state.pending === 0 &&
+      certificate.pending === 0 && state.epoch === certificate.epoch, "Current visibility certificate is unavailable");
+    const cohort = await readSteamActivityCohort(catalogue, state.denied, Date.now());
+    const [activity, providers] = await Promise.all([collectSteamActivity(cohort), collectRegenerationEvidence(cohort, { env })]);
+    const [checkedCertificate, checkedState] = await Promise.all([cloud.readLedger(), ledger.publicationState()]);
+    assert.ok(checkedCertificate.generation === certificate.generation && checkedCertificate.manifestSha256 === certificate.manifestSha256 &&
+      checkedCertificate.epoch === certificate.epoch && checkedCertificate.pending === 0, "Certificate changed during provider regeneration");
+    assert.deepEqual(checkedState, state, "Visibility changed during provider regeneration");
+    assert.ok(activity.successfulApps > 0 && !activity.throttled, "Steam activity cohort did not pass provider readback");
+    return { outcome: "provider-evidence-readback", mappedGames: cohort.length, steamRequests: activity.requests,
+      successfulApps: activity.successfulApps, observations: activity.observations.length,
+      zeroMeasurements: activity.observations.filter(row => row.player_count === 0).length,
+      rawgMatches: providers.rawg.length, rawgCandidates: providers.rawgCandidates,
+      igdbMatches: providers.igdb.length, igdbCandidates: providers.igdbCandidates,
+      accountWrites: usage.rowsWritten, epoch: certificate.epoch };
+  }
   if (mode === "verify-config" || mode === "verify-staged") {
     phase = "protected publisher credentials";
     const key = Buffer.from(env.CATALOGUE_PUBLISHER_SIGNING_KEY ?? "", "base64");
@@ -110,7 +132,7 @@ async function run(env, allowPreparation = true) {
   assert.equal(candidate.source?.projectRef, config.sourceProjectRef, "Candidate belongs to a different source project");
   if (mode === "apply" && Date.now() < candidate.from) return { outcome: "outside-window" };
   const ledger = createWithdrawalLedger(control);
-  const hold = createPublicationWriteBudget(control, quota, { protectedWrites: 50_000 });
+  const hold = createPublicationWriteBudget(control, quota);
   phase = "Vercel private integration readback";
   const vercelToken = await readVercelPublicationToken(config, env.CATALOGUE_PUBLISHER_VERCEL_CLIENT_SECRET);
   const sql = await openSource(config, env);

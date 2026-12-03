@@ -39,8 +39,9 @@ export function openHostedPublication({ body, signature, candidate_sha256 }, key
       Number.isSafeInteger(release.expiresAt) && Number.isSafeInteger(release.epoch) && release.epoch >= 0 &&
       /^dpl_[a-zA-Z0-9]{6,}$/.test(release.routingVersion ?? "")) &&
     until < successor.expiresAt && active.routingVersion === successor.routingVersion && sha.test(successor.workerContentEtag ?? "") &&
-    Array.isArray(denied) && denied.length > 0 && denied.length <= 50 && denied.every(id => uuid.test(id)) &&
-    new Set(denied).size === denied.length && typeof canaries === "object" && canaries !== null,
+    Array.isArray(denied) && denied.length <= 50 && denied.every(id => uuid.test(id)) &&
+    new Set(denied).size === denied.length && typeof canaries === "object" && canaries !== null &&
+    (denied.length > 0 || Array.isArray(canaries.denied) && canaries.denied.length > 0),
   "Invalid hosted publication release or automatic window");
   const id = migrationDigest(candidate);
   if (candidate_sha256 !== undefined) assert.equal(candidate_sha256, id, "Queued candidate identity did not verify");

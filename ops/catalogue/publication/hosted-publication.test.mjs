@@ -91,7 +91,7 @@ function fixture(t, kind) {
   database.prepare("INSERT INTO hosted_publication_candidate VALUES (1,?,?,?)").run(id, body, signature);
   const clock = () => instant;
   const hold = createPublicationWriteBudget(control, async () => ({ plan: "free", scope: "account", rowsWritten: metered,
-    utcDay: "2026-12-11", observedAt: new Date(instant).toISOString() }), { protectedWrites: 50_000, clock });
+    utcDay: "2026-12-11", observedAt: new Date(instant).toISOString() }), { clock });
   const live = { worker: active.workerVersion, generation: active.generation, epoch: active.epoch, sends: 0,
     stateChanges: 0, readCount: 0, rejectProbe: false, failActivation: false, driftAfterPromotion: false, lostResponse: false };
   const cloud = { readDeployment: async () => live.worker,
@@ -163,14 +163,27 @@ test("rollback is limited to the unchanged current certificate and never replays
   assert.equal(drift.live.stateChanges, 0);
 });
 
-test("account-wide reserve and signed candidate are required before any Worker change", async t => {
+test("account-wide recovery margin and signed candidate are required before any Worker change", async t => {
   const fx = fixture(t, "renewal");
-  fx.setMetered(19_997);
+  fx.setMetered(94_997);
   await assert.rejects(fx.run(), /claim/i);
   assert.equal(fx.live.sends, 0);
   const key = Buffer.alloc(32);
   const body = JSON.stringify({ an: "unreviewed object" });
   assert.throws(() => openHostedPublication({ body: body + " ", signature: publicationSignature(body, key) }, key), /signature/);
+});
+
+test("an empty withdrawal ledger still requires negative route canaries in a signed candidate", t => {
+  const { database } = fixture(t, "generation");
+  const stored = database.prepare("SELECT body FROM hosted_publication_candidate WHERE slot=1").get();
+  const candidate = { ...JSON.parse(stored.body), denied: [], canaries: { denied: ["/game/excluded"] } };
+  const key = Buffer.alloc(32, 4);
+  const opened = value => {
+    const body = JSON.stringify(value);
+    return openHostedPublication({ body, signature: publicationSignature(body, key) }, key);
+  };
+  assert.deepEqual(opened(candidate).candidate.denied, []);
+  assert.throws(() => opened({ ...candidate, canaries: { denied: [] } }), /Invalid hosted publication release/);
 });
 
 test("hosted REST adapters pin targets, refuse redirects and require exact metering and free subscription", async () => {
