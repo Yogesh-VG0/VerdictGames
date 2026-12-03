@@ -10,6 +10,7 @@ import { migrationDigest } from "./reconcile-current-data.mjs";
 import { createScopedRenewalCloudflare, verifyScopedRenewal } from "./renew-scoped-publication.mjs";
 import { collectSteamActivity, readSteamActivityCohort } from "./regenerate-steam-activity.mjs";
 import { collectRegenerationEvidence } from "./regenerate-provider-evidence.mjs";
+import { initialRenewalWindow, prepareInitialHostedRenewal } from "./bootstrap-hosted-renewal.mjs";
 
 const workerName = "verdictgames-offline-scoped-preview";
 const sourceMaxMs = 5 * 60_000;
@@ -32,7 +33,7 @@ async function openSource(config, env) {
 
 async function run(env, allowPreparation = true) {
   const mode = env.CATALOGUE_PUBLISHER_MODE;
-  assert.ok(["verify", "verify-config", "verify-staged", "verify-provider-evidence", "apply"].includes(mode) && env.GITHUB_ACTIONS === "true" &&
+  assert.ok(["verify", "verify-config", "verify-staged", "verify-provider-evidence", "verify-renewal-intent", "apply"].includes(mode) && env.GITHUB_ACTIONS === "true" &&
     env.GITHUB_REPOSITORY === "Yogesh-VG0/VerdictGames" && env.GITHUB_REF === "refs/heads/main" &&
     env.GITHUB_RUN_ATTEMPT === "1", "Publisher requires a first-attempt canonical hosted job");
   phase = "protected configuration";
@@ -112,6 +113,40 @@ async function run(env, allowPreparation = true) {
   }
   phase = "D1 candidate readback";
   const queued = await control.prepare("SELECT candidate_sha256,body,signature FROM hosted_publication_candidate WHERE slot=?").bind(1).first();
+  const verifyIntent = mode === "verify-renewal-intent";
+  if (verifyIntent || (!queued && mode === "apply" && allowPreparation && env.CATALOGUE_BOOTSTRAP_RENEWAL === "true" &&
+      env.GITHUB_WORKFLOW === "Scheduled maintenance")) {
+    phase = "initial hosted renewal intent";
+    assert.ok(!queued, "A signed candidate already occupies the initial renewal queue");
+    const raw = env.CATALOGUE_BOOTSTRAP_RENEWAL_INTENT;
+    assert.ok(raw && raw.length <= 16_384, "The protected initial renewal intent is missing or too large");
+    const intent = JSON.parse(raw);
+    const window = initialRenewalWindow(intent);
+    if (!verifyIntent && (Date.now() < window.from || Date.now() >= window.until)) return { outcome: "initial-renewal-outside-window" };
+    const vercelToken = await readVercelPublicationToken(config, env.CATALOGUE_PUBLISHER_VERCEL_CLIENT_SECRET);
+    const sql = await openSource(config, env);
+    try {
+      phase = "initial renewal source and route acceptance";
+      const ledger = createWithdrawalLedger(control);
+      const candidate = await prepareInitialHostedRenewal({ intent, config, cloud, ledger, sql, vercelToken });
+      const key = Buffer.from(env.CATALOGUE_PUBLISHER_SIGNING_KEY ?? "", "base64");
+      try {
+        const body = JSON.stringify(candidate);
+        const envelope = { body, signature: publicationSignature(body, key) };
+        const opened = openHostedPublication(envelope, key);
+        if (verifyIntent) return { outcome: "initial-renewal-intent-verified", routingVersion: candidate.active.routingVersion,
+          from: new Date(candidate.from).toISOString(), until: new Date(candidate.until).toISOString(), epoch: candidate.active.epoch };
+        phase = "queue the initial signed renewal";
+        await enqueueHostedPublication({ envelope, ...opened, control, cloud, config, hold: createPublicationWriteBudget(control, quota),
+          expectedPrevious: null });
+      } finally {
+        key.fill(0);
+      }
+    } finally {
+      await sql.end({ timeout: 1 });
+    }
+    return run(env, false);
+  }
   if (!queued) {
     if (mode === "apply") return { outcome: "no-candidate" };
     phase = "Cloudflare deployment, certificate and quota readback";

@@ -8,7 +8,7 @@ on:
         description: Verify the live release, check an inactive Worker, or apply the signed candidate
         type: choice
         default: verify
-        options: [verify, verify-config, verify-staged, verify-provider-evidence, apply]
+        options: [verify, verify-config, verify-staged, verify-provider-evidence, verify-renewal-intent, apply]
       staged_release:
         description: Exact Worker receipt JSON for verify-staged
         type: string
@@ -28,7 +28,7 @@ jobs:
       (vars.CATALOGUE_PUBLISHER_ENABLED == 'true' ||
        (github.actor_id == '175027490' &&
         (github.event.inputs.mode == 'verify' || github.event.inputs.mode == 'verify-config' || github.event.inputs.mode == 'verify-staged' ||
-         github.event.inputs.mode == 'verify-provider-evidence'))) &&
+         github.event.inputs.mode == 'verify-provider-evidence' || github.event.inputs.mode == 'verify-renewal-intent'))) &&
       (github.actor_id == '175027490' ||
        (github.workflow == 'Scheduled maintenance' && github.event.inputs.mode == 'external_cron' &&
         github.actor_id == vars.CATALOGUE_EXTERNAL_CRON_ACTOR_ID))
@@ -51,6 +51,8 @@ jobs:
                 github.event.inputs.mode }}
           CATALOGUE_PUBLISHER_STAGED_RELEASE: ${{ github.event.inputs.staged_release }}
           CATALOGUE_AUTO_RENEWAL: ${{ vars.CATALOGUE_AUTO_RENEWAL }}
+          CATALOGUE_BOOTSTRAP_RENEWAL: ${{ vars.CATALOGUE_BOOTSTRAP_RENEWAL }}
+          CATALOGUE_BOOTSTRAP_RENEWAL_INTENT: ${{ secrets.CATALOGUE_BOOTSTRAP_RENEWAL_INTENT }}
           CATALOGUE_PUBLISHER_CONFIG: ${{ secrets.CATALOGUE_PUBLISHER_CONFIG }}
           CATALOGUE_PUBLISHER_SIGNING_KEY: ${{ secrets.CATALOGUE_PUBLISHER_SIGNING_KEY }}
           CATALOGUE_PUBLISHER_CF_READ_TOKEN: ${{ secrets.CATALOGUE_PUBLISHER_CF_READ_TOKEN }}
