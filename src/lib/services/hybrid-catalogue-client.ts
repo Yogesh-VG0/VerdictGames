@@ -10,18 +10,15 @@ const limit = 384 * 1024;
 
 // Server-only adapter for a configured origin. Request input never chooses
 // the destination or forwards visitor cookies, tokens or headers.
-export function createHybridCatalogueClient(origin: string, credential: string, generation: string | null, send = fetch) {
+function createCatalogueRequester(origin: string, credential: string, generation: string | null, send: typeof fetch) {
   const endpoint = new URL(origin);
   if (endpoint.protocol !== "https:" || endpoint.origin !== origin || !digest.test(credential) ||
       generation !== null && !digest.test(generation)) {
     throw new TypeError("Invalid catalogue service configuration.");
   }
-  return async (request: CatalogueRequest): Promise<CatalogueReply> => {
-    const { query, genre, platform, year, monetization, sort, page, after } = request;
-    const params = new URLSearchParams({ q: query, genre, platform, year, monetization, sort, page: String(page) });
-    if (after !== undefined) params.set("after", after);
-    const url = new URL("/api/internal/catalogue?" + params, endpoint);
-    if (url.pathname.length + url.search.length > 768 || !Number.isSafeInteger(page) || page < 1) return { status: 400 };
+  return async (path: '/api/internal/catalogue' | '/api/internal/compare', params: URLSearchParams): Promise<CatalogueReply> => {
+    const url = new URL(path + '?' + params, endpoint);
+    if (url.pathname.length + url.search.length > 768) return { status: 400 };
     try {
       const upstream = await send(url, { redirect: "error", cache: "no-store", signal: AbortSignal.timeout(3000),
         headers: { Authorization: "Bearer " + credential, ...(generation && { "X-Verdict-Catalogue-Generation": generation }) } });
@@ -73,4 +70,20 @@ export function createHybridCatalogueClient(origin: string, credential: string, 
       return { status: 503, retryAfter: "60" };
     }
   };
+}
+
+export function createHybridCatalogueClient(origin: string, credential: string, generation: string | null, send = fetch) {
+  const request = createCatalogueRequester(origin, credential, generation, send);
+  return (state: CatalogueRequest): Promise<CatalogueReply> => {
+    const { query, genre, platform, year, monetization, sort, page, after } = state;
+    if (!Number.isSafeInteger(page) || page < 1) return Promise.resolve({ status: 400 });
+    const params = new URLSearchParams({ q: query, genre, platform, year, monetization, sort, page: String(page) });
+    if (after !== undefined) params.set('after', after);
+    return request('/api/internal/catalogue', params);
+  };
+}
+
+export function createHybridCompareClient(origin: string, credential: string, send = fetch) {
+  const request = createCatalogueRequester(origin, credential, null, send);
+  return (g1: string, g2: string) => request('/api/internal/compare', new URLSearchParams({ g1, g2 }));
 }

@@ -1,25 +1,61 @@
 import type { SearchGamesState } from "@/lib/search";
 import type { Game, PaginatedResponse } from "@/lib/types";
-import { createHybridCatalogueClient } from "./hybrid-catalogue-client";
+import { createHybridCatalogueClient, createHybridCompareClient } from "./hybrid-catalogue-client";
 
 const initialSorts = new Set(['relevance', 'recently-added']);
 const rollingSorts = new Set(['newest', 'top-rated']);
+type Identity = Pick<Game, 'id' | 'slug'>;
+const uuid = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
+const slug = /^[a-z0-9-]{1,100}$/i;
+
+export function usesIndexedCatalogue() {
+  return process.env.VERDICT_EDGE_INDEXED_LOOKUPS_ENABLED === 'true';
+}
+
+function configuration() {
+  const origin = process.env.VERDICT_EDGE_BROWSE_ORIGIN ?? '';
+  const key = process.env.VERDICT_EDGE_BROWSE_KEY ?? '';
+  return /^https:\/\/[a-z0-9-]+\.[a-z0-9-]+\.workers\.dev$/.test(origin) ? { origin, key } : null;
+}
+
+export async function readPreparedComparison(g1: string, g2: string) {
+  if (!usesIndexedCatalogue()) return null;
+  try {
+    const configured = configuration();
+    if (!configured) return null;
+    const result = await createHybridCompareClient(configured.origin, configured.key)(g1, g2);
+    if (result.status !== 200 || !result.browseLease) return null;
+    const json = JSON.parse(new TextDecoder().decode(result.body));
+    const { game1, game2 } = json?.data ?? {};
+    if (json?.success !== true || game1?.slug !== g1 || game2?.slug !== g2 || !uuid.test(game1.id ?? '') || !uuid.test(game2.id ?? '')) return null;
+    return { ids: [game1.id, game2.id] as [string, string], expiresAt: result.browseLease.expiresAt };
+  } catch {
+    return null;
+  }
+}
 
 export function usesEdgePreparedBrowse(state: SearchGamesState) {
+  if (hasLookupFilters(state)) return usesIndexedCatalogue() && state.sort === 'relevance' &&
+    (!state.query || Array.from(state.query.trim()).length >= 3) && state.query.length <= 100 &&
+    state.platform !== 'Android' && state.platform !== 'iOS';
   return process.env.VERDICT_EDGE_BROWSE_ENABLED === "true" &&
     !state.query && !state.genre && !state.year &&
     state.platform === "All" && state.monetization === "All" &&
     (initialSorts.has(state.sort) || rollingSorts.has(state.sort));
 }
 
-export async function readEdgePreparedBrowse(state: SearchGamesState): Promise<(PaginatedResponse<Pick<Game, "id" | "slug">> & { expiresAt: number }) | null> {
+function hasLookupFilters(state: SearchGamesState) {
+  return Boolean(state.query || state.genre || state.year || state.platform !== 'All' || state.monetization !== 'All');
+}
+
+export async function readEdgePreparedBrowse(state: SearchGamesState): Promise<(PaginatedResponse<Identity> & { expiresAt: number }) | null> {
   if (!usesEdgePreparedBrowse(state)) return null;
   try {
-    const origin = process.env.VERDICT_EDGE_BROWSE_ORIGIN ?? "";
-    if (!/^https:\/\/[a-z0-9-]+\.[a-z0-9-]+\.workers\.dev$/.test(origin)) return null;
-    const read = createHybridCatalogueClient(origin, process.env.VERDICT_EDGE_BROWSE_KEY ?? "", null);
+    const configured = configuration();
+    if (!configured) return null;
+    const read = createHybridCatalogueClient(configured.origin, configured.key, null);
     const response = await read(state);
-    if (response.status !== 200 || (rollingSorts.has(state.sort) && !response.browseLease)) return null;
+    if (response.status !== 200 || ((hasLookupFilters(state) || rollingSorts.has(state.sort)) && !response.browseLease)) return null;
     // The earlier deployment can continue through its original deadline during
     // the transition. A rolling generation supplies a validated server lease.
     const expiresAt = response.browseLease?.expiresAt ?? Date.parse(process.env.VERDICT_EDGE_BROWSE_EXPIRES_AT ?? '');
@@ -32,10 +68,9 @@ export async function readEdgePreparedBrowse(state: SearchGamesState): Promise<(
     const offset = (state.page - 1) * data.pageSize;
     if (data.items.length !== Math.max(0, Math.min(data.pageSize, data.total - offset)) ||
       data.hasMore !== (offset + data.items.length < data.total) ||
-      !data.items.every((item: Pick<Game, "id" | "slug">) => item && typeof item.id === "string" &&
-        /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(item.id) && typeof item.slug === "string" &&
-        /^[a-z0-9-]{1,100}$/i.test(item.slug))) return null;
-    const items: Pick<Game, "id" | "slug">[] = data.items.map(({ id, slug }: Pick<Game, "id" | "slug">) => ({ id, slug }));
+      !data.items.every((item: Identity) => item && typeof item.id === 'string' && uuid.test(item.id) &&
+        typeof item.slug === 'string' && slug.test(item.slug))) return null;
+    const items: Identity[] = data.items.map(({ id, slug }: Identity) => ({ id, slug }));
     if (new Set(items.map(({ id }) => id)).size !== items.length) return null;
     return { items, expiresAt, page: data.page, pageSize: data.pageSize, total: data.total,
       hasMore: data.hasMore, totalIsExact: data.totalIsExact, ...(typeof data.notice === "string" && { notice: data.notice }) };

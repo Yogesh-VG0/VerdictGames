@@ -1,6 +1,7 @@
 import { visibilityPermitsServing } from "../database/withdrawal-ledger.mjs";
 import { acceptsProof } from "./catalogue-proof.mjs";
 import { reserveCatalogueRead } from "./read-admission.mjs";
+import { parseCompactLookup, readCompactLookup } from './compact-catalogue-lookup.mjs';
 
 const sorts = new Set(["relevance", "recently-added"]);
 const extraSorts = new Set(["newest", "upcoming", "top-rated"]);
@@ -9,6 +10,10 @@ const digest = /^[0-9a-f]{64}$/;
 const headers = { "Cache-Control": "private, no-store", "Content-Type": "application/json; charset=utf-8",
   "X-Content-Type-Options": "nosniff", "X-Robots-Tag": "noindex, nofollow" };
 const fail = status => new Response(null, { status, headers });
+function leasedReply(body, release) {
+  return new Response(body, { headers: { ...headers, 'X-Verdict-Catalogue-Generation': release.generation,
+    'X-Verdict-Catalogue-Certificate': release.certificate, 'X-Verdict-Catalogue-Expires': String(release.expires_at) } });
+}
 const rollingQuery = `SELECT r.generation,r.certificate,r.expires_at,
   json_extract(r.modes,?) AS mode,p.body
   FROM browse_release r LEFT JOIN browse_release_page p ON p.generation=r.generation AND p.mode=? AND p.page=?
@@ -31,8 +36,7 @@ async function readRollingBrowse(env, sort, page, requested, grant) {
   const body = beyond ? JSON.stringify({ success: true, data: { items: [], total, page, pageSize: 25, totalIsExact: exact, hasMore: false } }) : row.body;
   if (typeof body !== 'string' || !await visibilityPermitsServing(env.VISIBILITY, row.certificate, row.certificate) ||
       Date.now() >= Math.min(row.expires_at, grant.deadline)) return fail(503);
-  return new Response(body, { headers: { ...headers, 'X-Verdict-Catalogue-Generation': row.generation,
-    'X-Verdict-Catalogue-Certificate': row.certificate, 'X-Verdict-Catalogue-Expires': String(row.expires_at) } });
+  return leasedReply(body, row);
 }
 
 // The certified snapshot supplies order and identity. The application hydrates
@@ -54,18 +58,21 @@ const query = `WITH page AS MATERIALIZED (
 const worker = {
   async fetch(request, env) {
     const url = new URL(request.url);
-    if (url.origin !== env.CATALOGUE_SERVICE_ORIGIN || url.pathname !== "/api/internal/catalogue" ||
+    const compare = url.pathname === '/api/internal/compare';
+    if (url.origin !== env.CATALOGUE_SERVICE_ORIGIN || !(url.pathname === '/api/internal/catalogue' || compare) ||
       request.method !== "GET" || request.headers.has("Origin") || !acceptsProof(request, env.PROBE_KEY)) return fail(404);
     const params = url.searchParams;
     const names = [...params.keys()];
     const sort = params.get("sort") ?? "relevance";
     const page = Number(params.get("page") ?? "1");
     const rolling = env.BROWSE_ROLLING === '1';
-    if (url.search.length > 256 || names.some(name => !keys.has(name)) || names.length !== new Set(names).size ||
+    const lookup = rolling && env.CATALOGUE_INDEXED_LOOKUPS === '1' ? parseCompactLookup(url.pathname, params) : null;
+    if (url.search.length > 512 || (!compare && names.some(name => !keys.has(name))) || names.length !== new Set(names).size) return fail(400);
+    if (!lookup && (compare || url.search.length > 256 ||
       !(sorts.has(sort) || rolling && env.BROWSE_EXTENDED === '1' && extraSorts.has(sort)) ||
       !Number.isSafeInteger(page) || page < 1 || page > 400 || params.get("q") ||
       params.get("genre") || params.get("year") || (params.get("platform") ?? "All") !== "All" ||
-      (params.get("monetization") ?? "All") !== "All") return fail(400);
+      (params.get("monetization") ?? "All") !== "All")) return fail(400);
     const generation = env.BROWSE_GENERATION;
     const certificate = env.PUBLIC_VISIBILITY_GENERATION;
     const requested = request.headers.get("X-Verdict-Catalogue-Generation");
@@ -80,6 +87,10 @@ const worker = {
       if (!burst.success || !caller.success) return fail(429);
       const grant = await reserveCatalogueRead(env.READ_ADMISSION, "relevance");
       if (!grant.ok) return fail(503);
+      if (lookup) {
+        const result = await readCompactLookup(env, lookup, requested, grant);
+        return result ? leasedReply(JSON.stringify({ success: true, data: result.data }), result.release) : fail(503);
+      }
       if (rolling) return await readRollingBrowse(env, sort, page, requested, grant);
       const offset = (page - 1) * 25;
       const result = await env.CATALOGUE.prepare(query).bind(sort, offset, page, sort, generation, Date.now(), offset, offset + 1).all();
