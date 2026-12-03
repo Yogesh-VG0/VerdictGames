@@ -30,7 +30,7 @@ export function extendScopedWorkerExpiry(source, previous, expiresAt) {
   return source.slice(0, index) + String(expiresAt) + source.slice(index + marker[1].length);
 }
 
-async function readBoundedMultipart(response) {
+export async function readBoundedMultipart(response) {
   const contentType = response.headers.get("content-type");
   assert.ok(response.body && /^multipart\/form-data;\s*boundary=/i.test(contentType ?? ""),
     "Worker bundle endpoint did not return multipart content");

@@ -14,6 +14,7 @@ import { initialRenewalWindow, prepareInitialHostedRenewal } from "./bootstrap-h
 import { readPlayerWriterFence, runHostedPlayerObservations } from "./hosted-player-observations.mjs";
 import { createBrowseOrderReader, publishHostedBrowse } from './hosted-browse-generation.mjs';
 import { refreshHostedProviders } from './hosted-provider-regeneration.mjs';
+import { acceptStaticCheckpoint, prepareHostedStaticProvider } from "./hosted-static-provider.mjs";
 import { applyProviderStaticRating, providerStaticCandidate, verifyProviderStaticReceipt } from "./provider-static-generation.mjs";
 
 const workerName = "verdictgames-offline-scoped-preview";
@@ -40,7 +41,8 @@ async function run(env, allowPreparation = true) {
   const providerGeneration = mode === "verify-provider-generation" || mode === "publish-provider-generation";
   assert.ok(["verify", "verify-config", "verify-staged", "verify-provider-evidence", "verify-renewal-intent", "apply", "collect-players",
     "verify-browse", "verify-extra-browse", "publish-browse", "verify-providers", "verify-provider-rotation", "publish-providers",
-    "verify-provider-generation", "publish-provider-generation"].includes(mode) && env.GITHUB_ACTIONS === "true" &&
+    "verify-provider-generation", "publish-provider-generation", "verify-static-provider", "accept-static-checkpoint"].includes(mode) &&
+    env.GITHUB_ACTIONS === "true" &&
     env.GITHUB_REPOSITORY === "Yogesh-VG0/VerdictGames" && env.GITHUB_REF === "refs/heads/main" &&
     env.GITHUB_RUN_ATTEMPT === "1", "Publisher requires a first-attempt canonical hosted job");
   phase = "protected configuration";
@@ -50,7 +52,8 @@ async function run(env, allowPreparation = true) {
   const { accountId, visibilityDatabaseId, catalogueDatabaseId } = config;
   const readToken = env.CATALOGUE_PUBLISHER_CF_READ_TOKEN?.trim();
   assert.match(readToken ?? "", /^[A-Za-z0-9_-]{20,}$/, "Protected Cloudflare read credential has an invalid format");
-  const writeToken = ['apply', 'collect-players', 'publish-browse', 'publish-providers', 'publish-provider-generation'].includes(mode) ?
+  const writeToken = ['apply', 'collect-players', 'publish-browse', 'publish-providers', 'publish-provider-generation',
+    'accept-static-checkpoint'].includes(mode) ?
     env.CATALOGUE_PUBLISHER_D1_WRITE_TOKEN?.trim() : undefined;
   const control = createPublicationD1({ accountId, databaseId: visibilityDatabaseId, readToken, writeToken });
   const catalogue = createPublicationD1({ accountId, databaseId: catalogueDatabaseId, readToken, writeToken });
@@ -62,6 +65,8 @@ async function run(env, allowPreparation = true) {
     env.GITHUB_WORKFLOW === 'Scheduled maintenance' && env.GITHUB_ACTOR_ID === env.CATALOGUE_EXTERNAL_CRON_ACTOR_ID;
   const scheduledBrowse = scheduled && env.CATALOGUE_HOSTED_BROWSE_ENABLED === 'true';
   const scheduledProviders = scheduled && env.CATALOGUE_HOSTED_PROVIDER_ENABLED === 'true';
+  const scheduledStatic = scheduled && env.CATALOGUE_HOSTED_STATIC_UPDATES === "true" &&
+    env.CATALOGUE_BOOTSTRAP_ONLY !== "true";
   const readGenerationFence = async () => {
     const [certificate, state] = await Promise.all([cloud.readLedger(), createWithdrawalLedger(control).publicationState()]);
     assert.ok(certificate.generation && certificate.generation === certificate.manifestSha256 && certificate.epoch === state.epoch &&
@@ -322,7 +327,7 @@ async function run(env, allowPreparation = true) {
           migrationDigest(data) === manifest.artifacts.d1 && state.epoch === successor.epoch && state.pending === 0,
         "Live D1 artifact does not match the certified generation");
       },
-      async verifyProduction(release) {
+      async verifyProduction(release, { publishProvider = true } = {}) {
         const [routes, state] = await Promise.all([
           checkRoutes(release, async probes => (await Promise.all([
             probes.checkVisible(release), probes.checkDenials(), probes.checkSitemap(release),
@@ -330,7 +335,7 @@ async function run(env, allowPreparation = true) {
         ]);
         const accepted = routes && state.epoch === release.epoch && state.generation === release.generation &&
           state.manifestSha256 === release.generation && state.pending === 0;
-        if (accepted && kind === "generation" && candidate.plan.manifest.providerRefresh) {
+        if (accepted && publishProvider && kind === "generation" && candidate.plan.manifest.providerRefresh) {
           await applyProviderStaticRating(catalogue, candidate, hold);
           const after = await cloud.readLedger();
           return after.generation === release.generation && after.epoch === release.epoch && after.pending === 0;
@@ -339,35 +344,66 @@ async function run(env, allowPreparation = true) {
       },
       canRestoreWorker: release => checkRoutes(release, probes => probes.checkDenials()),
     };
+    async function enqueue(draft, expectedPrevious) {
+      await routing(draft.active);
+      const body = JSON.stringify(draft);
+      const signingKey = Buffer.from(env.CATALOGUE_PUBLISHER_SIGNING_KEY ?? "", "base64");
+      try {
+        const envelope = { body, signature: publicationSignature(body, signingKey) };
+        return await enqueueHostedPublication({ envelope, ...openHostedPublication(envelope, signingKey),
+          control, cloud, hold, config, expectedPrevious });
+      } finally { signingKey.fill(0); }
+    }
+    async function verifyAcceptedRelease(proof, release) {
+      const { routingVersion } = await routing();
+      const [source, , production, state] = await Promise.all([
+        verifyPublicationSource(proof, sql, control), verifyStagedWorker(cloud, release, config),
+        evidence.verifyProduction({ ...release, routingVersion }, { publishProvider: false }), ledger.publicationState(),
+      ]);
+      assert.ok(source.restrictionsActive && production && state.pending === 0 &&
+        state.epoch === release.epoch && migrationDigest([...state.denied].sort()) === migrationDigest([...proof.denied].sort()),
+      "The accepted catalogue or withdrawal fence changed before preparation");
+      return routingVersion;
+    }
     if (mode === "apply" && allowPreparation && env.CATALOGUE_AUTO_RENEWAL === "true" &&
         await cloud.readDeployment() === successor.workerVersion) {
       phase = "recurring renewal preparation";
       const prepared = await prepareRecurringRenewal({ candidate, id, envelope: queued, control, hold,
-        verifyActive: async proof => {
-          const { routingVersion } = await routing();
-          const [source, , production, state] = await Promise.all([
-            verifyPublicationSource(proof, sql, control), verifyStagedWorker(cloud, successor, config),
-            evidence.verifyProduction({ ...successor, routingVersion }), ledger.publicationState(),
-          ]);
-          assert.ok(source.restrictionsActive && production && state.pending === 0 &&
-            state.epoch === successor.epoch && migrationDigest([...state.denied].sort()) === migrationDigest([...proof.denied].sort()),
-          "The accepted catalogue or withdrawal fence changed before recurring renewal");
-          return routingVersion;
-        },
+        verifyActive: proof => verifyAcceptedRelease(proof, successor),
         stage: (release, expiresAt) => createRenewalStager({ accountId, workerName, readToken,
           writeToken: env.CATALOGUE_PUBLISHER_WORKER_WRITE_TOKEN?.trim(), cloud })(release, expiresAt),
-        enqueue: async (draft, expectedPrevious) => {
-          await routing(draft.active);
-          const body = JSON.stringify(draft);
-          const signingKey = Buffer.from(env.CATALOGUE_PUBLISHER_SIGNING_KEY ?? "", "base64");
-          try {
-            const envelope = { body, signature: publicationSignature(body, signingKey) };
-            return await enqueueHostedPublication({ envelope, ...openHostedPublication(envelope, signingKey),
-              control, cloud, hold, config, expectedPrevious });
-          } finally { signingKey.fill(0); }
-        },
+        enqueue,
       });
       if (prepared) return { ...prepared, outcome: "renewal-candidate-prepared" };
+    }
+    if (scheduledStatic || mode === "verify-static-provider" || mode === "accept-static-checkpoint") {
+      phase = "automatic static generation";
+      const { routingVersion } = await routing();
+      const staticKey = Buffer.from(env.CATALOGUE_PUBLISHER_SIGNING_KEY ?? "", "base64");
+      let prepared;
+      try {
+        if (mode === "accept-static-checkpoint") {
+          assert.equal(env.GITHUB_ACTOR_ID, "175027490", "Static checkpoint intake requires the repository owner");
+          const prior = await control.prepare(`SELECT candidate_sha256,accepted_utc FROM hosted_publication_transition
+            WHERE predecessor=? AND target=?`).bind(active.workerVersion, successor.workerVersion).first();
+          assert.ok(prior?.candidate_sha256 === id && prior.accepted_utc &&
+            await cloud.readDeployment() === successor.workerVersion, "Checkpoint intake requires the currently accepted release");
+          await verifyAcceptedRelease({ ...candidate, kind: "renewal", from: Date.now(), active: successor }, successor);
+          return await acceptStaticCheckpoint(control, successor.assetSha256, staticKey, env.CATALOGUE_PUBLISHER_STAGED_RELEASE, hold);
+        }
+        prepared = await prepareHostedStaticProvider({ current: candidate, id, control, catalogue, ledger,
+          hold, cloud, config, readToken, writeToken: env.CATALOGUE_PUBLISHER_WORKER_WRITE_TOKEN?.trim(), key: staticKey,
+          routingVersion, verifyActive: release => verifyAcceptedRelease({
+            ...candidate, kind: "renewal", from: Date.now(), active: release, successor: release,
+          }, release), apply: scheduledStatic });
+      } finally { staticKey.fill(0); }
+      if (prepared?.candidate) {
+        await enqueue(prepared.candidate, queued.signature);
+        return { outcome: "static-provider-candidate-prepared", generation: prepared.candidate.successor.generation,
+          files: prepared.files, transferred: prepared.transferred };
+      }
+      if (mode === "verify-static-provider") return prepared ?? { outcome: "static-provider-checkpoint-unavailable" };
+      if (prepared) console.log(JSON.stringify(prepared));
     }
     if (mode === "verify") {
       phase = "candidate preflight";
@@ -398,7 +434,9 @@ async function run(env, allowPreparation = true) {
 try {
   const result = await run(process.env);
   console.log(JSON.stringify(result));
-  if (result.outcome === "renewal-candidate-prepared") console.log(JSON.stringify(await run(process.env, false)));
+  if (["renewal-candidate-prepared", "static-provider-candidate-prepared"].includes(result.outcome)) {
+    console.log(JSON.stringify(await run(process.env, false)));
+  }
 } catch (error) {
   // Provider errors can carry request details. Keep hosted logs to the reviewed
   // assertion messages and HTTP status summaries.

@@ -68,7 +68,7 @@ async function providerResult(response, expected) {
 
 /** Uploads an immutable version, leaving deployment and source activation to the signed publisher. */
 export async function stageHostedGeneration({ config, cloud, writeToken, active, release, directory, hashes, bundle,
-  bundleSha256, expectedLatest = active.workerVersion, deadline, send = fetch, clock = Date.now }) {
+  bundleSha256, retainedPackage, expectedLatest = active.workerVersion, deadline, send = fetch, clock = Date.now }) {
   const { accountId, workerName } = config;
   assert.ok(/^[a-f0-9]{32}$/.test(accountId) && workerName === "verdictgames-offline-scoped-preview" &&
     /^[A-Za-z0-9_-]{20,}$/.test(writeToken ?? "") && uuid.test(active.workerVersion) && uuid.test(expectedLatest) &&
@@ -103,7 +103,7 @@ export async function stageHostedGeneration({ config, cloud, writeToken, active,
     return { type: "inherit", name: binding.name };
   });
   for (const [name, text] of Object.entries(values)) bindings.push({ type: "plain_text", name, text });
-  const { manifest, byHash, bytesFor } = createPublicationUploadManifest(directory, hashes);
+  const { manifest, byHash, bytesFor } = retainedPackage ?? createPublicationUploadManifest(directory, hashes);
   const root = `https://api.cloudflare.com/client/v4/accounts/${accountId}/workers`;
   const script = `${root}/scripts/${workerName}`;
   const post = (url, token, body, json = false) => {
@@ -127,7 +127,7 @@ export async function stageHostedGeneration({ config, cloud, writeToken, active,
     for (const hash of bucket) {
       const { name, extension, size } = byHash.get(hash);
       const bytes = bytesFor(name);
-      assert.equal(bytes.length, size);
+      assert.ok(bytes.length === size && sha256(bytes) === hashes[name], "Changed asset differs from its immutable digest");
       transferredBytes += size;
       form.append(hash, new Blob([bytes.toString("base64")], { type: mime[extension] ?? "application/octet-stream" }), hash);
     }
