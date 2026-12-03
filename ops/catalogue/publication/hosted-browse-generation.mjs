@@ -4,6 +4,7 @@ import { registerHooks } from 'node:module';
 import { resolve, sep } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { migrationDigest } from './reconcile-current-data.mjs';
+import { applyProviderRatings } from './hosted-provider-regeneration.mjs';
 
 const hour = 3_600_000;
 const bucketMs = 6 * hour;
@@ -40,7 +41,7 @@ async function loadBrowseRanker() {
   finally { hooks.deregister(); }
 }
 
-async function readCatalogue(db, denied, deadline, clock) {
+async function readCatalogue(db, denied, deadline, clock, useProviderRatings) {
   const count = () => db.prepare('SELECT count(*) AS total FROM game').bind().first();
   const size = (await count())?.total;
   assert.ok(Number.isSafeInteger(size) && size > 0 && size <= sourceMax, 'Browse source inventory is outside the approved cohort');
@@ -52,6 +53,16 @@ async function readCatalogue(db, denied, deadline, clock) {
     assert.ok(clock() < deadline, 'Browse generation source read expired');
     const { results } = await db.prepare('SELECT id,slug,detail FROM game WHERE id>? ORDER BY id LIMIT ?').bind(last, sourcePageSize).all();
     assert.ok(results.length && results.length <= Math.min(sourcePageSize, size - seen), 'Browse source inventory changed');
+    const ratingsById = new Map();
+    if (useProviderRatings) {
+      const sample = await db.prepare(`SELECT game_id,provider,provider_id,observed_at,fields FROM catalogue_provider_evidence
+        WHERE game_id>=? AND game_id<=? ORDER BY game_id,provider`).bind(results[0].id, results.at(-1).id).all();
+      assert.ok(sample.results.length <= results.length * 2, 'Provider evidence is outside its scoped cohort');
+      for (const row of sample.results) {
+        if (!ratingsById.has(row.game_id)) ratingsById.set(row.game_id, []);
+        ratingsById.get(row.game_id).push(row);
+      }
+    }
     seen += results.length;
     for (const row of results) {
       assert.ok(uid.test(row.id) && row.id > last && slug.test(row.slug) && Buffer.byteLength(row.detail) <= 64 * 1024,
@@ -60,7 +71,8 @@ async function readCatalogue(db, denied, deadline, clock) {
       if (excluded.has(row.id)) continue;
       const detail = JSON.parse(row.detail);
       assert.ok(detail.id === row.id && detail.slug === row.slug, 'Browse identity differs from the certified catalogue');
-      games.push(detail);
+      const ratings = ratingsById.get(row.id);
+      games.push(ratings ? applyProviderRatings(detail, ratings, clock()) : detail);
     }
   }
   assert.equal((await count())?.total, size, 'Browse source inventory changed during construction');
@@ -94,7 +106,7 @@ async function metered(db, hold, digest, statements, clock) {
   return result;
 }
 
-export async function publishHostedBrowse({ db, readFence, quota, hold, apply, clock = Date.now, rank }) {
+export async function publishHostedBrowse({ db, readFence, quota, hold, apply, clock = Date.now, rank, providerRatings = false }) {
   const start = clock();
   const observed = Math.floor(start / bucketMs) * bucketMs;
   const deadline = start + 180_000;
@@ -109,7 +121,8 @@ export async function publishHostedBrowse({ db, readFence, quota, hold, apply, c
     return { outcome: 'browse-generation-current', generation: current.generation, expiresAt: current.expires_at };
   }
 
-  const games = await readCatalogue(db, fence.denied, deadline, clock);
+  const useProviderRatings = providerRatings && await db.prepare("SELECT 1 AS available FROM sqlite_master WHERE name='catalogue_provider_evidence'").bind().first();
+  const games = await readCatalogue(db, fence.denied, deadline, clock, useProviderRatings);
   const build = rank ?? await loadBrowseRanker();
   const { metadata, pages } = planPages(build(games, observed));
   assert.ok(metadata.relevance?.total && metadata['recently-added']?.total && pages.length <= 140,

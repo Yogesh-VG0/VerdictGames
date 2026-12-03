@@ -1,0 +1,126 @@
+import assert from 'node:assert/strict';
+import { migrationDigest } from './reconcile-current-data.mjs';
+import { collectRegenerationEvidence } from './regenerate-provider-evidence.mjs';
+
+const hour = 3_600_000;
+const freshness = 7 * 24 * hour;
+const uuid = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
+const sourceFields = `id,slug,detail->>'rawg_id' AS rawg_id,detail->>'igdb_id' AS igdb_id`;
+const schema = [
+  `CREATE TABLE IF NOT EXISTS catalogue_provider_evidence (game_id TEXT NOT NULL, provider TEXT NOT NULL,
+    provider_id INTEGER NOT NULL, observed_at INTEGER NOT NULL, fields TEXT NOT NULL, PRIMARY KEY(game_id,provider)) WITHOUT ROWID`,
+  `CREATE TABLE IF NOT EXISTS catalogue_provider_slot (slot INTEGER PRIMARY KEY, certificate TEXT NOT NULL, evidence_sha256 TEXT NOT NULL,
+    stored INTEGER NOT NULL CHECK(stored>0))`,
+];
+
+function rating(value, max) {
+  return typeof value === 'number' && Number.isFinite(value) && value > 0 && value <= max;
+}
+
+export function providerRatingEvidence(cohort, evidence, now) {
+  const targets = new Map(cohort.map(row => [row.id, row]));
+  const rows = [];
+  for (const rawg of evidence.rawg) {
+    const observedAt = Date.parse(rawg.observedAt);
+    const target = targets.get(rawg.id);
+    assert.ok(target && Number(target.rawg_id) === rawg.rawgId && observedAt <= now && now - observedAt < hour,
+      'RAWG evidence does not match a fresh, mapped game');
+    const fields = {
+      ...(rating(rawg.rating, 5) && Number.isSafeInteger(rawg.ratingCount) && rawg.ratingCount > 0 && { rawg_rating: rawg.rating }),
+      ...(rating(rawg.metacritic, 100) && { rawg_metacritic: rawg.metacritic }),
+    };
+    if (Object.keys(fields).length) rows.push({ id: target.id, provider: 'rawg', providerId: rawg.rawgId, observedAt, fields });
+  }
+  for (const igdb of evidence.igdb) {
+    const target = targets.get(igdb.id);
+    assert.ok(target?.slug === igdb.slug && Number(target.igdb_id) === igdb.igdbId, 'IGDB evidence does not match a mapped game');
+    if (rating(igdb.igdb?.aggregatedRating, 100) && Number.isSafeInteger(igdb.igdb.aggregatedRatingCount) && igdb.igdb.aggregatedRatingCount > 0) {
+      rows.push({ id: target.id, provider: 'igdb', providerId: igdb.igdbId, observedAt: now,
+        fields: { igdb_rating: Math.round(igdb.igdb.aggregatedRating) } });
+    }
+  }
+  assert.equal(new Set(rows.map(row => `${row.id}:${row.provider}`)).size, rows.length, 'Duplicate provider evidence');
+  return rows;
+}
+
+/** Provider-specific fields are derived inputs. Canonical identity, editorial
+ * overrides and user-derived scores are still read from the incumbent authority. */
+export function applyProviderRatings(game, rows, now) {
+  const result = { ...game };
+  for (const row of rows) {
+    if (row.game_id !== game.id || !Number.isSafeInteger(row.observed_at) || row.observed_at > now || now - row.observed_at > freshness) continue;
+    const fields = JSON.parse(row.fields);
+    if (row.provider === 'rawg' && row.provider_id === Number(game.rawg_id)) {
+      if (rating(fields.rawg_rating, 5)) result.rawg_rating = fields.rawg_rating;
+      if (rating(fields.rawg_metacritic, 100)) result.rawg_metacritic = fields.rawg_metacritic;
+    }
+    if (row.provider === 'igdb' && row.provider_id === Number(game.igdb_id) && rating(fields.igdb_rating, 100)) result.igdb_rating = fields.igdb_rating;
+  }
+  return result;
+}
+
+export async function refreshHostedProviders({ db, quota, hold, readFence, env, apply, clock = Date.now, collect = collectRegenerationEvidence }) {
+  const start = clock();
+  const slot = Math.floor(start / (6 * hour));
+  const fence = await readFence();
+  const tables = await db.prepare("SELECT name FROM sqlite_master WHERE name IN ('catalogue_provider_evidence','catalogue_provider_slot')").bind().all();
+  const provisioned = tables.results.length === 2;
+  const readSlot = () => db.prepare('SELECT certificate,evidence_sha256,stored FROM catalogue_provider_slot WHERE slot=?').bind(slot).first();
+  if (apply && provisioned && await readSlot()) return { outcome: 'provider-generation-current' };
+  const usage = await quota();
+  assert.ok(usage?.scope === 'account' && usage.plan === 'free', 'Provider regeneration quota is unavailable');
+  const pivot = `${((slot * 0x09e3779b) >>> 0).toString(16).padStart(8, '0')}-0000-0000-0000-000000000000`;
+  const deny = new Set(fence.denied);
+  const [left, right] = await db.batch([
+    db.prepare(`SELECT ${sourceFields} FROM game WHERE id>=? ORDER BY id LIMIT 64`).bind(pivot),
+    db.prepare(`SELECT ${sourceFields} FROM game WHERE id<? ORDER BY id LIMIT 64`).bind(pivot),
+  ]);
+  const cohort = [...left.results, ...right.results].filter(row => !deny.has(row.id) && uuid.test(row.id));
+  const evidence = await collect(cohort, { env });
+  const rows = providerRatingEvidence(cohort, evidence, clock());
+  assert.deepEqual(await readFence(), fence, 'Visibility changed during provider regeneration');
+  if (!rows.length) return { outcome: 'provider-rating-evidence-unavailable', rawgMatches: evidence.rawg.length, igdbMatches: evidence.igdb.length };
+  assert.ok(rows.length <= 10, 'Provider regeneration exceeded the bounded cohort');
+  const digest = migrationDigest({ slot, fence, rows });
+  const result = { outcome: apply ? 'provider-generation-persisted' : 'provider-generation-verified',
+    digest, rawg: rows.filter(x => x.provider === 'rawg').length, igdb: rows.filter(x => x.provider === 'igdb').length };
+  if (!apply) return result;
+  const reserve = async (key, writes) => {
+    const batchSha256 = migrationDigest({ provider: slot, key });
+    const grant = await hold({ batchSha256, writes });
+    assert.ok(grant?.batchSha256 === batchSha256 && grant.rows === writes && clock() < grant.deadline, 'Provider write permit is unavailable');
+  };
+  if (!provisioned) {
+    await reserve('schema', schema.length);
+    await db.batch(schema.map(sql => db.prepare(sql).bind()));
+  }
+  await reserve('ratings', rows.length + 1);
+  assert.deepEqual(await readFence(), fence, 'Visibility changed before provider evidence persistence');
+  const payload = JSON.stringify(rows.map(({ id, provider, providerId, observedAt, fields }) =>
+    [id, provider, providerId, observedAt, JSON.stringify(fields)]));
+  const exactSql = `SELECT count(*) FROM json_each(?) AS j JOIN catalogue_provider_evidence AS e
+    ON e.game_id=j.value->>0 AND e.provider=j.value->>1 AND e.provider_id=j.value->>2
+    AND e.observed_at=j.value->>3 AND e.fields=j.value->>4
+    JOIN game AS g ON g.id=e.game_id AND CAST(g.detail->>(e.provider || '_id') AS INTEGER)=e.provider_id`;
+  let metered;
+  try {
+    const wrote = await db.batch([
+    ...rows.map(({ id, provider, providerId, observedAt, fields }) => db.prepare(`INSERT INTO catalogue_provider_evidence
+      (game_id,provider,provider_id,observed_at,fields)
+      SELECT id,?,?,?,? FROM game WHERE id=? AND CAST(detail->>? AS INTEGER)=?
+      ON CONFLICT(game_id,provider) DO UPDATE SET provider_id=excluded.provider_id,observed_at=excluded.observed_at,fields=excluded.fields
+      WHERE excluded.observed_at>catalogue_provider_evidence.observed_at RETURNING game_id`)
+      .bind(provider, providerId, observedAt, JSON.stringify(fields), id, `${provider}_id`, providerId)),
+      db.prepare(`INSERT INTO catalogue_provider_slot(slot,certificate,evidence_sha256,stored)
+        VALUES (?,?,?,CASE WHEN (${exactSql})=? THEN ? ELSE NULL END) RETURNING slot`)
+        .bind(slot, fence.generation, digest, payload, rows.length, rows.length),
+    ]);
+    metered = wrote.reduce((sum, item) => sum + item.meta.rows_written, 0);
+  } catch {
+    // On an ambiguous response, accept solely the matching durable receipt and evidence.
+  }
+  const [saved, verified] = await Promise.all([readSlot(), db.prepare(`SELECT (${exactSql}) AS exact`).bind(payload).first()]);
+  assert.ok(saved?.evidence_sha256 === digest && saved.stored === rows.length && verified?.exact === rows.length &&
+    (metered === undefined || metered <= rows.length + 1), 'The exact provider generation did not persist within its budget');
+  return { ...result, rowsWritten: metered ?? null };
+}

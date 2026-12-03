@@ -134,7 +134,7 @@ export async function prepareIgdbPlaytime({ games, slugs, withMetadata = false, 
   }
   const metadataById = new Map();
   if (withMetadata) {
-    const metadata = await query("games", `fields id,name,slug,first_release_date,updated_at,game_type,platforms;
+    const metadata = await query("games", `fields id,name,slug,first_release_date,updated_at,game_type,platforms,aggregated_rating,aggregated_rating_count;
       where id = (${ids.join(",")}); limit ${ids.length + 1};`);
     assert.ok(Array.isArray(metadata) && metadata.length <= ids.length, "Unexpected IGDB games result");
     for (const row of metadata) {
@@ -142,7 +142,9 @@ export async function prepareIgdbPlaytime({ games, slugs, withMetadata = false, 
         typeof row.name === "string" && typeof row.slug === "string", "Unexpected IGDB game identity");
       metadataById.set(row.id, { name: row.name, slug: row.slug, gameType: row.game_type,
         firstReleaseEpochSeconds: row.first_release_date, providerUpdatedAtEpochSeconds: row.updated_at,
-        platformIds: row.platforms, releases: [] });
+        platformIds: row.platforms, releases: [],
+        ...(Number.isFinite(row.aggregated_rating) && Number.isSafeInteger(row.aggregated_rating_count) && row.aggregated_rating_count > 0 &&
+          { aggregatedRating: row.aggregated_rating, aggregatedRatingCount: row.aggregated_rating_count }) });
     }
     const dates = await query("release_dates", `fields id,game,date,date_format,platform,release_region,status,y,m,d,human;
       where game = (${ids.join(",")}); sort id asc; limit 201;`);
