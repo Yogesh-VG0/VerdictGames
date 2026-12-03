@@ -37,6 +37,7 @@ try {
 const USE_ADAPTIVE_SELECTION = process.env.CATALOGUE_ADAPTIVE_STEAM_ENABLED === "true";
 const USE_BATCHED_OBSERVATIONS = USE_ADAPTIVE_SELECTION || process.env.CATALOGUE_STEAM_BATCH_WRITES_ENABLED === "true";
 const PLAYERS_ONLY = process.argv.includes("--players-only");
+const EDGE_PLAYER_WRITER = process.env.CATALOGUE_EDGE_PLAYER_WRITER === "true";
 const JOB_NAME = PLAYERS_ONLY ? "refresh-player-counts" : "refresh-trending";
 const LOCK_NAME = "refresh-trending";
 const sql = connectDb(JOB_NAME);
@@ -200,7 +201,7 @@ const QUALITY_FLOOR_SQL = sql`
 try {
 
 // Refresh a fixed-size batch without fetching global charts or ingesting games.
-const playerBatch = USE_ADAPTIVE_SELECTION
+const playerBatch = EDGE_PLAYER_WRITER ? { rows: [], cursor: null } : USE_ADAPTIVE_SELECTION
   ? await readSteamPlayerBatch(sql, { playersOnly: PLAYERS_ONLY })
   : await readLegacySteamPlayerBatch(sql, {
     playersOnly: PLAYERS_ONLY,
@@ -251,7 +252,7 @@ if (steamGames.length > 0 && playerUpdates === 0) {
   throw new Error(`Steam current-player refresh failed for all ${steamGames.length} games`);
 }
 
-const runMetadata = { ...runEvidence, player_cursor: playerCursor, steam_requests: steamGroups.length,
+const runMetadata = { ...runEvidence, ...(!EDGE_PLAYER_WRITER && { player_cursor: playerCursor }), steam_requests: steamGroups.length,
   steam_update_statements: applied === null ? pendingPlayerUpdates.length : Number(pendingPlayerUpdates.length > 0),
   ...('deferred' in playerBatch ? { steam_fresh_deferred: playerBatch.deferred } : {}) };
 if (PLAYERS_ONLY) {
@@ -264,7 +265,7 @@ if (PLAYERS_ONLY) {
 // ── Step 2b: Compute momentum + snapshot player counts ──
 console.log("\n📸 Step 2b: Computing momentum + snapshotting player counts...");
 try {
-  const gamesWithPlayers = applied === null ? await sql`
+  const gamesWithPlayers = EDGE_PLAYER_WRITER ? [] : applied === null ? await sql`
     SELECT id, current_players FROM games
     WHERE players_updated_at = ${now} AND current_players IS NOT NULL AND current_players > 0
   ` : applied.filter(game => game.current_players > 0);
@@ -289,7 +290,7 @@ try {
   }
 
   // Keep the source history recoverable until the catalogue handoff is complete.
-  if (process.env.CATALOGUE_SCOPED_PUBLICATION_HOLD !== "true") {
+  if (!EDGE_PLAYER_WRITER && process.env.CATALOGUE_SCOPED_PUBLICATION_HOLD !== "true") {
     const deleted = await sql`
       DELETE FROM player_snapshots
       WHERE id IN (

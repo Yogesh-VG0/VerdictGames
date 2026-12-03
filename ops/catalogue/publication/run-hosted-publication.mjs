@@ -11,6 +11,7 @@ import { createScopedRenewalCloudflare, verifyScopedRenewal } from "./renew-scop
 import { collectSteamActivity, readSteamActivityCohort } from "./regenerate-steam-activity.mjs";
 import { collectRegenerationEvidence } from "./regenerate-provider-evidence.mjs";
 import { initialRenewalWindow, prepareInitialHostedRenewal } from "./bootstrap-hosted-renewal.mjs";
+import { readPlayerWriterFence, runHostedPlayerObservations } from "./hosted-player-observations.mjs";
 
 const workerName = "verdictgames-offline-scoped-preview";
 const sourceMaxMs = 5 * 60_000;
@@ -33,7 +34,7 @@ async function openSource(config, env) {
 
 async function run(env, allowPreparation = true) {
   const mode = env.CATALOGUE_PUBLISHER_MODE;
-  assert.ok(["verify", "verify-config", "verify-staged", "verify-provider-evidence", "verify-renewal-intent", "apply"].includes(mode) && env.GITHUB_ACTIONS === "true" &&
+  assert.ok(["verify", "verify-config", "verify-staged", "verify-provider-evidence", "verify-renewal-intent", "apply", "collect-players"].includes(mode) && env.GITHUB_ACTIONS === "true" &&
     env.GITHUB_REPOSITORY === "Yogesh-VG0/VerdictGames" && env.GITHUB_REF === "refs/heads/main" &&
     env.GITHUB_RUN_ATTEMPT === "1", "Publisher requires a first-attempt canonical hosted job");
   phase = "protected configuration";
@@ -43,13 +44,33 @@ async function run(env, allowPreparation = true) {
   const { accountId, visibilityDatabaseId, catalogueDatabaseId } = config;
   const readToken = env.CATALOGUE_PUBLISHER_CF_READ_TOKEN?.trim();
   assert.match(readToken ?? "", /^[A-Za-z0-9_-]{20,}$/, "Protected Cloudflare read credential has an invalid format");
-  const writeToken = mode === "apply" ? env.CATALOGUE_PUBLISHER_D1_WRITE_TOKEN?.trim() : undefined;
+  const writeToken = mode === "apply" || mode === "collect-players" ? env.CATALOGUE_PUBLISHER_D1_WRITE_TOKEN?.trim() : undefined;
   const control = createPublicationD1({ accountId, databaseId: visibilityDatabaseId, readToken, writeToken });
   const catalogue = createPublicationD1({ accountId, databaseId: catalogueDatabaseId, readToken, writeToken });
   const cloud = createScopedRenewalCloudflare({ accountId, workerName, visibilityDatabaseId,
     workerToken: mode === "apply" ? env.CATALOGUE_PUBLISHER_WORKER_WRITE_TOKEN?.trim() : undefined, workerReadToken: readToken,
     ledgerReadToken: readToken });
   const quota = () => readPublicationQuota({ ...config, analyticsToken: readToken, billingToken: readToken });
+  if (mode === "collect-players") {
+    phase = "exclusive hosted player collection";
+    assert.ok(env.GITHUB_WORKFLOW === "Scheduled maintenance" && env.GITHUB_ACTOR_ID === env.CATALOGUE_EXTERNAL_CRON_ACTOR_ID,
+      "Player collection requires the trusted automatic scheduler");
+    const fence = unpackConfig(env.CATALOGUE_EDGE_PLAYER_FENCE);
+    const ledger = createWithdrawalLedger(control);
+    const sql = await openSource(config, env);
+    try {
+      return await runHostedPlayerObservations({ slot: env.AUTOMATIC_SLOT, expectedFence: fence, catalogue,
+        readFence: () => readPlayerWriterFence(sql), hold: createPublicationWriteBudget(control, quota),
+        async readVisibility() {
+          const [certificate, state] = await Promise.all([cloud.readLedger(), ledger.publicationState()]);
+          assert.ok(certificate.generation === certificate.manifestSha256 && certificate.epoch === state.epoch &&
+            certificate.pending === 0 && state.pending === 0, "Catalogue visibility changed before player collection");
+          return { generation: certificate.generation, epoch: certificate.epoch, pending: 0, denied: state.denied };
+        } });
+    } finally {
+      await sql.end({ timeout: 1 });
+    }
+  }
   if (mode === "verify-provider-evidence") {
     phase = "read-only provider evidence regeneration";
     const ledger = createWithdrawalLedger(control);
@@ -113,6 +134,9 @@ async function run(env, allowPreparation = true) {
   }
   phase = "D1 candidate readback";
   const queued = await control.prepare("SELECT candidate_sha256,body,signature FROM hosted_publication_candidate WHERE slot=?").bind(1).first();
+  if (mode === "apply" && allowPreparation && queued && env.CATALOGUE_BOOTSTRAP_ONLY === "true") {
+    return { outcome: "existing-candidate-awaits-qualified-dispatch" };
+  }
   const verifyIntent = mode === "verify-renewal-intent";
   if (verifyIntent || (!queued && mode === "apply" && allowPreparation && env.CATALOGUE_BOOTSTRAP_RENEWAL === "true" &&
       env.GITHUB_WORKFLOW === "Scheduled maintenance")) {
