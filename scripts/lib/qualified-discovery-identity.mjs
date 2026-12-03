@@ -1,7 +1,60 @@
 import { createHash } from "node:crypto";
+import { rawgFetchJson } from "./rawg-client.mjs";
+import { hasOptionalMaintenanceFetchCapacity } from "./maintenance-provider-budget.mjs";
+import { isPublicContentAllowed, isPublicRawgContentAllowed } from "../../src/lib/utils/public-safety.mjs";
+import { slugify } from "../../src/lib/utils/slug-format.mjs";
 
 const slugPattern = /^[a-z0-9-]{1,100}$/;
 const positiveId = value => Number.isSafeInteger(value) && value > 0 && value <= 2_147_483_647;
+const rawgOrigin = "https://api.rawg.io";
+const steamOrigin = "https://store.steampowered.com";
+
+async function readSteam(appId) {
+  const url = new URL("/api/appdetails", steamOrigin);
+  url.search = new URLSearchParams({ appids: String(appId), filters: "basic", cc: "us", l: "english" });
+  const response = await fetch(url, { redirect: "manual", signal: AbortSignal.timeout(6500) });
+  if (!response.ok) {
+    await response.body?.cancel();
+    return null;
+  }
+  const payload = (await response.json())[String(appId)];
+  return payload?.success ? payload.data : null;
+}
+
+function steamIdentity(url) {
+  try {
+    const link = new URL(url);
+    const matches = link.pathname.match(/^\/app\/(\d+)(?:\/|$)/);
+    return link.origin === steamOrigin && matches ? Number(matches[1]) : null;
+  } catch {
+    return null;
+  }
+}
+
+const labels = (rows, unwrap = row => row) => (Array.isArray(rows) ? rows : []).map(unwrap)
+  .map(row => row?.name).filter(value => typeof value === "string" && value.length <= 160).slice(0, 16);
+
+export async function prepareHostedDiscoveryIdentity(sql, candidate, {
+  readRawg = path => rawgFetchJson(path, { timeoutMs: 6500, attempts: 1 }),
+  readStore = readSteam, hasCapacity = hasOptionalMaintenanceFetchCapacity,
+} = {}) {
+  const providerId = candidate.providerId;
+  if (!positiveId(providerId) || !hasCapacity(rawgOrigin, 2) || !hasCapacity(steamOrigin, 1)) return null;
+  const [rawg, stores] = await Promise.all([readRawg(`/games/${providerId}`), readRawg(`/games/${providerId}/stores`)]);
+  if (rawg?.id !== providerId || rawg.slug !== candidate.slug || typeof rawg.name !== "string" ||
+      slugify(rawg.name) !== candidate.slug || !isPublicRawgContentAllowed(rawg)) return null;
+  const steamIds = new Set((Array.isArray(stores?.results) ? stores.results : []).filter(row => row.store_id === 1)
+    .map(row => steamIdentity(row.url)).filter(positiveId));
+  if (steamIds.size !== 1) return null;
+  const [steamId] = steamIds;
+  const steam = await readStore(steamId);
+  const record = { slug: rawg.slug, title: rawg.name, release_date: rawg.released ?? null, rawg_id: providerId,
+    steam_app_id: steamId, igdb_id: null, developer: labels(rawg.developers).join(", "), publisher: labels(rawg.publishers).join(", "),
+    genres: labels(rawg.genres), tags: labels(rawg.tags), platforms: labels(rawg.platforms, row => row?.platform),
+    description: typeof rawg.description_raw === "string" ? rawg.description_raw.slice(0, 4000) : "",
+  };
+  return prepareIdentityEvidence(sql, candidate, record, rawg, steam, { slugify, isPublicContentAllowed, isPublicRawgContentAllowed });
+}
 
 // Discovery may enrich a single provider candidate. The proposal is private
 // until the catalogue publisher assigns and accepts a canonical identity.
@@ -43,8 +96,35 @@ export function pickNewIdentityCandidate(proposal, prioritySlug, now = Date.now(
   if (proposal?.state !== "awaiting-identity-review" || !Array.isArray(proposal.candidates)) return null;
   const observedAt = new Date(proposal.sourceFetchedAt).valueOf();
   if (!Number.isFinite(observedAt) || observedAt > now || now - observedAt > 15 * 60_000) return null;
-  const eligible = proposal.candidates.filter(candidate => slugPattern.test(candidate.slug) &&
-    typeof candidate.title === "string" && candidate.title.length > 0 && candidate.title.length <= 160 &&
-    positiveId(candidate.providerId));
+  const eligible = proposal.candidates.filter(validCandidate);
   return eligible.find(candidate => candidate.slug === prioritySlug) ?? eligible[0] ?? null;
+}
+
+function validCandidate(candidate) {
+  return typeof candidate?.slug === "string" && slugPattern.test(candidate.slug) && typeof candidate.title === "string" &&
+    candidate.title.length > 0 && candidate.title.length <= 160 && positiveId(candidate.providerId);
+}
+
+// A priority game can move out of Upcoming at midnight UTC before the next slot.
+// Reuse only its recent proposal identity. Provider payload and ownership are
+// fetched again by the same bounded qualification checks.
+export async function readRecentDiscoveryCandidate(sql, slug) {
+  if (!slugPattern.test(slug ?? "")) return null;
+  return sql.begin("read only", async tx => {
+    await tx`SET LOCAL lock_timeout='250ms'`;
+    await tx`SET LOCAL statement_timeout='1500ms'`;
+    await tx`SET LOCAL transaction_timeout='4500ms'`;
+    const [row] = await tx`
+      WITH recent AS MATERIALIZED (
+        SELECT metadata,started_at FROM public.scheduler_runs
+        WHERE job_name='refresh-upcoming-snapshot' AND started_at >= statement_timestamp() - interval '24 hours'
+        ORDER BY started_at DESC LIMIT 6
+      )
+      SELECT candidate,started_at FROM recent
+      CROSS JOIN LATERAL jsonb_array_elements(COALESCE(metadata#>'{discovery_proposal,candidates}','[]'::jsonb)) AS c(candidate)
+      WHERE metadata->>'proposal_status'='persisted' AND candidate->>'slug'=${slug}
+      ORDER BY started_at DESC LIMIT 1
+    `;
+    return row?.candidate?.slug === slug && validCandidate(row.candidate) ? row.candidate : null;
+  });
 }

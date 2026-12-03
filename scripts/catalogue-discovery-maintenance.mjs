@@ -5,7 +5,7 @@ import { discoverIgdbDirect, ingestGameDirect } from './lib/ingest-pipeline.mjs'
 import { rawgFetchJson } from './lib/rawg-client.mjs';
 import { selectEssentialDiscoveryGames } from './lib/essential-discovery.mjs';
 import { isPublicRawgContentAllowed } from '../src/lib/utils/public-safety.mjs';
-import { pickNewIdentityCandidate } from './lib/qualified-discovery-identity.mjs';
+import { pickNewIdentityCandidate, prepareHostedDiscoveryIdentity, readRecentDiscoveryCandidate } from './lib/qualified-discovery-identity.mjs';
 
 const mode = process.argv[2];
 const jobs = { upcoming: 'refresh-upcoming-snapshot', popular: 'discover-steam-popular', deep: 'discover-games-deep' };
@@ -91,16 +91,17 @@ try {
       } : undefined);
       let qualifiedIdentity;
       if (process.env.CATALOGUE_HOSTED_DISCOVERY_ENRICH_ENABLED === 'true') {
-        const candidate = pickNewIdentityCandidate(proposal, process.env.CATALOGUE_DISCOVERY_PRIORITY_SLUG);
-        if (candidate) {
-          try {
-            const checked = await ingestGameDirect(sql, candidate.title, { expectedSlug: candidate.slug,
-              expectedRawgId: candidate.providerId, discoveryCandidate: candidate });
+        const priority = process.env.CATALOGUE_DISCOVERY_PRIORITY_SLUG;
+        const current = pickNewIdentityCandidate(proposal, priority);
+        try {
+          const candidate = priority && current?.slug !== priority ? await readRecentDiscoveryCandidate(sql, priority) ?? current : current;
+          if (candidate) {
+            const checked = await prepareHostedDiscoveryIdentity(sql, candidate);
             if (checked?.state === 'qualified-private-proposal') qualifiedIdentity = checked;
-          } catch (error) {
-            if (isInfrastructureDbError(error)) throw error;
-            console.warn('::warning title=Discovery enrichment deferred::A provider returned incomplete identity evidence.');
           }
+        } catch (error) {
+          if (isInfrastructureDbError(error)) throw error;
+          console.warn('::warning title=Discovery enrichment deferred::A provider returned incomplete identity evidence.');
         }
       }
       const rankings = process.env.CATALOGUE_HOSTED_COMMUNITY_RANKINGS === 'true' ? await refreshCommunitySnapshots(sql, true) : [];

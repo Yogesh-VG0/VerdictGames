@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { pickNewIdentityCandidate, prepareIdentityEvidence } from "./qualified-discovery-identity.mjs";
+import { pickNewIdentityCandidate, prepareHostedDiscoveryIdentity, prepareIdentityEvidence,
+  readRecentDiscoveryCandidate } from "./qualified-discovery-identity.mjs";
+import { getProvider, providerBudgets } from "./maintenance-provider-budget.mjs";
 import { isPublicContentAllowed, isPublicRawgContentAllowed } from "../../src/lib/utils/public-safety.mjs";
 
 const candidate = { slug: "fixture-new-game", title: "Fixture New Game", providerId: 1, releaseDate: "2026-12-03" };
@@ -49,4 +51,51 @@ test("a different edition, content-policy failure or stale proposed candidate st
   const proposal = { state: "awaiting-identity-review", sourceFetchedAt: new Date(0).toISOString(), candidates: [candidate] };
   assert.equal(pickNewIdentityCandidate(proposal, candidate.slug, 10_000), candidate);
   assert.equal(pickNewIdentityCandidate(proposal, candidate.slug, 910_000), null);
+});
+
+test("the upcoming slot spends two RAWG requests and one Steam request on a private identity", async () => {
+  const requested = [];
+  const budget = providerBudgets["refresh-upcoming-snapshot"];
+  const verify = await prepareHostedDiscoveryIdentity(readOnly(false), candidate, {
+    hasCapacity: (url, count) => count <= (budget[getProvider(url)] ?? 0),
+    readRawg: async path => {
+      requested.push(path);
+      return path.endsWith("/stores")
+        ? { results: [{ store_id: 1, url: "https://store.steampowered.com/app/2/Fixture_New_Game/" }] }
+        : { ...rawg, name: candidate.title, released: candidate.releaseDate };
+    },
+    readStore: async id => { requested.push(id); return steam; },
+  });
+  assert.deepEqual(requested, ["/games/1", "/games/1/stores", 2]);
+  assert.equal(verify.state, "qualified-private-proposal");
+  assert.deepEqual(verify.mappings, [["rawg", "1"], ["steam", "2"]]);
+  assert.equal(verify.record.igdb_id, null);
+
+  await prepareHostedDiscoveryIdentity(readOnly(false), candidate, {
+    hasCapacity: () => false, readRawg: () => assert.fail("A full budget may not attempt provider requests"),
+  });
+  const conflict = await prepareHostedDiscoveryIdentity(readOnly(false), candidate, {
+    hasCapacity: () => true,
+    readRawg: async path => path.endsWith("/stores") ? { results: [2, 3].map(id => ({ store_id: 1,
+      url: `https://store.steampowered.com/app/${id}/` })) } : { ...rawg, name: candidate.title },
+    readStore: () => assert.fail("An ambiguous Steam mapping may not be selected"),
+  });
+  assert.equal(conflict, null);
+});
+
+test("only the exact priority identity can be recovered across the UTC date change", async () => {
+  const sql = { async begin(mode, work) {
+    assert.equal(mode, "read only");
+    return work(async (strings, ...params) => {
+      const query = strings.join("?").trim();
+      if (query.startsWith("SET LOCAL")) return [];
+      assert.match(query, /interval '24 hours'/);
+      assert.match(query, /LIMIT 6/);
+      assert.deepEqual(params, [candidate.slug]);
+      return [{ candidate }];
+    });
+  } };
+  assert.equal(await readRecentDiscoveryCandidate(sql, candidate.slug), candidate);
+  await assert.rejects(async () => readRecentDiscoveryCandidate(sql, "different-slug"), /different-slug/);
+  assert.equal(await readRecentDiscoveryCandidate(sql, "../invalid"), null);
 });
