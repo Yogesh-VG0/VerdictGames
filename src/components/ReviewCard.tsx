@@ -1,10 +1,11 @@
 "use client";
 
 import { useState, useCallback } from "react";
+import { useQueryClient } from "@tanstack/react-query";
 import Link from "next/link";
 import { Review } from "@/lib/types";
 import { scoreColor, formatDate, cn } from "@/lib/utils";
-import { voteOnReview } from "@/lib/api";
+import { deleteReview, voteOnReview } from "@/lib/api";
 import { useAuth } from "@/hooks/useAuth";
 import HeroImage from "@/components/ui/HeroImage";
 import PlatformIcon from "@/components/ui/PlatformIcon";
@@ -20,7 +21,7 @@ interface ReviewCardProps {
 export default function ReviewCard(props: ReviewCardProps) {
   const { user } = useAuth();
   // Optimistic vote state must not survive switching accounts on the same page.
-  return <ReviewCardContent key={`${props.review.id}:${user?.id ?? 'anonymous'}`} {...props} />;
+  return <ReviewCardContent key={`${props.review.id}:${user?.id ?? 'anonymous'}`} {...props} canDelete={user?.profileId === props.review.userId} />;
 }
 
 function ReviewCardContent({
@@ -28,11 +29,36 @@ function ReviewCardContent({
   showGame = true,
   className,
   onAuthRequired,
-}: ReviewCardProps) {
+  canDelete,
+}: ReviewCardProps & { canDelete: boolean }) {
+  const queryClient = useQueryClient();
   const [helpful, setHelpful] = useState(review.helpful);
   const [notHelpful, setNotHelpful] = useState(review.notHelpful);
   const [userVote, setUserVote] = useState<-1 | 0 | 1>(review.userVote);
   const [voting, setVoting] = useState(false);
+  const [confirmDelete, setConfirmDelete] = useState(false);
+  const [deleting, setDeleting] = useState(false);
+  const [deleteFailed, setDeleteFailed] = useState(false);
+
+  async function handleDelete() {
+    setDeleting(true);
+    setDeleteFailed(false);
+    try {
+      if (!await deleteReview(review.id)) {
+        setDeleteFailed(true);
+        return;
+      }
+      await Promise.all([
+        ["publicGameReviews", review.gameSlug], ["gameReviews", review.gameSlug],
+        ["globalReviews"], ["userReviews", review.username], ["user", review.username],
+      ].map(queryKey => queryClient.invalidateQueries({ queryKey })));
+      setConfirmDelete(false);
+    } catch {
+      setDeleteFailed(true);
+    } finally {
+      setDeleting(false);
+    }
+  }
 
   const handleVote = useCallback(
     async (value: 1 | -1) => {
@@ -209,6 +235,27 @@ function ReviewCardContent({
               ))}
             </div>
           )}
+        </div>
+      )}
+
+      {canDelete && (
+        <div className="flex flex-wrap items-center gap-3 text-xs">
+          {confirmDelete ? (
+            <>
+              <span className="text-secondary">Delete this review and its comments and votes?</span>
+              <button type="button" className="text-danger underline" disabled={deleting} onClick={() => void handleDelete()}>
+                {deleting ? "Deleting…" : "Confirm deletion"}
+              </button>
+              <button type="button" className="text-secondary underline" disabled={deleting} onClick={() => { setConfirmDelete(false); setDeleteFailed(false); }}>
+                Cancel
+              </button>
+            </>
+          ) : (
+            <button type="button" className="text-danger underline" onClick={() => setConfirmDelete(true)}>
+              Delete review
+            </button>
+          )}
+          {deleteFailed && <p role="alert" className="text-danger">Could not delete the review. Try again.</p>}
         </div>
       )}
 

@@ -501,6 +501,14 @@ export async function submitReview(data: {
   });
 }
 
+/** Delete the current user's review. */
+export async function deleteReview(reviewId: string): Promise<boolean> {
+  const result = await apiFetch<{ deleted: boolean }>(`/api/reviews/${encodeURIComponent(reviewId)}`, {
+    method: "DELETE",
+  });
+  return result?.deleted === true;
+}
+
 /** Vote on a review (1 = helpful, -1 = unhelpful). Returns updated counts. */
 export interface VoteResult {
   voted: boolean;
