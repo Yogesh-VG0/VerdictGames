@@ -12,7 +12,7 @@ import { collectSteamActivity, readSteamActivityCohort } from "./regenerate-stea
 import { collectRegenerationEvidence } from "./regenerate-provider-evidence.mjs";
 import { initialRenewalWindow, prepareInitialHostedRenewal } from "./bootstrap-hosted-renewal.mjs";
 import { readPlayerWriterFence, runHostedPlayerObservations } from "./hosted-player-observations.mjs";
-import { publishHostedBrowse } from './hosted-browse-generation.mjs';
+import { createBrowseOrderReader, publishHostedBrowse } from './hosted-browse-generation.mjs';
 import { refreshHostedProviders } from './hosted-provider-regeneration.mjs';
 
 const workerName = "verdictgames-offline-scoped-preview";
@@ -37,7 +37,7 @@ async function openSource(config, env) {
 async function run(env, allowPreparation = true) {
   const mode = env.CATALOGUE_PUBLISHER_MODE;
   assert.ok(["verify", "verify-config", "verify-staged", "verify-provider-evidence", "verify-renewal-intent", "apply", "collect-players",
-    "verify-browse", "publish-browse", "verify-providers", "publish-providers"].includes(mode) && env.GITHUB_ACTIONS === "true" &&
+    "verify-browse", "verify-extra-browse", "publish-browse", "verify-providers", "publish-providers"].includes(mode) && env.GITHUB_ACTIONS === "true" &&
     env.GITHUB_REPOSITORY === "Yogesh-VG0/VerdictGames" && env.GITHUB_REF === "refs/heads/main" &&
     env.GITHUB_RUN_ATTEMPT === "1", "Publisher requires a first-attempt canonical hosted job");
   phase = "protected configuration";
@@ -79,13 +79,17 @@ async function run(env, allowPreparation = true) {
       process.exitCode = 1;
     }
   }
-  if (mode === 'verify-browse' || mode === 'publish-browse' || scheduledBrowse) {
+  if (mode === 'verify-browse' || mode === 'verify-extra-browse' || mode === 'publish-browse' || scheduledBrowse) {
     phase = 'hosted Browse generation';
-    assert.ok(mode === 'verify-browse' || env.CATALOGUE_HOSTED_BROWSE_ENABLED === 'true', 'Hosted Browse publication is disabled');
+    const verify = mode.startsWith('verify-');
+    assert.ok(verify || env.CATALOGUE_HOSTED_BROWSE_ENABLED === 'true', 'Hosted Browse publication is disabled');
     try {
+      const includeExtra = mode === 'verify-extra-browse' || (env.CATALOGUE_HOSTED_EXTRA_BROWSE_ENABLED === 'true' &&
+        env.CATALOGUE_BOOTSTRAP_ONLY !== 'true' && mode !== 'verify-browse');
       const result = await publishHostedBrowse({ db: catalogue, readFence: readGenerationFence, quota,
-        hold: createPublicationWriteBudget(control, quota), apply: mode !== 'verify-browse',
-        providerRatings: env.CATALOGUE_HOSTED_PROVIDER_ENABLED === 'true' });
+        hold: createPublicationWriteBudget(control, quota), apply: !verify,
+        providerRatings: env.CATALOGUE_HOSTED_PROVIDER_ENABLED === 'true',
+        readOrder: includeExtra ? sort => createBrowseOrderReader(env.CATALOGUE_BROWSE_ORDER_KEY)(sort) : undefined });
       if (!scheduledBrowse) return result;
       console.log(JSON.stringify(result));
     } catch (error) {

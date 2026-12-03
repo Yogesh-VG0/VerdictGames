@@ -15,6 +15,7 @@ const sourceMax = 10_000;
 const uid = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
 const slug = /^[a-z0-9-]{1,100}$/;
 const sha = /^[a-f0-9]{64}$/;
+const qualifiedSorts = ['newest', 'top-rated'];
 const schema = [
   `CREATE TABLE IF NOT EXISTS browse_release (slot INTEGER PRIMARY KEY CHECK(slot=1), generation TEXT NOT NULL,
     certificate TEXT NOT NULL, observed_at INTEGER NOT NULL, expires_at INTEGER NOT NULL CHECK(expires_at>observed_at), modes TEXT NOT NULL)`,
@@ -82,9 +83,9 @@ async function readCatalogue(db, denied, deadline, clock, useProviderRatings) {
 function planPages(modes) {
   const pages = [];
   const metadata = {};
-  for (const { sort, identities, exact } of modes) {
+  for (const { sort, identities, exact, qualified } of modes) {
     const total = identities.length;
-    metadata[sort] = { total, exact };
+    metadata[sort] = { total, exact, ...(qualified && { qualified }) };
     for (let offset = 0; offset < total; offset += pageSize) {
       const page = offset / pageSize + 1;
       const data = { items: identities.slice(offset, offset + pageSize), total, page, pageSize, totalIsExact: exact,
@@ -94,6 +95,41 @@ function planPages(modes) {
     }
   }
   return { metadata, pages };
+}
+
+export function createBrowseOrderReader(key, send = fetch) {
+  assert.match(key ?? '', sha, 'The protected Browse source credential is unavailable');
+  return async (sort) => {
+    assert.ok(qualifiedSorts.includes(sort), 'Unsupported Browse source cohort');
+    const response = await send(`https://www.verdict.games/api/internal/catalogue-browse-order?sort=${sort}`, {
+      method: 'GET', redirect: 'manual', signal: AbortSignal.timeout(9_500),
+      headers: { Authorization: `Bearer ${key}`, Accept: 'application/json' },
+    });
+    assert.ok(response.ok && response.headers.get('Cache-Control')?.includes('no-store') &&
+      response.headers.get('Content-Type')?.startsWith('application/json'), 'Hosted Browse source did not verify');
+    const text = await response.text();
+    assert.ok(Buffer.byteLength(text) <= 24_000, 'Hosted Browse source response is too large');
+    const body = JSON.parse(text);
+    assert.equal(body?.success, true, 'Hosted Browse source rejected the request');
+    return body.data;
+  };
+}
+
+async function readQualifiedModes(games, readOrder, clock) {
+  const byId = new Map(games.map(({ id, slug }) => [id, { id, slug }]));
+  const modes = [];
+  for (const sort of qualifiedSorts) {
+    const data = await readOrder(sort);
+    const now = clock();
+    assert.ok(data?.sort === sort && Array.isArray(data.ids) && data.ids.length <= 500 &&
+      new Set(data.ids).size === data.ids.length && typeof data.totalIsExact === 'boolean' &&
+      Number.isSafeInteger(data.observedAt) && data.observedAt <= now && now - data.observedAt <= 15 * 60_000,
+    'Hosted Browse source was stale or inconsistent');
+    const identities = data.ids.map(id => byId.get(id));
+    assert.ok(identities.every(Boolean), 'Hosted Browse source contains an identity outside the certified catalogue');
+    modes.push({ sort, exact: data.totalIsExact, identities, qualified: true });
+  }
+  return modes;
 }
 
 async function metered(db, hold, digest, statements, clock, writes = statements.length) {
@@ -106,7 +142,7 @@ async function metered(db, hold, digest, statements, clock, writes = statements.
   return result;
 }
 
-export async function publishHostedBrowse({ db, readFence, quota, hold, apply, clock = Date.now, rank, providerRatings = false }) {
+export async function publishHostedBrowse({ db, readFence, quota, hold, apply, clock = Date.now, rank, providerRatings = false, readOrder }) {
   const start = clock();
   const observed = Math.floor(start / bucketMs) * bucketMs;
   const deadline = start + 180_000;
@@ -116,20 +152,35 @@ export async function publishHostedBrowse({ db, readFence, quota, hold, apply, c
   assert.ok(usage?.plan === 'free' && usage.scope === 'account', 'Browse account quota unavailable');
   const available = await db.prepare("SELECT name FROM sqlite_master WHERE name IN ('browse_release','browse_release_page')").bind().all();
   const provisioned = available.results.length === 2;
-  const current = provisioned ? await db.prepare('SELECT generation,certificate,observed_at,expires_at FROM browse_release WHERE slot=1').bind().first() : null;
-  if (apply && current?.certificate === fence.generation && current.observed_at >= observed && current.expires_at > start) {
+  const current = provisioned ? await db.prepare('SELECT generation,certificate,observed_at,expires_at,modes FROM browse_release WHERE slot=1').bind().first() : null;
+  const currentModes = current && JSON.parse(current.modes);
+  const currentBucket = current?.certificate === fence.generation && current.observed_at >= observed && current.expires_at > start;
+  if (apply && currentBucket && (!readOrder || qualifiedSorts.every(sort => currentModes[sort]?.qualified === true))) {
     return { outcome: 'browse-generation-current', generation: current.generation, expiresAt: current.expires_at };
   }
 
   const useProviderRatings = providerRatings && await db.prepare("SELECT 1 AS available FROM sqlite_master WHERE name='catalogue_provider_evidence'").bind().first();
   const games = await readCatalogue(db, fence.denied, deadline, clock, useProviderRatings);
   const build = rank ?? await loadBrowseRanker();
-  const { metadata, pages } = planPages(build(games, observed));
+  const modes = build(games, observed);
+  let qualified = [];
+  if (readOrder) {
+    try {
+      qualified = await readQualifiedModes(games, readOrder, clock);
+    } catch (error) {
+      if (!apply) throw error;
+      // Retain a qualified release in the current bucket. A failed extra cohort
+      // must never prevent Relevance and Recently Added from getting a new lease.
+      if (currentBucket) return { outcome: 'browse-extra-deferred', generation: current.generation, expiresAt: current.expires_at };
+    }
+  }
+  const { metadata, pages } = planPages([...modes.filter(mode => !qualified.some(({ sort }) => sort === mode.sort)), ...qualified]);
   assert.ok(metadata.relevance?.total && metadata['recently-added']?.total && pages.length <= 140,
     'Browse generation lacks a required cohort or exceeds its page budget');
   const expiresAt = observed + leaseMs;
   const generation = migrationDigest({ fence, observed, expiresAt, metadata, pages });
-  const proof = { generation, sourceGames: games.length, modes: metadata, pages: pages.length, expiresAt };
+  const proof = { generation, sourceGames: games.length, modes: metadata, pages: pages.length, expiresAt,
+    ...(readOrder && qualified.length === 0 && { extraDeferred: true }) };
   assert.deepEqual(await readFence(), fence, 'Browse visibility moved during source generation');
   if (!apply) return { outcome: 'browse-generation-verified', ...proof };
 
@@ -156,5 +207,22 @@ export async function publishHostedBrowse({ db, readFence, quota, hold, apply, c
     RETURNING generation`).bind(generation, fence.generation, observed, expiresAt, JSON.stringify(metadata), current?.generation ?? null)]);
   assert.equal(activated.results[0]?.generation, generation, 'The active Browse generation changed concurrently');
   assert.deepEqual(await readFence(), fence, 'Browse visibility moved after activation');
-  return { outcome: 'browse-generation-published', ...proof };
+  // Keep the active cohort and its previous rollback cohort. These pages are
+  // derived artifacts, and the bounded cleanup uses the same account budget.
+  const retentionLimit = 140;
+  const predecessor = current?.generation ?? generation;
+  let pruningDeferred = false;
+  try {
+    const oldPages = await db.prepare(`SELECT count(*) AS total FROM (SELECT 1 FROM browse_release_page
+      WHERE generation NOT IN (?,?) LIMIT ?)`).bind(generation, predecessor, retentionLimit).first();
+    if (oldPages?.total > 0) {
+      await execute('retention', [db.prepare(`DELETE FROM browse_release_page
+        WHERE (generation,mode,page) IN (SELECT generation,mode,page FROM browse_release_page
+          WHERE generation NOT IN (?,?) ORDER BY generation,mode,page LIMIT ?)
+          AND (SELECT generation FROM browse_release WHERE slot=1)=?`).bind(generation, predecessor, oldPages.total, generation)], oldPages.total);
+    }
+  } catch {
+    pruningDeferred = true;
+  }
+  return { outcome: 'browse-generation-published', ...proof, ...(pruningDeferred && { pruningDeferred }) };
 }
