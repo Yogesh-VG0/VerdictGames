@@ -173,6 +173,19 @@ test("account-wide recovery margin and signed candidate are required before any 
   assert.throws(() => openHostedPublication({ body: body + " ", signature: publicationSignature(body, key) }, key), /signature/);
 });
 
+test("an empty withdrawal ledger still requires negative route canaries in a signed candidate", t => {
+  const { database } = fixture(t, "generation");
+  const stored = database.prepare("SELECT body FROM hosted_publication_candidate WHERE slot=1").get();
+  const candidate = { ...JSON.parse(stored.body), denied: [], canaries: { denied: ["/game/excluded"] } };
+  const key = Buffer.alloc(32, 4);
+  const opened = value => {
+    const body = JSON.stringify(value);
+    return openHostedPublication({ body, signature: publicationSignature(body, key) }, key);
+  };
+  assert.deepEqual(opened(candidate).candidate.denied, []);
+  assert.throws(() => opened({ ...candidate, canaries: { denied: [] } }), /Invalid hosted publication release/);
+});
+
 test("hosted REST adapters pin targets, refuse redirects and require exact metering and free subscription", async () => {
   const accountId = "1".repeat(32);
   const databaseId = active.workerVersion;
