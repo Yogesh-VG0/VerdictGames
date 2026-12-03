@@ -59,9 +59,18 @@ export function applyProviderRatings(game, rows, now) {
   return result;
 }
 
-export async function refreshHostedProviders({ db, quota, hold, readFence, env, apply, clock = Date.now, collect = collectRegenerationEvidence }) {
+function hourlyProviderShard(at) {
+  const utcHour = new Date(at).getUTCHours();
+  const logicalHour = utcHour >= 13 ? utcHour - 2 : Math.max(0, utcHour - 1);
+  const group = (Math.floor(at / (24 * hour)) * 22 + logicalHour) % 64;
+  const first = (group * 4).toString(16).padStart(2, '0');
+  const upper = group < 63 ? ((group + 1) * 4).toString(16).padStart(2, '0') : 'g';
+  return { first, upper, includeRawg: [1, 6, 13, 18].includes(utcHour) };
+}
+
+export async function refreshHostedProviders({ db, quota, hold, readFence, env, apply, clock = Date.now, collect = collectRegenerationEvidence, ratingCoverage = false }) {
   const start = clock();
-  const slot = Math.floor(start / (6 * hour));
+  const slot = Math.floor(start / ((ratingCoverage ? 1 : 6) * hour));
   const fence = await readFence();
   const tables = await db.prepare("SELECT name FROM sqlite_master WHERE name IN ('catalogue_provider_evidence','catalogue_provider_slot')").bind().all();
   const provisioned = tables.results.length === 2;
@@ -71,19 +80,29 @@ export async function refreshHostedProviders({ db, quota, hold, readFence, env, 
   assert.ok(usage?.scope === 'account' && usage.plan === 'free', 'Provider regeneration quota is unavailable');
   const pivot = `${((slot * 0x09e3779b) >>> 0).toString(16).padStart(8, '0')}-0000-0000-0000-000000000000`;
   const deny = new Set(fence.denied);
-  const [left, right] = await db.batch([
-    db.prepare(`SELECT ${sourceFields} FROM game WHERE id>=? ORDER BY id LIMIT 64`).bind(pivot),
-    db.prepare(`SELECT ${sourceFields} FROM game WHERE id<? ORDER BY id LIMIT 64`).bind(pivot),
-  ]);
-  const cohort = [...left.results, ...right.results].filter(row => !deny.has(row.id) && uuid.test(row.id));
-  const evidence = await collect(cohort, { env });
+  const shard = ratingCoverage ? hourlyProviderShard(start) : null;
+  let inventory;
+  if (shard) {
+    inventory = (await db.prepare(`SELECT ${sourceFields} FROM game WHERE id>=? AND id<? ORDER BY id LIMIT 241`)
+      .bind(shard.first, shard.upper).all()).results;
+    assert.ok(inventory.length <= 240, 'The hourly provider inventory exceeds its read bound');
+  } else {
+    const [left, right] = await db.batch([
+      db.prepare(`SELECT ${sourceFields} FROM game WHERE id>=? ORDER BY id LIMIT 64`).bind(pivot),
+      db.prepare(`SELECT ${sourceFields} FROM game WHERE id<? ORDER BY id LIMIT 64`).bind(pivot),
+    ]);
+    inventory = [...left.results, ...right.results];
+  }
+  const cohort = inventory.filter(row => !deny.has(row.id) && uuid.test(row.id));
+  const evidence = await collect(cohort, { env, ratingCoverage, includeRawg: shard?.includeRawg ?? true });
   const rows = providerRatingEvidence(cohort, evidence, clock());
   assert.deepEqual(await readFence(), fence, 'Visibility changed during provider regeneration');
   if (!rows.length) return { outcome: 'provider-rating-evidence-unavailable', rawgMatches: evidence.rawg.length, igdbMatches: evidence.igdb.length };
-  assert.ok(rows.length <= 10, 'Provider regeneration exceeded the bounded cohort');
+  assert.ok(rows.length <= (ratingCoverage ? 164 : 10), 'Provider regeneration exceeded the bounded cohort');
   const digest = migrationDigest({ slot, fence, rows });
   const result = { outcome: apply ? 'provider-generation-persisted' : 'provider-generation-verified',
-    digest, rawg: rows.filter(x => x.provider === 'rawg').length, igdb: rows.filter(x => x.provider === 'igdb').length };
+    digest, rawg: rows.filter(x => x.provider === 'rawg').length, igdb: rows.filter(x => x.provider === 'igdb').length,
+    ...(shard && { shard: shard.first, igdbCandidates: evidence.igdbCandidates }) };
   if (!apply) return result;
   const reserve = async (key, writes) => {
     const batchSha256 = migrationDigest({ provider: slot, key });
@@ -107,12 +126,13 @@ export async function refreshHostedProviders({ db, quota, hold, readFence, env, 
   let metered;
   try {
     const wrote = await db.batch([
-    ...rows.map(({ id, provider, providerId, observedAt, fields }) => db.prepare(`INSERT INTO catalogue_provider_evidence
+    db.prepare(`INSERT INTO catalogue_provider_evidence
       (game_id,provider,provider_id,observed_at,fields)
-      SELECT id,?,?,?,? FROM game WHERE id=? AND CAST(detail->>? AS INTEGER)=?
+      SELECT g.id,j.value->>1,j.value->>2,j.value->>3,j.value->>4 FROM json_each(?) AS j
+      JOIN game AS g ON g.id=j.value->>0
+      WHERE CAST(g.detail->>((j.value->>1) || '_id') AS INTEGER)=j.value->>2
       ON CONFLICT(game_id,provider) DO UPDATE SET provider_id=excluded.provider_id,observed_at=excluded.observed_at,fields=excluded.fields
-      WHERE excluded.observed_at>catalogue_provider_evidence.observed_at RETURNING game_id`)
-      .bind(provider, providerId, observedAt, JSON.stringify(fields), id, `${provider}_id`, providerId)),
+      WHERE excluded.observed_at>catalogue_provider_evidence.observed_at`).bind(payload),
       db.prepare(`INSERT INTO catalogue_provider_slot(slot,certificate,evidence_sha256,stored)
         VALUES (?,?,?,CASE WHEN (${exactSql})=? THEN ? ELSE NULL END) RETURNING slot`)
         .bind(slot, fence.generation, digest, payload, rows.length, rows.length),
