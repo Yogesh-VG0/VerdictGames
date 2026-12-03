@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { pickNewIdentityCandidate, prepareHostedDiscoveryIdentity, prepareIdentityEvidence } from "./qualified-discovery-identity.mjs";
+import { pickNewIdentityCandidate, prepareHostedDiscoveryIdentity, prepareIdentityEvidence,
+  readRecentDiscoveryCandidate } from "./qualified-discovery-identity.mjs";
 import { getProvider, providerBudgets } from "./maintenance-provider-budget.mjs";
 import { isPublicContentAllowed, isPublicRawgContentAllowed } from "../../src/lib/utils/public-safety.mjs";
 
@@ -80,4 +81,21 @@ test("the upcoming slot spends two RAWG requests and one Steam request on a priv
     readStore: () => assert.fail("An ambiguous Steam mapping may not be selected"),
   });
   assert.equal(conflict, null);
+});
+
+test("only the exact priority identity can be recovered across the UTC date change", async () => {
+  const sql = { async begin(mode, work) {
+    assert.equal(mode, "read only");
+    return work(async (strings, ...params) => {
+      const query = strings.join("?").trim();
+      if (query.startsWith("SET LOCAL")) return [];
+      assert.match(query, /interval '24 hours'/);
+      assert.match(query, /LIMIT 6/);
+      assert.deepEqual(params, [candidate.slug]);
+      return [{ candidate }];
+    });
+  } };
+  assert.equal(await readRecentDiscoveryCandidate(sql, candidate.slug), candidate);
+  await assert.rejects(async () => readRecentDiscoveryCandidate(sql, "different-slug"), /different-slug/);
+  assert.equal(await readRecentDiscoveryCandidate(sql, "../invalid"), null);
 });

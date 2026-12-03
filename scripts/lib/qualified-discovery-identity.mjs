@@ -96,8 +96,35 @@ export function pickNewIdentityCandidate(proposal, prioritySlug, now = Date.now(
   if (proposal?.state !== "awaiting-identity-review" || !Array.isArray(proposal.candidates)) return null;
   const observedAt = new Date(proposal.sourceFetchedAt).valueOf();
   if (!Number.isFinite(observedAt) || observedAt > now || now - observedAt > 15 * 60_000) return null;
-  const eligible = proposal.candidates.filter(candidate => slugPattern.test(candidate.slug) &&
-    typeof candidate.title === "string" && candidate.title.length > 0 && candidate.title.length <= 160 &&
-    positiveId(candidate.providerId));
+  const eligible = proposal.candidates.filter(validCandidate);
   return eligible.find(candidate => candidate.slug === prioritySlug) ?? eligible[0] ?? null;
+}
+
+function validCandidate(candidate) {
+  return typeof candidate?.slug === "string" && slugPattern.test(candidate.slug) && typeof candidate.title === "string" &&
+    candidate.title.length > 0 && candidate.title.length <= 160 && positiveId(candidate.providerId);
+}
+
+// A priority game can move out of Upcoming at midnight UTC before the next slot.
+// Reuse only its recent proposal identity. Provider payload and ownership are
+// fetched again by the same bounded qualification checks.
+export async function readRecentDiscoveryCandidate(sql, slug) {
+  if (!slugPattern.test(slug ?? "")) return null;
+  return sql.begin("read only", async tx => {
+    await tx`SET LOCAL lock_timeout='250ms'`;
+    await tx`SET LOCAL statement_timeout='1500ms'`;
+    await tx`SET LOCAL transaction_timeout='4500ms'`;
+    const [row] = await tx`
+      WITH recent AS MATERIALIZED (
+        SELECT metadata,started_at FROM public.scheduler_runs
+        WHERE job_name='refresh-upcoming-snapshot' AND started_at >= statement_timestamp() - interval '24 hours'
+        ORDER BY started_at DESC LIMIT 6
+      )
+      SELECT candidate,started_at FROM recent
+      CROSS JOIN LATERAL jsonb_array_elements(COALESCE(metadata#>'{discovery_proposal,candidates}','[]'::jsonb)) AS c(candidate)
+      WHERE metadata->>'proposal_status'='persisted' AND candidate->>'slug'=${slug}
+      ORDER BY started_at DESC LIMIT 1
+    `;
+    return row?.candidate?.slug === slug && validCandidate(row.candidate) ? row.candidate : null;
+  });
 }
