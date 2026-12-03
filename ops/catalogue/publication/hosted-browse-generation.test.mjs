@@ -14,7 +14,8 @@ test('publishes a verified release, rolls the lease forward and rejects a change
   const identity = { id, slug: 'hades' };
   storage.prepare('INSERT INTO game VALUES (?,?,?)').run(id, identity.slug, JSON.stringify(identity));
   const db = { prepare(sql) { return { bind(...parameters) {
-    const all = async () => ({ success: true, meta: { rows_read: 2, rows_written: 1 }, results: storage.prepare(sql).all(...parameters).map(row => ({ ...row })) });
+    const all = async () => ({ success: true, meta: { rows_read: 2, rows_written: sql.startsWith('CREATE') ? 2 : 1 },
+      results: storage.prepare(sql).all(...parameters).map(row => ({ ...row })) });
     return { all, first: async () => (await all()).results[0] ?? null };
   } }; }, batch: async statements => Promise.all(statements.map(x => x.all())) };
   let generation = 'a'.repeat(64);
