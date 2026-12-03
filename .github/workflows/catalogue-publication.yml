@@ -5,10 +5,14 @@ on:
   workflow_dispatch:
     inputs:
       mode:
-        description: Verify deployed dependencies, validate protected connections, or apply the signed candidate
+        description: Verify the live release, check an inactive Worker, or apply the signed candidate
         type: choice
         default: verify
-        options: [verify, verify-config, apply]
+        options: [verify, verify-config, verify-staged, apply]
+      staged_release:
+        description: Exact Worker receipt JSON for verify-staged
+        type: string
+        required: false
 
 permissions:
   contents: read
@@ -22,7 +26,8 @@ jobs:
     if: >-
       github.repository == 'Yogesh-VG0/VerdictGames' && github.ref == 'refs/heads/main' &&
       (vars.CATALOGUE_PUBLISHER_ENABLED == 'true' ||
-       (github.actor_id == '175027490' && (github.event.inputs.mode == 'verify' || github.event.inputs.mode == 'verify-config'))) &&
+       (github.actor_id == '175027490' &&
+        (github.event.inputs.mode == 'verify' || github.event.inputs.mode == 'verify-config' || github.event.inputs.mode == 'verify-staged'))) &&
       (github.actor_id == '175027490' ||
        (github.workflow == 'Scheduled maintenance' && github.event.inputs.mode == 'external_cron' &&
         github.actor_id == vars.CATALOGUE_EXTERNAL_CRON_ACTOR_ID))
@@ -40,13 +45,16 @@ jobs:
       - run: npm ci --ignore-scripts --omit=dev
       - name: Verify or publish the signed catalogue generation
         env:
-          CATALOGUE_PUBLISHER_MODE: ${{ github.event.inputs.mode == 'verify' && 'verify' || github.event.inputs.mode == 'verify-config' && 'verify-config' || 'apply' }}
+          CATALOGUE_PUBLISHER_MODE: >-
+            ${{ github.workflow == 'Scheduled maintenance' && github.event.inputs.mode == 'external_cron' && 'apply' ||
+                github.event.inputs.mode }}
+          CATALOGUE_PUBLISHER_STAGED_RELEASE: ${{ github.event.inputs.staged_release }}
           CATALOGUE_AUTO_RENEWAL: ${{ vars.CATALOGUE_AUTO_RENEWAL }}
           CATALOGUE_PUBLISHER_CONFIG: ${{ secrets.CATALOGUE_PUBLISHER_CONFIG }}
           CATALOGUE_PUBLISHER_SIGNING_KEY: ${{ secrets.CATALOGUE_PUBLISHER_SIGNING_KEY }}
           CATALOGUE_PUBLISHER_CF_READ_TOKEN: ${{ secrets.CATALOGUE_PUBLISHER_CF_READ_TOKEN }}
-          CATALOGUE_PUBLISHER_D1_WRITE_TOKEN: ${{ secrets.CATALOGUE_PUBLISHER_D1_WRITE_TOKEN }}
-          CATALOGUE_PUBLISHER_WORKER_WRITE_TOKEN: ${{ secrets.CATALOGUE_PUBLISHER_WORKER_WRITE_TOKEN }}
+          CATALOGUE_PUBLISHER_D1_WRITE_TOKEN: ${{ (github.event.inputs.mode == 'apply' || github.event.inputs.mode == 'external_cron') && secrets.CATALOGUE_PUBLISHER_D1_WRITE_TOKEN || '' }}
+          CATALOGUE_PUBLISHER_WORKER_WRITE_TOKEN: ${{ (github.event.inputs.mode == 'apply' || github.event.inputs.mode == 'external_cron') && secrets.CATALOGUE_PUBLISHER_WORKER_WRITE_TOKEN || '' }}
           CATALOGUE_PUBLISHER_VERCEL_CLIENT_SECRET: ${{ secrets.CATALOGUE_PUBLISHER_VERCEL_CLIENT_SECRET }}
           CATALOGUE_PUBLISHER_SOURCE_URL: ${{ secrets.CATALOGUE_PUBLISHER_SOURCE_URL }}
           CATALOGUE_PUBLISHER_SOURCE_CA: ${{ secrets.CATALOGUE_PUBLISHER_SOURCE_CA }}

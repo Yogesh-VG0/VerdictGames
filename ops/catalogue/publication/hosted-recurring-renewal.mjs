@@ -142,11 +142,13 @@ export async function prepareRecurringRenewal({ candidate, id, envelope, control
     "Recurring renewal requires the prior durable acceptance");
   const proof = { kind: "renewal", source: candidate.source, active, successor: active,
     from: timing.from, until: timing.until, denied: candidate.denied, canaries: candidate.canaries };
-  await verifyActive(proof);
+  const routingVersion = await verifyActive(proof);
+  assert.match(routingVersion ?? "", /^dpl_[a-zA-Z0-9]{6,}$/, "Renewal requires a verified live Vercel release");
+  const currentRelease = { ...active, routingVersion };
   const batchSha256 = migrationDigest({ purpose: "prepare-recurring-renewal", predecessor: active.workerVersion });
   const permit = await hold({ batchSha256, writes: 1 });
   assert.ok(permit?.batchSha256 === batchSha256 && permit.rows === 1 &&
     clock() < Math.min(timing.until, permit.deadline), "Recurring renewal is already claimed or outside its budget");
-  const successor = await stage(active, timing.expiresAt);
-  return enqueue({ ...proof, successor }, envelope.signature);
+  const successor = await stage(currentRelease, timing.expiresAt);
+  return enqueue({ ...proof, active: currentRelease, successor }, envelope.signature);
 }
