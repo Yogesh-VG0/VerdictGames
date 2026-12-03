@@ -1,6 +1,6 @@
 import type { SearchGamesState } from "@/lib/search";
 import type { Game, PaginatedResponse } from "@/lib/types";
-import { createHybridCatalogueClient, createHybridCompareClient } from "./hybrid-catalogue-client";
+import { createHybridCatalogueClient, createHybridCompareClient, createHybridPlayerClient } from "./hybrid-catalogue-client";
 
 const initialSorts = new Set(['relevance', 'recently-added']);
 const rollingSorts = new Set(['newest', 'top-rated']);
@@ -16,6 +16,27 @@ function configuration() {
   const origin = process.env.VERDICT_EDGE_BROWSE_ORIGIN ?? '';
   const key = process.env.VERDICT_EDGE_BROWSE_KEY ?? '';
   return /^https:\/\/[a-z0-9-]+\.[a-z0-9-]+\.workers\.dev$/.test(origin) ? { origin, key } : null;
+}
+
+export async function readLatestPlayerActivity(game: Pick<Game, 'id' | 'slug' | 'steamAppId' | 'playersUpdatedAt'>) {
+  if (process.env.VERDICT_EDGE_PLAYER_ACTIVITY_ENABLED !== 'true' || !game.steamAppId || !uuid.test(game.id) || !slug.test(game.slug)) return null;
+  try {
+    const configured = configuration();
+    if (!configured) return null;
+    const result = await createHybridPlayerClient(configured.origin, configured.key)(game.slug);
+    const now = Date.now();
+    if (result.status !== 200 || !result.browseLease || now >= result.browseLease.expiresAt) return null;
+    const body = JSON.parse(new TextDecoder().decode(result.body));
+    const data = body?.data;
+    if (body?.success !== true || data?.id !== game.id || data.slug !== game.slug || data.steamAppId !== game.steamAppId ||
+        !Number.isSafeInteger(data.count) || data.count < 0 || typeof data.observedAt !== 'string') return null;
+    const observed = Date.parse(data.observedAt);
+    const incumbent = Date.parse(game.playersUpdatedAt ?? '');
+    if (!(observed <= now && observed > now - 8 * 3_600_000) || observed <= incumbent) return null;
+    return { currentPlayers: data.count as number, playersUpdatedAt: data.observedAt as string };
+  } catch {
+    return null;
+  }
 }
 
 export async function readPreparedComparison(g1: string, g2: string) {
@@ -41,7 +62,8 @@ export function usesEdgePreparedBrowse(state: SearchGamesState) {
   return process.env.VERDICT_EDGE_BROWSE_ENABLED === "true" &&
     !state.query && !state.genre && !state.year &&
     state.platform === "All" && state.monetization === "All" &&
-    (initialSorts.has(state.sort) || rollingSorts.has(state.sort));
+    (initialSorts.has(state.sort) || rollingSorts.has(state.sort) ||
+      state.sort === 'upcoming' && process.env.VERDICT_EDGE_UPCOMING_FALLBACK_ENABLED === 'true');
 }
 
 function hasLookupFilters(state: SearchGamesState) {
@@ -55,7 +77,7 @@ export async function readEdgePreparedBrowse(state: SearchGamesState): Promise<(
     if (!configured) return null;
     const read = createHybridCatalogueClient(configured.origin, configured.key, null);
     const response = await read(state);
-    if (response.status !== 200 || ((hasLookupFilters(state) || rollingSorts.has(state.sort)) && !response.browseLease)) return null;
+    if (response.status !== 200 || ((hasLookupFilters(state) || rollingSorts.has(state.sort) || state.sort === 'upcoming') && !response.browseLease)) return null;
     // The earlier deployment can continue through its original deadline during
     // the transition. A rolling generation supplies a validated server lease.
     const expiresAt = response.browseLease?.expiresAt ?? Date.parse(process.env.VERDICT_EDGE_BROWSE_EXPIRES_AT ?? '');

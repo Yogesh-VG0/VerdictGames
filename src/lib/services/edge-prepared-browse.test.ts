@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { SearchGamesState } from "@/lib/search";
-import { readEdgePreparedBrowse, usesEdgePreparedBrowse } from "./edge-prepared-browse";
+import { readEdgePreparedBrowse, readLatestPlayerActivity, usesEdgePreparedBrowse } from "./edge-prepared-browse";
 
 const state: SearchGamesState = { query: "", genre: "", year: "", platform: "All", monetization: "All", sort: "relevance", page: 1 };
 const data = { page: 1, pageSize: 25, total: 1, totalIsExact: true, hasMore: false,
@@ -56,5 +56,25 @@ describe("the staged server-only Browse scope", () => {
     await expect(readEdgePreparedBrowse(state)).resolves.toBeNull();
     await expect(readEdgePreparedBrowse(state)).resolves.toEqual({ ...data, expiresAt: expiry });
     await expect(readEdgePreparedBrowse(state)).resolves.toBeNull();
+  });
+
+  it('accepts confirmed zeroes only for the exact fresh mapped game, and keeps newer incumbent data', async () => {
+    vi.stubEnv('VERDICT_EDGE_PLAYER_ACTIVITY_ENABLED', 'true');
+    const game = { ...data.items[0], steamAppId: 42, playersUpdatedAt: new Date(Date.now() - 120_000).toISOString() };
+    const observedAt = new Date(Date.now() - 60_000).toISOString();
+    const sample = { id: game.id, slug: game.slug, steamAppId: game.steamAppId, count: 0, observedAt };
+    const leased = (fields: typeof sample) => {
+      const reply = answer(fields);
+      reply.headers.set('X-Verdict-Catalogue-Certificate', 'd'.repeat(64));
+      reply.headers.set('X-Verdict-Catalogue-Expires', String(Date.now() + 60_000));
+      return reply;
+    };
+    const send = vi.fn().mockResolvedValueOnce(leased(sample)).mockResolvedValueOnce(leased({ ...sample, steamAppId: 41 }))
+      .mockResolvedValueOnce(leased(sample)).mockResolvedValueOnce(leased({ ...sample, observedAt: new Date(Date.now() - 9 * 3_600_000).toISOString() }));
+    vi.stubGlobal('fetch', send);
+    expect(await readLatestPlayerActivity(game)).toEqual({ currentPlayers: 0, playersUpdatedAt: observedAt });
+    expect(await readLatestPlayerActivity(game)).toBeNull();
+    expect(await readLatestPlayerActivity({ ...game, playersUpdatedAt: new Date().toISOString() })).toBeNull();
+    expect(await readLatestPlayerActivity({ ...game, playersUpdatedAt: undefined })).toBeNull();
   });
 });

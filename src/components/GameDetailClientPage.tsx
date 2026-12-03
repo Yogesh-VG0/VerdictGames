@@ -462,6 +462,8 @@ export default function GameDetailClientPage({
   const notices = getGameNotices(game);
   const developerName = game.developer?.trim() || null;
   const developerHref = developerName ? `/developers/${encodeURIComponent(slugify(developerName))}` : null;
+  const observedPlayerCount = game.currentPlayers === 0 && !Number.isFinite(Date.parse(game.playersUpdatedAt ?? ''))
+    ? undefined : game.currentPlayers;
 
   return (
     <div className="space-y-0">
@@ -1238,7 +1240,7 @@ export default function GameDetailClientPage({
 
               {/* ── Live Stats ── */}
               <FadeInSection>
-                {(game.currentPlayers || game.reviewCount > 0 || game.userScore || game.igdbRating) && (
+                {(observedPlayerCount !== undefined || game.reviewCount > 0 || game.userScore || game.igdbRating) && (
                   <section className="rounded-2xl border border-border bg-surface p-5 space-y-4">
                     <h3 className="text-sm font-bold text-foreground uppercase tracking-wider section-title-line flex items-center gap-2">
                       <BarChart3 className="w-4 h-4 text-accent" /> Live Stats
@@ -1271,8 +1273,8 @@ export default function GameDetailClientPage({
                     </div>
 
                     {/* Player counts */}
-                    {(game.currentPlayers !== undefined && game.currentPlayers > 0) && (
-                      <PlayerObservation count={game.currentPlayers} observedAt={game.playersUpdatedAt} />
+                    {observedPlayerCount !== undefined && (
+                      <PlayerObservation count={observedPlayerCount} observedAt={game.playersUpdatedAt} />
                     )}
                     {game.reviewCount > 0 && (game.steamUrl || game.scoreSource === "steam" || game.steamRatingLabel) && (
                       <div className="flex items-baseline justify-between text-sm">

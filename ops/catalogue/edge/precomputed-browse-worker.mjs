@@ -4,7 +4,7 @@ import { reserveCatalogueRead } from "./read-admission.mjs";
 import { parseCompactLookup, readCompactLookup } from './compact-catalogue-lookup.mjs';
 
 const sorts = new Set(["relevance", "recently-added"]);
-const extraSorts = new Set(["newest", "upcoming", "top-rated"]);
+const extraSorts = new Set(["newest", "top-rated"]);
 const keys = new Set(["q", "genre", "platform", "year", "monetization", "sort", "page"]);
 const digest = /^[0-9a-f]{64}$/;
 const headers = { "Cache-Control": "private, no-store", "Content-Type": "application/json; charset=utf-8",
@@ -59,18 +59,21 @@ const query = `WITH page AS MATERIALIZED (
 const worker = {
   async fetch(request, env) {
     const url = new URL(request.url);
-    const compare = url.pathname === '/api/internal/compare';
-    if (url.origin !== env.CATALOGUE_SERVICE_ORIGIN || !(url.pathname === '/api/internal/catalogue' || compare) ||
+    const activity = url.pathname === '/api/internal/activity' && env.CATALOGUE_PLAYER_ACTIVITY === '1';
+    const focusedLookup = activity || url.pathname === '/api/internal/compare';
+    if (url.origin !== env.CATALOGUE_SERVICE_ORIGIN || !(url.pathname === '/api/internal/catalogue' || focusedLookup) ||
       request.method !== "GET" || request.headers.has("Origin") || !acceptsProof(request, env.PROBE_KEY)) return fail(404);
     const params = url.searchParams;
     const names = [...params.keys()];
     const sort = params.get("sort") ?? "relevance";
     const page = Number(params.get("page") ?? "1");
     const rolling = env.BROWSE_ROLLING === '1';
+    const extra = rolling && env.BROWSE_EXTENDED === '1' && extraSorts.has(sort);
+    const upcomingFallback = rolling && env.BROWSE_UPCOMING_FALLBACK === '1' && sort === 'upcoming';
     const lookup = rolling && env.CATALOGUE_INDEXED_LOOKUPS === '1' ? parseCompactLookup(url.pathname, params) : null;
-    if (url.search.length > 512 || (!compare && names.some(name => !keys.has(name))) || names.length !== new Set(names).size) return fail(400);
-    if (!lookup && (compare || url.search.length > 256 ||
-      !(sorts.has(sort) || rolling && env.BROWSE_EXTENDED === '1' && extraSorts.has(sort)) ||
+    if (url.search.length > 512 || (!focusedLookup && names.some(name => !keys.has(name))) || names.length !== new Set(names).size) return fail(400);
+    if (!lookup && (focusedLookup || url.search.length > 256 ||
+      !(sorts.has(sort) || extra || upcomingFallback) ||
       !Number.isSafeInteger(page) || page < 1 || page > 400 || params.get("q") ||
       params.get("genre") || params.get("year") || (params.get("platform") ?? "All") !== "All" ||
       (params.get("monetization") ?? "All") !== "All")) return fail(400);
@@ -86,7 +89,7 @@ const worker = {
         env.CATALOGUE_CLIENT_BURST.limit({ key: request.headers.get("CF-Connecting-IP") ?? "unclassified" })]);
       if (!serving) return fail(503);
       if (!burst.success || !caller.success) return fail(429);
-      const grant = await reserveCatalogueRead(env.READ_ADMISSION, "relevance");
+      const grant = await reserveCatalogueRead(env.READ_ADMISSION, 'relevance');
       if (!grant.ok) return fail(503);
       if (lookup) {
         const result = await readCompactLookup(env, lookup, requested, grant);
