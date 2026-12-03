@@ -377,6 +377,17 @@ async function run(env, allowPreparation = true) {
       else await evidence.verifyGeneration(candidate, proofs);
       return { outcome: "preflight-verified", kind, accountWrites: budget.rowsWritten, candidateSha256: id };
     }
+    if (mode === "apply" && kind === "generation" && candidate.plan.manifest.providerRefresh && Date.now() < candidate.until) {
+      const prior = await control.prepare(`SELECT accepted_utc FROM hosted_publication_transition
+        WHERE predecessor=? AND target=? AND candidate_sha256=?`).bind(active.workerVersion, successor.workerVersion, id).first();
+      if (prior?.accepted_utc && !(await verifyProviderStaticReceipt(catalogue, candidate)).published) {
+        phase = "repair the accepted provider rating projection";
+        assert.equal(await cloud.readDeployment(), successor.workerVersion, "Provider projection is no longer live");
+        await verifyPublicationSource(candidate, sql, control);
+        const { routingVersion } = await routing();
+        assert.equal(await evidence.verifyProduction({ ...successor, routingVersion }), true, "Provider release did not requalify");
+      }
+    }
     phase = "durable publication transition";
     return await runHostedPublication({ candidate, id, control, catalogue, ledger, hold, cloud, evidence });
   } finally {

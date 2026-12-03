@@ -42,7 +42,10 @@ const searchSql = `WITH hits AS MATERIALIZED (SELECT rowid AS ordinal FROM searc
   JOIN search_source s ON s.ordinal=hits.ordinal JOIN game g ON g.id=s.evidence->>'id'
   WHERE g.id NOT IN (SELECT value FROM json_each(?))`;
 
-const comparisonSql = `SELECT json_group_array(json_object('id',id,'slug',slug)) AS identities
+const comparisonSql = `SELECT json_group_array(json_object('id',id,'slug',slug,'publishedIgdb',
+    CASE WHEN detail->>'igdb_id'=detail->>'$.published_igdb.id' AND detail->>'igdb_rating'=detail->>'$.published_igdb.rating'
+      AND detail->>'critic_score'=detail->>'igdb_rating' AND detail->>'rawg_metacritic' IS NULL
+      THEN json(detail->'published_igdb') END)) AS identities
   FROM game WHERE slug IN (?,?) AND id NOT IN (SELECT value FROM json_each(?))`;
 
 const activitySql = `SELECT g.id,g.slug,p.provider_app_id AS steamAppId,p.recorded_at AS observedAt,p.player_count AS count

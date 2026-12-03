@@ -23,6 +23,10 @@ test('bounded Search, Compare and activity reject denied identities and refuse a
   for (const row of built.source) sql.prepare(searchSourceInsert.source).run(...row);
   for (const row of built.texts) sql.prepare(searchSourceInsert.texts).run(...row);
   for (const game of games) sql.prepare('INSERT INTO game VALUES (?,?,?,?)').run(game.id, game.slug, game.title.toLowerCase(), '{"steam_app_id":42}');
+  const observedAtMs = now - 1000;
+  const rating = { id: 124, rating: 81, observedAt: observedAtMs };
+  sql.prepare("UPDATE game SET detail=? WHERE id=?").run(JSON.stringify({ steam_app_id: 42, igdb_id: 124,
+    igdb_rating: 81, critic_score: 81, published_igdb: rating }), games[0].id);
   const generation = 'd'.repeat(64);
   const certificate = 'c'.repeat(64);
   sql.prepare('INSERT INTO browse_release VALUES (1,?,?,?,?)').run(generation, certificate, now, now + 60000);
@@ -44,7 +48,10 @@ test('bounded Search, Compare and activity reject denied identities and refuse a
   assert.equal(search.headers.get('x-verdict-catalogue-generation'), generation);
   assert.deepEqual((await search.json()).data.items.map(row => row.slug), ['hades', 'hades-ii']);
   const compare = await call('compare?g1=hades-ii&g2=hades');
-  assert.equal((await compare.json()).data.game1.id, games[1].id);
+  const compared = (await compare.json()).data;
+  assert.equal(compared.game1.id, games[1].id);
+  assert.equal(compared.game1.publishedIgdb, null);
+  assert.deepEqual(compared.game2.publishedIgdb, rating);
   assert.equal((await call('compare?g1=hades&g2=hades-extra')).status, 503);
   assert.equal((await call('catalogue?q=ha&sort=relevance')).status, 400);
   const observedAt = new Date(now - 1000).toISOString();

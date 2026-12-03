@@ -38,7 +38,8 @@ function cloudFixture({ races = false, redirect = false } = {}) {
   return { uploads: () => uploads, accountId: "a".repeat(32), workerName: "verdictgames-offline-scoped-preview",
     readToken: "read-test", writeToken: "write-test",
     cloud: { readDeployment: async () => current, readVersion: async id => id === current ? version :
-      { number: races ? 14 : 13, resources: { script: { etag: "9".repeat(64) } } } },
+      { number: races ? 14 : 13, resources: { script: { etag: "9".repeat(64) },
+        bindings: [{ type: "assets", name: "ASSETS" }] } } },
     send: async (input, options) => {
       const path = new URL(input).pathname.split("/").at(-1);
       assert.equal(options.redirect, "manual");
@@ -49,6 +50,7 @@ function cloudFixture({ races = false, redirect = false } = {}) {
         const data = JSON.parse(options.body.get("metadata"));
         assert.equal(data.keep_assets, true);
         assert.equal(data.assets.config.run_worker_first, true);
+        assert.deepEqual(data.bindings.find(x => x.name === "ASSETS"), { type: "assets", name: "ASSETS" });
         assert.deepEqual(data.bindings.find(x => x.type === "inherit"), { name: "SCOPED_SITEMAP_PUBLIC_API_KEY", type: "inherit" });
         assert.match(await options.body.get("scoped-expiry-worker.js").text(), /expiresAt:1800000060000/);
         latest = uploaded;
