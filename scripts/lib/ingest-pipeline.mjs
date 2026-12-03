@@ -23,8 +23,6 @@ import { runCatalogueWrite } from './guarded-catalogue-write.mjs';
 import { hltbPlaytimeFields, selectHltbPlaytime } from "../../src/lib/external/hltb-playtime.mjs";
 import {igdbVerifiedReleaseFields} from '../../src/lib/external/igdb-record.mjs';
 import {steamVerifiedFullRelease} from '../../src/lib/external/steam-release-evidence.mjs';
-import { isPublicContentAllowed, isPublicRawgContentAllowed } from '../../src/lib/utils/public-safety.mjs';
-import { prepareIdentityEvidence } from './qualified-discovery-identity.mjs';
 
 // ══════════════════════════════════════════════════
 // Configuration
@@ -446,7 +444,7 @@ const BLOCKED = new Set(["grand-theft-aito-vi"]);
  */
 export async function ingestGameDirect(sql, query, options = {}) {
   const { forceRefresh = false, expectedSlug, expectedGameId, expectedSteamAppId, expectedRawgId,
-    rejectResolvedTitle, discoveryCandidate } = options;
+    rejectResolvedTitle } = options;
   const rejected = (game, alreadyExisted) => {
     const reason = rejectResolvedTitle?.(game.name);
     return reason ? { success: false, gameId: null, slug: null, title: game.name, rawgId: game.id,
@@ -702,12 +700,6 @@ export async function ingestGameDirect(sql, query, options = {}) {
     media_source: mediaSource,
     is_provisional: !knownFullRelease && verifiedRelease.release_status !== 'released' && !steamRev && !igdbData,
   };
-
-  if (discoveryCandidate) {
-    return prepareIdentityEvidence(sql, discoveryCandidate, rec, fullGame, steamDet, {
-      slugify, isPublicContentAllowed, isPublicRawgContentAllowed, existing,
-    });
-  }
 
   // ── 6. Upsert game ──
   let gameId;

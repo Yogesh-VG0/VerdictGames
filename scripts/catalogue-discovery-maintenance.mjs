@@ -5,7 +5,7 @@ import { discoverIgdbDirect, ingestGameDirect } from './lib/ingest-pipeline.mjs'
 import { rawgFetchJson } from './lib/rawg-client.mjs';
 import { selectEssentialDiscoveryGames } from './lib/essential-discovery.mjs';
 import { isPublicRawgContentAllowed } from '../src/lib/utils/public-safety.mjs';
-import { pickNewIdentityCandidate } from './lib/qualified-discovery-identity.mjs';
+import { pickNewIdentityCandidate, prepareHostedDiscoveryIdentity } from './lib/qualified-discovery-identity.mjs';
 
 const mode = process.argv[2];
 const jobs = { upcoming: 'refresh-upcoming-snapshot', popular: 'discover-steam-popular', deep: 'discover-games-deep' };
@@ -94,8 +94,7 @@ try {
         const candidate = pickNewIdentityCandidate(proposal, process.env.CATALOGUE_DISCOVERY_PRIORITY_SLUG);
         if (candidate) {
           try {
-            const checked = await ingestGameDirect(sql, candidate.title, { expectedSlug: candidate.slug,
-              expectedRawgId: candidate.providerId, discoveryCandidate: candidate });
+            const checked = await prepareHostedDiscoveryIdentity(sql, candidate);
             if (checked?.state === 'qualified-private-proposal') qualifiedIdentity = checked;
           } catch (error) {
             if (isInfrastructureDbError(error)) throw error;
