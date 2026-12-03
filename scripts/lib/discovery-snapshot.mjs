@@ -15,7 +15,7 @@ export async function refreshDiscoverySnapshot(sql, onSnapshot) {
     params: { dates: `${now.toISOString().slice(0,10)},${end.toISOString().slice(0,10)}`, ordering: '-added', page_size: 40, page, exclude_additions: true } }),1000);
   if (!result.complete) throw new Error('Upcoming snapshot exceeds read budget');
   if (!isUpcomingSnapshot(result)) throw new Error('Invalid upcoming snapshot; previous value preserved');
-  // Existing service-only cache, separate namespace; no new infrastructure.
+  // Store the validated public feed used by Upcoming.
   await sql`INSERT INTO public.gx_cache(feed_key,payload,fetched_at,updated_at)
     VALUES ('discovery:rawg:upcoming:v1',${sql.json(result)},now(),now())
     ON CONFLICT(feed_key) DO UPDATE SET payload=excluded.payload,fetched_at=excluded.fetched_at,updated_at=excluded.updated_at`;
@@ -23,14 +23,14 @@ export async function refreshDiscoverySnapshot(sql, onSnapshot) {
   return result.results.length;
 }
 
-/** Keep proposed new games in the existing private provider cache. Publication
- * must still establish canonical identity, alias ownership and visibility. */
-export async function stageCatalogueDiscovery(sql, snapshot) {
+/** Prepare discovery evidence for the service-only scheduler receipt. Canonical
+ * identity, alias ownership and visibility must be checked before publication. */
+export async function prepareCatalogueDiscovery(sql, snapshot) {
   if (!isUpcomingSnapshot(snapshot) || !snapshot.complete || snapshot.count !== snapshot.results.length) {
     throw new Error('Discovery candidates require a complete source snapshot');
   }
   const eligible = snapshot.results.filter(row => /^[a-z0-9-]{1,100}$/.test(row.slug) && isPublicRawgContentAllowed(row));
-  return sql.begin(async tx => {
+  return sql.begin('read only', async tx => {
     await tx`SET LOCAL lock_timeout='250ms'`;
     await tx`SET LOCAL statement_timeout='1500ms'`;
     await tx`SET LOCAL transaction_timeout='4500ms'`;
@@ -43,16 +43,12 @@ export async function stageCatalogueDiscovery(sql, snapshot) {
       slugs.add(game.slug);
       candidates.push({ providerId: game.id, slug: game.slug, title: game.name, releaseDate: game.released, tba: game.tba });
     }
-    const [saved] = await tx`INSERT INTO public.gx_cache(feed_key,payload,fetched_at,updated_at)
-      SELECT 'discovery:rawg:candidate-review:v1', jsonb_build_object('provider', 'rawg',
-        'state', 'awaiting-identity-review', 'sourceFetchedAt', fetched_at, 'candidates', ${tx.json(candidates)}::jsonb), fetched_at, now()
-      FROM public.gx_cache WHERE feed_key='discovery:rawg:upcoming:v1' AND payload=${tx.json(snapshot)}::jsonb
-      ON CONFLICT(feed_key) DO UPDATE SET payload=excluded.payload,fetched_at=excluded.fetched_at,updated_at=excluded.updated_at
-      WHERE public.gx_cache.fetched_at <= excluded.fetched_at RETURNING payload`;
-    if (JSON.stringify(saved?.payload?.candidates?.map(row => row.providerId)) !== JSON.stringify(candidates.map(row => row.providerId))) {
+    const [source] = await tx`SELECT fetched_at AS source_fetched_at FROM public.gx_cache
+      WHERE feed_key='discovery:rawg:upcoming:v1' AND payload=${tx.json(snapshot)}::jsonb`;
+    if (!source?.source_fetched_at) {
       throw new Error('The reviewed proposal no longer matches its source snapshot');
     }
-    return candidates.length;
+    return { provider: 'rawg', state: 'awaiting-identity-review', sourceFetchedAt: source.source_fetched_at, candidates };
   });
 }
 
