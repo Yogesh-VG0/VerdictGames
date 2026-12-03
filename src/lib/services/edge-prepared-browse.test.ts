@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { SearchGamesState } from "@/lib/search";
-import { readEdgePreparedBrowse, readLatestPlayerActivity, usesEdgePreparedBrowse } from "./edge-prepared-browse";
+import { applyPublishedIgdb, readEdgePreparedBrowse, readLatestPlayerActivity, readPublishedGameIgdb, usesEdgePreparedBrowse } from "./edge-prepared-browse";
 
 const state: SearchGamesState = { query: "", genre: "", year: "", platform: "All", monetization: "All", sort: "relevance", page: 1 };
 const data = { page: 1, pageSize: 25, total: 1, totalIsExact: true, hasMore: false,
@@ -56,6 +56,30 @@ describe("the staged server-only Browse scope", () => {
     await expect(readEdgePreparedBrowse(state)).resolves.toBeNull();
     await expect(readEdgePreparedBrowse(state)).resolves.toEqual({ ...data, expiresAt: expiry });
     await expect(readEdgePreparedBrowse(state)).resolves.toBeNull();
+  });
+
+  it('uses the same exact published rating for detail and Search without replacing user or editorial scores', async () => {
+    vi.stubEnv('VERDICT_EDGE_INDEXED_LOOKUPS_ENABLED', 'true');
+    const row = { ...data.items[0], igdb_id: 124, igdb_rating: 82, critic_score: 82,
+      rawg_metacritic: null, score_source: 'steam' as const,
+      last_enriched_at: new Date(Date.now() - 10_000).toISOString(), verdict_score: 84, user_score: 87 };
+    const publishedIgdb = { id: 124, rating: 81, observedAt: Date.now() - 2000 };
+    const item = { ...data.items[0], publishedIgdb };
+    const leased = (result: unknown) => {
+      const response = answer(result);
+      response.headers.set('x-verdict-catalogue-certificate', 'd'.repeat(64));
+      response.headers.set('x-verdict-catalogue-expires', String(Date.now() + 60_000));
+      return response;
+    };
+    vi.stubGlobal('fetch', vi.fn()
+      .mockResolvedValueOnce(leased({ game1: item, game2: item }))
+      .mockResolvedValueOnce(leased({ ...data, items: [item] })));
+    const corrected = { ...row, igdb_rating: 81, critic_score: 81 };
+    expect(await readPublishedGameIgdb(row)).toEqual(corrected);
+    const search = await readEdgePreparedBrowse({ ...state, query: 'hades' });
+    expect(applyPublishedIgdb(row, search?.items[0]?.publishedIgdb)).toEqual(corrected);
+    expect(applyPublishedIgdb({ ...row, critic_score: 91 }, publishedIgdb).critic_score).toBe(91);
+    expect(applyPublishedIgdb({ ...row, igdb_id: 200 }, publishedIgdb).igdb_rating).toBe(82);
   });
 
   it('accepts confirmed zeroes only for the exact fresh mapped game, and keeps newer incumbent data', async () => {

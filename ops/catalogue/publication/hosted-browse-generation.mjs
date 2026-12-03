@@ -16,6 +16,7 @@ const uid = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
 const slug = /^[a-z0-9-]{1,100}$/;
 const sha = /^[a-f0-9]{64}$/;
 const qualifiedSorts = ['newest', 'top-rated'];
+const providerClockSkew = 5000;
 const schema = [
   `CREATE TABLE IF NOT EXISTS browse_release (slot INTEGER PRIMARY KEY CHECK(slot=1), generation TEXT NOT NULL,
     certificate TEXT NOT NULL, observed_at INTEGER NOT NULL, expires_at INTEGER NOT NULL CHECK(expires_at>observed_at), modes TEXT NOT NULL)`,
@@ -48,6 +49,7 @@ async function readCatalogue(db, denied, deadline, clock, useProviderRatings) {
   assert.ok(Number.isSafeInteger(size) && size > 0 && size <= sourceMax, 'Browse source inventory is outside the approved cohort');
   const excluded = new Set(denied);
   const games = [];
+  const publishedRatings = new Map();
   let last = '';
   let seen = 0;
   while (seen < size) {
@@ -72,15 +74,21 @@ async function readCatalogue(db, denied, deadline, clock, useProviderRatings) {
       if (excluded.has(row.id)) continue;
       const detail = JSON.parse(row.detail);
       assert.ok(detail.id === row.id && detail.slug === row.slug, 'Browse identity differs from the certified catalogue');
+      const published = detail.published_igdb;
+      if (published?.id === detail.igdb_id && published?.rating === detail.igdb_rating &&
+          published?.rating === detail.critic_score && detail.rawg_metacritic == null &&
+          Number.isSafeInteger(published?.observedAt) && published.observedAt > 0 && published.observedAt <= clock()) {
+        publishedRatings.set(row.id, { id: published.id, rating: published.rating, observedAt: published.observedAt });
+      }
       const ratings = ratingsById.get(row.id);
       games.push(ratings ? applyProviderRatings(detail, ratings, clock()) : detail);
     }
   }
   assert.equal((await count())?.total, size, 'Browse source inventory changed during construction');
-  return games;
+  return { games, publishedRatings };
 }
 
-function planPages(modes) {
+function planPages(modes, publishedRatings) {
   const pages = [];
   const metadata = {};
   for (const { sort, identities, exact, qualified } of modes) {
@@ -88,7 +96,11 @@ function planPages(modes) {
     metadata[sort] = { total, exact, ...(qualified && { qualified }) };
     for (let offset = 0; offset < total; offset += pageSize) {
       const page = offset / pageSize + 1;
-      const data = { items: identities.slice(offset, offset + pageSize), total, page, pageSize, totalIsExact: exact,
+      const items = identities.slice(offset, offset + pageSize).map(identity => {
+        const rating = publishedRatings.get(identity.id);
+        return rating ? { ...identity, publishedIgdb: rating } : identity;
+      });
+      const data = { items, total, page, pageSize, totalIsExact: exact,
         hasMore: offset + pageSize < total,
         ...(!exact && { notice: 'Results are from a bounded catalogue selection. Use filters to narrow the search.' }) };
       pages.push({ mode: sort, page, body: JSON.stringify({ success: true, data }) });
@@ -105,6 +117,10 @@ export function createBrowseOrderReader(key, send = fetch) {
       method: 'GET', redirect: 'manual', signal: AbortSignal.timeout(9_500),
       headers: { Authorization: `Bearer ${key}`, Accept: 'application/json' },
     });
+    if (!response.ok) {
+      await response.body?.cancel();
+      throw Object.assign(new Error('Hosted Browse source did not verify'), { status: response.status });
+    }
     assert.ok(response.ok && response.headers.get('Cache-Control')?.includes('no-store') &&
       response.headers.get('Content-Type')?.startsWith('application/json'), 'Hosted Browse source did not verify');
     const text = await response.text();
@@ -118,18 +134,30 @@ export function createBrowseOrderReader(key, send = fetch) {
 async function readQualifiedModes(games, readOrder, clock) {
   const byId = new Map(games.map(({ id, slug }) => [id, { id, slug }]));
   const modes = [];
+  const deferred = {};
   for (const sort of qualifiedSorts) {
-    const data = await readOrder(sort);
+    let data;
+    try {
+      data = await readOrder(sort);
+    } catch (error) {
+      deferred[sort] = Number.isInteger(error?.status) ? `source-http-${error.status}` : 'source-unavailable';
+      continue;
+    }
     const now = clock();
-    assert.ok(data?.sort === sort && Array.isArray(data.ids) && data.ids.length <= 500 &&
-      new Set(data.ids).size === data.ids.length && typeof data.totalIsExact === 'boolean' &&
-      Number.isSafeInteger(data.observedAt) && data.observedAt <= now && now - data.observedAt <= 15 * 60_000,
-    'Hosted Browse source was stale or inconsistent');
+    if (!(data?.sort === sort && Array.isArray(data.ids) && data.ids.length <= 500 &&
+        new Set(data.ids).size === data.ids.length && typeof data.totalIsExact === 'boolean' &&
+        Number.isSafeInteger(data.observedAt) && data.observedAt <= now + providerClockSkew && now - data.observedAt <= 15 * 60_000)) {
+      deferred[sort] = 'source-stale-or-invalid';
+      continue;
+    }
     const identities = data.ids.map(id => byId.get(id));
-    assert.ok(identities.every(Boolean), 'Hosted Browse source contains an identity outside the certified catalogue');
+    if (identities.some(row => !row)) {
+      deferred[sort] = 'identity-outside-certificate';
+      continue;
+    }
     modes.push({ sort, exact: data.totalIsExact, identities, qualified: true });
   }
-  return modes;
+  return { modes, deferred };
 }
 
 async function metered(db, hold, digest, statements, clock, writes = statements.length) {
@@ -160,27 +188,24 @@ export async function publishHostedBrowse({ db, readFence, quota, hold, apply, c
   }
 
   const useProviderRatings = providerRatings && await db.prepare("SELECT 1 AS available FROM sqlite_master WHERE name='catalogue_provider_evidence'").bind().first();
-  const games = await readCatalogue(db, fence.denied, deadline, clock, useProviderRatings);
+  const { games, publishedRatings } = await readCatalogue(db, fence.denied, deadline, clock, useProviderRatings);
   const build = rank ?? await loadBrowseRanker();
   const modes = build(games, observed);
-  let qualified = [];
-  if (readOrder) {
-    try {
-      qualified = await readQualifiedModes(games, readOrder, clock);
-    } catch (error) {
-      if (!apply) throw error;
-      // Retain a qualified release in the current bucket. A failed extra cohort
-      // must never prevent Relevance and Recently Added from getting a new lease.
-      if (currentBucket) return { outcome: 'browse-extra-deferred', generation: current.generation, expiresAt: current.expires_at };
-    }
+  const { modes: qualified, deferred } = readOrder ? await readQualifiedModes(games, readOrder, clock) : { modes: [], deferred: {} };
+  const extraDeferred = Object.keys(deferred).length > 0;
+  assert.ok(apply || !extraDeferred, `Hosted Browse source was stale or inconsistent: ${JSON.stringify(deferred)}`);
+  if (apply && currentBucket && (qualified.every(({ sort }) => currentModes[sort]?.qualified === true) ||
+      Object.keys(deferred).some(sort => currentModes[sort]?.qualified === true))) {
+    return { outcome: 'browse-extra-deferred', generation: current.generation, expiresAt: current.expires_at, extraDeferred: deferred };
   }
-  const { metadata, pages } = planPages([...modes.filter(mode => !qualified.some(({ sort }) => sort === mode.sort)), ...qualified]);
+  const { metadata, pages } = planPages(
+    [...modes.filter(mode => !qualified.some(({ sort }) => sort === mode.sort)), ...qualified], publishedRatings);
   assert.ok(metadata.relevance?.total && metadata['recently-added']?.total && pages.length <= 140,
     'Browse generation lacks a required cohort or exceeds its page budget');
   const expiresAt = observed + leaseMs;
   const generation = migrationDigest({ fence, observed, expiresAt, metadata, pages });
   const proof = { generation, sourceGames: games.length, modes: metadata, pages: pages.length, expiresAt,
-    ...(readOrder && qualified.length === 0 && { extraDeferred: true }) };
+    ...(extraDeferred && { extraDeferred: deferred }) };
   assert.deepEqual(await readFence(), fence, 'Browse visibility moved during source generation');
   if (!apply) return { outcome: 'browse-generation-verified', ...proof };
 

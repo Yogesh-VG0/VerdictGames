@@ -36,17 +36,22 @@ const visibilitySql = `SELECT e.active_generation AS certificate,
   WHERE e.slot=1 AND c.manifest_sha256=e.active_generation
   AND NOT EXISTS(SELECT 1 FROM visibility_command WHERE source_revision IS NULL)`;
 
-const searchSql = `WITH hits AS MATERIALIZED (SELECT rowid AS ordinal FROM search_text WHERE search_text MATCH ? ORDER BY rowid LIMIT 76)
-  SELECT (SELECT count(*) FROM hits) AS candidates, json_group_array(json_object('id',g.id,'slug',g.slug)
-  ORDER BY CASE WHEN g.title_key=? THEN 0 WHEN instr(g.title_key,?)>0 THEN 1 ELSE 2 END, hits.ordinal) AS identities FROM hits
-  JOIN search_source s ON s.ordinal=hits.ordinal JOIN game g ON g.id=s.evidence->>'id'
-  WHERE g.id NOT IN (SELECT value FROM json_each(?))`;
+const publishedIgdb = `CASE WHEN g.detail->>'igdb_id'=g.detail->>'$.published_igdb.id'
+    AND g.detail->>'igdb_rating'=g.detail->>'$.published_igdb.rating'
+    AND g.detail->>'critic_score'=g.detail->>'igdb_rating' AND g.detail->>'rawg_metacritic' IS NULL
+    THEN json(g.detail->'published_igdb') END`;
+const searchSql = `WITH hits AS MATERIALIZED (SELECT rowid AS ordinal FROM search_text WHERE search_text MATCH ? ORDER BY rowid LIMIT 76),
+  ordered AS MATERIALIZED (SELECT g.id, g.slug, ROW_NUMBER() OVER(
+    ORDER BY CASE WHEN g.title_key=? THEN 0 WHEN instr(g.title_key,?)>0 THEN 1 ELSE 2 END, hits.ordinal) AS position
+    FROM hits JOIN search_source s ON s.ordinal=hits.ordinal JOIN game g ON g.id=s.evidence->>'id'
+    WHERE g.id NOT IN (SELECT value FROM json_each(?))),
+  visible AS (SELECT id, slug, position FROM ordered ORDER BY position LIMIT 25 OFFSET ?)
+  SELECT (SELECT count(*) FROM hits) AS candidates,(SELECT count(*) FROM ordered) AS total,
+    json_group_array(json_object('id',g.id,'slug',g.slug,'publishedIgdb',${publishedIgdb}) ORDER BY visible.position) AS identities
+  FROM visible JOIN game g ON g.id=visible.id`;
 
-const comparisonSql = `SELECT json_group_array(json_object('id',id,'slug',slug,'publishedIgdb',
-    CASE WHEN detail->>'igdb_id'=detail->>'$.published_igdb.id' AND detail->>'igdb_rating'=detail->>'$.published_igdb.rating'
-      AND detail->>'critic_score'=detail->>'igdb_rating' AND detail->>'rawg_metacritic' IS NULL
-      THEN json(detail->'published_igdb') END)) AS identities
-  FROM game WHERE slug IN (?,?) AND id NOT IN (SELECT value FROM json_each(?))`;
+const comparisonSql = `SELECT json_group_array(json_object('id',g.id,'slug',g.slug,'publishedIgdb',${publishedIgdb})) AS identities
+  FROM game g WHERE g.slug IN (?,?) AND g.id NOT IN (SELECT value FROM json_each(?))`;
 
 const activitySql = `SELECT g.id,g.slug,p.provider_app_id AS steamAppId,p.recorded_at AS observedAt,p.player_count AS count
   FROM game g JOIN hosted_player_latest p ON p.game_id=g.id AND p.provider_app_id=CAST(g.detail->>'steam_app_id' AS INTEGER)
@@ -62,7 +67,8 @@ export async function readCompactLookup(env, request, expected, grant, clock = D
   let query;
   if (request.kind === 'activity') query = env.CATALOGUE.prepare(activitySql).bind(request.slug, vista.denied);
   else if (request.kind === 'compare') query = env.CATALOGUE.prepare(comparisonSql).bind(request.g1, request.g2, vista.denied);
-  else query = env.CATALOGUE.prepare(searchSql).bind(catalogueSearchMatch(request), request.query, request.query, vista.denied);
+  else query = env.CATALOGUE.prepare(searchSql).bind(catalogueSearchMatch(request), request.query, request.query, vista.denied,
+    (request.page - 1) * pageSize);
   const result = await query.all();
   const counts = [pointer.meta?.rows_read, result.meta?.rows_read];
   if (counts.some(value => !Number.isSafeInteger(value) || value < 0) || counts[0] + counts[1] > grant.hold) {
@@ -79,13 +85,13 @@ export async function readCompactLookup(env, request, expected, grant, clock = D
       observed > clock() - 8 * 3_600_000 ? { release, data: projection } : null;
   }
   const identities = JSON.parse(projection?.identities ?? '[]');
-  if (!identities.length || (request.kind === 'search' && projection.candidates > searchLimit)) return null;
+  if (request.kind === 'search' && (!projection?.total || projection.candidates > searchLimit)) return null;
   if (request.kind === 'compare') {
     const game1 = identities.find(row => row.slug === request.g1);
     const game2 = identities.find(row => row.slug === request.g2);
     return game1 && game2 ? { release, data: { game1, game2 } } : null;
   }
   const offset = (request.page - 1) * pageSize;
-  return { release, data: { items: identities.slice(offset, offset + pageSize), total: identities.length, page: request.page,
-    pageSize, hasMore: offset + pageSize < identities.length, totalIsExact: true } };
+  return { release, data: { items: identities, total: projection.total, page: request.page,
+    pageSize, hasMore: offset + pageSize < projection.total, totalIsExact: true } };
 }

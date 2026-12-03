@@ -14,7 +14,7 @@ import { getPublicSupabase, hasPublicSupabaseEnv } from "@/lib/supabase/public";
 import { isPublicSafeGame } from "@/lib/utils/publicSafety";
 import { hasUnavailableStatus } from "@/lib/utils/release-status";
 import type { GameRow } from "@/lib/supabase/types";
-import { readPreparedComparison, usesIndexedCatalogue } from '@/lib/services/edge-prepared-browse';
+import { applyPublishedIgdb, readPreparedComparison, usesIndexedCatalogue } from '@/lib/services/edge-prepared-browse';
 
 export async function GET(request: NextRequest) {
   const params = request.nextUrl.searchParams;
@@ -36,11 +36,7 @@ export async function GET(request: NextRequest) {
         const position = prepared?.ids.indexOf(row.id) ?? -1;
         const evidence = prepared && Date.now() < prepared.expiresAt && (position === 0 || position === 1) &&
           row.slug === (position === 0 ? g1 : g2) ? prepared.ratings[position] : null;
-        if (evidence && row.igdb_id === evidence.id && row.rawg_metacritic === null && row.score_source === 'steam' &&
-            row.igdb_rating === row.critic_score && Date.parse(row.last_enriched_at ?? '') < evidence.observedAt) {
-          return mapGameRow({ ...row, igdb_rating: evidence.rating, critic_score: evidence.rating });
-        }
-        return mapGameRow(row);
+        return mapGameRow(applyPublishedIgdb(row, evidence));
       });
     };
     const indexed = prepared ? await project('id', prepared.ids) : [];

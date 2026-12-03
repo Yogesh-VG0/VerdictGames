@@ -46,7 +46,9 @@ test('bounded Search, Compare and activity reject denied identities and refuse a
   const call = path => worker.fetch(new Request(origin + '/api/internal/' + path, { headers: { Authorization: 'Bearer ' + proof } }), env);
   const search = await call('catalogue?q=Hades&genre=Action&platform=PC&sort=relevance');
   assert.equal(search.headers.get('x-verdict-catalogue-generation'), generation);
-  assert.deepEqual((await search.json()).data.items.map(row => row.slug), ['hades', 'hades-ii']);
+  const searchItems = (await search.json()).data.items;
+  assert.deepEqual(searchItems.map(row => row.slug), ['hades', 'hades-ii']);
+  assert.deepEqual(searchItems[0].publishedIgdb, rating);
   const compare = await call('compare?g1=hades-ii&g2=hades');
   const compared = (await compare.json()).data;
   assert.equal(compared.game1.id, games[1].id);

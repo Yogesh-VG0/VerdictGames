@@ -1,10 +1,13 @@
 import type { SearchGamesState } from "@/lib/search";
 import type { Game, PaginatedResponse } from "@/lib/types";
+import type { GameRow } from "@/lib/supabase/types";
 import { createHybridCatalogueClient, createHybridCompareClient, createHybridPlayerClient } from "./hybrid-catalogue-client";
 
 const initialSorts = new Set(['relevance', 'recently-added']);
 const rollingSorts = new Set(['newest', 'top-rated']);
-type Identity = Pick<Game, 'id' | 'slug'>;
+type PublishedIgdb = { id: number; rating: number; observedAt: number };
+type Identity = Pick<Game, 'id' | 'slug'> & { publishedIgdb?: PublishedIgdb };
+type RatingSource = Pick<GameRow, 'igdb_id' | 'igdb_rating' | 'critic_score' | 'score_source' | 'rawg_metacritic' | 'last_enriched_at'>;
 const uuid = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
 const slug = /^[a-z0-9-]{1,100}$/i;
 
@@ -15,6 +18,23 @@ function readPublishedIgdb(value: unknown) {
       typeof rating !== 'number' || !Number.isInteger(rating) || rating < 1 || rating > 100 ||
       typeof observedAt !== 'number' || !Number.isSafeInteger(observedAt) || observedAt <= 0 || observedAt > Date.now()) return null;
   return { id, rating, observedAt };
+}
+
+function acceptsPublishedIgdb(row: RatingSource) {
+  return Number.isSafeInteger(row.igdb_id) && typeof row.igdb_rating === 'number' &&
+    row.rawg_metacritic === null && row.score_source === 'steam' && row.igdb_rating === row.critic_score;
+}
+
+export function applyPublishedIgdb<T extends RatingSource>(row: T, evidence?: PublishedIgdb | null): T {
+  return evidence && acceptsPublishedIgdb(row) && row.igdb_id === evidence.id &&
+    Date.parse(row.last_enriched_at ?? '') < evidence.observedAt
+    ? { ...row, igdb_rating: evidence.rating, critic_score: evidence.rating } : row;
+}
+
+export async function readPublishedGameIgdb<T extends RatingSource & Pick<GameRow, 'id' | 'slug'>>(row: T): Promise<T> {
+  if (!acceptsPublishedIgdb(row)) return row;
+  const proof = await readPreparedComparison(row.slug, row.slug);
+  return proof?.ids[0] === row.id && Date.now() < proof.expiresAt ? applyPublishedIgdb(row, proof.ratings[0]) : row;
 }
 
 export function usesIndexedCatalogue() {
@@ -102,7 +122,10 @@ export async function readEdgePreparedBrowse(state: SearchGamesState): Promise<(
       data.hasMore !== (offset + data.items.length < data.total) ||
       !data.items.every((item: Identity) => item && typeof item.id === 'string' && uuid.test(item.id) &&
         typeof item.slug === 'string' && slug.test(item.slug))) return null;
-    const items: Identity[] = data.items.map(({ id, slug }: Identity) => ({ id, slug }));
+    const items: Identity[] = data.items.map(({ id, slug, publishedIgdb }: Identity) => {
+      const evidence = readPublishedIgdb(publishedIgdb);
+      return { id, slug, ...(evidence && { publishedIgdb: evidence }) };
+    });
     if (new Set(items.map(({ id }) => id)).size !== items.length) return null;
     return { items, expiresAt, page: data.page, pageSize: data.pageSize, total: data.total,
       hasMore: data.hasMore, totalIsExact: data.totalIsExact, ...(typeof data.notice === "string" && { notice: data.notice }) };

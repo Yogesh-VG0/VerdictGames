@@ -41,7 +41,7 @@ export async function GET(
       {
         status: 200,
         headers: {
-          ...(activity ? PRIVATE_RESPONSE_HEADERS : { "Cache-Control": GAME_DETAIL_API_CACHE_CONTROL }),
+          ...(activity || detail.publishedRating ? PRIVATE_RESPONSE_HEADERS : { "Cache-Control": GAME_DETAIL_API_CACHE_CONTROL }),
           "X-Verdict-Requested-Slug": detail.requestedSlug,
           "X-Verdict-Canonical-Slug": detail.canonicalSlug,
           "X-Verdict-Resolved-Via": detail.resolvedVia,
