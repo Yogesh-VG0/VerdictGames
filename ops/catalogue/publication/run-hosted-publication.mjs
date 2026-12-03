@@ -14,6 +14,7 @@ import { initialRenewalWindow, prepareInitialHostedRenewal } from "./bootstrap-h
 import { readPlayerWriterFence, runHostedPlayerObservations } from "./hosted-player-observations.mjs";
 import { createBrowseOrderReader, publishHostedBrowse } from './hosted-browse-generation.mjs';
 import { refreshHostedProviders } from './hosted-provider-regeneration.mjs';
+import { applyProviderStaticRating, providerStaticCandidate, verifyProviderStaticReceipt } from "./provider-static-generation.mjs";
 
 const workerName = "verdictgames-offline-scoped-preview";
 const sourceMaxMs = 5 * 60_000;
@@ -36,8 +37,10 @@ async function openSource(config, env) {
 
 async function run(env, allowPreparation = true) {
   const mode = env.CATALOGUE_PUBLISHER_MODE;
+  const providerGeneration = mode === "verify-provider-generation" || mode === "publish-provider-generation";
   assert.ok(["verify", "verify-config", "verify-staged", "verify-provider-evidence", "verify-renewal-intent", "apply", "collect-players",
-    "verify-browse", "verify-extra-browse", "publish-browse", "verify-providers", "verify-provider-rotation", "publish-providers"].includes(mode) && env.GITHUB_ACTIONS === "true" &&
+    "verify-browse", "verify-extra-browse", "publish-browse", "verify-providers", "verify-provider-rotation", "publish-providers",
+    "verify-provider-generation", "publish-provider-generation"].includes(mode) && env.GITHUB_ACTIONS === "true" &&
     env.GITHUB_REPOSITORY === "Yogesh-VG0/VerdictGames" && env.GITHUB_REF === "refs/heads/main" &&
     env.GITHUB_RUN_ATTEMPT === "1", "Publisher requires a first-attempt canonical hosted job");
   phase = "protected configuration";
@@ -47,7 +50,8 @@ async function run(env, allowPreparation = true) {
   const { accountId, visibilityDatabaseId, catalogueDatabaseId } = config;
   const readToken = env.CATALOGUE_PUBLISHER_CF_READ_TOKEN?.trim();
   assert.match(readToken ?? "", /^[A-Za-z0-9_-]{20,}$/, "Protected Cloudflare read credential has an invalid format");
-  const writeToken = ['apply', 'collect-players', 'publish-browse', 'publish-providers'].includes(mode) ? env.CATALOGUE_PUBLISHER_D1_WRITE_TOKEN?.trim() : undefined;
+  const writeToken = ['apply', 'collect-players', 'publish-browse', 'publish-providers', 'publish-provider-generation'].includes(mode) ?
+    env.CATALOGUE_PUBLISHER_D1_WRITE_TOKEN?.trim() : undefined;
   const control = createPublicationD1({ accountId, databaseId: visibilityDatabaseId, readToken, writeToken });
   const catalogue = createPublicationD1({ accountId, databaseId: catalogueDatabaseId, readToken, writeToken });
   const cloud = createScopedRenewalCloudflare({ accountId, workerName, visibilityDatabaseId,
@@ -185,6 +189,33 @@ async function run(env, allowPreparation = true) {
   }
   phase = "D1 candidate readback";
   const queued = await control.prepare("SELECT candidate_sha256,body,signature FROM hosted_publication_candidate WHERE slot=?").bind(1).first();
+  if (providerGeneration) {
+    phase = "provider static generation intake";
+    assert.ok(env.GITHUB_ACTOR_ID === "175027490" && !queued, "Provider intake requires the owner and an empty initial queue");
+    const input = env.CATALOGUE_PROVIDER_STATIC_INTENT;
+    assert.ok(input && input.length <= 16_384, "Missing protected provider publication intent");
+    const intent = JSON.parse(input);
+    const base = JSON.parse(env.CATALOGUE_BOOTSTRAP_RENEWAL_INTENT);
+    const vercelToken = await readVercelPublicationToken(config, env.CATALOGUE_PUBLISHER_VERCEL_CLIENT_SECRET);
+    const sql = await openSource(config, env);
+    try {
+      const ledger = createWithdrawalLedger(control);
+      const source = await prepareInitialHostedRenewal({ intent: base, config, cloud, ledger, sql, vercelToken });
+      const candidate = providerStaticCandidate(intent, source);
+      await Promise.all([verifyStagedWorker(cloud, candidate.successor, config),
+        verifyProviderStaticReceipt(catalogue, candidate), quota()]);
+      const key = Buffer.from(env.CATALOGUE_PUBLISHER_SIGNING_KEY ?? "", "base64");
+      try {
+        const body = JSON.stringify(candidate);
+        const envelope = { body, signature: publicationSignature(body, key) };
+        const opened = openHostedPublication(envelope, key);
+        if (mode === "verify-provider-generation") return { outcome: "provider-generation-intent-verified", candidateSha256: opened.id };
+        await enqueueHostedPublication({ envelope, ...opened, control, cloud, config,
+          hold: createPublicationWriteBudget(control, quota), expectedPrevious: null });
+      } finally { key.fill(0); }
+    } finally { await sql.end({ timeout: 1 }); }
+    return run({ ...env, CATALOGUE_PUBLISHER_MODE: "apply" }, false);
+  }
   if (mode === "apply" && allowPreparation && queued && env.CATALOGUE_BOOTSTRAP_ONLY === "true") {
     return { outcome: "existing-candidate-awaits-qualified-dispatch" };
   }
@@ -278,10 +309,15 @@ async function run(env, allowPreparation = true) {
           proofs.source.projectionSha256 === successor.projectionSha256 && proofs.staged.workerVersion === successor.workerVersion &&
           proofs.ingress.routingVersion === successor.routingVersion && proofs.ingress.withdrawalPathsPassed === true,
         "Generation source, route or visibility evidence is stale or mismatched");
-        const [row, state] = await Promise.all([catalogue.prepare("SELECT receipt FROM dirty_publication_receipt WHERE slot=?")
-          .bind(1).first(), ledger.publicationState()]);
-        const data = JSON.parse(row?.receipt ?? "null");
         const { manifest } = candidate.plan;
+        const state = await ledger.publicationState();
+        assert.ok(state.epoch === successor.epoch && state.pending === 0, "Live D1 visibility changed");
+        if (manifest.providerRefresh) {
+          await verifyProviderStaticReceipt(catalogue, candidate);
+          return;
+        }
+        const row = await catalogue.prepare("SELECT receipt FROM dirty_publication_receipt WHERE slot=?").bind(1).first();
+        const data = JSON.parse(row?.receipt ?? "null");
         assert.ok(data?.projectionDigest === successor.projectionSha256 && data.visibleIdentitySha256 === manifest.visibleIdentitySha256 &&
           migrationDigest(data) === manifest.artifacts.d1 && state.epoch === successor.epoch && state.pending === 0,
         "Live D1 artifact does not match the certified generation");
@@ -292,8 +328,14 @@ async function run(env, allowPreparation = true) {
             probes.checkVisible(release), probes.checkDenials(), probes.checkSitemap(release),
           ])).every(Boolean)), cloud.readLedger(),
         ]);
-        return routes && state.epoch === release.epoch && state.generation === release.generation &&
+        const accepted = routes && state.epoch === release.epoch && state.generation === release.generation &&
           state.manifestSha256 === release.generation && state.pending === 0;
+        if (accepted && kind === "generation" && candidate.plan.manifest.providerRefresh) {
+          await applyProviderStaticRating(catalogue, candidate, hold);
+          const after = await cloud.readLedger();
+          return after.generation === release.generation && after.epoch === release.epoch && after.pending === 0;
+        }
+        return accepted;
       },
       canRestoreWorker: release => checkRoutes(release, probes => probes.checkDenials()),
     };

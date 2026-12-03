@@ -35,9 +35,8 @@ function fixture(t) {
     ] } });
   let publishedBindings;
   let newest = original;
-  const cloud = { readVersion: async version => version === original ? worker({ PUBLICATION_WORKER_FIRST: "1",
-    PUBLIC_CATALOGUE_GENERATION: active.generation, PUBLICATION_EXPIRES_AT: "5000", PUBLICATION_ASSET_SHA256: active.assetSha256,
-    PUBLICATION_SITEMAP_SHA256: "7".repeat(64) }) : publishedBindings,
+  const cloud = { readVersion: async version => version === original ? worker({
+    PUBLIC_CATALOGUE_GENERATION: active.generation, SCOPED_PUBLIC_CATALOGUE_ENABLED: "1" }) : publishedBindings,
   readDeployment: async () => original, readLatestVersion: async () => newest };
   const reply = (result, status = 200) => Response.json({ success: true, result }, { status });
   const requests = [];
@@ -61,6 +60,7 @@ function fixture(t) {
       const metadata = JSON.parse(body.get("metadata"));
       assert.equal(metadata.assets.jwt, "staged.completion.fixture");
       assert.equal(metadata.assets.config.run_worker_first, true);
+      assert.equal(metadata.bindings.find(binding => binding.name === "SCOPED_PUBLIC_CATALOGUE_ENABLED")?.text, "1");
       assert.deepEqual(metadata.bindings.find(binding => binding.name === "SCOPED_SITEMAP_PUBLIC_API_KEY"),
         { type: "inherit", name: "SCOPED_SITEMAP_PUBLIC_API_KEY" });
       assert.deepEqual(Buffer.from(await body.get(metadata.main_module).arrayBuffer()), bundle);
