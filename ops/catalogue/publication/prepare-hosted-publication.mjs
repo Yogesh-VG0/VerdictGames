@@ -88,7 +88,7 @@ export async function enqueueHostedPublication({ envelope, id, candidate, contro
   const previous = await control.prepare("SELECT signature FROM hosted_publication_candidate WHERE slot=?").bind(1).first();
   if (previous?.signature === envelope.signature) return { outcome: "already-queued", candidateSha256: id };
   if (expectedPrevious !== undefined) {
-    assert.equal(previous?.signature, expectedPrevious, "A new signed candidate replaced the renewal base");
+    assert.equal(previous?.signature ?? null, expectedPrevious, "A new signed candidate replaced the renewal base");
   }
   assert.equal(await control.prepare("SELECT target FROM hosted_publication_transition WHERE predecessor=?")
     .bind(candidate.active.workerVersion).first(), null, "An incumbent transition already has a claim");
