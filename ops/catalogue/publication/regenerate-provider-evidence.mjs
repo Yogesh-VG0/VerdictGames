@@ -1,4 +1,4 @@
-import { prepareIgdbPlaytime } from "../../igdb-evidence/collector.mjs";
+import { prepareIgdbPlaytime, prepareIgdbRatings } from "../../igdb-evidence/collector.mjs";
 import { rawgFetchJson } from "../../../scripts/lib/rawg-client.mjs";
 
 function exactTargets(cohort, key, limit) {
@@ -10,11 +10,13 @@ function exactTargets(cohort, key, limit) {
 }
 
 export async function collectRegenerationEvidence(cohort, { env = process.env, rawg = rawgFetchJson,
-  igdb = prepareIgdbPlaytime, clock = Date.now } = {}) {
+  igdb = prepareIgdbPlaytime, igdbRatings = prepareIgdbRatings, clock = Date.now, ratingCoverage = false, includeRawg = true } = {}) {
   // One small RAWG rotation and one batched IGDB read keep provider usage
   // independent of catalogue size. Preserve exact IDs and date precision.
-  const rawgTargets = exactTargets(cohort, "rawg_id", 4);
-  const igdbTargets = exactTargets(cohort, "igdb_id", 6);
+  const rawgTargets = includeRawg ? exactTargets(cohort, "rawg_id", 4) : [];
+  const igdbTargets = exactTargets(cohort, "igdb_id", ratingCoverage ? 161 : 6);
+  if (ratingCoverage && igdbTargets.length > 160) throw new Error('The hourly IGDB shard exceeds its admitted provider batch');
+  const igdbRead = ratingCoverage ? igdbRatings : igdb;
   const [rawgBatch, igdbBatch] = await Promise.allSettled([
     env.RAWG_API_KEY ? Promise.allSettled(rawgTargets.map(async row => {
       const item = await rawg(`/games/${row.rawg_id}`, { attempts: 1, timeoutMs: 5_000 });
@@ -22,7 +24,7 @@ export async function collectRegenerationEvidence(cohort, { env = process.env, r
       return { id: row.id, rawgId: row.rawg_id, observedAt: new Date(clock()).toISOString(),
         released: item.released, tba: item.tba, rating: item.rating, ratingCount: item.ratings_count, metacritic: item.metacritic };
     })) : [],
-    env.TWITCH_CLIENT_ID && env.TWITCH_CLIENT_SECRET && igdbTargets.length ? igdb({ games: igdbTargets,
+    env.TWITCH_CLIENT_ID && env.TWITCH_CLIENT_SECRET && igdbTargets.length ? igdbRead({ games: igdbTargets,
       slugs: igdbTargets.map(row => row.slug), withMetadata: true,
       clientId: env.TWITCH_CLIENT_ID, clientSecret: env.TWITCH_CLIENT_SECRET }) : [],
   ]);

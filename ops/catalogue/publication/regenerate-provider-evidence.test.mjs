@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { collectRegenerationEvidence } from "./regenerate-provider-evidence.mjs";
+import { prepareIgdbRatings } from '../../igdb-evidence/collector.mjs';
 
 test("looks up only exact provider IDs and preserves failure and provisional release evidence", async () => {
   const rows = [
@@ -27,4 +28,26 @@ test("looks up only exact provider IDs and preserves failure and provisional rel
   assert.deepEqual(evidence.rawg, [{ id: "a", rawgId: 1, observedAt: "1970-01-01T00:00:00.000Z",
     released: null, tba: true, rating: 0, ratingCount: 0, metacritic: null }]);
   assert.deepEqual(evidence.igdb, []);
+});
+
+test('uses one bounded IGDB games request for a rating shard and leaves RAWG idle between its slots', async () => {
+  const games = Array.from({ length: 135 }, (_, index) => ({ id: `identity-${index}`, slug: `game-${index}`, igdb_id: index + 1 }));
+  const requested = [];
+  const result = await collectRegenerationEvidence(games, {
+    env: { RAWG_API_KEY: 'fixture', TWITCH_CLIENT_ID: 'fixture', TWITCH_CLIENT_SECRET: 'fixture' },
+    includeRawg: false, ratingCoverage: true,
+    rawg: async () => assert.fail('The slot has no RAWG request provision'),
+    igdb: async () => assert.fail('The hourly shard should only use the ratings projection'),
+    igdbRatings: args => prepareIgdbRatings({ ...args, request: async (url, request) => {
+      requested.push(url);
+      if (url === 'https://id.twitch.tv/oauth2/token') return Response.json({ access_token: 'fixture' });
+      assert.match(request.body, /limit 136;/);
+      return Response.json([{ id: 101, aggregated_rating: 88.5, aggregated_rating_count: 13 }]);
+    } }),
+  });
+  assert.deepEqual(requested, ['https://id.twitch.tv/oauth2/token', 'https://api.igdb.com/v4/games']);
+  assert.equal(result.rawgCandidates, 0);
+  assert.equal(result.igdbCandidates, 135);
+  assert.deepEqual(result.igdb, [{ id: 'identity-100', slug: 'game-100', igdbId: 101,
+    igdb: { aggregatedRating: 88.5, aggregatedRatingCount: 13 } }]);
 });

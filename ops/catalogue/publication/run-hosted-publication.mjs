@@ -37,7 +37,7 @@ async function openSource(config, env) {
 async function run(env, allowPreparation = true) {
   const mode = env.CATALOGUE_PUBLISHER_MODE;
   assert.ok(["verify", "verify-config", "verify-staged", "verify-provider-evidence", "verify-renewal-intent", "apply", "collect-players",
-    "verify-browse", "verify-extra-browse", "publish-browse", "verify-providers", "publish-providers"].includes(mode) && env.GITHUB_ACTIONS === "true" &&
+    "verify-browse", "verify-extra-browse", "publish-browse", "verify-providers", "verify-provider-rotation", "publish-providers"].includes(mode) && env.GITHUB_ACTIONS === "true" &&
     env.GITHUB_REPOSITORY === "Yogesh-VG0/VerdictGames" && env.GITHUB_REF === "refs/heads/main" &&
     env.GITHUB_RUN_ATTEMPT === "1", "Publisher requires a first-attempt canonical hosted job");
   phase = "protected configuration";
@@ -64,12 +64,15 @@ async function run(env, allowPreparation = true) {
       certificate.pending === 0 && state.pending === 0, 'Catalogue visibility certificate did not verify');
     return { generation: certificate.generation, epoch: certificate.epoch, denied: state.denied };
   };
-  if (mode === 'verify-providers' || mode === 'publish-providers' || scheduledProviders) {
+  if (mode === 'verify-providers' || mode === 'verify-provider-rotation' || mode === 'publish-providers' || scheduledProviders) {
     phase = 'hosted provider regeneration';
-    assert.ok(mode === 'verify-providers' || env.CATALOGUE_HOSTED_PROVIDER_ENABLED === 'true', 'Hosted provider regeneration is disabled');
+    const verify = mode.startsWith('verify-');
+    assert.ok(verify || env.CATALOGUE_HOSTED_PROVIDER_ENABLED === 'true', 'Hosted provider regeneration is disabled');
     try {
       const result = await refreshHostedProviders({ db: catalogue, readFence: readGenerationFence, quota,
-        hold: createPublicationWriteBudget(control, quota), env, apply: mode !== 'verify-providers' });
+        hold: createPublicationWriteBudget(control, quota), env, apply: !verify,
+        ratingCoverage: mode === 'verify-provider-rotation' || scheduledProviders && env.CATALOGUE_HOSTED_IGDB_ROTATION_ENABLED === 'true' });
+      if (mode === 'verify-provider-rotation') assert.ok(result.igdb > 0, 'The exact IGDB rating shard yielded no qualified evidence');
       if (!scheduledProviders) return result;
       console.log(JSON.stringify(result));
     } catch (error) {

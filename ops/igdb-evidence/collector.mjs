@@ -43,9 +43,9 @@ export async function readCurrentIgdbInventory(request = fetch) {
   return { data, digest, generation };
 }
 
-function verifiedTargets(games, slugs) {
+function verifiedTargets(games, slugs, limit = 40) {
   const requested = new Set(slugs);
-  assert.ok(requested.size === slugs.length && slugs.length >= 1 && slugs.length <= 40, "Invalid playtime batch size");
+  assert.ok(requested.size === slugs.length && slugs.length >= 1 && slugs.length <= limit, "Invalid IGDB batch size");
   const candidates = games.filter(row => requested.has(row.slug));
   assert.equal(candidates.length, requested.size, "Missing or ambiguous catalogue slug");
   const identities = new Map();
@@ -57,6 +57,21 @@ function verifiedTargets(games, slugs) {
       "Missing or ambiguous IGDB identity");
     return { id: row.id, slug: row.slug, igdbId: row.igdb_id };
   });
+}
+
+export async function prepareIgdbRatings({ games, slugs, ...credentials }) {
+  const targets = verifiedTargets(games, slugs, 160);
+  const ids = targets.map(row => row.igdbId);
+  const query = await igdbQuery(credentials);
+  const rows = await query('games', `fields id,aggregated_rating,aggregated_rating_count;
+    where id = (${ids.join(',')}); limit ${ids.length + 1};`);
+  assert.ok(Array.isArray(rows) && rows.length <= ids.length, 'Unexpected IGDB rating cohort');
+  const exact = new Map();
+  for (const row of rows) {
+    assert.ok(ids.includes(row.id) && !exact.has(row.id), 'Unexpected or duplicate IGDB rating identity');
+    exact.set(row.id, { aggregatedRating: row.aggregated_rating, aggregatedRatingCount: row.aggregated_rating_count });
+  }
+  return targets.filter(target => exact.has(target.igdbId)).map(target => ({ ...target, igdb: exact.get(target.igdbId) }));
 }
 
 async function providerJson(url, options, request) {
