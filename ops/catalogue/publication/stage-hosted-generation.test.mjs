@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { createPublicationUploadManifest, stageHostedGeneration } from "./stage-hosted-generation.mjs";
+import { validPublicationAssetPath } from "./plan-catalogue-generation.mjs";
 import { migrationDigest } from "./reconcile-current-data.mjs";
 
 const digest = bytes => createHash("sha256").update(bytes).digest("hex");
@@ -91,4 +92,12 @@ test("rejects changed files and intervening uploads before any provider mutation
   await assert.rejects(stageHostedGeneration({ ...options,
     cloud: { ...options.cloud, readLatestVersion: async () => successor } }), /moved before staging/);
   assert.deepEqual(requests, []);
+});
+
+test("accepts the exact Next.js dynamic-route chunk names used by the current static export", () => {
+  for (const route of ["game", "developers"]) {
+    assert.equal(validPublicationAssetPath(`_next/static/chunks/app/${route}/[slug]/page-06af18bc4022714f.js`), true);
+  }
+  assert.equal(validPublicationAssetPath("game/[slug]/page-06af18bc4022714f.js"), false);
+  assert.equal(validPublicationAssetPath("_next/static/chunks/app/game/[slug]/../page-06af18bc4022714f.js"), false);
 });

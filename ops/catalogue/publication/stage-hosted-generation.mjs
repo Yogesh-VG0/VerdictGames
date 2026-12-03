@@ -3,6 +3,7 @@ import { createHash } from "node:crypto";
 import { readFileSync, realpathSync, statSync } from "node:fs";
 import { extname, isAbsolute, relative, resolve } from "node:path";
 import { verifyStagedWorker } from "./hosted-publication-adapters.mjs";
+import { validPublicationAssetPath } from "./plan-catalogue-generation.mjs";
 import { migrationDigest } from "./reconcile-current-data.mjs";
 
 const maxFileBytes = 25 * 1024 * 1024;
@@ -16,8 +17,7 @@ const mime = { ".html": "text/html; charset=utf-8", ".xml": "application/xml; ch
   ".woff": "font/woff", ".woff2": "font/woff2", ".png": "image/png", ".svg": "image/svg+xml", ".ico": "image/x-icon" };
 
 function readCheckedFile(root, name, digest) {
-  assert.ok(/^[a-zA-Z0-9_.-]+(?:\/[a-zA-Z0-9_.-]+)*$/.test(name) &&
-    name.split("/").every(part => part !== "." && part !== "..") && sha.test(digest), "Invalid publication asset path or digest");
+  assert.ok(validPublicationAssetPath(name) && sha.test(digest), "Invalid publication asset path or digest");
   const file = resolve(root, name);
   const real = realpathSync(file);
   const within = relative(root, real);
