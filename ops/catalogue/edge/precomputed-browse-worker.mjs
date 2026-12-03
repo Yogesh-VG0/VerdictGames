@@ -1,0 +1,71 @@
+import { visibilityPermitsServing } from "../database/withdrawal-ledger.mjs";
+import { acceptsProof } from "./catalogue-proof.mjs";
+import { reserveCatalogueRead } from "./read-admission.mjs";
+
+const sorts = new Set(["relevance", "recently-added"]);
+const keys = new Set(["q", "genre", "platform", "year", "monetization", "sort", "page"]);
+const digest = /^[0-9a-f]{64}$/;
+const headers = { "Cache-Control": "private, no-store", "Content-Type": "application/json; charset=utf-8",
+  "X-Content-Type-Options": "nosniff", "X-Robots-Tag": "noindex, nofollow" };
+const fail = status => new Response(null, { status, headers });
+
+// Cards are rendered from the certified projection at publication. SQLite
+// assembles the response without repeatedly parsing each card in the Worker.
+const query = `WITH page AS MATERIALIZED (
+    SELECT rank,card FROM browse_card WHERE sort=? AND rank>? ORDER BY rank LIMIT 25
+  ), grouped AS (
+    SELECT count(*) AS size,min(rank) AS first,max(rank) AS last,json_group_array(json(card) ORDER BY rank) AS items FROM page
+  ) SELECT expires_at,json_object('success',json('true'),'data',json_object(
+    'items',json(items),'total',total,'page',?,'pageSize',25,
+    'totalIsExact',CASE WHEN exact THEN json('true') ELSE json('false') END,
+    'hasMore',CASE WHEN last<total THEN json('true') ELSE json('false') END,
+    'notice',CASE WHEN NOT exact THEN 'Results are from a bounded catalogue selection. Use filters to narrow the search.' END
+  )) AS body FROM browse_snapshot CROSS JOIN grouped
+  WHERE sort=? AND generation=? AND expires_at>? AND size=max(0,min(25,total-?))
+    AND (size=0 OR first=? AND last=first+size-1)`;
+
+const worker = {
+  async fetch(request, env) {
+    const url = new URL(request.url);
+    if (url.origin !== env.CATALOGUE_SERVICE_ORIGIN || url.pathname !== "/api/internal/catalogue" ||
+      request.method !== "GET" || request.headers.has("Origin") || !acceptsProof(request, env.PROBE_KEY)) return fail(404);
+    const params = url.searchParams;
+    const names = [...params.keys()];
+    const sort = params.get("sort") ?? "relevance";
+    const page = Number(params.get("page") ?? "1");
+    if (url.search.length > 256 || names.some(name => !keys.has(name)) || names.length !== new Set(names).size ||
+      !sorts.has(sort) || !Number.isSafeInteger(page) || page < 1 || page > 400 || params.get("q") ||
+      params.get("genre") || params.get("year") || (params.get("platform") ?? "All") !== "All" ||
+      (params.get("monetization") ?? "All") !== "All") return fail(400);
+    const generation = env.BROWSE_GENERATION;
+    const certificate = env.PUBLIC_VISIBILITY_GENERATION;
+    const requested = request.headers.get("X-Verdict-Catalogue-Generation");
+    if (!digest.test(generation ?? "") || !digest.test(certificate ?? "") || !env.CATALOGUE || !env.VISIBILITY ||
+      !env.READ_ADMISSION || !env.CATALOGUE_BURST || !env.CATALOGUE_CLIENT_BURST) return fail(503);
+    if (requested && requested !== generation) return fail(409);
+    const visible = () => visibilityPermitsServing(env.VISIBILITY, certificate, certificate);
+    try {
+      const [serving, burst, caller] = await Promise.all([visible(), env.CATALOGUE_BURST.limit({ key: "prepared-browse" }),
+        env.CATALOGUE_CLIENT_BURST.limit({ key: request.headers.get("CF-Connecting-IP") ?? "unclassified" })]);
+      if (!serving) return fail(503);
+      if (!burst.success || !caller.success) return fail(429);
+      const grant = await reserveCatalogueRead(env.READ_ADMISSION, "relevance");
+      if (!grant.ok) return fail(503);
+      const offset = (page - 1) * 25;
+      const result = await env.CATALOGUE.prepare(query).bind(sort, offset, page, sort, generation, Date.now(), offset, offset + 1).all();
+      const [row] = result.results;
+      const rows = result.meta?.rows_read;
+      if (!Number.isSafeInteger(rows) || rows < 0 || rows > grant.hold) {
+        await grant.stub.close(grant.start);
+        return fail(503);
+      }
+      if (!result.success || !row || typeof row.body !== "string" || !Number.isSafeInteger(row.expires_at) ||
+        !await visible() || Date.now() >= Math.min(row.expires_at, grant.deadline)) return fail(503);
+      return new Response(row.body, { headers: { ...headers, "X-Verdict-Catalogue-Generation": generation } });
+    } catch {
+      return fail(503);
+    }
+  },
+};
+
+export default worker;

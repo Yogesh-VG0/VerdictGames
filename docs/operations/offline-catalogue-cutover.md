@@ -12,6 +12,8 @@ The hosted publisher accepts a signed candidate for an expiry renewal or a new c
 
 Search, Browse, Compare and rankings stay on Vercel until current projections pass their own parity and metering checks. The source retains historical observations during the handoff, and the incumbent hosted job remains the only player writer. [Retention change](https://github.com/Yogesh-VG0/VerdictGames/pull/72)
 
+The Vercel Browse loader can read separately certified snapshots for unfiltered Relevance and Recently Added. Its server-only configuration uses `VERDICT_EDGE_BROWSE_ENABLED`, `VERDICT_EDGE_BROWSE_EXPIRES_AT`, `VERDICT_EDGE_BROWSE_ORIGIN` and `VERDICT_EDGE_BROWSE_KEY`. Set the expiry no later than the staged snapshot deadline. The Worker also checks its own data expiry, read allowance and the active visibility certificate before returning results. Failed admission or expiry returns control to the incumbent loader. The API applies `no-store` during the opt-in window. [Worker](../../ops/catalogue/edge/precomputed-browse-worker.mjs) · [Vercel loader](../../src/lib/services/edge-prepared-browse.ts)
+
 ### Reuse and source authority
 
 | Input | Reuse boundary |
