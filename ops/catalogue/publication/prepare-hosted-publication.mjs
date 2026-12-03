@@ -10,6 +10,7 @@ import { createPublicationWriteBudget } from "./publication-write-budget.mjs";
 import { migrationDigest } from "./reconcile-current-data.mjs";
 import { bindCurrentPublicDocuments } from "./build-current-public-documents.mjs";
 import { createScopedRenewalCloudflare } from "./renew-scoped-publication.mjs";
+import { stageHostedGeneration } from "./stage-hosted-generation.mjs";
 
 const sha256 = bytes => createHash("sha256").update(bytes).digest("hex");
 
@@ -76,8 +77,31 @@ export async function prepareHostedGenerationCandidate({ plan, active, worker, w
   if (manifest.dirtySource) await bindCurrentPublicDocuments(plan, directory, routes, state, hashes, window.from);
   assert.equal(sha256(readFileSync(join(directory, "sitemap-catalogue.xml"))), sitemapSha256,
     "The served sitemap differs from the sealed catalogue sitemap");
+  const changedDocuments = {};
+  for (const path of canaries.visible ?? []) {
+    const asset = path.slice(1) + ".html";
+    if (plan.upload?.includes(asset)) changedDocuments[path] = hashes[asset];
+  }
+  if (plan.upload?.some(path => /^(?:game|developers)\/[^/]+\.html$/.test(path))) {
+    assert.ok(Object.keys(changedDocuments).length > 0, "Select at least one changed public document for byte verification");
+  }
   return { kind: "generation", plan, active, successor, source, from: window.from, until: window.until,
-    denied: state.denied, canaries, ...(distribution && { distribution }) };
+    denied: state.denied, canaries: { ...canaries, ...(Object.keys(changedDocuments).length && { changedDocuments }) },
+    ...(distribution && { distribution }) };
+}
+
+export async function prepareAndStageHostedGeneration(input, { config, cloud, writeToken, clock = Date.now }) {
+  const candidate = await prepareHostedGenerationCandidate({ ...input, worker: {} });
+  const { active, successor, from, until } = candidate;
+  const now = clock();
+  assert.ok(Number.isSafeInteger(from) && Number.isSafeInteger(until) && until > from &&
+    until - from <= 86_400_000 && until > now && until < successor.expiresAt,
+  "Changed-generation release window is invalid");
+  const upload = await stageHostedGeneration({ config, cloud, writeToken, active, release: successor,
+    directory: input.directory, hashes: input.hashes, bundle: readFileSync(input.bundle), bundleSha256: input.bundleSha256,
+    expectedLatest: input.expectedLatest, deadline: Math.min(until, now + 240_000), clock });
+  return { candidate: { ...candidate, successor: upload.successor },
+    files: upload.files, uploaded: upload.uploaded, transferredBytes: upload.transferredBytes };
 }
 
 export async function enqueueHostedPublication({ envelope, id, candidate, control, cloud, hold, config,
@@ -106,21 +130,33 @@ export async function enqueueHostedPublication({ envelope, id, candidate, contro
 
 if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url) {
   const [mode, input, output] = process.argv.slice(2);
-  assert.ok(input && ["stamp", "seal", "seal-generation", "enqueue"].includes(mode) && (mode === "enqueue" || output),
-    "Supply stamp, seal, seal-generation or enqueue with a private input file and an output path when producing a file");
+  assert.ok(input && ["stamp", "seal", "seal-generation", "stage-generation", "enqueue"].includes(mode) && (mode === "enqueue" || output),
+    "Supply stamp, seal, seal-generation, stage-generation or enqueue with a private input file and an output path when producing a file");
   const json = readFileSync(input, "utf8").replace(/^\uFEFF/, "");
   if (mode === "stamp") {
     const { settings, inspectedAssets, cataloguePaths } = await prepareHostedPublicationArtifacts(JSON.parse(json));
     writeFileSync(output, JSON.stringify(settings) + "\n", { flag: "wx", mode: 0o600 });
     console.log(JSON.stringify({ inspectedAssets, cataloguePaths }));
-  } else if (mode === "seal" || mode === "seal-generation") {
+  } else if (mode === "seal" || mode === "seal-generation" || mode === "stage-generation") {
     const key = Buffer.from(process.env.CATALOGUE_PUBLISHER_SIGNING_KEY ?? "", "base64");
     try {
-      const body = mode === "seal" ? json : JSON.stringify(await prepareHostedGenerationCandidate(JSON.parse(json)));
+      let staged;
+      if (mode === "stage-generation") {
+        const env = process.env;
+        const config = JSON.parse(env.CATALOGUE_PUBLISHER_CONFIG ?? "null");
+        assert.ok(config?.workerName === "verdictgames-offline-scoped-preview", "Missing exact production publication configuration");
+        const { accountId, workerName, visibilityDatabaseId } = config;
+        const readToken = env.CATALOGUE_PUBLISHER_CF_READ_TOKEN;
+        const cloud = createScopedRenewalCloudflare({ accountId, workerName, visibilityDatabaseId,
+          workerReadToken: readToken, ledgerReadToken: readToken });
+        staged = await prepareAndStageHostedGeneration(JSON.parse(json), { config, cloud, writeToken: env.CATALOGUE_PUBLISHER_WORKER_WRITE_TOKEN });
+      }
+      const body = mode === "seal" ? json : JSON.stringify(staged?.candidate ?? await prepareHostedGenerationCandidate(JSON.parse(json)));
       const envelope = { body, signature: publicationSignature(body, key) };
       const { id } = openHostedPublication(envelope, key);
       writeFileSync(output, JSON.stringify(envelope) + "\n", { flag: "wx", mode: 0o600 });
-      console.log(JSON.stringify({ candidateSha256: id }));
+      console.log(JSON.stringify({ candidateSha256: id, ...(staged && { files: staged.files, uploaded: staged.uploaded,
+        transferredBytes: staged.transferredBytes, workerVersion: staged.candidate.successor.workerVersion }) }));
     } finally { key.fill(0); }
   } else {
     const env = process.env;

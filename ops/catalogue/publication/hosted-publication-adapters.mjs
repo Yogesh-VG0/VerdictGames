@@ -233,6 +233,22 @@ export async function checkPublicationSitemap(release, send = fetch) {
   return bytes > 0 && hash.digest("hex") === release.sitemapSha256;
 }
 
+async function checkChangedDocument(response, release, expected) {
+  if (response.status !== 200 || !noStore(response) || response.headers.get("x-verdict-generation") !== release.generation ||
+      !response.headers.get("content-type")?.startsWith("text/html") || !response.body) {
+    await response.body?.cancel();
+    return false;
+  }
+  const hash = createHash("sha256");
+  let length = 0;
+  for await (const chunk of response.body) {
+    length += chunk.byteLength;
+    if (length > 2 * 1024 * 1024) return false;
+    hash.update(chunk);
+  }
+  return length > 0 && hash.digest("hex") === expected;
+}
+
 export function publicationCanaries(config, routing, canaries, send = fetch) {
   const origins = { canonical: canonicalOrigin, edge: config.workerOrigin, direct: routing.origin };
   for (const [name, value] of Object.entries(origins)) {
@@ -243,13 +259,15 @@ export function publicationCanaries(config, routing, canaries, send = fetch) {
   }
   const visible = canaries.visible;
   const denied = canaries.denied;
+  const changed = Object.entries(canaries.changedDocuments ?? {});
   const scoped = /^\/(?:game\/[a-z0-9-]{1,100}|developers\/[a-z0-9_-]{1,150})$/;
   assert.ok(Array.isArray(visible) && visible.length >= 2 && visible.length <= 6 && visible.every(path => scoped.test(path)) &&
     visible.some(path => path.startsWith("/game/")) && visible.some(path => path.startsWith("/developers/")) &&
     Array.isArray(denied) && denied.length > 0 && denied.length <= 25 && denied.every(path => scoped.test(path)) &&
-    denied.every(path => !visible.includes(path)), "Incomplete private publication canaries");
-  async function read(host, path) {
-    return send(origins[host] + path, { method: "HEAD", redirect: "manual", cache: "no-store",
+    denied.every(path => !visible.includes(path)) && changed.length <= 3 && changed.every(([path, digest]) =>
+      scoped.test(path) && visible.includes(path) && /^[a-f0-9]{64}$/.test(digest)), "Incomplete private publication canaries");
+  async function read(host, path, method = "HEAD") {
+    return send(origins[host] + path, { method, redirect: "manual", cache: "no-store",
       headers: { "cache-control": "no-cache" }, signal: AbortSignal.timeout(6_000) });
   }
   function deniedResponse(response, host) {
@@ -273,8 +291,12 @@ export function publicationCanaries(config, routing, canaries, send = fetch) {
   }
   async function checkVisible(release) {
     const responses = await Promise.all(visible.flatMap(path => [read("canonical", path), read("edge", path)]));
-    return responses.every(response => response.status === 200 && noStore(response) &&
-      response.headers.get("x-verdict-generation") === release.generation);
+    if (!responses.every(response => response.status === 200 && noStore(response) &&
+        response.headers.get("x-verdict-generation") === release.generation)) return false;
+    for (const [path, digest] of changed) {
+      if (!await checkChangedDocument(await read("canonical", path, "GET"), release, digest)) return false;
+    }
+    return true;
   }
   return { checkDenials, checkVisible, checkSitemap: release => checkPublicationSitemap(release, send) };
 }

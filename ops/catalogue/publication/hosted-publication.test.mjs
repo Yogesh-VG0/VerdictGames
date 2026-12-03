@@ -368,6 +368,22 @@ test("production probes insist on denial through the edge, origin and bypass and
   assert.equal(await contract.checkDenials(), false);
 });
 
+test("changed publication probes require the inspected document bytes on the canonical route", async () => {
+  const expected = "<html>Provider rating 81</html>";
+  const headers = { "cache-control": "no-store", "x-verdict-generation": next.generation, "content-type": "text/html" };
+  let visible = expected;
+  const proofs = publicationCanaries({ workerOrigin: "https://fixture.workers.dev" }, { origin: "https://fixture.vercel.app" },
+    { visible: ["/game/fixture", "/developers/fixture"], denied: ["/game/private"],
+      changedDocuments: { "/game/fixture": createHash("sha256").update(expected).digest("hex") } }, async (input, { method }) => {
+      if (method === "HEAD") return new Response(null, { headers });
+      assert.equal(input, "https://www.verdict.games/game/fixture");
+      return new Response(visible, { headers });
+    });
+  assert.equal(await proofs.checkVisible(next), true);
+  visible = "<html>Provider rating 82</html>";
+  assert.equal(await proofs.checkVisible(next), false);
+});
+
 test("expiry-only preparation accepts the combined sitemap package and refuses changed bytes", async () => {
   const directory = mkdtempSync(join(tmpdir(), "vp-renewal-assets-"));
   const sitemap = "<urlset/>";

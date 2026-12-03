@@ -54,6 +54,12 @@ export function createScopedRenewalCloudflare({ accountId, workerName, visibilit
       assert.equal(result?.id, version, "Cloudflare returned a different Worker version");
       return result;
     },
+    async readLatestVersion() {
+      const result = await request(`/workers/scripts/${workerName}/versions?per_page=1`, workerReadToken);
+      const id = result?.items?.[0]?.id;
+      assert.match(id ?? "", uuid, "Latest Worker upload could not be verified");
+      return id;
+    },
     async promote(version, kind = "renewal") {
       assert.ok(uuid.test(version ?? ""), "Invalid Worker deployment target");
       await request(deployments, workerToken, { strategy: "percentage", versions: [{ version_id: version, percentage: 100 }],
