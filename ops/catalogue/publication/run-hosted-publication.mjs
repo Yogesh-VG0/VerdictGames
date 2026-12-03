@@ -1,8 +1,10 @@
 import assert from "node:assert/strict";
 import { createWithdrawalLedger } from "../database/withdrawal-ledger.mjs";
-import { createPublicationD1, publicationCanaries, publicationSourceAddress, readPublicationQuota,
+import { createPublicationD1, publicationCanaries, publicationSourceAddress, readPublicationQuota, readPublicationSourceControls, readVercelPublicationToken,
   verifyPublicationRouting, verifyPublicationSource, verifyStagedWorker } from "./hosted-publication-adapters.mjs";
-import { openHostedPublication, runHostedPublication } from "./hosted-publication.mjs";
+import { openHostedPublication, publicationSignature, runHostedPublication } from "./hosted-publication.mjs";
+import { createRenewalStager, prepareRecurringRenewal } from "./hosted-recurring-renewal.mjs";
+import { enqueueHostedPublication } from "./prepare-hosted-publication.mjs";
 import { createPublicationWriteBudget } from "./publication-write-budget.mjs";
 import { migrationDigest } from "./reconcile-current-data.mjs";
 import { createScopedRenewalCloudflare, verifyScopedRenewal } from "./renew-scoped-publication.mjs";
@@ -17,9 +19,18 @@ function unpackConfig(value) {
   catch { throw new Error("Protected publisher configuration is invalid JSON"); }
 }
 
-async function run(env) {
+async function openSource(config, env) {
+  phase = "restricted source connection";
+  const address = publicationSourceAddress(env.CATALOGUE_PUBLISHER_SOURCE_URL, config.sourceProjectRef, config.sourceSessionPoolerHost);
+  const ca = env.CATALOGUE_PUBLISHER_SOURCE_CA;
+  const { default: postgres } = await import("postgres");
+  return postgres(address, { max: 1, connect_timeout: 4, idle_timeout: 2, prepare: false,
+    ssl: { rejectUnauthorized: true, ...(ca && { ca }) }, connection: { application_name: "verdict-hosted-publication-proof" } });
+}
+
+async function run(env, allowPreparation = true) {
   const mode = env.CATALOGUE_PUBLISHER_MODE;
-  assert.ok(["verify", "apply"].includes(mode) && env.GITHUB_ACTIONS === "true" &&
+  assert.ok(["verify", "verify-config", "apply"].includes(mode) && env.GITHUB_ACTIONS === "true" &&
     env.GITHUB_REPOSITORY === "Yogesh-VG0/VerdictGames" && env.GITHUB_REF === "refs/heads/main" &&
     env.GITHUB_RUN_ATTEMPT === "1", "Publisher requires a first-attempt canonical hosted job");
   phase = "protected configuration";
@@ -36,6 +47,27 @@ async function run(env) {
     workerToken: mode === "apply" ? env.CATALOGUE_PUBLISHER_WORKER_WRITE_TOKEN?.trim() : undefined, workerReadToken: readToken,
     ledgerReadToken: readToken });
   const quota = () => readPublicationQuota({ ...config, analyticsToken: readToken, billingToken: readToken });
+  if (mode === "verify-config") {
+    phase = "protected publisher credentials and pinned incumbent routing";
+    const key = Buffer.from(env.CATALOGUE_PUBLISHER_SIGNING_KEY ?? "", "base64");
+    try { publicationSignature("credential-format-check", key); } finally { key.fill(0); }
+    assert.ok(config.incumbentRoutingVersion?.startsWith("dpl_"), "Pinned Vercel deployment is missing");
+    phase = "Vercel private integration readback";
+    const vercelToken = await readVercelPublicationToken(config, env.CATALOGUE_PUBLISHER_VERCEL_CLIENT_SECRET);
+    const sql = await openSource(config, env);
+    try {
+      phase = "protected publisher connection readback";
+      const [source, , certificate, usage] = await Promise.all([readPublicationSourceControls(sql),
+        verifyPublicationRouting(config, vercelToken,
+          { routingVersion: config.incumbentRoutingVersion }), cloud.readLedger(), quota()]);
+      assert.ok(source.restricted && certificate.generation &&
+        certificate.generation === certificate.manifestSha256 && certificate.pending === 0,
+      "The protected source controls or visibility certificate did not verify");
+      return { outcome: "protected-read-connections-verified", accountWrites: usage.rowsWritten, epoch: certificate.epoch };
+    } finally {
+      await sql.end({ timeout: 1 });
+    }
+  }
   phase = "D1 candidate readback";
   const queued = await control.prepare("SELECT candidate_sha256,body,signature FROM hosted_publication_candidate WHERE slot=?").bind(1).first();
   if (!queued) {
@@ -59,15 +91,12 @@ async function run(env) {
   if (mode === "apply" && Date.now() < candidate.from) return { outcome: "outside-window" };
   const ledger = createWithdrawalLedger(control);
   const hold = createPublicationWriteBudget(control, quota, { protectedWrites: 50_000 });
-  phase = "restricted source connection";
-  const sourceUrl = publicationSourceAddress(env.CATALOGUE_PUBLISHER_SOURCE_URL, config.sourceProjectRef, config.sourceSessionPoolerHost);
-  const ca = env.CATALOGUE_PUBLISHER_SOURCE_CA;
-  const { default: postgres } = await import("postgres");
-  const sql = postgres(sourceUrl, { max: 1, connect_timeout: 4, idle_timeout: 2, prepare: false,
-    ssl: { rejectUnauthorized: true, ...(ca && { ca }) }, connection: { application_name: "verdict-hosted-publication-proof" } });
+  phase = "Vercel private integration readback";
+  const vercelToken = await readVercelPublicationToken(config, env.CATALOGUE_PUBLISHER_VERCEL_CLIENT_SECRET);
+  const sql = await openSource(config, env);
   try {
     const probes = publicationCanaries(config, candidate.canaries);
-    const routing = release => verifyPublicationRouting(config, { vercelToken: env.CATALOGUE_PUBLISHER_VERCEL_READ_TOKEN }, release);
+    const routing = release => verifyPublicationRouting(config, vercelToken, release);
     const evidence = {
       async read() {
         const [current, source, staged, routingVersion, withdrawalPathsPassed, canonicalReadsPassed, state] = await Promise.all([
@@ -107,6 +136,33 @@ async function run(env) {
         return sameRoute === release.routingVersion && denied;
       },
     };
+    if (mode === "apply" && allowPreparation && env.CATALOGUE_AUTO_RENEWAL === "true" &&
+        await cloud.readDeployment() === successor.workerVersion) {
+      phase = "recurring renewal preparation";
+      const prepared = await prepareRecurringRenewal({ candidate, id, envelope: queued, control, hold,
+        verifyActive: async proof => {
+          const [source, , production, state] = await Promise.all([
+            verifyPublicationSource(proof, sql, control), verifyStagedWorker(cloud, successor, config),
+            evidence.verifyProduction(successor), ledger.publicationState(),
+          ]);
+          assert.ok(source.restrictionsActive && production && state.pending === 0 &&
+            state.epoch === successor.epoch && migrationDigest([...state.denied].sort()) === migrationDigest([...proof.denied].sort()),
+          "The accepted catalogue or withdrawal fence changed before recurring renewal");
+        },
+        stage: (release, expiresAt) => createRenewalStager({ accountId, workerName, readToken,
+          writeToken: env.CATALOGUE_PUBLISHER_WORKER_WRITE_TOKEN?.trim(), cloud })(release, expiresAt),
+        enqueue: async (draft, expectedPrevious) => {
+          const body = JSON.stringify(draft);
+          const signingKey = Buffer.from(env.CATALOGUE_PUBLISHER_SIGNING_KEY ?? "", "base64");
+          try {
+            const envelope = { body, signature: publicationSignature(body, signingKey) };
+            return await enqueueHostedPublication({ envelope, ...openHostedPublication(envelope, signingKey),
+              control, cloud, hold, config, expectedPrevious });
+          } finally { signingKey.fill(0); }
+        },
+      });
+      if (prepared) return { ...prepared, outcome: "renewal-candidate-prepared" };
+    }
     if (mode === "verify") {
       phase = "candidate preflight";
       const [proofs, budget, worker] = await Promise.all([evidence.read(), quota(), cloud.readDeployment()]);
@@ -125,6 +181,7 @@ async function run(env) {
 try {
   const result = await run(process.env);
   console.log(JSON.stringify(result));
+  if (result.outcome === "renewal-candidate-prepared") console.log(JSON.stringify(await run(process.env, false)));
 } catch (error) {
   // Provider errors can carry request details. Keep hosted logs to the reviewed
   // assertion messages and HTTP status summaries.

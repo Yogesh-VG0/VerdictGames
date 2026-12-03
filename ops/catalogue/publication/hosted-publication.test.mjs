@@ -1,16 +1,16 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { mkdtempSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
 import { hostedPublicationSchema, openHostedPublication, publicationSignature, runHostedPublication } from "./hosted-publication.mjs";
-import { createPublicationD1, publicationCanaries, publicationSourceAddress, readPublicationQuota, readPublicationSourceControls,
+import { createPublicationD1, publicationCanaries, publicationSourceAddress, readPublicationQuota, readPublicationSourceControls, readVercelPublicationToken,
   verifyPublicationRouting, verifyPublicationSource, verifyStagedWorker } from "./hosted-publication-adapters.mjs";
 import { migrationDigest } from "./reconcile-current-data.mjs";
 import { createPublicationWriteBudget, publicationWriteBudgetSchema } from "./publication-write-budget.mjs";
-import { prepareHostedPublicationArtifacts } from "./prepare-hosted-publication.mjs";
+import { prepareHostedGenerationCandidate, prepareHostedPublicationArtifacts } from "./prepare-hosted-publication.mjs";
 
 const instant = Date.parse("2026-12-11T23:00:00Z");
 const denied = ["00000000-0000-4000-8000-000000000012"];
@@ -21,6 +21,53 @@ const next = { ...active, workerVersion: "bbbbbbbb-bbbb-4bbb-bbbb-bbbbbbbbbbbb",
   expiresAt: active.expiresAt + 86_400_000 };
 const from = instant - 1_000;
 const until = instant + 1_000;
+
+test("generation preparation binds staged delivery, exact sitemap bytes and the reviewed source", async t => {
+  const directory = mkdtempSync(join(tmpdir(), "vp-new-generation-"));
+  const files = {};
+  const written = [];
+  const put = (path, value) => {
+    const name = join(directory, path);
+    writeFileSync(name, value);
+    written.push(name);
+    files[path] = createHash("sha256").update(value).digest("hex");
+  };
+  t.after(() => {
+    for (const path of written) rmSync(path, { force: true });
+    for (const folder of ["game", "developers"]) rmdirSync(join(directory, folder));
+    rmdirSync(directory);
+  });
+  const origin = "https://www.verdict.games";
+  const visible = "00000000-0000-4000-8000-000000000011";
+  const routes = ["/", "/about", "/calendar", "/compare", "/deals", "/explore", "/free-to-play", "/lists",
+    "/news", "/privacy", "/reviews", "/search", "/terms", "/game/eligible", "/developers/studio"];
+  mkdirSync(join(directory, "game"));
+  mkdirSync(join(directory, "developers"));
+  for (const route of routes) put(route === "/" ? "index.html" : route.slice(1) + ".html", route === "/game/eligible" ? visible : "");
+  const sitemap = "<urlset>" + routes.map(route => `<loc>${origin}${route}</loc>`).join("") + "</urlset>";
+  put("sitemap.xml", sitemap);
+  put("sitemap-catalogue.xml", sitemap);
+  const state = { denied, pending: 0, epoch: 4 };
+  const d1Receipt = { projectionDigest: next.projectionSha256, visibleIdentitySha256: migrationDigest([[visible, "eligible"]]) };
+  const manifest = { epoch: 4, expiresAt: next.expiresAt, sourceDigest: next.projectionSha256,
+    tombstonesSha256: migrationDigest(denied), visibleIdentitySha256: d1Receipt.visibleIdentitySha256,
+    artifacts: { d1: migrationDigest(d1Receipt), static: migrationDigest(files) } };
+  const generation = migrationDigest(manifest);
+  const input = { plan: { generation, manifest, manifestSha256: generation, expectedActive: active.generation }, active,
+    worker: next, d1Receipt, state, hashes: files, directory, window: { from, until },
+    source: { kind: "frozen-projection", complete: true, controlsSha256: next.sourceControlsSha256,
+      projectionSha256: next.projectionSha256, sealedAt: from },
+    routes: { origin, games: [{ id: visible, slug: "eligible", developer: "Studio", cover_image: "fixture" },
+      { id: denied[0], slug: "withdrawn" }] },
+    settings: { name: "verdictgames-offline-scoped-preview", assets: { run_worker_first: true, binding: "ASSETS", directory } },
+    canaries: { visible: ["/game/eligible", "/developers/studio"], denied: ["/game/withdrawn"] } };
+  const prepared = await prepareHostedGenerationCandidate(input);
+  assert.equal(prepared.successor.generation, generation);
+  assert.equal(prepared.successor.sitemapSha256, files["sitemap-catalogue.xml"]);
+  await assert.rejects(prepareHostedGenerationCandidate({ ...input, d1Receipt: { ...d1Receipt, projectionDigest: "wrong" } }), /exact staged D1 receipt/);
+  writeFileSync(join(directory, "sitemap-catalogue.xml"), "<urlset/>");
+  await assert.rejects(prepareHostedGenerationCandidate(input), /catalogue sitemap differs/);
+});
 
 function fixture(t, kind) {
   const database = new DatabaseSync(":memory:");
@@ -142,14 +189,18 @@ test("hosted REST adapters pin targets, refuse redirects and require exact meter
       result: [{ rate_plan: { id: "workers-free-fixture" }, state: "Provisioned", price: 0 }] });
     if (url.pathname.endsWith("/graphql")) return Response.json({ data: { viewer: { accounts: [{ daily: [{ sum: { rowsRead: 45, rowsWritten: 10 } }] }] } } },
       { headers: { date: new Date(instant).toUTCString() } });
-    return Response.json({ deploymentId: active.routingVersion, projectId: "prj_fixture" });
+    if (url.pathname.endsWith("/aliases")) {
+      return Response.json({ aliases: [{ alias: "www.verdict.games" }, { alias: "verdict.games" }] });
+    }
+    return Response.json({ id: active.routingVersion, project: { id: "prj_fixture" }, target: "production", readyState: "READY" });
   };
   const d1 = createPublicationD1({ accountId, databaseId, readToken: "read-fixture", writeToken: "write-fixture", send: fetchFixture });
   assert.deepEqual(await d1.prepare("SELECT found").bind().first(), { found: 1 });
   assert.match(seen[0][2], /read-fixture/);
   await d1.prepare("UPDATE fixture SET column=1").bind().first();
   assert.match(seen[1][2], /write-fixture/);
-  assert.equal(await verifyPublicationRouting({ vercelProjectId: "prj_fixture" }, { vercelToken: "route-fixture" }, active, fetchFixture), active.routingVersion);
+  assert.equal(await verifyPublicationRouting({ vercelProjectId: "prj_fixture", vercelTeamId: "team_fixture" },
+    "route-fixture", active, fetchFixture), active.routingVersion);
   const args = { accountId, analyticsToken: "analytics-fixture", billingToken: "bill-fixture", otherSubscriptionIds: ["r2_paid"],
     workersFreeProductId: "workers-free-fixture", send: fetchFixture, clock: () => instant };
   assert.equal((await readPublicationQuota(args)).rowsWritten, 10);
@@ -163,15 +214,59 @@ test("hosted REST adapters pin targets, refuse redirects and require exact meter
   assert.throws(() => publicationSourceAddress(`postgres://postgres:fixture@db.${ref}.supabase.co:5432/postgres`, ref), /restricted login/);
 });
 
+test("Vercel auth uses one short-lived read-only token for the single pinned project", async () => {
+  const config = { vercelIntegrationId: "oac_fixture", vercelInstallationId: "icfg_fixture",
+    vercelTeamId: "team_fixture", vercelProjectId: "prj_fixture" };
+  const clientSecret = "client-secret-fixture";
+  const accessToken = "installation-token-fixture";
+  const scopes = ["read:integration-configuration", "read:deployment", "read:project"];
+  let token = { access_token: accessToken, token_type: "Bearer", expires_in: 3600,
+    team_id: config.vercelTeamId, installation_id: config.vercelInstallationId, scope: scopes.join(" ") };
+  let installation = { id: config.vercelInstallationId, integrationId: config.vercelIntegrationId, ownerId: config.vercelTeamId,
+    projectSelection: "selected", projects: [config.vercelProjectId], scopes };
+  let aliases = [{ alias: "verdict.games" }, { alias: "www.verdict.games" }];
+  const send = async (url, options) => {
+    assert.equal(url.origin, "https://api.vercel.com");
+    assert.equal(options.redirect, "manual");
+    if (url.pathname === "/v2/oauth/access_token") {
+      assert.equal(options.method, "POST");
+      assert.equal(options.headers.Authorization, `Basic ${Buffer.from(`oac_fixture:${clientSecret}`).toString("base64")}`);
+      assert.deepEqual(Object.fromEntries(options.body), { grant_type: "client_credentials", installation_id: "icfg_fixture" });
+      return Response.json(token);
+    }
+    assert.equal(options.method, "GET");
+    assert.equal(options.headers.Authorization, `Bearer ${accessToken}`);
+    assert.equal(url.searchParams.get("teamId"), "team_fixture");
+    if (url.pathname === "/v1/integrations/configuration/icfg_fixture") return Response.json(installation);
+    if (url.pathname === `/v2/deployments/${active.routingVersion}/aliases`) return Response.json({ aliases });
+    assert.equal(url.pathname, `/v13/deployments/${active.routingVersion}`);
+    return Response.json({ id: active.routingVersion, project: { id: config.vercelProjectId }, target: "production", readyState: "READY" });
+  };
+  assert.equal(await readVercelPublicationToken(config, clientSecret, send), accessToken);
+  assert.equal(await verifyPublicationRouting(config, accessToken, active, send), active.routingVersion);
+  aliases = aliases.slice(0, 1);
+  await assert.rejects(verifyPublicationRouting(config, accessToken, active, send), /aliases differ/);
+  installation = { ...installation, projectSelection: "all" };
+  await assert.rejects(readVercelPublicationToken(config, clientSecret, send), /unexpected access/);
+  token = { ...token, scope: token.scope + " write:deployment" };
+  await assert.rejects(readVercelPublicationToken(config, clientSecret, send), /outside the pinned read-only installation/);
+  const redirect = async () => new Response(null, { status: 302 });
+  await assert.rejects(readVercelPublicationToken(config, clientSecret, redirect), /HTTP 302/);
+});
+
 test("a staged Worker must bind the exact certificate, asset and sitemap digests and visibility database", async () => {
   const plain = (name, text) => ({ name, text, type: "plain_text" });
   const bindings = [plain("PUBLIC_CATALOGUE_GENERATION", next.generation), plain("PUBLICATION_ASSET_SHA256", next.assetSha256),
     plain("PUBLICATION_SITEMAP_SHA256", next.sitemapSha256), plain("PUBLICATION_EXPIRES_AT", String(next.expiresAt)),
     plain("PUBLICATION_WORKER_FIRST", "1"), { name: "VISIBILITY", type: "d1", id: active.workerVersion },
     { name: "ASSETS", type: "assets" }];
-  const cloud = { readVersion: async () => ({ resources: { bindings, script: { etag: next.workerContentEtag, handlers: ["fetch"] } } }) };
+  const assets = { raw_run_worker_first: true, serve_directly: false };
+  const cloud = { readVersion: async () => ({ resources: { bindings, script: { etag: next.workerContentEtag, handlers: ["fetch"] },
+    script_runtime: { assets } } }) };
   assert.equal((await verifyStagedWorker(cloud, next, { visibilityDatabaseId: active.workerVersion }, () => instant)).workerFirst, true);
   await assert.rejects(verifyStagedWorker(cloud, next, { visibilityDatabaseId: next.workerVersion }), /bindings differ/);
+  assets.serve_directly = true;
+  await assert.rejects(verifyStagedWorker(cloud, next, { visibilityDatabaseId: active.workerVersion }), /bindings differ/);
 });
 
 test("frozen source checks use one bounded read-only catalogue transaction and reject a changed control stamp", async () => {

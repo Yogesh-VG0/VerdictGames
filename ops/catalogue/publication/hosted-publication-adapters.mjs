@@ -143,20 +143,65 @@ export async function verifyStagedWorker(cloud, version, config, clock = Date.no
     text("PUBLICATION_SITEMAP_SHA256") === version.sitemapSha256 &&
     text("PUBLICATION_EXPIRES_AT") === String(version.expiresAt) &&
     text("PUBLICATION_WORKER_FIRST") === "1" && bindings.VISIBILITY?.type === "d1" &&
-    bindings.VISIBILITY.id === config.visibilityDatabaseId && bindings.ASSETS?.type === "assets",
+    bindings.VISIBILITY.id === config.visibilityDatabaseId && bindings.ASSETS?.type === "assets" &&
+    resources.script_runtime?.assets?.raw_run_worker_first === true &&
+    resources.script_runtime.assets.serve_directly === false,
   "Staged Worker bindings differ from the uploaded, certified serving bundle");
   return { checkedAt: clock(), ...version, workerFirst: true };
 }
 
-export async function verifyPublicationRouting(config, secrets, release, send = fetch) {
-  const aliases = await Promise.all(["www.verdict.games", "verdict.games"].map(domain => {
-    const url = new URL(`https://api.vercel.com/v4/aliases/${domain}`);
-    if (config.vercelTeamId) url.searchParams.set("teamId", config.vercelTeamId);
-    return providerJson(send, url, secrets.vercelToken, null, "Vercel alias");
+const vercelReadScopes = new Set(["read:integration-configuration", "read:deployment", "read:project"]);
+
+export async function readVercelPublicationToken(config, clientSecret, send = fetch) {
+  const { vercelIntegrationId, vercelInstallationId, vercelTeamId, vercelProjectId } = config;
+  assert.ok(/^oac_[a-zA-Z0-9]+$/.test(vercelIntegrationId ?? "") && /^icfg_[a-zA-Z0-9]+$/.test(vercelInstallationId ?? "") &&
+    /^team_[a-zA-Z0-9]+$/.test(vercelTeamId ?? "") && /^prj_[a-zA-Z0-9]+$/.test(vercelProjectId ?? "") && clientSecret?.trim(),
+  "Protected Vercel integration configuration is incomplete");
+  const credentials = Buffer.from(`${vercelIntegrationId}:${clientSecret.trim()}`).toString("base64");
+  const response = await send(new URL("https://api.vercel.com/v2/oauth/access_token"), {
+    method: "POST",
+    redirect: "manual",
+    signal: AbortSignal.timeout(8_000),
+    headers: { Authorization: `Basic ${credentials}`, "Content-Type": "application/x-www-form-urlencoded", Accept: "application/json" },
+    body: new URLSearchParams({ grant_type: "client_credentials", installation_id: vercelInstallationId }),
+  });
+  if (!response.ok) {
+    await response.body?.cancel();
+    throw new Error(`Vercel integration token returned HTTP ${response.status}`);
+  }
+  const token = await response.json();
+  const scopes = typeof token.scope === "string" ? token.scope.trim().split(/[ ,]+/) : [];
+  assert.ok(typeof token.access_token === "string" && token.access_token.length > 0 && token.token_type?.toLowerCase() === "bearer" &&
+    token.installation_id === vercelInstallationId && token.team_id === vercelTeamId &&
+    Number.isSafeInteger(token.expires_in) && token.expires_in >= 300 && token.expires_in <= 3600 &&
+    scopes.every(scope => vercelReadScopes.has(scope)) && scopes.includes("read:deployment") && scopes.includes("read:project"),
+  "Vercel issued a token outside the pinned read-only installation");
+  const url = new URL(`https://api.vercel.com/v1/integrations/configuration/${vercelInstallationId}`);
+  url.searchParams.set("teamId", vercelTeamId);
+  const { value: installation } = await providerJson(send, url, token.access_token, null, "Vercel installation");
+  assert.ok(installation.id === vercelInstallationId && installation.integrationId === vercelIntegrationId &&
+    installation.ownerId === vercelTeamId && !installation.disabledAt && !installation.deletedAt &&
+    installation.projectSelection === "selected" && installation.projects?.length === 1 &&
+    installation.projects[0] === vercelProjectId && Array.isArray(installation.scopes) &&
+    installation.scopes.every(scope => vercelReadScopes.has(scope)),
+  "Vercel installation has unexpected access for the catalogue publisher");
+  return token.access_token;
+}
+
+export async function verifyPublicationRouting(config, vercelToken, release, send = fetch) {
+  assert.ok(/^dpl_[a-zA-Z0-9]+$/.test(release.routingVersion) && config.vercelProjectId && config.vercelTeamId,
+    "Missing pinned Vercel routing identity");
+  const id = release.routingVersion;
+  const [deployment, aliases] = await Promise.all([`/v13/deployments/${id}`, `/v2/deployments/${id}/aliases`].map(path => {
+    const url = new URL(path, "https://api.vercel.com");
+    url.searchParams.set("teamId", config.vercelTeamId);
+    return providerJson(send, url, vercelToken, null, "Vercel routing readback").then(result => result.value);
   }));
-  assert.ok(aliases.every(({ value }) => value.deploymentId === release.routingVersion && value.projectId === config.vercelProjectId),
+  assert.ok(deployment.id === id && deployment.project?.id === config.vercelProjectId &&
+    deployment.target === "production" && deployment.readyState === "READY" && Array.isArray(aliases.aliases) &&
+    ["www.verdict.games", "verdict.games"].every(domain => aliases.aliases.some(alias => alias.alias === domain)),
     "Production aliases differ from the pinned route release");
-  return release.routingVersion;
+  return id;
 }
 
 export function publicationCanaries(config, canaries, send = fetch) {
