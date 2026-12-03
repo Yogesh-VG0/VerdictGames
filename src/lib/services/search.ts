@@ -340,8 +340,7 @@ async function fetchSearchResults(state: SearchGamesState,poolOnly=false): Promi
   const filteredTotal = rows.length;
 
   if (poolOnly) return {
-    ids: rows.map(row => row.id), totalIsExact,
-    ...(isTrendingSort ? { observedAt: observedNow } : {}),
+    ids: rows.map(row => row.id), totalIsExact, observedAt: observedNow,
     ...(isUpcoming ? { cards: rows.map(row => projectBrowseCard(row, sort, observedNow)) } : {}),
   };
   rows = rows.slice(start, start + SEARCH_PAGE_SIZE);
@@ -437,6 +436,15 @@ const readRankedBrowsePool = unstable_cache(async (sort: SearchGamesState['sort'
   if (!['relevance','newest','upcoming','recently-added','top-rated','trending'].includes(sort)) throw new Error('Invalid public browse sort');
   return readSharedBrowsePool({ query: '', platform: 'All', genre: '', year: '', monetization: 'All', sort, page: 1 }, window);
 }, ['public-browse-ranked-ids-v15'], { revalidate: SEARCH_REVALIDATE_SECONDS, tags: ['public-search'] });
+
+export async function readPublicationBrowseOrder(sort: 'newest' | 'top-rated') {
+  const { ids, totalIsExact, observedAt } = await readRankedBrowsePool(sort);
+  const now = Date.now();
+  if (!observedAt || observedAt > now || now - observedAt > 15 * 60_000) {
+    throw new Error('The incumbent Browse cohort is stale');
+  }
+  return { sort, ids, totalIsExact, observedAt };
+}
 
 function browseFreshnessWindow(sort: SearchGamesState['sort']): number | undefined {
   // Next can return stale data during background revalidation. A new key

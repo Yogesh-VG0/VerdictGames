@@ -25,8 +25,9 @@ async function readRollingBrowse(env, sort, page, requested, grant) {
   if (!result.success || !row?.mode || !digest.test(row.generation) || !digest.test(row.certificate) ||
       !Number.isSafeInteger(row.expires_at)) return fail(503);
   if (requested && row.generation !== requested) return fail(409);
-  const { total, exact } = JSON.parse(row.mode);
-  if (!Number.isSafeInteger(total) || total < 0 || typeof exact !== 'boolean') return fail(503);
+  const { total, exact, qualified } = JSON.parse(row.mode);
+  if (!Number.isSafeInteger(total) || total < 0 || typeof exact !== 'boolean' ||
+      (extraSorts.has(sort) && qualified !== true)) return fail(503);
   const beyond = (page - 1) * 25 >= total;
   const body = beyond ? JSON.stringify({ success: true, data: { items: [], total, page, pageSize: 25, totalIsExact: exact, hasMore: false } }) : row.body;
   if (typeof body !== 'string' || !await visibilityPermitsServing(env.VISIBILITY, row.certificate, row.certificate) ||

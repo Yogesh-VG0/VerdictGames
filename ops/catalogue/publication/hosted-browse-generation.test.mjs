@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';
 import { test } from 'node:test';
 import worker from '../edge/precomputed-browse-worker.mjs';
-import { publishHostedBrowse } from './hosted-browse-generation.mjs';
+import { createBrowseOrderReader, publishHostedBrowse } from './hosted-browse-generation.mjs';
 
 test('publishes a verified release, rolls the lease forward and rejects a changed visibility certificate', async t => {
   const storage = new DatabaseSync(':memory:');
@@ -23,7 +23,7 @@ test('publishes a verified release, rolls the lease forward and rejects a change
   const options = { db, readFence: async () => ({ generation, epoch: 0, denied: [] }),
     quota: async () => ({ plan: 'free', scope: 'account' }),
     hold: async ({ batchSha256, writes }) => healthy ? { batchSha256, rows: writes, deadline: Date.now() + 60_000 } : null,
-    rank: games => ['relevance', 'recently-added'].map(sort => ({ sort, identities: games, exact: true })) };
+    rank: games => ['relevance', 'recently-added', 'newest', 'top-rated'].map(sort => ({ sort, identities: games, exact: true })) };
   const checked = await publishHostedBrowse({ ...options, apply: false });
   assert.equal(checked.outcome, 'browse-generation-verified');
   assert.equal(storage.prepare("SELECT count(*) AS count FROM sqlite_master WHERE name = 'browse_release'").get().count, 0);
@@ -33,11 +33,11 @@ test('publishes a verified release, rolls the lease forward and rejects a change
   const rate = { limit: async () => ({ success: true }) };
   const origin = 'https://browse.account.workers.dev';
   const key = 'c'.repeat(64);
-  const bind = { BROWSE_ROLLING: '1', CATALOGUE_SERVICE_ORIGIN: origin, PROBE_KEY: key, CATALOGUE: db,
+  const bind = { BROWSE_ROLLING: '1', BROWSE_EXTENDED: '1', CATALOGUE_SERVICE_ORIGIN: origin, PROBE_KEY: key, CATALOGUE: db,
     CATALOGUE_BURST: rate, CATALOGUE_CLIENT_BURST: rate, VISIBILITY: { prepare: () => ({ bind: certificate => ({
       first: async () => certificate === generation ? { permitted: 1 } : null,
     }) }) }, READ_ADMISSION: { getByName: () => ({ reserve: async (_lane, startOfDay) => ({ ok: true, start: startOfDay, hold: 1000 }) }) } };
-  const read = (page, expected) => worker.fetch(new Request(`${origin}/api/internal/catalogue?sort=recently-added&page=${page}`, {
+  const read = (page, expected, sort = 'recently-added') => worker.fetch(new Request(`${origin}/api/internal/catalogue?sort=${sort}&page=${page}`, {
     headers: { Authorization: `Bearer ${key}`, ...(expected && { 'X-Verdict-Catalogue-Generation': expected }) },
   }), bind);
   const live = await read(1, first.generation);
@@ -45,18 +45,42 @@ test('publishes a verified release, rolls the lease forward and rejects a change
   assert.equal(live.headers.get('x-verdict-catalogue-expires'), String(first.expiresAt));
   assert.deepEqual((await live.json()).data.items, [identity]);
   assert.deepEqual((await (await read(2)).json()).data.items, []);
+  assert.equal((await read(1, null, 'newest')).status, 503);
+
+  const validOrder = async sort => ({ sort, observedAt: Date.now(), ids: [id], totalIsExact: true });
+  const staleOrder = async sort => ({ ...await validOrder(sort), observedAt: Date.now() - 16 * 60_000 });
+  await assert.rejects(publishHostedBrowse({ ...options, apply: false, readOrder: staleOrder }), /stale or inconsistent/);
+  assert.equal((await publishHostedBrowse({ ...options, apply: true, readOrder: staleOrder })).outcome, 'browse-extra-deferred');
+  const qualified = await publishHostedBrowse({ ...options, apply: true, readOrder: validOrder });
+  assert.equal(qualified.modes.newest.qualified, true);
+  assert.equal((await read(1, qualified.generation, 'newest')).status, 200);
 
   generation = 'b'.repeat(64);
   assert.equal((await read(1)).status, 503);
   t.mock.timers.tick(6 * 3_600_000);
   healthy = false;
   await assert.rejects(publishHostedBrowse({ ...options, apply: true }), /write hold unavailable/);
-  assert.equal(storage.prepare('SELECT generation FROM browse_release WHERE slot=1').get().generation, first.generation);
+  assert.equal(storage.prepare('SELECT generation FROM browse_release WHERE slot=1').get().generation, qualified.generation);
   healthy = true;
   const successor = await publishHostedBrowse({ ...options, apply: true });
   assert.ok(successor.expiresAt > first.expiresAt);
   assert.equal((await read(1, first.generation)).status, 409);
   assert.equal((await read(1, successor.generation)).status, 200);
+  const retained = storage.prepare('SELECT DISTINCT generation FROM browse_release_page').all().map(row => row.generation);
+  assert.deepEqual(new Set(retained), new Set([qualified.generation, successor.generation]));
   t.mock.timers.tick(24 * 3_600_000);
   assert.equal((await read(1)).status, 503);
+});
+
+test('reads the canonical protected Browse adapter without following redirects or accepting cacheable responses', async () => {
+  const key = 'b'.repeat(64);
+  const success = createBrowseOrderReader(key, async (url, options) => {
+    assert.equal(url, 'https://www.verdict.games/api/internal/catalogue-browse-order?sort=newest');
+    assert.equal(options.redirect, 'manual');
+    assert.equal(options.headers.Authorization, `Bearer ${key}`);
+    return Response.json({ success: true, data: { sort: 'newest' } }, { headers: { 'Cache-Control': 'private, no-store' } });
+  });
+  assert.deepEqual(await success('newest'), { sort: 'newest' });
+  const cached = createBrowseOrderReader(key, async () => Response.json({ success: true }));
+  await assert.rejects(cached('top-rated'), /source did not verify/);
 });
