@@ -5,6 +5,7 @@ import { discoverIgdbDirect, ingestGameDirect } from './lib/ingest-pipeline.mjs'
 import { rawgFetchJson } from './lib/rawg-client.mjs';
 import { selectEssentialDiscoveryGames } from './lib/essential-discovery.mjs';
 import { isPublicRawgContentAllowed } from '../src/lib/utils/public-safety.mjs';
+import { pickNewIdentityCandidate } from './lib/qualified-discovery-identity.mjs';
 
 const mode = process.argv[2];
 const jobs = { upcoming: 'refresh-upcoming-snapshot', popular: 'discover-steam-popular', deep: 'discover-games-deep' };
@@ -88,6 +89,20 @@ try {
           console.warn('::warning title=Catalogue discovery deferred::The prior candidate review remains in place.');
         }
       } : undefined);
+      let qualifiedIdentity;
+      if (process.env.CATALOGUE_HOSTED_DISCOVERY_ENRICH_ENABLED === 'true') {
+        const candidate = pickNewIdentityCandidate(proposal, process.env.CATALOGUE_DISCOVERY_PRIORITY_SLUG);
+        if (candidate) {
+          try {
+            const checked = await ingestGameDirect(sql, candidate.title, { expectedSlug: candidate.slug,
+              expectedRawgId: candidate.providerId, discoveryCandidate: candidate });
+            if (checked?.state === 'qualified-private-proposal') qualifiedIdentity = checked;
+          } catch (error) {
+            if (isInfrastructureDbError(error)) throw error;
+            console.warn('::warning title=Discovery enrichment deferred::A provider returned incomplete identity evidence.');
+          }
+        }
+      }
       const rankings = process.env.CATALOGUE_HOSTED_COMMUNITY_RANKINGS === 'true' ? await refreshCommunitySnapshots(sql, true) : [];
       const published = rankings.filter(result => result.ok);
       await finishRun(sql, run.id, { rows_scanned: count + published.reduce((sum, result) => sum + result.rows, 0),
@@ -95,6 +110,7 @@ try {
         metadata: { snapshot_rows: count, community_rankings: rankings, ...(stageDiscovery && {
           proposal_status: proposal ? 'persisted' : 'deferred', proposed_games: proposal?.candidates.length ?? 0,
           ...(proposal && { discovery_proposal: proposal }),
+          ...(qualifiedIdentity && { qualified_identity: qualifiedIdentity }),
         }) }, strict: true });
     } else if (mode === 'deep' && process.env.DISCOVERY_PROVIDER === 'igdb') {
       const fallback = await discoverIgdbDirect(sql, { limit: 8 });
