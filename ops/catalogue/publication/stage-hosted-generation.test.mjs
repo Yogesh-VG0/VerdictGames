@@ -1,0 +1,103 @@
+import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
+import { mkdtempSync, rmdirSync, unlinkSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { test } from "node:test";
+import { createPublicationUploadManifest, stageHostedGeneration } from "./stage-hosted-generation.mjs";
+import { validPublicationAssetPath } from "./plan-catalogue-generation.mjs";
+import { migrationDigest } from "./reconcile-current-data.mjs";
+
+const digest = bytes => createHash("sha256").update(bytes).digest("hex");
+const original = "09c5f36d-3f19-4fd4-b314-bcd5e6ce1544";
+const successor = "cf652ba6-5360-4b95-86dc-c2d136d67c4d";
+const config = { accountId: "a".repeat(32), visibilityDatabaseId: "202bc2c1-88b8-4bf1-96f6-fadbd1ca3274",
+  workerName: "verdictgames-offline-scoped-preview" };
+const release = { generation: "b".repeat(64), assetSha256: "c".repeat(64), sitemapSha256: "d".repeat(64), expiresAt: 10_000 };
+const asset = { bytes: Buffer.from("<html>Verified release</html>"), file: "index.html" };
+const staticFile = "sitemap.xml";
+const sitemap = Buffer.from("<urlset />");
+const bundle = Buffer.from("export default { fetch: () => new Response('test') };");
+
+function fixture(t) {
+  const directory = mkdtempSync(join(tmpdir(), "verdict-staged-release-"));
+  t.after(() => { unlinkSync(join(directory, asset.file)); unlinkSync(join(directory, staticFile)); rmdirSync(directory); });
+  writeFileSync(join(directory, asset.file), asset.bytes);
+  writeFileSync(join(directory, staticFile), sitemap);
+  const hashes = { [asset.file]: digest(asset.bytes), [staticFile]: digest(sitemap) };
+  const active = { workerVersion: original, generation: "8".repeat(64), assetSha256: "9".repeat(64) };
+  const worker = metadata => ({ resources: { script: { etag: digest(bundle), handlers: ["fetch"] },
+    script_runtime: { assets: { raw_run_worker_first: true, serve_directly: false, html_handling: "none", base_path: "/" },
+      usage_model: "standard", compatibility_date: "2026-12-02" }, bindings: [
+      { type: "d1", name: "VISIBILITY", id: config.visibilityDatabaseId }, { type: "assets", name: "ASSETS" },
+      { type: "secret_text", name: "SCOPED_SITEMAP_PUBLIC_API_KEY" },
+      ...Object.entries(metadata).map(([name, text]) => ({ name, type: "plain_text", text })),
+    ] } });
+  let publishedBindings;
+  let newest = original;
+  const cloud = { readVersion: async version => version === original ? worker({ PUBLICATION_WORKER_FIRST: "1",
+    PUBLIC_CATALOGUE_GENERATION: active.generation, PUBLICATION_EXPIRES_AT: "5000", PUBLICATION_ASSET_SHA256: active.assetSha256,
+    PUBLICATION_SITEMAP_SHA256: "7".repeat(64) }) : publishedBindings,
+  readDeployment: async () => original, readLatestVersion: async () => newest };
+  const reply = (result, status = 200) => Response.json({ success: true, result }, { status });
+  const requests = [];
+  const options = { config, cloud, writeToken: "fixture".repeat(4), active,
+    release: { ...release, assetSha256: migrationDigest(hashes) }, directory, hashes, bundle,
+    bundleSha256: digest(bundle), deadline: 5000, clock: () => 1,
+    async send(url, { body, method, redirect }) {
+      requests.push(url);
+      assert.equal(method, "POST");
+      assert.equal(redirect, "manual");
+      if (url.endsWith("assets-upload-session")) {
+        const { manifest } = JSON.parse(body);
+        assert.deepEqual(Object.keys(manifest), ["/index.html", "/sitemap.xml"]);
+        return reply({ jwt: "temporary.upload.fixture", buckets: [[manifest["/index.html"].hash]] });
+      }
+      if (url.endsWith("assets/upload?base64=true")) {
+        assert.deepEqual(Buffer.from(await [...body.values()][0].text(), "base64"), asset.bytes);
+        return reply({ jwt: "staged.completion.fixture" }, 201);
+      }
+      assert.ok(url.endsWith("versions?bindings_inherit=strict"));
+      const metadata = JSON.parse(body.get("metadata"));
+      assert.equal(metadata.assets.jwt, "staged.completion.fixture");
+      assert.equal(metadata.assets.config.run_worker_first, true);
+      assert.deepEqual(metadata.bindings.find(binding => binding.name === "SCOPED_SITEMAP_PUBLIC_API_KEY"),
+        { type: "inherit", name: "SCOPED_SITEMAP_PUBLIC_API_KEY" });
+      assert.deepEqual(Buffer.from(await body.get(metadata.main_module).arrayBuffer()), bundle);
+      publishedBindings = worker(Object.fromEntries(metadata.bindings.filter(binding => binding.type === "plain_text")
+        .map(({ name, text }) => [name, text])));
+      newest = successor;
+      return reply({ id: successor });
+    },
+  };
+  return { options, requests };
+}
+
+test("stages a complete manifest and transfers only the changed bytes the provider requests", async t => {
+  const { options, requests } = fixture(t);
+  const result = await stageHostedGeneration(options);
+  assert.equal(result.successor.workerVersion, successor);
+  assert.deepEqual([result.files, result.uploaded, result.transferredBytes], [2, 1, asset.bytes.length]);
+  assert.equal(requests.length, 3);
+  assert.equal(await options.cloud.readDeployment(), original);
+});
+
+test("rejects changed files and intervening uploads before any provider mutation", async t => {
+  const { options, requests } = fixture(t);
+  assert.throws(() => createPublicationUploadManifest(options.directory, { "../index.html": digest(asset.bytes) }), /path or digest/);
+  await assert.rejects(stageHostedGeneration({ ...options, hashes: { [asset.file]: "0".repeat(64) } }), /Asset inventory differs/);
+  writeFileSync(join(options.directory, asset.file), "changed after inspection");
+  await assert.rejects(stageHostedGeneration(options), /asset bytes changed/);
+  writeFileSync(join(options.directory, asset.file), asset.bytes);
+  await assert.rejects(stageHostedGeneration({ ...options,
+    cloud: { ...options.cloud, readLatestVersion: async () => successor } }), /moved before staging/);
+  assert.deepEqual(requests, []);
+});
+
+test("accepts the exact Next.js dynamic-route chunk names used by the current static export", () => {
+  for (const route of ["game", "developers"]) {
+    assert.equal(validPublicationAssetPath(`_next/static/chunks/app/${route}/[slug]/page-06af18bc4022714f.js`), true);
+  }
+  assert.equal(validPublicationAssetPath("game/[slug]/page-06af18bc4022714f.js"), false);
+  assert.equal(validPublicationAssetPath("_next/static/chunks/app/game/[slug]/../page-06af18bc4022714f.js"), false);
+});

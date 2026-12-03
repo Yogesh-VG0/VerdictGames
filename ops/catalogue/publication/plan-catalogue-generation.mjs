@@ -5,11 +5,16 @@ import { migrationDigest, reconcileMigration } from "./reconcile-current-data.mj
 
 const sha = /^[a-f0-9]{64}$/;
 
+export function validPublicationAssetPath(path) {
+  if (/^_next\/static\/chunks\/app\/(?:game|developers)\/\[slug\]\/page-[a-f0-9]+\.js$/.test(path)) return true;
+  return /^[a-zA-Z0-9_.-]+(?:\/[a-zA-Z0-9_.-]+)*$/.test(path) &&
+    path.split("/").every(part => part !== "." && part !== "..");
+}
+
 function files(value) {
   assert.ok(value && typeof value === "object" && !Array.isArray(value));
   for (const [key, hash] of Object.entries(value)) {
-    assert.ok(/^[a-zA-Z0-9_.-]+(?:\/[a-zA-Z0-9_.-]+)*$/.test(key) &&
-      key.split("/").every(part => part !== "." && part !== "..") && sha.test(hash), "Invalid immutable artifact");
+    assert.ok(validPublicationAssetPath(key) && sha.test(hash), "Invalid immutable artifact");
   }
   return value;
 }

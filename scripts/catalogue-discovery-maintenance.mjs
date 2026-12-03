@@ -1,6 +1,6 @@
 import { connectDb, closeDb } from './lib/db-connect.mjs';
 import { acquireLock, releaseLock, startRun, finishRun, isInfrastructureDbError } from './lib/scheduler-logger.mjs';
-import { refreshCommunitySnapshots, refreshDiscoverySnapshot } from './lib/discovery-snapshot.mjs';
+import { refreshCommunitySnapshots, refreshDiscoverySnapshot, stageCatalogueDiscovery } from './lib/discovery-snapshot.mjs';
 import { discoverIgdbDirect, ingestGameDirect } from './lib/ingest-pipeline.mjs';
 import { rawgFetchJson } from './lib/rawg-client.mjs';
 import { selectEssentialDiscoveryGames } from './lib/essential-discovery.mjs';
@@ -79,11 +79,22 @@ try {
   if (locked) {
     run = await startRun(sql, job);
     if (mode === 'upcoming') {
-      const count = await refreshDiscoverySnapshot(sql);
+      const stageDiscovery = process.env.CATALOGUE_HOSTED_DISCOVERY_CANDIDATES === 'true';
+      let candidates;
+      const count = await refreshDiscoverySnapshot(sql, stageDiscovery ? async snapshot => {
+        try {
+          candidates = await stageCatalogueDiscovery(sql, snapshot);
+        } catch {
+          console.warn('::warning title=Catalogue discovery deferred::The prior candidate review remains in place.');
+        }
+      } : undefined);
       const rankings = process.env.CATALOGUE_HOSTED_COMMUNITY_RANKINGS === 'true' ? await refreshCommunitySnapshots(sql, true) : [];
       const published = rankings.filter(result => result.ok);
       await finishRun(sql, run.id, { rows_scanned: count + published.reduce((sum, result) => sum + result.rows, 0),
-        rows_updated: 1 + published.length, metadata: { snapshot_rows: count, community_rankings: rankings }, strict: true });
+        rows_updated: 1 + published.length + Number(candidates !== undefined),
+        metadata: { snapshot_rows: count, community_rankings: rankings, ...(stageDiscovery && {
+          proposal_status: candidates === undefined ? 'deferred' : 'persisted', proposed_games: candidates ?? 0,
+        }) }, strict: true });
     } else if (mode === 'deep' && process.env.DISCOVERY_PROVIDER === 'igdb') {
       const fallback = await discoverIgdbDirect(sql, { limit: 8 });
       await finishRun(sql, run.id, {
