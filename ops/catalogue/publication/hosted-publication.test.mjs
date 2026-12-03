@@ -192,15 +192,16 @@ test("hosted REST adapters pin targets, refuse redirects and require exact meter
     if (url.pathname.endsWith("/aliases")) {
       return Response.json({ aliases: [{ alias: "www.verdict.games" }, { alias: "verdict.games" }] });
     }
-    return Response.json({ id: active.routingVersion, project: { id: "prj_fixture" }, target: "production", readyState: "READY" });
+    return Response.json({ id: active.routingVersion, url: "fixture.vercel.app",
+      project: { id: "prj_fixture" }, target: "production", readyState: "READY" });
   };
   const d1 = createPublicationD1({ accountId, databaseId, readToken: "read-fixture", writeToken: "write-fixture", send: fetchFixture });
   assert.deepEqual(await d1.prepare("SELECT found").bind().first(), { found: 1 });
   assert.match(seen[0][2], /read-fixture/);
   await d1.prepare("UPDATE fixture SET column=1").bind().first();
   assert.match(seen[1][2], /write-fixture/);
-  assert.equal(await verifyPublicationRouting({ vercelProjectId: "prj_fixture", vercelTeamId: "team_fixture" },
-    "route-fixture", active, fetchFixture), active.routingVersion);
+  assert.deepEqual(await verifyPublicationRouting({ vercelProjectId: "prj_fixture", vercelTeamId: "team_fixture" },
+    "route-fixture", active, fetchFixture), { routingVersion: active.routingVersion, origin: "https://fixture.vercel.app" });
   const args = { accountId, analyticsToken: "analytics-fixture", billingToken: "bill-fixture", otherSubscriptionIds: ["r2_paid"],
     workersFreeProductId: "workers-free-fixture", send: fetchFixture, clock: () => instant };
   assert.equal((await readPublicationQuota(args)).rowsWritten, 10);
@@ -239,11 +240,13 @@ test("Vercel auth uses one short-lived read-only token for the single pinned pro
     assert.equal(url.searchParams.get("teamId"), "team_fixture");
     if (url.pathname === "/v1/integrations/configuration/icfg_fixture") return Response.json(installation);
     if (url.pathname === `/v2/deployments/${active.routingVersion}/aliases`) return Response.json({ aliases });
-    assert.equal(url.pathname, `/v13/deployments/${active.routingVersion}`);
-    return Response.json({ id: active.routingVersion, project: { id: config.vercelProjectId }, target: "production", readyState: "READY" });
+    assert.ok(["/v13/deployments/www.verdict.games", "/v13/deployments/verdict.games"].includes(url.pathname));
+    return Response.json({ id: active.routingVersion, url: "fixture.vercel.app",
+      project: { id: config.vercelProjectId }, target: "production", readyState: "READY" });
   };
   assert.equal(await readVercelPublicationToken(config, clientSecret, send), accessToken);
-  assert.equal(await verifyPublicationRouting(config, accessToken, active, send), active.routingVersion);
+  assert.deepEqual(await verifyPublicationRouting(config, accessToken, active, send),
+    { routingVersion: active.routingVersion, origin: "https://fixture.vercel.app" });
   aliases = aliases.slice(0, 1);
   await assert.rejects(verifyPublicationRouting(config, accessToken, active, send), /aliases differ/);
   installation = { ...installation, projectSelection: "all" };
@@ -252,6 +255,31 @@ test("Vercel auth uses one short-lived read-only token for the single pinned pro
   await assert.rejects(readVercelPublicationToken(config, clientSecret, send), /outside the pinned read-only installation/);
   const redirect = async () => new Response(null, { status: 302 });
   await assert.rejects(readVercelPublicationToken(config, clientSecret, redirect), /HTTP 302/);
+});
+
+test("routing uses both live aliases and rejects split, preview, foreign and stale signed releases", async () => {
+  const config = { vercelTeamId: "team_fixture", vercelProjectId: "prj_fixture",
+    incumbentRoutingVersion: "dpl_staleRelease", vercelOrigin: "https://stale.vercel.app" };
+  const live = { id: "dpl_latestRelease", url: "latest.vercel.app", project: { id: config.vercelProjectId },
+    target: "production", readyState: "READY" };
+  let apex = live;
+  const send = async (url, options) => {
+    assert.equal(url.origin, "https://api.vercel.com");
+    assert.equal(url.searchParams.get("teamId"), config.vercelTeamId);
+    assert.equal(options.redirect, "manual");
+    if (url.pathname === "/v13/deployments/www.verdict.games") return Response.json(live);
+    if (url.pathname === "/v13/deployments/verdict.games") return Response.json(apex);
+    assert.equal(url.pathname, "/v2/deployments/dpl_latestRelease/aliases");
+    return Response.json({ aliases: [{ alias: "www.verdict.games" }, { alias: "verdict.games" }] });
+  };
+  assert.deepEqual(await verifyPublicationRouting(config, "fixture", undefined, send),
+    { routingVersion: live.id, origin: `https://${live.url}` });
+  await assert.rejects(verifyPublicationRouting(config, "fixture", active, send), /aliases differ/);
+  for (const change of [{ id: "dpl_splitRelease" }, { target: "preview" }, { readyState: "BUILDING" },
+    { project: { id: "prj_other" } }, { url: "latest.vercel.app.attacker.invalid" }]) {
+    apex = { ...live, ...change };
+    await assert.rejects(verifyPublicationRouting(config, "fixture", undefined, send), /aliases differ/);
+  }
 });
 
 test("a staged Worker must bind the exact certificate, asset and sitemap digests and visibility database", async () => {
@@ -301,7 +329,7 @@ test("production probes insist on denial through the edge, origin and bypass and
   let exposed = false;
   let protection = null;
   const called = [];
-  const contract = publicationCanaries({ workerOrigin: "https://fixture.workers.dev", vercelOrigin: "https://fixture.vercel.app" },
+  const contract = publicationCanaries({ workerOrigin: "https://fixture.workers.dev" }, { origin: "https://fixture.vercel.app" },
     { visible: ["/game/hades", "/developers/fixture"], denied: ["/game/private-fixture"] }, async (input, options) => {
       const url = new URL(input);
       called.push([url.hostname, url.search]);

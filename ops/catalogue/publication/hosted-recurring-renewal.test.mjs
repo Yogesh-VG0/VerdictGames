@@ -83,18 +83,25 @@ test("expiry preparation uploads a version only and requires consecutive asset a
 test("hosted renewal uses exact acceptance, current source proof and a durable quota hold", async () => {
   let accepted = { target: current, candidate_sha256: "signed-id", accepted_utc: "checked" };
   const calls = [];
+  const routingVersion = "dpl_currentLive";
   const args = { candidate, id: "signed-id", envelope: { signature: "queued-signature" }, clock,
     control: { prepare: () => ({ bind: () => ({ first: async () => accepted }) }) },
     hold: permit => ({ ...permit, rows: permit.writes, deadline: expiresAt }),
-    verifyActive: async proof => { assert.equal(proof.source, candidate.source); calls.push("source"); },
+    verifyActive: async proof => {
+      assert.equal(proof.source, candidate.source);
+      calls.push("source");
+      return routingVersion;
+    },
     stage: async (previous, newExpiry) => {
-      assert.equal(previous, active);
+      assert.deepEqual(previous, { ...active, routingVersion });
       calls.push("upload");
-      return { ...active, expiresAt: newExpiry, workerVersion: uploaded };
+      return { ...previous, expiresAt: newExpiry, workerVersion: uploaded };
     },
     enqueue: async (draft, expectedPrevious) => {
       assert.equal(expectedPrevious, "queued-signature");
       assert.equal(draft.successor.workerVersion, uploaded);
+      assert.equal(draft.active.routingVersion, routingVersion);
+      assert.equal(draft.successor.routingVersion, routingVersion);
       assert.equal(draft.source, candidate.source);
       return calls.push("enqueue");
     } };
@@ -103,6 +110,7 @@ test("hosted renewal uses exact acceptance, current source proof and a durable q
   await assert.rejects(prepareRecurringRenewal({ ...args, hold: () => null }), /outside its budget/);
   assert.deepEqual(calls.splice(0), ["source"]);
   await assert.rejects(prepareRecurringRenewal({ ...args, verifyActive: () => { throw new Error("controls drifted"); } }), /drifted/);
+  await assert.rejects(prepareRecurringRenewal({ ...args, verifyActive: () => null }), /verified live Vercel release/);
   assert.deepEqual(calls, []);
   accepted = { ...accepted, accepted_utc: null };
   await assert.rejects(prepareRecurringRenewal(args), /prior durable acceptance/);

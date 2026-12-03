@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { createWithdrawalLedger } from "../database/withdrawal-ledger.mjs";
-import { createPublicationD1, publicationCanaries, publicationSourceAddress, readPublicationQuota, readPublicationSourceControls, readVercelPublicationToken,
+import { checkPublicationSitemap, createPublicationD1, publicationCanaries, publicationSourceAddress, readPublicationQuota, readPublicationSourceControls, readVercelPublicationToken,
   verifyPublicationRouting, verifyPublicationSource, verifyStagedWorker } from "./hosted-publication-adapters.mjs";
 import { openHostedPublication, publicationSignature, runHostedPublication } from "./hosted-publication.mjs";
 import { createRenewalStager, prepareRecurringRenewal } from "./hosted-recurring-renewal.mjs";
@@ -30,7 +30,7 @@ async function openSource(config, env) {
 
 async function run(env, allowPreparation = true) {
   const mode = env.CATALOGUE_PUBLISHER_MODE;
-  assert.ok(["verify", "verify-config", "apply"].includes(mode) && env.GITHUB_ACTIONS === "true" &&
+  assert.ok(["verify", "verify-config", "verify-staged", "apply"].includes(mode) && env.GITHUB_ACTIONS === "true" &&
     env.GITHUB_REPOSITORY === "Yogesh-VG0/VerdictGames" && env.GITHUB_REF === "refs/heads/main" &&
     env.GITHUB_RUN_ATTEMPT === "1", "Publisher requires a first-attempt canonical hosted job");
   phase = "protected configuration";
@@ -47,23 +47,43 @@ async function run(env, allowPreparation = true) {
     workerToken: mode === "apply" ? env.CATALOGUE_PUBLISHER_WORKER_WRITE_TOKEN?.trim() : undefined, workerReadToken: readToken,
     ledgerReadToken: readToken });
   const quota = () => readPublicationQuota({ ...config, analyticsToken: readToken, billingToken: readToken });
-  if (mode === "verify-config") {
-    phase = "protected publisher credentials and pinned incumbent routing";
+  if (mode === "verify-config" || mode === "verify-staged") {
+    phase = "protected publisher credentials";
     const key = Buffer.from(env.CATALOGUE_PUBLISHER_SIGNING_KEY ?? "", "base64");
     try { publicationSignature("credential-format-check", key); } finally { key.fill(0); }
-    assert.ok(config.incumbentRoutingVersion?.startsWith("dpl_"), "Pinned Vercel deployment is missing");
     phase = "Vercel private integration readback";
     const vercelToken = await readVercelPublicationToken(config, env.CATALOGUE_PUBLISHER_VERCEL_CLIENT_SECRET);
     const sql = await openSource(config, env);
     try {
       phase = "protected publisher connection readback";
-      const [source, , certificate, usage] = await Promise.all([readPublicationSourceControls(sql),
-        verifyPublicationRouting(config, vercelToken,
-          { routingVersion: config.incumbentRoutingVersion }), cloud.readLedger(), quota()]);
+      const [source, routing, certificate, usage] = await Promise.all([readPublicationSourceControls(sql),
+        verifyPublicationRouting(config, vercelToken), cloud.readLedger(), quota()]);
       assert.ok(source.restricted && certificate.generation &&
         certificate.generation === certificate.manifestSha256 && certificate.pending === 0,
       "The protected source controls or visibility certificate did not verify");
-      return { outcome: "protected-read-connections-verified", accountWrites: usage.rowsWritten, epoch: certificate.epoch };
+      const proof = { routingVersion: routing.routingVersion, accountWrites: usage.rowsWritten, epoch: certificate.epoch };
+      if (mode === "verify-config") return { outcome: "protected-read-connections-verified", ...proof };
+      phase = "inactive Worker and live sitemap verification";
+      const input = env.CATALOGUE_PUBLISHER_STAGED_RELEASE;
+      assert.ok(input && input.length <= 1024, "An exact staged release receipt is required");
+      const staged = JSON.parse(input);
+      assert.ok(staged && Object.keys(staged).length === 7 &&
+        /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(staged.workerVersion ?? "") &&
+        ["generation", "workerContentEtag", "assetSha256", "sitemapSha256"].every(key => /^[0-9a-f]{64}$/.test(staged[key] ?? "")) &&
+        Number.isSafeInteger(staged.expiresAt) && staged.expiresAt > Date.now() &&
+        staged.generation === certificate.generation && staged.epoch === certificate.epoch,
+      "The inactive renewal receipt differs from the live visibility certificate");
+      const incumbent = await cloud.readDeployment();
+      assert.notEqual(incumbent, staged.workerVersion, "The supplied Worker version is already active");
+      const [, sitemap] = await Promise.all([verifyStagedWorker(cloud, staged, config), checkPublicationSitemap(staged)]);
+      const [checkedRouting, checkedWorker, checkedCertificate] = await Promise.all([
+        verifyPublicationRouting(config, vercelToken, routing), cloud.readDeployment(), cloud.readLedger(),
+      ]);
+      assert.ok(sitemap && checkedWorker === incumbent && checkedRouting.origin === routing.origin &&
+        checkedCertificate.generation === certificate.generation && checkedCertificate.manifestSha256 === certificate.manifestSha256 &&
+        checkedCertificate.epoch === certificate.epoch && checkedCertificate.pending === 0,
+      "The live sitemap, routing or visibility certificate drifted during inactive verification");
+      return { outcome: "inactive-renewal-verified", workerVersion: staged.workerVersion, ...proof };
     } finally {
       await sql.end({ timeout: 1 });
     }
@@ -95,18 +115,28 @@ async function run(env, allowPreparation = true) {
   const vercelToken = await readVercelPublicationToken(config, env.CATALOGUE_PUBLISHER_VERCEL_CLIENT_SECRET);
   const sql = await openSource(config, env);
   try {
-    const probes = publicationCanaries(config, candidate.canaries);
     const routing = release => verifyPublicationRouting(config, vercelToken, release);
+    async function checkRoutes(release, check) {
+      const before = await routing(release);
+      const result = await check(publicationCanaries(config, before, candidate.canaries));
+      assert.deepEqual(await routing(release), before, "Vercel routing changed during publication canaries");
+      return result;
+    }
     const evidence = {
       async read() {
-        const [current, source, staged, routingVersion, withdrawalPathsPassed, canonicalReadsPassed, state] = await Promise.all([
+        const [current, source, staged, routes, state] = await Promise.all([
           cloud.readLedger(), verifyPublicationSource(candidate, sql, control), verifyStagedWorker(cloud, successor, config),
-          routing(active), probes.checkDenials(), kind === "renewal" ? probes.checkVisible(active) : null, ledger.publicationState(),
+          checkRoutes(active, async probes => {
+            const [withdrawalPathsPassed, canonicalReadsPassed] = await Promise.all([
+              probes.checkDenials(), kind === "renewal" ? probes.checkVisible(active) : null,
+            ]);
+            return { withdrawalPathsPassed, canonicalReadsPassed };
+          }), ledger.publicationState(),
         ]);
         assert.deepEqual([...state.denied].sort(), [...candidate.denied].sort(), "Live deny inventory differs from signed candidate");
         assert.ok(state.epoch === current.epoch && state.pending === 0, "Visibility changed during preflight");
         return { ledger: current, source, staged, ingress: {
-          checkedAt: Date.now(), routingVersion, withdrawalPathsPassed, canonicalReadsPassed,
+          checkedAt: Date.now(), routingVersion: active.routingVersion, ...routes,
         } };
       },
       async verifyGeneration(_candidate, proofs) {
@@ -125,33 +155,35 @@ async function run(env, allowPreparation = true) {
         "Live D1 artifact does not match the certified generation");
       },
       async verifyProduction(release) {
-        const [routes, denials, sitemap, state] = await Promise.all([
-          probes.checkVisible(release), probes.checkDenials(), probes.checkSitemap(release), cloud.readLedger(), routing(release),
+        const [routes, state] = await Promise.all([
+          checkRoutes(release, async probes => (await Promise.all([
+            probes.checkVisible(release), probes.checkDenials(), probes.checkSitemap(release),
+          ])).every(Boolean)), cloud.readLedger(),
         ]);
-        return routes && denials && sitemap && state.epoch === release.epoch && state.generation === release.generation &&
+        return routes && state.epoch === release.epoch && state.generation === release.generation &&
           state.manifestSha256 === release.generation && state.pending === 0;
       },
-      async canRestoreWorker(release) {
-        const [sameRoute, denied] = await Promise.all([routing(release), probes.checkDenials()]);
-        return sameRoute === release.routingVersion && denied;
-      },
+      canRestoreWorker: release => checkRoutes(release, probes => probes.checkDenials()),
     };
     if (mode === "apply" && allowPreparation && env.CATALOGUE_AUTO_RENEWAL === "true" &&
         await cloud.readDeployment() === successor.workerVersion) {
       phase = "recurring renewal preparation";
       const prepared = await prepareRecurringRenewal({ candidate, id, envelope: queued, control, hold,
         verifyActive: async proof => {
+          const { routingVersion } = await routing();
           const [source, , production, state] = await Promise.all([
             verifyPublicationSource(proof, sql, control), verifyStagedWorker(cloud, successor, config),
-            evidence.verifyProduction(successor), ledger.publicationState(),
+            evidence.verifyProduction({ ...successor, routingVersion }), ledger.publicationState(),
           ]);
           assert.ok(source.restrictionsActive && production && state.pending === 0 &&
             state.epoch === successor.epoch && migrationDigest([...state.denied].sort()) === migrationDigest([...proof.denied].sort()),
           "The accepted catalogue or withdrawal fence changed before recurring renewal");
+          return routingVersion;
         },
         stage: (release, expiresAt) => createRenewalStager({ accountId, workerName, readToken,
           writeToken: env.CATALOGUE_PUBLISHER_WORKER_WRITE_TOKEN?.trim(), cloud })(release, expiresAt),
         enqueue: async (draft, expectedPrevious) => {
+          await routing(draft.active);
           const body = JSON.stringify(draft);
           const signingKey = Buffer.from(env.CATALOGUE_PUBLISHER_SIGNING_KEY ?? "", "base64");
           try {

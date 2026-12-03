@@ -6,6 +6,9 @@ import { validSourceBinding, verifyDirtyPublicationSource } from "./read-dirty-p
 
 const uuid = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
 const canonicalOrigin = "https://www.verdict.games";
+const productionAliases = ["www.verdict.games", "verdict.games"];
+const deploymentId = /^dpl_[a-zA-Z0-9]{6,}$/;
+const deploymentHost = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.vercel\.app$/;
 const cfRoot = "https://api.cloudflare.com/client/v4";
 const sourceAddress = /^[a-z0-9]{20}$/;
 
@@ -189,23 +192,49 @@ export async function readVercelPublicationToken(config, clientSecret, send = fe
 }
 
 export async function verifyPublicationRouting(config, vercelToken, release, send = fetch) {
-  assert.ok(/^dpl_[a-zA-Z0-9]+$/.test(release.routingVersion) && config.vercelProjectId && config.vercelTeamId,
-    "Missing pinned Vercel routing identity");
-  const id = release.routingVersion;
-  const [deployment, aliases] = await Promise.all([`/v13/deployments/${id}`, `/v2/deployments/${id}/aliases`].map(path => {
+  assert.ok(/^prj_[a-zA-Z0-9]+$/.test(config.vercelProjectId ?? "") && /^team_[a-zA-Z0-9]+$/.test(config.vercelTeamId ?? "") &&
+    (release === undefined || deploymentId.test(release.routingVersion)), "Missing pinned Vercel routing identity");
+  async function read(path) {
     const url = new URL(path, "https://api.vercel.com");
     url.searchParams.set("teamId", config.vercelTeamId);
-    return providerJson(send, url, vercelToken, null, "Vercel routing readback").then(result => result.value);
-  }));
-  assert.ok(deployment.id === id && deployment.project?.id === config.vercelProjectId &&
-    deployment.target === "production" && deployment.readyState === "READY" && Array.isArray(aliases.aliases) &&
-    ["www.verdict.games", "verdict.games"].every(domain => aliases.aliases.some(alias => alias.alias === domain)),
+    return (await providerJson(send, url, vercelToken, null, "Vercel routing readback")).value;
+  }
+  const deployments = await Promise.all(productionAliases.map(domain => read(`/v13/deployments/${domain}`)));
+  const [deployment] = deployments;
+  assert.ok(deployments.every(item => deploymentId.test(item?.id ?? "") && item.id === deployment.id &&
+    item.project?.id === config.vercelProjectId && item.target === "production" && item.readyState === "READY" &&
+    deploymentHost.test(item.url ?? "") && item.url === deployment.url) &&
+    (!release || deployment.id === release.routingVersion), "Production aliases differ from the pinned route release");
+  const aliases = await read(`/v2/deployments/${deployment.id}/aliases`);
+  assert.ok(Array.isArray(aliases.aliases) && productionAliases.every(domain => aliases.aliases.some(alias => alias.alias === domain)),
     "Production aliases differ from the pinned route release");
-  return id;
+  return { routingVersion: deployment.id, origin: `https://${deployment.url}` };
 }
 
-export function publicationCanaries(config, canaries, send = fetch) {
-  const origins = { canonical: canonicalOrigin, edge: config.workerOrigin, direct: config.vercelOrigin };
+function noStore(response) {
+  return /\bno-store\b/i.test(response.headers.get("cache-control") ?? "");
+}
+
+export async function checkPublicationSitemap(release, send = fetch) {
+  const response = await send(canonicalOrigin + "/sitemap-catalogue.xml", { method: "GET", redirect: "manual",
+    cache: "no-store", headers: { "cache-control": "no-cache" }, signal: AbortSignal.timeout(6_000) });
+  const limit = 2 * 1024 * 1024;
+  if (response.status !== 200 || !noStore(response) || response.headers.get("x-verdict-generation") !== release.generation) {
+    await response.body?.cancel();
+    return false;
+  }
+  const hash = createHash("sha256");
+  let bytes = 0;
+  for await (const chunk of response.body) {
+    bytes += chunk.length;
+    if (bytes > limit) return false;
+    hash.update(chunk);
+  }
+  return bytes > 0 && hash.digest("hex") === release.sitemapSha256;
+}
+
+export function publicationCanaries(config, routing, canaries, send = fetch) {
+  const origins = { canonical: canonicalOrigin, edge: config.workerOrigin, direct: routing.origin };
   for (const [name, value] of Object.entries(origins)) {
     const origin = new URL(value);
     assert.ok(origin.protocol === "https:" && origin.origin === value &&
@@ -219,11 +248,10 @@ export function publicationCanaries(config, canaries, send = fetch) {
     visible.some(path => path.startsWith("/game/")) && visible.some(path => path.startsWith("/developers/")) &&
     Array.isArray(denied) && denied.length > 0 && denied.length <= 25 && denied.every(path => scoped.test(path)) &&
     denied.every(path => !visible.includes(path)), "Incomplete private publication canaries");
-  async function read(host, path, method = "HEAD") {
-    return send(origins[host] + path, { method, redirect: "manual", cache: "no-store",
+  async function read(host, path) {
+    return send(origins[host] + path, { method: "HEAD", redirect: "manual", cache: "no-store",
       headers: { "cache-control": "no-cache" }, signal: AbortSignal.timeout(6_000) });
   }
-  const noStore = response => /\bno-store\b/i.test(response.headers.get("cache-control") ?? "");
   function deniedResponse(response, host) {
     if (!noStore(response)) return false;
     if ([404, 410, 451, 503].includes(response.status)) return true;
@@ -248,21 +276,5 @@ export function publicationCanaries(config, canaries, send = fetch) {
     return responses.every(response => response.status === 200 && noStore(response) &&
       response.headers.get("x-verdict-generation") === release.generation);
   }
-  async function checkSitemap(release) {
-    const response = await read("canonical", "/sitemap-catalogue.xml", "GET");
-    const limit = 2 * 1024 * 1024;
-    if (response.status !== 200 || !noStore(response) || response.headers.get("x-verdict-generation") !== release.generation) {
-      await response.body?.cancel();
-      return false;
-    }
-    const hash = createHash("sha256");
-    let bytes = 0;
-    for await (const chunk of response.body) {
-      bytes += chunk.length;
-      if (bytes > limit) return false;
-      hash.update(chunk);
-    }
-    return bytes > 0 && hash.digest("hex") === release.sitemapSha256;
-  }
-  return { checkDenials, checkVisible, checkSitemap };
+  return { checkDenials, checkVisible, checkSitemap: release => checkPublicationSitemap(release, send) };
 }
