@@ -536,10 +536,10 @@ async function readAuthoritativePreparedBrowse(state: SearchGamesState): Promise
 }
 
 export async function loadSearchResults(state: SearchGamesState): Promise<PaginatedResponse<Game>> {
-  const edge = await readAuthoritativePreparedBrowse(state);
-  if (edge) return edge;
   const expandedQuery = expandGameSearchAlias(state.query);
   if (expandedQuery !== state.query) state = { ...state, query: expandedQuery };
+  const edge = await readAuthoritativePreparedBrowse(state);
+  if (edge) return edge;
   if(state.sort==='upcoming'){
     const {loadUpcomingSearch}=await import('./upcoming-search');
     const scoped = state.query || state.platform !== 'All' || state.genre || state.year || state.monetization !== 'All';

@@ -1,0 +1,73 @@
+import { catalogueSearchMatch } from '../database/search-source-index.mjs';
+import { visibilityPermitsServing } from '../database/withdrawal-ledger.mjs';
+
+const digest = /^[a-f0-9]{64}$/;
+const slug = /^[a-z0-9-]{1,100}$/;
+const searchLimit = 75;
+const pageSize = 25;
+
+export function parseCompactLookup(path, params) {
+  if (path === '/api/internal/compare') {
+    const g1 = params.get('g1');
+    const g2 = params.get('g2');
+    return slug.test(g1 ?? '') && slug.test(g2 ?? '') && [...params.keys()].length === 2 ? { kind: 'compare', g1, g2 } : null;
+  }
+  const query = (params.get('q') ?? '').normalize('NFC').trim().toLowerCase();
+  const platform = params.get('platform') ?? 'All';
+  const genre = params.get('genre') ?? '';
+  const year = params.get('year') ?? '';
+  const monetization = params.get('monetization') ?? 'All';
+  const page = Number(params.get('page') ?? '1');
+  if ((!query && !genre && !year && platform === 'All' && monetization === 'All') ||
+      (query && Array.from(query).length < 3) || query.length > 100 || /[\p{Cc}\p{Cf}]/u.test(query) ||
+      params.get('sort') !== 'relevance' || ['Android', 'iOS'].includes(platform) ||
+      [platform, genre, monetization].some(value => value.length > 48) ||
+      year && !/^\d{4}$/.test(year) || !Number.isSafeInteger(page) || page < 1 || page > 400) return null;
+  return { kind: 'search', query, platform, genre, year, monetization, page };
+}
+
+const visibilitySql = `SELECT e.active_generation AS certificate,
+  (SELECT json_group_array(game_id) FROM (SELECT game_id FROM visibility_denied_games ORDER BY game_id LIMIT 65)) AS denied
+  FROM visibility_epoch e JOIN visibility_certificate c ON c.generation=e.active_generation AND c.epoch=e.epoch
+  WHERE e.slot=1 AND c.manifest_sha256=e.active_generation
+  AND NOT EXISTS(SELECT 1 FROM visibility_command WHERE source_revision IS NULL)`;
+
+const searchSql = `WITH hits AS MATERIALIZED (SELECT rowid AS ordinal FROM search_text WHERE search_text MATCH ? ORDER BY rowid LIMIT 76)
+  SELECT (SELECT count(*) FROM hits) AS candidates, json_group_array(json_object('id',g.id,'slug',g.slug)
+  ORDER BY CASE WHEN g.title_key=? THEN 0 WHEN instr(g.title_key,?)>0 THEN 1 ELSE 2 END, hits.ordinal) AS identities FROM hits
+  JOIN search_source s ON s.ordinal=hits.ordinal JOIN game g ON g.id=s.evidence->>'id'
+  WHERE g.id NOT IN (SELECT value FROM json_each(?))`;
+
+const comparisonSql = `SELECT json_group_array(json_object('id',id,'slug',slug)) AS identities
+  FROM game WHERE slug IN (?,?) AND id NOT IN (SELECT value FROM json_each(?))`;
+
+export async function readCompactLookup(env, request, expected, grant, clock = Date.now) {
+  const vista = await env.VISIBILITY.prepare(visibilitySql).bind().first();
+  if (!digest.test(vista?.certificate ?? '') || typeof vista.denied !== 'string' || JSON.parse(vista.denied).length > 64) return null;
+  const pointer = await env.CATALOGUE.prepare(`SELECT generation,certificate,expires_at FROM browse_release
+    WHERE slot=1 AND certificate=? AND observed_at<=? AND expires_at>?`).bind(vista.certificate, clock(), clock()).all();
+  const [release] = pointer.results;
+  if (!digest.test(release?.generation ?? '') || expected && expected !== release.generation) return null;
+  const query = request.kind === 'search'
+    ? env.CATALOGUE.prepare(searchSql).bind(catalogueSearchMatch(request), request.query, request.query, vista.denied)
+    : env.CATALOGUE.prepare(comparisonSql).bind(request.g1, request.g2, vista.denied);
+  const result = await query.all();
+  const counts = [pointer.meta?.rows_read, result.meta?.rows_read];
+  if (counts.some(value => !Number.isSafeInteger(value) || value < 0) || counts[0] + counts[1] > grant.hold) {
+    await grant.stub.close(grant.start);
+    return null;
+  }
+  const projection = result.results[0];
+  const identities = JSON.parse(projection?.identities ?? '[]');
+  if (!result.success || !identities.length || (request.kind === 'search' && projection.candidates > searchLimit) ||
+      !await visibilityPermitsServing(env.VISIBILITY, vista.certificate, vista.certificate) ||
+      clock() >= Math.min(grant.deadline, release.expires_at)) return null;
+  if (request.kind === 'compare') {
+    const game1 = identities.find(row => row.slug === request.g1);
+    const game2 = identities.find(row => row.slug === request.g2);
+    return game1 && game2 ? { release, data: { game1, game2 } } : null;
+  }
+  const offset = (request.page - 1) * pageSize;
+  return { release, data: { items: identities.slice(offset, offset + pageSize), total: identities.length, page: request.page,
+    pageSize, hasMore: offset + pageSize < identities.length, totalIsExact: true } };
+}
