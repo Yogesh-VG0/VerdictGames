@@ -5,6 +5,7 @@ import { DatabaseSync } from "node:sqlite";
 import { acceptStaticCheckpoint, hostedStaticAssetSchema, packStaticCheckpoint,
   prepareHostedStaticProvider, readHostedStaticCheckpoint } from "./hosted-static-provider.mjs";
 import { migrationDigest } from "./reconcile-current-data.mjs";
+import { planProviderStaticGeneration } from "./provider-static-generation.mjs";
 
 const key = Buffer.alloc(32, 17);
 const hashes = { "game/world.html": createHash("sha256").update("fixture").digest("hex") };
@@ -61,7 +62,7 @@ test("an accepted package without a qualified change is read back without writes
     accepted_utc TEXT); INSERT INTO hosted_publication_transition VALUES ('old','new','release','2026-12-03')`);
   const selected = await prepareHostedStaticProvider({
     current: { active: { workerVersion: "old" },
-      successor: { workerVersion: "new", assetSha256, expiresAt: 10_000_000, epoch: 0 }, denied: [],
+      successor: { workerVersion: "new", assetSha256, expiresAt: 20_000_000, epoch: 0 }, denied: [],
       source: { kind: "frozen-projection" } },
     id: "release", control: { prepare(sql) {
       const prepared = db.prepare(sql);
@@ -73,10 +74,72 @@ test("an accepted package without a qualified change is read back without writes
       assert.match(sql, /LIMIT 4/);
       return { bind: () => ({ all: async () => ({ results: [] }) }) };
     } }, ledger: { publicationState: async () => ({ epoch: 0, pending: 0, denied: [] }) },
-    cloud: { readDeployment: async () => "new" }, verifyActive: async ({ assetSha256: observed }) => {
+    cloud: { readDeployment: async () => "new", readLatestVersion: async () => "new" }, verifyActive: async ({ assetSha256: observed }) => {
       assert.equal(observed, assetSha256);
     }, hold: () => assert.fail("Unchanged inventory may not write"), send: () => assert.fail("No new bundle is needed"),
     key, apply: true, clock: () => 0,
   });
   assert.deepEqual(selected, { outcome: "static-provider-checkpoint-verified", assets: 1, change: false });
+});
+
+test("recovers a durable draft after an upload without replaying the provider mutation", async t => {
+  const { db, store } = database(t);
+  const digest = value => createHash("sha256").update(value).digest("hex");
+  const now = 16_000_000;
+  const generation = digest("active");
+  const predecessor = "067db655-c556-4289-9494-5412455a6e00";
+  const latest = "54072222-9911-4bcb-a0be-dc1376311535";
+  const assetHashes = { ...hashes, "sitemap-catalogue.xml": digest("sitemap") };
+  const providerManifest = { ...manifest, "/sitemap-catalogue.xml": { hash: "a".repeat(32), size: 7 } };
+  const accepted = { generation, workerVersion: predecessor, assetSha256: migrationDigest(assetHashes),
+    projectionSha256: digest("source"), sourceControlsSha256: digest("controls"), sitemapSha256: assetHashes["sitemap-catalogue.xml"],
+    epoch: 0, routingVersion: "dpl_fixture12345", expiresAt: 33_000_000 };
+  const provider = { gameId: "6468e278-a0e4-4bab-9126-de227a8d2b62", slug: "world", providerId: 401, before: 82, after: 81,
+    observedAt: now - 100, slot: Math.floor((now - 100) / 3_600_000), evidenceSha256: digest("receipt") };
+  const fence = { epoch: 0, pending: 0, denied: [] };
+  const modified = { ...assetHashes, "game/world.html": digest("updated") };
+  const plan = planProviderStaticGeneration({ active: accepted, refresh: provider, baseline: assetHashes,
+    hashes: modified, state: fence, expiresAt: accepted.expiresAt, now });
+  const bundle = "export default " + JSON.stringify(plan.generation);
+  const draft = { generation: plan.generation, predecessor, oldAssets: accepted.assetSha256, routingVersion: accepted.routingVersion,
+    refresh: provider, from: now, until: now + 3 * 3_600_000, bundleSha256: digest(bundle) };
+  const insert = store.prepare("INSERT INTO hosted_static_asset_checkpoint VALUES (?,?,?,?,?)");
+  for (const row of packStaticCheckpoint({ hashes: assetHashes, manifest: providerManifest }, accepted.assetSha256, key)) insert.run(...row);
+  for (const row of packStaticCheckpoint({ hashes: modified, manifest: providerManifest, draft },
+    plan.manifest.artifacts.static, key)) insert.run(...row);
+  store.exec(`CREATE TABLE hosted_publication_transition (predecessor TEXT,target TEXT,candidate_sha256 TEXT,accepted_utc TEXT);
+    INSERT INTO hosted_publication_transition VALUES ('prior','${predecessor}','accepted','2026-12-03')`);
+  const control = { prepare(sql) {
+    return { bind(...params) {
+      const run = db.prepare(sql).bind(...params);
+      return { ...run, async first() { return (await run.all()).results[0]; } };
+    } };
+  } };
+  const opts = { current: { active: { workerVersion: "prior" }, successor: accepted, denied: [],
+    canaries: { visible: ["/game/world", "/developers/world"], denied: [] },
+    source: { kind: "frozen-projection", complete: true, sealedAt: now - 1 } }, id: "accepted", control,
+    catalogue: { prepare: () => ({ bind: () => ({ first: async () => ({ slug: provider.slug, mapped_id: provider.providerId,
+      provider_id: provider.providerId, rating: 82, critic: 82, rawg: null, score_source: "steam", observed_at: provider.observedAt,
+      certificate: generation, evidence_sha256: provider.evidenceSha256, fields: JSON.stringify({ igdb_rating: 81 }) }) }) }) },
+    ledger: { publicationState: async () => fence }, hold: () => assert.fail("Recovery must not reserve another upload"),
+    cloud: { readDeployment: async () => predecessor, readLatestVersion: async () => latest, readVersion: async () => ({
+      resources: { script: { etag: digest("provider etag") }, bindings: [
+        { name: "PUBLIC_CATALOGUE_GENERATION", type: "plain_text", text: plan.generation },
+        { name: "PUBLICATION_ASSET_SHA256", type: "plain_text", text: plan.manifest.artifacts.static },
+      ] },
+    }) }, config: { accountId: "fixture", workerName: "fixture" }, readToken: "fixture", key, routingVersion: accepted.routingVersion,
+    verifyActive: async () => true, apply: true, clock: () => now + 100,
+  };
+  const reply = code => async (url, request) => {
+    assert.ok(url.endsWith("/" + latest + "?include=modules") && request.redirect === "manual" && !request.method);
+    return Response.json({ success: true, result: { id: latest, main_module: "scoped-expiry-worker.js",
+      modules: [{ name: "scoped-expiry-worker.js", content_type: "application/javascript+module",
+        content_base64: Buffer.from(code).toString("base64") }] } });
+  };
+  const result = await prepareHostedStaticProvider({ ...opts, send: reply(bundle) });
+  assert.equal(result.recovered, true);
+  assert.equal(result.transferred, 0);
+  assert.equal(result.candidate.successor.workerVersion, latest);
+  assert.equal(result.candidate.successor.generation, plan.generation);
+  await assert.rejects(prepareHostedStaticProvider({ ...opts, send: reply("wrong Worker") }), /differs from the signed draft/);
 });
