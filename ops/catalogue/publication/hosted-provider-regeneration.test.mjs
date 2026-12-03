@@ -1,0 +1,47 @@
+import assert from 'node:assert/strict';
+import { DatabaseSync } from 'node:sqlite';
+import { test } from 'node:test';
+import { applyProviderRatings, providerRatingEvidence, refreshHostedProviders } from './hosted-provider-regeneration.mjs';
+
+const id = '3d1931b3-14bf-4c68-8c77-207b819bc4b2';
+const now = Date.parse('2026-12-03T12:30:00Z');
+const game = { id, slug: 'hades', rawg_id: 1, igdb_id: 2, score: 92, review_count: 13, verdict_summary: 'Editorial' };
+const evidence = {
+  rawg: [{ id, rawgId: 1, observedAt: new Date(now).toISOString(), rating: 4.5, ratingCount: 11, metacritic: null }],
+  igdb: [{ id, igdbId: 2, slug: game.slug, igdb: { aggregatedRating: 91.4, aggregatedRatingCount: 5 } }],
+};
+
+test('requires matched provider identity and preserves user and editorial evidence', () => {
+  const ratings = providerRatingEvidence([game], evidence, now);
+  assert.deepEqual(ratings.map(row => row.fields), [{ rawg_rating: 4.5 }, { igdb_rating: 91 }]);
+  const persisted = ratings.map(row => ({ game_id: row.id, provider: row.provider, provider_id: row.providerId,
+    observed_at: row.observedAt, fields: JSON.stringify({ ...row.fields, review_count: 999, verdict_summary: 'Replaced' }) }));
+  assert.deepEqual(applyProviderRatings(game, persisted, now), { ...game, rawg_rating: 4.5, igdb_rating: 91 });
+  assert.deepEqual(applyProviderRatings(game, persisted, now + 8 * 86_400_000), game);
+  assert.throws(() => providerRatingEvidence([{ ...game, rawg_id: 3 }], evidence, now), /mapped game/);
+});
+
+test('stages at most one durable provider sample per six-hour slot', async t => {
+  const sqlite = new DatabaseSync(':memory:');
+  t.after(() => sqlite.close());
+  sqlite.exec('CREATE TABLE game (id TEXT PRIMARY KEY,slug TEXT,detail TEXT)');
+  sqlite.prepare('INSERT INTO game VALUES (?,?,?)').run(id, game.slug, JSON.stringify(game));
+  const db = { prepare(sql) { return { bind(...params) {
+    const all = async () => ({ results: sqlite.prepare(sql).all(...params), meta: { rows_written: /^INSERT/.test(sql) ? 1 : 0 } });
+    return { all, first: async () => (await all()).results[0] ?? null };
+  } }; }, async batch(queries) {
+    sqlite.exec('BEGIN');
+    try { const outcomes = await Promise.all(queries.map(x => x.all())); sqlite.exec('COMMIT'); return outcomes; }
+    catch (error) { sqlite.exec('ROLLBACK'); throw error; }
+  } };
+  let calls = 0;
+  const input = { db, clock: () => now, readFence: async () => ({ generation: 'a'.repeat(64), denied: [] }),
+    quota: async () => ({ scope: 'account', plan: 'free' }),
+    hold: async ({ batchSha256, writes }) => ({ batchSha256, rows: writes, deadline: now + 10_000 }),
+    collect: async rows => { calls++; assert.equal(rows[0].id, id); return evidence; } };
+  assert.equal((await refreshHostedProviders({ ...input, apply: false })).outcome, 'provider-generation-verified');
+  assert.equal((await refreshHostedProviders({ ...input, apply: true })).outcome, 'provider-generation-persisted');
+  assert.equal(sqlite.prepare('SELECT count(*) AS n FROM catalogue_provider_evidence').get().n, 2);
+  assert.equal((await refreshHostedProviders({ ...input, apply: true })).outcome, 'provider-generation-current');
+  assert.equal(calls, 2);
+});
