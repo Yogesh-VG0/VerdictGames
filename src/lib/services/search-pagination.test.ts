@@ -49,7 +49,7 @@ describe('stable public Browse pagination and compact cohort cache',()=>{
   expect(state.columns[1].split(',')).toContain('verdict_summary');
  });
  it('hydrates the prepared order with current public scores using one indexed page read',async()=>{
-  prepared.mockResolvedValue({page:1,pageSize:25,total:2,totalIsExact:true,hasMore:false,
+  prepared.mockResolvedValue({page:1,pageSize:25,total:2,totalIsExact:true,hasMore:false,expiresAt:Date.now()+60000,
    items:[{id:'game-7',slug:'game-7',score:10},{id:'game-1',slug:'game-1',score:12}]});
   const result=await loadSearchResults({query:'',platform:'All',genre:'',year:'',monetization:'All',sort:'relevance',page:1});
   expect(result.items.map(({id,score})=>[id,score])).toEqual([['game-7',90],['game-1',90]]);
@@ -57,7 +57,7 @@ describe('stable public Browse pagination and compact cohort cache',()=>{
   expect(state.cardReads).toBe(1);
  });
  it('uses the incumbent result when a prepared identity no longer matches the public source',async()=>{
-  prepared.mockResolvedValue({page:1,pageSize:25,total:1,totalIsExact:true,hasMore:false,
+  prepared.mockResolvedValue({page:1,pageSize:25,total:1,totalIsExact:true,hasMore:false,expiresAt:Date.now()+60000,
    items:[{id:'game-7',slug:'old-canonical-slug'}]});
   const result=await loadSearchResults({query:'',platform:'All',genre:'',year:'',monetization:'All',sort:'relevance',page:1});
   expect(result.items).toHaveLength(25);

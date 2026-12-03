@@ -1,0 +1,61 @@
+import assert from 'node:assert/strict';
+import { DatabaseSync } from 'node:sqlite';
+import { test } from 'node:test';
+import worker from '../edge/precomputed-browse-worker.mjs';
+import { publishHostedBrowse } from './hosted-browse-generation.mjs';
+
+test('publishes a verified release, rolls the lease forward and rejects a changed visibility certificate', async t => {
+  const storage = new DatabaseSync(':memory:');
+  const start = Date.parse('2026-12-03T12:30:00Z');
+  t.mock.timers.enable({ apis: ['Date'], now: start });
+  t.after(() => storage.close());
+  storage.exec('CREATE TABLE game (id TEXT PRIMARY KEY, slug TEXT, detail TEXT)');
+  const id = '3d1931b3-14bf-4c68-8c77-207b819bc4b2';
+  const identity = { id, slug: 'hades' };
+  storage.prepare('INSERT INTO game VALUES (?,?,?)').run(id, identity.slug, JSON.stringify(identity));
+  const db = { prepare(sql) { return { bind(...parameters) {
+    const all = async () => ({ success: true, meta: { rows_read: 2, rows_written: 1 }, results: storage.prepare(sql).all(...parameters).map(row => ({ ...row })) });
+    return { all, first: async () => (await all()).results[0] ?? null };
+  } }; }, batch: async statements => Promise.all(statements.map(x => x.all())) };
+  let generation = 'a'.repeat(64);
+  let healthy = true;
+  const options = { db, readFence: async () => ({ generation, epoch: 0, denied: [] }),
+    quota: async () => ({ plan: 'free', scope: 'account' }),
+    hold: async ({ batchSha256, writes }) => healthy ? { batchSha256, rows: writes, deadline: Date.now() + 60_000 } : null,
+    rank: games => ['relevance', 'recently-added'].map(sort => ({ sort, identities: games, exact: true })) };
+  const checked = await publishHostedBrowse({ ...options, apply: false });
+  assert.equal(checked.outcome, 'browse-generation-verified');
+  assert.equal(storage.prepare("SELECT count(*) AS count FROM sqlite_master WHERE name = 'browse_release'").get().count, 0);
+  const first = await publishHostedBrowse({ ...options, apply: true });
+  assert.equal(first.generation, checked.generation);
+  assert.equal((await publishHostedBrowse({ ...options, apply: true })).outcome, 'browse-generation-current');
+  const rate = { limit: async () => ({ success: true }) };
+  const origin = 'https://browse.account.workers.dev';
+  const key = 'c'.repeat(64);
+  const bind = { BROWSE_ROLLING: '1', CATALOGUE_SERVICE_ORIGIN: origin, PROBE_KEY: key, CATALOGUE: db,
+    CATALOGUE_BURST: rate, CATALOGUE_CLIENT_BURST: rate, VISIBILITY: { prepare: () => ({ bind: certificate => ({
+      first: async () => certificate === generation ? { permitted: 1 } : null,
+    }) }) }, READ_ADMISSION: { getByName: () => ({ reserve: async (_lane, startOfDay) => ({ ok: true, start: startOfDay, hold: 1000 }) }) } };
+  const read = (page, expected) => worker.fetch(new Request(`${origin}/api/internal/catalogue?sort=recently-added&page=${page}`, {
+    headers: { Authorization: `Bearer ${key}`, ...(expected && { 'X-Verdict-Catalogue-Generation': expected }) },
+  }), bind);
+  const live = await read(1, first.generation);
+  assert.equal(live.status, 200);
+  assert.equal(live.headers.get('x-verdict-catalogue-expires'), String(first.expiresAt));
+  assert.deepEqual((await live.json()).data.items, [identity]);
+  assert.deepEqual((await (await read(2)).json()).data.items, []);
+
+  generation = 'b'.repeat(64);
+  assert.equal((await read(1)).status, 503);
+  t.mock.timers.tick(6 * 3_600_000);
+  healthy = false;
+  await assert.rejects(publishHostedBrowse({ ...options, apply: true }), /write hold unavailable/);
+  assert.equal(storage.prepare('SELECT generation FROM browse_release WHERE slot=1').get().generation, first.generation);
+  healthy = true;
+  const successor = await publishHostedBrowse({ ...options, apply: true });
+  assert.ok(successor.expiresAt > first.expiresAt);
+  assert.equal((await read(1, first.generation)).status, 409);
+  assert.equal((await read(1, successor.generation)).status, 200);
+  t.mock.timers.tick(24 * 3_600_000);
+  assert.equal((await read(1)).status, 503);
+});

@@ -12,6 +12,7 @@ import { collectSteamActivity, readSteamActivityCohort } from "./regenerate-stea
 import { collectRegenerationEvidence } from "./regenerate-provider-evidence.mjs";
 import { initialRenewalWindow, prepareInitialHostedRenewal } from "./bootstrap-hosted-renewal.mjs";
 import { readPlayerWriterFence, runHostedPlayerObservations } from "./hosted-player-observations.mjs";
+import { publishHostedBrowse } from './hosted-browse-generation.mjs';
 
 const workerName = "verdictgames-offline-scoped-preview";
 const sourceMaxMs = 5 * 60_000;
@@ -34,7 +35,7 @@ async function openSource(config, env) {
 
 async function run(env, allowPreparation = true) {
   const mode = env.CATALOGUE_PUBLISHER_MODE;
-  assert.ok(["verify", "verify-config", "verify-staged", "verify-provider-evidence", "verify-renewal-intent", "apply", "collect-players"].includes(mode) && env.GITHUB_ACTIONS === "true" &&
+  assert.ok(["verify", "verify-config", "verify-staged", "verify-provider-evidence", "verify-renewal-intent", "apply", "collect-players", "verify-browse", "publish-browse"].includes(mode) && env.GITHUB_ACTIONS === "true" &&
     env.GITHUB_REPOSITORY === "Yogesh-VG0/VerdictGames" && env.GITHUB_REF === "refs/heads/main" &&
     env.GITHUB_RUN_ATTEMPT === "1", "Publisher requires a first-attempt canonical hosted job");
   phase = "protected configuration";
@@ -44,13 +45,36 @@ async function run(env, allowPreparation = true) {
   const { accountId, visibilityDatabaseId, catalogueDatabaseId } = config;
   const readToken = env.CATALOGUE_PUBLISHER_CF_READ_TOKEN?.trim();
   assert.match(readToken ?? "", /^[A-Za-z0-9_-]{20,}$/, "Protected Cloudflare read credential has an invalid format");
-  const writeToken = mode === "apply" || mode === "collect-players" ? env.CATALOGUE_PUBLISHER_D1_WRITE_TOKEN?.trim() : undefined;
+  const writeToken = ['apply', 'collect-players', 'publish-browse'].includes(mode) ? env.CATALOGUE_PUBLISHER_D1_WRITE_TOKEN?.trim() : undefined;
   const control = createPublicationD1({ accountId, databaseId: visibilityDatabaseId, readToken, writeToken });
   const catalogue = createPublicationD1({ accountId, databaseId: catalogueDatabaseId, readToken, writeToken });
   const cloud = createScopedRenewalCloudflare({ accountId, workerName, visibilityDatabaseId,
     workerToken: mode === "apply" ? env.CATALOGUE_PUBLISHER_WORKER_WRITE_TOKEN?.trim() : undefined, workerReadToken: readToken,
     ledgerReadToken: readToken });
   const quota = () => readPublicationQuota({ ...config, analyticsToken: readToken, billingToken: readToken });
+  const scheduledBrowse = mode === 'apply' && allowPreparation && env.CATALOGUE_BOOTSTRAP_ONLY !== 'true' &&
+    env.CATALOGUE_HOSTED_BROWSE_ENABLED === 'true' && env.GITHUB_WORKFLOW === 'Scheduled maintenance' &&
+    env.GITHUB_ACTOR_ID === env.CATALOGUE_EXTERNAL_CRON_ACTOR_ID;
+  if (mode === 'verify-browse' || mode === 'publish-browse' || scheduledBrowse) {
+    phase = 'hosted Browse generation';
+    assert.ok(mode === 'verify-browse' || env.CATALOGUE_HOSTED_BROWSE_ENABLED === 'true', 'Hosted Browse publication is disabled');
+    const ledger = createWithdrawalLedger(control);
+    const readFence = async () => {
+      const [certificate, state] = await Promise.all([cloud.readLedger(), ledger.publicationState()]);
+      assert.ok(certificate.generation && certificate.generation === certificate.manifestSha256 && certificate.epoch === state.epoch &&
+        certificate.pending === 0 && state.pending === 0, 'Browse visibility certificate did not verify');
+      return { generation: certificate.generation, epoch: certificate.epoch, denied: state.denied };
+    };
+    try {
+      const result = await publishHostedBrowse({ db: catalogue, readFence, quota, hold: createPublicationWriteBudget(control, quota), apply: mode !== 'verify-browse' });
+      if (!scheduledBrowse) return result;
+      console.log(JSON.stringify(result));
+    } catch (error) {
+      if (!scheduledBrowse) throw error;
+      console.error('Hosted Browse generation failed. Inspect its durable readback before retrying.');
+      process.exitCode = 1;
+    }
+  }
   if (mode === "collect-players") {
     phase = "exclusive hosted player collection";
     assert.ok(env.GITHUB_WORKFLOW === "Scheduled maintenance" && env.GITHUB_ACTOR_ID === env.CATALOGUE_EXTERNAL_CRON_ACTOR_ID,

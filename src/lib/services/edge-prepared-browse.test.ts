@@ -21,7 +21,7 @@ describe("the staged server-only Browse scope", () => {
   it("admits only the unfiltered prepared sorts and trusts the secured current generation", async () => {
     const send = vi.fn(async () => answer());
     vi.stubGlobal("fetch", send);
-    expect(await readEdgePreparedBrowse(state)).toEqual(data);
+    expect(await readEdgePreparedBrowse(state)).toEqual({ ...data, expiresAt: Date.parse('2099-01-01T00:00:00Z') });
     expect(usesEdgePreparedBrowse({ ...state, sort: "recently-added" })).toBe(true);
     expect(await readEdgePreparedBrowse({ ...state, query: "Hades" })).toBeNull();
     expect(await readEdgePreparedBrowse({ ...state, sort: "trending" })).toBeNull();
@@ -42,11 +42,19 @@ describe("the staged server-only Browse scope", () => {
     await expect(readEdgePreparedBrowse(state)).resolves.toBeNull();
   });
 
-  it("stops contacting the Worker when the configured snapshot expires", async () => {
+  it("accepts a rolling generation after the original deployment's deadline", async () => {
     vi.stubEnv("VERDICT_EDGE_BROWSE_EXPIRES_AT", "2020-01-01T00:00:00Z");
-    const send = vi.fn();
+    const expiry = Date.now() + 60_000;
+    const leased = answer();
+    leased.headers.set('x-verdict-catalogue-certificate', 'd'.repeat(64));
+    leased.headers.set('x-verdict-catalogue-expires', String(expiry));
+    const expired = answer();
+    expired.headers.set('x-verdict-catalogue-certificate', 'd'.repeat(64));
+    expired.headers.set('x-verdict-catalogue-expires', String(Date.now() - 1_000));
+    const send = vi.fn().mockResolvedValueOnce(answer()).mockResolvedValueOnce(leased).mockResolvedValueOnce(expired);
     vi.stubGlobal("fetch", send);
     await expect(readEdgePreparedBrowse(state)).resolves.toBeNull();
-    expect(send).not.toHaveBeenCalled();
+    await expect(readEdgePreparedBrowse(state)).resolves.toEqual({ ...data, expiresAt: expiry });
+    await expect(readEdgePreparedBrowse(state)).resolves.toBeNull();
   });
 });

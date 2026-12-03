@@ -3,11 +3,37 @@ import { acceptsProof } from "./catalogue-proof.mjs";
 import { reserveCatalogueRead } from "./read-admission.mjs";
 
 const sorts = new Set(["relevance", "recently-added"]);
+const extraSorts = new Set(["newest", "upcoming", "top-rated"]);
 const keys = new Set(["q", "genre", "platform", "year", "monetization", "sort", "page"]);
 const digest = /^[0-9a-f]{64}$/;
 const headers = { "Cache-Control": "private, no-store", "Content-Type": "application/json; charset=utf-8",
   "X-Content-Type-Options": "nosniff", "X-Robots-Tag": "noindex, nofollow" };
 const fail = status => new Response(null, { status, headers });
+const rollingQuery = `SELECT r.generation,r.certificate,r.expires_at,
+  json_extract(r.modes,?) AS mode,p.body
+  FROM browse_release r LEFT JOIN browse_release_page p ON p.generation=r.generation AND p.mode=? AND p.page=?
+  WHERE r.slot=1 AND r.observed_at<=? AND r.expires_at>?`;
+
+async function readRollingBrowse(env, sort, page, requested, grant) {
+  const now = Date.now();
+  const result = await env.CATALOGUE.prepare(rollingQuery).bind(`$.${sort}`, sort, page, now, now).all();
+  if (!Number.isSafeInteger(result.meta?.rows_read) || result.meta.rows_read < 0 || result.meta.rows_read > grant.hold) {
+    await grant.stub.close(grant.start);
+    return fail(503);
+  }
+  const [row] = result.results;
+  if (!result.success || !row?.mode || !digest.test(row.generation) || !digest.test(row.certificate) ||
+      !Number.isSafeInteger(row.expires_at)) return fail(503);
+  if (requested && row.generation !== requested) return fail(409);
+  const { total, exact } = JSON.parse(row.mode);
+  if (!Number.isSafeInteger(total) || total < 0 || typeof exact !== 'boolean') return fail(503);
+  const beyond = (page - 1) * 25 >= total;
+  const body = beyond ? JSON.stringify({ success: true, data: { items: [], total, page, pageSize: 25, totalIsExact: exact, hasMore: false } }) : row.body;
+  if (typeof body !== 'string' || !await visibilityPermitsServing(env.VISIBILITY, row.certificate, row.certificate) ||
+      Date.now() >= Math.min(row.expires_at, grant.deadline)) return fail(503);
+  return new Response(body, { headers: { ...headers, 'X-Verdict-Catalogue-Generation': row.generation,
+    'X-Verdict-Catalogue-Certificate': row.certificate, 'X-Verdict-Catalogue-Expires': String(row.expires_at) } });
+}
 
 // The certified snapshot supplies order and identity. The application hydrates
 // the visible page from the authoritative source for scores and display fields.
@@ -34,24 +60,27 @@ const worker = {
     const names = [...params.keys()];
     const sort = params.get("sort") ?? "relevance";
     const page = Number(params.get("page") ?? "1");
+    const rolling = env.BROWSE_ROLLING === '1';
     if (url.search.length > 256 || names.some(name => !keys.has(name)) || names.length !== new Set(names).size ||
-      !sorts.has(sort) || !Number.isSafeInteger(page) || page < 1 || page > 400 || params.get("q") ||
+      !(sorts.has(sort) || rolling && env.BROWSE_EXTENDED === '1' && extraSorts.has(sort)) ||
+      !Number.isSafeInteger(page) || page < 1 || page > 400 || params.get("q") ||
       params.get("genre") || params.get("year") || (params.get("platform") ?? "All") !== "All" ||
       (params.get("monetization") ?? "All") !== "All") return fail(400);
     const generation = env.BROWSE_GENERATION;
     const certificate = env.PUBLIC_VISIBILITY_GENERATION;
     const requested = request.headers.get("X-Verdict-Catalogue-Generation");
-    if (!digest.test(generation ?? "") || !digest.test(certificate ?? "") || !env.CATALOGUE || !env.VISIBILITY ||
+    if ((!rolling && (!digest.test(generation ?? "") || !digest.test(certificate ?? ""))) || !env.CATALOGUE || !env.VISIBILITY ||
       !env.READ_ADMISSION || !env.CATALOGUE_BURST || !env.CATALOGUE_CLIENT_BURST) return fail(503);
-    if (requested && requested !== generation) return fail(409);
+    if (!rolling && requested && requested !== generation) return fail(409);
     const visible = () => visibilityPermitsServing(env.VISIBILITY, certificate, certificate);
     try {
-      const [serving, burst, caller] = await Promise.all([visible(), env.CATALOGUE_BURST.limit({ key: "prepared-browse" }),
+      const [serving, burst, caller] = await Promise.all([rolling || visible(), env.CATALOGUE_BURST.limit({ key: "prepared-browse" }),
         env.CATALOGUE_CLIENT_BURST.limit({ key: request.headers.get("CF-Connecting-IP") ?? "unclassified" })]);
       if (!serving) return fail(503);
       if (!burst.success || !caller.success) return fail(429);
       const grant = await reserveCatalogueRead(env.READ_ADMISSION, "relevance");
       if (!grant.ok) return fail(503);
+      if (rolling) return await readRollingBrowse(env, sort, page, requested, grant);
       const offset = (page - 1) * 25;
       const result = await env.CATALOGUE.prepare(query).bind(sort, offset, page, sort, generation, Date.now(), offset, offset + 1).all();
       const [row] = result.results;
