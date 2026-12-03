@@ -1,6 +1,7 @@
 import {beforeEach,describe,expect,it,vi} from 'vitest';
-const state=vi.hoisted(()=>({read:vi.fn()}));
+const state=vi.hoisted(()=>({read:vi.fn(),capacity:vi.fn()}));
 vi.mock('../../../scripts/lib/rawg-client.mjs',()=>({rawgFetchJson:state.read}));
+vi.mock('../../../scripts/lib/maintenance-provider-budget.mjs',()=>({hasOptionalMaintenanceFetchCapacity:state.capacity}));
 import {refreshDiscoverySnapshot,refreshCommunitySnapshots} from '../../../scripts/lib/discovery-snapshot.mjs';
 const game=(id:number)=>({id,name:`Game ${id}`,slug:`game-${id}`,released:'2027-01-01',tba:false,rating:0,ratings_count:0,added:10,tags:[],genres:[],platforms:[],description:'discard me'});
 function database() {
@@ -8,7 +9,7 @@ function database() {
  return Object.assign(write,{json:(value:unknown)=>value});
 }
 describe('existing discovery worker public snapshot maintenance',()=>{
- beforeEach(()=>state.read.mockReset());
+ beforeEach(()=>{state.read.mockReset();state.capacity.mockReset().mockReturnValue(true);});
  it('writes one complete compact upcoming snapshot after reading the final provider page',async()=>{
   const sql=database();state.read.mockResolvedValueOnce({count:46,results:Array.from({length:40},(_,i)=>game(i+1))})
     .mockResolvedValueOnce({count:46,results:Array.from({length:6},(_,i)=>game(i+41))});
@@ -31,5 +32,16 @@ describe('existing discovery worker public snapshot maintenance',()=>{
   expect((await refreshCommunitySnapshots(sql)).every(row=>!row.ok)).toBe(true);expect(sql).not.toHaveBeenCalled();
   state.read.mockResolvedValue({count:1,results:[game(1)]});sql.mockRejectedValue({code:'42501'});
   await expect(refreshCommunitySnapshots(sql)).rejects.toMatchObject({code:'42501'});
+ });
+ it('retains a fresh all-time ranking and leaves later snapshots alone when the existing provider allowance is used',async()=>{
+  const sql=Object.assign(vi.fn((query: unknown[]) => Array.isArray(query) && 'raw' in query
+    ? Promise.resolve(String(query[0]).includes('SELECT') ? [{feed_key:'discovery:rawg:all-time:0:v1',fetched_at:new Date()}] : []) : query),
+  {json:(value:unknown)=>value});
+  state.capacity.mockReturnValueOnce(true).mockReturnValue(false);
+  state.read.mockResolvedValue({count:1,results:[game(1)]});
+  const ranked=await refreshCommunitySnapshots(sql,true);
+  expect(ranked).toEqual([{type:'popular-in-year',year:new Date().getUTCFullYear(),rows:1,ok:true}]);
+  expect(state.capacity).toHaveBeenCalledWith(expect.stringContaining('api.rawg.io'),14);
+  expect(state.read).toHaveBeenCalledTimes(1);
  });
 });

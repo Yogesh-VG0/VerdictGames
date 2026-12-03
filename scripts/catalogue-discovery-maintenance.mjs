@@ -1,6 +1,6 @@
 import { connectDb, closeDb } from './lib/db-connect.mjs';
 import { acquireLock, releaseLock, startRun, finishRun, isInfrastructureDbError } from './lib/scheduler-logger.mjs';
-import { refreshDiscoverySnapshot } from './lib/discovery-snapshot.mjs';
+import { refreshCommunitySnapshots, refreshDiscoverySnapshot } from './lib/discovery-snapshot.mjs';
 import { discoverIgdbDirect, ingestGameDirect } from './lib/ingest-pipeline.mjs';
 import { rawgFetchJson } from './lib/rawg-client.mjs';
 import { selectEssentialDiscoveryGames } from './lib/essential-discovery.mjs';
@@ -80,7 +80,10 @@ try {
     run = await startRun(sql, job);
     if (mode === 'upcoming') {
       const count = await refreshDiscoverySnapshot(sql);
-      await finishRun(sql, run.id, { rows_scanned: count, rows_updated: 1, metadata: { snapshot_rows: count }, strict: true });
+      const rankings = process.env.CATALOGUE_HOSTED_COMMUNITY_RANKINGS === 'true' ? await refreshCommunitySnapshots(sql, true) : [];
+      const published = rankings.filter(result => result.ok);
+      await finishRun(sql, run.id, { rows_scanned: count + published.reduce((sum, result) => sum + result.rows, 0),
+        rows_updated: 1 + published.length, metadata: { snapshot_rows: count, community_rankings: rankings }, strict: true });
     } else if (mode === 'deep' && process.env.DISCOVERY_PROVIDER === 'igdb') {
       const fallback = await discoverIgdbDirect(sql, { limit: 8 });
       await finishRun(sql, run.id, {

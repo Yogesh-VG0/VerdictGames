@@ -33,10 +33,10 @@ function attemptLimit(provider) {
   return budget[provider] ?? (provider === 'other' ? 100 : 0);
 }
 
-export function hasOptionalMaintenanceFetchCapacity(input) {
+export function hasOptionalMaintenanceFetchCapacity(input, attempts = 1) {
   if (!budget) return true;
   const provider = getProvider(input);
-  return (counts[provider] ?? 0) < attemptLimit(provider);
+  return (counts[provider] ?? 0) + attempts <= attemptLimit(provider);
 }
 
 export function readMaintenanceBudget() {

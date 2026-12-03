@@ -127,7 +127,9 @@ try {
       // Keep the daily fallback available after a missed independent run.
       if (!snapshot?.fresh) snapshotCount = await refreshDiscoverySnapshot(sql);
     }
-    console.log('Community ranking snapshot refresh:',await refreshCommunitySnapshots(sql));
+    if (process.env.CATALOGUE_HOSTED_COMMUNITY_RANKINGS !== 'true') {
+      console.log('Community ranking snapshot refresh:',await refreshCommunitySnapshots(sql));
+    }
   }
   catch (error) {
     if(isInfrastructureDbError(error)) throw error;
