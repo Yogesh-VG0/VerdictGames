@@ -1,0 +1,52 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { pickNewIdentityCandidate, prepareIdentityEvidence } from "./qualified-discovery-identity.mjs";
+import { isPublicContentAllowed, isPublicRawgContentAllowed } from "../../src/lib/utils/public-safety.mjs";
+
+const candidate = { slug: "fixture-new-game", title: "Fixture New Game", providerId: 1, releaseDate: "2026-12-03" };
+const record = { slug: candidate.slug, title: candidate.title, rawg_id: 1, steam_app_id: 2,
+  igdb_id: 3, release_date: candidate.releaseDate };
+const rawg = { id: 1, slug: candidate.slug };
+const steam = { type: "game", steam_appid: 2, name: candidate.title };
+const checks = { slugify: value => value.toLowerCase().replaceAll(" ", "-"), isPublicContentAllowed, isPublicRawgContentAllowed };
+
+function readOnly(found) {
+  const executed = [];
+  return { executed, async begin(mode, work) {
+    assert.equal(mode, "read only");
+    const query = async fragments => {
+      const sql = fragments.join("?").trim();
+      assert.match(sql, /^(?:SELECT|SET LOCAL)/);
+      executed.push(sql);
+      return sql.startsWith("SELECT") ? [{ found }] : [];
+    };
+    query.json = value => value;
+    return work(query);
+  } };
+}
+
+test("qualification reads current canonical, alias and provider ownership before producing a private proof", async () => {
+  const sql = readOnly(false);
+  const proof = await prepareIdentityEvidence(sql, candidate, record, rawg, steam, checks);
+  assert.equal(proof.state, "qualified-private-proposal");
+  assert.deepEqual(proof.mappings, [["rawg", "1"], ["steam", "2"], ["igdb", "3"]]);
+  assert.match(proof.digest, /^[0-9a-f]{64}$/);
+  assert.match(sql.executed.at(-1), /catalogue_mutation.slug_owner/);
+  assert.match(sql.executed.at(-1), /public.game_sources/);
+  const conflict = await prepareIdentityEvidence(readOnly(true), candidate, record, rawg, steam, checks);
+  assert.equal(conflict, null);
+});
+
+test("a different edition, content-policy failure or stale proposed candidate stops qualification", async () => {
+  const sql = readOnly(false);
+  const wrongEdition = await prepareIdentityEvidence(sql, candidate, record, rawg,
+    { ...steam, name: "Fixture New Game 2" }, checks);
+  const disallowed = await prepareIdentityEvidence(sql, candidate, { ...record, tags: ["adults only"] },
+    rawg, steam, checks);
+  assert.equal(wrongEdition, null);
+  assert.equal(disallowed, null);
+  assert.deepEqual(sql.executed, []);
+  const proposal = { state: "awaiting-identity-review", sourceFetchedAt: new Date(0).toISOString(), candidates: [candidate] };
+  assert.equal(pickNewIdentityCandidate(proposal, candidate.slug, 10_000), candidate);
+  assert.equal(pickNewIdentityCandidate(proposal, candidate.slug, 910_000), null);
+});
