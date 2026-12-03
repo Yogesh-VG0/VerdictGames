@@ -2,7 +2,7 @@ import {beforeEach,describe,expect,it,vi} from 'vitest';
 const state=vi.hoisted(()=>({read:vi.fn(),capacity:vi.fn()}));
 vi.mock('../../../scripts/lib/rawg-client.mjs',()=>({rawgFetchJson:state.read}));
 vi.mock('../../../scripts/lib/maintenance-provider-budget.mjs',()=>({hasOptionalMaintenanceFetchCapacity:state.capacity}));
-import {refreshDiscoverySnapshot,refreshCommunitySnapshots,stageCatalogueDiscovery} from '../../../scripts/lib/discovery-snapshot.mjs';
+import {refreshDiscoverySnapshot,refreshCommunitySnapshots,prepareCatalogueDiscovery} from '../../../scripts/lib/discovery-snapshot.mjs';
 const game=(id:number)=>({id,name:`Game ${id}`,slug:`game-${id}`,released:'2027-01-01',tba:false,rating:0,ratings_count:0,added:10,tags:[],genres:[],platforms:[],description:'discard me'});
 function database() {
  const write=vi.fn().mockResolvedValue([]);
@@ -21,24 +21,27 @@ describe('existing discovery worker public snapshot maintenance',()=>{
   const sql=database();state.read.mockResolvedValueOnce({count:46,results:Array.from({length:40},(_,i)=>game(i+1))}).mockRejectedValueOnce(new Error('provider unavailable'));
   await expect(refreshDiscoverySnapshot(sql)).rejects.toThrow();expect(sql).not.toHaveBeenCalled();
  });
- it('stages only unmatched, non-colliding provider identities in the private cache',async()=>{
+ it('prepares only unmatched, non-colliding provider identities in a read-only source transaction',async()=>{
   const games=[game(1),game(2),game(3),{...game(4),name:'Explicit Adults Only Game'}];
   const snapshot={results:games,count:games.length,complete:true};
   const tx=Object.assign(vi.fn(async (parts:TemplateStringsArray,...values:unknown[])=>{
     const query=parts.join(' ');
     if(query.includes('SELECT DISTINCT rawg_id'))return [{rawg_id:1}];
     if(query.includes('SELECT slug'))return [{slug:'game-2'}];
-    if(query.includes('INSERT INTO')){
-      expect(query).toContain('discovery:rawg:candidate-review:v1');
-      expect(values[0]).toMatchObject([{providerId:3,slug:'game-3'}]);
-      expect(values[1]).toEqual(snapshot);
-      return [{payload:{candidates:values[0]}}];
+    expect(query).not.toMatch(/INSERT|UPDATE|DELETE/i);
+    if(query.includes('SELECT fetched_at')){
+      expect(query).toContain('discovery:rawg:upcoming:v1');
+      expect(values[0]).toEqual(snapshot);
+      return [{source_fetched_at:'2026-12-03T14:53:00Z'}];
     }
     return [];
   }),{json:(value:unknown)=>value});
-  const sql={begin:async (run:(connection:typeof tx)=>Promise<unknown>)=>run(tx)};
-  expect(await stageCatalogueDiscovery(sql,snapshot)).toBe(1);
-  await expect(stageCatalogueDiscovery(sql,{...snapshot,complete:false})).rejects.toThrow('complete source snapshot');
+  const sql={begin:async (options:string,run:(connection:typeof tx)=>Promise<unknown>)=>{
+   expect(options).toBe('read only');return run(tx);
+  }};
+  expect(await prepareCatalogueDiscovery(sql,snapshot)).toMatchObject({provider:'rawg', state:'awaiting-identity-review',
+   sourceFetchedAt:'2026-12-03T14:53:00Z',candidates:[{providerId:3,slug:'game-3'}]});
+  await expect(prepareCatalogueDiscovery(sql,{...snapshot,complete:false})).rejects.toThrow('complete source snapshot');
  });
  it('bounds ranking snapshots to one All-Time key and the current three release years',async()=>{
   const sql=database();state.read.mockResolvedValue({count:1,results:[game(1)]});
