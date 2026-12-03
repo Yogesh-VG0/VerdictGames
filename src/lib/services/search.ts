@@ -340,7 +340,8 @@ async function fetchSearchResults(state: SearchGamesState,poolOnly=false): Promi
   const filteredTotal = rows.length;
 
   if (poolOnly) return {
-    ids: rows.map(row => row.id), totalIsExact, observedAt: observedNow,
+    ids: rows.map(row => row.id), totalIsExact,
+    ...(isTrendingSort || isNewest || isTopRated ? { observedAt: observedNow } : {}),
     ...(isUpcoming ? { cards: rows.map(row => projectBrowseCard(row, sort, observedNow)) } : {}),
   };
   rows = rows.slice(start, start + SEARCH_PAGE_SIZE);

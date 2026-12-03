@@ -179,7 +179,8 @@ export async function publishHostedBrowse({ db, readFence, quota, hold, apply, c
     'Browse generation lacks a required cohort or exceeds its page budget');
   const expiresAt = observed + leaseMs;
   const generation = migrationDigest({ fence, observed, expiresAt, metadata, pages });
-  const proof = { generation, sourceGames: games.length, modes: metadata, pages: pages.length, expiresAt };
+  const proof = { generation, sourceGames: games.length, modes: metadata, pages: pages.length, expiresAt,
+    ...(readOrder && qualified.length === 0 && { extraDeferred: true }) };
   assert.deepEqual(await readFence(), fence, 'Browse visibility moved during source generation');
   if (!apply) return { outcome: 'browse-generation-verified', ...proof };
 
