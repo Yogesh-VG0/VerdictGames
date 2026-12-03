@@ -9,7 +9,10 @@ LOCK TABLE public.games, public.player_snapshots IN SHARE ROW EXCLUSIVE MODE NOW
 CREATE FUNCTION catalogue_mutation.reject_incumbent_player_write() RETURNS trigger
 LANGUAGE plpgsql SET search_path = pg_catalog AS $guard$
 BEGIN
-  RAISE EXCEPTION 'Player observations are owned by hosted collection' USING ERRCODE = '55000';
+  IF TG_ARGV[1]::bigint = 0 OR extract(epoch FROM clock_timestamp()) * 1000 < TG_ARGV[1]::bigint THEN
+    RAISE EXCEPTION 'Player observations are owned by hosted collection' USING ERRCODE = '55000';
+  END IF;
+  RETURN NULL;
 END;
 $guard$;
 REVOKE ALL ON FUNCTION catalogue_mutation.reject_incumbent_player_write() FROM PUBLIC;
@@ -17,6 +20,7 @@ REVOKE ALL ON FUNCTION catalogue_mutation.reject_incumbent_player_write() FROM P
 DO $install$
 DECLARE
   cutoff bigint := ceil(extract(epoch FROM clock_timestamp()) * 1000);
+  expires_at bigint := cutoff + 45 * 60 * 1000;
   last_observed timestamptz;
 BEGIN
   SELECT recorded_at INTO last_observed FROM public.player_snapshots ORDER BY recorded_at DESC LIMIT 1;
@@ -26,15 +30,15 @@ BEGIN
 
   EXECUTE format($history$
     CREATE TRIGGER hosted_player_writer_history BEFORE INSERT OR UPDATE OR DELETE OR TRUNCATE ON public.player_snapshots
-    FOR EACH STATEMENT EXECUTE FUNCTION catalogue_mutation.reject_incumbent_player_write(%L)
-  $history$, cutoff);
+    FOR EACH STATEMENT EXECUTE FUNCTION catalogue_mutation.reject_incumbent_player_write(%L,%L)
+  $history$, cutoff, expires_at);
 
   EXECUTE format($activity$
     CREATE TRIGGER hosted_player_writer_activity AFTER UPDATE ON public.games FOR EACH ROW
     WHEN (ROW(OLD.current_players, OLD.peak_players_24h, OLD.players_updated_at, OLD.momentum) IS DISTINCT FROM
           ROW(NEW.current_players, NEW.peak_players_24h, NEW.players_updated_at, NEW.momentum))
-    EXECUTE FUNCTION catalogue_mutation.reject_incumbent_player_write(%L)
-  $activity$, cutoff);
+    EXECUTE FUNCTION catalogue_mutation.reject_incumbent_player_write(%L,%L)
+  $activity$, cutoff, expires_at);
 END;
 $install$;
 

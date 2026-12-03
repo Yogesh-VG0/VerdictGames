@@ -19,7 +19,7 @@ export async function readPlayerWriterFence(sql) {
   return sql.begin("read only", async tx => {
     await tx.unsafe("SET LOCAL lock_timeout='250ms'; SET LOCAL statement_timeout='1500ms'; SET LOCAL transaction_timeout='4500ms'").simple();
     const rows = await tx`SELECT c.relname,t.tgname,t.tgenabled,t.tgtype::int AS type,t.tgnargs::int AS argc,
-      convert_from(substring(t.tgargs FROM 1 FOR octet_length(t.tgargs)-1),'UTF8') AS cutoff,
+      encode(t.tgargs,'escape') AS arguments,
       t.xmin::text AS trigger_xid,p.xmin::text AS function_xid,pg_get_triggerdef(t.oid) AS definition,
       pg_get_functiondef(p.oid) AS implementation
       FROM pg_trigger t JOIN pg_class c ON c.oid=t.tgrelid JOIN pg_proc p ON p.oid=t.tgfoid
@@ -27,20 +27,28 @@ export async function readPlayerWriterFence(sql) {
       AND p.proname='reject_incumbent_player_write' AND NOT t.tgisinternal
       AND t.tgname IN ('hosted_player_writer_activity','hosted_player_writer_history') ORDER BY t.tgname`;
     const [activity, history] = rows;
-    const cutoff = Number(activity?.cutoff);
+    const [cutoffText, expiresText] = activity?.arguments?.split("\\000") ?? [];
+    const cutoff = Number(cutoffText);
+    const expiresAt = Number(expiresText);
     assert.ok(rows.length === 2 && activity.tgname === "hosted_player_writer_activity" && history.tgname === "hosted_player_writer_history" &&
       activity.relname === "games" && activity.type === 17 && history.relname === "player_snapshots" && history.type === 62 &&
-      rows.every(row => row.tgenabled === "A" && row.argc === 1 && row.cutoff === activity.cutoff) &&
-      /^\d{13}$/.test(activity.cutoff) && Number.isSafeInteger(cutoff), "The source player writer fence is incomplete");
-    return { cutoff, sha256: migrationDigest(rows) };
+      rows.every(row => row.tgenabled === "A" && row.argc === 2 && row.arguments === activity.arguments) &&
+      /^\d{13}$/.test(cutoffText ?? "") && (expiresText === "0" || /^\d{13}$/.test(expiresText ?? "") &&
+        expiresAt === cutoff + 45 * 60_000), "The source player writer fence is incomplete");
+    return { cutoff, expiresAt, sha256: migrationDigest(rows) };
   });
+}
+
+export function playerOwner(fence, now = Date.now()) {
+  return fence.expiresAt === 0 || now < fence.expiresAt ? "d1" : "supabase";
 }
 
 export async function runHostedPlayerObservations({ slot, expectedFence, readFence, readVisibility, catalogue, hold,
   clock = Date.now, collect = collectSteamActivity }) {
   const nominal = parseUtcMinute(slot);
   const now = clock();
-  assert.ok(isFreshSlot(slot, now) && matchesSlot(hourlyPlayersCron, nominal) &&
+  assert.ok(isFreshSlot(slot, now) && matchesSlot(hourlyPlayersCron, nominal) && Number.isSafeInteger(expectedFence?.expiresAt) &&
+    playerOwner(expectedFence, now + 60_000) === "d1" &&
     Number.isSafeInteger(expectedFence?.cutoff) && expectedFence.cutoff < nominal && /^[0-9a-f]{64}$/.test(expectedFence.sha256 ?? ""),
   "An eligible post-cutoff player slot is required");
   const saved = () => catalogue.prepare("SELECT cutoff_ms,generation,observation_sha256,observations FROM hosted_player_slot WHERE slot=?").bind(slot).first();
@@ -72,7 +80,8 @@ export async function runHostedPlayerObservations({ slot, expectedFence, readFen
   const [lastFence, lastVisibility] = await Promise.all([readFence(), readVisibility()]);
   assert.deepEqual(lastFence, before, "The incumbent fence changed before persistence");
   assert.deepEqual(lastVisibility, visibility, "Visibility changed before player persistence");
-  assert.ok(clock() < permit.deadline && isFreshSlot(slot, clock()), "The player slot ended before persistence");
+  assert.ok(clock() < permit.deadline && isFreshSlot(slot, clock()) && playerOwner(lastFence, clock() + 60_000) === "d1",
+    "The player slot or source writer lease ended before persistence");
   const matches = `SELECT COUNT(*) FROM json_each(?) AS item JOIN player_observation h ON h.id=item.value->>0
     JOIN game g ON g.id=h.game_id WHERE h.game_id=item.value->>1 AND h.recorded_at=item.value->>2 AND h.player_count=item.value->>3
     AND CAST(g.detail->>'steam_app_id' AS INTEGER)=item.value->>4`;

@@ -9,7 +9,7 @@ const observation = { id: "20000000-0000-8000-a000-000000000000", game_id: gameI
   recorded_at: "2026-12-03T09:13:30.000Z", player_count: 0 };
 const clock = () => Date.parse("2026-12-03T09:14:00.000Z");
 const cutoff = Date.parse("2026-12-03T08:59:58.000Z");
-const fence = { cutoff, sha256: "a".repeat(64) };
+const fence = { cutoff, expiresAt: cutoff + 45 * 60_000, sha256: "a".repeat(64) };
 
 function fixture(t) {
   const db = new DatabaseSync(":memory:");
@@ -70,6 +70,7 @@ test("reconciles a lost acknowledgement without duplicating the observation", as
 test("blocks early and drifted ownership and rolls back a conflicting authoritative UUID", async t => {
   const { db, args, calls } = fixture(t);
   await assert.rejects(runHostedPlayerObservations({ ...args, expectedFence: { ...fence, cutoff: clock() } }), /post-cutoff/);
+  await assert.rejects(runHostedPlayerObservations({ ...args, expectedFence: { ...fence, expiresAt: clock() } }), /post-cutoff/);
   await assert.rejects(runHostedPlayerObservations({ ...args, readFence: async () => ({ ...fence, cutoff: cutoff + 1 }) }), /fence changed/);
   assert.equal(calls(), 0);
   db.prepare("INSERT INTO player_observation VALUES (?,?,?,?)").run(observation.id, gameId, observation.recorded_at, 99);

@@ -199,6 +199,7 @@ jobs:
     outputs:
       persisted_job_step: ${{ steps.maintenance_job.outcome }}
       claimed_slot: ${{ steps.slot.outputs.claimed }}
+      player_writer: ${{ steps.player_owner.outputs.writer }}
     steps:
       - name: Check out repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -283,6 +284,16 @@ jobs:
           restore-keys: |
             game-backfill-
 
+      - name: Resolve active player writer
+        id: player_owner
+        if: steps.rawg_health.outputs.run_job == 'true' && (needs.resolve.outputs.job == 'refresh-player-counts' || needs.resolve.outputs.job == 'refresh-trending')
+        env:
+          CATALOGUE_EDGE_PLAYER_WRITER: ${{ vars.CATALOGUE_EDGE_PLAYER_WRITER }}
+          SUPABASE_DB_URL: ${{ secrets.SUPABASE_DB_URL }}
+          SCHEDULER_DB_MAX_CONNECTIONS: '1'
+          SCHEDULER_DB_CONNECT_TIMEOUT_SECONDS: '5'
+        run: node ops/maintenance-cron/player-owner.mjs
+
       - name: Run maintenance job
         id: maintenance_job
         if: steps.rawg_health.outputs.run_job == 'true'
@@ -304,7 +315,7 @@ jobs:
           CATALOGUE_ADAPTIVE_STEAM_ENABLED: ${{ steps.pressure.outputs.adaptive }}
           CATALOGUE_STEAM_BATCH_WRITES_ENABLED: ${{ steps.pressure.outputs.batch_writes }}
           CATALOGUE_PLAYER_CRON_ENABLED: ${{ vars.CATALOGUE_PLAYER_CRON_ENABLED }}
-          CATALOGUE_EDGE_PLAYER_WRITER: ${{ vars.CATALOGUE_EDGE_PLAYER_WRITER }}
+          CATALOGUE_EDGE_PLAYER_WRITER: ${{ steps.player_owner.outputs.writer == 'd1' }}
           CATALOGUE_REVIEW_CRON_ENABLED: ${{ vars.CATALOGUE_REVIEW_CRON_ENABLED }}
           CATALOGUE_CURATED_CRON_ENABLED: ${{ vars.CATALOGUE_CURATED_CRON_ENABLED }}
           CATALOGUE_MOBILE_CRON_ENABLED: ${{ vars.CATALOGUE_MOBILE_CRON_ENABLED }}
@@ -374,7 +385,7 @@ jobs:
     if: >-
       vars.CATALOGUE_EDGE_PLAYER_WRITER == 'true' && github.event.inputs.mode == 'external_cron' &&
       github.actor_id == vars.CATALOGUE_EXTERNAL_CRON_ACTOR_ID && needs.resolve.outputs.job == 'refresh-player-counts' &&
-      needs.run.outputs.claimed_slot == 'true'
+      needs.run.outputs.claimed_slot == 'true' && needs.run.outputs.player_writer == 'd1'
     uses: ./.github/workflows/catalogue-publication.yml
     with:
       player_slot: ${{ needs.resolve.outputs.slot }}
