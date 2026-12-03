@@ -510,13 +510,15 @@ async function readRankedBrowsePage(state: SearchGamesState, pool: RankedBrowseP
 async function readAuthoritativePreparedBrowse(state: SearchGamesState): Promise<PaginatedResponse<Game> | null> {
   const edge = await readEdgePreparedBrowse(state);
   if (!edge) return null;
-  const ids = edge.items.map(({ id }) => id).sort();
+  const { expiresAt, items, ...pagination } = edge;
+  const ids = items.map(({ id }) => id).sort();
   try {
-    const cards = ids.length ? await readSharedBrowseCards(ids, undefined, { ...state, page: 1 }) : [];
+    const projection = state.sort === 'newest' ? 'newest' : undefined;
+    const cards = ids.length ? await readSharedBrowseCards(ids, projection, { ...state, page: 1 }) : [];
     const byId = new Map(cards.map(game => [game.id, game]));
-    if (!usesEdgePreparedBrowse(state) || cards.length !== ids.length ||
-        !edge.items.every(({ id, slug }) => byId.get(id)?.slug === slug)) return null;
-    return { ...edge, items: edge.items.map(({ id }) => byId.get(id)!) };
+    if (!usesEdgePreparedBrowse(state) || Date.now() >= expiresAt || cards.length !== ids.length ||
+        !items.every(({ id, slug }) => byId.get(id)?.slug === slug)) return null;
+    return { ...pagination, items: items.map(({ id }) => byId.get(id)!) };
   } catch (error) {
     // Preserve Next's dynamic-rendering signals and use the existing search on
     // provider timeouts or a changed public identity.

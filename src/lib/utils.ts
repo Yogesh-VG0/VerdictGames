@@ -1,4 +1,4 @@
-import { VerdictLabel } from "./types";
+import type { VerdictLabel } from "./types";
 
 /** Re-export from utils/score.ts — single source of truth */
 export { scoreToVerdict } from "./utils/score";

@@ -2,7 +2,7 @@ import type { SearchGamesState } from "@/lib/search";
 
 export type CatalogueRequest = SearchGamesState & { after?: string };
 export type CatalogueReply =
-  | { status: 200; generation: string; body: Uint8Array<ArrayBuffer> }
+  | { status: 200; generation: string; body: Uint8Array<ArrayBuffer>; browseLease?: { certificate: string; expiresAt: number } }
   | { status: 400 | 409 | 429 | 503; retryAfter?: string };
 
 const digest = /^[a-f0-9]{64}$/;
@@ -35,7 +35,14 @@ export function createHybridCatalogueClient(origin: string, credential: string, 
         return { status: 503, retryAfter: "60" };
       }
       const responseGeneration = upstream.headers.get("x-verdict-catalogue-generation") ?? "";
+      const certificate = upstream.headers.get('x-verdict-catalogue-certificate');
+      const expiry = upstream.headers.get('x-verdict-catalogue-expires');
+      const expiresAt = Number(expiry);
+      const now = Date.now();
+      const browseLease = certificate && digest.test(certificate) && /^\d{13}$/.test(expiry ?? '') &&
+        expiresAt > now && expiresAt <= now + 86_400_000 ? { certificate, expiresAt } : undefined;
       if (!digest.test(responseGeneration) || generation !== null && responseGeneration !== generation ||
+          ((certificate !== null || expiry !== null) && !browseLease) ||
           upstream.headers.get("cache-control") !== "private, no-store" ||
           !/^application\/json(?:;|$)/i.test(upstream.headers.get("content-type") ?? "") || !upstream.body) {
         await upstream.body?.cancel();
@@ -61,7 +68,7 @@ export function createHybridCatalogueClient(origin: string, credential: string, 
         body.set(chunk, offset);
         offset += chunk.length;
       }
-      return { status: 200, generation: responseGeneration, body };
+      return { status: 200, generation: responseGeneration, body, ...(browseLease && { browseLease }) };
     } catch {
       return { status: 503, retryAfter: "60" };
     }
