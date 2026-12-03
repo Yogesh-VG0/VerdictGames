@@ -1,5 +1,7 @@
 import {beforeEach,describe,expect,it,vi} from 'vitest';
 const state=vi.hoisted(()=>({cache:new Map<string,unknown>(),depth:0,wideReads:0,cardReads:0,ranges:[] as number[][],columns:[] as string[]}));
+const prepared=vi.hoisted(()=>vi.fn());
+vi.mock('./edge-prepared-browse',()=>({readEdgePreparedBrowse:prepared,usesEdgePreparedBrowse:()=>true}));
 vi.mock('next/cache',()=>({unstable_cache:(fn:(...args:unknown[])=>unknown,keys:string[])=>(...args:unknown[])=>{
  // Next bypasses nested unstable_cache entries; mirror that documented runtime
  // boundary so putting the pool inside a response cache cannot pass this test.
@@ -28,7 +30,7 @@ vi.mock('@/lib/supabase/public',()=>({hasPublicSupabaseEnv:()=>true,getPublicSup
 }})}));
 import {loadSearchResults} from './search';
 describe('stable public Browse pagination and compact cohort cache',()=>{
- beforeEach(()=>{state.cache.clear();state.depth=0;state.wideReads=0;state.cardReads=0;state.ranges=[];state.columns=[];});
+ beforeEach(()=>{state.cache.clear();state.depth=0;state.wideReads=0;state.cardReads=0;state.ranges=[];state.columns=[];prepared.mockReset().mockResolvedValue(null);});
  it('shares one ranked source cohort across four pages and transfers only page cards afterward',async()=>{
   const ids:string[]=[];
   for(let page=1;page<=4;page++) {
@@ -45,5 +47,21 @@ describe('stable public Browse pagination and compact cohort cache',()=>{
   expect(state.columns[0].split(',')).not.toContain('verdict_summary');
   expect(state.columns[0].split(',')).not.toContain('description');
   expect(state.columns[1].split(',')).toContain('verdict_summary');
+ });
+ it('hydrates the prepared order with current public scores using one indexed page read',async()=>{
+  prepared.mockResolvedValue({page:1,pageSize:25,total:2,totalIsExact:true,hasMore:false,
+   items:[{id:'game-7',slug:'game-7',score:10},{id:'game-1',slug:'game-1',score:12}]});
+  const result=await loadSearchResults({query:'',platform:'All',genre:'',year:'',monetization:'All',sort:'relevance',page:1});
+  expect(result.items.map(({id,score})=>[id,score])).toEqual([['game-7',90],['game-1',90]]);
+  expect(state.wideReads).toBe(0);
+  expect(state.cardReads).toBe(1);
+ });
+ it('uses the incumbent result when a prepared identity no longer matches the public source',async()=>{
+  prepared.mockResolvedValue({page:1,pageSize:25,total:1,totalIsExact:true,hasMore:false,
+   items:[{id:'game-7',slug:'old-canonical-slug'}]});
+  const result=await loadSearchResults({query:'',platform:'All',genre:'',year:'',monetization:'All',sort:'relevance',page:1});
+  expect(result.items).toHaveLength(25);
+  expect(result.items.find(({slug})=>slug==='old-canonical-slug')).toBeUndefined();
+  expect(state.wideReads).toBe(1);
  });
 });

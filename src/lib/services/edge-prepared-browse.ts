@@ -10,7 +10,7 @@ export function usesEdgePreparedBrowse(state: SearchGamesState) {
     (state.sort === "relevance" || state.sort === "recently-added");
 }
 
-export async function readEdgePreparedBrowse(state: SearchGamesState): Promise<PaginatedResponse<Game> | null> {
+export async function readEdgePreparedBrowse(state: SearchGamesState): Promise<PaginatedResponse<Pick<Game, "id" | "slug">> | null> {
   if (!usesEdgePreparedBrowse(state)) return null;
   try {
     const origin = process.env.VERDICT_EDGE_BROWSE_ORIGIN ?? "";
@@ -26,9 +26,12 @@ export async function readEdgePreparedBrowse(state: SearchGamesState): Promise<P
     const offset = (state.page - 1) * data.pageSize;
     if (data.items.length !== Math.max(0, Math.min(data.pageSize, data.total - offset)) ||
       data.hasMore !== (offset + data.items.length < data.total) ||
-      !data.items.every((item: Game) => item && typeof item.id === "string" && /^[a-z0-9-]{1,100}$/i.test(item.slug) &&
-        typeof item.title === "string")) return null;
-    return { items: data.items, page: data.page, pageSize: data.pageSize, total: data.total,
+      !data.items.every((item: Pick<Game, "id" | "slug">) => item && typeof item.id === "string" &&
+        /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(item.id) && typeof item.slug === "string" &&
+        /^[a-z0-9-]{1,100}$/i.test(item.slug))) return null;
+    const items: Pick<Game, "id" | "slug">[] = data.items.map(({ id, slug }: Pick<Game, "id" | "slug">) => ({ id, slug }));
+    if (new Set(items.map(({ id }) => id)).size !== items.length) return null;
+    return { items, page: data.page, pageSize: data.pageSize, total: data.total,
       hasMore: data.hasMore, totalIsExact: data.totalIsExact, ...(typeof data.notice === "string" && { notice: data.notice }) };
   } catch {
     return null;

@@ -9,12 +9,13 @@ const headers = { "Cache-Control": "private, no-store", "Content-Type": "applica
   "X-Content-Type-Options": "nosniff", "X-Robots-Tag": "noindex, nofollow" };
 const fail = status => new Response(null, { status, headers });
 
-// Cards are rendered from the certified projection at publication. SQLite
-// assembles the response without repeatedly parsing each card in the Worker.
+// The certified snapshot supplies order and identity. The application hydrates
+// the visible page from the authoritative source for scores and display fields.
 const query = `WITH page AS MATERIALIZED (
     SELECT rank,card FROM browse_card WHERE sort=? AND rank>? ORDER BY rank LIMIT 25
   ), grouped AS (
-    SELECT count(*) AS size,min(rank) AS first,max(rank) AS last,json_group_array(json(card) ORDER BY rank) AS items FROM page
+    SELECT count(*) AS size,min(rank) AS first,max(rank) AS last,
+      json_group_array(json_object('id',card->>'id','slug',card->>'slug') ORDER BY rank) AS items FROM page
   ) SELECT expires_at,json_object('success',json('true'),'data',json_object(
     'items',json(items),'total',total,'page',?,'pageSize',25,
     'totalIsExact',CASE WHEN exact THEN json('true') ELSE json('false') END,
