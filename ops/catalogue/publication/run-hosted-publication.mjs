@@ -400,7 +400,7 @@ async function run(env, allowPreparation = true) {
       if (prepared?.candidate) {
         await enqueue(prepared.candidate, queued.signature);
         return { outcome: "static-provider-candidate-prepared", generation: prepared.candidate.successor.generation,
-          files: prepared.files, transferred: prepared.transferred };
+          files: prepared.files, transferred: prepared.transferred, recovered: prepared.recovered ?? false };
       }
       if (mode === "verify-static-provider") return prepared ?? { outcome: "static-provider-checkpoint-unavailable" };
       if (prepared) console.log(JSON.stringify(prepared));

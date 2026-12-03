@@ -3,7 +3,8 @@ import { createHash } from "node:crypto";
 import { gzipSync, gunzipSync } from "node:zlib";
 import { migrationDigest } from "./reconcile-current-data.mjs";
 import { validPublicationAssetPath } from "./plan-catalogue-generation.mjs";
-import { planProviderStaticGeneration, providerStaticCandidate, updateStaticIgdbRating } from "./provider-static-generation.mjs";
+import { planProviderStaticGeneration, providerStaticCandidate, updateStaticIgdbRating,
+  verifyProviderStaticReceipt } from "./provider-static-generation.mjs";
 import { readBoundedMultipart } from "./hosted-recurring-renewal.mjs";
 import { stageHostedGeneration } from "./stage-hosted-generation.mjs";
 import { publicationSignature } from "./hosted-publication.mjs";
@@ -13,6 +14,7 @@ const slug = /^[a-z0-9-]{1,100}$/;
 const chunkSize = 120_000;
 const maxChunks = 16;
 const hour = 3_600_000;
+const stageWindow = 3 * hour;
 const hash = bytes => createHash("sha256").update(bytes).digest("hex");
 export const hostedStaticAssetSchema = `CREATE TABLE IF NOT EXISTS hosted_static_asset_checkpoint (
   asset_sha256 TEXT NOT NULL, ordinal INTEGER NOT NULL, parts INTEGER NOT NULL,
@@ -31,6 +33,13 @@ function inspectCheckpoint(checkpoint, assetSha256) {
     assert.ok(validPublicationAssetPath(name) && sha.test(hashes[name]) && /^[a-f0-9]{32}$/.test(item?.hash ?? "") &&
       Number.isSafeInteger(item.size) && item.size >= 0 && item.size <= 25 * 1024 * 1024,
     "Static checkpoint contains an invalid file");
+  }
+  const { draft } = checkpoint;
+  if (draft) {
+    assert.ok(sha.test(draft.generation) && sha.test(draft.bundleSha256) && sha.test(draft.oldAssets) &&
+      /^[a-f0-9-]{36}$/.test(draft.predecessor) && /^dpl_[a-zA-Z0-9]{6,}$/.test(draft.routingVersion) &&
+      Number.isSafeInteger(draft.from) && draft.until === draft.from + stageWindow && draft.refresh,
+    "Static checkpoint contains an invalid recovery draft");
   }
   return checkpoint;
 }
@@ -201,11 +210,56 @@ async function rebindBundle({ config, cloud, readToken, active, generation, send
   return Buffer.from(pieces.join(generation));
 }
 
+async function readUploadedModule(config, version, readToken, send) {
+  const root = `https://api.cloudflare.com/client/v4/accounts/${config.accountId}/workers/workers`;
+  const res = await send(`${root}/${config.workerName}/versions/${version}?include=modules`,
+    { redirect: "manual", signal: AbortSignal.timeout(10_000), headers: { Authorization: "Bearer " + readToken } });
+  assert.ok(res.ok && res.body, "The immutable uploaded Worker module is unavailable");
+  const parts = [];
+  let length = 0;
+  for await (const chunk of res.body) {
+    length += chunk.byteLength;
+    assert.ok(length <= 9 * 1024 * 1024, "Uploaded Worker readback exceeds its bound");
+    parts.push(chunk);
+  }
+  const { success, result } = JSON.parse(Buffer.concat(parts).toString("utf8"));
+  const content = result?.modules?.[0];
+  assert.ok(success === true && result.id === version && result.main_module === "scoped-expiry-worker.js" &&
+    result.modules?.length === 1 && content.name === result.main_module &&
+    content.content_type === "application/javascript+module" && typeof content.content_base64 === "string" &&
+    /^[A-Za-z0-9+/=]+$/.test(content.content_base64), "Unexpected code in the immutable upload readback");
+  return Buffer.from(content.content_base64, "base64");
+}
+
+async function recoverHostedStaticProvider({ active, activeCheckpoint, current, catalogue, state, latest, control,
+  cloud, config, readToken, key, verifyActive, send, clock }) {
+  const uploaded = await cloud.readVersion(latest);
+  const binding = name => uploaded.resources?.bindings?.find(row => row.name === name && row.type === "plain_text")?.text;
+  const asset = binding("PUBLICATION_ASSET_SHA256");
+  if (!sha.test(asset ?? "") || asset === active.assetSha256) return null;
+  const checkpoint = await readHostedStaticCheckpoint(control, asset, key);
+  const draft = checkpoint?.draft;
+  if (!draft || draft.predecessor !== active.workerVersion || draft.oldAssets !== active.assetSha256 ||
+      draft.routingVersion !== active.routingVersion || draft.generation !== binding("PUBLIC_CATALOGUE_GENERATION") ||
+      clock() < draft.from || clock() >= draft.until) return null;
+  const plan = planProviderStaticGeneration({ active, refresh: draft.refresh, baseline: activeCheckpoint.hashes,
+    hashes: checkpoint.hashes, state, expiresAt: active.expiresAt, now: clock() });
+  assert.equal(plan.generation, draft.generation, "The recovered static generation differs from the signed draft");
+  const actual = await readUploadedModule(config, latest, readToken, send);
+  assert.equal(hash(actual), draft.bundleSha256, "The inactive Worker code differs from the signed draft");
+  const candidate = providerStaticCandidate({ plan, from: draft.from, until: draft.until,
+    staged: { workerVersion: latest, workerContentEtag: uploaded.resources?.script?.etag } }, { ...current, active }, clock());
+  await verifyProviderStaticReceipt(catalogue, candidate, clock());
+  await verifyActive(active);
+  assert.equal(await cloud.readLatestVersion(), latest, "Another Worker version arrived during static upload recovery");
+  return { candidate, files: Object.keys(checkpoint.hashes).length, transferred: 0, recovered: true };
+}
+
 export async function prepareHostedStaticProvider({ current, id, control, catalogue, ledger, hold, cloud, config,
   readToken, writeToken, key, routingVersion, verifyActive, apply, send = fetch, clock = Date.now }) {
   const now = clock();
   const active = { ...current.successor, routingVersion };
-  if (current.source.kind !== "frozen-projection" || active.expiresAt - now < 2 * hour) return null;
+  if (current.source.kind !== "frozen-projection" || active.expiresAt - now <= stageWindow) return null;
   const accepted = await control.prepare(`SELECT target,candidate_sha256,accepted_utc FROM hosted_publication_transition
     WHERE predecessor=?`).bind(current.active.workerVersion).first();
   if (accepted?.target !== active.workerVersion || accepted.candidate_sha256 !== id || !accepted.accepted_utc ||
@@ -218,6 +272,14 @@ export async function prepareHostedStaticProvider({ current, id, control, catalo
   assert.ok(state.epoch === active.epoch && state.pending === 0 &&
     migrationDigest([...state.denied].sort()) === migrationDigest([...current.denied].sort()),
   "Visibility changed before the automatic static build");
+  const latest = await cloud.readLatestVersion();
+  if (latest !== active.workerVersion) {
+    const recovered = await recoverHostedStaticProvider({ active, activeCheckpoint: checkpoint, current, catalogue, state,
+      latest, control, cloud, config, readToken, key, verifyActive, send, clock });
+    if (!recovered) return { outcome: "static-provider-inactive-upload-deferred" };
+    return apply ? recovered : { outcome: "static-provider-upload-recovery-verified", change: true,
+      generation: recovered.candidate.successor.generation };
+  }
   const change = await renderProviderChange(catalogue, checkpoint, active, state, now, send);
   if (!change) {
     await verifyActive(active);
@@ -228,6 +290,9 @@ export async function prepareHostedStaticProvider({ current, id, control, catalo
   await verifyActive(active);
   const bundle = await rebindBundle({ config, cloud, readToken, active, generation: plan.generation, send });
   if (!apply) return { outcome: "static-provider-candidate-verified", generation: plan.generation, change: true };
+  change.updated.draft = { generation: plan.generation, predecessor: active.workerVersion,
+    oldAssets: active.assetSha256, routingVersion, refresh: change.refresh, from: now, until: now + stageWindow,
+    bundleSha256: hash(bundle) };
   await pruneStaticCheckpoints(control, current, plan.manifest.artifacts.static, hold);
   await retainCheckpoint(control, change.updated, plan.manifest.artifacts.static, active.assetSha256, key, hold, clock);
   await verifyActive(active);
@@ -240,6 +305,6 @@ export async function prepareHostedStaticProvider({ current, id, control, catalo
         return change.bytes;
       },
     } });
-  return { candidate: providerStaticCandidate({ plan, staged: staged.successor, from: now, until: now + 90 * 60_000 },
+  return { candidate: providerStaticCandidate({ plan, staged: staged.successor, from: now, until: now + stageWindow },
     { ...current, active }, clock()), files: staged.files, transferred: staged.uploaded };
 }
