@@ -91,7 +91,7 @@ function fixture(t, kind) {
   database.prepare("INSERT INTO hosted_publication_candidate VALUES (1,?,?,?)").run(id, body, signature);
   const clock = () => instant;
   const hold = createPublicationWriteBudget(control, async () => ({ plan: "free", scope: "account", rowsWritten: metered,
-    utcDay: "2026-12-11", observedAt: new Date(instant).toISOString() }), { protectedWrites: 50_000, clock });
+    utcDay: "2026-12-11", observedAt: new Date(instant).toISOString() }), { clock });
   const live = { worker: active.workerVersion, generation: active.generation, epoch: active.epoch, sends: 0,
     stateChanges: 0, readCount: 0, rejectProbe: false, failActivation: false, driftAfterPromotion: false, lostResponse: false };
   const cloud = { readDeployment: async () => live.worker,
@@ -163,9 +163,9 @@ test("rollback is limited to the unchanged current certificate and never replays
   assert.equal(drift.live.stateChanges, 0);
 });
 
-test("account-wide reserve and signed candidate are required before any Worker change", async t => {
+test("account-wide recovery margin and signed candidate are required before any Worker change", async t => {
   const fx = fixture(t, "renewal");
-  fx.setMetered(19_997);
+  fx.setMetered(94_997);
   await assert.rejects(fx.run(), /claim/i);
   assert.equal(fx.live.sends, 0);
   const key = Buffer.alloc(32);

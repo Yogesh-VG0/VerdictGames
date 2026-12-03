@@ -137,8 +137,7 @@ if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url) 
     const cloud = createScopedRenewalCloudflare({ accountId, visibilityDatabaseId, workerName,
       workerReadToken: readToken, ledgerReadToken: readToken });
     const hold = createPublicationWriteBudget(control, () => readPublicationQuota({ ...config,
-      analyticsToken: readToken, billingToken: readToken }),
-    { protectedWrites: 50_000 });
+      analyticsToken: readToken, billingToken: readToken }));
     console.log(JSON.stringify(await enqueueHostedPublication({ envelope, ...opened, control, cloud, hold, config })));
   }
 }

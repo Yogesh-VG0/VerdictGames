@@ -13,12 +13,12 @@ function fixture(t, overrides, current = start) {
   db.exec(publicationWriteBudgetSchema);
   const binding = { prepare: sql => ({ bind: (...params) => ({ first: async () => db.prepare(sql).get(...params) }) }) };
   const budget = createPublicationWriteBudget(binding, async () => ({ ...fresh, ...overrides }),
-    { protectedWrites: 50_000, clock: () => Date.parse(current) });
+    { clock: () => Date.parse(current) });
   return { budget, db };
 }
 
-test("holds preserve the Search and Browse reserve during simultaneous publication", async t => {
-  const { budget, db } = fixture(t);
+test("simultaneous holds stay below the account cap and preserve recovery capacity", async t => {
+  const { budget, db } = fixture(t, { rowsWritten: 94_887 });
   const [first, second] = await Promise.all([budget(request("a", 80)), budget(request("b", 80))]);
   assert.equal([first, second].filter(Boolean).length, 1);
   const winner = first ?? second;
@@ -27,6 +27,13 @@ test("holds preserve the Search and Browse reserve during simultaneous publicati
   assert.ok(await budget(request("d", 31)));
   assert.equal(await budget(request("e", 1)), null);
   assert.equal(db.prepare("SELECT SUM(held_rows) AS held FROM publication_write_hold").get().held, 113);
+});
+
+test("the former Search and Browse reservation does not block measured batches", async t => {
+  const { budget } = fixture(t);
+  assert.ok(await budget(request("a", 50_000)));
+  assert.ok(await budget(request("b", 25_111)));
+  assert.equal(await budget(request("c", 1)), null);
 });
 
 test("stale, missing, partial and previous-day quota evidence cannot admit writes", async t => {

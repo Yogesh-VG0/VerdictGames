@@ -1,6 +1,8 @@
 const maxAgeMs = 120_000;
 const sha256 = /^[a-f0-9]{64}$/;
-export const publicationDailyWriteCap = 70_000;
+// Keep the last 5,000 Free rows for production recovery and unrelated account
+// writes. A durable hold counts against the account reading until the day resets.
+export const publicationDailyWriteCap = 95_000;
 
 export const publicationWriteBudgetSchema = `CREATE TABLE IF NOT EXISTS publication_write_hold (
   utc_day TEXT NOT NULL, batch_sha256 TEXT NOT NULL,
@@ -18,7 +20,7 @@ const reserve = `INSERT INTO publication_write_hold (utc_day,batch_sha256,held_r
   ON CONFLICT(utc_day,batch_sha256) DO NOTHING
   RETURNING held_rows`;
 
-export function createPublicationWriteBudget(db, readAccountUsage, { protectedWrites, clock = Date.now }) {
+export function createPublicationWriteBudget(db, readAccountUsage, { protectedWrites = 0, clock = Date.now } = {}) {
   if (!Number.isSafeInteger(protectedWrites) || protectedWrites < 0 || protectedWrites >= publicationDailyWriteCap) {
     throw new RangeError("Invalid protected catalogue write reserve");
   }
