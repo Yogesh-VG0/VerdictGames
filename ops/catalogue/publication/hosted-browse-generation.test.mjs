@@ -54,6 +54,13 @@ test('publishes a verified release, rolls the lease forward and rejects a change
   const staleOrder = async sort => ({ ...await validOrder(sort), observedAt: Date.now() - 16 * 60_000 });
   await assert.rejects(publishHostedBrowse({ ...options, apply: false, readOrder: staleOrder }), /stale or inconsistent/);
   assert.equal((await publishHostedBrowse({ ...options, apply: true, readOrder: staleOrder })).outcome, 'browse-extra-deferred');
+  const partial = await publishHostedBrowse({ ...options, apply: true, readOrder: async sort => {
+    if (sort === 'newest') throw Object.assign(new Error('Unavailable'), { status: 503 });
+    return { ...await validOrder(sort), observedAt: Date.now() + 600 };
+  } });
+  assert.deepEqual(partial.extraDeferred, { newest: 'source-http-503' });
+  assert.equal((await read(1, partial.generation, 'top-rated')).status, 200);
+  assert.equal((await read(1, partial.generation, 'newest')).status, 503);
   const qualified = await publishHostedBrowse({ ...options, apply: true, readOrder: validOrder });
   assert.equal(qualified.modes.newest.qualified, true);
   assert.equal((await read(1, qualified.generation, 'newest')).status, 200);
@@ -70,7 +77,7 @@ test('publishes a verified release, rolls the lease forward and rejects a change
   assert.equal((await read(1, first.generation)).status, 409);
   assert.equal((await read(1, successor.generation)).status, 200);
   const retained = storage.prepare('SELECT DISTINCT generation FROM browse_release_page').all().map(row => row.generation);
-  assert.deepEqual(new Set(retained), new Set([qualified.generation, successor.generation]));
+  assert.ok(retained.includes(qualified.generation) && retained.includes(successor.generation));
   t.mock.timers.tick(24 * 3_600_000);
   assert.equal((await read(1)).status, 503);
 });

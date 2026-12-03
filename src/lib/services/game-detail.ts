@@ -26,6 +26,7 @@ import type { GameRow } from "@/lib/supabase/types";
 import {isPublicSafeGame,isPublicSafeRawgGame} from '@/lib/utils/publicSafety';
 import type { Game } from "@/lib/types";
 import { normalizePlatforms } from "@/lib/utils/platform";
+import { readPublishedGameIgdb } from "@/lib/services/edge-prepared-browse";
 
 export const GAME_DETAIL_REVALIDATE_SECONDS = 3600;
 export const GAME_DETAIL_API_CACHE_CONTROL = `s-maxage=${GAME_DETAIL_REVALIDATE_SECONDS}, stale-while-revalidate=300`;
@@ -80,6 +81,7 @@ export type GameDetailLookupResult =
       resolvedVia: "slug" | "redirect" | "rawgId" | "preview";
       blockedRequestedSlug: boolean;
       redirectSlug: string | null;
+      publishedRating?: boolean;
     }
   | {
       status: "not-found";
@@ -412,7 +414,8 @@ async function loadGameDetailUncached(args: {
 
     if (record) {
       if (!isPublicSafeGame(record.row)) return missing;
-      const game = withVerifiedMobileStoreUrls(mapGameRow(record.row), record.mobileListings);
+      const row = await readPublishedGameIgdb(record.row);
+      const game = withVerifiedMobileStoreUrls(mapGameRow(row), record.mobileListings);
       if (record.releaseTiming) game.releaseTiming = record.releaseTiming;
       return {
         status: "ok",
@@ -423,6 +426,7 @@ async function loadGameDetailUncached(args: {
         resolvedVia: "rawgId",
         blockedRequestedSlug,
         redirectSlug,
+        ...(row !== record.row && { publishedRating: true }),
       };
     }
   }
@@ -467,7 +471,8 @@ async function loadGameDetailUncached(args: {
     };
   }
 
-  const game = withVerifiedMobileStoreUrls(mapGameRow(record.row), record.mobileListings);
+  const row = await readPublishedGameIgdb(record.row);
+  const game = withVerifiedMobileStoreUrls(mapGameRow(row), record.mobileListings);
   if (record.releaseTiming) game.releaseTiming = record.releaseTiming;
 
   return {
@@ -479,6 +484,7 @@ async function loadGameDetailUncached(args: {
     resolvedVia: redirectSlug ? "redirect" : "slug",
     blockedRequestedSlug,
     redirectSlug,
+    ...(row !== record.row && { publishedRating: true }),
   };
 }
 
