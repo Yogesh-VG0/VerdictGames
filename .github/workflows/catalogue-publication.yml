@@ -2,6 +2,15 @@ name: Catalogue publication
 
 on:
   workflow_call:
+    inputs:
+      player_slot:
+        description: Already claimed UTC slot for the exclusive D1 player writer
+        type: string
+        default: ''
+      bootstrap_only:
+        description: Limit a slot with failed maintenance to the first scoped renewal
+        type: boolean
+        default: false
   workflow_dispatch:
     inputs:
       mode:
@@ -18,17 +27,18 @@ permissions:
   contents: read
 
 concurrency:
-  group: verdictgames-catalogue-publication
+  group: verdictgames-catalogue-publication-${{ inputs.player_slot != '' && 'players' || 'publisher' }}
   cancel-in-progress: false
 
 jobs:
   publish:
     if: >-
       github.repository == 'Yogesh-VG0/VerdictGames' && github.ref == 'refs/heads/main' &&
-      (vars.CATALOGUE_PUBLISHER_ENABLED == 'true' ||
+      ((inputs.player_slot != '' && vars.CATALOGUE_EDGE_PLAYER_WRITER == 'true') ||
+       (inputs.player_slot == '' && (vars.CATALOGUE_PUBLISHER_ENABLED == 'true' ||
        (github.actor_id == '175027490' &&
         (github.event.inputs.mode == 'verify' || github.event.inputs.mode == 'verify-config' || github.event.inputs.mode == 'verify-staged' ||
-         github.event.inputs.mode == 'verify-provider-evidence' || github.event.inputs.mode == 'verify-renewal-intent'))) &&
+         github.event.inputs.mode == 'verify-provider-evidence' || github.event.inputs.mode == 'verify-renewal-intent'))))) &&
       (github.actor_id == '175027490' ||
        (github.workflow == 'Scheduled maintenance' && github.event.inputs.mode == 'external_cron' &&
         github.actor_id == vars.CATALOGUE_EXTERNAL_CRON_ACTOR_ID))
@@ -47,17 +57,22 @@ jobs:
       - name: Verify or publish the signed catalogue generation
         env:
           CATALOGUE_PUBLISHER_MODE: >-
-            ${{ github.workflow == 'Scheduled maintenance' && github.event.inputs.mode == 'external_cron' && 'apply' ||
+            ${{ inputs.player_slot != '' && 'collect-players' ||
+                github.workflow == 'Scheduled maintenance' && github.event.inputs.mode == 'external_cron' && 'apply' ||
                 github.event.inputs.mode }}
+          AUTOMATIC_SLOT: ${{ inputs.player_slot }}
+          CATALOGUE_EXTERNAL_CRON_ACTOR_ID: ${{ vars.CATALOGUE_EXTERNAL_CRON_ACTOR_ID }}
+          CATALOGUE_EDGE_PLAYER_FENCE: ${{ inputs.player_slot != '' && secrets.CATALOGUE_EDGE_PLAYER_FENCE || '' }}
           CATALOGUE_PUBLISHER_STAGED_RELEASE: ${{ github.event.inputs.staged_release }}
           CATALOGUE_AUTO_RENEWAL: ${{ vars.CATALOGUE_AUTO_RENEWAL }}
           CATALOGUE_BOOTSTRAP_RENEWAL: ${{ vars.CATALOGUE_BOOTSTRAP_RENEWAL }}
+          CATALOGUE_BOOTSTRAP_ONLY: ${{ inputs.bootstrap_only }}
           CATALOGUE_BOOTSTRAP_RENEWAL_INTENT: ${{ secrets.CATALOGUE_BOOTSTRAP_RENEWAL_INTENT }}
           CATALOGUE_PUBLISHER_CONFIG: ${{ secrets.CATALOGUE_PUBLISHER_CONFIG }}
           CATALOGUE_PUBLISHER_SIGNING_KEY: ${{ secrets.CATALOGUE_PUBLISHER_SIGNING_KEY }}
           CATALOGUE_PUBLISHER_CF_READ_TOKEN: ${{ secrets.CATALOGUE_PUBLISHER_CF_READ_TOKEN }}
           CATALOGUE_PUBLISHER_D1_WRITE_TOKEN: ${{ (github.event.inputs.mode == 'apply' || github.event.inputs.mode == 'external_cron') && secrets.CATALOGUE_PUBLISHER_D1_WRITE_TOKEN || '' }}
-          CATALOGUE_PUBLISHER_WORKER_WRITE_TOKEN: ${{ (github.event.inputs.mode == 'apply' || github.event.inputs.mode == 'external_cron') && secrets.CATALOGUE_PUBLISHER_WORKER_WRITE_TOKEN || '' }}
+          CATALOGUE_PUBLISHER_WORKER_WRITE_TOKEN: ${{ inputs.player_slot == '' && (github.event.inputs.mode == 'apply' || github.event.inputs.mode == 'external_cron') && secrets.CATALOGUE_PUBLISHER_WORKER_WRITE_TOKEN || '' }}
           CATALOGUE_PUBLISHER_VERCEL_CLIENT_SECRET: ${{ secrets.CATALOGUE_PUBLISHER_VERCEL_CLIENT_SECRET }}
           CATALOGUE_PUBLISHER_SOURCE_URL: ${{ secrets.CATALOGUE_PUBLISHER_SOURCE_URL }}
           CATALOGUE_PUBLISHER_SOURCE_CA: ${{ secrets.CATALOGUE_PUBLISHER_SOURCE_CA }}
