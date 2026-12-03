@@ -5,6 +5,7 @@ import { parseSearchPageState } from "@/lib/search";
 import { loadSearchResults, SEARCH_API_CACHE_CONTROL, SEARCH_REVALIDATE_SECONDS } from "@/lib/services/search";
 import { boundedHomepageRead } from "@/lib/services/homepage-budget";
 import { hasPublicSupabaseEnv } from "@/lib/supabase/public";
+import { usesEdgePreparedBrowse } from "@/lib/services/edge-prepared-browse";
 
 export const revalidate = 300;
 export const maxDuration = 15;
@@ -25,7 +26,7 @@ export async function GET(request: NextRequest) {
       {
         status: 200,
         headers: {
-          "Cache-Control": state.games.sort === "trending" || data.notice && state.games.sort === "upcoming"
+          "Cache-Control": usesEdgePreparedBrowse(state.games) || state.games.sort === "trending" || data.notice && state.games.sort === "upcoming"
             ? "no-store" : SEARCH_API_CACHE_CONTROL,
         },
       }

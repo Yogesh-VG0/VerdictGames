@@ -10,9 +10,10 @@ const limit = 384 * 1024;
 
 // Server-only adapter for a configured origin. Request input never chooses
 // the destination or forwards visitor cookies, tokens or headers.
-export function createHybridCatalogueClient(origin: string, credential: string, generation: string, send = fetch) {
+export function createHybridCatalogueClient(origin: string, credential: string, generation: string | null, send = fetch) {
   const endpoint = new URL(origin);
-  if (endpoint.protocol !== "https:" || endpoint.origin !== origin || !digest.test(credential) || !digest.test(generation)) {
+  if (endpoint.protocol !== "https:" || endpoint.origin !== origin || !digest.test(credential) ||
+      generation !== null && !digest.test(generation)) {
     throw new TypeError("Invalid catalogue service configuration.");
   }
   return async (request: CatalogueRequest): Promise<CatalogueReply> => {
@@ -23,7 +24,7 @@ export function createHybridCatalogueClient(origin: string, credential: string, 
     if (url.pathname.length + url.search.length > 768 || !Number.isSafeInteger(page) || page < 1) return { status: 400 };
     try {
       const upstream = await send(url, { redirect: "error", cache: "no-store", signal: AbortSignal.timeout(3000),
-        headers: { Authorization: "Bearer " + credential, "X-Verdict-Catalogue-Generation": generation } });
+        headers: { Authorization: "Bearer " + credential, ...(generation && { "X-Verdict-Catalogue-Generation": generation }) } });
       if (upstream.status !== 200) {
         await upstream.body?.cancel();
         if (upstream.status === 400 || upstream.status === 409) return { status: upstream.status };
@@ -33,7 +34,8 @@ export function createHybridCatalogueClient(origin: string, credential: string, 
         }
         return { status: 503, retryAfter: "60" };
       }
-      if (upstream.headers.get("x-verdict-catalogue-generation") !== generation ||
+      const responseGeneration = upstream.headers.get("x-verdict-catalogue-generation") ?? "";
+      if (!digest.test(responseGeneration) || generation !== null && responseGeneration !== generation ||
           upstream.headers.get("cache-control") !== "private, no-store" ||
           !/^application\/json(?:;|$)/i.test(upstream.headers.get("content-type") ?? "") || !upstream.body) {
         await upstream.body?.cancel();
@@ -59,7 +61,7 @@ export function createHybridCatalogueClient(origin: string, credential: string, 
         body.set(chunk, offset);
         offset += chunk.length;
       }
-      return { status: 200, generation, body };
+      return { status: 200, generation: responseGeneration, body };
     } catch {
       return { status: 503, retryAfter: "60" };
     }

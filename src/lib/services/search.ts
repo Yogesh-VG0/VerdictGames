@@ -14,6 +14,7 @@ import { isFutureDate } from "@/lib/utils";
 import {searchGenrePredicate} from '@/lib/utils/searchGenre';
 import { hasUnavailableStatus } from "@/lib/utils/release-status";
 import { reviewedCatalogueReleases, reviewedPendingCatalogueReleases } from './reviewed-catalogue-releases';
+import { readEdgePreparedBrowse } from './edge-prepared-browse';
 
 export { getBrowseTopRatedScore, isBrowseTopRatedEligible } from "@/lib/services/catalogue-discovery-ranking";
 
@@ -506,6 +507,8 @@ async function readRankedBrowsePage(state: SearchGamesState, pool: RankedBrowseP
 }
 
 export async function loadSearchResults(state: SearchGamesState): Promise<PaginatedResponse<Game>> {
+  const edge = await readEdgePreparedBrowse(state);
+  if (edge) return edge;
   const expandedQuery = expandGameSearchAlias(state.query);
   if (expandedQuery !== state.query) state = { ...state, query: expandedQuery };
   if(state.sort==='upcoming'){
