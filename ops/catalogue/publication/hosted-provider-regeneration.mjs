@@ -91,8 +91,10 @@ export async function refreshHostedProviders({ db, quota, hold, readFence, env, 
     assert.ok(grant?.batchSha256 === batchSha256 && grant.rows === writes && clock() < grant.deadline, 'Provider write permit is unavailable');
   };
   if (!provisioned) {
-    await reserve('schema', schema.length);
-    await db.batch(schema.map(sql => db.prepare(sql).bind()));
+    const budget = 8;
+    await reserve('schema', budget);
+    const created = await db.batch(schema.map(sql => db.prepare(sql).bind()));
+    assert.ok(created.reduce((sum, item) => sum + item.meta.rows_written, 0) <= budget, 'Provider schema exceeded its metered budget');
   }
   await reserve('ratings', rows.length + 1);
   assert.deepEqual(await readFence(), fence, 'Visibility changed before provider evidence persistence');

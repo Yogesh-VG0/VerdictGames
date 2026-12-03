@@ -96,12 +96,12 @@ function planPages(modes) {
   return { metadata, pages };
 }
 
-async function metered(db, hold, digest, statements, clock) {
-  const permit = await hold({ batchSha256: digest, writes: statements.length });
-  assert.ok(permit?.batchSha256 === digest && permit.rows === statements.length && clock() < permit.deadline,
+async function metered(db, hold, digest, statements, clock, writes = statements.length) {
+  const permit = await hold({ batchSha256: digest, writes });
+  assert.ok(permit?.batchSha256 === digest && permit.rows === writes && clock() < permit.deadline,
     'Browse generation write hold unavailable');
   const result = await db.batch(statements);
-  assert.ok(result.length === statements.length && result.every(row => row.meta.rows_written <= 1),
+  assert.ok(result.length === statements.length && result.reduce((sum, row) => sum + row.meta.rows_written, 0) <= writes,
     'Browse generation exceeded its metered batch');
   return result;
 }
@@ -133,8 +133,9 @@ export async function publishHostedBrowse({ db, readFence, quota, hold, apply, c
   assert.deepEqual(await readFence(), fence, 'Browse visibility moved during source generation');
   if (!apply) return { outcome: 'browse-generation-verified', ...proof };
 
-  const execute = (key, statements) => metered(db, hold, migrationDigest({ browse: generation, key }), statements, clock);
-  if (!provisioned) await execute('schema', schema.map(sql => db.prepare(sql).bind()));
+  const execute = (key, statements, writes) => metered(db, hold, migrationDigest({ browse: generation, key }), statements, clock, writes);
+  // D1 meters schema rows separately from the resulting table's data rows.
+  if (!provisioned) await execute('schema', schema.map(sql => db.prepare(sql).bind()), 8);
   const staged = () => db.prepare('SELECT mode,page,body FROM browse_release_page WHERE generation=? ORDER BY mode,page').bind(generation).all();
   const indexed = new Map((await staged()).results.map(row => [`${row.mode}:${row.page}`, row.body]));
   const missing = pages.filter(row => !indexed.has(`${row.mode}:${row.page}`));

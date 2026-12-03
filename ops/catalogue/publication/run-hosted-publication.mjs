@@ -54,7 +54,7 @@ async function run(env, allowPreparation = true) {
     workerToken: mode === "apply" ? env.CATALOGUE_PUBLISHER_WORKER_WRITE_TOKEN?.trim() : undefined, workerReadToken: readToken,
     ledgerReadToken: readToken });
   const quota = () => readPublicationQuota({ ...config, analyticsToken: readToken, billingToken: readToken });
-  const scheduled = mode === 'apply' && allowPreparation && env.CATALOGUE_BOOTSTRAP_ONLY !== 'true' &&
+  const scheduled = mode === 'apply' && allowPreparation &&
     env.GITHUB_WORKFLOW === 'Scheduled maintenance' && env.GITHUB_ACTOR_ID === env.CATALOGUE_EXTERNAL_CRON_ACTOR_ID;
   const scheduledBrowse = scheduled && env.CATALOGUE_HOSTED_BROWSE_ENABLED === 'true';
   const scheduledProviders = scheduled && env.CATALOGUE_HOSTED_PROVIDER_ENABLED === 'true';
@@ -74,7 +74,8 @@ async function run(env, allowPreparation = true) {
       console.log(JSON.stringify(result));
     } catch (error) {
       if (!scheduledProviders) throw error;
-      console.error('Hosted provider regeneration failed. Existing qualified evidence is retained.');
+      const reason = error?.code === 'ERR_ASSERTION' ? error.message.split('\n')[0] : 'provider operation failed';
+      console.error(`Hosted provider regeneration: ${reason}`);
       process.exitCode = 1;
     }
   }
@@ -89,7 +90,8 @@ async function run(env, allowPreparation = true) {
       console.log(JSON.stringify(result));
     } catch (error) {
       if (!scheduledBrowse) throw error;
-      console.error('Hosted Browse generation failed. Inspect its durable readback before retrying.');
+      const reason = error?.code === 'ERR_ASSERTION' ? error.message.split('\n')[0] : 'provider operation failed';
+      console.error(`Hosted Browse generation: ${reason}`);
       process.exitCode = 1;
     }
   }
