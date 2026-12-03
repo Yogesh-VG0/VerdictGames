@@ -7,6 +7,10 @@ const searchLimit = 75;
 const pageSize = 25;
 
 export function parseCompactLookup(path, params) {
+  if (path === '/api/internal/activity') {
+    const canonicalSlug = params.get('slug');
+    return slug.test(canonicalSlug ?? '') && params.size === 1 ? { kind: 'activity', slug: canonicalSlug } : null;
+  }
   if (path === '/api/internal/compare') {
     const g1 = params.get('g1');
     const g2 = params.get('g2');
@@ -41,6 +45,10 @@ const searchSql = `WITH hits AS MATERIALIZED (SELECT rowid AS ordinal FROM searc
 const comparisonSql = `SELECT json_group_array(json_object('id',id,'slug',slug)) AS identities
   FROM game WHERE slug IN (?,?) AND id NOT IN (SELECT value FROM json_each(?))`;
 
+const activitySql = `SELECT g.id,g.slug,p.provider_app_id AS steamAppId,p.recorded_at AS observedAt,p.player_count AS count
+  FROM game g JOIN hosted_player_latest p ON p.game_id=g.id AND p.provider_app_id=CAST(g.detail->>'steam_app_id' AS INTEGER)
+  WHERE g.slug=? AND g.id NOT IN (SELECT value FROM json_each(?))`;
+
 export async function readCompactLookup(env, request, expected, grant, clock = Date.now) {
   const vista = await env.VISIBILITY.prepare(visibilitySql).bind().first();
   if (!digest.test(vista?.certificate ?? '') || typeof vista.denied !== 'string' || JSON.parse(vista.denied).length > 64) return null;
@@ -48,20 +56,27 @@ export async function readCompactLookup(env, request, expected, grant, clock = D
     WHERE slot=1 AND certificate=? AND observed_at<=? AND expires_at>?`).bind(vista.certificate, clock(), clock()).all();
   const [release] = pointer.results;
   if (!digest.test(release?.generation ?? '') || expected && expected !== release.generation) return null;
-  const query = request.kind === 'search'
-    ? env.CATALOGUE.prepare(searchSql).bind(catalogueSearchMatch(request), request.query, request.query, vista.denied)
-    : env.CATALOGUE.prepare(comparisonSql).bind(request.g1, request.g2, vista.denied);
+  let query;
+  if (request.kind === 'activity') query = env.CATALOGUE.prepare(activitySql).bind(request.slug, vista.denied);
+  else if (request.kind === 'compare') query = env.CATALOGUE.prepare(comparisonSql).bind(request.g1, request.g2, vista.denied);
+  else query = env.CATALOGUE.prepare(searchSql).bind(catalogueSearchMatch(request), request.query, request.query, vista.denied);
   const result = await query.all();
   const counts = [pointer.meta?.rows_read, result.meta?.rows_read];
   if (counts.some(value => !Number.isSafeInteger(value) || value < 0) || counts[0] + counts[1] > grant.hold) {
     await grant.stub.close(grant.start);
     return null;
   }
-  const projection = result.results[0];
-  const identities = JSON.parse(projection?.identities ?? '[]');
-  if (!result.success || !identities.length || (request.kind === 'search' && projection.candidates > searchLimit) ||
-      !await visibilityPermitsServing(env.VISIBILITY, vista.certificate, vista.certificate) ||
+  if (!result.success || !await visibilityPermitsServing(env.VISIBILITY, vista.certificate, vista.certificate) ||
       clock() >= Math.min(grant.deadline, release.expires_at)) return null;
+  const projection = result.results[0];
+  if (request.kind === 'activity') {
+    const observed = Date.parse(projection?.observedAt ?? '');
+    return projection && Number.isSafeInteger(projection.count) && projection.count >= 0 &&
+      Number.isSafeInteger(projection.steamAppId) && projection.steamAppId > 0 && observed <= clock() &&
+      observed > clock() - 8 * 3_600_000 ? { release, data: projection } : null;
+  }
+  const identities = JSON.parse(projection?.identities ?? '[]');
+  if (!identities.length || (request.kind === 'search' && projection.candidates > searchLimit)) return null;
   if (request.kind === 'compare') {
     const game1 = identities.find(row => row.slug === request.g1);
     const game2 = identities.find(row => row.slug === request.g2);

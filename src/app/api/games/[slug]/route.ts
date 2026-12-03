@@ -5,7 +5,8 @@
  */
 
 import { NextRequest, NextResponse } from "next/server";
-import { jsonError, jsonNotFound } from "@/lib/api/response";
+import { jsonError, jsonNotFound, PRIVATE_RESPONSE_HEADERS } from "@/lib/api/response";
+import { readLatestPlayerActivity } from '@/lib/services/edge-prepared-browse';
 import {
   GAME_DETAIL_API_CACHE_CONTROL,
   GAME_DETAIL_REVALIDATE_SECONDS,
@@ -34,12 +35,13 @@ export async function GET(
       return jsonNotFound("Game");
     }
 
+    const activity = await readLatestPlayerActivity(detail.game);
     return NextResponse.json(
-      { success: true, data: detail.game },
+      { success: true, data: activity ? { ...detail.game, ...activity } : detail.game },
       {
         status: 200,
         headers: {
-          "Cache-Control": GAME_DETAIL_API_CACHE_CONTROL,
+          ...(activity ? PRIVATE_RESPONSE_HEADERS : { "Cache-Control": GAME_DETAIL_API_CACHE_CONTROL }),
           "X-Verdict-Requested-Slug": detail.requestedSlug,
           "X-Verdict-Canonical-Slug": detail.canonicalSlug,
           "X-Verdict-Resolved-Via": detail.resolvedVia,

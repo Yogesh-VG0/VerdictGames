@@ -439,9 +439,11 @@ const readRankedBrowsePool = unstable_cache(async (sort: SearchGamesState['sort'
 }, ['public-browse-ranked-ids-v15'], { revalidate: SEARCH_REVALIDATE_SECONDS, tags: ['public-search'] });
 
 export async function readPublicationBrowseOrder(sort: 'newest' | 'top-rated') {
-  const { ids, totalIsExact, observedAt } = await readRankedBrowsePool(sort);
-  const now = Date.now();
-  if (!observedAt || observedAt > now || now - observedAt > 15 * 60_000) {
+  const fresh = (time?: number) => time !== undefined && time <= Date.now() && Date.now() - time <= 15 * 60_000;
+  const cached = await readRankedBrowsePool(sort);
+  const pool = fresh(cached.observedAt) ? cached : await readRankedBrowsePool(sort, Math.floor(Date.now() / 900_000));
+  const { ids, totalIsExact, observedAt } = pool;
+  if (!fresh(observedAt)) {
     throw new Error('The incumbent Browse cohort is stale');
   }
   return { sort, ids, totalIsExact, observedAt };
@@ -459,7 +461,7 @@ const readScopedBrowsePool = unstable_cache(
   { revalidate: SEARCH_REVALIDATE_SECONDS, tags: ['public-search'] },
 );
 
-async function readBrowseCards(ids: string[], projection?: 'newest' | 'trending', scope?: SearchGamesState): Promise<Game[]> {
+async function readBrowseCards(ids: string[], projection?: 'newest' | 'trending' | 'upcoming', scope?: SearchGamesState): Promise<Game[]> {
   const columns = GAME_CARD_COLUMNS_WITH_DESC + (projection === 'newest' ? NEWEST_EVIDENCE_COLUMNS : '');
   const signal = AbortSignal.timeout(5000);
   let data: GameRow[];
@@ -471,6 +473,10 @@ async function readBrowseCards(ids: string[], projection?: 'newest' | 'trending'
     data = (result.data ?? []) as unknown as GameRow[];
   }
   const rows = data.filter(row => isPublicSafeGame(row) && !hasUnavailableStatus(row));
+  if (projection === 'upcoming') {
+    const now = Date.now();
+    return rankCatalogueCohort(rows, { query: '', sort: 'upcoming' }, false, now).map(row => projectBrowseCard(row, 'upcoming', now));
+  }
   if (projection !== 'trending') return rows.map(row => mapGameRow(projection === 'newest' ? projectReviewedRelease(row) : row));
   const now = Date.now();
   return rows.flatMap(row => {
@@ -480,7 +486,7 @@ async function readBrowseCards(ids: string[], projection?: 'newest' | 'trending'
 }
 
 const pendingBrowseCards = new Map<string, Promise<Game[]>>();
-function readSharedBrowseCards(ids: string[], projection?: 'newest' | 'trending', scope?: SearchGamesState): Promise<Game[]> {
+function readSharedBrowseCards(ids: string[], projection?: 'newest' | 'trending' | 'upcoming', scope?: SearchGamesState): Promise<Game[]> {
   const key = JSON.stringify([ids, projection, scope]);
   const pending = pendingBrowseCards.get(key);
   if (pending) return pending;
@@ -522,7 +528,7 @@ async function readAuthoritativePreparedBrowse(state: SearchGamesState): Promise
   const { expiresAt, items, ...pagination } = edge;
   const ids = items.map(({ id }) => id).sort();
   try {
-    const projection = state.sort === 'newest' ? 'newest' : undefined;
+    const projection = state.sort === 'newest' || state.sort === 'upcoming' ? state.sort : undefined;
     const cards = ids.length ? await readSharedBrowseCards(ids, projection, { ...state, page: 1 }) : [];
     const byId = new Map(cards.map(game => [game.id, game]));
     if (!usesEdgePreparedBrowse(state) || Date.now() >= expiresAt || cards.length !== ids.length ||
@@ -539,13 +545,16 @@ async function readAuthoritativePreparedBrowse(state: SearchGamesState): Promise
 export async function loadSearchResults(state: SearchGamesState): Promise<PaginatedResponse<Game>> {
   const expandedQuery = expandGameSearchAlias(state.query);
   if (expandedQuery !== state.query) state = { ...state, query: expandedQuery };
-  const edge = await readAuthoritativePreparedBrowse(state);
-  if (edge) return edge;
   if(state.sort==='upcoming'){
     const {loadUpcomingSearch}=await import('./upcoming-search');
     const scoped = state.query || state.platform !== 'All' || state.genre || state.year || state.monetization !== 'All';
-    return loadUpcomingSearch(state, scoped ? fetchSearchResults(state, true) : readRankedBrowsePool('upcoming'));
+    const current = await loadUpcomingSearch(state, scoped ? fetchSearchResults(state, true) : readRankedBrowsePool('upcoming'));
+    if (current.total || current.totalIsExact || !usesEdgePreparedBrowse(state)) return current;
+    const saved = await readAuthoritativePreparedBrowse(state);
+    return saved?.total ? { ...saved, totalIsExact: false, notice: 'Upcoming discovery is temporarily unavailable. Showing saved catalogue games.' } : current;
   }
+  const edge = await readAuthoritativePreparedBrowse(state);
+  if (edge) return edge;
   // Next bypasses nested unstable_cache reads. Keep the cohort and small-card
   // caches outside the per-filter response cache, or every page rescans1,000 rows.
   if(!state.query && state.platform==='All' && !state.genre && !state.year && state.monetization==='All')return fetchSearchResults(state);

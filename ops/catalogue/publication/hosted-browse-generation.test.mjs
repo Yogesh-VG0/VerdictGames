@@ -23,7 +23,7 @@ test('publishes a verified release, rolls the lease forward and rejects a change
   const options = { db, readFence: async () => ({ generation, epoch: 0, denied: [] }),
     quota: async () => ({ plan: 'free', scope: 'account' }),
     hold: async ({ batchSha256, writes }) => healthy ? { batchSha256, rows: writes, deadline: Date.now() + 60_000 } : null,
-    rank: games => ['relevance', 'recently-added', 'newest', 'top-rated'].map(sort => ({ sort, identities: games, exact: true })) };
+    rank: games => ['relevance', 'recently-added', 'newest', 'top-rated', 'upcoming'].map(sort => ({ sort, identities: games, exact: true })) };
   const checked = await publishHostedBrowse({ ...options, apply: false });
   assert.equal(checked.outcome, 'browse-generation-verified');
   assert.equal(storage.prepare("SELECT count(*) AS count FROM sqlite_master WHERE name = 'browse_release'").get().count, 0);
@@ -46,6 +46,9 @@ test('publishes a verified release, rolls the lease forward and rejects a change
   assert.deepEqual((await live.json()).data.items, [identity]);
   assert.deepEqual((await (await read(2)).json()).data.items, []);
   assert.equal((await read(1, null, 'newest')).status, 503);
+  assert.equal((await read(1, null, 'upcoming')).status, 400);
+  bind.BROWSE_UPCOMING_FALLBACK = '1';
+  assert.equal((await read(1, null, 'upcoming')).status, 200);
 
   const validOrder = async sort => ({ sort, observedAt: Date.now(), ids: [id], totalIsExact: true });
   const staleOrder = async sort => ({ ...await validOrder(sort), observedAt: Date.now() - 16 * 60_000 });
