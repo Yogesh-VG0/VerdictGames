@@ -91,7 +91,10 @@ export function createRenewalStager({ accountId, workerName, readToken, writeTok
       runtime.assets.base_path === "/" && runtime.usage_model === "standard" &&
       /^\d{4}-\d{2}-\d{2}$/.test(runtime.compatibility_date ?? ""),
     "The incumbent does not have the reviewed Worker-first asset runtime");
-    const bindings = metadata.resources.bindings.filter(binding => binding.type !== "assets").map(binding => {
+    const bindings = metadata.resources.bindings.map(binding => {
+      // keep_assets retains the manifest. The runtime binding still has to be
+      // present in the new version's metadata.
+      if (binding.type === "assets" && binding.name === "ASSETS") return { type: "assets", name: "ASSETS" };
       if (binding.type === "plain_text") return { ...binding,
         text: binding.name === "PUBLICATION_EXPIRES_AT" ? String(expiresAt) : binding.text };
       if (binding.name === "VISIBILITY" && binding.type === "d1") return binding;
@@ -99,7 +102,8 @@ export function createRenewalStager({ accountId, workerName, readToken, writeTok
         "Unexpected Worker binding requires separate deployment review");
       return { name: binding.name, type: "inherit" };
     });
-    assert.ok(bindings.some(binding => binding.name === "PUBLICATION_EXPIRES_AT") &&
+    assert.ok(bindings.some(binding => binding.name === "ASSETS") &&
+      bindings.some(binding => binding.name === "PUBLICATION_EXPIRES_AT") &&
       bindings.some(binding => binding.name === "SCOPED_SITEMAP_PUBLIC_API_KEY"), "Published Worker bindings are incomplete");
 
     const source = await readBoundedMultipart(await request("/content/v2"));
@@ -125,7 +129,8 @@ export function createRenewalStager({ accountId, workerName, readToken, writeTok
     assert.ok(payload.success === true && uuid.test(id ?? ""), "New renewal version was not recorded");
     const next = await cloud.readVersion(id);
     assert.ok(next.number === metadata.number + 1 && await readLatest() === id &&
-      await cloud.readDeployment() === active.workerVersion && sha256.test(next.resources?.script?.etag ?? ""),
+      await cloud.readDeployment() === active.workerVersion && sha256.test(next.resources?.script?.etag ?? "") &&
+      next.resources.bindings?.some(binding => binding.name === "ASSETS" && binding.type === "assets"),
     "Renewal upload did not directly follow the accepted version");
     return { ...active, workerVersion: id, workerContentEtag: next.resources.script.etag, expiresAt };
   };
