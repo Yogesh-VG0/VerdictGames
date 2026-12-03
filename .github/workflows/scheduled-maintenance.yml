@@ -387,6 +387,8 @@ jobs:
       github.actor_id == vars.CATALOGUE_EXTERNAL_CRON_ACTOR_ID && needs.resolve.outputs.job == 'refresh-player-counts' &&
       needs.run.outputs.claimed_slot == 'true' && needs.run.outputs.player_writer == 'd1'
     uses: ./.github/workflows/catalogue-publication.yml
+    # Reusable jobs need inheritance to resolve secrets from their protected environment.
+    secrets: inherit
     with:
       player_slot: ${{ needs.resolve.outputs.slot }}
 
@@ -398,5 +400,6 @@ jobs:
       needs.resolve.outputs.slot != '' &&
       (needs.run.outputs.persisted_job_step == 'success' || vars.CATALOGUE_BOOTSTRAP_RENEWAL == 'true')
     uses: ./.github/workflows/catalogue-publication.yml
+    secrets: inherit
     with:
       bootstrap_only: ${{ needs.run.outputs.persisted_job_step != 'success' }}
