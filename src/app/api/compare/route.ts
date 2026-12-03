@@ -27,13 +27,22 @@ export async function GET(request: NextRequest) {
 
   try {
     const supabase = getPublicSupabase();
+    const prepared = await readPreparedComparison(g1, g2);
 
     const project = async (column: 'id' | 'slug', values: string[]) => {
       const { data, error } = await supabase.from('games').select('*').in(column, values) as { data: GameRow[] | null; error: unknown };
       if (error) throw error;
-      return (data ?? []).filter(row => isPublicSafeGame(row) && !hasUnavailableStatus(row)).map(mapGameRow);
+      return (data ?? []).filter(row => isPublicSafeGame(row) && !hasUnavailableStatus(row)).map(row => {
+        const position = prepared?.ids.indexOf(row.id) ?? -1;
+        const evidence = prepared && Date.now() < prepared.expiresAt && (position === 0 || position === 1) &&
+          row.slug === (position === 0 ? g1 : g2) ? prepared.ratings[position] : null;
+        if (evidence && row.igdb_id === evidence.id && row.rawg_metacritic === null && row.score_source === 'steam' &&
+            row.igdb_rating === row.critic_score && Date.parse(row.last_enriched_at ?? '') < evidence.observedAt) {
+          return mapGameRow({ ...row, igdb_rating: evidence.rating, critic_score: evidence.rating });
+        }
+        return mapGameRow(row);
+      });
     };
-    const prepared = await readPreparedComparison(g1, g2);
     const indexed = prepared ? await project('id', prepared.ids) : [];
     const matches = prepared && Date.now() < prepared.expiresAt && indexed.some(g => g.slug === g1 && g.id === prepared.ids[0]) &&
       indexed.some(g => g.slug === g2 && g.id === prepared.ids[1]);

@@ -8,6 +8,15 @@ type Identity = Pick<Game, 'id' | 'slug'>;
 const uuid = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
 const slug = /^[a-z0-9-]{1,100}$/i;
 
+function readPublishedIgdb(value: unknown) {
+  if (typeof value !== 'object' || !value) return null;
+  const { id, rating, observedAt } = value as Record<string, unknown>;
+  if (typeof id !== 'number' || !Number.isSafeInteger(id) || id < 1 ||
+      typeof rating !== 'number' || !Number.isInteger(rating) || rating < 1 || rating > 100 ||
+      typeof observedAt !== 'number' || !Number.isSafeInteger(observedAt) || observedAt <= 0 || observedAt > Date.now()) return null;
+  return { id, rating, observedAt };
+}
+
 export function usesIndexedCatalogue() {
   return process.env.VERDICT_EDGE_INDEXED_LOOKUPS_ENABLED === 'true';
 }
@@ -49,7 +58,8 @@ export async function readPreparedComparison(g1: string, g2: string) {
     const json = JSON.parse(new TextDecoder().decode(result.body));
     const { game1, game2 } = json?.data ?? {};
     if (json?.success !== true || game1?.slug !== g1 || game2?.slug !== g2 || !uuid.test(game1.id ?? '') || !uuid.test(game2.id ?? '')) return null;
-    return { ids: [game1.id, game2.id] as [string, string], expiresAt: result.browseLease.expiresAt };
+    return { ids: [game1.id, game2.id] as [string, string], expiresAt: result.browseLease.expiresAt,
+      ratings: [readPublishedIgdb(game1.publishedIgdb), readPublishedIgdb(game2.publishedIgdb)] };
   } catch {
     return null;
   }

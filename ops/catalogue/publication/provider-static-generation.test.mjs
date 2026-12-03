@@ -56,7 +56,8 @@ test("updates precisely the qualified provider and IGDB-only critic values once"
   await applyProviderStaticRating(bound, release, hold, () => now);
   await applyProviderStaticRating(bound, release, hold, () => now);
   assert.equal(holds, 1);
-  assert.deepEqual(JSON.parse(db.prepare("SELECT detail FROM game").get().detail), { ...details, igdb_rating: 81, critic_score: 81 });
+  assert.deepEqual(JSON.parse(db.prepare("SELECT detail FROM game").get().detail), { ...details, igdb_rating: 81, critic_score: 81,
+    published_igdb: { id: refresh.providerId, rating: 81, observedAt: refresh.observedAt } });
   db.prepare("UPDATE catalogue_provider_slot SET certificate=?").run("9".repeat(64));
   await assert.rejects(verifyProviderStaticReceipt(bound, release, now), /predecessor rating changed/);
 });

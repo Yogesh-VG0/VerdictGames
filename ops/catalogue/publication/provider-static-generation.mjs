@@ -54,6 +54,7 @@ export async function verifyProviderStaticReceipt(db, candidate, now = Date.now(
   "Provider publication differs from the sealed source or its changed document");
   const row = await db.prepare(`SELECT g.slug, g.detail->>'igdb_id' AS mapped_id, g.detail->>'igdb_rating' AS rating,
     g.detail->>'critic_score' AS critic, g.detail->>'rawg_metacritic' AS rawg, g.detail->>'score_source' AS score_source,
+    g.detail->'published_igdb' AS published_igdb,
     e.provider_id, e.observed_at, e.fields, s.certificate, s.evidence_sha256
     FROM game AS g JOIN catalogue_provider_evidence AS e ON e.game_id=g.id AND e.provider='igdb'
     JOIN catalogue_provider_slot AS s ON s.slot=? WHERE g.id=?`).bind(refresh.slot, refresh.gameId).first();
@@ -63,7 +64,9 @@ export async function verifyProviderStaticReceipt(db, candidate, now = Date.now(
     row.certificate === baseGeneration && row.evidence_sha256 === refresh.evidenceSha256 &&
     migrationDigest(JSON.parse(row.fields)) === migrationDigest({ igdb_rating: refresh.after }),
   "The durable provider evidence, canonical mapping or predecessor rating changed");
-  return { receipt, rating: row.rating };
+  const published = row.published_igdb && JSON.parse(row.published_igdb);
+  return { receipt, rating: row.rating, published: published?.id === receipt.providerId &&
+    published.rating === receipt.after && published.observedAt === receipt.observedAt };
 }
 
 export function providerStaticCandidate({ plan, staged, from, until }, current, now = Date.now()) {
@@ -88,21 +91,22 @@ export function providerStaticCandidate({ plan, staged, from, until }, current, 
 }
 
 export async function applyProviderStaticRating(db, candidate, hold, clock = Date.now) {
-  const { receipt, rating } = await verifyProviderStaticReceipt(db, candidate, clock());
-  if (rating === receipt.after) return;
-  const batchSha256 = migrationDigest({ purpose: "verified-igdb-rating", candidate: candidate.successor.generation });
+  const { receipt, rating, published } = await verifyProviderStaticReceipt(db, candidate, clock());
+  if (rating === receipt.after && published) return;
+  const batchSha256 = migrationDigest({ purpose: "verified-igdb-rating-and-publication", candidate: candidate.successor.generation });
   const permit = await hold({ batchSha256, writes: 2 });
   assert.ok(permit?.batchSha256 === batchSha256 && permit.rows === 2 && clock() < Math.min(permit.deadline, candidate.until),
     "Provider rating write is outside its measured budget");
-  const updated = await db.prepare(`UPDATE game SET detail=json_set(detail,'$.igdb_rating',?,'$.critic_score',?)
+  const updated = await db.prepare(`UPDATE game SET detail=json_set(detail,'$.igdb_rating',?,'$.critic_score',?,
+    '$.published_igdb',json_object('id',?,'rating',?,'observedAt',?))
     WHERE id=? AND slug=? AND detail->>'igdb_id'=? AND detail->>'igdb_rating'=? AND detail->>'critic_score'=?
     AND detail->>'rawg_metacritic' IS NULL AND detail->>'score_source'='steam'
     AND EXISTS(SELECT 1 FROM catalogue_provider_evidence WHERE game_id=game.id AND provider='igdb'
       AND provider_id=? AND observed_at=? AND fields->>'igdb_rating'=?) RETURNING id`)
-    .bind(receipt.after, receipt.after, receipt.gameId, receipt.slug, receipt.providerId, receipt.before, receipt.before, receipt.providerId,
-      receipt.observedAt, receipt.after).all();
+    .bind(receipt.after, receipt.after, receipt.providerId, receipt.after, receipt.observedAt,
+      receipt.gameId, receipt.slug, receipt.providerId, rating, rating, receipt.providerId, receipt.observedAt, receipt.after).all();
   assert.ok(updated.meta.rows_written <= 2, "Provider rating exceeded its measured write budget");
-  assert.equal((await verifyProviderStaticReceipt(db, candidate, clock())).rating, receipt.after,
+  assert.ok((await verifyProviderStaticReceipt(db, candidate, clock())).published,
     "The verified provider rating did not persist");
 }
 
