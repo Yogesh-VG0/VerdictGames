@@ -33,7 +33,7 @@ test("serves exact prepared page bytes only while the generation, expiry and vis
   const result = await read("?page=1");
   assert.equal(result.headers.get("X-Verdict-Catalogue-Generation"), generation);
   assert.equal(result.headers.get("Cache-Control"), "private, no-store");
-  assert.equal((await result.json()).data.items[0].slug, "demo");
+  assert.deepEqual((await result.json()).data.items, [{ id: "demo", slug: "demo" }]);
   assert.equal(ledgerReads, 2);
   assert.equal((await read("?page=1", "wrong")).status, 404);
   assert.equal((await read("?q=other")).status, 400);

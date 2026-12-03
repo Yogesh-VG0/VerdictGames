@@ -1,5 +1,6 @@
 import { getUpcomingMetadataScore, projectBrowseCard, projectReviewedRelease, rankCatalogueCohort } from "@/lib/services/catalogue-discovery-ranking";
 import { unstable_cache } from "next/cache";
+import { unstable_rethrow } from "next/navigation";
 import { expandGameSearchAlias, searchGamesStateToFilters, type SearchGamesState } from "@/lib/search";
 import { GAME_CARD_COLUMNS_WITH_DESC } from "@/lib/db/columns";
 import { mapGameRow } from "@/lib/db/mappers";
@@ -14,7 +15,7 @@ import { isFutureDate } from "@/lib/utils";
 import {searchGenrePredicate} from '@/lib/utils/searchGenre';
 import { hasUnavailableStatus } from "@/lib/utils/release-status";
 import { reviewedCatalogueReleases, reviewedPendingCatalogueReleases } from './reviewed-catalogue-releases';
-import { readEdgePreparedBrowse } from './edge-prepared-browse';
+import { readEdgePreparedBrowse, usesEdgePreparedBrowse } from './edge-prepared-browse';
 
 export { getBrowseTopRatedScore, isBrowseTopRatedEligible } from "@/lib/services/catalogue-discovery-ranking";
 
@@ -506,8 +507,26 @@ async function readRankedBrowsePage(state: SearchGamesState, pool: RankedBrowseP
   };
 }
 
-export async function loadSearchResults(state: SearchGamesState): Promise<PaginatedResponse<Game>> {
+async function readAuthoritativePreparedBrowse(state: SearchGamesState): Promise<PaginatedResponse<Game> | null> {
   const edge = await readEdgePreparedBrowse(state);
+  if (!edge) return null;
+  const ids = edge.items.map(({ id }) => id).sort();
+  try {
+    const cards = ids.length ? await readSharedBrowseCards(ids, undefined, { ...state, page: 1 }) : [];
+    const byId = new Map(cards.map(game => [game.id, game]));
+    if (!usesEdgePreparedBrowse(state) || cards.length !== ids.length ||
+        !edge.items.every(({ id, slug }) => byId.get(id)?.slug === slug)) return null;
+    return { ...edge, items: edge.items.map(({ id }) => byId.get(id)!) };
+  } catch (error) {
+    // Preserve Next's dynamic-rendering signals and use the existing search on
+    // provider timeouts or a changed public identity.
+    unstable_rethrow(error);
+    return null;
+  }
+}
+
+export async function loadSearchResults(state: SearchGamesState): Promise<PaginatedResponse<Game>> {
+  const edge = await readAuthoritativePreparedBrowse(state);
   if (edge) return edge;
   const expandedQuery = expandGameSearchAlias(state.query);
   if (expandedQuery !== state.query) state = { ...state, query: expandedQuery };

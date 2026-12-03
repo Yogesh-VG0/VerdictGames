@@ -4,7 +4,7 @@ import { readEdgePreparedBrowse, usesEdgePreparedBrowse } from "./edge-prepared-
 
 const state: SearchGamesState = { query: "", genre: "", year: "", platform: "All", monetization: "All", sort: "relevance", page: 1 };
 const data = { page: 1, pageSize: 25, total: 1, totalIsExact: true, hasMore: false,
-  items: [{ id: "game-id", slug: "hades", title: "Hades" }] };
+  items: [{ id: "3d1931b3-14bf-4c68-8c77-207b819bc4b2", slug: "hades" }] };
 const answer = (result: unknown = data, generation = "a".repeat(64)) => Response.json({ success: true, data: result }, {
   headers: { "Cache-Control": "private, no-store", "X-Verdict-Catalogue-Generation": generation },
 });
