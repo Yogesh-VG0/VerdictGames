@@ -104,7 +104,7 @@ export function createRenewalStager({ accountId, workerName, readToken, writeTok
 
     const source = await readBoundedMultipart(await request("/content/v2"));
     const parts = [...source.entries()];
-    assert.ok(parts.length === 2 && new Set(parts.map(([name]) => name)).size === parts.length &&
+    assert.ok(source.has(scriptName) && parts.length <= 2 && new Set(parts.map(([name]) => name)).size === parts.length &&
       parts.every(([name, file]) => (name === scriptName || name === scriptName + ".map") &&
         file instanceof Blob && file.name === name), "Unexpected modules in the accepted Worker");
     const updated = new FormData();
@@ -116,7 +116,7 @@ export function createRenewalStager({ accountId, workerName, readToken, writeTok
     }));
     updated.set(scriptName, new Blob([extendScopedWorkerExpiry(await source.get(scriptName).text(),
       active.expiresAt, expiresAt)], { type: "application/javascript+module" }), scriptName);
-    updated.set(scriptName + ".map", source.get(scriptName + ".map"), scriptName + ".map");
+    if (source.has(scriptName + ".map")) updated.set(scriptName + ".map", source.get(scriptName + ".map"), scriptName + ".map");
     // The provider's keep_assets uses the previous upload. If another upload
     // intervenes, never queue this successor for production.
     await currentVersion(active);

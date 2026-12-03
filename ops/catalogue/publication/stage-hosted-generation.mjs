@@ -93,14 +93,16 @@ export async function stageHostedGeneration({ config, cloud, writeToken, active,
       binding.text === active.generation), "The reviewed latest upload does not carry the accepted catalogue");
   }
   const values = { PUBLIC_CATALOGUE_GENERATION: release.generation, PUBLICATION_ASSET_SHA256: release.assetSha256,
-    PUBLICATION_SITEMAP_SHA256: release.sitemapSha256, PUBLICATION_EXPIRES_AT: String(release.expiresAt) };
-  const bindings = incumbent.resources.bindings.map(binding => {
-    if (binding.type === "plain_text") return { ...binding, text: values[binding.name] ?? binding.text };
+    PUBLICATION_SITEMAP_SHA256: release.sitemapSha256, PUBLICATION_EXPIRES_AT: String(release.expiresAt),
+    PUBLICATION_WORKER_FIRST: "1" };
+  const bindings = incumbent.resources.bindings.filter(binding => !Object.hasOwn(values, binding.name)).map(binding => {
+    if (binding.type === "plain_text") return binding;
     if (binding.type === "assets" && binding.name === "ASSETS") return { type: "assets", name: "ASSETS" };
     if (binding.name === "VISIBILITY" && binding.type === "d1") return binding;
     assert.ok(binding.name === "SCOPED_SITEMAP_PUBLIC_API_KEY" && binding.type === "secret_text", "Unexpected production Worker binding");
     return { type: "inherit", name: binding.name };
   });
+  for (const [name, text] of Object.entries(values)) bindings.push({ type: "plain_text", name, text });
   const { manifest, byHash, bytesFor } = createPublicationUploadManifest(directory, hashes);
   const root = `https://api.cloudflare.com/client/v4/accounts/${accountId}/workers`;
   const script = `${root}/scripts/${workerName}`;
