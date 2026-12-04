@@ -91,10 +91,11 @@ export function applyProviderRatings(game, rows, now) {
 function hourlyProviderShard(at) {
   const utcHour = new Date(at).getUTCHours();
   const logicalHour = utcHour >= 13 ? utcHour - 2 : Math.max(0, utcHour - 1);
-  const group = (Math.floor(at / (24 * hour)) * 22 + logicalHour) % 64;
+  const rotation = Math.floor(at / (24 * hour)) * 22 + logicalHour;
+  const group = rotation % 64;
   const first = (group * 4).toString(16).padStart(2, '0');
   const upper = group < 63 ? ((group + 1) * 4).toString(16).padStart(2, '0') : 'g';
-  return { first, upper, includeRawg: [1, 6, 13, 18].includes(utcHour) };
+  return { first, upper, cycle: Math.floor(rotation / 64), includeRawg: [1, 6, 13, 18].includes(utcHour) };
 }
 
 export async function refreshHostedProviders({ db, quota, hold, readFence, env, apply, clock = Date.now, collect = collectRegenerationEvidence, ratingCoverage = false }) {
@@ -140,7 +141,8 @@ export async function refreshHostedProviders({ db, quota, hold, readFence, env, 
       ...inventory.filter(row => !reserved.has(row.id))];
   }
   const cohort = inventory.filter(row => !deny.has(row.id) && uuid.test(row.id));
-  const evidence = await collect(cohort, { env, ratingCoverage, includeRawg: shard?.includeRawg ?? true });
+  const evidence = await collect(cohort, { env, ratingCoverage, includeRawg: shard?.includeRawg ?? true,
+    steamRotation: shard?.cycle ?? slot });
   const rows = providerRatingEvidence(cohort, evidence, clock());
   assert.deepEqual(await readFence(), fence, 'Visibility changed during provider regeneration');
   if (!rows.length) return { outcome: 'provider-rating-evidence-unavailable', rawgMatches: evidence.rawg.length, igdbMatches: evidence.igdb.length };
