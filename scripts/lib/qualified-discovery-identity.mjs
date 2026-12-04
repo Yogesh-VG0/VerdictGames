@@ -8,6 +8,9 @@ const slugPattern = /^[a-z0-9-]{1,100}$/;
 const positiveId = value => Number.isSafeInteger(value) && value > 0 && value <= 2_147_483_647;
 const rawgOrigin = "https://api.rawg.io";
 const steamOrigin = "https://store.steampowered.com";
+// Steam's own listing confirms this exact edition. RAWG sometimes omits the
+// store URL. A conflicting provider mapping still takes precedence as a veto.
+const reviewedSteam = new Map([["1018059:rayman-legends-retold", 4084710]]);
 
 async function readSteam(appId) {
   const url = new URL("/api/appdetails", steamOrigin);
@@ -45,8 +48,11 @@ export async function prepareHostedDiscoveryIdentity(sql, candidate, {
       slugify(rawg.name) !== candidate.slug || !isPublicRawgContentAllowed(rawg)) return null;
   const steamIds = new Set((Array.isArray(stores?.results) ? stores.results : []).filter(row => row.store_id === 1)
     .map(row => steamIdentity(row.url)).filter(positiveId));
-  if (steamIds.size !== 1) return null;
-  const [steamId] = steamIds;
+  const [linkedSteam] = steamIds;
+  const reviewed = reviewedSteam.get(`${providerId}:${candidate.slug}`);
+  if (steamIds.size > 1 || linkedSteam && reviewed && linkedSteam !== reviewed) return null;
+  const steamId = linkedSteam ?? reviewed;
+  if (!steamId) return null;
   const steam = await readStore(steamId);
   const record = { slug: rawg.slug, title: rawg.name, release_date: rawg.released ?? null, rawg_id: providerId,
     steam_app_id: steamId, igdb_id: null, developer: labels(rawg.developers).join(", "), publisher: labels(rawg.publishers).join(", "),

@@ -139,9 +139,9 @@ async function recentRatingChanges(db, generation, now) {
     WHERE s.slot>=? AND s.certificate=? AND e.observed_at<=?
       AND g.detail->>'score_source'='steam' AND g.detail->>'rawg_metacritic' IS NULL
       AND g.detail->>'igdb_rating'=g.detail->>'critic_score'
-      AND g.detail->>'igdb_rating' BETWEEN 80 AND 84 AND e.fields->>'igdb_rating' BETWEEN 80 AND 84
+      AND g.detail->>'igdb_rating' BETWEEN 1 AND 100 AND e.fields->>'igdb_rating' BETWEEN 1 AND 100
       AND g.detail->>'igdb_rating'<>e.fields->>'igdb_rating'
-    ORDER BY e.observed_at DESC,g.id LIMIT 4`).bind(Math.floor(now / hour) - 4, generation, now).all();
+    ORDER BY e.observed_at DESC,g.id LIMIT 8`).bind(Math.floor(now / hour) - 24, generation, now).all();
   return results;
 }
 
