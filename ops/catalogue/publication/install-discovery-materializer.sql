@@ -164,9 +164,11 @@ GRANT CREATE ON SCHEMA catalogue_mutation TO catalogue_discovery_materializer;
 ALTER FUNCTION catalogue_mutation.materialize_discovery_identity(uuid,uuid,text) OWNER TO catalogue_discovery_materializer;
 ALTER FUNCTION catalogue_mutation.accept_discovery_identity(uuid,uuid,text) OWNER TO catalogue_discovery_materializer;
 REVOKE CREATE ON SCHEMA catalogue_mutation FROM catalogue_discovery_materializer;
+SET LOCAL ROLE catalogue_discovery_materializer;
 REVOKE ALL ON FUNCTION catalogue_mutation.materialize_discovery_identity(uuid,uuid,text),
   catalogue_mutation.accept_discovery_identity(uuid,uuid,text) FROM PUBLIC, anon, authenticated, service_role;
 GRANT EXECUTE ON FUNCTION catalogue_mutation.materialize_discovery_identity(uuid,uuid,text),
   catalogue_mutation.accept_discovery_identity(uuid,uuid,text) TO postgres;
+RESET ROLE;
 REVOKE SET OPTION FOR catalogue_discovery_materializer FROM postgres;
 COMMIT;
