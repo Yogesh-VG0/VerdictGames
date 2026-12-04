@@ -90,17 +90,23 @@ try {
         }
       } : undefined);
       let qualifiedIdentity;
+      let identityQualification;
       if (process.env.CATALOGUE_HOSTED_DISCOVERY_ENRICH_ENABLED === 'true') {
         const priority = process.env.CATALOGUE_DISCOVERY_PRIORITY_SLUG;
         const current = pickNewIdentityCandidate(proposal, priority);
         try {
           const candidate = priority && current?.slug !== priority ? await readRecentDiscoveryCandidate(sql, priority) ?? current : current;
+          identityQualification = candidate ? 'deferred' : 'no-current-candidate';
           if (candidate) {
             const checked = await prepareHostedDiscoveryIdentity(sql, candidate);
-            if (checked?.state === 'qualified-private-proposal') qualifiedIdentity = checked;
+            if (checked?.state === 'qualified-private-proposal') {
+              qualifiedIdentity = checked;
+              identityQualification = 'qualified';
+            }
           }
         } catch (error) {
           if (isInfrastructureDbError(error)) throw error;
+          identityQualification = 'deferred';
           console.warn('::warning title=Discovery enrichment deferred::A provider returned incomplete identity evidence.');
         }
       }
@@ -111,6 +117,7 @@ try {
         metadata: { snapshot_rows: count, community_rankings: rankings, ...(stageDiscovery && {
           proposal_status: proposal ? 'persisted' : 'deferred', proposed_games: proposal?.candidates.length ?? 0,
           ...(proposal && { discovery_proposal: proposal }),
+            ...(identityQualification && { identity_qualification: identityQualification }),
           ...(qualifiedIdentity && { qualified_identity: qualifiedIdentity }),
         }) }, strict: true });
     } else if (mode === 'deep' && process.env.DISCOVERY_PROVIDER === 'igdb') {
