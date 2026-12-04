@@ -7,7 +7,7 @@ import { renderCatalogueDocuments } from '../app/static-proof/render-documents.m
 import { developerSlug } from '../database/catalogue-d1.mjs';
 import { slugify } from '../../../src/lib/utils/slug-format.mjs';
 import { isPublicContentAllowed } from '../../../src/lib/utils/public-safety.mjs';
-import { readHostedStaticCheckpoint, retainHostedStaticCheckpoint } from './hosted-static-provider.mjs';
+import { readHostedStaticCheckpoint, readUploadedModule, retainHostedStaticCheckpoint } from './hosted-static-provider.mjs';
 import { readBoundedMultipart } from './hosted-recurring-renewal.mjs';
 import { discoveryPublicationCandidate, prepareDiscoveryRelease, stageDiscoveryRelease } from './prepare-discovery-release.mjs';
 import { planDiscoveryIndexes } from './publish-discovery-indexes.mjs';
@@ -15,6 +15,8 @@ import { planDiscoveryIndexes } from './publish-discovery-indexes.mjs';
 const sha = /^[a-f0-9]{64}$/;
 const origin = 'https://www.verdict.games';
 const day = 86400_000;
+const recoveryWindow = 3 * 3_600_000;
+const hash = bytes => createHash('sha256').update(bytes).digest('hex');
 
 async function recentProposal(sql) {
   return sql.begin('read only', async tx => {
@@ -64,14 +66,31 @@ async function readSitemap(generation, send) {
 }
 
 export async function prepareHostedDiscovery({ current, control, catalogue, cloud, ledger, source, quota, hold, config,
-  readToken, writeToken, key, routingVersion, verifyActive, controlsSha256, apply, browser, send = fetch, clock = Date.now }) {
+  readToken, writeToken, key, routingVersion, verifyActive, controlsSha256, apply, recoverOnly = false,
+  browser, send = fetch, clock = Date.now }) {
+  const active = { ...current.successor, routingVersion, sourceControlsSha256: controlsSha256 };
+  const latest = await cloud.readLatestVersion();
+  if (recoverOnly && latest === active.workerVersion) return { outcome: 'discovery-no-inactive-upload' };
+  let recovery;
+  if (latest !== active.workerVersion) {
+    const uploaded = await cloud.readVersion(latest);
+    const binding = name => uploaded.resources?.bindings?.find(row => row.name === name && row.type === 'plain_text')?.text;
+    const asset = binding('PUBLICATION_ASSET_SHA256');
+    const checkpoint = sha.test(asset ?? '') && await readHostedStaticCheckpoint(control, asset, key);
+    const draft = checkpoint?.draft;
+    if (draft?.refresh.kind !== 'discovery' || draft.predecessor !== active.workerVersion || draft.oldAssets !== active.assetSha256 ||
+        draft.routingVersion !== routingVersion || draft.generation !== binding('PUBLIC_CATALOGUE_GENERATION') ||
+        clock() < draft.from || clock() >= draft.until || draft.refresh.release.assetSha256 !== asset) {
+      return { outcome: 'discovery-awaits-stable-incumbent' };
+    }
+    recovery = { draft, uploaded };
+  }
   const proposal = await recentProposal(source);
   if (!proposal?.proof?.record?.header_image) return { outcome: 'discovery-awaits-qualified-artwork' };
   const discovered = publicNewIdentity(proposal, clock());
-  const active = { ...current.successor, routingVersion, sourceControlsSha256: controlsSha256 };
   const state = await ledger.publicationState();
   const prior = await readHostedStaticCheckpoint(control, active.assetSha256, key);
-  if (!prior || await cloud.readLatestVersion() !== active.workerVersion || active.expiresAt - clock() < 15 * 60_000) {
+  if (!prior || active.expiresAt - clock() < 15 * 60_000) {
     return { outcome: 'discovery-awaits-stable-incumbent' };
   }
   assert.ok(state.epoch === active.epoch && state.pending === 0 && !state.denied.includes(discovered.game.id),
@@ -79,6 +98,22 @@ export async function prepareHostedDiscovery({ current, control, catalogue, clou
   const usage = await quota();
   assert.ok(usage?.plan === 'free' && usage.scope === 'account', 'Discovery requires account-wide free-tier metering');
   await verifyActive(active);
+  if (recovery) {
+    const { draft, uploaded } = recovery;
+    const { plan, release, paths, documents, source: seal } = draft.refresh;
+    assert.ok(plan.generation === draft.generation && seal.runId === discovered.runId && seal.gameId === discovered.game.id &&
+      seal.proposalDigest === discovered.proposalDigest && seal.controlsSha256 === controlsSha256,
+    'Inactive discovery upload lacks its original current source receipt');
+    const actual = await readUploadedModule(config, latest, readToken, send);
+    assert.equal(hash(actual), draft.bundleSha256, 'Inactive discovery Worker differs from its signed draft');
+    const from = clock();
+    const candidate = discoveryPublicationCandidate({ prepared: { plan, release, paths, documents },
+      staged: { successor: { workerVersion: latest, workerContentEtag: uploaded.resources?.script?.etag } },
+      active, source: seal, current, from, until: Math.min(active.expiresAt - 60_000, draft.until, from + 30 * 60_000) });
+    assert.equal(await cloud.readLatestVersion(), latest, 'Another Worker version arrived during discovery recovery');
+    if (!apply) return { outcome: 'discovery-release-verified', generation: plan.generation, routes: paths.length, recovered: true };
+    return { candidate, outcome: 'discovery-candidate-prepared', transferred: 0, recovered: true };
+  }
   const studio = developerSlug(discovered.game.developer);
   const developer = await catalogue.prepare(`SELECT g.id,g.detail FROM facet f JOIN game g ON g.id=f.game_id
     WHERE f.kind='developer' AND f.key=? ORDER BY f.rank LIMIT 500`).bind(studio).all();
@@ -106,6 +141,10 @@ export async function prepareHostedDiscovery({ current, control, catalogue, clou
   if (!apply) return { outcome: 'discovery-release-verified', generation: prepared.plan.generation,
     routes: prepared.paths.length, assets: Object.keys(prepared.hashes).length };
   await verifyActive(active);
+  prepared.checkpoint.draft = { generation: prepared.plan.generation, predecessor: active.workerVersion, oldAssets: active.assetSha256,
+    routingVersion, from, until: from + recoveryWindow, bundleSha256: hash(prepared.bundle),
+    refresh: { kind: 'discovery', plan: prepared.plan, release: prepared.release,
+      paths: prepared.paths, documents: prepared.documents, source: sourceSeal } };
   await retainHostedStaticCheckpoint(control, prepared.checkpoint, prepared.release.assetSha256, active.assetSha256, key, hold, clock);
   const staged = await stageDiscoveryRelease(prepared, { config, cloud, writeToken, active, deadline: from + 90_000 });
   const candidate = discoveryPublicationCandidate({ prepared, staged, active, source: sourceSeal, current, from,

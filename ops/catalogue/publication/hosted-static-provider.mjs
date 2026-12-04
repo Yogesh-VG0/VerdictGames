@@ -8,6 +8,8 @@ import { planProviderStaticGeneration, providerStaticCandidate, updateStaticIgdb
 import { readBoundedMultipart } from "./hosted-recurring-renewal.mjs";
 import { stageHostedGeneration } from "./stage-hosted-generation.mjs";
 import { publicationSignature } from "./hosted-publication.mjs";
+import { bindMetadataAssets, findProviderMetadata, makeMetadataCandidate, prepareMetadataAssets,
+  renderProviderMetadata, verifyMetadataReceipt } from "./provider-metadata-generation.mjs";
 
 const sha = /^[a-f0-9]{64}$/;
 const slug = /^[a-z0-9-]{1,100}$/;
@@ -186,7 +188,7 @@ async function renderProviderChange(db, checkpoint, active, state, now, send) {
   return null;
 }
 
-async function rebindBundle({ config, cloud, readToken, active, generation, send }) {
+async function readActiveModule({ config, cloud, readToken, active, send }) {
   const check = async () => {
     const [live, last, version] = await Promise.all([
       cloud.readDeployment(), cloud.readLatestVersion(), cloud.readVersion(active.workerVersion),
@@ -202,15 +204,20 @@ async function rebindBundle({ config, cloud, readToken, active, generation, send
   const name = "scoped-expiry-worker.js";
   assert.ok([...parts.keys()].every(key => key === name || key === name + ".map") && parts.get(name) instanceof Blob,
     "Automatic static update requires the reviewed Worker module");
-  const pieces = (await parts.get(name).text()).split(active.generation);
+  const script = await parts.get(name).text();
+  await check();
+  return script;
+}
+
+async function rebindBundle({ generation, ...read }) {
+  const pieces = (await readActiveModule(read)).split(read.active.generation);
   // Each reviewed binding literal describes the same generation. Reject any
   // different bundle layout rather than treating a partial edit as a release.
   assert.equal(pieces.length, 5, "Worker generation literals are not the reviewed layout");
-  await check();
   return Buffer.from(pieces.join(generation));
 }
 
-async function readUploadedModule(config, version, readToken, send) {
+export async function readUploadedModule(config, version, readToken, send) {
   const root = `https://api.cloudflare.com/client/v4/accounts/${config.accountId}/workers/workers`;
   const res = await send(`${root}/${config.workerName}/versions/${version}?include=modules`,
     { redirect: "manual", signal: AbortSignal.timeout(10_000), headers: { Authorization: "Bearer " + readToken } });
@@ -232,7 +239,7 @@ async function readUploadedModule(config, version, readToken, send) {
 }
 
 async function recoverHostedStaticProvider({ active, activeCheckpoint, current, catalogue, state, latest, control,
-  cloud, config, readToken, key, verifyActive, send, clock }) {
+  cloud, config, readToken, key, verifyActive, source, send, clock }) {
   const uploaded = await cloud.readVersion(latest);
   const binding = name => uploaded.resources?.bindings?.find(row => row.name === name && row.type === "plain_text")?.text;
   const asset = binding("PUBLICATION_ASSET_SHA256");
@@ -242,6 +249,21 @@ async function recoverHostedStaticProvider({ active, activeCheckpoint, current, 
   if (!draft || draft.predecessor !== active.workerVersion || draft.oldAssets !== active.assetSha256 ||
       draft.routingVersion !== active.routingVersion || draft.generation !== binding("PUBLIC_CATALOGUE_GENERATION") ||
       clock() < draft.from || clock() >= draft.until) return null;
+  if (draft.refresh.kind === 'discovery') return null;
+  if (draft.refresh.kind === 'rawg-metadata') {
+    if (!source) return null;
+    const prepared = bindMetadataAssets({ active, baseline: activeCheckpoint.hashes, hashes: checkpoint.hashes,
+      refresh: draft.refresh, state });
+    if (prepared.plan.generation !== draft.generation) return null;
+    const actual = await readUploadedModule(config, latest, readToken, send);
+    assert.equal(hash(actual), draft.bundleSha256, 'The inactive metadata Worker differs from its signed draft');
+    const candidate = makeMetadataCandidate({ ...prepared, current, from: draft.from, until: draft.until,
+      staged: { workerVersion: latest, workerContentEtag: uploaded.resources?.script?.etag } });
+    await verifyMetadataReceipt(catalogue, source, candidate, clock);
+    await verifyActive(active);
+    assert.equal(await cloud.readLatestVersion(), latest, 'Another Worker version arrived during metadata recovery');
+    return { candidate, files: Object.keys(checkpoint.hashes).length, transferred: 0, recovered: true };
+  }
   const plan = planProviderStaticGeneration({ active, refresh: draft.refresh, baseline: activeCheckpoint.hashes,
     hashes: checkpoint.hashes, state, expiresAt: active.expiresAt, now: clock() });
   assert.equal(plan.generation, draft.generation, "The recovered static generation differs from the signed draft");
@@ -256,7 +278,7 @@ async function recoverHostedStaticProvider({ active, activeCheckpoint, current, 
 }
 
 export async function prepareHostedStaticProvider({ current, id, control, catalogue, ledger, hold, cloud, config,
-  readToken, writeToken, key, routingVersion, verifyActive, apply, send = fetch, clock = Date.now }) {
+  readToken, writeToken, key, routingVersion, verifyActive, apply, source, browser, send = fetch, clock = Date.now }) {
   const now = clock();
   const active = { ...current.successor, routingVersion };
   if (current.source.kind !== "frozen-projection" || active.expiresAt - now <= stageWindow) return null;
@@ -275,10 +297,30 @@ export async function prepareHostedStaticProvider({ current, id, control, catalo
   const latest = await cloud.readLatestVersion();
   if (latest !== active.workerVersion) {
     const recovered = await recoverHostedStaticProvider({ active, activeCheckpoint: checkpoint, current, catalogue, state,
-      latest, control, cloud, config, readToken, key, verifyActive, send, clock });
+      latest, control, cloud, config, readToken, key, verifyActive, source, send, clock });
     if (!recovered) return { outcome: "static-provider-inactive-upload-deferred" };
     return apply ? recovered : { outcome: "static-provider-upload-recovery-verified", change: true,
       generation: recovered.candidate.successor.generation };
+  }
+  const metadata = source && await findProviderMetadata({ db: catalogue, sql: source, active, state, now });
+  if (metadata) {
+    await verifyActive(active);
+    const bundle = await readActiveModule({ config, cloud, readToken, active, send });
+    const rendered = await renderProviderMetadata(catalogue, metadata, checkpoint, state, browser);
+    const prepared = prepareMetadataAssets({ active, refresh: metadata.refresh, baseline: checkpoint, rendered, bundle, state });
+    if (!apply) return { outcome: 'static-provider-metadata-verified', change: true, generation: prepared.plan.generation,
+      fields: Object.keys(metadata.refresh.patch) };
+    const now = clock();
+    prepared.updated.draft = { generation: prepared.plan.generation, predecessor: active.workerVersion, oldAssets: active.assetSha256,
+      routingVersion, refresh: metadata.refresh, from: now, until: now + stageWindow, bundleSha256: hash(prepared.bundle) };
+    await pruneStaticCheckpoints(control, current, prepared.release.assetSha256, hold);
+    await retainHostedStaticCheckpoint(control, prepared.updated, prepared.release.assetSha256, active.assetSha256, key, hold, clock);
+    await verifyActive(active);
+    const staged = await stageHostedGeneration({ config, cloud, writeToken, active, release: prepared.release,
+      hashes: prepared.updated.hashes, bundle: prepared.bundle, bundleSha256: hash(prepared.bundle), deadline: clock() + 90_000,
+      clock, send, retainedPackage: prepared.retainedPackage });
+    return { candidate: makeMetadataCandidate({ ...prepared, staged: staged.successor, current, from: now, until: now + stageWindow }),
+      files: staged.files, transferred: staged.uploaded };
   }
   const change = await renderProviderChange(catalogue, checkpoint, active, state, now, send);
   if (!change) {

@@ -26,7 +26,7 @@ import type { GameRow } from "@/lib/supabase/types";
 import {isPublicSafeGame,isPublicSafeRawgGame} from '@/lib/utils/publicSafety';
 import type { Game } from "@/lib/types";
 import { normalizePlatforms } from "@/lib/utils/platform";
-import { canRefreshPublishedIgdb, readPublishedGameIgdb } from "@/lib/services/edge-prepared-browse";
+import { canRefreshPublishedIgdb, canRefreshPublishedMetadata, readPublishedGameFields } from "@/lib/services/edge-prepared-browse";
 
 export const GAME_DETAIL_REVALIDATE_SECONDS = 3600;
 export const GAME_DETAIL_API_CACHE_CONTROL = `s-maxage=${GAME_DETAIL_REVALIDATE_SECONDS}, stale-while-revalidate=300`;
@@ -81,8 +81,8 @@ export type GameDetailLookupResult =
       resolvedVia: "slug" | "redirect" | "rawgId" | "preview";
       blockedRequestedSlug: boolean;
       redirectSlug: string | null;
-      publishedRating?: boolean;
-      refreshableRating?: boolean;
+      publishedFields?: boolean;
+      refreshableFields?: boolean;
     }
   | {
       status: "not-found";
@@ -415,7 +415,7 @@ async function loadGameDetailUncached(args: {
 
     if (record) {
       if (!isPublicSafeGame(record.row)) return missing;
-      const row = await readPublishedGameIgdb(record.row);
+      const row = await readPublishedGameFields(record.row);
       const game = withVerifiedMobileStoreUrls(mapGameRow(row), record.mobileListings);
       if (record.releaseTiming) game.releaseTiming = record.releaseTiming;
       return {
@@ -427,8 +427,8 @@ async function loadGameDetailUncached(args: {
         resolvedVia: "rawgId",
         blockedRequestedSlug,
         redirectSlug,
-        ...(row !== record.row && { publishedRating: true }),
-        ...(canRefreshPublishedIgdb(record.row) && { refreshableRating: true }),
+        ...(row !== record.row && { publishedFields: true }),
+        ...((canRefreshPublishedIgdb(record.row) || canRefreshPublishedMetadata(record.row)) && { refreshableFields: true }),
       };
     }
   }
@@ -473,7 +473,7 @@ async function loadGameDetailUncached(args: {
     };
   }
 
-  const row = await readPublishedGameIgdb(record.row);
+  const row = await readPublishedGameFields(record.row);
   const game = withVerifiedMobileStoreUrls(mapGameRow(row), record.mobileListings);
   if (record.releaseTiming) game.releaseTiming = record.releaseTiming;
 
@@ -486,8 +486,8 @@ async function loadGameDetailUncached(args: {
     resolvedVia: redirectSlug ? "redirect" : "slug",
     blockedRequestedSlug,
     redirectSlug,
-    ...(row !== record.row && { publishedRating: true }),
-    ...(canRefreshPublishedIgdb(record.row) && { refreshableRating: true }),
+    ...(row !== record.row && { publishedFields: true }),
+    ...((canRefreshPublishedIgdb(record.row) || canRefreshPublishedMetadata(record.row)) && { refreshableFields: true }),
   };
 }
 

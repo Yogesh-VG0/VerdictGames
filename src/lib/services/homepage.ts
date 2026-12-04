@@ -621,6 +621,16 @@ export async function fetchHeroCandidates(limit = 12): Promise<Game[]> {
    Candidate selection and evidence windows live in homepage-popularity.
    ═══════════════════════════════════════════════════ */
 
+const readEstablishedTrendingIds = unstable_cache(async (today: string) => {
+  const { data, error } = await getPublicSupabase().from('games').select('id')
+    .lte('release_date', today).not('cover_image', 'is', null).neq('cover_image', '')
+    .not('steam_app_id', 'is', null).gte('steam_total_count', ESTABLISHED_STEAM_REVIEWS)
+    .order('steam_total_count', { ascending: false, nullsFirst: false })
+    .order('id').limit(60);
+  if (error) throw error;
+  return (data ?? []).map(row => row.id as string);
+}, ['homepage-established-trending-ids'], { revalidate: 4 * 60 * 60 });
+
 export async function fetchHomepageTrendingCandidates(): Promise<GameRow[]> {
   const supabase = getPublicSupabase();
   const now = Date.now();
@@ -640,17 +650,21 @@ export async function fetchHomepageTrendingCandidates(): Promise<GameRow[]> {
     .order("id").limit(100));
   if (activity.error) throw activity.error;
 
-  const established = await measureHomepagePhase('database', () => base()
-    .not("steam_app_id", "is", null).gte("steam_total_count", ESTABLISHED_STEAM_REVIEWS)
-    .order("steam_total_count", { ascending: false, nullsFirst: false })
-    .order("id").limit(60));
-  if (established.error) throw established.error;
+  const ids = await measureHomepagePhase('database', () => readEstablishedTrendingIds(today));
+  let established: GameRow[] = [];
+  if (ids.length) {
+    const result = await measureHomepagePhase('database', () => base().in('id', ids)
+      .not('steam_app_id', 'is', null).gte('steam_total_count', ESTABLISHED_STEAM_REVIEWS));
+    if (result.error) throw result.error;
+    const byId = new Map((result.data ?? []).map(row => [(row as unknown as GameRow).id, row as unknown as GameRow]));
+    established = ids.flatMap(id => byId.get(id) ?? []);
+  }
 
   const editorial = await measureHomepagePhase('database', () => base()
     .eq("is_trending_manual", true).order("id").limit(20));
   if (editorial.error) throw editorial.error;
 
-  return [...(activity.data ?? []), ...(established.data ?? []), ...(editorial.data ?? [])] as unknown as GameRow[];
+  return [...(activity.data ?? []), ...established, ...(editorial.data ?? [])] as unknown as GameRow[];
 }
 /* ═══════════════════════════════════════════════════
    New Releases — CONTRACT
