@@ -8,6 +8,7 @@ const rollingSorts = new Set(['newest', 'top-rated']);
 type PublishedIgdb = { id: number; rating: number; observedAt: number };
 type Identity = Pick<Game, 'id' | 'slug'> & { publishedIgdb?: PublishedIgdb };
 type RatingSource = Pick<GameRow, 'igdb_id' | 'igdb_rating' | 'critic_score' | 'score_source' | 'rawg_metacritic' | 'last_enriched_at'>;
+type MetadataSource = Pick<GameRow, 'rawg_id' | 'header_image' | 'description' | 'igdb_summary' | 'wikipedia_excerpt' | 'screenshots'>;
 const uuid = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
 const slug = /^[a-z0-9-]{1,100}$/i;
 
@@ -29,6 +30,50 @@ export function applyPublishedIgdb<T extends RatingSource>(row: T, evidence?: Pu
   return evidence && acceptsPublishedIgdb(row) && row.igdb_id === evidence.id &&
     Date.parse(row.last_enriched_at ?? '') < evidence.observedAt
     ? { ...row, igdb_rating: evidence.rating, critic_score: evidence.rating } : row;
+}
+
+export function canRefreshPublishedMetadata(row: MetadataSource) {
+  return usesIndexedCatalogue() && Number.isSafeInteger(row.rawg_id) && Boolean(row.rawg_id) &&
+    (!row.header_image || !hasOverview(row) || !row.screenshots?.length);
+}
+
+function hasOverview(row: MetadataSource) {
+  return [row.description, row.igdb_summary, row.wikipedia_excerpt].some(text => text?.trim());
+}
+
+function isPublishedProviderImage(value: unknown): value is string {
+  return typeof value === 'string' && value.length <= 512 &&
+    /^https:\/\/(?:media\.rawg\.io|images\.igdb\.com)\/[a-zA-Z0-9_./%+-]+\.(?:jpg|jpeg|png|webp)$/i.test(value);
+}
+
+export function applyPublishedMetadata<T extends MetadataSource>(row: T, evidence: unknown, now = Date.now()): T {
+  if (!evidence || typeof evidence !== 'object') return row;
+  const fields = evidence as Record<string, { id: unknown; observedAt: unknown; value: unknown }>;
+  const value = (key: string) => {
+    const item = fields[key];
+    return item?.id === row.rawg_id && typeof item.id === 'number' && item.id > 0 &&
+      typeof item.observedAt === 'number' && Number.isSafeInteger(item.observedAt) && item.observedAt > 0 &&
+      item.observedAt <= now ? item.value : null;
+  };
+  const header = value('header_image');
+  const description = value('description');
+  const screenshots = value('screenshots');
+  const patch = {
+    ...(!row.header_image && isPublishedProviderImage(header) && { header_image: header }),
+    ...(!hasOverview(row) && typeof description === 'string' && description.length >= 40 &&
+      description.length <= 8000 && !/[<>]/.test(description) && { description }),
+    ...(!row.screenshots?.length && Array.isArray(screenshots) && screenshots.length > 0 &&
+      screenshots.length <= 8 && screenshots.every(isPublishedProviderImage) && { screenshots }),
+  };
+  return Object.keys(patch).length ? { ...row, ...patch } : row;
+}
+
+export async function readPublishedGameFields<T extends RatingSource & MetadataSource & Pick<GameRow, 'id' | 'slug'>>(row: T): Promise<T> {
+  if (!canRefreshPublishedMetadata(row)) return readPublishedGameIgdb(row);
+  const proof = await readPreparedComparison(row.slug, row.slug);
+  if (proof?.ids[0] !== row.id || Date.now() >= proof.expiresAt) return row;
+  const rated = applyPublishedIgdb(row, proof.ratings[0]);
+  return applyPublishedMetadata(rated, proof.metadata[0]);
 }
 
 export async function readPublishedGameIgdb<T extends RatingSource & Pick<GameRow, 'id' | 'slug'>>(row: T): Promise<T> {
@@ -83,7 +128,8 @@ export async function readPreparedComparison(g1: string, g2: string) {
     const { game1, game2 } = json?.data ?? {};
     if (json?.success !== true || game1?.slug !== g1 || game2?.slug !== g2 || !uuid.test(game1.id ?? '') || !uuid.test(game2.id ?? '')) return null;
     return { ids: [game1.id, game2.id] as [string, string], expiresAt: result.browseLease.expiresAt,
-      ratings: [readPublishedIgdb(game1.publishedIgdb), readPublishedIgdb(game2.publishedIgdb)] };
+      ratings: [readPublishedIgdb(game1.publishedIgdb), readPublishedIgdb(game2.publishedIgdb)],
+      metadata: [game1.publishedMetadata as unknown, game2.publishedMetadata as unknown] };
   } catch {
     return null;
   }

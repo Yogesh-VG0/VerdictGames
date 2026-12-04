@@ -2,6 +2,7 @@ import { prepareIgdbPlaytime, prepareIgdbRatings } from "../../igdb-evidence/col
 import { rawgFetchJson } from "../../../scripts/lib/rawg-client.mjs";
 import { isPublicRawgContentAllowed } from "../../../src/lib/utils/public-safety.mjs";
 import { selectLandscapeArtwork } from "../../../src/lib/utils/artwork-policy.mjs";
+import { qualifiedRawgMetadata } from "./provider-metadata-fields.mjs";
 
 function exactTargets(cohort, key, limit) {
   const mapped = cohort.map(row => ({ ...row, [key]: Number(row[key]) }))
@@ -25,9 +26,19 @@ export async function collectRegenerationEvidence(cohort, { env = process.env, r
       if (item.id !== row.rawg_id) throw new Error("RAWG did not return the requested identity");
       const exactPublicEdition = item.slug === row.slug && isPublicRawgContentAllowed(item);
       const headerImage = exactPublicEdition ? selectLandscapeArtwork({ rawg: item }) : "";
+      let screenshots = [];
+      if (exactPublicEdition && row.needs_screenshots) {
+        try {
+          const result = await rawg("/games/" + row.rawg_id + "/screenshots", { attempts: 1, timeoutMs: 5_000 });
+          if (Array.isArray(result.results)) screenshots = result.results.slice(0, 16);
+        } catch {
+          // Other exact metadata remains eligible when the gallery is unavailable.
+        }
+      }
       return { id: row.id, rawgId: row.rawg_id, observedAt: new Date(clock()).toISOString(),
         released: item.released, tba: item.tba, rating: item.rating, ratingCount: item.ratings_count, metacritic: item.metacritic,
-        ...(exactPublicEdition && { slug: row.slug }), ...(headerImage && { headerImage }) };
+        ...(exactPublicEdition && { slug: row.slug }), ...(headerImage && { headerImage }),
+        ...(row.needs_metadata && { metadata: qualifiedRawgMetadata(item, row, screenshots) }) };
     })) : [],
     env.TWITCH_CLIENT_ID && env.TWITCH_CLIENT_SECRET && igdbTargets.length ? igdbRead({ games: igdbTargets,
       slugs: igdbTargets.map(row => row.slug), withMetadata: true,

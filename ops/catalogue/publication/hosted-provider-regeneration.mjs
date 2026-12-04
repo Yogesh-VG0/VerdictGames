@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { migrationDigest } from './reconcile-current-data.mjs';
 import { collectRegenerationEvidence } from './regenerate-provider-evidence.mjs';
 import { selectLandscapeArtwork } from '../../../src/lib/utils/artwork-policy.mjs';
+import { planMissingProviderMetadata } from './provider-metadata-fields.mjs';
 
 const hour = 3_600_000;
 const freshness = 7 * 24 * hour;
@@ -44,6 +45,12 @@ export function providerRatingEvidence(cohort, evidence, now) {
       ...(rating(rawg.metacritic, 100) && { rawg_metacritic: rawg.metacritic }),
       ...rawgMetadataEvidence(rawg, target.slug),
     };
+    if (target.needs_metadata && rawg.slug === target.slug && rawg.metadata) {
+      const identity = { id: target.id, slug: target.slug, rawg_id: rawg.rawgId };
+      const patch = planMissingProviderMetadata(identity, identity, rawg.metadata, rawg.rawgId);
+      if (patch.description) fields.rawg_description = patch.description;
+      if (patch.screenshots) fields.rawg_screenshots = patch.screenshots;
+    }
     if (Object.keys(fields).length) rows.push({ id: target.id, provider: 'rawg', providerId: rawg.rawgId, observedAt, fields });
   }
   for (const igdb of evidence.igdb) {
@@ -107,6 +114,22 @@ export async function refreshHostedProviders({ db, quota, hold, readFence, env, 
       db.prepare(`SELECT ${sourceFields} FROM game WHERE id<? ORDER BY id LIMIT 64`).bind(pivot),
     ]);
     inventory = [...left.results, ...right.results];
+  }
+  if (provisioned && env.CATALOGUE_HOSTED_METADATA_UPDATES === 'true' && (shard?.includeRawg ?? true)) {
+    const missing = (await db.prepare(`
+      SELECT ${sourceFields},1 AS needs_metadata,
+        coalesce(json_array_length(detail->'screenshots'),0)=0 AS needs_screenshots
+      FROM game
+      WHERE detail->>'rawg_id' IS NOT NULL
+        AND (coalesce(detail->>'header_image','')='' OR coalesce(detail->>'description','')=''
+          OR coalesce(json_array_length(detail->'screenshots'),0)=0)
+        AND NOT EXISTS(SELECT 1 FROM catalogue_provider_evidence e
+          WHERE e.game_id=game.id AND e.provider='rawg' AND e.observed_at>?)
+      ORDER BY id>=? DESC,id LIMIT 4`).bind(start - 24 * hour, pivot).all()).results;
+    const reserved = new Set(missing.map(row => row.id));
+    // Metadata candidates receive their small RAWG budget without expanding the IGDB shard.
+    inventory = [...missing.map(row => ({ ...row, igdb_id: null })),
+      ...inventory.filter(row => !reserved.has(row.id))];
   }
   const cohort = inventory.filter(row => !deny.has(row.id) && uuid.test(row.id));
   const evidence = await collect(cohort, { env, ratingCoverage, includeRawg: shard?.includeRawg ?? true });

@@ -19,6 +19,7 @@ import { applyProviderStaticRating, providerStaticCandidate, verifyProviderStati
 import { acceptDiscoverySource, materializeDiscoverySource, verifyDiscoveryPlan } from './prepare-discovery-release.mjs';
 import { publishDiscoveryIndexes } from './publish-discovery-indexes.mjs';
 import { prepareHostedDiscovery } from './hosted-discovery-release.mjs';
+import { applyMetadataReceipt, verifyMetadataReceipt } from './provider-metadata-generation.mjs';
 
 const workerName = "verdictgames-offline-scoped-preview";
 const sourceMaxMs = 5 * 60_000;
@@ -347,6 +348,11 @@ async function run(env, allowPreparation = true) {
           await verifyProviderStaticReceipt(catalogue, candidate);
           return;
         }
+        if (manifest.providerMetadata) {
+          discoverySql ??= await openDiscoverySource(config, env, true);
+          await verifyMetadataReceipt(catalogue, discoverySql, candidate);
+          return;
+        }
         if (manifest.discovery) {
           verifyDiscoveryPlan(candidate);
           return;
@@ -369,6 +375,27 @@ async function run(env, allowPreparation = true) {
           await applyProviderStaticRating(catalogue, candidate, hold);
           const after = await cloud.readLedger();
           return after.generation === release.generation && after.epoch === release.epoch && after.pending === 0;
+        }
+        if (accepted && publishProvider && kind === 'generation' && candidate.plan.manifest.providerMetadata) {
+          const { refresh } = candidate.plan.manifest.providerMetadata;
+          discoverySql ??= await openDiscoverySource(config, env, true);
+          await applyMetadataReceipt(catalogue, discoverySql, candidate, hold);
+          const browse = await publishHostedBrowse({ db: catalogue, readFence: readGenerationFence, quota, hold, apply: true,
+            providerRatings: env.CATALOGUE_HOSTED_PROVIDER_ENABLED === 'true',
+            readOrder: env.CATALOGUE_HOSTED_EXTRA_BROWSE_ENABLED === 'true'
+              ? sort => createBrowseOrderReader(env.CATALOGUE_BROWSE_ORDER_KEY)(sort) : undefined });
+          const url = 'https://www.verdict.games/api/games/' + refresh.slug + '?release=' + release.generation;
+          const [state, read] = await Promise.all([cloud.readLedger(), fetch(url, {
+            redirect: 'manual', cache: 'no-store', signal: AbortSignal.timeout(6500),
+          })]);
+          const detail = read.ok ? (await read.json()).data : null;
+          if (!read.ok) await read.body?.cancel();
+          const { patch } = refresh;
+          return Boolean(browse.generation && state.generation === release.generation && state.pending === 0 &&
+            detail?.id === refresh.id && (!patch.release_date || detail.releaseDate === patch.release_date) &&
+            (!patch.header_image || detail.headerImage === patch.header_image) &&
+            (!patch.description || detail.description === patch.description) &&
+            (!patch.screenshots || migrationDigest(detail.screenshots) === migrationDigest(patch.screenshots)));
         }
         if (accepted && publishProvider && kind === 'generation' && candidate.plan.manifest.discovery) {
           const discovery = verifyDiscoveryPlan(candidate);
@@ -432,9 +459,12 @@ async function run(env, allowPreparation = true) {
       });
       if (prepared) return { ...prepared, outcome: "renewal-candidate-prepared" };
     }
-    if ((mode === 'verify-discovery' || mode === 'prepare-discovery' || scheduledDiscovery) && await cloud.readDeployment() === successor.workerVersion) {
+    const discoveryRecovery = scheduledStatic && !scheduledDiscovery && env.CATALOGUE_HOSTED_DISCOVERY_WRITES === 'true' &&
+      await cloud.readLatestVersion() !== successor.workerVersion;
+    if ((mode === 'verify-discovery' || mode === 'prepare-discovery' || scheduledDiscovery || discoveryRecovery) &&
+        await cloud.readDeployment() === successor.workerVersion) {
       phase = 'bounded catalogue discovery generation';
-      const apply = mode === 'prepare-discovery' || scheduledDiscovery;
+      const apply = mode === 'prepare-discovery' || scheduledDiscovery || discoveryRecovery;
       const controls = await readPublicationSourceControls(sql);
       const approved = env.CATALOGUE_DISCOVERY_SOURCE_CONTROLS_SHA256;
       assert.ok(controls.restricted && (mode === 'verify-discovery' ? controls.sha256 === successor.sourceControlsSha256
@@ -447,12 +477,13 @@ async function run(env, allowPreparation = true) {
       try {
         const result = await prepareHostedDiscovery({ current: candidate, control, catalogue, cloud, ledger, config,
           source: discoverySql, quota, hold, key: staticKey, routingVersion, browser, controlsSha256: controls.sha256,
-          readToken, writeToken: env.CATALOGUE_PUBLISHER_WORKER_WRITE_TOKEN?.trim(), apply,
+          readToken, writeToken: env.CATALOGUE_PUBLISHER_WORKER_WRITE_TOKEN?.trim(), apply, recoverOnly: discoveryRecovery,
           verifyActive: release => verifyAcceptedRelease({ ...candidate, kind: 'renewal', from: Date.now(),
             active: release, successor: release, source: { ...candidate.source, controlsSha256: controls.sha256 } }, release) });
         if (result.candidate) {
           await enqueue(result.candidate, queued.signature);
-          return { outcome: result.outcome, transferred: result.transferred, generation: result.candidate.successor.generation };
+          return { outcome: result.outcome, transferred: result.transferred, generation: result.candidate.successor.generation,
+            recovered: result.recovered ?? false };
         }
         if (!apply) {
           assert.equal(result.outcome, 'discovery-release-verified', result.outcome);
@@ -477,8 +508,12 @@ async function run(env, allowPreparation = true) {
           await verifyAcceptedRelease({ ...candidate, kind: "renewal", from: Date.now(), active: successor }, successor);
           return await acceptStaticCheckpoint(control, successor.assetSha256, staticKey, env.CATALOGUE_PUBLISHER_STAGED_RELEASE, hold);
         }
+        const metadata = env.CATALOGUE_HOSTED_METADATA_UPDATES === 'true';
+        if (metadata) discoverySql ??= await openDiscoverySource(config, env, true);
         prepared = await prepareHostedStaticProvider({ current: candidate, id, control, catalogue, ledger,
           hold, cloud, config, readToken, writeToken: env.CATALOGUE_PUBLISHER_WORKER_WRITE_TOKEN?.trim(), key: staticKey,
+          source: metadata ? discoverySql : undefined, browser: { NEXT_PUBLIC_SUPABASE_URL: `https://${config.sourceProjectRef}.supabase.co`,
+            NEXT_PUBLIC_SUPABASE_ANON_KEY: env.CATALOGUE_DISCOVERY_BROWSER_KEY },
           routingVersion, verifyActive: release => verifyAcceptedRelease({
             ...candidate, kind: "renewal", from: Date.now(), active: release, successor: release,
           }, release), apply: scheduledStatic });
