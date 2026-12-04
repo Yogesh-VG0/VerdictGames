@@ -86,11 +86,17 @@ try {
   });
   assert.equal(await publish(blueprint, [fixtureGame]), 'created');
   assert.equal(await publish(blueprint, [fixtureGame]), 'unchanged');
+  const [original] = await sql`SELECT i.id FROM public.lists l
+    JOIN public.list_items i ON i.list_id = l.id WHERE l.slug = ${fixtureList}`;
+  assert.equal(await publish({ ...blueprint, title: 'Updated managed fixture' }, [fixtureGame]), 'updated');
+  const [retained] = await sql`SELECT i.id FROM public.lists l
+    JOIN public.list_items i ON i.list_id = l.id WHERE l.slug = ${fixtureList}`;
+  assert.equal(retained.id, original.id);
   await assert.rejects(publish({ ...blueprint, title: 'Failed replacement' }, [randomUUID()]),
     error => error.code === '23503');
   const [saved] = await sql`SELECT l.title, i.game_id FROM public.lists l
     JOIN public.list_items i ON i.list_id = l.id WHERE l.slug = ${fixtureList}`;
-  assert.deepEqual({ ...saved }, { title: blueprint.title, game_id: fixtureGame });
+  assert.deepEqual({ ...saved }, { title: 'Updated managed fixture', game_id: fixtureGame });
   await sql`UPDATE public.lists SET title = 'Manual override', updated_at = now() + interval '1 second'
     WHERE slug = ${fixtureList}`;
   assert.equal(await publish(blueprint, [fixtureGame]), 'preserved');
