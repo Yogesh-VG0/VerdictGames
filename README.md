@@ -55,14 +55,14 @@ A Wilson lower bound discounts small community review samples. The app blends th
   <img src="https://img.shields.io/badge/Supabase-Auth%20%2B%20Postgres-176B52?logo=supabase&amp;logoColor=white" alt="Supabase Auth and Postgres">
   <img src="https://img.shields.io/badge/PostgreSQL-data-2D5373?logo=postgresql&amp;logoColor=white" alt="PostgreSQL database">
   <img src="https://img.shields.io/badge/Vercel-production-27272A?logo=vercel&amp;logoColor=white" alt="Vercel production hosting">
-  <img src="https://img.shields.io/badge/Cloudflare-catalogue%20rehearsal-9A4311?logo=cloudflare&amp;logoColor=white" alt="Cloudflare catalogue rehearsal">
+  <img src="https://img.shields.io/badge/Cloudflare-public%20catalogue-9A4311?logo=cloudflare&amp;logoColor=white" alt="Cloudflare public catalogue">
 </p>
 
 | Layer | Technologies |
 | --- | --- |
 | Application and UI | Next.js, React, TypeScript, Tailwind CSS, Framer Motion, Lucide and TanStack Query |
 | Data, identity and media | Supabase Auth and Storage, PostgreSQL, Postgres.js, verified provider adapters and optional Cloudinary |
-| Hosting and automation | Vercel, GitHub Actions, and staged Cloudflare Workers, Static Assets, Durable Objects and D1 |
+| Hosting and automation | Vercel, Cloudflare Workers and Static Assets, D1, Durable Objects and GitHub Actions |
 | Quality and security | Vitest, Playwright, TypeScript, ESLint, npm audit and disposable Supabase tooling |
 
 ## Architecture
@@ -72,11 +72,14 @@ flowchart TD
     Browser["Browser"] --> App["Next.js on Vercel"]
     App --> DB["Supabase Auth and PostgreSQL"]
     App --> Providers["IGDB, RAWG, Steam and GX"]
-    Actions["GitHub Actions maintenance"] --> DB
+    App --> Edge["Cloudflare Workers, Static Assets and D1"]
+    Cron["Cloudflare Cron"] --> Actions["GitHub Actions"]
+    Actions --> DB
     Actions --> Providers
+    Actions --> Edge
 ```
 
-Vercel serves the application and handles public caching. Supabase owns the catalogue and private transactions. GitHub Actions runs native maintenance. The staged Cloudflare design uses Worker-first delivery, Static Assets and D1 for certified public data. [Architecture and publication flow](docs/architecture/flows.md)
+Vercel serves the application. Cloudflare serves certified catalogue documents and supports bounded indexed reads. Supabase retains editorial authority, account data and private transactions. Hosted maintenance uses Cloudflare Cron and GitHub Actions. [Architecture and publication flow](docs/architecture/flows.md)
 
 ## Run locally
 
