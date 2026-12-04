@@ -31,13 +31,13 @@ export function createScopedRenewalCloudflare({ accountId, workerName, visibilit
 
   return {
     async readDeployment() {
-      const result = await request(deployments, workerReadToken);
+      const result = await request(deployments + "?per_page=1", workerReadToken);
       const versions = result?.deployments?.[0]?.versions;
       if (versions?.length !== 1 || versions[0].percentage !== 100 || !uuid.test(versions[0].version_id ?? "")) return null;
       return versions[0].version_id;
     },
     async readDeploymentHistory() {
-      const result = await request(deployments, workerReadToken);
+      const result = await request(deployments + "?per_page=3", workerReadToken);
       assert.ok(Array.isArray(result?.deployments), "Cloudflare deployment history is unavailable");
       return result.deployments.slice(0, 3).map(row => {
         const [version] = row.versions ?? [];

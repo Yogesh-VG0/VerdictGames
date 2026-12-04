@@ -13,6 +13,13 @@ export async function publicationEventsAvailable(db) {
   return Boolean(await db.prepare('SELECT name FROM sqlite_master WHERE type=\'table\' AND name=?').bind(eventTable).first());
 }
 
+// Holds are charged independently even if their response is lost. Journal
+// retries may reserve a new minute only because all these writes are CAS or
+// idempotent. The provider mutation still needs its unique durable intent.
+export function publicationJournalWriteKey(scope, now) {
+  return migrationDigest({ ...scope, minute: Math.floor(now / 60_000) });
+}
+
 // The queue and transition head both exclude an outstanding claim. Its exact
 // recovery receipt unlocks a later compare-and-set without losing the audit.
 export function unrecoveredPublicationClaim(available) {
@@ -50,8 +57,8 @@ export function transitionJournal(db, hold, clock) {
     async claim(previous, target, id, writes, prior) {
       const claimAt = iso();
       if (prior && (!prior.recovered || prior.accepted_utc || claimAt <= prior.claim_utc)) return null;
-      const batchSha256 = migrationDigest({ purpose: 'publication-claim-v2', previous, target, id,
-        prior: prior?.claim_utc ?? null });
+      const batchSha256 = publicationJournalWriteKey({ purpose: 'publication-claim-v2', previous, target, id,
+        prior: prior?.claim_utc ?? null }, clock());
       const budget = await permit(batchSha256, writes);
       if (!budget) return null;
       const results = await db.batch([stmt(`INSERT INTO hosted_publication_transition(predecessor,target,candidate_sha256,claim_utc)
@@ -71,14 +78,14 @@ export function transitionJournal(db, hold, clock) {
         'Exact claim changed before recording deployment intent');
     },
     async reserveRollback(previous, claim) {
-      const key = migrationDigest({ purpose: 'publication-interrupted-rollback', previous, claimAt: claim.claim_utc });
+      const key = publicationJournalWriteKey({ purpose: 'publication-interrupted-rollback', previous, claimAt: claim.claim_utc }, clock());
       const budget = await permit(key, 1);
       assert.ok(budget, 'Interrupted publication rollback is outside its write budget');
       return { ...budget, claimAt: claim.claim_utc };
     },
     async recover(previous, claim, proof, envelope) {
-      const key = migrationDigest({ purpose: 'publication-claim-recovery', previous, claimAt: claim.claim_utc,
-        candidate: claim.candidate_sha256 });
+      const key = publicationJournalWriteKey({ purpose: 'publication-claim-recovery', previous, claimAt: claim.claim_utc,
+        candidate: claim.candidate_sha256 }, clock());
       if (!await permit(key, 1)) {
         const current = await read(previous);
         assert.ok(current?.recovered && current.claim_utc === claim.claim_utc, 'Publication recovery is outside its write budget');

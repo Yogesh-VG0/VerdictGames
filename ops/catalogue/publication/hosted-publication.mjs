@@ -4,7 +4,7 @@ import { distributeDirtyBatch, verifyDirtyDistribution } from "./distribute-dirt
 import { activatePlannedCatalogue } from "./plan-catalogue-generation.mjs";
 import { migrationDigest } from "./reconcile-current-data.mjs";
 import { renewScopedPublication } from "./renew-scoped-publication.mjs";
-import { publicationEventsAvailable, publicationTransitionEventSchema, transitionJournal } from "./publication-transition-journal.mjs";
+import { publicationEventsAvailable, publicationJournalWriteKey, publicationTransitionEventSchema, transitionJournal } from "./publication-transition-journal.mjs";
 
 const sha = /^[0-9a-f]{64}$/;
 const uuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
@@ -143,7 +143,7 @@ export async function runHostedPublication({ candidate, id, envelope, control, c
   const previous = active.workerVersion;
   const target = successor.workerVersion;
   if (!await publicationEventsAvailable(control)) {
-    const batchSha256 = migrationDigest({ purpose: 'provision-publication-transition-journal' });
+    const batchSha256 = publicationJournalWriteKey({ purpose: 'provision-publication-transition-journal' }, clock());
     const permit = await hold({ batchSha256, writes: 4 });
     if (permit?.batchSha256 === batchSha256 && permit.rows === 4 && clock() < permit.deadline) {
       await control.prepare(publicationTransitionEventSchema).bind().all();
@@ -164,7 +164,7 @@ export async function runHostedPublication({ candidate, id, envelope, control, c
     await evidence.verifyAcceptedSource(candidate);
     assert.equal(await evidence.verifyProduction(successor), true, "The live successor failed acceptance");
     const receipt = { outcome: "reconciled", generation: successor.generation, workerVersion: target };
-    const budgetKey = migrationDigest({ purpose: "publication-acknowledgement", id });
+    const budgetKey = publicationJournalWriteKey({ purpose: "publication-acknowledgement", id, claimAt: existing.claim_utc }, clock());
     const budget = await hold({ batchSha256: budgetKey, writes: 1 });
     assert.ok(budget?.batchSha256 === budgetKey && budget.rows === 1, "Publication acknowledgement is outside its budget");
     stage('reconcile durable acknowledgement');

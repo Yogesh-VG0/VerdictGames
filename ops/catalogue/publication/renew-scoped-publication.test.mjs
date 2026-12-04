@@ -80,8 +80,13 @@ test("Cloudflare readback separates credentials and refuses split routing or unm
       assert.equal(new URL(url).hostname, "api.cloudflare.com");
       assert.equal(init.redirect, "manual");
       const version = { percentage: 100, version_id: active.workerVersion };
-      if (url.endsWith("/deployments") && init.method === "GET") {
-        return Response.json({ success: true, result: { deployments: [{ versions: split ? [version, version] : [version] }] } });
+      const request = new URL(url);
+      if (request.pathname.endsWith("/deployments") && init.method === "GET") {
+        assert.ok(['1','3'].includes(request.searchParams.get('per_page')));
+        return Response.json({ success: true, result: { deployments: [{
+          id: successor.workerVersion, created_on: new Date(now).toISOString(),
+          versions: split ? [version, version] : [version],
+        }] } });
       }
       const receipt = { ...evidence.ledger };
       delete receipt.checkedAt;
@@ -96,11 +101,14 @@ test("Cloudflare readback separates credentials and refuses split routing or unm
     },
   });
   assert.equal(await cloudflare.readDeployment(), null);
+  await assert.rejects(cloudflare.readDeploymentHistory(), /ambiguous version/);
   split = false;
   assert.equal(await cloudflare.readDeployment(), active.workerVersion);
+  assert.deepEqual(await cloudflare.readDeploymentHistory(),
+    [{ id: successor.workerVersion, version: active.workerVersion, createdAt: now, operation: null }]);
   await assert.rejects(cloudflare.readLedger(), /No complete read-only visibility receipt/);
   rowsWritten = 0;
   assert.deepEqual(await cloudflare.readLedger(), evidence.ledger);
   await cloudflare.promote(successor.workerVersion);
-  assert.equal(requests.length, 5);
+  assert.equal(requests.length, 7);
 });

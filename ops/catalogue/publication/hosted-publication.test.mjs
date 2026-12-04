@@ -130,10 +130,18 @@ function fixture(t, kind) {
   database.prepare("INSERT INTO hosted_publication_candidate VALUES (1,?,?,?)").run(id, body, signature);
   let now = instant;
   const clock = () => now;
-  const hold = createPublicationWriteBudget(control, async () => ({ plan: "free", scope: "account", rowsWritten: metered,
+  const reserve = createPublicationWriteBudget(control, async () => ({ plan: "free", scope: "account", rowsWritten: metered,
     utcDay: "2026-12-11", observedAt: new Date(now).toISOString() }), { clock });
   const live = { worker: active.workerVersion, generation: active.generation, epoch: active.epoch, sends: 0,
     stateChanges: 0, readCount: 0, rejectProbe: false, failActivation: false, driftAfterPromotion: false, lostResponse: false };
+  const hold = async request => {
+    const result = await reserve(request);
+    if (live.loseReservedHold) {
+      live.loseReservedHold = false;
+      throw new Error('Fixture reserved write response lost');
+    }
+    return result;
+  };
   const history = [{ id: 'original', version: active.workerVersion, createdAt: instant - 5000 }];
   const cloud = { readDeployment: async () => live.worker, readDeploymentHistory: async () => history.slice(0, 3),
     readLedger: async () => ({ generation: live.generation, manifestSha256: live.generation, epoch: live.epoch,
@@ -274,6 +282,9 @@ test('a committed certificate with a lost response is acknowledged without rollb
   fx.live.activationResponseLost = true;
   await assert.rejects(fx.run(), /Fixture certificate response lost/);
   assert.equal(fx.live.worker, fx.candidate.successor.workerVersion);
+  fx.live.loseReservedHold = true;
+  await assert.rejects(fx.run(), /Fixture reserved write response lost/);
+  fx.advance(61_000);
   assert.equal((await fx.run()).outcome, 'reconciled');
   assert.equal(fx.live.sends, 1);
   assert.equal(fx.live.stateChanges, 1);
