@@ -102,7 +102,7 @@ Open [localhost:3000](http://localhost:3000). The app can start without credenti
 
 ## Project status
 
-Cloudflare serves anonymous game and developer pages and the catalogue sitemap. Vercel and Supabase still serve accounts, Search, Browse, Compare and rankings. The project targets **$0/month in infrastructure service charges**. [Deployment status](DOCUMENTATION.md#production-status) · [Decision history](docs/architecture/decisions.md)
+Cloudflare serves eligible anonymous game and developer pages and the catalogue sitemap. Vercel uses D1 projections for Search, Browse and Compare. Supabase retains accounts, private transactions and live Steam collection. Cloudflare Cron and GitHub Actions run catalogue maintenance. The project targets **$0/month in infrastructure service charges**. [Deployment status](DOCUMENTATION.md#production-status) · [Production operations](docs/operations/production.md)
 
 ## Documentation
 

@@ -1,5 +1,7 @@
 # Verdict Games offline catalogue cutover
 
+For current services, scheduler ownership, renewal and production acceptance, see [Production operations](production.md). The scoped release observations below describe the 2 December cutover checkpoint.
+
 The original offline baseline was `d3bd2b1`. The 2 December scoped release used a verified writer freeze and the existing complete D1 archive. Vercel and Supabase retain Auth, private transactions and public routes outside the release scope. [Current production status](../../DOCUMENTATION.md#production-status)
 
 ## Scoped production release
