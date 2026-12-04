@@ -7,7 +7,7 @@ import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
 import { hostedPublicationSchema, openHostedPublication, publicationSignature, runHostedPublication } from "./hosted-publication.mjs";
 import { createPublicationD1, publicationCanaries, publicationSourceAddress, readPublicationQuota, readPublicationSourceControls, readVercelPublicationToken,
-  verifyPublicationRouting, verifyPublicationSource, verifyStagedWorker } from "./hosted-publication-adapters.mjs";
+  verifyPublicationRouting, verifyPublicationSource, verifyStagedWorker, waitForPublicationReadback } from "./hosted-publication-adapters.mjs";
 import { migrationDigest } from "./reconcile-current-data.mjs";
 import { createPublicationWriteBudget, publicationWriteBudgetSchema } from "./publication-write-budget.mjs";
 import { prepareHostedGenerationCandidate, prepareHostedPublicationArtifacts } from "./prepare-hosted-publication.mjs";
@@ -21,6 +21,31 @@ const next = { ...active, workerVersion: "bbbbbbbb-bbbb-4bbb-bbbb-bbbbbbbbbbbb",
   expiresAt: active.expiresAt + 86_400_000 };
 const from = instant - 1_000;
 const until = instant + 1_000;
+
+test('bounded edge propagation only repeats readback with the unchanged exact certificate', async () => {
+  let now = 0;
+  let reads = 0;
+  const delayed = [];
+  const timing = { clock: () => now, pause: async ms => { delayed.push(ms); now += ms; }, deadline: 60_000 };
+  const settled = await waitForPublicationReadback({ ...timing, ownsRelease: async () => true,
+    read: async () => ++reads === 3 ? 'accepted' : 'settling' });
+  assert.equal(settled, true);
+  assert.deepEqual(delayed, [4000, 8000]);
+  for (const scenario of [
+    { result: 'unsafe', stillOwns: true, deadline: 20_000, expectedWaits: 0 },
+    { result: 'settling', stillOwns: false, deadline: 20_000, expectedWaits: 1 },
+    { result: 'settling', stillOwns: true, deadline: 2000, expectedWaits: 0 },
+  ]) {
+    now = 0;
+    reads = 0;
+    delayed.length = 0;
+    const result = await waitForPublicationReadback({ ...timing, deadline: scenario.deadline,
+      ownsRelease: async () => scenario.stillOwns, read: async () => { reads++; return scenario.result; } });
+    assert.equal(result, false);
+    assert.equal(reads, 1);
+    assert.equal(delayed.length, scenario.expectedWaits);
+  }
+});
 
 test("generation preparation binds staged delivery, exact sitemap bytes and the reviewed source", async t => {
   const directory = mkdtempSync(join(tmpdir(), "vp-new-generation-"));
