@@ -510,7 +510,7 @@ async function run(env, allowPreparation = true) {
       const outstanding = unrecoveredPublicationClaim(events);
       const unaccepted = await control.prepare(`SELECT 1 AS pending FROM hosted_publication_transition
         WHERE predecessor=? AND accepted_utc IS NULL AND EXISTS (${outstanding})`).bind(active.workerVersion, active.workerVersion).first();
-      if (unaccepted) return runHostedPublication({ ...transition, recoverOnly: true });
+      if (unaccepted) return await runHostedPublication({ ...transition, recoverOnly: true });
       if (events && kind === 'generation' && candidate.plan.manifest.providerMetadata && Date.now() >= candidate.until) {
         recoveredMetadata = Boolean(await control.prepare(`SELECT 1 FROM hosted_publication_transition
           WHERE predecessor=? AND target=? AND accepted_utc IS NULL AND NOT EXISTS (${outstanding})`)
@@ -707,7 +707,9 @@ try {
   // assertion messages and HTTP status summaries.
   const known = error?.code === "ERR_ASSERTION" || /^(?:[\w ]+ returned HTTP \d+|Protected publisher configuration is (?:missing|invalid JSON))$/.test(error?.message ?? "");
   const type = ["TypeError", "SyntaxError", "Error", "AbortError", "TimeoutError"].includes(error?.name) ? error.name : "provider error";
-  const diagnostic = known ? error.message.split("\n")[0] : `Unexpected ${type}; inspect the durable transition before retrying.`;
+  const safeConnectionCodes = ['CONNECT_TIMEOUT', 'CONNECTION_ENDED', 'CONNECTION_CLOSED', 'ECONNRESET', 'ETIMEDOUT'];
+  const diagnostic = known ? error.message.split("\n")[0]
+    : `Unexpected ${type}${safeConnectionCodes.includes(error?.code) ? ' (' + error.code + ')' : ''}; inspect the durable transition before retrying.`;
   console.error(`${phase}: ${diagnostic}`);
   process.exitCode = 1;
 }

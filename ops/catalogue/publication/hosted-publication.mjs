@@ -70,9 +70,10 @@ function rollbackProof(history, claim, active, successor, now) {
   return null;
 }
 
-async function recoverClaim({ claim, candidate, envelope, journal, cloud, evidence, clock }) {
+async function recoverClaim({ claim, candidate, envelope, journal, cloud, evidence, stage, clock }) {
   const { active, successor, kind } = candidate;
   if (clock() - Date.parse(claim.claim_utc) < 2 * minute) return { outcome: 'claim-settling' };
+  stage('read outstanding deployment history and certificate');
   let [history, state] = await Promise.all([cloud.readDeploymentHistory(), cloud.readLedger()]);
   assert.ok(matchesCertificate(state, active) && clock() < active.expiresAt,
     'Incomplete publication claim has a different visibility fence');
@@ -83,6 +84,7 @@ async function recoverClaim({ claim, candidate, envelope, journal, cloud, eviden
       history[0]?.operation === generationPromotion &&
       history[1]?.version === active.workerVersion && history[1].createdAt < Date.parse(claim.claim_utc) &&
       Date.parse(claim.claim_utc) <= history[0].createdAt && history[0].createdAt <= clock()) {
+    stage('verify interrupted deployment rollback');
     await evidence.verifyRecovery(active, { inactive: true });
     const budget = await journal.reserveRollback(active.workerVersion, claim);
     await journal.intent(active.workerVersion, budget, 'rollback-intent');
@@ -93,7 +95,9 @@ async function recoverClaim({ claim, candidate, envelope, journal, cloud, eviden
   }
   const reason = rollbackProof(history, claim, active, successor, clock());
   assert.ok(reason && matchesCertificate(state, active), 'Incomplete publication claim has ambiguous deployment history');
+  stage('verify recovery source controls and incumbent routes');
   const source = await evidence.verifyRecovery(active);
+  stage('confirm recovery fence and record claim history');
   const [confirmed, fresh] = await Promise.all([cloud.readDeploymentHistory(), cloud.readLedger()]);
   assert.ok(migrationDigest(confirmed) === migrationDigest(history) && matchesCertificate(fresh, active),
     'Publication state moved before recording recovery');
@@ -174,7 +178,7 @@ export async function runHostedPublication({ candidate, id, envelope, control, c
   if (existing && !existing.recovered) {
     assert.ok(!existing.accepted_utc, 'An accepted publication differs from the live state');
     stage('recover outstanding publication claim');
-    return recoverClaim({ claim: existing, candidate, envelope, journal, cloud, evidence, clock });
+    return recoverClaim({ claim: existing, candidate, envelope, journal, cloud, evidence, stage, clock });
   }
   if (recoverOnly) return { outcome: 'recovery-not-required' };
   if (clock() < from || clock() >= until) return { outcome: "outside-window" };
