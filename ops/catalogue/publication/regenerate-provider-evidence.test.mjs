@@ -51,3 +51,20 @@ test('uses one bounded IGDB games request for a rating shard and leaves RAWG idl
   assert.deepEqual(result.igdb, [{ id: 'identity-100', slug: 'game-100', igdbId: 101,
     igdb: { aggregatedRating: 88.5, aggregatedRatingCount: 13 } }]);
 });
+
+test('collects artwork evidence without an extra request only for the exact allowed RAWG edition', async () => {
+  const artwork = 'https://media.rawg.io/media/games/123/valid.webp';
+  const match = { id: 1, slug: 'exact-edition', background_image: artwork, released: '2026-12-03', tba: false };
+  const differentEdition = { ...match, id: 2, slug: 'different-edition' };
+  const rows = [{ id: 'a', slug: 'exact-edition', rawg_id: 1 }, { id: 'b', slug: 'original-edition', rawg_id: 2 }];
+  const calls = [];
+  const evidence = await collectRegenerationEvidence(rows, { env: { RAWG_API_KEY: 'fixture' }, rawg: async path => {
+    calls.push(path);
+    return path === '/games/1' ? match : differentEdition;
+  } });
+  assert.deepEqual(calls, ['/games/1', '/games/2']);
+  assert.equal(evidence.rawg[0].headerImage, artwork);
+  assert.equal(evidence.rawg[0].slug, rows[0].slug);
+  assert.equal(evidence.rawg[1].headerImage, undefined);
+  assert.equal(evidence.rawg[1].slug, undefined);
+});
