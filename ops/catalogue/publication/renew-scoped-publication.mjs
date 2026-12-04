@@ -31,10 +31,22 @@ export function createScopedRenewalCloudflare({ accountId, workerName, visibilit
 
   return {
     async readDeployment() {
-      const result = await request(deployments, workerReadToken);
+      const result = await request(deployments + "?per_page=1", workerReadToken);
       const versions = result?.deployments?.[0]?.versions;
       if (versions?.length !== 1 || versions[0].percentage !== 100 || !uuid.test(versions[0].version_id ?? "")) return null;
       return versions[0].version_id;
+    },
+    async readDeploymentHistory() {
+      const result = await request(deployments + "?per_page=3", workerReadToken);
+      assert.ok(Array.isArray(result?.deployments), "Cloudflare deployment history is unavailable");
+      return result.deployments.slice(0, 3).map(row => {
+        const [version] = row.versions ?? [];
+        assert.ok(uuid.test(row.id ?? "") && Number.isFinite(Date.parse(row.created_on)) &&
+          row.versions?.length === 1 && version.percentage === 100 && uuid.test(version.version_id ?? ""),
+        "Cloudflare deployment history has an ambiguous version");
+        return { id: row.id, version: version.version_id, createdAt: Date.parse(row.created_on),
+          operation: row.annotations?.["workers/message"] ?? null };
+      });
     },
     async readLedger() {
       const result = await request(`/d1/database/${visibilityDatabaseId}/query`, ledgerReadToken, { sql: `
@@ -63,7 +75,8 @@ export function createScopedRenewalCloudflare({ accountId, workerName, visibilit
     async promote(version, kind = "renewal") {
       assert.ok(uuid.test(version ?? ""), "Invalid Worker deployment target");
       await request(deployments, workerToken, { strategy: "percentage", versions: [{ version_id: version, percentage: 100 }],
-        annotations: { "workers/message": kind === "generation" ? "Promote the certified catalogue generation" :
+        annotations: { "workers/message": kind === "rollback" ? "Restore the certified catalogue incumbent" :
+          kind === "generation" ? "Promote the certified catalogue generation" :
           "Expiry-only renewal of the certified public catalogue" } });
     },
   };

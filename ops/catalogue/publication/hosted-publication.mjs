@@ -4,6 +4,7 @@ import { distributeDirtyBatch, verifyDirtyDistribution } from "./distribute-dirt
 import { activatePlannedCatalogue } from "./plan-catalogue-generation.mjs";
 import { migrationDigest } from "./reconcile-current-data.mjs";
 import { renewScopedPublication } from "./renew-scoped-publication.mjs";
+import { publicationEventsAvailable, publicationJournalWriteKey, publicationTransitionEventSchema, transitionJournal } from "./publication-transition-journal.mjs";
 
 const sha = /^[0-9a-f]{64}$/;
 const uuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
@@ -18,6 +19,7 @@ export const hostedPublicationSchema = [
     claim_utc TEXT NOT NULL, accepted_utc TEXT, receipt TEXT,
     CHECK ((accepted_utc IS NULL) = (receipt IS NULL))
   ) WITHOUT ROWID`,
+  publicationTransitionEventSchema,
 ];
 
 export function publicationSignature(body, key) {
@@ -48,28 +50,55 @@ export function openHostedPublication({ body, signature, candidate_sha256 }, key
   return { candidate, id };
 }
 
-function transitionJournal(db, hold, clock) {
-  return {
-    read: previous => db.prepare("SELECT target, candidate_sha256, accepted_utc FROM hosted_publication_transition WHERE predecessor=?")
-      .bind(previous).first(),
-    async claim(previous, target, id, writes) {
-      const holdKey = migrationDigest({ purpose: "publication-claim", previous, target, id });
-      const budget = await hold({ batchSha256: holdKey, writes });
-      if (budget?.batchSha256 !== holdKey || budget.rows !== writes || clock() >= budget.deadline) return null;
-      const row = await db.prepare(`INSERT INTO hosted_publication_transition(predecessor,target,candidate_sha256,claim_utc)
-        SELECT ?,?,?,? WHERE EXISTS (SELECT 1 FROM hosted_publication_candidate WHERE slot=1 AND candidate_sha256=?)
-        ON CONFLICT(predecessor) DO NOTHING RETURNING predecessor`)
-        .bind(previous, target, id, new Date(clock()).toISOString(), id).first();
-      return row?.predecessor === previous ? budget : null;
-    },
-    async accept(previous, target, id, receipt, permit) {
-      assert.ok(permit && clock() < permit.deadline, "Publication acknowledgement needs budgeted reconciliation");
-      const result = await db.prepare(`UPDATE hosted_publication_transition SET accepted_utc=?, receipt=?
-        WHERE predecessor=? AND target=? AND candidate_sha256=? AND accepted_utc IS NULL RETURNING target`)
-        .bind(new Date(clock()).toISOString(), JSON.stringify(receipt), previous, target, id).first();
-      assert.equal(result?.target, target, "Exact publication acknowledgement was not committed");
-    },
-  };
+function matchesCertificate(state, release) {
+  return state.generation === release.generation && state.manifestSha256 === release.generation &&
+    state.epoch === release.epoch && state.pending === 0;
+}
+
+const generationPromotion = 'Promote the certified catalogue generation';
+const incumbentRestoration = 'Restore the certified catalogue incumbent';
+
+function rollbackProof(history, claim, active, successor, now) {
+  const [latest, attempted, before] = history;
+  const since = Date.parse(claim.claim_utc);
+  if (!Number.isFinite(since) || !latest || latest.createdAt > now || latest.version !== active.workerVersion ||
+      new Set(history.map(row => row.id)).size !== history.length) return null;
+  if (claim.managed && !claim.intent && latest.createdAt < since) return 'before-promotion';
+  if ((!claim.managed || claim.intent) && attempted?.version === successor.workerVersion && before?.version === active.workerVersion &&
+      attempted.operation === generationPromotion && (latest.operation === incumbentRestoration || !claim.managed && latest.operation === generationPromotion) &&
+      before.createdAt < since && since <= attempted.createdAt && attempted.createdAt < latest.createdAt) return 'rolled-back';
+  return null;
+}
+
+async function recoverClaim({ claim, candidate, envelope, journal, cloud, evidence, clock }) {
+  const { active, successor, kind } = candidate;
+  if (clock() - Date.parse(claim.claim_utc) < 2 * minute) return { outcome: 'claim-settling' };
+  let [history, state] = await Promise.all([cloud.readDeploymentHistory(), cloud.readLedger()]);
+  assert.ok(matchesCertificate(state, active) && clock() < active.expiresAt,
+    'Incomplete publication claim has a different visibility fence');
+  // An interrupted process can leave the successor live before its certificate.
+  // The recorded promotion and a still-current incumbent fence allow one rollback.
+  if (kind === 'generation' && claim.intent && !claim.rollback_intent && !claim.activation_intent &&
+      history[0]?.version === successor.workerVersion &&
+      history[0]?.operation === generationPromotion &&
+      history[1]?.version === active.workerVersion && history[1].createdAt < Date.parse(claim.claim_utc) &&
+      Date.parse(claim.claim_utc) <= history[0].createdAt && history[0].createdAt <= clock()) {
+    await evidence.verifyRecovery(active, { inactive: true });
+    const budget = await journal.reserveRollback(active.workerVersion, claim);
+    await journal.intent(active.workerVersion, budget, 'rollback-intent');
+    const [current, fresh] = await Promise.all([cloud.readDeployment(), cloud.readLedger()]);
+    assert.ok(current === successor.workerVersion && matchesCertificate(fresh, active), 'Publication state moved before rollback');
+    await promoteOnce(cloud, active.workerVersion, 'rollback');
+    [history, state] = await Promise.all([cloud.readDeploymentHistory(), cloud.readLedger()]);
+  }
+  const reason = rollbackProof(history, claim, active, successor, clock());
+  assert.ok(reason && matchesCertificate(state, active), 'Incomplete publication claim has ambiguous deployment history');
+  const source = await evidence.verifyRecovery(active);
+  const [confirmed, fresh] = await Promise.all([cloud.readDeploymentHistory(), cloud.readLedger()]);
+  assert.ok(migrationDigest(confirmed) === migrationDigest(history) && matchesCertificate(fresh, active),
+    'Publication state moved before recording recovery');
+  await journal.recover(active.workerVersion, claim, { reason, history, fence: fresh, source }, envelope);
+  return { outcome: 'transition-recovered', reason, generation: active.generation, workerVersion: active.workerVersion };
 }
 
 async function stageDistribution(db, candidate, hold, clock) {
@@ -107,43 +136,64 @@ async function promoteOnce(cloud, version, kind) {
   assert.equal(await cloud.readDeployment(), version, "Cloudflare has not made the exact successor live");
 }
 
-export async function runHostedPublication({ candidate, id, control, catalogue, ledger, hold, cloud, evidence, clock = Date.now }) {
+export async function runHostedPublication({ candidate, id, envelope, control, catalogue, ledger, hold, cloud, evidence,
+  recoverOnly = false, stage = () => {}, clock = Date.now }) {
   const { active, successor, kind, from, until, plan } = candidate;
   assert.equal(id, migrationDigest(candidate), "Publication candidate changed");
   const previous = active.workerVersion;
   const target = successor.workerVersion;
+  if (!await publicationEventsAvailable(control)) {
+    const batchSha256 = publicationJournalWriteKey({ purpose: 'provision-publication-transition-journal' }, clock());
+    const permit = await hold({ batchSha256, writes: 4 });
+    if (permit?.batchSha256 === batchSha256 && permit.rows === 4 && clock() < permit.deadline) {
+      await control.prepare(publicationTransitionEventSchema).bind().all();
+    }
+    assert.ok(await publicationEventsAvailable(control), 'Publication transition journal provisioning is unavailable');
+  }
   const journal = transitionJournal(control, hold, clock);
   const existing = await journal.read(previous);
-  if (existing) assert.ok(existing.target === target && existing.candidate_sha256 === id,
+  if (existing && !existing.recovered) assert.ok(existing.target === target && existing.candidate_sha256 === id,
     "Another publication owns the incumbent version");
+  stage('read live publication state');
   const [live, current] = await Promise.all([cloud.readDeployment(), cloud.readLedger()]);
-  if (live === target && current.generation === successor.generation && current.epoch === successor.epoch &&
-      current.manifestSha256 === successor.generation && current.pending === 0) {
-    assert.ok(existing, "Successor is live without a durable publication claim");
+  if (live === target && matchesCertificate(current, successor)) {
+    assert.ok(existing && !existing.recovered && existing.target === target && existing.candidate_sha256 === id,
+      "Successor is live without its exact outstanding publication claim");
     if (existing.accepted_utc) return { outcome: "already-accepted", generation: successor.generation, workerVersion: target };
+    stage('reconcile public acceptance');
+    await evidence.verifyAcceptedSource(candidate);
     assert.equal(await evidence.verifyProduction(successor), true, "The live successor failed acceptance");
     const receipt = { outcome: "reconciled", generation: successor.generation, workerVersion: target };
-    const budgetKey = migrationDigest({ purpose: "publication-acknowledgement", id });
+    const budgetKey = publicationJournalWriteKey({ purpose: "publication-acknowledgement", id, claimAt: existing.claim_utc }, clock());
     const budget = await hold({ batchSha256: budgetKey, writes: 1 });
     assert.ok(budget?.batchSha256 === budgetKey && budget.rows === 1, "Publication acknowledgement is outside its budget");
-    await journal.accept(previous, target, id, receipt, budget);
+    stage('reconcile durable acknowledgement');
+    await journal.accept(previous, target, id, existing.claim_utc, receipt, budget);
     return receipt;
   }
-  if (existing) throw new Error("Publication has an incomplete claim; reconcile the Worker and certificate without replay");
+  if (existing && !existing.recovered) {
+    assert.ok(!existing.accepted_utc, 'An accepted publication differs from the live state');
+    stage('recover outstanding publication claim');
+    return recoverClaim({ claim: existing, candidate, envelope, journal, cloud, evidence, clock });
+  }
+  if (recoverOnly) return { outcome: 'recovery-not-required' };
   if (clock() < from || clock() >= until) return { outcome: "outside-window" };
-  assert.ok(live === previous && current.generation === active.generation && current.pending === 0,
+  assert.ok(live === previous && matchesCertificate(current, active),
     "Incumbent deployment or visibility fence differs");
   let permit;
   const claim = async writes => {
-    permit = await journal.claim(previous, target, id, writes);
+    permit = await journal.claim(previous, target, id, writes + 4, existing);
     return Boolean(permit);
   };
   const readEvidence = () => evidence.read(candidate);
   if (kind === "renewal") {
+    stage('verify renewal and claim');
     await renewScopedPublication({ active, successor, readEvidence,
       readDeployment: () => cloud.readDeployment(), claim: () => claim(3),
       promote: async version => {
         assert.ok(clock() < Math.min(until, permit.deadline), "Renewal budget or automatic window expired");
+        await journal.intent(previous, permit);
+        stage('promote renewal Worker');
         await cloud.promote(version, kind);
       }, verifyProduction: evidence.verifyProduction, now: clock });
   } else {
@@ -154,34 +204,49 @@ export async function runHostedPublication({ candidate, id, control, catalogue, 
       (plan.manifest.dirtySource?.projectionDigest ?? plan.manifest.sourceDigest) === successor.projectionSha256 &&
       plan.manifest.tombstonesSha256 === migrationDigest([...candidate.denied].sort()),
     "New generation differs from the certified plan");
+    stage('verify staged generation');
     await evidence.verifyGeneration(candidate, await readEvidence());
     if (await stageDistribution(catalogue, candidate, hold, clock)) return { outcome: "distribution-checkpointed" };
+    stage('claim staged generation');
     assert.equal(await claim(8), true, "Publication claim unavailable or outside its write budget");
-    await evidence.verifyGeneration(candidate, await readEvidence());
+    stage('recheck staged generation and ingress');
+    const preflight = await readEvidence();
+    await evidence.verifyGeneration(candidate, preflight);
     assert.ok(clock() < Math.min(until, permit.deadline), "Generation budget or automatic window expired");
     assert.equal(await cloud.readDeployment(), previous, "Incumbent Worker changed after claiming");
     // The staged Worker blocks both old and new catalogue bytes until its exact
     // certificate is active. Never reopen an older certificate after drift.
+    let activationStarted = false;
     try {
+      await journal.intent(previous, permit);
+      stage('promote staged Worker');
       await promoteOnce(cloud, target, kind);
-      await evidence.verifyGeneration(candidate, await readEvidence());
+      stage('verify activation fence');
+      await evidence.verifyActivation(candidate, preflight);
       assert.ok(clock() < Math.min(until, permit.deadline), "Activation window expired after Worker promotion");
+      stage('activate visibility certificate');
+      await journal.intent(previous, permit, 'activation-intent');
+      activationStarted = true;
       await activatePlannedCatalogue(ledger, plan, clock());
     } catch (error) {
       const [deployed, fence] = await Promise.all([cloud.readDeployment(), cloud.readLedger()]);
-      if (deployed === target && fence.generation === active.generation && fence.manifestSha256 === active.generation &&
+      // A timed-out D1 mutation may still commit. Leave the promoted Worker
+      // fail-closed until its exact certificate can be read back.
+      if (!activationStarted && deployed === target && fence.generation === active.generation && fence.manifestSha256 === active.generation &&
           fence.epoch === active.epoch && fence.pending === 0 && clock() < active.expiresAt &&
           await evidence.canRestoreWorker(active)) {
-        await promoteOnce(cloud, previous, kind);
+        await journal.intent(previous, permit, 'rollback-intent');
+        await promoteOnce(cloud, previous, 'rollback');
       }
       throw error;
     }
-    const activated = await cloud.readLedger();
-    assert.ok(activated.generation === successor.generation && activated.manifestSha256 === successor.generation &&
-      activated.pending === 0 && activated.epoch === successor.epoch, "New certificate did not verify");
+    stage('read activated certificate');
+    assert.ok(matchesCertificate(await cloud.readLedger(), successor), "New certificate did not verify");
+    stage('verify public propagation');
     assert.equal(await evidence.verifyProduction(successor), true, "New generation failed production acceptance");
   }
   const receipt = { outcome: "accepted", generation: successor.generation, workerVersion: target };
-  await journal.accept(previous, target, id, receipt, permit);
+  stage('acknowledge accepted publication');
+  await journal.accept(previous, target, id, permit.claimAt, receipt, permit);
   return receipt;
 }
