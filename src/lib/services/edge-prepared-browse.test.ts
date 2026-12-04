@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { SearchGamesState } from "@/lib/search";
-import { applyPublishedIgdb, readEdgePreparedBrowse, readLatestPlayerActivity, readPublishedGameIgdb, usesEdgePreparedBrowse } from "./edge-prepared-browse";
+import { applyPublishedIgdb, canRefreshPublishedIgdb, readEdgePreparedBrowse, readLatestPlayerActivity, readPublishedGameIgdb, usesEdgePreparedBrowse } from "./edge-prepared-browse";
 
 const state: SearchGamesState = { query: "", genre: "", year: "", platform: "All", monetization: "All", sort: "relevance", page: 1 };
 const data = { page: 1, pageSize: 25, total: 1, totalIsExact: true, hasMore: false,
@@ -64,6 +64,8 @@ describe("the staged server-only Browse scope", () => {
       rawg_metacritic: null, score_source: 'steam' as const,
       last_enriched_at: new Date(Date.now() - 10_000).toISOString(), verdict_score: 84, user_score: 87 };
     const publishedIgdb = { id: 124, rating: 81, observedAt: Date.now() - 2000 };
+    expect(canRefreshPublishedIgdb(row)).toBe(true);
+    expect(canRefreshPublishedIgdb({ ...row, rawg_metacritic: 84 })).toBe(false);
     const item = { ...data.items[0], publishedIgdb };
     const leased = (result: unknown) => {
       const response = answer(result);

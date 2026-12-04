@@ -32,13 +32,17 @@ export function applyPublishedIgdb<T extends RatingSource>(row: T, evidence?: Pu
 }
 
 export async function readPublishedGameIgdb<T extends RatingSource & Pick<GameRow, 'id' | 'slug'>>(row: T): Promise<T> {
-  if (!acceptsPublishedIgdb(row)) return row;
+  if (!canRefreshPublishedIgdb(row)) return row;
   const proof = await readPreparedComparison(row.slug, row.slug);
   return proof?.ids[0] === row.id && Date.now() < proof.expiresAt ? applyPublishedIgdb(row, proof.ratings[0]) : row;
 }
 
 export function usesIndexedCatalogue() {
   return process.env.VERDICT_EDGE_INDEXED_LOOKUPS_ENABLED === 'true';
+}
+
+export function canRefreshPublishedIgdb(row: RatingSource) {
+  return usesIndexedCatalogue() && acceptsPublishedIgdb(row);
 }
 
 function configuration() {

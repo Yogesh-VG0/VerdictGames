@@ -36,12 +36,13 @@ export async function GET(
     }
 
     const activity = await readLatestPlayerActivity(detail.game);
+    const cacheControl = detail.refreshableRating ? "s-maxage=60" : GAME_DETAIL_API_CACHE_CONTROL;
     return NextResponse.json(
       { success: true, data: activity ? { ...detail.game, ...activity } : detail.game },
       {
         status: 200,
         headers: {
-          ...(activity || detail.publishedRating ? PRIVATE_RESPONSE_HEADERS : { "Cache-Control": GAME_DETAIL_API_CACHE_CONTROL }),
+          ...(activity || detail.publishedRating ? PRIVATE_RESPONSE_HEADERS : { "Cache-Control": cacheControl }),
           "X-Verdict-Requested-Slug": detail.requestedSlug,
           "X-Verdict-Canonical-Slug": detail.canonicalSlug,
           "X-Verdict-Resolved-Via": detail.resolvedVia,
