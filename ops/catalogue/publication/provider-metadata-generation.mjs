@@ -8,6 +8,9 @@ import { developerSlug } from '../database/catalogue-d1.mjs';
 import { extendScopedDocuments } from './extend-scoped-documents.mjs';
 import { migrationDigest } from './reconcile-current-data.mjs';
 import { planMissingProviderMetadata } from './provider-metadata-fields.mjs';
+import { steamReviewSummaryForApp } from '../../../src/lib/external/steam-review-summary.mjs';
+import { isPublicContentAllowed } from '../../../src/lib/utils/public-safety.mjs';
+import { createSearchSource, searchSourceInsert } from '../database/search-source-index.mjs';
 
 const uuid = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
 const slug = /^[a-z0-9-]{1,100}$/;
@@ -17,12 +20,13 @@ const hash = bytes => createHash('sha256').update(bytes).digest('hex');
 const authoritativeFields = ['score', 'review_count', 'user_score', 'verdict_score', 'confidence', 'critic_score',
   'score_source', 'rawg_metacritic', 'igdb_rating', 'is_provisional', 'verdict_label', 'verdict_summary', 'pros', 'cons'];
 
-function readSource(sql, id) {
+function readSource(sql, id, steam = false) {
   return sql.begin('read only', async tx => {
     await tx.unsafe("SET LOCAL lock_timeout='250ms'; SET LOCAL statement_timeout='1500ms'; SET LOCAL transaction_timeout='4500ms'").simple();
     const [row] = await tx`SELECT id,slug,rawg_id,header_image,description,screenshots,is_adult,
       igdb_summary,wikipedia_excerpt,release_date::text,release_status,title,genres,tags,score,review_count,user_score,verdict_score,confidence,critic_score,score_source,
-      rawg_metacritic,igdb_rating,is_provisional,verdict_label,verdict_summary,pros,cons FROM public.games WHERE id=${id}::uuid`;
+      rawg_metacritic,igdb_rating,is_provisional,verdict_label,verdict_summary,pros,cons
+      ${steam ? tx`, steam_app_id, last_enriched_at` : tx``} FROM public.games WHERE id=${id}::uuid`;
     return row ?? null;
   });
 }
@@ -32,7 +36,39 @@ function normalizedSource(row) {
   return row ? { ...row, rawg_id: Number.isSafeInteger(id) && id > 0 ? id : null } : null;
 }
 
-export async function findProviderMetadata({ db, sql, active, state, now }) {
+function planSteamMetadata(detail, source, fields, providerId, observedAt) {
+  if (!source || detail.id !== source.id || detail.slug !== source.slug ||
+      detail.is_adult || source.is_adult || !isPublicContentAllowed(source) || Number(source.steam_app_id) !== providerId ||
+      Number(detail.steam_app_id) !== providerId || Date.parse(source.last_enriched_at ?? '') >= observedAt ||
+      (detail.steam_review_summary?.observedAt ?? 0) >= observedAt) return {};
+  const summary = steamReviewSummaryForApp({ ...fields.steam_review_summary, appId: providerId, observedAt }, providerId, observedAt);
+  const previous = detail.steam_review_summary;
+  if (!summary || previous && ['total', 'positive', 'negative', 'label'].every(key => previous[key] === summary[key])) return {};
+  return { steam_review_summary: summary };
+}
+
+export async function findProviderMetadata({ db, sql, active, state, now, steamEnabled = false, releaseCorrections = false }) {
+  if (steamEnabled && Math.floor(now / 3_600_000) % 2 === 0) {
+    const steam = await db.prepare(`SELECT g.id,g.slug,g.detail,e.provider_id AS providerId,e.observed_at AS observedAt,e.fields
+      FROM catalogue_provider_evidence e JOIN game g ON g.id=e.game_id
+      WHERE e.provider='steam' AND e.observed_at>? AND e.observed_at<=?
+        AND e.provider_id=CAST(g.detail->>'steam_app_id' AS INTEGER)
+        AND e.observed_at>coalesce(g.detail->'steam_review_summary'->>'observedAt',0)
+      ORDER BY e.observed_at DESC,g.id LIMIT 2`).bind(now - day, now).all();
+    for (const record of steam.results) {
+      if (!uuid.test(record.id) || !slug.test(record.slug) || state.denied.includes(record.id)) continue;
+      const detail = JSON.parse(record.detail);
+      const authoritative = normalizedSource(await readSource(sql, record.id, true));
+      const fields = JSON.parse(record.fields);
+      const patch = planSteamMetadata(detail, authoritative, fields, record.providerId, record.observedAt);
+      if (Object.keys(patch).length) return {
+        record: { ...detail, ...Object.fromEntries(authoritativeFields.map(key => [key, authoritative[key]])) },
+        refresh: { kind: 'steam-reviews', baseGeneration: active.generation, id: record.id, slug: record.slug,
+          providerId: record.providerId, observedAt: record.observedAt, evidenceSha256: migrationDigest(fields),
+          sourceSha256: migrationDigest(authoritative), patch },
+      };
+    }
+  }
   const records = await db.prepare(`SELECT g.id,g.slug,g.detail,e.provider_id AS providerId,e.observed_at AS observedAt,e.fields
     FROM catalogue_provider_evidence e JOIN game g ON g.id=e.game_id
     WHERE e.provider='rawg' AND e.observed_at>? AND e.observed_at<=?
@@ -40,20 +76,25 @@ export async function findProviderMetadata({ db, sql, active, state, now }) {
         (e.fields->>'rawg_description' IS NOT NULL AND trim(coalesce(g.detail->>'description',''))='') OR
         (e.fields->>'rawg_header_image' IS NOT NULL AND coalesce(g.detail->>'header_image','')='') OR
         (e.fields->'rawg_screenshots' IS NOT NULL AND coalesce(json_array_length(g.detail->'screenshots'),0)=0) OR
-        (e.fields->>'rawg_release_date'<>g.detail->>'release_date'
-          AND substr(e.fields->>'rawg_release_date',1,4)=substr(g.detail->>'release_date',1,4)))
-    ORDER BY e.observed_at DESC,g.id LIMIT 4`).bind(now - day, now).all();
+        (e.fields->>'rawg_release_date' IS NOT NULL AND (
+          e.fields->>'rawg_release_date'<>g.detail->>'release_date'
+            AND (?=1 OR substr(e.fields->>'rawg_release_date',1,4)=substr(g.detail->>'release_date',1,4)) OR
+          ?=1 AND (g.detail->>'release_date' IS NULL OR replace(g.detail->>'release_status','_',' ') IN
+            ('announced','upcoming','coming soon','unreleased','early access')))))
+    ORDER BY e.observed_at DESC,g.id LIMIT 4`).bind(now - day, now, +releaseCorrections, +releaseCorrections).all();
   for (const record of records.results) {
     if (!uuid.test(record.id) || !slug.test(record.slug) || state.denied.includes(record.id)) continue;
     const detail = JSON.parse(record.detail);
     const authoritative = normalizedSource(await readSource(sql, record.id));
     const fields = JSON.parse(record.fields);
-    const patch = planMissingProviderMetadata(detail, authoritative, fields, record.providerId);
+    const patch = planMissingProviderMetadata(detail, authoritative, fields, record.providerId, releaseCorrections, now);
     if (Object.keys(patch).length) return {
       record: { ...detail, ...Object.fromEntries(authoritativeFields.map(key => [key, authoritative[key]])) },
       refresh: { kind: 'rawg-metadata', baseGeneration: active.generation, id: record.id, slug: record.slug,
         providerId: record.providerId, observedAt: record.observedAt, evidenceSha256: migrationDigest(fields),
-        sourceSha256: migrationDigest(authoritative), patch, ...(patch.release_date && { studio: developerSlug(detail.developer) }) },
+        sourceSha256: migrationDigest(authoritative), patch,
+        ...(releaseCorrections && patch.release_date && { releaseCorrections: true, previousYear: detail.release_date?.slice(0, 4) ?? null }),
+        ...(patch.release_date && { studio: developerSlug(detail.developer) }) },
     };
   }
   return null;
@@ -179,10 +220,11 @@ export async function verifyMetadataReceipt(db, sql, candidate, clock = Date.now
     !denied.includes(refresh.id) && migrationDigest(canaries.changedDocuments) === migrationDigest(documents) &&
     clock() >= refresh.observedAt && clock() - refresh.observedAt < day,
   'Provider metadata receipt is outside its signed scope');
+  const steam = refresh.kind === 'steam-reviews';
   const row = await db.prepare(`SELECT g.detail,e.observed_at,e.fields FROM game g
-    JOIN catalogue_provider_evidence e ON e.game_id=g.id AND e.provider='rawg'
-    WHERE g.id=? AND g.slug=? AND e.provider_id=?`).bind(refresh.id, refresh.slug, refresh.providerId).first();
-  const source = normalizedSource(await readSource(sql, refresh.id));
+    JOIN catalogue_provider_evidence e ON e.game_id=g.id AND e.provider=?
+    WHERE g.id=? AND g.slug=? AND e.provider_id=?`).bind(steam ? 'steam' : 'rawg', refresh.id, refresh.slug, refresh.providerId).first();
+  const source = normalizedSource(await readSource(sql, refresh.id, steam));
   assert.ok(source && migrationDigest(source) === refresh.sourceSha256 &&
       row && row.observed_at === refresh.observedAt && migrationDigest(JSON.parse(row.fields)) === refresh.evidenceSha256,
     'Provider evidence or authoritative metadata changed before activation');
@@ -193,14 +235,22 @@ export async function verifyMetadataReceipt(db, sql, candidate, clock = Date.now
     migrationDigest(detail.published_metadata?.[key] ?? null) === migrationDigest(proof) &&
     migrationDigest(detail[key] ?? null) === migrationDigest(proof.value))) {
     if (refresh.patch.release_date) {
-      const { results } = await db.prepare(`SELECT g.card->>'release_date' AS card,s.evidence->>'release_date' AS search
+      const { results } = await db.prepare(`SELECT g.card->>'release_date' AS card,s.evidence->>'release_date' AS search,
+        g.card->>'release_status' AS card_status,s.evidence->>'release_status' AS search_status
         FROM game g JOIN search_source s ON s.evidence->>'id'=g.id WHERE g.id=? LIMIT 2`).bind(refresh.id).all();
-      assert.deepEqual(results, [{ card: refresh.patch.release_date, search: refresh.patch.release_date }],
+      assert.ok(results.length === 1 && results[0].card === refresh.patch.release_date &&
+        results[0].search === refresh.patch.release_date && (!refresh.patch.release_status ||
+          results[0].card_status === refresh.patch.release_status && results[0].search_status === refresh.patch.release_status),
         'The release date differs between the certified game and indexes');
+      if (changesYear(refresh)) await verifyReleaseYear(db, refresh);
     }
     return { applied: true };
   }
-  assert.deepEqual(planMissingProviderMetadata(detail, source, JSON.parse(row.fields), refresh.providerId), refresh.patch,
+  const fields = JSON.parse(row.fields);
+  const patch = steam ? planSteamMetadata(detail, source, fields, refresh.providerId, refresh.observedAt)
+    : planMissingProviderMetadata(detail, source, fields, refresh.providerId, refresh.releaseCorrections === true, clock());
+  if (refresh.releaseCorrections) assert.equal(detail.release_date?.slice(0, 4) ?? null, refresh.previousYear);
+  assert.deepEqual(patch, refresh.patch,
     'Provider refresh would overwrite an incumbent or editorial value');
   return { applied: false, previous: row.detail, next: JSON.stringify({ ...detail, ...refresh.patch,
     published_metadata: { ...detail.published_metadata, ...provenance } }) };
@@ -211,21 +261,87 @@ export async function applyMetadataReceipt(db, sql, candidate, hold, clock = Dat
   if (proof.applied) return;
   const generation = candidate.successor.generation;
   const batchSha256 = migrationDigest({ purpose: 'publish-provider-metadata', generation });
-  const { id, patch } = candidate.plan.manifest.providerMetadata.refresh;
-  const writes = patch.release_date ? 4 : 2;
+  const refresh = candidate.plan.manifest.providerMetadata.refresh;
+  const { id, patch } = refresh;
+  const reindex = changesYear(refresh) ? await releaseYearStatements(db, refresh, proof) : [];
+  const writes = reindex.length ? 256 : patch.release_date ? 4 : 2;
   const permit = await hold({ batchSha256, writes });
   assert.ok(permit?.batchSha256 === batchSha256 && permit.rows === writes && clock() < Math.min(permit.deadline, candidate.until),
     'Provider metadata is outside its write permit');
   const statements = [db.prepare('UPDATE game SET detail=? WHERE id=? AND detail=?').bind(proof.next, id, proof.previous)];
   if (patch.release_date) {
-    statements.push(db.prepare("UPDATE game SET card=json_set(card,'$.release_date',?) WHERE id=? AND detail=?")
-      .bind(patch.release_date, id, proof.next));
-    statements.push(db.prepare(`UPDATE search_source SET evidence=json_set(evidence,'$.release_date',?)
+    const dateFields = JSON.stringify(Object.fromEntries(Object.entries(patch)
+      .filter(([key]) => ['release_date', 'release_status', 'is_provisional', 'verdict_label'].includes(key))));
+    statements.push(db.prepare("UPDATE game SET card=json_patch(card,?) WHERE id=? AND detail=?")
+      .bind(dateFields, id, proof.next));
+    statements.push(db.prepare(`UPDATE search_source SET evidence=json_patch(evidence,?)
       WHERE evidence->>'id'=? AND EXISTS(SELECT 1 FROM game WHERE id=? AND detail=?)`)
-      .bind(patch.release_date, id, id, proof.next));
+      .bind(dateFields, id, id, proof.next));
+    statements.push(...reindex);
   }
   const results = await db.batch(statements);
   assert.ok(results.reduce((total, result) => total + result.meta.rows_written, 0) <= writes &&
       (await verifyMetadataReceipt(db, sql, candidate, clock)).applied,
     'The certified metadata did not persist');
+}
+
+function changesYear(refresh) {
+  return refresh.releaseCorrections === true && refresh.patch.release_date?.slice(0, 4) !== refresh.previousYear;
+}
+
+async function releaseIndexRow(db, id) {
+  const { results } = await db.prepare(`SELECT g.rank,s.ordinal,
+    EXISTS(SELECT 1 FROM facet f WHERE f.kind='browse' AND f.rank=g.rank AND f.game_id=g.id) AS browsable
+    FROM game g JOIN search_source s ON s.evidence->>'id'=g.id WHERE g.id=? LIMIT 2`).bind(id).all();
+  assert.ok(results.length === 1 && Number.isSafeInteger(results[0].ordinal), 'Expected one existing release index row');
+  return results[0];
+}
+
+async function hasSearchFacet(db, ordinal, key) {
+  return Boolean(await db.prepare('SELECT 1 AS found FROM search_text WHERE rowid=? AND search_text MATCH ?')
+    .bind(ordinal, 'facets : "' + key + '"').first());
+}
+
+async function verifyReleaseYear(db, refresh) {
+  const { id, previousYear, patch } = refresh;
+  const { ordinal, rank, browsable } = await releaseIndexRow(db, id);
+  const year = patch.release_date.slice(0, 4);
+  const [current, old, facet] = await Promise.all([
+    hasSearchFacet(db, ordinal, '|y:' + year + '|'),
+    previousYear ? hasSearchFacet(db, ordinal, '|y:' + previousYear + '|') : false,
+    db.prepare(`SELECT g.facets, (SELECT json_group_array(key) FROM facet
+      WHERE kind='year' AND rank=? AND game_id=g.id) AS keys FROM game g WHERE g.id=?`).bind(rank, id).first(),
+  ]);
+  assert.ok(current && !old && migrationDigest(JSON.parse(facet.facets).year) === migrationDigest([year]) &&
+    migrationDigest(JSON.parse(facet.keys)) === migrationDigest(browsable ? [year] : []),
+  'The release year is not consistent across Search and Browse indexes');
+}
+
+async function releaseYearStatements(db, refresh, proof) {
+  const { id, patch, previousYear } = refresh;
+  const { ordinal, rank, browsable } = await releaseIndexRow(db, id);
+  const year = patch.release_date.slice(0, 4);
+  const [android, ios] = await Promise.all(['Android', 'iOS'].map(platform => hasSearchFacet(db, ordinal, '|mobile:' + platform + '|')));
+  assert.ok(!previousYear || await hasSearchFacet(db, ordinal, '|y:' + previousYear + '|'), 'The incumbent Search year changed');
+  const mobile = [android && '|mobile:Android|', ios && '|mobile:iOS|'].filter(Boolean);
+  const text = record => {
+    const row = createSearchSource([record], undefined, [[id, ordinal]]).texts[0];
+    row[4] = [row[4], ...mobile].filter(Boolean).join(' ');
+    return row;
+  };
+  const oldText = text(JSON.parse(proof.previous));
+  const newText = text(JSON.parse(proof.next));
+  const guard = 'EXISTS(SELECT 1 FROM game WHERE id=? AND detail=?)';
+  return [
+    db.prepare("UPDATE game SET facets=json_set(facets,'$.year',json(?)) WHERE id=? AND detail=?")
+      .bind(JSON.stringify([year]), id, proof.next),
+    db.prepare("DELETE FROM facet WHERE kind='year' AND rank=? AND game_id=? AND " + guard)
+      .bind(rank, id, id, proof.next),
+    ...(browsable ? [db.prepare("INSERT INTO facet(kind,key,rank,game_id) SELECT 'year',?,?,? WHERE " + guard)
+      .bind(year, rank, id, id, proof.next)] : []),
+    db.prepare("INSERT INTO search_text(search_text,rowid,title,developer,publisher,facets,shorts) SELECT 'delete',?,?,?,?,?,? WHERE " + guard)
+      .bind(...oldText, id, proof.next),
+    db.prepare(searchSourceInsert.texts.replace('VALUES (?,?,?,?,?,?)', 'SELECT ?,?,?,?,?,? WHERE ' + guard))
+      .bind(...newText, id, proof.next),
+  ];
 }

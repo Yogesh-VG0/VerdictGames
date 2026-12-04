@@ -7,7 +7,7 @@ import { planMissingProviderMetadata } from './provider-metadata-fields.mjs';
 const hour = 3_600_000;
 const freshness = 7 * 24 * hour;
 const uuid = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
-const sourceFields = `id,slug,detail->>'rawg_id' AS rawg_id,detail->>'igdb_id' AS igdb_id`;
+const sourceFields = `id,slug,detail->>'rawg_id' AS rawg_id,detail->>'igdb_id' AS igdb_id,detail->>'steam_app_id' AS steam_app_id`;
 const schema = [
   `CREATE TABLE IF NOT EXISTS catalogue_provider_evidence (game_id TEXT NOT NULL, provider TEXT NOT NULL,
     provider_id INTEGER NOT NULL, observed_at INTEGER NOT NULL, fields TEXT NOT NULL, PRIMARY KEY(game_id,provider)) WITHOUT ROWID`,
@@ -60,6 +60,13 @@ export function providerRatingEvidence(cohort, evidence, now) {
       rows.push({ id: target.id, provider: 'igdb', providerId: igdb.igdbId, observedAt: now,
         fields: { igdb_rating: Math.round(igdb.igdb.aggregatedRating) } });
     }
+  }
+  for (const steam of evidence.steam ?? []) {
+    assert.ok(Number(targets.get(steam.id)?.steam_app_id) === steam.appId &&
+      Number.isSafeInteger(steam.observedAt) && steam.observedAt <= now && now - steam.observedAt < hour,
+    'Steam review summary does not match a fresh, mapped title');
+    rows.push({ id: steam.id, provider: 'steam', providerId: steam.appId, observedAt: steam.observedAt,
+      fields: { steam_review_summary: steam.summary } });
   }
   assert.equal(new Set(rows.map(row => `${row.id}:${row.provider}`)).size, rows.length, 'Duplicate provider evidence');
   return rows;
@@ -137,10 +144,11 @@ export async function refreshHostedProviders({ db, quota, hold, readFence, env, 
   const rows = providerRatingEvidence(cohort, evidence, clock());
   assert.deepEqual(await readFence(), fence, 'Visibility changed during provider regeneration');
   if (!rows.length) return { outcome: 'provider-rating-evidence-unavailable', rawgMatches: evidence.rawg.length, igdbMatches: evidence.igdb.length };
-  assert.ok(rows.length <= (ratingCoverage ? 164 : 10), 'Provider regeneration exceeded the bounded cohort');
+  assert.ok(rows.length <= (ratingCoverage ? 165 : 11), 'Provider regeneration exceeded the bounded cohort');
   const digest = migrationDigest({ slot, fence, rows });
   const result = { outcome: apply ? 'provider-generation-persisted' : 'provider-generation-verified',
     digest, rawg: rows.filter(x => x.provider === 'rawg').length, igdb: rows.filter(x => x.provider === 'igdb').length,
+    ...(env?.CATALOGUE_HOSTED_STEAM_AGGREGATES === 'true' && { steam: rows.filter(x => x.provider === 'steam').length }),
     ...(shard && { shard: shard.first, igdbCandidates: evidence.igdbCandidates }) };
   if (!apply) return result;
   const reserve = async (key, writes) => {
@@ -161,7 +169,8 @@ export async function refreshHostedProviders({ db, quota, hold, readFence, env, 
   const exactSql = `SELECT count(*) FROM json_each(?) AS j JOIN catalogue_provider_evidence AS e
     ON e.game_id=j.value->>0 AND e.provider=j.value->>1 AND e.provider_id=j.value->>2
     AND e.observed_at=j.value->>3 AND e.fields=j.value->>4
-    JOIN game AS g ON g.id=e.game_id AND CAST(g.detail->>(e.provider || '_id') AS INTEGER)=e.provider_id`;
+    JOIN game AS g ON g.id=e.game_id AND CAST(g.detail->>(CASE WHEN e.provider='steam'
+      THEN 'steam_app_id' ELSE e.provider || '_id' END) AS INTEGER)=e.provider_id`;
   let metered;
   try {
     const wrote = await db.batch([
@@ -169,7 +178,8 @@ export async function refreshHostedProviders({ db, quota, hold, readFence, env, 
       (game_id,provider,provider_id,observed_at,fields)
       SELECT g.id,j.value->>1,j.value->>2,j.value->>3,j.value->>4 FROM json_each(?) AS j
       JOIN game AS g ON g.id=j.value->>0
-      WHERE CAST(g.detail->>((j.value->>1) || '_id') AS INTEGER)=j.value->>2
+      WHERE CAST(g.detail->>(CASE WHEN j.value->>1='steam' THEN 'steam_app_id'
+        ELSE (j.value->>1) || '_id' END) AS INTEGER)=j.value->>2
       ON CONFLICT(game_id,provider) DO UPDATE SET provider_id=excluded.provider_id,observed_at=excluded.observed_at,fields=excluded.fields
       WHERE excluded.observed_at>catalogue_provider_evidence.observed_at`).bind(payload),
       db.prepare(`INSERT INTO catalogue_provider_slot(slot,certificate,evidence_sha256,stored)

@@ -83,7 +83,8 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   const adaptiveRequested = process.env.CATALOGUE_ADAPTIVE_STEAM_ENABLED === 'true';
   const batchWritesRequested = process.env.CATALOGUE_STEAM_BATCH_WRITES_ENABLED === 'true';
   const boundedCuration = job === 'seed-curated-lists' && /^[a-z0-9-]{1,80}$/.test(process.env.CURATED_LIST ?? '');
-  const verdict = boundedCuration
+  const boundedReviews = job === 'refresh-steam-reviews' && process.env.BOUNDED_REVIEW_PROBE === 'true';
+  const verdict = boundedCuration || boundedReviews
     ? { runJob: await probeDatabase().catch(() => false), adaptive: false }
     : await assessMaintenance(job, {
     adaptiveRequested: adaptiveRequested || batchWritesRequested,

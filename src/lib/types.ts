@@ -106,6 +106,7 @@ export interface Game {
 
   // Per-source scores
   steamRatingLabel?: string;
+  steamReviewSummary?: NonNullable<ReturnType<typeof import('./external/steam-review-summary.mjs').steamReviewSummaryForApp>>;
   rawgMetacritic?: number;
   rawgRating?: number;
   scoreSource?: string;

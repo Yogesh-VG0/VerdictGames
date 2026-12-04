@@ -2,13 +2,15 @@ import type { SearchGamesState } from "@/lib/search";
 import type { Game, PaginatedResponse } from "@/lib/types";
 import type { GameRow } from "@/lib/supabase/types";
 import { createHybridCatalogueClient, createHybridCompareClient, createHybridPlayerClient } from "./hybrid-catalogue-client";
+import { steamReviewSummaryForApp } from '@/lib/external/steam-review-summary.mjs';
 
 const initialSorts = new Set(['relevance', 'recently-added']);
 const rollingSorts = new Set(['newest', 'top-rated']);
 type PublishedIgdb = { id: number; rating: number; observedAt: number };
 type Identity = Pick<Game, 'id' | 'slug'> & { publishedIgdb?: PublishedIgdb };
 type RatingSource = Pick<GameRow, 'igdb_id' | 'igdb_rating' | 'critic_score' | 'score_source' | 'rawg_metacritic' | 'last_enriched_at'>;
-type MetadataSource = Pick<GameRow, 'rawg_id' | 'header_image' | 'description' | 'igdb_summary' | 'wikipedia_excerpt' | 'screenshots'>;
+type MetadataSource = Pick<GameRow, 'rawg_id' | 'header_image' | 'description' | 'igdb_summary' | 'wikipedia_excerpt' | 'screenshots'> &
+  Partial<Pick<GameRow, 'steam_app_id' | 'last_enriched_at'>>;
 const uuid = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
 const slug = /^[a-z0-9-]{1,100}$/i;
 
@@ -58,18 +60,23 @@ export function applyPublishedMetadata<T extends MetadataSource>(row: T, evidenc
   const header = value('header_image');
   const description = value('description');
   const screenshots = value('screenshots');
+  const steam = fields.steam_review_summary;
+  const summary = steam?.id === row.steam_app_id
+    ? steamReviewSummaryForApp(steam?.value, row.steam_app_id, now) : null;
   const patch = {
     ...(!row.header_image && isPublishedProviderImage(header) && { header_image: header }),
     ...(!hasOverview(row) && typeof description === 'string' && description.length >= 40 &&
       description.length <= 8000 && !/[<>]/.test(description) && { description }),
     ...(!row.screenshots?.length && Array.isArray(screenshots) && screenshots.length > 0 &&
       screenshots.length <= 8 && screenshots.every(isPublishedProviderImage) && { screenshots }),
+    ...(summary && steam.observedAt === summary.observedAt &&
+      !(Date.parse(row.last_enriched_at ?? '') >= summary.observedAt) && { steam_review_summary: summary }),
   };
   return Object.keys(patch).length ? { ...row, ...patch } : row;
 }
 
 export async function readPublishedGameFields<T extends RatingSource & MetadataSource & Pick<GameRow, 'id' | 'slug'>>(row: T): Promise<T> {
-  if (!canRefreshPublishedMetadata(row)) return readPublishedGameIgdb(row);
+  if (!canRefreshPublishedMetadata(row) && !(usesIndexedCatalogue() && row.steam_app_id)) return readPublishedGameIgdb(row);
   const proof = await readPreparedComparison(row.slug, row.slug);
   if (proof?.ids[0] !== row.id || Date.now() >= proof.expiresAt) return row;
   const rated = applyPublishedIgdb(row, proof.ratings[0]);

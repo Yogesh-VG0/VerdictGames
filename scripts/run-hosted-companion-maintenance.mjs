@@ -16,6 +16,8 @@ const tasks = [
     upcoming && process.env.CATALOGUE_BOUNDED_CURATION === 'true'],
   ['maintenance-health', 'scripts/maintenance-health.mjs',
     player && hour % 12 === 4 && process.env.CATALOGUE_HOSTED_HEALTH_CHECK === 'true'],
+  ['mobile-store-reverify', 'scripts/reverify-mobile-stores.mjs',
+    player && hour === 10 && process.env.CATALOGUE_BOUNDED_MOBILE_REVERIFY === 'true'],
 ].filter(([, , due]) => due);
 
 if (isFreshSlot(slot) && tasks.length) {
@@ -31,7 +33,7 @@ if (isFreshSlot(slot) && tasks.length) {
         script, '--hosted-bounded'], {
         stdio: 'inherit', timeout: 45_000,
         env: { ...process.env, CATALOGUE_BUDGET_JOB: name,
-          SCHEDULER_DB_MAX_CONNECTIONS: name === 'maintenance-health' ? '1' : '2' },
+          SCHEDULER_DB_MAX_CONNECTIONS: ['maintenance-health', 'mobile-store-reverify'].includes(name) ? '1' : '2' },
       });
       if (result.status !== 0) {
         console.error('::error title=Companion maintenance failed::' + name + ' did not finish successfully');

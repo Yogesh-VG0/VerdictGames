@@ -68,11 +68,43 @@ on:
         type: boolean
         default: true
         required: false
+      curated_entries:
+        description: Up to four reviewed slug:IGDB pairs for an additive managed-list repair
+        type: string
+        required: false
 
 permissions:
   contents: read
 
 jobs:
+  independent-freshness:
+    if: >-
+      github.repository == 'Yogesh-VG0/VerdictGames' && github.ref == 'refs/heads/main' &&
+      github.event_name == 'schedule' && github.event.schedule == '9 7 * * *' &&
+      vars.CATALOGUE_HOSTED_HEALTH_CHECK == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
+      - run: npm ci --omit=dev --ignore-scripts
+      - name: Check durable receipts independently of the Cloudflare dispatcher
+        env:
+          SUPABASE_DB_URL: ${{ secrets.SUPABASE_DB_URL }}
+          SCHEDULER_DB_MAX_CONNECTIONS: '1'
+          SCHEDULER_DB_CONNECT_TIMEOUT_SECONDS: '5'
+          CATALOGUE_SCOPED_PUBLICATION_HOLD: ${{ vars.CATALOGUE_SCOPED_PUBLICATION_HOLD }}
+          CATALOGUE_PLAYER_CRON_ENABLED: ${{ vars.CATALOGUE_PLAYER_CRON_ENABLED }}
+          CATALOGUE_UPCOMING_CRON_ENABLED: ${{ vars.CATALOGUE_UPCOMING_CRON_ENABLED }}
+          CATALOGUE_BOUNDED_STEAM_REVIEWS: ${{ vars.CATALOGUE_BOUNDED_STEAM_REVIEWS }}
+          CATALOGUE_BOUNDED_CURATION: ${{ vars.CATALOGUE_BOUNDED_CURATION }}
+          CATALOGUE_BOUNDED_MOBILE_REVERIFY: ${{ vars.CATALOGUE_BOUNDED_MOBILE_REVERIFY }}
+        run: node scripts/maintenance-health.mjs
+
   igdb-evidence:
     if: >-
       github.repository == 'Yogesh-VG0/VerdictGames' &&
@@ -148,6 +180,7 @@ jobs:
       github.ref == 'refs/heads/main' &&
       (github.event_name == 'workflow_dispatch' ||
       (vars.CATALOGUE_CRON_ENABLED == 'true' &&
+      (github.event.schedule != '9 7 * * *' || vars.CATALOGUE_HOSTED_HEALTH_CHECK != 'true') &&
       (github.event.schedule != '13 1-11,13-23 * * *' || vars.CATALOGUE_PLAYER_CRON_ENABLED == 'true') &&
       (github.event.schedule != '43 4 * * 1,4' || vars.CATALOGUE_REVIEW_CRON_ENABLED == 'true') &&
       (github.event.schedule != '23 2 * * 6' || vars.CATALOGUE_CURATED_CRON_ENABLED == 'true') &&
@@ -189,6 +222,7 @@ jobs:
           CATALOGUE_PLAYER_CRON_ENABLED: ${{ vars.CATALOGUE_PLAYER_CRON_ENABLED }}
           CATALOGUE_RECOVERY_PLAYER_ROTATION_WINDOW: ${{ vars.CATALOGUE_RECOVERY_PLAYER_ROTATION_WINDOW }}
           CATALOGUE_REVIEW_CRON_ENABLED: ${{ vars.CATALOGUE_REVIEW_CRON_ENABLED }}
+          CATALOGUE_BOUNDED_STEAM_REVIEWS: ${{ vars.CATALOGUE_BOUNDED_STEAM_REVIEWS }}
           CATALOGUE_CURATED_CRON_ENABLED: ${{ vars.CATALOGUE_CURATED_CRON_ENABLED }}
           CATALOGUE_BOUNDED_CURATION: ${{ vars.CATALOGUE_BOUNDED_CURATION }}
           CATALOGUE_MOBILE_CRON_ENABLED: ${{ vars.CATALOGUE_MOBILE_CRON_ENABLED }}
@@ -262,6 +296,7 @@ jobs:
           CATALOGUE_ADAPTIVE_STEAM_ENABLED: ${{ vars.CATALOGUE_ADAPTIVE_STEAM_ENABLED }}
           CATALOGUE_STEAM_BATCH_WRITES_ENABLED: ${{ vars.CATALOGUE_STEAM_BATCH_WRITES_ENABLED }}
           CURATED_LIST: ${{ inputs.curated_list }}
+          BOUNDED_REVIEW_PROBE: ${{ inputs.mode == 'manual' && inputs.review_limit == '1' && vars.CATALOGUE_BOUNDED_STEAM_REVIEWS == 'true' }}
           SCHEDULER_DB_MAX_CONNECTIONS: "1"
           SCHEDULER_DB_CONNECT_TIMEOUT_SECONDS: "5"
         run: node scripts/check-maintenance-pressure.mjs "${{ needs.resolve.outputs.job }}"
@@ -333,12 +368,17 @@ jobs:
           CATALOGUE_STEAM_BATCH_WRITES_ENABLED: ${{ steps.pressure.outputs.batch_writes }}
           CATALOGUE_PLAYER_CRON_ENABLED: ${{ vars.CATALOGUE_PLAYER_CRON_ENABLED }}
           CATALOGUE_EDGE_PLAYER_WRITER: ${{ steps.player_owner.outputs.writer == 'd1' }}
+          CATALOGUE_BOUNDED_STEAM_REVIEWS: ${{ vars.CATALOGUE_BOUNDED_STEAM_REVIEWS }}
+          CATALOGUE_BOUNDED_CURATION: ${{ vars.CATALOGUE_BOUNDED_CURATION }}
+          CATALOGUE_BOUNDED_MOBILE_REVERIFY: ${{ vars.CATALOGUE_BOUNDED_MOBILE_REVERIFY }}
           CATALOGUE_REVIEW_CRON_ENABLED: ${{ vars.CATALOGUE_REVIEW_CRON_ENABLED }}
           CATALOGUE_CURATED_CRON_ENABLED: ${{ vars.CATALOGUE_CURATED_CRON_ENABLED }}
           CATALOGUE_MOBILE_CRON_ENABLED: ${{ vars.CATALOGUE_MOBILE_CRON_ENABLED }}
           CATALOGUE_SOURCE_MUTATION_GUARD: ${{ vars.CATALOGUE_SOURCE_MUTATION_GUARD }}
           CURATED_LIST: ${{ inputs.curated_list }}
           CURATED_PREVIEW: ${{ inputs.curated_preview }}
+          CURATED_ENTRIES: ${{ inputs.curated_entries }}
+          BOUNDED_REVIEW_PROBE: ${{ inputs.mode == 'manual' && inputs.review_limit == '1' && vars.CATALOGUE_BOUNDED_STEAM_REVIEWS == 'true' }}
           CATALOGUE_SOURCE_MUTATION_ORIGIN: ${{ vars.CATALOGUE_SOURCE_MUTATION_ORIGIN }}
           CATALOGUE_SOURCE_MUTATION_MAINTENANCE_ACTOR: ${{ vars.CATALOGUE_SOURCE_MUTATION_MAINTENANCE_ACTOR }}
           CATALOGUE_SOURCE_MUTATION_MAINTENANCE_PROOF: ${{ secrets.CATALOGUE_SOURCE_MUTATION_MAINTENANCE_PROOF }}
@@ -362,7 +402,13 @@ jobs:
               ;;
             refresh-upcoming-snapshot) node scripts/catalogue-discovery-maintenance.mjs upcoming ;;
             maintenance-health) node scripts/maintenance-health.mjs ;;
-            refresh-steam-reviews) node scripts/refresh-steam-reviews.mjs ;;
+            refresh-steam-reviews)
+              if [[ "$BOUNDED_REVIEW_PROBE" == 'true' ]]; then
+                node scripts/refresh-steam-reviews.mjs --hosted-bounded
+              else
+                node scripts/refresh-steam-reviews.mjs
+              fi
+              ;;
             re-enrich) node scripts/heroku-re-enrich.mjs --limit 10 ;;
             seed-curated-lists)
               if [[ -n "$CURATED_LIST" ]]; then
@@ -389,7 +435,7 @@ jobs:
           steps.maintenance_job.outcome == 'success' && steps.slot.outputs.claimed == 'true' &&
           github.event.inputs.mode == 'external_cron' && github.actor_id == vars.CATALOGUE_EXTERNAL_CRON_ACTOR_ID &&
           (vars.CATALOGUE_BOUNDED_STEAM_REVIEWS == 'true' || vars.CATALOGUE_BOUNDED_CURATION == 'true' ||
-           vars.CATALOGUE_HOSTED_HEALTH_CHECK == 'true')
+           vars.CATALOGUE_HOSTED_HEALTH_CHECK == 'true' || vars.CATALOGUE_BOUNDED_MOBILE_REVERIFY == 'true')
         timeout-minutes: 2
         env:
           PRIMARY_JOB: ${{ needs.resolve.outputs.job }}
@@ -398,6 +444,7 @@ jobs:
           CATALOGUE_BOUNDED_STEAM_REVIEWS: ${{ vars.CATALOGUE_BOUNDED_STEAM_REVIEWS }}
           CATALOGUE_BOUNDED_CURATION: ${{ vars.CATALOGUE_BOUNDED_CURATION }}
           CATALOGUE_HOSTED_HEALTH_CHECK: ${{ vars.CATALOGUE_HOSTED_HEALTH_CHECK }}
+          CATALOGUE_BOUNDED_MOBILE_REVERIFY: ${{ vars.CATALOGUE_BOUNDED_MOBILE_REVERIFY }}
           CATALOGUE_SCOPED_PUBLICATION_HOLD: ${{ vars.CATALOGUE_SCOPED_PUBLICATION_HOLD }}
           CATALOGUE_UPCOMING_CRON_ENABLED: ${{ vars.CATALOGUE_UPCOMING_CRON_ENABLED }}
           CATALOGUE_PLAYER_CRON_ENABLED: ${{ vars.CATALOGUE_PLAYER_CRON_ENABLED }}

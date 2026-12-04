@@ -1472,6 +1472,12 @@ export default function GameDetailClientPage({
             {!isPreviewGame && (
               <FadeInSection>
                 <section className="rounded-2xl border border-border bg-surface p-5 md:p-6">
+                  {game.steamReviewSummary && (
+                    <p className="mb-3 text-sm text-secondary">
+                      {game.steamReviewSummary.label} on Steam · {game.steamReviewSummary.positive.toLocaleString()} positive
+                      {' out of '}{game.steamReviewSummary.total.toLocaleString()} reviews from Steam purchasers across all languages
+                    </p>
+                  )}
                   <SteamReviews slug={slug} initialData={initialSteamReviewsData} />
                 </section>
               </FadeInSection>

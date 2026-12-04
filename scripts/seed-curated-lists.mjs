@@ -52,6 +52,9 @@ const preview = process.argv.includes("--preview");
 const hosted = process.argv.includes("--hosted-bounded");
 const slot = process.env.AUTOMATIC_SLOT;
 const requested = hosted && process.env.CURATED_LIST;
+const entries = requested && process.env.CURATED_ENTRIES;
+if (entries && (!/^[a-z0-9-]{1,100}:[1-9]\d{0,9}(?:,[a-z0-9-]{1,100}:[1-9]\d{0,9}){0,3}$/.test(entries) ||
+    /^most-wanted-/.test(requested))) throw new Error("Invalid reviewed managed-list placements");
 if (hosted && !requested && !isFreshSlot(slot)) throw new Error("Managed list maintenance requires a fresh owned slot");
 const sql = connectDb("seed-curated-lists");
 const read = (query, publicGames = false) => hosted ? sql.begin("read only", async tx => {
@@ -671,7 +674,7 @@ let updated = 0;
 let skipped = 0;
 
 try {
-const [snapshot] = await read(tx => tx`SELECT payload, fetched_at FROM gx_cache WHERE feed_key = ${EDITORIAL_UPCOMING_SNAPSHOT_KEY} LIMIT 1`);
+const [snapshot] = entries ? [] : await read(tx => tx`SELECT payload, fetched_at FROM gx_cache WHERE feed_key = ${EDITORIAL_UPCOMING_SNAPSHOT_KEY} LIMIT 1`);
 const snapshotAge = snapshot ? Date.now() - new Date(snapshot.fetched_at).getTime() : Infinity;
 const anticipation = editorialAnticipation(snapshotAge >= 0 && snapshotAge <= 12 * 60 * 60 * 1000 ? snapshot.payload : null);
 const slotTime = new Date(slot);
@@ -688,6 +691,25 @@ if (hosted && selectedBlueprints.length !== 1) throw new Error("Expected one kno
 const candidateOffset = (Math.floor(Date.now() / 86_400_000) % 4) * 96;
 for (const blueprint of selectedBlueprints) {
   console.log(`\n📋 Processing: "${blueprint.title}"`);
+
+  if (entries) {
+    const targets = entries.split(",").map(entry => {
+      const [slug, igdb] = entry.split(":");
+      return [slug, Number(igdb)];
+    });
+    const reviewed = new Map(targets);
+    if (reviewed.size !== targets.length) throw new Error("Duplicate reviewed placement");
+    const rows = await read(tx => tx`SELECT id,slug FROM public.games WHERE slug = ANY(${[...reviewed.keys()]}::text[])`, true);
+    if (rows.length !== reviewed.size) throw new Error("Reviewed identities are outside the current public catalogue");
+    const matches = new Map(rows.map(row => [row.slug, row.id]));
+    const change = await publishManagedList(sql, blueprint, {
+      constrainedIds: [...reviewed.keys()].map(slug => matches.get(slug)), preview, hosted, reviewed,
+    });
+    console.log(JSON.stringify({ slug: blueprint.slug, change, reviewed: reviewed.size, additive: true }));
+    if (change === "updated") updated++;
+    else skipped++;
+    continue;
+  }
 
   // Run query to get game IDs
   const gameRows = await read(tx => {
@@ -710,12 +732,12 @@ for (const blueprint of selectedBlueprints) {
 
   const saved = hosted ? await read(tx => tx`SELECT item.game_id FROM public.list_items item
     JOIN public.lists list ON list.id=item.list_id WHERE list.slug=${blueprint.slug} AND list.owner_id IS NULL
-      AND list.is_public AND list.is_system_managed ORDER BY item.position,item.id LIMIT 12`, true) : [];
+      AND list.is_public AND list.is_system_managed ORDER BY item.position,item.id LIMIT 16`, true) : [];
   const savedIds = saved.map(row => row.game_id);
   const candidateIds = [...new Set([...savedIds, ...gameRows.map(row => row.id)])];
   const allIds = await read(tx => dedupeCanonicalIds(tx, candidateIds, blueprint.slug, anticipation));
   const retained = savedIds.filter(id => allIds.includes(id));
-  const constrainedIds = selectEditorialIds([...retained, ...allIds], gameAppearanceCount);
+  const constrainedIds = selectEditorialIds([...retained, ...allIds], gameAppearanceCount, Math.max(12, retained.length));
   if (/^most-wanted-\d{4}$/.test(blueprint.slug) && constrainedIds.length < ANNUAL_LIST_TARGET) {
     console.log('  Evidence does not support a complete edition; preserving existing placements');
     skipped++;

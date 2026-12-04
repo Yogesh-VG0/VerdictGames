@@ -418,8 +418,11 @@ async function run(env, allowPreparation = true) {
           const { patch } = refresh;
           return Boolean(browse.generation && matches(state) &&
             detail?.id === refresh.id && (!patch.release_date || detail.releaseDate === patch.release_date) &&
+            (!patch.release_status || detail.releaseStatus === patch.release_status) &&
             (!patch.header_image || detail.headerImage === patch.header_image) &&
             (!patch.description || detail.description === patch.description) &&
+            (!patch.steam_review_summary || detail.steamReviewSummary &&
+              migrationDigest(detail.steamReviewSummary) === migrationDigest(patch.steam_review_summary)) &&
             (!patch.screenshots || migrationDigest(detail.screenshots) === migrationDigest(patch.screenshots)));
         }
         if (accepted && publishProvider && kind === 'generation' && candidate.plan.manifest.discovery) {
@@ -558,7 +561,9 @@ async function run(env, allowPreparation = true) {
         if (metadata) discoverySql ??= await openDiscoverySource(config, env, true);
         prepared = await prepareHostedStaticProvider({ current: candidate, id, control, catalogue, ledger,
           hold, cloud, config, readToken, writeToken: env.CATALOGUE_PUBLISHER_WORKER_WRITE_TOKEN?.trim(), key: staticKey,
-          source: metadata ? discoverySql : undefined, browser: { NEXT_PUBLIC_SUPABASE_URL: `https://${config.sourceProjectRef}.supabase.co`,
+          source: metadata ? discoverySql : undefined, steamEnabled: env.CATALOGUE_HOSTED_STEAM_AGGREGATES === 'true',
+          releaseCorrections: env.CATALOGUE_HOSTED_RELEASE_CORRECTIONS === 'true',
+          browser: { NEXT_PUBLIC_SUPABASE_URL: `https://${config.sourceProjectRef}.supabase.co`,
             NEXT_PUBLIC_SUPABASE_ANON_KEY: env.CATALOGUE_DISCOVERY_BROWSER_KEY },
           routingVersion, verifyActive: release => verifyAcceptedRelease({
             ...candidate, kind: "renewal", from: Date.now(), active: release, successor: release,

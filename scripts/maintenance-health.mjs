@@ -15,6 +15,7 @@ if (process.env.CATALOGUE_REVIEW_CRON_ENABLED === 'true') expectations['refresh-
 if (process.env.CATALOGUE_CURATED_CRON_ENABLED === 'true') expectations['seed-curated-lists'] = 24 * 9;
 if (process.env.CATALOGUE_BOUNDED_STEAM_REVIEWS === 'true') expectations['refresh-steam-reviews'] = 24;
 if (process.env.CATALOGUE_BOUNDED_CURATION === 'true') expectations['seed-curated-lists'] = 24;
+if (process.env.CATALOGUE_BOUNDED_MOBILE_REVERIFY === 'true') expectations['mobile-store-reverify'] = 48;
 if (process.env.CATALOGUE_MOBILE_CRON_ENABLED === 'true') {
   expectations['backfill-mobile-android'] = 24 * 9;
   expectations['backfill-mobile-ios'] = 24 * 9;

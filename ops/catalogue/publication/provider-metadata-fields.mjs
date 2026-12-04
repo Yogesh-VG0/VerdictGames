@@ -40,7 +40,7 @@ export function qualifiedRawgMetadata(item, target, listedScreenshots = []) {
 
 /** The archive and live source must agree that the display fields are blank.
  * An explicit incumbent value can be an editorial override. */
-export function planMissingProviderMetadata(incumbent, authoritative, fields, providerId) {
+export function planMissingProviderMetadata(incumbent, authoritative, fields, providerId, releaseCorrections = false, now = Date.now()) {
   if (!incumbent || !authoritative || incumbent.id !== authoritative.id || incumbent.slug !== authoritative.slug ||
       incumbent.rawg_id !== providerId || authoritative.rawg_id !== providerId ||
       incumbent.is_adult || authoritative.is_adult ||
@@ -56,11 +56,25 @@ export function planMissingProviderMetadata(incumbent, authoritative, fields, pr
       new Set(images).size === images.length && images.every(image => providerImage(image) === image) &&
       !incumbent.screenshots?.length && !authoritative.screenshots?.length) result.screenshots = images;
   const date = fields.rawg_release_date;
-  // Publish corrections already present in the authoritative source. A change
-  // of release year requires a separate FTS and facet migration.
-  if (fields.rawg_tba !== true && typeof date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(date) &&
-      date === authoritative.release_date && typeof incumbent.release_date === 'string' &&
-      date !== incumbent.release_date && date.slice(0, 4) === incumbent.release_date.slice(0, 4) &&
-      incumbent.release_status === authoritative.release_status) result.release_date = date;
+  const timestamp = typeof date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(date) ? Date.parse(date) : NaN;
+  const exactDate = Number.isFinite(timestamp) && new Date(timestamp).toISOString().slice(0, 10) === date &&
+    fields.rawg_tba !== true && date === authoritative.release_date;
+  const oldStatus = String(incumbent.release_status ?? '').replace(/[ _-]+/g, ' ').toLowerCase();
+  const newStatus = String(authoritative.release_status ?? '').replace(/[ _-]+/g, ' ').toLowerCase();
+  if (exactDate && typeof incumbent.release_date === 'string' && date !== incumbent.release_date &&
+      oldStatus === newStatus && (releaseCorrections || date.slice(0, 4) === incumbent.release_date.slice(0, 4))) {
+    result.release_date = date;
+  }
+  // The public pipeline publishes a transition already certified in the
+  // authoritative source. A storefront date never promotes Early Access.
+  if (releaseCorrections && exactDate && date <= new Date(now).toISOString().slice(0, 10) &&
+      ['announced', 'upcoming', 'coming soon', 'unreleased', 'early access'].includes(oldStatus) &&
+      ['released', 'full release'].includes(newStatus) && authoritative.is_provisional === false &&
+      typeof authoritative.verdict_label === 'string' && authoritative.verdict_label !== 'COMING SOON') {
+    result.release_date = date;
+    result.release_status = authoritative.release_status;
+    result.is_provisional = false;
+    result.verdict_label = authoritative.verdict_label;
+  }
   return result;
 }
