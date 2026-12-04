@@ -158,7 +158,10 @@ function fixture(t, kind) {
       ingress: { checkedAt: instant, routingVersion: active.routingVersion, canonicalReadsPassed: true, withdrawalPathsPassed: true } };
     },
     async verifyGeneration(_, proofs) { assert.equal(proofs.ledger.epoch, successor.epoch, "Source or visibility drift"); },
-    async verifyActivation() { assert.equal(live.epoch, active.epoch, 'Source or visibility drift'); },
+    async verifyActivation() {
+      assert.equal(live.epoch, active.epoch, 'Source or visibility drift');
+      if (live.failActivation) throw new Error("Fixture certificate rejected before activation");
+    },
     async verifyAcceptedSource() { assert.ok(!live.sourceDrift, 'Source drift'); },
     async verifyRecovery() {
       assert.ok(!live.sourceDrift, 'Source drift');
@@ -171,7 +174,7 @@ function fixture(t, kind) {
     assert.equal(digest, generation);
     assert.equal(epoch, live.epoch);
     assert.equal(prior, live.generation);
-    if (live.failActivation) throw new Error("Fixture certificate rejected");
+    if (live.unknownActivationResponse) throw new Error('Fixture certificate response unknown');
     live.stateChanges++;
     live.generation = generation;
     if (live.activationResponseLost) throw new Error('Fixture certificate response lost after commit');
@@ -274,6 +277,17 @@ test('a committed certificate with a lost response is acknowledged without rollb
   assert.equal((await fx.run()).outcome, 'reconciled');
   assert.equal(fx.live.sends, 1);
   assert.equal(fx.live.stateChanges, 1);
+});
+
+test('an ambiguous activation response keeps the Worker fenced and blocks automatic rollback', async t => {
+  const fx = fixture(t, 'generation');
+  fx.live.unknownActivationResponse = true;
+  await assert.rejects(fx.run(), /Fixture certificate response unknown/);
+  assert.equal(fx.live.worker, fx.candidate.successor.workerVersion);
+  fx.advance(121_000);
+  await assert.rejects(fx.run(), /ambiguous deployment history/);
+  assert.equal(fx.live.sends, 1);
+  assert.equal(fx.live.stateChanges, 0);
 });
 
 test('an interrupted promoted Worker can be rolled back once under the unchanged certificate', async t => {

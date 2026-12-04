@@ -78,7 +78,8 @@ async function recoverClaim({ claim, candidate, envelope, journal, cloud, eviden
     'Incomplete publication claim has a different visibility fence');
   // An interrupted process can leave the successor live before its certificate.
   // The recorded promotion and a still-current incumbent fence allow one rollback.
-  if (kind === 'generation' && claim.intent && !claim.rollback_intent && history[0]?.version === successor.workerVersion &&
+  if (kind === 'generation' && claim.intent && !claim.rollback_intent && !claim.activation_intent &&
+      history[0]?.version === successor.workerVersion &&
       history[0]?.operation === generationPromotion &&
       history[1]?.version === active.workerVersion && history[1].createdAt < Date.parse(claim.claim_utc) &&
       Date.parse(claim.claim_utc) <= history[0].createdAt && history[0].createdAt <= clock()) {
@@ -181,7 +182,7 @@ export async function runHostedPublication({ candidate, id, envelope, control, c
     "Incumbent deployment or visibility fence differs");
   let permit;
   const claim = async writes => {
-    permit = await journal.claim(previous, target, id, writes + 3, existing);
+    permit = await journal.claim(previous, target, id, writes + 4, existing);
     return Boolean(permit);
   };
   const readEvidence = () => evidence.read(candidate);
@@ -215,6 +216,7 @@ export async function runHostedPublication({ candidate, id, envelope, control, c
     assert.equal(await cloud.readDeployment(), previous, "Incumbent Worker changed after claiming");
     // The staged Worker blocks both old and new catalogue bytes until its exact
     // certificate is active. Never reopen an older certificate after drift.
+    let activationStarted = false;
     try {
       await journal.intent(previous, permit);
       stage('promote staged Worker');
@@ -223,10 +225,14 @@ export async function runHostedPublication({ candidate, id, envelope, control, c
       await evidence.verifyActivation(candidate, preflight);
       assert.ok(clock() < Math.min(until, permit.deadline), "Activation window expired after Worker promotion");
       stage('activate visibility certificate');
+      await journal.intent(previous, permit, 'activation-intent');
+      activationStarted = true;
       await activatePlannedCatalogue(ledger, plan, clock());
     } catch (error) {
       const [deployed, fence] = await Promise.all([cloud.readDeployment(), cloud.readLedger()]);
-      if (deployed === target && fence.generation === active.generation && fence.manifestSha256 === active.generation &&
+      // A timed-out D1 mutation may still commit. Leave the promoted Worker
+      // fail-closed until its exact certificate can be read back.
+      if (!activationStarted && deployed === target && fence.generation === active.generation && fence.manifestSha256 === active.generation &&
           fence.epoch === active.epoch && fence.pending === 0 && clock() < active.expiresAt &&
           await evidence.canRestoreWorker(active)) {
         await journal.intent(previous, permit, 'rollback-intent');

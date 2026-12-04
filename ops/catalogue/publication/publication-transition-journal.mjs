@@ -4,7 +4,7 @@ import { migrationDigest } from './reconcile-current-data.mjs';
 const eventTable = 'hosted_publication_transition_event';
 export const publicationTransitionEventSchema = `CREATE TABLE IF NOT EXISTS ${eventTable} (
   predecessor TEXT NOT NULL, claim_utc TEXT NOT NULL, target TEXT NOT NULL, candidate_sha256 TEXT NOT NULL,
-  event TEXT NOT NULL CHECK(event IN ('claimed','promotion-intent','rollback-intent','recovered')),
+  event TEXT NOT NULL CHECK(event IN ('claimed','promotion-intent','activation-intent','rollback-intent','recovered')),
   observed_utc TEXT NOT NULL, proof TEXT,
   PRIMARY KEY (predecessor,claim_utc,event)
 ) WITHOUT ROWID`;
@@ -31,6 +31,7 @@ export function transitionJournal(db, hold, clock) {
   async function read(previous) {
     return stmt(`SELECT h.*, ${events('claimed')} AS managed,
       ${events('promotion-intent')} AS intent, ${events('rollback-intent')} AS rollback_intent,
+      ${events('activation-intent')} AS activation_intent,
       ${events('recovered')} AS recovered
       FROM hosted_publication_transition h WHERE h.predecessor=?`, previous).first();
   }
