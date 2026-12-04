@@ -233,7 +233,7 @@ export async function checkPublicationSitemap(release, send = fetch) {
   return bytes > 0 && hash.digest("hex") === release.sitemapSha256;
 }
 
-async function checkChangedDocument(response, release, expected) {
+async function checkChangedDocument(response, release, expected, runtime = false) {
   if (response.status !== 200 || !noStore(response) || response.headers.get("x-verdict-generation") !== release.generation ||
       !response.headers.get("content-type")?.startsWith("text/html") || !response.body) {
     await response.body?.cancel();
@@ -241,12 +241,19 @@ async function checkChangedDocument(response, release, expected) {
   }
   const hash = createHash("sha256");
   let length = 0;
+  const chunks = [];
   for await (const chunk of response.body) {
     length += chunk.byteLength;
     if (length > 2 * 1024 * 1024) return false;
     hash.update(chunk);
+    if (runtime) chunks.push(chunk);
   }
-  return length > 0 && hash.digest("hex") === expected;
+  if (length === 0 || hash.digest("hex") !== expected) return null;
+  if (!runtime) return [];
+  const html = Buffer.concat(chunks).toString('utf8');
+  const assets = [...new Set([...html.matchAll(/(?:src|href)="(\/catalogue-runtime\/_next\/static\/[A-Za-z0-9_./%\[\]-]+\.(?:js|css|woff2?|ttf))(?:\?[^"\s]*)?"/g)]
+    .map(([, path]) => path))];
+  return assets.length > 0 && assets.length <= 96 ? assets : null;
 }
 
 export function publicationCanaries(config, routing, canaries, send = fetch) {
@@ -260,6 +267,7 @@ export function publicationCanaries(config, routing, canaries, send = fetch) {
   const visible = canaries.visible;
   const denied = canaries.denied;
   const changed = Object.entries(canaries.changedDocuments ?? {});
+  const runtime = canaries.runtime === true;
   const scoped = /^\/(?:game\/[a-z0-9-]{1,100}|developers\/[a-z0-9_-]{1,150})$/;
   assert.ok(Array.isArray(visible) && visible.length >= 2 && visible.length <= 6 && visible.every(path => scoped.test(path)) &&
     visible.some(path => path.startsWith("/game/")) && visible.some(path => path.startsWith("/developers/")) &&
@@ -293,8 +301,16 @@ export function publicationCanaries(config, routing, canaries, send = fetch) {
     const responses = await Promise.all(visible.flatMap(path => [read("canonical", path), read("edge", path)]));
     if (!responses.every(response => response.status === 200 && noStore(response) &&
         response.headers.get("x-verdict-generation") === release.generation)) return false;
+    const assets = new Set();
     for (const [path, digest] of changed) {
-      if (!await checkChangedDocument(await read("canonical", path, "GET"), release, digest)) return false;
+      const references = await checkChangedDocument(await read("canonical", path, "GET"), release, digest, runtime);
+      if (!references) return false;
+      for (const reference of references) assets.add(reference);
+    }
+    const paths = [...assets];
+    for (let start = 0; start < paths.length; start += 6) {
+      const results = await Promise.all(paths.slice(start, start + 6).map(path => read('canonical', path)));
+      if (results.some(item => item.status !== 200 || item.headers.get('x-verdict-generation') !== release.generation)) return false;
     }
     return true;
   }

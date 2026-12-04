@@ -384,6 +384,30 @@ test("changed publication probes require the inspected document bytes on the can
   assert.equal(await proofs.checkVisible(next), false);
 });
 
+test('a signed discovery release also requires live assets under its generation', async () => {
+  const asset = '/catalogue-runtime/_next/static/chunks/game.js';
+  const html = `<html><main>Fixture</main><script src="${asset}"></script></html>`;
+  const generation = next.generation;
+  const headers = { 'cache-control': 'no-store', 'x-verdict-generation': generation, 'content-type': 'text/html' };
+  let assetStatus = 404;
+  let assetGeneration = generation;
+  const proofs = publicationCanaries({ workerOrigin: 'https://fixture.workers.dev' }, { origin: 'https://fixture.vercel.app' },
+    { visible: ['/game/fixture', '/developers/fixture'], denied: ['/game/private'], runtime: true,
+      changedDocuments: { '/game/fixture': createHash('sha256').update(html).digest('hex') } }, async (target, { method }) => {
+      if (new URL(target).pathname === asset) {
+        assert.equal(method, 'HEAD');
+        return new Response(null, { status: assetStatus, headers: { 'x-verdict-generation': assetGeneration } });
+      }
+      return new Response(method === 'GET' ? html : null, { headers });
+    });
+  assert.equal(await proofs.checkVisible(next), false);
+  assetStatus = 200;
+  assetGeneration = '9'.repeat(64);
+  assert.equal(await proofs.checkVisible(next), false);
+  assetGeneration = generation;
+  assert.equal(await proofs.checkVisible(next), true);
+});
+
 test("expiry-only preparation accepts the combined sitemap package and refuses changed bytes", async () => {
   const directory = mkdtempSync(join(tmpdir(), "vp-renewal-assets-"));
   const sitemap = "<urlset/>";
