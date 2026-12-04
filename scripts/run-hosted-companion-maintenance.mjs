@@ -36,7 +36,6 @@ if (isFreshSlot(slot) && tasks.length) {
       if (result.status !== 0) {
         console.error('::error title=Companion maintenance failed::' + name + ' did not finish successfully');
         process.exitCode = 1;
-        break;
       }
     }
   }

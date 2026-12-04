@@ -2,6 +2,7 @@ import { connectDb, closeDb } from './lib/db-connect.mjs';
 import { acquireLock, releaseLock, startRun, finishRun, isInfrastructureDbError } from './lib/scheduler-logger.mjs';
 import { fetchSteamReviews } from '../src/lib/external/steam-reviews-api.mjs';
 import { pathToFileURL } from 'node:url';
+import { createHash } from 'node:crypto';
 
 const integer = value => Math.max(0, Math.trunc(Number(value) || 0));
 const timestamp = value => Number.isFinite(value) ? new Date(value * 1000).toISOString() : null;
@@ -28,7 +29,19 @@ export async function refreshReviewBatch(sql, { limit = 50, pauseMs = 1000, host
   `;
   const games = hosted ? await sql.begin('read only', async tx => {
     await shortReviewTransaction(tx);
-    return select(tx);
+    const seed = createHash('sha256').update(process.env.AUTOMATIC_SLOT ?? new Date().toISOString()).digest('hex');
+    const after = `${seed.slice(0, 8)}-${seed.slice(8, 12)}-${seed.slice(12, 16)}-${seed.slice(16, 20)}-${seed.slice(20, 32)}`;
+    // Limit the primary-key walk before the join and due-state filter.
+    // A sparse page defers to the next rotating slot.
+    return tx`
+      WITH candidate AS MATERIALIZED (
+        SELECT id, steam_app_id FROM public.games WHERE id >= ${after}::uuid ORDER BY id LIMIT 32
+      )
+      SELECT candidate.id, candidate.steam_app_id FROM candidate
+      LEFT JOIN public.steam_review_refresh_state state ON state.game_id=candidate.id
+      WHERE candidate.steam_app_id > 0 AND (state.next_attempt_at IS NULL OR state.next_attempt_at <= now())
+      ORDER BY candidate.id LIMIT 1
+    `;
   }) : await select(sql);
   const stats = { scanned: 0, refreshed: 0, failed: 0, deletedReviews: 0, writtenReviews: 0, failureReasons: {} };
   for (const game of games) {
