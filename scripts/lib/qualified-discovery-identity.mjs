@@ -9,6 +9,7 @@ const slugPattern = /^[a-z0-9-]{1,100}$/;
 const positiveId = value => Number.isSafeInteger(value) && value > 0 && value <= 2_147_483_647;
 const rawgOrigin = "https://api.rawg.io";
 const steamOrigin = "https://store.steampowered.com";
+const discoverySlotMs = 6 * 60 * 60_000;
 // Steam's own listing confirms this exact edition. RAWG sometimes omits the
 // store URL. A conflicting provider mapping still takes precedence as a veto.
 const reviewedSteam = new Map([["1018059:rayman-legends-retold", 4084710]]);
@@ -108,7 +109,11 @@ export function pickNewIdentityCandidate(proposal, prioritySlug, now = Date.now(
   const observedAt = new Date(proposal.sourceFetchedAt).valueOf();
   if (!Number.isFinite(observedAt) || observedAt > now || now - observedAt > 15 * 60_000) return null;
   const eligible = proposal.candidates.filter(validCandidate);
-  return eligible.find(candidate => candidate.slug === prioritySlug) ?? eligible[0] ?? null;
+  if (!eligible.length) return null;
+  // The scheduler can verify one Steam identity per six-hour slot. Rotate
+  // the current cohort so a repeat rejection cannot block every other entry.
+  const slot = Math.floor(observedAt / discoverySlotMs);
+  return eligible.find(candidate => candidate.slug === prioritySlug) ?? eligible[slot % eligible.length];
 }
 
 function validCandidate(candidate) {

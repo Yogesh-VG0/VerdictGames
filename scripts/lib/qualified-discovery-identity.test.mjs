@@ -53,6 +53,23 @@ test("a different edition, content-policy failure or stale proposed candidate st
   assert.equal(pickNewIdentityCandidate(proposal, candidate.slug, 910_000), null);
 });
 
+test("successive hosted slots give every current proposal a bounded qualification attempt", () => {
+  const others = [
+    { slug: "another-game", title: "Another Game", providerId: 2 },
+    { slug: "third-game", title: "Third Game", providerId: 3 },
+  ];
+  const candidates = [candidate, { slug: "../invalid", title: "Invalid", providerId: 4 }, ...others];
+  const window = 6 * 60 * 60_000;
+  const slots = [candidate, ...others].map((_, index) => {
+    const sourceFetchedAt = new Date(index * window).toISOString();
+    const proposal = { state: "awaiting-identity-review", sourceFetchedAt, candidates };
+    return pickNewIdentityCandidate(proposal, "already-published", index * window + 1_000);
+  });
+  assert.deepEqual(slots, [candidate, ...others]);
+  const proposal = { state: "awaiting-identity-review", sourceFetchedAt: new Date(window).toISOString(), candidates };
+  assert.equal(pickNewIdentityCandidate(proposal, candidate.slug, window + 1_000), candidate);
+});
+
 test("the upcoming slot spends two RAWG requests and one Steam request on a private identity", async () => {
   const requested = [];
   const budget = providerBudgets["refresh-upcoming-snapshot"];
