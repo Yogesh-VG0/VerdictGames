@@ -1,0 +1,31 @@
+import { readFileSync } from 'node:fs';
+import { mapGameRow } from '@/lib/db/mappers';
+import type { GameRow } from '@/lib/supabase/types';
+import type { DeveloperHub } from '@/lib/api';
+import type { GameDetailLookupResult } from '@/lib/services/game-detail';
+import { slugify } from '@/lib/utils/slugify';
+
+type ExportInput = { games: GameRow[]; gameSlugs: string[]; developerSlugs: string[] };
+let input: ExportInput | undefined;
+
+export function catalogueRenderInput(): ExportInput {
+  const path = process.env.CATALOGUE_RENDER_INPUT;
+  if (!path) throw new Error('Catalogue export input is missing');
+  return input ??= JSON.parse(readFileSync(path, 'utf8')) as ExportInput;
+}
+
+export async function loadExportGame({ slug }: { slug: string }): Promise<GameDetailLookupResult> {
+  const row = catalogueRenderInput().games.find(game => game.slug === slug);
+  const requested = { requestedSlug: slug, blockedRequestedSlug: false, redirectSlug: null };
+  if (!row) return { ...requested, status: 'not-found' };
+  return { ...requested, status: 'ok', game: mapGameRow(row), canonicalSlug: slug, shouldRedirect: false, resolvedVia: 'slug' };
+}
+
+export async function loadExportDeveloper(slug: string): Promise<DeveloperHub | null> {
+  const rows = catalogueRenderInput().games.filter(row => row.cover_image && slugify(row.developer) === slug);
+  if (!rows.length) return null;
+  const name = rows.map(row => row.developer).sort()[0];
+  const games = rows.map(mapGameRow).sort((a, b) => b.releaseDate.localeCompare(a.releaseDate) || a.id.localeCompare(b.id));
+  const averageScore = Math.round(games.reduce((sum, game) => sum + game.score, 0) / games.length);
+  return { name, slug, games, gameCount: games.length, averageScore };
+}

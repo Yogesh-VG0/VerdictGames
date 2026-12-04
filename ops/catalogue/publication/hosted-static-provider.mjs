@@ -96,7 +96,7 @@ export async function acceptStaticCheckpoint(db, assetSha256, key, bootstrapDige
   return { outcome: "static-provider-checkpoint-accepted", assets: Object.keys(proof.checkpoint.hashes).length };
 }
 
-async function retainCheckpoint(db, checkpoint, assetSha256, activeAssetSha256, key, hold, clock) {
+export async function retainHostedStaticCheckpoint(db, checkpoint, assetSha256, activeAssetSha256, key, hold, clock) {
   if (await readHostedStaticCheckpoint(db, assetSha256, key)) return;
   const chunks = packStaticCheckpoint(checkpoint, assetSha256, key);
   const writes = chunks.length;
@@ -294,7 +294,7 @@ export async function prepareHostedStaticProvider({ current, id, control, catalo
     oldAssets: active.assetSha256, routingVersion, refresh: change.refresh, from: now, until: now + stageWindow,
     bundleSha256: hash(bundle) };
   await pruneStaticCheckpoints(control, current, plan.manifest.artifacts.static, hold);
-  await retainCheckpoint(control, change.updated, plan.manifest.artifacts.static, active.assetSha256, key, hold, clock);
+  await retainHostedStaticCheckpoint(control, change.updated, plan.manifest.artifacts.static, active.assetSha256, key, hold, clock);
   await verifyActive(active);
   const staged = await stageHostedGeneration({ config, cloud, writeToken, active, release: { ...active,
     generation: plan.generation, assetSha256: plan.manifest.artifacts.static }, hashes: change.updated.hashes, bundle,

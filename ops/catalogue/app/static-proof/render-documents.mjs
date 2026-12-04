@@ -1,0 +1,148 @@
+import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
+import { cpSync, mkdirSync, readFileSync, readdirSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
+import { dirname, join, resolve, sep } from 'node:path';
+import { spawnSync } from 'node:child_process';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import { slugify } from '../../../../src/lib/utils/slug-format.mjs';
+import { isPublicContentAllowed } from '../../../../src/lib/utils/public-safety.mjs';
+
+const canonical = 'https://www.verdict.games/';
+const slug = /^[a-z0-9-]{1,100}$/;
+const studio = /^[a-z0-9_-]{1,150}$/;
+const uuid = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
+const runtime = /^_next\/static\/[a-zA-Z0-9_./%\[\]-]+\.(?:js|css|woff2?|ttf)$/;
+const hash = bytes => createHash('sha256').update(bytes).digest('hex');
+const maximumInputBytes = 8 * 1024 * 1024;
+const root = fileURLToPath(new URL('../../../../', import.meta.url));
+
+function readBrowserAuth(env) {
+  const url = env.NEXT_PUBLIC_SUPABASE_URL;
+  const key = env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
+  assert.ok(/^https:\/\/[a-z0-9]{20}\.supabase\.co\/?$/.test(url ?? ''), 'Expected the public Supabase project origin');
+  if (!/^sb_publishable_[a-zA-Z0-9_-]{12,}$/.test(key ?? '')) {
+    const parts = key?.split('.') ?? [];
+    assert.ok(parts.length === 3 && parts.every(part => /^[a-zA-Z0-9_-]+$/.test(part)), 'Expected a public Supabase browser key');
+    const claims = JSON.parse(Buffer.from(parts[1], 'base64url').toString('utf8'));
+    assert.ok(claims.role === 'anon' && claims.ref === new URL(url).hostname.split('.')[0], 'Supabase browser key is outside the public project');
+  }
+  return { NEXT_PUBLIC_SUPABASE_URL: url, NEXT_PUBLIC_SUPABASE_ANON_KEY: key };
+}
+
+export function validateDocumentInput(input) {
+  const { games, gameSlugs, developerSlugs } = input;
+  assert.ok(Array.isArray(games) && games.length > 0 && games.length <= 500 && Array.isArray(gameSlugs) &&
+    Array.isArray(developerSlugs) && gameSlugs.length > 0 && gameSlugs.length <= 8 && developerSlugs.length <= 8,
+  'Document input exceeds the bounded release cohort');
+  const bySlug = new Map();
+  const ids = new Set();
+  for (const game of games) {
+    assert.ok(uuid.test(game.id) && slug.test(game.slug) && typeof game.title === 'string' && game.title.length > 0 &&
+      typeof game.developer === 'string' && Array.isArray(game.genres) && Array.isArray(game.tags) &&
+      !game.is_adult && isPublicContentAllowed(game) && !bySlug.has(game.slug) && !ids.has(game.id),
+    'Document input contains a duplicate or ineligible game');
+    bySlug.set(game.slug, game);
+    ids.add(game.id);
+  }
+  const developers = new Set(games.filter(game => game.cover_image).map(game => slugify(game.developer)));
+  assert.ok(new Set(gameSlugs).size === gameSlugs.length && gameSlugs.every(value => bySlug.has(value)) &&
+    new Set(developerSlugs).size === developerSlugs.length && developerSlugs.every(value => studio.test(value) && developers.has(value)),
+  'A requested public route is absent from the admitted input');
+  return [...gameSlugs.map(value => 'game/' + value), ...developerSlugs.map(value => 'developers/' + value)];
+}
+
+function configureRoute(project, route, original, incumbentImport, replacement, list) {
+  const path = `src/app/${route}/[slug]/page.tsx`;
+  const input = readFileSync(join(root, path), 'utf8').replaceAll('\r\n', '\n');
+  const marker = 'export function generateStaticParams() { return []; }';
+  assert.ok(input.includes(marker) && input.includes(incumbentImport), 'Public route no longer has the reviewed export contract');
+  const source = input.replace(incumbentImport, '').replace(new RegExp(`\\b${original}\\b`, 'g'), replacement).replace(marker, `
+import { ${replacement}, catalogueRenderInput } from '@/lib/catalogue-render-input';
+export const dynamicParams = false;
+export function generateStaticParams() { return catalogueRenderInput().${list}.map(slug => ({ slug })); }`);
+  mkdirSync(join(project, dirname(path)), { recursive: true });
+  writeFileSync(join(project, path), source);
+}
+
+export function inspectRenderedDocuments(out, routes) {
+  const hashes = {};
+  for (const route of routes) {
+    const name = route + '.html';
+    const bytes = readFileSync(join(out, name));
+    const html = bytes.toString('utf8');
+    assert.ok(bytes.length <= 2 * 1024 * 1024 && html.includes('<main') &&
+      html.includes(`rel="canonical" href="${canonical}${route}"`), 'Rendered catalogue page has an unexpected identity');
+    hashes[name] = hash(bytes);
+  }
+  const base = join(out, '_next', 'static');
+  const assets = readdirSync(base, { recursive: true, withFileTypes: true }).filter(entry => entry.isFile());
+  for (const entry of assets) {
+    const path = join(entry.parentPath, entry.name);
+    const name = path.slice(out.length + 1).split(sep).join('/');
+    if (!runtime.test(name)) continue;
+    const { size } = statSync(path);
+    assert.ok(size <= 2 * 1024 * 1024, 'The rendered route runtime exceeds its byte limit');
+    hashes[name] = hash(readFileSync(path));
+  }
+  assert.ok(Object.keys(hashes).length > routes.length && Object.keys(hashes).length <= 256,
+    'Rendered pages contain an unexpected runtime inventory');
+  for (const route of routes) {
+    const html = readFileSync(join(out, route + '.html'), 'utf8');
+    for (const [, href] of html.matchAll(/(?:src|href)="(\/_next\/static\/[^"?]+)(?:\?[^"\s]*)?"/g)) {
+      assert.ok(Object.hasOwn(hashes, decodeURIComponent(href.slice(1))), 'A rendered route references an unstaged runtime asset');
+    }
+  }
+  return hashes;
+}
+
+export function renderCatalogueDocuments(inputFile, directory, browser = process.env) {
+  const publicAuth = readBrowserAuth(browser);
+  const inputBytes = readFileSync(inputFile);
+  assert.ok(inputBytes.length <= maximumInputBytes, 'Document input exceeds the byte limit');
+  const input = JSON.parse(inputBytes.toString('utf8'));
+  const routes = validateDocumentInput(input);
+  const project = resolve(directory);
+  mkdirSync(project);
+  const copy = path => cpSync(join(root, path), join(project, path), { recursive: true });
+  for (const path of ['package.json', 'package-lock.json', 'tsconfig.json', 'postcss.config.mjs', 'public', 'src/components', 'src/hooks',
+    'src/lib', 'src/app/layout.tsx', 'src/app/globals.css', 'src/app/providers.tsx', 'src/app/favicon.ico', 'src/app/icon.png',
+    'scripts/lib/guarded-catalogue-write.mjs']) copy(path);
+  const tsconfig = JSON.parse(readFileSync(join(project, 'tsconfig.json'), 'utf8'));
+  tsconfig.exclude.push('**/*.test.ts', '**/*.test.tsx', '**/*.test.mjs');
+  writeFileSync(join(project, 'tsconfig.json'), JSON.stringify(tsconfig));
+  const settings = `import { readFileSync } from 'node:fs';
+export default { output: 'export', images: { unoptimized: true }, experimental: { cpus: 2 },
+  generateBuildId: async () => readFileSync('render-build-id.txt', 'utf8') };`;
+  writeFileSync(join(project, 'next.config.mjs'), settings);
+  cpSync(new URL('./render-input.ts', import.meta.url), join(project, 'src/lib/catalogue-render-input.ts'));
+  configureRoute(project, 'game', 'loadGameDetail', '  loadGameDetail,\n', 'loadExportGame', 'gameSlugs');
+  configureRoute(project, 'developers', 'loadDeveloperHub', ', loadDeveloperHub', 'loadExportDeveloper', 'developerSlugs');
+  const build = createHash('sha256').update(JSON.stringify(publicAuth));
+  const files = readdirSync(project, { recursive: true, withFileTypes: true }).filter(entry => entry.isFile());
+  const names = files.map(entry => join(entry.parentPath, entry.name).slice(project.length + 1).split(sep).join('/')).sort();
+  for (const name of names) build.update(name + '\0').update(hash(readFileSync(join(project, name))));
+  writeFileSync(join(project, 'render-build-id.txt'), build.digest('hex').slice(0, 32));
+  const inputPath = join(project, 'render-input.json');
+  writeFileSync(inputPath, inputBytes);
+  symlinkSync(join(root, 'node_modules'), join(project, 'node_modules'), process.platform === 'win32' ? 'junction' : 'dir');
+  // The export uses sealed public source data. Preserve build tool paths, but
+  // do not inherit the protected publisher, provider or database credentials.
+  const env = Object.fromEntries(Object.entries(process.env).filter(([key]) =>
+    /^(?:path|systemroot|windir|comspec|pathext|home|userprofile|tmp|temp|tmpdir|lang)$/i.test(key)));
+  const result = spawnSync(process.execPath, [join(root, 'node_modules/next/dist/bin/next'), 'build', '--webpack'], {
+    cwd: project, env: { ...env, ...publicAuth, CATALOGUE_RENDER_INPUT: inputPath, NEXT_TELEMETRY_DISABLED: '1' },
+    timeout: 180_000, stdio: 'inherit',
+  });
+  assert.ok(!result.error && result.status === 0, 'The bounded Next export failed');
+  const out = join(project, 'out');
+  const hashes = inspectRenderedDocuments(out, routes);
+  return { out, routes, hashes };
+}
+
+if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url) {
+  const [input, directory] = process.argv.slice(2);
+  assert.ok(input && directory, 'Supply a validated public projection and a new render directory');
+  const result = renderCatalogueDocuments(input, directory);
+  writeFileSync(join(directory, 'rendered-documents.json'), JSON.stringify(result, null, 2), { flag: 'wx' });
+  console.log(JSON.stringify({ documents: result.routes.length, assets: Object.keys(result.hashes).length }));
+}

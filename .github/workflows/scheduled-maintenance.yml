@@ -409,3 +409,4 @@ jobs:
     secrets: inherit
     with:
       bootstrap_only: ${{ needs.run.outputs.persisted_job_step != 'success' }}
+      discovery_slot: ${{ needs.resolve.outputs.job == 'refresh-upcoming-snapshot' }}
