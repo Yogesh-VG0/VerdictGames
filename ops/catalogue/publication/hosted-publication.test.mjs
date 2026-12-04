@@ -20,7 +20,7 @@ const active = { workerVersion: "aaaaaaaa-aaaa-4aaa-aaaa-aaaaaaaaaaaa", generati
 const next = { ...active, workerVersion: "bbbbbbbb-bbbb-4bbb-bbbb-bbbbbbbbbbbb", workerContentEtag: "f".repeat(64),
   expiresAt: active.expiresAt + 86_400_000 };
 const from = instant - 1_000;
-const until = instant + 1_000;
+const until = instant + 600_000;
 
 test('bounded edge propagation only repeats readback with the unchanged exact certificate', async () => {
   let now = 0;
@@ -99,7 +99,21 @@ function fixture(t, kind) {
   t.after(() => database.close());
   for (const sql of [...hostedPublicationSchema, publicationWriteBudgetSchema]) database.exec(sql);
   const control = {
-    prepare(sql) { return { bind: (...args) => ({ first: async () => database.prepare(sql).get(...args) ?? null }) }; },
+    prepare(sql) { return { bind: (...args) => ({
+      first: async () => database.prepare(sql).get(...args) ?? null,
+      execute: () => ({ results: database.prepare(sql).all(...args) }),
+    }) }; },
+    async batch(statements) {
+      database.exec('BEGIN');
+      try {
+        const results = statements.map(statement => statement.execute());
+        database.exec('COMMIT');
+        return results;
+      } catch (error) {
+        database.exec('ROLLBACK');
+        throw error;
+      }
+    },
   };
   const manifest = { epoch: next.epoch, expiresAt: next.expiresAt, sourceDigest: next.projectionSha256,
     tombstonesSha256: migrationDigest(denied), artifacts: { static: next.assetSha256 } };
@@ -114,17 +128,22 @@ function fixture(t, kind) {
   const opened = openHostedPublication({ body, signature, candidate_sha256: id }, key);
   assert.equal(opened.id, id);
   database.prepare("INSERT INTO hosted_publication_candidate VALUES (1,?,?,?)").run(id, body, signature);
-  const clock = () => instant;
+  let now = instant;
+  const clock = () => now;
   const hold = createPublicationWriteBudget(control, async () => ({ plan: "free", scope: "account", rowsWritten: metered,
-    utcDay: "2026-12-11", observedAt: new Date(instant).toISOString() }), { clock });
+    utcDay: "2026-12-11", observedAt: new Date(now).toISOString() }), { clock });
   const live = { worker: active.workerVersion, generation: active.generation, epoch: active.epoch, sends: 0,
     stateChanges: 0, readCount: 0, rejectProbe: false, failActivation: false, driftAfterPromotion: false, lostResponse: false };
-  const cloud = { readDeployment: async () => live.worker,
+  const history = [{ id: 'original', version: active.workerVersion, createdAt: instant - 5000 }];
+  const cloud = { readDeployment: async () => live.worker, readDeploymentHistory: async () => history.slice(0, 3),
     readLedger: async () => ({ generation: live.generation, manifestSha256: live.generation, epoch: live.epoch,
       pending: 0, checkedAt: instant }),
-    promote: async version => {
+    promote: async (version, kind) => {
       live.sends++;
+      if (live.unknownBeforeResponse) throw new Error('Unknown provider write');
       live.worker = version;
+      history.unshift({ id: 'deployment-' + live.sends, version, createdAt: ++now,
+        operation: kind === 'rollback' ? 'Restore the certified catalogue incumbent' : 'Promote the certified catalogue generation' });
       if (live.driftAfterPromotion) live.epoch++;
       if (live.lostResponse) throw new Error("fixture interrupted after commit");
     },
@@ -132,12 +151,19 @@ function fixture(t, kind) {
   const evidence = {
     async read() {
       live.readCount++;
+      if (live.readCount === 2 && live.failBeforePromotion) throw new Error('Fixture pre-promotion error');
       return { ledger: await cloud.readLedger(), source: { checkedAt: instant, generation: active.generation,
         projectionSha256: active.projectionSha256, controlsSha256: active.sourceControlsSha256, restrictionsActive: true },
       staged: { ...successor, checkedAt: instant, workerFirst: true },
       ingress: { checkedAt: instant, routingVersion: active.routingVersion, canonicalReadsPassed: true, withdrawalPathsPassed: true } };
     },
     async verifyGeneration(_, proofs) { assert.equal(proofs.ledger.epoch, successor.epoch, "Source or visibility drift"); },
+    async verifyActivation() { assert.equal(live.epoch, active.epoch, 'Source or visibility drift'); },
+    async verifyAcceptedSource() { assert.ok(!live.sourceDrift, 'Source drift'); },
+    async verifyRecovery() {
+      assert.ok(!live.sourceDrift, 'Source drift');
+      return { checkedAt: now, controlsSha256: active.sourceControlsSha256 };
+    },
     verifyProduction: async release => !live.rejectProbe && live.worker === release.workerVersion && live.generation === release.generation,
     canRestoreWorker: async () => true,
   };
@@ -148,9 +174,12 @@ function fixture(t, kind) {
     if (live.failActivation) throw new Error("Fixture certificate rejected");
     live.stateChanges++;
     live.generation = generation;
+    if (live.activationResponseLost) throw new Error('Fixture certificate response lost after commit');
   } };
-  return { run: () => runHostedPublication({ candidate, id, control, catalogue: control, ledger, hold, cloud, evidence, clock }),
-    live, database, setMetered: value => { metered = value; } };
+  const envelope = { candidate_sha256: id, body, signature };
+  return { run: args => runHostedPublication({ candidate, id, envelope, control, catalogue: control, ledger, hold, cloud, evidence, clock, ...args }),
+    live, database, history, candidate, envelope, cloud, advance: time => { now += time; },
+    setMetered: value => { metered = value; } };
 }
 
 test("a signed renewal admits one promotion and persists its exact receipt after a lost Cloudflare response", async t => {
@@ -173,19 +202,117 @@ test("a staged generation publishes a new certificate once and reconciles a fail
   assert.equal(fx.live.stateChanges, 1);
 });
 
-test("rollback is limited to the unchanged current certificate and never replays the claimed transition", async t => {
+test("a conclusively rolled-back claim is retained and admits one newly verified attempt", async t => {
   const before = fixture(t, "generation");
   before.live.failActivation = true;
   await assert.rejects(before.run(), /certificate rejected/);
   assert.equal(before.live.worker, active.workerVersion);
   assert.equal(before.live.sends, 2);
-  await assert.rejects(before.run(), /incomplete claim/);
+  assert.equal((await before.run()).outcome, 'claim-settling');
+  before.advance(121_000);
+  assert.equal((await before.run()).reason, 'rolled-back');
+  assert.equal(before.live.sends, 2, 'Reconciliation itself did not promote');
+  before.live.failActivation = false;
+  assert.equal((await before.run()).outcome, 'accepted');
+  assert.equal(before.live.sends, 3);
+  const events = before.database.prepare("SELECT event,proof FROM hosted_publication_transition_event WHERE event='recovered'").all();
+  assert.equal(events.length, 1);
+  assert.deepEqual(JSON.parse(events[0].proof).envelope, before.envelope);
 
+});
+
+test("visibility drift leaves the successor blocked and preserves the outstanding claim", async t => {
   const drift = fixture(t, "generation");
   drift.live.driftAfterPromotion = true;
   await assert.rejects(drift.run(), /visibility drift/);
   assert.equal(drift.live.sends, 1);
   assert.equal(drift.live.stateChanges, 0);
+  drift.advance(121_000);
+  await assert.rejects(drift.run(), /different visibility fence/);
+});
+
+test("a journaled failure before promotion recovers, while an ambiguous post remains closed", async t => {
+  const before = fixture(t, 'generation');
+  before.live.failBeforePromotion = true;
+  await assert.rejects(before.run(), /Fixture pre-promotion/);
+  before.advance(121_000);
+  assert.equal((await before.run()).reason, 'before-promotion');
+  assert.equal(before.live.sends, 0);
+  assert.equal((await before.run()).outcome, 'accepted');
+
+  const ambiguous = fixture(t, 'generation');
+  ambiguous.live.unknownBeforeResponse = true;
+  await assert.rejects(ambiguous.run(), /Unconfirmed deployment/);
+  ambiguous.advance(121_000);
+  await assert.rejects(ambiguous.run(), /ambiguous deployment history/);
+  assert.equal(ambiguous.live.sends, 1);
+});
+
+test("legacy rollback requires history, current source controls and a metered acknowledgement", async t => {
+  const fx = fixture(t, 'generation');
+  const { workerVersion: target } = fx.candidate.successor;
+  fx.database.prepare('INSERT INTO hosted_publication_transition VALUES (?,?,?,?,NULL,NULL)')
+    .run(active.workerVersion, target, fx.envelope.candidate_sha256, new Date(instant).toISOString());
+  fx.history.unshift({ id: 'attempt', version: target, createdAt: instant + 1, operation: 'Promote the certified catalogue generation' });
+  fx.history.unshift({ id: 'rollback', version: active.workerVersion, createdAt: instant + 2, operation: 'Promote the certified catalogue generation' });
+  fx.advance(121_000);
+  fx.live.sourceDrift = true;
+  await assert.rejects(fx.run(), /Source drift/);
+  fx.live.sourceDrift = false;
+  fx.setMetered(95_000);
+  await assert.rejects(fx.run(), /outside its write budget/);
+  fx.setMetered(100);
+  assert.equal((await fx.run()).reason, 'rolled-back');
+  assert.equal(fx.live.sends, 0);
+});
+
+test('a committed certificate with a lost response is acknowledged without rollback or replay', async t => {
+  const fx = fixture(t, 'generation');
+  fx.live.activationResponseLost = true;
+  await assert.rejects(fx.run(), /Fixture certificate response lost/);
+  assert.equal(fx.live.worker, fx.candidate.successor.workerVersion);
+  assert.equal((await fx.run()).outcome, 'reconciled');
+  assert.equal(fx.live.sends, 1);
+  assert.equal(fx.live.stateChanges, 1);
+});
+
+test('an interrupted promoted Worker can be rolled back once under the unchanged certificate', async t => {
+  const fx = fixture(t, 'generation');
+  const previous = active.workerVersion;
+  const target = fx.candidate.successor.workerVersion;
+  const at = new Date(instant).toISOString();
+  const id = fx.envelope.candidate_sha256;
+  fx.database.prepare('INSERT INTO hosted_publication_transition VALUES (?,?,?,?,NULL,NULL)').run(previous,target,id,at);
+  const add = fx.database.prepare('INSERT INTO hosted_publication_transition_event VALUES (?,?,?,?,?,?,NULL)');
+  for (const event of ['claimed','promotion-intent']) add.run(previous,at,target,id,event,at);
+  await fx.cloud.promote(target, 'generation');
+  fx.advance(121_000);
+  assert.equal((await fx.run()).reason, 'rolled-back');
+  assert.equal(fx.live.worker, previous);
+  assert.equal(fx.live.sends, 2);
+  assert.equal(fx.database.prepare("SELECT count(*) AS count FROM hosted_publication_transition_event WHERE event='rollback-intent'").get().count, 1);
+});
+
+test('a repeat rollback disallows the same upload and admits a different signed candidate', async t => {
+  const fx = fixture(t, 'generation');
+  fx.live.failActivation = true;
+  for (let count = 0; count < 2; count++) {
+    await assert.rejects(fx.run(), /Fixture certificate rejected/);
+    fx.advance(121_000);
+    assert.equal((await fx.run()).reason, 'rolled-back');
+  }
+  await assert.rejects(fx.run(), /claim unavailable/);
+  assert.equal(fx.live.sends, 4);
+  const candidate = { ...fx.candidate, successor: { ...fx.candidate.successor,
+    workerVersion: 'cccccccc-cccc-4ccc-cccc-cccccccccccc' } };
+  const id = migrationDigest(candidate);
+  const body = JSON.stringify(candidate);
+  const envelope = { body, signature: publicationSignature(body, Buffer.alloc(32, 4)), candidate_sha256: id };
+  fx.database.prepare('UPDATE hosted_publication_candidate SET candidate_sha256=?,body=?,signature=? WHERE slot=1')
+    .run(id, body, envelope.signature);
+  fx.live.failActivation = false;
+  assert.equal((await fx.run({ candidate, id, envelope })).outcome, 'accepted');
+  assert.equal(fx.database.prepare("SELECT count(*) AS count FROM hosted_publication_transition_event WHERE event='recovered'").get().count, 2);
 });
 
 test("account-wide recovery margin and signed candidate are required before any Worker change", async t => {

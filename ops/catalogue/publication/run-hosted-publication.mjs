@@ -3,6 +3,7 @@ import { createWithdrawalLedger } from "../database/withdrawal-ledger.mjs";
 import { checkPublicationSitemap, createPublicationD1, publicationCanaries, publicationSourceAddress, readPublicationQuota, readPublicationSourceControls, readVercelPublicationToken,
   verifyPublicationRouting, verifyPublicationSource, verifyStagedWorker, waitForPublicationReadback } from "./hosted-publication-adapters.mjs";
 import { openHostedPublication, publicationSignature, runHostedPublication } from "./hosted-publication.mjs";
+import { publicationEventsAvailable, unrecoveredPublicationClaim } from "./publication-transition-journal.mjs";
 import { createRenewalStager, nextRenewalWindow, prepareRecurringRenewal } from "./hosted-recurring-renewal.mjs";
 import { enqueueHostedPublication } from "./prepare-hosted-publication.mjs";
 import { createPublicationWriteBudget } from "./publication-write-budget.mjs";
@@ -377,17 +378,53 @@ async function run(env, allowPreparation = true) {
           migrationDigest(data) === manifest.artifacts.d1 && state.epoch === successor.epoch && state.pending === 0,
         "Live D1 artifact does not match the certified generation");
       },
+      async verifyActivation(value, preflight) {
+        const [live, source, fence, state, route] = await Promise.all([
+          cloud.readDeployment(), verifyPublicationSource(value, sql, control), cloud.readLedger(), ledger.publicationState(), routing(active),
+        ]);
+        const now = Date.now();
+        assert.ok(live === successor.workerVersion && source.controlsSha256 === successor.sourceControlsSha256 &&
+          source.projectionSha256 === successor.projectionSha256 && route.routingVersion === preflight.ingress.routingVersion &&
+          fence.generation === active.generation && fence.manifestSha256 === active.generation &&
+          fence.epoch === active.epoch && fence.pending === 0 && state.epoch === active.epoch && state.pending === 0 &&
+          migrationDigest([...state.denied].sort()) === migrationDigest([...value.denied].sort()) &&
+          Object.values(preflight).every(item => item.checkedAt <= now && now - item.checkedAt <= sourceMaxMs),
+        'Publication activation fence or source changed after promotion');
+      },
+      async verifyRecovery(release, { inactive = false } = {}) {
+        const proof = { ...candidate, kind: 'renewal', from: Date.now(), active: release, successor: release };
+        const route = await routing();
+        const probes = publicationCanaries(config, route, { ...candidate.canaries, changedDocuments: {}, runtime: false });
+        const [source, , state, denials, visible, sitemap] = await Promise.all([
+          verifyPublicationSource(proof, sql, control), verifyStagedWorker(cloud, release, config), ledger.publicationState(),
+          probes.checkDenials(), inactive ? true : probes.checkVisible(release), inactive ? true : probes.checkSitemap(release),
+        ]);
+        assert.deepEqual(await routing(), route, 'Vercel routing changed during recovery');
+        assert.ok(source.restrictionsActive && state.epoch === release.epoch && state.pending === 0 && denials && visible && sitemap &&
+          migrationDigest([...state.denied].sort()) === migrationDigest([...candidate.denied].sort()),
+        'Recovery source, visibility or incumbent public readback differs');
+        return { controlsSha256: source.controlsSha256, projectionSha256: source.projectionSha256, checkedAt: source.checkedAt };
+      },
+      async verifyAcceptedSource(value) {
+        const source = await verifyPublicationSource(value, sql, control);
+        assert.equal(source.controlsSha256, successor.sourceControlsSha256, 'Acknowledgement source controls changed');
+      },
       async verifyProduction(release, { publishProvider = true } = {}) {
         const matches = state => state.epoch === release.epoch && state.generation === release.generation &&
           state.manifestSha256 === release.generation && state.pending === 0;
         async function read() {
-          const [[visible, denials, sitemap], state] = await Promise.all([
-            checkRoutes(release, probes => Promise.all([
-              probes.checkVisible(release), probes.checkDenials(), probes.checkSitemap(release),
-            ])), cloud.readLedger(),
-          ]);
-          if (!denials || !matches(state)) return 'unsafe';
-          return visible && sitemap ? 'accepted' : 'settling';
+          try {
+            const [[visible, denials, sitemap], state] = await Promise.all([
+              checkRoutes(release, probes => Promise.all([
+                probes.checkVisible(release), probes.checkDenials(), probes.checkSitemap(release),
+              ])), cloud.readLedger(),
+            ]);
+            if (!denials || !matches(state)) return 'unsafe';
+            return visible && sitemap ? 'accepted' : 'settling';
+          } catch (error) {
+            if (error?.name === 'TimeoutError' || error?.name === 'AbortError') return 'settling';
+            throw error;
+          }
         }
         const accepted = mode === 'apply' && kind === 'generation' && publishProvider && release.generation === successor.generation &&
             Date.now() < candidate.until
@@ -465,10 +502,25 @@ async function run(env, allowPreparation = true) {
       "The accepted catalogue or withdrawal fence changed before preparation");
       return routingVersion;
     }
+    const transition = { candidate, id, envelope: queued, control, catalogue, ledger, hold, cloud, evidence,
+      stage: name => { phase = name; } };
+    let recoveredMetadata = false;
+    if (mode === 'apply') {
+      const events = await publicationEventsAvailable(control);
+      const outstanding = unrecoveredPublicationClaim(events);
+      const unaccepted = await control.prepare(`SELECT 1 AS pending FROM hosted_publication_transition
+        WHERE predecessor=? AND accepted_utc IS NULL AND EXISTS (${outstanding})`).bind(active.workerVersion, active.workerVersion).first();
+      if (unaccepted) return runHostedPublication({ ...transition, recoverOnly: true });
+      if (events && kind === 'generation' && candidate.plan.manifest.providerMetadata && Date.now() >= candidate.until) {
+        recoveredMetadata = Boolean(await control.prepare(`SELECT 1 FROM hosted_publication_transition
+          WHERE predecessor=? AND target=? AND accepted_utc IS NULL AND NOT EXISTS (${outstanding})`)
+          .bind(active.workerVersion, successor.workerVersion, active.workerVersion).first());
+      }
+    }
     if (mode === 'apply' && allowPreparation && kind === 'generation' && candidate.plan.manifest.providerMetadata &&
-        Date.now() < candidate.until && await cloud.readDeployment() === active.workerVersion) {
+        (Date.now() < candidate.until || recoveredMetadata) && await cloud.readDeployment() === active.workerVersion) {
       const routingProof = await routing();
-      if (routingProof.routingVersion !== active.routingVersion ||
+      if (recoveredMetadata || routingProof.routingVersion !== active.routingVersion ||
           !candidate.canaries.visible.some(path => path.startsWith('/developers/'))) {
         phase = 'requalify exact inactive metadata publication';
         const refresh = candidate.plan.manifest.providerMetadata.refresh;
@@ -483,6 +535,11 @@ async function run(env, allowPreparation = true) {
         const game = await catalogue.prepare("SELECT detail->>'developer' AS developer FROM game WHERE id=? AND slug=?")
           .bind(refresh.id, refresh.slug).first();
         const repaired = revalidateMetadataCanaries(candidate, game?.developer, previous.hashes, staged.hashes, routingProof.routingVersion);
+        if (recoveredMetadata) {
+          repaired.from = Date.now();
+          repaired.until = Math.min(repaired.from + 30 * 60_000, active.expiresAt - 15 * 60_000);
+          assert.ok(repaired.until - repaired.from >= 5 * 60_000, 'Recovered metadata needs a fresh safe publication window');
+        }
         const probes = publicationCanaries(config, routingProof, { ...repaired.canaries, changedDocuments: {} });
         discoverySql ??= await openDiscoverySource(config, env, true);
         const [source, , ledgerProof, denials, visible, sitemap] = await Promise.all([
@@ -598,6 +655,12 @@ async function run(env, allowPreparation = true) {
       }
       phase = "candidate preflight";
       assert.equal(worker, active.workerVersion, "Incumbent Worker is different");
+      if (kind === 'generation' && candidate.plan.manifest.providerMetadata && !env.CATALOGUE_DISCOVERY_SOURCE_URL) {
+        const [proof, , budget] = await Promise.all([evidence.verifyRecovery(active), verifyStagedWorker(cloud, successor, config), quota()]);
+        return { outcome: 'incumbent-and-upload-verified', workerVersion: active.workerVersion,
+          generation: active.generation, stagedWorkerVersion: successor.workerVersion, candidateSha256: id,
+          controlsSha256: proof.controlsSha256, accountWrites: budget.rowsWritten };
+      }
       const [proofs, budget] = await Promise.all([evidence.read(), quota()]);
       assert.equal(await cloud.readDeployment(), worker, "Incumbent Worker changed during verification");
       if (kind === "renewal") verifyScopedRenewal(active, successor, proofs);
@@ -624,7 +687,7 @@ async function run(env, allowPreparation = true) {
         await materializeDiscoverySource(discoverySql, candidate);
       }
     }
-    return await runHostedPublication({ candidate, id, control, catalogue, ledger, hold, cloud, evidence });
+    return await runHostedPublication(transition);
   } finally {
     await discoverySql?.end({ timeout: 1 });
     await sql.end({ timeout: 1 });

@@ -5,6 +5,7 @@ import { join, relative, resolve, sep } from "node:path";
 import { pathToFileURL } from "node:url";
 import { openHostedPublication, publicationSignature } from "./hosted-publication.mjs";
 import { createPublicationD1, readPublicationQuota, verifyStagedWorker } from "./hosted-publication-adapters.mjs";
+import { publicationEventsAvailable, unrecoveredPublicationClaim } from "./publication-transition-journal.mjs";
 import { inspectCompactVisibility, createIdentityInventory } from "./visibility-export.mjs";
 import { createPublicationWriteBudget } from "./publication-write-budget.mjs";
 import { migrationDigest } from "./reconcile-current-data.mjs";
@@ -114,13 +115,14 @@ export async function enqueueHostedPublication({ envelope, id, candidate, contro
   if (expectedPrevious !== undefined) {
     assert.equal(previous?.signature ?? null, expectedPrevious, "A new signed candidate replaced the renewal base");
   }
-  assert.equal(await control.prepare("SELECT target FROM hosted_publication_transition WHERE predecessor=?")
+  const outstanding = unrecoveredPublicationClaim(await publicationEventsAvailable(control));
+  assert.equal(await control.prepare(outstanding)
     .bind(candidate.active.workerVersion).first(), null, "An incumbent transition already has a claim");
   const batchSha256 = migrationDigest({ purpose: "queue-publication", id });
   const permit = await hold({ batchSha256, writes: 1 });
   assert.ok(permit?.batchSha256 === batchSha256 && permit.rows === 1 && now() < permit.deadline, "Publication queue is outside its budget");
   const stored = await control.prepare(`INSERT INTO hosted_publication_candidate(slot,candidate_sha256,body,signature)
-    SELECT 1,?,?,? WHERE NOT EXISTS (SELECT 1 FROM hosted_publication_transition WHERE predecessor=?)
+    SELECT 1,?,?,? WHERE NOT EXISTS (${outstanding})
     ON CONFLICT(slot) DO UPDATE SET candidate_sha256=excluded.candidate_sha256, body=excluded.body, signature=excluded.signature
     WHERE hosted_publication_candidate.signature IS ? RETURNING signature`)
     .bind(id, envelope.body, envelope.signature, candidate.active.workerVersion, previous?.signature ?? null).first();
