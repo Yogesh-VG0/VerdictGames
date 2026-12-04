@@ -56,6 +56,8 @@ On 4 December, the current Indie Under 20 Hours shortlist found no source record
 
 Protected repairs committed nine Recent Horror, seven Single-Player RPG and eleven Critically Acclaimed 2024 placements after preview and ownership checks. The public cards may lag their database receipts during revalidation. Wider previews for Best Strategy and Sci-Fi Epics stopped at the SQL deadline. The 21:43 IST scheduled run's player collection succeeded and its excerpt query hit the same deadline before contacting Steam. The follow-up uses the existing indexes and leaves the timeout unchanged. [Horror](https://github.com/Yogesh-VG0/VerdictGames/actions/runs/47372792360) · [RPG](https://github.com/Yogesh-VG0/VerdictGames/actions/runs/47372873058) · [2024](https://github.com/Yogesh-VG0/VerdictGames/actions/runs/47373005673) · [21:43 slot](https://github.com/Yogesh-VG0/VerdictGames/actions/runs/47373591516)
 
+The approved additive repair appended Rusty's Retirement, Satisfactory and Balatro to Best Strategy and Marvel's Spider-Man Remastered to Sci-Fi Epics. Both public list endpoints returned the reviewed placements. Each transaction retained the existing membership IDs, positions and editorial content. The two unqualified mappings were outside the repair. [Best Strategy receipt](https://github.com/Yogesh-VG0/VerdictGames/actions/runs/47396242146) · [Sci-Fi Epics receipt](https://github.com/Yogesh-VG0/VerdictGames/actions/runs/47396540243)
+
 ## Budgets and freshness
 
 | Resource | Operating rule |
@@ -94,6 +96,8 @@ node --test ops/catalogue/publication/hosted-recurring-renewal.test.mjs ops/cata
 
 Manual intervention is reserved for expired or revoked credentials, persistent provider or quota failure, an ambiguous transition that cannot be reconciled, a visibility mismatch, or an authorized restore. Healthy deferral needs no operator. Keep the retired duplicate archive import, historical journals and preserved rehearsal resources available for recovery.
 
+At the 23:43 IST slot on 4 December, the publisher staged and claimed the signed BALL x PIT Steam aggregate. The post-promotion check timed out before the successor certificate activated. Cloudflare deployment history showed the successor briefly at 100% followed by automatic restoration of the incumbent. The incumbent certificate and manifest still matched, with zero pending visibility operations. The public game page and sitemap returned HTTP 200 on that generation. The candidate claim remains unaccepted and protected against replay. Reconcile that exact signed claim through a reviewed recovery before continuing static promotion. Provider collection, Browse and separately claimed maintenance can continue. [Hosted transition](https://github.com/Yogesh-VG0/VerdictGames/actions/runs/47395479452)
+
 ## Acceptance evidence
 
 | Checkpoint | Evidence |
@@ -102,6 +106,8 @@ Manual intervention is reserved for expired or revoked credentials, persistent p
 | 4 December, 20:43 IST | The scheduler App acquired one UTC claim and Supabase recorded 36 updated player counts. The same run automatically staged, signed, promoted and acknowledged Ereban: Shadow Legacy's IGDB rating change from 72 to 74. The accepted generation was `0668c512200d`. Static HTML, live detail, exact Search, Compare, Browse acceptance and the sitemap agreed with the release. [Hosted run](https://github.com/Yogesh-VG0/VerdictGames/actions/runs/47362501761) |
 | 4 December, 22:32 IST | The hosted freshness check flagged the overdue Steam excerpt job. The native independent run remains scheduled separately. [Freshness result](https://github.com/Yogesh-VG0/VerdictGames/actions/runs/47382474129) |
 | 4 December, 22:43 IST | The owned player slot persisted 36 observations. The publisher stored 74 IGDB evidence records and one all-language Steam aggregate, for Farming Simulator 19. The database readback confirmed 76,535 Steam-purchaser reviews. The release and its 11,791-file checkpoint stayed active during collection. [Hosted run](https://github.com/Yogesh-VG0/VerdictGames/actions/runs/47384724219) |
+| 4 December, 23:43 IST | Hosted provider rotation persisted three RAWG records, 91 IGDB records and one Steam aggregate, for BALL x PIT. Browse published a qualified snapshot. Newest used its incumbent ordering after the extra source returned 503. The signed static successor stopped at an unaccepted claim after rollback. [Hosted run](https://github.com/Yogesh-VG0/VerdictGames/actions/runs/47395479452) |
+| 4 December, 23:51 IST | One protected Steam excerpt refresh wrote 17 excerpts for Dynasty Warriors 8: Xtreme Legends Complete Edition. The public API returned 17 unique excerpts and the exact fresh persisted fetch timestamp. The 03:43 IST automatic slot remains scheduled. [Hosted refresh](https://github.com/Yogesh-VG0/VerdictGames/actions/runs/47396685689) |
 | Public and private readback | Rayman had three screenshots and a public canonical game page. Exact Search and Newest returned its stable slug, Compare returned Castlevania's IGDB 87, and the catalogue sitemap contained 11,564 URLs. The authenticated library and session APIs returned private no-store responses. Anonymous library access returned 401. |
 | Bounded provider adapter checks | A live read of one existing public record per mobile store matched Google's and Apple's exact IDs and publisher names. A live Steam read returned a balanced all-language aggregate. These adapter checks did not change public records. Fixture tests cover signed Steam evidence, an Early Access cross-year correction and preservation of Search's verified mobile tokens. [Steam review API](https://partner.steamgames.com/doc/store/getreviews) · [Apple lookup API](https://developer.apple.com/library/archive/documentation/AudioVideo/Conceptual/iTuneSearchAPI/LookupExamples.html) |
 | Browse fallback | The new D1 pointer matched the accepted catalogue generation. Top Rated used a bounded qualified cohort. Newest lacked its extra qualification marker in that generation and the incumbent path returned the live initial page with Rayman first. Trending uses its own job and serving path. |
@@ -112,7 +118,7 @@ Manual intervention is reserved for expired or revoked credentials, persistent p
 
 | IST | Required receipt |
 | --- | --- |
-| 5 December, 02:23 | Check the automatic discovery dispatch, exclusive claim and qualification receipt. Expect a live identity, Search, Browse, assets and sitemap only when a natural candidate qualifies. |
+| 5 December, 02:23 | Check the automatic discovery dispatch, exclusive claim and qualification receipt. An eligible candidate also needs the outstanding static publication claim reconciled before public game, Search, Browse, assets and sitemap acceptance. |
 | 5 December, 03:43 | Check the next owned Steam excerpt run for at least one real persisted refresh and verify the matching public excerpts. Let the original slot run once. |
 | 5 December, 12:39 | Check native GitHub delivery and its independent freshness result, including which enabled jobs are overdue. |
 | 5 December, 15:43 | Check bounded Android and iOS verification receipts. Provider mismatch and unavailability defer safely. |
