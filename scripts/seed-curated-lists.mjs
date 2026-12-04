@@ -51,7 +51,8 @@ try {
 const preview = process.argv.includes("--preview");
 const hosted = process.argv.includes("--hosted-bounded");
 const slot = process.env.AUTOMATIC_SLOT;
-if (hosted && !isFreshSlot(slot)) throw new Error("Managed list maintenance requires a fresh owned slot");
+const requested = hosted && process.env.CURATED_LIST;
+if (hosted && !requested && !isFreshSlot(slot)) throw new Error("Managed list maintenance requires a fresh owned slot");
 const sql = connectDb("seed-curated-lists");
 const read = (query, publicGames = false) => hosted ? sql.begin("read only", async tx => {
   await tx`SET LOCAL lock_timeout='250ms'`;
@@ -652,10 +653,12 @@ const anticipation = editorialAnticipation(snapshotAge >= 0 && snapshotAge <= 12
 const slotTime = new Date(slot);
 const regular = LIST_BLUEPRINTS.filter(blueprint => !blueprint.slug.startsWith("most-wanted-"));
 const epochDay = Math.floor(slotTime.valueOf() / 86_400_000);
-const selectedBlueprints = hosted ? [slotTime.getUTCHours() === 20
+const selectedBlueprints = requested ? LIST_BLUEPRINTS.filter(blueprint => blueprint.slug === requested)
+  : hosted ? [slotTime.getUTCHours() === 20
   ? LIST_BLUEPRINTS.find(blueprint => blueprint.slug === "most-wanted-" +
     (slotTime.getUTCFullYear() + (slotTime.getUTCMonth() === 11 || epochDay % 2 === 0 ? 1 : 0)))
   : regular[(epochDay * 3 + Math.floor(slotTime.getUTCHours() / 6)) % regular.length]] : LIST_BLUEPRINTS;
+if (hosted && selectedBlueprints.length !== 1) throw new Error("Expected one known managed-list blueprint");
 for (const blueprint of selectedBlueprints) {
   console.log(`\n📋 Processing: "${blueprint.title}"`);
 
@@ -672,9 +675,15 @@ for (const blueprint of selectedBlueprints) {
     continue;
   }
 
-  const allIds = await read(tx => dedupeCanonicalIds(tx, gameRows.map(row => row.id), blueprint.slug, anticipation));
-  const constrainedIds = selectEditorialIds(allIds, gameAppearanceCount);
-  if ((hosted || /^most-wanted-\d{4}$/.test(blueprint.slug)) && constrainedIds.length < ANNUAL_LIST_TARGET) {
+  const saved = hosted ? await read(tx => tx`SELECT item.game_id FROM public.list_items item
+    JOIN public.lists list ON list.id=item.list_id WHERE list.slug=${blueprint.slug} AND list.owner_id IS NULL
+      AND list.is_public AND list.is_system_managed ORDER BY item.position,item.id LIMIT 12`, true) : [];
+  const savedIds = saved.map(row => row.game_id);
+  const candidateIds = [...new Set([...savedIds, ...gameRows.map(row => row.id)])];
+  const allIds = await read(tx => dedupeCanonicalIds(tx, candidateIds, blueprint.slug, anticipation));
+  const retained = savedIds.filter(id => allIds.includes(id));
+  const constrainedIds = selectEditorialIds([...retained, ...allIds], gameAppearanceCount);
+  if (/^most-wanted-\d{4}$/.test(blueprint.slug) && constrainedIds.length < ANNUAL_LIST_TARGET) {
     console.log('  Evidence does not support a complete edition; preserving existing placements');
     skipped++;
     continue;

@@ -59,6 +59,16 @@ on:
         default: "25"
         type: string
 
+      curated_list:
+        description: One system-managed list slug for bounded curation on main
+        type: string
+        required: false
+      curated_preview:
+        description: Inspect the proposed list without applying it
+        type: boolean
+        default: true
+        required: false
+
 permissions:
   contents: read
 
@@ -180,6 +190,7 @@ jobs:
           CATALOGUE_RECOVERY_PLAYER_ROTATION_WINDOW: ${{ vars.CATALOGUE_RECOVERY_PLAYER_ROTATION_WINDOW }}
           CATALOGUE_REVIEW_CRON_ENABLED: ${{ vars.CATALOGUE_REVIEW_CRON_ENABLED }}
           CATALOGUE_CURATED_CRON_ENABLED: ${{ vars.CATALOGUE_CURATED_CRON_ENABLED }}
+          CATALOGUE_BOUNDED_CURATION: ${{ vars.CATALOGUE_BOUNDED_CURATION }}
           CATALOGUE_MOBILE_CRON_ENABLED: ${{ vars.CATALOGUE_MOBILE_CRON_ENABLED }}
           CATALOGUE_UPCOMING_CRON_ENABLED: ${{ vars.CATALOGUE_UPCOMING_CRON_ENABLED }}
           CATALOGUE_FOLLOWUP_CRON_ENABLED: ${{ vars.CATALOGUE_FOLLOWUP_CRON_ENABLED }}
@@ -250,6 +261,7 @@ jobs:
           CATALOGUE_HOST_PRESSURE_RECEIPT: ${{ vars.CATALOGUE_HOST_PRESSURE_RECEIPT }}
           CATALOGUE_ADAPTIVE_STEAM_ENABLED: ${{ vars.CATALOGUE_ADAPTIVE_STEAM_ENABLED }}
           CATALOGUE_STEAM_BATCH_WRITES_ENABLED: ${{ vars.CATALOGUE_STEAM_BATCH_WRITES_ENABLED }}
+          CURATED_LIST: ${{ inputs.curated_list }}
           SCHEDULER_DB_MAX_CONNECTIONS: "1"
           SCHEDULER_DB_CONNECT_TIMEOUT_SECONDS: "5"
         run: node scripts/check-maintenance-pressure.mjs "${{ needs.resolve.outputs.job }}"
@@ -325,6 +337,8 @@ jobs:
           CATALOGUE_CURATED_CRON_ENABLED: ${{ vars.CATALOGUE_CURATED_CRON_ENABLED }}
           CATALOGUE_MOBILE_CRON_ENABLED: ${{ vars.CATALOGUE_MOBILE_CRON_ENABLED }}
           CATALOGUE_SOURCE_MUTATION_GUARD: ${{ vars.CATALOGUE_SOURCE_MUTATION_GUARD }}
+          CURATED_LIST: ${{ inputs.curated_list }}
+          CURATED_PREVIEW: ${{ inputs.curated_preview }}
           CATALOGUE_SOURCE_MUTATION_ORIGIN: ${{ vars.CATALOGUE_SOURCE_MUTATION_ORIGIN }}
           CATALOGUE_SOURCE_MUTATION_MAINTENANCE_ACTOR: ${{ vars.CATALOGUE_SOURCE_MUTATION_MAINTENANCE_ACTOR }}
           CATALOGUE_SOURCE_MUTATION_MAINTENANCE_PROOF: ${{ secrets.CATALOGUE_SOURCE_MUTATION_MAINTENANCE_PROOF }}
@@ -350,7 +364,17 @@ jobs:
             maintenance-health) node scripts/maintenance-health.mjs ;;
             refresh-steam-reviews) node scripts/refresh-steam-reviews.mjs ;;
             re-enrich) node scripts/heroku-re-enrich.mjs --limit 10 ;;
-            seed-curated-lists) node scripts/seed-curated-lists.mjs ;;
+            seed-curated-lists)
+              if [[ -n "$CURATED_LIST" ]]; then
+                if [[ "$CURATED_PREVIEW" == 'false' ]]; then
+                  node scripts/seed-curated-lists.mjs --hosted-bounded
+                else
+                  node scripts/seed-curated-lists.mjs --hosted-bounded --preview
+                fi
+              else
+                node scripts/seed-curated-lists.mjs
+              fi
+              ;;
             discover-standard) node scripts/heroku-discover-games.mjs --essential ;;
             discover-steam-popular) node scripts/catalogue-discovery-maintenance.mjs popular ;;
             discover-deep) node scripts/catalogue-discovery-maintenance.mjs deep ;;

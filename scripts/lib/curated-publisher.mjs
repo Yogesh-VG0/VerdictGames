@@ -27,7 +27,7 @@ export function publishManagedList(sql, blueprint, { previewText, bodyText, cove
       await tx`SET LOCAL lock_timeout='250ms'`;
       await tx`SET LOCAL statement_timeout='1200ms'`;
       await tx`SET LOCAL transaction_timeout='4500ms'`;
-      if (constrainedIds.length !== 12) throw new Error("Expected one complete managed list");
+      if (constrainedIds.length > 12) throw new Error("Expected at most twelve managed placements");
       if (!preview) await tx`SELECT id FROM public.games WHERE id = ANY(${constrainedIds}::uuid[]) ORDER BY id FOR SHARE`;
       await tx`SET LOCAL ROLE anon`;
       const visible = await tx`SELECT id FROM public.games WHERE id = ANY(${constrainedIds}::uuid[])`;

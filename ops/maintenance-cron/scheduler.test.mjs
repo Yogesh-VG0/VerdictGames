@@ -135,6 +135,12 @@ test("enforces source ownership, external identity and age, and manual authoriza
   const manual = { inputs: { mode: "manual", job: "seed-curated-lists" } };
   assert.equal((await resolveMaintenance({ ...owner, CATALOGUE_CRON_ENABLED: "false" }, manual, now)).job, "seed-curated-lists");
   assert.equal((await resolveMaintenance({ ...owner, GITHUB_TRIGGERING_ACTOR: "test-bot" }, manual, now)).job, undefined);
+  const scoped = { ...owner, CATALOGUE_SCOPED_PUBLICATION_HOLD: "true", CATALOGUE_BOUNDED_CURATION: "true" };
+  const curated = { inputs: { ...manual.inputs, curated_list: "best-indie-under-20-hours" } };
+  assert.equal((await resolveMaintenance(scoped, manual, now)).job, undefined);
+  assert.equal((await resolveMaintenance(scoped, curated, now)).job, "seed-curated-lists");
+  assert.equal((await resolveMaintenance({ ...scoped, GITHUB_RUN_ATTEMPT: "2" }, curated, now)).job, undefined);
+  assert.equal((await resolveMaintenance(external, dispatch({ curated_list: "best-indie-under-20-hours" }), now)).job, undefined);
 });
 
 test("Worker stays dormant and makes bounded dispatch attempts", async () => {
