@@ -120,7 +120,9 @@ export default { output: 'export', assetPrefix: '${assetPrefix}', images: { unop
   writeFileSync(join(project, 'next.config.mjs'), settings);
   cpSync(new URL('./render-input.ts', import.meta.url), join(project, 'src/lib/catalogue-render-input.ts'));
   configureRoute(project, 'game', 'loadGameDetail', '  loadGameDetail,\n', 'loadExportGame', 'gameSlugs');
-  configureRoute(project, 'developers', 'loadDeveloperHub', ', loadDeveloperHub', 'loadExportDeveloper', 'developerSlugs');
+  if (input.developerSlugs.length) {
+    configureRoute(project, 'developers', 'loadDeveloperHub', ', loadDeveloperHub', 'loadExportDeveloper', 'developerSlugs');
+  }
   const build = createHash('sha256').update(JSON.stringify(publicAuth));
   const files = readdirSync(project, { recursive: true, withFileTypes: true }).filter(entry => entry.isFile());
   const names = files.map(entry => join(entry.parentPath, entry.name).slice(project.length + 1).split(sep).join('/')).sort();
