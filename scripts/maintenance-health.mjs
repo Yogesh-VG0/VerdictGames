@@ -1,31 +1,38 @@
 import { appendFileSync } from 'node:fs';
 import { connectDb, closeDb } from './lib/db-connect.mjs';
 
-const expectations = {
-  'refresh-trending': 18,
+const expectations = { 'refresh-trending': 18 };
+if (process.env.CATALOGUE_SCOPED_PUBLICATION_HOLD !== 'true') Object.assign(expectations, {
   're-enrich': 36,
   'discover-games': 36,
   'discover-steam-popular': 36,
   'discover-games-deep': 24 * 9,
   'backfill-games': 24 * 9,
-};
+});
 if (process.env.CATALOGUE_UPCOMING_CRON_ENABLED === 'true') expectations['refresh-upcoming-snapshot'] = 12;
 if (process.env.CATALOGUE_PLAYER_CRON_ENABLED === 'true') expectations['refresh-player-counts'] = 4;
 if (process.env.CATALOGUE_REVIEW_CRON_ENABLED === 'true') expectations['refresh-steam-reviews'] = 24 * 6;
 if (process.env.CATALOGUE_CURATED_CRON_ENABLED === 'true') expectations['seed-curated-lists'] = 24 * 9;
+if (process.env.CATALOGUE_BOUNDED_STEAM_REVIEWS === 'true') expectations['refresh-steam-reviews'] = 24;
+if (process.env.CATALOGUE_BOUNDED_CURATION === 'true') expectations['seed-curated-lists'] = 24;
 if (process.env.CATALOGUE_MOBILE_CRON_ENABLED === 'true') {
   expectations['backfill-mobile-android'] = 24 * 9;
   expectations['backfill-mobile-ios'] = 24 * 9;
 }
 const sql = connectDb('maintenance-health');
 try {
-  const rows = await sql`
+  const rows = await sql.begin('read only', async tx => {
+    await tx`SET LOCAL lock_timeout='250ms'`;
+    await tx`SET LOCAL statement_timeout='1200ms'`;
+    await tx`SET LOCAL transaction_timeout='4500ms'`;
+    return tx`
     SELECT job_name, max(finished_at) FILTER (WHERE status = 'success') AS last_success,
       max(finished_at) FILTER (WHERE status IN ('error', 'deferred')) AS last_problem
     FROM public.scheduler_runs
     WHERE job_name = ANY(${Object.keys(expectations)}::text[]) AND started_at >= now() - interval '10 days'
     GROUP BY job_name
-  `;
+    `;
+  });
   const summary = ['| Worker | Last success (UTC) | Last failure or deferral (UTC) |', '| --- | --- | --- |'];
   const stale = [];
   for (const [job, hours] of Object.entries(expectations)) {

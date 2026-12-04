@@ -5,6 +5,8 @@ import { discoverIgdbDirect, ingestGameDirect } from './lib/ingest-pipeline.mjs'
 import { rawgFetchJson } from './lib/rawg-client.mjs';
 import { selectEssentialDiscoveryGames } from './lib/essential-discovery.mjs';
 import { isPublicRawgContentAllowed } from '../src/lib/utils/public-safety.mjs';
+import { slugify } from '../src/lib/utils/slug-format.mjs';
+import { hasOptionalMaintenanceFetchCapacity } from './lib/maintenance-provider-budget.mjs';
 import { pickNewIdentityCandidate, prepareHostedDiscoveryIdentity, readRecentDiscoveryCandidate } from './lib/qualified-discovery-identity.mjs';
 
 const mode = process.argv[2];
@@ -73,6 +75,46 @@ async function discoverDeep(cursor) {
   return { scanned: data.results.length, attempted: selected.length, created, failed, cursor: next };
 }
 
+// These are private proposals only. All lanes still pass the same exact
+// provider, alias, source and signed publication checks.
+async function supplementalDiscovery(slot) {
+  const now = new Date(slot);
+  const hour = now.getUTCHours();
+  const day = Math.floor(now.valueOf() / 86_400_000);
+  if (![2, 8, 14].includes(hour) || !hasOptionalMaintenanceFetchCapacity('https://api.rawg.io', 3)) return [];
+  const rawgPage = params => rawgFetchJson('/games', { attempts: 1, timeoutMs: 6500,
+    params: { page_size: 24, exclude_additions: true, ...params } });
+  if (hour === 8) {
+    if (!hasOptionalMaintenanceFetchCapacity('https://api.steampowered.com', 3)) return [];
+    const url = new URL('https://api.steampowered.com/ISteamChartsService/GetMostPlayedGames/v1/');
+    if (process.env.STEAM_API_KEY) url.searchParams.set('key', process.env.STEAM_API_KEY);
+    const ranks = (await steamJson(url)).response?.ranks?.slice(0, 100) ?? [];
+    const ids = ranks.map(row => row.appid).filter(id => Number.isSafeInteger(id) && id > 0 && id <= 2_147_483_647);
+    if (!ids.length) return [];
+    const known = await sql.begin('read only', async tx => {
+      await tx`SET LOCAL lock_timeout='250ms'`;
+      await tx`SET LOCAL statement_timeout='1200ms'`;
+      await tx`SET LOCAL transaction_timeout='4500ms'`;
+      return tx`SELECT steam_app_id FROM public.games WHERE steam_app_id = ANY(${ids}::bigint[])`;
+    });
+    const existing = new Set(known.map(row => Number(row.steam_app_id)));
+    const missing = ids.filter(id => !existing.has(id));
+    if (!missing.length) return [];
+    const appId = missing[day % missing.length];
+    const item = (await steamJson(`https://store.steampowered.com/api/appdetails?appids=${appId}&filters=basic`))[appId]?.data;
+    if (item?.steam_appid !== appId || item.type !== 'game' || typeof item.name !== 'string' || item.name.length > 160) return [];
+    const slug = slugify(item.name);
+    return ((await rawgPage({ search: item.name, search_exact: true })).results ?? [])
+      .filter(row => row.slug === slug && slugify(row.name ?? '') === slug)
+      .slice(0, 1).map(row => ({ ...row, expectedSteamId: appId }));
+  }
+  const since = new Date(now.valueOf() - 30 * 86_400_000).toISOString().slice(0, 10);
+  const params = hour === 2
+    ? { dates: since + ',' + now.toISOString().slice(0, 10), ordering: '-added' }
+    : { page: 1 + day % 32, ordering: '-metacritic', metacritic: '70,100' };
+  return ((await rawgPage(params)).results ?? []).slice(0, 24).filter(row => row.ratings_count >= 10);
+}
+
 let locked = false;
 let run;
 try {
@@ -84,7 +126,15 @@ try {
       let proposal;
       const count = await refreshDiscoverySnapshot(sql, stageDiscovery ? async snapshot => {
         try {
-          proposal = await prepareCatalogueDiscovery(sql, snapshot);
+          let supplemental = [];
+          if (process.env.CATALOGUE_HOSTED_DISCOVERY_ROTATION === 'true') {
+            try { supplemental = await supplementalDiscovery(process.env.AUTOMATIC_SLOT); }
+            catch (error) {
+              if (isInfrastructureDbError(error)) throw error;
+              console.warn('::warning title=Supplemental discovery deferred::Upcoming qualification continues.');
+            }
+          }
+          proposal = await prepareCatalogueDiscovery(sql, snapshot, supplemental);
         } catch {
           console.warn('::warning title=Catalogue discovery deferred::The prior candidate review remains in place.');
         }
@@ -116,7 +166,7 @@ try {
         rows_updated: 1 + published.length,
         metadata: { snapshot_rows: count, community_rankings: rankings, ...(stageDiscovery && {
           proposal_status: proposal ? 'persisted' : 'deferred', proposed_games: proposal?.candidates.length ?? 0,
-          ...(proposal && { discovery_proposal: proposal }),
+            ...(proposal && { discovery_proposal: proposal, supplemental_proposals: proposal.candidates.filter(row => row.supplemental).length }),
             ...(identityQualification && { identity_qualification: identityQualification }),
           ...(qualifiedIdentity && { qualified_identity: qualifiedIdentity }),
         }) }, strict: true });

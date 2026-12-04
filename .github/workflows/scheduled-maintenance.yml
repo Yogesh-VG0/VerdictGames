@@ -314,6 +314,7 @@ jobs:
           CATALOGUE_HOSTED_COMMUNITY_RANKINGS: ${{ vars.CATALOGUE_HOSTED_COMMUNITY_RANKINGS }}
           CATALOGUE_HOSTED_DISCOVERY_CANDIDATES: ${{ vars.CATALOGUE_HOSTED_DISCOVERY_CANDIDATES }}
           CATALOGUE_HOSTED_DISCOVERY_ENRICH_ENABLED: ${{ vars.CATALOGUE_HOSTED_DISCOVERY_ENRICH_ENABLED }}
+          CATALOGUE_HOSTED_DISCOVERY_ROTATION: ${{ vars.CATALOGUE_HOSTED_DISCOVERY_ROTATION }}
           CATALOGUE_DISCOVERY_PRIORITY_SLUG: ${{ vars.CATALOGUE_DISCOVERY_PRIORITY_SLUG }}
           CATALOGUE_SCOPED_PUBLICATION_HOLD: ${{ vars.CATALOGUE_SCOPED_PUBLICATION_HOLD }}
           CATALOGUE_ADAPTIVE_STEAM_ENABLED: ${{ steps.pressure.outputs.adaptive }}
@@ -358,6 +359,27 @@ jobs:
             backfill-mobile-ios) node scripts/backfill-mobile-listings.mjs --ios-only --limit=25 ;;
             *) echo "::error::Unknown job: $JOB"; exit 1 ;;
           esac
+
+      - name: Run due bounded companion maintenance
+        if: >-
+          steps.maintenance_job.outcome == 'success' && steps.slot.outputs.claimed == 'true' &&
+          github.event.inputs.mode == 'external_cron' && github.actor_id == vars.CATALOGUE_EXTERNAL_CRON_ACTOR_ID &&
+          (vars.CATALOGUE_BOUNDED_STEAM_REVIEWS == 'true' || vars.CATALOGUE_BOUNDED_CURATION == 'true' ||
+           vars.CATALOGUE_HOSTED_HEALTH_CHECK == 'true')
+        timeout-minutes: 2
+        env:
+          PRIMARY_JOB: ${{ needs.resolve.outputs.job }}
+          AUTOMATIC_SLOT: ${{ needs.resolve.outputs.slot }}
+          SUPABASE_DB_URL: ${{ secrets.SUPABASE_DB_URL }}
+          CATALOGUE_BOUNDED_STEAM_REVIEWS: ${{ vars.CATALOGUE_BOUNDED_STEAM_REVIEWS }}
+          CATALOGUE_BOUNDED_CURATION: ${{ vars.CATALOGUE_BOUNDED_CURATION }}
+          CATALOGUE_HOSTED_HEALTH_CHECK: ${{ vars.CATALOGUE_HOSTED_HEALTH_CHECK }}
+          CATALOGUE_SCOPED_PUBLICATION_HOLD: ${{ vars.CATALOGUE_SCOPED_PUBLICATION_HOLD }}
+          CATALOGUE_UPCOMING_CRON_ENABLED: ${{ vars.CATALOGUE_UPCOMING_CRON_ENABLED }}
+          CATALOGUE_PLAYER_CRON_ENABLED: ${{ vars.CATALOGUE_PLAYER_CRON_ENABLED }}
+          SCHEDULER_DB_MAX_CONNECTIONS: '1'
+          SCHEDULER_DB_CONNECT_TIMEOUT_SECONDS: '5'
+        run: node scripts/run-hosted-companion-maintenance.mjs
 
       - name: Check sitemap refresh pressure
         id: sitemap_pressure

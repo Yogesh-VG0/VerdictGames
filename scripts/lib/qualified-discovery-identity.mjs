@@ -54,7 +54,7 @@ export async function prepareHostedDiscoveryIdentity(sql, candidate, {
   const reviewed = reviewedSteam.get(`${providerId}:${candidate.slug}`);
   if (steamIds.size > 1 || linkedSteam && reviewed && linkedSteam !== reviewed) return null;
   const steamId = linkedSteam ?? reviewed;
-  if (!steamId) return null;
+  if (!steamId || candidate.expectedSteamId !== undefined && candidate.expectedSteamId !== steamId) return null;
   const steam = await readStore(steamId);
   const record = { slug: rawg.slug, title: rawg.name,
     release_date: rawg.tba === true || candidate.tba === true ? null : rawg.released ?? null, rawg_id: providerId,
@@ -113,7 +113,9 @@ export function pickNewIdentityCandidate(proposal, prioritySlug, now = Date.now(
   // The scheduler can verify one Steam identity per six-hour slot. Rotate
   // the current cohort so a repeat rejection cannot block every other entry.
   const slot = Math.floor(observedAt / discoverySlotMs);
-  return eligible.find(candidate => candidate.slug === prioritySlug) ?? eligible[slot % eligible.length];
+  const supplemental = eligible.filter(candidate => candidate.supplemental === true);
+  const cohort = supplemental.length ? supplemental : eligible;
+  return eligible.find(candidate => candidate.slug === prioritySlug) ?? cohort[slot % cohort.length];
 }
 
 function validCandidate(candidate) {

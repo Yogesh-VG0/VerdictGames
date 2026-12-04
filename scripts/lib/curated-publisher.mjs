@@ -18,11 +18,22 @@ export function buildSeedHash(seed, gameIds, seedVersion = SYSTEM_LIST_SEED_VERS
     .digest("hex");
 }
 
-export function publishManagedList(sql, blueprint, { previewText, bodyText, coverImage, seedHash, constrainedIds, preview = false }) {
+export function publishManagedList(sql, blueprint, { previewText, bodyText, coverImage, seedHash, constrainedIds, preview = false, hosted = false }) {
   if (!constrainedIds.length || new Set(constrainedIds).size !== constrainedIds.length) {
     throw new Error("Curated replacement requires a nonempty, unique set");
   }
   const publish = async tx => {
+    if (hosted) {
+      await tx`SET LOCAL lock_timeout='250ms'`;
+      await tx`SET LOCAL statement_timeout='1200ms'`;
+      await tx`SET LOCAL transaction_timeout='4500ms'`;
+      if (constrainedIds.length !== 12) throw new Error("Expected one complete managed list");
+      if (!preview) await tx`SELECT id FROM public.games WHERE id = ANY(${constrainedIds}::uuid[]) ORDER BY id FOR SHARE`;
+      await tx`SET LOCAL ROLE anon`;
+      const visible = await tx`SELECT id FROM public.games WHERE id = ANY(${constrainedIds}::uuid[])`;
+      await tx`RESET ROLE`;
+      if (visible.length !== constrainedIds.length) return "preserved";
+    }
     const lock = preview ? tx`` : tx`FOR UPDATE`;
     const [existingList] = await tx`
       SELECT id, title, slug, description, preview_text, body_text, tags, seed_hash, seed_version,
@@ -115,9 +126,10 @@ export function publishManagedList(sql, blueprint, { previewText, bodyText, cove
 
     }
 
-    await tx`DELETE FROM public.list_items WHERE list_id = ${listId}`;
+    await tx`DELETE FROM public.list_items WHERE list_id = ${listId} AND game_id <> ALL(${constrainedIds}::uuid[])`;
     const items = constrainedIds.map((id, i) => ({ list_id: listId, game_id: id, position: i + 1 }));
-    await tx`INSERT INTO public.list_items ${tx(items)}`;
+    await tx`INSERT INTO public.list_items ${tx(items)} ON CONFLICT (list_id, game_id) DO UPDATE
+      SET position = excluded.position WHERE public.list_items.position IS DISTINCT FROM excluded.position`;
     return existingList ? "updated" : "created";
   };
   return preview ? sql.begin("read only", publish) : sql.begin(publish);

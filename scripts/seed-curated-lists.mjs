@@ -33,6 +33,7 @@ import { buildSeedHash, publishManagedList } from './lib/curated-publisher.mjs';
 import { ANNUAL_LIST_TARGET, annualReleaseTiming, compareEditorialGames, editorialAnticipation, editorialExclusion, EDITORIAL_GAME_COLUMNS, EDITORIAL_UPCOMING_SNAPSHOT_KEY, matchesEditorialAnticipation, selectEditorialIds } from "../src/lib/utils/editorial-eligibility.mjs";
 import { startRun, finishRun, acquireLock, releaseLock, isInfrastructureDbError } from './lib/scheduler-logger.mjs';
 import { connectDb, closeDb } from './lib/db-connect.mjs';
+import { isFreshSlot } from '../ops/maintenance-cron/slots.mjs';
 
 try {
   const { readFileSync } = await import("fs");
@@ -47,8 +48,18 @@ try {
   }
 } catch { /* Use process environment variables. */ }
 
-const sql = connectDb("seed-curated-lists");
 const preview = process.argv.includes("--preview");
+const hosted = process.argv.includes("--hosted-bounded");
+const slot = process.env.AUTOMATIC_SLOT;
+if (hosted && !isFreshSlot(slot)) throw new Error("Managed list maintenance requires a fresh owned slot");
+const sql = connectDb("seed-curated-lists");
+const read = (query, publicGames = false) => hosted ? sql.begin("read only", async tx => {
+  await tx`SET LOCAL lock_timeout='250ms'`;
+  await tx`SET LOCAL statement_timeout='1200ms'`;
+  await tx`SET LOCAL transaction_timeout='4500ms'`;
+  if (publicGames) await tx`SET LOCAL ROLE anon`;
+  return query(tx);
+}) : query(sql);
 
 function yearsAgoISO(years) {
   const d = new Date();
@@ -79,7 +90,7 @@ const LIST_BLUEPRINTS = [
     title: "Best Recent Single-Player RPGs",
     description: "Deep, solo RPG experiences from the last 4 years — rich worlds, complex systems, unforgettable stories.",
     tags: ["editorial", "rpg", "single-player"],
-    query: async () => sql`
+    query: async (_anticipation, sql) => sql`
       SELECT id FROM games
       WHERE genres && ARRAY['RPG']
         AND (tags && ARRAY['Singleplayer', 'Story Rich', 'Choices Matter', 'CRPG', 'JRPG', 'Action RPG']
@@ -102,7 +113,7 @@ const LIST_BLUEPRINTS = [
     title: "Best Co-op Games Right Now",
     description: "Games built for playing together — local or online co-op that reward teamwork.",
     tags: ["editorial", "co-op", "multiplayer"],
-    query: async () => sql`
+    query: async (_anticipation, sql) => sql`
       SELECT id FROM games
       WHERE tags && ARRAY['Co-op', 'Online Co-Op', 'Local Co-Op', 'Co-op Campaign']
         AND release_date >= ${yearsAgoISO(4)}
@@ -123,7 +134,7 @@ const LIST_BLUEPRINTS = [
     title: "Best Recent Horror Games",
     description: "Survival horror, psychological terror, and atmospheric dread — the best horror games since 2021.",
     tags: ["editorial", "horror", "genre"],
-    query: async () => sql`
+    query: async (_anticipation, sql) => sql`
       SELECT id FROM games
       WHERE (genres && ARRAY['Horror']
              OR tags && ARRAY['Horror', 'Survival Horror', 'Psychological Horror', 'Lovecraftian'])
@@ -143,7 +154,7 @@ const LIST_BLUEPRINTS = [
     title: "Best Strategy & Builder Games",
     description: "Grand strategy, 4X, city builders, and RTS games that demand your full attention.",
     tags: ["editorial", "strategy", "builder", "4x"],
-    query: async () => sql`
+    query: async (_anticipation, sql) => sql`
       SELECT id FROM games
       WHERE (genres && ARRAY['Strategy']
              OR tags && ARRAY['City Builder', 'Base Building', '4X', 'Grand Strategy', 'RTS', 'Turn-Based Strategy', 'Real Time Tactics'])
@@ -165,7 +176,7 @@ const LIST_BLUEPRINTS = [
     title: "Best Story-Driven Adventures",
     description: "Games where narrative is the star — cinematic storytelling, branching choices, emotional impact.",
     tags: ["editorial", "story", "narrative", "adventure"],
-    query: async () => sql`
+    query: async (_anticipation, sql) => sql`
       SELECT id FROM games
       WHERE tags && ARRAY['Story Rich', 'Choices Matter', 'Narrative', 'Cinematic', 'Visual Novel', 'Interactive Fiction', 'Emotional', 'Multiple Endings']
         AND NOT (genres && ARRAY['Strategy', 'Sports', 'Racing'])
@@ -186,7 +197,7 @@ const LIST_BLUEPRINTS = [
     title: "Best Indie Games Under 20 Hours",
     description: "Tight, focused indie experiences you can finish in a weekend. No filler, all killer.",
     tags: ["editorial", "indie", "short", "accessible"],
-    query: async () => sql`
+    query: async (_anticipation, sql) => sql`
       SELECT id FROM games
       WHERE (genres && ARRAY['Indie'] OR tags && ARRAY['Indie'])
         AND hltb_main > 0
@@ -208,7 +219,7 @@ const LIST_BLUEPRINTS = [
     title: "Best Competitive Multiplayer Games",
     description: "Shooters, fighters, MOBAs, and sports games with active ranked scenes and deep skill ceilings.",
     tags: ["editorial", "competitive", "multiplayer", "pvp"],
-    query: async () => sql`
+    query: async (_anticipation, sql) => sql`
       SELECT id FROM games
       WHERE (tags && ARRAY['PvP', 'Competitive', 'eSports', 'Battle Royale', 'Arena Shooter', 'MOBA', 'Team-Based', 'Multiplayer']
              AND (genres && ARRAY['Shooter', 'Fighting', 'Sports'] OR tags && ARRAY['Fighting', 'FPS', 'Third-Person Shooter']))
@@ -232,7 +243,7 @@ const LIST_BLUEPRINTS = [
     title: `Most Wanted Upcoming ${annualYear} Games`,
     description: `The most anticipated games releasing in ${annualYear}. Add them to your watchlist now.`,
     tags: ["editorial", "upcoming", String(annualYear), "wishlist"],
-    query: async (anticipation) => {
+    query: async (anticipation, sql) => {
       const ids = [...anticipation.keys()].sort((a, b) => anticipation.get(b).interest - anticipation.get(a).interest);
       if (!ids.length) return [];
       const yearStr = String(annualYear);
@@ -254,7 +265,7 @@ const LIST_BLUEPRINTS = [
     title: "Best Deckbuilders & Turn-Based Games",
     description: "Roguelike deckbuilders, tactical turn-based RPGs, and deep card-game hybrids.",
     tags: ["editorial", "deckbuilder", "turn-based"],
-    query: async () => sql`
+    query: async (_anticipation, sql) => sql`
       SELECT id FROM games
       WHERE (tags && ARRAY['Deckbuilder', 'Card Game', 'Turn-Based', 'Turn-Based Combat', 'Turn-Based Tactics', 'Roguelike Deckbuilder']
              OR genres && ARRAY['Card Game'])
@@ -274,7 +285,7 @@ const LIST_BLUEPRINTS = [
     title: "Hidden Gems Since 2024",
     description: "Critically acclaimed games since 2024 that didn't get the spotlight they deserved. High scores, low hype.",
     tags: ["editorial", "hidden-gems", "underrated", "2024"],
-    query: async () => sql`
+    query: async (_anticipation, sql) => sql`
       SELECT id FROM games
       WHERE score >= 82
         AND review_count >= ${MIN_LIST_REVIEWS}
@@ -299,7 +310,7 @@ const LIST_BLUEPRINTS = [
     title: "Sci-Fi Epics",
     description: "Sprawling science fiction adventures across space, time, and cyberpunk cityscapes.",
     tags: ["editorial", "sci-fi", "space", "cyberpunk"],
-    query: async () => sql`
+    query: async (_anticipation, sql) => sql`
       SELECT id FROM games
       WHERE tags && ARRAY['Sci-fi', 'Space', 'Cyberpunk', 'Futuristic']
         AND release_date <= CURRENT_DATE
@@ -318,7 +329,7 @@ const LIST_BLUEPRINTS = [
     title: "Best Platformers",
     description: "Precision jumps, creative level design, and tight controls — 2D and 3D platforming at its finest.",
     tags: ["editorial", "platformer", "2d", "3d"],
-    query: async () => sql`
+    query: async (_anticipation, sql) => sql`
       SELECT id FROM games
       WHERE (genres && ARRAY['Platformer']
              OR tags && ARRAY['Platformer', '2D Platformer', '3D Platformer', 'Precision Platformer', 'Collectathon'])
@@ -339,7 +350,7 @@ const LIST_BLUEPRINTS = [
     title: "Best Roguelikes & Roguelites",
     description: "Procedural runs, permadeath tension, and the 'just one more run' loop perfected.",
     tags: ["editorial", "roguelike", "roguelite", "procedural"],
-    query: async () => sql`
+    query: async (_anticipation, sql) => sql`
       SELECT id FROM games
       WHERE tags && ARRAY['Roguelike', 'Roguelite', 'Roguevania', 'Roguelike Deckbuilder']
         AND release_date <= CURRENT_DATE
@@ -357,7 +368,7 @@ const LIST_BLUEPRINTS = [
     title: "Critically Acclaimed in 2024",
     description: "The highest-rated games released in 2024, backed by strong review consensus.",
     tags: ["editorial", "2024", "critically-acclaimed", "best-of"],
-    query: async () => sql`
+    query: async (_anticipation, sql) => sql`
       SELECT id FROM games
       WHERE release_date >= '2024-01-01'
         AND release_date <= '2024-12-31'
@@ -375,7 +386,7 @@ const LIST_BLUEPRINTS = [
     title: "Best Multiplayer Experiences",
     description: "The best games to play with friends or strangers — from co-op adventures to party games.",
     tags: ["editorial", "multiplayer", "social", "party"],
-    query: async () => sql`
+    query: async (_anticipation, sql) => sql`
       SELECT id FROM games
       WHERE (tags && ARRAY['Multiplayer', 'Online Co-Op', 'Local Multiplayer', 'Local Co-Op', 'Party Game']
              OR genres && ARRAY['Massively Multiplayer'])
@@ -396,7 +407,7 @@ const LIST_BLUEPRINTS = [
     title: "Survival Horror Essentials",
     description: "Resource management meets terror — the best survival horror games of all time.",
     tags: ["editorial", "survival-horror", "horror", "classic"],
-    query: async () => sql`
+    query: async (_anticipation, sql) => sql`
       SELECT id FROM games
       WHERE tags && ARRAY['Survival Horror', 'Psychological Horror', 'Horror']
         AND (tags && ARRAY['Survival', 'Resource Management', 'Atmospheric', 'Dark'] 
@@ -418,7 +429,7 @@ const LIST_BLUEPRINTS = [
     title: "Best Strategy Games",
     description: "All-time greats in tactics, grand strategy, 4X, and real-time strategy.",
     tags: ["editorial", "strategy", "tactics", "all-time"],
-    query: async () => sql`
+    query: async (_anticipation, sql) => sql`
       SELECT id FROM games
       WHERE genres && ARRAY['Strategy']
         AND release_date <= CURRENT_DATE
@@ -436,7 +447,7 @@ const LIST_BLUEPRINTS = [
     title: "Top Open World Adventures",
     description: "Vast, explorable worlds packed with discovery, quests, and emergent storytelling.",
     tags: ["editorial", "open-world", "exploration", "adventure"],
-    query: async () => sql`
+    query: async (_anticipation, sql) => sql`
       SELECT id FROM games
       WHERE tags && ARRAY['Open World']
         AND (genres && ARRAY['Adventure', 'Action', 'RPG']
@@ -458,7 +469,7 @@ const LIST_BLUEPRINTS = [
     title: "Essential Metroidvanias",
     description: "Interconnected maps, ability-gated exploration, and satisfying progression loops.",
     tags: ["editorial", "metroidvania", "exploration", "2d"],
-    query: async () => sql`
+    query: async (_anticipation, sql) => sql`
       SELECT id FROM games
       WHERE tags && ARRAY['Metroidvania']
         AND release_date <= CURRENT_DATE
@@ -476,7 +487,7 @@ const LIST_BLUEPRINTS = [
     title: "Hidden Indie Gems",
     description: "Under-the-radar indie games with outstanding quality — small studios, big impact.",
     tags: ["editorial", "indie", "hidden-gems", "underrated"],
-    query: async () => sql`
+    query: async (_anticipation, sql) => sql`
       SELECT id FROM games
       WHERE (genres && ARRAY['Indie'] OR tags && ARRAY['Indie'])
         AND score >= 84
@@ -495,7 +506,7 @@ const LIST_BLUEPRINTS = [
     title: "Cozy Games to Unwind With",
     description: "Gentle, relaxing experiences perfect for unwinding — farming, crafting, and wholesome adventures.",
     tags: ["editorial", "cozy", "relaxing", "casual"],
-    query: async () => sql`
+    query: async (_anticipation, sql) => sql`
       SELECT id FROM games
       WHERE tags && ARRAY['Relaxing', 'Casual', 'Wholesome', 'Cozy', 'Farming Sim', 'Life Sim']
         AND release_date <= CURRENT_DATE
@@ -513,7 +524,7 @@ const LIST_BLUEPRINTS = [
     title: "Best Action RPGs of All Time",
     description: "Real-time combat meets deep progression — the finest action RPGs ever made.",
     tags: ["editorial", "action-rpg", "rpg", "action"],
-    query: async () => sql`
+    query: async (_anticipation, sql) => sql`
       SELECT id FROM games
       WHERE genres && ARRAY['RPG']
         AND (tags && ARRAY['Action RPG', 'Souls-like', 'Hack and Slash']
@@ -584,7 +595,7 @@ function pickPreferredCanonicalRow(a, b) {
   return score(b) > score(a) ? b : a;
 }
 
-async function dedupeCanonicalIds(ids, slug, anticipation) {
+async function dedupeCanonicalIds(sql, ids, slug, anticipation) {
   if (ids.length === 0) {
     return [];
   }
@@ -635,15 +646,22 @@ let updated = 0;
 let skipped = 0;
 
 try {
-const [snapshot] = await sql`SELECT payload, fetched_at FROM gx_cache WHERE feed_key = ${EDITORIAL_UPCOMING_SNAPSHOT_KEY} LIMIT 1`;
+const [snapshot] = await read(tx => tx`SELECT payload, fetched_at FROM gx_cache WHERE feed_key = ${EDITORIAL_UPCOMING_SNAPSHOT_KEY} LIMIT 1`);
 const snapshotAge = snapshot ? Date.now() - new Date(snapshot.fetched_at).getTime() : Infinity;
 const anticipation = editorialAnticipation(snapshotAge >= 0 && snapshotAge <= 12 * 60 * 60 * 1000 ? snapshot.payload : null);
-for (const blueprint of LIST_BLUEPRINTS) {
+const slotTime = new Date(slot);
+const regular = LIST_BLUEPRINTS.filter(blueprint => !blueprint.slug.startsWith("most-wanted-"));
+const epochDay = Math.floor(slotTime.valueOf() / 86_400_000);
+const selectedBlueprints = hosted ? [slotTime.getUTCHours() === 20
+  ? LIST_BLUEPRINTS.find(blueprint => blueprint.slug === "most-wanted-" +
+    (slotTime.getUTCFullYear() + (slotTime.getUTCMonth() === 11 || epochDay % 2 === 0 ? 1 : 0)))
+  : regular[(epochDay * 3 + Math.floor(slotTime.getUTCHours() / 6)) % regular.length]] : LIST_BLUEPRINTS;
+for (const blueprint of selectedBlueprints) {
   console.log(`\n📋 Processing: "${blueprint.title}"`);
 
   // Run query to get game IDs
-  const gameRows = await blueprint.query(anticipation).catch((e) => {
-    if (isInfrastructureDbError(e)) throw e;
+  const gameRows = await read(tx => blueprint.query(anticipation, tx), true).catch((e) => {
+    if (hosted || isInfrastructureDbError(e)) throw e;
     console.log(`  ✗ Query failed: ${e.message}`);
     return [];
   });
@@ -654,10 +672,10 @@ for (const blueprint of LIST_BLUEPRINTS) {
     continue;
   }
 
-  const allIds = await dedupeCanonicalIds(gameRows.map(row => row.id), blueprint.slug, anticipation);
+  const allIds = await read(tx => dedupeCanonicalIds(tx, gameRows.map(row => row.id), blueprint.slug, anticipation));
   const constrainedIds = selectEditorialIds(allIds, gameAppearanceCount);
-  if (/^most-wanted-\d{4}$/.test(blueprint.slug) && constrainedIds.length < ANNUAL_LIST_TARGET) {
-    console.log('  Annual release evidence does not support a complete edition; preserving history');
+  if ((hosted || /^most-wanted-\d{4}$/.test(blueprint.slug)) && constrainedIds.length < ANNUAL_LIST_TARGET) {
+    console.log('  Evidence does not support a complete edition; preserving existing placements');
     skipped++;
     continue;
   }
@@ -668,8 +686,8 @@ for (const blueprint of LIST_BLUEPRINTS) {
   }
 
   // Get a unique cover image for this list (avoid duplicates across lists)
-  const selected = await sql`SELECT id, slug, title, release_date, hltb_main, cover_image, header_image FROM games
-    WHERE id = ANY(${constrainedIds}) ORDER BY array_position(${constrainedIds}::uuid[], id)`;
+  const selected = await read(tx => tx`SELECT id, slug, title, release_date, hltb_main, cover_image, header_image FROM games
+    WHERE id = ANY(${constrainedIds}) ORDER BY array_position(${constrainedIds}::uuid[], id)`, true);
   const images = selected.map(game => game.header_image || game.cover_image).filter(Boolean);
   const coverImage = images.find(image => !usedCoverImages.has(image)) || images[0] || "";
   if (coverImage) usedCoverImages.add(coverImage);
@@ -684,7 +702,7 @@ for (const blueprint of LIST_BLUEPRINTS) {
     tags: blueprint.tags,
   }, constrainedIds);
 
-  const change = await publishManagedList(sql, blueprint, { previewText, bodyText, coverImage, seedHash, constrainedIds, preview });
+  const change = await publishManagedList(sql, blueprint, { previewText, bodyText, coverImage, seedHash, constrainedIds, preview, hosted });
   if (preview) {
     console.log(JSON.stringify({ slug: blueprint.slug, change, qualified: allIds.length,
       proposed: selected.map(({ slug, title, release_date, hltb_main }) => ({ slug, title, release_date, hltb_main })) }));
@@ -714,8 +732,9 @@ if (run) await finishRun(sql, run.id, {
   rows_created: created,
   rows_updated: updated,
   rows_skipped: skipped,
-  rows_scanned: LIST_BLUEPRINTS.length,
-  metadata: { elapsed: ((Date.now() - startedAt) / 1000).toFixed(1) },
+  rows_scanned: selectedBlueprints.length,
+  strict: hosted,
+  metadata: { ...(hosted && { list: selectedBlueprints[0].slug }), elapsed: ((Date.now() - startedAt) / 1000).toFixed(1) },
 });
 } catch (err) {
   console.error(`❌ Seed curated lists failed:`, err.message);

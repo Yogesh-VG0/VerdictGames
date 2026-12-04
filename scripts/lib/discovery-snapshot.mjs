@@ -25,11 +25,12 @@ export async function refreshDiscoverySnapshot(sql, onSnapshot) {
 
 /** Prepare discovery evidence for the service-only scheduler receipt. Canonical
  * identity, alias ownership and visibility must be checked before publication. */
-export async function prepareCatalogueDiscovery(sql, snapshot) {
+export async function prepareCatalogueDiscovery(sql, snapshot, supplemental = []) {
   if (!isUpcomingSnapshot(snapshot) || !snapshot.complete || snapshot.count !== snapshot.results.length) {
     throw new Error('Discovery candidates require a complete source snapshot');
   }
-  const eligible = snapshot.results.filter(row => /^[a-z0-9-]{1,100}$/.test(row.slug) && isPublicRawgContentAllowed(row));
+  const eligible = [...supplemental.slice(0, 24).map(row => ({ ...row, supplemental: true })), ...snapshot.results]
+    .filter(row => /^[a-z0-9-]{1,100}$/.test(row.slug) && isPublicRawgContentAllowed(row));
   return sql.begin('read only', async tx => {
     await tx`SET LOCAL lock_timeout='250ms'`;
     await tx`SET LOCAL statement_timeout='1500ms'`;
@@ -41,7 +42,9 @@ export async function prepareCatalogueDiscovery(sql, snapshot) {
     for (const game of selected) {
       if (slugs.has(game.slug)) continue;
       slugs.add(game.slug);
-      candidates.push({ providerId: game.id, slug: game.slug, title: game.name, releaseDate: game.released, tba: game.tba });
+      candidates.push({ providerId: game.id, slug: game.slug, title: game.name, releaseDate: game.released, tba: game.tba,
+        ...(game.supplemental && { supplemental: true }),
+        ...(game.expectedSteamId && { expectedSteamId: game.expectedSteamId }) });
     }
     const [source] = await tx`SELECT fetched_at AS source_fetched_at FROM public.gx_cache
       WHERE feed_key='discovery:rawg:upcoming:v1' AND payload=${tx.json(snapshot)}::jsonb`;

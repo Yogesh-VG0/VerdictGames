@@ -11,14 +11,25 @@ const REVIEW_COLUMNS = [
   'weighted_vote_score', 'steam_purchase', 'received_for_free', 'fetched_at',
 ];
 
-export async function refreshReviewBatch(sql, { limit = 50, pauseMs = 1000 } = {}) {
-  const games = await sql`
+async function shortReviewTransaction(tx) {
+  await tx`SET LOCAL lock_timeout = '250ms'`;
+  await tx`SET LOCAL statement_timeout = '1200ms'`;
+  await tx`SET LOCAL transaction_timeout = '4500ms'`;
+}
+
+export async function refreshReviewBatch(sql, { limit = 50, pauseMs = 1000, hosted = false } = {}) {
+  const cap = hosted ? 1 : Math.max(1, Math.min(1000, limit));
+  const select = tx => tx`
     SELECT g.id, g.steam_app_id FROM public.games g
     LEFT JOIN public.steam_review_refresh_state s ON s.game_id = g.id
     WHERE g.steam_app_id > 0 AND (s.next_attempt_at IS NULL OR s.next_attempt_at <= now())
     ORDER BY s.last_success_at ASC NULLS FIRST, g.trending DESC, g.review_count DESC
-    LIMIT ${Math.max(1, Math.min(1000, limit))}
+    LIMIT ${cap}
   `;
+  const games = hosted ? await sql.begin('read only', async tx => {
+    await shortReviewTransaction(tx);
+    return select(tx);
+  }) : await select(sql);
   const stats = { scanned: 0, refreshed: 0, failed: 0, deletedReviews: 0, writtenReviews: 0, failureReasons: {} };
   for (const game of games) {
     stats.scanned++;
@@ -46,7 +57,13 @@ export async function refreshReviewBatch(sql, { limit = 50, pauseMs = 1000 } = {
       }
       // Keep retained review IDs and creation times. fetched_at records the
       // latest successful observation even when the retained text is unchanged.
-      const { deleted, written } = await sql.begin(async tx => {
+      const persisted = await sql.begin(async tx => {
+        if (hosted) {
+          await shortReviewTransaction(tx);
+          const [sameGame] = await tx`SELECT id FROM public.games WHERE id = ${game.id}
+            AND steam_app_id = ${game.steam_app_id} FOR SHARE`;
+          if (!sameGame) return null;
+        }
         const removed = await tx`DELETE FROM public.steam_reviews
           WHERE game_id = ${game.id} AND recommendation_id <> ALL(${reviews.map(review => review.recommendation_id)}::text[])`;
         const retained = reviews.length ? await tx`INSERT INTO public.steam_reviews ${tx(reviews, 'game_id', 'recommendation_id', ...REVIEW_COLUMNS)}
@@ -57,8 +74,9 @@ export async function refreshReviewBatch(sql, { limit = 50, pauseMs = 1000 } = {
           ON CONFLICT (game_id) DO UPDATE SET attempted_at = now(), next_attempt_at = now() + interval '72 hours', last_success_at = now(), failures = 0`;
         return { deleted: removed.count, written: retained?.count ?? 0 };
       });
-      stats.deletedReviews += deleted;
-      stats.writtenReviews += written;
+      if (!persisted) continue;
+      stats.deletedReviews += persisted.deleted;
+      stats.writtenReviews += persisted.written;
       stats.refreshed++;
     } catch (error) {
       // Do not issue another database write to record a capacity failure.
@@ -69,10 +87,12 @@ export async function refreshReviewBatch(sql, { limit = 50, pauseMs = 1000 } = {
       stats.failureReasons[reason] = (stats.failureReasons[reason] ?? 0) + 1;
       const malformed = ['missing_envelope','invalid_summary','missing_reviews','zero_summary_without_reviews','invalid_json','non_json'].includes(reason);
       const baseDelayHours = malformed ? 72 : 1;
-      await sql`INSERT INTO public.steam_review_refresh_state (game_id, attempted_at, next_attempt_at, failures)
+      const defer = tx => tx`INSERT INTO public.steam_review_refresh_state (game_id, attempted_at, next_attempt_at, failures)
         VALUES (${game.id}, now(), now() + ${baseDelayHours} * interval '1 hour', 1)
         ON CONFLICT (game_id) DO UPDATE SET attempted_at = now(), failures = steam_review_refresh_state.failures + 1,
           next_attempt_at = now() + least(336, ${baseDelayHours} * power(2, least(steam_review_refresh_state.failures, 5))) * interval '1 hour'`;
+      if (hosted) await sql.begin(async tx => { await shortReviewTransaction(tx); await defer(tx); });
+      else await defer(sql);
       console.warn(`Steam review refresh failed (${stats.failed}, ${reason})`);
       // A provider outage must not fan out across hundreds of games.
       if (!malformed || stats.failed >= 3) break;
@@ -92,9 +112,10 @@ async function main() {
     run = await startRun(sql, 'refresh-steam-reviews');
     const limitArg = process.argv.find(arg => arg.startsWith('--limit='));
     const requestedLimit = limitArg ? integer(limitArg.split('=')[1]) : integer(process.env.STEAM_REVIEW_LIMIT || 25);
-    const stats = await refreshReviewBatch(sql, { limit: Math.max(1, Math.min(25, requestedLimit)) });
+    const hosted = process.argv.includes('--hosted-bounded');
+    const stats = await refreshReviewBatch(sql, { limit: Math.max(1, Math.min(25, requestedLimit)), hosted });
     const error = stats.failed ? `${stats.failed} Steam refreshes failed; remaining work deferred` : null;
-    await finishRun(sql, run.id, { rows_scanned: stats.scanned, rows_updated: stats.refreshed, error_message: error, metadata: stats });
+    await finishRun(sql, run.id, { rows_scanned: stats.scanned, rows_updated: stats.refreshed, error_message: error, metadata: stats, strict: hosted });
     console.log(JSON.stringify(stats));
     if (error) process.exitCode = 1;
   } catch (error) {

@@ -55,12 +55,13 @@ export async function assessMaintenance(job, { adaptiveRequested, receipt, liveP
   }
 }
 
-async function probeDatabase() {
+export async function probeDatabase() {
   const sql = connectDb('maintenance-pressure');
   try {
     return await sql.begin('read only', async tx => {
       await tx`SET LOCAL statement_timeout = '1200ms'`;
       await tx`SET LOCAL lock_timeout = '250ms'`;
+      await tx`SET LOCAL transaction_timeout = '4500ms'`;
       const [health] = await tx`
         SELECT EXISTS (
           SELECT 1 FROM public.scheduler_runs WHERE started_at > now() - interval '2 hours'
