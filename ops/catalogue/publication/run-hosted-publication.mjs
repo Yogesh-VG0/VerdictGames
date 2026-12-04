@@ -435,7 +435,15 @@ try {
   const result = await run(process.env);
   console.log(JSON.stringify(result));
   if (["renewal-candidate-prepared", "static-provider-candidate-prepared"].includes(result.outcome)) {
-    console.log(JSON.stringify(await run(process.env, false)));
+    const transition = await run(process.env, false);
+    console.log(JSON.stringify(transition));
+    // Static promotion advances the certificate. Rebuild the Browse pointer
+    // under the new certificate so Search, Compare and activity can follow it.
+    if (result.outcome === "static-provider-candidate-prepared" &&
+        ["accepted", "reconciled", "already-accepted"].includes(transition.outcome) &&
+        process.env.CATALOGUE_HOSTED_BROWSE_ENABLED === "true") {
+      console.log(JSON.stringify(await run({ ...process.env, CATALOGUE_PUBLISHER_MODE: "publish-browse" }, false)));
+    }
   }
 } catch (error) {
   // Provider errors can carry request details. Keep hosted logs to the reviewed

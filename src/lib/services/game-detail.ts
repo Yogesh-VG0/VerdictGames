@@ -26,7 +26,7 @@ import type { GameRow } from "@/lib/supabase/types";
 import {isPublicSafeGame,isPublicSafeRawgGame} from '@/lib/utils/publicSafety';
 import type { Game } from "@/lib/types";
 import { normalizePlatforms } from "@/lib/utils/platform";
-import { readPublishedGameIgdb } from "@/lib/services/edge-prepared-browse";
+import { canRefreshPublishedIgdb, readPublishedGameIgdb } from "@/lib/services/edge-prepared-browse";
 
 export const GAME_DETAIL_REVALIDATE_SECONDS = 3600;
 export const GAME_DETAIL_API_CACHE_CONTROL = `s-maxage=${GAME_DETAIL_REVALIDATE_SECONDS}, stale-while-revalidate=300`;
@@ -82,6 +82,7 @@ export type GameDetailLookupResult =
       blockedRequestedSlug: boolean;
       redirectSlug: string | null;
       publishedRating?: boolean;
+      refreshableRating?: boolean;
     }
   | {
       status: "not-found";
@@ -427,6 +428,7 @@ async function loadGameDetailUncached(args: {
         blockedRequestedSlug,
         redirectSlug,
         ...(row !== record.row && { publishedRating: true }),
+        ...(canRefreshPublishedIgdb(record.row) && { refreshableRating: true }),
       };
     }
   }
@@ -485,6 +487,7 @@ async function loadGameDetailUncached(args: {
     blockedRequestedSlug,
     redirectSlug,
     ...(row !== record.row && { publishedRating: true }),
+    ...(canRefreshPublishedIgdb(record.row) && { refreshableRating: true }),
   };
 }
 
