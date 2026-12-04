@@ -37,6 +37,14 @@ test("qualification reads current canonical, alias and provider ownership before
   assert.match(sql.executed.at(-1), /public.game_sources/);
   const conflict = await prepareIdentityEvidence(readOnly(true), candidate, record, rawg, steam, checks);
   assert.equal(conflict, null);
+  const chartMismatch = await prepareHostedDiscoveryIdentity(readOnly(false), { ...candidate, expectedSteamId: 3 }, {
+    hasCapacity: () => true,
+    readRawg: async path => path.endsWith("/stores") ? {
+      results: [{ store_id: 1, url: "https://store.steampowered.com/app/2/" }],
+    } : { ...rawg, name: candidate.title },
+    readStore: () => assert.fail("A different app must not replace the chart candidate"),
+  });
+  assert.equal(chartMismatch, null);
 });
 
 test("a different edition, content-policy failure or stale proposed candidate stops qualification", async () => {

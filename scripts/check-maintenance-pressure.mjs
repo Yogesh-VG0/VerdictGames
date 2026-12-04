@@ -55,12 +55,13 @@ export async function assessMaintenance(job, { adaptiveRequested, receipt, liveP
   }
 }
 
-async function probeDatabase() {
+export async function probeDatabase() {
   const sql = connectDb('maintenance-pressure');
   try {
     return await sql.begin('read only', async tx => {
       await tx`SET LOCAL statement_timeout = '1200ms'`;
       await tx`SET LOCAL lock_timeout = '250ms'`;
+      await tx`SET LOCAL transaction_timeout = '4500ms'`;
       const [health] = await tx`
         SELECT EXISTS (
           SELECT 1 FROM public.scheduler_runs WHERE started_at > now() - interval '2 hours'
@@ -81,7 +82,10 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   const job = process.argv[2];
   const adaptiveRequested = process.env.CATALOGUE_ADAPTIVE_STEAM_ENABLED === 'true';
   const batchWritesRequested = process.env.CATALOGUE_STEAM_BATCH_WRITES_ENABLED === 'true';
-  const verdict = await assessMaintenance(job, {
+  const boundedCuration = job === 'seed-curated-lists' && /^[a-z0-9-]{1,80}$/.test(process.env.CURATED_LIST ?? '');
+  const verdict = boundedCuration
+    ? { runJob: await probeDatabase().catch(() => false), adaptive: false }
+    : await assessMaintenance(job, {
     adaptiveRequested: adaptiveRequested || batchWritesRequested,
     receipt: process.env.CATALOGUE_HOST_PRESSURE_RECEIPT,
     livePaging: () => checkLivePaging(process.env.SUPABASE_METRICS_API_KEY),

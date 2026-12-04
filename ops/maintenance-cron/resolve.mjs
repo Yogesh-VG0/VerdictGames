@@ -27,6 +27,11 @@ export async function resolveMaintenance(env, event, now = Date.now(), lookupRun
         !allowedJobs.has(event.inputs?.job)) {
       return { reason: "Manual dispatch is restricted to an authorized operator and a known job." };
     }
+    if (event.inputs.curated_list) {
+      return event.inputs.job === "seed-curated-lists" && env.CATALOGUE_BOUNDED_CURATION === "true" &&
+        env.GITHUB_RUN_ATTEMPT === "1" && /^[a-z0-9-]{1,80}$/.test(event.inputs.curated_list)
+        ? { job: "seed-curated-lists" } : { reason: "The requested bounded curated edit is not authorized." };
+    }
     if (!publicationAllows(env, event.inputs.job)) {
       return { reason: "This job requires the controlled catalogue publication window." };
     }
@@ -42,7 +47,7 @@ export async function resolveMaintenance(env, event, now = Date.now(), lookupRun
   let recoverySlot;
   if (dispatch && mode === "external_cron") {
     if (!/^\d+$/.test(schedulerId) || actor !== schedulerId || (event.inputs?.job && event.inputs.job !== "automatic-slot") ||
-        (event.inputs?.review_limit && event.inputs.review_limit !== "25") ||
+        (event.inputs?.review_limit && event.inputs.review_limit !== "25") || event.inputs?.curated_list ||
         env.GITHUB_TRIGGERING_ACTOR !== env.GITHUB_ACTOR) {
       return { reason: "External dispatch credentials or inputs are invalid." };
     }
