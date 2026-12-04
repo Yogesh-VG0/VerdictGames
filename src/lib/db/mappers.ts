@@ -16,6 +16,7 @@ import { normalizePlatforms } from "../utils/platform";
 import {hasUnreleasedStatus,hasKnownFullRelease} from '../utils/release-status';
 import {getPlayerGrowthEvidence} from '../utils/trending';
 import { resolveReleaseTiming } from '../utils/release-timing';
+import { steamReviewSummaryForApp } from '../external/steam-review-summary.mjs';
 
 /**
  * Regenerate verdict summary from display score + title + genres.
@@ -273,6 +274,9 @@ export function mapGameRowAt(row: GameRow, observedNow: number): Game {
     websiteUrl: row.website_url ?? undefined,
     redditUrl: row.reddit_url ?? undefined,
     steamRatingLabel: row.steam_rating_label ?? undefined,
+    steamReviewSummary: steamReviewSummaryForApp(
+      (row as GameRow & { steam_review_summary?: unknown }).steam_review_summary, row.steam_app_id, observedNow,
+    ) ?? undefined,
     rawgMetacritic: row.rawg_metacritic ?? undefined,
     rawgRating: row.rawg_rating ?? undefined,
     scoreSource: row.score_source ?? undefined,

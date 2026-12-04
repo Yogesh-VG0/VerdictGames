@@ -33,15 +33,16 @@ export async function refreshReviewBatch(sql, { limit = 50, pauseMs = 1000, host
     const after = `${seed.slice(0, 8)}-${seed.slice(8, 12)}-${seed.slice(12, 16)}-${seed.slice(16, 20)}-${seed.slice(20, 32)}`;
     // Limit the primary-key walk before the join and due-state filter.
     // A sparse page defers to the next rotating slot.
-    return tx`
-      WITH candidate AS MATERIALIZED (
-        SELECT id, steam_app_id FROM public.games WHERE id >= ${after}::uuid ORDER BY id LIMIT 32
-      )
-      SELECT candidate.id, candidate.steam_app_id FROM candidate
-      LEFT JOIN public.steam_review_refresh_state state ON state.game_id=candidate.id
-      WHERE candidate.steam_app_id > 0 AND (state.next_attempt_at IS NULL OR state.next_attempt_at <= now())
-      ORDER BY candidate.id LIMIT 1
-    `;
+    await tx`SET LOCAL ROLE anon`;
+    const candidates = await tx`SELECT id, slug, steam_app_id FROM public.games
+      WHERE id >= ${after}::uuid ORDER BY id LIMIT 32`;
+    await tx`RESET ROLE`;
+    const eligible = candidates.filter(game => game.steam_app_id > 0);
+    if (!eligible.length) return [];
+    const waiting = await tx`SELECT game_id FROM public.steam_review_refresh_state
+      WHERE game_id=ANY(${eligible.map(game => game.id)}::uuid[]) AND next_attempt_at>now()`;
+    const deferred = new Set(waiting.map(row => row.game_id));
+    return eligible.filter(game => !deferred.has(game.id)).slice(0, 1);
   }) : await select(sql);
   const stats = { scanned: 0, refreshed: 0, failed: 0, deletedReviews: 0, writtenReviews: 0, failureReasons: {} };
   for (const game of games) {
@@ -76,6 +77,10 @@ export async function refreshReviewBatch(sql, { limit = 50, pauseMs = 1000, host
           const [sameGame] = await tx`SELECT id FROM public.games WHERE id = ${game.id}
             AND steam_app_id = ${game.steam_app_id} FOR SHARE`;
           if (!sameGame) return null;
+          await tx`SET LOCAL ROLE anon`;
+          const [visible] = await tx`SELECT id FROM public.games WHERE id=${game.id} AND NOT is_adult`;
+          await tx`RESET ROLE`;
+          if (!visible) return null;
         }
         const removed = await tx`DELETE FROM public.steam_reviews
           WHERE game_id = ${game.id} AND recommendation_id <> ALL(${reviews.map(review => review.recommendation_id)}::text[])`;
@@ -91,6 +96,7 @@ export async function refreshReviewBatch(sql, { limit = 50, pauseMs = 1000, host
       stats.deletedReviews += persisted.deleted;
       stats.writtenReviews += persisted.written;
       stats.refreshed++;
+      if (hosted) stats.lastRefresh = { slug: game.slug, fetchedAt };
     } catch (error) {
       // Do not issue another database write to record a capacity failure.
       // Leave the durable refresh marker and last good snapshot unchanged.
@@ -128,7 +134,8 @@ async function main() {
     const hosted = process.argv.includes('--hosted-bounded');
     const stats = await refreshReviewBatch(sql, { limit: Math.max(1, Math.min(25, requestedLimit)), hosted });
     const error = stats.failed ? `${stats.failed} Steam refreshes failed; remaining work deferred` : null;
-    await finishRun(sql, run.id, { rows_scanned: stats.scanned, rows_updated: stats.refreshed, error_message: error, metadata: stats, strict: hosted });
+    await finishRun(sql, run.id, { rows_scanned: stats.scanned, rows_updated: stats.refreshed, error_message: error,
+      outcome: hosted && !error && !stats.refreshed ? 'deferred' : undefined, metadata: stats, strict: hosted });
     console.log(JSON.stringify(stats));
     if (error) process.exitCode = 1;
   } catch (error) {

@@ -29,8 +29,14 @@ export async function resolveMaintenance(env, event, now = Date.now(), lookupRun
     }
     if (event.inputs.curated_list) {
       return event.inputs.job === "seed-curated-lists" && env.CATALOGUE_BOUNDED_CURATION === "true" &&
-        env.GITHUB_RUN_ATTEMPT === "1" && /^[a-z0-9-]{1,80}$/.test(event.inputs.curated_list)
+        env.GITHUB_RUN_ATTEMPT === "1" && /^[a-z0-9-]{1,80}$/.test(event.inputs.curated_list) &&
+        (!event.inputs.curated_entries || /^[a-z0-9-]{1,100}:[1-9]\d{0,9}(?:,[a-z0-9-]{1,100}:[1-9]\d{0,9}){0,3}$/.test(event.inputs.curated_entries))
         ? { job: "seed-curated-lists" } : { reason: "The requested bounded curated edit is not authorized." };
+    }
+    if (event.inputs.curated_entries) return { reason: "Reviewed placements require a managed list." };
+    if (event.inputs.job === "refresh-steam-reviews" && event.inputs.review_limit === "1" &&
+        env.CATALOGUE_BOUNDED_STEAM_REVIEWS === "true" && env.GITHUB_RUN_ATTEMPT === "1") {
+      return { job: "refresh-steam-reviews" };
     }
     if (!publicationAllows(env, event.inputs.job)) {
       return { reason: "This job requires the controlled catalogue publication window." };
@@ -47,7 +53,7 @@ export async function resolveMaintenance(env, event, now = Date.now(), lookupRun
   let recoverySlot;
   if (dispatch && mode === "external_cron") {
     if (!/^\d+$/.test(schedulerId) || actor !== schedulerId || (event.inputs?.job && event.inputs.job !== "automatic-slot") ||
-        (event.inputs?.review_limit && event.inputs.review_limit !== "25") || event.inputs?.curated_list ||
+        (event.inputs?.review_limit && event.inputs.review_limit !== "25") || event.inputs?.curated_list || event.inputs?.curated_entries ||
         env.GITHUB_TRIGGERING_ACTOR !== env.GITHUB_ACTOR) {
       return { reason: "External dispatch credentials or inputs are invalid." };
     }

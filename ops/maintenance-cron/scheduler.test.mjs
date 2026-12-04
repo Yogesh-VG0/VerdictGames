@@ -141,6 +141,14 @@ test("enforces source ownership, external identity and age, and manual authoriza
   assert.equal((await resolveMaintenance(scoped, curated, now)).job, "seed-curated-lists");
   assert.equal((await resolveMaintenance({ ...scoped, GITHUB_RUN_ATTEMPT: "2" }, curated, now)).job, undefined);
   assert.equal((await resolveMaintenance(external, dispatch({ curated_list: "best-indie-under-20-hours" }), now)).job, undefined);
+  const reviewed = { inputs: { ...curated.inputs, curated_entries: "fixture:123,other:456" } };
+  assert.equal((await resolveMaintenance(scoped, reviewed, now)).job, "seed-curated-lists");
+  assert.equal((await resolveMaintenance(scoped, { inputs: { ...reviewed.inputs, curated_entries: "fixture:0" } }, now)).job, undefined);
+  const excerpts = { inputs: { mode: "manual", job: "refresh-steam-reviews", review_limit: "1" } };
+  const steam = { ...scoped, CATALOGUE_BOUNDED_STEAM_REVIEWS: "true" };
+  assert.equal((await resolveMaintenance(steam, excerpts, now)).job, "refresh-steam-reviews");
+  assert.equal((await resolveMaintenance({ ...steam, GITHUB_RUN_ATTEMPT: "2" }, excerpts, now)).job, undefined);
+  assert.equal((await resolveMaintenance(steam, { inputs: { ...excerpts.inputs, review_limit: "2" } }, now)).job, undefined);
 });
 
 test("Worker stays dormant and makes bounded dispatch attempts", async () => {

@@ -2,9 +2,11 @@ import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';
 import test from 'node:test';
 import { qualifiedRawgMetadata, planMissingProviderMetadata } from './provider-metadata-fields.mjs';
-import { applyMetadataReceipt, bindMetadataAssets, makeMetadataCandidate, revalidateMetadataCanaries,
+import { applyMetadataReceipt, bindMetadataAssets, findProviderMetadata, makeMetadataCandidate, revalidateMetadataCanaries,
   verifyMetadataReceipt } from './provider-metadata-generation.mjs';
 import { migrationDigest } from './reconcile-current-data.mjs';
+import { catalogueRows, schema, statements, placeholders } from '../database/catalogue-d1.mjs';
+import { createSearchSource, searchSourceInsert, searchSourceSchema } from '../database/search-source-index.mjs';
 
 const id = '30000000-0000-4000-8000-000000000001';
 const photo = 'https://media.rawg.io/media/screenshots/test.jpg';
@@ -53,6 +55,86 @@ function sqliteFixture(detail, recordedAt) {
   };
   return { sql, d1 };
 }
+
+test('a certified cross-year full release moves the year facet and retains existing Search tokens', async () => {
+  const now = Date.parse('2026-12-04T12:00:00Z');
+  const incumbent = { ...old, release_status: 'early_access', is_provisional: true, verdict_label: 'COMING SOON',
+    title: 'Fixture Game', developer: 'Fixture Studio', publisher: 'Fixture Games', tags: ['Early Access'],
+    platforms: ['Android'], genres: ['Puzzle'], cover_image: photo, screenshots: [photo], description: summary };
+  const authoritative = { ...incumbent, release_date: '2025-02-06', release_status: 'released',
+    is_provisional: false, verdict_label: 'VERDICT READY' };
+  const fields = { rawg_release_date: authoritative.release_date };
+  const patch = planMissingProviderMetadata(incumbent, authoritative, fields, 100, true, now);
+  assert.deepEqual(patch, { release_date: '2025-02-06', release_status: 'released', is_provisional: false, verdict_label: 'VERDICT READY' });
+  assert.deepEqual(planMissingProviderMetadata(incumbent, { ...authoritative, is_provisional: true }, fields, 100, true, now), {});
+  const fixture = sqliteFixture(incumbent, now - 20_000);
+  const { sql } = fixture;
+  sql.exec('DROP TABLE game; DROP TABLE search_source; ' + [...schema, ...searchSourceSchema].join('; '));
+  const [row] = [...catalogueRows([incumbent])];
+  sql.prepare(statements.game + ' ' + placeholders(row.game)).run(...row.game);
+  for (const facet of row.facets) sql.prepare(statements.facets + ' ' + placeholders(facet)).run(...facet);
+  const search = createSearchSource([incumbent], [{ game_id: id, store: 'google_play', is_verified: true }]);
+  sql.prepare(searchSourceInsert.source).run(...search.source[0]);
+  sql.prepare(searchSourceInsert.texts).run(...search.texts[0]);
+  sql.prepare('UPDATE catalogue_provider_evidence SET fields=?').run(JSON.stringify(fields));
+  const active = { generation: '4'.repeat(64), sourceControlsSha256: '5'.repeat(64), projectionSha256: '6'.repeat(64),
+    sitemapSha256: '2'.repeat(64), routingVersion: 'dpl_fixture', expiresAt: now + 86_400_000, epoch: 1 };
+  const baseline = { 'game/fixture-game.html': '1'.repeat(64), 'developers/fixture-studio.html': '6'.repeat(64),
+    'sitemap-catalogue.xml': active.sitemapSha256 };
+  active.assetSha256 = migrationDigest(baseline);
+  const refresh = { kind: 'rawg-metadata', baseGeneration: active.generation, id, slug: old.slug, providerId: 100,
+    observedAt: now - 20_000, sourceSha256: migrationDigest(authoritative), evidenceSha256: migrationDigest(fields), patch,
+    releaseCorrections: true, previousYear: '2024', studio: 'fixture-studio' };
+  const { plan, release } = bindMetadataAssets({ active, refresh, baseline,
+    hashes: { ...baseline, 'game/fixture-game.html': '3'.repeat(64) }, state: { epoch: 1, pending: 0, denied: [] } });
+  const candidate = { active, successor: release, plan, denied: [], until: now + 60_000,
+    canaries: { changedDocuments: plan.manifest.providerMetadata.documents } };
+  const sourceStub = { begin: async (_, read) => read(Object.assign(async () => [authoritative], {
+    unsafe: () => ({ simple: async () => {} }),
+  })) };
+  await applyMetadataReceipt(fixture.d1, sourceStub, candidate, async budget => {
+    assert.equal(budget.writes, 256);
+    return { ...budget, rows: budget.writes, deadline: now + 1_000 };
+  }, () => now);
+  assert.equal((await verifyMetadataReceipt(fixture.d1, sourceStub, candidate, () => now)).applied, true);
+  const match = q => Boolean(sql.prepare('SELECT rowid FROM search_text WHERE search_text MATCH ?').get(q));
+  assert.equal(match('facets : "|y:2024|"'), false);
+  assert.equal(match('facets : "|y:2025|" AND facets : "|mobile:Android|" AND title : "fixture"'), true);
+  const rowAfter = JSON.parse(sql.prepare('SELECT detail FROM game WHERE id=?').get(id).detail);
+  assert.equal(rowAfter.review_count, incumbent.review_count);
+  assert.equal(rowAfter.score, incumbent.score);
+  assert.equal(JSON.parse(sql.prepare('SELECT evidence FROM search_source').get().evidence).is_provisional, false);
+  sql.close();
+});
+
+test('a Steam aggregate is a signed provider field, separate from canonical scoring', async () => {
+  const now = Date.parse('2026-12-04T12:00:00Z');
+  const detail = { ...old, steam_app_id: 570, user_score: 93, review_count: 43 };
+  const fields = { steam_review_summary: { scope: 'all-languages', purchase: 'steam', total: 150, positive: 120, negative: 30, label: 'Very Positive' } };
+  const fixture = sqliteFixture(detail, now - 20_000);
+  fixture.sql.prepare("UPDATE catalogue_provider_evidence SET fields=?,provider='steam',provider_id=570").run(JSON.stringify(fields));
+  const source = { begin: async (_, read) => read(Object.assign(async () => [detail], { unsafe: () => ({ simple: async () => {} }) })) };
+  const baseline = { 'game/fixture-game.html': '1'.repeat(64), 'sitemap-catalogue.xml': '2'.repeat(64) };
+  const active = { generation: '4'.repeat(64), sourceControlsSha256: '5'.repeat(64), projectionSha256: '6'.repeat(64),
+    assetSha256: migrationDigest(baseline), sitemapSha256: baseline['sitemap-catalogue.xml'],
+    routingVersion: 'dpl_fixture', expiresAt: now + 86_400_000, epoch: 1 };
+  const state = { epoch: 1, pending: 0, denied: [] };
+  const change = await findProviderMetadata({ db: fixture.d1, sql: source, active, state, now, steamEnabled: true });
+  assert.equal(change.refresh.kind, 'steam-reviews');
+  assert.deepEqual(Object.keys(change.refresh.patch), ['steam_review_summary']);
+  const { plan, release } = bindMetadataAssets({ active, refresh: change.refresh, baseline,
+    hashes: { ...baseline, 'game/fixture-game.html': '3'.repeat(64) }, state });
+  const candidate = { active, successor: release, plan, denied: [], until: now + 60_000,
+    canaries: { changedDocuments: plan.manifest.providerMetadata.documents } };
+  await applyMetadataReceipt(fixture.d1, source, candidate,
+    async budget => ({ ...budget, rows: budget.writes, deadline: now + 1_000 }), () => now);
+  const published = JSON.parse(fixture.sql.prepare('SELECT detail FROM game WHERE id=?').get(id).detail);
+  assert.equal(published.steam_review_summary.total, 150);
+  assert.equal(published.user_score, 93);
+  assert.equal(published.review_count, 43);
+  assert.equal(published.score, 88);
+  fixture.sql.close();
+});
 
 test('a certified metadata generation atomically changes the public projection and verifies its exact receipt', async () => {
   const now = Date.parse('2026-12-04T12:00:00Z');

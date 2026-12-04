@@ -250,7 +250,7 @@ async function recoverHostedStaticProvider({ active, activeCheckpoint, current, 
       draft.routingVersion !== active.routingVersion || draft.generation !== binding("PUBLIC_CATALOGUE_GENERATION") ||
       clock() < draft.from || clock() >= draft.until) return null;
   if (draft.refresh.kind === 'discovery') return null;
-  if (draft.refresh.kind === 'rawg-metadata') {
+  if (['rawg-metadata', 'steam-reviews'].includes(draft.refresh.kind)) {
     if (!source) return null;
     const prepared = bindMetadataAssets({ active, baseline: activeCheckpoint.hashes, hashes: checkpoint.hashes,
       refresh: draft.refresh, state });
@@ -278,7 +278,8 @@ async function recoverHostedStaticProvider({ active, activeCheckpoint, current, 
 }
 
 export async function prepareHostedStaticProvider({ current, id, control, catalogue, ledger, hold, cloud, config,
-  readToken, writeToken, key, routingVersion, verifyActive, apply, source, browser, send = fetch, clock = Date.now }) {
+  readToken, writeToken, key, routingVersion, verifyActive, apply, source, browser, steamEnabled, releaseCorrections,
+  send = fetch, clock = Date.now }) {
   const now = clock();
   const active = { ...current.successor, routingVersion };
   if (current.source.kind !== "frozen-projection" || active.expiresAt - now <= stageWindow) return null;
@@ -302,7 +303,7 @@ export async function prepareHostedStaticProvider({ current, id, control, catalo
     return apply ? recovered : { outcome: "static-provider-upload-recovery-verified", change: true,
       generation: recovered.candidate.successor.generation };
   }
-  const metadata = source && await findProviderMetadata({ db: catalogue, sql: source, active, state, now });
+  const metadata = source && await findProviderMetadata({ db: catalogue, sql: source, active, state, now, steamEnabled, releaseCorrections });
   if (metadata) {
     await verifyActive(active);
     const bundle = await readActiveModule({ config, cloud, readToken, active, send });

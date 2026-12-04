@@ -33,6 +33,7 @@ export interface AppStoreResult {
   formattedPrice: string;
   trackViewUrl: string;        // App Store link
   primaryGenreName: string;
+  primaryGenreId?: number;
   genres: string[];
   contentAdvisoryRating: string;
   version: string;
@@ -173,6 +174,7 @@ function mapResult(r: Record<string, unknown>): AppStoreResult {
     formattedPrice: (r.formattedPrice as string) ?? "",
     trackViewUrl: (r.trackViewUrl as string) ?? "",
     primaryGenreName: (r.primaryGenreName as string) ?? "",
+    ...(typeof r.primaryGenreId === 'number' && { primaryGenreId: r.primaryGenreId }),
     genres: (r.genres as string[]) ?? [],
     contentAdvisoryRating: (r.contentAdvisoryRating as string) ?? "",
     version: (r.version as string) ?? "",
