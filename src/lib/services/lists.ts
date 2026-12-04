@@ -52,6 +52,7 @@ export async function readListSummaries(client: SupabaseClient<Database>, page: 
     const rows = (items || []).filter(item => item.list_id === list.id).map(item => games.get(item.game_id))
       .filter((row): row is GameRow => Boolean(row && passesCuratedListSelection(list as ListRow, row, annualListIds.has(list.id) ? annualEvidence.get(row.id) : undefined)));
     const visible = dedupePublicCanonicalRows(rows);
+    if (!privateScope && list.is_system_managed && !list.owner_id && visible.length === 0) return [];
     if (!privateScope && annualListIds.has(list.id) && visible.length < ANNUAL_LIST_TARGET) return [];
     return [{
       id: list.id, slug: list.slug, title: editorialListTitle(list), description: list.preview_text || list.description,
@@ -70,7 +71,7 @@ const readCachedPublicListSummaries = unstable_cache((page: number, ownerId: str
   page === 1 && !ownerId && kind === 'all'
     ? readPublicOverview()
     : readListSummaries(getPublicSupabase(), page, ownerId ?? undefined, false, kind),
-['public-list-summaries-v6'], { revalidate: 300, tags: ['public-lists'] });
+['public-list-summaries-v7'], { revalidate: 300, tags: ['public-lists'] });
 
 // Normalize defaults before building the key: SSR(1) and API(1,undefined,'all')
 // must not create independent entries and duplicate catalogue refreshes.

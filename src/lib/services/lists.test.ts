@@ -7,11 +7,11 @@ vi.mock('@/lib/utils/curatedLists', async (importOriginal) => ({
   passesCuratedListSelection: () => true,
 }));
 import { readListSummaries } from './lists';
-function client(errorTable = '') {
+function client(errorTable = '', empty = false, managed = true) {
   const calls: string[] = [];
   const rows: Record<string, unknown[]> = {
-    lists: [{id:'list',slug:'collection',title:'Collection',is_public:true,is_system_managed:true,tags:[]}],
-    list_items: Array.from({length:8},(_,i)=>({list_id:'list',game_id:String(i),position:i})),
+    lists: [{id:'list',slug:'collection',title:'Collection',is_public:true,is_system_managed:managed,tags:[]}],
+    list_items: Array.from({length:empty?0:8},(_,i)=>({list_id:'list',game_id:String(i),position:i})),
     games: Array.from({length:8},(_,i)=>({id:String(i),title:`Game ${i}`,slug:`game-${i}`,cover_image:`poster-${i}.jpg`,description:'A full long description should never travel to an overview.',tags:[],genres:[]})),
   };
   return { calls, db:{ from:(table:string) => {
@@ -31,6 +31,10 @@ describe('collection summary contracts',()=>{
     expect(result.items[0].games[0]).toEqual({id:'0',title:'Game 0',slug:'game-0',coverImage:'poster-0.jpg'});
     expect(calls).toEqual(['lists','list_items','games']);
     expect(JSON.stringify(result)).not.toContain('full long description');
+  });
+  it('omits unqualified managed promotion while keeping an empty personal list', async () => {
+    expect((await readListSummaries(client('', true).db, 1)).items).toEqual([]);
+    expect((await readListSummaries(client('', true, false).db, 1, 'owner', true)).items[0].gameCount).toBe(0);
   });
   it.each(['lists','list_items','games'])('propagates a failed %s read rather than caching an empty success',async table=>{
     await expect(readListSummaries(client(table).db,1)).rejects.toThrow('Unavailable');

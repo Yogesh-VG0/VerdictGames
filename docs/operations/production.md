@@ -50,6 +50,8 @@ For an exceptional managed-list repair, the authorized operator can run **Schedu
 
 The 4 December editorial review matched 32 proposed source titles and assessed 41 placements from the archived provider receipts. Twenty matched current eligibility and existing membership, 19 matched the placement rules and were absent, and two lacked the exact current provider mapping. That evidence can inform managed selection. Complete lists and user or editorial overrides must still pass the current publication checks before changing.
 
+On 4 December, the current Indie Under 20 Hours shortlist found no source records satisfying the playtime and other entry rules. The current archived Most Wanted 2026 page had no eligible upcoming entries, and the 2027 snapshot had fewer verified candidates than the annual publication target. Public listings omit an empty managed collection while retaining the editorial URL and underlying placements.
+
 ## Budgets and freshness
 
 | Resource | Operating rule |
