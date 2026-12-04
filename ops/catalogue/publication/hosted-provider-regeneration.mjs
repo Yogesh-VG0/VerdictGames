@@ -125,7 +125,8 @@ export async function refreshHostedProviders({ db, quota, hold, readFence, env, 
           OR coalesce(json_array_length(detail->'screenshots'),0)=0)
         AND NOT EXISTS(SELECT 1 FROM catalogue_provider_evidence e
           WHERE e.game_id=game.id AND e.provider='rawg' AND e.observed_at>?)
-      ORDER BY id>=? DESC,id LIMIT 4`).bind(start - 24 * hour, pivot).all()).results;
+      ORDER BY coalesce(unixepoch(detail->>'created_at'),0)>=? DESC,id>=? DESC,id LIMIT 4`)
+      .bind(start - 24 * hour, Math.floor((start - 24 * hour) / 1000), pivot).all()).results;
     const reserved = new Set(missing.map(row => row.id));
     // Metadata candidates receive their small RAWG budget without expanding the IGDB shard.
     inventory = [...missing.map(row => ({ ...row, igdb_id: null })),

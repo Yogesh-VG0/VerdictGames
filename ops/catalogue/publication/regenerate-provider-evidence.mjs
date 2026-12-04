@@ -29,7 +29,8 @@ export async function collectRegenerationEvidence(cohort, { env = process.env, r
       let screenshots = [];
       if (exactPublicEdition && row.needs_screenshots) {
         try {
-          const result = await rawg("/games/" + row.rawg_id + "/screenshots", { attempts: 1, timeoutMs: 5_000 });
+          const result = await rawg("/games/" + row.rawg_id + "/screenshots",
+            { params: { page_size: 8 }, attempts: 1, timeoutMs: 5_000 });
           if (Array.isArray(result.results)) screenshots = result.results.slice(0, 16);
         } catch {
           // Other exact metadata remains eligible when the gallery is unavailable.
