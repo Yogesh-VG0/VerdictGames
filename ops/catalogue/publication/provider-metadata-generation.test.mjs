@@ -2,7 +2,8 @@ import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';
 import test from 'node:test';
 import { qualifiedRawgMetadata, planMissingProviderMetadata } from './provider-metadata-fields.mjs';
-import { applyMetadataReceipt, bindMetadataAssets, verifyMetadataReceipt } from './provider-metadata-generation.mjs';
+import { applyMetadataReceipt, bindMetadataAssets, makeMetadataCandidate, revalidateMetadataCanaries,
+  verifyMetadataReceipt } from './provider-metadata-generation.mjs';
 import { migrationDigest } from './reconcile-current-data.mjs';
 
 const id = '30000000-0000-4000-8000-000000000001';
@@ -84,4 +85,32 @@ test('a certified metadata generation atomically changes the public projection a
   assert.deepEqual(row.published_metadata.screenshots.value, [photo]);
   assert.equal(row.published_metadata.release_date.value, source.release_date);
   fixture.sql.close();
+});
+
+test('a single-game update keeps a developer canary and can requalify the exact upload after Vercel deployment drift', () => {
+  const stage = 'dpl_initial';
+  const live = 'dpl_current';
+  const developerPath = '/developers/fixture-studio';
+  const developerDocument = developerPath.slice(1) + '.html';
+  const doc = { '/game/fixture-game': '1'.repeat(64) };
+  const before = { [developerDocument]: '2'.repeat(64) };
+  const after = { ...before, 'game/fixture-game.html': doc['/game/fixture-game'] };
+  const active = { routingVersion: stage, assetSha256: migrationDigest(before) };
+  const release = { routingVersion: stage, assetSha256: migrationDigest(after) };
+  const plan = { manifest: { artifacts: { vercel: migrationDigest(stage) },
+    providerMetadata: { refresh: { slug: 'fixture-game' }, documents: doc } } };
+  const current = { successor: active, canaries: { visible: [developerPath], denied: ['/game/withdrawn'] } };
+  const draft = makeMetadataCandidate({ plan, release, staged: {}, current, from: 1, until: 2 });
+  assert.deepEqual(draft.canaries.visible, ['/game/fixture-game', developerPath]);
+  const interrupted = { ...draft, canaries: { ...draft.canaries, visible: ['/game/fixture-game'] } };
+  const repaired = revalidateMetadataCanaries(interrupted, 'Fixture Studio', before, after, live);
+  assert.deepEqual(repaired.canaries.visible, draft.canaries.visible);
+  assert.deepEqual(repaired.canaries.changedDocuments, doc);
+  assert.equal(repaired.stagedRoutingVersion, stage);
+  assert.equal(repaired.active.routingVersion, live);
+  assert.equal(repaired.successor.routingVersion, live);
+  assert.equal(repaired.plan, draft.plan);
+  assert.throws(() => revalidateMetadataCanaries(interrupted, 'Unrelated Studio', before, after, live), /certified developer/);
+  assert.throws(() => revalidateMetadataCanaries(interrupted, 'Fixture Studio', before,
+    { ...after, [developerDocument]: '3'.repeat(64) }, live), /original certified Worker/);
 });

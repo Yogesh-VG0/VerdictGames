@@ -14,12 +14,12 @@ import { initialRenewalWindow, prepareInitialHostedRenewal } from "./bootstrap-h
 import { readPlayerWriterFence, runHostedPlayerObservations } from "./hosted-player-observations.mjs";
 import { createBrowseOrderReader, publishHostedBrowse } from './hosted-browse-generation.mjs';
 import { refreshHostedProviders } from './hosted-provider-regeneration.mjs';
-import { acceptStaticCheckpoint, prepareHostedStaticProvider } from "./hosted-static-provider.mjs";
+import { acceptStaticCheckpoint, prepareHostedStaticProvider, readHostedStaticCheckpoint } from "./hosted-static-provider.mjs";
 import { applyProviderStaticRating, providerStaticCandidate, verifyProviderStaticReceipt } from "./provider-static-generation.mjs";
 import { acceptDiscoverySource, materializeDiscoverySource, verifyDiscoveryPlan } from './prepare-discovery-release.mjs';
 import { publishDiscoveryIndexes } from './publish-discovery-indexes.mjs';
 import { prepareHostedDiscovery } from './hosted-discovery-release.mjs';
-import { applyMetadataReceipt, verifyMetadataReceipt } from './provider-metadata-generation.mjs';
+import { applyMetadataReceipt, revalidateMetadataCanaries, verifyMetadataReceipt } from './provider-metadata-generation.mjs';
 
 const workerName = "verdictgames-offline-scoped-preview";
 const sourceMaxMs = 5 * 60_000;
@@ -448,6 +448,38 @@ async function run(env, allowPreparation = true) {
       "The accepted catalogue or withdrawal fence changed before preparation");
       return routingVersion;
     }
+    if (mode === 'apply' && allowPreparation && kind === 'generation' && candidate.plan.manifest.providerMetadata &&
+        Date.now() < candidate.until && await cloud.readDeployment() === active.workerVersion) {
+      const routingProof = await routing();
+      if (routingProof.routingVersion !== active.routingVersion ||
+          !candidate.canaries.visible.some(path => path.startsWith('/developers/'))) {
+        phase = 'requalify exact inactive metadata publication';
+        const refresh = candidate.plan.manifest.providerMetadata.refresh;
+        const checkpointKey = Buffer.from(env.CATALOGUE_PUBLISHER_SIGNING_KEY ?? '', 'base64');
+        let previous, staged;
+        try {
+          [previous, staged] = await Promise.all([readHostedStaticCheckpoint(control, active.assetSha256, checkpointKey),
+            readHostedStaticCheckpoint(control, successor.assetSha256, checkpointKey)]);
+        } finally { checkpointKey.fill(0); }
+        assert.ok(previous && staged && await cloud.readLatestVersion() === successor.workerVersion,
+          'The signed inactive metadata version is no longer the only staged upload');
+        const game = await catalogue.prepare("SELECT detail->>'developer' AS developer FROM game WHERE id=? AND slug=?")
+          .bind(refresh.id, refresh.slug).first();
+        const repaired = revalidateMetadataCanaries(candidate, game?.developer, previous.hashes, staged.hashes, routingProof.routingVersion);
+        const probes = publicationCanaries(config, routingProof, { ...repaired.canaries, changedDocuments: {} });
+        discoverySql ??= await openDiscoverySource(config, env, true);
+        const [source, , ledgerProof, denials, visible, sitemap] = await Promise.all([
+          verifyPublicationSource(repaired, sql, control), verifyMetadataReceipt(catalogue, discoverySql, repaired),
+          cloud.readLedger(), probes.checkDenials(), probes.checkVisible(repaired.active), probes.checkSitemap(repaired.active),
+        ]);
+        assert.ok(source.restrictionsActive && ledgerProof.generation === active.generation &&
+          ledgerProof.manifestSha256 === active.generation && ledgerProof.epoch === active.epoch &&
+          ledgerProof.pending === 0 && denials && visible && sitemap,
+        'The production route and source checks did not requalify the exact staged metadata');
+        await enqueue(repaired, queued.signature);
+        return { outcome: 'metadata-candidate-revalidated', generation: repaired.successor.generation };
+      }
+    }
     if (mode === "apply" && allowPreparation && env.CATALOGUE_AUTO_RENEWAL === "true" &&
         await cloud.readDeployment() === successor.workerVersion) {
       phase = "recurring renewal preparation";
@@ -564,7 +596,8 @@ async function run(env, allowPreparation = true) {
 try {
   const result = await run(process.env);
   console.log(JSON.stringify(result));
-  if (["renewal-candidate-prepared", "static-provider-candidate-prepared", 'discovery-candidate-prepared'].includes(result.outcome)) {
+  if (["renewal-candidate-prepared", "static-provider-candidate-prepared", 'discovery-candidate-prepared',
+    'metadata-candidate-revalidated'].includes(result.outcome)) {
     const transition = await run({ ...process.env, CATALOGUE_PUBLISHER_MODE: 'apply' }, false);
     console.log(JSON.stringify(transition));
     // Static promotion advances the certificate. Rebuild the Browse pointer

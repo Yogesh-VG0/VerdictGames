@@ -139,16 +139,42 @@ export function bindMetadataAssets({ active, baseline, hashes, refresh, bundle, 
 
 export function makeMetadataCandidate({ plan, release, staged, current, from, until }) {
   const { refresh, documents } = plan.manifest.providerMetadata;
+  const visible = metadataRoutes(refresh);
+  if (visible.length === 1) {
+    const incumbent = current.canaries.visible.find(path => path.startsWith('/developers/'));
+    assert.ok(incumbent, 'Metadata releases require an incumbent developer canary');
+    visible.push(incumbent);
+  }
   return { kind: 'generation', plan, active: { ...current.successor, routingVersion: release.routingVersion },
     successor: { ...release, ...staged }, source: current.source, denied: current.denied, from, until,
-    canaries: { visible: metadataRoutes(refresh), denied: current.canaries.denied, changedDocuments: documents, runtime: true } };
+    canaries: { visible, denied: current.canaries.denied, changedDocuments: documents, runtime: true } };
+}
+
+export function revalidateMetadataCanaries(candidate, developer, activeAssets, stagedAssets, routingVersion) {
+  const stagedRoutingVersion = candidate.stagedRoutingVersion ?? candidate.active.routingVersion;
+  assert.ok(/^dpl_[a-zA-Z0-9]{6,}$/.test(routingVersion) && /^dpl_[a-zA-Z0-9]{6,}$/.test(stagedRoutingVersion) &&
+    candidate.plan.manifest.artifacts.vercel === migrationDigest(stagedRoutingVersion) &&
+    migrationDigest(activeAssets) === candidate.active.assetSha256 &&
+    migrationDigest(stagedAssets) === candidate.successor.assetSha256,
+  'Queued metadata must keep its original certified Worker and staged routing reference');
+  const visible = [...candidate.canaries.visible];
+  if (!visible.some(path => path.startsWith('/developers/'))) {
+    const studio = developerSlug(developer ?? '');
+    const path = '/developers/' + studio;
+    const document = path.slice(1) + '.html';
+    assert.ok(studio && !candidate.canaries.denied.includes(path) && sha.test(activeAssets[document] ?? '') &&
+      activeAssets[document] === stagedAssets[document], 'No unchanged, certified developer canary for the metadata repair');
+    visible.push(path);
+  }
+  return { ...candidate, stagedRoutingVersion, active: { ...candidate.active, routingVersion },
+    successor: { ...candidate.successor, routingVersion }, canaries: { ...candidate.canaries, visible } };
 }
 
 export async function verifyMetadataReceipt(db, sql, candidate, clock = Date.now) {
   const { active, successor, plan, canaries, denied } = candidate;
   const { refresh, documents } = plan.manifest.providerMetadata;
   assert.ok(refresh.baseGeneration === active.generation && migrationDigest(refresh) === plan.manifest.artifacts.d1 &&
-    plan.manifest.artifacts.vercel === migrationDigest(active.routingVersion) &&
+    plan.manifest.artifacts.vercel === migrationDigest(candidate.stagedRoutingVersion ?? active.routingVersion) &&
     successor.sitemapSha256 === active.sitemapSha256 && successor.projectionSha256 === active.projectionSha256 &&
     !denied.includes(refresh.id) && migrationDigest(canaries.changedDocuments) === migrationDigest(documents) &&
     clock() >= refresh.observedAt && clock() - refresh.observedAt < day,
