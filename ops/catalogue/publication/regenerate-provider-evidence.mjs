@@ -16,15 +16,16 @@ function exactTargets(cohort, key, limit) {
 
 export async function collectRegenerationEvidence(cohort, { env = process.env, rawg = rawgFetchJson,
   igdb = prepareIgdbPlaytime, igdbRatings = prepareIgdbRatings, steam = fetchSteamReviews,
-  clock = Date.now, ratingCoverage = false, includeRawg = true } = {}) {
+  clock = Date.now, ratingCoverage = false, includeRawg = true, steamRotation = 0 } = {}) {
   // One small RAWG rotation and one batched IGDB read keep provider usage
   // independent of catalogue size. Preserve exact IDs and date precision.
   const rawgTargets = includeRawg ? exactTargets(cohort, "rawg_id", 4) : [];
   const igdbTargets = exactTargets(cohort, "igdb_id", ratingCoverage ? 161 : 6);
   if (ratingCoverage && igdbTargets.length > 160) throw new Error('The hourly IGDB shard exceeds its admitted provider batch');
   const igdbRead = ratingCoverage ? igdbRatings : igdb;
-  const steamTarget = env.CATALOGUE_HOSTED_STEAM_AGGREGATES === 'true'
-    ? exactTargets(cohort, "steam_app_id", 1)[0] : null;
+  const steamTargets = env.CATALOGUE_HOSTED_STEAM_AGGREGATES === 'true'
+    ? exactTargets(cohort, "steam_app_id", cohort.length) : [];
+  const steamTarget = steamTargets.length ? steamTargets[steamRotation % steamTargets.length] : null;
   const [rawgBatch, igdbBatch, steamBatch] = await Promise.allSettled([
     env.RAWG_API_KEY ? Promise.allSettled(rawgTargets.map(async row => {
       const item = await rawg(`/games/${row.rawg_id}`, { attempts: 1, timeoutMs: 5_000 });

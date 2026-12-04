@@ -68,3 +68,21 @@ test('collects artwork evidence without an extra request only for the exact allo
   assert.equal(evidence.rawg[1].headerImage, undefined);
   assert.equal(evidence.rawg[1].slug, undefined);
 });
+
+test('rotates one all-language Steam request across exact, nonduplicate mappings', async () => {
+  const cohort = [101, 102, 102, 103].map((steam_app_id, index) => ({ id: String(index), steam_app_id }));
+  const calls = [];
+  for (const rotation of [0, 1, 2]) {
+    const evidence = await collectRegenerationEvidence(cohort, {
+      env: { CATALOGUE_HOSTED_STEAM_AGGREGATES: 'true' }, steamRotation: rotation, includeRawg: false,
+      steam: async (app, options) => {
+        calls.push(app);
+        assert.deepEqual(options, { languages: ['all'], limit: 1 });
+        return { query_summary: { total_reviews: 7, total_positive: 6, total_negative: 1, review_score_desc: 'Positive' } };
+      },
+    });
+    assert.equal(evidence.steam.length, 1);
+    assert.equal(evidence.steam[0].summary.total, 7);
+  }
+  assert.deepEqual(calls, [101, 103, 101]);
+});
