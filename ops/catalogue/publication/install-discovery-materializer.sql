@@ -5,6 +5,8 @@ SET LOCAL lock_timeout = '250ms';
 SET LOCAL statement_timeout = '1500ms';
 SET LOCAL transaction_timeout = '4500ms';
 SET LOCAL search_path = pg_catalog;
+-- Supabase's database owner is a role creator, without superuser privileges.
+SET LOCAL createrole_self_grant = 'set';
 
 CREATE ROLE catalogue_discovery_materializer NOLOGIN NOINHERIT;
 GRANT USAGE ON SCHEMA public, catalogue_mutation TO catalogue_discovery_materializer;
@@ -166,4 +168,5 @@ REVOKE ALL ON FUNCTION catalogue_mutation.materialize_discovery_identity(uuid,uu
   catalogue_mutation.accept_discovery_identity(uuid,uuid,text) FROM PUBLIC, anon, authenticated, service_role;
 GRANT EXECUTE ON FUNCTION catalogue_mutation.materialize_discovery_identity(uuid,uuid,text),
   catalogue_mutation.accept_discovery_identity(uuid,uuid,text) TO postgres;
+REVOKE SET OPTION FOR catalogue_discovery_materializer FROM postgres;
 COMMIT;
