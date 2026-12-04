@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { migrationDigest } from './reconcile-current-data.mjs';
 import { collectRegenerationEvidence } from './regenerate-provider-evidence.mjs';
+import { selectLandscapeArtwork } from '../../../src/lib/utils/artwork-policy.mjs';
 
 const hour = 3_600_000;
 const freshness = 7 * 24 * hour;
@@ -17,6 +18,19 @@ function rating(value, max) {
   return typeof value === 'number' && Number.isFinite(value) && value > 0 && value <= max;
 }
 
+function rawgMetadataEvidence(rawg, slug) {
+  if (rawg.slug !== slug) return {};
+  const rawDate = rawg.released;
+  const date = /^\d{4}-\d{2}-\d{2}$/.test(rawDate ?? '') ? new Date(rawDate + 'T00:00:00Z') : null;
+  const release = rawg.tba !== true && date && Number.isFinite(date.valueOf()) && date.toISOString().slice(0, 10) === rawDate;
+  const image = selectLandscapeArtwork({ rawg: { background_image: rawg.headerImage } });
+  return {
+    ...(typeof rawg.tba === 'boolean' && { rawg_tba: rawg.tba }),
+    ...(release && { rawg_release_date: rawDate }),
+    ...(image && { rawg_header_image: image }),
+  };
+}
+
 export function providerRatingEvidence(cohort, evidence, now) {
   const targets = new Map(cohort.map(row => [row.id, row]));
   const rows = [];
@@ -28,6 +42,7 @@ export function providerRatingEvidence(cohort, evidence, now) {
     const fields = {
       ...(rating(rawg.rating, 5) && Number.isSafeInteger(rawg.ratingCount) && rawg.ratingCount > 0 && { rawg_rating: rawg.rating }),
       ...(rating(rawg.metacritic, 100) && { rawg_metacritic: rawg.metacritic }),
+      ...rawgMetadataEvidence(rawg, target.slug),
     };
     if (Object.keys(fields).length) rows.push({ id: target.id, provider: 'rawg', providerId: rawg.rawgId, observedAt, fields });
   }

@@ -45,3 +45,20 @@ test('stages at most one durable provider sample per six-hour slot', async t => 
   assert.equal((await refreshHostedProviders({ ...input, apply: true })).outcome, 'provider-generation-current');
   assert.equal(calls, 2);
 });
+
+test('retains exact RAWG metadata separately from published releases and artwork', () => {
+  const headerImage = 'https://media.rawg.io/media/games/123/valid.webp';
+  const rawg = { ...evidence.rawg[0], slug: game.slug, released: '2026-12-03', tba: false, headerImage };
+  const [row] = providerRatingEvidence([game], { rawg: [rawg], igdb: [] }, now);
+  assert.deepEqual(row.fields, { rawg_rating: 4.5, rawg_tba: false, rawg_release_date: '2026-12-03', rawg_header_image: headerImage });
+  const published = { ...game, release_date: '2020-09-17', header_image: 'reviewed' };
+  assert.deepEqual(applyProviderRatings(published, [{ game_id: game.id, provider: row.provider,
+    provider_id: row.providerId, observed_at: row.observedAt, fields: JSON.stringify(row.fields) }], now),
+  { ...published, rawg_rating: 4.5 });
+
+  const [unsupported] = providerRatingEvidence([game], { rawg: [{ ...rawg, released: '2026-02-31',
+    headerImage: 'https://unknown.example/media/games/123/valid.webp' }], igdb: [] }, now);
+  assert.deepEqual(unsupported.fields, { rawg_rating: 4.5, rawg_tba: false });
+  assert.deepEqual(providerRatingEvidence([game], { rawg: [{ ...rawg, slug: 'other-edition' }], igdb: [] }, now)[0].fields,
+    { rawg_rating: 4.5 });
+});

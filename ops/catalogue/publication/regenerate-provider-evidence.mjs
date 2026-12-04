@@ -1,5 +1,7 @@
 import { prepareIgdbPlaytime, prepareIgdbRatings } from "../../igdb-evidence/collector.mjs";
 import { rawgFetchJson } from "../../../scripts/lib/rawg-client.mjs";
+import { isPublicRawgContentAllowed } from "../../../src/lib/utils/public-safety.mjs";
+import { selectLandscapeArtwork } from "../../../src/lib/utils/artwork-policy.mjs";
 
 function exactTargets(cohort, key, limit) {
   const mapped = cohort.map(row => ({ ...row, [key]: Number(row[key]) }))
@@ -21,8 +23,11 @@ export async function collectRegenerationEvidence(cohort, { env = process.env, r
     env.RAWG_API_KEY ? Promise.allSettled(rawgTargets.map(async row => {
       const item = await rawg(`/games/${row.rawg_id}`, { attempts: 1, timeoutMs: 5_000 });
       if (item.id !== row.rawg_id) throw new Error("RAWG did not return the requested identity");
+      const exactPublicEdition = item.slug === row.slug && isPublicRawgContentAllowed(item);
+      const headerImage = exactPublicEdition ? selectLandscapeArtwork({ rawg: item }) : "";
       return { id: row.id, rawgId: row.rawg_id, observedAt: new Date(clock()).toISOString(),
-        released: item.released, tba: item.tba, rating: item.rating, ratingCount: item.ratings_count, metacritic: item.metacritic };
+        released: item.released, tba: item.tba, rating: item.rating, ratingCount: item.ratings_count, metacritic: item.metacritic,
+        ...(exactPublicEdition && { slug: row.slug }), ...(headerImage && { headerImage }) };
     })) : [],
     env.TWITCH_CLIENT_ID && env.TWITCH_CLIENT_SECRET && igdbTargets.length ? igdbRead({ games: igdbTargets,
       slugs: igdbTargets.map(row => row.slug), withMetadata: true,
