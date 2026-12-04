@@ -21,7 +21,7 @@ UTC is authoritative. The Cloudflare trigger checks its ownership plan each tick
 | UTC slots | Job and persistence |
 | --- | --- |
 | 00:17 and 12:17 | Trending and Steam activity refresh in Supabase. |
-| Minute 13 during hours 01–11 and 13–23 | Steam player counts in Supabase, then signed publication reconciliation or expiry-only renewal when eligible. |
+| Minute 13 during hours 01–11 and 13–23 | Steam player counts in Supabase. An accepted job can trigger bounded provider and Browse work, static publication, reconciliation or expiry-only renewal when eligible. |
 | 02:53, 08:53, 14:53 and 20:53 | Upcoming and community rankings refresh, bounded discovery and qualification, Browse and provider generation updates, and signed static publication and sitemap refresh when inputs qualify. |
 
 Discovery rotates through current proposals and examines one candidate per slot. It qualifies exact provider identity, artwork, canonical slug ownership, source controls and withdrawal state. Existing-game updates use exact provider IDs and preserve editorial and user fields. Supported RAWG descriptions, header artwork and screenshots fill qualified gaps. Release corrections stay within the same year and release classification. IGDB ratings use a separate evidence path. Unsupported input defers automatically.
@@ -65,3 +65,15 @@ node --test ops/catalogue/publication/hosted-recurring-renewal.test.mjs ops/cata
 | Authoritative state or credentials lost | Verify recovery in isolation first. Keep release, visibility, provider settings, Auth and Storage evidence together. Check source, route and denial behavior before an authorized production restore. |
 
 Manual intervention is reserved for expired or revoked credentials, persistent provider or quota failure, an ambiguous transition that cannot be reconciled, a visibility mismatch, or an authorized restore. Healthy deferral needs no operator. Keep the retired duplicate archive import, historical journals and preserved rehearsal resources available for recovery.
+
+## Acceptance evidence
+
+| Checkpoint | Evidence |
+| --- | --- |
+| 4 December, 20:23 IST | A scheduler App run refreshed Upcoming and both community rankings and persisted 12 discovery proposals. That slot had no publishable candidate. The bounded qualification rotation shipped after the run. [Hosted run](https://github.com/Yogesh-VG0/VerdictGames/actions/runs/47358830532) |
+| 4 December, 20:43 IST | The scheduler App acquired one UTC claim and Supabase recorded 36 updated player counts. The same run automatically staged, signed, promoted and acknowledged Ereban: Shadow Legacy's IGDB rating change from 72 to 74. The accepted generation was `0668c512200d`. Static HTML, live detail, exact Search, Compare, Browse acceptance and the sitemap agreed with the release. [Hosted run](https://github.com/Yogesh-VG0/VerdictGames/actions/runs/47362501761) |
+| Public and private readback | Rayman had three screenshots and a public canonical game page. Exact Search and Newest returned its stable slug, Compare returned Castlevania's IGDB 87, and the catalogue sitemap contained 11,564 URLs. The authenticated library and session APIs returned private no-store responses. Anonymous library access returned 401. |
+| Recovery | Production accepted at least two scheduled provider changes after protected hosted reconciliation. The successor version was read back and acknowledged. The propagation fix is in production. [Rayman recovery](https://github.com/Yogesh-VG0/VerdictGames/actions/runs/47344816167) · [Castlevania recovery](https://github.com/Yogesh-VG0/VerdictGames/actions/runs/47352376914) |
+| Free-tier snapshot | Cloudflare reported 406,073 D1 reads and 2,119 writes for the UTC day during acceptance. The Vercel team's 30-day view showed 16.1K ISR reads and 119K writes. These are dated measurements. |
+
+An eligible new-game publication after discovery rotation and the first scheduled expiry-only renewal require future live receipts. The current release expires at 05:30 IST on 19 December 2026. At the current cadence, 04:43 IST is its eligible hourly renewal slot. Fixture tests cover metadata fields that did not naturally change during this observation window. Keep archival history intact while the optional Steam writer handoff remains deferred.
