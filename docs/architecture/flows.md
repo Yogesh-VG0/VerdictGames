@@ -20,8 +20,12 @@ flowchart TD
     K --> P["PostgreSQL catalogue"]
     C --> P
     C --> E["RAWG, IGDB, Steam, GX and stores"]
-    G["GitHub Actions native schedules"] --> P
+    C --> I["Compact catalogue Worker and D1 indexes"]
+    T["Cloudflare Cron and GitHub App"] --> G["GitHub Actions on main"]
+    G --> P
     G --> E
+    G -->|Signed publication| W
+    G --> I
 ```
 
 ## Public and private requests
@@ -104,24 +108,23 @@ flowchart TD
 
 ## Catalogue publication
 
-The catalogue tools operate under independent source, hosted acceptance and activation approvals. A captured archive stays a candidate until source reconciliation and generation certification succeed.
+The live publisher starts from an accepted inventory and source controls. The historical archive and outbox designs remain documented with their own status in [cutover history](../operations/offline-catalogue-cutover.md).
 
 ```mermaid
 flowchart TD
-    S["Authoritative PostgreSQL public projection"] --> W["Paced UUID walk"]
-    S --> O["Transactional outbox and dirty UUIDs"]
-    W --> R["Resume and reconcile at settled fence"]
-    O --> R
-    R --> C["Check inventory, aliases and withdrawals"]
-    C --> D["Build D1 generation and prepared assets"]
-    D --> H["Verify hosted parity, admission and Auth boundary"]
-    H --> A["Activate approved routes and generation"]
-    C --> X["Build and certify durable sitemap separately"]
+    S["Accepted inventory and source controls"] --> C["Qualify discovery or provider evidence"]
+    E["RAWG, IGDB and Steam"] --> C
+    C -->|Eligible change| D["Prepare D1 delta, immutable assets and sitemap"]
+    C -->|Deferred| N["Retain incumbent and record reason"]
+    D --> H["Sign candidate, reserve writes and claim transition"]
+    H --> A["Promote exact Worker and visibility certificate"]
+    A --> V["Verify public paths, denial and indexed readback"]
+    V --> R["Persist acceptance receipt"]
 ```
 
-### Synchronization and withdrawals
+### Prepared outbox and withdrawal bridge
 
-Base mutations and outbox evidence share their source transaction. The staged barrier path holds edge visibility across visibility-reducing mutations. Source and D1 receipts must agree before publication.
+This diagram records the prepared live-capture design. The active guarded publisher uses the production source controls and D1 visibility ledger described in [Production operations](../operations/production.md#signed-publication-and-renewal).
 
 ```mermaid
 sequenceDiagram
@@ -146,12 +149,12 @@ sequenceDiagram
 
 ## Scheduled maintenance
 
-The native GitHub workflow is the incumbent. The staged handoff applies only to an identical, finite future ownership plan on both providers. A Windows supervisor runs outside this scheduler and waits for separate capture prerequisites.
+Cloudflare Cron with a repository-scoped GitHub App dispatches the enabled owned slots. GitHub native events skip those slots. The workflow resolves authority before the durable claim and records maintenance outcomes separately from admission. [Live schedule](../operations/production.md#hosted-schedule)
 
 ```mermaid
 flowchart TD
     N["GitHub native scheduled event"] --> O{"Owner for the UTC slot"}
-    E["Dormant external dispatcher"] -. "Approved future plan only" .-> O
+    E["Cloudflare Cron and GitHub App"] --> O
     O -->|Correct owner and actor| F{"Fresh slot and workload gates"}
     O -->|Mismatch| S["Skip and retain reason"]
     F -->|Eligible| C["Durable claim where required"]
@@ -159,6 +162,7 @@ flowchart TD
     C --> J["Bounded maintenance job"]
     J --> P["Provider budgets and source updates"]
     J --> R["Job receipt and freshness report"]
+    J -->|Eligible hosted slot| U["Signed publisher or renewal"]
 ```
 
 ## Recovery checkpoints

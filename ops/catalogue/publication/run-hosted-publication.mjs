@@ -3,7 +3,7 @@ import { createWithdrawalLedger } from "../database/withdrawal-ledger.mjs";
 import { checkPublicationSitemap, createPublicationD1, publicationCanaries, publicationSourceAddress, readPublicationQuota, readPublicationSourceControls, readVercelPublicationToken,
   verifyPublicationRouting, verifyPublicationSource, verifyStagedWorker, waitForPublicationReadback } from "./hosted-publication-adapters.mjs";
 import { openHostedPublication, publicationSignature, runHostedPublication } from "./hosted-publication.mjs";
-import { createRenewalStager, prepareRecurringRenewal } from "./hosted-recurring-renewal.mjs";
+import { createRenewalStager, nextRenewalWindow, prepareRecurringRenewal } from "./hosted-recurring-renewal.mjs";
 import { enqueueHostedPublication } from "./prepare-hosted-publication.mjs";
 import { createPublicationWriteBudget } from "./publication-write-budget.mjs";
 import { migrationDigest } from "./reconcile-current-data.mjs";
@@ -573,9 +573,28 @@ async function run(env, allowPreparation = true) {
       if (prepared) console.log(JSON.stringify(prepared));
     }
     if (mode === "verify") {
+      const worker = await cloud.readDeployment();
+      if (worker === successor.workerVersion) {
+        phase = "accepted release and renewal readback";
+        const receipt = await control.prepare(`SELECT accepted_utc FROM hosted_publication_transition
+          WHERE predecessor=? AND target=? AND candidate_sha256=?`)
+          .bind(active.workerVersion, successor.workerVersion, id).first();
+        assert.ok(receipt?.accepted_utc, "The live successor has no accepted transition receipt");
+        const [routingVersion, budget, latestUpload] = await Promise.all([
+          verifyAcceptedRelease(candidate, successor), quota(), cloud.readLatestVersion(),
+        ]);
+        assert.equal(await cloud.readDeployment(), worker, "The accepted Worker changed during verification");
+        const renewalStart = successor.expiresAt - 90 * 60_000;
+        const renewal = nextRenewalWindow(candidate, renewalStart);
+        return { outcome: "accepted-release-verified", generation: successor.generation, workerVersion: worker,
+          routingVersion, accountWrites: budget.rowsWritten, expiryOnlyRenewalEnabled: env.CATALOGUE_AUTO_RENEWAL === "true",
+          latestUploadMatches: latestUpload === worker, expiresAt: new Date(successor.expiresAt).toISOString(),
+          renewalWindow: renewal ? { from: new Date(renewal.from).toISOString(), until: new Date(renewal.until).toISOString() } : null };
+      }
       phase = "candidate preflight";
-      const [proofs, budget, worker] = await Promise.all([evidence.read(), quota(), cloud.readDeployment()]);
       assert.equal(worker, active.workerVersion, "Incumbent Worker is different");
+      const [proofs, budget] = await Promise.all([evidence.read(), quota()]);
+      assert.equal(await cloud.readDeployment(), worker, "Incumbent Worker changed during verification");
       if (kind === "renewal") verifyScopedRenewal(active, successor, proofs);
       else await evidence.verifyGeneration(candidate, proofs);
       return { outcome: "preflight-verified", kind, accountWrites: budget.rowsWritten, candidateSha256: id };
