@@ -29,6 +29,9 @@ GRANT SELECT (id, slug, rawg_id, steam_app_id), INSERT (id, slug, title, rawg_id
 GRANT SELECT (source_name, source_game_id), INSERT (game_id, source_name, source_game_id)
   ON public.game_sources TO catalogue_discovery_materializer;
 GRANT SELECT (slug, game_id), INSERT (slug, game_id) ON catalogue_mutation.slug_owner TO catalogue_discovery_materializer;
+GRANT EXECUTE ON FUNCTION public.explore_primary_safe(text[],text[],text,text),
+  public.explore_early_access(text,text[],text[]), public.explore_public_content_allowed(text[],text[],text,text)
+  TO catalogue_discovery_materializer;
 CREATE POLICY discovery_materializer_insert ON public.games FOR INSERT TO catalogue_discovery_materializer WITH CHECK (true);
 CREATE POLICY discovery_materializer_insert ON public.game_sources FOR INSERT TO catalogue_discovery_materializer WITH CHECK (true);
 

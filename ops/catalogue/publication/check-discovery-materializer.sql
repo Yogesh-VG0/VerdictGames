@@ -38,6 +38,20 @@ CREATE FUNCTION public.record_explore_fixture() RETURNS trigger LANGUAGE plpgsql
 BEGIN INSERT INTO public.explore_inputs VALUES (NEW.id); RETURN NULL; END;
 $$;
 CREATE TRIGGER explore_fixture AFTER INSERT ON public.games FOR EACH ROW EXECUTE FUNCTION public.record_explore_fixture();
+CREATE FUNCTION public.explore_public_content_allowed(text[],text[],text,text) RETURNS boolean LANGUAGE sql AS $$ SELECT true $$;
+CREATE FUNCTION public.explore_primary_safe(text[],text[],text,text) RETURNS boolean LANGUAGE sql
+AS $$ SELECT public.explore_public_content_allowed($1,$2,$3,$4) $$;
+CREATE FUNCTION public.explore_early_access(text,text[],text[]) RETURNS boolean LANGUAGE sql AS $$ SELECT false $$;
+REVOKE ALL ON FUNCTION public.explore_primary_safe(text[],text[],text,text), public.explore_early_access(text,text[],text[]),
+  public.explore_public_content_allowed(text[],text[],text,text) FROM PUBLIC;
+CREATE FUNCTION public.classify_explore_fixture() RETURNS trigger LANGUAGE plpgsql SET search_path='' AS $$
+BEGIN
+  PERFORM public.explore_primary_safe(NEW.tags,NEW.genres,NEW.description,NEW.title);
+  PERFORM public.explore_early_access(NEW.release_status,NEW.tags,NEW.genres);
+  RETURN NEW;
+END;
+$$;
+CREATE TRIGGER classify_explore_fixture BEFORE INSERT ON public.games FOR EACH ROW EXECUTE FUNCTION public.classify_explore_fixture();
 CREATE FUNCTION catalogue_mutation.reject_scoped_publication_mutation() RETURNS trigger
 LANGUAGE plpgsql SET search_path='pg_catalog' AS $$
 BEGIN RAISE EXCEPTION 'Catalogue changes require a closed publication window' USING ERRCODE='55000'; END;
