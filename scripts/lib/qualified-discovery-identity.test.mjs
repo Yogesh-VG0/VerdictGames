@@ -91,6 +91,8 @@ test("only the exact priority identity can be recovered across the UTC date chan
       if (query.startsWith("SET LOCAL")) return [];
       assert.match(query, /interval '24 hours'/);
       assert.match(query, /LIMIT 6/);
+      assert.match(query, /NOT EXISTS \(SELECT 1 FROM public.games g WHERE g.slug/);
+      assert.match(query, /NOT EXISTS \(SELECT 1 FROM catalogue_mutation.slug_owner/);
       assert.deepEqual(params, [candidate.slug]);
       return [{ candidate }];
     });

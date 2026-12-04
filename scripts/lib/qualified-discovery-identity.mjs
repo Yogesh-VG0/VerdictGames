@@ -132,6 +132,8 @@ export async function readRecentDiscoveryCandidate(sql, slug) {
       SELECT candidate,started_at FROM recent
       CROSS JOIN LATERAL jsonb_array_elements(COALESCE(metadata#>'{discovery_proposal,candidates}','[]'::jsonb)) AS c(candidate)
       WHERE metadata->>'proposal_status'='persisted' AND candidate->>'slug'=${slug}
+        AND NOT EXISTS (SELECT 1 FROM public.games g WHERE g.slug=candidate->>'slug')
+        AND NOT EXISTS (SELECT 1 FROM catalogue_mutation.slug_owner owner WHERE owner.slug=candidate->>'slug')
       ORDER BY started_at DESC LIMIT 1
     `;
     return row?.candidate?.slug === slug && validCandidate(row.candidate) ? row.candidate : null;
