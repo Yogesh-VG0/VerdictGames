@@ -8,6 +8,7 @@ import { slugify } from '../../../../src/lib/utils/slug-format.mjs';
 import { isPublicContentAllowed } from '../../../../src/lib/utils/public-safety.mjs';
 
 const canonical = 'https://www.verdict.games/';
+const assetPrefix = '/catalogue-runtime';
 const slug = /^[a-z0-9-]{1,100}$/;
 const studio = /^[a-z0-9_-]{1,150}$/;
 const uuid = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
@@ -88,8 +89,11 @@ export function inspectRenderedDocuments(out, routes) {
     'Rendered pages contain an unexpected runtime inventory');
   for (const route of routes) {
     const html = readFileSync(join(out, route + '.html'), 'utf8');
-    for (const [, href] of html.matchAll(/(?:src|href)="(\/_next\/static\/[^"?]+)(?:\?[^"\s]*)?"/g)) {
-      assert.ok(Object.hasOwn(hashes, decodeURIComponent(href.slice(1))), 'A rendered route references an unstaged runtime asset');
+    const refs = [...html.matchAll(/(?:src|href)="((?:\/catalogue-runtime)?\/_next\/static\/[^"?]+)(?:\?[^"\s]*)?"/g)];
+    assert.ok(refs.length > 0, 'A rendered route is missing its public runtime');
+    for (const [, href] of refs) {
+      assert.ok(href.startsWith(assetPrefix + '/') && Object.hasOwn(hashes, decodeURIComponent(href.slice(assetPrefix.length + 1))),
+        'A rendered route references an unstaged or unroutable runtime asset');
     }
   }
   return hashes;
@@ -111,7 +115,7 @@ export function renderCatalogueDocuments(inputFile, directory, browser = process
   tsconfig.exclude.push('**/*.test.ts', '**/*.test.tsx', '**/*.test.mjs');
   writeFileSync(join(project, 'tsconfig.json'), JSON.stringify(tsconfig));
   const settings = `import { readFileSync } from 'node:fs';
-export default { output: 'export', images: { unoptimized: true }, experimental: { cpus: 2 },
+export default { output: 'export', assetPrefix: '${assetPrefix}', images: { unoptimized: true }, experimental: { cpus: 2 },
   generateBuildId: async () => readFileSync('render-build-id.txt', 'utf8') };`;
   writeFileSync(join(project, 'next.config.mjs'), settings);
   cpSync(new URL('./render-input.ts', import.meta.url), join(project, 'src/lib/catalogue-render-input.ts'));

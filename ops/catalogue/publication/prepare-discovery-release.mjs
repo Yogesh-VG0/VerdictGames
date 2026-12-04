@@ -89,7 +89,7 @@ export function discoveryPublicationCandidate({ prepared, staged, active, source
   return { kind: 'generation', plan, active, successor, from, until, denied: current.denied,
     source: { kind: 'frozen-projection', complete: true, projectRef: source.projectRef,
       sealedAt: source.sealedAt, controlsSha256: source.controlsSha256, projectionSha256: successor.projectionSha256 },
-    canaries: { visible: paths, denied: current.canaries.denied, changedDocuments: documents } };
+    canaries: { visible: paths, denied: current.canaries.denied, changedDocuments: documents, runtime: true } };
 }
 
 export function verifyDiscoveryPlan(candidate) {
