@@ -1,0 +1,114 @@
+import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
+import { mkdtempSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { renderCatalogueDocuments } from '../app/static-proof/render-documents.mjs';
+import { developerSlug } from '../database/catalogue-d1.mjs';
+import { slugify } from '../../../src/lib/utils/slug-format.mjs';
+import { isPublicContentAllowed } from '../../../src/lib/utils/public-safety.mjs';
+import { readHostedStaticCheckpoint, retainHostedStaticCheckpoint } from './hosted-static-provider.mjs';
+import { readBoundedMultipart } from './hosted-recurring-renewal.mjs';
+import { discoveryPublicationCandidate, prepareDiscoveryRelease, stageDiscoveryRelease } from './prepare-discovery-release.mjs';
+import { planDiscoveryIndexes } from './publish-discovery-indexes.mjs';
+
+const sha = /^[a-f0-9]{64}$/;
+const origin = 'https://www.verdict.games';
+const day = 86400_000;
+
+async function recentProposal(sql) {
+  return sql.begin('read only', async tx => {
+    await tx.unsafe("SET LOCAL lock_timeout='250ms'; SET LOCAL statement_timeout='1500ms'; SET LOCAL transaction_timeout='4500ms'").simple();
+    const [found] = await tx`WITH recent AS MATERIALIZED (SELECT id,finished_at,metadata->'qualified_identity' AS proof
+      FROM public.scheduler_runs WHERE job_name='refresh-upcoming-snapshot' AND status='success'
+        AND started_at>=statement_timestamp()-interval '24 hours' ORDER BY started_at DESC LIMIT 6)
+      SELECT id,finished_at,proof FROM recent WHERE proof->>'state'='qualified-private-proposal'
+      AND NOT EXISTS(SELECT FROM public.games g WHERE g.slug=proof#>>'{record,slug}') ORDER BY finished_at DESC LIMIT 1`;
+    return found;
+  });
+}
+
+function publicNewIdentity(proposal, now) {
+  const published = proposal.finished_at.toISOString();
+  const { record, digest, mappings } = proposal.proof;
+  const { rawg_id, steam_app_id, slug, title, header_image, release_date, developer, is_free } = record;
+  assert.ok(now >= Date.parse(published) && now - Date.parse(published) < day && sha.test(digest) &&
+    Number.isSafeInteger(rawg_id) && rawg_id > 0 && Number.isSafeInteger(steam_app_id) && steam_app_id > 0 &&
+    typeof title === 'string' && title.length <= 160 && slug === slugify(title) && developerSlug(developer) &&
+    typeof header_image === 'string' && header_image.startsWith('https://') && isPublicContentAllowed(record),
+  'Discovery does not have a fresh public identity and admitted artwork');
+  assert.deepEqual(mappings, [['rawg', String(rawg_id)], ['steam', String(steam_app_id)]], 'Discovery mappings do not agree');
+  const hex = createHash('sha256').update(`verdictgames:discovery:v1:${rawg_id}:${steam_app_id}`).digest('hex');
+  const id = `${hex.slice(0, 8)}-${hex.slice(8, 12)}-8${hex.slice(13, 16)}-8${hex.slice(17,20)}-${hex.slice(20, 32)}`;
+  const provisional = !release_date || release_date > published.slice(0, 10);
+  const monetization = is_free === true ? 'Free' : is_free === false ? 'Paid' : 'Unknown';
+  return { game: { ...record, id, igdb_id: null, cover_image: header_image, header_image,
+    steam_url: `https://store.steampowered.com/app/${steam_app_id}/`, created_at: published, updated_at: published,
+    screenshots: [], pros: [], cons: [], score: 0, review_count: 0, verdict_score: null, is_provisional: provisional,
+    verdict_label: provisional ? 'COMING SOON' : 'NOT YET RATED', release_status: provisional ? 'upcoming' : 'released', monetization },
+  runId: proposal.id, proposalDigest: digest };
+}
+
+async function readSitemap(generation, send) {
+  const response = await send(origin + '/sitemap-catalogue.xml', { redirect: 'manual', cache: 'no-store', signal: AbortSignal.timeout(7_000) });
+  assert.ok(response.ok && response.headers.get('x-verdict-generation') === generation && response.body,
+    'The accepted catalogue sitemap could not be read');
+  let length = 0;
+  const chunks = [];
+  for await (const chunk of response.body) {
+    length += chunk.length;
+    assert.ok(length <= 2 * 1024 * 1024, 'The accepted sitemap exceeds its read limit');
+    chunks.push(chunk);
+  }
+  return Buffer.concat(chunks);
+}
+
+export async function prepareHostedDiscovery({ current, control, catalogue, cloud, ledger, source, quota, hold, config,
+  readToken, writeToken, key, routingVersion, verifyActive, controlsSha256, apply, browser, send = fetch, clock = Date.now }) {
+  const proposal = await recentProposal(source);
+  if (!proposal?.proof?.record?.header_image) return { outcome: 'discovery-awaits-qualified-artwork' };
+  const discovered = publicNewIdentity(proposal, clock());
+  const active = { ...current.successor, routingVersion, sourceControlsSha256: controlsSha256 };
+  const state = await ledger.publicationState();
+  const prior = await readHostedStaticCheckpoint(control, active.assetSha256, key);
+  if (!prior || await cloud.readLatestVersion() !== active.workerVersion || active.expiresAt - clock() < 15 * 60_000) {
+    return { outcome: 'discovery-awaits-stable-incumbent' };
+  }
+  assert.ok(state.epoch === active.epoch && state.pending === 0 && !state.denied.includes(discovered.game.id),
+    'The new discovery identity does not have a stable incumbent certificate');
+  const usage = await quota();
+  assert.ok(usage?.plan === 'free' && usage.scope === 'account', 'Discovery requires account-wide free-tier metering');
+  await verifyActive(active);
+  const studio = developerSlug(discovered.game.developer);
+  const developer = await catalogue.prepare(`SELECT g.id,g.detail FROM facet f JOIN game g ON g.id=f.game_id
+    WHERE f.kind='developer' AND f.key=? ORDER BY f.rank LIMIT 500`).bind(studio).all();
+  assert.ok(developer.results.length < 500, 'Developer document exceeds its admitted cohort');
+  const games = [discovered.game, ...developer.results.filter(row => !state.denied.includes(row.id)).map(row => JSON.parse(row.detail))];
+  const ranks = await catalogue.prepare(`SELECT (SELECT coalesce(max(rank),0) FROM game) AS highRank,
+    (SELECT coalesce(max(ordinal),0) FROM search_source) AS highOrdinal`).bind().first();
+  const indexes = planDiscoveryIndexes(discovered.game, ranks.highRank, ranks.highOrdinal);
+  const dir = mkdtempSync(join(tmpdir(), 'verdict-catalogue-render-'));
+  const input = join(dir, 'input.json');
+  writeFileSync(input, JSON.stringify({ games, gameSlugs: [discovered.game.slug], developerSlugs: [studio] }), { flag: 'wx' });
+  const rendered = renderCatalogueDocuments(input, join(dir, 'next'), browser);
+  const [sitemap, response] = await Promise.all([readSitemap(active.generation, send),
+    send(`https://api.cloudflare.com/client/v4/accounts/${config.accountId}/workers/scripts/${config.workerName}/content/v2`,
+      { redirect: 'manual', signal: AbortSignal.timeout(10_000), headers: { Authorization: `Bearer ${readToken}` } })]);
+  assert.ok(response.ok, 'The accepted routing bundle could not be read');
+  const contents = await readBoundedMultipart(response);
+  const worker = contents.get('scoped-expiry-worker.js');
+  assert.ok(worker instanceof Blob, 'The accepted Worker is missing its reviewed module');
+  const from = clock();
+  const sourceSeal = { runId: discovered.runId, gameId: discovered.game.id, proposalDigest: discovered.proposalDigest,
+    controlsSha256, projectRef: current.source.projectRef, sealedAt: from };
+  const prepared = prepareDiscoveryRelease({ active, source: sourceSeal, indexes, prior, rendered, sitemap,
+    bundle: await worker.text(), state, now: from });
+  if (!apply) return { outcome: 'discovery-release-verified', generation: prepared.plan.generation,
+    routes: prepared.paths.length, assets: Object.keys(prepared.hashes).length };
+  await verifyActive(active);
+  await retainHostedStaticCheckpoint(control, prepared.checkpoint, prepared.release.assetSha256, active.assetSha256, key, hold, clock);
+  const staged = await stageDiscoveryRelease(prepared, { config, cloud, writeToken, active, deadline: from + 90_000 });
+  const candidate = discoveryPublicationCandidate({ prepared, staged, active, source: sourceSeal, current, from,
+    until: Math.min(active.expiresAt - 60_000, from + 30 * 60_000) });
+  return { candidate, outcome: 'discovery-candidate-prepared', transferred: staged.uploaded };
+}

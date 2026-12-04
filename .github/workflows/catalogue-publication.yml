@@ -11,13 +11,17 @@ on:
         description: Limit a slot with failed maintenance to the first scoped renewal
         type: boolean
         default: false
+      discovery_slot:
+        description: Successful trusted hosted discovery slot
+        type: boolean
+        default: false
   workflow_dispatch:
     inputs:
       mode:
         description: Verify the live release, check an inactive Worker, or apply the signed candidate
         type: choice
         default: verify
-        options: [verify, verify-config, verify-staged, verify-provider-evidence, verify-renewal-intent, verify-browse, verify-extra-browse, publish-browse, verify-providers, verify-provider-rotation, publish-providers, verify-provider-generation, publish-provider-generation, verify-static-provider, accept-static-checkpoint, apply]
+        options: [verify, verify-config, verify-staged, verify-provider-evidence, verify-renewal-intent, verify-browse, verify-extra-browse, publish-browse, verify-providers, verify-provider-rotation, publish-providers, verify-provider-generation, publish-provider-generation, verify-static-provider, verify-discovery, prepare-discovery, accept-static-checkpoint, apply]
       staged_release:
         description: Exact Worker receipt JSON for verify-staged or transfer SHA-256 for accept-static-checkpoint
         type: string
@@ -41,7 +45,7 @@ jobs:
          github.event.inputs.mode == 'verify-provider-evidence' || github.event.inputs.mode == 'verify-renewal-intent' ||
          github.event.inputs.mode == 'verify-browse' || github.event.inputs.mode == 'verify-extra-browse' || github.event.inputs.mode == 'verify-providers' ||
          github.event.inputs.mode == 'verify-provider-rotation' || github.event.inputs.mode == 'verify-provider-generation' ||
-         github.event.inputs.mode == 'verify-static-provider'))))) &&
+         github.event.inputs.mode == 'verify-static-provider' || github.event.inputs.mode == 'verify-discovery'))))) &&
       (github.actor_id == '175027490' ||
        (github.workflow == 'Scheduled maintenance' && github.event.inputs.mode == 'external_cron' &&
         github.actor_id == vars.CATALOGUE_EXTERNAL_CRON_ACTOR_ID))
@@ -57,6 +61,9 @@ jobs:
           node-version: 24
           cache: npm
       - run: npm ci --ignore-scripts --omit=dev
+        if: github.event.inputs.mode != 'verify-discovery' && github.event.inputs.mode != 'prepare-discovery' && !(inputs.discovery_slot && vars.CATALOGUE_HOSTED_DISCOVERY_WRITES == 'true')
+      - run: npm ci --ignore-scripts
+        if: github.event.inputs.mode == 'verify-discovery' || github.event.inputs.mode == 'prepare-discovery' || (inputs.discovery_slot && vars.CATALOGUE_HOSTED_DISCOVERY_WRITES == 'true')
       - name: Verify or publish the signed catalogue generation
         env:
           CATALOGUE_PUBLISHER_MODE: >-
@@ -72,17 +79,22 @@ jobs:
           CATALOGUE_BOOTSTRAP_ONLY: ${{ inputs.bootstrap_only }}
           CATALOGUE_HOSTED_BROWSE_ENABLED: ${{ vars.CATALOGUE_HOSTED_BROWSE_ENABLED }}
           CATALOGUE_HOSTED_EXTRA_BROWSE_ENABLED: ${{ vars.CATALOGUE_HOSTED_EXTRA_BROWSE_ENABLED }}
-          CATALOGUE_BROWSE_ORDER_KEY: ${{ inputs.player_slot == '' && (github.event.inputs.mode == 'verify-extra-browse' || (vars.CATALOGUE_HOSTED_EXTRA_BROWSE_ENABLED == 'true' && (github.event.inputs.mode == 'external_cron' || github.event.inputs.mode == 'publish-browse'))) && secrets.CATALOGUE_BROWSE_ORDER_KEY || '' }}
+          CATALOGUE_BROWSE_ORDER_KEY: ${{ inputs.player_slot == '' && (github.event.inputs.mode == 'verify-extra-browse' || (vars.CATALOGUE_HOSTED_EXTRA_BROWSE_ENABLED == 'true' && (github.event.inputs.mode == 'external_cron' || github.event.inputs.mode == 'publish-browse' || github.event.inputs.mode == 'prepare-discovery' || github.event.inputs.mode == 'apply'))) && secrets.CATALOGUE_BROWSE_ORDER_KEY || '' }}
           CATALOGUE_HOSTED_PROVIDER_ENABLED: ${{ vars.CATALOGUE_HOSTED_PROVIDER_ENABLED }}
           CATALOGUE_HOSTED_STATIC_UPDATES: ${{ vars.CATALOGUE_HOSTED_STATIC_UPDATES }}
+          CATALOGUE_DISCOVERY_SLOT: ${{ inputs.discovery_slot }}
+          CATALOGUE_HOSTED_DISCOVERY_WRITES: ${{ vars.CATALOGUE_HOSTED_DISCOVERY_WRITES }}
+          CATALOGUE_DISCOVERY_SOURCE_CONTROLS_SHA256: ${{ vars.CATALOGUE_DISCOVERY_SOURCE_CONTROLS_SHA256 }}
+          CATALOGUE_DISCOVERY_BROWSER_KEY: ${{ (github.event.inputs.mode == 'verify-discovery' || github.event.inputs.mode == 'prepare-discovery' || inputs.discovery_slot) && vars.CATALOGUE_DISCOVERY_BROWSER_KEY || '' }}
+          CATALOGUE_DISCOVERY_SOURCE_URL: ${{ (github.event.inputs.mode == 'verify-discovery' || (inputs.player_slot == '' && vars.CATALOGUE_HOSTED_DISCOVERY_WRITES == 'true' && (github.event.inputs.mode == 'external_cron' || github.event.inputs.mode == 'apply' || github.event.inputs.mode == 'prepare-discovery'))) && secrets.SUPABASE_DB_URL || '' }}
           CATALOGUE_HOSTED_IGDB_ROTATION_ENABLED: ${{ vars.CATALOGUE_HOSTED_IGDB_ROTATION_ENABLED }}
           CATALOGUE_BOOTSTRAP_RENEWAL_INTENT: ${{ secrets.CATALOGUE_BOOTSTRAP_RENEWAL_INTENT }}
           CATALOGUE_PROVIDER_STATIC_INTENT: ${{ (github.event.inputs.mode == 'verify-provider-generation' || github.event.inputs.mode == 'publish-provider-generation') && secrets.CATALOGUE_PROVIDER_STATIC_INTENT || '' }}
           CATALOGUE_PUBLISHER_CONFIG: ${{ secrets.CATALOGUE_PUBLISHER_CONFIG }}
           CATALOGUE_PUBLISHER_SIGNING_KEY: ${{ secrets.CATALOGUE_PUBLISHER_SIGNING_KEY }}
           CATALOGUE_PUBLISHER_CF_READ_TOKEN: ${{ secrets.CATALOGUE_PUBLISHER_CF_READ_TOKEN }}
-          CATALOGUE_PUBLISHER_D1_WRITE_TOKEN: ${{ (github.event.inputs.mode == 'apply' || github.event.inputs.mode == 'external_cron' || github.event.inputs.mode == 'publish-browse' || github.event.inputs.mode == 'publish-providers' || github.event.inputs.mode == 'publish-provider-generation' || (github.actor_id == '175027490' && github.event.inputs.mode == 'accept-static-checkpoint')) && secrets.CATALOGUE_PUBLISHER_D1_WRITE_TOKEN || '' }}
-          CATALOGUE_PUBLISHER_WORKER_WRITE_TOKEN: ${{ inputs.player_slot == '' && (github.event.inputs.mode == 'apply' || github.event.inputs.mode == 'external_cron' || github.event.inputs.mode == 'publish-provider-generation') && secrets.CATALOGUE_PUBLISHER_WORKER_WRITE_TOKEN || '' }}
+          CATALOGUE_PUBLISHER_D1_WRITE_TOKEN: ${{ (github.event.inputs.mode == 'apply' || github.event.inputs.mode == 'external_cron' || github.event.inputs.mode == 'publish-browse' || github.event.inputs.mode == 'publish-providers' || github.event.inputs.mode == 'publish-provider-generation' || github.event.inputs.mode == 'prepare-discovery' || (github.actor_id == '175027490' && github.event.inputs.mode == 'accept-static-checkpoint')) && secrets.CATALOGUE_PUBLISHER_D1_WRITE_TOKEN || '' }}
+          CATALOGUE_PUBLISHER_WORKER_WRITE_TOKEN: ${{ inputs.player_slot == '' && (github.event.inputs.mode == 'apply' || github.event.inputs.mode == 'external_cron' || github.event.inputs.mode == 'publish-provider-generation' || github.event.inputs.mode == 'prepare-discovery') && secrets.CATALOGUE_PUBLISHER_WORKER_WRITE_TOKEN || '' }}
           CATALOGUE_PUBLISHER_VERCEL_CLIENT_SECRET: ${{ secrets.CATALOGUE_PUBLISHER_VERCEL_CLIENT_SECRET }}
           CATALOGUE_PUBLISHER_SOURCE_URL: ${{ secrets.CATALOGUE_PUBLISHER_SOURCE_URL }}
           CATALOGUE_PUBLISHER_SOURCE_CA: ${{ secrets.CATALOGUE_PUBLISHER_SOURCE_CA }}

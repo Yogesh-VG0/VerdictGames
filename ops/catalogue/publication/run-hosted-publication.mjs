@@ -16,6 +16,9 @@ import { createBrowseOrderReader, publishHostedBrowse } from './hosted-browse-ge
 import { refreshHostedProviders } from './hosted-provider-regeneration.mjs';
 import { acceptStaticCheckpoint, prepareHostedStaticProvider } from "./hosted-static-provider.mjs";
 import { applyProviderStaticRating, providerStaticCandidate, verifyProviderStaticReceipt } from "./provider-static-generation.mjs";
+import { acceptDiscoverySource, materializeDiscoverySource, verifyDiscoveryPlan } from './prepare-discovery-release.mjs';
+import { publishDiscoveryIndexes } from './publish-discovery-indexes.mjs';
+import { prepareHostedDiscovery } from './hosted-discovery-release.mjs';
 
 const workerName = "verdictgames-offline-scoped-preview";
 const sourceMaxMs = 5 * 60_000;
@@ -36,12 +39,32 @@ async function openSource(config, env) {
     ssl: { rejectUnauthorized: true, ...(ca && { ca }) }, connection: { application_name: "verdict-hosted-publication-proof" } });
 }
 
+async function openDiscoverySource(config, env, verifyOnly = false) {
+  assert.ok(verifyOnly || env.CATALOGUE_HOSTED_DISCOVERY_WRITES === 'true', 'Production discovery writes are disabled');
+  const url = new URL(env.CATALOGUE_DISCOVERY_SOURCE_URL ?? '');
+  assert.ok(url.protocol === 'postgres:' || url.protocol === 'postgresql:', 'Discovery requires the protected PostgreSQL source');
+  const decoded = decodeURIComponent(url.username);
+  const direct = url.hostname === `db.${config.sourceProjectRef}.supabase.co` && decoded === 'postgres';
+  const pooled = url.hostname === config.sourceSessionPoolerHost && decoded === `postgres.${config.sourceProjectRef}`;
+  const sslmode = url.searchParams.get('sslmode');
+  assert.ok((direct || pooled) && (!url.port || url.port === '5432') && url.pathname === '/postgres' &&
+    [...url.searchParams.keys()].every(key => key === 'sslmode') && (!sslmode || ['require', 'verify-full'].includes(sslmode)) &&
+    !url.hash && url.password &&
+    env.CATALOGUE_PUBLISHER_SOURCE_CA, 'Discovery source is outside the exact protected TLS project');
+  url.search = '';
+  const { default: postgres } = await import('postgres');
+  return postgres(url.href, { max: 1, connect_timeout: 4, idle_timeout: 2, prepare: false,
+    ssl: { rejectUnauthorized: true, ca: env.CATALOGUE_PUBLISHER_SOURCE_CA },
+    connection: { application_name: 'verdict-discovery-publication' } });
+}
+
 async function run(env, allowPreparation = true) {
   const mode = env.CATALOGUE_PUBLISHER_MODE;
   const providerGeneration = mode === "verify-provider-generation" || mode === "publish-provider-generation";
   assert.ok(["verify", "verify-config", "verify-staged", "verify-provider-evidence", "verify-renewal-intent", "apply", "collect-players",
     "verify-browse", "verify-extra-browse", "publish-browse", "verify-providers", "verify-provider-rotation", "publish-providers",
-    "verify-provider-generation", "publish-provider-generation", "verify-static-provider", "accept-static-checkpoint"].includes(mode) &&
+    "verify-provider-generation", "publish-provider-generation", "verify-static-provider", "accept-static-checkpoint",
+    'verify-discovery', 'prepare-discovery'].includes(mode) &&
     env.GITHUB_ACTIONS === "true" &&
     env.GITHUB_REPOSITORY === "Yogesh-VG0/VerdictGames" && env.GITHUB_REF === "refs/heads/main" &&
     env.GITHUB_RUN_ATTEMPT === "1", "Publisher requires a first-attempt canonical hosted job");
@@ -52,7 +75,7 @@ async function run(env, allowPreparation = true) {
   const { accountId, visibilityDatabaseId, catalogueDatabaseId } = config;
   const readToken = env.CATALOGUE_PUBLISHER_CF_READ_TOKEN?.trim();
   assert.match(readToken ?? "", /^[A-Za-z0-9_-]{20,}$/, "Protected Cloudflare read credential has an invalid format");
-  const writeToken = ['apply', 'collect-players', 'publish-browse', 'publish-providers', 'publish-provider-generation',
+  const writeToken = ['apply', 'collect-players', 'publish-browse', 'publish-providers', 'publish-provider-generation', 'prepare-discovery',
     'accept-static-checkpoint'].includes(mode) ?
     env.CATALOGUE_PUBLISHER_D1_WRITE_TOKEN?.trim() : undefined;
   const control = createPublicationD1({ accountId, databaseId: visibilityDatabaseId, readToken, writeToken });
@@ -67,6 +90,8 @@ async function run(env, allowPreparation = true) {
   const scheduledProviders = scheduled && env.CATALOGUE_HOSTED_PROVIDER_ENABLED === 'true';
   const scheduledStatic = scheduled && env.CATALOGUE_HOSTED_STATIC_UPDATES === "true" &&
     env.CATALOGUE_BOOTSTRAP_ONLY !== "true";
+  const scheduledDiscovery = scheduledStatic && env.CATALOGUE_DISCOVERY_SLOT === 'true' &&
+    env.CATALOGUE_HOSTED_DISCOVERY_WRITES === 'true';
   const readGenerationFence = async () => {
     const [certificate, state] = await Promise.all([cloud.readLedger(), createWithdrawalLedger(control).publicationState()]);
     assert.ok(certificate.generation && certificate.generation === certificate.manifestSha256 && certificate.epoch === state.epoch &&
@@ -282,6 +307,7 @@ async function run(env, allowPreparation = true) {
   phase = "Vercel private integration readback";
   const vercelToken = await readVercelPublicationToken(config, env.CATALOGUE_PUBLISHER_VERCEL_CLIENT_SECRET);
   const sql = await openSource(config, env);
+  let discoverySql;
   try {
     const routing = release => verifyPublicationRouting(config, vercelToken, release);
     async function checkRoutes(release, check) {
@@ -321,6 +347,10 @@ async function run(env, allowPreparation = true) {
           await verifyProviderStaticReceipt(catalogue, candidate);
           return;
         }
+        if (manifest.discovery) {
+          verifyDiscoveryPlan(candidate);
+          return;
+        }
         const row = await catalogue.prepare("SELECT receipt FROM dirty_publication_receipt WHERE slot=?").bind(1).first();
         const data = JSON.parse(row?.receipt ?? "null");
         assert.ok(data?.projectionDigest === successor.projectionSha256 && data.visibleIdentitySha256 === manifest.visibleIdentitySha256 &&
@@ -339,6 +369,32 @@ async function run(env, allowPreparation = true) {
           await applyProviderStaticRating(catalogue, candidate, hold);
           const after = await cloud.readLedger();
           return after.generation === release.generation && after.epoch === release.epoch && after.pending === 0;
+        }
+        if (accepted && publishProvider && kind === 'generation' && candidate.plan.manifest.discovery) {
+          const discovery = verifyDiscoveryPlan(candidate);
+          discoverySql ??= await openDiscoverySource(config, env);
+          await acceptDiscoverySource(discoverySql, candidate);
+          await publishDiscoveryIndexes({ db: catalogue, planned: discovery.indexes, generation: release.generation, hold, async readVisibility() {
+            return { ...await readGenerationFence(), pending: 0 };
+          } });
+          const browse = await publishHostedBrowse({ db: catalogue, readFence: readGenerationFence, quota, hold, apply: true,
+            providerRatings: env.CATALOGUE_HOSTED_PROVIDER_ENABLED === 'true',
+            readOrder: env.CATALOGUE_HOSTED_EXTRA_BROWSE_ENABLED === 'true'
+              ? sort => createBrowseOrderReader(env.CATALOGUE_BROWSE_ORDER_KEY)(sort) : undefined });
+          assert.ok(browse.generation, 'The discovery Browse generation did not verify');
+          async function publicRead(path) {
+            const response = await fetch('https://www.verdict.games' + path, {
+              cache: 'no-store', redirect: 'manual', signal: AbortSignal.timeout(6_000),
+            });
+            if (response.ok) return response.json();
+            await response.body?.cancel();
+            return null;
+          }
+          const search = new URLSearchParams({ q: discovery.indexes.game[2], sort: 'relevance' });
+          const [detail, lookup] = await Promise.all([publicRead('/api/games/' + discovery.slug + '?release=' + release.generation),
+            publicRead('/api/search?' + search)]);
+          const exact = item => item?.id === discovery.gameId && item.slug === discovery.slug;
+          return exact(detail?.data) && lookup?.data?.items?.some(exact) === true;
         }
         return accepted;
       },
@@ -375,6 +431,36 @@ async function run(env, allowPreparation = true) {
         enqueue,
       });
       if (prepared) return { ...prepared, outcome: "renewal-candidate-prepared" };
+    }
+    if ((mode === 'verify-discovery' || mode === 'prepare-discovery' || scheduledDiscovery) && await cloud.readDeployment() === successor.workerVersion) {
+      phase = 'bounded catalogue discovery generation';
+      const apply = mode === 'prepare-discovery' || scheduledDiscovery;
+      const controls = await readPublicationSourceControls(sql);
+      const approved = env.CATALOGUE_DISCOVERY_SOURCE_CONTROLS_SHA256;
+      assert.ok(controls.restricted && (mode === 'verify-discovery' ? controls.sha256 === successor.sourceControlsSha256
+        : /^[a-f0-9]{64}$/.test(approved ?? '') && controls.sha256 === approved), 'Discovery source controls are outside the protected release');
+      const { routingVersion } = await routing();
+      const browser = { NEXT_PUBLIC_SUPABASE_URL: `https://${config.sourceProjectRef}.supabase.co`,
+        NEXT_PUBLIC_SUPABASE_ANON_KEY: env.CATALOGUE_DISCOVERY_BROWSER_KEY };
+      discoverySql ??= await openDiscoverySource(config, env, mode === 'verify-discovery');
+      const staticKey = Buffer.from(env.CATALOGUE_PUBLISHER_SIGNING_KEY ?? '', 'base64');
+      try {
+        const result = await prepareHostedDiscovery({ current: candidate, control, catalogue, cloud, ledger, config,
+          source: discoverySql, quota, hold, key: staticKey, routingVersion, browser, controlsSha256: controls.sha256,
+          readToken, writeToken: env.CATALOGUE_PUBLISHER_WORKER_WRITE_TOKEN?.trim(), apply,
+          verifyActive: release => verifyAcceptedRelease({ ...candidate, kind: 'renewal', from: Date.now(),
+            active: release, successor: release, source: { ...candidate.source, controlsSha256: controls.sha256 } }, release) });
+        if (result.candidate) {
+          await enqueue(result.candidate, queued.signature);
+          return { outcome: result.outcome, transferred: result.transferred, generation: result.candidate.successor.generation };
+        }
+        if (!apply) {
+          assert.equal(result.outcome, 'discovery-release-verified', result.outcome);
+          return result;
+        }
+        if (mode === 'prepare-discovery') return result;
+        console.log(JSON.stringify(result));
+      } finally { staticKey.fill(0); }
     }
     if (scheduledStatic || mode === "verify-static-provider" || mode === "accept-static-checkpoint") {
       phase = "automatic static generation";
@@ -425,8 +511,17 @@ async function run(env, allowPreparation = true) {
       }
     }
     phase = "durable publication transition";
+    if (mode === 'apply' && kind === 'generation' && candidate.plan.manifest.discovery && Date.now() < candidate.until) {
+      const current = await cloud.readLedger();
+      if (current.generation === active.generation) {
+        await evidence.verifyGeneration(candidate, await evidence.read());
+        discoverySql ??= await openDiscoverySource(config, env);
+        await materializeDiscoverySource(discoverySql, candidate);
+      }
+    }
     return await runHostedPublication({ candidate, id, control, catalogue, ledger, hold, cloud, evidence });
   } finally {
+    await discoverySql?.end({ timeout: 1 });
     await sql.end({ timeout: 1 });
   }
 }
@@ -434,8 +529,8 @@ async function run(env, allowPreparation = true) {
 try {
   const result = await run(process.env);
   console.log(JSON.stringify(result));
-  if (["renewal-candidate-prepared", "static-provider-candidate-prepared"].includes(result.outcome)) {
-    const transition = await run(process.env, false);
+  if (["renewal-candidate-prepared", "static-provider-candidate-prepared", 'discovery-candidate-prepared'].includes(result.outcome)) {
+    const transition = await run({ ...process.env, CATALOGUE_PUBLISHER_MODE: 'apply' }, false);
     console.log(JSON.stringify(transition));
     // Static promotion advances the certificate. Rebuild the Browse pointer
     // under the new certificate so Search, Compare and activity can follow it.
