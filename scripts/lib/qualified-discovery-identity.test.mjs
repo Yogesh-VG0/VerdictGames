@@ -107,10 +107,18 @@ test("the reviewed Rayman edition fills an absent Steam link and rejects conflic
   const deps = {
     hasCapacity: () => true,
     readRawg: async path => path.endsWith("/stores") ? { results: [] } : rawg,
-    readStore: async id => ({ steam_appid: id, type: "game", name: rayman.title }),
+    readStore: async id => ({ steam_appid: id, type: "game", name: rayman.title,
+      header_image: `https://shared.fastly.steamstatic.com/store_item_assets/steam/apps/${id}/header.jpg` }),
   };
   const verified = await prepareHostedDiscoveryIdentity(readOnly(false), rayman, deps);
   assert.deepEqual(verified.mappings, [["rawg", "1018059"], ["steam", "4084710"]]);
+  assert.equal(verified.record.steam_url, "https://store.steampowered.com/app/4084710/");
+  assert.match(verified.record.header_image, /\/4084710\/header\.jpg$/);
+  const foreignArtwork = await prepareHostedDiscoveryIdentity(readOnly(false), rayman, {
+    ...deps, readStore: async id => ({ ...await deps.readStore(id),
+      header_image: "https://shared.fastly.steamstatic.com/store_item_assets/steam/apps/242550/header.jpg" }),
+  });
+  assert.equal(foreignArtwork.record.header_image, null);
   const conflict = await prepareHostedDiscoveryIdentity(readOnly(false), rayman, {
     ...deps, readRawg: async path => path.endsWith("/stores") ? {
       results: [{ store_id: 1, url: "https://store.steampowered.com/app/242550/" }],

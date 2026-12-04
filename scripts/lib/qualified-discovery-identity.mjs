@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { rawgFetchJson } from "./rawg-client.mjs";
 import { hasOptionalMaintenanceFetchCapacity } from "./maintenance-provider-budget.mjs";
 import { isPublicContentAllowed, isPublicRawgContentAllowed } from "../../src/lib/utils/public-safety.mjs";
+import { selectLandscapeArtwork } from "../../src/lib/utils/artwork-policy.mjs";
 import { slugify } from "../../src/lib/utils/slug-format.mjs";
 
 const slugPattern = /^[a-z0-9-]{1,100}$/;
@@ -55,7 +56,9 @@ export async function prepareHostedDiscoveryIdentity(sql, candidate, {
   if (!steamId) return null;
   const steam = await readStore(steamId);
   const record = { slug: rawg.slug, title: rawg.name, release_date: rawg.released ?? null, rawg_id: providerId,
-    steam_app_id: steamId, igdb_id: null, developer: labels(rawg.developers).join(", "), publisher: labels(rawg.publishers).join(", "),
+    steam_app_id: steamId, steam_url: `${steamOrigin}/app/${steamId}/`, igdb_id: null,
+    header_image: selectLandscapeArtwork({ rawg, steam, steamAppId: steamId }) || null,
+    developer: labels(rawg.developers).join(", "), publisher: labels(rawg.publishers).join(", "),
     genres: labels(rawg.genres), tags: labels(rawg.tags), platforms: labels(rawg.platforms, row => row?.platform),
     description: typeof rawg.description_raw === "string" ? rawg.description_raw.slice(0, 4000) : "",
   };
