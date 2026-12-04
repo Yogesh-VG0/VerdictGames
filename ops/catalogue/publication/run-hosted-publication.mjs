@@ -317,6 +317,20 @@ async function run(env, allowPreparation = true) {
       assert.deepEqual(await routing(release), before, "Vercel routing changed during publication canaries");
       return result;
     }
+    function publishCurrentBrowse() {
+      return publishHostedBrowse({ db: catalogue, readFence: readGenerationFence, quota, hold, apply: true,
+        providerRatings: env.CATALOGUE_HOSTED_PROVIDER_ENABLED === 'true',
+        readOrder: env.CATALOGUE_HOSTED_EXTRA_BROWSE_ENABLED === 'true'
+          ? sort => createBrowseOrderReader(env.CATALOGUE_BROWSE_ORDER_KEY)(sort) : undefined });
+    }
+    async function publicRead(path) {
+      const response = await fetch('https://www.verdict.games' + path, {
+        cache: 'no-store', redirect: 'manual', signal: AbortSignal.timeout(6500),
+      });
+      if (response.ok) return response.json();
+      await response.body?.cancel();
+      return null;
+    }
     const evidence = {
       async read() {
         const [current, source, staged, routes, state] = await Promise.all([
@@ -383,25 +397,26 @@ async function run(env, allowPreparation = true) {
           } }) : await read() === 'accepted';
         if (accepted && publishProvider && kind === "generation" && candidate.plan.manifest.providerRefresh) {
           await applyProviderStaticRating(catalogue, candidate, hold);
+          if (env.CATALOGUE_HOSTED_BROWSE_ENABLED === 'true') {
+            const { receipt } = candidate.plan.manifest.providerRefresh;
+            const browse = await publishCurrentBrowse();
+            const { data } = await publicRead('/api/games/' + receipt.slug + '?release=' + release.generation) ?? {};
+            if (!browse.generation || data?.id !== receipt.gameId ||
+                data.igdbRating !== receipt.after || data.criticScore !== receipt.after) return false;
+          }
           const after = await cloud.readLedger();
-          return after.generation === release.generation && after.epoch === release.epoch && after.pending === 0;
+          return matches(after);
         }
         if (accepted && publishProvider && kind === 'generation' && candidate.plan.manifest.providerMetadata) {
           const { refresh } = candidate.plan.manifest.providerMetadata;
           discoverySql ??= await openDiscoverySource(config, env, true);
           await applyMetadataReceipt(catalogue, discoverySql, candidate, hold);
-          const browse = await publishHostedBrowse({ db: catalogue, readFence: readGenerationFence, quota, hold, apply: true,
-            providerRatings: env.CATALOGUE_HOSTED_PROVIDER_ENABLED === 'true',
-            readOrder: env.CATALOGUE_HOSTED_EXTRA_BROWSE_ENABLED === 'true'
-              ? sort => createBrowseOrderReader(env.CATALOGUE_BROWSE_ORDER_KEY)(sort) : undefined });
-          const url = 'https://www.verdict.games/api/games/' + refresh.slug + '?release=' + release.generation;
-          const [state, read] = await Promise.all([cloud.readLedger(), fetch(url, {
-            redirect: 'manual', cache: 'no-store', signal: AbortSignal.timeout(6500),
-          })]);
-          const detail = read.ok ? (await read.json()).data : null;
-          if (!read.ok) await read.body?.cancel();
+          const browse = await publishCurrentBrowse();
+          const [state, read] = await Promise.all([cloud.readLedger(),
+            publicRead('/api/games/' + refresh.slug + '?release=' + release.generation)]);
+          const detail = read?.data;
           const { patch } = refresh;
-          return Boolean(browse.generation && state.generation === release.generation && state.pending === 0 &&
+          return Boolean(browse.generation && matches(state) &&
             detail?.id === refresh.id && (!patch.release_date || detail.releaseDate === patch.release_date) &&
             (!patch.header_image || detail.headerImage === patch.header_image) &&
             (!patch.description || detail.description === patch.description) &&
@@ -414,19 +429,8 @@ async function run(env, allowPreparation = true) {
           await publishDiscoveryIndexes({ db: catalogue, planned: discovery.indexes, generation: release.generation, hold, async readVisibility() {
             return { ...await readGenerationFence(), pending: 0 };
           } });
-          const browse = await publishHostedBrowse({ db: catalogue, readFence: readGenerationFence, quota, hold, apply: true,
-            providerRatings: env.CATALOGUE_HOSTED_PROVIDER_ENABLED === 'true',
-            readOrder: env.CATALOGUE_HOSTED_EXTRA_BROWSE_ENABLED === 'true'
-              ? sort => createBrowseOrderReader(env.CATALOGUE_BROWSE_ORDER_KEY)(sort) : undefined });
+          const browse = await publishCurrentBrowse();
           assert.ok(browse.generation, 'The discovery Browse generation did not verify');
-          async function publicRead(path) {
-            const response = await fetch('https://www.verdict.games' + path, {
-              cache: 'no-store', redirect: 'manual', signal: AbortSignal.timeout(6_000),
-            });
-            if (response.ok) return response.json();
-            await response.body?.cancel();
-            return null;
-          }
           const search = new URLSearchParams({ q: discovery.indexes.game[2], sort: 'relevance' });
           const [detail, lookup] = await Promise.all([publicRead('/api/games/' + discovery.slug + '?release=' + release.generation),
             publicRead('/api/search?' + search)]);
@@ -610,13 +614,6 @@ try {
     'metadata-candidate-revalidated'].includes(result.outcome)) {
     const transition = await run({ ...process.env, CATALOGUE_PUBLISHER_MODE: 'apply' }, false);
     console.log(JSON.stringify(transition));
-    // Static promotion advances the certificate. Rebuild the Browse pointer
-    // under the new certificate so Search, Compare and activity can follow it.
-    if (result.outcome === "static-provider-candidate-prepared" &&
-        ["accepted", "reconciled", "already-accepted"].includes(transition.outcome) &&
-        process.env.CATALOGUE_HOSTED_BROWSE_ENABLED === "true") {
-      console.log(JSON.stringify(await run({ ...process.env, CATALOGUE_PUBLISHER_MODE: "publish-browse" }, false)));
-    }
   }
 } catch (error) {
   // Provider errors can carry request details. Keep hosted logs to the reviewed
