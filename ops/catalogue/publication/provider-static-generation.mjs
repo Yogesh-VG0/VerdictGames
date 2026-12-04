@@ -115,17 +115,20 @@ export async function applyProviderStaticRating(db, candidate, hold, clock = Dat
 export function updateStaticIgdbRating(html, refresh) {
   const { before, after, gameId, slug } = refresh;
   assert.ok(uuid.test(gameId) && /^[a-z0-9-]{1,100}$/.test(slug) &&
-    [before, after].every(n => Number.isInteger(n) && n >= 80 && n <= 84) && before !== after &&
+    [before, after].every(n => Number.isInteger(n) && n >= 1 && n <= 100) && before !== after &&
     html.includes(gameId) && html.includes(`rel="canonical" href="https://www.verdict.games/game/${slug}"`),
   "Provider update needs the existing IGDB critic layout and canonical identity");
+  // GameDetail uses the shared score colors for the headline and different
+  // thresholds for the StatBar. Anchor both edits to the labelled critic field.
+  const headline = score => score >= 90 ? "great" : score >= 75 ? "good" : score >= 50 ? "mixed" : "bad";
+  const bar = score => score >= 80 ? "great" : score >= 65 ? "good" : score >= 45 ? "mixed" : "bad";
+  const label = score => `<p class="text-xl font-bold text-score-${headline(score)}">${score}</p><p class="text-[10px] text-tertiary uppercase tracking-wider">IGDB critics`;
+  const stats = score => `>Critic Score</span><span class="font-bold tabular-nums text-score-${bar(score)}">${score}</span></div><div class="h-1.5 bg-surface-2 rounded-full overflow-hidden"><div class="h-full rounded-full stat-bar-fill bg-score-${bar(score)}" style="--fill-width:${(score / 100) * 100}%"`;
   const replacements = [
-    [`>${before}</p><p class="text-[10px] text-tertiary uppercase tracking-wider">IGDB critics`,
-      `>${after}</p><p class="text-[10px] text-tertiary uppercase tracking-wider">IGDB critics`],
+    [label(before), label(after)],
     [`title="IGDB critics: ${before}"`, `title="IGDB critics: ${after}"`],
     [`<span>IGDB critics</span><span>${before}</span>`, `<span>IGDB critics</span><span>${after}</span>`],
-    [`>Critic Score</span><span class="font-bold tabular-nums text-score-great">${before}</span>`,
-      `>Critic Score</span><span class="font-bold tabular-nums text-score-great">${after}</span>`],
-    [`--fill-width:${before}%`, `--fill-width:${after}%`],
+    [stats(before), stats(after)],
     ...["igdbRating", "criticScore"].map(key => [
       String.raw`\"${key}\":${before},`, String.raw`\"${key}\":${after},`,
     ]),

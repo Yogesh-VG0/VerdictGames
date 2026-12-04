@@ -99,3 +99,22 @@ test("only the exact priority identity can be recovered across the UTC date chan
   await assert.rejects(async () => readRecentDiscoveryCandidate(sql, "different-slug"), /different-slug/);
   assert.equal(await readRecentDiscoveryCandidate(sql, "../invalid"), null);
 });
+
+test("the reviewed Rayman edition fills an absent Steam link and rejects conflicting store evidence", async () => {
+  const rayman = { slug: "rayman-legends-retold", title: "Rayman Legends Retold",
+    providerId: 1018059, releaseDate: "2026-12-03", tba: false };
+  const rawg = { id: rayman.providerId, slug: rayman.slug, name: rayman.title, released: rayman.releaseDate };
+  const deps = {
+    hasCapacity: () => true,
+    readRawg: async path => path.endsWith("/stores") ? { results: [] } : rawg,
+    readStore: async id => ({ steam_appid: id, type: "game", name: rayman.title }),
+  };
+  const verified = await prepareHostedDiscoveryIdentity(readOnly(false), rayman, deps);
+  assert.deepEqual(verified.mappings, [["rawg", "1018059"], ["steam", "4084710"]]);
+  const conflict = await prepareHostedDiscoveryIdentity(readOnly(false), rayman, {
+    ...deps, readRawg: async path => path.endsWith("/stores") ? {
+      results: [{ store_id: 1, url: "https://store.steampowered.com/app/242550/" }],
+    } : rawg, readStore: () => assert.fail("Conflicting editions must be deferred"),
+  });
+  assert.equal(conflict, null);
+});

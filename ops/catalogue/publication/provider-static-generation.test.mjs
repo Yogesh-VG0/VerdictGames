@@ -64,12 +64,17 @@ test("updates precisely the qualified provider and IGDB-only critic values once"
 
 test("removes exactly the old rating from presentational and hydration fields", () => {
   const html = String.raw`<link rel="canonical" href="https://www.verdict.games/game/lego-party">
-    ${refresh.gameId}<p>82</p><p class="text-[10px] text-tertiary uppercase tracking-wider">IGDB critics</p>
+    ${refresh.gameId}<p class="text-xl font-bold text-score-good">82</p><p class="text-[10px] text-tertiary uppercase tracking-wider">IGDB critics</p>
     <p>82</p><div title="IGDB critics: 82"><span>IGDB critics</span><span>82</span></div>
-    <div><span>Critic Score</span><span class="font-bold tabular-nums text-score-great">82</span></div>
-    <div style="--fill-width:82%"></div> \"igdbRating\":82,\"criticScore\":82,\"userScore\":87,`;
+    <div><span>Critic Score</span><span class="font-bold tabular-nums text-score-great">82</span></div><div class="h-1.5 bg-surface-2 rounded-full overflow-hidden"><div class="h-full rounded-full stat-bar-fill bg-score-great" style="--fill-width:82%"></div></div>
+    \"igdbRating\":82,\"criticScore\":82,\"userScore\":87,`;
   const updated = updateStaticIgdbRating(html, refresh);
   assert.equal(updated.split("82").length - 1, 1);
   assert.ok(updated.includes(String.raw`\"igdbRating\":81,\"criticScore\":81,\"userScore\":87,`));
-  assert.throws(() => updateStaticIgdbRating(html + " --fill-width:82%", refresh), /exact critic field/);
+  const crossedBand = updateStaticIgdbRating(html, { ...refresh, after: 40 });
+  assert.match(crossedBand, /text-xl font-bold text-score-bad">40<\/p>/);
+  assert.match(crossedBand, /stat-bar-fill bg-score-bad" style="--fill-width:40%"/);
+  const unrelated = html + '<div style="--fill-width:82%"></div>';
+  assert.match(updateStaticIgdbRating(unrelated, refresh), /style="--fill-width:82%"><\/div>$/);
+  assert.throws(() => updateStaticIgdbRating(html + html, refresh), /exact critic field/);
 });

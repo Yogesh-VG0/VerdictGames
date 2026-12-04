@@ -71,7 +71,7 @@ test("an accepted package without a qualified change is read back without writes
         return { ...execution, async first() { return (await execution.all()).results[0]; } };
       } };
     } }, catalogue: { prepare(sql) {
-      assert.match(sql, /LIMIT 4/);
+      assert.match(sql, /LIMIT 8/);
       return { bind: () => ({ all: async () => ({ results: [] }) }) };
     } }, ledger: { publicationState: async () => ({ epoch: 0, pending: 0, denied: [] }) },
     cloud: { readDeployment: async () => "new", readLatestVersion: async () => "new" }, verifyActive: async ({ assetSha256: observed }) => {
