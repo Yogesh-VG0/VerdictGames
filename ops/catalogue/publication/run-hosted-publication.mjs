@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { createWithdrawalLedger } from "../database/withdrawal-ledger.mjs";
 import { checkPublicationSitemap, createPublicationD1, publicationCanaries, publicationSourceAddress, readPublicationQuota, readPublicationSourceControls, readVercelPublicationToken,
-  verifyPublicationRouting, verifyPublicationSource, verifyStagedWorker } from "./hosted-publication-adapters.mjs";
+  verifyPublicationRouting, verifyPublicationSource, verifyStagedWorker, waitForPublicationReadback } from "./hosted-publication-adapters.mjs";
 import { openHostedPublication, publicationSignature, runHostedPublication } from "./hosted-publication.mjs";
 import { createRenewalStager, prepareRecurringRenewal } from "./hosted-recurring-renewal.mjs";
 import { enqueueHostedPublication } from "./prepare-hosted-publication.mjs";
@@ -364,13 +364,23 @@ async function run(env, allowPreparation = true) {
         "Live D1 artifact does not match the certified generation");
       },
       async verifyProduction(release, { publishProvider = true } = {}) {
-        const [routes, state] = await Promise.all([
-          checkRoutes(release, async probes => (await Promise.all([
-            probes.checkVisible(release), probes.checkDenials(), probes.checkSitemap(release),
-          ])).every(Boolean)), cloud.readLedger(),
-        ]);
-        const accepted = routes && state.epoch === release.epoch && state.generation === release.generation &&
+        const matches = state => state.epoch === release.epoch && state.generation === release.generation &&
           state.manifestSha256 === release.generation && state.pending === 0;
+        async function read() {
+          const [[visible, denials, sitemap], state] = await Promise.all([
+            checkRoutes(release, probes => Promise.all([
+              probes.checkVisible(release), probes.checkDenials(), probes.checkSitemap(release),
+            ])), cloud.readLedger(),
+          ]);
+          if (!denials || !matches(state)) return 'unsafe';
+          return visible && sitemap ? 'accepted' : 'settling';
+        }
+        const accepted = mode === 'apply' && kind === 'generation' && publishProvider && release.generation === successor.generation &&
+            Date.now() < candidate.until
+          ? await waitForPublicationReadback({ read, deadline: candidate.until, async ownsRelease() {
+            const [deployed, state] = await Promise.all([cloud.readDeployment(), cloud.readLedger()]);
+            return deployed === release.workerVersion && matches(state);
+          } }) : await read() === 'accepted';
         if (accepted && publishProvider && kind === "generation" && candidate.plan.manifest.providerRefresh) {
           await applyProviderStaticRating(catalogue, candidate, hold);
           const after = await cloud.readLedger();

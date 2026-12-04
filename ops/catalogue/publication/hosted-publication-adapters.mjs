@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
+import { setTimeout as delay } from "node:timers/promises";
 import { verifySourceMutationPrefix } from "../transactions/guarded-source-mutations.mjs";
 import { migrationDigest } from "./reconcile-current-data.mjs";
 import { validSourceBinding, verifyDirtyPublicationSource } from "./read-dirty-public-projection.mjs";
@@ -213,6 +214,21 @@ export async function verifyPublicationRouting(config, vercelToken, release, sen
 
 function noStore(response) {
   return /\bno-store\b/i.test(response.headers.get("cache-control") ?? "");
+}
+
+/** Only visible bytes can still be propagating. An unsafe readback,
+ * a changed certificate or an expired window needs reconciliation. */
+export async function waitForPublicationReadback({ read, ownsRelease, deadline, clock = Date.now, pause = delay }) {
+  for (const wait of [0, 4_000, 8_000, 16_000, 24_000]) {
+    if (clock() + wait >= deadline) return false;
+    if (wait) {
+      await pause(wait);
+      if (clock() >= deadline || !await ownsRelease()) return false;
+    }
+    const result = await read();
+    if (result !== 'settling') return result === 'accepted';
+  }
+  return false;
 }
 
 export async function checkPublicationSitemap(release, send = fetch) {
