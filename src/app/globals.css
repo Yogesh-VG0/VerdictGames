@@ -576,14 +576,14 @@ button, a, summary { -webkit-tap-highlight-color: transparent; }
 .platform-ios { color: #bae5fa; }
 .platform-mac { color: #e0b2ed; }
 .platform-linux { color: #f5bf67; }
-.light :where(:not(.platform-on-art *)) .platform-pc { color: #6940a4; }
-.light :where(:not(.platform-on-art *)) .platform-playstation { color: #005ba9; }
-.light :where(:not(.platform-on-art *)) .platform-xbox { color: #326b23; }
-.light :where(:not(.platform-on-art *)) .platform-switch { color: #b61e31; }
-.light :where(:not(.platform-on-art *)) .platform-android { color: #116746; }
-.light :where(:not(.platform-on-art *)) .platform-ios { color: #2c637c; }
-.light :where(:not(.platform-on-art *)) .platform-mac { color: #87419a; }
-.light :where(:not(.platform-on-art *)) .platform-linux { color: #855807; }
+.light .platform-pc:not(.platform-on-art *) { color: #6940a4; }
+.light .platform-playstation:not(.platform-on-art *) { color: #005ba9; }
+.light .platform-xbox:not(.platform-on-art *) { color: #326b23; }
+.light .platform-switch:not(.platform-on-art *) { color: #b61e31; }
+.light .platform-android:not(.platform-on-art *) { color: #116746; }
+.light .platform-ios:not(.platform-on-art *) { color: #2c637c; }
+.light .platform-mac:not(.platform-on-art *) { color: #87419a; }
+.light .platform-linux:not(.platform-on-art *) { color: #855807; }
 
 /* Card image gradient — always dark to keep images vibrant */
 .card-image-gradient {
