@@ -162,6 +162,9 @@ export async function readPreparedComparison(g1: string, g2: string) {
 }
 
 export function usesEdgePreparedBrowse(state: SearchGamesState) {
+  // Price labels and eligibility must come from the same authoritative read.
+  // Legacy contentless FTS postings may retain a superseded price token.
+  if (state.monetization !== 'All') return false;
   if (hasLookupFilters(state)) return usesIndexedCatalogue() && state.sort === 'relevance' &&
     (!state.query || Array.from(state.query.trim()).length >= 3) && state.query.length <= 100 &&
     state.platform !== 'Android' && state.platform !== 'iOS';

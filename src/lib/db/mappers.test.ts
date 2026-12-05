@@ -21,6 +21,13 @@ it('does not show Judgment Steam ratings for a Lost Judgment catalogue record', 
   expect(isLegacySharedSteamListing('lost-judgment', 2058190)).toBe(false);
 });
 
+it('shares the exact reviewed paid classification with compact Search cards', () => {
+  const row = makeGameRow({ id: '6b6dba9a-5837-4d3f-befa-16863c9596e7', slug: 'poly-bridge',
+    steam_app_id: 367450, rawg_id: undefined, is_free: false, monetization: 'Free' });
+  expect(mapGameRow(row).monetization).toBe('Paid');
+  expect(mapGameRow({ ...row, steam_app_id: 812260 }).monetization).toBe('Free');
+});
+
 /** Minimal valid GameRow factory for testing */
 function makeGameRow(overrides: Partial<GameRow> = {}): GameRow {
   return {

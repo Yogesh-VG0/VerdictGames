@@ -341,43 +341,28 @@ export async function applyMetadataReceipt(db, sql, candidate, hold, clock = Dat
 }
 
 async function verifyReviewedMonetization(db, id, monetization) {
-  const { ordinal, rank, browsable } = await releaseIndexRow(db, id);
+  const { rank, browsable } = await releaseIndexRow(db, id);
   const key = monetization.toLowerCase();
-  const other = key === 'paid' ? 'Free' : 'Paid';
-  const [current, stale, row] = await Promise.all([
-    hasSearchFacet(db, ordinal, '|m:' + monetization + '|'), hasSearchFacet(db, ordinal, '|m:' + other + '|'),
-    db.prepare(`SELECT card->>'monetization' AS card,facets->'monetization' AS facets,
+  const row = await db.prepare(`SELECT card->>'monetization' AS card,facets->'monetization' AS facets,
       (SELECT json_group_array(key) FROM facet WHERE kind='monetization' AND rank=? AND game_id=g.id) AS keys
-      FROM game g WHERE id=?`).bind(rank, id).first(),
-  ]);
-  assert.ok(current && !stale && row?.card === monetization &&
+      FROM game g WHERE id=?`).bind(rank, id).first();
+  assert.ok(row?.card === monetization &&
     migrationDigest(JSON.parse(row.facets)) === migrationDigest([key]) &&
     migrationDigest(JSON.parse(row.keys)) === migrationDigest(browsable ? [key] : []), 'Reviewed monetization indexes differ');
 }
 
 async function reviewedMonetizationStatements(db, id, proof) {
-  const { ordinal, rank, browsable } = await releaseIndexRow(db, id);
-  const previous = JSON.parse(proof.previous);
+  // Never reconstruct delete terms for the legacy contentless text index.
+  // Monetization-filtered searches use the authoritative application query.
+  const { rank, browsable } = await releaseIndexRow(db, id);
   const next = JSON.parse(proof.next);
   const key = next.monetization.toLowerCase();
-  assert.ok(await hasSearchFacet(db, ordinal, '|m:' + previous.monetization + '|'), 'The incumbent Search monetization changed');
-  const verifiedMobile = await Promise.all(['Android', 'iOS'].map(async platform =>
-    await hasSearchFacet(db, ordinal, '|mobile:' + platform + '|') ? '|mobile:' + platform + '|' : ''));
-  const text = record => {
-    const row = createSearchSource([record], undefined, [[id, ordinal]]).texts[0];
-    row[4] = [row[4], ...verifiedMobile.filter(Boolean)].join(' ');
-    return row;
-  };
   const guard = 'EXISTS(SELECT 1 FROM game WHERE id=? AND detail=?)';
   return [
     db.prepare("UPDATE game SET facets=json_set(facets,'$.monetization',json(?)) WHERE id=? AND detail=?").bind(JSON.stringify([key]), id, proof.next),
     db.prepare("DELETE FROM facet WHERE kind='monetization' AND rank=? AND game_id=? AND " + guard).bind(rank, id, id, proof.next),
     ...(browsable ? [db.prepare("INSERT INTO facet(kind,key,rank,game_id) SELECT 'monetization',?,?,? WHERE " + guard)
       .bind(key, rank, id, id, proof.next)] : []),
-    db.prepare("INSERT INTO search_text(search_text,rowid,title,developer,publisher,facets,shorts) SELECT 'delete',?,?,?,?,?,? WHERE " + guard)
-      .bind(...text(previous), id, proof.next),
-    db.prepare(searchSourceInsert.texts.replace('VALUES (?,?,?,?,?,?)', 'SELECT ?,?,?,?,?,? WHERE ' + guard))
-      .bind(...text(next), id, proof.next),
   ];
 }
 

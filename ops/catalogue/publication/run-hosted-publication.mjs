@@ -469,10 +469,12 @@ async function run(env, allowPreparation = true) {
           discoverySql ??= await openDiscoverySource(config, env, true);
           await applyMetadataReceipt(catalogue, discoverySql, candidate, hold);
           const browse = await publishCurrentBrowse();
-          const [state, read] = await Promise.all([cloud.readLedger(),
-            publicRead('/api/games/' + refresh.slug + '?release=' + release.generation)]);
-          const detail = read?.data;
           const { patch } = refresh;
+          const [state, read, eligible, ineligible] = await Promise.all([cloud.readLedger(),
+            publicRead('/api/games/' + refresh.slug + '?release=' + release.generation),
+            ...(patch.monetization ? [patch.monetization, patch.monetization === 'Paid' ? 'Free' : 'Paid'].map(monetization =>
+              publicRead('/api/search?' + new URLSearchParams({ q: refresh.slug.replaceAll('-', ' '), monetization, release: release.generation }))) : [])]);
+          const detail = read?.data;
           const checks = {
             browse: Boolean(browse.generation), certificate: matches(state), game: detail?.id === refresh.id,
             releaseDate: !patch.release_date || detail?.releaseDate === patch.release_date,
@@ -481,6 +483,9 @@ async function run(env, allowPreparation = true) {
             header: !patch.header_image || detail?.headerImage === patch.header_image,
             description: !patch.description || detail?.description === patch.description,
             monetization: !patch.monetization || detail?.monetization === patch.monetization,
+            priceSearch: !patch.monetization || (Array.isArray(eligible?.data?.items) && Array.isArray(ineligible?.data?.items) &&
+              eligible.data.items.some(item => item.id === refresh.id && item.monetization === patch.monetization) &&
+              !ineligible.data.items.some(item => item.id === refresh.id)),
             freeEntitlement: typeof patch.is_free !== 'boolean' || detail?.isFree === patch.is_free,
             steamIdentity: patch.steam_app_id !== null || !detail?.steamAppId && !detail?.steamUrl,
             igdbIdentity: patch.igdb_url !== null || !detail?.igdbUrl && !detail?.igdbRating,

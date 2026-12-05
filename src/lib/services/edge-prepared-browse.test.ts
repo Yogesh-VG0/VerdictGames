@@ -42,6 +42,15 @@ describe("the staged server-only Browse scope", () => {
     await expect(readEdgePreparedBrowse(state)).resolves.toBeNull();
   });
 
+  it('does not consult legacy FTS for a monetization-filtered query', async () => {
+    vi.stubEnv('VERDICT_EDGE_INDEXED_LOOKUPS_ENABLED', 'true');
+    const send = vi.fn(async () => answer());
+    vi.stubGlobal('fetch', send);
+    await expect(readEdgePreparedBrowse({ ...state, query: 'Poly Bridge', monetization: 'Paid' })).resolves.toBeNull();
+    await expect(readEdgePreparedBrowse({ ...state, query: 'Poly Bridge', monetization: 'Free' })).resolves.toBeNull();
+    expect(send).not.toHaveBeenCalled();
+  });
+
   it("accepts a rolling generation after the original deployment's deadline", async () => {
     vi.stubEnv("VERDICT_EDGE_BROWSE_EXPIRES_AT", "2020-01-01T00:00:00Z");
     const expiry = Date.now() + 60_000;
