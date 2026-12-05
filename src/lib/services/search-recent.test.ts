@@ -59,6 +59,10 @@ import {loadSearchResults} from './search';
 
 const request = {query:'',platform:'All',genre:'',year:'',monetization:'All',sort:'recently-added',page:1} as const;
 describe('bounded Recently Added cohort',()=>{
+  it('looks up exact canonical slugs for punctuation-free title searches', async () => {
+    await loadSearchResults({ ...request, query: 'Zeus Poseidon', sort: 'relevance' });
+    expect(state.calls[0].filters).toContainEqual(['or', expect.stringContaining(',slug.eq.zeus-poseidon')]);
+  });
   it('shares a cached hydrate across rankings while preserving each display order', async () => {
     const firstPage = rows.slice(0, 25);
     const original = firstPage.map(row => row.verdict_score);

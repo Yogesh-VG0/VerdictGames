@@ -6,6 +6,7 @@
 import { describe, it, expect } from "vitest";
 import { mapGameRow } from "./mappers";
 import type { GameRow } from "../supabase/types";
+import { hasConflictingIgdbIdentity } from '../utils/reviewed-game-metadata.mjs';
 
 /** Minimal valid GameRow factory for testing */
 function makeGameRow(overrides: Partial<GameRow> = {}): GameRow {
@@ -78,6 +79,24 @@ function makeGameRow(overrides: Partial<GameRow> = {}): GameRow {
 }
 
 describe("mapGameRow", () => {
+  it('keeps Zeus + Poseidon tied to the city-building edition and preserves its Steam score', () => {
+    const photo = 'https://images.igdb.com/igdb/image/upload/t_screenshot_big/sczfz5.jpg';
+    const record = makeGameRow({ id: 'f0d0773a-dd03-4ea8-bdeb-a2ccf24b457f', slug: 'zeus-poseidon', title: 'Zeus + Poseidon',
+      rawg_id: 15446, steam_app_id: 566050, igdb_id: 370810, igdb_url: 'https://www.igdb.com/games/garden', igdb_rating: 67,
+      description: 'Enter a divine garden where passion ignites with Greek gods.', screenshots: [photo],
+      verdict_score: 93, user_score: 96, confidence: 0.683 });
+    const game = mapGameRow(record);
+    expect(game.description).toContain('Poseidon: Master of Atlantis');
+    expect(game.screenshots).toHaveLength(4);
+    expect(game.screenshots.every(url => url.includes('/steam/apps/566050/'))).toBe(true);
+    expect(game.igdbUrl).toBeUndefined();
+    expect(game.igdbRating).toBeUndefined();
+    expect(game.score).toBe(93);
+    expect(game.userScore).toBe(96);
+    expect(mapGameRow({ ...record, steam_app_id: 42 }).screenshots).toEqual([photo]);
+    expect(hasConflictingIgdbIdentity(566050, 370810)).toBe(true);
+    expect(hasConflictingIgdbIdentity(566050, 370811)).toBe(false);
+  });
   it.each([6,7])('does not call a %i-vote fallback score a definitive SKIP after launch',review_count=>{
     const row=makeGameRow({score:29,verdict_score:29,confidence:0.05,review_count,user_score:null,
       steam_total_count:null,critic_score:null,critic_source_count:0,igdb_rating:null,rawg_metacritic:null,score_source:'rawg',rawg_rating:3.17});

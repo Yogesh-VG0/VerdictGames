@@ -480,6 +480,7 @@ async function run(env, allowPreparation = true) {
             releaseStatus: !patch.release_status || detail?.releaseStatus === patch.release_status,
             header: !patch.header_image || detail?.headerImage === patch.header_image,
             description: !patch.description || detail?.description === patch.description,
+            igdbIdentity: patch.igdb_url !== null || !detail?.igdbUrl && !detail?.igdbRating,
             steamReviews: !patch.steam_review_summary || detail?.steamReviewSummary &&
               migrationDigest(detail.steamReviewSummary) === migrationDigest(patch.steam_review_summary),
             screenshots: !patch.screenshots || Boolean(detail?.screenshots &&

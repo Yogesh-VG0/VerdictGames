@@ -7,6 +7,7 @@ import { isLegacySharedSteamListing } from "../../../src/lib/utils/steam-identit
 import { qualifiedRawgMetadata } from "./provider-metadata-fields.mjs";
 import { fetchSteamReviews } from "../../../src/lib/external/steam-reviews-api.mjs";
 import { parseSteamReviewSummary } from "../../../src/lib/external/steam-review-summary.mjs";
+import { hasConflictingIgdbIdentity } from "../../../src/lib/utils/reviewed-game-metadata.mjs";
 
 function exactTargets(cohort, key, limit) {
   const mapped = cohort.map(row => ({ ...row, [key]: Number(row[key]) }))
@@ -22,7 +23,8 @@ export async function collectRegenerationEvidence(cohort, { env = process.env, r
   // One small RAWG rotation and one batched IGDB read keep provider usage
   // independent of catalogue size. Preserve exact IDs and date precision.
   const rawgTargets = includeRawg ? exactTargets(cohort, "rawg_id", 4) : [];
-  const igdbTargets = exactTargets(cohort, "igdb_id", ratingCoverage ? 161 : 6);
+  const igdbTargets = exactTargets(cohort.filter(row => !hasConflictingIgdbIdentity(Number(row.steam_app_id), Number(row.igdb_id))),
+    "igdb_id", ratingCoverage ? 161 : 6);
   if (ratingCoverage && igdbTargets.length > 160) throw new Error('The hourly IGDB shard exceeds its admitted provider batch');
   const igdbRead = ratingCoverage ? igdbRatings : igdb;
   const steamTargets = env.CATALOGUE_HOSTED_STEAM_AGGREGATES === 'true'

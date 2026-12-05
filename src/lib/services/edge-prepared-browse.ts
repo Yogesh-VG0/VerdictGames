@@ -5,12 +5,14 @@ import { createHybridCatalogueClient, createHybridCompareClient, createHybridPla
 import { steamReviewSummaryForApp } from '@/lib/external/steam-review-summary.mjs';
 import { isLegacySharedSteamListing } from '@/lib/utils/steam-identity.mjs';
 import { isSteamPortraitArtwork, needsProviderPortrait } from '@/lib/utils/artwork-policy.mjs';
+import { hasConflictingIgdbIdentity } from '@/lib/utils/reviewed-game-metadata.mjs';
 
 const initialSorts = new Set(['relevance', 'recently-added']);
 const rollingSorts = new Set(['newest', 'top-rated']);
 type PublishedIgdb = { id: number; rating: number; observedAt: number };
 type Identity = Pick<Game, 'id' | 'slug'> & { publishedIgdb?: PublishedIgdb };
-type RatingSource = Pick<GameRow, 'igdb_id' | 'igdb_rating' | 'critic_score' | 'score_source' | 'rawg_metacritic' | 'last_enriched_at'>;
+type RatingSource = Pick<GameRow, 'igdb_id' | 'igdb_rating' | 'critic_score' | 'score_source' | 'rawg_metacritic' | 'last_enriched_at'> &
+  Partial<Pick<GameRow, 'steam_app_id'>>;
 type MetadataSource = Pick<GameRow, 'rawg_id' | 'header_image' | 'description' | 'igdb_summary' | 'wikipedia_excerpt' | 'screenshots'> &
   Partial<Pick<GameRow, 'steam_app_id' | 'last_enriched_at' | 'cover_image' | 'is_featured_manual'>>;
 const uuid = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
@@ -26,7 +28,8 @@ function readPublishedIgdb(value: unknown) {
 }
 
 function acceptsPublishedIgdb(row: RatingSource) {
-  return Number.isSafeInteger(row.igdb_id) && typeof row.igdb_rating === 'number' &&
+  return !hasConflictingIgdbIdentity(row.steam_app_id, row.igdb_id) &&
+    Number.isSafeInteger(row.igdb_id) && typeof row.igdb_rating === 'number' &&
     row.rawg_metacritic === null && row.score_source === 'steam' && row.igdb_rating === row.critic_score;
 }
 
