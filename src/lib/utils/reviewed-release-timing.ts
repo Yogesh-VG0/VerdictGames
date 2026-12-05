@@ -1,12 +1,13 @@
 import type { ReleaseTiming } from './release-timing';
 
 // Preserve the previously reviewed publisher windows when provider precision is absent.
-const reviewedWindows = new Map([[973539, '2027-03'], [1015421, '2027-02'], [469645, '2027-01']]);
+const reviewedWindows = new Map([[973539, '2027-03'], [1015421, '2027-02']]);
 const announcedFullReleases = new Map([
   [391403, '2026-12-11'], // https://store.steampowered.com/news/app/2694490/view/698779962638862661
+  [469645, '2027-01-19'], // Canonical Titan Quest II entry mapped to Steam app 1154030.
   [1008106, '2027-01-19'], // THQ Nordic, https://titanquest2.thqnordic.com/
 ]);
-const steamFullReleases = new Map([[2694490, 391403], [1154030, 1008106]]);
+const steamFullReleases = new Map([[2694490, 391403], [1154030, 469645]]);
 
 export function reviewedOriginalEarlyAccessDay(slug: string, steamAppId?: number | null, fullDay?: string | null) {
   // https://www.valheimgame.com/news/valheim-1-0-has-arrived-/

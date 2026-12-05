@@ -13,6 +13,7 @@ describe('release date precision', () => {
     const estimate = { precision: 'month', value: '2026-12' } as const;
     expect(getReviewedReleaseTiming(391403, '2024-12-06', estimate)).toEqual({ precision: 'day', value: '2026-12-11' });
     expect(getReviewedReleaseTiming(1008106, null)).toEqual({ precision: 'day', value: '2027-01-19' });
+    expect(getReviewedReleaseTiming(469645, '2027-01-19')).toEqual({ precision: 'day', value: '2027-01-19' });
     expect(getReviewedReleaseTiming(1008107, null)).toBeUndefined();
   });
   it('uses the newer Catalyst year without accepting stale precision or changing Legacy of Atlantis', () => {
