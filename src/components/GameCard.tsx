@@ -1,6 +1,5 @@
 "use client";
 
-import Link from "next/link";
 import { Gamepad2 } from "lucide-react";
 import type { GameCardData } from "@/lib/types";
 import { scoreColor, cn, sourceLabel, scoreGlowClass, getStableYear } from "@/lib/utils";
@@ -9,7 +8,8 @@ import VerdictBadge from "@/components/ui/VerdictBadge";
 import PlatformIcon from "@/components/ui/PlatformIcon";
 import SafeImage from "@/components/ui/SafeImage";
 import { OrientedCardImage } from "@/components/CatalogueCardArtwork";
-import { artworkKind, catalogueGameHref } from "@/lib/utils/artwork";
+import { artworkKind, catalogueGameHref, upcomingGameHref } from "@/lib/utils/artwork";
+import CatalogueCardDestination from "@/components/CatalogueCardDestination";
 
 type RenderedGameCard = Omit<GameCardData, "verdictSummary"> & Partial<Pick<GameCardData, "verdictSummary">>;
 
@@ -95,14 +95,16 @@ export default function GameCard({
   className,
   variant = "default",
 }: GameCardProps) {
-  const href = catalogueGameHref({ slug: game.slug, rawgId: game.rawgId ?? 0, catalogueId: game.isPreview ? undefined : game.id });
+  const identity = { slug: game.slug, rawgId: game.rawgId ?? 0, catalogueId: game.isPreview ? undefined : game.id };
+  const href = game.isPreview && isUnreleased(game)
+    ? upcomingGameHref({ ...identity, name: game.title }) : catalogueGameHref(identity);
   const ratingLabel = game.isPreview ? sourceLabel(game.scoreSource) || 'Provider' : 'Verdict';
   const ratingTitle = game.isPreview
     ? `${ratingLabel} rating: ${game.score}`
     : `Verdict score: ${game.score}. Provider ratings are separate; this score accounts for review confidence.`;
   if (variant === "spotlight") {
     return (
-      <Link href={href} prefetch={prefetch} className={cn("block group rounded-2xl focus-visible:outline-2 focus-visible:outline-accent", className)}>
+      <CatalogueCardDestination href={href} prefetch={prefetch} className={cn("block group rounded-2xl focus-visible:outline-2 focus-visible:outline-accent", className)}>
         <article
           className={cn(
             "relative rounded-2xl border border-border bg-surface overflow-hidden signal-card h-full hover:border-border-hover",
@@ -187,12 +189,12 @@ export default function GameCard({
             )}
           </div>
         </article>
-      </Link>
+      </CatalogueCardDestination>
     );
   }
 
   return (
-    <Link href={href} prefetch={prefetch} className={cn("block group rounded-2xl focus-visible:outline-2 focus-visible:outline-accent", className)}>
+    <CatalogueCardDestination href={href} prefetch={prefetch} className={cn("block group rounded-2xl focus-visible:outline-2 focus-visible:outline-accent", className)}>
       <article
         className={cn(
           "relative rounded-2xl border border-border bg-surface overflow-hidden signal-card h-full hover:border-border-hover",
@@ -291,6 +293,6 @@ export default function GameCard({
           </div>
         </div>
       </article>
-    </Link>
+    </CatalogueCardDestination>
   );
 }

@@ -66,7 +66,7 @@ const cachedDeveloperHub = unstable_cache(async (slug: string, names: string[]):
   const games = rows.filter(row => {
     if (!row.cover_image || !isPublicSafeGame(row)) return false;
     const credit = reviewedGameMetadata(row).developer;
-    if (credit) return slugify(credit) === slug;
+    if (credit) return slugify(credit) === slug || slug === valheimDeveloper.legacySlug;
     return slug !== valheimDeveloper.slug || row.developer !== valheimDeveloper.oldName;
   }).map(row => {
     const game = mapGameRow(row);
@@ -76,9 +76,11 @@ const cachedDeveloperHub = unstable_cache(async (slug: string, names: string[]):
       score, verdictLabel, verdictSummary, confidence, scoreSource, isProvisional, releaseStatus };
   }).sort((a, b) => b.releaseDate.localeCompare(a.releaseDate));
   if (!games.length) return null;
-  return { name: names[0], slug, gameCount: games.length,
+  const name = slug === valheimDeveloper.legacySlug && games.length === 1 && games[0].id === valheimDeveloper.id
+    ? valheimDeveloper.name : names[0];
+  return { name, slug, gameCount: games.length,
     averageScore: Math.round(games.reduce((sum, game) => sum + game.score, 0) / games.length), games };
-}, ['developer-hub-v4'], { revalidate: DEVELOPER_PAGE_REVALIDATE_SECONDS });
+}, ['developer-hub-v5'], { revalidate: DEVELOPER_PAGE_REVALIDATE_SECONDS });
 
 const coalesceDeveloperHub = createRelatedReadCoalescer<DeveloperHub | null>();
 

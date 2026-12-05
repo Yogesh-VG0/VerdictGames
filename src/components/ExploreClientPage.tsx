@@ -4,13 +4,13 @@ import { preferredScrollBehavior } from '@/lib/utils/motion';
 import { useOptimistic, useTransition } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { useQuery } from "@tanstack/react-query";
-import Link from "next/link";
 import { motion, AnimatePresence } from "framer-motion";
 import { getRawgList, type RawgListGameItem, type RawgListType, type RawgListResponse } from "@/lib/api";
 import SortDropdown from '@/components/ui/SortDropdown';
 import PlatformIcon from "@/components/ui/PlatformIcon";
 import CatalogueCardArtwork, { CatalogueCardSkeleton } from "@/components/CatalogueCardArtwork";
-import { catalogueGameHref } from "@/lib/utils/artwork";
+import { catalogueGameHref, upcomingGameHref } from "@/lib/utils/artwork";
+import CatalogueCardDestination from "@/components/CatalogueCardDestination";
 import { EXPLORE_GENRES, EXPLORE_MAX_PAGE, EXPLORE_PAGE_SIZE, EXPLORE_PLATFORMS, exploreFilterKey, exploreSortOptions, parseExploreFilters } from "@/lib/utils/explore-filters";
 import { Flame, Trophy, Clock, Star, Gamepad2, Users, TrendingUp } from "lucide-react";
 import Pagination from "@/components/ui/Pagination";
@@ -54,8 +54,8 @@ function GameCard({ game, rank, priority = false, showRating = true }: { game: R
   const uniquePlatforms = [...new Set(platforms)].slice(0, 4);
 
   return (
-    <Link
-      href={catalogueGameHref(game)}
+    <CatalogueCardDestination
+      href={showRating ? catalogueGameHref(game) : upcomingGameHref(game)}
       prefetch={false}
       className="group signal-card relative flex flex-col rounded-2xl border border-border bg-surface overflow-hidden hover:border-border-hover focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent"
     >
@@ -97,7 +97,7 @@ function GameCard({ game, rank, priority = false, showRating = true }: { game: R
             ))}
         </div>
       </div>
-    </Link>
+    </CatalogueCardDestination>
   );
 }
 

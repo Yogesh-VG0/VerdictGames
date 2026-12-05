@@ -145,3 +145,5 @@ Create the output directory first. The audit uses isolated public fixtures to re
 The existing independent freshness workflow can check three rotating public game pages per run. It checks the rendered document and canonical URL within an eight-second request limit, alongside the existing receipt checks. Its hosted execution follows the existing `CATALOGUE_HOSTED_HEALTH_CHECK` setting.
 
 For a verified Steam portrait repair, the repository owner can run **Catalogue publication** on `main` with mode `apply` and one exact `portrait_slug`. The existing signed workflow checks the game’s Steam mapping, source artwork, visibility, write budget and active release before replacing the public cover and its index projections.
+
+For an existing route with a reviewed presentation correction, use one exact `presentation_slug` with the same protected mode. The signed release regenerates the existing documents after comparing the approved change with the public catalogue and the current authoritative record. It preserves the published URLs, source rows, indexes and sitemap.

@@ -12,6 +12,7 @@ import { steamReviewSummaryForApp } from '../../../src/lib/external/steam-review
 import { isPublicContentAllowed } from '../../../src/lib/utils/public-safety.mjs';
 import { isSteamPortraitArtwork, needsProviderPortrait } from '../../../src/lib/utils/artwork-policy.mjs';
 import { createSearchSource, searchSourceInsert } from '../database/search-source-index.mjs';
+import { reviewedGameMetadata } from '../../../src/lib/utils/reviewed-game-metadata.mjs';
 
 const uuid = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
 const slug = /^[a-z0-9-]{1,100}$/;
@@ -21,13 +22,14 @@ const hash = bytes => createHash('sha256').update(bytes).digest('hex');
 const authoritativeFields = ['score', 'review_count', 'user_score', 'verdict_score', 'confidence', 'critic_score',
   'score_source', 'rawg_metacritic', 'igdb_rating', 'is_provisional', 'verdict_label', 'verdict_summary', 'pros', 'cons'];
 
-function readSource(sql, id, steam = false) {
+function readSource(sql, id, steam = false, presentation = false) {
   return sql.begin('read only', async tx => {
     await tx.unsafe("SET LOCAL lock_timeout='250ms'; SET LOCAL statement_timeout='1500ms'; SET LOCAL transaction_timeout='4500ms'").simple();
     const [row] = await tx`SELECT id,slug,rawg_id,header_image,description,screenshots,is_adult,
       igdb_summary,wikipedia_excerpt,release_date::text,release_status,title,genres,tags,score,review_count,user_score,verdict_score,confidence,critic_score,score_source,
       rawg_metacritic,igdb_rating,is_provisional,verdict_label,verdict_summary,pros,cons
-      ${steam ? tx`, steam_app_id, last_enriched_at, cover_image, is_featured_manual` : tx``} FROM public.games WHERE id=${id}::uuid`;
+      ${steam ? tx`, steam_app_id, last_enriched_at, cover_image, is_featured_manual` : tx``}
+      ${presentation ? tx`, developer` : tx``} FROM public.games WHERE id=${id}::uuid`;
     return row ?? null;
   });
 }
@@ -51,7 +53,29 @@ function planSteamMetadata(detail, source, fields, providerId, observedAt) {
   return { ...(changedReviews && { steam_review_summary: summary }), ...(changedCover && { cover_image: cover }) };
 }
 
-export async function findProviderMetadata({ db, sql, active, state, now, steamEnabled = false, releaseCorrections = false, portraitSlug }) {
+async function reviewedPresentation(db, sql, target, denied) {
+  assert.match(target, slug);
+  const row = await db.prepare('SELECT id,slug,detail FROM game WHERE slug=?').bind(target).first();
+  if (!row || !uuid.test(row.id) || row.slug !== target || denied.includes(row.id)) return null;
+  const record = JSON.parse(row.detail);
+  if (record.id !== row.id || record.slug !== target || record.is_adult || !isPublicContentAllowed(record)) return null;
+  const patch = reviewedGameMetadata(record);
+  if (!Object.keys(patch).length) return null;
+  const source = normalizedSource(await readSource(sql, row.id, true, true));
+  if (!source || source.id !== row.id || source.slug !== target || source.is_adult || !isPublicContentAllowed(source)
+    || migrationDigest(reviewedGameMetadata(source)) !== migrationDigest(patch)) return null;
+  const studio = patch.developer ? developerSlug(record.developer) : undefined;
+  return { record: { ...record, ...Object.fromEntries(authoritativeFields.map(key => [key, source[key]])) },
+    proof: { id: row.id, slug: target, providerId: Number(source.steam_app_id), sourceSha256: migrationDigest(source),
+      evidenceSha256: migrationDigest(patch), patch, ...(studio && { studio }) } };
+}
+
+export async function findProviderMetadata({ db, sql, active, state, now, steamEnabled = false, releaseCorrections = false, portraitSlug, presentationSlug }) {
+  if (presentationSlug) {
+    const reviewed = await reviewedPresentation(db, sql, presentationSlug, state.denied);
+    return reviewed && { record: reviewed.record,
+      refresh: { kind: 'reviewed-presentation', baseGeneration: active.generation, observedAt: now, ...reviewed.proof } };
+  }
   if (steamEnabled && (portraitSlug || Math.floor(now / 3_600_000) % 2 === 0)) {
     const steam = await db.prepare(`SELECT g.id,g.slug,g.detail,e.provider_id AS providerId,e.observed_at AS observedAt,e.fields
       FROM catalogue_provider_evidence e JOIN game g ON g.id=e.game_id
@@ -111,7 +135,9 @@ export async function renderProviderMetadata(db, change, checkpoint, state, brow
   const { record, refresh } = change;
   assert.ok(checkpoint.hashes[`game/${record.slug}.html`] && !state.denied.includes(record.id),
     'Existing game route is outside the certified inventory');
-  const games = [{ ...record, ...refresh.patch }];
+  // The reviewed renderer applies the exact approved fields. Keep the
+  // original developer key so the existing certified hub can be updated.
+  const games = [refresh.kind === 'reviewed-presentation' ? record : { ...record, ...refresh.patch }];
   if (refresh.studio) {
     assert.ok(checkpoint.hashes[`developers/${refresh.studio}.html`], 'The affected developer route is outside the accepted inventory');
     const { results } = await db.prepare(`SELECT g.id,g.detail FROM facet f JOIN game g ON g.id=f.game_id
@@ -227,6 +253,12 @@ export async function verifyMetadataReceipt(db, sql, candidate, clock = Date.now
     !denied.includes(refresh.id) && migrationDigest(canaries.changedDocuments) === migrationDigest(documents) &&
     clock() >= refresh.observedAt && clock() - refresh.observedAt < day,
   'Provider metadata receipt is outside its signed scope');
+  if (refresh.kind === 'reviewed-presentation') {
+    const reviewed = await reviewedPresentation(db, sql, refresh.slug, denied);
+    assert.deepEqual(reviewed && { ...reviewed.proof, kind: 'reviewed-presentation', baseGeneration: active.generation,
+      observedAt: refresh.observedAt }, refresh, 'Reviewed presentation or authoritative record changed before activation');
+    return { applied: true };
+  }
   const steam = refresh.kind === 'steam-reviews';
   const row = await db.prepare(`SELECT g.detail,e.observed_at,e.fields FROM game g
     JOIN catalogue_provider_evidence e ON e.game_id=g.id AND e.provider=?

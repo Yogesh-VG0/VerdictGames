@@ -15,12 +15,13 @@ import { isPublicSafeGame } from "@/lib/utils/publicSafety";
 import { IncompleteCatalogueRead } from "@/lib/db/cached-catalogue";
 import { releaseTimingMonth, resolveReleaseTiming } from '@/lib/utils/release-timing';
 import { getReviewedReleaseTiming, getReviewedStoreLaunch } from '@/lib/utils/reviewed-release-timing';
+import { reviewedUpcomingArtwork } from '@/lib/utils/reviewed-upcoming-artwork';
 
 export const CALENDAR_REVALIDATE_SECONDS = 300;
 export const CALENDAR_API_CACHE_CONTROL = `s-maxage=${CALENDAR_REVALIDATE_SECONDS}, stale-while-revalidate=3600`;
 export const CALENDAR_DEFAULT_LIMIT = 50;
 export const CALENDAR_MAX_LIMIT = 200;
-const CALENDAR_MONTH_CACHE_NAMESPACE = "calendar-month-v10-provider-scope";
+const CALENDAR_MONTH_CACHE_NAMESPACE = "calendar-month-v11-provider-scope";
 
 export function normalizeCalendarLimit(limit?: number): number {
   return Number.isFinite(limit) && Number(limit) > 0
@@ -157,11 +158,12 @@ async function fetchCalendarMonth(month: string, limit: number): Promise<Calenda
         continue;
       }
       if (releaseTimingMonth(timing) !== month) continue;
+      const official = reviewedUpcomingArtwork(game.rawgId, game.name)?.source ?? null;
       const entry = gxCalendarToGame({ title: game.name, slug: game.slug, cover: game.image,
         releaseDate: timing.precision === 'day' ? timing.value : game.released ?? '', originalReleaseDate: null, hotGame: false,
-        url: null, ctaLabel: null, tagLabel: game.earlyAccessLaunch ? 'Early Access launch' : game.earlyAccess ? 'Full release pending' : null, tagColor: null,
+        url: official, ctaLabel: official ? 'Official page' : null, tagLabel: game.earlyAccessLaunch ? 'Early Access launch' : game.earlyAccess ? 'Full release pending' : null, tagColor: null,
         genres: game.genres, platforms: game.platforms });
-      items.push({ ...entry, headerImage: game.landscapeImage ?? entry.headerImage, rawgId: game.rawgId, scoreSource: 'rawg', calendarHasDetailPage: true,
+      items.push({ ...entry, headerImage: game.landscapeImage ?? entry.headerImage, rawgId: game.rawgId, scoreSource: 'rawg', calendarHasDetailPage: Boolean(game.catalogueId),
         releaseTiming: timing });
     }
   }
