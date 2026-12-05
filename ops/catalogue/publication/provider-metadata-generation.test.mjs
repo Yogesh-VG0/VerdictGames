@@ -139,7 +139,7 @@ test('publishes a reviewed visual correction without mutating authoritative cata
   await assert.rejects(verifyMetadataReceipt(fixture.d1, sql, candidate, () => now), /authoritative record changed/);
 });
 
-test('a reviewed base-game price correction preserves identity and reindexes Search and Browse', async t => {
+test('a reviewed base-game price correction preserves identity, text and Browse eligibility', async t => {
   const now = Date.parse('2026-12-06T00:00:00Z');
   const detail = { ...old, id: '6b6dba9a-5837-4d3f-befa-16863c9596e7', slug: 'poly-bridge', title: 'Poly Bridge',
     developer: 'Dry Cactus', publisher: 'Dry Cactus', steam_app_id: 367450, rawg_id: 14447,
@@ -168,8 +168,8 @@ test('a reviewed base-game price correction preserves identity and reindexes Sea
   await applyMetadataReceipt(d1, sql, candidate, async budget => ({ ...budget, rows: budget.writes, deadline: now + 1_000 }), () => now);
   await applyMetadataReceipt(d1, sql, candidate, () => assert.fail('An accepted retry must not write'), () => now);
   const match = query => Boolean(database.prepare('SELECT rowid FROM search_text WHERE search_text MATCH ?').get(query));
-  assert.equal(match('facets : "|m:Free|"'), false);
-  assert.equal(match('facets : "|m:Paid|" AND facets : "|mobile:Android|"'), true);
+  assert.equal(match('facets : "|m:Free|" AND facets : "|mobile:Android|"'), true);
+  assert.equal(match('facets : "|m:Paid|"'), false);
   const stored = JSON.parse(database.prepare('SELECT detail FROM game').get().detail);
   assert.deepEqual(stored, { ...detail, monetization: 'Paid' });
 });

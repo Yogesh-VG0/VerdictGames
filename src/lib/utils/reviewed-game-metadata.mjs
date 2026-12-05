@@ -43,7 +43,8 @@ const reviewedPaidApps = new Map([
 ]);
 export const reviewedPaidIds = [...reviewedPaidApps.values()].map(([, , id]) => id).concat('6c5af75f-ed1f-443e-9984-0627cad5849d');
 const reviewedFreeApps = new Map([
-  ['clash-of-clans', [1448, 5589]], ['clash-royale', [415, 15707]],
+  ['clash-of-clans', [1448, 5589, '50627c5e-72b1-403f-86ec-a92f62cb3201']],
+  ['clash-royale', [415, 15707, '770fddbf-d17a-40de-bec1-1ae7e68842f9']],
 ]);
 
 /**
@@ -52,10 +53,11 @@ const reviewedFreeApps = new Map([
  */
 export function reviewedGameMetadata(row) {
   const paid = reviewedPaidApps.get(row.slug);
-  if (paid && row.steam_app_id === paid[0] && row.rawg_id === paid[1] && row.id === paid[2] && row.is_free === false &&
+  if (paid && row.steam_app_id === paid[0] && (row.rawg_id === undefined || row.rawg_id === paid[1]) && row.id === paid[2] && row.is_free === false &&
     (row.monetization === 'Free' || row.monetization === 'Paid')) return { is_free: false, monetization: 'Paid' };
   const free = reviewedFreeApps.get(row.slug);
-  if (free && row.rawg_id === free[0] && row.igdb_id === free[1] && row.steam_app_id == null && row.monetization === 'Free') {
+  if (free && row.id === free[2] && (row.rawg_id === undefined || row.rawg_id === free[0]) &&
+    (row.igdb_id === undefined || row.igdb_id === free[1]) && row.steam_app_id == null && row.monetization === 'Free') {
     return { is_free: true, monetization: 'Free' };
   }
   if (row.slug === 'nier-replicant-v122474487139' && row.rawg_id === 422859 && row.steam_app_id === 1113560 &&
