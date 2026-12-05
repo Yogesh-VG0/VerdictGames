@@ -19,15 +19,15 @@ const day = 86400_000;
 const recoveryWindow = 3 * 3_600_000;
 const hash = bytes => createHash('sha256').update(bytes).digest('hex');
 
-async function recentProposal(sql) {
+async function recentProposals(sql, runId = null) {
   return sql.begin('read only', async tx => {
     await tx.unsafe("SET LOCAL lock_timeout='250ms'; SET LOCAL statement_timeout='1500ms'; SET LOCAL transaction_timeout='4500ms'").simple();
-    const [found] = await tx`WITH recent AS MATERIALIZED (SELECT id,finished_at,metadata->'qualified_identity' AS proof
+    return tx`WITH recent AS MATERIALIZED (SELECT id,finished_at,metadata->'qualified_identity' AS proof
       FROM public.scheduler_runs WHERE job_name='refresh-upcoming-snapshot' AND status='success'
         AND started_at>=statement_timestamp()-interval '24 hours' ORDER BY started_at DESC LIMIT 6)
       SELECT id,finished_at,proof FROM recent WHERE proof->>'state'='qualified-private-proposal'
-      AND NOT EXISTS(SELECT FROM public.games g WHERE g.slug=proof#>>'{record,slug}') ORDER BY finished_at DESC LIMIT 1`;
-    return found;
+      AND (${runId}::uuid IS NULL OR id=${runId}::uuid)
+      AND NOT EXISTS(SELECT FROM public.games g WHERE g.slug=proof#>>'{record,slug}') ORDER BY finished_at DESC, id`;
   });
 }
 
@@ -35,12 +35,16 @@ function publicNewIdentity(proposal, now) {
   const published = proposal.finished_at.toISOString();
   const { record, digest, mappings } = proposal.proof;
   const { rawg_id, steam_app_id, slug, title, header_image, release_date, developer, is_free } = record;
-  assert.ok(now >= Date.parse(published) && now - Date.parse(published) < day && sha.test(digest) &&
+  assert.ok(now >= Date.parse(published) && sha.test(digest) &&
     Number.isSafeInteger(rawg_id) && rawg_id > 0 && Number.isSafeInteger(steam_app_id) && steam_app_id > 0 &&
-    typeof title === 'string' && title.length <= 160 && slug === slugify(title) && developerSlug(developer) &&
-    typeof header_image === 'string' && header_image.startsWith('https://') && isPublicContentAllowed(record),
-  'Discovery does not have a fresh public identity and admitted artwork');
+    typeof title === 'string' && title.length <= 160 && slug === slugify(title) && slug &&
+    typeof developer === 'string' && isPublicContentAllowed(record), 'Discovery identity evidence is invalid');
   assert.deepEqual(mappings, [['rawg', String(rawg_id)], ['steam', String(steam_app_id)]], 'Discovery mappings do not agree');
+  assert.ok(header_image === null || header_image === '' ||
+    typeof header_image === 'string' && header_image.startsWith('https://'), 'Discovery artwork evidence is invalid');
+  if (now - Date.parse(published) >= day) return { reason: 'expired-proposal' };
+  if (!developerSlug(developer)) return { reason: 'missing-developer' };
+  if (!header_image) return { reason: 'missing-artwork' };
   const hex = createHash('sha256').update(`verdictgames:discovery:v1:${rawg_id}:${steam_app_id}`).digest('hex');
   const id = `${hex.slice(0, 8)}-${hex.slice(8, 12)}-8${hex.slice(13, 16)}-8${hex.slice(17,20)}-${hex.slice(20, 32)}`;
   const provisional = !release_date || release_date > published.slice(0, 10);
@@ -51,6 +55,18 @@ function publicNewIdentity(proposal, now) {
     screenshots: [], pros: [], cons: [], score: 0, review_count: 0, verdict_score: null, is_provisional: provisional,
     verdict_label: provisional ? 'COMING SOON' : 'NOT YET RATED', release_status: provisional ? 'upcoming' : 'released', monetization },
   runId: proposal.id, proposalDigest: digest };
+}
+
+export function selectDiscoveryIdentity(proposals, now, recoveryRunId) {
+  const reasons = proposals.length ? {} : { 'no-qualified-proposal': 1 };
+  for (const proposal of proposals) {
+    assert.ok(!recoveryRunId || proposal.id === recoveryRunId, 'Inactive discovery upload requires its original receipt');
+    const identity = publicNewIdentity(proposal, now);
+    if (!identity.reason) return identity;
+    reasons[identity.reason] = (reasons[identity.reason] ?? 0) + 1;
+  }
+  assert.ok(!recoveryRunId, 'Inactive discovery upload lacks its original qualified receipt');
+  return { outcome: 'discovery-deferred', proposalsChecked: proposals.length, reasons };
 }
 
 async function readSitemap(generation, send) {
@@ -87,9 +103,10 @@ export async function prepareHostedDiscovery({ current, control, catalogue, clou
     }
     recovery = { draft, uploaded };
   }
-  const proposal = await recentProposal(source);
-  if (!proposal?.proof?.record?.header_image) return { outcome: 'discovery-awaits-qualified-artwork' };
-  const discovered = publicNewIdentity(proposal, clock());
+  const recoveryRunId = recovery?.draft.refresh.source.runId;
+  if (recovery) assert.ok(recoveryRunId, 'Inactive discovery upload is missing its source receipt ID');
+  const discovered = selectDiscoveryIdentity(await recentProposals(source, recoveryRunId), clock(), recoveryRunId);
+  if (discovered.outcome) return discovered;
   const state = await ledger.publicationState();
   const prior = await readHostedStaticCheckpoint(control, active.assetSha256, key);
   if (!prior || active.expiresAt - clock() < 15 * 60_000) {

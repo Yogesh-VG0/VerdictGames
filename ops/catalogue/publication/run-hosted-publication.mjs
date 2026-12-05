@@ -603,7 +603,7 @@ async function run(env, allowPreparation = true) {
             recovered: result.recovered ?? false };
         }
         if (!apply) {
-          assert.equal(result.outcome, 'discovery-release-verified', result.outcome);
+          assert.ok(['discovery-release-verified', 'discovery-deferred'].includes(result.outcome), result.outcome);
           return result;
         }
         if (mode === 'prepare-discovery') return result;

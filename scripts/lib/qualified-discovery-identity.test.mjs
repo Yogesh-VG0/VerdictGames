@@ -3,6 +3,7 @@ import { test } from "node:test";
 import { pickNewIdentityCandidate, prepareHostedDiscoveryIdentity, prepareIdentityEvidence,
   readRecentDiscoveryCandidate } from "./qualified-discovery-identity.mjs";
 import { getProvider, providerBudgets } from "./maintenance-provider-budget.mjs";
+import { RawgRequestError } from "./rawg-client.mjs";
 import { isPublicContentAllowed, isPublicRawgContentAllowed } from "../../src/lib/utils/public-safety.mjs";
 
 const candidate = { slug: "fixture-new-game", title: "Fixture New Game", providerId: 1, releaseDate: "2026-12-03" };
@@ -61,6 +62,17 @@ test("a different edition, content-policy failure or stale proposed candidate st
   assert.equal(pickNewIdentityCandidate(proposal, candidate.slug, 910_000), null);
 });
 
+test("a vanished RAWG record defers and a provider authorization failure propagates", async () => {
+  const reads = readOnly(false);
+  const resolveIdentity = status => prepareHostedDiscoveryIdentity(reads, candidate, {
+    hasCapacity: () => true,
+    readRawg: async () => { throw new RawgRequestError("Provider fixture", { status }); },
+  });
+  assert.equal(await resolveIdentity(404), null);
+  await assert.rejects(resolveIdentity(403), { status: 403 });
+  assert.deepEqual(reads.executed, []);
+});
+
 test("successive hosted slots give every current proposal a bounded qualification attempt", () => {
   const others = [
     { slug: "another-game", title: "Another Game", providerId: 2 },
@@ -87,7 +99,8 @@ test("the upcoming slot spends two RAWG requests and one Steam request on a priv
       requested.push(path);
       return path.endsWith("/stores")
         ? { results: [{ store_id: 1, url: "https://store.steampowered.com/app/2/Fixture_New_Game/" }] }
-        : { ...rawg, name: candidate.title, released: candidate.releaseDate };
+        : { ...rawg, name: candidate.title, released: candidate.releaseDate, developers: [{ name: "Fixture Studio" }],
+          background_image: "https://media.rawg.io/media/games/fixture.jpg" };
     },
     readStore: async id => { requested.push(id); return steam; },
   });
@@ -130,7 +143,8 @@ test("only the exact priority identity can be recovered across the UTC date chan
 test("the reviewed Rayman edition fills an absent Steam link and rejects conflicting store evidence", async () => {
   const rayman = { slug: "rayman-legends-retold", title: "Rayman Legends Retold",
     providerId: 1018059, releaseDate: "2026-12-03", tba: false };
-  const rawg = { id: rayman.providerId, slug: rayman.slug, name: rayman.title, released: rayman.releaseDate };
+  const rawg = { id: rayman.providerId, slug: rayman.slug, name: rayman.title, released: rayman.releaseDate,
+    developers: [{ name: "Fixture Studio" }] };
   const deps = {
     hasCapacity: () => true,
     readRawg: async path => path.endsWith("/stores") ? { results: [] } : rawg,
@@ -145,7 +159,11 @@ test("the reviewed Rayman edition fills an absent Steam link and rejects conflic
     ...deps, readStore: async id => ({ ...await deps.readStore(id),
       header_image: "https://shared.fastly.steamstatic.com/store_item_assets/steam/apps/242550/header.jpg" }),
   });
-  assert.equal(foreignArtwork.record.header_image, null);
+  assert.equal(foreignArtwork, null);
+  const missingDeveloper = await prepareHostedDiscoveryIdentity(readOnly(false), rayman, {
+    ...deps, readRawg: async path => path.endsWith("/stores") ? { results: [] } : { ...rawg, developers: [] },
+  });
+  assert.equal(missingDeveloper, null);
   const conflict = await prepareHostedDiscoveryIdentity(readOnly(false), rayman, {
     ...deps, readRawg: async path => path.endsWith("/stores") ? {
       results: [{ store_id: 1, url: "https://store.steampowered.com/app/242550/" }],

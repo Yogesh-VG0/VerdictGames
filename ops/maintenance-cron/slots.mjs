@@ -16,7 +16,6 @@ export const slots = {
   "57 9 * * *": ["discover-steam-popular", "CATALOGUE_FOLLOWUP_CRON_ENABLED"],
   "53 4 * * 3": ["discover-deep", "CATALOGUE_FOLLOWUP_CRON_ENABLED"],
   "51 4 * * 0": ["backfill-games", "CATALOGUE_FOLLOWUP_CRON_ENABLED"],
-  "9 7 * * *": ["maintenance-health", "CATALOGUE_FOLLOWUP_CRON_ENABLED"],
 };
 
 export function parseUtcMinute(value) {
