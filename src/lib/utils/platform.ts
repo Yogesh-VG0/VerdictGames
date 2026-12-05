@@ -125,7 +125,7 @@ export function normalizePlatforms(rawPlatforms: string[]): Platform[] {
    Platform Family Grouping (for compact card display)
    ═══════════════════════════════════════════════════ */
 
-export type PlatformFamily = "PC" | "PlayStation" | "Xbox" | "Nintendo" | "Mobile" | "Desktop";
+export type PlatformFamily = "PC" | "PlayStation" | "Xbox" | "Nintendo" | "Android" | "iOS" | "macOS" | "Linux";
 
 const PLATFORM_TO_FAMILY: Record<Platform, PlatformFamily> = {
   "PC": "PC",
@@ -135,25 +135,15 @@ const PLATFORM_TO_FAMILY: Record<Platform, PlatformFamily> = {
   "Xbox One": "Xbox",
   "Nintendo Switch": "Nintendo",
   "Nintendo Switch 2": "Nintendo",
-  "Android": "Mobile",
-  "iOS": "Mobile",
-  "macOS": "Desktop",
-  "Linux": "Desktop",
-};
-
-/** Representative platform to show icon for each family */
-const FAMILY_REPRESENTATIVE: Record<PlatformFamily, Platform> = {
-  "PC": "PC",
-  "PlayStation": "PlayStation 5",
-  "Xbox": "Xbox Series X|S",
-  "Nintendo": "Nintendo Switch",
-  "Mobile": "Android",
-  "Desktop": "macOS",
+  "Android": "Android",
+  "iOS": "iOS",
+  "macOS": "macOS",
+  "Linux": "Linux",
 };
 
 /**
  * Collapse a list of platforms into family groups for compact display.
- * Returns representative platforms (one per family) + overflow count.
+ * Returns a supported platform per family and the remaining family count.
  * 
  * @param platforms Full platform list
  * @param maxVisible Maximum icons to show (default: 3)
@@ -169,7 +159,7 @@ export function collapsePlatforms(
     const family = PLATFORM_TO_FAMILY[p];
     if (!family || seenFamilies.has(family)) continue;
     seenFamilies.add(family);
-    representatives.push(FAMILY_REPRESENTATIVE[family]);
+    representatives.push(p);
   }
 
   if (representatives.length <= maxVisible) {
