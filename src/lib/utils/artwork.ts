@@ -1,4 +1,4 @@
-import { isProviderHeroArtwork, isSteamPortraitArtwork, selectLandscapeArtwork } from "./artwork-policy.mjs";
+import { isProviderHeroArtwork, isSteamPortraitArtwork, needsProviderPortrait, selectLandscapeArtwork } from "./artwork-policy.mjs";
 import { reviewedUpcomingArtwork } from './reviewed-upcoming-artwork';
 
 export function artworkTitleKey(title: string): string {
@@ -42,6 +42,20 @@ type ArtworkFields = {
   steam_app_id?: number | null;
   is_featured_manual?: boolean | null;
 };
+
+// The signed Rayman cover is also projected on incumbent catalogue cards
+// while they hydrate from the older source. Keep any verified source cover
+// or editorial override when it arrives.
+const acceptedPortraits = new Map([
+  ['009d6bbd-314b-8be3-8ae4-cbe7dff68cf8', { slug: 'rayman-legends-retold', appId: 4084710,
+    url: 'https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/4084710/442a7a88ce56547b328c32a66b24f511f166f01e/library_capsule_2x.jpg?t=1796401127' }],
+]);
+
+export function reviewedCataloguePortrait(row: ArtworkFields & { id: string; slug: string }) {
+  const accepted = acceptedPortraits.get(row.id);
+  if (accepted && accepted.slug === row.slug && accepted.appId === row.steam_app_id && !row.is_featured_manual
+    && needsProviderPortrait(row.cover_image, accepted.appId)) return accepted.url;
+}
 
 function matchesStoredSteamApp(value: string | null | undefined, appId: number | null | undefined) {
   if (!value) return false;
