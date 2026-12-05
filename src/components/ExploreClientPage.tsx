@@ -40,6 +40,7 @@ function mapPlatform(name: string): string | null {
   if (n.includes("playstation 4")) return "PlayStation 4";
   if (n.includes("xbox series")) return "Xbox Series X|S";
   if (n.includes("xbox one")) return "Xbox One";
+  if (n.includes("switch 2")) return "Nintendo Switch 2";
   if (n.includes("switch")) return "Nintendo Switch";
   if (n.includes("android")) return "Android";
   if (n.includes("ios")) return "iOS";
@@ -64,15 +65,15 @@ function GameCard({ game, rank, priority = false, showRating = true }: { game: R
           layout="landscape" priority={priority} sizes="(max-width: 639px) 48vw, (max-width: 767px) 33vw, (max-width: 1279px) 25vw, 280px" />
         {rank != null && <span className="absolute top-2 left-2 rounded-lg border border-white/10 bg-black/75 px-2 py-1 text-xs font-bold text-white">#{rank}</span>}
       </div>
-      <div className="flex flex-1 flex-col gap-2.5 p-3 sm:p-4">
+      <div className="flex flex-1 flex-col gap-2 p-3 sm:gap-2.5 sm:p-4">
+        <h3 className="line-clamp-2 min-h-10 break-words text-sm font-semibold leading-5 text-foreground sm:text-base" title={game.name}>{game.name}</h3>
         <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs leading-4">
-          <p className="font-medium tabular-nums text-foreground">
+          <p className="font-medium tabular-nums text-secondary">
             {game.releaseTiming ? `${game.earlyAccessLaunch ? 'Early Access starts · ' : game.earlyAccess && game.releaseTiming.precision !== 'tba' ? 'Full release · ' : ''}${formatReleaseTiming(game.releaseTiming)}`
               : game.tba ? 'TBA' : game.releaseWindow ?? game.released?.slice(0, 4)}
           </p>
-          {game.earlyAccess && <span className="rounded-md bg-accent/10 px-1.5 py-0.5 font-medium text-accent">Early Access</span>}
+          {game.earlyAccess && <span className="rounded-md bg-accent/10 px-1.5 py-0.5 font-medium text-accent">Playable in Early Access</span>}
         </div>
-        <h3 className="min-h-10 line-clamp-2 break-words text-sm font-semibold leading-5 text-foreground sm:text-base" title={game.name}>{game.name}</h3>
         {game.genres.length > 0 && <p className="truncate text-xs text-secondary">{game.genres.slice(0, 2).join(' · ')}</p>}
         <div className="flex min-w-0 flex-wrap content-start items-center gap-x-2 gap-y-1 text-[11px] text-secondary">
           {!showRating && game.added > 0 && (
@@ -85,13 +86,13 @@ function GameCard({ game, rank, priority = false, showRating = true }: { game: R
           {game.metricSource === 'catalogue' && Boolean(game.verdictScore) && <span className="font-semibold text-accent" title="Stored Verdict Score">{Math.round(game.verdictScore!)} / 100</span>}
           {showRating && game.metricSource === 'rawg' && game.ratingsCount > 0 && <><span className="whitespace-nowrap font-semibold text-accent" title="RAWG community rating">{game.rating.toFixed(2)} / 5</span><span className="whitespace-nowrap">{formatNumber(game.ratingsCount)} ratings</span></>}
           {!showRating && game.toplay > 0 && (
-            <span className="flex items-center gap-1" title="RAWG want-to-play status">
+            <span className="flex items-center gap-1" title="RAWG users who marked this as want to play">
               <Clock aria-hidden="true" className="w-3 h-3 text-tertiary" />
-              {formatNumber(game.toplay)}<span className="sr-only"> RAWG want to play</span>
+              {formatNumber(game.toplay)}<span> want to play</span>
             </span>
           )}
         </div>
-        <div className="mt-auto flex min-h-4 items-center gap-2">
+        <div className="mt-auto flex min-h-6 items-center gap-2 pt-1">
             {uniquePlatforms.map((p) => (
               <PlatformIcon key={p} platform={p} size={14} className="text-secondary" />
             ))}
@@ -163,7 +164,7 @@ export default function ExplorePage({ initialData, initialKey = '' }: { initialD
       </div>
 
       {/* Tab navigation */}
-      <div className="flex gap-2 overflow-x-auto scrollbar-hide pb-1 -mx-4 px-4 sm:mx-0 sm:px-0">
+      <div className="flex flex-wrap gap-2 pb-1">
         {TABS.map((tab) => {
           const Icon = tab.icon;
           const isActive = activeTab === tab.id;

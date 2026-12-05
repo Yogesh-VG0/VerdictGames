@@ -5,35 +5,55 @@ import {isPublicSafeRawgGame} from './publicSafety';
 import type {RawgListItem} from '@/lib/external/rawg';
 import type {SpotlightGame} from '@/lib/ui/homepage-props';
 import { hasKnownFullRelease, hasUnreleasedStatus } from './release-status';
-import { isProviderHeroArtwork, reviewedHeroArtwork } from './artwork-policy.mjs';
+import { isPremiumHeroArtwork, reviewedHeroArtwork } from './artwork-policy.mjs';
 
 export function hasWideHeroArtwork(row: GameRow): boolean {
-  return Boolean(reviewedHeroArtwork({ slug: row.slug, igdbId: row.igdb_id, rawgId: row.rawg_id })
-    || row.header_image !== row.cover_image && isProviderHeroArtwork(row.header_image, row.steam_app_id ?? 0));
+  return Boolean(reviewedHeroArtwork({ slug: row.slug, igdbId: row.igdb_id, rawgId: row.rawg_id, steamAppId: row.steam_app_id })
+    || row.header_image !== row.cover_image && isPremiumHeroArtwork(row.header_image, row.steam_app_id));
+}
+
+export function getHeroReason(game: SpotlightGame) {
+  if (game.releaseStatus === 'early-access') return 'Early Access';
+  if (game.spotlightReason) return game.spotlightReason;
+  if (game.isFeaturedManual) return "Editor's Pick";
+  if (game.isProvisional || game.verdictLabel === 'COMING SOON') return 'Upcoming';
+  if (game.verdictLabel === 'JUST RELEASED') return 'Recent Release';
+  if (game.isFree === true) return 'Free to Play';
+  if (game.score >= 90 && (game.confidence ?? 0) >= 0.3) return 'Top Rated';
+  return 'Spotlight';
 }
 
 const HERO_ACTIVITY_WINDOW_MS = 72 * 60 * 60 * 1000;
+const reviewedSummaries = new Map([
+  ['enshrouded', { appId: 1203620, text: 'Explore the fog-covered realm of Embervale, build a base, and battle the creatures of the Shroud alone or with friends.' }],
+  ['valheim', { appId: 892970, text: 'Settle a procedurally generated Norse wilderness, sail between biomes, and take on its bosses solo or with friends.' }],
+  ['counter-strike-2', { appId: 730, text: 'Competitive team shooters meet round-by-round tactics in Valve’s current Counter-Strike release.' }],
+  ['grounded', { appId: 962130, text: 'Shrunk to the size of an ant, explore the backyard, build shelter, and survive giant insects alone or in co-op.' }],
+  ['balatro', { appId: 2379780, text: 'Build a deck around poker hands, then combine Jokers and upgrades to change the rules of each run.' }],
+]);
 
 export function hasRecentHeroActivity(row: Pick<GameRow, 'players_updated_at'>, now = Date.now()) {
   const age = now - Date.parse(row.players_updated_at ?? '');
   return age >= 0 && age <= HERO_ACTIVITY_WINDOW_MS;
 }
 
-export function getHeroSummary(game:SpotlightGame):string {
+export function getHeroSummary(game:SpotlightGame):string | undefined {
+  const reviewed = reviewedSummaries.get(game.slug);
+  if (reviewed && reviewed.appId === game.steamAppId && !game.isProvisional) return reviewed.text;
   const description=game.description?.trim();
   const staleEarlyAccessLead = game.releaseStatus === 'early-access' && /\bis an upcoming\b/i.test(description?.slice(0, 120) ?? '');
   const staleLaunchCopy = game.releaseStatus === 'released' && /\b(upcoming|will (?:be released|launch|release)|scheduled to (?:be released|launch|release)|(?:full|1\.0) release (?:is (?:scheduled|planned|set)|will))\b/i.test(description ?? '');
   const summary = staleLaunchCopy ? description?.split(/(?<=[.!?])\s+/).find(sentence => sentence.length > 40
     && !/\b(upcoming|scheduled|planned|set to|will (?:be released|launch|release)|early access)\b/i.test(sentence)) : description;
-  if(summary && summary.length>20 && !staleEarlyAccessLead && !/is an exceptional|is a solid|has moments of brilliance|struggles to deliver/i.test(summary)) {
-    return summary.slice(0,200)+(summary.length>200?'…':'');
+  if(summary && summary.length>20 && !staleEarlyAccessLead && !/is an exceptional|is a solid|has moments of brilliance|struggles to deliver|^Verdict\s+\d+\/100/i.test(summary)) {
+    const clipped = summary.slice(0, 180);
+    return summary.length <= 180 ? summary : clipped.replace(/\s+\S*$/, '') + '…';
   }
   if (game.releaseStatus === 'early-access') return 'Available in Early Access. The full release is still ahead.';
   if(game.isProvisional || game.verdictLabel==='COMING SOON') {
     return 'Explore the announced platforms, trailers and release details.';
   }
   if(game.verdictLabel==='JUST RELEASED')return 'Just released. A Verdict will appear when enough review data is available.';
-  return game.verdictSummary;
 }
 
 export function selectHeroDiscoveryCandidates(items:RawgListItem[],day:string) {

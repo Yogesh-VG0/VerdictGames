@@ -1,7 +1,7 @@
 import { getUpcomingMetadataScore, projectBrowseCard, projectReviewedRelease, rankCatalogueCohort } from "@/lib/services/catalogue-discovery-ranking";
 import { unstable_cache } from "next/cache";
 import { unstable_rethrow } from "next/navigation";
-import { expandGameSearchAlias, searchGamesStateToFilters, type SearchGamesState } from "@/lib/search";
+import { ACTIVITY_MODES, expandGameSearchAlias, searchGamesStateToFilters, type SearchGamesState } from "@/lib/search";
 import { GAME_CARD_COLUMNS_WITH_DESC } from "@/lib/db/columns";
 import { mapGameRow } from "@/lib/db/mappers";
 import { getPublicSupabase, hasPublicSupabaseEnv } from "@/lib/supabase/public";
@@ -16,6 +16,7 @@ import {searchGenrePredicate} from '@/lib/utils/searchGenre';
 import { hasUnavailableStatus } from "@/lib/utils/release-status";
 import { reviewedCatalogueReleases, reviewedPendingCatalogueReleases } from './reviewed-catalogue-releases';
 import { applyPublishedIgdb, readEdgePreparedBrowse, usesEdgePreparedBrowse } from './edge-prepared-browse';
+import { selectHomepagePopularity } from './homepage-popularity';
 
 export { getBrowseTopRatedScore, isBrowseTopRatedEligible } from "@/lib/services/catalogue-discovery-ranking";
 
@@ -71,7 +72,7 @@ export function createEmptySearchResult(page: number): PaginatedResponse<Game> {
 
 // Resolve filters once, then reuse them for the narrow cohort and bounded reads.
 // A wrapped builder avoids accidentally executing its Promise-like query here.
-function createSearchQueryFactory(state: SearchGamesState) {
+function createSearchQueryFactory(state: SearchGamesState, filterOnly = false) {
   const {query:q, platform, genre, year, monetization, sort} = state;
   const supabase = getPublicSupabase();
   let mobileIds: Promise<string[]> | undefined;
@@ -151,6 +152,8 @@ function createSearchQueryFactory(state: SearchGamesState) {
     if (monetization && monetization !== "All") {
       query = query.eq("monetization", monetization);
     }
+
+    if (filterOnly && scopedIds) return { query: query.in('id', scopedIds) };
 
     switch (sort) {
       case "newest":
@@ -567,7 +570,7 @@ async function readRankedBrowsePage(state: SearchGamesState, pool: RankedBrowseP
   };
 }
 
-async function readAuthoritativePreparedBrowse(state: SearchGamesState): Promise<PaginatedResponse<Game> | null> {
+export async function readAuthoritativePreparedBrowse(state: SearchGamesState): Promise<PaginatedResponse<Game> | null> {
   const edge = await readEdgePreparedBrowse(state);
   if (!edge) return null;
   const { expiresAt, items, ...pagination } = edge;
@@ -593,6 +596,7 @@ async function readAuthoritativePreparedBrowse(state: SearchGamesState): Promise
 export async function loadSearchResults(state: SearchGamesState): Promise<PaginatedResponse<Game>> {
   const expandedQuery = expandGameSearchAlias(state.query);
   if (expandedQuery !== state.query) state = { ...state, query: expandedQuery };
+  if (state.sort === 'trending') return readPublicActivitySelection(state);
   if(state.sort==='upcoming'){
     const {loadUpcomingSearch}=await import('./upcoming-search');
     const scoped = state.query || state.platform !== 'All' || state.genre || state.year || state.monetization !== 'All';
@@ -606,7 +610,7 @@ export async function loadSearchResults(state: SearchGamesState): Promise<Pagina
   // Next bypasses nested unstable_cache reads. Keep the cohort and small-card
   // caches outside the per-filter response cache, or every page rescans1,000 rows.
   if(!state.query && state.platform==='All' && !state.genre && !state.year && state.monetization==='All')return fetchSearchResults(state);
-  if (['newest', 'recently-added', 'trending'].includes(state.sort)) {
+  if (['newest', 'recently-added'].includes(state.sort)) {
     const scope = { ...state, page: 1 };
     return readRankedBrowsePage(state, await readScopedBrowsePool(scope, browseFreshnessWindow(state.sort)), scope);
   }
@@ -616,4 +620,41 @@ export async function loadSearchResults(state: SearchGamesState): Promise<Pagina
     [SEARCH_RESULTS_CACHE_NAMESPACE, cacheKey],
     { revalidate: SEARCH_REVALIDATE_SECONDS }
   )();
+}
+
+export async function readPublicActivitySelection(state: SearchGamesState, legacyGrowth = false): Promise<PaginatedResponse<Game>> {
+  if (!hasPublicSupabaseEnv()) return createEmptySearchResult(state.page);
+  const { readSharedActivityCandidates } = await import('./homepage');
+  const rows = await readSharedActivityCandidates();
+  const mode = ACTIVITY_MODES.find(entry => entry.key === (state.activity ?? 'rising'))!;
+  const { picks } = selectHomepagePopularity(rows, rows.length, Date.now());
+  let candidates = picks.filter(({ reason }) => legacyGrowth
+    ? reason === 'Trending Up' || reason === 'Past Momentum' : reason === mode.label);
+  if (candidates.length && (state.query || state.platform !== 'All' || state.genre || state.year || state.monetization !== 'All')) {
+    const signal = AbortSignal.timeout(4500);
+    const filter = createSearchQueryFactory(state, true);
+    const { query } = await filter('id', signal, candidates.map(({ row }) => row.id));
+    const { data, error } = await query.abortSignal(signal);
+    if (error) throw error;
+    const admitted = new Set(((data ?? []) as unknown as { id: string }[]).map(({ id }) => id));
+    candidates = candidates.filter(({ row }) => admitted.has(row.id));
+  }
+  const offset = (state.page - 1) * SEARCH_PAGE_SIZE;
+  const page = candidates.slice(offset, offset + SEARCH_PAGE_SIZE);
+  const permitted = page.length ? await readBrowseCards(page.map(({ row }) => row.id)) : [];
+  const cards = new Map(permitted.map(game => [game.id, game]));
+  if (page.some(({ row }) => cards.get(row.id)?.slug !== row.slug)) throw new Error('Activity catalogue changed during the read');
+  return {
+    total: candidates.length, totalIsExact: false, page: state.page, pageSize: SEARCH_PAGE_SIZE,
+    hasMore: offset + SEARCH_PAGE_SIZE < candidates.length,
+    items: page.map(({ row, reason }) => ({
+      ...cards.get(row.id)!,
+      ...(reason === 'Trending Up' || reason === 'Popular Now' || reason === 'Past Momentum' ? {
+        currentPlayers: row.current_players ?? 0, playersUpdatedAt: row.players_updated_at ?? undefined,
+        momentum: row.momentum ?? 0,
+      } : {}),
+      trendingReason: reason,
+    })),
+    notice: 'Player activity covers a bounded selection of verified Steam observations.',
+  };
 }

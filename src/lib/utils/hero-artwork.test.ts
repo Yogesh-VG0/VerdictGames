@@ -1,6 +1,17 @@
 import { describe, expect, it, vi } from 'vitest';
 import { igdbHeroImageLoader } from './image-loader';
-import { matchedIgdbArtwork, reviewedHeroArtwork, selectLandscapeArtwork, verifiedSteamLibraryHero } from './artwork-policy.mjs';
+import { isPremiumHeroArtwork, matchedIgdbArtwork, reviewedHeroArtwork, selectLandscapeArtwork, verifiedSteamLibraryHero } from './artwork-policy.mjs';
+
+it('restricts the hero to high-resolution artwork and exact Steam library heroes', () => {
+  expect(isPremiumHeroArtwork('https://images.igdb.com/igdb/image/upload/t_1080p/arxyz.jpg')).toBe(true);
+  expect(isPremiumHeroArtwork('https://images.igdb.com/igdb/image/upload/t_screenshot_huge/scxyz.jpg')).toBe(false);
+  expect(isPremiumHeroArtwork('https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/730/header.jpg', 730)).toBe(false);
+  const hero = 'https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/730/library_hero.jpg';
+  expect(isPremiumHeroArtwork(hero, 730)).toBe(true);
+  expect(isPremiumHeroArtwork(hero, 892970)).toBe(false);
+  expect(reviewedHeroArtwork({ slug: 'counter-strike-2', igdbId: 242408, steamAppId: 730 })?.url).toBe(hero);
+  expect(reviewedHeroArtwork({ slug: 'counter-strike-2', igdbId: 242408, steamAppId: 892970 })).toBeNull();
+});
 
 const igdbUrl = (id: string, variant = '1080p') => `https://images.igdb.com/igdb/image/upload/t_${variant}/${id}.jpg`;
 const image = (id: string, width = 1920, height = 1080) => ({ image_id: id, width, height });

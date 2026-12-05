@@ -8,6 +8,10 @@ describe('gaming feed relevance',()=>{
   'Blade Runner 2099 release schedule: When is episode 1 on Prime Video?',
   'Wordle hints and answer for November 26',
   'Today’s NYT Connections hints and answers',
+  "Star Wars screen tests are starting for Jon Watts' new trilogy",
+  'McFarlane Toys Shows Off EA Iron Man 1:10 Scale Statue',
+  'Nintendo Fans Can Get a Free Ocarina of Time Holiday Ornament For a Limited Time',
+  "Today's Minute Cryptic Answer, Explained - December 5, 2026",
  ])('rejects unrelated entertainment: %s',title=>expect(isRelevantGamingHeadline(title)).toBe(false));
  it.each([
   'GTA 6 release day live coverage', 'Nintendo Black Friday Sale Launches Early',
@@ -17,6 +21,7 @@ describe('gaming feed relevance',()=>{
   'Sony announces a new PlayStation handheld',
   'Studio employees discuss publishing and developer tools',
   'The story behind Wordle and its original developer',
+  'A playable holiday ornament arrives in the in-game store',
  ])('keeps gaming coverage: %s',title=>expect(isRelevantGamingHeadline(title)).toBe(true));
  it('fills the featured mix with other relevant topics before repeating guides', () => {
    const articles = [

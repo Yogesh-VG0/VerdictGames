@@ -475,17 +475,17 @@ export default function CalendarClientPage({ initialMonth, initialMonthData, tod
                               const primaryHref = game.calendarHasDetailPage && game.slug ? `/game/${game.slug}${game.rawgId ? `?rawgId=${game.rawgId}` : ""}` : game.calendarUrl;
                               const primaryIsExternal = !game.calendarHasDetailPage && Boolean(game.calendarUrl);
                               const externalHref = game.calendarHasDetailPage ? game.calendarUrl : null;
-                              const rowClassName = "flex items-center gap-3 sm:gap-4 px-4 py-3.5";
-                              const mainContentClassName = `flex min-w-0 flex-1 items-center gap-3 sm:gap-4 ${primaryHref ? "group hover:bg-surface-2 transition-colors rounded-xl -m-2 p-2" : ""}`;
+                              const rowClassName = "flex flex-wrap items-center gap-2 px-3 py-3.5 sm:flex-nowrap sm:gap-4 sm:px-4";
+                              const mainContentClassName = `flex min-w-0 flex-1 items-start gap-3 sm:items-center sm:gap-4 ${primaryHref ? "group hover:bg-surface-2 transition-colors rounded-xl -m-2 p-2" : ""}`;
 
                               const rowContent = (
                                 <>
-                                  <div className="relative aspect-video w-24 sm:w-36 shrink-0 rounded-lg overflow-hidden bg-surface-2">
+                                  <div className="relative aspect-video w-24 shrink-0 overflow-hidden rounded-lg bg-surface-2 sm:w-36 lg:w-44">
                                     {game.headerImage || game.coverImage ? (
                                       <OrientedCardImage layout="landscape"
                                         image={game.headerImage || game.coverImage}
                                         alt=""
-                                        sizes="(max-width: 639px) 96px, 144px"
+                                        sizes="(max-width: 639px) 96px, (max-width: 1023px) 144px, 176px"
                                         fallbackClassName="bg-surface-2"
                                       />
                                     ) : (
@@ -497,7 +497,7 @@ export default function CalendarClientPage({ initialMonth, initialMonthData, tod
 
                                   <div className="flex-1 min-w-0 space-y-1.5">
                                     <div className="flex items-center gap-1.5 min-w-0">
-                                      <h4 className={`text-sm font-semibold text-foreground line-clamp-1 ${primaryHref ? "group-hover:text-accent transition-colors" : ""}`}>
+                                      <h4 className={`line-clamp-2 text-sm font-semibold leading-snug text-foreground sm:text-base ${primaryHref ? "group-hover:text-accent transition-colors" : ""}`}>
                                         {game.title}
                                       </h4>
                                       {primaryIsExternal && <ArrowUpRight className="w-3.5 h-3.5 text-tertiary shrink-0" />}

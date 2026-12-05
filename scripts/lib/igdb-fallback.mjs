@@ -37,7 +37,7 @@ export async function upsertIgdbEssential(sql,game,{allowCreate=false}={}) {
         cover_image:cover,media_source:cover===existing.cover_image?existing.media_source:record.media_source,
         header_image:selectLandscapeArtwork({
           igdb:game, cover:existing.cover_image, existing:existing.header_image, steamAppId:existing.steam_app_id,
-          reviewed:reviewedHeroArtwork({ slug:existing.slug, igdbId:game.id, rawgId:existing.rawg_id }),
+          reviewed:reviewedHeroArtwork({ slug:existing.slug, igdbId:game.id, rawgId:existing.rawg_id, steamAppId:existing.steam_app_id }),
         }) || existing.header_image,
         screenshots:existing.screenshots?.length?existing.screenshots:record.screenshots,
         last_enriched_at:record.last_enriched_at,enrichment_sources:[...new Set([...(existing.enrichment_sources||[]),'igdb'])]};

@@ -1,7 +1,7 @@
 import type { ReleaseTiming } from './release-timing';
 
 // Preserve the previously reviewed publisher windows when provider precision is absent.
-const reviewedWindows = new Map([[973539, '2027-03'], [1015421, '2027-02']]);
+const reviewedWindows = new Map([[1015421, '2027-02']]);
 const announcedFullReleases = new Map([
   [391403, '2026-12-11'], // https://store.steampowered.com/news/app/2694490/view/698779962638862661
   [469645, '2027-01-19'], // Canonical Titan Quest II entry mapped to Steam app 1154030.
@@ -34,6 +34,13 @@ export function getReviewedReleaseTiming(rawgId: number | null | undefined, date
   const edition = (steamAppId && steamFullReleases.get(steamAppId)) || rawgId;
   const announced = edition ? announcedFullReleases.get(edition) : undefined;
   if (announced && (!date || date <= announced)) return { precision: 'day', value: announced };
+  // Moon Studios superseded the older October target and confirmed March
+  // again in November. An undated or legacy provider estimate cannot hide it.
+  // https://norestforthewicked.com/news/no-rest-for-the-wicked-1-0-delay-announcement
+  if ((rawgId === 973539 || steamAppId === 1371980) && (!steamAppId || steamAppId === 1371980) &&
+    (!rawgId || rawgId === 973539) && (!date || date.slice(0, 7) <= '2027-03')) {
+    return { precision: 'month', value: '2027-03' };
+  }
   if (providerTiming) return providerTiming;
   const month = rawgId ? reviewedWindows.get(rawgId) : undefined;
   if (month && (!date || date.startsWith(month) || date < month)) return { precision: 'month', value: month };

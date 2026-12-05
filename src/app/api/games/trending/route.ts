@@ -1,7 +1,7 @@
 import type { NextRequest } from "next/server";
 import { unstable_rethrow } from "next/navigation";
 import { jsonBadRequest, jsonOk, jsonUnavailable } from "@/lib/api/response";
-import { loadSearchResults, SEARCH_PAGE_SIZE } from "@/lib/services/search";
+import { readPublicActivitySelection, SEARCH_PAGE_SIZE } from "@/lib/services/search";
 import { boundedHomepageRead } from "@/lib/services/homepage-budget";
 import { hasPublicSupabaseEnv } from "@/lib/supabase/public";
 import { getPlayerGrowthEvidence, getPlayerGrowthLabelExpiry } from "@/lib/utils/trending";
@@ -18,11 +18,11 @@ export async function GET(request: NextRequest) {
   if (!hasPublicSupabaseEnv()) return unavailable("catalogue_unconfigured");
 
   try {
-    const result = await boundedHomepageRead(8500, () => loadSearchResults({
+    const result = await boundedHomepageRead(8500, () => readPublicActivitySelection({
       query: "", platform: "All", genre: "", year: "", monetization: "All", sort: "trending", page: 1,
-    }));
+    }, true));
     // The card read can invalidate entries from an older ranked snapshot.
-    if (result.items.length < Math.min(result.total, SEARCH_PAGE_SIZE) || result.total === 0 && result.totalIsExact === false) {
+    if (result.items.length < Math.min(result.total, SEARCH_PAGE_SIZE)) {
       return unavailable("catalogue_incomplete");
     }
     const games = result.items.slice(0, Number(rawLimit));

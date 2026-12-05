@@ -271,6 +271,7 @@ export interface SearchFilters {
   year?: string;
   monetization?: MonetizationType | "All";
   sort?: SortOption;
+  activity?: import('@/lib/search').ActivityMode;
   page?: number;
 }
 

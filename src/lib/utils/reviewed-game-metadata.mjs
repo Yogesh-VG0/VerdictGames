@@ -18,8 +18,25 @@ export const valheimDeveloper = Object.freeze({
   oldName: 'Dvoid', name: 'Iron Gate Studio',
 });
 
-/** @param {{id?: string, slug?: string, steam_app_id?: number | null, description?: string | null, developer?: string | null}} row */
+/**
+ * @param {{id?: string, slug?: string, steam_app_id?: number | null, rawg_id?: number | null, release_date?: string | null, description?: string | null, developer?: string | null, monetization?: string | null, is_free?: boolean | null}} row
+ * @returns {{developer?: string, description?: string, is_free?: boolean, monetization?: 'Paid', reviewed_full_release_month?: string}}
+ */
 export function reviewedGameMetadata(row) {
+  // This is the announced 1.0 window for the existing Early Access game.
+  // Preserve the source date and don't invent a day for the full release.
+  // https://norestforthewicked.com/news/no-rest-for-the-wicked-1-0-delay-announcement
+  if (row.id === 'ae07a960-39e8-4053-b38a-7c3a7a5b452b' && row.slug === 'no-rest-for-the-wicked' &&
+    row.rawg_id === 973539 && row.steam_app_id === 1371980 && (!row.release_date || row.release_date.slice(0, 7) <= '2027-03')) {
+    return { reviewed_full_release_month: '2027-03' };
+  }
+  // The Steam app is a paid base game. GX/legacy promotional pricing can
+  // still appear as a dated offer without becoming permanent monetization.
+  // https://store.steampowered.com/app/962130/Grounded/
+  if (row.id === '6c5af75f-ed1f-443e-9984-0627cad5849d' && row.slug === 'grounded' &&
+    row.steam_app_id === 962130 && row.monetization === 'Free') {
+    return { is_free: false, monetization: 'Paid' };
+  }
   const correction = row.id && Object.hasOwn(legacyDescriptions, row.id) ? legacyDescriptions[row.id] : undefined;
   if (!correction || row.slug !== correction.slug || row.steam_app_id !== correction.steam) return {};
   return {

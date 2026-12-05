@@ -16,7 +16,11 @@ const multiplayer = ['multiplayer', 'local multiplayer', 'online multiplayer', '
 const strategy = ['city builder', 'base building', 'colony sim', '4x', 'grand strategy', 'rts', 'real time strategy', 'turn based strategy', 'real time tactics', 'turn based tactics', 'wargame'];
 const minigameStrategy = ['deckbuilding', 'deck building', 'deckbuilder', 'deck builder', 'roguelike deckbuilder', 'card game', 'action roguelike'];
 const curatedThemeCorrections = {
-  'best-action-rpgs': ['vampire-survivors', 'clair-obscur-expedition-33'],
+  'best-action-rpgs': ['vampire-survivors', 'clair-obscur-expedition-33', 'dredge'],
+  'best-horror-games': ['dispatch'],
+  'best-multiplayer-experiences': ['half-life-2'],
+  'best-roguelikes-roguelites': ['pac-man-championship-edition-dx'],
+  'top-open-world-adventures': ['i-am-your-beast'],
   'essential-metroidvanias': ['antichamber', 'bloodstained-curse-of-the-moon'],
   'sci-fi-epics': ['dishonored', 'marvels-spider-man-remastered'],
   'survival-horror-essentials': ['the-walking-dead-season-1'],

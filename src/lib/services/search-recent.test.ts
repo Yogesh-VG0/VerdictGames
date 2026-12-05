@@ -54,6 +54,7 @@ vi.mock('@/lib/supabase/public', () => ({hasPublicSupabaseEnv:()=>true, getPubli
   };
   return query;
 }})}));
+vi.mock('./homepage', () => ({ readSharedActivityCandidates: async () => rows.slice(0, 100) }));
 import {loadSearchResults} from './search';
 
 const request = {query:'',platform:'All',genre:'',year:'',monetization:'All',sort:'recently-added',page:1} as const;
@@ -129,17 +130,13 @@ describe('bounded Recently Added cohort',()=>{
       expect(call.filters).toContainEqual(['order','created_at',{ascending:false}]);
     }
   });
-  it('also bounds the demonstrated 750-row Trending cohort without changing its size',async()=>{
-    const result=await loadSearchResults({...request,sort:'trending'});
-    expect(result.total).toBe(750);expect(result.totalIsExact).toBe(false);
-    expect(result.items.map(row=>row.id)).toEqual(rows.slice(0,750).map(row=>row.id).sort().slice(0,25));
-    expect(state.calls[0].columns).toBe('id');expect(state.calls[0].range).toEqual([0,749]);
-    const chunks=state.calls.filter(call=>call.ids && call.ids.length>25);
-    expect(chunks.map(call=>call.ids!.length)).toEqual([200,200,200,150]);
-    expect(state.peak).toBe(2);
-    for(const call of state.calls.slice(0,-1)){
-      expect(call.filters).toContainEqual(['order','is_trending_manual',{ascending:false,nullsFirst:false}]);
-    }
+  it('uses the homepage candidate set and rechecks visibility one activity page at a time',async()=>{
+    const current = {...request,sort:'trending'} as const;
+    const first = await loadSearchResults(current);
+    const second = await loadSearchResults({...current,page:2});
+    expect(first.totalIsExact).toBe(false);
+    expect([...first.items,...second.items].map(row=>row.id)).toEqual(rows.slice(0,100).map(row=>row.id).sort((a,b)=>a.localeCompare(b)).slice(0,50));
+    expect(state.calls.map(call=>call.ids?.length)).toEqual([25,25]);
   });
   it('coalesces simultaneous cohort refreshes even when the framework starts each callback',async()=>{
     state.bypassCache=true;
@@ -168,16 +165,13 @@ describe('bounded Recently Added cohort',()=>{
     expect((await loadSearchResults(topRated)).total).toBe(500);
   });
 
-  it('refreshes Trending at a cache-window boundary and never reuses old cards',async()=>{
+  it('moves qualifying observations into Past Momentum when they pass 24 hours',async()=>{
     const trending = {...request,sort:'trending'} as const;
-    await loadSearchResults(trending);
-    vi.setSystemTime(new Date('2026-11-19T12:04:59Z'));
-    await loadSearchResults(trending);
-    expect(state.calls.filter(call=>!call.ids)).toHaveLength(1);
-    vi.setSystemTime(new Date('2026-11-19T12:05:00Z'));
-    await loadSearchResults(trending);
-    expect(state.calls.filter(call=>!call.ids)).toHaveLength(2);
-    expect(state.calls.filter(call=>call.ids?.length===25)).toHaveLength(3);
+    expect((await loadSearchResults(trending)).items[0]?.trendingReason).toBe('Trending Up');
+    vi.setSystemTime(new Date('2026-11-20T12:00:00Z'));
+    expect((await loadSearchResults(trending)).items).toEqual([]);
+    expect((await loadSearchResults({...trending,activity:'past'})).items[0]?.trendingReason).toBe('Past Momentum');
+    expect(state.calls.map(call=>call.ids?.length)).toEqual([25,25]);
   });
 
   it('shares a ranked filtered cohort across pages while hydrating only each page',async()=>{

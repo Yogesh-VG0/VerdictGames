@@ -90,8 +90,8 @@ export default async function HomePage() {
               <FadeInSection>
                 <SectionHeader
                   title="Popular & Trending"
-                  href="/trending"
-                  linkLabel="See trending games"
+                  href="/search?sort=trending&activity=popular"
+                  linkLabel="Browse player activity"
                   icon={<Flame className="w-5 h-5" />}
                   subtitle={hasTrendingGames
                     ? `${trendingGames.length} games ranked by player activity, growth, long-term popularity or editorial selection`
@@ -137,7 +137,7 @@ export default async function HomePage() {
                   href="/search?sort=top-rated"
                   linkLabel="View all"
                   icon={<Trophy className="w-5 h-5" />}
-                  subtitle="Highest-scoring standout games with strong popularity and staying power"
+                  subtitle="High Verdict scores with substantial review evidence, balanced by recency and player activity"
                   gradient="linear-gradient(90deg, #facc15 0%, #f97316 25%, #eab308 50%, #22c55e 75%, #facc15 100%)"
                 />
                 <HorizontalScroll>
