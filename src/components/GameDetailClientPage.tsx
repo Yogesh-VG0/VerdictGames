@@ -487,6 +487,13 @@ export default function GameDetailClientPage({
   const developerHref = developerSlug ? `/developers/${encodeURIComponent(developerSlug)}` : null;
   const observedPlayerCount = game.currentPlayers === 0 && !Number.isFinite(Date.parse(game.playersUpdatedAt ?? ''))
     ? undefined : game.currentPlayers;
+  const steamReviewSummary = game.steamReviewSummary;
+  const legacySteamRating = game.scoreSource === "steam" || Boolean(game.steamRatingLabel);
+  const steamReviewCount = steamReviewSummary?.total ?? (legacySteamRating ? game.reviewCount : 0);
+  const steamRatingLabel = steamReviewSummary?.label ?? game.steamRatingLabel;
+  const steamPositivePercent = steamReviewSummary
+    ? steamReviewSummary.total > 0 ? Math.round(100 * steamReviewSummary.positive / steamReviewSummary.total) : undefined
+    : legacySteamRating ? game.userScore : undefined;
 
   return (
     <div className="space-y-0">
@@ -1277,7 +1284,7 @@ export default function GameDetailClientPage({
 
               {/* ── Live Stats ── */}
               <FadeInSection>
-                {(observedPlayerCount !== undefined || game.reviewCount > 0 || game.userScore || game.igdbRating) && (
+                {(observedPlayerCount !== undefined || steamReviewCount > 0 || game.score > 0 || game.userScore || game.igdbRating) && (
                   <section className="rounded-2xl border border-border bg-surface p-5 space-y-4">
                     <h3 className="text-sm font-bold text-foreground uppercase tracking-wider section-title-line flex items-center gap-2">
                       <BarChart3 className="w-4 h-4 text-accent" /> Live Stats
@@ -1313,11 +1320,11 @@ export default function GameDetailClientPage({
                     {observedPlayerCount !== undefined && (
                       <PlayerObservation count={observedPlayerCount} observedAt={game.playersUpdatedAt} />
                     )}
-                    {game.reviewCount > 0 && (game.steamUrl || game.scoreSource === "steam" || game.steamRatingLabel) && (
+                    {steamReviewCount > 0 && (
                       <div className="flex items-baseline justify-between text-sm">
                         <span className="text-xs text-tertiary">Steam Reviews</span>
                         <span className="font-bold text-foreground tabular-nums">
-                          {game.reviewCount.toLocaleString()}
+                          {steamReviewCount.toLocaleString()}
                         </span>
                       </div>
                     )}
@@ -1385,47 +1392,49 @@ export default function GameDetailClientPage({
                     Player Thoughts
                   </h3>
 
-                  {(game.reviewCount > 0 || game.userScore) && (game.steamUrl || game.scoreSource === "steam" || game.steamRatingLabel) && (
+                  {(steamReviewCount > 0 || steamRatingLabel) && (
                     <div className="rounded-xl border border-border bg-surface-2 p-4 space-y-3">
                       <div className="flex items-center justify-between">
                         <div className="flex items-center gap-2">
                           <Gamepad2 className="w-4 h-4 text-accent" />
                           <span className="text-sm font-semibold text-foreground">Steam Reviews</span>
                         </div>
-                        {game.steamRatingLabel && (
+                        {steamRatingLabel && (
                           <span className={cn(
                             "text-xs font-bold px-2 py-0.5 rounded-full border",
-                            game.userScore && game.userScore >= 80
+                            (steamPositivePercent ?? 0) >= 80
                               ? "bg-score-great/15 text-score-great border-score-great/25"
-                              : game.userScore && game.userScore >= 70
+                              : (steamPositivePercent ?? 0) >= 70
                                 ? "bg-score-good/15 text-score-good border-score-good/25"
-                                : game.userScore && game.userScore >= 50
+                              : (steamPositivePercent ?? 0) >= 50
                                   ? "bg-score-mixed/15 text-score-mixed border-score-mixed/25"
                                   : "bg-score-bad/15 text-score-bad border-score-bad/25"
                           )}>
-                            {game.steamRatingLabel}
+                            {steamRatingLabel}
                           </span>
                         )}
                       </div>
 
-                      {game.userScore != null && (
+                      {steamPositivePercent != null && (
                         <div className="space-y-1.5">
                           <div className="flex items-center justify-between text-xs">
                             <span className="text-secondary">
-                              <span className="text-score-great font-semibold">{game.userScore}%</span> positive
+                              <span className="text-score-great font-semibold">{steamPositivePercent}%</span> positive
                             </span>
                             <span className="text-tertiary">
-                              {game.reviewCount.toLocaleString()} reviews
+                              {steamReviewCount.toLocaleString()} reviews
                             </span>
                           </div>
                           <div
                             className="steam-review-bar"
-                            style={{ "--positive-pct": `${game.userScore}%` } as React.CSSProperties}
+                            style={{ "--positive-pct": `${steamPositivePercent}%` } as React.CSSProperties}
                           />
-                          <div className="flex items-center justify-between text-[10px] text-tertiary">
-                            <span className="flex items-center gap-1"><ThumbsUp className="w-3 h-3" /> ~{Math.round(game.reviewCount * (game.userScore / 100)).toLocaleString()} positive</span>
-                            <span className="flex items-center gap-1"><ThumbsDown className="w-3 h-3" /> ~{Math.round(game.reviewCount * ((100 - game.userScore) / 100)).toLocaleString()} negative</span>
-                          </div>
+                          {steamReviewSummary && (
+                            <div className="flex items-center justify-between gap-2 text-[10px] text-tertiary">
+                              <span className="flex items-center gap-1"><ThumbsUp className="w-3 h-3" /> {steamReviewSummary.positive.toLocaleString()} positive</span>
+                              <span className="flex items-center gap-1"><ThumbsDown className="w-3 h-3" /> {steamReviewSummary.negative.toLocaleString()} negative</span>
+                            </div>
+                          )}
                         </div>
                       )}
 
@@ -1509,10 +1518,10 @@ export default function GameDetailClientPage({
             {!isPreviewGame && (
               <FadeInSection>
                 <section className="rounded-2xl border border-border bg-surface p-5 md:p-6">
-                  {game.steamReviewSummary && (
+                  {steamReviewSummary && (
                     <p className="mb-3 text-sm text-secondary">
-                      {game.steamReviewSummary.label} on Steam · {game.steamReviewSummary.positive.toLocaleString()} positive
-                      {' out of '}{game.steamReviewSummary.total.toLocaleString()} reviews from Steam purchasers across all languages
+                      {steamReviewSummary.label} on Steam · {steamReviewSummary.positive.toLocaleString()} positive
+                      {' out of '}{steamReviewSummary.total.toLocaleString()} reviews from Steam purchasers across all languages
                     </p>
                   )}
                   <SteamReviews slug={slug} initialData={initialSteamReviewsData} />
