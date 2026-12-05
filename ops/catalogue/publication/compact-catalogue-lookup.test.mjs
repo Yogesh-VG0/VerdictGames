@@ -3,6 +3,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { test } from 'node:test';
 import worker from '../edge/precomputed-browse-worker.mjs';
 import { createSearchSource, searchSourceInsert, searchSourceSchema } from '../database/search-source-index.mjs';
+import { readLanes } from '../edge/read-admission.mjs';
 
 test('bounded Search, Compare and activity reject denied identities and refuse a withdrawn certificate', async t => {
   const sql = new DatabaseSync(':memory:');
@@ -33,22 +34,31 @@ test('bounded Search, Compare and activity reject denied identities and refuse a
   sql.prepare('INSERT INTO visibility_epoch VALUES (1,?,0)').run(certificate);
   sql.prepare('INSERT INTO visibility_certificate VALUES (?,?,0)').run(certificate, certificate);
   sql.prepare('INSERT INTO visibility_denied_games VALUES (?)').run(games[2].id);
+  let rowsRead = 8;
   const store = { prepare(query) { return { bind(...args) { return {
-    first: async () => sql.prepare(query).get(...args),
-    all: async () => ({ success: true, results: sql.prepare(query).all(...args), meta: { rows_read: 8 } }),
+    all: async () => ({ success: true, results: sql.prepare(query).all(...args), meta: { rows_read: rowsRead } }),
   }; } }; } };
   const origin = 'https://catalogue.example.workers.dev';
   const proof = 'b'.repeat(64);
   const rate = { limit: async () => ({ success: true }) };
+  const closed = new Set();
   const env = { BROWSE_ROLLING: '1', CATALOGUE_INDEXED_LOOKUPS: '1', CATALOGUE_PLAYER_ACTIVITY: '1', CATALOGUE_SERVICE_ORIGIN: origin,
     CATALOGUE: store, VISIBILITY: store, CATALOGUE_BURST: rate, CATALOGUE_CLIENT_BURST: rate, PROBE_KEY: proof,
-    READ_ADMISSION: { getByName: () => ({ reserve: async (_lane, start) => ({ ok: true, start, hold: 1000 }) }) } };
+    READ_ADMISSION: { getByName: name => ({
+      reserve: async (lane, start) => {
+        assert.equal(name, 'catalogue-r4-' + lane);
+        return { ok: !closed.has(lane), start, hold: readLanes[lane].hold };
+      },
+      close: async () => { closed.add(name.replace('catalogue-r4-', '')); },
+    }) } };
   const call = path => worker.fetch(new Request(origin + '/api/internal/' + path, { headers: { Authorization: 'Bearer ' + proof } }), env);
   const search = await call('catalogue?q=Hades&genre=Action&platform=PC&sort=relevance');
   assert.equal(search.headers.get('x-verdict-catalogue-generation'), generation);
   const searchItems = (await search.json()).data.items;
   assert.deepEqual(searchItems.map(row => row.slug), ['hades', 'hades-ii']);
   assert.deepEqual(searchItems[0].publishedIgdb, rating);
+  closed.add('relevance');
+  assert.equal((await call('catalogue?q=Hades&sort=relevance')).status, 503);
   const compare = await call('compare?g1=hades-ii&g2=hades');
   const compared = (await compare.json()).data;
   assert.equal(compared.game1.id, games[1].id);
@@ -64,6 +74,11 @@ test('bounded Search, Compare and activity reject denied identities and refuse a
   assert.deepEqual((await activity.json()).data, { id: games[0].id, slug: 'hades', steamAppId: 42, observedAt, count: 0 });
   assert.equal((await call('activity?slug=hades-ii')).status, 503);
   assert.equal((await call('activity?slug=hades-extra')).status, 503);
+  rowsRead = 31;
+  assert.equal((await call('compare?g1=hades&g2=hades')).status, 503, 'Visibility and catalogue work share one measured hold');
+  assert.ok(closed.has('projection'));
+  closed.delete('projection');
+  rowsRead = 8;
   sql.exec('UPDATE visibility_epoch SET epoch=1');
   assert.equal((await call('compare?g1=hades&g2=hades-ii')).status, 503);
   assert.equal((await call('activity?slug=hades')).status, 503);

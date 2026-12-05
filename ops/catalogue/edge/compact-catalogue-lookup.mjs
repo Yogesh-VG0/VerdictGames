@@ -1,5 +1,6 @@
 import { catalogueSearchMatch } from '../database/search-source-index.mjs';
 import { visibilityPermitsServing } from '../database/withdrawal-ledger.mjs';
+import { admittedCatalogue } from './read-admission.mjs';
 
 const digest = /^[a-f0-9]{64}$/;
 const slug = /^[a-z0-9-]{1,100}$/;
@@ -59,24 +60,21 @@ const activitySql = `SELECT g.id,g.slug,p.provider_app_id AS steamAppId,p.record
   WHERE g.slug=? AND g.id NOT IN (SELECT value FROM json_each(?))`;
 
 export async function readCompactLookup(env, request, expected, grant, clock = Date.now) {
-  const vista = await env.VISIBILITY.prepare(visibilitySql).bind().first();
+  const meter = { rows: 0 };
+  const visibility = admittedCatalogue(env.VISIBILITY, grant, meter);
+  const catalogue = admittedCatalogue(env.CATALOGUE, grant, meter);
+  const vista = await visibility.prepare(visibilitySql).bind().first();
   if (!digest.test(vista?.certificate ?? '') || typeof vista.denied !== 'string' || JSON.parse(vista.denied).length > 64) return null;
-  const pointer = await env.CATALOGUE.prepare(`SELECT generation,certificate,expires_at FROM browse_release
-    WHERE slot=1 AND certificate=? AND observed_at<=? AND expires_at>?`).bind(vista.certificate, clock(), clock()).all();
-  const [release] = pointer.results;
+  const release = await catalogue.prepare(`SELECT generation,certificate,expires_at FROM browse_release
+    WHERE slot=1 AND certificate=? AND observed_at<=? AND expires_at>?`).bind(vista.certificate, clock(), clock()).first();
   if (!digest.test(release?.generation ?? '') || expected && expected !== release.generation) return null;
   let query;
-  if (request.kind === 'activity') query = env.CATALOGUE.prepare(activitySql).bind(request.slug, vista.denied);
-  else if (request.kind === 'compare') query = env.CATALOGUE.prepare(comparisonSql).bind(request.g1, request.g2, vista.denied);
-  else query = env.CATALOGUE.prepare(searchSql).bind(catalogueSearchMatch(request), request.query, request.query, vista.denied,
+  if (request.kind === 'activity') query = catalogue.prepare(activitySql).bind(request.slug, vista.denied);
+  else if (request.kind === 'compare') query = catalogue.prepare(comparisonSql).bind(request.g1, request.g2, vista.denied);
+  else query = catalogue.prepare(searchSql).bind(catalogueSearchMatch(request), request.query, request.query, vista.denied,
     (request.page - 1) * pageSize);
   const result = await query.all();
-  const counts = [pointer.meta?.rows_read, result.meta?.rows_read];
-  if (counts.some(value => !Number.isSafeInteger(value) || value < 0) || counts[0] + counts[1] > grant.hold) {
-    await grant.stub.close(grant.start);
-    return null;
-  }
-  if (!result.success || !await visibilityPermitsServing(env.VISIBILITY, vista.certificate, vista.certificate) ||
+  if (!result.success || !await visibilityPermitsServing(visibility, vista.certificate, vista.certificate) ||
       clock() >= Math.min(grant.deadline, release.expires_at)) return null;
   const projection = result.results[0];
   if (request.kind === 'activity') {

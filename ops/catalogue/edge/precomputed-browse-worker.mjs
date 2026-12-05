@@ -89,7 +89,8 @@ const worker = {
         env.CATALOGUE_CLIENT_BURST.limit({ key: request.headers.get("CF-Connecting-IP") ?? "unclassified" })]);
       if (!serving) return fail(503);
       if (!burst.success || !caller.success) return fail(429);
-      const grant = await reserveCatalogueRead(env.READ_ADMISSION, 'relevance');
+      const lane = lookup?.kind === 'compare' || lookup?.kind === 'activity' ? 'projection' : 'relevance';
+      const grant = await reserveCatalogueRead(env.READ_ADMISSION, lane);
       if (!grant.ok) return fail(503);
       if (lookup) {
         const result = await readCompactLookup(env, lookup, requested, grant);

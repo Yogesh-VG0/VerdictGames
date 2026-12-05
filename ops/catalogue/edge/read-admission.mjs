@@ -2,6 +2,9 @@
 // replaced by measured hosted bounds before opening public traffic.
 export const readLanes = Object.freeze({
   relevance: { rows: 300_000, requests: 1_000, hold: 1_000 },
+  // Exact indexed lookups need at most two game rows, plus the lease and
+  // visibility reads. Keep their permits independent of broad Search/Browse.
+  projection: { rows: 36_000, requests: 300, hold: 120 },
   trending: { rows: 400_000, requests: 1_000, hold: 42_000 },
   ranked: { rows: 650_000, requests: 1_000, hold: 42_000 },
 });
@@ -56,20 +59,23 @@ export async function reserveCatalogueRead(namespace, lane, now = Date.now()) {
   return { ok: true, deadline: window.deadline, hold: grant.hold, stub, start: window.start };
 }
 
-export function admittedCatalogue(db, grant) {
-  let reads = 0;
+export function admittedCatalogue(db, grant, meter = { rows: 0 }) {
   return { prepare(sql) {
     return { bind(...args) {
-      return { async all() {
-        if (Date.now() >= grant.deadline || reads >= grant.hold) throw new Error("Catalogue read hold closed");
+      async function all() {
+        if (Date.now() >= grant.deadline || meter.rows >= grant.hold) throw new Error("Catalogue read hold closed");
         const result = await db.prepare(sql).bind(...args).all();
         const rows = result.meta?.rows_read;
-        if (!Number.isSafeInteger(rows) || rows < 0 || reads + rows > grant.hold) {
+        if (!Number.isSafeInteger(rows) || rows < 0 || meter.rows + rows > grant.hold) {
           await grant.stub.close(grant.start);
           throw new Error("Catalogue read metering exceeded its hold or was unavailable");
         }
-        reads += rows;
+        meter.rows += rows;
         return result;
+      }
+      return { all, async first() {
+        const result = await all();
+        return result.success ? result.results[0] ?? null : null;
       } };
     } };
   } };
