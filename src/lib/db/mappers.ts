@@ -138,8 +138,9 @@ export function mapGameRowAt(input: GameRow, observedNow: number): Game {
   // Public snapshots, historic rows and optional provider fields can contain
   // nulls. Normalize collections before lifecycle and UI code uses them.
   const strings = (value: unknown) => Array.isArray(value) ? value.filter(item => typeof item === "string") : [];
-  const row = { ...input, ...reviewedGameMetadata(input), tags: strings(input.tags), genres: strings(input.genres),
-    platforms: strings(input.platforms), screenshots: strings(input.screenshots),
+  const reviewed = reviewedGameMetadata(input);
+  const row = { ...input, ...reviewed, tags: strings(input.tags), genres: strings(input.genres),
+    platforms: strings(input.platforms), screenshots: strings(reviewed.screenshots ?? input.screenshots),
     pros: strings(input.pros), cons: strings(input.cons), release_status: typeof input.release_status === "string" ? input.release_status : null };
   const sharedLegacy = isLegacySharedSteamListing(row.slug, row.steam_app_id);
   const flagProvisional = (row as GameRow & { is_provisional?: boolean }).is_provisional ?? false;

@@ -18,11 +18,37 @@ export const valheimDeveloper = Object.freeze({
   oldName: 'Dvoid', name: 'Iron Gate Studio',
 });
 
+// This IGDB ID belongs to the Switch visual novel, while Steam 566050 is
+// Impressions Games' PC strategy collection. Keep this conflict out of
+// subsequent enrichment as well as the public record.
+export function hasConflictingIgdbIdentity(steamAppId, igdbId) {
+  return steamAppId === 566050 && igdbId === 370810;
+}
+
+const unrelatedZeusGallery = new Set(['sczfz5', 'sczfz7', 'sczfz9', 'sczfza', 'sczfzb', 'sczfzd']);
+const zeusGallery = ['1cb10ca7b48813ec8efbf7c505f9e10184392688', '5f57540d8fc246232b45fe234bbf2df3f52b6aa0',
+  '334c3d900f8923dde9de3883b68d7e24fd3bde45', '11bc6a980dcf08e095b01c7fd30e8dd04375ade4']
+  .map(image => 'https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/566050/ss_' + image + '.1920x1080.jpg?t=1626116105');
+
 /**
- * @param {{id?: string, slug?: string, steam_app_id?: number | null, rawg_id?: number | null, release_date?: string | null, description?: string | null, developer?: string | null, monetization?: string | null, is_free?: boolean | null}} row
- * @returns {{developer?: string, description?: string, is_free?: boolean, monetization?: 'Paid', reviewed_full_release_month?: string}}
+ * @param {{id?: string, slug?: string, steam_app_id?: number | null, rawg_id?: number | null, igdb_id?: number | null, release_date?: string | null, description?: string | null, screenshots?: string[] | null, developer?: string | null, monetization?: string | null, is_free?: boolean | null}} row
+ * @returns {{developer?: string, description?: string, is_free?: boolean, monetization?: 'Paid', reviewed_full_release_month?: string, igdb_id?: null, igdb_url?: null, igdb_rating?: null, screenshots?: string[]}}
  */
 export function reviewedGameMetadata(row) {
+  if (row.id === 'f0d0773a-dd03-4ea8-bdeb-a2ccf24b457f' && row.slug === 'zeus-poseidon' &&
+    row.rawg_id === 15446 && hasConflictingIgdbIdentity(row.steam_app_id, row.igdb_id)) {
+    const gallery = Array.isArray(row.screenshots) ? row.screenshots : [];
+    const retained = gallery.filter(url => {
+      const image = typeof url === 'string' && url.match(/^https:\/\/images\.igdb\.com\/igdb\/image\/upload\/t_[a-z0-9_]+\/([a-z0-9]+)\.(?:jpg|png|webp)$/i);
+      return !image || !unrelatedZeusGallery.has(image[1]);
+    });
+    return { igdb_id: null, igdb_url: null, igdb_rating: null,
+      ...(row.description?.startsWith('Enter a divine garden where passion ignites with Greek gods') && {
+        description: 'This strategy collection from Impressions Games includes Zeus: Master of Olympus and Poseidon: Master of Atlantis. Build cities in ancient Greece and Atlantis, trade with neighbors, and contend with gods and mythological creatures.',
+      }),
+      ...(retained.length !== gallery.length && { screenshots: retained.length ? retained : zeusGallery }),
+    };
+  }
   // This is the announced 1.0 window for the existing Early Access game.
   // Preserve the source date and don't invent a day for the full release.
   // https://norestforthewicked.com/news/no-rest-for-the-wicked-1-0-delay-announcement

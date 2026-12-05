@@ -10,7 +10,7 @@ import type { GameRow } from "@/lib/supabase/types";
 import { isPrimaryDiscoveryGame } from "@/lib/utils/discovery";
 import { getPlayerGrowthEvidence } from "@/lib/utils/trending";
 import { isPublicSafeGame, isPublicSafeRawgGame } from "@/lib/utils/publicSafety";
-import { normalizeTitle } from "@/lib/utils/slugify";
+import { normalizeTitle, slugify } from "@/lib/utils/slugify";
 import { isFutureDate } from "@/lib/utils";
 import {searchGenrePredicate} from '@/lib/utils/searchGenre';
 import { hasUnavailableStatus } from "@/lib/utils/release-status";
@@ -23,7 +23,7 @@ export { getBrowseTopRatedScore, isBrowseTopRatedEligible } from "@/lib/services
 export const SEARCH_REVALIDATE_SECONDS = 300;
 export const SEARCH_API_CACHE_CONTROL = `s-maxage=${SEARCH_REVALIDATE_SECONDS}, stale-while-revalidate=300`;
 export const SEARCH_PAGE_SIZE = 25;
-const SEARCH_RESULTS_CACHE_NAMESPACE = "search-results-v17";
+const SEARCH_RESULTS_CACHE_NAMESPACE = "search-results-v18";
 const BOUNDED_BROWSE_NOTICE = "Results are from a bounded catalogue selection. Use filters to narrow the search.";
 const TRENDING_NOTICE = "Trending Up uses player growth observed in the last 24 hours. Past Momentum uses older observations, up to seven days. Games without qualifying growth are excluded.";
 // Ranking and eligibility need evidence and safety metadata, not display copy,
@@ -88,7 +88,9 @@ function createSearchQueryFactory(state: SearchGamesState, filterOnly = false) {
 
     if (q) {
       const currentCounterStrike = q.toLowerCase() === 'counter strike 2' ? ',steam_app_id.eq.730,title.ilike.%Counter-Strike 2%' : '';
-      query = query.or(`title.ilike.%${q}%,developer.ilike.%${q}%,publisher.ilike.%${q}%${currentCounterStrike}`);
+      const canonical = slugify(q);
+      const exactSlug = /^[a-z0-9-]{2,100}$/.test(canonical) ? `,slug.eq.${canonical}` : '';
+      query = query.or(`title.ilike.%${q}%,developer.ilike.%${q}%,publisher.ilike.%${q}%${currentCounterStrike}${exactSlug}`);
     }
 
     if (platform && platform !== "All") {

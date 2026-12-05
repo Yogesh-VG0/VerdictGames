@@ -43,6 +43,7 @@ import { findCheapSharkDeal } from "../external/cheapshark";
 import { findIgdbMatch, extractIgdbEnrichment, isIgdbConfigured } from "../external/igdb";
 import { validateAndGetSteamCover } from "../utils/mediaReadiness";
 import { matchedIgdbArtwork, preferExistingCover, reviewedHeroArtwork, selectLandscapeArtwork, verifiedSteamLibraryHero } from '../utils/artwork-policy.mjs';
+import { hasConflictingIgdbIdentity } from '../utils/reviewed-game-metadata.mjs';
 import { findGameWikiSummary } from "../external/wikipedia";
 import {igdbVerifiedReleaseFields} from '../external/igdb-record.mjs';
 import { fetchHLTBData } from "../external/howlongtobeat";
@@ -228,7 +229,7 @@ export async function ingestGame(options: IngestOptions): Promise<IngestResult> 
     steamAppData,
     steamPlayerData,
     cheapSharkData,
-    igdbData,
+    candidateIgdbData,
     wikiData,
     hltbData,
   ] = await Promise.all([
@@ -245,6 +246,7 @@ export async function ingestGame(options: IngestOptions): Promise<IngestResult> 
     findGameWikiSummary(fullGame.name).catch(() => null),
     fetchHLTBData(fullGame.name).catch(() => null),
   ]);
+  const igdbData = hasConflictingIgdbIdentity(steamAppId ?? existing?.steam_app_id, candidateIgdbData?.id) ? null : candidateIgdbData;
 
   // ── Step 6: Process Steam data ──
   let steamScore: number | null = null;

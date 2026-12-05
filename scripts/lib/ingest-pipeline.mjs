@@ -18,6 +18,7 @@ import { isInfrastructureDbError } from "./scheduler-logger.mjs";
 import { fetchSteamReviews } from "../../src/lib/external/steam-reviews-api.mjs";
 import { chooseEnrichedHeader } from './artwork-quality.mjs';
 import { matchedIgdbArtwork, preferExistingCover, reviewedHeroArtwork, selectLandscapeArtwork, steamLibraryHeroAsset, verifiedSteamLibraryHero } from '../../src/lib/utils/artwork-policy.mjs';
+import { hasConflictingIgdbIdentity } from '../../src/lib/utils/reviewed-game-metadata.mjs';
 import { refreshIgdbCatalogue } from './igdb-fallback.mjs';
 import { runCatalogueWrite } from './guarded-catalogue-write.mjs';
 import { hltbPlaytimeFields, selectHltbPlaytime } from "../../src/lib/external/hltb-playtime.mjs";
@@ -526,7 +527,7 @@ export async function ingestGameDirect(sql, query, options = {}) {
   const releaseYear = fullGame.released ? new Date(fullGame.released).getFullYear() : undefined;
   const sources = ["rawg"];
 
-  const [steamRev, steamDet, steamPl, csData, igdbData, wikiData, hltbData] = await Promise.all([
+  const [steamRev, steamDet, steamPl, csData, candidateIgdbData, wikiData, hltbData] = await Promise.all([
     steamAppId ? getSteamReviews(steamAppId) : null,
     steamAppId ? getSteamDetails(steamAppId) : null,
     steamAppId && !target ? getSteamPlayers(steamAppId) : null,
@@ -535,6 +536,7 @@ export async function ingestGameDirect(sql, query, options = {}) {
     findWiki(fullGame.name).catch(() => null),
     fetchHLTB(fullGame.name).catch(() => null),
   ]);
+  const igdbData = hasConflictingIgdbIdentity(steamAppId ?? existing?.steam_app_id, candidateIgdbData?.id) ? null : candidateIgdbData;
 
   // ── Process Steam ──
   let sScore = null, sRevCount = 0;
