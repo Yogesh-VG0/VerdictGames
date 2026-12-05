@@ -419,6 +419,16 @@ async function run(env, allowPreparation = true) {
         const source = await verifyPublicationSource(value, sql, control);
         assert.equal(source.controlsSha256, successor.sourceControlsSha256, 'Acknowledgement source controls changed');
       },
+      async verifyLiveSuccessor(release) {
+        // The exact signed Worker and certificate are already active under a
+        // durable claim. Verify the currently served route deployment in full
+        // before acknowledging it. The signature and promotion pin stay intact.
+        const { routingVersion } = await routing();
+        const current = { ...release, routingVersion };
+        if (!await this.verifyProduction(current)) return null;
+        await routing(current);
+        return routingVersion;
+      },
       async verifyProduction(release, { publishProvider = true } = {}) {
         const matches = state => state.epoch === release.epoch && state.generation === release.generation &&
           state.manifestSha256 === release.generation && state.pending === 0;
@@ -463,15 +473,21 @@ async function run(env, allowPreparation = true) {
             publicRead('/api/games/' + refresh.slug + '?release=' + release.generation)]);
           const detail = read?.data;
           const { patch } = refresh;
-          return Boolean(browse.generation && matches(state) &&
-            detail?.id === refresh.id && (!patch.release_date || detail.releaseDate === patch.release_date) &&
-            (!patch.cover_image || detail.coverImage === patch.cover_image) &&
-            (!patch.release_status || detail.releaseStatus === patch.release_status) &&
-            (!patch.header_image || detail.headerImage === patch.header_image) &&
-            (!patch.description || detail.description === patch.description) &&
-            (!patch.steam_review_summary || detail.steamReviewSummary &&
-              migrationDigest(detail.steamReviewSummary) === migrationDigest(patch.steam_review_summary)) &&
-            (!patch.screenshots || migrationDigest(detail.screenshots) === migrationDigest(patch.screenshots)));
+          const checks = {
+            browse: Boolean(browse.generation), certificate: matches(state), game: detail?.id === refresh.id,
+            releaseDate: !patch.release_date || detail?.releaseDate === patch.release_date,
+            cover: !patch.cover_image || detail?.coverImage === patch.cover_image,
+            releaseStatus: !patch.release_status || detail?.releaseStatus === patch.release_status,
+            header: !patch.header_image || detail?.headerImage === patch.header_image,
+            description: !patch.description || detail?.description === patch.description,
+            steamReviews: !patch.steam_review_summary || detail?.steamReviewSummary &&
+              migrationDigest(detail.steamReviewSummary) === migrationDigest(patch.steam_review_summary),
+            screenshots: !patch.screenshots || Boolean(detail?.screenshots &&
+              migrationDigest(detail.screenshots) === migrationDigest(patch.screenshots)),
+          };
+          const mismatches = Object.keys(checks).filter(field => !checks[field]);
+          if (mismatches.length) console.warn(JSON.stringify({ outcome: 'metadata-public-readback-deferred', mismatches }));
+          return mismatches.length === 0;
         }
         if (accepted && publishProvider && kind === 'generation' && candidate.plan.manifest.discovery) {
           const discovery = verifyDiscoveryPlan(candidate);

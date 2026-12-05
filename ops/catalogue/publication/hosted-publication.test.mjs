@@ -175,7 +175,12 @@ function fixture(t, kind) {
       assert.ok(!live.sourceDrift, 'Source drift');
       return { checkedAt: now, controlsSha256: active.sourceControlsSha256 };
     },
-    verifyProduction: async release => !live.rejectProbe && live.worker === release.workerVersion && live.generation === release.generation,
+    verifyProduction: async release => !live.rejectProbe && release.routingVersion === (live.routingVersion ?? active.routingVersion) &&
+      live.worker === release.workerVersion && live.generation === release.generation,
+    async verifyLiveSuccessor(release) {
+      const routingVersion = live.routingVersion ?? active.routingVersion;
+      return await this.verifyProduction({ ...release, routingVersion }) ? routingVersion : null;
+    },
     canRestoreWorker: async () => true,
   };
   const ledger = { async activate(generation, digest, epoch, prior) {
@@ -207,8 +212,13 @@ test("a staged generation publishes a new certificate once and reconciles a fail
   const fx = fixture(t, "generation");
   fx.live.rejectProbe = true;
   await assert.rejects(fx.run(), /failed production acceptance/);
+  fx.live.routingVersion = 'dpl_NewProductionRoutes';
+  await assert.rejects(fx.run(), /live successor failed acceptance/);
   fx.live.rejectProbe = false;
-  assert.equal((await fx.run()).outcome, "reconciled");
+  const receipt = await fx.run();
+  assert.equal(receipt.outcome, "reconciled");
+  assert.equal(receipt.routingVersion, fx.live.routingVersion);
+  assert.notEqual(fx.candidate.successor.routingVersion, receipt.routingVersion);
   assert.equal(fx.live.sends, 1);
   assert.equal(fx.live.stateChanges, 1);
 });
