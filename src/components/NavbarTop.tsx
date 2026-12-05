@@ -15,7 +15,7 @@ import SafeImage from "@/components/ui/SafeImage";
 import UserAvatar from "./UserAvatar";
 import { useAuth } from "@/hooks/useAuth";
 import { cn } from "@/lib/utils";
-import { buildSearchPagePath, normalizeSearchGamesState, SITE_SEARCH_EVENT } from "@/lib/search";
+import { BROWSE_QUERY_EVENT, buildSearchPagePath, normalizeSearchGamesState, parseSearchPageState, SITE_SEARCH_EVENT } from "@/lib/search";
 
 const subscribeClientReady = () => () => {};
 
@@ -42,6 +42,14 @@ export default function NavbarTop() {
   const canAccessAdmin = user?.role === "admin";
   const signOutDialogRef = useRef<HTMLDivElement>(null);
   const signOutCancelButtonRef = useRef<HTMLButtonElement>(null);
+
+  useEffect(() => {
+    if (pathname !== '/search') return;
+    const sync = () => setQuery(parseSearchPageState(new URLSearchParams(window.location.search)).games.query);
+    window.addEventListener(BROWSE_QUERY_EVENT, sync);
+    queueMicrotask(sync);
+    return () => window.removeEventListener(BROWSE_QUERY_EVENT, sync);
+  }, [pathname]);
   const lastSignOutTriggerRef = useRef<HTMLElement | null>(null);
   const mobileSearchWasOpen = useRef(false);
   const sidebarWasOpen = useRef(false);
@@ -277,7 +285,8 @@ export default function NavbarTop() {
               type="button"
               whileTap={{ scale: 0.9 }}
               onClick={() => {
-                if (pathname === '/search') document.getElementById('search-games-query')?.focus();
+                const browseSearch = pathname === '/search' && document.getElementById('search-games-query');
+                if (browseSearch) browseSearch.focus();
                 else setMobileSearchOpen((open) => !open);
               }}
               className="w-9 h-9 rounded-xl bg-surface-2 border border-border flex items-center justify-center text-secondary hover:text-foreground transition-colors"

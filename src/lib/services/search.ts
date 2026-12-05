@@ -637,7 +637,11 @@ export async function readPublicActivitySelection(state: SearchGamesState, legac
   const { readSharedActivityCandidates } = await import('./homepage');
   const rows = await readSharedActivityCandidates();
   const mode = ACTIVITY_MODES.find(entry => entry.key === (state.activity ?? 'rising'))!;
-  const { picks } = selectHomepagePopularity(rows, rows.length, Date.now());
+  const now = Date.now();
+  const { picks } = selectHomepagePopularity(rows, rows.length, now);
+  const staleObservations = (state.activity === 'past' || (state.activity ?? 'rising') === 'rising') &&
+    rows.some(row => Boolean(row.players_updated_at)) &&
+    !rows.some(row => Date.parse(row.players_updated_at ?? '') >= now - 7 * 86_400_000);
   let candidates = picks.filter(({ reason }) => legacyGrowth
     ? reason === 'Trending Up' || reason === 'Past Momentum' : reason === mode.label);
   if (candidates.length && (state.query || state.platform !== 'All' || state.genre || state.year || state.monetization !== 'All')) {
@@ -665,5 +669,6 @@ export async function readPublicActivitySelection(state: SearchGamesState, legac
       } : {}),
       trendingReason: reason,
     })),
+    ...(staleObservations ? { notice: 'Saved Steam observations are older than seven days. Current growth cannot be assessed from this selection.' } : {}),
   };
 }

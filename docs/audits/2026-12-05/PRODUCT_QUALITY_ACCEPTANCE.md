@@ -79,16 +79,16 @@ The [provider identity review](PROVIDER_IDENTITY_REVIEW.tsv) covers all 112 prev
 
 The stored structural baseline had 17 Free and `is_free=false` conflicts and one timestamp in a release-day field. Grounded was already Paid on the live detail API. Exact US Steam listings supported Paid for LEGO Batman, LEGO Batman 3, Poly Bridge, Rising Storm 2 and Snapshot. The exact Supercell packages supported free installation for Clash of Clans and Clash Royale. App 1113560 supported April 23, 2021 for NieR Replicant. Nine remaining monetization cases need a source that establishes current entitlement for the exact edition. Missing prices, delisted listings, packaged demos and renamed store apps are insufficient evidence. The signed publisher revalidates reviewed source values and applies bounded Search and Browse index updates for structural changes. [Clash of Clans](https://play.google.com/store/apps/details?id=com.supercell.clashofclans&hl=en_US) · [Clash Royale](https://play.google.com/store/apps/details?id=com.supercell.clashroyale&hl=en_US) · [NieR Replicant](https://store.steampowered.com/app/1113560/NieR_Replicant_ver122474487139/)
 
-The [placement matrix](PLACEMENT_DIMENSIONS.tsv) tracks six separate evidence dimensions. A December 6 IST refresh recaptured 29 public responses, including the homepage and every managed list from the existing inventory. The other rows reuse the earlier capture. All 688 placement records passed the structural checks. In the current managed-list capture, 148 of 159 placements met the available catalogue contracts and 11 lacked sufficient evidence to resolve all criteria. Independent source verification is a separate column and remains pending for the unverified rows. The earlier five confirmed mismatches were absent from this capture.
+The [placement matrix](PLACEMENT_DIMENSIONS.tsv) tracks six separate evidence dimensions. A December 6 IST refresh recaptured 29 public responses, including the homepage and every managed list from the existing inventory. The other rows reuse the earlier capture. All 688 placement records passed the structural checks. In the current managed-list capture, 148 of 159 placements met the available catalogue contracts and 11 lacked sufficient evidence to resolve all criteria. A further 80 exact Steam app responses supplemented existing evidence for homepage and questionable placements. The earlier five confirmed curated mismatches were absent from this capture.
 
 | Evidence dimension | Pass | Fail | Unverified |
 | --- | ---: | ---: | ---: |
 | Structural | 688 | 0 | 0 |
-| Provider identity | 1 | 1 | 686 |
-| Category eligibility | 273 | 0 | 415 |
+| Provider identity | 142 | 1 | 545 |
+| Category eligibility | 274 | 0 | 414 |
 | Ranking inputs and order available to the checks | 45 | 0 | 643 |
 | Artwork dimensions | 6 | 0 | 682 |
-| Independent factual match | 0 | 0 | 688 |
+| Independent factual match | 92 | 0 | 596 |
 
 The GX snapshot contained 20 listings from Instant Gaming, Loaded and Kinguin with no matching price pair. The prior dedicated-feed sample contained 98 unpriced listings. CheapShark initially returned HTTP 400 because its API requires an identifiable client. The corrected request returned the exact Hades Steam listing at USD 24.99 with no active discount in the sample. That price belongs to Steam. The site keeps the original GX destination and treats unquoted offers as store listings. Price sorting groups known amounts by currency and places missing prices last. [CheapShark API](https://apidocs.cheapshark.com/)
 

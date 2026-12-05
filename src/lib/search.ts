@@ -10,6 +10,7 @@ export const ACTIVITY_MODES = [
 ] as const;
 export type ActivityMode = typeof ACTIVITY_MODES[number]['key'];
 export const SITE_SEARCH_EVENT = 'verdict:site-search';
+export const BROWSE_QUERY_EVENT = 'verdict:browse-query';
 
 export const SEARCH_GENRE_OPTIONS = [
   "Action", "Action RPG", "Adventure", "Battle Royale", "Card Game",

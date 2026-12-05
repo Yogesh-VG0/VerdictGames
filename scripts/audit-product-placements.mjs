@@ -165,6 +165,8 @@ function append(surface, records, contract) {
     const exactProvider = row && published && published.steam_appid === steam &&
       normalizeTitle(published.name) === normalizeTitle(row.title) && published.developers?.some(name =>
         normalizeCompany(name) && normalizeCompany(name) === normalizeCompany(row.developer));
+    const steamDay = published?.release?.date && /^\w{3} \d{1,2}, \d{4}$/.test(published.release.date)
+      ? Date.parse(published.release.date + ' UTC') : NaN;
     const identityIssue = identity && row && identity !== row.id;
     const priorItem = index > 0 ? records[index - 1].game ?? records[index - 1] : null;
     let ranking = missing('Independent comparison of ordering inputs unavailable');
@@ -183,9 +185,8 @@ function append(surface, records, contract) {
       ranking,
       artwork: surface === 'homepage:hero' && artworkRole(image, steam) !== 'promotional source' ? gate(false, 'Hero source does not meet promotional role')
         : art ? gate(art.nativeWidth > 0 && art.nativeHeight > 0, 'Native dimensions measured for this exact asset') : missing('Native asset dimensions unavailable'),
-      factual: exactProvider && published.release?.date && date &&
-        new Date(published.release.date).toString() !== 'Invalid Date' &&
-        new Date(published.release.date).toISOString().slice(0, 10) === date.slice(0, 10)
+      factual: exactProvider && date && Number.isFinite(steamDay) &&
+        new Date(steamDay).toISOString().slice(0, 10) === date.slice(0, 10)
         ? gate(true, 'Exact Steam title and released date agree for this edition') : missing('Independent source confirmation is incomplete for this placement'),
     };
     placements.push({

@@ -16,7 +16,7 @@ import { GameGridSkeleton } from "@/components/ui/Skeleton";
 import { OrientedCardImage } from "@/components/CatalogueCardArtwork";
 import { PLATFORM_FILTER_OPTIONS, platformFilterIcon } from "@/components/ui/PlatformIcon";
 import { searchGames, getGXDeals, getGXFreeToPlay, getGXTopGames } from "@/lib/api";
-import { ACTIVITY_MODES, buildSearchApiPath, buildSearchPagePath, normalizeSearchGamesState, parseSearchPageState, SEARCH_GENRE_OPTIONS, SITE_SEARCH_EVENT, searchGamesStateToFilters, type ActivityMode, type SearchBrowseTab, type SearchPageState } from "@/lib/search";
+import { ACTIVITY_MODES, BROWSE_QUERY_EVENT, buildSearchApiPath, buildSearchPagePath, normalizeSearchGamesState, parseSearchPageState, SEARCH_GENRE_OPTIONS, SITE_SEARCH_EVENT, searchGamesStateToFilters, type ActivityMode, type SearchBrowseTab, type SearchPageState } from "@/lib/search";
 import type { Game, GXDeal, GXFreeGame, GXTopGame, MonetizationType, Platform, SortOption, PaginatedResponse } from "@/lib/types";
 import { cn } from "@/lib/utils";
 
@@ -364,9 +364,11 @@ function SearchClientPageContent({
     const initial = !historyReady.current;
     historyReady.current = true;
     const currentPath = `${window.location.pathname}${window.location.search}`;
-    if (currentPath === normalizedPagePath) return;
-    if (initial) window.history.replaceState(window.history.state, "", normalizedPagePath);
-    else window.history.pushState(window.history.state, "", normalizedPagePath);
+    if (currentPath !== normalizedPagePath) {
+      if (initial) window.history.replaceState(window.history.state, "", normalizedPagePath);
+      else window.history.pushState(window.history.state, "", normalizedPagePath);
+    }
+    window.dispatchEvent(new Event(BROWSE_QUERY_EVENT));
   }, [normalizedPagePath]);
 
   useEffect(() => {
@@ -482,7 +484,7 @@ function SearchClientPageContent({
       </div>
 
       {browseTab === "games" && (
-      <div className="sticky z-40 bg-background/80 backdrop-blur-xl py-3 -mx-4 px-4 border-b border-border" style={{ top: "var(--navbar-height, 56px)" }}>
+      <div className="sticky z-40 bg-background/80 backdrop-blur-xl py-3 -mx-4 px-4 border-b border-border min-[1100px]:hidden" style={{ top: "var(--navbar-height, 56px)" }}>
         <div className="relative">
           <svg
             className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-tertiary"
