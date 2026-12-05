@@ -168,6 +168,7 @@ export default function HeroCarousel({ games, interval = 7000 }: { games: Spotli
         </div>
         <p className="sr-only" aria-live={rotating ? 'off' : 'polite'}>{game.title}, {index + 1} of {games.length}</p>
       </div>}
+      {reducedMotion && <span className="sr-only">Autoplay off · reduced motion</span>}
     </section>
   );
 }
