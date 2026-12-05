@@ -268,7 +268,7 @@ export function mapGameRowAt(input: GameRow, observedNow: number): Game {
     playStoreUrl: row.play_store_url ?? undefined,
     steamAppId: row.steam_app_id ?? undefined,
     reviewCount,
-    userScore: row.user_score ?? undefined,
+    userScore: reviewed.steam_app_id === null ? undefined : row.user_score ?? undefined,
     featured: row.featured,
     trending: row.trending,
 

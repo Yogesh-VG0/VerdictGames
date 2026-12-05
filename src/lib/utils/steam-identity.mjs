@@ -8,7 +8,7 @@ const sharedSteamListings = new Map([
   ['silent-hill-2-2001', 2124490],
 ]);
 
-export const legacySharedSteamSlugs = [...sharedSteamListings.keys()];
+export const legacySharedSteamKeys = [...sharedSteamListings].map(([slug, appId]) => `${slug}:${appId}`);
 
 export function isLegacySharedSteamListing(slug, appId) {
   return sharedSteamListings.has(slug) && sharedSteamListings.get(slug) === appId;
