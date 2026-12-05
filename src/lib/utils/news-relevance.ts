@@ -3,17 +3,22 @@
  * adaptations and crossovers when the headline establishes a gaming connection.
  */
 export function isRelevantGamingHeadline(title: string, href = ''): boolean {
-  const dailyPuzzle = /\b(?:wordle|quordle|strands|nyt connections|mini crossword|daily crossword|daily puzzle|spelling bee)\b/i;
+  const dailyPuzzle = /\b(?:wordle|quordle|strands|nyt connections|mini crossword|daily crossword|daily puzzle|spelling bee|minute cryptic)\b/i;
   const answerGuide = /\b(?:hints?|answers?|solutions?|spoilers?|today'?s|daily)\b/i;
   if (dailyPuzzle.test(title) && answerGuide.test(title)) return false;
-  const entertainment = /\b(anime|manga|screenx|box office|cinema|films?|movies?|tv (?:shows?|series)|television|animators|casting|recast(?:ing)?|cast as|cast to play|actors?|avengers[ :]+doomsday|prime video|netflix series|hbo max)\b/i;
+  const entertainment = /\b(anime|manga|screenx|screen tests?|live[ -]action|box office|cinema|films?|movies?|tv (?:shows?|series)|television|animators|casting|recast(?:ing)?|cast as|cast to play|actors?|avengers[ :]+doomsday|prime video|netflix series|hbo max)\b/i;
   const gaming = /\b(video[ -]?games?|games?|gaming|gameplay|gamers?|playstation|xbox|nintendo|steam|dlc|esports?|rpg|controller|console)\b/i;
   const schedule = /\b(?:release schedule|when (?:is|does)|where to watch|streaming on)\b.*\b(?:episode|season)\b|\bepisode\s+\d+\b.*\b(?:release date|release schedule|streaming)\b/i;
   const gameConnection = /\b(video[ -]?games?|game adaptation|gameplay|playable|crossover|dlc|game developer|game studio)\b/i;
+  const merchandise = /\b(funko(?: pop)?|collectible (?:toy|figure|statue)|scale (?:figure|statue)|action figure|holiday ornament|plush(?:ie| toy)?|merch(?:andise)?)\b/i;
+  // A franchise or console name alone does not make a shopping story news
+  // about a game. Actual in-game items may use the same merchandise terms.
+  if (merchandise.test(title) && !/\b(in.game|playable|dlc|in-game store)\b/i.test(title)) return false;
   let entertainmentPath = false;
   try { entertainmentPath = /\/(?:tv(?:-shows)?|movies?|film|television)\//i.test(new URL(href).pathname); } catch { /* Title evidence remains usable. */ }
   if (schedule.test(title) || entertainmentPath) return gameConnection.test(title);
-  return !entertainment.test(title) || gaming.test(title);
+  if (!entertainment.test(title)) return true;
+  return !/\b(screen tests?|casting|cast as|cast to play|live[ -]action)\b/i.test(title) && gaming.test(title);
 }
 
 type Headline = { title: string; url: string; publisherName: string; related?: { name: string }[] };

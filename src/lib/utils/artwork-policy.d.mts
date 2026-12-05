@@ -1,5 +1,5 @@
 export function portraitPriority(url: string | null | undefined): number;
-type Identity = { slug: string; igdbId?: number | null; rawgId?: number | null };
+type Identity = { slug: string; igdbId?: number | null; rawgId?: number | null; steamAppId?: number | null };
 type ReviewedArtwork = Readonly<{ url: string; fallbackUrl?: string; mobileFocalPoint?: 'right'; credit: string; sourceUrl: string }>;
 type SteamArtwork = { steam_appid: number; type: string; header_image?: string; screenshots?: { path_full: string }[] };
 type ArtworkInput = {
@@ -13,6 +13,7 @@ export function matchedIgdbArtwork<T>(game: T | null, identity: {
   igdbId?: number | null; steamAppId?: number | null; title: string; releaseDate?: string | null; developer?: string; publisher?: string; requireCompanies?: boolean;
 }): T | null;
 export function isProviderHeroArtwork(url: string | null | undefined, steamAppId?: number): boolean;
+export function isPremiumHeroArtwork(url: string | null | undefined, steamAppId?: number | null): boolean;
 export function isSteamPortraitArtwork(url: unknown, steamAppId?: number | null): url is string;
 export function needsProviderPortrait(cover: string | null | undefined, steamAppId?: number | null): boolean;
 export function steamLibraryHeroAsset(item: unknown, appId: number): string | null;

@@ -649,7 +649,7 @@ export async function ingestGameDirect(sql, query, options = {}) {
   const artwork = {
     igdb: artworkIgdb, rawg: artworkRawg, rawgScreenshots: artworkRawg ? ssUrls : [],
     steam: steamDet, steamAppId: artworkSteamId, steamHeroUrl: listedSteamHero, existing: existing?.header_image, cover,
-    reviewed: reviewedHeroArtwork({ slug: existing?.slug ?? slug, igdbId: existing?.igdb_id ?? artworkIgdb?.id, rawgId: artworkRawg?.id }),
+    reviewed: reviewedHeroArtwork({ slug: existing?.slug ?? slug, igdbId: existing?.igdb_id ?? artworkIgdb?.id, rawgId: artworkRawg?.id, steamAppId: artworkSteamId }),
   };
   const steamHeroUrl = existing?.is_featured_manual || (finalScore >= 80 && ((curPlayers ?? 0) >= 2000 || (critN >= 2 && revCount >= 1000)))
     ? await verifiedSteamLibraryHero(artwork) : null;

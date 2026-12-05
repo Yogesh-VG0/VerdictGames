@@ -52,7 +52,7 @@ import { dedupePublicCanonicalRows } from "@/lib/utils/publicCanonical";
 import { diversifyRecommendations, removeRecommendationVariants } from '@/lib/utils/recommendation-selection';
 import type { ReleaseTiming } from '@/lib/utils/release-timing';
 import { getHomepageHeroScore, hasRecentHeroActivity, hasWideHeroArtwork, isHomepageHeroAutoCandidate, selectHeroDiscoveryCandidates } from "@/lib/utils/homepageHero";
-import { isProviderHeroArtwork, reviewedHeroArtwork } from '@/lib/utils/artwork-policy.mjs';
+import { isPremiumHeroArtwork, reviewedHeroArtwork } from '@/lib/utils/artwork-policy.mjs';
 import {
   ESTABLISHED_STEAM_REVIEWS, PLAYER_MOMENTUM_LOOKBACK_MS, PLAYER_POPULARITY_MINIMUM,
   selectHomepagePopularity,
@@ -420,10 +420,10 @@ export function mapHomepageHeroCard(row: GameRow): Game {
     game.releaseStatus = 'early-access';
     game.description = 'Start a small operation in Hyland Point and build it into a criminal enterprise. Manage production and distribution alone or with friends.';
   }
-  const reviewed = reviewedHeroArtwork({ slug: row.slug, igdbId: row.igdb_id, rawgId: row.rawg_id });
+  const reviewed = reviewedHeroArtwork({ slug: row.slug, igdbId: row.igdb_id, rawgId: row.rawg_id, steamAppId: row.steam_app_id });
   if (!reviewed) return game;
   const alternate = [game.headerImage, reviewed.fallbackUrl].find(url =>
-    url !== reviewed.url && url !== game.coverImage && isProviderHeroArtwork(url, row.steam_app_id ?? 0));
+    url !== reviewed.url && url !== game.coverImage && isPremiumHeroArtwork(url, row.steam_app_id));
   return {
     ...game,
     headerImage: reviewed.url,
@@ -598,8 +598,8 @@ export async function fetchHeroCandidates(limit = 12): Promise<Game[]> {
           : hasKnownFullRelease(row) || hasUnavailableStatus(row)
             || verifiedTiming?.precision !== 'day' || verifiedTiming.value !== item.released) return [];
         const game=mapHomepageHeroCard(row);
-        const header = hasWideHeroArtwork(row) ? game.headerImage : item.background_image;
-        if (!header || header === game.coverImage || !isProviderHeroArtwork(header, row.steam_app_id ?? 0)) return [];
+        if (!hasWideHeroArtwork(row)) return [];
+        const header = game.headerImage;
         return [{ ...game, headerImage: header, spotlightReason: isRecentLaunch ? "Recent Release" as const : "Upcoming" as const }];
       });
       const recent = spotlights.find(game => game.releaseDate <= today && !game.isProvisional) ?? launch;
@@ -1202,8 +1202,9 @@ function cacheHomepageRail<T>(
   return unstable_cache(refresh.bind(null), [key], sectionCacheOptions);
 }
 
-const cachedHero = cacheHomepageRail('homepage-hero-v11', 'refresh_hero', () => fetchHeroCandidates(HOMEPAGE_HERO_FETCH_TARGET));
+const cachedHero = cacheHomepageRail('homepage-hero-v12', 'refresh_hero', () => fetchHeroCandidates(HOMEPAGE_HERO_FETCH_TARGET));
 const cachedTrending = cacheHomepageRail('homepage-trending-v4', 'refresh_trending', fetchHomepageTrendingCandidates);
+export const readSharedActivityCandidates = cachedTrending;
 const cachedNewReleases = cacheHomepageRail('homepage-new-v6', 'refresh_new_releases', () => fetchNewReleases(HOMEPAGE_SECTION_FETCH_TARGET));
 const cachedTopRated = cacheHomepageRail('homepage-top-v5', 'refresh_top_rated', () => fetchHomepageTopRated(HOMEPAGE_SECTION_FETCH_TARGET));
 const cachedRecommendations = cacheHomepageRail('homepage-recommendations-v5', 'refresh_recommendations', () => fetchHomepageRecommendations(HOMEPAGE_SECTION_FETCH_TARGET));
@@ -1366,12 +1367,15 @@ export async function fetchHomepageData(): Promise<HomepageData> {
 
   // Claim in display priority. Protect the bounded popularity pool from reuse by Top Rated.
   const hero = claim(heroRaw, HOMEPAGE_HERO_TARGET, "hero");
-  const trending = claim(trendingCandidates, HOMEPAGE_RAIL_TARGET, "trending");
+  // The activity preview follows Browse order even when a qualifying game
+  // also has a separate reason to appear in the hero.
+  const trending = trendingCandidates.slice(0, HOMEPAGE_RAIL_TARGET);
+  claim(trending, HOMEPAGE_RAIL_TARGET, "trending");
   const topRatedClaimed = claim(topRatedRaw, HOMEPAGE_RAIL_TARGET, "topRated");
   const topRatedPremium = topRatedClaimed.filter(isReservedHomepageTopRatedGame);
-  const topRated = topRatedPremium.length >= HOMEPAGE_PRIORITY_FLOOR
+  const topRated = (topRatedPremium.length >= HOMEPAGE_PRIORITY_FLOOR
     ? prioritizeById(topRatedPremium, topRatedClaimed, HOMEPAGE_RAIL_TARGET)
-    : topRatedClaimed;
+    : topRatedClaimed).map(game => ({ ...game, trendingReason: "Top Rated" }));
   const newReleases = claim(newReleaseCandidates, HOMEPAGE_RAIL_TARGET, "newReleases")
     .sort((a, b) => b.releaseDate.localeCompare(a.releaseDate));
   const exclusiveRecommendations = recsRaw.filter(game => !wasClaimed(game));

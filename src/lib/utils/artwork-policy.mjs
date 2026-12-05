@@ -5,32 +5,26 @@ const steamHosts = new Set([
 ]);
 const igdbPath = /^\/igdb\/image\/upload\/t_(1080p|720p|screenshot_huge|screenshot_big|screenshot_med)\/([a-z0-9]+)\.(jpg|png|webp)$/i;
 const rawgPath = /^\/media\/(?:resize\/\d+\/(?:-|\d+)\/)?(games|screenshots)\/(?:[\w-]+\/)*[\w-]+\.(jpg|jpeg|png|webp)$/i;
+const steamPromo = (id) => `https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/${id}/library_hero.jpg`;
 const reviewedArtwork = {
   'grand-theft-auto-vi': {
     igdbId: 52189, rawgId: 972995,
     url: 'https://images.igdb.com/igdb/image/upload/t_1080p/ar6i4p.jpg',
-    fallbackUrl: 'https://images.igdb.com/igdb/image/upload/t_screenshot_big/scwpqj.jpg',
     mobileFocalPoint: 'right',
     credit: 'Rockstar Games promotional artwork via IGDB',
     sourceUrl: 'https://www.igdb.com/games/grand-theft-auto-vi',
   },
-  // The wide promotional crop loses the jets on phones. The cockpit image
-  // keeps the pilot and wing visible at all three reviewed widths.
-  'ace-combat-8-wings-of-theve': {
-    igdbId: 381247,
-    url: 'https://images.igdb.com/igdb/image/upload/t_screenshot_huge/sc10tdu.jpg',
-    fallbackUrl: 'https://images.igdb.com/igdb/image/upload/t_screenshot_big/sc10tdv.jpg',
-    credit: 'Bandai Namco Entertainment screenshot via IGDB',
-    sourceUrl: 'https://www.igdb.com/games/ace-combat-8-wings-of-theve',
+  enshrouded: {
+    igdbId: 248643, steamAppId: 1203620, url: steamPromo(1203620),
+    credit: 'Keen Games promotional artwork via Steam', sourceUrl: 'https://store.steampowered.com/app/1203620/',
   },
-  // The Steam hero embeds oversized title text across the caption. Keep the
-  // clean chase scene after comparing the available source images in the hero.
-  'schedule-i': {
-    igdbId: 328373,
-    url: 'https://images.igdb.com/igdb/image/upload/t_screenshot_huge/scv33x.jpg',
-    fallbackUrl: 'https://images.igdb.com/igdb/image/upload/t_screenshot_big/scv33u.jpg',
-    credit: 'TVGS screenshot via IGDB',
-    sourceUrl: 'https://www.igdb.com/games/schedule-i',
+  'counter-strike-2': {
+    igdbId: 242408, steamAppId: 730, url: steamPromo(730), mobileFocalPoint: 'right',
+    credit: 'Valve promotional artwork via Steam', sourceUrl: 'https://store.steampowered.com/app/730/',
+  },
+  balatro: {
+    igdbId: 251833, steamAppId: 2379780, url: steamPromo(2379780),
+    credit: 'LocalThunk promotional artwork via Steam', sourceUrl: 'https://store.steampowered.com/app/2379780/',
   },
 };
 
@@ -42,9 +36,10 @@ function imageUrl(value) {
   } catch { return null; }
 }
 
-export function reviewedHeroArtwork({ slug, igdbId, rawgId }) {
+export function reviewedHeroArtwork({ slug, igdbId, rawgId, steamAppId }) {
   if (!Object.hasOwn(reviewedArtwork, slug)) return null;
   const entry = reviewedArtwork[slug];
+  if (entry.steamAppId && entry.steamAppId !== steamAppId) return null;
   return igdbId === entry.igdbId || (igdbId == null && entry.rawgId != null && rawgId === entry.rawgId) ? entry : null;
 }
 
@@ -145,6 +140,15 @@ function storedTier(value, steamAppId) {
 
 export function isProviderHeroArtwork(value, steamAppId) {
   return storedTier(value, steamAppId) > 0;
+}
+
+// Only the artwork rendition used by the IGDB artwork pipeline and an exact
+// Steam library hero qualify for the homepage. Ordinary headers and gallery
+// images remain available to their own surfaces.
+export function isPremiumHeroArtwork(value, steamAppId) {
+  const url = imageUrl(value);
+  return Boolean(url && (url.hostname === 'images.igdb.com' && url.pathname.match(igdbPath)?.[1] === '1080p' ||
+    Number.isSafeInteger(steamAppId) && steamAppId > 0 && steamHero.test(steamPath(url, steamAppId) ?? '')));
 }
 
 export function selectLandscapeArtwork({ igdb, rawg, rawgScreenshots = [], steam, steamAppId, steamHeroUrl, existing, cover, reviewed }) {

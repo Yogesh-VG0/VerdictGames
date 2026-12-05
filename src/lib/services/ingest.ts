@@ -442,7 +442,7 @@ export async function ingestGame(options: IngestOptions): Promise<IngestResult> 
   const artwork = {
     igdb: artworkIgdb, rawg: artworkRawg, rawgScreenshots: artworkRawg ? screenshotUrls : [],
     steam: steamAppData, steamAppId: artworkSteamId, steamHeroUrl: listedSteamHero, existing: existing?.header_image, cover: finalCover,
-    reviewed: reviewedHeroArtwork({ slug: existing?.slug ?? slug, igdbId: existing?.igdb_id ?? artworkIgdb?.id, rawgId: artworkRawg?.id }),
+    reviewed: reviewedHeroArtwork({ slug: existing?.slug ?? slug, igdbId: existing?.igdb_id ?? artworkIgdb?.id, rawgId: artworkRawg?.id, steamAppId: artworkSteamId }),
   };
   const steamHeroUrl = existing?.is_featured_manual || (score >= 80 && ((currentPlayers ?? 0) >= 2000 || (criticSourceCount >= 2 && reviewCount >= 1000)))
     ? await verifiedSteamLibraryHero(artwork) : null;

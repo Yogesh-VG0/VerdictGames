@@ -3,6 +3,13 @@ import { getReviewedReleaseTiming, selectIgdbTiming } from './release-timing';
 import { getReviewedStoreLaunch } from '../utils/reviewed-release-timing';
 import { formatReleaseTiming, releaseTimingMonth, resolveReleaseTiming } from '@/lib/utils/release-timing';
 
+it('keeps Moon Studios’ confirmed full-release month ahead of an undated provider estimate', () => {
+  expect(getReviewedReleaseTiming(973539, '2027-03-31', { precision: 'tba' }, 1371980))
+    .toEqual({ precision: 'month', value: '2027-03' });
+  expect(getReviewedReleaseTiming(973539, '2027-03-31', { precision: 'tba' }, 1154030))
+    .not.toEqual({ precision: 'month', value: '2027-03' });
+});
+
 const fromDate = (day: string, format: string, status?: string) => ({
   date: Date.parse(day + 'T00:00:00Z') / 1000,
   date_format: { format },

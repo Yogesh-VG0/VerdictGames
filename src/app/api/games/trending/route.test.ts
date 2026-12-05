@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { GET } from "./route";
 
 const mocks = vi.hoisted(() => ({ load: vi.fn(), configured: vi.fn() }));
-vi.mock("@/lib/services/search", () => ({ loadSearchResults: mocks.load, SEARCH_PAGE_SIZE: 25 }));
+vi.mock("@/lib/services/search", () => ({ readPublicActivitySelection: mocks.load, SEARCH_PAGE_SIZE: 25 }));
 vi.mock("@/lib/supabase/public", () => ({ hasPublicSupabaseEnv: mocks.configured }));
 
 const request = (limit = "") => new NextRequest(`https://example.test/api/games/trending${limit}`);
@@ -20,7 +20,7 @@ describe("Trending endpoint", () => {
     expect(response.status).toBe(200);
     expect(response.headers.get("Cache-Control")).toContain("s-maxage=60");
     expect(await response.json()).toEqual({ success: true, data: [] });
-    expect(mocks.load).toHaveBeenCalledWith(expect.objectContaining({ sort: "trending", page: 1 }));
+    expect(mocks.load).toHaveBeenCalledWith(expect.objectContaining({ sort: "trending", page: 1 }), true);
   });
 
   it.each(["read failure", "incomplete snapshot", "missing configuration"])("fails closed on %s", async (scenario) => {

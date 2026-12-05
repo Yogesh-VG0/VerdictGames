@@ -245,7 +245,9 @@ export function mapGameRowAt(input: GameRow, observedNow: number): Game {
     publisher: typeof row.publisher === "string" ? row.publisher : "",
     releaseDate: row.release_date ?? "",
     ...(originalEarlyAccessDay && { originalEarlyAccessDay }),
-    ...(!hasKnownFullRelease(row) && (isFutureRelease || explicitlyUnreleased || releaseStatus === 'early-access') ? { releaseTiming: resolveReleaseTiming(row.release_date, {
+    ...(row.reviewed_full_release_month ? {
+      releaseTiming: { precision: 'month' as const, value: row.reviewed_full_release_month },
+    } : !hasKnownFullRelease(row) && (isFutureRelease || explicitlyUnreleased || releaseStatus === 'early-access') ? { releaseTiming: resolveReleaseTiming(row.release_date, {
       upcoming: true,
       tba: row.release_status === 'tba' || releaseStatus === 'early-access' && !isFutureRelease,
       evidence: getReviewedReleaseTiming(row.rawg_id, row.release_date),
@@ -270,7 +272,7 @@ export function mapGameRowAt(input: GameRow, observedNow: number): Game {
     trending: row.trending,
 
     // Multi-source fields
-    priceCurrent: row.price_current ?? undefined,
+    priceCurrent: row.price_current === 0 && row.is_free === false ? undefined : row.price_current ?? undefined,
     priceCurrency: row.price_currency ?? undefined,
     priceLowest: row.price_lowest ?? undefined,
     priceDealUrl: row.price_deal_url ?? undefined,

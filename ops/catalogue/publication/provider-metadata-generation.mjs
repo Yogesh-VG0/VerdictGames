@@ -29,7 +29,7 @@ function readSource(sql, id, steam = false, presentation = false) {
       igdb_summary,wikipedia_excerpt,release_date::text,release_status,title,genres,tags,score,review_count,user_score,verdict_score,confidence,critic_score,score_source,
       rawg_metacritic,igdb_rating,is_provisional,verdict_label,verdict_summary,pros,cons
       ${steam ? tx`, steam_app_id, last_enriched_at, cover_image, is_featured_manual` : tx``}
-      ${presentation ? tx`, developer` : tx``} FROM public.games WHERE id=${id}::uuid`;
+      ${presentation ? tx`, developer, monetization, is_free` : tx``} FROM public.games WHERE id=${id}::uuid`;
     return row ?? null;
   });
 }

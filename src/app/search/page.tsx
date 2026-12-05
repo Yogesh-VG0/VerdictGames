@@ -51,6 +51,7 @@ export default async function SearchPage({ searchParams }: SearchPageProps) {
     : null;
   return (
     <SearchClientPage
+      key={buildSearchPagePath(state)}
       initialState={state}
       initialGamesData={initialGamesData}
     />

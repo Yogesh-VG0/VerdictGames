@@ -50,6 +50,7 @@ try {
     score: 97, verdict_score: 97, confidence: 0.92, review_count: 60000, steam_total_count: 60000,
     critic_score: 92, critic_source_count: 2, is_provisional: false, current_players: 8000,
     players_updated_at: now.toISOString(),
+    steam_app_id: 1145360, header_image: 'https://shared.fastly.steamstatic.com/store_item_assets/steam/apps/1145360/library_hero.jpg',
   });
   if (phase === 'after') games.push({ ...games[0], id: randomUUID(), slug: 'ux-fixture-missing-art', title: 'A Very Long Adventure Title: The Complete Collector’s Edition', cover_image: '', header_image: '', screenshots: [], featured: false, trending: false });
   assert.equal((await admin.from('games').select('id').in('slug', games.map(g => g.slug))).data?.length, 0, 'Never overwrite an existing record');

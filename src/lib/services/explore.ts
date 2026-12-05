@@ -116,8 +116,10 @@ export async function loadExplore(type: RawgListType, page = 1, pageSize = 20, y
       const seen = new Set<number>();
       const upcoming = response.results.filter(item => {
         const reviewed = getReviewedReleaseTiming(item.id, item.released);
+        const reviewedFuture = reviewed?.precision === 'day' && reviewed.value > today ||
+          reviewed?.precision === 'month' && reviewed.value > today.slice(0, 7);
         return isPublicSafeRawgGame(item) && (item.tba || !item.released || item.released > today ||
-          reviewed?.precision === 'day' && reviewed.value > today) && !seen.has(item.id) && Boolean(seen.add(item.id));
+          reviewedFuture) && !seen.has(item.id) && Boolean(seen.add(item.id));
       });
       let matchesUnavailable = false;
       const matches = await measure('matches', () => options?.calendar
@@ -205,7 +207,34 @@ export async function loadExplore(type: RawgListType, page = 1, pageSize = 20, y
     }
   }
   if (!items) {
-    const compact = await measure('catalogue_query', () => readCataloguePage(type,year,EXPLORE_GENRES[genre] || '',platform,type === 'all-time' ? 'default' : sort,page,pageSize,today));
+    let compact: Awaited<ReturnType<typeof readCataloguePage>>;
+    try {
+      compact = await measure('catalogue_query', () => readCataloguePage(type,year,EXPLORE_GENRES[genre] || '',platform,type === 'all-time' ? 'default' : sort,page,pageSize,today));
+    } catch (error) {
+      const genreName = EXPLORE_GENRES[genre];
+      if (type !== 'genre' || sort !== 'default' || !genreName ||
+        !error || typeof error !== 'object' || !('code' in error) || error.code !== '57014') throw error;
+      // The incumbent's database timeout must not trigger a second dynamic
+      // ranking. A separately certified Browse projection can show matches
+      // with explicit alternate ordering while the ranking is unavailable.
+      const { readAuthoritativePreparedBrowse } = await import('./search');
+      const saved = await readAuthoritativePreparedBrowse({
+        query: '', genre: genreName, platform: (platform || 'All') as import('@/lib/types').Platform | 'All',
+        year: '', monetization: 'All', sort: 'relevance', page,
+      });
+      if (!saved?.items.length) throw error;
+      const visible: RawgListGameItem[] = saved.items.map(game => ({
+        catalogueId: game.id, rawgId: game.rawgId ?? 0, slug: game.slug, name: game.title,
+        ...selectCatalogueArtwork({ cover_image: game.coverImage, header_image: game.headerImage, steam_app_id: game.steamAppId }),
+        tags: game.tags ?? [], released: game.releaseDate, tba: !game.releaseDate,
+        earlyAccess: game.releaseStatus === 'early-access', metricSource: 'catalogue',
+        verdictScore: game.score, rating: 0, ratingsCount: game.reviewCount, metacritic: null,
+        added: 0, toplay: 0, playing: 0, owned: 0, platforms: game.platforms, genres: game.genres, screenshots: [], clip: null,
+      }));
+      return { count: saved.total, page, pageSize: saved.pageSize, hasNext: saved.hasMore, items: visible,
+        source: 'catalogue', degraded: true, definition: 'Verified genre matches in Browse relevance order.',
+        notice: 'Genre rankings are temporarily unavailable. Showing catalogue matches in Browse order.' };
+    }
     if (compact) {
       const visible:RawgListGameItem[]=compact.rows.map(row=>({
         catalogueId:row.id,rawgId:row.rawg_id || 0,slug:row.slug,name:row.title,...selectCatalogueArtwork(row),tags:row.tags || [],

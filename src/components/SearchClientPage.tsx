@@ -15,7 +15,7 @@ import { GameGridSkeleton } from "@/components/ui/Skeleton";
 import { OrientedCardImage } from "@/components/CatalogueCardArtwork";
 import { PLATFORM_FILTER_OPTIONS, platformFilterIcon } from "@/components/ui/PlatformIcon";
 import { searchGames, getGXDeals, getGXFreeToPlay, getGXTopGames } from "@/lib/api";
-import { buildSearchApiPath, buildSearchPagePath, normalizeSearchGamesState, SEARCH_GENRE_OPTIONS, searchGamesStateToFilters, type SearchBrowseTab, type SearchPageState } from "@/lib/search";
+import { ACTIVITY_MODES, buildSearchApiPath, buildSearchPagePath, normalizeSearchGamesState, parseSearchPageState, SEARCH_GENRE_OPTIONS, searchGamesStateToFilters, type ActivityMode, type SearchBrowseTab, type SearchPageState } from "@/lib/search";
 import type { Game, GXDeal, GXFreeGame, GXTopGame, MonetizationType, Platform, SortOption, PaginatedResponse } from "@/lib/types";
 import { cn } from "@/lib/utils";
 
@@ -37,7 +37,7 @@ const MONETIZATION_OPTIONS = ["All", "Free", "Paid"] as const;
 const RESET_FILTERS_LABEL = "Reset filters";
 const RESET_FILTERS_BUTTON_CLASS = "inline-flex items-center gap-1.5 px-4 py-2 text-sm text-accent border border-accent rounded-full hover:bg-accent/10 transition-colors";
 
-function getSearchPageHeader(browseTab: SearchBrowseTab, freeSubTab: FreeSubTab, sort: SortOption) {
+function getSearchPageHeader(browseTab: SearchBrowseTab, freeSubTab: FreeSubTab, sort: SortOption, activity: ActivityMode) {
   if (browseTab === "deals") {
     return {
       title: "Game Deals",
@@ -66,13 +66,15 @@ function getSearchPageHeader(browseTab: SearchBrowseTab, freeSubTab: FreeSubTab,
   }
 
   switch (sort) {
-    case "trending":
+    case "trending": {
+      const mode = ACTIVITY_MODES.find(entry => entry.key === activity)!;
       return {
-        title: "Trending Games",
-        subtitle: "Games with recent player growth or separately labelled past momentum.",
+        title: mode.label,
+        subtitle: mode.description,
         gradient: "linear-gradient(90deg, #f97316, #ef4444, #f97316)",
         icon: <Flame className="w-6 h-6 text-orange-500" />,
       };
+    }
     case "top-rated":
       return {
         title: "Top Rated Games",
@@ -167,7 +169,9 @@ function SearchClientPageContent({
   const [year, setYear] = useState(initialState.games.year);
   const [monetization, setMonetization] = useState<MonetizationType | "All">(initialState.games.monetization);
   const [sort, setSort] = useState<SortOption>(initialState.games.sort);
+  const [activity, setActivity] = useState<ActivityMode>(initialState.games.activity ?? "rising");
   const [page, setPage] = useState(initialState.games.page);
+  const historyReady = useRef(false);
 
   const [gxGenre, setGxGenre] = useState<string>("All");
   const [gxPlatform, setGxPlatform] = useState<string>("All");
@@ -202,8 +206,8 @@ function SearchClientPageContent({
   }, [debouncedQuery, query]);
 
   const normalizedGamesState = useMemo(
-    () => normalizeSearchGamesState({ query: debouncedQuery, platform, genre, year, monetization, sort, page }),
-    [debouncedQuery, platform, genre, year, monetization, sort, page]
+    () => normalizeSearchGamesState({ query: debouncedQuery, platform, genre, year, monetization, sort, activity, page }),
+    [debouncedQuery, platform, genre, year, monetization, sort, activity, page]
   );
   const filters = useMemo(() => searchGamesStateToFilters(normalizedGamesState), [normalizedGamesState]);
   const searchApiPath = useMemo(() => buildSearchApiPath(filters), [filters]);
@@ -216,16 +220,13 @@ function SearchClientPageContent({
     [browseTab, normalizedGamesState]
   );
   const shouldUseInitialGamesData = browseTab === "games" && searchApiPath === initialSearchApiPath;
-  const shouldRevalidateInitialGamesData = shouldUseInitialGamesData && normalizedGamesState.sort === "trending";
 
   const { data, error, isError, isLoading, isFetching } = useQuery({
     queryKey: ["search", searchApiPath],
     queryFn: ({ signal }) => searchGames(filters, signal),
     enabled: browseTab === "games",
     initialData: shouldUseInitialGamesData ? initialGamesData ?? undefined : undefined,
-    initialDataUpdatedAt: shouldRevalidateInitialGamesData ? 0 : undefined,
     staleTime: 30_000,
-    refetchOnMount: shouldRevalidateInitialGamesData ? "always" : undefined,
     retry: false,
   });
 
@@ -375,17 +376,35 @@ function SearchClientPageContent({
   };
 
   useEffect(() => {
-    if (typeof window === "undefined") {
-      return;
-    }
-
+    const initial = !historyReady.current;
+    historyReady.current = true;
     const currentPath = `${window.location.pathname}${window.location.search}`;
-    if (currentPath === normalizedPagePath) {
-      return;
-    }
-
-    window.history.replaceState(window.history.state, "", normalizedPagePath);
+    if (currentPath === normalizedPagePath) return;
+    if (initial) window.history.replaceState(window.history.state, "", normalizedPagePath);
+    else window.history.pushState(window.history.state, "", normalizedPagePath);
   }, [normalizedPagePath]);
+
+  useEffect(() => {
+    const restore = () => {
+      if (window.location.pathname !== '/search') return;
+      const state = parseSearchPageState(new URLSearchParams(window.location.search));
+      const games = state.games;
+      const path = buildSearchPagePath(state);
+      if (`/search${window.location.search}` !== path) window.history.replaceState(window.history.state, "", path);
+      setBrowseTab(state.browseTab);
+      setQuery(games.query);
+      setDebouncedQuery(games.query);
+      setPlatform(games.platform);
+      setGenre(games.genre);
+      setYear(games.year);
+      setMonetization(games.monetization);
+      setSort(games.sort);
+      setActivity(games.activity ?? 'rising');
+      setPage(games.page);
+    };
+    window.addEventListener('popstate', restore);
+    return () => window.removeEventListener('popstate', restore);
+  }, []);
 
   const isInitialLoad = browseTab === "games" && !data && (isLoading || isFetching);
   const isResultsRefreshing = browseTab === "games" && !!data && isFetching;
@@ -394,7 +413,7 @@ function SearchClientPageContent({
       ? error.message
       : "Failed to load search results."
     : null;
-  const pageHeader = useMemo(() => getSearchPageHeader(browseTab, freeSubTab, sort), [browseTab, freeSubTab, sort]);
+  const pageHeader = useMemo(() => getSearchPageHeader(browseTab, freeSubTab, sort, activity), [browseTab, freeSubTab, sort, activity]);
 
   const resetDealsFilters = useCallback(() => {
     setGxGenre("All");
@@ -435,9 +454,14 @@ function SearchClientPageContent({
           </Link>
         )}
         {browseTab === "games" && sort === "trending" && (
-          <Link href="/trending" className="mt-2 inline-flex text-sm font-medium text-accent underline underline-offset-4">
-            View Popular Now and past momentum
-          </Link>
+          <div role="group" aria-label="Player activity" className="mt-4 flex flex-wrap gap-2">
+            {ACTIVITY_MODES.map(mode => <button key={mode.key} type="button"
+              aria-pressed={activity === mode.key} onClick={() => { setActivity(mode.key); setPage(1); }}
+              className={cn('min-h-9 rounded-full border px-3 text-xs font-medium focus-visible:outline-2 focus-visible:outline-accent sm:text-sm',
+                activity === mode.key ? 'border-accent bg-accent/10 text-foreground' : 'border-border text-secondary hover:text-foreground')}>
+              {mode.label}
+            </button>)}
+          </div>
         )}
       </motion.div>
 

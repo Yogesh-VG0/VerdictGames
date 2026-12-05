@@ -1,411 +1,174 @@
 "use client";
 
-import { useState, useEffect, useCallback, useRef, useSyncExternalStore } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import Link from "next/link";
-import { motion, AnimatePresence, type Variants } from "framer-motion";
-import type { SpotlightGame } from "@/lib/ui/homepage-props";
-import VerdictBadge from "@/components/ui/VerdictBadge";
-import ScoreRing from "@/components/ui/ScoreRing";
-import PixelButton from "@/components/ui/PixelButton";
+import { ChevronLeft, ChevronRight, Pause, Play } from "lucide-react";
+import { motion } from "framer-motion";
+import HeroImage from "@/components/ui/HeroImage";
 import PlatformIcon from "@/components/ui/PlatformIcon";
-import { OrientedCardImage } from "@/components/CatalogueCardArtwork";
+import ScoreRing from "@/components/ui/ScoreRing";
+import VerdictBadge from "@/components/ui/VerdictBadge";
+import type { SpotlightGame } from "@/lib/ui/homepage-props";
+import { cn } from "@/lib/utils";
+import { getHeroReason, getHeroSummary } from "@/lib/utils/homepageHero";
 import { collapsePlatforms } from "@/lib/utils/platform";
-import { cn, getStableYear } from "@/lib/utils";
-import {getHeroSummary} from '@/lib/utils/homepageHero';
-import { getFreshPlayerSignals } from '@/lib/utils/trending';
+import { formatReleaseTiming } from "@/lib/utils/release-timing";
 
-interface HeroCarouselProps {
-  games: SpotlightGame[];
-  /** Auto-advance interval in ms (default: 6000) */
-  interval?: number;
-}
+const motionPreference = "(prefers-reduced-motion: reduce)";
+const buttonStyle = "inline-flex size-10 shrink-0 items-center justify-center rounded-full border border-border text-foreground hover:bg-surface-2 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent";
 
-const slideVariants: Variants = {
-  enter: {
-    opacity: 0,
-  },
-  center: {
-    opacity: 1,
-    transition: {
-      opacity: { duration: 0.24, ease: [0.23, 1, 0.32, 1] as [number, number, number, number] },
-    },
-  },
-  exit: {
-    opacity: 0,
-    transition: {
-      opacity: { duration: 0.18, ease: [0.23, 1, 0.32, 1] as [number, number, number, number] },
-    },
-  },
-};
-
-const SWIPE_THRESHOLD = 40;
-const SWIPE_VELOCITY = 300;
-const reducedMotionQuery = "(prefers-reduced-motion: reduce)";
-
-function subscribeToReducedMotion(callback: () => void) {
-  const media = window.matchMedia(reducedMotionQuery);
+function subscribeMotion(callback: () => void) {
+  const media = window.matchMedia(motionPreference);
   media.addEventListener("change", callback);
   return () => media.removeEventListener("change", callback);
 }
 
-const readReducedMotion = () => window.matchMedia(reducedMotionQuery).matches;
-const readServerReducedMotion = () => false;
+function releaseLabel(game: SpotlightGame) {
+  if (game.originalEarlyAccessDay && game.releaseDate) {
+    return `Full release ${game.releaseDate.slice(0, 4)} · Early Access ${game.originalEarlyAccessDay.slice(0, 4)}`;
+  }
+  if (game.releaseTiming) return formatReleaseTiming(game.releaseTiming);
+  if (/^\d{4}-\d{2}-\d{2}$/.test(game.releaseDate)) {
+    return game.releaseStatus === 'early-access'
+      ? `Since ${game.releaseDate.slice(0, 4)}`
+      : formatReleaseTiming({ precision: "day", value: game.releaseDate });
+  }
+}
 
-export default function HeroCarousel({ games, interval = 6000 }: HeroCarouselProps) {
-  const [[page, direction], setPage] = useState([0, 0]);
-  const [isPaused, setIsPaused] = useState(false);
+export default function HeroCarousel({ games, interval = 7000 }: { games: SpotlightGame[]; interval?: number }) {
+  const [page, setPage] = useState(0);
+  const [paused, setPaused] = useState(false);
   const [hovered, setHovered] = useState(false);
   const [focused, setFocused] = useState(false);
-  const reducedMotion = useSyncExternalStore(subscribeToReducedMotion, readReducedMotion, readServerReducedMotion);
-  const paused = isPaused || hovered || focused || Boolean(reducedMotion);
-  const isSwiping = useRef(false);
-  const isAnimating = useRef(false);
-  const touchStart = useRef<{ x: number; y: number; time: number } | null>(null);
-  const containerRef = useRef<HTMLElement>(null);
+  const [hidden, setHidden] = useState(false);
+  const touch = useRef<{ x: number; y: number } | undefined>(undefined);
+  const reducedMotion = useSyncExternalStore(subscribeMotion, () => window.matchMedia(motionPreference).matches, () => false);
+  const rotating = !paused && !hovered && !focused && !hidden && !reducedMotion && games.length > 1;
+  const index = ((page % games.length) + games.length) % games.length;
+  const game = games[index];
 
-  const slideCount = games.length;
-  const currentIndex = ((page % slideCount) + slideCount) % slideCount;
-  const game = games[currentIndex];
-  const prioritizeHeroImage = page === 0 && direction === 0 && currentIndex === 0;
-
-  const paginate = useCallback(
-    (newDirection: number) => {
-      if (isAnimating.current) return;
-      isAnimating.current = true;
-      setPage(([p]) => [p + newDirection, newDirection]);
-      setTimeout(() => { isAnimating.current = false; }, 240);
-    },
-    []
-  );
-
-  const goToSlide = useCallback(
-    (targetIndex: number) => {
-      if (isAnimating.current) return;
-      isAnimating.current = true;
-      setPage(([, ]) => [targetIndex, targetIndex > currentIndex ? 1 : -1]);
-      setTimeout(() => { isAnimating.current = false; }, 240);
-    },
-    [currentIndex]
-  );
-
-  // Touch handlers for mobile swipe — applied to entire hero section
-  const handleTouchStart = useCallback((e: React.TouchEvent) => {
-    const touch = e.touches[0];
-    touchStart.current = { x: touch.clientX, y: touch.clientY, time: Date.now() };
-    isSwiping.current = false;
-  }, []);
-
-  const handleTouchMove = useCallback((e: React.TouchEvent) => {
-    if (!touchStart.current) return;
-    const dx = Math.abs(e.touches[0].clientX - touchStart.current.x);
-    const dy = Math.abs(e.touches[0].clientY - touchStart.current.y);
-    // Mark as swiping if horizontal movement dominates
-    if (dx > 10 && dx > dy) {
-      isSwiping.current = true;
-    }
-  }, []);
-
-  const handleTouchEnd = useCallback((e: React.TouchEvent) => {
-    if (!touchStart.current) return;
-    const touch = e.changedTouches[0];
-    const dx = touch.clientX - touchStart.current.x;
-    const dy = Math.abs(touch.clientY - touchStart.current.y);
-    const dt = Date.now() - touchStart.current.time;
-    const velocity = Math.abs(dx) / (dt || 1) * 1000;
-
-    // Only count horizontal swipes (not vertical scroll)
-    if (Math.abs(dx) > dy && (Math.abs(dx) > SWIPE_THRESHOLD || velocity > SWIPE_VELOCITY)) {
-      if (dx < 0) paginate(1);
-      else paginate(-1);
-    }
-    touchStart.current = null;
-    // Delay clearing swipe flag so click handlers can check it
-    setTimeout(() => { isSwiping.current = false; }, 150);
-  }, [paginate]);
-
-  // Click-to-pause/play (for non-interactive areas)
-  const handleHeroClick = useCallback((e: React.MouseEvent) => {
-    // Don't toggle pause if user was swiping
-    if (isSwiping.current) return;
-    // Don't toggle if clicking a button, link, or interactive element
-    const target = e.target as HTMLElement;
-    if (target.closest("a, button, [role='button'], input, [data-interactive]")) return;
-    setIsPaused((p) => !p);
-  }, []);
-
-  // Keyboard navigation (left/right arrows)
-  const handleKeyDown = useCallback((e: React.KeyboardEvent) => {
-    if (e.target !== e.currentTarget && (e.target as Element).closest('a,button,input')) return;
-    if (e.key === "ArrowLeft") {
-      paginate(-1);
-    } else if (e.key === "ArrowRight") {
-      paginate(1);
-    } else if (e.key === " " || e.key === "Spacebar") {
-      e.preventDefault();
-      setIsPaused((p) => !p);
-    }
-  }, [paginate]);
-
-  // Auto-advance
   useEffect(() => {
-    if (paused || slideCount <= 1) return;
-    const timer = setInterval(() => paginate(1), interval);
-    return () => clearInterval(timer);
-  }, [paused, slideCount, interval, paginate]);
+    const update = () => setHidden(document.hidden);
+    document.addEventListener("visibilitychange", update);
+    return () => document.removeEventListener("visibilitychange", update);
+  }, []);
+
+  useEffect(() => {
+    if (!rotating) return;
+    const timeout = window.setTimeout(() => setPage(value => value + 1), interval);
+    return () => window.clearTimeout(timeout);
+  }, [page, interval, rotating]);
 
   if (!game) return null;
-  const hasLimitedEvidence = game.score > 0 && game.confidence != null && game.confidence < 0.3;
-  const showVerdict = !game.isProvisional && game.score > 0 && !hasLimitedEvidence;
-  const { players: freshPlayers } = getFreshPlayerSignals({
-    current_players: game.currentPlayers,
-    players_updated_at: game.playersUpdatedAt,
-  });
-
-  // Context-aware reason label per slide
-  const getReasonLabel = (g: SpotlightGame): string => {
-    if (g.releaseStatus === 'early-access') return "Early Access";
-    if (g.spotlightReason) return g.spotlightReason;
-    if (g.isFeaturedManual) return "Editor's Pick";
-    if (g.isProvisional || g.verdictLabel === "COMING SOON") return "Upcoming";
-    if (g.verdictLabel === "JUST RELEASED") return "Recent Release";
-    if (showVerdict && g.score >= 90) return "Top Rated";
-    if (g.priceCurrent === 0 || g.isFree) return "Free to Play";
-    if (g.priceLowest && g.priceCurrent && g.priceCurrent < g.priceLowest) return "On Sale";
-    if (g.featured) return "Featured";
-    return "Spotlight";
-  };
+  const showVerdict = !game.isProvisional && game.score > 0 && (game.confidence ?? 0) >= 0.3;
+  const summary = getHeroSummary(game);
+  const { visible, overflow } = collapsePlatforms(game.platforms, 3);
+  const release = releaseLabel(game);
 
   return (
     <section
-      ref={containerRef}
-      className="relative overflow-hidden group outline-none hero-score-palette"
-      style={{ perspective: "1200px" }}
-      tabIndex={0}
-      role="region"
       aria-roledescription="carousel"
       aria-label="Featured games"
-      onKeyDown={handleKeyDown}
-      onTouchStart={handleTouchStart}
-      onTouchMove={handleTouchMove}
-      onTouchEnd={handleTouchEnd}
-      onClick={handleHeroClick}
+      role="region"
+      tabIndex={0}
+      className="mx-auto max-w-[1400px] px-3 pt-3 outline-none focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent sm:px-6 sm:pt-5"
       onMouseEnter={() => setHovered(true)}
       onMouseLeave={() => setHovered(false)}
-      onFocusCapture={() => setFocused(true)}
-      onBlurCapture={event => { if (!event.currentTarget.contains(event.relatedTarget)) setFocused(false); }}
+      onFocus={() => setFocused(true)}
+      onBlur={event => { if (!event.currentTarget.contains(event.relatedTarget)) setFocused(false); }}
+      onKeyDown={event => {
+        if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey || games.length < 2) return;
+        if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
+          event.preventDefault();
+          setPage(value => value + (event.key === 'ArrowRight' ? 1 : -1));
+        }
+      }}
+      onTouchStart={event => {
+        if (event.touches.length !== 1) { touch.current = undefined; return; }
+        const point = event.touches[0];
+        touch.current = { x: point.clientX, y: point.clientY };
+      }}
+      onTouchCancel={() => { touch.current = undefined; }}
+      onTouchEnd={event => {
+        const start = touch.current;
+        touch.current = undefined;
+        if (!start || games.length < 2 || !event.changedTouches.length) return;
+        const dx = event.changedTouches[0].clientX - start.x;
+        const dy = event.changedTouches[0].clientY - start.y;
+        if (Math.abs(dx) >= 45 && Math.abs(dx) > Math.abs(dy)) setPage(value => value + (dx < 0 ? 1 : -1));
+      }}
     >
-
-      {/* Background images */}
-      <div
-        className="relative h-[70vh] sm:h-[72vh] md:h-[75vh] min-h-[380px] max-h-[700px] sm:max-h-[800px] overflow-hidden"
-      >
-        <AnimatePresence initial={false} custom={direction} mode="sync">
-          <motion.div
-            key={page}
-            custom={direction}
-            variants={reducedMotion ? { enter: { opacity: 1 }, center: { opacity: 1 }, exit: { opacity: 1 } } : slideVariants}
-            initial={reducedMotion ? false : 'enter'}
-            animate="center"
-            exit="exit"
-            className="absolute inset-0"
-            style={{ transformStyle: "preserve-3d" }}
-          >
-            {game.headerImage ? (
-              <OrientedCardImage layout="landscape" sizes="100vw"
-                image={game.headerImage}
-                alternate={game.heroArtworkFallback}
-                alt={game.title}
-                className={game.heroArtworkMobileFocalPoint === 'right'
-                  ? 'object-[69%_center] md:object-[56%_center]'
-                  : 'object-center md:object-[56%_center]'}
-                priority={prioritizeHeroImage}
-              />
-            ) : (
-              <div className="w-full h-full bg-gradient-to-br from-accent/20 via-surface to-pixel-cyan/10" />
-            )}
-          </motion.div>
-        </AnimatePresence>
-
-        {/* Cinematic gradient overlay — stronger left-to-right + bottom-to-top for text readability */}
-        <div className="absolute inset-0 bg-gradient-to-t from-black via-black/50 to-black/10 z-[1]" />
-        <div className="absolute inset-0 bg-gradient-to-r from-black/65 via-black/10 to-transparent z-[1]" />
-      </div>
-
-      {/* Content overlay — receives touch events for swipe */}
-      <div className="absolute bottom-0 left-0 right-0 z-[2]">
-      <div className="max-w-[1400px] mx-auto px-4 sm:px-6 pb-20 sm:pb-8 md:pb-12">
-          <div
-            key={`content-${currentIndex}`}
-            className="space-y-2.5 sm:space-y-3"
-          >
-            {/* Reason label */}
-            <span className="inline-flex items-center gap-2 text-[10px] sm:text-xs font-bold uppercase tracking-[0.15em] text-accent">
-              <span className="w-1.5 h-1.5 bg-accent rounded-full animate-pixel-pulse" />
-              {getReasonLabel(game)}
-              <span className="h-px w-6 bg-accent/40" />
-            </span>
-
-            {/* Title */}
-            <h1 className="text-xl sm:text-3xl md:text-4xl lg:text-5xl font-bold hero-overlay-text leading-[1.1] max-w-2xl drop-shadow-lg">
-              {game.title}
-            </h1>
-
-            {/* Score + Verdict + Platforms */}
-            <div className="flex items-center gap-2 sm:gap-3 flex-wrap">
-              {showVerdict && <div className="flex flex-col items-center gap-0.5">
-                <ScoreRing score={game.score} size={40} strokeWidth={3} className="sm:hidden" />
-                <ScoreRing score={game.score} size={56} strokeWidth={3} className="hidden sm:block" />
-                <span className="text-[9px] font-medium hero-overlay-text-muted uppercase tracking-wider opacity-70">
-                  Verdict
-                </span>
-              </div>}
-              {!hasLimitedEvidence && <VerdictBadge label={game.verdictLabel} size="lg" />}
-              <div className="hidden sm:flex items-center gap-2.5 flex-wrap">
-                {(() => {
-                  const { visible, overflow } = collapsePlatforms(game.platforms, 4);
-                  return (
-                    <>
-                      {visible.map((p) => (
-                        <PlatformIcon key={p} platform={p} size={18} className="drop-shadow-md brightness-0 invert opacity-90" />
-                      ))}
-                      {overflow > 0 && (
-                        <span className="text-xs hero-overlay-text-muted">+{overflow}</span>
-                      )}
-                    </>
-                  );
-                })()}
-                {game.releaseDate && (
-                  <span className="text-xs hero-overlay-text-muted font-medium">
-                    {game.originalEarlyAccessDay ? `Full release ${getStableYear(game.releaseDate)} · Early Access ${getStableYear(game.originalEarlyAccessDay)}`
-                      : game.isProvisional ? new Date(`${game.releaseDate.slice(0,10)}T12:00:00Z`).toLocaleDateString('en-US',{month:'short',day:'numeric',year:'numeric',timeZone:'UTC'}) : getStableYear(game.releaseDate)}
-                  </span>
-                )}
-              </div>
-            </div>
-
-            {/* Summary - prefer actual description over template verdict summary */}
-            {hasLimitedEvidence && (
-              <p className="text-xs hero-overlay-text-muted">Limited rating evidence</p>
-            )}
-            <p className="text-xs sm:text-sm md:text-base hero-overlay-text-secondary max-w-2xl line-clamp-2">
-              {getHeroSummary(game)}
+      <div className="overflow-hidden rounded-2xl border border-border bg-surface lg:relative lg:isolate lg:min-h-[min(36vw,520px)] lg:bg-[#15101d]">
+        <motion.div
+          key={game.id}
+          initial={reducedMotion ? false : { opacity: 0.7 }}
+          animate={{ opacity: 1 }}
+          transition={{ duration: reducedMotion ? 0 : 0.22 }}
+          className="relative aspect-[2/1] overflow-hidden bg-[#15101d] sm:aspect-[5/2] lg:absolute lg:inset-y-0 lg:right-0 lg:w-[78%] lg:aspect-auto"
+        >
+          <HeroImage
+            src={game.headerImage ?? ""}
+            alt=""
+            alternate={game.heroArtworkFallback}
+            sizes="(min-width: 1440px) 1055px, (min-width: 1024px) 78vw, 100vw"
+            priority={page === 0 && index === 0}
+            className={game.heroArtworkMobileFocalPoint === 'right' ? 'object-[72%_center] lg:object-[66%_center]' : 'object-center'}
+          />
+          <div aria-hidden="true" className="pointer-events-none absolute inset-y-0 left-0 hidden w-3/4 bg-gradient-to-r from-[#15101d] via-[#15101d]/75 to-transparent lg:block" />
+        </motion.div>
+        <div className="relative flex min-h-[255px] flex-col justify-end px-5 py-5 sm:min-h-[230px] sm:px-8 lg:min-h-[min(36vw,520px)] lg:px-10 lg:py-10 xl:px-12">
+          <div className="flex max-w-[36rem] flex-col items-start gap-3">
+            <p className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs font-semibold text-accent lg:text-[#e0caff]">
+              {getHeroReason(game)}
+              {release && <span className="border-l border-border pl-2 font-medium text-secondary lg:border-white/30 lg:text-[#e0dbe7]">{release}</span>}
             </p>
-
-            {/* Metadata row */}
-            <div className="hidden sm:flex items-center gap-2 text-xs hero-overlay-text-muted flex-wrap">
-              {game.genres.slice(0, 2).map((g, i) => (
-                <span key={g}>
-                  {i > 0 && <span className="mr-2">·</span>}
-                  {g}
-                </span>
-              ))}
-              {game.hltbMain && (
-                <>
-                  <span>·</span>
-                  <span>{Math.round(game.hltbMain)}h main story</span>
-                </>
-              )}
-              {freshPlayers > 1000 && (
-                <>
-                  <span>·</span>
-                  <span>{(freshPlayers / 1000).toFixed(1)}K playing</span>
-                </>
-              )}
+            <h1 className="line-clamp-2 text-balance text-[clamp(1.75rem,4vw,4.25rem)] font-bold leading-[1.04] tracking-[-0.035em] text-foreground lg:text-white">{game.title}</h1>
+            {summary && <p className="line-clamp-3 max-w-[29rem] text-sm leading-relaxed text-secondary sm:line-clamp-2 sm:text-base lg:text-[#e0dbe7]">{summary}</p>}
+            <div className="flex min-h-9 flex-wrap items-center gap-x-3 gap-y-2 text-secondary lg:text-[#e0dbe7]">
+              {showVerdict && <div className="flex items-center gap-2">
+                <ScoreRing score={game.score} size={34} strokeWidth={2.5} />
+                <VerdictBadge label={game.verdictLabel} size="sm" />
+              </div>}
+              {!game.isProvisional && game.score > 0 && !showVerdict && <span className="text-xs">Limited rating evidence</span>}
+              {visible.length > 0 && <div aria-label="Platforms" className="flex items-center gap-2">
+                {visible.map(platform => <PlatformIcon key={platform} platform={platform} size={17} />)}
+                {overflow > 0 && <span className="text-xs">+{overflow}</span>}
+              </div>}
             </div>
-
-            {/* CTAs */}
-            <div className="flex gap-3 pt-0.5 sm:pt-1 flex-wrap" data-interactive>
-              <Link href={`/game/${game.slug}`} prefetch={false} onClick={(e) => { if (isSwiping.current) e.preventDefault(); }}>
-                <PixelButton as="span" size="md">{showVerdict ? 'Read Verdict' : 'View game'}</PixelButton>
+            <div className="flex flex-wrap items-center gap-2">
+              <Link href={`/game/${game.slug}`} prefetch={false}
+                className="inline-flex min-h-10 items-center rounded-lg bg-[#7444bd] px-4 text-sm font-semibold text-white hover:bg-[#6236a5] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent">
+                {showVerdict ? 'Read verdict' : 'View game'}
               </Link>
-              {game.trailerUrl && (
-                <a
-                  href={game.trailerUrl}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  onClick={(e) => { if (isSwiping.current) e.preventDefault(); }}
-                  className="hidden sm:inline-flex items-center gap-2 px-4 py-2 rounded-xl text-sm font-medium bg-white/10 backdrop-blur-sm border border-white/20 text-white hover:bg-white/20 transition-all"
-                >
-                  <svg className="w-4 h-4" viewBox="0 0 24 24" fill="currentColor">
-                    <path d="M8 5v14l11-7z" />
-                  </svg>
-                  Trailer
-                </a>
-              )}
+              {game.trailerUrl && <a href={game.trailerUrl} target="_blank" rel="noopener noreferrer"
+                className="inline-flex min-h-10 items-center gap-2 rounded-lg px-3 text-sm font-semibold text-foreground hover:bg-surface-2 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent lg:text-white lg:hover:bg-white/10">
+                <Play size={15} aria-hidden="true" /> Trailer
+              </a>}
             </div>
           </div>
+        </div>
       </div>
-      </div>
-
-      {/* Navigation arrows - hidden on mobile (use swipe instead) */}
-      {slideCount > 1 && (
-        <>
-          <button
-            onClick={() => paginate(-1)}
-            className="hidden sm:flex absolute left-2 md:left-3 top-1/3 md:top-1/2 -translate-y-1/2 z-[3] w-9 h-9 md:w-10 md:h-10 rounded-full
-                       bg-black/50 backdrop-blur-sm border border-white/20
-                       items-center justify-center text-white
-                       opacity-0 group-hover:opacity-100 focus-visible:opacity-100 transition-opacity duration-150
-                       hover:bg-accent/30 hover:border-accent/50"
-            aria-label="Previous game"
-          >
-            <svg width="16" height="16" viewBox="0 0 16 16" fill="none" className="rotate-180">
-              <path d="M6 3l5 5-5 5" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
-            </svg>
-          </button>
-          <button
-            onClick={() => paginate(1)}
-            className="hidden sm:flex absolute right-2 md:right-3 top-1/3 md:top-1/2 -translate-y-1/2 z-[3] w-9 h-9 md:w-10 md:h-10 rounded-full
-                       bg-black/50 backdrop-blur-sm border border-white/20
-                       items-center justify-center text-white
-                       opacity-0 group-hover:opacity-100 focus-visible:opacity-100 transition-opacity duration-150
-                       hover:bg-accent/30 hover:border-accent/50"
-            aria-label="Next game"
-          >
-            <svg width="16" height="16" viewBox="0 0 16 16" fill="none">
-              <path d="M6 3l5 5-5 5" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
-            </svg>
-          </button>
-        </>
-      )}
-
-      {/* Dot indicators */}
-      {slideCount > 1 && (
-        <div className="absolute bottom-4 sm:bottom-5 left-1/2 -translate-x-1/2 sm:left-auto sm:translate-x-0 sm:right-6 md:right-10 z-[3] flex items-center gap-1.5 sm:gap-2 bg-black/30 backdrop-blur-sm rounded-full px-2 py-1.5" data-interactive>
-          {!reducedMotion && <button type="button" onClick={() => setIsPaused(!isPaused)} aria-label={isPaused ? 'Resume slideshow' : 'Pause slideshow'} aria-pressed={isPaused} className="flex h-8 w-8 items-center justify-center rounded-full text-white text-xs motion-reduce:hidden">{isPaused ? '▶' : 'Ⅱ'}</button>}
-          {games.map((_, i) => (
-            <button
-              key={i}
-              onClick={() => goToSlide(i)}
-              className={cn(
-                "flex w-8 h-8 items-center justify-center rounded-full"
-              )}
-              aria-label={`Go to slide ${i + 1}`}
-              aria-current={i === currentIndex ? 'true' : undefined}
-              type="button"
-            >
-              <span className={cn('h-1.5 rounded-full transition-[width,background-color] duration-200', i === currentIndex ? 'w-6 bg-accent' : 'w-1.5 bg-white/60')} />
+      {games.length > 1 && <div className="flex min-h-12 items-center justify-between gap-1 px-1 sm:gap-3">
+        <div className="flex items-center gap-1 sm:gap-2">
+          <button type="button" className={buttonStyle} aria-label="Previous game" onClick={() => setPage(value => value - 1)}><ChevronLeft size={19} /></button>
+          <button type="button" className={buttonStyle} aria-label="Next game" onClick={() => setPage(value => value + 1)}><ChevronRight size={19} /></button>
+          {!reducedMotion && <button type="button" className={buttonStyle} onClick={() => setPaused(value => !value)}
+            aria-label={paused ? 'Resume slideshow' : 'Pause slideshow'}>
+            {paused ? <Play size={16} /> : <Pause size={16} />}
+          </button>}
+        </div>
+        <div className="flex min-w-0 items-center" aria-label="Select a featured game">
+          {games.map((entry, position) => (
+            <button type="button" key={entry.id} onClick={() => setPage(position)}
+              aria-label={`Go to slide ${position + 1}`} aria-current={position === index ? 'true' : undefined} title={entry.title}
+              className="grid h-11 w-7 shrink-0 place-items-center rounded-md focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent sm:w-9">
+              <span aria-hidden="true" className={cn("h-1.5 rounded-full", position === index ? 'w-4 bg-accent' : 'w-1.5 bg-secondary')} />
             </button>
           ))}
         </div>
-      )}
-
-      {/* Progress bar */}
-      {slideCount > 1 && !paused && (
-        <div className="absolute bottom-0 left-0 right-0 h-[2px] z-[3] motion-reduce:hidden">
-          <motion.div
-            key={`progress-${page}`}
-            className="h-full bg-accent/70 origin-left"
-            initial={{ scaleX: 0 }}
-            animate={{ scaleX: 1 }}
-            transition={{ duration: interval / 1000, ease: "linear" }}
-          />
-        </div>
-      )}
-
-      {slideCount > 1 && paused && <div className="absolute bottom-0 inset-x-0 h-[2px] bg-accent/50 z-[3]" aria-hidden="true" />}
+        <p className="sr-only" aria-live={rotating ? 'off' : 'polite'}>{game.title}, {index + 1} of {games.length}</p>
+      </div>}
       {reducedMotion && <span className="sr-only">Autoplay off · reduced motion</span>}
-
     </section>
   );
 }

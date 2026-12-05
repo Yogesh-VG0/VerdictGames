@@ -1,6 +1,14 @@
 import type { MonetizationType, Platform, SearchFilters, SortOption } from "@/lib/types";
 
 export type SearchBrowseTab = "games" | "deals" | "free";
+export const ACTIVITY_MODES = [
+  { key: 'popular', label: 'Popular Now', description: 'Steam player counts observed in the past 24 hours.' },
+  { key: 'rising', label: 'Trending Up', description: 'Qualifying Steam player growth observed in the past 24 hours.' },
+  { key: 'past', label: 'Past Momentum', description: 'Earlier qualifying Steam player growth observed within seven days.' },
+  { key: 'established', label: 'Established Popularity', description: 'Games with substantial Steam review history.' },
+  { key: 'editorial', label: "Editor's Pick", description: 'Editorial selections.' },
+] as const;
+export type ActivityMode = typeof ACTIVITY_MODES[number]['key'];
 
 export const SEARCH_GENRE_OPTIONS = [
   "Action", "Action RPG", "Adventure", "Battle Royale", "Card Game",
@@ -17,6 +25,7 @@ export interface SearchGamesState {
   year: string;
   monetization: MonetizationType | "All";
   sort: SortOption;
+  activity?: ActivityMode;
   page: number;
 }
 
@@ -137,8 +146,8 @@ function normalizeSort(value: string | null | undefined): SortOption {
 }
 
 function normalizePage(value: number | string | null | undefined): number {
-  const candidate = typeof value === "number" ? value : Number.parseInt(String(value ?? "1"), 10);
-  if (!Number.isFinite(candidate) || candidate < 1) {
+  const candidate = typeof value === "number" ? value : /^\d+$/.test(value ?? "") ? Number(value) : 1;
+  if (!Number.isSafeInteger(candidate) || candidate < 1) {
     return 1;
   }
 
@@ -147,7 +156,8 @@ function normalizePage(value: number | string | null | undefined): number {
 
 function normalizeYear(value: string | null | undefined): string {
   const candidate = (value ?? "").trim();
-  return /^\d{4}$/.test(candidate) ? candidate : "";
+  const year = Number(candidate);
+  return /^\d{4}$/.test(candidate) && year >= 1970 && year <= new Date().getUTCFullYear() + 5 ? candidate : "";
 }
 
 function normalizeGenreKey(value: string | null | undefined): string {
@@ -164,7 +174,7 @@ function normalizeGenre(value: string | null | undefined): string {
     return "";
   }
 
-  return SEARCH_GENRE_LOOKUP.get(normalizeGenreKey(candidate)) ?? candidate;
+  return SEARCH_GENRE_LOOKUP.get(normalizeGenreKey(candidate)) ?? "";
 }
 
 function appendGamesParams(params: URLSearchParams, games: SearchGamesState) {
@@ -191,6 +201,7 @@ function appendGamesParams(params: URLSearchParams, games: SearchGamesState) {
   if (games.sort !== "relevance") {
     params.set("sort", games.sort);
   }
+  if (games.sort === 'trending' && games.activity && games.activity !== 'rising') params.set('activity', games.activity);
 
   if (games.page > 1) {
     params.set("page", String(games.page));
@@ -204,15 +215,19 @@ export function normalizeSearchGamesState(input: {
   year?: string | null;
   monetization?: string | null;
   sort?: string | null;
+  activity?: string | null;
   page?: number | string | null;
 }): SearchGamesState {
+  const sort = normalizeSort(input.sort);
+  const activity = ACTIVITY_MODES.find(mode => mode.key === input.activity)?.key;
   return {
     query: sanitizeSearchQuery(input.query),
     platform: normalizePlatform(input.platform),
     genre: normalizeGenre(input.genre),
     year: normalizeYear(input.year),
     monetization: normalizeMonetization(input.monetization),
-    sort: normalizeSort(input.sort),
+    sort,
+    ...(sort === 'trending' && activity && activity !== 'rising' && { activity }),
     page: normalizePage(input.page),
   };
 }
@@ -227,6 +242,7 @@ export function parseSearchPageState(source: SearchParamSource): SearchPageState
       year: readParam(source, "year"),
       monetization: readParam(source, "monetization"),
       sort: readParam(source, "sort"),
+      activity: readParam(source, "activity"),
       page: readParam(source, "page"),
     }),
   };
@@ -240,6 +256,7 @@ export function searchGamesStateToFilters(state: SearchGamesState): SearchFilter
     year: state.year || undefined,
     monetization: state.monetization,
     sort: state.sort,
+    ...(state.activity && { activity: state.activity }),
     page: state.page,
   };
 }
@@ -272,6 +289,7 @@ export function buildSearchApiPath(filters: SearchFilters): string {
       year: filters.year ?? null,
       monetization: filters.monetization ?? null,
       sort: filters.sort ?? null,
+      activity: filters.activity ?? null,
       page: filters.page ?? null,
     })
   );
@@ -327,11 +345,13 @@ export function getSearchSeoCopy(state: SearchPageState): { title: string; descr
   }
 
   switch (state.games.sort) {
-    case "trending":
+    case "trending": {
+      const mode = ACTIVITY_MODES.find(entry => entry.key === (state.games.activity ?? 'rising'))!;
       return {
-        title: `Trending Games${pageSuffix}`,
-        description: "Browse trending games gaining momentum right now on verdict.games.",
+        title: `${mode.label}${pageSuffix}`,
+        description: mode.description,
       };
+    }
     case "top-rated":
       return {
         title: `Top Rated Games${pageSuffix}`,
