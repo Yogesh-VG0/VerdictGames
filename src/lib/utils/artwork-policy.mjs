@@ -107,6 +107,15 @@ function steamPath(url, appId) {
 const steamHero = /^library_hero(?:_2x)?\.(jpg|png|webp)$/i;
 const steamHeader = /^header\.(jpg|png|webp)$/i;
 const steamScreenshot = /^ss_[a-z0-9]+\.(jpg|png|webp)$/i;
+const steamPortrait = /^library_(?:600x900|capsule)(?:_2x)?\.(?:jpg|png|webp)$/i;
+
+export function isSteamPortraitArtwork(value, appId = undefined) {
+  return steamPortrait.test(steamPath(imageUrl(value), appId) ?? '');
+}
+
+export function needsProviderPortrait(cover, appId) {
+  return !cover || isProviderHeroArtwork(cover, appId);
+}
 
 export function steamLibraryHeroAsset(item, appId) {
   const { asset_url_format, library_hero, library_hero_2x } = item?.assets ?? {};
@@ -193,7 +202,7 @@ export function portraitPriority(url) {
     const parsed = new URL(url);
     if (parsed.protocol !== 'https:') return 0;
     if (parsed.hostname === 'images.igdb.com' && /\/t_cover_/.test(parsed.pathname)) return 30;
-    if (/(^|\.)(steamstatic\.com|akamaihd\.net)$/.test(parsed.hostname) && /library_600x900/.test(parsed.pathname)) return 20;
+    if (isSteamPortraitArtwork(url)) return 20;
     return 10;
   } catch { return 0; }
 }

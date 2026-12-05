@@ -55,6 +55,7 @@ interface GameDetailClientPageProps {
   slug: string;
   rawgId?: number | null;
   initialGame: Game;
+  refreshInitialGame?: boolean;
   initialReviewsData?: PaginatedResponse<Review>;
   initialRelated?: Game[];
   initialNewsData?: SteamNewsData;
@@ -121,6 +122,7 @@ export default function GameDetailClientPage({
   slug,
   rawgId = null,
   initialGame,
+  refreshInitialGame = false,
   initialReviewsData,
   initialRelated,
   initialNewsData,
@@ -172,6 +174,7 @@ export default function GameDetailClientPage({
     queryKey: ["game", slug, rawgId ?? null],
     queryFn: () => getGameBySlug(slug, rawgId ?? undefined),
     initialData: initialGame,
+    initialDataUpdatedAt: refreshInitialGame ? 0 : undefined,
     enabled: !initialGame.isPreview,
     staleTime: 60 * 1000,
   });
@@ -227,13 +230,14 @@ export default function GameDetailClientPage({
     staleTime: 10 * 60 * 1000,
   });
 
-  const { data: achievementsData } = useQuery({
+  const { data: achievementsResponse } = useQuery({
     queryKey: ["gameAchievements", slug],
     queryFn: () => getGameAchievements(slug, 50),
     enabled: !!game && !initialGame.isPreview,
     initialData: initialAchievementsData,
     staleTime: 10 * 60 * 1000,
   });
+  const achievementsData = Array.isArray(achievementsResponse?.achievements) ? achievementsResponse : undefined;
 
   const { data: sysReqData, isLoading: isSystemRequirementsLoading } = useQuery({
     queryKey: ["systemRequirements", slug],
@@ -655,7 +659,7 @@ export default function GameDetailClientPage({
                     </p>
                     {(game.releaseDate || game.releaseTiming) && game.verdictLabel !== 'CANCELLED' && (
                       <p className="text-xs text-tertiary">
-                        {!isProvisional ? "Release date: " : "Expected release: "}
+                        {game.releaseStatus === "early-access" ? "Full release: " : !isProvisional ? "Release date: " : "Expected release: "}
                         <span className="text-foreground font-medium">{formatReleaseTiming(game.releaseTiming ?? resolveReleaseTiming(game.releaseDate))}</span>
                       </p>
                     )}
@@ -1216,9 +1220,13 @@ export default function GameDetailClientPage({
                       <dd className="text-foreground font-medium text-right">{game.publisher || "—"}</dd>
                     </div>
                     <div className="flex justify-between">
-                      <dt className="text-tertiary">Released</dt>
+                      <dt className="text-tertiary">{game.originalEarlyAccessDay || game.releaseStatus === "early-access" ? "Full release" : "Released"}</dt>
                       <dd className="text-foreground font-medium">{formatReleaseTiming(game.releaseTiming ?? resolveReleaseTiming(game.releaseDate))}</dd>
                     </div>
+                    {game.originalEarlyAccessDay && <div className="flex justify-between">
+                      <dt className="text-tertiary">Originally in Early Access</dt>
+                      <dd className="text-foreground font-medium">{formatReleaseTiming(resolveReleaseTiming(game.originalEarlyAccessDay))}</dd>
+                    </div>}
                     <div className="flex justify-between">
                       <dt className="text-tertiary">Genres</dt>
                       <dd className="text-foreground font-medium text-right max-w-[60%]">{game.genres.join(", ") || "—"}</dd>

@@ -1,4 +1,4 @@
-import { isProviderHeroArtwork, selectLandscapeArtwork } from "./artwork-policy.mjs";
+import { isProviderHeroArtwork, isSteamPortraitArtwork, selectLandscapeArtwork } from "./artwork-policy.mjs";
 
 export function artworkTitleKey(title: string): string {
   return title.toLowerCase().replace(/\s+\(archetype entertainment\)$/i, '').normalize('NFKD').replace(/[^a-z0-9]/g, '');
@@ -11,7 +11,7 @@ export function isPortraitArtwork(url: string | null | undefined): boolean {
     const parsed = new URL(url);
     return parsed.protocol === 'https:' && (
       parsed.hostname === 'images.igdb.com' && /\/t_cover_[a-z0-9_]+\//.test(parsed.pathname)
-      || /(^|\.)(steamstatic\.com|akamaihd\.net)$/.test(parsed.hostname) && /\/(library_600x900(?:_2x)?|portrait)\./.test(parsed.pathname)
+      || isSteamPortraitArtwork(url)
     );
   } catch { return false; }
 }
@@ -52,7 +52,8 @@ export function portraitArtwork(row: ArtworkFields | undefined, providerBackgrou
   const imageCandidates = [row?.cover_image, row?.header_image].filter(value => matchesStoredSteamApp(value, row?.steam_app_id));
   const portrait = imageCandidates.find(isPortraitArtwork);
   const image = portrait || imageCandidates[0] || providerBackground || null;
-  const imageKind: 'cover' | 'artwork' = portrait || isPortraitArtwork(image) ? 'cover' : 'artwork';
+  const imageKind: 'cover' | 'artwork' = portrait || isPortraitArtwork(image) || image === row?.cover_image && !artworkKind(image)
+    ? 'cover' : 'artwork';
   return { image, imageKind };
 }
 

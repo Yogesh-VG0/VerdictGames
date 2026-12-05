@@ -121,8 +121,8 @@ describe('homepage rail cache using the installed Next.js implementation', () =>
       expect(hit.timing).not.toContain('refresh_hero');
       expect(state.reads).toBe(beforeHit);
 
-      const heroKey = Array.from(entries.keys()).find(key => key.includes('homepage-hero-v10'))!;
-      expect(heroKey).toBe('function () { [native code] }-homepage-hero-v10-[]');
+      const heroKey = Array.from(entries.keys()).find(key => key.includes('homepage-hero-v11'))!;
+      expect(heroKey).toBe('function () { [native code] }-homepage-hero-v11-[]');
       entries.delete(heroKey);
       expect(await request(loadHomepageDataWithStatus)).toEqual(cold);
       const heroOnlyReads = state.reads - beforeHit;
@@ -166,7 +166,7 @@ describe('homepage rail cache using the installed Next.js implementation', () =>
       expect(state.reads - beforeStall).toBe(state.aborted);
       expect(state.active).toBe(0);
       expect(state.peak).toBeLessThanOrEqual(3);
-      expect([...entries.keys()].some(key => key.includes('homepage-hero-v10'))).toBe(false);
+      expect([...entries.keys()].some(key => key.includes('homepage-hero-v11'))).toBe(false);
 
       state.stall = false;
       expect(await request(loadHomepageDataWithStatus)).toEqual(cold);

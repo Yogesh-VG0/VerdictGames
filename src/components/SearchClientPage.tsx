@@ -429,6 +429,16 @@ function SearchClientPageContent({
           headingTag="h1"
           className="mb-0"
         />
+        {browseTab === "games" && sort === "upcoming" && (
+          <Link href="/explore?type=best-of-year" className="mt-2 inline-flex text-sm font-medium text-accent underline underline-offset-4">
+            Rank upcoming games by RAWG interest
+          </Link>
+        )}
+        {browseTab === "games" && sort === "trending" && (
+          <Link href="/trending" className="mt-2 inline-flex text-sm font-medium text-accent underline underline-offset-4">
+            View Popular Now and past momentum
+          </Link>
+        )}
       </motion.div>
 
       <div className="flex gap-2.5 overflow-x-auto scrollbar-hide pb-1 -mx-4 px-4 sm:mx-0 sm:px-0">

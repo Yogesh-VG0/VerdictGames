@@ -479,8 +479,8 @@ export default function SchedulerPage() {
       <div className="rounded-xl border border-purple-500/20 bg-purple-500/5 px-4 py-3 text-sm text-secondary flex gap-3">
         <Server className="w-4 h-4 text-purple-400 shrink-0 mt-0.5" />
         <p>
-          Recurring discovery, re-enrichment, trending, backfill, and full curated-list reseeds run on GitHub Actions.
-          The admin dashboard only exposes lightweight manual fallbacks like on-demand re-enrich and controlled list reseeds.
+          Cloudflare Cron dispatches the hosted GitHub Actions maintenance jobs. The run history below reflects persisted job receipts.
+          Use the protected workflow to preview and apply a single editorial list.
         </p>
       </div>
 
@@ -600,7 +600,6 @@ export default function SchedulerPage() {
         <div className="p-4 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
           {[
             { job: "re-enrich", label: "Re-enrich Stale Games", desc: "Refresh oldest-enriched games with fresh data from RAWG, IGDB, and Steam (~2 min)", color: "bg-green-500/10 text-green-500 border-green-500/20" },
-            { job: "seed-curated-lists", label: "Seed Editorial Lists", desc: "Regenerate 12 editorial curated lists from current data (~1.5 min)", color: "bg-purple-500/10 text-purple-500 border-purple-500/20" },
           ].map((action) => {
             const isRunning = triggerMutation.isPending && triggerMutation.variables === action.job;
             return (

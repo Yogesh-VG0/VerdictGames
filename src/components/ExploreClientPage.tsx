@@ -18,7 +18,7 @@ import { cn } from "@/lib/utils";
 import { formatReleaseTiming } from '@/lib/utils/release-timing';
 
 const TABS = [
-  { id: "best-of-year" as RawgListType, label: "Most Anticipated", icon: Flame, desc: "Upcoming releases ranked by community interest" },
+  { id: "best-of-year" as RawgListType, label: "Most Anticipated", icon: Flame, desc: "Upcoming releases and Early Access games awaiting 1.0, ranked by RAWG library additions by default." },
   { id: "popular-in-year" as RawgListType, label: 'Best by Year', icon: Trophy, desc: 'Top released games from the selected year' },
   { id: "all-time" as RawgListType, label: "All-Time Top 250", icon: Star, desc: "Community favourites through the years" },
   { id: "recent" as RawgListType, label: "New Releases", icon: Clock, desc: "Released in the last 30 days" },
@@ -64,21 +64,21 @@ function GameCard({ game, rank, priority = false, showRating = true }: { game: R
           layout="landscape" priority={priority} sizes="(max-width: 639px) 48vw, (max-width: 767px) 33vw, (max-width: 1279px) 25vw, 280px" />
         {rank != null && <span className="absolute top-2 left-2 rounded-lg border border-white/10 bg-black/75 px-2 py-1 text-xs font-bold text-white">#{rank}</span>}
       </div>
-      <div className="flex flex-1 flex-col gap-2 p-2.5 sm:p-3">
-        <h3 className="min-h-10 line-clamp-2 break-words text-sm font-bold leading-5 text-foreground" title={game.name}>{game.name}</h3>
-        <div className="flex flex-wrap items-baseline justify-between gap-x-2 text-xs leading-4">
-          <p className="min-w-0 truncate text-secondary">{game.genres.slice(0, 2).join(' · ')}</p>
-          <p className="font-medium text-foreground">
-            {game.releaseTiming ? formatReleaseTiming(game.releaseTiming)
+      <div className="flex flex-1 flex-col gap-2.5 p-3 sm:p-4">
+        <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs leading-4">
+          <p className="font-medium tabular-nums text-foreground">
+            {game.releaseTiming ? `${game.earlyAccess && game.releaseTiming.precision !== 'tba' ? 'Full release · ' : ''}${formatReleaseTiming(game.releaseTiming)}`
               : game.tba ? 'TBA' : game.releaseWindow ?? game.released?.slice(0, 4)}
           </p>
-          {game.earlyAccess && <p className="text-secondary">Early Access · full release pending</p>}
+          {game.earlyAccess && <span className="rounded-md bg-accent/10 px-1.5 py-0.5 font-medium text-accent">Early Access</span>}
         </div>
+        <h3 className="min-h-10 line-clamp-2 break-words text-sm font-semibold leading-5 text-foreground sm:text-base" title={game.name}>{game.name}</h3>
+        {game.genres.length > 0 && <p className="truncate text-xs text-secondary">{game.genres.slice(0, 2).join(' · ')}</p>}
         <div className="flex min-w-0 flex-wrap content-start items-center gap-x-2 gap-y-1 text-[11px] text-secondary">
           {!showRating && game.added > 0 && (
-            <span className="flex items-center gap-1" title="RAWG library additions, not wishlists">
+            <span className="flex items-center gap-1" title="RAWG library additions">
               <Users aria-hidden="true" className="w-3 h-3 text-tertiary" />
-              {formatNumber(game.added)}<span className="sr-only"> RAWG library additions</span>
+              {formatNumber(game.added)} <span>RAWG adds</span>
             </span>
           )}
           {game.metricSource === 'catalogue' && game.ratingsCount > 0 && <span title="Catalogue review count">{formatNumber(game.ratingsCount)} reviews</span>}
@@ -91,9 +91,9 @@ function GameCard({ game, rank, priority = false, showRating = true }: { game: R
             </span>
           )}
         </div>
-        <div className="mt-auto flex min-h-3 items-center gap-1.5">
+        <div className="mt-auto flex min-h-4 items-center gap-2">
             {uniquePlatforms.map((p) => (
-              <PlatformIcon key={p} platform={p} size={12} className="text-tertiary opacity-70" />
+              <PlatformIcon key={p} platform={p} size={14} className="text-secondary" />
             ))}
         </div>
       </div>
@@ -239,7 +239,7 @@ export default function ExplorePage({ initialData, initialKey = '' }: { initialD
 
       {(isPending || query.isLoading) && <p role="status" className="flex items-center gap-2 text-sm text-secondary"><span className="h-2 w-2 rounded-full bg-accent motion-safe:animate-pulse" aria-hidden="true" />Updating games…</p>}
       {/* Feedback belongs beside the results being replaced, not in a distant toast. */}
-      <div aria-busy={isPending || query.isLoading} className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 xl:grid-cols-5 gap-4">
+      <div aria-busy={isPending || query.isLoading} className="grid grid-cols-2 gap-3 sm:grid-cols-3 sm:gap-4 lg:grid-cols-4 2xl:grid-cols-5">
         {isPending || query.isLoading ? (
           <>{Array.from({ length: PAGE_SIZE }).map((_, i) => <CatalogueCardSkeleton key={i} />)}</>
         ) : query.isError ? (

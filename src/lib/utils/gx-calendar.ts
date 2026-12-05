@@ -83,6 +83,10 @@ export function getCalendarMonthKey(date = new Date()): string {
   return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}`;
 }
 
+export function getLocalCalendarDay(date = new Date()): string {
+  return `${getCalendarMonthKey(date)}-${String(date.getDate()).padStart(2, "0")}`;
+}
+
 export function isValidCalendarMonthKey(month: string): boolean {
   if (!/^\d{4}-\d{2}$/.test(month)) {
     return false;
@@ -380,6 +384,8 @@ export function shouldHideGXCalendarEntry(item: GXCalendarGame): boolean {
 // never a broad substring such as "ROG" (which would also hide real game names).
 function isNonGameCalendarCampaign(item: Pick<GXCalendarGame, "title" | "url" | "tagLabel">): boolean {
   if (/^(sponsored|advertisement|advertising|hardware campaign)$/i.test(item.tagLabel?.trim() ?? "")) return true;
+  // Wargaming's Holiday Ops is a seasonal event inside World of Tanks.
+  if (/^world of tanks\s*[-–—:]?\s*holiday ops\s+20\d\d$/i.test(item.title.trim())) return true;
   const vendorEvent = /\b(asus|rog|proart)\b/i.test(item.title)
     && /\b(campaign|black friday|masters? talks?|giveaway|promotion)\b/i.test(item.title);
   let hardwareCampaignUrl = false;

@@ -276,7 +276,8 @@ export default function HeroCarousel({ games, interval = 6000 }: HeroCarouselPro
                 })()}
                 {game.releaseDate && (
                   <span className="text-xs hero-overlay-text-muted font-medium">
-                    {game.isProvisional ? new Date(`${game.releaseDate.slice(0,10)}T12:00:00Z`).toLocaleDateString('en-US',{month:'short',day:'numeric',year:'numeric',timeZone:'UTC'}) : getStableYear(game.releaseDate)}
+                    {game.originalEarlyAccessDay ? `Full release ${getStableYear(game.releaseDate)} · Early Access ${getStableYear(game.originalEarlyAccessDay)}`
+                      : game.isProvisional ? new Date(`${game.releaseDate.slice(0,10)}T12:00:00Z`).toLocaleDateString('en-US',{month:'short',day:'numeric',year:'numeric',timeZone:'UTC'}) : getStableYear(game.releaseDate)}
                   </span>
                 )}
               </div>

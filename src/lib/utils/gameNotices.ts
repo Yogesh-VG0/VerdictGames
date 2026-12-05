@@ -8,7 +8,7 @@ export interface GameNotice {
   ctaLabel?: string;
 }
 
-const COUNTER_STRIKE_2_SLUG = "/game/counter-strike-2-2";
+const COUNTER_STRIKE_2_SLUG = "/game/counter-strike-2";
 const LEGACY_CSGO_APP_ID = 4465480;
 
 export function getGameNotices(game: Pick<Game, "slug" | "steamAppId">): GameNotice[] {
@@ -17,12 +17,20 @@ export function getGameNotices(game: Pick<Game, "slug" | "steamAppId">): GameNot
       {
         id: "legacy-csgo",
         title: "Legacy Counter-Strike listing",
-        body: "This page covers the legacy, unlisted Counter-Strike: Global Offensive listing. For the current live Counter-Strike experience, use Counter-Strike 2.",
+        body: "This page preserves the Counter-Strike: Global Offensive catalogue entry. Steam app 730 now reports Counter-Strike 2 activity.",
         ctaHref: COUNTER_STRIKE_2_SLUG,
         ctaLabel: "View Counter-Strike 2",
       },
     ];
   }
+
+  if (game.slug === "muse" && game.steamAppId === 2416450) return [{
+    id: "mouse-original-listing",
+    title: "Original MOUSE listing",
+    body: "This catalogue entry uses the game’s earlier title. The current release listing is MOUSE: P.I. For Hire.",
+    ctaHref: "/game/mouse-pi-for-hire",
+    ctaLabel: "View MOUSE: P.I. For Hire",
+  }];
 
   return [];
 }

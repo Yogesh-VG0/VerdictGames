@@ -10,6 +10,7 @@ import SectionHeader from "@/components/SectionHeader";
 import HomepageClientSections from "@/components/HomepageClientSections";
 import HomepageNewsSection from "@/components/HomepageNewsSection";
 import GradientText from "@/components/ui/GradientText";
+import { getHomepagePopularityForDisplay } from "@/lib/services/homepage-popularity";
 import {
   HOMEPAGE_REVALIDATE_SECONDS,
   loadHomepageDataWithStatus,
@@ -56,9 +57,7 @@ export default async function HomePage() {
   const mostAnticipatedGames = anticipatedResult.data;
   const degraded = homepageResult.degraded;
   const featured = homepage.hero.filter((game) => game.headerImage).slice(0, 6);
-  const trendingGames = homepage.trending
-    .filter((game) => game.coverImage)
-    .slice(0, 20);
+  const trendingGames = getHomepagePopularityForDisplay(homepage.trending);
   const hasTrendingGames = trendingGames.length > 0;
   const hasMostAnticipatedGames = mostAnticipatedGames.length > 0;
   const topRatedGames = homepage.topRated
@@ -91,7 +90,7 @@ export default async function HomePage() {
               <FadeInSection>
                 <SectionHeader
                   title="Popular & Trending"
-                  href="/search?sort=trending"
+                  href="/trending"
                   linkLabel="See trending games"
                   icon={<Flame className="w-5 h-5" />}
                   subtitle={hasTrendingGames

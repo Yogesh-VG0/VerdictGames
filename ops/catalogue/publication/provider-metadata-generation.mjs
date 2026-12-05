@@ -10,6 +10,7 @@ import { migrationDigest } from './reconcile-current-data.mjs';
 import { planMissingProviderMetadata } from './provider-metadata-fields.mjs';
 import { steamReviewSummaryForApp } from '../../../src/lib/external/steam-review-summary.mjs';
 import { isPublicContentAllowed } from '../../../src/lib/utils/public-safety.mjs';
+import { isSteamPortraitArtwork, needsProviderPortrait } from '../../../src/lib/utils/artwork-policy.mjs';
 import { createSearchSource, searchSourceInsert } from '../database/search-source-index.mjs';
 
 const uuid = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
@@ -26,7 +27,7 @@ function readSource(sql, id, steam = false) {
     const [row] = await tx`SELECT id,slug,rawg_id,header_image,description,screenshots,is_adult,
       igdb_summary,wikipedia_excerpt,release_date::text,release_status,title,genres,tags,score,review_count,user_score,verdict_score,confidence,critic_score,score_source,
       rawg_metacritic,igdb_rating,is_provisional,verdict_label,verdict_summary,pros,cons
-      ${steam ? tx`, steam_app_id, last_enriched_at` : tx``} FROM public.games WHERE id=${id}::uuid`;
+      ${steam ? tx`, steam_app_id, last_enriched_at, cover_image, is_featured_manual` : tx``} FROM public.games WHERE id=${id}::uuid`;
     return row ?? null;
   });
 }
@@ -39,12 +40,15 @@ function normalizedSource(row) {
 function planSteamMetadata(detail, source, fields, providerId, observedAt) {
   if (!source || detail.id !== source.id || detail.slug !== source.slug ||
       detail.is_adult || source.is_adult || !isPublicContentAllowed(source) || Number(source.steam_app_id) !== providerId ||
-      Number(detail.steam_app_id) !== providerId || Date.parse(source.last_enriched_at ?? '') >= observedAt ||
-      (detail.steam_review_summary?.observedAt ?? 0) >= observedAt) return {};
+      Number(detail.steam_app_id) !== providerId || Date.parse(source.last_enriched_at ?? '') >= observedAt) return {};
   const summary = steamReviewSummaryForApp({ ...fields.steam_review_summary, appId: providerId, observedAt }, providerId, observedAt);
   const previous = detail.steam_review_summary;
-  if (!summary || previous && ['total', 'positive', 'negative', 'label'].every(key => previous[key] === summary[key])) return {};
-  return { steam_review_summary: summary };
+  const changedReviews = summary && (previous?.observedAt ?? 0) < observedAt &&
+    !['total', 'positive', 'negative', 'label'].every(key => previous?.[key] === summary[key]);
+  const cover = fields.steam_cover_image;
+  const changedCover = !source.is_featured_manual && isSteamPortraitArtwork(cover, providerId) &&
+    needsProviderPortrait(detail.cover_image, providerId) && (detail.cover_image || '') === (source.cover_image || '');
+  return { ...(changedReviews && { steam_review_summary: summary }), ...(changedCover && { cover_image: cover }) };
 }
 
 export async function findProviderMetadata({ db, sql, active, state, now, steamEnabled = false, releaseCorrections = false }) {
@@ -53,7 +57,8 @@ export async function findProviderMetadata({ db, sql, active, state, now, steamE
       FROM catalogue_provider_evidence e JOIN game g ON g.id=e.game_id
       WHERE e.provider='steam' AND e.observed_at>? AND e.observed_at<=?
         AND e.provider_id=CAST(g.detail->>'steam_app_id' AS INTEGER)
-        AND e.observed_at>coalesce(g.detail->'steam_review_summary'->>'observedAt',0)
+        AND ((e.fields->>'steam_review_summary' IS NOT NULL AND e.observed_at>coalesce(g.detail->'steam_review_summary'->>'observedAt',0))
+          OR (e.fields->>'steam_cover_image' IS NOT NULL AND coalesce(g.detail->>'cover_image','')<>e.fields->>'steam_cover_image'))
       ORDER BY e.observed_at DESC,g.id LIMIT 2`).bind(now - day, now).all();
     for (const record of steam.results) {
       if (!uuid.test(record.id) || !slug.test(record.slug) || state.denied.includes(record.id)) continue;
@@ -234,14 +239,16 @@ export async function verifyMetadataReceipt(db, sql, candidate, clock = Date.now
   if (Object.entries(provenance).every(([key, proof]) =>
     migrationDigest(detail.published_metadata?.[key] ?? null) === migrationDigest(proof) &&
     migrationDigest(detail[key] ?? null) === migrationDigest(proof.value))) {
-    if (refresh.patch.release_date) {
+    if (refresh.patch.release_date || refresh.patch.cover_image) {
       const { results } = await db.prepare(`SELECT g.card->>'release_date' AS card,s.evidence->>'release_date' AS search,
-        g.card->>'release_status' AS card_status,s.evidence->>'release_status' AS search_status
+        g.card->>'release_status' AS card_status,s.evidence->>'release_status' AS search_status,
+        g.card->>'cover_image' AS card_cover,s.evidence->>'cover_image' AS search_cover
         FROM game g JOIN search_source s ON s.evidence->>'id'=g.id WHERE g.id=? LIMIT 2`).bind(refresh.id).all();
-      assert.ok(results.length === 1 && results[0].card === refresh.patch.release_date &&
-        results[0].search === refresh.patch.release_date && (!refresh.patch.release_status ||
-          results[0].card_status === refresh.patch.release_status && results[0].search_status === refresh.patch.release_status),
-        'The release date differs between the certified game and indexes');
+      assert.ok(results.length === 1 &&
+        (!refresh.patch.release_date || results[0].card === refresh.patch.release_date && results[0].search === refresh.patch.release_date) &&
+        (!refresh.patch.release_status || results[0].card_status === refresh.patch.release_status && results[0].search_status === refresh.patch.release_status) &&
+        (!refresh.patch.cover_image || results[0].card_cover === refresh.patch.cover_image && results[0].search_cover === refresh.patch.cover_image),
+        'The public metadata differs between the certified game and indexes');
       if (changesYear(refresh)) await verifyReleaseYear(db, refresh);
     }
     return { applied: true };
@@ -264,19 +271,19 @@ export async function applyMetadataReceipt(db, sql, candidate, hold, clock = Dat
   const refresh = candidate.plan.manifest.providerMetadata.refresh;
   const { id, patch } = refresh;
   const reindex = changesYear(refresh) ? await releaseYearStatements(db, refresh, proof) : [];
-  const writes = reindex.length ? 256 : patch.release_date ? 4 : 2;
+  const writes = reindex.length ? 256 : patch.release_date || patch.cover_image ? 4 : 2;
   const permit = await hold({ batchSha256, writes });
   assert.ok(permit?.batchSha256 === batchSha256 && permit.rows === writes && clock() < Math.min(permit.deadline, candidate.until),
     'Provider metadata is outside its write permit');
   const statements = [db.prepare('UPDATE game SET detail=? WHERE id=? AND detail=?').bind(proof.next, id, proof.previous)];
-  if (patch.release_date) {
-    const dateFields = JSON.stringify(Object.fromEntries(Object.entries(patch)
-      .filter(([key]) => ['release_date', 'release_status', 'is_provisional', 'verdict_label'].includes(key))));
+  if (patch.release_date || patch.cover_image) {
+    const cardFields = JSON.stringify(Object.fromEntries(Object.entries(patch)
+      .filter(([key]) => ['cover_image', 'release_date', 'release_status', 'is_provisional', 'verdict_label'].includes(key))));
     statements.push(db.prepare("UPDATE game SET card=json_patch(card,?) WHERE id=? AND detail=?")
-      .bind(dateFields, id, proof.next));
+      .bind(cardFields, id, proof.next));
     statements.push(db.prepare(`UPDATE search_source SET evidence=json_patch(evidence,?)
       WHERE evidence->>'id'=? AND EXISTS(SELECT 1 FROM game WHERE id=? AND detail=?)`)
-      .bind(dateFields, id, id, proof.next));
+      .bind(cardFields, id, id, proof.next));
     statements.push(...reindex);
   }
   const results = await db.batch(statements);

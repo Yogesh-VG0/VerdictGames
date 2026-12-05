@@ -33,6 +33,7 @@ export type LibraryStatus = "wishlist" | "playing" | "completed" | "dropped" | "
 export interface Game {
   releaseDateTba?: boolean;
   releaseTiming?: import('./utils/release-timing').ReleaseTiming;
+  originalEarlyAccessDay?: string;
   id: string;
   slug: string;
   title: string;

@@ -2,7 +2,7 @@ import { cache } from 'react';
 import { unstable_cache } from 'next/cache';
 import { getPublicSupabase } from '@/lib/supabase/public';
 import { mapGameRow, mapListRow } from '@/lib/db/mappers';
-import { GAME_CARD_COLUMNS_WITH_DESC } from '@/lib/db/columns';
+import { CURATED_GAME_COLUMNS } from '@/lib/services/lists';
 import { editorialListTitle, isAnnualEditorialList, passesCuratedListSelection } from '@/lib/utils/curatedLists';
 import { readAnnualListEvidence } from '@/lib/services/annual-list-evidence';
 import { dedupePublicCanonicalRows } from '@/lib/utils/publicCanonical';
@@ -33,7 +33,7 @@ async function readListDetail(db: SupabaseClient<Database>, slug: string, ownerI
   items.sort((a, b) => a.position - b.position || a.id.localeCompare(b.id));
   const rows: GameRow[] = [];
   for (let offset = 0; offset < items.length; offset += 250) {
-    const { data, error } = await db.from('games').select(GAME_CARD_COLUMNS_WITH_DESC + ',hltb_main,rawg_id,igdb_id,franchise').in('id', items.slice(offset, offset + 250).map(item => item.game_id))
+    const { data, error } = await db.from('games').select(CURATED_GAME_COLUMNS).in('id', items.slice(offset, offset + 250).map(item => item.game_id))
       .abortSignal(AbortSignal.timeout(PUBLIC_DATABASE_READ_TIMEOUT_MS));
     if (error) throw error;
     rows.push(...(data ?? []) as unknown as GameRow[]);
@@ -53,7 +53,7 @@ async function readListDetail(db: SupabaseClient<Database>, slug: string, ownerI
 }
 
 // Only public, anonymously readable content may enter this shared cache.
-export const loadPublicList = cache(unstable_cache((slug: string) => readListDetail(getPublicSupabase(),slug), ['public-list-v5'], { revalidate: 300, tags:['public-lists'] }));
+export const loadPublicList = cache(unstable_cache((slug: string) => readListDetail(getPublicSupabase(),slug), ['public-list-v6'], { revalidate: 300, tags:['public-lists'] }));
 
 // Caller-authenticated/RLS reads stay outside all shared caches. The explicit
 // owner predicate also prevents a caller from reading another user's list.

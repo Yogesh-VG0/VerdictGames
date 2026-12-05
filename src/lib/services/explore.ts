@@ -113,7 +113,11 @@ export async function loadExplore(type: RawgListType, page = 1, pageSize = 20, y
     try {
       const response = await measure('snapshot', options?.calendar ? readCalendarUpcomingSnapshot : readUpcoming);
       const seen = new Set<number>();
-      const upcoming = response.results.filter(item => isPublicSafeRawgGame(item) && (item.tba || !item.released || item.released > today) && !seen.has(item.id) && Boolean(seen.add(item.id)));
+      const upcoming = response.results.filter(item => {
+        const reviewed = getReviewedReleaseTiming(item.id, item.released);
+        return isPublicSafeRawgGame(item) && (item.tba || !item.released || item.released > today ||
+          reviewed?.precision === 'day' && reviewed.value > today) && !seen.has(item.id) && Boolean(seen.add(item.id));
+      });
       let matchesUnavailable = false;
       const matches = await measure('matches', () => options?.calendar
         ? boundedHomepageRead(900, () => readUpcomingMatches(upcoming.map(item => item.id)))
@@ -159,7 +163,7 @@ export async function loadExplore(type: RawgListType, page = 1, pageSize = 20, y
         const releaseTiming = releaseTimings.get(item.id)!;
         const reviewed = reviewedUpcomingArtwork(item.id, item.name);
         const artwork = selectCatalogueArtwork(local, item.background_image);
-        if (reviewed && (!local?.header_image || !local.is_featured_manual &&
+        if (reviewed?.landscape && (!local?.header_image || !local.is_featured_manual &&
           (local.header_image === local.cover_image || local.header_image === item.background_image))) {
           artwork.landscapeImage = reviewed.landscape;
           artwork.landscapeImageKind = 'artwork';
@@ -168,15 +172,23 @@ export async function loadExplore(type: RawgListType, page = 1, pageSize = 20, y
             artwork.imageKind = reviewed.portrait ? 'cover' : 'artwork';
           }
         }
+        if (reviewed?.portrait && artwork.imageKind !== 'cover' && !local?.is_featured_manual) {
+          artwork.image = reviewed.portrait;
+          artwork.imageKind = 'cover';
+        }
         return {rawgId:item.id,slug:local?.slug || (item.slug==='grand-theft-aito-vi'?'grand-theft-auto-vi':item.slug),name:item.name,
           catalogueId:local?.id,tags:(item.tags||[]).map(tag=>tag.name),monetization:local?.monetization as Game['monetization'] | undefined,
           released:item.released,tba:releaseTiming.precision === 'tba',...artwork,
           rating:item.rating,ratingsCount:item.ratings_count,metacritic:item.metacritic,metricSource:'rawg',
-          earlyAccess:hasEarlyAccessSignal(local ?? { tags: (item.tags || []).map(tag => tag.name) }),
+          earlyAccess:hasEarlyAccessSignal(local ?? { tags: (item.tags || []).map(tag => tag.name) }) ||
+            Boolean(item.released && item.released < today && releaseTiming.precision === 'day' &&
+              getReviewedReleaseTiming(item.id, item.released)?.precision === 'day'),
           releaseTiming,releaseWindow:releaseTiming.precision === 'day' || releaseTiming.precision === 'tba' ? undefined : formatReleaseTiming(releaseTiming),
           added:item.added,
           toplay:item.added_by_status?.toplay || 0,playing:item.added_by_status?.playing || 0,owned:item.added_by_status?.owned || 0,
-          platforms:(item.platforms||[]).map(p=>p.platform.name),genres:(item.genres||[]).map(g=>g.name),screenshots:[],clip:null};
+          platforms:(item.platforms||[]).map(p=>p.platform.name),
+          genres:item.genres?.length ? item.genres.map(g=>g.name) : local?.genres?.length ? local.genres : reviewed?.genres ?? [],
+          screenshots:[],clip:null};
       });
       return {items:mapped,count:distinct.length,page,pageSize,hasNext:page*pageSize<distinct.length,source:'rawg',
         fetchedAt:response.fetchedAt,degraded:matchesUnavailable || !response.complete || Date.now()-Date.parse(response.fetchedAt)>43200_000,

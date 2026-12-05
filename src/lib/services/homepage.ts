@@ -413,7 +413,8 @@ function isHomepageHeroBackfillCandidate(row: GameRow): boolean {
 const HERO_GAME_COLUMNS = GAME_CARD_COLUMNS_WITH_DESC + ',rawg_id,igdb_id';
 
 export function mapHomepageHeroCard(row: GameRow): Game {
-  const game = mapGameRow(row);
+  const release = matchReviewedCatalogueRelease(row);
+  const game = mapGameRow(release ? { ...row, release_status: 'released', release_date: release.date } : row);
   // TVGS identifies this Steam app as Early Access. Its stored score remains canonical.
   if (row.steam_app_id === 3164500 && row.slug === 'schedule-i' && !row.release_status) {
     game.releaseStatus = 'early-access';
@@ -904,10 +905,13 @@ export async function fetchHomepageTopRated(limit = 20): Promise<Game[]> {
   const supabase = getPublicSupabase();
   const fetchLimit = Math.max(getHomepageQueryFetchLimit(limit), HOMEPAGE_TOP_RATED_FETCH_TARGET);
   const cutoff = monthsAgoISO(HOMEPAGE_TOP_RATED_MONTHS);
+  const launchEligible = (row: GameRow) => !row.is_provisional && row.verdict_label !== "COMING SOON" &&
+    !isFutureDate(row.release_date) && !hasUnreleasedStatus(row) && !hasEarlyAccessSignal(row) &&
+    !matchReviewedPendingCatalogueRelease(row);
 
   const { data, error } = await measureHomepagePhase('database', () => supabase
     .from("games")
-    .select(GAME_CARD_COLUMNS_WITH_DESC)
+    .select(HERO_GAME_COLUMNS)
     .not("release_date", "is", null)
     .gte("release_date", cutoff)
     .lte("release_date", new Date().toISOString().slice(0, 10))
@@ -935,7 +939,7 @@ export async function fetchHomepageTopRated(limit = 20): Promise<Game[]> {
     const widerCutoff = monthsAgoISO(HOMEPAGE_TOP_RATED_FALLBACK_MONTHS);
     const fallback = await measureHomepagePhase('database', () => supabase
       .from("games")
-      .select(GAME_CARD_COLUMNS_WITH_DESC)
+      .select(HERO_GAME_COLUMNS)
       .not("release_date", "is", null)
       .gte("release_date", widerCutoff)
       .lte("release_date", new Date().toISOString().slice(0, 10))
@@ -964,7 +968,7 @@ export async function fetchHomepageTopRated(limit = 20): Promise<Game[]> {
     const widestCutoff = monthsAgoISO(HOMEPAGE_TOP_RATED_FALLBACK_MONTHS + 36);
     const widest = await measureHomepagePhase('database', () => supabase
       .from("games")
-      .select(GAME_CARD_COLUMNS_WITH_DESC)
+      .select(HERO_GAME_COLUMNS)
       .not("release_date", "is", null)
       .gte("release_date", widestCutoff)
       .lte("release_date", new Date().toISOString().slice(0, 10))
@@ -988,13 +992,7 @@ export async function fetchHomepageTopRated(limit = 20): Promise<Game[]> {
     }
   }
 
-  // Exclude provisional / coming soon
-  filtered = filtered.filter((r) => {
-    if ((r as GameRow & { is_provisional?: boolean }).is_provisional) return false;
-    if (r.verdict_label === "COMING SOON") return false;
-    if (isFutureDate(r.release_date)) return false;
-    return true;
-  });
+  filtered = filtered.filter(launchEligible);
 
   const homepageEligible = filtered.filter(isHomepageTopRatedEligible);
   const desiredCount = Math.max(HOMEPAGE_RAIL_TARGET, limit);
@@ -1007,7 +1005,7 @@ export async function fetchHomepageTopRated(limit = 20): Promise<Game[]> {
     const evergreenCutoff = monthsAgoISO(HOMEPAGE_TOP_RATED_EVERGREEN_MONTHS);
     const evergreen = await measureHomepagePhase('database', () => supabase
       .from("games")
-      .select(GAME_CARD_COLUMNS_WITH_DESC)
+      .select(HERO_GAME_COLUMNS)
       .not("release_date", "is", null)
       .gte("release_date", evergreenCutoff)
       .lte("release_date", new Date().toISOString().slice(0, 10))
@@ -1023,6 +1021,7 @@ export async function fetchHomepageTopRated(limit = 20): Promise<Game[]> {
 
     if (!evergreen.error && evergreen.data) {
       const evergreenReady = deduplicateBySteamAppId(evergreen.data.filter((r) =>
+        launchEligible(r) &&
         isSurfaceReady(r, "homepageRail") &&
         isPublicSafeGame(r) &&
         hasUsableCardImage(r)
@@ -1203,10 +1202,10 @@ function cacheHomepageRail<T>(
   return unstable_cache(refresh.bind(null), [key], sectionCacheOptions);
 }
 
-const cachedHero = cacheHomepageRail('homepage-hero-v10', 'refresh_hero', () => fetchHeroCandidates(HOMEPAGE_HERO_FETCH_TARGET));
+const cachedHero = cacheHomepageRail('homepage-hero-v11', 'refresh_hero', () => fetchHeroCandidates(HOMEPAGE_HERO_FETCH_TARGET));
 const cachedTrending = cacheHomepageRail('homepage-trending-v4', 'refresh_trending', fetchHomepageTrendingCandidates);
 const cachedNewReleases = cacheHomepageRail('homepage-new-v6', 'refresh_new_releases', () => fetchNewReleases(HOMEPAGE_SECTION_FETCH_TARGET));
-const cachedTopRated = cacheHomepageRail('homepage-top-v4', 'refresh_top_rated', () => fetchHomepageTopRated(HOMEPAGE_SECTION_FETCH_TARGET));
+const cachedTopRated = cacheHomepageRail('homepage-top-v5', 'refresh_top_rated', () => fetchHomepageTopRated(HOMEPAGE_SECTION_FETCH_TARGET));
 const cachedRecommendations = cacheHomepageRail('homepage-recommendations-v5', 'refresh_recommendations', () => fetchHomepageRecommendations(HOMEPAGE_SECTION_FETCH_TARGET));
 
 const readHomepageData = coalesceCatalogueRead(fetchHomepageData);
@@ -1373,7 +1372,8 @@ export async function fetchHomepageData(): Promise<HomepageData> {
   const topRated = topRatedPremium.length >= HOMEPAGE_PRIORITY_FLOOR
     ? prioritizeById(topRatedPremium, topRatedClaimed, HOMEPAGE_RAIL_TARGET)
     : topRatedClaimed;
-  const newReleases = claim(newReleaseCandidates, HOMEPAGE_RAIL_TARGET, "newReleases");
+  const newReleases = claim(newReleaseCandidates, HOMEPAGE_RAIL_TARGET, "newReleases")
+    .sort((a, b) => b.releaseDate.localeCompare(a.releaseDate));
   const exclusiveRecommendations = recsRaw.filter(game => !wasClaimed(game));
   const recommendationRanks = new Map(recsRaw.map((game, index) => [game.id, -index / 2]));
   const rankedRecommendations = diversifyRecommendations(exclusiveRecommendations, HOMEPAGE_RAIL_TARGET,

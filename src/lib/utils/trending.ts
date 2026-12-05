@@ -1,5 +1,6 @@
 import type { GameRow } from "@/lib/supabase/types";
 import { confidenceWeightedScore } from "@/lib/utils/quality";
+import { isLegacySharedSteamListing } from "./steam-identity.mjs";
 
 function getTrendingAgeDays(row: Pick<GameRow, "release_date">): number {
   if (!row.release_date) return Number.POSITIVE_INFINITY;
@@ -186,9 +187,10 @@ const PLAYER_GROWTH_FRESH_MS = 24 * 3600000;
 const PLAYER_GROWTH_HISTORY_MS = 7 * 86400000;
 
 export function getPlayerGrowthEvidence(
-  row: Pick<GameRow, 'players_updated_at' | 'current_players' | 'momentum'>,
+  row: Pick<GameRow, 'players_updated_at' | 'current_players' | 'momentum'> & Partial<Pick<GameRow, 'slug' | 'steam_app_id'>>,
   now = Date.now(),
 ): 'fresh' | 'stale' | null {
+  if (isLegacySharedSteamListing(row.slug, row.steam_app_id)) return null;
   const observed = Date.parse(row.players_updated_at ?? '');
   const current = row.current_players ?? 0;
   const growth = Math.expm1(row.momentum ?? 0);

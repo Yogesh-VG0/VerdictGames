@@ -14,6 +14,13 @@ const verifiedLaunches = new Map([
 const coOp = ['co op', 'online co op', 'local co op', 'co op campaign', 'co operative'];
 const multiplayer = ['multiplayer', 'local multiplayer', 'online multiplayer', 'pvp', 'massively multiplayer', 'mmo', ...coOp];
 const strategy = ['city builder', 'base building', 'colony sim', '4x', 'grand strategy', 'rts', 'real time strategy', 'turn based strategy', 'real time tactics', 'turn based tactics', 'wargame'];
+const minigameStrategy = ['deckbuilding', 'deckbuilder', 'card game', 'action roguelike'];
+const curatedThemeCorrections = {
+  'best-action-rpgs': ['vampire-survivors', 'clair-obscur-expedition-33'],
+  'essential-metroidvanias': ['antichamber', 'bloodstained-curse-of-the-moon'],
+  'sci-fi-epics': ['dishonored', 'marvels-spider-man-remastered'],
+  'survival-horror-essentials': ['the-walking-dead-season-1'],
+};
 const normalize = value => String(value ?? '').trim().toLowerCase().replace(/[-_]+/g, ' ').replace(/\s+/g, ' ');
 // PostgREST sends date strings while the scheduler's Postgres driver returns Date objects.
 const releaseDay = value => typeof value === 'string' ? value.slice(0, 10)
@@ -30,7 +37,9 @@ const contracts = {
   'best-co-op-games': [74, 20, 4, (_genre, tag) => tag(...coOp)],
   'best-horror-games': [72, 20, 5, (_genre, tag, any) => tag('survival horror', 'psychological horror', 'lovecraftian')
     || (any('horror') && tag('dark', 'supernatural', 'gore', 'fear') && !any('puzzle platformer', 'cozy', 'relaxing'))],
-  'best-strategy-builder-games': [76, 20, 5, (_genre, _tag, any) => any(...strategy)],
+  'best-strategy-builder-games': [76, 20, 5, (genre, tag, any) =>
+    genre('strategy', 'simulation') && tag(...strategy, 'automation', 'factory building', 'tower defense')
+      && !any(...minigameStrategy)],
   'best-story-driven-adventures': [78, 20, 4, (genre, tag, any) =>
     (genre('adventure', 'rpg') || tag('visual novel', 'interactive fiction'))
       && any('story rich', 'choices matter', 'narrative', 'visual novel', 'interactive fiction')],
@@ -44,7 +53,7 @@ const contracts = {
     row.release_date >= '2024-01-01' && row.review_count < 1000],
   'sci-fi-epics': [78, 50, 0, (_genre, _tag, any, row) =>
     any('sci fi', 'science fiction', 'cyberpunk', 'space opera') && any('adventure', 'rpg', 'story rich', 'open world')
-    && (row.hltb_main >= 10 || any('open world', 'space opera'))],
+    && (row.hltb_main >= 10 || any('open world', 'space opera') || any('story rich') && any('shooter', 'cyberpunk', 'space'))],
   'best-platformers': [78, 50, 0, (_genre, _tag, any) =>
     any('platformer', '2d platformer', '3d platformer', 'precision platformer', 'puzzle platformer', 'collectathon')],
   'best-roguelikes-roguelites': [78, 50, 0, (_genre, _tag, any) =>
@@ -54,12 +63,13 @@ const contracts = {
   'best-multiplayer-experiences': [76, 50, 0, (_genre, _tag, any) => any(...multiplayer)],
   'survival-horror-essentials': [76, 50, 0, (_genre, tag, any) =>
     tag('survival horror') || (any('horror', 'psychological horror') && tag('survival', 'resource management'))],
-  'best-strategy-games': [78, 50, 0, (_genre, _tag, any) => any(...strategy)],
+  'best-strategy-games': [78, 50, 0, (genre, tag, any) => genre('strategy') && tag(...strategy, 'tower defense', 'tactical')
+    && !any(...minigameStrategy)],
   'top-open-world-adventures': [78, 50, 0, (genre, tag) =>
     tag('open world') && (genre('adventure', 'action', 'rpg') || tag('exploration', 'action adventure', 'action rpg'))
       && !genre('sports', 'racing', 'strategy')],
   'essential-metroidvanias': [78, 50, 0, (_genre, tag, any) =>
-    tag('metroidvania') && any('platformer', '2d platformer', 'action', 'action adventure', 'exploration')],
+    tag('metroidvania') && any('platformer', '2d platformer', 'action adventure', 'exploration', 'nonlinear', 'non linear')],
   'hidden-indie-gems': [84, 20, 0, (_genre, _tag, any, row) => any('indie') && row.review_count < 500],
   'cozy-games-to-unwind': [76, 50, 0, (_genre, tag, any) =>
     tag('cozy', 'relaxing', 'wholesome', 'farming sim', 'life sim') && !any('horror', 'survival horror', 'pvp')],
@@ -67,7 +77,7 @@ const contracts = {
     && (tag('action rpg') || (genre('action') && tag('souls like', 'soulslike', 'real time combat')))],
 };
 
-export const EDITORIAL_GAME_COLUMNS = 'id,title,description,cover_image,genres,tags,release_date,release_status,is_provisional,verdict_label,score,review_count,confidence,critic_score,critic_source_count,hltb_main,rawg_id,steam_app_id';
+export const EDITORIAL_GAME_COLUMNS = 'id,slug,title,description,cover_image,genres,tags,release_date,release_status,is_provisional,verdict_label,score,review_count,confidence,critic_score,critic_source_count,hltb_main,rawg_id,steam_app_id';
 export const EDITORIAL_UPCOMING_SNAPSHOT_KEY = 'discovery:rawg:upcoming:v1';
 export const ANNUAL_LIST_TARGET = 12;
 
@@ -124,6 +134,9 @@ export function editorialExclusion(slug, row, today = new Date().toISOString().s
   const annual = /^most-wanted-(\d{4})$/.exec(slug);
   const rule = Object.hasOwn(contracts, slug) ? contracts[slug] : undefined;
   if (!annual && !rule) return null;
+  if (Object.hasOwn(curatedThemeCorrections, slug) && curatedThemeCorrections[slug].includes(row.slug)) {
+    return 'reviewed thematic mismatch';
+  }
   const genres = new Set((row.genres ?? []).map(normalize));
   const tags = new Set((row.tags ?? []).map(normalize));
   const genre = (...values) => values.some(value => genres.has(value));

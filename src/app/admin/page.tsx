@@ -1,8 +1,8 @@
 "use client";
 
-import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
+import { useQuery } from "@tanstack/react-query";
 import Link from "next/link";
-import { Gamepad2, FileText, Users, Plus, PenLine, Pencil, ListPlus, Loader2, Database, ChevronDown, ChevronLeft, ChevronRight } from "lucide-react";
+import { Gamepad2, FileText, Users, Plus, PenLine, Pencil, ListPlus, Database, ChevronDown, ChevronLeft, ChevronRight } from "lucide-react";
 import { useState, type ReactNode } from "react";
 
 interface AdminStats {
@@ -193,7 +193,6 @@ function AuditEntryRow({ entry }: { entry: AuditEntry }) {
 }
 
 export default function AdminDashboard() {
-  const queryClient = useQueryClient();
 
   const stats = useQuery({
     queryKey: ["admin-stats"],
@@ -208,17 +207,15 @@ export default function AdminDashboard() {
     refetchOnMount: "always",
   });
 
-  const seedListsMutation = useMutation({
-    mutationFn: async () => {
-      const res = await fetch("/api/admin/seed-lists", { method: "POST" });
+  const [showEditorialPreview, setShowEditorialPreview] = useState(false);
+  const seedListsPreview = useQuery({
+    queryKey: ["admin-editorial-collections"],
+    enabled: showEditorialPreview,
+    queryFn: async (): Promise<{ lists: { slug: string; title: string; count: number }[] }> => {
+      const res = await fetch("/api/admin/seed-lists");
       const json = await res.json();
-      if (!json.success) throw new Error(json.error ?? "Seed failed");
+      if (!json.success) throw new Error(json.error ?? "Could not load the preview");
       return json.data;
-    },
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ["admin-activity"] });
-      queryClient.invalidateQueries({ queryKey: ["admin-stats"] });
-      queryClient.invalidateQueries({ queryKey: ["lists"] });
     },
   });
 
@@ -233,7 +230,7 @@ export default function AdminDashboard() {
       {/* Stats Grid */}
       <div className="grid grid-cols-2 sm:grid-cols-3 gap-3 sm:gap-4">
         {[
-          { label: "Total Games", value: stats.data?.totalGames, icon: <Gamepad2 className="w-5 h-5" /> as ReactNode, color: "text-pixel-cyan", href: "/admin/games" },
+          { label: "Stored Games", value: stats.data?.totalGames, icon: <Gamepad2 className="w-5 h-5" /> as ReactNode, color: "text-pixel-cyan", href: "/admin/games" },
           { label: "Stored Community Reviews", value: stats.data?.totalReviews, icon: <FileText className="w-5 h-5" /> as ReactNode, color: "text-pixel-green", href: "/admin/reviews" },
           { label: "Registered Profiles", value: stats.data?.totalUsers, icon: <Users className="w-5 h-5" /> as ReactNode, color: "text-accent", href: "/admin/users" },
         ].map((stat) => (
@@ -303,29 +300,32 @@ export default function AdminDashboard() {
               <Database className="w-5 h-5 text-emerald-500" />
               Seed Content
             </h2>
-            <p className="text-xs text-tertiary">Populate your site with starter content for launch.</p>
+            <p className="text-xs text-tertiary">Inspect system-managed editorial collections before a bounded maintenance run.</p>
             <div className="space-y-3">
               <button
-                onClick={() => {
-                  if (window.confirm("Replace memberships in the system editorial collections? User-owned lists are unchanged.")) seedListsMutation.mutate();
-                }}
-                disabled={seedListsMutation.isPending}
-                className="w-full rounded-2xl border border-border bg-surface p-4 hover:border-accent/30 transition-all text-left disabled:opacity-50"
+                onClick={() => setShowEditorialPreview(value => !value)}
+                aria-expanded={showEditorialPreview}
+                className="w-full rounded-2xl border border-border bg-surface p-4 hover:border-accent/30 transition-all text-left"
               >
                 <h3 className="text-sm font-semibold text-foreground flex items-center gap-2">
-                  {seedListsMutation.isPending ? <Loader2 className="w-4 h-4 animate-spin" /> : <ListPlus className="w-4 h-4 text-accent" />}
-                  {seedListsMutation.isPending ? "Seeding Lists..." : "Seed Editorial Lists"}
+                  <ListPlus className="w-4 h-4 text-accent" />
+                  Seed Editorial Lists
                 </h3>
                 <p className="text-xs text-tertiary mt-1">
-                  Rebuilds system editorial collections from existing eligible games.
+                  Preview current public membership and open the protected workflow.
                 </p>
-                {seedListsMutation.isSuccess && (
-                  <p className="text-xs text-pixel-green mt-2">Done! Check the Lists page.</p>
-                )}
-                {seedListsMutation.isError && (
-                  <p className="text-xs text-danger mt-2">Failed — check console for details.</p>
-                )}
               </button>
+              {showEditorialPreview && <div className="space-y-3 rounded-xl border border-border p-4 text-sm">
+                {seedListsPreview.isPending && <p role="status">Loading current published counts…</p>}
+                {seedListsPreview.isError && <p role="alert">Editorial collection counts are temporarily unavailable.</p>}
+                <ul className="space-y-1">
+                  {seedListsPreview.data?.lists.map(list => <li key={list.slug} className="flex justify-between gap-3">
+                    <span>{list.title}</span><span className="tabular-nums text-secondary">{list.count}</span>
+                  </li>)}
+                </ul>
+                <p className="text-secondary">In Scheduled Maintenance, select <code>seed-curated-lists</code> and a single <code>curated_list</code>. Review the result with <code>curated_preview</code> enabled before applying.</p>
+                <a className="text-accent underline" href="https://github.com/Yogesh-VG0/VerdictGames/actions/workflows/scheduled-maintenance.yml">Open Scheduled Maintenance</a>
+              </div>}
               <Link
                 href="/admin/reviews"
                 className="block rounded-2xl border border-border bg-surface p-4 hover:border-accent/30 transition-all"

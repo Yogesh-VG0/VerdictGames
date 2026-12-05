@@ -24,7 +24,9 @@ interface GameDetailPageProps {
 
 export async function generateMetadata({ params }: GameDetailPageProps): Promise<Metadata> {
   const { slug } = await params;
-  const detail = await loadGameDetail({ slug });
+  // The live publication API issues a no-store request. Keep ISR metadata
+  // on the same cached record as the page.
+  const detail = await loadGameDetail({ slug, includePublishedFields: false });
 
   if (detail.status !== "ok") {
     return { title: "Game Not Found" };
@@ -68,7 +70,7 @@ export async function generateMetadata({ params }: GameDetailPageProps): Promise
 
 export default async function GameDetailPage({ params }: GameDetailPageProps) {
   const { slug } = await params;
-  const detail = await loadGameDetail({ slug });
+  const detail = await loadGameDetail({ slug, includePublishedFields: false });
 
   if (detail.status !== "ok") {
     notFound();
@@ -127,6 +129,7 @@ export default async function GameDetailPage({ params }: GameDetailPageProps) {
         slug={canonicalSlug}
         rawgId={game.rawgId ?? null}
         initialGame={initialGame}
+        refreshInitialGame={detail.refreshableFields}
       />
     </>
   );

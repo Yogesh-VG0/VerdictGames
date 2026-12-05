@@ -1,13 +1,13 @@
 import assert from 'node:assert/strict';
 import { migrationDigest } from './reconcile-current-data.mjs';
 import { collectRegenerationEvidence } from './regenerate-provider-evidence.mjs';
-import { selectLandscapeArtwork } from '../../../src/lib/utils/artwork-policy.mjs';
+import { isSteamPortraitArtwork, selectLandscapeArtwork } from '../../../src/lib/utils/artwork-policy.mjs';
 import { planMissingProviderMetadata } from './provider-metadata-fields.mjs';
 
 const hour = 3_600_000;
 const freshness = 7 * 24 * hour;
 const uuid = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
-const sourceFields = `id,slug,detail->>'rawg_id' AS rawg_id,detail->>'igdb_id' AS igdb_id,detail->>'steam_app_id' AS steam_app_id`;
+const sourceFields = `id,slug,detail->>'rawg_id' AS rawg_id,detail->>'igdb_id' AS igdb_id,detail->>'steam_app_id' AS steam_app_id,detail->>'cover_image' AS cover_image`;
 const schema = [
   `CREATE TABLE IF NOT EXISTS catalogue_provider_evidence (game_id TEXT NOT NULL, provider TEXT NOT NULL,
     provider_id INTEGER NOT NULL, observed_at INTEGER NOT NULL, fields TEXT NOT NULL, PRIMARY KEY(game_id,provider)) WITHOUT ROWID`,
@@ -66,7 +66,8 @@ export function providerRatingEvidence(cohort, evidence, now) {
       Number.isSafeInteger(steam.observedAt) && steam.observedAt <= now && now - steam.observedAt < hour,
     'Steam review summary does not match a fresh, mapped title');
     rows.push({ id: steam.id, provider: 'steam', providerId: steam.appId, observedAt: steam.observedAt,
-      fields: { steam_review_summary: steam.summary } });
+      fields: { ...(steam.summary && { steam_review_summary: steam.summary }),
+        ...(isSteamPortraitArtwork(steam.coverImage, steam.appId) && { steam_cover_image: steam.coverImage }) } });
   }
   assert.equal(new Set(rows.map(row => `${row.id}:${row.provider}`)).size, rows.length, 'Duplicate provider evidence');
   return rows;
@@ -139,6 +140,21 @@ export async function refreshHostedProviders({ db, quota, hold, readFence, env, 
     // Metadata candidates receive their small RAWG budget without expanding the IGDB shard.
     inventory = [...missing.map(row => ({ ...row, igdb_id: null })),
       ...inventory.filter(row => !reserved.has(row.id))];
+  }
+  if (provisioned && env.CATALOGUE_HOSTED_METADATA_UPDATES === 'true' && env.CATALOGUE_HOSTED_STEAM_AGGREGATES === 'true' && slot % 2 === 0) {
+    const portrait = (await db.prepare(`SELECT ${sourceFields},1 AS needs_portrait FROM game
+      WHERE detail->>'steam_app_id' IS NOT NULL AND coalesce(detail->>'is_featured_manual',0)=0
+        AND (coalesce(detail->>'cover_image','')='' OR detail->>'cover_image' LIKE '%/header.jpg%'
+          OR detail->>'cover_image' LIKE 'https://media.rawg.io/%')
+        AND NOT EXISTS(SELECT 1 FROM catalogue_provider_evidence e WHERE e.game_id=game.id AND e.provider='steam' AND e.observed_at>?)
+      ORDER BY coalesce(unixepoch(detail->>'created_at'),0)>=? DESC,id>=? DESC,id LIMIT 2`)
+      .bind(start - 24 * hour, Math.floor((start - 7 * 24 * hour) / 1000), pivot).all()).results
+      .find(row => !deny.has(row.id));
+    if (portrait) {
+      const existing = inventory.find(row => row.id === portrait.id);
+      inventory = [{ ...portrait, ...existing, needs_portrait: 1,
+        ...(existing ? {} : { rawg_id: null, igdb_id: null }) }, ...inventory.filter(row => row.id !== portrait.id)];
+    }
   }
   const cohort = inventory.filter(row => !deny.has(row.id) && uuid.test(row.id));
   const evidence = await collect(cohort, { env, ratingCoverage, includeRawg: shard?.includeRawg ?? true,

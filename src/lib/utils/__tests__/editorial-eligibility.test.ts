@@ -27,7 +27,7 @@ describe('system collection eligibility', () => {
     ['survival-horror-essentials', ['Adventure'], ['Survival Horror']],
     ['best-strategy-games', ['Strategy'], ['4X']],
     ['top-open-world-adventures', ['Adventure'], ['Open World']],
-    ['essential-metroidvanias', ['Action'], ['Metroidvania']],
+    ['essential-metroidvanias', ['Action'], ['Metroidvania', 'Exploration']],
     ['hidden-indie-gems', ['Indie'], []],
     ['cozy-games-to-unwind', ['Simulation'], ['Cozy']],
     ['best-action-rpgs', ['Action', 'RPG'], ['Action RPG']],

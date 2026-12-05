@@ -115,6 +115,32 @@ describe('game-detail slug deadline with the installed SDK and Next cache', () =
     expect(attempts).toEqual([{ started: 0, ended: 4900, retry: null }]);
   });
 
+  it('leaves the optional uncached projection to the API when rendering an ISR page', async () => {
+    const { default: render, generateMetadata } = await import('@/app/game/[slug]/page');
+    const provider = 'https://fixture.index.workers.dev';
+    vi.stubEnv('VERDICT_EDGE_INDEXED_LOOKUPS_ENABLED', 'true');
+    vi.stubEnv('VERDICT_EDGE_BROWSE_ORIGIN', provider);
+    vi.stubEnv('VERDICT_EDGE_BROWSE_KEY', 'f'.repeat(64));
+    useTransport({ after: 10 });
+    const fixtureFetch = fetch;
+    const projection = vi.fn<(request: string, init?: RequestInit) => Response>(() => Response.json(null, { status: 503 }));
+    vi.stubGlobal('fetch', (input: string | URL | Request, options?: RequestInit) =>
+      String(input).startsWith(provider) ? Promise.resolve(projection(String(input), options)) : fixtureFetch(input, options));
+
+    const params = Promise.resolve({ slug: 'hades' });
+    const store = { route: '/game/[slug]', incrementalCache };
+    const page = workAsyncStorage.run(store, () => Promise.all([generateMetadata({ params }), render({ params })]));
+    await vi.advanceTimersByTimeAsync(10);
+    const [metadata, document] = await page;
+    expect(metadata.alternates?.canonical).toBe('/game/hades');
+    expect(document).toBeTruthy();
+    expect(projection).not.toHaveBeenCalled();
+
+    expect((await request()).response.status).toBe(200);
+    expect(projection).toHaveBeenCalledOnce();
+    expect(projection.mock.calls[0][1]?.cache).toBe('no-store');
+  });
+
   it('can recover from an early retryable response within five seconds', async () => {
     const attempts = useTransport({ after: 200, status: 503 }, { after: 200 });
     const pending = request();

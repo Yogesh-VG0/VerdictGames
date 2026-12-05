@@ -3,6 +3,8 @@ import type { Game, PaginatedResponse } from "@/lib/types";
 import type { GameRow } from "@/lib/supabase/types";
 import { createHybridCatalogueClient, createHybridCompareClient, createHybridPlayerClient } from "./hybrid-catalogue-client";
 import { steamReviewSummaryForApp } from '@/lib/external/steam-review-summary.mjs';
+import { isLegacySharedSteamListing } from '@/lib/utils/steam-identity.mjs';
+import { isSteamPortraitArtwork, needsProviderPortrait } from '@/lib/utils/artwork-policy.mjs';
 
 const initialSorts = new Set(['relevance', 'recently-added']);
 const rollingSorts = new Set(['newest', 'top-rated']);
@@ -10,7 +12,7 @@ type PublishedIgdb = { id: number; rating: number; observedAt: number };
 type Identity = Pick<Game, 'id' | 'slug'> & { publishedIgdb?: PublishedIgdb };
 type RatingSource = Pick<GameRow, 'igdb_id' | 'igdb_rating' | 'critic_score' | 'score_source' | 'rawg_metacritic' | 'last_enriched_at'>;
 type MetadataSource = Pick<GameRow, 'rawg_id' | 'header_image' | 'description' | 'igdb_summary' | 'wikipedia_excerpt' | 'screenshots'> &
-  Partial<Pick<GameRow, 'steam_app_id' | 'last_enriched_at'>>;
+  Partial<Pick<GameRow, 'steam_app_id' | 'last_enriched_at' | 'cover_image' | 'is_featured_manual'>>;
 const uuid = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
 const slug = /^[a-z0-9-]{1,100}$/i;
 
@@ -35,8 +37,15 @@ export function applyPublishedIgdb<T extends RatingSource>(row: T, evidence?: Pu
 }
 
 export function canRefreshPublishedMetadata(row: MetadataSource) {
-  return usesIndexedCatalogue() && Number.isSafeInteger(row.rawg_id) && Boolean(row.rawg_id) &&
-    (!row.header_image || !hasOverview(row) || !row.screenshots?.length);
+  return usesIndexedCatalogue() && (
+    Number.isSafeInteger(row.rawg_id) && Boolean(row.rawg_id) && (!row.header_image || !hasOverview(row) || !row.screenshots?.length) ||
+    Boolean(row.steam_app_id) && needsProviderPortrait(row.cover_image, row.steam_app_id)
+  );
+}
+
+export function canRefreshPublishedGameFields(row: RatingSource & MetadataSource & Pick<GameRow, 'slug'>) {
+  return canRefreshPublishedMetadata(row) || canRefreshPublishedIgdb(row) ||
+    usesIndexedCatalogue() && Boolean(row.steam_app_id) && !isLegacySharedSteamListing(row.slug, row.steam_app_id);
 }
 
 function hasOverview(row: MetadataSource) {
@@ -61,9 +70,15 @@ export function applyPublishedMetadata<T extends MetadataSource>(row: T, evidenc
   const description = value('description');
   const screenshots = value('screenshots');
   const steam = fields.steam_review_summary;
+  const cover = fields.cover_image;
   const summary = steam?.id === row.steam_app_id
     ? steamReviewSummaryForApp(steam?.value, row.steam_app_id, now) : null;
   const patch = {
+    ...(cover && cover.id === row.steam_app_id && typeof cover.observedAt === 'number' &&
+      Number.isSafeInteger(cover.observedAt) && cover.observedAt > 0 && cover.observedAt <= now &&
+      !(Date.parse(row.last_enriched_at ?? '') >= cover.observedAt) && !row.is_featured_manual &&
+      needsProviderPortrait(row.cover_image, row.steam_app_id) && isSteamPortraitArtwork(cover.value, row.steam_app_id) &&
+      { cover_image: cover.value }),
     ...(!row.header_image && isPublishedProviderImage(header) && { header_image: header }),
     ...(!hasOverview(row) && typeof description === 'string' && description.length >= 40 &&
       description.length <= 8000 && !/[<>]/.test(description) && { description }),
@@ -76,9 +91,9 @@ export function applyPublishedMetadata<T extends MetadataSource>(row: T, evidenc
 }
 
 export async function readPublishedGameFields<T extends RatingSource & MetadataSource & Pick<GameRow, 'id' | 'slug'>>(row: T): Promise<T> {
-  if (!canRefreshPublishedMetadata(row) && !(usesIndexedCatalogue() && row.steam_app_id)) return readPublishedGameIgdb(row);
+  if (!canRefreshPublishedGameFields(row)) return row;
   const proof = await readPreparedComparison(row.slug, row.slug);
-  if (proof?.ids[0] !== row.id || Date.now() >= proof.expiresAt) return row;
+  if (!proof || proof.ids[0] !== row.id || Date.now() >= proof.expiresAt) return row;
   const rated = applyPublishedIgdb(row, proof.ratings[0]);
   return applyPublishedMetadata(rated, proof.metadata[0]);
 }
@@ -86,7 +101,7 @@ export async function readPublishedGameFields<T extends RatingSource & MetadataS
 export async function readPublishedGameIgdb<T extends RatingSource & Pick<GameRow, 'id' | 'slug'>>(row: T): Promise<T> {
   if (!canRefreshPublishedIgdb(row)) return row;
   const proof = await readPreparedComparison(row.slug, row.slug);
-  return proof?.ids[0] === row.id && Date.now() < proof.expiresAt ? applyPublishedIgdb(row, proof.ratings[0]) : row;
+  return proof && proof.ids[0] === row.id && Date.now() < proof.expiresAt ? applyPublishedIgdb(row, proof.ratings[0]) : row;
 }
 
 export function usesIndexedCatalogue() {
@@ -104,6 +119,7 @@ function configuration() {
 }
 
 export async function readLatestPlayerActivity(game: Pick<Game, 'id' | 'slug' | 'steamAppId' | 'playersUpdatedAt'>) {
+  if (isLegacySharedSteamListing(game.slug, game.steamAppId)) return null;
   if (process.env.VERDICT_EDGE_PLAYER_ACTIVITY_ENABLED !== 'true' || !game.steamAppId || !uuid.test(game.id) || !slug.test(game.slug)) return null;
   try {
     const configured = configuration();

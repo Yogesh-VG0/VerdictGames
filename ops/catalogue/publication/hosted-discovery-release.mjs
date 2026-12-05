@@ -7,6 +7,7 @@ import { renderCatalogueDocuments } from '../app/static-proof/render-documents.m
 import { developerSlug } from '../database/catalogue-d1.mjs';
 import { slugify } from '../../../src/lib/utils/slug-format.mjs';
 import { isPublicContentAllowed } from '../../../src/lib/utils/public-safety.mjs';
+import { isSteamPortraitArtwork } from '../../../src/lib/utils/artwork-policy.mjs';
 import { readHostedStaticCheckpoint, readUploadedModule, retainHostedStaticCheckpoint } from './hosted-static-provider.mjs';
 import { readBoundedMultipart } from './hosted-recurring-renewal.mjs';
 import { discoveryPublicationCandidate, prepareDiscoveryRelease, stageDiscoveryRelease } from './prepare-discovery-release.mjs';
@@ -44,7 +45,8 @@ function publicNewIdentity(proposal, now) {
   const id = `${hex.slice(0, 8)}-${hex.slice(8, 12)}-8${hex.slice(13, 16)}-8${hex.slice(17,20)}-${hex.slice(20, 32)}`;
   const provisional = !release_date || release_date > published.slice(0, 10);
   const monetization = is_free === true ? 'Free' : is_free === false ? 'Paid' : 'Unknown';
-  return { game: { ...record, id, igdb_id: null, cover_image: header_image, header_image,
+  return { game: { ...record, id, igdb_id: null,
+    cover_image: isSteamPortraitArtwork(record.cover_image, steam_app_id) ? record.cover_image : header_image, header_image,
     steam_url: `https://store.steampowered.com/app/${steam_app_id}/`, created_at: published, updated_at: published,
     screenshots: [], pros: [], cons: [], score: 0, review_count: 0, verdict_score: null, is_provisional: provisional,
     verdict_label: provisional ? 'COMING SOON' : 'NOT YET RATED', release_status: provisional ? 'upcoming' : 'released', monetization },

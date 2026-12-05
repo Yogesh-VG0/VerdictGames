@@ -455,6 +455,7 @@ async function run(env, allowPreparation = true) {
           const { patch } = refresh;
           return Boolean(browse.generation && matches(state) &&
             detail?.id === refresh.id && (!patch.release_date || detail.releaseDate === patch.release_date) &&
+            (!patch.cover_image || detail.coverImage === patch.cover_image) &&
             (!patch.release_status || detail.releaseStatus === patch.release_status) &&
             (!patch.header_image || detail.headerImage === patch.header_image) &&
             (!patch.description || detail.description === patch.description) &&

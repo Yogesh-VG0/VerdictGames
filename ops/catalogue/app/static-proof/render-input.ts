@@ -14,7 +14,7 @@ export function catalogueRenderInput(): ExportInput {
   return input ??= JSON.parse(readFileSync(path, 'utf8')) as ExportInput;
 }
 
-export async function loadExportGame({ slug }: { slug: string }): Promise<GameDetailLookupResult> {
+export async function loadExportGame({ slug }: Parameters<typeof import('@/lib/services/game-detail').loadGameDetail>[0]): Promise<GameDetailLookupResult> {
   const row = catalogueRenderInput().games.find(game => game.slug === slug);
   const requested = { requestedSlug: slug, blockedRequestedSlug: false, redirectSlug: null };
   if (!row) return { ...requested, status: 'not-found' };
