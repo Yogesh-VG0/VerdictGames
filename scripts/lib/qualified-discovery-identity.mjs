@@ -1,10 +1,11 @@
 import { createHash } from "node:crypto";
-import { rawgFetchJson } from "./rawg-client.mjs";
+import { RawgRequestError, rawgFetchJson } from "./rawg-client.mjs";
 import { hasOptionalMaintenanceFetchCapacity } from "./maintenance-provider-budget.mjs";
 import { isPublicContentAllowed, isPublicRawgContentAllowed } from "../../src/lib/utils/public-safety.mjs";
 import { selectLandscapeArtwork } from "../../src/lib/utils/artwork-policy.mjs";
 import { slugify } from "../../src/lib/utils/slug-format.mjs";
 import { readQualifiedSteamPortrait } from "./steam-portrait-artwork.mjs";
+import { developerSlug } from "../../ops/catalogue/database/catalogue-d1.mjs";
 
 const slugPattern = /^[a-z0-9-]{1,100}$/;
 const positiveId = value => Number.isSafeInteger(value) && value > 0 && value <= 2_147_483_647;
@@ -21,7 +22,8 @@ async function readSteam(appId) {
   const response = await fetch(url, { redirect: "manual", signal: AbortSignal.timeout(6500) });
   if (!response.ok) {
     await response.body?.cancel();
-    return null;
+    if (response.status === 404 || response.status === 410) return null;
+    throw new Error(`Steam identity evidence unavailable (HTTP ${response.status})`);
   }
   const payload = (await response.json())[String(appId)];
   return payload?.success ? payload.data : null;
@@ -40,6 +42,15 @@ function steamIdentity(url) {
 const labels = (rows, unwrap = row => row) => (Array.isArray(rows) ? rows : []).map(unwrap)
   .map(row => row?.name).filter(value => typeof value === "string" && value.length <= 160).slice(0, 16);
 
+async function readRawgIdentity(readRawg, path) {
+  try {
+    return await readRawg(path);
+  } catch (error) {
+    if (error instanceof RawgRequestError && (error.status === 404 || error.status === 410)) return null;
+    throw error;
+  }
+}
+
 export async function prepareHostedDiscoveryIdentity(sql, candidate, {
   readRawg = path => rawgFetchJson(path, { timeoutMs: 6500, attempts: 1 }),
   readStore = readSteam, hasCapacity = hasOptionalMaintenanceFetchCapacity,
@@ -47,7 +58,9 @@ export async function prepareHostedDiscoveryIdentity(sql, candidate, {
 } = {}) {
   const providerId = candidate.providerId;
   if (!positiveId(providerId) || !hasCapacity(rawgOrigin, 2) || !hasCapacity(steamOrigin, 1)) return null;
-  const [rawg, stores] = await Promise.all([readRawg(`/games/${providerId}`), readRawg(`/games/${providerId}/stores`)]);
+  const [rawg, stores] = await Promise.all([
+    readRawgIdentity(readRawg, `/games/${providerId}`), readRawgIdentity(readRawg, `/games/${providerId}/stores`),
+  ]);
   if (rawg?.id !== providerId || rawg.slug !== candidate.slug || typeof rawg.name !== "string" ||
       slugify(rawg.name) !== candidate.slug || !isPublicRawgContentAllowed(rawg)) return null;
   const steamIds = new Set((Array.isArray(stores?.results) ? stores.results : []).filter(row => row.store_id === 1)
@@ -70,6 +83,7 @@ export async function prepareHostedDiscoveryIdentity(sql, candidate, {
     genres: labels(rawg.genres), tags: labels(rawg.tags), platforms: labels(rawg.platforms, row => row?.platform),
     description: typeof rawg.description_raw === "string" ? rawg.description_raw.slice(0, 4000) : "",
   };
+  if (!developerSlug(record.developer) || !record.header_image) return null;
   return prepareIdentityEvidence(sql, candidate, record, rawg, steam, { slugify, isPublicContentAllowed, isPublicRawgContentAllowed });
 }
 

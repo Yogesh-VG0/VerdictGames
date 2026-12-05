@@ -51,6 +51,12 @@ const UPCOMING_POOL_COLUMNS = [
   'confidence','review_count','current_players','explore_primary_safe',
 ].join(',');
 const NEWEST_EVIDENCE_COLUMNS = ',rawg_id,igdb_id';
+// Literal date bounds let PostgreSQL use the existing release-date index.
+// Each interval covers a roughly similar share of the historical catalogue.
+const NEWEST_RELEASE_BOUNDARIES = [
+  '2025-09-01', '2022-12-01', '2020-10-01', '2018-08-01',
+  '2016-07-01', '2014-02-01', '2010-04-01', '2004-05-01',
+];
 
 export function createEmptySearchResult(page: number): PaginatedResponse<Game> {
   return {
@@ -251,6 +257,34 @@ async function hydrateBrowseCohort(
   return ids.flatMap(id => rows.has(id) ? [rows.get(id)!] : []);
 }
 
+async function readNewestCohortIds(
+  createQuery: ReturnType<typeof createSearchQueryFactory>, limit: number, signal: AbortSignal,
+) {
+  const ids: string[] = [];
+  const readBand = async (band: number) => {
+    signal.throwIfAborted();
+    let { query } = await createQuery('id', signal);
+    const lower = NEWEST_RELEASE_BOUNDARIES[band];
+    const upper = NEWEST_RELEASE_BOUNDARIES[band - 1];
+    if (lower) query = query.gte('release_date', lower);
+    if (upper) query = query.lt('release_date', upper);
+    const { data, error } = await query.limit(limit).abortSignal(signal);
+    if (error) throw error;
+    return ((data ?? []) as unknown as { id: string }[]).map(row => row.id);
+  };
+
+  // Advance newest first. Two indexed bands can run concurrently, and only
+  // the existing 500-ID prefix is hydrated. A failed band invalidates the read.
+  for (let band = 0; band <= NEWEST_RELEASE_BOUNDARIES.length && ids.length < limit; band += 2) {
+    const indexes = band < NEWEST_RELEASE_BOUNDARIES.length ? [band, band + 1] : [band];
+    const rows = await Promise.all(indexes.map(readBand));
+    ids.push(...rows.flat());
+  }
+  const selected = ids.slice(0, limit);
+  if (new Set(selected).size !== selected.length) throw new Error('Newest source changed during the read');
+  return selected;
+}
+
 interface RankedBrowsePool { ids:string[]; totalIsExact:boolean; cards?:Game[]; observedAt?:number }
 function browseNotice(sort: SearchGamesState['sort'], totalIsExact: boolean) {
   const notes = [sort === 'trending' ? TRENDING_NOTICE : '', !totalIsExact ? BOUNDED_BROWSE_NOTICE : ''].filter(Boolean);
@@ -298,23 +332,28 @@ async function fetchSearchResults(state: SearchGamesState,poolOnly=false): Promi
   let phase = 'initial-query';
   const started = performance.now();
   try {
-    const indexedNewest = poolOnly && isNewest && !q && platform === 'All' && !genre && !year && monetization === 'All'
-      && process.env.CATALOGUE_INDEXED_NEWEST_ENABLED === 'true';
-    const {query} = indexedNewest
-      ? { query: getPublicSupabase().rpc('newest_browse_ids', {
-        p_day: new Date().toISOString().slice(0, 10),
-        p_reviewed_slugs: reviewedCatalogueReleases.map(game => game.slug),
-      }).order('release_date', { ascending: false }).order('id') }
-      : await createQuery(boundedCohort ? 'id' : columns, signal);
-    const result = await query.range(0, requestedLimit - 1).abortSignal(signal) as unknown as {data:GameRow[]|null; error:unknown};
-    if (result.error) throw result.error;
-    returnedCount = result.data?.length ?? 0;
-    // Keep exactly the original candidate boundary and initial ordering.
-    // No partial response is cached when a chunk fails or the shared deadline expires.
-    phase = 'hydrate';
-    data = boundedCohort
-      ? await hydrateBrowseCohort(createQuery, (result.data ?? []).map(row => row.id), columns, signal)
-      : result.data;
+    const unfilteredNewest = poolOnly && isNewest && !q && platform === 'All' && !genre && !year && monetization === 'All';
+    if (unfilteredNewest && process.env.CATALOGUE_INDEXED_NEWEST_ENABLED !== 'true') {
+      const ids = await readNewestCohortIds(createQuery, requestedLimit, signal);
+      returnedCount = ids.length;
+      phase = 'hydrate';
+      data = await hydrateBrowseCohort(createQuery, ids, columns, signal);
+      if (data.length !== ids.length) throw new Error('Newest cohort changed during hydration');
+    } else {
+      const {query} = unfilteredNewest
+        ? { query: getPublicSupabase().rpc('newest_browse_ids', {
+          p_day: new Date().toISOString().slice(0, 10),
+          p_reviewed_slugs: reviewedCatalogueReleases.map(game => game.slug),
+        }).order('release_date', { ascending: false }).order('id') }
+        : await createQuery(boundedCohort ? 'id' : columns, signal);
+      const result = await query.range(0, requestedLimit - 1).abortSignal(signal) as unknown as {data:GameRow[]|null; error:unknown};
+      if (result.error) throw result.error;
+      returnedCount = result.data?.length ?? 0;
+      phase = 'hydrate';
+      data = boundedCohort
+        ? await hydrateBrowseCohort(createQuery, (result.data ?? []).map(row => row.id), columns, signal)
+        : result.data;
+    }
     if (usesStoredClassification) {
       const unclassified=(data || []).filter(row=>{
         const classifier=(row as GameRow & {explore_primary_safe?:boolean|null}).explore_primary_safe;
@@ -329,7 +368,9 @@ async function fetchSearchResults(state: SearchGamesState,poolOnly=false): Promi
       }
     }
   } catch (error) {
-    console.warn('[Search] catalogue read failed', {sort, phase, ms:Math.round(performance.now()-started), deadlineExpired:signal.aborted});
+    const code = typeof error === 'object' && error !== null && 'code' in error &&
+      typeof error.code === 'string' && /^(?:[A-Z0-9]{5}|PGRST\d{3})$/.test(error.code) ? error.code : undefined;
+    console.warn('[Search] catalogue read failed', {sort, phase, code, ms:Math.round(performance.now()-started), deadlineExpired:signal.aborted});
     controller.abort();
     throw error;
   }
@@ -436,7 +477,7 @@ function readSharedBrowsePool(scope: SearchGamesState, window?: number): Promise
 const readRankedBrowsePool = unstable_cache(async (sort: SearchGamesState['sort'], window?: number) => {
   if (!['relevance','newest','upcoming','recently-added','top-rated','trending'].includes(sort)) throw new Error('Invalid public browse sort');
   return readSharedBrowsePool({ query: '', platform: 'All', genre: '', year: '', monetization: 'All', sort, page: 1 }, window);
-}, ['public-browse-ranked-ids-v15'], { revalidate: SEARCH_REVALIDATE_SECONDS, tags: ['public-search'] });
+}, ['public-browse-ranked-ids-v16'], { revalidate: SEARCH_REVALIDATE_SECONDS, tags: ['public-search'] });
 
 export async function readPublicationBrowseOrder(sort: 'newest' | 'top-rated') {
   const fresh = (time?: number) => time !== undefined && time <= Date.now() && Date.now() - time <= 15 * 60_000;

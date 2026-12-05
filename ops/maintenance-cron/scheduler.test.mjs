@@ -55,6 +55,16 @@ test("maintains every native schedule and checks every automatic job gate", asyn
   assert.equal((await resolveMaintenance({ ...native, CATALOGUE_CRON_ENABLED: "false" }, { schedule: essential }, now)).job, undefined);
 });
 
+test("independent catalogue health runs on a native schedule without a maintenance claim", () => {
+  const health = readFileSync(new URL("../../.github/workflows/catalogue-health.yml", import.meta.url), "utf8");
+  const schedules = [...health.matchAll(/- cron: "([^"]+)"/g)].map(match => match[1]);
+  assert.deepEqual(schedules, ["37 15 * * *"]);
+  assert.ok(schedules.every(cron => !Object.hasOwn(slots, cron)));
+  assert.doesNotMatch(health, /workflow_dispatch|resolve\.mjs|claim\.mjs|CATALOGUE_EXTERNAL_CRON_PLAN/);
+  assert.match(health, /run: node scripts\/maintenance-health\.mjs/);
+  assert.match(health, /run: node scripts\/check-game-route-health\.mjs/);
+});
+
 test("a scoped publication hold leaves existing player ownership intact and blocks catalogue writers", async () => {
   const hold = { CATALOGUE_SCOPED_PUBLICATION_HOLD: "true" };
   const safe = new Set(["refresh-player-counts", "refresh-trending", "refresh-upcoming-snapshot", "maintenance-health"]);
@@ -99,7 +109,7 @@ test("selects exact UTC weekdays and keeps Worker trigger minutes aligned", () =
       assert.ok(matchesSlot(workflowCron, time));
     }
   }
-  assert.equal(matched, 252);
+  assert.equal(matched, 245);
   assert.ok(matchesSlot("29 5 * * 2", Date.parse("2026-11-24T05:29:00Z")));
   assert.ok(!matchesSlot("29 5 * * 2", Date.parse("2026-11-27T05:29:00Z")));
 });

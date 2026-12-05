@@ -1,15 +1,26 @@
 import {afterEach,beforeEach,describe,expect,it,vi} from 'vitest';
-const state=vi.hoisted(()=>({rows:[] as Record<string,unknown>[],filters:[] as unknown[][]}));
+const state=vi.hoisted(()=>({rows:[] as Record<string,unknown>[],filters:[] as unknown[][], failingLower: ''}));
 vi.mock('next/cache',()=>({unstable_cache:(fn:unknown)=>fn}));
 vi.mock('@/lib/supabase/public',()=>({hasPublicSupabaseEnv:()=>true,getPublicSupabase:()=>({from:()=>{
  const query:Record<string,unknown>={};let ids:string[]|undefined;let columns='';
- for(const method of ['or','gte','gt','lte','not','neq','order','contains','eq'])query[method]=(...args:unknown[])=>{state.filters.push([method,...args]);return query;};
- for(const method of ['abortSignal','range'])query[method]=()=>query;
+ let lower = ''; let upper = '';
+ for(const method of ['or','gte','gt','lt','lte','not','neq','order','contains','eq'])query[method]=(...args:unknown[])=>{
+  state.filters.push([method,...args]);
+  if(args[0]==='release_date' && method==='gte')lower=String(args[1]);
+  if(args[0]==='release_date' && method==='lt')upper=String(args[1]);
+  return query;
+ };
+ for(const method of ['abortSignal','range','limit'])query[method]=()=>query;
  query.select=(value:string)=>{columns=value;return query;};query.in=(_key:string,value:string[])=>{ids=value;return query;};
- query.then=(resolve:(value:unknown)=>unknown)=>Promise.resolve({data:state.rows.filter(row=>!ids||ids.includes(String(row.id))).map(row=>Object.fromEntries(Object.entries(row).filter(([key])=>columns.split(',').includes(key)))),error:null}).then(resolve);
+ query.then=(resolve:(value:unknown)=>unknown)=>Promise.resolve({
+  data:state.rows.filter(row=>(!ids||ids.includes(String(row.id)))&&
+   (!lower||String(row.release_date)>=lower)&&(!upper||String(row.release_date)<upper))
+   .map(row=>Object.fromEntries(Object.entries(row).filter(([key])=>columns.split(',').includes(key)))),
+  error:state.failingLower&&lower===state.failingLower?{code:'57014'}:null,
+ }).then(resolve);
  return query;
 }})}));
-import {loadSearchResults} from './search';
+import {loadSearchResults,readPublicationBrowseOrder} from './search';
 const request={query:'',platform:'All',genre:'',year:'',monetization:'All',sort:'newest',page:1} as const;
 const launch={id:'console-launch',slug:'console-launch',title:'Console Launch',release_date:'2026-11-19',
  platforms:['PlayStation 5','Xbox Series X|S'],genres:['Action'],tags:['Nudity'],description:'A standalone open-world action adventure.',
@@ -23,7 +34,20 @@ describe('Newest release-date eligibility',()=>{
   expect((await loadSearchResults(request)).items).toMatchObject([{slug:'console-launch',verdictLabel:'NOT YET RATED'}]);
  });
  afterEach(()=>vi.useRealTimers());
- beforeEach(()=>{state.rows=[];state.filters=[];vi.useFakeTimers({toFake:['Date']});vi.setSystemTime(new Date('2026-11-19T12:00:00Z'));});
+ beforeEach(()=>{state.rows=[];state.filters=[];state.failingLower='';vi.useFakeTimers({toFake:['Date']});vi.setSystemTime(new Date('2026-11-19T12:00:00Z'));});
+ it('preserves Newest eligibility and ordering across date bands and rejects a partial cohort',async()=>{
+  state.rows=[
+   {...launch,id:'recent',slug:'recent',title:'Recent Game',release_status:'released'},
+   {...launch,id:'range-edge',slug:'range-edge',title:'Range Edge',release_date:'2025-09-01',release_status:'released'},
+   {...launch,id:'previous-range',slug:'previous-range',title:'Previous Range',release_date:'2025-08-31',release_status:'released'},
+   {...launch,id:'oldest',slug:'oldest',title:'Oldest Game',release_date:'2001-01-01',release_status:'released'},
+  ];
+  expect(await readPublicationBrowseOrder('newest')).toMatchObject({
+   ids:['recent','range-edge','previous-range','oldest'],totalIsExact:true,
+  });
+  state.failingLower='2022-12-01';
+  await expect(readPublicationBrowseOrder('newest')).rejects.toMatchObject({code:'57014'});
+ });
  it('requires release confirmation even for a mainstream title with provider ratings',async()=>{
   state.rows=[launch];expect((await loadSearchResults(request)).items).toEqual([]);
   state.rows=[{...launch,release_status:'released'}];const result=await loadSearchResults(request);
