@@ -4,6 +4,7 @@ import { hasOptionalMaintenanceFetchCapacity } from "./maintenance-provider-budg
 import { isPublicContentAllowed, isPublicRawgContentAllowed } from "../../src/lib/utils/public-safety.mjs";
 import { selectLandscapeArtwork } from "../../src/lib/utils/artwork-policy.mjs";
 import { slugify } from "../../src/lib/utils/slug-format.mjs";
+import { readQualifiedSteamPortrait } from "./steam-portrait-artwork.mjs";
 
 const slugPattern = /^[a-z0-9-]{1,100}$/;
 const positiveId = value => Number.isSafeInteger(value) && value > 0 && value <= 2_147_483_647;
@@ -42,6 +43,7 @@ const labels = (rows, unwrap = row => row) => (Array.isArray(rows) ? rows : []).
 export async function prepareHostedDiscoveryIdentity(sql, candidate, {
   readRawg = path => rawgFetchJson(path, { timeoutMs: 6500, attempts: 1 }),
   readStore = readSteam, hasCapacity = hasOptionalMaintenanceFetchCapacity,
+  readPortrait = readStore === readSteam ? readQualifiedSteamPortrait : async () => null,
 } = {}) {
   const providerId = candidate.providerId;
   if (!positiveId(providerId) || !hasCapacity(rawgOrigin, 2) || !hasCapacity(steamOrigin, 1)) return null;
@@ -56,11 +58,14 @@ export async function prepareHostedDiscoveryIdentity(sql, candidate, {
   const steamId = linkedSteam ?? reviewed;
   if (!steamId || candidate.expectedSteamId !== undefined && candidate.expectedSteamId !== steamId) return null;
   const steam = await readStore(steamId);
+  const cover = steam?.steam_appid === steamId && steam.type === "game" && slugify(steam.name ?? "") === candidate.slug
+    ? await readPortrait(steamId) : null;
   const record = { slug: rawg.slug, title: rawg.name,
     release_date: rawg.tba === true || candidate.tba === true ? null : rawg.released ?? null, rawg_id: providerId,
     steam_app_id: steamId, steam_url: `${steamOrigin}/app/${steamId}/`, igdb_id: null,
     is_free: typeof steam?.is_free === 'boolean' ? steam.is_free : null,
     header_image: selectLandscapeArtwork({ rawg, steam, steamAppId: steamId }) || null,
+    ...(cover && { cover_image: cover }),
     developer: labels(rawg.developers).join(", "), publisher: labels(rawg.publishers).join(", "),
     genres: labels(rawg.genres), tags: labels(rawg.tags), platforms: labels(rawg.platforms, row => row?.platform),
     description: typeof rawg.description_raw === "string" ? rawg.description_raw.slice(0, 4000) : "",

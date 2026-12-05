@@ -107,10 +107,12 @@ test('a certified cross-year full release moves the year facet and retains exist
   sql.close();
 });
 
-test('a Steam aggregate is a signed provider field, separate from canonical scoring', async () => {
+test('signed Steam artwork and aggregates preserve the canonical score and update the public card', async () => {
   const now = Date.parse('2026-12-04T12:00:00Z');
-  const detail = { ...old, steam_app_id: 570, user_score: 93, review_count: 43 };
-  const fields = { steam_review_summary: { scope: 'all-languages', purchase: 'steam', total: 150, positive: 120, negative: 30, label: 'Very Positive' } };
+  const detail = { ...old, steam_app_id: 570, user_score: 93, review_count: 43, cover_image: photo };
+  const cover = 'https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/570/library_capsule_2x.jpg';
+  const fields = { steam_review_summary: { scope: 'all-languages', purchase: 'steam', total: 150, positive: 120, negative: 30, label: 'Very Positive' },
+    steam_cover_image: cover };
   const fixture = sqliteFixture(detail, now - 20_000);
   fixture.sql.prepare("UPDATE catalogue_provider_evidence SET fields=?,provider='steam',provider_id=570").run(JSON.stringify(fields));
   const source = { begin: async (_, read) => read(Object.assign(async () => [detail], { unsafe: () => ({ simple: async () => {} }) })) };
@@ -121,18 +123,25 @@ test('a Steam aggregate is a signed provider field, separate from canonical scor
   const state = { epoch: 1, pending: 0, denied: [] };
   const change = await findProviderMetadata({ db: fixture.d1, sql: source, active, state, now, steamEnabled: true });
   assert.equal(change.refresh.kind, 'steam-reviews');
-  assert.deepEqual(Object.keys(change.refresh.patch), ['steam_review_summary']);
+  assert.deepEqual(Object.keys(change.refresh.patch), ['steam_review_summary', 'cover_image']);
   const { plan, release } = bindMetadataAssets({ active, refresh: change.refresh, baseline,
     hashes: { ...baseline, 'game/fixture-game.html': '3'.repeat(64) }, state });
   const candidate = { active, successor: release, plan, denied: [], until: now + 60_000,
     canaries: { changedDocuments: plan.manifest.providerMetadata.documents } };
   await applyMetadataReceipt(fixture.d1, source, candidate,
-    async budget => ({ ...budget, rows: budget.writes, deadline: now + 1_000 }), () => now);
-  const published = JSON.parse(fixture.sql.prepare('SELECT detail FROM game WHERE id=?').get(id).detail);
+    async budget => {
+      assert.equal(budget.writes, 4);
+      return { ...budget, rows: budget.writes, deadline: now + 1_000 };
+    }, () => now);
+  const row = fixture.sql.prepare('SELECT detail,card FROM game WHERE id=?').get(id);
+  const published = JSON.parse(row.detail);
   assert.equal(published.steam_review_summary.total, 150);
   assert.equal(published.user_score, 93);
   assert.equal(published.review_count, 43);
   assert.equal(published.score, 88);
+  assert.equal(published.cover_image, cover);
+  assert.equal(JSON.parse(row.card).cover_image, cover);
+  assert.equal(JSON.parse(fixture.sql.prepare('SELECT evidence FROM search_source').get().evidence).cover_image, cover);
   fixture.sql.close();
 });
 

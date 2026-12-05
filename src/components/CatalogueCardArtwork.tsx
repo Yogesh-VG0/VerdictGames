@@ -16,11 +16,7 @@ export function OrientedCardImage({ image, imageKind, layout, priority, alt = ''
   const contained = kind ? (kind === 'cover') !== portrait : false;
   return (
     <>
-      {contained && image && (
-        <div aria-hidden="true" className="pointer-events-none absolute inset-0 overflow-hidden opacity-50">
-          <HeroImage src={image} alt="" sizes={sizes} className="scale-110 blur-xl" fallback={<span />} />
-        </div>
-      )}
+      {contained && <div aria-hidden="true" className="absolute inset-0 bg-gradient-to-br from-surface via-surface-2 to-accent/10" />}
       <HeroImage
         src={image ?? ''}
         alt={alt}
@@ -29,7 +25,7 @@ export function OrientedCardImage({ image, imageKind, layout, priority, alt = ''
         priority={priority}
         sizes={sizes}
         fit={contained ? 'contain' : 'cover'}
-        className={cn(contained ? 'p-1' : 'motion-safe:group-hover:scale-[1.03] motion-safe:transition-transform duration-200', className)}
+        className={cn(contained ? 'p-3' : 'motion-safe:group-hover:scale-[1.03] motion-safe:transition-transform duration-200', className)}
       />
     </>
   );

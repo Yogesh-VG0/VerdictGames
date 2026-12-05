@@ -113,7 +113,11 @@ export async function loadExplore(type: RawgListType, page = 1, pageSize = 20, y
     try {
       const response = await measure('snapshot', options?.calendar ? readCalendarUpcomingSnapshot : readUpcoming);
       const seen = new Set<number>();
-      const upcoming = response.results.filter(item => isPublicSafeRawgGame(item) && (item.tba || !item.released || item.released > today) && !seen.has(item.id) && Boolean(seen.add(item.id)));
+      const upcoming = response.results.filter(item => {
+        const reviewed = getReviewedReleaseTiming(item.id, item.released);
+        return isPublicSafeRawgGame(item) && (item.tba || !item.released || item.released > today ||
+          reviewed?.precision === 'day' && reviewed.value > today) && !seen.has(item.id) && Boolean(seen.add(item.id));
+      });
       let matchesUnavailable = false;
       const matches = await measure('matches', () => options?.calendar
         ? boundedHomepageRead(900, () => readUpcomingMatches(upcoming.map(item => item.id)))
@@ -172,7 +176,9 @@ export async function loadExplore(type: RawgListType, page = 1, pageSize = 20, y
           catalogueId:local?.id,tags:(item.tags||[]).map(tag=>tag.name),monetization:local?.monetization as Game['monetization'] | undefined,
           released:item.released,tba:releaseTiming.precision === 'tba',...artwork,
           rating:item.rating,ratingsCount:item.ratings_count,metacritic:item.metacritic,metricSource:'rawg',
-          earlyAccess:hasEarlyAccessSignal(local ?? { tags: (item.tags || []).map(tag => tag.name) }),
+          earlyAccess:hasEarlyAccessSignal(local ?? { tags: (item.tags || []).map(tag => tag.name) }) ||
+            Boolean(item.released && item.released < today && releaseTiming.precision === 'day' &&
+              getReviewedReleaseTiming(item.id, item.released)?.precision === 'day'),
           releaseTiming,releaseWindow:releaseTiming.precision === 'day' || releaseTiming.precision === 'tba' ? undefined : formatReleaseTiming(releaseTiming),
           added:item.added,
           toplay:item.added_by_status?.toplay || 0,playing:item.added_by_status?.playing || 0,owned:item.added_by_status?.owned || 0,

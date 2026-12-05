@@ -19,7 +19,7 @@ const GITHUB_ACTIONS_COMMANDS: Record<string, string> = {
   "discover-games": "gh workflow run scheduled-maintenance.yml -f job=discover-standard",
   "discover-games-deep": "gh workflow run scheduled-maintenance.yml -f job=discover-deep",
   "re-enrich": "gh workflow run scheduled-maintenance.yml -f job=re-enrich",
-  "seed-curated-lists": "gh workflow run scheduled-maintenance.yml -f job=seed-curated-lists",
+  "seed-curated-lists": "gh workflow run scheduled-maintenance.yml -f job=seed-curated-lists -f curated_list=LIST_SLUG -f curated_preview=true",
   "backfill-games": "gh workflow run scheduled-maintenance.yml -f job=backfill-games",
   "backfill-mobile-android": "gh workflow run scheduled-maintenance.yml -f job=backfill-mobile-android",
   "backfill-mobile-ios": "gh workflow run scheduled-maintenance.yml -f job=backfill-mobile-ios",
@@ -50,10 +50,8 @@ const TRIGGERABLE_JOBS: Record<string, {
     description: "Run extended RAWG discovery (too slow for serverless)",
   },
   "seed-curated-lists": {
-    type: "admin",
-    path: "/api/admin/seed-lists",
-    method: "POST",
-    description: "Controlled 12-list reseed only; recurring 22-list schedule runs on GitHub Actions.",
+    type: "github-actions-only",
+    description: "Preview and apply one managed list in the protected maintenance workflow.",
   },
   "backfill-games": {
     type: "github-actions-only",

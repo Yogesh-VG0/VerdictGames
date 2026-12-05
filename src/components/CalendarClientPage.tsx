@@ -13,7 +13,7 @@ import PlatformIcon, {
 } from "@/components/ui/PlatformIcon";
 import { getCalendarGames } from "@/lib/api";
 import { collapsePlatforms } from "@/lib/utils/platform";
-import { buildCalendarMonthOptions, buildCalendarPagePath } from "@/lib/utils/gx-calendar";
+import { buildCalendarMonthOptions, buildCalendarPagePath, getLocalCalendarDay } from "@/lib/utils/gx-calendar";
 import type { CalendarGame, CalendarMonthResponse, Platform } from "@/lib/types";
 import { ArrowUpRight, CalendarDays, Gamepad2, CalendarX } from "lucide-react";
 
@@ -154,6 +154,9 @@ function getCalendarExternalLabel(game: CalendarGame): string {
 }
 
 function getCalendarStatus(game: CalendarGame, today: string): { label: string; className: string } {
+  if (game.releaseStatus === "early-access" && !game.calendarOriginalReleaseDate) {
+    return { label: "Early Access", className: "text-accent bg-accent/10" };
+  }
   if (!game.releaseDate) {
     return { label: "TBA", className: "text-tertiary bg-surface-2" };
   }
@@ -170,7 +173,8 @@ function getCalendarStatus(game: CalendarGame, today: string): { label: string; 
   return { label: "Released", className: "text-score-good bg-score-good/10" };
 }
 
-export default function CalendarClientPage({ initialMonth, initialMonthData, today, currentMonth }: CalendarClientPageProps) {
+export default function CalendarClientPage({ initialMonth, initialMonthData, today: initialToday, currentMonth }: CalendarClientPageProps) {
+  const [today, setToday] = useState(initialToday);
   const [selectedMonth, setSelectedMonth] = useState(initialMonth);
   const [monthData, setMonthData] = useState(initialMonthData);
   const [isMonthLoading, setIsMonthLoading] = useState(false);
@@ -197,6 +201,23 @@ export default function CalendarClientPage({ initialMonth, initialMonthData, tod
     monthRequestId.current += 1;
     return () => monthRequest.current?.abort();
   }, [initialMonth, initialMonthData]);
+
+  useEffect(() => {
+    let timer: number;
+    const update = () => {
+      window.clearTimeout(timer);
+      const now = new Date();
+      setToday(getLocalCalendarDay(now));
+      const midnight = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1);
+      timer = window.setTimeout(update, midnight.getTime() - now.getTime());
+    };
+    update();
+    document.addEventListener("visibilitychange", update);
+    return () => {
+      window.clearTimeout(timer);
+      document.removeEventListener("visibilitychange", update);
+    };
+  }, []);
 
   const handlePointerDown = useCallback((e: React.PointerEvent) => {
     const element = monthNavRef.current;
@@ -459,13 +480,12 @@ export default function CalendarClientPage({ initialMonth, initialMonthData, tod
 
                               const rowContent = (
                                 <>
-                                  <div className="relative w-14 h-[74px] sm:w-[72px] sm:h-24 shrink-0 rounded-lg overflow-hidden bg-surface-2">
-                                    {game.coverImage ? (
-                                      <OrientedCardImage layout="portrait"
-                                        image={game.coverImage}
-                                        alt={game.title}
-                                        sizes="72px"
-                                        className="object-cover"
+                                  <div className="relative aspect-video w-24 sm:w-36 shrink-0 rounded-lg overflow-hidden bg-surface-2">
+                                    {game.headerImage || game.coverImage ? (
+                                      <OrientedCardImage layout="landscape"
+                                        image={game.headerImage || game.coverImage}
+                                        alt=""
+                                        sizes="(max-width: 639px) 96px, 144px"
                                         fallbackClassName="bg-surface-2"
                                       />
                                     ) : (

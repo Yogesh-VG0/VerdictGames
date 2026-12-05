@@ -1,7 +1,9 @@
 import { prepareIgdbPlaytime, prepareIgdbRatings } from "../../igdb-evidence/collector.mjs";
 import { rawgFetchJson } from "../../../scripts/lib/rawg-client.mjs";
 import { isPublicRawgContentAllowed } from "../../../src/lib/utils/public-safety.mjs";
-import { selectLandscapeArtwork } from "../../../src/lib/utils/artwork-policy.mjs";
+import { needsProviderPortrait, selectLandscapeArtwork } from "../../../src/lib/utils/artwork-policy.mjs";
+import { readQualifiedSteamPortrait } from "../../../scripts/lib/steam-portrait-artwork.mjs";
+import { isLegacySharedSteamListing } from "../../../src/lib/utils/steam-identity.mjs";
 import { qualifiedRawgMetadata } from "./provider-metadata-fields.mjs";
 import { fetchSteamReviews } from "../../../src/lib/external/steam-reviews-api.mjs";
 import { parseSteamReviewSummary } from "../../../src/lib/external/steam-review-summary.mjs";
@@ -15,7 +17,7 @@ function exactTargets(cohort, key, limit) {
 }
 
 export async function collectRegenerationEvidence(cohort, { env = process.env, rawg = rawgFetchJson,
-  igdb = prepareIgdbPlaytime, igdbRatings = prepareIgdbRatings, steam = fetchSteamReviews,
+  igdb = prepareIgdbPlaytime, igdbRatings = prepareIgdbRatings, steam = fetchSteamReviews, portrait = readQualifiedSteamPortrait,
   clock = Date.now, ratingCoverage = false, includeRawg = true, steamRotation = 0 } = {}) {
   // One small RAWG rotation and one batched IGDB read keep provider usage
   // independent of catalogue size. Preserve exact IDs and date precision.
@@ -24,8 +26,10 @@ export async function collectRegenerationEvidence(cohort, { env = process.env, r
   if (ratingCoverage && igdbTargets.length > 160) throw new Error('The hourly IGDB shard exceeds its admitted provider batch');
   const igdbRead = ratingCoverage ? igdbRatings : igdb;
   const steamTargets = env.CATALOGUE_HOSTED_STEAM_AGGREGATES === 'true'
-    ? exactTargets(cohort, "steam_app_id", cohort.length) : [];
-  const steamTarget = steamTargets.length ? steamTargets[steamRotation % steamTargets.length] : null;
+    ? exactTargets(cohort.filter(row => !isLegacySharedSteamListing(row.slug, Number(row.steam_app_id))), "steam_app_id", cohort.length) : [];
+  const steamTarget = steamTargets.find(row => row.needs_portrait === 1 &&
+    needsProviderPortrait(row.cover_image, row.steam_app_id)) ??
+    (steamTargets.length ? steamTargets[steamRotation % steamTargets.length] : null);
   const [rawgBatch, igdbBatch, steamBatch] = await Promise.allSettled([
     env.RAWG_API_KEY ? Promise.allSettled(rawgTargets.map(async row => {
       const item = await rawg(`/games/${row.rawg_id}`, { attempts: 1, timeoutMs: 5_000 });
@@ -51,9 +55,15 @@ export async function collectRegenerationEvidence(cohort, { env = process.env, r
       slugs: igdbTargets.map(row => row.slug), withMetadata: true,
       clientId: env.TWITCH_CLIENT_ID, clientSecret: env.TWITCH_CLIENT_SECRET }) : [],
     steamTarget ? (async () => {
-      const payload = await steam(steamTarget.steam_app_id, { languages: ['all'], limit: 1 });
-      const summary = parseSteamReviewSummary(payload.query_summary);
-      return summary ? [{ id: steamTarget.id, appId: steamTarget.steam_app_id, observedAt: clock(), summary }] : [];
+      const appId = steamTarget.steam_app_id;
+      const [aggregate, cover] = await Promise.allSettled([
+        steam(appId, { languages: ['all'], limit: 1 }),
+        Object.hasOwn(steamTarget, 'cover_image') && needsProviderPortrait(steamTarget.cover_image, appId) ? portrait(appId) : null,
+      ]);
+      const summary = aggregate.status === 'fulfilled' ? parseSteamReviewSummary(aggregate.value.query_summary) : null;
+      const coverImage = cover.status === 'fulfilled' ? cover.value : null;
+      return summary || coverImage ? [{ id: steamTarget.id, appId, observedAt: clock(),
+        ...(summary && { summary }), ...(coverImage && { coverImage }) }] : [];
     })() : [],
   ]);
   const rawgEvidence = rawgBatch.status === "fulfilled" ? rawgBatch.value.filter(row => row.status === "fulfilled").map(row => row.value) : [];

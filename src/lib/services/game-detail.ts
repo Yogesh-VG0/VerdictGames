@@ -26,7 +26,7 @@ import type { GameRow } from "@/lib/supabase/types";
 import {isPublicSafeGame,isPublicSafeRawgGame} from '@/lib/utils/publicSafety';
 import type { Game } from "@/lib/types";
 import { normalizePlatforms } from "@/lib/utils/platform";
-import { canRefreshPublishedIgdb, canRefreshPublishedMetadata, readPublishedGameFields } from "@/lib/services/edge-prepared-browse";
+import { canRefreshPublishedGameFields, readPublishedGameFields } from "@/lib/services/edge-prepared-browse";
 
 export const GAME_DETAIL_REVALIDATE_SECONDS = 3600;
 export const GAME_DETAIL_API_CACHE_CONTROL = `s-maxage=${GAME_DETAIL_REVALIDATE_SECONDS}, stale-while-revalidate=300`;
@@ -142,7 +142,9 @@ function mapRawgPreviewGame(args: {
   const { detail, screenshots, storeLinks, evidence } = args;
   const today = new Date().toISOString().slice(0, 10);
   const releaseDate = detail.released ?? "";
-  const isUpcoming = Boolean(detail.tba || releaseDate && releaseDate > today);
+  const steamAppId = extractSteamAppId(detail.stores, storeLinks) ?? undefined;
+  const isEarlyAccess = detail.id === 1008106 && steamAppId === 1154030 && evidence?.precision === 'day' && evidence.value > today;
+  const isUpcoming = Boolean(isEarlyAccess || detail.tba || releaseDate && releaseDate > today);
   const releaseTiming = resolveReleaseTiming(releaseDate, { upcoming: isUpcoming, tba: detail.tba, evidence });
   const score = isUpcoming
     ? 0
@@ -154,7 +156,6 @@ function mapRawgPreviewGame(args: {
       : score >= 65
         ? "WORTH IT"
         : "MIXED";
-  const steamAppId = extractSteamAppId(detail.stores, storeLinks) ?? undefined;
   const screenshotsList = screenshots.length > 0
     ? screenshots.map((item) => item.image).filter(Boolean)
     : (detail.short_screenshots ?? []).map((item) => item.image).filter(Boolean);
@@ -202,7 +203,7 @@ function mapRawgPreviewGame(args: {
     scoreSource: "rawg",
     enrichmentSources: ["rawg"],
     isProvisional: isUpcoming,
-    releaseStatus: isUpcoming ? "upcoming" : undefined,
+    releaseStatus: isEarlyAccess ? "early-access" : isUpcoming ? "upcoming" : undefined,
   };
 }
 
@@ -308,7 +309,7 @@ async function fetchGameRecord(args: {
   const needsReleaseEvidence = !hasKnownFullRelease(row) && (hasUnreleasedStatus(row) || row.release_status === 'early_access'
     || Boolean(reviewedTiming && hasEarlyAccessSignal(row))
     || Boolean(row.release_date && row.release_date > today));
-  const releaseEvidence = needsReleaseEvidence ? readReleaseTimings([identity]) : undefined;
+  const releaseEvidence = needsReleaseEvidence ? readReleaseTimings([identity]).catch(() => undefined) : undefined;
 
   let mobileListings: MobileStoreListing[] = [];
 
@@ -400,6 +401,7 @@ export function getGameDetailRawgIdFromHeaders(
 async function loadGameDetailUncached(args: {
   slug: string;
   rawgId?: number | null;
+  includePublishedFields: boolean;
 }): Promise<GameDetailLookupResult> {
   const requestedSlug = args.slug;
   const redirectSlug = GAME_DETAIL_SLUG_REDIRECTS[requestedSlug] ?? null;
@@ -415,7 +417,7 @@ async function loadGameDetailUncached(args: {
 
     if (record) {
       if (!isPublicSafeGame(record.row)) return missing;
-      const row = await readPublishedGameFields(record.row);
+      const row = args.includePublishedFields ? await readPublishedGameFields(record.row) : record.row;
       const game = withVerifiedMobileStoreUrls(mapGameRow(row), record.mobileListings);
       if (record.releaseTiming) game.releaseTiming = record.releaseTiming;
       return {
@@ -428,7 +430,7 @@ async function loadGameDetailUncached(args: {
         blockedRequestedSlug,
         redirectSlug,
         ...(row !== record.row && { publishedFields: true }),
-        ...((canRefreshPublishedIgdb(record.row) || canRefreshPublishedMetadata(record.row)) && { refreshableFields: true }),
+        ...(canRefreshPublishedGameFields(record.row) && { refreshableFields: true }),
       };
     }
   }
@@ -473,7 +475,7 @@ async function loadGameDetailUncached(args: {
     };
   }
 
-  const row = await readPublishedGameFields(record.row);
+  const row = args.includePublishedFields ? await readPublishedGameFields(record.row) : record.row;
   const game = withVerifiedMobileStoreUrls(mapGameRow(row), record.mobileListings);
   if (record.releaseTiming) game.releaseTiming = record.releaseTiming;
 
@@ -487,14 +489,15 @@ async function loadGameDetailUncached(args: {
     blockedRequestedSlug,
     redirectSlug,
     ...(row !== record.row && { publishedFields: true }),
-    ...((canRefreshPublishedIgdb(record.row) || canRefreshPublishedMetadata(record.row)) && { refreshableFields: true }),
+    ...(canRefreshPublishedGameFields(record.row) && { refreshableFields: true }),
   };
 }
 
 // Metadata and the page share one lookup per render, including cache misses.
-const memoizedGameDetail = cache((slug: string, rawgId?: number | null) => loadGameDetailUncached({ slug, rawgId }));
-export function loadGameDetail(args: { slug: string; rawgId?: number | null }) {
-  return memoizedGameDetail(args.slug, args.rawgId);
+const memoizedGameDetail = cache((slug: string, rawgId: number | null | undefined, includePublishedFields: boolean) =>
+  loadGameDetailUncached({ slug, rawgId, includePublishedFields }));
+export function loadGameDetail(args: { slug: string; rawgId?: number | null; includePublishedFields?: boolean }) {
+  return memoizedGameDetail(args.slug, args.rawgId, args.includePublishedFields ?? true);
 }
 
 export type RelatedGameTarget = Pick<Game,

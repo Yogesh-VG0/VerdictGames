@@ -1,4 +1,5 @@
 import type { GameRow } from "@/lib/supabase/types";
+import type { Game } from "@/lib/types";
 import { isPrimaryDiscoveryGame } from "@/lib/utils/discovery";
 import { hasUsableCardImage } from "@/lib/utils/mediaReadiness";
 import { dedupePublicCanonicalRows } from "@/lib/utils/publicCanonical";
@@ -6,15 +7,28 @@ import { isPublicSafeGame } from "@/lib/utils/publicSafety";
 import { confidenceWeightedScore, isSurfaceReady } from "@/lib/utils/quality";
 import { hasEarlyAccessSignal, hasKnownFullRelease, hasUnreleasedStatus } from "@/lib/utils/release-status";
 import { getFreshPlayerSignals, getPlayerGrowthEvidence, getPlayerGrowthRank } from "@/lib/utils/trending";
+import { isLegacySharedSteamListing } from "@/lib/utils/steam-identity.mjs";
 
 export const ESTABLISHED_STEAM_REVIEWS = 50_000;
 export const PLAYER_POPULARITY_MINIMUM = 750;
 export const PLAYER_MOMENTUM_LOOKBACK_MS = 7 * 86_400_000;
 
+export function getHomepagePopularityForDisplay(games: Game[], now = Date.now()): Game[] {
+  return games.filter(game => game.coverImage).slice(0, 20).flatMap(game => {
+    if (game.trendingReason !== "Trending Up" && game.trendingReason !== "Past Momentum") return [game];
+    const evidence = getPlayerGrowthEvidence({
+      slug: game.slug, steam_app_id: game.steamAppId,
+      players_updated_at: game.playersUpdatedAt ?? null,
+      current_players: game.currentPlayers ?? null, momentum: game.momentum ?? 0,
+    }, now);
+    return evidence ? [{ ...game, trendingReason: evidence === "fresh" ? "Trending Up" : "Past Momentum" }] : [];
+  });
+}
+
 const reasons = ["Trending Up", "Popular Now", "Past Momentum", "Established Popularity", "Editor's Pick"] as const;
 type Reason = typeof reasons[number];
 type Candidate = { row: GameRow; reason: Reason; evidence: number };
-type Exclusion = "release" | "publicSafety" | "artwork" | "readiness" | "evidence";
+type Exclusion = "release" | "publicSafety" | "artwork" | "readiness" | "evidence" | "duplicate";
 
 function classify(row: GameRow, now: number, today: string, stableOnly: boolean): Candidate | Exclusion {
   const release = row.release_date ?? "";
@@ -22,6 +36,7 @@ function classify(row: GameRow, now: number, today: string, stableOnly: boolean)
   if (!Number.isFinite(releaseTime) || new Date(releaseTime).toISOString().slice(0, 10) !== release || release > today
     || row.is_provisional || row.verdict_label === "COMING SOON" || hasUnreleasedStatus(row)) return "release";
   if (!isPublicSafeGame(row) || !isPrimaryDiscoveryGame(row)) return "publicSafety";
+  if (isLegacySharedSteamListing(row.slug, row.steam_app_id)) return "duplicate";
   if (!hasUsableCardImage(row)) return "artwork";
   if (!isSurfaceReady(row, "homepageRail")) return "readiness";
 
@@ -47,7 +62,7 @@ function classify(row: GameRow, now: number, today: string, stableOnly: boolean)
 
 export function selectHomepagePopularity(rows: GameRow[], limit: number, now: number, stableOnly = false) {
   const today = new Date(now).toISOString().slice(0, 10);
-  const exclusions: Record<Exclusion | "duplicate", number> = {
+  const exclusions: Record<Exclusion, number> = {
     release: 0, publicSafety: 0, artwork: 0, readiness: 0, evidence: 0, duplicate: 0,
   };
   const uniqueRows = new Map(rows.map(row => [row.id, row]));
@@ -57,7 +72,7 @@ export function selectHomepagePopularity(rows: GameRow[], limit: number, now: nu
     if (typeof candidate === "string") exclusions[candidate]++;
     else eligible.set(row.id, candidate);
   }
-  exclusions.duplicate = rows.length - uniqueRows.size;
+  exclusions.duplicate += rows.length - uniqueRows.size;
   const canonical = dedupePublicCanonicalRows([...eligible.values()].map(candidate => candidate.row), {
     query: "counter-strike 2",
     observedNow: now,

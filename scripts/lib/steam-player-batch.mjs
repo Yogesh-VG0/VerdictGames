@@ -1,4 +1,5 @@
 import { isFreshSlot, parseUtcMinute, recoveryPlayerSlots } from "../../ops/maintenance-cron/slots.mjs";
+import { legacySharedSteamSlugs } from "../../src/lib/utils/steam-identity.mjs";
 
 const PRIORITY_LIMIT = 12;
 const PRIORITY_POOL_LIMIT = 36;
@@ -72,7 +73,8 @@ export async function applySteamObservations(sql, updates, timestamp) {
           ORDER BY snap.recorded_at DESC LIMIT 1
         ), 0) ELSE 0 END
     FROM incoming
-    WHERE g.id = incoming.id AND (g.players_updated_at IS NULL OR g.players_updated_at < ${timestamp}::timestamptz)
+    WHERE g.id = incoming.id AND g.slug <> ALL(${legacySharedSteamSlugs}::text[])
+      AND (g.players_updated_at IS NULL OR g.players_updated_at < ${timestamp}::timestamptz)
     RETURNING g.id, g.current_players
   `;
 }
@@ -80,7 +82,8 @@ export async function applySteamObservations(sql, updates, timestamp) {
 export async function readSteamPlayerBatch(sql, { playersOnly = false, now = Date.now() } = {}) {
   const priorityPool = await sql`
     SELECT id, title, steam_app_id, players_updated_at, current_players FROM public.games
-    WHERE steam_app_id > 0 AND (trending IS TRUE OR is_featured_manual IS TRUE OR current_players >= 1000)
+    WHERE steam_app_id > 0 AND slug <> ALL(${legacySharedSteamSlugs}::text[])
+      AND (trending IS TRUE OR is_featured_manual IS TRUE OR current_players >= 1000)
     ORDER BY current_players DESC NULLS LAST, id
     LIMIT ${PRIORITY_POOL_LIMIT}
   `;
@@ -98,13 +101,13 @@ export async function readSteamPlayerBatch(sql, { playersOnly = false, now = Dat
   const priorityIds = selected.map(row => row.id);
   const rotating = await sql`
     SELECT id, title, steam_app_id, players_updated_at, current_players FROM public.games
-    WHERE steam_app_id > 0 AND id > ${cursor}::uuid AND id <> ALL(${priorityIds}::uuid[])
+    WHERE steam_app_id > 0 AND slug <> ALL(${legacySharedSteamSlugs}::text[]) AND id > ${cursor}::uuid AND id <> ALL(${priorityIds}::uuid[])
     ORDER BY id LIMIT ${ROTATION_LIMIT}
   `;
   const remaining = ROTATION_LIMIT - rotating.length;
   const wrapped = remaining > 0 && cursor !== EMPTY_CURSOR ? await sql`
     SELECT id, title, steam_app_id, players_updated_at, current_players FROM public.games
-    WHERE steam_app_id > 0 AND id <= ${cursor}::uuid AND id <> ALL(${priorityIds}::uuid[])
+    WHERE steam_app_id > 0 AND slug <> ALL(${legacySharedSteamSlugs}::text[]) AND id <= ${cursor}::uuid AND id <> ALL(${priorityIds}::uuid[])
     ORDER BY id LIMIT ${remaining}
   ` : [];
   const scannedRotation = [...rotating, ...wrapped];
@@ -120,7 +123,8 @@ export async function readLegacySteamPlayerBatch(sql, options = {}) {
   const limit = legacySteamRotationLimit(options);
   const priority = await sql`
     SELECT id, title, steam_app_id FROM public.games
-    WHERE steam_app_id > 0 AND (trending IS TRUE OR is_featured_manual IS TRUE OR current_players >= 1000)
+    WHERE steam_app_id > 0 AND slug <> ALL(${legacySharedSteamSlugs}::text[])
+      AND (trending IS TRUE OR is_featured_manual IS TRUE OR current_players >= 1000)
     ORDER BY current_players DESC NULLS LAST, id
     LIMIT ${PRIORITY_LIMIT}
   `;
@@ -133,13 +137,13 @@ export async function readLegacySteamPlayerBatch(sql, options = {}) {
   const priorityIds = priority.map(row => row.id);
   const rotating = await sql`
     SELECT id, title, steam_app_id FROM public.games
-    WHERE steam_app_id > 0 AND id > ${cursor}::uuid AND id <> ALL(${priorityIds}::uuid[])
+    WHERE steam_app_id > 0 AND slug <> ALL(${legacySharedSteamSlugs}::text[]) AND id > ${cursor}::uuid AND id <> ALL(${priorityIds}::uuid[])
     ORDER BY id LIMIT ${limit}
   `;
   const remaining = limit - rotating.length;
   const wrapped = remaining > 0 && cursor !== EMPTY_CURSOR ? await sql`
     SELECT id, title, steam_app_id FROM public.games
-    WHERE steam_app_id > 0 AND id <= ${cursor}::uuid AND id <> ALL(${priorityIds}::uuid[])
+    WHERE steam_app_id > 0 AND slug <> ALL(${legacySharedSteamSlugs}::text[]) AND id <= ${cursor}::uuid AND id <> ALL(${priorityIds}::uuid[])
     ORDER BY id LIMIT ${remaining}
   ` : [];
   return {

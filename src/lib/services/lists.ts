@@ -10,10 +10,11 @@ import { dedupePublicCanonicalRows } from '@/lib/utils/publicCanonical';
 import { isPublicSafeGame } from '@/lib/utils/publicSafety';
 import { coalesceCatalogueRead } from '@/lib/db/cached-catalogue';
 import { hasUsableCardImage } from '@/lib/utils/mediaReadiness';
+import { GAME_CARD_COLUMNS_WITH_DESC } from '@/lib/db/columns';
 
 export const LIST_PAGE_SIZE = 24;
 export interface ListSummaries { items: GameListSummary[]; hasNext: boolean; page: number }
-const gameColumns = 'id,slug,title,cover_image,header_image,description,genres,tags,platforms,score,verdict_score,review_count,confidence,steam_total_count,critic_source_count,critic_score,community_score,release_date,release_status,is_provisional,verdict_label,steam_app_id,franchise,developer,publisher,hltb_main,rawg_id,igdb_id';
+export const CURATED_GAME_COLUMNS = GAME_CARD_COLUMNS_WITH_DESC + ',hltb_main,rawg_id,igdb_id,franchise';
 
 export async function readListSummaries(client: SupabaseClient<Database>, page: number, ownerId?: string, privateScope = false, kind = 'all'): Promise<ListSummaries> {
   let query = client.from('lists').select('id,slug,title,description,preview_text,cover_image,curated_by,created_at,tags,owner_id,is_public,is_system_managed,last_seeded_at');
@@ -39,10 +40,12 @@ export async function readListSummaries(client: SupabaseClient<Database>, page: 
   const games = new Map<string, GameRow>();
   for (let index = 0; index < gameIds.length; index += 200) {
     const results=await Promise.all([index,index+100].filter(start=>start<gameIds.length).map(start=>
-      client.from('games').select(gameColumns).in('id',gameIds.slice(start,start+100)).abortSignal(AbortSignal.timeout(5000))));
+      client.from('games').select(CURATED_GAME_COLUMNS).in('id',gameIds.slice(start,start+100)).abortSignal(AbortSignal.timeout(5000))));
     for(const result of results) {
       if (result.error) throw result.error;
-      for (const row of result.data || []) if (isPublicSafeGame(row) && hasUsableCardImage(row)) games.set(row.id, row as unknown as GameRow);
+      for (const row of (result.data ?? []) as unknown as GameRow[]) {
+        if (isPublicSafeGame(row) && hasUsableCardImage(row)) games.set(row.id, row);
+      }
     }
   }
   const annualListIds = new Set(lists.filter(isAnnualEditorialList).map(list => list.id));
@@ -55,7 +58,7 @@ export async function readListSummaries(client: SupabaseClient<Database>, page: 
     if (!privateScope && list.is_system_managed && !list.owner_id && visible.length === 0) return [];
     if (!privateScope && annualListIds.has(list.id) && visible.length < ANNUAL_LIST_TARGET) return [];
     return [{
-      id: list.id, slug: list.slug, title: editorialListTitle(list), description: list.preview_text || list.description,
+      id: list.id, slug: list.slug, title: editorialListTitle(list, visible.length), description: list.preview_text || list.description,
       coverImage: list.is_system_managed ? visible[0]?.cover_image || '' : list.cover_image || '', gameCount: visible.length,
       games: visible.filter(row => row.cover_image).slice(0, 4).map(row => ({ id: row.id, slug: row.slug, title: row.title, coverImage: row.cover_image })),
       curatedBy: list.curated_by, createdAt: list.created_at, tags: list.tags || [], ownerId: list.owner_id || undefined,
@@ -71,7 +74,7 @@ const readCachedPublicListSummaries = unstable_cache((page: number, ownerId: str
   page === 1 && !ownerId && kind === 'all'
     ? readPublicOverview()
     : readListSummaries(getPublicSupabase(), page, ownerId ?? undefined, false, kind),
-['public-list-summaries-v7'], { revalidate: 300, tags: ['public-lists'] });
+['public-list-summaries-v8'], { revalidate: 300, tags: ['public-lists'] });
 
 // Normalize defaults before building the key: SSR(1) and API(1,undefined,'all')
 // must not create independent entries and duplicate catalogue refreshes.

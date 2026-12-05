@@ -22,8 +22,11 @@ export function hasRecentHeroActivity(row: Pick<GameRow, 'players_updated_at'>, 
 export function getHeroSummary(game:SpotlightGame):string {
   const description=game.description?.trim();
   const staleEarlyAccessLead = game.releaseStatus === 'early-access' && /\bis an upcoming\b/i.test(description?.slice(0, 120) ?? '');
-  if(description && description.length>20 && !staleEarlyAccessLead && !/is an exceptional|is a solid|has moments of brilliance|struggles to deliver/i.test(description)) {
-    return description.slice(0,200)+(description.length>200?'…':'');
+  const staleLaunchCopy = game.releaseStatus === 'released' && /\b(upcoming|will (?:be released|launch|release)|scheduled to (?:be released|launch|release)|(?:full|1\.0) release (?:is (?:scheduled|planned|set)|will))\b/i.test(description ?? '');
+  const summary = staleLaunchCopy ? description?.split(/(?<=[.!?])\s+/).find(sentence => sentence.length > 40
+    && !/\b(upcoming|scheduled|planned|set to|will (?:be released|launch|release)|early access)\b/i.test(sentence)) : description;
+  if(summary && summary.length>20 && !staleEarlyAccessLead && !/is an exceptional|is a solid|has moments of brilliance|struggles to deliver/i.test(summary)) {
+    return summary.slice(0,200)+(summary.length>200?'…':'');
   }
   if (game.releaseStatus === 'early-access') return 'Available in Early Access. The full release is still ahead.';
   if(game.isProvisional || game.verdictLabel==='COMING SOON') {

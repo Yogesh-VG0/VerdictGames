@@ -3,7 +3,7 @@ import type { Game, GXCalendarGame } from "@/lib/types";
 import { dedupeGXCalendarGames, mergeCalendarGames, shouldHideGXCalendarEntry } from "../gx-calendar";
 
 describe('non-game advertising', () => {
-  it.each(['ROG: Black Friday ASUS OLED campaign', 'ROG: ProArt Masters Talks'])('hides the observed campaign %s', title => {
+  it.each(['ROG: Black Friday ASUS OLED campaign', 'ROG: ProArt Masters Talks', 'World of Tanks – Holiday Ops 2027'])('hides the observed campaign %s', title => {
     expect(shouldHideGXCalendarEntry(createGXCalendarGame({ title }))).toBe(true);
   });
   it('recognizes vendor event destinations and explicit advertising tags', () => {

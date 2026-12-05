@@ -3,7 +3,7 @@ import type { Game, GameCardData } from "@/lib/types";
 export type SpotlightGame = Pick<Game,
   "id" | "slug" | "title" | "headerImage" | "heroArtworkFallback" | "heroArtworkMobileFocalPoint" |
   "description" | "verdictSummary" | "score" | "confidence" | "verdictLabel" | "releaseStatus" |
-  "releaseDate" | "isProvisional" | "platforms" | "genres" | "hltbMain" | "trailerUrl" |
+  "releaseDate" | "originalEarlyAccessDay" | "isProvisional" | "platforms" | "genres" | "hltbMain" | "trailerUrl" |
   "currentPlayers" | "playersUpdatedAt" | "spotlightReason" | "isFeaturedManual" | "featured" |
   "priceCurrent" | "priceLowest" | "isFree">;
 
@@ -20,11 +20,11 @@ export function toHomepageCard(game: Game): GameCardData {
 
 export function toSpotlightGame(game: Game): SpotlightGame {
   const { id, slug, title, headerImage, heroArtworkFallback, heroArtworkMobileFocalPoint, description,
-    verdictSummary, score, confidence, verdictLabel, releaseStatus, releaseDate, isProvisional,
+    verdictSummary, score, confidence, verdictLabel, releaseStatus, releaseDate, originalEarlyAccessDay, isProvisional,
     platforms, genres, hltbMain, trailerUrl, currentPlayers, playersUpdatedAt, spotlightReason,
     isFeaturedManual, featured, priceCurrent, priceLowest, isFree } = game;
   return { id, slug, title, headerImage, heroArtworkFallback, heroArtworkMobileFocalPoint, description,
-    verdictSummary, score, confidence, verdictLabel, releaseStatus, releaseDate, isProvisional,
+    verdictSummary, score, confidence, verdictLabel, releaseStatus, releaseDate, originalEarlyAccessDay, isProvisional,
     platforms, genres, hltbMain, trailerUrl, currentPlayers, playersUpdatedAt, spotlightReason,
     isFeaturedManual, featured, priceCurrent, priceLowest, isFree };
 }

@@ -17,6 +17,8 @@ import {hasUnreleasedStatus,hasKnownFullRelease} from '../utils/release-status';
 import {getPlayerGrowthEvidence} from '../utils/trending';
 import { resolveReleaseTiming } from '../utils/release-timing';
 import { steamReviewSummaryForApp } from '../external/steam-review-summary.mjs';
+import { isLegacySharedSteamListing } from '../utils/steam-identity.mjs';
+import { getReviewedReleaseTiming, reviewedOriginalEarlyAccessDay } from '../utils/reviewed-release-timing';
 
 /**
  * Regenerate verdict summary from display score + title + genres.
@@ -131,8 +133,10 @@ export function mapGameRow(row: GameRow): Game {
 
 /** Use a single observation clock when projecting a public snapshot. */
 export function mapGameRowAt(row: GameRow, observedNow: number): Game {
+  const sharedLegacy = isLegacySharedSteamListing(row.slug, row.steam_app_id);
   const flagProvisional = (row as GameRow & { is_provisional?: boolean }).is_provisional ?? false;
   const releaseStatus = row.release_status?.toLowerCase().replace(/_/g,'-') || undefined;
+  const originalEarlyAccessDay = reviewedOriginalEarlyAccessDay(row.slug, row.steam_app_id, row.release_date);
 
   /* Stubs may set verdict_label to COMING SOON without is_provisional (e.g. migration 008 not applied). */
   const rowVerdict = row.verdict_label as VerdictLabel | undefined;
@@ -232,9 +236,11 @@ export function mapGameRowAt(row: GameRow, observedNow: number): Game {
     developer: row.developer,
     publisher: row.publisher,
     releaseDate: row.release_date ?? "",
-    ...(!hasKnownFullRelease(row) && (isFutureRelease || explicitlyUnreleased) ? { releaseTiming: resolveReleaseTiming(row.release_date, {
+    ...(originalEarlyAccessDay && { originalEarlyAccessDay }),
+    ...(!hasKnownFullRelease(row) && (isFutureRelease || explicitlyUnreleased || releaseStatus === 'early-access') ? { releaseTiming: resolveReleaseTiming(row.release_date, {
       upcoming: true,
-      tba: row.release_status === 'tba',
+      tba: row.release_status === 'tba' || releaseStatus === 'early-access' && !isFutureRelease,
+      evidence: getReviewedReleaseTiming(row.rawg_id, row.release_date),
     }) } : {}),
     description,
     score,
@@ -261,9 +267,9 @@ export function mapGameRowAt(row: GameRow, observedNow: number): Game {
     priceLowest: row.price_lowest ?? undefined,
     priceDealUrl: row.price_deal_url ?? undefined,
     isFree: row.is_free ?? undefined,
-    currentPlayers: row.current_players ?? undefined,
-    peakPlayers24h: row.peak_players_24h ?? undefined,
-    playersUpdatedAt: row.players_updated_at ?? undefined,
+    currentPlayers: sharedLegacy ? undefined : row.current_players ?? undefined,
+    peakPlayers24h: sharedLegacy ? undefined : row.peak_players_24h ?? undefined,
+    playersUpdatedAt: sharedLegacy ? undefined : row.players_updated_at ?? undefined,
     trailerUrl: row.trailer_url ?? undefined,
     trailerThumbnail: row.trailer_thumbnail ?? undefined,
     igdbRating: row.igdb_rating ?? undefined,
@@ -295,7 +301,7 @@ export function mapGameRowAt(row: GameRow, observedNow: number): Game {
     trendingReason: computeTrendingReason(row, verdictLabel, observedNow),
 
     // Momentum
-    momentum: row.momentum ?? undefined,
+    momentum: sharedLegacy ? undefined : row.momentum ?? undefined,
 
     // Provisional/upcoming (COMING SOON label alone counts — see effectiveProvisional)
     isProvisional: effectiveProvisional,
