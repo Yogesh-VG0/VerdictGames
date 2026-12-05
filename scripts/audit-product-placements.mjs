@@ -3,13 +3,15 @@ import { join, relative, sep } from 'node:path';
 import { createHash } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
 import { isPremiumHeroArtwork, isSteamPortraitArtwork } from '../src/lib/utils/artwork-policy.mjs';
-import { editorialExclusion } from '../src/lib/utils/editorial-eligibility.mjs';
+import { editorialExclusion, hasEditorialContract } from '../src/lib/utils/editorial-eligibility.mjs';
 import { GAME_DETAIL_SLUG_REDIRECTS } from '../src/lib/utils/game-slug-redirects.mjs';
+import { isLegacySharedSteamListing } from '../src/lib/utils/steam-identity.mjs';
 
-const [input, snapshot, output] = process.argv.slice(2);
+const [input, snapshot, output, evidencePath] = process.argv.slice(2);
 if (!input || !snapshot || !output) throw new Error('Supply a surface capture, projected D1 snapshot, and output directory.');
 await mkdir(output, { recursive: true });
 const json = async path => JSON.parse(await readFile(path, 'utf8'));
+const providerEvidence = evidencePath ? await json(evidencePath) : {};
 const fields = await json(join(snapshot, 'columns.json'));
 const receipt = await json(join(input, 'capture.json'));
 const sitemap = await readFile(join(input, 'sitemap-catalogue.xml'), 'utf8');
@@ -42,15 +44,63 @@ function artworkRole(url, steamId) {
 }
 
 const artwork = new Map();
+function artworkKey(value) {
+  const url = new URL(value);
+  const path = url.pathname.replace(/\/t_[a-z0-9_]+\//i, '/').replace(/\.[^.]+$/, '');
+  return url.hostname + path;
+}
 try {
   for (const item of await json(join(input, '..', 'art-sources', 'sizes.json'))) {
-    if (item.width && item.height) artwork.set(new URL(item.url).pathname.split('/').at(-1).replace(/\.[^.]+$/, ''),
+    if (item.width && item.height) artwork.set(artworkKey(item.url),
       { nativeWidth: item.width, nativeHeight: item.height });
   }
 } catch { /* Native dimensions are optional evidence. */ }
 
 const validId = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
 const today = receipt.date;
+const dayMs = 86_400_000;
+const normalizeTitle = value => String(value ?? '').normalize('NFKD').toLowerCase().replace(/[^a-z0-9]/g, '');
+const normalizeCompany = value => normalizeTitle(value).replace(/(?:inc|ltd|llc|limited|entertainment|studios?)$/, '');
+const result = (outcome, reason) => ({ outcome, reason });
+const missing = reason => result('unverified', reason);
+const gate = (passed, reason) => result(passed ? 'pass' : 'fail', reason);
+
+function eligibilityFor(surface, item, row, date) {
+  if (surface.startsWith('curated:')) {
+    const curated = surface.slice(8);
+    if (!row || !hasEditorialContract(curated)) return missing('Editorial purpose or source fields are unavailable');
+    const reason = editorialExclusion(curated, { ...row, cover_image: item.coverImage ?? row.cover_image }, today);
+    if (!reason) return gate(true, 'Captured metadata satisfies the managed-list contract');
+    if (reason === 'reviewed thematic mismatch' || reason === 'supplemental content or software' || reason.includes('release window')) return gate(false, reason);
+    return missing(reason + '; capture omits some editorial and provenance fields');
+  }
+  if (surface === 'homepage:hero') return row ? gate(!row.is_provisional || item.spotlightReason === 'Early Access', 'Canonical hero identity and lifecycle') : missing('No canonical catalogue record');
+  if (surface === 'homepage:newReleases') {
+    const age = Math.floor((Date.parse(today) - Date.parse(date)) / dayMs);
+    return Number.isFinite(age) ? gate(age >= 0 && age <= 90 && !row?.is_provisional, 'Released within 90 days') : missing('Release evidence missing');
+  }
+  if (surface === 'activity-popular' || surface === 'browse-trending' || surface === 'activity-past') {
+    const age = Date.parse(receipt.capturedAt ?? today) - Date.parse(item.playersUpdatedAt ?? row?.players_updated_at);
+    if (!Number.isFinite(age) || age < 0) return missing('Comparable activity timestamp missing');
+    if (surface === 'activity-popular') return gate((item.currentPlayers ?? row?.current_players) > 0, 'Verified observation and positive player count in the capture');
+    return typeof item.momentum === 'number' ? gate(item.momentum > 0, 'Positive growth evidence present') : missing('Raw growth evidence missing');
+  }
+  if (surface === 'free') {
+    const appId = Number(item.url?.match(/^https:\/\/store\.steampowered\.com\/app\/(\d+)\//)?.[1]);
+    const proof = providerEvidence['steam:' + appId]?.data;
+    return proof?.steam_appid === appId && proof.type === 'game' ? gate(proof.is_free === true, 'Exact Steam storefront evidence') : missing('Same-identity current base-game entitlement unavailable');
+  }
+  if (surface === 'deals') return item.price != null && item.originalPrice > item.price && item.currency
+    ? gate(true, 'Comparable prices in captured feed') : missing('No matched price pair; store listing only');
+  if (surface === 'explore-anticipated' || surface === 'browse-upcoming') {
+    if (item.earlyAccess || item.tba || (!date && item.releaseTiming)) return gate(true, 'Upcoming or future milestone represented separately');
+    return date ? gate(date.slice(0, 10) >= today, 'Release is on or after the capture date') : missing('Release window missing');
+  }
+  if (surface === 'browse-newest' || surface === 'explore-recent') {
+    return date && date.slice(0, 10) <= today && !row?.is_provisional ? gate(true, 'Captured date and release flags are compatible') : missing('Release evidence needs confirmation');
+  }
+  return missing('Capture does not contain the full eligibility inputs');
+}
 const review = [];
 const providerOwners = new Map();
 for (const slug of canonicalSlugs) {
@@ -85,7 +135,7 @@ function append(surface, records, contract) {
     const image = item.headerImage && surface === 'homepage:hero' ? item.headerImage
       : item.landscapeImage ?? item.coverImage ?? item.cover ?? item.image ?? row?.cover_image;
     const source = typeof image === 'string' && https(image) ? new URL(image).hostname : null;
-    const art = source && artwork.get(new URL(image).pathname.split('/').at(-1).replace(/\.[^.]+$/, ''));
+    const art = source && artwork.get(artworkKey(image));
     const steam = item.steamAppId ?? row?.steam_app_id;
     const issues = [];
     if (!(item.title ?? item.name)?.trim()) issues.push('Missing title');
@@ -111,6 +161,33 @@ function append(surface, records, contract) {
       ...(surface.startsWith('curated:') ? ['Thematic suitability requires independent editorial evidence'] : []),
       ...(['deals', 'free', 'subscriptions'].includes(surface) ? ['Live store entitlement and availability require publisher readback'] : []),
     ];
+    const published = providerEvidence['steam:' + steam]?.data;
+    const exactProvider = row && published && published.steam_appid === steam &&
+      normalizeTitle(published.name) === normalizeTitle(row.title) && published.developers?.some(name =>
+        normalizeCompany(name) && normalizeCompany(name) === normalizeCompany(row.developer));
+    const identityIssue = identity && row && identity !== row.id;
+    const priorItem = index > 0 ? records[index - 1].game ?? records[index - 1] : null;
+    let ranking = missing('Independent comparison of ordering inputs unavailable');
+    if (surface === 'activity-popular' && Number.isFinite(item.currentPlayers)) {
+      ranking = gate(!priorItem || Number.isFinite(priorItem.currentPlayers) && priorItem.currentPlayers >= item.currentPlayers, 'Descending captured player count');
+    } else if (surface.startsWith('explore-all-time') && Number.isInteger(item.rank)) {
+      ranking = gate(!priorItem || Number.isInteger(priorItem.rank) && priorItem.rank < item.rank, 'Absolute ranks increase within this page');
+    }
+    const dimensions = {
+      structural: gate(!issues.some(issue => ['Missing title', 'Canonical game URL absent from sitemap', 'Duplicate slug in captured selection', 'Invalid destination'].includes(issue)), 'Record shape, destination, and within-selection uniqueness'),
+      identity: identityIssue ? gate(false, 'Captured UUID differs from D1')
+        : row && isLegacySharedSteamListing(row.slug, steam) ? gate(false, 'Steam app is shared with another identity; current provider evidence is fenced')
+          : exactProvider ? gate(true, 'Exact Steam title, app ID and developer independently matched')
+            : missing(row ? 'Catalogue match only; provider edition not independently established' : 'No matched catalogue row'),
+      eligibility: eligibilityFor(surface, item, row, date),
+      ranking,
+      artwork: surface === 'homepage:hero' && artworkRole(image, steam) !== 'promotional source' ? gate(false, 'Hero source does not meet promotional role')
+        : art ? gate(art.nativeWidth > 0 && art.nativeHeight > 0, 'Native dimensions measured for this exact asset') : missing('Native asset dimensions unavailable'),
+      factual: exactProvider && published.release?.date && date &&
+        new Date(published.release.date).toString() !== 'Invalid Date' &&
+        new Date(published.release.date).toISOString().slice(0, 10) === date.slice(0, 10)
+        ? gate(true, 'Exact Steam title and released date agree for this edition') : missing('Independent source confirmation is incomplete for this placement'),
+    };
     placements.push({
       surface, position: index + 1, rank: item.rank ?? null, uuid: identity ?? row?.id ?? null, slug: slug ?? null,
       title: item.title ?? item.name, reason, release: { date, timing: item.releaseTiming ?? null, status: item.releaseStatus ?? row?.release_status },
@@ -120,7 +197,7 @@ function append(surface, records, contract) {
       activity: { players: item.currentPlayers ?? row?.current_players, momentum: item.momentum ?? row?.momentum,
         observedAt: item.playersUpdatedAt ?? row?.players_updated_at },
       artwork: { url: image, source, role: artworkRole(image, steam), ...art },
-      destination: url, outcome: issues.length ? 'fail' : uncertainty.length ? 'unverified' : 'pass', issues, uncertainty,
+      destination: url, dimensions, issues, uncertainty,
     });
   }
 }
@@ -205,14 +282,40 @@ for (const platform of ['PC', 'PlayStation 5', 'Android']) for (const genre of [
 }
 db.close();
 const lines = rows => rows.map(row => JSON.stringify(row)).join('\n') + '\n';
+const sharedProviders = [...providerOwners].filter(([, owners]) => owners.length > 1);
+const identityGroups = sharedProviders.map(([provider, slugs]) => {
+  const [kind, id] = provider.split(':');
+  const owners = slugs.map(slug => catalogue.get(slug));
+  const proof = kind === 'steam_app_id' ? providerEvidence['steam:' + id] : null;
+  const titles = owners.map(row => normalizeTitle(row.title));
+  const developers = owners.map(row => normalizeCompany(row.developer));
+  const sameTitle = titles.every(title => title === titles[0]);
+  const sameDeveloper = developers[0] && developers.every(developer => developer === developers[0]);
+  const stores = [...new Set(owners.map(row => row.steam_app_id).filter(Boolean))];
+  const fenced = owners.filter(row => isLegacySharedSteamListing(row.slug, row.steam_app_id) && kind === 'steam_app_id');
+  let status = 'needs-provider-evidence';
+  if (fenced.length) status = 'confirmed-shared-app-quarantine';
+  else if (!sameDeveloper && !sameTitle && stores.length > 1) status = 'conflicting-title-and-studio';
+  else if (sameTitle && sameDeveloper) status = 'likely-title-variant';
+  else if (sameDeveloper || titles.some((title, i) => titles.some((other, j) => j !== i && title.startsWith(other)))) {
+    status = 'related-editions-need-confirmation';
+  }
+  return { provider, status, owners: owners.map(({ slug, title, developer, publisher, release_date, steam_app_id }) =>
+    ({ slug, title, developer, publisher, release_date, steam_app_id })),
+    fenced: fenced.map(row => row.slug),
+    storefront: proof?.data?.steam_appid === Number(id) ? { url: proof.url, title: proof.data.name, release: proof.data.release?.date } : null };
+});
 const summary = {
   catalogueRecords: catalogue.size, eligibleSitemapSlugs: canonicalSlugs.size,
   structuralPasses: review.filter(row => row.outcome === 'pass').length,
   placementRows: placements.length, distinctRoutes: routeInventory.length, filterCases: cases.size,
   filterParityFailures: [...cases.values()].filter(entry => !entry.independentlyMatched).length,
-  placementOutcomes: Object.fromEntries(['pass', 'fail', 'unverified'].map(result => [result, placements.filter(row => row.outcome === result).length])),
+  placementOutcomes: Object.fromEntries(Object.keys(placements[0]?.dimensions ?? {}).map(axis => [axis,
+    Object.fromEntries(['pass', 'fail', 'unverified'].map(outcome => [outcome, placements.filter(row => row.dimensions[axis].outcome === outcome).length]))])),
   missingCaptures: receipt.receipts.filter(item => item.status !== 200),
-  sharedProviders: [...providerOwners].filter(([, owners]) => owners.length > 1),
+  sharedProviders,
+  identityGroupOutcomes: Object.fromEntries([...new Set(identityGroups.map(row => row.status))]
+    .map(status => [status, identityGroups.filter(row => row.status === status).length])),
   aliases: Object.entries(GAME_DETAIL_SLUG_REDIRECTS).map(([alias, target]) => ({ alias, target, targetAdmitted: canonicalSlugs.has(target), collision: canonicalSlugs.has(alias) })),
 };
 await Promise.all([
@@ -220,6 +323,7 @@ await Promise.all([
   writeFile(join(output, 'routes.json'), JSON.stringify(routeInventory, null, 2)),
   writeFile(join(output, 'catalogue.ndjson'), lines(review)),
   writeFile(join(output, 'placements.ndjson'), lines(placements)),
+  writeFile(join(output, 'provider-identities.ndjson'), lines(identityGroups)),
   writeFile(join(output, 'offline-filter-parity.ndjson'), lines([...cases.values()])),
 ]);
 console.log(JSON.stringify({ ...summary, sharedProviders: summary.sharedProviders.length, aliases: summary.aliases.length }));

@@ -7,12 +7,13 @@ import { useQuery } from "@tanstack/react-query";
 import { motion, AnimatePresence } from "framer-motion";
 import { getRawgList, type RawgListGameItem, type RawgListType, type RawgListResponse } from "@/lib/api";
 import SortDropdown from '@/components/ui/SortDropdown';
-import PlatformIcon from "@/components/ui/PlatformIcon";
+import { PlatformMarks } from "@/components/ui/PlatformIcon";
+import RawgInterest from "@/components/RawgInterest";
 import CatalogueCardArtwork, { CatalogueCardSkeleton } from "@/components/CatalogueCardArtwork";
 import { catalogueGameHref, upcomingGameHref } from "@/lib/utils/artwork";
 import CatalogueCardDestination from "@/components/CatalogueCardDestination";
 import { EXPLORE_GENRES, EXPLORE_MAX_PAGE, EXPLORE_PAGE_SIZE, EXPLORE_PLATFORMS, exploreFilterKey, exploreSortOptions, parseExploreFilters } from "@/lib/utils/explore-filters";
-import { Flame, Trophy, Clock, Star, Gamepad2, Users, TrendingUp } from "lucide-react";
+import { Flame, Trophy, Clock, Star, Gamepad2, TrendingUp } from "lucide-react";
 import Pagination from "@/components/ui/Pagination";
 import { cn } from "@/lib/utils";
 import { formatReleaseTiming } from '@/lib/utils/release-timing';
@@ -32,73 +33,39 @@ function formatNumber(n: number): string {
   return String(n);
 }
 
-/** Map RAWG platform names to our PlatformIcon-compatible names */
-function mapPlatform(name: string): string | null {
-  const n = name.toLowerCase();
-  if (n.includes("pc")) return "PC";
-  if (n.includes("playstation 5")) return "PlayStation 5";
-  if (n.includes("playstation 4")) return "PlayStation 4";
-  if (n.includes("xbox series")) return "Xbox Series X|S";
-  if (n.includes("xbox one")) return "Xbox One";
-  if (n.includes("switch 2")) return "Nintendo Switch 2";
-  if (n.includes("switch")) return "Nintendo Switch";
-  if (n.includes("android")) return "Android";
-  if (n.includes("ios")) return "iOS";
-  if (n.includes("linux")) return "Linux";
-  if (n.includes("macos") || n.includes("macintosh")) return "macOS";
-  return null;
-}
-
 function GameCard({ game, rank, priority = false, showRating = true }: { game: RawgListGameItem; rank?: number; priority?: boolean; showRating?: boolean }) {
-  const platforms = game.platforms.map(mapPlatform).filter(Boolean) as string[];
-  // Dedupe
-  const uniquePlatforms = [...new Set(platforms)].slice(0, 4);
-
   return (
+    <article className="signal-card relative flex flex-col overflow-hidden rounded-2xl border border-border bg-surface hover:border-border-hover">
     <CatalogueCardDestination
       href={showRating ? catalogueGameHref(game) : upcomingGameHref(game)}
       prefetch={false}
-      className="group signal-card relative flex flex-col rounded-2xl border border-border bg-surface overflow-hidden hover:border-border-hover focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent"
+      className="group flex flex-1 flex-col focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent"
     >
       <div className="relative">
         <CatalogueCardArtwork image={game.landscapeImage ?? game.image} imageKind={game.landscapeImageKind ?? game.imageKind}
           layout="landscape" priority={priority} sizes="(max-width: 639px) 48vw, (max-width: 767px) 33vw, (max-width: 1279px) 25vw, 280px" />
         {rank != null && <span className="absolute top-2 left-2 rounded-lg border border-white/10 bg-black/75 px-2 py-1 text-xs font-bold text-white">#{rank}</span>}
       </div>
-      <div className="flex flex-1 flex-col gap-2 p-3 sm:gap-2.5 sm:p-4">
-        <h3 className="line-clamp-2 min-h-10 break-words text-sm font-semibold leading-5 text-foreground sm:text-base" title={game.name}>{game.name}</h3>
+      <div className="flex flex-1 flex-col gap-1.5 p-3">
+        <h3 className="line-clamp-2 break-words text-sm font-semibold leading-5 text-foreground sm:text-base" title={game.name}>{game.name}</h3>
         <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs leading-4">
           <p className="font-medium tabular-nums text-secondary">
             {game.releaseTiming ? `${game.earlyAccessLaunch ? 'Early Access starts · ' : game.earlyAccess && game.releaseTiming.precision !== 'tba' ? 'Full release · ' : ''}${formatReleaseTiming(game.releaseTiming)}`
               : game.tba ? 'TBA' : game.releaseWindow ?? game.released?.slice(0, 4)}
           </p>
-          {game.earlyAccess && <span className="rounded-md bg-accent/10 px-1.5 py-0.5 font-medium text-accent">Playable in Early Access</span>}
+          {game.earlyAccess && <span className="rounded-md bg-accent/10 px-1.5 py-0.5 font-medium text-accent">Early Access</span>}
         </div>
         {game.genres.length > 0 && <p className="truncate text-xs text-secondary">{game.genres.slice(0, 2).join(' · ')}</p>}
         <div className="flex min-w-0 flex-wrap content-start items-center gap-x-2 gap-y-1 text-[11px] text-secondary">
-          {!showRating && game.added > 0 && (
-            <span className="flex items-center gap-1" title="RAWG library additions">
-              <Users aria-hidden="true" className="w-3 h-3 text-tertiary" />
-              {formatNumber(game.added)} <span>RAWG adds</span>
-            </span>
-          )}
           {game.metricSource === 'catalogue' && game.ratingsCount > 0 && <span title="Catalogue review count">{formatNumber(game.ratingsCount)} reviews</span>}
           {game.metricSource === 'catalogue' && Boolean(game.verdictScore) && <span className="font-semibold text-accent" title="Stored Verdict Score">{Math.round(game.verdictScore!)} / 100</span>}
           {showRating && game.metricSource === 'rawg' && game.ratingsCount > 0 && <><span className="whitespace-nowrap font-semibold text-accent" title="RAWG community rating">{game.rating.toFixed(2)} / 5</span><span className="whitespace-nowrap">{formatNumber(game.ratingsCount)} ratings</span></>}
-          {!showRating && game.toplay > 0 && (
-            <span className="flex items-center gap-1" title="RAWG users who marked this as want to play">
-              <Clock aria-hidden="true" className="w-3 h-3 text-tertiary" />
-              {formatNumber(game.toplay)}<span> want to play</span>
-            </span>
-          )}
         </div>
-        <div className="mt-auto flex min-h-6 items-center gap-2 pt-1">
-            {uniquePlatforms.map((p) => (
-              <PlatformIcon key={p} platform={p} size={14} className="text-secondary" />
-            ))}
-        </div>
+        <PlatformMarks platforms={game.platforms} limit={4} className="text-secondary" />
       </div>
     </CatalogueCardDestination>
+    {!showRating && <RawgInterest added={game.added} toplay={game.toplay} className="border-t border-border px-2.5" />}
+    </article>
   );
 }
 

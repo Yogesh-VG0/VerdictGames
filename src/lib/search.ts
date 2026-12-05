@@ -9,6 +9,7 @@ export const ACTIVITY_MODES = [
   { key: 'editorial', label: "Editor's Pick", description: 'Editorial selections.' },
 ] as const;
 export type ActivityMode = typeof ACTIVITY_MODES[number]['key'];
+export const SITE_SEARCH_EVENT = 'verdict:site-search';
 
 export const SEARCH_GENRE_OPTIONS = [
   "Action", "Action RPG", "Adventure", "Battle Royale", "Card Game",

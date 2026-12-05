@@ -1,11 +1,12 @@
-import { BookmarkPlus, Clock, Rocket } from "lucide-react";
+import { Rocket } from "lucide-react";
 import FadeInSection from "@/components/FadeInSection";
 import HorizontalScroll from "@/components/HorizontalScroll";
 import SectionHeader from "@/components/SectionHeader";
 import CatalogueCardArtwork from "@/components/CatalogueCardArtwork";
 import { upcomingGameHref } from "@/lib/utils/artwork";
 import CatalogueCardDestination from "@/components/CatalogueCardDestination";
-import { formatNumber } from "@/lib/utils";
+import RawgInterest from "@/components/RawgInterest";
+import { PlatformMarks } from "@/components/ui/PlatformIcon";
 import { formatReleaseTiming, resolveReleaseTiming } from "@/lib/utils/release-timing";
 import type { HomepageAnticipatedGame } from "@/lib/services/homepage";
 
@@ -32,22 +33,22 @@ export default function HomepageMostAnticipatedSection({ games }: HomepageMostAn
             {games.map((game) => {
               const timing = game.releaseTiming ?? resolveReleaseTiming(game.released, { upcoming: true, tba: game.tba });
               return (
-                <CatalogueCardDestination key={game.slug} href={upcomingGameHref(game)}
-                  className="group flex w-60 shrink-0 snap-start flex-col overflow-hidden rounded-2xl border border-border bg-surface transition-colors hover:border-border-hover focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent sm:w-72 lg:w-80">
+                <article key={game.slug} className="group flex w-60 shrink-0 snap-start flex-col overflow-hidden rounded-2xl border border-border bg-surface hover:border-border-hover sm:w-72 lg:w-80">
+                <CatalogueCardDestination href={upcomingGameHref(game)}
+                  className="flex flex-1 flex-col focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent">
                   <CatalogueCardArtwork image={game.image} imageKind={game.imageKind} layout="landscape" />
                   <div className="flex flex-1 flex-col gap-1 p-3">
-                    <h3 className="min-h-10 line-clamp-2 break-words text-sm font-bold leading-5 text-foreground" title={game.name}>{game.name}</h3>
+                    <h3 className="line-clamp-2 break-words text-sm font-bold leading-5 text-foreground" title={game.name}>{game.name}</h3>
                     <div className="flex items-baseline justify-between gap-2 text-xs leading-4">
                       <p className="min-w-0 truncate text-secondary">{game.genres.slice(0, 2).join(" · ")}</p>
                       <p className="shrink-0 font-medium text-foreground">{game.releaseWindow ?? formatReleaseTiming(timing)}</p>
                     </div>
                     {game.earlyAccess && <p className="text-[11px] leading-4 text-secondary">Early Access · full release pending</p>}
-                    <div className="mt-auto flex flex-wrap items-center gap-x-3 gap-y-1 border-t border-border pt-1.5 text-[11px] leading-4 text-secondary">
-                      {game.added > 0 && <span className="inline-flex items-center gap-1 whitespace-nowrap" title="RAWG users who added this game to any library status"><BookmarkPlus aria-hidden="true" className="size-3.5 shrink-0" />{formatNumber(game.added)} adds<span className="sr-only"> on RAWG</span></span>}
-                      {game.toplay > 0 && <span className="inline-flex items-center gap-1 whitespace-nowrap" title="RAWG users who marked this game want to play"><Clock aria-hidden="true" className="size-3.5 shrink-0" />{formatNumber(game.toplay)} want to play<span className="sr-only"> on RAWG</span></span>}
-                    </div>
+                    <PlatformMarks platforms={game.platforms ?? []} className="text-secondary" />
                   </div>
                 </CatalogueCardDestination>
+                <RawgInterest added={game.added} toplay={game.toplay} className="border-t border-border px-2.5" />
+                </article>
               );
             })}
           </HorizontalScroll>

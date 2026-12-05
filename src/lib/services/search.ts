@@ -17,6 +17,7 @@ import { hasUnavailableStatus } from "@/lib/utils/release-status";
 import { reviewedCatalogueReleases, reviewedPendingCatalogueReleases } from './reviewed-catalogue-releases';
 import { applyPublishedIgdb, readEdgePreparedBrowse, usesEdgePreparedBrowse } from './edge-prepared-browse';
 import { selectHomepagePopularity } from './homepage-popularity';
+import { reviewedPaidIds } from '@/lib/utils/reviewed-game-metadata.mjs';
 
 export { getBrowseTopRatedScore, isBrowseTopRatedEligible } from "@/lib/services/catalogue-discovery-ranking";
 
@@ -152,7 +153,14 @@ function createSearchQueryFactory(state: SearchGamesState, filterOnly = false) {
     }
 
     if (monetization && monetization !== "All") {
-      query = query.eq("monetization", monetization);
+      const reviewed = reviewedPaidIds.join(',');
+      if (monetization === 'Free') {
+        query = query.eq('monetization', 'Free').or(`id.not.in.(${reviewed}),is_free.not.is.false`);
+      } else if (monetization === 'Paid') {
+        query = query.or(`monetization.eq.Paid,and(monetization.eq.Free,is_free.is.false,id.in.(${reviewed}))`);
+      } else {
+        query = query.eq('monetization', monetization);
+      }
     }
 
     if (filterOnly && scopedIds) return { query: query.in('id', scopedIds) };
@@ -657,6 +665,5 @@ export async function readPublicActivitySelection(state: SearchGamesState, legac
       } : {}),
       trendingReason: reason,
     })),
-    notice: 'Player activity covers a bounded selection of verified Steam observations.',
   };
 }

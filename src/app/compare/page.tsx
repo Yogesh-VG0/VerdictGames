@@ -7,7 +7,7 @@ import { motion } from "framer-motion";
 import Link from "next/link";
 import { compareGames, searchGames, getGameBySlug } from "@/lib/api";
 import { cn, formatDate } from "@/lib/utils";
-import PlatformIcon from "@/components/ui/PlatformIcon";
+import { PlatformMarks } from "@/components/ui/PlatformIcon";
 import ScoreRing from "@/components/ui/ScoreRing";
 import VerdictBadge from "@/components/ui/VerdictBadge";
 import PixelBadge from "@/components/ui/PixelBadge";
@@ -337,22 +337,8 @@ function CompareContent() {
             />
             <CompareCell
               label="Platforms"
-              v1={
-                <span className="inline-flex items-center gap-1.5 flex-wrap justify-end">
-                  {game1.platforms.slice(0, 4).map((p) => (
-                    <span key={p} title={p}><PlatformIcon platform={p} size={14} /></span>
-                  ))}
-                  {game1.platforms.length > 4 && <span className="text-[10px] text-tertiary">+{game1.platforms.length - 4}</span>}
-                </span>
-              }
-              v2={
-                <span className="inline-flex items-center gap-1.5 flex-wrap">
-                  {game2.platforms.slice(0, 4).map((p) => (
-                    <span key={p} title={p}><PlatformIcon platform={p} size={14} /></span>
-                  ))}
-                  {game2.platforms.length > 4 && <span className="text-[10px] text-tertiary">+{game2.platforms.length - 4}</span>}
-                </span>
-              }
+              v1={<PlatformMarks platforms={game1.platforms} limit={4} className="justify-end" />}
+              v2={<PlatformMarks platforms={game2.platforms} limit={4} />}
             />
             {(game1.hltbMain || game2.hltbMain) && (
               <CompareCell

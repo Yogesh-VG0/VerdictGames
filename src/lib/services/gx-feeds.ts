@@ -216,7 +216,7 @@ async function loadGXTopGamesUncached(): Promise<GXTopGame[]> {
 
 export const loadGXDeals = unstable_cache(
   async () => boundedHomepageRead(8000, loadGXDealsUncached),
-  ["gx-feeds-v3", "deals"],
+  ["gx-feeds-v4", "deals"],
   { revalidate: GX_FEEDS_REVALIDATE_SECONDS }
 );
 

@@ -1,5 +1,6 @@
 "use client";
 
+import { orderDeals, type DealsSortMode } from "@/lib/utils/deal-order";
 import { preferredScrollBehavior } from '@/lib/utils/motion';
 import { useState, useEffect, useCallback, useMemo, useRef } from "react";
 import Link from "next/link";
@@ -15,7 +16,7 @@ import { GameGridSkeleton } from "@/components/ui/Skeleton";
 import { OrientedCardImage } from "@/components/CatalogueCardArtwork";
 import { PLATFORM_FILTER_OPTIONS, platformFilterIcon } from "@/components/ui/PlatformIcon";
 import { searchGames, getGXDeals, getGXFreeToPlay, getGXTopGames } from "@/lib/api";
-import { ACTIVITY_MODES, buildSearchApiPath, buildSearchPagePath, normalizeSearchGamesState, parseSearchPageState, SEARCH_GENRE_OPTIONS, searchGamesStateToFilters, type ActivityMode, type SearchBrowseTab, type SearchPageState } from "@/lib/search";
+import { ACTIVITY_MODES, buildSearchApiPath, buildSearchPagePath, normalizeSearchGamesState, parseSearchPageState, SEARCH_GENRE_OPTIONS, SITE_SEARCH_EVENT, searchGamesStateToFilters, type ActivityMode, type SearchBrowseTab, type SearchPageState } from "@/lib/search";
 import type { Game, GXDeal, GXFreeGame, GXTopGame, MonetizationType, Platform, SortOption, PaginatedResponse } from "@/lib/types";
 import { cn } from "@/lib/utils";
 
@@ -23,12 +24,11 @@ const latestFilterYear = new Date().getUTCFullYear() + 5;
 const allYears = Array.from({length:latestFilterYear - 1970 + 1}, (_, index) => String(latestFilterYear - index));
 
 type FreeSubTab = "free" | "subscriptions";
-type DealsSortMode = "discount" | "price-low" | "price-high" | "name";
 
 const DEALS_SORT_OPTIONS: { value: DealsSortMode; label: string }[] = [
   { value: "discount", label: "Biggest Discount" },
-  { value: "price-low", label: "Price: Low → High" },
-  { value: "price-high", label: "Price: High → Low" },
+  { value: "price-low", label: "Lowest price by currency" },
+  { value: "price-high", label: "Highest price by currency" },
   { value: "name", label: "A → Z" },
 ];
 
@@ -41,7 +41,7 @@ function getSearchPageHeader(browseTab: SearchBrowseTab, freeSubTab: FreeSubTab,
   if (browseTab === "deals") {
     return {
       title: "Game Deals",
-      subtitle: "Browse live discounts and narrow them by store or genre.",
+      subtitle: "Browse store offers and published discounts by retailer or genre.",
       gradient: "linear-gradient(90deg, #22c55e 0%, #84cc16 50%, #f59e0b 100%)",
       icon: <Tag className="w-6 h-6 text-pixel-green" />,
     };
@@ -319,22 +319,7 @@ function SearchClientPageContent({
       return true;
     });
 
-    switch (dealsSortMode) {
-      case "discount":
-        result.sort((left, right) => (right.discount ?? 0) - (left.discount ?? 0));
-        break;
-      case "price-low":
-        result.sort((left, right) => (left.price ?? 999) - (right.price ?? 999));
-        break;
-      case "price-high":
-        result.sort((left, right) => (right.price ?? 0) - (left.price ?? 0));
-        break;
-      case "name":
-        result.sort((left, right) => left.title.localeCompare(right.title));
-        break;
-    }
-
-    return result;
+    return orderDeals(result, dealsSortMode);
   }, [dealsData, gxGenre, gxPlatform, gxStore, dealsSortMode]);
 
   const filteredFreeGames = useMemo(() => {
@@ -402,8 +387,21 @@ function SearchClientPageContent({
       setActivity(games.activity ?? 'rising');
       setPage(games.page);
     };
+    const submitSiteSearch = (event: Event) => {
+      const value = (event as CustomEvent<unknown>).detail;
+      if (typeof value !== 'string') return;
+      const { query: nextQuery } = normalizeSearchGamesState({ query: value });
+      setBrowseTab('games');
+      setQuery(nextQuery);
+      setDebouncedQuery(nextQuery);
+      setPage(1);
+    };
     window.addEventListener('popstate', restore);
-    return () => window.removeEventListener('popstate', restore);
+    window.addEventListener(SITE_SEARCH_EVENT, submitSiteSearch);
+    return () => {
+      window.removeEventListener('popstate', restore);
+      window.removeEventListener(SITE_SEARCH_EVENT, submitSiteSearch);
+    };
   }, []);
 
   const isInitialLoad = browseTab === "games" && !data && (isLoading || isFetching);
@@ -413,6 +411,8 @@ function SearchClientPageContent({
       ? error.message
       : "Failed to load search results."
     : null;
+  const activeGameFilters = Boolean(debouncedQuery || platform !== 'All' || genre || year || monetization !== 'All');
+  const activeActivity = ACTIVITY_MODES.find(mode => mode.key === activity);
   const pageHeader = useMemo(() => getSearchPageHeader(browseTab, freeSubTab, sort, activity), [browseTab, freeSubTab, sort, activity]);
 
   const resetDealsFilters = useCallback(() => {
@@ -452,16 +452,6 @@ function SearchClientPageContent({
           <Link href="/explore?type=best-of-year" className="mt-2 inline-flex text-sm font-medium text-accent underline underline-offset-4">
             Rank upcoming games by RAWG interest
           </Link>
-        )}
-        {browseTab === "games" && sort === "trending" && (
-          <div role="group" aria-label="Player activity" className="mt-4 flex flex-wrap gap-2">
-            {ACTIVITY_MODES.map(mode => <button key={mode.key} type="button"
-              aria-pressed={activity === mode.key} onClick={() => { setActivity(mode.key); setPage(1); }}
-              className={cn('min-h-9 rounded-full border px-3 text-xs font-medium focus-visible:outline-2 focus-visible:outline-accent sm:text-sm',
-                activity === mode.key ? 'border-accent bg-accent/10 text-foreground' : 'border-border text-secondary hover:text-foreground')}>
-              {mode.label}
-            </button>)}
-          </div>
         )}
       </motion.div>
 
@@ -630,7 +620,7 @@ function SearchClientPageContent({
                 { label: "Upcoming", value: "upcoming" as SortOption },
                 { label: "Recently Added", value: "recently-added" as SortOption },
                 { label: "Top Rated", value: "top-rated" as SortOption },
-                { label: "Trending", value: "trending" as SortOption },
+                { label: "Player activity", value: "trending" as SortOption },
               ]}
               selected={sort}
               onChange={(value) => {
@@ -642,6 +632,27 @@ function SearchClientPageContent({
         </div>
         </div>
       </div>
+      )}
+
+      {browseTab === "games" && sort === "trending" && (
+        <div className="space-y-2 border-t border-border pt-4">
+          <div className="flex flex-wrap items-center gap-2" role="group" aria-label="Player activity">
+            {ACTIVITY_MODES.filter(mode => mode.key !== 'editorial').map(mode => <button key={mode.key} type="button"
+              aria-pressed={activity === mode.key} onClick={() => { setActivity(mode.key); setPage(1); }}
+              className={cn('min-h-10 rounded-lg border px-3 text-xs font-medium focus-visible:outline-2 focus-visible:outline-accent sm:text-sm',
+                activity === mode.key ? 'border-accent bg-accent/10 text-foreground' : 'border-border text-secondary hover:text-foreground')}>
+              {mode.label}
+            </button>)}
+          </div>
+          <details className="text-xs leading-relaxed text-secondary">
+            <summary className="w-fit cursor-pointer rounded focus-visible:outline-2 focus-visible:outline-accent">How player activity is ranked</summary>
+            <ul className="ml-4 mt-1 list-disc space-y-1">
+              {ACTIVITY_MODES.filter(mode => mode.key !== 'editorial').map(mode =>
+                <li key={mode.key}><strong>{mode.label}.</strong> {mode.description}</li>
+              )}
+            </ul>
+          </details>
+        </div>
       )}
 
       {browseTab === "games" && (
@@ -771,26 +782,23 @@ function SearchClientPageContent({
               transition={{ duration: 0.3 }}
               className="text-center py-16 space-y-4"
             >
-              <div className="text-5xl">🔍</div>
-              <p className="text-foreground font-semibold text-lg">No games found</p>
-              {data?.notice && <p role="status" className="text-sm text-secondary">{data.notice}</p>}
-              <p className="text-sm text-secondary max-w-md mx-auto">
-                {debouncedQuery
-                  ? `No results for "${debouncedQuery}". The game may not be in our database yet — try a different spelling or search for a popular title.`
-                  : "Start typing to search for games, or try adjusting your filters."}
+              <p className="text-foreground font-semibold text-lg">
+                {page > 1 && totalCount > 0 ? 'There are no results on this page'
+                  : activeGameFilters ? 'No games match these filters'
+                  : sort === 'trending' ? 'No games currently qualify for ' + (activeActivity?.label ?? 'this activity view')
+                  : sort === 'upcoming' ? 'No upcoming games in this selection' : 'No games in this selection'}
               </p>
-              {(platform !== "All" || genre || year || monetization !== "All") && (
-                <button
-                  onClick={resetFilters}
-                  className={RESET_FILTERS_BUTTON_CLASS}
-                >
-                  <RotateCcw className="w-4 h-4" />
-                  {RESET_FILTERS_LABEL}
-                </button>
-              )}
-              <div className="pt-4 text-xs text-tertiary">
-                <p>Tip: Search for popular games like &ldquo;Counter-Strike 2&rdquo;, &ldquo;Elden Ring&rdquo;, or &ldquo;Valorant&rdquo;</p>
-              </div>
+              {data?.notice && <p role="status" className="text-sm text-secondary">{data.notice}</p>}
+              {debouncedQuery && <p className="text-sm text-secondary">Search term &quot;{debouncedQuery}&quot;</p>}
+              {page > 1 && totalCount > 0 ? (
+                <button type="button" onClick={() => setPage(1)} className={RESET_FILTERS_BUTTON_CLASS}>Go to first page</button>
+              ) : activeGameFilters ? (
+                <button type="button" onClick={() => {
+                  setQuery(''); setDebouncedQuery(''); setPlatform('All'); setGenre(''); setYear(''); setMonetization('All'); setPage(1);
+                }} className={RESET_FILTERS_BUTTON_CLASS}>Clear search and filters</button>
+              ) : sort === 'trending' && activity !== 'popular' ? (
+                <button type="button" onClick={() => { setActivity('popular'); setPage(1); }} className={RESET_FILTERS_BUTTON_CLASS}>View Popular Now</button>
+              ) : null}
             </motion.div>
           ) : null}
         </AnimatePresence>

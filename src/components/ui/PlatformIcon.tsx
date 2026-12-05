@@ -2,11 +2,13 @@ import { type ReactNode } from "react";
 import { cn } from "@/lib/utils";
 import type { Platform } from "@/lib/types";
 import { platformShort } from "@/lib/utils";
+import { normalizePlatforms } from "@/lib/utils/platform";
 
 interface PlatformIconProps {
   platform: string;
   size?: number;
   className?: string;
+  label?: string;
 }
 
 /* ── SVG icon renderers (single source of truth) ── */
@@ -70,17 +72,17 @@ const ICONS: Record<string, (s: number) => ReactNode> = {
 };
 
 export const PLATFORM_COLOR_MAP: Record<string, string> = {
-  PC: "text-accent",
-  macOS: "text-accent",
-  Linux: "text-accent",
-  "PlayStation 5": "text-[#0070d1]",
-  "PlayStation 4": "text-[#0070d1]",
-  "Xbox Series X|S": "text-[#107c10]",
-  "Xbox One": "text-[#107c10]",
-  "Nintendo Switch": "text-[#e60012]",
-  "Nintendo Switch 2": "text-[#e60012]",
-  Android: "text-[#3ddc84]",
-  iOS: "text-secondary",
+  PC: "platform-pc",
+  macOS: "platform-mac",
+  Linux: "platform-linux",
+  "PlayStation 5": "platform-playstation",
+  "PlayStation 4": "platform-playstation",
+  "Xbox Series X|S": "platform-xbox",
+  "Xbox One": "platform-xbox",
+  "Nintendo Switch": "platform-switch",
+  "Nintendo Switch 2": "platform-switch",
+  Android: "platform-android",
+  iOS: "platform-ios",
 };
 
 /* ── Shared filter options (same order/labels everywhere) ── */
@@ -115,7 +117,7 @@ export function getPlatformIcon(platform: string, size = 14): ReactNode {
     );
   }
   return (
-    <span className={PLATFORM_COLOR_MAP[platform] ?? "text-secondary"}>
+    <span className={PLATFORM_COLOR_MAP[platform] ?? "text-secondary"} aria-hidden="true">
       {render(size)}
     </span>
   );
@@ -127,18 +129,41 @@ export function platformFilterIcon(value: string): ReactNode | null {
   return getPlatformIcon(value, 14);
 }
 
-export default function PlatformIcon({ platform, size = 14, className }: PlatformIconProps) {
+export default function PlatformIcon({ platform, size = 14, className, label = platform }: PlatformIconProps) {
   const render = ICONS[platform];
   if (!render) {
     return (
-      <span className={cn("text-[9px] font-bold text-secondary uppercase", className)} title={platform}>
+      <span className={cn("text-[9px] font-bold text-secondary uppercase", className)} title={label}>
         {platformShort(platform)}
       </span>
     );
   }
   return (
-    <span className={cn(PLATFORM_COLOR_MAP[platform] ?? "text-secondary", className)} title={platform}>
+    <span className={cn("inline-flex shrink-0", className, PLATFORM_COLOR_MAP[platform] ?? "text-secondary")} role="img" aria-label={label} title={label}>
       {render(size)}
     </span>
   );
+}
+
+export function PlatformMarks({ platforms, limit = 3, size = 14, className }: {
+  platforms: string[];
+  limit?: number;
+  size?: number;
+  className?: string;
+}) {
+  const supported = new Set(normalizePlatforms(platforms));
+  const groups = PLATFORM_FILTER_OPTIONS.flatMap(({ value, family }) => {
+    if (value === "All") return [];
+    const matches = (family ?? [value]).filter(platform => supported.has(platform));
+    return matches.length ? [{ icon: matches[0], label: matches.join(", ") }] : [];
+  });
+  if (!groups.length) return null;
+  const hidden = groups.slice(limit);
+  return <span className={cn("inline-flex min-w-0 flex-wrap items-center gap-1.5", className)}>
+    {groups.slice(0, limit).map(({ icon, label }) => <PlatformIcon key={icon} platform={icon} label={label} size={size} />)}
+    {hidden.length > 0 && <span className="text-[10px] font-medium" title={hidden.map(group => group.label).join(", ")}>
+      <span aria-hidden="true">+{hidden.length}</span>
+      <span className="sr-only">Also on {hidden.map(group => group.label).join(", ")}</span>
+    </span>}
+  </span>;
 }

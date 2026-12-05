@@ -480,6 +480,9 @@ async function run(env, allowPreparation = true) {
             releaseStatus: !patch.release_status || detail?.releaseStatus === patch.release_status,
             header: !patch.header_image || detail?.headerImage === patch.header_image,
             description: !patch.description || detail?.description === patch.description,
+            monetization: !patch.monetization || detail?.monetization === patch.monetization,
+            freeEntitlement: typeof patch.is_free !== 'boolean' || detail?.isFree === patch.is_free,
+            steamIdentity: patch.steam_app_id !== null || !detail?.steamAppId && !detail?.steamUrl,
             igdbIdentity: patch.igdb_url !== null || !detail?.igdbUrl && !detail?.igdbRating,
             steamReviews: !patch.steam_review_summary || detail?.steamReviewSummary &&
               migrationDigest(detail.steamReviewSummary) === migrationDigest(patch.steam_review_summary),

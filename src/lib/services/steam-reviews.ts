@@ -38,7 +38,7 @@ const readCachedSteamReviews = unstable_cache(async (slug: string): Promise<Stea
     source: rows.length ? (stale ? 'stale-cache' : 'cache') : 'empty',
     cache: { fetchedAt, ageMs, ttlMs: CACHE_TTL_MS, isStale: stale },
   };
-}, ['steam-review-snapshots-v2'], { revalidate: 900 });
+}, ['steam-review-snapshots-v3'], { revalidate: 900 });
 
 export async function loadSteamReviews(slug: string, limit = 3): Promise<SteamReviewsData> {
   const data = await readCachedSteamReviews(slug);

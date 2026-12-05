@@ -1,8 +1,15 @@
 // These historical catalogue rows remain addressable. A shared Steam App ID
 // supplies current activity only to the storefront's current game.
-export const legacySharedSteamSlugs = ['counter-strike-global-offensive', 'muse'];
+const sharedSteamListings = new Map([
+  ['counter-strike-global-offensive', 730], ['muse', 2416450],
+  ['fantasian', 2844850], ['final-fantasy-vii', 1462040],
+  ['forza-motorsport-2005', 2440510], ['grid-2008', 703860],
+  ['lost-judgment', 2058180], ['need-for-speed-most-wanted', 1262560],
+  ['silent-hill-2-2001', 2124490],
+]);
+
+export const legacySharedSteamSlugs = [...sharedSteamListings.keys()];
 
 export function isLegacySharedSteamListing(slug, appId) {
-  return (slug === 'counter-strike-global-offensive' && appId === 730)
-    || (slug === 'muse' && appId === 2416450);
+  return sharedSteamListings.has(slug) && sharedSteamListings.get(slug) === appId;
 }

@@ -44,6 +44,7 @@ import { findIgdbMatch, extractIgdbEnrichment, isIgdbConfigured } from "../exter
 import { validateAndGetSteamCover } from "../utils/mediaReadiness";
 import { matchedIgdbArtwork, preferExistingCover, reviewedHeroArtwork, selectLandscapeArtwork, verifiedSteamLibraryHero } from '../utils/artwork-policy.mjs';
 import { hasConflictingIgdbIdentity } from '../utils/reviewed-game-metadata.mjs';
+import { isLegacySharedSteamListing } from '../utils/steam-identity.mjs';
 import { findGameWikiSummary } from "../external/wikipedia";
 import {igdbVerifiedReleaseFields} from '../external/igdb-record.mjs';
 import { fetchHLTBData } from "../external/howlongtobeat";
@@ -218,6 +219,9 @@ export async function ingestGame(options: IngestOptions): Promise<IngestResult> 
 
   // ── Step 4: Extract Steam App ID ──
   const steamAppId = extractSteamAppId(fullGame.stores, storeLinks);
+  if (isLegacySharedSteamListing(existing?.slug ?? slugify(fullGame.name), steamAppId ?? existing?.steam_app_id)) {
+    return { success: false, gameId: null, slug: null, alreadyExisted: false, message: 'Steam lists this app under another catalogue identity.' };
+  }
   const playStoreUrl = extractPlayStoreUrl(fullGame.stores, storeLinks);
 
   // ── Step 5: Multi-source enrichment (parallel) ──
@@ -276,25 +280,19 @@ export async function ingestGame(options: IngestOptions): Promise<IngestResult> 
   const priceCurrency: string = steamPrice?.priceCurrency ?? "USD";
   let priceLowest: number | null = null;
   let priceDealUrl: string | null = null;
-  let isFree: boolean = steamPrice?.isFree ?? hasFreeTag;
-
-  if (hasFreeTag) {
-    isFree = true;
-    priceCurrent = 0;
-  }
+  const isFree = steamPrice?.isFree ?? hasFreeTag;
+  if (isFree) priceCurrent = 0;
 
   if (cheapSharkData) {
     cheapsharkId = cheapSharkData.cheapsharkId;
     // CheapShark may have better deal prices
-    if (cheapSharkData.priceCurrent !== null) {
-      // Use lower of Steam price and CheapShark price
+    if (!isFree && priceCurrency === 'USD' && cheapSharkData.priceCurrent !== null && cheapSharkData.priceCurrent > 0) {
       if (priceCurrent === null || cheapSharkData.priceCurrent < priceCurrent) {
         priceCurrent = cheapSharkData.priceCurrent;
       }
     }
     priceLowest = cheapSharkData.priceLowest;
     priceDealUrl = cheapSharkData.priceDealUrl;
-    if (cheapSharkData.isFree) isFree = true;
     enrichmentSources.push("cheapshark");
   }
 
@@ -470,7 +468,7 @@ export async function ingestGame(options: IngestOptions): Promise<IngestResult> 
     verdict_summary: generateVerdictSummary(fullGame.name, score),
     pros: generateSmartPros(fullGame, steamReviewData, igdbData, currentPlayers),
     cons: generateSmartCons(fullGame, steamReviewData, igdbData),
-    monetization: isFree ? "Free" : detectMonetization(fullGame),
+    monetization: isFree ? "Free" : "Paid",
     performance_notes: "",
     monetization_notes: "",
     steam_url: steamAppId ? steamStoreUrl(steamAppId) : null,
@@ -708,21 +706,6 @@ export async function ingestMultipleGames(
 
 function stripHtml(html: string): string {
   return html.replace(/<[^>]*>/g, "").trim();
-}
-
-function detectMonetization(game: RawgGameDetail): string {
-  // If we had Steam price data we could be more precise.
-  // For now, use a heuristic based on tags/genres.
-  const freeIndicators = ["free-to-play", "free to play", "f2p"];
-  const allTags = [
-    ...(game.tags ?? []).map((t) => t.name.toLowerCase()),
-    ...(game.genres ?? []).map((g) => g.name.toLowerCase()),
-  ];
-
-  if (allTags.some((t) => freeIndicators.includes(t))) {
-    return "Free";
-  }
-  return "Paid";
 }
 
 function generateVerdictSummary(title: string, score: number): string {

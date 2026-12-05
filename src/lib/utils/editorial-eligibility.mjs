@@ -28,6 +28,7 @@ const curatedThemeCorrections = {
   'best-strategy-games': ['balatro', 'cult-of-the-lamb', 'the-werecleaner'],
 };
 const normalize = value => String(value ?? '').trim().toLowerCase().replace(/[-_]+/g, ' ').replace(/\s+/g, ' ');
+export const hasEditorialContract = slug => Object.hasOwn(contracts, slug) || /^most-wanted-\d{4}$/.test(slug);
 // PostgREST sends date strings while the scheduler's Postgres driver returns Date objects.
 const releaseDay = value => typeof value === 'string' ? value.slice(0, 10)
   : value instanceof Date && Number.isFinite(value.getTime()) ? value.toISOString().slice(0, 10) : '';

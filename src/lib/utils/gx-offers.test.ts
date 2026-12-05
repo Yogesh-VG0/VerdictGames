@@ -16,15 +16,16 @@ describe('GX offer normalization', () => {
       price: 12.5, originalPrice: 25, currency: 'USD', discount: 50, buyUrl: url, storeName: 'Instant Gaming',
     });
   });
-  it('keeps a supplier discount when the supplier does not provide prices', () => {
+  it('does not report a discount without comparable prices', () => {
     expect(readGXOffer(deal([{ ...price, price: null, originalPrice: null, currency: null }]))).toMatchObject({
-      price: null, originalPrice: null, currency: null, discount: 20, buyUrl: url,
+      price: null, originalPrice: null, currency: null, discount: null, buyUrl: url,
     });
     expect(readGXOffer(deal([price], 'UP TO'))).toMatchObject({ isPromotion: true, price: null, originalPrice: null });
   });
   it('does not associate a non-matching store quote or an invalid currency with the offer', () => {
     expect(readGXOffer(deal([{ ...price, store: { key: 'other' } }])).price).toBeNull();
     expect(readGXOffer(deal([{ ...price, currency: { abbr: '$' } }])).currency).toBeNull();
+    expect(readGXOffer(deal([{ ...price, url: url + 'another-edition', store: { key: 'instantGaming' } }])).price).toBeNull();
   });
   it('requires a matching store, provider link and entitlement tag', () => {
     expect(readGXEntitlement(subscription('xbox', 'GAMEPASS', 'https://www.xbox.com/game'))?.serviceName).toBe('Game Pass');

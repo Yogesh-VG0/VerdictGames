@@ -567,6 +567,24 @@ button, a, summary { -webkit-tap-highlight-color: transparent; }
   --vg-score-bad: #f87171;
 }
 
+/* Platform marks share the same palette on filter chips, cards and detail pages. */
+.platform-pc { color: #bca3f5; }
+.platform-playstation { color: #66b5ff; }
+.platform-xbox { color: #7fd16c; }
+.platform-switch { color: #ff838b; }
+.platform-android { color: #57d9a4; }
+.platform-ios { color: #bae5fa; }
+.platform-mac { color: #e0b2ed; }
+.platform-linux { color: #f5bf67; }
+.light :where(:not(.platform-on-art *)) .platform-pc { color: #6940a4; }
+.light :where(:not(.platform-on-art *)) .platform-playstation { color: #005ba9; }
+.light :where(:not(.platform-on-art *)) .platform-xbox { color: #326b23; }
+.light :where(:not(.platform-on-art *)) .platform-switch { color: #b61e31; }
+.light :where(:not(.platform-on-art *)) .platform-android { color: #116746; }
+.light :where(:not(.platform-on-art *)) .platform-ios { color: #2c637c; }
+.light :where(:not(.platform-on-art *)) .platform-mac { color: #87419a; }
+.light :where(:not(.platform-on-art *)) .platform-linux { color: #855807; }
+
 /* Card image gradient — always dark to keep images vibrant */
 .card-image-gradient {
   background: linear-gradient(to top, rgba(3, 7, 18, 0.95) 0%, rgba(3, 7, 18, 0.4) 45%, transparent 100%);

@@ -15,7 +15,9 @@ const CHEAPSHARK_BASE = "https://www.cheapshark.com/api/1.0";
 async function trackedFetch(endpoint: string, url: string, init?: RequestInit): Promise<Response> {
   const start = Date.now();
   try {
-    const res = await fetch(url, init);
+    const headers = new Headers(init?.headers);
+    headers.set('User-Agent', 'VerdictGames/1.0 (https://verdict.games; contact@verdict.games)');
+    const res = await fetch(url, { ...init, headers });
     recordProviderUsage("cheapshark", endpoint, res.ok, Date.now() - start);
     return res;
   } catch (err) {

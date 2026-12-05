@@ -15,6 +15,7 @@ import SafeImage from "@/components/ui/SafeImage";
 import UserAvatar from "./UserAvatar";
 import { useAuth } from "@/hooks/useAuth";
 import { cn } from "@/lib/utils";
+import { buildSearchPagePath, normalizeSearchGamesState, SITE_SEARCH_EVENT } from "@/lib/search";
 
 const subscribeClientReady = () => () => {};
 
@@ -244,10 +245,10 @@ export default function NavbarTop() {
 
   function handleSearch(e: React.FormEvent) {
     e.preventDefault();
-    if (query.trim()) {
-      router.push(`/search?q=${encodeURIComponent(query.trim())}`);
-      setMobileSearchOpen(false);
-    }
+    const games = normalizeSearchGamesState({ query });
+    if (pathname === '/search') window.dispatchEvent(new CustomEvent(SITE_SEARCH_EVENT, { detail: games.query }));
+    else if (games.query) router.push(buildSearchPagePath({ browseTab: 'games', games }));
+    setMobileSearchOpen(false);
   }
 
 
@@ -523,7 +524,7 @@ export default function NavbarTop() {
           <div className="w-px h-6 bg-border mx-1" />
 
           {/* Search */}
-          {pathname !== '/search' && <form onSubmit={handleSearch} role="search" aria-label="Site search" className="relative w-44 xl:w-52">
+          <form onSubmit={handleSearch} role="search" aria-label="Site search" className="relative w-44 xl:w-52">
             <input
               id="desktop-site-search"
               name="query"
@@ -536,7 +537,7 @@ export default function NavbarTop() {
               className="w-full h-9 pl-9 pr-3 text-sm rounded-xl bg-surface-2 border border-border text-foreground placeholder:text-tertiary focus:outline-none focus:border-accent/40 focus:bg-elevated transition-all"
             />
             <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-tertiary" />
-          </form>}
+          </form>
 
           {/* Profile / Auth + Theme toggle */}
           <div className="pr-2 flex items-center gap-2">

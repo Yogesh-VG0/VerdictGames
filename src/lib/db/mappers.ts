@@ -142,7 +142,7 @@ export function mapGameRowAt(input: GameRow, observedNow: number): Game {
   const row = { ...input, ...reviewed, tags: strings(input.tags), genres: strings(input.genres),
     platforms: strings(input.platforms), screenshots: strings(reviewed.screenshots ?? input.screenshots),
     pros: strings(input.pros), cons: strings(input.cons), release_status: typeof input.release_status === "string" ? input.release_status : null };
-  const sharedLegacy = isLegacySharedSteamListing(row.slug, row.steam_app_id);
+  const sharedLegacy = isLegacySharedSteamListing(input.slug, input.steam_app_id);
   const flagProvisional = (row as GameRow & { is_provisional?: boolean }).is_provisional ?? false;
   const releaseStatus = row.release_status?.toLowerCase().replace(/_/g,'-') || undefined;
   const originalEarlyAccessDay = reviewedOriginalEarlyAccessDay(row.slug, row.steam_app_id, row.release_date);
@@ -290,7 +290,7 @@ export function mapGameRowAt(input: GameRow, observedNow: number): Game {
     metacriticUrl: row.metacritic_url ?? undefined,
     websiteUrl: row.website_url ?? undefined,
     redditUrl: row.reddit_url ?? undefined,
-    steamRatingLabel: row.steam_rating_label ?? undefined,
+    steamRatingLabel: sharedLegacy ? undefined : row.steam_rating_label ?? undefined,
     steamReviewSummary: steamReviewSummaryForApp(
       (row as GameRow & { steam_review_summary?: unknown }).steam_review_summary, row.steam_app_id, observedNow,
     ) ?? undefined,

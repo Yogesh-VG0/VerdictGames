@@ -1,5 +1,6 @@
 "use client";
 
+import { orderDeals, type DealsSortMode as SortMode } from "@/lib/utils/deal-order";
 import { useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { motion } from "framer-motion";
@@ -10,12 +11,11 @@ import GXPageNav from "@/components/GXPageNav";
 import { GameGridSkeleton } from "@/components/ui/Skeleton";
 import { cn } from "@/lib/utils";
 
-type SortMode = "discount" | "price-low" | "price-high" | "name";
 
 const SORT_OPTIONS: { value: SortMode; label: string }[] = [
   { value: "discount", label: "Biggest Discount" },
-  { value: "price-low", label: "Price: Low → High" },
-  { value: "price-high", label: "Price: High → Low" },
+  { value: "price-low", label: "Lowest price by currency" },
+  { value: "price-high", label: "Highest price by currency" },
   { value: "name", label: "A → Z" },
 ];
 
@@ -58,22 +58,7 @@ export default function DealsPage() {
       result = result.filter((d) => d.storeName === selectedStore);
     }
 
-    switch (sortMode) {
-      case "discount":
-        result.sort((a, b) => (b.discount ?? 0) - (a.discount ?? 0));
-        break;
-      case "price-low":
-        result.sort((a, b) => (a.price ?? 999) - (b.price ?? 999));
-        break;
-      case "price-high":
-        result.sort((a, b) => (b.price ?? 0) - (a.price ?? 0));
-        break;
-      case "name":
-        result.sort((a, b) => a.title.localeCompare(b.title));
-        break;
-    }
-
-    return result;
+    return orderDeals(result, sortMode);
   }, [deals, selectedGenre, selectedStore, sortMode]);
 
   return (
@@ -90,7 +75,7 @@ export default function DealsPage() {
           </span>
         </h1>
         <p className="text-sm text-secondary mt-1">
-          The best discounts from across the web — updated live via GX Corner
+          Store listings and published discounts from GX Corner. Confirm prices with the retailer.
         </p>
       </div>
 

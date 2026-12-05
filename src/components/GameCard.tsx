@@ -3,9 +3,8 @@
 import { Gamepad2 } from "lucide-react";
 import type { GameCardData } from "@/lib/types";
 import { scoreColor, cn, sourceLabel, scoreGlowClass, getStableYear } from "@/lib/utils";
-import { collapsePlatforms } from "@/lib/utils/platform";
 import VerdictBadge from "@/components/ui/VerdictBadge";
-import PlatformIcon from "@/components/ui/PlatformIcon";
+import { PlatformMarks } from "@/components/ui/PlatformIcon";
 import SafeImage from "@/components/ui/SafeImage";
 import { OrientedCardImage } from "@/components/CatalogueCardArtwork";
 import { artworkKind, catalogueGameHref, upcomingGameHref } from "@/lib/utils/artwork";
@@ -159,24 +158,10 @@ export default function GameCard({
             </div>
 
           <div className="absolute bottom-0 left-0 right-0 p-4 space-y-2 z-[1]">
-            {(() => {
-              const { visible, overflow } = collapsePlatforms(game.platforms, 3);
-              return (
-                <div className="flex items-center gap-1.5 flex-wrap">
-                  {visible.map((p) => (
-                    <PlatformIcon key={p} platform={p} size={14} className="drop-shadow-md brightness-0 invert opacity-80" />
-                  ))}
-                  {overflow > 0 && (
-                    <span className="text-[9px] text-white/40">+{overflow}</span>
-                  )}
-                  {yearFromGame(game) && (
-                    <span className="text-[10px] text-white/50 font-medium ml-auto">
-                      {yearFromGame(game)}
-                    </span>
-                  )}
-                </div>
-              );
-            })()}
+            <div className="flex flex-wrap items-center gap-1.5">
+              <PlatformMarks platforms={game.platforms} className="platform-on-art rounded-md bg-black/80 px-1.5 py-1 text-white" />
+              {yearFromGame(game) && <span className="ml-auto text-[10px] font-medium text-white/70">{yearFromGame(game)}</span>}
+            </div>
             <h3 className="text-base font-bold text-white leading-tight line-clamp-2 group-hover:text-accent transition-colors drop-shadow-md">
               {game.title}
             </h3>
@@ -244,19 +229,8 @@ export default function GameCard({
             </div>
           )}
 
-          {(() => {
-            const { visible, overflow } = collapsePlatforms(game.platforms, 3);
-            return (
-              <div className="absolute bottom-2.5 left-2.5 flex items-center gap-1.5">
-                {visible.map((p) => (
-                  <PlatformIcon key={p} platform={p} size={14} className="drop-shadow-md brightness-0 invert opacity-80" />
-                ))}
-                {overflow > 0 && (
-                  <span className="text-[9px] text-white/50 font-medium">+{overflow}</span>
-                )}
-              </div>
-            );
-          })()}
+          <PlatformMarks platforms={game.platforms}
+            className="platform-on-art absolute bottom-2.5 left-2.5 rounded-md bg-black/80 px-1.5 py-1 text-white" />
 
           {yearFromGame(game) && (
             <div className="absolute top-2.5 left-2.5">
