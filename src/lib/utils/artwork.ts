@@ -1,4 +1,5 @@
 import { isProviderHeroArtwork, isSteamPortraitArtwork, selectLandscapeArtwork } from "./artwork-policy.mjs";
+import { reviewedUpcomingArtwork } from './reviewed-upcoming-artwork';
 
 export function artworkTitleKey(title: string): string {
   return title.toLowerCase().replace(/\s+\(archetype entertainment\)$/i, '').normalize('NFKD').replace(/[^a-z0-9]/g, '');
@@ -79,4 +80,8 @@ export function selectCatalogueArtwork(row: ArtworkFields | undefined, providerB
 export function catalogueGameHref(game: { slug: string; rawgId: number; catalogueId?: string }) {
   return '/game/' + game.slug + (!game.catalogueId && Number.isSafeInteger(game.rawgId) && game.rawgId > 0
     ? '?rawgId=' + game.rawgId : '');
+}
+
+export function upcomingGameHref(game: { slug: string; rawgId: number; name: string; catalogueId?: string }) {
+  return game.catalogueId ? catalogueGameHref(game) : reviewedUpcomingArtwork(game.rawgId, game.name)?.source;
 }

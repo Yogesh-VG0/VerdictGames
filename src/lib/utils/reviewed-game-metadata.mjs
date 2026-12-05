@@ -14,7 +14,8 @@ const legacyDescriptions = {
 };
 
 export const valheimDeveloper = Object.freeze({
-  id: '1c43ab96-9e09-494d-86d8-50376b90d906', slug: 'iron-gate-studio', oldName: 'Dvoid', name: 'Iron Gate Studio',
+  id: '1c43ab96-9e09-494d-86d8-50376b90d906', slug: 'iron-gate-studio', legacySlug: 'dvoid',
+  oldName: 'Dvoid', name: 'Iron Gate Studio',
 });
 
 /** @param {{id?: string, slug?: string, steam_app_id?: number | null, description?: string | null, developer?: string | null}} row */

@@ -30,6 +30,10 @@ on:
         description: Exact canonical slug for an optional Steam portrait repair in apply mode
         type: string
         required: false
+      presentation_slug:
+        description: Exact slug for a reviewed static presentation correction in apply mode
+        type: string
+        required: false
 
 permissions:
   contents: read
@@ -65,9 +69,9 @@ jobs:
           node-version: 24
           cache: npm
       - run: npm ci --ignore-scripts --omit=dev
-        if: github.event.inputs.mode != 'verify-discovery' && github.event.inputs.mode != 'prepare-discovery' && !github.event.inputs.portrait_slug && !(inputs.discovery_slot && vars.CATALOGUE_HOSTED_DISCOVERY_WRITES == 'true') && !(vars.CATALOGUE_HOSTED_METADATA_UPDATES == 'true' && inputs.player_slot == '' && (github.event.inputs.mode == 'external_cron' || github.event.inputs.mode == 'verify-static-provider'))
+        if: github.event.inputs.mode != 'verify-discovery' && github.event.inputs.mode != 'prepare-discovery' && !github.event.inputs.portrait_slug && !github.event.inputs.presentation_slug && !(inputs.discovery_slot && vars.CATALOGUE_HOSTED_DISCOVERY_WRITES == 'true') && !(vars.CATALOGUE_HOSTED_METADATA_UPDATES == 'true' && inputs.player_slot == '' && (github.event.inputs.mode == 'external_cron' || github.event.inputs.mode == 'verify-static-provider'))
       - run: npm ci --ignore-scripts
-        if: github.event.inputs.mode == 'verify-discovery' || github.event.inputs.mode == 'prepare-discovery' || github.event.inputs.portrait_slug || (inputs.discovery_slot && vars.CATALOGUE_HOSTED_DISCOVERY_WRITES == 'true') || (vars.CATALOGUE_HOSTED_METADATA_UPDATES == 'true' && inputs.player_slot == '' && (github.event.inputs.mode == 'external_cron' || github.event.inputs.mode == 'verify-static-provider'))
+        if: github.event.inputs.mode == 'verify-discovery' || github.event.inputs.mode == 'prepare-discovery' || github.event.inputs.portrait_slug || github.event.inputs.presentation_slug || (inputs.discovery_slot && vars.CATALOGUE_HOSTED_DISCOVERY_WRITES == 'true') || (vars.CATALOGUE_HOSTED_METADATA_UPDATES == 'true' && inputs.player_slot == '' && (github.event.inputs.mode == 'external_cron' || github.event.inputs.mode == 'verify-static-provider'))
       - name: Verify or publish the signed catalogue generation
         env:
           CATALOGUE_PUBLISHER_MODE: >-
@@ -79,6 +83,7 @@ jobs:
           CATALOGUE_EDGE_PLAYER_FENCE: ${{ inputs.player_slot != '' && secrets.CATALOGUE_EDGE_PLAYER_FENCE || '' }}
           CATALOGUE_PUBLISHER_STAGED_RELEASE: ${{ github.event.inputs.staged_release }}
           CATALOGUE_PUBLISHER_PORTRAIT_SLUG: ${{ github.event.inputs.portrait_slug }}
+          CATALOGUE_PUBLISHER_PRESENTATION_SLUG: ${{ github.event.inputs.presentation_slug }}
           CATALOGUE_AUTO_RENEWAL: ${{ vars.CATALOGUE_AUTO_RENEWAL }}
           CATALOGUE_BOOTSTRAP_RENEWAL: ${{ vars.CATALOGUE_BOOTSTRAP_RENEWAL }}
           CATALOGUE_BOOTSTRAP_ONLY: ${{ inputs.bootstrap_only }}
@@ -93,7 +98,7 @@ jobs:
           CATALOGUE_DISCOVERY_SLOT: ${{ inputs.discovery_slot }}
           CATALOGUE_HOSTED_DISCOVERY_WRITES: ${{ vars.CATALOGUE_HOSTED_DISCOVERY_WRITES }}
           CATALOGUE_DISCOVERY_SOURCE_CONTROLS_SHA256: ${{ vars.CATALOGUE_DISCOVERY_SOURCE_CONTROLS_SHA256 }}
-          CATALOGUE_DISCOVERY_BROWSER_KEY: ${{ (github.event.inputs.mode == 'verify-discovery' || github.event.inputs.mode == 'prepare-discovery' || (github.event.inputs.mode == 'apply' && github.event.inputs.portrait_slug) || inputs.discovery_slot || (vars.CATALOGUE_HOSTED_METADATA_UPDATES == 'true' && inputs.player_slot == '' && (github.event.inputs.mode == 'external_cron' || github.event.inputs.mode == 'verify-static-provider'))) && vars.CATALOGUE_DISCOVERY_BROWSER_KEY || '' }}
+          CATALOGUE_DISCOVERY_BROWSER_KEY: ${{ (github.event.inputs.mode == 'verify-discovery' || github.event.inputs.mode == 'prepare-discovery' || (github.event.inputs.mode == 'apply' && (github.event.inputs.portrait_slug || github.event.inputs.presentation_slug)) || inputs.discovery_slot || (vars.CATALOGUE_HOSTED_METADATA_UPDATES == 'true' && inputs.player_slot == '' && (github.event.inputs.mode == 'external_cron' || github.event.inputs.mode == 'verify-static-provider'))) && vars.CATALOGUE_DISCOVERY_BROWSER_KEY || '' }}
           CATALOGUE_DISCOVERY_SOURCE_URL: ${{ (github.event.inputs.mode == 'verify-discovery' || (inputs.player_slot == '' && vars.CATALOGUE_HOSTED_DISCOVERY_WRITES == 'true' && (github.event.inputs.mode == 'external_cron' || github.event.inputs.mode == 'apply' || github.event.inputs.mode == 'prepare-discovery')) || (vars.CATALOGUE_HOSTED_METADATA_UPDATES == 'true' && inputs.player_slot == '' && (github.event.inputs.mode == 'external_cron' || github.event.inputs.mode == 'verify-static-provider' || github.event.inputs.mode == 'apply'))) && secrets.SUPABASE_DB_URL || '' }}
           CATALOGUE_HOSTED_IGDB_ROTATION_ENABLED: ${{ vars.CATALOGUE_HOSTED_IGDB_ROTATION_ENABLED }}
           CATALOGUE_BOOTSTRAP_RENEWAL_INTENT: ${{ secrets.CATALOGUE_BOOTSTRAP_RENEWAL_INTENT }}

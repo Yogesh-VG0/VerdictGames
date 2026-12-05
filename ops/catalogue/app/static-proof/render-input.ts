@@ -4,6 +4,7 @@ import type { GameRow } from '@/lib/supabase/types';
 import type { DeveloperHub } from '@/lib/api';
 import type { GameDetailLookupResult } from '@/lib/services/game-detail';
 import { slugify } from '@/lib/utils/slugify';
+import { reviewedGameMetadata } from '@/lib/utils/reviewed-game-metadata.mjs';
 
 type ExportInput = { games: GameRow[]; gameSlugs: string[]; developerSlugs: string[] };
 let input: ExportInput | undefined;
@@ -26,7 +27,8 @@ export async function loadExportGame({ slug }: Parameters<typeof import('@/lib/s
 export async function loadExportDeveloper(slug: string): Promise<DeveloperHub | null> {
   const rows = catalogueRenderInput().games.filter(row => row.cover_image && slugify(row.developer) === slug);
   if (!rows.length) return null;
-  const name = rows.map(row => row.developer).sort()[0];
+  const name = rows.length === 1 ? reviewedGameMetadata(rows[0]).developer ?? rows[0].developer
+    : rows.map(row => row.developer).sort()[0];
   const games = rows.map(mapGameRow).sort((a, b) => b.releaseDate.localeCompare(a.releaseDate) || a.id.localeCompare(b.id));
   const averageScore = Math.round(games.reduce((sum, game) => sum + game.score, 0) / games.length);
   return { name, slug, games, gameCount: games.length, averageScore };

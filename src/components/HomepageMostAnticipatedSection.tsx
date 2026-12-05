@@ -1,10 +1,10 @@
-import Link from "next/link";
 import { BookmarkPlus, Clock, Rocket } from "lucide-react";
 import FadeInSection from "@/components/FadeInSection";
 import HorizontalScroll from "@/components/HorizontalScroll";
 import SectionHeader from "@/components/SectionHeader";
 import CatalogueCardArtwork from "@/components/CatalogueCardArtwork";
-import { catalogueGameHref } from "@/lib/utils/artwork";
+import { upcomingGameHref } from "@/lib/utils/artwork";
+import CatalogueCardDestination from "@/components/CatalogueCardDestination";
 import { formatNumber } from "@/lib/utils";
 import { formatReleaseTiming, resolveReleaseTiming } from "@/lib/utils/release-timing";
 import type { HomepageAnticipatedGame } from "@/lib/services/homepage";
@@ -32,7 +32,7 @@ export default function HomepageMostAnticipatedSection({ games }: HomepageMostAn
             {games.map((game) => {
               const timing = game.releaseTiming ?? resolveReleaseTiming(game.released, { upcoming: true, tba: game.tba });
               return (
-                <Link key={game.slug} href={catalogueGameHref(game)} prefetch={false}
+                <CatalogueCardDestination key={game.slug} href={upcomingGameHref(game)}
                   className="group flex w-60 shrink-0 snap-start flex-col overflow-hidden rounded-2xl border border-border bg-surface transition-colors hover:border-border-hover focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent sm:w-72 lg:w-80">
                   <CatalogueCardArtwork image={game.image} imageKind={game.imageKind} layout="landscape" />
                   <div className="flex flex-1 flex-col gap-1 p-3">
@@ -47,7 +47,7 @@ export default function HomepageMostAnticipatedSection({ games }: HomepageMostAn
                       {game.toplay > 0 && <span className="inline-flex items-center gap-1 whitespace-nowrap" title="RAWG users who marked this game want to play"><Clock aria-hidden="true" className="size-3.5 shrink-0" />{formatNumber(game.toplay)} want to play<span className="sr-only"> on RAWG</span></span>}
                     </div>
                   </div>
-                </Link>
+                </CatalogueCardDestination>
               );
             })}
           </HorizontalScroll>

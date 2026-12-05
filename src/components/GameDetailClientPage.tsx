@@ -44,6 +44,7 @@ import { getGameNotices } from "@/lib/utils/gameNotices";
 import { useAuth } from "@/hooks/useAuth";
 import { slugify } from "@/lib/utils/slugify";
 import { formatReleaseTiming, resolveReleaseTiming } from '@/lib/utils/release-timing';
+import { valheimDeveloper } from '@/lib/utils/reviewed-game-metadata.mjs';
 import {
   Zap, Trophy, Newspaper, MessageSquare, Clock,
   BarChart3, Target, ThumbsUp, ThumbsDown, Gamepad2,
@@ -481,7 +482,9 @@ export default function GameDetailClientPage({
   const isProvisional = game.isProvisional || game.releaseStatus === "upcoming" || game.verdictLabel === "COMING SOON";
   const notices = getGameNotices(game);
   const developerName = game.developer?.trim() || null;
-  const developerHref = developerName ? `/developers/${encodeURIComponent(slugify(developerName))}` : null;
+  const developerSlug = game.id === valheimDeveloper.id && developerName === valheimDeveloper.name
+    ? valheimDeveloper.legacySlug : developerName && slugify(developerName);
+  const developerHref = developerSlug ? `/developers/${encodeURIComponent(developerSlug)}` : null;
   const observedPlayerCount = game.currentPlayers === 0 && !Number.isFinite(Date.parse(game.playersUpdatedAt ?? ''))
     ? undefined : game.currentPlayers;
 

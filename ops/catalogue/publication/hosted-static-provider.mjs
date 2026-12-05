@@ -250,7 +250,7 @@ async function recoverHostedStaticProvider({ active, activeCheckpoint, current, 
       draft.routingVersion !== active.routingVersion || draft.generation !== binding("PUBLIC_CATALOGUE_GENERATION") ||
       clock() < draft.from || clock() >= draft.until) return null;
   if (draft.refresh.kind === 'discovery') return null;
-  if (['rawg-metadata', 'steam-reviews'].includes(draft.refresh.kind)) {
+  if (['rawg-metadata', 'steam-reviews', 'reviewed-presentation'].includes(draft.refresh.kind)) {
     if (!source) return null;
     const prepared = bindMetadataAssets({ active, baseline: activeCheckpoint.hashes, hashes: checkpoint.hashes,
       refresh: draft.refresh, state });
@@ -279,6 +279,7 @@ async function recoverHostedStaticProvider({ active, activeCheckpoint, current, 
 
 export async function prepareHostedStaticProvider({ current, id, control, catalogue, ledger, hold, cloud, config,
   readToken, writeToken, key, routingVersion, verifyActive, apply, source, browser, steamEnabled, releaseCorrections, portraitSlug,
+  presentationSlug,
   send = fetch, clock = Date.now }) {
   const now = clock();
   const active = { ...current.successor, routingVersion };
@@ -297,14 +298,16 @@ export async function prepareHostedStaticProvider({ current, id, control, catalo
   "Visibility changed before the automatic static build");
   const latest = await cloud.readLatestVersion();
   if (latest !== active.workerVersion) {
-    if (portraitSlug) return { outcome: "static-provider-inactive-upload-deferred" };
+    if (portraitSlug || presentationSlug) return { outcome: "static-provider-inactive-upload-deferred" };
     const recovered = await recoverHostedStaticProvider({ active, activeCheckpoint: checkpoint, current, catalogue, state,
       latest, control, cloud, config, readToken, key, verifyActive, source, send, clock });
     if (!recovered) return { outcome: "static-provider-inactive-upload-deferred" };
     return apply ? recovered : { outcome: "static-provider-upload-recovery-verified", change: true,
       generation: recovered.candidate.successor.generation };
   }
-  const metadata = source && await findProviderMetadata({ db: catalogue, sql: source, active, state, now, steamEnabled, releaseCorrections, portraitSlug });
+  const metadata = source && await findProviderMetadata({
+    db: catalogue, sql: source, active, state, now, steamEnabled, releaseCorrections, portraitSlug, presentationSlug,
+  });
   if (metadata) {
     await verifyActive(active);
     const bundle = await readActiveModule({ config, cloud, readToken, active, send });
@@ -324,7 +327,7 @@ export async function prepareHostedStaticProvider({ current, id, control, catalo
     return { candidate: makeMetadataCandidate({ ...prepared, staged: staged.successor, current, from: now, until: now + stageWindow }),
       files: staged.files, transferred: staged.uploaded };
   }
-  if (portraitSlug) return null;
+  if (portraitSlug || presentationSlug) return null;
   const change = await renderProviderChange(catalogue, checkpoint, active, state, now, send);
   if (!change) {
     await verifyActive(active);

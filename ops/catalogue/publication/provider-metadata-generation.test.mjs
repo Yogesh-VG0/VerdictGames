@@ -7,6 +7,7 @@ import { applyMetadataReceipt, bindMetadataAssets, findProviderMetadata, makeMet
 import { migrationDigest } from './reconcile-current-data.mjs';
 import { catalogueRows, schema, statements, placeholders } from '../database/catalogue-d1.mjs';
 import { createSearchSource, searchSourceInsert, searchSourceSchema } from '../database/search-source-index.mjs';
+import { valheimDeveloper } from '../../../src/lib/utils/reviewed-game-metadata.mjs';
 
 const id = '30000000-0000-4000-8000-000000000001';
 const photo = 'https://media.rawg.io/media/screenshots/test.jpg';
@@ -105,6 +106,37 @@ test('a certified cross-year full release moves the year facet and retains exist
   assert.equal(rowAfter.score, incumbent.score);
   assert.equal(JSON.parse(sql.prepare('SELECT evidence FROM search_source').get().evidence).is_provisional, false);
   sql.close();
+});
+
+test('publishes a reviewed visual correction without mutating authoritative catalogue data', async t => {
+  const now = Date.parse('2026-12-05T05:00:00Z');
+  const detail = { ...old, id: valheimDeveloper.id, slug: 'valheim', developer: valheimDeveloper.oldName,
+    steam_app_id: 892970, description: 'Valheim is an upcoming survival and sandbox video game', user_score: 89 };
+  const fixture = sqliteFixture(detail, now);
+  t.after(() => fixture.sql.close());
+  fixture.sql.prepare('UPDATE game SET id=?').run(detail.id);
+  let authoritative = { ...detail };
+  const sql = { begin: async (_, read) => read(Object.assign(async () => [authoritative], { unsafe: () => ({ simple: async () => {} }) })) };
+  const baseline = { 'game/valheim.html': '1'.repeat(64), 'sitemap-catalogue.xml': '2'.repeat(64), 'developers/dvoid.html': '3'.repeat(64) };
+  const active = { generation: '4'.repeat(64), assetSha256: migrationDigest(baseline),
+    projectionSha256: '5'.repeat(64), sitemapSha256: baseline['sitemap-catalogue.xml'], routingVersion: 'dpl_fixture', expiresAt: now + 86_400_000, epoch: 1 };
+  const state = { epoch: 1, pending: 0, denied: [] };
+  const args = { db: fixture.d1, sql, active, state, now, presentationSlug: detail.slug };
+  const { refresh, record } = await findProviderMetadata(args);
+  assert.equal(refresh.kind, 'reviewed-presentation');
+  assert.equal(refresh.studio, 'dvoid');
+  assert.equal(refresh.patch.developer, valheimDeveloper.name);
+  assert.equal(record.developer, valheimDeveloper.oldName);
+  assert.equal(record.user_score, 89);
+  const { plan, release } = bindMetadataAssets({ active, refresh, baseline, state,
+    hashes: { ...baseline, 'game/valheim.html': '6'.repeat(64), 'developers/dvoid.html': '7'.repeat(64) } });
+  const candidate = { active, successor: release, plan, denied: [], canaries: { changedDocuments: plan.manifest.providerMetadata.documents } };
+  await applyMetadataReceipt(fixture.d1, sql, candidate, () => assert.fail('A presentation release must not write catalogue rows'), () => now);
+  assert.deepEqual(JSON.parse(fixture.sql.prepare('SELECT detail FROM game').get().detail), detail);
+  assert.equal(await findProviderMetadata({ ...args, state: { ...state, denied: [detail.id] } }), null);
+  authoritative = { ...detail, description: 'New editorial copy' };
+  assert.equal(await findProviderMetadata(args), null);
+  await assert.rejects(verifyMetadataReceipt(fixture.d1, sql, candidate, () => now), /authoritative record changed/);
 });
 
 test('signed Steam artwork and aggregates preserve the canonical score and update the public card', async () => {
