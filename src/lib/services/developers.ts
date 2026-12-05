@@ -11,11 +11,12 @@ import { isPublicSafeGame } from '@/lib/utils/publicSafety';
 import { coalesceCatalogueRead } from '@/lib/db/cached-catalogue';
 import { createRelatedReadCoalescer } from './related-read';
 import { developerDirectoryKey, developerDirectoryMaxAge, isDeveloperDirectory } from './developer-directory-snapshot.mjs';
+import { reviewedGameMetadata, valheimDeveloper } from '@/lib/utils/reviewed-game-metadata.mjs';
 
 export const DEVELOPER_PAGE_REVALIDATE_SECONDS = 3600;
 
 // Description is read for public-content filtering and never serialized.
-const developerCardColumns = 'id,slug,title,description,cover_image,platforms,genres,tags,release_date,release_status,is_provisional,score,verdict_label,verdict_score,confidence,review_count,critic_score,igdb_rating,rawg_metacritic,steam_total_count,user_score,score_source';
+const developerCardColumns = 'id,slug,title,description,developer,steam_app_id,cover_image,platforms,genres,tags,release_date,release_status,is_provisional,score,verdict_label,verdict_score,confidence,review_count,critic_score,igdb_rating,rawg_metacritic,steam_total_count,user_score,score_source';
 
 const PUBLIC_DATABASE_READ_TIMEOUT_MS = 10_000;
 
@@ -62,7 +63,12 @@ const cachedDeveloperHub = unstable_cache(async (slug: string, names: string[]):
     if (error) throw error;
     return (data ?? []) as unknown as GameRow[];
   });
-  const games = rows.filter(row => row.cover_image && isPublicSafeGame(row)).map(row => {
+  const games = rows.filter(row => {
+    if (!row.cover_image || !isPublicSafeGame(row)) return false;
+    const credit = reviewedGameMetadata(row).developer;
+    if (credit) return slugify(credit) === slug;
+    return slug !== valheimDeveloper.slug || row.developer !== valheimDeveloper.oldName;
+  }).map(row => {
     const game = mapGameRow(row);
     const { id, slug, title, coverImage, platforms, genres, releaseDate, releaseDateTba,
       score, verdictLabel, verdictSummary, confidence, scoreSource, isProvisional, releaseStatus } = game;
@@ -72,7 +78,7 @@ const cachedDeveloperHub = unstable_cache(async (slug: string, names: string[]):
   if (!games.length) return null;
   return { name: names[0], slug, gameCount: games.length,
     averageScore: Math.round(games.reduce((sum, game) => sum + game.score, 0) / games.length), games };
-}, ['developer-hub-v3'], { revalidate: DEVELOPER_PAGE_REVALIDATE_SECONDS });
+}, ['developer-hub-v4'], { revalidate: DEVELOPER_PAGE_REVALIDATE_SECONDS });
 
 const coalesceDeveloperHub = createRelatedReadCoalescer<DeveloperHub | null>();
 
@@ -91,6 +97,7 @@ export const loadDeveloperHub = cache(async (slug: string): Promise<DeveloperHub
     const directory = await loadDeveloperDirectory();
     names = Object.hasOwn(directory, slug) ? directory[slug] : undefined;
   }
+  if (slug === valheimDeveloper.slug) names = [...new Set([valheimDeveloper.name, ...names ?? [], valheimDeveloper.oldName])];
   if (!names) return null;
   const aliases = names;
   return coalesceDeveloperHub(JSON.stringify([slug, aliases]), () => cachedDeveloperHub(slug, aliases));

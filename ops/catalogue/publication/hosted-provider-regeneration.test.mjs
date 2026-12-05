@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';
 import { test } from 'node:test';
-import { applyProviderRatings, providerRatingEvidence, refreshHostedProviders } from './hosted-provider-regeneration.mjs';
+import { applyProviderRatings, providerRatingEvidence, refreshHostedPortrait, refreshHostedProviders } from './hosted-provider-regeneration.mjs';
 
 const id = '3d1931b3-14bf-4c68-8c77-207b819bc4b2';
 const now = Date.parse('2026-12-03T12:30:00Z');
@@ -61,4 +61,34 @@ test('retains exact RAWG metadata separately from published releases and artwork
   assert.deepEqual(unsupported.fields, { rawg_rating: 4.5, rawg_tba: false });
   assert.deepEqual(providerRatingEvidence([game], { rawg: [{ ...rawg, slug: 'other-edition' }], igdb: [] }, now)[0].fields,
     { rawg_rating: 4.5 });
+});
+
+test('a targeted portrait requires one visible Steam identity and stores only protected portrait evidence', async t => {
+  const sqlite = new DatabaseSync(':memory:');
+  t.after(() => sqlite.close());
+  sqlite.exec(`CREATE TABLE game (id TEXT PRIMARY KEY,slug TEXT UNIQUE,detail TEXT);
+    CREATE TABLE catalogue_provider_evidence (game_id TEXT, provider TEXT, provider_id INTEGER, observed_at INTEGER,
+      fields TEXT, PRIMARY KEY(game_id,provider))`);
+  const cover = 'https://cdn.akamai.steamstatic.com/steam/apps/1145360/header.jpg';
+  const image = 'https://cdn.akamai.steamstatic.com/steam/apps/1145360/library_600x900_2x.jpg';
+  const insert = sqlite.prepare('INSERT INTO game VALUES (?,?,?)');
+  insert.run(id, game.slug, JSON.stringify({ steam_app_id: 1145360, cover_image: cover }));
+  const db = { prepare(sql) { return { bind(...args) {
+    return { first: async () => sqlite.prepare(sql).get(...args),
+      all: async () => ({ meta: { rows_written: Number(sqlite.prepare(sql).run(...args).changes) } }) };
+  } }; } };
+  let providerReads = 0;
+  const input = { db, slug: game.slug, clock: () => now, readFence: async () => ({ generation: 'a'.repeat(64), denied: [] }),
+    quota: async () => ({ scope: 'account', plan: 'free' }),
+    hold: async ({ batchSha256, writes }) => ({ batchSha256, rows: writes, deadline: now + 10_000 }),
+    portrait: async app => { assert.equal(app, 1145360); providerReads++; return image; } };
+  await assert.rejects(refreshHostedPortrait({ ...input, readFence: async () => ({ denied: [id] }) }), /does not qualify/);
+  assert.equal(providerReads, 0);
+  assert.equal(await refreshHostedPortrait(input), now);
+  const saved = sqlite.prepare('SELECT * FROM catalogue_provider_evidence').get();
+  assert.equal(saved.fields, JSON.stringify({ steam_cover_image: image }));
+  assert.equal(JSON.parse(sqlite.prepare('SELECT detail FROM game').get().detail).cover_image, cover);
+  insert.run('1c43ab96-9e09-494d-86d8-50376b90d906', 'another-game', JSON.stringify({ steam_app_id: 1145360 }));
+  await assert.rejects(refreshHostedPortrait(input), /does not qualify/);
+  assert.equal(providerReads, 1);
 });

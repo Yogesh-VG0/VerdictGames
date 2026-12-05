@@ -7,6 +7,7 @@ import { slugify } from '@/lib/utils/slugify';
 
 type ExportInput = { games: GameRow[]; gameSlugs: string[]; developerSlugs: string[] };
 let input: ExportInput | undefined;
+let gamesBySlug: Map<string, GameRow> | undefined;
 
 export function catalogueRenderInput(): ExportInput {
   const path = process.env.CATALOGUE_RENDER_INPUT;
@@ -15,7 +16,8 @@ export function catalogueRenderInput(): ExportInput {
 }
 
 export async function loadExportGame({ slug }: Parameters<typeof import('@/lib/services/game-detail').loadGameDetail>[0]): Promise<GameDetailLookupResult> {
-  const row = catalogueRenderInput().games.find(game => game.slug === slug);
+  gamesBySlug ??= new Map(catalogueRenderInput().games.map(game => [game.slug, game]));
+  const row = gamesBySlug.get(slug);
   const requested = { requestedSlug: slug, blockedRequestedSlug: false, redirectSlug: null };
   if (!row) return { ...requested, status: 'not-found' };
   return { ...requested, status: 'ok', game: mapGameRow(row), canonicalSlug: slug, shouldRedirect: false, resolvedVia: 'slug' };

@@ -35,6 +35,10 @@ export function validateDocumentInput(input) {
   assert.ok(Array.isArray(games) && games.length > 0 && games.length <= 500 && Array.isArray(gameSlugs) &&
     Array.isArray(developerSlugs) && gameSlugs.length > 0 && gameSlugs.length <= 8 && developerSlugs.length <= 8,
   'Document input exceeds the bounded release cohort');
+  return validateRoutes(input);
+}
+
+function validateRoutes({ games, gameSlugs, developerSlugs }) {
   const bySlug = new Map();
   const ids = new Set();
   for (const game of games) {
@@ -65,14 +69,15 @@ export function generateStaticParams() { return catalogueRenderInput().${list}.m
   writeFileSync(join(project, path), source);
 }
 
-export function inspectRenderedDocuments(out, routes) {
+export function inspectRenderedDocuments(out, routes, maximumFiles = 256) {
   const hashes = {};
   for (const route of routes) {
     const name = route + '.html';
     const bytes = readFileSync(join(out, name));
     const html = bytes.toString('utf8');
     assert.ok(bytes.length <= 2 * 1024 * 1024 && html.includes('<main') &&
-      html.includes(`rel="canonical" href="${canonical}${route}"`), 'Rendered catalogue page has an unexpected identity');
+      html.includes(`rel="canonical" href="${canonical}${route}"`) &&
+      !html.includes('data-next-error-hint="1"'), `Rendered catalogue page has an unexpected identity: ${route}`);
     hashes[name] = hash(bytes);
   }
   const base = join(out, '_next', 'static');
@@ -85,7 +90,7 @@ export function inspectRenderedDocuments(out, routes) {
     assert.ok(size <= 2 * 1024 * 1024, 'The rendered route runtime exceeds its byte limit');
     hashes[name] = hash(readFileSync(path));
   }
-  assert.ok(Object.keys(hashes).length > routes.length && Object.keys(hashes).length <= 256,
+  assert.ok(Object.keys(hashes).length > routes.length && Object.keys(hashes).length <= maximumFiles,
     'Rendered pages contain an unexpected runtime inventory');
   for (const route of routes) {
     const html = readFileSync(join(out, route + '.html'), 'utf8');
@@ -100,11 +105,28 @@ export function inspectRenderedDocuments(out, routes) {
 }
 
 export function renderCatalogueDocuments(inputFile, directory, browser = process.env) {
-  const publicAuth = readBrowserAuth(browser);
   const inputBytes = readFileSync(inputFile);
   assert.ok(inputBytes.length <= maximumInputBytes, 'Document input exceeds the byte limit');
   const input = JSON.parse(inputBytes.toString('utf8'));
   const routes = validateDocumentInput(input);
+  return renderDocuments(inputBytes, input, routes, directory, readBrowserAuth(browser));
+}
+
+// This entry point has no production credentials and cannot stage a release.
+export function renderCatalogueAudit(inputFile, directory) {
+  const inputBytes = readFileSync(inputFile);
+  assert.ok(inputBytes.length <= 80 * 1024 * 1024, 'Audit input exceeds the local byte limit');
+  const input = JSON.parse(inputBytes.toString('utf8'));
+  assert.ok(input.games.length > 0 && input.games.length <= 15_000 && input.developerSlugs.length === 0 &&
+    input.gameSlugs.length === input.games.length, 'Audit requires one route per game');
+  const routes = validateRoutes(input);
+  return renderDocuments(inputBytes, input, routes, directory, {
+    NEXT_PUBLIC_SUPABASE_URL: 'https://aaaaaaaaaaaaaaaaaaaa.supabase.co',
+    NEXT_PUBLIC_SUPABASE_ANON_KEY: 'sb_publishable_catalogue_audit_fixture',
+  }, { cpus: 4, timeout: 900_000, maximumFiles: routes.length + 256 });
+}
+
+function renderDocuments(inputBytes, input, routes, directory, publicAuth, { cpus = 2, timeout = 180_000, maximumFiles = 256 } = {}) {
   const project = resolve(directory);
   mkdirSync(project);
   const copy = path => cpSync(join(root, path), join(project, path), { recursive: true });
@@ -115,7 +137,7 @@ export function renderCatalogueDocuments(inputFile, directory, browser = process
   tsconfig.exclude.push('**/*.test.ts', '**/*.test.tsx', '**/*.test.mjs');
   writeFileSync(join(project, 'tsconfig.json'), JSON.stringify(tsconfig));
   const settings = `import { readFileSync } from 'node:fs';
-export default { output: 'export', assetPrefix: '${assetPrefix}', images: { unoptimized: true }, experimental: { cpus: 2 },
+export default { output: 'export', assetPrefix: '${assetPrefix}', images: { unoptimized: true }, experimental: { cpus: ${cpus} },
   generateBuildId: async () => readFileSync('render-build-id.txt', 'utf8') };`;
   writeFileSync(join(project, 'next.config.mjs'), settings);
   cpSync(new URL('./render-input.ts', import.meta.url), join(project, 'src/lib/catalogue-render-input.ts'));
@@ -137,11 +159,11 @@ export default { output: 'export', assetPrefix: '${assetPrefix}', images: { unop
     /^(?:path|systemroot|windir|comspec|pathext|home|userprofile|tmp|temp|tmpdir|lang)$/i.test(key)));
   const result = spawnSync(process.execPath, [join(root, 'node_modules/next/dist/bin/next'), 'build', '--webpack'], {
     cwd: project, env: { ...env, ...publicAuth, CATALOGUE_RENDER_INPUT: inputPath, NEXT_TELEMETRY_DISABLED: '1' },
-    timeout: 180_000, stdio: 'inherit',
+    timeout, stdio: 'inherit',
   });
   assert.ok(!result.error && result.status === 0, 'The bounded Next export failed');
   const out = join(project, 'out');
-  const hashes = inspectRenderedDocuments(out, routes);
+  const hashes = inspectRenderedDocuments(out, routes, maximumFiles);
   return { out, routes, hashes };
 }
 

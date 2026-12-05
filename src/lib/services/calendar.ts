@@ -14,7 +14,7 @@ import { normalizeTitle } from '@/lib/utils/slugify';
 import { isPublicSafeGame } from "@/lib/utils/publicSafety";
 import { IncompleteCatalogueRead } from "@/lib/db/cached-catalogue";
 import { releaseTimingMonth, resolveReleaseTiming } from '@/lib/utils/release-timing';
-import { getReviewedReleaseTiming } from '@/lib/utils/reviewed-release-timing';
+import { getReviewedReleaseTiming, getReviewedStoreLaunch } from '@/lib/utils/reviewed-release-timing';
 
 export const CALENDAR_REVALIDATE_SECONDS = 300;
 export const CALENDAR_API_CACHE_CONTROL = `s-maxage=${CALENDAR_REVALIDATE_SECONDS}, stale-while-revalidate=3600`;
@@ -151,14 +151,15 @@ async function fetchCalendarMonth(month: string, limit: number): Promise<Calenda
           if (game.landscapeImage && (!match.headerImage || match.headerImage === match.coverImage)) {
             match.headerImage = game.landscapeImage;
           }
-          if (game.earlyAccess) match.calendarEntryTag = 'Full release pending';
+          if (game.earlyAccessLaunch) match.calendarEntryTag = 'Early Access launch';
+          else if (game.earlyAccess) match.calendarEntryTag = 'Full release pending';
         }
         continue;
       }
       if (releaseTimingMonth(timing) !== month) continue;
       const entry = gxCalendarToGame({ title: game.name, slug: game.slug, cover: game.image,
         releaseDate: timing.precision === 'day' ? timing.value : game.released ?? '', originalReleaseDate: null, hotGame: false,
-        url: null, ctaLabel: null, tagLabel: game.earlyAccess ? 'Full release pending' : null, tagColor: null,
+        url: null, ctaLabel: null, tagLabel: game.earlyAccessLaunch ? 'Early Access launch' : game.earlyAccess ? 'Full release pending' : null, tagColor: null,
         genres: game.genres, platforms: game.platforms });
       items.push({ ...entry, headerImage: game.landscapeImage ?? entry.headerImage, rawgId: game.rawgId, scoreSource: 'rawg', calendarHasDetailPage: true,
         releaseTiming: timing });
@@ -168,7 +169,8 @@ async function fetchCalendarMonth(month: string, limit: number): Promise<Calenda
     const full = getReviewedReleaseTiming(entry.rawgId, entry.releaseDate.slice(0, 10), undefined, entry.steamAppId);
     if (full?.precision === 'day' && full.value === entry.releaseDate.slice(0, 10) && full.value >= today) {
       entry.releaseTiming = full;
-      entry.calendarEntryTag = 'Full release';
+      entry.calendarEntryTag = getReviewedStoreLaunch(entry.rawgId, entry.releaseDate, entry.steamAppId)?.earlyAccess
+        ? 'Early Access launch' : 'Full release';
     }
   }
   const unavailable = [

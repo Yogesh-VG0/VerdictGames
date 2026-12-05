@@ -8,6 +8,16 @@ const announcedFullReleases = new Map([
   [1008106, '2027-01-19'], // THQ Nordic, https://titanquest2.thqnordic.com/
 ]);
 const steamFullReleases = new Map([[2694490, 391403], [1154030, 469645]]);
+const storefrontLaunches = new Map([
+  [1021074, { steam: 3437190, date: '2026-12-08' }], // https://store.steampowered.com/app/3437190/
+  [1020759, { steam: 1635500, date: '2026-12-08' }], // https://store.steampowered.com/app/1635500/
+  [1020689, { steam: 2481240, date: '2026-12-09', earlyAccess: true }], // https://store.steampowered.com/app/2481240/
+]);
+
+export function getReviewedStoreLaunch(rawgId?: number | null, observedDate?: string | null, steamAppId?: number | null) {
+  const launch = rawgId ? storefrontLaunches.get(rawgId) : undefined;
+  if (launch && (!steamAppId || steamAppId === launch.steam) && (!observedDate || observedDate.slice(0, 10) <= launch.date)) return launch;
+}
 
 export function reviewedOriginalEarlyAccessDay(slug: string, steamAppId?: number | null, fullDay?: string | null) {
   // https://www.valheimgame.com/news/valheim-1-0-has-arrived-/
@@ -19,6 +29,8 @@ export function getReviewedReleaseTiming(rawgId: number | null | undefined, date
   // schedule supersedes the 2025 reveal window, at calendar-year precision.
   // https://embracer.com/wp-content/uploads/2026/11/Q2-FY-2627-Presentation.pdf#page=9
   if (rawgId === 1015411) return { precision: 'year', value: '2028' };
+  const storefront = getReviewedStoreLaunch(rawgId, date, steamAppId);
+  if (storefront) return { precision: 'day', value: storefront.date };
   const edition = (steamAppId && steamFullReleases.get(steamAppId)) || rawgId;
   const announced = edition ? announcedFullReleases.get(edition) : undefined;
   if (announced && (!date || date <= announced)) return { precision: 'day', value: announced };

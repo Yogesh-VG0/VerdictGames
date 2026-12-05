@@ -5,7 +5,7 @@
  */
 
 import { NextRequest, NextResponse } from "next/server";
-import { jsonError, jsonNotFound, PRIVATE_RESPONSE_HEADERS } from "@/lib/api/response";
+import { jsonNotFound, jsonUnavailable, PRIVATE_RESPONSE_HEADERS } from "@/lib/api/response";
 import { readLatestPlayerActivity } from '@/lib/services/edge-prepared-browse';
 import {
   GAME_DETAIL_API_CACHE_CONTROL,
@@ -51,6 +51,6 @@ export async function GET(
     );
   } catch (err) {
     console.error(`[API] /games/${slug} error:`, err);
-    return jsonError('Game data is temporarily unavailable', 503);
+    return jsonUnavailable('Game data is temporarily unavailable', 'game-detail-unavailable');
   }
 }

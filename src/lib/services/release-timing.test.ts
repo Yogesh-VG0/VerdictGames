@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { getReviewedReleaseTiming, selectIgdbTiming } from './release-timing';
+import { getReviewedStoreLaunch } from '../utils/reviewed-release-timing';
 import { formatReleaseTiming, releaseTimingMonth, resolveReleaseTiming } from '@/lib/utils/release-timing';
 
 const fromDate = (day: string, format: string, status?: string) => ({
@@ -63,4 +64,11 @@ describe('release date precision', () => {
     expect(resolveReleaseTiming('2027-02-31')).toEqual({ precision: 'tba' });
     expect(resolveReleaseTiming(null, { tba: true })).toEqual({ precision: 'tba' });
   });
+});
+it('corrects exact storefront dates and preserves the Early Access milestone', () => {
+  expect(getReviewedReleaseTiming(1021074, '2026-12-07')).toEqual({ precision: 'day', value: '2026-12-08' });
+  expect(getReviewedReleaseTiming(1020759, '2026-12-07')).toEqual({ precision: 'day', value: '2026-12-08' });
+  expect(getReviewedStoreLaunch(1020689, '2026-12-08', 2481240)).toMatchObject({ date: '2026-12-09', earlyAccess: true });
+  expect(getReviewedStoreLaunch(1020689, '2026-12-08', 2510120)).toBeUndefined();
+  expect(getReviewedStoreLaunch(1020689, '2027-01-10', 2481240)).toBeUndefined();
 });

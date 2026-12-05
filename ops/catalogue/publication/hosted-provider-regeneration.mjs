@@ -1,7 +1,9 @@
 import assert from 'node:assert/strict';
 import { migrationDigest } from './reconcile-current-data.mjs';
 import { collectRegenerationEvidence } from './regenerate-provider-evidence.mjs';
-import { isSteamPortraitArtwork, selectLandscapeArtwork } from '../../../src/lib/utils/artwork-policy.mjs';
+import { isSteamPortraitArtwork, needsProviderPortrait, selectLandscapeArtwork } from '../../../src/lib/utils/artwork-policy.mjs';
+import { isLegacySharedSteamListing } from '../../../src/lib/utils/steam-identity.mjs';
+import { readQualifiedSteamPortrait } from '../../../scripts/lib/steam-portrait-artwork.mjs';
 import { planMissingProviderMetadata } from './provider-metadata-fields.mjs';
 
 const hour = 3_600_000;
@@ -97,6 +99,42 @@ function hourlyProviderShard(at) {
   const first = (group * 4).toString(16).padStart(2, '0');
   const upper = group < 63 ? ((group + 1) * 4).toString(16).padStart(2, '0') : 'g';
   return { first, upper, cycle: Math.floor(rotation / 64), includeRawg: [1, 6, 13, 18].includes(utcHour) };
+}
+
+export async function refreshHostedPortrait({ db, slug, quota, hold, readFence, clock = Date.now, portrait = readQualifiedSteamPortrait }) {
+  assert.match(slug, /^[a-z0-9-]{1,100}$/);
+  const fence = await readFence();
+  const row = await db.prepare(`SELECT ${sourceFields},detail->>'is_featured_manual' AS editorial,
+      (SELECT count(*) FROM game AS mapped WHERE mapped.detail->>'steam_app_id'=game.detail->>'steam_app_id') AS owners
+    FROM game WHERE slug=?`).bind(slug).first();
+  const appId = Number(row?.steam_app_id);
+  assert.ok(row && uuid.test(row.id) && !fence.denied.includes(row.id) && !row.editorial && row.owners === 1 &&
+    !isLegacySharedSteamListing(row.slug, appId) && needsProviderPortrait(row.cover_image, appId),
+  'The requested public game does not qualify for a Steam portrait repair');
+  const usage = await quota();
+  assert.ok(usage?.scope === 'account' && usage.plan === 'free', 'Provider regeneration quota is unavailable');
+  const image = await portrait(appId);
+  assert.ok(isSteamPortraitArtwork(image, appId), 'Steam did not return a verified portrait for the exact edition');
+  const observedAt = clock();
+  const fields = JSON.stringify({ steam_cover_image: image });
+  const batchSha256 = migrationDigest({ purpose: 'repair-provider-portrait', generation: fence.generation, id: row.id, image, observedAt });
+  const permit = await hold({ batchSha256, writes: 1 });
+  assert.deepEqual(await readFence(), fence, 'Visibility changed before portrait evidence persistence');
+  assert.ok(permit?.batchSha256 === batchSha256 && permit.rows === 1 && clock() < permit.deadline, 'Portrait write permit is unavailable');
+  const result = await db.prepare(`INSERT INTO catalogue_provider_evidence (game_id,provider,provider_id,observed_at,fields)
+    SELECT id,'steam',?,?,? FROM game WHERE id=? AND slug=? AND detail->>'steam_app_id'=?
+      AND detail->>'cover_image' IS ? AND coalesce(detail->>'is_featured_manual',0)=0
+    ON CONFLICT(game_id,provider) DO UPDATE SET observed_at=excluded.observed_at,fields=excluded.fields
+    WHERE catalogue_provider_evidence.provider_id=excluded.provider_id AND excluded.observed_at>catalogue_provider_evidence.observed_at
+      AND (catalogue_provider_evidence.fields->>'steam_review_summary' IS NULL OR EXISTS(
+        SELECT 1 FROM game WHERE id=excluded.game_id AND
+          coalesce(detail->'steam_review_summary'->>'observedAt',0)>=catalogue_provider_evidence.observed_at))`)
+    .bind(appId, observedAt, fields, row.id, slug, appId, row.cover_image).all();
+  const saved = await db.prepare("SELECT fields,observed_at FROM catalogue_provider_evidence WHERE game_id=? AND provider='steam' AND provider_id=?")
+    .bind(row.id, appId).first();
+  assert.ok(result.meta.rows_written <= 1 && saved?.fields === fields && saved.observed_at === observedAt,
+    'Verified portrait evidence did not persist');
+  return observedAt;
 }
 
 export async function refreshHostedProviders({ db, quota, hold, readFence, env, apply, clock = Date.now, collect = collectRegenerationEvidence, ratingCoverage = false }) {

@@ -5,7 +5,7 @@ import Link from "next/link";
 import { useQuery } from "@tanstack/react-query";
 import { motion } from "framer-motion";
 import {
-  getGameBySlug,
+  refreshGameDetail,
   getGameReviews,
   getRelatedGames,
   getGameNews,
@@ -82,6 +82,12 @@ function StatBar({ value, max, label, color }: { value: number; max: number; lab
       </div>
     </div>
   );
+}
+
+function PanelRetry({ label, retry }: { label: string; retry: () => void }) {
+  return <button type="button" onClick={retry} className="text-left text-sm text-accent">
+    {label} temporarily unavailable. Try again
+  </button>;
 }
 
 const LIVE_PLAYER_FRESHNESS_MS = 8 * 60 * 60 * 1000;
@@ -170,13 +176,14 @@ export default function GameDetailClientPage({
     };
   }, [shareOpen]);
 
-  const { data: game, isLoading } = useQuery({
+  const { data: game, isLoading, isRefetchError, refetch: refetchGame } = useQuery({
     queryKey: ["game", slug, rawgId ?? null],
-    queryFn: () => getGameBySlug(slug, rawgId ?? undefined),
+    queryFn: ({ signal }) => refreshGameDetail(initialGame, rawgId ?? undefined, signal),
     initialData: initialGame,
     initialDataUpdatedAt: refreshInitialGame ? 0 : undefined,
     enabled: !initialGame.isPreview,
     staleTime: 60 * 1000,
+    retry: false,
   });
 
   const publicReviews = useQuery({
@@ -190,7 +197,7 @@ export default function GameDetailClientPage({
   const privateReviews = useQuery({
     queryKey: ["gameReviews", slug, user?.id ?? null],
     queryFn: ({ signal }) => getGameReviews(slug, { sort: "helpful", signal }),
-    enabled: !!user && !!publicReviews.data?.items.length,
+    enabled: !!game && !!user && !!publicReviews.data?.items?.length,
     staleTime: 60 * 1000,
     retry: false,
   });
@@ -214,46 +221,55 @@ export default function GameDetailClientPage({
     return () => observer.disconnect();
   }, [initialGame.isPreview, relatedSlug, slug]);
 
-  const { data: related } = useQuery({
+  const relatedQuery = useQuery({
     queryKey: ["relatedGames", slug],
-    queryFn: () => getRelatedGames(slug),
-    enabled: relatedSlug === slug && !initialGame.isPreview,
+    queryFn: ({ signal }) => getRelatedGames(slug, 4, signal),
+    enabled: !!game && relatedSlug === slug && !initialGame.isPreview,
     initialData: initialRelated,
     staleTime: 10 * 60 * 1000,
+    retry: false,
   });
+  const related = relatedQuery.data;
 
-  const { data: newsData } = useQuery({
+  const newsQuery = useQuery({
     queryKey: ["gameNews", slug],
-    queryFn: () => getGameNews(slug, 5),
+    queryFn: ({ signal }) => getGameNews(slug, 5, signal),
     enabled: !!game && !initialGame.isPreview,
     initialData: initialNewsData,
     staleTime: 10 * 60 * 1000,
+    retry: false,
   });
+  const newsData = newsQuery.data;
 
-  const { data: achievementsResponse } = useQuery({
+  const achievementsQuery = useQuery({
     queryKey: ["gameAchievements", slug],
-    queryFn: () => getGameAchievements(slug, 50),
+    queryFn: ({ signal }) => getGameAchievements(slug, 50, signal),
     enabled: !!game && !initialGame.isPreview,
     initialData: initialAchievementsData,
     staleTime: 10 * 60 * 1000,
+    retry: false,
   });
+  const achievementsResponse = achievementsQuery.data;
   const achievementsData = Array.isArray(achievementsResponse?.achievements) ? achievementsResponse : undefined;
 
-  const { data: sysReqData, isLoading: isSystemRequirementsLoading } = useQuery({
+  const { data: sysReqData, isLoading: isSystemRequirementsLoading, isError: hasSystemRequirementsError, refetch: refetchSystemRequirements } = useQuery({
     queryKey: ["systemRequirements", slug],
-    queryFn: () => getSystemRequirements(slug),
+    queryFn: ({ signal }) => getSystemRequirements(slug, signal),
     enabled: !!game && !initialGame.isPreview && !!game.platforms?.includes("PC"),
     initialData: initialSystemRequirements,
     staleTime: 60 * 60 * 1000,
+    retry: false,
   });
 
-  const { data: editorialReviews } = useQuery({
+  const editorialQuery = useQuery({
     queryKey: ["editorialReviews", slug],
-    queryFn: () => getEditorialReviews(slug),
+    queryFn: ({ signal }) => getEditorialReviews(slug, signal),
     enabled: !!game && !initialGame.isPreview,
     initialData: initialEditorialReviews,
     staleTime: 60 * 60 * 1000,
+    retry: false,
   });
+  const editorialReviews = editorialQuery.data;
 
   const ACHIEVEMENTS_PER_PAGE = 10;
 
@@ -471,6 +487,9 @@ export default function GameDetailClientPage({
 
   return (
     <div className="space-y-0">
+      {isRefetchError && <div role="status" className="px-4 py-2">
+        <PanelRetry label="Updated game details" retry={() => void refetchGame()} />
+      </div>}
       {/* ═══════════════ HERO ═══════════════ */}
       <section className="relative">
         <div className="relative h-[50vh] md:h-[60vh] min-h-[320px] max-h-[600px] overflow-hidden">
@@ -780,6 +799,8 @@ export default function GameDetailClientPage({
             ))}
 
             {/* ── Verdict Review (Editorial) ── */}
+            {editorialQuery.isError && !editorialReviews &&
+              <PanelRetry label="Editorial reviews" retry={() => void editorialQuery.refetch()} />}
             {editorialReviews && editorialReviews.length > 0 && (
               <FadeInSection>
                 <section className="rounded-2xl border border-accent/30 bg-gradient-to-br from-accent/5 to-transparent p-5 md:p-6 space-y-4">
@@ -981,7 +1002,9 @@ export default function GameDetailClientPage({
                   </div>
                 )}
                 {/* Fallback link to Steam */}
-                {!isSystemRequirementsLoading && !sysReqData?.requirements?.pc && game.platforms.includes("PC") && game.steamUrl && (
+                {hasSystemRequirementsError && !sysReqData &&
+                  <PanelRetry label="System requirements" retry={() => void refetchSystemRequirements()} />}
+                {!isSystemRequirementsLoading && !hasSystemRequirementsError && !sysReqData?.requirements?.pc && game.platforms.includes("PC") && game.steamUrl && (
                   <a
                     href={`${game.steamUrl}#sysreq_content`}
                     target="_blank"
@@ -996,6 +1019,8 @@ export default function GameDetailClientPage({
             </FadeInSection>
 
             {/* ── Steam Achievements (mobile only — desktop renders in sidebar) ── */}
+            {achievementsQuery.isError && !achievementsData &&
+              <PanelRetry label="Achievements" retry={() => void achievementsQuery.refetch()} />}
             {achievementsData && achievementsData.achievements.length > 0 && (
               <div className="lg:hidden">
                 <FadeInSection>
@@ -1005,6 +1030,7 @@ export default function GameDetailClientPage({
             )}
 
             {/* ── Latest Steam News ── */}
+            {newsQuery.isError && !newsData && <PanelRetry label="Steam news" retry={() => void newsQuery.refetch()} />}
             {newsData && newsData.news.length > 0 && (
               <FadeInSection>
                 <section className="rounded-2xl border border-border bg-surface p-5 md:p-6 space-y-4">
@@ -1497,6 +1523,7 @@ export default function GameDetailClientPage({
 
         {/* Observe a stable anchor even before related games have loaded. */}
         <div ref={relatedSection} data-related-anchor className="min-h-px">
+          {relatedQuery.isError && !related && <PanelRetry label="Related games" retry={() => void relatedQuery.refetch()} />}
           <FadeInSection>
             {related && related.length > 0 && (
               <section className="mt-12 pt-8 border-t border-border">
