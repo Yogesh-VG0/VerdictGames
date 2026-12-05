@@ -9,6 +9,7 @@ import { NextRequest } from "next/server";
 import { jsonOk, jsonNotFound, jsonError } from "@/lib/api/response";
 import { getSteamAchievements } from "@/lib/external/steam";
 import type { GameRow } from "@/lib/supabase/types";
+import { isLegacySharedSteamListing } from "@/lib/utils/steam-identity.mjs";
 
 export async function GET(
   request: NextRequest,
@@ -32,7 +33,7 @@ export async function GET(
       .maybeSingle() as { data: Pick<GameRow, "steam_app_id" | "title"> | null };
 
     if (!game) return jsonNotFound("Game");
-    if (!game.steam_app_id) {
+    if (!game.steam_app_id || isLegacySharedSteamListing(slug, game.steam_app_id)) {
       return jsonOk({ title: game.title, achievements: [], total: 0, message: "No Steam App ID." });
     }
 

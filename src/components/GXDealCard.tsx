@@ -6,6 +6,7 @@ import { ExternalLink } from "lucide-react";
 import { OrientedCardImage } from "@/components/CatalogueCardArtwork";
 import type { GXDeal } from "@/lib/types";
 import { cn } from "@/lib/utils";
+import { offerDiscount } from "@/lib/utils/deal-order";
 
 interface GXDealCardProps {
   deal: GXDeal;
@@ -13,7 +14,7 @@ interface GXDealCardProps {
 }
 
 export default function GXDealCard({ deal, priority = false }: GXDealCardProps) {
-  const hasDiscount = deal.discount && deal.discount > 0;
+  const discount = offerDiscount(deal);
   const gameHref = deal.gameSlug ? `/game/${deal.gameSlug}` : null;
   // Bundle deals go directly to the store — they have no meaningful internal page
   const isBundle = deal.isPromotion || deal.dealType === 'bundle';
@@ -44,13 +45,13 @@ export default function GXDealCard({ deal, priority = false }: GXDealCardProps) 
       )}
       <div className="absolute inset-0 bg-gradient-to-t from-black/80 via-black/20 to-transparent opacity-60 group-hover:opacity-80 transition-opacity duration-300" />
 
-      {hasDiscount && (
+      {discount > 0 && (
         <div className="absolute top-2.5 right-2.5 rounded-xl px-2.5 py-1 bg-pixel-green/90 text-black text-xs font-bold backdrop-blur-md border border-white/10">
-          {deal.isPromotion ? 'Up to ' : '−'}{deal.discount}%
+          −{discount}%
         </div>
       )}
 
-      {deal.badge && (
+      {deal.badge && (discount > 0 || deal.isPromotion) && (
         <div className="absolute top-2.5 left-2.5">
           <span className="text-[10px] text-white/90 bg-accent/80 backdrop-blur-md px-2 py-0.5 rounded-lg font-bold border border-white/10 uppercase tracking-wider">
             {deal.badge}
@@ -121,7 +122,7 @@ export default function GXDealCard({ deal, priority = false }: GXDealCardProps) 
         <div className="text-xs text-secondary">
           {deal.isPromotion ? 'Store promotion' : priceLabel ? (
             <><span className="font-semibold text-foreground">{priceLabel}</span>{originalPrice && <del className="ml-2">{originalPrice}</del>}</>
-          ) : 'Price unavailable'}
+          ) : 'Store listing · check current price'}
         </div>
         {deal.buyUrl && (
           <a
@@ -136,7 +137,7 @@ export default function GXDealCard({ deal, priority = false }: GXDealCardProps) 
             )}
           >
             <ExternalLink className="w-3 h-3" />
-            {deal.isPromotion ? 'View Sale' : priceLabel ? 'Get Deal' : 'Check Store'}
+            {discount > 0 ? 'View Offer' : 'Check Store'}
           </a>
         )}
       </div>

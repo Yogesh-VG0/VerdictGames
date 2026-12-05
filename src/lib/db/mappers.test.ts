@@ -7,6 +7,19 @@ import { describe, it, expect } from "vitest";
 import { mapGameRow } from "./mappers";
 import type { GameRow } from "../supabase/types";
 import { hasConflictingIgdbIdentity } from '../utils/reviewed-game-metadata.mjs';
+import { isLegacySharedSteamListing } from '../utils/steam-identity.mjs';
+
+it('does not show Judgment Steam ratings for a Lost Judgment catalogue record', () => {
+  const row = makeGameRow({ slug: 'lost-judgment', steam_app_id: 2058180, steam_url: 'https://store.steampowered.com/app/2058180/',
+    user_score: 94, steam_rating_label: 'Very Positive', current_players: 800, score: 89 });
+  const game = mapGameRow(row);
+  expect(game.steamAppId).toBeUndefined();
+  expect(game.steamRatingLabel).toBeUndefined();
+  expect(game.userScore).toBeUndefined();
+  expect(game.currentPlayers).toBeUndefined();
+  expect(row.user_score).toBe(94);
+  expect(isLegacySharedSteamListing('lost-judgment', 2058190)).toBe(false);
+});
 
 /** Minimal valid GameRow factory for testing */
 function makeGameRow(overrides: Partial<GameRow> = {}): GameRow {

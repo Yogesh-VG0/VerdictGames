@@ -1,3 +1,5 @@
+import { isLegacySharedSteamListing } from './steam-identity.mjs';
+
 // Reviewed against the publisher and exact Steam edition. Apply only to the
 // recorded legacy values so later editorial or source corrections take precedence.
 const legacyDescriptions = {
@@ -30,11 +32,37 @@ const zeusGallery = ['1cb10ca7b48813ec8efbf7c505f9e10184392688', '5f57540d8fc246
   '334c3d900f8923dde9de3883b68d7e24fd3bde45', '11bc6a980dcf08e095b01c7fd30e8dd04375ade4']
   .map(image => 'https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/566050/ss_' + image + '.1920x1080.jpg?t=1626116105');
 
+// Evidence is the exact base-game listing in the US Steam store. Mobile
+// records were checked against Supercell's exact Google Play packages.
+const reviewedPaidApps = new Map([
+  ['lego-batman', [21000, 16543, '6041cb7c-7d46-44d2-ac1c-fa73122f05d8']],
+  ['lego-batman-3-beyond-gotham', [313690, 3513, 'b7fd47c6-9a4c-4f6c-a406-60861ce03a5f']],
+  ['poly-bridge', [367450, 14447, '6b6dba9a-5837-4d3f-befa-16863c9596e7']],
+  ['rising-storm-2-vietnam', [418460, 9753, '9c2df042-4cc5-4a0e-af4c-7523046f054b']],
+  ['snapshot', [204220, 19601, 'de37a457-5e50-42de-b88b-959627c06a5a']],
+]);
+export const reviewedPaidIds = [...reviewedPaidApps.values()].map(([, , id]) => id).concat('6c5af75f-ed1f-443e-9984-0627cad5849d');
+const reviewedFreeApps = new Map([
+  ['clash-of-clans', [1448, 5589]], ['clash-royale', [415, 15707]],
+]);
+
 /**
  * @param {{id?: string, slug?: string, steam_app_id?: number | null, rawg_id?: number | null, igdb_id?: number | null, release_date?: string | null, description?: string | null, screenshots?: string[] | null, developer?: string | null, monetization?: string | null, is_free?: boolean | null}} row
- * @returns {{developer?: string, description?: string, is_free?: boolean, monetization?: 'Paid', reviewed_full_release_month?: string, igdb_id?: null, igdb_url?: null, igdb_rating?: null, screenshots?: string[]}}
+ * @returns {{developer?: string, description?: string, is_free?: boolean, monetization?: 'Paid'|'Free', release_date?: string, steam_app_id?: null, steam_url?: null, reviewed_full_release_month?: string, igdb_id?: null, igdb_url?: null, igdb_rating?: null, screenshots?: string[]}}
  */
 export function reviewedGameMetadata(row) {
+  const paid = reviewedPaidApps.get(row.slug);
+  if (paid && row.steam_app_id === paid[0] && row.rawg_id === paid[1] && row.id === paid[2] && row.is_free === false &&
+    (row.monetization === 'Free' || row.monetization === 'Paid')) return { is_free: false, monetization: 'Paid' };
+  const free = reviewedFreeApps.get(row.slug);
+  if (free && row.rawg_id === free[0] && row.igdb_id === free[1] && row.steam_app_id == null && row.monetization === 'Free') {
+    return { is_free: true, monetization: 'Free' };
+  }
+  if (row.slug === 'nier-replicant-v122474487139' && row.rawg_id === 422859 && row.steam_app_id === 1113560 &&
+    ['2021-04-23', '2021-04-23T00:00:00.000Z'].includes(row.release_date)) return { release_date: '2021-04-23' };
+  if (isLegacySharedSteamListing(row.slug, row.steam_app_id) && row.slug !== 'counter-strike-global-offensive' && row.slug !== 'muse') {
+    return { steam_app_id: null, steam_url: null };
+  }
   if (row.id === 'f0d0773a-dd03-4ea8-bdeb-a2ccf24b457f' && row.slug === 'zeus-poseidon' &&
     row.rawg_id === 15446 && hasConflictingIgdbIdentity(row.steam_app_id, row.igdb_id)) {
     const gallery = Array.isArray(row.screenshots) ? row.screenshots : [];

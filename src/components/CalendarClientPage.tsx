@@ -8,11 +8,11 @@ import FadeInSection from "@/components/FadeInSection";
 import SectionHeader from "@/components/SectionHeader";
 import { OrientedCardImage } from "@/components/CatalogueCardArtwork";
 import PlatformIcon, {
+  PlatformMarks,
   PLATFORM_FILTER_OPTIONS,
   getFilterPlatforms,
 } from "@/components/ui/PlatformIcon";
 import { getCalendarGames } from "@/lib/api";
-import { collapsePlatforms } from "@/lib/utils/platform";
 import { buildCalendarMonthOptions, buildCalendarPagePath, getLocalCalendarDay } from "@/lib/utils/gx-calendar";
 import type { CalendarGame, CalendarMonthResponse, Platform } from "@/lib/types";
 import { ArrowUpRight, CalendarDays, Gamepad2, CalendarX } from "lucide-react";
@@ -525,21 +525,7 @@ export default function CalendarClientPage({ initialMonth, initialMonthData, tod
                                     )}
 
                                     <div className="flex items-center gap-2 flex-wrap">
-                                      <div className="flex items-center gap-1">
-                                        {(() => {
-                                          const { visible, overflow } = collapsePlatforms(game.calendarEntryPlatforms ?? game.platforms, 4);
-                                          return (
-                                            <>
-                                              {visible.map((platform) => (
-                                                <PlatformIcon key={platform} platform={platform} size={12} />
-                                              ))}
-                                              {overflow > 0 && (
-                                                <span className="text-[9px] text-tertiary">+{overflow}</span>
-                                              )}
-                                            </>
-                                          );
-                                        })()}
-                                      </div>
+                                      <PlatformMarks platforms={game.calendarEntryPlatforms ?? game.platforms} limit={4} size={12} />
                                       {game.genres.slice(0, 2).map((genre) => (
                                         <span key={genre} className="text-[10px] text-tertiary bg-surface-2 px-1.5 py-0.5 rounded">
                                           {genre}

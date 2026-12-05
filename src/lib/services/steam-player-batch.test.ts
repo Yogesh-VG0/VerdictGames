@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { observedSteamPlayers, readLegacySteamPlayerBatch } from "../../../scripts/lib/steam-player-batch.mjs";
-import { legacySharedSteamSlugs } from "../utils/steam-identity.mjs";
+import { legacySharedSteamKeys } from "../utils/steam-identity.mjs";
 
 const row = (id: number) => ({
   id: `00000000-0000-0000-0000-${String(id).padStart(12, "0")}`,
@@ -26,8 +26,8 @@ describe("bounded Steam player observations", () => {
       cursor: rotating.at(-1)?.id,
     });
     expect(sql).toHaveBeenCalledTimes(3);
-    expect(sql.mock.calls[0].slice(1)).toEqual([legacySharedSteamSlugs, 12]);
-    expect(sql.mock.calls[2].slice(1)).toEqual([legacySharedSteamSlugs, previousCursor, priority.map(game => game.id), 24]);
+    expect(sql.mock.calls[0].slice(1)).toEqual([legacySharedSteamKeys, 12]);
+    expect(sql.mock.calls[2].slice(1)).toEqual([legacySharedSteamKeys, previousCursor, priority.map(game => game.id), 24]);
   });
 
   it("wraps the cursor using only the remaining budget and excludes priority rows", async () => {
@@ -38,7 +38,7 @@ describe("bounded Steam player observations", () => {
       rows: [row(1), row(99), row(2), row(3)],
       cursor: row(3).id,
     });
-    expect(sql.mock.calls[3].slice(1)).toEqual([legacySharedSteamSlugs, previousCursor, [row(1).id], 23]);
+    expect(sql.mock.calls[3].slice(1)).toEqual([legacySharedSteamKeys, previousCursor, [row(1).id], 23]);
   });
 
   it("records only genuine current counts, including observed zero", () => {

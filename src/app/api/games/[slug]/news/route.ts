@@ -9,6 +9,7 @@ import { NextRequest } from "next/server";
 import { jsonBadRequest, jsonOk, jsonNotFound, jsonUnavailable } from "@/lib/api/response";
 import { getSteamNews } from "@/lib/external/steam";
 import type { GameRow } from "@/lib/supabase/types";
+import { isLegacySharedSteamListing } from "@/lib/utils/steam-identity.mjs";
 
 export async function GET(
   request: NextRequest,
@@ -35,7 +36,7 @@ export async function GET(
 
     if (error) throw error;
     if (!game) return jsonNotFound("Game");
-    if (!game.steam_app_id) {
+    if (!game.steam_app_id || isLegacySharedSteamListing(slug, game.steam_app_id)) {
       return jsonOk({ title: game.title, news: [], message: "No Steam App ID — news not available." });
     }
 

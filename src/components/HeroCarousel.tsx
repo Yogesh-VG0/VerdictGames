@@ -5,22 +5,33 @@ import Link from "next/link";
 import { ChevronLeft, ChevronRight, Pause, Play } from "lucide-react";
 import { motion } from "framer-motion";
 import HeroImage from "@/components/ui/HeroImage";
-import PlatformIcon from "@/components/ui/PlatformIcon";
+import { PlatformMarks } from "@/components/ui/PlatformIcon";
 import ScoreRing from "@/components/ui/ScoreRing";
 import VerdictBadge from "@/components/ui/VerdictBadge";
 import type { SpotlightGame } from "@/lib/ui/homepage-props";
 import { cn } from "@/lib/utils";
 import { getHeroReason, getHeroSummary } from "@/lib/utils/homepageHero";
-import { collapsePlatforms } from "@/lib/utils/platform";
 import { formatReleaseTiming } from "@/lib/utils/release-timing";
 
 const motionPreference = "(prefers-reduced-motion: reduce)";
-const buttonStyle = "inline-flex size-10 shrink-0 items-center justify-center rounded-full border border-border text-foreground hover:bg-surface-2 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent";
+const desktopPlayback = "(min-width: 1024px) and (hover: hover) and (pointer: fine)";
+const buttonStyle = "inline-flex size-11 shrink-0 items-center justify-center rounded-full border border-border text-foreground hover:bg-surface-2 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent";
 
 function subscribeMotion(callback: () => void) {
   const media = window.matchMedia(motionPreference);
   media.addEventListener("change", callback);
   return () => media.removeEventListener("change", callback);
+}
+
+function subscribeDesktop(callback: () => void) {
+  const media = window.matchMedia(desktopPlayback);
+  media.addEventListener("change", callback);
+  return () => media.removeEventListener("change", callback);
+}
+
+function subscribeVisibility(callback: () => void) {
+  document.addEventListener('visibilitychange', callback);
+  return () => document.removeEventListener('visibilitychange', callback);
 }
 
 function releaseLabel(game: SpotlightGame) {
@@ -37,21 +48,17 @@ function releaseLabel(game: SpotlightGame) {
 
 export default function HeroCarousel({ games, interval = 7000 }: { games: SpotlightGame[]; interval?: number }) {
   const [page, setPage] = useState(0);
-  const [paused, setPaused] = useState(false);
+  const [playback, setPlayback] = useState<'default' | 'playing' | 'paused'>('default');
   const [hovered, setHovered] = useState(false);
   const [focused, setFocused] = useState(false);
-  const [hidden, setHidden] = useState(false);
   const touch = useRef<{ x: number; y: number } | undefined>(undefined);
   const reducedMotion = useSyncExternalStore(subscribeMotion, () => window.matchMedia(motionPreference).matches, () => false);
-  const rotating = !paused && !hovered && !focused && !hidden && !reducedMotion && games.length > 1;
+  const desktop = useSyncExternalStore(subscribeDesktop, () => window.matchMedia(desktopPlayback).matches, () => false);
+  const hidden = useSyncExternalStore(subscribeVisibility, () => document.hidden, () => false);
+  const playing = playback === 'playing' || playback === 'default' && desktop;
+  const rotating = playing && !hovered && !focused && !hidden && !reducedMotion && games.length > 1;
   const index = ((page % games.length) + games.length) % games.length;
   const game = games[index];
-
-  useEffect(() => {
-    const update = () => setHidden(document.hidden);
-    document.addEventListener("visibilitychange", update);
-    return () => document.removeEventListener("visibilitychange", update);
-  }, []);
 
   useEffect(() => {
     if (!rotating) return;
@@ -59,10 +66,14 @@ export default function HeroCarousel({ games, interval = 7000 }: { games: Spotli
     return () => window.clearTimeout(timeout);
   }, [page, interval, rotating]);
 
+  function moveBy(offset: number) {
+    setPlayback('paused');
+    setPage(value => value + offset);
+  }
+
   if (!game) return null;
   const showVerdict = !game.isProvisional && game.score > 0 && (game.confidence ?? 0) >= 0.3;
   const summary = getHeroSummary(game);
-  const { visible, overflow } = collapsePlatforms(game.platforms, 3);
   const release = releaseLabel(game);
 
   return (
@@ -71,7 +82,7 @@ export default function HeroCarousel({ games, interval = 7000 }: { games: Spotli
       aria-label="Featured games"
       role="region"
       tabIndex={0}
-      className="mx-auto max-w-[1400px] px-3 pt-3 outline-none focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent sm:px-6 sm:pt-5"
+      className="mx-auto max-w-[1400px] touch-pan-y px-3 pt-3 outline-none focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent sm:px-6 sm:pt-5"
       onMouseEnter={() => setHovered(true)}
       onMouseLeave={() => setHovered(false)}
       onFocus={() => setFocused(true)}
@@ -80,7 +91,7 @@ export default function HeroCarousel({ games, interval = 7000 }: { games: Spotli
         if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey || games.length < 2) return;
         if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
           event.preventDefault();
-          setPage(value => value + (event.key === 'ArrowRight' ? 1 : -1));
+          moveBy(event.key === 'ArrowRight' ? 1 : -1);
         }
       }}
       onTouchStart={event => {
@@ -95,7 +106,7 @@ export default function HeroCarousel({ games, interval = 7000 }: { games: Spotli
         if (!start || games.length < 2 || !event.changedTouches.length) return;
         const dx = event.changedTouches[0].clientX - start.x;
         const dy = event.changedTouches[0].clientY - start.y;
-        if (Math.abs(dx) >= 45 && Math.abs(dx) > Math.abs(dy)) setPage(value => value + (dx < 0 ? 1 : -1));
+        if (Math.abs(dx) >= 45 && Math.abs(dx) > Math.abs(dy)) moveBy(dx < 0 ? 1 : -1);
       }}
     >
       <div className="overflow-hidden rounded-2xl border border-border bg-surface lg:relative lg:isolate lg:min-h-[min(36vw,520px)] lg:bg-[#15101d]">
@@ -130,10 +141,7 @@ export default function HeroCarousel({ games, interval = 7000 }: { games: Spotli
                 <VerdictBadge label={game.verdictLabel} size="sm" />
               </div>}
               {!game.isProvisional && game.score > 0 && !showVerdict && <span className="text-xs">Limited rating evidence</span>}
-              {visible.length > 0 && <div aria-label="Platforms" className="flex items-center gap-2">
-                {visible.map(platform => <PlatformIcon key={platform} platform={platform} size={17} />)}
-                {overflow > 0 && <span className="text-xs">+{overflow}</span>}
-              </div>}
+              <PlatformMarks platforms={game.platforms} size={16} className="rounded-md bg-black/80 px-2 py-1 text-white platform-on-art" />
             </div>
             <div className="flex flex-wrap items-center gap-2">
               <Link href={`/game/${game.slug}`} prefetch={false}
@@ -148,20 +156,21 @@ export default function HeroCarousel({ games, interval = 7000 }: { games: Spotli
           </div>
         </div>
       </div>
-      {games.length > 1 && <div className="flex min-h-12 items-center justify-between gap-1 px-1 sm:gap-3">
+      {games.length > 1 && <div className="flex min-h-14 flex-wrap items-center justify-between gap-x-2 gap-y-0.5 px-1 sm:gap-x-3">
         <div className="flex items-center gap-1 sm:gap-2">
-          <button type="button" className={buttonStyle} aria-label="Previous game" onClick={() => setPage(value => value - 1)}><ChevronLeft size={19} /></button>
-          <button type="button" className={buttonStyle} aria-label="Next game" onClick={() => setPage(value => value + 1)}><ChevronRight size={19} /></button>
-          {!reducedMotion && <button type="button" className={buttonStyle} onClick={() => setPaused(value => !value)}
-            aria-label={paused ? 'Resume slideshow' : 'Pause slideshow'}>
-            {paused ? <Play size={16} /> : <Pause size={16} />}
+          {!reducedMotion && <button type="button" className={buttonStyle} onClick={() => setPlayback(playing ? 'paused' : 'playing')}
+            aria-label={playing ? 'Pause slideshow' : 'Play slideshow'}>
+            {playing ? <Pause size={16} /> : <Play size={16} />}
           </button>}
+          <button type="button" className={buttonStyle} aria-label="Previous game" onClick={() => moveBy(-1)}><ChevronLeft size={19} /></button>
+          <button type="button" className={buttonStyle} aria-label="Next game" onClick={() => moveBy(1)}><ChevronRight size={19} /></button>
+          <span className="hidden text-xs tabular-nums text-secondary sm:inline" aria-hidden="true">{index + 1} / {games.length}</span>
         </div>
         <div className="flex min-w-0 items-center" aria-label="Select a featured game">
           {games.map((entry, position) => (
-            <button type="button" key={entry.id} onClick={() => setPage(position)}
-              aria-label={`Go to slide ${position + 1}`} aria-current={position === index ? 'true' : undefined} title={entry.title}
-              className="grid h-11 w-7 shrink-0 place-items-center rounded-md focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent sm:w-9">
+            <button type="button" key={entry.id} onClick={() => { setPlayback('paused'); setPage(position); }}
+              aria-label={`Go to slide ${position + 1}: ${entry.title}`} aria-current={position === index ? 'true' : undefined} title={entry.title}
+              className="grid h-11 w-8 shrink-0 place-items-center rounded-md focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent sm:w-10">
               <span aria-hidden="true" className={cn("h-1.5 rounded-full", position === index ? 'w-4 bg-accent' : 'w-1.5 bg-secondary')} />
             </button>
           ))}

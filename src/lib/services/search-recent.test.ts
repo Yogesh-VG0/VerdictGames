@@ -186,7 +186,7 @@ describe('bounded Recently Added cohort',()=>{
     expect(second.items.map(game=>game.id)).toEqual(rows.slice(25,50).map(row=>row.id));
     expect(state.calls.filter(call=>!call.ids)).toHaveLength(1);
     expect(state.calls.filter(call=>call.ids).map(call=>call.ids!.length)).toEqual([25,25]);
-    for (const call of state.calls) expect(call.filters).toContainEqual(['eq','monetization','Paid']);
+    for (const call of state.calls) expect(call.filters).toContainEqual(['or', expect.stringMatching(/^monetization\.eq\.Paid,and\(monetization\.eq\.Free,is_free\.is\.false,id\.in\./)]);
   });
 
   it('shares concurrent hydration of the same filtered page and releases it after completion',async()=>{

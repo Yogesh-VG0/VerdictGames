@@ -17,6 +17,7 @@ import { hasUnavailableStatus } from "@/lib/utils/release-status";
 import { reviewedCatalogueReleases, reviewedPendingCatalogueReleases } from './reviewed-catalogue-releases';
 import { applyPublishedIgdb, readEdgePreparedBrowse, usesEdgePreparedBrowse } from './edge-prepared-browse';
 import { selectHomepagePopularity } from './homepage-popularity';
+import { reviewedPaidIds } from '@/lib/utils/reviewed-game-metadata.mjs';
 
 export { getBrowseTopRatedScore, isBrowseTopRatedEligible } from "@/lib/services/catalogue-discovery-ranking";
 
@@ -152,7 +153,14 @@ function createSearchQueryFactory(state: SearchGamesState, filterOnly = false) {
     }
 
     if (monetization && monetization !== "All") {
-      query = query.eq("monetization", monetization);
+      const reviewed = reviewedPaidIds.join(',');
+      if (monetization === 'Free') {
+        query = query.eq('monetization', 'Free').or(`id.not.in.(${reviewed}),is_free.not.is.false`);
+      } else if (monetization === 'Paid') {
+        query = query.or(`monetization.eq.Paid,and(monetization.eq.Free,is_free.is.false,id.in.(${reviewed}))`);
+      } else {
+        query = query.eq('monetization', monetization);
+      }
     }
 
     if (filterOnly && scopedIds) return { query: query.in('id', scopedIds) };
@@ -629,7 +637,11 @@ export async function readPublicActivitySelection(state: SearchGamesState, legac
   const { readSharedActivityCandidates } = await import('./homepage');
   const rows = await readSharedActivityCandidates();
   const mode = ACTIVITY_MODES.find(entry => entry.key === (state.activity ?? 'rising'))!;
-  const { picks } = selectHomepagePopularity(rows, rows.length, Date.now());
+  const now = Date.now();
+  const { picks } = selectHomepagePopularity(rows, rows.length, now);
+  const staleObservations = (state.activity === 'past' || (state.activity ?? 'rising') === 'rising') &&
+    rows.some(row => Boolean(row.players_updated_at)) &&
+    !rows.some(row => Date.parse(row.players_updated_at ?? '') >= now - 7 * 86_400_000);
   let candidates = picks.filter(({ reason }) => legacyGrowth
     ? reason === 'Trending Up' || reason === 'Past Momentum' : reason === mode.label);
   if (candidates.length && (state.query || state.platform !== 'All' || state.genre || state.year || state.monetization !== 'All')) {
@@ -657,6 +669,6 @@ export async function readPublicActivitySelection(state: SearchGamesState, legac
       } : {}),
       trendingReason: reason,
     })),
-    notice: 'Player activity covers a bounded selection of verified Steam observations.',
+    ...(staleObservations ? { notice: 'Saved Steam observations are older than seven days. Current growth cannot be assessed from this selection.' } : {}),
   };
 }

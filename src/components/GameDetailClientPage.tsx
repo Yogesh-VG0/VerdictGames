@@ -488,7 +488,7 @@ export default function GameDetailClientPage({
   const observedPlayerCount = game.currentPlayers === 0 && !Number.isFinite(Date.parse(game.playersUpdatedAt ?? ''))
     ? undefined : game.currentPlayers;
   const steamReviewSummary = game.steamReviewSummary;
-  const legacySteamRating = game.scoreSource === "steam" || Boolean(game.steamRatingLabel);
+  const legacySteamRating = Boolean(game.steamAppId && (game.scoreSource === "steam" || game.steamRatingLabel));
   const steamReviewCount = steamReviewSummary?.total ?? (legacySteamRating ? game.reviewCount : 0);
   const steamRatingLabel = steamReviewSummary?.label ?? game.steamRatingLabel;
   const steamPositivePercent = steamReviewSummary

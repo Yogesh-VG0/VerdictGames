@@ -21,15 +21,13 @@ export function readGXOffer(entry: GXDealEntry) {
   });
   const entryUrl = httpsUrl(entry.url);
   const quote = prices.find(offer => entryUrl && httpsUrl(offer.url)?.href === entryUrl.href)
-    ?? prices.find(offer => offer.store?.key === entry.store?.key && offer.store)
-    ?? (prices.length === 1 && (!entryUrl || httpsUrl(prices[0].url)?.hostname === entryUrl.hostname) ? prices[0] : undefined);
+    ?? (!entryUrl && prices.length === 1 && prices[0].store?.key === entry.store?.key ? prices[0] : undefined);
   const currency = quote?.currency?.abbr?.toUpperCase();
   const price = !isPromotion && currency && currencyCodes.has(currency) ? amount(quote?.price) : null;
   const original = amount(quote?.originalPrice);
   const originalPrice = price !== null && original !== null && original > price ? original : null;
-  const suppliedDiscount = amount(quote?.discount);
   const discount = originalPrice !== null && price !== null
-    ? Math.round(100 * (originalPrice - price) / originalPrice) : suppliedDiscount;
+    ? Math.round(100 * (originalPrice - price) / originalPrice) : null;
   return {
     isPromotion, price, originalPrice, currency: price !== null ? currency ?? null : null,
     discount: discount !== null && discount > 0 && discount <= 100 ? discount : null,

@@ -1135,6 +1135,7 @@ export interface HomepageAnticipatedGame {
   added: number;
   toplay: number;
   genres: string[];
+  platforms?: string[];
 }
 
 export const HOMEPAGE_REVALIDATE_SECONDS = 300;
@@ -1252,7 +1253,7 @@ const getCachedHomepageMostAnticipated = unstable_cache(
           rawgId: item.rawgId, slug: item.slug, name: item.name, released: item.released, tba: item.tba,
           earlyAccess: item.earlyAccess, releaseWindow: item.releaseWindow, releaseTiming: item.releaseTiming,
           catalogueId: item.catalogueId, image: item.landscapeImage ?? item.image,
-          imageKind: item.landscapeImageKind ?? item.imageKind, added: item.added, toplay: item.toplay, genres: item.genres,
+          imageKind: item.landscapeImageKind ?? item.imageKind, added: item.added, toplay: item.toplay, genres: item.genres, platforms: item.platforms,
         };
       });
     return { data: items, fetchedAt: data.fetchedAt };

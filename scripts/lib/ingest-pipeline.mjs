@@ -19,6 +19,7 @@ import { fetchSteamReviews } from "../../src/lib/external/steam-reviews-api.mjs"
 import { chooseEnrichedHeader } from './artwork-quality.mjs';
 import { matchedIgdbArtwork, preferExistingCover, reviewedHeroArtwork, selectLandscapeArtwork, steamLibraryHeroAsset, verifiedSteamLibraryHero } from '../../src/lib/utils/artwork-policy.mjs';
 import { hasConflictingIgdbIdentity } from '../../src/lib/utils/reviewed-game-metadata.mjs';
+import { isLegacySharedSteamListing } from '../../src/lib/utils/steam-identity.mjs';
 import { refreshIgdbCatalogue } from './igdb-fallback.mjs';
 import { runCatalogueWrite } from './guarded-catalogue-write.mjs';
 import { hltbPlaytimeFields, selectHltbPlaytime } from "../../src/lib/external/hltb-playtime.mjs";
@@ -33,6 +34,7 @@ const STEAM_API_BASE = "https://api.steampowered.com";
 const IGDB_BASE = "https://api.igdb.com/v4";
 const TWITCH_TOKEN_URL = "https://id.twitch.tv/oauth2/token";
 const CHEAPSHARK_BASE = "https://www.cheapshark.com/api/1.0";
+const cheapSharkHeaders = { 'User-Agent': 'VerdictGames/1.0 (https://verdict.games; contact@verdict.games)' };
 const WIKI_BASE = "https://en.wikipedia.org/api/rest_v1";
 
 // ══════════════════════════════════════════════════
@@ -318,15 +320,15 @@ function igdbEnrich(g) {
 // ══════════════════════════════════════════════════
 function cents(p) { return Math.round(parseFloat(p) * 100); }
 async function csSearch(title, lim = 5) {
-  try { const r = await fetch(`${CHEAPSHARK_BASE}/games?title=${encodeURIComponent(title)}&limit=${lim}&exact=0`, { signal: AbortSignal.timeout(10000) });
+  try { const r = await fetch(`${CHEAPSHARK_BASE}/games?title=${encodeURIComponent(title)}&limit=${lim}&exact=0`, { headers: cheapSharkHeaders, signal: AbortSignal.timeout(10000) });
     if (!r.ok) return []; return await r.json() ?? []; } catch { return []; }
 }
 async function csGame(id) {
-  try { const r = await fetch(`${CHEAPSHARK_BASE}/games?id=${id}`, { signal: AbortSignal.timeout(10000) });
+  try { const r = await fetch(`${CHEAPSHARK_BASE}/games?id=${id}`, { headers: cheapSharkHeaders, signal: AbortSignal.timeout(10000) });
     if (!r.ok) return null; return r.json(); } catch { return null; }
 }
 async function csDeals(steamAppId) {
-  try { const r = await fetch(`${CHEAPSHARK_BASE}/deals?steamAppID=${steamAppId}&pageSize=5&sortBy=Deal+Rating`, { signal: AbortSignal.timeout(10000) });
+  try { const r = await fetch(`${CHEAPSHARK_BASE}/deals?steamAppID=${steamAppId}&pageSize=5&sortBy=Deal+Rating`, { headers: cheapSharkHeaders, signal: AbortSignal.timeout(10000) });
     if (!r.ok) return []; return await r.json() ?? []; } catch { return []; }
 }
 async function findDeal(title, steamAppId) {
@@ -523,6 +525,9 @@ export async function ingestGameDirect(sql, query, options = {}) {
     return { success: false, message: "Steam association conflicts with the stored identity" };
   }
   const steamAppId = target?.steam_app_id ?? linkedSteamId;
+  if (isLegacySharedSteamListing(existing?.slug ?? slug, steamAppId ?? existing?.steam_app_id)) {
+    return { success: false, message: 'Steam lists this app under another catalogue identity.' };
+  }
   const playStoreUrl = extractPlayStoreUrl(fullGame.stores, storeLinks);
   const releaseYear = fullGame.released ? new Date(fullGame.released).getFullYear() : undefined;
   const sources = ["rawg"];
@@ -547,11 +552,11 @@ export async function ingestGameDirect(sql, query, options = {}) {
   const hasFreeTag = allTags.some(t => ["free-to-play","free to play","f2p"].includes(t));
 
   // ── Process CheapShark ──
-  let csId = null, pCur = sp?.cur ?? null, pCurr = sp?.currency ?? "USD", pLow = null, pDealUrl = null, isFree = sp?.free ?? hasFreeTag;
-  if (hasFreeTag) { isFree = true; pCur = 0; }
+  const isFree = sp?.free ?? hasFreeTag;
+  let csId = null, pCur = isFree ? 0 : sp?.cur ?? null, pCurr = sp?.currency ?? "USD", pLow = null, pDealUrl = null;
   if (csData) { csId = csData.csId;
-    if (csData.cur !== null && (pCur === null || csData.cur < pCur)) pCur = csData.cur;
-    pLow = csData.low; pDealUrl = csData.dealUrl; if (csData.free) isFree = true; sources.push("cheapshark"); }
+    if (!isFree && pCurr === 'USD' && csData.cur > 0 && (pCur === null || csData.cur < pCur)) pCur = csData.cur;
+    pLow = csData.low; pDealUrl = csData.dealUrl; sources.push("cheapshark"); }
 
   // ── Process IGDB ──
   let ie = null;
@@ -666,8 +671,7 @@ export async function ingestGameDirect(sql, query, options = {}) {
     })
     : selectedHeader;
   const finalSS = igdbSS.length ? igdbSS : ssUrls;
-  const freeTags = ["free-to-play","free to play","f2p"];
-  const monetization = isFree ? "Free" : allTags.some(t => freeTags.includes(t)) ? "Free" : "Paid";
+  const monetization = isFree ? "Free" : "Paid";
   const now = new Date().toISOString();
 
   const rec = {
