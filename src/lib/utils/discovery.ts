@@ -178,11 +178,11 @@ export function isPrimaryDiscoveryGame(row: Pick<GameRow, "title" | "description
 export function sanitizeDiscoveryDescription(
   row: Pick<GameRow, "title" | "description" | "igdb_summary" | "wikipedia_excerpt">
     & Partial<Pick<GameRow, "release_status" | "release_date" | "steam_app_id" | "steam_total_count"
-      | "is_provisional" | "verdict_label" | "tags" | "genres">>,
+      | "is_provisional" | "verdict_label" | "tags" | "genres" | "id" | "slug">>,
   today = new Date().toISOString().slice(0, 10),
 ): string {
-  const candidates = [row.description, row.igdb_summary, row.wikipedia_excerpt]
-    .map((value) => value?.trim() || "")
+  const candidates = [reviewedGameMetadata(row).description ?? row.description, row.igdb_summary, row.wikipedia_excerpt]
+    .map((value) => typeof value === "string" ? value.trim() : "")
     .filter((candidate) => candidate && !hasSupplementalDescription(candidate)
       && !hasMismatchedDescriptionTitle(row.title, candidate));
 
@@ -209,3 +209,4 @@ export function sanitizeDiscoveryDescription(
 
   return preferred ?? "";
 }
+import { reviewedGameMetadata } from './reviewed-game-metadata.mjs';

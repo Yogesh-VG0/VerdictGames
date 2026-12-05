@@ -4,7 +4,11 @@ const explicit = /\b(?:nsfw|hentai|porn(?:ography|ographic)?|erotic(?:a)?|adult[
 // Use the PostgreSQL word boundary under the C collation for the sitemap projection.
 export const explicitContentPostgresPattern = explicit.source.replaceAll('\\b', '\\y');
 export function isPublicContentAllowed({ title = '', name = '', tags = [], genres = [], description = '' }) {
-  const terms = [...(tags || []), ...(genres || [])].map(value => typeof value === 'string' ? value : value?.name || value?.slug || '');
+  if ((tags != null && !Array.isArray(tags)) || (genres != null && !Array.isArray(genres))) return false;
+  const terms = [...(tags || []), ...(genres || [])].map(value => {
+    if (typeof value === 'string') return value;
+    return typeof value?.name === 'string' ? value.name : typeof value?.slug === 'string' ? value.slug : '';
+  });
   return !explicit.test(`${title}\n${name}\n${description || ''}`)
     && !terms.some(value => explicit.test(value) || /^(?:adult|adult content)$/i.test(value.trim()));
 }

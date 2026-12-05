@@ -14,12 +14,14 @@ const verifiedLaunches = new Map([
 const coOp = ['co op', 'online co op', 'local co op', 'co op campaign', 'co operative'];
 const multiplayer = ['multiplayer', 'local multiplayer', 'online multiplayer', 'pvp', 'massively multiplayer', 'mmo', ...coOp];
 const strategy = ['city builder', 'base building', 'colony sim', '4x', 'grand strategy', 'rts', 'real time strategy', 'turn based strategy', 'real time tactics', 'turn based tactics', 'wargame'];
-const minigameStrategy = ['deckbuilding', 'deckbuilder', 'card game', 'action roguelike'];
+const minigameStrategy = ['deckbuilding', 'deck building', 'deckbuilder', 'deck builder', 'roguelike deckbuilder', 'card game', 'action roguelike'];
 const curatedThemeCorrections = {
   'best-action-rpgs': ['vampire-survivors', 'clair-obscur-expedition-33'],
   'essential-metroidvanias': ['antichamber', 'bloodstained-curse-of-the-moon'],
   'sci-fi-epics': ['dishonored', 'marvels-spider-man-remastered'],
   'survival-horror-essentials': ['the-walking-dead-season-1'],
+  'best-strategy-builder-games': ['balatro', 'cult-of-the-lamb', 'the-werecleaner'],
+  'best-strategy-games': ['balatro', 'cult-of-the-lamb', 'the-werecleaner'],
 };
 const normalize = value => String(value ?? '').trim().toLowerCase().replace(/[-_]+/g, ' ').replace(/\s+/g, ' ');
 // PostgREST sends date strings while the scheduler's Postgres driver returns Date objects.
@@ -63,7 +65,7 @@ const contracts = {
   'best-multiplayer-experiences': [76, 50, 0, (_genre, _tag, any) => any(...multiplayer)],
   'survival-horror-essentials': [76, 50, 0, (_genre, tag, any) =>
     tag('survival horror') || (any('horror', 'psychological horror') && tag('survival', 'resource management'))],
-  'best-strategy-games': [78, 50, 0, (genre, tag, any) => genre('strategy') && tag(...strategy, 'tower defense', 'tactical')
+  'best-strategy-games': [78, 50, 0, (genre, tag, any) => genre('strategy') && tag(...strategy, 'tower defense')
     && !any(...minigameStrategy)],
   'top-open-world-adventures': [78, 50, 0, (genre, tag) =>
     tag('open world') && (genre('adventure', 'action', 'rpg') || tag('exploration', 'action adventure', 'action rpg'))

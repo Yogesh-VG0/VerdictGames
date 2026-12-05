@@ -14,7 +14,7 @@ import { collectRegenerationEvidence } from "./regenerate-provider-evidence.mjs"
 import { initialRenewalWindow, prepareInitialHostedRenewal } from "./bootstrap-hosted-renewal.mjs";
 import { readPlayerWriterFence, runHostedPlayerObservations } from "./hosted-player-observations.mjs";
 import { createBrowseOrderReader, publishHostedBrowse } from './hosted-browse-generation.mjs';
-import { refreshHostedProviders } from './hosted-provider-regeneration.mjs';
+import { refreshHostedPortrait, refreshHostedProviders } from './hosted-provider-regeneration.mjs';
 import { acceptStaticCheckpoint, prepareHostedStaticProvider, readHostedStaticCheckpoint } from "./hosted-static-provider.mjs";
 import { applyProviderStaticRating, providerStaticCandidate, verifyProviderStaticReceipt } from "./provider-static-generation.mjs";
 import { acceptDiscoverySource, materializeDiscoverySource, verifyDiscoveryPlan } from './prepare-discovery-release.mjs';
@@ -92,6 +92,14 @@ async function run(env, allowPreparation = true) {
   const scheduledProviders = scheduled && env.CATALOGUE_HOSTED_PROVIDER_ENABLED === 'true';
   const scheduledStatic = scheduled && env.CATALOGUE_HOSTED_STATIC_UPDATES === "true" &&
     env.CATALOGUE_BOOTSTRAP_ONLY !== "true";
+  const portraitSlug = allowPreparation ? env.CATALOGUE_PUBLISHER_PORTRAIT_SLUG : undefined;
+  if (portraitSlug) {
+    assert.ok(/^[a-z0-9-]{1,100}$/.test(portraitSlug) && mode === 'apply' &&
+      env.GITHUB_WORKFLOW === 'Catalogue publication' && env.GITHUB_EVENT_NAME === 'workflow_dispatch' &&
+      env.GITHUB_ACTOR_ID === '175027490' && env.CATALOGUE_HOSTED_STATIC_UPDATES === 'true' &&
+      env.CATALOGUE_HOSTED_METADATA_UPDATES === 'true' && env.CATALOGUE_HOSTED_STEAM_AGGREGATES === 'true',
+    'A targeted portrait repair requires the protected owner publication workflow');
+  }
   const scheduledDiscovery = scheduledStatic && env.CATALOGUE_DISCOVERY_SLOT === 'true' &&
     env.CATALOGUE_HOSTED_DISCOVERY_WRITES === 'true';
   const readGenerationFence = async () => {
@@ -600,7 +608,7 @@ async function run(env, allowPreparation = true) {
         console.log(JSON.stringify(result));
       } finally { staticKey.fill(0); }
     }
-    if (scheduledStatic || mode === "verify-static-provider" || mode === "accept-static-checkpoint") {
+    if (scheduledStatic || portraitSlug || mode === "verify-static-provider" || mode === "accept-static-checkpoint") {
       phase = "automatic static generation";
       const { routingVersion } = await routing();
       const staticKey = Buffer.from(env.CATALOGUE_PUBLISHER_SIGNING_KEY ?? "", "base64");
@@ -617,21 +625,28 @@ async function run(env, allowPreparation = true) {
         }
         const metadata = env.CATALOGUE_HOSTED_METADATA_UPDATES === 'true';
         if (metadata) discoverySql ??= await openDiscoverySource(config, env, true);
+        if (portraitSlug) {
+          assert.equal(await cloud.readLatestVersion(), successor.workerVersion, 'Resolve the existing staged release before a portrait repair');
+          await verifyAcceptedRelease({ ...candidate, kind: 'renewal', from: Date.now(), active: successor }, successor);
+          await refreshHostedPortrait({ db: catalogue, slug: portraitSlug, quota, hold, readFence: readGenerationFence });
+        }
         prepared = await prepareHostedStaticProvider({ current: candidate, id, control, catalogue, ledger,
           hold, cloud, config, readToken, writeToken: env.CATALOGUE_PUBLISHER_WORKER_WRITE_TOKEN?.trim(), key: staticKey,
           source: metadata ? discoverySql : undefined, steamEnabled: env.CATALOGUE_HOSTED_STEAM_AGGREGATES === 'true',
           releaseCorrections: env.CATALOGUE_HOSTED_RELEASE_CORRECTIONS === 'true',
+          portraitSlug,
           browser: { NEXT_PUBLIC_SUPABASE_URL: `https://${config.sourceProjectRef}.supabase.co`,
             NEXT_PUBLIC_SUPABASE_ANON_KEY: env.CATALOGUE_DISCOVERY_BROWSER_KEY },
           routingVersion, verifyActive: release => verifyAcceptedRelease({
             ...candidate, kind: "renewal", from: Date.now(), active: release, successor: release,
-          }, release), apply: scheduledStatic });
+          }, release), apply: scheduledStatic || Boolean(portraitSlug) });
       } finally { staticKey.fill(0); }
       if (prepared?.candidate) {
         await enqueue(prepared.candidate, queued.signature);
         return { outcome: "static-provider-candidate-prepared", generation: prepared.candidate.successor.generation,
           files: prepared.files, transferred: prepared.transferred, recovered: prepared.recovered ?? false };
       }
+      assert.ok(!portraitSlug, 'The portrait has no signed candidate after rechecking authoritative metadata');
       if (mode === "verify-static-provider") return prepared ?? { outcome: "static-provider-checkpoint-unavailable" };
       if (prepared) console.log(JSON.stringify(prepared));
     }

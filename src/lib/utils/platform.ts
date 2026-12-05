@@ -110,7 +110,8 @@ export function normalizePlatform(raw: string): Platform | null {
 export function normalizePlatforms(rawPlatforms: string[]): Platform[] {
   const seen = new Set<Platform>();
   const result: Platform[] = [];
-  for (const raw of rawPlatforms) {
+  for (const raw of Array.isArray(rawPlatforms) ? rawPlatforms : []) {
+    if (typeof raw !== "string") continue;
     const p = normalizePlatform(raw);
     if (p && !seen.has(p)) {
       seen.add(p);

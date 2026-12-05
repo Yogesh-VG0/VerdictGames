@@ -13,6 +13,7 @@ import { dedupePublicCanonicalRows } from '@/lib/utils/publicCanonical';
 import { confidenceWeightedScore } from '@/lib/utils/quality';
 import { hasEarlyAccessSignal, hasKnownFullRelease } from '@/lib/utils/release-status';
 import { getReviewedReleaseTiming, readReleaseTimings } from '@/lib/services/release-timing';
+import { getReviewedStoreLaunch } from '@/lib/utils/reviewed-release-timing';
 import { compareUpcomingTiming, formatReleaseTiming, releaseTimingMonth, resolveReleaseTiming } from '@/lib/utils/release-timing';
 import { readCataloguePage } from '@/lib/services/explore-query';
 import { loadProviderRanking } from '@/lib/services/provider-explore';
@@ -161,6 +162,8 @@ export async function loadExplore(type: RawgListType, page = 1, pageSize = 20, y
       const mapped:RawgListGameItem[] = visible.map(item => {
         const local=byId.get(item.id);
         const releaseTiming = releaseTimings.get(item.id)!;
+        const storefront = getReviewedStoreLaunch(item.id, item.released, local?.steam_app_id);
+        const earlyAccessLaunch = storefront?.earlyAccess === true && storefront.date > today;
         const reviewed = reviewedUpcomingArtwork(item.id, item.name);
         const artwork = selectCatalogueArtwork(local, item.background_image);
         if (reviewed?.landscape && (!local?.header_image || !local.is_featured_manual &&
@@ -178,11 +181,12 @@ export async function loadExplore(type: RawgListType, page = 1, pageSize = 20, y
         }
         return {rawgId:item.id,slug:local?.slug || (item.slug==='grand-theft-aito-vi'?'grand-theft-auto-vi':item.slug),name:item.name,
           catalogueId:local?.id,tags:(item.tags||[]).map(tag=>tag.name),monetization:local?.monetization as Game['monetization'] | undefined,
-          released:item.released,tba:releaseTiming.precision === 'tba',...artwork,
+          released:storefront?.date ?? item.released,tba:releaseTiming.precision === 'tba',...artwork,
           rating:item.rating,ratingsCount:item.ratings_count,metacritic:item.metacritic,metricSource:'rawg',
-          earlyAccess:hasEarlyAccessSignal(local ?? { tags: (item.tags || []).map(tag => tag.name) }) ||
+          earlyAccessLaunch,
+          earlyAccess:!earlyAccessLaunch && (hasEarlyAccessSignal(local ?? { tags: (item.tags || []).map(tag => tag.name) }) ||
             Boolean(item.released && item.released < today && releaseTiming.precision === 'day' &&
-              getReviewedReleaseTiming(item.id, item.released)?.precision === 'day'),
+              getReviewedReleaseTiming(item.id, item.released)?.precision === 'day')),
           releaseTiming,releaseWindow:releaseTiming.precision === 'day' || releaseTiming.precision === 'tba' ? undefined : formatReleaseTiming(releaseTiming),
           added:item.added,
           toplay:item.added_by_status?.toplay || 0,playing:item.added_by_status?.playing || 0,owned:item.added_by_status?.owned || 0,

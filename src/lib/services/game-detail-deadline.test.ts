@@ -8,7 +8,8 @@ const { workAsyncStorage } = require('next/dist/server/app-render/work-async-sto
 let getDetail: typeof import('@/app/api/games/[slug]/route').GET;
 let NextRequest: typeof import('next/server').NextRequest;
 
-const [game] = JSON.parse(readFileSync(new URL('../../../scripts/fixtures/public-games.json', import.meta.url), 'utf8'));
+const [fixture] = JSON.parse(readFileSync(new URL('../../../scripts/fixtures/public-games.json', import.meta.url), 'utf8'));
+const game = { ...fixture, id: 'c241eb7d-a5d5-4f7b-bd61-07c9123aea94' };
 const start = Date.UTC(2026, 10, 24);
 const fixtureOrigin = 'http://127.0.0.1:1';
 const entries = new Map<string, { value: unknown; isStale: boolean }>();
@@ -18,7 +19,7 @@ const incrementalCache = {
   set: async (key: string, value: unknown) => { entries.set(key, { value, isStale: false }); },
 };
 
-type Reply = { after: number; status?: number };
+type Reply = { after: number; status?: number; rows?: unknown[] };
 
 function useTransport(...replies: Reply[]) {
   const attempts: Array<{ started: number; ended?: number; retry: string | null }> = [];
@@ -50,7 +51,7 @@ function useTransport(...replies: Reply[]) {
       const timer = setTimeout(() => {
         signal?.removeEventListener('abort', onAbort);
         attempt.ended = Date.now() - start;
-        resolve(Response.json(reply.status ? { message: 'Transient fixture failure' } : [game], { status: reply.status ?? 200 }));
+        resolve(Response.json(reply.status ? { message: 'Transient fixture failure' } : reply.rows ?? [game], { status: reply.status ?? 200 }));
       }, reply.after);
       if (signal?.aborted) onAbort();
       else signal?.addEventListener('abort', onAbort, { once: true });
@@ -102,7 +103,7 @@ describe('game-detail slug deadline with the installed SDK and Next cache', () =
     const { response, revalidations } = await pending;
     await revalidations;
     // This is the incumbent key produced by the installed Next cache for Hades.
-    expect(entries.has('async () => fetchGameRecord(args)-game-detail-v4,hades,rawg:null-[]')).toBe(true);
+    expect(entries.has('async () => fetchGameRecord(args)-game-detail-v5,hades,rawg:null-[]')).toBe(true);
     const hit = await request('hades', 'fixture-session=ignored');
     expect(response.status).toBe(200);
     expect(hit.response.status).toBe(200);
@@ -219,6 +220,35 @@ describe('game-detail slug deadline with the installed SDK and Next cache', () =
     expect(response.headers.get('cache-control')).toContain('private, no-store');
     expect(response.headers.get('vary')).toBe('Cookie');
     expect(attempts).toEqual([]);
+    expect(entries.size).toBe(0);
+  });
+
+  it('retains a valid game with missing optional collections', async () => {
+    useTransport({ after: 10, rows: [{ ...game, genres: null, platforms: null, screenshots: null, pros: null, cons: null }] });
+    const pending = request();
+    await vi.advanceTimersByTimeAsync(10);
+    const { response } = await pending;
+    expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject({ success: true, data: { id: game.id, genres: [], platforms: [], screenshots: [], pros: [], cons: [] } });
+  });
+
+  it('does not use a provider fallback for a restricted game', async () => {
+    useTransport({ after: 10, rows: [{ ...game, tags: ['Adult Only'] }] });
+    const pending = request();
+    await vi.advanceTimersByTimeAsync(10);
+    const { response } = await pending;
+    expect(response.status).toBe(404);
+    expect(response.headers.get('cache-control')).toContain('no-store');
+  });
+
+  it('fails an invalid authoritative identity without populating the cache', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    useTransport({ after: 10, rows: [{ ...game, slug: 'unexpected' }] });
+    const pending = request();
+    await vi.advanceTimersByTimeAsync(10);
+    const { response } = await pending;
+    expect(response.status).toBe(503);
+    expect(response.headers.get('retry-after')).toBe('30');
     expect(entries.size).toBe(0);
   });
 });

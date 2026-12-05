@@ -67,7 +67,7 @@ function GameCard({ game, rank, priority = false, showRating = true }: { game: R
       <div className="flex flex-1 flex-col gap-2.5 p-3 sm:p-4">
         <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs leading-4">
           <p className="font-medium tabular-nums text-foreground">
-            {game.releaseTiming ? `${game.earlyAccess && game.releaseTiming.precision !== 'tba' ? 'Full release · ' : ''}${formatReleaseTiming(game.releaseTiming)}`
+            {game.releaseTiming ? `${game.earlyAccessLaunch ? 'Early Access starts · ' : game.earlyAccess && game.releaseTiming.precision !== 'tba' ? 'Full release · ' : ''}${formatReleaseTiming(game.releaseTiming)}`
               : game.tba ? 'TBA' : game.releaseWindow ?? game.released?.slice(0, 4)}
           </p>
           {game.earlyAccess && <span className="rounded-md bg-accent/10 px-1.5 py-0.5 font-medium text-accent">Early Access</span>}

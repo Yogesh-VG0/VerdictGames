@@ -104,6 +104,9 @@ jobs:
           CATALOGUE_BOUNDED_CURATION: ${{ vars.CATALOGUE_BOUNDED_CURATION }}
           CATALOGUE_BOUNDED_MOBILE_REVERIFY: ${{ vars.CATALOGUE_BOUNDED_MOBILE_REVERIFY }}
         run: node scripts/maintenance-health.mjs
+      - name: Check three rotating public game pages
+        if: ${{ !cancelled() }}
+        run: node scripts/check-game-route-health.mjs
 
   igdb-evidence:
     if: >-

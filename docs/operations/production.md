@@ -130,3 +130,18 @@ At the 23:43 IST slot on 4 December, the publisher staged and claimed the signed
 | 19 December, 04:43 | Under the current release and cadence, check the first eligible expiry-only renewal. A successful changed generation may move this window. Verify the active expiry before using the date for incident recovery. |
 
 An eligible new game or authoritative release correction needs its own live signed receipt. Fixture tests cover changes that did not naturally occur during acceptance. Keep the incumbent Steam observation writer and the 48,697 archived observations. Keep the active generation and its certified rollback versions, the latest accepted asset inventories and the catalogue and visibility recovery bookmarks. Browse keeps two generations. Static inventory recovery keeps three checkpoints. Preserve the encrypted Supabase archive and sealed newer observation candidates.
+## Game detail reliability
+
+Game pages and metadata share the same cached authoritative row. Mobile store verification, published provider projections and player activity can refresh through the detail API. A temporary dependency error leaves a previously rendered document intact. A confirmed missing or restricted identity returns the existing public not-found response with no cacheable API error body. Visibility and withdrawal checks remain authoritative for both serving paths.
+
+Run the local catalogue regression with an existing public D1 SQLite snapshot, the current certified catalogue sitemap, a new output directory and any verified public row overlays required to match the sitemap.
+
+```sh
+node ops/catalogue/app/static-proof/audit-game-documents.mjs snapshot.sqlite sitemap-catalogue.xml audit-output current-public-rows.json
+```
+
+Create the output directory first. The audit uses isolated public fixtures to render all listed game routes with a production Next.js build. It reports missing artwork and metadata, shared provider IDs, alias collisions and runtime asset references. Use fresh provider evidence separately when checking whether an individual image or field is current.
+
+The existing independent freshness workflow can check three rotating public game pages per run. It checks the rendered document and canonical URL within an eight-second request limit, alongside the existing receipt checks. Its hosted execution follows the existing `CATALOGUE_HOSTED_HEALTH_CHECK` setting.
+
+For a verified Steam portrait repair, the repository owner can run **Catalogue publication** on `main` with mode `apply` and one exact `portrait_slug`. The existing signed workflow checks the game’s Steam mapping, source artwork, visibility, write budget and active release before replacing the public cover and its index projections.

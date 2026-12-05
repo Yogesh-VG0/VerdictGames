@@ -51,15 +51,16 @@ function planSteamMetadata(detail, source, fields, providerId, observedAt) {
   return { ...(changedReviews && { steam_review_summary: summary }), ...(changedCover && { cover_image: cover }) };
 }
 
-export async function findProviderMetadata({ db, sql, active, state, now, steamEnabled = false, releaseCorrections = false }) {
-  if (steamEnabled && Math.floor(now / 3_600_000) % 2 === 0) {
+export async function findProviderMetadata({ db, sql, active, state, now, steamEnabled = false, releaseCorrections = false, portraitSlug }) {
+  if (steamEnabled && (portraitSlug || Math.floor(now / 3_600_000) % 2 === 0)) {
     const steam = await db.prepare(`SELECT g.id,g.slug,g.detail,e.provider_id AS providerId,e.observed_at AS observedAt,e.fields
       FROM catalogue_provider_evidence e JOIN game g ON g.id=e.game_id
       WHERE e.provider='steam' AND e.observed_at>? AND e.observed_at<=?
+        ${portraitSlug ? 'AND g.slug=?' : ''}
         AND e.provider_id=CAST(g.detail->>'steam_app_id' AS INTEGER)
         AND ((e.fields->>'steam_review_summary' IS NOT NULL AND e.observed_at>coalesce(g.detail->'steam_review_summary'->>'observedAt',0))
           OR (e.fields->>'steam_cover_image' IS NOT NULL AND coalesce(g.detail->>'cover_image','')<>e.fields->>'steam_cover_image'))
-      ORDER BY e.observed_at DESC,g.id LIMIT 2`).bind(now - day, now).all();
+      ORDER BY e.observed_at DESC,g.id LIMIT 2`).bind(now - day, now, ...(portraitSlug ? [portraitSlug] : [])).all();
     for (const record of steam.results) {
       if (!uuid.test(record.id) || !slug.test(record.slug) || state.denied.includes(record.id)) continue;
       const detail = JSON.parse(record.detail);
@@ -74,6 +75,7 @@ export async function findProviderMetadata({ db, sql, active, state, now, steamE
       };
     }
   }
+  if (portraitSlug) return null;
   const records = await db.prepare(`SELECT g.id,g.slug,g.detail,e.provider_id AS providerId,e.observed_at AS observedAt,e.fields
     FROM catalogue_provider_evidence e JOIN game g ON g.id=e.game_id
     WHERE e.provider='rawg' AND e.observed_at>? AND e.observed_at<=?

@@ -92,6 +92,18 @@ async function apiFetchOrThrow<T>(
   return data;
 }
 
+function checkedPanelItems<T>(items: T[], valid: (item: T) => boolean): T[] {
+  if (!Array.isArray(items) || items.some(item => !item || !valid(item))) {
+    throw new Error("Invalid game panel response");
+  }
+  return items;
+}
+
+const hasGameText = (value: unknown): value is string => typeof value === "string";
+const isGameDetail = (game: Game) => hasGameText(game.id) && hasGameText(game.slug) && hasGameText(game.title)
+  && Number.isFinite(game.score) && [game.genres, game.tags, game.platforms, game.screenshots, game.pros, game.cons]
+    .every(items => Array.isArray(items) && items.every(hasGameText));
+
 /* ═══════════════════════════════════════════════════
    GAME QUERIES
    ═══════════════════════════════════════════════════ */
@@ -159,15 +171,35 @@ export async function getGameBySlug(slug: string, rawgId?: number): Promise<Game
   return apiFetch<Game>(`/api/games/${encodeURIComponent(slug)}${params}`);
 }
 
+/** A missing game is terminal. A transport or payload failure must retain the current document. */
+export async function refreshGameDetail(game: Pick<Game, "id" | "slug">, rawgId?: number, signal?: AbortSignal): Promise<Game | null> {
+  const params = rawgId ? `?rawgId=${rawgId}` : "";
+  const response = await fetch(`${getBaseUrl()}/api/games/${encodeURIComponent(game.slug)}${params}`, {
+    credentials: "omit",
+    signal: boundedClientSignal(signal),
+  });
+  if (response.status === 404 || response.status === 410) return null;
+  if (!response.ok) throw new Error("Game details are temporarily unavailable");
+  const body = await response.json();
+  if (body?.success !== true || !body.data || !isGameDetail(body.data)
+    || body.data.id !== game.id || body.data.slug !== game.slug) {
+    throw new Error("Invalid game detail response");
+  }
+  return body.data;
+}
+
 /** Get related games for a given game slug. */
-export async function getRelatedGames(slug: string, limit = 4): Promise<Game[]> {
+export async function getRelatedGames(slug: string, limit = 4, signal?: AbortSignal): Promise<Game[]> {
   const params = new URLSearchParams();
   if (limit > 0) {
     params.set("limit", String(limit));
   }
 
   const suffix = params.toString();
-  return (await apiFetch<Game[]>(`/api/games/${encodeURIComponent(slug)}/related${suffix ? `?${suffix}` : ""}`)) ?? [];
+  const data = await apiFetchOrThrow<Game[]>(`/api/games/${encodeURIComponent(slug)}/related${suffix ? `?${suffix}` : ""}`,
+    { credentials: "omit", signal: boundedClientSignal(signal) });
+  return checkedPanelItems(data, game => hasGameText(game.id) && hasGameText(game.slug) && hasGameText(game.title)
+    && Array.isArray(game.platforms) && Array.isArray(game.genres));
 }
 
 /** "You Might Enjoy" — recent high-quality genre-diverse picks (anonymous users). */
@@ -196,10 +228,13 @@ export async function getGameReviews(
   if (options?.page) params.set("page", String(options.page));
 
   if (options?.publicOnly) params.set("public", "1");
-  return apiFetchOrThrow<PaginatedResponse<Review>>(
+  const data = await apiFetchOrThrow<PaginatedResponse<Review>>(
     `/api/games/${encodeURIComponent(slug)}/reviews?${params.toString()}`,
     { signal: boundedClientSignal(options?.signal), ...(options?.publicOnly ? { credentials: "omit" } : {}) }
   );
+  checkedPanelItems(data.items, review => hasGameText(review.id) && hasGameText(review.body)
+    && hasGameText(review.username) && (!review.pros || Array.isArray(review.pros)) && (!review.cons || Array.isArray(review.cons)));
+  return data;
 }
 
 /** Editorial review from site editors */
@@ -225,11 +260,13 @@ export interface EditorialReview {
 }
 
 /** Get editorial reviews for a game. */
-export async function getEditorialReviews(slug: string): Promise<EditorialReview[]> {
-  const data = await apiFetch<{ reviews: EditorialReview[] }>(
-    `/api/games/${encodeURIComponent(slug)}/editorial`
+export async function getEditorialReviews(slug: string, signal?: AbortSignal): Promise<EditorialReview[]> {
+  const data = await apiFetchOrThrow<{ reviews: EditorialReview[] }>(
+    `/api/games/${encodeURIComponent(slug)}/editorial`, { credentials: "omit", signal: boundedClientSignal(signal) }
   );
-  return data?.reviews ?? [];
+  return checkedPanelItems(data.reviews, review => hasGameText(review.content)
+    && Array.isArray(review.pros) && review.pros.every(hasGameText)
+    && Array.isArray(review.cons) && review.cons.every(hasGameText));
 }
 
 /** Editorial review with game data for the reviews page. */
@@ -301,23 +338,28 @@ export interface SteamAchievementsData {
 /** Get latest Steam news for a game. */
 export async function getGameNews(
   slug: string,
-  count = 5
+  count = 5,
+  signal?: AbortSignal,
 ): Promise<SteamNewsData> {
-  const data = await apiFetch<SteamNewsData>(
-    `/api/games/${encodeURIComponent(slug)}/news?count=${count}`
+  const data = await apiFetchOrThrow<SteamNewsData>(
+    `/api/games/${encodeURIComponent(slug)}/news?count=${count}`, { credentials: "omit", signal: boundedClientSignal(signal) }
   );
-  return data ?? { title: "", news: [] };
+  checkedPanelItems(data.news, article => hasGameText(article.title) && hasGameText(article.contents) && hasGameText(article.url));
+  return data;
 }
 
 /** Get Steam achievement stats for a game. */
 export async function getGameAchievements(
   slug: string,
-  limit = 20
+  limit = 20,
+  signal?: AbortSignal,
 ): Promise<SteamAchievementsData> {
-  const data = await apiFetch<SteamAchievementsData>(
-    `/api/games/${encodeURIComponent(slug)}/achievements?limit=${limit}`
+  const data = await apiFetchOrThrow<SteamAchievementsData>(
+    `/api/games/${encodeURIComponent(slug)}/achievements?limit=${limit}`, { credentials: "omit", signal: boundedClientSignal(signal) }
   );
-  return data ?? { title: "", total: 0, achievements: [] };
+  checkedPanelItems(data.achievements, achievement => hasGameText(achievement.name) && Number.isFinite(achievement.globalUnlockPercent)
+    && (achievement.description === null || hasGameText(achievement.description)));
+  return data;
 }
 
 /** Get system requirements from Steam for a game. */
@@ -333,12 +375,20 @@ export interface SystemRequirementsData {
 }
 
 export async function getSystemRequirements(
-  slug: string
+  slug: string,
+  signal?: AbortSignal,
 ): Promise<SystemRequirementsData> {
-  const data = await apiFetch<SystemRequirementsData>(
-    `/api/games/${encodeURIComponent(slug)}/system-requirements`
+  const data = await apiFetchOrThrow<SystemRequirementsData>(
+    `/api/games/${encodeURIComponent(slug)}/system-requirements`, { credentials: "omit", signal: boundedClientSignal(signal) }
   );
-  return data ?? { requirements: null };
+  for (const platform of Object.values(data.requirements ?? {})) {
+    for (const entries of [platform?.minimum, platform?.recommended]) {
+      if (entries && (typeof entries !== "object" || Array.isArray(entries) || !Object.values(entries).every(hasGameText))) {
+        throw new Error("Invalid system requirements response");
+      }
+    }
+  }
+  return data;
 }
 
 /** Get the global reviews feed. */
@@ -399,10 +449,13 @@ export async function getSteamReviews(
   limit = 3,
   signal?: AbortSignal
 ): Promise<SteamReviewsData> {
-  return apiFetchOrThrow<SteamReviewsData>(
+  const data = await apiFetchOrThrow<SteamReviewsData>(
     `/api/games/${encodeURIComponent(slug)}/steam-reviews?limit=${limit}`,
     { credentials: "omit", signal: boundedClientSignal(signal) }
   );
+  checkedPanelItems(data.reviews, review => hasGameText(review.recommendationId) && hasGameText(review.reviewText)
+    && Number.isFinite(review.playtimeAtReview));
+  return data;
 }
 
 /* ═══════════════════════════════════════════════════
@@ -721,6 +774,7 @@ export interface RawgListGameItem {
   verdictScore?: number;
   rankingScore?: number;
   earlyAccess?: boolean;
+  earlyAccessLaunch?: boolean;
   releaseWindow?: string;
   releaseTiming?: import('./utils/release-timing').ReleaseTiming;
   rank?: number;

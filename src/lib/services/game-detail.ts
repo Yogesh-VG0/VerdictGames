@@ -5,6 +5,7 @@ import { RelatedDependencyError, relatedDatabaseError } from "@/lib/services/rel
 import { createRelatedReadCoalescer } from "@/lib/services/related-read";
 import { mapGameRow } from "@/lib/db/mappers";
 import { getReviewedReleaseTiming, readReleaseTimings } from '@/lib/services/release-timing';
+import { getReviewedStoreLaunch } from '@/lib/utils/reviewed-release-timing';
 import { reviewedUpcomingArtwork } from '@/lib/utils/reviewed-upcoming-artwork';
 import { formatReleaseTiming, resolveReleaseTiming, type ReleaseTiming } from '@/lib/utils/release-timing';
 import { hasEarlyAccessSignal, hasKnownFullRelease, hasUnreleasedStatus } from '@/lib/utils/release-status';
@@ -61,12 +62,6 @@ type MobileStoreListing = {
   store_url: string | null;
 };
 
-type CachedGameRecord = {
-  row: GameRow;
-  mobileListings: MobileStoreListing[];
-  releaseTiming?: ReleaseTiming;
-};
-
 type PreviewGameRecord = {
   game: Game;
   canonicalSlug: string;
@@ -86,13 +81,13 @@ export type GameDetailLookupResult =
       refreshableFields?: boolean;
     }
   | {
-      status: "not-found";
+      status: "not-found" | "restricted";
       requestedSlug: string;
       blockedRequestedSlug: boolean;
       redirectSlug: string | null;
     };
 
-function withVerifiedMobileStoreUrls(game: Game, mobileListings: MobileStoreListing[]): Game {
+function withVerifiedMobileStoreUrls(game: Game, mobileListings: readonly MobileStoreListing[]): Game {
   if (mobileListings.length === 0) {
     return game;
   }
@@ -143,11 +138,14 @@ function mapRawgPreviewGame(args: {
   const { detail, screenshots, storeLinks, evidence } = args;
   const artwork = reviewedUpcomingArtwork(detail.id, detail.name);
   const today = new Date().toISOString().slice(0, 10);
-  const releaseDate = detail.released ?? "";
-  const steamAppId = extractSteamAppId(detail.stores, storeLinks) ?? undefined;
+  const stores = Array.isArray(detail.stores) ? detail.stores.filter(store => typeof store?.store?.name === "string"
+    && (!store.url || typeof store.url === "string")) : [];
+  const steamAppId = extractSteamAppId(stores, storeLinks) ?? undefined;
+  const storefront = getReviewedStoreLaunch(detail.id, detail.released, steamAppId);
+  const releaseDate = storefront?.date ?? detail.released ?? "";
   const isEarlyAccess = detail.id === 1008106 && steamAppId === 1154030 && evidence?.precision === 'day' && evidence.value > today;
-  const isUpcoming = Boolean(isEarlyAccess || detail.tba || releaseDate && releaseDate > today);
-  const releaseTiming = resolveReleaseTiming(releaseDate, { upcoming: isUpcoming, tba: detail.tba, evidence });
+  const isUpcoming = Boolean(isEarlyAccess || detail.tba && !storefront || releaseDate && releaseDate > today);
+  const releaseTiming = resolveReleaseTiming(releaseDate, { upcoming: isUpcoming, tba: detail.tba && !storefront, evidence });
   const score = isUpcoming
     ? 0
     : detail.metacritic ?? Math.round((detail.rating ?? 0) * 20);
@@ -160,7 +158,10 @@ function mapRawgPreviewGame(args: {
         : "MIXED";
   const screenshotsList = screenshots.length > 0
     ? screenshots.map((item) => item.image).filter(Boolean)
-    : (detail.short_screenshots ?? []).map((item) => item.image).filter(Boolean);
+    : (Array.isArray(detail.short_screenshots) ? detail.short_screenshots : []).flatMap(item => typeof item?.image === 'string' ? [item.image] : []);
+  const names = (items: { name: string }[] | null | undefined) => Array.isArray(items)
+    ? items.flatMap(item => typeof item?.name === 'string' && item.name ? [item.name] : []) : [];
+  const genres = names(detail.genres);
 
   return {
     id: `rawg-${detail.id}`,
@@ -170,11 +171,11 @@ function mapRawgPreviewGame(args: {
     coverImage: artwork?.portrait ?? detail.background_image ?? detail.background_image_additional ?? screenshotsList[0] ?? "",
     headerImage: artwork?.landscape ?? detail.background_image_additional ?? detail.background_image ?? screenshotsList[0] ?? "",
     screenshots: screenshotsList,
-    platforms: mapRawgPlatforms(detail.platforms) as Game["platforms"],
-    genres: detail.genres?.length ? detail.genres.map(genre => genre.name) : artwork?.genres ?? [],
-    tags: (detail.tags ?? []).slice(0, 8).map((tag) => tag.name),
-    developer: (detail.developers ?? []).map((developer) => developer.name).join(", ") || artwork?.developer || "",
-    publisher: (detail.publishers ?? []).map((publisher) => publisher.name).join(", ") || artwork?.publisher || "",
+    platforms: mapRawgPlatforms(Array.isArray(detail.platforms) ? detail.platforms.filter(item => typeof item?.platform?.name === 'string') : []) as Game["platforms"],
+    genres: genres.length ? genres : artwork?.genres ?? [],
+    tags: names(detail.tags).slice(0, 8),
+    developer: names(detail.developers).join(", ") || artwork?.developer || "",
+    publisher: names(detail.publishers).join(", ") || artwork?.publisher || "",
     releaseDate,
     releaseTiming,
     releaseDateTba: releaseTiming.precision === 'tba',
@@ -183,7 +184,7 @@ function mapRawgPreviewGame(args: {
     verdictLabel,
     verdictSummary: isUpcoming
       ? releaseTiming.precision === 'tba' ? `A release date for ${detail.name} is still to be announced.`
-        : `Release window: ${formatReleaseTiming(releaseTiming)}.`
+        : `${storefront?.earlyAccess ? 'Early Access starts' : 'Release window:'} ${formatReleaseTiming(releaseTiming)}.`
       : `Preview data sourced from RAWG while verdict.games builds a full tracked page for ${detail.name}.`,
     pros: [],
     cons: [],
@@ -191,7 +192,7 @@ function mapRawgPreviewGame(args: {
     performanceNotes: "",
     monetizationNotes: "",
     steamUrl: steamAppId ? `https://store.steampowered.com/app/${steamAppId}` : undefined,
-    playStoreUrl: extractPlayStoreUrl(detail.stores, storeLinks) ?? undefined,
+    playStoreUrl: extractPlayStoreUrl(stores, storeLinks) ?? undefined,
     steamAppId,
     reviewCount: detail.ratings_count ?? 0,
     rawgId: detail.id,
@@ -205,11 +206,11 @@ function mapRawgPreviewGame(args: {
     scoreSource: "rawg",
     enrichmentSources: ["rawg"],
     isProvisional: isUpcoming,
-    releaseStatus: isEarlyAccess ? "early-access" : isUpcoming ? "upcoming" : undefined,
+    releaseStatus: isEarlyAccess || storefront?.earlyAccess && !isUpcoming ? "early-access" : isUpcoming ? "upcoming" : undefined,
   };
 }
 
-async function fetchRawgPreviewRecord(identity: number | string): Promise<PreviewGameRecord | null> {
+async function fetchRawgPreviewDetail(identity: number | string): Promise<RawgGameDetail | null> {
   try {
     const detail = await getRawgGame(identity);
     if (!detail || typeof detail.slug !== "string" || !VALID_SLUG_PATTERN.test(detail.slug)
@@ -220,47 +221,53 @@ async function fetchRawgPreviewRecord(identity: number | string): Promise<Previe
       return null;
     }
 
-    const releaseIdentity = { title: detail.name };
-    const upcoming = detail.tba || Boolean(detail.released && detail.released > new Date().toISOString().slice(0, 10));
-    const [screenshots, storeLinks, evidence] = await Promise.all([
-      boundedHomepageRead(900, () => getRawgScreenshots(detail.id)).catch(() => []),
-      boundedHomepageRead(900, () => getRawgStoreLinks(detail.id)).catch(() => []),
-      upcoming ? readReleaseTimings([releaseIdentity]).then(getTiming => getTiming(releaseIdentity, detail.released)) : undefined,
-    ]);
-
-    return {
-      game: mapRawgPreviewGame({ detail, screenshots, storeLinks, evidence: getReviewedReleaseTiming(detail.id, detail.released, evidence) }),
-      canonicalSlug: detail.slug,
-    };
+    return detail;
   } catch (error) {
     if (error instanceof RawgNotFoundError) return null;
     throw error;
   }
 }
 
+async function projectRawgPreview(detail: RawgGameDetail | null): Promise<PreviewGameRecord | null> {
+  if (!detail) return null;
+  // Optional requests get their own budgets after identity resolution. A
+  // slow gallery cannot turn a successfully resolved preview into a failure.
+  const [screenshots, storeLinks] = await Promise.all([
+    boundedHomepageRead(900, () => getRawgScreenshots(detail.id)).catch(() => []),
+    boundedHomepageRead(900, () => getRawgStoreLinks(detail.id)).catch(() => []),
+  ]);
+  return {
+    game: mapRawgPreviewGame({ detail,
+      screenshots: Array.isArray(screenshots) ? screenshots.filter(x => x && typeof x.image === "string") : [],
+      storeLinks: Array.isArray(storeLinks) ? storeLinks.filter(x => x && typeof x.url === "string") : [],
+      evidence: getReviewedReleaseTiming(detail.id, detail.released) }),
+    canonicalSlug: detail.slug,
+  };
+}
+
 async function getCachedRawgPreviewRecordByRawgId(rawgId: number): Promise<PreviewGameRecord | null> {
   return unstable_cache(
-    async () => boundedHomepageRead(4500, () => fetchRawgPreviewRecord(rawgId)),
-    ["game-detail-preview-v6", `rawg:${rawgId}`],
+    async () => projectRawgPreview(await boundedHomepageRead(4500, () => fetchRawgPreviewDetail(rawgId))),
+    ["game-detail-preview-v7", `rawg:${rawgId}`],
     { revalidate: 3600 }
   )();
 }
 
-async function fetchRawgPreviewRecordBySlug(slug: string): Promise<PreviewGameRecord | null> {
-  const direct = await fetchRawgPreviewRecord(slug);
+async function fetchRawgPreviewDetailBySlug(slug: string): Promise<RawgGameDetail | null> {
+  const direct = await fetchRawgPreviewDetail(slug);
   if (direct) return direct;
   const query = humanizePreviewSlug(slug);
   if (!query) return null;
 
   const searchResults = await searchRawg(query, 1, 5);
   const candidate = pickRawgPreviewCandidate(slug, searchResults.results);
-  return candidate ? fetchRawgPreviewRecord(candidate.id) : null;
+  return candidate ? fetchRawgPreviewDetail(candidate.id) : null;
 }
 
 async function getCachedRawgPreviewRecordBySlug(slug: string): Promise<PreviewGameRecord | null> {
   return unstable_cache(
-    async () => boundedHomepageRead(4500, () => fetchRawgPreviewRecordBySlug(slug)),
-    ["game-detail-preview-v6", `slug:${slug}`],
+    async () => projectRawgPreview(await boundedHomepageRead(4500, () => fetchRawgPreviewDetailBySlug(slug))),
+    ["game-detail-preview-v7", `slug:${slug}`],
     { revalidate: 3600 }
   )();
 }
@@ -268,11 +275,7 @@ async function getCachedRawgPreviewRecordBySlug(slug: string): Promise<PreviewGa
 async function fetchGameRecord(args: {
   slug?: string | null;
   rawgId?: number | null;
-}): Promise<CachedGameRecord | null> {
-  if (!hasPublicSupabaseEnv()) {
-    return null;
-  }
-
+}): Promise<GameRow | null> {
   const supabase = getPublicSupabase();
   let row: GameRow | null = null;
 
@@ -303,48 +306,64 @@ async function fetchGameRecord(args: {
     row = data;
   }
 
-  if (!row) return null;
-  if (!isPublicSafeGame(row)) return { row, mobileListings: [] };
+  // An invalid source response must fail revalidation and keep any existing
+  // ISR document. Only a successful identity lookup can establish absence.
+  if (row && (typeof row.id !== "string" || typeof row.slug !== "string" || !VALID_SLUG_PATTERN.test(row.slug)
+    || typeof row.title !== "string" || !row.title.trim() || args.rawgId != null && row.rawg_id !== args.rawgId
+    || args.slug && row.slug !== args.slug)) {
+    throw new Error("Invalid game catalogue identity");
+  }
+  return row;
+}
+
+async function loadMobileListings(id: string): Promise<MobileStoreListing[]> {
+  try {
+    const { data } = await getPublicSupabase()
+      .from("mobile_store_listings")
+      .select("store, store_url")
+      .eq("game_id", id)
+      .eq("is_verified", true)
+      .abortSignal(AbortSignal.timeout(1_600)) as { data: MobileStoreListing[] | null };
+    return Array.isArray(data) ? data.filter(item => item && typeof item.store_url === "string") : [];
+  } catch {
+    return [];
+  }
+}
+
+async function projectGameRecord(row: GameRow, includePublishedFields: boolean) {
   const identity = { title: row.title, igdbId: row.igdb_id };
   const today = new Date().toISOString().slice(0, 10);
   const reviewedTiming = getReviewedReleaseTiming(row.rawg_id, row.release_date, undefined, row.steam_app_id);
   const needsReleaseEvidence = !hasKnownFullRelease(row) && (hasUnreleasedStatus(row) || row.release_status === 'early_access'
     || Boolean(reviewedTiming && hasEarlyAccessSignal(row))
     || Boolean(row.release_date && row.release_date > today));
-  const releaseEvidence = needsReleaseEvidence ? readReleaseTimings([identity]).catch(() => undefined) : undefined;
-
-  let mobileListings: MobileStoreListing[] = [];
-
-  try {
-    const { data } = await supabase
-      .from("mobile_store_listings")
-      .select("store, store_url")
-      .eq("game_id", row.id)
-      .eq("is_verified", true)
-      .abortSignal(AbortSignal.timeout(1600)) as { data: MobileStoreListing[] | null };
-
-    mobileListings = data ?? [];
-  } catch {
-    mobileListings = [];
-  }
-
-  const evidence = getReviewedReleaseTiming(row.rawg_id, row.release_date, (await releaseEvidence)?.(identity, row.release_date), row.steam_app_id);
-  const releaseTiming = needsReleaseEvidence ? resolveReleaseTiming(row.release_date, {
+  const refreshableFields = canRefreshPublishedGameFields(row);
+  const optionalMobile = normalizePlatforms(row.platforms).some(platform => platform === "Android" || platform === "iOS");
+  // The API can refresh these projections. Page and metadata use only the
+  // cacheable row and reviewed local release evidence on their ISR path.
+  const [projectedRow, mobileListings, releaseEvidence] = includePublishedFields ? await Promise.all([
+    readPublishedGameFields(row).catch(() => row),
+    optionalMobile ? loadMobileListings(row.id) : [],
+    needsReleaseEvidence ? readReleaseTimings([identity]).catch(() => undefined) : undefined,
+  ]) : [row, [], undefined] as const;
+  const evidence = reviewedTiming ?? releaseEvidence?.(identity, row.release_date);
+  const game = withVerifiedMobileStoreUrls(mapGameRow(projectedRow), mobileListings);
+  if (needsReleaseEvidence) game.releaseTiming = resolveReleaseTiming(row.release_date, {
     upcoming: true,
     tba: row.release_status === 'tba' || hasEarlyAccessSignal(row) && Boolean(row.release_date && row.release_date <= today),
     evidence,
-  }) : undefined;
-  return { row, mobileListings, releaseTiming };
+  });
+  return { game, publishedFields: projectedRow !== row, refreshableFields: refreshableFields || optionalMobile || needsReleaseEvidence };
 }
 
-const coalesceGameRecord = createRelatedReadCoalescer<CachedGameRecord | null>();
+const coalesceGameRecord = createRelatedReadCoalescer<GameRow | null>();
 
 async function getCachedGameRecord(args: {
   slug?: string | null;
   rawgId?: number | null;
-}): Promise<CachedGameRecord | null> {
+}): Promise<GameRow | null> {
   const key = [
-    "game-detail-v4",
+    "game-detail-v5",
     args.slug ?? "slug:null",
     args.rawgId != null ? `rawg:${args.rawgId}` : "rawg:null",
   ];
@@ -383,7 +402,7 @@ export function parseGameDetailRawgId(
   const candidate = Array.isArray(value) ? value[0] : value;
 
   if (typeof candidate === "number") {
-    return Number.isFinite(candidate) ? candidate : null;
+    return Number.isSafeInteger(candidate) && candidate > 0 ? candidate : null;
   }
 
   if (typeof candidate !== "string" || candidate.trim().length === 0) {
@@ -391,7 +410,7 @@ export function parseGameDetailRawgId(
   }
 
   const parsed = Number(candidate);
-  return Number.isFinite(parsed) ? parsed : null;
+  return Number.isSafeInteger(parsed) && parsed > 0 ? parsed : null;
 }
 
 export function getGameDetailRawgIdFromHeaders(
@@ -406,33 +425,31 @@ async function loadGameDetailUncached(args: {
   includePublishedFields: boolean;
 }): Promise<GameDetailLookupResult> {
   const requestedSlug = args.slug;
-  const redirectSlug = GAME_DETAIL_SLUG_REDIRECTS[requestedSlug] ?? null;
+  const redirectSlug = Object.hasOwn(GAME_DETAIL_SLUG_REDIRECTS, requestedSlug) ? GAME_DETAIL_SLUG_REDIRECTS[requestedSlug] : null;
   const blockedRequestedSlug = GAME_DETAIL_BLOCKED_SLUGS.has(requestedSlug);
   const rawgId = args.rawgId != null && Number.isFinite(args.rawgId) ? args.rawgId : null;
 
   const missing = { status: "not-found" as const, requestedSlug, blockedRequestedSlug, redirectSlug };
+  const restricted = { ...missing, status: "restricted" as const };
   if (!VALID_SLUG_PATTERN.test(requestedSlug)) return missing;
-  if (blockedRequestedSlug && !redirectSlug) return missing;
+  if (blockedRequestedSlug && !redirectSlug) return restricted;
 
   if (rawgId != null && !blockedRequestedSlug && !redirectSlug) {
     const record = await getCachedGameRecord({ rawgId });
 
     if (record) {
-      if (!isPublicSafeGame(record.row)) return missing;
-      const row = args.includePublishedFields ? await readPublishedGameFields(record.row) : record.row;
-      const game = withVerifiedMobileStoreUrls(mapGameRow(row), record.mobileListings);
-      if (record.releaseTiming) game.releaseTiming = record.releaseTiming;
+      if (!isPublicSafeGame(record)) return restricted;
+      const projection = await projectGameRecord(record, args.includePublishedFields);
+      const { game } = projection;
       return {
         status: "ok",
-        game,
+        ...projection,
         requestedSlug,
         canonicalSlug: game.slug,
         shouldRedirect: game.slug !== requestedSlug,
         resolvedVia: "rawgId",
         blockedRequestedSlug,
         redirectSlug,
-        ...(row !== record.row && { publishedFields: true }),
-        ...(canRefreshPublishedGameFields(record.row) && { refreshableFields: true }),
       };
     }
   }
@@ -450,7 +467,7 @@ async function loadGameDetailUncached(args: {
 
   const record = await getCachedGameRecord({ slug: lookupSlug });
 
-  if (record && !isPublicSafeGame(record.row)) return missing;
+  if (record && !isPublicSafeGame(record)) return restricted;
   if (!record) {
     const previewRecord = rawgId != null
       ? (await getCachedRawgPreviewRecordByRawgId(rawgId)) ?? await getCachedRawgPreviewRecordBySlug(lookupSlug)
@@ -477,21 +494,18 @@ async function loadGameDetailUncached(args: {
     };
   }
 
-  const row = args.includePublishedFields ? await readPublishedGameFields(record.row) : record.row;
-  const game = withVerifiedMobileStoreUrls(mapGameRow(row), record.mobileListings);
-  if (record.releaseTiming) game.releaseTiming = record.releaseTiming;
+  const projection = await projectGameRecord(record, args.includePublishedFields);
+  const { game } = projection;
 
   return {
     status: "ok",
-    game,
+    ...projection,
     requestedSlug,
     canonicalSlug: game.slug,
     shouldRedirect: game.slug !== requestedSlug,
     resolvedVia: redirectSlug ? "redirect" : "slug",
     blockedRequestedSlug,
     redirectSlug,
-    ...(row !== record.row && { publishedFields: true }),
-    ...(canRefreshPublishedGameFields(record.row) && { refreshableFields: true }),
   };
 }
 

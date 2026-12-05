@@ -19,6 +19,7 @@ import { resolveReleaseTiming } from '../utils/release-timing';
 import { steamReviewSummaryForApp } from '../external/steam-review-summary.mjs';
 import { isLegacySharedSteamListing } from '../utils/steam-identity.mjs';
 import { getReviewedReleaseTiming, reviewedOriginalEarlyAccessDay } from '../utils/reviewed-release-timing';
+import { reviewedGameMetadata } from '../utils/reviewed-game-metadata.mjs';
 
 /**
  * Regenerate verdict summary from display score + title + genres.
@@ -132,7 +133,13 @@ export function mapGameRow(row: GameRow): Game {
 }
 
 /** Use a single observation clock when projecting a public snapshot. */
-export function mapGameRowAt(row: GameRow, observedNow: number): Game {
+export function mapGameRowAt(input: GameRow, observedNow: number): Game {
+  // Public snapshots, historic rows and optional provider fields can contain
+  // nulls. Normalize collections before lifecycle and UI code uses them.
+  const strings = (value: unknown) => Array.isArray(value) ? value.filter(item => typeof item === "string") : [];
+  const row = { ...input, ...reviewedGameMetadata(input), tags: strings(input.tags), genres: strings(input.genres),
+    platforms: strings(input.platforms), screenshots: strings(input.screenshots),
+    pros: strings(input.pros), cons: strings(input.cons), release_status: typeof input.release_status === "string" ? input.release_status : null };
   const sharedLegacy = isLegacySharedSteamListing(row.slug, row.steam_app_id);
   const flagProvisional = (row as GameRow & { is_provisional?: boolean }).is_provisional ?? false;
   const releaseStatus = row.release_status?.toLowerCase().replace(/_/g,'-') || undefined;
@@ -225,16 +232,16 @@ export function mapGameRowAt(row: GameRow, observedNow: number): Game {
     slug: row.slug,
     title: row.title,
     subtitle: row.subtitle ?? undefined,
-    coverImage: row.cover_image,
+    coverImage: typeof row.cover_image === "string" ? row.cover_image : "",
     // Note: On-the-fly Cloudinary optimization disabled - external sites block fetch.
     // Admin should upload images directly via admin panel for optimization.
-    headerImage: row.header_image,
-    screenshots: row.screenshots ?? [],
+    headerImage: typeof row.header_image === "string" ? row.header_image : "",
+    screenshots: row.screenshots,
     platforms: normalizePlatforms(row.platforms as string[]),
     genres: row.genres,
     tags: row.tags,
-    developer: row.developer,
-    publisher: row.publisher,
+    developer: typeof row.developer === "string" ? row.developer : "",
+    publisher: typeof row.publisher === "string" ? row.publisher : "",
     releaseDate: row.release_date ?? "",
     ...(originalEarlyAccessDay && { originalEarlyAccessDay }),
     ...(!hasKnownFullRelease(row) && (isFutureRelease || explicitlyUnreleased || releaseStatus === 'early-access') ? { releaseTiming: resolveReleaseTiming(row.release_date, {
@@ -246,17 +253,17 @@ export function mapGameRowAt(row: GameRow, observedNow: number): Game {
     score,
     verdictLabel,
     verdictSummary: verdictSummary,
-    pros: sanitizePros(row.pros ?? [], reviewCount),
+    pros: sanitizePros(row.pros, reviewCount),
     // Suppress the exact legacy auto-generated assertion until stored repair.
     // Editorial/user prose and actual release metadata are preserved.
-    cons: (row.cons ?? []).filter(con => con !== "Still in Early Access — content may be incomplete" && !GENERATED_TAG_CLAIMS.has(con)),
+    cons: row.cons.filter(con => con !== "Still in Early Access — content may be incomplete" && !GENERATED_TAG_CLAIMS.has(con)),
     monetization: row.monetization as MonetizationType,
     performanceNotes: row.performance_notes ?? "",
     monetizationNotes: row.monetization_notes ?? "",
     steamUrl: row.steam_url ?? undefined,
     playStoreUrl: row.play_store_url ?? undefined,
     steamAppId: row.steam_app_id ?? undefined,
-    reviewCount: row.review_count,
+    reviewCount,
     userScore: row.user_score ?? undefined,
     featured: row.featured,
     trending: row.trending,
