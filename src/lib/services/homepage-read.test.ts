@@ -69,7 +69,8 @@ describe('homepage trending read failures',()=>{
    expect(spotlight).toMatchObject({ description: '' });
    const markup = renderToStaticMarkup(createElement(HeroCarousel, { games: [spotlight!] }));
    expect(markup).toContain('Legacy Spotlight');
-   expect(markup).toContain('based on the available rating evidence');
+    expect(markup).toContain('Read verdict');
+    expect(markup).not.toContain('based on the available rating evidence');
    expect(markup).not.toContain('is an upcoming action adventure');
    expect(state.responses).toHaveLength(0);
  });
