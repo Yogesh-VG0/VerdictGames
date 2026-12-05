@@ -5,6 +5,7 @@ import { RelatedDependencyError, relatedDatabaseError } from "@/lib/services/rel
 import { createRelatedReadCoalescer } from "@/lib/services/related-read";
 import { mapGameRow } from "@/lib/db/mappers";
 import { getReviewedReleaseTiming, readReleaseTimings } from '@/lib/services/release-timing';
+import { reviewedUpcomingArtwork } from '@/lib/utils/reviewed-upcoming-artwork';
 import { formatReleaseTiming, resolveReleaseTiming, type ReleaseTiming } from '@/lib/utils/release-timing';
 import { hasEarlyAccessSignal, hasKnownFullRelease, hasUnreleasedStatus } from '@/lib/utils/release-status';
 import {
@@ -140,6 +141,7 @@ function mapRawgPreviewGame(args: {
   evidence?: ReleaseTiming;
 }): Game {
   const { detail, screenshots, storeLinks, evidence } = args;
+  const artwork = reviewedUpcomingArtwork(detail.id, detail.name);
   const today = new Date().toISOString().slice(0, 10);
   const releaseDate = detail.released ?? "";
   const steamAppId = extractSteamAppId(detail.stores, storeLinks) ?? undefined;
@@ -165,14 +167,14 @@ function mapRawgPreviewGame(args: {
     slug: detail.slug,
     title: detail.name,
     subtitle: detail.name_original && detail.name_original !== detail.name ? detail.name_original : undefined,
-    coverImage: detail.background_image ?? detail.background_image_additional ?? screenshotsList[0] ?? "",
-    headerImage: detail.background_image_additional ?? detail.background_image ?? screenshotsList[0] ?? "",
+    coverImage: artwork?.portrait ?? detail.background_image ?? detail.background_image_additional ?? screenshotsList[0] ?? "",
+    headerImage: artwork?.landscape ?? detail.background_image_additional ?? detail.background_image ?? screenshotsList[0] ?? "",
     screenshots: screenshotsList,
     platforms: mapRawgPlatforms(detail.platforms) as Game["platforms"],
-    genres: (detail.genres ?? []).map((genre) => genre.name),
+    genres: detail.genres?.length ? detail.genres.map(genre => genre.name) : artwork?.genres ?? [],
     tags: (detail.tags ?? []).slice(0, 8).map((tag) => tag.name),
-    developer: (detail.developers ?? []).map((developer) => developer.name).join(", "),
-    publisher: (detail.publishers ?? []).map((publisher) => publisher.name).join(", "),
+    developer: (detail.developers ?? []).map((developer) => developer.name).join(", ") || artwork?.developer || "",
+    publisher: (detail.publishers ?? []).map((publisher) => publisher.name).join(", ") || artwork?.publisher || "",
     releaseDate,
     releaseTiming,
     releaseDateTba: releaseTiming.precision === 'tba',
@@ -239,7 +241,7 @@ async function fetchRawgPreviewRecord(identity: number | string): Promise<Previe
 async function getCachedRawgPreviewRecordByRawgId(rawgId: number): Promise<PreviewGameRecord | null> {
   return unstable_cache(
     async () => boundedHomepageRead(4500, () => fetchRawgPreviewRecord(rawgId)),
-    ["game-detail-preview-v5", `rawg:${rawgId}`],
+    ["game-detail-preview-v6", `rawg:${rawgId}`],
     { revalidate: 3600 }
   )();
 }
@@ -258,7 +260,7 @@ async function fetchRawgPreviewRecordBySlug(slug: string): Promise<PreviewGameRe
 async function getCachedRawgPreviewRecordBySlug(slug: string): Promise<PreviewGameRecord | null> {
   return unstable_cache(
     async () => boundedHomepageRead(4500, () => fetchRawgPreviewRecordBySlug(slug)),
-    ["game-detail-preview-v5", `slug:${slug}`],
+    ["game-detail-preview-v6", `slug:${slug}`],
     { revalidate: 3600 }
   )();
 }
@@ -305,7 +307,7 @@ async function fetchGameRecord(args: {
   if (!isPublicSafeGame(row)) return { row, mobileListings: [] };
   const identity = { title: row.title, igdbId: row.igdb_id };
   const today = new Date().toISOString().slice(0, 10);
-  const reviewedTiming = getReviewedReleaseTiming(row.rawg_id, row.release_date);
+  const reviewedTiming = getReviewedReleaseTiming(row.rawg_id, row.release_date, undefined, row.steam_app_id);
   const needsReleaseEvidence = !hasKnownFullRelease(row) && (hasUnreleasedStatus(row) || row.release_status === 'early_access'
     || Boolean(reviewedTiming && hasEarlyAccessSignal(row))
     || Boolean(row.release_date && row.release_date > today));
@@ -326,7 +328,7 @@ async function fetchGameRecord(args: {
     mobileListings = [];
   }
 
-  const evidence = getReviewedReleaseTiming(row.rawg_id, row.release_date, (await releaseEvidence)?.(identity, row.release_date));
+  const evidence = getReviewedReleaseTiming(row.rawg_id, row.release_date, (await releaseEvidence)?.(identity, row.release_date), row.steam_app_id);
   const releaseTiming = needsReleaseEvidence ? resolveReleaseTiming(row.release_date, {
     upcoming: true,
     tba: row.release_status === 'tba' || hasEarlyAccessSignal(row) && Boolean(row.release_date && row.release_date <= today),

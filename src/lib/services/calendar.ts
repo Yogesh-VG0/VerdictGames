@@ -14,12 +14,13 @@ import { normalizeTitle } from '@/lib/utils/slugify';
 import { isPublicSafeGame } from "@/lib/utils/publicSafety";
 import { IncompleteCatalogueRead } from "@/lib/db/cached-catalogue";
 import { releaseTimingMonth, resolveReleaseTiming } from '@/lib/utils/release-timing';
+import { getReviewedReleaseTiming } from '@/lib/utils/reviewed-release-timing';
 
 export const CALENDAR_REVALIDATE_SECONDS = 300;
 export const CALENDAR_API_CACHE_CONTROL = `s-maxage=${CALENDAR_REVALIDATE_SECONDS}, stale-while-revalidate=3600`;
 export const CALENDAR_DEFAULT_LIMIT = 50;
 export const CALENDAR_MAX_LIMIT = 200;
-const CALENDAR_MONTH_CACHE_NAMESPACE = "calendar-month-v9-provider-scope";
+const CALENDAR_MONTH_CACHE_NAMESPACE = "calendar-month-v10-provider-scope";
 
 export function normalizeCalendarLimit(limit?: number): number {
   return Number.isFinite(limit) && Number(limit) > 0
@@ -144,19 +145,30 @@ async function fetchCalendarMonth(month: string, limit: number): Promise<Calenda
       const matches = items.filter(entry => entry.slug === game.slug || normalizeTitle(entry.title) === titleKey);
       if (matches.length) {
         for (const match of matches) {
-          if (match.releaseDate.slice(0, 10) !== game.released && match.releaseTiming?.precision === 'day') continue;
+          const date = timing.precision === 'day' ? timing.value : game.released;
+          if (match.releaseDate.slice(0, 10) !== date && match.releaseTiming?.precision === 'day') continue;
           match.releaseTiming = timing;
+          if (game.landscapeImage && (!match.headerImage || match.headerImage === match.coverImage)) {
+            match.headerImage = game.landscapeImage;
+          }
           if (game.earlyAccess) match.calendarEntryTag = 'Full release pending';
         }
         continue;
       }
       if (releaseTimingMonth(timing) !== month) continue;
       const entry = gxCalendarToGame({ title: game.name, slug: game.slug, cover: game.image,
-        releaseDate: game.released ?? (timing.precision === 'day' ? timing.value : ''), originalReleaseDate: null, hotGame: false,
+        releaseDate: timing.precision === 'day' ? timing.value : game.released ?? '', originalReleaseDate: null, hotGame: false,
         url: null, ctaLabel: null, tagLabel: game.earlyAccess ? 'Full release pending' : null, tagColor: null,
         genres: game.genres, platforms: game.platforms });
-      items.push({ ...entry, rawgId: game.rawgId, scoreSource: 'rawg', calendarHasDetailPage: true,
+      items.push({ ...entry, headerImage: game.landscapeImage ?? entry.headerImage, rawgId: game.rawgId, scoreSource: 'rawg', calendarHasDetailPage: true,
         releaseTiming: timing });
+    }
+  }
+  for (const entry of items) {
+    const full = getReviewedReleaseTiming(entry.rawgId, entry.releaseDate.slice(0, 10), undefined, entry.steamAppId);
+    if (full?.precision === 'day' && full.value === entry.releaseDate.slice(0, 10) && full.value >= today) {
+      entry.releaseTiming = full;
+      entry.calendarEntryTag = 'Full release';
     }
   }
   const unavailable = [
