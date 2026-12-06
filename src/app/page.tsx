@@ -56,7 +56,7 @@ export default async function HomePage() {
   const { data: homepage } = homepageResult;
   const mostAnticipatedGames = anticipatedResult.data;
   const degraded = homepageResult.degraded;
-  const featured = homepage.hero.filter((game) => game.headerImage).slice(0, 6);
+  const featured = homepage.hero.filter((game) => game.headerImage);
   const trendingGames = getHomepagePopularityForDisplay(homepage.trending);
   const hasTrendingGames = trendingGames.length > 0;
   const hasMostAnticipatedGames = mostAnticipatedGames.length > 0;

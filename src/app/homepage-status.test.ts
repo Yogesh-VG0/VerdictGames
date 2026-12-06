@@ -11,7 +11,7 @@ vi.mock('@/lib/services/homepage', () => ({
   loadHomepageDataWithStatus: reads.core,
   loadHomepageMostAnticipatedWithStatus: reads.anticipated,
 }));
-vi.mock('@/components/HeroCarousel', () => ({ default: () => 'Core hero' }));
+vi.mock('@/components/HeroCarousel', () => ({ default: ({ games }: { games: { slug: string }[] }) => `Core hero ${games.map(game => game.slug).join(' ')}` }));
 vi.mock('@/components/HomepageClientSections', () => ({ default: () => null }));
 vi.mock('@/components/HomepageNewsSection', () => ({ default: () => null }));
 vi.mock('@/components/FadeInSection', () => ({ default: ({ children }: { children: React.ReactNode }) => children }));
@@ -22,6 +22,14 @@ const core = { hero: [{ id: 'one', slug: 'one', headerImage: '/image.jpg' }], tr
 
 describe('homepage degradation scope', () => {
   beforeEach(() => vi.resetAllMocks());
+
+  it('renders the complete qualified hero without a separate page limit', async () => {
+    const hero = Array.from({ length: 12 }, (_, index) => ({ id: String(index), slug: `featured-${index + 1}`, headerImage: '/image.jpg' }));
+    reads.core.mockResolvedValue({ data: { ...core, hero }, degraded: false });
+    reads.anticipated.mockResolvedValue({ data: [], degraded: false });
+    const page = renderToStaticMarkup(await HomePage());
+    expect(page).toContain(`Core hero ${hero.map(game => game.slug).join(' ')}`);
+  });
 
   it('omits the unavailable discovery rail without a page-wide notice when core succeeds', async () => {
     reads.core.mockResolvedValue({ data: core, degraded: false });
