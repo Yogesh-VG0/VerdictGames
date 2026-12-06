@@ -113,7 +113,7 @@ function PlayerObservation({ count, observedAt }: { count: number; observedAt?: 
   return (
     <div className="pt-3 border-t border-border/50">
       <div className="flex items-baseline justify-between">
-        <span className="text-xs text-tertiary">{isFresh ? 'Playing Now' : 'Recent Players'}</span>
+        <span className="text-xs text-tertiary">{isFresh ? 'Playing Now' : 'Last Steam observation'}</span>
         <span className="text-lg font-bold text-accent tabular-nums">{playerCountFormat.format(count)}</span>
       </div>
       {Number.isFinite(observed) && (
@@ -182,6 +182,12 @@ export default function GameDetailClientPage({
     queryFn: ({ signal }) => refreshGameDetail(initialGame, rawgId ?? undefined, signal),
     initialData: initialGame,
     initialDataUpdatedAt: refreshInitialGame ? 0 : undefined,
+    refetchOnMount: query => {
+      const snapshot = query.state.data;
+      if (!snapshot?.steamAppId) return true;
+      const age = Date.now() - Date.parse(snapshot.playersUpdatedAt ?? '');
+      return Number.isFinite(age) && age >= 0 && age < LIVE_PLAYER_FRESHNESS_MS ? true : 'always';
+    },
     enabled: !initialGame.isPreview,
     staleTime: 60 * 1000,
     retry: false,
@@ -485,8 +491,7 @@ export default function GameDetailClientPage({
   const developerSlug = game.id === valheimDeveloper.id && developerName === valheimDeveloper.name
     ? valheimDeveloper.legacySlug : developerName && slugify(developerName);
   const developerHref = developerSlug ? `/developers/${encodeURIComponent(developerSlug)}` : null;
-  const observedPlayerCount = game.currentPlayers === 0 && !Number.isFinite(Date.parse(game.playersUpdatedAt ?? ''))
-    ? undefined : game.currentPlayers;
+  const observedPlayerCount = Number.isFinite(Date.parse(game.playersUpdatedAt ?? '')) ? game.currentPlayers : undefined;
   const steamReviewSummary = game.steamReviewSummary;
   const legacySteamRating = Boolean(game.steamAppId && (game.scoreSource === "steam" || game.steamRatingLabel));
   const steamReviewCount = steamReviewSummary?.total ?? (legacySteamRating ? game.reviewCount : 0);
@@ -1322,7 +1327,7 @@ export default function GameDetailClientPage({
                     )}
                     {steamReviewCount > 0 && (
                       <div className="flex items-baseline justify-between text-sm">
-                        <span className="text-xs text-tertiary">Steam Reviews</span>
+                        <span className="text-xs text-tertiary">{steamReviewSummary ? 'Steam Reviews' : 'Steam review snapshot'}</span>
                         <span className="font-bold text-foreground tabular-nums">
                           {steamReviewCount.toLocaleString()}
                         </span>

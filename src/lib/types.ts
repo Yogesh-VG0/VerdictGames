@@ -41,7 +41,7 @@ export interface Game {
   coverImage: string;
   headerImage: string;
   heroArtworkFallback?: string;
-  heroArtworkMobileFocalPoint?: 'right';
+  heroArtworkMobileFocalPoint?: 'left' | 'right';
   screenshots: string[];
   platforms: Platform[];
   genres: string[];

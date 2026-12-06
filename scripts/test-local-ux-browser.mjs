@@ -52,6 +52,9 @@ try {
     players_updated_at: now.toISOString(),
     steam_app_id: 1145360, header_image: 'https://shared.fastly.steamstatic.com/store_item_assets/steam/apps/1145360/library_hero.jpg',
   });
+  if (phase === 'after' && !supplemental) games.push({ ...games[0], id: randomUUID(), slug: 'ux-fixture-second-hero',
+    igdb_id: null, rawg_id: null, steam_app_id: 1145350, title: 'Second Featured Game',
+    header_image: 'https://shared.fastly.steamstatic.com/store_item_assets/steam/apps/1145350/library_hero.jpg' });
   if (phase === 'after') games.push({ ...games[0], id: randomUUID(), slug: 'ux-fixture-missing-art', title: 'A Very Long Adventure Title: The Complete Collector’s Edition', cover_image: '', header_image: '', screenshots: [], featured: false, trending: false });
   assert.equal((await admin.from('games').select('id').in('slug', games.map(g => g.slug))).data?.length, 0, 'Never overwrite an existing record');
   const inserted = await admin.from('games').insert(games).select('id');
@@ -192,6 +195,33 @@ try {
     console.log(`Rendered ${phase} ${theme} ${width}: nine routes`);
   }
   if (phase === 'after') {
+    if (!supplemental) {
+      const page = await browser.newPage({ viewport: { width: 1440, height: 900 }, reducedMotion: 'no-preference',
+        extraHTTPHeaders: { 'x-forwarded-for': '127.6.3.1' } });
+      try {
+        await page.clock.install();
+        await page.goto(base, { waitUntil: 'domcontentloaded' });
+        await page.mouse.move(0, 0);
+        const hero = page.getByRole('region', { name: 'Featured games' });
+        const pause = hero.getByRole('button', { name: 'Pause slideshow' });
+        const play = hero.getByRole('button', { name: 'Play slideshow' });
+        const position = () => hero.getByRole('group', { name: /^\d+ of \d+$/ }).getAttribute('aria-label');
+        await pause.waitFor();
+        const initial = await position();
+        await page.clock.runFor(7200);
+        assert.notEqual(await position(), initial, 'Desktop autoplay advances without interaction');
+        await pause.click();
+        const paused = await position();
+        await page.clock.runFor(7200);
+        assert.equal(await position(), paused, 'Pause stops playback');
+        await play.click();
+        await page.clock.runFor(7200);
+        assert.notEqual(await position(), paused, 'Play resumes while its control keeps focus and hover');
+        assert.equal(await pause.evaluate(button => button === document.activeElement), true);
+      } finally {
+        await page.close();
+      }
+    }
     const sitemap = await fetch(base + '/sitemap.xml');
     assert.equal(sitemap.status, 200, 'Local sitemap loads with restricted profile privileges');
     const xml = await sitemap.text();
