@@ -297,7 +297,7 @@ export function mapGameRowAt(input: GameRow, observedNow: number): Game {
     websiteUrl: row.website_url ?? undefined,
     redditUrl: row.reddit_url ?? undefined,
     steamRatingLabel: sharedLegacy ? undefined : row.steam_rating_label ?? undefined,
-    steamReviewSummary: steamReviewSummaryForApp(
+    steamReviewSummary: sharedLegacy ? undefined : steamReviewSummaryForApp(
       (row as GameRow & { steam_review_summary?: unknown }).steam_review_summary, row.steam_app_id, observedNow,
     ) ?? undefined,
     rawgMetacritic: normalizedScore(row.rawg_metacritic) || undefined,

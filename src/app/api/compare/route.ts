@@ -14,7 +14,7 @@ import { getPublicSupabase, hasPublicSupabaseEnv } from "@/lib/supabase/public";
 import { isPublicSafeGame } from "@/lib/utils/publicSafety";
 import { hasUnavailableStatus } from "@/lib/utils/release-status";
 import type { GameRow } from "@/lib/supabase/types";
-import { applyPublishedIgdb, readPreparedComparison, usesIndexedCatalogue } from '@/lib/services/edge-prepared-browse';
+import { applyPublishedIgdb, applyPublishedMetadata, readPreparedComparison, usesIndexedCatalogue } from '@/lib/services/edge-prepared-browse';
 
 export async function GET(request: NextRequest) {
   const params = request.nextUrl.searchParams;
@@ -34,9 +34,10 @@ export async function GET(request: NextRequest) {
       if (error) throw error;
       return (data ?? []).filter(row => isPublicSafeGame(row) && !hasUnavailableStatus(row)).map(row => {
         const position = prepared?.ids.indexOf(row.id) ?? -1;
-        const evidence = prepared && Date.now() < prepared.expiresAt && (position === 0 || position === 1) &&
-          row.slug === (position === 0 ? g1 : g2) ? prepared.ratings[position] : null;
-        return mapGameRow(applyPublishedIgdb(row, evidence));
+        if (!prepared || Date.now() >= prepared.expiresAt || position < 0 || row.slug !== (position === 0 ? g1 : g2)) {
+          return mapGameRow(row);
+        }
+        return mapGameRow(applyPublishedMetadata(applyPublishedIgdb(row, prepared.ratings[position]), prepared.metadata[position]));
       });
     };
     const indexed = prepared ? await project('id', prepared.ids) : [];
