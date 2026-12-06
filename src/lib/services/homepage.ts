@@ -70,11 +70,11 @@ const HOMEPAGE_TRENDING_MONTHS = 60;
 const HOMEPAGE_TOP_RATED_MONTHS = 24;
 const HOMEPAGE_TOP_RATED_FALLBACK_MONTHS = 60; // Widened from 36 to 60
 const HOMEPAGE_TOP_RATED_EVERGREEN_MONTHS = 180;
-const HOMEPAGE_HERO_TARGET = 6;
+const HOMEPAGE_HERO_TARGET = 12;
 const HOMEPAGE_RAIL_TARGET = 20;
 const HOMEPAGE_MOST_ANTICIPATED_TARGET = 20;
 const HOMEPAGE_PRIORITY_FLOOR = 8;
-const HOMEPAGE_HERO_FETCH_TARGET = 12;
+const HOMEPAGE_HERO_FETCH_TARGET = 18;
 const HOMEPAGE_SECTION_FETCH_TARGET = HOMEPAGE_RAIL_TARGET * 5;
 const HOMEPAGE_TOP_RATED_FETCH_TARGET = 180;
 const HOMEPAGE_TOP_RATED_EVERGREEN_FETCH_TARGET = 240;
@@ -491,7 +491,7 @@ export async function fetchHeroCandidates(limit = 12): Promise<Game[]> {
     .lte("release_date", today)
     .order("verdict_score", { ascending: false, nullsFirst: false })
     .order("score", { ascending: false })
-    .limit(40)) as { data: GameRow[] | null; error: unknown };
+    .limit(80)) as { data: GameRow[] | null; error: unknown };
   if (initialPool.error) throw initialPool.error;
   const isReadyHero = (r: GameRow) =>
     isSurfaceReady(r, "homepageRail") &&
@@ -548,7 +548,7 @@ export async function fetchHeroCandidates(limit = 12): Promise<Game[]> {
         .lt("release_date", cutoff24)
         .order("verdict_score", { ascending: false, nullsFirst: false })
         .order("score", { ascending: false })
-        .limit(40)));
+        .limit(72)));
       if (!older.error) {
         ranked = deduplicateBySteamAppId([
           ...ranked,
@@ -566,8 +566,7 @@ export async function fetchHeroCandidates(limit = 12): Promise<Game[]> {
   }
 
   // Genre diversity: max 2 per primary genre
-  // Genre diversity is a preference, not a reason to leave a six-slide hero
-  // half empty when the catalogue has enough otherwise-qualified games.
+  // Prefer genre diversity and fill remaining places with other qualified games.
   const diversified = prioritizeById(applyGenreDiversity(ranked, limit, 2), ranked, limit);
 
   const released = diversified.map(mapHomepageHeroCard);
@@ -1215,7 +1214,7 @@ function cacheHomepageRail<T>(
   return unstable_cache(refresh.bind(null), [key], sectionCacheOptions);
 }
 
-const cachedHero = cacheHomepageRail('homepage-hero-v13', 'refresh_hero', () => fetchHeroCandidates(HOMEPAGE_HERO_FETCH_TARGET));
+const cachedHero = cacheHomepageRail('homepage-hero-v14', 'refresh_hero', () => fetchHeroCandidates(HOMEPAGE_HERO_FETCH_TARGET));
 const cachedTrending = cacheHomepageRail('homepage-trending-v4', 'refresh_trending', fetchHomepageTrendingCandidates);
 export const readSharedActivityCandidates = cachedTrending;
 const cachedNewReleases = cacheHomepageRail('homepage-new-v7', 'refresh_new_releases', () => fetchNewReleases(HOMEPAGE_SECTION_FETCH_TARGET));

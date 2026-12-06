@@ -37,6 +37,26 @@ test("keeps six high engagement anchors and rotates stale contenders within the 
   assert.deepEqual(selectSteamPriority(list, now).map(row => row.id), [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 12, 13]);
 });
 
+test("the incumbent hourly writer rotates stale contenders without growing its 36-request batch", async () => {
+  const now = Date.parse("2026-12-06T15:00:00Z");
+  const priority = Array.from({ length: 36 }, (_, index) => ({
+    id: index + 1,
+    steam_app_id: index + 1,
+    players_updated_at: index >= 18 ? "2026-12-05T15:00:00Z" : "2026-12-06T14:00:00Z",
+  }));
+  const rotation = Array.from({ length: 24 }, (_, index) => ({ id: index + 37 }));
+  const reads = [priority, [{ cursor: "example-cursor" }], rotation];
+  const calls = [];
+  const batch = await readLegacySteamPlayerBatch(async (parts, ...values) => {
+    calls.push(values);
+    return reads.shift();
+  }, { playersOnly: true, eventName: "workflow_dispatch", now });
+  assert.equal(calls[0].at(-1), 36);
+  assert.deepEqual(calls[2].slice(1), ["example-cursor", [1, 2, 3, 4, 5, 6, 19, 20, 21, 22, 23, 24], 24]);
+  assert.equal(batch.rows.length, 36);
+  assert.equal(batch.cursor, 60);
+});
+
 test("hourly refresh skips only sufficiently recent observations and advances the scanned cursor", async () => {
   const now = Date.parse("2026-11-28T10:00:00Z");
   const row = (id, players, age) => ({ id, steam_app_id: id, current_players: players,

@@ -6,6 +6,10 @@ const steamHosts = new Set([
 const igdbPath = /^\/igdb\/image\/upload\/t_(1080p|720p|screenshot_huge|screenshot_big|screenshot_med)\/([a-z0-9]+)\.(jpg|png|webp)$/i;
 const rawgPath = /^\/media\/(?:resize\/\d+\/(?:-|\d+)\/)?(games|screenshots)\/(?:[\w-]+\/)*[\w-]+\.(jpg|jpeg|png|webp)$/i;
 const steamPromo = (id) => `https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/${id}/library_hero.jpg`;
+const reviewedSteamPromo = (igdbId, steamAppId, publisher, mobileFocalPoint) => ({
+  igdbId, steamAppId, mobileFocalPoint, url: steamPromo(steamAppId),
+  credit: `${publisher} promotional artwork via Steam`, sourceUrl: `https://store.steampowered.com/app/${steamAppId}/`,
+});
 const reviewedArtwork = {
   'grand-theft-auto-vi': {
     igdbId: 52189, rawgId: 972995,
@@ -35,6 +39,18 @@ const reviewedArtwork = {
     igdbId: 115289, steamAppId: 1030300, url: steamPromo(1030300),
     credit: 'Team Cherry promotional artwork via Steam', sourceUrl: 'https://store.steampowered.com/app/1030300/',
   },
+  'baldurs-gate-iii': reviewedSteamPromo(119171, 1086940, 'Larian Studios', 'left'),
+  satisfactory: reviewedSteamPromo(90558, 526870, 'Coffee Stain Publishing', 'left'),
+  'split-fiction': reviewedSteamPromo(325594, 2001120, 'Electronic Arts'),
+  'elden-ring': reviewedSteamPromo(119133, 1245620, 'Bandai Namco Entertainment'),
+  'clair-obscur-expedition-33': reviewedSteamPromo(305152, 1903340, 'Kepler Interactive', 'right'),
+  'abiotic-factor': reviewedSteamPromo(219126, 427410, 'Playstack'),
+  'kingdom-come-deliverance-ii': reviewedSteamPromo(298526, 1771300, 'Deep Silver', 'right'),
+  'resident-evil-9-requiem': reviewedSteamPromo(347668, 3764200, 'Capcom', 'left'),
+  'vampire-survivors': reviewedSteamPromo(186725, 1794680, 'poncle', 'left'),
+  'cult-of-the-lamb': reviewedSteamPromo(165351, 1313140, 'Devolver Digital'),
+  'lies-of-p': reviewedSteamPromo(148241, 1627720, 'NEOWIZ'),
+  dredge: reviewedSteamPromo(164867, 1562430, 'Team17', 'right'),
 };
 
 function imageUrl(value) {

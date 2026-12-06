@@ -121,13 +121,16 @@ export async function readSteamPlayerBatch(sql, { playersOnly = false, now = Dat
 
 export async function readLegacySteamPlayerBatch(sql, options = {}) {
   const limit = legacySteamRotationLimit(options);
-  const priority = await sql`
-    SELECT id, title, steam_app_id FROM public.games
+  const priorityPool = await sql`
+    SELECT id, title, steam_app_id, current_players, players_updated_at FROM public.games
     WHERE steam_app_id > 0 AND concat(slug, ':', steam_app_id) <> ALL(${legacySharedSteamKeys}::text[])
       AND (trending IS TRUE OR is_featured_manual IS TRUE OR current_players >= 1000)
     ORDER BY current_players DESC NULLS LAST, id
-    LIMIT ${PRIORITY_LIMIT}
+    LIMIT ${limit === ROTATION_LIMIT ? PRIORITY_POOL_LIMIT : PRIORITY_LIMIT}
   `;
+  // The normal writer and adaptive writer share the priority rotation. Keep
+  // the observed contender set and request count of a short recovery slot.
+  const priority = limit === ROTATION_LIMIT ? selectSteamPriority(priorityPool, options.now) : priorityPool;
   const [lastRun] = await sql`
     SELECT metadata->>'player_cursor' AS cursor FROM public.scheduler_runs
     WHERE job_name IN ('refresh-trending', 'refresh-player-counts') AND metadata ? 'player_cursor'
