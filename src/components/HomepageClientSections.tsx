@@ -256,7 +256,7 @@ export default function HomepageClientSections({
                     <div key={game.id} className={`${CARD_WIDTH} h-full`}>
                       <div
                       >
-                        <GameCard game={game} prefetch={false} />
+                        <GameCard game={{ ...game, trendingReason: undefined }} prefetch={false} />
                       </div>
                     </div>
                   ))}
