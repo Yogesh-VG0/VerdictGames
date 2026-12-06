@@ -21,7 +21,12 @@ export async function loadExportGame({ slug }: Parameters<typeof import('@/lib/s
   const row = gamesBySlug.get(slug);
   const requested = { requestedSlug: slug, blockedRequestedSlug: false, redirectSlug: null };
   if (!row) return { ...requested, status: 'not-found' };
-  return { ...requested, status: 'ok', game: mapGameRow(row), canonicalSlug: slug, shouldRedirect: false, resolvedVia: 'slug' };
+  const game = mapGameRow(row);
+  // An immutable document may outlive an observation by weeks. Read Steam
+  // activity from the existing public detail endpoint after hydration.
+  delete game.currentPlayers;
+  delete game.playersUpdatedAt;
+  return { ...requested, status: 'ok', game, canonicalSlug: slug, shouldRedirect: false, resolvedVia: 'slug' };
 }
 
 export async function loadExportDeveloper(slug: string): Promise<DeveloperHub | null> {

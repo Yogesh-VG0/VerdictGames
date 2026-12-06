@@ -2,7 +2,9 @@ import { isFreshSlot, parseUtcMinute, recoveryPlayerSlots } from "../../ops/main
 import { legacySharedSteamKeys } from "../../src/lib/utils/steam-identity.mjs";
 
 const PRIORITY_LIMIT = 12;
-const PRIORITY_POOL_LIMIT = 36;
+// This is the indexed candidate read bound. The selected Steam request
+// budget stays at twelve priority and twenty-four rotating observations.
+const PRIORITY_POOL_LIMIT = 72;
 const ANCHOR_LIMIT = 6;
 const PRIORITY_REFRESH_AGE_MS = 4 * 60 * 60 * 1000;
 const ROTATION_LIMIT = 24;

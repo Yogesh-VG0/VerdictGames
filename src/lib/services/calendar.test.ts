@@ -83,4 +83,16 @@ describe('calendar snapshot fallback', () => {
     expect(state.upcoming.mock.calls[0][8]).toMatchObject({ calendar: true, snapshotOnly: true, releaseMonth: month });
     expect(result).toMatchObject({ unavailable: true, items: [{ title: 'Late in Year' }] });
   });
+
+  it('lists a rated-for-public release without artwork and drops a provider record with a reviewed adult-only identity', async () => {
+    const row = { id: 'canonical-calendar-game', slug: 'calendar-game', title: 'Calendar Game',
+      release_date: '2099-12-12', cover_image: null, release_status: 'released', platforms: [], genres: [], tags: [] };
+    const query = state.catalogue();
+    query.abortSignal = () => Promise.resolve({ data: [row], error: null });
+    state.upcoming.mockResolvedValue({ source: 'rawg', fetchedAt: new Date().toISOString(), items: [
+      item('Taboo University Book Two', 'day', '2099-12-10'),
+    ] });
+    const result = await loadCalendarMonth(month);
+    expect(result.items).toMatchObject([{ slug: row.slug, calendarHasDetailPage: true }]);
+  });
 });

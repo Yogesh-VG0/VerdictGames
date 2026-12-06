@@ -2,6 +2,7 @@ import type { GXCalendarEntry } from "@/lib/external/gxcorner";
 import type { CalendarGame, Game, GXCalendarGame, Platform } from "@/lib/types";
 import { getDiscoveryCanonicalTitle } from "@/lib/utils/discovery";
 import { slugify } from "@/lib/utils/slugify";
+import { isPublicSafeGame } from '@/lib/utils/publicSafety';
 
 type CalendarParamRecord = Record<string, string | string[] | undefined>;
 type CalendarParamSource = URLSearchParams | CalendarParamRecord | { get(name: string): string | null } | undefined;
@@ -372,7 +373,8 @@ function hasGXCalendarPromoMetaSignal(value: string | null | undefined): boolean
 }
 
 export function shouldHideGXCalendarEntry(item: GXCalendarGame): boolean {
-  return isNonGameCalendarCampaign(item)
+  return !isPublicSafeGame({ title: item.title, genres: item.genres })
+    || isNonGameCalendarCampaign(item)
     || hasGXCalendarPromoTitleSignal(item.title)
     || hasGXCalendarPromoTitleSignal(item.slug)
     || hasGXCalendarPromoMetaSignal(item.tagLabel)

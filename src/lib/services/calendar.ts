@@ -7,7 +7,6 @@ import { getPublicSupabase, hasPublicSupabaseEnv } from "@/lib/supabase/public";
 import type { CalendarMonthResponse } from "@/lib/types";
 import type { GameRow } from "@/lib/supabase/types";
 import { getCalendarMonthKey, gxCalendarToGame, mergeCalendarGames } from "@/lib/utils/gx-calendar";
-import { hasUsableCardImage } from "@/lib/utils/mediaReadiness";
 import { loadExplore } from '@/lib/services/explore';
 import { boundedHomepageRead } from '@/lib/services/homepage-budget';
 import { normalizeTitle } from '@/lib/utils/slugify';
@@ -21,7 +20,7 @@ export const CALENDAR_REVALIDATE_SECONDS = 300;
 export const CALENDAR_API_CACHE_CONTROL = `s-maxage=${CALENDAR_REVALIDATE_SECONDS}, stale-while-revalidate=3600`;
 export const CALENDAR_DEFAULT_LIMIT = 50;
 export const CALENDAR_MAX_LIMIT = 200;
-const CALENDAR_MONTH_CACHE_NAMESPACE = "calendar-month-v11-provider-scope";
+const CALENDAR_MONTH_CACHE_NAMESPACE = "calendar-month-v12-release-coverage";
 
 export function normalizeCalendarLimit(limit?: number): number {
   return Number.isFinite(limit) && Number(limit) > 0
@@ -100,8 +99,6 @@ async function fetchCalendarMonth(month: string, limit: number): Promise<Calenda
     .from("games")
     .select(GAME_CARD_COLUMNS_WITH_DESC)
     .not("release_date", "is", null)
-    .not("cover_image", "is", null)
-    .neq("cover_image", "")
     .gte("release_date", start)
     .lte("release_date", end)
     .order("release_date", { ascending: true })
@@ -117,14 +114,14 @@ async function fetchCalendarMonth(month: string, limit: number): Promise<Calenda
   const { data, error } = dbResult;
   const gxCalendar = gxResult ?? { items: [], source: 'empty' as const, fetchedAt: undefined };
 
-  const monthRows = (data ?? []).filter(row => isPublicSafeGame(row) && hasUsableCardImage(row)
+  const monthRows = (data ?? []).filter(row => isPublicSafeGame(row)
     && !["cancelled", "canceled", "delisted", "tba"].includes(row.release_status ?? ""));
 
   const gxSlugs = Array.from(new Set(gxCalendar.items.map((item) => item.slug).filter((slug): slug is string => Boolean(slug))));
   const gxTitles = Array.from(new Set(gxCalendar.items.map((item) => item.title).filter(Boolean)));
 
   const context = await fetchCalendarContextMatches({ supabase, slugs: gxSlugs, titles: gxTitles });
-  const contextRows = context.rows.filter((row) => isPublicSafeGame(row) && hasUsableCardImage(row));
+  const contextRows = context.rows.filter(isPublicSafeGame);
 
   const dbMonthGames = monthRows.map(mapGameRow);
   const dbContextGames = contextRows.map(mapGameRow);
@@ -141,6 +138,7 @@ async function fetchCalendarMonth(month: string, limit: number): Promise<Calenda
   const usableUpcoming = upcoming?.source === 'rawg' && upcomingAge >= 0 && upcomingAge <= 12 * 60 * 60 * 1000;
   if (usableUpcoming && upcoming) {
     for (const game of upcoming.items) {
+      if (!isPublicSafeGame({ title: game.name, tags: game.tags, genres: game.genres })) continue;
       const timing = game.releaseTiming ?? resolveReleaseTiming(game.released, { upcoming: true, tba: game.tba });
       const titleKey = normalizeTitle(game.name);
       const matches = items.filter(entry => entry.slug === game.slug || normalizeTitle(entry.title) === titleKey);
