@@ -77,7 +77,8 @@ describe('Newest release-date eligibility',()=>{
  });
  it('retains exact platform predicates on the initial and hydration reads',async()=>{
   state.rows=[launch];await loadSearchResults({...request,platform:'PlayStation 5'});
-  expect(state.filters).toContainEqual(['or','platforms.cs.{PlayStation 5},platforms.cs.{PlayStation 4}']);
+  expect(state.filters).toContainEqual(['or',expect.stringContaining('or(platforms.cs.{PlayStation 5},platforms.cs.{PlayStation 4})')]);
+  expect(state.filters).toContainEqual(['or',expect.stringContaining('id.in.(77f8fd50-f942-4f17-96be-53c15282f4e4)')]);
   expect(state.filters.some(filter=>filter[0]==='contains' && JSON.stringify(filter).includes('PC'))).toBe(false);
  });
 });

@@ -3,7 +3,7 @@ import { isPrimaryDiscoveryGame } from "@/lib/utils/discovery";
 import { hasUsableCardImage } from "@/lib/utils/mediaReadiness";
 import { dedupePublicCanonicalRows } from "@/lib/utils/publicCanonical";
 import { isPublicSafeGame } from "@/lib/utils/publicSafety";
-import { getEvidenceReviewCount, getNewReleaseDiscoveryScore, isSurfaceReady } from "@/lib/utils/quality";
+import { getEvidenceReviewCount, getNewReleaseDiscoveryScore } from "@/lib/utils/quality";
 import { hasKnownFullRelease, hasUnreleasedStatus } from "@/lib/utils/release-status";
 import { getFreshPlayerSignals } from "@/lib/utils/trending";
 import { matchReviewedCatalogueRelease, reviewedCatalogueReleases } from "./reviewed-catalogue-releases";
@@ -19,7 +19,7 @@ export function selectHomepageNewReleases(rows: GameRow[], now: number): GameRow
   const { today, cutoff, reviewed } = homepageReleaseWindow(now);
   const ready = rows.flatMap(row => {
     if (row.is_provisional || row.verdict_label === "COMING SOON" || hasUnreleasedStatus(row)
-      || !isSurfaceReady(row, "homepageRail") || !isPublicSafeGame(row)
+      || !row.title?.trim() || !row.platforms?.length || !isPublicSafeGame(row)
       || !isPrimaryDiscoveryGame(row) || !hasUsableCardImage(row)) return [];
     const match = matchReviewedCatalogueRelease(row, reviewed);
     if (match) return [{ ...row, release_date: match.date, release_status: "released" }];

@@ -46,11 +46,24 @@ const reviewedFreeApps = new Map([
   ['clash-royale', [415, 15707, '770fddbf-d17a-40de-bec1-1ae7e68842f9']],
 ]);
 
+// Native and currently playable platforms from the exact publisher listings.
+// EA retired first-generation Switch support on August 4, 2026.
+export const reviewedPlatformGames = [
+  { id: 'f0ae279f-169c-4672-bed0-46f9ed222d88', slug: 'apex-legends', app: 1172470,
+    previous: ['PlayStation 4', 'Nintendo Switch', 'macOS', 'PC', 'Xbox One'],
+    platforms: ['PC', 'PlayStation 4', 'PlayStation 5', 'Xbox One', 'Xbox Series X|S', 'Nintendo Switch 2'] },
+  { id: '77f8fd50-f942-4f17-96be-53c15282f4e4', slug: 'hades-ii', app: 1145350,
+    previous: ['PC', 'Nintendo Switch'],
+    platforms: ['PC', 'macOS', 'PlayStation 5', 'Xbox Series X|S', 'Nintendo Switch', 'Nintendo Switch 2'] },
+];
+
 /**
  * @param {{id?: string, slug?: string, steam_app_id?: number | null, rawg_id?: number | null, igdb_id?: number | null, release_date?: string | null, description?: string | null, screenshots?: string[] | null, header_image?: string | null, is_featured_manual?: boolean | null, developer?: string | null, monetization?: string | null, is_free?: boolean | null}} row
- * @returns {{developer?: string, description?: string, header_image?: string, is_free?: boolean, monetization?: 'Paid'|'Free', release_date?: string, steam_app_id?: null, steam_url?: null, reviewed_full_release_month?: string, igdb_id?: null, igdb_url?: null, igdb_rating?: null, screenshots?: string[]}}
+ * @returns {{developer?: string, description?: string, header_image?: string, is_free?: boolean, monetization?: 'Paid'|'Free', platforms?: string[], release_date?: string, steam_app_id?: null, steam_url?: null, reviewed_full_release_month?: string, igdb_id?: null, igdb_url?: null, igdb_rating?: null, screenshots?: string[]}}
  */
 export function reviewedGameMetadata(row) {
+  const platformEvidence = reviewedPlatformGames.find(game => row.id === game.id && row.slug === game.slug && row.steam_app_id === game.app);
+  if (platformEvidence) return { platforms: platformEvidence.platforms };
   const paid = reviewedPaidApps.get(row.slug);
   if (paid && row.steam_app_id === paid[0] && (row.rawg_id === undefined || row.rawg_id === paid[1]) && row.id === paid[2] && row.is_free === false &&
     (row.monetization === 'Free' || row.monetization === 'Paid')) return { is_free: false, monetization: 'Paid' };

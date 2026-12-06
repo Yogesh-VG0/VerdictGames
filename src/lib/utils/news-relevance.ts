@@ -14,6 +14,9 @@ export function isRelevantGamingHeadline(title: string, href = ''): boolean {
   // A franchise or console name alone does not make a shopping story news
   // about a game. Actual in-game items may use the same merchandise terms.
   if (merchandise.test(title) && !/\b(in.game|playable|dlc|in-game store)\b/i.test(title)) return false;
+  const physicalCards = /\b(?:promo card|trading cards?|booster (?:pack|box)|collector booster|local game store|mtg at your lgs)\b/i;
+  const tabletop = /\b(?:tabletop|board game|dungeons\s*(?:&|and)\s*dragons)\b/i;
+  if ((physicalCards.test(title) || tabletop.test(title)) && !/\b(video[ -]?game|playable|steam|dlc|game studio|digital client|baldur['’]?s gate)\b/i.test(title)) return false;
   let entertainmentPath = false;
   try { entertainmentPath = /\/(?:tv(?:-shows)?|movies?|film|television)\//i.test(new URL(href).pathname); } catch { /* Title evidence remains usable. */ }
   if (schedule.test(title) || entertainmentPath) return gameConnection.test(title);
@@ -31,6 +34,13 @@ function guideTopic(article: Headline): string | undefined {
   const acronym = title.match(/\b[A-Z][A-Z0-9]{1,8}\s+\d{1,2}\b/)?.[0];
   const numberedTitle = title.match(/\b(?:[A-Z][A-Za-z'-]*\s+){1,3}\d{1,2}\b/)?.[0];
   return (acronym || prefix || article.related?.[0]?.name || numberedTitle)?.toLowerCase().replace(/[^a-z0-9]/g, '');
+}
+
+function headlinePriority(article: Headline): number {
+  const title = article.title;
+  if (/\b(how (?:to|long|much)|where to|what time|which (?:class|weapon)|walkthrough|tips and tricks|explained|guide|locations?|quests?|tier list|ranked|should you)\b/i.test(title)) return 2;
+  if (/\b(announc\w*|reveals?|confirms?|release date|launch\w*|delay\w*|updat\w*|expansion|patch|trailer|review|layoffs?|studio closure|acqui(?:res?|sition)|game awards|developers?)\b/i.test(title)) return 0;
+  return 1;
 }
 
 export function selectGamingNews<T extends Headline>(articles: T[], limit = articles.length): T[] {
@@ -54,5 +64,5 @@ export function selectGamingNews<T extends Headline>(articles: T[], limit = arti
     if (topic) guideCounts.set(topic, count + 1);
     (count >= 2 ? repeated : preferred).push(article);
   }
-  return [...preferred, ...repeated].slice(0, limit);
+  return [...preferred.sort((a, b) => headlinePriority(a) - headlinePriority(b)), ...repeated].slice(0, limit);
 }

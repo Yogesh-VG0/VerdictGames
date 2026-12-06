@@ -27,6 +27,7 @@ export function removeRecommendationVariants<T extends Identity>(rows: T[]): T[]
 
 export function diversifyRecommendations<T extends Candidate>(
   candidates: T[], limit: number, score: (row: T) => number, releaseYear: (row: T) => number,
+  exposureGroups: (row: T) => string[] = () => [],
 ): T[] {
   const remaining = candidates.map(row => ({
     row,
@@ -36,6 +37,7 @@ export function diversifyRecommendations<T extends Candidate>(
     franchise: normalizeTitle(row.franchise ?? ''),
     genres: [...new Set((row.genres ?? []).map(genre => genre.toLowerCase()))],
     era: Math.floor(releaseYear(row) / 5),
+    exposure: exposureGroups(row),
   }));
   const counts = new Map<string, number>();
   const getCount = (key: string) => counts.get(key) ?? 0;
@@ -48,7 +50,8 @@ export function diversifyRecommendations<T extends Candidate>(
       const familyCount = Math.max(item.stem ? getCount('title:' + item.stem) : 0,
         item.franchise ? getCount('franchise:' + item.franchise) : 0);
       const genreCount = item.genres.length ? Math.min(...item.genres.map(genre => getCount('genre:' + genre))) : 0;
-      const adjusted = item.score - 8 * familyCount * familyCount
+      const repetition = item.exposure.reduce((sum, key) => sum + Math.min(getCount(key), 5), 0);
+      const adjusted = item.score - 8 * familyCount * familyCount - repetition
         - Math.min(genreCount * 2, 12) - Math.min(getCount('era:' + item.era), 6);
       if (adjusted > bestScore) {
         bestIndex = index;
@@ -62,6 +65,7 @@ export function diversifyRecommendations<T extends Candidate>(
       ...(item.franchise ? ['franchise:' + item.franchise] : []),
       ...item.genres.map(genre => 'genre:' + genre),
       ...(item.era ? ['era:' + item.era] : []),
+      ...item.exposure,
     ];
     for (const key of keys) counts.set(key, getCount(key) + 1);
   }

@@ -12,6 +12,8 @@ describe('gaming feed relevance',()=>{
   'McFarlane Toys Shows Off EA Iron Man 1:10 Scale Statue',
   'Nintendo Fans Can Get a Free Ocarina of Time Holiday Ornament For a Limited Time',
   "Today's Minute Cryptic Answer, Explained - December 5, 2026",
+  'Earn A New Sol Ring Promo Card For Spending Money On MTG At Your LGS',
+  'Dungeons & Dragons Long Rest Tavern Lets You Run Your Own Inn',
  ])('rejects unrelated entertainment: %s',title=>expect(isRelevantGamingHeadline(title)).toBe(false));
  it.each([
   'GTA 6 release day live coverage', 'Nintendo Black Friday Sale Launches Early',
@@ -31,7 +33,7 @@ describe('gaming feed relevance',()=>{
      'Valve reveals a new controller', 'Nintendo Switch Online adds a GameCube classic',
    ].map((title, index) => ({ title, url: 'https://news.example/article/' + index, publisherName: 'Games' }));
    expect(selectGamingNews(articles, 4).map(article => article.title)).toEqual([
-     articles[0].title, articles[1].title, articles[5].title, articles[6].title,
+     articles[5].title, articles[6].title, articles[0].title, articles[1].title,
    ]);
  });
 });

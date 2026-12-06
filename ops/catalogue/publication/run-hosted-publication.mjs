@@ -470,10 +470,14 @@ async function run(env, allowPreparation = true) {
           await applyMetadataReceipt(catalogue, discoverySql, candidate, hold);
           const browse = await publishCurrentBrowse();
           const { patch } = refresh;
-          const [state, read, eligible, ineligible] = await Promise.all([cloud.readLedger(),
+          const [state, read, priceResults, platformResults] = await Promise.all([cloud.readLedger(),
             publicRead('/api/games/' + refresh.slug + '?release=' + release.generation),
-            ...(patch.monetization ? [patch.monetization, patch.monetization === 'Paid' ? 'Free' : 'Paid'].map(monetization =>
-              publicRead('/api/search?' + new URLSearchParams({ q: refresh.slug.replaceAll('-', ' '), monetization, release: release.generation }))) : [])]);
+            Promise.all((patch.monetization ? [patch.monetization, patch.monetization === 'Paid' ? 'Free' : 'Paid'] : []).map(monetization =>
+              publicRead('/api/search?' + new URLSearchParams({ q: refresh.slug.replaceAll('-', ' '), monetization, release: release.generation })))),
+            Promise.all((patch.platforms ? [patch.platforms.includes('macOS') ? 'macOS' : 'PC', patch.platforms.includes('macOS') ? 'Linux' : 'macOS'] : [])
+              .map(platform => publicRead('/api/search?' + new URLSearchParams({ q: refresh.slug.replaceAll('-', ' '), platform, release: release.generation }))))]);
+          const [eligible, ineligible] = priceResults;
+          const [platformIncluded, platformExcluded] = platformResults;
           const detail = read?.data;
           const checks = {
             browse: Boolean(browse.generation), certificate: matches(state), game: detail?.id === refresh.id,
@@ -482,6 +486,9 @@ async function run(env, allowPreparation = true) {
             releaseStatus: !patch.release_status || detail?.releaseStatus === patch.release_status,
             header: !patch.header_image || detail?.headerImage === patch.header_image,
             description: !patch.description || detail?.description === patch.description,
+            platforms: !patch.platforms || migrationDigest(detail?.platforms ?? []) === migrationDigest(patch.platforms),
+            platformSearch: !patch.platforms || (Array.isArray(platformIncluded?.data?.items) && Array.isArray(platformExcluded?.data?.items) &&
+              platformIncluded.data.items.some(item => item.id === refresh.id) && !platformExcluded.data.items.some(item => item.id === refresh.id)),
             monetization: !patch.monetization || detail?.monetization === patch.monetization,
             priceSearch: !patch.monetization || (Array.isArray(eligible?.data?.items) && Array.isArray(ineligible?.data?.items) &&
               eligible.data.items.some(item => item.id === refresh.id && item.monetization === patch.monetization) &&

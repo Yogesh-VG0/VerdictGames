@@ -7,7 +7,7 @@ import { applyMetadataReceipt, bindMetadataAssets, findProviderMetadata, makeMet
 import { migrationDigest } from './reconcile-current-data.mjs';
 import { catalogueRows, schema, statements, placeholders } from '../database/catalogue-d1.mjs';
 import { createSearchSource, searchSourceInsert, searchSourceSchema } from '../database/search-source-index.mjs';
-import { valheimDeveloper } from '../../../src/lib/utils/reviewed-game-metadata.mjs';
+import { reviewedPlatformGames, valheimDeveloper } from '../../../src/lib/utils/reviewed-game-metadata.mjs';
 
 const id = '30000000-0000-4000-8000-000000000001';
 const photo = 'https://media.rawg.io/media/screenshots/test.jpg';
@@ -137,6 +137,39 @@ test('publishes a reviewed visual correction without mutating authoritative cata
   authoritative = { ...detail, description: 'New editorial copy' };
   assert.equal(await findProviderMetadata(args), null);
   await assert.rejects(verifyMetadataReceipt(fixture.d1, sql, candidate, () => now), /authoritative record changed/);
+});
+
+test('a signed platform correction updates only the exact game and removes retired Search and Browse facets', async t => {
+  const now = Date.parse('2026-12-06T00:00:00Z');
+  const reviewed = reviewedPlatformGames[0];
+  const detail = { ...old, id: reviewed.id, slug: reviewed.slug, title: 'Apex Legends', developer: 'Respawn', publisher: 'EA',
+    steam_app_id: reviewed.app, platforms: ['PC', 'macOS', 'Nintendo Switch'], tags: ['Multiplayer'],
+    genres: ['Shooter'], cover_image: photo, monetization: 'Free', user_score: 89 };
+  const { sql: database, d1 } = sqliteFixture(detail, now);
+  t.after(() => database.close());
+  database.exec('DROP TABLE game; DROP TABLE search_source; ' + [...schema, ...searchSourceSchema].join('; '));
+  const [row] = [...catalogueRows([detail])];
+  database.prepare(statements.game + ' ' + placeholders(row.game)).run(...row.game);
+  for (const facet of row.facets) database.prepare(statements.facets + ' ' + placeholders(facet)).run(...facet);
+  const search = createSearchSource([detail]);
+  database.prepare(searchSourceInsert.source).run(...search.source[0]);
+  database.prepare(searchSourceInsert.texts).run(...search.texts[0]);
+  const sql = { begin: async (_, read) => read(Object.assign(async () => [detail], { unsafe: () => ({ simple: async () => {} }) })) };
+  const baseline = { 'game/apex-legends.html': '1'.repeat(64), 'sitemap-catalogue.xml': '2'.repeat(64) };
+  const active = { generation: '4'.repeat(64), assetSha256: migrationDigest(baseline), projectionSha256: '5'.repeat(64),
+    sitemapSha256: baseline['sitemap-catalogue.xml'], routingVersion: 'dpl_fixture', expiresAt: now + 86_400_000, epoch: 1 };
+  const state = { epoch: 1, pending: 0, denied: [] };
+  const { refresh } = await findProviderMetadata({ db: d1, sql, active, state, now, presentationSlug: reviewed.slug });
+  assert.deepEqual(refresh.patch, { platforms: reviewed.platforms });
+  const { plan, release } = bindMetadataAssets({ active, refresh, baseline, state, hashes: { ...baseline, 'game/apex-legends.html': '3'.repeat(64) } });
+  const candidate = { active, successor: release, plan, denied: [], until: now + 60_000,
+    canaries: { changedDocuments: plan.manifest.providerMetadata.documents } };
+  await applyMetadataReceipt(d1, sql, candidate, async budget => ({ ...budget, rows: budget.writes, deadline: now + 1_000 }), () => now);
+  await applyMetadataReceipt(d1, sql, candidate, () => assert.fail('An accepted retry must not write'), () => now);
+  assert.deepEqual(JSON.parse(database.prepare('SELECT detail FROM game').get().detail), { ...detail, platforms: reviewed.platforms });
+  const matches = token => Boolean(database.prepare('SELECT rowid FROM search_text WHERE search_text MATCH ?').get(token));
+  assert.ok(matches('title : "apex" AND facets : "|p:Nintendo%20Switch%202|" AND facets : "|m:Free|"'));
+  assert.equal(matches('facets : "|p:macOS|"'), false);
 });
 
 test('a reviewed base-game price correction preserves identity, text and Browse eligibility', async t => {
