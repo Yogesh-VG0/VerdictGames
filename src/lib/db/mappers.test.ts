@@ -117,6 +117,23 @@ describe("mapGameRow", () => {
     expect(hasConflictingIgdbIdentity(566050, 370810)).toBe(true);
     expect(hasConflictingIgdbIdentity(566050, 370811)).toBe(false);
   });
+  it('fences the two conflicting Breach providers without reassigning the stored identity', () => {
+    const screenshot = 'https://images.igdb.com/igdb/image/upload/t_screenshot_big/zy6wmcbo8nmbgtd53dyr.jpg';
+    const record = makeGameRow({ id: 'ff757ca3-a853-4e9a-8056-5e8ea96cc21f', slug: 'breach', title: 'Breach',
+      steam_app_id: 421650, steam_url: 'https://store.steampowered.com/app/421650/',
+      igdb_id: 251831, igdb_url: 'https://www.igdb.com/games/breach--4', igdb_rating: 60,
+      header_image: screenshot, screenshots: [screenshot], description: 'Challenge your friends or other players in the world in a dynamic duel.',
+      verdict_score: 51, user_score: 50 });
+    const game = mapGameRow(record);
+    expect(game).toMatchObject({ id: record.id, score: 51, headerImage: '', screenshots: [] });
+    expect(game.description).toContain('edition represented by this catalogue entry is still being verified');
+    expect(game.steamAppId).toBeUndefined();
+    expect(game.igdbUrl).toBeUndefined();
+    expect(game.igdbRating).toBeUndefined();
+    expect(hasConflictingIgdbIdentity(421650, 251831)).toBe(true);
+    expect(mapGameRow({ ...record, is_featured_manual: true }).screenshots).toEqual([screenshot]);
+    expect(mapGameRow({ ...record, steam_app_id: 72300 }).igdbUrl).toBe(record.igdb_url);
+  });
   it.each([6,7])('does not call a %i-vote fallback score a definitive SKIP after launch',review_count=>{
     const row=makeGameRow({score:29,verdict_score:29,confidence:0.05,review_count,user_score:null,
       steam_total_count:null,critic_score:null,critic_source_count:0,igdb_rating:null,rawg_metacritic:null,score_source:'rawg',rawg_rating:3.17});

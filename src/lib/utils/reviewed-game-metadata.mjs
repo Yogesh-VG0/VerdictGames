@@ -20,11 +20,10 @@ export const valheimDeveloper = Object.freeze({
   oldName: 'Dvoid', name: 'Iron Gate Studio',
 });
 
-// This IGDB ID belongs to the Switch visual novel, while Steam 566050 is
-// Impressions Games' PC strategy collection. Keep this conflict out of
-// subsequent enrichment as well as the public record.
+// Steam 566050 is a strategy collection while IGDB 370810 is a visual novel.
+// Steam 421650 is QC Games' Breach while IGDB 251831 is the 2023 title.
 export function hasConflictingIgdbIdentity(steamAppId, igdbId) {
-  return steamAppId === 566050 && igdbId === 370810;
+  return steamAppId === 566050 && igdbId === 370810 || steamAppId === 421650 && igdbId === 251831;
 }
 
 const unrelatedZeusGallery = new Set(['sczfz5', 'sczfz7', 'sczfz9', 'sczfza', 'sczfzb', 'sczfzd']);
@@ -48,8 +47,8 @@ const reviewedFreeApps = new Map([
 ]);
 
 /**
- * @param {{id?: string, slug?: string, steam_app_id?: number | null, rawg_id?: number | null, igdb_id?: number | null, release_date?: string | null, description?: string | null, screenshots?: string[] | null, developer?: string | null, monetization?: string | null, is_free?: boolean | null}} row
- * @returns {{developer?: string, description?: string, is_free?: boolean, monetization?: 'Paid'|'Free', release_date?: string, steam_app_id?: null, steam_url?: null, reviewed_full_release_month?: string, igdb_id?: null, igdb_url?: null, igdb_rating?: null, screenshots?: string[]}}
+ * @param {{id?: string, slug?: string, steam_app_id?: number | null, rawg_id?: number | null, igdb_id?: number | null, release_date?: string | null, description?: string | null, screenshots?: string[] | null, header_image?: string | null, is_featured_manual?: boolean | null, developer?: string | null, monetization?: string | null, is_free?: boolean | null}} row
+ * @returns {{developer?: string, description?: string, header_image?: string, is_free?: boolean, monetization?: 'Paid'|'Free', release_date?: string, steam_app_id?: null, steam_url?: null, reviewed_full_release_month?: string, igdb_id?: null, igdb_url?: null, igdb_rating?: null, screenshots?: string[]}}
  */
 export function reviewedGameMetadata(row) {
   const paid = reviewedPaidApps.get(row.slug);
@@ -62,6 +61,18 @@ export function reviewedGameMetadata(row) {
   }
   if (row.slug === 'nier-replicant-v122474487139' && row.rawg_id === 422859 && row.steam_app_id === 1113560 &&
     ['2021-04-23', '2021-04-23T00:00:00.000Z'].includes(row.release_date)) return { release_date: '2021-04-23' };
+  if (row.id === 'ff757ca3-a853-4e9a-8056-5e8ea96cc21f' && row.slug === 'breach' &&
+    row.steam_app_id === 421650 && row.igdb_id === 251831) {
+    const contaminated = 'https://images.igdb.com/igdb/image/upload/t_screenshot_big/zy6wmcbo8nmbgtd53dyr.jpg';
+    const gallery = Array.isArray(row.screenshots) ? row.screenshots : [];
+    return { steam_app_id: null, steam_url: null, igdb_id: null, igdb_url: null, igdb_rating: null,
+      ...(!row.is_featured_manual && row.description?.startsWith('Challenge your friends or other players in the world in a dynamic duel') && {
+        description: 'Several games share the name Breach. The edition represented by this catalogue entry is still being verified.',
+      }),
+      ...(!row.is_featured_manual && row.header_image === contaminated && { header_image: '' }),
+      ...(!row.is_featured_manual && gallery.includes(contaminated) && { screenshots: gallery.filter(url => url !== contaminated) }),
+    };
+  }
   if (isLegacySharedSteamListing(row.slug, row.steam_app_id) && row.slug !== 'counter-strike-global-offensive' && row.slug !== 'muse') {
     return { steam_app_id: null, steam_url: null };
   }

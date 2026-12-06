@@ -65,22 +65,66 @@ const result = (outcome, reason) => ({ outcome, reason });
 const missing = reason => result('unverified', reason);
 const gate = (passed, reason) => result(passed ? 'pass' : 'fail', reason);
 
-function eligibilityFor(surface, item, row, date) {
+function homepageActivityEligibility(item, row, observedAt) {
+  const age = Date.parse(observedAt ?? '') - Date.parse(item.playersUpdatedAt ?? '');
+  const players = item.currentPlayers;
+  const ageHours = age / 3_600_000;
+  if (!Number.isFinite(age) || !Number.isFinite(players) || !item.steamAppId) return missing('Comparable Steam observation unavailable');
+  if (isLegacySharedSteamListing(item.slug, item.steamAppId)) return gate(false, 'Steam activity belongs to a fenced identity');
+  if (item.trendingReason === 'Popular Now' && players >= 4000) return gate(ageHours >= 0 && ageHours <= 24, 'Fresh Steam observation and at least 4,000 players');
+  if (item.trendingReason === 'Popular Now' && row?.steam_app_id === item.steamAppId && Number.isFinite(row.steam_total_count)) {
+    return gate(ageHours >= 0 && ageHours <= 24 && players >= 750 && row.steam_total_count >= 10_000, 'Fresh Steam observation and exact-app review threshold');
+  }
+  if (item.trendingReason === 'Trending Up' || item.trendingReason === 'Past Momentum') {
+    if (!Number.isFinite(item.momentum)) return missing('Growth input missing');
+    const growth = Math.expm1(item.momentum);
+    const previous = (players + 1) / (1 + growth) - 1;
+    const delta = players - previous;
+    const significant = growth >= 0.0399 && players >= 100 && previous >= 1
+      && (growth >= 0.0999 && delta >= 25 || players >= 750 && delta >= 50);
+    const windowMatches = item.trendingReason === 'Trending Up' ? ageHours >= 0 && ageHours <= 24 : ageHours > 24 && ageHours <= 168;
+    return gate(significant && windowMatches, 'Steam growth magnitude, player delta and observation age match the displayed reason');
+  }
+  return missing('Exact provider-era or editorial selection evidence unavailable');
+}
+
+function eligibilityFor(surface, item, row, date, observedAt) {
   if (surface.startsWith('curated:')) {
     const curated = surface.slice(8);
     if (!row || !hasEditorialContract(curated)) return missing('Editorial purpose or source fields are unavailable');
-    const reason = editorialExclusion(curated, { ...row, cover_image: item.coverImage ?? row.cover_image }, today);
+    const proof = providerEvidence['game:' + row.slug];
+    const exactCritic = curated === 'critically-acclaimed-2024' && proof?.status === 200 && proof.id === row.id
+      && proof.releaseDate === row.release_date && Number.isFinite(proof.criticScore)
+      && Number.isSafeInteger(row.igdb_id) && proof.igdbRating > 0
+      && /^https:\/\/www\.igdb\.com\/games\/[a-z0-9-]+\/?$/.test(proof.igdbUrl ?? '');
+    const criteria = exactCritic ? { ...row, critic_source_count: 1, critic_score: proof.criticScore } : row;
+    const reason = editorialExclusion(curated, { ...criteria, cover_image: item.coverImage ?? row.cover_image }, today);
+    if (!reason && exactCritic) return gate(true, 'Matching public game detail supplies the critic threshold and IGDB attribution');
     if (!reason) return gate(true, 'Captured metadata satisfies the managed-list contract');
     if (reason === 'reviewed thematic mismatch' || reason === 'supplemental content or software' || reason.includes('release window')) return gate(false, reason);
     return missing(reason + '; capture omits some editorial and provenance fields');
   }
   if (surface === 'homepage:hero') return row ? gate(!row.is_provisional || item.spotlightReason === 'Early Access', 'Canonical hero identity and lifecycle') : missing('No canonical catalogue record');
+  if (surface === 'homepage:trending') return homepageActivityEligibility(item, row, observedAt);
+  if (surface === 'homepage:topRated' || surface === 'homepage:recommendations') {
+    if (!date || !Number.isFinite(item.score) || !Number.isFinite(item.reviewCount) || !Number.isFinite(item.confidence)) {
+      return missing('Release and scoring fields incomplete');
+    }
+    const topRated = surface === 'homepage:topRated';
+    const lifecycle = (item.releaseStatus ?? row?.release_status ?? '').toLowerCase().replace(/[-_]/g, ' ').trim();
+    const released = date <= today && !item.isProvisional && item.verdictLabel !== 'COMING SOON'
+      && !['upcoming', 'unreleased', 'tba', 'announced', 'coming soon', 'cancelled', 'canceled', 'delisted', 'withdrawn'].includes(lifecycle)
+      && (!topRated || lifecycle !== 'early access');
+    const eligible = released && item.score >= (topRated ? 70 : 75) && item.reviewCount >= 75
+      && item.confidence >= (topRated ? 0.3 : 0.4) && https(item.coverImage);
+    return gate(eligible, topRated ? 'Published Top Rated entry meets minimum release, image, score and review evidence' : 'Anonymous discovery meets release, image, score and review evidence');
+  }
   if (surface === 'homepage:newReleases') {
     const age = Math.floor((Date.parse(today) - Date.parse(date)) / dayMs);
     return Number.isFinite(age) ? gate(age >= 0 && age <= 90 && !row?.is_provisional, 'Released within 90 days') : missing('Release evidence missing');
   }
   if (surface === 'activity-popular' || surface === 'browse-trending' || surface === 'activity-past') {
-    const age = Date.parse(receipt.capturedAt ?? today) - Date.parse(item.playersUpdatedAt ?? row?.players_updated_at);
+    const age = Date.parse(observedAt ?? '') - Date.parse(item.playersUpdatedAt ?? row?.players_updated_at);
     if (!Number.isFinite(age) || age < 0) return missing('Comparable activity timestamp missing');
     if (surface === 'activity-popular') return gate((item.currentPlayers ?? row?.current_players) > 0, 'Verified observation and positive player count in the capture');
     return typeof item.momentum === 'number' ? gate(item.momentum > 0, 'Positive growth evidence present') : missing('Raw growth evidence missing');
@@ -88,13 +132,33 @@ function eligibilityFor(surface, item, row, date) {
   if (surface === 'free') {
     const appId = Number(item.url?.match(/^https:\/\/store\.steampowered\.com\/app\/(\d+)\//)?.[1]);
     const proof = providerEvidence['steam:' + appId]?.data;
-    return proof?.steam_appid === appId && proof.type === 'game' ? gate(proof.is_free === true, 'Exact Steam storefront evidence') : missing('Same-identity current base-game entitlement unavailable');
+    if (proof?.steam_appid !== appId || normalizeTitle(proof.name) !== normalizeTitle(item.title ?? item.name)) {
+      return missing('Same-identity current base-game entitlement unavailable');
+    }
+    return gate(proof.type === 'game' && proof.is_free === true && proof.release?.coming_soon === false, 'Exact Steam listing confirms a released free base game');
   }
   if (surface === 'deals') return item.price != null && item.originalPrice > item.price && item.currency
     ? gate(true, 'Comparable prices in captured feed') : missing('No matched price pair; store listing only');
   if (surface === 'explore-anticipated' || surface === 'browse-upcoming') {
     if (item.earlyAccess || item.tba || (!date && item.releaseTiming)) return gate(true, 'Upcoming or future milestone represented separately');
     return date ? gate(date.slice(0, 10) >= today, 'Release is on or after the capture date') : missing('Release window missing');
+  }
+  if (surface.startsWith('calendar-')) {
+    const month = surface.slice('calendar-'.length);
+    const timing = item.releaseTiming ?? { precision: 'day', value: date };
+    if (!timing.value || !['day', 'month'].includes(timing.precision)) return missing('Exact Calendar month is unavailable');
+    const validDate = timing.precision === 'month' ? /^\d{4}-\d{2}$/.test(timing.value) : /^\d{4}-\d{2}-\d{2}$/.test(timing.value);
+    return gate(validDate && timing.value.slice(0, 7) === month, 'Displayed release milestone falls in the requested month at its published precision');
+  }
+  if (surface.startsWith('explore-annual-') || surface.startsWith('explore-all-time')) {
+    if (item.metricSource !== 'rawg' || !date) return missing('RAWG ranking date or metric source unavailable');
+    const year = Number(today.slice(0, 4)) - Number(surface === 'explore-annual-prior');
+    const eligible = !item.tba && date <= today && (surface.startsWith('explore-annual-')
+      ? date.startsWith(`${year}-`) : Number.isInteger(item.rank) && item.rank >= 1 && item.rank <= 250);
+    return gate(eligible, 'Published RAWG release date and selected year or absolute Top 250 position');
+  }
+  if (surface === 'explore-genre-rpg' && Array.isArray(item.genres)) {
+    return gate(item.genres.some(genre => /\brpg\b/i.test(genre)), 'Published genre evidence contains RPG');
   }
   if (surface === 'browse-newest' || surface === 'explore-recent') {
     return date && date.slice(0, 10) <= today && !row?.is_provisional ? gate(true, 'Captured date and release flags are compatible') : missing('Release evidence needs confirmation');
@@ -124,7 +188,7 @@ for (const slug of canonicalSlugs) {
 }
 
 const placements = [];
-function append(surface, records, contract) {
+function append(surface, records, contract, observedAt) {
   const seen = new Set();
   for (const [index, value] of (records ?? []).entries()) {
     const item = value.game ?? value;
@@ -181,7 +245,7 @@ function append(surface, records, contract) {
         : row && isLegacySharedSteamListing(row.slug, steam) ? gate(false, 'Steam app is shared with another identity; current provider evidence is fenced')
           : exactProvider ? gate(true, 'Exact Steam title, app ID and developer independently matched')
             : missing(row ? 'Catalogue match only; provider edition not independently established' : 'No matched catalogue row'),
-      eligibility: eligibilityFor(surface, item, row, date),
+      eligibility: eligibilityFor(surface, item, row, date, observedAt),
       ranking,
       artwork: surface === 'homepage:hero' && artworkRole(image, steam) !== 'promotional source' ? gate(false, 'Hero source does not meet promotional role')
         : art ? gate(art.nativeWidth > 0 && art.nativeHeight > 0, 'Native dimensions measured for this exact asset') : missing('Native asset dimensions unavailable'),
@@ -205,12 +269,13 @@ function append(surface, records, contract) {
 
 for (const item of receipt.receipts.filter(item => item.status === 200 && item.name !== 'sitemap-catalogue')) {
   const { data } = await json(join(input, item.name + '.json'));
+  const observedAt = item.capturedAt ?? receipt.capturedAt ?? today;
   if (item.name === 'homepage') {
-    for (const [name, rows] of Object.entries(data)) append('homepage:' + name, rows, name);
+    for (const [name, rows] of Object.entries(data)) append('homepage:' + name, rows, name, observedAt);
   } else if (item.name.startsWith('curated-') && !item.name.startsWith('curated-page-')) {
-    append('curated:' + data.slug, data.games, data.description);
+    append('curated:' + data.slug, data.games, data.description, observedAt);
   } else if (!item.name.startsWith('curated-page-')) {
-    append(item.name, Array.isArray(data) ? data : data?.items ?? data?.games, data?.definition ?? item.name);
+    append(item.name, Array.isArray(data) ? data : data?.items ?? data?.games, data?.definition ?? item.name, observedAt);
   }
 }
 

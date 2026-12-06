@@ -260,6 +260,18 @@ try {
       await page.screenshot({ path: `${output}/search-error-${theme}-390.png` });
       await searchField.fill('Hades');
       await page.locator('main a[href="/game/ux-fixture-hades"]').first().waitFor();
+      const isLaterPage = url => url.pathname === '/api/search' && url.searchParams.get('q') === 'Hades' && url.searchParams.get('page') === '2';
+      await page.route(isLaterPage, route => route.fulfill({ status: 503, json: { success: false, error: 'Simulated page outage' } }));
+      // Restore a bookmarked page without allowing server rendering to mask its client-side outage.
+      await page.evaluate(() => {
+        window.history.pushState(window.history.state, '', '/search?q=Hades&page=2');
+        window.dispatchEvent(new PopStateEvent('popstate'));
+      });
+      await page.getByText('Browse results are temporarily unavailable', { exact: true }).waitFor();
+      await page.getByRole('button', { name: 'Go to first page' }).click();
+      await page.waitForURL(url => url.searchParams.get('q') === 'Hades' && !url.searchParams.has('page'));
+      await page.locator('main a[href="/game/ux-fixture-hades"]').first().waitFor();
+      await page.unroute(isLaterPage);
       const slowRoute = url => url.pathname === '/game/ux-fixture-hades' && url.searchParams.has('_rsc');
       await page.route(slowRoute, async route => { await new Promise(resolve => setTimeout(resolve, 800)); await route.continue(); });
       await page.locator('main a[href="/game/ux-fixture-hades"]').first().click();
