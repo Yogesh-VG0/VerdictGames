@@ -26,7 +26,7 @@ describe("bounded Steam player observations", () => {
       cursor: rotating.at(-1)?.id,
     });
     expect(sql).toHaveBeenCalledTimes(3);
-    expect(sql.mock.calls[0].slice(1)).toEqual([legacySharedSteamKeys, 36]);
+    expect(sql.mock.calls[0].slice(1)).toEqual([legacySharedSteamKeys, 72]);
     expect(sql.mock.calls[2].slice(1)).toEqual([legacySharedSteamKeys, previousCursor, priority.map(game => game.id), 24]);
   });
 

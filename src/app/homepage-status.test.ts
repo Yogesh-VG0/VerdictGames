@@ -24,7 +24,7 @@ describe('homepage degradation scope', () => {
   beforeEach(() => vi.resetAllMocks());
 
   it('renders the complete qualified hero without a separate page limit', async () => {
-    const hero = Array.from({ length: 12 }, (_, index) => ({ id: String(index), slug: `featured-${index + 1}`, headerImage: '/image.jpg' }));
+    const hero = Array.from({ length: 14 }, (_, index) => ({ id: String(index), slug: `featured-${index + 1}`, headerImage: '/image.jpg' }));
     reads.core.mockResolvedValue({ data: { ...core, hero }, degraded: false });
     reads.anticipated.mockResolvedValue({ data: [], degraded: false });
     const page = renderToStaticMarkup(await HomePage());

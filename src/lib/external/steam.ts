@@ -368,6 +368,23 @@ type AchievementSchemaItem = {
   icongray: string;
 };
 
+// Steam Community serves achievement artwork from community_assets. Older
+// schemas still return the retired steamcommunity/public host and path.
+export function steamAchievementIcon(value: string | undefined, appId: number): string {
+  if (!value) return '';
+  try {
+    const url = new URL(value);
+    const legacy = ['steamcdn-a.akamaihd.net', 'cdn.akamai.steamstatic.com', 'cdn.cloudflare.steamstatic.com'].includes(url.hostname);
+    const current = ['shared.akamai.steamstatic.com', 'shared.fastly.steamstatic.com'].includes(url.hostname);
+    if ((!legacy && !current) || url.protocol !== 'https:' || url.username || url.password || url.port) return '';
+    const match = url.pathname.match(/^\/(?:steamcommunity\/public|community_assets)\/images\/apps\/(\d+)\/([a-f0-9]{40}\.(?:jpg|png))$/i);
+    if (!match || Number(match[1]) !== appId) return '';
+    return `https://shared.akamai.steamstatic.com/community_assets/images/apps/${appId}/${match[2]}`;
+  } catch {
+    return '';
+  }
+}
+
 /**
  * Get achievement schema (names, descriptions, icons) for a game.
  * Requires API key.
@@ -442,8 +459,8 @@ export async function getSteamAchievements(
       name: a.name,
       displayName: a.displayName,
       description: a.description,
-      icon: a.icon,
-      icongray: a.icongray,
+      icon: steamAchievementIcon(a.icon, appId),
+      icongray: steamAchievementIcon(a.icongray, appId),
       percent: percentages.get(a.name) ?? 0,
     }))
     .sort((a, b) => b.percent - a.percent);

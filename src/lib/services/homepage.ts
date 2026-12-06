@@ -70,11 +70,11 @@ const HOMEPAGE_TRENDING_MONTHS = 60;
 const HOMEPAGE_TOP_RATED_MONTHS = 24;
 const HOMEPAGE_TOP_RATED_FALLBACK_MONTHS = 60; // Widened from 36 to 60
 const HOMEPAGE_TOP_RATED_EVERGREEN_MONTHS = 180;
-const HOMEPAGE_HERO_TARGET = 12;
+const HOMEPAGE_HERO_TARGET = 14;
 const HOMEPAGE_RAIL_TARGET = 20;
 const HOMEPAGE_MOST_ANTICIPATED_TARGET = 20;
 const HOMEPAGE_PRIORITY_FLOOR = 8;
-const HOMEPAGE_HERO_FETCH_TARGET = 18;
+const HOMEPAGE_HERO_FETCH_TARGET = 20;
 const HOMEPAGE_SECTION_FETCH_TARGET = HOMEPAGE_RAIL_TARGET * 5;
 const HOMEPAGE_TOP_RATED_FETCH_TARGET = 180;
 const HOMEPAGE_TOP_RATED_EVERGREEN_FETCH_TARGET = 240;
@@ -1214,7 +1214,7 @@ function cacheHomepageRail<T>(
   return unstable_cache(refresh.bind(null), [key], sectionCacheOptions);
 }
 
-const cachedHero = cacheHomepageRail('homepage-hero-v14', 'refresh_hero', () => fetchHeroCandidates(HOMEPAGE_HERO_FETCH_TARGET));
+const cachedHero = cacheHomepageRail('homepage-hero-v15', 'refresh_hero', () => fetchHeroCandidates(HOMEPAGE_HERO_FETCH_TARGET));
 const cachedTrending = cacheHomepageRail('homepage-trending-v4', 'refresh_trending', fetchHomepageTrendingCandidates);
 export const readSharedActivityCandidates = cachedTrending;
 const cachedNewReleases = cacheHomepageRail('homepage-new-v7', 'refresh_new_releases', () => fetchNewReleases(HOMEPAGE_SECTION_FETCH_TARGET));

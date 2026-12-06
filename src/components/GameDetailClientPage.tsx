@@ -321,13 +321,15 @@ export default function GameDetailClientPage({
               key={ach.name}
               className="flex items-center gap-3 p-2 rounded-xl bg-surface-2 border border-border hover:border-accent/30 transition-colors"
             >
-              {/* eslint-disable-next-line @next/next/no-img-element */}
-              <img
+              <SafeImage
                 src={ach.icon}
-                alt={ach.name}
+                alt=""
                 width={36}
                 height={36}
-                className="rounded-lg shrink-0"
+                unoptimized
+                className="size-9 shrink-0 rounded-lg object-cover"
+                fallback={<Trophy aria-hidden="true" className="size-4 text-tertiary" />}
+                fallbackClassName="grid size-9 shrink-0 place-items-center rounded-lg bg-surface"
               />
               <div className="flex-1 min-w-0">
                 <p className="text-xs font-medium text-foreground truncate">{ach.name}</p>

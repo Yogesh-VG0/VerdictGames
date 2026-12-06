@@ -1,6 +1,9 @@
 // Mature age ratings and content warnings are not adult-only classifications.
 // Shared by public responses and provider ingestion.
 const explicit = /\b(?:nsfw|hentai|porn(?:ography|ographic)?|erotic(?:a)?|adult[ -]?only|adults[ -]?only|explicit sex(?:ual content)?|sex game|sexual simulation)\b/i;
+// Steam app 4234910 is explicitly classified Adult Only. Some release feeds
+// omit content descriptors and provide only the exact title.
+const reviewedAdultTitle = /^taboo university(?:\s*[-:]\s*|\s+)book (?:two|2)$/i;
 // Use the PostgreSQL word boundary under the C collation for the sitemap projection.
 export const explicitContentPostgresPattern = explicit.source.replaceAll('\\b', '\\y');
 export function isPublicContentAllowed({ title = '', name = '', tags = [], genres = [], description = '' }) {
@@ -9,7 +12,8 @@ export function isPublicContentAllowed({ title = '', name = '', tags = [], genre
     if (typeof value === 'string') return value;
     return typeof value?.name === 'string' ? value.name : typeof value?.slug === 'string' ? value.slug : '';
   });
-  return !explicit.test(`${title}\n${name}\n${description || ''}`)
+  return ![title, name].some(value => typeof value === 'string' && reviewedAdultTitle.test(value.trim()))
+    && !explicit.test(`${title}\n${name}\n${description || ''}`)
     && !terms.some(value => explicit.test(value) || /^(?:adult|adult content)$/i.test(value.trim()));
 }
 export function isPublicRawgContentAllowed(item) {

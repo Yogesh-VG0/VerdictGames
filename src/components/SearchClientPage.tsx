@@ -618,6 +618,7 @@ function SearchClientPageContent({
               selected={sort}
               onChange={(value) => {
                 setSort(value);
+                if (value === 'trending' && sort !== 'trending') setActivity('popular');
                 setPage(1);
               }}
             />
