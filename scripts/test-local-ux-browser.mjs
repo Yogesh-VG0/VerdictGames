@@ -57,8 +57,9 @@ try {
     description: 'Explore a ruined kingdom where hidden paths, distant cities and forgotten settlements offer different ways through a layered story. A longer summary helps verify the slide layout.',
     header_image: 'https://shared.fastly.steamstatic.com/store_item_assets/steam/apps/1145350/library_hero.jpg' });
   if (phase === 'after' && !supplemental) games.push({ ...games[0], id: randomUUID(), slug: 'ux-fixture-third-hero',
-    igdb_id: null, rawg_id: null, steam_app_id: 1086940, title: 'The Third Featured Game',
-    header_image: 'https://shared.fastly.steamstatic.com/store_item_assets/steam/apps/1086940/library_hero.jpg' });
+    igdb_id: null, rawg_id: null, steam_app_id: 427410, title: 'The Third Featured Game',
+    steam_url: 'https://store.steampowered.com/app/427410',
+    header_image: 'https://shared.fastly.steamstatic.com/store_item_assets/steam/apps/427410/library_hero.jpg' });
   if (phase === 'after') games.push({ ...games[0], id: randomUUID(), slug: 'ux-fixture-missing-art', title: 'A Very Long Adventure Title: The Complete Collector’s Edition', cover_image: '', header_image: '', screenshots: [], featured: false, trending: false });
   assert.equal((await admin.from('games').select('id').in('slug', games.map(g => g.slug))).data?.length, 0, 'Never overwrite an existing record');
   const inserted = await admin.from('games').insert(games).select('id');
