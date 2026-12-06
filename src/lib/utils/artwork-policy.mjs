@@ -23,8 +23,9 @@ const reviewedArtwork = {
     credit: 'Valve promotional artwork via Steam', sourceUrl: 'https://store.steampowered.com/app/730/',
   },
   balatro: {
-    igdbId: 251833, steamAppId: 2379780, url: steamPromo(2379780),
-    credit: 'LocalThunk promotional artwork via Steam', sourceUrl: 'https://store.steampowered.com/app/2379780/',
+    igdbId: 251833, steamAppId: 2379780,
+    url: 'https://www.playbalatro.com/press-kit/KeyArt/Balatro_keyart.png', fallbackUrl: steamPromo(2379780),
+    credit: 'LocalThunk and Playstack press kit', sourceUrl: 'https://www.playbalatro.com/press-kit/',
   },
   'hades-ii': {
     igdbId: 228525, steamAppId: 1145350, url: steamPromo(1145350), mobileFocalPoint: 'right',

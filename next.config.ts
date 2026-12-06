@@ -46,6 +46,7 @@ const nextConfig: NextConfig = {
   images: {
     qualities: [75, 85],
     remotePatterns: [
+        { protocol: 'https', hostname: 'www.playbalatro.com', port: '', pathname: '/press-kit/KeyArt/Balatro_keyart.png', search: '' },
       ...['images.igdb.com', 'media.rawg.io', 'res.cloudinary.com', 'cdn.akamai.steamstatic.com',
         'shared.akamai.steamstatic.com', 'shared.fastly.steamstatic.com', 'cdn.cloudflare.steamstatic.com',
         'steamcdn-a.akamaihd.net', 'avatars.akamai.steamstatic.com', 'avatars.githubusercontent.com',

@@ -76,7 +76,6 @@ export default function HeroCarousel({ games, interval = 7000 }: { games: Spotli
   const showVerdict = !game.isProvisional && game.score > 0 && (game.confidence ?? 0) >= 0.3;
   const summary = getHeroSummary(game);
   const release = releaseLabel(game);
-  const wideArtwork = /\/library_hero(?:_2x)?\.(?:jpg|png|webp)(?:\?|$)/i.test(game.headerImage ?? '');
 
   return (
     <section
@@ -113,8 +112,7 @@ export default function HeroCarousel({ games, interval = 7000 }: { games: Spotli
     >
       <div role="group" aria-roledescription="slide" aria-label={`${index + 1} of ${games.length}`}
         className="overflow-hidden rounded-[1.35rem] border border-border bg-surface lg:grid lg:min-h-[360px] lg:grid-cols-[minmax(20rem,1fr)_minmax(0,2fr)] xl:min-h-[392px]">
-        <div key={game.id} className={cn('relative overflow-hidden bg-[#15101d] lg:col-start-2 lg:row-start-1 lg:aspect-auto',
-          wideArtwork ? 'aspect-[2.55/1] sm:aspect-[2.8/1]' : 'aspect-[2/1] sm:aspect-[2.44/1]')}>
+        <div key={game.id} className="relative aspect-[2.35/1] overflow-hidden bg-[#15101d] sm:aspect-[2.7/1] lg:col-start-2 lg:row-start-1 lg:aspect-auto">
           <HeroImage
             src={game.headerImage ?? ""}
             alt=""
@@ -124,7 +122,7 @@ export default function HeroCarousel({ games, interval = 7000 }: { games: Spotli
             className={game.heroArtworkMobileFocalPoint === 'right' ? 'object-[80%_center]' : 'object-center'}
           />
         </div>
-        <div className="flex min-h-[228px] flex-col justify-center border-t border-border px-5 py-5 sm:px-8 lg:col-start-1 lg:row-start-1 lg:border-r lg:border-t-0 lg:py-8 xl:px-10">
+        <div className="flex min-h-[300px] flex-col justify-center border-t border-border px-5 py-5 sm:min-h-[310px] sm:px-8 lg:col-start-1 lg:row-start-1 lg:border-r lg:border-t-0 lg:py-8 xl:px-10">
           <div className="flex max-w-[34rem] flex-col items-start gap-3">
             <p className="flex flex-wrap items-center gap-x-2.5 gap-y-1.5 text-xs">
               <span className="rounded-full border border-accent/25 bg-accent/8 px-2.5 py-1 font-semibold text-accent">{getHeroReason(game)}</span>

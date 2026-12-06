@@ -1090,7 +1090,7 @@ export async function fetchHomepageRecommendations(limit = 20): Promise<Game[]> 
     .limit(150)) as { data: GameRow[] | null; error: unknown };
   if (error) throw error;
   const discovery = await measureHomepagePhase('database', () => query()
-    .gte('verdict_score', 82).lt('verdict_score', 94).gte('review_count', 250)
+    .gte('verdict_score', 82).lt('verdict_score', 92).gte('review_count', 250)
     .lte('review_count', 35_000).order('verdict_score', { ascending: false })
     .order('release_date', { ascending: false }).order('id').limit(60));
 
@@ -1110,7 +1110,7 @@ export async function fetchHomepageRecommendations(limit = 20): Promise<Game[]> 
   quality.sort((a, b) => scores.get(b.id)! - scores.get(a.id)! || a.id.localeCompare(b.id));
   // Keep some proven games beyond the most heavily reviewed group for the
   // final diversity pass. Signed-in recommendation reads have their own pool.
-  const varied = quality.filter(row => (row.verdict_score ?? row.score) < 94 && (row.review_count ?? 0) <= 35_000);
+  const varied = quality.filter(row => (row.verdict_score ?? row.score) < 92 && (row.review_count ?? 0) <= 35_000);
   return removeRecommendationVariants(prioritizeById(varied.slice(0, Math.ceil(limit / 4)), quality, limit)).map(mapGameRow);
 }
 
@@ -1220,7 +1220,7 @@ const cachedTrending = cacheHomepageRail('homepage-trending-v4', 'refresh_trendi
 export const readSharedActivityCandidates = cachedTrending;
 const cachedNewReleases = cacheHomepageRail('homepage-new-v7', 'refresh_new_releases', () => fetchNewReleases(HOMEPAGE_SECTION_FETCH_TARGET));
 const cachedTopRated = cacheHomepageRail('homepage-top-v5', 'refresh_top_rated', () => fetchHomepageTopRated(HOMEPAGE_SECTION_FETCH_TARGET));
-const cachedRecommendations = cacheHomepageRail('homepage-recommendations-v6', 'refresh_recommendations', () => fetchHomepageRecommendations(HOMEPAGE_SECTION_FETCH_TARGET));
+const cachedRecommendations = cacheHomepageRail('homepage-recommendations-v7', 'refresh_recommendations', () => fetchHomepageRecommendations(HOMEPAGE_SECTION_FETCH_TARGET));
 
 const readHomepageData = coalesceCatalogueRead(fetchHomepageData);
 
@@ -1404,12 +1404,15 @@ export async function fetchHomepageData(): Promise<HomepageData> {
     .sort((a, b) => b.releaseDate.localeCompare(a.releaseDate));
   const exclusiveRecommendations = recsRaw.filter(game => !wasClaimed(game));
   const recommendationRanks = new Map(recsRaw.map((game, index) => [game.id, -index / 8]));
-  const rankedRecommendations = diversifyRecommendations(exclusiveRecommendations, HOMEPAGE_RAIL_TARGET,
+  const rankedRecommendations = diversifyRecommendations(exclusiveRecommendations, exclusiveRecommendations.length,
     game => recommendationRanks.get(game.id)!, game => Number(game.releaseDate.slice(0, 4)), game => [
       `audience:${game.reviewCount >= 35_000 ? 'large' : game.reviewCount >= 5_000 ? 'medium' : 'small'}`,
       ...(game.hltbMain ? [`length:${game.hltbMain <= 8 ? 'short' : game.hltbMain <= 25 ? 'medium' : 'long'}`] : []),
     ]);
-  const recommendations = claim([...rankedRecommendations, ...recsRaw], HOMEPAGE_RAIL_TARGET, "recommendations");
+  const discoveryPicks = rankedRecommendations.filter(game => (game.verdictScore ?? game.score) < 92 && game.reviewCount <= 35_000).slice(0, 4);
+  const recommendationOrder = rankedRecommendations.filter(game => !discoveryPicks.includes(game));
+  discoveryPicks.forEach((game, index) => recommendationOrder.splice(index * 4 + 2, 0, game));
+  const recommendations = claim([...recommendationOrder, ...recsRaw], HOMEPAGE_RAIL_TARGET, "recommendations");
 
   finishSelection();
   return admitCataloguePayload({ hero, trending, topRated, newReleases, deals: [], recommendations }, sectionResults);
