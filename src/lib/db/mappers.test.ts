@@ -399,11 +399,17 @@ describe("mapGameRow", () => {
       title: "Well-Enriched Game",
       score: 92,
       review_count: 500,
+      confidence: 0.6,
       release_date: threeDaysAgo.toISOString().slice(0, 10),
       score_source: "steam",
     }));
     expect(game.verdictLabel).toBe("MUST PLAY");
     expect(game.score).toBe(92);
+  });
+
+  it('caps legacy recommendations when confidence is missing and rejects invalid stored verdicts', () => {
+    const row = makeGameRow({ score: 95, review_count: 500, confidence: 1.2, verdict_score: 153 });
+    expect(mapGameRow(row)).toMatchObject({ score: 95, verdictLabel: 'WORTH IT', confidence: 0 });
   });
 
   it("rejects wrong-franchise description text and falls back to the matching summary", () => {

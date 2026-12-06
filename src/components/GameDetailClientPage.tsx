@@ -22,6 +22,7 @@ import SteamReviews from "@/components/SteamReviews";
 import type { SteamNewsArticle, SteamAchievementItem } from "@/lib/api";
 import type { Game, PaginatedResponse, Review } from "@/lib/types";
 import { formatDate, scoreColor, cn, formatPrice, scoreGlowClass, formatTimeAgo } from "@/lib/utils";
+import { displaySteamReviewEvidence } from '@/lib/utils/scoring';
 import PlatformIcon from "@/components/ui/PlatformIcon";
 import HeroImage from "@/components/ui/HeroImage";
 import SafeImage from "@/components/ui/SafeImage";
@@ -495,12 +496,10 @@ export default function GameDetailClientPage({
   const developerHref = developerSlug ? `/developers/${encodeURIComponent(developerSlug)}` : null;
   const observedPlayerCount = Number.isFinite(Date.parse(game.playersUpdatedAt ?? '')) ? game.currentPlayers : undefined;
   const steamReviewSummary = game.steamReviewSummary;
-  const legacySteamRating = Boolean(game.steamAppId && (game.scoreSource === "steam" || game.steamRatingLabel));
-  const steamReviewCount = steamReviewSummary?.total ?? (legacySteamRating ? game.reviewCount : 0);
-  const steamRatingLabel = steamReviewSummary?.label ?? game.steamRatingLabel;
-  const steamPositivePercent = steamReviewSummary
-    ? steamReviewSummary.total > 0 ? Math.round(100 * steamReviewSummary.positive / steamReviewSummary.total) : undefined
-    : legacySteamRating ? game.userScore : undefined;
+  const steamEvidence = displaySteamReviewEvidence(game);
+  const steamReviewCount = steamEvidence?.count ?? 0;
+  const steamRatingLabel = steamEvidence?.label;
+  const steamPositivePercent = steamEvidence?.percent;
 
   return (
     <div className="space-y-0">
@@ -733,8 +732,8 @@ export default function GameDetailClientPage({
                         <p className="text-[10px] text-tertiary uppercase tracking-wider">Verdict</p>
                       </div>
                       <div className="text-center space-y-0.5">
-                        <p className={cn("text-xl font-bold", game.userScore ? scoreColor(game.userScore) : "text-tertiary")}>
-                          {game.userScore ? `${game.userScore}%` : "—"}
+                        <p className={cn("text-xl font-bold", steamPositivePercent != null ? scoreColor(steamPositivePercent) : "text-tertiary")}>
+                          {steamPositivePercent != null ? `${steamPositivePercent}%` : "—"}
                         </p>
                         <p className="text-[10px] text-tertiary uppercase tracking-wider">Steam</p>
                       </div>
@@ -1291,7 +1290,7 @@ export default function GameDetailClientPage({
 
               {/* ── Live Stats ── */}
               <FadeInSection>
-                {(observedPlayerCount !== undefined || steamReviewCount > 0 || game.score > 0 || game.userScore || game.igdbRating) && (
+                {(observedPlayerCount !== undefined || steamReviewCount > 0 || game.score > 0 || game.communityScore != null || game.criticScore != null) && (
                   <section className="rounded-2xl border border-border bg-surface p-5 space-y-4">
                     <h3 className="text-sm font-bold text-foreground uppercase tracking-wider section-title-line flex items-center gap-2">
                       <BarChart3 className="w-4 h-4 text-accent" /> Live Stats
@@ -1305,20 +1304,20 @@ export default function GameDetailClientPage({
                           color={game.score >= 80 ? "text-score-great" : game.score >= 65 ? "text-score-good" : game.score >= 45 ? "text-score-mixed" : "text-score-bad"}
                         />
                       )}
-                      {game.userScore !== undefined && game.userScore > 0 && (
+                      {game.communityScore != null && (
                         <StatBar
-                          value={game.userScore}
+                          value={game.communityScore}
                           max={100}
                           label="Community Score"
-                          color={game.userScore >= 80 ? "text-score-great" : game.userScore >= 65 ? "text-score-good" : game.userScore >= 45 ? "text-score-mixed" : "text-score-bad"}
+                          color={scoreColor(game.communityScore)}
                         />
                       )}
-                      {game.igdbRating !== undefined && game.igdbRating > 0 && (
+                      {game.criticScore != null && (
                         <StatBar
-                          value={game.igdbRating}
+                          value={game.criticScore}
                           max={100}
                           label="Critic Score"
-                          color={game.igdbRating >= 80 ? "text-score-great" : game.igdbRating >= 65 ? "text-score-good" : game.igdbRating >= 45 ? "text-score-mixed" : "text-score-bad"}
+                          color={scoreColor(game.criticScore)}
                         />
                       )}
                     </div>

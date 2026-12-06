@@ -11,9 +11,39 @@
  * - verdict_score:    Final blended score used for display and sorting → 0-100
  */
 
-import type { VerdictLabel } from "@/lib/types";
+import type { Game, VerdictLabel } from "@/lib/types";
 
 export type CommunityEvidenceSource = "steam" | "fallback" | "none";
+
+function isReviewCount(value: number | null | undefined): value is number {
+  return typeof value === "number" && Number.isSafeInteger(value) && value > 0;
+}
+
+export function validSteamReviewCounts(positive: number | null, total: number | null): boolean {
+  return isReviewCount(total) && positive != null && Number.isSafeInteger(positive) && positive >= 0 && positive <= total;
+}
+
+function validRawgEvidence(rating: number | null | undefined, count: number | null | undefined): boolean {
+  return rating != null && rating > 0 && rating <= 5 && isReviewCount(count);
+}
+
+export function normalizedScore(value: number | null | undefined): number | null {
+  return value != null && Number.isFinite(value) && value >= 0 && value <= 100 ? value : null;
+}
+
+export function normalizedConfidence(value: number | null | undefined): number {
+  return value != null && Number.isFinite(value) && value >= 0 && value <= 1 ? value : 0;
+}
+
+/** The displayed Steam percentage and count must come from the same observation. */
+export function displaySteamReviewEvidence(game: Pick<Game, 'steamAppId' | 'steamReviewSummary' | 'steamRatingLabel' | 'scoreSource' | 'userScore' | 'reviewCount'>) {
+  if (!game.steamAppId) return null;
+  const summary = game.steamReviewSummary;
+  if (summary) return { label: summary.label, count: summary.total,
+    percent: summary.total > 0 ? Math.round(100 * summary.positive / summary.total) : null };
+  if (game.scoreSource !== 'steam' && !game.steamRatingLabel) return null;
+  return { label: game.steamRatingLabel, count: game.reviewCount, percent: normalizedScore(game.userScore) };
+}
 
 export function resolveCommunityEvidenceSource({
   steamTotalCount,
@@ -26,11 +56,11 @@ export function resolveCommunityEvidenceSource({
   rawgRating?: number | null;
   reviewCount?: number | null;
 }): CommunityEvidenceSource {
-  if ((steamTotalCount ?? 0) > 0 || (hasSteamData && (reviewCount ?? 0) > 0)) {
+  if (isReviewCount(steamTotalCount) || (hasSteamData && isReviewCount(reviewCount))) {
     return "steam";
   }
 
-  if ((rawgRating ?? 0) > 0 && (reviewCount ?? 0) > 0) {
+  if (validRawgEvidence(rawgRating, reviewCount)) {
     return "fallback";
   }
 
@@ -41,7 +71,7 @@ export function effectiveEvidenceReviewCount(
   reviewCount: number,
   communitySource: CommunityEvidenceSource,
 ): number {
-  if (reviewCount <= 0) return 0;
+  if (!isReviewCount(reviewCount)) return 0;
   if (communitySource === "steam") return reviewCount;
   if (communitySource === "fallback") return Math.min(300, Math.round(reviewCount * 0.12));
   return 0;
@@ -60,7 +90,7 @@ export function effectiveEvidenceReviewCount(
  * z = 1.96 for 95% confidence (standard).
  */
 export function wilsonLowerBound(positive: number, total: number, z = 1.96): number {
-  if (total === 0) return 0;
+  if (!validSteamReviewCounts(positive, total) || !Number.isFinite(z) || z < 0) return 0;
   const p = positive / total;
   const zz = z * z;
   const denominator = 1 + zz / total;
@@ -91,9 +121,8 @@ export function computeCriticScore(
   igdbRating: number | null,
   metacritic: number | null
 ): { score: number | null; sourceCount: number } {
-  const sources: number[] = [];
-  if (igdbRating != null && igdbRating > 0) sources.push(igdbRating);
-  if (metacritic != null && metacritic > 0) sources.push(metacritic);
+  const sources = [normalizedScore(igdbRating), normalizedScore(metacritic)]
+    .filter((value): value is number => value != null && value > 0);
 
   if (sources.length === 0) return { score: null, sourceCount: 0 };
 
@@ -123,8 +152,8 @@ export function computeConfidence(
     : Math.min(reviewCap, (Math.log10(evidenceReviewCount) / Math.log10(10000)) * reviewCap);
 
   let sourceComponent = 0;
-  if (communitySource === "steam") sourceComponent += 0.15;
-  if (communitySource === "fallback") sourceComponent += 0.05;
+  if (evidenceReviewCount > 0 && communitySource === "steam") sourceComponent += 0.15;
+  if (evidenceReviewCount > 0 && communitySource === "fallback") sourceComponent += 0.05;
   if (criticSourceCount >= 1) sourceComponent += 0.12;
   if (criticSourceCount >= 2) sourceComponent += 0.08;
 
@@ -143,29 +172,31 @@ export function computeVerdictScore(
   criticScore: number | null,
   confidence: number
 ): number {
-  const hasCommunity = communityScore != null && communityScore > 0;
-  const hasCritic = criticScore != null && criticScore > 0;
+  communityScore = normalizedScore(communityScore);
+  criticScore = normalizedScore(criticScore) || null;
+  confidence = normalizedConfidence(confidence);
 
-  if (hasCommunity && hasCritic) {
+  if (communityScore != null && criticScore != null) {
     // Both sources: blend weighted by confidence
     // Higher confidence → slightly more community weight (crowd-validated)
     const communityWeight = 0.55 + confidence * 0.10; // 0.55-0.65
     const criticWeight = 1 - communityWeight;          // 0.35-0.45
-    return Math.round(communityScore! * communityWeight + criticScore! * criticWeight);
+    // Zero is reserved for a missing published verdict. A real zero-positive sample still counts.
+    return Math.max(1, Math.round(communityScore * communityWeight + criticScore * criticWeight));
   }
 
-  if (hasCommunity) {
+  if (communityScore != null) {
     // Community only: slight penalty for missing professional validation
     // At full confidence (1.0) → use raw score
     // At low confidence (0.0) → pull toward 70 (neutral zone)
     const dampFactor = 0.80 + confidence * 0.20; // 0.80-1.00
-    return Math.round(communityScore! * dampFactor + 70 * (1 - dampFactor));
+    return Math.max(1, Math.round(communityScore * dampFactor + 70 * (1 - dampFactor)));
   }
 
-  if (hasCritic) {
+  if (criticScore != null) {
     // Critic only: professional reviews, generally trustworthy
     // Small penalty for no community validation
-    return Math.round(criticScore! * 0.95 + 70 * 0.05);
+    return Math.round(criticScore * 0.95 + 70 * 0.05);
   }
 
   // No data
@@ -190,7 +221,8 @@ export function getVerdictLabel(
   if (isJustReleased) return "JUST RELEASED";
 
   // No meaningful data
-  if (verdictScore <= 0) return "COMING SOON";
+  if (!normalizedScore(verdictScore)) return "NOT YET RATED";
+  confidence = normalizedConfidence(confidence);
 
   // Low confidence: cap the maximum label at WORTH IT
   // Prevents tiny-sample games from getting MUST PLAY
@@ -230,4 +262,28 @@ export function rawgRatingToPositiveRatio(
   const ratio = Math.max(0, Math.min(1, (rating - 1) / 4)); // 1→0, 5→1
   const positive = Math.round(ratio * ratingsCount);
   return { positive, total: ratingsCount };
+}
+
+/** Compute from an explicit sample. A Steam mapping by itself proves no reviews. */
+export function computeProviderVerdict({ steamPositiveCount, steamTotalCount, rawgRating, rawgCount, igdbRating, metacritic }: {
+  steamPositiveCount: number | null;
+  steamTotalCount: number | null;
+  rawgRating: number | null;
+  rawgCount: number | null;
+  igdbRating: number | null;
+  metacritic: number | null;
+}) {
+  const steam = validSteamReviewCounts(steamPositiveCount, steamTotalCount);
+  const rawg = validRawgEvidence(rawgRating, rawgCount);
+  const communitySource = steam ? 'steam' : rawg ? 'fallback' : 'none';
+  const reviewCount = steam ? steamTotalCount! : rawg ? rawgCount! : 0;
+  const sample = steam ? { positive: steamPositiveCount!, total: steamTotalCount! }
+    : rawg ? rawgRatingToPositiveRatio(rawgRating!, rawgCount!) : null;
+  const communityScore = sample ? computeCommunityScore(sample.positive, sample.total) : null;
+  const { score: criticScore, sourceCount: criticSourceCount } = computeCriticScore(igdbRating, metacritic);
+  const confidence = computeConfidence(reviewCount, criticSourceCount, communitySource);
+  return { communityScore, criticScore, criticSourceCount, confidence, reviewCount,
+    verdictScore: computeVerdictScore(communityScore, criticScore, confidence),
+    steamPositiveCount: steam ? steamPositiveCount : null,
+    steamTotalCount: steam ? steamTotalCount : null };
 }

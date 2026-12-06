@@ -56,6 +56,10 @@ try {
     igdb_id: null, rawg_id: null, steam_app_id: 1145350, title: 'The Second Featured Game: An Adventure Across the Kingdom',
     description: 'Explore a ruined kingdom where hidden paths, distant cities and forgotten settlements offer different ways through a layered story. A longer summary helps verify the slide layout.',
     header_image: 'https://shared.fastly.steamstatic.com/store_item_assets/steam/apps/1145350/library_hero.jpg' });
+  if (phase === 'after' && !supplemental) games.push({ ...games[0], id: randomUUID(), slug: 'ux-fixture-third-hero',
+    igdb_id: null, rawg_id: null, steam_app_id: 427410, title: 'The Third Featured Game',
+    steam_url: 'https://store.steampowered.com/app/427410',
+    header_image: 'https://shared.fastly.steamstatic.com/store_item_assets/steam/apps/427410/library_hero.jpg' });
   if (phase === 'after') games.push({ ...games[0], id: randomUUID(), slug: 'ux-fixture-missing-art', title: 'A Very Long Adventure Title: The Complete Collector’s Edition', cover_image: '', header_image: '', screenshots: [], featured: false, trending: false });
   assert.equal((await admin.from('games').select('id').in('slug', games.map(g => g.slug))).data?.length, 0, 'Never overwrite an existing record');
   const inserted = await admin.from('games').insert(games).select('id');
@@ -215,7 +219,18 @@ try {
         await page.clock.runFor(7200);
         assert.notEqual(await position(), initial, 'Desktop autoplay advances without interaction');
         assert.equal((await slide.boundingBox()).height, height, 'Longer hero copy preserves the artwork and controls position');
+        const next = hero.getByRole('button', { name: 'Next game' });
+        const previous = hero.getByRole('button', { name: 'Previous game' });
+        const previousPosition = await position();
+        await next.click();
+        assert.notEqual(await position(), previousPosition);
+        assert.equal(await pause.count(), 1, 'Next preserves running playback');
+        await previous.click();
+        assert.equal(await position(), previousPosition);
+        await page.clock.runFor(7200);
+        assert.notEqual(await position(), previousPosition, 'Autoplay continues after Previous');
         await pause.click();
+        await next.click();
         const paused = await position();
         await page.clock.runFor(7200);
         assert.equal(await position(), paused, 'Pause stops playback');
@@ -235,6 +250,42 @@ try {
         assert.notEqual(await position(), pausedOnSlide, 'Clicking the slide again resumes with the pointer still over it');
       } finally {
         await page.close();
+      }
+      const mobile = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true,
+        extraHTTPHeaders: { 'x-forwarded-for': '127.6.3.2' } });
+      try {
+        const page = await mobile.newPage();
+        await page.goto(base, { waitUntil: 'domcontentloaded' });
+        const hero = page.getByRole('region', { name: 'Featured games' });
+        const indicators = hero.getByRole('group', { name: 'Select a featured game' });
+        const buttons = indicators.getByRole('button');
+        const first = buttons.first();
+        const second = buttons.nth(1);
+        const last = buttons.last();
+        await hero.getByRole('button', { name: 'Play slideshow' }).waitFor();
+        await indicators.scrollIntoViewIfNeeded();
+        const from = await first.boundingBox();
+        const middle = await second.boundingBox();
+        const to = await last.boundingBox();
+        assert.ok(from && middle && to && to.x > middle.x, 'Mobile shows at least three indicators');
+        const touch = await mobile.newCDPSession(page);
+        const x = from.x + from.width / 2;
+        const y = from.y + from.height / 2;
+        const end = to.x + to.width / 2;
+        const send = (type, x, y) => touch.send('Input.dispatchTouchEvent', { type,
+          touchPoints: type === 'touchEnd' ? [] : [{ x, y }] });
+        await send('touchStart', x, y);
+        await send('touchMove', middle.x + middle.width / 2, y);
+        await page.waitForFunction(() => document.querySelector('[aria-label^="Go to slide 2:"]')?.hasAttribute('aria-current'));
+        await send('touchMove', end, y);
+        await page.waitForFunction(() => document.querySelector('[aria-label="Select a featured game"] button:last-of-type')?.hasAttribute('aria-current'));
+        await send('touchEnd');
+        assert.equal(await last.getAttribute('aria-current'), 'true', 'Drag follows the finger and keeps the final slide');
+        assert.equal(await hero.getByRole('button', { name: 'Play slideshow' }).count(), 1, 'Scrubbing preserves manual mode on mobile');
+        await first.tap();
+        assert.equal(await first.getAttribute('aria-current'), 'true', 'A simple tap still selects its slide');
+      } finally {
+        await mobile.close();
       }
     }
     const sitemap = await fetch(base + '/sitemap.xml');

@@ -21,15 +21,17 @@ const slug = /^[a-z0-9-]{1,100}$/;
 const sha = /^[a-f0-9]{64}$/;
 const day = 86_400_000;
 const hash = bytes => createHash('sha256').update(bytes).digest('hex');
-const authoritativeFields = ['score', 'review_count', 'user_score', 'verdict_score', 'confidence', 'critic_score',
-  'score_source', 'rawg_metacritic', 'igdb_rating', 'is_provisional', 'verdict_label', 'verdict_summary', 'pros', 'cons'];
+const authoritativeFields = ['score', 'review_count', 'user_score', 'verdict_score', 'confidence', 'community_score',
+  'critic_score', 'critic_source_count', 'steam_total_count', 'score_source', 'rawg_metacritic', 'rawg_rating',
+  'igdb_rating', 'is_provisional', 'verdict_label', 'verdict_summary', 'pros', 'cons'];
 
 function readSource(sql, id, steam = false, presentation = false) {
   return sql.begin('read only', async tx => {
     await tx.unsafe("SET LOCAL lock_timeout='250ms'; SET LOCAL statement_timeout='1500ms'; SET LOCAL transaction_timeout='4500ms'").simple();
     const [row] = await tx`SELECT id,slug,rawg_id,header_image,description,screenshots,is_adult,
-      igdb_summary,wikipedia_excerpt,release_date::text,release_status,title,genres,tags,score,review_count,user_score,verdict_score,confidence,critic_score,score_source,
-      rawg_metacritic,igdb_rating,is_provisional,verdict_label,verdict_summary,pros,cons
+      igdb_summary,wikipedia_excerpt,release_date::text,release_status,title,genres,tags,score,review_count,user_score,verdict_score,confidence,
+      community_score,critic_score,critic_source_count,steam_total_count,score_source,rawg_metacritic,rawg_rating,
+      igdb_rating,is_provisional,verdict_label,verdict_summary,pros,cons
       ${steam ? tx`, steam_app_id, last_enriched_at, cover_image, is_featured_manual` : tx``}
       ${presentation ? tx`, developer, monetization, is_free, igdb_id, platforms` : tx``} FROM public.games WHERE id=${id}::uuid`;
     return row ?? null;
@@ -66,16 +68,21 @@ async function reviewedPresentation(db, sql, target, denied) {
   const source = normalizedSource(await readSource(sql, row.id, true, true));
   if (!source || source.id !== row.id || source.slug !== target || source.is_adult || !isPublicContentAllowed(source)
     || migrationDigest(reviewedGameMetadata(source)) !== migrationDigest(patch)) return null;
-  // An exact, public Steam identity may receive the current presentation
-  // runtime without a metadata change or any writes to catalogue records.
+  // Keep Steam ownership unchanged and reject conflicting existing mappings.
+  // A console-only listing can qualify on an exact shared RAWG or IGDB identity.
+  let providerId = Number(record.steam_app_id ?? 0);
   if (!Object.keys(patch).length) {
-    const appId = Number(record.steam_app_id);
-    if (!Number.isSafeInteger(appId) || appId < 1 || Number(source.steam_app_id) !== appId ||
-        isLegacySharedSteamListing(target, appId)) return null;
+    const mappingKeys = ['steam_app_id', 'igdb_id', 'rawg_id'];
+    if (Number(source.steam_app_id ?? 0) !== providerId || isLegacySharedSteamListing(target, providerId)) return null;
+    const pairs = mappingKeys.map(key => [Number(record[key]), Number(source[key])]);
+    if (pairs.some(([previous, current]) => previous > 0 && current > 0 && previous !== current)) return null;
+    providerId = pairs.find(([previous, current]) => Number.isSafeInteger(previous) && previous > 0 && previous === current)?.[0];
+    if (!providerId) return null;
   }
   const studio = patch.developer ? developerSlug(record.developer) : undefined;
-  return { record: { ...record, ...Object.fromEntries(authoritativeFields.map(key => [key, source[key]])) }, raw: row.detail,
-    proof: { id: row.id, slug: target, providerId: Number(source.steam_app_id), sourceSha256: migrationDigest(source),
+  return { record: { ...record, ...Object.fromEntries(authoritativeFields.map(key => [key, source[key]])),
+    release_date: source.release_date, release_status: source.release_status }, raw: row.detail,
+    proof: { id: row.id, slug: target, providerId, sourceSha256: migrationDigest(source),
       evidenceSha256: migrationDigest(patch), patch, ...(studio && { studio }) } };
 }
 

@@ -50,16 +50,7 @@ import {igdbVerifiedReleaseFields} from '../external/igdb-record.mjs';
 import { fetchHLTBData } from "../external/howlongtobeat";
 import { hltbPlaytimeFields } from "../external/hltb-playtime.mjs";
 import { slugify } from "../utils/slugify";
-import { scoreToVerdict } from "../utils/score";
-import {
-  computeCommunityScore,
-  computeCriticScore,
-  computeConfidence,
-  computeVerdictScore,
-  getVerdictLabel,
-  rawgRatingToPositiveRatio,
-  resolveCommunityEvidenceSource,
-} from "../utils/scoring";
+import { computeProviderVerdict, getVerdictLabel, validSteamReviewCounts } from "../utils/scoring";
 
 /* ───────── Types ───────── */
 
@@ -254,13 +245,11 @@ export async function ingestGame(options: IngestOptions): Promise<IngestResult> 
 
   // ── Step 6: Process Steam data ──
   let steamScore: number | null = null;
-  let steamReviewCount = 0;
-  if (steamReviewData) {
+  if (steamReviewData && validSteamReviewCounts(steamReviewData.total_positive, steamReviewData.total_reviews)) {
     steamScore = steamScoreToPercent(
       steamReviewData.total_positive,
       steamReviewData.total_reviews
     );
-    steamReviewCount = steamReviewData.total_reviews;
     enrichmentSources.push("steam");
   }
 
@@ -318,56 +307,21 @@ export async function ingestGame(options: IngestOptions): Promise<IngestResult> 
   }
 
   // ── Step 10: Compute score (v2 multi-signal) ──
-  // Legacy score: waterfall pick for backward compatibility
-  let scoreSource = "blended";
-  const legacyScore = (() => {
-    if (steamScore !== null) { scoreSource = "steam"; return steamScore; }
-    if (igdbEnrichment?.igdbRating) { scoreSource = "igdb"; return igdbEnrichment.igdbRating; }
-    if (fullGame.metacritic) { scoreSource = "metacritic"; return fullGame.metacritic; }
-    scoreSource = "rawg";
-    return Math.round((fullGame.rating || 3) * 20);
-  })();
-
   // Store per-source values separately
   const steamRatingLabel = steamReviewData?.review_score_desc ?? null;
   const rawgMetacritic = fullGame.metacritic ?? null;
   const rawgRating = fullGame.rating ?? null;
 
   // ── Step 10b: Compute v2 scoring signals ──
-  const steamPositiveCount = steamReviewData?.total_positive ?? null;
-  const steamTotalCount = steamReviewData?.total_reviews ?? null;
-
-  // Community score: Wilson Lower Bound of positive ratio
-  let communityScore: number | null = null;
-  if (steamPositiveCount != null && steamTotalCount != null && steamTotalCount > 0) {
-    communityScore = computeCommunityScore(steamPositiveCount, steamTotalCount);
-  } else if (fullGame.rating && fullGame.ratings_count && fullGame.ratings_count > 0) {
-    // Fallback: approximate from RAWG user rating
-    const { positive, total } = rawgRatingToPositiveRatio(fullGame.rating, fullGame.ratings_count);
-    communityScore = computeCommunityScore(positive, total);
-  }
-
-  // Critic score: normalized average of IGDB + Metacritic
-  const { score: criticScore, sourceCount: criticSourceCount } = computeCriticScore(
-    igdbEnrichment?.igdbRating ?? null,
-    fullGame.metacritic ?? null
-  );
-
-  // Confidence: how much we trust the verdict
-  const reviewCount = steamReviewCount || fullGame.ratings_count || 0;
-  const communitySource = resolveCommunityEvidenceSource({
-    steamTotalCount: steamTotalCount,
-    hasSteamData: steamReviewData != null,
-    rawgRating: fullGame.rating ?? null,
-    reviewCount,
+  const { communityScore, criticScore, criticSourceCount, reviewCount, confidence, verdictScore: score,
+    steamPositiveCount, steamTotalCount } = computeProviderVerdict({
+    steamPositiveCount: steamReviewData?.total_positive ?? null,
+    steamTotalCount: steamReviewData?.total_reviews ?? null,
+    rawgRating, rawgCount: fullGame.ratings_count ?? null,
+    igdbRating: igdbEnrichment?.igdbRating ?? null, metacritic: rawgMetacritic,
   });
-  const confidence = computeConfidence(reviewCount, criticSourceCount, communitySource);
-
-  // Verdict score: final blended score
-  const verdictScoreValue = computeVerdictScore(communityScore, criticScore, confidence);
-
-  // Use verdict_score for the display score, fall back to legacy
-  const score = verdictScoreValue > 0 ? verdictScoreValue : legacyScore;
+  const scoreSource = steamTotalCount ? "steam" : igdbEnrichment?.igdbRating ? "igdb"
+    : rawgMetacritic ? "metacritic" : communityScore != null ? "rawg" : null;
 
   // Determine if upcoming or just released
   const verifiedRelease = igdbVerifiedReleaseFields(igdbData, new Date(), existing?.release_status);
@@ -377,9 +331,7 @@ export async function ingestGame(options: IngestOptions): Promise<IngestResult> 
     ? (Date.now() - new Date(releaseDate).getTime()) < 14 * 86400000 && reviewCount < 20
     : false;
 
-  const verdictLabel = verdictScoreValue > 0
-    ? getVerdictLabel(verdictScoreValue, confidence, isUpcoming, isJustReleasedForLabel)
-    : scoreToVerdict(score);
+  const verdictLabel = getVerdictLabel(score, confidence, isUpcoming, isJustReleasedForLabel);
 
   // ── Step 11: Build game record ──
   const screenshotUrls = screenshots.map((s) => s.image);
@@ -482,7 +434,7 @@ export async function ingestGame(options: IngestOptions): Promise<IngestResult> 
     critic_score: criticScore,
     critic_source_count: criticSourceCount,
     confidence,
-    verdict_score: verdictScoreValue > 0 ? verdictScoreValue : 0,
+    verdict_score: score,
     user_score: steamScore,
     featured: false,
     trending: false,

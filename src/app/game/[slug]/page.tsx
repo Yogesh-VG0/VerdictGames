@@ -34,9 +34,8 @@ export async function generateMetadata({ params }: GameDetailPageProps): Promise
 
   const game = detail.game;
   const isPreview = game.isPreview === true;
-  const description = game.verdictSummary
-    ? `${game.verdictSummary.slice(0, 155)}…`
-    : `${game.title} — ${game.score}/100 verdict score. ${game.genres.slice(0, 3).join(", ")} game by ${game.developer}.`;
+  const summary = game.verdictSummary || game.description || `${game.title} release information, platforms and game details.`;
+  const description = summary.length > 155 ? `${summary.slice(0, 155)}…` : summary;
   const canonicalPath = `/game/${detail.canonicalSlug}`;
   const pageUrl = `${SITE_URL}${canonicalPath}`;
   const ogImage = game.coverImage || game.headerImage || DEFAULT_OG_IMAGE;
@@ -112,8 +111,6 @@ export default async function GameDetailPage({ params }: GameDetailPageProps) {
   delete initialGame.wikipediaExcerpt;
   delete initialGame.rawgMetacritic;
   delete initialGame.rawgRating;
-  delete initialGame.communityScore;
-  delete initialGame.criticScore;
   delete initialGame.verdictScore;
   delete initialGame.franchise;
   delete initialGame.rawgId;

@@ -26,7 +26,7 @@ export async function loadExportGame({ slug }: Parameters<typeof import('@/lib/s
   // activity from the existing public detail endpoint after hydration.
   delete game.currentPlayers;
   delete game.playersUpdatedAt;
-  return { ...requested, status: 'ok', game, canonicalSlug: slug, shouldRedirect: false, resolvedVia: 'slug' };
+  return { ...requested, status: 'ok', game, canonicalSlug: slug, shouldRedirect: false, resolvedVia: 'slug', refreshableFields: true };
 }
 
 export async function loadExportDeveloper(slug: string): Promise<DeveloperHub | null> {

@@ -1,7 +1,8 @@
 "use client";
 
-import { useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore, type PointerEvent } from "react";
 import Link from "next/link";
+import { motion, useSpring, useTransform } from "framer-motion";
 import { ArrowRight, ChevronLeft, ChevronRight, Pause, Play } from "lucide-react";
 import HeroImage from "@/components/ui/HeroImage";
 import SafeImage from "@/components/ui/SafeImage";
@@ -57,13 +58,25 @@ export default function HeroCarousel({ games, interval = 7000 }: { games: Spotli
   const clock = useRef({ page: 0, interval, remaining: interval });
   const touch = useRef<{ x: number; y: number } | undefined>(undefined);
   const swiped = useRef(false);
+  const scrub = useRef<{ pointerId: number; x: number; y: number; index: number; dragging: boolean } | undefined>(undefined);
+  const suppressIndicatorClick = useRef(false);
+  const [scrubbing, setScrubbing] = useState(false);
+  const indicatorPosition = useSpring(0, { stiffness: 510, damping: 38 });
+  const indicatorOffset = useTransform(indicatorPosition, value => `${value * 100}%`);
   const reducedMotion = useSyncExternalStore(subscribeMotion, () => window.matchMedia(motionPreference).matches, () => false);
   const desktop = useSyncExternalStore(subscribeDesktop, () => window.matchMedia(desktopPlayback).matches, () => false);
   const hidden = useSyncExternalStore(subscribeVisibility, () => document.hidden, () => false);
   const playing = playback === 'playing' || playback === 'default' && desktop;
-  const rotating = playing && (!hovered || resumeUnderPointer) && !hidden && !reducedMotion && games.length > 1;
+  const rotating = playing && (!hovered || resumeUnderPointer) && !hidden && !reducedMotion && !scrubbing && games.length > 1;
   const index = games.length ? ((page % games.length) + games.length) % games.length : 0;
   const game = games[index];
+
+  useEffect(() => {
+    if (scrubbing) return;
+    // Wrapping from the last slide should not sweep through every indicator.
+    if (reducedMotion || Math.abs(indicatorPosition.get() - index) > 2) indicatorPosition.jump(index);
+    else indicatorPosition.set(index);
+  }, [index, indicatorPosition, reducedMotion, scrubbing]);
 
   useEffect(() => {
     if (clock.current.page !== page || clock.current.interval !== interval) {
@@ -88,8 +101,50 @@ export default function HeroCarousel({ games, interval = 7000 }: { games: Spotli
   }, [page, interval, reducedMotion, rotating]);
 
   function moveBy(offset: number) {
-    setPlayback('paused');
     setPage(value => value + offset);
+  }
+
+  function startScrub(event: PointerEvent<HTMLDivElement>) {
+    suppressIndicatorClick.current = false;
+    if (event.pointerType !== 'touch' || !event.isPrimary || !window.matchMedia('(width < 640px)').matches) return;
+    scrub.current = { pointerId: event.pointerId, x: event.clientX, y: event.clientY, index, dragging: false };
+  }
+
+  function moveScrub(event: PointerEvent<HTMLDivElement>) {
+    const gesture = scrub.current;
+    if (!gesture || gesture.pointerId !== event.pointerId) return;
+    if (!gesture.dragging) {
+      const dx = Math.abs(event.clientX - gesture.x);
+      const dy = Math.abs(event.clientY - gesture.y);
+      if (dy > dx && dy >= 6) { scrub.current = undefined; return; }
+      if (dx < 6 || dx <= dy) return;
+      gesture.dragging = true;
+      suppressIndicatorClick.current = true;
+      event.currentTarget.setPointerCapture(event.pointerId);
+      setScrubbing(true);
+    }
+    const { left, width } = event.currentTarget.getBoundingClientRect();
+    const position = Math.max(0, Math.min(games.length - 1, (event.clientX - left) * games.length / width - 0.5));
+    const selected = Math.round(position);
+    if (gesture.index !== selected) {
+      gesture.index = selected;
+      setPage(selected);
+    }
+    if (reducedMotion) indicatorPosition.jump(selected);
+    else indicatorPosition.set(position);
+  }
+
+  function finishScrub(event: PointerEvent<HTMLDivElement>) {
+    if (scrub.current?.pointerId !== event.pointerId) return;
+    const { dragging } = scrub.current;
+    scrub.current = undefined;
+    if (dragging) {
+      setScrubbing(false);
+    } else if (event.type === 'pointerup') {
+      // Some touch browsers suppress the synthesized click after a drag.
+      const button = event.target instanceof Element && event.target.closest<HTMLButtonElement>('button[data-slide-index]');
+      if (button) setPage(Number(button.dataset.slideIndex));
+    }
   }
 
   function togglePlayback() {
@@ -110,7 +165,7 @@ export default function HeroCarousel({ games, interval = 7000 }: { games: Spotli
       tabIndex={0}
       className="mx-auto max-w-[1400px] px-3 pt-3 outline-none focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent sm:px-6 sm:pt-5"
       onFocus={event => {
-        if (event.target.matches(':focus-visible')) setPlayback('paused');
+        if (!event.currentTarget.contains(event.relatedTarget) && event.target.matches(':focus-visible')) setPlayback('paused');
       }}
       onKeyDown={event => {
         if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey || games.length < 2) return;
@@ -151,7 +206,8 @@ export default function HeroCarousel({ games, interval = 7000 }: { games: Spotli
       >
         <div className={cn("relative aspect-[2.35/1] overflow-hidden bg-[#15101d] sm:aspect-[2.7/1] lg:col-start-2 lg:row-start-1 lg:aspect-auto",
           !reducedMotion && games.length > 1 && "cursor-pointer")}>
-          <div key={game.id} className="absolute inset-0 motion-safe:animate-[hero-art-in_260ms_ease-out]">
+          <div key={game.id} className={cn('absolute inset-0', scrubbing
+            ? 'motion-safe:animate-[hero-scrub-in_180ms_ease-out]' : 'motion-safe:animate-[hero-art-in_260ms_ease-out]')}>
             <HeroImage
               src={game.headerImage ?? ""}
               alt=""
@@ -209,20 +265,37 @@ export default function HeroCarousel({ games, interval = 7000 }: { games: Spotli
           <button type="button" className={buttonStyle} aria-label="Next game" onClick={() => moveBy(1)}><ChevronRight size={19} /></button>
         </div>
         <div role="group" style={{ gridTemplateColumns: `repeat(${games.length}, minmax(0, 1fr))` }}
-          className="order-first grid min-w-0 flex-1 gap-1 sm:gap-1.5"
+          className="relative order-first grid min-w-0 flex-1 touch-pan-y select-none sm:gap-1.5"
+          onPointerDown={startScrub} onPointerMove={moveScrub} onPointerUp={finishScrub}
+          onPointerCancel={finishScrub}
+          onLostPointerCapture={event => {
+            // Implicit touch capture starts on the individual button. Its
+            // bubbling loss does not end the rail's new capture.
+            if (event.target === event.currentTarget) finishScrub(event);
+          }}
+          onClickCapture={event => {
+            if (suppressIndicatorClick.current && event.detail !== 0) {
+              suppressIndicatorClick.current = false;
+              event.stopPropagation();
+            }
+          }}
           aria-label="Select a featured game">
           {games.map((entry, position) => (
-            <button type="button" key={entry.id} onClick={() => { setPlayback('paused'); setPage(position); }}
+            <button type="button" key={entry.id} data-slide-index={position} onClick={() => setPage(position)}
               aria-label={`Go to slide ${position + 1}: ${entry.title}`} aria-current={position === index ? 'true' : undefined} title={entry.title}
-              className={cn('relative flex h-8 min-w-0 items-center overflow-hidden rounded-md focus-visible:outline-2 focus-visible:outline-accent sm:h-11 sm:rounded-lg sm:border-2 sm:bg-surface-2',
+              className={cn('relative flex h-8 min-w-0 items-center overflow-hidden rounded-md px-0.5 focus-visible:outline-2 focus-visible:outline-accent sm:h-11 sm:rounded-lg sm:border-2 sm:bg-surface-2 sm:px-0',
                 position === index ? 'sm:border-accent' : 'sm:border-border sm:hover:border-secondary')}>
-              <span aria-hidden="true" className={cn('h-1 w-full rounded-full transition-colors sm:hidden', position === index ? 'bg-accent' : 'bg-border')} />
+              <span aria-hidden="true" className="h-1 w-full rounded-full bg-border sm:hidden" />
               <span className="absolute inset-0 hidden sm:block">
                 <SafeImage src={entry.coverImage || entry.headerImage || ''} alt="" fill sizes="88px" quality={75}
                   className="object-cover object-[50%_35%]" fallback={<span className="text-sm font-semibold text-secondary">{position + 1}</span>} />
               </span>
             </button>
           ))}
+          <motion.span aria-hidden="true" style={{ width: `${100 / games.length}%`, x: indicatorOffset }}
+            className="pointer-events-none absolute inset-y-0 left-0 flex items-center px-0.5 sm:hidden">
+            <span className={cn('h-1 w-full rounded-full bg-accent motion-safe:transition-transform', scrubbing && 'motion-safe:scale-x-[1.28]')} />
+          </motion.span>
         </div>
         <p className="sr-only" aria-live={rotating ? 'off' : 'polite'}>{game.title}, {index + 1} of {games.length}</p>
       </div>}

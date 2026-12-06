@@ -7,6 +7,7 @@ import { motion } from "framer-motion";
 import Link from "next/link";
 import { compareGames, searchGames, getGameBySlug } from "@/lib/api";
 import { cn, formatDate } from "@/lib/utils";
+import { displaySteamReviewEvidence } from '@/lib/utils/scoring';
 import { PlatformMarks } from "@/components/ui/PlatformIcon";
 import ScoreRing from "@/components/ui/ScoreRing";
 import VerdictBadge from "@/components/ui/VerdictBadge";
@@ -194,7 +195,9 @@ function CompareContent() {
   }
 
   const game1 = data?.game1;
+  const leftSteam = game1 ? displaySteamReviewEvidence(game1)?.percent ?? undefined : undefined;
   const game2 = data?.game2;
+  const rightSteam = game2 ? displaySteamReviewEvidence(game2)?.percent ?? undefined : undefined;
 
   return (
     <div className="max-w-4xl mx-auto px-4 py-8 space-y-8 page-enter">
@@ -251,13 +254,19 @@ function CompareContent() {
           {/* Score rings */}
           <div className="grid grid-cols-3 gap-4 items-center">
             <div className="flex justify-center">
-              <ScoreRing score={game1.score} size={64} strokeWidth={4} />
+              <div className="flex flex-col items-center gap-1 text-center">
+                <ScoreRing score={game1.score} size={64} strokeWidth={4} />
+                {game1.score > 0 && (game1.confidence ?? 0) < 0.3 && <span className="text-xs text-secondary">Limited rating evidence</span>}
+              </div>
             </div>
             <div className="text-center text-xs text-tertiary uppercase tracking-wider font-bold">
               Verdict Score
             </div>
             <div className="flex justify-center">
-              <ScoreRing score={game2.score} size={64} strokeWidth={4} />
+              <div className="flex flex-col items-center gap-1 text-center">
+                <ScoreRing score={game2.score} size={64} strokeWidth={4} />
+                {game2.score > 0 && (game2.confidence ?? 0) < 0.3 && <span className="text-xs text-secondary">Limited rating evidence</span>}
+              </div>
             </div>
           </div>
 
@@ -293,9 +302,9 @@ function CompareContent() {
             />
             <CompareCell
               label="Steam Score"
-              v1={game1.userScore ? `${game1.userScore}%` : "—"}
-              v2={game2.userScore ? `${game2.userScore}%` : "—"}
-              higher={scoreHigher(game1.userScore, game2.userScore)}
+              v1={leftSteam != null ? `${leftSteam}%` : "—"}
+              v2={rightSteam != null ? `${rightSteam}%` : "—"}
+              higher={scoreHigher(leftSteam, rightSteam)}
             />
             <CompareCell
               label="IGDB Rating"

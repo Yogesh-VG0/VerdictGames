@@ -25,6 +25,7 @@ import { runCatalogueWrite } from './guarded-catalogue-write.mjs';
 import { hltbPlaytimeFields, selectHltbPlaytime } from "../../src/lib/external/hltb-playtime.mjs";
 import {igdbVerifiedReleaseFields} from '../../src/lib/external/igdb-record.mjs';
 import {steamVerifiedFullRelease} from '../../src/lib/external/steam-release-evidence.mjs';
+import { computeProviderVerdict, getVerdictLabel, validSteamReviewCounts } from '../../src/lib/utils/scoring.ts';
 
 // ══════════════════════════════════════════════════
 // Configuration
@@ -128,53 +129,6 @@ export function slugify(text) {
     .replace(/\s+/g, "-").replace(/&/g, "-and-")
     .replace(/[^\w-]+/g, "").replace(/--+/g, "-")
     .replace(/^-+/, "").replace(/-+$/, "");
-}
-
-function wilsonLB(pos, tot, z = 1.96) {
-  if (tot === 0) return 0;
-  const p = pos / tot, zz = z * z;
-  return Math.max(0, (p + zz / (2 * tot) - z * Math.sqrt((p * (1 - p) + zz / (4 * tot)) / tot)) / (1 + zz / tot));
-}
-function communityScore(pos, tot) { return tot === 0 ? 0 : Math.round(wilsonLB(pos, tot) * 100); }
-function criticScore(igdb, mc) {
-  const s = []; if (igdb > 0) s.push(igdb); if (mc > 0) s.push(mc);
-  return s.length ? { score: Math.round(s.reduce((a, b) => a + b) / s.length), n: s.length } : { score: null, n: 0 };
-}
-function communityEvidenceSource({ steamTotalCount, hasSteamData, rawgRating, reviewCount }) {
-  if ((steamTotalCount ?? 0) > 0 || (hasSteamData && (reviewCount ?? 0) > 0)) return "steam";
-  if ((rawgRating ?? 0) > 0 && (reviewCount ?? 0) > 0) return "fallback";
-  return "none";
-}
-function effectiveEvidenceReviewCount(reviewCount, source) {
-  if (reviewCount <= 0) return 0;
-  if (source === "steam") return reviewCount;
-  if (source === "fallback") return Math.min(300, Math.round(reviewCount * 0.12));
-  return 0;
-}
-function confidence(revCnt, criticN, source) {
-  const evidenceCnt = effectiveEvidenceReviewCount(revCnt, source);
-  const reviewCap = source === "steam" ? 0.65 : source === "fallback" ? 0.28 : 0;
-  const rc = evidenceCnt <= 0 || reviewCap === 0 ? 0 : Math.min(reviewCap, (Math.log10(evidenceCnt) / Math.log10(10000)) * reviewCap);
-  let sc = 0; if (source === "steam") sc += 0.15; if (source === "fallback") sc += 0.05; if (criticN >= 1) sc += 0.12; if (criticN >= 2) sc += 0.08;
-  return Math.min(1, rc + sc);
-}
-function verdictScore(comm, crit, conf) {
-  const hC = comm != null && comm > 0, hR = crit != null && crit > 0;
-  if (hC && hR) { const cw = 0.55 + conf * 0.10; return Math.round(comm * cw + crit * (1 - cw)); }
-  if (hC) { const d = 0.80 + conf * 0.20; return Math.round(comm * d + 70 * (1 - d)); }
-  if (hR) return Math.round(crit * 0.95 + 70 * 0.05);
-  return 0;
-}
-function verdictLabel(vs, conf, upcoming, justRel) {
-  if (upcoming) return "COMING SOON"; if (justRel) return "JUST RELEASED"; if (vs <= 0) return "COMING SOON";
-  if (conf < 0.30) return vs >= 75 ? "WORTH IT" : vs >= 50 ? "MIXED" : "SKIP";
-  if (conf < 0.50) return vs >= 90 ? "MUST PLAY" : vs >= 72 ? "WORTH IT" : vs >= 50 ? "MIXED" : "SKIP";
-  return vs >= 88 ? "MUST PLAY" : vs >= 72 ? "WORTH IT" : vs >= 50 ? "MIXED" : "SKIP";
-}
-function legacyVerdict(s) { return s >= 90 ? "MUST PLAY" : s >= 75 ? "WORTH IT" : s >= 50 ? "MIXED" : "SKIP"; }
-function rawgRatio(rating, count) {
-  const r = Math.max(0, Math.min(1, (rating - 1) / 4));
-  return { positive: Math.round(r * count), total: count };
 }
 
 // ══════════════════════════════════════════════════
@@ -544,8 +498,9 @@ export async function ingestGameDirect(sql, query, options = {}) {
   const igdbData = hasConflictingIgdbIdentity(steamAppId ?? existing?.steam_app_id, candidateIgdbData?.id) ? null : candidateIgdbData;
 
   // ── Process Steam ──
-  let sScore = null, sRevCount = 0;
-  if (steamRev) { sScore = steamRev.total_reviews > 0 ? Math.round((steamRev.total_positive / steamRev.total_reviews) * 100) : null; sRevCount = steamRev.total_reviews; sources.push("steam"); }
+  const sScore = steamRev && validSteamReviewCounts(steamRev.total_positive, steamRev.total_reviews)
+    ? Math.round(steamRev.total_positive * 100 / steamRev.total_reviews) : null;
+  if (sScore != null) sources.push("steam");
   const sp = steamDet ? steamPrice(steamDet) : null;
   const curPlayers = steamPl ?? null;
   const allTags = [...(fullGame.tags ?? []).map(t => t.name.toLowerCase()), ...(fullGame.genres ?? []).map(g => g.name.toLowerCase())];
@@ -568,24 +523,15 @@ export async function ingestGameDirect(sql, query, options = {}) {
   if (wikiData) { wikiExcerpt = wikiData.excerpt; wikiUrl = wikiData.url; sources.push("wikipedia"); }
 
   // ── Compute scores ──
-  let scoreSrc = "blended";
-  const legacy = (() => {
-    if (sScore !== null) { scoreSrc = "steam"; return sScore; }
-    if (ie?.igdbRating) { scoreSrc = "igdb"; return ie.igdbRating; }
-    if (fullGame.metacritic) { scoreSrc = "metacritic"; return fullGame.metacritic; }
-    scoreSrc = "rawg"; return Math.round((fullGame.rating || 3) * 20);
-  })();
-
-  const sPos = steamRev?.total_positive ?? null, sTot = steamRev?.total_reviews ?? null;
-  let commScore = null;
-  if (sPos != null && sTot != null && sTot > 0) commScore = communityScore(sPos, sTot);
-  else if (fullGame.rating && fullGame.ratings_count > 0) { const { positive, total } = rawgRatio(fullGame.rating, fullGame.ratings_count); commScore = communityScore(positive, total); }
-  const { score: critScore, n: critN } = criticScore(ie?.igdbRating ?? null, fullGame.metacritic ?? null);
-  const revCount = sRevCount || fullGame.ratings_count || 0;
-  const source = communityEvidenceSource({ steamTotalCount: sTot, hasSteamData: steamRev != null, rawgRating: fullGame.rating ?? null, reviewCount: revCount });
-  const conf = confidence(revCount, critN, source);
-  const vs = verdictScore(commScore, critScore, conf);
-  const finalScore = vs > 0 ? vs : legacy;
+  const { communityScore: commScore, criticScore: critScore, criticSourceCount: critN,
+    reviewCount: revCount, confidence: conf, verdictScore: finalScore,
+    steamPositiveCount: sPos, steamTotalCount: sTot } = computeProviderVerdict({
+    steamPositiveCount: steamRev?.total_positive ?? null, steamTotalCount: steamRev?.total_reviews ?? null,
+    rawgRating: fullGame.rating ?? null, rawgCount: fullGame.ratings_count ?? null,
+    igdbRating: ie?.igdbRating ?? null, metacritic: fullGame.metacritic ?? null,
+  });
+  const scoreSrc = sTot ? "steam" : ie?.igdbRating ? "igdb"
+    : fullGame.metacritic ? "metacritic" : commScore != null ? "rawg" : null;
   const artworkSteamId = existing?.steam_app_id != null && existing.steam_app_id !== steamAppId ? null : steamAppId;
   const artworkIgdb = matchedIgdbArtwork(igdbData, {
     igdbId: existing?.igdb_id, steamAppId: artworkSteamId, title: fullGame.name, releaseDate: fullGame.released,
@@ -600,7 +546,7 @@ export async function ingestGameDirect(sql, query, options = {}) {
     : verifiedRelease.release_status === 'released' ? null : fullGame.released ?? null);
   const isUpcoming = relDate ? new Date(relDate) > new Date() : false;
   const isJustRel = relDate ? (Date.now() - new Date(relDate).getTime()) < 14 * 86400000 && revCount < 20 : false;
-  const vl = vs > 0 ? verdictLabel(vs, conf, isUpcoming, isJustRel) : legacyVerdict(finalScore);
+  const vl = getVerdictLabel(finalScore, conf, isUpcoming, isJustRel);
 
   // ── Build record ──
   const ssUrls = screenshots.map(s => s.image);
@@ -685,7 +631,7 @@ export async function ingestGameDirect(sql, query, options = {}) {
     play_store_url: playStoreUrl, review_count: revCount,
     steam_positive_count: sPos, steam_total_count: sTot,
     community_score: commScore, critic_score: critScore, critic_source_count: critN,
-    confidence: conf, verdict_score: vs > 0 ? vs : 0, user_score: sScore,
+    confidence: conf, verdict_score: finalScore, user_score: sScore,
     featured: false, trending: false,
     rawg_id: fullGame.id, steam_app_id: steamAppId,
     price_current: pCur, price_currency: pCurr, price_lowest: pLow, price_deal_url: pDealUrl,
