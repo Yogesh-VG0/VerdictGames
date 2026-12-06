@@ -138,7 +138,13 @@ export default function HeroCarousel({ games, interval = 7000 }: { games: Spotli
     if (scrub.current?.pointerId !== event.pointerId) return;
     const { dragging } = scrub.current;
     scrub.current = undefined;
-    if (dragging) setScrubbing(false);
+    if (dragging) {
+      setScrubbing(false);
+    } else if (event.type === 'pointerup') {
+      // Some touch browsers suppress the synthesized click after a drag.
+      const button = event.target instanceof Element && event.target.closest<HTMLButtonElement>('button[data-slide-index]');
+      if (button) setPage(Number(button.dataset.slideIndex));
+    }
   }
 
   function togglePlayback() {
@@ -275,7 +281,7 @@ export default function HeroCarousel({ games, interval = 7000 }: { games: Spotli
           }}
           aria-label="Select a featured game">
           {games.map((entry, position) => (
-            <button type="button" key={entry.id} onClick={() => setPage(position)}
+            <button type="button" key={entry.id} data-slide-index={position} onClick={() => setPage(position)}
               aria-label={`Go to slide ${position + 1}: ${entry.title}`} aria-current={position === index ? 'true' : undefined} title={entry.title}
               className={cn('relative flex h-8 min-w-0 items-center overflow-hidden rounded-md px-0.5 focus-visible:outline-2 focus-visible:outline-accent sm:h-11 sm:rounded-lg sm:border-2 sm:bg-surface-2 sm:px-0',
                 position === index ? 'sm:border-accent' : 'sm:border-border sm:hover:border-secondary')}>
