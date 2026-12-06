@@ -164,6 +164,27 @@ test('a runtime-only refresh needs matching public Steam identity and leaves cat
   await assert.rejects(verifyMetadataReceipt(fixture.d1, sql, candidate, () => now), /authoritative record changed/);
 });
 
+test('a console-only presentation copies current score and release evidence without updating the catalogue', async t => {
+  const now = Date.parse('2026-12-07T00:00:00Z');
+  const detail = { ...old, igdb_id: 12, steam_app_id: null, score: 55, verdict_score: 55 };
+  const fixture = sqliteFixture(detail, now);
+  t.after(() => fixture.sql.close());
+  let authoritative = { ...detail, score: 77, verdict_score: 77, confidence: 0.25, community_score: 62,
+    critic_score: 98, release_date: '2026-11-19', release_status: 'released' };
+  const sql = { begin: async (_, read) => read(Object.assign(async () => [authoritative], { unsafe: () => ({ simple: async () => {} }) })) };
+  const active = { generation: '4'.repeat(64) };
+  const args = { db: fixture.d1, sql, active, state: { denied: [] }, now, presentationSlug: detail.slug };
+  const { refresh, record } = await findProviderMetadata(args);
+  assert.equal(refresh.providerId, 12);
+  assert.deepEqual(refresh.patch, {});
+  assert.equal(record.verdict_score, 77);
+  assert.equal(record.community_score, 62);
+  assert.equal(record.release_date, '2026-11-19');
+  assert.equal(JSON.parse(fixture.sql.prepare('SELECT detail FROM game').get().detail).verdict_score, 55);
+  authoritative = { ...authoritative, igdb_id: 13 };
+  assert.equal(await findProviderMetadata(args), null);
+});
+
 test('a signed platform correction updates only the exact game and removes retired Search and Browse facets', async t => {
   const now = Date.parse('2026-12-06T00:00:00Z');
   const reviewed = reviewedPlatformGames[0];

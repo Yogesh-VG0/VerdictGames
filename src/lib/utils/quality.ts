@@ -155,7 +155,7 @@ export function getCommunityEvidenceSource(row: Pick<GameRow,
 >) {
   return resolveCommunityEvidenceSource({
     steamTotalCount: row.steam_total_count,
-    hasSteamData: row.score_source === "steam" || row.user_score != null || row.steam_app_id != null,
+    hasSteamData: row.steam_app_id != null && (row.score_source === "steam" || row.user_score != null),
     rawgRating: row.rawg_rating,
     reviewCount: row.review_count,
   });
@@ -164,7 +164,9 @@ export function getCommunityEvidenceSource(row: Pick<GameRow,
 export function getEvidenceReviewCount(row: Pick<GameRow,
   "rawg_rating" | "review_count" | "score_source" | "steam_app_id" | "steam_total_count" | "user_score"
 >): number {
-  return effectiveEvidenceReviewCount(row.review_count ?? 0, getCommunityEvidenceSource(row));
+  const source = getCommunityEvidenceSource(row);
+  const reviews = source === 'steam' && (row.steam_total_count ?? 0) > 0 ? row.steam_total_count : row.review_count;
+  return effectiveEvidenceReviewCount(reviews ?? 0, source);
 }
 
 export function hasStrongCriticEvidence(row: EvidenceRow): boolean {

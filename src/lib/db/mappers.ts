@@ -9,8 +9,7 @@ import { getFreshPlayerSignals } from '@/lib/utils/trending';
 import type { Game, Review, ReviewComment, User, GameList, UserGame, Platform, MonetizationType, VerdictLabel, LibraryStatus } from "../types";
 import type { GameRow, ReviewRow, ProfileRow, ListRow, UserGameRow, ReviewCommentRow } from "../supabase/types";
 import { isFutureDate } from "../utils";
-import { scoreToVerdict } from "../utils/score";
-import { getVerdictLabel } from "../utils/scoring";
+import { getVerdictLabel, normalizedConfidence, normalizedScore } from "../utils/scoring";
 import { sanitizeDiscoveryDescription } from "../utils/discovery";
 import { normalizePlatforms } from "../utils/platform";
 import {hasUnreleasedStatus,hasKnownFullRelease} from '../utils/release-status';
@@ -95,7 +94,7 @@ function computeTrendingReason(row: GameRow, label: VerdictLabel, observedNow: n
   // 2. Recency signals
   if (ageDays < 0) return "Coming Soon";
   if (ageDays <= 30 && (momentum >= 0.05 || currentPlayers >= 500 || reviewCount >= 150)) return "New & Hot";
-  if (ageDays <= 30) return "✨ Just Released";
+  if (ageDays <= 30) return label === 'JUST RELEASED' ? undefined : 'New Release';
 
   // 3. Momentum signals
   const growth = getPlayerGrowthEvidence(row, observedNow);
@@ -119,9 +118,14 @@ const MIN_REVIEWS_FOR_RAW_SCORE = 50;
 const BAYESIAN_PRIOR_WEIGHT = 50;
 const BAYESIAN_PRIOR_SCORE = 75;
 
+function roundedEvidenceScore(value: number | null | undefined): number | undefined {
+  const score = normalizedScore(value);
+  return score == null ? undefined : Math.round(score);
+}
+
 function displayScore(score: number, reviewCount: number): number {
-  if (!Number.isFinite(score) || score <= 0) return 0;
-  if (reviewCount >= MIN_REVIEWS_FOR_RAW_SCORE) return score;
+  if (!normalizedScore(score)) return 0;
+  if (reviewCount >= MIN_REVIEWS_FOR_RAW_SCORE) return Math.round(score);
   return Math.round(
     (score * reviewCount + BAYESIAN_PRIOR_SCORE * BAYESIAN_PRIOR_WEIGHT) /
       (reviewCount + BAYESIAN_PRIOR_WEIGHT)
@@ -185,14 +189,16 @@ export function mapGameRowAt(input: GameRow, observedNow: number): Game {
     || (!hasKnownFullRelease(row) && (flagProvisional || isComingSoonLabel) && !isRecentRelease);
 
   // ── Score resolution: prefer verdict_score (v2), fall back to legacy Bayesian ──
-  const rawScore = row.score ?? 0;
-  const hasV2Score = row.verdict_score != null && Number.isFinite(row.verdict_score) && row.verdict_score > 0;
-  const rowConfidence = row.confidence ?? 0;
+  const rawScore = normalizedScore(row.score) ?? 0;
+  const v2Score = normalizedScore(row.verdict_score) ?? 0;
+  const hasV2Score = v2Score > 0;
+  const rowConfidence = normalizedConfidence(row.confidence);
   // The existing launch window uses 20 reviews as its evidence floor. Do not
   // turn the same tiny fallback sample into a definitive negative verdict
   // simply because that window elapsed. Keep valid critic/Steam evidence.
-  const hasCriticEvidence = (row.critic_score ?? row.igdb_rating ?? row.rawg_metacritic ?? 0) > 0;
-  const hasSteamEvidence = (row.steam_total_count ?? 0) > 0 || row.user_score != null && reviewCount > 0;
+  const hasCriticEvidence = [row.critic_score, row.igdb_rating, row.rawg_metacritic].some(value => Boolean(normalizedScore(value)));
+  const hasSteamEvidence = !sharedLegacy && ((row.steam_total_count ?? 0) > 0
+    || row.steam_app_id != null && row.user_score != null && reviewCount > 0);
   const insufficientFallbackEvidence = reviewCount < JUST_RELEASED_MIN_REVIEWS && !hasCriticEvidence && !hasSteamEvidence;
 
   let score: number;
@@ -212,12 +218,12 @@ export function mapGameRowAt(input: GameRow, observedNow: number): Game {
     verdictLabel = 'NOT YET RATED';
   } else if (hasV2Score) {
     // Use v2 scoring: verdict_score already incorporates Wilson LB + critic blend
-    score = Math.round(row.verdict_score!);
+    score = Math.max(1, Math.round(v2Score));
     verdictLabel = getVerdictLabel(score, rowConfidence, false, false);
   } else {
     // Legacy fallback for pre-backfill rows
     score = displayScore(rawScore, reviewCount);
-    verdictLabel = scoreToVerdict(score) as VerdictLabel;
+    verdictLabel = getVerdictLabel(score, rowConfidence, false, false);
   }
 
   const verdictSummary = verdictLabel === 'CANCELLED'
@@ -268,7 +274,7 @@ export function mapGameRowAt(input: GameRow, observedNow: number): Game {
     playStoreUrl: row.play_store_url ?? undefined,
     steamAppId: row.steam_app_id ?? undefined,
     reviewCount,
-    userScore: reviewed.steam_app_id === null ? undefined : row.user_score ?? undefined,
+    userScore: !row.steam_app_id || sharedLegacy ? undefined : normalizedScore(row.user_score) ?? undefined,
     featured: row.featured,
     trending: row.trending,
 
@@ -283,7 +289,7 @@ export function mapGameRowAt(input: GameRow, observedNow: number): Game {
     playersUpdatedAt: sharedLegacy ? undefined : row.players_updated_at ?? undefined,
     trailerUrl: row.trailer_url ?? undefined,
     trailerThumbnail: row.trailer_thumbnail ?? undefined,
-    igdbRating: row.igdb_rating ?? undefined,
+    igdbRating: normalizedScore(row.igdb_rating) || undefined,
     igdbUrl: row.igdb_url ?? undefined,
     wikipediaUrl: row.wikipedia_url ?? undefined,
     wikipediaExcerpt: row.wikipedia_excerpt ?? undefined,
@@ -294,7 +300,7 @@ export function mapGameRowAt(input: GameRow, observedNow: number): Game {
     steamReviewSummary: steamReviewSummaryForApp(
       (row as GameRow & { steam_review_summary?: unknown }).steam_review_summary, row.steam_app_id, observedNow,
     ) ?? undefined,
-    rawgMetacritic: row.rawg_metacritic ?? undefined,
+    rawgMetacritic: normalizedScore(row.rawg_metacritic) || undefined,
     rawgRating: row.rawg_rating ?? undefined,
     scoreSource: row.score_source ?? undefined,
     lastEnrichedAt: row.last_enriched_at ?? undefined,
@@ -319,9 +325,9 @@ export function mapGameRowAt(input: GameRow, observedNow: number): Game {
     releaseStatus,
 
     // Verdict Scoring v2
-    confidence: rowConfidence > 0 ? rowConfidence : undefined,
-    communityScore: row.community_score != null ? Math.round(row.community_score) : undefined,
-    criticScore: row.critic_score != null ? Math.round(row.critic_score) : undefined,
+    confidence: score > 0 ? rowConfidence : undefined,
+    communityScore: roundedEvidenceScore(row.community_score),
+    criticScore: roundedEvidenceScore(row.critic_score),
     verdictScore: hasV2Score && score > 0 ? score : undefined,
   };
 }

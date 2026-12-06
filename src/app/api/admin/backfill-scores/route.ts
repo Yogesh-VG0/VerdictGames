@@ -1,35 +1,8 @@
-/**
- * VERDICT.GAMES — Admin: Backfill v2 Scores
- *
- * POST /api/admin/backfill-scores
- *
- * Recomputes community_score, critic_score, confidence, and verdict_score
- * for all existing games in the database using the new scoring engine.
- *
- * For games WITH Steam review data (review_count > 0 + score_source = 'steam'):
- *   Uses the stored score as the Steam positive %, reconstructs approximate
- *   positive/total counts, and applies Wilson Lower Bound.
- *
- * For games WITHOUT Steam data:
- *   Uses RAWG rating as a proxy for community score via Wilson LB.
- *
- * Critic score is always computed from igdb_rating + rawg_metacritic.
- *
- * This is idempotent — safe to run multiple times.
- */
-
+/** Admin-only legacy score backfill. Provider counts must come from stored evidence. */
 import { NextResponse } from "next/server";
 import { getServerSupabase } from "@/lib/supabase/server";
 import { requireAdmin } from "@/lib/admin";
-import {
-  computeCommunityScore,
-  computeCriticScore,
-  computeConfidence,
-  computeVerdictScore,
-  getVerdictLabel,
-  rawgRatingToPositiveRatio,
-  resolveCommunityEvidenceSource,
-} from "@/lib/utils/scoring";
+import { computeProviderVerdict, getVerdictLabel, validSteamReviewCounts } from "@/lib/utils/scoring";
 
 export async function POST(request: Request) {
   // Require admin authentication
@@ -46,7 +19,7 @@ export async function POST(request: Request) {
   // Fetch a chunk of games — only unscored unless force=true
   let query = supabase
     .from("games")
-    .select("id, title, score, score_source, review_count, igdb_rating, rawg_metacritic, rawg_rating, steam_app_id, steam_positive_count, steam_total_count, release_date, verdict_label")
+    .select("id, title, score, score_source, review_count, igdb_rating, rawg_metacritic, rawg_rating, user_score, steam_positive_count, steam_total_count, release_date, verdict_label")
     .order("id")
     .limit(CHUNK);
 
@@ -87,67 +60,30 @@ export async function POST(request: Request) {
 
   for (const game of games) {
     try {
-      const reviewCount = game.review_count ?? 0;
-      const oldScore = game.score ?? 0;
-
-      // ── Community Score ──
-      let communityScore: number | null = null;
-      let steamPositiveCount = game.steam_positive_count ?? null;
-      let steamTotalCount = game.steam_total_count ?? null;
-
-      if (steamPositiveCount != null && steamTotalCount != null && steamTotalCount > 0) {
-        communityScore = computeCommunityScore(steamPositiveCount, steamTotalCount);
-      } else if (game.score_source === "steam" && reviewCount > 0 && oldScore > 0) {
-        steamTotalCount = reviewCount;
-        steamPositiveCount = Math.round((oldScore / 100) * reviewCount);
-        communityScore = computeCommunityScore(steamPositiveCount, steamTotalCount);
-      } else if (game.rawg_rating && reviewCount > 0) {
-        const { positive, total } = rawgRatingToPositiveRatio(game.rawg_rating, reviewCount);
-        communityScore = computeCommunityScore(positive, total);
+      const steamPositiveCount = game.steam_positive_count ?? null;
+      const steamTotalCount = game.steam_total_count ?? null;
+      const steamProvenance = game.score_source === "steam" || game.user_score != null;
+      if (!validSteamReviewCounts(steamPositiveCount, steamTotalCount) && (steamProvenance || steamTotalCount != null)) {
+        // A blended Verdict or a rounded provider percentage cannot recover original counts.
+        skipped++;
+        continue;
       }
-
-      // ── Critic Score ──
-      const { score: criticScore, sourceCount: criticSourceCount } = computeCriticScore(
-        game.igdb_rating ?? null,
-        game.rawg_metacritic ?? null
-      );
-
-      // ── Confidence ──
-      const communitySource = resolveCommunityEvidenceSource({
-        steamTotalCount: steamTotalCount,
-        hasSteamData: game.steam_app_id != null || game.score_source === "steam",
-        rawgRating: game.rawg_rating ?? null,
-        reviewCount,
+      const computed = computeProviderVerdict({
+        steamPositiveCount, steamTotalCount,
+        rawgRating: game.rawg_rating, rawgCount: game.review_count,
+        igdbRating: game.igdb_rating, metacritic: game.rawg_metacritic,
       });
-      const confidence = computeConfidence(reviewCount, criticSourceCount, communitySource);
-
-      // ── Verdict Score ──
-      const verdictScoreValue = computeVerdictScore(communityScore, criticScore, confidence);
-
-      // ── Verdict Label ──
       const releaseDate = game.release_date ?? null;
-      const isUpcoming = releaseDate ? new Date(releaseDate) > new Date() : false;
-      const isJustReleased = releaseDate
-        ? (Date.now() - new Date(releaseDate).getTime()) < 14 * 86400000 && reviewCount < 20
-        : false;
-
-      const newLabel = isUpcoming
-        ? "COMING SOON"
-        : isJustReleased
-          ? "JUST RELEASED"
-          : verdictScoreValue > 0
-            ? getVerdictLabel(verdictScoreValue, confidence, false, false)
-            : game.verdict_label;
-
+      const elapsed = releaseDate ? Date.now() - Date.parse(releaseDate) : NaN;
+      const newLabel = getVerdictLabel(computed.verdictScore, computed.confidence,
+        elapsed < 0, elapsed >= 0 && elapsed < 14 * 86400000 && computed.reviewCount < 20);
       const fields = {
-        steam_positive_count: steamPositiveCount,
-        steam_total_count: steamTotalCount,
-        community_score: communityScore,
-        critic_score: criticScore,
-        critic_source_count: criticSourceCount,
-        confidence,
-        verdict_score: verdictScoreValue > 0 ? verdictScoreValue : 0,
-        score: verdictScoreValue > 0 ? verdictScoreValue : oldScore,
+        community_score: computed.communityScore,
+        critic_score: computed.criticScore,
+        critic_source_count: computed.criticSourceCount,
+        confidence: computed.confidence,
+        verdict_score: computed.verdictScore,
+        score: computed.verdictScore,
         verdict_label: newLabel,
       };
 

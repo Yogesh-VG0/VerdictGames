@@ -6,7 +6,7 @@ Verdict Games keeps the synthesized Verdict score, provider scores, confidence, 
 
 ## Community evidence
 
-Ingestion uses Steam's positive and total review counts when available. With a positive RAWG rating and a reported rating count, it can estimate community counts. For rating `r` and count `n`, the estimated positive count is `round(n × clamp((r − 1) / 4, 0, 1))`. A RAWG 4.2/5 therefore maps to 80%, before the confidence interval. RAWG ratings are an approximation of positive reviews.
+The Next.js ingester, hosted ingestion script and legacy admin backfill share one scoring engine. It accepts Steam evidence only when integer counts satisfy `0 ≤ positive ≤ total` and `total > 0`. With a positive RAWG rating and a reported rating count, it can estimate community counts. For rating `r` and count `n`, the estimated positive count is `round(n × clamp((r − 1) / 4, 0, 1))`. A RAWG 4.2/5 therefore maps to 80% before the confidence interval. This is a model input derived from the average rating. RAWG does not supply a count of positive reviews for this calculation.
 
 For `n > 0`, set `p = positive / n` and `z = 1.96`. The community score is the lower endpoint of the Wilson 95% interval, scaled and rounded.
 
@@ -27,7 +27,7 @@ Evidence source is determined independently of the number displayed on the card.
 
 | Community source | Selection | Effective review count `e` | Review cap `k` | Source bonus |
 | --- | --- | ---: | ---: | ---: |
-| Steam | Positive Steam total or Steam evidence with a positive stored review count | Actual review count | 0.65 | 0.15 |
+| Steam | Valid positive/total Steam sample | Actual Steam review count | 0.65 | 0.15 |
 | RAWG fallback | Positive RAWG rating and positive review count | `min(300, round(count × 0.12))` | 0.28 | 0.05 |
 | None | Neither qualification applies | 0 | 0 | 0 |
 
@@ -37,7 +37,7 @@ For example, 1,000 Steam reviews and two critic sources give `0.65 × 3/4 + 0.15
 
 ## Blend and labels
 
-The blend treats a positive score as available. All final values are rounded.
+An observed zero-positive community sample contributes a score of zero to the blend. A missing sample contributes no weight. Ignore out-of-range evidence. Round the verdict to an integer from 1 to 100 when evidence exists. Zero is reserved for an absent verdict.
 
 | Evidence available | Verdict calculation |
 | --- | --- |
@@ -54,7 +54,7 @@ Continuing the Steam example, 900 positive reviews out of 1,000 produce 88. Crit
 | 0.30 to below 0.50 | ≥90 | ≥72 | ≥50 | <50 |
 | At least 0.50 | ≥88 | ≥72 | ≥50 | <50 |
 
-The engine first honors explicit upcoming or just-released inputs and gives the engine sentinel `COMING SOON` for a nonpositive score. Public lifecycle logic in the mapper determines the final label.
+The engine first honors explicit upcoming or just-released inputs and returns `NOT YET RATED` for a missing score. Public lifecycle logic in the mapper determines the final label.
 
 ## Public score and release states
 
@@ -64,12 +64,20 @@ The row mapper evaluates one observation clock. It normalizes stored release sta
 2. A known date within 0–14 UTC days and fewer than 20 reviews produces `JUST RELEASED`.
 3. Fewer than 20 reviews with neither qualifying critic nor Steam evidence produces `NOT YET RATED`. The same label applies when no positive finite Verdict exists and the legacy score is nonpositive, invalid or unsupported by reviews.
 4. A positive finite v2 score is rounded and labeled using the confidence thresholds above. Cards can show “Limited rating evidence” when displaying a real score with confidence below 0.30.
-5. A remaining legacy score passes through unchanged at 50 reviews or more. Below 50, the mapper uses `round((score × reviews + 75 × 50) / (reviews + 50))`. Legacy thresholds are 90, 75 and 50. This display fallback is separate from the legacy ranking prior.
+5. A remaining legacy score passes through unchanged at 50 reviews or more. Below 50, the mapper uses `round((score × reviews + 75 × 50) / (reviews + 50))`. The same confidence thresholds apply to the legacy display fallback. This display fallback is separate from the legacy ranking prior.
 
 The generic rank helper uses `verdict × (0.5 + 0.5 × confidence) + 70 × (0.5 − 0.5 × confidence)` for a positive v2 value. Its legacy prior is `(score × reviews + 75 × 200) / (reviews + 200)`. Surface eligibility, current activity, release window and canonical deduplication still shape ranks. The label, shown score and rank can therefore differ in purpose. [Quality and eligibility](../../src/lib/utils/quality.ts) · [Release status](../../src/lib/utils/release-status.ts) · [Discovery ranking](../../src/lib/services/catalogue-discovery-ranking.ts)
 
 ## Summaries and historical behavior
 
-The original provider waterfall favored Steam, then IGDB, Metacritic and RAWG. Ingestion still maintains legacy-compatible fields, but calibrated confidence and fallback logic govern the current public model. Fixed 50/30/20 descriptions in earlier documentation are superseded. March introduced the multi-signal engine and the November corrections distinguished fallback evidence, launch windows and persistent unrated states.
+The original provider waterfall favored Steam, then IGDB, Metacritic and RAWG. Current ingestion preserves the legacy score column for compatibility and writes the computed Verdict to it. It stores zero when no evidence qualifies. Fixed 50/30/20 descriptions in earlier documentation are superseded. March introduced the multi-signal engine and the November corrections distinguished fallback evidence, launch windows and persistent unrated states.
 
 Ingestion and mapping regenerate score summaries from available evidence. Cancellation, provisional and recent launches use lifecycle-specific text. The mapper filters only known legacy tag-generated claims, preserves authored prose, and describes ratings without inferring narrative, gameplay or technical quality. [Ingest](../../src/lib/services/ingest.ts) · [Backfill](../../src/app/api/admin/backfill-scores/route.ts) · [Scoring history](../architecture/history.md)
+
+## December 7, 2026 scoring review
+
+The review traced provider evidence through ingestion, the admin backfill, score labels, display projection, discovery ranking, prepared Compare and signed game documents. It checked a saved eligible projection of 8,344 unique UUIDs, with no out-of-range stored score or confidence values. Eight rows had a Steam listing and RAWG evidence but no observed Steam reviews or legacy Steam attribution. Listing membership no longer upgrades the evidence tier. Four rows had a legacy user score without a Steam identity. The public mapper no longer exposes those values as Steam ratings. The public snapshot omitted raw positive Steam counts, so this review cannot independently recompute every stored score.
+
+The scorer no longer treats zero positive Steam reviews as missing when a valid sample exists. Ingestion no longer invents a rating from an empty response, and the legacy backfill leaves historically ambiguous Steam data for a fresh sample. Compare and game detail use the same qualified Steam aggregate as the provider score chip. A newly published provider aggregate can be fresher than the evidence used in an earlier Verdict calculation. The current aggregate and stored Verdict remain individually attributed.
+
+Rockstar confirmed the November 19, 2026 console release. The current GTA VI catalogue inputs observed during this review were RAWG 3.86 from 104 ratings, community model score 62, IGDB critic aggregate 98 and confidence 0.2455. They reproduce **77 / WORTH IT** with limited evidence. The previous signed document contained **55 / MIXED**. Signed rendering now copies current authoritative scoring and release evidence for eligible exact identities, including non-Steam games. Newly rendered game documents revalidate against the existing identity- and visibility-checked detail API after hydration. Older immutable documents acquire the new runtime through signed publication. [Rockstar release announcement](https://www.rockstargames.com/newswire/article/39akk424a9oo53/grand-theft-auto-vi-now-available)

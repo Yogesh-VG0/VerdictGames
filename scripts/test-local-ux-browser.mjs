@@ -215,7 +215,18 @@ try {
         await page.clock.runFor(7200);
         assert.notEqual(await position(), initial, 'Desktop autoplay advances without interaction');
         assert.equal((await slide.boundingBox()).height, height, 'Longer hero copy preserves the artwork and controls position');
+        const next = hero.getByRole('button', { name: 'Next game' });
+        const previous = hero.getByRole('button', { name: 'Previous game' });
+        const previousPosition = await position();
+        await next.click();
+        assert.notEqual(await position(), previousPosition);
+        assert.equal(await pause.count(), 1, 'Next preserves running playback');
+        await previous.click();
+        assert.equal(await position(), previousPosition);
+        await page.clock.runFor(7200);
+        assert.notEqual(await position(), previousPosition, 'Autoplay continues after Previous');
         await pause.click();
+        await next.click();
         const paused = await position();
         await page.clock.runFor(7200);
         assert.equal(await position(), paused, 'Pause stops playback');
@@ -235,6 +246,38 @@ try {
         assert.notEqual(await position(), pausedOnSlide, 'Clicking the slide again resumes with the pointer still over it');
       } finally {
         await page.close();
+      }
+      const mobile = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true,
+        extraHTTPHeaders: { 'x-forwarded-for': '127.6.3.2' } });
+      try {
+        const page = await mobile.newPage();
+        await page.goto(base, { waitUntil: 'domcontentloaded' });
+        const hero = page.getByRole('region', { name: 'Featured games' });
+        const indicators = hero.getByRole('group', { name: 'Select a featured game' });
+        const first = indicators.getByRole('button').first();
+        const last = indicators.getByRole('button').last();
+        await hero.getByRole('button', { name: 'Play slideshow' }).waitFor();
+        await indicators.scrollIntoViewIfNeeded();
+        const from = await first.boundingBox();
+        const to = await last.boundingBox();
+        assert.ok(from && to && to.x > from.x, 'Mobile shows multiple indicators');
+        const touch = await mobile.newCDPSession(page);
+        const x = from.x + from.width / 2;
+        const y = from.y + from.height / 2;
+        const end = to.x + to.width / 2;
+        const send = (type, x, y) => touch.send('Input.dispatchTouchEvent', { type,
+          touchPoints: type === 'touchEnd' ? [] : [{ x, y }] });
+        await send('touchStart', x, y);
+        await send('touchMove', (x + end) / 2, y);
+        await page.waitForFunction(() => !document.querySelector('[aria-label^="Go to slide 1:"]')?.hasAttribute('aria-current'));
+        await send('touchMove', end, y);
+        await send('touchEnd');
+        assert.equal(await last.getAttribute('aria-current'), 'true', 'Drag follows the finger and keeps the final slide');
+        assert.equal(await hero.getByRole('button', { name: 'Play slideshow' }).count(), 1, 'Scrubbing preserves manual mode on mobile');
+        await first.tap();
+        assert.equal(await first.getAttribute('aria-current'), 'true', 'A simple tap still selects its slide');
+      } finally {
+        await mobile.close();
       }
     }
     const sitemap = await fetch(base + '/sitemap.xml');

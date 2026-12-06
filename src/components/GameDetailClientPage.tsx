@@ -22,6 +22,7 @@ import SteamReviews from "@/components/SteamReviews";
 import type { SteamNewsArticle, SteamAchievementItem } from "@/lib/api";
 import type { Game, PaginatedResponse, Review } from "@/lib/types";
 import { formatDate, scoreColor, cn, formatPrice, scoreGlowClass, formatTimeAgo } from "@/lib/utils";
+import { displaySteamReviewEvidence } from '@/lib/utils/scoring';
 import PlatformIcon from "@/components/ui/PlatformIcon";
 import HeroImage from "@/components/ui/HeroImage";
 import SafeImage from "@/components/ui/SafeImage";
@@ -495,12 +496,10 @@ export default function GameDetailClientPage({
   const developerHref = developerSlug ? `/developers/${encodeURIComponent(developerSlug)}` : null;
   const observedPlayerCount = Number.isFinite(Date.parse(game.playersUpdatedAt ?? '')) ? game.currentPlayers : undefined;
   const steamReviewSummary = game.steamReviewSummary;
-  const legacySteamRating = Boolean(game.steamAppId && (game.scoreSource === "steam" || game.steamRatingLabel));
-  const steamReviewCount = steamReviewSummary?.total ?? (legacySteamRating ? game.reviewCount : 0);
-  const steamRatingLabel = steamReviewSummary?.label ?? game.steamRatingLabel;
-  const steamPositivePercent = steamReviewSummary
-    ? steamReviewSummary.total > 0 ? Math.round(100 * steamReviewSummary.positive / steamReviewSummary.total) : undefined
-    : legacySteamRating ? game.userScore : undefined;
+  const steamEvidence = displaySteamReviewEvidence(game);
+  const steamReviewCount = steamEvidence?.count ?? 0;
+  const steamRatingLabel = steamEvidence?.label;
+  const steamPositivePercent = steamEvidence?.percent;
 
   return (
     <div className="space-y-0">
@@ -733,8 +732,8 @@ export default function GameDetailClientPage({
                         <p className="text-[10px] text-tertiary uppercase tracking-wider">Verdict</p>
                       </div>
                       <div className="text-center space-y-0.5">
-                        <p className={cn("text-xl font-bold", game.userScore ? scoreColor(game.userScore) : "text-tertiary")}>
-                          {game.userScore ? `${game.userScore}%` : "—"}
+                        <p className={cn("text-xl font-bold", steamPositivePercent != null ? scoreColor(steamPositivePercent) : "text-tertiary")}>
+                          {steamPositivePercent != null ? `${steamPositivePercent}%` : "—"}
                         </p>
                         <p className="text-[10px] text-tertiary uppercase tracking-wider">Steam</p>
                       </div>

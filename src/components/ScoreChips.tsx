@@ -2,6 +2,7 @@
 
 import { Game } from "@/lib/types";
 import { cn } from "@/lib/utils";
+import { displaySteamReviewEvidence } from "@/lib/utils/scoring";
 
 interface ScoreChipsProps {
   game: Game;
@@ -36,14 +37,15 @@ export default function ScoreChips({
   const chips: { source: string; value: string; detail?: string }[] = [];
 
   // Steam review %
-  if (game.userScore != null) {
+  const steam = displaySteamReviewEvidence(game);
+  if (steam?.percent != null) {
     const detail =
-      variant === "full" && game.steamRatingLabel
-        ? `${game.steamRatingLabel} (${formatReviewCount(game.reviewCount)})`
-        : game.reviewCount > 0
-        ? formatReviewCount(game.reviewCount)
+      variant === "full" && steam.label
+        ? `${steam.label} (${formatReviewCount(steam.count)})`
+        : steam.count > 0
+        ? formatReviewCount(steam.count)
         : undefined;
-    chips.push({ source: "steam", value: `${game.userScore}%`, detail });
+    chips.push({ source: "steam", value: `${steam.percent}%`, detail });
   }
 
   // Stored igdb_rating is IGDB aggregated_rating, not its community rating.

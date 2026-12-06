@@ -17,6 +17,7 @@ import { getReviewedStoreLaunch } from '@/lib/utils/reviewed-release-timing';
 import { compareUpcomingTiming, formatReleaseTiming, releaseTimingMonth, resolveReleaseTiming } from '@/lib/utils/release-timing';
 import { readCataloguePage } from '@/lib/services/explore-query';
 import { loadProviderRanking } from '@/lib/services/provider-explore';
+import { mapGameRowAt } from '@/lib/db/mappers';
 import type { GameRow } from '@/lib/supabase/types';
 import type { Game } from '@/lib/types';
 import type { RawgListResponse, RawgListType, RawgListGameItem, ExploreSort } from '@/lib/api';
@@ -98,7 +99,8 @@ export async function loadExplore(type: RawgListType, page = 1, pageSize = 20, y
     const start = performance.now();
     try { return await operation(); } finally { onTiming?.(phase, performance.now() - start); }
   }
-  const today = new Date().toISOString().slice(0, 10);
+  const now = Date.now();
+  const today = new Date(now).toISOString().slice(0, 10);
   const communityDefault = (type === 'all-time' || type === 'popular-in-year') && sort === 'default';
   if (communityDefault) {
     try { return await measure('snapshot', () => loadProviderRanking(type,year,page,pageSize,platform,today)); }
@@ -244,7 +246,7 @@ export async function loadExplore(type: RawgListType, page = 1, pageSize = 20, y
           evidence: getReviewedReleaseTiming(row.rawg_id, row.release_date),
         }) } : {}),
         tba:!row.release_date || type==='best-of-year' && hasEarlyAccessSignal(row) && Boolean(row.release_date && row.release_date<=today),
-        earlyAccess:hasEarlyAccessSignal(row),metricSource:'catalogue',verdictScore:row.verdict_score || row.score,
+        earlyAccess:hasEarlyAccessSignal(row),metricSource:'catalogue',verdictScore:mapGameRowAt(row, now).score,
         rankingScore:row.ranking_score,catalogueAdded:row.created_at,
         ...(row.rank ? {rank:row.rank} : {}),
         rating:0,ratingsCount:row.review_count || 0,metacritic:null,added:0,toplay:0,playing:0,owned:0,
@@ -262,7 +264,7 @@ export async function loadExplore(type: RawgListType, page = 1, pageSize = 20, y
         tba: hasEarlyAccessSignal(row) && Boolean(row.release_date && row.release_date <= today),
         evidence: getReviewedReleaseTiming(row.rawg_id, row.release_date),
       }) } : {}),
-      metricSource: 'catalogue', verdictScore: row.verdict_score || row.score, rankingScore: confidenceWeightedScore(row), catalogueAdded: row.created_at,
+      metricSource: 'catalogue', verdictScore: mapGameRowAt(row, now).score, rankingScore: confidenceWeightedScore(row), catalogueAdded: row.created_at,
       rating: 0, ratingsCount: row.review_count || 0, metacritic: null, added: 0, toplay: 0, playing: 0, owned: 0,
       platforms: row.platforms || [], genres: row.genres || [], screenshots: [], clip: null,
     }));
