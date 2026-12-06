@@ -1290,7 +1290,7 @@ export default function GameDetailClientPage({
 
               {/* ── Live Stats ── */}
               <FadeInSection>
-                {(observedPlayerCount !== undefined || steamReviewCount > 0 || game.score > 0 || game.userScore || game.igdbRating) && (
+                {(observedPlayerCount !== undefined || steamReviewCount > 0 || game.score > 0 || game.communityScore != null || game.criticScore != null) && (
                   <section className="rounded-2xl border border-border bg-surface p-5 space-y-4">
                     <h3 className="text-sm font-bold text-foreground uppercase tracking-wider section-title-line flex items-center gap-2">
                       <BarChart3 className="w-4 h-4 text-accent" /> Live Stats
@@ -1304,20 +1304,20 @@ export default function GameDetailClientPage({
                           color={game.score >= 80 ? "text-score-great" : game.score >= 65 ? "text-score-good" : game.score >= 45 ? "text-score-mixed" : "text-score-bad"}
                         />
                       )}
-                      {game.userScore !== undefined && game.userScore > 0 && (
+                      {game.communityScore != null && (
                         <StatBar
-                          value={game.userScore}
+                          value={game.communityScore}
                           max={100}
                           label="Community Score"
-                          color={game.userScore >= 80 ? "text-score-great" : game.userScore >= 65 ? "text-score-good" : game.userScore >= 45 ? "text-score-mixed" : "text-score-bad"}
+                          color={scoreColor(game.communityScore)}
                         />
                       )}
-                      {game.igdbRating !== undefined && game.igdbRating > 0 && (
+                      {game.criticScore != null && (
                         <StatBar
-                          value={game.igdbRating}
+                          value={game.criticScore}
                           max={100}
                           label="Critic Score"
-                          color={game.igdbRating >= 80 ? "text-score-great" : game.igdbRating >= 65 ? "text-score-good" : game.igdbRating >= 45 ? "text-score-mixed" : "text-score-bad"}
+                          color={scoreColor(game.criticScore)}
                         />
                       )}
                     </div>
