@@ -40,20 +40,20 @@ describe('homepage rail cache using the installed Next.js implementation', () =>
     createRequire(import.meta.url)('next/dist/server/node-environment');
     const { fetchHeroCandidates } = await import('./homepage');
     const [fixture] = JSON.parse(readFileSync(new URL('../../../scripts/fixtures/public-games.json', import.meta.url), 'utf8'));
-    const rows = Array.from({ length: 15 }, (_, index) => ({
+    const rows = Array.from({ length: 14 }, (_, index) => ({
       ...fixture, id: String(index), steam_app_id: index + 1,
       header_image: 'https://images.igdb.com/igdb/image/upload/t_1080p/arfixture.jpg',
       slug: `sample-game-${index}`, title: `Sample Game ${index}`,
-      release_date: new Date(Date.now() - (index === 14 ? 900 : 30) * 86400000).toISOString().slice(0, 10),
+      release_date: new Date(Date.now() - (index === 13 ? 900 : 30) * 86400000).toISOString().slice(0, 10),
       release_status: 'released', current_players: 8000, players_updated_at: new Date().toISOString(),
     }));
     try {
-      state.rows = rows.slice(0, 14).map((row, index) => index < 13 ? row : { ...row, header_image: row.cover_image });
-      state.olderRows = [rows[14]];
-      expect((await fetchHeroCandidates(14)).map(game => game.slug)).toContain(rows[14].slug);
+      state.rows = rows.slice(0, 13).map((row, index) => index < 12 ? row : { ...row, header_image: row.cover_image });
+      state.olderRows = [rows[13]];
+      expect((await fetchHeroCandidates(13)).map(game => game.slug)).toContain(rows[13].slug);
       expect(state.widerReads).toBe(1);
-      state.rows = rows.slice(0, 14);
-      expect(await fetchHeroCandidates(14)).toHaveLength(14);
+      state.rows = rows.slice(0, 13);
+      expect(await fetchHeroCandidates(13)).toHaveLength(13);
       expect(state.widerReads).toBe(1);
     } finally {
       state.rows = [];

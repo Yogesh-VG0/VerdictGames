@@ -63,10 +63,16 @@ async function reviewedPresentation(db, sql, target, denied) {
   const record = JSON.parse(row.detail);
   if (record.id !== row.id || record.slug !== target || record.is_adult || !isPublicContentAllowed(record)) return null;
   const patch = reviewedGameMetadata(record);
-  if (!Object.keys(patch).length) return null;
   const source = normalizedSource(await readSource(sql, row.id, true, true));
   if (!source || source.id !== row.id || source.slug !== target || source.is_adult || !isPublicContentAllowed(source)
     || migrationDigest(reviewedGameMetadata(source)) !== migrationDigest(patch)) return null;
+  // An exact, public Steam identity may receive the current presentation
+  // runtime without a metadata change or any writes to catalogue records.
+  if (!Object.keys(patch).length) {
+    const appId = Number(record.steam_app_id);
+    if (!Number.isSafeInteger(appId) || appId < 1 || Number(source.steam_app_id) !== appId ||
+        isLegacySharedSteamListing(target, appId)) return null;
+  }
   const studio = patch.developer ? developerSlug(record.developer) : undefined;
   return { record: { ...record, ...Object.fromEntries(authoritativeFields.map(key => [key, source[key]])) }, raw: row.detail,
     proof: { id: row.id, slug: target, providerId: Number(source.steam_app_id), sourceSha256: migrationDigest(source),

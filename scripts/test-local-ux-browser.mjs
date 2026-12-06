@@ -223,6 +223,16 @@ try {
         await page.clock.runFor(7200);
         assert.notEqual(await position(), paused, 'Play resumes while its control keeps focus and hover');
         assert.equal(await pause.evaluate(button => button === document.activeElement), true);
+        const art = slide.locator('img').first();
+        await art.click();
+        await play.waitFor();
+        const pausedOnSlide = await position();
+        await page.clock.runFor(7200);
+        assert.equal(await position(), pausedOnSlide, 'Clicking the slide pauses autoplay');
+        await art.click();
+        await pause.waitFor();
+        await page.clock.runFor(7200);
+        assert.notEqual(await position(), pausedOnSlide, 'Clicking the slide again resumes with the pointer still over it');
       } finally {
         await page.close();
       }

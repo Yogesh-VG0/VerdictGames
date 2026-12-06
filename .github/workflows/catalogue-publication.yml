@@ -31,7 +31,7 @@ on:
         type: string
         required: false
       presentation_slug:
-        description: Exact slug for a reviewed static presentation correction in apply mode
+        description: Exact slug for a static runtime refresh or reviewed presentation correction in apply mode
         type: string
         required: false
 
