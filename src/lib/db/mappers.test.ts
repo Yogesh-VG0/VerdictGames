@@ -28,6 +28,13 @@ it('shares the exact reviewed paid classification with compact Search cards', ()
   expect(mapGameRow({ ...row, steam_app_id: 812260 }).monetization).toBe('Free');
 });
 
+it('preserves verified platform corrections when normalizing compact and detail records', () => {
+  const row = makeGameRow({ id: 'f0ae279f-169c-4672-bed0-46f9ed222d88', slug: 'apex-legends',
+    steam_app_id: 1172470, platforms: ['PC', 'macOS', 'Nintendo Switch'] });
+  expect(mapGameRow(row).platforms).toEqual(['PC', 'PlayStation 4', 'PlayStation 5', 'Xbox One', 'Xbox Series X|S', 'Nintendo Switch 2']);
+  expect(mapGameRow({ ...row, steam_app_id: 812260 }).platforms).toEqual(row.platforms);
+});
+
 /** Minimal valid GameRow factory for testing */
 function makeGameRow(overrides: Partial<GameRow> = {}): GameRow {
   return {

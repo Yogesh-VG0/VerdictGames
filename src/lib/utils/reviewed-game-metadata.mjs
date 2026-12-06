@@ -41,6 +41,13 @@ const reviewedPaidApps = new Map([
   ['snapshot', [204220, 19601, 'de37a457-5e50-42de-b88b-959627c06a5a']],
 ]);
 export const reviewedPaidIds = [...reviewedPaidApps.values()].map(([, , id]) => id).concat('6c5af75f-ed1f-443e-9984-0627cad5849d');
+// These exact base-game storefronts still require a purchase. The stored
+// entitlement can be true for an old temporary promotion.
+const reviewedExpiredFreeOffers = new Map([
+  ['ark-survival-evolved', [346110, '73008421-0154-4f24-93f4-20aa9b09662b']],
+  ['arc-raiders', [1808500, '47532645-a196-4a69-b1ef-d252d0d59285']],
+]);
+export const reviewedExpiredFreeIds = [...reviewedExpiredFreeOffers.values()].map(([, id]) => id);
 const reviewedFreeApps = new Map([
   ['clash-of-clans', [1448, 5589, '50627c5e-72b1-403f-86ec-a92f62cb3201']],
   ['clash-royale', [415, 15707, '770fddbf-d17a-40de-bec1-1ae7e68842f9']],
@@ -64,6 +71,9 @@ export const reviewedPlatformGames = [
 export function reviewedGameMetadata(row) {
   const platformEvidence = reviewedPlatformGames.find(game => row.id === game.id && row.slug === game.slug && row.steam_app_id === game.app);
   if (platformEvidence) return { platforms: platformEvidence.platforms };
+  const expiredOffer = reviewedExpiredFreeOffers.get(row.slug);
+  if (expiredOffer && row.steam_app_id === expiredOffer[0] && row.id === expiredOffer[1] &&
+    (row.monetization === 'Free' || row.monetization === 'Paid')) return { is_free: false, monetization: 'Paid' };
   const paid = reviewedPaidApps.get(row.slug);
   if (paid && row.steam_app_id === paid[0] && (row.rawg_id === undefined || row.rawg_id === paid[1]) && row.id === paid[2] && row.is_free === false &&
     (row.monetization === 'Free' || row.monetization === 'Paid')) return { is_free: false, monetization: 'Paid' };

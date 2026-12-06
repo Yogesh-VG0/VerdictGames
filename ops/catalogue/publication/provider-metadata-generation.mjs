@@ -416,8 +416,11 @@ async function releaseIndexRow(db, id) {
 }
 
 async function hasSearchFacet(db, ordinal, key) {
-  return Boolean(await db.prepare('SELECT 1 AS found FROM search_text WHERE rowid=? AND search_text MATCH ?')
-    .bind(ordinal, 'facets : "' + key + '"').first());
+  // D1 can return an unrelated FTS hit when rowid and MATCH are pushed into
+  // the virtual table together. Evaluate the ordinal on the returned rows.
+  const match = await db.prepare('SELECT rowid AS ordinal FROM search_text WHERE search_text MATCH ? AND +rowid=? LIMIT 1')
+    .bind('facets : "' + key + '"', ordinal).first();
+  return match?.ordinal === ordinal;
 }
 
 async function verifyReleaseYear(db, refresh) {

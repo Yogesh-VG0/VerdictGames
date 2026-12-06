@@ -154,6 +154,10 @@ test('a signed platform correction updates only the exact game and removes retir
   const search = createSearchSource([detail]);
   database.prepare(searchSourceInsert.source).run(...search.source[0]);
   database.prepare(searchSourceInsert.texts).run(...search.texts[0]);
+  // A different game legitimately matches the retired token. Verification must
+  // accept its presence elsewhere in the same D1 full-text index.
+  const otherOrdinal = search.texts[0][0] + 1;
+  database.prepare(searchSourceInsert.texts).run(otherOrdinal, 'another game', '', '', '|p:macOS|', '');
   const sql = { begin: async (_, read) => read(Object.assign(async () => [detail], { unsafe: () => ({ simple: async () => {} }) })) };
   const baseline = { 'game/apex-legends.html': '1'.repeat(64), 'sitemap-catalogue.xml': '2'.repeat(64) };
   const active = { generation: '4'.repeat(64), assetSha256: migrationDigest(baseline), projectionSha256: '5'.repeat(64),
@@ -169,7 +173,8 @@ test('a signed platform correction updates only the exact game and removes retir
   assert.deepEqual(JSON.parse(database.prepare('SELECT detail FROM game').get().detail), { ...detail, platforms: reviewed.platforms });
   const matches = token => Boolean(database.prepare('SELECT rowid FROM search_text WHERE search_text MATCH ?').get(token));
   assert.ok(matches('title : "apex" AND facets : "|p:Nintendo%20Switch%202|" AND facets : "|m:Free|"'));
-  assert.equal(matches('facets : "|p:macOS|"'), false);
+  assert.equal(matches('title : "apex" AND facets : "|p:macOS|"'), false);
+  assert.ok(matches('title : "another game" AND facets : "|p:macOS|"'));
 });
 
 test('a reviewed base-game price correction preserves identity, text and Browse eligibility', async t => {
