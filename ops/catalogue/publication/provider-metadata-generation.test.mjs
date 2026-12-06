@@ -139,6 +139,31 @@ test('publishes a reviewed visual correction without mutating authoritative cata
   await assert.rejects(verifyMetadataReceipt(fixture.d1, sql, candidate, () => now), /authoritative record changed/);
 });
 
+test('a runtime-only refresh needs matching public Steam identity and leaves catalogue records alone', async t => {
+  const now = Date.parse('2026-12-07T00:00:00Z');
+  const detail = { ...old, steam_app_id: 2694490, user_score: 91 };
+  const fixture = sqliteFixture(detail, now);
+  t.after(() => fixture.sql.close());
+  let authoritative = { ...detail };
+  const sql = { begin: async (_, read) => read(Object.assign(async () => [authoritative], { unsafe: () => ({ simple: async () => {} }) })) };
+  const baseline = { [`game/${detail.slug}.html`]: '1'.repeat(64), 'sitemap-catalogue.xml': '2'.repeat(64) };
+  const active = { generation: '4'.repeat(64), assetSha256: migrationDigest(baseline), projectionSha256: '5'.repeat(64),
+    sitemapSha256: baseline['sitemap-catalogue.xml'], routingVersion: 'dpl_fixture', expiresAt: now + 86_400_000, epoch: 1 };
+  const state = { epoch: 1, pending: 0, denied: [] };
+  const args = { db: fixture.d1, sql, active, state, now, presentationSlug: detail.slug };
+  const { refresh } = await findProviderMetadata(args);
+  assert.deepEqual(refresh.patch, {});
+  const { plan, release } = bindMetadataAssets({ active, refresh, baseline, state,
+    hashes: { ...baseline, [`game/${detail.slug}.html`]: '3'.repeat(64) } });
+  const candidate = { active, successor: release, plan, denied: [], canaries: { changedDocuments: plan.manifest.providerMetadata.documents } };
+  await applyMetadataReceipt(fixture.d1, sql, candidate, () => assert.fail('A runtime-only release must not write catalogue records'), () => now);
+  assert.deepEqual(JSON.parse(fixture.sql.prepare('SELECT detail FROM game').get().detail), detail);
+  assert.equal(await findProviderMetadata({ ...args, state: { ...state, denied: [detail.id] } }), null);
+  authoritative = { ...detail, steam_app_id: 730 };
+  assert.equal(await findProviderMetadata(args), null);
+  await assert.rejects(verifyMetadataReceipt(fixture.d1, sql, candidate, () => now), /authoritative record changed/);
+});
+
 test('a signed platform correction updates only the exact game and removes retired Search and Browse facets', async t => {
   const now = Date.parse('2026-12-06T00:00:00Z');
   const reviewed = reviewedPlatformGames[0];

@@ -216,6 +216,16 @@ button, a, summary { -webkit-tap-highlight-color: transparent; }
   to { opacity: 1; }
 }
 
+@keyframes hero-art-in {
+  from { opacity: .72; }
+  to { opacity: 1; }
+}
+
+@keyframes hero-copy-in {
+  from { opacity: .64; transform: translateY(4px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
 @keyframes slide-in-right {
   from {
     opacity: 0;
