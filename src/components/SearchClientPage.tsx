@@ -221,7 +221,7 @@ function SearchClientPageContent({
   );
   const shouldUseInitialGamesData = browseTab === "games" && searchApiPath === initialSearchApiPath;
 
-  const { data, error, isError, isLoading, isFetching } = useQuery({
+  const { data, error, isError, isLoading, isFetching, refetch } = useQuery({
     queryKey: ["search", searchApiPath],
     queryFn: ({ signal }) => searchGames(filters, signal),
     enabled: browseTab === "games",
@@ -234,15 +234,6 @@ function SearchClientPageContent({
   const totalCount = data?.total ?? 0;
   const hasMore = data?.hasMore ?? false;
   const totalPages = Math.ceil(totalCount / (data?.pageSize ?? 25));
-
-  const resetFilters = useCallback(() => {
-    setPlatform("All");
-    setGenre("");
-    setYear("");
-    setMonetization("All");
-    setSort("relevance");
-    setPage(1);
-  }, []);
 
   const { data: dealsData, isLoading: dealsLoading, isError: dealsError, refetch: retryDeals } = useQuery({
     queryKey: ["gx-deals-browse"],
@@ -767,13 +758,15 @@ function SearchClientPageContent({
               <p className="text-sm text-secondary max-w-md mx-auto">
                 We couldn&apos;t load this game list right now. Please try again in a moment.
               </p>
-              <button
-                onClick={() => window.location.reload()}
-                className={RESET_FILTERS_BUTTON_CLASS}
-              >
-                <RotateCcw className="w-4 h-4" />
-                Retry
-              </button>
+              <div className="flex flex-wrap justify-center gap-3">
+                <button type="button" onClick={() => void refetch()} disabled={isFetching} className={RESET_FILTERS_BUTTON_CLASS}>
+                  <RotateCcw className="w-4 h-4" />
+                  {isFetching ? "Retrying…" : "Retry"}
+                </button>
+                {page > 1 && (
+                  <button type="button" onClick={() => setPage(1)} className={RESET_FILTERS_BUTTON_CLASS}>Go to first page</button>
+                )}
+              </div>
             </motion.div>
           ) : !isLoading ? (
             <motion.div

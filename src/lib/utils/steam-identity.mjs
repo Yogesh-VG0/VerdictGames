@@ -6,6 +6,8 @@ const sharedSteamListings = new Map([
   ['forza-motorsport-2005', 2440510], ['grid-2008', 703860],
   ['lost-judgment', 2058180], ['need-for-speed-most-wanted', 1262560],
   ['silent-hill-2-2001', 2124490],
+  // QC Games' 2019 Early Access app is unrelated to the mixed legacy row.
+  ['breach', 421650],
 ]);
 
 export const legacySharedSteamKeys = [...sharedSteamListings].map(([slug, appId]) => `${slug}:${appId}`);
