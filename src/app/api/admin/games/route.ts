@@ -118,7 +118,7 @@ export async function GET(request: NextRequest) {
       case "featured":
         {
           const homepage = await fetchHomepageData();
-          homepageSectionIds = homepage.hero.filter((game) => game.coverImage).slice(0, 6).map((game) => game.id);
+          homepageSectionIds = homepage.hero.filter((game) => game.headerImage).map((game) => game.id);
           if (homepageSectionIds.length === 0) {
             return jsonOk({ games: [], total: 0, page, pageSize: limit });
           }
