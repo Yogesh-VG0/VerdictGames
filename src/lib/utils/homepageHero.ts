@@ -30,6 +30,8 @@ const reviewedSummaries = new Map([
   ['counter-strike-2', { appId: 730, text: 'Competitive team shooters meet round-by-round tactics in Valve’s current Counter-Strike release.' }],
   ['grounded', { appId: 962130, text: 'Shrunk to the size of an ant, explore the backyard, build shelter, and survive giant insects alone or in co-op.' }],
   ['balatro', { appId: 2379780, text: 'Build a deck around poker hands, then combine Jokers and upgrades to change the rules of each run.' }],
+  ['hades-ii', { appId: 1145350, text: 'As Melinoë, wield the magic of Olympus and fight through the Underworld to confront the Titan of Time.' }],
+  ['hollow-knight-silksong', { appId: 1030300, text: 'Guide Hornet through the haunted kingdom of Pharloom, mastering swift combat and uncovering what lies at its summit.' }],
 ]);
 
 export function hasRecentHeroActivity(row: Pick<GameRow, 'players_updated_at'>, now = Date.now()) {

@@ -52,7 +52,7 @@ describe('homepage discovery cache admission', () => {
     const result = await read();
     expect(result).toMatchObject({
       fetchedAt, degraded: false,
-      data: [{ name: 'Discovered Game', earlyAccess: true, releaseWindow: 'Mar 2027' }, { name: 'Provider Game', earlyAccess: false, added: 30, toplay: 7 }],
+      data: [{ name: 'Provider Game', earlyAccess: false, added: 30, toplay: 7 }, { name: 'Discovered Game', earlyAccess: true, releaseWindow: 'Mar 2027' }],
     });
     expect(await read()).toEqual(result);
     expect(state.load).toHaveBeenCalledTimes(1);

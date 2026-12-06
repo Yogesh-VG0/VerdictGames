@@ -14,6 +14,7 @@ import { isSteamPortraitArtwork, needsProviderPortrait } from '../../../src/lib/
 import { createSearchSource, searchSourceInsert } from '../database/search-source-index.mjs';
 import { reviewedGameMetadata } from '../../../src/lib/utils/reviewed-game-metadata.mjs';
 import { isLegacySharedSteamListing } from '../../../src/lib/utils/steam-identity.mjs';
+import { CANONICAL_PLATFORMS } from '../../../src/lib/utils/platform.ts';
 
 const uuid = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
 const slug = /^[a-z0-9-]{1,100}$/;
@@ -30,7 +31,7 @@ function readSource(sql, id, steam = false, presentation = false) {
       igdb_summary,wikipedia_excerpt,release_date::text,release_status,title,genres,tags,score,review_count,user_score,verdict_score,confidence,critic_score,score_source,
       rawg_metacritic,igdb_rating,is_provisional,verdict_label,verdict_summary,pros,cons
       ${steam ? tx`, steam_app_id, last_enriched_at, cover_image, is_featured_manual` : tx``}
-      ${presentation ? tx`, developer, monetization, is_free, igdb_id` : tx``} FROM public.games WHERE id=${id}::uuid`;
+      ${presentation ? tx`, developer, monetization, is_free, igdb_id, platforms` : tx``} FROM public.games WHERE id=${id}::uuid`;
     return row ?? null;
   });
 }
@@ -260,12 +261,13 @@ export async function verifyMetadataReceipt(db, sql, candidate, clock = Date.now
     assert.deepEqual(reviewed && { ...reviewed.proof, kind: 'reviewed-presentation', baseGeneration: active.generation,
       observedAt: refresh.observedAt }, refresh, 'Reviewed presentation or authoritative record changed before activation');
     const patch = Object.fromEntries(Object.entries(refresh.patch).filter(([key]) =>
-      ['monetization', 'is_free', 'release_date'].includes(key)));
+      ['monetization', 'is_free', 'release_date', 'platforms'].includes(key)));
     if (!Object.keys(patch).length) return { applied: true };
     const detail = JSON.parse(reviewed.raw);
     const next = { ...detail, ...patch };
-    if (Object.entries(patch).every(([key, value]) => detail[key] === value)) {
+    if (Object.entries(patch).every(([key, value]) => migrationDigest(detail[key] ?? null) === migrationDigest(value))) {
       if (patch.monetization) await verifyReviewedMonetization(db, refresh.id, patch.monetization);
+      if (patch.platforms) await verifyReviewedPlatforms(db, refresh.id, patch.platforms);
       return { applied: true };
     }
     return { applied: false, previous: reviewed.raw, next: JSON.stringify(next),
@@ -316,9 +318,10 @@ export async function applyMetadataReceipt(db, sql, candidate, hold, clock = Dat
   const batchSha256 = migrationDigest({ purpose: 'publish-provider-metadata', generation });
   const refresh = candidate.plan.manifest.providerMetadata.refresh;
   const { id, patch } = refresh;
-  const reindex = proof.monetizationChanged ? await reviewedMonetizationStatements(db, id, proof)
+  const reindex = patch.platforms ? await reviewedPlatformStatements(db, id, proof)
+    : proof.monetizationChanged ? await reviewedMonetizationStatements(db, id, proof)
     : changesYear(refresh) ? await releaseYearStatements(db, refresh, proof) : [];
-  const updateCards = patch.release_date || patch.cover_image || (refresh.kind === 'reviewed-presentation' && patch.monetization);
+  const updateCards = patch.release_date || patch.cover_image || patch.platforms || (refresh.kind === 'reviewed-presentation' && patch.monetization);
   const writes = reindex.length ? 256 : updateCards ? 4 : 2;
   const permit = await hold({ batchSha256, writes });
   assert.ok(permit?.batchSha256 === batchSha256 && permit.rows === writes && clock() < Math.min(permit.deadline, candidate.until),
@@ -326,7 +329,7 @@ export async function applyMetadataReceipt(db, sql, candidate, hold, clock = Dat
   const statements = [db.prepare('UPDATE game SET detail=? WHERE id=? AND detail=?').bind(proof.next, id, proof.previous)];
   if (updateCards) {
     const cardFields = JSON.stringify(Object.fromEntries(Object.entries(patch)
-      .filter(([key]) => ['cover_image', 'release_date', 'release_status', 'is_provisional', 'verdict_label', 'monetization'].includes(key))));
+      .filter(([key]) => ['cover_image', 'release_date', 'release_status', 'is_provisional', 'verdict_label', 'monetization', 'platforms'].includes(key))));
     statements.push(db.prepare("UPDATE game SET card=json_patch(card,?) WHERE id=? AND detail=?")
       .bind(cardFields, id, proof.next));
     statements.push(db.prepare(`UPDATE search_source SET evidence=json_patch(evidence,?)
@@ -338,6 +341,40 @@ export async function applyMetadataReceipt(db, sql, candidate, hold, clock = Dat
   assert.ok(results.reduce((total, result) => total + result.meta.rows_written, 0) <= writes &&
       (await verifyMetadataReceipt(db, sql, candidate, clock)).applied,
     'The certified metadata did not persist');
+}
+
+async function verifyReviewedPlatforms(db, id, platforms) {
+  const { ordinal, rank, browsable } = await releaseIndexRow(db, id);
+  const row = await db.prepare(`SELECT card->'platforms' AS card, facets->'platform' AS facets,
+      (SELECT json_group_array(key) FROM facet WHERE kind='platform' AND rank=? AND game_id=g.id) AS keys
+    FROM game g WHERE id=?`).bind(rank, id).first();
+  const expected = platforms.map(platform => platform.toLowerCase()).sort();
+  const tokens = await Promise.all(CANONICAL_PLATFORMS.map(async platform =>
+    await hasSearchFacet(db, ordinal, platformSearchToken(platform)) === platforms.includes(platform)));
+  assert.ok(row && tokens.every(Boolean) && migrationDigest(JSON.parse(row.card)) === migrationDigest(platforms)
+    && migrationDigest(JSON.parse(row.facets).sort()) === migrationDigest(expected)
+    && migrationDigest(JSON.parse(row.keys).sort()) === migrationDigest(browsable ? expected : []), 'Reviewed platform indexes differ');
+}
+
+function platformSearchToken(platform) {
+  return `|p:${encodeURIComponent(platform)}|`;
+}
+
+async function reviewedPlatformStatements(db, id, proof) {
+  const { ordinal, rank, browsable } = await releaseIndexRow(db, id);
+  const { platforms: old } = JSON.parse(proof.previous);
+  const { platforms: current } = JSON.parse(proof.next);
+  const seen = await Promise.all(old.map(platform => hasSearchFacet(db, ordinal, platformSearchToken(platform))));
+  assert.ok(seen.every(Boolean), 'The incumbent Search platform evidence changed');
+  const keys = JSON.stringify(current.map(platform => platform.toLowerCase()));
+  const guard = 'EXISTS(SELECT 1 FROM game WHERE id=? AND detail=?)';
+  return [
+    db.prepare("UPDATE game SET facets=json_set(facets,'$.platform',json(?)) WHERE id=? AND detail=?").bind(keys, id, proof.next),
+    db.prepare("DELETE FROM facet WHERE kind='platform' AND rank=? AND game_id=? AND " + guard).bind(rank, id, id, proof.next),
+    ...(browsable ? [db.prepare("INSERT INTO facet(kind,key,rank,game_id) SELECT 'platform',value,?,? FROM json_each(?) WHERE " + guard)
+      .bind(rank, id, keys, id, proof.next)] : []),
+    ...await searchTextReplacement(db, id, ordinal, proof, guard),
+  ];
 }
 
 async function verifyReviewedMonetization(db, id, monetization) {
@@ -402,16 +439,7 @@ async function releaseYearStatements(db, refresh, proof) {
   const { id, patch, previousYear } = refresh;
   const { ordinal, rank, browsable } = await releaseIndexRow(db, id);
   const year = patch.release_date.slice(0, 4);
-  const [android, ios] = await Promise.all(['Android', 'iOS'].map(platform => hasSearchFacet(db, ordinal, '|mobile:' + platform + '|')));
   assert.ok(!previousYear || await hasSearchFacet(db, ordinal, '|y:' + previousYear + '|'), 'The incumbent Search year changed');
-  const mobile = [android && '|mobile:Android|', ios && '|mobile:iOS|'].filter(Boolean);
-  const text = record => {
-    const row = createSearchSource([record], undefined, [[id, ordinal]]).texts[0];
-    row[4] = [row[4], ...mobile].filter(Boolean).join(' ');
-    return row;
-  };
-  const oldText = text(JSON.parse(proof.previous));
-  const newText = text(JSON.parse(proof.next));
   const guard = 'EXISTS(SELECT 1 FROM game WHERE id=? AND detail=?)';
   return [
     db.prepare("UPDATE game SET facets=json_set(facets,'$.year',json(?)) WHERE id=? AND detail=?")
@@ -420,6 +448,21 @@ async function releaseYearStatements(db, refresh, proof) {
       .bind(rank, id, id, proof.next),
     ...(browsable ? [db.prepare("INSERT INTO facet(kind,key,rank,game_id) SELECT 'year',?,?,? WHERE " + guard)
       .bind(year, rank, id, id, proof.next)] : []),
+    ...await searchTextReplacement(db, id, ordinal, proof, guard),
+  ];
+}
+
+async function searchTextReplacement(db, id, ordinal, proof, guard) {
+  const [android, ios] = await Promise.all(['Android', 'iOS'].map(platform => hasSearchFacet(db, ordinal, '|mobile:' + platform + '|')));
+  const mobile = [android && '|mobile:Android|', ios && '|mobile:iOS|'].filter(Boolean);
+  const text = record => {
+    const row = createSearchSource([record], undefined, [[id, ordinal]]).texts[0];
+    row[4] = [row[4], ...mobile].filter(Boolean).join(' ');
+    return row;
+  };
+  const oldText = text(JSON.parse(proof.previous));
+  const newText = text(JSON.parse(proof.next));
+  return [
     db.prepare("INSERT INTO search_text(search_text,rowid,title,developer,publisher,facets,shorts) SELECT 'delete',?,?,?,?,?,? WHERE " + guard)
       .bind(...oldText, id, proof.next),
     db.prepare(searchSourceInsert.texts.replace('VALUES (?,?,?,?,?,?)', 'SELECT ?,?,?,?,?,? WHERE ' + guard))

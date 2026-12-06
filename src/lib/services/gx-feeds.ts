@@ -1,5 +1,5 @@
 import { unstable_cache } from "next/cache";
-import { boundedHomepageRead } from "@/lib/services/homepage-budget";
+import { boundedHomepageRead, homepageSignal } from "@/lib/services/homepage-budget";
 import {
   getGXDeals,
   getGXFreeToPlay,
@@ -16,6 +16,8 @@ import { isPublicSafeGame } from "@/lib/utils/publicSafety";
 import { readGXEntitlement, readGXOffer } from '@/lib/utils/gx-offers';
 import { hasUnreleasedStatus } from '@/lib/utils/release-status';
 import { reviewedGameMetadata } from '@/lib/utils/reviewed-game-metadata.mjs';
+import { isPrimaryDiscoveryGame } from '@/lib/utils/discovery';
+import { isLegacySharedSteamListing } from '@/lib/utils/steam-identity.mjs';
 
 export const GX_FEEDS_REVALIDATE_SECONDS = 300;
 export const GX_FEEDS_API_CACHE_CONTROL = "s-maxage=300, stale-while-revalidate=3600";
@@ -108,7 +110,8 @@ function mapFreeGameEntry(entry: GXGameListEntry, matchedGamesBySlug: Map<string
   const candidate = sourceSlug ? matchedGamesBySlug.get(sourceSlug) : undefined;
   const matchedGame = candidate?.title && titlesMatch(candidate.title, entry.game.title) ? candidate : undefined;
   const promotion = [entry.game.title, entry.tag?.name, entry.subTag?.name, entry.cta?.label].join(' ');
-  if (!matchedGame?.free || /\b(?:demo|trial|free weekend|playtest|closed beta|register|sign up|pre.order|soundtrack|dlc)\b/i.test(promotion)) return null;
+  if (!matchedGame?.free || !matchedGame.steamAppId || isLegacySharedSteamListing(matchedGame.slug, matchedGame.steamAppId)
+    || /\b(?:demo|trial|free weekend|playtest|closed beta|register|sign up|pre.order|soundtrack|dlc)\b/i.test(promotion)) return null;
 
   return {
     id: entry.id,
@@ -143,29 +146,33 @@ async function loadGXFreeToPlayUncached(): Promise<GXFreeGame[]> {
     raw.map((entry) => entry.game.slug ?? ""), true,
   );
 
-  const curated = raw.map((entry) => mapFreeGameEntry(entry, matchedGamesBySlug)).filter(entry => entry !== null);
-  if (curated.length >= 12) return curated;
-  // Fill from the same certified Browse index instead of promoting unmatched
-  // advertisements. Each card still needs a current, exact public Steam row.
-  const { readAuthoritativePreparedBrowse } = await import('./search');
-  const saved = await readAuthoritativePreparedBrowse({
-    sort: 'relevance', monetization: 'Free', query: '', genre: '', platform: 'All', year: '', page: 1,
-  });
-  const seen = new Set(curated.map(game => game.gameSlug));
-  const today = new Date().toISOString().slice(0, 10);
-  for (const game of saved?.items ?? []) {
-    if (seen.has(game.slug) || !game.isFree || !game.steamAppId || !game.releaseDate || game.releaseDate > today ||
-      game.isProvisional || ['upcoming', 'tba', 'withdrawn', 'cancelled'].includes(game.releaseStatus ?? '') ||
-      /\b(?:demo|soundtrack|playtest|free trial)\s*$/i.test(game.title)) continue;
-    seen.add(game.slug);
-    curated.push({
-      id: game.id, title: game.title, cover: game.coverImage ?? null, gameSlug: game.slug,
-      url: `https://store.steampowered.com/app/${game.steamAppId}/`, ctaLabel: 'Play on Steam',
-      genres: game.genres, platforms: game.platforms,
-    });
+  const curated = new Map<string, GXFreeGame>();
+  for (const entry of raw) {
+    const game = mapFreeGameEntry(entry, matchedGamesBySlug);
+    if (game?.url && !curated.has(game.url)) curated.set(game.url, game);
   }
-  if (!curated.length && source === 'empty') throw new Error("Free-to-play feed temporarily unavailable");
-  return curated;
+  if (curated.size >= 20) return [...curated.values()].slice(0, 20);
+  const today = new Date().toISOString().slice(0, 10);
+  // This cached, bounded shortlist uses exact Steam entitlements already
+  // recorded by ingestion. No storefront requests run per visitor.
+  const fallback = await getPublicSupabase().from('games')
+    .select('id,slug,title,description,genres,tags,cover_image,platforms,steam_app_id,release_status,is_provisional')
+    .eq('is_free', true).eq('monetization', 'Free').not('steam_app_id', 'is', null)
+    .not('cover_image', 'is', null).neq('cover_image', '').lte('release_date', today).gte('steam_total_count', 1000)
+    .order('steam_total_count', { ascending: false }).order('id').limit(32)
+    .abortSignal(homepageSignal(AbortSignal.timeout(1900)));
+  for (const row of fallback.data ?? []) {
+    if (curated.size >= 20) break;
+    if (!row.steam_app_id || row.is_provisional || hasUnreleasedStatus(row) || !isPublicSafeGame(row)
+      || !isPrimaryDiscoveryGame(row) || isLegacySharedSteamListing(row.slug, row.steam_app_id)) continue;
+    const url = `https://store.steampowered.com/app/${row.steam_app_id}/`;
+    if (curated.has(url)) continue;
+    const game = { ...row, ...reviewedGameMetadata(row) };
+    curated.set(url, { id: row.id, title: row.title, cover: row.cover_image, gameSlug: row.slug,
+      url, ctaLabel: 'Play on Steam', genres: row.genres ?? [], platforms: game.platforms ?? [] });
+  }
+  if (!curated.size && (source === 'empty' || fallback.error)) throw new Error("Free-to-play feed temporarily unavailable");
+  return [...curated.values()];
 }
 
 async function loadGXTopGamesUncached(): Promise<GXTopGame[]> {
@@ -230,7 +237,7 @@ export async function loadHomepageDeals(): Promise<GXDeal[]> {
 
 export const loadGXFreeToPlay = unstable_cache(
   async () => boundedHomepageRead(8000, loadGXFreeToPlayUncached),
-  ["gx-feeds-v3", "verified-free-to-play"],
+  ["gx-feeds-v4", "verified-free-to-play"],
   { revalidate: GX_FEEDS_REVALIDATE_SECONDS }
 );
 

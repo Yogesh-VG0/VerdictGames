@@ -26,6 +26,14 @@ const reviewedArtwork = {
     igdbId: 251833, steamAppId: 2379780, url: steamPromo(2379780),
     credit: 'LocalThunk promotional artwork via Steam', sourceUrl: 'https://store.steampowered.com/app/2379780/',
   },
+  'hades-ii': {
+    igdbId: 228525, steamAppId: 1145350, url: steamPromo(1145350), mobileFocalPoint: 'right',
+    credit: 'Supergiant Games promotional artwork via Steam', sourceUrl: 'https://store.steampowered.com/app/1145350/',
+  },
+  'hollow-knight-silksong': {
+    igdbId: 115289, steamAppId: 1030300, url: steamPromo(1030300),
+    credit: 'Team Cherry promotional artwork via Steam', sourceUrl: 'https://store.steampowered.com/app/1030300/',
+  },
 };
 
 function imageUrl(value) {

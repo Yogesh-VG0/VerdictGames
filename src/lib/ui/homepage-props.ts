@@ -1,7 +1,7 @@
 import type { Game, GameCardData } from "@/lib/types";
 
 export type SpotlightGame = Pick<Game,
-  "id" | "slug" | "title" | "headerImage" | "heroArtworkFallback" | "heroArtworkMobileFocalPoint" |
+  "id" | "slug" | "title" | "coverImage" | "headerImage" | "heroArtworkFallback" | "heroArtworkMobileFocalPoint" |
   "description" | "verdictSummary" | "score" | "confidence" | "verdictLabel" | "releaseStatus" | "steamAppId" |
   "releaseDate" | "releaseTiming" | "originalEarlyAccessDay" | "isProvisional" | "platforms" | "genres" | "hltbMain" | "trailerUrl" |
   "currentPlayers" | "playersUpdatedAt" | "spotlightReason" | "isFeaturedManual" | "featured" |
@@ -19,11 +19,11 @@ export function toHomepageCard(game: Game): GameCardData {
 }
 
 export function toSpotlightGame(game: Game): SpotlightGame {
-  const { id, slug, title, headerImage, heroArtworkFallback, heroArtworkMobileFocalPoint, description,
+  const { id, slug, title, coverImage, headerImage, heroArtworkFallback, heroArtworkMobileFocalPoint, description,
     verdictSummary, score, confidence, verdictLabel, releaseStatus, releaseDate, releaseTiming, originalEarlyAccessDay, isProvisional,
     platforms, genres, hltbMain, trailerUrl, currentPlayers, playersUpdatedAt, spotlightReason,
     isFeaturedManual, featured, priceCurrent, priceLowest, isFree, steamAppId } = game;
-  return { id, slug, title, headerImage, heroArtworkFallback, heroArtworkMobileFocalPoint, description,
+  return { id, slug, title, coverImage, headerImage, heroArtworkFallback, heroArtworkMobileFocalPoint, description,
     verdictSummary, score, confidence, verdictLabel, releaseStatus, releaseDate, releaseTiming, originalEarlyAccessDay, isProvisional,
     platforms, genres, hltbMain, trailerUrl, currentPlayers, playersUpdatedAt, spotlightReason,
     isFeaturedManual, featured, priceCurrent, priceLowest, isFree, steamAppId };

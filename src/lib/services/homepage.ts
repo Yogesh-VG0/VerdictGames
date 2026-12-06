@@ -377,6 +377,11 @@ function isHomepageHeroBackfillCandidate(row: GameRow): boolean {
   if (ageDays > 365 && verdictScore >= 90 && (row.confidence ?? 0) >= 0.7 &&
     (row.critic_source_count ?? 0) > 0 && (row.critic_score ?? 0) >= 85 &&
     evidenceReviewCount >= 50000) return true;
+  // Independent acclaim and exceptional review depth can establish an
+  // enduring single-player game without treating old Steam counts as fresh.
+  if (ageDays > 365 && (hasKnownFullRelease(row) || matchReviewedCatalogueRelease(row)) && verdictScore >= 88 &&
+      (row.confidence ?? 0) >= 0.85 && (row.critic_source_count ?? 0) > 0 &&
+      (row.critic_score ?? 0) >= 90 && evidenceReviewCount >= 150000) return true;
   if (!hasRecentHeroActivity(row) || currentPlayers < 2000) return false;
 
   if (ageDays <= 180) {
@@ -838,7 +843,6 @@ export async function fetchNewReleases(limit = 20): Promise<Game[]> {
     .gte("release_date", earliestStoredDate)
     .not("cover_image", "is", null)
     .neq("cover_image", "")
-    .neq("description", "")
     .order("release_date", { ascending: false })
     .limit(fetchLimit)) as { data: GameRow[] | null; error: unknown };
 
@@ -1069,23 +1073,28 @@ export async function fetchHomepageTopRated(limit = 20): Promise<Game[]> {
 
 export async function fetchHomepageRecommendations(limit = 20): Promise<Game[]> {
   const supabase = getPublicSupabase();
-  const fetchLimit = Math.min(240, Math.max(limit * 3, 160));
-  const { data, error } = await measureHomepagePhase('database', () => supabase
+  const today = new Date().toISOString().slice(0, 10);
+  const query = () => supabase
     .from("games")
-    .select(GAME_CARD_COLUMNS_WITH_DESC + ',franchise')
-    .lte("release_date", new Date().toISOString().slice(0, 10))
+    .select(GAME_CARD_COLUMNS_WITH_DESC + ',franchise,hltb_main')
+    .lte("release_date", today)
     .gte("score", 75)
     .gte("review_count", 75)
     .gte("confidence", 0.4)
     .not("cover_image", "is", null)
-    .neq("cover_image", "")
+    .neq("cover_image", "");
+  const { data, error } = await measureHomepagePhase('database', () => query()
     .order("verdict_score", { ascending: false, nullsFirst: false })
     .order("score", { ascending: false })
     .order("id")
-    .limit(fetchLimit)) as { data: GameRow[] | null; error: unknown };
+    .limit(150)) as { data: GameRow[] | null; error: unknown };
   if (error) throw error;
+  const discovery = await measureHomepagePhase('database', () => query()
+    .gte('verdict_score', 82).lt('verdict_score', 94).gte('review_count', 250)
+    .lte('review_count', 35_000).order('verdict_score', { ascending: false })
+    .order('release_date', { ascending: false }).order('id').limit(60));
 
-  const released = dedupePublicCanonicalRows((data ?? []).filter(row =>
+  const released = dedupePublicCanonicalRows([...(data ?? []), ...(!discovery.error ? discovery.data ?? [] : []) as unknown as GameRow[]].filter(row =>
     isSurfaceReady(row, "homepageRail") && isPublicSafeGame(row) && hasUsableCardImage(row)
     && !row.is_provisional && row.verdict_label !== "COMING SOON" && !hasUnreleasedStatus(row)
   ));
@@ -1099,7 +1108,10 @@ export async function fetchHomepageRecommendations(limit = 20): Promise<Game[]> 
     + (isHomepageRecommendationDistinctCandidate(row) ? 5 : 0)
     + (isHomepageRecommendationBackfillCandidate(row) ? 2 : 0)]));
   quality.sort((a, b) => scores.get(b.id)! - scores.get(a.id)! || a.id.localeCompare(b.id));
-  return removeRecommendationVariants(quality).slice(0, limit).map(mapGameRow);
+  // Keep some proven games beyond the most heavily reviewed group for the
+  // final diversity pass. Signed-in recommendation reads have their own pool.
+  const varied = quality.filter(row => (row.verdict_score ?? row.score) < 94 && (row.review_count ?? 0) <= 35_000);
+  return removeRecommendationVariants(prioritizeById(varied.slice(0, Math.ceil(limit / 4)), quality, limit)).map(mapGameRow);
 }
 
 /* ═══════════════════════════════════════════════════
@@ -1203,12 +1215,12 @@ function cacheHomepageRail<T>(
   return unstable_cache(refresh.bind(null), [key], sectionCacheOptions);
 }
 
-const cachedHero = cacheHomepageRail('homepage-hero-v12', 'refresh_hero', () => fetchHeroCandidates(HOMEPAGE_HERO_FETCH_TARGET));
+const cachedHero = cacheHomepageRail('homepage-hero-v13', 'refresh_hero', () => fetchHeroCandidates(HOMEPAGE_HERO_FETCH_TARGET));
 const cachedTrending = cacheHomepageRail('homepage-trending-v4', 'refresh_trending', fetchHomepageTrendingCandidates);
 export const readSharedActivityCandidates = cachedTrending;
-const cachedNewReleases = cacheHomepageRail('homepage-new-v6', 'refresh_new_releases', () => fetchNewReleases(HOMEPAGE_SECTION_FETCH_TARGET));
+const cachedNewReleases = cacheHomepageRail('homepage-new-v7', 'refresh_new_releases', () => fetchNewReleases(HOMEPAGE_SECTION_FETCH_TARGET));
 const cachedTopRated = cacheHomepageRail('homepage-top-v5', 'refresh_top_rated', () => fetchHomepageTopRated(HOMEPAGE_SECTION_FETCH_TARGET));
-const cachedRecommendations = cacheHomepageRail('homepage-recommendations-v5', 'refresh_recommendations', () => fetchHomepageRecommendations(HOMEPAGE_SECTION_FETCH_TARGET));
+const cachedRecommendations = cacheHomepageRail('homepage-recommendations-v6', 'refresh_recommendations', () => fetchHomepageRecommendations(HOMEPAGE_SECTION_FETCH_TARGET));
 
 const readHomepageData = coalesceCatalogueRead(fetchHomepageData);
 
@@ -1288,7 +1300,7 @@ export async function loadHomepageMostAnticipatedWithStatus() {
         return {
           fetchedAt: snapshot.fetchedAt,
           degraded: false,
-          data: snapshot.data.filter(game => isStillAnticipated(game, today)).slice(0, HOMEPAGE_MOST_ANTICIPATED_TARGET),
+          data: selectHomepageAnticipated(snapshot.data.filter(game => isStillAnticipated(game, today)), HOMEPAGE_MOST_ANTICIPATED_TARGET),
         };
       }
     } catch {
@@ -1296,6 +1308,17 @@ export async function loadHomepageMostAnticipatedWithStatus() {
     }
   }
   return { ...EMPTY_MOST_ANTICIPATED, degraded: true };
+}
+
+export function selectHomepageAnticipated<T extends { earlyAccess?: boolean }>(items: T[], limit: number): T[] {
+  const unreleased = items.filter(item => !item.earlyAccess);
+  const milestones = items.filter(item => item.earlyAccess);
+  const reserved = Math.min(3, milestones.length);
+  const slate = unreleased.slice(0, Math.max(0, limit - reserved));
+  for (const [index, milestone] of milestones.slice(0, reserved).entries()) {
+    slate.splice(Math.min(slate.length, 4 + index * 5), 0, milestone);
+  }
+  return [...slate, ...milestones.slice(reserved)].slice(0, limit);
 }
 
 function resolveHomepageSection<T>(result: PromiseSettledResult<T>, label: string, fallback: T): T {
@@ -1367,7 +1390,7 @@ export async function fetchHomepageData(): Promise<HomepageData> {
   const newReleaseCandidates = newReleasesRaw;
 
   // Claim in display priority. Protect the bounded popularity pool from reuse by Top Rated.
-  const hero = claim(heroRaw, HOMEPAGE_HERO_TARGET, "hero");
+  const hero = rotateHomepageOpening(claim(heroRaw, HOMEPAGE_HERO_TARGET, "hero"));
   // The activity preview follows Browse order even when a qualifying game
   // also has a separate reason to appear in the hero.
   const trending = trendingCandidates.slice(0, HOMEPAGE_RAIL_TARGET);
@@ -1380,13 +1403,24 @@ export async function fetchHomepageData(): Promise<HomepageData> {
   const newReleases = claim(newReleaseCandidates, HOMEPAGE_RAIL_TARGET, "newReleases")
     .sort((a, b) => b.releaseDate.localeCompare(a.releaseDate));
   const exclusiveRecommendations = recsRaw.filter(game => !wasClaimed(game));
-  const recommendationRanks = new Map(recsRaw.map((game, index) => [game.id, -index / 2]));
+  const recommendationRanks = new Map(recsRaw.map((game, index) => [game.id, -index / 8]));
   const rankedRecommendations = diversifyRecommendations(exclusiveRecommendations, HOMEPAGE_RAIL_TARGET,
-    game => recommendationRanks.get(game.id)!, game => Number(game.releaseDate.slice(0, 4)));
+    game => recommendationRanks.get(game.id)!, game => Number(game.releaseDate.slice(0, 4)), game => [
+      `audience:${game.reviewCount >= 35_000 ? 'large' : game.reviewCount >= 5_000 ? 'medium' : 'small'}`,
+      ...(game.hltbMain ? [`length:${game.hltbMain <= 8 ? 'short' : game.hltbMain <= 25 ? 'medium' : 'long'}`] : []),
+    ]);
   const recommendations = claim([...rankedRecommendations, ...recsRaw], HOMEPAGE_RAIL_TARGET, "recommendations");
 
   finishSelection();
   return admitCataloguePayload({ hero, trending, topRated, newReleases, deals: [], recommendations }, sectionResults);
+}
+
+export function rotateHomepageOpening(games: Game[], now = Date.now()): Game[] {
+  const today = new Date(now).toISOString().slice(0, 10);
+  const opening = games.filter(game => !game.isProvisional && game.releaseDate && game.releaseDate <= today).slice(0, 3);
+  if (opening.length < 2) return games;
+  const lead = opening[Math.floor(now / 86_400_000) % opening.length];
+  return [lead, ...games.filter(game => game.id !== lead.id)];
 }
 
 function prioritizeById<T extends { id: string }>(primary: T[], fallback: T[], limit: number): T[] {

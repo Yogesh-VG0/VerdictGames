@@ -21,6 +21,9 @@ interface GameCardProps {
 }
 
 function yearFromGame(game: RenderedGameCard): string | null {
+  if (game.releaseStatus === 'early-access' && /^\d{4}-\d{2}-\d{2}$/.test(game.releaseDate)) {
+    return getStableYear(game.releaseDate);
+  }
   return game.releaseTiming ? game.releaseTiming.precision === 'tba' ? null : game.releaseTiming.value.slice(0, 4)
     : getStableYear(game.releaseDate);
 }
@@ -165,6 +168,7 @@ export default function GameCard({
             <h3 className="text-base font-bold text-white leading-tight line-clamp-2 group-hover:text-accent transition-colors drop-shadow-md">
               {game.title}
             </h3>
+            {game.releaseStatus === 'early-access' && !isUnreleased(game) && <p className="text-xs font-medium text-white/80">Early Access</p>}
             {(hasRealScore(game) || game.verdictLabel === 'NOT YET RATED') && <VerdictBadge label={game.verdictLabel} size="sm" />}
             {hasRealScore(game) && game.confidence != null && game.confidence < 0.3 && <p className="text-[10px] text-white/70">Limited rating evidence</p>}
             {game.verdictSummary && (
@@ -258,7 +262,7 @@ export default function GameCard({
           </div>
 
           <div className="flex items-center gap-1 text-[10px] text-tertiary font-medium min-h-[16px]">
-            {game.genres.length > 0 ? game.genres.slice(0, 2).map((g, i) => (
+            {game.releaseStatus === 'early-access' && !isUnreleased(game) ? <span className="font-semibold text-accent">Early Access</span> : game.genres.length > 0 ? game.genres.slice(0, 2).map((g, i) => (
               <span key={g}>
                 {i > 0 && <span className="mx-0.5 opacity-40">&middot;</span>}
                 {g}

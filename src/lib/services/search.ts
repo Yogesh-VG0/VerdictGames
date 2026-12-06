@@ -17,7 +17,7 @@ import { hasUnavailableStatus } from "@/lib/utils/release-status";
 import { reviewedCatalogueReleases, reviewedPendingCatalogueReleases } from './reviewed-catalogue-releases';
 import { applyPublishedIgdb, readEdgePreparedBrowse, usesEdgePreparedBrowse } from './edge-prepared-browse';
 import { selectHomepagePopularity } from './homepage-popularity';
-import { reviewedPaidIds } from '@/lib/utils/reviewed-game-metadata.mjs';
+import { reviewedPaidIds, reviewedPlatformGames } from '@/lib/utils/reviewed-game-metadata.mjs';
 
 export { getBrowseTopRatedScore, isBrowseTopRatedEligible } from "@/lib/services/catalogue-discovery-ranking";
 
@@ -136,10 +136,17 @@ function createSearchQueryFactory(state: SearchGamesState, filterOnly = false) {
         }
       } else {
         const family = platformFamilies[resolvedPlatform];
-        if (family) {
-          query = query.or(family.map((candidate) => `platforms.cs.{${candidate}}`).join(","));
+        const platforms = family ?? [resolvedPlatform];
+        const changed = reviewedPlatformGames.filter(game =>
+          platforms.some(value => game.platforms.includes(value)) !== platforms.some(value => game.previous.includes(value)));
+        const match = platforms.map(candidate => `platforms.cs.{${candidate}}`).join(',');
+        if (changed.length) {
+          const admitted = changed.filter(game => platforms.some(value => game.platforms.includes(value))).map(game => game.id);
+          query = query.or(`and(or(${match}),id.not.in.(${changed.map(game => game.id).join(',')}))${admitted.length ? `,id.in.(${admitted.join(',')})` : ''}`);
+        } else if (family) {
+          query = query.or(match);
         } else {
-          query = query.contains("platforms", [resolvedPlatform]);
+          query = query.contains('platforms', [resolvedPlatform]);
         }
       }
     }

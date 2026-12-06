@@ -2,6 +2,7 @@ import {beforeEach,describe,expect,it,vi} from 'vitest';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import HeroCarousel from '@/components/HeroCarousel';
+import { createHomepageSlots } from './homepage-slots';
 const state=vi.hoisted(()=>({responses:[] as unknown[],discovery:[] as unknown[]}));
 vi.mock('@/lib/services/upcoming-snapshot',()=>({readCachedUpcomingSnapshot:async()=>({results:state.discovery})}));
 vi.mock('@/lib/services/community-ranking',()=>({readHomepageReleaseRanking:async()=>null}));
@@ -12,7 +13,7 @@ vi.mock('@/lib/supabase/public',()=>({getPublicSupabase:()=>({from:()=>{
   chain.then=(resolve:(value:unknown)=>unknown,reject:(error:unknown)=>unknown)=>Promise.resolve(state.responses.shift()).then(resolve,reject);
   return chain;
 }})}));
-import {fetchHomepageTrendingCandidates,fetchNewReleases,fetchHeroCandidates,fetchHomepageTopRated} from './homepage';
+import {fetchHomepageTrendingCandidates,fetchNewReleases,fetchHeroCandidates,fetchHomepageTopRated,rotateHomepageOpening} from './homepage';
 describe('homepage trending read failures',()=>{
  beforeEach(()=>{state.responses=[];state.discovery=[]});
  it('refills one preferred Top Rated slot from twenty qualified rows without admitting weak or unreleased records',async()=>{
@@ -98,12 +99,22 @@ describe('homepage trending read failures',()=>{
    expect(state.responses).toHaveLength(0);
  });
  it('keeps a verified release without ratings instead of requiring a quality score',async()=>{
-  const row={id:'unrated-release',slug:'unrated-release',title:'Unrated Release',description:'A complete standalone role playing game.',
+  const row={id:'unrated-release',slug:'unrated-release',title:'Unrated Release',description:null,
    release_date:new Date(Date.now()-29*86400000).toISOString().slice(0,10),release_status:'released',
    cover_image:'https://images.igdb.com/co123.jpg',platforms:['PC'],genres:['RPG'],tags:[],score:60,verdict_score:0,
    review_count:0,steam_app_id:123,developer:'Studio',publisher:'Studio',score_source:'rawg'};
   state.responses=[{data:[row],error:null}];
-  expect(await fetchNewReleases(20)).toMatchObject([{id:'unrated-release',score:0,verdictLabel:'NOT YET RATED'}]);
+  const [game] = await fetchNewReleases(20);
+  expect(game).toMatchObject({id:'unrated-release',score:0,verdictLabel:'NOT YET RATED'});
+  const slots = createHomepageSlots();
+  slots.claim([game], 6, 'hero');
+  slots.claim([game], 20, 'trending');
+  slots.claim([game], 20, 'topRated');
+  expect(slots.claim([game, game], 20, 'newReleases')).toEqual([game]);
+  const alternate = { ...game, id: 'alternate', slug: 'alternate' };
+  const date = Date.parse(`${game.releaseDate}T00:00:00Z`);
+  expect(rotateHomepageOpening([game, alternate], date)[0].id)
+    .not.toBe(rotateHomepageOpening([game, alternate], date + 86_400_000)[0].id);
  });
  it('restores publisher-confirmed legacy records and excludes conflicting lifecycle and dates', async () => {
   const clock = vi.spyOn(Date, 'now').mockReturnValue(Date.parse('2026-11-23T13:00:00Z'));
