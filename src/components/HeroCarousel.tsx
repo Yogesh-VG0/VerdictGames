@@ -261,7 +261,12 @@ export default function HeroCarousel({ games, interval = 7000 }: { games: Spotli
         <div role="group" style={{ gridTemplateColumns: `repeat(${games.length}, minmax(0, 1fr))` }}
           className="relative order-first grid min-w-0 flex-1 touch-pan-y select-none sm:gap-1.5"
           onPointerDown={startScrub} onPointerMove={moveScrub} onPointerUp={finishScrub}
-          onPointerCancel={finishScrub} onLostPointerCapture={finishScrub}
+          onPointerCancel={finishScrub}
+          onLostPointerCapture={event => {
+            // Implicit touch capture starts on the individual button. Its
+            // bubbling loss does not end the rail's new capture.
+            if (event.target === event.currentTarget) finishScrub(event);
+          }}
           onClickCapture={event => {
             if (suppressIndicatorClick.current && event.detail !== 0) {
               suppressIndicatorClick.current = false;
