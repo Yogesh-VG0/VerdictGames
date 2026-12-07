@@ -52,16 +52,17 @@ export async function applySteamObservations(sql, updates, timestamp) {
   }
   if (!updates.length) return [];
   const ids = new Set();
-  for (const { id, players } of updates) {
-    if (!id || ids.has(id) || !Number.isInteger(players) || players < 0 || players > 2_147_483_647) {
+  for (const { id, appId, players } of updates) {
+    if (!id || ids.has(id) || !Number.isSafeInteger(appId) || appId <= 0 ||
+        !Number.isInteger(players) || players < 0 || players > 2_147_483_647) {
       throw new TypeError("Invalid Steam observation.");
     }
     ids.add(id);
   }
   return await sql`
     WITH incoming AS (
-      SELECT id::uuid, count::integer FROM
-        (VALUES ${sql(updates.map(({ id, players }) => [id, players]))}) AS batch(id, count)
+      SELECT id::uuid, app_id::bigint, count::integer FROM
+        (VALUES ${sql(updates.map(({ id, appId, players }) => [id, appId, players]))}) AS batch(id, app_id, count)
     )
     UPDATE public.games AS g
     SET current_players = incoming.count,
@@ -75,7 +76,8 @@ export async function applySteamObservations(sql, updates, timestamp) {
           ORDER BY snap.recorded_at DESC LIMIT 1
         ), 0) ELSE 0 END
     FROM incoming
-    WHERE g.id = incoming.id AND concat(g.slug, ':', g.steam_app_id) <> ALL(${legacySharedSteamKeys}::text[])
+    WHERE g.id = incoming.id AND g.steam_app_id = incoming.app_id
+      AND concat(g.slug, ':', g.steam_app_id) <> ALL(${legacySharedSteamKeys}::text[])
       AND (g.players_updated_at IS NULL OR g.players_updated_at < ${timestamp}::timestamptz)
     RETURNING g.id, g.current_players
   `;

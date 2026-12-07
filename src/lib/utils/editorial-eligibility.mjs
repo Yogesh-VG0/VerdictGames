@@ -20,7 +20,7 @@ const curatedThemeCorrections = {
   'best-horror-games': ['dispatch'],
   'best-multiplayer-experiences': ['half-life-2'],
   'best-roguelikes-roguelites': ['pac-man-championship-edition-dx'],
-  'top-open-world-adventures': ['i-am-your-beast'],
+  'top-open-world-adventures': ['i-am-your-beast', 'dishonored'],
   'essential-metroidvanias': ['antichamber', 'bloodstained-curse-of-the-moon'],
   'sci-fi-epics': ['dishonored', 'marvels-spider-man-remastered'],
   'survival-horror-essentials': ['the-walking-dead-season-1'],
