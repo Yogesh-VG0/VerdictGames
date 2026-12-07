@@ -484,7 +484,7 @@ async function run(env, allowPreparation = true) {
             const [deployed, state] = await Promise.all([cloud.readDeployment(), cloud.readLedger()]);
             return deployed === release.workerVersion && matches(state);
           } }) : await read() === 'accepted';
-        if (accepted && publishProvider && protectedProjection && !await protectedProjection()) return false;
+        if (accepted && publishProvider && protectedProjection && !await protectedProjection(2)) return false;
         if (accepted && publishProvider && kind === "generation" && candidate.plan.manifest.providerRefresh) {
           await applyProviderStaticRating(catalogue, candidate, hold);
           if (env.CATALOGUE_HOSTED_BROWSE_ENABLED === 'true') {

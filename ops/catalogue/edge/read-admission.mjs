@@ -12,7 +12,6 @@ const utcDayMs = 86_400_000;
 const boundaryMs = 120_000;
 const acceptancePermits = 24;
 const candidatePermits = 8;
-const acceptanceMinimum = 3;
 const acceptanceWindowMs = 300_000;
 const digest = /^[a-f0-9]{64}$/;
 export const admissionSchema = `CREATE TABLE IF NOT EXISTS admission (
@@ -59,14 +58,14 @@ export function reserveLane(sql, lane, expectedStart, clock = Date.now()) {
 }
 
 // Called in a synchronous storage transaction on the existing projection object.
-export function reserveProjectionAcceptance(sql, candidate, scope, start, clock = Date.now()) {
+export function reserveProjectionAcceptance(sql, candidate, scope, start, clock = Date.now(), minimum = 3) {
   const window = readWindow(clock);
   if (!digest.test(candidate ?? '') || !digest.test(scope ?? '') || !Number.isSafeInteger(start) ||
-      window?.start !== start || clock + acceptanceWindowMs >= window.deadline) return false;
+      window?.start !== start || clock + acceptanceWindowMs >= window.deadline || (minimum !== 2 && minimum !== 3)) return false;
   const { rows, requests, hold } = readLanes.projection;
   const existing = sql.exec('SELECT scope,used FROM projection_acceptance WHERE candidate=? AND day=?', candidate, start).toArray()[0];
   if (existing) {
-    return existing.scope === scope && existing.used <= candidatePermits - acceptanceMinimum &&
+    return existing.scope === scope && existing.used <= candidatePermits - minimum &&
       sql.exec("SELECT 1 FROM admission WHERE day=? AND lane='projection' AND closed=0", start).toArray().length === 1;
   }
   const count = sql.exec('SELECT count(*) AS count FROM projection_acceptance WHERE day=?', start).toArray()[0].count;
@@ -109,11 +108,11 @@ export async function reserveCatalogueRead(namespace, lane, now = Date.now()) {
   return { ok: true, deadline: window.deadline, hold, stub, start: window.start };
 }
 
-export async function requestProjectionAcceptance(namespace, operation, candidate, scope, now = Date.now()) {
+export async function requestProjectionAcceptance(namespace, operation, candidate, scope, minimum, now = Date.now()) {
   const window = readWindow(now);
   if (!window) return null;
   const stub = namespace.getByName('catalogue-r4-projection');
-  if (operation === 'reserve') return await stub.reserveAcceptance(candidate, scope, window.start) === true;
+  if (operation === 'reserve') return await stub.reserveAcceptance(candidate, scope, window.start, minimum) === true;
   const grant = await stub.spendAcceptance(candidate, scope, window.start);
   if (grant?.ok !== true || grant.start !== window.start || grant.hold !== readLanes.projection.hold ||
       Date.now() >= window.deadline) return null;

@@ -186,9 +186,11 @@ test('bounded Search, Compare and activity reject denied identities and refuse a
   published.search = new URLSearchParams({ candidate: 'e'.repeat(64), active: incumbent, successor, slug: 'hades' });
   const protectedProof = 'f'.repeat(64);
   env.CATALOGUE_PUBLICATION_PROOF = protectedProof;
-  const invoke = (method, key = protectedProof) => worker.fetch(new Request(published, {
-    method, headers: { Authorization: 'Bearer ' + key },
-  }), env);
+  const invoke = (method, key = protectedProof) => {
+    const url = new URL(published);
+    if (method === 'POST') url.searchParams.set('minimum', '3');
+    return worker.fetch(new Request(url, { method, headers: { Authorization: 'Bearer ' + key } }), env);
+  };
   assert.equal((await invoke('POST', proof)).status, 404, 'The ordinary key cannot book a publication reservation');
   assert.equal((await invoke('POST')).status, 204);
   published.searchParams.set('certificate', successor);
@@ -232,7 +234,13 @@ test('projection admission retains exhausted production holds and fits 1125 clea
     assert.equal(reserveProjectionAcceptance(sql, candidate, scope, nextDay, nextDay), true);
     assert.equal(reserveProjectionAcceptance(sql, candidate, scope, nextDay, nextDay), true, 'Retry preserves the original reservation');
     assert.equal(reserveProjectionAcceptance(sql, candidate, 'f'.repeat(64), nextDay, nextDay), false);
-    for (let i = 0; i < 8; i++) assert.equal(spendProjectionAcceptance(sql, candidate, scope, nextDay, nextDay).ok, true);
+    for (let i = 0; i < 8; i++) {
+      if (i === 6) {
+        assert.equal(reserveProjectionAcceptance(sql, candidate, scope, nextDay, nextDay, 3), false);
+        assert.equal(reserveProjectionAcceptance(sql, candidate, scope, nextDay, nextDay, 2), true);
+      }
+      assert.equal(spendProjectionAcceptance(sql, candidate, scope, nextDay, nextDay).ok, true);
+    }
     assert.equal(spendProjectionAcceptance(sql, candidate, scope, nextDay, nextDay).ok, false, 'A lost read response is still charged');
     assert.equal(reserveProjectionAcceptance(sql, candidate, scope, nextDay, nextDay), false, 'An exhausted candidate cannot preflight again');
   }

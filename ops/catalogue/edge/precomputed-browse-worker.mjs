@@ -25,8 +25,10 @@ async function publicationProjection(request, env, url) {
   const expectedCertificate = args.get('certificate');
   const slug = args.get('slug');
   const reserve = request.method === 'POST';
-  if (args.size !== (reserve ? 4 : 5) || ![candidate, active, successor].every(value => digest.test(value ?? '')) ||
-      !/^[a-z0-9-]{1,100}$/.test(slug ?? '') || (reserve ? args.has('certificate') : ![active, successor].includes(expectedCertificate))) return fail(400);
+  const minimum = args.get('minimum');
+  if (args.size !== 5 || ![candidate, active, successor].every(value => digest.test(value ?? '')) ||
+      !/^[a-z0-9-]{1,100}$/.test(slug ?? '') ||
+      (reserve ? !['2', '3'].includes(minimum) : ![active, successor].includes(expectedCertificate))) return fail(400);
   if (!env.READ_ADMISSION || !env.CATALOGUE || !env.VISIBILITY || !env.CATALOGUE_BURST || !env.CATALOGUE_CLIENT_BURST ||
       env.BROWSE_ROLLING !== '1' || env.CATALOGUE_INDEXED_LOOKUPS !== '1') return fail(503);
   try {
@@ -37,7 +39,7 @@ async function publicationProjection(request, env, url) {
     if (!burst.success || !caller.success) return fail(429);
     const hash = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(JSON.stringify([active, successor, slug])));
     const scope = Array.from(new Uint8Array(hash), byte => byte.toString(16).padStart(2, '0')).join('');
-    const grant = await requestProjectionAcceptance(env.READ_ADMISSION, reserve ? 'reserve' : 'read', candidate, scope);
+    const grant = await requestProjectionAcceptance(env.READ_ADMISSION, reserve ? 'reserve' : 'read', candidate, scope, Number(minimum));
     if (!grant) return fail(503);
     if (reserve) return fail(204);
     const lookup = { kind: 'compare', g1: slug, g2: slug, expectedCertificate };

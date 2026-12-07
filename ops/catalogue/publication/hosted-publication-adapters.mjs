@@ -243,8 +243,9 @@ export function createPublicationProjectionReservation(origin, proof, candidate,
   assert.ok([proof, candidate, active, successor].every(value => sha.test(value ?? '')));
   assert.match(slug ?? '', /^[a-z0-9-]{1,100}$/);
   const endpoint = origin + '/api/internal/publication-projection?' + new URLSearchParams({ candidate, active, successor, slug });
-  return async () => {
-    const response = await send(endpoint, {
+  return async (minimum = 3) => {
+    assert.ok(minimum === 2 || minimum === 3);
+    const response = await send(endpoint + '&minimum=' + minimum, {
       method: 'POST', redirect: 'manual', cache: 'no-store', signal: AbortSignal.timeout(6500),
       headers: { Authorization: 'Bearer ' + proof },
     });

@@ -12,8 +12,9 @@ export class CatalogueReadAdmission extends DurableObject {
     return reserveLane(this.ctx.storage.sql, lane, expectedStart);
   }
 
-  reserveAcceptance(candidate, scope, start) {
-    return this.ctx.storage.transactionSync(() => reserveProjectionAcceptance(this.ctx.storage.sql, candidate, scope, start));
+  reserveAcceptance(candidate, scope, start, minimum) {
+    return this.ctx.storage.transactionSync(() =>
+      reserveProjectionAcceptance(this.ctx.storage.sql, candidate, scope, start, Date.now(), minimum));
   }
 
   spendAcceptance(candidate, scope, start) {
