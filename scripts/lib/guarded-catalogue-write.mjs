@@ -81,7 +81,7 @@ export async function runCatalogueWrite(sql, operation, write, { transaction = t
   });
 }
 
-export async function withCatalogueReservation(operation, ids, inputs, apply) {
+export async function withCatalogueReservation(operation, ids, inputs, apply, { invocation = randomUUID(), onCommand } = {}) {
   const { CATALOGUE_SOURCE_MUTATION_ORIGIN: endpoint, CATALOGUE_SOURCE_MUTATION_MAINTENANCE_PROOF: proof,
     CATALOGUE_SOURCE_MUTATION_MAINTENANCE_ACTOR: actorId } = process.env;
   const origin = new URL(endpoint ?? "");
@@ -90,7 +90,8 @@ export async function withCatalogueReservation(operation, ids, inputs, apply) {
   const url = new URL("/internal/source/maintenance-mutation", origin);
   // A cancelled run must not suppress the same planned work in a later
   // scheduled run. Recovery within this request keeps this exact command.
-  const command = commandFor(operation, actorId, ids, inputs, randomUUID());
+  const command = commandFor(operation, actorId, ids, inputs, invocation);
+  onCommand?.(command.id);
   const expectedDigest = hash({ actor: actorId, payload: command.payloadSha256, targets: command.targets });
   const { intent } = await send(url, proof, command, "reserve");
   if (intent?.id !== command.id || intent.actor !== actorId || intent.digest !== expectedDigest) {

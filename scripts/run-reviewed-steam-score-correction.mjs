@@ -1,0 +1,83 @@
+import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
+import { pathToFileURL } from 'node:url';
+import { applySteamScoreCorrectionBatch, readSteamScoreWritePlan } from './lib/steam-score-correction-queue.mjs';
+
+const project = 'vjzsvnaswronkctazarn';
+const digest = /^[a-f0-9]{64}$/;
+const uuid = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
+
+export function readReviewedSteamRequest(env, now = Date.now()) {
+  const mode = env.STEAM_CORRECTION_MODE;
+  assert.ok(mode === 'plan' || mode === 'apply', 'Choose plan or apply');
+  const ids = (env.STEAM_CORRECTION_IDS ?? '').trim().split(/\s*,\s*/).sort();
+  assert.ok(ids.length <= 5 && ids.every(id => uuid.test(id)) && new Set(ids).size === ids.length,
+    'Supply one to five distinct catalogue game UUIDs');
+  if (mode === 'plan') return { mode, ids };
+  const approval = env.STEAM_CORRECTION_APPROVAL ?? '';
+  const hash = createHash('sha256').update(approval).digest('hex');
+  assert.ok(env.CATALOGUE_SOURCE_MUTATION_GUARD === '1' && hash === env.STEAM_CORRECTION_APPROVAL_SHA256,
+    'The exact protected approval and armed source guard are required');
+  let verified;
+  try { verified = JSON.parse(approval); }
+  catch { throw new Error('The protected approval is invalid'); }
+  assert.ok(verified?.sourceProject === project && Array.isArray(verified.gameIds)
+    && JSON.stringify([...verified.gameIds].sort()) === JSON.stringify(ids)
+    && [verified.planSha256, verified.backupSha256, verified.successorSha256, verified.recoverySha256]
+      .every(value => typeof value === 'string' && digest.test(value))
+    && Date.parse(verified.expiresAt) > now,
+  'The approval must bind the live project, exact games, current plan, verified backup and reviewed publication packages');
+  return { mode, ids, planSha256: verified.planSha256, approvalSha256: hash };
+}
+
+async function main(env) {
+  const request = readReviewedSteamRequest(env);
+  let address, config;
+  try {
+    address = new URL(env.STEAM_CORRECTION_SOURCE_URL ?? '');
+    config = JSON.parse(env.CATALOGUE_PUBLISHER_CONFIG ?? '');
+  } catch { throw new Error('The protected Steam source connection is unconfigured'); }
+  const user = decodeURIComponent(address.username);
+  const direct = address.hostname === `db.${project}.supabase.co` && user === 'postgres';
+  const pooled = address.hostname === config.sourceSessionPoolerHost
+    && address.hostname.endsWith('.pooler.supabase.com') && user === `postgres.${project}`;
+  assert.ok(config.sourceProjectRef === project && (direct || pooled)
+    && ['postgres:', 'postgresql:'].includes(address.protocol)
+    && (!address.port || address.port === '5432') && address.pathname === '/postgres'
+    && !address.hash && address.password && env.CATALOGUE_PUBLISHER_SOURCE_CA
+    && [...address.searchParams.keys()].every(key => key === 'sslmode'),
+  'Use the exact protected Verdict Games TLS source connection');
+  address.search = '';
+  const { default: postgres } = await import('postgres');
+  const sql = postgres(address.href, {
+    max: 1, prepare: false, connect_timeout: 4, idle_timeout: 2,
+    ssl: { rejectUnauthorized: true, ca: env.CATALOGUE_PUBLISHER_SOURCE_CA },
+    connection: { application_name: 'verdict-reviewed-steam-correction' },
+  });
+  try {
+    if (request.mode === 'plan') {
+      const plan = await readSteamScoreWritePlan(sql, request.ids);
+      console.log(JSON.stringify({ outcome: 'plan-read', ...plan }));
+      return;
+    }
+    const receipt = await applySteamScoreCorrectionBatch(sql, request.ids, request.planSha256, undefined, {
+      invocation: request.approvalSha256,
+      onCommand: commandId => console.log(JSON.stringify({ outcome: 'reservation-requested', commandId })),
+    });
+    assert.ok(receipt?.kind === 'steam-score-correction' && receipt.planSha256 === request.planSha256
+      && Array.isArray(receipt.games)
+      && JSON.stringify(receipt.games.map(game => game.id).sort()) === JSON.stringify(request.ids),
+    'The protected source receipt differs from the approved Steam batch');
+    console.log(JSON.stringify({ outcome: 'source-committed', planSha256: request.planSha256, applied: receipt.games.length }));
+  } finally {
+    await sql.end({ timeout: 3 });
+  }
+}
+
+if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url) {
+  try { await main(process.env); }
+  catch {
+    console.error('Reviewed Steam correction stopped. Use the protected transition journal to resolve any emitted command ID before retrying.');
+    process.exitCode = 1;
+  }
+}

@@ -1,0 +1,59 @@
+name: Reviewed Steam score correction
+
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: Read a prepared plan or apply an approved exact batch
+        type: choice
+        options: [plan, apply]
+        default: plan
+      game_ids:
+        description: One to five reviewed game UUIDs, separated by commas
+        type: string
+        required: true
+      approval_sha256:
+        description: SHA-256 of the protected approval JSON for apply mode
+        type: string
+        required: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: verdictgames-catalogue-publication-publisher
+  cancel-in-progress: false
+
+jobs:
+  correction:
+    if: >-
+      github.repository == 'Yogesh-VG0/VerdictGames' &&
+      github.ref == 'refs/heads/main' &&
+      github.actor_id == '175027490' &&
+      github.triggering_actor == github.actor &&
+      (inputs.mode == 'plan' || (inputs.mode == 'apply' && vars.CATALOGUE_REVIEWED_STEAM_CORRECTION_ENABLED == 'true'))
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    environment: catalogue-publication
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci --ignore-scripts --omit=dev
+      - run: node scripts/run-reviewed-steam-score-correction.mjs
+        env:
+          STEAM_CORRECTION_MODE: ${{ inputs.mode }}
+          STEAM_CORRECTION_IDS: ${{ inputs.game_ids }}
+          STEAM_CORRECTION_APPROVAL_SHA256: ${{ inputs.approval_sha256 }}
+          STEAM_CORRECTION_APPROVAL: ${{ inputs.mode == 'apply' && secrets.CATALOGUE_STEAM_CORRECTION_APPROVAL || '' }}
+          STEAM_CORRECTION_SOURCE_URL: ${{ secrets.CATALOGUE_STEAM_CORRECTION_SOURCE_URL }}
+          CATALOGUE_PUBLISHER_SOURCE_CA: ${{ secrets.CATALOGUE_PUBLISHER_SOURCE_CA }}
+          CATALOGUE_PUBLISHER_CONFIG: ${{ secrets.CATALOGUE_PUBLISHER_CONFIG }}
+          CATALOGUE_SOURCE_MUTATION_GUARD: ${{ inputs.mode == 'apply' && '1' || '' }}
+          CATALOGUE_SOURCE_MUTATION_ORIGIN: ${{ inputs.mode == 'apply' && vars.CATALOGUE_SOURCE_MUTATION_ORIGIN || '' }}
+          CATALOGUE_SOURCE_MUTATION_MAINTENANCE_ACTOR: ${{ inputs.mode == 'apply' && vars.CATALOGUE_SOURCE_MUTATION_MAINTENANCE_ACTOR || '' }}
+          CATALOGUE_SOURCE_MUTATION_MAINTENANCE_PROOF: ${{ inputs.mode == 'apply' && secrets.CATALOGUE_SOURCE_MUTATION_MAINTENANCE_PROOF || '' }}

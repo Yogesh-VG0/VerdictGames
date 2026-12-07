@@ -154,7 +154,7 @@ export async function readSteamScoreWritePlan(sql, requested) {
   return { ids, planSha256: migrationDigest(plan) };
 }
 
-export async function applySteamScoreCorrectionBatch(sql, requested, expectedPlan, reserve = withCatalogueReservation) {
+export async function applySteamScoreCorrectionBatch(sql, requested, expectedPlan, reserve = withCatalogueReservation, reservationOptions) {
   if (process.env.CATALOGUE_SOURCE_MUTATION_GUARD !== '1') throw new Error('Guarded catalogue writes are disabled');
   const { ids, planSha256 } = await readSteamScoreWritePlan(sql, requested);
   if (planSha256 !== expectedPlan) throw new Error('Reviewed Steam correction plan changed');
@@ -181,5 +181,5 @@ export async function applySteamScoreCorrectionBatch(sql, requested, expectedPla
       const [{ saved }] = await tx`SELECT catalogue_mutation.record_result(${intent.id},${tx.json(result)}) AS saved`;
       if (!saved) throw new Error('Steam correction source receipt was not committed');
     });
-  });
+  }, reservationOptions);
 }
