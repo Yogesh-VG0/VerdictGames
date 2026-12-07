@@ -1,7 +1,9 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
 
 type Rail = 'hero' | 'trending' | 'new_releases' | 'top_rated' | 'recommendations' | 'deals';
-type Phase = `rail_${Rail}` | `refresh_${Rail}`
+type BrowsePhase = 'browse_total' | 'browse_edge' | 'browse_cards' | 'browse_source' | 'browse_database'
+  | 'browse_provider' | 'browse_upcoming' | 'browse_activity' | 'browse_serialization';
+type Phase = `rail_${Rail}` | `refresh_${Rail}` | BrowsePhase
   | 'homepage_total' | 'rail_queue' | 'database' | 'candidate_selection' | 'candidate_hydration'
   | 'provider_snapshot' | 'provider_fetch' | 'provider_fallback' | 'serialization';
 
@@ -35,4 +37,22 @@ export async function measureHomepagePhase<T>(phase: Phase, read: () => T | Prom
   } finally {
     end();
   }
+}
+
+export const measureBrowsePhase: <T>(phase: BrowsePhase, read: () => T | PromiseLike<T>) => Promise<T> =
+  measureHomepagePhase;
+
+export function withBrowseTimings<T>(scope: 'api' | 'page', read: () => Promise<T>, attach?: (result: T, header: string) => void): Promise<T> {
+  return withHomepageTimings(async header => {
+    const start = performance.now();
+    try {
+      const result = await measureBrowsePhase('browse_total', read);
+      attach?.(result, header());
+      return result;
+    } finally {
+      if (performance.now() - start >= 1500) {
+        console.info(JSON.stringify({ event: 'slow_browse_read', scope, timing: header() }));
+      }
+    }
+  });
 }
