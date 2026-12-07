@@ -34,6 +34,12 @@ describe("isPublicSafeGame", () => {
     expect(isPublicSafeGame(game)).toBe(false);
   });
 
+  it("excludes the reviewed adult-only Steam title when providers only supply a generic warning", () => {
+    expect(isPublicSafeGame({ title: 'Fap Goddess', tags: ['Nudity'] })).toBe(false);
+    expect(isPublicSafeRawgGame({ name: 'Fap Goddess' })).toBe(false);
+    expect(isPublicSafeGame({ title: 'Goddess of Victory', tags: ['Nudity'] })).toBe(true);
+  });
+
   it("blocks games with adult description keywords", () => {
     const game = { tags: [], genres: [], description: "This game contains explicit sexual content and nudity." };
     expect(isPublicSafeGame(game)).toBe(false);
