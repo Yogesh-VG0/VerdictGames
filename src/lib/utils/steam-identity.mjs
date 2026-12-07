@@ -10,6 +10,8 @@ const sharedSteamListings = new Map([
   ['breach', 421650],
   // Lunistice by A Grumpy Fox is published on Steam as app 1701800.
   ['lunistice', 1327120],
+  // These Steam releases belong to different developers from the arcade and 8-bit originals.
+  ['marble-madness', 2963370], ['ninja', 2488180],
 ]);
 
 export const legacySharedSteamKeys = [...sharedSteamListings].map(([slug, appId]) => `${slug}:${appId}`);

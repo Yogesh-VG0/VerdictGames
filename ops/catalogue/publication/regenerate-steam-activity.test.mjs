@@ -16,6 +16,8 @@ test("selects a bounded indexed cohort and excludes withdrawals before provider 
   for (let n = 1; n <= 500; n++) insert.run(gameId(n), `game-${n}`, n, JSON.stringify(game(n)));
   insert.run(gameId(501), "lunistice", 0, JSON.stringify({ steam_app_id: 1327120 }));
   insert.run(gameId(502), "counter-strike-global-offensive", 0, JSON.stringify({ steam_app_id: 730 }));
+  insert.run(gameId(503), "marble-madness", 0, JSON.stringify({ steam_app_id: 2963370 }));
+  insert.run(gameId(504), "ninja", 0, JSON.stringify({ steam_app_id: 2488180 }));
   const binding = {
     prepare: sql => ({ bind: (...params) => () => ({ results: db.prepare(sql).all(...params) }) }),
     batch: statements => statements.map(query => query()),
@@ -25,7 +27,8 @@ test("selects a bounded indexed cohort and excludes withdrawals before provider 
   assert.equal(cohort.length, 24);
   assert.equal(cohort[0].id, gameId(3));
   assert.ok(cohort.every(row => !denied.includes(row.id)));
-  assert.ok(cohort.every(row => row.id !== gameId(501) && row.id !== gameId(502)));
+  const legacy = new Set([501, 502, 503, 504].map(gameId));
+  assert.ok(cohort.every(row => !legacy.has(row.id)));
 });
 
 test("groups exact Steam mappings, preserves confirmed zeros and skips missing evidence", async () => {
