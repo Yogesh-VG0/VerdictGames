@@ -5,6 +5,7 @@ import { applySteamScoreCorrectionBatch, readSteamScoreWritePlan } from './lib/s
 import { openHostedPublication, publicationSignature } from '../ops/catalogue/publication/hosted-publication.mjs';
 import { verifyStagedWorker } from '../ops/catalogue/publication/hosted-publication-adapters.mjs';
 import { createScopedRenewalCloudflare } from '../ops/catalogue/publication/renew-scoped-publication.mjs';
+import { migrationDigest } from '../ops/catalogue/publication/reconcile-current-data.mjs';
 
 const project = 'vjzsvnaswronkctazarn';
 const digest = /^[a-f0-9]{64}$/;
@@ -51,10 +52,14 @@ export function verifyReviewedSteamPackages(request, evidence, key, now = Date.n
   const packages = [];
   for (const [purpose, expected] of [['successor', request.successorSha256], ['recovery', request.recoverySha256]]) {
     const { id, candidate } = openHostedPublication(evidence[purpose] ?? {}, key);
-    const correction = candidate.plan?.manifest?.steamScoreCorrection;
+    const manifest = candidate.plan?.manifest;
+    const correction = manifest?.steamScoreCorrection;
     assert.ok(id === expected && candidate.kind === 'generation' && candidate.source?.projectRef === project
       && candidate.until > now && correction?.purpose === purpose && correction.planSha256 === request.planSha256
-      && JSON.stringify(correction.gameIds) === JSON.stringify(request.ids),
+      && JSON.stringify(correction.gameIds) === JSON.stringify(request.ids)
+      && candidate.plan.generation === candidate.successor.generation
+      && candidate.plan.manifestSha256 === candidate.successor.generation && migrationDigest(manifest) === candidate.successor.generation
+      && manifest.artifacts?.static === candidate.successor.assetSha256 && manifest.epoch === candidate.successor.epoch,
     'Signed publication evidence must match the exact reviewed Steam batch and its intended purpose');
     packages.push(candidate);
   }

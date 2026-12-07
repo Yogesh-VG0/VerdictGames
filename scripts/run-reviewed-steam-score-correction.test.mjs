@@ -60,13 +60,17 @@ test('apply requires independently signed recovery evidence and both exact publi
   const active = buildRelease(1);
   const next = buildRelease(2);
   const fallback = buildRelease(3);
-  const packet = (purpose, incumbent, successor) => ({
-    kind: 'generation', active: incumbent, successor, from: now - 60_000, until: now + 600_000,
-    source: { projectRef: valid.sourceProject }, denied: [], canaries: { denied: ['/game/excluded'] },
-    plan: { manifest: { steamScoreCorrection: { purpose, planSha256: valid.planSha256, gameIds: [id] } } },
-  });
+  const packet = (purpose, incumbent, release) => {
+    const manifest = { epoch: release.epoch, artifacts: { static: release.assetSha256 },
+      steamScoreCorrection: { purpose, planSha256: valid.planSha256, gameIds: [id] } };
+    const generation = migrationDigest(manifest);
+    return { kind: 'generation', active: incumbent, successor: { ...release, generation },
+      from: now - 60_000, until: now + 600_000,
+      source: { projectRef: valid.sourceProject }, denied: [], canaries: { denied: ['/game/excluded'] },
+      plan: { manifest, generation, manifestSha256: generation } };
+  };
   const successor = packet('successor', active, next);
-  const recovery = packet('recovery', next, fallback);
+  const recovery = packet('recovery', successor.successor, fallback);
   const backup = { kind: 'verdict-recovery-verified-v1', project: valid.sourceProject, archiveSha256: valid.backupSha256,
     downloadedSha256: valid.backupSha256, driveFileId: 'fixtureDriveId', restoreSha256: '2'.repeat(64),
     recoveryPoint: '2026-12-07T23:00:00Z', restoredAt: '2026-12-07T23:20:00Z', downloadedAt: '2026-12-07T23:40:00Z' };
