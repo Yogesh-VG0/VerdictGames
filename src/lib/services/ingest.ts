@@ -245,7 +245,7 @@ export async function ingestGame(options: IngestOptions): Promise<IngestResult> 
   if (hasSteamAdultOnlyDescriptor(steamAppData, steamAppId)) {
     return { success: false, gameId: null, slug: null, alreadyExisted: Boolean(existing), message: 'Steam classifies this title as adult-only.' };
   }
-  const igdbData = hasConflictingIgdbIdentity(steamAppId ?? existing?.steam_app_id, candidateIgdbData?.id) ? null : candidateIgdbData;
+  const igdbData = hasConflictingIgdbIdentity(steamAppId ?? existing?.steam_app_id, candidateIgdbData?.id, fullGame.id) ? null : candidateIgdbData;
 
   // ── Step 6: Process Steam data ──
   let steamScore: number | null = null;

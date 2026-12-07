@@ -499,7 +499,7 @@ export async function ingestGameDirect(sql, query, options = {}) {
   if (hasSteamAdultOnlyDescriptor(steamDet, steamAppId)) {
     return { success: false, message: 'Steam classifies this title as adult-only.' };
   }
-  const igdbData = hasConflictingIgdbIdentity(steamAppId ?? existing?.steam_app_id, candidateIgdbData?.id) ? null : candidateIgdbData;
+  const igdbData = hasConflictingIgdbIdentity(steamAppId ?? existing?.steam_app_id, candidateIgdbData?.id, fullGame.id) ? null : candidateIgdbData;
 
   // ── Process Steam ──
   const sScore = steamRev && validSteamReviewCounts(steamRev.total_positive, steamRev.total_reviews)

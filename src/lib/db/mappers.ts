@@ -143,7 +143,8 @@ export function mapGameRowAt(input: GameRow, observedNow: number): Game {
   // nulls. Normalize collections before lifecycle and UI code uses them.
   const strings = (value: unknown) => Array.isArray(value) ? value.filter(item => typeof item === "string") : [];
   const reviewed = reviewedGameMetadata(input);
-  const row = { ...input, ...reviewed, tags: strings(input.tags), genres: strings(input.genres),
+  const row = { ...input, ...reviewed, release_date: reviewed.reviewed_identity_release_date ?? reviewed.release_date ?? input.release_date,
+    tags: strings(input.tags), genres: strings(input.genres),
     platforms: strings(reviewed.platforms ?? input.platforms), screenshots: strings(reviewed.screenshots ?? input.screenshots),
     pros: strings(input.pros), cons: strings(input.cons), release_status: typeof input.release_status === "string" ? input.release_status : null };
   const sharedLegacy = isLegacySharedSteamListing(input.slug, input.steam_app_id);
