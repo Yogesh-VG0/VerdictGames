@@ -14,6 +14,16 @@ it('fences the unavailable Lunistice Steam mapping while leaving the verified ap
   expect(isLegacySharedSteamListing('lunistice', 1701800)).toBe(false);
 });
 
+it.each([
+  ['marble-madness', 2963370],
+  ['ninja', 2488180],
+])('removes unrelated Steam attribution for %s', (slug, appId) => {
+  const game = mapGameRow(makeGameRow({ slug, steam_app_id: appId, steam_total_count: 2, current_players: 12 }));
+  expect(game.steamAppId).toBeUndefined();
+  expect(game.steamReviewCount).toBeUndefined();
+  expect(game.currentPlayers).toBeUndefined();
+});
+
 it('does not show Judgment Steam ratings for a Lost Judgment catalogue record', () => {
   const row = makeGameRow({ slug: 'lost-judgment', steam_app_id: 2058180, steam_url: 'https://store.steampowered.com/app/2058180/',
     user_score: 94, steam_rating_label: 'Very Positive', current_players: 800, score: 89 });

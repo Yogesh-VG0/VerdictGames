@@ -90,4 +90,10 @@ describe('system collection eligibility', () => {
     expect(selectEditorialIds(['overlap', 'fresh', 'overlap'], new Map([['overlap', 5]]))).toEqual(['fresh', 'overlap']);
     expect(withVerifiedEditorialModes(['Local Co-Op'], [{ name: 'Multiplayer' }, { name: 'Unknown' }])).toEqual(['Local Co-Op', 'Multiplayer']);
   });
+
+  it('keeps Dishonored out of open-world adventures when tagged for its open-ended missions', () => {
+    const game = { ...base, title: 'Dishonored', slug: 'dishonored', tags: ['Open World', 'Story Rich'] };
+    expect(editorialExclusion('top-open-world-adventures', game, today)).toBe('reviewed thematic mismatch');
+    expect(editorialExclusion('best-story-driven-adventures', game, today)).toBeNull();
+  });
 });
