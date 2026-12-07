@@ -9,7 +9,7 @@ vi.mock('@/lib/supabase/public', () => ({
 }));
 vi.mock('@/lib/services/edge-prepared-browse', () => ({
   applyPublishedIgdb: (row: unknown) => row,
-  applyPublishedMetadata: (row: unknown) => row,
+  applyPublishedMetadata: (row: object, metadata: object | null) => ({ ...row, ...metadata }),
   readPreparedComparison: queries.proof,
   usesIndexedCatalogue: () => true,
 }));
@@ -38,12 +38,14 @@ it('reports the certificate only when both exact leased identities were accepted
 
 it('marks neither admission fallback nor a remapped identity as certified', async () => {
   queries.proof.mockResolvedValueOnce(null).mockResolvedValueOnce({
-    ids: [game1.id, 'remapped'], certificate, expiresAt: Date.now() + 60000, ratings: [null, null], metadata: [null, null],
+    ids: [game1.id, 'remapped'], certificate, expiresAt: Date.now() + 60000, ratings: [null, null],
+    metadata: [{ coverImage: 'certified portrait' }, null],
   });
   for (let index = 0; index < 2; index++) {
     const response = await GET(request());
     expect(response.status).toBe(200);
     expect(response.headers.has('x-verdict-projection-certificate')).toBe(false);
     expect(response.headers.get('cache-control')).toBe('no-store');
+    expect((await response.json()).data.game1).toEqual(game1);
   }
 });
