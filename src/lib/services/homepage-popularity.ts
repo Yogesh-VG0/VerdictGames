@@ -6,23 +6,40 @@ import { dedupePublicCanonicalRows } from "@/lib/utils/publicCanonical";
 import { isPublicSafeGame } from "@/lib/utils/publicSafety";
 import { confidenceWeightedScore, isSurfaceReady } from "@/lib/utils/quality";
 import { hasEarlyAccessSignal, hasKnownFullRelease, hasUnreleasedStatus } from "@/lib/utils/release-status";
-import { getFreshPlayerSignals, getPlayerGrowthEvidence, getPlayerGrowthRank } from "@/lib/utils/trending";
+import { getFreshPlayerSignals, getPlayerGrowthEvidence, getPlayerGrowthLabelExpiry, getPlayerGrowthRank, PLAYER_ACTIVITY_FRESH_MS } from "@/lib/utils/trending";
 import { isLegacySharedSteamListing } from "@/lib/utils/steam-identity.mjs";
 
 export const ESTABLISHED_STEAM_REVIEWS = 50_000;
 export const PLAYER_POPULARITY_MINIMUM = 750;
 export const PLAYER_MOMENTUM_LOOKBACK_MS = 7 * 86_400_000;
 
-export function getHomepagePopularityForDisplay(games: Game[], now = Date.now()): Game[] {
-  return games.filter(game => game.coverImage).slice(0, 20).flatMap(game => {
-    if (game.trendingReason !== "Trending Up" && game.trendingReason !== "Past Momentum") return [game];
-    const evidence = getPlayerGrowthEvidence({
+function qualifiesForCurrentPopularity(players: number, steamReviews: number) {
+  return players >= 4_000 || (players >= PLAYER_POPULARITY_MINIMUM && steamReviews >= 10_000);
+}
+
+export function getHomepagePopularityForDisplay(games: Game[], now = Date.now()) {
+  let expiresAt = Infinity;
+  const items = games.filter(game => game.coverImage).slice(0, 20).flatMap(game => {
+    const reason = game.trendingReason;
+    if (reason !== "Popular Now" && reason !== "Trending Up" && reason !== "Past Momentum") return [game];
+    const observedAt = game.playersUpdatedAt ?? null;
+    const observation = {
       slug: game.slug, steam_app_id: game.steamAppId,
-      players_updated_at: game.playersUpdatedAt ?? null,
+      players_updated_at: observedAt,
       current_players: game.currentPlayers ?? null, momentum: game.momentum ?? 0,
-    }, now);
-    return evidence ? [{ ...game, trendingReason: evidence === "fresh" ? "Trending Up" : "Past Momentum" }] : [];
+    };
+    if (reason === "Popular Now") {
+      if (!game.steamAppId || isLegacySharedSteamListing(game.slug, game.steamAppId) ||
+          !qualifiesForCurrentPopularity(getFreshPlayerSignals(observation, now).players, game.steamReviewCount ?? 0)) return [];
+      expiresAt = Math.min(expiresAt, Date.parse(observedAt ?? "") + PLAYER_ACTIVITY_FRESH_MS + 1);
+      return [game];
+    }
+    const evidence = getPlayerGrowthEvidence(observation, now);
+    if (!evidence) return [];
+    expiresAt = Math.min(expiresAt, getPlayerGrowthLabelExpiry(observedAt, evidence));
+    return [{ ...game, trendingReason: evidence === "fresh" ? "Trending Up" as const : "Past Momentum" as const }];
   });
+  return { items, expiresAt };
 }
 
 const reasons = ["Trending Up", "Popular Now", "Past Momentum", "Established Popularity", "Editor's Pick"] as const;
@@ -48,7 +65,7 @@ function classify(row: GameRow, now: number, today: string, stableOnly: boolean)
   if (!hasKnownFullRelease(row) && !hasEarlyAccessSignal(row) && steamReviews === 0 && !growth && players <= 0) return "release";
   if (!stableOnly && row.steam_app_id) {
     if (growth === "fresh") return { row, reason: "Trending Up", evidence: getPlayerGrowthRank(row) };
-    if (players >= 4_000 || players >= PLAYER_POPULARITY_MINIMUM && steamReviews >= 10_000) {
+    if (qualifiesForCurrentPopularity(players, steamReviews)) {
       return { row, reason: "Popular Now", evidence: players };
     }
     if (growth === "stale") return { row, reason: "Past Momentum", evidence: getPlayerGrowthRank(row) };
