@@ -7,6 +7,8 @@ import { GAME_DETAIL_SLUG_REDIRECTS } from './game-detail';
 describe('catalogue identity aliases', () => {
   it.each([['GTA', 'Grand Theft Auto'], ['gta 5', 'Grand Theft Auto V'], ['GTA IV', 'Grand Theft Auto IV'],
     ['CS2', 'Counter Strike 2'], ['cs 2', 'Counter Strike 2'], ['gta-like', 'gta-like'],
+    ['Nier Automata', 'NieR:Automata'], ['NieR:Automata', 'NieR:Automata'],
+    ['Nier Automata soundtrack', 'Nier Automata soundtrack'],
   ])('expands %s without changing unrelated search text', (query, expected) => {
     expect(expandGameSearchAlias(query)).toBe(expected);
   });
