@@ -61,8 +61,9 @@ test("hourly Steam refresh reuses recent observations and reserves slots for sta
     steam_app_id: index + 1,
     players_updated_at: index >= 54 ? "2026-12-05T15:00:00Z" : "2026-12-06T14:00:00Z",
   }));
-  const rotation = Array.from({ length: 24 }, (_, index) => ({ id: index + 73 }));
-  rotation[23].players_updated_at = "2026-12-06T14:55:00Z";
+  const rotation = Array.from({ length: 48 }, (_, index) => ({ id: index + 73, steam_app_id: index + 73 }));
+  rotation[0].steam_app_id = 55;
+  rotation[1].players_updated_at = "2026-12-06T14:55:00Z";
   const reads = [priority, [{ cursor: "example-cursor" }], rotation];
   const calls = [];
   const batch = await readLegacySteamPlayerBatch(async (parts, ...values) => {
@@ -70,10 +71,12 @@ test("hourly Steam refresh reuses recent observations and reserves slots for sta
     return reads.shift();
   }, { playersOnly: true, eventName: "workflow_dispatch", now });
   assert.equal(calls[0].at(-1), 72);
-  assert.deepEqual(calls[2].slice(1), ["example-cursor", [55, 56, 57, 58, 59, 60, 61, 62, 63, 64, 65, 66], 24]);
-  assert.equal(batch.rows.length, 35);
-  assert.equal(batch.deferred, 1);
-  assert.equal(batch.cursor, 96);
+  assert.deepEqual(calls[2].slice(1), ["example-cursor", [55, 56, 57, 58, 59, 60, 61, 62, 63, 64, 65, 66], 48]);
+  assert.equal(batch.rows.length, 36);
+  assert.equal(new Set(batch.rows.map(row => row.steam_app_id)).size, 36);
+  assert.equal(batch.deferred, 2);
+  assert.equal(batch.cursor, 98);
+  assert.ok(!batch.rows.some(row => row.id > batch.cursor));
 });
 
 test("hourly refresh skips only sufficiently recent observations and advances the scanned cursor", async () => {
