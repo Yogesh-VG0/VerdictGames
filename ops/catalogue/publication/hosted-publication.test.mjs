@@ -11,7 +11,7 @@ import { createPublicationD1, publicationCanaries, publicationSourceAddress, rea
   verifyPublicationRouting, verifyPublicationSource, verifyStagedWorker, waitForPublicationReadback } from "./hosted-publication-adapters.mjs";
 import { migrationDigest } from "./reconcile-current-data.mjs";
 import { createPublicationWriteBudget, publicationWriteBudgetSchema } from "./publication-write-budget.mjs";
-import { prepareHostedGenerationCandidate, prepareHostedPublicationArtifacts } from "./prepare-hosted-publication.mjs";
+import { enqueueHostedPublication, prepareHostedGenerationCandidate, prepareHostedPublicationArtifacts, replacementTrigger } from "./prepare-hosted-publication.mjs";
 
 const instant = Date.parse("2026-12-11T23:00:00Z");
 const denied = ["00000000-0000-4000-8000-000000000012"];
@@ -156,7 +156,7 @@ function fixture(t, kind, withWithdrawal = false) {
   let now = instant;
   const clock = () => now;
   const reserve = createPublicationWriteBudget(control, async () => ({ plan: "free", scope: "account", rowsWritten: metered,
-    utcDay: "2026-12-11", observedAt: new Date(now).toISOString() }), { clock });
+    utcDay: new Date(now).toISOString().slice(0, 10), observedAt: new Date(now).toISOString() }), { clock });
   const live = { worker: active.workerVersion, generation: active.generation, epoch: active.epoch, sends: 0,
     stateChanges: 0, readCount: 0, rejectProbe: false, failActivation: false, driftAfterPromotion: false, lostResponse: false };
   const hold = async request => {
@@ -193,9 +193,9 @@ function fixture(t, kind, withWithdrawal = false) {
       staged: { ...successor, checkedAt: instant, workerFirst: true },
       ingress: { checkedAt: instant, routingVersion: active.routingVersion, canonicalReadsPassed: true, withdrawalPathsPassed: true } };
     },
-    async verifyGeneration(_, proofs) { assert.equal(proofs.ledger.epoch, successor.epoch, "Source or visibility drift"); },
-    async verifyActivation() {
-      assert.equal((await cloud.readLedger()).epoch, successor.epoch, 'Source or visibility drift');
+    async verifyGeneration(candidate, proofs) { assert.equal(proofs.ledger.epoch, candidate.successor.epoch, "Source or visibility drift"); },
+    async verifyActivation(candidate) {
+      assert.equal((await cloud.readLedger()).epoch, candidate.successor.epoch, 'Source or visibility drift');
       if (live.failActivation) throw new Error("Fixture certificate rejected before activation");
     },
     async verifyAcceptedSource() { assert.ok(!live.sourceDrift, 'Source drift'); },
@@ -224,9 +224,89 @@ function fixture(t, kind, withWithdrawal = false) {
   } };
   const envelope = { candidate_sha256: id, body, signature };
   return { run: args => runHostedPublication({ candidate, id, envelope, control, catalogue: control, ledger, hold, cloud, evidence, clock, ...args }),
-    live, database, history, candidate, envelope, cloud, advance: time => { now += time; },
+    live, database, history, candidate, envelope, cloud, hold, control, clock, key, advance: time => { now += time; },
     setMetered: value => { metered = value; } };
 }
+
+function replacementFixture(fx, accepted = false) {
+  const prior = fx.candidate;
+  const deployment = { id: 'dddddddd-dddd-4ddd-8ddd-dddddddddddd',
+    version: 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee', createdAt: fx.clock() - 1000 };
+  fx.live.worker = deployment.version;
+  fx.history.unshift(deployment);
+  const replacement = { priorCandidate: fx.envelope.candidate_sha256,
+    claimedAt: fx.database.prepare('SELECT claim_utc FROM hosted_publication_transition').get().claim_utc,
+    ledgerGeneration: accepted ? prior.successor.generation : prior.active.generation, deployment };
+  const expiresAt = fx.clock() + 1_800_000;
+  const manifest = { ...prior.plan.manifest, epoch: prior.successor.epoch + 1, expiresAt };
+  const generation = migrationDigest(manifest);
+  const successor = { ...prior.successor, epoch: manifest.epoch, expiresAt, generation,
+    workerVersion: 'ffffffff-ffff-4fff-8fff-ffffffffffff' };
+  const candidate = { ...prior, active: accepted ? prior.successor : prior.active, replacement, successor,
+    plan: { ...prior.plan, manifest, manifestSha256: generation, generation, expectedActive: replacement.ledgerGeneration },
+    from: fx.clock() - 500, until: fx.clock() + 600_000 };
+  const id = migrationDigest(candidate);
+  const body = JSON.stringify(candidate);
+  const envelope = { body, signature: publicationSignature(body, fx.key), candidate_sha256: id };
+  openHostedPublication(envelope, fx.key);
+  fx.database.exec(replacementTrigger);
+  const visibilityDatabaseId = 'cccccccc-cccc-4ccc-8ccc-cccccccccccc';
+  fx.cloud.readVersion = async () => ({ resources: {
+    script: { etag: successor.workerContentEtag, handlers: ['fetch'] },
+    script_runtime: { assets: { raw_run_worker_first: true, serve_directly: false } },
+    bindings: [
+      ...Object.entries({ PUBLIC_CATALOGUE_GENERATION: generation, PUBLICATION_ASSET_SHA256: successor.assetSha256,
+        PUBLICATION_SITEMAP_SHA256: successor.sitemapSha256, PUBLICATION_EXPIRES_AT: String(expiresAt),
+        PUBLICATION_WORKER_FIRST: '1' }).map(([name, text]) => ({ name, text, type: 'plain_text' })),
+      { name: 'VISIBILITY', type: 'd1', id: visibilityDatabaseId }, { name: 'ASSETS', type: 'assets' },
+    ],
+  } });
+  return { candidate, id, envelope, enqueue: () => enqueueHostedPublication({ candidate, id, envelope,
+    control: fx.control, cloud: fx.cloud, hold: fx.hold, config: { visibilityDatabaseId }, now: fx.clock,
+    openPrior: envelope => openHostedPublication(envelope, fx.key),
+    verifySource: async () => { assert.ok(!fx.live.sourceDrift, 'Changed fixture source controls'); } }) };
+}
+
+test('signed withdrawal replacement atomically fences a late activation and keeps every denial', async t => {
+  const fx = fixture(t, 'generation', true);
+  fx.live.unknownActivationResponse = true;
+  await assert.rejects(fx.run(), /response unknown/);
+  fx.advance(120_100);
+  const retry = replacementFixture(fx);
+  fx.setMetered(95_000);
+  await assert.rejects(retry.enqueue(), /outside its write budget/);
+  assert.equal((await fx.cloud.readLedger()).epoch, fx.candidate.successor.epoch);
+  fx.setMetered(1_000);
+  fx.live.sourceDrift = true;
+  await assert.rejects(retry.enqueue(), /Changed fixture source controls/);
+  assert.equal((await fx.cloud.readLedger()).epoch, fx.candidate.successor.epoch);
+  fx.live.sourceDrift = false;
+  const observed = fx.history[0];
+  fx.history[0] = { ...observed, id: active.workerVersion };
+  await assert.rejects(retry.enqueue(), /Reviewed replacement deployment changed/);
+  fx.history[0] = observed;
+  assert.equal((await retry.enqueue()).outcome, 'withdrawal-replacement-queued');
+  assert.equal((await retry.enqueue()).outcome, 'already-queued');
+  assert.equal((await fx.cloud.readLedger()).manifestSha256, null);
+  assert.equal((await fx.cloud.readLedger()).epoch, retry.candidate.successor.epoch);
+  await assert.rejects(createWithdrawalLedger(fx.control).activate(fx.candidate.successor.generation,
+    fx.candidate.successor.generation, fx.candidate.successor.epoch, active.generation), /not eligible/);
+  assert.equal(fx.database.prepare("SELECT count(*) n FROM hosted_publication_transition_event WHERE event='recovered'").get().n, 1);
+  fx.live.unknownActivationResponse = false;
+  assert.equal((await fx.run(retry)).outcome, 'accepted');
+  assert.equal((await fx.cloud.readLedger()).generation, retry.candidate.successor.generation);
+  assert.equal(fx.database.prepare('SELECT count(*) n FROM visibility_denied_games').get().n, 1);
+});
+
+test('replacement after an accepted successor expires preserves the accepted journal row', async t => {
+  const fx = fixture(t, 'generation', true);
+  assert.equal((await fx.run()).outcome, 'accepted');
+  fx.advance(fx.candidate.successor.expiresAt - instant + 1000);
+  const retry = replacementFixture(fx, true);
+  assert.equal((await retry.enqueue()).outcome, 'withdrawal-replacement-queued');
+  assert.equal((await fx.run(retry)).outcome, 'accepted');
+  assert.equal(fx.database.prepare('SELECT count(*) n FROM hosted_publication_transition WHERE accepted_utc IS NOT NULL').get().n, 2);
+});
 
 test("a settled withdrawal replaces the fenced certificate and never restores the old epoch", async t => {
   const fx = fixture(t, "generation", true);
