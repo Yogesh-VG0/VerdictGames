@@ -16,6 +16,7 @@ import { loadOwnProfile } from '@/lib/auth/own-profile';
 import { getPasswordValidationError } from '@/lib/auth/password';
 import { getUsernameValidationError, normalizeUsername } from '@/lib/auth/username';
 import { isEmailCode, normalizeEmailCode, type EmailCodePurpose } from '@/lib/auth/email-code';
+import { clearIdentityQueries } from '@/lib/auth/identity-queries';
 
 interface AuthContextType {
   user: AuthUser | null;
@@ -149,10 +150,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     profileRequest.current++;
     pendingProfile.current = null;
     setProfileLoading(false);
-    const privateScopes = new Set(['library', 'libraryStats', 'gameReviews', 'globalReviews', 'userReviews', 'personalized', 'privateLists']);
-    const filters = { predicate: (query: { queryKey: readonly unknown[] }) => privateScopes.has(String(query.queryKey[0])) };
-    void queryClient.cancelQueries(filters);
-    queryClient.removeQueries(filters);
+    clearIdentityQueries(queryClient);
     setUser(null);
   }, [queryClient]);
   const clearPasswordRecovery = useCallback(() => {

@@ -45,9 +45,9 @@ export default function PrivacyPage() {
           <li className="flex items-start gap-2">
             <span className="text-accent mt-0.5">▸</span>
             <span>
-              <strong className="text-foreground">Usage data.</strong> On hosted pages, Vercel Web
-              Analytics and Speed Insights can measure visits and page performance to help us
-              maintain the service.
+              <strong className="text-foreground">Usage data.</strong> Vercel Web Analytics and Speed
+              Insights can measure visits and performance on public catalogue pages. We remove URL
+              query values and fragments before sending these events.
             </span>
           </li>
           <li className="flex items-start gap-2">
