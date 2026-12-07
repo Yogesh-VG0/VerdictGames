@@ -228,10 +228,10 @@ function fixture(t, kind, withWithdrawal = false) {
     setMetered: value => { metered = value; } };
 }
 
-function replacementFixture(fx, accepted = false) {
+function replacementFixture(fx, accepted = false, deployedVersion = 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee') {
   const prior = fx.candidate;
   const deployment = { id: 'dddddddd-dddd-4ddd-8ddd-dddddddddddd',
-    version: 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee', createdAt: fx.clock() - 1000 };
+    version: deployedVersion, createdAt: fx.clock() - 1000 };
   fx.live.worker = deployment.version;
   fx.history.unshift(deployment);
   const replacement = { priorCandidate: fx.envelope.candidate_sha256,
@@ -298,14 +298,16 @@ test('signed withdrawal replacement atomically fences a late activation and keep
   assert.equal(fx.database.prepare('SELECT count(*) n FROM visibility_denied_games').get().n, 1);
 });
 
-test('replacement after an accepted successor expires preserves the accepted journal row', async t => {
-  const fx = fixture(t, 'generation', true);
-  assert.equal((await fx.run()).outcome, 'accepted');
-  fx.advance(fx.candidate.successor.expiresAt - instant + 1000);
-  const retry = replacementFixture(fx, true);
-  assert.equal((await retry.enqueue()).outcome, 'withdrawal-replacement-queued');
-  assert.equal((await fx.run(retry)).outcome, 'accepted');
-  assert.equal(fx.database.prepare('SELECT count(*) n FROM hosted_publication_transition WHERE accepted_utc IS NOT NULL').get().n, 2);
+test('replacement preserves an accepted journal row after expiry or unrelated deployment', async t => {
+  for (const expired of [false, true]) {
+    const fx = fixture(t, 'generation', true);
+    assert.equal((await fx.run()).outcome, 'accepted');
+    fx.advance(expired ? fx.candidate.successor.expiresAt - instant + 1000 : 180_000);
+    const retry = replacementFixture(fx, true, expired ? fx.candidate.successor.workerVersion : undefined);
+    assert.equal((await retry.enqueue()).outcome, 'withdrawal-replacement-queued');
+    assert.equal((await fx.run(retry)).outcome, 'accepted');
+    assert.equal(fx.database.prepare('SELECT count(*) n FROM hosted_publication_transition WHERE accepted_utc IS NOT NULL').get().n, 2);
+  }
 });
 
 test("a settled withdrawal replaces the fenced certificate and never restores the old epoch", async t => {

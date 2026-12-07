@@ -167,16 +167,17 @@ async function enqueueWithdrawalReplacement({ envelope, id, candidate, control, 
     migrationDigest([...denied].sort()) === migrationDigest([...before.denied].sort()),
   'Replacement must preserve the exact settled withdrawal and prior claim');
   const fence = await cloud.readLedger();
-  const expired = now() >= before.successor.expiresAt &&
-    fence.generation === before.successor.generation && fence.manifestSha256 === before.successor.generation;
+  const deploymentDrift = replacement.deployment.version !== before.successor.workerVersion;
+  const replaceCommitted = fence.generation === before.successor.generation &&
+    fence.manifestSha256 === before.successor.generation &&
+    (now() >= before.successor.expiresAt || deploymentDrift);
   const fenced = !claim.accepted_utc && fence.manifestSha256 === null &&
     fence.generation === (before.replacement?.ledgerGeneration ?? before.active.generation);
-  assert.ok((expired || fenced) && fence.epoch === before.successor.epoch && fence.pending === 0 &&
+  assert.ok((replaceCommitted || fenced) && fence.epoch === before.successor.epoch && fence.pending === 0 &&
     fence.generation === replacement.ledgerGeneration &&
     migrationDigest(active) === migrationDigest(claim.accepted_utc ? before.successor : before.active) &&
     now() - Date.parse(claim.claim_utc) >= 120_000 &&
-    (expired || now() >= (before.withdrawal.recoveryUntil ?? before.until) || claim.activation_retried ||
-      replacement.deployment.version !== before.successor.workerVersion),
+    (replaceCommitted || now() >= (before.withdrawal.recoveryUntil ?? before.until) || claim.activation_retried || deploymentDrift),
   'Outstanding withdrawal is still recoverable or its visibility fence changed');
   await verifyPublicationDeployment(cloud, candidate);
   await verifyWithdrawalSettlement(control, candidate);
