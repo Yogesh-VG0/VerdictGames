@@ -2,24 +2,33 @@ import { acceptsProof } from "../edge/catalogue-proof.mjs";
 import { UUID, boundedJson, privateHeaders } from "./private-library-worker.mjs";
 
 /** Invoked by the incumbent server after authentication, never by a browser. */
-export function createSourceMutationWorker({ games, verifyAdmin, automation, verifyAutomation }) {
+export function createSourceMutationWorker({ games, verifyAdmin, automation, verifyAutomation, verifyWithdrawalReadiness }) {
   const reply = (status, data) => Response.json(data, { status, headers: {
     ...privateHeaders, ...(status === 503 && { "Retry-After": "30" }),
   } });
   return { async fetch(request, env) {
     const url = new URL(request.url);
     const automated = url.pathname === "/internal/source/maintenance-mutation";
+    const readiness = url.pathname === "/internal/source/withdrawal-readiness";
     const proof = automated ? env.SOURCE_MUTATION_MAINTENANCE_PROOF : env.SOURCE_MUTATION_PROOF;
     if (url.origin !== env.SOURCE_MUTATION_ORIGIN ||
-        (!automated && url.pathname !== "/internal/source/game-mutation") ||
+        (!automated && !readiness && url.pathname !== "/internal/source/game-mutation") ||
         url.search || request.method !== "POST" || request.headers.has("Origin") || request.headers.has("Cookie") ||
         !acceptsProof(request, proof)) return reply(404, { success: false });
     if (request.headers.get("Content-Type")?.split(";")[0].trim() !== "application/json") {
       return reply(415, { success: false });
     }
     let body;
-    try { body = await boundedJson(request, automated ? 8_192 : 65_536); }
+    try { body = await boundedJson(request, readiness ? 1024 : automated ? 8_192 : 65_536); }
     catch (error) { return reply(error instanceof RangeError ? 413 : 400, { success: false }); }
+    if (readiness) {
+      if (!body || !UUID.test(body.actorId ?? '') || Object.keys(body).some(key => key !== 'actorId')) return reply(400, { success: false });
+      try {
+        const actorId = body.actorId.toLowerCase();
+        if (await verifyAdmin(actorId) !== actorId) return reply(403, { success: false });
+        return reply(200, { success: true, ...await verifyWithdrawalReadiness() });
+      } catch { return reply(503, { success: false }); }
+    }
     if (automated) {
       const actorId = env.SOURCE_MUTATION_MAINTENANCE_ACTOR;
       if (!automation || !verifyAutomation || !UUID.test(actorId ?? "") || body?.actorId !== actorId ||

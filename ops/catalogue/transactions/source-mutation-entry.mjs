@@ -9,7 +9,7 @@ const rejected = status => Response.json({ success: false }, { status, headers: 
 const sourceMutationWorker = {
   async fetch(request, env) {
     const url = new URL(request.url);
-    const admin = url.pathname === "/internal/source/game-mutation";
+    const admin = ["/internal/source/game-mutation", "/internal/source/withdrawal-readiness"].includes(url.pathname);
     const maintenance = url.pathname === "/internal/source/maintenance-mutation";
     if (env.SOURCE_MUTATION_ENABLED !== "1" || url.origin !== env.SOURCE_MUTATION_ORIGIN ||
         (!admin && !maintenance) || request.method !== "POST" || url.search ||
@@ -34,9 +34,21 @@ const sourceMutationWorker = {
           ? context.automation && context.actorId === env.SOURCE_MUTATION_MAINTENANCE_ACTOR ? context.actorId : null
           : context.actorId,
       });
+      const games = createGameMutationAdapter(coordinator);
       return await createSourceMutationWorker({
-        games: createGameMutationAdapter(coordinator), automation: coordinator,
+        games: {
+          reconcileOtherPending: games.reconcileOtherPending,
+          async mutate(command, context, existingOnly) {
+            if (command.action === 'update' && command.rows.some(row => row?.isAdult === true) &&
+                !await store.hasActiveGameGuard()) throw new Error('Source reservation guard is inactive');
+            return games.mutate(command, context, existingOnly);
+          },
+        }, automation: coordinator,
         verifyAdmin: store.verifyAdmin, verifyAutomation: store.verifyAutomation,
+        async verifyWithdrawalReadiness() {
+          if (!await store.hasActiveGameGuard()) throw new Error('Source reservation guard is inactive');
+          return coordinator.verifyWithdrawalReadiness();
+        },
       }).fetch(request, env);
     } finally {
       await sql.end({ timeout: 0 }).catch(() => {});
