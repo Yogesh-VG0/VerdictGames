@@ -3,7 +3,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { test } from 'node:test';
 import worker from '../edge/precomputed-browse-worker.mjs';
 import { createSearchSource, searchSourceInsert, searchSourceSchema } from '../database/search-source-index.mjs';
-import { readLanes } from '../edge/read-admission.mjs';
+import { admissionSchema, readLanes, readWindow, reserveLane } from '../edge/read-admission.mjs';
 
 test('bounded Search, Compare and activity reject denied identities and refuse a withdrawn certificate', async t => {
   const sql = new DatabaseSync(':memory:');
@@ -26,8 +26,12 @@ test('bounded Search, Compare and activity reject denied identities and refuse a
   for (const game of games) sql.prepare('INSERT INTO game VALUES (?,?,?,?)').run(game.id, game.slug, game.title.toLowerCase(), '{"steam_app_id":42}');
   const observedAtMs = now - 1000;
   const rating = { id: 124, rating: 81, observedAt: observedAtMs };
+  const metadata = { steam_review_summary: { id: 42, observedAt: observedAtMs, value: { total: 55902 } },
+    cover_image: { id: 42, observedAt: observedAtMs,
+      value: 'https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/42/library_600x900_2x.jpg' } };
   sql.prepare("UPDATE game SET detail=? WHERE id=?").run(JSON.stringify({ steam_app_id: 42, igdb_id: 124,
-    igdb_rating: 81, critic_score: 81, published_igdb: rating }), games[0].id);
+    igdb_rating: 81, critic_score: 81, published_igdb: rating, published_metadata: metadata,
+    cover_image: metadata.cover_image.value }), games[0].id);
   const generation = 'd'.repeat(64);
   const certificate = 'c'.repeat(64);
   sql.prepare('INSERT INTO browse_release VALUES (1,?,?,?,?)').run(generation, certificate, now, now + 60000);
@@ -35,8 +39,14 @@ test('bounded Search, Compare and activity reject denied identities and refuse a
   sql.prepare('INSERT INTO visibility_certificate VALUES (?,?,0)').run(certificate, certificate);
   sql.prepare('INSERT INTO visibility_denied_games VALUES (?)').run(games[2].id);
   let rowsRead = 8;
+  let afterProjection;
+  let legacyAdmission = false;
   const store = { prepare(query) { return { bind(...args) { return {
-    all: async () => ({ success: true, results: sql.prepare(query).all(...args), meta: { rows_read: rowsRead } }),
+    all: async () => {
+      const results = sql.prepare(query).all(...args);
+      if (query.includes("'publishedMetadata'")) afterProjection?.();
+      return { success: true, results, meta: { rows_read: rowsRead } };
+    },
   }; } }; } };
   const origin = 'https://catalogue.example.workers.dev';
   const proof = 'b'.repeat(64);
@@ -47,7 +57,7 @@ test('bounded Search, Compare and activity reject denied identities and refuse a
     READ_ADMISSION: { getByName: name => ({
       reserve: async (lane, start) => {
         assert.equal(name, 'catalogue-r4-' + lane);
-        return { ok: !closed.has(lane), start, hold: readLanes[lane].hold };
+        return { ok: !closed.has(lane), start, hold: legacyAdmission && lane === 'projection' ? 120 : readLanes[lane].hold };
       },
       close: async () => { closed.add(name.replace('catalogue-r4-', '')); },
     }) } };
@@ -57,6 +67,8 @@ test('bounded Search, Compare and activity reject denied identities and refuse a
   const searchItems = (await search.json()).data.items;
   assert.deepEqual(searchItems.map(row => row.slug), ['hades', 'hades-ii']);
   assert.deepEqual(searchItems[0].publishedIgdb, rating);
+  assert.deepEqual(searchItems[0].publishedCover, metadata.cover_image);
+  assert.equal(searchItems[0].publishedMetadata, undefined);
   closed.add('relevance');
   assert.equal((await call('catalogue?q=Hades&sort=relevance')).status, 503);
   const compare = await call('compare?g1=hades-ii&g2=hades');
@@ -64,7 +76,15 @@ test('bounded Search, Compare and activity reject denied identities and refuse a
   assert.equal(compared.game1.id, games[1].id);
   assert.equal(compared.game1.publishedIgdb, null);
   assert.deepEqual(compared.game2.publishedIgdb, rating);
+  assert.deepEqual(compared.game2.publishedMetadata, metadata);
+  assert.equal(compare.headers.get('x-verdict-catalogue-certificate'), certificate);
+  for (let i = 0; i < 65; i++) sql.prepare('INSERT INTO visibility_denied_games VALUES (?)').run(`other-${i}`);
+  assert.equal((await call('compare?g1=hades&g2=hades')).status, 200);
   assert.equal((await call('compare?g1=hades&g2=hades-extra')).status, 503);
+  afterProjection = () => sql.prepare('INSERT INTO visibility_command VALUES (NULL)').run();
+  assert.equal((await call('compare?g1=hades&g2=hades')).status, 503, 'A pending command during the lookup blocks the certified response');
+  afterProjection = undefined;
+  sql.exec('DELETE FROM visibility_command');
   assert.equal((await call('catalogue?q=ha&sort=relevance')).status, 400);
   const observedAt = new Date(now - 1000).toISOString();
   const insertActivity = sql.prepare('INSERT INTO hosted_player_latest VALUES (?,?,?,?)');
@@ -74,12 +94,32 @@ test('bounded Search, Compare and activity reject denied identities and refuse a
   assert.deepEqual((await activity.json()).data, { id: games[0].id, slug: 'hades', steamAppId: 42, observedAt, count: 0 });
   assert.equal((await call('activity?slug=hades-ii')).status, 503);
   assert.equal((await call('activity?slug=hades-extra')).status, 503);
-  rowsRead = 31;
+  legacyAdmission = true;
+  assert.equal((await call('compare?g1=hades&g2=hades')).status, 200, 'The reader can precede the admission object deployment');
+  rowsRead = 9;
   assert.equal((await call('compare?g1=hades&g2=hades')).status, 503, 'Visibility and catalogue work share one measured hold');
   assert.ok(closed.has('projection'));
+  legacyAdmission = false;
   closed.delete('projection');
   rowsRead = 8;
   sql.exec('UPDATE visibility_epoch SET epoch=1');
   assert.equal((await call('compare?g1=hades&g2=hades-ii')).status, 503);
   assert.equal((await call('activity?slug=hades')).status, 503);
+});
+
+test('projection admission retains exhausted production holds and fits 1125 clean-day lookups in 36000 rows', t => {
+  const sqlite = new DatabaseSync(':memory:');
+  t.after(() => sqlite.close());
+  sqlite.exec(admissionSchema);
+  const sql = { exec: (statement, ...params) => ({ toArray: () => sqlite.prepare(statement).all(...params) }) };
+  const now = Date.parse('2026-12-07T10:55:00Z');
+  const { start } = readWindow(now);
+  sqlite.prepare('INSERT INTO admission VALUES (1,?, ?, 36000, 300, 0)').run('projection', start);
+  assert.deepEqual(reserveLane(sql, 'projection', start, now), { ok: false });
+  const nextDay = start + 86_400_000;
+  for (let i = 0; i < 1125; i++) {
+    assert.deepEqual(reserveLane(sql, 'projection', nextDay, nextDay), { ok: true, start: nextDay, hold: 32 });
+  }
+  assert.deepEqual(reserveLane(sql, 'projection', nextDay, nextDay), { ok: false });
+  assert.deepEqual({ ...sqlite.prepare('SELECT permits,held FROM admission').get() }, { permits: 1125, held: 36000 });
 });

@@ -293,6 +293,10 @@ test('signed Steam artwork and aggregates preserve the canonical score and updat
   assert.equal(published.cover_image, cover);
   assert.equal(JSON.parse(row.card).cover_image, cover);
   assert.equal(JSON.parse(fixture.sql.prepare('SELECT evidence FROM search_source').get().evidence).cover_image, cover);
+  await applyMetadataReceipt(fixture.d1, source, candidate, () => assert.fail('An exact reconciliation must not reserve new metadata writes'),
+    () => candidate.until + 1);
+  assert.deepEqual(fixture.sql.prepare('SELECT detail,card FROM game WHERE id=?').get(id), row);
+  await assert.rejects(verifyMetadataReceipt(fixture.d1, source, candidate, () => now + 86_400_000), /outside its signed scope/);
   fixture.sql.close();
 });
 

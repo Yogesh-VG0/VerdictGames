@@ -10,7 +10,11 @@ import { hasConflictingIgdbIdentity } from '@/lib/utils/reviewed-game-metadata.m
 const initialSorts = new Set(['relevance', 'recently-added']);
 const rollingSorts = new Set(['newest', 'top-rated']);
 type PublishedIgdb = { id: number; rating: number; observedAt: number };
-type Identity = Pick<Game, 'id' | 'slug'> & { publishedIgdb?: PublishedIgdb };
+type PublishedSteamCover = { id: number; value: string; observedAt: number };
+export type PublishedBrowseIdentity = Pick<Game, 'id' | 'slug'> & {
+  publishedIgdb?: PublishedIgdb;
+  publishedCover?: PublishedSteamCover;
+};
 type RatingSource = Pick<GameRow, 'igdb_id' | 'igdb_rating' | 'critic_score' | 'score_source' | 'rawg_metacritic' | 'last_enriched_at'> &
   Partial<Pick<GameRow, 'steam_app_id' | 'rawg_id'>>;
 type MetadataSource = Pick<GameRow, 'rawg_id' | 'header_image' | 'description' | 'igdb_summary' | 'wikipedia_excerpt' | 'screenshots'> &
@@ -37,6 +41,23 @@ export function applyPublishedIgdb<T extends RatingSource>(row: T, evidence?: Pu
   return evidence && acceptsPublishedIgdb(row) && row.igdb_id === evidence.id &&
     Date.parse(row.last_enriched_at ?? '') < evidence.observedAt
     ? { ...row, igdb_rating: evidence.rating, critic_score: evidence.rating } : row;
+}
+
+function readPublishedSteamCover(evidence: unknown, now = Date.now()): PublishedSteamCover | null {
+  if (!evidence || typeof evidence !== 'object') return null;
+  const { id, value, observedAt } = evidence as Record<string, unknown>;
+  return typeof id === 'number' && Number.isSafeInteger(id) && id > 0 &&
+    typeof value === 'string' && value.length <= 512 && isSteamPortraitArtwork(value, id) &&
+    typeof observedAt === 'number' && Number.isSafeInteger(observedAt) && observedAt > 0 && observedAt <= now
+    ? { id, value, observedAt } : null;
+}
+
+export function applyPublishedSteamCover<T extends Pick<MetadataSource, 'steam_app_id' | 'last_enriched_at' | 'cover_image' | 'is_featured_manual'>>(
+  row: T, cover?: PublishedSteamCover | null,
+): T {
+  return cover && cover.id === row.steam_app_id && !(Date.parse(row.last_enriched_at ?? '') >= cover.observedAt) &&
+    !row.is_featured_manual && needsProviderPortrait(row.cover_image, row.steam_app_id)
+    ? { ...row, cover_image: cover.value } : row;
 }
 
 export function canRefreshPublishedMetadata(row: MetadataSource) {
@@ -73,15 +94,10 @@ export function applyPublishedMetadata<T extends MetadataSource>(row: T, evidenc
   const description = value('description');
   const screenshots = value('screenshots');
   const steam = fields.steam_review_summary;
-  const cover = fields.cover_image;
+  const cover = readPublishedSteamCover(fields.cover_image, now);
   const summary = steam?.id === row.steam_app_id
     ? steamReviewSummaryForApp(steam?.value, row.steam_app_id, now) : null;
   const patch = {
-    ...(cover && cover.id === row.steam_app_id && typeof cover.observedAt === 'number' &&
-      Number.isSafeInteger(cover.observedAt) && cover.observedAt > 0 && cover.observedAt <= now &&
-      !(Date.parse(row.last_enriched_at ?? '') >= cover.observedAt) && !row.is_featured_manual &&
-      needsProviderPortrait(row.cover_image, row.steam_app_id) && isSteamPortraitArtwork(cover.value, row.steam_app_id) &&
-      { cover_image: cover.value }),
     ...(!row.header_image && isPublishedProviderImage(header) && { header_image: header }),
     ...(!hasOverview(row) && typeof description === 'string' && description.length >= 40 &&
       description.length <= 8000 && !/[<>]/.test(description) && { description }),
@@ -90,7 +106,7 @@ export function applyPublishedMetadata<T extends MetadataSource>(row: T, evidenc
     ...(summary && steam.observedAt === summary.observedAt &&
       !(Date.parse(row.last_enriched_at ?? '') >= summary.observedAt) && { steam_review_summary: summary }),
   };
-  return Object.keys(patch).length ? { ...row, ...patch } : row;
+  return applyPublishedSteamCover(Object.keys(patch).length ? { ...row, ...patch } : row, cover);
 }
 
 export async function readPublishedGameFields<T extends RatingSource & MetadataSource & Pick<GameRow, 'id' | 'slug'>>(row: T): Promise<T> {
@@ -179,7 +195,7 @@ function hasLookupFilters(state: SearchGamesState) {
   return Boolean(state.query || state.genre || state.year || state.platform !== 'All' || state.monetization !== 'All');
 }
 
-export async function readEdgePreparedBrowse(state: SearchGamesState): Promise<(PaginatedResponse<Identity> & { expiresAt: number }) | null> {
+export async function readEdgePreparedBrowse(state: SearchGamesState): Promise<(PaginatedResponse<PublishedBrowseIdentity> & { expiresAt: number }) | null> {
   if (!usesEdgePreparedBrowse(state)) return null;
   try {
     const configured = configuration();
@@ -199,11 +215,12 @@ export async function readEdgePreparedBrowse(state: SearchGamesState): Promise<(
     const offset = (state.page - 1) * data.pageSize;
     if (data.items.length !== Math.max(0, Math.min(data.pageSize, data.total - offset)) ||
       data.hasMore !== (offset + data.items.length < data.total) ||
-      !data.items.every((item: Identity) => item && typeof item.id === 'string' && uuid.test(item.id) &&
+      !data.items.every((item: PublishedBrowseIdentity) => item && typeof item.id === 'string' && uuid.test(item.id) &&
         typeof item.slug === 'string' && slug.test(item.slug))) return null;
-    const items: Identity[] = data.items.map(({ id, slug, publishedIgdb }: Identity) => {
+    const items: PublishedBrowseIdentity[] = data.items.map(({ id, slug, publishedIgdb, publishedCover }: PublishedBrowseIdentity) => {
       const evidence = readPublishedIgdb(publishedIgdb);
-      return { id, slug, ...(evidence && { publishedIgdb: evidence }) };
+      const cover = response.browseLease && readPublishedSteamCover(publishedCover);
+      return { id, slug, ...(evidence && { publishedIgdb: evidence }), ...(cover && { publishedCover: cover }) };
     });
     if (new Set(items.map(({ id }) => id)).size !== items.length) return null;
     return { items, expiresAt, page: data.page, pageSize: data.pageSize, total: data.total,

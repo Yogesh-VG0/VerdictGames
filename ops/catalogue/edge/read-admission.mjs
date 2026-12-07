@@ -2,9 +2,9 @@
 // replaced by measured hosted bounds before opening public traffic.
 export const readLanes = Object.freeze({
   relevance: { rows: 300_000, requests: 1_000, hold: 1_000 },
-  // Exact indexed lookups need at most two game rows, plus the lease and
-  // visibility reads. Keep their permits independent of broad Search/Browse.
-  projection: { rows: 36_000, requests: 300, hold: 120 },
+  // Exact lookups check at most two identities against the visibility ledger.
+  // Keep the daily row budget and meter every read against the smaller hold.
+  projection: { rows: 36_000, requests: 1_125, hold: 32 },
   trending: { rows: 400_000, requests: 1_000, hold: 42_000 },
   ranked: { rows: 650_000, requests: 1_000, hold: 42_000 },
 });
@@ -54,9 +54,13 @@ export async function reserveCatalogueRead(namespace, lane, now = Date.now()) {
   // names deliberately exclude candidate generations and request input.
   const stub = namespace.getByName("catalogue-r4-" + lane);
   const grant = await stub.reserve(lane, window.start);
-  if (grant?.ok !== true || grant.start !== window.start || grant.hold !== readLanes[lane].hold ||
+  const hold = readLanes[lane].hold;
+  // The projection reader and admission object deploy separately. The old
+  // object may reserve 120 rows during the rollout. The reader still uses 32.
+  const compatibleHold = grant?.hold === hold || (lane === 'projection' && grant?.hold === 120);
+  if (grant?.ok !== true || grant.start !== window.start || !compatibleHold ||
       Date.now() >= window.deadline) return { ok: false };
-  return { ok: true, deadline: window.deadline, hold: grant.hold, stub, start: window.start };
+  return { ok: true, deadline: window.deadline, hold, stub, start: window.start };
 }
 
 export function admittedCatalogue(db, grant, meter = { rows: 0 }) {

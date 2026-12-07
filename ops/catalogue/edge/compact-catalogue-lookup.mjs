@@ -31,16 +31,23 @@ export function parseCompactLookup(path, params) {
   return { kind: 'search', query, platform, genre, year, monetization, page };
 }
 
-const visibilitySql = `SELECT e.active_generation AS certificate,
-  (SELECT json_group_array(game_id) FROM (SELECT game_id FROM visibility_denied_games ORDER BY game_id LIMIT 65)) AS denied
-  FROM visibility_epoch e JOIN visibility_certificate c ON c.generation=e.active_generation AND c.epoch=e.epoch
+const certifiedVisibility = `FROM visibility_epoch e JOIN visibility_certificate c ON c.generation=e.active_generation AND c.epoch=e.epoch
   WHERE e.slot=1 AND c.manifest_sha256=e.active_generation
   AND NOT EXISTS(SELECT 1 FROM visibility_command WHERE source_revision IS NULL)`;
+const searchVisibilitySql = `SELECT e.active_generation AS certificate,
+  (SELECT json_group_array(game_id) FROM (SELECT game_id FROM visibility_denied_games ORDER BY game_id LIMIT 65)) AS denied
+  ${certifiedVisibility}`;
+const projectionVisibilitySql = `SELECT e.active_generation AS certificate ${certifiedVisibility}`;
+const projectionFenceSql = `SELECT 1 AS permitted ${certifiedVisibility} AND e.active_generation=?
+  AND NOT EXISTS(SELECT 1 FROM visibility_denied_games WHERE game_id IN (?,?))`;
 
 const publishedIgdb = `CASE WHEN g.detail->>'igdb_id'=g.detail->>'$.published_igdb.id'
     AND g.detail->>'igdb_rating'=g.detail->>'$.published_igdb.rating'
     AND g.detail->>'critic_score'=g.detail->>'igdb_rating' AND g.detail->>'rawg_metacritic' IS NULL
     THEN json(g.detail->'published_igdb') END`;
+const publishedCover = `CASE WHEN g.detail->>'steam_app_id'=g.detail->>'$.published_metadata.cover_image.id'
+    AND g.detail->>'cover_image'=g.detail->>'$.published_metadata.cover_image.value'
+    THEN json(g.detail->'$.published_metadata.cover_image') END`;
 const searchSql = `WITH hits AS MATERIALIZED (SELECT rowid AS ordinal FROM search_text WHERE search_text MATCH ? ORDER BY rowid LIMIT 76),
   ordered AS MATERIALIZED (SELECT g.id, g.slug, ROW_NUMBER() OVER(
     ORDER BY CASE WHEN g.title_key=? THEN 0 WHEN instr(g.title_key,?)>0 THEN 1 ELSE 2 END, hits.ordinal) AS position
@@ -48,48 +55,59 @@ const searchSql = `WITH hits AS MATERIALIZED (SELECT rowid AS ordinal FROM searc
     WHERE g.id NOT IN (SELECT value FROM json_each(?))),
   visible AS (SELECT id, slug, position FROM ordered ORDER BY position LIMIT 25 OFFSET ?)
   SELECT (SELECT count(*) FROM hits) AS candidates,(SELECT count(*) FROM ordered) AS total,
-    json_group_array(json_object('id',g.id,'slug',g.slug,'publishedIgdb',${publishedIgdb}) ORDER BY visible.position) AS identities
+    json_group_array(json_object('id',g.id,'slug',g.slug,'publishedIgdb',${publishedIgdb},
+      'publishedCover',${publishedCover}) ORDER BY visible.position) AS identities
   FROM visible JOIN game g ON g.id=visible.id`;
 
 const comparisonSql = `SELECT json_group_array(json_object('id',g.id,'slug',g.slug,'publishedIgdb',${publishedIgdb},
     'publishedMetadata',json(g.detail->'published_metadata'))) AS identities
-  FROM game g WHERE g.slug IN (?,?) AND g.id NOT IN (SELECT value FROM json_each(?))`;
+  FROM game g WHERE g.slug IN (?,?)`;
 
 const activitySql = `SELECT g.id,g.slug,p.provider_app_id AS steamAppId,p.recorded_at AS observedAt,p.player_count AS count
   FROM game g JOIN hosted_player_latest p ON p.game_id=g.id AND p.provider_app_id=CAST(g.detail->>'steam_app_id' AS INTEGER)
-  WHERE g.slug=? AND g.id NOT IN (SELECT value FROM json_each(?))`;
+  WHERE g.slug=?`;
 
 export async function readCompactLookup(env, request, expected, grant, clock = Date.now) {
   const meter = { rows: 0 };
   const visibility = admittedCatalogue(env.VISIBILITY, grant, meter);
   const catalogue = admittedCatalogue(env.CATALOGUE, grant, meter);
-  const vista = await visibility.prepare(visibilitySql).bind().first();
-  if (!digest.test(vista?.certificate ?? '') || typeof vista.denied !== 'string' || JSON.parse(vista.denied).length > 64) return null;
+  const search = request.kind === 'search';
+  const vista = await visibility.prepare(search ? searchVisibilitySql : projectionVisibilitySql).bind().first();
+  if (!digest.test(vista?.certificate ?? '') ||
+      (search && (typeof vista.denied !== 'string' || JSON.parse(vista.denied).length > 64))) return null;
   const release = await catalogue.prepare(`SELECT generation,certificate,expires_at FROM browse_release
     WHERE slot=1 AND certificate=? AND observed_at<=? AND expires_at>?`).bind(vista.certificate, clock(), clock()).first();
   if (!digest.test(release?.generation ?? '') || expected && expected !== release.generation) return null;
   let query;
-  if (request.kind === 'activity') query = catalogue.prepare(activitySql).bind(request.slug, vista.denied);
-  else if (request.kind === 'compare') query = catalogue.prepare(comparisonSql).bind(request.g1, request.g2, vista.denied);
+  if (request.kind === 'activity') query = catalogue.prepare(activitySql).bind(request.slug);
+  else if (request.kind === 'compare') query = catalogue.prepare(comparisonSql).bind(request.g1, request.g2);
   else query = catalogue.prepare(searchSql).bind(catalogueSearchMatch(request), request.query, request.query, vista.denied,
     (request.page - 1) * pageSize);
   const result = await query.all();
-  if (!result.success || !await visibilityPermitsServing(visibility, vista.certificate, vista.certificate) ||
-      clock() >= Math.min(grant.deadline, release.expires_at)) return null;
+  if (!result.success) return null;
+  const withinLease = () => clock() < Math.min(grant.deadline, release.expires_at);
+  const permitsProjection = async (first, second = first) => {
+    // Check the exact identities after the catalogue read, against the same
+    // certificate. A pending command or certificate change blocks the reply.
+    const fence = await visibility.prepare(projectionFenceSql).bind(vista.certificate, first, second).first();
+    return fence?.permitted === 1 && withinLease();
+  };
   const projection = result.results[0];
   if (request.kind === 'activity') {
     const observed = Date.parse(projection?.observedAt ?? '');
     return projection && Number.isSafeInteger(projection.count) && projection.count >= 0 &&
       Number.isSafeInteger(projection.steamAppId) && projection.steamAppId > 0 && observed <= clock() &&
-      observed > clock() - 8 * 3_600_000 ? { release, data: projection } : null;
+      observed > clock() - 8 * 3_600_000 && await permitsProjection(projection.id) ? { release, data: projection } : null;
   }
   const identities = JSON.parse(projection?.identities ?? '[]');
   if (request.kind === 'search' && (!projection?.total || projection.candidates > searchLimit)) return null;
   if (request.kind === 'compare') {
     const game1 = identities.find(row => row.slug === request.g1);
     const game2 = identities.find(row => row.slug === request.g2);
-    return game1 && game2 ? { release, data: { game1, game2 } } : null;
+    return game1 && game2 && await permitsProjection(game1.id, game2.id)
+      ? { release, data: { game1, game2 } } : null;
   }
+  if (!await visibilityPermitsServing(visibility, vista.certificate, vista.certificate) || !withinLease()) return null;
   const offset = (request.page - 1) * pageSize;
   return { release, data: { items: identities, total: projection.total, page: request.page,
     pageSize, hasMore: offset + pageSize < projection.total, totalIsExact: true } };
