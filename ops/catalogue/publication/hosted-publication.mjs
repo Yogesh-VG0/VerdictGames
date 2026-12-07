@@ -50,7 +50,7 @@ export function openHostedPublication({ body, signature, candidate_sha256 }, key
   return { candidate, id };
 }
 
-function matchesCertificate(state, release) {
+export function matchesCertificate(state, release) {
   return state.generation === release.generation && state.manifestSha256 === release.generation &&
     state.epoch === release.epoch && state.pending === 0;
 }

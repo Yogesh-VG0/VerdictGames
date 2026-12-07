@@ -2,10 +2,11 @@ import assert from 'node:assert/strict';
 import { createHash, timingSafeEqual } from 'node:crypto';
 import { pathToFileURL } from 'node:url';
 import { applySteamScoreCorrectionBatch, readSteamScoreWritePlan } from './lib/steam-score-correction-queue.mjs';
-import { openHostedPublication, publicationSignature } from '../ops/catalogue/publication/hosted-publication.mjs';
+import { matchesCertificate, openHostedPublication, publicationSignature } from '../ops/catalogue/publication/hosted-publication.mjs';
 import { verifyStagedWorker } from '../ops/catalogue/publication/hosted-publication-adapters.mjs';
 import { createScopedRenewalCloudflare } from '../ops/catalogue/publication/renew-scoped-publication.mjs';
 import { migrationDigest } from '../ops/catalogue/publication/reconcile-current-data.mjs';
+import { verifySteamRecoveryPair } from '../ops/catalogue/publication/steam-score-publication.mjs';
 
 const project = 'vjzsvnaswronkctazarn';
 const digest = /^[a-f0-9]{64}$/;
@@ -64,12 +65,9 @@ export function verifyReviewedSteamPackages(request, evidence, key, now = Date.n
     packages.push(candidate);
   }
   const [successor, recovery] = packages;
-  assert.ok(recovery.active.generation === successor.successor.generation
-    && recovery.active.workerVersion === successor.successor.workerVersion
-    && recovery.successor.workerVersion !== successor.active.workerVersion
-    && recovery.successor.epoch >= successor.successor.epoch
-    && JSON.stringify([...recovery.denied].sort()) === JSON.stringify([...successor.denied].sort()),
-  'Recovery must preserve the successor visibility and use an independently staged Worker');
+  verifySteamRecoveryPair(successor, recovery);
+  assert.notEqual(recovery.successor.workerVersion, successor.active.workerVersion,
+    'Steam recovery requires an independently staged Worker');
   return packages;
 }
 
@@ -102,11 +100,11 @@ async function main(env) {
     const cloud = createScopedRenewalCloudflare({ accountId, workerName, visibilityDatabaseId,
       workerReadToken: readToken, ledgerReadToken: readToken });
     const active = packages[0].active;
-    const [deployment, ledger] = await Promise.all([cloud.readDeployment(), cloud.readLedger(),
+    const [deployment, ledger, latest] = await Promise.all([cloud.readDeployment(), cloud.readLedger(), cloud.readLatestVersion(),
       ...packages.map(candidate => verifyStagedWorker(cloud, candidate.successor, config))]);
-    assert.ok(deployment === active.workerVersion && ledger.generation === active.generation &&
-      ledger.manifestSha256 === active.generation && ledger.epoch === active.epoch && ledger.pending === 0,
-    'The live signed incumbent or visibility fence changed after package review');
+    assert.ok(deployment === active.workerVersion && matchesCertificate(ledger, active) &&
+      latest === packages[1].successor.workerVersion,
+    'The live signed incumbent, visibility fence or reviewed upload changed after package review');
   }
   address.search = '';
   const { default: postgres } = await import('postgres');

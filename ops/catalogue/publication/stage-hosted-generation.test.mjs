@@ -11,6 +11,7 @@ import { migrationDigest } from "./reconcile-current-data.mjs";
 const digest = bytes => createHash("sha256").update(bytes).digest("hex");
 const original = "09c5f36d-3f19-4fd4-b314-bcd5e6ce1544";
 const successor = "cf652ba6-5360-4b95-86dc-c2d136d67c4d";
+const recovery = "a20a9d3d-4960-4cf8-9141-9a06cf664bd0";
 const config = { accountId: "a".repeat(32), visibilityDatabaseId: "202bc2c1-88b8-4bf1-96f6-fadbd1ca3274",
   workerName: "verdictgames-offline-scoped-preview" };
 const release = { generation: "b".repeat(64), assetSha256: "c".repeat(64), sitemapSha256: "d".repeat(64), expiresAt: 10_000 };
@@ -33,10 +34,10 @@ function fixture(t) {
       { type: "secret_text", name: "SCOPED_SITEMAP_PUBLIC_API_KEY" },
       ...Object.entries(metadata).map(([name, text]) => ({ name, type: "plain_text", text })),
     ] } });
-  let publishedBindings;
+  const stagedVersions = new Map();
   let newest = original;
   const cloud = { readVersion: async version => version === original ? worker({
-    PUBLIC_CATALOGUE_GENERATION: active.generation, SCOPED_PUBLIC_CATALOGUE_ENABLED: "1" }) : publishedBindings,
+    PUBLIC_CATALOGUE_GENERATION: active.generation, SCOPED_PUBLIC_CATALOGUE_ENABLED: "1" }) : stagedVersions.get(version),
   readDeployment: async () => original, readLatestVersion: async () => newest };
   const reply = (result, status = 200) => Response.json({ success: true, result }, { status });
   const requests = [];
@@ -64,10 +65,10 @@ function fixture(t) {
       assert.deepEqual(metadata.bindings.find(binding => binding.name === "SCOPED_SITEMAP_PUBLIC_API_KEY"),
         { type: "inherit", name: "SCOPED_SITEMAP_PUBLIC_API_KEY" });
       assert.deepEqual(Buffer.from(await body.get(metadata.main_module).arrayBuffer()), bundle);
-      publishedBindings = worker(Object.fromEntries(metadata.bindings.filter(binding => binding.type === "plain_text")
-        .map(({ name, text }) => [name, text])));
-      newest = successor;
-      return reply({ id: successor });
+      newest = newest === original ? successor : recovery;
+      stagedVersions.set(newest, worker(Object.fromEntries(metadata.bindings.filter(binding => binding.type === "plain_text")
+        .map(({ name, text }) => [name, text]))));
+      return reply({ id: newest });
     },
   };
   return { options, requests };
@@ -92,6 +93,23 @@ test("rejects changed files and intervening uploads before any provider mutation
   await assert.rejects(stageHostedGeneration({ ...options,
     cloud: { ...options.cloud, readLatestVersion: async () => successor } }), /moved before staging/);
   assert.deepEqual(requests, []);
+});
+
+test("stages exact corrected recovery bytes while the actual incumbent remains deployed", async t => {
+  const { options, requests } = fixture(t);
+  const staged = await stageHostedGeneration(options);
+  const followup = { ...options, active: staged.successor, stagedFrom: options.active,
+    release: { ...staged.successor, generation: "f".repeat(64) } };
+  await assert.rejects(stageHostedGeneration({ ...followup,
+    release: { ...followup.release, sitemapSha256: "0".repeat(64) } }), /Invalid changed-generation/);
+  await assert.rejects(stageHostedGeneration({ ...followup, cloud: { ...options.cloud,
+    readLatestVersion: async () => recovery } }), /moved before staging/);
+  assert.equal(requests.length, 3);
+  const result = await stageHostedGeneration(followup);
+  assert.equal(result.successor.workerVersion, recovery);
+  assert.equal(result.successor.assetSha256, staged.successor.assetSha256);
+  assert.equal(await options.cloud.readDeployment(), original);
+  assert.equal(requests.length, 6);
 });
 
 test("accepts the exact Next.js dynamic-route chunk names used by the current static export", () => {

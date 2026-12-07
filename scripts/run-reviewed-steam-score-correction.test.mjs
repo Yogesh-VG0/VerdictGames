@@ -59,15 +59,17 @@ test('apply requires independently signed recovery evidence and both exact publi
   };
   const active = buildRelease(1);
   const next = buildRelease(2);
-  const fallback = buildRelease(3);
+  const fallback = { ...next, workerVersion: buildRelease(3).workerVersion,
+    workerContentEtag: buildRelease(3).workerContentEtag };
   const packet = (purpose, incumbent, release) => {
-    const manifest = { epoch: release.epoch, artifacts: { static: release.assetSha256 },
+    const manifest = { epoch: release.epoch, visibleIdentitySha256: '7'.repeat(64),
+      artifacts: { static: release.assetSha256, d1: '8'.repeat(64) },
       steamScoreCorrection: { purpose, planSha256: valid.planSha256, gameIds: [id] } };
     const generation = migrationDigest(manifest);
     return { kind: 'generation', active: incumbent, successor: { ...release, generation },
       from: now - 60_000, until: now + 600_000,
       source: { projectRef: valid.sourceProject }, denied: [], canaries: { denied: ['/game/excluded'] },
-      plan: { manifest, generation, manifestSha256: generation } };
+      plan: { manifest, generation, manifestSha256: generation, expectedActive: incumbent.generation } };
   };
   const successor = packet('successor', active, next);
   const recovery = packet('recovery', successor.successor, fallback);
@@ -82,4 +84,13 @@ test('apply requires independently signed recovery evidence and both exact publi
   assert.throws(() => verifyReviewedSteamPackages(request, { ...evidence, backup: verify({ ...backup, downloadedSha256: 'f'.repeat(64) }) },
     key, now), /isolated restore and an exact offsite download/);
   assert.throws(() => verifyReviewedSteamPackages(request, { ...evidence, recovery: evidence.successor }, key, now), /exact reviewed Steam batch/);
+  for (const [release, reason] of [
+    [{ ...fallback, projectionSha256: 'f'.repeat(64) }, /corrected release/],
+    [{ ...fallback, epoch: fallback.epoch + 1 }, /visibility epoch/],
+    [{ ...fallback, workerVersion: active.workerVersion }, /independently staged/],
+  ]) {
+    const changed = packet('recovery', successor.successor, release);
+    assert.throws(() => verifyReviewedSteamPackages({ ...request, recoverySha256: migrationDigest(changed) },
+      { ...evidence, recovery: verify(changed) }, key, now), reason);
+  }
 });

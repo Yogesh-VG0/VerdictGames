@@ -68,23 +68,29 @@ async function providerResult(response, expected) {
 
 /** Uploads an immutable version, leaving deployment and source activation to the signed publisher. */
 export async function stageHostedGeneration({ config, cloud, writeToken, active, release, directory, hashes, bundle,
-  bundleSha256, retainedPackage, expectedLatest = active.workerVersion, deadline, send = fetch, clock = Date.now }) {
+  bundleSha256, retainedPackage, expectedLatest = active.workerVersion, stagedFrom, deadline, send = fetch, clock = Date.now }) {
   const { accountId, workerName } = config;
+  const deployedVersion = stagedFrom?.workerVersion ?? active.workerVersion;
   assert.ok(/^[a-f0-9]{32}$/.test(accountId) && workerName === "verdictgames-offline-scoped-preview" &&
     /^[A-Za-z0-9_-]{20,}$/.test(writeToken ?? "") && uuid.test(active.workerVersion) && uuid.test(expectedLatest) &&
-    release.generation !== active.generation && release.assetSha256 !== active.assetSha256 && clock() < deadline &&
+    release.generation !== active.generation && clock() < deadline &&
+    (stagedFrom ? uuid.test(deployedVersion) && deployedVersion !== active.workerVersion &&
+      expectedLatest === active.workerVersion && ['assetSha256', 'sitemapSha256', 'projectionSha256',
+        'sourceControlsSha256', 'routingVersion', 'epoch'].every(field => release[field] === active[field])
+      : release.assetSha256 !== active.assetSha256) &&
     release.expiresAt > deadline && Buffer.isBuffer(bundle) && bundle.length <= 6 * 1024 * 1024 &&
     sha256(bundle) === bundleSha256, "Invalid changed-generation staging request");
   assert.equal(migrationDigest(hashes), release.assetSha256, "Asset inventory differs from the staged release");
+  if (stagedFrom) await verifyStagedWorker(cloud, active, config, clock);
   const incumbent = await cloud.readVersion(active.workerVersion);
   const runtime = incumbent.resources.script_runtime;
-  assert.ok(await cloud.readDeployment() === active.workerVersion && runtime?.assets?.raw_run_worker_first === true &&
+  assert.ok(await cloud.readDeployment() === deployedVersion && runtime?.assets?.raw_run_worker_first === true &&
     runtime.assets.serve_directly === false && runtime.assets.html_handling === "none" && runtime.assets.base_path === "/" &&
     runtime.usage_model === "standard", "The staging target is not the accepted Worker-first release");
   assert.equal(incumbent.resources.bindings.find(binding => binding.name === "VISIBILITY")?.id, config.visibilityDatabaseId);
   const checkUploadBase = async () => {
     const [deployed, uploaded] = await Promise.all([cloud.readDeployment(), cloud.readLatestVersion()]);
-    assert.ok(deployed === active.workerVersion && uploaded === expectedLatest, "Cloudflare upload or deployment moved before staging");
+    assert.ok(deployed === deployedVersion && uploaded === expectedLatest, "Cloudflare upload or deployment moved before staging");
   };
   if (expectedLatest !== active.workerVersion) {
     const latest = await cloud.readVersion(expectedLatest);
@@ -145,12 +151,13 @@ export async function stageHostedGeneration({ config, cloud, writeToken, active,
     assets: { jwt: completion, config: { html_handling: "none", run_worker_first: true } } }));
   form.set("scoped-expiry-worker.js", new Blob([bundle], { type: "application/javascript+module" }), "scoped-expiry-worker.js");
   const uploaded = await providerResult(await post(script + "/versions?bindings_inherit=strict", writeToken, form), [200, 201]);
-  assert.ok(uuid.test(uploaded.id) && uploaded.id !== active.workerVersion, "Provider did not return a new Worker version");
+  assert.ok(uuid.test(uploaded.id) && uploaded.id !== active.workerVersion && uploaded.id !== deployedVersion,
+    "Provider did not return a new Worker version");
   const exact = await cloud.readVersion(uploaded.id);
   const successor = { ...release, workerVersion: uploaded.id, workerContentEtag: exact.resources?.script?.etag };
   assert.match(successor.workerContentEtag ?? "", sha);
   await verifyStagedWorker(cloud, successor, config, clock);
-  assert.ok(await cloud.readDeployment() === active.workerVersion && await cloud.readLatestVersion() === uploaded.id,
+  assert.ok(await cloud.readDeployment() === deployedVersion && await cloud.readLatestVersion() === uploaded.id,
     "Cloudflare upload or deployment moved while verifying the staged version");
   return { successor, files: Object.keys(manifest).length, uploaded: requested.length, transferredBytes };
 }
