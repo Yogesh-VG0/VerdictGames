@@ -1,13 +1,26 @@
 import { describe, expect, it } from 'vitest';
-import { expandGameSearchAlias } from '@/lib/search';
+import { buildSearchApiPath, expandGameSearchAlias, parseSearchPageState } from '@/lib/search';
 import { dedupePublicCanonicalRows, getPublicCanonicalPreference } from '@/lib/utils/publicCanonical';
 import type { GameRow } from '@/lib/supabase/types';
 import { GAME_DETAIL_SLUG_REDIRECTS } from './game-detail';
 
 describe('catalogue identity aliases', () => {
+  it.each([
+    ['Hades  II', 'Hades II'],
+    ['  NieR:\u00a0\u202fAutomata  ', 'NieR: Automata'],
+    ['Cafe\u0301\tEnchante\u0301', 'Café Enchanté'],
+    ['Sonic\u200bFrontiers', 'Sonic Frontiers'],
+  ])('uses the same normalized text for page and API searches for %s', (query, expected) => {
+    const state = parseSearchPageState(new URLSearchParams({ q: query, sort: 'top-rated', page: '2', platform: 'PC' }));
+    expect(state.games).toMatchObject({ query: expected, sort: 'top-rated', page: 2, platform: 'PC' });
+    const url = new URL(buildSearchApiPath({ query, sort: 'top-rated', page: 2, platform: 'PC' }), 'https://example.test');
+    expect(url.searchParams.get('q')).toBe(expected);
+  });
+
   it.each([['GTA', 'Grand Theft Auto'], ['gta 5', 'Grand Theft Auto V'], ['GTA IV', 'Grand Theft Auto IV'],
     ['CS2', 'Counter Strike 2'], ['cs 2', 'Counter Strike 2'], ['gta-like', 'gta-like'],
     ['Nier Automata', 'NieR:Automata'], ['NieR:Automata', 'NieR:Automata'],
+    ['NieR: Automata', 'NieR:Automata'],
     ['Nier Automata soundtrack', 'Nier Automata soundtrack'],
   ])('expands %s without changing unrelated search text', (query, expected) => {
     expect(expandGameSearchAlias(query)).toBe(expected);
