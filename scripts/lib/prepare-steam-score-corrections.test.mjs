@@ -1,0 +1,35 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { prepareSteamScoreCorrections } from './prepare-steam-score-corrections.mjs';
+
+const now = Date.parse('2026-12-07T00:00:00Z');
+const row = { id: '10000000-0000-4000-8000-000000000001', slug: 'example-game',
+  title: 'Example Game', developer: 'Studio', steam_app_id: 1234, app_owner_count: 1,
+  is_adult: false, release_date: '2026-01-01', steam_positive_count: 100, review_count: 120, steam_total_count: 130,
+  igdb_rating: 80, rawg_metacritic: null };
+const identity = { steam_appid: 1234, name: 'Example Game', developers: ['Studio'],
+  type: 'game', release_date: { coming_soon: false } };
+const summary = { total_positive: 160, total_negative: 40, total_reviews: 200 };
+const read = (row, official = identity, votes = summary) => prepareSteamScoreCorrections([row], {
+  clock: () => now, readIdentity: async () => official, readReviews: async () => ({ query_summary: votes }),
+});
+
+test('packages one same-AppID observation and computes all score fields from that pair', async () => {
+  const [result] = await read(row);
+  assert.equal(result.status, 'prepared');
+  assert.equal(result.observation.positive, 160);
+  assert.equal(result.observation.total, 200);
+  assert.equal(result.proposed.steam_total_count, result.proposed.review_count);
+  assert.equal(result.proposed.user_score, 80);
+  assert.equal(result.proposed.score, result.proposed.verdict_score);
+  assert.match(result.sourceRowSha256, /^[a-f0-9]{64}$/);
+});
+
+test('defers ambiguous identities, manual targets and unusable observations', async () => {
+  assert.equal((await read({ ...row, app_owner_count: 2 }))[0].status, 'identity-conflicted');
+  assert.equal((await read(row, { ...identity, developers: ['Other'] }))[0].status, 'identity-conflicted');
+  assert.equal((await read({ ...row, manual_score: 90 }))[0].status, 'insufficient-evidence');
+  assert.equal((await read(row, null))[0].status, 'unavailable');
+  assert.equal((await read(row, identity, { ...summary, total_negative: 39 }))[0].status, 'insufficient-evidence');
+  await assert.rejects(read({ ...row, steam_total_count: row.review_count }), /discrepancy queue/);
+});
