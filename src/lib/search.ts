@@ -119,11 +119,16 @@ function readParam(source: SearchParamSource, key: string): string | undefined {
 }
 
 function sanitizeSearchQuery(query: string | null | undefined): string {
-  return (query ?? "").replace(/[%_(),.;'"\\|{}\[\]]/g, "").trim().slice(0, 200);
+  return (query ?? "").normalize("NFC")
+    .replace(/[%_(),.;'"\\|{}\[\]]/g, "")
+    .replace(/[\s\p{Cc}\p{Cf}]+/gu, " ")
+    .trim()
+    .slice(0, 200)
+    .replace(/[\uD800-\uDBFF]$/, "");
 }
 
 export function expandGameSearchAlias(query: string): string {
-  if (/^nier\s+automata$/i.test(query.trim())) return 'NieR:Automata';
+  if (/^nier(?:\s*:\s*|\s+)automata$/i.test(query.trim())) return 'NieR:Automata';
   const compact = query.trim().toLowerCase().replace(/[\s:-]+/g, '');
   if (compact === 'cs2') return 'Counter Strike 2';
   const gta = /^(?:gta)([3456]|iii|iv|v|vi|sanandreas|vicecity)?$/.exec(compact);
