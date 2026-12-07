@@ -218,15 +218,16 @@ function noStore(response) {
 
 /** Only visible bytes can still be propagating. An unsafe readback,
  * a changed certificate or an expired window needs reconciliation. */
-export async function readCertifiedComparison({ slug, gameId, certificate }, send = fetch) {
+export async function readCertifiedComparison({ slug, gameId, certificate, headers }, send = fetch) {
   assert.match(slug ?? '', /^[a-z0-9-]{1,100}$/);
   assert.match(gameId ?? '', uuid);
   assert.match(certificate ?? '', /^[a-f0-9]{64}$/);
   const query = new URLSearchParams({ g1: slug, g2: slug });
   const response = await send(canonicalOrigin + '/api/compare?' + query, {
-    cache: 'no-store', redirect: 'manual', signal: AbortSignal.timeout(6500),
+    cache: 'no-store', redirect: 'manual', signal: AbortSignal.timeout(6500), headers,
   });
   if (!response.ok || response.headers.get('x-verdict-projection-certificate') !== certificate ||
+      (headers && response.headers.get('x-verdict-projection-admission') !== 'reserved') ||
       !response.headers.get('cache-control')?.includes('no-store')) {
     await response.body?.cancel();
     return null;
@@ -234,6 +235,22 @@ export async function readCertifiedComparison({ slug, gameId, certificate }, sen
   const json = await response.json();
   const { game1, game2 } = json?.data ?? {};
   return json?.success === true && [game1, game2].every(game => game?.id === gameId && game.slug === slug) ? game1 : null;
+}
+
+export function createPublicationProjectionReservation(origin, proof, candidate, { slug, active, successor }, send = fetch) {
+  const sha = /^[a-f0-9]{64}$/;
+  assert.match(origin ?? '', /^https:\/\/[a-z0-9-]+\.[a-z0-9-]+\.workers\.dev$/);
+  assert.ok([proof, candidate, active, successor].every(value => sha.test(value ?? '')));
+  assert.match(slug ?? '', /^[a-z0-9-]{1,100}$/);
+  const endpoint = origin + '/api/internal/publication-projection?' + new URLSearchParams({ candidate, active, successor, slug });
+  return async () => {
+    const response = await send(endpoint, {
+      method: 'POST', redirect: 'manual', cache: 'no-store', signal: AbortSignal.timeout(6500),
+      headers: { Authorization: 'Bearer ' + proof },
+    });
+    await response.body?.cancel();
+    return response.status === 204;
+  };
 }
 
 export async function waitForPublicationReadback({ read, ownsRelease, deadline, clock = Date.now, pause = delay }) {

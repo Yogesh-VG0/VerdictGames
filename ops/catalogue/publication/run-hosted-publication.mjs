@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { createWithdrawalLedger } from "../database/withdrawal-ledger.mjs";
-import { checkPublicationSitemap, createPublicationD1, publicationCanaries, publicationSourceAddress, readCertifiedComparison, readPublicationQuota, readPublicationSourceControls, readVercelPublicationToken,
+import { checkPublicationSitemap, createPublicationD1, createPublicationProjectionReservation, publicationCanaries, publicationSourceAddress, readCertifiedComparison, readPublicationQuota, readPublicationSourceControls, readVercelPublicationToken,
   verifyPublicationRouting, verifyPublicationSource, verifyStagedWorker, waitForPublicationReadback } from "./hosted-publication-adapters.mjs";
 import { openHostedPublication, publicationSignature, runHostedPublication } from "./hosted-publication.mjs";
 import { publicationEventsAvailable, unrecoveredPublicationClaim } from "./publication-transition-journal.mjs";
@@ -334,11 +334,13 @@ async function run(env, allowPreparation = true) {
         readOrder: env.CATALOGUE_HOSTED_EXTRA_BROWSE_ENABLED === 'true'
           ? sort => createBrowseOrderReader(env.CATALOGUE_BROWSE_ORDER_KEY)(sort) : undefined });
     }
-    async function publicRead(path) {
+    async function publicRead(path, headers) {
       const response = await fetch('https://www.verdict.games' + path, {
-        cache: 'no-store', redirect: 'manual', signal: AbortSignal.timeout(6500),
+        cache: 'no-store', redirect: 'manual', signal: AbortSignal.timeout(6500), headers,
       });
-      if (response.ok) return response.json();
+      if (response.ok && (!headers || response.headers.get('x-verdict-projection-admission') === 'reserved')) {
+        return response.json();
+      }
       await response.body?.cancel();
       return null;
     }
@@ -349,9 +351,17 @@ async function run(env, allowPreparation = true) {
       ? { slug: ratingRefresh.slug, gameId: ratingRefresh.gameId }
       : (metadataPatch?.cover_image || metadataPatch?.steam_review_summary)
         ? { slug: metadataRefresh.slug, gameId: metadataRefresh.id } : null;
+    const protectedProjection = compareTarget && mode === 'apply' && env.CATALOGUE_PUBLICATION_PROJECTION_PROOF
+      ? createPublicationProjectionReservation(env.CATALOGUE_PUBLICATION_PROJECTION_ORIGIN, env.CATALOGUE_PUBLICATION_PROJECTION_PROOF,
+        id, { ...compareTarget, active: active.generation, successor: successor.generation })
+      : null;
+    const projectionHeaders = certificate => protectedProjection ? {
+      Authorization: 'Bearer ' + env.CATALOGUE_PUBLICATION_PROJECTION_PROOF,
+      'X-Verdict-Publication-Projection': [id, active.generation, successor.generation, certificate].join('.'),
+    } : undefined;
     async function verifyComparisonFields(generation) {
       if (!compareTarget) return true;
-      const game = await readCertifiedComparison({ ...compareTarget, certificate: generation });
+      const game = await readCertifiedComparison({ ...compareTarget, certificate: generation, headers: projectionHeaders(generation) });
       if (!game) return false;
       if (ratingRefresh) return game.igdbRating === ratingRefresh.after && game.criticScore === ratingRefresh.after;
       return (!metadataPatch.cover_image || game.coverImage === metadataPatch.cover_image) &&
@@ -386,7 +396,9 @@ async function run(env, allowPreparation = true) {
         const state = await ledger.publicationState();
         assert.ok(state.epoch === successor.epoch && state.pending === 0, "Live D1 visibility changed");
         if (compareTarget && mode === 'apply') {
-          const projected = await readCertifiedComparison({ ...compareTarget, certificate: active.generation });
+          assert.ok(protectedProjection && await protectedProjection(), 'Protected projection reservation is unavailable before promotion');
+          const projected = await readCertifiedComparison({ ...compareTarget, certificate: active.generation,
+            headers: projectionHeaders(active.generation) });
           assert.ok(projected, 'Certified comparison admission is unavailable before promotion');
         }
         if (manifest.providerRefresh) {
@@ -472,13 +484,15 @@ async function run(env, allowPreparation = true) {
             const [deployed, state] = await Promise.all([cloud.readDeployment(), cloud.readLedger()]);
             return deployed === release.workerVersion && matches(state);
           } }) : await read() === 'accepted';
+        if (accepted && publishProvider && protectedProjection && !await protectedProjection()) return false;
         if (accepted && publishProvider && kind === "generation" && candidate.plan.manifest.providerRefresh) {
           await applyProviderStaticRating(catalogue, candidate, hold);
           if (env.CATALOGUE_HOSTED_BROWSE_ENABLED === 'true') {
             const { receipt } = candidate.plan.manifest.providerRefresh;
             const browse = await publishCurrentBrowse();
             const [detail, compared] = await Promise.all([
-              publicRead('/api/games/' + receipt.slug + '?release=' + release.generation), verifyComparisonFields(release.generation),
+              publicRead('/api/games/' + receipt.slug + '?release=' + release.generation, projectionHeaders(release.generation)),
+              verifyComparisonFields(release.generation),
             ]);
             const data = detail?.data;
             if (!browse.generation || data?.id !== receipt.gameId ||
@@ -494,7 +508,7 @@ async function run(env, allowPreparation = true) {
           const browse = await publishCurrentBrowse();
           const { patch } = refresh;
           const [state, read, compared, priceResults, platformResults] = await Promise.all([cloud.readLedger(),
-            publicRead('/api/games/' + refresh.slug + '?release=' + release.generation),
+            publicRead('/api/games/' + refresh.slug + '?release=' + release.generation, projectionHeaders(release.generation)),
             verifyComparisonFields(release.generation),
             Promise.all((patch.monetization ? [patch.monetization, patch.monetization === 'Paid' ? 'Free' : 'Paid'] : []).map(monetization =>
               publicRead('/api/search?' + new URLSearchParams({ q: refresh.slug.replaceAll('-', ' '), monetization, release: release.generation })))),

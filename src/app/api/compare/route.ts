@@ -14,7 +14,8 @@ import { getPublicSupabase, hasPublicSupabaseEnv } from "@/lib/supabase/public";
 import { isPublicSafeGame } from "@/lib/utils/publicSafety";
 import { hasUnavailableStatus } from "@/lib/utils/release-status";
 import type { GameRow } from "@/lib/supabase/types";
-import { applyPublishedIgdb, applyPublishedMetadata, readPreparedComparison, usesIndexedCatalogue } from '@/lib/services/edge-prepared-browse';
+import { applyPublishedIgdb, applyPublishedMetadata, readPreparedComparison, readPublicationProjection,
+  usesIndexedCatalogue } from '@/lib/services/edge-prepared-browse';
 
 export async function GET(request: NextRequest) {
   const params = request.nextUrl.searchParams;
@@ -27,7 +28,8 @@ export async function GET(request: NextRequest) {
 
   try {
     const supabase = getPublicSupabase();
-    const prepared = await readPreparedComparison(g1, g2);
+    const publication = readPublicationProjection(request.headers);
+    const prepared = await readPreparedComparison(g1, g2, publication);
 
     const read = async (column: 'id' | 'slug', values: string[]) => {
       const { data, error } = await supabase.from('games').select('*').in(column, values) as { data: GameRow[] | null; error: unknown };
@@ -43,9 +45,11 @@ export async function GET(request: NextRequest) {
           mapGameRow(applyPublishedMetadata(applyPublishedIgdb(row, prepared.ratings[position]), prepared.metadata[position]));
         const response = jsonOk({ game1: project(first, 0), game2: project(second, 1) }, 200, { cacheControl: 'no-store' });
         response.headers.set('X-Verdict-Projection-Certificate', prepared.certificate);
+        if (publication) response.headers.set('X-Verdict-Projection-Admission', 'reserved');
         return response;
       }
     }
+    if (publication) return jsonUnavailable("Reserved comparison projection is unavailable.");
     const fallback = await read('slug', [g1, g2]);
     const first = fallback.find(row => row.slug === g1);
     const second = fallback.find(row => row.slug === g2);

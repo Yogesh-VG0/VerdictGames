@@ -11,7 +11,7 @@ import { createPublicationD1, publicationCanaries, publicationSourceAddress, rea
 import { migrationDigest } from "./reconcile-current-data.mjs";
 import { createPublicationWriteBudget, publicationWriteBudgetSchema } from "./publication-write-budget.mjs";
 import { prepareHostedGenerationCandidate, prepareHostedPublicationArtifacts } from "./prepare-hosted-publication.mjs";
-import { admissionSchema, readWindow, reserveLane } from "../edge/read-admission.mjs";
+import { acceptanceAdmissionSchema, admissionSchema, readWindow, reserveLane } from "../edge/read-admission.mjs";
 
 const instant = Date.parse("2026-12-11T23:00:00Z");
 const denied = ["00000000-0000-4000-8000-000000000012"];
@@ -249,6 +249,7 @@ test("a staged generation publishes a new certificate once and reconciles a fail
 test("stale dynamic fallback under exhausted admission leaves the same claim for reconciliation after rollover", async t => {
   const fx = fixture(t, "generation");
   fx.database.exec(admissionSchema);
+  fx.database.exec(acceptanceAdmissionSchema);
   const sql = { exec: (statement, ...params) => ({ toArray: () => fx.database.prepare(statement).all(...params) }) };
   fx.database.prepare("INSERT INTO admission VALUES (1,?, ?, 36000, 300, 0)").run("projection", readWindow(instant).start);
   const signed = { cover: "verified Steam portrait", steamReviews: { total: 55902 } };

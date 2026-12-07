@@ -1,7 +1,8 @@
 import type { SearchGamesState } from "@/lib/search";
 import type { Game, PaginatedResponse } from "@/lib/types";
 import type { GameRow } from "@/lib/supabase/types";
-import { createHybridCatalogueClient, createHybridCompareClient, createHybridPlayerClient } from "./hybrid-catalogue-client";
+import { timingSafeEqual } from 'node:crypto';
+import { createHybridCatalogueClient, createHybridCompareClient, createHybridPlayerClient, createHybridPublicationClient } from "./hybrid-catalogue-client";
 import { steamReviewSummaryForApp } from '@/lib/external/steam-review-summary.mjs';
 import { isLegacySharedSteamListing } from '@/lib/utils/steam-identity.mjs';
 import { isSteamPortraitArtwork, needsProviderPortrait } from '@/lib/utils/artwork-policy.mjs';
@@ -21,6 +22,22 @@ type MetadataSource = Pick<GameRow, 'rawg_id' | 'header_image' | 'description' |
   Partial<Pick<GameRow, 'steam_app_id' | 'last_enriched_at' | 'cover_image' | 'is_featured_manual'>>;
 const uuid = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
 const slug = /^[a-z0-9-]{1,100}$/i;
+
+export type PublicationProjection = { candidate: string; active: string; successor: string; certificate: string };
+export function readPublicationProjection(headers: Headers): PublicationProjection | null {
+  const requested = headers.get('x-verdict-publication-projection');
+  if (!requested) return null;
+  const proof = process.env.VERDICT_EDGE_PUBLICATION_PROOF ?? '';
+  const authorization = headers.get('authorization') ?? '';
+  const [candidate, active, successor, certificate, extra] = requested.split('.');
+  const digest = /^[a-f0-9]{64}$/;
+  if (extra !== undefined || ![candidate, active, successor, certificate, proof].every(value => digest.test(value ?? '')) ||
+      ![active, successor].includes(certificate) || !/^Bearer [a-f0-9]{64}$/.test(authorization) ||
+      !timingSafeEqual(Buffer.from(authorization), Buffer.from('Bearer ' + proof))) {
+    throw new Error('Invalid publication projection request');
+  }
+  return { candidate, active, successor, certificate };
+}
 
 function readPublishedIgdb(value: unknown) {
   if (typeof value !== 'object' || !value) return null;
@@ -109,9 +126,14 @@ export function applyPublishedMetadata<T extends MetadataSource>(row: T, evidenc
   return applyPublishedSteamCover(Object.keys(patch).length ? { ...row, ...patch } : row, cover);
 }
 
-export async function readPublishedGameFields<T extends RatingSource & MetadataSource & Pick<GameRow, 'id' | 'slug'>>(row: T): Promise<T> {
-  if (!canRefreshPublishedGameFields(row)) return row;
-  const proof = await readPreparedComparison(row.slug, row.slug);
+export async function readPublishedGameFields<T extends RatingSource & MetadataSource & Pick<GameRow, 'id' | 'slug'>>(
+  row: T, publication?: PublicationProjection | null,
+): Promise<T> {
+  if (!publication && !canRefreshPublishedGameFields(row)) return row;
+  const proof = await readPreparedComparison(row.slug, row.slug, publication);
+  if (publication && (!proof || proof.ids[0] !== row.id || Date.now() >= proof.expiresAt)) {
+    throw new Error('Reserved publication detail projection is unavailable');
+  }
   if (!proof || proof.ids[0] !== row.id || Date.now() >= proof.expiresAt) return row;
   const rated = applyPublishedIgdb(row, proof.ratings[0]);
   return applyPublishedMetadata(rated, proof.metadata[0]);
@@ -159,13 +181,17 @@ export async function readLatestPlayerActivity(game: Pick<Game, 'id' | 'slug' | 
   }
 }
 
-export async function readPreparedComparison(g1: string, g2: string) {
+export async function readPreparedComparison(g1: string, g2: string, publication?: PublicationProjection | null) {
   if (!usesIndexedCatalogue()) return null;
   try {
     const configured = configuration();
     if (!configured) return null;
-    const result = await createHybridCompareClient(configured.origin, configured.key)(g1, g2);
-    if (result.status !== 200 || !result.browseLease) return null;
+    if (publication && g1 !== g2) return null;
+    const result = publication
+      ? await createHybridPublicationClient(configured.origin, process.env.VERDICT_EDGE_PUBLICATION_PROOF ?? '')(g1, publication)
+      : await createHybridCompareClient(configured.origin, configured.key)(g1, g2);
+    if (result.status !== 200 || !result.browseLease ||
+        (publication && result.browseLease.certificate !== publication.certificate)) return null;
     const json = JSON.parse(new TextDecoder().decode(result.body));
     const { game1, game2 } = json?.data ?? {};
     if (json?.success !== true || game1?.slug !== g1 || game2?.slug !== g2 || !uuid.test(game1.id ?? '') || !uuid.test(game2.id ?? '')) return null;

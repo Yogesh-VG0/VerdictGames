@@ -10,10 +10,18 @@ export const readLanes = Object.freeze({
 });
 const utcDayMs = 86_400_000;
 const boundaryMs = 120_000;
+const acceptancePermits = 24;
+const candidatePermits = 8;
+const acceptanceMinimum = 3;
+const acceptanceWindowMs = 300_000;
+const digest = /^[a-f0-9]{64}$/;
 export const admissionSchema = `CREATE TABLE IF NOT EXISTS admission (
   slot INTEGER PRIMARY KEY CHECK(slot=1), lane TEXT NOT NULL, day INTEGER NOT NULL,
   held INTEGER NOT NULL, permits INTEGER NOT NULL, closed INTEGER NOT NULL
 )`;
+export const acceptanceAdmissionSchema = `CREATE TABLE IF NOT EXISTS projection_acceptance (
+  candidate TEXT PRIMARY KEY, day INTEGER NOT NULL, used INTEGER NOT NULL, scope TEXT NOT NULL
+) WITHOUT ROWID`;
 
 export function readWindow(now) {
   const start = Math.floor(now / utcDayMs) * utcDayMs;
@@ -32,6 +40,8 @@ export function reserveLane(sql, lane, expectedStart, clock = Date.now()) {
   const now = readWindow(clock);
   if (!now || now.start !== expectedStart) return { ok: false };
   const limit = readLanes[lane];
+  const heldForAcceptance = lane === 'projection' ? (acceptancePermits - candidatePermits * sql.exec(
+    'SELECT count(*) AS count FROM projection_acceptance WHERE day=?', now.start).toArray()[0].count) * limit.hold : 0;
   // One atomic statement admits, rolls the same lane forward, or denies.
   // Permits are never refunded. A lost response cannot grant unheld work.
   const rows = sql.exec(`INSERT INTO admission VALUES (1, ?, ?, ?, 1, 0)
@@ -43,8 +53,44 @@ export function reserveLane(sql, lane, expectedStart, clock = Date.now()) {
     WHERE excluded.lane=admission.lane AND
       (excluded.day>admission.day OR (excluded.day=admission.day AND admission.closed=0
         AND admission.held+excluded.held<=? AND admission.permits<?))
-    RETURNING day,held,permits`, lane, now.start, limit.hold, limit.rows, limit.requests).toArray();
+    RETURNING day,held,permits`, lane, now.start, limit.hold, limit.rows - heldForAcceptance,
+  limit.requests - heldForAcceptance / limit.hold).toArray();
   return rows.length ? { ok: true, start: rows[0].day, hold: limit.hold } : { ok: false };
+}
+
+// Called in a synchronous storage transaction on the existing projection object.
+export function reserveProjectionAcceptance(sql, candidate, scope, start, clock = Date.now()) {
+  const window = readWindow(clock);
+  if (!digest.test(candidate ?? '') || !digest.test(scope ?? '') || !Number.isSafeInteger(start) ||
+      window?.start !== start || clock + acceptanceWindowMs >= window.deadline) return false;
+  const { rows, requests, hold } = readLanes.projection;
+  const existing = sql.exec('SELECT scope,used FROM projection_acceptance WHERE candidate=? AND day=?', candidate, start).toArray()[0];
+  if (existing) {
+    return existing.scope === scope && existing.used <= candidatePermits - acceptanceMinimum &&
+      sql.exec("SELECT 1 FROM admission WHERE day=? AND lane='projection' AND closed=0", start).toArray().length === 1;
+  }
+  const count = sql.exec('SELECT count(*) AS count FROM projection_acceptance WHERE day=?', start).toArray()[0].count;
+  if (count * candidatePermits >= acceptancePermits) return false;
+  const booked = sql.exec(`INSERT INTO admission VALUES (1,'projection',?,?,?,0)
+    ON CONFLICT(slot) DO UPDATE SET day=excluded.day,closed=0,
+      held=CASE WHEN excluded.day>admission.day THEN excluded.held ELSE admission.held+excluded.held END,
+      permits=CASE WHEN excluded.day>admission.day THEN excluded.permits ELSE admission.permits+excluded.permits END
+    WHERE admission.lane='projection' AND (excluded.day>admission.day OR
+      (excluded.day=admission.day AND admission.closed=0 AND admission.held+excluded.held<=? AND admission.permits+excluded.permits<=?))
+    RETURNING slot`, start, candidatePermits * hold, candidatePermits, rows, requests).toArray();
+  if (!booked.length) return false;
+  sql.exec('DELETE FROM projection_acceptance WHERE day<?', start).toArray();
+  sql.exec('INSERT INTO projection_acceptance VALUES (?,?,0,?)', candidate, start, scope).toArray();
+  return true;
+}
+
+export function spendProjectionAcceptance(sql, candidate, scope, start, clock = Date.now()) {
+  if (!digest.test(candidate ?? '') || !digest.test(scope ?? '') || !Number.isSafeInteger(start) ||
+      readWindow(clock)?.start !== start) return { ok: false };
+  const spent = sql.exec(`UPDATE projection_acceptance SET used=used+1 WHERE candidate=? AND scope=? AND day=? AND used<?
+    AND EXISTS(SELECT 1 FROM admission WHERE day=? AND lane='projection' AND closed=0)
+    RETURNING used`, candidate, scope, start, candidatePermits, start).toArray();
+  return spent.length ? { ok: true, start, hold: readLanes.projection.hold } : { ok: false };
 }
 
 export async function reserveCatalogueRead(namespace, lane, now = Date.now()) {
@@ -61,6 +107,17 @@ export async function reserveCatalogueRead(namespace, lane, now = Date.now()) {
   if (grant?.ok !== true || grant.start !== window.start || !compatibleHold ||
       Date.now() >= window.deadline) return { ok: false };
   return { ok: true, deadline: window.deadline, hold, stub, start: window.start };
+}
+
+export async function requestProjectionAcceptance(namespace, operation, candidate, scope, now = Date.now()) {
+  const window = readWindow(now);
+  if (!window) return null;
+  const stub = namespace.getByName('catalogue-r4-projection');
+  if (operation === 'reserve') return await stub.reserveAcceptance(candidate, scope, window.start) === true;
+  const grant = await stub.spendAcceptance(candidate, scope, window.start);
+  if (grant?.ok !== true || grant.start !== window.start || grant.hold !== readLanes.projection.hold ||
+      Date.now() >= window.deadline) return null;
+  return { hold: grant.hold, start: grant.start, deadline: window.deadline, stub };
 }
 
 export function admittedCatalogue(db, grant, meter = { rows: 0 }) {

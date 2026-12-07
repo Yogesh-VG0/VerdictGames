@@ -33,7 +33,8 @@ export function parseCompactLookup(path, params) {
 
 const certifiedVisibility = `FROM visibility_epoch e JOIN visibility_certificate c ON c.generation=e.active_generation AND c.epoch=e.epoch
   WHERE e.slot=1 AND c.manifest_sha256=e.active_generation
-  AND NOT EXISTS(SELECT 1 FROM visibility_command WHERE source_revision IS NULL)`;
+  AND NOT EXISTS(SELECT 1 FROM visibility_command WHERE source_revision IS NULL)
+  AND NOT EXISTS(SELECT 1 FROM source_mutation_barrier WHERE outcome IS NULL)`;
 const searchVisibilitySql = `SELECT e.active_generation AS certificate,
   (SELECT json_group_array(game_id) FROM (SELECT game_id FROM visibility_denied_games ORDER BY game_id LIMIT 65)) AS denied
   ${certifiedVisibility}`;
@@ -45,7 +46,20 @@ const projectionFenceSql = `SELECT 1 AS permitted ${certifiedVisibility} AND e.a
       WHERE game_id=target.game_id AND source_revision IS NOT NULL
       ORDER BY source_revision DESC LIMIT 1) = 'withdraw'
     OR EXISTS (SELECT 1 FROM visibility_deleted_games WHERE game_id=target.game_id)
-  )`;
+`;
+const withHiddenGames = projectionFenceSql + ' OR EXISTS (SELECT 1 FROM source_hidden_game WHERE game_id=target.game_id))';
+// Recheck schema absence in the fallback statement itself. A migration between
+// the failed lookup and the fallback must not hide the new denial source.
+const beforeHiddenGames = projectionFenceSql + ") AND NOT EXISTS (SELECT 1 FROM pragma_table_info('source_hidden_game'))";
+
+async function readProjectionFence(visibility, certificate, first, second) {
+  try {
+    return await visibility.prepare(withHiddenGames).bind(certificate, first, second).first();
+  } catch (error) {
+    if (!/\bno such table:\s*(?:main\.)?source_hidden_game\b/i.test(error?.message ?? '')) throw error;
+    return visibility.prepare(beforeHiddenGames).bind(certificate, first, second).first();
+  }
+}
 
 const publishedIgdb = `CASE WHEN g.detail->>'igdb_id'=g.detail->>'$.published_igdb.id'
     AND g.detail->>'igdb_rating'=g.detail->>'$.published_igdb.rating'
@@ -80,6 +94,7 @@ export async function readCompactLookup(env, request, expected, grant, clock = D
   const search = request.kind === 'search';
   const vista = await visibility.prepare(search ? searchVisibilitySql : projectionVisibilitySql).bind().first();
   if (!digest.test(vista?.certificate ?? '') ||
+      (request.expectedCertificate && vista.certificate !== request.expectedCertificate) ||
       (search && (typeof vista.denied !== 'string' || JSON.parse(vista.denied).length > 64))) return null;
   const release = await catalogue.prepare(`SELECT generation,certificate,expires_at FROM browse_release
     WHERE slot=1 AND certificate=? AND observed_at<=? AND expires_at>?`).bind(vista.certificate, clock(), clock()).first();
@@ -95,7 +110,7 @@ export async function readCompactLookup(env, request, expected, grant, clock = D
   const permitsProjection = async (first, second = first) => {
     // Check the exact identities after the catalogue read, against the same
     // certificate. A pending command or certificate change blocks the reply.
-    const fence = await visibility.prepare(projectionFenceSql).bind(vista.certificate, first, second).first();
+    const fence = await readProjectionFence(visibility, vista.certificate, first, second);
     return fence?.permitted === 1 && withinLease();
   };
   const projection = result.results[0];

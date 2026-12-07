@@ -1,6 +1,6 @@
 import { visibilityPermitsServing } from "../database/withdrawal-ledger.mjs";
 import { acceptsProof } from "./catalogue-proof.mjs";
-import { reserveCatalogueRead } from "./read-admission.mjs";
+import { requestProjectionAcceptance, reserveCatalogueRead } from "./read-admission.mjs";
 import { parseCompactLookup, readCompactLookup } from './compact-catalogue-lookup.mjs';
 
 const sorts = new Set(["relevance", "recently-added"]);
@@ -13,6 +13,39 @@ const fail = status => new Response(null, { status, headers });
 function leasedReply(body, release) {
   return new Response(body, { headers: { ...headers, 'X-Verdict-Catalogue-Generation': release.generation,
     'X-Verdict-Catalogue-Certificate': release.certificate, 'X-Verdict-Catalogue-Expires': String(release.expires_at) } });
+}
+async function publicationProjection(request, env, url) {
+  const { CATALOGUE_PUBLICATION_PROOF: proof, CATALOGUE_SERVICE_ORIGIN: origin } = env;
+  if (url.origin !== origin || request.headers.has('Origin') || proof === env.PROBE_KEY || !acceptsProof(request, proof)) return fail(404);
+  if (request.method !== 'GET' && request.method !== 'POST') return fail(404);
+  const { searchParams: args } = url;
+  const candidate = args.get('candidate');
+  const active = args.get('active');
+  const successor = args.get('successor');
+  const expectedCertificate = args.get('certificate');
+  const slug = args.get('slug');
+  const reserve = request.method === 'POST';
+  if (args.size !== (reserve ? 4 : 5) || ![candidate, active, successor].every(value => digest.test(value ?? '')) ||
+      !/^[a-z0-9-]{1,100}$/.test(slug ?? '') || (reserve ? args.has('certificate') : ![active, successor].includes(expectedCertificate))) return fail(400);
+  if (!env.READ_ADMISSION || !env.CATALOGUE || !env.VISIBILITY || !env.CATALOGUE_BURST || !env.CATALOGUE_CLIENT_BURST ||
+      env.BROWSE_ROLLING !== '1' || env.CATALOGUE_INDEXED_LOOKUPS !== '1') return fail(503);
+  try {
+    const [burst, caller] = await Promise.all([
+      env.CATALOGUE_BURST.limit({ key: 'publication-projection' }),
+      env.CATALOGUE_CLIENT_BURST.limit({ key: 'publication-' + (request.headers.get('CF-Connecting-IP') ?? 'unclassified') }),
+    ]);
+    if (!burst.success || !caller.success) return fail(429);
+    const hash = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(JSON.stringify([active, successor, slug])));
+    const scope = Array.from(new Uint8Array(hash), byte => byte.toString(16).padStart(2, '0')).join('');
+    const grant = await requestProjectionAcceptance(env.READ_ADMISSION, reserve ? 'reserve' : 'read', candidate, scope);
+    if (!grant) return fail(503);
+    if (reserve) return fail(204);
+    const lookup = { kind: 'compare', g1: slug, g2: slug, expectedCertificate };
+    const result = await readCompactLookup(env, lookup, null, grant);
+    return result ? leasedReply(JSON.stringify({ success: true, data: result.data }), result.release) : fail(503);
+  } catch {
+    return fail(503);
+  }
 }
 const rollingQuery = `SELECT r.generation,r.certificate,r.expires_at,
   json_extract(r.modes,?) AS mode,p.body
@@ -59,6 +92,7 @@ const query = `WITH page AS MATERIALIZED (
 const worker = {
   async fetch(request, env) {
     const url = new URL(request.url);
+    if (url.pathname === '/api/internal/publication-projection') return publicationProjection(request, env, url);
     const activity = url.pathname === '/api/internal/activity' && env.CATALOGUE_PLAYER_ACTIVITY === '1';
     const focusedLookup = activity || url.pathname === '/api/internal/compare';
     if (url.origin !== env.CATALOGUE_SERVICE_ORIGIN || !(url.pathname === '/api/internal/catalogue' || focusedLookup) ||

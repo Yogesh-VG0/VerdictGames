@@ -11,6 +11,7 @@ vi.mock('@/lib/services/edge-prepared-browse', () => ({
   applyPublishedIgdb: (row: unknown) => row,
   applyPublishedMetadata: (row: object, metadata: object | null) => ({ ...row, ...metadata }),
   readPreparedComparison: queries.proof,
+  readPublicationProjection: () => null,
   usesIndexedCatalogue: () => true,
 }));
 vi.mock('@/lib/utils/publicSafety', () => ({ isPublicSafeGame: () => true }));

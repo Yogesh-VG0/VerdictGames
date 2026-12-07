@@ -4,7 +4,9 @@ import { DatabaseSync } from 'node:sqlite';
 import { test } from 'node:test';
 import worker from '../edge/precomputed-browse-worker.mjs';
 import { createSearchSource, searchSourceInsert, searchSourceSchema } from '../database/search-source-index.mjs';
-import { admissionSchema, readLanes, readWindow, reserveLane } from '../edge/read-admission.mjs';
+import { acceptanceAdmissionSchema, admissionSchema, readLanes, readWindow, reserveLane,
+  reserveProjectionAcceptance, spendProjectionAcceptance } from '../edge/read-admission.mjs';
+const loadLedgerSql = name => readFileSync(new URL('../database/' + name, import.meta.url), 'utf8');
 
 test('bounded Search, Compare and activity reject denied identities and refuse a withdrawn certificate', async t => {
   const sql = new DatabaseSync(':memory:');
@@ -12,12 +14,10 @@ test('bounded Search, Compare and activity reject denied identities and refuse a
   const now = Date.parse('2026-12-03T13:00:00Z');
   t.mock.timers.enable({ apis: ['Date'], now });
   for (const statement of searchSourceSchema) sql.exec(statement);
-  sql.exec(readFileSync(new URL('../database/withdrawal-ledger.sql', import.meta.url), 'utf8'));
+  sql.exec(loadLedgerSql('withdrawal-ledger.sql'));
+  sql.exec(loadLedgerSql('source-mutation-barrier.sql'));
   sql.exec(`CREATE TABLE game(id TEXT PRIMARY KEY,slug TEXT UNIQUE,title_key TEXT,detail TEXT);
     CREATE TABLE browse_release(slot INTEGER PRIMARY KEY,generation TEXT,certificate TEXT,observed_at INTEGER,expires_at INTEGER);
-    DROP VIEW visibility_deleted_games;
-    CREATE TABLE source_deleted_game(game_id TEXT PRIMARY KEY,slug TEXT NOT NULL);
-    CREATE VIEW visibility_deleted_games AS SELECT game_id,slug FROM source_deleted_game;
     CREATE TABLE hosted_player_latest(game_id TEXT PRIMARY KEY,provider_app_id INTEGER,recorded_at TEXT,player_count INTEGER);`);
   const games = ['Hades', 'Hades II', 'Hades Extra'].map((title, index) => ({ id: `id-${index}`, title, slug: title.toLowerCase().replaceAll(' ', '-'),
     genres: ['Action'], tags: [], developer: 'Supergiant', publisher: 'Supergiant', platforms: ['PC'], score: 90 + index }));
@@ -34,7 +34,8 @@ test('bounded Search, Compare and activity reject denied identities and refuse a
     igdb_rating: 81, critic_score: 81, published_igdb: rating, published_metadata: metadata,
     cover_image: metadata.cover_image.value }), games[0].id);
   const generation = 'd'.repeat(64);
-  const denied = sql.prepare('INSERT INTO source_deleted_game VALUES (?,?)');
+  sql.exec("INSERT INTO source_mutation_barrier(command_id,intent_sha256) VALUES ('seed',printf('%064d',0)); UPDATE source_mutation_barrier SET outcome='committed',source_xid='1',receipt_sha256='fixture',deleted_games_json='[]'");
+  const denied = sql.prepare("INSERT INTO source_deleted_game VALUES (?,?,'seed')");
   denied.run(games[2].id, games[2].slug);
   function certify() {
     const { epoch } = sql.prepare('SELECT epoch FROM visibility_epoch WHERE slot=1').get();
@@ -54,10 +55,17 @@ test('bounded Search, Compare and activity reject denied identities and refuse a
   };
   let rowsRead = 8;
   let afterProjection;
+  let duringMigration;
   let legacyAdmission = false;
+  const scopes = new Map();
   const store = { prepare(query) { return { bind(...args) { return {
     all: async () => {
-      const results = sql.prepare(query).all(...args);
+      let results;
+      try { results = sql.prepare(query).all(...args); }
+      catch (error) {
+        if (query.includes('FROM source_hidden_game')) duringMigration?.();
+        throw error;
+      }
       if (query.includes("'publishedMetadata'")) afterProjection?.();
       return { success: true, results, meta: { rows_read: rowsRead } };
     },
@@ -74,6 +82,12 @@ test('bounded Search, Compare and activity reject denied identities and refuse a
         return { ok: !closed.has(lane), start, hold: legacyAdmission && lane === 'projection' ? 120 : readLanes[lane].hold };
       },
       close: async () => { closed.add(name.replace('catalogue-r4-', '')); },
+      reserveAcceptance: async (id, scope) => {
+        if (scopes.has(id)) return scopes.get(id) === scope;
+        scopes.set(id, scope);
+        return true;
+      },
+      spendAcceptance: async (id, scope, start) => ({ ok: scopes.get(id) === scope, start, hold: 32 }),
     }) } };
   const call = path => worker.fetch(new Request(origin + '/api/internal/' + path, { headers: { Authorization: 'Bearer ' + proof } }), env);
   const search = await call('catalogue?q=Hades&genre=Action&platform=PC&sort=relevance');
@@ -123,6 +137,13 @@ test('bounded Search, Compare and activity reject denied identities and refuse a
   assert.equal((await call('activity?slug=hades-ii')).status, 503);
   assert.equal((await call('activity?slug=hades-extra')).status, 503);
   assert.equal((await call('activity?slug=unindexed-alias')).status, 503);
+  const reserveSource = id => sql.prepare('INSERT INTO source_mutation_barrier(command_id,intent_sha256) VALUES (?,?)').run(id, 'a'.repeat(64));
+  reserveSource('pending');
+  assert.equal((await call('compare?g1=hades&g2=hades')).status, 503);
+  assert.equal((await call('activity?slug=hades')).status, 503);
+  assert.throws(certify, /Unresolved source mutation/);
+  sql.exec("UPDATE source_mutation_barrier SET outcome='cancelled',source_xid='2',receipt_sha256='fixture',deleted_games_json='[]' WHERE command_id='pending'");
+  certify();
   legacyAdmission = true;
   assert.equal((await call('compare?g1=hades&g2=hades')).status, 200, 'The reader can precede the admission object deployment');
   rowsRead = 9;
@@ -131,6 +152,56 @@ test('bounded Search, Compare and activity reject denied identities and refuse a
   legacyAdmission = false;
   closed.delete('projection');
   rowsRead = 8;
+  // Use the exact sibling migration when rehearsing the combined release.
+  const upgrade = process.env.VERDICT_WITHDRAWAL_VISIBILITY_SQL
+    ? readFileSync(process.env.VERDICT_WITHDRAWAL_VISIBILITY_SQL, 'utf8')
+    : "ALTER TABLE source_mutation_barrier ADD COLUMN hidden_games_json TEXT NOT NULL DEFAULT '[]';" +
+      "CREATE TABLE source_hidden_game(game_id TEXT PRIMARY KEY NOT NULL, command_id TEXT NOT NULL);" +
+      "CREATE TRIGGER source_mutation_record_hidden AFTER UPDATE OF outcome ON source_mutation_barrier " +
+      "WHEN OLD.outcome IS NULL AND NEW.outcome='committed' BEGIN " +
+      "INSERT INTO source_hidden_game SELECT value,NEW.command_id FROM json_each(NEW.hidden_games_json); END;";
+  duringMigration = () => sql.exec(upgrade);
+  assert.equal((await call('compare?g1=hades&g2=hades')).status, 503, 'A migration racing the legacy statement fails closed');
+  duringMigration = undefined;
+  assert.equal((await call('compare?g1=hades&g2=hades')).status, 200);
+  const incumbent = sql.prepare('SELECT active_generation FROM visibility_epoch').get().active_generation;
+  afterProjection = () => reserveSource('hide');
+  assert.equal((await call('compare?g1=hades&g2=hades-ii')).status, 503);
+  afterProjection = undefined;
+  sql.prepare("UPDATE source_mutation_barrier SET outcome='committed',source_xid='3',receipt_sha256='fixture',deleted_games_json='[]',hidden_games_json=? WHERE command_id='hide'")
+    .run(JSON.stringify([games[0].id]));
+  assert.equal((await call('compare?g1=hades&g2=hades')).status, 503, 'The incumbent certificate is invalid');
+  const successor = certify();
+  assert.notEqual(successor, incumbent);
+  if (process.env.VERDICT_WITHDRAWAL_VISIBILITY_SQL) {
+    assert.ok(sql.prepare('SELECT 1 FROM visibility_denied_games WHERE game_id=?').get(games[0].id));
+  }
+  assert.equal((await call('compare?g1=hades&g2=hades-ii')).status, 503, 'A stale catalogue row cannot expose the committed withdrawal');
+  assert.equal((await call('activity?slug=hades')).status, 503);
+  assert.equal((await call('compare?g1=hades-ii&g2=hades-ii')).status, 200);
+  sql.prepare('UPDATE visibility_epoch SET active_generation=?').run(incumbent);
+  assert.equal((await call('compare?g1=hades&g2=hades')).status, 503, 'Rollback cannot serve under the old certificate');
+  sql.prepare('UPDATE visibility_epoch SET active_generation=?').run(successor);
+  const published = new URL('/api/internal/publication-projection', origin);
+  published.search = new URLSearchParams({ candidate: 'e'.repeat(64), active: incumbent, successor, slug: 'hades' });
+  const protectedProof = 'f'.repeat(64);
+  env.CATALOGUE_PUBLICATION_PROOF = protectedProof;
+  const invoke = (method, key = protectedProof) => worker.fetch(new Request(published, {
+    method, headers: { Authorization: 'Bearer ' + key },
+  }), env);
+  assert.equal((await invoke('POST', proof)).status, 404, 'The ordinary key cannot book a publication reservation');
+  assert.equal((await invoke('POST')).status, 204);
+  published.searchParams.set('certificate', successor);
+  assert.equal((await invoke('GET')).status, 503, 'Protected admission does not bypass a committed deny');
+  published.searchParams.set('slug', 'hades-ii');
+  assert.equal((await invoke('GET')).status, 503, 'A reserved candidate cannot switch identities');
+  published.searchParams.delete('certificate');
+  published.searchParams.set('candidate', 'd'.repeat(64));
+  assert.equal((await invoke('POST')).status, 204);
+  published.searchParams.set('certificate', incumbent);
+  assert.equal((await invoke('GET')).status, 503, 'Protected admission cannot serve under the old certificate');
+  published.searchParams.set('certificate', successor);
+  assert.equal((await invoke('GET')).status, 200);
   sql.exec('UPDATE visibility_epoch SET epoch=epoch+1');
   assert.equal((await call('compare?g1=hades&g2=hades-ii')).status, 503);
   assert.equal((await call('activity?slug=hades')).status, 503);
@@ -140,6 +211,7 @@ test('projection admission retains exhausted production holds and fits 1125 clea
   const sqlite = new DatabaseSync(':memory:');
   t.after(() => sqlite.close());
   sqlite.exec(admissionSchema);
+  sqlite.exec(acceptanceAdmissionSchema);
   const sql = { exec: (statement, ...params) => ({ toArray: () => sqlite.prepare(statement).all(...params) }) };
   const now = Date.parse('2026-12-07T10:55:00Z');
   const { start } = readWindow(now);
@@ -148,10 +220,22 @@ test('projection admission retains exhausted production holds and fits 1125 clea
   const nextDay = start + 86_400_000;
   assert.deepEqual(reserveLane(sql, 'projection', start, nextDay - 120_000), { ok: false });
   assert.deepEqual(reserveLane(sql, 'projection', start, nextDay), { ok: false });
-  for (let i = 0; i < 1125; i++) {
+  for (let i = 0; i < 1101; i++) {
     // The first reservation models a lost response. The budget stays debited.
     assert.deepEqual(reserveLane(sql, 'projection', nextDay, nextDay), { ok: true, start: nextDay, hold: 32 });
   }
   assert.deepEqual(reserveLane(sql, 'projection', nextDay, nextDay), { ok: false });
+  const scope = 'e'.repeat(64);
+  assert.equal(reserveProjectionAcceptance(sql, 'd'.repeat(64), scope, nextDay, nextDay + 86_400_000 - 420_000), false);
+  for (const key of ['a', 'b', 'c']) {
+    const candidate = key.repeat(64);
+    assert.equal(reserveProjectionAcceptance(sql, candidate, scope, nextDay, nextDay), true);
+    assert.equal(reserveProjectionAcceptance(sql, candidate, scope, nextDay, nextDay), true, 'Retry preserves the original reservation');
+    assert.equal(reserveProjectionAcceptance(sql, candidate, 'f'.repeat(64), nextDay, nextDay), false);
+    for (let i = 0; i < 8; i++) assert.equal(spendProjectionAcceptance(sql, candidate, scope, nextDay, nextDay).ok, true);
+    assert.equal(spendProjectionAcceptance(sql, candidate, scope, nextDay, nextDay).ok, false, 'A lost read response is still charged');
+    assert.equal(reserveProjectionAcceptance(sql, candidate, scope, nextDay, nextDay), false, 'An exhausted candidate cannot preflight again');
+  }
+  assert.equal(reserveProjectionAcceptance(sql, 'd'.repeat(64), scope, nextDay, nextDay), false);
   assert.deepEqual({ ...sqlite.prepare('SELECT permits,held FROM admission').get() }, { permits: 1125, held: 36000 });
 });
