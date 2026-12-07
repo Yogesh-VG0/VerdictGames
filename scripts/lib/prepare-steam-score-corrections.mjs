@@ -14,6 +14,21 @@ const formula = 'verdict-v2-steam-wilson-half-up';
 export const steamCorrectionEvidenceLifetime = 2 * day;
 const normalize = value => typeof value === 'string' ? value.normalize('NFKD').toLowerCase().replace(/[^a-z0-9]/g, '') : '';
 
+function matchesSteamIdentity(row, official) {
+  if (official.steam_appid !== row.steam_app_id || official.type !== 'game' || !Array.isArray(official.developers)) {
+    return false;
+  }
+  const name = normalize(official.name);
+  const developers = official.developers.map(normalize);
+  const title = normalize(row.title);
+  const developer = normalize(row.developer);
+  if (name === title && developers.includes(developer)) return true;
+  // Steam's AppID 3540 storefront includes a trademark and PopCap's legal suffix.
+  return row.slug === 'peggle-nights' && row.steam_app_id === 3540 &&
+    title === 'pegglenights' && developer === 'popcapgames' &&
+    name === 'peggletmnights' && developers.includes('popcapgamesinc');
+}
+
 function proposedSteamScores(row, positive, total, observedAt) {
   const { verdictScore, communityScore, criticScore, criticSourceCount, confidence } = computeProviderVerdict({
     steamPositiveCount: positive, steamTotalCount: total, rawgRating: null, rawgCount: null,
@@ -88,9 +103,7 @@ export async function prepareSteamScoreCorrections(rows, { readIdentity = readSt
         results.push({ ...target, status: 'unavailable' });
         continue;
       }
-      if (official.steam_appid !== appId || official.type !== 'game' ||
-          normalize(row.title) !== normalize(official.name) ||
-          !official.developers?.some(developer => normalize(developer) === normalize(row.developer))) {
+      if (!matchesSteamIdentity(row, official)) {
         results.push({ ...target, status: 'identity-conflicted' });
         continue;
       }

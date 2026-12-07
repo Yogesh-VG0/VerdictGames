@@ -33,3 +33,12 @@ test('defers ambiguous identities, manual targets and unusable observations', as
   assert.equal((await read(row, identity, { ...summary, total_negative: 39 }))[0].status, 'insufficient-evidence');
   await assert.rejects(read({ ...row, steam_total_count: row.review_count }), /discrepancy queue/);
 });
+
+test('accepts the reviewed Peggle Nights storefront spelling for its exact AppID only', async () => {
+  const peggle = { ...row, slug: 'peggle-nights', title: 'Peggle Nights', developer: 'PopCap Games', steam_app_id: 3540 };
+  const storefront = { ...identity, steam_appid: 3540, name: 'Peggle™ Nights', developers: ['PopCap Games, Inc.'] };
+  assert.equal((await read(peggle, storefront))[0].status, 'prepared');
+  assert.equal((await read({ ...peggle, slug: 'peggle-deluxe' }, storefront))[0].status, 'identity-conflicted');
+  assert.equal((await read({ ...peggle, steam_app_id: 9999 }, { ...storefront, steam_appid: 9999 }))[0].status, 'identity-conflicted');
+  assert.equal((await read(peggle, { ...storefront, type: 'demo' }))[0].status, 'identity-conflicted');
+});
