@@ -47,6 +47,7 @@ function makeGameRow(overrides: Partial<GameRow> = {}): GameRow {
     price_lowest: 1499,
     price_deal_url: null,
     is_free: false,
+    is_adult: false,
     current_players: 5000,
     peak_players_24h: null,
     players_updated_at: null,
@@ -168,7 +169,16 @@ describe("mapGameRow", () => {
     expect(game.priceLowest).toBe(1499);
     expect(game.currentPlayers).toBe(5000);
     expect(game.steamRatingLabel).toBe("Very Positive");
+    expect(game.steamReviewCount).toBe(100);
     expect(game.hltbMain).toBe(12.5);
+  });
+
+  it("keeps unsupported legacy review counts out of the Steam projection", () => {
+    const game = mapGameRow(makeGameRow({ steam_app_id: 1620, steam_total_count: null,
+      steam_positive_count: null, rawg_rating: 4.4, score_source: 'steam', review_count: 100, user_score: 0 }));
+    expect(game.reviewCount).toBe(100);
+    expect(game.steamReviewCount).toBeUndefined();
+    expect(game.steamRatingLabel).toBeUndefined();
   });
 
   it("converts nulls to undefined for optional fields", () => {

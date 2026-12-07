@@ -2,13 +2,15 @@ import { getPublicSupabase, hasPublicSupabaseEnv } from "@/lib/supabase/public";
 import { homepageSignal } from "./homepage-budget";
 import { createRelatedReadCoalescer } from "./related-read";
 import { isLegacySharedSteamListing } from "@/lib/utils/steam-identity.mjs";
+import { isPublicSafeGame } from "@/lib/utils/publicSafety";
 
 async function readSteamGame(slug: string) {
   const { data, error } = await getPublicSupabase().from("games")
-    .select("id, steam_app_id, title, cover_image, header_image, steam_total_count")
+    .select("id, steam_app_id, title, cover_image, header_image, steam_total_count, is_adult, tags, genres, description")
     .eq("slug", slug).abortSignal(homepageSignal(AbortSignal.timeout(1500))).maybeSingle();
   if (error) throw error;
-  return data && isLegacySharedSteamListing(slug, data.steam_app_id) ? { ...data, steam_app_id: null } : data;
+  if (!data || !isPublicSafeGame(data)) return null;
+  return isLegacySharedSteamListing(slug, data.steam_app_id) ? { ...data, steam_app_id: null } : data;
 }
 
 const coalesceSteamGame = createRelatedReadCoalescer<Awaited<ReturnType<typeof readSteamGame>>>();

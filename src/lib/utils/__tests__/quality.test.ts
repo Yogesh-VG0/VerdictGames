@@ -57,6 +57,7 @@ function makeGameRow(overrides: Partial<GameRow> = {}): GameRow {
     price_lowest: 1499,
     price_deal_url: null,
     is_free: false,
+    is_adult: false,
     current_players: 250,
     players_updated_at: new Date().toISOString(),
     peak_players_24h: null,

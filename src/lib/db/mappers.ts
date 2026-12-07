@@ -143,7 +143,8 @@ export function mapGameRowAt(input: GameRow, observedNow: number): Game {
   // nulls. Normalize collections before lifecycle and UI code uses them.
   const strings = (value: unknown) => Array.isArray(value) ? value.filter(item => typeof item === "string") : [];
   const reviewed = reviewedGameMetadata(input);
-  const row = { ...input, ...reviewed, tags: strings(input.tags), genres: strings(input.genres),
+  const row = { ...input, ...reviewed, release_date: reviewed.reviewed_identity_release_date ?? reviewed.release_date ?? input.release_date,
+    tags: strings(input.tags), genres: strings(input.genres),
     platforms: strings(reviewed.platforms ?? input.platforms), screenshots: strings(reviewed.screenshots ?? input.screenshots),
     pros: strings(input.pros), cons: strings(input.cons), release_status: typeof input.release_status === "string" ? input.release_status : null };
   const sharedLegacy = isLegacySharedSteamListing(input.slug, input.steam_app_id);
@@ -165,6 +166,9 @@ export function mapGameRowAt(input: GameRow, observedNow: number): Game {
   // Games with 0 reviews should not display real verdicts — their score is just a RAWG rating guess
   const reviewCount = row.review_count ?? 0;
   const hasNoReviews = reviewCount === 0;
+  const steamTotalCount = row.steam_total_count ?? 0;
+  const steamReviewCount = row.steam_app_id && !sharedLegacy && Number.isSafeInteger(steamTotalCount) && steamTotalCount > 0
+    ? steamTotalCount : undefined;
 
   // "Just Released" detection: released within the last 14 days but has fewer than 20 reviews.
   // These games are real launches, not junk — they just haven't been fully enriched yet.
@@ -296,7 +300,8 @@ export function mapGameRowAt(input: GameRow, observedNow: number): Game {
     metacriticUrl: row.metacritic_url ?? undefined,
     websiteUrl: row.website_url ?? undefined,
     redditUrl: row.reddit_url ?? undefined,
-    steamRatingLabel: sharedLegacy ? undefined : row.steam_rating_label ?? undefined,
+    steamRatingLabel: steamReviewCount ? row.steam_rating_label ?? undefined : undefined,
+    steamReviewCount,
     steamReviewSummary: sharedLegacy ? undefined : steamReviewSummaryForApp(
       (row as GameRow & { steam_review_summary?: unknown }).steam_review_summary, row.steam_app_id, observedNow,
     ) ?? undefined,

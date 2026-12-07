@@ -1,5 +1,6 @@
 import { describe, it, expect } from "vitest";
 import { isPublicSafeGame, filterPublicSafeGames, isPublicSafeRawgGame } from "../publicSafety";
+import { hasSteamAdultOnlyDescriptor } from '../public-safety.mjs';
 
 describe("isPublicSafeGame", () => {
   it("blocks games with NSFW tag", () => {
@@ -38,6 +39,21 @@ describe("isPublicSafeGame", () => {
     expect(isPublicSafeGame({ title: 'Fap Goddess', tags: ['Nudity'] })).toBe(false);
     expect(isPublicSafeRawgGame({ name: 'Fap Goddess' })).toBe(false);
     expect(isPublicSafeGame({ title: 'Goddess of Victory', tags: ['Nudity'] })).toBe(true);
+  });
+
+  it.each(['FreshWomen - Season 1', 'Sex with the Devil', "Cat's Kiss", 'Star Channel 34', 'Honey Select 2- Libido'])(
+    'excludes the reviewed exact identity %s from sparse provider projections', title => {
+      expect(isPublicSafeGame({ title })).toBe(false);
+      expect(isPublicSafeRawgGame({ name: title })).toBe(false);
+    },
+  );
+
+  it('uses adult-only evidence from the exact Steam app and admits ordinary mature warnings', () => {
+    const app = { steam_appid: 123, content_descriptors: { ids: [1, 3, 5] } };
+    expect(hasSteamAdultOnlyDescriptor(app, 123)).toBe(true);
+    expect(hasSteamAdultOnlyDescriptor(app, 124)).toBe(false);
+    expect(hasSteamAdultOnlyDescriptor({ ...app, content_descriptors: { ids: [1, 5] } }, 123)).toBe(false);
+    expect(hasSteamAdultOnlyDescriptor({ ...app, content_descriptors: { ids: '3' } }, 123)).toBe(false);
   });
 
   it("blocks games with adult description keywords", () => {

@@ -54,8 +54,11 @@ test("a different edition, content-policy failure or stale proposed candidate st
     { ...steam, name: "Fixture New Game 2" }, checks);
   const disallowed = await prepareIdentityEvidence(sql, candidate, { ...record, tags: ["adults only"] },
     rawg, steam, checks);
+  const adultOnly = await prepareIdentityEvidence(sql, candidate, record, rawg,
+    { ...steam, content_descriptors: { ids: [3, 5] } }, checks);
   assert.equal(wrongEdition, null);
   assert.equal(disallowed, null);
+  assert.equal(adultOnly, null);
   assert.deepEqual(sql.executed, []);
   const proposal = { state: "awaiting-identity-review", sourceFetchedAt: new Date(0).toISOString(), candidates: [candidate] };
   assert.equal(pickNewIdentityCandidate(proposal, candidate.slug, 10_000), candidate);

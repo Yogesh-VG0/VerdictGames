@@ -10,7 +10,7 @@ const CACHE_TTL_MS = 72 * 60 * 60 * 1000;
 // and atomic cache replacement, so crawlers cannot trigger provider work.
 const readCachedSteamReviews = unstable_cache(async (slug: string): Promise<SteamReviewsData> => {
   const empty: SteamReviewsData = {
-    reviews: [], total: 0, steamAppId: null, source: 'empty',
+    reviews: [], total: null, steamAppId: null, source: 'empty',
     cache: { fetchedAt: null, ageMs: null, ttlMs: CACHE_TTL_MS, isStale: true },
   };
   const game = await loadPublicSteamGame(slug);
@@ -22,6 +22,7 @@ const readCachedSteamReviews = unstable_cache(async (slug: string): Promise<Stea
     .abortSignal(homepageSignal(AbortSignal.timeout(4000)));
   if (error) throw error;
   const rows = data ?? [];
+  const total = game.steam_total_count;
   const fetchedAt = rows[0]?.fetched_at ?? null;
   const ageMs = fetchedAt ? Math.max(0, Date.now() - Date.parse(fetchedAt)) : null;
   const stale = ageMs === null || ageMs >= CACHE_TTL_MS;
@@ -33,12 +34,13 @@ const readCachedSteamReviews = unstable_cache(async (slug: string): Promise<Stea
       authoredAt: row.authored_at, votesUp: row.votes_up, votesFunny: row.votes_funny,
       weightedVoteScore: row.weighted_vote_score, steamPurchase: row.steam_purchase,
     })),
-    total: game.steam_total_count ?? rows.length, steamAppId: game.steam_app_id,
+    total: total != null && Number.isSafeInteger(total) && total >= rows.length ? total : null,
+    steamAppId: game.steam_app_id,
     gameTitle: game.title, coverImage: game.header_image || game.cover_image,
     source: rows.length ? (stale ? 'stale-cache' : 'cache') : 'empty',
     cache: { fetchedAt, ageMs, ttlMs: CACHE_TTL_MS, isStale: stale },
   };
-}, ['steam-review-snapshots-v3'], { revalidate: 900 });
+}, ['steam-review-snapshots-v4'], { revalidate: 900 });
 
 export async function loadSteamReviews(slug: string, limit = 3): Promise<SteamReviewsData> {
   const data = await readCachedSteamReviews(slug);

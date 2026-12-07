@@ -1,4 +1,5 @@
 import { isLegacySharedSteamListing } from './steam-identity.mjs';
+import { isReviewedIgdbMismatch, reviewedIgdbMetadata } from './reviewed-igdb-identity.mjs';
 
 // Reviewed against the publisher and exact Steam edition. Apply only to the
 // recorded legacy values so later editorial or source corrections take precedence.
@@ -22,8 +23,10 @@ export const valheimDeveloper = Object.freeze({
 
 // Steam 566050 is a strategy collection while IGDB 370810 is a visual novel.
 // Steam 421650 is QC Games' Breach while IGDB 251831 is the 2023 title.
-export function hasConflictingIgdbIdentity(steamAppId, igdbId) {
-  return steamAppId === 566050 && igdbId === 370810 || steamAppId === 421650 && igdbId === 251831;
+/** @param {number | null | undefined} steamAppId @param {number | null | undefined} igdbId @param {number | null} [rawgId] */
+export function hasConflictingIgdbIdentity(steamAppId, igdbId, rawgId = null) {
+  return steamAppId === 566050 && igdbId === 370810 || steamAppId === 421650 && igdbId === 251831 ||
+    isReviewedIgdbMismatch(steamAppId, igdbId, rawgId);
 }
 
 const unrelatedZeusGallery = new Set(['sczfz5', 'sczfz7', 'sczfz9', 'sczfza', 'sczfzb', 'sczfzd']);
@@ -66,9 +69,11 @@ export const reviewedPlatformGames = [
 
 /**
  * @param {{id?: string, slug?: string, steam_app_id?: number | null, rawg_id?: number | null, igdb_id?: number | null, release_date?: string | null, description?: string | null, screenshots?: string[] | null, header_image?: string | null, is_featured_manual?: boolean | null, developer?: string | null, monetization?: string | null, is_free?: boolean | null}} row
- * @returns {{developer?: string, description?: string, header_image?: string, is_free?: boolean, monetization?: 'Paid'|'Free', platforms?: string[], release_date?: string, steam_app_id?: null, steam_url?: null, reviewed_full_release_month?: string, igdb_id?: null, igdb_url?: null, igdb_rating?: null, screenshots?: string[]}}
+ * @returns {{developer?: string, description?: string, cover_image?: string, header_image?: string, is_free?: boolean, monetization?: 'Paid'|'Free', platforms?: string[], release_date?: string, steam_app_id?: null, steam_url?: null, reviewed_full_release_month?: string, reviewed_identity_release_date?: string, igdb_id?: null, igdb_url?: null, igdb_rating?: null, igdb_summary?: null, screenshots?: string[], critic_score?: number | null, critic_source_count?: number, confidence?: number, score?: number, verdict_score?: number}}
  */
 export function reviewedGameMetadata(row) {
+  const reviewedIgdb = reviewedIgdbMetadata(row);
+  if (Object.keys(reviewedIgdb).length) return reviewedIgdb;
   const platformEvidence = reviewedPlatformGames.find(game => row.id === game.id && row.slug === game.slug && row.steam_app_id === game.app);
   if (platformEvidence) return { platforms: platformEvidence.platforms };
   const expiredOffer = reviewedExpiredFreeOffers.get(row.slug);

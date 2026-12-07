@@ -429,7 +429,7 @@ export interface SteamPlayerReview {
 
 export interface SteamReviewsData {
   reviews: SteamPlayerReview[];
-  total: number;
+  total: number | null;
   steamAppId: number | null;
   gameTitle?: string | null;
   coverImage?: string | null;

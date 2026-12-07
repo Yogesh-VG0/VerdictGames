@@ -373,7 +373,8 @@ export default function ReviewsPage() {
                           {steamReviewsQuery.data.gameTitle ?? steamGameQuery}
                         </Link>
                         <p className="text-[10px] text-tertiary mt-1">
-                          Showing top {steamReviewsQuery.data.reviews.length} of {steamReviewsQuery.data.total} Steam reviews
+                          {steamReviewsQuery.data.reviews.length} cached English Steam review excerpts
+                          {steamReviewsQuery.data.total != null && ` · ${steamReviewsQuery.data.total.toLocaleString()} in the Steam snapshot`}
                         </p>
                         <div className="flex items-center gap-3 mt-2">
                           <Link

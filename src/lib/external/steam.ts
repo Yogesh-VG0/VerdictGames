@@ -46,6 +46,7 @@ export interface SteamAppDetails {
     name: string;
     steam_appid: number;
     required_age: number;
+    content_descriptors?: { ids?: number[] };
     is_free: boolean;
     detailed_description: string;
     about_the_game: string;

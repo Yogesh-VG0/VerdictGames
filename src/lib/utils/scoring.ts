@@ -36,14 +36,16 @@ export function normalizedConfidence(value: number | null | undefined): number {
 }
 
 /** The displayed Steam percentage and count must come from the same observation. */
-export function displaySteamReviewEvidence(game: Pick<Game, 'steamAppId' | 'steamReviewSummary' | 'steamRatingLabel' | 'scoreSource' | 'userScore' | 'reviewCount'>) {
+export function displaySteamReviewEvidence(game: Pick<Game, 'steamAppId' | 'steamReviewSummary' | 'steamReviewCount' | 'steamRatingLabel' | 'scoreSource' | 'userScore' | 'reviewCount'>) {
   if (!game.steamAppId) return null;
   const summary = game.steamReviewSummary;
-  if (summary) return { label: summary.label, count: summary.total,
+  if (summary?.appId === game.steamAppId) return { label: summary.label, count: summary.total,
     percent: summary.total > 0 ? Math.round(100 * summary.positive / summary.total) : null };
-  // The generic count can come from RAWG. An old Steam label does not establish its source.
-  if (game.scoreSource !== 'steam' || !isReviewCount(game.reviewCount)) return null;
-  return { label: game.steamRatingLabel, count: game.reviewCount, percent: normalizedScore(game.userScore) };
+  if (!isReviewCount(game.steamReviewCount)) return null;
+  // Older rows can mix the stored Steam total with a different scoring sample.
+  const sameSample = game.scoreSource === 'steam' && game.reviewCount === game.steamReviewCount;
+  return { label: sameSample ? game.steamRatingLabel : undefined, count: game.steamReviewCount,
+    percent: sameSample ? normalizedScore(game.userScore) : null };
 }
 
 export function resolveCommunityEvidenceSource({

@@ -39,6 +39,7 @@ import {
   steamStoreUrl,
   extractSteamPrice,
 } from "../external/steam";
+import { hasSteamAdultOnlyDescriptor } from '../utils/public-safety.mjs';
 import { findCheapSharkDeal } from "../external/cheapshark";
 import { findIgdbMatch, extractIgdbEnrichment, isIgdbConfigured } from "../external/igdb";
 import { validateAndGetSteamCover } from "../utils/mediaReadiness";
@@ -241,7 +242,10 @@ export async function ingestGame(options: IngestOptions): Promise<IngestResult> 
     findGameWikiSummary(fullGame.name).catch(() => null),
     fetchHLTBData(fullGame.name).catch(() => null),
   ]);
-  const igdbData = hasConflictingIgdbIdentity(steamAppId ?? existing?.steam_app_id, candidateIgdbData?.id) ? null : candidateIgdbData;
+  if (hasSteamAdultOnlyDescriptor(steamAppData, steamAppId)) {
+    return { success: false, gameId: null, slug: null, alreadyExisted: Boolean(existing), message: 'Steam classifies this title as adult-only.' };
+  }
+  const igdbData = hasConflictingIgdbIdentity(steamAppId ?? existing?.steam_app_id, candidateIgdbData?.id, fullGame.id) ? null : candidateIgdbData;
 
   // ── Step 6: Process Steam data ──
   let steamScore: number | null = null;

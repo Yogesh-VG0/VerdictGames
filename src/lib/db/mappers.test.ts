@@ -106,6 +106,67 @@ function makeGameRow(overrides: Partial<GameRow> = {}): GameRow {
 }
 
 describe("mapGameRow", () => {
+  it('corrects the exact Here Be Dragons projection without borrowing Dragon Quest evidence', () => {
+    const wrongCover = 'https://images.igdb.com/igdb/image/upload/t_cover_big_2x/co1x9d.jpg';
+    const wrongScreenshot = 'https://images.igdb.com/igdb/image/upload/t_screenshot_big/nayznw6sfymbpnozvbbc.jpg';
+    const row = makeGameRow({ id: '04356713-ddaa-43d7-894f-cb09a0f65c00', slug: 'here-be-dragons', title: 'Here Be Dragons',
+      steam_app_id: 945680, rawg_id: 244820, igdb_id: 11667, igdb_rating: 84, critic_score: 84, critic_source_count: 1,
+      release_date: '2017-07-29', igdb_url: 'https://www.igdb.com/games/dragon-quest-xi-echoes-of-an-elusive-age',
+      description: 'Dragon Quest XI continues the gameplay of previous games.', cover_image: wrongCover,
+      header_image: wrongScreenshot, screenshots: [wrongScreenshot], score: 70, verdict_score: 70, confidence: 0.6254721,
+      score_source: 'steam', review_count: 154, steam_total_count: 154, community_score: 61 });
+    const game = mapGameRow(row);
+    expect(game).toMatchObject({ id: row.id, slug: row.slug, steamAppId: 945680, releaseDate: '2020-01-30',
+      score: 62, communityScore: 61, coverImage: expect.stringContaining('/apps/945680/'),
+      headerImage: expect.stringContaining('/apps/945680/'), screenshots: [expect.stringContaining('/apps/945680/')] });
+    expect(game.description).toContain('satirical turn-based strategy');
+    expect(game.igdbUrl).toBeUndefined();
+    expect(game.igdbRating).toBeUndefined();
+    expect(game.criticScore).toBeUndefined();
+    expect(mapGameRow({ ...row, id: '08ce6ecc-4039-45da-9032-8fde240d2c3c' }).coverImage).toBe(wrongCover);
+    expect(mapGameRow({ ...row, igdb_id: 110355 }).releaseDate).toBe(row.release_date);
+    expect(mapGameRow({ ...row, igdb_id: undefined as never }).coverImage).toBe(game.coverImage);
+    expect(hasConflictingIgdbIdentity(945680, 11667)).toBe(true);
+    expect(hasConflictingIgdbIdentity(945680, 110355)).toBe(false);
+    expect(hasConflictingIgdbIdentity(742120, 11667)).toBe(false);
+  });
+
+  it('fences Desert Island 64 evidence using the exact RAWG identity with no saved Steam mapping', () => {
+    const screenshot = 'https://images.igdb.com/igdb/image/upload/t_screenshot_big/sckp1x.jpg';
+    const row = makeGameRow({ id: '284ae49b-a265-4a21-ba85-d5733acf977b', slug: 'under-the-island', title: 'Under The Island',
+      rawg_id: 1015880, igdb_id: 231508, igdb_url: 'https://www.igdb.com/games/desert-island-64', steam_app_id: null,
+      description: 'Desert Island 64 (also known as Super Real Island) was a simulation RPG.',
+      header_image: screenshot, screenshots: [screenshot] });
+    expect(mapGameRow(row)).toMatchObject({ headerImage: expect.stringContaining('/apps/1583520/'),
+      screenshots: [expect.stringContaining('/apps/1583520/')], description: expect.stringContaining('Seashell Island') });
+    expect(mapGameRow(row).igdbUrl).toBeUndefined();
+    expect(mapGameRow(row).steamAppId).toBeUndefined();
+    expect(hasConflictingIgdbIdentity(null, 231508, 1015880)).toBe(true);
+    expect(hasConflictingIgdbIdentity(null, 231508, 1015881)).toBe(false);
+    expect(mapGameRow({ ...row, is_featured_manual: true }).screenshots).toEqual([screenshot]);
+  });
+
+  it('keeps The Park’s attributed Metacritic and authored overview when removing the wrong critic aggregate', () => {
+    const description = 'The Park is a first-person psychological horror game developed by Funcom.';
+    const row = makeGameRow({ id: '990f7c7b-9169-4d34-b146-2655e175125d', slug: 'the-park', title: 'The Park',
+      rawg_id: 2487, steam_app_id: 402020, igdb_id: 1262, igdb_rating: 80, critic_score: 74, critic_source_count: 2,
+      rawg_metacritic: 67, community_score: 68, score_source: 'steam', review_count: 3167, steam_total_count: 3167,
+      description, cover_image: 'https://images.igdb.com/igdb/image/upload/t_cover_big_2x/co1v8x.jpg' });
+    expect(mapGameRow(row)).toMatchObject({ description, criticScore: 67, rawgMetacritic: 67,
+      communityScore: 68, score: 68, coverImage: expect.stringContaining('/apps/402020/') });
+    expect(mapGameRow(row).igdbRating).toBeUndefined();
+  });
+
+  it('fixes Out of Line’s artwork and overview without altering its untainted Steam verdict', () => {
+    const row = makeGameRow({ id: '780e0a40-ba27-45ce-9836-70d3a5962689', slug: 'out-of-line', title: 'Out of Line',
+      rawg_id: 615092, steam_app_id: 1419290, igdb_id: 136636, critic_score: null, review_count: 232,
+      verdict_score: 85, description: 'A vibrant world of colorful shapes awaits! Connect the dots.',
+      cover_image: 'https://images.igdb.com/igdb/image/upload/t_cover_big_2x/co2exu.jpg' });
+    expect(mapGameRow(row)).toMatchObject({ score: 85, coverImage: expect.stringContaining('/apps/1419290/'),
+      description: expect.stringContaining('escape the factory') });
+    expect(hasConflictingIgdbIdentity(1367420, 136636)).toBe(false);
+  });
+
   it('keeps Zeus + Poseidon tied to the city-building edition and preserves its Steam score', () => {
     const photo = 'https://images.igdb.com/igdb/image/upload/t_screenshot_big/sczfz5.jpg';
     const record = makeGameRow({ id: 'f0d0773a-dd03-4ea8-bdeb-a2ccf24b457f', slug: 'zeus-poseidon', title: 'Zeus + Poseidon',
