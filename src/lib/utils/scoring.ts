@@ -41,7 +41,8 @@ export function displaySteamReviewEvidence(game: Pick<Game, 'steamAppId' | 'stea
   const summary = game.steamReviewSummary;
   if (summary) return { label: summary.label, count: summary.total,
     percent: summary.total > 0 ? Math.round(100 * summary.positive / summary.total) : null };
-  if (game.scoreSource !== 'steam' && !game.steamRatingLabel) return null;
+  // The generic count can come from RAWG. An old Steam label does not establish its source.
+  if (game.scoreSource !== 'steam' || !isReviewCount(game.reviewCount)) return null;
   return { label: game.steamRatingLabel, count: game.reviewCount, percent: normalizedScore(game.userScore) };
 }
 

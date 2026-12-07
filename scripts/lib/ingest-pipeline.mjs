@@ -644,7 +644,7 @@ export async function ingestGameDirect(sql, query, options = {}) {
     metacritic_url: fullGame.metacritic_url ?? null,
     website_url: ie?.websiteUrl ?? fullGame.website ?? null,
     reddit_url: ie?.redditUrl ?? fullGame.reddit_url ?? null,
-    cheapshark_id: csId, steam_rating_label: steamRev?.review_score_desc ?? null,
+    cheapshark_id: csId, steam_rating_label: sTot != null ? steamRev?.review_score_desc ?? null : null,
     rawg_metacritic: fullGame.metacritic ?? null, rawg_rating: fullGame.rating ?? null,
     score_source: scoreSrc,
     ...hltbPlaytimeFields(hltbData, now),

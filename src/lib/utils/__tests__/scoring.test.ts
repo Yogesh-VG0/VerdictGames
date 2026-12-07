@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { computeConfidence, computeProviderVerdict, effectiveEvidenceReviewCount, getVerdictLabel, resolveCommunityEvidenceSource } from "../scoring";
+import { computeConfidence, computeProviderVerdict, displaySteamReviewEvidence, effectiveEvidenceReviewCount, getVerdictLabel, resolveCommunityEvidenceSource } from "../scoring";
 
 describe("scoring evidence trust", () => {
   it("prefers direct Steam evidence over fallback counts", () => {
@@ -57,5 +57,26 @@ describe("scoring evidence trust", () => {
     expect(getVerdictLabel(0, 0, false, false)).toBe('NOT YET RATED');
     expect(getVerdictLabel(77, 0.24, true, false)).toBe('COMING SOON');
     expect(getVerdictLabel(99, NaN, false, false)).toBe('WORTH IT');
+  });
+});
+
+describe('displayed Steam review evidence', () => {
+  const spaceStation = { steamAppId: 1255460, scoreSource: 'rawg', reviewCount: 9,
+    steamRatingLabel: 'No user reviews' };
+
+  it('keeps RAWG votes out of the Steam review count when a legacy Steam label remains', () => {
+    expect(displaySteamReviewEvidence(spaceStation)).toBeNull();
+  });
+
+  it('shows exact Steam counts independently of provider inputs used by the Verdict', () => {
+    const steamReviewSummary = { appId: 1255460, observedAt: 1, scope: 'all-languages', purchase: 'steam',
+      total: 40, positive: 0, negative: 40, label: 'Negative' } as const;
+    expect(displaySteamReviewEvidence({ ...spaceStation, steamReviewSummary }))
+      .toEqual({ label: 'Negative', count: 40, percent: 0 });
+  });
+
+  it('preserves explicitly attributed legacy Steam data', () => {
+    expect(displaySteamReviewEvidence({ steamAppId: 1, scoreSource: 'steam', reviewCount: 40,
+      steamRatingLabel: 'Mixed', userScore: 50 })).toEqual({ label: 'Mixed', count: 40, percent: 50 });
   });
 });
