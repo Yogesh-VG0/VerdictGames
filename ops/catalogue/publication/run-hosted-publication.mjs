@@ -2,7 +2,8 @@ import assert from "node:assert/strict";
 import { createWithdrawalLedger } from "../database/withdrawal-ledger.mjs";
 import { checkPublicationSitemap, createPublicationD1, publicationCanaries, publicationSourceAddress, readPublicationQuota, readPublicationSourceControls, readVercelPublicationToken,
   verifyPublicationRouting, verifyPublicationSource, verifyStagedWorker, waitForPublicationReadback } from "./hosted-publication-adapters.mjs";
-import { openHostedPublication, publicationSignature, runHostedPublication } from "./hosted-publication.mjs";
+import { matchesPublicationPredecessor, openHostedPublication, publicationSignature, runHostedPublication,
+  verifyWithdrawalSettlement } from "./hosted-publication.mjs";
 import { publicationEventsAvailable, unrecoveredPublicationClaim } from "./publication-transition-journal.mjs";
 import { createRenewalStager, nextRenewalWindow, prepareRecurringRenewal } from "./hosted-recurring-renewal.mjs";
 import { enqueueHostedPublication } from "./prepare-hosted-publication.mjs";
@@ -362,13 +363,14 @@ async function run(env, allowPreparation = true) {
       async verifyGeneration(_candidate, proofs) {
         const now = Date.now();
         assert.ok(Object.values(proofs).every(item => item.checkedAt <= now && now - item.checkedAt <= sourceMaxMs) &&
-          proofs.ledger.epoch === successor.epoch && proofs.ledger.generation === active.generation && proofs.ledger.pending === 0 &&
+          proofs.ledger.epoch === successor.epoch && matchesPublicationPredecessor(proofs.ledger, candidate) &&
           proofs.source.projectionSha256 === successor.projectionSha256 && proofs.staged.workerVersion === successor.workerVersion &&
           proofs.ingress.routingVersion === successor.routingVersion && proofs.ingress.withdrawalPathsPassed === true,
         "Generation source, route or visibility evidence is stale or mismatched");
         const { manifest } = candidate.plan;
         const state = await ledger.publicationState();
         assert.ok(state.epoch === successor.epoch && state.pending === 0, "Live D1 visibility changed");
+        await verifyWithdrawalSettlement(control, candidate);
         if (manifest.providerRefresh) {
           await verifyProviderStaticReceipt(catalogue, candidate);
           return;
@@ -395,8 +397,7 @@ async function run(env, allowPreparation = true) {
         const now = Date.now();
         assert.ok(live === successor.workerVersion && source.controlsSha256 === successor.sourceControlsSha256 &&
           source.projectionSha256 === successor.projectionSha256 && route.routingVersion === preflight.ingress.routingVersion &&
-          fence.generation === active.generation && fence.manifestSha256 === active.generation &&
-          fence.epoch === active.epoch && fence.pending === 0 && state.epoch === active.epoch && state.pending === 0 &&
+          matchesPublicationPredecessor(fence, value) && state.epoch === successor.epoch && state.pending === 0 &&
           migrationDigest([...state.denied].sort()) === migrationDigest([...value.denied].sort()) &&
           Object.values(preflight).every(item => item.checkedAt <= now && now - item.checkedAt <= sourceMaxMs),
         'Publication activation fence or source changed after promotion');

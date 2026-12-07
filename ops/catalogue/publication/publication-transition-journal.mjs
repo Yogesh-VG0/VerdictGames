@@ -83,6 +83,13 @@ export function transitionJournal(db, hold, clock) {
       assert.ok(budget, 'Interrupted publication rollback is outside its write budget');
       return { ...budget, claimAt: claim.claim_utc };
     },
+    async reserveWithdrawalActivation(previous, claim) {
+      const key = publicationJournalWriteKey({ purpose: 'withdrawal-interrupted-activation', previous,
+        claimAt: claim.claim_utc, candidate: claim.candidate_sha256 }, clock());
+      const budget = await permit(key, 8);
+      assert.ok(budget, 'Interrupted withdrawal activation is outside its write budget');
+      return { ...budget, claimAt: claim.claim_utc };
+    },
     async recover(previous, claim, proof, envelope) {
       const key = publicationJournalWriteKey({ purpose: 'publication-claim-recovery', previous, claimAt: claim.claim_utc,
         candidate: claim.candidate_sha256 }, clock());

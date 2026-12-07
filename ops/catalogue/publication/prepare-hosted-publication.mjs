@@ -51,7 +51,7 @@ export async function prepareHostedPublicationArtifacts({ kind = "generation", r
 }
 
 export async function prepareHostedGenerationCandidate({ plan, active, worker, window, source, routes, directory,
-  state, hashes, settings, d1Receipt, canaries, distribution }) {
+  state, hashes, settings, d1Receipt, canaries, distribution, withdrawal }) {
   const manifest = plan?.manifest;
   assert.ok(manifest && plan.generation === migrationDigest(manifest) && plan.manifestSha256 === plan.generation &&
     plan.expectedActive === active.generation && plan.generation !== active.generation &&
@@ -88,6 +88,7 @@ export async function prepareHostedGenerationCandidate({ plan, active, worker, w
   }
   return { kind: "generation", plan, active, successor, source, from: window.from, until: window.until,
     denied: state.denied, canaries: { ...canaries, ...(Object.keys(changedDocuments).length && { changedDocuments }) },
+    ...(withdrawal && { withdrawal }),
     ...(distribution && { distribution }) };
 }
 
