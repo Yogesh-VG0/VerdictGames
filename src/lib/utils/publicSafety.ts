@@ -1,5 +1,5 @@
 import { isPublicContentAllowed, isPublicRawgContentAllowed } from './public-safety.mjs';
-type PublicGame = { title?: string; tags?: string[] | null; genres?: string[] | null; description?: string | null };
+type PublicGame = { title?: string; tags?: string[] | null; genres?: string[] | null; description?: string | null; is_adult?: boolean | null };
 /** Mainstream mature games are included; explicit adult-only content is excluded. */
 export function isPublicSafeGame(row: PublicGame): boolean { return isPublicContentAllowed(row); }
 export function filterPublicSafeGames<T extends PublicGame>(rows: T[]): T[] { return rows.filter(isPublicSafeGame); }

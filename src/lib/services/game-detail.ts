@@ -41,11 +41,11 @@ const VALID_SLUG_PATTERN = /^[a-z0-9-]{1,100}$/i;
 
 // Only the public mapper and identity/release checks consume this record.
 // Keep fallback descriptions and rating/observation evidence while leaving
-// internal classification, refresh state and stored generated prose out.
+// unused refresh state and stored generated prose out.
 const GAME_DETAIL_COLUMNS = [
   "id", "rawg_id", "igdb_id", "slug", "title", "subtitle", "cover_image", "header_image",
   "screenshots", "platforms", "genres", "tags", "developer", "publisher", "release_date",
-  "release_status", "is_provisional", "description", "igdb_summary", "wikipedia_excerpt",
+  "release_status", "is_provisional", "is_adult", "description", "igdb_summary", "wikipedia_excerpt",
   "score", "verdict_label", "verdict_score", "confidence", "community_score", "critic_score",
   "rawg_metacritic", "rawg_rating", "steam_total_count", "review_count", "user_score", "pros", "cons",
   "monetization", "monetization_notes", "performance_notes", "steam_url", "play_store_url", "steam_app_id",

@@ -13,6 +13,7 @@ import type { GXDeal, GXFreeGame, GXTopGame } from "@/lib/types";
 import { slugify, titlesMatch } from "@/lib/utils/slugify";
 import { measureHomepagePhase } from "@/lib/services/homepage-timing";
 import { isPublicSafeGame } from "@/lib/utils/publicSafety";
+import { hasSteamAdultOnlyDescriptor } from "@/lib/utils/public-safety.mjs";
 import { readGXEntitlement, readGXOffer } from '@/lib/utils/gx-offers';
 import { hasUnreleasedStatus } from '@/lib/utils/release-status';
 import { reviewedGameMetadata } from '@/lib/utils/reviewed-game-metadata.mjs';
@@ -181,7 +182,7 @@ async function loadGXFreeToPlayUncached(): Promise<GXFreeGame[]> {
       const store = await getSteamAppDetails(appId);
       if (store?.steam_appid !== appId || store.type !== 'game') return null;
       providerRead = true;
-      return store.is_free === true && store.release_date?.coming_soon === false ? game : null;
+      return !hasSteamAdultOnlyDescriptor(store, appId) && store.is_free === true && store.release_date?.coming_soon === false ? game : null;
     }));
     admitted.push(...batch.filter(game => game !== null));
   }
