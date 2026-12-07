@@ -8,8 +8,12 @@ if (!output || !process.env.PLAYWRIGHT_MODULE_PATH ||
   throw new Error('Provide a trusted origin, output directory, and PLAYWRIGHT_MODULE_PATH.');
 }
 
-const { chromium } = await import(pathToFileURL(process.env.PLAYWRIGHT_MODULE_PATH).href);
-const browser = await chromium.launch({ headless: true, channel: 'chrome' });
+const engine = process.env.PLAYWRIGHT_BROWSER ?? 'chrome';
+if (!['chrome', 'chromium', 'firefox', 'webkit'].includes(engine)) throw new Error('Unsupported browser engine');
+const playwright = await import(pathToFileURL(process.env.PLAYWRIGHT_MODULE_PATH).href);
+const browser = await playwright[engine === 'chrome' ? 'chromium' : engine].launch({
+  headless: true, ...(engine === 'chrome' && { channel: 'chrome' }),
+});
 await mkdir(output, { recursive: true });
 const pages = [
   ['home', '/', 1440, 'dark'], ['explore', '/explore', 1440, 'dark'],
@@ -32,7 +36,7 @@ try {
   for (const [name, path, width, theme] of pages) {
     const context = await browser.newContext({ viewport: { width, height: width < 700 ? 844 : 960 },
       colorScheme: theme, reducedMotion: 'reduce' });
-    const observation = { name, path, theme, width };
+    const observation = { engine, name, path, theme, width };
     try {
       const page = await context.newPage();
       const errors = [];
