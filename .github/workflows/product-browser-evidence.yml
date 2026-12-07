@@ -27,7 +27,6 @@ jobs:
         browser: [chromium, firefox, webkit]
     env:
       PLAYWRIGHT_BROWSER: ${{ matrix.browser }}
-      PLAYWRIGHT_MODULE_PATH: ${{ runner.temp }}/product-browser/node_modules/playwright/index.mjs
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -39,6 +38,7 @@ jobs:
         run: |
           npm install --ignore-scripts --no-save --package-lock=false --prefix "$RUNNER_TEMP/product-browser" playwright@1.65.1
           "$RUNNER_TEMP/product-browser/node_modules/.bin/playwright" install --with-deps "$PLAYWRIGHT_BROWSER"
+          echo "PLAYWRIGHT_MODULE_PATH=$RUNNER_TEMP/product-browser/node_modules/playwright/index.mjs" >> "$GITHUB_ENV"
       - name: Capture production pages and all public hero slides
         run: |
           node scripts/capture-product-hero.mjs https://www.verdict.games output/playwright/hero
