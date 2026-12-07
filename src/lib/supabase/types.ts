@@ -49,6 +49,7 @@ export interface Database {
           price_lowest: number | null;
           price_deal_url: string | null;
           is_free: boolean;
+          is_adult: boolean | null;
           current_players: number | null;
           peak_players_24h: number | null;
           players_updated_at: string | null;
@@ -140,6 +141,7 @@ export interface Database {
           price_lowest?: number | null;
           price_deal_url?: string | null;
           is_free: boolean;
+          is_adult?: boolean | null;
           current_players?: number | null;
           peak_players_24h?: number | null;
           players_updated_at?: string | null;
@@ -219,6 +221,7 @@ export interface Database {
           price_lowest?: number | null;
           price_deal_url?: string | null;
           is_free?: boolean;
+          is_adult?: boolean | null;
           current_players?: number | null;
           peak_players_24h?: number | null;
           players_updated_at?: string | null;

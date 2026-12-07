@@ -1,18 +1,34 @@
 // Mature age ratings and content warnings are not adult-only classifications.
 // Shared by public responses and provider ingestion.
 const explicit = /\b(?:nsfw|hentai|porn(?:ography|ographic)?|erotic(?:a)?|adult[ -]?only|adults[ -]?only|explicit sex(?:ual content)?|sex game|sexual simulation)\b/i;
-// Steam apps 4234910 and 2060080 are explicitly classified Adult Only. Some
-// providers omit content descriptors and provide only the exact title.
-const reviewedAdultTitle = /^(?:taboo university(?:\s*[-:]\s*|\s+)book (?:two|2)|fap goddess)$/i;
+// Exact titles with reviewed adult-only evidence. Some catalogue projections
+// and providers omit the content classification.
+const reviewedAdultTitles = new Set([
+  'fap goddess',          // Steam app 2060080
+  'freshwomen - season 1', // Steam app 1350650
+  'sex with the devil',    // Steam app 1202690
+  "cat's kiss",           // Steam app 1409770
+  'star channel 34',      // Author's itch.io release
+  'honey select 2- libido', // Illusion base release
+]);
+const reviewedTabooTitle = /^taboo university(?:\s*[-:]\s*|\s+)book (?:two|2)$/i; // Steam app 4234910
+
+// Steamworks EUGCContentDescriptorID 3 is Adult Only Sexual Content.
+// Use it only when the returned record confirms the requested app identity.
+export function hasSteamAdultOnlyDescriptor(app, appId) {
+  return Number.isSafeInteger(appId) && appId > 0 && app?.steam_appid === appId
+    && Array.isArray(app.content_descriptors?.ids) && app.content_descriptors.ids.includes(3);
+}
 // Use the PostgreSQL word boundary under the C collation for the sitemap projection.
 export const explicitContentPostgresPattern = explicit.source.replaceAll('\\b', '\\y');
-export function isPublicContentAllowed({ title = '', name = '', tags = [], genres = [], description = '' }) {
-  if ((tags != null && !Array.isArray(tags)) || (genres != null && !Array.isArray(genres))) return false;
+export function isPublicContentAllowed({ title = '', name = '', tags = [], genres = [], description = '', is_adult = false }) {
+  if (is_adult === true || (tags != null && !Array.isArray(tags)) || (genres != null && !Array.isArray(genres))) return false;
   const terms = [...(tags || []), ...(genres || [])].map(value => {
     if (typeof value === 'string') return value;
     return typeof value?.name === 'string' ? value.name : typeof value?.slug === 'string' ? value.slug : '';
   });
-  return ![title, name].some(value => typeof value === 'string' && reviewedAdultTitle.test(value.trim()))
+  return ![title, name].some(value => typeof value === 'string' &&
+    (reviewedAdultTitles.has(value.trim().toLowerCase()) || reviewedTabooTitle.test(value.trim())))
     && !explicit.test(`${title}\n${name}\n${description || ''}`)
     && !terms.some(value => explicit.test(value) || /^(?:adult|adult content)$/i.test(value.trim()));
 }

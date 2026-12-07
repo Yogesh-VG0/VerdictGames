@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { RawgRequestError, rawgFetchJson } from "./rawg-client.mjs";
 import { hasOptionalMaintenanceFetchCapacity } from "./maintenance-provider-budget.mjs";
-import { isPublicContentAllowed, isPublicRawgContentAllowed } from "../../src/lib/utils/public-safety.mjs";
+import { hasSteamAdultOnlyDescriptor, isPublicContentAllowed, isPublicRawgContentAllowed } from "../../src/lib/utils/public-safety.mjs";
 import { selectLandscapeArtwork } from "../../src/lib/utils/artwork-policy.mjs";
 import { slugify } from "../../src/lib/utils/slug-format.mjs";
 import { readQualifiedSteamPortrait } from "./steam-portrait-artwork.mjs";
@@ -95,6 +95,7 @@ export async function prepareIdentityEvidence(sql, candidate, record, rawg, stea
   if (checks.existing || !slugPattern.test(slug) || record.slug !== slug || !positiveId(providerId) ||
       rawg_id !== providerId || rawg.id !== providerId || rawg.slug !== slug || checks.slugify(title) !== slug ||
       !positiveId(steam_app_id) || steam?.steam_appid !== steam_app_id || steam.type !== "game" ||
+      hasSteamAdultOnlyDescriptor(steam, steam_app_id) ||
       checks.slugify(steam.name ?? "") !== slug || !checks.isPublicRawgContentAllowed(rawg) ||
       !checks.isPublicContentAllowed(record) ||
       (!tba && releaseDate && release_date !== releaseDate)) return null;

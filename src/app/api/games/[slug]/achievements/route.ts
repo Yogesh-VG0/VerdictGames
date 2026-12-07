@@ -8,8 +8,8 @@
 import { NextRequest } from "next/server";
 import { jsonOk, jsonNotFound, jsonError } from "@/lib/api/response";
 import { getSteamAchievements } from "@/lib/external/steam";
-import type { GameRow } from "@/lib/supabase/types";
-import { isLegacySharedSteamListing } from "@/lib/utils/steam-identity.mjs";
+import { hasPublicSupabaseEnv } from "@/lib/supabase/public";
+import { loadPublicSteamGame } from "@/lib/services/public-steam-game";
 
 export async function GET(
   request: NextRequest,
@@ -18,22 +18,13 @@ export async function GET(
   const { slug } = await params;
 
   try {
-    if (!process.env.NEXT_PUBLIC_SUPABASE_URL || !process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY) {
+    if (!hasPublicSupabaseEnv()) {
       return jsonOk({ achievements: [], total: 0 });
     }
 
-    const { getPublicSupabase } = await import("@/lib/supabase/public");
-    const supabase = getPublicSupabase();
-
-    // Fetch game to get steam_app_id
-    const { data: game } = await supabase
-      .from("games")
-      .select("steam_app_id, title")
-      .eq("slug", slug)
-      .maybeSingle() as { data: Pick<GameRow, "steam_app_id" | "title"> | null };
-
+    const game = await loadPublicSteamGame(slug);
     if (!game) return jsonNotFound("Game");
-    if (!game.steam_app_id || isLegacySharedSteamListing(slug, game.steam_app_id)) {
+    if (!game.steam_app_id) {
       return jsonOk({ title: game.title, achievements: [], total: 0, message: "No Steam App ID." });
     }
 
