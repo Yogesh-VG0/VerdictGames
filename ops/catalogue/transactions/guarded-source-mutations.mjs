@@ -259,6 +259,14 @@ export function createPostgresSourceMutationStore(sql) {
       ) AS active`;
       return row?.active === true;
     },
+    async hasScopedPublicationUpdateFreeze() {
+      const [row] = await sql`SELECT EXISTS (
+        SELECT 1 FROM pg_catalog.pg_trigger AS t
+        WHERE t.tgrelid='public.games'::regclass AND t.tgname='scoped_publication_games_update'
+          AND t.tgenabled IN ('O','A') AND NOT t.tgisinternal
+      ) AS active`;
+      return row?.active !== false;
+    },
     async readAliasOwners(names) {
       if (!Array.isArray(names) || !names.length || names.length > 100 ||
           names.some(name => typeof name !== "string" || !/^[a-z0-9-]{1,100}$/.test(name)) ||

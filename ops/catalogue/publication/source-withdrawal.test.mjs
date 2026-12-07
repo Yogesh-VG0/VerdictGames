@@ -3,11 +3,18 @@ import { readFileSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
 import { test } from 'node:test';
 import { createWithdrawalLedger } from '../database/withdrawal-ledger.mjs';
-import { createGameMutationAdapter, createGuardedSourceMutations } from '../transactions/guarded-source-mutations.mjs';
+import { createGameMutationAdapter, createGuardedSourceMutations, createPostgresSourceMutationStore } from '../transactions/guarded-source-mutations.mjs';
 import { createSourceMutationWorker } from '../transactions/source-mutation-worker.mjs';
 
 const id = ordinal => `00000000-0000-4000-8000-${String(ordinal).padStart(12, '0')}`;
 const generation = 'a'.repeat(64);
+
+test('withdrawal treats a missing source freeze readback as frozen', async () => {
+  for (const [rows, frozen] of [[[{ active: true }], true], [[{ active: false }], false], [[], true]]) {
+    const store = createPostgresSourceMutationStore(async () => rows);
+    assert.equal(await store.hasScopedPublicationUpdateFreeze(), frozen);
+  }
+});
 
 test('guarded non-delete withdrawal fails closed before migration and persists a deny after recovery', async () => {
   using sql = new DatabaseSync(':memory:');
