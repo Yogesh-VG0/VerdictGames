@@ -121,7 +121,8 @@ function fixture(t, kind, withWithdrawal = false) {
   };
   const withdrawal = withWithdrawal ? { commandId: "cccccccc-cccc-4ccc-accc-cccccccccccc",
     receiptSha256: "f".repeat(64), targets: [{ id: denied[0], slug: "withdrawn" }] } : null;
-  const release = withdrawal ? { ...next, epoch: active.epoch + 2, sourceControlsSha256: "1".repeat(64),
+  const release = withdrawal ? { ...next, epoch: active.epoch + 2,
+    sourceControlsSha256: withWithdrawal === "existing-controls" ? active.sourceControlsSha256 : "1".repeat(64),
     sitemapSha256: "2".repeat(64), assetSha256: "3".repeat(64) } : next;
   const manifest = { epoch: release.epoch, expiresAt: release.expiresAt, sourceDigest: release.projectionSha256,
     tombstonesSha256: migrationDigest(denied), artifacts: { static: release.assetSha256, d1: "4".repeat(64) },
@@ -130,7 +131,7 @@ function fixture(t, kind, withWithdrawal = false) {
   const plan = { manifest, manifestSha256: successor.generation, generation: successor.generation, expectedActive: active.generation };
   const candidate = { kind, active, successor, plan, from, until, denied, canaries: {},
     ...(withdrawal && { withdrawal, canaries: { denied: ["/game/withdrawn"] },
-      source: { kind: "frozen-projection", complete: true } }) };
+      source: { kind: "frozen-projection", complete: true, controlsSha256: successor.sourceControlsSha256 } }) };
   const id = migrationDigest(candidate);
   let metered = 19_850;
   const key = Buffer.alloc(32, 4);
@@ -286,6 +287,12 @@ test("concurrent publishers admit one withdrawal successor and one certificate",
   assert.equal(fx.live.sends, 1);
   assert.equal(fx.live.stateChanges, 1);
   assert.equal((await fx.cloud.readLedger()).manifestSha256, fx.candidate.successor.generation);
+});
+
+test("another withdrawal can reuse the already installed source controls", async t => {
+  const fx = fixture(t, "generation", "existing-controls");
+  assert.equal(fx.candidate.active.sourceControlsSha256, fx.candidate.successor.sourceControlsSha256);
+  assert.equal((await fx.run()).outcome, "accepted");
 });
 
 test("a signed renewal admits one promotion and persists its exact receipt after a lost Cloudflare response", async t => {

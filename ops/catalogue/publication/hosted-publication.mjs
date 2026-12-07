@@ -70,9 +70,9 @@ function validateWithdrawal(candidate) {
   if (!withdrawal) return;
   const manifest = plan?.manifest;
   assert.ok(candidate.kind === "generation" && successor.epoch === active.epoch + 2 &&
-    successor.sourceControlsSha256 !== active.sourceControlsSha256 &&
     successor.sitemapSha256 !== active.sitemapSha256 && successor.assetSha256 !== active.assetSha256 &&
     source?.kind === "frozen-projection" && source.complete === true &&
+    source.controlsSha256 === successor.sourceControlsSha256 &&
     manifest && !manifest.providerRefresh && !manifest.providerMetadata && !manifest.discovery && !manifest.dirtySource &&
     sha.test(manifest.artifacts?.d1 ?? "") && sha.test(manifest.visibleIdentitySha256 ?? "") &&
     uuid.test(withdrawal.commandId ?? "") && sha.test(withdrawal.receiptSha256 ?? "") &&
