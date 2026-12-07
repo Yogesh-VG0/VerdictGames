@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import postgres from 'postgres';
-import { collectSteamScoreCorrections, readSteamCorrectionSource, readSteamScoreCorrectionProgress, seedSteamScoreCorrections } from './steam-score-correction-queue.mjs';
+import { applySteamScoreCorrectionBatch, collectSteamScoreCorrections, readSteamCorrectionSource,
+  readSteamScoreCorrectionProgress, readSteamScoreWritePlan, seedSteamScoreCorrections } from './steam-score-correction-queue.mjs';
 import { prepareSteamScoreCorrections, verifyPreparedSteamCorrection } from './prepare-steam-score-corrections.mjs';
 
 const url = new URL(process.env.VERDICT_STEAM_QUEUE_TEST_URL ?? '');
@@ -16,13 +17,14 @@ try {
       release_date date, release_status text, is_adult boolean, is_provisional boolean, manual_score real,
       steam_positive_count integer, steam_total_count integer, review_count integer,
       igdb_rating real, rawg_metacritic real, score integer, verdict_score integer, user_score integer,
-      community_score integer, critic_score integer, confidence real, score_source text, updated_at timestamptz
+      community_score real, critic_score real, confidence real, score_source text, updated_at timestamptz,
+      critic_source_count integer, verdict_label text
     );
     INSERT INTO public.games
     SELECT (lpad(to_hex(n),8,'0')||'-0000-4000-8000-000000000001')::uuid,
       'fixture-'||n, 'Fixture '||n, 'Example Studio', n, '2025-01-01', 'released', false, false, NULL,
       75, CASE WHEN n IN (1,2,3,4,130) THEN 120 ELSE 100 END, 100,
-      80, NULL, 72, 72, 75, 70, 80, 0.5, 'steam', now()
+      80, NULL, 72, 72, 75, 70, 80, 0.5, 'steam', now(), 1, 'WORTH IT'
     FROM generate_series(1,131) n;
     CREATE INDEX games_steam_id ON public.games(steam_app_id);
   `).simple();
@@ -67,6 +69,104 @@ try {
   assert.throws(() => verifyPreparedSteamCorrection(row, sample.observation, Date.now() + 172_800_000), /stale/);
   const [{ unchanged }] = await sql`SELECT count(*)::int AS unchanged FROM games WHERE review_count=100 AND steam_total_count=120`;
   assert.equal(unchanged, 5);
+  const withdrawalInstall = process.env.VERDICT_WITHDRAWAL_INSTALL_SQL;
+  if (withdrawalInstall) {
+    const ledger = readFileSync(new URL('../../ops/catalogue/transactions/guarded-source-mutations.sql', import.meta.url), 'utf8');
+    await sql.begin(tx => tx.unsafe(ledger.slice(ledger.indexOf('CREATE ROLE'), ledger.indexOf('-- Keep names reserved'))).simple());
+    await sql.unsafe(`
+      CREATE ROLE catalogue_mutation_worker NOLOGIN;
+      CREATE TABLE public.profiles (id uuid PRIMARY KEY, role text);
+      CREATE TABLE public.game_sources (game_id uuid);
+      CREATE TABLE public.explore_inputs (id uuid);
+      CREATE TABLE public.player_snapshots (game_id uuid);
+      CREATE TABLE public.mobile_store_listings (game_id uuid);
+      CREATE TABLE catalogue_mutation.slug_owner (slug text);
+      DO $$ DECLARE t text; ident text; BEGIN
+        FOREACH t IN ARRAY ARRAY['games','game_sources','explore_inputs','player_snapshots','mobile_store_listings'] LOOP
+          ident := CASE WHEN t IN ('games','explore_inputs') THEN 'id' ELSE 'game_id' END;
+          EXECUTE format('ALTER TABLE public.%I ENABLE ROW LEVEL SECURITY',t);
+          EXECUTE format('CREATE POLICY scoped_public_catalogue_read ON public.%I AS RESTRICTIVE
+            FOR SELECT TO anon, authenticated USING (%I IS NOT NULL)',t,ident);
+        END LOOP;
+      END $$;
+      CREATE FUNCTION catalogue_mutation.reject_scoped_publication_mutation() RETURNS trigger LANGUAGE plpgsql AS $$
+      BEGIN RAISE EXCEPTION 'frozen' USING ERRCODE='55000'; END $$;
+      CREATE TRIGGER scoped_publication_games_update AFTER UPDATE ON public.games FOR EACH ROW
+        EXECUTE FUNCTION catalogue_mutation.reject_scoped_publication_mutation();
+      ALTER TABLE public.games ENABLE ALWAYS TRIGGER scoped_publication_games_update;
+      CREATE TRIGGER scoped_publication_games_membership BEFORE INSERT OR DELETE OR TRUNCATE ON public.games
+        FOR EACH STATEMENT EXECUTE FUNCTION catalogue_mutation.reject_scoped_publication_mutation();
+      ALTER TABLE public.games ENABLE ALWAYS TRIGGER scoped_publication_games_membership;
+      CREATE TRIGGER scoped_publication_alias BEFORE INSERT OR UPDATE OR DELETE OR TRUNCATE ON catalogue_mutation.slug_owner
+        FOR EACH STATEMENT EXECUTE FUNCTION catalogue_mutation.reject_scoped_publication_mutation();
+      ALTER TABLE catalogue_mutation.slug_owner ENABLE ALWAYS TRIGGER scoped_publication_alias;
+      CREATE TRIGGER scoped_publication_provider BEFORE INSERT OR UPDATE OR DELETE OR TRUNCATE ON public.game_sources
+        FOR EACH STATEMENT EXECUTE FUNCTION catalogue_mutation.reject_scoped_publication_mutation();
+      ALTER TABLE public.game_sources ENABLE ALWAYS TRIGGER scoped_publication_provider;
+      CREATE TRIGGER scoped_publication_store BEFORE INSERT OR UPDATE OR DELETE OR TRUNCATE ON public.mobile_store_listings
+        FOR EACH STATEMENT EXECUTE FUNCTION catalogue_mutation.reject_scoped_publication_mutation();
+      ALTER TABLE public.mobile_store_listings ENABLE ALWAYS TRIGGER scoped_publication_store;
+    `).simple();
+    await sql.unsafe(ledger.slice(ledger.indexOf('CREATE FUNCTION catalogue_mutation.claim_source('),
+      ledger.indexOf('-- The incumbent\'s authenticated server'))).simple();
+    const installer = postgres(url.toString(), { max: 1, prepare: false });
+    try {
+      await installer.unsafe(readFileSync(withdrawalInstall, 'utf8')).simple();
+      await installer.unsafe(readFileSync(new URL('../../ops/catalogue/publication/install-scoped-steam-score-correction.sql', import.meta.url), 'utf8')).simple();
+    } finally { await installer.end(); }
+    const actor = 'bbbbbbbb-0000-4000-8000-000000000001';
+    const command = 'aaaaaaaa-0000-4000-8000-000000000001';
+    await sql`INSERT INTO catalogue_mutation.automation_actor (id) VALUES (${actor})`;
+    await sql`UPDATE catalogue_score_maintenance.queue SET expires_at=now()+interval '1 hour' WHERE status='prepared'`;
+    const ready = await sql`SELECT game_id FROM catalogue_score_maintenance.queue WHERE status='prepared' ORDER BY game_id`;
+    const ids = ready.map(row => row.game_id);
+    const [{ blocked, broad }] = await sql`SELECT
+      NOT has_function_privilege('anon','catalogue_mutation.apply_scoped_steam_score(uuid,uuid,text,timestamptz,jsonb)','EXECUTE') AS blocked,
+      has_column_privilege('catalogue_steam_score_executor','public.games','steam_app_id','UPDATE') AS broad`;
+    assert.equal(blocked, true);
+    assert.equal(broad, false);
+    await assert.rejects(sql`UPDATE public.games SET score=20 WHERE id=${ids[0]}`, { code: '55000' });
+    await assert.rejects(sql`SELECT catalogue_mutation.apply_scoped_steam_score(${command},${sample.game_id},
+      ${row.slug},${row.source_revision},${sql.json(sample.observation)})`, { code: '55000' });
+
+    process.env.CATALOGUE_SOURCE_MUTATION_GUARD = '1';
+    const { planSha256 } = await readSteamScoreWritePlan(sql, ids);
+    const reserve = async (operation, requested, bound, work) => {
+      assert.equal(operation, 'steam-score-correction');
+      assert.equal(bound.planSha256, planSha256);
+      assert.deepEqual(requested, ids);
+      const intent = { id: command, actor, digest: 'a'.repeat(64), targets: { games: ids } };
+      await work(intent, 'committed');
+      await work(intent, 'committed');
+      const [receipt] = await sql`SELECT result FROM catalogue_mutation.receipts WHERE command_id=${command}`;
+      return receipt.result;
+    };
+    await assert.rejects(applySteamScoreCorrectionBatch(sql, ids, '0'.repeat(64), reserve), /plan changed/);
+    await sql.unsafe(`
+      CREATE FUNCTION public.fail_second_score_fixture() RETURNS trigger LANGUAGE plpgsql AS $$
+      BEGIN
+        IF NEW.steam_app_id=130 THEN RAISE EXCEPTION 'fixture second score write failed'; END IF;
+        RETURN NEW;
+      END $$;
+      CREATE TRIGGER fail_second_score_fixture AFTER UPDATE ON public.games FOR EACH ROW
+        EXECUTE FUNCTION public.fail_second_score_fixture();
+    `).simple();
+    await assert.rejects(applySteamScoreCorrectionBatch(sql, ids, planSha256, reserve), /fixture second score write failed/);
+    assert.equal((await sql`SELECT count(*)::int AS count FROM public.games
+      WHERE id=ANY(${ids}::uuid[]) AND steam_total_count<>review_count`)[0].count, 2);
+    assert.equal((await sql`SELECT count(*)::int AS count FROM catalogue_mutation.receipts WHERE command_id=${command}`)[0].count, 0);
+    assert.deepEqual(await readSteamScoreWritePlan(sql, ids), { ids, planSha256 });
+    await sql`DROP TRIGGER fail_second_score_fixture ON public.games`;
+    const result = await applySteamScoreCorrectionBatch(sql, ids, planSha256, reserve);
+    assert.equal(result.games.length, 2);
+    const repaired = await sql`SELECT steam_positive_count,steam_total_count,review_count,igdb_rating
+      FROM public.games WHERE id=ANY(${ids}::uuid[])`;
+    assert.ok(repaired.every(game => game.steam_positive_count === 85 && game.steam_total_count === 100 &&
+      game.review_count === 100 && game.igdb_rating === 80));
+    const [{ applied }] = await sql`SELECT count(*)::int AS applied FROM catalogue_score_maintenance.queue WHERE status='applied'`;
+    assert.equal(applied, 2);
+    console.log('Scoped score transaction repaired two fixture rows under the withdrawal freeze and retained a durable batch receipt.');
+  }
   console.log('Steam correction queue passed bounded seeding, durable leases, source drift, backoff, expiry and evidence validation.');
 } finally {
   await sql.end();

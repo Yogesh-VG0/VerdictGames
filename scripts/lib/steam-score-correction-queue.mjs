@@ -1,9 +1,12 @@
 import { randomUUID } from 'node:crypto';
 import { migrationDigest } from '../../ops/catalogue/publication/reconcile-current-data.mjs';
+import { withCatalogueReservation } from './guarded-catalogue-write.mjs';
 import { prepareSteamScoreCorrections, steamCorrectionEvidenceLifetime, verifyPreparedSteamCorrection } from './prepare-steam-score-corrections.mjs';
 
 const seedPageSize = 128;
 const batchLimit = 4;
+const applyLimit = 5;
+const uuid = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
 
 async function bounded(tx) {
   await tx`SET LOCAL lock_timeout='250ms'`;
@@ -119,5 +122,64 @@ export async function readSteamScoreCorrectionProgress(sql) {
     await bounded(tx);
     return await tx`SELECT CASE WHEN status='prepared' AND expires_at<=statement_timestamp() THEN 'expired' ELSE status END AS status,
       count(*)::int AS count FROM catalogue_score_maintenance.queue GROUP BY 1 ORDER BY 1`;
+  });
+}
+
+async function buildScoreWritePlan(tx, ids, { lock = false } = {}) {
+  await bounded(tx);
+  const rows = await tx`SELECT game_id, observation FROM catalogue_score_maintenance.queue
+    WHERE game_id=ANY(${ids}::uuid[]) AND status='prepared' AND lease_id IS NULL AND expires_at>statement_timestamp()
+    ORDER BY game_id ${lock ? tx`FOR UPDATE` : tx``}`;
+  if (rows.length !== ids.length) throw new Error('The exact prepared Steam batch is unavailable');
+  const plan = [];
+  for (const row of rows) {
+    const source = await readSteamCorrectionSource(tx, row.game_id, { lock });
+    verifyPreparedSteamCorrection(source, row.observation);
+    plan.push({ ...row, source });
+  }
+  return plan;
+}
+
+function reviewedBatch(ids) {
+  if (!Array.isArray(ids) || !ids.length || ids.length > applyLimit ||
+      ids.some(id => typeof id !== 'string' || !uuid.test(id)) || new Set(ids).size !== ids.length) {
+    throw new Error('Supply one to five exact reviewed game IDs');
+  }
+  return [...ids].sort();
+}
+
+export async function readSteamScoreWritePlan(sql, requested) {
+  const ids = reviewedBatch(requested);
+  const plan = await sql.begin('read only', tx => buildScoreWritePlan(tx, ids));
+  return { ids, planSha256: migrationDigest(plan) };
+}
+
+export async function applySteamScoreCorrectionBatch(sql, requested, expectedPlan, reserve = withCatalogueReservation) {
+  if (process.env.CATALOGUE_SOURCE_MUTATION_GUARD !== '1') throw new Error('Guarded catalogue writes are disabled');
+  const { ids, planSha256 } = await readSteamScoreWritePlan(sql, requested);
+  if (planSha256 !== expectedPlan) throw new Error('Reviewed Steam correction plan changed');
+  return reserve('steam-score-correction', ids, { planSha256 }, async (intent, outcome) => {
+    await sql.begin('isolation level serializable', async tx => {
+      await bounded(tx);
+      const [{ claimed }] = await tx`SELECT catalogue_mutation.claim_automation(${intent.id},${intent.actor},
+        ${intent.digest},${tx.json(intent.targets)},${outcome}) AS claimed`;
+      if (!claimed || outcome === 'cancelled') return;
+      const plan = await buildScoreWritePlan(tx, ids, { lock: true });
+      if (migrationDigest(plan) !== planSha256) throw new Error('Steam source or queue changed after reservation');
+      for (const { game_id: id, source, observation } of plan) {
+        const [{ applied }] = await tx`SELECT catalogue_mutation.apply_scoped_steam_score(${intent.id},${id},
+          ${source.slug},(${source.source_revision}::text)::timestamptz,${tx.json(observation)}) AS applied`;
+        if (!applied) throw new Error('The scoped score write was not confirmed');
+      }
+      const changed = await tx`UPDATE catalogue_score_maintenance.queue SET status='applied'
+        WHERE game_id=ANY(${ids}::uuid[]) AND status='prepared' RETURNING game_id`;
+      if (changed.length !== ids.length) throw new Error('Steam batch journal update was incomplete');
+      const result = { kind: 'steam-score-correction', planSha256, games: plan.map(({ game_id: id, source, observation }) => ({
+        id, slug: source.slug, appId: source.steam_app_id, prior: [source.steam_positive_count, source.steam_total_count, source.review_count],
+        observedAt: observation.observation.observedAt, projection: observation.proposed,
+      })) };
+      const [{ saved }] = await tx`SELECT catalogue_mutation.record_result(${intent.id},${tx.json(result)}) AS saved`;
+      if (!saved) throw new Error('Steam correction source receipt was not committed');
+    });
   });
 }
