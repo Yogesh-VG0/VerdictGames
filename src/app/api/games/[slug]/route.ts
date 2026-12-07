@@ -7,6 +7,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { jsonNotFound, jsonUnavailable, PRIVATE_RESPONSE_HEADERS } from "@/lib/api/response";
 import { readLatestPlayerActivity, readPublicationProjection } from '@/lib/services/edge-prepared-browse';
+import { readSharedPlayerObservation, usesSharedPlayerObservation } from '@/lib/services/public-player-observation';
 import {
   GAME_DETAIL_API_CACHE_CONTROL,
   GAME_DETAIL_REVALIDATE_SECONDS,
@@ -37,14 +38,17 @@ export async function GET(
     }
 
     if (publication && !detail.publishedFields) return jsonUnavailable("Reserved detail projection is unavailable.");
-    const activity = publication ? null : await readLatestPlayerActivity(detail.game);
-    const cacheControl = detail.refreshableFields ? "s-maxage=60" : GAME_DETAIL_API_CACHE_CONTROL;
+    const edgeActivity = publication ? null : await readLatestPlayerActivity(detail.game);
+    const game = edgeActivity ? { ...detail.game, ...edgeActivity } : detail.game;
+    const sharedActivity = publication ? null : await readSharedPlayerObservation(game);
+    const cacheControl = detail.refreshableFields || usesSharedPlayerObservation(game)
+      ? "s-maxage=60" : GAME_DETAIL_API_CACHE_CONTROL;
     return NextResponse.json(
-      { success: true, data: activity ? { ...detail.game, ...activity } : detail.game },
+      { success: true, data: sharedActivity ? { ...game, ...sharedActivity } : game },
       {
         status: 200,
         headers: {
-          ...(activity || detail.publishedFields ? PRIVATE_RESPONSE_HEADERS : { "Cache-Control": cacheControl }),
+          ...(edgeActivity || detail.publishedFields ? PRIVATE_RESPONSE_HEADERS : { "Cache-Control": cacheControl }),
           ...(publication && { "X-Verdict-Projection-Admission": "reserved" }),
           "X-Verdict-Requested-Slug": detail.requestedSlug,
           "X-Verdict-Canonical-Slug": detail.canonicalSlug,
