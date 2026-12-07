@@ -13,11 +13,12 @@
 
 import { NextResponse } from "next/server";
 import {
-  HOMEPAGE_API_CACHE_CONTROL,
+  homepageApiCacheControl,
   loadHomepageDataWithStatus,
 } from "@/lib/services/homepage";
 import { jsonError, PRIVATE_RESPONSE_HEADERS } from '@/lib/api/response';
 import { startHomepagePhase, withHomepageTimings } from '@/lib/services/homepage-timing';
+import { getHomepagePopularityForDisplay } from '@/lib/services/homepage-popularity';
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 30;
@@ -26,18 +27,21 @@ export async function GET() {
   return withHomepageTimings(async (serverTiming) => {
     try {
       const { data, degraded } = await loadHomepageDataWithStatus();
-      if (degraded && !Object.values(data).some(section => section.length > 0)) {
+      const now = Date.now();
+      const { items: trending, expiresAt } = getHomepagePopularityForDisplay(data.trending, now);
+      const publicData = { ...data, trending };
+      if (degraded && !Object.values(publicData).some(section => section.length > 0)) {
         const response = jsonError('Game collections are temporarily unavailable. Please retry.', 503);
         response.headers.set('Server-Timing', serverTiming());
         return response;
       }
       const endSerialization = startHomepagePhase('serialization');
-      const body = JSON.stringify({ success: true, data });
+      const body = JSON.stringify({ success: true, data: publicData });
       const bytes = Buffer.byteLength(body);
       endSerialization();
       return new NextResponse(body, {
         headers: {
-          ...(degraded ? PRIVATE_RESPONSE_HEADERS : { 'Cache-Control': HOMEPAGE_API_CACHE_CONTROL }),
+          ...(degraded ? PRIVATE_RESPONSE_HEADERS : { 'Cache-Control': homepageApiCacheControl(expiresAt, now) }),
           'Content-Type': 'application/json',
           'Server-Timing': [serverTiming(), `response_bytes;desc="${bytes}"`].join(', '),
         },
