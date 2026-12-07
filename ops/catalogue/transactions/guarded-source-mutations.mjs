@@ -216,7 +216,12 @@ export function createGameMutationAdapter(coordinator) {
                 ${row.expectedUpdatedAt}::timestamptz,${tx.json(row.patch)}::jsonb,${row.reason})`;
             if (!result.length) throw new GameRevisionChanged("Game was missing or changed before source commit");
           } else if (scopedWithdrawal) {
-            result = await tx`SELECT * FROM catalogue_mutation.apply_scoped_withdrawal(${command.id},${gameId},${expectedSlug})`;
+            try {
+              result = await tx`SELECT * FROM catalogue_mutation.apply_scoped_withdrawal(${command.id},${gameId},${expectedSlug})`;
+            } catch (error) {
+              if (error?.code === 'VG002') throw new GameRevisionChanged('Game identity changed after withdrawal preflight');
+              throw error;
+            }
           } else {
             result = await tx`UPDATE public.games SET slug=coalesce(${slug ?? null},slug),is_adult=coalesce(${isAdult ?? null},is_adult)
                 WHERE id=${gameId} AND slug=${expectedSlug} RETURNING id,slug,title,is_adult`;
@@ -281,11 +286,18 @@ export function createPostgresSourceMutationStore(sql) {
           AND ns.nspname='catalogue_mutation' AND p.prosecdef
           AND owner.rolname='catalogue_withdrawal_executor' AND NOT owner.rolcanlogin AND NOT owner.rolbypassrls
           AND pg_catalog.has_function_privilege(current_user,p.oid,'EXECUTE')
+          AND pg_catalog.has_function_privilege(current_user,
+            pg_catalog.to_regprocedure('catalogue_mutation.verify_scoped_withdrawal_targets(jsonb)'),'EXECUTE')
           AND pg_catalog.to_regclass('catalogue_mutation.scoped_withdrawal') IS NOT NULL
           AND (SELECT count(*) FROM pg_catalog.pg_trigger
             WHERE tgname LIKE 'scoped_publication_%' AND tgenabled='A')=5
       ) AS active`;
       return row?.active === true;
+    },
+    async verifyScopedWithdrawalTargets(rows) {
+      const targets = rows.map(({ gameId: id, expectedSlug: slug }) => ({ id, slug }));
+      const [row] = await sql`SELECT catalogue_mutation.verify_scoped_withdrawal_targets(${sql.json(targets)}::jsonb) AS matches`;
+      return row?.matches === true;
     },
     async readAliasOwners(names) {
       if (!Array.isArray(names) || !names.length || names.length > 100 ||

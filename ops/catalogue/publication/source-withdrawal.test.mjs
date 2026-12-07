@@ -4,10 +4,41 @@ import { DatabaseSync } from 'node:sqlite';
 import { test } from 'node:test';
 import { createWithdrawalLedger } from '../database/withdrawal-ledger.mjs';
 import { createGameMutationAdapter, createGuardedSourceMutations, createPostgresSourceMutationStore } from '../transactions/guarded-source-mutations.mjs';
-import { createSourceMutationWorker } from '../transactions/source-mutation-worker.mjs';
+import { createSourceMutationWorker, restrictSourceMutationControls } from '../transactions/source-mutation-worker.mjs';
 
 const id = ordinal => `00000000-0000-4000-8000-${String(ordinal).padStart(12, '0')}`;
 const generation = 'a'.repeat(64);
+
+test('frozen source rejects other reservations and still permits settlement', async () => {
+  let reserved = 0;
+  const games = { mutate: async (_command, _actor, _existing, scoped) => {
+    assert.equal(scoped, true);
+    reserved++;
+  } };
+  const coordinator = { reserveAutomation: () => assert.fail('Automation must not reserve'),
+    settleAutomation: async () => 'prior receipt',
+    verifyWithdrawalReadiness: async () => ({ epoch: 0, generation }) };
+  let ready = false;
+  let matches = false;
+  const guard = restrictSourceMutationControls(games, coordinator, {
+    hasScopedPublicationUpdateFreeze: async () => true,
+    hasScopedWithdrawalControls: async () => ready,
+    verifyScopedWithdrawalTargets: async () => matches,
+  });
+  await assert.rejects(guard.games.mutate({ action: 'delete', rows: [{}] }), /only scoped withdrawals/);
+  await assert.rejects(guard.automation.reserveAutomation(), /blocks automation reservations/);
+  assert.equal(await guard.automation.settleAutomation(), 'prior receipt');
+  const command = { action: 'update', rows: [{ isAdult: true }] };
+  await assert.rejects(guard.games.mutate(command), /controls are inactive/);
+  assert.equal(reserved, 0);
+  ready = true;
+  await assert.rejects(guard.games.mutate(command), /identities did not verify/);
+  assert.equal(reserved, 0);
+  matches = true;
+  await guard.games.mutate(command);
+  assert.equal(reserved, 1);
+  assert.deepEqual(await guard.verifyWithdrawalReadiness(), { epoch: 0, generation });
+});
 
 test('withdrawal treats a missing source freeze readback as frozen', async () => {
   for (const [rows, frozen] of [[[{ active: true }], true], [[{ active: false }], false], [[], true]]) {
@@ -80,6 +111,9 @@ for (const scoped of [false, true]) test(`${scoped ? 'scoped' : 'ordinary'} with
   assert.deepEqual(await coordinator.verifyWithdrawalReadiness(), { epoch: 0, generation });
   await assert.rejects(mutate(mutation), /response lost/);
   assert.equal(game.isAdult, true);
+  assert.equal((await ledger.publicationState()).epoch, 1);
+  await assert.rejects(mutate({ ...mutation, id: id(4) }), /UNIQUE constraint failed/);
+  assert.equal(claims, 1);
   assert.equal((await ledger.publicationState()).epoch, 1);
   await assert.rejects(coordinator.verifyWithdrawalReadiness(), /No settled active visibility certificate/);
   await assert.rejects(ledger.activate('b'.repeat(64), 'b'.repeat(64), 1), /Unresolved source mutation/);

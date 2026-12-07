@@ -2,7 +2,7 @@ import postgres from "postgres";
 import { acceptsProof } from "../edge/catalogue-proof.mjs";
 import { privateHeaders } from "./private-library-worker.mjs";
 import { createGameMutationAdapter, createGuardedSourceMutations, createPostgresSourceMutationStore } from "./guarded-source-mutations.mjs";
-import { createSourceMutationWorker } from "./source-mutation-worker.mjs";
+import { createSourceMutationWorker, restrictSourceMutationControls } from "./source-mutation-worker.mjs";
 
 const rejected = status => Response.json({ success: false }, { status, headers: privateHeaders });
 
@@ -29,14 +29,6 @@ const sourceMutationWorker = {
     });
     try {
       const store = createPostgresSourceMutationStore(sql);
-      async function requireWithdrawalSourceControls() {
-        if (await store.hasScopedPublicationUpdateFreeze()) {
-          if (!await store.hasScopedWithdrawalControls()) throw new Error('Scoped withdrawal source controls are inactive');
-          return true;
-        }
-        if (!await store.hasActiveGameGuard()) throw new Error('Source reservation guard is inactive');
-        return false;
-      }
       const coordinator = createGuardedSourceMutations({ db: env.VISIBILITY, source: store,
         authorize: (context, _command, outcome) => outcome === "automation"
           ? context.automation && context.actorId === env.SOURCE_MUTATION_MAINTENANCE_ACTOR ? context.actorId : null
@@ -44,19 +36,8 @@ const sourceMutationWorker = {
       });
       const games = createGameMutationAdapter(coordinator);
       return await createSourceMutationWorker({
-        games: {
-          reconcileOtherPending: games.reconcileOtherPending,
-          async mutate(command, context, existingOnly) {
-            const withdrawal = command.action === 'update' && command.rows.some(row => row?.isAdult === true);
-            const scopedWithdrawal = withdrawal && await requireWithdrawalSourceControls();
-            return games.mutate(command, context, existingOnly, scopedWithdrawal);
-          },
-        }, automation: coordinator,
+        ...restrictSourceMutationControls(games, coordinator, store),
         verifyAdmin: store.verifyAdmin, verifyAutomation: store.verifyAutomation,
-        async verifyWithdrawalReadiness() {
-          await requireWithdrawalSourceControls();
-          return coordinator.verifyWithdrawalReadiness();
-        },
       }).fetch(request, env);
     } finally {
       await sql.end({ timeout: 0 }).catch(() => {});

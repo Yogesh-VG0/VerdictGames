@@ -47,8 +47,14 @@ BEGIN
   BEGIN
     PERFORM catalogue_mutation.apply_scoped_withdrawal(command, game, 'wrong-slug');
     RAISE EXCEPTION 'A mismatched canonical slug was accepted';
-  EXCEPTION WHEN SQLSTATE '55000' THEN NULL;
+  EXCEPTION WHEN SQLSTATE 'VG002' THEN NULL;
   END;
+  IF NOT catalogue_mutation.verify_scoped_withdrawal_targets(
+      jsonb_build_array(jsonb_build_object('id',game,'slug','incumbent')))
+    OR catalogue_mutation.verify_scoped_withdrawal_targets(
+      jsonb_build_array(jsonb_build_object('id',game,'slug','wrong-slug'))) THEN
+    RAISE EXCEPTION 'Preflight accepted a mismatched exact target';
+  END IF;
   BEGIN
     PERFORM catalogue_mutation.apply_scoped_withdrawal(command, '00000000-0000-4000-8000-000000000050', 'withdrawn');
     RAISE EXCEPTION 'A missing target claim was accepted';

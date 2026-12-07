@@ -52,6 +52,17 @@ CREATE POLICY scoped_withdrawal_executor_read ON public.games FOR SELECT TO cata
 CREATE POLICY scoped_withdrawal_executor_update ON public.games FOR UPDATE TO catalogue_withdrawal_executor
   USING (true) WITH CHECK (is_adult IS TRUE);
 
+CREATE FUNCTION catalogue_mutation.verify_scoped_withdrawal_targets(p_targets jsonb) RETURNS boolean
+LANGUAGE sql STABLE SECURITY DEFINER SET search_path = '' AS $targets$
+  SELECT CASE WHEN pg_catalog.jsonb_typeof(p_targets) IS DISTINCT FROM 'array' THEN false
+    WHEN pg_catalog.jsonb_array_length(p_targets) NOT BETWEEN 1 AND 100 THEN false
+    ELSE (SELECT count(*) = pg_catalog.jsonb_array_length(p_targets)
+          AND count(DISTINCT g.id) = pg_catalog.jsonb_array_length(p_targets)
+          FROM pg_catalog.jsonb_to_recordset(p_targets) t(id uuid, slug text)
+          JOIN public.games g ON (g.id,g.slug)=(t.id,t.slug)
+          WHERE t.slug ~ '^[a-z0-9-]{1,100}$') END
+$targets$;
+
 CREATE FUNCTION catalogue_mutation.apply_scoped_withdrawal(p_command uuid, p_game uuid, p_expected_slug text)
 RETURNS TABLE(id uuid, slug text, title text, is_adult boolean)
 LANGUAGE plpgsql SECURITY DEFINER SET search_path = '' AS $withdraw$
@@ -70,7 +81,7 @@ BEGIN
   RETURN QUERY UPDATE public.games AS g SET is_adult = true
     WHERE g.id = p_game AND g.slug = p_expected_slug
     RETURNING g.id, g.slug, g.title, g.is_adult;
-  IF NOT FOUND THEN RAISE EXCEPTION 'Withdrawal identity changed' USING ERRCODE = '55000'; END IF;
+  IF NOT FOUND THEN RAISE EXCEPTION 'Withdrawal identity changed' USING ERRCODE = 'VG002'; END IF;
   INSERT INTO catalogue_mutation.scoped_withdrawal (game_id,command_id) VALUES (p_game,p_command)
     ON CONFLICT DO NOTHING;
 END;
@@ -97,11 +108,14 @@ $guard$;
 
 GRANT CREATE ON SCHEMA catalogue_mutation TO catalogue_withdrawal_executor;
 ALTER FUNCTION catalogue_mutation.apply_scoped_withdrawal(uuid,uuid,text) OWNER TO catalogue_withdrawal_executor;
+ALTER FUNCTION catalogue_mutation.verify_scoped_withdrawal_targets(jsonb) OWNER TO catalogue_withdrawal_executor;
 REVOKE CREATE ON SCHEMA catalogue_mutation FROM catalogue_withdrawal_executor;
 SET LOCAL ROLE catalogue_withdrawal_executor;
-REVOKE ALL ON FUNCTION catalogue_mutation.apply_scoped_withdrawal(uuid,uuid,text)
+REVOKE ALL ON FUNCTION catalogue_mutation.apply_scoped_withdrawal(uuid,uuid,text),
+  catalogue_mutation.verify_scoped_withdrawal_targets(jsonb)
   FROM PUBLIC, anon, authenticated, service_role, catalogue_mutation_bridge, catalogue_mutation_automation;
-GRANT EXECUTE ON FUNCTION catalogue_mutation.apply_scoped_withdrawal(uuid,uuid,text) TO catalogue_mutation_worker;
+GRANT EXECUTE ON FUNCTION catalogue_mutation.apply_scoped_withdrawal(uuid,uuid,text),
+  catalogue_mutation.verify_scoped_withdrawal_targets(jsonb) TO catalogue_mutation_worker;
 RESET ROLE;
 REVOKE SET OPTION FOR catalogue_withdrawal_executor FROM postgres;
 COMMIT;

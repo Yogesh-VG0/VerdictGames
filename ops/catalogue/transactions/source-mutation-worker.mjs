@@ -1,6 +1,45 @@
 import { acceptsProof } from "../edge/catalogue-proof.mjs";
 import { UUID, boundedJson, privateHeaders } from "./private-library-worker.mjs";
 
+export function restrictSourceMutationControls(games, coordinator, store) {
+  async function withdrawalStrategy(frozen) {
+    if (frozen) {
+      if (!await store.hasScopedWithdrawalControls()) throw new Error('Scoped withdrawal source controls are inactive');
+      return true;
+    }
+    if (!await store.hasActiveGameGuard()) throw new Error('Source reservation guard is inactive');
+    return false;
+  }
+
+  return {
+    games: {
+      reconcileOtherPending: games.reconcileOtherPending,
+      async mutate(command, context, existingOnly) {
+        const frozen = await store.hasScopedPublicationUpdateFreeze();
+        const withdrawal = command.action === 'update' && command.rows.some(row => row?.isAdult === true);
+        if (frozen && !withdrawal) throw new Error('The source freeze admits only scoped withdrawals');
+        const scoped = withdrawal && await withdrawalStrategy(frozen);
+        if (scoped && !await store.verifyScopedWithdrawalTargets(command.rows)) {
+          throw new Error('Withdrawal target identities did not verify');
+        }
+        return games.mutate(command, context, existingOnly, scoped);
+      },
+    },
+    automation: {
+      reconcileOtherPending: coordinator.reconcileOtherPending,
+      settleAutomation: coordinator.settleAutomation,
+      async reserveAutomation(...args) {
+        if (await store.hasScopedPublicationUpdateFreeze()) throw new Error('The source freeze blocks automation reservations');
+        return coordinator.reserveAutomation(...args);
+      },
+    },
+    async verifyWithdrawalReadiness() {
+      await withdrawalStrategy(await store.hasScopedPublicationUpdateFreeze());
+      return coordinator.verifyWithdrawalReadiness();
+    },
+  };
+}
+
 /** Invoked by the incumbent server after authentication, never by a browser. */
 export function createSourceMutationWorker({ games, verifyAdmin, automation, verifyAutomation, verifyWithdrawalReadiness }) {
   const reply = (status, data) => Response.json(data, { status, headers: {
