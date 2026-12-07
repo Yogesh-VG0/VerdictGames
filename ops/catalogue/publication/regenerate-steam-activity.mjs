@@ -4,6 +4,7 @@ import { setTimeout as wait } from "node:timers/promises";
 import { observedSteamPlayers } from "../../../scripts/lib/steam-player-batch.mjs";
 import { groupSteamPlayerRows } from "../../../scripts/lib/steam-player-groups.mjs";
 import { stagePlayerObservations } from "./stage-player-observations.mjs";
+import { isLegacySharedSteamListing } from "../../../src/lib/utils/steam-identity.mjs";
 
 const hourMs = 3_600_000;
 const uuid = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
@@ -28,7 +29,8 @@ export async function readSteamActivityCohort(db, denied, now) {
     const groups = new Set();
     for (const row of cohort) {
       const appId = Number(row.steam_app_id);
-      if (excluded.has(row.id) || selected.has(row.id) || !Number.isSafeInteger(appId) || appId <= 0) continue;
+      if (excluded.has(row.id) || selected.has(row.id) || !Number.isSafeInteger(appId) || appId <= 0 ||
+          isLegacySharedSteamListing(row.slug, appId)) continue;
       assert.ok(uuid.test(row.id) && /^[a-z0-9-]{1,100}$/i.test(row.slug), "Invalid catalogue identity");
       if (groups.size === appCount && !groups.has(appId)) continue;
       groups.add(appId);

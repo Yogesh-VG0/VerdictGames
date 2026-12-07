@@ -1,6 +1,23 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { isSteamObservationDue, legacySteamRotationLimit, readLegacySteamPlayerBatch, readSteamPlayerBatch, selectSteamPriority } from "./steam-player-batch.mjs";
+import { applySteamObservations, isSteamObservationDue, legacySteamRotationLimit, readLegacySteamPlayerBatch, readSteamPlayerBatch, selectSteamPriority } from "./steam-player-batch.mjs";
+
+test("persists a Steam observation only while the sampled AppID still belongs to the game", async () => {
+  const timestamp = "2026-12-07T04:00:00Z";
+  const updates = [{ id: "a", appId: 1701800, players: 0 }, { id: "b", appId: 730, players: 10 }];
+  const sql = (parts) => {
+    if (!parts.raw) {
+      assert.deepEqual(parts, [["a", 1701800, 0], ["b", 730, 10]]);
+      return "values";
+    }
+    const statement = parts.join("?");
+    assert.match(statement, /g\.id = incoming\.id AND g\.steam_app_id = incoming\.app_id/);
+    assert.match(statement, /g\.players_updated_at IS NULL OR g\.players_updated_at </);
+    return [{ id: "a", current_players: 0 }];
+  };
+  assert.deepEqual(await applySteamObservations(sql, updates, timestamp), [{ id: "a", current_players: 0 }]);
+  await assert.rejects(applySteamObservations(sql, [{ id: "a", players: 0 }], timestamp), /Invalid Steam observation/);
+});
 
 test("a short recovery window reduces only the native hourly rotation and preserves its cursor", async () => {
   const active = { playersOnly: true, eventName: "schedule", now: Date.parse("2026-11-29T13:30:00Z"),

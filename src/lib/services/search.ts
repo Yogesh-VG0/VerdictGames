@@ -18,6 +18,7 @@ import { reviewedCatalogueReleases, reviewedPendingCatalogueReleases } from './r
 import { applyPublishedIgdb, applyPublishedSteamCover, readEdgePreparedBrowse, usesEdgePreparedBrowse,
   type PublishedBrowseIdentity } from './edge-prepared-browse';
 import { selectHomepagePopularity } from './homepage-popularity';
+import { measureBrowsePhase } from './homepage-timing';
 import { reviewedExpiredFreeIds, reviewedPaidIds, reviewedPlatformGames } from '@/lib/utils/reviewed-game-metadata.mjs';
 
 export { getBrowseTopRatedScore, isBrowseTopRatedEligible } from "@/lib/services/catalogue-discovery-ranking";
@@ -119,11 +120,11 @@ function createSearchQueryFactory(state: SearchGamesState, filterOnly = false) {
 
       if (storeName) {
         mobileIds ??= (async () => {
-          const { data: verifiedIds, error } = await supabase
+          const { data: verifiedIds, error } = await measureBrowsePhase('browse_database', () => supabase
             .from("mobile_store_listings")
             .select("game_id")
             .eq("store", storeName)
-            .eq("is_verified", true).abortSignal(signal);
+            .eq("is_verified", true).abortSignal(signal));
           if (error) throw error;
           return (verifiedIds ?? []).map((row: {game_id:string}) => row.game_id);
         })();
@@ -267,7 +268,7 @@ async function hydrateBrowseCohort(
       const batch = ids.slice(cursor, cursor += 200);
       const {query} = await createQuery(columns, signal, batch);
       const started = performance.now();
-      const {data, error} = await query.abortSignal(signal) as unknown as {data:GameRow[]|null; error:unknown};
+      const {data, error} = await measureBrowsePhase('browse_database', () => query.abortSignal(signal)) as unknown as {data:GameRow[]|null; error:unknown};
       if (error) {
         console.warn('[Search] cohort hydration failed', {rows:batch.length, ms:Math.round(performance.now()-started), deadlineExpired:signal.aborted});
         throw error;
@@ -290,7 +291,7 @@ async function readNewestCohortIds(
     const upper = NEWEST_RELEASE_BOUNDARIES[band - 1];
     if (lower) query = query.gte('release_date', lower);
     if (upper) query = query.lt('release_date', upper);
-    const { data, error } = await query.limit(limit).abortSignal(signal);
+    const { data, error } = await measureBrowsePhase('browse_database', () => query.limit(limit).abortSignal(signal));
     if (error) throw error;
     return ((data ?? []) as unknown as { id: string }[]).map(row => row.id);
   };
@@ -368,7 +369,8 @@ async function fetchSearchResults(state: SearchGamesState,poolOnly=false): Promi
           p_reviewed_slugs: reviewedCatalogueReleases.map(game => game.slug),
         }).order('release_date', { ascending: false }).order('id') }
         : await createQuery(boundedCohort ? 'id' : columns, signal);
-      const result = await query.range(0, requestedLimit - 1).abortSignal(signal) as unknown as {data:GameRow[]|null; error:unknown};
+      const result = await measureBrowsePhase<unknown>('browse_database', () =>
+        query.range(0, requestedLimit - 1).abortSignal(signal)) as {data:GameRow[]|null; error:unknown};
       if (result.error) throw result.error;
       returnedCount = result.data?.length ?? 0;
       phase = 'hydrate';
@@ -416,7 +418,7 @@ async function fetchSearchResults(state: SearchGamesState,poolOnly=false): Promi
   if (total === 0 && allowPreviewFallback) {
     try {
       const { searchRawg, mapRawgPlatforms } = await import("@/lib/external/rawg");
-      const rawgResults = await searchRawg(q, 1, 5);
+      const rawgResults = await measureBrowsePhase('browse_provider', () => searchRawg(q, 1, 5));
       const existingSlugs = new Set(games.map((game) => normalizeTitle(game.title)));
 
       if (rawgResults.results.length > 0) {
@@ -534,7 +536,8 @@ async function readBrowseCards(ids: string[], projection?: 'newest' | 'trending'
   if (scope) {
     data = await hydrateBrowseCohort(createSearchQueryFactory(scope), ids, columns, signal);
   } else {
-    const result = await getPublicSupabase().from('games').select(columns).in('id', ids).abortSignal(signal);
+    const result = await measureBrowsePhase('browse_database', () =>
+      getPublicSupabase().from('games').select(columns).in('id', ids).abortSignal(signal));
     if (result.error) throw result.error;
     data = (result.data ?? []) as unknown as GameRow[];
   }
@@ -594,7 +597,7 @@ async function readRankedBrowsePage(state: SearchGamesState, pool: RankedBrowseP
 }
 
 export async function readAuthoritativePreparedBrowse(state: SearchGamesState): Promise<PaginatedResponse<Game> | null> {
-  const edge = await readEdgePreparedBrowse(state);
+  const edge = await measureBrowsePhase('browse_edge', () => readEdgePreparedBrowse(state));
   if (!edge) return null;
   const { expiresAt, items, ...pagination } = edge;
   const ids = items.map(({ id }) => id).sort();
@@ -602,8 +605,8 @@ export async function readAuthoritativePreparedBrowse(state: SearchGamesState): 
     const projection = state.sort === 'newest' || state.sort === 'upcoming' ? state.sort : undefined;
     const published = new Map(items.filter(item => item.publishedIgdb || item.publishedCover).map(item => [item.id, item]));
     const scope = { ...state, page: 1 };
-    const cards = !ids.length ? [] : published.size ? await readBrowseCards(ids, projection, scope, published)
-      : await readSharedBrowseCards(ids, projection, scope);
+    const cards = !ids.length ? [] : await measureBrowsePhase('browse_cards', () => published.size
+      ? readBrowseCards(ids, projection, scope, published) : readSharedBrowseCards(ids, projection, scope));
     const byId = new Map(cards.map(game => [game.id, game]));
     if (!usesEdgePreparedBrowse(state) || Date.now() >= expiresAt || cards.length !== ids.length ||
         !items.every(({ id, slug }) => byId.get(id)?.slug === slug)) return null;
@@ -619,11 +622,12 @@ export async function readAuthoritativePreparedBrowse(state: SearchGamesState): 
 export async function loadSearchResults(state: SearchGamesState): Promise<PaginatedResponse<Game>> {
   const expandedQuery = expandGameSearchAlias(state.query);
   if (expandedQuery !== state.query) state = { ...state, query: expandedQuery };
-  if (state.sort === 'trending') return readPublicActivitySelection(state);
+  if (state.sort === 'trending') return measureBrowsePhase('browse_activity', () => readPublicActivitySelection(state));
   if(state.sort==='upcoming'){
     const {loadUpcomingSearch}=await import('./upcoming-search');
     const scoped = state.query || state.platform !== 'All' || state.genre || state.year || state.monetization !== 'All';
-    const current = await loadUpcomingSearch(state, scoped ? fetchSearchResults(state, true) : readRankedBrowsePool('upcoming'));
+    const current = await measureBrowsePhase('browse_upcoming', () =>
+      loadUpcomingSearch(state, scoped ? fetchSearchResults(state, true) : readRankedBrowsePool('upcoming')));
     if (current.total || current.totalIsExact || !usesEdgePreparedBrowse(state)) return current;
     const saved = await readAuthoritativePreparedBrowse(state);
     return saved?.total ? { ...saved, totalIsExact: false, notice: 'Upcoming discovery is temporarily unavailable. Showing saved catalogue games.' } : current;
@@ -632,17 +636,19 @@ export async function loadSearchResults(state: SearchGamesState): Promise<Pagina
   if (edge) return edge;
   // Next bypasses nested unstable_cache reads. Keep the cohort and small-card
   // caches outside the per-filter response cache, or every page rescans1,000 rows.
-  if(!state.query && state.platform==='All' && !state.genre && !state.year && state.monetization==='All')return fetchSearchResults(state);
-  if (['newest', 'recently-added'].includes(state.sort)) {
-    const scope = { ...state, page: 1 };
-    return readRankedBrowsePage(state, await readScopedBrowsePool(scope, browseFreshnessWindow(state.sort)), scope);
-  }
-  const cacheKey = JSON.stringify(searchGamesStateToFilters(state));
-  return unstable_cache(
-    () => fetchSearchResults(state),
-    [SEARCH_RESULTS_CACHE_NAMESPACE, cacheKey],
-    { revalidate: SEARCH_REVALIDATE_SECONDS }
-  )();
+  return measureBrowsePhase('browse_source', async () => {
+    if(!state.query && state.platform==='All' && !state.genre && !state.year && state.monetization==='All')return fetchSearchResults(state);
+    if (['newest', 'recently-added'].includes(state.sort)) {
+      const scope = { ...state, page: 1 };
+      return readRankedBrowsePage(state, await readScopedBrowsePool(scope, browseFreshnessWindow(state.sort)), scope);
+    }
+    const cacheKey = JSON.stringify(searchGamesStateToFilters(state));
+    return unstable_cache(
+      () => fetchSearchResults(state),
+      [SEARCH_RESULTS_CACHE_NAMESPACE, cacheKey],
+      { revalidate: SEARCH_REVALIDATE_SECONDS }
+    )();
+  });
 }
 
 export async function readPublicActivitySelection(state: SearchGamesState, legacyGrowth = false): Promise<PaginatedResponse<Game>> {
@@ -661,7 +667,7 @@ export async function readPublicActivitySelection(state: SearchGamesState, legac
     const signal = AbortSignal.timeout(4500);
     const filter = createSearchQueryFactory(state, true);
     const { query } = await filter('id', signal, candidates.map(({ row }) => row.id));
-    const { data, error } = await query.abortSignal(signal);
+    const { data, error } = await measureBrowsePhase('browse_database', () => query.abortSignal(signal));
     if (error) throw error;
     const admitted = new Set(((data ?? []) as unknown as { id: string }[]).map(({ id }) => id));
     candidates = candidates.filter(({ row }) => admitted.has(row.id));

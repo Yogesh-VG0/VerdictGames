@@ -152,7 +152,8 @@ async function applyPlayerCountUpdates(updates, timestamp) {
                 AND snap.recorded_at < ${timestamp}::timestamptz - interval '5 minutes'
               ORDER BY snap.recorded_at DESC LIMIT 1
             ), 0) ELSE 0 END
-        WHERE g.id = ${update.id}
+        WHERE g.id = ${update.id} AND g.steam_app_id = ${update.appId}
+          AND (g.players_updated_at IS NULL OR g.players_updated_at < ${timestamp}::timestamptz)
       `;
       applied += Number(result.count ?? 0);
     } catch (err) {
@@ -228,7 +229,7 @@ for (let i = 0; i < steamGroups.length; i += 10) {
         const data = await res.json();
         const players = observedSteamPlayers(data);
         if (players === null) return null;
-        return g.rows.map(row => ({ id: row.id, players }));
+        return g.rows.map(row => ({ id: row.id, appId: g.appId, players }));
       } catch { return null; }
     })
   );
