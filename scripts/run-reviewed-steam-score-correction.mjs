@@ -2,11 +2,11 @@ import assert from 'node:assert/strict';
 import { createHash, timingSafeEqual } from 'node:crypto';
 import { pathToFileURL } from 'node:url';
 import { applySteamScoreCorrectionBatch, readSteamScoreWritePlan } from './lib/steam-score-correction-queue.mjs';
-import { matchesCertificate, openHostedPublication, publicationSignature } from '../ops/catalogue/publication/hosted-publication.mjs';
-import { verifyStagedWorker } from '../ops/catalogue/publication/hosted-publication-adapters.mjs';
+import { openHostedPublication, publicationSignature } from '../ops/catalogue/publication/hosted-publication.mjs';
+import { createPublicationD1, verifyStagedWorker } from '../ops/catalogue/publication/hosted-publication-adapters.mjs';
 import { createScopedRenewalCloudflare } from '../ops/catalogue/publication/renew-scoped-publication.mjs';
 import { migrationDigest } from '../ops/catalogue/publication/reconcile-current-data.mjs';
-import { verifySteamRecoveryPair } from '../ops/catalogue/publication/steam-score-publication.mjs';
+import { verifySteamPublicationIncumbent, verifySteamRecoveryPair } from '../ops/catalogue/publication/steam-score-publication.mjs';
 
 const project = 'vjzsvnaswronkctazarn';
 const digest = /^[a-f0-9]{64}$/;
@@ -99,12 +99,10 @@ async function main(env) {
     assert.ok(readToken && accountId && workerName && visibilityDatabaseId, 'Protected Worker readback is unavailable');
     const cloud = createScopedRenewalCloudflare({ accountId, workerName, visibilityDatabaseId,
       workerReadToken: readToken, ledgerReadToken: readToken });
-    const active = packages[0].active;
-    const [deployment, ledger, latest] = await Promise.all([cloud.readDeployment(), cloud.readLedger(), cloud.readLatestVersion(),
+    const control = createPublicationD1({ accountId, databaseId: visibilityDatabaseId, readToken });
+    const [latest] = await Promise.all([cloud.readLatestVersion(), verifySteamPublicationIncumbent(cloud, control, packages[0].active),
       ...packages.map(candidate => verifyStagedWorker(cloud, candidate.successor, config))]);
-    assert.ok(deployment === active.workerVersion && matchesCertificate(ledger, active) &&
-      latest === packages[1].successor.workerVersion,
-    'The live signed incumbent, visibility fence or reviewed upload changed after package review');
+    assert.equal(latest, packages[1].successor.workerVersion, 'The reviewed Steam recovery upload is no longer latest');
   }
   address.search = '';
   const { default: postgres } = await import('postgres');

@@ -1,9 +1,11 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
+import { DatabaseSync } from 'node:sqlite';
 import { test } from 'node:test';
 import { readReviewedSteamRequest, verifyReviewedSteamPackages } from './run-reviewed-steam-score-correction.mjs';
-import { publicationSignature } from '../ops/catalogue/publication/hosted-publication.mjs';
+import { hostedPublicationSchema, publicationSignature } from '../ops/catalogue/publication/hosted-publication.mjs';
 import { migrationDigest } from '../ops/catalogue/publication/reconcile-current-data.mjs';
+import { verifySteamPublicationIncumbent } from '../ops/catalogue/publication/steam-score-publication.mjs';
 
 const id = '44913bb1-2cb1-4629-8bc9-7c0bbceca498';
 const valid = {
@@ -93,4 +95,29 @@ test('apply requires independently signed recovery evidence and both exact publi
     assert.throws(() => verifyReviewedSteamPackages({ ...request, recoverySha256: migrationDigest(changed) },
       { ...evidence, recovery: verify(changed) }, key, now), reason);
   }
+});
+
+test('a live Steam publication predecessor still needs the exact acknowledged transition', async t => {
+  const db = new DatabaseSync(':memory:');
+  t.after(() => db.close());
+  for (const sql of hostedPublicationSchema) db.exec(sql);
+  const active = { workerVersion: 'worker-a', generation: '3'.repeat(64), epoch: 1 };
+  const cloud = { readDeployment: async () => active.workerVersion, readLedger: async () =>
+    ({ generation: active.generation, manifestSha256: active.generation, epoch: active.epoch, pending: 0 }) };
+  const control = { prepare: sql => ({ bind: (...params) => ({ first: () => db.prepare(sql).get(...params) }) }) };
+  const claim = db.prepare(`INSERT INTO hosted_publication_transition
+    (predecessor,target,candidate_sha256,claim_utc) VALUES(?,?,?,?)`);
+  const claimTime = new Date(now - 1000).toISOString();
+  claim.run('worker-old', active.workerVersion, 'old-candidate', claimTime);
+  await assert.rejects(verifySteamPublicationIncumbent(cloud, control, active), /acknowledged signed receipt/);
+  db.prepare(`UPDATE hosted_publication_transition SET accepted_utc=?, receipt=? WHERE target=?`)
+    .run(new Date(now).toISOString(), JSON.stringify({ outcome: 'reconciled',
+      generation: active.generation, workerVersion: active.workerVersion }), active.workerVersion);
+  await verifySteamPublicationIncumbent(cloud, control, active);
+  claim.run(active.workerVersion, 'worker-b', 'new-candidate', claimTime);
+  await assert.rejects(verifySteamPublicationIncumbent(cloud, control, active), /acknowledged signed receipt/);
+  db.prepare(`INSERT INTO hosted_publication_transition_event
+    (predecessor,claim_utc,target,candidate_sha256,event,observed_utc) VALUES(?,?,?,?,'recovered',?)`)
+    .run(active.workerVersion, claimTime, 'worker-b', 'new-candidate', new Date(now).toISOString());
+  await verifySteamPublicationIncumbent(cloud, control, active);
 });

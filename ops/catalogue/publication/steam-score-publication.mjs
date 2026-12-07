@@ -1,7 +1,23 @@
 import assert from 'node:assert/strict';
+import { matchesCertificate } from './hosted-publication.mjs';
+import { publicationEventsAvailable, unrecoveredPublicationClaim } from './publication-transition-journal.mjs';
 
 const sha = /^[a-f0-9]{64}$/;
 const uuid = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
+
+export async function verifySteamPublicationIncumbent(cloud, control, active) {
+  const [deployment, ledger, events] = await Promise.all([
+    cloud.readDeployment(), cloud.readLedger(), publicationEventsAvailable(control),
+  ]);
+  const receipt = await control.prepare(`SELECT 1 AS accepted FROM hosted_publication_transition
+    WHERE target=? AND accepted_utc IS NOT NULL AND receipt->>'$.workerVersion'=? AND receipt->>'$.generation'=?
+    AND receipt->>'$.outcome' IN ('accepted','reconciled')
+    AND NOT EXISTS (SELECT 1 FROM hosted_publication_transition WHERE predecessor=? AND accepted_utc IS NULL
+      AND EXISTS (${unrecoveredPublicationClaim(events)})) LIMIT 1`)
+    .bind(active.workerVersion, active.workerVersion, active.generation, active.workerVersion, active.workerVersion).first();
+  assert.ok(deployment === active.workerVersion && matchesCertificate(ledger, active) && receipt?.accepted === 1,
+    'The live Steam publication predecessor requires its acknowledged signed receipt');
+}
 
 /** Recovery can replace the serving version while preserving the corrected projection and bytes. */
 export function verifySteamRecoveryPair(successor, recovery) {

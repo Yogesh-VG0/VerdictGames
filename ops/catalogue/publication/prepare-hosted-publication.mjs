@@ -3,7 +3,7 @@ import { createHash } from "node:crypto";
 import { readFileSync, readdirSync, statSync, writeFileSync } from "node:fs";
 import { join, relative, resolve, sep } from "node:path";
 import { pathToFileURL } from "node:url";
-import { matchesCertificate, openHostedPublication, publicationSignature } from "./hosted-publication.mjs";
+import { openHostedPublication, publicationSignature } from "./hosted-publication.mjs";
 import { createPublicationD1, readPublicationQuota, verifyStagedWorker } from "./hosted-publication-adapters.mjs";
 import { publicationEventsAvailable, unrecoveredPublicationClaim } from "./publication-transition-journal.mjs";
 import { inspectCompactVisibility, createIdentityInventory } from "./visibility-export.mjs";
@@ -12,7 +12,7 @@ import { migrationDigest } from "./reconcile-current-data.mjs";
 import { bindCurrentPublicDocuments } from "./build-current-public-documents.mjs";
 import { createScopedRenewalCloudflare } from "./renew-scoped-publication.mjs";
 import { stageHostedGeneration } from "./stage-hosted-generation.mjs";
-import { verifySteamRecoveryPair } from "./steam-score-publication.mjs";
+import { verifySteamPublicationIncumbent, verifySteamRecoveryPair } from "./steam-score-publication.mjs";
 
 const sha256 = bytes => createHash("sha256").update(bytes).digest("hex");
 
@@ -92,7 +92,7 @@ export async function prepareHostedGenerationCandidate({ plan, active, worker, w
     ...(distribution && { distribution }) };
 }
 
-export async function prepareAndStageHostedGeneration(input, { config, cloud, writeToken, openPrior, clock = Date.now }) {
+export async function prepareAndStageHostedGeneration(input, { config, cloud, control, writeToken, openPrior, clock = Date.now }) {
   const candidate = await prepareHostedGenerationCandidate({ ...input, worker: {} });
   const { active, successor, from, until } = candidate;
   const now = clock();
@@ -104,9 +104,11 @@ export async function prepareAndStageHostedGeneration(input, { config, cloud, wr
     assert.ok(typeof openPrior === 'function', 'Steam recovery staging requires the prior signed successor');
     const prior = openPrior(input.priorEnvelope ?? {}).candidate;
     verifySteamRecoveryPair(prior, candidate);
-    assert.ok(now < prior.until && matchesCertificate(await cloud.readLedger(), prior.active),
-      'The signed Steam successor no longer has its accepted live predecessor');
+    assert.ok(now < prior.until, 'The signed Steam successor review window expired');
+    await verifySteamPublicationIncumbent(cloud, control, prior.active);
     stagedFrom = prior.active;
+  } else if (candidate.plan.manifest.steamScoreCorrection?.purpose === 'successor') {
+    await verifySteamPublicationIncumbent(cloud, control, active);
   }
   const upload = await stageHostedGeneration({ config, cloud, writeToken, active, release: successor, stagedFrom,
     directory: input.directory, hashes: input.hashes, bundle: readFileSync(input.bundle), bundleSha256: input.bundleSha256,
@@ -161,7 +163,9 @@ if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url) 
         const readToken = env.CATALOGUE_PUBLISHER_CF_READ_TOKEN;
         const cloud = createScopedRenewalCloudflare({ accountId, workerName, visibilityDatabaseId,
           workerReadToken: readToken, ledgerReadToken: readToken });
-        staged = await prepareAndStageHostedGeneration(JSON.parse(json), { config, cloud, writeToken: env.CATALOGUE_PUBLISHER_WORKER_WRITE_TOKEN,
+        const control = createPublicationD1({ accountId, databaseId: visibilityDatabaseId, readToken });
+        staged = await prepareAndStageHostedGeneration(JSON.parse(json), { config, cloud, control,
+          writeToken: env.CATALOGUE_PUBLISHER_WORKER_WRITE_TOKEN,
           openPrior: envelope => openHostedPublication(envelope, key) });
       }
       const body = mode === "seal" ? json : JSON.stringify(staged?.candidate ?? await prepareHostedGenerationCandidate(JSON.parse(json)));
