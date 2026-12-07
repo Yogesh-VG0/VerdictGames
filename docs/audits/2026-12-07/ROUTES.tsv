@@ -1,0 +1,114 @@
+Route	Type	Handlers	Access	Source	Current representative HTTP evidence
+/	page	GET	public or method-dependent	src/app/page.tsx	/ 200
+/about	page	GET	public or method-dependent	src/app/about/page.tsx	source inventory only
+/admin	page	GET	administrator	src/app/admin/page.tsx	source inventory only
+/admin/editorial	page	GET	administrator	src/app/admin/editorial/page.tsx	source inventory only
+/admin/editorial/[id]	page	GET	administrator	src/app/admin/editorial/[id]/page.tsx	source inventory only
+/admin/editorial/new	page	GET	administrator	src/app/admin/editorial/new/page.tsx	source inventory only
+/admin/games	page	GET	administrator	src/app/admin/games/page.tsx	source inventory only
+/admin/games/[id]	page	GET	administrator	src/app/admin/games/[id]/page.tsx	source inventory only
+/admin/games/new	page	GET	administrator	src/app/admin/games/new/page.tsx	source inventory only
+/admin/providers	page	GET	administrator	src/app/admin/providers/page.tsx	source inventory only
+/admin/reviews	page	GET	administrator	src/app/admin/reviews/page.tsx	source inventory only
+/admin/scheduler	page	GET	administrator	src/app/admin/scheduler/page.tsx	source inventory only
+/admin/users	page	GET	administrator	src/app/admin/users/page.tsx	source inventory only
+/api/admin/audit	API	GET	administrator	src/app/api/admin/audit/route.ts	source inventory only
+/api/admin/backfill-header-images	API	POST,GET	administrator	src/app/api/admin/backfill-header-images/route.ts	source inventory only
+/api/admin/backfill-prices	API	POST	administrator	src/app/api/admin/backfill-prices/route.ts	source inventory only
+/api/admin/backfill-scores	API	POST	administrator	src/app/api/admin/backfill-scores/route.ts	source inventory only
+/api/admin/editorial-reviews	API	GET,POST	administrator	src/app/api/admin/editorial-reviews/route.ts	source inventory only
+/api/admin/editorial-reviews/[id]	API	GET,PATCH,DELETE	administrator	src/app/api/admin/editorial-reviews/[id]/route.ts	source inventory only
+/api/admin/featured	API	POST	administrator	src/app/api/admin/featured/route.ts	source inventory only
+/api/admin/games	API	GET,POST	administrator	src/app/api/admin/games/route.ts	source inventory only
+/api/admin/games/[id]	API	GET,PATCH	administrator	src/app/api/admin/games/[id]/route.ts	source inventory only
+/api/admin/games/[id]/delete	API	DELETE	administrator	src/app/api/admin/games/[id]/delete/route.ts	source inventory only
+/api/admin/games/[id]/ingest	API	POST	administrator	src/app/api/admin/games/[id]/ingest/route.ts	source inventory only
+/api/admin/games/search-preview	API	GET	administrator	src/app/api/admin/games/search-preview/route.ts	source inventory only
+/api/admin/optimize-image	API	POST,GET	administrator	src/app/api/admin/optimize-image/route.ts	source inventory only
+/api/admin/provider-usage	API	GET	administrator	src/app/api/admin/provider-usage/route.ts	source inventory only
+/api/admin/reviews	API	GET,POST,DELETE	administrator	src/app/api/admin/reviews/route.ts	source inventory only
+/api/admin/scheduler-runs	API	GET	administrator	src/app/api/admin/scheduler-runs/route.ts	source inventory only
+/api/admin/scheduler-runs/trigger	API	POST,GET	administrator	src/app/api/admin/scheduler-runs/trigger/route.ts	source inventory only
+/api/admin/seed-lists	API	POST,GET	administrator	src/app/api/admin/seed-lists/route.ts	source inventory only
+/api/admin/stats	API	GET	administrator	src/app/api/admin/stats/route.ts	source inventory only
+/api/admin/upload	API	POST	administrator	src/app/api/admin/upload/route.ts	source inventory only
+/api/admin/users	API	GET	administrator	src/app/api/admin/users/route.ts	source inventory only
+/api/auth/bootstrap	API	POST	public or method-dependent	src/app/api/auth/bootstrap/route.ts	source inventory only
+/api/auth/callback	API	GET	public or method-dependent	src/app/api/auth/callback/route.ts	source inventory only
+/api/auth/check-username	API	GET	public or method-dependent	src/app/api/auth/check-username/route.ts	source inventory only
+/api/auth/me	API	GET	public or method-dependent	src/app/api/auth/me/route.ts	source inventory only
+/api/calendar	API	GET	public or method-dependent	src/app/api/calendar/route.ts	/api/calendar?month=2026-10&limit=200 200 | /api/calendar?month=2026-11&limit=200 200 | /api/calendar?month=2026-12&limit=200 200 | /api/calendar?month=2027-01&limit=200 200 | /api/calendar?month=2027-02&limit=200 200 | /api/calendar?month=2027-03&limit=200 200 | /api/calendar?month=2027-04&limit=200 200 | /api/calendar?month=2027-05&limit=200 200 | /api/calendar?month=2027-06&limit=200 200 | /api/calendar?month=2027-07&limit=200 200 | /api/calendar?month=2027-08&limit=200 200 | /api/calendar?month=2027-09&limit=200 200
+/api/compare	API	GET	public or method-dependent	src/app/api/compare/route.ts	source inventory only
+/api/cron/discover	API	GET	service or protected	src/app/api/cron/discover/route.ts	source inventory only
+/api/cron/re-enrich	API	GET	service or protected	src/app/api/cron/re-enrich/route.ts	source inventory only
+/api/cron/refresh-trending	API	GET	service or protected	src/app/api/cron/refresh-trending/route.ts	source inventory only
+/api/developers/[slug]	API	GET	public or method-dependent	src/app/api/developers/[slug]/route.ts	source inventory only
+/api/editorial-reviews	API	GET	public or method-dependent	src/app/api/editorial-reviews/route.ts	source inventory only
+/api/follow	API	POST	public or method-dependent	src/app/api/follow/route.ts	source inventory only
+/api/games/[slug]	API	GET	public or method-dependent	src/app/api/games/[slug]/route.ts	/api/games/space-station-14 200 | /api/games/grand-theft-auto-vi 200
+/api/games/[slug]/achievements	API	GET	public or method-dependent	src/app/api/games/[slug]/achievements/route.ts	source inventory only
+/api/games/[slug]/deals	API	GET	public or method-dependent	src/app/api/games/[slug]/deals/route.ts	source inventory only
+/api/games/[slug]/editorial	API	GET	public or method-dependent	src/app/api/games/[slug]/editorial/route.ts	source inventory only
+/api/games/[slug]/news	API	GET	public or method-dependent	src/app/api/games/[slug]/news/route.ts	source inventory only
+/api/games/[slug]/related	API	GET	public or method-dependent	src/app/api/games/[slug]/related/route.ts	source inventory only
+/api/games/[slug]/reviews	API	GET	public or method-dependent	src/app/api/games/[slug]/reviews/route.ts	source inventory only
+/api/games/[slug]/steam-reviews	API	GET	public or method-dependent	src/app/api/games/[slug]/steam-reviews/route.ts	source inventory only
+/api/games/[slug]/system-requirements	API	GET	public or method-dependent	src/app/api/games/[slug]/system-requirements/route.ts	source inventory only
+/api/games/new-releases	API	GET	public or method-dependent	src/app/api/games/new-releases/route.ts	source inventory only
+/api/games/stats	API	GET	public or method-dependent	src/app/api/games/stats/route.ts	source inventory only
+/api/games/top-rated	API	GET	public or method-dependent	src/app/api/games/top-rated/route.ts	source inventory only
+/api/games/trending	API	GET	public or method-dependent	src/app/api/games/trending/route.ts	source inventory only
+/api/gx/calendar	API	GET	public or method-dependent	src/app/api/gx/calendar/route.ts	source inventory only
+/api/gx/deals	API	GET	public or method-dependent	src/app/api/gx/deals/route.ts	source inventory only
+/api/gx/deals/snapshot	API	GET	public or method-dependent	src/app/api/gx/deals/snapshot/route.ts	/api/gx/deals/snapshot 200
+/api/gx/free-to-play	API	GET	public or method-dependent	src/app/api/gx/free-to-play/route.ts	/api/gx/free-to-play 200
+/api/gx/highlights	API	GET	public or method-dependent	src/app/api/gx/highlights/route.ts	source inventory only
+/api/gx/news/feed	API	GET	public or method-dependent	src/app/api/gx/news/feed/route.ts	/api/gx/news/feed 200
+/api/gx/news/popular	API	GET	public or method-dependent	src/app/api/gx/news/popular/route.ts	source inventory only
+/api/gx/top-games	API	GET	public or method-dependent	src/app/api/gx/top-games/route.ts	/api/gx/top-games 200
+/api/gx/top-liked	API	GET	public or method-dependent	src/app/api/gx/top-liked/route.ts	source inventory only
+/api/homepage	API	GET	public or method-dependent	src/app/api/homepage/route.ts	/api/homepage 200
+/api/ingest/batch	API	POST	service or protected	src/app/api/ingest/batch/route.ts	source inventory only
+/api/ingest/game	API	POST	service or protected	src/app/api/ingest/game/route.ts	source inventory only
+/api/internal/catalogue-browse-order	API	GET	service or protected	src/app/api/internal/catalogue-browse-order/route.ts	source inventory only
+/api/internal/catalogue-preview	API	GET	service or protected	src/app/api/internal/catalogue-preview/route.ts	source inventory only
+/api/library	API	GET,POST,DELETE	account or sign-in shell	src/app/api/library/route.ts	source inventory only
+/api/library/stats	API	GET	account or sign-in shell	src/app/api/library/stats/route.ts	source inventory only
+/api/lists	API	GET	public or method-dependent	src/app/api/lists/route.ts	/api/lists?kind=editorial&view=summary&page=1 200
+/api/lists/[slug]	API	GET	public or method-dependent	src/app/api/lists/[slug]/route.ts	/api/lists/cozy-games-to-unwind 200 | /api/lists/hidden-indie-gems 200 | /api/lists/hidden-gems-since-2024 200 | /api/lists/best-deckbuilders-turn-based 200 | /api/lists/best-competitive-multiplayer 200 | /api/lists/best-story-driven-adventures 200 | /api/lists/best-strategy-builder-games 200 | /api/lists/best-horror-games 200 | /api/lists/best-co-op-games 200 | /api/lists/best-single-player-rpgs 200 | /api/lists/sci-fi-epics 200 | /api/lists/best-platformers 200 | /api/lists/best-roguelikes-roguelites 200 | /api/lists/critically-acclaimed-2024 200 | /api/lists/best-multiplayer-experiences 200 | /api/lists/survival-horror-essentials 200 | /api/lists/best-strategy-games 200 | /api/lists/top-open-world-adventures 200 | /api/lists/essential-metroidvanias 200 | /api/lists/best-action-rpgs 200
+/api/profile/[username]	API	GET	public or method-dependent	src/app/api/profile/[username]/route.ts	source inventory only
+/api/profile/[username]/reviews	API	GET	public or method-dependent	src/app/api/profile/[username]/reviews/route.ts	source inventory only
+/api/profile/settings	API	PATCH,POST	account or sign-in shell	src/app/api/profile/settings/route.ts	source inventory only
+/api/rawg/lists	API	GET	public or method-dependent	src/app/api/rawg/lists/route.ts	/api/rawg/lists?type=best-of-year 200 | /api/rawg/lists?type=popular-in-year&year=2026 200 | /api/rawg/lists?type=popular-in-year&year=2025 200 | /api/rawg/lists?type=all-time 200 | /api/rawg/lists?type=all-time&page=13 200 | /api/rawg/lists?type=recent 200 | /api/rawg/lists?type=genre&genre=role-playing-games-rpg 200
+/api/recommendations	API	GET	public or method-dependent	src/app/api/recommendations/route.ts	/api/recommendations 200
+/api/reviews	API	GET,POST	public or method-dependent	src/app/api/reviews/route.ts	source inventory only
+/api/reviews/[id]	API	DELETE	public or method-dependent	src/app/api/reviews/[id]/route.ts	source inventory only
+/api/reviews/[id]/comments	API	GET,POST	public or method-dependent	src/app/api/reviews/[id]/comments/route.ts	source inventory only
+/api/reviews/[id]/vote	API	POST	public or method-dependent	src/app/api/reviews/[id]/vote/route.ts	source inventory only
+/api/search	API	GET	public or method-dependent	src/app/api/search/route.ts	/api/search?sort=relevance 200 | /api/search?sort=newest 200 | /api/search?sort=upcoming 200 | /api/search?sort=recently-added 200 | /api/search?sort=top-rated 200 | /api/search?sort=trending 200 | /api/search?sort=trending&activity=popular 200 | /api/search?sort=trending&activity=past 200 | /api/search?sort=trending&activity=established 200 | /api/search?sort=trending&activity=editorial 200
+/auth/confirm	page	GET	public or method-dependent	src/app/auth/confirm/page.tsx	source inventory only
+/browse	absent route	GET	public	Browse navigation uses /search	/browse 404
+/calendar	page	GET	public or method-dependent	src/app/calendar/page.tsx	source inventory only
+/compare	page	GET	public or method-dependent	src/app/compare/page.tsx	source inventory only
+/deals	page	GET	public or method-dependent	src/app/deals/page.tsx	source inventory only
+/developers/[slug]	page	GET	public or method-dependent	src/app/developers/[slug]/page.tsx	/developers/dvoid 200
+/explore	page	GET	public or method-dependent	src/app/explore/page.tsx	source inventory only
+/free-to-play	page	GET	public or method-dependent	src/app/free-to-play/page.tsx	source inventory only
+/game/[slug]	page	GET	public or method-dependent	src/app/game/[slug]/page.tsx	/game/valheim 200 | /game/counter-strike-2 200 | /game/ace-combat-8-wings-of-theve 200 | /game/space-station-14 200 | /game/audit-nonexistent-20261207 404
+/library	page	GET	account or sign-in shell	src/app/library/page.tsx	/library 200
+/library/lists/[slug]	page	GET	account or sign-in shell	src/app/library/lists/[slug]/page.tsx	source inventory only
+/lists	page	GET	public or method-dependent	src/app/lists/page.tsx	source inventory only
+/lists/[slug]	page	GET	public or method-dependent	src/app/lists/[slug]/page.tsx	source inventory only
+/news	page	GET	public or method-dependent	src/app/news/page.tsx	source inventory only
+/privacy	page	GET	public or method-dependent	src/app/privacy/page.tsx	source inventory only
+/profile/[username]	page	GET	public or method-dependent	src/app/profile/[username]/page.tsx	source inventory only
+/reset-password	page	GET	public or method-dependent	src/app/reset-password/page.tsx	source inventory only
+/reviews	page	GET	public or method-dependent	src/app/reviews/page.tsx	source inventory only
+/robots.txt	metadata	GET	public or method-dependent	src/app/robots.ts	/robots.txt 200
+/search	page	GET	public or method-dependent	src/app/search/page.tsx	source inventory only
+/settings	page	GET	account or sign-in shell	src/app/settings/page.tsx	/settings 200
+/sitemap-catalogue.xml	edge metadata	GET	public	Cloudflare certified catalogue via Vercel	/sitemap-catalogue.xml 200
+/sitemap-community.xml	metadata	GET	public or method-dependent	src/app/sitemap-community.xml/route.ts	/sitemap-community.xml 200
+/sitemap.xml	metadata	GET	public or method-dependent	src/app/sitemap.xml/route.ts	/sitemap.xml 200
+/terms	page	GET	public or method-dependent	src/app/terms/page.tsx	source inventory only
+/trending	page	GET	public or method-dependent	src/app/trending/page.tsx	/trending 308
