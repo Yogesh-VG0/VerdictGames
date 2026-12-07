@@ -8,8 +8,12 @@ if (!origin || !output || !modulePath || !/^(?:https:\/\/www\.verdict\.games|htt
     pathname !== '/' && !(origin.startsWith('http://127.0.0.1:') && /^\/[a-z0-9-]+$/.test(pathname))) {
   throw new Error('Provide the production or loopback origin, an output directory, and PLAYWRIGHT_MODULE_PATH.');
 }
-const { chromium } = await import(pathToFileURL(modulePath).href);
-const browser = await chromium.launch({ channel: 'chrome', headless: true });
+const engine = process.env.PLAYWRIGHT_BROWSER ?? 'chrome';
+if (!['chrome', 'chromium', 'firefox', 'webkit'].includes(engine)) throw new Error('Unsupported browser engine');
+const playwright = await import(pathToFileURL(modulePath).href);
+const browser = await playwright[engine === 'chrome' ? 'chromium' : engine].launch({
+  headless: true, ...(engine === 'chrome' && { channel: 'chrome' }),
+});
 const observations = [];
 await mkdir(output, { recursive: true });
 try {
@@ -42,11 +46,12 @@ try {
             }
             await page.waitForTimeout(275);
           }
-          await hero.locator('img').last().evaluate(image =>
+          await hero.getByRole('group', { name: /^\d+ of \d+$/ }).locator('img').first().evaluate(image =>
             Promise.race([image.decode().catch(() => {}), new Promise(resolve => setTimeout(resolve, 4000))])).catch(() => {});
           const details = await hero.evaluate(element => ({
             title: element.querySelector('h1')?.textContent?.trim(),
             destination: [...element.querySelectorAll('a')].find(link => link.pathname.startsWith('/game/'))?.pathname,
+            stageHeight: element.querySelector('[aria-roledescription="slide"]')?.getBoundingClientRect().height,
             text: element.innerText,
             images: [...element.querySelectorAll('img')].map(image => ({
               src: image.getAttribute('src'), currentSrc: image.currentSrc, width: image.naturalWidth,
@@ -57,7 +62,7 @@ try {
           }));
           const screenshot = `${prefix}-slide-${index + 1}.jpg`;
           await hero.screenshot({ path: join(output, screenshot), type: 'jpeg', quality: 82, timeout: 10_000 });
-          observations.push({ width, theme, index: index + 1, status: response?.status(), screenshot, ...details });
+          observations.push({ engine, width, theme, index: index + 1, count, status: response?.status(), screenshot, ...details });
         }
       } catch (error) {
         observations.push({ width, theme, error: error.message });

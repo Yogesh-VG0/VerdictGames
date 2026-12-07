@@ -9,6 +9,11 @@ import type { GameRow } from "../supabase/types";
 import { hasConflictingIgdbIdentity } from '../utils/reviewed-game-metadata.mjs';
 import { isLegacySharedSteamListing } from '../utils/steam-identity.mjs';
 
+it('fences the unavailable Lunistice Steam mapping while leaving the verified app eligible', () => {
+  expect(isLegacySharedSteamListing('lunistice', 1327120)).toBe(true);
+  expect(isLegacySharedSteamListing('lunistice', 1701800)).toBe(false);
+});
+
 it('does not show Judgment Steam ratings for a Lost Judgment catalogue record', () => {
   const row = makeGameRow({ slug: 'lost-judgment', steam_app_id: 2058180, steam_url: 'https://store.steampowered.com/app/2058180/',
     user_score: 94, steam_rating_label: 'Very Positive', current_players: 800, score: 89 });

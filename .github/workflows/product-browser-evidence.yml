@@ -1,0 +1,84 @@
+name: Public product browser evidence
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - '.github/workflows/product-browser-evidence.yml'
+      - 'scripts/capture-product-hero.mjs'
+      - 'scripts/capture-product-pages.mjs'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: verdictgames-public-product-browser-evidence
+  cancel-in-progress: false
+
+jobs:
+  capture:
+    if: github.repository == 'Yogesh-VG0/VerdictGames' && (github.event_name == 'workflow_dispatch' || github.event.pull_request.head.repo.full_name == github.repository)
+    runs-on: ubuntu-latest
+    timeout-minutes: 14
+    strategy:
+      fail-fast: false
+      max-parallel: 1
+      matrix:
+        browser: [chromium, firefox, webkit]
+    env:
+      PLAYWRIGHT_BROWSER: ${{ matrix.browser }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with:
+          node-version: 24
+      - name: Install the repository's pinned browser tooling
+        run: |
+          npm install --ignore-scripts --no-save --package-lock=false --prefix "$RUNNER_TEMP/product-browser" playwright@1.65.1
+          "$RUNNER_TEMP/product-browser/node_modules/.bin/playwright" install --with-deps "$PLAYWRIGHT_BROWSER"
+          echo "PLAYWRIGHT_MODULE_PATH=$RUNNER_TEMP/product-browser/node_modules/playwright/index.mjs" >> "$GITHUB_ENV"
+      - name: Capture production pages and all public hero slides
+        run: |
+          node scripts/capture-product-hero.mjs https://www.verdict.games output/playwright/hero
+          node scripts/capture-product-pages.mjs https://www.verdict.games output/playwright/pages
+      - name: Check evidence coverage and browser errors
+        shell: bash
+        run: |
+          node --input-type=module <<'EOF'
+          import assert from 'node:assert/strict';
+          import { readFile } from 'node:fs/promises';
+          const read = async name => JSON.parse(await readFile(`output/playwright/${name}/observations.json`, 'utf8'));
+          const hero = await read('hero');
+          const pages = await read('pages');
+          assert.ok(hero.length >= 6);
+          for (const row of hero) {
+            assert.equal(row.error, undefined, JSON.stringify(row));
+            assert.equal(row.status, 200);
+            assert.ok(row.title && row.destination && row.stageHeight > 0);
+            assert.equal(row.overflow, false, `${row.width} ${row.theme} ${row.title}`);
+          }
+          for (const width of [1440, 768, 390]) for (const theme of ['dark', 'light']) {
+            const frames = hero.filter(row => row.width === width && row.theme === theme);
+            assert.ok(frames.length > 0);
+            assert.equal(frames.length, frames[0].count);
+            assert.equal(new Set(frames.map(row => row.destination)).size, frames.length);
+            assert.ok(Math.max(...frames.map(row => row.stageHeight)) - Math.min(...frames.map(row => row.stageHeight)) <= 1);
+          }
+          assert.ok(pages.length >= 24);
+          for (const row of pages) {
+            assert.equal(row.error, undefined, JSON.stringify(row));
+            assert.equal(row.status, row.name === 'not-found' ? 404 : 200, row.name);
+            assert.deepEqual(row.errors, [], row.name);
+            assert.equal(row.overflow, false, row.name);
+          }
+          console.log(`Reviewed evidence coverage for ${hero.length} hero frames and ${pages.length} page scenarios.`);
+          EOF
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: verdictgames-product-${{ matrix.browser }}
+          path: output/playwright/
+          if-no-files-found: ignore
+          retention-days: 3

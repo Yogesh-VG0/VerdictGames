@@ -1,5 +1,5 @@
-// These historical catalogue rows remain addressable. A shared Steam App ID
-// supplies current activity only to the storefront's current game.
+// These historical catalogue rows remain addressable. Fence obsolete and
+// shared Steam App IDs so they cannot supply the wrong game's evidence.
 const sharedSteamListings = new Map([
   ['counter-strike-global-offensive', 730], ['muse', 2416450],
   ['fantasian', 2844850], ['final-fantasy-vii', 1462040],
@@ -8,6 +8,8 @@ const sharedSteamListings = new Map([
   ['silent-hill-2-2001', 2124490],
   // QC Games' 2019 Early Access app is unrelated to the mixed legacy row.
   ['breach', 421650],
+  // Lunistice by A Grumpy Fox is published on Steam as app 1701800.
+  ['lunistice', 1327120],
 ]);
 
 export const legacySharedSteamKeys = [...sharedSteamListings].map(([slug, appId]) => `${slug}:${appId}`);
