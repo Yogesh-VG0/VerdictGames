@@ -43,7 +43,7 @@ test('guarded non-delete withdrawal fails closed before migration and persists a
         assert.equal(values[2], game.id);
         assert.equal(values[3], game.slug);
         game.isAdult = values[1];
-        return [{ id: game.id, slug: game.slug, title: game.title }];
+        return [{ id: game.id, slug: game.slug, title: game.title, is_adult: game.isAdult }];
       });
       receipt = { id: intent.id, digest: intent.digest, outcome, result, targets: intent.targets, sourceXid: '42', deletedGames: [] };
       throw new Error('Source response lost after commit');
@@ -69,6 +69,8 @@ test('guarded non-delete withdrawal fails closed before migration and persists a
   await coordinator.reconcile(mutation.id);
   assert.deepEqual(await ledger.publicationState(), { epoch: 2, pending: 0, denied: [game.id] });
   assert.equal(await ledger.readDeletedGame(game.id), undefined);
+  await ledger.activate('b'.repeat(64), 'b'.repeat(64), 2, generation);
+  assert.deepEqual(await ledger.publicationState(), { epoch: 2, pending: 0, denied: [game.id] });
   await assert.rejects(ledger.activate(generation, generation, 0), /epoch changed/);
   await operator.mutate(mutation, actor);
   assert.equal(claims, 1);

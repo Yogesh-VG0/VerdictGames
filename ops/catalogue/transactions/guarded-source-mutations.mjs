@@ -214,10 +214,16 @@ export function createGameMutationAdapter(coordinator) {
             if (!result.length) throw new GameRevisionChanged("Game was missing or changed before source commit");
           } else {
             result = await tx`UPDATE public.games SET slug=coalesce(${slug ?? null},slug),is_adult=coalesce(${isAdult ?? null},is_adult)
-                WHERE id=${gameId} AND slug=${expectedSlug} RETURNING id,slug,title`;
+                WHERE id=${gameId} AND slug=${expectedSlug} RETURNING id,slug,title,is_adult`;
           }
           if (result.length !== 1) throw Error("Game was missing or changed before source commit");
-          affected.push(action === 'update' && isAdult === true ? { ...result[0], catalogueHidden: true } : result[0]);
+          if (action === 'update' && isAdult === true && result[0].is_adult !== true) throw Error('Source withdrawal was not stored');
+          if (action === 'update') {
+            const { id, slug, title } = result[0];
+            affected.push({ id, slug, title, ...(isAdult === true && { catalogueHidden: true }) });
+            continue;
+          }
+          affected.push(result[0]);
         }
         return affected;
       };
