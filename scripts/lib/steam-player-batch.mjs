@@ -128,7 +128,24 @@ export async function readLegacySteamPlayerBatch(sql, options = {}) {
   const limit = legacySteamRotationLimit(options);
   const now = options.now ?? Date.now();
   const hourly = options.playersOnly === true && limit === ROTATION_LIMIT;
-  const priorityPool = await sql`
+  const priorityPool = hourly ? await sql`
+    WITH eligible AS MATERIALIZED (
+      SELECT id, title, steam_app_id, current_players, players_updated_at FROM public.games
+      WHERE steam_app_id > 0 AND is_adult IS NOT TRUE
+        AND concat(slug, ':', steam_app_id) <> ALL(${legacySharedSteamKeys}::text[])
+        AND (trending = TRUE OR is_featured_manual = TRUE OR current_players >= 1000)
+    ), anchors AS MATERIALIZED (
+      SELECT * FROM eligible ORDER BY current_players DESC NULLS LAST, id LIMIT ${ANCHOR_LIMIT}
+    ), oldest AS (
+      SELECT * FROM eligible WHERE id NOT IN (SELECT id FROM anchors)
+      ORDER BY players_updated_at ASC NULLS FIRST, id LIMIT ${PRIORITY_POOL_LIMIT}
+    )
+    SELECT * FROM (
+      SELECT 0 AS cohort, * FROM anchors UNION ALL SELECT 1 AS cohort, * FROM oldest
+    ) AS candidates
+    ORDER BY cohort, CASE WHEN cohort = 0 THEN current_players END DESC NULLS LAST,
+      CASE WHEN cohort = 1 THEN players_updated_at END ASC NULLS FIRST, id
+  ` : await sql`
     SELECT id, title, steam_app_id, current_players, players_updated_at FROM public.games
     WHERE steam_app_id > 0 AND concat(slug, ':', steam_app_id) <> ALL(${legacySharedSteamKeys}::text[])
       AND (trending IS TRUE OR is_featured_manual IS TRUE OR current_players >= 1000)
@@ -145,22 +162,35 @@ export async function readLegacySteamPlayerBatch(sql, options = {}) {
   `;
   const cursor = lastRun?.cursor ?? EMPTY_CURSOR;
   const priorityIds = priority.map(row => row.id);
+  const scanLimit = hourly ? limit * 2 : limit;
   const rotating = await sql`
     SELECT id, title, steam_app_id, players_updated_at, current_players FROM public.games
     WHERE steam_app_id > 0 AND concat(slug, ':', steam_app_id) <> ALL(${legacySharedSteamKeys}::text[]) AND id > ${cursor}::uuid AND id <> ALL(${priorityIds}::uuid[])
-    ORDER BY id LIMIT ${limit}
+    ORDER BY id LIMIT ${scanLimit}
   `;
-  const remaining = limit - rotating.length;
+  const remaining = scanLimit - rotating.length;
   const wrapped = remaining > 0 && cursor !== EMPTY_CURSOR ? await sql`
     SELECT id, title, steam_app_id, players_updated_at, current_players FROM public.games
     WHERE steam_app_id > 0 AND concat(slug, ':', steam_app_id) <> ALL(${legacySharedSteamKeys}::text[]) AND id <= ${cursor}::uuid AND id <> ALL(${priorityIds}::uuid[])
     ORDER BY id LIMIT ${remaining}
   ` : [];
-  const scannedRotation = [...rotating, ...wrapped];
-  const dueRotation = hourly ? scannedRotation.filter(row => isSteamObservationDue(row, now)) : scannedRotation;
+  const dueRotation = [];
+  const requestedAppIds = new Set(priority.map(row => row.steam_app_id));
+  let nextCursor = cursor;
+  let deferred = 0;
+  for (const row of [...rotating, ...wrapped]) {
+    nextCursor = row.id;
+    if (hourly && (!isSteamObservationDue(row, now) || requestedAppIds.has(row.steam_app_id))) {
+      deferred++;
+      continue;
+    }
+    dueRotation.push(row);
+    requestedAppIds.add(row.steam_app_id);
+    if (dueRotation.length === limit) break;
+  }
   return {
     rows: [...priority, ...dueRotation],
-    ...(hourly && { deferred: scannedRotation.length - dueRotation.length }),
-    cursor: wrapped.at(-1)?.id ?? rotating.at(-1)?.id ?? cursor,
+    ...(hourly && { deferred }),
+    cursor: nextCursor,
   };
 }
