@@ -1150,7 +1150,13 @@ export interface HomepageAnticipatedGame {
 }
 
 export const HOMEPAGE_REVALIDATE_SECONDS = 300;
-export const HOMEPAGE_API_CACHE_CONTROL = `s-maxage=${HOMEPAGE_REVALIDATE_SECONDS}, stale-while-revalidate=300`;
+export function homepageApiCacheControl(expiresAt: number, now: number) {
+  const remaining = Math.floor((expiresAt - now) / 1000);
+  if (remaining <= 0) return "no-store";
+  const maxAge = Math.min(HOMEPAGE_REVALIDATE_SECONDS, remaining);
+  const stale = Math.min(300, remaining - maxAge);
+  return `s-maxage=${maxAge}, stale-while-revalidate=${stale}`;
+}
 
 export const EMPTY_HOMEPAGE_DATA: HomepageData = {
   hero: [],
