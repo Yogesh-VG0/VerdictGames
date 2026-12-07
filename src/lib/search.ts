@@ -123,6 +123,7 @@ function sanitizeSearchQuery(query: string | null | undefined): string {
 }
 
 export function expandGameSearchAlias(query: string): string {
+  if (/^nier\s+automata$/i.test(query.trim())) return 'NieR:Automata';
   const compact = query.trim().toLowerCase().replace(/[\s:-]+/g, '');
   if (compact === 'cs2') return 'Counter Strike 2';
   const gta = /^(?:gta)([3456]|iii|iv|v|vi|sanandreas|vicecity)?$/.exec(compact);
