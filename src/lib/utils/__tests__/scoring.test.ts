@@ -75,8 +75,18 @@ describe('displayed Steam review evidence', () => {
       .toEqual({ label: 'Negative', count: 40, percent: 0 });
   });
 
-  it('preserves explicitly attributed legacy Steam data', () => {
-    expect(displaySteamReviewEvidence({ steamAppId: 1, scoreSource: 'steam', reviewCount: 40,
+  it('requires a Steam count even when the older score source claims Steam', () => {
+    expect(displaySteamReviewEvidence({ steamAppId: 1620, scoreSource: 'steam', reviewCount: 100,
+      userScore: 0 })).toBeNull();
+  });
+
+  it('preserves the percentage and label when the stored counts match', () => {
+    expect(displaySteamReviewEvidence({ steamAppId: 1, scoreSource: 'steam', reviewCount: 40, steamReviewCount: 40,
       steamRatingLabel: 'Mixed', userScore: 50 })).toEqual({ label: 'Mixed', count: 40, percent: 50 });
+  });
+
+  it('exposes the Steam total without attaching a rating from a different sample', () => {
+    expect(displaySteamReviewEvidence({ steamAppId: 1, scoreSource: 'steam', reviewCount: 40, steamReviewCount: 80,
+      steamRatingLabel: 'Mixed', userScore: 50 })).toEqual({ label: undefined, count: 80, percent: null });
   });
 });
