@@ -3,6 +3,7 @@ import { NextResponse } from "next/server";
 import { getServerSupabase } from "@/lib/supabase/server";
 import { requireAdmin } from "@/lib/admin";
 import { computeProviderVerdict, getVerdictLabel, validSteamReviewCounts } from "@/lib/utils/scoring";
+import { isLegacySharedSteamListing } from "@/lib/utils/steam-identity.mjs";
 
 export async function POST(request: Request) {
   // Require admin authentication
@@ -19,7 +20,7 @@ export async function POST(request: Request) {
   // Fetch a chunk of games — only unscored unless force=true
   let query = supabase
     .from("games")
-    .select("id, title, score, score_source, review_count, igdb_rating, rawg_metacritic, rawg_rating, user_score, steam_positive_count, steam_total_count, release_date, verdict_label")
+    .select("id, slug, title, steam_app_id, updated_at, score_source, review_count, igdb_rating, rawg_metacritic, rawg_rating, user_score, steam_positive_count, steam_total_count, release_date")
     .order("id")
     .limit(CHUNK);
 
@@ -63,8 +64,12 @@ export async function POST(request: Request) {
       const steamPositiveCount = game.steam_positive_count ?? null;
       const steamTotalCount = game.steam_total_count ?? null;
       const steamProvenance = game.score_source === "steam" || game.user_score != null;
-      if (!validSteamReviewCounts(steamPositiveCount, steamTotalCount) && (steamProvenance || steamTotalCount != null)) {
-        // A blended Verdict or a rounded provider percentage cannot recover original counts.
+      const coherentSteam = game.steam_app_id != null && game.steam_app_id > 0 &&
+        game.score_source === "steam" && game.review_count === steamTotalCount &&
+        validSteamReviewCounts(steamPositiveCount, steamTotalCount) &&
+        !isLegacySharedSteamListing(game.slug, game.steam_app_id);
+      if ((steamProvenance || steamTotalCount != null || steamPositiveCount != null) && !coherentSteam) {
+        // A valid numeric pair can still span two separate provider observations.
         skipped++;
         continue;
       }
@@ -93,12 +98,17 @@ export async function POST(request: Request) {
           .from("games")
           .update(fields)
           .eq("id", game.id)
-          .then(({ error: updateError }) => {
+          .eq("updated_at", game.updated_at)
+          .select("id")
+          .maybeSingle()
+          .then(({ data: updatedGame, error: updateError }) => {
             if (updateError) {
               errors.push(`${game.title}: ${updateError.message}`);
               skipped++;
-            } else {
+            } else if (updatedGame?.id === game.id) {
               updated++;
+            } else {
+              skipped++;
             }
           })
       );
