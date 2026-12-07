@@ -218,6 +218,24 @@ function noStore(response) {
 
 /** Only visible bytes can still be propagating. An unsafe readback,
  * a changed certificate or an expired window needs reconciliation. */
+export async function readCertifiedComparison({ slug, gameId, certificate }, send = fetch) {
+  assert.match(slug ?? '', /^[a-z0-9-]{1,100}$/);
+  assert.match(gameId ?? '', uuid);
+  assert.match(certificate ?? '', /^[a-f0-9]{64}$/);
+  const query = new URLSearchParams({ g1: slug, g2: slug });
+  const response = await send(canonicalOrigin + '/api/compare?' + query, {
+    cache: 'no-store', redirect: 'manual', signal: AbortSignal.timeout(6500),
+  });
+  if (!response.ok || response.headers.get('x-verdict-projection-certificate') !== certificate ||
+      !response.headers.get('cache-control')?.includes('no-store')) {
+    await response.body?.cancel();
+    return null;
+  }
+  const json = await response.json();
+  const { game1, game2 } = json?.data ?? {};
+  return json?.success === true && [game1, game2].every(game => game?.id === gameId && game.slug === slug) ? game1 : null;
+}
+
 export async function waitForPublicationReadback({ read, ownsRelease, deadline, clock = Date.now, pause = delay }) {
   for (const wait of [0, 4_000, 8_000, 16_000, 24_000]) {
     if (clock() + wait >= deadline) return false;

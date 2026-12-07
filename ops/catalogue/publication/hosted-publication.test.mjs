@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
 import { hostedPublicationSchema, openHostedPublication, publicationSignature, runHostedPublication } from "./hosted-publication.mjs";
-import { createPublicationD1, publicationCanaries, publicationSourceAddress, readPublicationQuota, readPublicationSourceControls, readVercelPublicationToken,
+import { createPublicationD1, publicationCanaries, publicationSourceAddress, readCertifiedComparison, readPublicationQuota, readPublicationSourceControls, readVercelPublicationToken,
   verifyPublicationRouting, verifyPublicationSource, verifyStagedWorker, waitForPublicationReadback } from "./hosted-publication-adapters.mjs";
 import { migrationDigest } from "./reconcile-current-data.mjs";
 import { createPublicationWriteBudget, publicationWriteBudgetSchema } from "./publication-write-budget.mjs";
@@ -46,6 +46,27 @@ test('bounded edge propagation only repeats readback with the unchanged exact ce
     assert.equal(reads, 1);
     assert.equal(delayed.length, scenario.expectedWaits);
   }
+});
+
+test("comparison preflight accepts the exact non-cacheable lease and both identities", async () => {
+  const target = { slug: "age-of-empires-iii-definitive-edition",
+    gameId: "7ccd3c11-2d98-482d-a313-09827119f2fc", certificate: "a".repeat(64) };
+  const game = { id: target.gameId, slug: target.slug, coverImage: "Steam portrait" };
+  const reply = (certificate, game2 = game, cache = "no-store") => async (url, options) => {
+    const pathname = new URL(url);
+    assert.equal(pathname.origin, "https://www.verdict.games");
+    assert.equal(pathname.pathname, "/api/compare");
+    assert.deepEqual([...pathname.searchParams.values()], [target.slug, target.slug]);
+    assert.equal(options.redirect, "manual");
+    return Response.json({ success: true, data: { game1: game, game2 } }, { headers: {
+      "cache-control": cache, ...(certificate && { "x-verdict-projection-certificate": certificate }),
+    } });
+  };
+  assert.deepEqual(await readCertifiedComparison(target, reply(target.certificate)), game);
+  assert.equal(await readCertifiedComparison(target, reply(null)), null);
+  assert.equal(await readCertifiedComparison(target, reply("b".repeat(64))), null);
+  assert.equal(await readCertifiedComparison(target, reply(target.certificate, { ...game, id: "remapped" })), null);
+  assert.equal(await readCertifiedComparison(target, reply(target.certificate, game, "public, max-age=60")), null);
 });
 
 test("generation preparation binds staged delivery, exact sitemap bytes and the reviewed source", async t => {

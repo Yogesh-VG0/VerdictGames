@@ -169,7 +169,8 @@ export async function readPreparedComparison(g1: string, g2: string) {
     const json = JSON.parse(new TextDecoder().decode(result.body));
     const { game1, game2 } = json?.data ?? {};
     if (json?.success !== true || game1?.slug !== g1 || game2?.slug !== g2 || !uuid.test(game1.id ?? '') || !uuid.test(game2.id ?? '')) return null;
-    return { ids: [game1.id, game2.id] as [string, string], expiresAt: result.browseLease.expiresAt,
+    return { ids: [game1.id, game2.id] as [string, string], certificate: result.browseLease.certificate,
+      expiresAt: result.browseLease.expiresAt,
       ratings: [readPublishedIgdb(game1.publishedIgdb), readPublishedIgdb(game2.publishedIgdb)],
       metadata: [game1.publishedMetadata as unknown, game2.publishedMetadata as unknown] };
   } catch {

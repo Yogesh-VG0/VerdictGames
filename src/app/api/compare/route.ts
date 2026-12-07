@@ -50,7 +50,11 @@ export async function GET(request: NextRequest) {
 
     if (!game1 || !game2) return jsonNotFound("One or both games");
 
-    return jsonOk({ game1, game2 }, 200, usesIndexedCatalogue() ? { cacheControl: 'no-store' } : undefined);
+    const response = jsonOk({ game1, game2 }, 200, usesIndexedCatalogue() ? { cacheControl: 'no-store' } : undefined);
+    if (prepared && matches && Date.now() < prepared.expiresAt) {
+      response.headers.set('X-Verdict-Projection-Certificate', prepared.certificate);
+    }
+    return response;
   } catch (err) {
     unstable_rethrow(err);
     return jsonUnavailable("Comparison is temporarily unavailable.");
