@@ -1,7 +1,9 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { test } from 'node:test';
-import { readReviewedSteamRequest } from './run-reviewed-steam-score-correction.mjs';
+import { readReviewedSteamRequest, verifyReviewedSteamPackages } from './run-reviewed-steam-score-correction.mjs';
+import { publicationSignature } from '../ops/catalogue/publication/hosted-publication.mjs';
+import { migrationDigest } from '../ops/catalogue/publication/reconcile-current-data.mjs';
 
 const id = '44913bb1-2cb1-4629-8bc9-7c0bbceca498';
 const valid = {
@@ -40,4 +42,40 @@ test('apply is bound to the protected approval, exact games and three reviewed a
     { expiresAt: '2026-12-07T23:59:59Z' }, { sourceProject: 'another-project' }]) {
     assert.throws(() => readReviewedSteamRequest(apply(change), now), /must bind/);
   }
+});
+
+test('apply requires independently signed recovery evidence and both exact publication packages', () => {
+  const key = Buffer.alloc(32, 42);
+  const verify = (value) => {
+    const body = JSON.stringify(value);
+    return { body, signature: publicationSignature(body, key) };
+  };
+  const buildRelease = (index) => {
+    const generation = String(index).repeat(64);
+    return { epoch: 0, generation, workerVersion: `00000000-0000-4000-8000-00000000000${index}`,
+      assetSha256: generation, sitemapSha256: generation, workerContentEtag: generation,
+      projectionSha256: generation, sourceControlsSha256: generation, expiresAt: now + 3600_000,
+      routingVersion: 'dpl_fixtureDeployment' };
+  };
+  const active = buildRelease(1);
+  const next = buildRelease(2);
+  const fallback = buildRelease(3);
+  const packet = (purpose, incumbent, successor) => ({
+    kind: 'generation', active: incumbent, successor, from: now - 60_000, until: now + 600_000,
+    source: { projectRef: valid.sourceProject }, denied: [], canaries: { denied: ['/game/excluded'] },
+    plan: { manifest: { steamScoreCorrection: { purpose, planSha256: valid.planSha256, gameIds: [id] } } },
+  });
+  const successor = packet('successor', active, next);
+  const recovery = packet('recovery', next, fallback);
+  const backup = { kind: 'verdict-recovery-verified-v1', project: valid.sourceProject, archiveSha256: valid.backupSha256,
+    downloadedSha256: valid.backupSha256, driveFileId: 'fixtureDriveId', restoreSha256: '2'.repeat(64),
+    recoveryPoint: '2026-12-07T23:00:00Z', restoredAt: '2026-12-07T23:20:00Z', downloadedAt: '2026-12-07T23:40:00Z' };
+  const evidence = { backup: verify(backup), successor: verify(successor), recovery: verify(recovery) };
+  const request = { ids: [id], planSha256: valid.planSha256, backupSha256: valid.backupSha256,
+    successorSha256: migrationDigest(successor), recoverySha256: migrationDigest(recovery) };
+  assert.deepEqual(verifyReviewedSteamPackages(request, evidence, key, now), [successor, recovery]);
+  assert.throws(() => verifyReviewedSteamPackages(request, {}, key, now), /signature/);
+  assert.throws(() => verifyReviewedSteamPackages(request, { ...evidence, backup: verify({ ...backup, downloadedSha256: 'f'.repeat(64) }) },
+    key, now), /isolated restore and an exact offsite download/);
+  assert.throws(() => verifyReviewedSteamPackages(request, { ...evidence, recovery: evidence.successor }, key, now), /exact reviewed Steam batch/);
 });

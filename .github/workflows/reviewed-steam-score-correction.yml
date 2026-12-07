@@ -50,6 +50,9 @@ jobs:
           STEAM_CORRECTION_IDS: ${{ inputs.game_ids }}
           STEAM_CORRECTION_APPROVAL_SHA256: ${{ inputs.approval_sha256 }}
           STEAM_CORRECTION_APPROVAL: ${{ inputs.mode == 'apply' && secrets.CATALOGUE_STEAM_CORRECTION_APPROVAL || '' }}
+          STEAM_CORRECTION_PACKAGE_EVIDENCE: ${{ inputs.mode == 'apply' && secrets.CATALOGUE_STEAM_CORRECTION_PACKAGE_EVIDENCE || '' }}
+          CATALOGUE_PUBLISHER_SIGNING_KEY: ${{ inputs.mode == 'apply' && secrets.CATALOGUE_PUBLISHER_SIGNING_KEY || '' }}
+          CATALOGUE_PUBLISHER_CF_READ_TOKEN: ${{ inputs.mode == 'apply' && secrets.CATALOGUE_PUBLISHER_CF_READ_TOKEN || '' }}
           STEAM_CORRECTION_SOURCE_URL: ${{ secrets.CATALOGUE_STEAM_CORRECTION_SOURCE_URL }}
           CATALOGUE_PUBLISHER_SOURCE_CA: ${{ secrets.CATALOGUE_PUBLISHER_SOURCE_CA }}
           CATALOGUE_PUBLISHER_CONFIG: ${{ secrets.CATALOGUE_PUBLISHER_CONFIG }}
