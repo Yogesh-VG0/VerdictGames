@@ -21,14 +21,14 @@ export default function PrivacyPage() {
       <header className="space-y-2">
         <h1 className="text-3xl font-bold text-foreground">Privacy Policy</h1>
         <div className="w-24 h-px bg-gradient-to-r from-accent to-transparent" />
-        <p className="text-xs text-tertiary">Last updated: March 2026</p>
+        <p className="text-xs text-tertiary">Last updated December 7, 2026</p>
       </header>
 
       <div className="space-y-4 text-sm text-secondary leading-relaxed">
         <h2 className="text-lg font-semibold text-foreground">Overview</h2>
         <p>
-          verdict.games is a personal, non-commercial project. We take your privacy seriously
-          and collect the absolute minimum amount of data needed to provide the service.
+          Verdict Games is a personal, non-commercial project. We use account, community and
+          library data to provide the service and maintain its security.
         </p>
 
         <h2 className="text-lg font-semibold text-foreground">What we collect</h2>
@@ -36,28 +36,36 @@ export default function PrivacyPage() {
           <li className="flex items-start gap-2">
             <span className="text-accent mt-0.5">▸</span>
             <span>
-              <strong className="text-foreground">Account data:</strong> If you create an
-              account, we store your username, email, and hashed password. We never store
-              passwords in plain text.
+              <strong className="text-foreground">Account data.</strong> Supabase Auth manages
+              sign-in and stores a password hash for accounts that use a password. Verdict Games
+              stores the profile associated with your account, including your username and any
+              display name, avatar, bio, or favorite genres you provide.
             </span>
           </li>
           <li className="flex items-start gap-2">
             <span className="text-accent mt-0.5">▸</span>
             <span>
-              <strong className="text-foreground">Usage data:</strong> We may collect anonymous
-              analytics (page views, search queries) to improve the platform. No personally
-              identifiable information is tracked.
+              <strong className="text-foreground">Usage data.</strong> On hosted pages, Vercel Web
+              Analytics and Speed Insights can measure visits and page performance to help us
+              maintain the service.
             </span>
           </li>
           <li className="flex items-start gap-2">
             <span className="text-accent mt-0.5">▸</span>
             <span>
-              <strong className="text-foreground">Local storage:</strong> We use localStorage
-              to remember your theme preference (dark/light mode). This data stays on your
-              device.
+              <strong className="text-foreground">Browser storage.</strong> We use local storage
+              to remember your theme and heading animation preferences on your device.
             </span>
           </li>
         </ul>
+
+        <h2 className="text-lg font-semibold text-foreground">Public profiles and contributions</h2>
+        <p>
+          Other visitors can see your public profile, reviews, comments, public lists and follow
+          activity. Your public profile can also show a library count and recent library activity,
+          such as game titles, ratings and activity dates. Library notes, hours played and private
+          lists are available to you through your signed-in account.
+        </p>
 
         <h2 className="text-lg font-semibold text-foreground">What we don&apos;t do</h2>
         <ul className="space-y-1 pl-4">
@@ -77,14 +85,14 @@ export default function PrivacyPage() {
 
         <h2 className="text-lg font-semibold text-foreground">Cookies</h2>
         <p>
-          We use only essential cookies for session management (when accounts are implemented).
-          No marketing or analytics cookies are used.
+          Sign-in uses cookies to keep your session active. We use no marketing or analytics cookies.
         </p>
 
-        <h2 className="text-lg font-semibold text-foreground">Contact</h2>
+        <h2 className="text-lg font-semibold text-foreground">Privacy questions and account deletion</h2>
         <p>
-          If you have questions about this privacy policy, please reach out via the project&apos;s
-          GitHub repository.
+          Email <a className="text-accent underline" href="mailto:support@verdict.games">support@verdict.games</a>
+          {' '}with privacy questions. To request deletion of your account and associated data, write
+          from your account email address so we can verify ownership before processing the request.
         </p>
       </div>
     </div>
