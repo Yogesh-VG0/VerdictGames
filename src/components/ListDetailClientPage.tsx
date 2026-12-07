@@ -78,12 +78,16 @@ export default function ListDetailClientPage({ slug, initialList, privateOwner }
         <div className="flex items-center gap-2 text-xs text-tertiary flex-wrap">
           <span className="shrink-0">
             Curated by{" "}
-            <Link
-              href={`/profile/${list.curatedBy}`}
-              className="text-accent hover:text-accent-hover font-medium"
-            >
-              {list.curatedBy}
-            </Link>
+            {list.isSystemManaged ? (
+              <span className="font-medium">{list.curatedBy}</span>
+            ) : (
+              <Link
+                href={`/profile/${encodeURIComponent(list.curatedBy)}`}
+                className="text-accent hover:text-accent-hover font-medium"
+              >
+                {list.curatedBy}
+              </Link>
+            )}
           </span>
           <span className="hidden sm:inline">·</span>
           <span className="shrink-0">{list.gameCount} {list.gameCount === 1 ? "game" : "games"}</span>
