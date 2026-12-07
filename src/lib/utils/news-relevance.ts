@@ -14,9 +14,10 @@ export function isRelevantGamingHeadline(title: string, href = ''): boolean {
   // A franchise or console name alone does not make a shopping story news
   // about a game. Actual in-game items may use the same merchandise terms.
   if (merchandise.test(title) && !/\b(in.game|playable|dlc|in-game store)\b/i.test(title)) return false;
-  const physicalCards = /\b(?:promo card|trading cards?|booster (?:pack|box)|collector booster|local game store|mtg at your lgs|magic: the gathering|kamigawa)\b/i;
+  const physicalCards = /\b(?:tcg|promo card|trading cards?|booster (?:pack|box)|collector booster|local game store|mtg at your lgs|magic: the gathering|kamigawa)\b/i;
   const tabletop = /\b(?:tabletop|board game|dungeons\s*(?:&|and)\s*dragons)\b/i;
-  if ((physicalCards.test(title) || tabletop.test(title)) && !/\b(video[ -]?game|playable|steam|dlc|game studio|digital client|baldur['’]?s gate)\b/i.test(title)) return false;
+  const videoGameContext = /\b(?:video[ -]?game|playable|steam|dlc|game studio|digital client|pok[eé]mon tcg (?:pocket|live)|baldur['’]?s gate)\b/i;
+  if ((physicalCards.test(title) || tabletop.test(title)) && !videoGameContext.test(title)) return false;
   if (/\b(?:manga volume|one piece volume\s+\d+|volume\s+\d+\s+sbs)\b/i.test(title) && !gameConnection.test(title)) return false;
   let entertainmentPath = false;
   try { entertainmentPath = /\/(?:tv(?:-shows)?|movies?|film|television)\//i.test(new URL(href).pathname); } catch { /* Title evidence remains usable. */ }

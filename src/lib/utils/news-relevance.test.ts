@@ -15,6 +15,7 @@ describe('gaming feed relevance',()=>{
   'Earn A New Sol Ring Promo Card For Spending Money On MTG At Your LGS',
   'Dungeons & Dragons Long Rest Tavern Lets You Run Your Own Inn',
   'New Titanbreach: Kamigawa Leak Reveals The Wanderer Is Returning',
+  'Horror-Themed TCG Officially Announces An Expansion Despite Not Being Out Yet',
   "Eiichiro Oda Reveals Scopper Gaban's Supreme Grade Axe In One Piece Volume 116 SBS",
  ])('rejects unrelated entertainment: %s',title=>expect(isRelevantGamingHeadline(title)).toBe(false));
  it.each([
@@ -27,6 +28,8 @@ describe('gaming feed relevance',()=>{
   'The story behind Wordle and its original developer',
   'A playable holiday ornament arrives in the in-game store',
   'Kamigawa arrives in the Magic digital client',
+  'Pokémon TCG Pocket reveals its next expansion',
+  'A new TCG launches on Steam',
  ])('keeps gaming coverage: %s',title=>expect(isRelevantGamingHeadline(title)).toBe(true));
  it('fills the featured mix with other relevant topics before repeating guides', () => {
    const articles = [
