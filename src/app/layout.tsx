@@ -7,8 +7,7 @@ import NavbarTop from "@/components/NavbarTop";
 import BottomNav from "@/components/BottomNav";
 import Footer from "@/components/Footer";
 import ScrollToTop from "@/components/ScrollToTop";
-import { Analytics } from "@vercel/analytics/next";
-import { SpeedInsights } from "@vercel/speed-insights/next";
+import VercelObservability from "@/components/VercelObservability";
 import { buildSocialMetadata, HOME_DESCRIPTION, HOME_TITLE, SITE_NAME, SITE_URL } from "@/lib/seo";
 
 const geistSans = Geist({
@@ -92,8 +91,7 @@ export default function RootLayout({
           <ScrollToTop />
           <BottomNav />
         </Providers>
-        {enableVercelObservability ? <Analytics /> : null}
-        {enableVercelObservability ? <SpeedInsights /> : null}
+        {enableVercelObservability ? <VercelObservability /> : null}
       </body>
     </html>
   );

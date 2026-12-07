@@ -155,7 +155,12 @@ try {
   const promoteFixture = await admin.from('profiles').update({ role: 'admin' }).eq('id', a.profileId);
   assert.ifError(promoteFixture.error);
   check((await api('/api/auth/me', a)).body.data.role === 'admin', 'verified admin own-profile role preserved');
-  check((await api('/api/admin/users', a)).response.status === 200, 'verified administrator retains authorized API access');
+  const adminUsers = await api('/api/admin/users', a);
+  check(adminUsers.response.status === 200, 'verified administrator retains authorized API access');
+  check(adminUsers.response.headers.get('cache-control')?.includes('private, no-store')
+    && adminUsers.response.headers.get('cdn-cache-control') === 'private, no-store'
+    && adminUsers.response.headers.get('vercel-cdn-cache-control') === 'private, no-store'
+    && adminUsers.response.headers.get('vary')?.includes('Cookie'), 'administrator responses forbid browser and CDN storage');
   check((await a.client.rpc('is_admin_user')).data === true, 'restricted admin policy helper recognizes only caller administrator');
   check((await b.client.rpc('is_admin_user')).data === false, 'restricted admin policy helper rejects ordinary caller');
   check(Boolean((await anonymousClient.rpc('is_admin_user')).error), 'anonymous cannot execute administrator helper');

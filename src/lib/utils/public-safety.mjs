@@ -1,9 +1,9 @@
 // Mature age ratings and content warnings are not adult-only classifications.
 // Shared by public responses and provider ingestion.
 const explicit = /\b(?:nsfw|hentai|porn(?:ography|ographic)?|erotic(?:a)?|adult[ -]?only|adults[ -]?only|explicit sex(?:ual content)?|sex game|sexual simulation)\b/i;
-// Steam app 4234910 is explicitly classified Adult Only. Some release feeds
-// omit content descriptors and provide only the exact title.
-const reviewedAdultTitle = /^taboo university(?:\s*[-:]\s*|\s+)book (?:two|2)$/i;
+// Steam apps 4234910 and 2060080 are explicitly classified Adult Only. Some
+// providers omit content descriptors and provide only the exact title.
+const reviewedAdultTitle = /^(?:taboo university(?:\s*[-:]\s*|\s+)book (?:two|2)|fap goddess)$/i;
 // Use the PostgreSQL word boundary under the C collation for the sitemap projection.
 export const explicitContentPostgresPattern = explicit.source.replaceAll('\\b', '\\y');
 export function isPublicContentAllowed({ title = '', name = '', tags = [], genres = [], description = '' }) {

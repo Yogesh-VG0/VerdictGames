@@ -248,6 +248,18 @@ try {
         await pause.waitFor();
         await page.clock.runFor(7200);
         assert.notEqual(await position(), pausedOnSlide, 'Clicking the slide again resumes with the pointer still over it');
+        await page.keyboard.press('Tab');
+        await hero.focus();
+        await play.waitFor();
+        await play.focus();
+        await page.keyboard.press('Enter');
+        await pause.waitFor();
+        await page.keyboard.press('Tab');
+        assert.equal(await previous.evaluate(button => button === document.activeElement), true);
+        await play.waitFor();
+        const keyboardPosition = await position();
+        await page.clock.runFor(7200);
+        assert.equal(await position(), keyboardPosition, 'Tabbing within the carousel pauses playback after keyboard Play');
       } finally {
         await page.close();
       }

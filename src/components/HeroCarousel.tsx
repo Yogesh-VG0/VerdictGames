@@ -165,7 +165,7 @@ export default function HeroCarousel({ games, interval = 7000 }: { games: Spotli
       tabIndex={0}
       className="mx-auto max-w-[1400px] px-3 pt-3 outline-none focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent sm:px-6 sm:pt-5"
       onFocus={event => {
-        if (!event.currentTarget.contains(event.relatedTarget) && event.target.matches(':focus-visible')) setPlayback('paused');
+        if (event.target.matches(':focus-visible')) setPlayback('paused');
       }}
       onKeyDown={event => {
         if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey || games.length < 2) return;

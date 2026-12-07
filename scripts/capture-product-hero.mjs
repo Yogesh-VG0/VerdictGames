@@ -38,7 +38,7 @@ try {
                 await page.waitForTimeout(300);
                 if (await control.getAttribute('aria-current') !== 'true') await control.click();
               }
-              await hero.locator(`button[aria-label="Go to slide ${index + 1}"][aria-current="true"]`).waitFor({ timeout: 4000 });
+              await hero.locator(`button[data-slide-index="${index}"][aria-current="true"]`).waitFor({ timeout: 4000 });
             }
             await page.waitForTimeout(275);
           }

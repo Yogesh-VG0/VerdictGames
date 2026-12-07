@@ -308,7 +308,6 @@ export async function ingestGame(options: IngestOptions): Promise<IngestResult> 
 
   // ── Step 10: Compute score (v2 multi-signal) ──
   // Store per-source values separately
-  const steamRatingLabel = steamReviewData?.review_score_desc ?? null;
   const rawgMetacritic = fullGame.metacritic ?? null;
   const rawgRating = fullGame.rating ?? null;
 
@@ -320,6 +319,7 @@ export async function ingestGame(options: IngestOptions): Promise<IngestResult> 
     rawgRating, rawgCount: fullGame.ratings_count ?? null,
     igdbRating: igdbEnrichment?.igdbRating ?? null, metacritic: rawgMetacritic,
   });
+  const steamRatingLabel = steamTotalCount != null ? steamReviewData?.review_score_desc ?? null : null;
   const scoreSource = steamTotalCount ? "steam" : igdbEnrichment?.igdbRating ? "igdb"
     : rawgMetacritic ? "metacritic" : communityScore != null ? "rawg" : null;
 

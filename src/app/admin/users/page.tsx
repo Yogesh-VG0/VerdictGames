@@ -22,7 +22,7 @@ interface AdminUser {
 export default function AdminUsersPage() {
   const [search, setSearch] = useState("");
   const [page, setPage] = useState(1);
-  const { data, isFetching: loading } = useQuery({
+  const { data, isFetching: loading, isError, refetch } = useQuery({
     queryKey: ['admin-users', page, search],
     queryFn: async ({ signal }): Promise<{ users: AdminUser[]; total: number }> => {
       const params = new URLSearchParams({ page: String(page) });
@@ -45,7 +45,7 @@ export default function AdminUsersPage() {
     <div className="space-y-6">
       <div>
         <h1 className="text-2xl font-bold text-foreground">Users</h1>
-        <p className="text-sm text-secondary mt-1">{total} registered profiles</p>
+        {!isError && data && <p className="text-sm text-secondary mt-1">{total} registered profiles</p>}
       </div>
 
       {/* Search */}
@@ -64,6 +64,13 @@ export default function AdminUsersPage() {
           {Array.from({ length: 5 }).map((_, i) => (
             <div key={i} className="h-20 rounded-xl bg-surface animate-pulse" />
           ))}
+        </div>
+      ) : isError ? (
+        <div className="space-y-2 py-12 text-center text-sm">
+          <p className="text-secondary" role="alert">User profiles are unavailable.</p>
+          <button type="button" onClick={() => void refetch()} className="min-h-11 px-3 text-accent underline">
+            Try again
+          </button>
         </div>
       ) : users.length === 0 ? (
         <div className="text-center py-12 text-secondary text-sm">No users found.</div>
