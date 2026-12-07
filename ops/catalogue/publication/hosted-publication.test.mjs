@@ -120,7 +120,8 @@ function fixture(t, kind, withWithdrawal = false) {
     },
   };
   const withdrawal = withWithdrawal ? { commandId: "cccccccc-cccc-4ccc-accc-cccccccccccc",
-    receiptSha256: "f".repeat(64), targets: [{ id: denied[0], slug: "withdrawn" }] } : null;
+    receiptSha256: "f".repeat(64), targets: [{ id: denied[0], slug: "withdrawn" }],
+    ...(withWithdrawal === "recovery-window" && { recoveryUntil: until + 300_000 }) } : null;
   const release = withdrawal ? { ...next, epoch: active.epoch + 2,
     sourceControlsSha256: withWithdrawal === "existing-controls" ? active.sourceControlsSha256 : "1".repeat(64),
     sitemapSha256: "2".repeat(64), assetSha256: "3".repeat(64) } : next;
@@ -211,6 +212,7 @@ function fixture(t, kind, withWithdrawal = false) {
     canRestoreWorker: async () => true,
   };
   const ledger = { async activate(generation, digest, epoch, prior) {
+    live.activationAttempts = (live.activationAttempts ?? 0) + 1;
     assert.equal(digest, generation);
     assert.equal(epoch, (await cloud.readLedger()).epoch);
     assert.equal(prior, live.generation);
@@ -264,9 +266,51 @@ test("withdrawal publication fails closed on receipt drift, missing quota and pa
   ambiguous.live.unknownActivationResponse = true;
   await assert.rejects(ambiguous.run(), /response unknown/);
   ambiguous.advance(120_100);
+  await assert.rejects(ambiguous.run(), /response unknown/);
+  ambiguous.advance(60_100);
   await assert.rejects(ambiguous.run(), /requires exact successor recovery/);
   assert.equal(ambiguous.live.sends, 1);
+  assert.equal(ambiguous.live.activationAttempts, 2);
   assert.equal((await ambiguous.cloud.readLedger()).manifestSha256, null);
+});
+
+test("withdrawal replays only the exact ambiguous activation after renewed evidence", async t => {
+  const fx = fixture(t, "generation", true);
+  fx.live.unknownActivationResponse = true;
+  await assert.rejects(fx.run(), /response unknown/);
+  fx.advance(120_100);
+  fx.live.unknownActivationResponse = false;
+  const results = await Promise.allSettled([fx.run(), fx.run()]);
+  assert.ok(results.some(result => result.status === "fulfilled" && result.value.outcome === "withdrawal-activation-recovered"));
+  assert.equal(fx.live.activationAttempts, 2);
+  assert.equal(fx.live.sends, 1);
+  assert.equal(fx.live.stateChanges, 1);
+  assert.equal(fx.database.prepare("SELECT count(*) AS n FROM visibility_denied_games").get().n, 1);
+});
+
+test("a signed recovery window covers only the promoted withdrawal successor", async t => {
+  for (const withWithdrawal of [true, "recovery-window"]) {
+    const fx = fixture(t, "generation", withWithdrawal);
+    fx.live.failActivation = true;
+    await assert.rejects(fx.run(), /certificate rejected/);
+    fx.advance(until - instant + 1_000);
+    fx.live.failActivation = false;
+    if (withWithdrawal === "recovery-window") {
+      assert.equal((await fx.run()).outcome, "withdrawal-activation-recovered");
+    } else {
+      await assert.rejects(fx.run(), /requires exact successor recovery/);
+      assert.equal((await fx.cloud.readLedger()).manifestSha256, null);
+    }
+    assert.equal(fx.live.sends, 1);
+  }
+  const drift = fixture(t, "generation", "recovery-window");
+  drift.live.failActivation = true;
+  await assert.rejects(drift.run(), /certificate rejected/);
+  drift.advance(120_100);
+  drift.history.unshift({ id: 'unrelated', version: 'dddddddd-dddd-4ddd-addd-dddddddddddd', createdAt: instant + 1_000 });
+  await assert.rejects(drift.run(), /requires exact successor recovery/);
+  assert.equal(drift.live.sends, 1);
+  assert.equal((await drift.cloud.readLedger()).manifestSha256, null);
 });
 
 test("an interrupted withdrawal claim can retry after proving promotion never started", async t => {

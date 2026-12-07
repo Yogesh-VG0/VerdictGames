@@ -69,7 +69,10 @@ function validateWithdrawal(candidate) {
   const { withdrawal, active, successor, denied, canaries, source, plan } = candidate;
   if (!withdrawal) return;
   const manifest = plan?.manifest;
+  const recoveryUntil = withdrawal.recoveryUntil ?? candidate.until;
   assert.ok(candidate.kind === "generation" && successor.epoch === active.epoch + 2 &&
+    Number.isSafeInteger(recoveryUntil) && recoveryUntil >= candidate.until &&
+    recoveryUntil <= candidate.until + 60 * minute && recoveryUntil < successor.expiresAt &&
     successor.sitemapSha256 !== active.sitemapSha256 && successor.assetSha256 !== active.assetSha256 &&
     source?.kind === "frozen-projection" && source.complete === true &&
     source.controlsSha256 === successor.sourceControlsSha256 &&
@@ -122,10 +125,11 @@ async function recoverClaim({ claim, candidate, envelope, journal, cloud, contro
     const reason = rollbackProof(history, claim, active, successor, clock());
     const [latest, prior] = history;
     const claimedAt = Date.parse(claim.claim_utc);
-    const interruptedActivation = claim.managed && claim.intent && !claim.activation_intent && !claim.rollback_intent &&
+    const recoveryUntil = candidate.withdrawal.recoveryUntil ?? candidate.until;
+    const interruptedActivation = claim.managed && claim.intent && !claim.activation_retried && !claim.rollback_intent &&
       latest?.version === successor.workerVersion && latest.operation === generationPromotion &&
       prior?.version === active.workerVersion && latest.id !== prior.id && prior.createdAt < claimedAt &&
-      latest.createdAt >= claimedAt && latest.createdAt <= clock() && clock() < candidate.until;
+      latest.createdAt >= claimedAt && latest.createdAt < candidate.until && latest.createdAt <= clock() && clock() < recoveryUntil;
     assert.ok((reason === 'before-promotion' || interruptedActivation) && matchesPublicationPredecessor(state, candidate),
       'Withdrawal requires exact successor recovery. The old certificate stays fenced');
     await verifyWithdrawalSettlement(control, candidate);
@@ -139,9 +143,11 @@ async function recoverClaim({ claim, candidate, envelope, journal, cloud, contro
       const budget = await journal.reserveWithdrawalActivation(active.workerVersion, claim);
       await evidence.verifyActivation(candidate, proofs);
       await verifyWithdrawalSettlement(control, candidate);
-      assert.ok(clock() < Math.min(candidate.until, budget.deadline), 'Withdrawal recovery window expired');
+      assert.ok(clock() < Math.min(recoveryUntil, budget.deadline), 'Withdrawal recovery window expired');
       // Only the caller that records the unique D1 intent can send activation.
-      await journal.intent(active.workerVersion, budget, 'activation-intent');
+      if (claim.activation_intent) await journal.retryWithdrawalActivation(active.workerVersion, claim, budget);
+      else await journal.intent(active.workerVersion, budget, 'activation-intent');
+      assert.ok(clock() < Math.min(recoveryUntil, budget.deadline), 'Withdrawal recovery window expired');
       await activatePlannedCatalogue(ledger, candidate.plan, clock());
       assert.ok(matchesCertificate(await cloud.readLedger(), successor), 'Recovered withdrawal certificate did not verify');
       const routingVersion = await evidence.verifyLiveSuccessor(successor);
