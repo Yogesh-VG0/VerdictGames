@@ -69,7 +69,9 @@ function GameSearchInput({ value, selectedTitle, onSelect, placeholder, inputId,
     enabled: open && debouncedQuery.length >= 2,
     staleTime: 30_000,
   });
-  const suggestions = results?.items.slice(0, 6) ?? [];
+  const settled = query === debouncedQuery;
+  const suggestions = settled ? results?.items.slice(0, 6) ?? [] : [];
+  const activeOptionId = open && suggestions[active] ? `${inputId}-option-${active}` : undefined;
   const choose = (game: Game) => { onSelect(game.slug); setQuery(game.title); setOpen(false); setActive(-1); };
 
   return (
@@ -84,19 +86,24 @@ function GameSearchInput({ value, selectedTitle, onSelect, placeholder, inputId,
           setOpen(true);
           setActive(-1);
         }}
-        onFocus={() => { setQuery(selectedTitle ?? value); setOpen(true); }}
+        onFocus={() => { setQuery(selectedTitle ?? value); setOpen(true); setActive(-1); }}
         role="combobox"
         aria-autocomplete="list"
         aria-controls={open && suggestions.length ? `${inputId}-options` : undefined}
         aria-busy={isFetching}
         aria-expanded={open && suggestions.length > 0}
-        aria-activedescendant={open && active >= 0 ? `${inputId}-option-${active}` : undefined}
+        aria-activedescendant={activeOptionId}
         autoComplete="off"
         onKeyDown={event => {
           if (event.key === 'Escape') { setOpen(false); setActive(-1); }
           if ((event.key === 'ArrowDown' || event.key === 'ArrowUp') && suggestions.length) {
             event.preventDefault(); setOpen(true);
-            setActive(index => (index + (event.key === 'ArrowDown' ? 1 : -1) + suggestions.length) % suggestions.length);
+            const forward = event.key === 'ArrowDown';
+            setActive(index => {
+              if (index < 0 || index >= suggestions.length) return forward ? 0 : suggestions.length - 1;
+              const step = forward ? 1 : -1;
+              return (index + step + suggestions.length) % suggestions.length;
+            });
           }
           if (event.key === 'Enter' && open && active >= 0 && suggestions[active]) { event.preventDefault(); choose(suggestions[active]); }
         }}
@@ -104,10 +111,10 @@ function GameSearchInput({ value, selectedTitle, onSelect, placeholder, inputId,
         aria-label={placeholder}
         className="w-full h-11 px-4 text-sm rounded-xl bg-surface border border-border text-foreground placeholder:text-tertiary focus:outline-none focus:border-accent/50 focus:ring-1 focus:ring-accent/20 transition-all"
       />
-      {open && isFetching && <p role="status" className="mt-2 text-xs text-secondary">Searching games…</p>}
-      {open && isError && <p role="alert" className="mt-2 text-sm text-secondary">Search could not be loaded. <button onClick={() => refetch()} className="underline">Try again</button></p>}
-      {open && !isFetching && !isError && debouncedQuery.length >= 2 && results && !suggestions.length && <p role="status" className="mt-2 text-sm text-secondary">No matching games. Try another title.</p>}
-      {open && results && results.items.length > 0 && (
+      {open && query.length >= 2 && (!settled || isFetching) && <p role="status" className="mt-2 text-xs text-secondary">Searching games…</p>}
+      {open && settled && isError && <p role="alert" className="mt-2 text-sm text-secondary">Search could not be loaded. <button onClick={() => refetch()} className="underline">Try again</button></p>}
+      {open && settled && !isFetching && !isError && debouncedQuery.length >= 2 && results && !suggestions.length && <p role="status" className="mt-2 text-sm text-secondary">No matching games. Try another title.</p>}
+      {open && suggestions.length > 0 && (
         <div id={`${inputId}-options`} role="listbox" aria-label={placeholder} className="absolute top-full mt-1 left-0 right-0 z-50 max-h-60 overflow-auto rounded-xl bg-surface border border-border shadow-2xl">
           {suggestions.map((g, index) => (
             <button
