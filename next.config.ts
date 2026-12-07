@@ -10,6 +10,13 @@ const productionConnectSrc = process.env.NEXT_PUBLIC_SUPABASE_URL
 const evalSource = process.env.NODE_ENV === 'development' ? " 'unsafe-eval'" : "";
 
 const nextConfig: NextConfig = {
+  async redirects() {
+    return [{
+      source: "/developers/iron-gate-studio",
+      destination: "/developers/dvoid",
+      permanent: true,
+    }];
+  },
   async headers() {
     return [
       ...['/library/lists/:path*', '/api/admin/:path*'].map(source => ({
