@@ -4,6 +4,7 @@ const mocks=vi.hoisted(()=>({load:vi.fn(),configured:vi.fn()}));
 vi.mock('@/lib/services/search',()=>({loadSearchResults:mocks.load,SEARCH_API_CACHE_CONTROL:'s-maxage=300, stale-while-revalidate=300',SEARCH_REVALIDATE_SECONDS:300}));
 vi.mock('@/lib/supabase/public',()=>({hasPublicSupabaseEnv:mocks.configured}));
 import {GET} from './route';
+import {measureBrowsePhase} from '@/lib/services/homepage-timing';
 describe('public search cache boundary',()=>{
   beforeEach(()=>{mocks.load.mockReset();mocks.configured.mockReturnValue(true);});
   afterEach(()=>vi.unstubAllEnvs());
@@ -24,6 +25,15 @@ describe('public search cache boundary',()=>{
     const response=await GET(new NextRequest('http://localhost/api/search'));
     expect(response.status).toBe(200);
     expect(response.headers.get('cache-control')).toBe('s-maxage=300, stale-while-revalidate=300');
+  });
+  it('reports named timing phases without search input or request metadata', async () => {
+    mocks.load.mockImplementation(() => measureBrowsePhase('browse_edge', () => ({ items: [], total: 0 })));
+    const response = await GET(new NextRequest('http://localhost/api/search?q=unpublished-query', {
+      headers: { cookie: 'session=private-session' },
+    }));
+    expect(response.headers.get('server-timing')).toMatch(
+      /^browse_total;dur=[\d.]+, browse_edge;dur=[\d.]+, browse_serialization;dur=[\d.]+$/,
+    );
   });
   it('reports missing configuration without attempting a read',async()=>{
     mocks.configured.mockReturnValue(false);
