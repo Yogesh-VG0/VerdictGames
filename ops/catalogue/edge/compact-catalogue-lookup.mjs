@@ -39,7 +39,13 @@ const searchVisibilitySql = `SELECT e.active_generation AS certificate,
   ${certifiedVisibility}`;
 const projectionVisibilitySql = `SELECT e.active_generation AS certificate ${certifiedVisibility}`;
 const projectionFenceSql = `SELECT 1 AS permitted ${certifiedVisibility} AND e.active_generation=?
-  AND NOT EXISTS(SELECT 1 FROM visibility_denied_games WHERE game_id IN (?,?))`;
+  AND NOT EXISTS (
+    SELECT 1 FROM (SELECT ? AS game_id UNION SELECT ?) target
+    WHERE (SELECT action FROM visibility_command
+      WHERE game_id=target.game_id AND source_revision IS NOT NULL
+      ORDER BY source_revision DESC LIMIT 1) = 'withdraw'
+    OR EXISTS (SELECT 1 FROM visibility_deleted_games WHERE game_id=target.game_id)
+  )`;
 
 const publishedIgdb = `CASE WHEN g.detail->>'igdb_id'=g.detail->>'$.published_igdb.id'
     AND g.detail->>'igdb_rating'=g.detail->>'$.published_igdb.rating'

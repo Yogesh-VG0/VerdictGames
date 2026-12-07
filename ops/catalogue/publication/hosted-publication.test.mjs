@@ -11,6 +11,7 @@ import { createPublicationD1, publicationCanaries, publicationSourceAddress, rea
 import { migrationDigest } from "./reconcile-current-data.mjs";
 import { createPublicationWriteBudget, publicationWriteBudgetSchema } from "./publication-write-budget.mjs";
 import { prepareHostedGenerationCandidate, prepareHostedPublicationArtifacts } from "./prepare-hosted-publication.mjs";
+import { admissionSchema, readWindow, reserveLane } from "../edge/read-admission.mjs";
 
 const instant = Date.parse("2026-12-11T23:00:00Z");
 const denied = ["00000000-0000-4000-8000-000000000012"];
@@ -131,7 +132,7 @@ function fixture(t, kind) {
   let now = instant;
   const clock = () => now;
   const reserve = createPublicationWriteBudget(control, async () => ({ plan: "free", scope: "account", rowsWritten: metered,
-    utcDay: "2026-12-11", observedAt: new Date(now).toISOString() }), { clock });
+    utcDay: new Date(now).toISOString().slice(0, 10), observedAt: new Date(now).toISOString() }), { clock });
   const live = { worker: active.workerVersion, generation: active.generation, epoch: active.epoch, sends: 0,
     stateChanges: 0, readCount: 0, rejectProbe: false, failActivation: false, driftAfterPromotion: false, lostResponse: false };
   const hold = async request => {
@@ -175,7 +176,8 @@ function fixture(t, kind) {
       assert.ok(!live.sourceDrift, 'Source drift');
       return { checkedAt: now, controlsSha256: active.sourceControlsSha256 };
     },
-    verifyProduction: async release => !live.rejectProbe && release.routingVersion === (live.routingVersion ?? active.routingVersion) &&
+    verifyProduction: async release => !live.rejectProbe && (live.verifyDynamic?.(now) ?? true) &&
+      release.routingVersion === (live.routingVersion ?? active.routingVersion) &&
       live.worker === release.workerVersion && live.generation === release.generation,
     async verifyLiveSuccessor(release) {
       const routingVersion = live.routingVersion ?? active.routingVersion;
@@ -219,6 +221,34 @@ test("a staged generation publishes a new certificate once and reconciles a fail
   assert.equal(receipt.outcome, "reconciled");
   assert.equal(receipt.routingVersion, fx.live.routingVersion);
   assert.notEqual(fx.candidate.successor.routingVersion, receipt.routingVersion);
+  assert.equal(fx.live.sends, 1);
+  assert.equal(fx.live.stateChanges, 1);
+});
+
+test("stale dynamic fallback under exhausted admission leaves the same claim for reconciliation after rollover", async t => {
+  const fx = fixture(t, "generation");
+  fx.database.exec(admissionSchema);
+  const sql = { exec: (statement, ...params) => ({ toArray: () => fx.database.prepare(statement).all(...params) }) };
+  fx.database.prepare("INSERT INTO admission VALUES (1,?, ?, 36000, 300, 0)").run("projection", readWindow(instant).start);
+  const signed = { cover: "verified Steam portrait", steamReviews: { total: 55902 } };
+  const fallback = { cover: "older RAWG cover", steamReviews: null };
+  fx.live.verifyDynamic = now => {
+    const window = readWindow(now);
+    const result = window && reserveLane(sql, "projection", window.start, now).ok ? signed : fallback;
+    return migrationDigest(result) === migrationDigest(signed);
+  };
+  await assert.rejects(fx.run(), /failed production acceptance/);
+  const claim = () => fx.database.prepare("SELECT candidate_sha256,claim_utc,accepted_utc FROM hosted_publication_transition").get();
+  const original = claim();
+  assert.equal(original.accepted_utc, null);
+  await assert.rejects(fx.run(), /live successor failed acceptance/);
+  assert.deepEqual(claim(), original);
+  fx.advance(3_600_000);
+  assert.equal((await fx.run()).outcome, "reconciled");
+  const accepted = claim();
+  assert.equal(accepted.candidate_sha256, original.candidate_sha256);
+  assert.equal(accepted.claim_utc, original.claim_utc);
+  assert.ok(accepted.accepted_utc);
   assert.equal(fx.live.sends, 1);
   assert.equal(fx.live.stateChanges, 1);
 });
