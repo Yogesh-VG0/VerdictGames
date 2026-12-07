@@ -11,7 +11,43 @@ const slug = /^[a-z0-9-]{1,100}$/;
 const batchLimit = 12;
 const day = 86_400_000;
 const formula = 'verdict-v2-steam-wilson-half-up';
+export const steamCorrectionEvidenceLifetime = 2 * day;
 const normalize = value => typeof value === 'string' ? value.normalize('NFKD').toLowerCase().replace(/[^a-z0-9]/g, '') : '';
+
+function proposedSteamScores(row, positive, total, observedAt) {
+  const { verdictScore, communityScore, criticScore, criticSourceCount, confidence } = computeProviderVerdict({
+    steamPositiveCount: positive, steamTotalCount: total, rawgRating: null, rawgCount: null,
+    igdbRating: row.igdb_rating, metacritic: row.rawg_metacritic,
+  });
+  return { steam_positive_count: positive, steam_total_count: total, review_count: total,
+    user_score: Math.round(100 * positive / total), score_source: 'steam', confidence,
+    community_score: communityScore, critic_score: criticScore, critic_source_count: criticSourceCount,
+    score: verdictScore, verdict_score: verdictScore,
+    verdict_label: getVerdictLabel(verdictScore, confidence, false,
+      observedAt - Date.parse(row.release_date) < 14 * day && total < 20) };
+}
+
+/** Recheck the exact queue projection while holding its catalogue row lock. */
+export function verifyPreparedSteamCorrection(source, prepared, now = Date.now()) {
+  const sample = prepared?.observation;
+  const observed = Date.parse(sample?.observedAt ?? '');
+  assert.ok(prepared?.status === 'prepared' && source && source.is_adult === false &&
+    typeof source.source_revision === 'string' && source.source_revision.length > 0 &&
+    prepared.id === source.id && prepared.canonicalSlug === source.slug && prepared.appId === source.steam_app_id &&
+    source.app_owner_count === 1 && !isLegacySharedSteamListing(source.slug, source.steam_app_id) &&
+    source.manual_score == null && !source.is_provisional && Date.parse(source.release_date) <= observed &&
+    migrationDigest(source) === prepared.sourceRowSha256 &&
+    observed <= now && now - observed < steamCorrectionEvidenceLifetime &&
+    sample.provider === 'steam' && sample.formula === formula &&
+    sample.provenance?.languages === 'all' && sample.provenance.purchaseType === 1 &&
+    /^[a-f0-9]{64}$/.test(sample.provenance.identitySha256 ?? '') &&
+    /^[a-f0-9]{64}$/.test(sample.provenance.summarySha256 ?? '') &&
+    validSteamReviewCounts(sample.positive, sample.total) && sample.negative === sample.total - sample.positive,
+  'Prepared Steam evidence is stale, conflicted or from another scoring scope');
+  const fields = proposedSteamScores(source, sample.positive, sample.total, observed);
+  assert.equal(migrationDigest(prepared.proposed), migrationDigest(fields), 'Prepared Steam score components differ');
+  return fields;
+}
 
 async function readSteamIdentity(appId) {
   const url = new URL('https://store.steampowered.com/api/appdetails');
@@ -76,21 +112,13 @@ export async function prepareSteamScoreCorrections(rows, { readIdentity = readSt
       continue;
     }
     const observedAt = clock();
-    const { verdictScore, communityScore, criticScore, criticSourceCount, confidence } = computeProviderVerdict({
-      steamPositiveCount: positive, steamTotalCount: total, rawgRating: null, rawgCount: null,
-      igdbRating: row.igdb_rating, metacritic: row.rawg_metacritic,
-    });
     results.push({
       ...target, status: 'prepared', sourceRowSha256: migrationDigest(row),
-      observation: { provider: 'steam', positive, total, observedAt: new Date(observedAt).toISOString(), formula,
+      observation: { provider: 'steam', positive, negative: summary.total_negative, total, observedAt: new Date(observedAt).toISOString(), formula,
         provenance: { languages: 'all', purchaseType: 1,
           identitySha256: migrationDigest({ appId, title: official.name, developers: official.developers }),
           summarySha256: migrationDigest(summary) } },
-      proposed: { steam_positive_count: positive, steam_total_count: total, review_count: total,
-        user_score: Math.round(100 * positive / total), score_source: 'steam', confidence,
-        community_score: communityScore, critic_score: criticScore, critic_source_count: criticSourceCount,
-        score: verdictScore, verdict_score: verdictScore,
-        verdict_label: getVerdictLabel(verdictScore, confidence, false, observedAt - date < 14 * day && total < 20) },
+      proposed: proposedSteamScores(row, positive, total, observedAt),
     });
   }
   return results;

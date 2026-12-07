@@ -12,6 +12,8 @@ const upcoming = job === 'refresh-upcoming-snapshot' && matchesSlot('53 2,8,14,2
 const tasks = [
   ['refresh-steam-reviews', 'scripts/refresh-steam-reviews.mjs',
     player && hour % 6 === 4 && process.env.CATALOGUE_BOUNDED_STEAM_REVIEWS === 'true'],
+  ['steam-score-correction-collect', 'scripts/run-steam-score-correction-queue.mjs',
+    player && hour % 6 === 1 && process.env.CATALOGUE_BOUNDED_STEAM_SCORE_CORRECTIONS === 'true'],
   ['seed-curated-lists', 'scripts/seed-curated-lists.mjs',
     upcoming && process.env.CATALOGUE_BOUNDED_CURATION === 'true'],
   ['maintenance-health', 'scripts/maintenance-health.mjs',
@@ -33,7 +35,7 @@ if (isFreshSlot(slot) && tasks.length) {
         script, '--hosted-bounded'], {
         stdio: 'inherit', timeout: 45_000,
         env: { ...process.env, CATALOGUE_BUDGET_JOB: name,
-          SCHEDULER_DB_MAX_CONNECTIONS: ['maintenance-health', 'mobile-store-reverify'].includes(name) ? '1' : '2' },
+          SCHEDULER_DB_MAX_CONNECTIONS: ['maintenance-health', 'mobile-store-reverify', 'steam-score-correction-collect'].includes(name) ? '1' : '2' },
       });
       if (result.status !== 0) {
         console.error('::error title=Companion maintenance failed::' + name + ' did not finish successfully');

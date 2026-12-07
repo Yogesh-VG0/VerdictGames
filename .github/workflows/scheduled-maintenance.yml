@@ -405,13 +405,15 @@ jobs:
           steps.maintenance_job.outcome == 'success' && steps.slot.outputs.claimed == 'true' &&
           github.event.inputs.mode == 'external_cron' && github.actor_id == vars.CATALOGUE_EXTERNAL_CRON_ACTOR_ID &&
           (vars.CATALOGUE_BOUNDED_STEAM_REVIEWS == 'true' || vars.CATALOGUE_BOUNDED_CURATION == 'true' ||
-           vars.CATALOGUE_HOSTED_HEALTH_CHECK == 'true' || vars.CATALOGUE_BOUNDED_MOBILE_REVERIFY == 'true')
+           vars.CATALOGUE_HOSTED_HEALTH_CHECK == 'true' || vars.CATALOGUE_BOUNDED_MOBILE_REVERIFY == 'true' ||
+           vars.CATALOGUE_BOUNDED_STEAM_SCORE_CORRECTIONS == 'true')
         timeout-minutes: 2
         env:
           PRIMARY_JOB: ${{ needs.resolve.outputs.job }}
           AUTOMATIC_SLOT: ${{ needs.resolve.outputs.slot }}
           SUPABASE_DB_URL: ${{ secrets.SUPABASE_DB_URL }}
           CATALOGUE_BOUNDED_STEAM_REVIEWS: ${{ vars.CATALOGUE_BOUNDED_STEAM_REVIEWS }}
+          CATALOGUE_BOUNDED_STEAM_SCORE_CORRECTIONS: ${{ vars.CATALOGUE_BOUNDED_STEAM_SCORE_CORRECTIONS }}
           CATALOGUE_BOUNDED_CURATION: ${{ vars.CATALOGUE_BOUNDED_CURATION }}
           CATALOGUE_HOSTED_HEALTH_CHECK: ${{ vars.CATALOGUE_HOSTED_HEALTH_CHECK }}
           CATALOGUE_BOUNDED_MOBILE_REVERIFY: ${{ vars.CATALOGUE_BOUNDED_MOBILE_REVERIFY }}
