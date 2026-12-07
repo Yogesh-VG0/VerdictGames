@@ -194,9 +194,12 @@ export function createGameMutationAdapter(coordinator) {
   return {
     reconcileOtherPending: id => coordinator.reconcileOtherPending(id),
     cancel: (mutation, context) => coordinator.cancel(gameMutationIntent(mutation).command, context),
-    async mutate(mutation, context, existingOnly = false) {
+    async mutate(mutation, context, existingOnly = false, scopedWithdrawal = false) {
       const { command, changes } = gameMutationIntent(mutation);
       const action = mutation.action;
+      if (scopedWithdrawal && (action !== 'update' || changes.some(row => row.isAdult !== true || row.slug !== undefined))) {
+        throw new TypeError('Scoped withdrawal only accepts exact non-delete visibility changes');
+      }
       if (action === 'update' && changes.some(row => row.isAdult === true)) await coordinator.verifyWithdrawalLedger();
       const write = async tx => {
         const affected = [];
@@ -212,6 +215,8 @@ export function createGameMutationAdapter(coordinator) {
             result = await tx`SELECT * FROM catalogue_mutation.patch_game(${gameId},${expectedSlug},
                 ${row.expectedUpdatedAt}::timestamptz,${tx.json(row.patch)}::jsonb,${row.reason})`;
             if (!result.length) throw new GameRevisionChanged("Game was missing or changed before source commit");
+          } else if (scopedWithdrawal) {
+            result = await tx`SELECT * FROM catalogue_mutation.apply_scoped_withdrawal(${command.id},${gameId},${expectedSlug})`;
           } else {
             result = await tx`UPDATE public.games SET slug=coalesce(${slug ?? null},slug),is_adult=coalesce(${isAdult ?? null},is_adult)
                 WHERE id=${gameId} AND slug=${expectedSlug} RETURNING id,slug,title,is_adult`;
@@ -266,6 +271,21 @@ export function createPostgresSourceMutationStore(sql) {
           AND t.tgenabled IN ('O','A') AND NOT t.tgisinternal
       ) AS active`;
       return row?.active !== false;
+    },
+    async hasScopedWithdrawalControls() {
+      const [row] = await sql`SELECT EXISTS (
+        SELECT 1 FROM pg_catalog.pg_proc p
+        JOIN pg_catalog.pg_roles owner ON owner.oid=p.proowner
+        JOIN pg_catalog.pg_namespace ns ON ns.oid=p.pronamespace
+        WHERE p.oid=pg_catalog.to_regprocedure('catalogue_mutation.apply_scoped_withdrawal(uuid,uuid,text)')
+          AND ns.nspname='catalogue_mutation' AND p.prosecdef
+          AND owner.rolname='catalogue_withdrawal_executor' AND NOT owner.rolcanlogin AND NOT owner.rolbypassrls
+          AND pg_catalog.has_function_privilege(current_user,p.oid,'EXECUTE')
+          AND pg_catalog.to_regclass('catalogue_mutation.scoped_withdrawal') IS NOT NULL
+          AND (SELECT count(*) FROM pg_catalog.pg_trigger
+            WHERE tgname LIKE 'scoped_publication_%' AND tgenabled='A')=5
+      ) AS active`;
+      return row?.active === true;
     },
     async readAliasOwners(names) {
       if (!Array.isArray(names) || !names.length || names.length > 100 ||

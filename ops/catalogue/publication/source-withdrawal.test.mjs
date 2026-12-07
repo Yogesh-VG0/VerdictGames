@@ -16,7 +16,7 @@ test('withdrawal treats a missing source freeze readback as frozen', async () =>
   }
 });
 
-test('guarded non-delete withdrawal fails closed before migration and persists a deny after recovery', async () => {
+for (const scoped of [false, true]) test(`${scoped ? 'scoped' : 'ordinary'} withdrawal persists a deny after a lost commit response`, async () => {
   using sql = new DatabaseSync(':memory:');
   const install = file => sql.exec(readFileSync(new URL(`../database/${file}`, import.meta.url), 'utf8'));
   install('withdrawal-ledger.sql');
@@ -46,10 +46,16 @@ test('guarded non-delete withdrawal fails closed before migration and persists a
     async claim(intent, outcome, write) {
       claims++;
       const result = await write(async (parts, ...values) => {
-        assert.match(parts.join('?'), /^UPDATE public\.games/);
-        assert.equal(values[2], game.id);
-        assert.equal(values[3], game.slug);
-        game.isAdult = values[1];
+        if (scoped) {
+          assert.match(parts.join('?'), /^SELECT \* FROM catalogue_mutation\.apply_scoped_withdrawal/);
+          assert.deepEqual(values, [intent.id, game.id, game.slug]);
+          game.isAdult = true;
+        } else {
+          assert.match(parts.join('?'), /^UPDATE public\.games/);
+          assert.equal(values[2], game.id);
+          assert.equal(values[3], game.slug);
+          game.isAdult = values[1];
+        }
         return [{ id: game.id, slug: game.slug, title: game.title, is_adult: game.isAdult }];
       });
       receipt = { id: intent.id, digest: intent.digest, outcome, result, targets: intent.targets, sourceXid: '42', deletedGames: [] };
@@ -62,13 +68,17 @@ test('guarded non-delete withdrawal fails closed before migration and persists a
   const actor = { actorId: id(3) };
   const ledger = createWithdrawalLedger(db);
   await ledger.activate(generation, generation, 0);
-  await assert.rejects(operator.mutate(mutation, actor), /withdrawal ledger is unavailable/);
+  const mutate = command => operator.mutate(command, actor, false, scoped);
+  if (scoped) {
+    await assert.rejects(mutate({ ...mutation, rows: [{ ...mutation.rows[0], slug: 'changed' }] }), /only accepts exact/);
+  }
+  await assert.rejects(mutate(mutation), /withdrawal ledger is unavailable/);
   assert.equal(claims, 0);
   assert.equal((await ledger.publicationState()).epoch, 0);
 
   install('source-mutation-visibility.sql');
   assert.deepEqual(await coordinator.verifyWithdrawalReadiness(), { epoch: 0, generation });
-  await assert.rejects(operator.mutate(mutation, actor), /response lost/);
+  await assert.rejects(mutate(mutation), /response lost/);
   assert.equal(game.isAdult, true);
   assert.equal((await ledger.publicationState()).epoch, 1);
   await assert.rejects(coordinator.verifyWithdrawalReadiness(), /No settled active visibility certificate/);
@@ -79,7 +89,7 @@ test('guarded non-delete withdrawal fails closed before migration and persists a
   await ledger.activate('b'.repeat(64), 'b'.repeat(64), 2, generation);
   assert.deepEqual(await ledger.publicationState(), { epoch: 2, pending: 0, denied: [game.id] });
   await assert.rejects(ledger.activate(generation, generation, 0), /epoch changed/);
-  await operator.mutate(mutation, actor);
+  await mutate(mutation);
   assert.equal(claims, 1);
   assert.equal((await ledger.publicationState()).epoch, 2);
 });

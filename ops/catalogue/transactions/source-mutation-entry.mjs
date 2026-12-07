@@ -30,8 +30,12 @@ const sourceMutationWorker = {
     try {
       const store = createPostgresSourceMutationStore(sql);
       async function requireWithdrawalSourceControls() {
+        if (await store.hasScopedPublicationUpdateFreeze()) {
+          if (!await store.hasScopedWithdrawalControls()) throw new Error('Scoped withdrawal source controls are inactive');
+          return true;
+        }
         if (!await store.hasActiveGameGuard()) throw new Error('Source reservation guard is inactive');
-        if (await store.hasScopedPublicationUpdateFreeze()) throw new Error('Scoped publication freezes direct game updates');
+        return false;
       }
       const coordinator = createGuardedSourceMutations({ db: env.VISIBILITY, source: store,
         authorize: (context, _command, outcome) => outcome === "automation"
@@ -43,10 +47,9 @@ const sourceMutationWorker = {
         games: {
           reconcileOtherPending: games.reconcileOtherPending,
           async mutate(command, context, existingOnly) {
-            if (command.action === 'update' && command.rows.some(row => row?.isAdult === true)) {
-              await requireWithdrawalSourceControls();
-            }
-            return games.mutate(command, context, existingOnly);
+            const withdrawal = command.action === 'update' && command.rows.some(row => row?.isAdult === true);
+            const scopedWithdrawal = withdrawal && await requireWithdrawalSourceControls();
+            return games.mutate(command, context, existingOnly, scopedWithdrawal);
           },
         }, automation: coordinator,
         verifyAdmin: store.verifyAdmin, verifyAutomation: store.verifyAutomation,
