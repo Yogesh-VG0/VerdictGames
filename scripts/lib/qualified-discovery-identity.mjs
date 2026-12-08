@@ -18,7 +18,7 @@ const reviewedSteam = new Map([["1018059:rayman-legends-retold", 4084710]]);
 
 async function readSteam(appId) {
   const url = new URL("/api/appdetails", steamOrigin);
-  url.search = new URLSearchParams({ appids: String(appId), filters: "basic", cc: "us", l: "english" });
+  url.search = new URLSearchParams({ appids: String(appId), filters: "basic,developers,release_date,content_descriptors", cc: "us", l: "english" });
   const response = await fetch(url, { redirect: "manual", signal: AbortSignal.timeout(6500) });
   if (!response.ok) {
     await response.body?.cancel();
@@ -55,24 +55,44 @@ export async function prepareHostedDiscoveryIdentity(sql, candidate, {
   readRawg = path => rawgFetchJson(path, { timeoutMs: 6500, attempts: 1 }),
   readStore = readSteam, hasCapacity = hasOptionalMaintenanceFetchCapacity,
   readPortrait = readStore === readSteam ? readQualifiedSteamPortrait : async () => null,
+  onDeferred = () => {},
 } = {}) {
+  const defer = reason => { onDeferred(reason); return null; };
   const providerId = candidate.providerId;
-  if (!positiveId(providerId) || !hasCapacity(rawgOrigin, 2) || !hasCapacity(steamOrigin, 1)) return null;
+  if (!positiveId(providerId)) return defer('invalid-provider-id');
+  if (!hasCapacity(rawgOrigin, 2) || !hasCapacity(steamOrigin, 1)) return defer('provider-budget');
   const [rawg, stores] = await Promise.all([
     readRawgIdentity(readRawg, `/games/${providerId}`), readRawgIdentity(readRawg, `/games/${providerId}/stores`),
   ]);
   if (rawg?.id !== providerId || rawg.slug !== candidate.slug || typeof rawg.name !== "string" ||
-      slugify(rawg.name) !== candidate.slug || !isPublicRawgContentAllowed(rawg)) return null;
+      slugify(rawg.name) !== candidate.slug || !isPublicRawgContentAllowed(rawg)) return defer('rawg-identity');
   const steamIds = new Set((Array.isArray(stores?.results) ? stores.results : []).filter(row => row.store_id === 1)
     .map(row => steamIdentity(row.url)).filter(positiveId));
   const [linkedSteam] = steamIds;
   const reviewed = reviewedSteam.get(`${providerId}:${candidate.slug}`);
-  if (steamIds.size > 1 || linkedSteam && reviewed && linkedSteam !== reviewed) return null;
-  const steamId = linkedSteam ?? reviewed;
-  if (!steamId || candidate.expectedSteamId !== undefined && candidate.expectedSteamId !== steamId) return null;
+  if (steamIds.size > 1 || linkedSteam && reviewed && linkedSteam !== reviewed) return defer('conflicting-steam-link');
+  const chartReferral = positiveId(candidate.expectedSteamId) ? candidate.expectedSteamId : undefined;
+  const steamId = linkedSteam ?? reviewed ?? chartReferral;
+  if (!steamId) return defer('missing-steam-link');
+  if (candidate.expectedSteamId !== undefined && candidate.expectedSteamId !== steamId) return defer('conflicting-steam-link');
   const steam = await readStore(steamId);
-  const cover = steam?.steam_appid === steamId && steam.type === "game" && slugify(steam.name ?? "") === candidate.slug
-    ? await readPortrait(steamId) : null;
+  if (steam?.steam_appid !== steamId || steam.type !== "game" || slugify(steam.name ?? "") !== candidate.slug ||
+      hasSteamAdultOnlyDescriptor(steam, steamId)) return defer('steam-identity');
+  // A Steam chart supplies an independently observed AppID. When RAWG omits a
+  // store link, require the same title and developer on the exact Steam app.
+  if (!linkedSteam && !reviewed) {
+    const steamDevelopers = new Set(labels(steam.developers, name => ({ name })).map(slugify).filter(Boolean));
+    if (!labels(rawg.developers).some(name => steamDevelopers.has(slugify(name)))) return defer('developer-evidence');
+    if (!Array.isArray(steam.content_descriptors?.ids)) return defer('steam-content-evidence');
+  }
+  if (candidate.releaseDate && !candidate.tba && typeof steam.release_date?.date === 'string' &&
+      /^[A-Za-z]{3}\s+\d{1,2},\s+\d{4}$/.test(steam.release_date.date)) {
+    const steamDate = new Date(steam.release_date.date + ' UTC');
+    if (Number.isFinite(+steamDate) && steamDate.toISOString().slice(0, 10) !== candidate.releaseDate) {
+      return defer('release-date-conflict');
+    }
+  }
+  const cover = await readPortrait(steamId);
   const record = { slug: rawg.slug, title: rawg.name,
     release_date: rawg.tba === true || candidate.tba === true ? null : rawg.released ?? null, rawg_id: providerId,
     steam_app_id: steamId, steam_url: `${steamOrigin}/app/${steamId}/`, igdb_id: null,
@@ -83,8 +103,9 @@ export async function prepareHostedDiscoveryIdentity(sql, candidate, {
     genres: labels(rawg.genres), tags: labels(rawg.tags), platforms: labels(rawg.platforms, row => row?.platform),
     description: typeof rawg.description_raw === "string" ? rawg.description_raw.slice(0, 4000) : "",
   };
-  if (!developerSlug(record.developer) || !record.header_image) return null;
-  return prepareIdentityEvidence(sql, candidate, record, rawg, steam, { slugify, isPublicContentAllowed, isPublicRawgContentAllowed });
+  if (!developerSlug(record.developer) || !record.header_image) return defer('incomplete-public-fields');
+  const qualified = await prepareIdentityEvidence(sql, candidate, record, rawg, steam, { slugify, isPublicContentAllowed, isPublicRawgContentAllowed });
+  return qualified ?? defer('source-identity-or-ownership');
 }
 
 // Discovery may enrich a single provider candidate. The proposal is private

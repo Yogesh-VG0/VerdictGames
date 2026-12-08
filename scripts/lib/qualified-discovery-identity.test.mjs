@@ -77,6 +77,29 @@ test("a vanished RAWG record defers and a provider authorization failure propaga
   assert.deepEqual(reads.executed, []);
 });
 
+test("an exact Steam-chart referral fills a missing RAWG link only with corroborating identity", async () => {
+  const observed = { ...candidate, expectedSteamId: 2 };
+  const holds = [];
+  const options = {
+    hasCapacity: () => true,
+    readRawg: async path => path.endsWith('/stores') ? { results: [] } : {
+      ...rawg, name: candidate.title, released: candidate.releaseDate, developers: [{ name: 'Fixture Studio' }],
+      background_image: 'https://media.rawg.io/media/games/fixture.jpg',
+    },
+    readStore: async () => ({ ...steam, developers: ['Fixture Studio'], content_descriptors: { ids: [] } }),
+    onDeferred: reason => holds.push(reason),
+  };
+  assert.equal((await prepareHostedDiscoveryIdentity(readOnly(false), observed, options)).state, 'qualified-private-proposal');
+  assert.equal(await prepareHostedDiscoveryIdentity(readOnly(false), candidate, options), null);
+  assert.equal(await prepareHostedDiscoveryIdentity(readOnly(false), observed, {
+    ...options, readStore: async () => ({ ...await options.readStore(), developers: ['Different Studio'] }),
+  }), null);
+  assert.equal(await prepareHostedDiscoveryIdentity(readOnly(false), observed, {
+    ...options, readStore: async () => ({ ...await options.readStore(), release_date: { date: 'Dec 4, 2026' } }),
+  }), null);
+  assert.deepEqual(holds, ['missing-steam-link', 'developer-evidence', 'release-date-conflict']);
+});
+
 test("successive hosted slots give every current proposal a bounded qualification attempt", () => {
   const others = [
     { slug: "another-game", title: "Another Game", providerId: 2 },

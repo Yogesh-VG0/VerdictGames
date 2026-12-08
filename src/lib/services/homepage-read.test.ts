@@ -3,19 +3,20 @@ import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import HeroCarousel from '@/components/HeroCarousel';
 import { createHomepageSlots } from './homepage-slots';
-const state=vi.hoisted(()=>({responses:[] as unknown[],discovery:[] as unknown[]}));
+const state=vi.hoisted(()=>({responses:[] as unknown[],discovery:[] as unknown[], cacheSteps:[] as string[]}));
 vi.mock('@/lib/services/upcoming-snapshot',()=>({readCachedUpcomingSnapshot:async()=>({results:state.discovery})}));
 vi.mock('@/lib/services/community-ranking',()=>({readHomepageReleaseRanking:async()=>null}));
-vi.mock('next/cache',()=>({unstable_cache:(read:unknown)=>read}));
+vi.mock('next/cache',()=>({unstable_cache:(read:(...args:unknown[])=>unknown, keys:string[]) =>
+  (...args:unknown[]) => { state.cacheSteps.push(keys[0]); return read(...args); }}));
 vi.mock('@/lib/supabase/public',()=>({getPublicSupabase:()=>({from:()=>{
   const chain:Record<string,unknown>={};
   for(const key of ['select','eq','not','neq','gte','lte','lt','gt','order','limit','in','or','abortSignal'])chain[key]=()=>chain;
   chain.then=(resolve:(value:unknown)=>unknown,reject:(error:unknown)=>unknown)=>Promise.resolve(state.responses.shift()).then(resolve,reject);
   return chain;
 }})}));
-import {fetchHomepageTrendingCandidates,fetchNewReleases,fetchHeroCandidates,fetchHomepageTopRated,rotateHomepageOpening} from './homepage';
+import {fetchHomepageTrendingCandidates,fetchNewReleases,fetchHeroCandidates,fetchHomepageTopRated,readSharedActivityCandidates,rotateHomepageOpening} from './homepage';
 describe('homepage trending read failures',()=>{
- beforeEach(()=>{state.responses=[];state.discovery=[]});
+ beforeEach(()=>{state.responses=[];state.discovery=[];state.cacheSteps=[]});
  it('refills one preferred Top Rated slot from twenty qualified rows without admitting weak or unreleased records',async()=>{
    const released=new Date(Date.now()-46*86400000).toISOString().slice(0,10);
    const base={release_date:released,release_status:'released',description:'A complete standalone action adventure with independent rating evidence and detailed coverage.',
@@ -150,5 +151,14 @@ describe('homepage trending read failures',()=>{
  it('still accepts a genuinely empty successful candidate pool',async()=>{
   state.responses=[{data:[],error:null},{data:[],error:null},{data:[],error:null}];
   await expect(fetchHomepageTrendingCandidates()).resolves.toEqual([]);
+ });
+ it('reads the durable review-rank cache before entering the shorter activity cache',async()=>{
+  const fresh={id:'activity'};
+  const established={id:'established'};
+  const editorial={id:'editorial'};
+  state.responses=[{data:[{id:established.id}],error:null},{data:[fresh],error:null},
+    {data:[established],error:null},{data:[editorial],error:null}];
+  await expect(readSharedActivityCandidates()).resolves.toEqual([fresh,established,editorial]);
+  expect(state.cacheSteps).toEqual(['homepage-established-trending-ids','homepage-trending-v5']);
  });
 });
