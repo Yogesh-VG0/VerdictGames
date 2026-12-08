@@ -6,11 +6,12 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
 import { hostedPublicationSchema, openHostedPublication, publicationSignature, runHostedPublication } from "./hosted-publication.mjs";
-import { createPublicationD1, publicationCanaries, publicationSourceAddress, readPublicationQuota, readPublicationSourceControls, readVercelPublicationToken,
+import { createPublicationD1, publicationCanaries, publicationSourceAddress, readCertifiedComparison, readPublicationQuota, readPublicationSourceControls, readVercelPublicationToken,
   verifyPublicationRouting, verifyPublicationSource, verifyStagedWorker, waitForPublicationReadback } from "./hosted-publication-adapters.mjs";
 import { migrationDigest } from "./reconcile-current-data.mjs";
 import { createPublicationWriteBudget, publicationWriteBudgetSchema } from "./publication-write-budget.mjs";
 import { prepareHostedGenerationCandidate, prepareHostedPublicationArtifacts } from "./prepare-hosted-publication.mjs";
+import { acceptanceAdmissionSchema, admissionSchema, readWindow, reserveLane } from "../edge/read-admission.mjs";
 
 const instant = Date.parse("2026-12-11T23:00:00Z");
 const denied = ["00000000-0000-4000-8000-000000000012"];
@@ -45,6 +46,27 @@ test('bounded edge propagation only repeats readback with the unchanged exact ce
     assert.equal(reads, 1);
     assert.equal(delayed.length, scenario.expectedWaits);
   }
+});
+
+test("comparison preflight accepts the exact non-cacheable lease and both identities", async () => {
+  const target = { slug: "age-of-empires-iii-definitive-edition",
+    gameId: "7ccd3c11-2d98-482d-a313-09827119f2fc", certificate: "a".repeat(64) };
+  const game = { id: target.gameId, slug: target.slug, coverImage: "Steam portrait" };
+  const reply = (certificate, game2 = game, cache = "no-store") => async (url, options) => {
+    const pathname = new URL(url);
+    assert.equal(pathname.origin, "https://www.verdict.games");
+    assert.equal(pathname.pathname, "/api/compare");
+    assert.deepEqual([...pathname.searchParams.values()], [target.slug, target.slug]);
+    assert.equal(options.redirect, "manual");
+    return Response.json({ success: true, data: { game1: game, game2 } }, { headers: {
+      "cache-control": cache, ...(certificate && { "x-verdict-projection-certificate": certificate }),
+    } });
+  };
+  assert.deepEqual(await readCertifiedComparison(target, reply(target.certificate)), game);
+  assert.equal(await readCertifiedComparison(target, reply(null)), null);
+  assert.equal(await readCertifiedComparison(target, reply("b".repeat(64))), null);
+  assert.equal(await readCertifiedComparison(target, reply(target.certificate, { ...game, id: "remapped" })), null);
+  assert.equal(await readCertifiedComparison(target, reply(target.certificate, game, "public, max-age=60")), null);
 });
 
 test("generation preparation binds staged delivery, exact sitemap bytes and the reviewed source", async t => {
@@ -131,7 +153,7 @@ function fixture(t, kind) {
   let now = instant;
   const clock = () => now;
   const reserve = createPublicationWriteBudget(control, async () => ({ plan: "free", scope: "account", rowsWritten: metered,
-    utcDay: "2026-12-11", observedAt: new Date(now).toISOString() }), { clock });
+    utcDay: new Date(now).toISOString().slice(0, 10), observedAt: new Date(now).toISOString() }), { clock });
   const live = { worker: active.workerVersion, generation: active.generation, epoch: active.epoch, sends: 0,
     stateChanges: 0, readCount: 0, rejectProbe: false, failActivation: false, driftAfterPromotion: false, lostResponse: false };
   const hold = async request => {
@@ -175,7 +197,8 @@ function fixture(t, kind) {
       assert.ok(!live.sourceDrift, 'Source drift');
       return { checkedAt: now, controlsSha256: active.sourceControlsSha256 };
     },
-    verifyProduction: async release => !live.rejectProbe && release.routingVersion === (live.routingVersion ?? active.routingVersion) &&
+    verifyProduction: async release => !live.rejectProbe && (live.verifyDynamic?.(now) ?? true) &&
+      release.routingVersion === (live.routingVersion ?? active.routingVersion) &&
       live.worker === release.workerVersion && live.generation === release.generation,
     async verifyLiveSuccessor(release) {
       const routingVersion = live.routingVersion ?? active.routingVersion;
@@ -219,6 +242,35 @@ test("a staged generation publishes a new certificate once and reconciles a fail
   assert.equal(receipt.outcome, "reconciled");
   assert.equal(receipt.routingVersion, fx.live.routingVersion);
   assert.notEqual(fx.candidate.successor.routingVersion, receipt.routingVersion);
+  assert.equal(fx.live.sends, 1);
+  assert.equal(fx.live.stateChanges, 1);
+});
+
+test("stale dynamic fallback under exhausted admission leaves the same claim for reconciliation after rollover", async t => {
+  const fx = fixture(t, "generation");
+  fx.database.exec(admissionSchema);
+  fx.database.exec(acceptanceAdmissionSchema);
+  const sql = { exec: (statement, ...params) => ({ toArray: () => fx.database.prepare(statement).all(...params) }) };
+  fx.database.prepare("INSERT INTO admission VALUES (1,?, ?, 36000, 300, 0)").run("projection", readWindow(instant).start);
+  const signed = { cover: "verified Steam portrait", steamReviews: { total: 55902 } };
+  const fallback = { cover: "older RAWG cover", steamReviews: null };
+  fx.live.verifyDynamic = now => {
+    const window = readWindow(now);
+    const result = window && reserveLane(sql, "projection", window.start, now).ok ? signed : fallback;
+    return migrationDigest(result) === migrationDigest(signed);
+  };
+  await assert.rejects(fx.run(), /failed production acceptance/);
+  const claim = () => fx.database.prepare("SELECT candidate_sha256,claim_utc,accepted_utc FROM hosted_publication_transition").get();
+  const original = claim();
+  assert.equal(original.accepted_utc, null);
+  await assert.rejects(fx.run(), /live successor failed acceptance/);
+  assert.deepEqual(claim(), original);
+  fx.advance(3_600_000);
+  assert.equal((await fx.run()).outcome, "reconciled");
+  const accepted = claim();
+  assert.equal(accepted.candidate_sha256, original.candidate_sha256);
+  assert.equal(accepted.claim_utc, original.claim_utc);
+  assert.ok(accepted.accepted_utc);
   assert.equal(fx.live.sends, 1);
   assert.equal(fx.live.stateChanges, 1);
 });
