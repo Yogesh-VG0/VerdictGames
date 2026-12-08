@@ -572,8 +572,8 @@ async function run(env, allowPreparation = true) {
           control, cloud, hold, config, expectedPrevious });
       } finally { signingKey.fill(0); }
     }
-    async function verifyAcceptedRelease(proof, release) {
-      const { routingVersion } = await routing();
+    async function verifyAcceptedRelease(proof, release, { pinRouting = false } = {}) {
+      const { routingVersion } = await routing(pinRouting ? release : undefined);
       const [source, , production, state] = await Promise.all([
         verifyPublicationSource(proof, sql, control), verifyStagedWorker(cloud, release, config),
         evidence.verifyProduction({ ...release, routingVersion }, { publishProvider: false }), ledger.publicationState(),
@@ -712,7 +712,7 @@ async function run(env, allowPreparation = true) {
             NEXT_PUBLIC_SUPABASE_ANON_KEY: env.CATALOGUE_DISCOVERY_BROWSER_KEY },
           routingVersion, verifyActive: release => verifyAcceptedRelease({
             ...candidate, kind: "renewal", from: Date.now(), active: release, successor: release,
-          }, release), apply: scheduledStatic || Boolean(repairSlug) });
+          }, release, { pinRouting: true }), apply: scheduledStatic || Boolean(repairSlug) });
       } finally { staticKey.fill(0); }
       if (prepared?.candidate) {
         await enqueue(prepared.candidate, queued.signature);

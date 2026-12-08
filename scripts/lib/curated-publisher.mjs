@@ -19,7 +19,8 @@ export function buildSeedHash(seed, gameIds, seedVersion = SYSTEM_LIST_SEED_VERS
     .digest("hex");
 }
 
-export function publishManagedList(sql, blueprint, { previewText, bodyText, coverImage, seedHash, constrainedIds, preview = false, hosted = false, reviewed }) {
+export function publishManagedList(sql, blueprint, { previewText, bodyText, coverImage, seedHash, constrainedIds,
+  preview = false, hosted = false, reviewed, expectedItemIds }) {
   if (!constrainedIds.length || new Set(constrainedIds).size !== constrainedIds.length) {
     throw new Error("Curated replacement requires a nonempty, unique set");
   }
@@ -53,6 +54,8 @@ export function publishManagedList(sql, blueprint, { previewText, bodyText, cove
           existingList.description !== existingList.body_text) return "preserved";
       const current = await tx`SELECT game_id, position FROM public.list_items WHERE list_id = ${existingList.id}
         ORDER BY position, id ${lock}`;
+      if (expectedItemIds && (expectedItemIds.length !== current.length ||
+          current.some((item, index) => item.game_id !== expectedItemIds[index]))) return "preserved";
       const currentHash = buildSeedHash({
         slug: existingList.slug, title: existingList.title, previewText: existingList.preview_text,
         bodyText: existingList.body_text, tags: existingList.tags,
@@ -76,6 +79,7 @@ export function publishManagedList(sql, blueprint, { previewText, bodyText, cove
       }
       if (currentHash === seedHash) return "unchanged";
     }
+    if (!existingList && expectedItemIds?.length) return "preserved";
     if (reviewed) return "preserved";
     if (preview) return existingList ? "would-update" : "would-create";
     let listId;
