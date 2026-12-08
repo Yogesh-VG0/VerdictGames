@@ -57,14 +57,28 @@ export async function readAutomaticCuratedPlacements(read, slug) {
   return new Set(ids);
 }
 
+export async function readCuratedAppearanceCounts(read, ids, slugs, current) {
+  if (!ids.length) return new Map();
+  assert.ok(ids.length <= 40 && ids.every(id => uuid.test(id)),
+    'Invalid shared curation appearance scope');
+  const other = slugs.filter(slug => slug !== current);
+  const rows = await read(tx => tx`SELECT item.game_id, count(*)::integer AS appearances
+    FROM public.lists list JOIN public.list_items item ON item.list_id=list.id
+    WHERE list.slug = ANY(${other}::text[]) AND list.owner_id IS NULL AND list.is_public AND list.is_system_managed
+      AND item.game_id = ANY(${ids}::uuid[])
+    GROUP BY item.game_id`, true);
+  return new Map(rows.map(row => [row.game_id, row.appearances]));
+}
+
 export function chooseRegularCuratedPlacements(retained, ranked, automatic, appearances) {
   const limit = Math.max(12, retained.length);
   const positions = new Map(ranked.map((id, index) => [id, index]));
+  const position = id => positions.get(id) ?? Infinity;
   const weakest = retained.filter(id => automatic.has(id)).reduce((worst, id) =>
-    worst === null || positions.get(id) > positions.get(worst) ? id : worst, null);
-  const challenger = ranked.find(id => !retained.includes(id));
+    worst === null || position(id) > position(worst) ? id : worst, null);
+  const challenger = ranked.find(id => !retained.includes(id) && (appearances.get(id) ?? 0) < 3);
   const replace = retained.length >= limit && weakest && challenger &&
-    positions.get(challenger) < positions.get(weakest) && (appearances.get(challenger) ?? 0) < 3;
+    position(challenger) < position(weakest);
   const candidates = replace ? retained.map(id => id === weakest ? challenger : id) : retained;
   const ids = [...candidates, ...selectEditorialIds(ranked.filter(id => !candidates.includes(id)), appearances, limit - candidates.length)];
   return { ids, automaticPlacementIds: ids.filter(id => automatic.has(id) || !retained.includes(id)) };
