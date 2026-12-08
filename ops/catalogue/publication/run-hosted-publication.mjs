@@ -8,7 +8,7 @@ import { createRenewalStager, nextRenewalWindow, prepareRecurringRenewal, renewa
 import { enqueueHostedPublication } from "./prepare-hosted-publication.mjs";
 import { createPublicationWriteBudget } from "./publication-write-budget.mjs";
 import { migrationDigest } from "./reconcile-current-data.mjs";
-import { createScopedRenewalCloudflare, verifyScopedRenewal } from "./renew-scoped-publication.mjs";
+import { createScopedRenewalCloudflare, recurringRenewalLeadMs, verifyScopedRenewal } from "./renew-scoped-publication.mjs";
 import { collectSteamActivity, readSteamActivityCohort } from "./regenerate-steam-activity.mjs";
 import { collectRegenerationEvidence } from "./regenerate-provider-evidence.mjs";
 import { initialRenewalWindow, prepareInitialHostedRenewal } from "./bootstrap-hosted-renewal.mjs";
@@ -753,7 +753,7 @@ async function run(env, allowPreparation = true) {
         ]);
         assert.ok(await verifyComparisonFields(successor.generation), 'Accepted release comparison does not match its certificate and fields');
         assert.equal(await cloud.readDeployment(), worker, "The accepted Worker changed during verification");
-        const renewalStart = successor.expiresAt - 90 * 60_000;
+        const renewalStart = successor.expiresAt - recurringRenewalLeadMs;
         const renewal = nextRenewalWindow(candidate, renewalStart);
         return { outcome: "accepted-release-verified", generation: successor.generation, workerVersion: worker,
           routingVersion, accountWrites: budget.rowsWritten, expiryOnlyRenewalEnabled: env.CATALOGUE_AUTO_RENEWAL === "true",
