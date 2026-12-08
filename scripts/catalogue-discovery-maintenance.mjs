@@ -134,19 +134,24 @@ try {
               console.warn('::warning title=Supplemental discovery deferred::Upcoming qualification continues.');
             }
           }
-          proposal = await prepareCatalogueDiscovery(sql, snapshot, supplemental);
+          proposal = await prepareCatalogueDiscovery(sql, snapshot, supplemental, {
+            slot: process.env.AUTOMATIC_SLOT,
+            prioritySlug: process.env.CATALOGUE_DISCOVERY_PRIORITY_SLUG,
+          });
         } catch {
           console.warn('::warning title=Catalogue discovery deferred::The prior candidate review remains in place.');
         }
       } : undefined);
       let qualifiedIdentity;
       let identityQualification;
+      let attemptedCandidate;
       if (process.env.CATALOGUE_HOSTED_DISCOVERY_ENRICH_ENABLED === 'true') {
         const priority = process.env.CATALOGUE_DISCOVERY_PRIORITY_SLUG;
         const current = pickNewIdentityCandidate(proposal, priority);
         const candidate = priority && current?.slug !== priority ? await readRecentDiscoveryCandidate(sql, priority) ?? current : current;
         identityQualification = candidate ? 'deferred' : 'no-current-candidate';
         if (candidate) {
+          attemptedCandidate = candidate;
           const checked = await prepareHostedDiscoveryIdentity(sql, candidate);
           if (checked?.state === 'qualified-private-proposal') {
             qualifiedIdentity = checked;
@@ -162,6 +167,8 @@ try {
           proposal_status: proposal ? 'persisted' : 'deferred', proposed_games: proposal?.candidates.length ?? 0,
             ...(proposal && { discovery_proposal: proposal, supplemental_proposals: proposal.candidates.filter(row => row.supplemental).length }),
             ...(identityQualification && { identity_qualification: identityQualification }),
+            ...(attemptedCandidate && { identity_attempt: { slug: attemptedCandidate.slug,
+              providerId: attemptedCandidate.providerId, lane: attemptedCandidate.supplemental ? 'supplemental' : 'upcoming' } }),
           ...(qualifiedIdentity && { qualified_identity: qualifiedIdentity }),
         }) }, strict: true });
     } else if (mode === 'deep' && process.env.DISCOVERY_PROVIDER === 'igdb') {

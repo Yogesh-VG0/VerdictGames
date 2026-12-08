@@ -5,6 +5,7 @@ import { pickNewIdentityCandidate, prepareHostedDiscoveryIdentity, prepareIdenti
 import { getProvider, providerBudgets } from "./maintenance-provider-budget.mjs";
 import { RawgRequestError } from "./rawg-client.mjs";
 import { isPublicContentAllowed, isPublicRawgContentAllowed } from "../../src/lib/utils/public-safety.mjs";
+import { discoveryCandidateWindow, prepareCatalogueDiscovery } from "./discovery-snapshot.mjs";
 
 const candidate = { slug: "fixture-new-game", title: "Fixture New Game", providerId: 1, releaseDate: "2026-12-03" };
 const record = { slug: candidate.slug, title: candidate.title, rawg_id: 1, steam_app_id: 2,
@@ -91,6 +92,62 @@ test("successive hosted slots give every current proposal a bounded qualificatio
   assert.deepEqual(slots, [candidate, ...others]);
   const proposal = { state: "awaiting-identity-review", sourceFetchedAt: new Date(window).toISOString(), candidates };
   assert.equal(pickNewIdentityCandidate(proposal, candidate.slug, window + 1_000), candidate);
+});
+
+function upcomingGame(id) {
+  return { id, name: `Fixture Game ${id}`, slug: `fixture-game-${id}`, tba: false, released: "2027-01-01",
+    added: 100, ratings_count: 0, rating: 0, genres: [], tags: [], platforms: [] };
+}
+
+test("candidate windows scan the full upcoming feed and retain the pinned identity and supplemental lane", () => {
+  const upcoming = Array.from({ length: 550 }, (_, index) => upcomingGame(index + 1));
+  const supplemental = Array.from({ length: 24 }, (_, index) => upcomingGame(1001 + index));
+  const seen = new Set();
+  for (let slot = 0; slot < 6; slot++) {
+    const { rows, windowIndex, windowCount } = discoveryCandidateWindow(upcoming, supplemental, slot, "fixture-game-550");
+    assert.equal(windowIndex, slot);
+    assert.equal(windowCount, 6);
+    assert.equal(rows[0].id, 550);
+    assert.ok(rows.length <= 120);
+    assert.equal(rows.filter(row => row.supplemental).length, 24);
+    rows.slice(1).filter(row => !row.supplemental).forEach(row => seen.add(row.id));
+  }
+  assert.equal(seen.size, 550);
+});
+
+test("bounded receipts move past existing identities, reserved aliases and the first twelve missing games", async () => {
+  const upcoming = Array.from({ length: 200 }, (_, index) => upcomingGame(index + 1));
+  const snapshot = { complete: true, count: upcoming.length, results: upcoming };
+  const slotDuration = 6 * 60 * 60_000;
+  const attempts = [];
+  for (let turn = 0; turn < 20; turn++) {
+    const slot = new Date(turn * 3 * slotDuration).toISOString();
+    const sql = { async begin(mode, work) {
+      assert.equal(mode, "read only");
+      const query = async (fragments, ...args) => {
+        const statement = fragments.join("?").trim();
+        if (statement.startsWith("SET LOCAL")) return [];
+        if (statement.startsWith("SELECT DISTINCT rawg_id")) {
+          assert.equal(args[0].length, 95);
+          return [{ rawg_id: 1 }];
+        }
+        if (statement.startsWith("SELECT slug FROM public.games")) {
+          assert.match(statement, /catalogue_mutation.slug_owner/);
+          return [{ slug: "fixture-game-2" }];
+        }
+        assert.match(statement, /discovery:rawg:upcoming:v1/);
+        return [{ source_fetched_at: slot }];
+      };
+      query.json = value => value;
+      return work(query);
+    } };
+    const proposal = await prepareCatalogueDiscovery(sql, snapshot, [], { slot });
+    assert.equal(proposal.windowIndex, 0);
+    assert.equal(proposal.candidates.length, 12);
+    assert.ok(proposal.candidates.every(row => row.providerId > 2));
+    attempts.push(pickNewIdentityCandidate(proposal, undefined, Date.parse(slot) + 1000).providerId);
+  }
+  assert.deepEqual(attempts, Array.from({ length: 20 }, (_, index) => index + 3));
 });
 
 test("the upcoming slot spends two RAWG requests and one Steam request on a private identity", async () => {

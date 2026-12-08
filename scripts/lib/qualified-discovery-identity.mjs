@@ -133,6 +133,9 @@ export function pickNewIdentityCandidate(proposal, prioritySlug, now = Date.now(
   // The scheduler can verify one Steam identity per six-hour slot. Rotate
   // the current cohort so a repeat rejection cannot block every other entry.
   const slot = Math.floor(observedAt / discoverySlotMs);
+  if (Number.isSafeInteger(proposal.qualificationTurn) && proposal.qualificationTurn >= 0) {
+    return eligible.find(candidate => candidate.slug === prioritySlug) ?? eligible[0];
+  }
   const supplemental = eligible.filter(candidate => candidate.supplemental === true);
   const cohort = supplemental.length ? supplemental : eligible;
   return eligible.find(candidate => candidate.slug === prioritySlug) ?? cohort[slot % cohort.length];
