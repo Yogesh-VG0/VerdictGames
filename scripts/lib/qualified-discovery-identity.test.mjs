@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { pickNewIdentityCandidate, prepareHostedDiscoveryIdentity, prepareIdentityEvidence, prepareIgdbStorefrontIdentity,
+import { pickIgdbStorefrontCandidate, pickNewIdentityCandidate, prepareHostedDiscoveryIdentity, prepareIdentityEvidence, prepareIgdbStorefrontIdentity,
   readRecentDiscoveryCandidate } from "./qualified-discovery-identity.mjs";
 import { getProvider, providerBudgets } from "./maintenance-provider-budget.mjs";
 import { RawgRequestError } from "./rawg-client.mjs";
@@ -63,6 +63,15 @@ test('an independent IGDB and Steam identity requires the same edition, companie
   assert.equal(await qualify({ ...igdb, websites: [...igdb.websites, { url: 'https://store.steampowered.com/app/3/' }] }, storefront), null);
   assert.equal(await qualify(igdb, storefront, readOnly(true)), null);
   assert.deepEqual(reasons, ['release-date-conflict', 'steam-identity', 'company-evidence', 'igdb-identity', 'source-identity-or-ownership']);
+
+  const alternate = { ...igdb, id: 124, name: 'Another Valid Game', slug: 'another-valid-game',
+    websites: [{ url: 'https://store.steampowered.com/app/6/' }] };
+  const known = { begin: async (mode, work) => {
+    assert.equal(mode, 'read only');
+    return work(async fragments => fragments[0].includes('SELECT') ? [{ provider: 'steam', identity: '6' }] : []);
+  } };
+  assert.equal(await pickIgdbStorefrontCandidate(known, [{ ...igdb, id: 1, screenshots: [] }, alternate, igdb], 3, created), igdb);
+  assert.equal(await pickIgdbStorefrontCandidate(known, [alternate, igdb, { ...igdb, id: 125 }], 3, created), null);
 });
 
 test("qualification reads current canonical, alias and provider ownership before producing a private proof", async () => {
