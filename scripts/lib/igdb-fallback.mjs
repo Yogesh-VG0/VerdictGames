@@ -9,6 +9,18 @@ export async function readIgdbDiscovery(query) {
   return games;
 }
 
+export async function readIgdbStorefrontCohort(query, now) {
+  const second = Math.floor(now / 1000);
+  if (!Number.isSafeInteger(second) || second <= 0) throw new Error('Invalid IGDB discovery time');
+  const first = second - 14 * 86400;
+  const last = second + 45 * 86400;
+  const games = await query('games', `fields ${fields}; where game_type = 0 & cover != null &
+    first_release_date > ${first} & first_release_date < ${last} & websites != null;
+    sort first_release_date asc; limit 40;`);
+  if (!Array.isArray(games) || games.length > 40) throw new Error('Independent storefront discovery returned invalid evidence');
+  return games;
+}
+
 export async function upsertIgdbEssential(sql,game,{allowCreate=false}={}) {
   const record=igdbEssentialRecord(game);if(!record) return {created:0,updated:0,skipped:1};
   return runCatalogueWrite(sql,'igdb-essential',async (tx, register)=>{

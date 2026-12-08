@@ -707,6 +707,7 @@ async function run(env, allowPreparation = true) {
         const result = await prepareHostedDiscovery({ current: candidate, control, catalogue, cloud, ledger, config,
           source: discoverySql, quota, hold, key: staticKey, routingVersion, browser, controlsSha256: controls.sha256,
           readToken, writeToken: env.CATALOGUE_PUBLISHER_WORKER_WRITE_TOKEN?.trim(), apply, recoverOnly: discoveryRecovery,
+          igdbOperatorSha256: env.CATALOGUE_IGDB_DISCOVERY_OPERATOR_SHA256,
           verifyActive: release => verifyAcceptedRelease({ ...candidate, kind: 'renewal', from: Date.now(),
             active: release, successor: release, source: { ...candidate.source, controlsSha256: controls.sha256 } }, release) });
         if (result.candidate) {

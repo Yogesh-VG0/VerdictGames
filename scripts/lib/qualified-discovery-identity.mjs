@@ -6,19 +6,22 @@ import { selectLandscapeArtwork } from "../../src/lib/utils/artwork-policy.mjs";
 import { slugify } from "../../src/lib/utils/slug-format.mjs";
 import { readQualifiedSteamPortrait } from "./steam-portrait-artwork.mjs";
 import { developerSlug } from "../../ops/catalogue/database/catalogue-d1.mjs";
+import { igdbEssentialRecord } from "../../src/lib/external/igdb-record.mjs";
 
 const slugPattern = /^[a-z0-9-]{1,100}$/;
 const positiveId = value => Number.isSafeInteger(value) && value > 0 && value <= 2_147_483_647;
 const rawgOrigin = "https://api.rawg.io";
 const steamOrigin = "https://store.steampowered.com";
+export const igdbDiscoveryHero = /^https:\/\/images\.igdb\.com\/igdb\/image\/upload\/t_(?:1080p|720p|screenshot_huge|screenshot_big|screenshot_med)\/[a-zA-Z0-9_]{1,128}\.jpg$/;
 const discoverySlotMs = 6 * 60 * 60_000;
 // Steam's own listing confirms this exact edition. RAWG sometimes omits the
 // store URL. A conflicting provider mapping still takes precedence as a veto.
 const reviewedSteam = new Map([["1018059:rayman-legends-retold", 4084710]]);
 
-async function readSteam(appId) {
+async function readSteam(appId, exactStorefront = false) {
   const url = new URL("/api/appdetails", steamOrigin);
-  url.search = new URLSearchParams({ appids: String(appId), filters: "basic,developers,release_date,content_descriptors", cc: "us", l: "english" });
+  const filters = "basic,developers,release_date,content_descriptors" + (exactStorefront ? ",publishers,platforms" : "");
+  url.search = new URLSearchParams({ appids: String(appId), filters, cc: "us", l: "english" });
   const response = await fetch(url, { redirect: "manual", signal: AbortSignal.timeout(6500) });
   if (!response.ok) {
     await response.body?.cancel();
@@ -123,6 +126,11 @@ export async function prepareIdentityEvidence(sql, candidate, record, rawg, stea
 
   const mappings = [["rawg", String(rawg_id)], ["steam", String(steam_app_id)]];
   if (positiveId(igdb_id)) mappings.push(["igdb", String(igdb_id)]);
+  return sealUnclaimedIdentity(sql, record, mappings);
+}
+
+async function sealUnclaimedIdentity(sql, record, mappings) {
+  const { slug, rawg_id, steam_app_id, igdb_id } = record;
   const fresh = await sql.begin("read only", async tx => {
     await tx`SET LOCAL lock_timeout='250ms'`;
     await tx`SET LOCAL statement_timeout='1500ms'`;
@@ -143,6 +151,66 @@ export async function prepareIdentityEvidence(sql, candidate, record, rawg, stea
   if (Buffer.byteLength(body) > 24_000) return null;
   return { state: "qualified-private-proposal", observedAt: new Date().toISOString(),
     digest: createHash("sha256").update(body).digest("hex"), mappings, record };
+}
+
+// IGDB supplies the edition and its storefront link. Steam must independently
+// confirm that exact app before the private proposal enters the publish queue.
+export async function prepareIgdbStorefrontIdentity(sql, game, {
+  readStore = readSteam, hasCapacity = hasOptionalMaintenanceFetchCapacity, now = new Date(), onDeferred = () => {},
+} = {}) {
+  const defer = reason => { onDeferred(reason); return null; };
+  const metadata = igdbEssentialRecord(game, now);
+  if (!metadata || !(game.game_type === 0 || game.game_type?.id === 0)) return defer('igdb-identity');
+  const slug = slugify(metadata.title);
+  const stores = new Set((game?.websites ?? []).map(site => steamIdentity(site?.url)).filter(positiveId));
+  const [appId] = stores;
+  if (!positiveId(metadata.igdb_id) || !slugPattern.test(slug) || metadata.title.length > 160 ||
+      !['upcoming', 'released'].includes(metadata.release_status) || !metadata.platforms.includes('PC') ||
+      !developerSlug(metadata.developer) || !metadata.publisher || !igdbDiscoveryHero.test(metadata.header_image) || !metadata.cover_image ||
+      stores.size !== 1 || metadata.steam_app_id !== appId) return defer('igdb-identity');
+  if (!hasCapacity(steamOrigin, 1)) return defer('provider-budget');
+  const steam = await readStore(appId, true);
+  if (steam?.steam_appid !== appId || steam.type !== 'game' || steam.platforms?.windows !== true ||
+      slugify(steam.name ?? '') !== slug || !Array.isArray(steam.content_descriptors?.ids) ||
+      hasSteamAdultOnlyDescriptor(steam, appId)) return defer('steam-identity');
+  if (!labels(steam.developers, name => ({ name })).some(name => slugify(name) === slugify(metadata.developer)) ||
+      !labels(steam.publishers, name => ({ name })).some(name => slugify(name) === slugify(metadata.publisher))) {
+    return defer('company-evidence');
+  }
+  const release = steam.release_date;
+  const steamDay = /^[A-Za-z]{3}\s+\d{1,2},\s+\d{4}$/.test(release?.date ?? '') ? new Date(release.date + ' UTC') : null;
+  if (!steamDay || !Number.isFinite(+steamDay) || steamDay.toISOString().slice(0, 10) !== metadata.release_date ||
+      release.coming_soon !== (metadata.release_status === 'upcoming')) return defer('release-date-conflict');
+  const record = { slug, title: metadata.title, rawg_id: null, igdb_id: metadata.igdb_id, steam_app_id: appId,
+    steam_url: metadata.steam_url, release_date: metadata.release_date, release_status: metadata.release_status,
+    is_free: typeof steam.is_free === 'boolean' ? steam.is_free : null, developer: metadata.developer,
+    publisher: metadata.publisher, header_image: metadata.header_image, cover_image: metadata.cover_image,
+    description: metadata.description.slice(0, 4000), tags: metadata.tags.slice(0, 16),
+    genres: metadata.genres.slice(0, 16), platforms: metadata.platforms };
+  if (!isPublicContentAllowed(record)) return defer('public-eligibility');
+  const mappings = [['igdb', String(record.igdb_id)], ['steam', String(appId)]];
+  return (await sealUnclaimedIdentity(sql, record, mappings)) ?? defer('source-identity-or-ownership');
+}
+
+export async function pickIgdbStorefrontCandidate(sql, games, turn) {
+  const eligible = new Map();
+  for (const game of games) {
+    if (!positiveId(game?.id) || typeof game.name !== 'string' || !Array.isArray(game.websites) ||
+        !game.websites.some(site => positiveId(steamIdentity(site?.url)))) continue;
+    eligible.set(game.id, game);
+  }
+  if (!eligible.size) return null;
+  const known = await sql.begin('read only', async tx => {
+    await tx`SET LOCAL lock_timeout='250ms'`;
+    await tx`SET LOCAL statement_timeout='1500ms'`;
+    await tx`SET LOCAL transaction_timeout='4500ms'`;
+    return tx`SELECT igdb_id AS id FROM public.games WHERE igdb_id=ANY(${[...eligible.keys()]}::integer[])
+      UNION SELECT source_game_id::integer AS id FROM public.game_sources
+      WHERE source_name='igdb' AND source_game_id=ANY(${[...eligible.keys()].map(String)}::text[])`;
+  });
+  for (const row of known) eligible.delete(Number(row.id));
+  const pending = [...eligible.values()].sort((a, b) => a.id - b.id);
+  return pending[Math.floor(turn / 2) % pending.length] ?? null;
 }
 
 export function pickNewIdentityCandidate(proposal, prioritySlug, now = Date.now()) {

@@ -1,13 +1,15 @@
 import { connectDb, closeDb } from './lib/db-connect.mjs';
 import { acquireLock, releaseLock, startRun, finishRun, isInfrastructureDbError } from './lib/scheduler-logger.mjs';
 import { refreshCommunitySnapshots, refreshDiscoverySnapshot, prepareCatalogueDiscovery } from './lib/discovery-snapshot.mjs';
-import { discoverIgdbDirect, ingestGameDirect } from './lib/ingest-pipeline.mjs';
+import { discoverIgdbDirect, ingestGameDirect, queryIgdbDirect } from './lib/ingest-pipeline.mjs';
+import { readIgdbStorefrontCohort } from './lib/igdb-fallback.mjs';
 import { rawgFetchJson } from './lib/rawg-client.mjs';
 import { selectEssentialDiscoveryGames } from './lib/essential-discovery.mjs';
 import { isPublicRawgContentAllowed } from '../src/lib/utils/public-safety.mjs';
 import { slugify } from '../src/lib/utils/slug-format.mjs';
 import { hasOptionalMaintenanceFetchCapacity } from './lib/maintenance-provider-budget.mjs';
-import { pickNewIdentityCandidate, prepareHostedDiscoveryIdentity, readRecentDiscoveryCandidate } from './lib/qualified-discovery-identity.mjs';
+import { pickIgdbStorefrontCandidate, pickNewIdentityCandidate, prepareHostedDiscoveryIdentity, prepareIgdbStorefrontIdentity,
+  readRecentDiscoveryCandidate } from './lib/qualified-discovery-identity.mjs';
 
 const mode = process.argv[2];
 const jobs = { upcoming: 'refresh-upcoming-snapshot', popular: 'discover-steam-popular', deep: 'discover-games-deep' };
@@ -123,8 +125,13 @@ try {
     run = await startRun(sql, job);
     if (mode === 'upcoming') {
       const stageDiscovery = process.env.CATALOGUE_HOSTED_DISCOVERY_CANDIDATES === 'true';
+      const independentDiscovery = stageDiscovery && process.env.CATALOGUE_HOSTED_DISCOVERY_ENRICH_ENABLED === 'true' &&
+        process.env.CATALOGUE_HOSTED_DISCOVERY_IGDB_STOREFRONT === 'true';
+      const igdbOnly = independentDiscovery && process.env.DISCOVERY_PROVIDER === 'igdb';
+      const scheduledAt = Date.parse(process.env.AUTOMATIC_SLOT);
+      const turn = Math.floor((Number.isFinite(scheduledAt) ? scheduledAt : Date.now()) / 21_600_000);
       let proposal;
-      const count = await refreshDiscoverySnapshot(sql, stageDiscovery ? async snapshot => {
+      const count = igdbOnly ? 0 : await refreshDiscoverySnapshot(sql, stageDiscovery ? async snapshot => {
         try {
           let supplemental = [];
           if (process.env.CATALOGUE_HOSTED_DISCOVERY_ROTATION === 'true') {
@@ -145,9 +152,30 @@ try {
       let qualifiedIdentity;
       let identityQualification;
       const identityAttempts = [];
-      if (process.env.CATALOGUE_HOSTED_DISCOVERY_ENRICH_ENABLED === 'true') {
-        const slot = Date.parse(process.env.AUTOMATIC_SLOT);
-        const priority = Number.isFinite(slot) && Math.floor(slot / 21_600_000) % 2 === 0
+      if (independentDiscovery && (igdbOnly || turn % 2 === 1)) {
+        const attempt = { lane: 'igdb-storefront' };
+        identityAttempts.push(attempt);
+        identityQualification = 'deferred';
+        try {
+          if (!hasOptionalMaintenanceFetchCapacity('https://api.igdb.com', 2) ||
+              !hasOptionalMaintenanceFetchCapacity('https://store.steampowered.com', 1)) attempt.reason = 'provider-budget';
+          else {
+            const cohort = await readIgdbStorefrontCohort(queryIgdbDirect, Date.now());
+            const candidate = await pickIgdbStorefrontCandidate(sql, cohort, turn);
+            if (candidate) {
+              attempt.providerId = candidate.id;
+              attempt.slug = slugify(candidate.name);
+              qualifiedIdentity = await prepareIgdbStorefrontIdentity(sql, candidate, { onDeferred: reason => { attempt.reason = reason; } });
+              if (qualifiedIdentity) identityQualification = 'qualified';
+            } else attempt.reason = 'no-current-candidate';
+          }
+        } catch (error) {
+          if (isInfrastructureDbError(error)) throw error;
+          attempt.reason = 'provider-unavailable';
+        }
+      }
+      if (!qualifiedIdentity && !igdbOnly && process.env.CATALOGUE_HOSTED_DISCOVERY_ENRICH_ENABLED === 'true') {
+        const priority = Number.isFinite(scheduledAt) && turn % 2 === 0
           ? process.env.CATALOGUE_DISCOVERY_PRIORITY_SLUG : undefined;
         const current = pickNewIdentityCandidate(proposal, priority);
         const first = priority && current?.slug !== priority ? await readRecentDiscoveryCandidate(sql, priority) ?? current : current;
@@ -174,11 +202,14 @@ try {
           if (['provider-unavailable', 'provider-budget'].includes(attempt.reason)) break;
         }
       }
-      const rankings = process.env.CATALOGUE_HOSTED_COMMUNITY_RANKINGS === 'true' ? await refreshCommunitySnapshots(sql, true) : [];
+      const rankings = !igdbOnly && process.env.CATALOGUE_HOSTED_COMMUNITY_RANKINGS === 'true' ? await refreshCommunitySnapshots(sql, true) : [];
       const published = rankings.filter(result => result.ok);
       await finishRun(sql, run.id, { rows_scanned: count + published.reduce((sum, result) => sum + result.rows, 0),
-        rows_updated: 1 + published.length,
-        metadata: { snapshot_rows: count, community_rankings: rankings, ...(stageDiscovery && {
+        rows_updated: Number(!igdbOnly) + published.length, ...(igdbOnly && !qualifiedIdentity && {
+          outcome: 'deferred', error_message: 'RAWG unavailable and no independent storefront identity qualified',
+        }),
+        metadata: { snapshot_rows: count, snapshot_outcome: igdbOnly ? 'rawg-deferred' : 'published',
+          community_rankings: rankings, ...(stageDiscovery && {
           proposal_status: proposal ? 'persisted' : 'deferred', proposed_games: proposal?.candidates.length ?? 0,
             ...(proposal && { discovery_proposal: proposal, supplemental_proposals: proposal.candidates.filter(row => row.supplemental).length }),
             ...(identityQualification && { identity_qualification: identityQualification }),
