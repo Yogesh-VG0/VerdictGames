@@ -43,14 +43,15 @@ const reviewedPaidApps = new Map([
   ['rising-storm-2-vietnam', [418460, 9753, '9c2df042-4cc5-4a0e-af4c-7523046f054b']],
   ['snapshot', [204220, 19601, 'de37a457-5e50-42de-b88b-959627c06a5a']],
 ]);
-export const reviewedPaidIds = [...reviewedPaidApps.values()].map(([, , id]) => id).concat('6c5af75f-ed1f-443e-9984-0627cad5849d');
+const groundedId = '6c5af75f-ed1f-443e-9984-0627cad5849d';
+export const reviewedPaidIds = [...reviewedPaidApps.values()].map(([, , id]) => id);
 // These exact base-game storefronts still require a purchase. The stored
 // entitlement can be true for an old temporary promotion.
 const reviewedExpiredFreeOffers = new Map([
   ['ark-survival-evolved', [346110, '73008421-0154-4f24-93f4-20aa9b09662b']],
   ['arc-raiders', [1808500, '47532645-a196-4a69-b1ef-d252d0d59285']],
 ]);
-export const reviewedExpiredFreeIds = [...reviewedExpiredFreeOffers.values()].map(([, id]) => id);
+export const reviewedExpiredFreeIds = [...reviewedExpiredFreeOffers.values()].map(([, id]) => id).concat(groundedId);
 const reviewedFreeApps = new Map([
   ['clash-of-clans', [1448, 5589, '50627c5e-72b1-403f-86ec-a92f62cb3201']],
   ['clash-royale', [415, 15707, '770fddbf-d17a-40de-bec1-1ae7e68842f9']],
@@ -140,7 +141,7 @@ export function reviewedGameMetadata(row) {
   // The Steam app is a paid base game. GX/legacy promotional pricing can
   // still appear as a dated offer without becoming permanent monetization.
   // https://store.steampowered.com/app/962130/Grounded/
-  if (row.id === '6c5af75f-ed1f-443e-9984-0627cad5849d' && row.slug === 'grounded' &&
+  if (row.id === groundedId && row.slug === 'grounded' &&
     row.steam_app_id === 962130 && row.monetization === 'Free') {
     return { is_free: false, monetization: 'Paid' };
   }
