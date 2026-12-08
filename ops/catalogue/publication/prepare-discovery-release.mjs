@@ -54,7 +54,8 @@ export function prepareDiscoveryRelease({ active, source, indexes, prior, render
   const d1 = indexes.digest;
   const staticSha256 = migrationDigest(hashes);
   const sourceDigest = migrationDigest({ previous: active.projectionSha256, discovery: source, indexes: d1 });
-  const discovery = { runId: source.runId, gameId: id, slug, sourceDigest, proposalDigest: source.proposalDigest, indexes };
+  const discovery = { runId: source.runId, gameId: id, slug, sourceDigest, proposalDigest: source.proposalDigest, indexes,
+    ...(source.provider && { provider: source.provider, operatorSha256: source.operatorSha256 }) };
   const manifest = { sourceDigest, epoch: state.epoch, expiresAt: active.expiresAt,
     tombstonesSha256: migrationDigest([...state.denied].sort()),
     artifacts: { d1, static: staticSha256, vercel: migrationDigest(active.routingVersion) }, discovery };
@@ -98,18 +99,36 @@ export function verifyDiscoveryPlan(candidate) {
   const index = discovery?.indexes;
   const { successor } = candidate;
   assert.ok(uuid.test(discovery?.runId ?? '') && uuid.test(discovery?.gameId ?? '') && sha.test(discovery?.proposalDigest ?? '') &&
+    (discovery.provider === undefined || discovery.provider === 'igdb' && sha.test(discovery.operatorSha256 ?? '')) &&
     discovery.sourceDigest === successor.projectionSha256 && index?.digest === artifacts.d1 && index.game[0] === discovery.gameId &&
     index.game[1] === discovery.slug && candidate.canaries.visible.includes('/game/' + discovery.slug) &&
     !candidate.denied.includes(discovery.gameId), 'The discovery plan is outside its signed identity and public routes');
   return discovery;
 }
 
+export async function readIgdbDiscoveryOperator(tx) {
+  const [row] = await tx`SELECT pg_get_functiondef(p.oid) AS definition,pg_get_userbyid(p.proowner) AS owner,
+    p.prosecdef AS restricted,p.proconfig AS settings,p.proacl::text AS grants,
+    has_function_privilege('postgres',p.oid,'EXECUTE') AS operator,
+    has_function_privilege('anon',p.oid,'EXECUTE') OR has_function_privilege('authenticated',p.oid,'EXECUTE')
+      OR has_function_privilege('service_role',p.oid,'EXECUTE') AS api
+    FROM pg_proc p WHERE p.oid=to_regprocedure('catalogue_mutation.materialize_igdb_discovery_identity(uuid,uuid,text)')`;
+  return row?.owner === 'catalogue_discovery_materializer' && row.restricted && row.operator && !row.api
+    ? migrationDigest(row) : null;
+}
+
 export async function materializeDiscoverySource(sql, candidate) {
   const discovery = verifyDiscoveryPlan(candidate);
   return sql.begin(async tx => {
     await tx.unsafe("SET LOCAL lock_timeout='250ms'; SET LOCAL statement_timeout='1500ms'; SET LOCAL transaction_timeout='4500ms'").simple();
-    const [proof] = await tx`SELECT catalogue_mutation.materialize_discovery_identity(${discovery.runId}::uuid,
-      ${discovery.gameId}::uuid, ${candidate.successor.generation}) AS receipt`;
+    if (discovery.provider === 'igdb') {
+      assert.equal(await readIgdbDiscoveryOperator(tx), discovery.operatorSha256, 'The IGDB discovery operator changed before source staging');
+    }
+    const [proof] = discovery.provider === 'igdb'
+      ? await tx`SELECT catalogue_mutation.materialize_igdb_discovery_identity(${discovery.runId}::uuid,
+        ${discovery.gameId}::uuid, ${candidate.successor.generation}) AS receipt`
+      : await tx`SELECT catalogue_mutation.materialize_discovery_identity(${discovery.runId}::uuid,
+        ${discovery.gameId}::uuid, ${candidate.successor.generation}) AS receipt`;
     const receipt = proof?.receipt;
     assert.ok(receipt?.run_id === discovery.runId && receipt.game_id === discovery.gameId && receipt.slug === discovery.slug &&
       receipt.proposal_digest === discovery.proposalDigest && receipt.generation === candidate.successor.generation,
