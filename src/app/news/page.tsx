@@ -95,13 +95,14 @@ export default function NewsPage() {
       {/* Publisher filter chips */}
       {publishers.length > 1 && (
         <div className="space-y-2">
-          <label className="text-[10px] uppercase tracking-wider text-tertiary font-medium flex items-center gap-1.5">
+          <p id="news-source-label" className="text-[10px] uppercase tracking-wider text-tertiary font-medium flex items-center gap-1.5">
             <Filter className="w-3 h-3" />
             Source
-          </label>
-          <div className="flex gap-2 overflow-x-auto scrollbar-hide pb-1 -mx-4 px-4 sm:mx-0 sm:px-0">
+          </p>
+          <div role="group" aria-labelledby="news-source-label" className="flex gap-2 overflow-x-auto scrollbar-hide pb-1 -mx-4 px-4 sm:mx-0 sm:px-0">
             <button
               onClick={() => setSelectedPublisher("All")}
+              aria-pressed={selectedPublisher === "All"}
               className={cn(
                 "px-3 py-1.5 rounded-lg text-xs font-medium whitespace-nowrap transition-all",
                 selectedPublisher === "All"
@@ -115,6 +116,7 @@ export default function NewsPage() {
               <button
                 key={p}
                 onClick={() => setSelectedPublisher(p)}
+                aria-pressed={selectedPublisher === p}
                 className={cn(
                   "px-3 py-1.5 rounded-lg text-xs font-medium whitespace-nowrap transition-all",
                   selectedPublisher === p
