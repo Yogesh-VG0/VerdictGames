@@ -22,6 +22,14 @@ export function nextRenewalWindow(candidate, now = Date.now()) {
   return { from, until, expiresAt: expiresAt + week };
 }
 
+export function renewalOnlyAction(candidate, id, receipt, now = Date.now()) {
+  if (candidate.kind === 'renewal') {
+    return now >= candidate.from && now < candidate.until ? 'activate' : null;
+  }
+  return receipt?.target === candidate.successor.workerVersion && receipt.candidate_sha256 === id &&
+    receipt.accepted_utc && nextRenewalWindow(candidate, now) ? 'prepare' : null;
+}
+
 export function extendScopedWorkerExpiry(source, previous, expiresAt) {
   const [marker, ...extra] = source.matchAll(expiryMarker);
   assert.ok(marker && extra.length === 0 && Number(marker[1]) === previous && expiresAt > previous,
