@@ -153,21 +153,28 @@ async function sealUnclaimedIdentity(sql, record, mappings) {
     digest: createHash("sha256").update(body).digest("hex"), mappings, record };
 }
 
+function igdbStorefrontIdentity(game, now) {
+  const metadata = igdbEssentialRecord(game, now);
+  if (!metadata || !(game.game_type === 0 || game.game_type?.id === 0)) return null;
+  const slug = slugify(metadata.title);
+  const stores = new Set((game?.websites ?? []).map(site => steamIdentity(site?.url)).filter(positiveId));
+  const [appId] = stores;
+  if (!positiveId(metadata.igdb_id) || !slugPattern.test(slug) || metadata.title.length > 160 ||
+      !['upcoming', 'released'].includes(metadata.release_status) || !metadata.release_date || !metadata.platforms.includes('PC') ||
+      !developerSlug(metadata.developer) || !metadata.publisher || !igdbDiscoveryHero.test(metadata.header_image) || !metadata.cover_image ||
+      stores.size !== 1 || metadata.steam_app_id !== appId) return null;
+  return { metadata, slug, appId };
+}
+
 // IGDB supplies the edition and its storefront link. Steam must independently
 // confirm that exact app before the private proposal enters the publish queue.
 export async function prepareIgdbStorefrontIdentity(sql, game, {
   readStore = readSteam, hasCapacity = hasOptionalMaintenanceFetchCapacity, now = new Date(), onDeferred = () => {},
 } = {}) {
   const defer = reason => { onDeferred(reason); return null; };
-  const metadata = igdbEssentialRecord(game, now);
-  if (!metadata || !(game.game_type === 0 || game.game_type?.id === 0)) return defer('igdb-identity');
-  const slug = slugify(metadata.title);
-  const stores = new Set((game?.websites ?? []).map(site => steamIdentity(site?.url)).filter(positiveId));
-  const [appId] = stores;
-  if (!positiveId(metadata.igdb_id) || !slugPattern.test(slug) || metadata.title.length > 160 ||
-      !['upcoming', 'released'].includes(metadata.release_status) || !metadata.platforms.includes('PC') ||
-      !developerSlug(metadata.developer) || !metadata.publisher || !igdbDiscoveryHero.test(metadata.header_image) || !metadata.cover_image ||
-      stores.size !== 1 || metadata.steam_app_id !== appId) return defer('igdb-identity');
+  const identity = igdbStorefrontIdentity(game, now);
+  if (!identity) return defer('igdb-identity');
+  const { metadata, slug, appId } = identity;
   if (!hasCapacity(steamOrigin, 1)) return defer('provider-budget');
   const steam = await readStore(appId, true);
   if (steam?.steam_appid !== appId || steam.type !== 'game' || steam.platforms?.windows !== true ||
@@ -192,25 +199,39 @@ export async function prepareIgdbStorefrontIdentity(sql, game, {
   return (await sealUnclaimedIdentity(sql, record, mappings)) ?? defer('source-identity-or-ownership');
 }
 
-export async function pickIgdbStorefrontCandidate(sql, games, turn) {
+export async function pickIgdbStorefrontCandidate(sql, games, turn, now = new Date()) {
   const eligible = new Map();
   for (const game of games) {
-    if (!positiveId(game?.id) || typeof game.name !== 'string' || !Array.isArray(game.websites) ||
-        !game.websites.some(site => positiveId(steamIdentity(site?.url)))) continue;
-    eligible.set(game.id, game);
+    const identity = igdbStorefrontIdentity(game, now);
+    if (identity) eligible.set(game.id, { game, ...identity });
   }
   if (!eligible.size) return null;
+  const cohort = [...eligible.values()];
+  const duplicates = new Set();
+  const seen = new Set();
+  for (const { appId } of cohort) {
+    if (seen.has(appId)) duplicates.add(appId);
+    seen.add(appId);
+  }
+  const igdbIds = [...eligible.keys()];
+  const appIds = [...new Set(cohort.map(row => row.appId))];
+  const slugs = [...new Set(cohort.map(row => row.slug))];
   const known = await sql.begin('read only', async tx => {
     await tx`SET LOCAL lock_timeout='250ms'`;
     await tx`SET LOCAL statement_timeout='1500ms'`;
     await tx`SET LOCAL transaction_timeout='4500ms'`;
-    return tx`SELECT igdb_id AS id FROM public.games WHERE igdb_id=ANY(${[...eligible.keys()]}::integer[])
-      UNION SELECT source_game_id::integer AS id FROM public.game_sources
-      WHERE source_name='igdb' AND source_game_id=ANY(${[...eligible.keys()].map(String)}::text[])`;
+    return tx`SELECT 'igdb' AS provider,igdb_id::text AS identity FROM public.games WHERE igdb_id=ANY(${igdbIds}::integer[])
+      UNION SELECT 'steam',steam_app_id::text FROM public.games WHERE steam_app_id=ANY(${appIds}::bigint[])
+      UNION SELECT source_name,source_game_id FROM public.game_sources
+      WHERE (source_name='igdb' AND source_game_id=ANY(${igdbIds.map(String)}::text[]))
+        OR (source_name='steam' AND source_game_id=ANY(${appIds.map(String)}::text[]))
+      UNION SELECT 'slug',slug FROM public.games WHERE slug=ANY(${slugs}::text[])
+      UNION SELECT 'slug',slug FROM catalogue_mutation.slug_owner WHERE slug=ANY(${slugs}::text[])`;
   });
-  for (const row of known) eligible.delete(Number(row.id));
-  const pending = [...eligible.values()].sort((a, b) => a.id - b.id);
-  return pending[Math.floor(turn / 2) % pending.length] ?? null;
+  const claimed = new Set(known.map(row => row.provider + ':' + row.identity));
+  const pending = cohort.filter(row => !duplicates.has(row.appId) && !claimed.has('igdb:' + row.game.id) && !claimed.has('steam:' + row.appId) &&
+    !claimed.has('slug:' + row.slug)).sort((a, b) => a.game.id - b.game.id);
+  return pending[Math.floor(turn / 2) % pending.length]?.game ?? null;
 }
 
 export function pickNewIdentityCandidate(proposal, prioritySlug, now = Date.now()) {
