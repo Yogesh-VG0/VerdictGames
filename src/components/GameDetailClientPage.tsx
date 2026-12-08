@@ -1020,7 +1020,7 @@ export default function GameDetailClientPage({
                 {/* Fallback link to Steam */}
                 {hasSystemRequirementsError && !sysReqData &&
                   <PanelRetry label="System requirements" retry={() => void refetchSystemRequirements()} />}
-                {!isSystemRequirementsLoading && !hasSystemRequirementsError && !sysReqData?.requirements?.pc && game.platforms.includes("PC") && game.steamUrl && (
+                {!isSystemRequirementsLoading && !hasSystemRequirementsError && !sysReqData?.requirements?.pc && game.platforms.includes("PC") && game.steamAppId && game.steamUrl && (
                   <a
                     href={`${game.steamUrl}#sysreq_content`}
                     target="_blank"

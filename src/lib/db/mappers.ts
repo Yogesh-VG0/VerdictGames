@@ -48,9 +48,10 @@ const GENERATED_TAG_CLAIMS = new Set([
   'Steep difficulty curve may not appeal to casual players',
   'Can require significant grinding', 'No significant drawbacks reported',
 ]);
+const GENERATED_ACTIVITY_CLAIM = /^(?:Active community with [\d,.\u00a0\u202f ]+ concurrent players|Healthy player count of [\d,.\u00a0\u202f ]+ concurrent)$/;
 
 function sanitizePros(pros: string[], reviewCount: number): string[] {
-  return pros.filter(p => !GENERATED_TAG_CLAIMS.has(p)).map((p) => {
+  return pros.filter(p => !GENERATED_TAG_CLAIMS.has(p) && !GENERATED_ACTIVITY_CLAIM.test(p)).map((p) => {
     p=p.replace(/^Critically acclaimed \((\d+)\/100 critic average\)$/, 'IGDB critic average: $1/100');
     // Fix "from 0K reviews" → use actual count
     if (p.includes("from 0K reviews")) {
