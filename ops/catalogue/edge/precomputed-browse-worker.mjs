@@ -24,10 +24,18 @@ async function publicationProjection(request, env, url) {
   const successor = args.get('successor');
   const expectedCertificate = args.get('certificate');
   const slug = args.get('slug');
+  const peer = args.get('peer');
+  const ids = args.get('ids');
+  const pair = peer !== null || ids !== null;
+  const uuid = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
+  const expectedIds = ids?.split(',') ?? [];
   const reserve = request.method === 'POST';
   const minimum = args.get('minimum');
-  if (args.size !== 5 || ![candidate, active, successor].every(value => digest.test(value ?? '')) ||
+  if (args.size !== (pair ? 7 : 5) || new Set(args.keys()).size !== args.size ||
+      ![candidate, active, successor].every(value => digest.test(value ?? '')) ||
       !/^[a-z0-9-]{1,100}$/.test(slug ?? '') ||
+      (pair && (!/^[a-z0-9-]{1,100}$/.test(peer ?? '') || slug >= peer ||
+        expectedIds.length !== 2 || !expectedIds.every(id => uuid.test(id)) || expectedIds[0] === expectedIds[1])) ||
       (reserve ? !['2', '3'].includes(minimum) : ![active, successor].includes(expectedCertificate))) return fail(400);
   if (!env.READ_ADMISSION || !env.CATALOGUE || !env.VISIBILITY || !env.CATALOGUE_BURST || !env.CATALOGUE_CLIENT_BURST ||
       env.BROWSE_ROLLING !== '1' || env.CATALOGUE_INDEXED_LOOKUPS !== '1') return fail(503);
@@ -37,13 +45,15 @@ async function publicationProjection(request, env, url) {
       env.CATALOGUE_CLIENT_BURST.limit({ key: 'publication-' + (request.headers.get('CF-Connecting-IP') ?? 'unclassified') }),
     ]);
     if (!burst.success || !caller.success) return fail(429);
-    const hash = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(JSON.stringify([active, successor, slug])));
+    const scopeInputs = pair ? [active, successor, slug, peer, ...expectedIds] : [active, successor, slug];
+    const hash = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(JSON.stringify(scopeInputs)));
     const scope = Array.from(new Uint8Array(hash), byte => byte.toString(16).padStart(2, '0')).join('');
     const grant = await requestProjectionAcceptance(env.READ_ADMISSION, reserve ? 'reserve' : 'read', candidate, scope, Number(minimum));
     if (!grant) return fail(503);
     if (reserve) return fail(204);
-    const lookup = { kind: 'compare', g1: slug, g2: slug, expectedCertificate };
+    const lookup = { kind: 'compare', g1: slug, g2: peer ?? slug, expectedCertificate };
     const result = await readCompactLookup(env, lookup, null, grant);
+    if (pair && (result?.data.game1?.id !== expectedIds[0] || result?.data.game2?.id !== expectedIds[1])) return fail(503);
     return result ? leasedReply(JSON.stringify({ success: true, data: result.data }), result.release) : fail(503);
   } catch {
     return fail(503);

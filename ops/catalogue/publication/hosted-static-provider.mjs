@@ -8,7 +8,7 @@ import { planProviderStaticGeneration, providerStaticCandidate, updateStaticIgdb
 import { readBoundedMultipart } from "./hosted-recurring-renewal.mjs";
 import { stageHostedGeneration } from "./stage-hosted-generation.mjs";
 import { publicationSignature } from "./hosted-publication.mjs";
-import { bindMetadataAssets, findProviderMetadata, makeMetadataCandidate, prepareMetadataAssets,
+import { bindMetadataAssets, findProviderMetadata, makeMetadataCandidate, metadataEntries, prepareMetadataAssets,
   renderProviderMetadata, revalidateMetadataCanaries, verifyMetadataReceipt } from "./provider-metadata-generation.mjs";
 
 const sha = /^[a-f0-9]{64}$/;
@@ -249,7 +249,7 @@ async function recoverHostedStaticProvider({ active, activeCheckpoint, current, 
   if (!draft || draft.predecessor !== active.workerVersion || draft.oldAssets !== active.assetSha256 ||
       draft.generation !== binding("PUBLIC_CATALOGUE_GENERATION") || clock() < draft.from) return null;
   if (draft.refresh.kind === 'discovery') return null;
-  if (['rawg-metadata', 'steam-reviews', 'reviewed-presentation'].includes(draft.refresh.kind)) {
+  if (['rawg-metadata', 'steam-reviews', 'steam-metadata-pair', 'reviewed-presentation'].includes(draft.refresh.kind)) {
     if (!source) return null;
     const stagedBase = { ...active, routingVersion: draft.routingVersion };
     const prepared = bindMetadataAssets({ active: stagedBase, baseline: activeCheckpoint.hashes, hashes: checkpoint.hashes,
@@ -288,7 +288,7 @@ async function recoverHostedStaticProvider({ active, activeCheckpoint, current, 
 
 export async function prepareHostedStaticProvider({ current, id, control, catalogue, ledger, hold, cloud, config,
   readToken, writeToken, key, routingVersion, verifyActive, apply, source, browser, steamEnabled, releaseCorrections, portraitSlug,
-  presentationSlug,
+  presentationSlug, steamPairs,
   send = fetch, clock = Date.now }) {
   const now = clock();
   const active = { ...current.successor, routingVersion };
@@ -315,7 +315,7 @@ export async function prepareHostedStaticProvider({ current, id, control, catalo
       generation: recovered.candidate.successor.generation };
   }
   const metadata = source && await findProviderMetadata({
-    db: catalogue, sql: source, active, state, now, steamEnabled, releaseCorrections, portraitSlug, presentationSlug,
+    db: catalogue, sql: source, active, state, now, steamEnabled, steamPairs, releaseCorrections, portraitSlug, presentationSlug,
   });
   if (metadata) {
     await verifyActive(active);
@@ -323,7 +323,7 @@ export async function prepareHostedStaticProvider({ current, id, control, catalo
     const rendered = await renderProviderMetadata(catalogue, metadata, checkpoint, state, browser);
     const prepared = prepareMetadataAssets({ active, refresh: metadata.refresh, baseline: checkpoint, rendered, bundle, state });
     if (!apply) return { outcome: 'static-provider-metadata-verified', change: true, generation: prepared.plan.generation,
-      fields: Object.keys(metadata.refresh.patch) };
+      fields: [...new Set(metadataEntries(metadata.refresh).flatMap(entry => Object.keys(entry.patch)))] };
     const now = clock();
     prepared.updated.draft = { generation: prepared.plan.generation, predecessor: active.workerVersion, oldAssets: active.assetSha256,
       routingVersion, refresh: metadata.refresh, from: now, until: now + stageWindow, bundleSha256: hash(prepared.bundle) };

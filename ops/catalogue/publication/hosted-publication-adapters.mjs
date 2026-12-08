@@ -218,11 +218,16 @@ function noStore(response) {
 
 /** Only visible bytes can still be propagating. An unsafe readback,
  * a changed certificate or an expired window needs reconciliation. */
-export async function readCertifiedComparison({ slug, gameId, certificate, headers }, send = fetch) {
+export async function readCertifiedComparison({ slug, gameId, peer, peerId, certificate, headers }, send = fetch) {
   assert.match(slug ?? '', /^[a-z0-9-]{1,100}$/);
   assert.match(gameId ?? '', uuid);
   assert.match(certificate ?? '', /^[a-f0-9]{64}$/);
-  const query = new URLSearchParams({ g1: slug, g2: slug });
+  if (peer !== undefined) {
+    assert.match(peer, /^[a-z0-9-]{1,100}$/);
+    assert.match(peerId ?? '', uuid);
+    assert.ok(slug < peer && gameId !== peerId, 'Expected an exact ordered publication pair');
+  }
+  const query = new URLSearchParams({ g1: slug, g2: peer ?? slug });
   const response = await send(canonicalOrigin + '/api/compare?' + query, {
     cache: 'no-store', redirect: 'manual', signal: AbortSignal.timeout(6500), headers,
   });
@@ -234,17 +239,25 @@ export async function readCertifiedComparison({ slug, gameId, certificate, heade
   }
   const json = await response.json();
   const { game1, game2 } = json?.data ?? {};
-  return json?.success === true && [game1, game2].every(game => game?.id === gameId && game.slug === slug) ? game1 : null;
+  if (json?.success !== true || game1?.id !== gameId || game1.slug !== slug ||
+      game2?.id !== (peerId ?? gameId) || game2.slug !== (peer ?? slug)) return null;
+  return peer ? [game1, game2] : game1;
 }
 
-export function createPublicationProjectionReservation(origin, proof, candidate, { slug, active, successor }, send = fetch) {
+export function createPublicationProjectionReservation(origin, proof, candidate, { slug, gameId, peer, peerId, active, successor }, send = fetch) {
   const sha = /^[a-f0-9]{64}$/;
   assert.ok(/^https:\/\/[a-z0-9-]+\.[a-z0-9-]+\.workers\.dev$/.test(origin ?? ''),
     'The protected projection origin is unavailable');
   assert.ok(sha.test(proof ?? ''), 'The protected projection credential is unavailable');
   assert.ok([candidate, active, successor].every(value => sha.test(value ?? '')) && /^[a-z0-9-]{1,100}$/.test(slug ?? ''),
     'The signed projection scope is invalid');
-  const endpoint = origin + '/api/internal/publication-projection?' + new URLSearchParams({ candidate, active, successor, slug });
+  if (peer !== undefined) {
+    assert.match(peer, /^[a-z0-9-]{1,100}$/);
+    assert.ok(slug < peer && uuid.test(gameId ?? '') && uuid.test(peerId ?? '') && gameId !== peerId,
+      'The signed publication pair is invalid');
+  }
+  const endpoint = origin + '/api/internal/publication-projection?' + new URLSearchParams({ candidate, active, successor, slug,
+    ...(peer && { peer, ids: [gameId, peerId].join(',') }) });
   return async (minimum = 3) => {
     assert.ok(minimum === 2 || minimum === 3);
     const response = await send(endpoint + '&minimum=' + minimum, {
