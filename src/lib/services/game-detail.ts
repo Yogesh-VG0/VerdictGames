@@ -28,7 +28,7 @@ import type { GameRow } from "@/lib/supabase/types";
 import {isPublicSafeGame,isPublicSafeRawgGame} from '@/lib/utils/publicSafety';
 import type { Game } from "@/lib/types";
 import { normalizePlatforms } from "@/lib/utils/platform";
-import { canRefreshPublishedGameFields, readPublishedGameFields } from "@/lib/services/edge-prepared-browse";
+import { canRefreshPublishedGameFields, readPublishedGameFields, type PublicationProjection } from "@/lib/services/edge-prepared-browse";
 
 export const GAME_DETAIL_REVALIDATE_SECONDS = 3600;
 export const GAME_DETAIL_API_CACHE_CONTROL = `s-maxage=${GAME_DETAIL_REVALIDATE_SECONDS}, stale-while-revalidate=300`;
@@ -330,7 +330,7 @@ async function loadMobileListings(id: string): Promise<MobileStoreListing[]> {
   }
 }
 
-async function projectGameRecord(row: GameRow, includePublishedFields: boolean) {
+async function projectGameRecord(row: GameRow, includePublishedFields: boolean, publication?: PublicationProjection | null) {
   const identity = { title: row.title, igdbId: row.igdb_id };
   const today = new Date().toISOString().slice(0, 10);
   const reviewedTiming = getReviewedReleaseTiming(row.rawg_id, row.release_date, undefined, row.steam_app_id);
@@ -342,7 +342,7 @@ async function projectGameRecord(row: GameRow, includePublishedFields: boolean) 
   // The API can refresh these projections. Page and metadata use only the
   // cacheable row and reviewed local release evidence on their ISR path.
   const [projectedRow, mobileListings, releaseEvidence] = includePublishedFields ? await Promise.all([
-    readPublishedGameFields(row).catch(() => row),
+    publication ? readPublishedGameFields(row, publication) : readPublishedGameFields(row).catch(() => row),
     optionalMobile ? loadMobileListings(row.id) : [],
     needsReleaseEvidence ? readReleaseTimings([identity]).catch(() => undefined) : undefined,
   ]) : [row, [], undefined] as const;
@@ -353,7 +353,8 @@ async function projectGameRecord(row: GameRow, includePublishedFields: boolean) 
     tba: row.release_status === 'tba' || hasEarlyAccessSignal(row) && Boolean(row.release_date && row.release_date <= today),
     evidence,
   });
-  return { game, publishedFields: projectedRow !== row, refreshableFields: refreshableFields || optionalMobile || needsReleaseEvidence };
+  return { game, publishedFields: Boolean(publication) || projectedRow !== row,
+    refreshableFields: refreshableFields || optionalMobile || needsReleaseEvidence };
 }
 
 const coalesceGameRecord = createRelatedReadCoalescer<GameRow | null>();
@@ -423,6 +424,7 @@ async function loadGameDetailUncached(args: {
   slug: string;
   rawgId?: number | null;
   includePublishedFields: boolean;
+  publication?: PublicationProjection | null;
 }): Promise<GameDetailLookupResult> {
   const requestedSlug = args.slug;
   const redirectSlug = Object.hasOwn(GAME_DETAIL_SLUG_REDIRECTS, requestedSlug) ? GAME_DETAIL_SLUG_REDIRECTS[requestedSlug] : null;
@@ -439,7 +441,7 @@ async function loadGameDetailUncached(args: {
 
     if (record) {
       if (!isPublicSafeGame(record)) return restricted;
-      const projection = await projectGameRecord(record, args.includePublishedFields);
+      const projection = await projectGameRecord(record, args.includePublishedFields, args.publication);
       const { game } = projection;
       return {
         status: "ok",
@@ -494,7 +496,7 @@ async function loadGameDetailUncached(args: {
     };
   }
 
-  const projection = await projectGameRecord(record, args.includePublishedFields);
+  const projection = await projectGameRecord(record, args.includePublishedFields, args.publication);
   const { game } = projection;
 
   return {
@@ -512,7 +514,8 @@ async function loadGameDetailUncached(args: {
 // Metadata and the page share one lookup per render, including cache misses.
 const memoizedGameDetail = cache((slug: string, rawgId: number | null | undefined, includePublishedFields: boolean) =>
   loadGameDetailUncached({ slug, rawgId, includePublishedFields }));
-export function loadGameDetail(args: { slug: string; rawgId?: number | null; includePublishedFields?: boolean }) {
+export function loadGameDetail(args: { slug: string; rawgId?: number | null; includePublishedFields?: boolean; publication?: PublicationProjection | null }) {
+  if (args.publication) return loadGameDetailUncached({ ...args, includePublishedFields: true });
   return memoizedGameDetail(args.slug, args.rawgId, args.includePublishedFields ?? true);
 }
 
