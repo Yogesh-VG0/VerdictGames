@@ -65,17 +65,23 @@ export const reviewedPlatformGames = [
   { id: '77f8fd50-f942-4f17-96be-53c15282f4e4', slug: 'hades-ii', app: 1145350,
     previous: ['PC', 'Nintendo Switch'],
     platforms: ['PC', 'macOS', 'PlayStation 5', 'Xbox Series X|S', 'Nintendo Switch', 'Nintendo Switch 2'] },
+  // Square Enix released Game of the YoRHa Edition on PS4 and Steam.
+  // Switch and Xbox use different edition names and SKUs.
+  { id: '0762ef80-12f5-4d10-b7ae-d5f4780d7f56', slug: 'nierautomata-game-of-the-yorha-edition', app: 524220,
+    previous: ['PlayStation 4', 'Xbox Series X|S', 'Xbox One', 'Nintendo Switch', 'PC'],
+    platforms: ['PlayStation 4', 'PC'] },
 ];
 
 /**
- * @param {{id?: string, slug?: string, steam_app_id?: number | null, rawg_id?: number | null, igdb_id?: number | null, release_date?: string | null, description?: string | null, screenshots?: string[] | null, header_image?: string | null, is_featured_manual?: boolean | null, developer?: string | null, monetization?: string | null, is_free?: boolean | null}} row
- * @returns {{developer?: string, description?: string, cover_image?: string, header_image?: string, is_free?: boolean, monetization?: 'Paid'|'Free', platforms?: string[], release_date?: string, steam_app_id?: null, steam_url?: null, reviewed_full_release_month?: string, reviewed_identity_release_date?: string, igdb_id?: null, igdb_url?: null, igdb_rating?: null, igdb_summary?: null, screenshots?: string[], critic_score?: number | null, critic_source_count?: number, confidence?: number, score?: number, verdict_score?: number}}
+ * @param {{id?: string, slug?: string, steam_app_id?: number | null, steam_url?: string | null, rawg_id?: number | null, igdb_id?: number | null, release_date?: string | null, description?: string | null, screenshots?: string[] | null, header_image?: string | null, is_featured_manual?: boolean | null, developer?: string | null, monetization?: string | null, is_free?: boolean | null}} row
+ * @returns {{developer?: string, description?: string, cover_image?: string, header_image?: string, is_free?: boolean, monetization?: 'Paid'|'Free', platforms?: string[], release_date?: string, steam_app_id?: null, steam_url?: string | null, reviewed_full_release_month?: string, reviewed_identity_release_date?: string, igdb_id?: null, igdb_url?: null, igdb_rating?: null, igdb_summary?: null, screenshots?: string[], critic_score?: number | null, critic_source_count?: number, confidence?: number, score?: number, verdict_score?: number}}
  */
 export function reviewedGameMetadata(row) {
   const reviewedIgdb = reviewedIgdbMetadata(row);
   if (Object.keys(reviewedIgdb).length) return reviewedIgdb;
   const platformEvidence = reviewedPlatformGames.find(game => row.id === game.id && row.slug === game.slug && row.steam_app_id === game.app);
-  if (platformEvidence) return { platforms: platformEvidence.platforms };
+  const sharedSteamListing = isLegacySharedSteamListing(row.slug, row.steam_app_id);
+  if (platformEvidence && !sharedSteamListing) return { platforms: platformEvidence.platforms };
   const expiredOffer = reviewedExpiredFreeOffers.get(row.slug);
   if (expiredOffer && row.steam_app_id === expiredOffer[0] && row.id === expiredOffer[1] &&
     (row.monetization === 'Free' || row.monetization === 'Paid')) return { is_free: false, monetization: 'Paid' };
@@ -101,8 +107,14 @@ export function reviewedGameMetadata(row) {
       ...(!row.is_featured_manual && gallery.includes(contaminated) && { screenshots: gallery.filter(url => url !== contaminated) }),
     };
   }
-  if (isLegacySharedSteamListing(row.slug, row.steam_app_id) && row.slug !== 'counter-strike-global-offensive' && row.slug !== 'muse') {
-    return { steam_app_id: null, steam_url: null };
+  if (sharedSteamListing && row.slug !== 'counter-strike-global-offensive' && row.slug !== 'muse') {
+    // The base game's storefront grants the Enhanced Edition and sells the YoRHa edition.
+    // Keep verified store access while distinguishing it from the app used for evidence.
+    const isVerifiedSharedOffer = row.slug === 'metro-exodus-enhanced-edition' || row.slug === 'nierautomata-game-of-the-yorha-edition';
+    const offerUrl = `https://store.steampowered.com/app/${row.steam_app_id}`;
+    const steamUrl = isVerifiedSharedOffer && (row.steam_url === offerUrl || row.steam_url?.startsWith(`${offerUrl}/`))
+      ? row.steam_url : null;
+    return { steam_app_id: null, steam_url: steamUrl, ...(platformEvidence && { platforms: platformEvidence.platforms }) };
   }
   if (row.id === 'f0d0773a-dd03-4ea8-bdeb-a2ccf24b457f' && row.slug === 'zeus-poseidon' &&
     row.rawg_id === 15446 && hasConflictingIgdbIdentity(row.steam_app_id, row.igdb_id)) {

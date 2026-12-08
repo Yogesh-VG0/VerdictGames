@@ -141,6 +141,21 @@ try {
           await trailer.scrollIntoViewIfNeeded();
           await trailer.locator('img').first().waitFor();
           await page.screenshot({ path: `${output}/trailer-${theme}-390.png` });
+          if (theme === 'dark') {
+            const carousel = page.getByRole('region', { name: 'Hades screenshots', exact: true });
+            const thumbnails = carousel.getByRole('tab');
+            const last = await thumbnails.count() - 1;
+            assert.ok(last > 0, 'The fixture has multiple screenshots');
+            await thumbnails.first().focus();
+            for (const [key, index] of [['ArrowRight', 1], ['End', last], ['ArrowRight', 0], ['ArrowLeft', last], ['Home', 0]]) {
+              await page.keyboard.press(key);
+              const selected = thumbnails.nth(index);
+              assert.equal(await selected.evaluate(element => element === document.activeElement), true, `${key} moves thumbnail focus`);
+              assert.equal(await selected.getAttribute('aria-selected'), 'true', `${key} selects the focused screenshot`);
+              assert.equal(await selected.getAttribute('tabindex'), '0', 'The active screenshot is in the tab order');
+              assert.equal(await carousel.getByRole('tabpanel').getAttribute('aria-labelledby'), await selected.getAttribute('id'));
+            }
+          }
         }
         if (name === 'library') {
           const trigger = page.getByRole('button', { name: 'Sign In to Get Started' });
