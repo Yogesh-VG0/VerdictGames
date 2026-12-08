@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
-import { readFileSync, writeFileSync } from 'node:fs';
+import { randomUUID } from 'node:crypto';
+import { readFileSync, writeFileSync, renameSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
+import { setTimeout as pause } from 'node:timers/promises';
 import { migrationDigest } from '../../ops/catalogue/publication/reconcile-current-data.mjs';
 import { fetchSteamReviews } from '../../src/lib/external/steam-reviews-api.mjs';
 import { computeProviderVerdict, getVerdictLabel, validSteamReviewCounts } from '../../src/lib/utils/scoring.ts';
@@ -64,10 +66,10 @@ export function verifyPreparedSteamCorrection(source, prepared, now = Date.now()
   return fields;
 }
 
-async function readSteamIdentity(appId) {
+async function readSteamIdentity(appId, fetcher = fetch) {
   const url = new URL('https://store.steampowered.com/api/appdetails');
   url.search = new URLSearchParams({ appids: String(appId), cc: 'us', l: 'english' });
-  const response = await fetch(url, { redirect: 'error', signal: AbortSignal.timeout(5000) });
+  const response = await fetcher(url, { redirect: 'error', signal: AbortSignal.timeout(5000) });
   if (!response.ok) throw new Error('Steam identity unavailable');
   const item = (await response.json())[appId];
   return item?.success === true ? item.data : null;
@@ -137,13 +139,84 @@ export async function prepareSteamScoreCorrections(rows, { readIdentity = readSt
   return results;
 }
 
+export async function resumeSteamScorePreparation(rows, checkpoint, { save, fetcher = fetch, clock = Date.now,
+  delay = () => pause(700), requestLimit = 48 } = {}) {
+  assert.ok(Array.isArray(rows) && rows.length > 0 && rows.length <= 128 &&
+    new Set(rows.map(row => row.id)).size === rows.length &&
+    rows.every(row => typeof row.source_revision === 'string' && row.source_revision.length > 0),
+  'A resumable cohort needs up to 128 exact current authoritative rows');
+  assert.ok(Number.isInteger(requestLimit) && requestLimit >= 2 && requestLimit <= 48 && typeof save === 'function',
+    'Invalid Steam preparation budget');
+  const cohortSha256 = migrationDigest(rows);
+  const journal = checkpoint ?? { schema: 2, cohortSha256, results: [] };
+  assert.ok(journal.schema === 2 && journal.cohortSha256 === cohortSha256 &&
+    Array.isArray(journal.results) && journal.results.length <= rows.length &&
+    journal.results.every((item, index) => item.id === rows[index].id && item.canonicalSlug === rows[index].slug &&
+      item.appId === rows[index].steam_app_id), 'Steam preparation journal differs from the exact source cohort');
+  for (let index = 0; index < journal.results.length; index++) {
+    const result = journal.results[index];
+    if (result.status === 'prepared') verifyPreparedSteamCorrection(rows[index], result, clock());
+  }
+  let attempts = 0;
+  let stopped = false;
+  const fetchOne = async (...args) => {
+    attempts++;
+    await delay();
+    try {
+      const response = await fetcher(...args);
+      stopped ||= response.status === 429 || response.status >= 500;
+      return response;
+    } catch (error) {
+      stopped = true;
+      throw error;
+    }
+  };
+  for (const row of rows.slice(journal.results.length)) {
+    if (stopped || requestLimit - attempts < 2) break;
+    const [result] = await prepareSteamScoreCorrections([row], {
+      readIdentity: id => readSteamIdentity(id, fetchOne),
+      readReviews: id => fetchSteamReviews(id, { languages: ['all'], limit: 1 }, fetchOne),
+      clock,
+    });
+    // An outage is a pause, not a terminal disposition for the current identity.
+    if (stopped) break;
+    if (result.status === 'prepared') verifyPreparedSteamCorrection(row, result, clock());
+    journal.results.push(result);
+    await save(journal);
+  }
+  return { journal, attempts, providerDeferred: stopped };
+}
+
 if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url) {
-  const [input, output] = process.argv.slice(2);
-  assert.ok(input && output, 'Supply the protected source JSON file and an unused output path');
+  const [input, output, mode] = process.argv.slice(2);
+  assert.ok(input && output, 'Supply the protected source JSON file and its private output path');
   const rows = JSON.parse(readFileSync(input, 'utf8').trim());
-  const results = await prepareSteamScoreCorrections(rows);
-  writeFileSync(output, JSON.stringify({ schema: 1, results }, null, 2) + '\n', { flag: 'wx', mode: 0o600 });
-  const counts = {};
-  for (const { status } of results) counts[status] = (counts[status] ?? 0) + 1;
-  console.log(JSON.stringify(counts));
+  assert.ok(mode === undefined || mode === '--resume', 'Unknown Steam preparation mode');
+  if (mode === '--resume') {
+    const { DatabaseSync } = await import('node:sqlite');
+    const lock = new DatabaseSync(output + '.lock.sqlite');
+    try {
+      lock.exec('BEGIN EXCLUSIVE');
+      let checkpoint;
+      try { checkpoint = JSON.parse(readFileSync(output, 'utf8')); }
+      catch (error) { if (error.code !== 'ENOENT') throw error; }
+      const { journal, attempts, providerDeferred } = await resumeSteamScorePreparation(rows, checkpoint, {
+        save: data => {
+          const next = output + '.' + randomUUID() + '.next';
+          writeFileSync(next, JSON.stringify(data, null, 2) + '\n', { flag: 'wx', mode: 0o600 });
+          renameSync(next, output);
+        },
+      });
+      const counts = {};
+      for (const { status } of journal.results) counts[status] = (counts[status] ?? 0) + 1;
+      console.log(JSON.stringify({ recorded: journal.results.length, remaining: rows.length - journal.results.length, attempts,
+        providerDeferred, dispositions: counts }));
+    } finally { lock.close(); }
+  } else {
+    const results = await prepareSteamScoreCorrections(rows);
+    writeFileSync(output, JSON.stringify({ schema: 1, results }, null, 2) + '\n', { flag: 'wx', mode: 0o600 });
+    const counts = {};
+    for (const { status } of results) counts[status] = (counts[status] ?? 0) + 1;
+    console.log(JSON.stringify(counts));
+  }
 }

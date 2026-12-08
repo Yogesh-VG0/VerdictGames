@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { prepareSteamScoreCorrections } from './prepare-steam-score-corrections.mjs';
+import { prepareSteamScoreCorrections, resumeSteamScorePreparation } from './prepare-steam-score-corrections.mjs';
 
 const now = Date.parse('2026-12-07T00:00:00Z');
 const row = { id: '10000000-0000-4000-8000-000000000001', slug: 'example-game',
@@ -41,4 +41,32 @@ test('accepts the reviewed Peggle Nights storefront spelling for its exact AppID
   assert.equal((await read({ ...peggle, slug: 'peggle-deluxe' }, storefront))[0].status, 'identity-conflicted');
   assert.equal((await read({ ...peggle, steam_app_id: 9999 }, { ...storefront, steam_appid: 9999 }))[0].status, 'identity-conflicted');
   assert.equal((await read(peggle, { ...storefront, type: 'demo' }))[0].status, 'identity-conflicted');
+});
+
+test('resumes the exact cohort and leaves a provider-deferred row pending without repeating recorded rows', async () => {
+  const rows = [row, { ...row, id: '10000000-0000-4000-8000-000000000002', steam_app_id: 2345 }]
+    .map(source => ({ ...source, source_revision: '2026-12-06T23:00Z' }));
+  const requests = [];
+  let paused = true;
+  let saved;
+  const opts = {
+    clock: () => now, delay: async () => {}, save: journal => { saved = structuredClone(journal); },
+    async fetcher(url) {
+      const addr = new URL(url);
+      const appId = Number(addr.searchParams.get('appids') ?? JSON.parse(addr.searchParams.get('input_json')).appid);
+      requests.push(appId);
+      if (appId === 2345 && paused) return new Response(null, { status: 429 });
+      return Response.json(addr.pathname.endsWith('appdetails')
+        ? { [appId]: { success: true, data: { ...identity, steam_appid: appId } } }
+        : { response: { query_summary: summary, reviews: [] } });
+    },
+  };
+  const first = await resumeSteamScorePreparation(rows, undefined, opts);
+  assert.equal(first.providerDeferred, true);
+  assert.deepEqual(saved.results.map(evidence => evidence.status), ['prepared']);
+  paused = false;
+  const second = await resumeSteamScorePreparation(rows, saved, opts);
+  assert.deepEqual(second.journal.results.map(evidence => evidence.status), ['prepared', 'prepared']);
+  assert.deepEqual(requests, [1234, 1234, 2345, 2345, 2345]);
+  await assert.rejects(resumeSteamScorePreparation(rows.toReversed(), saved, opts), /differs from the exact source cohort/);
 });
