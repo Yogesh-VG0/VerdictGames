@@ -29,6 +29,27 @@ it.each([
 });
 
 it.each([
+  ['deus-ex-human-revolution', 'deus-ex-human-revolution-directors-cut', 238010],
+  ['castlevania-lords-of-shadow', 'castlevania-lords-of-shadow-ultimate-edition', 234080],
+  ['batman-arkham-city', 'batman-arkham-city-game-of-the-year-edition', 200260],
+])('attributes Steam reviews and activity to the exact edition of %s', (base, edition, appId) => {
+  const row = makeGameRow({
+    slug: base, steam_app_id: appId, steam_url: `https://store.steampowered.com/app/${appId}/`,
+    steam_total_count: 300, current_players: 12, players_updated_at: '2026-12-08T00:00:00Z',
+  });
+  const mismatched = mapGameRow(row);
+  expect(mismatched.steamAppId).toBeUndefined();
+  expect(mismatched.steamUrl).toBeUndefined();
+  expect(mismatched.steamReviewCount).toBeUndefined();
+  expect(mismatched.currentPlayers).toBeUndefined();
+  expect(mismatched.playersUpdatedAt).toBeUndefined();
+  expect(mapGameRow({ ...row, slug: edition })).toMatchObject({
+    steamAppId: appId, steamUrl: row.steam_url, steamReviewCount: 300, currentPlayers: 12,
+    playersUpdatedAt: row.players_updated_at,
+  });
+});
+
+it.each([
   ['metro-exodus-enhanced-edition', 'metro-exodus', 412020],
   ['nierautomata-game-of-the-yorha-edition', 'nierautomata', 524220],
 ])('keeps the shared Steam offer for %s while isolating base-game data', (edition, baseGame, appId) => {
