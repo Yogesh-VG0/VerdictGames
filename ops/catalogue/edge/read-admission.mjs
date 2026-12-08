@@ -10,8 +10,9 @@ export const readLanes = Object.freeze({
 });
 const utcDayMs = 86_400_000;
 const boundaryMs = 120_000;
-const acceptancePermits = 24;
 const candidatePermits = 8;
+const dailyAcceptanceCandidates = 6;
+const acceptancePermits = candidatePermits * dailyAcceptanceCandidates;
 const acceptanceWindowMs = 300_000;
 const digest = /^[a-f0-9]{64}$/;
 export const admissionSchema = `CREATE TABLE IF NOT EXISTS admission (
@@ -39,7 +40,7 @@ export function reserveLane(sql, lane, expectedStart, clock = Date.now()) {
   const now = readWindow(clock);
   if (!now || now.start !== expectedStart) return { ok: false };
   const limit = readLanes[lane];
-  const heldForAcceptance = lane === 'projection' ? (acceptancePermits - candidatePermits * sql.exec(
+  const heldForAcceptance = lane === 'projection' ? Math.max(0, acceptancePermits - candidatePermits * sql.exec(
     'SELECT count(*) AS count FROM projection_acceptance WHERE day=?', now.start).toArray()[0].count) * limit.hold : 0;
   // One atomic statement admits, rolls the same lane forward, or denies.
   // Permits are never refunded. A lost response cannot grant unheld work.
@@ -69,7 +70,7 @@ export function reserveProjectionAcceptance(sql, candidate, scope, start, clock 
       sql.exec("SELECT 1 FROM admission WHERE day=? AND lane='projection' AND closed=0", start).toArray().length === 1;
   }
   const count = sql.exec('SELECT count(*) AS count FROM projection_acceptance WHERE day=?', start).toArray()[0].count;
-  if (count * candidatePermits >= acceptancePermits) return false;
+  if (count >= dailyAcceptanceCandidates) return false;
   const booked = sql.exec(`INSERT INTO admission VALUES (1,'projection',?,?,?,0)
     ON CONFLICT(slot) DO UPDATE SET day=excluded.day,closed=0,
       held=CASE WHEN excluded.day>admission.day THEN excluded.held ELSE admission.held+excluded.held END,

@@ -86,6 +86,10 @@ node --test ops/catalogue/publication/hosted-recurring-renewal.test.mjs ops/cata
 
 ## Failure recovery
 
+The projection lane allocates 48 of its 1,125 daily permits to six independent publication candidates. Each reservation holds eight permits and 256 rows. Ordinary reads retain at least 1,077 permits, and both kinds of work share the existing 36,000-row ceiling. Before deploying the admission owner, preserve the live SQLite counters, compact-reader binding and signed Worker's current upload and deployment. Inspect the meter after deployment and reconcile the exact waiting candidate through the protected publisher.
+
+Once the live UTC day has more than three bookings, the old admission owner can overstate ordinary capacity. If rollback is required that day, use a qualified three-booking version with the nonnegative reservation calculation. The original version is eligible again only after the UTC rollover. Never reset or refund the active counter to recover a publication slot.
+
 | Symptom | Response |
 | --- | --- |
 | Missing or deferred slot | Correlate the Cloudflare trigger, GitHub App dispatch, durable UTC claim and persisted job result. Investigate an ambiguous dispatch by receipt. Let the next owned slot run normally. |
