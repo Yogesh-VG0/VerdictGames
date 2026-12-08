@@ -7,10 +7,10 @@ on:
         description: Already claimed UTC slot for the exclusive D1 player writer
         type: string
         default: ''
-      bootstrap_only:
-        description: Limit a slot with failed maintenance to the first scoped renewal
-        type: boolean
-        default: false
+      renewal_slot:
+        description: Limit an owned slot with failed maintenance to protected renewal
+        type: string
+        default: ''
       discovery_slot:
         description: Successful trusted hosted discovery slot
         type: boolean
@@ -86,7 +86,7 @@ jobs:
           CATALOGUE_PUBLISHER_PRESENTATION_SLUG: ${{ github.event.inputs.presentation_slug }}
           CATALOGUE_AUTO_RENEWAL: ${{ vars.CATALOGUE_AUTO_RENEWAL }}
           CATALOGUE_BOOTSTRAP_RENEWAL: ${{ vars.CATALOGUE_BOOTSTRAP_RENEWAL }}
-          CATALOGUE_BOOTSTRAP_ONLY: ${{ inputs.bootstrap_only }}
+          CATALOGUE_RENEWAL_SLOT: ${{ inputs.renewal_slot }}
           CATALOGUE_HOSTED_BROWSE_ENABLED: ${{ vars.CATALOGUE_HOSTED_BROWSE_ENABLED }}
           CATALOGUE_HOSTED_EXTRA_BROWSE_ENABLED: ${{ vars.CATALOGUE_HOSTED_EXTRA_BROWSE_ENABLED }}
           CATALOGUE_BROWSE_ORDER_KEY: ${{ inputs.player_slot == '' && (github.event.inputs.mode == 'verify-extra-browse' || (vars.CATALOGUE_HOSTED_EXTRA_BROWSE_ENABLED == 'true' && (github.event.inputs.mode == 'external_cron' || github.event.inputs.mode == 'publish-browse' || github.event.inputs.mode == 'prepare-discovery' || github.event.inputs.mode == 'apply'))) && secrets.CATALOGUE_BROWSE_ORDER_KEY || '' }}

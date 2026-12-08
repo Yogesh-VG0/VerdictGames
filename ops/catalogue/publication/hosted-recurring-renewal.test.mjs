@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { createRenewalStager, extendScopedWorkerExpiry, nextRenewalWindow, prepareRecurringRenewal } from "./hosted-recurring-renewal.mjs";
+import { createRenewalStager, extendScopedWorkerExpiry, nextRenewalWindow, prepareRecurringRenewal,
+  renewalOnlyAction } from "./hosted-recurring-renewal.mjs";
 
 const current = "12345678-aaaa-aaaa-aaaa-123456789abc";
 const uploaded = "12345678-bbbb-bbbb-bbbb-123456789abc";
@@ -22,6 +23,19 @@ test("renewal changes one known expiry marker and rejects unknown or duplicate m
   assert.equal(nextRenewalWindow(candidate, clock()).expiresAt, expiresAt + 7 * 86_400_000);
   assert.equal(nextRenewalWindow(candidate, expiresAt - 15 * 60_000), null);
   assert.equal(nextRenewalWindow({ ...candidate, source: { ...candidate.source, kind: "dirty-projection" } }, clock()), null);
+});
+
+test("a failed player run can prepare a renewal only from the exact accepted generation", () => {
+  const receipt = { target: current, candidate_sha256: "exact-id", accepted_utc: "accepted" };
+  assert.equal(renewalOnlyAction(candidate, "exact-id", receipt, clock()), "prepare");
+  assert.equal(renewalOnlyAction(candidate, "other-id", receipt, clock()), null);
+  assert.equal(renewalOnlyAction(candidate, "exact-id", null, clock()), null);
+  assert.equal(renewalOnlyAction(candidate, "exact-id", { ...receipt, target: uploaded }, clock()), null);
+  assert.equal(renewalOnlyAction(candidate, "exact-id", receipt, expiresAt - 15 * 60_000), null);
+
+  const queued = { kind: 'renewal', from: clock() - 1, until: clock() + 1 };
+  assert.equal(renewalOnlyAction(queued, "different renewal ID", null, clock()), "activate");
+  assert.equal(renewalOnlyAction(queued, "different renewal ID", null, queued.until), null);
 });
 
 function cloudFixture({ races = false, redirect = false } = {}) {
