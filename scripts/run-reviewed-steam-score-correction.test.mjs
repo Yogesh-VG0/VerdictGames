@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
 import { test } from 'node:test';
-import { readReviewedSteamRequest, verifyReviewedSteamPackages } from './run-reviewed-steam-score-correction.mjs';
+import { readReviewedSteamRequest, readSteamSourceConnection, verifyReviewedSteamPackages } from './run-reviewed-steam-score-correction.mjs';
 import { hostedPublicationSchema, publicationSignature } from '../ops/catalogue/publication/hosted-publication.mjs';
 import { migrationDigest } from '../ops/catalogue/publication/reconcile-current-data.mjs';
 import { verifySteamPublicationIncumbent } from '../ops/catalogue/publication/steam-score-publication.mjs';
@@ -33,6 +33,25 @@ function apply(overrides = {}) {
 test('plan accepts only exact unique UUIDs without arming writes', () => {
   assert.deepEqual(readReviewedSteamRequest({ STEAM_CORRECTION_MODE: 'plan', STEAM_CORRECTION_IDS: id }), { mode: 'plan', ids: [id] });
   assert.throws(() => readReviewedSteamRequest({ STEAM_CORRECTION_MODE: 'plan', STEAM_CORRECTION_IDS: `${id},${id}` }), /distinct/);
+});
+
+test('the hosted planner and operator reject owner and cross-mode credentials', () => {
+  const project = 'vjzsvnaswronkctazarn';
+  const sourceSessionPoolerHost = 'fixture.pooler.supabase.com';
+  const base = {
+    CATALOGUE_PUBLISHER_CONFIG: JSON.stringify({ sourceProjectRef: project, sourceSessionPoolerHost }),
+    CATALOGUE_PUBLISHER_SOURCE_CA: 'fixture-ca',
+    STEAM_CORRECTION_PLAN_URL: `postgres://catalogue_steam_score_reader:fixture@db.${project}.supabase.co/postgres?sslmode=require`,
+    STEAM_CORRECTION_SOURCE_URL: `postgres://catalogue_steam_score_operator.${project}:fixture@${sourceSessionPoolerHost}/postgres`,
+  };
+  assert.equal(readSteamSourceConnection(base, 'plan').address.username, 'catalogue_steam_score_reader');
+  assert.equal(readSteamSourceConnection(base, 'plan').address.search, '');
+  assert.equal(readSteamSourceConnection(base, 'apply').address.username, `catalogue_steam_score_operator.${project}`);
+  for (const STEAM_CORRECTION_PLAN_URL of [base.STEAM_CORRECTION_SOURCE_URL,
+    `postgres://postgres:fixture@db.${project}.supabase.co/postgres`]) {
+    assert.throws(() => readSteamSourceConnection({ ...base, STEAM_CORRECTION_PLAN_URL }, 'plan'), /dedicated/);
+  }
+  assert.throws(() => readSteamSourceConnection({ ...base, STEAM_CORRECTION_SOURCE_URL: base.STEAM_CORRECTION_PLAN_URL }, 'apply'), /dedicated/);
 });
 
 test('apply is bound to the protected approval, exact games and three reviewed archive digests', () => {

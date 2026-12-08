@@ -53,7 +53,8 @@ jobs:
           STEAM_CORRECTION_PACKAGE_EVIDENCE: ${{ inputs.mode == 'apply' && secrets.CATALOGUE_STEAM_CORRECTION_PACKAGE_EVIDENCE || '' }}
           CATALOGUE_PUBLISHER_SIGNING_KEY: ${{ inputs.mode == 'apply' && secrets.CATALOGUE_PUBLISHER_SIGNING_KEY || '' }}
           CATALOGUE_PUBLISHER_CF_READ_TOKEN: ${{ inputs.mode == 'apply' && secrets.CATALOGUE_PUBLISHER_CF_READ_TOKEN || '' }}
-          STEAM_CORRECTION_SOURCE_URL: ${{ secrets.CATALOGUE_STEAM_CORRECTION_SOURCE_URL }}
+          STEAM_CORRECTION_SOURCE_URL: ${{ inputs.mode == 'apply' && secrets.CATALOGUE_STEAM_CORRECTION_SOURCE_URL || '' }}
+          STEAM_CORRECTION_PLAN_URL: ${{ inputs.mode == 'plan' && secrets.CATALOGUE_STEAM_CORRECTION_PLAN_URL || '' }}
           CATALOGUE_PUBLISHER_SOURCE_CA: ${{ secrets.CATALOGUE_PUBLISHER_SOURCE_CA }}
           CATALOGUE_PUBLISHER_CONFIG: ${{ secrets.CATALOGUE_PUBLISHER_CONFIG }}
           CATALOGUE_SOURCE_MUTATION_GUARD: ${{ inputs.mode == 'apply' && '1' || '' }}

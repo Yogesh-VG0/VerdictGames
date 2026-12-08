@@ -125,15 +125,15 @@ export async function readSteamScoreCorrectionProgress(sql) {
   });
 }
 
-async function buildScoreWritePlan(tx, ids, { lock = false } = {}) {
+async function buildScoreWritePlan(tx, ids) {
   await bounded(tx);
   const rows = await tx`SELECT game_id, observation FROM catalogue_score_maintenance.queue
     WHERE game_id=ANY(${ids}::uuid[]) AND status='prepared' AND lease_id IS NULL AND expires_at>statement_timestamp()
-    ORDER BY game_id ${lock ? tx`FOR UPDATE` : tx``}`;
+    ORDER BY game_id`;
   if (rows.length !== ids.length) throw new Error('The exact prepared Steam batch is unavailable');
   const plan = [];
   for (const row of rows) {
-    const source = await readSteamCorrectionSource(tx, row.game_id, { lock });
+    const source = await readSteamCorrectionSource(tx, row.game_id);
     verifyPreparedSteamCorrection(source, row.observation);
     plan.push({ ...row, source });
   }
@@ -164,16 +164,15 @@ export async function applySteamScoreCorrectionBatch(sql, requested, expectedPla
       const [{ claimed }] = await tx`SELECT catalogue_mutation.claim_automation(${intent.id},${intent.actor},
         ${intent.digest},${tx.json(intent.targets)},${outcome}) AS claimed`;
       if (!claimed || outcome === 'cancelled') return;
-      const plan = await buildScoreWritePlan(tx, ids, { lock: true });
+      // The scoped source function locks and changes both rows. SERIALIZABLE
+      // aborts if the source or prepared observation changed after this read.
+      const plan = await buildScoreWritePlan(tx, ids);
       if (migrationDigest(plan) !== planSha256) throw new Error('Steam source or queue changed after reservation');
       for (const { game_id: id, source, observation } of plan) {
         const [{ applied }] = await tx`SELECT catalogue_mutation.apply_scoped_steam_score(${intent.id},${id},
           ${source.slug},(${source.source_revision}::text)::timestamptz,${tx.json(observation)}) AS applied`;
         if (!applied) throw new Error('The scoped score write was not confirmed');
       }
-      const changed = await tx`UPDATE catalogue_score_maintenance.queue SET status='applied'
-        WHERE game_id=ANY(${ids}::uuid[]) AND status='prepared' RETURNING game_id`;
-      if (changed.length !== ids.length) throw new Error('Steam batch journal update was incomplete');
       const result = { kind: 'steam-score-correction', planSha256, games: plan.map(({ game_id: id, source, observation }) => ({
         id, slug: source.slug, appId: source.steam_app_id, prior: [source.steam_positive_count, source.steam_total_count, source.review_count],
         observedAt: observation.observation.observedAt, projection: observation.proposed,

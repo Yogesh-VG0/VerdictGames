@@ -9,6 +9,8 @@ const url = new URL(process.env.VERDICT_STEAM_QUEUE_TEST_URL ?? '');
 assert.ok(url.hostname === '127.0.0.1' && url.pathname === '/verdict_score_queue_fixture',
   'Use a disposable loopback database named verdict_score_queue_fixture');
 const sql = postgres(url.toString(), { max: 3, prepare: false });
+let reader;
+let operator;
 try {
   await sql.unsafe(`
     CREATE ROLE anon; CREATE ROLE authenticated; CREATE ROLE service_role;
@@ -120,17 +122,36 @@ try {
     await sql`UPDATE catalogue_score_maintenance.queue SET expires_at=now()+interval '1 hour' WHERE status='prepared'`;
     const ready = await sql`SELECT game_id FROM catalogue_score_maintenance.queue WHERE status='prepared' ORDER BY game_id`;
     const ids = ready.map(row => row.game_id);
+    const [{ reader_closed, operator_closed }] = await sql`SELECT
+      NOT (SELECT rolcanlogin FROM pg_roles WHERE rolname='catalogue_steam_score_reader') AS reader_closed,
+      NOT (SELECT rolcanlogin FROM pg_roles WHERE rolname='catalogue_steam_score_operator') AS operator_closed`;
+    assert.ok(reader_closed && operator_closed);
+    await sql.unsafe(`ALTER ROLE catalogue_steam_score_reader LOGIN;
+      ALTER ROLE catalogue_steam_score_operator LOGIN`).simple();
+    const connectAs = username => {
+      const restricted = new URL(url);
+      restricted.username = username;
+      return postgres(restricted.toString(), { max: 1, prepare: false });
+    };
+    reader = connectAs('catalogue_steam_score_reader');
+    operator = connectAs('catalogue_steam_score_operator');
     const [{ blocked, broad }] = await sql`SELECT
       NOT has_function_privilege('anon','catalogue_mutation.apply_scoped_steam_score(uuid,uuid,text,timestamptz,jsonb)','EXECUTE') AS blocked,
       has_column_privilege('catalogue_steam_score_executor','public.games','steam_app_id','UPDATE') AS broad`;
     assert.equal(blocked, true);
     assert.equal(broad, false);
     await assert.rejects(sql`UPDATE public.games SET score=20 WHERE id=${ids[0]}`, { code: '55000' });
-    await assert.rejects(sql`SELECT catalogue_mutation.apply_scoped_steam_score(${command},${sample.game_id},
+    await assert.rejects(reader`SELECT catalogue_mutation.apply_scoped_steam_score(${command},${sample.game_id},
+      ${row.slug},${row.source_revision},${reader.json(sample.observation)})`, { code: '42501' });
+    await assert.rejects(operator`UPDATE public.games SET score=20 WHERE id=${ids[0]}`, { code: '42501' });
+    await assert.rejects(operator`UPDATE catalogue_score_maintenance.queue SET status='applied' WHERE game_id=${ids[0]}`, { code: '42501' });
+    await assert.rejects(operator`SELECT id FROM public.profiles`, { code: '42501' });
+    await assert.rejects(operator`SELECT catalogue_mutation.apply_scoped_steam_score(${command},${sample.game_id},
       ${row.slug},${row.source_revision},${sql.json(sample.observation)})`, { code: '55000' });
 
     process.env.CATALOGUE_SOURCE_MUTATION_GUARD = '1';
-    const { planSha256 } = await readSteamScoreWritePlan(sql, ids);
+    const { planSha256 } = await readSteamScoreWritePlan(reader, ids);
+    assert.deepEqual(await readSteamScoreWritePlan(operator, ids), { ids, planSha256 });
     const reserve = async (operation, requested, bound, work) => {
       assert.equal(operation, 'steam-score-correction');
       assert.equal(bound.planSha256, planSha256);
@@ -141,7 +162,7 @@ try {
       const [receipt] = await sql`SELECT result FROM catalogue_mutation.receipts WHERE command_id=${command}`;
       return receipt.result;
     };
-    await assert.rejects(applySteamScoreCorrectionBatch(sql, ids, '0'.repeat(64), reserve), /plan changed/);
+    await assert.rejects(applySteamScoreCorrectionBatch(operator, ids, '0'.repeat(64), reserve), /plan changed/);
     await sql.unsafe(`
       CREATE FUNCTION public.fail_second_score_fixture() RETURNS trigger LANGUAGE plpgsql AS $$
       BEGIN
@@ -151,13 +172,13 @@ try {
       CREATE TRIGGER fail_second_score_fixture AFTER UPDATE ON public.games FOR EACH ROW
         EXECUTE FUNCTION public.fail_second_score_fixture();
     `).simple();
-    await assert.rejects(applySteamScoreCorrectionBatch(sql, ids, planSha256, reserve), /fixture second score write failed/);
+    await assert.rejects(applySteamScoreCorrectionBatch(operator, ids, planSha256, reserve), /fixture second score write failed/);
     assert.equal((await sql`SELECT count(*)::int AS count FROM public.games
       WHERE id=ANY(${ids}::uuid[]) AND steam_total_count<>review_count`)[0].count, 2);
     assert.equal((await sql`SELECT count(*)::int AS count FROM catalogue_mutation.receipts WHERE command_id=${command}`)[0].count, 0);
-    assert.deepEqual(await readSteamScoreWritePlan(sql, ids), { ids, planSha256 });
+    assert.deepEqual(await readSteamScoreWritePlan(reader, ids), { ids, planSha256 });
     await sql`DROP TRIGGER fail_second_score_fixture ON public.games`;
-    const result = await applySteamScoreCorrectionBatch(sql, ids, planSha256, reserve);
+    const result = await applySteamScoreCorrectionBatch(operator, ids, planSha256, reserve);
     assert.equal(result.games.length, 2);
     const repaired = await sql`SELECT steam_positive_count,steam_total_count,review_count,igdb_rating
       FROM public.games WHERE id=ANY(${ids}::uuid[])`;
@@ -169,5 +190,5 @@ try {
   }
   console.log('Steam correction queue passed bounded seeding, durable leases, source drift, backoff, expiry and evidence validation.');
 } finally {
-  await sql.end();
+  await Promise.all([reader?.end(), operator?.end(), sql.end()]);
 }

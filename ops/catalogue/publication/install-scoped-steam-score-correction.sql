@@ -26,6 +26,23 @@ END;
 $required$;
 
 CREATE ROLE catalogue_steam_score_executor NOLOGIN NOINHERIT;
+CREATE ROLE catalogue_steam_score_reader NOLOGIN NOINHERIT;
+CREATE ROLE catalogue_steam_score_operator NOLOGIN INHERIT;
+GRANT catalogue_steam_score_reader TO catalogue_steam_score_operator WITH INHERIT TRUE, SET FALSE;
+
+GRANT USAGE ON SCHEMA public, catalogue_score_maintenance TO catalogue_steam_score_reader;
+GRANT USAGE ON SCHEMA catalogue_mutation TO catalogue_steam_score_operator;
+GRANT SELECT (id, slug, title, developer, steam_app_id, release_date, release_status, is_adult,
+  is_provisional, manual_score, steam_positive_count, steam_total_count, review_count, igdb_rating,
+  rawg_metacritic, score, verdict_score, user_score, community_score, critic_score, confidence,
+  score_source, updated_at) ON public.games TO catalogue_steam_score_reader;
+GRANT SELECT (game_id, status, lease_id, expires_at, observation) ON catalogue_score_maintenance.queue
+  TO catalogue_steam_score_reader;
+CREATE POLICY steam_score_reader_games ON public.games
+  FOR SELECT TO catalogue_steam_score_reader USING (true);
+CREATE POLICY steam_score_reader_queue ON catalogue_score_maintenance.queue
+  FOR SELECT TO catalogue_steam_score_reader USING (status='prepared');
+
 GRANT USAGE ON SCHEMA public, catalogue_mutation, catalogue_score_maintenance TO catalogue_steam_score_executor;
 GRANT SELECT (id, slug, steam_app_id, updated_at, release_date, release_status, is_adult,
   is_provisional, manual_score, steam_positive_count, steam_total_count, review_count)
@@ -36,8 +53,11 @@ GRANT UPDATE (steam_positive_count, steam_total_count, review_count, user_score,
 GRANT SELECT (command_id, source_xid, targets, outcome, automated, result)
   ON catalogue_mutation.receipts TO catalogue_steam_score_executor;
 GRANT SELECT ON catalogue_score_maintenance.queue TO catalogue_steam_score_executor;
+GRANT UPDATE (status) ON catalogue_score_maintenance.queue TO catalogue_steam_score_executor;
 CREATE POLICY steam_score_executor_queue ON catalogue_score_maintenance.queue
   FOR SELECT TO catalogue_steam_score_executor USING (true);
+CREATE POLICY steam_score_executor_queue_write ON catalogue_score_maintenance.queue
+  FOR UPDATE TO catalogue_steam_score_executor USING (status='prepared') WITH CHECK (status='applied');
 CREATE POLICY steam_score_executor_read ON public.games
   FOR SELECT TO catalogue_steam_score_executor USING (true);
 CREATE POLICY steam_score_executor_write ON public.games
@@ -102,6 +122,11 @@ BEGIN
       AND g.release_date<=observed::date AND g.steam_total_count<>g.review_count
       AND NOT EXISTS(SELECT 1 FROM public.games o WHERE o.steam_app_id=app AND o.id<>p_game);
   IF NOT FOUND THEN RAISE EXCEPTION 'The exact score source changed before writeback' USING ERRCODE='VG002'; END IF;
+
+  UPDATE catalogue_score_maintenance.queue SET status='applied'
+  WHERE game_id=p_game AND status='prepared' AND lease_id IS NULL AND expires_at>pg_catalog.statement_timestamp()
+    AND observation=p_evidence;
+  IF NOT FOUND THEN RAISE EXCEPTION 'The prepared observation changed before writeback' USING ERRCODE='VG002'; END IF;
   RETURN true;
 END;
 $score$;
@@ -139,7 +164,11 @@ SET LOCAL ROLE catalogue_steam_score_executor;
 REVOKE ALL ON FUNCTION catalogue_mutation.apply_scoped_steam_score(uuid,uuid,text,timestamptz,jsonb)
   FROM PUBLIC, anon, authenticated, service_role, catalogue_mutation_bridge, catalogue_mutation_worker;
 GRANT EXECUTE ON FUNCTION catalogue_mutation.apply_scoped_steam_score(uuid,uuid,text,timestamptz,jsonb)
-  TO catalogue_mutation_automation;
+  TO catalogue_steam_score_operator;
 RESET ROLE;
+GRANT EXECUTE ON FUNCTION catalogue_mutation.claim_automation(uuid,uuid,text,jsonb,text),
+  catalogue_mutation.record_result(uuid,jsonb) TO catalogue_steam_score_operator;
 REVOKE SET OPTION FOR catalogue_steam_score_executor FROM postgres;
+REVOKE SET OPTION FOR catalogue_steam_score_reader FROM postgres;
+REVOKE SET OPTION FOR catalogue_steam_score_operator FROM postgres;
 COMMIT;

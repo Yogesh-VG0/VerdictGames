@@ -71,23 +71,31 @@ export function verifyReviewedSteamPackages(request, evidence, key, now = Date.n
   return packages;
 }
 
-async function main(env) {
-  const request = readReviewedSteamRequest(env);
+export function readSteamSourceConnection(env, mode) {
+  assert.ok(mode === 'plan' || mode === 'apply', 'Choose plan or apply');
   let address, config;
   try {
-    address = new URL(env.STEAM_CORRECTION_SOURCE_URL ?? '');
+    address = new URL((mode === 'plan' ? env.STEAM_CORRECTION_PLAN_URL : env.STEAM_CORRECTION_SOURCE_URL) ?? '');
     config = JSON.parse(env.CATALOGUE_PUBLISHER_CONFIG ?? '');
   } catch { throw new Error('The protected Steam source connection is unconfigured'); }
+  const role = mode === 'plan' ? 'catalogue_steam_score_reader' : 'catalogue_steam_score_operator';
   const user = decodeURIComponent(address.username);
-  const direct = address.hostname === `db.${project}.supabase.co` && user === 'postgres';
+  const direct = address.hostname === `db.${project}.supabase.co` && user === role;
   const pooled = address.hostname === config.sourceSessionPoolerHost
-    && address.hostname.endsWith('.pooler.supabase.com') && user === `postgres.${project}`;
+    && address.hostname.endsWith('.pooler.supabase.com') && user === `${role}.${project}`;
   assert.ok(config.sourceProjectRef === project && (direct || pooled)
     && ['postgres:', 'postgresql:'].includes(address.protocol)
     && (!address.port || address.port === '5432') && address.pathname === '/postgres'
     && !address.hash && address.password && env.CATALOGUE_PUBLISHER_SOURCE_CA
     && [...address.searchParams.keys()].every(key => key === 'sslmode'),
-  'Use the exact protected Verdict Games TLS source connection');
+  'Use the dedicated Verdict Games TLS source role for this operation');
+  address.search = '';
+  return { address, config };
+}
+
+async function main(env) {
+  const request = readReviewedSteamRequest(env);
+  const { address, config } = readSteamSourceConnection(env, request.mode);
   if (request.mode === 'apply') {
     const key = Buffer.from(env.CATALOGUE_PUBLISHER_SIGNING_KEY ?? '', 'base64');
     let packages;
@@ -104,7 +112,6 @@ async function main(env) {
       ...packages.map(candidate => verifyStagedWorker(cloud, candidate.successor, config))]);
     assert.equal(latest, packages[1].successor.workerVersion, 'The reviewed Steam recovery upload is no longer latest');
   }
-  address.search = '';
   const { default: postgres } = await import('postgres');
   const sql = postgres(address.href, {
     max: 1, prepare: false, connect_timeout: 4, idle_timeout: 2,
