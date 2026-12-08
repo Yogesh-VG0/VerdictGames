@@ -31,7 +31,7 @@ export function readPublicationProjection(headers: Headers): PublicationProjecti
   const authorization = headers.get('authorization') ?? '';
   const [candidate, active, successor, certificate, extra] = requested.split('.');
   const digest = /^[a-f0-9]{64}$/;
-  if (extra !== undefined || ![candidate, active, successor, certificate, proof].every(value => digest.test(value ?? '')) ||
+  if (headers.has('origin') || extra !== undefined || ![candidate, active, successor, certificate, proof].every(value => digest.test(value ?? '')) ||
       ![active, successor].includes(certificate) || !/^Bearer [a-f0-9]{64}$/.test(authorization) ||
       !timingSafeEqual(Buffer.from(authorization), Buffer.from('Bearer ' + proof))) {
     throw new Error('Invalid publication projection request');

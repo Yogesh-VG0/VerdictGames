@@ -435,6 +435,7 @@ async function loadGameDetailUncached(args: {
   const restricted = { ...missing, status: "restricted" as const };
   if (!VALID_SLUG_PATTERN.test(requestedSlug)) return missing;
   if (blockedRequestedSlug && !redirectSlug) return restricted;
+  if (args.publication && (redirectSlug || rawgId != null)) return missing;
 
   if (rawgId != null && !blockedRequestedSlug && !redirectSlug) {
     const record = await getCachedGameRecord({ rawgId });
@@ -470,6 +471,7 @@ async function loadGameDetailUncached(args: {
   const record = await getCachedGameRecord({ slug: lookupSlug });
 
   if (record && !isPublicSafeGame(record)) return restricted;
+  if (args.publication && record?.slug !== requestedSlug) return missing;
   if (!record) {
     const previewRecord = rawgId != null
       ? (await getCachedRawgPreviewRecordByRawgId(rawgId)) ?? await getCachedRawgPreviewRecordBySlug(lookupSlug)
