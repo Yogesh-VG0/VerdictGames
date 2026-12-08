@@ -223,12 +223,15 @@ test('a signed platform correction updates only the exact game and removes retir
   assert.ok(matches('title : "another game" AND facets : "|p:macOS|"'));
 });
 
-test('a reviewed base-game price correction preserves identity, text and Browse eligibility', async t => {
+for (const [identity, startedFree] of [[
+  { id: '6b6dba9a-5837-4d3f-befa-16863c9596e7', slug: 'poly-bridge', title: 'Poly Bridge', steam_app_id: 367450, rawg_id: 14447 }, false,
+], [
+  { id: '6c5af75f-ed1f-443e-9984-0627cad5849d', slug: 'grounded', title: 'Grounded', steam_app_id: 962130 }, true,
+]]) test(`the reviewed ${identity.slug} price remains verifiable after its D1 update`, async t => {
   const now = Date.parse('2026-12-06T00:00:00Z');
-  const detail = { ...old, id: '6b6dba9a-5837-4d3f-befa-16863c9596e7', slug: 'poly-bridge', title: 'Poly Bridge',
-    developer: 'Dry Cactus', publisher: 'Dry Cactus', steam_app_id: 367450, rawg_id: 14447,
+  const detail = { ...old, ...identity, developer: 'Fixture Games', publisher: 'Fixture Games',
     platforms: ['PC', 'Android'], genres: ['Simulation'], tags: [], cover_image: photo,
-    is_free: false, monetization: 'Free', user_score: 89 };
+    is_free: startedFree, monetization: 'Free', user_score: 89 };
   const { sql: database, d1 } = sqliteFixture(detail, now);
   t.after(() => database.close());
   database.exec('DROP TABLE game; DROP TABLE search_source; ' + [...schema, ...searchSourceSchema].join('; '));
@@ -238,14 +241,16 @@ test('a reviewed base-game price correction preserves identity, text and Browse 
   const search = createSearchSource([detail], [{ game_id: detail.id, store: 'google_play', is_verified: true }]);
   database.prepare(searchSourceInsert.source).run(...search.source[0]);
   database.prepare(searchSourceInsert.texts).run(...search.texts[0]);
-  const sql = { begin: async (_, read) => read(Object.assign(async () => [detail], { unsafe: () => ({ simple: async () => {} }) })) };
-  const baseline = { 'game/poly-bridge.html': '1'.repeat(64), 'sitemap-catalogue.xml': '2'.repeat(64) };
+  let authoritative = detail;
+  const sql = { begin: async (_, read) => read(Object.assign(async () => [authoritative], { unsafe: () => ({ simple: async () => {} }) })) };
+  const document = `game/${detail.slug}.html`;
+  const baseline = { [document]: '1'.repeat(64), 'sitemap-catalogue.xml': '2'.repeat(64) };
   const active = { generation: '4'.repeat(64), assetSha256: migrationDigest(baseline), projectionSha256: '5'.repeat(64),
     sitemapSha256: baseline['sitemap-catalogue.xml'], routingVersion: 'dpl_fixture', expiresAt: now + 86_400_000, epoch: 1 };
   const state = { epoch: 1, pending: 0, denied: [] };
   const { refresh } = await findProviderMetadata({ db: d1, sql, active, state, now, presentationSlug: detail.slug });
   assert.deepEqual(refresh.patch, { is_free: false, monetization: 'Paid' });
-  const { plan, release } = bindMetadataAssets({ active, refresh, baseline, state, hashes: { ...baseline, 'game/poly-bridge.html': '3'.repeat(64) } });
+  const { plan, release } = bindMetadataAssets({ active, refresh, baseline, state, hashes: { ...baseline, [document]: '3'.repeat(64) } });
   const candidate = { active, successor: release, plan, denied: [], until: now + 60_000,
     canaries: { changedDocuments: plan.manifest.providerMetadata.documents } };
   await assert.rejects(applyMetadataReceipt(d1, sql, candidate, async () => null, () => now), /write permit/);
@@ -255,7 +260,9 @@ test('a reviewed base-game price correction preserves identity, text and Browse 
   assert.equal(match('facets : "|m:Free|" AND facets : "|mobile:Android|"'), true);
   assert.equal(match('facets : "|m:Paid|"'), false);
   const stored = JSON.parse(database.prepare('SELECT detail FROM game').get().detail);
-  assert.deepEqual(stored, { ...detail, monetization: 'Paid' });
+  assert.deepEqual(stored, { ...detail, is_free: false, monetization: 'Paid' });
+  authoritative = { ...detail, description: 'New authoritative description' };
+  await assert.rejects(verifyMetadataReceipt(d1, sql, candidate, () => now), /authoritative record changed/);
 });
 
 test('signed Steam artwork and aggregates preserve the canonical score and update the public card', async () => {
@@ -293,6 +300,10 @@ test('signed Steam artwork and aggregates preserve the canonical score and updat
   assert.equal(published.cover_image, cover);
   assert.equal(JSON.parse(row.card).cover_image, cover);
   assert.equal(JSON.parse(fixture.sql.prepare('SELECT evidence FROM search_source').get().evidence).cover_image, cover);
+  await applyMetadataReceipt(fixture.d1, source, candidate, () => assert.fail('An exact reconciliation must not reserve new metadata writes'),
+    () => candidate.until + 1);
+  assert.deepEqual(fixture.sql.prepare('SELECT detail,card FROM game WHERE id=?').get(id), row);
+  await assert.rejects(verifyMetadataReceipt(fixture.d1, source, candidate, () => now + 86_400_000), /outside its signed scope/);
   fixture.sql.close();
 });
 

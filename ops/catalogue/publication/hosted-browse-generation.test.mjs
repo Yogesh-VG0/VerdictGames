@@ -12,7 +12,10 @@ test('publishes a verified release, rolls the lease forward and rejects a change
   storage.exec('CREATE TABLE game (id TEXT PRIMARY KEY, slug TEXT, detail TEXT)');
   const id = '3d1931b3-14bf-4c68-8c77-207b819bc4b2';
   const identity = { id, slug: 'hades' };
-  storage.prepare('INSERT INTO game VALUES (?,?,?)').run(id, identity.slug, JSON.stringify(identity));
+  const publishedCover = { id: 1145360, observedAt: start - 2000,
+    value: 'https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/1145360/library_600x900_2x.jpg' };
+  storage.prepare('INSERT INTO game VALUES (?,?,?)').run(id, identity.slug, JSON.stringify({ ...identity, steam_app_id: 1145360,
+    cover_image: publishedCover.value, published_metadata: { cover_image: publishedCover, steam_review_summary: { value: 123 } } }));
   const db = { prepare(sql) { return { bind(...parameters) {
     const all = async () => ({ success: true, meta: { rows_read: 2, rows_written: sql.startsWith('CREATE') ? 2 : 1 },
       results: storage.prepare(sql).all(...parameters).map(row => ({ ...row })) });
@@ -23,7 +26,9 @@ test('publishes a verified release, rolls the lease forward and rejects a change
   const options = { db, readFence: async () => ({ generation, epoch: 0, denied: [] }),
     quota: async () => ({ plan: 'free', scope: 'account' }),
     hold: async ({ batchSha256, writes }) => healthy ? { batchSha256, rows: writes, deadline: Date.now() + 60_000 } : null,
-    rank: games => ['relevance', 'recently-added', 'newest', 'top-rated', 'upcoming'].map(sort => ({ sort, identities: games, exact: true })) };
+    rank: games => ['relevance', 'recently-added', 'newest', 'top-rated', 'upcoming'].map(sort => ({
+      sort, identities: games.map(({ id, slug }) => ({ id, slug })), exact: true,
+    })) };
   const checked = await publishHostedBrowse({ ...options, apply: false });
   assert.equal(checked.outcome, 'browse-generation-verified');
   assert.equal(storage.prepare("SELECT count(*) AS count FROM sqlite_master WHERE name = 'browse_release'").get().count, 0);
@@ -43,7 +48,7 @@ test('publishes a verified release, rolls the lease forward and rejects a change
   const live = await read(1, first.generation);
   assert.equal(live.status, 200);
   assert.equal(live.headers.get('x-verdict-catalogue-expires'), String(first.expiresAt));
-  assert.deepEqual((await live.json()).data.items, [identity]);
+  assert.deepEqual((await live.json()).data.items, [{ ...identity, publishedCover }]);
   assert.deepEqual((await (await read(2)).json()).data.items, []);
   assert.equal((await read(1, null, 'newest')).status, 503);
   assert.equal((await read(1, null, 'upcoming')).status, 400);

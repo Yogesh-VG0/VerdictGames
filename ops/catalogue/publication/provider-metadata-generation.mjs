@@ -24,6 +24,7 @@ const hash = bytes => createHash('sha256').update(bytes).digest('hex');
 const authoritativeFields = ['score', 'review_count', 'user_score', 'verdict_score', 'confidence', 'community_score',
   'critic_score', 'critic_source_count', 'steam_total_count', 'score_source', 'rawg_metacritic', 'rawg_rating',
   'igdb_rating', 'is_provisional', 'verdict_label', 'verdict_summary', 'pros', 'cons'];
+const reviewedProjectionFields = new Set(['monetization', 'is_free', 'release_date', 'platforms']);
 
 function readSource(sql, id, steam = false, presentation = false) {
   return sql.begin('read only', async tx => {
@@ -58,16 +59,25 @@ function planSteamMetadata(detail, source, fields, providerId, observedAt) {
   return { ...(changedReviews && { steam_review_summary: summary }), ...(changedCover && { cover_image: cover }) };
 }
 
-async function reviewedPresentation(db, sql, target, denied) {
+async function reviewedPresentation(db, sql, target, denied, signedPatch) {
   assert.match(target, slug);
   const row = await db.prepare('SELECT id,slug,detail FROM game WHERE slug=?').bind(target).first();
   if (!row || !uuid.test(row.id) || row.slug !== target || denied.includes(row.id)) return null;
   const record = JSON.parse(row.detail);
   if (record.id !== row.id || record.slug !== target || record.is_adult || !isPublicContentAllowed(record)) return null;
-  const patch = reviewedGameMetadata(record);
+  const incumbentPatch = reviewedGameMetadata(record);
   const source = normalizedSource(await readSource(sql, row.id, true, true));
-  if (!source || source.id !== row.id || source.slug !== target || source.is_adult || !isPublicContentAllowed(source)
-    || migrationDigest(reviewedGameMetadata(source)) !== migrationDigest(patch)) return null;
+  if (!source || source.id !== row.id || source.slug !== target || source.is_adult || !isPublicContentAllowed(source)) return null;
+  const patch = reviewedGameMetadata(source);
+  if (migrationDigest(patch) !== migrationDigest(incumbentPatch)) {
+    // A signed retry can observe its own D1 write. Keep every nonmaterialized
+    // approval and require the original source evidence and provider identity.
+    if (!signedPatch || migrationDigest(patch) !== migrationDigest(signedPatch) ||
+        Number(source.steam_app_id ?? 0) !== Number(record.steam_app_id ?? 0)) return null;
+    const remaining = Object.fromEntries(Object.entries(patch).filter(([key, value]) =>
+      !reviewedProjectionFields.has(key) || migrationDigest(record[key] ?? null) !== migrationDigest(value)));
+    if (migrationDigest(remaining) !== migrationDigest(incumbentPatch)) return null;
+  }
   // Keep Steam ownership unchanged and reject conflicting existing mappings.
   // A console-only listing can qualify on an exact shared RAWG or IGDB identity.
   let providerId = Number(record.steam_app_id ?? 0);
@@ -270,11 +280,10 @@ export async function verifyMetadataReceipt(db, sql, candidate, clock = Date.now
     clock() >= refresh.observedAt && clock() - refresh.observedAt < day,
   'Provider metadata receipt is outside its signed scope');
   if (refresh.kind === 'reviewed-presentation') {
-    const reviewed = await reviewedPresentation(db, sql, refresh.slug, denied);
+    const reviewed = await reviewedPresentation(db, sql, refresh.slug, denied, refresh.patch);
     assert.deepEqual(reviewed && { ...reviewed.proof, kind: 'reviewed-presentation', baseGeneration: active.generation,
       observedAt: refresh.observedAt }, refresh, 'Reviewed presentation or authoritative record changed before activation');
-    const patch = Object.fromEntries(Object.entries(refresh.patch).filter(([key]) =>
-      ['monetization', 'is_free', 'release_date', 'platforms'].includes(key)));
+    const patch = Object.fromEntries(Object.entries(refresh.patch).filter(([key]) => reviewedProjectionFields.has(key)));
     if (!Object.keys(patch).length) return { applied: true };
     const detail = JSON.parse(reviewed.raw);
     const next = { ...detail, ...patch };
