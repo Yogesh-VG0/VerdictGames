@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { createWithdrawalLedger } from "../database/withdrawal-ledger.mjs";
-import { checkPublicationSitemap, createPublicationD1, createPublicationProjectionReservation, publicationCanaries, publicationSourceAddress, readCertifiedComparison, readPublicationQuota, readPublicationSourceControls, readVercelPublicationToken,
+import { checkPublicationSitemap, createPublicationD1, createPublicationProjectionReservation, publicationCanaries, publicationSourceAddress, readCertifiedComparison, readPublicationProjectionCapacity, readPublicationQuota, readPublicationSourceControls, readVercelPublicationToken,
   verifyPublicationRouting, verifyPublicationSource, verifyStagedWorker, waitForPublicationReadback } from "./hosted-publication-adapters.mjs";
 import { openHostedPublication, publicationSignature, runHostedPublication } from "./hosted-publication.mjs";
 import { publicationEventsAvailable, unrecoveredPublicationClaim } from "./publication-transition-journal.mjs";
@@ -20,7 +20,7 @@ import { applyProviderStaticRating, providerStaticCandidate, verifyProviderStati
 import { acceptDiscoverySource, materializeDiscoverySource, verifyDiscoveryPlan } from './prepare-discovery-release.mjs';
 import { publishDiscoveryIndexes } from './publish-discovery-indexes.mjs';
 import { prepareHostedDiscovery } from './hosted-discovery-release.mjs';
-import { applyMetadataReceipt, metadataEntries, revalidateMetadataCanaries, verifyMetadataReceipt } from './provider-metadata-generation.mjs';
+import { applyMetadataReceipt, metadataEntries, metadataRolloverWindow, revalidateMetadataCanaries, verifyMetadataReceipt } from './provider-metadata-generation.mjs';
 import { hourlyPlayersCron, isFreshSlot, matchesSlot } from '../../maintenance-cron/slots.mjs';
 
 const workerName = "verdictgames-offline-scoped-preview";
@@ -627,6 +627,7 @@ async function run(env, allowPreparation = true) {
     const transition = { candidate, id, envelope: queued, control, catalogue, ledger, hold, cloud, evidence,
       stage: name => { phase = name; } };
     let recoveredMetadata = false;
+    let rollover;
     if (mode === 'apply') {
       const events = await publicationEventsAvailable(control);
       const outstanding = unrecoveredPublicationClaim(events);
@@ -637,12 +638,18 @@ async function run(env, allowPreparation = true) {
         recoveredMetadata = Boolean(await control.prepare(`SELECT 1 FROM hosted_publication_transition
           WHERE predecessor=? AND target=? AND accepted_utc IS NULL AND NOT EXISTS (${outstanding})`)
           .bind(active.workerVersion, successor.workerVersion, active.workerVersion).first());
+        if (!recoveredMetadata && allowPreparation && !renewalOnly) {
+          const prior = await control.prepare(`SELECT 1 FROM hosted_publication_transition WHERE predecessor=? AND target=?`)
+            .bind(active.workerVersion, successor.workerVersion).first();
+          if (!prior) rollover = metadataRolloverWindow(candidate.plan.manifest.providerMetadata.refresh,
+            candidate.from, candidate.until, active.expiresAt, Date.now());
+        }
       }
     }
     if (mode === 'apply' && allowPreparation && !renewalOnly && kind === 'generation' && candidate.plan.manifest.providerMetadata &&
-        (Date.now() < candidate.until || recoveredMetadata) && await cloud.readDeployment() === active.workerVersion) {
+        (Date.now() < candidate.until || recoveredMetadata || rollover) && await cloud.readDeployment() === active.workerVersion) {
       const routingProof = await routing();
-      if (recoveredMetadata || routingProof.routingVersion !== active.routingVersion ||
+      if (recoveredMetadata || rollover || routingProof.routingVersion !== active.routingVersion ||
           !candidate.canaries.visible.some(path => path.startsWith('/developers/'))) {
         phase = 'requalify exact inactive metadata publication';
         const [refresh] = metadataEntries(candidate.plan.manifest.providerMetadata.refresh);
@@ -654,9 +661,19 @@ async function run(env, allowPreparation = true) {
         } finally { checkpointKey.fill(0); }
         assert.ok(previous && staged && await cloud.readLatestVersion() === successor.workerVersion,
           'The signed inactive metadata version is no longer the only staged upload');
+        if (rollover) {
+          assert.ok(staged.draft?.generation === successor.generation && staged.draft.predecessor === active.workerVersion &&
+            migrationDigest(staged.draft.refresh) === migrationDigest(candidate.plan.manifest.providerMetadata.refresh),
+          'The expired candidate does not match its retained signed draft');
+          if (compareTarget && env.CATALOGUE_HOSTED_PROJECTION_PRECHECK_ENABLED === 'true' &&
+              !await readPublicationProjectionCapacity(env.CATALOGUE_PUBLICATION_PROJECTION_ORIGIN, env.CATALOGUE_PUBLICATION_PROJECTION_PROOF)) {
+            return { outcome: 'metadata-candidate-awaits-projection-capacity', generation: successor.generation };
+          }
+        }
         const game = await catalogue.prepare("SELECT detail->>'developer' AS developer FROM game WHERE id=? AND slug=?")
           .bind(refresh.id, refresh.slug).first();
         const repaired = revalidateMetadataCanaries(candidate, game?.developer, previous.hashes, staged.hashes, routingProof.routingVersion);
+        if (rollover) Object.assign(repaired, rollover);
         if (recoveredMetadata) {
           repaired.from = Date.now();
           repaired.until = Math.min(repaired.from + 30 * 60_000, active.expiresAt - 15 * 60_000);
@@ -749,6 +766,9 @@ async function run(env, allowPreparation = true) {
           hold, cloud, config, readToken, writeToken: env.CATALOGUE_PUBLISHER_WORKER_WRITE_TOKEN?.trim(), key: staticKey,
           source: metadata ? discoverySql : undefined, steamEnabled: env.CATALOGUE_HOSTED_STEAM_AGGREGATES === 'true',
           steamPairs: env.CATALOGUE_HOSTED_STEAM_METADATA_PAIRS === 'true',
+          projectionCapacity: env.CATALOGUE_HOSTED_PROJECTION_PRECHECK_ENABLED === 'true' ?
+            () => readPublicationProjectionCapacity(env.CATALOGUE_PUBLICATION_PROJECTION_ORIGIN, env.CATALOGUE_PUBLICATION_PROJECTION_PROOF) : undefined,
+          requiresRatingReadback: env.CATALOGUE_HOSTED_BROWSE_ENABLED === 'true',
           releaseCorrections: env.CATALOGUE_HOSTED_RELEASE_CORRECTIONS === 'true',
           portraitSlug,
           presentationSlug,

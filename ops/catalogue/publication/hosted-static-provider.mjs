@@ -288,7 +288,7 @@ async function recoverHostedStaticProvider({ active, activeCheckpoint, current, 
 
 export async function prepareHostedStaticProvider({ current, id, control, catalogue, ledger, hold, cloud, config,
   readToken, writeToken, key, routingVersion, verifyActive, apply, source, browser, steamEnabled, releaseCorrections, portraitSlug,
-  presentationSlug, steamPairs,
+  presentationSlug, steamPairs, projectionCapacity, requiresRatingReadback,
   send = fetch, clock = Date.now }) {
   const now = clock();
   const active = { ...current.successor, routingVersion };
@@ -318,12 +318,19 @@ export async function prepareHostedStaticProvider({ current, id, control, catalo
     db: catalogue, sql: source, active, state, now, steamEnabled, steamPairs, releaseCorrections, portraitSlug, presentationSlug,
   });
   if (metadata) {
+    const needsAdmission = metadataEntries(metadata.refresh).some(entry => entry.patch.cover_image || entry.patch.steam_review_summary);
+    if (apply && needsAdmission && projectionCapacity && !await projectionCapacity()) {
+      return { outcome: 'static-provider-awaits-projection-capacity' };
+    }
     await verifyActive(active);
     const bundle = await readActiveModule({ config, cloud, readToken, active, send });
     const rendered = await renderProviderMetadata(catalogue, metadata, checkpoint, state, browser);
     const prepared = prepareMetadataAssets({ active, refresh: metadata.refresh, baseline: checkpoint, rendered, bundle, state });
     if (!apply) return { outcome: 'static-provider-metadata-verified', change: true, generation: prepared.plan.generation,
       fields: [...new Set(metadataEntries(metadata.refresh).flatMap(entry => Object.keys(entry.patch)))] };
+    if (needsAdmission && projectionCapacity && !await projectionCapacity()) {
+      return { outcome: 'static-provider-awaits-projection-capacity' };
+    }
     const now = clock();
     prepared.updated.draft = { generation: prepared.plan.generation, predecessor: active.workerVersion, oldAssets: active.assetSha256,
       routingVersion, refresh: metadata.refresh, from: now, until: now + stageWindow, bundleSha256: hash(prepared.bundle) };
@@ -341,6 +348,9 @@ export async function prepareHostedStaticProvider({ current, id, control, catalo
   if (!change) {
     await verifyActive(active);
     return { outcome: "static-provider-checkpoint-verified", assets: Object.keys(checkpoint.hashes).length, change: false };
+  }
+  if (apply && requiresRatingReadback && projectionCapacity && !await projectionCapacity()) {
+    return { outcome: 'static-provider-awaits-projection-capacity' };
   }
   const plan = planProviderStaticGeneration({ active, refresh: change.refresh, baseline: checkpoint.hashes,
     hashes: change.updated.hashes, state, expiresAt: active.expiresAt, now });

@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';
 import test from 'node:test';
 import { qualifiedRawgMetadata, planMissingProviderMetadata } from './provider-metadata-fields.mjs';
-import { applyMetadataReceipt, bindMetadataAssets, findProviderMetadata, makeMetadataCandidate, revalidateMetadataCanaries,
+import { applyMetadataReceipt, bindMetadataAssets, findProviderMetadata, makeMetadataCandidate, metadataRolloverWindow, revalidateMetadataCanaries,
   verifyMetadataReceipt } from './provider-metadata-generation.mjs';
 import { migrationDigest } from './reconcile-current-data.mjs';
 import { catalogueRows, schema, statements, placeholders } from '../database/catalogue-d1.mjs';
@@ -10,6 +10,21 @@ import { createSearchSource, searchSourceInsert, searchSourceSchema } from '../d
 import { reviewedPlatformGames, valheimDeveloper } from '../../../src/lib/utils/reviewed-game-metadata.mjs';
 
 const id = '30000000-0000-4000-8000-000000000001';
+
+test('an unclaimed scoped metadata successor can requalify after UTC rollover while its evidence is fresh', () => {
+  const from = Date.parse('2026-12-08T20:15:00Z');
+  const until = Date.parse('2026-12-08T23:15:00Z');
+  const midnight = Date.parse('2026-12-09T00:00:00Z');
+  const expiresAt = midnight + 7 * 86400_000;
+  const refresh = { kind: 'steam-reviews', observedAt: from - 1000 };
+  assert.equal(metadataRolloverWindow(refresh, from, until, expiresAt, midnight - 1), null);
+  assert.deepEqual(metadataRolloverWindow(refresh, from, until, expiresAt, midnight),
+    { from: midnight, until: midnight + 30 * 60_000 });
+  assert.equal(metadataRolloverWindow(refresh, from, until, midnight + 19 * 60_000, midnight), null);
+  assert.equal(metadataRolloverWindow({ ...refresh, kind: 'reviewed-presentation' }, from, until, expiresAt, midnight), null);
+  assert.equal(metadataRolloverWindow({ ...refresh, observedAt: midnight - 86400_000 }, from, until, expiresAt, midnight), null);
+  assert.equal(metadataRolloverWindow(refresh, midnight, midnight + 180_000, expiresAt, midnight + 180_000), null);
+});
 const photo = 'https://media.rawg.io/media/screenshots/test.jpg';
 const summary = 'Explore a hand-painted world of hidden paths and mechanical puzzles.';
 const old = { id, slug: 'fixture-game', rawg_id: 100, title: 'Fixture Game', screenshots: [],
