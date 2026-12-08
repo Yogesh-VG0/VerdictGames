@@ -70,6 +70,17 @@ it('preserves verified platform corrections when normalizing compact and detail 
   expect(mapGameRow({ ...row, steam_app_id: 812260 }).platforms).toEqual(row.platforms);
 });
 
+it('limits the exact YoRHa edition to the announced platforms and keeps the shared AppID fenced', () => {
+  const row = makeGameRow({
+    id: '0762ef80-12f5-4d10-b7ae-d5f4780d7f56', slug: 'nierautomata-game-of-the-yorha-edition', steam_app_id: 524220,
+    platforms: ['PlayStation 4', 'Xbox Series X|S', 'Xbox One', 'Nintendo Switch', 'PC'],
+  });
+  const game = mapGameRow(row);
+  expect(game.platforms).toEqual(['PlayStation 4', 'PC']);
+  expect(game.steamAppId).toBeUndefined();
+  expect(mapGameRow({ ...row, slug: 'nierautomata' }).platforms).toEqual(row.platforms);
+});
+
 /** Minimal valid GameRow factory for testing */
 function makeGameRow(overrides: Partial<GameRow> = {}): GameRow {
   return {
