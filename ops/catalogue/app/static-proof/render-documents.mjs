@@ -16,6 +16,9 @@ const runtime = /^_next\/static\/[a-zA-Z0-9_./%\[\]-]+\.(?:js|css|woff2?|ttf)$/;
 const hash = bytes => createHash('sha256').update(bytes).digest('hex');
 const maximumInputBytes = 8 * 1024 * 1024;
 const root = fileURLToPath(new URL('../../../../', import.meta.url));
+const embeddedActivityCard = />(?:Recent Players|Playing Now|Last Steam observation)<\/span>\s*<span[^>]*>[\d,]+<\/span>/i;
+const serializedActivityField = /(?:\\)?"(?:currentPlayers|playersUpdatedAt)(?:\\)?"\s*:/;
+const generatedActivityClaim = /Active community with [\d,.\u00a0\u202f ]+ concurrent players|Healthy player count of [\d,.\u00a0\u202f ]+ concurrent/;
 
 function readBrowserAuth(env) {
   const url = env.NEXT_PUBLIC_SUPABASE_URL;
@@ -78,6 +81,10 @@ export function inspectRenderedDocuments(out, routes, maximumFiles = 256) {
     assert.ok(bytes.length <= 2 * 1024 * 1024 && html.includes('<main') &&
       html.includes(`rel="canonical" href="${canonical}${route}"`) &&
       !html.includes('data-next-error-hint="1"'), `Rendered catalogue page has an unexpected identity: ${route}`);
+    if (route.startsWith('game/')) {
+      assert.ok(!embeddedActivityCard.test(html) && !serializedActivityField.test(html) && !generatedActivityClaim.test(html),
+        `Rendered game page embeds stale activity instead of fetching the observation: ${route}`);
+    }
     hashes[name] = hash(bytes);
   }
   const base = join(out, '_next', 'static');
