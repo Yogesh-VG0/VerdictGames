@@ -16,16 +16,20 @@ afterEach(() => vi.resetAllMocks());
 describe("public GX news data cache", () => {
   it("loads public data without consulting the durable fallback", async () => {
     mocks.feed.mockResolvedValue(articles);
-    expect(await loadPublicGXNews("news_feed")).toEqual({ data: articles, source: "data-cache" });
+    const result = await loadPublicGXNews("news_feed");
+    expect(result).toEqual({ data: articles, source: "data-cache", fetchedAt: expect.any(String) });
     expect(mocks.cachedValue).toHaveBeenCalledWith("news_feed");
     expect(mocks.popular).not.toHaveBeenCalled();
-    expect(mocks.write).toHaveBeenCalledExactlyOnceWith("news_feed", articles, expect.any(String));
+    expect(mocks.write).toHaveBeenCalledExactlyOnceWith("news_feed", articles, result.fetchedAt);
     expect(mocks.fallback).not.toHaveBeenCalled();
   });
 
   it("keeps the last good cache entry within the existing stale cap", async () => {
-    mocks.cachedValue.mockResolvedValue({ data: articles, fetchedAt: Date.now() - 71 * 60_000 });
-    expect(await loadPublicGXNews("news_popular")).toEqual({ data: articles, source: "data-cache" });
+    const fetchedAt = Date.now() - 71 * 60_000;
+    mocks.cachedValue.mockResolvedValue({ data: articles, fetchedAt });
+    expect(await loadPublicGXNews("news_popular")).toEqual({
+      data: articles, source: "data-cache", fetchedAt: new Date(fetchedAt).toISOString(),
+    });
     expect(mocks.popular).not.toHaveBeenCalled();
     expect(mocks.write).not.toHaveBeenCalled();
     expect(mocks.fallback).not.toHaveBeenCalled();
@@ -41,11 +45,12 @@ describe("public GX news data cache", () => {
   it.each([[], new Error("provider failed")])("uses durable recovery without repeating an unusable provider attempt", async (result) => {
     if (result instanceof Error) mocks.feed.mockRejectedValue(result);
     else mocks.feed.mockResolvedValue(result);
+    const fetchedAt = new Date(Date.now() - 90 * 60_000).toISOString();
     mocks.fallback.mockImplementation(async (_key, live) => {
       await expect(live()).rejects.toThrow();
-      return { data: articles, source: "cache" };
+      return { data: articles, source: "cache", fetchedAt };
     });
-    expect(await loadPublicGXNews("news_feed")).toEqual({ data: articles, source: "cache" });
+    expect(await loadPublicGXNews("news_feed")).toEqual({ data: articles, source: "cache", fetchedAt });
     expect(mocks.feed).toHaveBeenCalledTimes(1);
     expect(mocks.write).not.toHaveBeenCalled();
   });
