@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { chooseRegularCuratedPlacements, updateCuratedShortlists } from './shared-curated-candidates.mjs';
+import { chooseRegularCuratedPlacements, readCuratedAppearanceCounts, updateCuratedShortlists } from './shared-curated-candidates.mjs';
 
 const key = n => '00000000-0000-0000-0000-' + String(n).padStart(12, '0');
 const now = Date.parse('2026-12-08T10:00Z');
@@ -36,5 +36,26 @@ test('a stronger candidate can replace one proven automatic placement without re
   assert.equal(result.ids.length, retained.length);
   assert.equal(result.ids[10], key(14));
   assert.deepEqual(result.automaticPlacementIds, [key(3), key(14)]);
+  assert.ok(result.ids.includes(key(12)));
+});
+
+test('uses saved cross-list appearances and skips a repeated challenger in favor of the next qualified game', async () => {
+  const retained = Array.from({ length: 12 }, (_, i) => key(i + 1));
+  const others = [coOp];
+  const ranked = [key(14), key(15), key(13), ...retained];
+  const query = async (callback, publicRead) => {
+    assert.equal(publicRead, true);
+    return callback((sql, other, ids) => {
+      assert.match(sql.join(''), /list.owner_id IS NULL AND list.is_public AND list.is_system_managed/);
+      assert.deepEqual(other, others);
+      assert.deepEqual(ids, ranked);
+      return [{ game_id: key(14), appearances: 3 }];
+    });
+  };
+  const counts = await readCuratedAppearanceCounts(query, ranked, [openWorld, ...others], openWorld);
+  const result = chooseRegularCuratedPlacements(retained, ranked, new Set([key(11)]), counts);
+  assert.equal(result.ids[10], key(15));
+  assert.deepEqual(result.automaticPlacementIds, [key(15)]);
+  assert.ok(!result.ids.includes(key(14)));
   assert.ok(result.ids.includes(key(12)));
 });

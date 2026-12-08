@@ -31,7 +31,8 @@
 
 import { buildSeedHash, publishManagedList } from './lib/curated-publisher.mjs';
 import { nextRegularCuratedList, readCuratedCandidateWindow } from './lib/curated-candidate-window.mjs';
-import { chooseRegularCuratedPlacements, readAutomaticCuratedPlacements, refreshSharedCuratedCandidates } from './lib/shared-curated-candidates.mjs';
+import { chooseRegularCuratedPlacements, readAutomaticCuratedPlacements, readCuratedAppearanceCounts,
+  refreshSharedCuratedCandidates } from './lib/shared-curated-candidates.mjs';
 import { ANNUAL_LIST_TARGET, annualReleaseTiming, compareEditorialGames, editorialAnticipation, editorialExclusion, EDITORIAL_GAME_COLUMNS, EDITORIAL_UPCOMING_SNAPSHOT_KEY, matchesEditorialAnticipation, selectEditorialIds } from "../src/lib/utils/editorial-eligibility.mjs";
 import { startRun, finishRun, acquireLock, releaseLock, isInfrastructureDbError } from './lib/scheduler-logger.mjs';
 import { connectDb, closeDb } from './lib/db-connect.mjs';
@@ -776,8 +777,10 @@ for (const blueprint of selectedBlueprints) {
   const qualifiedById = new Map(qualified.map(game => [game.id, game]));
   const allIds = [...qualifiedById.keys()];
   const retained = savedIds.filter(id => allIds.includes(id));
+  phase = 'read managed placement evidence';
   const selection = shared ? chooseRegularCuratedPlacements(retained, allIds,
-    await readAutomaticCuratedPlacements(read, blueprint.slug), gameAppearanceCount) : null;
+    await readAutomaticCuratedPlacements(read, blueprint.slug),
+    await readCuratedAppearanceCounts(read, allIds, Object.keys(shared.shortlists), blueprint.slug)) : null;
   const constrainedIds = selection?.ids ?? selectEditorialIds([...retained, ...allIds], gameAppearanceCount, Math.max(12, retained.length));
   if (/^most-wanted-\d{4}$/.test(blueprint.slug) && constrainedIds.length < ANNUAL_LIST_TARGET) {
     console.log('  Evidence does not support a complete edition; preserving existing placements');
