@@ -55,13 +55,38 @@ vi.mock('@/lib/supabase/public', () => ({hasPublicSupabaseEnv:()=>true, getPubli
   return query;
 }})}));
 vi.mock('./homepage', () => ({ readSharedActivityCandidates: async () => rows.slice(0, 100) }));
-import {loadSearchResults} from './search';
+import {loadSearchResults, readAuthoritativePreparedBrowse} from './search';
 
 const request = {query:'',platform:'All',genre:'',year:'',monetization:'All',sort:'recently-added',page:1} as const;
 describe('bounded Recently Added cohort',()=>{
   it('looks up exact canonical slugs for punctuation-free title searches', async () => {
     await loadSearchResults({ ...request, query: 'Zeus Poseidon', sort: 'relevance' });
     expect(state.calls[0].filters).toContainEqual(['or', expect.stringContaining(',slug.eq.zeus-poseidon')]);
+  });
+  it('hydrates the certified cover on the exact Search result without caching the projected card', async () => {
+    const original = rows[0];
+    const id = '3d1931b3-14bf-4c68-8c77-207b819bc4b2';
+    const cover = 'https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/1000/library_600x900_2x.jpg';
+    rows[0] = { ...original, id, cover_image: 'https://media.rawg.io/media/games/abc/example.jpg' };
+    vi.stubEnv('VERDICT_EDGE_INDEXED_LOOKUPS_ENABLED', 'true');
+    vi.stubEnv('VERDICT_EDGE_BROWSE_ORIGIN', 'https://browse.account.workers.dev');
+    vi.stubEnv('VERDICT_EDGE_BROWSE_KEY', 'b'.repeat(64));
+    const observedAt = Date.now() - 2000;
+    vi.stubGlobal('fetch', vi.fn(async () => Response.json({ success: true, data: {
+      items: [{ id, slug: original.slug, publishedCover: { id: original.steam_app_id, observedAt, value: cover } }],
+      page: 1, pageSize: 25, total: 1, totalIsExact: true, hasMore: false,
+    } }, { headers: { 'Cache-Control': 'private, no-store', 'X-Verdict-Catalogue-Generation': 'a'.repeat(64),
+      'X-Verdict-Catalogue-Certificate': 'c'.repeat(64), 'X-Verdict-Catalogue-Expires': String(Date.now() + 60_000) } })));
+    try {
+      const page = await readAuthoritativePreparedBrowse({ ...request, query: 'Game 0', sort: 'relevance' });
+      expect(page?.items).toEqual([expect.objectContaining({ id, slug: original.slug, coverImage: cover, verdictScore: 90 })]);
+      expect(state.calls[0].columns.split(',')).toContain('last_enriched_at');
+      expect(state.cache.size).toBe(0);
+    } finally {
+      rows[0] = original;
+      vi.unstubAllEnvs();
+      vi.unstubAllGlobals();
+    }
   });
   it('shares a cached hydrate across rankings while preserving each display order', async () => {
     const firstPage = rows.slice(0, 25);

@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { SearchGamesState } from "@/lib/search";
-import { applyPublishedIgdb, canRefreshPublishedIgdb, readEdgePreparedBrowse, readLatestPlayerActivity, readPublishedGameIgdb, usesEdgePreparedBrowse } from "./edge-prepared-browse";
+import { applyPublishedIgdb, applyPublishedSteamCover, canRefreshPublishedIgdb, readEdgePreparedBrowse, readLatestPlayerActivity,
+  readPreparedComparison, readPublicationProjection, readPublishedGameIgdb, usesEdgePreparedBrowse } from "./edge-prepared-browse";
 
 const state: SearchGamesState = { query: "", genre: "", year: "", platform: "All", monetization: "All", sort: "relevance", page: 1 };
 const data = { page: 1, pageSize: 25, total: 1, totalIsExact: true, hasMore: false,
@@ -17,6 +18,39 @@ describe("the staged server-only Browse scope", () => {
     vi.stubEnv("VERDICT_EDGE_BROWSE_KEY", "b".repeat(64));
   });
   afterEach(() => { vi.unstubAllEnvs(); vi.unstubAllGlobals(); });
+
+  it('uses reserved admission only with a separate publisher proof and the exact registered scope', async () => {
+    vi.stubEnv('VERDICT_EDGE_INDEXED_LOOKUPS_ENABLED', 'true');
+    const proof = 'e'.repeat(64);
+    const scope = { candidate: 'a'.repeat(64), active: 'b'.repeat(64), successor: 'c'.repeat(64), certificate: 'c'.repeat(64) };
+    vi.stubEnv('VERDICT_EDGE_PUBLICATION_PROOF', proof);
+    const headers = new Headers({ 'x-verdict-publication-projection': Object.values(scope).join('.') });
+    expect(() => readPublicationProjection(headers)).toThrow('Invalid publication projection');
+    headers.set('authorization', 'Bearer ' + 'b'.repeat(64));
+    expect(() => readPublicationProjection(headers)).toThrow('Invalid publication projection');
+    headers.set('authorization', 'Bearer ' + proof);
+    headers.set('origin', 'https://www.verdict.games');
+    expect(() => readPublicationProjection(headers)).toThrow('Invalid publication projection');
+    headers.delete('origin');
+    const publication = readPublicationProjection(headers);
+    expect(publication).toEqual(scope);
+
+    const item = data.items[0];
+    const send = vi.fn(async (url: URL, init: RequestInit) => {
+      expect(url.pathname).toBe('/api/internal/publication-projection');
+      expect(Object.fromEntries(url.searchParams)).toEqual({ ...scope, slug: item.slug });
+      expect(init.headers).toEqual({ Authorization: 'Bearer ' + proof });
+      const response = answer({ game1: item, game2: item });
+      response.headers.set('x-verdict-catalogue-certificate', scope.successor);
+      response.headers.set('x-verdict-catalogue-expires', String(Date.now() + 60_000));
+      return response;
+    });
+    vi.stubGlobal('fetch', send);
+    expect(await readPreparedComparison(item.slug, 'different', publication)).toBeNull();
+    expect(send).not.toHaveBeenCalled();
+    expect(await readPreparedComparison(item.slug, item.slug, publication)).toMatchObject({ certificate: scope.successor });
+    expect(send).toHaveBeenCalledTimes(1);
+  });
 
   it("admits only the unfiltered prepared sorts and trusts the secured current generation", async () => {
     const send = vi.fn(async () => answer());
@@ -91,6 +125,33 @@ describe("the staged server-only Browse scope", () => {
     expect(applyPublishedIgdb(row, search?.items[0]?.publishedIgdb)).toEqual(corrected);
     expect(applyPublishedIgdb({ ...row, critic_score: 91 }, publishedIgdb).critic_score).toBe(91);
     expect(applyPublishedIgdb({ ...row, igdb_id: 200 }, publishedIgdb).igdb_rating).toBe(82);
+  });
+
+  it('applies the leased Search cover only to the exact Steam mapping and incumbent artwork', async () => {
+    vi.stubEnv('VERDICT_EDGE_INDEXED_LOOKUPS_ENABLED', 'true');
+    const observedAt = Date.now() - 2000;
+    const row = { steam_app_id: 1145360, last_enriched_at: new Date(observedAt - 1000).toISOString(),
+      is_featured_manual: false, cover_image: 'https://media.rawg.io/media/games/abc/example.jpg' };
+    const publishedCover = { id: row.steam_app_id, observedAt,
+      value: 'https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/1145360/library_600x900_2x.jpg' };
+    const items = [{ ...data.items[0], publishedCover }];
+    const leased = (next = items) => {
+      const response = answer({ ...data, items: next });
+      response.headers.set('x-verdict-catalogue-certificate', 'd'.repeat(64));
+      response.headers.set('x-verdict-catalogue-expires', String(Date.now() + 60_000));
+      return response;
+    };
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValueOnce(leased()).mockResolvedValueOnce(answer({ ...data, items }))
+      .mockResolvedValueOnce(leased([{ ...items[0], publishedCover: { ...publishedCover, id: 1 } }])));
+    const search = await readEdgePreparedBrowse({ ...state, query: 'hades' });
+    const cover = search?.items[0]?.publishedCover;
+    expect(cover).toEqual(publishedCover);
+    expect(applyPublishedSteamCover(row, cover).cover_image).toBe(publishedCover.value);
+    expect(applyPublishedSteamCover({ ...row, steam_app_id: 4 }, cover).cover_image).toBe(row.cover_image);
+    expect(applyPublishedSteamCover({ ...row, is_featured_manual: true }, cover).cover_image).toBe(row.cover_image);
+    expect(applyPublishedSteamCover({ ...row, last_enriched_at: new Date(observedAt).toISOString() }, cover).cover_image).toBe(row.cover_image);
+    expect((await readEdgePreparedBrowse(state))?.items[0]?.publishedCover).toBeUndefined();
+    expect((await readEdgePreparedBrowse(state))?.items[0]?.publishedCover).toBeUndefined();
   });
 
   it('accepts confirmed zeroes only for the exact fresh mapped game, and keeps newer incumbent data', async () => {

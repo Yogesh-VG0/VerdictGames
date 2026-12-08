@@ -15,7 +15,8 @@ import { isFutureDate } from "@/lib/utils";
 import {searchGenrePredicate} from '@/lib/utils/searchGenre';
 import { hasUnavailableStatus } from "@/lib/utils/release-status";
 import { reviewedCatalogueReleases, reviewedPendingCatalogueReleases } from './reviewed-catalogue-releases';
-import { applyPublishedIgdb, readEdgePreparedBrowse, usesEdgePreparedBrowse } from './edge-prepared-browse';
+import { applyPublishedIgdb, applyPublishedSteamCover, readEdgePreparedBrowse, usesEdgePreparedBrowse,
+  type PublishedBrowseIdentity } from './edge-prepared-browse';
 import { selectHomepagePopularity } from './homepage-popularity';
 import { measureBrowsePhase } from './homepage-timing';
 import { reviewedExpiredFreeIds, reviewedPaidIds, reviewedPlatformGames } from '@/lib/utils/reviewed-game-metadata.mjs';
@@ -525,11 +526,11 @@ const readScopedBrowsePool = unstable_cache(
   { revalidate: SEARCH_REVALIDATE_SECONDS, tags: ['public-search'] },
 );
 
-type BrowseRating = Parameters<typeof applyPublishedIgdb>[1];
 async function readBrowseCards(ids: string[], projection?: 'newest' | 'trending' | 'upcoming', scope?: SearchGamesState,
-  ratings?: Map<string, BrowseRating>): Promise<Game[]> {
-  const columns = GAME_CARD_COLUMNS_WITH_DESC + (projection === 'newest' ? NEWEST_EVIDENCE_COLUMNS : ratings?.size ? ',igdb_id' : '') +
-    (ratings?.size ? ',igdb_rating,last_enriched_at' : '');
+  published?: Map<string, PublishedBrowseIdentity>): Promise<Game[]> {
+  const hasRating = published && [...published.values()].some(item => item.publishedIgdb);
+  const columns = GAME_CARD_COLUMNS_WITH_DESC + (projection === 'newest' ? NEWEST_EVIDENCE_COLUMNS : hasRating ? ',igdb_id' : '') +
+    (hasRating ? ',igdb_rating' : '') + (published?.size ? ',last_enriched_at' : '');
   const signal = AbortSignal.timeout(5000);
   let data: GameRow[];
   if (scope) {
@@ -541,7 +542,11 @@ async function readBrowseCards(ids: string[], projection?: 'newest' | 'trending'
     data = (result.data ?? []) as unknown as GameRow[];
   }
   const rows = data.filter(row => isPublicSafeGame(row) && !hasUnavailableStatus(row))
-    .map(row => ratings?.has(row.id) ? applyPublishedIgdb(row, ratings.get(row.id)) : row);
+    .map(row => {
+      const proof = published?.get(row.id);
+      return proof?.slug === row.slug
+        ? applyPublishedSteamCover(applyPublishedIgdb(row, proof.publishedIgdb), proof.publishedCover) : row;
+    });
   if (projection === 'upcoming') {
     const now = Date.now();
     return rankCatalogueCohort(rows, { query: '', sort: 'upcoming' }, false, now).map(row => projectBrowseCard(row, 'upcoming', now));
@@ -598,10 +603,10 @@ export async function readAuthoritativePreparedBrowse(state: SearchGamesState): 
   const ids = items.map(({ id }) => id).sort();
   try {
     const projection = state.sort === 'newest' || state.sort === 'upcoming' ? state.sort : undefined;
-    const ratings = new Map(items.flatMap(({ id, publishedIgdb }) => publishedIgdb ? [[id, publishedIgdb] as const] : []));
+    const published = new Map(items.filter(item => item.publishedIgdb || item.publishedCover).map(item => [item.id, item]));
     const scope = { ...state, page: 1 };
-    const cards = !ids.length ? [] : await measureBrowsePhase('browse_cards', () => ratings.size
-      ? readBrowseCards(ids, projection, scope, ratings) : readSharedBrowseCards(ids, projection, scope));
+    const cards = !ids.length ? [] : await measureBrowsePhase('browse_cards', () => published.size
+      ? readBrowseCards(ids, projection, scope, published) : readSharedBrowseCards(ids, projection, scope));
     const byId = new Map(cards.map(game => [game.id, game]));
     if (!usesEdgePreparedBrowse(state) || Date.now() >= expiresAt || cards.length !== ids.length ||
         !items.every(({ id, slug }) => byId.get(id)?.slug === slug)) return null;
