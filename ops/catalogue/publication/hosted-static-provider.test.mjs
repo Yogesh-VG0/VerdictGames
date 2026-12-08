@@ -6,6 +6,7 @@ import { acceptStaticCheckpoint, hostedStaticAssetSchema, packStaticCheckpoint,
   prepareHostedStaticProvider, readHostedStaticCheckpoint } from "./hosted-static-provider.mjs";
 import { migrationDigest } from "./reconcile-current-data.mjs";
 import { planProviderStaticGeneration } from "./provider-static-generation.mjs";
+import { bindMetadataAssets } from "./provider-metadata-generation.mjs";
 
 const key = Buffer.alloc(32, 17);
 const hashes = { "game/world.html": createHash("sha256").update("fixture").digest("hex") };
@@ -82,7 +83,9 @@ test("an accepted package without a qualified change is read back without writes
   assert.deepEqual(selected, { outcome: "static-provider-checkpoint-verified", assets: 1, change: false });
 });
 
-test("recovers a durable draft after an upload without replaying the provider mutation", async t => {
+for (const metadata of [false, true]) test(metadata
+  ? "requalifies an expired inactive metadata draft against new application aliases"
+  : "recovers a durable draft after an upload without replaying the provider mutation", async t => {
   const { db, store } = database(t);
   const digest = value => createHash("sha256").update(value).digest("hex");
   const now = 16_000_000;
@@ -98,11 +101,18 @@ test("recovers a durable draft after an upload without replaying the provider mu
     observedAt: now - 100, slot: Math.floor((now - 100) / 3_600_000), evidenceSha256: digest("receipt") };
   const fence = { epoch: 0, pending: 0, denied: [] };
   const modified = { ...assetHashes, "game/world.html": digest("updated") };
-  const plan = planProviderStaticGeneration({ active: accepted, refresh: provider, baseline: assetHashes,
-    hashes: modified, state: fence, expiresAt: accepted.expiresAt, now });
+  const detail = { id: provider.gameId, slug: provider.slug, rawg_id: 401, title: "World", screenshots: [] };
+  const fields = { rawg_description: "A complete standalone adventure through a hand-painted mountain and several villages." };
+  const refresh = metadata ? { kind: "rawg-metadata", baseGeneration: generation, id: detail.id, slug: detail.slug,
+    observedAt: now - 100, providerId: 401, sourceSha256: migrationDigest(detail), evidenceSha256: migrationDigest(fields),
+    patch: { description: fields.rawg_description } } : provider;
+  if (metadata) accepted.expiresAt += 16_000_000;
+  const plan = metadata ? bindMetadataAssets({ active: accepted, baseline: assetHashes, hashes: modified, refresh, state: fence }).plan
+    : planProviderStaticGeneration({ active: accepted, refresh, baseline: assetHashes,
+      hashes: modified, state: fence, expiresAt: accepted.expiresAt, now });
   const bundle = "export default " + JSON.stringify(plan.generation);
   const draft = { generation: plan.generation, predecessor, oldAssets: accepted.assetSha256, routingVersion: accepted.routingVersion,
-    refresh: provider, from: now, until: now + 3 * 3_600_000, bundleSha256: digest(bundle) };
+    refresh, from: now, until: now + 3 * 3_600_000, bundleSha256: digest(bundle) };
   const insert = store.prepare("INSERT INTO hosted_static_asset_checkpoint VALUES (?,?,?,?,?)");
   for (const row of packStaticCheckpoint({ hashes: assetHashes, manifest: providerManifest }, accepted.assetSha256, key)) insert.run(...row);
   for (const row of packStaticCheckpoint({ hashes: modified, manifest: providerManifest, draft },
@@ -118,7 +128,9 @@ test("recovers a durable draft after an upload without replaying the provider mu
   const opts = { current: { active: { workerVersion: "prior" }, successor: accepted, denied: [],
     canaries: { visible: ["/game/world", "/developers/world"], denied: [] },
     source: { kind: "frozen-projection", complete: true, sealedAt: now - 1 } }, id: "accepted", control,
-    catalogue: { prepare: () => ({ bind: () => ({ first: async () => ({ slug: provider.slug, mapped_id: provider.providerId,
+    catalogue: { prepare: () => ({ bind: () => ({ first: async () => metadata
+      ? { detail: JSON.stringify(detail), observed_at: refresh.observedAt, fields: JSON.stringify(fields) }
+      : ({ slug: provider.slug, mapped_id: provider.providerId,
       provider_id: provider.providerId, rating: 82, critic: 82, rawg: null, score_source: "steam", observed_at: provider.observedAt,
       certificate: generation, evidence_sha256: provider.evidenceSha256, fields: JSON.stringify({ igdb_rating: 81 }) }) }) }) },
     ledger: { publicationState: async () => fence }, hold: () => assert.fail("Recovery must not reserve another upload"),
@@ -127,8 +139,13 @@ test("recovers a durable draft after an upload without replaying the provider mu
         { name: "PUBLIC_CATALOGUE_GENERATION", type: "plain_text", text: plan.generation },
         { name: "PUBLICATION_ASSET_SHA256", type: "plain_text", text: plan.manifest.artifacts.static },
       ] },
-    }) }, config: { accountId: "fixture", workerName: "fixture" }, readToken: "fixture", key, routingVersion: accepted.routingVersion,
-    verifyActive: async () => true, apply: true, clock: () => now + 100,
+    }) }, config: { accountId: "fixture", workerName: "fixture" }, readToken: "fixture", key,
+    routingVersion: metadata ? "dpl_newAliases123" : accepted.routingVersion,
+    source: metadata ? { begin: async (_, read) => read(Object.assign(async () => [detail], {
+      unsafe: () => ({ simple: async () => {} }),
+    })) } : undefined,
+    verifyActive: async proof => assert.equal(proof.routingVersion, opts.routingVersion),
+    apply: true, clock: () => metadata ? draft.until + 100 : now + 100,
   };
   const reply = code => async (url, request) => {
     assert.ok(url.endsWith("/" + latest + "?include=modules") && request.redirect === "manual" && !request.method);
@@ -141,5 +158,16 @@ test("recovers a durable draft after an upload without replaying the provider mu
   assert.equal(result.transferred, 0);
   assert.equal(result.candidate.successor.workerVersion, latest);
   assert.equal(result.candidate.successor.generation, plan.generation);
-  await assert.rejects(prepareHostedStaticProvider({ ...opts, send: reply("wrong Worker") }), /differs from the signed draft/);
+  if (metadata) {
+    assert.equal(result.candidate.stagedRoutingVersion, accepted.routingVersion);
+    assert.equal(result.candidate.successor.routingVersion, opts.routingVersion);
+    assert.equal(result.candidate.until - result.candidate.from, 30 * 60_000);
+    const changed = { ...detail, rawg_id: 402 };
+    const source = { begin: async (_, read) => read(Object.assign(async () => [changed], {
+      unsafe: () => ({ simple: async () => {} }),
+    })) };
+    await assert.rejects(prepareHostedStaticProvider({ ...opts, source, send: reply(bundle) }),
+      /authoritative metadata changed/);
+  }
+  await assert.rejects(prepareHostedStaticProvider({ ...opts, send: reply("wrong Worker") }), /differs from (?:its|the) signed draft/);
 });

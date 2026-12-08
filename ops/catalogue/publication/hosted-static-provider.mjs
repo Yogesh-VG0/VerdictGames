@@ -9,7 +9,7 @@ import { readBoundedMultipart } from "./hosted-recurring-renewal.mjs";
 import { stageHostedGeneration } from "./stage-hosted-generation.mjs";
 import { publicationSignature } from "./hosted-publication.mjs";
 import { bindMetadataAssets, findProviderMetadata, makeMetadataCandidate, prepareMetadataAssets,
-  renderProviderMetadata, verifyMetadataReceipt } from "./provider-metadata-generation.mjs";
+  renderProviderMetadata, revalidateMetadataCanaries, verifyMetadataReceipt } from "./provider-metadata-generation.mjs";
 
 const sha = /^[a-f0-9]{64}$/;
 const slug = /^[a-z0-9-]{1,100}$/;
@@ -247,23 +247,32 @@ async function recoverHostedStaticProvider({ active, activeCheckpoint, current, 
   const checkpoint = await readHostedStaticCheckpoint(control, asset, key);
   const draft = checkpoint?.draft;
   if (!draft || draft.predecessor !== active.workerVersion || draft.oldAssets !== active.assetSha256 ||
-      draft.routingVersion !== active.routingVersion || draft.generation !== binding("PUBLIC_CATALOGUE_GENERATION") ||
-      clock() < draft.from || clock() >= draft.until) return null;
+      draft.generation !== binding("PUBLIC_CATALOGUE_GENERATION") || clock() < draft.from) return null;
   if (draft.refresh.kind === 'discovery') return null;
   if (['rawg-metadata', 'steam-reviews', 'reviewed-presentation'].includes(draft.refresh.kind)) {
     if (!source) return null;
-    const prepared = bindMetadataAssets({ active, baseline: activeCheckpoint.hashes, hashes: checkpoint.hashes,
+    const stagedBase = { ...active, routingVersion: draft.routingVersion };
+    const prepared = bindMetadataAssets({ active: stagedBase, baseline: activeCheckpoint.hashes, hashes: checkpoint.hashes,
       refresh: draft.refresh, state });
     if (prepared.plan.generation !== draft.generation) return null;
     const actual = await readUploadedModule(config, latest, readToken, send);
     assert.equal(hash(actual), draft.bundleSha256, 'The inactive metadata Worker differs from its signed draft');
-    const candidate = makeMetadataCandidate({ ...prepared, current, from: draft.from, until: draft.until,
+    const stagedCandidate = makeMetadataCandidate({ ...prepared, current, from: draft.from, until: draft.until,
       staged: { workerVersion: latest, workerContentEtag: uploaded.resources?.script?.etag } });
+    const candidate = revalidateMetadataCanaries(stagedCandidate, null, activeCheckpoint.hashes, checkpoint.hashes,
+      active.routingVersion);
+    if (clock() >= draft.until) {
+      candidate.from = clock();
+      candidate.until = Math.min(candidate.from + 30 * 60_000, active.expiresAt - 15 * 60_000);
+      if (candidate.until - candidate.from < 5 * 60_000) return null;
+    }
     await verifyMetadataReceipt(catalogue, source, candidate, clock);
     await verifyActive(active);
-    assert.equal(await cloud.readLatestVersion(), latest, 'Another Worker version arrived during metadata recovery');
+    const [deployed, uploadedVersion] = await Promise.all([cloud.readDeployment(), cloud.readLatestVersion()]);
+    assert.ok(deployed === active.workerVersion && uploadedVersion === latest, 'Worker versions changed during metadata recovery');
     return { candidate, files: Object.keys(checkpoint.hashes).length, transferred: 0, recovered: true };
   }
+  if (draft.routingVersion !== active.routingVersion || clock() >= draft.until) return null;
   const plan = planProviderStaticGeneration({ active, refresh: draft.refresh, baseline: activeCheckpoint.hashes,
     hashes: checkpoint.hashes, state, expiresAt: active.expiresAt, now: clock() });
   assert.equal(plan.generation, draft.generation, "The recovered static generation differs from the signed draft");
