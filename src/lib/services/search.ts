@@ -638,7 +638,7 @@ export async function loadSearchResults(state: SearchGamesState): Promise<Pagina
   // caches outside the per-filter response cache, or every page rescans1,000 rows.
   return measureBrowsePhase('browse_source', async () => {
     if(!state.query && state.platform==='All' && !state.genre && !state.year && state.monetization==='All')return fetchSearchResults(state);
-    if (['newest', 'recently-added'].includes(state.sort)) {
+    if (['newest', 'recently-added'].includes(state.sort) || (state.sort === 'top-rated' && !state.query)) {
       const scope = { ...state, page: 1 };
       return readRankedBrowsePage(state, await readScopedBrowsePool(scope, browseFreshnessWindow(state.sort)), scope);
     }

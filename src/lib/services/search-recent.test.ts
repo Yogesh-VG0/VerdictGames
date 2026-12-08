@@ -2,7 +2,7 @@ import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
 
 const state = vi.hoisted(() => ({
   cache: new Map<string, Promise<unknown>>(), calls: [] as {columns:string; ids?:string[]; filters:unknown[][]; range:number[]}[],
-  active: 0, peak: 0, failChunk: false, failClassificationFallback:false, bypassCache:false,
+  active: 0, peak: 0, failChunk: false, failClassificationFallback:false, bypassCache:false, availableRows:1000,
 }));
 vi.mock('next/cache', () => ({unstable_cache: (fn:(...args:unknown[])=>Promise<unknown>, keys:string[]) => (...args:unknown[]) => {
   if (state.bypassCache) return fn(...args);
@@ -47,7 +47,7 @@ vi.mock('@/lib/supabase/public', () => ({hasPublicSupabaseEnv:()=>true, getPubli
         if(state.failChunk && ids?.includes('game-200'))return {data:null,error:{code:'57014'}};
         if(state.failClassificationFallback && columns.includes('description'))return {data:null,error:{code:'57014'}};
         // Hydration is deliberately unordered: the loader must restore the ID cohort.
-        const selected=ids?rows.filter(row=>ids!.includes(row.id)).reverse():rows.slice(range[0],range[1]+1);
+        const selected=ids?rows.filter(row=>ids!.includes(row.id)).reverse():rows.slice(range[0],Math.min(range[1]+1,state.availableRows));
         return {data:selected.map(row=>Object.fromEntries(Object.entries(row).filter(([key])=>columns.split(',').includes(key)))),error:null};
       } finally {if(hydration)state.active--;}
     })().then(resolve,reject);
@@ -182,6 +182,22 @@ describe('bounded Recently Added cohort',()=>{
     expect(state.calls[0].columns).toBe('id');expect(state.calls[0].range).toEqual([0,499]);
     expect(state.calls.filter(call=>call.ids && call.ids.length>25).map(call=>call.ids!.length)).toEqual([200,200,100]);
     expect(state.peak).toBe(2);
+  });
+  it('does not rebuild a filtered Top Rated cohort for an empty second page', async () => {
+    state.availableRows = 22;
+    try {
+      const filtered = { ...request, platform: 'PC', genre: 'Action', monetization: 'Free', sort: 'top-rated' } as const;
+      const first = await loadSearchResults(filtered);
+      const callsAfterFirst = state.calls.length;
+      const next = await loadSearchResults({ ...filtered, page: 2 });
+      expect(first).toMatchObject({ total: 22, totalIsExact: true, hasMore: false });
+      expect(first.items).toHaveLength(22);
+      expect(next).toMatchObject({ items: [], total: 22, totalIsExact: true, page: 2, hasMore: false });
+      expect(state.calls).toHaveLength(callsAfterFirst);
+      expect(state.calls.filter(call => !call.ids)).toHaveLength(1);
+    } finally {
+      state.availableRows = 1000;
+    }
   });
   it('fails the entire read on a chunk error and does not retain a partial success',async()=>{
     const topRated = {...request,sort:'top-rated'} as const;
