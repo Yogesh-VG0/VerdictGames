@@ -4,7 +4,7 @@ import { checkPublicationSitemap, createPublicationD1, createPublicationProjecti
   verifyPublicationRouting, verifyPublicationSource, verifyStagedWorker, waitForPublicationReadback } from "./hosted-publication-adapters.mjs";
 import { openHostedPublication, publicationSignature, runHostedPublication } from "./hosted-publication.mjs";
 import { publicationEventsAvailable, unrecoveredPublicationClaim } from "./publication-transition-journal.mjs";
-import { createRenewalStager, nextRenewalWindow, prepareRecurringRenewal } from "./hosted-recurring-renewal.mjs";
+import { createRenewalStager, nextRenewalWindow, prepareRecurringRenewal, renewalOnlyAction } from "./hosted-recurring-renewal.mjs";
 import { enqueueHostedPublication } from "./prepare-hosted-publication.mjs";
 import { createPublicationWriteBudget } from "./publication-write-budget.mjs";
 import { migrationDigest } from "./reconcile-current-data.mjs";
@@ -21,6 +21,7 @@ import { acceptDiscoverySource, materializeDiscoverySource, verifyDiscoveryPlan 
 import { publishDiscoveryIndexes } from './publish-discovery-indexes.mjs';
 import { prepareHostedDiscovery } from './hosted-discovery-release.mjs';
 import { applyMetadataReceipt, revalidateMetadataCanaries, verifyMetadataReceipt } from './provider-metadata-generation.mjs';
+import { hourlyPlayersCron, isFreshSlot, matchesSlot } from '../../maintenance-cron/slots.mjs';
 
 const workerName = "verdictgames-offline-scoped-preview";
 const sourceMaxMs = 5 * 60_000;
@@ -88,10 +89,17 @@ async function run(env, allowPreparation = true) {
   const quota = () => readPublicationQuota({ ...config, analyticsToken: readToken, billingToken: readToken });
   const scheduled = mode === 'apply' && allowPreparation &&
     env.GITHUB_WORKFLOW === 'Scheduled maintenance' && env.GITHUB_ACTOR_ID === env.CATALOGUE_EXTERNAL_CRON_ACTOR_ID;
-  const scheduledBrowse = scheduled && env.CATALOGUE_HOSTED_BROWSE_ENABLED === 'true';
-  const scheduledProviders = scheduled && env.CATALOGUE_HOSTED_PROVIDER_ENABLED === 'true';
-  const scheduledStatic = scheduled && env.CATALOGUE_HOSTED_STATIC_UPDATES === "true" &&
-    env.CATALOGUE_BOOTSTRAP_ONLY !== "true";
+  const renewalOnly = Boolean(env.CATALOGUE_RENEWAL_SLOT);
+  if (renewalOnly) {
+    assert.ok(mode === 'apply' && env.GITHUB_WORKFLOW === 'Scheduled maintenance' &&
+      /^\d+$/.test(env.CATALOGUE_EXTERNAL_CRON_ACTOR_ID ?? '') &&
+      env.GITHUB_ACTOR_ID === env.CATALOGUE_EXTERNAL_CRON_ACTOR_ID &&
+      isFreshSlot(env.CATALOGUE_RENEWAL_SLOT) && matchesSlot(hourlyPlayersCron, Date.parse(env.CATALOGUE_RENEWAL_SLOT)),
+    'Renewal fallback requires a fresh owned player slot');
+  }
+  const scheduledBrowse = scheduled && !renewalOnly && env.CATALOGUE_HOSTED_BROWSE_ENABLED === 'true';
+  const scheduledProviders = scheduled && !renewalOnly && env.CATALOGUE_HOSTED_PROVIDER_ENABLED === 'true';
+  const scheduledStatic = scheduled && !renewalOnly && env.CATALOGUE_HOSTED_STATIC_UPDATES === "true";
   const portraitSlug = allowPreparation ? env.CATALOGUE_PUBLISHER_PORTRAIT_SLUG : undefined;
   const presentationSlug = allowPreparation ? env.CATALOGUE_PUBLISHER_PRESENTATION_SLUG : undefined;
   const repairSlug = portraitSlug || presentationSlug;
@@ -134,7 +142,7 @@ async function run(env, allowPreparation = true) {
     assert.ok(verify || env.CATALOGUE_HOSTED_BROWSE_ENABLED === 'true', 'Hosted Browse publication is disabled');
     try {
       const includeExtra = mode === 'verify-extra-browse' || (env.CATALOGUE_HOSTED_EXTRA_BROWSE_ENABLED === 'true' &&
-        env.CATALOGUE_BOOTSTRAP_ONLY !== 'true' && mode !== 'verify-browse');
+        mode !== 'verify-browse');
       const result = await publishHostedBrowse({ db: catalogue, readFence: readGenerationFence, quota,
         hold: createPublicationWriteBudget(control, quota), apply: !verify,
         providerRatings: env.CATALOGUE_HOSTED_PROVIDER_ENABLED === 'true',
@@ -258,7 +266,7 @@ async function run(env, allowPreparation = true) {
     } finally { await sql.end({ timeout: 1 }); }
     return run({ ...env, CATALOGUE_PUBLISHER_MODE: "apply" }, false);
   }
-  if (mode === "apply" && allowPreparation && queued && env.CATALOGUE_BOOTSTRAP_ONLY === "true") {
+  if (renewalOnly && allowPreparation && queued && env.CATALOGUE_AUTO_RENEWAL !== "true") {
     return { outcome: "existing-candidate-awaits-qualified-dispatch" };
   }
   const verifyIntent = mode === "verify-renewal-intent";
@@ -314,6 +322,14 @@ async function run(env, allowPreparation = true) {
   assert.ok(config.vercelProjectId?.startsWith("prj_"), "Candidate verification needs the pinned Vercel project");
   assert.equal(candidate.source?.projectRef, config.sourceProjectRef, "Candidate belongs to a different source project");
   if (mode === "apply" && Date.now() < candidate.from) return { outcome: "outside-window" };
+  if (renewalOnly) {
+    const accepted = kind === 'renewal' ? null : await control.prepare(`SELECT target,candidate_sha256,accepted_utc
+      FROM hosted_publication_transition WHERE predecessor=?`).bind(active.workerVersion).first();
+    const action = renewalOnlyAction(candidate, id, accepted);
+    if (!action || action === 'prepare' && (!allowPreparation || await cloud.readDeployment() !== successor.workerVersion)) {
+      return { outcome: 'renewal-only-outside-window-or-awaits-accepted-release' };
+    }
+  }
   const ledger = createWithdrawalLedger(control);
   const hold = createPublicationWriteBudget(control, quota);
   phase = "Vercel private integration readback";
@@ -598,7 +614,7 @@ async function run(env, allowPreparation = true) {
           .bind(active.workerVersion, successor.workerVersion, active.workerVersion).first());
       }
     }
-    if (mode === 'apply' && allowPreparation && kind === 'generation' && candidate.plan.manifest.providerMetadata &&
+    if (mode === 'apply' && allowPreparation && !renewalOnly && kind === 'generation' && candidate.plan.manifest.providerMetadata &&
         (Date.now() < candidate.until || recoveredMetadata) && await cloud.readDeployment() === active.workerVersion) {
       const routingProof = await routing();
       if (recoveredMetadata || routingProof.routingVersion !== active.routingVersion ||
@@ -646,6 +662,7 @@ async function run(env, allowPreparation = true) {
       });
       if (prepared) return { ...prepared, outcome: "renewal-candidate-prepared" };
     }
+    if (renewalOnly && kind !== 'renewal') return { outcome: 'renewal-only-no-eligible-renewal' };
     const discoveryRecovery = scheduledStatic && !scheduledDiscovery && env.CATALOGUE_HOSTED_DISCOVERY_WRITES === 'true' &&
       await cloud.readLatestVersion() !== successor.workerVersion;
     if ((mode === 'verify-discovery' || mode === 'prepare-discovery' || scheduledDiscovery || discoveryRecovery) &&
