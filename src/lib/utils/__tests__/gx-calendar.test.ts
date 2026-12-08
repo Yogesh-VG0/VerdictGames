@@ -1,6 +1,12 @@
 import { describe, expect, it } from "vitest";
 import type { Game, GXCalendarGame } from "@/lib/types";
-import { dedupeGXCalendarGames, mergeCalendarGames, shouldHideGXCalendarEntry } from "../gx-calendar";
+import { dedupeGXCalendarGames, gxCalendarToGame, mergeCalendarGames, shouldHideGXCalendarEntry } from "../gx-calendar";
+
+it('keeps exact console generations on provider calendar entries', () => {
+  const preview = gxCalendarToGame(createGXCalendarGame({ platforms: ['PlayStation 4', 'Xbox One', 'Nintendo Switch 2'] }));
+  expect(preview.calendarEntryPlatforms).toEqual(['PlayStation 4', 'Xbox One', 'Nintendo Switch 2']);
+  expect(gxCalendarToGame(createGXCalendarGame({ platforms: ['PlayStation', 'Xbox'] })).platforms).toEqual([]);
+});
 
 describe('non-game advertising', () => {
   it.each(['ROG: Black Friday ASUS OLED campaign', 'ROG: ProArt Masters Talks', 'World of Tanks – Holiday Ops 2027'])('hides the observed campaign %s', title => {
