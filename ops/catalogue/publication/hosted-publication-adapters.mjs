@@ -247,9 +247,11 @@ export async function readCertifiedComparison({ slug, gameId, certificate, heade
 
 export function createPublicationProjectionReservation(origin, proof, candidate, { slug, active, successor }, send = fetch) {
   const sha = /^[a-f0-9]{64}$/;
-  assert.match(origin ?? '', /^https:\/\/[a-z0-9-]+\.[a-z0-9-]+\.workers\.dev$/);
-  assert.ok([proof, candidate, active, successor].every(value => sha.test(value ?? '')));
-  assert.match(slug ?? '', /^[a-z0-9-]{1,100}$/);
+  assert.ok(/^https:\/\/[a-z0-9-]+\.[a-z0-9-]+\.workers\.dev$/.test(origin ?? ''),
+    'The protected projection origin is unavailable');
+  assert.ok(sha.test(proof ?? ''), 'The protected projection credential is unavailable');
+  assert.ok([candidate, active, successor].every(value => sha.test(value ?? '')) && /^[a-z0-9-]{1,100}$/.test(slug ?? ''),
+    'The signed projection scope is invalid');
   const endpoint = origin + '/api/internal/publication-projection?' + new URLSearchParams({ candidate, active, successor, slug });
   return async (minimum = 3) => {
     assert.ok(minimum === 2 || minimum === 3);

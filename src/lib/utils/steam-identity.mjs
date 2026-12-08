@@ -10,6 +10,10 @@ const sharedSteamListings = new Map([
   ['breach', 421650],
   // Lunistice by A Grumpy Fox is published on Steam as app 1701800.
   ['lunistice', 1327120],
+  // The shipped DON'T NOD game is app 1966410. The same-named Evil Bunneh game is separate.
+  ['aphelion', 1308630],
+  // Ubisoft Singapore's game is app 2853730. The stored app does not resolve.
+  ['skull-and-bones', 370010],
   // These Steam releases belong to different developers from the arcade and 8-bit originals.
   ['marble-madness', 2963370], ['ninja', 2488180],
   // Metro's Enhanced Edition has its own Steam library app (1449560).

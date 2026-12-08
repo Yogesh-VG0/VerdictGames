@@ -623,15 +623,15 @@ function pickPreferredCanonicalRow(a, b) {
   return score(b) > score(a) ? b : a;
 }
 
-async function dedupeCanonicalIds(sql, ids, slug, anticipation) {
+async function readCanonicalGames(sql, ids, slug, anticipation) {
   if (ids.length === 0) {
     return [];
   }
 
   const rows = await sql`
-    SELECT ${sql(EDITORIAL_GAME_COLUMNS.split(","))}, current_players, verdict_score, igdb_id
-    FROM games
-    WHERE id = ANY(${ids})
+    SELECT ${sql(EDITORIAL_GAME_COLUMNS.split(","))}, current_players, verdict_score, igdb_id, header_image
+    FROM public.games
+    WHERE id = ANY(${ids}::uuid[])
   `;
   const annual = /^most-wanted-\d{4}$/.test(slug);
   if (annual && rows.length) {
@@ -653,7 +653,7 @@ async function dedupeCanonicalIds(sql, ids, slug, anticipation) {
     byGroup.set(key, existing ? pickPreferredCanonicalRow(existing, row) : row);
   }
 
-  return Array.from(byGroup.values()).sort((a, b) => compareEditorialGames(slug, a, b, anticipation)).map(row => row.id);
+  return Array.from(byGroup.values()).sort((a, b) => compareEditorialGames(slug, a, b, anticipation));
 }
 
 // ── Main ──
@@ -672,6 +672,7 @@ const startedAt = Date.now();
 let created = 0;
 let updated = 0;
 let skipped = 0;
+let phase = 'read editorial snapshot';
 
 try {
 const [snapshot] = entries ? [] : await read(tx => tx`SELECT payload, fetched_at FROM gx_cache WHERE feed_key = ${EDITORIAL_UPCOMING_SNAPSHOT_KEY} LIMIT 1`);
@@ -686,13 +687,15 @@ const selectedBlueprints = requested ? LIST_BLUEPRINTS.filter(blueprint => bluep
     (slotTime.getUTCFullYear() + (slotTime.getUTCMonth() === 11 || epochDay % 2 === 0 ? 1 : 0)))
   : regular[(epochDay * 3 + Math.floor(slotTime.getUTCHours() / 6)) % regular.length]] : LIST_BLUEPRINTS;
 if (hosted && selectedBlueprints.length !== 1) throw new Error("Expected one known managed-list blueprint");
-// A scheduled edition checks a new bounded window of the score index at each
-// turn. Evaluate the same editorial rules without sorting the entire games table.
-const candidateOffset = (Math.floor(Date.now() / 86_400_000) % 4) * 96;
+// Enter the score index at the selected band instead of visiting and
+// discarding up to 288 heap tuples before the candidate limit.
+const candidateDay = Number.isFinite(epochDay) ? epochDay : Math.floor(Date.now() / 86_400_000);
+const scoreCeiling = [100, 94, 89, 84][candidateDay % 4];
 for (const blueprint of selectedBlueprints) {
   console.log(`\n📋 Processing: "${blueprint.title}"`);
 
   if (entries) {
+    phase = 'qualify reviewed placements';
     const targets = entries.split(",").map(entry => {
       const [slug, igdb] = entry.split(":");
       return [slug, Number(igdb)];
@@ -712,10 +715,11 @@ for (const blueprint of selectedBlueprints) {
   }
 
   // Run query to get game IDs
+  phase = 'select editorial candidate IDs';
   const gameRows = await read(tx => {
     const cohort = hosted ? tx`WITH games AS MATERIALIZED (
       SELECT id, genres, tags, release_date, score, review_count, cover_image, verdict_label, hltb_main, current_players
-      FROM public.games WHERE score >= 70 ORDER BY score DESC LIMIT 96 OFFSET ${candidateOffset}
+      FROM public.games WHERE score >= 70 AND score <= ${scoreCeiling} ORDER BY score DESC LIMIT 96
     )` : tx``;
     return blueprint.query(anticipation, tx, cohort);
   }, true).catch((e) => {
@@ -730,12 +734,16 @@ for (const blueprint of selectedBlueprints) {
     continue;
   }
 
+  phase = 'read current managed placements';
   const saved = hosted ? await read(tx => tx`SELECT item.game_id FROM public.list_items item
     JOIN public.lists list ON list.id=item.list_id WHERE list.slug=${blueprint.slug} AND list.owner_id IS NULL
       AND list.is_public AND list.is_system_managed ORDER BY item.position,item.id LIMIT 16`, true) : [];
   const savedIds = saved.map(row => row.game_id);
   const candidateIds = [...new Set([...savedIds, ...gameRows.map(row => row.id)])];
-  const allIds = await read(tx => dedupeCanonicalIds(tx, candidateIds, blueprint.slug, anticipation));
+  phase = 'qualify and hydrate editorial games';
+  const qualified = await read(tx => readCanonicalGames(tx, candidateIds, blueprint.slug, anticipation));
+  const qualifiedById = new Map(qualified.map(game => [game.id, game]));
+  const allIds = [...qualifiedById.keys()];
   const retained = savedIds.filter(id => allIds.includes(id));
   const constrainedIds = selectEditorialIds([...retained, ...allIds], gameAppearanceCount, Math.max(12, retained.length));
   if (/^most-wanted-\d{4}$/.test(blueprint.slug) && constrainedIds.length < ANNUAL_LIST_TARGET) {
@@ -750,8 +758,7 @@ for (const blueprint of selectedBlueprints) {
   }
 
   // Get a unique cover image for this list (avoid duplicates across lists)
-  const selected = await read(tx => tx`SELECT id, slug, title, release_date, hltb_main, cover_image, header_image FROM games
-    WHERE id = ANY(${constrainedIds}) ORDER BY array_position(${constrainedIds}::uuid[], id)`, true);
+  const selected = constrainedIds.map(id => qualifiedById.get(id));
   const images = selected.map(game => game.header_image || game.cover_image).filter(Boolean);
   const coverImage = images.find(image => !usedCoverImages.has(image)) || images[0] || "";
   if (coverImage) usedCoverImages.add(coverImage);
@@ -766,6 +773,7 @@ for (const blueprint of selectedBlueprints) {
     tags: blueprint.tags,
   }, constrainedIds);
 
+  phase = 'persist guarded managed placements';
   const change = await publishManagedList(sql, blueprint, { previewText, bodyText, coverImage, seedHash, constrainedIds, preview, hosted });
   if (preview) {
     console.log(JSON.stringify({ slug: blueprint.slug, change, qualified: allIds.length,
@@ -801,7 +809,7 @@ if (run) await finishRun(sql, run.id, {
   metadata: { ...(hosted && { list: selectedBlueprints[0].slug }), elapsed: ((Date.now() - startedAt) / 1000).toFixed(1) },
 });
 } catch (err) {
-  console.error(`❌ Seed curated lists failed:`, err.message);
+  console.error('Curated-list maintenance failed in %s (%s)', phase, err.code ?? err.name);
   try {
     if (run) await finishRun(sql, run.id, { error_message: err.message });
   } catch (logError) {

@@ -12,6 +12,10 @@ import { isLegacySharedSteamListing } from '../utils/steam-identity.mjs';
 it('fences the unavailable Lunistice Steam mapping while leaving the verified app eligible', () => {
   expect(isLegacySharedSteamListing('lunistice', 1327120)).toBe(true);
   expect(isLegacySharedSteamListing('lunistice', 1701800)).toBe(false);
+  expect(isLegacySharedSteamListing('aphelion', 1308630)).toBe(true);
+  expect(isLegacySharedSteamListing('aphelion', 1966410)).toBe(false);
+  expect(isLegacySharedSteamListing('skull-and-bones', 370010)).toBe(true);
+  expect(isLegacySharedSteamListing('skull-and-bones', 2853730)).toBe(false);
 });
 
 it.each([

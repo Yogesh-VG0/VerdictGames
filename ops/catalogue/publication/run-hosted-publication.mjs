@@ -794,7 +794,8 @@ try {
 } catch (error) {
   // Provider errors can carry request details. Keep hosted logs to the reviewed
   // assertion messages and HTTP status summaries.
-  const known = error?.code === "ERR_ASSERTION" || /^(?:[\w ]+ returned HTTP \d+|Protected publisher configuration is (?:missing|invalid JSON))$/.test(error?.message ?? "");
+  const known = (error?.code === "ERR_ASSERTION" && error.generatedMessage === false) ||
+    /^(?:[\w ]+ returned HTTP \d+|Protected publisher configuration is (?:missing|invalid JSON))$/.test(error?.message ?? "");
   const type = ["TypeError", "SyntaxError", "Error", "AbortError", "TimeoutError"].includes(error?.name) ? error.name : "provider error";
   const safeConnectionCodes = ['CONNECT_TIMEOUT', 'CONNECTION_ENDED', 'CONNECTION_CLOSED', 'ECONNRESET', 'ETIMEDOUT'];
   const diagnostic = known ? error.message.split("\n")[0]
