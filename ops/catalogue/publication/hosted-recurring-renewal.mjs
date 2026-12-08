@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { migrationDigest } from "./reconcile-current-data.mjs";
+import { recurringRenewalLeadMs } from "./renew-scoped-publication.mjs";
 
 const minute = 60_000;
 const week = 7 * 24 * 60 * minute;
@@ -14,7 +15,9 @@ export function nextRenewalWindow(candidate, now = Date.now()) {
   // exact set of controls remains in effect. Dirty data needs a new source seal.
   if (candidate.source.kind !== "frozen-projection") return null;
   const { expiresAt, projectionSha256, sourceControlsSha256 } = candidate.successor;
-  const from = expiresAt - 90 * minute;
+  // Give a missed hourly dispatch another opportunity on the existing schedule.
+  // Source, routing, quota and visibility evidence must still be fresh at both.
+  const from = expiresAt - recurringRenewalLeadMs;
   const until = expiresAt - 15 * minute;
   if (now < from || now >= until) return null;
   assert.ok(candidate.source.complete === true && candidate.source.projectionSha256 === projectionSha256 &&

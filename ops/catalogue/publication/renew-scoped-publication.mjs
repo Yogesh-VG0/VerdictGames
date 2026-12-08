@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 const sha = /^[a-f0-9]{64}$/;
 const uuid = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
 const minute = 60_000;
+export const recurringRenewalLeadMs = 150 * minute;
 const digestFields = ["generation", "assetSha256", "sitemapSha256", "projectionSha256", "sourceControlsSha256"];
 
 export function createScopedRenewalCloudflare({ accountId, workerName, visibilityDatabaseId,
@@ -93,7 +94,7 @@ export function verifyScopedRenewal(active, successor, observed, now = Date.now(
   assert.ok(Number.isSafeInteger(now) && Number.isSafeInteger(active.expiresAt) &&
     Number.isSafeInteger(successor.expiresAt) && successor.expiresAt > active.expiresAt &&
     successor.expiresAt <= active.expiresAt + 7 * 24 * 60 * minute &&
-    now >= active.expiresAt - 90 * minute && now < active.expiresAt - 15 * minute,
+    now >= active.expiresAt - recurringRenewalLeadMs && now < active.expiresAt - 15 * minute,
   "Outside the scoped renewal window or expiry budget");
 
   // The provider, source and ledger readers supply independent, current evidence.

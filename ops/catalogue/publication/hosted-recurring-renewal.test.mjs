@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { hourlyPlayersCron, matchesSlot } from "../../maintenance-cron/slots.mjs";
 import { createRenewalStager, extendScopedWorkerExpiry, nextRenewalWindow, prepareRecurringRenewal,
   renewalOnlyAction } from "./hosted-recurring-renewal.mjs";
 
@@ -36,6 +37,20 @@ test("a failed player run can prepare a renewal only from the exact accepted gen
   const queued = { kind: 'renewal', from: clock() - 1, until: clock() + 1 };
   assert.equal(renewalOnlyAction(queued, "different renewal ID", null, clock()), "activate");
   assert.equal(renewalOnlyAction(queued, "different renewal ID", null, queued.until), null);
+});
+
+test("the December expiry has two owned hourly opportunities and retains the close boundary", () => {
+  const expiry = Date.parse("2026-12-19T00:00:00Z");
+  const release = { ...candidate, successor: { ...active, expiresAt: expiry } };
+  const acceptance = { target: current, candidate_sha256: "accepted-id", accepted_utc: "accepted" };
+  const slots = ["2026-12-18T22:13:00Z", "2026-12-18T23:13:00Z"].map(Date.parse);
+  for (const slot of slots) {
+    assert.ok(matchesSlot(hourlyPlayersCron, slot));
+    assert.equal(renewalOnlyAction(release, "accepted-id", acceptance, slot), "prepare");
+    assert.equal(renewalOnlyAction(release, "unaccepted-id", acceptance, slot), null);
+  }
+  assert.equal(nextRenewalWindow(release, Date.parse("2026-12-18T21:13:00Z")), null);
+  assert.equal(nextRenewalWindow(release, expiry - 15 * 60_000), null);
 });
 
 function cloudFixture({ races = false, redirect = false } = {}) {
