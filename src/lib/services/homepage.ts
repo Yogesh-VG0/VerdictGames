@@ -626,7 +626,7 @@ export async function fetchHeroCandidates(limit = 12): Promise<Game[]> {
    Candidate selection and evidence windows live in homepage-popularity.
    ═══════════════════════════════════════════════════ */
 
-const readEstablishedTrendingIds = unstable_cache(async (today: string) => {
+const readEstablishedTrendingIds = unstable_cache(async (today: string) => withHomepageRailSlot(async () => {
   const { data, error } = await getPublicSupabase().from('games').select('id')
     .lte('release_date', today).not('cover_image', 'is', null).neq('cover_image', '')
     .not('steam_app_id', 'is', null).gte('steam_total_count', ESTABLISHED_STEAM_REVIEWS)
@@ -634,7 +634,7 @@ const readEstablishedTrendingIds = unstable_cache(async (today: string) => {
     .order('id').limit(60);
   if (error) throw error;
   return (data ?? []).map(row => row.id as string);
-}, ['homepage-established-trending-ids'], { revalidate: 4 * 60 * 60 });
+}), ['homepage-established-trending-ids'], { revalidate: 4 * 60 * 60 });
 
 export async function fetchHomepageTrendingCandidates(establishedIds?: readonly string[]): Promise<GameRow[]> {
   const supabase = getPublicSupabase();
@@ -1195,18 +1195,12 @@ async function acquireRailRefresh(signal?: AbortSignal) {
   });
 }
 
-function cacheHomepageRail<T, Args extends unknown[]>(
-  key: string,
-  phase: 'refresh_hero' | 'refresh_trending' | 'refresh_new_releases' | 'refresh_top_rated' | 'refresh_recommendations',
-  read: (...args: Args) => Promise<T>,
-) {
-  const pending = new Map<string, Promise<T>>();
-  const load = async (...args: Args) => {
+async function withHomepageRailSlot<T>(read: () => Promise<T>): Promise<T> {
     const signal = currentHomepageSignal();
     await measureHomepagePhase('rail_queue', () => acquireRailRefresh(signal));
     try {
       signal?.throwIfAborted();
-      const result = await measureHomepagePhase(phase, () => read(...args));
+      const result = await read();
       signal?.throwIfAborted();
       return result;
     } finally {
@@ -1214,12 +1208,20 @@ function cacheHomepageRail<T, Args extends unknown[]>(
       if (next) next();
       else activeRailRefreshes--;
     }
-  };
+}
+
+function cacheHomepageRail<T, Args extends unknown[]>(
+  key: string,
+  phase: 'refresh_hero' | 'refresh_trending' | 'refresh_new_releases' | 'refresh_top_rated' | 'refresh_recommendations',
+  read: (...args: Args) => Promise<T>,
+) {
+  const pending = new Map<string, Promise<T>>();
   const refresh = (...args: Args): Promise<T> => {
     const id = JSON.stringify(args);
     const entry = pending.get(id);
     if (entry) return entry;
-    const work = load(...args).finally(() => pending.delete(id));
+    const work = withHomepageRailSlot(() => measureHomepagePhase(phase, () => read(...args)))
+      .finally(() => pending.delete(id));
     pending.set(id, work);
     return work;
   };
