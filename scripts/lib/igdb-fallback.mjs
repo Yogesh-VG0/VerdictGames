@@ -21,6 +21,22 @@ export async function readIgdbStorefrontCohort(query, now) {
   return games;
 }
 
+export async function readNintendoDiscoveryCohort(query, now, rotation) {
+  const second = Math.floor(now / 1000);
+  if (!Number.isSafeInteger(second) || second <= 0 || !Number.isSafeInteger(rotation) || rotation < 0) {
+    throw new Error('Invalid Nintendo discovery window');
+  }
+  const first = second - 14 * 86400;
+  const last = second + 90 * 86400;
+  const scope = rotation % 2 === 0 ? 'slug = "metroid-ravenous"' :
+    `platforms = (130,471) & websites != null & first_release_date > ${first} & first_release_date < ${last}`;
+  const offset = rotation % 2 === 0 ? 0 : Math.floor(rotation / 2) % 4 * 40;
+  const result = await query('games', `fields ${fields}; where game_type = 0 & cover != null & ${scope};
+    sort first_release_date asc; limit 40; offset ${offset};`);
+  if (!Array.isArray(result) || result.length > 40) throw new Error('Invalid Nintendo discovery cohort');
+  return result;
+}
+
 export async function upsertIgdbEssential(sql,game,{allowCreate=false}={}) {
   const record=igdbEssentialRecord(game);if(!record) return {created:0,updated:0,skipped:1};
   return runCatalogueWrite(sql,'igdb-essential',async (tx, register)=>{

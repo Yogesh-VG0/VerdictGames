@@ -2,14 +2,14 @@ import { connectDb, closeDb } from './lib/db-connect.mjs';
 import { acquireLock, releaseLock, startRun, finishRun, isInfrastructureDbError } from './lib/scheduler-logger.mjs';
 import { refreshCommunitySnapshots, refreshDiscoverySnapshot, prepareCatalogueDiscovery } from './lib/discovery-snapshot.mjs';
 import { discoverIgdbDirect, ingestGameDirect, queryIgdbDirect } from './lib/ingest-pipeline.mjs';
-import { readIgdbStorefrontCohort } from './lib/igdb-fallback.mjs';
+import { readIgdbStorefrontCohort, readNintendoDiscoveryCohort } from './lib/igdb-fallback.mjs';
 import { rawgFetchJson } from './lib/rawg-client.mjs';
 import { selectEssentialDiscoveryGames } from './lib/essential-discovery.mjs';
 import { isPublicRawgContentAllowed } from '../src/lib/utils/public-safety.mjs';
 import { slugify } from '../src/lib/utils/slug-format.mjs';
 import { hasOptionalMaintenanceFetchCapacity } from './lib/maintenance-provider-budget.mjs';
 import { pickIgdbStorefrontCandidate, pickNewIdentityCandidate, prepareHostedDiscoveryIdentity, prepareIgdbStorefrontIdentity,
-  readRecentDiscoveryCandidate } from './lib/qualified-discovery-identity.mjs';
+  pickNintendoCandidate, prepareNintendoDiscoveryIdentity, readRecentDiscoveryCandidate } from './lib/qualified-discovery-identity.mjs';
 
 const mode = process.argv[2];
 const jobs = { upcoming: 'refresh-upcoming-snapshot', popular: 'discover-steam-popular', deep: 'discover-games-deep' };
@@ -152,7 +152,31 @@ try {
       let qualifiedIdentity;
       let identityQualification;
       const identityAttempts = [];
-      if (independentDiscovery && (igdbOnly || turn % 2 === 1)) {
+      const consoleSlot = independentDiscovery && turn % 4 === 0 &&
+        process.env.CATALOGUE_HOSTED_DISCOVERY_CONSOLE_STOREFRONT === 'true';
+      if (consoleSlot) {
+        const attempt = { lane: 'igdb-nintendo' };
+        identityAttempts.push(attempt);
+        identityQualification = 'deferred';
+        try {
+          if (!hasOptionalMaintenanceFetchCapacity('https://api.igdb.com', 2)) attempt.reason = 'provider-budget';
+          else {
+            const cohort = await readNintendoDiscoveryCohort(queryIgdbDirect, Date.now(), Math.floor(turn / 4));
+            const entry = await pickNintendoCandidate(sql, cohort, turn);
+            if (entry) {
+              attempt.slug = entry.slug;
+              attempt.providerId = entry.game.id;
+              qualifiedIdentity = await prepareNintendoDiscoveryIdentity(sql, entry.game, entry.url);
+            }
+            if (qualifiedIdentity) identityQualification = 'qualified';
+            else attempt.reason = entry ? 'store-or-identity-evidence' : 'no-current-candidate';
+          }
+        } catch (error) {
+          if (isInfrastructureDbError(error)) throw error;
+          attempt.reason = 'provider-unavailable';
+        }
+      }
+      if (!consoleSlot && independentDiscovery && (igdbOnly || turn % 2 === 1)) {
         const attempt = { lane: 'igdb-storefront' };
         identityAttempts.push(attempt);
         identityQualification = 'deferred';
