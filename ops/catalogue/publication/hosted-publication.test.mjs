@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
 import { hostedPublicationSchema, openHostedPublication, publicationSignature, runHostedPublication } from "./hosted-publication.mjs";
-import { createPublicationD1, publicationCanaries, publicationSourceAddress, readCertifiedComparison, readPublicationQuota, readPublicationSourceControls, readVercelPublicationToken,
+import { createPublicationD1, createPublicationProjectionReservation, publicationCanaries, publicationSourceAddress, readCertifiedComparison, readPublicationQuota, readPublicationSourceControls, readVercelPublicationToken,
   verifyPublicationRouting, verifyPublicationSource, verifyStagedWorker, waitForPublicationReadback } from "./hosted-publication-adapters.mjs";
 import { migrationDigest } from "./reconcile-current-data.mjs";
 import { createPublicationWriteBudget, publicationWriteBudgetSchema } from "./publication-write-budget.mjs";
@@ -14,6 +14,17 @@ import { prepareHostedGenerationCandidate, prepareHostedPublicationArtifacts } f
 import { acceptanceAdmissionSchema, admissionSchema, readWindow, reserveLane } from "../edge/read-admission.mjs";
 
 const instant = Date.parse("2026-12-11T23:00:00Z");
+
+test('projection configuration errors do not include supplied credential values', () => {
+  const secret = 'fixture-value-that-must-not-appear';
+  const validOrigin = 'https://projection.account.workers.dev';
+  const scope = { slug: 'fixture-game', active: 'a'.repeat(64), successor: 'b'.repeat(64) };
+  const candidate = 'c'.repeat(64);
+  for (const [origin, proof] of [[secret, candidate], [validOrigin, secret]]) {
+    assert.throws(() => createPublicationProjectionReservation(origin, proof, candidate, scope), error =>
+      error.code === 'ERR_ASSERTION' && !error.message.includes(secret));
+  }
+});
 const denied = ["00000000-0000-4000-8000-000000000012"];
 const active = { workerVersion: "aaaaaaaa-aaaa-4aaa-aaaa-aaaaaaaaaaaa", generation: "a".repeat(64),
   assetSha256: "b".repeat(64), sitemapSha256: "c".repeat(64), projectionSha256: "d".repeat(64),
