@@ -115,6 +115,15 @@ test("candidate windows scan the full upcoming feed and retain the pinned identi
   assert.equal(seen.size, 550);
 });
 
+test("a Steam-chart referral retains its independent mapping when Upcoming contains the same identity", () => {
+  const upcoming = [upcomingGame(1), upcomingGame(2), { ...upcomingGame(3), slug: "fixture-game-1" }];
+  const supplemental = [{ ...upcomingGame(1), expectedSteamId: 4084710 }];
+  const { rows } = discoveryCandidateWindow(upcoming, supplemental, 0);
+  assert.deepEqual(rows.map(row => row.id), [2, 1]);
+  assert.equal(rows[1].expectedSteamId, 4084710);
+  assert.equal(rows[1].supplemental, true);
+});
+
 test("bounded receipts move past existing identities, reserved aliases and the first twelve missing games", async () => {
   const upcoming = Array.from({ length: 200 }, (_, index) => upcomingGame(index + 1));
   const snapshot = { complete: true, count: upcoming.length, results: upcoming };
