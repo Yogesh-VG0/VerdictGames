@@ -25,7 +25,8 @@ const ranked = {
   playersUpdatedAt: '2026-12-08T11:50:00Z',
 };
 
-function publicFixture({ observation = ranked, detail = ranked, pageGeneration = activeGeneration } = {}) {
+function publicFixture({ observation = ranked, detail = ranked, pageGeneration = activeGeneration,
+  signedCount = '1,200', signedAt = ranked.playersUpdatedAt, signedTotal = '5,000', titleScore = 85 } = {}) {
   return async (value, options) => {
     const { pathname } = new URL(value);
     assert.equal(options.redirect, 'manual');
@@ -36,8 +37,15 @@ function publicFixture({ observation = ranked, detail = ranked, pageGeneration =
     }
     if (pathname === '/api/search') return Response.json({ success: true, data: { items: [observation] } });
     if (pathname === '/api/games/valheim') return Response.json({ success: true, data: detail });
+    if (pathname === '/api/games/age-of-empires-iii-definitive-edition') return Response.json({ success: true,
+      data: { steamAppId: 933110, verdictScore: 85,
+        steamReviewSummary: { appId: 933110, purchase: 'steam', scope: 'all-languages', positive: 4000, total: 5000 } } });
     assert.ok(pathname.startsWith('/game/'));
-    return new Response(`<link rel="canonical" href="${value}"><main></main>`, {
+    return new Response(`<link rel="canonical" href="${value}"><title>A game — ${titleScore}/100 Verdict</title><main>
+      <div><span>Last Steam observation</span><span>${signedCount}</span></div>
+      <p>Observed <time dateTime="${signedAt}">Observation date</time></p>
+      <p>Very Positive<!-- --> on Steam · <!-- -->4,000<!-- --> positive<!-- --> out of <!-- -->${signedTotal}<!-- --> reviews from Steam purchasers across all languages</p>
+      </main>`, {
       headers: { 'content-type': 'text/html', 'x-verdict-generation': pageGeneration },
     });
   };
@@ -47,10 +55,27 @@ test('rejects mixed-generation or unsigned canonical HTML even when it returns 2
   const healthy = await checkPublicCatalogueHealth({ now, fetcher: publicFixture() });
   assert.equal(healthy.signed, true);
   assert.equal(healthy.activity.state, 'current');
+  assert.equal(healthy.activity.signedHtml, 'current');
+  assert.equal(healthy.review.state, 'current');
+  assert.equal(healthy.review.verdict, 'current');
   for (const pageGeneration of ['', 'b'.repeat(64)]) {
     const result = await checkPublicCatalogueHealth({ now, fetcher: publicFixture({ pageGeneration }) });
     assert.equal(result.signed, false);
     assert.ok(result.pages.every(page => page.passed));
+  }
+});
+
+test('detects stale signed observations separately from a healthy API and checks visible review and score fields', async () => {
+  const stale = await checkPublicCatalogueHealth({ now, fetcher: publicFixture({
+    signedAt: '2026-12-07T01:00:00Z', signedTotal: '4,900', titleScore: 83,
+  }) });
+  assert.equal(stale.activity.state, 'current');
+  assert.equal(stale.activity.signedHtml, 'overdue');
+  assert.equal(stale.review.state, 'mismatch');
+  assert.equal(stale.review.verdict, 'mismatch');
+  for (const [signedCount, expected] of [['1,190', 'count-mismatch'], ['unavailable', 'missing']]) {
+    const result = await checkPublicCatalogueHealth({ now, fetcher: publicFixture({ signedCount }) });
+    assert.equal(result.activity.signedHtml, expected);
   }
 });
 
