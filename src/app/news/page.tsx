@@ -6,7 +6,7 @@ import { useQuery } from "@tanstack/react-query";
 import { motion } from "framer-motion";
 import { Newspaper, Filter, ArrowLeft } from "lucide-react";
 import Link from "next/link";
-import { getGXPopularNews, getGXNewsFeed } from "@/lib/api";
+import { getGXNewsSnapshot } from "@/lib/api";
 import { cn } from "@/lib/utils";
 import GradientText from "@/components/ui/GradientText";
 import HeroImage from "@/components/ui/HeroImage";
@@ -16,24 +16,31 @@ export default function NewsPage() {
   const [selectedPublisher, setSelectedPublisher] = useState("All");
 
   // The API routes provide a shared five-minute CDN cache.
-  const { data: articles, isLoading } = useQuery({
+  const { data, isLoading, isError, refetch } = useQuery({
     queryKey: ["gx-news-full"],
-    queryFn: async () => {
+    queryFn: async ({ signal }) => {
       const results = await Promise.allSettled([
-        getGXPopularNews(),
-        getGXNewsFeed(),
+        getGXNewsSnapshot("popular", signal),
+        getGXNewsSnapshot("feed", signal),
       ]);
       const available = results
-        .filter((result): result is PromiseFulfilledResult<Awaited<ReturnType<typeof getGXPopularNews>>> => result.status === "fulfilled")
+        .filter((result): result is PromiseFulfilledResult<Awaited<ReturnType<typeof getGXNewsSnapshot>>> => result.status === "fulfilled")
         .map((result) => result.value);
       if (available.length === 0) {
         throw new Error("Gaming news is temporarily unavailable.");
       }
-      return selectGamingNews(available.flat().filter(article => article.image?.trim()));
+      const timestamps = available.flatMap(result => result.fetchedAt === null ? [] : [result.fetchedAt]);
+      return {
+        articles: selectGamingNews(available.flatMap(result => result.articles).filter(article => article.image?.trim())),
+        checkedAt: timestamps.length === available.length ? Math.min(...timestamps) : null,
+        saved: available.some(result => result.saved),
+        partial: available.length < results.length,
+      };
     },
     staleTime: 5 * 60 * 1000,
     refetchOnMount: "always",
   });
+  const articles = data?.articles;
 
   // Extract unique publishers
   const publishers = useMemo(() => {
@@ -70,9 +77,19 @@ export default function NewsPage() {
             gradient="linear-gradient(90deg, #14b8a6 0%, #06b6d4 25%, #3b82f6 50%, #06b6d4 75%, #14b8a6 100%)"
           />
         </h1>
-        <p className="text-sm text-secondary">
-          Trending stories from top gaming outlets — refreshed every five minutes
-        </p>
+        {data?.checkedAt != null && (
+          <p className="text-sm text-secondary">Feeds checked{' '}
+            <time dateTime={new Date(data.checkedAt).toISOString()}>
+              {new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' }).format(data.checkedAt)}
+            </time>
+          </p>
+        )}
+        {data && (data.partial || data.saved) && (
+          <p role="status" className="text-sm text-secondary">
+            {data.partial ? 'Some news sources are temporarily unavailable. ' : ''}
+            {data.saved ? 'Showing stories from a saved feed.' : ''}
+          </p>
+        )}
       </div>
 
       {/* Publisher filter chips */}
@@ -117,7 +134,7 @@ export default function NewsPage() {
         <span className="text-xs text-tertiary">
           {isLoading
             ? "Loading news…"
-            : `${filtered.length} article${filtered.length !== 1 ? "s" : ""}`}
+            : data ? `${filtered.length} article${filtered.length !== 1 ? "s" : ""}` : null}
         </span>
       </div>
 
@@ -288,7 +305,15 @@ export default function NewsPage() {
       )}
 
       {/* Empty state */}
-      {!isLoading && filtered.length === 0 && (
+      {!isLoading && isError && !data && (
+        <div role="status" className="py-16 text-center space-y-3">
+          <p className="text-secondary">Gaming news is temporarily unavailable.</p>
+          <button type="button" onClick={() => void refetch()} className="text-sm text-accent hover:underline">
+            Try again
+          </button>
+        </div>
+      )}
+      {!isLoading && data && filtered.length === 0 && (
         <div className="py-16 text-center">
           <Newspaper className="w-12 h-12 text-tertiary mx-auto mb-3" />
           <p className="text-secondary">No articles found.</p>

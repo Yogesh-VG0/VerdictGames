@@ -37,7 +37,7 @@ it('keeps separate provider acceptance contracts and serves valid last-known-goo
     gxFetchWithCache('news_feed', fetcher, 1000, () => true),
     gxFetchWithCache('news_feed', fetcher, 1000, () => false),
   ]);
-  expect(accept).toEqual({ data: [{ id: 1 }], source: 'cache' });
+  expect(accept).toEqual({ data: [{ id: 1 }], source: 'cache', fetchedAt: expect.any(String) });
   expect(reject).toEqual({ data: [], source: 'empty' });
   expect(store.write).not.toHaveBeenCalled();
 });

@@ -732,11 +732,26 @@ export async function getGXDeals(signal?: AbortSignal): Promise<GXDeal[]> {
 }
 
 export async function getGXPopularNews(): Promise<GXNewsItem[]> {
-  return apiFetchOrThrow<GXNewsItem[]>("/api/gx/news/popular");
+  return (await getGXNewsSnapshot("popular")).articles;
 }
 
 export async function getGXNewsFeed(): Promise<GXNewsItem[]> {
-  return apiFetchOrThrow<GXNewsItem[]>("/api/gx/news/feed");
+  return (await getGXNewsSnapshot("feed")).articles;
+}
+
+export async function getGXNewsSnapshot(feed: "feed" | "popular", signal?: AbortSignal) {
+  const response = await fetch(`${getBaseUrl()}/api/gx/news/${feed}`, {
+    credentials: "omit", signal: boundedClientSignal(signal),
+  });
+  if (!response.ok) throw new Error("Gaming news is temporarily unavailable");
+  const body = await response.json();
+  if (body.success !== true || !Array.isArray(body.data)) throw new Error("Invalid gaming news response");
+  const fetchedAt = Date.parse(response.headers.get("x-verdict-news-fetched-at") ?? "");
+  return {
+    articles: body.data as GXNewsItem[],
+    fetchedAt: Number.isFinite(fetchedAt) ? fetchedAt : null,
+    saved: response.headers.get("x-verdict-news-source") === "durable-fallback",
+  };
 }
 
 export async function getGXTopGames(signal?: AbortSignal): Promise<GXTopGame[]> {
