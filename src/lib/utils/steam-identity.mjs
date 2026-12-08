@@ -19,6 +19,8 @@ const sharedSteamListings = new Map([
   // Metro's Enhanced Edition has its own Steam library app (1449560).
   // The YoRHa offer on app 524220 does not have an edition-specific observation.
   ['metro-exodus-enhanced-edition', 412020], ['nierautomata-game-of-the-yorha-edition', 524220],
+  // Steam identifies these AppIDs as the separate Director's Cut, Ultimate and GOTY releases.
+  ['deus-ex-human-revolution', 238010], ['castlevania-lords-of-shadow', 234080], ['batman-arkham-city', 200260],
 ]);
 
 export const legacySharedSteamKeys = [...sharedSteamListings].map(([slug, appId]) => `${slug}:${appId}`);
