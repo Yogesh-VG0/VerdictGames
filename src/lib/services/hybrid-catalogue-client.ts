@@ -16,7 +16,8 @@ function createCatalogueRequester(origin: string, credential: string, generation
       generation !== null && !digest.test(generation)) {
     throw new TypeError("Invalid catalogue service configuration.");
   }
-  return async (path: '/api/internal/catalogue' | '/api/internal/compare' | '/api/internal/activity', params: URLSearchParams): Promise<CatalogueReply> => {
+  return async (path: '/api/internal/catalogue' | '/api/internal/compare' | '/api/internal/activity' |
+    '/api/internal/publication-projection', params: URLSearchParams): Promise<CatalogueReply> => {
     const url = new URL(path + '?' + params, endpoint);
     if (url.pathname.length + url.search.length > 768) return { status: 400 };
     try {
@@ -86,6 +87,12 @@ export function createHybridCatalogueClient(origin: string, credential: string, 
 export function createHybridCompareClient(origin: string, credential: string, send = fetch) {
   const request = createCatalogueRequester(origin, credential, null, send);
   return (g1: string, g2: string) => request('/api/internal/compare', new URLSearchParams({ g1, g2 }));
+}
+
+export function createHybridPublicationClient(origin: string, credential: string, send = fetch) {
+  const request = createCatalogueRequester(origin, credential, null, send);
+  return (slug: string, scope: { candidate: string; active: string; successor: string; certificate: string }) =>
+    request('/api/internal/publication-projection', new URLSearchParams({ slug, ...scope }));
 }
 
 export function createHybridPlayerClient(origin: string, credential: string, send = fetch) {

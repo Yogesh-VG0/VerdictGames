@@ -12,6 +12,9 @@ const sharedSteamListings = new Map([
   ['lunistice', 1327120],
   // These Steam releases belong to different developers from the arcade and 8-bit originals.
   ['marble-madness', 2963370], ['ninja', 2488180],
+  // Metro's Enhanced Edition has its own Steam library app (1449560).
+  // The YoRHa offer on app 524220 does not have an edition-specific observation.
+  ['metro-exodus-enhanced-edition', 412020], ['nierautomata-game-of-the-yorha-edition', 524220],
 ]);
 
 export const legacySharedSteamKeys = [...sharedSteamListings].map(([slug, appId]) => `${slug}:${appId}`);
