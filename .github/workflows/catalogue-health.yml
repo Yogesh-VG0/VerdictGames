@@ -41,6 +41,11 @@ jobs:
           CATALOGUE_BOUNDED_CURATION: ${{ vars.CATALOGUE_BOUNDED_CURATION }}
           CATALOGUE_BOUNDED_MOBILE_REVERIFY: ${{ vars.CATALOGUE_BOUNDED_MOBILE_REVERIFY }}
         run: node scripts/maintenance-health.mjs
-      - name: Check signed catalogue generation and public activity
+      - name: Install pinned browser driver
         if: ${{ !cancelled() && (steps.receipts.outcome == 'success' || steps.receipts.outcome == 'failure') }}
+        run: npm install --ignore-scripts --no-save --package-lock=false --prefix "$RUNNER_TEMP/catalogue-health" playwright@1.65.1
+      - name: Check public signed routes, player observations and review evidence
+        if: ${{ !cancelled() && (steps.receipts.outcome == 'success' || steps.receipts.outcome == 'failure') }}
+        env:
+          PLAYWRIGHT_MODULE_PATH: ${{ runner.temp }}/catalogue-health/node_modules/playwright/index.mjs
         run: node scripts/check-game-route-health.mjs
