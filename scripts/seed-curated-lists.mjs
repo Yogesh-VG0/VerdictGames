@@ -689,7 +689,8 @@ const selectedBlueprints = requested ? LIST_BLUEPRINTS.filter(blueprint => bluep
 if (hosted && selectedBlueprints.length !== 1) throw new Error("Expected one known managed-list blueprint");
 // Enter the score index at the selected band instead of visiting and
 // discarding up to 288 heap tuples before the candidate limit.
-const scoreCeiling = [100, 94, 89, 84][epochDay % 4];
+const candidateDay = Number.isFinite(epochDay) ? epochDay : Math.floor(Date.now() / 86_400_000);
+const scoreCeiling = [100, 94, 89, 84][candidateDay % 4];
 for (const blueprint of selectedBlueprints) {
   console.log(`\n📋 Processing: "${blueprint.title}"`);
 
