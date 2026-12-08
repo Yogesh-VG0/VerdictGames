@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { createWithdrawalLedger } from "../database/withdrawal-ledger.mjs";
-import { checkPublicationSitemap, createPublicationD1, publicationCanaries, publicationSourceAddress, readPublicationQuota, readPublicationSourceControls, readVercelPublicationToken,
+import { checkPublicationSitemap, createPublicationD1, createPublicationProjectionReservation, publicationCanaries, publicationSourceAddress, readCertifiedComparison, readPublicationQuota, readPublicationSourceControls, readVercelPublicationToken,
   verifyPublicationRouting, verifyPublicationSource, verifyStagedWorker, waitForPublicationReadback } from "./hosted-publication-adapters.mjs";
 import { openHostedPublication, publicationSignature, runHostedPublication } from "./hosted-publication.mjs";
 import { publicationEventsAvailable, unrecoveredPublicationClaim } from "./publication-transition-journal.mjs";
@@ -334,13 +334,39 @@ async function run(env, allowPreparation = true) {
         readOrder: env.CATALOGUE_HOSTED_EXTRA_BROWSE_ENABLED === 'true'
           ? sort => createBrowseOrderReader(env.CATALOGUE_BROWSE_ORDER_KEY)(sort) : undefined });
     }
-    async function publicRead(path) {
+    async function publicRead(path, headers) {
       const response = await fetch('https://www.verdict.games' + path, {
-        cache: 'no-store', redirect: 'manual', signal: AbortSignal.timeout(6500),
+        cache: 'no-store', redirect: 'manual', signal: AbortSignal.timeout(6500), headers,
       });
-      if (response.ok) return response.json();
+      if (response.ok && (!headers || response.headers.get('x-verdict-projection-admission') === 'reserved')) {
+        return response.json();
+      }
       await response.body?.cancel();
       return null;
+    }
+    const metadataRefresh = candidate.plan?.manifest.providerMetadata?.refresh;
+    const ratingRefresh = env.CATALOGUE_HOSTED_BROWSE_ENABLED === 'true' ? candidate.plan?.manifest.providerRefresh?.receipt : null;
+    const metadataPatch = metadataRefresh?.patch;
+    const compareTarget = ratingRefresh
+      ? { slug: ratingRefresh.slug, gameId: ratingRefresh.gameId }
+      : (metadataPatch?.cover_image || metadataPatch?.steam_review_summary)
+        ? { slug: metadataRefresh.slug, gameId: metadataRefresh.id } : null;
+    const protectedProjection = compareTarget && mode === 'apply' && env.CATALOGUE_PUBLICATION_PROJECTION_PROOF
+      ? createPublicationProjectionReservation(env.CATALOGUE_PUBLICATION_PROJECTION_ORIGIN, env.CATALOGUE_PUBLICATION_PROJECTION_PROOF,
+        id, { ...compareTarget, active: active.generation, successor: successor.generation })
+      : null;
+    const projectionHeaders = certificate => protectedProjection ? {
+      Authorization: 'Bearer ' + env.CATALOGUE_PUBLICATION_PROJECTION_PROOF,
+      'X-Verdict-Publication-Projection': [id, active.generation, successor.generation, certificate].join('.'),
+    } : undefined;
+    async function verifyComparisonFields(generation) {
+      if (!compareTarget) return true;
+      const game = await readCertifiedComparison({ ...compareTarget, certificate: generation, headers: projectionHeaders(generation) });
+      if (!game) return false;
+      if (ratingRefresh) return game.igdbRating === ratingRefresh.after && game.criticScore === ratingRefresh.after;
+      return (!metadataPatch.cover_image || game.coverImage === metadataPatch.cover_image) &&
+        (!metadataPatch.steam_review_summary || (game.steamReviewSummary &&
+          migrationDigest(game.steamReviewSummary) === migrationDigest(metadataPatch.steam_review_summary)));
     }
     const evidence = {
       async read() {
@@ -369,6 +395,12 @@ async function run(env, allowPreparation = true) {
         const { manifest } = candidate.plan;
         const state = await ledger.publicationState();
         assert.ok(state.epoch === successor.epoch && state.pending === 0, "Live D1 visibility changed");
+        if (compareTarget && mode === 'apply') {
+          assert.ok(protectedProjection && await protectedProjection(), 'Protected projection reservation is unavailable before promotion');
+          const projected = await readCertifiedComparison({ ...compareTarget, certificate: active.generation,
+            headers: projectionHeaders(active.generation) });
+          assert.ok(projected, 'Certified comparison admission is unavailable before promotion');
+        }
         if (manifest.providerRefresh) {
           await verifyProviderStaticReceipt(catalogue, candidate);
           return;
@@ -452,14 +484,19 @@ async function run(env, allowPreparation = true) {
             const [deployed, state] = await Promise.all([cloud.readDeployment(), cloud.readLedger()]);
             return deployed === release.workerVersion && matches(state);
           } }) : await read() === 'accepted';
+        if (accepted && publishProvider && protectedProjection && !await protectedProjection(2)) return false;
         if (accepted && publishProvider && kind === "generation" && candidate.plan.manifest.providerRefresh) {
           await applyProviderStaticRating(catalogue, candidate, hold);
           if (env.CATALOGUE_HOSTED_BROWSE_ENABLED === 'true') {
             const { receipt } = candidate.plan.manifest.providerRefresh;
             const browse = await publishCurrentBrowse();
-            const { data } = await publicRead('/api/games/' + receipt.slug + '?release=' + release.generation) ?? {};
+            const [detail, compared] = await Promise.all([
+              publicRead('/api/games/' + receipt.slug + '?release=' + release.generation, projectionHeaders(release.generation)),
+              verifyComparisonFields(release.generation),
+            ]);
+            const data = detail?.data;
             if (!browse.generation || data?.id !== receipt.gameId ||
-                data.igdbRating !== receipt.after || data.criticScore !== receipt.after) return false;
+                data.igdbRating !== receipt.after || data.criticScore !== receipt.after || !compared) return false;
           }
           const after = await cloud.readLedger();
           return matches(after);
@@ -470,8 +507,9 @@ async function run(env, allowPreparation = true) {
           await applyMetadataReceipt(catalogue, discoverySql, candidate, hold);
           const browse = await publishCurrentBrowse();
           const { patch } = refresh;
-          const [state, read, priceResults, platformResults] = await Promise.all([cloud.readLedger(),
-            publicRead('/api/games/' + refresh.slug + '?release=' + release.generation),
+          const [state, read, compared, priceResults, platformResults] = await Promise.all([cloud.readLedger(),
+            publicRead('/api/games/' + refresh.slug + '?release=' + release.generation, projectionHeaders(release.generation)),
+            verifyComparisonFields(release.generation),
             Promise.all((patch.monetization ? [patch.monetization, patch.monetization === 'Paid' ? 'Free' : 'Paid'] : []).map(monetization =>
               publicRead('/api/search?' + new URLSearchParams({ q: refresh.slug.replaceAll('-', ' '), monetization, release: release.generation })))),
             Promise.all((patch.platforms ? [patch.platforms.includes('macOS') ? 'macOS' : 'PC', patch.platforms.includes('macOS') ? 'Linux' : 'macOS'] : [])
@@ -480,7 +518,7 @@ async function run(env, allowPreparation = true) {
           const [platformIncluded, platformExcluded] = platformResults;
           const detail = read?.data;
           const checks = {
-            browse: Boolean(browse.generation), certificate: matches(state), game: detail?.id === refresh.id,
+            browse: Boolean(browse.generation), certificate: matches(state), game: detail?.id === refresh.id, compared,
             releaseDate: !patch.release_date || detail?.releaseDate === patch.release_date,
             cover: !patch.cover_image || detail?.coverImage === patch.cover_image,
             releaseStatus: !patch.release_status || detail?.releaseStatus === patch.release_status,
@@ -696,6 +734,7 @@ async function run(env, allowPreparation = true) {
         const [routingVersion, budget, latestUpload] = await Promise.all([
           verifyAcceptedRelease(candidate, successor), quota(), cloud.readLatestVersion(),
         ]);
+        assert.ok(await verifyComparisonFields(successor.generation), 'Accepted release comparison does not match its certificate and fields');
         assert.equal(await cloud.readDeployment(), worker, "The accepted Worker changed during verification");
         const renewalStart = successor.expiresAt - 90 * 60_000;
         const renewal = nextRenewalWindow(candidate, renewalStart);
