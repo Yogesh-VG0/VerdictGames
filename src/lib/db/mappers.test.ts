@@ -433,6 +433,20 @@ describe("mapGameRow", () => {
     expect(game.cons).toEqual(['An authored caveat']);
   });
 
+  it('removes legacy generated activity prose without dropping player observations or editorial text', () => {
+    const observation = new Date().toISOString();
+    const game = mapGameRow(makeGameRow({
+      steam_app_id: 730,
+      current_players: 480896,
+      players_updated_at: observation,
+      pros: ['Active community with 933,847 concurrent players', 'Healthy player count of 1\u202f024 concurrent',
+        'The community organizes weekly tournaments'],
+    }));
+    expect(game.pros).toEqual(['The community organizes weekly tournaments']);
+    expect(game.currentPlayers).toBe(480896);
+    expect(game.playersUpdatedAt).toBe(observation);
+  });
+
   // ── Review count formatting (sanitizePros) ──
 
   it("fixes legacy '0K reviews' text in pros", () => {

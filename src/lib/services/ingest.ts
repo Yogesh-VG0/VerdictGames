@@ -422,7 +422,7 @@ export async function ingestGame(options: IngestOptions): Promise<IngestResult> 
     score,
     verdict_label: verdictLabel,
     verdict_summary: generateVerdictSummary(fullGame.name, score),
-    pros: generateSmartPros(fullGame, steamReviewData, igdbData, currentPlayers),
+    pros: generateSmartPros(fullGame, steamReviewData, igdbData),
     cons: generateSmartCons(fullGame, steamReviewData, igdbData),
     monetization: isFree ? "Free" : "Paid",
     performance_notes: "",
@@ -716,7 +716,6 @@ function generateSmartPros(
   game: RawgGameDetail,
   steamReview: { total_positive: number; total_reviews: number; review_score_desc: string } | null,
   igdb: import("../external/igdb").IgdbGame | null,
-  playerCount: number | null,
 ): string[] {
   const pros: string[] = [];
 
@@ -728,13 +727,6 @@ function generateSmartPros(
       const countStr = total >= 1000 ? `${(total / 1000).toFixed(total >= 10000 ? 0 : 1)}K` : String(total);
       pros.push(`${steamReview.review_score_desc} on Steam (${pct}% positive from ${countStr} reviews)`);
     } else if (pct >= 75) pros.push(`${steamReview.review_score_desc} Steam reviews (${pct}% positive)`);
-  }
-
-  // Active playerbase
-  if (playerCount && playerCount > 5000) {
-    pros.push(`Active community with ${playerCount.toLocaleString()} concurrent players`);
-  } else if (playerCount && playerCount > 500) {
-    pros.push(`Healthy player count of ${playerCount.toLocaleString()} concurrent`);
   }
 
   // IGDB rating
