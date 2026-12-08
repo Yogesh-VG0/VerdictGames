@@ -24,6 +24,26 @@ it.each([
   expect(game.currentPlayers).toBeUndefined();
 });
 
+it.each([
+  ['metro-exodus-enhanced-edition', 'metro-exodus', 412020],
+  ['nierautomata-game-of-the-yorha-edition', 'nierautomata', 524220],
+])('keeps the shared Steam offer for %s while isolating base-game data', (edition, baseGame, appId) => {
+  const row = makeGameRow({
+    slug: edition, steam_app_id: appId, steam_url: `https://store.steampowered.com/app/${appId}`,
+    steam_total_count: 300, current_players: 12, players_updated_at: '2026-12-08T00:00:00Z',
+  });
+  const game = mapGameRow(row);
+  expect(game.steamUrl).toBe(row.steam_url);
+  expect(game.steamAppId).toBeUndefined();
+  expect(game.steamReviewCount).toBeUndefined();
+  expect(game.currentPlayers).toBeUndefined();
+  expect(game.playersUpdatedAt).toBeUndefined();
+  expect(mapGameRow({ ...row, steam_url: 'https://store.steampowered.com/app/123/' }).steamUrl).toBeUndefined();
+  expect(mapGameRow({ ...row, slug: baseGame })).toMatchObject({
+    steamAppId: appId, steamReviewCount: 300, currentPlayers: 12, playersUpdatedAt: row.players_updated_at,
+  });
+});
+
 it('does not show Judgment Steam ratings for a Lost Judgment catalogue record', () => {
   const row = makeGameRow({ slug: 'lost-judgment', steam_app_id: 2058180, steam_url: 'https://store.steampowered.com/app/2058180/',
     user_score: 94, steam_rating_label: 'Very Positive', current_players: 800, score: 89 });
@@ -48,6 +68,17 @@ it('preserves verified platform corrections when normalizing compact and detail 
     steam_app_id: 1172470, platforms: ['PC', 'macOS', 'Nintendo Switch'] });
   expect(mapGameRow(row).platforms).toEqual(['PC', 'PlayStation 4', 'PlayStation 5', 'Xbox One', 'Xbox Series X|S', 'Nintendo Switch 2']);
   expect(mapGameRow({ ...row, steam_app_id: 812260 }).platforms).toEqual(row.platforms);
+});
+
+it('limits the exact YoRHa edition to the announced platforms and keeps the shared AppID fenced', () => {
+  const row = makeGameRow({
+    id: '0762ef80-12f5-4d10-b7ae-d5f4780d7f56', slug: 'nierautomata-game-of-the-yorha-edition', steam_app_id: 524220,
+    platforms: ['PlayStation 4', 'Xbox Series X|S', 'Xbox One', 'Nintendo Switch', 'PC'],
+  });
+  const game = mapGameRow(row);
+  expect(game.platforms).toEqual(['PlayStation 4', 'PC']);
+  expect(game.steamAppId).toBeUndefined();
+  expect(mapGameRow({ ...row, slug: 'nierautomata' }).platforms).toEqual(row.platforms);
 });
 
 /** Minimal valid GameRow factory for testing */

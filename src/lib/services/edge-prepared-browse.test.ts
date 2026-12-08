@@ -29,6 +29,9 @@ describe("the staged server-only Browse scope", () => {
     headers.set('authorization', 'Bearer ' + 'b'.repeat(64));
     expect(() => readPublicationProjection(headers)).toThrow('Invalid publication projection');
     headers.set('authorization', 'Bearer ' + proof);
+    headers.set('origin', 'https://www.verdict.games');
+    expect(() => readPublicationProjection(headers)).toThrow('Invalid publication projection');
+    headers.delete('origin');
     const publication = readPublicationProjection(headers);
     expect(publication).toEqual(scope);
 
