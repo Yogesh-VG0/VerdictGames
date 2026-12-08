@@ -44,10 +44,10 @@ export function getHomepagePopularityForDisplay(games: Game[], now = Date.now())
 
 const reasons = ["Trending Up", "Popular Now", "Past Momentum", "Established Popularity", "Editor's Pick"] as const;
 type Reason = typeof reasons[number];
-type Candidate = { row: GameRow; reason: Reason; evidence: number };
+type Evidence = { reason: Reason; evidence: number };
 type Exclusion = "release" | "publicSafety" | "artwork" | "readiness" | "evidence" | "duplicate";
 
-function classify(row: GameRow, now: number, today: string, stableOnly: boolean): Candidate | Exclusion {
+function classify(row: GameRow, now: number, today: string, stableOnly: boolean): Evidence[] | Exclusion {
   const release = row.release_date ?? "";
   const releaseTime = Date.parse(release);
   if (!Number.isFinite(releaseTime) || new Date(releaseTime).toISOString().slice(0, 10) !== release || release > today
@@ -63,39 +63,45 @@ function classify(row: GameRow, now: number, today: string, stableOnly: boolean)
   const growth = !stableOnly && row.steam_app_id ? getPlayerGrowthEvidence(row, now) : null;
   const players = !stableOnly && row.steam_app_id ? getFreshPlayerSignals(row, now).players : 0;
   if (!hasKnownFullRelease(row) && !hasEarlyAccessSignal(row) && steamReviews === 0 && !growth && players <= 0) return "release";
-  if (!stableOnly && row.steam_app_id) {
-    if (growth === "fresh") return { row, reason: "Trending Up", evidence: getPlayerGrowthRank(row) };
-    if (qualifiesForCurrentPopularity(players, steamReviews)) {
-      return { row, reason: "Popular Now", evidence: players };
-    }
-    if (growth === "stale") return { row, reason: "Past Momentum", evidence: getPlayerGrowthRank(row) };
-  }
+  const evidence: Evidence[] = [];
+  if (growth === "fresh") evidence.push({ reason: "Trending Up", evidence: getPlayerGrowthRank(row) });
+  if (qualifiesForCurrentPopularity(players, steamReviews)) evidence.push({ reason: "Popular Now", evidence: players });
+  if (growth === "stale") evidence.push({ reason: "Past Momentum", evidence: getPlayerGrowthRank(row) });
   if (steamReviews >= ESTABLISHED_STEAM_REVIEWS && confidenceWeightedScore(row) >= 65) {
-    return { row, reason: "Established Popularity", evidence: steamReviews };
+    evidence.push({ reason: "Established Popularity", evidence: steamReviews });
   }
-  if (row.is_trending_manual) return { row, reason: "Editor's Pick", evidence: confidenceWeightedScore(row) };
-  return "evidence";
+  if (row.is_trending_manual) evidence.push({ reason: "Editor's Pick", evidence: confidenceWeightedScore(row) });
+  return evidence.length ? evidence : "evidence";
 }
 
-export function selectHomepagePopularity(rows: GameRow[], limit: number, now: number, stableOnly = false) {
+export function selectPublicPopularity(rows: GameRow[], limit: number, now: number, { stableOnly = false, activity }: {
+  stableOnly?: boolean;
+  activity?: Reason;
+} = {}) {
   const today = new Date(now).toISOString().slice(0, 10);
   const exclusions: Record<Exclusion, number> = {
     release: 0, publicSafety: 0, artwork: 0, readiness: 0, evidence: 0, duplicate: 0,
   };
   const uniqueRows = new Map(rows.map(row => [row.id, row]));
-  const eligible = new Map<string, Candidate>();
+  const eligible = new Map<string, Evidence[]>();
   for (const row of uniqueRows.values()) {
     const candidate = classify(row, now, today, stableOnly);
     if (typeof candidate === "string") exclusions[candidate]++;
     else eligible.set(row.id, candidate);
   }
   exclusions.duplicate += rows.length - uniqueRows.size;
-  const canonical = dedupePublicCanonicalRows([...eligible.values()].map(candidate => candidate.row), {
+  const canonical = dedupePublicCanonicalRows([...uniqueRows.values()].filter(row => eligible.has(row.id)), {
     query: "counter-strike 2",
     observedNow: now,
   });
   exclusions.duplicate += eligible.size - canonical.length;
-  const picks = canonical.map(row => eligible.get(row.id)!)
+  const picks = canonical.flatMap(row => {
+    const evidence = eligible.get(row.id)!;
+    // The homepage has one label per game. A dedicated Browse view chooses
+    // its own evidence after resolving the same canonical game identity.
+    const match = activity ? evidence.find(entry => entry.reason === activity) : evidence[0];
+    return match ? [{ row, ...match }] : [];
+  })
     .sort((left, right) => reasons.indexOf(left.reason) - reasons.indexOf(right.reason)
       || right.evidence - left.evidence || left.row.id.localeCompare(right.row.id))
     .slice(0, limit);
