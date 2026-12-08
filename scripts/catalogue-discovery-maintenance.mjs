@@ -144,19 +144,34 @@ try {
       } : undefined);
       let qualifiedIdentity;
       let identityQualification;
-      let attemptedCandidate;
+      const identityAttempts = [];
       if (process.env.CATALOGUE_HOSTED_DISCOVERY_ENRICH_ENABLED === 'true') {
-        const priority = process.env.CATALOGUE_DISCOVERY_PRIORITY_SLUG;
+        const slot = Date.parse(process.env.AUTOMATIC_SLOT);
+        const priority = Number.isFinite(slot) && Math.floor(slot / 21_600_000) % 2 === 0
+          ? process.env.CATALOGUE_DISCOVERY_PRIORITY_SLUG : undefined;
         const current = pickNewIdentityCandidate(proposal, priority);
-        const candidate = priority && current?.slug !== priority ? await readRecentDiscoveryCandidate(sql, priority) ?? current : current;
-        identityQualification = candidate ? 'deferred' : 'no-current-candidate';
-        if (candidate) {
-          attemptedCandidate = candidate;
-          const checked = await prepareHostedDiscoveryIdentity(sql, candidate);
+        const first = priority && current?.slug !== priority ? await readRecentDiscoveryCandidate(sql, priority) ?? current : current;
+        const next = first && proposal && pickNewIdentityCandidate({
+          ...proposal, candidates: proposal.candidates.filter(row => row.slug !== first.slug && row.providerId !== first.providerId),
+        });
+        identityQualification = first ? 'deferred' : 'no-current-candidate';
+        for (const candidate of [first, next]) {
+          if (!candidate) break;
+          const attempt = { slug: candidate.slug, providerId: candidate.providerId, lane: candidate.supplemental ? 'supplemental' : 'upcoming' };
+          identityAttempts.push(attempt);
+          let checked;
+          try {
+            checked = await prepareHostedDiscoveryIdentity(sql, candidate, { onDeferred: reason => { attempt.reason = reason; } });
+          } catch (error) {
+            if (isInfrastructureDbError(error)) throw error;
+            attempt.reason = 'provider-unavailable';
+          }
           if (checked?.state === 'qualified-private-proposal') {
             qualifiedIdentity = checked;
             identityQualification = 'qualified';
+            break;
           }
+          if (['provider-unavailable', 'provider-budget'].includes(attempt.reason)) break;
         }
       }
       const rankings = process.env.CATALOGUE_HOSTED_COMMUNITY_RANKINGS === 'true' ? await refreshCommunitySnapshots(sql, true) : [];
@@ -167,8 +182,7 @@ try {
           proposal_status: proposal ? 'persisted' : 'deferred', proposed_games: proposal?.candidates.length ?? 0,
             ...(proposal && { discovery_proposal: proposal, supplemental_proposals: proposal.candidates.filter(row => row.supplemental).length }),
             ...(identityQualification && { identity_qualification: identityQualification }),
-            ...(attemptedCandidate && { identity_attempt: { slug: attemptedCandidate.slug,
-              providerId: attemptedCandidate.providerId, lane: attemptedCandidate.supplemental ? 'supplemental' : 'upcoming' } }),
+            ...(identityAttempts.length && { identity_attempt: identityAttempts[0], identity_attempts: identityAttempts }),
           ...(qualifiedIdentity && { qualified_identity: qualifiedIdentity }),
         }) }, strict: true });
     } else if (mode === 'deep' && process.env.DISCOVERY_PROVIDER === 'igdb') {

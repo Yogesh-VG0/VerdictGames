@@ -636,7 +636,7 @@ const readEstablishedTrendingIds = unstable_cache(async (today: string) => {
   return (data ?? []).map(row => row.id as string);
 }, ['homepage-established-trending-ids'], { revalidate: 4 * 60 * 60 });
 
-export async function fetchHomepageTrendingCandidates(): Promise<GameRow[]> {
+export async function fetchHomepageTrendingCandidates(establishedIds?: readonly string[]): Promise<GameRow[]> {
   const supabase = getPublicSupabase();
   const now = Date.now();
   const today = new Date(now).toISOString().slice(0, 10);
@@ -655,7 +655,7 @@ export async function fetchHomepageTrendingCandidates(): Promise<GameRow[]> {
     .order("id").limit(100));
   if (activity.error) throw activity.error;
 
-  const ids = await measureHomepagePhase('database', () => readEstablishedTrendingIds(today));
+  const ids = establishedIds ?? await measureHomepagePhase('database', () => readEstablishedTrendingIds(today));
   let established: GameRow[] = [];
   if (ids.length) {
     const result = await measureHomepagePhase('database', () => base().in('id', ids)
@@ -1195,17 +1195,18 @@ async function acquireRailRefresh(signal?: AbortSignal) {
   });
 }
 
-function cacheHomepageRail<T>(
+function cacheHomepageRail<T, Args extends unknown[]>(
   key: string,
   phase: 'refresh_hero' | 'refresh_trending' | 'refresh_new_releases' | 'refresh_top_rated' | 'refresh_recommendations',
-  read: () => Promise<T>,
+  read: (...args: Args) => Promise<T>,
 ) {
-  const refresh = coalesceCatalogueRead(async () => {
+  const pending = new Map<string, Promise<T>>();
+  const load = async (...args: Args) => {
     const signal = currentHomepageSignal();
     await measureHomepagePhase('rail_queue', () => acquireRailRefresh(signal));
     try {
       signal?.throwIfAborted();
-      const result = await measureHomepagePhase(phase, read);
+      const result = await measureHomepagePhase(phase, () => read(...args));
       signal?.throwIfAborted();
       return result;
     } finally {
@@ -1213,7 +1214,15 @@ function cacheHomepageRail<T>(
       if (next) next();
       else activeRailRefreshes--;
     }
-  });
+  };
+  const refresh = (...args: Args): Promise<T> => {
+    const id = JSON.stringify(args);
+    const entry = pending.get(id);
+    if (entry) return entry;
+    const work = load(...args).finally(() => pending.delete(id));
+    pending.set(id, work);
+    return work;
+  };
   // Next includes the callback source in the key. Turbopack minifies the
   // page and route copies differently. Binding gives both the same native
   // callback representation, so the explicit versioned rail key identifies it.
@@ -1221,7 +1230,14 @@ function cacheHomepageRail<T>(
 }
 
 const cachedHero = cacheHomepageRail('homepage-hero-v15', 'refresh_hero', () => fetchHeroCandidates(HOMEPAGE_HERO_FETCH_TARGET));
-const cachedTrending = cacheHomepageRail('homepage-trending-v4', 'refresh_trending', fetchHomepageTrendingCandidates);
+const cachedTrendingRows = cacheHomepageRail('homepage-trending-v5', 'refresh_trending',
+  (ids: readonly string[]) => fetchHomepageTrendingCandidates(ids));
+const cachedTrending = async () => {
+  // Keep the four-hour ID cache outside the five-minute data-cache callback.
+  const today = new Date().toISOString().slice(0, 10);
+  const ids = await measureHomepagePhase('database', () => readEstablishedTrendingIds(today));
+  return cachedTrendingRows(ids);
+};
 export const readSharedActivityCandidates = cachedTrending;
 const cachedNewReleases = cacheHomepageRail('homepage-new-v7', 'refresh_new_releases', () => fetchNewReleases(HOMEPAGE_SECTION_FETCH_TARGET));
 const cachedTopRated = cacheHomepageRail('homepage-top-v5', 'refresh_top_rated', () => fetchHomepageTopRated(HOMEPAGE_SECTION_FETCH_TARGET));
