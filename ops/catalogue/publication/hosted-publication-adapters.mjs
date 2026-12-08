@@ -244,11 +244,25 @@ export async function readCertifiedComparison({ slug, gameId, peer, peerId, cert
   return peer ? [game1, game2] : game1;
 }
 
-export function createPublicationProjectionReservation(origin, proof, candidate, { slug, gameId, peer, peerId, active, successor }, send = fetch) {
-  const sha = /^[a-f0-9]{64}$/;
+function publicationProjectionEndpoint(origin, proof) {
   assert.ok(/^https:\/\/[a-z0-9-]+\.[a-z0-9-]+\.workers\.dev$/.test(origin ?? ''),
     'The protected projection origin is unavailable');
-  assert.ok(sha.test(proof ?? ''), 'The protected projection credential is unavailable');
+  assert.ok(/^[a-f0-9]{64}$/.test(proof ?? ''), 'The protected projection credential is unavailable');
+  return origin + '/api/internal/publication-projection';
+}
+
+export async function readPublicationProjectionCapacity(origin, proof, send = fetch) {
+  const response = await send(publicationProjectionEndpoint(origin, proof), {
+    method: 'HEAD', redirect: 'manual', cache: 'no-store', signal: AbortSignal.timeout(6500),
+    headers: { Authorization: 'Bearer ' + proof },
+  });
+  await response.body?.cancel();
+  return response.status === 204 && response.headers.get('cache-control')?.includes('no-store') === true;
+}
+
+export function createPublicationProjectionReservation(origin, proof, candidate, { slug, gameId, peer, peerId, active, successor }, send = fetch) {
+  const sha = /^[a-f0-9]{64}$/;
+  const endpoint = publicationProjectionEndpoint(origin, proof);
   assert.ok([candidate, active, successor].every(value => sha.test(value ?? '')) && /^[a-z0-9-]{1,100}$/.test(slug ?? ''),
     'The signed projection scope is invalid');
   if (peer !== undefined) {
@@ -256,11 +270,11 @@ export function createPublicationProjectionReservation(origin, proof, candidate,
     assert.ok(slug < peer && uuid.test(gameId ?? '') && uuid.test(peerId ?? '') && gameId !== peerId,
       'The signed publication pair is invalid');
   }
-  const endpoint = origin + '/api/internal/publication-projection?' + new URLSearchParams({ candidate, active, successor, slug,
+  const query = new URLSearchParams({ candidate, active, successor, slug,
     ...(peer && { peer, ids: [gameId, peerId].join(',') }) });
   return async (minimum = 3) => {
     assert.ok(minimum === 2 || minimum === 3);
-    const response = await send(endpoint + '&minimum=' + minimum, {
+    const response = await send(endpoint + '?' + query + '&minimum=' + minimum, {
       method: 'POST', redirect: 'manual', cache: 'no-store', signal: AbortSignal.timeout(6500),
       headers: { Authorization: 'Bearer ' + proof },
     });

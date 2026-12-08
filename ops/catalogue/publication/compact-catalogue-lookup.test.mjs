@@ -4,7 +4,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { test } from 'node:test';
 import worker from '../edge/precomputed-browse-worker.mjs';
 import { createSearchSource, searchSourceInsert, searchSourceSchema } from '../database/search-source-index.mjs';
-import { acceptanceAdmissionSchema, admissionSchema, readLanes, readWindow, reserveLane,
+import { acceptanceAdmissionSchema, admissionSchema, canBookProjectionAcceptance, readLanes, readWindow, reserveLane,
   reserveProjectionAcceptance, spendProjectionAcceptance } from '../edge/read-admission.mjs';
 const loadLedgerSql = name => readFileSync(new URL('../database/' + name, import.meta.url), 'utf8');
 
@@ -87,6 +87,7 @@ test('bounded Search, Compare and activity reject denied identities and refuse a
         scopes.set(id, scope);
         return true;
       },
+      canReserveAcceptance: async start => start === readWindow(now).start && scopes.size < 6,
       spendAcceptance: async (id, scope, start) => ({ ok: scopes.get(id) === scope, start, hold: 32 }),
     }) } };
   const call = path => worker.fetch(new Request(origin + '/api/internal/' + path, { headers: { Authorization: 'Bearer ' + proof } }), env);
@@ -186,6 +187,13 @@ test('bounded Search, Compare and activity reject denied identities and refuse a
   published.search = new URLSearchParams({ candidate: 'e'.repeat(64), active: incumbent, successor, slug: 'hades' });
   const protectedProof = 'f'.repeat(64);
   env.CATALOGUE_PUBLICATION_PROOF = protectedProof;
+  const capacity = new URL(published.pathname, origin);
+  const readCapacity = key => worker.fetch(new Request(capacity, { method: 'HEAD', headers: { Authorization: 'Bearer ' + key } }), env);
+  assert.equal((await readCapacity(proof)).status, 404);
+  assert.equal((await readCapacity(protectedProof)).status, 204);
+  assert.equal(scopes.size, 0, 'Precheck does not debit an acceptance slot');
+  capacity.searchParams.set('candidate', 'a'.repeat(64));
+  assert.equal((await readCapacity(protectedProof)).status, 400);
   const invoke = (method, key = protectedProof) => {
     const url = new URL(published);
     if (method === 'POST') url.searchParams.set('minimum', '3');
@@ -242,6 +250,7 @@ test('projection admission retains exhausted production holds and fits 1125 clea
   const now = Date.parse('2026-12-07T10:55:00Z');
   const { start } = readWindow(now);
   sqlite.prepare('INSERT INTO admission VALUES (1,?, ?, 36000, 300, 0)').run('projection', start);
+  assert.equal(canBookProjectionAcceptance(sql, start, now), false);
   assert.deepEqual(reserveLane(sql, 'projection', start, now), { ok: false });
   const nextDay = start + 86_400_000;
   assert.deepEqual(reserveLane(sql, 'projection', start, nextDay - 120_000), { ok: false });
@@ -252,6 +261,9 @@ test('projection admission retains exhausted production holds and fits 1125 clea
   }
   assert.deepEqual(reserveLane(sql, 'projection', nextDay, nextDay), { ok: false });
   const scope = 'e'.repeat(64);
+  assert.equal(canBookProjectionAcceptance(sql, nextDay, nextDay), true);
+  assert.equal(canBookProjectionAcceptance(sql, nextDay, nextDay + 86_400_000 - 420_000), false);
+  assert.equal(sqlite.prepare('SELECT count(*) AS count FROM projection_acceptance').get().count, 0);
   assert.equal(reserveProjectionAcceptance(sql, 'd'.repeat(64), scope, nextDay, nextDay + 86_400_000 - 420_000), false);
   for (const key of ['a', 'b', 'c', 'd', 'e', 'f']) {
     const candidate = key.repeat(64);
@@ -269,8 +281,10 @@ test('projection admission retains exhausted production holds and fits 1125 clea
     assert.equal(reserveProjectionAcceptance(sql, candidate, scope, nextDay, nextDay), false, 'An exhausted candidate cannot preflight again');
   }
   assert.equal(reserveProjectionAcceptance(sql, '7'.repeat(64), scope, nextDay, nextDay), false);
+  assert.equal(canBookProjectionAcceptance(sql, nextDay, nextDay), false);
   assert.deepEqual({ ...sqlite.prepare('SELECT permits,held FROM admission').get() }, { permits: 1125, held: 36000 });
   const restoredDay = nextDay + 86_400_000;
+  assert.equal(canBookProjectionAcceptance(sql, restoredDay, restoredDay), true);
   assert.equal(reserveProjectionAcceptance(sql, '7'.repeat(64), scope, restoredDay, restoredDay), true);
   assert.deepEqual({ ...sqlite.prepare('SELECT permits,held FROM admission').get() }, { permits: 8, held: 256 });
 });

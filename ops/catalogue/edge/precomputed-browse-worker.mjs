@@ -1,6 +1,6 @@
 import { visibilityPermitsServing } from "../database/withdrawal-ledger.mjs";
 import { acceptsProof } from "./catalogue-proof.mjs";
-import { requestProjectionAcceptance, reserveCatalogueRead } from "./read-admission.mjs";
+import { readWindow, requestProjectionAcceptance, reserveCatalogueRead } from "./read-admission.mjs";
 import { parseCompactLookup, readCompactLookup } from './compact-catalogue-lookup.mjs';
 
 const sorts = new Set(["relevance", "recently-added"]);
@@ -17,8 +17,22 @@ function leasedReply(body, release) {
 async function publicationProjection(request, env, url) {
   const { CATALOGUE_PUBLICATION_PROOF: proof, CATALOGUE_SERVICE_ORIGIN: origin } = env;
   if (url.origin !== origin || request.headers.has('Origin') || proof === env.PROBE_KEY || !acceptsProof(request, proof)) return fail(404);
-  if (request.method !== 'GET' && request.method !== 'POST') return fail(404);
   const { searchParams: args } = url;
+  if (request.method === 'HEAD') {
+    if (args.size !== 0) return fail(400);
+    const window = readWindow(Date.now());
+    if (!window || !env.READ_ADMISSION || !env.CATALOGUE_BURST ||
+        env.BROWSE_ROLLING !== '1' || env.CATALOGUE_INDEXED_LOOKUPS !== '1') return fail(503);
+    try {
+      const burst = await env.CATALOGUE_BURST.limit({ key: 'publication-precheck' });
+      if (!burst.success) return fail(429);
+      const capacity = await env.READ_ADMISSION.getByName('catalogue-r4-projection').canReserveAcceptance(window.start);
+      return fail(capacity === true ? 204 : 503);
+    } catch {
+      return fail(503);
+    }
+  }
+  if (request.method !== 'GET' && request.method !== 'POST') return fail(404);
   const candidate = args.get('candidate');
   const active = args.get('active');
   const successor = args.get('successor');
