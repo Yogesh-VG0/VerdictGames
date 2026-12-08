@@ -203,6 +203,15 @@ export function metadataEntries(refresh) {
   return entries;
 }
 
+export function metadataRolloverWindow(refresh, candidateFrom, candidateUntil, expiresAt, now) {
+  const nextDay = Math.floor(candidateFrom / day) * day + day;
+  if (now < candidateUntil || now < nextDay || now >= nextDay + day ||
+      !metadataEntries(refresh).every(entry => entry.kind !== 'reviewed-presentation' &&
+        entry.observedAt <= now && now - entry.observedAt < day)) return null;
+  const until = Math.min(now + 30 * 60_000, expiresAt - 15 * 60_000);
+  return until - now >= 5 * 60_000 ? { from: now, until } : null;
+}
+
 function metadataRoutes(refresh) {
   return metadataEntries(refresh).flatMap(entry =>
     ['/game/' + entry.slug, ...(entry.studio ? ['/developers/' + entry.studio] : [])]);

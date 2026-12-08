@@ -1,5 +1,6 @@
 import { DurableObject } from "cloudflare:workers";
-import { acceptanceAdmissionSchema, admissionSchema, reserveLane, reserveProjectionAcceptance, spendProjectionAcceptance } from "./read-admission.mjs";
+import { acceptanceAdmissionSchema, admissionSchema, canBookProjectionAcceptance, reserveLane,
+  reserveProjectionAcceptance, spendProjectionAcceptance } from "./read-admission.mjs";
 
 export class CatalogueReadAdmission extends DurableObject {
   constructor(ctx, env) {
@@ -15,6 +16,10 @@ export class CatalogueReadAdmission extends DurableObject {
   reserveAcceptance(candidate, scope, start, minimum) {
     return this.ctx.storage.transactionSync(() =>
       reserveProjectionAcceptance(this.ctx.storage.sql, candidate, scope, start, Date.now(), minimum));
+  }
+
+  canReserveAcceptance(start) {
+    return this.ctx.storage.transactionSync(() => canBookProjectionAcceptance(this.ctx.storage.sql, start));
   }
 
   spendAcceptance(candidate, scope, start) {

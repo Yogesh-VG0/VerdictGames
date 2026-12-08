@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { pickNewIdentityCandidate, prepareHostedDiscoveryIdentity, prepareIdentityEvidence,
+import { pickIgdbStorefrontCandidate, pickNewIdentityCandidate, prepareHostedDiscoveryIdentity, prepareIdentityEvidence, prepareIgdbStorefrontIdentity,
   readRecentDiscoveryCandidate } from "./qualified-discovery-identity.mjs";
 import { getProvider, providerBudgets } from "./maintenance-provider-budget.mjs";
 import { RawgRequestError } from "./rawg-client.mjs";
@@ -28,6 +28,51 @@ function readOnly(found) {
     return work(query);
   } };
 }
+
+test('an independent IGDB and Steam identity requires the same edition, companies and dated release', async () => {
+  const created = new Date('2026-11-30T12:00:00Z');
+  const release = Date.parse('2026-12-03T00:00:00Z') / 1000;
+  const igdb = { id: 123, slug: 'fixture-new-game', name: candidate.title, game_type: 0,
+    summary: 'A storefront fixture with a distinct identity.', first_release_date: release,
+    release_dates: [{ date: release, date_format: { format: 'YYYYMMDD' }, status: { name: 'Full Release' } }],
+    platforms: [{ name: 'PC (Microsoft Windows)' }], cover: { image_id: 'co123' },
+    screenshots: [{ image_id: 'sc123', width: 1920, height: 1080 }],
+    involved_companies: [{ developer: true, company: { name: 'Fixture Studio' } },
+      { publisher: true, company: { name: 'Fixture Publisher' } }],
+    websites: [{ url: 'https://store.steampowered.com/app/2/' }] };
+  const storefront = { ...steam, developers: ['Fixture Studio'], publishers: ['Fixture Publisher'], platforms: { windows: true },
+    release_date: { coming_soon: true, date: 'Dec 3, 2026' }, content_descriptors: { ids: [] }, is_free: false };
+  const reasons = [];
+  const sql = readOnly(false);
+  const qualify = (game, store, database = sql) => prepareIgdbStorefrontIdentity(database, game, {
+    now: created, hasCapacity: () => true, onDeferred: reason => reasons.push(reason), readStore: async appId => {
+      assert.equal(appId, 2);
+      return store;
+    },
+  });
+  const proof = await qualify(igdb, storefront);
+  assert.ok(proof, reasons.join(', '));
+  assert.equal(proof.state, 'qualified-private-proposal');
+  assert.equal(proof.record.rawg_id, null);
+  assert.equal(proof.record.igdb_id, 123);
+  assert.deepEqual(proof.mappings, [['igdb', '123'], ['steam', '2']]);
+  assert.equal(proof.record.release_status, 'upcoming');
+  assert.equal(await qualify(igdb, { ...storefront, release_date: { coming_soon: true, date: 'Dec 2, 2026' } }), null);
+  assert.equal(await qualify(igdb, { ...storefront, content_descriptors: { ids: [3, 5] } }), null);
+  assert.equal(await qualify(igdb, { ...storefront, publishers: ['Wrong Publisher'] }), null);
+  assert.equal(await qualify({ ...igdb, websites: [...igdb.websites, { url: 'https://store.steampowered.com/app/3/' }] }, storefront), null);
+  assert.equal(await qualify(igdb, storefront, readOnly(true)), null);
+  assert.deepEqual(reasons, ['release-date-conflict', 'steam-identity', 'company-evidence', 'igdb-identity', 'source-identity-or-ownership']);
+
+  const alternate = { ...igdb, id: 124, name: 'Another Valid Game', slug: 'another-valid-game',
+    websites: [{ url: 'https://store.steampowered.com/app/6/' }] };
+  const known = { begin: async (mode, work) => {
+    assert.equal(mode, 'read only');
+    return work(async fragments => fragments[0].includes('SELECT') ? [{ provider: 'steam', identity: '6' }] : []);
+  } };
+  assert.equal(await pickIgdbStorefrontCandidate(known, [{ ...igdb, id: 1, screenshots: [] }, alternate, igdb], 3, created), igdb);
+  assert.equal(await pickIgdbStorefrontCandidate(known, [alternate, igdb, { ...igdb, id: 125 }], 3, created), null);
+});
 
 test("qualification reads current canonical, alias and provider ownership before producing a private proof", async () => {
   const sql = readOnly(false);

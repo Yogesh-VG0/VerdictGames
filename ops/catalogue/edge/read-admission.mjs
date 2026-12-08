@@ -58,6 +58,18 @@ export function reserveLane(sql, lane, expectedStart, clock = Date.now()) {
   return rows.length ? { ok: true, start: rows[0].day, hold: limit.hold } : { ok: false };
 }
 
+export function canBookProjectionAcceptance(sql, start, clock = Date.now()) {
+  const window = readWindow(clock);
+  if (!window || window.start !== start || clock + acceptanceWindowMs >= window.deadline) return false;
+  const count = sql.exec('SELECT count(*) AS count FROM projection_acceptance WHERE day=?', start).toArray()[0].count;
+  if (count >= dailyAcceptanceCandidates) return false;
+  const current = sql.exec('SELECT lane,day,held,permits,closed FROM admission WHERE slot=1').toArray()[0];
+  const { hold, rows, requests } = readLanes.projection;
+  return !current || current.lane === 'projection' && (current.day < start ||
+    current.day === start && current.closed === 0 && current.held + candidatePermits * hold <= rows &&
+    current.permits + candidatePermits <= requests);
+}
+
 // Called in a synchronous storage transaction on the existing projection object.
 export function reserveProjectionAcceptance(sql, candidate, scope, start, clock = Date.now(), minimum = 3) {
   const window = readWindow(clock);
