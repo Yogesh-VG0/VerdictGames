@@ -37,6 +37,12 @@ describe('homepage trending read failures',()=>{
    expect(rail.map(game=>game.id)).not.toContain('future');
    expect(rail.map(game=>game.id)).not.toContain('weak');
    expect(state.responses).toHaveLength(0);
+   // The indexed hydration may return a different physical order. Preserve
+   // ranked membership and the same fallback while applying current evidence.
+   state.responses=[{data:[...qualified,...blocked].reverse(),error:null},{data:[],error:null}];
+   const cached=await fetchHomepageTopRated(20,[...qualified,...blocked].map(row=>row.id));
+   expect(cached.map(game=>game.id)).toEqual(rail.map(game=>game.id));
+   expect(state.responses).toHaveLength(0);
  });
  it('uses discovery to select a hero without replacing the canonical Verdict or adding reads per slide',async()=>{
    const today=new Date().toISOString().slice(0,10);
