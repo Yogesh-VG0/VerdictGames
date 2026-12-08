@@ -29,7 +29,7 @@ BEGIN
     OR p_page NOT BETWEEN 1 AND 250 OR p_page_size NOT BETWEEN 1 AND 40
     OR p_type = 'popular-in-year' AND (p_year IS NULL OR p_year NOT BETWEEN 1970 AND extract(year FROM CURRENT_DATE)::integer + 1)
     OR p_type = 'genre' AND (p_genre IS NULL OR p_genre NOT IN ('RPG','Action','Adventure','Shooter','Strategy','Simulation','Puzzle','Racing','Sports','Fighting','Platformer','Indie'))
-    OR p_platform NOT IN ('','PC','PlayStation 5','PlayStation 4','Xbox Series X|S','Xbox One','Nintendo Switch','Android','iOS','Linux','macOS')
+    OR p_platform NOT IN ('','PC','PlayStation 5','PlayStation 4','Xbox Series X|S','Xbox One','Nintendo Switch','Nintendo Switch 2','Android','iOS','Linux','macOS')
     OR p_type = 'all-time' AND p_sort <> 'default'
     OR p_type = 'best-of-year' AND p_sort IN ('rating','added')
     OR p_type IS NULL OR p_sort IS NULL OR p_page IS NULL OR p_page_size IS NULL
