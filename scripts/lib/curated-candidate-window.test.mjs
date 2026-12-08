@@ -1,8 +1,27 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { readCuratedCandidateWindow } from './curated-candidate-window.mjs';
+import { nextRegularCuratedList, readCuratedCandidateWindow } from './curated-candidate-window.mjs';
 
 const key = n => '00000000-0000-0000-0000-' + String(n).padStart(12, '0');
+
+test('a repeatedly missed slot cannot lock regular lists out of the rotation', async () => {
+  const lists = Array.from({ length: 21 }, (_, index) => `list-${index}`);
+  const attempted = [];
+  const clockSelected = new Set();
+  const read = query => query((strings) => {
+    assert.match(strings.join(''), /metadata->>'regularRotation' = 'true'/);
+    assert.doesNotMatch(strings.join(''), /status = 'success'/);
+    return attempted.length ? [{ slug: attempted.at(-1), status: 'error' }] : [];
+  });
+
+  for (let slot = 0; attempted.length < lists.length * 2; slot++) {
+    if (slot % 3 === 1) continue;
+    clockSelected.add(lists[slot % lists.length]);
+    attempted.push(await nextRegularCuratedList(read, lists));
+  }
+  assert.equal(clockSelected.size, 14);
+  assert.deepEqual(attempted, [...lists, ...lists]);
+});
 
 test('a successful list receipt resumes its own public UUID range and wraps at the end', async () => {
   const data = Array.from({ length: 203 }, (_, i) => ({ id: key(i + 1) }));

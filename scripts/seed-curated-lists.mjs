@@ -30,7 +30,7 @@
  */
 
 import { buildSeedHash, publishManagedList } from './lib/curated-publisher.mjs';
-import { readCuratedCandidateWindow } from './lib/curated-candidate-window.mjs';
+import { nextRegularCuratedList, readCuratedCandidateWindow } from './lib/curated-candidate-window.mjs';
 import { ANNUAL_LIST_TARGET, annualReleaseTiming, compareEditorialGames, editorialAnticipation, editorialExclusion, EDITORIAL_GAME_COLUMNS, EDITORIAL_UPCOMING_SNAPSHOT_KEY, matchesEditorialAnticipation, selectEditorialIds } from "../src/lib/utils/editorial-eligibility.mjs";
 import { startRun, finishRun, acquireLock, releaseLock, isInfrastructureDbError } from './lib/scheduler-logger.mjs';
 import { connectDb, closeDb } from './lib/db-connect.mjs';
@@ -667,28 +667,37 @@ console.log("══════════════════════�
 const locked = preview || await acquireLock(sql, 'seed-curated-lists');
 if (!locked) { await closeDb(sql, 'seed-curated-lists'); process.exit(0); }
 
-const run = preview ? null : await startRun(sql, 'seed-curated-lists');
 const startedAt = Date.now();
 
 let created = 0;
 let updated = 0;
 let skipped = 0;
-let phase = 'read editorial snapshot';
+let phase = 'select managed list';
 let candidateCursor;
+let run;
+let runMetadata;
 
 try {
-const [snapshot] = entries ? [] : await read(tx => tx`SELECT payload, fetched_at FROM gx_cache WHERE feed_key = ${EDITORIAL_UPCOMING_SNAPSHOT_KEY} LIMIT 1`);
-const snapshotAge = snapshot ? Date.now() - new Date(snapshot.fetched_at).getTime() : Infinity;
-const anticipation = editorialAnticipation(snapshotAge >= 0 && snapshotAge <= 12 * 60 * 60 * 1000 ? snapshot.payload : null);
 const slotTime = new Date(slot);
 const regular = LIST_BLUEPRINTS.filter(blueprint => !blueprint.slug.startsWith("most-wanted-"));
 const epochDay = Math.floor(slotTime.valueOf() / 86_400_000);
+const regularRotation = hosted && !requested && slotTime.getUTCHours() !== 20;
+const nextRegularSlug = regularRotation ? await nextRegularCuratedList(read, regular.map(blueprint => blueprint.slug)) : null;
 const selectedBlueprints = requested ? LIST_BLUEPRINTS.filter(blueprint => blueprint.slug === requested)
   : hosted ? [slotTime.getUTCHours() === 20
   ? LIST_BLUEPRINTS.find(blueprint => blueprint.slug === "most-wanted-" +
     (slotTime.getUTCFullYear() + (slotTime.getUTCMonth() === 11 || epochDay % 2 === 0 ? 1 : 0)))
-  : regular[(epochDay * 3 + Math.floor(slotTime.getUTCHours() / 6)) % regular.length]] : LIST_BLUEPRINTS;
-if (hosted && selectedBlueprints.length !== 1) throw new Error("Expected one known managed-list blueprint");
+  : regular.find(blueprint => blueprint.slug === nextRegularSlug)] : LIST_BLUEPRINTS;
+if (hosted && (selectedBlueprints.length !== 1 || !selectedBlueprints[0])) throw new Error("Expected one known managed-list blueprint");
+
+runMetadata = hosted ? { list: selectedBlueprints[0].slug, ...(regularRotation && { regularRotation: true }) } : {};
+if (!preview) run = await startRun(sql, 'seed-curated-lists', runMetadata, { strict: hosted });
+
+phase = 'read editorial snapshot';
+const requiresUpcoming = !entries && selectedBlueprints.some(blueprint => blueprint.slug.startsWith('most-wanted-'));
+const [snapshot] = requiresUpcoming ? await read(tx => tx`SELECT payload, fetched_at FROM gx_cache WHERE feed_key = ${EDITORIAL_UPCOMING_SNAPSHOT_KEY} LIMIT 1`) : [];
+const snapshotAge = snapshot ? Date.now() - new Date(snapshot.fetched_at).getTime() : Infinity;
+const anticipation = editorialAnticipation(snapshotAge >= 0 && snapshotAge <= 12 * 60 * 60 * 1000 ? snapshot.payload : null);
 // Enter the score index at the selected band instead of visiting and
 // discarding up to 288 heap tuples before the candidate limit.
 const candidateDay = Number.isFinite(epochDay) ? epochDay : Math.floor(Date.now() / 86_400_000);
@@ -815,13 +824,13 @@ if (run) await finishRun(sql, run.id, {
   rows_skipped: skipped,
   rows_scanned: selectedBlueprints.length,
   strict: hosted,
-  metadata: { ...(hosted && { list: selectedBlueprints[0].slug }), ...(candidateCursor && { candidateCursor }),
+  metadata: { ...runMetadata, ...(candidateCursor && { candidateCursor }),
     elapsed: ((Date.now() - startedAt) / 1000).toFixed(1) },
 });
 } catch (err) {
   console.error('Curated-list maintenance failed in %s (%s)', phase, err.code ?? err.name);
   try {
-    if (run) await finishRun(sql, run.id, { error_message: err.message });
+    if (run) await finishRun(sql, run.id, { error_message: err.message, metadata: runMetadata });
   } catch (logError) {
     console.error(`❌ Could not record curated-list failure: ${logError.message}`);
   }
