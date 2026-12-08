@@ -135,6 +135,11 @@ try {
           await second.press('ArrowDown'); await second.press('Enter');
           await page.getByText('Verdict Score', { exact: true }).waitFor();
           assert.ok(page.url().includes('g2='), 'Keyboard comparison selection persists in URL');
+          const players = page.getByText('Last Steam player count', { exact: true }).locator('..');
+          const observations = await players.locator('time').evaluateAll(nodes => nodes.map(node => Date.parse(node.dateTime)));
+          assert.deepEqual(observations, [now.getTime(), Date.parse(games.find(game => game.slug === 'ux-fixture-baldurs-gate-iii').players_updated_at)],
+            'Compare preserves each Steam observation timestamp even when one is older');
+          assert.equal(await players.getByText('Players Now', { exact: true }).count(), 0);
         }
         if (name === 'game' && width === 390) {
           const trailer = page.getByRole('button', { name: 'Play Hades trailer', exact: true });

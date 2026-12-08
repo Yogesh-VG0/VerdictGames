@@ -55,7 +55,7 @@ import { getHomepageHeroScore, hasRecentHeroActivity, hasWideHeroArtwork, isHome
 import { isPremiumHeroArtwork, reviewedHeroArtwork } from '@/lib/utils/artwork-policy.mjs';
 import {
   ESTABLISHED_STEAM_REVIEWS, PLAYER_MOMENTUM_LOOKBACK_MS, PLAYER_POPULARITY_MINIMUM,
-  selectHomepagePopularity,
+  selectPublicPopularity,
 } from "@/lib/services/homepage-popularity";
 import type { GameRow } from "@/lib/supabase/types";
 import type { Game, GXDeal } from "@/lib/types";
@@ -1430,7 +1430,7 @@ export async function fetchHomepageData(): Promise<HomepageData> {
   const finishSelection = startHomepagePhase('candidate_selection');
   const heroRaw = resolveHomepageSection(heroResult, "hero rail", [] as Game[]);
   const trendingRaw = resolveHomepageSection(trendingPrimaryResult, "trending rail", [] as GameRow[]);
-  const { picks: popularity } = selectHomepagePopularity(trendingRaw, trendingRaw.length, Date.now());
+  const { picks: popularity } = selectPublicPopularity(trendingRaw, trendingRaw.length, Date.now());
   const topRatedRaw = resolveHomepageSection(topRatedResult, "top rated rail", [] as Game[]);
   const newReleasesRaw = resolveHomepageSection(newReleasesResult, "new releases rail", [] as Game[]);
   const recsRaw = resolveHomepageSection(recsResult, "recommendations rail", [] as Game[]);
