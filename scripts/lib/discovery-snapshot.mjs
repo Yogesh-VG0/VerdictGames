@@ -14,8 +14,12 @@ const proposalLimit = 12;
 
 export function discoveryCandidateWindow(upcoming, supplemental, slot, prioritySlug) {
   const eligible = rows => rows.filter(row => /^[a-z0-9-]{1,100}$/.test(row.slug) && isPublicRawgContentAllowed(row));
-  const upcomingRows = eligible(upcoming);
   const supplementalRows = eligible(supplemental.slice(0, supplementalWindowSize)).map(row => ({ ...row, supplemental: true }));
+  // A Steam-chart referral carries an independent AppID requirement. Keep
+  // that evidence when the same identity also appears in Upcoming.
+  const referredIds = new Set(supplementalRows.map(row => row.id));
+  const referredSlugs = new Set(supplementalRows.map(row => row.slug));
+  const upcomingRows = eligible(upcoming).filter(row => !referredIds.has(row.id) && !referredSlugs.has(row.slug));
   const windowCount = Math.max(1, Math.ceil(upcomingRows.length / upcomingWindowSize));
   const windowIndex = slot % windowCount;
   const window = upcomingRows.slice(windowIndex * upcomingWindowSize, (windowIndex + 1) * upcomingWindowSize);

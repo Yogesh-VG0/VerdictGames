@@ -222,14 +222,14 @@ test('projection admission retains exhausted production holds and fits 1125 clea
   const nextDay = start + 86_400_000;
   assert.deepEqual(reserveLane(sql, 'projection', start, nextDay - 120_000), { ok: false });
   assert.deepEqual(reserveLane(sql, 'projection', start, nextDay), { ok: false });
-  for (let i = 0; i < 1101; i++) {
+  for (let i = 0; i < 1077; i++) {
     // The first reservation models a lost response. The budget stays debited.
     assert.deepEqual(reserveLane(sql, 'projection', nextDay, nextDay), { ok: true, start: nextDay, hold: 32 });
   }
   assert.deepEqual(reserveLane(sql, 'projection', nextDay, nextDay), { ok: false });
   const scope = 'e'.repeat(64);
   assert.equal(reserveProjectionAcceptance(sql, 'd'.repeat(64), scope, nextDay, nextDay + 86_400_000 - 420_000), false);
-  for (const key of ['a', 'b', 'c']) {
+  for (const key of ['a', 'b', 'c', 'd', 'e', 'f']) {
     const candidate = key.repeat(64);
     assert.equal(reserveProjectionAcceptance(sql, candidate, scope, nextDay, nextDay), true);
     assert.equal(reserveProjectionAcceptance(sql, candidate, scope, nextDay, nextDay), true, 'Retry preserves the original reservation');
@@ -244,6 +244,26 @@ test('projection admission retains exhausted production holds and fits 1125 clea
     assert.equal(spendProjectionAcceptance(sql, candidate, scope, nextDay, nextDay).ok, false, 'A lost read response is still charged');
     assert.equal(reserveProjectionAcceptance(sql, candidate, scope, nextDay, nextDay), false, 'An exhausted candidate cannot preflight again');
   }
-  assert.equal(reserveProjectionAcceptance(sql, 'd'.repeat(64), scope, nextDay, nextDay), false);
+  assert.equal(reserveProjectionAcceptance(sql, '7'.repeat(64), scope, nextDay, nextDay), false);
   assert.deepEqual({ ...sqlite.prepare('SELECT permits,held FROM admission').get() }, { permits: 1125, held: 36000 });
+  const restoredDay = nextDay + 86_400_000;
+  assert.equal(reserveProjectionAcceptance(sql, '7'.repeat(64), scope, restoredDay, restoredDay), true);
+  assert.deepEqual({ ...sqlite.prepare('SELECT permits,held FROM admission').get() }, { permits: 8, held: 256 });
+});
+
+test('the fourth signed candidate can book against the observed production admission state', t => {
+  const sqlite = new DatabaseSync(':memory:');
+  t.after(() => sqlite.close());
+  sqlite.exec(admissionSchema);
+  sqlite.exec(acceptanceAdmissionSchema);
+  const sql = { exec: (statement, ...params) => ({ toArray: () => sqlite.prepare(statement).all(...params) }) };
+  const now = Date.parse('2026-12-08T15:30:00Z');
+  const { start } = readWindow(now);
+  const scope = 'e'.repeat(64);
+  sqlite.prepare('INSERT INTO admission VALUES (1,?, ?, 16408, 301, 0)').run('projection', start);
+  const book = sqlite.prepare('INSERT INTO projection_acceptance VALUES (?, ?, ?, ?)');
+  for (const [key, used] of [['a', 4], ['b', 4], ['c', 5]]) book.run(key.repeat(64), start, used, scope);
+  assert.equal(reserveProjectionAcceptance(sql, 'd'.repeat(64), scope, start, now), true);
+  assert.deepEqual({ ...sqlite.prepare('SELECT permits,held FROM admission').get() }, { permits: 309, held: 16664 });
+  assert.equal(sqlite.prepare('SELECT sum(used) AS used FROM projection_acceptance').get().used, 13);
 });
