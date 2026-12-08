@@ -14,7 +14,7 @@ vi.mock('@/lib/supabase/public',()=>({getPublicSupabase:()=>({from:()=>{
   chain.then=(resolve:(value:unknown)=>unknown,reject:(error:unknown)=>unknown)=>Promise.resolve(state.responses.shift()).then(resolve,reject);
   return chain;
 }})}));
-import {fetchHomepageTrendingCandidates,fetchNewReleases,fetchHeroCandidates,fetchHomepageTopRated,readSharedActivityCandidates,rotateHomepageOpening} from './homepage';
+import {fetchHomepageTrendingCandidates,fetchHomepageRecommendations,fetchNewReleases,fetchHeroCandidates,fetchHomepageTopRated,readSharedActivityCandidates,rotateHomepageOpening} from './homepage';
 describe('homepage trending read failures',()=>{
  beforeEach(()=>{state.responses=[];state.discovery=[];state.cacheSteps=[]});
  it('refills one preferred Top Rated slot from twenty qualified rows without admitting weak or unreleased records',async()=>{
@@ -160,5 +160,12 @@ describe('homepage trending read failures',()=>{
     {data:[established],error:null},{data:[editorial],error:null}];
   await expect(readSharedActivityCandidates()).resolves.toEqual([fresh,established,editorial]);
   expect(state.cacheSteps).toEqual(['homepage-established-trending-ids','homepage-trending-v5']);
+ });
+ it('keeps the primary recommendation pool on discovery failure and ranks only fresh member rows',async()=>{
+  state.responses=[{data:[{id:'cached'}],error:null},{data:null,error:{code:'57014'}},
+    {data:[{id:'different'}],error:null}];
+  await expect(fetchHomepageRecommendations()).resolves.toEqual([]);
+  expect(state.responses).toHaveLength(0);
+  expect(state.cacheSteps).toEqual(['homepage-recommendation-primary-membership-v1','homepage-recommendation-discovery-membership-v1']);
  });
 });

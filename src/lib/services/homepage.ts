@@ -1070,30 +1070,56 @@ export async function fetchHomepageTopRated(limit = 20): Promise<Game[]> {
    Diversity: Max 1 per primary genre (enforced)
    ═══════════════════════════════════════════════════ */
 
-export async function fetchHomepageRecommendations(limit = 20): Promise<Game[]> {
-  const supabase = getPublicSupabase();
-  const today = new Date().toISOString().slice(0, 10);
-  const query = () => supabase
+function recommendationCandidates(today: string, columns: string) {
+  return getPublicSupabase()
     .from("games")
-    .select(GAME_CARD_COLUMNS_WITH_DESC + ',franchise,hltb_main')
+    .select(columns)
     .lte("release_date", today)
     .gte("score", 75)
     .gte("review_count", 75)
     .gte("confidence", 0.4)
     .not("cover_image", "is", null)
     .neq("cover_image", "");
-  const { data, error } = await measureHomepagePhase('database', () => query()
+}
+
+const readPrimaryRecommendationIds = unstable_cache(async (today: string) => withHomepageRailSlot(async () => {
+  const { data, error } = await recommendationCandidates(today, 'id')
     .order("verdict_score", { ascending: false, nullsFirst: false })
     .order("score", { ascending: false })
     .order("id")
-    .limit(150)) as { data: GameRow[] | null; error: unknown };
+    .limit(150);
   if (error) throw error;
-  const discovery = await measureHomepagePhase('database', () => query()
+  return (data ?? []).map(row => (row as unknown as { id: string }).id);
+}), ['homepage-recommendation-primary-membership-v1'], { revalidate: 15 * 60 });
+
+const readDiscoveryRecommendationIds = unstable_cache(async (today: string) => withHomepageRailSlot(async () => {
+  const { data, error } = await recommendationCandidates(today, 'id')
     .gte('verdict_score', 82).lt('verdict_score', 92).gte('review_count', 250)
     .lte('review_count', 35_000).order('verdict_score', { ascending: false })
-    .order('release_date', { ascending: false }).order('id').limit(60));
+    .order('release_date', { ascending: false }).order('id').limit(60);
+  if (error) throw error;
+  return (data ?? []).map(row => (row as unknown as { id: string }).id);
+}), ['homepage-recommendation-discovery-membership-v1'], { revalidate: 15 * 60 });
 
-  const released = dedupePublicCanonicalRows([...(data ?? []), ...(!discovery.error ? discovery.data ?? [] : []) as unknown as GameRow[]].filter(row =>
+async function readRecommendationIds(today: string) {
+  const primary = await measureHomepagePhase('database', () => readPrimaryRecommendationIds(today));
+  const discovery = await measureHomepagePhase('database', () => readDiscoveryRecommendationIds(today)).catch(() => []);
+  return [...new Set([...primary, ...discovery])];
+}
+
+export async function fetchHomepageRecommendations(limit = 20, candidateIds?: readonly string[]): Promise<Game[]> {
+  const today = new Date().toISOString().slice(0, 10);
+  const ids = candidateIds ?? await measureHomepagePhase('database', () => readRecommendationIds(today));
+  if (!ids.length) return [];
+  const byId = new Map<string, GameRow>();
+  for (let offset = 0; offset < ids.length; offset += 105) {
+    const page = ids.slice(offset, offset + 105);
+    const { data, error } = await measureHomepagePhase('database', () => recommendationCandidates(today, GAME_CARD_COLUMNS_WITH_DESC + ',franchise,hltb_main')
+      .in('id', page).limit(page.length)) as { data: GameRow[] | null; error: unknown };
+    if (error) throw error;
+    for (const row of data ?? []) byId.set(row.id, row);
+  }
+  const released = dedupePublicCanonicalRows(ids.flatMap(id => byId.get(id) ?? []).filter(row =>
     isSurfaceReady(row, "homepageRail") && isPublicSafeGame(row) && hasUsableCardImage(row)
     && !row.is_provisional && row.verdict_label !== "COMING SOON" && !hasUnreleasedStatus(row)
   ));
@@ -1243,7 +1269,13 @@ const cachedTrending = async () => {
 export const readSharedActivityCandidates = cachedTrending;
 const cachedNewReleases = cacheHomepageRail('homepage-new-v7', 'refresh_new_releases', () => fetchNewReleases(HOMEPAGE_SECTION_FETCH_TARGET));
 const cachedTopRated = cacheHomepageRail('homepage-top-v5', 'refresh_top_rated', () => fetchHomepageTopRated(HOMEPAGE_SECTION_FETCH_TARGET));
-const cachedRecommendations = cacheHomepageRail('homepage-recommendations-v7', 'refresh_recommendations', () => fetchHomepageRecommendations(HOMEPAGE_SECTION_FETCH_TARGET));
+const cachedRecommendationRows = cacheHomepageRail('homepage-recommendations-v8', 'refresh_recommendations',
+  (ids: readonly string[]) => fetchHomepageRecommendations(HOMEPAGE_SECTION_FETCH_TARGET, ids));
+const cachedRecommendations = async () => {
+  const today = new Date().toISOString().slice(0, 10);
+  const ids = await measureHomepagePhase('database', () => readRecommendationIds(today));
+  return cachedRecommendationRows(ids);
+};
 
 const readHomepageData = coalesceCatalogueRead(fetchHomepageData);
 
