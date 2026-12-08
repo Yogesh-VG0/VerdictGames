@@ -47,12 +47,23 @@ function sqliteFixture(detail, recordedAt) {
       return { bind(...args) { return {
         async first() { return sql.prepare(text).get(...args); },
         async all() {
-          if (text.startsWith('SELECT')) return { results: sql.prepare(text).all(...args).map(row => ({ ...row })) };
-          return { meta: { rows_written: sql.prepare(text).run(...args).changes } };
+          if (text.startsWith('SELECT')) return { success: true, meta: { rows_written: 0 }, results: sql.prepare(text).all(...args).map(row => ({ ...row })) };
+          return { success: true, meta: { rows_written: sql.prepare(text).run(...args).changes } };
         },
       }; } };
     },
-    async batch(commands) { return Promise.all(commands.map(command => command.all())); },
+    async batch(commands) {
+      sql.exec('BEGIN');
+      try {
+        const results = [];
+        for (const command of commands) results.push(await command.all());
+        sql.exec('COMMIT');
+        return results;
+      } catch (error) {
+        sql.exec('ROLLBACK');
+        throw error;
+      }
+    },
   };
   return { sql, d1 };
 }
@@ -305,6 +316,59 @@ test('signed Steam artwork and aggregates preserve the canonical score and updat
   assert.deepEqual(fixture.sql.prepare('SELECT detail,card FROM game WHERE id=?').get(id), row);
   await assert.rejects(verifyMetadataReceipt(fixture.d1, source, candidate, () => now + 86_400_000), /outside its signed scope/);
   fixture.sql.close();
+});
+
+test('a paired Steam projection rejects either stale prerequisite and recovers one committed batch', async t => {
+  const now = Date.parse('2026-12-04T12:00:00Z');
+  const observed = now - 1000;
+  const otherId = '30000000-0000-4000-8000-000000000002';
+  const first = { ...old, steam_app_id: 570, cover_image: photo };
+  const second = { ...first, id: otherId, slug: 'fixture-peer', steam_app_id: 440 };
+  const fixture = sqliteFixture(first, observed);
+  const sql = fixture.sql;
+  t.after(() => sql.close());
+  const evidenceFor = app => ({
+    steam_review_summary: { scope: 'all-languages', purchase: 'steam', total: 150, positive: 120, negative: 30, label: 'Very Positive' },
+    steam_cover_image: `https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/${app}/library_capsule_2x.jpg`,
+  });
+  sql.prepare("UPDATE catalogue_provider_evidence SET fields=?,provider='steam',provider_id=570").run(JSON.stringify(evidenceFor(570)));
+  sql.prepare('INSERT INTO game VALUES (?,?,?,?)').run(otherId, second.slug, JSON.stringify(second), JSON.stringify({ id: otherId }));
+  sql.prepare('INSERT INTO search_source VALUES (?,?)').run(11, JSON.stringify({ id: otherId }));
+  sql.prepare('INSERT INTO catalogue_provider_evidence VALUES (?,?,?,?,?)').run(otherId, 'steam', 440, observed, JSON.stringify(evidenceFor(440)));
+  const source = { begin: async (_, read) => read(Object.assign(async (_strings, ...values) => [values.at(-1) === id ? first : second],
+    { unsafe: () => ({ simple: async () => {} }) })) };
+  const baseline = { 'game/fixture-game.html': '1'.repeat(64), 'game/fixture-peer.html': '2'.repeat(64),
+    'developers/fixture-studio.html': '7'.repeat(64), 'sitemap-catalogue.xml': '8'.repeat(64) };
+  const active = { generation: '4'.repeat(64), projectionSha256: '6'.repeat(64), epoch: 0,
+    assetSha256: migrationDigest(baseline), sitemapSha256: baseline['sitemap-catalogue.xml'],
+    routingVersion: 'dpl_fixture', expiresAt: now + 86_400_000 };
+  const state = { epoch: 0, pending: 0, denied: [] };
+  const change = await findProviderMetadata({ db: fixture.d1, sql: source, active, state, now, steamEnabled: true, steamPairs: true });
+  assert.equal(change.refresh.kind, 'steam-metadata-pair');
+  const { plan, release } = bindMetadataAssets({ active, baseline, state, refresh: change.refresh,
+    hashes: { ...baseline, 'game/fixture-game.html': '9'.repeat(64), 'game/fixture-peer.html': 'a'.repeat(64) } });
+  const candidate = makeMetadataCandidate({ plan, release, staged: {}, current: { successor: active, denied: [],
+    canaries: { visible: ['/developers/fixture-studio'], denied: ['/game/withdrawn'] } }, from: now, until: now + 60_000 });
+  const permit = budget => ({ ...budget, rows: budget.writes, deadline: now + 1000 });
+  const clock = () => now;
+  const detail = gameId => sql.prepare('SELECT detail FROM game WHERE id=?').get(gameId).detail;
+  await assert.rejects(applyMetadataReceipt(fixture.d1, source, candidate, budget => {
+    sql.prepare('UPDATE catalogue_provider_evidence SET observed_at=observed_at+1 WHERE game_id=?').run(otherId);
+    return permit(budget);
+  }, clock), /malformed JSON/);
+  assert.equal(detail(id), JSON.stringify(first));
+  assert.equal(detail(otherId), JSON.stringify(second));
+  sql.prepare('UPDATE catalogue_provider_evidence SET observed_at=? WHERE game_id=?').run(observed, otherId);
+  const batch = fixture.d1.batch;
+  fixture.d1.batch = async statements => { await batch(statements); throw new Error('response lost'); };
+  await assert.rejects(applyMetadataReceipt(fixture.d1, source, candidate, permit, clock), /response lost/);
+  await applyMetadataReceipt(fixture.d1, source, candidate, () => assert.fail('completed pair must not spend twice'), clock);
+  for (const row of [first, second]) {
+    const published = JSON.parse(detail(row.id));
+    assert.equal(published.steam_review_summary.appId, row.steam_app_id);
+    assert.equal(published.cover_image, evidenceFor(row.steam_app_id).steam_cover_image);
+  }
+  await assert.rejects(verifyMetadataReceipt(fixture.d1, source, { ...candidate, denied: [otherId] }, clock), /signed scope/);
 });
 
 test('a certified metadata generation atomically changes the public projection and verifies its exact receipt', async () => {

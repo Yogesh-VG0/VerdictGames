@@ -22,21 +22,27 @@ type MetadataSource = Pick<GameRow, 'rawg_id' | 'header_image' | 'description' |
   Partial<Pick<GameRow, 'steam_app_id' | 'last_enriched_at' | 'cover_image' | 'is_featured_manual'>>;
 const uuid = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
 const slug = /^[a-z0-9-]{1,100}$/i;
+const canonicalSlug = /^[a-z0-9-]{1,100}$/;
 
-export type PublicationProjection = { candidate: string; active: string; successor: string; certificate: string };
+export type PublicationProjection = { candidate: string; active: string; successor: string; certificate: string;
+  pair?: { slugs: [string, string]; ids: [string, string] } };
 export function readPublicationProjection(headers: Headers): PublicationProjection | null {
   const requested = headers.get('x-verdict-publication-projection');
   if (!requested) return null;
   const proof = process.env.VERDICT_EDGE_PUBLICATION_PROOF ?? '';
   const authorization = headers.get('authorization') ?? '';
-  const [candidate, active, successor, certificate, extra] = requested.split('.');
+  const [candidate, active, successor, certificate, ...pair] = requested.split('.');
   const digest = /^[a-f0-9]{64}$/;
-  if (headers.has('origin') || extra !== undefined || ![candidate, active, successor, certificate, proof].every(value => digest.test(value ?? '')) ||
+  const [first, firstId, second, secondId] = pair;
+  if (headers.has('origin') || (pair.length !== 0 && (pair.length !== 4 || !(first < second) ||
+        !canonicalSlug.test(first) || !canonicalSlug.test(second) || !uuid.test(firstId) || !uuid.test(secondId) || firstId === secondId)) ||
+      ![candidate, active, successor, certificate, proof].every(value => digest.test(value ?? '')) ||
       ![active, successor].includes(certificate) || !/^Bearer [a-f0-9]{64}$/.test(authorization) ||
       !timingSafeEqual(Buffer.from(authorization), Buffer.from('Bearer ' + proof))) {
     throw new Error('Invalid publication projection request');
   }
-  return { candidate, active, successor, certificate };
+  return { candidate, active, successor, certificate,
+    ...(pair.length ? { pair: { slugs: [first, second], ids: [firstId, secondId] } } : {}) };
 }
 
 function readPublishedIgdb(value: unknown) {
@@ -186,15 +192,22 @@ export async function readPreparedComparison(g1: string, g2: string, publication
   try {
     const configured = configuration();
     if (!configured) return null;
-    if (publication && g1 !== g2) return null;
+    const pair = publication?.pair;
+    const [first, second] = pair?.slugs ?? [g1, g2];
+    if (publication && (pair ? (g1 === g2 ? !pair.slugs.includes(g1) : first !== g1 || second !== g2) : g1 !== g2)) return null;
     const result = publication
-      ? await createHybridPublicationClient(configured.origin, process.env.VERDICT_EDGE_PUBLICATION_PROOF ?? '')(g1, publication)
+      ? await createHybridPublicationClient(configured.origin, process.env.VERDICT_EDGE_PUBLICATION_PROOF ?? '')(first, {
+        candidate: publication.candidate, active: publication.active, successor: publication.successor, certificate: publication.certificate,
+        ...(pair && { peer: second, ids: pair.ids.join(',') }),
+      })
       : await createHybridCompareClient(configured.origin, configured.key)(g1, g2);
     if (result.status !== 200 || !result.browseLease ||
         (publication && result.browseLease.certificate !== publication.certificate)) return null;
     const json = JSON.parse(new TextDecoder().decode(result.body));
-    const { game1, game2 } = json?.data ?? {};
-    if (json?.success !== true || game1?.slug !== g1 || game2?.slug !== g2 || !uuid.test(game1.id ?? '') || !uuid.test(game2.id ?? '')) return null;
+    const { game1: left, game2: right } = json?.data ?? {};
+    if (json?.success !== true || left?.slug !== first || right?.slug !== second || !uuid.test(left.id ?? '') ||
+        !uuid.test(right.id ?? '') || (pair && (left.id !== pair.ids[0] || right.id !== pair.ids[1]))) return null;
+    const [game1, game2] = g1 === g2 ? (g1 === first ? [left, left] : [right, right]) : [left, right];
     return { ids: [game1.id, game2.id] as [string, string], certificate: result.browseLease.certificate,
       expiresAt: result.browseLease.expiresAt,
       ratings: [readPublishedIgdb(game1.publishedIgdb), readPublishedIgdb(game2.publishedIgdb)],

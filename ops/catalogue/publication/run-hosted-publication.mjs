@@ -20,7 +20,7 @@ import { applyProviderStaticRating, providerStaticCandidate, verifyProviderStati
 import { acceptDiscoverySource, materializeDiscoverySource, verifyDiscoveryPlan } from './prepare-discovery-release.mjs';
 import { publishDiscoveryIndexes } from './publish-discovery-indexes.mjs';
 import { prepareHostedDiscovery } from './hosted-discovery-release.mjs';
-import { applyMetadataReceipt, revalidateMetadataCanaries, verifyMetadataReceipt } from './provider-metadata-generation.mjs';
+import { applyMetadataReceipt, metadataEntries, revalidateMetadataCanaries, verifyMetadataReceipt } from './provider-metadata-generation.mjs';
 import { hourlyPlayersCron, isFreshSlot, matchesSlot } from '../../maintenance-cron/slots.mjs';
 
 const workerName = "verdictgames-offline-scoped-preview";
@@ -361,11 +361,14 @@ async function run(env, allowPreparation = true) {
       return null;
     }
     const metadataRefresh = candidate.plan?.manifest.providerMetadata?.refresh;
+    const metadataPair = metadataRefresh?.kind === 'steam-metadata-pair' ? metadataEntries(metadataRefresh) : null;
     const ratingRefresh = env.CATALOGUE_HOSTED_BROWSE_ENABLED === 'true' ? candidate.plan?.manifest.providerRefresh?.receipt : null;
     const metadataPatch = metadataRefresh?.patch;
     const compareTarget = ratingRefresh
       ? { slug: ratingRefresh.slug, gameId: ratingRefresh.gameId }
-      : (metadataPatch?.cover_image || metadataPatch?.steam_review_summary)
+      : metadataPair
+        ? { slug: metadataPair[0].slug, gameId: metadataPair[0].id, peer: metadataPair[1].slug, peerId: metadataPair[1].id }
+        : (metadataPatch?.cover_image || metadataPatch?.steam_review_summary)
         ? { slug: metadataRefresh.slug, gameId: metadataRefresh.id } : null;
     const protectedProjection = compareTarget && mode === 'apply' && env.CATALOGUE_PUBLICATION_PROJECTION_PROOF
       ? createPublicationProjectionReservation(env.CATALOGUE_PUBLICATION_PROJECTION_ORIGIN, env.CATALOGUE_PUBLICATION_PROJECTION_PROOF,
@@ -373,12 +376,18 @@ async function run(env, allowPreparation = true) {
       : null;
     const projectionHeaders = certificate => protectedProjection ? {
       Authorization: 'Bearer ' + env.CATALOGUE_PUBLICATION_PROJECTION_PROOF,
-      'X-Verdict-Publication-Projection': [id, active.generation, successor.generation, certificate].join('.'),
+      'X-Verdict-Publication-Projection': [id, active.generation, successor.generation, certificate,
+        ...(metadataPair?.flatMap(entry => [entry.slug, entry.id]) ?? [])].join('.'),
     } : undefined;
+    const matchesSteamPairEntry = (game, entry) => game?.id === entry.id && game.slug === entry.slug && game.steamAppId === entry.providerId &&
+      (!entry.patch.cover_image || game.coverImage === entry.patch.cover_image) &&
+      (!entry.patch.steam_review_summary || (game.steamReviewSummary &&
+        migrationDigest(game.steamReviewSummary) === migrationDigest(entry.patch.steam_review_summary)));
     async function verifyComparisonFields(generation) {
       if (!compareTarget) return true;
       const game = await readCertifiedComparison({ ...compareTarget, certificate: generation, headers: projectionHeaders(generation) });
       if (!game) return false;
+      if (metadataPair) return Array.isArray(game) && metadataPair.every((entry, index) => matchesSteamPairEntry(game[index], entry));
       if (ratingRefresh) return game.igdbRating === ratingRefresh.after && game.criticScore === ratingRefresh.after;
       return (!metadataPatch.cover_image || game.coverImage === metadataPatch.cover_image) &&
         (!metadataPatch.steam_review_summary || (game.steamReviewSummary &&
@@ -500,7 +509,7 @@ async function run(env, allowPreparation = true) {
             const [deployed, state] = await Promise.all([cloud.readDeployment(), cloud.readLedger()]);
             return deployed === release.workerVersion && matches(state);
           } }) : await read() === 'accepted';
-        if (accepted && publishProvider && protectedProjection && !await protectedProjection(2)) return false;
+        if (accepted && publishProvider && protectedProjection && !await protectedProjection(metadataPair ? 3 : 2)) return false;
         if (accepted && publishProvider && kind === "generation" && candidate.plan.manifest.providerRefresh) {
           await applyProviderStaticRating(catalogue, candidate, hold);
           if (env.CATALOGUE_HOSTED_BROWSE_ENABLED === 'true') {
@@ -522,6 +531,22 @@ async function run(env, allowPreparation = true) {
           discoverySql ??= await openDiscoverySource(config, env, true);
           await applyMetadataReceipt(catalogue, discoverySql, candidate, hold);
           const browse = await publishCurrentBrowse();
+          if (metadataPair) {
+            const generation = release.generation;
+            const [compared, detail] = await Promise.all([verifyComparisonFields(generation), Promise.all(metadataPair.map(entry =>
+              publicRead('/api/games/' + entry.slug + '?release=' + generation, projectionHeaders(generation))))]);
+            const covers = await Promise.all(metadataPair.map(async (entry, index) => {
+              if (!entry.patch.cover_image) return true;
+              const title = detail[index]?.data?.title;
+              if (!title) return false;
+              const reply = await publicRead('/api/search?' + new URLSearchParams({ q: title, release: generation }));
+              return reply?.data?.items?.some(game => game.id === entry.id && game.slug === entry.slug &&
+                game.coverImage === entry.patch.cover_image);
+            }));
+            const state = await cloud.readLedger();
+            return Boolean(browse.generation && compared && matches(state) && covers.every(Boolean) &&
+              metadataPair.every((entry, index) => matchesSteamPairEntry(detail[index]?.data, entry)));
+          }
           const { patch } = refresh;
           const [state, read, compared, priceResults, platformResults] = await Promise.all([cloud.readLedger(),
             publicRead('/api/games/' + refresh.slug + '?release=' + release.generation, projectionHeaders(release.generation)),
@@ -620,7 +645,7 @@ async function run(env, allowPreparation = true) {
       if (recoveredMetadata || routingProof.routingVersion !== active.routingVersion ||
           !candidate.canaries.visible.some(path => path.startsWith('/developers/'))) {
         phase = 'requalify exact inactive metadata publication';
-        const refresh = candidate.plan.manifest.providerMetadata.refresh;
+        const [refresh] = metadataEntries(candidate.plan.manifest.providerMetadata.refresh);
         const checkpointKey = Buffer.from(env.CATALOGUE_PUBLISHER_SIGNING_KEY ?? '', 'base64');
         let previous, staged;
         try {
@@ -722,6 +747,7 @@ async function run(env, allowPreparation = true) {
         prepared = await prepareHostedStaticProvider({ current: candidate, id, control, catalogue, ledger,
           hold, cloud, config, readToken, writeToken: env.CATALOGUE_PUBLISHER_WORKER_WRITE_TOKEN?.trim(), key: staticKey,
           source: metadata ? discoverySql : undefined, steamEnabled: env.CATALOGUE_HOSTED_STEAM_AGGREGATES === 'true',
+          steamPairs: env.CATALOGUE_HOSTED_STEAM_METADATA_PAIRS === 'true',
           releaseCorrections: env.CATALOGUE_HOSTED_RELEASE_CORRECTIONS === 'true',
           portraitSlug,
           presentationSlug,

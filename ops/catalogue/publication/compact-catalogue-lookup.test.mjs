@@ -19,7 +19,7 @@ test('bounded Search, Compare and activity reject denied identities and refuse a
   sql.exec(`CREATE TABLE game(id TEXT PRIMARY KEY,slug TEXT UNIQUE,title_key TEXT,detail TEXT);
     CREATE TABLE browse_release(slot INTEGER PRIMARY KEY,generation TEXT,certificate TEXT,observed_at INTEGER,expires_at INTEGER);
     CREATE TABLE hosted_player_latest(game_id TEXT PRIMARY KEY,provider_app_id INTEGER,recorded_at TEXT,player_count INTEGER);`);
-  const games = ['Hades', 'Hades II', 'Hades Extra'].map((title, index) => ({ id: `id-${index}`, title, slug: title.toLowerCase().replaceAll(' ', '-'),
+  const games = ['Hades', 'Hades II', 'Hades Extra', 'Transistor'].map((title, index) => ({ id: `aa000000-0000-4000-8000-00000000000${index}`, title, slug: title.toLowerCase().replaceAll(' ', '-'),
     genres: ['Action'], tags: [], developer: 'Supergiant', publisher: 'Supergiant', platforms: ['PC'], score: 90 + index }));
   const built = createSearchSource(games);
   for (const row of built.source) sql.prepare(searchSourceInsert.source).run(...row);
@@ -192,6 +192,30 @@ test('bounded Search, Compare and activity reject denied identities and refuse a
     return worker.fetch(new Request(url, { method, headers: { Authorization: 'Bearer ' + key } }), env);
   };
   assert.equal((await invoke('POST', proof)).status, 404, 'The ordinary key cannot book a publication reservation');
+  const paired = new URL('/api/internal/publication-projection', origin);
+  paired.search = new URLSearchParams({ candidate: 'a'.repeat(64), active: incumbent, successor, slug: 'hades-ii',
+    peer: 'transistor', ids: [games[1].id, games[3].id].join(','), minimum: '3' });
+  const pairRequest = (method = 'GET') => worker.fetch(new Request(paired, { method, headers: { Authorization: 'Bearer ' + protectedProof } }), env);
+  assert.equal((await pairRequest('POST')).status, 204);
+  paired.searchParams.delete('minimum');
+  paired.searchParams.set('certificate', successor);
+  const pairAnswer = await pairRequest();
+  assert.equal(pairAnswer.status, 200);
+  const pairData = (await pairAnswer.json()).data;
+  assert.deepEqual([pairData.game1.id, pairData.game2.id], [games[1].id, games[3].id]);
+  paired.searchParams.set('ids', [games[3].id, games[1].id].join(','));
+  assert.equal((await pairRequest()).status, 503, 'A reserved pair cannot exchange UUIDs');
+  paired.searchParams.set('slug', 'transistor');
+  assert.equal((await pairRequest()).status, 400, 'Duplicate slugs are rejected');
+  paired.searchParams.set('slug', 'hades');
+  paired.searchParams.set('ids', [games[0].id, games[3].id].join(','));
+  paired.searchParams.set('candidate', 'b'.repeat(64));
+  paired.searchParams.delete('certificate');
+  paired.searchParams.set('minimum', '3');
+  assert.equal((await pairRequest('POST')).status, 204);
+  paired.searchParams.delete('minimum');
+  paired.searchParams.set('certificate', successor);
+  assert.equal((await pairRequest()).status, 503, 'Neither game can be returned when one member is denied');
   assert.equal((await invoke('POST')).status, 204);
   published.searchParams.set('certificate', successor);
   assert.equal((await invoke('GET')).status, 503, 'Protected admission does not bypass a committed deny');
