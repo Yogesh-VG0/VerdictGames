@@ -7,6 +7,7 @@ import { slugify } from "../../src/lib/utils/slug-format.mjs";
 import { readQualifiedSteamPortrait } from "./steam-portrait-artwork.mjs";
 import { developerSlug } from "../../ops/catalogue/database/catalogue-d1.mjs";
 import { igdbEssentialRecord } from "../../src/lib/external/igdb-record.mjs";
+import { metroidRavenousRelease } from "../../src/lib/utils/reviewed-nintendo-release.mjs";
 
 const slugPattern = /^[a-z0-9-]{1,100}$/;
 const positiveId = value => Number.isSafeInteger(value) && value > 0 && value <= 2_147_483_647;
@@ -156,7 +157,7 @@ async function sealUnclaimedIdentity(sql, record, mappings) {
 const nintendoOrigin = 'https://www.nintendo.com';
 const nintendoProduct = /^https:\/\/www\.nintendo\.com\/us\/store\/products\/(?:[a-z0-9]+(?:-[a-z0-9]+)*)\/$/;
 const reviewedNintendoListings = new Map([
-  ['metroid-ravenous', 'https://www.nintendo.com/us/store/products/metroid-ravenous-switch-2/'],
+  [metroidRavenousRelease.slug, metroidRavenousRelease.url],
 ]);
 
 function nintendoIdentity(game, now) {
