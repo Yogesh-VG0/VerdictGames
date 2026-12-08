@@ -118,7 +118,7 @@ function planPages(modes, publishedFields) {
 }
 
 export function createBrowseOrderReader(key, send = fetch) {
-  assert.match(key ?? '', sha, 'The protected Browse source credential is unavailable');
+  assert.ok(sha.test(key ?? ''), 'The protected Browse source credential is unavailable');
   return async (sort) => {
     assert.ok(qualifiedSorts.includes(sort), 'Unsupported Browse source cohort');
     const response = await send(`https://www.verdict.games/api/internal/catalogue-browse-order?sort=${sort}`, {
