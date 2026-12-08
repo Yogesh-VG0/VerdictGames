@@ -31,6 +31,7 @@
 
 import { buildSeedHash, publishManagedList } from './lib/curated-publisher.mjs';
 import { nextRegularCuratedList, readCuratedCandidateWindow } from './lib/curated-candidate-window.mjs';
+import { chooseRegularCuratedPlacements, readAutomaticCuratedPlacements, refreshSharedCuratedCandidates } from './lib/shared-curated-candidates.mjs';
 import { ANNUAL_LIST_TARGET, annualReleaseTiming, compareEditorialGames, editorialAnticipation, editorialExclusion, EDITORIAL_GAME_COLUMNS, EDITORIAL_UPCOMING_SNAPSHOT_KEY, matchesEditorialAnticipation, selectEditorialIds } from "../src/lib/utils/editorial-eligibility.mjs";
 import { startRun, finishRun, acquireLock, releaseLock, isInfrastructureDbError } from './lib/scheduler-logger.mjs';
 import { connectDb, closeDb } from './lib/db-connect.mjs';
@@ -65,6 +66,12 @@ const read = (query, publicGames = false) => hosted ? sql.begin("read only", asy
   if (publicGames) await tx`SET LOCAL ROLE anon`;
   return query(tx);
 }) : query(sql);
+const writeCurationCheckpoint = query => sql.begin(async tx => {
+  await tx`SET LOCAL lock_timeout='250ms'`;
+  await tx`SET LOCAL statement_timeout='1200ms'`;
+  await tx`SET LOCAL transaction_timeout='4500ms'`;
+  return query(tx);
+});
 
 function yearsAgoISO(years) {
   const d = new Date();
@@ -693,6 +700,12 @@ if (hosted && (selectedBlueprints.length !== 1 || !selectedBlueprints[0])) throw
 runMetadata = hosted ? { list: selectedBlueprints[0].slug, ...(regularRotation && { regularRotation: true }) } : {};
 if (!preview) run = await startRun(sql, 'seed-curated-lists', runMetadata, { strict: hosted });
 
+phase = 'refresh shared editorial candidates';
+const shared = regularRotation && !preview
+  ? await refreshSharedCuratedCandidates(read, writeCurationCheckpoint, regular.map(blueprint => blueprint.slug))
+  : null;
+if (shared) runMetadata.sharedCandidateCursor = shared.cursor;
+
 phase = 'read editorial snapshot';
 const requiresUpcoming = !entries && selectedBlueprints.some(blueprint => blueprint.slug.startsWith('most-wanted-'));
 const [snapshot] = requiresUpcoming ? await read(tx => tx`SELECT payload, fetched_at FROM gx_cache WHERE feed_key = ${EDITORIAL_UPCOMING_SNAPSHOT_KEY} LIMIT 1`) : [];
@@ -727,11 +740,11 @@ for (const blueprint of selectedBlueprints) {
 
   // Run query to get game IDs
   phase = 'read editorial candidate window';
-  const window = hosted && !requested && !blueprint.slug.startsWith('most-wanted-')
+  const window = !shared && hosted && !requested && !blueprint.slug.startsWith('most-wanted-')
     ? await readCuratedCandidateWindow(read, blueprint.slug) : null;
   if (window) candidateCursor = window.nextCursor;
   phase = 'select editorial candidate IDs';
-  const gameRows = await read(tx => {
+  const gameRows = shared ? shared.shortlists[blueprint.slug] : await read(tx => {
     const cohort = window ? tx`WITH games AS MATERIALIZED (
       SELECT id, genres, tags, release_date, score, review_count, cover_image, verdict_label, hltb_main, current_players
       FROM public.games WHERE id = ANY(${window.ids}::uuid[]) AND score >= 70
@@ -763,7 +776,9 @@ for (const blueprint of selectedBlueprints) {
   const qualifiedById = new Map(qualified.map(game => [game.id, game]));
   const allIds = [...qualifiedById.keys()];
   const retained = savedIds.filter(id => allIds.includes(id));
-  const constrainedIds = selectEditorialIds([...retained, ...allIds], gameAppearanceCount, Math.max(12, retained.length));
+  const selection = shared ? chooseRegularCuratedPlacements(retained, allIds,
+    await readAutomaticCuratedPlacements(read, blueprint.slug), gameAppearanceCount) : null;
+  const constrainedIds = selection?.ids ?? selectEditorialIds([...retained, ...allIds], gameAppearanceCount, Math.max(12, retained.length));
   if (/^most-wanted-\d{4}$/.test(blueprint.slug) && constrainedIds.length < ANNUAL_LIST_TARGET) {
     console.log('  Evidence does not support a complete edition; preserving existing placements');
     skipped++;
@@ -792,7 +807,11 @@ for (const blueprint of selectedBlueprints) {
   }, constrainedIds);
 
   phase = 'persist guarded managed placements';
-  const change = await publishManagedList(sql, blueprint, { previewText, bodyText, coverImage, seedHash, constrainedIds, preview, hosted });
+  const change = await publishManagedList(sql, blueprint, { previewText, bodyText, coverImage, seedHash, constrainedIds,
+    preview, hosted, expectedItemIds: shared ? savedIds : undefined });
+  if (selection && ['created', 'updated', 'unchanged'].includes(change)) {
+    runMetadata.automaticPlacementIds = selection.automaticPlacementIds;
+  }
   if (preview) {
     console.log(JSON.stringify({ slug: blueprint.slug, change, qualified: allIds.length,
       proposed: selected.map(({ slug, title, release_date, hltb_main }) => ({ slug, title, release_date, hltb_main })) }));
