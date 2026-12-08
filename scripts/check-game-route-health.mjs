@@ -67,7 +67,32 @@ function signedReviewState(html, detail) {
     Number(scoped[2].replaceAll(',', '')) === summary.total ? 'current' : 'mismatch';
 }
 
-export async function checkPublicCatalogueHealth({ now = Date.now(), fetcher = fetch } = {}) {
+async function readBrowserObservation(slug, generation, observedAt, modulePath) {
+  const { chromium } = await import(pathToFileURL(modulePath).href);
+  const browser = await chromium.launch({ channel: 'chrome', headless: true });
+  try {
+    const page = await browser.newPage();
+    const response = await page.goto(`${origin}/game/${slug}`, { waitUntil: 'domcontentloaded', timeout: 12_000 });
+    if (response?.status() !== 200 || (await response.headerValue('x-verdict-generation')) !== generation) return null;
+    const result = await page.waitForFunction(reference => {
+      for (const time of document.querySelectorAll('main time[datetime]')) {
+        const row = time.parentElement?.previousElementSibling;
+        if (!row) continue;
+        const [label, count] = Array.from(row.querySelectorAll(':scope > span'), span => span.textContent.trim());
+        if (!['Recent Players', 'Playing Now', 'Last Steam observation'].includes(label) ||
+            !/^[\d,]+$/.test(count ?? '') || !time.getClientRects().length ||
+            !(Date.parse(time.dateTime) >= reference)) continue;
+        return { currentPlayers: Number(count.replaceAll(',', '')), playersUpdatedAt: time.dateTime };
+      }
+      return null;
+    }, Date.parse(observedAt), { timeout: 12_000 });
+    return await result.jsonValue();
+  } finally {
+    await browser.close();
+  }
+}
+
+export async function checkPublicCatalogueHealth({ now = Date.now(), fetcher = fetch, browserObservation } = {}) {
   const pages = await checkGameRouteHealth({ now, fetcher });
   const sitemap = await fetcher(`${origin}/sitemap-catalogue.xml`, {
     method: 'HEAD', redirect: 'manual', signal: AbortSignal.timeout(8_000),
@@ -115,17 +140,34 @@ export async function checkPublicCatalogueHealth({ now = Date.now(), fetcher = f
     activityState(reference, { ...reference, ...ssrObservation }, now);
   const signedScore = reviewPage.match(/<title>[^<]*\b(\d{1,3})\/100 Verdict\b[^<]*<\/title>/i);
   const verdict = reviewReference?.verdictScore ?? reviewReference?.score;
+  let hydrated = 'not-run';
+  // New static exports deliberately leave volatile activity out of the signed bytes.
+  // A legacy card with an overdue observation remains an alert even if it hydrates.
+  if (signed && activityPage && !ssrObservation && browserObservation &&
+      (dynamic === 'current' || dynamic === 'propagating')) {
+    try {
+      const actual = await browserObservation(observed.slug, generation, reference.playersUpdatedAt);
+      hydrated = actual ? activityState(reference, { ...reference, ...actual }, Math.max(now, Date.now())) : 'missing';
+    } catch {
+      hydrated = 'unavailable';
+    }
+  }
   return { pages, generation, signed: Boolean(signed),
-    activity: { slug: observed.slug, state: dynamic, signedHtml: rendered || 'missing' },
+    activity: { slug: observed.slug, state: dynamic, signedHtml: rendered || 'missing', browser: hydrated },
     review: { slug: reviewCanary, state: signedReviewState(reviewPage, reviewReference),
       verdict: !signedScore || !Number.isInteger(verdict) ? 'missing' :
         Number(signedScore[1]) === verdict ? 'current' : 'mismatch' } };
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  const results = await checkPublicCatalogueHealth();
+  const modulePath = process.env.PLAYWRIGHT_MODULE_PATH;
+  const browserObservation = modulePath && ((slug, generation, observedAt) =>
+    readBrowserObservation(slug, generation, observedAt, modulePath));
+  const results = await checkPublicCatalogueHealth({ browserObservation });
   console.log(JSON.stringify(results));
   const inWindow = state => ['current', 'propagating'].includes(state);
-  if (!results.signed || !inWindow(results.activity.state) || !inWindow(results.activity.signedHtml) ||
+  const visible = inWindow(results.activity.signedHtml) ||
+    (results.activity.signedHtml === 'missing' && results.activity.browser === 'current');
+  if (!results.signed || !inWindow(results.activity.state) || !visible ||
       results.review?.state !== 'current' || results.review?.verdict !== 'current') process.exitCode = 1;
 }

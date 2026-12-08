@@ -79,6 +79,28 @@ test('detects stale signed observations separately from a healthy API and checks
   }
 });
 
+test('requires a current browser observation when a signed page omits volatile activity', async () => {
+  const fetcher = publicFixture({ signedCount: 'unavailable' });
+  let calls = 0;
+  const hydrated = await checkPublicCatalogueHealth({ now, fetcher, browserObservation: async (slug, generation, observedAt) => {
+    calls++;
+    assert.equal(slug, ranked.slug);
+    assert.equal(generation, activeGeneration);
+    assert.equal(observedAt, ranked.playersUpdatedAt);
+    return ranked;
+  } });
+  assert.equal(calls, 1);
+  assert.equal(hydrated.activity.signedHtml, 'missing');
+  assert.equal(hydrated.activity.browser, 'current');
+
+  const stale = await checkPublicCatalogueHealth({ now, fetcher: publicFixture({
+    signedAt: '2026-12-07T01:00:00Z',
+  }), browserObservation: async () => { calls++; return ranked; } });
+  assert.equal(calls, 1);
+  assert.equal(stale.activity.browser, 'not-run');
+  assert.equal(stale.activity.signedHtml, 'overdue');
+});
+
 test('distinguishes normal propagation from overdue data, wrong identity and conflicting counts', async () => {
   const older = { ...ranked, playersUpdatedAt: '2026-12-08T11:40:00Z' };
   const samples = [

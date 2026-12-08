@@ -43,4 +43,8 @@ jobs:
         run: node scripts/maintenance-health.mjs
       - name: Check public signed routes, player observations and review evidence
         if: ${{ !cancelled() && (steps.receipts.outcome == 'success' || steps.receipts.outcome == 'failure') }}
-        run: node scripts/check-game-route-health.mjs
+        env:
+          PLAYWRIGHT_MODULE_PATH: ${{ runner.temp }}/catalogue-health/node_modules/playwright/index.mjs
+        run: |
+          npm install --ignore-scripts --no-save --package-lock=false --prefix "$RUNNER_TEMP/catalogue-health" playwright@1.65.1
+          node scripts/check-game-route-health.mjs
