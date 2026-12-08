@@ -1099,13 +1099,13 @@ export async function fetchHomepageTopRated(limit = 20, candidateIds?: readonly 
    Diversity: Max 1 per primary genre (enforced)
    ═══════════════════════════════════════════════════ */
 
-function recommendationCandidates(today: string, columns: string) {
+function recommendationCandidates(today: string, columns: string, minimumReviews = 75) {
   return getPublicSupabase()
     .from("games")
     .select(columns)
     .lte("release_date", today)
     .gte("score", 75)
-    .gte("review_count", 75)
+    .gte("review_count", minimumReviews)
     .gte("confidence", 0.4)
     .not("cover_image", "is", null)
     .neq("cover_image", "");
@@ -1122,9 +1122,11 @@ const readPrimaryRecommendationIds = unstable_cache(async (today: string) => wit
 }), ['homepage-recommendation-primary-membership-v1'], { revalidate: 15 * 60 });
 
 const readDiscoveryRecommendationIds = unstable_cache(async (today: string) => withHomepageRailSlot(async () => {
-  const { data, error } = await recommendationCandidates(today, 'id')
-    .gte('verdict_score', 82).lt('verdict_score', 92).gte('review_count', 250)
-    .lte('review_count', 35_000).order('verdict_score', { ascending: false })
+  // The score range excludes nulls. Match the existing index's ordering so
+  // PostgreSQL can sort ties incrementally and stop at the candidate limit.
+  const { data, error } = await recommendationCandidates(today, 'id', 250)
+    .gte('verdict_score', 82).lt('verdict_score', 92)
+    .lte('review_count', 35_000).order('verdict_score', { ascending: false, nullsFirst: false })
     .order('release_date', { ascending: false }).order('id').limit(60);
   if (error) throw error;
   return (data ?? []).map(row => (row as unknown as { id: string }).id);
