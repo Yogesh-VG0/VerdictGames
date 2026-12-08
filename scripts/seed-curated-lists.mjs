@@ -30,6 +30,7 @@
  */
 
 import { buildSeedHash, publishManagedList } from './lib/curated-publisher.mjs';
+import { readCuratedCandidateWindow } from './lib/curated-candidate-window.mjs';
 import { ANNUAL_LIST_TARGET, annualReleaseTiming, compareEditorialGames, editorialAnticipation, editorialExclusion, EDITORIAL_GAME_COLUMNS, EDITORIAL_UPCOMING_SNAPSHOT_KEY, matchesEditorialAnticipation, selectEditorialIds } from "../src/lib/utils/editorial-eligibility.mjs";
 import { startRun, finishRun, acquireLock, releaseLock, isInfrastructureDbError } from './lib/scheduler-logger.mjs';
 import { connectDb, closeDb } from './lib/db-connect.mjs';
@@ -673,6 +674,7 @@ let created = 0;
 let updated = 0;
 let skipped = 0;
 let phase = 'read editorial snapshot';
+let candidateCursor;
 
 try {
 const [snapshot] = entries ? [] : await read(tx => tx`SELECT payload, fetched_at FROM gx_cache WHERE feed_key = ${EDITORIAL_UPCOMING_SNAPSHOT_KEY} LIMIT 1`);
@@ -715,9 +717,16 @@ for (const blueprint of selectedBlueprints) {
   }
 
   // Run query to get game IDs
+  phase = 'read editorial candidate window';
+  const window = hosted && !requested && !blueprint.slug.startsWith('most-wanted-')
+    ? await readCuratedCandidateWindow(read, blueprint.slug) : null;
+  if (window) candidateCursor = window.nextCursor;
   phase = 'select editorial candidate IDs';
   const gameRows = await read(tx => {
-    const cohort = hosted ? tx`WITH games AS MATERIALIZED (
+    const cohort = window ? tx`WITH games AS MATERIALIZED (
+      SELECT id, genres, tags, release_date, score, review_count, cover_image, verdict_label, hltb_main, current_players
+      FROM public.games WHERE id = ANY(${window.ids}::uuid[]) AND score >= 70
+    )` : hosted ? tx`WITH games AS MATERIALIZED (
       SELECT id, genres, tags, release_date, score, review_count, cover_image, verdict_label, hltb_main, current_players
       FROM public.games WHERE score >= 70 AND score <= ${scoreCeiling} ORDER BY score DESC LIMIT 96
     )` : tx``;
@@ -806,7 +815,8 @@ if (run) await finishRun(sql, run.id, {
   rows_skipped: skipped,
   rows_scanned: selectedBlueprints.length,
   strict: hosted,
-  metadata: { ...(hosted && { list: selectedBlueprints[0].slug }), elapsed: ((Date.now() - startedAt) / 1000).toFixed(1) },
+  metadata: { ...(hosted && { list: selectedBlueprints[0].slug }), ...(candidateCursor && { candidateCursor }),
+    elapsed: ((Date.now() - startedAt) / 1000).toFixed(1) },
 });
 } catch (err) {
   console.error('Curated-list maintenance failed in %s (%s)', phase, err.code ?? err.name);
