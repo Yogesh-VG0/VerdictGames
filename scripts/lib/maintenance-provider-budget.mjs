@@ -3,7 +3,7 @@ import { appendFileSync } from 'node:fs';
 // Loaded only by the scheduled worker step. Count fetch attempts, including
 // provider retries, without writing credentials, URLs, or response data.
 export const providerBudgets = {
-  'refresh-upcoming-snapshot': { rawg: 50, steam: 3 },
+  'refresh-upcoming-snapshot': { rawg: 50, steam: 3, igdb: 2 },
   're-enrich': { rawg: 50, steam: 40, igdb: 30 },
   'discover-standard': { rawg: 115, steam: 40, igdb: 45 },
   'discover-steam-popular': { rawg: 18, steam: 15, igdb: 12 },

@@ -2,10 +2,11 @@
 CREATE ROLE anon NOLOGIN;
 CREATE ROLE authenticated NOLOGIN;
 CREATE ROLE service_role NOLOGIN;
+GRANT anon, authenticated TO postgres WITH SET TRUE;
 CREATE SCHEMA catalogue_mutation;
 REVOKE ALL ON SCHEMA catalogue_mutation FROM PUBLIC;
 
-CREATE TABLE public.games(id uuid PRIMARY KEY, slug text NOT NULL UNIQUE, title text NOT NULL, rawg_id integer,
+CREATE TABLE public.games(id uuid PRIMARY KEY, slug text NOT NULL UNIQUE, title text NOT NULL, rawg_id integer, igdb_id integer,
   steam_app_id integer, steam_url text, cover_image text, header_image text, description text, developer text,
   publisher text, release_date date, release_status text, is_provisional boolean, verdict_label text, monetization text,
   is_free boolean, genres text[], tags text[], platforms text[], created_at timestamptz);
@@ -124,4 +125,58 @@ BEGIN
   END IF;
 END;
 $$;
+RESET ROLE;
+
+\ir upgrade-igdb-discovery-materializer.sql
+
+INSERT INTO public.scheduler_runs VALUES ('00000000-0000-4000-8000-000000000030','refresh-upcoming-snapshot','success',now(),
+  '{"qualified_identity":{"state":"qualified-private-proposal","digest":"6666666666666666666666666666666666666666666666666666666666666666",
+  "mappings":[["igdb","789"],["steam","987"]],"record":{"slug":"igdb-fixture","title":"IGDB Fixture","rawg_id":null,"igdb_id":789,"steam_app_id":987,
+  "cover_image":"https://images.igdb.com/igdb/image/upload/t_cover_big_2x/co123.jpg",
+  "header_image":"https://images.igdb.com/igdb/image/upload/t_screenshot_big/sc123.jpg",
+  "developer":"Fixture Studio","publisher":"Fixture Publisher","is_free":false,"release_date":"2020-11-30","release_status":"released",
+  "genres":["Action"],"tags":[],"platforms":["PC"]}}}');
+
+DO $test$
+DECLARE receipt jsonb;
+DECLARE p_run constant uuid := '00000000-0000-4000-8000-000000000030';
+DECLARE p_game constant uuid := '00000000-0000-4000-8000-000000000031';
+DECLARE p_generation constant text := repeat('d',64);
+BEGIN
+  IF has_function_privilege('anon','catalogue_mutation.materialize_igdb_discovery_identity(uuid,uuid,text)','EXECUTE')
+     OR has_function_privilege('authenticated','catalogue_mutation.materialize_igdb_discovery_identity(uuid,uuid,text)','EXECUTE')
+     OR has_function_privilege('service_role','catalogue_mutation.materialize_igdb_discovery_identity(uuid,uuid,text)','EXECUTE') THEN
+    RAISE EXCEPTION 'API roles reached the IGDB discovery operator';
+  END IF;
+  receipt := catalogue_mutation.materialize_igdb_discovery_identity(p_run,p_game,p_generation);
+  IF receipt->>'igdb_id' IS NOT NULL OR receipt->>'game_id' <> p_game::text OR receipt->>'published_at' IS NOT NULL
+     OR receipt IS DISTINCT FROM catalogue_mutation.materialize_igdb_discovery_identity(p_run,p_game,p_generation)
+     OR NOT EXISTS (SELECT FROM public.games WHERE id=p_game AND rawg_id IS NULL AND igdb_id=789 AND steam_app_id=987)
+     OR (SELECT array_agg(source_name ORDER BY source_name) FROM public.game_sources WHERE game_id=p_game) IS DISTINCT FROM ARRAY['igdb','steam']
+     OR catalogue_mutation.accept_discovery_identity(p_run,p_game,repeat('e',64)) THEN
+    RAISE EXCEPTION 'The exact IGDB identity was not privately staged';
+  END IF;
+END;
+$test$;
+
+SET ROLE anon;
+DO $test$
+BEGIN
+  IF EXISTS (SELECT FROM public.games WHERE igdb_id=789) OR EXISTS (SELECT FROM public.game_sources WHERE source_name='igdb') THEN
+    RAISE EXCEPTION 'The unaccepted IGDB identity became public';
+  END IF;
+END;
+$test$;
+RESET ROLE;
+SELECT catalogue_mutation.accept_discovery_identity('00000000-0000-4000-8000-000000000030',
+  '00000000-0000-4000-8000-000000000031',repeat('d',64));
+SET ROLE anon;
+DO $test$
+BEGIN
+  IF NOT EXISTS (SELECT FROM public.games WHERE igdb_id=789) OR NOT EXISTS (SELECT FROM public.game_sources WHERE source_name='igdb')
+     OR EXISTS (SELECT FROM public.games WHERE slug='withdrawn') THEN
+    RAISE EXCEPTION 'The exact acceptance did not preserve existing visibility';
+  END IF;
+END;
+$test$;
 RESET ROLE;
