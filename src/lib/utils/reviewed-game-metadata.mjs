@@ -102,7 +102,13 @@ export function reviewedGameMetadata(row) {
     };
   }
   if (isLegacySharedSteamListing(row.slug, row.steam_app_id) && row.slug !== 'counter-strike-global-offensive' && row.slug !== 'muse') {
-    return { steam_app_id: null, steam_url: null };
+    // The base game's storefront grants the Enhanced Edition and sells the YoRHa edition.
+    // Keep verified store access while distinguishing it from the app used for evidence.
+    const isVerifiedSharedOffer = row.slug === 'metro-exodus-enhanced-edition' || row.slug === 'nierautomata-game-of-the-yorha-edition';
+    const offerUrl = `https://store.steampowered.com/app/${row.steam_app_id}`;
+    const steamUrl = isVerifiedSharedOffer && (row.steam_url === offerUrl || row.steam_url?.startsWith(`${offerUrl}/`))
+      ? row.steam_url : null;
+    return { steam_app_id: null, steam_url: steamUrl };
   }
   if (row.id === 'f0d0773a-dd03-4ea8-bdeb-a2ccf24b457f' && row.slug === 'zeus-poseidon' &&
     row.rawg_id === 15446 && hasConflictingIgdbIdentity(row.steam_app_id, row.igdb_id)) {

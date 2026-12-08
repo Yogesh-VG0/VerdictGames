@@ -24,6 +24,26 @@ it.each([
   expect(game.currentPlayers).toBeUndefined();
 });
 
+it.each([
+  ['metro-exodus-enhanced-edition', 'metro-exodus', 412020],
+  ['nierautomata-game-of-the-yorha-edition', 'nierautomata', 524220],
+])('keeps the shared Steam offer for %s while isolating base-game data', (edition, baseGame, appId) => {
+  const row = makeGameRow({
+    slug: edition, steam_app_id: appId, steam_url: `https://store.steampowered.com/app/${appId}`,
+    steam_total_count: 300, current_players: 12, players_updated_at: '2026-12-08T00:00:00Z',
+  });
+  const game = mapGameRow(row);
+  expect(game.steamUrl).toBe(row.steam_url);
+  expect(game.steamAppId).toBeUndefined();
+  expect(game.steamReviewCount).toBeUndefined();
+  expect(game.currentPlayers).toBeUndefined();
+  expect(game.playersUpdatedAt).toBeUndefined();
+  expect(mapGameRow({ ...row, steam_url: 'https://store.steampowered.com/app/123/' }).steamUrl).toBeUndefined();
+  expect(mapGameRow({ ...row, slug: baseGame })).toMatchObject({
+    steamAppId: appId, steamReviewCount: 300, currentPlayers: 12, playersUpdatedAt: row.players_updated_at,
+  });
+});
+
 it('does not show Judgment Steam ratings for a Lost Judgment catalogue record', () => {
   const row = makeGameRow({ slug: 'lost-judgment', steam_app_id: 2058180, steam_url: 'https://store.steampowered.com/app/2058180/',
     user_score: 94, steam_rating_label: 'Very Positive', current_players: 800, score: 89 });
