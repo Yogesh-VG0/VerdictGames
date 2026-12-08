@@ -900,37 +900,66 @@ export async function fetchTopRated(limit = 10): Promise<Game[]> {
   return clean.slice(0, limit).map(mapGameRow);
 }
 
-/**
- * Homepage top rated — "Top Rated Right Now".
- * Only recent releases (24mo, fallback 36mo, last resort 72mo) so the homepage feels current.
- */
-export async function fetchHomepageTopRated(limit = 20): Promise<Game[]> {
-  const supabase = getPublicSupabase();
-  const fetchLimit = Math.max(getHomepageQueryFetchLimit(limit), HOMEPAGE_TOP_RATED_FETCH_TARGET);
-  const cutoff = monthsAgoISO(HOMEPAGE_TOP_RATED_MONTHS);
-  const launchEligible = (row: GameRow) => !row.is_provisional && row.verdict_label !== "COMING SOON" &&
-    !isFutureDate(row.release_date) && !hasUnreleasedStatus(row) && !hasEarlyAccessSignal(row) &&
-    !matchReviewedPendingCatalogueRelease(row);
-
-  const { data, error } = await measureHomepagePhase('database', () => supabase
+function recentTopRatedPool(columns: string, cutoff: string, today: string) {
+  return getPublicSupabase()
     .from("games")
-    .select(HERO_GAME_COLUMNS)
+    .select(columns)
     .not("release_date", "is", null)
     .gte("release_date", cutoff)
-    .lte("release_date", new Date().toISOString().slice(0, 10))
+    .lte("release_date", today)
     .not("cover_image", "is", null)
     .neq("cover_image", "")
     .gte("score", 70)
     .gte("confidence", 0.3)
-    .gte("review_count", 75)
+    .gte("review_count", 75);
+}
+
+function rankRecentTopRated(columns: string, cutoff: string, today: string, count: number) {
+  return recentTopRatedPool(columns, cutoff, today)
     .order("verdict_score", { ascending: false, nullsFirst: false })
     .order("confidence", { ascending: false, nullsFirst: false })
     .order("score", { ascending: false })
-    .limit(fetchLimit)) as { data: GameRow[] | null; error: unknown };
+    .order("id")
+    .limit(count);
+}
 
-  if (error) throw error;
+const readTopRatedMembership = unstable_cache(async (cutoff: string, today: string, count: number) =>
+  withHomepageRailSlot(async () => {
+    const { data, error } = await rankRecentTopRated('id', cutoff, today, count);
+    if (error) throw error;
+    return (data ?? []).map(row => (row as unknown as { id: string }).id);
+  }), ['homepage-top-rated-membership-v1'], { revalidate: 15 * 60 });
 
-  let ready = deduplicateBySteamAppId((data ?? []).filter((r) =>
+async function readTopRatedRows(cutoff: string, today: string, count: number, ids?: readonly string[]) {
+  if (!ids) {
+    const { data, error } = await measureHomepagePhase('database', () =>
+      rankRecentTopRated(HERO_GAME_COLUMNS, cutoff, today, count)) as { data: GameRow[] | null; error: unknown };
+    if (error) throw error;
+    return data ?? [];
+  }
+  const byId = new Map<string, GameRow>();
+  for (let offset = 0; offset < ids.length; offset += 105) {
+    const page = ids.slice(offset, offset + 105);
+    const { data, error } = await measureHomepagePhase('database', () =>
+      recentTopRatedPool(HERO_GAME_COLUMNS, cutoff, today).in('id', page).limit(page.length)) as { data: GameRow[] | null; error: unknown };
+    if (error) throw error;
+    for (const row of data ?? []) byId.set(row.id, row);
+  }
+  return ids.flatMap(id => byId.get(id) ?? []);
+}
+
+/** Homepage Top Rated retains its existing evidence and wider-cohort fallbacks. */
+export async function fetchHomepageTopRated(limit = 20, candidateIds?: readonly string[]): Promise<Game[]> {
+  const supabase = getPublicSupabase();
+  const fetchLimit = Math.max(getHomepageQueryFetchLimit(limit), HOMEPAGE_TOP_RATED_FETCH_TARGET);
+  const cutoff = monthsAgoISO(HOMEPAGE_TOP_RATED_MONTHS);
+  const today = new Date().toISOString().slice(0, 10);
+  const launchEligible = (row: GameRow) => !row.is_provisional && row.verdict_label !== "COMING SOON" &&
+    !isFutureDate(row.release_date) && !hasUnreleasedStatus(row) && !hasEarlyAccessSignal(row) &&
+    !matchReviewedPendingCatalogueRelease(row);
+  const data = await readTopRatedRows(cutoff, today, fetchLimit, candidateIds);
+
+  let ready = deduplicateBySteamAppId(data.filter((r) =>
     isSurfaceReady(r, "homepageRail") &&
     isPublicSafeGame(r) &&
     hasUsableCardImage(r)
@@ -1268,7 +1297,15 @@ const cachedTrending = async () => {
 };
 export const readSharedActivityCandidates = cachedTrending;
 const cachedNewReleases = cacheHomepageRail('homepage-new-v7', 'refresh_new_releases', () => fetchNewReleases(HOMEPAGE_SECTION_FETCH_TARGET));
-const cachedTopRated = cacheHomepageRail('homepage-top-v5', 'refresh_top_rated', () => fetchHomepageTopRated(HOMEPAGE_SECTION_FETCH_TARGET));
+const cachedTopRatedRows = cacheHomepageRail('homepage-top-v6', 'refresh_top_rated',
+  (ids?: readonly string[]) => fetchHomepageTopRated(HOMEPAGE_SECTION_FETCH_TARGET, ids));
+const cachedTopRated = async () => {
+  const today = new Date().toISOString().slice(0, 10);
+  const limit = Math.max(getHomepageQueryFetchLimit(HOMEPAGE_SECTION_FETCH_TARGET), HOMEPAGE_TOP_RATED_FETCH_TARGET);
+  const ids = await measureHomepagePhase('database', () =>
+    readTopRatedMembership(monthsAgoISO(HOMEPAGE_TOP_RATED_MONTHS), today, limit)).catch(() => undefined);
+  return cachedTopRatedRows(ids);
+};
 const cachedRecommendationRows = cacheHomepageRail('homepage-recommendations-v8', 'refresh_recommendations',
   (ids: readonly string[]) => fetchHomepageRecommendations(HOMEPAGE_SECTION_FETCH_TARGET, ids));
 const cachedRecommendations = async () => {
