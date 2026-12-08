@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { pickIgdbStorefrontCandidate, pickNewIdentityCandidate, prepareHostedDiscoveryIdentity, prepareIdentityEvidence, prepareIgdbStorefrontIdentity,
-  readRecentDiscoveryCandidate } from "./qualified-discovery-identity.mjs";
+  prepareNintendoDiscoveryIdentity, readNintendoProductEvidence, readRecentDiscoveryCandidate } from "./qualified-discovery-identity.mjs";
 import { getProvider, providerBudgets } from "./maintenance-provider-budget.mjs";
 import { RawgRequestError } from "./rawg-client.mjs";
 import { isPublicContentAllowed, isPublicRawgContentAllowed } from "../../src/lib/utils/public-safety.mjs";
@@ -28,6 +28,45 @@ function readOnly(found) {
     return work(query);
   } };
 }
+
+test('Nintendo qualification binds exact product, edition, publisher, platform and date without a Steam or RAWG identity', async () => {
+  const url = 'https://www.nintendo.com/us/store/products/metroid-ravenous-switch-2/';
+  const sku = '7100135071';
+  const nsuid = '70010000135071';
+  const title = 'Metroid™ Ravenous';
+  const day = '2027-01-28';
+  const nextData = { props: { pageProps: { analytics: { product: { sku, nsuid, name: title } },
+    initialApolloState: { [`Product:{"sku":"${sku}"}`]: { sku, nsuid, name: title, isUpgrade: false,
+      releaseDate: day + 'T00:00:00.000Z' } } } } };
+  const product = { '@type': ['VideoGame', 'Product'], name: title, sku, gamePlatform: 'Nintendo Switch 2',
+    publisher: { name: 'Nintendo' }, contentRating: 'Teen',
+    offers: { url: new URL(url).pathname, price: '59.99' } };
+  const storefront = item => readNintendoProductEvidence(
+    `<script id="__NEXT_DATA__" type="application/json">${JSON.stringify(nextData)}</script>` +
+    `<script type="application/ld+json">${JSON.stringify({ '@graph': [item] })}</script>`, url);
+  const evidence = storefront(product);
+  assert.equal(evidence.id, nsuid);
+  assert.equal(evidence.releaseDate, day);
+  assert.equal(storefront({ ...product, sku: '7100135072' }), null);
+  const timestamp = Date.parse(day) / 1000;
+  const igdb = { id: 25, name: 'Metroid Ravenous', slug: 'metroid-ravenous', game_type: 0,
+    first_release_date: timestamp, release_dates: [{ date: timestamp, date_format: { format: 'YYYYMMDD' },
+      status: { name: 'Full Release' } }], platforms: [{ name: 'Nintendo Switch 2' }],
+    cover: { image_id: 'co123' }, screenshots: [{ image_id: 'sc123', width: 1920, height: 1080 }],
+    involved_companies: [{ developer: true, publisher: true, company: { name: 'Nintendo' } }] };
+  const now = new Date('2026-12-09');
+  const verify = (provider, row, claimed = false) => prepareNintendoDiscoveryIdentity(readOnly(claimed), provider, url,
+    { now, readStore: async () => row, hasCapacity: () => true });
+  const proof = await verify(igdb, evidence);
+  assert.deepEqual(proof.mappings, [['igdb', '25'], ['nintendo', nsuid]]);
+  assert.equal(proof.record.rawg_id, null);
+  assert.equal(proof.record.steam_app_id, null);
+  assert.equal(proof.record.steam_url, null);
+  assert.equal(await verify(igdb, { ...evidence, platform: 'Nintendo Switch' }), null);
+  assert.equal(await verify(igdb, { ...evidence, releaseDate: '2027-01-29' }), null);
+  assert.equal(await verify(igdb, { ...evidence, rating: 'Adults Only' }), null);
+  assert.equal(await verify(igdb, evidence, true), null);
+});
 
 test('an independent IGDB and Steam identity requires the same edition, companies and dated release', async () => {
   const created = new Date('2026-11-30T12:00:00Z');

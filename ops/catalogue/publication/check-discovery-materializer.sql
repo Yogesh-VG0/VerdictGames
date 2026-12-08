@@ -10,7 +10,7 @@ CREATE TABLE public.games(id uuid PRIMARY KEY, slug text NOT NULL UNIQUE, title 
   steam_app_id integer, steam_url text, cover_image text, header_image text, description text, developer text,
   publisher text, release_date date, release_status text, is_provisional boolean, verdict_label text, monetization text,
   is_free boolean, genres text[], tags text[], platforms text[], created_at timestamptz);
-CREATE TABLE public.game_sources(game_id uuid REFERENCES public.games, source_name text, source_game_id text,
+CREATE TABLE public.game_sources(game_id uuid REFERENCES public.games, source_name text, source_game_id text, source_url text,
   PRIMARY KEY (source_name, source_game_id));
 CREATE TABLE catalogue_mutation.slug_owner(slug text PRIMARY KEY, game_id uuid NOT NULL);
 CREATE TABLE public.explore_inputs(id uuid PRIMARY KEY REFERENCES public.games);
@@ -176,6 +176,57 @@ BEGIN
   IF NOT EXISTS (SELECT FROM public.games WHERE igdb_id=789) OR NOT EXISTS (SELECT FROM public.game_sources WHERE source_name='igdb')
      OR EXISTS (SELECT FROM public.games WHERE slug='withdrawn') THEN
     RAISE EXCEPTION 'The exact acceptance did not preserve existing visibility';
+  END IF;
+END;
+$test$;
+RESET ROLE;
+
+INSERT INTO public.scheduler_runs VALUES ('00000000-0000-4000-8000-000000000032','refresh-upcoming-snapshot','success',now(),
+  '{"qualified_identity":{"state":"qualified-private-proposal","digest":"7777777777777777777777777777777777777777777777777777777777777777",
+  "mappings":[["igdb","790"],["nintendo","70010000135071"]],"record":{"slug":"console-fixture","title":"Console Fixture",
+  "rawg_id":null,"igdb_id":790,"steam_app_id":null,"steam_url":null,
+  "cover_image":"https://images.igdb.com/igdb/image/upload/t_cover_big_2x/co123.jpg",
+  "header_image":"https://images.igdb.com/igdb/image/upload/t_screenshot_big/sc123.jpg",
+  "developer":"Fixture Studio","publisher":"Nintendo","is_free":false,"release_date":"2020-11-30","release_status":"released",
+  "console_store":{"provider":"nintendo","id":"70010000135071","url":"https://www.nintendo.com/us/store/products/console-fixture-switch-2/",
+  "releaseDate":"2020-11-30","platform":"Nintendo Switch 2"},"genres":["Action"],"tags":[],"platforms":["Nintendo Switch 2"]}}}');
+DO $test$
+DECLARE r constant uuid := '00000000-0000-4000-8000-000000000032';
+DECLARE g constant uuid := '00000000-0000-4000-8000-000000000033';
+DECLARE release constant text := repeat('f',64);
+DECLARE receipt jsonb;
+BEGIN
+  receipt := catalogue_mutation.materialize_igdb_discovery_identity(r,g,release);
+  IF receipt->>'game_id' IS DISTINCT FROM g::text OR receipt->>'published_at' IS NOT NULL OR
+     receipt IS DISTINCT FROM catalogue_mutation.materialize_igdb_discovery_identity(r,g,release) OR
+     catalogue_mutation.accept_discovery_identity(r,g,repeat('e',64)) OR
+     NOT EXISTS (SELECT FROM public.games WHERE id=g AND rawg_id IS NULL AND steam_app_id IS NULL AND steam_url IS NULL AND igdb_id=790) OR
+     (SELECT array_agg(source_name ORDER BY source_name) FROM public.game_sources WHERE game_id=g) IS DISTINCT FROM ARRAY['igdb','nintendo'] OR
+     NOT EXISTS (SELECT FROM public.game_sources WHERE game_id=g AND source_name='nintendo' AND source_game_id='70010000135071'
+       AND source_url='https://www.nintendo.com/us/store/products/console-fixture-switch-2/') THEN
+    RAISE EXCEPTION 'Console identity or scope changed while staging';
+  END IF;
+END;
+$test$;
+
+SET ROLE authenticated;
+DO $test$
+BEGIN
+  IF EXISTS (SELECT FROM public.games WHERE igdb_id=790) OR EXISTS (SELECT FROM public.game_sources WHERE source_name='nintendo') THEN
+    RAISE EXCEPTION 'The unaccepted console edition became public';
+  END IF;
+END;
+$test$;
+RESET ROLE;
+SELECT catalogue_mutation.accept_discovery_identity('00000000-0000-4000-8000-000000000032',
+  '00000000-0000-4000-8000-000000000033',repeat('f',64));
+SET ROLE anon;
+DO $test$
+BEGIN
+  IF NOT EXISTS (SELECT FROM public.games WHERE igdb_id=790 AND steam_app_id IS NULL)
+     OR NOT EXISTS (SELECT FROM public.game_sources WHERE source_name='nintendo')
+     OR EXISTS (SELECT FROM public.games WHERE slug='withdrawn') THEN
+    RAISE EXCEPTION 'The exact console acceptance did not preserve visibility or provider evidence';
   END IF;
 END;
 $test$;

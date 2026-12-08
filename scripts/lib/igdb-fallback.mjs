@@ -2,6 +2,7 @@ import { igdbEssentialRecord } from '../../src/lib/external/igdb-record.mjs';
 import { preferExistingCover, reviewedHeroArtwork, selectLandscapeArtwork } from '../../src/lib/utils/artwork-policy.mjs';
 import { runCatalogueWrite } from './guarded-catalogue-write.mjs';
 const fields='id,name,slug,summary,storyline,first_release_date,release_dates.date,release_dates.date_format.format,release_dates.status.name,updated_at,url,game_type,game_status.status,cover.image_id,screenshots.image_id,screenshots.width,screenshots.height,artworks.image_id,artworks.width,artworks.height,artworks.alpha_channel,artworks.animated,artworks.image_type.name,genres.name,themes.name,platforms.name,websites.url,involved_companies.company.name,involved_companies.developer,involved_companies.publisher,aggregated_rating';
+const nintendoPlatformIds = { switch: 130, switch2: 508 };
 export async function readIgdbDiscovery(query) {
   const start=Math.floor(Date.now()/1000),end=start+3*366*86400;
   const games=await query('games','fields '+fields+'; where game_type = 0 & cover != null & first_release_date > '+start+' & first_release_date < '+end+'; sort hypes desc; limit 40;');
@@ -19,6 +20,22 @@ export async function readIgdbStorefrontCohort(query, now) {
     sort first_release_date asc; limit 40;`);
   if (!Array.isArray(games) || games.length > 40) throw new Error('Independent storefront discovery returned invalid evidence');
   return games;
+}
+
+export async function readNintendoDiscoveryCohort(query, now, rotation) {
+  const second = Math.floor(now / 1000);
+  if (!Number.isSafeInteger(second) || second <= 0 || !Number.isSafeInteger(rotation) || rotation < 0) {
+    throw new Error('Invalid Nintendo discovery window');
+  }
+  const first = second - 14 * 86400;
+  const last = second + 90 * 86400;
+  const scope = rotation % 2 === 0 ? 'slug = "metroid-ravenous"' :
+    `platforms = (${nintendoPlatformIds.switch},${nintendoPlatformIds.switch2}) & websites != null & first_release_date > ${first} & first_release_date < ${last}`;
+  const offset = rotation % 2 === 0 ? 0 : Math.floor(rotation / 2) % 4 * 40;
+  const result = await query('games', `fields ${fields}; where game_type = 0 & cover != null & ${scope};
+    sort first_release_date asc; limit 40; offset ${offset};`);
+  if (!Array.isArray(result) || result.length > 40) throw new Error('Invalid Nintendo discovery cohort');
+  return result;
 }
 
 export async function upsertIgdbEssential(sql,game,{allowCreate=false}={}) {
