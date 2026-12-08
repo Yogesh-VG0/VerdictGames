@@ -19,6 +19,7 @@ import {
   type SteamReviewsData,
 } from "@/lib/api";
 import SteamReviews from "@/components/SteamReviews";
+import SteamObservationTime from "@/components/SteamObservationTime";
 import type { SteamNewsArticle, SteamAchievementItem } from "@/lib/api";
 import type { Game, PaginatedResponse, Review } from "@/lib/types";
 import { formatDate, scoreColor, cn, formatPrice, scoreGlowClass, formatTimeAgo } from "@/lib/utils";
@@ -93,7 +94,6 @@ function PanelRetry({ label, retry }: { label: string; retry: () => void }) {
 }
 
 const LIVE_PLAYER_FRESHNESS_MS = 8 * 60 * 60 * 1000;
-const playerObservationDate = new Intl.DateTimeFormat('en', { dateStyle: 'medium', timeStyle: 'short', timeZone: 'UTC' });
 const playerCountFormat = new Intl.NumberFormat('en');
 const serverObservationFreshness = () => false;
 
@@ -119,7 +119,7 @@ function PlayerObservation({ count, observedAt }: { count: number; observedAt?: 
       </div>
       {Number.isFinite(observed) && (
         <p className="text-[10px] text-tertiary/60 mt-0.5">
-          Observed <time dateTime={observedAt}>{playerObservationDate.format(observed)} UTC</time>
+          Observed <SteamObservationTime observedAt={observedAt} />
         </p>
       )}
     </div>
