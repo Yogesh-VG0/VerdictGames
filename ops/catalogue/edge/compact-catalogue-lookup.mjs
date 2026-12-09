@@ -1,6 +1,7 @@
 import { catalogueSearchMatch } from '../database/search-source-index.mjs';
 import { visibilityPermitsServing } from '../database/withdrawal-ledger.mjs';
 import { admittedCatalogue } from './read-admission.mjs';
+import { isLegacySharedSteamListing } from '../../../src/lib/utils/steam-identity.mjs';
 
 const digest = /^[a-f0-9]{64}$/;
 const slug = /^[a-z0-9-]{1,100}$/;
@@ -116,7 +117,8 @@ export async function readCompactLookup(env, request, expected, grant, clock = D
   const projection = result.results[0];
   if (request.kind === 'activity') {
     const observed = Date.parse(projection?.observedAt ?? '');
-    return projection && Number.isSafeInteger(projection.count) && projection.count >= 0 &&
+    return projection && !isLegacySharedSteamListing(projection.slug, projection.steamAppId) &&
+      Number.isSafeInteger(projection.count) && projection.count >= 0 &&
       Number.isSafeInteger(projection.steamAppId) && projection.steamAppId > 0 && observed <= clock() &&
       observed > clock() - 8 * 3_600_000 && await permitsProjection(projection.id) ? { release, data: projection } : null;
   }
