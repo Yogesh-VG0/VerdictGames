@@ -138,6 +138,11 @@ test('bounded Search, Compare and activity reject denied identities and refuse a
   assert.equal((await call('activity?slug=hades-ii')).status, 503);
   assert.equal((await call('activity?slug=hades-extra')).status, 503);
   assert.equal((await call('activity?slug=unindexed-alias')).status, 503);
+  const shadowkeep = 'ab000000-0000-4000-8000-000000000001';
+  sql.prepare('INSERT INTO game VALUES (?,?,?,?)').run(shadowkeep, 'destiny-2-shadowkeep',
+    'destiny 2 shadowkeep', '{"steam_app_id":1085660}');
+  insertActivity.run(shadowkeep, 1085660, new Date(now - 1000).toISOString(), 12887);
+  assert.equal((await call('activity?slug=destiny-2-shadowkeep')).status, 503);
   const reserveSource = id => sql.prepare('INSERT INTO source_mutation_barrier(command_id,intent_sha256) VALUES (?,?)').run(id, 'a'.repeat(64));
   reserveSource('pending');
   assert.equal((await call('compare?g1=hades&g2=hades')).status, 503);
