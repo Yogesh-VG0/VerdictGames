@@ -2,7 +2,10 @@ import assert from 'node:assert/strict';
 import { migrationDigest } from './reconcile-current-data.mjs';
 import { isLegacySharedSteamListing } from '../../../src/lib/utils/steam-identity.mjs';
 
-const prefix = 'postgres-player-v1:';
+// Replay retained receipts because v1 could checkpoint a PostgreSQL timestamp
+// that SQLite could not compare. Preserve v1 receipts as evidence.
+const prefix = 'postgres-player-v2:';
+const throughPrefix = 'postgres-player-v2;';
 const maxBatch = 96;
 const uuid = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
 const generation = /^[a-f0-9]{64}$/;
@@ -27,15 +30,18 @@ export async function readCommittedObservations(sql, after) {
   });
 }
 
-const mapped = `SELECT item.value->>0 AS game_id,item.value->>1 AS slug,item.value->>2 AS app_id,
-      item.value->>3 AS observation_id,item.value->>4 AS recorded_at,item.value->>5 AS player_count
+const baseTimestamp = "g.detail->>'players_updated_at'";
+const identified = `SELECT item.value->>0 AS game_id,item.value->>1 AS slug,item.value->>2 AS app_id,
+      item.value->>3 AS observation_id,item.value->>4 AS recorded_at,item.value->>5 AS player_count,
+      ${baseTimestamp} AS base_at,
+      julianday(CASE WHEN substr(${baseTimestamp},-3) GLOB '[+-][0-9][0-9]'
+        THEN (${baseTimestamp})||':00' ELSE ${baseTimestamp} END) AS base_julian
     FROM json_each(?) item
     JOIN game g ON g.id=item.value->>0 AND g.slug=item.value->>1
-      AND CAST(g.detail->>'steam_app_id' AS INTEGER)=item.value->>2
-      AND (g.detail->>'players_updated_at' IS NULL OR
-        julianday(item.value->>4)>julianday(g.detail->>'players_updated_at'))`;
+      AND CAST(g.detail->>'steam_app_id' AS INTEGER)=item.value->>2`;
+const newerThanBase = 'base_at IS NULL OR julianday(recorded_at)>base_julian';
+const mapped = `SELECT * FROM (${identified}) WHERE ${newerThanBase}`;
 const headSql = "SELECT slot FROM hosted_player_slot WHERE slot>=? AND slot<? ORDER BY slot DESC LIMIT 1";
-const throughPrefix = 'postgres-player-v1;';
 
 export async function mirrorPlayerObservations({ catalogue, readSource, readVisibility, hold, clock = Date.now }) {
   const [head, fence] = await Promise.all([
@@ -73,7 +79,7 @@ export async function mirrorPlayerObservations({ catalogue, readSource, readVisi
   }
   const expected = slot(last.toString());
   const data = JSON.stringify(payload);
-  const digest = migrationDigest({ fence, rows, after });
+  const digest = migrationDigest({ lane: prefix, fence, rows, after });
   const saves = () => catalogue.prepare('SELECT generation,observation_sha256,observations FROM hosted_player_slot WHERE slot=?')
     .bind(expected).first();
   const capacity = payload.length + 1;
@@ -83,11 +89,15 @@ export async function mirrorPlayerObservations({ catalogue, readSource, readVisi
     'Player mirror received an invalid write hold');
   assert.equal(migrationDigest(await readVisibility()), migrationDigest(fence), 'Player mirror visibility changed before write');
   assert.ok(clock() < permit.deadline, 'Player mirror write hold expired');
-  const checkpoint = catalogue.prepare(`SELECT CASE WHEN
+  const checkpoint = catalogue.prepare(`WITH identified AS MATERIALIZED (${identified}),
+    eligible AS (SELECT * FROM identified WHERE ${newerThanBase})
+    SELECT CASE WHEN
     (SELECT slot FROM hosted_player_slot WHERE slot>=? AND slot<? ORDER BY slot DESC LIMIT 1) IS ?
-    AND NOT EXISTS (SELECT 1 FROM (${mapped}) m JOIN hosted_player_latest p ON p.game_id=m.game_id
-      WHERE julianday(p.recorded_at)=julianday(m.recorded_at) AND p.provider_app_id=m.app_id AND p.player_count<>m.player_count)
-    THEN 1 ELSE json('[') END AS ready`).bind(prefix, throughPrefix, head?.slot ?? null, data);
+    AND NOT EXISTS (SELECT 1 FROM identified WHERE base_at IS NOT NULL AND base_julian IS NULL)
+    AND NOT EXISTS (SELECT 1 FROM eligible m JOIN hosted_player_latest p ON p.game_id=m.game_id AND p.provider_app_id=m.app_id
+      WHERE julianday(p.recorded_at) IS NULL OR
+        (julianday(p.recorded_at)=julianday(m.recorded_at) AND p.player_count<>m.player_count))
+    THEN 1 ELSE json('[') END AS ready`).bind(data, prefix, throughPrefix, head?.slot ?? null);
   const updates = catalogue.prepare(`INSERT INTO hosted_player_latest(game_id,provider_app_id,observation_id,recorded_at,player_count)
     SELECT game_id, app_id, observation_id, recorded_at, player_count FROM (${mapped}) WHERE true ORDER BY recorded_at
     ON CONFLICT(game_id) DO UPDATE SET provider_app_id=excluded.provider_app_id,
@@ -107,12 +117,13 @@ export async function mirrorPlayerObservations({ catalogue, readSource, readVisi
   assert.ok(stored?.generation === fence.generation && stored.observation_sha256 === digest &&
     stored.observations === rows.length && (metered === null || metered <= capacity), 'Player mirror batch did not persist exactly');
   assert.equal(migrationDigest(await readVisibility()), migrationDigest(fence), 'Player mirror visibility changed after write');
-  const publicRows = await catalogue.prepare(`SELECT count(*) AS mapped,
+  const publicRows = await catalogue.prepare(`SELECT count(*) AS mapped,count(DISTINCT m.game_id) AS games,
     count(CASE WHEN julianday(p.recorded_at)>julianday(m.recorded_at) OR
       (julianday(p.recorded_at)=julianday(m.recorded_at) AND p.player_count=m.player_count) THEN 1 END) AS verified
     FROM (${mapped}) m LEFT JOIN hosted_player_latest p ON p.game_id=m.game_id AND p.provider_app_id=m.app_id`).bind(data).first();
   assert.ok(publicRows && publicRows.mapped === publicRows.verified, 'Player mirror public projection readback differs');
   return { outcome: 'player-mirror-reconciled', checkpoint: last.toString(), inspected: rows.length,
-    mappingCandidates: payload.length, publicMatches: publicRows.verified, rowsWritten: metered,
+    mappingCandidates: payload.length, eligibleObservations: publicRows.mapped, eligibleGames: publicRows.games,
+    publicMatches: publicRows.verified, rowsWritten: metered,
     oldestCaptureLagMs: captured.length ? clock() - Math.min(...captured) : null };
 }

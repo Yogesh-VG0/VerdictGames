@@ -24,7 +24,7 @@ function fixture(t) {
       try {
         results = statements.map(({ sql, params }) => {
           const query = db.prepare(sql);
-          if (sql.startsWith('SELECT')) {
+          if (query.columns().length > 0) {
             query.get(...params);
             return { meta: { rows_written: 0 } };
           }
@@ -82,6 +82,52 @@ test('mirrors a committed zero with durable recovery, then picks up later receip
   assert.equal((await run()).checkpoint, '2');
   assert.equal(latest().player_count, 13);
   assert.equal(db.prepare('SELECT count(*) AS n FROM hosted_player_slot').get().n, 2);
+});
+
+test('replays a retained v1 receipt against a PostgreSQL UTC timestamp and preserves its checkpoint', async t => {
+  const { db, run, latest } = fixture(t);
+  db.prepare('UPDATE game SET detail=?').run(JSON.stringify({
+    steam_app_id: 50, players_updated_at: '2026-11-17 08:02:30.566+00',
+  }));
+  db.prepare('INSERT INTO hosted_player_slot VALUES (?,?,?,?,?)')
+    .run('postgres-player-v1:0000000000000000001', clock(), 'a'.repeat(64), 'b'.repeat(64), 1);
+  const result = await run();
+  assert.equal(result.checkpoint, '1');
+  assert.equal(result.eligibleObservations, 1);
+  assert.equal(result.eligibleGames, 1);
+  assert.equal(result.publicMatches, 1);
+  assert.equal(latest().player_count, 0);
+  assert.deepEqual(db.prepare('SELECT slot FROM hosted_player_slot ORDER BY slot').all().map(row => row.slot), [
+    'postgres-player-v1:0000000000000000001', 'postgres-player-v2:0000000000000000001',
+  ]);
+  assert.equal((await run()).outcome, 'player-mirror-current');
+});
+
+test('rejects an unreadable matched base timestamp and preserves newer PostgreSQL timestamps', async t => {
+  const { db, run, latest } = fixture(t);
+  const changeBase = at => db.prepare('UPDATE game SET detail=?')
+    .run(JSON.stringify({ steam_app_id: 50, players_updated_at: at }));
+  changeBase('unreadable');
+  await assert.rejects(run(), /did not persist exactly/);
+  assert.equal(db.prepare('SELECT count(*) AS n FROM hosted_player_slot').get().n, 0);
+  assert.equal(latest(), undefined);
+  changeBase('2026-12-09 09:10:00+00');
+  const result = await run();
+  assert.equal(result.mappingCandidates, 1);
+  assert.equal(result.eligibleObservations, 0);
+  assert.equal(result.publicMatches, 0);
+  assert.equal(latest(), undefined);
+});
+
+test('distinguishes two eligible observations from one latest overlay', async t => {
+  const { state, run, latest } = fixture(t);
+  state.rows.push({ ...observation, revision: '2', observed_at: '2026-12-09T09:01:00.000Z', players: 11 });
+  const result = await run();
+  assert.equal(result.inspected, 2);
+  assert.equal(result.eligibleObservations, 2);
+  assert.equal(result.eligibleGames, 1);
+  assert.equal(result.publicMatches, 2);
+  assert.equal(latest().player_count, 11);
 });
 
 test('advances past denied and remapped receipts but holds position when the write budget is unavailable', async t => {
