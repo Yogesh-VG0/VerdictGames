@@ -626,7 +626,7 @@ export async function fetchHeroCandidates(limit = 12): Promise<Game[]> {
    Candidate selection and evidence windows live in homepage-popularity.
    ═══════════════════════════════════════════════════ */
 
-const readEstablishedTrendingIds = unstable_cache(async (today: string) => withHomepageRailSlot(async () => {
+async function fetchEstablishedTrendingIds(today: string): Promise<string[]> {
   const { data, error } = await getPublicSupabase().from('games').select('id')
     .lte('release_date', today).not('cover_image', 'is', null).neq('cover_image', '')
     .not('steam_app_id', 'is', null).gte('steam_total_count', ESTABLISHED_STEAM_REVIEWS)
@@ -634,7 +634,7 @@ const readEstablishedTrendingIds = unstable_cache(async (today: string) => withH
     .order('id').limit(60);
   if (error) throw error;
   return (data ?? []).map(row => row.id as string);
-}), ['homepage-established-trending-ids'], { revalidate: 4 * 60 * 60 });
+}
 
 export async function fetchHomepageTrendingCandidates(establishedIds?: readonly string[]): Promise<GameRow[]> {
   const supabase = getPublicSupabase();
@@ -1226,7 +1226,6 @@ export const EMPTY_HOMEPAGE_DATA: HomepageData = {
 
 // Next.js bypasses data-cache reads for nested unstable_cache calls. Keep each
 // rail at the request boundary and coalesce only the in-flight assembly.
-const sectionCacheOptions = { revalidate: HOMEPAGE_REVALIDATE_SECONDS };
 const MAX_HOMEPAGE_RAIL_REFRESHES = 3;
 let activeRailRefreshes = 0;
 const waitingRailRefreshes: (() => void)[] = [];
@@ -1271,6 +1270,7 @@ function cacheHomepageRail<T, Args extends unknown[]>(
   key: string,
   phase: 'refresh_hero' | 'refresh_trending' | 'refresh_new_releases' | 'refresh_top_rated' | 'refresh_recommendations',
   read: (...args: Args) => Promise<T>,
+  revalidate = HOMEPAGE_REVALIDATE_SECONDS,
 ) {
   const pending = new Map<string, Promise<T>>();
   const refresh = (...args: Args): Promise<T> => {
@@ -1285,10 +1285,12 @@ function cacheHomepageRail<T, Args extends unknown[]>(
   // Next includes the callback source in the key. Turbopack minifies the
   // page and route copies differently. Binding gives both the same native
   // callback representation, so the explicit versioned rail key identifies it.
-  return unstable_cache(refresh.bind(null), [key], sectionCacheOptions);
+  return unstable_cache(refresh.bind(null), [key], { revalidate });
 }
 
 const cachedHero = cacheHomepageRail('homepage-hero-v15', 'refresh_hero', () => fetchHeroCandidates(HOMEPAGE_HERO_FETCH_TARGET));
+const readEstablishedTrendingIds = cacheHomepageRail('homepage-established-trending-ids-v2', 'refresh_trending',
+  fetchEstablishedTrendingIds, 4 * 60 * 60);
 const cachedTrendingRows = cacheHomepageRail('homepage-trending-v5', 'refresh_trending',
   (ids: readonly string[]) => fetchHomepageTrendingCandidates(ids));
 const cachedTrending = async () => {

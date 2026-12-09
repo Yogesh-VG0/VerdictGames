@@ -165,7 +165,7 @@ describe('homepage trending read failures',()=>{
   state.responses=[{data:[{id:established.id}],error:null},{data:[fresh],error:null},
     {data:[established],error:null},{data:[editorial],error:null}];
   await expect(readSharedActivityCandidates()).resolves.toEqual([fresh,established,editorial]);
-  expect(state.cacheSteps).toEqual(['homepage-established-trending-ids','homepage-trending-v5']);
+  expect(state.cacheSteps).toEqual(['homepage-established-trending-ids-v2','homepage-trending-v5']);
  });
  it('keeps the primary recommendation pool on discovery failure and ranks only fresh member rows',async()=>{
   state.responses=[{data:[{id:'cached'}],error:null},{data:null,error:{code:'57014'}},
