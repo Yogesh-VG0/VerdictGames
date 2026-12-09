@@ -1,5 +1,6 @@
 import { isProviderHeroArtwork, isSteamPortraitArtwork, needsProviderPortrait, selectLandscapeArtwork } from "./artwork-policy.mjs";
 import { reviewedUpcomingArtwork } from './reviewed-upcoming-artwork';
+import { matchReviewedNintendoPreview } from './reviewed-nintendo-release.mjs';
 
 export function artworkTitleKey(title: string): string {
   return title.toLowerCase().replace(/\s+\(archetype entertainment\)$/i, '').normalize('NFKD').replace(/[^a-z0-9]/g, '');
@@ -96,6 +97,8 @@ export function catalogueGameHref(game: { slug: string; rawgId: number; catalogu
     ? '?rawgId=' + game.rawgId : '');
 }
 
-export function upcomingGameHref(game: { slug: string; rawgId: number; name: string; catalogueId?: string }) {
-  return game.catalogueId ? catalogueGameHref(game) : reviewedUpcomingArtwork(game.rawgId, game.name)?.source;
+export function upcomingGameHref(game: { slug: string; rawgId: number; name: string; catalogueId?: string; released?: string | null }) {
+  if (game.catalogueId) return catalogueGameHref(game);
+  return matchReviewedNintendoPreview({ id: game.rawgId, slug: game.slug, name: game.name, released: game.released ?? null })?.url
+    ?? reviewedUpcomingArtwork(game.rawgId, game.name)?.source;
 }

@@ -4,6 +4,7 @@ export const metroidRavenousRelease = Object.freeze({
   slug: 'metroid-ravenous',
   title: 'Metroid Ravenous',
   previewRawgId: 1019941,
+  igdbId: 408719,
   releaseDate: '2027-01-28',
   platform: 'Nintendo Switch 2',
   url: 'https://www.nintendo.com/us/store/products/metroid-ravenous-switch-2/',
