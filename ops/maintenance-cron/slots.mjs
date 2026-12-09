@@ -29,6 +29,12 @@ export function isFreshSlot(slot, now = Date.now()) {
   return age >= 0 && age <= maxSlotAgeMs;
 }
 
+// Create at most four routine candidates per UTC day. Other owned slots still
+// reconcile existing candidates, and the upcoming slots can stage discovery.
+export function isRoutinePublicationSlot(slot, now = Date.now()) {
+  return isFreshSlot(slot, now) && matchesSlot("13 1,7,13,19 * * *", parseUtcMinute(slot));
+}
+
 function matchesField(field, value) {
   return field === "*" || field.split(",").some(entry => {
     const [first, last = first] = entry.split("-").map(Number);

@@ -21,7 +21,7 @@ import { acceptDiscoverySource, materializeDiscoverySource, verifyDiscoveryPlan 
 import { publishDiscoveryIndexes } from './publish-discovery-indexes.mjs';
 import { prepareHostedDiscovery } from './hosted-discovery-release.mjs';
 import { applyMetadataReceipt, metadataEntries, metadataRolloverWindow, revalidateMetadataCanaries, verifyMetadataReceipt } from './provider-metadata-generation.mjs';
-import { hourlyPlayersCron, isFreshSlot, matchesSlot } from '../../maintenance-cron/slots.mjs';
+import { hourlyPlayersCron, isFreshSlot, isRoutinePublicationSlot, matchesSlot } from '../../maintenance-cron/slots.mjs';
 
 const workerName = "verdictgames-offline-scoped-preview";
 const sourceMaxMs = 5 * 60_000;
@@ -100,6 +100,7 @@ async function run(env, allowPreparation = true) {
   const scheduledBrowse = scheduled && !renewalOnly && env.CATALOGUE_HOSTED_BROWSE_ENABLED === 'true';
   const scheduledProviders = scheduled && !renewalOnly && env.CATALOGUE_HOSTED_PROVIDER_ENABLED === 'true';
   const scheduledStatic = scheduled && !renewalOnly && env.CATALOGUE_HOSTED_STATIC_UPDATES === "true";
+  const scheduledRoutine = scheduledStatic && isRoutinePublicationSlot(env.CATALOGUE_PUBLICATION_SLOT);
   const portraitSlug = allowPreparation ? env.CATALOGUE_PUBLISHER_PORTRAIT_SLUG : undefined;
   const presentationSlug = allowPreparation ? env.CATALOGUE_PUBLISHER_PRESENTATION_SLUG : undefined;
   const repairSlug = portraitSlug || presentationSlug;
@@ -421,10 +422,16 @@ async function run(env, allowPreparation = true) {
         const state = await ledger.publicationState();
         assert.ok(state.epoch === successor.epoch && state.pending === 0, "Live D1 visibility changed");
         if (compareTarget && mode === 'apply') {
+          // Qualify the opt-in precheck with the same hosted proof before
+          // enabling it. A diagnostic miss must not block an existing booking.
+          const precheckQualified = protectedProjection && env.CATALOGUE_HOSTED_PROJECTION_PRECHECK_ENABLED !== 'true' &&
+            await readPublicationProjectionCapacity(env.CATALOGUE_PUBLICATION_PROJECTION_ORIGIN,
+              env.CATALOGUE_PUBLICATION_PROJECTION_PROOF).catch(() => false);
           assert.ok(protectedProjection && await protectedProjection(), 'Protected projection reservation is unavailable before promotion');
           const projected = await readCertifiedComparison({ ...compareTarget, certificate: active.generation,
             headers: projectionHeaders(active.generation) });
           assert.ok(projected, 'Certified comparison admission is unavailable before promotion');
+          if (precheckQualified) console.log(JSON.stringify({ outcome: 'projection-precheck-qualified', generation: successor.generation }));
         }
         if (manifest.providerRefresh) {
           await verifyProviderStaticReceipt(catalogue, candidate);
@@ -776,7 +783,8 @@ async function run(env, allowPreparation = true) {
             NEXT_PUBLIC_SUPABASE_ANON_KEY: env.CATALOGUE_DISCOVERY_BROWSER_KEY },
           routingVersion, verifyActive: release => verifyAcceptedRelease({
             ...candidate, kind: "renewal", from: Date.now(), active: release, successor: release,
-          }, release, { pinRouting: true }), apply: scheduledStatic || Boolean(repairSlug) });
+          }, release, { pinRouting: true }), apply: scheduledStatic || Boolean(repairSlug),
+          recoverOnly: scheduledStatic && !scheduledRoutine });
       } finally { staticKey.fill(0); }
       if (prepared?.candidate) {
         await enqueue(prepared.candidate, queued.signature);

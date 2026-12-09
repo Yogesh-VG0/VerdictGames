@@ -289,7 +289,7 @@ async function recoverHostedStaticProvider({ active, activeCheckpoint, current, 
 export async function prepareHostedStaticProvider({ current, id, control, catalogue, ledger, hold, cloud, config,
   readToken, writeToken, key, routingVersion, verifyActive, apply, source, browser, steamEnabled, releaseCorrections, portraitSlug,
   presentationSlug, steamPairs, projectionCapacity, requiresRatingReadback,
-  send = fetch, clock = Date.now }) {
+  recoverOnly = false, send = fetch, clock = Date.now }) {
   const now = clock();
   const active = { ...current.successor, routingVersion };
   if (current.source.kind !== "frozen-projection" || active.expiresAt - now <= stageWindow) return null;
@@ -297,6 +297,7 @@ export async function prepareHostedStaticProvider({ current, id, control, catalo
     WHERE predecessor=?`).bind(current.active.workerVersion).first();
   if (accepted?.target !== active.workerVersion || accepted.candidate_sha256 !== id || !accepted.accepted_utc ||
       await cloud.readDeployment() !== active.workerVersion) return null;
+  if (recoverOnly && await cloud.readLatestVersion() === active.workerVersion) return null;
   const available = await control.prepare("SELECT 1 AS ok FROM sqlite_master WHERE name='hosted_static_asset_checkpoint'").bind().first();
   if (!available) return null;
   const checkpoint = await readHostedStaticCheckpoint(control, active.assetSha256, key);
@@ -314,6 +315,7 @@ export async function prepareHostedStaticProvider({ current, id, control, catalo
     return apply ? recovered : { outcome: "static-provider-upload-recovery-verified", change: true,
       generation: recovered.candidate.successor.generation };
   }
+  if (recoverOnly) return null;
   const metadata = source && await findProviderMetadata({
     db: catalogue, sql: source, active, state, now, steamEnabled, steamPairs, releaseCorrections, portraitSlug, presentationSlug,
   });
