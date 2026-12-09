@@ -82,7 +82,10 @@ export function reserveProjectionAcceptance(sql, candidate, scope, start, clock 
       sql.exec("SELECT 1 FROM admission WHERE day=? AND lane='projection' AND closed=0", start).toArray().length === 1;
   }
   const count = sql.exec('SELECT count(*) AS count FROM projection_acceptance WHERE day=?', start).toArray()[0].count;
-  if (count >= dailyAcceptanceCandidates) return false;
+  if (count >= dailyAcceptanceCandidates) {
+    const current = sql.exec('SELECT lane,day,closed FROM admission WHERE slot=1').toArray()[0];
+    return current?.lane === 'projection' && current.day === start && current.closed === 0 ? 'daily-limit' : false;
+  }
   const booked = sql.exec(`INSERT INTO admission VALUES (1,'projection',?,?,?,0)
     ON CONFLICT(slot) DO UPDATE SET day=excluded.day,closed=0,
       held=CASE WHEN excluded.day>admission.day THEN excluded.held ELSE admission.held+excluded.held END,
@@ -125,7 +128,7 @@ export async function requestProjectionAcceptance(namespace, operation, candidat
   const window = readWindow(now);
   if (!window) return null;
   const stub = namespace.getByName('catalogue-r4-projection');
-  if (operation === 'reserve') return await stub.reserveAcceptance(candidate, scope, window.start, minimum) === true;
+  if (operation === 'reserve') return await stub.reserveAcceptance(candidate, scope, window.start, minimum);
   const grant = await stub.spendAcceptance(candidate, scope, window.start);
   if (grant?.ok !== true || grant.start !== window.start || grant.hold !== readLanes.projection.hold ||
       Date.now() >= window.deadline) return null;

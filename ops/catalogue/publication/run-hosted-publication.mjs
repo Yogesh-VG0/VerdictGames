@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { appendFileSync } from 'node:fs';
 import { createWithdrawalLedger } from "../database/withdrawal-ledger.mjs";
 import { checkPublicationSitemap, createPublicationD1, createPublicationProjectionReservation, publicationCanaries, publicationSourceAddress, readCertifiedComparison, readPublicationProjectionCapacity, readPublicationQuota, readPublicationSourceControls, readVercelPublicationToken,
   verifyPublicationRouting, verifyPublicationSource, verifyStagedWorker, waitForPublicationReadback } from "./hosted-publication-adapters.mjs";
@@ -411,7 +412,7 @@ async function run(env, allowPreparation = true) {
           checkedAt: Date.now(), routingVersion: active.routingVersion, ...routes,
         } };
       },
-      async verifyGeneration(_candidate, proofs) {
+      async verifyGeneration(_candidate, proofs, { beforeClaim = false } = {}) {
         const now = Date.now();
         assert.ok(Object.values(proofs).every(item => item.checkedAt <= now && now - item.checkedAt <= sourceMaxMs) &&
           proofs.ledger.epoch === successor.epoch && proofs.ledger.generation === active.generation && proofs.ledger.pending === 0 &&
@@ -421,13 +422,15 @@ async function run(env, allowPreparation = true) {
         const { manifest } = candidate.plan;
         const state = await ledger.publicationState();
         assert.ok(state.epoch === successor.epoch && state.pending === 0, "Live D1 visibility changed");
-        if (compareTarget && mode === 'apply') {
-          // Qualify the opt-in precheck with the same hosted proof before
-          // enabling it. A diagnostic miss must not block an existing booking.
-          const precheckQualified = protectedProjection && env.CATALOGUE_HOSTED_PROJECTION_PRECHECK_ENABLED !== 'true' &&
+        async function checkComparison() {
+          if (!compareTarget || mode !== 'apply') return;
+          const precheckQualified = beforeClaim && protectedProjection &&
+            env.CATALOGUE_HOSTED_PROJECTION_PRECHECK_ENABLED !== 'true' &&
             await readPublicationProjectionCapacity(env.CATALOGUE_PUBLICATION_PROJECTION_ORIGIN,
               env.CATALOGUE_PUBLICATION_PROJECTION_PROOF).catch(() => false);
-          assert.ok(protectedProjection && await protectedProjection(), 'Protected projection reservation is unavailable before promotion');
+          const booked = protectedProjection && await protectedProjection();
+          if (booked === 'daily-limit' && scheduled && beforeClaim) return booked;
+          assert.equal(booked, true, 'Protected projection reservation is unavailable before promotion');
           const projected = await readCertifiedComparison({ ...compareTarget, certificate: active.generation,
             headers: projectionHeaders(active.generation) });
           assert.ok(projected, 'Certified comparison admission is unavailable before promotion');
@@ -435,12 +438,12 @@ async function run(env, allowPreparation = true) {
         }
         if (manifest.providerRefresh) {
           await verifyProviderStaticReceipt(catalogue, candidate);
-          return;
+          return checkComparison();
         }
         if (manifest.providerMetadata) {
           discoverySql ??= await openDiscoverySource(config, env, true);
           await verifyMetadataReceipt(catalogue, discoverySql, candidate);
-          return;
+          return checkComparison();
         }
         if (manifest.discovery) {
           verifyDiscoveryPlan(candidate);
@@ -516,7 +519,7 @@ async function run(env, allowPreparation = true) {
             const [deployed, state] = await Promise.all([cloud.readDeployment(), cloud.readLedger()]);
             return deployed === release.workerVersion && matches(state);
           } }) : await read() === 'accepted';
-        if (accepted && publishProvider && protectedProjection && !await protectedProjection(metadataPair ? 3 : 2)) return false;
+        if (accepted && publishProvider && protectedProjection && await protectedProjection(metadataPair ? 3 : 2) !== true) return false;
         if (accepted && publishProvider && kind === "generation" && candidate.plan.manifest.providerRefresh) {
           await applyProviderStaticRating(catalogue, candidate, hold);
           if (env.CATALOGUE_HOSTED_BROWSE_ENABLED === 'true') {
@@ -858,11 +861,11 @@ async function run(env, allowPreparation = true) {
 
 try {
   const result = await run(process.env);
-  console.log(JSON.stringify(result));
+  report(result);
   if (["renewal-candidate-prepared", "static-provider-candidate-prepared", 'discovery-candidate-prepared',
     'metadata-candidate-revalidated'].includes(result.outcome)) {
     const transition = await run({ ...process.env, CATALOGUE_PUBLISHER_MODE: 'apply' }, false);
-    console.log(JSON.stringify(transition));
+    report(transition);
   }
 } catch (error) {
   // Provider errors can carry request details. Keep hosted logs to the reviewed
@@ -875,4 +878,12 @@ try {
     : `Unexpected ${type}${safeConnectionCodes.includes(error?.code) ? ' (' + error.code + ')' : ''}; inspect the durable transition before retrying.`;
   console.error(`${phase}: ${diagnostic}`);
   process.exitCode = 1;
+}
+
+function report(result) {
+  console.log(JSON.stringify(result));
+  if (result.outcome === 'projection-quota-deferred' && process.env.GITHUB_STEP_SUMMARY) {
+    appendFileSync(process.env.GITHUB_STEP_SUMMARY,
+      '\nCatalogue publication deferred by the daily candidate limit. The exact signed candidate remains queued for an owned slot after the UTC rollover.\n');
+  }
 }
