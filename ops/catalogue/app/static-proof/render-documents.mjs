@@ -6,6 +6,7 @@ import { spawnSync } from 'node:child_process';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { slugify } from '../../../../src/lib/utils/slug-format.mjs';
 import { isPublicContentAllowed } from '../../../../src/lib/utils/public-safety.mjs';
+import { migrationDigest } from '../../publication/reconcile-current-data.mjs';
 
 const canonical = 'https://www.verdict.games/';
 const assetPrefix = '/catalogue-runtime';
@@ -15,6 +16,10 @@ const uuid = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
 const runtime = /^_next\/static\/[a-zA-Z0-9_./%\[\]-]+\.(?:js|css|woff2?|ttf)$/;
 const hash = bytes => createHash('sha256').update(bytes).digest('hex');
 const maximumInputBytes = 8 * 1024 * 1024;
+const fullInputBytes = 80 * 1024 * 1024;
+const maximumCatalogueGames = 15_000;
+const checksum = /^[a-f0-9]{64}$/;
+const projectOrigin = 'https://vjzsvnaswronkctazarn.supabase.co';
 const root = fileURLToPath(new URL('../../../../', import.meta.url));
 const embeddedActivityCard = />(?:Recent Players|Playing Now|Last Steam observation)<\/span>\s*<span[^>]*>[\d,]+<\/span>/i;
 const serializedActivityField = /(?:\\)?"(?:currentPlayers|playersUpdatedAt)(?:\\)?"\s*:/;
@@ -74,6 +79,7 @@ export function generateStaticParams() { return catalogueRenderInput().${list}.m
 
 export function inspectRenderedDocuments(out, routes, maximumFiles = 256) {
   const hashes = {};
+  const requiredRuntime = new Set();
   for (const route of routes) {
     const name = route + '.html';
     const bytes = readFileSync(join(out, name));
@@ -84,6 +90,12 @@ export function inspectRenderedDocuments(out, routes, maximumFiles = 256) {
     if (route.startsWith('game/')) {
       assert.ok(!embeddedActivityCard.test(html) && !serializedActivityField.test(html) && !generatedActivityClaim.test(html),
         `Rendered game page embeds stale activity instead of fetching the observation: ${route}`);
+    }
+    const refs = [...html.matchAll(/(?:src|href)="((?:\/catalogue-runtime)?\/_next\/static\/[^"?]+)(?:\?[^"\s]*)?"/g)];
+    assert.ok(refs.length > 0, 'A rendered route is missing its public runtime');
+    for (const [, href] of refs) {
+      assert.ok(href.startsWith(assetPrefix + '/'), 'A rendered route references an unstaged or unroutable runtime asset');
+      requiredRuntime.add(decodeURIComponent(href.slice(assetPrefix.length + 1)));
     }
     hashes[name] = hash(bytes);
   }
@@ -99,15 +111,8 @@ export function inspectRenderedDocuments(out, routes, maximumFiles = 256) {
   }
   assert.ok(Object.keys(hashes).length > routes.length && Object.keys(hashes).length <= maximumFiles,
     'Rendered pages contain an unexpected runtime inventory');
-  for (const route of routes) {
-    const html = readFileSync(join(out, route + '.html'), 'utf8');
-    const refs = [...html.matchAll(/(?:src|href)="((?:\/catalogue-runtime)?\/_next\/static\/[^"?]+)(?:\?[^"\s]*)?"/g)];
-    assert.ok(refs.length > 0, 'A rendered route is missing its public runtime');
-    for (const [, href] of refs) {
-      assert.ok(href.startsWith(assetPrefix + '/') && Object.hasOwn(hashes, decodeURIComponent(href.slice(assetPrefix.length + 1))),
-        'A rendered route references an unstaged or unroutable runtime asset');
-    }
-  }
+  assert.ok([...requiredRuntime].every(name => Object.hasOwn(hashes, name)),
+    'A rendered route references an unstaged or unroutable runtime asset');
   return hashes;
 }
 
@@ -119,12 +124,47 @@ export function renderCatalogueDocuments(inputFile, directory, browser = process
   return renderDocuments(inputBytes, input, routes, directory, readBrowserAuth(browser));
 }
 
+export function validateSealedCatalogueInput(inputBytes, expectedInputSha256, { source, d1Receipt, projection }, now = Date.now()) {
+  assert.ok(inputBytes.length <= fullInputBytes && checksum.test(expectedInputSha256 ?? '') &&
+    hash(inputBytes) === expectedInputSha256, 'Full render input differs from its reviewed digest');
+  assert.ok(source?.kind === 'frozen-projection' && source.complete === true &&
+    Number.isSafeInteger(source.sealedAt) && source.sealedAt <= now && checksum.test(source.controlsSha256 ?? '') &&
+    checksum.test(source.projectionSha256 ?? '') && source.projectionSha256 === d1Receipt?.projectionDigest,
+  'Full catalogue rendering requires one sealed source and its corresponding D1 projection');
+  const input = JSON.parse(inputBytes.toString('utf8'));
+  assert.ok(Array.isArray(input.games) && Array.isArray(input.gameSlugs) &&
+    Array.isArray(input.developerSlugs) && input.developerSlugs.length === 0 &&
+    input.games.length > 0 && input.games.length <= maximumCatalogueGames && input.gameSlugs.length === input.games.length,
+  'Full render requires exactly one route for every eligible game');
+  const routes = validateRoutes(input);
+  const identities = input.games.map(({ id, slug }) => [id, slug]).sort();
+  assert.equal(migrationDigest(identities), d1Receipt.visibleIdentitySha256,
+    'Full rendered identity inventory differs from the certified D1 projection');
+  assert.ok(Array.isArray(projection?.games) && projection.games.length === input.games.length &&
+    migrationDigest(projection) === d1Receipt.projectionDigest, 'The supplied catalogue projection is outside the D1 receipt');
+  const byId = new Map(projection.games.map(game => [game.id, game]));
+  assert.equal(byId.size, projection.games.length, 'The certified projection contains duplicate game IDs');
+  assert.ok(input.games.every(game => byId.has(game.id) &&
+    migrationDigest(game) === migrationDigest(byId.get(game.id))),
+  'The rendered fields differ from the sealed game records');
+  return { input, routes };
+}
+
+export function renderSealedCatalogueDocuments(inputFile, directory, expectedInputSha256, evidence, browser = process.env) {
+  const inputBytes = readFileSync(inputFile);
+  const { input, routes } = validateSealedCatalogueInput(inputBytes, expectedInputSha256, evidence);
+  const auth = readBrowserAuth(browser);
+  assert.equal(new URL(auth.NEXT_PUBLIC_SUPABASE_URL).origin, projectOrigin, 'Full render requires the incumbent public Auth project');
+  return renderDocuments(inputBytes, input, routes, directory, auth,
+    { cpus: 4, timeout: 900_000, maximumFiles: routes.length + 256 });
+}
+
 // This entry point has no production credentials and cannot stage a release.
 export function renderCatalogueAudit(inputFile, directory) {
   const inputBytes = readFileSync(inputFile);
-  assert.ok(inputBytes.length <= 80 * 1024 * 1024, 'Audit input exceeds the local byte limit');
+  assert.ok(inputBytes.length <= fullInputBytes, 'Audit input exceeds the local byte limit');
   const input = JSON.parse(inputBytes.toString('utf8'));
-  assert.ok(input.games.length > 0 && input.games.length <= 15_000 && input.developerSlugs.length === 0 &&
+  assert.ok(input.games.length > 0 && input.games.length <= maximumCatalogueGames && input.developerSlugs.length === 0 &&
     input.gameSlugs.length === input.games.length, 'Audit requires one route per game');
   const routes = validateRoutes(input);
   return renderDocuments(inputBytes, input, routes, directory, {
@@ -175,9 +215,13 @@ export default { output: 'export', assetPrefix: '${assetPrefix}', images: { unop
 }
 
 if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url) {
-  const [input, directory] = process.argv.slice(2);
+  const [input, directory, mode, evidence, expectedInputSha256] = process.argv.slice(2);
   assert.ok(input && directory, 'Supply a validated public projection and a new render directory');
-  const result = renderCatalogueDocuments(input, directory);
+  assert.ok(!mode || mode === '--sealed-catalogue' && evidence && expectedInputSha256,
+    'Full rendering requires the reviewed source and D1 evidence file and input hash');
+  const result = mode
+    ? renderSealedCatalogueDocuments(input, directory, expectedInputSha256, JSON.parse(readFileSync(evidence, 'utf8')))
+    : renderCatalogueDocuments(input, directory);
   writeFileSync(join(directory, 'rendered-documents.json'), JSON.stringify(result, null, 2), { flag: 'wx' });
   console.log(JSON.stringify({ documents: result.routes.length, assets: Object.keys(result.hashes).length }));
 }
