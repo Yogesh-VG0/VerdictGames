@@ -3,11 +3,21 @@ import { describe, expect, it } from 'vitest';
 import type { RawgListType } from '@/lib/api';
 import { catalogueGameHref, selectCatalogueArtwork } from './artwork';
 import { EXPLORE_GENRES, EXPLORE_MAX_PAGE, EXPLORE_PLATFORMS, exploreFilterKey, exploreSortOptions, parseExploreFilters } from './explore-filters';
+import { CANONICAL_PLATFORMS } from './platform';
+import { readFileSync } from 'node:fs';
 
 const cases: RawgListType[] = ['best-of-year', 'popular-in-year', 'all-time', 'recent', 'genre'];
 const read = (params: Record<string, string>, year = 2026) => parseExploreFilters(key => params[key] ?? null, year);
 
 describe('Explore public filters', () => {
+  it('keeps the SQL validator aligned with the exact public platforms', () => {
+    const migration = readFileSync('supabase/migrations/20261208215500_bound_explore_catalogue_sorts.sql', 'utf8');
+    const allowed = migration.match(/p_platform NOT IN \(([^)]+)\)/)?.[1];
+    const platforms = [...(allowed ?? '').matchAll(/'([^']*)'/g)].map(match => match[1]);
+    expect(platforms.sort()).toEqual(['', ...CANONICAL_PLATFORMS].sort());
+    expect(exploreFilterKey(read({ platform: 'Nintendo Switch 2' })))
+      .not.toBe(exploreFilterKey(read({ platform: 'Nintendo Switch' })));
+  });
   it.each(cases)('parses all exposed sorts and platforms for %s', type => {
     const options = exploreSortOptions(type);
     expect(new Set(options.map(option => option.label)).size).toBe(options.length);

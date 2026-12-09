@@ -31,7 +31,9 @@ export async function GET(
 
   try {
     const publication = readPublicationProjection(request.headers);
+    const started = performance.now();
     const detail = await loadGameDetail({ slug, rawgId, publication });
+    const catalogue = performance.now();
 
     if (detail.status !== "ok") {
       return jsonNotFound("Game");
@@ -39,8 +41,10 @@ export async function GET(
 
     if (publication && !detail.publishedFields) return jsonUnavailable("Reserved detail projection is unavailable.");
     const edgeActivity = publication ? null : await readLatestPlayerActivity(detail.game);
+    const edge = performance.now();
     const game = edgeActivity ? { ...detail.game, ...edgeActivity } : detail.game;
     const sharedActivity = publication ? null : await readSharedPlayerObservation(game);
+    const timing = `catalogue;dur=${(catalogue - started).toFixed(1)}, edge_activity;dur=${(edge - catalogue).toFixed(1)}, shared_activity;dur=${(performance.now() - edge).toFixed(1)}`;
     const cacheControl = detail.refreshableFields || usesSharedPlayerObservation(game)
       ? "s-maxage=60" : GAME_DETAIL_API_CACHE_CONTROL;
     return NextResponse.json(
@@ -50,6 +54,7 @@ export async function GET(
         headers: {
           ...(edgeActivity || detail.publishedFields ? PRIVATE_RESPONSE_HEADERS : { "Cache-Control": cacheControl }),
           ...(publication && { "X-Verdict-Projection-Admission": "reserved" }),
+          "Server-Timing": timing,
           "X-Verdict-Requested-Slug": detail.requestedSlug,
           "X-Verdict-Canonical-Slug": detail.canonicalSlug,
           "X-Verdict-Resolved-Via": detail.resolvedVia,

@@ -16,6 +16,18 @@ import type { RawgListGameItem } from '@/lib/api';
 describe('Explore catalogue regressions', () => {
   afterEach(() => { vi.unstubAllGlobals(); vi.unstubAllEnvs(); });
   beforeEach(() => { state.rows = []; state.compact = null; state.upcoming.mockReset(); state.dates.mockReset(); });
+  it('corrects the exact Metroid preview before platform filtering, while keeping it a provider preview', async () => {
+    const preview = { id: 1019941, name: 'Metroid Ravenous', slug: 'metroid-ravenous', released: '2027-01-28',
+      tba: false, rating: 0, ratings_count: 0, tags: [], genres: [], platforms: [{ platform: { name: 'Nintendo Switch' } }], added: 1 };
+    state.upcoming.mockResolvedValue({ count: 1, results: [preview] });
+    const onSwitch2 = await loadExplore('best-of-year', 1, 20, 2026, 'action', 'default', 'Nintendo Switch 2');
+    expect(onSwitch2.items).toMatchObject([{ slug: preview.slug, platforms: ['Nintendo Switch 2'], metricSource: 'rawg' }]);
+    expect(onSwitch2.items[0].catalogueId).toBeUndefined();
+    expect((await loadExplore('best-of-year', 1, 20, 2026, 'action', 'default', 'Nintendo Switch')).items).toEqual([]);
+
+    state.upcoming.mockResolvedValue({ count: 1, results: [{ ...preview, id: 2, slug: 'metroid-ravenous-special-edition' }] });
+    expect((await loadExplore('best-of-year', 1, 20, 2026, 'action', 'default', 'Nintendo Switch 2')).items).toEqual([]);
+  });
   it('shows the reviewed Catalyst year and omits its obsolete provider date from the calendar', async () => {
     vi.stubEnv('TWITCH_CLIENT_ID', 'fixture');
     vi.stubEnv('TWITCH_CLIENT_SECRET', 'fixture');

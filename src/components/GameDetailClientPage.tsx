@@ -18,7 +18,7 @@ import {
   type SystemRequirementsData,
   type SteamReviewsData,
 } from "@/lib/api";
-import SteamReviews from "@/components/SteamReviews";
+import dynamic from "next/dynamic";
 import SteamObservationTime from "@/components/SteamObservationTime";
 import type { SteamNewsArticle, SteamAchievementItem } from "@/lib/api";
 import type { Game, PaginatedResponse, Review } from "@/lib/types";
@@ -67,6 +67,8 @@ interface GameDetailClientPageProps {
   initialEditorialReviews?: EditorialReview[];
   initialSteamReviewsData?: SteamReviewsData;
 }
+
+const SteamReviews = dynamic(() => import('@/components/SteamReviews'));
 
 /** Visual stat bar component */
 function StatBar({ value, max, label, color }: { value: number; max: number; label: string; color: string }) {
@@ -148,8 +150,11 @@ export default function GameDetailClientPage({
   const shareRef = useRef<HTMLDivElement>(null);
   const relatedSection = useRef<HTMLDivElement>(null);
   const [relatedSlug, setRelatedSlug] = useState<string | null>(null);
+  const [secondarySlug, setSecondarySlug] = useState<string | null>(null);
+  const loadSecondary = secondarySlug === slug;
 
   useLayoutEffect(() => {
+    if (performance.getEntriesByType('navigation').some(entry => (entry as PerformanceNavigationTiming).type === 'back_forward')) return;
     window.scrollTo({ top: 0, left: 0, behavior: "auto" });
 
     const frameId = window.requestAnimationFrame(() => {
@@ -158,6 +163,27 @@ export default function GameDetailClientPage({
 
     return () => window.cancelAnimationFrame(frameId);
   }, [slug]);
+
+  useEffect(() => {
+    if (initialGame.isPreview) return;
+    let start: number | undefined;
+    let fallback: number | undefined;
+    const afterLoad = () => {
+      if (start !== undefined) return;
+      start = window.requestAnimationFrame(() => setSecondarySlug(slug));
+    };
+    if (document.readyState === 'complete') afterLoad();
+    else {
+      window.addEventListener('load', afterLoad, { once: true });
+      // A slow or unavailable subresource must not hide reviews or news.
+      fallback = window.setTimeout(afterLoad, 1500);
+    }
+    return () => {
+      window.removeEventListener('load', afterLoad);
+      if (start !== undefined) window.cancelAnimationFrame(start);
+      if (fallback !== undefined) window.clearTimeout(fallback);
+    };
+  }, [initialGame.isPreview, slug]);
 
   // Close share dropdown on outside click or Escape
   useEffect(() => {
@@ -180,7 +206,7 @@ export default function GameDetailClientPage({
 
   const { data: game, isLoading, isRefetchError, refetch: refetchGame } = useQuery({
     queryKey: ["game", slug, rawgId ?? null],
-    queryFn: ({ signal }) => refreshGameDetail(initialGame, rawgId ?? undefined, signal),
+    queryFn: ({ signal }) => refreshGameDetail(initialGame, undefined, signal),
     initialData: initialGame,
     initialDataUpdatedAt: refreshInitialGame ? 0 : undefined,
     refetchOnMount: query => {
@@ -197,7 +223,7 @@ export default function GameDetailClientPage({
   const publicReviews = useQuery({
     queryKey: ["publicGameReviews", slug],
     queryFn: ({ signal }) => getGameReviews(slug, { sort: "helpful", publicOnly: true, signal }),
-    enabled: !!game && !initialGame.isPreview,
+    enabled: !!game && loadSecondary && !initialGame.isPreview,
     initialData: initialReviewsData,
     staleTime: 60 * 1000,
     retry: false,
@@ -210,7 +236,7 @@ export default function GameDetailClientPage({
     retry: false,
   });
   const reviewsData = privateReviews.data ?? publicReviews.data;
-  const isReviewsLoading = publicReviews.isLoading;
+  const isReviewsLoading = publicReviews.isLoading || (!loadSecondary && !initialReviewsData);
 
   useEffect(() => {
     const section = relatedSection.current;
@@ -242,7 +268,7 @@ export default function GameDetailClientPage({
   const newsQuery = useQuery({
     queryKey: ["gameNews", slug],
     queryFn: ({ signal }) => getGameNews(slug, 5, signal),
-    enabled: !!game && !initialGame.isPreview,
+    enabled: !!game && loadSecondary && !initialGame.isPreview,
     initialData: initialNewsData,
     staleTime: 10 * 60 * 1000,
     retry: false,
@@ -252,7 +278,7 @@ export default function GameDetailClientPage({
   const achievementsQuery = useQuery({
     queryKey: ["gameAchievements", slug],
     queryFn: ({ signal }) => getGameAchievements(slug, 50, signal),
-    enabled: !!game && !initialGame.isPreview,
+    enabled: !!game && loadSecondary && !initialGame.isPreview,
     initialData: initialAchievementsData,
     staleTime: 10 * 60 * 1000,
     retry: false,
@@ -263,7 +289,7 @@ export default function GameDetailClientPage({
   const { data: sysReqData, isLoading: isSystemRequirementsLoading, isError: hasSystemRequirementsError, refetch: refetchSystemRequirements } = useQuery({
     queryKey: ["systemRequirements", slug],
     queryFn: ({ signal }) => getSystemRequirements(slug, signal),
-    enabled: !!game && !initialGame.isPreview && !!game.platforms?.includes("PC"),
+    enabled: !!game && loadSecondary && !initialGame.isPreview && !!game.platforms?.includes("PC"),
     initialData: initialSystemRequirements,
     staleTime: 60 * 60 * 1000,
     retry: false,
@@ -272,7 +298,7 @@ export default function GameDetailClientPage({
   const editorialQuery = useQuery({
     queryKey: ["editorialReviews", slug],
     queryFn: ({ signal }) => getEditorialReviews(slug, signal),
-    enabled: !!game && !initialGame.isPreview,
+    enabled: !!game && loadSecondary && !initialGame.isPreview,
     initialData: initialEditorialReviews,
     staleTime: 60 * 60 * 1000,
     retry: false,
@@ -1020,7 +1046,7 @@ export default function GameDetailClientPage({
                 {/* Fallback link to Steam */}
                 {hasSystemRequirementsError && !sysReqData &&
                   <PanelRetry label="System requirements" retry={() => void refetchSystemRequirements()} />}
-                {!isSystemRequirementsLoading && !hasSystemRequirementsError && !sysReqData?.requirements?.pc && game.platforms.includes("PC") && game.steamAppId && game.steamUrl && (
+                {loadSecondary && !isSystemRequirementsLoading && !hasSystemRequirementsError && !sysReqData?.requirements?.pc && game.platforms.includes("PC") && game.steamAppId && game.steamUrl && (
                   <a
                     href={`${game.steamUrl}#sysreq_content`}
                     target="_blank"
@@ -1530,7 +1556,7 @@ export default function GameDetailClientPage({
                       {' out of '}{steamReviewSummary.total.toLocaleString()} reviews from Steam purchasers across all languages
                     </p>
                   )}
-                  <SteamReviews slug={slug} initialData={initialSteamReviewsData} />
+                  {(loadSecondary || initialSteamReviewsData) && <SteamReviews slug={slug} initialData={initialSteamReviewsData} />}
                 </section>
               </FadeInSection>
             )}

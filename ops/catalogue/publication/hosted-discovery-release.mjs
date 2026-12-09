@@ -40,12 +40,17 @@ function publicNewIdentity(proposal, now) {
   const { rawg_id, igdb_id, steam_app_id, slug, title, header_image, release_date, developer, is_free } = record;
   const igdb = rawg_id === null && Number.isSafeInteger(igdb_id) && igdb_id > 0;
   const rawg = igdb_id == null && Number.isSafeInteger(rawg_id) && rawg_id > 0;
+  const consoleStore = igdb && steam_app_id === null ? record.console_store : null;
+  const console = consoleStore?.provider === 'nintendo' && /^700100\d{8}$/.test(consoleStore.id ?? '') &&
+    /^https:\/\/www\.nintendo\.com\/us\/store\/products\/[a-z0-9-]+\/$/.test(consoleStore.url ?? '') &&
+    record.steam_url === null && consoleStore.releaseDate === release_date && record.platforms?.length === 1 &&
+    ['Nintendo Switch', 'Nintendo Switch 2'].includes(consoleStore.platform) && record.platforms[0] === consoleStore.platform;
   assert.ok(now >= Date.parse(published) && sha.test(digest) &&
-    (rawg || igdb) && Number.isSafeInteger(steam_app_id) && steam_app_id > 0 &&
+    (rawg || igdb) && (console || Number.isSafeInteger(steam_app_id) && steam_app_id > 0 && !record.console_store) &&
     typeof title === 'string' && title.length <= 160 && slug === slugify(title) && slug &&
     typeof developer === 'string' && isPublicContentAllowed(record), 'Discovery identity evidence is invalid');
   assert.deepEqual(mappings, [[igdb ? 'igdb' : 'rawg', String(igdb ? igdb_id : rawg_id)],
-    ['steam', String(steam_app_id)]], 'Discovery mappings do not agree');
+    console ? ['nintendo', consoleStore.id] : ['steam', String(steam_app_id)]], 'Discovery mappings do not agree');
   assert.ok(header_image === null || header_image === '' ||
     typeof header_image === 'string' && header_image.startsWith('https://'), 'Discovery artwork evidence is invalid');
   if (now - Date.parse(published) >= day) return { reason: 'expired-proposal' };
@@ -53,7 +58,8 @@ function publicNewIdentity(proposal, now) {
   if (!header_image) return { reason: 'missing-artwork' };
   if (igdb && !igdbDiscoveryHero.test(header_image)) return { reason: 'invalid-igdb-hero' };
   if (igdb && !igdbCover.test(record.cover_image ?? '')) return { reason: 'invalid-igdb-cover' };
-  const identifier = igdb ? `v2:igdb:${igdb_id}:${steam_app_id}` : `v1:${rawg_id}:${steam_app_id}`;
+  const identifier = console ? `v3:nintendo:${igdb_id}:${consoleStore.id}` :
+    igdb ? `v2:igdb:${igdb_id}:${steam_app_id}` : `v1:${rawg_id}:${steam_app_id}`;
   const hex = createHash('sha256').update('verdictgames:discovery:' + identifier).digest('hex');
   const id = `${hex.slice(0, 8)}-${hex.slice(8, 12)}-8${hex.slice(13, 16)}-8${hex.slice(17,20)}-${hex.slice(20, 32)}`;
   const provisional = !release_date || release_date > published.slice(0, 10);
@@ -62,7 +68,7 @@ function publicNewIdentity(proposal, now) {
   const monetization = is_free === true ? 'Free' : is_free === false ? 'Paid' : 'Unknown';
   return { game: { ...record, id, igdb_id: igdb ? igdb_id : null,
     cover_image: igdb || isSteamPortraitArtwork(record.cover_image, steam_app_id) ? record.cover_image : header_image, header_image,
-    steam_url: `https://store.steampowered.com/app/${steam_app_id}/`, created_at: published, updated_at: published,
+    steam_url: console ? null : `https://store.steampowered.com/app/${steam_app_id}/`, created_at: published, updated_at: published,
     screenshots: [], pros: [], cons: [], score: 0, review_count: 0, verdict_score: null, is_provisional: provisional,
     verdict_label: provisional ? 'COMING SOON' : 'NOT YET RATED', release_status: provisional ? 'upcoming' : 'released', monetization },
   runId: proposal.id, proposalDigest: digest, ...(igdb && { provider: 'igdb' }) };
