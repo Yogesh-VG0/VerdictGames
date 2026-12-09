@@ -6,7 +6,7 @@ import { DatabaseSync } from "node:sqlite";
 import { pathToFileURL } from "node:url";
 import { setTimeout as pause } from "node:timers/promises";
 import {
-  assertClosingRowBudget, censusLimit, indexCatalogueBaseline, readCatalogueVersionBinding,
+  assertCatalogueCaptureVisibility, assertClosingRowBudget, censusLimit, indexCatalogueBaseline, readCatalogueVersionBinding,
   readCatalogueVersionPage, reconstructCataloguePage, versionedDatasets,
 } from "./catalogue-row-versions.mjs";
 import { openCampaignJournal } from "./public-capture-campaign.mjs";
@@ -92,7 +92,7 @@ async function runPilot(sql, approval, key, directory, metricsKey) {
     const started = performance.now();
     const page = await readRestricted(sql, async tx => ({
       binding: await readCatalogueVersionBinding(tx),
-      rows: await readCatalogueVersionPage(tx, "games", { census, limit: 25 }),
+      rows: await readCatalogueVersionPage(tx, "games", { census, limit: 25, pilot: true }),
     }));
     evidence.push({ census, rows: page.rows.length, bytes: Buffer.byteLength(JSON.stringify(page.rows)),
       elapsedMs: Math.round(performance.now() - started), binding: page.binding });
@@ -106,6 +106,7 @@ async function runPilot(sql, approval, key, directory, metricsKey) {
 }
 
 async function runBaseline(sql, approval, directory, key, metricsKey, lane) {
+  requirePilot(directory, key, approval);
   assert.ok(["first", "second"].includes(lane) && Number.isInteger(approval.maxPages) &&
     approval.maxPages > 0 && approval.maxPages <= 24, "Invalid bounded baseline read");
   const store = journal(directory, key, approval, lane);
@@ -120,8 +121,11 @@ async function runBaseline(sql, approval, directory, key, metricsKey, lane) {
     next = await pace(next, observer, expires);
     const dataset = datasets[state.dataset];
     const cursor = state.cursor;
-    const page = await readRestricted(sql, async tx => ({ dataset, cursor, binding: await readCatalogueVersionBinding(tx),
-      rows: await readCatalogueVersionPage(tx, dataset, { cursor }) }));
+    const page = await readRestricted(sql, async tx => {
+      await assertCatalogueCaptureVisibility(tx);
+      return { dataset, cursor, binding: await readCatalogueVersionBinding(tx),
+        rows: await readCatalogueVersionPage(tx, dataset, { cursor }) };
+    });
     state.bytes += Buffer.byteLength(JSON.stringify(page));
     assert.ok(state.bytes <= maxBytes, "Baseline evidence byte budget exceeded");
     state.pages.push(page);
@@ -136,10 +140,20 @@ async function runBaseline(sql, approval, directory, key, metricsKey, lane) {
   console.log(JSON.stringify({ lane, pages: state.pages.length, complete: state.dataset === datasets.length }));
 }
 
+function requirePilot(directory, key, approval) {
+  const pilot = journal(directory, key, approval, "pilot").load();
+  assert.ok(pilot?.state === "measured" && pilot.publishable === false &&
+    migrationDigest(pilot) === approval.pilotReceiptSha256, "Expected the exact reviewed hosted pilot receipt");
+}
+
 async function readClosingLane(sql, lease, state, observer, expires, aliases) {
   const readStartedAt = new Date().toISOString();
   const readId = randomUUID();
-  const closing = await withinSnapshot(sql, lease, readCatalogueVersionBinding);
+  const closing = await withinSnapshot(sql, lease, async tx => {
+    await assertCatalogueCaptureVisibility(tx);
+    return readCatalogueVersionBinding(tx);
+  });
+  assert.ok(closing.role === role && closing.restricted === true, "Closing lease used a different source role");
   const data = {};
   let bytes = 0;
   let next = 0;
@@ -176,6 +190,7 @@ async function readClosingLane(sql, lease, state, observer, expires, aliases) {
 }
 
 async function closeCatalogue(sql, approval, directory, key, metricsKey, leasePath, aliasPath) {
+  requirePilot(directory, key, approval);
   const expires = validateApproval(approval, "close");
   const lease = pinnedFile(leasePath, approval.leaseSha256);
   validateLease(lease);

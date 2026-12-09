@@ -41,7 +41,7 @@ export function mayReuseCatalogueVersion(cached, current, before, closing) {
   const end = clock(closing);
   assert.ok(end.xmax >= start.xmax && end.xmax - start.xmin <= maxReplayXids, "Source replay horizon exceeded");
   const version = BigInt(current.version);
-  if (version < 3n) return version === 2n;
+  if (version < 3n) return false;
   const offset = (version - start.xmin % xidModulus + xidModulus) % xidModulus;
   return start.xmin + offset >= end.xmax;
 }
@@ -53,6 +53,8 @@ export async function readCatalogueVersionBinding(tx) {
     pg_snapshot_xmax(pg_current_snapshot())::text AS xmax,
     pg_postmaster_start_time()::text AS started,
     pg_is_in_recovery() AS standby, current_user::text AS role,
+    (SELECT NOT (rolsuper OR rolbypassrls OR rolcreaterole OR rolcreatedb OR rolreplication)
+      FROM pg_roles WHERE rolname=current_user) AS restricted,
     current_database() AS database, current_setting('server_version_num') AS server_version,
     current_setting('row_security') AS row_security,
     (SELECT oid::text FROM pg_database WHERE datname=current_database()) AS database_oid`;
@@ -76,10 +78,26 @@ export async function readCatalogueVersionBinding(tx) {
     row.relpersistence === "p" && row.file && !row.relhassubclass && !row.relhasrules),
   "Versioned capture requires plain permanent, non-inherited source relations");
   const { xmin, xmax, ...instance } = snapshot;
-  return { identitySha256: migrationDigest({ instance, relations }), xmin, xmax };
+  return { identitySha256: migrationDigest({ instance, relations }), xmin, xmax,
+    role: snapshot.role, restricted: snapshot.restricted };
 }
 
-export async function readCatalogueVersionPage(tx, dataset, { cursor = null, ids, census = false, limit } = {}) {
+export async function assertCatalogueCaptureVisibility(tx) {
+  const relationNames = Object.values(versionedDatasets).map(spec => spec.table);
+  const [result] = await tx`SELECT count(*)::int AS covered FROM pg_policy incumbent
+    JOIN pg_class c ON c.oid=incumbent.polrelid JOIN pg_namespace n ON n.oid=c.relnamespace
+    WHERE n.nspname || '.' || c.relname IN ${tx(relationNames)}
+      AND incumbent.polname='scoped_public_catalogue_read'
+      AND NOT incumbent.polpermissive AND incumbent.polcmd='r'
+      AND (SELECT oid FROM pg_roles WHERE rolname='anon')=ANY(incumbent.polroles)
+      AND row_security_active(c.oid)
+      AND EXISTS (SELECT 1 FROM pg_policy capture WHERE capture.polrelid=c.oid AND NOT capture.polpermissive
+        AND capture.polcmd='r' AND capture.polqual::text=incumbent.polqual::text
+        AND ((SELECT oid FROM pg_roles WHERE rolname=current_user)=ANY(capture.polroles)))`;
+  assert.equal(result?.covered, relationNames.length, "Restricted reader must preserve the incumbent source visibility policies");
+}
+
+export async function readCatalogueVersionPage(tx, dataset, { cursor = null, ids, census = false, limit, pilot = false } = {}) {
   const spec = versionedDatasets[dataset];
   assert.ok(spec && (cursor === null || uuid.test(cursor)) &&
     (!ids || !census && cursor === null && ids.length > 0 && ids.length <= cataloguePageSizes[dataset] &&
@@ -94,8 +112,10 @@ export async function readCatalogueVersionPage(tx, dataset, { cursor = null, ids
   const values = ids ?? (cursor === null ? [] : [cursor]);
   const bound = ids ? " AND t.id IN (" + ids.map((_, i) => "$" + (i + 1) + "::uuid").join(",") + ")"
     : cursor === null ? "" : " AND t.id > $1::uuid";
+  assert.ok(!pilot || dataset === "games" && size <= 25 && cursor === null && !ids, "Invalid pilot page");
+  const filter = pilot ? "t.is_adult IS NOT TRUE" : spec.where ?? "true";
   const rows = await tx.unsafe("SELECT t.id::text AS id,t.tableoid::text AS relation,t.ctid::text AS tuple,t.xmin::text AS version" +
-    payload + " FROM " + spec.table + " t" + lateral + " WHERE " + (spec.where ?? "true") + bound +
+    payload + " FROM " + spec.table + " t" + lateral + " WHERE " + filter + bound +
     " ORDER BY t.id LIMIT " + size, values);
   return validateVersionPage(rows, { cursor, size, census });
 }
