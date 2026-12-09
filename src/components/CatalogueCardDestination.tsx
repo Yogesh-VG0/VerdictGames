@@ -13,5 +13,10 @@ export default function CatalogueCardDestination({ href, className, prefetch = f
       {children}<span className="sr-only"> Open official page in a new tab</span>
     </a>;
   }
+  // Certified game documents are served as HTML. A Next.js flight request
+  // to this URL can receive HTML and trigger a second, document request.
+  if (/^\/game\/[a-z0-9-]{1,100}$/.test(href)) {
+    return <a href={href} className={className}>{children}</a>;
+  }
   return <Link href={href} className={className} prefetch={prefetch}>{children}</Link>;
 }

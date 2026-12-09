@@ -3,7 +3,7 @@
 import { preferredScrollBehavior } from '@/lib/utils/motion';
 import { useState, useMemo, useRef, useEffect, useCallback } from "react";
 import { motion, AnimatePresence } from "framer-motion";
-import Link from "next/link";
+import CatalogueCardDestination from "@/components/CatalogueCardDestination";
 import FadeInSection from "@/components/FadeInSection";
 import SectionHeader from "@/components/SectionHeader";
 import { OrientedCardImage } from "@/components/CatalogueCardArtwork";
@@ -472,7 +472,7 @@ export default function CalendarClientPage({ initialMonth, initialMonthData, tod
                               const status = getCalendarStatus(game, today);
                               const contextBadge = getCalendarContextBadge(game);
                               const contextNote = getCalendarContextNote(game);
-                              const primaryHref = game.calendarHasDetailPage && game.slug ? `/game/${game.slug}${game.rawgId ? `?rawgId=${game.rawgId}` : ""}` : game.calendarUrl;
+                              const primaryHref = game.calendarHasDetailPage && game.slug ? `/game/${game.slug}` : game.calendarUrl;
                               const primaryIsExternal = !game.calendarHasDetailPage && Boolean(game.calendarUrl);
                               const externalHref = game.calendarHasDetailPage ? game.calendarUrl : null;
                               const rowClassName = "flex flex-wrap items-center gap-2 px-3 py-3.5 sm:flex-nowrap sm:gap-4 sm:px-4";
@@ -558,15 +558,12 @@ export default function CalendarClientPage({ initialMonth, initialMonthData, tod
                               return (
                                 <div key={game.id} className={rowClassName}>
                                   {primaryHref ? (
-                                    <Link
+                                    <CatalogueCardDestination
                                       href={primaryHref}
-                                      target={primaryIsExternal ? "_blank" : undefined}
-                                      rel={primaryIsExternal ? "noreferrer" : undefined}
-                                      prefetch={primaryIsExternal ? undefined : false}
                                       className={mainContentClassName}
                                     >
                                       {rowContent}
-                                    </Link>
+                                    </CatalogueCardDestination>
                                   ) : (
                                     <div className={mainContentClassName}>
                                       {rowContent}

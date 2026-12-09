@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState, useSyncExternalStore, type PointerEvent } from "react";
-import Link from "next/link";
+import CatalogueCardDestination from "@/components/CatalogueCardDestination";
 import { motion, useSpring, useTransform } from "framer-motion";
 import { ArrowRight, ChevronLeft, ChevronRight, Pause, Play } from "lucide-react";
 import HeroImage from "@/components/ui/HeroImage";
@@ -235,10 +235,10 @@ export default function HeroCarousel({ games, interval = 7000 }: { games: Spotli
               <PlatformMarks platforms={game.platforms} size={17} className="sm:rounded-md sm:border sm:border-border sm:px-2 sm:py-1.5" />
             </div>
             <div className="mt-1 flex flex-wrap items-center gap-2">
-              <Link href={`/game/${game.slug}`} prefetch={false}
+              <CatalogueCardDestination href={`/game/${game.slug}`}
                 className="inline-flex min-h-11 items-center gap-2.5 rounded-lg bg-[#7444bd] px-4 text-sm font-semibold text-white hover:bg-[#6236a5] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent">
                 {showVerdict ? 'Read verdict' : 'View game'}<ArrowRight size={16} aria-hidden="true" />
-              </Link>
+              </CatalogueCardDestination>
               {game.trailerUrl && <a href={game.trailerUrl} target="_blank" rel="noopener noreferrer"
                 className="inline-flex min-h-11 items-center gap-2 rounded-lg px-3 text-sm font-semibold text-foreground hover:bg-surface-2 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent">
                 <Play size={15} aria-hidden="true" /> Trailer

@@ -38,3 +38,15 @@ export function igdbHeroImageLoader({ src, width }: ImageLoaderProps): string {
   url.pathname = url.pathname.replace(/\/t_[a-z0-9_]+\//i, `/t_${variant}/`).replace(/\.(jpg|png|webp)$/i, '.webp');
   return url.href;
 }
+
+const cloudinaryHero = /^https:\/\/res\.cloudinary\.com\/[^/]+\/image\/upload\/c_fill,g_auto,h_1080,w_1920\/f_auto,q_auto:good\/v\d+\/verdict-games\//;
+
+export function isCloudinaryHeroArtwork(src: string): boolean {
+  return cloudinaryHero.test(src);
+}
+
+export function cloudinaryHeroImageLoader({ src, width }: ImageLoaderProps): string {
+  if (!isCloudinaryHeroArtwork(src)) return src;
+  const targetWidth = width <= 828 ? 832 : width <= 1280 ? 1280 : 1920;
+  return src.replace('c_fill,g_auto,h_1080,w_1920', `c_fill,g_auto,h_${targetWidth * 9 / 16},w_${targetWidth}`);
+}
