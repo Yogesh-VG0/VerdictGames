@@ -88,8 +88,9 @@ async function run(env, allowPreparation = true) {
     workerToken: mode === "apply" ? env.CATALOGUE_PUBLISHER_WORKER_WRITE_TOKEN?.trim() : undefined, workerReadToken: readToken,
     ledgerReadToken: readToken });
   const quota = () => readPublicationQuota({ ...config, analyticsToken: readToken, billingToken: readToken });
-  const scheduled = mode === 'apply' && allowPreparation &&
+  const hostedSchedule = mode === 'apply' &&
     env.GITHUB_WORKFLOW === 'Scheduled maintenance' && env.GITHUB_ACTOR_ID === env.CATALOGUE_EXTERNAL_CRON_ACTOR_ID;
+  const scheduled = hostedSchedule && allowPreparation;
   const renewalOnly = Boolean(env.CATALOGUE_RENEWAL_SLOT);
   if (renewalOnly) {
     assert.ok(mode === 'apply' && env.GITHUB_WORKFLOW === 'Scheduled maintenance' &&
@@ -429,7 +430,7 @@ async function run(env, allowPreparation = true) {
             await readPublicationProjectionCapacity(env.CATALOGUE_PUBLICATION_PROJECTION_ORIGIN,
               env.CATALOGUE_PUBLICATION_PROJECTION_PROOF).catch(() => false);
           const booked = protectedProjection && await protectedProjection();
-          if (booked === 'daily-limit' && scheduled && beforeClaim) return booked;
+          if (booked === 'daily-limit' && hostedSchedule && beforeClaim) return booked;
           assert.equal(booked, true, 'Protected projection reservation is unavailable before promotion');
           const projected = await readCertifiedComparison({ ...compareTarget, certificate: active.generation,
             headers: projectionHeaders(active.generation) });
