@@ -2,7 +2,7 @@
 
 import Link from 'next/link';
 import type { ReactNode } from 'react';
-import { useAuth } from '@/hooks/useAuth';
+import { useAuthUser } from '@/hooks/useAuth';
 
 export default function CatalogueCardDestination({ href, className, prefetch = false, children }: {
   href?: string | null;
@@ -10,7 +10,7 @@ export default function CatalogueCardDestination({ href, className, prefetch = f
   prefetch?: boolean;
   children: ReactNode;
 }) {
-  const { user } = useAuth();
+  const user = useAuthUser();
   if (!href) return <div className={className}>{children}</div>;
   if (href.startsWith('https://')) {
     return <a href={href} className={className} target="_blank" rel="noopener noreferrer">
