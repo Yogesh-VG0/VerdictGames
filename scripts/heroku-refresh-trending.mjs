@@ -16,7 +16,7 @@
 import { startRun, finishRun, acquireLock, releaseLock, checkMinInterval, isInfrastructureDbError } from './lib/scheduler-logger.mjs';
 import { connectDb, closeDb } from './lib/db-connect.mjs';
 import { groupSteamPlayerRows } from './lib/steam-player-groups.mjs';
-import { applySteamObservations, observedSteamPlayers, readLegacySteamPlayerBatch, readSteamPlayerBatch } from './lib/steam-player-batch.mjs';
+import { applySteamObservations, observedSteamPlayers, readLegacySteamPlayerBatch, readSteamPlayerBatch, withSteamObservationWriter } from './lib/steam-player-batch.mjs';
 
 // Load .env for local development; hosted schedulers inject environment variables.
 try {
@@ -41,7 +41,7 @@ const EDGE_PLAYER_WRITER = process.env.CATALOGUE_EDGE_PLAYER_WRITER === "true";
 const JOB_NAME = PLAYERS_ONLY ? "refresh-player-counts" : "refresh-trending";
 const LOCK_NAME = "refresh-trending";
 const mirror = process.env.CATALOGUE_PLAYER_MIRROR_ENABLED === "true" && !EDGE_PLAYER_WRITER;
-const sql = connectDb(JOB_NAME, { applicationName: mirror ? "verdict-steam-observation-writer" : undefined });
+const sql = connectDb(JOB_NAME);
 const IGDB_BASE = "https://api.igdb.com/v4";
 const TWITCH_TOKEN_URL = "https://id.twitch.tv/oauth2/token";
 const STEAM_API = "https://api.steampowered.com/ISteamUserStats/GetNumberOfCurrentPlayers/v1";
@@ -141,7 +141,7 @@ async function applyPlayerCountUpdates(updates, timestamp) {
     if (!update?.id || !Number.isFinite(players)) continue;
     const safeCount = Math.max(0, Math.trunc(players));
     try {
-      const result = await sql`
+      const result = await withSteamObservationWriter(sql, mirror, tx => tx`
         UPDATE games AS g
         SET current_players = ${safeCount},
             players_updated_at = ${timestamp},
@@ -155,7 +155,7 @@ async function applyPlayerCountUpdates(updates, timestamp) {
             ), 0) ELSE 0 END
         WHERE g.id = ${update.id} AND g.steam_app_id = ${update.appId}
           AND (g.players_updated_at IS NULL OR g.players_updated_at < ${timestamp}::timestamptz)
-      `;
+      `);
       applied += Number(result.count ?? 0);
     } catch (err) {
       if (isInfrastructureDbError(err)) throw err;
@@ -247,7 +247,10 @@ for (let i = 0; i < steamGroups.length; i += 10) {
 }
 
 playerCursor = cursor;
-const applied = USE_BATCHED_OBSERVATIONS ? await applySteamObservations(sql, pendingPlayerUpdates, now) : null;
+const applied = USE_BATCHED_OBSERVATIONS
+  ? await withSteamObservationWriter(sql, mirror && pendingPlayerUpdates.length > 0,
+    tx => applySteamObservations(tx, pendingPlayerUpdates, now))
+  : null;
 const playerUpdates = applied === null ? await applyPlayerCountUpdates(pendingPlayerUpdates, now) : applied.length;
 console.log(`  Updated ${playerUpdates} player counts`);
 if (steamGames.length > 0 && playerUpdates === 0) {
