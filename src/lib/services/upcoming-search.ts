@@ -10,6 +10,7 @@ import {boundedHomepageRead} from './homepage-budget';
 import {coalesceCatalogueRead} from '@/lib/db/cached-catalogue';
 import {compareUpcomingTiming,resolveReleaseTiming} from '@/lib/utils/release-timing';
 import {matchReviewedPendingCatalogueRelease} from './reviewed-catalogue-releases';
+import {metroidRavenousRelease} from '@/lib/utils/reviewed-nintendo-release.mjs';
 
 export function upcomingCard(item:RawgListGameItem):Game {
   const today=new Date().toISOString().slice(0,10);
@@ -41,7 +42,12 @@ function matches(game:Game,state:SearchGamesState) {
 }
 
 export function mergeUpcomingCards(local:Game[],discovered:Game[],state:SearchGamesState):Game[] {
-  const byId=new Map(discovered.map(game=>[game.id,game]));
+  const reviewedRelease=metroidRavenousRelease;
+  const matchesReviewedRelease=(game:Game)=>game.slug===reviewedRelease.slug && game.title===reviewedRelease.title &&
+    game.releaseDate===reviewedRelease.releaseDate && game.platforms.includes(reviewedRelease.platform);
+  const hasCanonicalRelease=local.some(game=>!game.isPreview && game.releaseStatus==='upcoming' && matchesReviewedRelease(game));
+  const byId=new Map(discovered.filter(game=>!(hasCanonicalRelease && game.isPreview &&
+    game.rawgId===reviewedRelease.previewRawgId && matchesReviewedRelease(game))).map(game=>[game.id,game]));
   for(const game of local){
     const provider=byId.get(game.id);
     const reviewed=matchReviewedPendingCatalogueRelease({slug:game.slug,rawg_id:game.rawgId??null,release_status:game.releaseStatus??null});

@@ -100,6 +100,7 @@ export default function HomepageClientSections({
               {DISCOVER_TABS.map((tab) => (
                 <button
                   key={tab.value}
+                  aria-pressed={discoverTab === tab.value}
                   onClick={() => setDiscoverTab(tab.value)}
                   className={cn(
                     "px-4 py-2 rounded-xl text-sm font-medium transition-all whitespace-nowrap flex items-center gap-2",

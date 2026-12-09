@@ -35,7 +35,8 @@ export default function Footer() {
                 <li><Link href="/search?platform=PC" prefetch={false} className="hover:text-accent transition-colors">PC</Link></li>
                 <li><Link href="/search?platform=PlayStation+5" prefetch={false} className="hover:text-accent transition-colors">PlayStation 5</Link></li>
                 <li><Link href="/search?platform=Xbox+Series+X%7CS" prefetch={false} className="hover:text-accent transition-colors">Xbox Series X|S</Link></li>
-                <li><Link href="/search?platform=Nintendo+Switch" prefetch={false} className="hover:text-accent transition-colors">Nintendo Switch</Link></li>
+                <li><Link href="/search?platform=Nintendo+Switch" prefetch={false} className="hover:text-accent transition-colors">Nintendo Switch family</Link></li>
+                <li><Link href="/search?platform=Nintendo+Switch+2" prefetch={false} className="hover:text-accent transition-colors">Nintendo Switch 2</Link></li>
                 <li><Link href="/search?platform=Android" prefetch={false} className="hover:text-accent transition-colors">Android</Link></li>
               </ul>
             </div>

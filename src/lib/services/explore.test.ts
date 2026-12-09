@@ -25,6 +25,12 @@ describe('Explore catalogue regressions', () => {
     expect(onSwitch2.items[0].catalogueId).toBeUndefined();
     expect((await loadExplore('best-of-year', 1, 20, 2026, 'action', 'default', 'Nintendo Switch')).items).toEqual([]);
 
+    state.rows = [{ id: 'canonical-metroid', rawg_id: null, steam_app_id: null, igdb_id: 408719,
+      slug: preview.slug, title: preview.name, release_date: preview.released, release_status: 'upcoming',
+      platforms: ['Nintendo Switch 2'], tags: [], genres: [] }];
+    expect((await loadExplore('best-of-year', 1, 20, 2026, 'action', 'default', 'Nintendo Switch 2')).items)
+      .toMatchObject([{ catalogueId: 'canonical-metroid', slug: preview.slug, rawgId: preview.id }]);
+
     state.upcoming.mockResolvedValue({ count: 1, results: [{ ...preview, id: 2, slug: 'metroid-ravenous-special-edition' }] });
     expect((await loadExplore('best-of-year', 1, 20, 2026, 'action', 'default', 'Nintendo Switch 2')).items).toEqual([]);
   });

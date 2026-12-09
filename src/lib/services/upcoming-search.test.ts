@@ -25,6 +25,14 @@ describe('Upcoming discovery and catalogue union',()=>{
   expect(mergeUpcomingCards([sequel],[original],{...state,platform:'Nintendo Switch 2'})).toEqual([sequel]);
   expect(mergeUpcomingCards([sequel],[original],{...state,platform:'Nintendo Switch'})).toHaveLength(2);
  });
+ it('keeps the reviewed Nintendo catalogue identity when its exact RAWG preview is also present',()=>{
+  const provider=item(1019941,{slug:'metroid-ravenous',name:'Metroid Ravenous',released:'2027-01-28',platforms:['Nintendo Switch 2']});
+  const preview=upcomingCard(provider);
+  const catalogue={...upcomingCard({...provider,catalogueId:'fs-metroid',metricSource:'catalogue'}),rawgId:undefined};
+  const switch2={...state,platform:'Nintendo Switch 2' as const};
+  expect(mergeUpcomingCards([],[preview],switch2)).toEqual([preview]);
+  expect(mergeUpcomingCards([catalogue],[preview],switch2)).toEqual([catalogue]);
+ });
  it('paginates the complete discovery feed rather than limiting Upcoming to local rows',async()=>{
   const records=Array.from({length:55},(_,i)=>item(i));
   mocks.explore.mockImplementation(async(_type:string,page:number,size:number)=>({items:records.slice((page-1)*size,page*size),count:55,source:'rawg',degraded:false}));
