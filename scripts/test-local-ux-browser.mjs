@@ -400,12 +400,18 @@ try {
       await page.waitForURL(url => url.searchParams.get('q') === 'Hades' && !url.searchParams.has('page'));
       await page.locator('main a[href="/game/ux-fixture-hades"]').first().waitFor();
       await page.unroute(isLaterPage);
-      const slowRoute = url => url.pathname === '/game/ux-fixture-hades' && url.searchParams.has('_rsc');
-      await page.route(slowRoute, async route => { await new Promise(resolve => setTimeout(resolve, 800)); await route.continue(); });
-      await page.locator('main a[href="/game/ux-fixture-hades"]').first().click();
-      await page.getByText('Loading page…', { exact: true }).waitFor();
-      await page.getByRole('heading', { name: 'Hades', exact: true }).waitFor();
-      await page.unroute(slowRoute);
+      const gameRequests = [];
+      const recordGameRequest = request => {
+        if (new URL(request.url()).pathname === '/game/ux-fixture-hades') gameRequests.push(request.resourceType());
+      };
+      page.on('request', recordGameRequest);
+      try {
+        await page.locator('main a[href="/game/ux-fixture-hades"]').first().click();
+        await page.getByRole('heading', { name: 'Hades', exact: true }).waitFor();
+        assert.deepEqual(gameRequests, ['document'], 'An anonymous game click must download the document once');
+      } finally {
+        page.off('request', recordGameRequest);
+      }
       await page.setViewportSize({ width: 768, height: 1024 });
       await page.goto(base + '/game/ux-fixture-clair-obscur-expedition-33', { waitUntil: 'domcontentloaded' });
       await page.getByRole('heading', { name: /Clair Obscur/, level: 1 }).waitFor();
