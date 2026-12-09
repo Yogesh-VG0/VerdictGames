@@ -39,14 +39,14 @@ export function validateFreezeEvidence(evidence, now = Date.now()) {
   return expires;
 }
 
-function pinnedFile(path, expectedHash) {
+export function pinnedFile(path, expectedHash) {
   assert.match(expectedHash ?? "", sha, "Supply the reviewed file hash");
   const bytes = readFileSync(path);
   assert.equal(digest(bytes), expectedHash, "Input differs from the reviewed file");
   return JSON.parse(bytes);
 }
 
-function validateLease(lease) {
+export function validateLease(lease) {
   assert.ok(lease?.kind === "offline-frozen-snapshot-v1" && lease.projectRef === project &&
     /^[a-f0-9]{40}$/.test(lease.commit ?? "") && sha.test(lease.freezeReceiptSha256 ?? "") &&
     snapshotPattern.test(lease.snapshot ?? "") && Number.isSafeInteger(lease.holderPid) &&
@@ -73,7 +73,7 @@ export function appendFrozenPage(state, dataset, rows) {
   return { dataset: state.dataset + Number(finished), cursor: finished ? null : cursor, bytes: state.bytes + bytes };
 }
 
-async function openSource() {
+export async function openSource() {
   const url = new URL(process.env.VERDICT_FROZEN_SOURCE_URL ?? "");
   assert.ok(["postgres:", "postgresql:"].includes(url.protocol) && url.hostname === "db." + project + ".supabase.co" &&
     url.pathname === "/postgres" && (!url.port || url.port === "5432") && !url.search && !url.hash &&
@@ -142,7 +142,7 @@ export async function withinSnapshot(sql, lease, read) {
   });
 }
 
-function hostObserver(metricsKey) {
+export function hostObserver(metricsKey) {
   const sample = async () => {
     const metrics = await readSupabaseHostMetrics(metricsKey);
     assertPilotMemory(metrics);
@@ -160,7 +160,7 @@ function journalPages(directory, key, leaseHash) {
     key, digest(leaseHash + "/" + sequence));
 }
 
-async function withSnapshotLock(path, run) {
+export async function withSnapshotLock(path, run) {
   const lock = new DatabaseSync(path);
   try {
     // OS-backed lock releases even if the reader is interrupted.

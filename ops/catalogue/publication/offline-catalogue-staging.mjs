@@ -155,8 +155,7 @@ function observationDifference(archived, current) {
   return { currentOnly, archiveOnly: [...remaining.values()].reduce((sum, count) => sum + count, 0) };
 }
 
-export function planOfflineStaging(archiveInput, firstInput, secondInput) {
-  const archive = inventoryArchive(archiveInput);
+export function verifyFrozenReadbacks(firstInput, secondInput) {
   const first = inventoryFrozen(firstInput);
   const second = inventoryFrozen(secondInput);
   assert.equal(first.source.commit, second.source.commit, "Source commit changed");
@@ -166,8 +165,13 @@ export function planOfflineStaging(archiveInput, firstInput, secondInput) {
     "The two reads must be separate and sequential");
   const sourceDigest = migrationDigest(first.payload);
   assert.equal(migrationDigest(second.payload), sourceDigest, "Frozen-source readback differs");
+  return { sourceProof: [first.source, second.source], sourceDigest, payload: first.payload };
+}
 
-  const { games, players, aliases, mobile, seen, denied, observationIdentities } = first.payload;
+export function planOfflineStaging(archiveInput, firstInput, secondInput) {
+  const archive = inventoryArchive(archiveInput);
+  const { sourceProof, sourceDigest, payload } = verifyFrozenReadbacks(firstInput, secondInput);
+  const { games, players, aliases, mobile, seen, denied, observationIdentities } = payload;
   const current = new Map(games.map(row => [row.id, row]));
   const currentSlugOwners = new Map([...games, ...aliases].map(row => [row.slug, row.id]));
   for (const old of archive.games.values()) {
@@ -190,7 +194,7 @@ export function planOfflineStaging(archiveInput, firstInput, secondInput) {
   return {
     manifest: {
       kind: "offline-catalogue-staging-v1",
-      sourceProof: [first.source, second.source],
+      sourceProof,
       sourceDigest,
       projectionSha256: migrationDigest(projection),
       aliasesSha256: migrationDigest(aliases),
