@@ -3,6 +3,9 @@ import { describe, expect, it, vi } from 'vitest';
 import { createElement, type ReactNode } from 'react';
 import CatalogueCardDestination from './CatalogueCardDestination';
 
+const auth = vi.hoisted(() => ({ signedIn: false }));
+vi.mock('@/hooks/useAuth', () => ({ useAuth: () => ({ user: auth.signedIn ? { id: 'member' } : null }) }));
+
 vi.mock('next/link', () => ({
   default: ({ href, children }: { href: string; children: ReactNode }) => createElement('a', { href, 'data-next-link': true }, children),
 }));
@@ -22,5 +25,14 @@ describe('Catalogue card navigation', () => {
     const external = render('https://www.nintendo.com/us/', 'Official page');
     expect(external).toContain('target="_blank"');
     expect(external).toContain('rel="noopener noreferrer"');
+  });
+
+  it('uses the incumbent client navigation when the session is signed in', () => {
+    auth.signedIn = true;
+    try {
+      expect(render('/game/hades-ii', 'Read Verdict')).toContain('data-next-link');
+    } finally {
+      auth.signedIn = false;
+    }
   });
 });
