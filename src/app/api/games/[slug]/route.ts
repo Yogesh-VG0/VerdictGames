@@ -6,7 +6,7 @@
 
 import { NextRequest, NextResponse } from "next/server";
 import { jsonNotFound, jsonUnavailable, PRIVATE_RESPONSE_HEADERS } from "@/lib/api/response";
-import { readLatestPlayerActivity, readPublicationProjection } from '@/lib/services/edge-prepared-browse';
+import { readPublicationProjection } from '@/lib/services/edge-prepared-browse';
 import { readSharedPlayerObservation, usesSharedPlayerObservation } from '@/lib/services/public-player-observation';
 import {
   GAME_DETAIL_API_CACHE_CONTROL,
@@ -40,11 +40,10 @@ export async function GET(
     }
 
     if (publication && !detail.publishedFields) return jsonUnavailable("Reserved detail projection is unavailable.");
-    const edgeActivity = publication ? null : await readLatestPlayerActivity(detail.game);
-    const edge = performance.now();
+    const { edgeActivity } = detail;
     const game = edgeActivity ? { ...detail.game, ...edgeActivity } : detail.game;
     const sharedActivity = publication ? null : await readSharedPlayerObservation(game);
-    const timing = `catalogue;dur=${(catalogue - started).toFixed(1)}, edge_activity;dur=${(edge - catalogue).toFixed(1)}, shared_activity;dur=${(performance.now() - edge).toFixed(1)}`;
+    const timing = `catalogue;dur=${(catalogue - started).toFixed(1)}, edge_activity;dur=${(detail.edgeActivityMs ?? 0).toFixed(1)}, shared_activity;dur=${(performance.now() - catalogue).toFixed(1)}`;
     const cacheControl = detail.refreshableFields || usesSharedPlayerObservation(game)
       ? "s-maxage=60" : GAME_DETAIL_API_CACHE_CONTROL;
     return NextResponse.json(

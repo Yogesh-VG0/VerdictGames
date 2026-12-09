@@ -162,6 +162,30 @@ describe('game-detail slug deadline with the installed SDK and Next cache', () =
     expect(readActivity).toHaveBeenCalledOnce();
   });
 
+  it('starts certified metadata and Steam activity reads concurrently after the same stored identity', async () => {
+    const provider = 'https://fixture.index.workers.dev';
+    vi.stubEnv('VERDICT_EDGE_INDEXED_LOOKUPS_ENABLED', 'true');
+    vi.stubEnv('VERDICT_EDGE_PLAYER_ACTIVITY_ENABLED', 'true');
+    vi.stubEnv('VERDICT_EDGE_BROWSE_ORIGIN', provider);
+    vi.stubEnv('VERDICT_EDGE_BROWSE_KEY', 'f'.repeat(64));
+    const attempts = useTransport({ after: 10, rows: [{ ...game, steam_app_id: 1145360 }] });
+    const fixtureFetch = fetch;
+    const pendingEdge = new Map<string, (response: Response) => void>();
+    vi.stubGlobal('fetch', (input: string | URL | Request, options?: RequestInit) => {
+      const url = new URL(String(input));
+      if (url.origin !== provider) return fixtureFetch(input, options);
+      return new Promise<Response>(resolve => pendingEdge.set(url.pathname, resolve));
+    });
+
+    const pending = request();
+    await vi.waitFor(() => expect([...pendingEdge.keys()].sort()).toEqual(['/api/internal/activity', '/api/internal/compare']));
+    expect(attempts).toHaveLength(1);
+    for (const resolve of pendingEdge.values()) resolve(Response.json(null, { status: 503 }));
+    const { response } = await pending;
+    expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject({ success: true, data: { steamAppId: 1145360 } });
+  });
+
   it('can recover from an early retryable response within five seconds', async () => {
     const attempts = useTransport({ after: 200, status: 503 }, { after: 200 });
     const pending = request();

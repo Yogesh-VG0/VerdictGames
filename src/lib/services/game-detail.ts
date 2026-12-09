@@ -28,7 +28,7 @@ import type { GameRow } from "@/lib/supabase/types";
 import {isPublicSafeGame,isPublicSafeRawgGame} from '@/lib/utils/publicSafety';
 import type { Game } from "@/lib/types";
 import { normalizePlatforms } from "@/lib/utils/platform";
-import { canRefreshPublishedGameFields, readPublishedGameFields, type PublicationProjection } from "@/lib/services/edge-prepared-browse";
+import { canRefreshPublishedGameFields, readLatestPlayerActivity, readPublishedGameFields, type PublicationProjection } from "@/lib/services/edge-prepared-browse";
 
 export const GAME_DETAIL_REVALIDATE_SECONDS = 3600;
 export const GAME_DETAIL_API_CACHE_CONTROL = `s-maxage=${GAME_DETAIL_REVALIDATE_SECONDS}, stale-while-revalidate=300`;
@@ -79,6 +79,8 @@ export type GameDetailLookupResult =
       redirectSlug: string | null;
       publishedFields?: boolean;
       refreshableFields?: boolean;
+      edgeActivity?: NonNullable<Awaited<ReturnType<typeof readLatestPlayerActivity>>>;
+      edgeActivityMs?: number;
     }
   | {
       status: "not-found" | "restricted";
@@ -339,13 +341,18 @@ async function projectGameRecord(row: GameRow, includePublishedFields: boolean, 
     || Boolean(row.release_date && row.release_date > today));
   const refreshableFields = canRefreshPublishedGameFields(row);
   const optionalMobile = normalizePlatforms(row.platforms).some(platform => platform === "Android" || platform === "iOS");
+  const started = performance.now();
   // The API can refresh these projections. Page and metadata use only the
   // cacheable row and reviewed local release evidence on their ISR path.
-  const [projectedRow, mobileListings, releaseEvidence] = includePublishedFields ? await Promise.all([
+  const [projectedRow, mobileListings, releaseEvidence, activity] = includePublishedFields ? await Promise.all([
     publication ? readPublishedGameFields(row, publication) : readPublishedGameFields(row).catch(() => row),
     optionalMobile ? loadMobileListings(row.id) : [],
     needsReleaseEvidence ? readReleaseTimings([identity]).catch(() => undefined) : undefined,
-  ]) : [row, [], undefined] as const;
+    !publication && row.steam_app_id ? readLatestPlayerActivity({
+      id: row.id, slug: row.slug, steamAppId: row.steam_app_id,
+      playersUpdatedAt: row.players_updated_at ?? undefined,
+    }).then(value => ({ value, elapsed: performance.now() - started })) : undefined,
+  ]) : [row, [], undefined, undefined] as const;
   const evidence = reviewedTiming ?? releaseEvidence?.(identity, row.release_date);
   const game = withVerifiedMobileStoreUrls(mapGameRow(projectedRow), mobileListings);
   if (needsReleaseEvidence) game.releaseTiming = resolveReleaseTiming(row.release_date, {
@@ -353,7 +360,11 @@ async function projectGameRecord(row: GameRow, includePublishedFields: boolean, 
     tba: row.release_status === 'tba' || hasEarlyAccessSignal(row) && Boolean(row.release_date && row.release_date <= today),
     evidence,
   });
+  // Activity and metadata use the same stored identity and can finish in
+  // parallel. Suppress activity if the final public mapper corrects the AppID.
   return { game, publishedFields: Boolean(publication) || projectedRow !== row,
+    edgeActivity: game.steamAppId === row.steam_app_id ? activity?.value ?? undefined : undefined,
+    edgeActivityMs: activity?.elapsed,
     refreshableFields: refreshableFields || optionalMobile || needsReleaseEvidence };
 }
 
