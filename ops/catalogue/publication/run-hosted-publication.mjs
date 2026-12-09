@@ -21,7 +21,7 @@ import { acceptDiscoverySource, materializeDiscoverySource, verifyDiscoveryPlan 
 import { publishDiscoveryIndexes } from './publish-discovery-indexes.mjs';
 import { prepareHostedDiscovery } from './hosted-discovery-release.mjs';
 import { applyMetadataReceipt, metadataEntries, metadataRolloverWindow, revalidateMetadataCanaries, verifyMetadataReceipt } from './provider-metadata-generation.mjs';
-import { hourlyPlayersCron, isFreshSlot, matchesSlot } from '../../maintenance-cron/slots.mjs';
+import { hourlyPlayersCron, isFreshSlot, isRoutinePublicationSlot, matchesSlot } from '../../maintenance-cron/slots.mjs';
 
 const workerName = "verdictgames-offline-scoped-preview";
 const sourceMaxMs = 5 * 60_000;
@@ -100,6 +100,7 @@ async function run(env, allowPreparation = true) {
   const scheduledBrowse = scheduled && !renewalOnly && env.CATALOGUE_HOSTED_BROWSE_ENABLED === 'true';
   const scheduledProviders = scheduled && !renewalOnly && env.CATALOGUE_HOSTED_PROVIDER_ENABLED === 'true';
   const scheduledStatic = scheduled && !renewalOnly && env.CATALOGUE_HOSTED_STATIC_UPDATES === "true";
+  const scheduledRoutine = scheduledStatic && isRoutinePublicationSlot(env.CATALOGUE_PUBLICATION_SLOT);
   const portraitSlug = allowPreparation ? env.CATALOGUE_PUBLISHER_PORTRAIT_SLUG : undefined;
   const presentationSlug = allowPreparation ? env.CATALOGUE_PUBLISHER_PRESENTATION_SLUG : undefined;
   const repairSlug = portraitSlug || presentationSlug;
@@ -776,7 +777,8 @@ async function run(env, allowPreparation = true) {
             NEXT_PUBLIC_SUPABASE_ANON_KEY: env.CATALOGUE_DISCOVERY_BROWSER_KEY },
           routingVersion, verifyActive: release => verifyAcceptedRelease({
             ...candidate, kind: "renewal", from: Date.now(), active: release, successor: release,
-          }, release, { pinRouting: true }), apply: scheduledStatic || Boolean(repairSlug) });
+          }, release, { pinRouting: true }), apply: scheduledStatic || Boolean(repairSlug),
+          recoverOnly: scheduledStatic && !scheduledRoutine });
       } finally { staticKey.fill(0); }
       if (prepared?.candidate) {
         await enqueue(prepared.candidate, queued.signature);

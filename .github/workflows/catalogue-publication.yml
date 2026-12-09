@@ -79,6 +79,7 @@ jobs:
                 github.workflow == 'Scheduled maintenance' && github.event.inputs.mode == 'external_cron' && 'apply' ||
                 github.event.inputs.mode }}
           AUTOMATIC_SLOT: ${{ inputs.player_slot }}
+          CATALOGUE_PUBLICATION_SLOT: ${{ github.event.inputs.scheduled_slot_utc }}
           CATALOGUE_EXTERNAL_CRON_ACTOR_ID: ${{ vars.CATALOGUE_EXTERNAL_CRON_ACTOR_ID }}
           CATALOGUE_EDGE_PLAYER_FENCE: ${{ inputs.player_slot != '' && secrets.CATALOGUE_EDGE_PLAYER_FENCE || '' }}
           CATALOGUE_PUBLISHER_STAGED_RELEASE: ${{ github.event.inputs.staged_release }}
