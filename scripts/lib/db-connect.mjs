@@ -29,7 +29,7 @@ export function getDbUrl() {
  * Create a postgres connection with proper error handling.
  * Fails immediately if no DATABASE_URL can be resolved.
  */
-export function connectDb(scriptName = "scheduler") {
+export function connectDb(scriptName = "scheduler", { applicationName } = {}) {
   const dbUrl = getDbUrl();
 
   if (!dbUrl) {
@@ -87,6 +87,7 @@ export function connectDb(scriptName = "scheduler") {
     max: maxConnections,
     connect_timeout: connectTimeoutSeconds,
     idle_timeout: idleTimeoutSeconds,
+    ...(applicationName && { connection: { application_name: applicationName } }),
   });
 }
 
