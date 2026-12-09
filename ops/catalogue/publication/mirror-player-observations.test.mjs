@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';
 import { test } from 'node:test';
 import { hostedPlayerObservationSchema } from './hosted-player-observations.mjs';
-import { mirrorPlayerObservations } from './mirror-player-observations.mjs';
+import { certifiedPlayerVisibilityFence, mirrorPlayerObservations } from './mirror-player-observations.mjs';
 
 const id = '10000000-0000-4000-8000-000000000000';
 const clock = () => Date.parse('2026-12-09T10:00:00.000Z');
@@ -41,12 +41,33 @@ function fixture(t) {
   };
   const run = (override = {}) => mirrorPlayerObservations({ catalogue, clock,
     readSource: async after => state.rows.filter(row => BigInt(row.revision) > BigInt(after)),
-    readVisibility: async () => ({ generation: 'a'.repeat(64), epoch: 1, pending: 0, denied: state.deny }),
+    readVisibility: async () => certifiedPlayerVisibilityFence(
+      { generation: 'a'.repeat(64), manifestSha256: 'a'.repeat(64), epoch: 1, pending: 0 },
+      { epoch: 1, pending: 0, denied: state.deny }),
     hold: async ({ batchSha256, writes }) => state.denyBudget ? null : { rows: writes, batchSha256, deadline: clock()+5000 },
     ...override,
   });
   return { db, state, run, latest: () => db.prepare('SELECT * FROM hosted_player_latest').get() };
 }
+
+test('rejects an unsettled or mismatched certificate or visibility ledger before the source read', async t => {
+  const { run, latest } = fixture(t);
+  const generation = 'a'.repeat(64);
+  const certificate = { generation, manifestSha256: generation, epoch: 1, pending: 0 };
+  const state = { epoch: 1, pending: 0, denied: [] };
+  for (const [cert, ledger] of [
+    [{ ...certificate, pending: 1 }, state],
+    [certificate, { ...state, pending: 1 }],
+    [certificate, { ...state, epoch: 2 }],
+    [{ ...certificate, manifestSha256: 'b'.repeat(64) }, state],
+  ]) {
+    await assert.rejects(run({
+      readVisibility: async () => certifiedPlayerVisibilityFence(cert, ledger),
+      readSource: async () => assert.fail('Unexpected PostgreSQL read'),
+    }), /Catalogue visibility certificate did not verify/);
+  }
+  assert.equal(latest(), undefined);
+});
 
 test('mirrors a committed zero with durable recovery, then picks up later receipts without duplicates', async t => {
   const { db, state, run, latest } = fixture(t);
