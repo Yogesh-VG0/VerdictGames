@@ -125,13 +125,22 @@ async function run(env, allowPreparation = true) {
   if (scheduled && !renewalOnly && env.CATALOGUE_PLAYER_MIRROR_ENABLED === 'true') {
     phase = 'committed player observation mirror';
     let playerSource;
+    let stage = 'source-connection';
     try {
       playerSource = await openSource(config, env);
+      stage = 'visibility-and-checkpoint';
       const result = await mirrorPlayerObservations({ catalogue, readVisibility: readGenerationFence,
-        readSource: after => readCommittedObservations(playerSource, after), hold: createPublicationWriteBudget(control, quota) });
+        readSource: async after => {
+          stage = 'committed-source-read';
+          const rows = await readCommittedObservations(playerSource, after);
+          stage = 'overlay-admission-and-write';
+          return rows;
+        }, hold: createPublicationWriteBudget(control, quota) });
       console.log(JSON.stringify(result));
-    } catch {
-      console.error('Committed player observation mirror failed. Inspect its scoped source access and durable checkpoint.');
+    } catch (error) {
+      const code = ['42501', '42P01', '55P03', '57014', '25P04', 'CONNECT_TIMEOUT', 'ERR_ASSERTION'].includes(error?.code)
+        ? error.code : undefined;
+      console.error(JSON.stringify({ outcome: 'player-mirror-failed', stage, code }));
       process.exitCode = 1;
     } finally {
       await playerSource?.end({ timeout: 1 });
