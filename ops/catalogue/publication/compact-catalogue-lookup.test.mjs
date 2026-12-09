@@ -200,6 +200,13 @@ test('bounded Search, Compare and activity reject denied identities and refuse a
     return worker.fetch(new Request(url, { method, headers: { Authorization: 'Bearer ' + key } }), env);
   };
   assert.equal((await invoke('POST', proof)).status, 404, 'The ordinary key cannot book a publication reservation');
+  const admission = env.READ_ADMISSION;
+  env.READ_ADMISSION = { getByName: () => ({ reserveAcceptance: async () => 'daily-limit' }) };
+  const exhausted = await invoke('POST');
+  assert.equal(exhausted.status, 429);
+  assert.equal(exhausted.headers.get('x-verdict-publication-admission'), 'daily-limit');
+  assert.equal((await invoke('POST', proof)).headers.get('x-verdict-publication-admission'), null);
+  env.READ_ADMISSION = admission;
   const paired = new URL('/api/internal/publication-projection', origin);
   paired.search = new URLSearchParams({ candidate: 'a'.repeat(64), active: incumbent, successor, slug: 'hades-ii',
     peer: 'transistor', ids: [games[1].id, games[3].id].join(','), minimum: '3' });
@@ -280,7 +287,7 @@ test('projection admission retains exhausted production holds and fits 1125 clea
     assert.equal(spendProjectionAcceptance(sql, candidate, scope, nextDay, nextDay).ok, false, 'A lost read response is still charged');
     assert.equal(reserveProjectionAcceptance(sql, candidate, scope, nextDay, nextDay), false, 'An exhausted candidate cannot preflight again');
   }
-  assert.equal(reserveProjectionAcceptance(sql, '7'.repeat(64), scope, nextDay, nextDay), false);
+  assert.equal(reserveProjectionAcceptance(sql, '7'.repeat(64), scope, nextDay, nextDay), 'daily-limit');
   assert.equal(canBookProjectionAcceptance(sql, nextDay, nextDay), false);
   assert.deepEqual({ ...sqlite.prepare('SELECT permits,held FROM admission').get() }, { permits: 1125, held: 36000 });
   const restoredDay = nextDay + 86_400_000;

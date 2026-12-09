@@ -279,6 +279,8 @@ export function createPublicationProjectionReservation(origin, proof, candidate,
       headers: { Authorization: 'Bearer ' + proof },
     });
     await response.body?.cancel();
+    if (response.status === 429 && response.headers.get('x-verdict-publication-admission') === 'daily-limit' &&
+        response.headers.get('cache-control')?.includes('no-store')) return 'daily-limit';
     return response.status === 204;
   };
 }

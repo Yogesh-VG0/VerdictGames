@@ -63,8 +63,11 @@ async function publicationProjection(request, env, url) {
     const hash = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(JSON.stringify(scopeInputs)));
     const scope = Array.from(new Uint8Array(hash), byte => byte.toString(16).padStart(2, '0')).join('');
     const grant = await requestProjectionAcceptance(env.READ_ADMISSION, reserve ? 'reserve' : 'read', candidate, scope, Number(minimum));
+    if (reserve && grant === 'daily-limit') {
+      return new Response(null, { status: 429, headers: { ...headers, 'X-Verdict-Publication-Admission': 'daily-limit' } });
+    }
     if (!grant) return fail(503);
-    if (reserve) return fail(204);
+    if (reserve) return fail(grant === true ? 204 : 503);
     const lookup = { kind: 'compare', g1: slug, g2: peer ?? slug, expectedCertificate };
     const result = await readCompactLookup(env, lookup, null, grant);
     if (pair && (result?.data.game1?.id !== expectedIds[0] || result?.data.game2?.id !== expectedIds[1])) return fail(503);

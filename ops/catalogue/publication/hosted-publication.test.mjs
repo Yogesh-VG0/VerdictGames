@@ -198,7 +198,10 @@ function fixture(t, kind) {
       staged: { ...successor, checkedAt: instant, workerFirst: true },
       ingress: { checkedAt: instant, routingVersion: active.routingVersion, canonicalReadsPassed: true, withdrawalPathsPassed: true } };
     },
-    async verifyGeneration(_, proofs) { assert.equal(proofs.ledger.epoch, successor.epoch, "Source or visibility drift"); },
+    async verifyGeneration(_, proofs, { beforeClaim = false } = {}) {
+      assert.equal(proofs.ledger.epoch, successor.epoch, "Source or visibility drift");
+      if (beforeClaim && live.dailyLimit) return 'daily-limit';
+    },
     async verifyActivation() {
       assert.equal(live.epoch, active.epoch, 'Source or visibility drift');
       if (live.failActivation) throw new Error("Fixture certificate rejected before activation");
@@ -231,6 +234,16 @@ function fixture(t, kind) {
     live, database, history, candidate, envelope, cloud, advance: time => { now += time; },
     setMetered: value => { metered = value; } };
 }
+
+test('an authenticated daily quota deferral leaves the candidate queued without a claim', async t => {
+  const fx = fixture(t, 'generation');
+  fx.live.dailyLimit = true;
+  assert.deepEqual(await fx.run(), { outcome: 'projection-quota-deferred', generation: fx.candidate.successor.generation });
+  assert.equal(fx.live.sends, 0);
+  assert.equal(fx.database.prepare('SELECT count(*) AS total FROM hosted_publication_transition').get().total, 0);
+  fx.live.dailyLimit = false;
+  assert.equal((await fx.run()).outcome, 'accepted');
+});
 
 test("a signed renewal admits one promotion and persists its exact receipt after a lost Cloudflare response", async t => {
   const fx = fixture(t, "renewal");
@@ -673,4 +686,17 @@ test("expiry-only preparation accepts the combined sitemap package and refuses c
   assert.equal(prepared.settings.vars.PUBLICATION_SITEMAP_SHA256, sitemapSha256);
   writeFileSync(file, "<urlset>drift</urlset>");
   await assert.rejects(prepareHostedPublicationArtifacts(input), /asset changed/);
+});
+test('the reservation client distinguishes explicit daily exhaustion from generic errors', async () => {
+  const reserve = (status, headers = {}) => createPublicationProjectionReservation(
+    'https://worker.example.workers.dev', 'a'.repeat(64), 'b'.repeat(64),
+    { slug: 'reviewed-game', active: 'c'.repeat(64), successor: 'd'.repeat(64) },
+    async () => new Response(null, { status, headers }),
+  )();
+  const reason = { 'x-verdict-publication-admission': 'daily-limit', 'cache-control': 'private, no-store' };
+  assert.equal(await reserve(204), true);
+  assert.equal(await reserve(429, reason), 'daily-limit');
+  assert.equal(await reserve(503, reason), false);
+  assert.equal(await reserve(429), false);
+  assert.equal(await reserve(429, { ...reason, 'cache-control': 'public' }), false);
 });
