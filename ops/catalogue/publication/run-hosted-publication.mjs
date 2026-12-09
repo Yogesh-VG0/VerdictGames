@@ -422,10 +422,16 @@ async function run(env, allowPreparation = true) {
         const state = await ledger.publicationState();
         assert.ok(state.epoch === successor.epoch && state.pending === 0, "Live D1 visibility changed");
         if (compareTarget && mode === 'apply') {
+          // Qualify the opt-in precheck with the same hosted proof before
+          // enabling it. A diagnostic miss must not block an existing booking.
+          const precheckQualified = protectedProjection && env.CATALOGUE_HOSTED_PROJECTION_PRECHECK_ENABLED !== 'true' &&
+            await readPublicationProjectionCapacity(env.CATALOGUE_PUBLICATION_PROJECTION_ORIGIN,
+              env.CATALOGUE_PUBLICATION_PROJECTION_PROOF).catch(() => false);
           assert.ok(protectedProjection && await protectedProjection(), 'Protected projection reservation is unavailable before promotion');
           const projected = await readCertifiedComparison({ ...compareTarget, certificate: active.generation,
             headers: projectionHeaders(active.generation) });
           assert.ok(projected, 'Certified comparison admission is unavailable before promotion');
+          if (precheckQualified) console.log(JSON.stringify({ outcome: 'projection-precheck-qualified', generation: successor.generation }));
         }
         if (manifest.providerRefresh) {
           await verifyProviderStaticReceipt(catalogue, candidate);
