@@ -14,6 +14,7 @@ import { collectSteamActivity, readSteamActivityCohort } from "./regenerate-stea
 import { collectRegenerationEvidence } from "./regenerate-provider-evidence.mjs";
 import { initialRenewalWindow, prepareInitialHostedRenewal } from "./bootstrap-hosted-renewal.mjs";
 import { readPlayerWriterFence, runHostedPlayerObservations } from "./hosted-player-observations.mjs";
+import { mirrorPlayerObservations, readCommittedObservations } from './mirror-player-observations.mjs';
 import { createBrowseOrderReader, publishHostedBrowse } from './hosted-browse-generation.mjs';
 import { refreshHostedPortrait, refreshHostedProviders } from './hosted-provider-regeneration.mjs';
 import { acceptStaticCheckpoint, prepareHostedStaticProvider, readHostedStaticCheckpoint } from "./hosted-static-provider.mjs";
@@ -121,6 +122,21 @@ async function run(env, allowPreparation = true) {
       certificate.pending === 0 && state.pending === 0, 'Catalogue visibility certificate did not verify');
     return { generation: certificate.generation, epoch: certificate.epoch, denied: state.denied };
   };
+  if (scheduled && !renewalOnly && env.CATALOGUE_PLAYER_MIRROR_ENABLED === 'true') {
+    phase = 'committed player observation mirror';
+    let playerSource;
+    try {
+      playerSource = await openSource(config, env);
+      const result = await mirrorPlayerObservations({ catalogue, readVisibility: readGenerationFence,
+        readSource: after => readCommittedObservations(playerSource, after), hold: createPublicationWriteBudget(control, quota) });
+      console.log(JSON.stringify(result));
+    } catch {
+      console.error('Committed player observation mirror failed. Inspect its scoped source access and durable checkpoint.');
+      process.exitCode = 1;
+    } finally {
+      await playerSource?.end({ timeout: 1 });
+    }
+  }
   if (mode === 'verify-providers' || mode === 'verify-provider-rotation' || mode === 'publish-providers' || scheduledProviders) {
     phase = 'hosted provider regeneration';
     const verify = mode.startsWith('verify-');
