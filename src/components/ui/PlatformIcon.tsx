@@ -155,7 +155,8 @@ export function PlatformMarks({ platforms, limit = 3, size = 14, className }: {
   const supported = new Set(normalizePlatforms(platforms));
   const groups = PLATFORM_FILTER_OPTIONS.flatMap(({ value, family }) => {
     if (value === "All") return [];
-    const matches = (family ?? [value]).filter(platform => supported.has(platform));
+    // A family mark already accounts for its exact filter options.
+    const matches = (family ?? [value]).filter(platform => supported.delete(platform));
     return matches.length ? [{ icon: matches[0], label: matches.join(", ") }] : [];
   });
   if (!groups.length) return null;
