@@ -3,6 +3,7 @@
 import Link from 'next/link';
 import type { ReactNode } from 'react';
 import { useAuthUser } from '@/hooks/useAuth';
+import { rememberGameLinkScroll } from '@/components/GameLinkScroll';
 
 export default function CatalogueCardDestination({ href, className, prefetch = false, children }: {
   href?: string | null;
@@ -21,7 +22,7 @@ export default function CatalogueCardDestination({ href, className, prefetch = f
   // to this URL can receive HTML and trigger a second, document request.
   // Authenticated requests stay on the incumbent and receive valid Flight data.
   if (!user && /^\/game\/[a-z0-9-]{1,100}$/.test(href)) {
-    return <a href={href} className={className}>{children}</a>;
+    return <a href={href} className={className} onClick={rememberGameLinkScroll}>{children}</a>;
   }
   return <Link href={href} className={className} prefetch={prefetch}>{children}</Link>;
 }
