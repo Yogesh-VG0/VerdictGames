@@ -14,7 +14,7 @@ import { collectSteamActivity, readSteamActivityCohort } from "./regenerate-stea
 import { collectRegenerationEvidence } from "./regenerate-provider-evidence.mjs";
 import { initialRenewalWindow, prepareInitialHostedRenewal } from "./bootstrap-hosted-renewal.mjs";
 import { readPlayerWriterFence, runHostedPlayerObservations } from "./hosted-player-observations.mjs";
-import { mirrorPlayerObservations, readCommittedObservations } from './mirror-player-observations.mjs';
+import { certifiedPlayerVisibilityFence, mirrorPlayerObservations, readCommittedObservations } from './mirror-player-observations.mjs';
 import { createBrowseOrderReader, publishHostedBrowse } from './hosted-browse-generation.mjs';
 import { refreshHostedPortrait, refreshHostedProviders } from './hosted-provider-regeneration.mjs';
 import { acceptStaticCheckpoint, prepareHostedStaticProvider, readHostedStaticCheckpoint } from "./hosted-static-provider.mjs";
@@ -116,11 +116,13 @@ async function run(env, allowPreparation = true) {
   }
   const scheduledDiscovery = scheduledStatic && env.CATALOGUE_DISCOVERY_SLOT === 'true' &&
     env.CATALOGUE_HOSTED_DISCOVERY_WRITES === 'true';
-  const readGenerationFence = async () => {
+  const readPlayerVisibilityFence = async () => {
     const [certificate, state] = await Promise.all([cloud.readLedger(), createWithdrawalLedger(control).publicationState()]);
-    assert.ok(certificate.generation && certificate.generation === certificate.manifestSha256 && certificate.epoch === state.epoch &&
-      certificate.pending === 0 && state.pending === 0, 'Catalogue visibility certificate did not verify');
-    return { generation: certificate.generation, epoch: certificate.epoch, denied: state.denied };
+    return certifiedPlayerVisibilityFence(certificate, state);
+  };
+  const readGenerationFence = async () => {
+    const { generation, epoch, denied } = await readPlayerVisibilityFence();
+    return { generation, epoch, denied };
   };
   if (scheduled && !renewalOnly && env.CATALOGUE_PLAYER_MIRROR_ENABLED === 'true') {
     phase = 'committed player observation mirror';
@@ -129,7 +131,7 @@ async function run(env, allowPreparation = true) {
     try {
       playerSource = await openSource(config, env);
       stage = 'visibility-and-checkpoint';
-      const result = await mirrorPlayerObservations({ catalogue, readVisibility: readGenerationFence,
+      const result = await mirrorPlayerObservations({ catalogue, readVisibility: readPlayerVisibilityFence,
         readSource: async after => {
           stage = 'committed-source-read';
           const rows = await readCommittedObservations(playerSource, after);

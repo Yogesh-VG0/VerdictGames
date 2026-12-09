@@ -9,14 +9,21 @@ const generation = /^[a-f0-9]{64}$/;
 const revision = /^\d{1,19}$/;
 const slot = rev => prefix + rev.padStart(19, '0');
 
+export function certifiedPlayerVisibilityFence(certificate, state) {
+  assert.ok(certificate.generation && certificate.generation === certificate.manifestSha256 &&
+    certificate.epoch === state.epoch && certificate.pending === 0 && state.pending === 0,
+  'Catalogue visibility certificate did not verify');
+  return { generation: certificate.generation, epoch: certificate.epoch, pending: state.pending, denied: state.denied };
+}
+
 export async function readCommittedObservations(sql, after) {
   return sql.begin('read only', async tx => {
     await tx.unsafe("SET LOCAL lock_timeout='250ms'; SET LOCAL statement_timeout='1500ms'; SET LOCAL transaction_timeout='4500ms'").simple();
     return tx`SELECT revision::text,game_id::text,slug,app_id,
       to_char(observed_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS observed_at,
       to_char(captured_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS captured_at,players,current_mapping
-      FROM catalogue_player_mirror.committed_observations
-      WHERE revision>${after}::bigint ORDER BY revision LIMIT ${maxBatch}`;
+      FROM catalogue_player_mirror.committed_observations AS source
+      WHERE source.revision>${after}::bigint ORDER BY source.revision LIMIT ${maxBatch}`;
   });
 }
 
