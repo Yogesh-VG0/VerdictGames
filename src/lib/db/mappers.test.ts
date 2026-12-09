@@ -33,6 +33,10 @@ it.each([
   ['castlevania-lords-of-shadow', 'castlevania-lords-of-shadow-ultimate-edition', 234080],
   ['batman-arkham-city', 'batman-arkham-city-game-of-the-year-edition', 200260],
   ['destiny-2-shadowkeep', 'destiny-2', 1085660],
+  ['halo-combat-evolved', 'halo-combat-evolved-anniversary', 1064221],
+  ['marvels-spider-man', 'marvels-spider-man-remastered', 1817070],
+  ['ghost-of-tsushima', 'ghost-of-tsushima-directors-cut', 2215430],
+  ['control', 'control-ultimate-edition', 870780],
 ])('attributes Steam reviews and activity to the exact edition of %s', (base, edition, appId) => {
   const row = makeGameRow({
     slug: base, steam_app_id: appId, steam_url: `https://store.steampowered.com/app/${appId}/`,

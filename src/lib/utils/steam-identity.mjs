@@ -21,6 +21,9 @@ const sharedSteamListings = new Map([
   ['metro-exodus-enhanced-edition', 412020], ['nierautomata-game-of-the-yorha-edition', 524220],
   // Shadowkeep has a separate DLC store listing (1090200). App 1085660 measures the base game.
   ['destiny-2-shadowkeep', 1085660],
+  // These Steam listings identify a different release from the named legacy row.
+  ['halo-combat-evolved', 1064221], ['marvels-spider-man', 1817070],
+  ['ghost-of-tsushima', 2215430], ['control', 870780],
   // Steam identifies these AppIDs as the separate Director's Cut, Ultimate and GOTY releases.
   ['deus-ex-human-revolution', 238010], ['castlevania-lords-of-shadow', 234080], ['batman-arkham-city', 200260],
 ]);
