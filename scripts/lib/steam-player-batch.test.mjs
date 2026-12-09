@@ -1,6 +1,25 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { applySteamObservations, isSteamObservationDue, legacySteamRotationLimit, readLegacySteamPlayerBatch, readSteamPlayerBatch, selectSteamPriority } from "./steam-player-batch.mjs";
+import { applySteamObservations, isSteamObservationDue, legacySteamRotationLimit, readLegacySteamPlayerBatch, readSteamPlayerBatch, selectSteamPriority, withSteamObservationWriter } from "./steam-player-batch.mjs";
+
+test("sets the mirror marker inside the same transaction as the observation write", async () => {
+  const events = [];
+  const tx = async parts => events.push(parts[0]);
+  const sql = { begin: async operation => {
+    events.push("begin");
+    const value = await operation(tx);
+    events.push("commit");
+    return value;
+  } };
+  assert.equal(await withSteamObservationWriter(sql, false, writer => writer), sql);
+  assert.deepEqual(events, []);
+  assert.equal(await withSteamObservationWriter(sql, true, writer => {
+    assert.equal(writer, tx);
+    events.push("observation");
+    return 36;
+  }), 36);
+  assert.deepEqual(events, ["begin", "SELECT set_config('application_name', 'verdict-steam-observation-writer', true)", "observation", "commit"]);
+});
 
 test("persists a Steam observation only while the sampled AppID still belongs to the game", async () => {
   const timestamp = "2026-12-07T04:00:00Z";

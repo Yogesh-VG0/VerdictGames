@@ -47,6 +47,16 @@ export function isSteamObservationDue(row, now = Date.now()) {
   return !Number.isFinite(observed) || observed > now || now - observed >= interval;
 }
 
+export function withSteamObservationWriter(sql, enabled, write) {
+  if (!enabled) return write(sql);
+  return sql.begin(async tx => {
+    // Transaction poolers can reuse a backend with a different startup label.
+    // Mark only the actual Steam write on the connection that runs its trigger.
+    await tx`SELECT set_config('application_name', 'verdict-steam-observation-writer', true)`;
+    return write(tx);
+  });
+}
+
 export async function applySteamObservations(sql, updates, timestamp) {
   if (updates.length > PRIORITY_LIMIT + ROTATION_LIMIT || !Number.isFinite(Date.parse(timestamp))) {
     throw new RangeError("Invalid Steam observation batch.");
