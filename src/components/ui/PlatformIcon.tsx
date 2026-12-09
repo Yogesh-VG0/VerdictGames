@@ -86,13 +86,14 @@ export const PLATFORM_COLOR_MAP: Record<string, string> = {
 };
 
 /* ── Shared filter options (same order/labels everywhere) ── */
-/* Collapsed by family: PS4+PS5→PlayStation, Xbox One+Series→Xbox, Switch+Switch2→Switch */
+/* Keep the existing family filters and offer an exact Switch 2 filter. */
 export const PLATFORM_FILTER_OPTIONS: { label: string; value: Platform | "All"; family?: Platform[] }[] = [
   { label: "All", value: "All" },
   { label: "PC", value: "PC" },
   { label: "PlayStation", value: "PlayStation 5", family: ["PlayStation 5", "PlayStation 4"] },
   { label: "Xbox", value: "Xbox Series X|S", family: ["Xbox Series X|S", "Xbox One"] },
-  { label: "Switch", value: "Nintendo Switch", family: ["Nintendo Switch", "Nintendo Switch 2"] },
+  { label: "Switch family", value: "Nintendo Switch", family: ["Nintendo Switch", "Nintendo Switch 2"] },
+  { label: "Switch 2", value: "Nintendo Switch 2" },
   { label: "Android", value: "Android" },
   { label: "iOS", value: "iOS" },
   { label: "Mac", value: "macOS" },

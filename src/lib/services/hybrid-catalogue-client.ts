@@ -91,7 +91,7 @@ export function createHybridCompareClient(origin: string, credential: string, se
 
 export function createHybridPublicationClient(origin: string, credential: string, send = fetch) {
   const request = createCatalogueRequester(origin, credential, null, send);
-  return (slug: string, scope: { candidate: string; active: string; successor: string; certificate: string }) =>
+  return (slug: string, scope: { candidate: string; active: string; successor: string; certificate: string; peer?: string; ids?: string }) =>
     request('/api/internal/publication-projection', new URLSearchParams({ slug, ...scope }));
 }
 

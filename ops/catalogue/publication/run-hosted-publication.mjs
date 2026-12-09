@@ -1,18 +1,20 @@
 import assert from "node:assert/strict";
+import { appendFileSync } from 'node:fs';
 import { createWithdrawalLedger } from "../database/withdrawal-ledger.mjs";
-import { checkPublicationSitemap, createPublicationD1, createPublicationProjectionReservation, publicationCanaries, publicationSourceAddress, readCertifiedComparison, readPublicationQuota, readPublicationSourceControls, readVercelPublicationToken,
+import { checkPublicationSitemap, createPublicationD1, createPublicationProjectionReservation, publicationCanaries, publicationSourceAddress, readCertifiedComparison, readPublicationProjectionCapacity, readPublicationQuota, readPublicationSourceControls, readVercelPublicationToken,
   verifyPublicationRouting, verifyPublicationSource, verifyStagedWorker, waitForPublicationReadback } from "./hosted-publication-adapters.mjs";
 import { openHostedPublication, publicationSignature, runHostedPublication } from "./hosted-publication.mjs";
 import { publicationEventsAvailable, unrecoveredPublicationClaim } from "./publication-transition-journal.mjs";
-import { createRenewalStager, nextRenewalWindow, prepareRecurringRenewal } from "./hosted-recurring-renewal.mjs";
+import { createRenewalStager, nextRenewalWindow, prepareRecurringRenewal, renewalOnlyAction } from "./hosted-recurring-renewal.mjs";
 import { enqueueHostedPublication } from "./prepare-hosted-publication.mjs";
 import { createPublicationWriteBudget } from "./publication-write-budget.mjs";
 import { migrationDigest } from "./reconcile-current-data.mjs";
-import { createScopedRenewalCloudflare, verifyScopedRenewal } from "./renew-scoped-publication.mjs";
+import { createScopedRenewalCloudflare, recurringRenewalLeadMs, verifyScopedRenewal } from "./renew-scoped-publication.mjs";
 import { collectSteamActivity, readSteamActivityCohort } from "./regenerate-steam-activity.mjs";
 import { collectRegenerationEvidence } from "./regenerate-provider-evidence.mjs";
 import { initialRenewalWindow, prepareInitialHostedRenewal } from "./bootstrap-hosted-renewal.mjs";
 import { readPlayerWriterFence, runHostedPlayerObservations } from "./hosted-player-observations.mjs";
+import { mirrorPlayerObservations, readCommittedObservations } from './mirror-player-observations.mjs';
 import { createBrowseOrderReader, publishHostedBrowse } from './hosted-browse-generation.mjs';
 import { refreshHostedPortrait, refreshHostedProviders } from './hosted-provider-regeneration.mjs';
 import { acceptStaticCheckpoint, prepareHostedStaticProvider, readHostedStaticCheckpoint } from "./hosted-static-provider.mjs";
@@ -20,7 +22,8 @@ import { applyProviderStaticRating, providerStaticCandidate, verifyProviderStati
 import { acceptDiscoverySource, materializeDiscoverySource, verifyDiscoveryPlan } from './prepare-discovery-release.mjs';
 import { publishDiscoveryIndexes } from './publish-discovery-indexes.mjs';
 import { prepareHostedDiscovery } from './hosted-discovery-release.mjs';
-import { applyMetadataReceipt, revalidateMetadataCanaries, verifyMetadataReceipt } from './provider-metadata-generation.mjs';
+import { applyMetadataReceipt, metadataEntries, metadataRolloverWindow, revalidateMetadataCanaries, verifyMetadataReceipt } from './provider-metadata-generation.mjs';
+import { hourlyPlayersCron, isFreshSlot, isRoutinePublicationSlot, matchesSlot } from '../../maintenance-cron/slots.mjs';
 
 const workerName = "verdictgames-offline-scoped-preview";
 const sourceMaxMs = 5 * 60_000;
@@ -86,12 +89,21 @@ async function run(env, allowPreparation = true) {
     workerToken: mode === "apply" ? env.CATALOGUE_PUBLISHER_WORKER_WRITE_TOKEN?.trim() : undefined, workerReadToken: readToken,
     ledgerReadToken: readToken });
   const quota = () => readPublicationQuota({ ...config, analyticsToken: readToken, billingToken: readToken });
-  const scheduled = mode === 'apply' && allowPreparation &&
+  const hostedSchedule = mode === 'apply' &&
     env.GITHUB_WORKFLOW === 'Scheduled maintenance' && env.GITHUB_ACTOR_ID === env.CATALOGUE_EXTERNAL_CRON_ACTOR_ID;
-  const scheduledBrowse = scheduled && env.CATALOGUE_HOSTED_BROWSE_ENABLED === 'true';
-  const scheduledProviders = scheduled && env.CATALOGUE_HOSTED_PROVIDER_ENABLED === 'true';
-  const scheduledStatic = scheduled && env.CATALOGUE_HOSTED_STATIC_UPDATES === "true" &&
-    env.CATALOGUE_BOOTSTRAP_ONLY !== "true";
+  const scheduled = hostedSchedule && allowPreparation;
+  const renewalOnly = Boolean(env.CATALOGUE_RENEWAL_SLOT);
+  if (renewalOnly) {
+    assert.ok(mode === 'apply' && env.GITHUB_WORKFLOW === 'Scheduled maintenance' &&
+      /^\d+$/.test(env.CATALOGUE_EXTERNAL_CRON_ACTOR_ID ?? '') &&
+      env.GITHUB_ACTOR_ID === env.CATALOGUE_EXTERNAL_CRON_ACTOR_ID &&
+      isFreshSlot(env.CATALOGUE_RENEWAL_SLOT) && matchesSlot(hourlyPlayersCron, Date.parse(env.CATALOGUE_RENEWAL_SLOT)),
+    'Renewal fallback requires a fresh owned player slot');
+  }
+  const scheduledBrowse = scheduled && !renewalOnly && env.CATALOGUE_HOSTED_BROWSE_ENABLED === 'true';
+  const scheduledProviders = scheduled && !renewalOnly && env.CATALOGUE_HOSTED_PROVIDER_ENABLED === 'true';
+  const scheduledStatic = scheduled && !renewalOnly && env.CATALOGUE_HOSTED_STATIC_UPDATES === "true";
+  const scheduledRoutine = scheduledStatic && isRoutinePublicationSlot(env.CATALOGUE_PUBLICATION_SLOT);
   const portraitSlug = allowPreparation ? env.CATALOGUE_PUBLISHER_PORTRAIT_SLUG : undefined;
   const presentationSlug = allowPreparation ? env.CATALOGUE_PUBLISHER_PRESENTATION_SLUG : undefined;
   const repairSlug = portraitSlug || presentationSlug;
@@ -110,6 +122,21 @@ async function run(env, allowPreparation = true) {
       certificate.pending === 0 && state.pending === 0, 'Catalogue visibility certificate did not verify');
     return { generation: certificate.generation, epoch: certificate.epoch, denied: state.denied };
   };
+  if (scheduled && !renewalOnly && env.CATALOGUE_PLAYER_MIRROR_ENABLED === 'true') {
+    phase = 'committed player observation mirror';
+    let playerSource;
+    try {
+      playerSource = await openSource(config, env);
+      const result = await mirrorPlayerObservations({ catalogue, readVisibility: readGenerationFence,
+        readSource: after => readCommittedObservations(playerSource, after), hold: createPublicationWriteBudget(control, quota) });
+      console.log(JSON.stringify(result));
+    } catch {
+      console.error('Committed player observation mirror failed. Inspect its scoped source access and durable checkpoint.');
+      process.exitCode = 1;
+    } finally {
+      await playerSource?.end({ timeout: 1 });
+    }
+  }
   if (mode === 'verify-providers' || mode === 'verify-provider-rotation' || mode === 'publish-providers' || scheduledProviders) {
     phase = 'hosted provider regeneration';
     const verify = mode.startsWith('verify-');
@@ -134,7 +161,7 @@ async function run(env, allowPreparation = true) {
     assert.ok(verify || env.CATALOGUE_HOSTED_BROWSE_ENABLED === 'true', 'Hosted Browse publication is disabled');
     try {
       const includeExtra = mode === 'verify-extra-browse' || (env.CATALOGUE_HOSTED_EXTRA_BROWSE_ENABLED === 'true' &&
-        env.CATALOGUE_BOOTSTRAP_ONLY !== 'true' && mode !== 'verify-browse');
+        mode !== 'verify-browse');
       const result = await publishHostedBrowse({ db: catalogue, readFence: readGenerationFence, quota,
         hold: createPublicationWriteBudget(control, quota), apply: !verify,
         providerRatings: env.CATALOGUE_HOSTED_PROVIDER_ENABLED === 'true',
@@ -258,7 +285,7 @@ async function run(env, allowPreparation = true) {
     } finally { await sql.end({ timeout: 1 }); }
     return run({ ...env, CATALOGUE_PUBLISHER_MODE: "apply" }, false);
   }
-  if (mode === "apply" && allowPreparation && queued && env.CATALOGUE_BOOTSTRAP_ONLY === "true") {
+  if (renewalOnly && allowPreparation && queued && env.CATALOGUE_AUTO_RENEWAL !== "true") {
     return { outcome: "existing-candidate-awaits-qualified-dispatch" };
   }
   const verifyIntent = mode === "verify-renewal-intent";
@@ -314,6 +341,14 @@ async function run(env, allowPreparation = true) {
   assert.ok(config.vercelProjectId?.startsWith("prj_"), "Candidate verification needs the pinned Vercel project");
   assert.equal(candidate.source?.projectRef, config.sourceProjectRef, "Candidate belongs to a different source project");
   if (mode === "apply" && Date.now() < candidate.from) return { outcome: "outside-window" };
+  if (renewalOnly) {
+    const accepted = kind === 'renewal' ? null : await control.prepare(`SELECT target,candidate_sha256,accepted_utc
+      FROM hosted_publication_transition WHERE predecessor=?`).bind(active.workerVersion).first();
+    const action = renewalOnlyAction(candidate, id, accepted);
+    if (!action || action === 'prepare' && (!allowPreparation || await cloud.readDeployment() !== successor.workerVersion)) {
+      return { outcome: 'renewal-only-outside-window-or-awaits-accepted-release' };
+    }
+  }
   const ledger = createWithdrawalLedger(control);
   const hold = createPublicationWriteBudget(control, quota);
   phase = "Vercel private integration readback";
@@ -345,11 +380,14 @@ async function run(env, allowPreparation = true) {
       return null;
     }
     const metadataRefresh = candidate.plan?.manifest.providerMetadata?.refresh;
+    const metadataPair = metadataRefresh?.kind === 'steam-metadata-pair' ? metadataEntries(metadataRefresh) : null;
     const ratingRefresh = env.CATALOGUE_HOSTED_BROWSE_ENABLED === 'true' ? candidate.plan?.manifest.providerRefresh?.receipt : null;
     const metadataPatch = metadataRefresh?.patch;
     const compareTarget = ratingRefresh
       ? { slug: ratingRefresh.slug, gameId: ratingRefresh.gameId }
-      : (metadataPatch?.cover_image || metadataPatch?.steam_review_summary)
+      : metadataPair
+        ? { slug: metadataPair[0].slug, gameId: metadataPair[0].id, peer: metadataPair[1].slug, peerId: metadataPair[1].id }
+        : (metadataPatch?.cover_image || metadataPatch?.steam_review_summary)
         ? { slug: metadataRefresh.slug, gameId: metadataRefresh.id } : null;
     const protectedProjection = compareTarget && mode === 'apply' && env.CATALOGUE_PUBLICATION_PROJECTION_PROOF
       ? createPublicationProjectionReservation(env.CATALOGUE_PUBLICATION_PROJECTION_ORIGIN, env.CATALOGUE_PUBLICATION_PROJECTION_PROOF,
@@ -357,12 +395,18 @@ async function run(env, allowPreparation = true) {
       : null;
     const projectionHeaders = certificate => protectedProjection ? {
       Authorization: 'Bearer ' + env.CATALOGUE_PUBLICATION_PROJECTION_PROOF,
-      'X-Verdict-Publication-Projection': [id, active.generation, successor.generation, certificate].join('.'),
+      'X-Verdict-Publication-Projection': [id, active.generation, successor.generation, certificate,
+        ...(metadataPair?.flatMap(entry => [entry.slug, entry.id]) ?? [])].join('.'),
     } : undefined;
+    const matchesSteamPairEntry = (game, entry) => game?.id === entry.id && game.slug === entry.slug && game.steamAppId === entry.providerId &&
+      (!entry.patch.cover_image || game.coverImage === entry.patch.cover_image) &&
+      (!entry.patch.steam_review_summary || (game.steamReviewSummary &&
+        migrationDigest(game.steamReviewSummary) === migrationDigest(entry.patch.steam_review_summary)));
     async function verifyComparisonFields(generation) {
       if (!compareTarget) return true;
       const game = await readCertifiedComparison({ ...compareTarget, certificate: generation, headers: projectionHeaders(generation) });
       if (!game) return false;
+      if (metadataPair) return Array.isArray(game) && metadataPair.every((entry, index) => matchesSteamPairEntry(game[index], entry));
       if (ratingRefresh) return game.igdbRating === ratingRefresh.after && game.criticScore === ratingRefresh.after;
       return (!metadataPatch.cover_image || game.coverImage === metadataPatch.cover_image) &&
         (!metadataPatch.steam_review_summary || (game.steamReviewSummary &&
@@ -385,7 +429,7 @@ async function run(env, allowPreparation = true) {
           checkedAt: Date.now(), routingVersion: active.routingVersion, ...routes,
         } };
       },
-      async verifyGeneration(_candidate, proofs) {
+      async verifyGeneration(_candidate, proofs, { beforeClaim = false } = {}) {
         const now = Date.now();
         assert.ok(Object.values(proofs).every(item => item.checkedAt <= now && now - item.checkedAt <= sourceMaxMs) &&
           proofs.ledger.epoch === successor.epoch && proofs.ledger.generation === active.generation && proofs.ledger.pending === 0 &&
@@ -395,20 +439,28 @@ async function run(env, allowPreparation = true) {
         const { manifest } = candidate.plan;
         const state = await ledger.publicationState();
         assert.ok(state.epoch === successor.epoch && state.pending === 0, "Live D1 visibility changed");
-        if (compareTarget && mode === 'apply') {
-          assert.ok(protectedProjection && await protectedProjection(), 'Protected projection reservation is unavailable before promotion');
+        async function checkComparison() {
+          if (!compareTarget || mode !== 'apply') return;
+          const precheckQualified = beforeClaim && protectedProjection &&
+            env.CATALOGUE_HOSTED_PROJECTION_PRECHECK_ENABLED !== 'true' &&
+            await readPublicationProjectionCapacity(env.CATALOGUE_PUBLICATION_PROJECTION_ORIGIN,
+              env.CATALOGUE_PUBLICATION_PROJECTION_PROOF).catch(() => false);
+          const booked = protectedProjection && await protectedProjection();
+          if (booked === 'daily-limit' && hostedSchedule && beforeClaim) return booked;
+          assert.equal(booked, true, 'Protected projection reservation is unavailable before promotion');
           const projected = await readCertifiedComparison({ ...compareTarget, certificate: active.generation,
             headers: projectionHeaders(active.generation) });
           assert.ok(projected, 'Certified comparison admission is unavailable before promotion');
+          if (precheckQualified) console.log(JSON.stringify({ outcome: 'projection-precheck-qualified', generation: successor.generation }));
         }
         if (manifest.providerRefresh) {
           await verifyProviderStaticReceipt(catalogue, candidate);
-          return;
+          return checkComparison();
         }
         if (manifest.providerMetadata) {
           discoverySql ??= await openDiscoverySource(config, env, true);
           await verifyMetadataReceipt(catalogue, discoverySql, candidate);
-          return;
+          return checkComparison();
         }
         if (manifest.discovery) {
           verifyDiscoveryPlan(candidate);
@@ -484,7 +536,7 @@ async function run(env, allowPreparation = true) {
             const [deployed, state] = await Promise.all([cloud.readDeployment(), cloud.readLedger()]);
             return deployed === release.workerVersion && matches(state);
           } }) : await read() === 'accepted';
-        if (accepted && publishProvider && protectedProjection && !await protectedProjection(2)) return false;
+        if (accepted && publishProvider && protectedProjection && await protectedProjection(metadataPair ? 3 : 2) !== true) return false;
         if (accepted && publishProvider && kind === "generation" && candidate.plan.manifest.providerRefresh) {
           await applyProviderStaticRating(catalogue, candidate, hold);
           if (env.CATALOGUE_HOSTED_BROWSE_ENABLED === 'true') {
@@ -506,6 +558,22 @@ async function run(env, allowPreparation = true) {
           discoverySql ??= await openDiscoverySource(config, env, true);
           await applyMetadataReceipt(catalogue, discoverySql, candidate, hold);
           const browse = await publishCurrentBrowse();
+          if (metadataPair) {
+            const generation = release.generation;
+            const [compared, detail] = await Promise.all([verifyComparisonFields(generation), Promise.all(metadataPair.map(entry =>
+              publicRead('/api/games/' + entry.slug + '?release=' + generation, projectionHeaders(generation))))]);
+            const covers = await Promise.all(metadataPair.map(async (entry, index) => {
+              if (!entry.patch.cover_image) return true;
+              const title = detail[index]?.data?.title;
+              if (!title) return false;
+              const reply = await publicRead('/api/search?' + new URLSearchParams({ q: title, release: generation }));
+              return reply?.data?.items?.some(game => game.id === entry.id && game.slug === entry.slug &&
+                game.coverImage === entry.patch.cover_image);
+            }));
+            const state = await cloud.readLedger();
+            return Boolean(browse.generation && compared && matches(state) && covers.every(Boolean) &&
+              metadataPair.every((entry, index) => matchesSteamPairEntry(detail[index]?.data, entry)));
+          }
           const { patch } = refresh;
           const [state, read, compared, priceResults, platformResults] = await Promise.all([cloud.readLedger(),
             publicRead('/api/games/' + refresh.slug + '?release=' + release.generation, projectionHeaders(release.generation)),
@@ -586,6 +654,7 @@ async function run(env, allowPreparation = true) {
     const transition = { candidate, id, envelope: queued, control, catalogue, ledger, hold, cloud, evidence,
       stage: name => { phase = name; } };
     let recoveredMetadata = false;
+    let rollover;
     if (mode === 'apply') {
       const events = await publicationEventsAvailable(control);
       const outstanding = unrecoveredPublicationClaim(events);
@@ -596,15 +665,21 @@ async function run(env, allowPreparation = true) {
         recoveredMetadata = Boolean(await control.prepare(`SELECT 1 FROM hosted_publication_transition
           WHERE predecessor=? AND target=? AND accepted_utc IS NULL AND NOT EXISTS (${outstanding})`)
           .bind(active.workerVersion, successor.workerVersion, active.workerVersion).first());
+        if (!recoveredMetadata && allowPreparation && !renewalOnly) {
+          const prior = await control.prepare(`SELECT 1 FROM hosted_publication_transition WHERE predecessor=? AND target=?`)
+            .bind(active.workerVersion, successor.workerVersion).first();
+          if (!prior) rollover = metadataRolloverWindow(candidate.plan.manifest.providerMetadata.refresh,
+            candidate.from, candidate.until, active.expiresAt, Date.now());
+        }
       }
     }
-    if (mode === 'apply' && allowPreparation && kind === 'generation' && candidate.plan.manifest.providerMetadata &&
-        (Date.now() < candidate.until || recoveredMetadata) && await cloud.readDeployment() === active.workerVersion) {
+    if (mode === 'apply' && allowPreparation && !renewalOnly && kind === 'generation' && candidate.plan.manifest.providerMetadata &&
+        (Date.now() < candidate.until || recoveredMetadata || rollover) && await cloud.readDeployment() === active.workerVersion) {
       const routingProof = await routing();
-      if (recoveredMetadata || routingProof.routingVersion !== active.routingVersion ||
+      if (recoveredMetadata || rollover || routingProof.routingVersion !== active.routingVersion ||
           !candidate.canaries.visible.some(path => path.startsWith('/developers/'))) {
         phase = 'requalify exact inactive metadata publication';
-        const refresh = candidate.plan.manifest.providerMetadata.refresh;
+        const [refresh] = metadataEntries(candidate.plan.manifest.providerMetadata.refresh);
         const checkpointKey = Buffer.from(env.CATALOGUE_PUBLISHER_SIGNING_KEY ?? '', 'base64');
         let previous, staged;
         try {
@@ -613,9 +688,19 @@ async function run(env, allowPreparation = true) {
         } finally { checkpointKey.fill(0); }
         assert.ok(previous && staged && await cloud.readLatestVersion() === successor.workerVersion,
           'The signed inactive metadata version is no longer the only staged upload');
+        if (rollover) {
+          assert.ok(staged.draft?.generation === successor.generation && staged.draft.predecessor === active.workerVersion &&
+            migrationDigest(staged.draft.refresh) === migrationDigest(candidate.plan.manifest.providerMetadata.refresh),
+          'The expired candidate does not match its retained signed draft');
+          if (compareTarget && env.CATALOGUE_HOSTED_PROJECTION_PRECHECK_ENABLED === 'true' &&
+              !await readPublicationProjectionCapacity(env.CATALOGUE_PUBLICATION_PROJECTION_ORIGIN, env.CATALOGUE_PUBLICATION_PROJECTION_PROOF)) {
+            return { outcome: 'metadata-candidate-awaits-projection-capacity', generation: successor.generation };
+          }
+        }
         const game = await catalogue.prepare("SELECT detail->>'developer' AS developer FROM game WHERE id=? AND slug=?")
           .bind(refresh.id, refresh.slug).first();
         const repaired = revalidateMetadataCanaries(candidate, game?.developer, previous.hashes, staged.hashes, routingProof.routingVersion);
+        if (rollover) Object.assign(repaired, rollover);
         if (recoveredMetadata) {
           repaired.from = Date.now();
           repaired.until = Math.min(repaired.from + 30 * 60_000, active.expiresAt - 15 * 60_000);
@@ -646,6 +731,7 @@ async function run(env, allowPreparation = true) {
       });
       if (prepared) return { ...prepared, outcome: "renewal-candidate-prepared" };
     }
+    if (renewalOnly && kind !== 'renewal') return { outcome: 'renewal-only-no-eligible-renewal' };
     const discoveryRecovery = scheduledStatic && !scheduledDiscovery && env.CATALOGUE_HOSTED_DISCOVERY_WRITES === 'true' &&
       await cloud.readLatestVersion() !== successor.workerVersion;
     if ((mode === 'verify-discovery' || mode === 'prepare-discovery' || scheduledDiscovery || discoveryRecovery) &&
@@ -665,6 +751,7 @@ async function run(env, allowPreparation = true) {
         const result = await prepareHostedDiscovery({ current: candidate, control, catalogue, cloud, ledger, config,
           source: discoverySql, quota, hold, key: staticKey, routingVersion, browser, controlsSha256: controls.sha256,
           readToken, writeToken: env.CATALOGUE_PUBLISHER_WORKER_WRITE_TOKEN?.trim(), apply, recoverOnly: discoveryRecovery,
+          igdbOperatorSha256: env.CATALOGUE_IGDB_DISCOVERY_OPERATOR_SHA256,
           verifyActive: release => verifyAcceptedRelease({ ...candidate, kind: 'renewal', from: Date.now(),
             active: release, successor: release, source: { ...candidate.source, controlsSha256: controls.sha256 } }, release) });
         if (result.candidate) {
@@ -705,6 +792,10 @@ async function run(env, allowPreparation = true) {
         prepared = await prepareHostedStaticProvider({ current: candidate, id, control, catalogue, ledger,
           hold, cloud, config, readToken, writeToken: env.CATALOGUE_PUBLISHER_WORKER_WRITE_TOKEN?.trim(), key: staticKey,
           source: metadata ? discoverySql : undefined, steamEnabled: env.CATALOGUE_HOSTED_STEAM_AGGREGATES === 'true',
+          steamPairs: env.CATALOGUE_HOSTED_STEAM_METADATA_PAIRS === 'true',
+          projectionCapacity: env.CATALOGUE_HOSTED_PROJECTION_PRECHECK_ENABLED === 'true' ?
+            () => readPublicationProjectionCapacity(env.CATALOGUE_PUBLICATION_PROJECTION_ORIGIN, env.CATALOGUE_PUBLICATION_PROJECTION_PROOF) : undefined,
+          requiresRatingReadback: env.CATALOGUE_HOSTED_BROWSE_ENABLED === 'true',
           releaseCorrections: env.CATALOGUE_HOSTED_RELEASE_CORRECTIONS === 'true',
           portraitSlug,
           presentationSlug,
@@ -712,7 +803,8 @@ async function run(env, allowPreparation = true) {
             NEXT_PUBLIC_SUPABASE_ANON_KEY: env.CATALOGUE_DISCOVERY_BROWSER_KEY },
           routingVersion, verifyActive: release => verifyAcceptedRelease({
             ...candidate, kind: "renewal", from: Date.now(), active: release, successor: release,
-          }, release, { pinRouting: true }), apply: scheduledStatic || Boolean(repairSlug) });
+          }, release, { pinRouting: true }), apply: scheduledStatic || Boolean(repairSlug),
+          recoverOnly: scheduledStatic && !scheduledRoutine });
       } finally { staticKey.fill(0); }
       if (prepared?.candidate) {
         await enqueue(prepared.candidate, queued.signature);
@@ -736,7 +828,7 @@ async function run(env, allowPreparation = true) {
         ]);
         assert.ok(await verifyComparisonFields(successor.generation), 'Accepted release comparison does not match its certificate and fields');
         assert.equal(await cloud.readDeployment(), worker, "The accepted Worker changed during verification");
-        const renewalStart = successor.expiresAt - 90 * 60_000;
+        const renewalStart = successor.expiresAt - recurringRenewalLeadMs;
         const renewal = nextRenewalWindow(candidate, renewalStart);
         return { outcome: "accepted-release-verified", generation: successor.generation, workerVersion: worker,
           routingVersion, accountWrites: budget.rowsWritten, expiryOnlyRenewalEnabled: env.CATALOGUE_AUTO_RENEWAL === "true",
@@ -786,11 +878,11 @@ async function run(env, allowPreparation = true) {
 
 try {
   const result = await run(process.env);
-  console.log(JSON.stringify(result));
+  report(result);
   if (["renewal-candidate-prepared", "static-provider-candidate-prepared", 'discovery-candidate-prepared',
     'metadata-candidate-revalidated'].includes(result.outcome)) {
     const transition = await run({ ...process.env, CATALOGUE_PUBLISHER_MODE: 'apply' }, false);
-    console.log(JSON.stringify(transition));
+    report(transition);
   }
 } catch (error) {
   // Provider errors can carry request details. Keep hosted logs to the reviewed
@@ -803,4 +895,12 @@ try {
     : `Unexpected ${type}${safeConnectionCodes.includes(error?.code) ? ' (' + error.code + ')' : ''}; inspect the durable transition before retrying.`;
   console.error(`${phase}: ${diagnostic}`);
   process.exitCode = 1;
+}
+
+function report(result) {
+  console.log(JSON.stringify(result));
+  if (result.outcome === 'projection-quota-deferred' && process.env.GITHUB_STEP_SUMMARY) {
+    appendFileSync(process.env.GITHUB_STEP_SUMMARY,
+      '\nCatalogue publication deferred by the daily candidate limit. The exact signed candidate remains queued for an owned slot after the UTC rollover.\n');
+  }
 }

@@ -22,6 +22,23 @@ describe('bounded public SQL catalogue reads',()=>{
     response(null,{code:'57014'});const {readCataloguePage}=await import('./explore-query');
     await expect(readCataloguePage('all-time',0,'','','default',1,20,'2026-11-15')).rejects.toMatchObject({code:'57014'});
   });
+  it('coalesces identical filtered reads and releases the entry after a timeout', async () => {
+    const {readCataloguePage} = await import('./explore-query');
+    let fail: (result: {data:null;error:{code:string}}) => void = () => {};
+    const blocked = new Promise<{data:null;error:{code:string}}>(resolve => { fail = resolve; });
+    state.rpc.mockReturnValueOnce({abortSignal: () => blocked});
+    response(valid);
+    const read = (platform: string) => readCataloguePage('genre', 0, 'Action', platform, 'default', 1, 20, '2026-12-09');
+    const first = read('Nintendo Switch 2');
+    const concurrent = read('Nintendo Switch 2');
+    expect(await read('Nintendo Switch')).toEqual(valid);
+    expect(state.rpc).toHaveBeenCalledTimes(2);
+    fail({data:null,error:{code:'57014'}});
+    expect((await Promise.allSettled([first, concurrent])).map(result => result.status)).toEqual(['rejected','rejected']);
+    expect(await read('Nintendo Switch 2')).toEqual(valid);
+    expect(state.rpc).toHaveBeenCalledTimes(3);
+    expect(state.cachedReads).toBe(0);
+  });
   it('reports a bounded transport cause without logging provider details',async()=>{
     const warn=vi.spyOn(console,'warn').mockImplementation(()=>{});
     const error={code:'',message:'TypeError: fetch failed DO_NOT_LOG',details:'Caused by: Error: socket closed (ECONNRESET) DO_NOT_LOG'};

@@ -5,7 +5,7 @@ import { generateKeyPairSync, verify } from "node:crypto";
 import { resolveMaintenance } from "./resolve.mjs";
 import { dispatchScheduled } from "./worker.mjs";
 import { dispatchCredential } from "./dispatch-credential.mjs";
-import { externalOwns, isFreshSlot, matchesSlot, parsePlan, slots, workflowCron } from "./slots.mjs";
+import { externalOwns, isFreshSlot, isRoutinePublicationSlot, matchesSlot, parsePlan, slots, workflowCron } from "./slots.mjs";
 import { handoffSchedules, preparePlan } from "./prepare-plan.mjs";
 import { expectedClaims, readClaimAudit } from "./audit-slots.mjs";
 
@@ -13,6 +13,17 @@ const now = Date.parse("2026-11-25T06:48:00.000Z");
 const slot = "2026-11-25T06:47:00.000Z";
 const essential = "47 6 * * *";
 const player = "13 1-11,13-23 * * *";
+
+test('new routine publication uses four fresh player slots and leaves discovery slots separate', () => {
+  const minutes = Array.from({ length: 24 * 60 }, (_, minute) => Date.UTC(2026, 11, 9, 0, minute));
+  const eligible = minutes.filter(time => isRoutinePublicationSlot(new Date(time).toISOString(), time + 5 * 60_000));
+  assert.deepEqual(eligible.map(time => new Date(time).getUTCHours()), [1, 7, 13, 19]);
+  assert.ok(eligible.every(time => matchesSlot(player, time)));
+  const first = new Date(eligible[0]).toISOString();
+  assert.equal(isRoutinePublicationSlot(first, eligible[0] - 1), false);
+  assert.equal(isRoutinePublicationSlot(first, eligible[0] + 31 * 60_000), false);
+});
+
 const handover = JSON.stringify({ from: slot, schedules: [essential, player] });
 const common = {
   GITHUB_REPOSITORY: "Yogesh-VG0/VerdictGames", GITHUB_REF: "refs/heads/main",

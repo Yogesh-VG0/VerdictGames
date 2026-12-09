@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { checkGameRouteHealth, checkPublicCatalogueHealth } from './check-game-route-health.mjs';
+import { catalogueHealthAccepted, checkGameRouteHealth, checkPublicCatalogueHealth } from './check-game-route-health.mjs';
 
 test('rotates three bounded public probes and catches error documents with HTTP 200', async () => {
   const requests = [];
@@ -115,4 +115,37 @@ test('distinguishes normal propagation from overdue data, wrong identity and con
     const result = await checkPublicCatalogueHealth({ now, fetcher: publicFixture({ observation, detail }) });
     assert.equal(result.activity.state, expected);
   }
+});
+
+test('keeps the leader and rotates two additional activity probes without hiding their failures', async () => {
+  const alternatives = ['fixture-second', 'fixture-third', 'fixture-fourth'].map((slug, index) => ({
+    ...ranked, id: slug, slug, steamAppId: index + 2,
+  }));
+  const selected = [];
+  const probe = async (day, badSignedObservation) => {
+    const at = now + day * 86_400_000;
+    const time = new Date(at - 10 * 60_000).toISOString();
+    const items = [ranked, ranked, ...alternatives].map(game => ({ ...game, playersUpdatedAt: time }));
+    const baseline = publicFixture({ detail: items[0], signedAt: time });
+    return checkPublicCatalogueHealth({ now: at, fetcher: async (url, options) => {
+      const { pathname } = new URL(url);
+      if (pathname === '/api/search') return Response.json({ success: true, data: { items } });
+      if (pathname.startsWith('/api/games/fixture-')) {
+        const candidate = items.find(item => item.slug === pathname.split('/').at(-1));
+        selected.push(candidate.slug);
+        return Response.json({ success: true, data: candidate });
+      }
+      return (badSignedObservation && pathname.startsWith('/game/fixture-')
+        ? publicFixture({ signedAt: '2026-12-06T00:00:00Z' }) : baseline)(url, options);
+    } });
+  };
+  const first = await probe(0, false);
+  assert.equal(catalogueHealthAccepted(first), true);
+  assert.equal(first.activitySamples.length, 3);
+  assert.equal(first.activitySamples[0].slug, ranked.slug);
+  const next = await probe(1, true);
+  assert.equal(next.activity.signedHtml, 'current');
+  assert.ok(next.activitySamples.slice(1).every(sample => sample.signedHtml === 'overdue'));
+  assert.equal(catalogueHealthAccepted(next), false);
+  assert.equal(new Set(selected).size, 3);
 });

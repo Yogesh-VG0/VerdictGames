@@ -1,6 +1,7 @@
 import type { GXCalendarEntry } from "@/lib/external/gxcorner";
-import type { CalendarGame, Game, GXCalendarGame, Platform } from "@/lib/types";
+import type { CalendarGame, Game, GXCalendarGame } from "@/lib/types";
 import { getDiscoveryCanonicalTitle } from "@/lib/utils/discovery";
+import { normalizePlatforms } from "@/lib/utils/platform";
 import { slugify } from "@/lib/utils/slugify";
 import { isPublicSafeGame } from '@/lib/utils/publicSafety';
 
@@ -189,37 +190,6 @@ export function getCalendarSeoCopy(month: string): { title: string; description:
     title: `Release Calendar — ${monthLabel}`,
     description: `Upcoming and recent game launches for ${monthLabel} across PC, PlayStation 5, Xbox, Nintendo Switch, and more on verdict.games.`,
   };
-}
-
-function mapGXPlatformName(platform: string): Platform | null {
-  const value = platform.toLowerCase();
-  if (value.includes("windows") || value === "pc") return "PC";
-  if (value.includes("playstation") || value === "ps5") return "PlayStation 5";
-  if (value.includes("xbox")) return "Xbox Series X|S";
-  if (value.includes("switch 2")) return "Nintendo Switch 2";
-  if (value.includes("switch")) return "Nintendo Switch";
-  if (value.includes("android")) return "Android";
-  if (value.includes("ios")) return "iOS";
-  if (value.includes("mac")) return "macOS";
-  if (value.includes("linux")) return "Linux";
-  return null;
-}
-
-function mapGXPlatformNames(platforms: string[]): Platform[] {
-  const mapped: Platform[] = [];
-  const seen = new Set<Platform>();
-
-  for (const platform of platforms) {
-    const resolved = mapGXPlatformName(platform);
-    if (!resolved || seen.has(resolved)) {
-      continue;
-    }
-
-    seen.add(resolved);
-    mapped.push(resolved);
-  }
-
-  return mapped;
 }
 
 function getGXCalendarPlatformNames(entry: GXCalendarEntry): string[] {
@@ -541,7 +511,7 @@ function toCalendarGame(game: Game): CalendarGame {
 }
 
 function applyGXCalendarContext(baseGame: Game, gx: GXCalendarGame): CalendarGame {
-  const calendarPlatforms = mapGXPlatformNames(gx.platforms);
+  const calendarPlatforms = normalizePlatforms(gx.platforms);
   const resolvedTag = resolveGXCalendarTag(gx);
 
   return {
@@ -588,7 +558,7 @@ export function filterGXCalendarEntriesByMonth(entries: GXCalendarEntry[], month
 }
 
 export function gxCalendarToGame(gx: GXCalendarGame): CalendarGame {
-  const platforms = mapGXPlatformNames(gx.platforms ?? []);
+  const platforms = normalizePlatforms(gx.platforms ?? []);
   const slug = gx.slug ?? slugify(gx.title);
   const resolvedTag = resolveGXCalendarTag(gx);
 

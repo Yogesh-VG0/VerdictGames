@@ -8,7 +8,7 @@ import { planProviderStaticGeneration, providerStaticCandidate, updateStaticIgdb
 import { readBoundedMultipart } from "./hosted-recurring-renewal.mjs";
 import { stageHostedGeneration } from "./stage-hosted-generation.mjs";
 import { publicationSignature } from "./hosted-publication.mjs";
-import { bindMetadataAssets, findProviderMetadata, makeMetadataCandidate, prepareMetadataAssets,
+import { bindMetadataAssets, findProviderMetadata, makeMetadataCandidate, metadataEntries, prepareMetadataAssets,
   renderProviderMetadata, revalidateMetadataCanaries, verifyMetadataReceipt } from "./provider-metadata-generation.mjs";
 
 const sha = /^[a-f0-9]{64}$/;
@@ -249,7 +249,7 @@ async function recoverHostedStaticProvider({ active, activeCheckpoint, current, 
   if (!draft || draft.predecessor !== active.workerVersion || draft.oldAssets !== active.assetSha256 ||
       draft.generation !== binding("PUBLIC_CATALOGUE_GENERATION") || clock() < draft.from) return null;
   if (draft.refresh.kind === 'discovery') return null;
-  if (['rawg-metadata', 'steam-reviews', 'reviewed-presentation'].includes(draft.refresh.kind)) {
+  if (['rawg-metadata', 'steam-reviews', 'steam-metadata-pair', 'reviewed-presentation'].includes(draft.refresh.kind)) {
     if (!source) return null;
     const stagedBase = { ...active, routingVersion: draft.routingVersion };
     const prepared = bindMetadataAssets({ active: stagedBase, baseline: activeCheckpoint.hashes, hashes: checkpoint.hashes,
@@ -288,8 +288,8 @@ async function recoverHostedStaticProvider({ active, activeCheckpoint, current, 
 
 export async function prepareHostedStaticProvider({ current, id, control, catalogue, ledger, hold, cloud, config,
   readToken, writeToken, key, routingVersion, verifyActive, apply, source, browser, steamEnabled, releaseCorrections, portraitSlug,
-  presentationSlug,
-  send = fetch, clock = Date.now }) {
+  presentationSlug, steamPairs, projectionCapacity, requiresRatingReadback,
+  recoverOnly = false, send = fetch, clock = Date.now }) {
   const now = clock();
   const active = { ...current.successor, routingVersion };
   if (current.source.kind !== "frozen-projection" || active.expiresAt - now <= stageWindow) return null;
@@ -297,6 +297,7 @@ export async function prepareHostedStaticProvider({ current, id, control, catalo
     WHERE predecessor=?`).bind(current.active.workerVersion).first();
   if (accepted?.target !== active.workerVersion || accepted.candidate_sha256 !== id || !accepted.accepted_utc ||
       await cloud.readDeployment() !== active.workerVersion) return null;
+  if (recoverOnly && await cloud.readLatestVersion() === active.workerVersion) return null;
   const available = await control.prepare("SELECT 1 AS ok FROM sqlite_master WHERE name='hosted_static_asset_checkpoint'").bind().first();
   if (!available) return null;
   const checkpoint = await readHostedStaticCheckpoint(control, active.assetSha256, key);
@@ -314,16 +315,24 @@ export async function prepareHostedStaticProvider({ current, id, control, catalo
     return apply ? recovered : { outcome: "static-provider-upload-recovery-verified", change: true,
       generation: recovered.candidate.successor.generation };
   }
+  if (recoverOnly) return null;
   const metadata = source && await findProviderMetadata({
-    db: catalogue, sql: source, active, state, now, steamEnabled, releaseCorrections, portraitSlug, presentationSlug,
+    db: catalogue, sql: source, active, state, now, steamEnabled, steamPairs, releaseCorrections, portraitSlug, presentationSlug,
   });
   if (metadata) {
+    const needsAdmission = metadataEntries(metadata.refresh).some(entry => entry.patch.cover_image || entry.patch.steam_review_summary);
+    if (apply && needsAdmission && projectionCapacity && !await projectionCapacity()) {
+      return { outcome: 'static-provider-awaits-projection-capacity' };
+    }
     await verifyActive(active);
     const bundle = await readActiveModule({ config, cloud, readToken, active, send });
     const rendered = await renderProviderMetadata(catalogue, metadata, checkpoint, state, browser);
     const prepared = prepareMetadataAssets({ active, refresh: metadata.refresh, baseline: checkpoint, rendered, bundle, state });
     if (!apply) return { outcome: 'static-provider-metadata-verified', change: true, generation: prepared.plan.generation,
-      fields: Object.keys(metadata.refresh.patch) };
+      fields: [...new Set(metadataEntries(metadata.refresh).flatMap(entry => Object.keys(entry.patch)))] };
+    if (needsAdmission && projectionCapacity && !await projectionCapacity()) {
+      return { outcome: 'static-provider-awaits-projection-capacity' };
+    }
     const now = clock();
     prepared.updated.draft = { generation: prepared.plan.generation, predecessor: active.workerVersion, oldAssets: active.assetSha256,
       routingVersion, refresh: metadata.refresh, from: now, until: now + stageWindow, bundleSha256: hash(prepared.bundle) };
@@ -341,6 +350,9 @@ export async function prepareHostedStaticProvider({ current, id, control, catalo
   if (!change) {
     await verifyActive(active);
     return { outcome: "static-provider-checkpoint-verified", assets: Object.keys(checkpoint.hashes).length, change: false };
+  }
+  if (apply && requiresRatingReadback && projectionCapacity && !await projectionCapacity()) {
+    return { outcome: 'static-provider-awaits-projection-capacity' };
   }
   const plan = planProviderStaticGeneration({ active, refresh: change.refresh, baseline: checkpoint.hashes,
     hashes: change.updated.hashes, state, expiresAt: active.expiresAt, now });

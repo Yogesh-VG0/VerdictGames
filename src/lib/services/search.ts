@@ -17,7 +17,7 @@ import { hasUnavailableStatus } from "@/lib/utils/release-status";
 import { reviewedCatalogueReleases, reviewedPendingCatalogueReleases } from './reviewed-catalogue-releases';
 import { applyPublishedIgdb, applyPublishedSteamCover, readEdgePreparedBrowse, usesEdgePreparedBrowse,
   type PublishedBrowseIdentity } from './edge-prepared-browse';
-import { selectHomepagePopularity } from './homepage-popularity';
+import { selectPublicPopularity } from './homepage-popularity';
 import { measureBrowsePhase } from './homepage-timing';
 import { reviewedExpiredFreeIds, reviewedPaidIds, reviewedPlatformGames } from '@/lib/utils/reviewed-game-metadata.mjs';
 
@@ -657,12 +657,11 @@ export async function readPublicActivitySelection(state: SearchGamesState, legac
   const rows = await readSharedActivityCandidates();
   const mode = ACTIVITY_MODES.find(entry => entry.key === (state.activity ?? 'rising'))!;
   const now = Date.now();
-  const { picks } = selectHomepagePopularity(rows, rows.length, now);
+  const { picks } = selectPublicPopularity(rows, rows.length, now, { activity: legacyGrowth ? undefined : mode.label });
   const staleObservations = (state.activity === 'past' || (state.activity ?? 'rising') === 'rising') &&
     rows.some(row => Boolean(row.players_updated_at)) &&
     !rows.some(row => Date.parse(row.players_updated_at ?? '') >= now - 7 * 86_400_000);
-  let candidates = picks.filter(({ reason }) => legacyGrowth
-    ? reason === 'Trending Up' || reason === 'Past Momentum' : reason === mode.label);
+  let candidates = legacyGrowth ? picks.filter(({ reason }) => reason === 'Trending Up' || reason === 'Past Momentum') : picks;
   if (candidates.length && (state.query || state.platform !== 'All' || state.genre || state.year || state.monetization !== 'All')) {
     const signal = AbortSignal.timeout(4500);
     const filter = createSearchQueryFactory(state, true);

@@ -62,13 +62,29 @@ async function query(type:RawgListType, year:number, genre:string, platform:stri
 // Cache only the small, common first three pages. Filter/sort/page-size
 // permutations use the bounded SQL read and existing public CDN cache instead
 // of multiplying framework cache entries or retaining whole catalogues.
-const cached = unstable_cache(query,['public-explore-sql-v3'],{revalidate:300,tags:['public-explore']});
+const pendingPages = new Map<string, Promise<CataloguePage>>();
+
+function readSharedPage(...args: Parameters<typeof query>): Promise<CataloguePage> {
+  const key = JSON.stringify(args);
+  const pending = pendingPages.get(key);
+  if (pending) return pending;
+  // Track only bounded in-flight work. Deep or filtered public reads retain
+  // their existing cache policy and settled failures never become entries.
+  if (pendingPages.size >= 24) return query(...args);
+  const read = query(...args).finally(() => pendingPages.delete(key));
+  pendingPages.set(key, read);
+  return read;
+}
+
+// Next includes the callback source in its key. The page and route builds
+// can minify it differently, so bind to use their shared native representation.
+const cached = unstable_cache(readSharedPage.bind(null),['public-explore-sql-v4'],{revalidate:300,tags:['public-explore']});
 export async function readCataloguePage(type:RawgListType, year:number, genre:string, platform:string, sort:ExploreSort, page:number, pageSize:number, day:string):Promise<CataloguePage|null> {
   if (Date.now()<missingUntil) return null;
   try {
     const currentYear=Number(day.slice(0,4));
     const commonYear=type!=='popular-in-year' || year>=currentYear-2 && year<=currentYear;
-    const read=commonYear && page<=3 && pageSize===20 && platform==='' && sort==='default' ? cached : query;
+    const read=commonYear && page<=3 && pageSize===20 && platform==='' && sort==='default' ? cached : readSharedPage;
     return await read(type,type==='popular-in-year'?year:0,type==='genre'?genre:'',platform,sort,page,pageSize,day);
   } catch (error) {
     if (!(error instanceof MissingCatalogueQuery)) throw error;

@@ -15,12 +15,13 @@ import { IncompleteCatalogueRead } from "@/lib/db/cached-catalogue";
 import { releaseTimingMonth, resolveReleaseTiming } from '@/lib/utils/release-timing';
 import { getReviewedReleaseTiming, getReviewedStoreLaunch } from '@/lib/utils/reviewed-release-timing';
 import { reviewedUpcomingArtwork } from '@/lib/utils/reviewed-upcoming-artwork';
+import { matchReviewedNintendoPreview } from '@/lib/utils/reviewed-nintendo-release.mjs';
 
 export const CALENDAR_REVALIDATE_SECONDS = 300;
 export const CALENDAR_API_CACHE_CONTROL = `s-maxage=${CALENDAR_REVALIDATE_SECONDS}, stale-while-revalidate=3600`;
 export const CALENDAR_DEFAULT_LIMIT = 50;
 export const CALENDAR_MAX_LIMIT = 200;
-const CALENDAR_MONTH_CACHE_NAMESPACE = "calendar-month-v12-release-coverage";
+const CALENDAR_MONTH_CACHE_NAMESPACE = "calendar-month-v13";
 
 export function normalizeCalendarLimit(limit?: number): number {
   return Number.isFinite(limit) && Number(limit) > 0
@@ -156,7 +157,8 @@ async function fetchCalendarMonth(month: string, limit: number): Promise<Calenda
         continue;
       }
       if (releaseTimingMonth(timing) !== month) continue;
-      const official = reviewedUpcomingArtwork(game.rawgId, game.name)?.source ?? null;
+      const nintendo = matchReviewedNintendoPreview({ id: game.rawgId, slug: game.slug, name: game.name, released: game.released });
+      const official = nintendo?.url ?? reviewedUpcomingArtwork(game.rawgId, game.name)?.source ?? null;
       const entry = gxCalendarToGame({ title: game.name, slug: game.slug, cover: game.image,
         releaseDate: timing.precision === 'day' ? timing.value : game.released ?? '', originalReleaseDate: null, hotGame: false,
         url: official, ctaLabel: official ? 'Official page' : null, tagLabel: game.earlyAccessLaunch ? 'Early Access launch' : game.earlyAccess ? 'Full release pending' : null, tagColor: null,

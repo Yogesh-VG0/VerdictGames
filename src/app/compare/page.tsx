@@ -18,6 +18,23 @@ import { Skeleton } from "@/components/ui/Skeleton";
 import type { Game } from "@/lib/types";
 import { Swords, Gamepad2 } from "lucide-react";
 import GradientText from "@/components/ui/GradientText";
+import SteamObservationTime from "@/components/SteamObservationTime";
+
+const playerNumber = new Intl.NumberFormat('en');
+
+function CompareSteamPlayers({ game }: { game: Game }) {
+  const count = game.currentPlayers;
+  if (count == null || !Number.isSafeInteger(count) || count < 0) return <>—</>;
+
+  return (
+    <>
+      <span className="tabular-nums">{playerNumber.format(count)}</span>
+      <span className="block text-xs font-normal text-secondary">
+        <SteamObservationTime observedAt={game.playersUpdatedAt} fallback="Time unavailable" />
+      </span>
+    </>
+  );
+}
 
 function CompareCell({ label, v1, v2, higher = "none" }: {
   label: string;
@@ -326,10 +343,9 @@ function CompareContent() {
               higher={scoreHigher(game1.reviewCount, game2.reviewCount)}
             />
             <CompareCell
-              label="Players Now"
-              v1={game1.currentPlayers?.toLocaleString() ?? "—"}
-              v2={game2.currentPlayers?.toLocaleString() ?? "—"}
-              higher={scoreHigher(game1.currentPlayers, game2.currentPlayers)}
+              label="Last Steam player count"
+              v1={<CompareSteamPlayers game={game1} />}
+              v2={<CompareSteamPlayers game={game2} />}
             />
             <CompareCell
               label="Price"

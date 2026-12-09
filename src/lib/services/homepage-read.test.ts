@@ -3,19 +3,20 @@ import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import HeroCarousel from '@/components/HeroCarousel';
 import { createHomepageSlots } from './homepage-slots';
-const state=vi.hoisted(()=>({responses:[] as unknown[],discovery:[] as unknown[]}));
+const state=vi.hoisted(()=>({responses:[] as unknown[],discovery:[] as unknown[], cacheSteps:[] as string[]}));
 vi.mock('@/lib/services/upcoming-snapshot',()=>({readCachedUpcomingSnapshot:async()=>({results:state.discovery})}));
 vi.mock('@/lib/services/community-ranking',()=>({readHomepageReleaseRanking:async()=>null}));
-vi.mock('next/cache',()=>({unstable_cache:(read:unknown)=>read}));
+vi.mock('next/cache',()=>({unstable_cache:(read:(...args:unknown[])=>unknown, keys:string[]) =>
+  (...args:unknown[]) => { state.cacheSteps.push(keys[0]); return read(...args); }}));
 vi.mock('@/lib/supabase/public',()=>({getPublicSupabase:()=>({from:()=>{
   const chain:Record<string,unknown>={};
   for(const key of ['select','eq','not','neq','gte','lte','lt','gt','order','limit','in','or','abortSignal'])chain[key]=()=>chain;
   chain.then=(resolve:(value:unknown)=>unknown,reject:(error:unknown)=>unknown)=>Promise.resolve(state.responses.shift()).then(resolve,reject);
   return chain;
 }})}));
-import {fetchHomepageTrendingCandidates,fetchNewReleases,fetchHeroCandidates,fetchHomepageTopRated,rotateHomepageOpening} from './homepage';
+import {fetchHomepageTrendingCandidates,fetchHomepageRecommendations,fetchNewReleases,fetchHeroCandidates,fetchHomepageTopRated,readSharedActivityCandidates,rotateHomepageOpening} from './homepage';
 describe('homepage trending read failures',()=>{
- beforeEach(()=>{state.responses=[];state.discovery=[]});
+ beforeEach(()=>{state.responses=[];state.discovery=[];state.cacheSteps=[]});
  it('refills one preferred Top Rated slot from twenty qualified rows without admitting weak or unreleased records',async()=>{
    const released=new Date(Date.now()-46*86400000).toISOString().slice(0,10);
    const base={release_date:released,release_status:'released',description:'A complete standalone action adventure with independent rating evidence and detailed coverage.',
@@ -35,6 +36,12 @@ describe('homepage trending read failures',()=>{
    expect(new Set(rail.map(game=>game.steamAppId)).size).toBe(20);
    expect(rail.map(game=>game.id)).not.toContain('future');
    expect(rail.map(game=>game.id)).not.toContain('weak');
+   expect(state.responses).toHaveLength(0);
+   // The indexed hydration may return a different physical order. Preserve
+   // ranked membership and the same fallback while applying current evidence.
+   state.responses=[{data:[...qualified,...blocked].reverse(),error:null},{data:[],error:null}];
+   const cached=await fetchHomepageTopRated(20,[...qualified,...blocked].map(row=>row.id));
+   expect(cached.map(game=>game.id)).toEqual(rail.map(game=>game.id));
    expect(state.responses).toHaveLength(0);
  });
  it('uses discovery to select a hero without replacing the canonical Verdict or adding reads per slide',async()=>{
@@ -150,5 +157,21 @@ describe('homepage trending read failures',()=>{
  it('still accepts a genuinely empty successful candidate pool',async()=>{
   state.responses=[{data:[],error:null},{data:[],error:null},{data:[],error:null}];
   await expect(fetchHomepageTrendingCandidates()).resolves.toEqual([]);
+ });
+ it('reads the durable review-rank cache before entering the shorter activity cache',async()=>{
+  const fresh={id:'activity'};
+  const established={id:'established'};
+  const editorial={id:'editorial'};
+  state.responses=[{data:[{id:established.id}],error:null},{data:[fresh],error:null},
+    {data:[established],error:null},{data:[editorial],error:null}];
+  await expect(readSharedActivityCandidates()).resolves.toEqual([fresh,established,editorial]);
+  expect(state.cacheSteps).toEqual(['homepage-established-trending-ids-v2','homepage-trending-v5']);
+ });
+ it('keeps the primary recommendation pool on discovery failure and ranks only fresh member rows',async()=>{
+  state.responses=[{data:[{id:'cached'}],error:null},{data:null,error:{code:'57014'}},
+    {data:[{id:'different'}],error:null}];
+  await expect(fetchHomepageRecommendations()).resolves.toEqual([]);
+  expect(state.responses).toHaveLength(0);
+  expect(state.cacheSteps).toEqual(['homepage-recommendation-primary-membership-v1','homepage-recommendation-discovery-membership-v1']);
  });
 });

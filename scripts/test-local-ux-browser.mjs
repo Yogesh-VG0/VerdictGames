@@ -135,6 +135,11 @@ try {
           await second.press('ArrowDown'); await second.press('Enter');
           await page.getByText('Verdict Score', { exact: true }).waitFor();
           assert.ok(page.url().includes('g2='), 'Keyboard comparison selection persists in URL');
+          const players = page.getByText('Last Steam player count', { exact: true }).locator('..');
+          const observations = await players.locator('time').evaluateAll(nodes => nodes.map(node => Date.parse(node.dateTime)));
+          assert.deepEqual(observations, [now.getTime(), Date.parse(games.find(game => game.slug === 'ux-fixture-baldurs-gate-iii').players_updated_at)],
+            'Compare preserves each Steam observation timestamp even when one is older');
+          assert.equal(await players.getByText('Players Now', { exact: true }).count(), 0);
         }
         if (name === 'game' && width === 390) {
           const trailer = page.getByRole('button', { name: 'Play Hades trailer', exact: true });
@@ -395,12 +400,18 @@ try {
       await page.waitForURL(url => url.searchParams.get('q') === 'Hades' && !url.searchParams.has('page'));
       await page.locator('main a[href="/game/ux-fixture-hades"]').first().waitFor();
       await page.unroute(isLaterPage);
-      const slowRoute = url => url.pathname === '/game/ux-fixture-hades' && url.searchParams.has('_rsc');
-      await page.route(slowRoute, async route => { await new Promise(resolve => setTimeout(resolve, 800)); await route.continue(); });
-      await page.locator('main a[href="/game/ux-fixture-hades"]').first().click();
-      await page.getByText('Loading page…', { exact: true }).waitFor();
-      await page.getByRole('heading', { name: 'Hades', exact: true }).waitFor();
-      await page.unroute(slowRoute);
+      const gameRequests = [];
+      const recordGameRequest = request => {
+        if (new URL(request.url()).pathname === '/game/ux-fixture-hades') gameRequests.push(request.resourceType());
+      };
+      page.on('request', recordGameRequest);
+      try {
+        await page.locator('main a[href="/game/ux-fixture-hades"]').first().click();
+        await page.getByRole('heading', { name: 'Hades', exact: true }).waitFor();
+        assert.deepEqual(gameRequests, ['document'], 'An anonymous game click must download the document once');
+      } finally {
+        page.off('request', recordGameRequest);
+      }
       await page.setViewportSize({ width: 768, height: 1024 });
       await page.goto(base + '/game/ux-fixture-clair-obscur-expedition-33', { waitUntil: 'domcontentloaded' });
       await page.getByRole('heading', { name: /Clair Obscur/, level: 1 }).waitFor();

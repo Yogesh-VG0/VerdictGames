@@ -65,6 +65,32 @@ describe("the staged server-only Browse scope", () => {
     })]);
   });
 
+  it('binds both Compare slots and detail readback to the reserved pair', async () => {
+    vi.stubEnv('VERDICT_EDGE_INDEXED_LOOKUPS_ENABLED', 'true');
+    const proof = 'e'.repeat(64);
+    const candidate = 'a'.repeat(64), active = 'b'.repeat(64), successor = 'c'.repeat(64);
+    const first = data.items[0], second = { id: 'b5cddf54-e0b5-4476-839e-c4b6a61b5836', slug: 'hades-ii' };
+    const header = [candidate, active, successor, successor, first.slug, first.id, second.slug, second.id].join('.');
+    vi.stubEnv('VERDICT_EDGE_PUBLICATION_PROOF', proof);
+    const scope = readPublicationProjection(new Headers({
+      'x-verdict-publication-projection': header, authorization: 'Bearer ' + proof,
+    }));
+    const send = vi.fn(async (url: URL) => {
+      expect(Object.fromEntries(url.searchParams)).toEqual({ candidate, active, successor, certificate: successor,
+        slug: first.slug, peer: second.slug, ids: first.id + ',' + second.id });
+      const response = answer({ game1: first, game2: second });
+      response.headers.set('x-verdict-catalogue-certificate', successor);
+      response.headers.set('x-verdict-catalogue-expires', String(Date.now() + 60_000));
+      return response;
+    });
+    vi.stubGlobal('fetch', send);
+    expect(await readPreparedComparison(second.slug, first.slug, scope)).toBeNull();
+    expect(await readPreparedComparison('unrelated', 'unrelated', scope)).toBeNull();
+    expect(send).not.toHaveBeenCalled();
+    expect(await readPreparedComparison(first.slug, second.slug, scope)).toMatchObject({ ids: [first.id, second.id] });
+    expect(await readPreparedComparison(second.slug, second.slug, scope)).toMatchObject({ ids: [second.id, second.id] });
+  });
+
   it("falls back for incomplete pages, missing generation and provider failure", async () => {
     const send = vi.fn()
       .mockResolvedValueOnce(answer({ ...data, total: 28 }))

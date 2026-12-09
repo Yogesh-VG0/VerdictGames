@@ -96,7 +96,7 @@ async function reviewedPresentation(db, sql, target, denied, signedPatch) {
       evidenceSha256: migrationDigest(patch), patch, ...(studio && { studio }) } };
 }
 
-export async function findProviderMetadata({ db, sql, active, state, now, steamEnabled = false, releaseCorrections = false, portraitSlug, presentationSlug }) {
+export async function findProviderMetadata({ db, sql, active, state, now, steamEnabled = false, steamPairs = false, releaseCorrections = false, portraitSlug, presentationSlug }) {
   if (presentationSlug) {
     const reviewed = await reviewedPresentation(db, sql, presentationSlug, state.denied);
     return reviewed && { record: reviewed.record,
@@ -111,19 +111,30 @@ export async function findProviderMetadata({ db, sql, active, state, now, steamE
         AND ((e.fields->>'steam_review_summary' IS NOT NULL AND e.observed_at>coalesce(g.detail->'steam_review_summary'->>'observedAt',0))
           OR (e.fields->>'steam_cover_image' IS NOT NULL AND coalesce(g.detail->>'cover_image','')<>e.fields->>'steam_cover_image'))
       ORDER BY e.observed_at DESC,g.id LIMIT 2`).bind(now - day, now, ...(portraitSlug ? [portraitSlug] : [])).all();
+    const changes = [];
     for (const record of steam.results) {
       if (!uuid.test(record.id) || !slug.test(record.slug) || state.denied.includes(record.id)) continue;
       const detail = JSON.parse(record.detail);
       const authoritative = normalizedSource(await readSource(sql, record.id, true));
       const fields = JSON.parse(record.fields);
       const patch = planSteamMetadata(detail, authoritative, fields, record.providerId, record.observedAt);
-      if (Object.keys(patch).length) return {
+      if (!Object.keys(patch).length) continue;
+      const change = {
         record: { ...detail, ...Object.fromEntries(authoritativeFields.map(key => [key, authoritative[key]])) },
         refresh: { kind: 'steam-reviews', baseGeneration: active.generation, id: record.id, slug: record.slug,
           providerId: record.providerId, observedAt: record.observedAt, evidenceSha256: migrationDigest(fields),
           sourceSha256: migrationDigest(authoritative), patch },
       };
+      if (!steamPairs || portraitSlug) return change;
+      changes.push(change);
     }
+    if (changes.length === 2 && changes[0].refresh.providerId !== changes[1].refresh.providerId &&
+        changes[0].refresh.slug !== changes[1].refresh.slug && changes[0].refresh.id !== changes[1].refresh.id) {
+      changes.sort((a, b) => a.refresh.slug < b.refresh.slug ? -1 : 1);
+      return { records: changes.map(change => change.record),
+        refresh: { kind: 'steam-metadata-pair', entries: changes.map(change => change.refresh) } };
+    }
+    if (changes.length) return changes[0];
   }
   if (portraitSlug) return null;
   const records = await db.prepare(`SELECT g.id,g.slug,g.detail,e.provider_id AS providerId,e.observed_at AS observedAt,e.fields
@@ -159,11 +170,14 @@ export async function findProviderMetadata({ db, sql, active, state, now, steamE
 
 export async function renderProviderMetadata(db, change, checkpoint, state, browser) {
   const { record, refresh } = change;
-  assert.ok(checkpoint.hashes[`game/${record.slug}.html`] && !state.denied.includes(record.id),
-    'Existing game route is outside the certified inventory');
+  const entries = metadataEntries(refresh);
+  const records = change.records ?? [record];
+  assert.ok(records.length === entries.length && records.every((row, index) =>
+    row.id === entries[index].id && row.slug === entries[index].slug &&
+    checkpoint.hashes[`game/${row.slug}.html`] && !state.denied.includes(row.id)), 'Existing game route is outside the certified inventory');
   // The reviewed renderer applies the exact approved fields. Keep the
   // original developer key so the existing certified hub can be updated.
-  const games = [refresh.kind === 'reviewed-presentation' ? record : { ...record, ...refresh.patch }];
+  const games = records.map((row, index) => entries[index].kind === 'reviewed-presentation' ? row : { ...row, ...entries[index].patch });
   if (refresh.studio) {
     assert.ok(checkpoint.hashes[`developers/${refresh.studio}.html`], 'The affected developer route is outside the accepted inventory');
     const { results } = await db.prepare(`SELECT g.id,g.detail FROM facet f JOIN game g ON g.id=f.game_id
@@ -173,12 +187,34 @@ export async function renderProviderMetadata(db, change, checkpoint, state, brow
   }
   const parent = mkdtempSync(join(tmpdir(), 'verdict-existing-metadata-'));
   const input = join(parent, 'input.json');
-  writeFileSync(input, JSON.stringify({ games, gameSlugs: [record.slug], developerSlugs: refresh.studio ? [refresh.studio] : [] }), { flag: 'wx' });
+  writeFileSync(input, JSON.stringify({ games, gameSlugs: records.map(row => row.slug), developerSlugs: refresh.studio ? [refresh.studio] : [] }), { flag: 'wx' });
   return renderCatalogueDocuments(input, join(parent, 'next'), browser);
 }
 
+export function metadataEntries(refresh) {
+  if (refresh.kind !== 'steam-metadata-pair') return [refresh];
+  const entries = refresh.entries;
+  assert.ok(Array.isArray(entries) && entries.length === 2 && entries.every(entry => entry?.kind === 'steam-reviews' &&
+    !entry.studio && Number.isSafeInteger(entry.providerId) && entry.providerId > 0 &&
+    uuid.test(entry.id) && slug.test(entry.slug) && entry.patch &&
+    Object.keys(entry.patch).length > 0 && Object.keys(entry.patch).every(key => ['cover_image','steam_review_summary'].includes(key))) &&
+    entries[0].id !== entries[1].id && entries[0].providerId !== entries[1].providerId && entries[0].slug < entries[1].slug,
+  'Steam metadata pair is outside its exact scope');
+  return entries;
+}
+
+export function metadataRolloverWindow(refresh, candidateFrom, candidateUntil, expiresAt, now) {
+  const nextDay = Math.floor(candidateFrom / day) * day + day;
+  if (now < candidateUntil || now < nextDay || now >= nextDay + day ||
+      !metadataEntries(refresh).every(entry => entry.kind !== 'reviewed-presentation' &&
+        entry.observedAt <= now && now - entry.observedAt < day)) return null;
+  const until = Math.min(now + 30 * 60_000, expiresAt - 15 * 60_000);
+  return until - now >= 5 * 60_000 ? { from: now, until } : null;
+}
+
 function metadataRoutes(refresh) {
-  return ['/game/' + refresh.slug, ...(refresh.studio ? ['/developers/' + refresh.studio] : [])];
+  return metadataEntries(refresh).flatMap(entry =>
+    ['/game/' + entry.slug, ...(entry.studio ? ['/developers/' + entry.studio] : [])]);
 }
 
 export function prepareMetadataAssets({ active, refresh, baseline, rendered, bundle, state }) {
@@ -213,12 +249,13 @@ export function prepareMetadataAssets({ active, refresh, baseline, rendered, bun
 export function bindMetadataAssets({ active, baseline, hashes, refresh, bundle, state }) {
   const routes = metadataRoutes(refresh);
   const docs = routes.map(path => path.slice(1) + '.html');
-  const [name] = docs;
-  assert.ok(refresh.baseGeneration === active.generation && uuid.test(refresh.id) && slug.test(refresh.slug) &&
-    sha.test(refresh.evidenceSha256) && sha.test(refresh.sourceSha256) && !state.denied.includes(refresh.id) &&
+  const entries = metadataEntries(refresh);
+  assert.ok(entries.every(entry => entry.baseGeneration === active.generation && uuid.test(entry.id) && slug.test(entry.slug) &&
+    sha.test(entry.evidenceSha256) && sha.test(entry.sourceSha256) && !state.denied.includes(entry.id) &&
+    sha.test(baseline[`game/${entry.slug}.html`] ?? '') && sha.test(hashes[`game/${entry.slug}.html`] ?? '') &&
+    baseline[`game/${entry.slug}.html`] !== hashes[`game/${entry.slug}.html`]) &&
     state.epoch === active.epoch && state.pending === 0 && migrationDigest(baseline) === active.assetSha256 &&
-    baseline['sitemap-catalogue.xml'] === active.sitemapSha256 && sha.test(baseline[name] ?? '') &&
-    sha.test(hashes[name] ?? '') && baseline[name] !== hashes[name] && Object.keys(hashes).length <= 20_000,
+    baseline['sitemap-catalogue.xml'] === active.sitemapSha256 && Object.keys(hashes).length <= 20_000,
   'Provider metadata differs from its certified incumbent');
   const changed = Object.keys(hashes).filter(key => hashes[key] !== baseline[key]);
   assert.ok(Object.keys(baseline).every(key => Object.hasOwn(hashes, key)) &&
@@ -240,7 +277,7 @@ export function bindMetadataAssets({ active, baseline, hashes, refresh, bundle, 
 export function makeMetadataCandidate({ plan, release, staged, current, from, until }) {
   const { refresh, documents } = plan.manifest.providerMetadata;
   const visible = metadataRoutes(refresh);
-  if (visible.length === 1) {
+  if (!visible.some(path => path.startsWith('/developers/'))) {
     const incumbent = current.canaries.visible.find(path => path.startsWith('/developers/'));
     assert.ok(incumbent, 'Metadata releases require an incumbent developer canary');
     visible.push(incumbent);
@@ -273,12 +310,22 @@ export function revalidateMetadataCanaries(candidate, developer, activeAssets, s
 export async function verifyMetadataReceipt(db, sql, candidate, clock = Date.now) {
   const { active, successor, plan, canaries, denied } = candidate;
   const { refresh, documents } = plan.manifest.providerMetadata;
-  assert.ok(refresh.baseGeneration === active.generation && migrationDigest(refresh) === plan.manifest.artifacts.d1 &&
+  const entries = metadataEntries(refresh);
+  assert.ok(entries.every(entry => entry.baseGeneration === active.generation && !denied.includes(entry.id) &&
+    clock() >= entry.observedAt && clock() - entry.observedAt < day) && migrationDigest(refresh) === plan.manifest.artifacts.d1 &&
     plan.manifest.artifacts.vercel === migrationDigest(candidate.stagedRoutingVersion ?? active.routingVersion) &&
     successor.sitemapSha256 === active.sitemapSha256 && successor.projectionSha256 === active.projectionSha256 &&
-    !denied.includes(refresh.id) && migrationDigest(canaries.changedDocuments) === migrationDigest(documents) &&
-    clock() >= refresh.observedAt && clock() - refresh.observedAt < day,
+    migrationDigest(canaries.changedDocuments) === migrationDigest(documents) &&
+    (entries.length === 1 || metadataRoutes(refresh).every(path => sha.test(documents[path] ?? '') && canaries.visible?.includes(path))),
   'Provider metadata receipt is outside its signed scope');
+  if (entries.length === 1) return verifyMetadataEntry(db, sql, entries[0], active, denied, clock);
+  const proofs = [];
+  for (const entry of entries) proofs.push(await verifyMetadataEntry(db, sql, entry, active, denied, clock));
+  assert.ok(proofs.every(proof => proof.applied === proofs[0].applied), 'Steam metadata pair is partially applied');
+  return { applied: proofs[0].applied, proofs };
+}
+
+async function verifyMetadataEntry(db, sql, refresh, active, denied, clock) {
   if (refresh.kind === 'reviewed-presentation') {
     const reviewed = await reviewedPresentation(db, sql, refresh.slug, denied, refresh.patch);
     assert.deepEqual(reviewed && { ...reviewed.proof, kind: 'reviewed-presentation', baseGeneration: active.generation,
@@ -329,7 +376,7 @@ export async function verifyMetadataReceipt(db, sql, candidate, clock = Date.now
   if (refresh.releaseCorrections) assert.equal(detail.release_date?.slice(0, 4) ?? null, refresh.previousYear);
   assert.deepEqual(patch, refresh.patch,
     'Provider refresh would overwrite an incumbent or editorial value');
-  return { applied: false, previous: row.detail, next: JSON.stringify({ ...detail, ...refresh.patch,
+  return { applied: false, previous: row.detail, evidenceRaw: row.fields, next: JSON.stringify({ ...detail, ...refresh.patch,
     published_metadata: { ...detail.published_metadata, ...provenance } }) };
 }
 
@@ -339,6 +386,36 @@ export async function applyMetadataReceipt(db, sql, candidate, hold, clock = Dat
   const generation = candidate.successor.generation;
   const batchSha256 = migrationDigest({ purpose: 'publish-provider-metadata', generation });
   const refresh = candidate.plan.manifest.providerMetadata.refresh;
+  if (proof.proofs) {
+    const entries = metadataEntries(refresh);
+    const expected = entries.map((entry, index) => ({ id: entry.id, slug: entry.slug, app: entry.providerId,
+      observed: entry.observedAt, detail: proof.proofs[index].previous, fields: proof.proofs[index].evidenceRaw,
+      cover: entry.patch.cover_image ?? null }));
+    const writes = 8;
+    const permit = await hold({ batchSha256, writes });
+    assert.ok(permit?.batchSha256 === batchSha256 && permit.rows === writes && clock() < Math.min(permit.deadline, candidate.until),
+      'Steam metadata pair is outside its write permit');
+    // A failed precondition has to throw inside the transaction. A zero-row
+    // conditional UPDATE on its own would allow the other identity to commit.
+    const guard = db.prepare(`SELECT CASE WHEN COUNT(*)=2 AND COUNT(DISTINCT g.id)=2 THEN 1 ELSE json('[') END AS ready
+      FROM json_each(?) t JOIN game g ON g.id=t.value->>'id' AND g.slug=t.value->>'slug'
+      JOIN catalogue_provider_evidence e ON e.game_id=g.id AND e.provider='steam' AND e.provider_id=t.value->>'app'
+      WHERE g.detail=t.value->>'detail' AND e.fields=t.value->>'fields' AND e.observed_at=t.value->>'observed'
+      AND (t.value->>'cover' IS NULL OR (SELECT count(*) FROM search_source s WHERE s.evidence->>'id'=g.id)=1)`)
+      .bind(JSON.stringify(expected));
+    const statements = entries.flatMap(({ id, patch }, index) => [
+      db.prepare('UPDATE game SET detail=? WHERE id=?').bind(proof.proofs[index].next, id),
+      ...(patch.cover_image ? [
+        db.prepare("UPDATE game SET card=json_set(card,'$.cover_image',?) WHERE id=?").bind(patch.cover_image, id),
+        db.prepare("UPDATE search_source SET evidence=json_set(evidence,'$.cover_image',?) WHERE evidence->>'id'=?").bind(patch.cover_image, id),
+      ] : []),
+    ]);
+    const results = await db.batch([guard, ...statements]);
+    assert.ok(results.every(result => result.success) &&
+      results.reduce((total, result) => total + result.meta.rows_written, 0) <= writes &&
+      (await verifyMetadataReceipt(db, sql, candidate, clock)).applied, 'The certified Steam metadata pair did not persist');
+    return;
+  }
   const { id, patch } = refresh;
   const reindex = patch.platforms ? await reviewedPlatformStatements(db, id, proof)
     : proof.monetizationChanged ? await reviewedMonetizationStatements(db, id, proof)

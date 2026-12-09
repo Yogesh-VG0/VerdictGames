@@ -25,7 +25,7 @@ export async function loadPublicGXNews(key: keyof typeof fetchers) {
     const result = await boundedHomepageRead(4750, () => cachedNews(key));
     const age = Date.now() - result.fetchedAt;
     if (age >= 0 && age < 2 * hour) {
-      return { data: result.data, source: "data-cache" as const };
+      return { data: result.data, source: "data-cache" as const, fetchedAt: new Date(result.fetchedAt).toISOString() };
     }
   } catch (error) {
     skipRepeatFetch = error instanceof NewsProviderUnavailable;

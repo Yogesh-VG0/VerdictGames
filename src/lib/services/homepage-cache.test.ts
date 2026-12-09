@@ -125,6 +125,8 @@ describe('homepage rail cache using the installed Next.js implementation', () =>
 
       const heroKey = Array.from(entries.keys()).find(key => key.includes('homepage-hero-v15'))!;
       expect(heroKey).toBe('function () { [native code] }-homepage-hero-v15-[]');
+      const today = new Date().toISOString().slice(0, 10);
+      expect(entries.has(`function () { [native code] }-homepage-established-trending-ids-v2-["${today}"]`)).toBe(true);
       entries.delete(heroKey);
       expect(await request(loadHomepageDataWithStatus)).toEqual(cold);
       const heroOnlyReads = state.reads - beforeHit;

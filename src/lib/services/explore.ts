@@ -18,6 +18,7 @@ import { compareUpcomingTiming, formatReleaseTiming, releaseTimingMonth, resolve
 import { readCataloguePage } from '@/lib/services/explore-query';
 import { loadProviderRanking } from '@/lib/services/provider-explore';
 import { mapGameRowAt } from '@/lib/db/mappers';
+import { matchReviewedNintendoPreview } from '@/lib/utils/reviewed-nintendo-release.mjs';
 import type { GameRow } from '@/lib/supabase/types';
 import type { Game } from '@/lib/types';
 import type { RawgListResponse, RawgListType, RawgListGameItem, ExploreSort } from '@/lib/api';
@@ -133,11 +134,14 @@ export async function loadExplore(type: RawgListType, page = 1, pageSize = 20, y
         return !local || isPublicSafeGame(local) && !hasKnownFullRelease(local)
           && !matchReviewedCatalogueRelease(local) && isPrimaryDiscoveryGame(local);
       });
-      const normalizedPlatform = (name: string) => name === 'Xbox Series S/X' ? 'Xbox Series X|S' : name;
+      const upcomingPlatforms = (item: typeof eligibleUpcoming[number]) => {
+        const reviewed = matchReviewedNintendoPreview(item);
+        return reviewed ? [reviewed.platform] : (item.platforms ?? []).map(p => p.platform.name);
+      };
       const safeUpcoming = eligibleUpcoming.filter(item => isPrimaryDiscoveryGame({title:item.name,description:''})
         && !['cancelled','canceled','delisted'].includes(byId.get(item.id)?.release_status || '')
         && /^[a-z0-9-]{1,100}$/i.test(byId.get(item.id)?.slug || item.slug)
-        && (!platform || item.platforms?.some(p => normalizedPlatform(p.platform.name) === platform)));
+        && (!platform || upcomingPlatforms(item).some(name => name === platform || platform === 'Xbox Series X|S' && name === 'Xbox Series S/X')));
       const identity = (item: typeof safeUpcoming[number]) => ({ title: item.name, igdbId: byId.get(item.id)?.igdb_id });
       const evidence = await readReleaseTimings(eligibleUpcoming.map(identity));
       const releaseTimings = new Map(safeUpcoming.map(item => [item.id, resolveReleaseTiming(item.released, {
@@ -194,7 +198,7 @@ export async function loadExplore(type: RawgListType, page = 1, pageSize = 20, y
           releaseTiming,releaseWindow:releaseTiming.precision === 'day' || releaseTiming.precision === 'tba' ? undefined : formatReleaseTiming(releaseTiming),
           added:item.added,
           toplay:item.added_by_status?.toplay || 0,playing:item.added_by_status?.playing || 0,owned:item.added_by_status?.owned || 0,
-          platforms:(item.platforms||[]).map(p=>p.platform.name),
+          platforms:upcomingPlatforms(item),
           genres:item.genres?.length ? item.genres.map(g=>g.name) : local?.genres?.length ? local.genres : reviewed?.genres ?? [],
           screenshots:[],clip:null};
       });

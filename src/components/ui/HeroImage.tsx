@@ -5,7 +5,7 @@ import { Gamepad2 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import SafeImage from "@/components/ui/SafeImage";
 import { isProviderHeroArtwork } from '@/lib/utils/artwork-policy.mjs';
-import { igdbHeroImageLoader } from '@/lib/utils/image-loader';
+import { cloudinaryHeroImageLoader, igdbHeroImageLoader, isCloudinaryHeroArtwork } from '@/lib/utils/image-loader';
 
 /**
  * Resilient hero image component.
@@ -38,6 +38,7 @@ function HeroImageContent({
 }: HeroImageProps) {
   const [useAlternate, setUseAlternate] = useState(false);
   const activeSrc = useAlternate && alternate ? alternate : src;
+  const cloudinary = isCloudinaryHeroArtwork(activeSrc);
   if (!src) {
     return (
       <div
@@ -60,7 +61,9 @@ function HeroImageContent({
       style={{ objectFit: fit }}
       sizes={sizes}
       preload={priority && !useAlternate}
-      loader={activeSrc.startsWith('https://images.igdb.com/') && isProviderHeroArtwork(activeSrc) ? igdbHeroImageLoader : undefined}
+      loader={cloudinary ? cloudinaryHeroImageLoader
+        : activeSrc.startsWith('https://images.igdb.com/') && isProviderHeroArtwork(activeSrc) ? igdbHeroImageLoader : undefined}
+      unoptimized={cloudinary ? false : undefined}
       onError={alternate && !useAlternate ? () => setUseAlternate(true) : undefined}
       quality={85}
       fallback={fallback ?? <Gamepad2 className="w-8 h-8 text-accent/35" />}
