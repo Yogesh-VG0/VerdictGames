@@ -32,6 +32,7 @@ it.each([
   ['deus-ex-human-revolution', 'deus-ex-human-revolution-directors-cut', 238010],
   ['castlevania-lords-of-shadow', 'castlevania-lords-of-shadow-ultimate-edition', 234080],
   ['batman-arkham-city', 'batman-arkham-city-game-of-the-year-edition', 200260],
+  ['destiny-2-shadowkeep', 'destiny-2', 1085660],
 ])('attributes Steam reviews and activity to the exact edition of %s', (base, edition, appId) => {
   const row = makeGameRow({
     slug: base, steam_app_id: appId, steam_url: `https://store.steampowered.com/app/${appId}/`,
