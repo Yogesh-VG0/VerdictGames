@@ -2,10 +2,44 @@ import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';
 import { test } from 'node:test';
 import { hostedPlayerObservationSchema } from './hosted-player-observations.mjs';
-import { certifiedPlayerVisibilityFence, mirrorPlayerObservations } from './mirror-player-observations.mjs';
+import { certifiedPlayerVisibilityFence, mirrorPlayerObservations, retireMismatchedPlayerOverlays } from './mirror-player-observations.mjs';
 
 const id = '10000000-0000-4000-8000-000000000000';
 const clock = () => Date.parse('2026-12-09T10:00:00.000Z');
+
+test('retires an exact misattributed latest overlay without touching the base game or checkpoint', async t => {
+  const db = new DatabaseSync(':memory:');
+  t.after(() => db.close());
+  db.exec('CREATE TABLE game(id TEXT PRIMARY KEY,slug TEXT UNIQUE)');
+  for (const statement of hostedPlayerObservationSchema) db.exec(statement);
+  const base = '10000000-0000-4000-8000-000000000002';
+  db.prepare('INSERT INTO game VALUES (?,?),(?,?)').run(id, 'destiny-2-shadowkeep', base, 'destiny-2');
+  const add = db.prepare('INSERT INTO hosted_player_latest VALUES (?,?,?,?,?)');
+  add.run(id, 1085660, id, '2026-12-09T09:50:00.000Z', 12887);
+  add.run(base, 1085660, base, '2026-12-09T09:51:00.000Z', 9500);
+  db.prepare('INSERT INTO hosted_player_slot VALUES (?,?,?,?,?)')
+    .run('postgres-player-v2:0000000000000000002', clock(), 'a'.repeat(64), 'b'.repeat(64), 2);
+  const catalogue = { prepare: sql => ({ bind: (...params) => ({ all: async () => {
+    const results = db.prepare(sql).all(...params);
+    return { results, meta: { rows_written: sql.startsWith('DELETE') ? results.length : 0 } };
+  } }) }) };
+  const options = { catalogue, clock, readVisibility: async () => ({ generation: 'a'.repeat(64), epoch: 1, pending: 0, denied: [] }),
+    hold: async ({ batchSha256, writes }) => ({ batchSha256, rows: writes, deadline: clock()+5000 }) };
+  assert.deepEqual(await retireMismatchedPlayerOverlays({ ...options, hold: async () => null }),
+    { outcome: 'player-overlay-cleanup-deferred', candidates: 1 });
+  assert.deepEqual(await retireMismatchedPlayerOverlays(options),
+    { outcome: 'player-overlay-cleanup-verified', candidates: 1, rowsWritten: 1 });
+  assert.deepEqual(db.prepare('SELECT game_id FROM hosted_player_latest').all().map(row => row.game_id), [base]);
+  assert.equal(db.prepare('SELECT observations FROM hosted_player_slot').get().observations, 2);
+  assert.equal(await retireMismatchedPlayerOverlays(options), null);
+  add.run(id, 1085660, id, '2026-12-09T09:50:00.000Z', 12887);
+  const raced = await retireMismatchedPlayerOverlays({ ...options, async hold(request) {
+    db.prepare('UPDATE hosted_player_latest SET provider_app_id=?,player_count=? WHERE game_id=?').run(1090200, 7, id);
+    return options.hold(request);
+  } });
+  assert.equal(raced.rowsWritten, 0);
+  assert.equal(db.prepare('SELECT provider_app_id FROM hosted_player_latest WHERE game_id=?').get(id).provider_app_id, 1090200);
+});
 const observation = { revision: '1', game_id: id, slug: 'sample', app_id: 50,
   observed_at: '2026-12-09T09:00:00.000Z', captured_at: '2026-12-09T09:02:00.000Z', players: 0, current_mapping: true };
 

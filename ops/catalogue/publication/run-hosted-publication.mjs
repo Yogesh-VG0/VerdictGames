@@ -14,7 +14,7 @@ import { collectSteamActivity, readSteamActivityCohort } from "./regenerate-stea
 import { collectRegenerationEvidence } from "./regenerate-provider-evidence.mjs";
 import { initialRenewalWindow, prepareInitialHostedRenewal } from "./bootstrap-hosted-renewal.mjs";
 import { readPlayerWriterFence, runHostedPlayerObservations } from "./hosted-player-observations.mjs";
-import { certifiedPlayerVisibilityFence, mirrorPlayerObservations, readCommittedObservations } from './mirror-player-observations.mjs';
+import { certifiedPlayerVisibilityFence, mirrorPlayerObservations, readCommittedObservations, retireMismatchedPlayerOverlays } from './mirror-player-observations.mjs';
 import { createBrowseOrderReader, publishHostedBrowse } from './hosted-browse-generation.mjs';
 import { refreshHostedPortrait, refreshHostedProviders } from './hosted-provider-regeneration.mjs';
 import { acceptStaticCheckpoint, prepareHostedStaticProvider, readHostedStaticCheckpoint } from "./hosted-static-provider.mjs";
@@ -131,14 +131,18 @@ async function run(env, allowPreparation = true) {
     try {
       playerSource = await openSource(config, env);
       stage = 'visibility-and-checkpoint';
+      const hold = createPublicationWriteBudget(control, quota);
       const result = await mirrorPlayerObservations({ catalogue, readVisibility: readPlayerVisibilityFence,
         readSource: async after => {
           stage = 'committed-source-read';
           const rows = await readCommittedObservations(playerSource, after);
           stage = 'overlay-admission-and-write';
           return rows;
-        }, hold: createPublicationWriteBudget(control, quota) });
+        }, hold });
       console.log(JSON.stringify(result));
+      stage = 'overlay-cleanup';
+      const cleanup = await retireMismatchedPlayerOverlays({ catalogue, readVisibility: readPlayerVisibilityFence, hold });
+      if (cleanup) console.log(JSON.stringify(cleanup));
     } catch (error) {
       const code = ['42501', '42P01', '55P03', '57014', '25P04', 'CONNECT_TIMEOUT', 'ERR_ASSERTION'].includes(error?.code)
         ? error.code : undefined;

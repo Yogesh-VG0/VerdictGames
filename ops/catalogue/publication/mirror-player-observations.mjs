@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { migrationDigest } from './reconcile-current-data.mjs';
-import { isLegacySharedSteamListing } from '../../../src/lib/utils/steam-identity.mjs';
+import { isLegacySharedSteamListing, legacySharedSteamKeys } from '../../../src/lib/utils/steam-identity.mjs';
 
 // Replay retained receipts because v1 could checkpoint a PostgreSQL timestamp
 // that SQLite could not compare. Preserve v1 receipts as evidence.
@@ -42,6 +42,52 @@ const identified = `SELECT item.value->>0 AS game_id,item.value->>1 AS slug,item
 const newerThanBase = 'base_at IS NULL OR julianday(recorded_at)>base_julian';
 const mapped = `SELECT * FROM (${identified}) WHERE ${newerThanBase}`;
 const headSql = "SELECT slot FROM hosted_player_slot WHERE slot>=? AND slot<? ORDER BY slot DESC LIMIT 1";
+
+const wrongIdentities = JSON.stringify(legacySharedSteamKeys.map(key => {
+  const [slug, app] = key.split(':');
+  return [slug, Number(app)];
+}));
+
+/** Remove only the latest derived value. Delivery receipts and source history remain intact. */
+export async function retireMismatchedPlayerOverlays({ catalogue, readVisibility, hold, clock = Date.now }) {
+  const { results } = await catalogue.prepare(`SELECT g.id,g.slug,p.provider_app_id,p.observation_id
+    FROM json_each(?) bad JOIN game g ON g.slug=bad.value->>0
+    JOIN hosted_player_latest p ON p.game_id=g.id AND p.provider_app_id=bad.value->>1
+    ORDER BY g.id`).bind(wrongIdentities).all();
+  if (!results.length) return null;
+  assert.ok(results.length <= legacySharedSteamKeys.length && results.every(row =>
+    uuid.test(row.id) && uuid.test(row.observation_id) &&
+    isLegacySharedSteamListing(row.slug, row.provider_app_id)), 'Invalid mismatched player overlay evidence');
+  const fence = await readVisibility();
+  assert.ok(generation.test(fence?.generation ?? '') && fence.pending === 0, 'Overlay cleanup requires a settled certificate');
+  const batchSha256 = migrationDigest({ purpose: 'retire-mismatched-player-overlays', fence, results });
+  const permit = await hold({ batchSha256, writes: results.length });
+  if (!permit) return { outcome: 'player-overlay-cleanup-deferred', candidates: results.length };
+  assert.ok(permit.batchSha256 === batchSha256 && permit.rows === results.length &&
+    clock() < permit.deadline, 'Invalid mismatched-overlay write hold');
+  assert.equal(migrationDigest(await readVisibility()), migrationDigest(fence), 'Overlay cleanup visibility changed');
+  assert.ok(clock() < permit.deadline, 'Overlay cleanup write hold expired');
+  const targets = JSON.stringify(results.map(row => [row.id, row.slug, row.provider_app_id, row.observation_id]));
+  const exact = `SELECT p.game_id,p.provider_app_id,p.observation_id
+    FROM json_each(?) item JOIN game g ON g.id=item.value->>0 AND g.slug=item.value->>1
+    JOIN hosted_player_latest p ON p.game_id=g.id AND p.provider_app_id=item.value->>2 AND p.observation_id=item.value->>3`;
+  let written = null;
+  let acknowledged = false;
+  try {
+    const deleted = await catalogue.prepare(`DELETE FROM hosted_player_latest
+      WHERE (game_id,provider_app_id,observation_id) IN (${exact}) RETURNING game_id`).bind(targets).all();
+    written = deleted.meta.rows_written;
+    acknowledged = true;
+  } catch {
+    // A response can be lost after the exact removal commits. Read back the targeted rows.
+  }
+  assert.ok(!acknowledged || Number.isSafeInteger(written) && written >= 0 && written <= results.length,
+    'Unexpected overlay cleanup write count');
+  assert.equal((await catalogue.prepare(exact).bind(targets).all()).results.length, 0,
+    'Mismatched overlay cleanup did not converge');
+  assert.equal(migrationDigest(await readVisibility()), migrationDigest(fence), 'Overlay cleanup visibility changed after write');
+  return { outcome: 'player-overlay-cleanup-verified', candidates: results.length, rowsWritten: written };
+}
 
 export async function mirrorPlayerObservations({ catalogue, readSource, readVisibility, hold, clock = Date.now }) {
   const [head, fence] = await Promise.all([
