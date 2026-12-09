@@ -24,3 +24,14 @@ it.each([[null, null], [1, null], [50, 50]])('maps stored review total %s to %s 
   expect(result.reviews.map(review => review.id)).toEqual(['first']);
   expect(result.total).toBe(expected);
 });
+
+it('suppresses cached base-game reviews for the Shadowkeep expansion only', async () => {
+  loadGame.mockResolvedValue({ id: 'game-id', steam_app_id: 1085660, steam_total_count: 100 });
+  readExcerpts.mockResolvedValue({ data: [{ id: 'base-excerpt' }], error: null });
+  expect(await loadSteamReviews('destiny-2-shadowkeep')).toMatchObject({
+    reviews: [], total: null, steamAppId: null, source: 'empty',
+  });
+  expect(await loadSteamReviews('destiny-2')).toMatchObject({
+    steamAppId: 1085660, total: 100, reviews: [{ id: 'base-excerpt' }],
+  });
+});

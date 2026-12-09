@@ -3,6 +3,7 @@ import type { SteamReviewsData } from '@/lib/api';
 import { getPublicSupabase } from '@/lib/supabase/public';
 import { homepageSignal } from './homepage-budget';
 import { loadPublicSteamGame } from './public-steam-game';
+import { isLegacySharedSteamListing } from '@/lib/utils/steam-identity.mjs';
 
 const CACHE_TTL_MS = 72 * 60 * 60 * 1000;
 
@@ -44,6 +45,11 @@ const readCachedSteamReviews = unstable_cache(async (slug: string): Promise<Stea
 
 export async function loadSteamReviews(slug: string, limit = 3): Promise<SteamReviewsData> {
   const data = await readCachedSteamReviews(slug);
+  // Cached results can outlive a reviewed identity correction.
+  if (isLegacySharedSteamListing(slug, data.steamAppId)) return {
+    reviews: [], total: null, steamAppId: null, source: 'empty',
+    cache: { fetchedAt: null, ageMs: null, ttlMs: CACHE_TTL_MS, isStale: true },
+  };
   const count = Number.isFinite(limit) ? Math.min(21, Math.max(1, Math.trunc(limit))) : 3;
   return { ...data, reviews: data.reviews.slice(0, count) };
 }
