@@ -49,6 +49,11 @@ const GENERATED_TAG_CLAIMS = new Set([
   'Can require significant grinding', 'No significant drawbacks reported',
 ]);
 const GENERATED_ACTIVITY_CLAIM = /^(?:Active community with [\d,.\u00a0\u202f ]+ concurrent players|Healthy player count of [\d,.\u00a0\u202f ]+ concurrent)$/;
+const GENERATED_STEAM_REVIEW_CLAIM = /^(?:[\w ]+ (?:Steam reviews|on Steam) \(\d+% positive(?: from [\d,.]+K? reviews)?\)|\d+ user reviews on Steam \(\d+% positive from [\d,.]+K? reviews\)|Highly rated by [\d,]+ players)$/;
+// These reviewed rows carry a stored blend from the known wrong Steam listing.
+const REVIEWED_WRONG_STEAM_BLENDS = new Set([
+  'control', 'destiny-2-shadowkeep', 'ghost-of-tsushima', 'halo-combat-evolved', 'marvels-spider-man',
+]);
 
 function sanitizePros(pros: string[], reviewCount: number): string[] {
   return pros.filter(p => !GENERATED_TAG_CLAIMS.has(p) && !GENERATED_ACTIVITY_CLAIM.test(p)).map((p) => {
@@ -149,6 +154,7 @@ export function mapGameRowAt(input: GameRow, observedNow: number): Game {
     platforms: strings(reviewed.platforms ?? input.platforms), screenshots: strings(reviewed.screenshots ?? input.screenshots),
     pros: strings(input.pros), cons: strings(input.cons), release_status: typeof input.release_status === "string" ? input.release_status : null };
   const sharedLegacy = isLegacySharedSteamListing(input.slug, input.steam_app_id);
+  const unverifiedSteamBlend = sharedLegacy && row.score_source === 'steam' && REVIEWED_WRONG_STEAM_BLENDS.has(row.slug);
   const flagProvisional = (row as GameRow & { is_provisional?: boolean }).is_provisional ?? false;
   const releaseStatus = row.release_status?.toLowerCase().replace(/_/g,'-') || undefined;
   const originalEarlyAccessDay = reviewedOriginalEarlyAccessDay(row.slug, row.steam_app_id, row.release_date);
@@ -165,7 +171,7 @@ export function mapGameRowAt(input: GameRow, observedNow: number): Game {
     : false;
 
   // Games with 0 reviews should not display real verdicts — their score is just a RAWG rating guess
-  const reviewCount = row.review_count ?? 0;
+  const reviewCount = unverifiedSteamBlend ? 0 : row.review_count ?? 0;
   const hasNoReviews = reviewCount === 0;
   const steamTotalCount = row.steam_total_count ?? 0;
   const steamReviewCount = row.steam_app_id && !sharedLegacy && Number.isSafeInteger(steamTotalCount) && steamTotalCount > 0
@@ -218,7 +224,7 @@ export function mapGameRowAt(input: GameRow, observedNow: number): Game {
   } else if (isJustReleased) {
     score = 0;
     verdictLabel = "JUST RELEASED";
-  } else if (insufficientFallbackEvidence || !hasV2Score && (rawScore <= 0 || !Number.isFinite(rawScore) || hasNoReviews)) {
+  } else if (unverifiedSteamBlend || insufficientFallbackEvidence || !hasV2Score && (rawScore <= 0 || !Number.isFinite(rawScore) || hasNoReviews)) {
     score = 0;
     verdictLabel = 'NOT YET RATED';
   } else if (hasV2Score) {
@@ -268,7 +274,7 @@ export function mapGameRowAt(input: GameRow, observedNow: number): Game {
     score,
     verdictLabel,
     verdictSummary: verdictSummary,
-    pros: sanitizePros(row.pros, reviewCount),
+    pros: sanitizePros(unverifiedSteamBlend ? row.pros.filter(pro => !GENERATED_STEAM_REVIEW_CLAIM.test(pro)) : row.pros, reviewCount),
     // Suppress the exact legacy auto-generated assertion until stored repair.
     // Editorial/user prose and actual release metadata are preserved.
     cons: row.cons.filter(con => con !== "Still in Early Access — content may be incomplete" && !GENERATED_TAG_CLAIMS.has(con)),
@@ -308,7 +314,7 @@ export function mapGameRowAt(input: GameRow, observedNow: number): Game {
     ) ?? undefined,
     rawgMetacritic: normalizedScore(row.rawg_metacritic) || undefined,
     rawgRating: row.rawg_rating ?? undefined,
-    scoreSource: row.score_source ?? undefined,
+    scoreSource: unverifiedSteamBlend ? undefined : row.score_source ?? undefined,
     lastEnrichedAt: row.last_enriched_at ?? undefined,
     enrichmentSources: row.enrichment_sources ?? undefined,
 
@@ -332,7 +338,7 @@ export function mapGameRowAt(input: GameRow, observedNow: number): Game {
 
     // Verdict Scoring v2
     confidence: score > 0 ? rowConfidence : undefined,
-    communityScore: roundedEvidenceScore(row.community_score),
+    communityScore: unverifiedSteamBlend ? undefined : roundedEvidenceScore(row.community_score),
     criticScore: roundedEvidenceScore(row.critic_score),
     verdictScore: hasV2Score && score > 0 ? score : undefined,
   };
