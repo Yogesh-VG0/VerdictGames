@@ -1,0 +1,274 @@
+import assert from "node:assert/strict";
+import { catalogueRows, insertRankIndex, placeholders, schema, statements } from "../database/catalogue-d1.mjs";
+import { createSearchSource, searchSourceInsert, searchSourceSchema } from "../database/search-source-index.mjs";
+import { migrationDigest } from "./reconcile-current-data.mjs";
+import { planFullCatalogueStage } from "./stage-full-catalogue.mjs";
+
+const tables = ["game", "facet", "game_search", "search_source", "search_text"];
+const maxBatchRows = 32;
+const maxBatchBytes = 256_000;
+// D1 counts the table write and each ordinary secondary index. Local D1 reports
+// one write for the sampled FTS inserts. Allow two per FTS row until the first
+// separately metered hosted batch confirms the production figures.
+const rowWriteReserve = { game: 4, facet: 1, game_search: 2, search_source: 1, search_text: 2 };
+const stagedName = name => "next_catalogue_" + name;
+const replaceTableNames = sql => sql.replace(/\b(game|facet|game_search|search_source|search_text|game_rank)\b/g, stagedName);
+
+export const servingCandidateSchema = [
+  ...[...schema, insertRankIndex, ...searchSourceSchema].map(replaceTableNames),
+  `CREATE TABLE next_catalogue_plan (
+    slot INTEGER PRIMARY KEY CHECK(slot=1), digest TEXT NOT NULL)`,
+  `CREATE TABLE next_catalogue_batch (
+    ordinal INTEGER PRIMARY KEY, digest TEXT NOT NULL)`,
+];
+
+const candidateInserts = {
+  game: replaceTableNames(statements.game),
+  facet: replaceTableNames(statements.facets),
+  game_search: replaceTableNames(statements.search),
+  search_source: replaceTableNames(searchSourceInsert.source),
+  search_text: replaceTableNames(searchSourceInsert.texts),
+};
+const readbackColumns = {
+  game: ["id", "slug", "title", "title_key", "developer_key", "publisher_key", "rank", "card", "detail", "facets"],
+  facet: ["kind", "key", "rank", "game_id"],
+  game_search: ["rowid", "title_key", "developer_key", "publisher_key"],
+  search_source: ["ordinal", "evidence"],
+};
+
+/** Recover the exact public projection from a local copy of the certified staging plan. */
+export function openServingCatalogueStage({ receipt, batches }) {
+  assert.equal(receipt.batchesSha256.length, batches.length, "Incomplete full catalogue stage");
+  const games = [];
+  const players = [];
+  const mobile = [];
+  for (const [index, batch] of batches.entries()) {
+    assert.equal(migrationDigest(batch), receipt.batchesSha256[index], "Full catalogue batch digest differs");
+    for (const [ordinal, payload] of batch) {
+      assert.equal(ordinal, games.length, "Full catalogue stage has a gap");
+      const row = JSON.parse(payload);
+      games.push(row.game);
+      players.push(...row.players);
+      mobile.push(...row.mobile);
+    }
+  }
+  function ordered(rows, count) {
+    assert.equal(rows.length, count, "Full catalogue related row count differs");
+    return rows.sort(([a], [b]) => a - b).map(([ordinal, row], index) => {
+      assert.equal(ordinal, index, "Related full catalogue row is missing or repeated");
+      return row;
+    });
+  }
+  const projection = { schemaVersion: receipt.schemaVersion, before: receipt.before, games,
+    players: ordered(players, receipt.players), mobile: ordered(mobile, receipt.mobile) };
+  const source = { kind: "frozen-projection", complete: true, controlsSha256: receipt.sourceControlsSha256,
+    projectionSha256: receipt.projectionSha256 };
+  const d1Receipt = { before: receipt.before, projectionDigest: receipt.projectionSha256,
+    visibleIdentitySha256: receipt.visibleIdentitySha256 };
+  assert.deepEqual(planFullCatalogueStage({ source, projection, d1Receipt }).receipt, receipt,
+    "Local serving source does not reproduce the independently verified full stage");
+  return { projection, d1Receipt };
+}
+
+/** Produce deterministic, byte-bounded serving-table batches without touching the incumbent or player overlays. */
+export function prepareServingCatalogue(stage, expectedStage) {
+  assert.equal(stage.receipt.stage, expectedStage, "Serving preparation requires the independently verified stage ID");
+  const { projection, d1Receipt } = openServingCatalogueStage(stage);
+  const observations = new Map(projection.games.map(row => [row.id, []]));
+  for (const { game_id, recorded_at, player_count } of projection.players) {
+    observations.get(game_id).push([recorded_at, player_count]);
+  }
+  const games = projection.games.map(game => ({ ...game, player_history: observations.get(game.id) }));
+  const search = createSearchSource(games, projection.mobile);
+  const batches = [];
+  const counts = Object.fromEntries(tables.map(table => [table, 0]));
+  let batch = [];
+  let bytes = 0;
+  function add(table, fields) {
+    const row = [table, fields];
+    const size = Buffer.byteLength(JSON.stringify(row)) + 1;
+    assert.ok(size + 2 <= maxBatchBytes, "One serving record exceeds the transport limit");
+    if (batch.length === maxBatchRows || bytes + size + 2 > maxBatchBytes) {
+      batches.push(batch);
+      batch = [];
+      bytes = 0;
+    }
+    batch.push(row);
+    bytes += size;
+    counts[table]++;
+  }
+  for (const row of catalogueRows(games)) {
+    add("game", row.game);
+    add("game_search", row.search);
+    for (const facet of row.facets) add("facet", facet);
+  }
+  for (const row of search.source) add("search_source", row);
+  for (const row of search.texts) add("search_text", row);
+  if (batch.length) batches.push(batch);
+  const descriptor = { stage: expectedStage, d1Receipt, counts, batchesSha256: batches.map(migrationDigest) };
+  return { ...descriptor, servingPlanSha256: migrationDigest(descriptor), batches };
+}
+
+export function readServingCataloguePlan(plan) {
+  const { batches, servingPlanSha256, ...descriptor } = plan;
+  assert.equal(migrationDigest(descriptor), servingPlanSha256, "Serving plan identity differs");
+  assert.equal(batches.length, descriptor.batchesSha256.length, "Missing serving batches");
+  return descriptor;
+}
+
+export async function installServingCatalogueStage(db, plan, hold, clock = Date.now) {
+  const descriptor = readServingCataloguePlan(plan);
+  const names = servingCandidateSchema.map(sql => sql.match(/^CREATE (?:VIRTUAL TABLE|TABLE|UNIQUE INDEX) (\w+)/)[1]);
+  const existing = await db.prepare(`SELECT name,sql FROM sqlite_schema WHERE name IN (${names.map(() => "?").join(",")}) ORDER BY name`)
+    .bind(...names).all();
+  const verify = async () => {
+    const scope = await db.prepare("SELECT digest FROM next_catalogue_plan WHERE slot=1").bind().first();
+    assert.equal(scope?.digest, plan.servingPlanSha256, "Candidate serving scope changed");
+  };
+  if (existing.results.length) {
+    assert.deepEqual(existing.results.map(row => row.sql).sort(), [...servingCandidateSchema].sort(),
+      "Candidate serving schema is incomplete or differs");
+    await verify();
+    return { outcome: "already-installed" };
+  }
+  const writes = 256;
+  const batchSha256 = migrationDigest({ purpose: "install-serving-catalogue-stage", descriptor, servingCandidateSchema });
+  const permit = await hold({ batchSha256, writes });
+  if (permit?.batchSha256 !== batchSha256 || permit.rows !== writes || clock() >= permit.deadline) return { outcome: "quota-deferred" };
+  try {
+    const result = await db.batch([...servingCandidateSchema.map(sql => db.prepare(sql).bind()),
+      db.prepare("INSERT INTO next_catalogue_plan VALUES (1,?)").bind(plan.servingPlanSha256)]);
+    assert.ok(result.length === servingCandidateSchema.length + 1 && result.every(row => row.success),
+      "Candidate serving installer failed");
+  } catch (error) {
+    try { await verify(); } catch { throw error; }
+  }
+  await verify();
+  return { outcome: "installed" };
+}
+
+/** The candidate tables retain their own FTS indexes and are invisible to production queries. */
+export async function stageServingCatalogueBatch(db, plan, ordinal, hold, clock = Date.now) {
+  const descriptor = readServingCataloguePlan(plan);
+  const rows = plan.batches[ordinal];
+  assert.ok(Number.isSafeInteger(ordinal) && rows?.length > 0 && rows.length <= maxBatchRows &&
+    Buffer.byteLength(JSON.stringify(rows)) <= maxBatchBytes, "Invalid serving batch");
+  const digest = migrationDigest(rows);
+  assert.equal(digest, descriptor.batchesSha256[ordinal], "Serving batch digest differs");
+  const scope = await db.prepare("SELECT digest FROM next_catalogue_plan WHERE slot=1").bind().first();
+  assert.equal(scope?.digest, plan.servingPlanSha256, "Candidate tables belong to a different serving plan");
+  const checkpoint = () => db.prepare("SELECT digest FROM next_catalogue_batch WHERE ordinal=?").bind(ordinal).first();
+  const prior = await checkpoint();
+  if (prior) {
+    assert.equal(prior.digest, digest, "Serving batch checkpoint differs");
+    return { outcome: "already-staged" };
+  }
+  const operations = rows.map(([table, values]) => {
+    assert.ok(Object.hasOwn(candidateInserts, table), "Unexpected serving table");
+    const base = candidateInserts[table];
+    return db.prepare(base.endsWith("VALUES") ? base + " " + placeholders(values) : base).bind(...values);
+  });
+  const writes = 1 + rows.reduce((sum, [table]) => sum + rowWriteReserve[table], 0);
+  const batchSha256 = migrationDigest({ purpose: "stage-serving-catalogue", plan: plan.servingPlanSha256, ordinal, digest });
+  const permit = await hold({ batchSha256, writes });
+  if (permit?.batchSha256 !== batchSha256 || permit.rows !== writes || clock() >= permit.deadline) {
+    return { outcome: "quota-deferred" };
+  }
+  let results;
+  try {
+    results = await db.batch([...operations, db.prepare("INSERT INTO next_catalogue_batch VALUES (?,?)").bind(ordinal, digest)]);
+  } catch (error) {
+    if ((await checkpoint())?.digest !== digest) throw error;
+    return { outcome: "reconciled" };
+  }
+  assert.ok(results.length === operations.length + 1 && results.every(result => result.success &&
+    Number.isSafeInteger(result.meta?.rows_written) && result.meta.rows_written >= 0), "Unverified serving batch write result");
+  const rowsWritten = results.reduce((sum, result) => sum + result.meta.rows_written, 0);
+  assert.ok(rowsWritten <= writes, "Serving batch exceeded its reserved writes");
+  assert.equal((await checkpoint())?.digest, digest, "Serving batch checkpoint missing");
+  return { outcome: "staged", rowsWritten };
+}
+
+export async function runServingCatalogueStaging(db, plan, hold, { limit = 1, clock = Date.now } = {}) {
+  assert.ok(Number.isSafeInteger(limit) && limit > 0 && limit <= 24, "Invalid serving staging batch limit");
+  const descriptor = readServingCataloguePlan(plan);
+  const rows = await db.prepare("SELECT ordinal,digest FROM next_catalogue_batch ORDER BY ordinal LIMIT ?")
+    .bind(plan.batches.length + 1).all();
+  for (const { ordinal, digest } of rows.results) {
+    assert.equal(digest, descriptor.batchesSha256[ordinal], "Candidate serving checkpoint differs");
+  }
+  const done = new Set(rows.results.map(({ ordinal }) => ordinal));
+  const pending = plan.batches.map((_, ordinal) => ordinal).filter(ordinal => !done.has(ordinal));
+  let spent = 0;
+  for (const ordinal of pending.slice(0, limit)) {
+    const result = await stageServingCatalogueBatch(db, plan, ordinal, hold, clock);
+    if (result.outcome === "quota-deferred") return { outcome: "quota-deferred", completed: done.size, spent };
+    spent += result.rowsWritten ?? 0;
+    done.add(ordinal);
+  }
+  if (done.size !== plan.batches.length) return { outcome: "checkpointed", completed: done.size, total: plan.batches.length, spent };
+  return { outcome: "serving-stage-verified", completed: done.size, spent, receipt: await verifyServingCatalogueStage(db, plan) };
+}
+
+export async function verifyServingCatalogueStage(db, plan) {
+  const descriptor = readServingCataloguePlan(plan);
+  const scope = await db.prepare("SELECT digest FROM next_catalogue_plan WHERE slot=1").bind().first();
+  assert.equal(scope?.digest, plan.servingPlanSha256, "Candidate serving scope changed");
+  const checkpoints = await db.prepare("SELECT ordinal,digest FROM next_catalogue_batch ORDER BY ordinal LIMIT ?")
+    .bind(plan.batches.length + 1).all();
+  assert.deepEqual(checkpoints.results.map(({ ordinal, digest }) => [ordinal, digest]),
+    descriptor.batchesSha256.map((digest, ordinal) => [ordinal, digest]), "Serving batches are incomplete");
+  for (const table of tables) {
+    const name = stagedName(table);
+    const query = `SELECT count(*) AS count FROM ${name}`;
+    const row = table === "search_text"
+      ? await db.prepare(query + ` WHERE ${name} MATCH ?`).bind('shorts : "|all|"').first()
+      : await db.prepare(query).bind().first();
+    assert.equal(row?.count, descriptor.counts[table], "Serving row count changed for " + table);
+  }
+  const ordinaryRows = Object.fromEntries(Object.keys(readbackColumns).map(table => [table, new Map()]));
+  for (const batch of plan.batches) {
+    for (const [table, values] of batch) {
+      if (!Object.hasOwn(ordinaryRows, table)) continue;
+      const key = JSON.stringify(values.slice(0, table === "facet" ? 3 : 1));
+      ordinaryRows[table].set(key, migrationDigest(values));
+    }
+  }
+  for (const [table, columns] of Object.entries(readbackColumns)) {
+    const keys = columns.slice(0, table === "facet" ? 3 : 1);
+    const key = keys.join(",");
+    let cursor = [];
+    for (let offset = 0; offset < descriptor.counts[table]; offset += 512) {
+      const where = cursor.length ? `WHERE (${key}) > ${placeholders(keys)}` : "";
+      const { results } = await db.prepare(`SELECT ${columns.join(",")} FROM ${stagedName(table)}
+        ${where} ORDER BY ${key} LIMIT 512`).bind(...cursor).all();
+      assert.ok(results.length > 0, "Serving readback ended before the expected row count");
+      for (const row of results) {
+        const values = columns.map(column => row[column]);
+        const rowKey = JSON.stringify(values.slice(0, table === "facet" ? 3 : 1));
+        const expected = ordinaryRows[table].get(rowKey);
+        assert.equal(migrationDigest(values), expected, "Serving record differs from the exact plan: " + table);
+        ordinaryRows[table].delete(rowKey);
+      }
+      cursor = keys.map(column => results.at(-1)[column]);
+    }
+    assert.equal(ordinaryRows[table].size, 0, "Serving readback is missing rows: " + table);
+  }
+  const { results } = await db.prepare("SELECT id,slug FROM next_catalogue_game ORDER BY id LIMIT ?")
+    .bind(descriptor.counts.game + 1).all();
+  assert.equal(migrationDigest(results.map(row => [row.id, row.slug])), descriptor.d1Receipt.visibleIdentitySha256,
+    "Serving catalogue identities differ from the sealed stage");
+  return { ...descriptor.d1Receipt, servingPlanSha256: plan.servingPlanSha256 };
+}
+
+/** Execute these statements together under the protected publication fence. */
+export function servingCatalogueSwap(direction) {
+  assert.ok(direction === "activate" || direction === "rollback", "Unknown serving swap direction");
+  return tables.flatMap(table => {
+    const next = stagedName(table);
+    const previous = "previous_catalogue_" + table;
+    return direction === "activate"
+      ? [`ALTER TABLE ${table} RENAME TO ${previous}`, `ALTER TABLE ${next} RENAME TO ${table}`]
+      : [`ALTER TABLE ${table} RENAME TO ${next}`, `ALTER TABLE ${previous} RENAME TO ${table}`];
+  });
+}

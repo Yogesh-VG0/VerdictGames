@@ -3,7 +3,8 @@ import { createHash } from "node:crypto";
 import { readFileSync, readdirSync, statSync, writeFileSync } from "node:fs";
 import { join, relative, resolve, sep } from "node:path";
 import { pathToFileURL } from "node:url";
-import { openHostedPublication, publicationSignature, verifyPublicationDeployment, verifyWithdrawalSettlement } from "./hosted-publication.mjs";
+import { openHostedPublication, publicationSignature, verifyPublicationDeployment,
+  verifyPublicationSourceSettlement, verifyWithdrawalSettlement } from "./hosted-publication.mjs";
 import { createPublicationD1, openPublicationSource, readPublicationQuota, verifyPublicationSource, verifyStagedWorker } from "./hosted-publication-adapters.mjs";
 import { publicationEventsAvailable, publicationJournalWriteKey, transitionJournal, unrecoveredPublicationClaim } from "./publication-transition-journal.mjs";
 import { inspectCompactVisibility, createIdentityInventory } from "./visibility-export.mjs";
@@ -138,6 +139,9 @@ export async function enqueueHostedPublication({ envelope, id, candidate, contro
   }
   assert.ok(now() < candidate.until && await cloud.readDeployment() === candidate.active.workerVersion,
     "No eligible incumbent deployment for the candidate queue");
+  if (candidate.plan?.manifest?.steamScoreCorrection?.purpose === "successor") {
+    await verifyPublicationSourceSettlement(control, candidate);
+  }
   await verifyStagedWorker(cloud, candidate.successor, config, now);
   const previous = await control.prepare(`SELECT signature, body->>'$.replacement.priorCandidate' IS NOT NULL
     AND NOT EXISTS (SELECT 1 FROM hosted_publication_transition WHERE candidate_sha256=q.candidate_sha256

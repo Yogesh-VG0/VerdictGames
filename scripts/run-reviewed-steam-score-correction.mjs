@@ -163,6 +163,8 @@ async function main(env) {
         env.STEAM_CORRECTION_APPROVAL_SHA256, ids, key);
     } finally { key.fill(0); }
     const { packages, ...signed } = receipt;
+    assert.equal(packages[0].plan.manifest.steamScoreCorrection.actorId, env.CATALOGUE_SOURCE_MUTATION_MAINTENANCE_ACTOR,
+      'Staged Steam actor differs from the protected source actor');
     await verifyHostedSteamWorkers(packages, config, env.CATALOGUE_PUBLISHER_CF_READ_TOKEN);
     const { default: postgres } = await import('postgres');
     const sql = postgres(address.href, { max: 1, prepare: false, connect_timeout: 4, idle_timeout: 2,
@@ -194,6 +196,8 @@ async function main(env) {
     try {
       packages = verifyReviewedSteamPackages(request, evidence, key);
     } finally { key.fill(0); }
+    assert.equal(packages[0].plan.manifest.steamScoreCorrection.actorId, env.CATALOGUE_SOURCE_MUTATION_MAINTENANCE_ACTOR,
+      'Signed Steam actor differs from the protected source actor');
     const recoveryPoint = Date.parse(JSON.parse(evidence.backup.body).recoveryPoint);
     window = { from: Math.max(...packages.map(candidate => candidate.from)),
       until: Math.min(...packages.map(candidate => candidate.until), recoveryPoint + 24 * 3_600_000) };

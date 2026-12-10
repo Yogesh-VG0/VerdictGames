@@ -1,0 +1,116 @@
+import assert from "node:assert/strict";
+import { DatabaseSync } from "node:sqlite";
+import { test } from "node:test";
+import { projectCurrentPublicGame } from "../database/public-catalogue-projection.mjs";
+import { migrationDigest } from "./reconcile-current-data.mjs";
+import { installServingCatalogueStage, prepareServingCatalogue, servingCatalogueSwap,
+  stageServingCatalogueBatch, verifyServingCatalogueStage } from "./prepare-serving-catalogue.mjs";
+import { planFullCatalogueStage } from "./stage-full-catalogue.mjs";
+
+function fixture(count) {
+  const games = Array.from({ length: count }, (_, index) => {
+    const suffix = String(index).padStart(12, "0");
+    return projectCurrentPublicGame({
+      id: "00000000-0000-4000-8000-" + suffix,
+      title: "Sealed game " + index,
+      slug: "sealed-game-" + index,
+      developer: "Developer",
+      publisher: "Publisher",
+      genres: ["Adventure"],
+      tags: [],
+      platforms: ["PC"],
+      is_adult: false,
+    });
+  });
+  const players = [{ game_id: games[1].id, player_count: 0, recorded_at: "2026-12-11T00:00:00Z" }];
+  const projection = { schemaVersion: 1, before: "124", games, players, mobile: [] };
+  const source = { kind: "frozen-projection", complete: true, controlsSha256: "a".repeat(64),
+    projectionSha256: migrationDigest(projection) };
+  const d1Receipt = { before: projection.before, projectionDigest: source.projectionSha256,
+    visibleIdentitySha256: migrationDigest(games.map(({ id, slug }) => [id, slug]).sort()) };
+  return { stage: planFullCatalogueStage({ source, projection, d1Receipt }), d1Receipt, games, players };
+}
+
+test("serving preparation matches the sealed projection, including a zero observation", () => {
+  const { stage, d1Receipt, games, players } = fixture(8_341);
+  const prepared = prepareServingCatalogue(stage, stage.receipt.stage);
+  assert.deepEqual(prepared.d1Receipt, d1Receipt);
+  assert.equal(prepared.counts.game, 8_341);
+  assert.equal(prepared.counts.game_search, 8_341);
+  assert.equal(prepared.counts.search_source, 8_341);
+  assert.equal(prepared.counts.search_text, 8_341);
+  assert.ok(prepared.batches.every(batch => batch.length <= 32 && Buffer.byteLength(JSON.stringify(batch)) <= 256_000));
+  assert.deepEqual(prepared.batchesSha256, prepared.batches.map(migrationDigest));
+  const activity = prepared.batches.flat().find(([table, row]) => table === "game" && row[0] === games[1].id);
+  assert.deepEqual(JSON.parse(activity[1][8]).player_history, [[players[0].recorded_at, 0]]);
+  assert.throws(() => prepareServingCatalogue(stage, "b".repeat(64)), /verified stage ID/);
+  const changed = structuredClone(stage);
+  changed.batches.at(-1)[0][1] = "{}";
+  assert.throws(() => prepareServingCatalogue(changed, stage.receipt.stage), /batch digest differs/);
+});
+
+test("serving batches resume without replacing live player rows and the FTS swap can roll back", async () => {
+  using sqlite = new DatabaseSync(":memory:");
+  sqlite.exec(`CREATE TABLE game(id TEXT PRIMARY KEY);
+    CREATE TABLE facet(game_id TEXT REFERENCES game(id));
+    CREATE VIRTUAL TABLE game_search USING fts5(title_key);
+    CREATE TABLE search_source(ordinal INTEGER PRIMARY KEY);
+    CREATE VIRTUAL TABLE search_text USING fts5(title);
+    CREATE TABLE hosted_player_latest(game_id TEXT, player_count INTEGER);
+    INSERT INTO game VALUES ('old');
+    INSERT INTO facet VALUES ('old');
+    INSERT INTO search_text VALUES ('incumbent');
+    INSERT INTO hosted_player_latest VALUES ('known',403);`);
+  const { stage } = fixture(7);
+  const plan = prepareServingCatalogue(stage, stage.receipt.stage);
+  let loseReply = false;
+  const db = {
+    prepare(sql) {
+      return { bind(...values) {
+        return { first: () => sqlite.prepare(sql).get(...values) ?? null,
+          all: () => ({ results: sqlite.prepare(sql).all(...values) }),
+          run: () => sqlite.prepare(sql).run(...values) };
+      } };
+    },
+    async batch(statements) {
+      sqlite.exec("BEGIN");
+      try {
+        for (const statement of statements) statement.run();
+        sqlite.exec("COMMIT");
+      } catch (error) {
+        sqlite.exec("ROLLBACK");
+        throw error;
+      }
+      if (loseReply) throw new Error("Lost response after commit");
+      return statements.map(() => ({ success: true, meta: { rows_written: 1 } }));
+    },
+  };
+  const grant = async request => ({ ...request, rows: request.writes, deadline: Infinity });
+  assert.equal((await installServingCatalogueStage(db, plan, grant)).outcome, "installed");
+  assert.equal((await installServingCatalogueStage(db, plan, async () => null)).outcome, "already-installed");
+  assert.equal((await stageServingCatalogueBatch(db, plan, 0, async () => null)).outcome, "quota-deferred");
+  loseReply = true;
+  assert.equal((await stageServingCatalogueBatch(db, plan, 0, grant)).outcome, "reconciled");
+  loseReply = false;
+  assert.equal((await stageServingCatalogueBatch(db, plan, 0, grant)).outcome, "already-staged");
+  for (let ordinal = 1; ordinal < plan.batches.length; ordinal++) {
+    assert.equal((await stageServingCatalogueBatch(db, plan, ordinal, grant)).outcome, "staged");
+  }
+  assert.equal((await verifyServingCatalogueStage(db, plan)).projectionDigest, plan.d1Receipt.projectionDigest);
+  sqlite.exec("UPDATE next_catalogue_game SET detail='{}' WHERE slug='sealed-game-0'");
+  await assert.rejects(() => verifyServingCatalogueStage(db, plan), /Serving record differs/);
+  const originalDetail = plan.batches.flat().find(([table, row]) => table === "game" && row[1] === "sealed-game-0")[1][8];
+  sqlite.prepare("UPDATE next_catalogue_game SET detail=? WHERE slug='sealed-game-0'").run(originalDetail);
+  assert.equal(sqlite.prepare("SELECT count(*) AS count FROM game").get().count, 1);
+  sqlite.exec("BEGIN");
+  assert.throws(() => sqlite.exec(servingCatalogueSwap("activate").join(";") + ";INSERT INTO facet VALUES ('bad')"));
+  sqlite.exec("ROLLBACK");
+  assert.equal(sqlite.prepare("SELECT id FROM game").get().id, "old");
+  await db.batch(servingCatalogueSwap("activate").map(sql => db.prepare(sql).bind()));
+  assert.equal(sqlite.prepare("SELECT count(*) AS count FROM game").get().count, 7);
+  assert.equal(sqlite.prepare("SELECT count(*) AS count FROM search_text WHERE search_text MATCH 'sealed'").get().count, 7);
+  assert.equal(sqlite.prepare("SELECT player_count FROM hosted_player_latest").get().player_count, 403);
+  await db.batch(servingCatalogueSwap("rollback").map(sql => db.prepare(sql).bind()));
+  assert.equal(sqlite.prepare("SELECT count(*) AS count FROM search_text WHERE search_text MATCH 'incumbent'").get().count, 1);
+  assert.equal(sqlite.prepare("SELECT player_count FROM hosted_player_latest").get().player_count, 403);
+});

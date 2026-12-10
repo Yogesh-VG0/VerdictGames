@@ -9,6 +9,7 @@ import { migrationDigest } from '../ops/catalogue/publication/reconcile-current-
 import { deriveSteamRecoveryInput, verifySteamPublicationIncumbent } from '../ops/catalogue/publication/steam-score-publication.mjs';
 
 const id = '44913bb1-2cb1-4629-8bc9-7c0bbceca498';
+const actorId = '20179d89-e464-4406-81db-9c244379a507';
 const valid = {
   sourceProject: 'vjzsvnaswronkctazarn',
   gameIds: [id],
@@ -80,17 +81,17 @@ test('apply requires independently signed recovery evidence and both exact publi
       routingVersion: 'dpl_fixtureDeployment' };
   };
   const active = buildRelease(1);
-  const next = buildRelease(2);
+  const next = { ...buildRelease(2), epoch: active.epoch + 2 };
   const fallback = { ...next, workerVersion: buildRelease(3).workerVersion,
     workerContentEtag: buildRelease(3).workerContentEtag };
   const packet = (purpose, incumbent, release) => {
     const manifest = { epoch: release.epoch, visibleIdentitySha256: '7'.repeat(64),
       artifacts: { static: release.assetSha256, d1: '8'.repeat(64) },
-      steamScoreCorrection: { purpose, planSha256: valid.planSha256, gameIds: [id] } };
+      steamScoreCorrection: { purpose, actorId, planSha256: valid.planSha256, gameIds: [id] } };
     const generation = migrationDigest(manifest);
     return { kind: 'generation', active: incumbent, successor: { ...release, generation },
       from: now - 60_000, until: now + 600_000,
-      source: { projectRef: valid.sourceProject }, denied: [], canaries: { denied: ['/game/excluded'] },
+      source: { projectRef: valid.sourceProject, kind: 'frozen-projection', complete: true }, denied: [], canaries: { denied: ['/game/excluded'] },
       plan: { manifest, generation, manifestSha256: generation, expectedActive: incumbent.generation } };
   };
   const successor = packet('successor', active, next);
@@ -128,7 +129,7 @@ test('apply requires independently signed recovery evidence and both exact publi
   assert.throws(() => verifyReviewedSteamPackages(request, { ...evidence, recovery: evidence.successor }, key, now), /exact reviewed Steam batch/);
   for (const [release, reason] of [
     [{ ...fallback, projectionSha256: 'f'.repeat(64) }, /corrected release/],
-    [{ ...fallback, epoch: fallback.epoch + 1 }, /visibility epoch/],
+    [{ ...fallback, epoch: fallback.epoch + 1 }, /source epoch/],
     [{ ...fallback, workerVersion: active.workerVersion }, /independently staged/],
   ]) {
     const changed = packet('recovery', successor.successor, release);
@@ -142,7 +143,7 @@ test('derives recovery staging from the corrected successor and refuses changed 
   const hashes = { 'sitemap-catalogue.xml': '1'.repeat(64), 'game/exact.html': '2'.repeat(64) };
   const d1Receipt = { projectionDigest: '3'.repeat(64) };
   const manifest = { artifacts: { static: migrationDigest(hashes), d1: migrationDigest(d1Receipt) },
-    steamScoreCorrection: { purpose: 'successor', planSha256: valid.planSha256, gameIds: [id], bundleSha256: '4'.repeat(64) } };
+    steamScoreCorrection: { purpose: 'successor', actorId, planSha256: valid.planSha256, gameIds: [id], bundleSha256: '4'.repeat(64) } };
   const generation = migrationDigest(manifest);
   const staged = { kind: 'generation', source, denied: [id], from: now, until: now + 60_000,
     plan: { manifest, generation, manifestSha256: generation },
