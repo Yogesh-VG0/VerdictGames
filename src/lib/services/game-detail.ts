@@ -31,6 +31,7 @@ import { normalizePlatforms } from "@/lib/utils/platform";
 import { canRefreshPublishedGameFields, readLatestPlayerActivity, readPublishedGameFields, type PublicationProjection } from "@/lib/services/edge-prepared-browse";
 
 export const GAME_DETAIL_REVALIDATE_SECONDS = 3600;
+const GAME_DETAIL_MISS_REVALIDATE_SECONDS = 60;
 export const GAME_DETAIL_API_CACHE_CONTROL = `s-maxage=${GAME_DETAIL_REVALIDATE_SECONDS}, stale-while-revalidate=300`;
 export const GAME_DETAIL_RAWG_ID_HEADER = "x-verdict-game-rawg-id";
 export { GAME_DETAIL_SLUG_REDIRECTS } from "@/lib/utils/game-slug-redirects.mjs";
@@ -375,18 +376,25 @@ async function getCachedGameRecord(args: {
   rawgId?: number | null;
 }): Promise<GameRow | null> {
   const key = [
-    "game-detail-v5",
+    "game-detail-v6",
     args.slug ?? "slug:null",
     args.rawgId != null ? `rawg:${args.rawgId}` : "rawg:null",
   ];
 
-  return coalesceGameRecord(JSON.stringify(key), () =>
-    unstable_cache(
-      async () => fetchGameRecord(args),
-      key,
-      { revalidate: GAME_DETAIL_REVALIDATE_SECONDS }
-    )()
-  );
+  return coalesceGameRecord(JSON.stringify(key), async () => {
+    let queriedSource = false;
+    const fetchRecord = async () => {
+      queriedSource = true;
+      return fetchGameRecord(args);
+    };
+    const read = (revalidate: number) => unstable_cache(fetchRecord, key, { revalidate })();
+    const record = await read(GAME_DETAIL_REVALIDATE_SECONDS);
+    if (record || queriedSource) return record;
+
+    // A signed discovery may become visible after a visitor cached its absence.
+    // Reuse the same Next cache entry and shorten its stale check only on a miss.
+    return read(GAME_DETAIL_MISS_REVALIDATE_SECONDS);
+  });
 }
 
 type RawgIdValue =
