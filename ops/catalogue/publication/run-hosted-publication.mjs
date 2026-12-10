@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { createHash } from 'node:crypto';
 import { appendFileSync } from 'node:fs';
 import { createWithdrawalLedger } from "../database/withdrawal-ledger.mjs";
 import { checkPublicationSitemap, createPublicationD1, createPublicationProjectionReservation, publicationCanaries, publicationSourceAddress, readCertifiedComparison, readPublicationProjectionCapacity, readPublicationQuota, readPublicationSourceControls, readVercelPublicationToken,
@@ -17,6 +18,7 @@ import { readPlayerWriterFence, runHostedPlayerObservations } from "./hosted-pla
 import { certifiedPlayerVisibilityFence, mirrorPlayerObservations, readCommittedObservations,
   recoverDeferredPlayerObservations, retireMismatchedPlayerOverlays } from './mirror-player-observations.mjs';
 import { nextReviewedPresentation } from './reviewed-presentation-queue.mjs';
+import { pruneAcknowledgedPlayerReceipts, verifyArchivedMirrorCheckpoint, verifyPlayerArchiveProof } from './player-mirror-retention.mjs';
 import { createBrowseOrderReader, publishHostedBrowse } from './hosted-browse-generation.mjs';
 import { refreshHostedPortrait, refreshHostedProviders } from './hosted-provider-regeneration.mjs';
 import { acceptStaticCheckpoint, prepareHostedStaticProvider, readHostedStaticCheckpoint } from "./hosted-static-provider.mjs";
@@ -65,13 +67,39 @@ async function openDiscoverySource(config, env, verifyOnly = false) {
     connection: { application_name: 'verdict-discovery-publication' } });
 }
 
+async function prunePlayerSource(config, env, replay, through, point) {
+  const url = new URL(env.CATALOGUE_PLAYER_MIRROR_PRUNER_URL ?? '');
+  const role = 'catalogue_player_mirror_pruner';
+  const user = decodeURIComponent(url.username);
+  const direct = url.hostname === `db.${config.sourceProjectRef}.supabase.co` && user === role;
+  const pooled = url.hostname === config.sourceSessionPoolerHost && user === `${role}.${config.sourceProjectRef}`;
+  const mode = url.searchParams.get('sslmode');
+  assert.ok((direct || pooled) && ['postgres:', 'postgresql:'].includes(url.protocol) &&
+    (!url.port || url.port === '5432') && url.pathname === '/postgres' && !url.hash && url.password &&
+    [...url.searchParams.keys()].every(key => key === 'sslmode') && (!mode || mode === 'verify-full') &&
+    env.CATALOGUE_PUBLISHER_SOURCE_CA, 'Player pruning requires its dedicated pinned TLS role');
+  url.search = '';
+  const { default: postgres } = await import('postgres');
+  const sql = postgres(url.href, { max: 1, connect_timeout: 4, idle_timeout: 2, prepare: false,
+    ssl: { rejectUnauthorized: true, ca: env.CATALOGUE_PUBLISHER_SOURCE_CA },
+    connection: { application_name: 'verdict-player-mirror-retention' } });
+  try {
+    return await sql.begin(async tx => {
+      await tx.unsafe("SET LOCAL lock_timeout='250ms'; SET LOCAL statement_timeout='1500ms'; SET LOCAL transaction_timeout='4500ms'").simple();
+      const [receipt] = await tx`SELECT catalogue_player_mirror.prune_exact_replays(${tx.json(replay)},${through}::bigint,
+        ${point}::timestamptz) AS removed`;
+      return receipt?.removed;
+    });
+  } finally { await sql.end({ timeout: 1 }); }
+}
+
 async function run(env, allowPreparation = true) {
   const mode = env.CATALOGUE_PUBLISHER_MODE;
   const providerGeneration = mode === "verify-provider-generation" || mode === "publish-provider-generation";
   assert.ok(["verify", "verify-config", "verify-staged", "verify-provider-evidence", "verify-renewal-intent", "apply", "collect-players",
     "verify-browse", "verify-extra-browse", "publish-browse", "verify-providers", "verify-provider-rotation", "publish-providers",
     "verify-provider-generation", "publish-provider-generation", "verify-static-provider", "accept-static-checkpoint",
-    'verify-discovery', 'prepare-discovery'].includes(mode) &&
+    'verify-discovery', 'prepare-discovery', 'attest-player-retention'].includes(mode) &&
     env.GITHUB_ACTIONS === "true" &&
     env.GITHUB_REPOSITORY === "Yogesh-VG0/VerdictGames" && env.GITHUB_REF === "refs/heads/main" &&
     env.GITHUB_RUN_ATTEMPT === "1", "Publisher requires a first-attempt canonical hosted job");
@@ -87,6 +115,20 @@ async function run(env, allowPreparation = true) {
     env.CATALOGUE_PUBLISHER_D1_WRITE_TOKEN?.trim() : undefined;
   const control = createPublicationD1({ accountId, databaseId: visibilityDatabaseId, readToken, writeToken });
   const catalogue = createPublicationD1({ accountId, databaseId: catalogueDatabaseId, readToken, writeToken });
+  if (mode === 'attest-player-retention') {
+    assert.ok(env.GITHUB_ACTOR_ID === '175027490' && env.GITHUB_EVENT_NAME === 'workflow_dispatch',
+      'Only the protected owner can attest an independently restored checkpoint');
+    const body = env.CATALOGUE_PLAYER_MIRROR_VERIFIED_CHECKPOINT;
+    assert.ok(typeof body === 'string' && Buffer.byteLength(body) <= 4096, 'The private checkpoint receipt is required');
+    const receiptSha256 = createHash('sha256').update(body).digest('hex');
+    assert.equal(receiptSha256, env.CATALOGUE_PUBLISHER_STAGED_RELEASE, 'The exact reviewed checkpoint receipt is required');
+    const key = Buffer.from(env.CATALOGUE_PUBLISHER_SIGNING_KEY ?? '', 'base64');
+    try {
+      const signature = publicationSignature(body, key);
+      await verifyArchivedMirrorCheckpoint(catalogue, verifyPlayerArchiveProof({ body, signature }, key, config));
+      return { outcome: 'player-retention-archive-attested', receiptSha256, signature };
+    } finally { key.fill(0); }
+  }
   const cloud = createScopedRenewalCloudflare({ accountId, workerName, visibilityDatabaseId,
     workerToken: mode === "apply" ? env.CATALOGUE_PUBLISHER_WORKER_WRITE_TOKEN?.trim() : undefined, workerReadToken: readToken,
     ledgerReadToken: readToken });
@@ -150,6 +192,16 @@ async function run(env, allowPreparation = true) {
         stage = 'deferred-player-recovery';
         const recovery = await recoverDeferredPlayerObservations({ catalogue, sql: playerSource, readVisibility: readPlayerVisibilityFence, hold });
         if (recovery) console.log(JSON.stringify(recovery));
+      }
+      if (env.CATALOGUE_PLAYER_MIRROR_ARCHIVE_PROOF) {
+        stage = 'archived-player-receipt-retention';
+        const key = Buffer.from(env.CATALOGUE_PUBLISHER_SIGNING_KEY ?? '', 'base64');
+        try {
+          const proof = verifyPlayerArchiveProof(JSON.parse(env.CATALOGUE_PLAYER_MIRROR_ARCHIVE_PROOF), key, config);
+          const retained = await pruneAcknowledgedPlayerReceipts({ catalogue, proof, hold,
+            prune: (rows, through, point) => prunePlayerSource(config, env, rows, through, point) });
+          if (retained) console.log(JSON.stringify(retained));
+        } finally { key.fill(0); }
       }
     } catch (error) {
       const code = ['42501', '42P01', '55P03', '57014', '25P04', 'CONNECT_TIMEOUT', 'ERR_ASSERTION'].includes(error?.code)

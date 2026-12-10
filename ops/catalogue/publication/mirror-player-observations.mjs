@@ -63,7 +63,7 @@ const classified = `WITH exact AS MATERIALIZED (${identified}),
 const replayable = new Set(['baseCovered', 'newerOverlay', 'overlayMatch']);
 const deferred = new Set(['baseUnresolved', 'missingD1Identity', 'sourceMappingChanged', 'visibilityDenied', 'wrongSteamListing']);
 
-function validatedReplayPayload(row, now) {
+export function validatedReplayPayload(row, now) {
   const { revision: rev, game_id: id, slug, app_id: app, observed_at: observed, players, current_mapping: current } = row;
   const time = Date.parse(observed);
   const received = Date.parse(row.captured_at);

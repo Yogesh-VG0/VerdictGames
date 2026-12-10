@@ -21,9 +21,9 @@ on:
         description: Verify the live release, check an inactive Worker, or apply the signed candidate
         type: choice
         default: verify
-        options: [verify, verify-config, verify-staged, verify-provider-evidence, verify-renewal-intent, verify-browse, verify-extra-browse, publish-browse, verify-providers, verify-provider-rotation, publish-providers, verify-provider-generation, publish-provider-generation, verify-static-provider, verify-discovery, prepare-discovery, accept-static-checkpoint, apply]
+        options: [verify, verify-config, verify-staged, verify-provider-evidence, verify-renewal-intent, verify-browse, verify-extra-browse, publish-browse, verify-providers, verify-provider-rotation, publish-providers, verify-provider-generation, publish-provider-generation, verify-static-provider, verify-discovery, prepare-discovery, accept-static-checkpoint, attest-player-retention, apply]
       staged_release:
-        description: Exact Worker receipt JSON for verify-staged or transfer SHA-256 for accept-static-checkpoint
+        description: Exact Worker receipt JSON or SHA-256 for the requested attestation or checkpoint
         type: string
         required: false
       portrait_slug:
@@ -53,7 +53,8 @@ jobs:
          github.event.inputs.mode == 'verify-provider-evidence' || github.event.inputs.mode == 'verify-renewal-intent' ||
          github.event.inputs.mode == 'verify-browse' || github.event.inputs.mode == 'verify-extra-browse' || github.event.inputs.mode == 'verify-providers' ||
          github.event.inputs.mode == 'verify-provider-rotation' || github.event.inputs.mode == 'verify-provider-generation' ||
-         github.event.inputs.mode == 'verify-static-provider' || github.event.inputs.mode == 'verify-discovery'))))) &&
+         github.event.inputs.mode == 'verify-static-provider' || github.event.inputs.mode == 'verify-discovery' ||
+         github.event.inputs.mode == 'attest-player-retention'))))) &&
       (github.actor_id == '175027490' ||
        (github.workflow == 'Scheduled maintenance' && github.event.inputs.mode == 'external_cron' &&
         github.actor_id == vars.CATALOGUE_EXTERNAL_CRON_ACTOR_ID))
@@ -101,6 +102,9 @@ jobs:
           CATALOGUE_PLAYER_MIRROR_ENABLED: ${{ vars.CATALOGUE_PLAYER_MIRROR_ENABLED }}
           CATALOGUE_PLAYER_MIRROR_DISPOSITIONS: ${{ vars.CATALOGUE_PLAYER_MIRROR_DISPOSITIONS }}
           CATALOGUE_PLAYER_MIRROR_RECOVERY: ${{ vars.CATALOGUE_PLAYER_MIRROR_RECOVERY }}
+          CATALOGUE_PLAYER_MIRROR_VERIFIED_CHECKPOINT: ${{ github.event.inputs.mode == 'attest-player-retention' && secrets.CATALOGUE_PLAYER_MIRROR_VERIFIED_CHECKPOINT || '' }}
+          CATALOGUE_PLAYER_MIRROR_ARCHIVE_PROOF: ${{ github.workflow == 'Scheduled maintenance' && github.event.inputs.mode == 'external_cron' && secrets.CATALOGUE_PLAYER_MIRROR_ARCHIVE_PROOF || '' }}
+          CATALOGUE_PLAYER_MIRROR_PRUNER_URL: ${{ github.workflow == 'Scheduled maintenance' && github.event.inputs.mode == 'external_cron' && secrets.CATALOGUE_PLAYER_MIRROR_PRUNER_URL || '' }}
           CATALOGUE_HOSTED_RELEASE_CORRECTIONS: ${{ vars.CATALOGUE_HOSTED_RELEASE_CORRECTIONS }}
           CATALOGUE_DISCOVERY_SLOT: ${{ inputs.discovery_slot }}
           CATALOGUE_HOSTED_DISCOVERY_WRITES: ${{ vars.CATALOGUE_HOSTED_DISCOVERY_WRITES }}
