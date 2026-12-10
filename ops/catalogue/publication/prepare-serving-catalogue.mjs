@@ -7,6 +7,7 @@ import { planFullCatalogueStage } from "./stage-full-catalogue.mjs";
 const tables = ["game", "facet", "game_search", "search_source", "search_text"];
 const maxBatchRows = 32;
 const maxBatchBytes = 256_000;
+export const maxServingBatchesPerSlot = 96;
 // D1 counts the table write and each ordinary secondary index. Local D1 reports
 // one write for the sampled FTS inserts. Allow two per FTS row until the first
 // separately metered hosted batch confirms the production figures.
@@ -189,8 +190,8 @@ export async function stageServingCatalogueBatch(db, plan, ordinal, hold, clock 
   return { outcome: "staged", rowsWritten };
 }
 
-export async function runServingCatalogueStaging(db, plan, hold, { limit = 1, clock = Date.now } = {}) {
-  assert.ok(Number.isSafeInteger(limit) && limit > 0 && limit <= 24, "Invalid serving staging batch limit");
+export async function runServingCatalogueStaging(db, plan, hold, { limit = 1, clock = Date.now, deadline = Infinity } = {}) {
+  assert.ok(Number.isSafeInteger(limit) && limit > 0 && limit <= maxServingBatchesPerSlot, "Invalid serving staging batch limit");
   const descriptor = readServingCataloguePlan(plan);
   const rows = await db.prepare("SELECT ordinal,digest FROM next_catalogue_batch ORDER BY ordinal LIMIT ?")
     .bind(plan.batches.length + 1).all();
@@ -201,6 +202,7 @@ export async function runServingCatalogueStaging(db, plan, hold, { limit = 1, cl
   const pending = plan.batches.map((_, ordinal) => ordinal).filter(ordinal => !done.has(ordinal));
   let spent = 0;
   for (const ordinal of pending.slice(0, limit)) {
+    if (clock() >= deadline) break;
     const result = await stageServingCatalogueBatch(db, plan, ordinal, hold, clock);
     if (result.outcome === "quota-deferred") return { outcome: "quota-deferred", completed: done.size, spent };
     spent += result.rowsWritten ?? 0;

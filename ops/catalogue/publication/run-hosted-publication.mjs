@@ -31,7 +31,8 @@ import { applyMetadataReceipt, metadataEntries, metadataRolloverWindow, revalida
 import { hourlyPlayersCron, isFreshSlot, isRoutinePublicationSlot, matchesSlot } from '../../maintenance-cron/slots.mjs';
 import { fullCatalogueStageSchema, installFullCatalogueStage, planFullCatalogueStage,
   readFullCatalogueStage, verifyFullCatalogueStageReceipt } from "./stage-full-catalogue.mjs";
-import { installServingCatalogueStage, prepareServingCatalogue, runServingCatalogueStaging } from "./prepare-serving-catalogue.mjs";
+import { installServingCatalogueStage, maxServingBatchesPerSlot, prepareServingCatalogue,
+  runServingCatalogueStaging } from "./prepare-serving-catalogue.mjs";
 import { installWithdrawalVisibility } from "./install-withdrawal-visibility.mjs";
 import { verifyScopedWithdrawalReceipt } from "./scoped-withdrawal-publication.mjs";
 
@@ -120,6 +121,7 @@ async function run(env, allowPreparation = true) {
   const catalogue = createPublicationD1({ accountId, databaseId: catalogueDatabaseId, readToken, writeToken });
   if (mode === 'verify-serving-plan' || mode === 'stage-serving-catalogue') {
     phase = 'authoritative serving stage';
+    const deadline = Date.now() + 5 * 60_000;
     const slot = env.CATALOGUE_SERVING_STAGE_SLOT;
     const automatic = mode === 'stage-serving-catalogue' && Boolean(slot);
     const operator = env.GITHUB_ACTOR_ID === '175027490' && env.GITHUB_EVENT_NAME === 'workflow_dispatch';
@@ -146,7 +148,7 @@ async function run(env, allowPreparation = true) {
       if (fence?.pending !== 0) return { outcome: 'serving-stage-awaits-source-settlement' };
     }
     if (mode === 'stage-serving-catalogue') {
-      assert.ok(Number.isSafeInteger(input.limit) && input.limit > 0 && input.limit <= 24);
+      assert.ok(Number.isSafeInteger(input.limit) && input.limit > 0 && input.limit <= maxServingBatchesPerSlot);
     }
     const row = await catalogue.prepare('SELECT receipt FROM full_catalogue_stage_receipt WHERE stage=?').bind(input.stage).first();
     assert.ok(row?.receipt, 'The authoritative stage has no hosted receipt');
@@ -172,7 +174,7 @@ async function run(env, allowPreparation = true) {
     const installed = await installServingCatalogueStage(catalogue, plan, hold);
     if (installed.outcome === 'quota-deferred') return installed;
     // The first hosted run measures one real batch before raising the slot limit.
-    return runServingCatalogueStaging(catalogue, plan, hold, { limit: installed.outcome === 'installed' ? 1 : input.limit });
+    return runServingCatalogueStaging(catalogue, plan, hold, { limit: installed.outcome === 'installed' ? 1 : input.limit, deadline });
   }
   if (mode === 'install-withdrawal-visibility') {
     phase = 'metered withdrawal visibility installer';
@@ -671,6 +673,7 @@ async function run(env, allowPreparation = true) {
       async verifyAcceptedSource(value) {
         const source = await verifyPublicationSource(value, sql, control);
         assert.equal(source.controlsSha256, successor.sourceControlsSha256, 'Acknowledgement source controls changed');
+        if (value.plan?.manifest?.incumbentWithdrawal) await verifyScopedWithdrawalReceipt(catalogue, control, value);
       },
       async verifyLiveSuccessor(release) {
         // The exact signed Worker and certificate are already active under a
