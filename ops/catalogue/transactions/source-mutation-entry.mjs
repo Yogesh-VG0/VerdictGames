@@ -29,6 +29,11 @@ const sourceMutationWorker = {
     });
     try {
       const store = createPostgresSourceMutationStore(sql);
+      let steamApproval;
+      if (maintenance && env.SOURCE_MUTATION_REVIEWED_STEAM?.length <= 1024) {
+        try { steamApproval = JSON.parse(env.SOURCE_MUTATION_REVIEWED_STEAM); }
+        catch { return rejected(503); }
+      }
       const coordinator = createGuardedSourceMutations({ db: env.VISIBILITY, source: store,
         authorize: (context, _command, outcome) => outcome === "automation"
           ? context.automation && context.actorId === env.SOURCE_MUTATION_MAINTENANCE_ACTOR ? context.actorId : null
@@ -36,7 +41,7 @@ const sourceMutationWorker = {
       });
       const games = createGameMutationAdapter(coordinator);
       return await createSourceMutationWorker({
-        ...restrictSourceMutationControls(games, coordinator, store),
+        ...restrictSourceMutationControls(games, coordinator, store, steamApproval),
         verifyAdmin: store.verifyAdmin, verifyAutomation: store.verifyAutomation,
       }).fetch(request, env);
     } finally {

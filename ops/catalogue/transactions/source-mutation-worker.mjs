@@ -1,7 +1,22 @@
 import { acceptsProof } from "../edge/catalogue-proof.mjs";
 import { UUID, boundedJson, privateHeaders } from "./private-library-worker.mjs";
 
-export function restrictSourceMutationControls(games, coordinator, store) {
+const sha = /^[a-f0-9]{64}$/;
+
+function reviewedSteamReservation(command, approval, now) {
+  const games = command?.targets?.games;
+  const from = Date.parse(approval?.from);
+  const expires = Date.parse(approval?.expiresAt);
+  return approval?.kind === 'reviewed-steam-score-reservation-v1' &&
+    from <= now && expires > now && expires - from <= 24 * 3_600_000 &&
+    UUID.test(approval.id ?? '') && command.id === approval.id &&
+    sha.test(approval.payloadSha256 ?? '') && command.payloadSha256 === approval.payloadSha256 &&
+    Array.isArray(games) && games.length > 0 && games.length <= 5 &&
+    games.every(id => UUID.test(id)) && new Set(games).size === games.length &&
+    JSON.stringify(games) === JSON.stringify(approval.games);
+}
+
+export function restrictSourceMutationControls(games, coordinator, store, steamApproval, clock = Date.now) {
   async function withdrawalStrategy(frozen) {
     if (frozen) {
       if (!await store.hasScopedWithdrawalControls()) throw new Error('Scoped withdrawal source controls are inactive');
@@ -28,9 +43,12 @@ export function restrictSourceMutationControls(games, coordinator, store) {
     automation: {
       reconcileOtherPending: coordinator.reconcileOtherPending,
       settleAutomation: coordinator.settleAutomation,
-      async reserveAutomation(...args) {
-        if (await store.hasScopedPublicationUpdateFreeze()) throw new Error('The source freeze blocks automation reservations');
-        return coordinator.reserveAutomation(...args);
+      async reserveAutomation(command, context) {
+        if (await store.hasScopedPublicationUpdateFreeze()) {
+          if (!reviewedSteamReservation(command, steamApproval, clock()) ||
+              !await store.hasScopedSteamScoreControls()) throw new Error('The source freeze blocks automation reservations');
+        }
+        return coordinator.reserveAutomation(command, context);
       },
     },
     async verifyWithdrawalReadiness() {
