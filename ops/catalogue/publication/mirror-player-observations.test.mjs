@@ -203,3 +203,32 @@ test('rejects a moved visibility fence before touching the projection', async t 
     /visibility changed before write/);
   assert.equal(latest(), undefined);
 });
+
+test('accounts for skipped receipts while distinguishing a conflicting base count from a zero', async t => {
+  const { db, state, run } = fixture(t);
+  const idFor = n => `10000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
+  const add = db.prepare('INSERT INTO game VALUES (?,?,?)');
+  const baseRow = (game, count) => add.run(idFor(game), `game-${game}`, JSON.stringify({
+    steam_app_id: 50, players_updated_at: observation.observed_at, current_players: count,
+  }));
+  baseRow(2, 0);
+  baseRow(3, 7);
+  baseRow(8, null);
+  state.deny = [idFor(4)];
+  state.rows = [
+    observation,
+    ...[2, 3, 4, 5, 6].map(n => ({ ...observation, revision: String(n), game_id: idFor(n),
+      slug: `game-${n}`, current_mapping: n !== 5 })),
+    { ...observation, revision: '7', game_id: idFor(7), slug: 'destiny-2-shadowkeep', app_id: 1085660 },
+    { ...observation, revision: '8', game_id: idFor(8), slug: 'game-8' },
+  ];
+  const result = await run();
+  assert.equal(result.inspected, 8);
+  assert.equal(result.publicMatches, 1);
+  assert.match(result.receiptDigest, /^[a-f0-9]{64}$/);
+  assert.deepEqual(result.dispositions, {
+    sourceMappingChanged: 1, visibilityDenied: 1, wrongSteamListing: 1, missingD1Identity: 1,
+    baseCovered: 1, baseUnresolved: 2, newerOverlay: 0, overlayMatch: 1,
+  });
+  assert.equal(db.prepare('SELECT COUNT(*) AS n FROM hosted_player_latest').get().n, 1);
+});
