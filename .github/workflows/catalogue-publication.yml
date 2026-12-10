@@ -95,6 +95,7 @@ jobs:
           CATALOGUE_BROWSE_ORDER_KEY: ${{ inputs.player_slot == '' && (github.event.inputs.mode == 'verify-extra-browse' || (vars.CATALOGUE_HOSTED_EXTRA_BROWSE_ENABLED == 'true' && (github.event.inputs.mode == 'external_cron' || github.event.inputs.mode == 'publish-browse' || github.event.inputs.mode == 'prepare-discovery' || github.event.inputs.mode == 'apply'))) && secrets.CATALOGUE_BROWSE_ORDER_KEY || '' }}
           CATALOGUE_HOSTED_PROVIDER_ENABLED: ${{ vars.CATALOGUE_HOSTED_PROVIDER_ENABLED }}
           CATALOGUE_HOSTED_STATIC_UPDATES: ${{ vars.CATALOGUE_HOSTED_STATIC_UPDATES }}
+          CATALOGUE_PROTECTED_PUBLICATION_UNTIL: ${{ vars.CATALOGUE_PROTECTED_PUBLICATION_UNTIL }}
           CATALOGUE_HOSTED_METADATA_UPDATES: ${{ vars.CATALOGUE_HOSTED_METADATA_UPDATES }}
           CATALOGUE_HOSTED_STEAM_AGGREGATES: ${{ vars.CATALOGUE_HOSTED_STEAM_AGGREGATES }}
           CATALOGUE_HOSTED_STEAM_METADATA_PAIRS: ${{ vars.CATALOGUE_HOSTED_STEAM_METADATA_PAIRS }}

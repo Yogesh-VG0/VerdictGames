@@ -1,0 +1,262 @@
+import assert from "node:assert/strict";
+import { readFileSync, writeFileSync } from "node:fs";
+import { pathToFileURL } from "node:url";
+import { projectCurrentPublicGame } from "../database/public-catalogue-projection.mjs";
+import { createPublicationD1, readPublicationQuota } from "./hosted-publication-adapters.mjs";
+import { createPublicationWriteBudget } from "./publication-write-budget.mjs";
+import { migrationDigest } from "./reconcile-current-data.mjs";
+
+const sha = /^[0-9a-f]{64}$/;
+const maxGames = 20_000;
+const maxBatchRows = 20;
+const maxBatchBytes = 256_000;
+const writeWeight = 2;
+
+export const fullCatalogueStageSchema = [
+  `CREATE TABLE IF NOT EXISTS full_catalogue_stage_game (
+    stage TEXT NOT NULL, ordinal INTEGER NOT NULL, payload TEXT NOT NULL CHECK (json_valid(payload)),
+    PRIMARY KEY(stage,ordinal)) WITHOUT ROWID`,
+  `CREATE TABLE IF NOT EXISTS full_catalogue_stage_batch (
+    stage TEXT NOT NULL, ordinal INTEGER NOT NULL, digest TEXT NOT NULL,
+    PRIMARY KEY(stage,ordinal)) WITHOUT ROWID`,
+  `CREATE TABLE IF NOT EXISTS full_catalogue_stage_receipt (
+    stage TEXT PRIMARY KEY, receipt TEXT NOT NULL CHECK (json_valid(receipt))) WITHOUT ROWID`,
+];
+
+function attach(rows, byId, field) {
+  for (const [ordinal, row] of rows.entries()) {
+    const target = byId.get(row.game_id);
+    assert.ok(target, "Sealed related row lacks a visible game");
+    target[field].push([ordinal, row]);
+  }
+}
+
+export function planFullCatalogueStage({ source, projection, d1Receipt }) {
+  assert.ok(source?.kind === "frozen-projection" && source.complete === true &&
+    sha.test(source.controlsSha256 ?? "") && source.projectionSha256 === migrationDigest(projection) &&
+    d1Receipt?.before === projection.before && d1Receipt.projectionDigest === source.projectionSha256,
+  "The full catalogue stage requires the matching sealed source and D1 detail receipt");
+  const { games, players, mobile, schemaVersion, before } = projection;
+  assert.ok(schemaVersion === 1 && games.length > 0 && games.length <= maxGames, "Invalid full catalogue scope");
+  const rows = games.map(game => {
+    const projected = projectCurrentPublicGame(game);
+    assert.ok(projected && migrationDigest(projected) === migrationDigest(game), "Nonpublic game in full catalogue");
+    return { game, players: [], mobile: [] };
+  });
+  const byId = new Map(rows.map(row => [row.game.id, row]));
+  assert.equal(byId.size, games.length, "Duplicate full catalogue game UUID");
+  assert.equal(new Set(games.map(game => game.slug)).size, games.length, "Duplicate full catalogue slug");
+  const visibleIdentitySha256 = migrationDigest(games.map(({ id, slug }) => [id, slug]).sort());
+  assert.equal(visibleIdentitySha256, d1Receipt.visibleIdentitySha256);
+  attach(players, byId, "players");
+  attach(mobile, byId, "mobile");
+  const batches = [];
+  let batch = [];
+  let size = 0;
+  for (const [ordinal, row] of rows.entries()) {
+    const payload = JSON.stringify(row);
+    const bytes = Buffer.byteLength(payload);
+    assert.ok(bytes <= maxBatchBytes, "A sealed game exceeds the batch transport budget");
+    if (batch.length === maxBatchRows || size + bytes > maxBatchBytes) {
+      batches.push(batch);
+      batch = [];
+      size = 0;
+    }
+    batch.push([ordinal, payload]);
+    size += bytes;
+  }
+  batches.push(batch);
+  const descriptor = { kind: "full-catalogue-stage-v1", schemaVersion, before, games: games.length,
+    players: players.length, mobile: mobile.length, sourceControlsSha256: source.controlsSha256,
+    projectionSha256: source.projectionSha256, visibleIdentitySha256,
+    batchesSha256: batches.map(migrationDigest) };
+  return { receipt: { ...descriptor, stage: migrationDigest(descriptor) }, batches };
+}
+
+function checkDescriptor(receipt) {
+  const { stage, ...descriptor } = receipt;
+  assert.ok(descriptor.kind === "full-catalogue-stage-v1" && stage === migrationDigest(descriptor) &&
+    descriptor.schemaVersion === 1 && Number.isSafeInteger(descriptor.games) && descriptor.games > 0 &&
+    descriptor.games <= maxGames && [descriptor.players, descriptor.mobile].every(n => Number.isSafeInteger(n) && n >= 0) &&
+    [descriptor.sourceControlsSha256, descriptor.projectionSha256, descriptor.visibleIdentitySha256].every(s => sha.test(s)) &&
+    descriptor.batchesSha256.length > 0 && descriptor.batchesSha256.length <= descriptor.games &&
+    descriptor.batchesSha256.every(s => sha.test(s)), "Invalid full catalogue stage descriptor");
+}
+
+export function bindFullCatalogueStage(manifest, source, receipt) {
+  checkDescriptor(receipt);
+  assert.ok(manifest.fullCatalogueStage === receipt.stage && !manifest.dirtySource &&
+    source.kind === "frozen-projection" && source.complete === true &&
+    receipt.sourceControlsSha256 === source.controlsSha256 && receipt.projectionSha256 === source.projectionSha256 &&
+    receipt.projectionSha256 === manifest.sourceDigest && receipt.visibleIdentitySha256 === manifest.visibleIdentitySha256,
+  "Signed full catalogue stage does not match the sealed release");
+  return receipt;
+}
+
+export async function verifyFullCatalogueStageReceipt(db, manifest, source) {
+  const { fullCatalogueStage } = manifest;
+  assert.match(fullCatalogueStage ?? "", sha);
+  const row = await db.prepare("SELECT receipt FROM full_catalogue_stage_receipt WHERE stage=?").bind(fullCatalogueStage).first();
+  assert.ok(row?.receipt, "Signed full catalogue stage lacks its independently verified hosted receipt");
+  return bindFullCatalogueStage(manifest, source, JSON.parse(row.receipt));
+}
+
+async function readBatch(db, stage, ordinal) {
+  return db.prepare("SELECT digest FROM full_catalogue_stage_batch WHERE stage=? AND ordinal=?").bind(stage, ordinal).first();
+}
+
+export async function stageFullCatalogueBatch(db, receipt, ordinal, batch, hold, clock = Date.now) {
+  checkDescriptor(receipt);
+  const { stage } = receipt;
+  const digest = receipt.batchesSha256[ordinal];
+  assert.ok(digest && batch.length > 0 && batch.length <= maxBatchRows && digest === migrationDigest(batch) &&
+    batch.reduce((size, [, payload]) => size + Buffer.byteLength(payload), 0) <= maxBatchBytes,
+  "Full catalogue batch differs from the verified plan");
+  const prior = await readBatch(db, stage, ordinal);
+  if (prior) {
+    assert.equal(prior.digest, digest, "Conflicting full catalogue checkpoint");
+    return "already-staged";
+  }
+  const writes = (batch.length + 1) * writeWeight;
+  const batchSha256 = migrationDigest({ stage, ordinal, digest });
+  const permit = await hold({ batchSha256, writes });
+  if (permit?.batchSha256 !== batchSha256 || permit.rows !== writes || clock() >= permit.deadline) return "deferred";
+  const statements = batch.map(([position, payload]) => db.prepare(`INSERT INTO full_catalogue_stage_game
+    (stage,ordinal,payload) VALUES (?,?,?) ON CONFLICT DO NOTHING`).bind(stage, position, payload));
+  statements.push(db.prepare(`INSERT INTO full_catalogue_stage_batch (stage,ordinal,digest)
+    VALUES (?,?,?) ON CONFLICT DO NOTHING`).bind(stage, ordinal, digest));
+  const result = await db.batch(statements).catch(async error => {
+    if ((await readBatch(db, stage, ordinal))?.digest !== digest) throw error;
+    return null;
+  });
+  if (result) assert.ok(result.length === statements.length && result.every(row => row.success) &&
+    result.reduce((sum, row) => sum + row.meta.rows_written, 0) <= writes,
+  "Full catalogue batch did not complete within its write hold");
+  assert.equal((await readBatch(db, stage, ordinal))?.digest, digest, "Full catalogue checkpoint did not verify");
+  return "staged";
+}
+
+export async function readFullCatalogueStage(db, receipt) {
+  checkDescriptor(receipt);
+  const { stage, batchesSha256 } = receipt;
+  const checkpoints = await db.prepare(`SELECT ordinal,digest FROM full_catalogue_stage_batch
+    WHERE stage=? ORDER BY ordinal LIMIT ?`).bind(stage, batchesSha256.length + 1).all();
+  assert.deepEqual(checkpoints.results.map(({ ordinal, digest }) => [ordinal, digest]),
+    batchesSha256.map((digest, ordinal) => [ordinal, digest]), "Full catalogue checkpoints are incomplete");
+  const games = [];
+  const players = [];
+  const mobile = [];
+  for (let next = 0; next < receipt.games;) {
+    const { results } = await db.prepare(`SELECT ordinal,payload FROM full_catalogue_stage_game
+      WHERE stage=? AND ordinal>=? ORDER BY ordinal LIMIT 64`).bind(stage, next).all();
+    assert.ok(results.length > 0, "Full catalogue stage has missing rows");
+    for (const { ordinal, payload } of results) {
+      assert.equal(ordinal, next++, "Full catalogue stage has a gap");
+      const row = JSON.parse(payload);
+      games.push(row.game);
+      players.push(...row.players);
+      mobile.push(...row.mobile);
+    }
+  }
+  assert.equal(games.length, receipt.games);
+  assert.equal(await db.prepare("SELECT 1 FROM full_catalogue_stage_game WHERE stage=? AND ordinal>=? LIMIT 1")
+    .bind(stage, receipt.games).first(), null, "Full catalogue stage has extra rows");
+  function ordered(rows, count) {
+    assert.equal(rows.length, count);
+    return rows.sort(([a], [b]) => a - b).map(([ordinal, row], index) => {
+      assert.equal(ordinal, index, "Related row ordinal is missing or repeated");
+      return row;
+    });
+  }
+  const projection = { schemaVersion: receipt.schemaVersion, before: receipt.before, games,
+    players: ordered(players, receipt.players), mobile: ordered(mobile, receipt.mobile) };
+  assert.equal(migrationDigest(projection), receipt.projectionSha256, "Hosted full catalogue bytes differ from sealed source");
+  assert.equal(migrationDigest(games.map(({ id, slug }) => [id, slug]).sort()), receipt.visibleIdentitySha256);
+  return projection;
+}
+
+export async function certifyFullCatalogueStage(db, receipt, hold, clock = Date.now) {
+  await readFullCatalogueStage(db, receipt);
+  const { stage } = receipt;
+  const select = () => db.prepare("SELECT receipt FROM full_catalogue_stage_receipt WHERE stage=?").bind(stage).first();
+  const prior = await select();
+  if (prior) {
+    assert.deepEqual(JSON.parse(prior.receipt), receipt, "Stored full catalogue receipt differs");
+    return true;
+  }
+  const batchSha256 = migrationDigest({ stage, purpose: "certify-full-catalogue-stage" });
+  const permit = await hold({ batchSha256, writes: writeWeight });
+  if (permit?.batchSha256 !== batchSha256 || permit.rows !== writeWeight || clock() >= permit.deadline) return false;
+  try {
+    await db.prepare(`INSERT INTO full_catalogue_stage_receipt (stage,receipt) VALUES (?,?) ON CONFLICT DO NOTHING`)
+      .bind(stage, JSON.stringify(receipt)).all();
+  } catch (error) {
+    if (!(await select())) throw error;
+  }
+  assert.deepEqual(JSON.parse((await select())?.receipt ?? "null"), receipt);
+  return true;
+}
+
+export async function runFullCatalogueStaging({ db, plan, hold, limit = 12, clock = Date.now }) {
+  const { receipt, batches } = plan;
+  checkDescriptor(receipt);
+  assert.ok(batches.length === receipt.batchesSha256.length && Number.isSafeInteger(limit) && limit > 0 && limit <= 24,
+    "Invalid full catalogue staging run");
+  const status = await db.prepare(`SELECT ordinal,digest FROM full_catalogue_stage_batch
+    WHERE stage=? ORDER BY ordinal LIMIT ?`).bind(receipt.stage, batches.length + 1).all();
+  const stored = new Set();
+  for (const row of status.results) {
+    assert.equal(row.digest, receipt.batchesSha256[row.ordinal], "Hosted full catalogue checkpoint differs");
+    stored.add(row.ordinal);
+  }
+  const pending = batches.map((_, ordinal) => ordinal).filter(ordinal => !stored.has(ordinal));
+  for (const ordinal of pending.slice(0, limit)) {
+    const result = await stageFullCatalogueBatch(db, receipt, ordinal, batches[ordinal], hold, clock);
+    if (result === "deferred") return { outcome: "quota-deferred", stage: receipt.stage, staged: stored.size, total: batches.length };
+    stored.add(ordinal);
+  }
+  if (stored.size < batches.length) return { outcome: "checkpointed", stage: receipt.stage, staged: stored.size, total: batches.length };
+  const certified = await certifyFullCatalogueStage(db, receipt, hold, clock);
+  return { outcome: certified ? "verified-stage" : "receipt-quota-deferred", stage: receipt.stage,
+    staged: stored.size, total: batches.length };
+}
+
+async function runProtectedCommand(mode, plan, env, limit = "12") {
+  const config = JSON.parse(env.CATALOGUE_PUBLISHER_CONFIG ?? "null");
+  assert.ok(config?.sourceProjectRef === "vjzsvnaswronkctazarn" &&
+    config.workerName === "verdictgames-offline-scoped-preview" &&
+    config.catalogueDatabaseId === "1426deb1-88c9-49b3-9aa4-90e59df13f3e",
+  "Full catalogue staging only targets the reviewed production binding");
+  assert.equal(env.CATALOGUE_FULL_STAGE_APPROVAL, plan.receipt.stage, "The exact full-stage plan has not been approved");
+  const readToken = env.CATALOGUE_PUBLISHER_CF_READ_TOKEN;
+  const writeToken = env.CATALOGUE_PUBLISHER_D1_WRITE_TOKEN;
+  const options = { accountId: config.accountId, readToken, writeToken };
+  const db = createPublicationD1({ ...options, databaseId: config.catalogueDatabaseId });
+  const control = createPublicationD1({ ...options, databaseId: config.visibilityDatabaseId });
+  const quota = () => readPublicationQuota({ ...config, billingToken: readToken, analyticsToken: readToken });
+  const hold = createPublicationWriteBudget(control, quota, { protectedWrites: 5_000 });
+  if (mode === "install") {
+    const batchSha256 = migrationDigest({ purpose: "install-full-catalogue-stage", schema: fullCatalogueStageSchema });
+    const permit = await hold({ batchSha256, writes: 12 });
+    assert.ok(permit?.batchSha256 === batchSha256 && permit.rows === 12 && Date.now() < permit.deadline,
+      "No reviewed metered allowance for the additive staging schema");
+    const result = await db.batch(fullCatalogueStageSchema.map(statement => db.prepare(statement).bind()));
+    assert.ok(result.every(row => row.success), "Full catalogue schema installation failed");
+    return { outcome: "stage-schema-installed" };
+  }
+  return runFullCatalogueStaging({ db, plan, hold, limit: Number(limit) });
+}
+
+if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url) {
+  const [input, output] = process.argv.slice(2);
+  assert.ok(input && output, "Supply sealed render evidence and a new private plan path");
+  if (input === "stage" || input === "install") {
+    const plan = JSON.parse(readFileSync(output, "utf8"));
+    console.log(JSON.stringify(await runProtectedCommand(input, plan, process.env, process.argv[4])));
+  } else {
+    const plan = planFullCatalogueStage(JSON.parse(readFileSync(input, "utf8")));
+    writeFileSync(output, JSON.stringify(plan), { flag: "wx", mode: 0o600 });
+    console.log(JSON.stringify({ stage: plan.receipt.stage, games: plan.receipt.games, batches: plan.batches.length,
+      conservativeWrites: (plan.receipt.games + plan.batches.length + 1) * writeWeight }));
+  }
+}

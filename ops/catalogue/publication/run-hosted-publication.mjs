@@ -28,6 +28,7 @@ import { publishDiscoveryIndexes } from './publish-discovery-indexes.mjs';
 import { prepareHostedDiscovery } from './hosted-discovery-release.mjs';
 import { applyMetadataReceipt, metadataEntries, metadataRolloverWindow, revalidateMetadataCanaries, verifyMetadataReceipt } from './provider-metadata-generation.mjs';
 import { hourlyPlayersCron, isFreshSlot, isRoutinePublicationSlot, matchesSlot } from '../../maintenance-cron/slots.mjs';
+import { verifyFullCatalogueStageReceipt } from "./stage-full-catalogue.mjs";
 
 const workerName = "verdictgames-offline-scoped-preview";
 const sourceMaxMs = 5 * 60_000;
@@ -146,8 +147,11 @@ async function run(env, allowPreparation = true) {
   }
   const scheduledBrowse = scheduled && !renewalOnly && env.CATALOGUE_HOSTED_BROWSE_ENABLED === 'true';
   const scheduledProviders = scheduled && !renewalOnly && env.CATALOGUE_HOSTED_PROVIDER_ENABLED === 'true';
+  const holdUntil = Date.parse(env.CATALOGUE_PROTECTED_PUBLICATION_UNTIL ?? "");
+  const clock = Date.now();
+  const protectedPublication = holdUntil > clock && holdUntil - clock <= 36 * 3_600_000;
   const scheduledStatic = scheduled && !renewalOnly && env.CATALOGUE_HOSTED_STATIC_UPDATES === "true";
-  const scheduledRoutine = scheduledStatic && isRoutinePublicationSlot(env.CATALOGUE_PUBLICATION_SLOT);
+  const scheduledRoutine = scheduledStatic && !protectedPublication && isRoutinePublicationSlot(env.CATALOGUE_PUBLICATION_SLOT);
   const portraitSlug = allowPreparation ? env.CATALOGUE_PUBLISHER_PORTRAIT_SLUG : undefined;
   const presentationSlug = allowPreparation ? env.CATALOGUE_PUBLISHER_PRESENTATION_SLUG : undefined;
   const repairSlug = portraitSlug || presentationSlug;
@@ -158,7 +162,7 @@ async function run(env, allowPreparation = true) {
       env.CATALOGUE_HOSTED_METADATA_UPDATES === 'true' && (!portraitSlug || env.CATALOGUE_HOSTED_STEAM_AGGREGATES === 'true'),
     'A targeted repair requires the protected owner publication workflow');
   }
-  const scheduledDiscovery = scheduledStatic && env.CATALOGUE_DISCOVERY_SLOT === 'true' &&
+  const scheduledDiscovery = scheduledStatic && !protectedPublication && env.CATALOGUE_DISCOVERY_SLOT === 'true' &&
     env.CATALOGUE_HOSTED_DISCOVERY_WRITES === 'true';
   const readPlayerVisibilityFence = async () => {
     const [certificate, state] = await Promise.all([cloud.readLedger(), createWithdrawalLedger(control).publicationState()]);
@@ -541,6 +545,7 @@ async function run(env, allowPreparation = true) {
           verifyDiscoveryPlan(candidate);
           return;
         }
+        if (manifest.fullCatalogueStage) await verifyFullCatalogueStageReceipt(catalogue, manifest, candidate.source);
         const row = await catalogue.prepare("SELECT receipt FROM dirty_publication_receipt WHERE slot=?").bind(1).first();
         const data = JSON.parse(row?.receipt ?? "null");
         assert.ok(data?.projectionDigest === successor.projectionSha256 && data.visibleIdentitySha256 === manifest.visibleIdentitySha256 &&
