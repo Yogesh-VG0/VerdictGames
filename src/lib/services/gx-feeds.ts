@@ -127,8 +127,8 @@ function mapFreeGameEntry(entry: GXGameListEntry, matchedGamesBySlug: Map<string
   };
 }
 
-async function loadGXDealsUncached(): Promise<GXDeal[]> {
-  const { data: raw, source } = await gxFetchWithCache(
+async function loadGXDealsUncached() {
+  const { data: raw, source, fetchedAt } = await gxFetchWithCache(
     "deals",
     getGXDeals, GX_GAME_SNAPSHOT_MAX_FRESH_MS, isGameFeed
   );
@@ -136,7 +136,7 @@ async function loadGXDealsUncached(): Promise<GXDeal[]> {
   const matchedGamesBySlug = await measureHomepagePhase('candidate_hydration', () =>
     loadMatchedGamesBySlug(raw.map((entry) => entry.game.slug ?? "")));
 
-  return raw.map((entry) => mapDealEntry(entry, matchedGamesBySlug));
+  return { data: raw.map((entry) => mapDealEntry(entry, matchedGamesBySlug)), source, fetchedAt };
 }
 
 async function loadGXFreeToPlayUncached(): Promise<GXFreeGame[]> {
@@ -240,7 +240,7 @@ async function loadGXTopGamesUncached(): Promise<GXTopGame[]> {
 
 export const loadGXDeals = unstable_cache(
   async () => boundedHomepageRead(8000, loadGXDealsUncached),
-  ["gx-feeds-v4", "deals"],
+  ["gx-feeds-v5", "deals"],
   { revalidate: GX_FEEDS_REVALIDATE_SECONDS }
 );
 
