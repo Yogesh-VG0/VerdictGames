@@ -14,7 +14,8 @@ import { collectSteamActivity, readSteamActivityCohort } from "./regenerate-stea
 import { collectRegenerationEvidence } from "./regenerate-provider-evidence.mjs";
 import { initialRenewalWindow, prepareInitialHostedRenewal } from "./bootstrap-hosted-renewal.mjs";
 import { readPlayerWriterFence, runHostedPlayerObservations } from "./hosted-player-observations.mjs";
-import { certifiedPlayerVisibilityFence, mirrorPlayerObservations, readCommittedObservations, retireMismatchedPlayerOverlays } from './mirror-player-observations.mjs';
+import { certifiedPlayerVisibilityFence, mirrorPlayerObservations, readCommittedObservations,
+  recoverDeferredPlayerObservations, retireMismatchedPlayerOverlays } from './mirror-player-observations.mjs';
 import { nextReviewedPresentation } from './reviewed-presentation-queue.mjs';
 import { createBrowseOrderReader, publishHostedBrowse } from './hosted-browse-generation.mjs';
 import { refreshHostedPortrait, refreshHostedProviders } from './hosted-provider-regeneration.mjs';
@@ -133,17 +134,23 @@ async function run(env, allowPreparation = true) {
       playerSource = await openSource(config, env);
       stage = 'visibility-and-checkpoint';
       const hold = createPublicationWriteBudget(control, quota);
+      const recordRecovery = env.CATALOGUE_PLAYER_MIRROR_RECOVERY === 'true';
       const result = await mirrorPlayerObservations({ catalogue, readVisibility: readPlayerVisibilityFence,
         readSource: async after => {
           stage = 'committed-source-read';
           const rows = await readCommittedObservations(playerSource, after);
           stage = 'overlay-admission-and-write';
           return rows;
-        }, hold, recordDispositions: env.CATALOGUE_PLAYER_MIRROR_DISPOSITIONS === 'true' });
+        }, hold, recordDispositions: env.CATALOGUE_PLAYER_MIRROR_DISPOSITIONS === 'true', recordRecovery });
       console.log(JSON.stringify(result));
       stage = 'overlay-cleanup';
       const cleanup = await retireMismatchedPlayerOverlays({ catalogue, readVisibility: readPlayerVisibilityFence, hold });
       if (cleanup) console.log(JSON.stringify(cleanup));
+      if (recordRecovery) {
+        stage = 'deferred-player-recovery';
+        const recovery = await recoverDeferredPlayerObservations({ catalogue, sql: playerSource, readVisibility: readPlayerVisibilityFence, hold });
+        if (recovery) console.log(JSON.stringify(recovery));
+      }
     } catch (error) {
       const code = ['42501', '42P01', '55P03', '57014', '25P04', 'CONNECT_TIMEOUT', 'ERR_ASSERTION'].includes(error?.code)
         ? error.code : undefined;
