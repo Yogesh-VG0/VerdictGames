@@ -16,11 +16,21 @@ const game = { ...fixture, id: 'c241eb7d-a5d5-4f7b-bd61-07c9123aea94',
   current_players: 20, trending: false, is_trending_manual: false, momentum: 0 };
 const start = Date.UTC(2026, 10, 24);
 const fixtureOrigin = 'http://127.0.0.1:1';
-const entries = new Map<string, { value: unknown; isStale: boolean }>();
+const entries = new Map<string, { value: unknown; isStale: boolean; storedAt: number }>();
 const incrementalCache = {
   generateSimpleCacheKey: async (key: string) => key,
-  get: async (key: string) => entries.get(key) ?? null,
-  set: async (key: string, value: unknown) => { entries.set(key, { value, isStale: false }); },
+  get: async (key: string, options: { revalidate?: number }) => {
+    const entry = entries.get(key);
+    if (!entry) return null;
+    const age = Date.now() - entry.storedAt;
+    if (options?.revalidate !== undefined && age > options.revalidate * 1000) {
+      return { ...entry, isStale: true };
+    }
+    return entry;
+  },
+  set: async (key: string, value: unknown) => {
+    entries.set(key, { value, isStale: false, storedAt: Date.now() });
+  },
 };
 
 type Reply = { after: number; status?: number; rows?: unknown[] };
@@ -107,8 +117,7 @@ describe('game-detail slug deadline with the installed SDK and Next cache', () =
     await vi.advanceTimersByTimeAsync(4900);
     const { response, revalidations } = await pending;
     await revalidations;
-    // This is the incumbent key produced by the installed Next cache for Hades.
-    expect(entries.has('async () => fetchGameRecord(args)-game-detail-v5,hades,rawg:null-[]')).toBe(true);
+    expect([...entries.keys()].some(key => key.endsWith('-game-detail-v6,hades,rawg:null-[]'))).toBe(true);
     const hit = await request('hades', 'fixture-session=ignored');
     expect(response.status).toBe(200);
     expect(hit.response.status).toBe(200);
@@ -255,6 +264,38 @@ describe('game-detail slug deadline with the installed SDK and Next cache', () =
       { started: 0, ended: 10, retry: null },
       { started: 10, ended: 5010, retry: null },
     ]);
+  });
+
+  it('refreshes a cached miss after the source publishes the exact game', async () => {
+    vi.stubEnv('RAWG_API_KEY', 'isolated-rawg-fixture');
+    const attempts = useTransport({ after: 10, rows: [] }, { after: 10 });
+    const database = fetch;
+    vi.stubGlobal('fetch', (input: string | URL | Request, init?: RequestInit) => {
+      const url = new URL(typeof input === 'string' ? input : input instanceof URL ? input.href : input.url);
+      if (url.origin !== 'https://api.rawg.io') return database(input, init);
+      return Promise.resolve(url.pathname === '/api/games/hades'
+        ? Response.json({ detail: 'Not found.' }, { status: 404 })
+        : Response.json({ results: [], count: 0 }));
+    });
+
+    const cold = request();
+    await vi.advanceTimersByTimeAsync(10);
+    const first = await cold;
+    await first.revalidations;
+    expect(first.response.status).toBe(404);
+    expect((await request()).response.status).toBe(404);
+    expect(attempts).toHaveLength(1);
+
+    await vi.advanceTimersByTimeAsync(60_010);
+    const refresh = await request();
+    expect(refresh.response.status).toBe(404);
+    await vi.advanceTimersByTimeAsync(10);
+    await refresh.revalidations;
+
+    const published = await request();
+    expect(published.response.status).toBe(200);
+    expect(await published.response.json()).toMatchObject({ success: true, data: { id: game.id, slug: 'hades' } });
+    expect(attempts).toHaveLength(2);
   });
 
   it('keeps actual not-found responses private', async () => {
