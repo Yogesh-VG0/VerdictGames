@@ -33,6 +33,7 @@ export async function readCommittedObservations(sql, after) {
 const baseTimestamp = "g.detail->>'players_updated_at'";
 const identified = `SELECT item.value->>0 AS game_id,item.value->>1 AS slug,item.value->>2 AS app_id,
       item.value->>3 AS observation_id,item.value->>4 AS recorded_at,item.value->>5 AS player_count,
+      item.value->>6 AS revision,
       ${baseTimestamp} AS base_at,g.detail->>'current_players' AS base_count,
       julianday(CASE WHEN substr(${baseTimestamp},-3) GLOB '[+-][0-9][0-9]'
         THEN (${baseTimestamp})||':00' ELSE ${baseTimestamp} END) AS base_julian
@@ -42,6 +43,21 @@ const identified = `SELECT item.value->>0 AS game_id,item.value->>1 AS slug,item
 const newerThanBase = 'base_at IS NULL OR julianday(recorded_at)>base_julian';
 const mapped = `SELECT * FROM (${identified}) WHERE ${newerThanBase}`;
 const headSql = "SELECT slot FROM hosted_player_slot WHERE slot>=? AND slot<? ORDER BY slot DESC LIMIT 1";
+const classified = `WITH exact AS MATERIALIZED (${identified}),
+  classified AS (
+    SELECT m.revision,m.game_id,CASE
+      WHEN m.base_at IS NOT NULL AND NOT (julianday(m.recorded_at)>m.base_julian) THEN
+        CASE WHEN typeof(m.base_count)='integer' AND m.base_count>=0 AND
+          (m.base_julian>julianday(m.recorded_at) OR m.base_count=m.player_count)
+          THEN 'baseCovered' ELSE 'baseUnresolved' END
+      WHEN julianday(p.recorded_at)>julianday(m.recorded_at) THEN 'newerOverlay'
+      WHEN julianday(p.recorded_at)=julianday(m.recorded_at) AND p.player_count=m.player_count THEN 'overlayMatch'
+      ELSE 'unverified'
+    END AS disposition
+    FROM exact m LEFT JOIN hosted_player_latest p ON p.game_id=m.game_id AND p.provider_app_id=m.app_id
+  )`;
+const replayable = new Set(['baseCovered', 'newerOverlay', 'overlayMatch']);
+const deferred = new Set(['baseUnresolved', 'missingD1Identity', 'sourceMappingChanged', 'visibilityDenied', 'wrongSteamListing']);
 
 const wrongIdentities = JSON.stringify(legacySharedSteamKeys.map(key => {
   const [slug, app] = key.split(':');
@@ -89,7 +105,7 @@ export async function retireMismatchedPlayerOverlays({ catalogue, readVisibility
   return { outcome: 'player-overlay-cleanup-verified', candidates: results.length, rowsWritten: written };
 }
 
-export async function mirrorPlayerObservations({ catalogue, readSource, readVisibility, hold, clock = Date.now }) {
+export async function mirrorPlayerObservations({ catalogue, readSource, readVisibility, hold, recordDispositions = false, clock = Date.now }) {
   const [head, fence] = await Promise.all([
     catalogue.prepare(headSql).bind(prefix, throughPrefix).first(), readVisibility(),
   ]);
@@ -104,6 +120,7 @@ export async function mirrorPlayerObservations({ catalogue, readSource, readVisi
   const payload = [];
   const counts = new Map();
   const captured = [];
+  const exclusions = [];
   const denied = new Set(fence.denied);
   const withheld = { sourceMappingChanged: 0, visibilityDenied: 0, wrongSteamListing: 0 };
   for (const row of rows) {
@@ -119,6 +136,7 @@ export async function mirrorPlayerObservations({ catalogue, readSource, readVisi
       : isLegacySharedSteamListing(slug, app) ? 'wrongSteamListing' : null;
     if (exclusion) {
       withheld[exclusion]++;
+      exclusions.push([rev, exclusion]);
       continue;
     }
     const identity = JSON.stringify([id, app, observed]);
@@ -127,14 +145,14 @@ export async function mirrorPlayerObservations({ catalogue, readSource, readVisi
     captured.push(received);
     const key = migrationDigest({ purpose: 'postgres-mirrored-player', rev, id, app });
     const observation = `${key.slice(0,8)}-${key.slice(8,12)}-8${key.slice(13,16)}-8${key.slice(17,20)}-${key.slice(20,32)}`;
-    payload.push([id, slug, app, observation, observed, players]);
+    payload.push([id, slug, app, observation, observed, players, rev, row.captured_at]);
   }
   const expected = slot(last.toString());
   const data = JSON.stringify(payload);
-  const digest = migrationDigest({ lane: prefix, fence, rows, after });
+  const digest = migrationDigest({ lane: prefix, fence, rows, after, ...(recordDispositions && { dispositionFormat: 1 }) });
   const saves = () => catalogue.prepare('SELECT generation,observation_sha256,observations FROM hosted_player_slot WHERE slot=?')
     .bind(expected).first();
-  const capacity = payload.length + 1;
+  const capacity = payload.length + 1 + Number(recordDispositions);
   const permit = await hold({ batchSha256: digest, writes: capacity });
   if (!permit) return { outcome: 'player-mirror-awaits-write-budget', checkpoint: after, inspected: rows.length };
   assert.ok(permit.rows === capacity && permit.batchSha256 === digest && clock() < permit.deadline,
@@ -158,9 +176,21 @@ export async function mirrorPlayerObservations({ catalogue, readSource, readVisi
       julianday(excluded.recorded_at)>julianday(hosted_player_latest.recorded_at)`).bind(data);
   const record = catalogue.prepare('INSERT INTO hosted_player_slot(slot,cutoff_ms,generation,observation_sha256,observations) VALUES (?,?,?,?,?)')
     .bind(expected, clock(), fence.generation, digest, rows.length);
+  const statements = [checkpoint, updates, record];
+  if (recordDispositions) {
+    statements.push(catalogue.prepare(`${classified}, decisions AS (
+      SELECT item.value->>6 AS revision, COALESCE(c.disposition,'missingD1Identity') AS disposition,
+        CASE WHEN c.disposition IN ('baseCovered','newerOverlay','overlayMatch') THEN item.value END AS replay
+      FROM json_each(?) item LEFT JOIN classified c ON c.revision=item.value->>6
+      UNION ALL SELECT value->>0, value->>1, NULL FROM json_each(?)
+    ) INSERT INTO hosted_player_mirror_disposition(slot,observation_sha256,revisions)
+      SELECT ?,?,CASE WHEN count(*)=? AND count(CASE WHEN disposition='unverified' THEN 1 END)=0
+        THEN json_group_array(json_array(revision,disposition,json(replay)) ORDER BY CAST(revision AS INTEGER)) ELSE NULL END
+      FROM decisions`).bind(data, data, JSON.stringify(exclusions), expected, digest, rows.length));
+  }
   let metered = null;
   try {
-    const results = await catalogue.batch([checkpoint, updates, record]);
+    const results = await catalogue.batch(statements);
     metered = results.reduce((total, value) => total + value.meta.rows_written, 0);
   } catch {
     // A lost acknowledgement is accepted only with the exact durable receipt.
@@ -168,26 +198,28 @@ export async function mirrorPlayerObservations({ catalogue, readSource, readVisi
   const stored = await saves();
   assert.ok(stored?.generation === fence.generation && stored.observation_sha256 === digest &&
     stored.observations === rows.length && (metered === null || metered <= capacity), 'Player mirror batch did not persist exactly');
+  if (recordDispositions) {
+    const evidence = await catalogue.prepare(`SELECT observation_sha256,revisions FROM hosted_player_mirror_disposition WHERE slot=?`)
+      .bind(expected).first();
+    assert.equal(evidence?.observation_sha256, digest, 'Player mirror disposition receipt did not persist');
+    const decisions = JSON.parse(evidence.revisions);
+    assert.deepEqual(decisions.map(([rev]) => rev), rows.map(row => row.revision),
+      'Player mirror disposition receipt does not match exact source revisions');
+    const replayPayloads = new Map(payload.map(row => [row[6], row]));
+    for (const [rev, disposition, replay] of decisions) {
+      assert.ok(replayable.has(disposition) || deferred.has(disposition), 'Invalid durable player disposition');
+      if (replayable.has(disposition)) assert.deepEqual(replay, replayPayloads.get(rev), 'Invalid durable player replay input');
+      else assert.equal(replay, null, 'Excluded player receipt must not contain a replay input');
+    }
+  }
   assert.equal(migrationDigest(await readVisibility()), migrationDigest(fence), 'Player mirror visibility changed after write');
-  const publicRows = await catalogue.prepare(`WITH exact AS MATERIALIZED (${identified}),
-    classified AS (
-      SELECT m.game_id,CASE
-        WHEN m.base_at IS NOT NULL AND NOT (julianday(m.recorded_at)>m.base_julian) THEN
-          CASE WHEN typeof(m.base_count)='integer' AND m.base_count>=0 AND
-            (m.base_julian>julianday(m.recorded_at) OR m.base_count=m.player_count)
-            THEN 'base-covered' ELSE 'base-unresolved' END
-        WHEN julianday(p.recorded_at)>julianday(m.recorded_at) THEN 'newer-overlay'
-        WHEN julianday(p.recorded_at)=julianday(m.recorded_at) AND p.player_count=m.player_count THEN 'overlay-match'
-        ELSE 'unverified'
-      END AS disposition
-      FROM exact m LEFT JOIN hosted_player_latest p ON p.game_id=m.game_id AND p.provider_app_id=m.app_id
-    )
+  const publicRows = await catalogue.prepare(`${classified}
     SELECT count(*) AS identified,
-      count(DISTINCT CASE WHEN disposition IN ('newer-overlay','overlay-match') THEN game_id END) AS games,
-      count(CASE WHEN disposition='overlay-match' THEN 1 END) AS overlay_match,
-      count(CASE WHEN disposition='newer-overlay' THEN 1 END) AS newer_overlay,
-      count(CASE WHEN disposition='base-covered' THEN 1 END) AS base_covered,
-      count(CASE WHEN disposition='base-unresolved' THEN 1 END) AS base_unresolved,
+      count(DISTINCT CASE WHEN disposition IN ('newerOverlay','overlayMatch') THEN game_id END) AS games,
+      count(CASE WHEN disposition='overlayMatch' THEN 1 END) AS overlay_match,
+      count(CASE WHEN disposition='newerOverlay' THEN 1 END) AS newer_overlay,
+      count(CASE WHEN disposition='baseCovered' THEN 1 END) AS base_covered,
+      count(CASE WHEN disposition='baseUnresolved' THEN 1 END) AS base_unresolved,
       count(CASE WHEN disposition='unverified' THEN 1 END) AS unverified
     FROM classified`).bind(data).first();
   assert.ok(publicRows && publicRows.unverified === 0 && publicRows.identified <= payload.length,
@@ -201,5 +233,6 @@ export async function mirrorPlayerObservations({ catalogue, readSource, readVisi
   return { outcome: 'player-mirror-reconciled', checkpoint: last.toString(), inspected: rows.length,
     mappingCandidates: payload.length, eligibleObservations: publicMatches, eligibleGames: publicRows.games,
     publicMatches, dispositions, receiptDigest: digest, rowsWritten: metered,
+    ...(recordDispositions && { durableDispositions: true }),
     oldestCaptureLagMs: captured.length ? clock() - Math.min(...captured) : null };
 }
