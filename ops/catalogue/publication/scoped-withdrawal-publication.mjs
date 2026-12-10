@@ -1,4 +1,6 @@
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
+import { openHostedPublication, publicationSignature } from "./hosted-publication.mjs";
 import { migrationDigest } from "./reconcile-current-data.mjs";
 
 const maxGames = 20_000;
@@ -46,4 +48,29 @@ export async function verifyScopedWithdrawalReceipt(catalogue, control, candidat
   assert.ok(accepted?.accepted === 1, "Scoped withdrawal incumbent has no acknowledged publication");
   assert.deepEqual(current, receipt, "Scoped withdrawal D1 inventory differs from its signed proof");
   return current;
+}
+
+/** Sign only the exact owner-reviewed body. The caller must verify the
+ * committed source, immutable assets and deployment before using the result. */
+export function scopedWithdrawalEnvelope(body, expectedSha256, key, now = Date.now()) {
+  assert.ok(typeof body === "string" && Buffer.byteLength(body) <= 36_000 &&
+    createHash("sha256").update(body).digest("hex") === expectedSha256, "Exact protected withdrawal intake required");
+  const envelope = { body, signature: publicationSignature(body, key) };
+  const { id, candidate } = openHostedPublication(envelope, key);
+  const { active, successor, scopedWithdrawalRecovery: recovery } = candidate;
+  const { plan } = candidate;
+  const manifest = plan?.manifest;
+  assert.ok(candidate.withdrawal?.targets.length === 6 && !candidate.replacement && candidate.plan?.manifest?.incumbentWithdrawal &&
+    plan.generation === successor.generation && plan.manifestSha256 === successor.generation &&
+    plan.expectedActive === active.generation && migrationDigest(manifest) === successor.generation &&
+    manifest.epoch === successor.epoch && manifest.expiresAt === successor.expiresAt &&
+    manifest.artifacts.static === successor.assetSha256 &&
+    candidate.from <= now && now < candidate.until && recovery?.workerVersion &&
+    recovery.workerVersion !== successor.workerVersion && recovery.workerVersion !== active.workerVersion &&
+    /^[a-f0-9]{64}$/.test(recovery.generation ?? "") && recovery.generation !== successor.generation &&
+    recovery.generation !== active.generation &&
+    ["assetSha256", "sitemapSha256", "projectionSha256", "sourceControlsSha256", "epoch", "routingVersion", "expiresAt"]
+      .every(field => recovery[field] === successor[field]),
+  "Scoped withdrawal requires the reviewed six identities and independently staged denial-preserving recovery");
+  return { envelope, candidate, id, recovery };
 }

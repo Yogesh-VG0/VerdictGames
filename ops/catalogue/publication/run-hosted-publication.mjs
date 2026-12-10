@@ -34,7 +34,7 @@ import { fullCatalogueStageSchema, installFullCatalogueStage, planFullCatalogueS
 import { installServingCatalogueStage, maxServingBatchesPerSlot, prepareServingCatalogue,
   runServingCatalogueStaging } from "./prepare-serving-catalogue.mjs";
 import { installWithdrawalVisibility } from "./install-withdrawal-visibility.mjs";
-import { verifyScopedWithdrawalReceipt } from "./scoped-withdrawal-publication.mjs";
+import { scopedWithdrawalEnvelope, verifyScopedWithdrawalReceipt } from "./scoped-withdrawal-publication.mjs";
 
 const workerName = "verdictgames-offline-scoped-preview";
 const sourceMaxMs = 5 * 60_000;
@@ -103,7 +103,7 @@ async function run(env, allowPreparation = true) {
     "verify-browse", "verify-extra-browse", "publish-browse", "verify-providers", "verify-provider-rotation", "publish-providers",
     "verify-provider-generation", "publish-provider-generation", "verify-static-provider", "accept-static-checkpoint",
     'verify-discovery', 'prepare-discovery', 'attest-player-retention', 'install-full-catalogue-stage',
-    'install-withdrawal-visibility', 'verify-serving-plan', 'stage-serving-catalogue'].includes(mode) &&
+    'install-withdrawal-visibility', 'verify-serving-plan', 'stage-serving-catalogue', 'queue-scoped-withdrawal'].includes(mode) &&
     env.GITHUB_ACTIONS === "true" &&
     env.GITHUB_REPOSITORY === "Yogesh-VG0/VerdictGames" && env.GITHUB_REF === "refs/heads/main" &&
     env.GITHUB_RUN_ATTEMPT === "1", "Publisher requires a first-attempt canonical hosted job");
@@ -115,7 +115,8 @@ async function run(env, allowPreparation = true) {
   const readToken = env.CATALOGUE_PUBLISHER_CF_READ_TOKEN?.trim();
   assert.match(readToken ?? "", /^[A-Za-z0-9_-]{20,}$/, "Protected Cloudflare read credential has an invalid format");
   const writeToken = ['apply', 'collect-players', 'publish-browse', 'publish-providers', 'publish-provider-generation', 'prepare-discovery',
-    'accept-static-checkpoint', 'install-full-catalogue-stage', 'install-withdrawal-visibility', 'stage-serving-catalogue'].includes(mode) ?
+    'accept-static-checkpoint', 'install-full-catalogue-stage', 'install-withdrawal-visibility', 'stage-serving-catalogue',
+    'queue-scoped-withdrawal'].includes(mode) ?
     env.CATALOGUE_PUBLISHER_D1_WRITE_TOKEN?.trim() : undefined;
   const control = createPublicationD1({ accountId, databaseId: visibilityDatabaseId, readToken, writeToken });
   const catalogue = createPublicationD1({ accountId, databaseId: catalogueDatabaseId, readToken, writeToken });
@@ -219,6 +220,35 @@ async function run(env, allowPreparation = true) {
     workerToken: mode === "apply" ? env.CATALOGUE_PUBLISHER_WORKER_WRITE_TOKEN?.trim() : undefined, workerReadToken: readToken,
     ledgerReadToken: readToken });
   const quota = () => readPublicationQuota({ ...config, analyticsToken: readToken, billingToken: readToken });
+  if (mode === "queue-scoped-withdrawal") {
+    phase = "verify and queue the settled scoped withdrawal";
+    assert.ok(env.GITHUB_ACTOR_ID === '175027490' && env.GITHUB_EVENT_NAME === 'workflow_dispatch',
+      "Only the protected owner can queue the exact settled withdrawal");
+    const key = Buffer.from(env.CATALOGUE_PUBLISHER_SIGNING_KEY ?? '', 'base64');
+    let opened;
+    try {
+      opened = scopedWithdrawalEnvelope(env.CATALOGUE_SCOPED_WITHDRAWAL_BODY, env.CATALOGUE_PUBLISHER_STAGED_RELEASE, key);
+    } finally { key.fill(0); }
+    const { candidate, recovery } = opened;
+    const sql = await openPublicationSource(config, env);
+    try {
+      const ledger = createWithdrawalLedger(control);
+      const [fence, visibility, latest, current] = await Promise.all([
+        cloud.readLedger(), ledger.publicationState(), cloud.readLatestVersion(),
+        control.prepare("SELECT signature,body->>'$.successor.generation' AS generation FROM hosted_publication_candidate WHERE slot=1").bind().first(),
+        verifyPublicationDeployment(cloud, candidate), verifyPublicationSourceSettlement(control, candidate),
+        verifyPublicationSource(candidate, sql, control), verifyScopedWithdrawalReceipt(catalogue, control, candidate),
+        verifyStagedWorker(cloud, candidate.successor, config), verifyStagedWorker(cloud, recovery, config),
+      ]);
+      assert.ok(matchesPublicationPredecessor(fence, candidate) && visibility.pending === 0 &&
+        visibility.epoch === candidate.successor.epoch && latest === recovery.workerVersion &&
+        (current?.generation === candidate.active.generation || current?.signature === opened.envelope.signature),
+      "The current withdrawal fence, recovery upload or protected queue changed");
+      assert.deepEqual([...visibility.denied].sort(), [...candidate.denied].sort());
+      return enqueueHostedPublication({ ...opened, control, cloud, config,
+        hold: createPublicationWriteBudget(control, quota), expectedPrevious: current.signature });
+    } finally { await sql.end({ timeout: 2 }); }
+  }
   const hostedSchedule = mode === 'apply' &&
     env.GITHUB_WORKFLOW === 'Scheduled maintenance' && env.GITHUB_ACTOR_ID === env.CATALOGUE_EXTERNAL_CRON_ACTOR_ID;
   const scheduled = hostedSchedule && allowPreparation;
