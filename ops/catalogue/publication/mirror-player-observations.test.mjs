@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
 import { test } from 'node:test';
 import { hostedPlayerObservationSchema } from './hosted-player-observations.mjs';
@@ -206,6 +207,7 @@ test('rejects a moved visibility fence before touching the projection', async t 
 
 test('accounts for skipped receipts while distinguishing a conflicting base count from a zero', async t => {
   const { db, state, run } = fixture(t);
+  db.exec(readFileSync(new URL('./install-player-mirror-dispositions.sql', import.meta.url), 'utf8'));
   const idFor = n => `10000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
   const add = db.prepare('INSERT INTO game VALUES (?,?,?)');
   const baseRow = (game, count) => add.run(idFor(game), `game-${game}`, JSON.stringify({
@@ -222,7 +224,8 @@ test('accounts for skipped receipts while distinguishing a conflicting base coun
     { ...observation, revision: '7', game_id: idFor(7), slug: 'destiny-2-shadowkeep', app_id: 1085660 },
     { ...observation, revision: '8', game_id: idFor(8), slug: 'game-8' },
   ];
-  const result = await run();
+  state.loseResponse = true;
+  const result = await run({ recordDispositions: true });
   assert.equal(result.inspected, 8);
   assert.equal(result.publicMatches, 1);
   assert.match(result.receiptDigest, /^[a-f0-9]{64}$/);
@@ -231,4 +234,22 @@ test('accounts for skipped receipts while distinguishing a conflicting base coun
     baseCovered: 1, baseUnresolved: 2, newerOverlay: 0, overlayMatch: 1,
   });
   assert.equal(db.prepare('SELECT COUNT(*) AS n FROM hosted_player_latest').get().n, 1);
+  const evidence = db.prepare('SELECT observation_sha256,revisions FROM hosted_player_mirror_disposition').get();
+  assert.equal(evidence.observation_sha256, result.receiptDigest);
+  const revisions = JSON.parse(evidence.revisions);
+  assert.deepEqual(revisions.map(([key, disposition]) => [key, disposition]), [
+    ['1', 'overlayMatch'], ['2', 'baseCovered'], ['3', 'baseUnresolved'], ['4', 'visibilityDenied'],
+    ['5', 'sourceMappingChanged'], ['6', 'missingD1Identity'], ['7', 'wrongSteamListing'], ['8', 'baseUnresolved'],
+  ]);
+  assert.deepEqual(revisions.map(([, , payload]) => payload?.[5] ?? null), [0, 0, null, null, null, null, null, null]);
+  assert.equal((await run({ recordDispositions: true })).outcome, 'player-mirror-current');
+});
+
+test('the durable evidence is metered and commits atomically with the source checkpoint', async t => {
+  const { db, run } = fixture(t);
+  await assert.rejects(run({ recordDispositions: true }), /did not persist exactly/);
+  assert.equal(db.prepare('SELECT count(*) AS n FROM hosted_player_slot').get().n, 0);
+  assert.equal(db.prepare('SELECT count(*) AS n FROM hosted_player_latest').get().n, 0);
+  db.exec(readFileSync(new URL('./install-player-mirror-dispositions.sql', import.meta.url), 'utf8'));
+  assert.equal((await run({ recordDispositions: true })).rowsWritten, 3);
 });

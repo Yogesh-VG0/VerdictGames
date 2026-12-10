@@ -138,7 +138,7 @@ async function run(env, allowPreparation = true) {
           const rows = await readCommittedObservations(playerSource, after);
           stage = 'overlay-admission-and-write';
           return rows;
-        }, hold });
+        }, hold, recordDispositions: env.CATALOGUE_PLAYER_MIRROR_DISPOSITIONS === 'true' });
       console.log(JSON.stringify(result));
       stage = 'overlay-cleanup';
       const cleanup = await retireMismatchedPlayerOverlays({ catalogue, readVisibility: readPlayerVisibilityFence, hold });
