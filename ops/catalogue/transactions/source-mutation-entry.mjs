@@ -2,14 +2,14 @@ import postgres from "postgres";
 import { acceptsProof } from "../edge/catalogue-proof.mjs";
 import { privateHeaders } from "./private-library-worker.mjs";
 import { createGameMutationAdapter, createGuardedSourceMutations, createPostgresSourceMutationStore } from "./guarded-source-mutations.mjs";
-import { createSourceMutationWorker } from "./source-mutation-worker.mjs";
+import { createSourceMutationWorker, restrictSourceMutationControls } from "./source-mutation-worker.mjs";
 
 const rejected = status => Response.json({ success: false }, { status, headers: privateHeaders });
 
 const sourceMutationWorker = {
   async fetch(request, env) {
     const url = new URL(request.url);
-    const admin = url.pathname === "/internal/source/game-mutation";
+    const admin = ["/internal/source/game-mutation", "/internal/source/withdrawal-readiness"].includes(url.pathname);
     const maintenance = url.pathname === "/internal/source/maintenance-mutation";
     if (env.SOURCE_MUTATION_ENABLED !== "1" || url.origin !== env.SOURCE_MUTATION_ORIGIN ||
         (!admin && !maintenance) || request.method !== "POST" || url.search ||
@@ -34,8 +34,9 @@ const sourceMutationWorker = {
           ? context.automation && context.actorId === env.SOURCE_MUTATION_MAINTENANCE_ACTOR ? context.actorId : null
           : context.actorId,
       });
+      const games = createGameMutationAdapter(coordinator);
       return await createSourceMutationWorker({
-        games: createGameMutationAdapter(coordinator), automation: coordinator,
+        ...restrictSourceMutationControls(games, coordinator, store),
         verifyAdmin: store.verifyAdmin, verifyAutomation: store.verifyAutomation,
       }).fetch(request, env);
     } finally {

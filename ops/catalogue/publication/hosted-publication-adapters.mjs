@@ -115,6 +115,14 @@ export async function readPublicationSourceControls(sql) {
   });
 }
 
+export async function openPublicationSource(config, env) {
+  const address = publicationSourceAddress(env.CATALOGUE_PUBLISHER_SOURCE_URL, config.sourceProjectRef, config.sourceSessionPoolerHost);
+  const ca = env.CATALOGUE_PUBLISHER_SOURCE_CA;
+  const { default: postgres } = await import("postgres");
+  return postgres(address, { max: 1, connect_timeout: 4, idle_timeout: 2, prepare: false,
+    ssl: { rejectUnauthorized: true, ...(ca && { ca }) }, connection: { application_name: "verdict-hosted-publication-proof" } });
+}
+
 export async function verifyPublicationSource(candidate, sql, visibility, clock = Date.now) {
   const { source, active, successor, kind, plan, from } = candidate;
   const now = clock();

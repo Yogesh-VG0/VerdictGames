@@ -45,13 +45,29 @@ export function createGuardedSourceMutations({ db, source, authorize }) {
       throw new Error("Invalid source deletion receipt");
     }
     const hash = migrationDigest(receipt);
-    const [, settled] = await db.batch([
+    const hidden = Array.isArray(receipt.result) ? receipt.result.filter(game => game?.catalogueHidden === true) : [];
+    if (hidden.length && (receipt.outcome !== 'committed' || receipt.automated || hidden.length > 100 ||
+        hidden.some(game => !uuid.test(game.id ?? '') || !targets?.games?.includes(game.id)) ||
+        new Set(hidden.map(game => game.id)).size !== hidden.length)) throw new Error('Invalid source withdrawal receipt');
+    // Existing receipts use the original settlement shape and remain replayable.
+    const visibility = hidden.length ? statement(`UPDATE source_mutation_barrier
+        SET outcome=?,source_xid=?,receipt_sha256=?,deleted_games_json=?,hidden_games_json=?
+        WHERE command_id=? AND outcome IS NULL`, receipt.outcome, receipt.sourceXid, hash,
+      JSON.stringify(deletedGames), JSON.stringify(hidden.map(game => game.id)), receipt.id) :
       statement(`UPDATE source_mutation_barrier SET outcome=?,source_xid=?,receipt_sha256=?,deleted_games_json=?
-        WHERE command_id=? AND outcome IS NULL`, receipt.outcome, receipt.sourceXid, hash, JSON.stringify(deletedGames), receipt.id),
+        WHERE command_id=? AND outcome IS NULL`, receipt.outcome, receipt.sourceXid, hash, JSON.stringify(deletedGames), receipt.id);
+    const [, settled] = await db.batch([
+      visibility,
       statement("SELECT * FROM source_mutation_barrier WHERE command_id=?", receipt.id),
     ]);
     if (settled.results[0]?.receipt_sha256 !== hash) throw new Error("Source mutation settlement conflicts");
     return receipt;
+  }
+  async function verifyWithdrawalLedger() {
+    const row = await statement(`SELECT count(*) AS ready FROM sqlite_schema WHERE
+      (type='trigger' AND name='source_mutation_record_hidden') OR
+      (type='table' AND name='source_hidden_game')`).first();
+    if (row?.ready !== 2) throw new Error('Source withdrawal ledger is unavailable');
   }
   async function reserve(intent, existingOnly, automated = false) {
     const reservation = existingOnly ? await read(intent.id) : (await db.batch([
@@ -76,6 +92,18 @@ export function createGuardedSourceMutations({ db, source, authorize }) {
     return receipt ? complete(reservation, receipt) : null;
   }
   return {
+    verifyWithdrawalLedger,
+    async verifyWithdrawalReadiness() {
+      await verifyWithdrawalLedger();
+      const state = await statement(`SELECT state.epoch, cert.generation,
+        EXISTS (SELECT 1 FROM source_mutation_barrier WHERE outcome IS NULL) AS sourcePending,
+        EXISTS (SELECT 1 FROM visibility_command WHERE source_revision IS NULL) AS visibilityPending
+        FROM visibility_epoch AS state
+        JOIN visibility_certificate AS cert ON cert.generation=state.active_generation AND cert.epoch=state.epoch
+        WHERE state.slot=1`).first();
+      if (!state || state.sourcePending || state.visibilityPending) throw new Error('No settled active visibility certificate');
+      return { epoch: state.epoch, generation: state.generation };
+    },
     mutate: (command, context, write, existingOnly = false) => dispatch(command, context, "committed", write, existingOnly),
     cancel: (command, context) => dispatch(command, context, "cancelled"),
     async reserveAutomation(command, context) {
@@ -166,9 +194,13 @@ export function createGameMutationAdapter(coordinator) {
   return {
     reconcileOtherPending: id => coordinator.reconcileOtherPending(id),
     cancel: (mutation, context) => coordinator.cancel(gameMutationIntent(mutation).command, context),
-    async mutate(mutation, context, existingOnly = false) {
+    async mutate(mutation, context, existingOnly = false, scopedWithdrawal = false) {
       const { command, changes } = gameMutationIntent(mutation);
       const action = mutation.action;
+      if (scopedWithdrawal && (action !== 'update' || changes.some(row => row.isAdult !== true || row.slug !== undefined))) {
+        throw new TypeError('Scoped withdrawal only accepts exact non-delete visibility changes');
+      }
+      if (action === 'update' && changes.some(row => row.isAdult === true)) await coordinator.verifyWithdrawalLedger();
       const write = async tx => {
         const affected = [];
         for (const row of changes) {
@@ -183,11 +215,24 @@ export function createGameMutationAdapter(coordinator) {
             result = await tx`SELECT * FROM catalogue_mutation.patch_game(${gameId},${expectedSlug},
                 ${row.expectedUpdatedAt}::timestamptz,${tx.json(row.patch)}::jsonb,${row.reason})`;
             if (!result.length) throw new GameRevisionChanged("Game was missing or changed before source commit");
+          } else if (scopedWithdrawal) {
+            try {
+              result = await tx`SELECT * FROM catalogue_mutation.apply_scoped_withdrawal(${command.id},${gameId},${expectedSlug})`;
+            } catch (error) {
+              if (error?.code === 'VG002') throw new GameRevisionChanged('Game identity changed after withdrawal preflight');
+              throw error;
+            }
           } else {
             result = await tx`UPDATE public.games SET slug=coalesce(${slug ?? null},slug),is_adult=coalesce(${isAdult ?? null},is_adult)
-                WHERE id=${gameId} AND slug=${expectedSlug} RETURNING id,slug,title`;
+                WHERE id=${gameId} AND slug=${expectedSlug} RETURNING id,slug,title,is_adult`;
           }
           if (result.length !== 1) throw Error("Game was missing or changed before source commit");
+          if (action === 'update' && isAdult === true && result[0].is_adult !== true) throw Error('Source withdrawal was not stored');
+          if (action === 'update') {
+            const { id, slug, title } = result[0];
+            affected.push({ id, slug, title, ...(isAdult === true && { catalogueHidden: true }) });
+            continue;
+          }
           affected.push(result[0]);
         }
         return affected;
@@ -213,6 +258,47 @@ export function createPostgresSourceMutationStore(sql) {
   }
   return {
     find,
+    async hasActiveGameGuard() {
+      const [row] = await sql`SELECT EXISTS (
+        SELECT 1 FROM pg_catalog.pg_trigger AS t
+        JOIN pg_catalog.pg_proc AS p ON p.oid=t.tgfoid
+        JOIN pg_catalog.pg_namespace AS n ON n.oid=p.pronamespace
+        WHERE t.tgrelid='public.games'::regclass AND t.tgname='guarded_game_update'
+          AND t.tgenabled IN ('O','A') AND NOT t.tgisinternal
+          AND n.nspname='catalogue_mutation' AND p.proname='require_reservation'
+      ) AS active`;
+      return row?.active === true;
+    },
+    async hasScopedPublicationUpdateFreeze() {
+      const [row] = await sql`SELECT EXISTS (
+        SELECT 1 FROM pg_catalog.pg_trigger AS t
+        WHERE t.tgrelid='public.games'::regclass AND t.tgname='scoped_publication_games_update'
+          AND t.tgenabled IN ('O','A') AND NOT t.tgisinternal
+      ) AS active`;
+      return row?.active !== false;
+    },
+    async hasScopedWithdrawalControls() {
+      const [row] = await sql`SELECT EXISTS (
+        SELECT 1 FROM pg_catalog.pg_proc p
+        JOIN pg_catalog.pg_roles owner ON owner.oid=p.proowner
+        JOIN pg_catalog.pg_namespace ns ON ns.oid=p.pronamespace
+        WHERE p.oid=pg_catalog.to_regprocedure('catalogue_mutation.apply_scoped_withdrawal(uuid,uuid,text)')
+          AND ns.nspname='catalogue_mutation' AND p.prosecdef
+          AND owner.rolname='catalogue_withdrawal_executor' AND NOT owner.rolcanlogin AND NOT owner.rolbypassrls
+          AND pg_catalog.has_function_privilege(current_user,p.oid,'EXECUTE')
+          AND pg_catalog.has_function_privilege(current_user,
+            pg_catalog.to_regprocedure('catalogue_mutation.verify_scoped_withdrawal_targets(jsonb)'),'EXECUTE')
+          AND pg_catalog.to_regclass('catalogue_mutation.scoped_withdrawal') IS NOT NULL
+          AND (SELECT count(*) FROM pg_catalog.pg_trigger
+            WHERE tgname LIKE 'scoped_publication_%' AND tgenabled='A')=5
+      ) AS active`;
+      return row?.active === true;
+    },
+    async verifyScopedWithdrawalTargets(rows) {
+      const targets = rows.map(({ gameId: id, expectedSlug: slug }) => ({ id, slug }));
+      const [row] = await sql`SELECT catalogue_mutation.verify_scoped_withdrawal_targets(${sql.json(targets)}::jsonb) AS matches`;
+      return row?.matches === true;
+    },
     async readAliasOwners(names) {
       if (!Array.isArray(names) || !names.length || names.length > 100 ||
           names.some(name => typeof name !== "string" || !/^[a-z0-9-]{1,100}$/.test(name)) ||

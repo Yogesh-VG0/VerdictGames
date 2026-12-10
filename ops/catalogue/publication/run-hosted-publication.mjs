@@ -2,9 +2,10 @@ import assert from "node:assert/strict";
 import { createHash } from 'node:crypto';
 import { appendFileSync } from 'node:fs';
 import { createWithdrawalLedger } from "../database/withdrawal-ledger.mjs";
-import { checkPublicationSitemap, createPublicationD1, createPublicationProjectionReservation, publicationCanaries, publicationSourceAddress, readCertifiedComparison, readPublicationProjectionCapacity, readPublicationQuota, readPublicationSourceControls, readVercelPublicationToken,
+import { checkPublicationSitemap, createPublicationD1, createPublicationProjectionReservation, openPublicationSource, publicationCanaries, publicationSourceAddress, readCertifiedComparison, readPublicationProjectionCapacity, readPublicationQuota, readPublicationSourceControls, readVercelPublicationToken,
   verifyPublicationRouting, verifyPublicationSource, verifyStagedWorker, waitForPublicationReadback } from "./hosted-publication-adapters.mjs";
-import { openHostedPublication, publicationSignature, runHostedPublication } from "./hosted-publication.mjs";
+import { matchesPublicationPredecessor, openHostedPublication, publicationSignature, runHostedPublication,
+  verifyPublicationDeployment, verifyWithdrawalSettlement } from "./hosted-publication.mjs";
 import { publicationEventsAvailable, unrecoveredPublicationClaim } from "./publication-transition-journal.mjs";
 import { createRenewalStager, nextRenewalWindow, prepareRecurringRenewal, renewalOnlyAction } from "./hosted-recurring-renewal.mjs";
 import { enqueueHostedPublication } from "./prepare-hosted-publication.mjs";
@@ -42,11 +43,7 @@ function unpackConfig(value) {
 
 async function openSource(config, env) {
   phase = "restricted source connection";
-  const address = publicationSourceAddress(env.CATALOGUE_PUBLISHER_SOURCE_URL, config.sourceProjectRef, config.sourceSessionPoolerHost);
-  const ca = env.CATALOGUE_PUBLISHER_SOURCE_CA;
-  const { default: postgres } = await import("postgres");
-  return postgres(address, { max: 1, connect_timeout: 4, idle_timeout: 2, prepare: false,
-    ssl: { rejectUnauthorized: true, ...(ca && { ca }) }, connection: { application_name: "verdict-hosted-publication-proof" } });
+  return openPublicationSource(config, env);
 }
 
 async function openDiscoverySource(config, env, verifyOnly = false) {
@@ -520,13 +517,15 @@ async function run(env, allowPreparation = true) {
       async verifyGeneration(_candidate, proofs, { beforeClaim = false } = {}) {
         const now = Date.now();
         assert.ok(Object.values(proofs).every(item => item.checkedAt <= now && now - item.checkedAt <= sourceMaxMs) &&
-          proofs.ledger.epoch === successor.epoch && proofs.ledger.generation === active.generation && proofs.ledger.pending === 0 &&
+          proofs.ledger.epoch === successor.epoch && matchesPublicationPredecessor(proofs.ledger, candidate) &&
           proofs.source.projectionSha256 === successor.projectionSha256 && proofs.staged.workerVersion === successor.workerVersion &&
           proofs.ingress.routingVersion === successor.routingVersion && proofs.ingress.withdrawalPathsPassed === true,
         "Generation source, route or visibility evidence is stale or mismatched");
         const { manifest } = candidate.plan;
         const state = await ledger.publicationState();
         assert.ok(state.epoch === successor.epoch && state.pending === 0, "Live D1 visibility changed");
+        await verifyWithdrawalSettlement(control, candidate);
+
         async function checkComparison() {
           if (!compareTarget || mode !== 'apply') return;
           const precheckQualified = beforeClaim && protectedProjection &&
@@ -568,8 +567,7 @@ async function run(env, allowPreparation = true) {
         const now = Date.now();
         assert.ok(live === successor.workerVersion && source.controlsSha256 === successor.sourceControlsSha256 &&
           source.projectionSha256 === successor.projectionSha256 && route.routingVersion === preflight.ingress.routingVersion &&
-          fence.generation === active.generation && fence.manifestSha256 === active.generation &&
-          fence.epoch === active.epoch && fence.pending === 0 && state.epoch === active.epoch && state.pending === 0 &&
+          matchesPublicationPredecessor(fence, value) && state.epoch === successor.epoch && state.pending === 0 &&
           migrationDigest([...state.denied].sort()) === migrationDigest([...value.denied].sort()) &&
           Object.values(preflight).every(item => item.checkedAt <= now && now - item.checkedAt <= sourceMaxMs),
         'Publication activation fence or source changed after promotion');
@@ -930,7 +928,7 @@ async function run(env, allowPreparation = true) {
           renewalWindow: renewal ? { from: new Date(renewal.from).toISOString(), until: new Date(renewal.until).toISOString() } : null };
       }
       phase = "candidate preflight";
-      assert.equal(worker, active.workerVersion, "Incumbent Worker is different");
+      await verifyPublicationDeployment(cloud, candidate);
       if (kind === 'generation' && candidate.plan.manifest.providerMetadata && !env.CATALOGUE_DISCOVERY_SOURCE_URL) {
         const [proof, , budget] = await Promise.all([evidence.verifyRecovery(active), verifyStagedWorker(cloud, successor, config), quota()]);
         return { outcome: 'incumbent-and-upload-verified', workerVersion: active.workerVersion,
@@ -939,6 +937,7 @@ async function run(env, allowPreparation = true) {
       }
       const [proofs, budget] = await Promise.all([evidence.read(), quota()]);
       assert.equal(await cloud.readDeployment(), worker, "Incumbent Worker changed during verification");
+      if (candidate.replacement) await verifyPublicationDeployment(cloud, candidate);
       if (kind === "renewal") verifyScopedRenewal(active, successor, proofs);
       else await evidence.verifyGeneration(candidate, proofs);
       return { outcome: "preflight-verified", kind, accountWrites: budget.rowsWritten, candidateSha256: id };

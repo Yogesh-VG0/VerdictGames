@@ -46,6 +46,7 @@ export function openHostedPublication({ body, signature, candidate_sha256 }, key
     new Set(denied).size === denied.length && typeof canaries === "object" && canaries !== null &&
     (denied.length > 0 || Array.isArray(canaries.denied) && canaries.denied.length > 0),
   "Invalid hosted publication release or automatic window");
+  validateWithdrawal(candidate);
   const id = migrationDigest(candidate);
   if (candidate_sha256 !== undefined) assert.equal(candidate_sha256, id, "Queued candidate identity did not verify");
   return { candidate, id };
@@ -54,6 +55,69 @@ export function openHostedPublication({ body, signature, candidate_sha256 }, key
 function matchesCertificate(state, release) {
   return state.generation === release.generation && state.manifestSha256 === release.generation &&
     state.epoch === release.epoch && state.pending === 0;
+}
+
+export function matchesPublicationPredecessor(state, candidate) {
+  const { active, successor, withdrawal, replacement } = candidate;
+  if (!withdrawal) return matchesCertificate(state, active);
+  // A settled source command advances the visibility epoch twice. The old
+  // generation remains the CAS predecessor but has no certificate at this epoch.
+  return state.generation === (replacement?.ledgerGeneration ?? active.generation) && state.manifestSha256 === null &&
+    state.epoch === successor.epoch && state.pending === 0;
+}
+
+function validateWithdrawal(candidate) {
+  const { withdrawal, active, successor, denied, canaries, source, plan, replacement } = candidate;
+  assert.ok(!replacement || withdrawal, 'A replacement requires an exact settled withdrawal');
+  if (!withdrawal) return;
+  const manifest = plan?.manifest;
+  const recoveryUntil = withdrawal.recoveryUntil ?? candidate.until;
+  const epochValid = replacement
+    ? successor.epoch > active.epoch && sha.test(replacement.ledgerGeneration ?? '') &&
+      sha.test(replacement.priorCandidate ?? '') && uuid.test(replacement.deployment?.id ?? '') &&
+      uuid.test(replacement.deployment?.version ?? '') && replacement.deployment.version !== successor.workerVersion &&
+      Number.isFinite(Date.parse(replacement.claimedAt ?? ''))
+    : successor.epoch === active.epoch + 2;
+  assert.ok(candidate.kind === "generation" && epochValid &&
+    Number.isSafeInteger(recoveryUntil) && recoveryUntil >= candidate.until &&
+    recoveryUntil <= candidate.until + 60 * minute && recoveryUntil < successor.expiresAt &&
+    (replacement || successor.sitemapSha256 !== active.sitemapSha256 && successor.assetSha256 !== active.assetSha256) &&
+    source?.kind === "frozen-projection" && source.complete === true &&
+    source.controlsSha256 === successor.sourceControlsSha256 &&
+    manifest && !manifest.providerRefresh && !manifest.providerMetadata && !manifest.discovery && !manifest.dirtySource &&
+    sha.test(manifest.artifacts?.d1 ?? "") && sha.test(manifest.visibleIdentitySha256 ?? "") &&
+    uuid.test(withdrawal.commandId ?? "") && sha.test(withdrawal.receiptSha256 ?? "") &&
+    Array.isArray(withdrawal.targets) && withdrawal.targets.length >= 1 && withdrawal.targets.length <= 20 &&
+    withdrawal.targets.every(target => target && uuid.test(target.id ?? "") && /^[a-z0-9-]{1,100}$/.test(target.slug ?? "") &&
+      denied.includes(target.id) && canaries.denied?.includes("/game/" + target.slug)) &&
+    new Set(withdrawal.targets.map(target => target.id)).size === withdrawal.targets.length &&
+    new Set(withdrawal.targets.map(target => target.slug)).size === withdrawal.targets.length,
+  "The signed withdrawal transition does not bind an exact settlement and replacement");
+}
+
+export async function verifyPublicationDeployment(cloud, candidate) {
+  const { active, replacement } = candidate;
+  if (!replacement) {
+    assert.equal(await cloud.readDeployment(), active.workerVersion, 'Incumbent Worker changed');
+    return;
+  }
+  const [latest] = await cloud.readDeploymentHistory();
+  assert.ok(latest?.id === replacement.deployment.id && latest.version === replacement.deployment.version,
+    'Reviewed replacement deployment changed');
+}
+
+export async function verifyWithdrawalSettlement(control, candidate) {
+  const { withdrawal } = candidate;
+  if (!withdrawal) return;
+  const row = await control.prepare(`SELECT outcome,receipt_sha256,hidden_games_json,
+    (SELECT json_group_array(game_id) FROM source_hidden_game WHERE command_id=b.command_id) AS durable_ids
+    FROM source_mutation_barrier AS b WHERE command_id=?`).bind(withdrawal.commandId).first();
+  const expected = withdrawal.targets.map(target => target.id).sort();
+  const digest = migrationDigest(expected);
+  assert.ok(row?.outcome === "committed" && row.receipt_sha256 === withdrawal.receiptSha256 &&
+    migrationDigest(JSON.parse(row.durable_ids).sort()) === digest &&
+    migrationDigest(JSON.parse(row.hidden_games_json).sort()) === digest,
+  "The durable withdrawal receipt differs from the signed targets");
 }
 
 const generationPromotion = 'Promote the certified catalogue generation';
@@ -71,11 +135,54 @@ function rollbackProof(history, claim, active, successor, now) {
   return null;
 }
 
-async function recoverClaim({ claim, candidate, envelope, journal, cloud, evidence, stage, clock }) {
+async function recoverClaim({ claim, candidate, envelope, journal, cloud, control, ledger, evidence, stage, clock }) {
   const { active, successor, kind } = candidate;
   if (clock() - Date.parse(claim.claim_utc) < 2 * minute) return { outcome: 'claim-settling' };
   stage('read outstanding deployment history and certificate');
   let [history, state] = await Promise.all([cloud.readDeploymentHistory(), cloud.readLedger()]);
+  if (candidate.withdrawal) {
+    const reason = candidate.replacement && history[0]?.id !== candidate.replacement.deployment.id ? null :
+      rollbackProof(history, claim, { ...active, workerVersion: candidate.replacement?.deployment.version ?? active.workerVersion },
+        successor, clock());
+    const [latest, prior] = history;
+    const claimedAt = Date.parse(claim.claim_utc);
+    const recoveryUntil = candidate.withdrawal.recoveryUntil ?? candidate.until;
+    const interruptedActivation = claim.managed && claim.intent && !claim.activation_retried && !claim.rollback_intent &&
+      latest?.version === successor.workerVersion && latest.operation === generationPromotion &&
+      prior?.version === (candidate.replacement?.deployment.version ?? active.workerVersion) &&
+      (!candidate.replacement || prior.id === candidate.replacement.deployment.id) &&
+      latest.id !== prior.id && prior.createdAt < claimedAt &&
+      latest.createdAt >= claimedAt && latest.createdAt < candidate.until && latest.createdAt <= clock() && clock() < recoveryUntil;
+    assert.ok((reason === 'before-promotion' || interruptedActivation) && matchesPublicationPredecessor(state, candidate),
+      'Withdrawal requires exact successor recovery. The old certificate stays fenced');
+    await verifyWithdrawalSettlement(control, candidate);
+    const proofs = await evidence.read(candidate);
+    await evidence.verifyGeneration(candidate, proofs);
+    const [confirmed, fresh] = await Promise.all([cloud.readDeploymentHistory(), cloud.readLedger()]);
+    assert.ok(migrationDigest(confirmed) === migrationDigest(history) && matchesPublicationPredecessor(fresh, candidate),
+      'Withdrawal state moved before recording recovery');
+    if (interruptedActivation) {
+      stage('verify interrupted withdrawal activation');
+      const budget = await journal.reserveWithdrawalActivation(active.workerVersion, claim);
+      await evidence.verifyActivation(candidate, proofs);
+      await verifyWithdrawalSettlement(control, candidate);
+      assert.ok(clock() < Math.min(recoveryUntil, budget.deadline), 'Withdrawal recovery window expired');
+      // Only the caller that records the unique D1 intent can send activation.
+      if (claim.activation_intent) await journal.retryWithdrawalActivation(active.workerVersion, claim, budget);
+      else await journal.intent(active.workerVersion, budget, 'activation-intent');
+      assert.ok(clock() < Math.min(recoveryUntil, budget.deadline), 'Withdrawal recovery window expired');
+      await activatePlannedCatalogue(ledger, candidate.plan, clock());
+      assert.ok(matchesCertificate(await cloud.readLedger(), successor), 'Recovered withdrawal certificate did not verify');
+      const routingVersion = await evidence.verifyLiveSuccessor(successor);
+      assert.ok(routingVersion, 'Recovered withdrawal successor failed public acceptance');
+      const receipt = { outcome: 'withdrawal-activation-recovered', generation: successor.generation,
+        workerVersion: successor.workerVersion, routingVersion };
+      await journal.accept(active.workerVersion, successor.workerVersion, claim.candidate_sha256, claim.claim_utc, receipt, budget);
+      return receipt;
+    }
+    await journal.recover(active.workerVersion, claim, { reason, history, fence: fresh, source: proofs.source }, envelope);
+    return { outcome: 'withdrawal-claim-recovered', reason, generation: active.generation, workerVersion: active.workerVersion };
+  }
   assert.ok(matchesCertificate(state, active) && clock() < active.expiresAt,
     'Incomplete publication claim has a different visibility fence');
   // An interrupted process can leave the successor live before its certificate.
@@ -145,6 +252,7 @@ export async function runHostedPublication({ candidate, id, envelope, control, c
   recoverOnly = false, stage = () => {}, clock = Date.now }) {
   const { active, successor, kind, from, until, plan } = candidate;
   assert.equal(id, migrationDigest(candidate), "Publication candidate changed");
+  validateWithdrawal(candidate);
   const previous = active.workerVersion;
   const target = successor.workerVersion;
   if (!await publicationEventsAvailable(control)) {
@@ -166,6 +274,7 @@ export async function runHostedPublication({ candidate, id, envelope, control, c
       "Successor is live without its exact outstanding publication claim");
     if (existing.accepted_utc) return { outcome: "already-accepted", generation: successor.generation, workerVersion: target };
     stage('reconcile public acceptance');
+    await verifyWithdrawalSettlement(control, candidate);
     await evidence.verifyAcceptedSource(candidate);
     const routingVersion = await evidence.verifyLiveSuccessor(successor);
     assert.ok(routingVersion, "The live successor failed acceptance");
@@ -182,12 +291,13 @@ export async function runHostedPublication({ candidate, id, envelope, control, c
   if (existing && !existing.recovered) {
     assert.ok(!existing.accepted_utc, 'An accepted publication differs from the live state');
     stage('recover outstanding publication claim');
-    return recoverClaim({ claim: existing, candidate, envelope, journal, cloud, evidence, stage, clock });
+    return recoverClaim({ claim: existing, candidate, envelope, journal, cloud, control, ledger, evidence, stage, clock });
   }
   if (recoverOnly) return { outcome: 'recovery-not-required' };
   if (clock() < from || clock() >= until) return { outcome: "outside-window" };
-  assert.ok(live === previous && matchesCertificate(current, active),
+  assert.ok(live === (candidate.replacement?.deployment.version ?? previous) && matchesPublicationPredecessor(current, candidate),
     "Incumbent deployment or visibility fence differs");
+  if (candidate.replacement) await verifyPublicationDeployment(cloud, candidate);
   let permit;
   const claim = async writes => {
     permit = await journal.claim(previous, target, id, writes + 4, existing);
@@ -205,7 +315,8 @@ export async function runHostedPublication({ candidate, id, envelope, control, c
         await cloud.promote(version, kind);
       }, verifyProduction: evidence.verifyProduction, now: clock });
   } else {
-    assert.ok(plan?.expectedActive === active.generation && plan.generation === successor.generation &&
+    assert.ok(plan?.expectedActive === (candidate.replacement?.ledgerGeneration ?? active.generation) &&
+      plan.generation === successor.generation &&
       plan.manifestSha256 === successor.generation && migrationDigest(plan.manifest) === successor.generation &&
       plan.manifest.epoch === successor.epoch && plan.manifest.expiresAt === successor.expiresAt &&
       plan.manifest.artifacts.static === successor.assetSha256 &&
@@ -213,6 +324,7 @@ export async function runHostedPublication({ candidate, id, envelope, control, c
       plan.manifest.tombstonesSha256 === migrationDigest([...candidate.denied].sort()),
     "New generation differs from the certified plan");
     stage('verify staged generation');
+    await verifyWithdrawalSettlement(control, candidate);
     const admission = await evidence.verifyGeneration(candidate, await readEvidence(), { beforeClaim: true });
     if (admission === 'daily-limit') return { outcome: 'projection-quota-deferred', generation: successor.generation };
     if (await stageDistribution(catalogue, candidate, hold, clock)) return { outcome: "distribution-checkpointed" };
@@ -220,18 +332,22 @@ export async function runHostedPublication({ candidate, id, envelope, control, c
     assert.equal(await claim(8), true, "Publication claim unavailable or outside its write budget");
     stage('recheck staged generation and ingress');
     const preflight = await readEvidence();
+    await verifyWithdrawalSettlement(control, candidate);
+    assert.ok(matchesPublicationPredecessor(preflight.ledger, candidate), "Visibility changed before promotion");
     await evidence.verifyGeneration(candidate, preflight);
     assert.ok(clock() < Math.min(until, permit.deadline), "Generation budget or automatic window expired");
-    assert.equal(await cloud.readDeployment(), previous, "Incumbent Worker changed after claiming");
+    await verifyPublicationDeployment(cloud, candidate);
     // The staged Worker blocks both old and new catalogue bytes until its exact
     // certificate is active. Never reopen an older certificate after drift.
     let activationStarted = false;
     try {
       await journal.intent(previous, permit);
+      if (candidate.replacement) await verifyPublicationDeployment(cloud, candidate);
       stage('promote staged Worker');
       await promoteOnce(cloud, target, kind);
       stage('verify activation fence');
       await evidence.verifyActivation(candidate, preflight);
+      await verifyWithdrawalSettlement(control, candidate);
       assert.ok(clock() < Math.min(until, permit.deadline), "Activation window expired after Worker promotion");
       stage('activate visibility certificate');
       await journal.intent(previous, permit, 'activation-intent');
@@ -241,7 +357,7 @@ export async function runHostedPublication({ candidate, id, envelope, control, c
       const [deployed, fence] = await Promise.all([cloud.readDeployment(), cloud.readLedger()]);
       // A timed-out D1 mutation may still commit. Leave the promoted Worker
       // fail-closed until its exact certificate can be read back.
-      if (!activationStarted && deployed === target && fence.generation === active.generation && fence.manifestSha256 === active.generation &&
+      if (!candidate.withdrawal && !activationStarted && deployed === target && fence.generation === active.generation && fence.manifestSha256 === active.generation &&
           fence.epoch === active.epoch && fence.pending === 0 && clock() < active.expiresAt &&
           await evidence.canRestoreWorker(active)) {
         await journal.intent(previous, permit, 'rollback-intent');
