@@ -86,6 +86,24 @@ it('does not show Judgment Steam ratings for a Lost Judgment catalogue record', 
   expect(isLegacySharedSteamListing('lost-judgment', 2058190)).toBe(false);
 });
 
+it('withholds the unverified edition blend and generated Steam evidence while preserving the base game', () => {
+  const row = makeGameRow({
+    slug: 'destiny-2-shadowkeep', steam_app_id: 1085660, score_source: 'steam',
+    score: 76, verdict_score: 76, confidence: 0.8, community_score: 77,
+    critic_score: 83, review_count: 645037, steam_total_count: 645037, user_score: 77,
+    pros: ['Mostly Positive Steam reviews (77% positive)', 'Highly rated by 445 players', 'Editorial note'],
+  });
+  expect(mapGameRow(row)).toMatchObject({
+    score: 0, verdictScore: undefined, verdictLabel: 'NOT YET RATED', confidence: undefined,
+    communityScore: undefined, scoreSource: undefined, reviewCount: 0, steamAppId: undefined,
+    steamReviewCount: undefined, criticScore: 83, pros: ['Editorial note'],
+  });
+  expect(mapGameRow({ ...row, slug: 'destiny-2' })).toMatchObject({
+    score: 76, verdictScore: 76, confidence: 0.8, communityScore: 77,
+    scoreSource: 'steam', reviewCount: 645037, steamAppId: 1085660, steamReviewCount: 645037,
+  });
+});
+
 it('shares the exact reviewed paid classification with compact Search cards', () => {
   const row = makeGameRow({ id: '6b6dba9a-5837-4d3f-befa-16863c9596e7', slug: 'poly-bridge',
     steam_app_id: 367450, rawg_id: undefined, is_free: false, monetization: 'Free' });
