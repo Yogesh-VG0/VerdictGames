@@ -18,8 +18,11 @@ if (GX_FEEDS_REVALIDATE_SECONDS !== revalidate) {
 
 export async function GET() {
   try {
-    const data = await boundedHomepageRead(9000, loadGXDeals);
-    return jsonOk(data, 200, { cacheControl: GX_FEEDS_API_CACHE_CONTROL });
+    const { data, source, fetchedAt } = await boundedHomepageRead(9000, loadGXDeals);
+    const response = jsonOk(data, 200, { cacheControl: GX_FEEDS_API_CACHE_CONTROL });
+    response.headers.set("x-verdict-deals-source", source === "live" ? "provider-refresh" : "durable-cache");
+    if (fetchedAt) response.headers.set("x-verdict-deals-fetched-at", fetchedAt);
+    return response;
   } catch {
     return jsonError("Feed temporarily unavailable. Please try again.", 503);
   }
