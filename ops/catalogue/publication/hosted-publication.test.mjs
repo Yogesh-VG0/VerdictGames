@@ -156,7 +156,7 @@ test("generation preparation binds staged delivery, exact sitemap bytes and the 
   await assert.rejects(prepareHostedGenerationCandidate(input), /catalogue sitemap differs/);
 });
 
-function fixture(t, kind, withWithdrawal = false) {
+function fixture(t, kind, withWithdrawal = false, withSteam = false) {
   const database = new DatabaseSync(":memory:");
   t.after(() => database.close());
   for (const sql of [...hostedPublicationSchema, publicationWriteBudgetSchema]) database.exec(sql);
@@ -185,15 +185,18 @@ function fixture(t, kind, withWithdrawal = false) {
     ...(withWithdrawal === "recovery-window" && { recoveryUntil: until + 300_000 }) } : null;
   const release = withdrawal ? { ...next, epoch: active.epoch + 2,
     sourceControlsSha256: withWithdrawal === "existing-controls" ? active.sourceControlsSha256 : "1".repeat(64),
-    sitemapSha256: "2".repeat(64), assetSha256: "3".repeat(64) } : next;
+    sitemapSha256: "2".repeat(64), assetSha256: "3".repeat(64) } : withSteam ? { ...next, epoch: active.epoch + 2 } : next;
+  const steamScoreCorrection = withSteam ? { purpose: "successor", planSha256: "6".repeat(64),
+    actorId: "aaaaaaaa-aaaa-4aaa-aaaa-aaaaaaaaaaaa", gameIds: ["dddddddd-dddd-4ddd-addd-dddddddddddd"] } : null;
   const manifest = { epoch: release.epoch, expiresAt: release.expiresAt, sourceDigest: release.projectionSha256,
     tombstonesSha256: migrationDigest(denied), artifacts: { static: release.assetSha256, d1: "4".repeat(64) },
-    visibleIdentitySha256: "5".repeat(64) };
+    visibleIdentitySha256: "5".repeat(64), ...(withSteam && { steamScoreCorrection }) };
   const successor = { ...release, generation: kind === "renewal" ? active.generation : migrationDigest(manifest) };
   const plan = { manifest, manifestSha256: successor.generation, generation: successor.generation, expectedActive: active.generation };
   const candidate = { kind, active, successor, plan, from, until, denied, canaries: {},
-    ...(withdrawal && { withdrawal, canaries: { denied: ["/game/withdrawn"] },
-      source: { kind: "frozen-projection", complete: true, controlsSha256: successor.sourceControlsSha256 } }) };
+    ...(withdrawal && { withdrawal, canaries: { denied: ["/game/withdrawn"] } }),
+    ...((withdrawal || withSteam) && { source: { kind: "frozen-projection", complete: true,
+      controlsSha256: successor.sourceControlsSha256 } }) };
   const id = migrationDigest(candidate);
   let metered = 19_850;
   const key = Buffer.alloc(32, 4);
@@ -202,17 +205,19 @@ function fixture(t, kind, withWithdrawal = false) {
   const opened = openHostedPublication({ body, signature, candidate_sha256: id }, key);
   assert.equal(opened.id, id);
   database.prepare("INSERT INTO hosted_publication_candidate VALUES (1,?,?,?)").run(id, body, signature);
-  if (withdrawal) {
+  if (withdrawal || withSteam) {
     for (const file of ["withdrawal-ledger.sql", "source-mutation-barrier.sql", "source-mutation-visibility.sql"]) {
       database.exec(readFileSync(new URL("../database/" + file, import.meta.url), "utf8"));
     }
     database.prepare("UPDATE visibility_epoch SET epoch=?, active_generation=? WHERE slot=1").run(active.epoch, active.generation);
     database.prepare("INSERT INTO visibility_certificate(generation,manifest_sha256,epoch) VALUES(?,?,?)")
       .run(active.generation, active.generation, active.epoch);
-    database.prepare("INSERT INTO source_mutation_barrier(command_id,intent_sha256) VALUES(?,?)")
-      .run(withdrawal.commandId, "b".repeat(64));
-    database.prepare(`UPDATE source_mutation_barrier SET outcome='committed',source_xid='42',receipt_sha256=?,
-      deleted_games_json='[]',hidden_games_json=? WHERE command_id=?`).run(withdrawal.receiptSha256, JSON.stringify(denied), withdrawal.commandId);
+    if (withdrawal) {
+      database.prepare("INSERT INTO source_mutation_barrier(command_id,intent_sha256) VALUES(?,?)")
+        .run(withdrawal.commandId, "b".repeat(64));
+      database.prepare(`UPDATE source_mutation_barrier SET outcome='committed',source_xid='42',receipt_sha256=?,
+        deleted_games_json='[]',hidden_games_json=? WHERE command_id=?`).run(withdrawal.receiptSha256, JSON.stringify(denied), withdrawal.commandId);
+    }
   }
   let now = instant;
   const clock = () => now;
@@ -230,7 +235,7 @@ function fixture(t, kind, withWithdrawal = false) {
   };
   const history = [{ id: 'original', version: active.workerVersion, createdAt: instant - 5000 }];
   const cloud = { readDeployment: async () => live.worker, readDeploymentHistory: async () => history.slice(0, 3),
-    readLedger: async () => withdrawal ? { ...database.prepare(`SELECT e.epoch,e.active_generation AS generation,
+    readLedger: async () => withdrawal || withSteam ? { ...database.prepare(`SELECT e.epoch,e.active_generation AS generation,
       c.manifest_sha256 AS manifestSha256, EXISTS (SELECT 1 FROM source_mutation_barrier WHERE outcome IS NULL) AS pending
       FROM visibility_epoch e LEFT JOIN visibility_certificate c
       ON c.generation=e.active_generation AND c.epoch=e.epoch WHERE e.slot=1`).get(), checkedAt: instant } :
@@ -282,7 +287,7 @@ function fixture(t, kind, withWithdrawal = false) {
     assert.equal(epoch, (await cloud.readLedger()).epoch);
     assert.equal(prior, live.generation);
     if (live.unknownActivationResponse) throw new Error('Fixture certificate response unknown');
-    if (withdrawal) await createWithdrawalLedger(control).activate(generation, digest, epoch, prior);
+    if (withdrawal || withSteam) await createWithdrawalLedger(control).activate(generation, digest, epoch, prior);
     live.stateChanges++;
     live.generation = generation;
     if (live.activationResponseLost) throw new Error('Fixture certificate response lost after commit');
@@ -292,6 +297,34 @@ function fixture(t, kind, withWithdrawal = false) {
     live, database, history, candidate, envelope, cloud, hold, control, clock, key, advance: time => { now += time; },
     setMetered: value => { metered = value; } };
 }
+
+test("Steam promotion waits for exact source settlement and never reopens the old certificate", async t => {
+  const fx = fixture(t, "generation", false, true);
+  const { actorId: actor, gameIds, planSha256 } = fx.candidate.plan.manifest.steamScoreCorrection;
+  const id = "cccccccc-cccc-4ccc-accc-cccccccccccc";
+  const targets = { games: gameIds };
+  const payload = createHash("sha256").update(JSON.stringify(["steam-score-correction", gameIds, { planSha256 }])).digest("hex");
+  const digest = migrationDigest({ actor, payload, targets });
+  await assert.rejects(fx.run(), /visibility fence differs/);
+  fx.database.prepare(`INSERT INTO source_mutation_barrier(command_id,intent_sha256,automation_intent,reserved_at)
+    VALUES(?,?,?,?)`).run(id, digest, JSON.stringify({ id, actor, targets, digest }), Math.floor(instant / 1000));
+  await assert.rejects(fx.run(), /visibility fence differs/);
+  fx.database.prepare(`UPDATE source_mutation_barrier SET outcome='committed',source_xid='42',receipt_sha256=?,
+    deleted_games_json='[]' WHERE command_id=?`).run("b".repeat(64), id);
+  fx.database.prepare("UPDATE source_mutation_barrier SET intent_sha256=? WHERE command_id=?").run("c".repeat(64), id);
+  await assert.rejects(fx.run(), /committed source barrier differs/);
+  fx.database.prepare("UPDATE source_mutation_barrier SET intent_sha256=? WHERE command_id=?").run(digest, id);
+  assert.equal(fx.live.sends, 0);
+  fx.live.failActivation = true;
+  await assert.rejects(fx.run(), /certificate rejected/);
+  assert.equal((await fx.cloud.readLedger()).manifestSha256, null);
+  assert.equal(fx.live.sends, 1);
+  fx.advance(125_000);
+  fx.live.failActivation = false;
+  assert.equal((await fx.run()).outcome, "reconciled");
+  assert.equal(fx.live.sends, 1);
+  assert.equal((await fx.cloud.readLedger()).manifestSha256, fx.candidate.successor.generation);
+});
 
 function replacementFixture(fx, accepted = false, deployedVersion = 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee') {
   const prior = fx.candidate;

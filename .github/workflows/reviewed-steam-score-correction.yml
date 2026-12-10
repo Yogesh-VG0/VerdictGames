@@ -62,5 +62,5 @@ jobs:
           CATALOGUE_PUBLISHER_CONFIG: ${{ secrets.CATALOGUE_PUBLISHER_CONFIG }}
           CATALOGUE_SOURCE_MUTATION_GUARD: ${{ (inputs.mode == 'apply' || inputs.mode == 'verify-apply') && '1' || '' }}
           CATALOGUE_SOURCE_MUTATION_ORIGIN: ${{ inputs.mode == 'apply' && vars.CATALOGUE_SOURCE_MUTATION_ORIGIN || '' }}
-          CATALOGUE_SOURCE_MUTATION_MAINTENANCE_ACTOR: ${{ (inputs.mode == 'apply' || inputs.mode == 'verify-apply') && vars.CATALOGUE_SOURCE_MUTATION_MAINTENANCE_ACTOR || '' }}
+          CATALOGUE_SOURCE_MUTATION_MAINTENANCE_ACTOR: ${{ (inputs.mode == 'apply' || inputs.mode == 'verify-apply' || inputs.mode == 'attest-successor' || inputs.mode == 'attest-packages') && vars.CATALOGUE_SOURCE_MUTATION_MAINTENANCE_ACTOR || '' }}
           CATALOGUE_SOURCE_MUTATION_MAINTENANCE_PROOF: ${{ inputs.mode == 'apply' && secrets.CATALOGUE_SOURCE_MUTATION_MAINTENANCE_PROOF || '' }}

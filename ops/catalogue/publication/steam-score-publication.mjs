@@ -29,6 +29,7 @@ export function verifySteamRecoveryPair(successor, recovery) {
   assert.ok(successor.kind === 'generation' && recovery.kind === 'generation' &&
     !successor.withdrawal && !recovery.withdrawal && original?.purpose === 'successor' &&
     replacement?.purpose === 'recovery' && sha.test(original.planSha256) && replacement.planSha256 === original.planSha256 &&
+    uuid.test(original.actorId ?? '') && replacement.actorId === original.actorId &&
     Array.isArray(original.gameIds) && original.gameIds.length > 0 && original.gameIds.length <= 5 &&
     original.gameIds.every(id => uuid.test(id)) &&
     JSON.stringify(original.gameIds) === JSON.stringify([...new Set(original.gameIds)].sort()) &&

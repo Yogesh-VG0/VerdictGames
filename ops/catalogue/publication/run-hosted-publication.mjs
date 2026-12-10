@@ -5,7 +5,7 @@ import { createWithdrawalLedger } from "../database/withdrawal-ledger.mjs";
 import { checkPublicationSitemap, createPublicationD1, createPublicationProjectionReservation, openPublicationSource, publicationCanaries, publicationSourceAddress, readCertifiedComparison, readPublicationProjectionCapacity, readPublicationQuota, readPublicationSourceControls, readVercelPublicationToken,
   verifyPublicationRouting, verifyPublicationSource, verifyStagedWorker, waitForPublicationReadback } from "./hosted-publication-adapters.mjs";
 import { matchesPublicationPredecessor, openHostedPublication, publicationSignature, runHostedPublication,
-  verifyPublicationDeployment, verifyWithdrawalSettlement } from "./hosted-publication.mjs";
+  verifyPublicationDeployment, verifyPublicationSourceSettlement } from "./hosted-publication.mjs";
 import { publicationEventsAvailable, unrecoveredPublicationClaim } from "./publication-transition-journal.mjs";
 import { createRenewalStager, nextRenewalWindow, prepareRecurringRenewal, renewalOnlyAction } from "./hosted-recurring-renewal.mjs";
 import { enqueueHostedPublication } from "./prepare-hosted-publication.mjs";
@@ -582,7 +582,7 @@ async function run(env, allowPreparation = true) {
         const { manifest } = candidate.plan;
         const state = await ledger.publicationState();
         assert.ok(state.epoch === successor.epoch && state.pending === 0, "Live D1 visibility changed");
-        await verifyWithdrawalSettlement(control, candidate);
+        await verifyPublicationSourceSettlement(control, candidate);
 
         async function checkComparison() {
           if (!compareTarget || mode !== 'apply') return;
