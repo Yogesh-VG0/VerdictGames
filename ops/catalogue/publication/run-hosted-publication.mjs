@@ -119,13 +119,31 @@ async function run(env, allowPreparation = true) {
   const catalogue = createPublicationD1({ accountId, databaseId: catalogueDatabaseId, readToken, writeToken });
   if (mode === 'verify-serving-plan' || mode === 'stage-serving-catalogue') {
     phase = 'authoritative serving stage';
-    assert.ok(env.GITHUB_ACTOR_ID === '175027490' && env.GITHUB_EVENT_NAME === 'workflow_dispatch' &&
+    const slot = env.CATALOGUE_SERVING_STAGE_SLOT;
+    const automatic = mode === 'stage-serving-catalogue' && Boolean(slot);
+    const operator = env.GITHUB_ACTOR_ID === '175027490' && env.GITHUB_EVENT_NAME === 'workflow_dispatch';
+    const scheduled = automatic && env.GITHUB_WORKFLOW === 'Scheduled maintenance' &&
+      /^\d+$/.test(env.CATALOGUE_EXTERNAL_CRON_ACTOR_ID ?? '') &&
+      env.GITHUB_ACTOR_ID === env.CATALOGUE_EXTERNAL_CRON_ACTOR_ID &&
+      isFreshSlot(slot) && matchesSlot(hourlyPlayersCron, Date.parse(slot));
+    assert.ok((automatic ? scheduled : operator) &&
       catalogueDatabaseId === '1426deb1-88c9-49b3-9aa4-90e59df13f3e' &&
-      env.CATALOGUE_PUBLISHER_STAGED_RELEASE?.length < 300,
+      env.CATALOGUE_PUBLISHER_STAGED_RELEASE?.length < 400,
     'Serving stage requires the protected owner and the exact catalogue binding');
     const input = JSON.parse(env.CATALOGUE_PUBLISHER_STAGED_RELEASE);
-    assert.deepEqual(Object.keys(input).sort(), mode === 'verify-serving-plan' ? ['plan', 'stage'] : ['limit', 'plan', 'stage']);
+    const fields = mode === 'verify-serving-plan' ? ['plan', 'stage'] : ['limit', 'plan', 'stage'];
+    assert.deepEqual(Object.keys(input).sort(), automatic ? [...fields, 'until'] : fields);
     assert.ok([input.plan, input.stage].every(value => /^[a-f0-9]{64}$/.test(value ?? '')));
+    if (automatic) {
+      const now = Date.now();
+      const until = Date.parse(input.until);
+      if (!(until > now && until <= now + 14 * 86_400_000)) return { outcome: 'serving-stage-intent-outside-window' };
+      const utcStart = Date.parse(new Date(now).toISOString().slice(0, 10) + 'T00:00:00Z');
+      if (now - utcStart < 30 * 60_000) return { outcome: 'serving-stage-awaits-protected-window' };
+      const fence = await control.prepare(`SELECT EXISTS (SELECT 1 FROM source_mutation_barrier WHERE outcome IS NULL)
+        OR EXISTS (SELECT 1 FROM visibility_command WHERE source_revision IS NULL) AS pending`).bind().first();
+      if (fence?.pending !== 0) return { outcome: 'serving-stage-awaits-source-settlement' };
+    }
     if (mode === 'stage-serving-catalogue') {
       assert.ok(Number.isSafeInteger(input.limit) && input.limit > 0 && input.limit <= 24);
     }
@@ -142,7 +160,7 @@ async function run(env, allowPreparation = true) {
     assert.equal(plan.servingPlanSha256, input.plan, 'Hosted serving plan differs from the exact dispatch approval');
     if (mode === 'verify-serving-plan') return { outcome: 'serving-plan-verified', plan: input.plan,
       batches: plan.batches.length, counts: plan.counts };
-    const protectedWrites = 10_000;
+    const protectedWrites = automatic ? 25_000 : 10_000;
     let usage;
     const hold = createPublicationWriteBudget(control, async () => {
       if (!usage || Date.now() - Date.parse(usage.observedAt) >= 45_000) {
