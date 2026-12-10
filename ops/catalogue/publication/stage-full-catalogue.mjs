@@ -221,6 +221,28 @@ export async function runFullCatalogueStaging({ db, plan, hold, limit = 12, cloc
     staged: stored.size, total: batches.length };
 }
 
+export async function installFullCatalogueStage(db, hold, clock = Date.now) {
+  const statements = fullCatalogueStageSchema.map(statement => statement.replace(" IF NOT EXISTS", ""));
+  const names = ["full_catalogue_stage_batch", "full_catalogue_stage_game", "full_catalogue_stage_receipt"];
+  const readback = () => db.prepare("SELECT name,sql FROM sqlite_schema WHERE type='table' AND name IN (?,?,?) ORDER BY name")
+    .bind(...names).all();
+  const verify = ({ results }) => assert.deepEqual(results.map(row => row.sql).sort(), statements.sort(),
+    "Full catalogue staging schema differs from the reviewed definition");
+  const existing = await readback();
+  if (existing.results.length) {
+    verify(existing);
+    return { outcome: "stage-schema-already-installed" };
+  }
+  const batchSha256 = migrationDigest({ purpose: "install-full-catalogue-stage", schema: fullCatalogueStageSchema });
+  const permit = await hold({ batchSha256, writes: 12 });
+  assert.ok(permit?.batchSha256 === batchSha256 && permit.rows === 12 && clock() < permit.deadline,
+    "No metered allowance for the reviewed additive staging schema");
+  const result = await db.batch(fullCatalogueStageSchema.map(statement => db.prepare(statement).bind()));
+  assert.ok(result.every(row => row.success), "Full catalogue schema installation failed");
+  verify(await readback());
+  return { outcome: "stage-schema-installed" };
+}
+
 async function runProtectedCommand(mode, plan, env, limit = "12") {
   const config = JSON.parse(env.CATALOGUE_PUBLISHER_CONFIG ?? "null");
   assert.ok(config?.sourceProjectRef === "vjzsvnaswronkctazarn" &&
@@ -235,15 +257,7 @@ async function runProtectedCommand(mode, plan, env, limit = "12") {
   const control = createPublicationD1({ ...options, databaseId: config.visibilityDatabaseId });
   const quota = () => readPublicationQuota({ ...config, billingToken: readToken, analyticsToken: readToken });
   const hold = createPublicationWriteBudget(control, quota, { protectedWrites: 5_000 });
-  if (mode === "install") {
-    const batchSha256 = migrationDigest({ purpose: "install-full-catalogue-stage", schema: fullCatalogueStageSchema });
-    const permit = await hold({ batchSha256, writes: 12 });
-    assert.ok(permit?.batchSha256 === batchSha256 && permit.rows === 12 && Date.now() < permit.deadline,
-      "No reviewed metered allowance for the additive staging schema");
-    const result = await db.batch(fullCatalogueStageSchema.map(statement => db.prepare(statement).bind()));
-    assert.ok(result.every(row => row.success), "Full catalogue schema installation failed");
-    return { outcome: "stage-schema-installed" };
-  }
+  if (mode === "install") return installFullCatalogueStage(db, hold);
   return runFullCatalogueStaging({ db, plan, hold, limit: Number(limit) });
 }
 

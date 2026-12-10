@@ -3,7 +3,7 @@ import test from "node:test";
 import { DatabaseSync } from "node:sqlite";
 import { projectCurrentPublicGame } from "../database/public-catalogue-projection.mjs";
 import { migrationDigest } from "./reconcile-current-data.mjs";
-import { fullCatalogueStageSchema, planFullCatalogueStage, readFullCatalogueStage, runFullCatalogueStaging,
+import { fullCatalogueStageSchema, installFullCatalogueStage, planFullCatalogueStage, readFullCatalogueStage, runFullCatalogueStaging,
   stageFullCatalogueBatch, verifyFullCatalogueStageReceipt } from "./stage-full-catalogue.mjs";
 
 function sealedFixture(count) {
@@ -94,4 +94,15 @@ test("altered payloads and corrupt hosted readback fail closed", async () => {
   await stageFullCatalogueBatch(db, plan.receipt, 0, plan.batches[0], grant);
   sqlite.prepare("UPDATE full_catalogue_stage_game SET payload=json_set(payload,'$.game.title','Altered') WHERE ordinal=0").run();
   await assert.rejects(readFullCatalogueStage(db, plan.receipt), /differ from sealed source/);
+});
+
+test("installs the reviewed schema once under a hold and rejects partial schema", async () => {
+  using sqlite = new DatabaseSync(":memory:");
+  const db = sqliteAdapter(sqlite);
+  await assert.rejects(installFullCatalogueStage(db, async () => null), /allowance/);
+  assert.equal((await installFullCatalogueStage(db, grant)).outcome, "stage-schema-installed");
+  assert.equal((await installFullCatalogueStage(db, async () => assert.fail("Existing schema needs no new hold"))).outcome,
+    "stage-schema-already-installed");
+  sqlite.exec("DROP TABLE full_catalogue_stage_game");
+  await assert.rejects(installFullCatalogueStage(db, grant), /differs from the reviewed definition/);
 });

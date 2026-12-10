@@ -21,7 +21,7 @@ on:
         description: Verify the live release, check an inactive Worker, or apply the signed candidate
         type: choice
         default: verify
-        options: [verify, verify-config, verify-staged, verify-provider-evidence, verify-renewal-intent, verify-browse, verify-extra-browse, publish-browse, verify-providers, verify-provider-rotation, publish-providers, verify-provider-generation, publish-provider-generation, verify-static-provider, verify-discovery, prepare-discovery, accept-static-checkpoint, attest-player-retention, apply]
+        options: [verify, verify-config, verify-staged, verify-provider-evidence, verify-renewal-intent, verify-browse, verify-extra-browse, publish-browse, verify-providers, verify-provider-rotation, publish-providers, verify-provider-generation, publish-provider-generation, verify-static-provider, verify-discovery, prepare-discovery, accept-static-checkpoint, attest-player-retention, install-full-catalogue-stage, apply]
       staged_release:
         description: Exact Worker receipt JSON or SHA-256 for the requested attestation or checkpoint
         type: string
@@ -121,7 +121,7 @@ jobs:
           CATALOGUE_PUBLICATION_PROJECTION_PROOF: ${{ inputs.player_slot == '' && (github.event.inputs.mode == 'apply' || github.event.inputs.mode == 'external_cron') && secrets.CATALOGUE_PUBLICATION_PROJECTION_PROOF || '' }}
           CATALOGUE_PUBLISHER_SIGNING_KEY: ${{ secrets.CATALOGUE_PUBLISHER_SIGNING_KEY }}
           CATALOGUE_PUBLISHER_CF_READ_TOKEN: ${{ secrets.CATALOGUE_PUBLISHER_CF_READ_TOKEN }}
-          CATALOGUE_PUBLISHER_D1_WRITE_TOKEN: ${{ (github.event.inputs.mode == 'apply' || github.event.inputs.mode == 'external_cron' || github.event.inputs.mode == 'publish-browse' || github.event.inputs.mode == 'publish-providers' || github.event.inputs.mode == 'publish-provider-generation' || github.event.inputs.mode == 'prepare-discovery' || (github.actor_id == '175027490' && github.event.inputs.mode == 'accept-static-checkpoint')) && secrets.CATALOGUE_PUBLISHER_D1_WRITE_TOKEN || '' }}
+          CATALOGUE_PUBLISHER_D1_WRITE_TOKEN: ${{ (github.event.inputs.mode == 'apply' || github.event.inputs.mode == 'external_cron' || github.event.inputs.mode == 'publish-browse' || github.event.inputs.mode == 'publish-providers' || github.event.inputs.mode == 'publish-provider-generation' || github.event.inputs.mode == 'prepare-discovery' || (github.actor_id == '175027490' && (github.event.inputs.mode == 'accept-static-checkpoint' || github.event.inputs.mode == 'install-full-catalogue-stage'))) && secrets.CATALOGUE_PUBLISHER_D1_WRITE_TOKEN || '' }}
           CATALOGUE_PUBLISHER_WORKER_WRITE_TOKEN: ${{ inputs.player_slot == '' && (github.event.inputs.mode == 'apply' || github.event.inputs.mode == 'external_cron' || github.event.inputs.mode == 'publish-provider-generation' || github.event.inputs.mode == 'prepare-discovery') && secrets.CATALOGUE_PUBLISHER_WORKER_WRITE_TOKEN || '' }}
           CATALOGUE_PUBLISHER_VERCEL_CLIENT_SECRET: ${{ secrets.CATALOGUE_PUBLISHER_VERCEL_CLIENT_SECRET }}
           CATALOGUE_PUBLISHER_SOURCE_URL: ${{ secrets.CATALOGUE_PUBLISHER_SOURCE_URL }}
