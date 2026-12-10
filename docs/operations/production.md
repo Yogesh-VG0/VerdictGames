@@ -101,6 +101,10 @@ PostgreSQL remains the only production Steam collector. The mirror writes the ex
 
 Historical observations lack a committed Steam AppID receipt even when their current mappings agree across stores. Hold those rows for later exact evidence and use the existing collection rotation for new qualified observations. Avoid treating the rolling comparison as a sealed projection or applying scoring repairs through this mirror. Track source outbox growth before setting any retention. Prune only revisions that have a verified durable edge checkpoint.
 
+Deferred missing-identity and conflicting-base receipts are retried by the existing publisher when its bounded recovery lane is enabled. It keeps their original source and D1 records. Retention processes at most one durable checkpoint in an owned slot and waits seven days after delivery. Its separate PostgreSQL role can execute only the exact prune function. The publisher probe remains read-only.
+
+Use `attest-player-retention` in the existing owner publication workflow only after independent Drive download verification and isolated restore. The private checkpoint receipt binds the recovery receipt, catalogue D1 ID, exact slot and digest, and the highest source revision verified in the restored PostgreSQL outbox. Use the exact receipt and returned signature in the protected archive-proof secret. The hosted pruner keeps later, deferred, mismatched, and remapped receipts outside that verified scope. Checkpoint drift stops pruning and leaves the source untouched.
+
 Once the live UTC day has more than three bookings, the old admission owner can overstate ordinary capacity. If rollback is required that day, use a qualified three-booking version with the nonnegative reservation calculation. The original version is eligible again only after the UTC rollover. Never reset or refund the active counter to recover a publication slot.
 
 | Symptom | Response |

@@ -5,6 +5,8 @@ import { test } from 'node:test';
 import { hostedPlayerObservationSchema } from './hosted-player-observations.mjs';
 import { certifiedPlayerVisibilityFence, mirrorPlayerObservations, recoverDeferredPlayerObservations,
   retireMismatchedPlayerOverlays } from './mirror-player-observations.mjs';
+import { publicationSignature } from './hosted-publication.mjs';
+import { pruneAcknowledgedPlayerReceipts, verifyPlayerArchiveProof } from './player-mirror-retention.mjs';
 
 const id = '10000000-0000-4000-8000-000000000000';
 const clock = () => Date.parse('2026-12-09T10:00:00.000Z');
@@ -293,4 +295,52 @@ test('recovers the exact skipped zero after identity admission without rewinding
   assert.equal(db.prepare('SELECT slot FROM hosted_player_slot').get().slot, checkpoint);
   assert.equal(db.prepare('SELECT revisions FROM hosted_player_mirror_disposition').get().revisions, original);
   assert.equal(await recoverDeferredPlayerObservations(options), null);
+});
+
+test('player source pruning waits seven days and retains all deferred revisions', async t => {
+  const { db, state, catalogue, run } = fixture(t);
+  for (const path of ['./install-player-mirror-dispositions.sql', './install-player-mirror-retention-d1.sql']) {
+    db.exec(readFileSync(new URL(path, import.meta.url), 'utf8'));
+  }
+  const absent = '10000000-0000-4000-8000-000000000002';
+  state.rows.push({ ...observation, revision: '2', game_id: absent, slug: 'pending' });
+  const delivery = await run({ recordDispositions: true });
+  const slot = db.prepare('SELECT slot FROM hosted_player_slot').get().slot;
+  const config = { catalogueDatabaseId: 'the-catalogue', sourceProjectRef: 'the-source' };
+  const key = Buffer.alloc(32, 7);
+  const archiveSha256 = 'a'.repeat(64);
+  const recoveryPoint = new Date(clock()).toISOString();
+  const verified = { kind: 'verdictgames-player-mirror-archive-v1', databaseId: config.catalogueDatabaseId,
+    slot, receiptSha256: delivery.receiptDigest, archivedThroughRevision: '2',
+    recovery: { kind: 'verdict-recovery-verified-v1', project: config.sourceProjectRef,
+      recoveryPoint, restoredAt: recoveryPoint, downloadedAt: recoveryPoint,
+      archiveSha256, downloadedSha256: archiveSha256, restoreSha256: 'b'.repeat(64), driveFileId: 'fixtureDriveId' } };
+  const body = JSON.stringify(verified);
+  const envelope = { body, signature: publicationSignature(body, key) };
+  const proof = verifyPlayerArchiveProof(envelope, key, config, clock());
+  assert.throws(() => verifyPlayerArchiveProof({ ...envelope, body: body + ' ' }, key, config, clock()), /independently verified/);
+  assert.throws(() => verifyPlayerArchiveProof(envelope, key, { ...config, catalogueDatabaseId: 'foreign' }, clock()), /exact restored/);
+  const sevenDays = 7 * 86_400_000;
+  let now = clock() + sevenDays - 1;
+  let calls = 0;
+  const options = { catalogue, proof, clock: () => now,
+    hold: async ({ batchSha256, writes }) => ({ batchSha256, rows: writes, deadline: now + 1000 }),
+    prune: async (replays, through, point) => {
+      calls++;
+      assert.deepEqual(replays.map(row => [row[5], row[6]]), [[0, '1']]);
+      assert.equal(through, '2');
+      assert.equal(point, recoveryPoint);
+      return 1;
+    } };
+  assert.equal(await pruneAcknowledgedPlayerReceipts(options), null);
+  assert.equal(calls, 0);
+  now++;
+  await assert.rejects(pruneAcknowledgedPlayerReceipts({ ...options, proof: { ...proof, receiptSha256: 'f'.repeat(64) } }),
+    /archived checkpoint changed/);
+  assert.deepEqual(await pruneAcknowledgedPlayerReceipts(options), {
+    outcome: 'player-mirror-retention-acknowledged', checkpoint: slot, eligible: 1, deleted: 1,
+  });
+  assert.equal(await pruneAcknowledgedPlayerReceipts(options), null);
+  assert.equal(calls, 1);
+  assert.equal(db.prepare('SELECT observations FROM hosted_player_slot').get().observations, 2);
 });
