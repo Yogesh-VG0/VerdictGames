@@ -1,6 +1,6 @@
 "use client";
 
-import Link from "next/link";
+import CatalogueCardDestination from "@/components/CatalogueCardDestination";
 import { motion } from "framer-motion";
 import { Game } from "@/lib/types";
 import { getStableYear } from "@/lib/utils";
@@ -101,9 +101,9 @@ export default function FeaturedHero({ game }: FeaturedHeroProps) {
           transition={{ delay: 0.5 }}
           className="flex gap-3 pt-1"
         >
-          <Link href={`/game/${game.slug}`} prefetch={false}>
+          <CatalogueCardDestination href={`/game/${game.slug}`}>
             <PixelButton as="span" size="md">Read Verdict</PixelButton>
-          </Link>
+          </CatalogueCardDestination>
         </motion.div>
       </div>
 

@@ -30,6 +30,9 @@
  */
 
 import { buildSeedHash, publishManagedList } from './lib/curated-publisher.mjs';
+import { nextRegularCuratedList, readCuratedCandidateWindow } from './lib/curated-candidate-window.mjs';
+import { chooseRegularCuratedPlacements, readAutomaticCuratedPlacements, readCuratedAppearanceCounts,
+  refreshSharedCuratedCandidates } from './lib/shared-curated-candidates.mjs';
 import { ANNUAL_LIST_TARGET, annualReleaseTiming, compareEditorialGames, editorialAnticipation, editorialExclusion, EDITORIAL_GAME_COLUMNS, EDITORIAL_UPCOMING_SNAPSHOT_KEY, matchesEditorialAnticipation, selectEditorialIds } from "../src/lib/utils/editorial-eligibility.mjs";
 import { startRun, finishRun, acquireLock, releaseLock, isInfrastructureDbError } from './lib/scheduler-logger.mjs';
 import { connectDb, closeDb } from './lib/db-connect.mjs';
@@ -64,6 +67,12 @@ const read = (query, publicGames = false) => hosted ? sql.begin("read only", asy
   if (publicGames) await tx`SET LOCAL ROLE anon`;
   return query(tx);
 }) : query(sql);
+const writeCurationCheckpoint = query => sql.begin(async tx => {
+  await tx`SET LOCAL lock_timeout='250ms'`;
+  await tx`SET LOCAL statement_timeout='1200ms'`;
+  await tx`SET LOCAL transaction_timeout='4500ms'`;
+  return query(tx);
+});
 
 function yearsAgoISO(years) {
   const d = new Date();
@@ -623,15 +632,15 @@ function pickPreferredCanonicalRow(a, b) {
   return score(b) > score(a) ? b : a;
 }
 
-async function dedupeCanonicalIds(sql, ids, slug, anticipation) {
+async function readCanonicalGames(sql, ids, slug, anticipation) {
   if (ids.length === 0) {
     return [];
   }
 
   const rows = await sql`
-    SELECT ${sql(EDITORIAL_GAME_COLUMNS.split(","))}, current_players, verdict_score, igdb_id
-    FROM games
-    WHERE id = ANY(${ids})
+    SELECT ${sql(EDITORIAL_GAME_COLUMNS.split(","))}, current_players, verdict_score, igdb_id, header_image
+    FROM public.games
+    WHERE id = ANY(${ids}::uuid[])
   `;
   const annual = /^most-wanted-\d{4}$/.test(slug);
   if (annual && rows.length) {
@@ -653,7 +662,7 @@ async function dedupeCanonicalIds(sql, ids, slug, anticipation) {
     byGroup.set(key, existing ? pickPreferredCanonicalRow(existing, row) : row);
   }
 
-  return Array.from(byGroup.values()).sort((a, b) => compareEditorialGames(slug, a, b, anticipation)).map(row => row.id);
+  return Array.from(byGroup.values()).sort((a, b) => compareEditorialGames(slug, a, b, anticipation));
 }
 
 // ── Main ──
@@ -666,33 +675,52 @@ console.log("══════════════════════�
 const locked = preview || await acquireLock(sql, 'seed-curated-lists');
 if (!locked) { await closeDb(sql, 'seed-curated-lists'); process.exit(0); }
 
-const run = preview ? null : await startRun(sql, 'seed-curated-lists');
 const startedAt = Date.now();
 
 let created = 0;
 let updated = 0;
 let skipped = 0;
+let phase = 'select managed list';
+let candidateCursor;
+let run;
+let runMetadata;
 
 try {
-const [snapshot] = entries ? [] : await read(tx => tx`SELECT payload, fetched_at FROM gx_cache WHERE feed_key = ${EDITORIAL_UPCOMING_SNAPSHOT_KEY} LIMIT 1`);
-const snapshotAge = snapshot ? Date.now() - new Date(snapshot.fetched_at).getTime() : Infinity;
-const anticipation = editorialAnticipation(snapshotAge >= 0 && snapshotAge <= 12 * 60 * 60 * 1000 ? snapshot.payload : null);
 const slotTime = new Date(slot);
 const regular = LIST_BLUEPRINTS.filter(blueprint => !blueprint.slug.startsWith("most-wanted-"));
 const epochDay = Math.floor(slotTime.valueOf() / 86_400_000);
+const regularRotation = hosted && !requested && slotTime.getUTCHours() !== 20;
+const nextRegularSlug = regularRotation ? await nextRegularCuratedList(read, regular.map(blueprint => blueprint.slug)) : null;
 const selectedBlueprints = requested ? LIST_BLUEPRINTS.filter(blueprint => blueprint.slug === requested)
   : hosted ? [slotTime.getUTCHours() === 20
   ? LIST_BLUEPRINTS.find(blueprint => blueprint.slug === "most-wanted-" +
     (slotTime.getUTCFullYear() + (slotTime.getUTCMonth() === 11 || epochDay % 2 === 0 ? 1 : 0)))
-  : regular[(epochDay * 3 + Math.floor(slotTime.getUTCHours() / 6)) % regular.length]] : LIST_BLUEPRINTS;
-if (hosted && selectedBlueprints.length !== 1) throw new Error("Expected one known managed-list blueprint");
-// A scheduled edition checks a new bounded window of the score index at each
-// turn. Evaluate the same editorial rules without sorting the entire games table.
-const candidateOffset = (Math.floor(Date.now() / 86_400_000) % 4) * 96;
+  : regular.find(blueprint => blueprint.slug === nextRegularSlug)] : LIST_BLUEPRINTS;
+if (hosted && (selectedBlueprints.length !== 1 || !selectedBlueprints[0])) throw new Error("Expected one known managed-list blueprint");
+
+runMetadata = hosted ? { list: selectedBlueprints[0].slug, ...(regularRotation && { regularRotation: true }) } : {};
+if (!preview) run = await startRun(sql, 'seed-curated-lists', runMetadata, { strict: hosted });
+
+phase = 'refresh shared editorial candidates';
+const shared = regularRotation && !preview
+  ? await refreshSharedCuratedCandidates(read, writeCurationCheckpoint, regular.map(blueprint => blueprint.slug))
+  : null;
+if (shared) runMetadata.sharedCandidateCursor = shared.cursor;
+
+phase = 'read editorial snapshot';
+const requiresUpcoming = !entries && selectedBlueprints.some(blueprint => blueprint.slug.startsWith('most-wanted-'));
+const [snapshot] = requiresUpcoming ? await read(tx => tx`SELECT payload, fetched_at FROM gx_cache WHERE feed_key = ${EDITORIAL_UPCOMING_SNAPSHOT_KEY} LIMIT 1`) : [];
+const snapshotAge = snapshot ? Date.now() - new Date(snapshot.fetched_at).getTime() : Infinity;
+const anticipation = editorialAnticipation(snapshotAge >= 0 && snapshotAge <= 12 * 60 * 60 * 1000 ? snapshot.payload : null);
+// Enter the score index at the selected band instead of visiting and
+// discarding up to 288 heap tuples before the candidate limit.
+const candidateDay = Number.isFinite(epochDay) ? epochDay : Math.floor(Date.now() / 86_400_000);
+const scoreCeiling = [100, 94, 89, 84][candidateDay % 4];
 for (const blueprint of selectedBlueprints) {
   console.log(`\n📋 Processing: "${blueprint.title}"`);
 
   if (entries) {
+    phase = 'qualify reviewed placements';
     const targets = entries.split(",").map(entry => {
       const [slug, igdb] = entry.split(":");
       return [slug, Number(igdb)];
@@ -712,10 +740,18 @@ for (const blueprint of selectedBlueprints) {
   }
 
   // Run query to get game IDs
-  const gameRows = await read(tx => {
-    const cohort = hosted ? tx`WITH games AS MATERIALIZED (
+  phase = 'read editorial candidate window';
+  const window = !shared && hosted && !requested && !blueprint.slug.startsWith('most-wanted-')
+    ? await readCuratedCandidateWindow(read, blueprint.slug) : null;
+  if (window) candidateCursor = window.nextCursor;
+  phase = 'select editorial candidate IDs';
+  const gameRows = shared ? shared.shortlists[blueprint.slug] : await read(tx => {
+    const cohort = window ? tx`WITH games AS MATERIALIZED (
       SELECT id, genres, tags, release_date, score, review_count, cover_image, verdict_label, hltb_main, current_players
-      FROM public.games WHERE score >= 70 ORDER BY score DESC LIMIT 96 OFFSET ${candidateOffset}
+      FROM public.games WHERE id = ANY(${window.ids}::uuid[]) AND score >= 70
+    )` : hosted ? tx`WITH games AS MATERIALIZED (
+      SELECT id, genres, tags, release_date, score, review_count, cover_image, verdict_label, hltb_main, current_players
+      FROM public.games WHERE score >= 70 AND score <= ${scoreCeiling} ORDER BY score DESC LIMIT 96
     )` : tx``;
     return blueprint.query(anticipation, tx, cohort);
   }, true).catch((e) => {
@@ -730,14 +766,22 @@ for (const blueprint of selectedBlueprints) {
     continue;
   }
 
+  phase = 'read current managed placements';
   const saved = hosted ? await read(tx => tx`SELECT item.game_id FROM public.list_items item
     JOIN public.lists list ON list.id=item.list_id WHERE list.slug=${blueprint.slug} AND list.owner_id IS NULL
       AND list.is_public AND list.is_system_managed ORDER BY item.position,item.id LIMIT 16`, true) : [];
   const savedIds = saved.map(row => row.game_id);
   const candidateIds = [...new Set([...savedIds, ...gameRows.map(row => row.id)])];
-  const allIds = await read(tx => dedupeCanonicalIds(tx, candidateIds, blueprint.slug, anticipation));
+  phase = 'qualify and hydrate editorial games';
+  const qualified = await read(tx => readCanonicalGames(tx, candidateIds, blueprint.slug, anticipation));
+  const qualifiedById = new Map(qualified.map(game => [game.id, game]));
+  const allIds = [...qualifiedById.keys()];
   const retained = savedIds.filter(id => allIds.includes(id));
-  const constrainedIds = selectEditorialIds([...retained, ...allIds], gameAppearanceCount, Math.max(12, retained.length));
+  phase = 'read managed placement evidence';
+  const selection = shared ? chooseRegularCuratedPlacements(retained, allIds,
+    await readAutomaticCuratedPlacements(read, blueprint.slug),
+    await readCuratedAppearanceCounts(read, allIds, Object.keys(shared.shortlists), blueprint.slug)) : null;
+  const constrainedIds = selection?.ids ?? selectEditorialIds([...retained, ...allIds], gameAppearanceCount, Math.max(12, retained.length));
   if (/^most-wanted-\d{4}$/.test(blueprint.slug) && constrainedIds.length < ANNUAL_LIST_TARGET) {
     console.log('  Evidence does not support a complete edition; preserving existing placements');
     skipped++;
@@ -750,8 +794,7 @@ for (const blueprint of selectedBlueprints) {
   }
 
   // Get a unique cover image for this list (avoid duplicates across lists)
-  const selected = await read(tx => tx`SELECT id, slug, title, release_date, hltb_main, cover_image, header_image FROM games
-    WHERE id = ANY(${constrainedIds}) ORDER BY array_position(${constrainedIds}::uuid[], id)`, true);
+  const selected = constrainedIds.map(id => qualifiedById.get(id));
   const images = selected.map(game => game.header_image || game.cover_image).filter(Boolean);
   const coverImage = images.find(image => !usedCoverImages.has(image)) || images[0] || "";
   if (coverImage) usedCoverImages.add(coverImage);
@@ -766,7 +809,12 @@ for (const blueprint of selectedBlueprints) {
     tags: blueprint.tags,
   }, constrainedIds);
 
-  const change = await publishManagedList(sql, blueprint, { previewText, bodyText, coverImage, seedHash, constrainedIds, preview, hosted });
+  phase = 'persist guarded managed placements';
+  const change = await publishManagedList(sql, blueprint, { previewText, bodyText, coverImage, seedHash, constrainedIds,
+    preview, hosted, expectedItemIds: shared ? savedIds : undefined });
+  if (selection && ['created', 'updated', 'unchanged'].includes(change)) {
+    runMetadata.automaticPlacementIds = selection.automaticPlacementIds;
+  }
   if (preview) {
     console.log(JSON.stringify({ slug: blueprint.slug, change, qualified: allIds.length,
       proposed: selected.map(({ slug, title, release_date, hltb_main }) => ({ slug, title, release_date, hltb_main })) }));
@@ -798,12 +846,13 @@ if (run) await finishRun(sql, run.id, {
   rows_skipped: skipped,
   rows_scanned: selectedBlueprints.length,
   strict: hosted,
-  metadata: { ...(hosted && { list: selectedBlueprints[0].slug }), elapsed: ((Date.now() - startedAt) / 1000).toFixed(1) },
+  metadata: { ...runMetadata, ...(candidateCursor && { candidateCursor }),
+    elapsed: ((Date.now() - startedAt) / 1000).toFixed(1) },
 });
 } catch (err) {
-  console.error(`❌ Seed curated lists failed:`, err.message);
+  console.error('Curated-list maintenance failed in %s (%s)', phase, err.code ?? err.name);
   try {
-    if (run) await finishRun(sql, run.id, { error_message: err.message });
+    if (run) await finishRun(sql, run.id, { error_message: err.message, metadata: runMetadata });
   } catch (logError) {
     console.error(`❌ Could not record curated-list failure: ${logError.message}`);
   }

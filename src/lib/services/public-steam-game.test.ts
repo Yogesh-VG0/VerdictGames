@@ -22,11 +22,20 @@ vi.mock('@/lib/supabase/public', () => ({
 
 describe('public Steam supplements', () => {
   beforeEach(() => {
-    fixture.row = { ...fixture.row, title: 'Fixture Game', is_adult: false };
+    fixture.row = { ...fixture.row, title: 'Fixture Game', steam_app_id: 123, is_adult: false };
   });
 
   it('preserves Steam data for a mainstream game with ordinary warnings', async () => {
     await expect(loadPublicSteamGame('fixture')).resolves.toMatchObject({ steam_app_id: 123 });
+  });
+
+  it.each([
+    ['metro-exodus-enhanced-edition', 412020],
+    ['nierautomata-game-of-the-yorha-edition', 524220],
+    ['destiny-2-shadowkeep', 1085660],
+  ])('does not serve base app supplements for %s', async (slug, appId) => {
+    fixture.row = { ...fixture.row, steam_app_id: appId };
+    await expect(loadPublicSteamGame(slug)).resolves.toMatchObject({ steam_app_id: null });
   });
 
   it('rejects withdrawn source rows and reviewed adult-only identities before returning Steam data', async () => {

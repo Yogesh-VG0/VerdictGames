@@ -20,7 +20,7 @@ export function observedSteamPlayers(payload) {
   return result === 1 && Number.isInteger(count) && count >= 0 && count <= 2_147_483_647 ? count : null;
 }
 
-export function selectSteamPriority(rows, now = Date.now()) {
+export function selectSteamPriority(rows, now = Date.now(), { hourly = false } = {}) {
   const eligible = [];
   const appIds = new Set();
   for (const row of rows) {
@@ -28,8 +28,9 @@ export function selectSteamPriority(rows, now = Date.now()) {
     appIds.add(row.steam_app_id);
     eligible.push(row);
   }
-  const anchors = eligible.slice(0, ANCHOR_LIMIT);
-  const remaining = eligible.slice(ANCHOR_LIMIT);
+  const due = row => !hourly || isSteamObservationDue(row, now);
+  const anchors = eligible.slice(0, ANCHOR_LIMIT).filter(due);
+  const remaining = eligible.slice(ANCHOR_LIMIT).filter(due);
   const stale = remaining.map((row, rank) => ({ row, rank,
     observed: Date.parse(row.players_updated_at ?? '') || 0 }))
     .filter(({ observed }) => observed <= now - PRIORITY_REFRESH_AGE_MS)
@@ -46,22 +47,33 @@ export function isSteamObservationDue(row, now = Date.now()) {
   return !Number.isFinite(observed) || observed > now || now - observed >= interval;
 }
 
+export function withSteamObservationWriter(sql, enabled, write) {
+  if (!enabled) return write(sql);
+  return sql.begin(async tx => {
+    // Transaction poolers can reuse a backend with a different startup label.
+    // Mark only the actual Steam write on the connection that runs its trigger.
+    await tx`SELECT set_config('application_name', 'verdict-steam-observation-writer', true)`;
+    return write(tx);
+  });
+}
+
 export async function applySteamObservations(sql, updates, timestamp) {
   if (updates.length > PRIORITY_LIMIT + ROTATION_LIMIT || !Number.isFinite(Date.parse(timestamp))) {
     throw new RangeError("Invalid Steam observation batch.");
   }
   if (!updates.length) return [];
   const ids = new Set();
-  for (const { id, players } of updates) {
-    if (!id || ids.has(id) || !Number.isInteger(players) || players < 0 || players > 2_147_483_647) {
+  for (const { id, appId, players } of updates) {
+    if (!id || ids.has(id) || !Number.isSafeInteger(appId) || appId <= 0 ||
+        !Number.isInteger(players) || players < 0 || players > 2_147_483_647) {
       throw new TypeError("Invalid Steam observation.");
     }
     ids.add(id);
   }
   return await sql`
     WITH incoming AS (
-      SELECT id::uuid, count::integer FROM
-        (VALUES ${sql(updates.map(({ id, players }) => [id, players]))}) AS batch(id, count)
+      SELECT id::uuid, app_id::bigint, count::integer FROM
+        (VALUES ${sql(updates.map(({ id, appId, players }) => [id, appId, players]))}) AS batch(id, app_id, count)
     )
     UPDATE public.games AS g
     SET current_players = incoming.count,
@@ -75,7 +87,8 @@ export async function applySteamObservations(sql, updates, timestamp) {
           ORDER BY snap.recorded_at DESC LIMIT 1
         ), 0) ELSE 0 END
     FROM incoming
-    WHERE g.id = incoming.id AND concat(g.slug, ':', g.steam_app_id) <> ALL(${legacySharedSteamKeys}::text[])
+    WHERE g.id = incoming.id AND g.steam_app_id = incoming.app_id
+      AND concat(g.slug, ':', g.steam_app_id) <> ALL(${legacySharedSteamKeys}::text[])
       AND (g.players_updated_at IS NULL OR g.players_updated_at < ${timestamp}::timestamptz)
     RETURNING g.id, g.current_players
   `;
@@ -123,7 +136,26 @@ export async function readSteamPlayerBatch(sql, { playersOnly = false, now = Dat
 
 export async function readLegacySteamPlayerBatch(sql, options = {}) {
   const limit = legacySteamRotationLimit(options);
-  const priorityPool = await sql`
+  const now = options.now ?? Date.now();
+  const hourly = options.playersOnly === true && limit === ROTATION_LIMIT;
+  const priorityPool = hourly ? await sql`
+    WITH eligible AS MATERIALIZED (
+      SELECT id, title, steam_app_id, current_players, players_updated_at FROM public.games
+      WHERE steam_app_id > 0 AND is_adult IS NOT TRUE
+        AND concat(slug, ':', steam_app_id) <> ALL(${legacySharedSteamKeys}::text[])
+        AND (trending = TRUE OR is_featured_manual = TRUE OR current_players >= 1000)
+    ), anchors AS MATERIALIZED (
+      SELECT * FROM eligible ORDER BY current_players DESC NULLS LAST, id LIMIT ${ANCHOR_LIMIT}
+    ), oldest AS (
+      SELECT * FROM eligible WHERE id NOT IN (SELECT id FROM anchors)
+      ORDER BY players_updated_at ASC NULLS FIRST, id LIMIT ${PRIORITY_POOL_LIMIT}
+    )
+    SELECT * FROM (
+      SELECT 0 AS cohort, * FROM anchors UNION ALL SELECT 1 AS cohort, * FROM oldest
+    ) AS candidates
+    ORDER BY cohort, CASE WHEN cohort = 0 THEN current_players END DESC NULLS LAST,
+      CASE WHEN cohort = 1 THEN players_updated_at END ASC NULLS FIRST, id
+  ` : await sql`
     SELECT id, title, steam_app_id, current_players, players_updated_at FROM public.games
     WHERE steam_app_id > 0 AND concat(slug, ':', steam_app_id) <> ALL(${legacySharedSteamKeys}::text[])
       AND (trending IS TRUE OR is_featured_manual IS TRUE OR current_players >= 1000)
@@ -132,7 +164,7 @@ export async function readLegacySteamPlayerBatch(sql, options = {}) {
   `;
   // The normal writer and adaptive writer share the priority rotation. Keep
   // the observed contender set and request count of a short recovery slot.
-  const priority = limit === ROTATION_LIMIT ? selectSteamPriority(priorityPool, options.now) : priorityPool;
+  const priority = limit === ROTATION_LIMIT ? selectSteamPriority(priorityPool, now, { hourly }) : priorityPool;
   const [lastRun] = await sql`
     SELECT metadata->>'player_cursor' AS cursor FROM public.scheduler_runs
     WHERE job_name IN ('refresh-trending', 'refresh-player-counts') AND metadata ? 'player_cursor'
@@ -140,19 +172,35 @@ export async function readLegacySteamPlayerBatch(sql, options = {}) {
   `;
   const cursor = lastRun?.cursor ?? EMPTY_CURSOR;
   const priorityIds = priority.map(row => row.id);
+  const scanLimit = hourly ? limit * 2 : limit;
   const rotating = await sql`
-    SELECT id, title, steam_app_id FROM public.games
+    SELECT id, title, steam_app_id, players_updated_at, current_players FROM public.games
     WHERE steam_app_id > 0 AND concat(slug, ':', steam_app_id) <> ALL(${legacySharedSteamKeys}::text[]) AND id > ${cursor}::uuid AND id <> ALL(${priorityIds}::uuid[])
-    ORDER BY id LIMIT ${limit}
+    ORDER BY id LIMIT ${scanLimit}
   `;
-  const remaining = limit - rotating.length;
+  const remaining = scanLimit - rotating.length;
   const wrapped = remaining > 0 && cursor !== EMPTY_CURSOR ? await sql`
-    SELECT id, title, steam_app_id FROM public.games
+    SELECT id, title, steam_app_id, players_updated_at, current_players FROM public.games
     WHERE steam_app_id > 0 AND concat(slug, ':', steam_app_id) <> ALL(${legacySharedSteamKeys}::text[]) AND id <= ${cursor}::uuid AND id <> ALL(${priorityIds}::uuid[])
     ORDER BY id LIMIT ${remaining}
   ` : [];
+  const dueRotation = [];
+  const requestedAppIds = new Set(priority.map(row => row.steam_app_id));
+  let nextCursor = cursor;
+  let deferred = 0;
+  for (const row of [...rotating, ...wrapped]) {
+    nextCursor = row.id;
+    if (hourly && (!isSteamObservationDue(row, now) || requestedAppIds.has(row.steam_app_id))) {
+      deferred++;
+      continue;
+    }
+    dueRotation.push(row);
+    requestedAppIds.add(row.steam_app_id);
+    if (dueRotation.length === limit) break;
+  }
   return {
-    rows: [...priority, ...rotating, ...wrapped],
-    cursor: wrapped.at(-1)?.id ?? rotating.at(-1)?.id ?? cursor,
+    rows: [...priority, ...dueRotation],
+    ...(hourly && { deferred }),
+    cursor: nextCursor,
   };
 }

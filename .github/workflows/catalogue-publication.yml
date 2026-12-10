@@ -7,10 +7,10 @@ on:
         description: Already claimed UTC slot for the exclusive D1 player writer
         type: string
         default: ''
-      bootstrap_only:
-        description: Limit a slot with failed maintenance to the first scoped renewal
-        type: boolean
-        default: false
+      renewal_slot:
+        description: Limit an owned slot with failed maintenance to protected renewal
+        type: string
+        default: ''
       discovery_slot:
         description: Successful trusted hosted discovery slot
         type: boolean
@@ -64,7 +64,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
           cache: npm
@@ -79,6 +79,7 @@ jobs:
                 github.workflow == 'Scheduled maintenance' && github.event.inputs.mode == 'external_cron' && 'apply' ||
                 github.event.inputs.mode }}
           AUTOMATIC_SLOT: ${{ inputs.player_slot }}
+          CATALOGUE_PUBLICATION_SLOT: ${{ github.event.inputs.scheduled_slot_utc }}
           CATALOGUE_EXTERNAL_CRON_ACTOR_ID: ${{ vars.CATALOGUE_EXTERNAL_CRON_ACTOR_ID }}
           CATALOGUE_EDGE_PLAYER_FENCE: ${{ inputs.player_slot != '' && secrets.CATALOGUE_EDGE_PLAYER_FENCE || '' }}
           CATALOGUE_PUBLISHER_STAGED_RELEASE: ${{ github.event.inputs.staged_release }}
@@ -86,7 +87,7 @@ jobs:
           CATALOGUE_PUBLISHER_PRESENTATION_SLUG: ${{ github.event.inputs.presentation_slug }}
           CATALOGUE_AUTO_RENEWAL: ${{ vars.CATALOGUE_AUTO_RENEWAL }}
           CATALOGUE_BOOTSTRAP_RENEWAL: ${{ vars.CATALOGUE_BOOTSTRAP_RENEWAL }}
-          CATALOGUE_BOOTSTRAP_ONLY: ${{ inputs.bootstrap_only }}
+          CATALOGUE_RENEWAL_SLOT: ${{ inputs.renewal_slot }}
           CATALOGUE_HOSTED_BROWSE_ENABLED: ${{ vars.CATALOGUE_HOSTED_BROWSE_ENABLED }}
           CATALOGUE_HOSTED_EXTRA_BROWSE_ENABLED: ${{ vars.CATALOGUE_HOSTED_EXTRA_BROWSE_ENABLED }}
           CATALOGUE_BROWSE_ORDER_KEY: ${{ inputs.player_slot == '' && (github.event.inputs.mode == 'verify-extra-browse' || (vars.CATALOGUE_HOSTED_EXTRA_BROWSE_ENABLED == 'true' && (github.event.inputs.mode == 'external_cron' || github.event.inputs.mode == 'publish-browse' || github.event.inputs.mode == 'prepare-discovery' || github.event.inputs.mode == 'apply'))) && secrets.CATALOGUE_BROWSE_ORDER_KEY || '' }}
@@ -94,16 +95,22 @@ jobs:
           CATALOGUE_HOSTED_STATIC_UPDATES: ${{ vars.CATALOGUE_HOSTED_STATIC_UPDATES }}
           CATALOGUE_HOSTED_METADATA_UPDATES: ${{ vars.CATALOGUE_HOSTED_METADATA_UPDATES }}
           CATALOGUE_HOSTED_STEAM_AGGREGATES: ${{ vars.CATALOGUE_HOSTED_STEAM_AGGREGATES }}
+          CATALOGUE_HOSTED_STEAM_METADATA_PAIRS: ${{ vars.CATALOGUE_HOSTED_STEAM_METADATA_PAIRS }}
+          CATALOGUE_HOSTED_PROJECTION_PRECHECK_ENABLED: ${{ vars.CATALOGUE_HOSTED_PROJECTION_PRECHECK_ENABLED }}
+          CATALOGUE_PLAYER_MIRROR_ENABLED: ${{ vars.CATALOGUE_PLAYER_MIRROR_ENABLED }}
           CATALOGUE_HOSTED_RELEASE_CORRECTIONS: ${{ vars.CATALOGUE_HOSTED_RELEASE_CORRECTIONS }}
           CATALOGUE_DISCOVERY_SLOT: ${{ inputs.discovery_slot }}
           CATALOGUE_HOSTED_DISCOVERY_WRITES: ${{ vars.CATALOGUE_HOSTED_DISCOVERY_WRITES }}
           CATALOGUE_DISCOVERY_SOURCE_CONTROLS_SHA256: ${{ vars.CATALOGUE_DISCOVERY_SOURCE_CONTROLS_SHA256 }}
+          CATALOGUE_IGDB_DISCOVERY_OPERATOR_SHA256: ${{ vars.CATALOGUE_IGDB_DISCOVERY_OPERATOR_SHA256 }}
           CATALOGUE_DISCOVERY_BROWSER_KEY: ${{ (github.event.inputs.mode == 'verify-discovery' || github.event.inputs.mode == 'prepare-discovery' || (github.event.inputs.mode == 'apply' && (github.event.inputs.portrait_slug || github.event.inputs.presentation_slug)) || inputs.discovery_slot || (vars.CATALOGUE_HOSTED_METADATA_UPDATES == 'true' && inputs.player_slot == '' && (github.event.inputs.mode == 'external_cron' || github.event.inputs.mode == 'verify-static-provider'))) && vars.CATALOGUE_DISCOVERY_BROWSER_KEY || '' }}
           CATALOGUE_DISCOVERY_SOURCE_URL: ${{ (github.event.inputs.mode == 'verify-discovery' || (inputs.player_slot == '' && vars.CATALOGUE_HOSTED_DISCOVERY_WRITES == 'true' && (github.event.inputs.mode == 'external_cron' || github.event.inputs.mode == 'apply' || github.event.inputs.mode == 'prepare-discovery')) || (vars.CATALOGUE_HOSTED_METADATA_UPDATES == 'true' && inputs.player_slot == '' && (github.event.inputs.mode == 'external_cron' || github.event.inputs.mode == 'verify-static-provider' || github.event.inputs.mode == 'apply'))) && secrets.SUPABASE_DB_URL || '' }}
           CATALOGUE_HOSTED_IGDB_ROTATION_ENABLED: ${{ vars.CATALOGUE_HOSTED_IGDB_ROTATION_ENABLED }}
           CATALOGUE_BOOTSTRAP_RENEWAL_INTENT: ${{ secrets.CATALOGUE_BOOTSTRAP_RENEWAL_INTENT }}
           CATALOGUE_PROVIDER_STATIC_INTENT: ${{ (github.event.inputs.mode == 'verify-provider-generation' || github.event.inputs.mode == 'publish-provider-generation') && secrets.CATALOGUE_PROVIDER_STATIC_INTENT || '' }}
           CATALOGUE_PUBLISHER_CONFIG: ${{ secrets.CATALOGUE_PUBLISHER_CONFIG }}
+          CATALOGUE_PUBLICATION_PROJECTION_ORIGIN: ${{ vars.CATALOGUE_PUBLICATION_PROJECTION_ORIGIN }}
+          CATALOGUE_PUBLICATION_PROJECTION_PROOF: ${{ inputs.player_slot == '' && (github.event.inputs.mode == 'apply' || github.event.inputs.mode == 'external_cron') && secrets.CATALOGUE_PUBLICATION_PROJECTION_PROOF || '' }}
           CATALOGUE_PUBLISHER_SIGNING_KEY: ${{ secrets.CATALOGUE_PUBLISHER_SIGNING_KEY }}
           CATALOGUE_PUBLISHER_CF_READ_TOKEN: ${{ secrets.CATALOGUE_PUBLISHER_CF_READ_TOKEN }}
           CATALOGUE_PUBLISHER_D1_WRITE_TOKEN: ${{ (github.event.inputs.mode == 'apply' || github.event.inputs.mode == 'external_cron' || github.event.inputs.mode == 'publish-browse' || github.event.inputs.mode == 'publish-providers' || github.event.inputs.mode == 'publish-provider-generation' || github.event.inputs.mode == 'prepare-discovery' || (github.actor_id == '175027490' && github.event.inputs.mode == 'accept-static-checkpoint')) && secrets.CATALOGUE_PUBLISHER_D1_WRITE_TOKEN || '' }}

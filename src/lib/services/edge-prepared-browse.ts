@@ -1,7 +1,8 @@
 import type { SearchGamesState } from "@/lib/search";
 import type { Game, PaginatedResponse } from "@/lib/types";
 import type { GameRow } from "@/lib/supabase/types";
-import { createHybridCatalogueClient, createHybridCompareClient, createHybridPlayerClient } from "./hybrid-catalogue-client";
+import { timingSafeEqual } from 'node:crypto';
+import { createHybridCatalogueClient, createHybridCompareClient, createHybridPlayerClient, createHybridPublicationClient } from "./hybrid-catalogue-client";
 import { steamReviewSummaryForApp } from '@/lib/external/steam-review-summary.mjs';
 import { isLegacySharedSteamListing } from '@/lib/utils/steam-identity.mjs';
 import { isSteamPortraitArtwork, needsProviderPortrait } from '@/lib/utils/artwork-policy.mjs';
@@ -10,13 +11,39 @@ import { hasConflictingIgdbIdentity } from '@/lib/utils/reviewed-game-metadata.m
 const initialSorts = new Set(['relevance', 'recently-added']);
 const rollingSorts = new Set(['newest', 'top-rated']);
 type PublishedIgdb = { id: number; rating: number; observedAt: number };
-type Identity = Pick<Game, 'id' | 'slug'> & { publishedIgdb?: PublishedIgdb };
+type PublishedSteamCover = { id: number; value: string; observedAt: number };
+export type PublishedBrowseIdentity = Pick<Game, 'id' | 'slug'> & {
+  publishedIgdb?: PublishedIgdb;
+  publishedCover?: PublishedSteamCover;
+};
 type RatingSource = Pick<GameRow, 'igdb_id' | 'igdb_rating' | 'critic_score' | 'score_source' | 'rawg_metacritic' | 'last_enriched_at'> &
   Partial<Pick<GameRow, 'steam_app_id' | 'rawg_id'>>;
 type MetadataSource = Pick<GameRow, 'rawg_id' | 'header_image' | 'description' | 'igdb_summary' | 'wikipedia_excerpt' | 'screenshots'> &
   Partial<Pick<GameRow, 'steam_app_id' | 'last_enriched_at' | 'cover_image' | 'is_featured_manual'>>;
 const uuid = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
 const slug = /^[a-z0-9-]{1,100}$/i;
+const canonicalSlug = /^[a-z0-9-]{1,100}$/;
+
+export type PublicationProjection = { candidate: string; active: string; successor: string; certificate: string;
+  pair?: { slugs: [string, string]; ids: [string, string] } };
+export function readPublicationProjection(headers: Headers): PublicationProjection | null {
+  const requested = headers.get('x-verdict-publication-projection');
+  if (!requested) return null;
+  const proof = process.env.VERDICT_EDGE_PUBLICATION_PROOF ?? '';
+  const authorization = headers.get('authorization') ?? '';
+  const [candidate, active, successor, certificate, ...pair] = requested.split('.');
+  const digest = /^[a-f0-9]{64}$/;
+  const [first, firstId, second, secondId] = pair;
+  if (headers.has('origin') || (pair.length !== 0 && (pair.length !== 4 || !(first < second) ||
+        !canonicalSlug.test(first) || !canonicalSlug.test(second) || !uuid.test(firstId) || !uuid.test(secondId) || firstId === secondId)) ||
+      ![candidate, active, successor, certificate, proof].every(value => digest.test(value ?? '')) ||
+      ![active, successor].includes(certificate) || !/^Bearer [a-f0-9]{64}$/.test(authorization) ||
+      !timingSafeEqual(Buffer.from(authorization), Buffer.from('Bearer ' + proof))) {
+    throw new Error('Invalid publication projection request');
+  }
+  return { candidate, active, successor, certificate,
+    ...(pair.length ? { pair: { slugs: [first, second], ids: [firstId, secondId] } } : {}) };
+}
 
 function readPublishedIgdb(value: unknown) {
   if (typeof value !== 'object' || !value) return null;
@@ -37,6 +64,23 @@ export function applyPublishedIgdb<T extends RatingSource>(row: T, evidence?: Pu
   return evidence && acceptsPublishedIgdb(row) && row.igdb_id === evidence.id &&
     Date.parse(row.last_enriched_at ?? '') < evidence.observedAt
     ? { ...row, igdb_rating: evidence.rating, critic_score: evidence.rating } : row;
+}
+
+function readPublishedSteamCover(evidence: unknown, now = Date.now()): PublishedSteamCover | null {
+  if (!evidence || typeof evidence !== 'object') return null;
+  const { id, value, observedAt } = evidence as Record<string, unknown>;
+  return typeof id === 'number' && Number.isSafeInteger(id) && id > 0 &&
+    typeof value === 'string' && value.length <= 512 && isSteamPortraitArtwork(value, id) &&
+    typeof observedAt === 'number' && Number.isSafeInteger(observedAt) && observedAt > 0 && observedAt <= now
+    ? { id, value, observedAt } : null;
+}
+
+export function applyPublishedSteamCover<T extends Pick<MetadataSource, 'steam_app_id' | 'last_enriched_at' | 'cover_image' | 'is_featured_manual'>>(
+  row: T, cover?: PublishedSteamCover | null,
+): T {
+  return cover && cover.id === row.steam_app_id && !(Date.parse(row.last_enriched_at ?? '') >= cover.observedAt) &&
+    !row.is_featured_manual && needsProviderPortrait(row.cover_image, row.steam_app_id)
+    ? { ...row, cover_image: cover.value } : row;
 }
 
 export function canRefreshPublishedMetadata(row: MetadataSource) {
@@ -73,15 +117,10 @@ export function applyPublishedMetadata<T extends MetadataSource>(row: T, evidenc
   const description = value('description');
   const screenshots = value('screenshots');
   const steam = fields.steam_review_summary;
-  const cover = fields.cover_image;
+  const cover = readPublishedSteamCover(fields.cover_image, now);
   const summary = steam?.id === row.steam_app_id
     ? steamReviewSummaryForApp(steam?.value, row.steam_app_id, now) : null;
   const patch = {
-    ...(cover && cover.id === row.steam_app_id && typeof cover.observedAt === 'number' &&
-      Number.isSafeInteger(cover.observedAt) && cover.observedAt > 0 && cover.observedAt <= now &&
-      !(Date.parse(row.last_enriched_at ?? '') >= cover.observedAt) && !row.is_featured_manual &&
-      needsProviderPortrait(row.cover_image, row.steam_app_id) && isSteamPortraitArtwork(cover.value, row.steam_app_id) &&
-      { cover_image: cover.value }),
     ...(!row.header_image && isPublishedProviderImage(header) && { header_image: header }),
     ...(!hasOverview(row) && typeof description === 'string' && description.length >= 40 &&
       description.length <= 8000 && !/[<>]/.test(description) && { description }),
@@ -90,12 +129,17 @@ export function applyPublishedMetadata<T extends MetadataSource>(row: T, evidenc
     ...(summary && steam.observedAt === summary.observedAt &&
       !(Date.parse(row.last_enriched_at ?? '') >= summary.observedAt) && { steam_review_summary: summary }),
   };
-  return Object.keys(patch).length ? { ...row, ...patch } : row;
+  return applyPublishedSteamCover(Object.keys(patch).length ? { ...row, ...patch } : row, cover);
 }
 
-export async function readPublishedGameFields<T extends RatingSource & MetadataSource & Pick<GameRow, 'id' | 'slug'>>(row: T): Promise<T> {
-  if (!canRefreshPublishedGameFields(row)) return row;
-  const proof = await readPreparedComparison(row.slug, row.slug);
+export async function readPublishedGameFields<T extends RatingSource & MetadataSource & Pick<GameRow, 'id' | 'slug'>>(
+  row: T, publication?: PublicationProjection | null,
+): Promise<T> {
+  if (!publication && !canRefreshPublishedGameFields(row)) return row;
+  const proof = await readPreparedComparison(row.slug, row.slug, publication);
+  if (publication && (!proof || proof.ids[0] !== row.id || Date.now() >= proof.expiresAt)) {
+    throw new Error('Reserved publication detail projection is unavailable');
+  }
   if (!proof || proof.ids[0] !== row.id || Date.now() >= proof.expiresAt) return row;
   const rated = applyPublishedIgdb(row, proof.ratings[0]);
   return applyPublishedMetadata(rated, proof.metadata[0]);
@@ -143,17 +187,29 @@ export async function readLatestPlayerActivity(game: Pick<Game, 'id' | 'slug' | 
   }
 }
 
-export async function readPreparedComparison(g1: string, g2: string) {
+export async function readPreparedComparison(g1: string, g2: string, publication?: PublicationProjection | null) {
   if (!usesIndexedCatalogue()) return null;
   try {
     const configured = configuration();
     if (!configured) return null;
-    const result = await createHybridCompareClient(configured.origin, configured.key)(g1, g2);
-    if (result.status !== 200 || !result.browseLease) return null;
+    const pair = publication?.pair;
+    const [first, second] = pair?.slugs ?? [g1, g2];
+    if (publication && (pair ? (g1 === g2 ? !pair.slugs.includes(g1) : first !== g1 || second !== g2) : g1 !== g2)) return null;
+    const result = publication
+      ? await createHybridPublicationClient(configured.origin, process.env.VERDICT_EDGE_PUBLICATION_PROOF ?? '')(first, {
+        candidate: publication.candidate, active: publication.active, successor: publication.successor, certificate: publication.certificate,
+        ...(pair && { peer: second, ids: pair.ids.join(',') }),
+      })
+      : await createHybridCompareClient(configured.origin, configured.key)(g1, g2);
+    if (result.status !== 200 || !result.browseLease ||
+        (publication && result.browseLease.certificate !== publication.certificate)) return null;
     const json = JSON.parse(new TextDecoder().decode(result.body));
-    const { game1, game2 } = json?.data ?? {};
-    if (json?.success !== true || game1?.slug !== g1 || game2?.slug !== g2 || !uuid.test(game1.id ?? '') || !uuid.test(game2.id ?? '')) return null;
-    return { ids: [game1.id, game2.id] as [string, string], expiresAt: result.browseLease.expiresAt,
+    const { game1: left, game2: right } = json?.data ?? {};
+    if (json?.success !== true || left?.slug !== first || right?.slug !== second || !uuid.test(left.id ?? '') ||
+        !uuid.test(right.id ?? '') || (pair && (left.id !== pair.ids[0] || right.id !== pair.ids[1]))) return null;
+    const [game1, game2] = g1 === g2 ? (g1 === first ? [left, left] : [right, right]) : [left, right];
+    return { ids: [game1.id, game2.id] as [string, string], certificate: result.browseLease.certificate,
+      expiresAt: result.browseLease.expiresAt,
       ratings: [readPublishedIgdb(game1.publishedIgdb), readPublishedIgdb(game2.publishedIgdb)],
       metadata: [game1.publishedMetadata as unknown, game2.publishedMetadata as unknown] };
   } catch {
@@ -179,7 +235,7 @@ function hasLookupFilters(state: SearchGamesState) {
   return Boolean(state.query || state.genre || state.year || state.platform !== 'All' || state.monetization !== 'All');
 }
 
-export async function readEdgePreparedBrowse(state: SearchGamesState): Promise<(PaginatedResponse<Identity> & { expiresAt: number }) | null> {
+export async function readEdgePreparedBrowse(state: SearchGamesState): Promise<(PaginatedResponse<PublishedBrowseIdentity> & { expiresAt: number }) | null> {
   if (!usesEdgePreparedBrowse(state)) return null;
   try {
     const configured = configuration();
@@ -199,11 +255,12 @@ export async function readEdgePreparedBrowse(state: SearchGamesState): Promise<(
     const offset = (state.page - 1) * data.pageSize;
     if (data.items.length !== Math.max(0, Math.min(data.pageSize, data.total - offset)) ||
       data.hasMore !== (offset + data.items.length < data.total) ||
-      !data.items.every((item: Identity) => item && typeof item.id === 'string' && uuid.test(item.id) &&
+      !data.items.every((item: PublishedBrowseIdentity) => item && typeof item.id === 'string' && uuid.test(item.id) &&
         typeof item.slug === 'string' && slug.test(item.slug))) return null;
-    const items: Identity[] = data.items.map(({ id, slug, publishedIgdb }: Identity) => {
+    const items: PublishedBrowseIdentity[] = data.items.map(({ id, slug, publishedIgdb, publishedCover }: PublishedBrowseIdentity) => {
       const evidence = readPublishedIgdb(publishedIgdb);
-      return { id, slug, ...(evidence && { publishedIgdb: evidence }) };
+      const cover = response.browseLease && readPublishedSteamCover(publishedCover);
+      return { id, slug, ...(evidence && { publishedIgdb: evidence }), ...(cover && { publishedCover: cover }) };
     });
     if (new Set(items.map(({ id }) => id)).size !== items.length) return null;
     return { items, expiresAt, page: data.page, pageSize: data.pageSize, total: data.total,

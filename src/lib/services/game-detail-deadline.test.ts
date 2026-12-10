@@ -2,6 +2,9 @@ import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
+const { readActivity } = vi.hoisted(() => ({ readActivity: vi.fn() }));
+vi.mock('./homepage', () => ({ HOMEPAGE_REVALIDATE_SECONDS: 300, readSharedActivityCandidates: readActivity }));
+
 const require = createRequire(import.meta.url);
 require('next/dist/server/node-environment');
 const { workAsyncStorage } = require('next/dist/server/app-render/work-async-storage.external');
@@ -9,7 +12,8 @@ let getDetail: typeof import('@/app/api/games/[slug]/route').GET;
 let NextRequest: typeof import('next/server').NextRequest;
 
 const [fixture] = JSON.parse(readFileSync(new URL('../../../scripts/fixtures/public-games.json', import.meta.url), 'utf8'));
-const game = { ...fixture, id: 'c241eb7d-a5d5-4f7b-bd61-07c9123aea94' };
+const game = { ...fixture, id: 'c241eb7d-a5d5-4f7b-bd61-07c9123aea94',
+  current_players: 20, trending: false, is_trending_manual: false, momentum: 0 };
 const start = Date.UTC(2026, 10, 24);
 const fixtureOrigin = 'http://127.0.0.1:1';
 const entries = new Map<string, { value: unknown; isStale: boolean }>();
@@ -78,6 +82,7 @@ describe('game-detail slug deadline with the installed SDK and Next cache', () =
 
   beforeEach(() => {
     entries.clear();
+    readActivity.mockReset();
     vi.useFakeTimers({ now: start });
     vi.stubEnv('NEXT_PUBLIC_SUPABASE_URL', fixtureOrigin);
     vi.stubEnv('NEXT_PUBLIC_SUPABASE_ANON_KEY', 'isolated-public-fixture');
@@ -140,6 +145,45 @@ describe('game-detail slug deadline with the installed SDK and Next cache', () =
     expect((await request()).response.status).toBe(200);
     expect(projection).toHaveBeenCalledOnce();
     expect(projection.mock.calls[0][1]?.cache).toBe('no-store');
+  });
+
+  it('returns the newer shared Steam observation for an active game with a short public cache', async () => {
+    const attempts = useTransport({ after: 10, rows: [{ ...game, current_players: 2480 }] });
+    const observedAt = new Date(start - 60_000).toISOString();
+    readActivity.mockResolvedValue([{ ...game, current_players: 3000, players_updated_at: observedAt }]);
+    const pending = request();
+    await vi.advanceTimersByTimeAsync(10);
+    const { response } = await pending;
+    expect(response.status).toBe(200);
+    expect(response.headers.get('cache-control')).toBe('s-maxage=60');
+    expect(await response.json()).toMatchObject({ success: true,
+      data: { currentPlayers: 3000, playersUpdatedAt: observedAt } });
+    expect(attempts).toHaveLength(1);
+    expect(readActivity).toHaveBeenCalledOnce();
+  });
+
+  it('starts certified metadata and Steam activity reads concurrently after the same stored identity', async () => {
+    const provider = 'https://fixture.index.workers.dev';
+    vi.stubEnv('VERDICT_EDGE_INDEXED_LOOKUPS_ENABLED', 'true');
+    vi.stubEnv('VERDICT_EDGE_PLAYER_ACTIVITY_ENABLED', 'true');
+    vi.stubEnv('VERDICT_EDGE_BROWSE_ORIGIN', provider);
+    vi.stubEnv('VERDICT_EDGE_BROWSE_KEY', 'f'.repeat(64));
+    const attempts = useTransport({ after: 10, rows: [{ ...game, steam_app_id: 1145360 }] });
+    const fixtureFetch = fetch;
+    const pendingEdge = new Map<string, (response: Response) => void>();
+    vi.stubGlobal('fetch', (input: string | URL | Request, options?: RequestInit) => {
+      const url = new URL(String(input));
+      if (url.origin !== provider) return fixtureFetch(input, options);
+      return new Promise<Response>(resolve => pendingEdge.set(url.pathname, resolve));
+    });
+
+    const pending = request();
+    await vi.waitFor(() => expect([...pendingEdge.keys()].sort()).toEqual(['/api/internal/activity', '/api/internal/compare']));
+    expect(attempts).toHaveLength(1);
+    for (const resolve of pendingEdge.values()) resolve(Response.json(null, { status: 503 }));
+    const { response } = await pending;
+    expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject({ success: true, data: { steamAppId: 1145360 } });
   });
 
   it('can recover from an early retryable response within five seconds', async () => {

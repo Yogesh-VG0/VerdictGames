@@ -39,7 +39,9 @@ try {
   console.log("RAWG health check passed.");
   setOutput("run_job", "true");
 } catch (error) {
-  const independentDiscovery = ['discover-standard', 'discover-deep'].includes(job)
+  const independentStorefront = job === 'refresh-upcoming-snapshot' &&
+    process.env.CATALOGUE_HOSTED_DISCOVERY_IGDB_STOREFRONT === 'true';
+  const independentDiscovery = (['discover-standard', 'discover-deep'].includes(job) || independentStorefront)
     && process.env.TWITCH_CLIENT_ID && process.env.TWITCH_CLIENT_SECRET;
   if (independentDiscovery) {
     // The worker owns the single persisted run and repeated-outage alert.

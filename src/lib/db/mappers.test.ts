@@ -12,6 +12,66 @@ import { isLegacySharedSteamListing } from '../utils/steam-identity.mjs';
 it('fences the unavailable Lunistice Steam mapping while leaving the verified app eligible', () => {
   expect(isLegacySharedSteamListing('lunistice', 1327120)).toBe(true);
   expect(isLegacySharedSteamListing('lunistice', 1701800)).toBe(false);
+  expect(isLegacySharedSteamListing('aphelion', 1308630)).toBe(true);
+  expect(isLegacySharedSteamListing('aphelion', 1966410)).toBe(false);
+  expect(isLegacySharedSteamListing('skull-and-bones', 370010)).toBe(true);
+  expect(isLegacySharedSteamListing('skull-and-bones', 2853730)).toBe(false);
+});
+
+it.each([
+  ['marble-madness', 2963370],
+  ['ninja', 2488180],
+])('removes unrelated Steam attribution for %s', (slug, appId) => {
+  const game = mapGameRow(makeGameRow({ slug, steam_app_id: appId, steam_total_count: 2, current_players: 12 }));
+  expect(game.steamAppId).toBeUndefined();
+  expect(game.steamReviewCount).toBeUndefined();
+  expect(game.currentPlayers).toBeUndefined();
+});
+
+it.each([
+  ['deus-ex-human-revolution', 'deus-ex-human-revolution-directors-cut', 238010],
+  ['castlevania-lords-of-shadow', 'castlevania-lords-of-shadow-ultimate-edition', 234080],
+  ['batman-arkham-city', 'batman-arkham-city-game-of-the-year-edition', 200260],
+  ['destiny-2-shadowkeep', 'destiny-2', 1085660],
+  ['halo-combat-evolved', 'halo-combat-evolved-anniversary', 1064221],
+  ['marvels-spider-man', 'marvels-spider-man-remastered', 1817070],
+  ['ghost-of-tsushima', 'ghost-of-tsushima-directors-cut', 2215430],
+  ['control', 'control-ultimate-edition', 870780],
+])('attributes Steam reviews and activity to the exact edition of %s', (base, edition, appId) => {
+  const row = makeGameRow({
+    slug: base, steam_app_id: appId, steam_url: `https://store.steampowered.com/app/${appId}/`,
+    steam_total_count: 300, current_players: 12, players_updated_at: '2026-12-08T00:00:00Z',
+  });
+  const mismatched = mapGameRow(row);
+  expect(mismatched.steamAppId).toBeUndefined();
+  expect(mismatched.steamUrl).toBeUndefined();
+  expect(mismatched.steamReviewCount).toBeUndefined();
+  expect(mismatched.currentPlayers).toBeUndefined();
+  expect(mismatched.playersUpdatedAt).toBeUndefined();
+  expect(mapGameRow({ ...row, slug: edition })).toMatchObject({
+    steamAppId: appId, steamUrl: row.steam_url, steamReviewCount: 300, currentPlayers: 12,
+    playersUpdatedAt: row.players_updated_at,
+  });
+});
+
+it.each([
+  ['metro-exodus-enhanced-edition', 'metro-exodus', 412020],
+  ['nierautomata-game-of-the-yorha-edition', 'nierautomata', 524220],
+])('keeps the shared Steam offer for %s while isolating base-game data', (edition, baseGame, appId) => {
+  const row = makeGameRow({
+    slug: edition, steam_app_id: appId, steam_url: `https://store.steampowered.com/app/${appId}`,
+    steam_total_count: 300, current_players: 12, players_updated_at: '2026-12-08T00:00:00Z',
+  });
+  const game = mapGameRow(row);
+  expect(game.steamUrl).toBe(row.steam_url);
+  expect(game.steamAppId).toBeUndefined();
+  expect(game.steamReviewCount).toBeUndefined();
+  expect(game.currentPlayers).toBeUndefined();
+  expect(game.playersUpdatedAt).toBeUndefined();
+  expect(mapGameRow({ ...row, steam_url: 'https://store.steampowered.com/app/123/' }).steamUrl).toBeUndefined();
+  expect(mapGameRow({ ...row, slug: baseGame })).toMatchObject({
+    steamAppId: appId, steamReviewCount: 300, currentPlayers: 12, playersUpdatedAt: row.players_updated_at,
+  });
 });
 
 it('does not show Judgment Steam ratings for a Lost Judgment catalogue record', () => {
@@ -26,6 +86,24 @@ it('does not show Judgment Steam ratings for a Lost Judgment catalogue record', 
   expect(isLegacySharedSteamListing('lost-judgment', 2058190)).toBe(false);
 });
 
+it('withholds the unverified edition blend and generated Steam evidence while preserving the base game', () => {
+  const row = makeGameRow({
+    slug: 'destiny-2-shadowkeep', steam_app_id: 1085660, score_source: 'steam',
+    score: 76, verdict_score: 76, confidence: 0.8, community_score: 77,
+    critic_score: 83, review_count: 645037, steam_total_count: 645037, user_score: 77,
+    pros: ['Mostly Positive Steam reviews (77% positive)', 'Highly rated by 445 players', 'Editorial note'],
+  });
+  expect(mapGameRow(row)).toMatchObject({
+    score: 0, verdictScore: undefined, verdictLabel: 'NOT YET RATED', confidence: undefined,
+    communityScore: undefined, scoreSource: undefined, reviewCount: 0, steamAppId: undefined,
+    steamReviewCount: undefined, criticScore: 83, pros: ['Editorial note'],
+  });
+  expect(mapGameRow({ ...row, slug: 'destiny-2' })).toMatchObject({
+    score: 76, verdictScore: 76, confidence: 0.8, communityScore: 77,
+    scoreSource: 'steam', reviewCount: 645037, steamAppId: 1085660, steamReviewCount: 645037,
+  });
+});
+
 it('shares the exact reviewed paid classification with compact Search cards', () => {
   const row = makeGameRow({ id: '6b6dba9a-5837-4d3f-befa-16863c9596e7', slug: 'poly-bridge',
     steam_app_id: 367450, rawg_id: undefined, is_free: false, monetization: 'Free' });
@@ -38,6 +116,17 @@ it('preserves verified platform corrections when normalizing compact and detail 
     steam_app_id: 1172470, platforms: ['PC', 'macOS', 'Nintendo Switch'] });
   expect(mapGameRow(row).platforms).toEqual(['PC', 'PlayStation 4', 'PlayStation 5', 'Xbox One', 'Xbox Series X|S', 'Nintendo Switch 2']);
   expect(mapGameRow({ ...row, steam_app_id: 812260 }).platforms).toEqual(row.platforms);
+});
+
+it('limits the exact YoRHa edition to the announced platforms and keeps the shared AppID fenced', () => {
+  const row = makeGameRow({
+    id: '0762ef80-12f5-4d10-b7ae-d5f4780d7f56', slug: 'nierautomata-game-of-the-yorha-edition', steam_app_id: 524220,
+    platforms: ['PlayStation 4', 'Xbox Series X|S', 'Xbox One', 'Nintendo Switch', 'PC'],
+  });
+  const game = mapGameRow(row);
+  expect(game.platforms).toEqual(['PlayStation 4', 'PC']);
+  expect(game.steamAppId).toBeUndefined();
+  expect(mapGameRow({ ...row, slug: 'nierautomata' }).platforms).toEqual(row.platforms);
 });
 
 /** Minimal valid GameRow factory for testing */
@@ -390,6 +479,20 @@ describe("mapGameRow", () => {
       cons:['No significant drawbacks reported','An authored caveat']}));
     expect(game.pros).toEqual(['An authored observation']);
     expect(game.cons).toEqual(['An authored caveat']);
+  });
+
+  it('removes legacy generated activity prose without dropping player observations or editorial text', () => {
+    const observation = new Date().toISOString();
+    const game = mapGameRow(makeGameRow({
+      steam_app_id: 730,
+      current_players: 480896,
+      players_updated_at: observation,
+      pros: ['Active community with 933,847 concurrent players', 'Healthy player count of 1\u202f024 concurrent',
+        'The community organizes weekly tournaments'],
+    }));
+    expect(game.pros).toEqual(['The community organizes weekly tournaments']);
+    expect(game.currentPlayers).toBe(480896);
+    expect(game.playersUpdatedAt).toBe(observation);
   });
 
   // ── Review count formatting (sanitizePros) ──

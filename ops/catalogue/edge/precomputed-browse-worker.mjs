@@ -1,6 +1,6 @@
 import { visibilityPermitsServing } from "../database/withdrawal-ledger.mjs";
 import { acceptsProof } from "./catalogue-proof.mjs";
-import { reserveCatalogueRead } from "./read-admission.mjs";
+import { readWindow, requestProjectionAcceptance, reserveCatalogueRead } from "./read-admission.mjs";
 import { parseCompactLookup, readCompactLookup } from './compact-catalogue-lookup.mjs';
 
 const sorts = new Set(["relevance", "recently-added"]);
@@ -13,6 +13,68 @@ const fail = status => new Response(null, { status, headers });
 function leasedReply(body, release) {
   return new Response(body, { headers: { ...headers, 'X-Verdict-Catalogue-Generation': release.generation,
     'X-Verdict-Catalogue-Certificate': release.certificate, 'X-Verdict-Catalogue-Expires': String(release.expires_at) } });
+}
+async function publicationProjection(request, env, url) {
+  const { CATALOGUE_PUBLICATION_PROOF: proof, CATALOGUE_SERVICE_ORIGIN: origin } = env;
+  if (url.origin !== origin || request.headers.has('Origin') || proof === env.PROBE_KEY || !acceptsProof(request, proof)) return fail(404);
+  const { searchParams: args } = url;
+  if (request.method === 'HEAD') {
+    if (args.size !== 0) return fail(400);
+    const window = readWindow(Date.now());
+    if (!window || !env.READ_ADMISSION || !env.CATALOGUE_BURST ||
+        env.BROWSE_ROLLING !== '1' || env.CATALOGUE_INDEXED_LOOKUPS !== '1') return fail(503);
+    try {
+      const burst = await env.CATALOGUE_BURST.limit({ key: 'publication-precheck' });
+      if (!burst.success) return fail(429);
+      const capacity = await env.READ_ADMISSION.getByName('catalogue-r4-projection').canReserveAcceptance(window.start);
+      return fail(capacity === true ? 204 : 503);
+    } catch {
+      return fail(503);
+    }
+  }
+  if (request.method !== 'GET' && request.method !== 'POST') return fail(404);
+  const candidate = args.get('candidate');
+  const active = args.get('active');
+  const successor = args.get('successor');
+  const expectedCertificate = args.get('certificate');
+  const slug = args.get('slug');
+  const peer = args.get('peer');
+  const ids = args.get('ids');
+  const pair = peer !== null || ids !== null;
+  const uuid = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
+  const expectedIds = ids?.split(',') ?? [];
+  const reserve = request.method === 'POST';
+  const minimum = args.get('minimum');
+  if (args.size !== (pair ? 7 : 5) || new Set(args.keys()).size !== args.size ||
+      ![candidate, active, successor].every(value => digest.test(value ?? '')) ||
+      !/^[a-z0-9-]{1,100}$/.test(slug ?? '') ||
+      (pair && (!/^[a-z0-9-]{1,100}$/.test(peer ?? '') || slug >= peer ||
+        expectedIds.length !== 2 || !expectedIds.every(id => uuid.test(id)) || expectedIds[0] === expectedIds[1])) ||
+      (reserve ? !['2', '3'].includes(minimum) : ![active, successor].includes(expectedCertificate))) return fail(400);
+  if (!env.READ_ADMISSION || !env.CATALOGUE || !env.VISIBILITY || !env.CATALOGUE_BURST || !env.CATALOGUE_CLIENT_BURST ||
+      env.BROWSE_ROLLING !== '1' || env.CATALOGUE_INDEXED_LOOKUPS !== '1') return fail(503);
+  try {
+    const [burst, caller] = await Promise.all([
+      env.CATALOGUE_BURST.limit({ key: 'publication-projection' }),
+      env.CATALOGUE_CLIENT_BURST.limit({ key: 'publication-' + (request.headers.get('CF-Connecting-IP') ?? 'unclassified') }),
+    ]);
+    if (!burst.success || !caller.success) return fail(429);
+    const scopeInputs = pair ? [active, successor, slug, peer, ...expectedIds] : [active, successor, slug];
+    const hash = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(JSON.stringify(scopeInputs)));
+    const scope = Array.from(new Uint8Array(hash), byte => byte.toString(16).padStart(2, '0')).join('');
+    const grant = await requestProjectionAcceptance(env.READ_ADMISSION, reserve ? 'reserve' : 'read', candidate, scope, Number(minimum));
+    if (reserve && grant === 'daily-limit') {
+      return new Response(null, { status: 429, headers: { ...headers, 'X-Verdict-Publication-Admission': 'daily-limit' } });
+    }
+    if (!grant) return fail(503);
+    if (reserve) return fail(grant === true ? 204 : 503);
+    const lookup = { kind: 'compare', g1: slug, g2: peer ?? slug, expectedCertificate };
+    const result = await readCompactLookup(env, lookup, null, grant);
+    if (pair && (result?.data.game1?.id !== expectedIds[0] || result?.data.game2?.id !== expectedIds[1])) return fail(503);
+    return result ? leasedReply(JSON.stringify({ success: true, data: result.data }), result.release) : fail(503);
+  } catch {
+    return fail(503);
+  }
 }
 const rollingQuery = `SELECT r.generation,r.certificate,r.expires_at,
   json_extract(r.modes,?) AS mode,p.body
@@ -59,6 +121,7 @@ const query = `WITH page AS MATERIALIZED (
 const worker = {
   async fetch(request, env) {
     const url = new URL(request.url);
+    if (url.pathname === '/api/internal/publication-projection') return publicationProjection(request, env, url);
     const activity = url.pathname === '/api/internal/activity' && env.CATALOGUE_PLAYER_ACTIVITY === '1';
     const focusedLookup = activity || url.pathname === '/api/internal/compare';
     if (url.origin !== env.CATALOGUE_SERVICE_ORIGIN || !(url.pathname === '/api/internal/catalogue' || focusedLookup) ||

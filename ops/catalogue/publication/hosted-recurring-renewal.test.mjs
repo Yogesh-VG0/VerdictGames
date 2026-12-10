@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { createRenewalStager, extendScopedWorkerExpiry, nextRenewalWindow, prepareRecurringRenewal } from "./hosted-recurring-renewal.mjs";
+import { hourlyPlayersCron, matchesSlot } from "../../maintenance-cron/slots.mjs";
+import { createRenewalStager, extendScopedWorkerExpiry, nextRenewalWindow, prepareRecurringRenewal,
+  renewalOnlyAction } from "./hosted-recurring-renewal.mjs";
 
 const current = "12345678-aaaa-aaaa-aaaa-123456789abc";
 const uploaded = "12345678-bbbb-bbbb-bbbb-123456789abc";
@@ -22,6 +24,33 @@ test("renewal changes one known expiry marker and rejects unknown or duplicate m
   assert.equal(nextRenewalWindow(candidate, clock()).expiresAt, expiresAt + 7 * 86_400_000);
   assert.equal(nextRenewalWindow(candidate, expiresAt - 15 * 60_000), null);
   assert.equal(nextRenewalWindow({ ...candidate, source: { ...candidate.source, kind: "dirty-projection" } }, clock()), null);
+});
+
+test("a failed player run can prepare a renewal only from the exact accepted generation", () => {
+  const receipt = { target: current, candidate_sha256: "exact-id", accepted_utc: "accepted" };
+  assert.equal(renewalOnlyAction(candidate, "exact-id", receipt, clock()), "prepare");
+  assert.equal(renewalOnlyAction(candidate, "other-id", receipt, clock()), null);
+  assert.equal(renewalOnlyAction(candidate, "exact-id", null, clock()), null);
+  assert.equal(renewalOnlyAction(candidate, "exact-id", { ...receipt, target: uploaded }, clock()), null);
+  assert.equal(renewalOnlyAction(candidate, "exact-id", receipt, expiresAt - 15 * 60_000), null);
+
+  const queued = { kind: 'renewal', from: clock() - 1, until: clock() + 1 };
+  assert.equal(renewalOnlyAction(queued, "different renewal ID", null, clock()), "activate");
+  assert.equal(renewalOnlyAction(queued, "different renewal ID", null, queued.until), null);
+});
+
+test("the December expiry has two owned hourly opportunities and retains the close boundary", () => {
+  const expiry = Date.parse("2026-12-19T00:00:00Z");
+  const release = { ...candidate, successor: { ...active, expiresAt: expiry } };
+  const acceptance = { target: current, candidate_sha256: "accepted-id", accepted_utc: "accepted" };
+  const slots = ["2026-12-18T22:13:00Z", "2026-12-18T23:13:00Z"].map(Date.parse);
+  for (const slot of slots) {
+    assert.ok(matchesSlot(hourlyPlayersCron, slot));
+    assert.equal(renewalOnlyAction(release, "accepted-id", acceptance, slot), "prepare");
+    assert.equal(renewalOnlyAction(release, "unaccepted-id", acceptance, slot), null);
+  }
+  assert.equal(nextRenewalWindow(release, Date.parse("2026-12-18T21:13:00Z")), null);
+  assert.equal(nextRenewalWindow(release, expiry - 15 * 60_000), null);
 });
 
 function cloudFixture({ races = false, redirect = false } = {}) {

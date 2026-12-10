@@ -1,6 +1,42 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { isSteamObservationDue, legacySteamRotationLimit, readLegacySteamPlayerBatch, readSteamPlayerBatch, selectSteamPriority } from "./steam-player-batch.mjs";
+import { applySteamObservations, isSteamObservationDue, legacySteamRotationLimit, readLegacySteamPlayerBatch, readSteamPlayerBatch, selectSteamPriority, withSteamObservationWriter } from "./steam-player-batch.mjs";
+
+test("sets the mirror marker inside the same transaction as the observation write", async () => {
+  const events = [];
+  const tx = async parts => events.push(parts[0]);
+  const sql = { begin: async operation => {
+    events.push("begin");
+    const value = await operation(tx);
+    events.push("commit");
+    return value;
+  } };
+  assert.equal(await withSteamObservationWriter(sql, false, writer => writer), sql);
+  assert.deepEqual(events, []);
+  assert.equal(await withSteamObservationWriter(sql, true, writer => {
+    assert.equal(writer, tx);
+    events.push("observation");
+    return 36;
+  }), 36);
+  assert.deepEqual(events, ["begin", "SELECT set_config('application_name', 'verdict-steam-observation-writer', true)", "observation", "commit"]);
+});
+
+test("persists a Steam observation only while the sampled AppID still belongs to the game", async () => {
+  const timestamp = "2026-12-07T04:00:00Z";
+  const updates = [{ id: "a", appId: 1701800, players: 0 }, { id: "b", appId: 730, players: 10 }];
+  const sql = (parts) => {
+    if (!parts.raw) {
+      assert.deepEqual(parts, [["a", 1701800, 0], ["b", 730, 10]]);
+      return "values";
+    }
+    const statement = parts.join("?");
+    assert.match(statement, /g\.id = incoming\.id AND g\.steam_app_id = incoming\.app_id/);
+    assert.match(statement, /g\.players_updated_at IS NULL OR g\.players_updated_at </);
+    return [{ id: "a", current_players: 0 }];
+  };
+  assert.deepEqual(await applySteamObservations(sql, updates, timestamp), [{ id: "a", current_players: 0 }]);
+  await assert.rejects(applySteamObservations(sql, [{ id: "a", players: 0 }], timestamp), /Invalid Steam observation/);
+});
 
 test("a short recovery window reduces only the native hourly rotation and preserves its cursor", async () => {
   const active = { playersOnly: true, eventName: "schedule", now: Date.parse("2026-11-29T13:30:00Z"),
@@ -37,14 +73,16 @@ test("keeps six high engagement anchors and rotates stale contenders within the 
   assert.deepEqual(selectSteamPriority(list, now).map(row => row.id), [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 12, 13]);
 });
 
-test("the incumbent hourly writer rotates stale contenders without growing its 36-request batch", async () => {
+test("hourly Steam refresh reuses recent observations and reserves slots for stale contenders", async () => {
   const now = Date.parse("2026-12-06T15:00:00Z");
   const priority = Array.from({ length: 72 }, (_, index) => ({
     id: index + 1,
     steam_app_id: index + 1,
     players_updated_at: index >= 54 ? "2026-12-05T15:00:00Z" : "2026-12-06T14:00:00Z",
   }));
-  const rotation = Array.from({ length: 24 }, (_, index) => ({ id: index + 73 }));
+  const rotation = Array.from({ length: 48 }, (_, index) => ({ id: index + 73, steam_app_id: index + 73 }));
+  rotation[0].steam_app_id = 55;
+  rotation[1].players_updated_at = "2026-12-06T14:55:00Z";
   const reads = [priority, [{ cursor: "example-cursor" }], rotation];
   const calls = [];
   const batch = await readLegacySteamPlayerBatch(async (parts, ...values) => {
@@ -52,9 +90,12 @@ test("the incumbent hourly writer rotates stale contenders without growing its 3
     return reads.shift();
   }, { playersOnly: true, eventName: "workflow_dispatch", now });
   assert.equal(calls[0].at(-1), 72);
-  assert.deepEqual(calls[2].slice(1), ["example-cursor", [1, 2, 3, 4, 5, 6, 55, 56, 57, 58, 59, 60], 24]);
+  assert.deepEqual(calls[2].slice(1), ["example-cursor", [55, 56, 57, 58, 59, 60, 61, 62, 63, 64, 65, 66], 48]);
   assert.equal(batch.rows.length, 36);
-  assert.equal(batch.cursor, 96);
+  assert.equal(new Set(batch.rows.map(row => row.steam_app_id)).size, 36);
+  assert.equal(batch.deferred, 2);
+  assert.equal(batch.cursor, 98);
+  assert.ok(!batch.rows.some(row => row.id > batch.cursor));
 });
 
 test("hourly refresh skips only sufficiently recent observations and advances the scanned cursor", async () => {

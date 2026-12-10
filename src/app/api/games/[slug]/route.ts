@@ -6,7 +6,8 @@
 
 import { NextRequest, NextResponse } from "next/server";
 import { jsonNotFound, jsonUnavailable, PRIVATE_RESPONSE_HEADERS } from "@/lib/api/response";
-import { readLatestPlayerActivity } from '@/lib/services/edge-prepared-browse';
+import { readPublicationProjection } from '@/lib/services/edge-prepared-browse';
+import { readSharedPlayerObservation, usesSharedPlayerObservation } from '@/lib/services/public-player-observation';
 import {
   GAME_DETAIL_API_CACHE_CONTROL,
   GAME_DETAIL_REVALIDATE_SECONDS,
@@ -29,20 +30,30 @@ export async function GET(
   const rawgId = parseGameDetailRawgId(request.nextUrl.searchParams.get("rawgId"));
 
   try {
-    const detail = await loadGameDetail({ slug, rawgId });
+    const publication = readPublicationProjection(request.headers);
+    const started = performance.now();
+    const detail = await loadGameDetail({ slug, rawgId, publication });
+    const catalogue = performance.now();
 
     if (detail.status !== "ok") {
       return jsonNotFound("Game");
     }
 
-    const activity = await readLatestPlayerActivity(detail.game);
-    const cacheControl = detail.refreshableFields ? "s-maxage=60" : GAME_DETAIL_API_CACHE_CONTROL;
+    if (publication && !detail.publishedFields) return jsonUnavailable("Reserved detail projection is unavailable.");
+    const { edgeActivity } = detail;
+    const game = edgeActivity ? { ...detail.game, ...edgeActivity } : detail.game;
+    const sharedActivity = publication ? null : await readSharedPlayerObservation(game);
+    const timing = `catalogue;dur=${(catalogue - started).toFixed(1)}, edge_activity;dur=${(detail.edgeActivityMs ?? 0).toFixed(1)}, shared_activity;dur=${(performance.now() - catalogue).toFixed(1)}`;
+    const cacheControl = detail.refreshableFields || usesSharedPlayerObservation(game)
+      ? "s-maxage=60" : GAME_DETAIL_API_CACHE_CONTROL;
     return NextResponse.json(
-      { success: true, data: activity ? { ...detail.game, ...activity } : detail.game },
+      { success: true, data: sharedActivity ? { ...game, ...sharedActivity } : game },
       {
         status: 200,
         headers: {
-          ...(activity || detail.publishedFields ? PRIVATE_RESPONSE_HEADERS : { "Cache-Control": cacheControl }),
+          ...(edgeActivity || detail.publishedFields ? PRIVATE_RESPONSE_HEADERS : { "Cache-Control": cacheControl }),
+          ...(publication && { "X-Verdict-Projection-Admission": "reserved" }),
+          "Server-Timing": timing,
           "X-Verdict-Requested-Slug": detail.requestedSlug,
           "X-Verdict-Canonical-Slug": detail.canonicalSlug,
           "X-Verdict-Resolved-Via": detail.resolvedVia,

@@ -24,7 +24,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
       - run: npm ci --omit=dev --ignore-scripts
@@ -41,6 +41,11 @@ jobs:
           CATALOGUE_BOUNDED_CURATION: ${{ vars.CATALOGUE_BOUNDED_CURATION }}
           CATALOGUE_BOUNDED_MOBILE_REVERIFY: ${{ vars.CATALOGUE_BOUNDED_MOBILE_REVERIFY }}
         run: node scripts/maintenance-health.mjs
-      - name: Check three rotating public game pages
+      - name: Install pinned browser driver
         if: ${{ !cancelled() && (steps.receipts.outcome == 'success' || steps.receipts.outcome == 'failure') }}
+        run: npm install --ignore-scripts --no-save --package-lock=false --prefix "$RUNNER_TEMP/catalogue-health" playwright@1.65.1
+      - name: Check public signed routes, player observations and review evidence
+        if: ${{ !cancelled() && (steps.receipts.outcome == 'success' || steps.receipts.outcome == 'failure') }}
+        env:
+          PLAYWRIGHT_MODULE_PATH: ${{ runner.temp }}/catalogue-health/node_modules/playwright/index.mjs
         run: node scripts/check-game-route-health.mjs

@@ -2,7 +2,7 @@ import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
 
 const state = vi.hoisted(() => ({
   cache: new Map<string, Promise<unknown>>(), calls: [] as {columns:string; ids?:string[]; filters:unknown[][]; range:number[]}[],
-  active: 0, peak: 0, failChunk: false, failClassificationFallback:false, bypassCache:false,
+  active: 0, peak: 0, failChunk: false, failClassificationFallback:false, bypassCache:false, availableRows:1000,
 }));
 vi.mock('next/cache', () => ({unstable_cache: (fn:(...args:unknown[])=>Promise<unknown>, keys:string[]) => (...args:unknown[]) => {
   if (state.bypassCache) return fn(...args);
@@ -47,7 +47,7 @@ vi.mock('@/lib/supabase/public', () => ({hasPublicSupabaseEnv:()=>true, getPubli
         if(state.failChunk && ids?.includes('game-200'))return {data:null,error:{code:'57014'}};
         if(state.failClassificationFallback && columns.includes('description'))return {data:null,error:{code:'57014'}};
         // Hydration is deliberately unordered: the loader must restore the ID cohort.
-        const selected=ids?rows.filter(row=>ids!.includes(row.id)).reverse():rows.slice(range[0],range[1]+1);
+        const selected=ids?rows.filter(row=>ids!.includes(row.id)).reverse():rows.slice(range[0],Math.min(range[1]+1,state.availableRows));
         return {data:selected.map(row=>Object.fromEntries(Object.entries(row).filter(([key])=>columns.split(',').includes(key)))),error:null};
       } finally {if(hydration)state.active--;}
     })().then(resolve,reject);
@@ -55,13 +55,38 @@ vi.mock('@/lib/supabase/public', () => ({hasPublicSupabaseEnv:()=>true, getPubli
   return query;
 }})}));
 vi.mock('./homepage', () => ({ readSharedActivityCandidates: async () => rows.slice(0, 100) }));
-import {loadSearchResults} from './search';
+import {loadSearchResults, readAuthoritativePreparedBrowse} from './search';
 
 const request = {query:'',platform:'All',genre:'',year:'',monetization:'All',sort:'recently-added',page:1} as const;
 describe('bounded Recently Added cohort',()=>{
   it('looks up exact canonical slugs for punctuation-free title searches', async () => {
     await loadSearchResults({ ...request, query: 'Zeus Poseidon', sort: 'relevance' });
     expect(state.calls[0].filters).toContainEqual(['or', expect.stringContaining(',slug.eq.zeus-poseidon')]);
+  });
+  it('hydrates the certified cover on the exact Search result without caching the projected card', async () => {
+    const original = rows[0];
+    const id = '3d1931b3-14bf-4c68-8c77-207b819bc4b2';
+    const cover = 'https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/1000/library_600x900_2x.jpg';
+    rows[0] = { ...original, id, cover_image: 'https://media.rawg.io/media/games/abc/example.jpg' };
+    vi.stubEnv('VERDICT_EDGE_INDEXED_LOOKUPS_ENABLED', 'true');
+    vi.stubEnv('VERDICT_EDGE_BROWSE_ORIGIN', 'https://browse.account.workers.dev');
+    vi.stubEnv('VERDICT_EDGE_BROWSE_KEY', 'b'.repeat(64));
+    const observedAt = Date.now() - 2000;
+    vi.stubGlobal('fetch', vi.fn(async () => Response.json({ success: true, data: {
+      items: [{ id, slug: original.slug, publishedCover: { id: original.steam_app_id, observedAt, value: cover } }],
+      page: 1, pageSize: 25, total: 1, totalIsExact: true, hasMore: false,
+    } }, { headers: { 'Cache-Control': 'private, no-store', 'X-Verdict-Catalogue-Generation': 'a'.repeat(64),
+      'X-Verdict-Catalogue-Certificate': 'c'.repeat(64), 'X-Verdict-Catalogue-Expires': String(Date.now() + 60_000) } })));
+    try {
+      const page = await readAuthoritativePreparedBrowse({ ...request, query: 'Game 0', sort: 'relevance' });
+      expect(page?.items).toEqual([expect.objectContaining({ id, slug: original.slug, coverImage: cover, verdictScore: 90 })]);
+      expect(state.calls[0].columns.split(',')).toContain('last_enriched_at');
+      expect(state.cache.size).toBe(0);
+    } finally {
+      rows[0] = original;
+      vi.unstubAllEnvs();
+      vi.unstubAllGlobals();
+    }
   });
   it('shares a cached hydrate across rankings while preserving each display order', async () => {
     const firstPage = rows.slice(0, 25);
@@ -157,6 +182,22 @@ describe('bounded Recently Added cohort',()=>{
     expect(state.calls[0].columns).toBe('id');expect(state.calls[0].range).toEqual([0,499]);
     expect(state.calls.filter(call=>call.ids && call.ids.length>25).map(call=>call.ids!.length)).toEqual([200,200,100]);
     expect(state.peak).toBe(2);
+  });
+  it('does not rebuild a filtered Top Rated cohort for an empty second page', async () => {
+    state.availableRows = 22;
+    try {
+      const filtered = { ...request, platform: 'PC', genre: 'Action', monetization: 'Free', sort: 'top-rated' } as const;
+      const first = await loadSearchResults(filtered);
+      const callsAfterFirst = state.calls.length;
+      const next = await loadSearchResults({ ...filtered, page: 2 });
+      expect(first).toMatchObject({ total: 22, totalIsExact: true, hasMore: false });
+      expect(first.items).toHaveLength(22);
+      expect(next).toMatchObject({ items: [], total: 22, totalIsExact: true, page: 2, hasMore: false });
+      expect(state.calls).toHaveLength(callsAfterFirst);
+      expect(state.calls.filter(call => !call.ids)).toHaveLength(1);
+    } finally {
+      state.availableRows = 1000;
+    }
   });
   it('fails the entire read on a chunk error and does not retain a partial success',async()=>{
     const topRated = {...request,sort:'top-rated'} as const;

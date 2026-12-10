@@ -1,6 +1,12 @@
 import { pathToFileURL } from 'node:url';
 
 const origin = 'https://www.verdict.games';
+const generationHash = /^[a-f0-9]{64}$/;
+const gameSlug = /^[a-z0-9-]{1,100}$/;
+const propagationWindow = 6 * 60 * 1000;
+const popularWindow = 24 * 60 * 60 * 1000;
+const additionalActivityProbes = 2;
+const reviewCanary = 'age-of-empires-iii-definitive-edition';
 const rotation = [
   ['valheim', 'the-finals', '1080-snowboarding'],
   ['counter-strike-2', 'rayman-legends-retold', '10000000'],
@@ -23,7 +29,7 @@ export async function checkGameRouteHealth({ now = Date.now(), fetcher = fetch }
       const html = await response.text();
       const passed = html.includes(`rel="canonical" href="${url}"`) && /<main[\s>]/i.test(html)
         && !/data-next-error-hint="1"|<h[12][^>]*>Game (?:Not Found|details are temporarily unavailable)</i.test(html);
-      results.push({ slug, status: response.status, passed });
+      results.push({ slug, status: response.status, passed, generation: response.headers.get('x-verdict-generation') });
     } catch (error) {
       results.push({ slug, passed: false, failure: error.name });
     }
@@ -31,8 +37,167 @@ export async function checkGameRouteHealth({ now = Date.now(), fetcher = fetch }
   return results;
 }
 
+function activityState(observed, detail, now) {
+  if (detail?.id !== observed.id || detail?.slug !== observed.slug || detail?.steamAppId !== observed.steamAppId) {
+    return 'identity-mismatch';
+  }
+  const rankedAt = Date.parse(observed.playersUpdatedAt);
+  const detailAt = Date.parse(detail.playersUpdatedAt);
+  if (!(rankedAt <= now && rankedAt >= now - popularWindow && detailAt <= now) ||
+      !Number.isSafeInteger(observed.currentPlayers) || observed.currentPlayers <= 0 ||
+      !Number.isSafeInteger(detail.currentPlayers) || detail.currentPlayers < 0) return 'invalid-observation';
+  if (detailAt < rankedAt) return now - rankedAt > propagationWindow ? 'overdue' : 'propagating';
+  if (detailAt === rankedAt && observed.currentPlayers !== detail.currentPlayers) return 'count-mismatch';
+  return 'current';
+}
+
+function signedObservation(html) {
+  const part = html.match(/>(?:Recent Players|Playing Now|Last Steam observation)<\/span>\s*<span[^>]*>([\d,]+)<\/span>\s*<\/div>\s*<p[^>]*>Observed\s*<time\s+datetime="([^"]+)"/i);
+  return part && { currentPlayers: Number(part[1].replaceAll(',', '')), playersUpdatedAt: part[2] };
+}
+
+function signedReviewState(html, detail) {
+  const summary = detail?.steamReviewSummary;
+  if (!Number.isSafeInteger(summary?.total) || !Number.isSafeInteger(summary?.positive) ||
+      summary.appId !== detail.steamAppId || summary.scope !== 'all-languages' || summary.purchase !== 'steam') {
+    return 'invalid-reference';
+  }
+  const scoped = html.replaceAll('<!-- -->', '').match(/([\d,]+) positive out of ([\d,]+) reviews from Steam purchasers across all languages/);
+  if (!scoped) return 'missing';
+  return Number(scoped[1].replaceAll(',', '')) === summary.positive &&
+    Number(scoped[2].replaceAll(',', '')) === summary.total ? 'current' : 'mismatch';
+}
+
+async function readBrowserObservation(slug, generation, observedAt, modulePath) {
+  const { chromium } = await import(pathToFileURL(modulePath).href);
+  const browser = await chromium.launch({ channel: 'chrome', headless: true });
+  try {
+    const page = await browser.newPage();
+    const response = await page.goto(`${origin}/game/${slug}`, { waitUntil: 'domcontentloaded', timeout: 12_000 });
+    if (response?.status() !== 200 || (await response.headerValue('x-verdict-generation')) !== generation) return null;
+    const result = await page.waitForFunction(reference => {
+      for (const time of document.querySelectorAll('main time[datetime]')) {
+        const row = time.parentElement?.previousElementSibling;
+        if (!row) continue;
+        const [label, count] = Array.from(row.querySelectorAll(':scope > span'), span => span.textContent.trim());
+        if (!['Recent Players', 'Playing Now', 'Last Steam observation'].includes(label) ||
+            !/^[\d,]+$/.test(count ?? '') || !time.getClientRects().length ||
+            !(Date.parse(time.dateTime) >= reference)) continue;
+        return { currentPlayers: Number(count.replaceAll(',', '')), playersUpdatedAt: time.dateTime };
+      }
+      return null;
+    }, Date.parse(observedAt), { timeout: 12_000 });
+    return await result.jsonValue();
+  } finally {
+    await browser.close();
+  }
+}
+
+function selectActivityProbes(items, now) {
+  if (!Array.isArray(items)) return [];
+  const leader = items?.[0];
+  if (!leader) return [];
+  const seen = new Set([leader.slug]);
+  const remaining = [];
+  for (const game of items.slice(1, 25)) {
+    if (seen.has(game?.slug)) continue;
+    seen.add(game?.slug);
+    remaining.push(game);
+  }
+  if (!remaining.length) return [leader];
+  const start = Math.floor(now / popularWindow) % remaining.length;
+  return [leader, ...Array.from({ length: Math.min(additionalActivityProbes, remaining.length) },
+    (_, index) => remaining[(start + index) % remaining.length])];
+}
+
+export async function checkPublicCatalogueHealth({ now = Date.now(), fetcher = fetch, browserObservation } = {}) {
+  const startedAt = performance.now();
+  const pages = await checkGameRouteHealth({ now, fetcher });
+  const sitemap = await fetcher(`${origin}/sitemap-catalogue.xml`, {
+    method: 'HEAD', redirect: 'manual', signal: AbortSignal.timeout(8_000),
+  });
+  const generation = sitemap.headers.get('x-verdict-generation');
+  const signed = sitemap.status === 200 && sitemap.headers.get('content-type')?.includes('xml') &&
+    generationHash.test(generation ?? '') && pages.every(page => page.passed && page.generation === generation);
+
+  const read = async path => {
+    const response = await fetcher(origin + path, { redirect: 'manual', signal: AbortSignal.timeout(8_000) });
+    if (!response.ok) {
+      await response.body?.cancel();
+      return null;
+    }
+    const body = await response.json();
+    return body?.success === true ? body.data : null;
+  };
+  const popular = await read('/api/search?sort=trending&activity=popular');
+  const signedPage = async slug => {
+    const response = await fetcher(`${origin}/game/${slug}`, {
+      redirect: 'manual', signal: AbortSignal.timeout(8_000),
+    });
+    if (response.status === 200 && response.headers.get('x-verdict-generation') === generation &&
+        response.headers.get('content-type')?.includes('text/html')) {
+      const html = await response.text();
+      if (html.includes(`rel="canonical" href="${origin}/game/${slug}"`)) return html;
+      return '';
+    }
+    await response.body?.cancel();
+    return '';
+  };
+  const sample = [];
+  for (const observed of selectActivityProbes(popular?.items, now)) {
+    if (!observed?.id || !gameSlug.test(observed.slug ?? '') || !Number.isSafeInteger(observed.steamAppId) ||
+        observed.steamAppId <= 0) {
+      sample.push({ state: 'invalid-ranked-entry' });
+      continue;
+    }
+    const [activityPage, detail] = await Promise.all([
+      signedPage(observed.slug).catch(() => ''), read(`/api/games/${observed.slug}`).catch(() => null),
+    ]);
+    const ssrObservation = signedObservation(activityPage);
+    const checkedAt = now + performance.now() - startedAt;
+    const dynamic = detail ? activityState(observed, detail, checkedAt) : 'detail-unavailable';
+    const reference = dynamic === 'current' ? detail : observed;
+    const rendered = ssrObservation && activityState(reference, { ...reference, ...ssrObservation }, checkedAt);
+    let hydrated = 'not-run';
+    // Legacy overdue HTML remains an alert even when the browser can hydrate it.
+    if (signed && activityPage && !ssrObservation && browserObservation &&
+        (dynamic === 'current' || dynamic === 'propagating')) {
+      try {
+        const actual = await browserObservation(observed.slug, generation, reference.playersUpdatedAt);
+        hydrated = actual ? activityState(reference, { ...reference, ...actual },
+          now + performance.now() - startedAt) : 'missing';
+      } catch {
+        hydrated = 'unavailable';
+      }
+    }
+    sample.push({ slug: observed.slug, state: dynamic, signedHtml: rendered || 'missing', browser: hydrated,
+      rankedObservedAt: observed.playersUpdatedAt ?? null, detailObservedAt: detail?.playersUpdatedAt ?? null });
+  }
+  const [reviewPage, reviewReference] = await Promise.all([
+    signedPage(reviewCanary), read(`/api/games/${reviewCanary}`),
+  ]);
+  const signedScore = reviewPage.match(/<title>[^<]*\b(\d{1,3})\/100 Verdict\b[^<]*<\/title>/i);
+  const verdict = reviewReference?.verdictScore ?? reviewReference?.score;
+  return { pages, generation, signed: Boolean(signed),
+    activity: sample[0] ?? { state: 'no-eligible-observation' }, activitySamples: sample,
+    review: { slug: reviewCanary, state: signedReviewState(reviewPage, reviewReference),
+      verdict: !signedScore || !Number.isInteger(verdict) ? 'missing' :
+        Number(signedScore[1]) === verdict ? 'current' : 'mismatch' } };
+}
+
+export function catalogueHealthAccepted({ signed, activitySamples, review }) {
+  const inWindow = state => ['current', 'propagating'].includes(state);
+  return signed && activitySamples.length > 0 && activitySamples.every(sample =>
+    inWindow(sample.state) && (inWindow(sample.signedHtml) ||
+      (sample.signedHtml === 'missing' && sample.browser === 'current'))) &&
+    review?.state === 'current' && review.verdict === 'current';
+}
+
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  const results = await checkGameRouteHealth();
+  const modulePath = process.env.PLAYWRIGHT_MODULE_PATH;
+  const browserObservation = modulePath && ((slug, generation, observedAt) =>
+    readBrowserObservation(slug, generation, observedAt, modulePath));
+  const results = await checkPublicCatalogueHealth({ browserObservation });
   console.log(JSON.stringify(results));
-  if (results.some(result => !result.passed)) process.exitCode = 1;
+  if (!catalogueHealthAccepted(results)) process.exitCode = 1;
 }

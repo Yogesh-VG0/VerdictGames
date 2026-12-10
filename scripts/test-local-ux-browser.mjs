@@ -135,12 +135,32 @@ try {
           await second.press('ArrowDown'); await second.press('Enter');
           await page.getByText('Verdict Score', { exact: true }).waitFor();
           assert.ok(page.url().includes('g2='), 'Keyboard comparison selection persists in URL');
+          const players = page.getByText('Last Steam player count', { exact: true }).locator('..');
+          const observations = await players.locator('time').evaluateAll(nodes => nodes.map(node => Date.parse(node.dateTime)));
+          assert.deepEqual(observations, [now.getTime(), Date.parse(games.find(game => game.slug === 'ux-fixture-baldurs-gate-iii').players_updated_at)],
+            'Compare preserves each Steam observation timestamp even when one is older');
+          assert.equal(await players.getByText('Players Now', { exact: true }).count(), 0);
         }
         if (name === 'game' && width === 390) {
           const trailer = page.getByRole('button', { name: 'Play Hades trailer', exact: true });
           await trailer.scrollIntoViewIfNeeded();
           await trailer.locator('img').first().waitFor();
           await page.screenshot({ path: `${output}/trailer-${theme}-390.png` });
+          if (theme === 'dark') {
+            const carousel = page.getByRole('region', { name: 'Hades screenshots', exact: true });
+            const thumbnails = carousel.getByRole('tab');
+            const last = await thumbnails.count() - 1;
+            assert.ok(last > 0, 'The fixture has multiple screenshots');
+            await thumbnails.first().focus();
+            for (const [key, index] of [['ArrowRight', 1], ['End', last], ['ArrowRight', 0], ['ArrowLeft', last], ['Home', 0]]) {
+              await page.keyboard.press(key);
+              const selected = thumbnails.nth(index);
+              assert.equal(await selected.evaluate(element => element === document.activeElement), true, `${key} moves thumbnail focus`);
+              assert.equal(await selected.getAttribute('aria-selected'), 'true', `${key} selects the focused screenshot`);
+              assert.equal(await selected.getAttribute('tabindex'), '0', 'The active screenshot is in the tab order');
+              assert.equal(await carousel.getByRole('tabpanel').getAttribute('aria-labelledby'), await selected.getAttribute('id'));
+            }
+          }
         }
         if (name === 'library') {
           const trigger = page.getByRole('button', { name: 'Sign In to Get Started' });
@@ -380,12 +400,18 @@ try {
       await page.waitForURL(url => url.searchParams.get('q') === 'Hades' && !url.searchParams.has('page'));
       await page.locator('main a[href="/game/ux-fixture-hades"]').first().waitFor();
       await page.unroute(isLaterPage);
-      const slowRoute = url => url.pathname === '/game/ux-fixture-hades' && url.searchParams.has('_rsc');
-      await page.route(slowRoute, async route => { await new Promise(resolve => setTimeout(resolve, 800)); await route.continue(); });
-      await page.locator('main a[href="/game/ux-fixture-hades"]').first().click();
-      await page.getByText('Loading page…', { exact: true }).waitFor();
-      await page.getByRole('heading', { name: 'Hades', exact: true }).waitFor();
-      await page.unroute(slowRoute);
+      const gameRequests = [];
+      const recordGameRequest = request => {
+        if (new URL(request.url()).pathname === '/game/ux-fixture-hades') gameRequests.push(request.resourceType());
+      };
+      page.on('request', recordGameRequest);
+      try {
+        await page.locator('main a[href="/game/ux-fixture-hades"]').first().click();
+        await page.getByRole('heading', { name: 'Hades', exact: true }).waitFor();
+        assert.deepEqual(gameRequests, ['document'], 'An anonymous game click must download the document once');
+      } finally {
+        page.off('request', recordGameRequest);
+      }
       await page.setViewportSize({ width: 768, height: 1024 });
       await page.goto(base + '/game/ux-fixture-clair-obscur-expedition-33', { waitUntil: 'domcontentloaded' });
       await page.getByRole('heading', { name: /Clair Obscur/, level: 1 }).waitFor();

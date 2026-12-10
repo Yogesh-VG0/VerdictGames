@@ -322,7 +322,8 @@ export async function runHostedPublication({ candidate, id, envelope, control, c
     "New generation differs from the certified plan");
     stage('verify staged generation');
     await verifyWithdrawalSettlement(control, candidate);
-    await evidence.verifyGeneration(candidate, await readEvidence());
+    const admission = await evidence.verifyGeneration(candidate, await readEvidence(), { beforeClaim: true });
+    if (admission === 'daily-limit') return { outcome: 'projection-quota-deferred', generation: successor.generation };
     if (await stageDistribution(catalogue, candidate, hold, clock)) return { outcome: "distribution-checkpointed" };
     stage('claim staged generation');
     assert.equal(await claim(8), true, "Publication claim unavailable or outside its write budget");

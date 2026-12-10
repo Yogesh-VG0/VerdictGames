@@ -39,6 +39,16 @@ test("an expiry renewal is bound to unchanged visibility, source, routes and imm
   }
 });
 
+test("earlier recurring activation requires fresh evidence and keeps the existing expiry extension cap", () => {
+  const early = active.expiresAt - 107 * 60_000;
+  const currentEvidence = Object.fromEntries(Object.entries(evidence).map(([name, value]) =>
+    [name, { ...value, checkedAt: early }]));
+  verifyScopedRenewal(active, successor, currentEvidence, early);
+  assert.throws(() => verifyScopedRenewal(active, successor, evidence, early), /Stale or missing/);
+  assert.throws(() => verifyScopedRenewal(active, successor, currentEvidence, active.expiresAt - 151 * 60_000), /expiry budget/);
+  assert.throws(() => verifyScopedRenewal(active, successor, currentEvidence, active.expiresAt - 15 * 60_000), /expiry budget/);
+});
+
 test("one durable claim allows exact live readback after a lost provider response", async () => {
   let installed = active.workerVersion;
   let claims = 0;

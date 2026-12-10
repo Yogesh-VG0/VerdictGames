@@ -71,18 +71,28 @@ export default function MediaCarousel({
   const handleKeyDown = (event: React.KeyboardEvent<HTMLDivElement>) => {
     if (!showNavigation) return;
 
-    if (event.key === "ArrowLeft") {
-      event.preventDefault();
-      goPrevious();
-    } else if (event.key === "ArrowRight") {
-      event.preventDefault();
-      goNext();
-    } else if (event.key === "Home") {
-      event.preventDefault();
-      goTo(0);
-    } else if (event.key === "End") {
-      event.preventDefault();
-      goTo(slides.length - 1);
+    let nextIndex;
+    switch (event.key) {
+      case "ArrowLeft":
+        nextIndex = (activeIndex - 1 + slides.length) % slides.length;
+        break;
+      case "ArrowRight":
+        nextIndex = (activeIndex + 1) % slides.length;
+        break;
+      case "Home":
+        nextIndex = 0;
+        break;
+      case "End":
+        nextIndex = slides.length - 1;
+        break;
+      default:
+        return;
+    }
+
+    event.preventDefault();
+    goTo(nextIndex);
+    if (scrollRef.current?.contains(event.target as Node)) {
+      thumbnailRefs.current[nextIndex]?.focus({ preventScroll: true });
     }
   };
 
@@ -100,9 +110,11 @@ export default function MediaCarousel({
       {/* Main image */}
       <div
         id={`${carouselId}-viewport`}
+        role={showNavigation ? "tabpanel" : undefined}
         tabIndex={0}
         className="relative aspect-video rounded-xl overflow-hidden border border-white/[0.08] bg-black/30 outline-none focus-visible:ring-2 focus-visible:ring-accent/60"
-        aria-label={`Screenshot ${activeIndex + 1} of ${slides.length}`}
+        aria-labelledby={showNavigation ? `${carouselId}-tab-${activeIndex}` : undefined}
+        aria-label={showNavigation ? undefined : `Screenshot ${activeIndex + 1} of ${slides.length}`}
       >
         <AnimatePresence mode="wait">
           <motion.div
@@ -166,7 +178,7 @@ export default function MediaCarousel({
               type="button"
               onClick={() => goTo(i)}
               className={cn(
-                "relative shrink-0 w-20 h-12 rounded-lg overflow-hidden border transition-all",
+                "relative shrink-0 w-20 h-12 rounded-lg overflow-hidden border transition-all focus-visible:outline-2 focus-visible:-outline-offset-4 focus-visible:outline-accent",
                 i === activeIndex
                   ? "border-accent ring-1 ring-accent/50"
                   : "border-white/10 opacity-60 hover:opacity-100"

@@ -4,6 +4,7 @@ import { jsonUnavailable } from "@/lib/api/response";
 import { parseSearchPageState } from "@/lib/search";
 import { loadSearchResults, SEARCH_API_CACHE_CONTROL, SEARCH_REVALIDATE_SECONDS } from "@/lib/services/search";
 import { boundedHomepageRead } from "@/lib/services/homepage-budget";
+import { measureBrowsePhase, withBrowseTimings } from "@/lib/services/homepage-timing";
 import { hasPublicSupabaseEnv } from "@/lib/supabase/public";
 import { usesEdgePreparedBrowse } from "@/lib/services/edge-prepared-browse";
 
@@ -15,13 +16,19 @@ if (SEARCH_REVALIDATE_SECONDS !== revalidate) {
 }
 
 export async function GET(request: NextRequest) {
+  return withBrowseTimings("api", () => readBrowse(request), (response, timing) => {
+    response.headers.set("Server-Timing", timing);
+  });
+}
+
+async function readBrowse(request: NextRequest) {
   const state = parseSearchPageState(request.nextUrl.searchParams);
   if (!hasPublicSupabaseEnv()) return jsonUnavailable("Browse results are temporarily unavailable.");
 
   try {
     const data = await boundedHomepageRead(8500, () => loadSearchResults(state.games));
 
-    return NextResponse.json(
+    return measureBrowsePhase("browse_serialization", () => NextResponse.json(
       { success: true, data },
       {
         status: 200,
@@ -30,7 +37,7 @@ export async function GET(request: NextRequest) {
             ? "no-store" : SEARCH_API_CACHE_CONTROL,
         },
       }
-    );
+    ));
   } catch (error) {
     unstable_rethrow(error);
     console.warn("[API] Browse catalogue read failed");

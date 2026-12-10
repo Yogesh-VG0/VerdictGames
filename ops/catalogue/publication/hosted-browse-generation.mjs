@@ -3,6 +3,7 @@ import { existsSync } from 'node:fs';
 import { registerHooks } from 'node:module';
 import { resolve, sep } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { isSteamPortraitArtwork } from '../../../src/lib/utils/artwork-policy.mjs';
 import { migrationDigest } from './reconcile-current-data.mjs';
 import { applyProviderRatings } from './hosted-provider-regeneration.mjs';
 
@@ -49,7 +50,7 @@ async function readCatalogue(db, denied, deadline, clock, useProviderRatings) {
   assert.ok(Number.isSafeInteger(size) && size > 0 && size <= sourceMax, 'Browse source inventory is outside the approved cohort');
   const excluded = new Set(denied);
   const games = [];
-  const publishedRatings = new Map();
+  const publishedFields = new Map();
   let last = '';
   let seen = 0;
   while (seen < size) {
@@ -75,20 +76,28 @@ async function readCatalogue(db, denied, deadline, clock, useProviderRatings) {
       const detail = JSON.parse(row.detail);
       assert.ok(detail.id === row.id && detail.slug === row.slug, 'Browse identity differs from the certified catalogue');
       const published = detail.published_igdb;
+      const cover = detail.published_metadata?.cover_image;
+      const fields = {};
       if (published?.id === detail.igdb_id && published?.rating === detail.igdb_rating &&
           published?.rating === detail.critic_score && detail.rawg_metacritic == null &&
           Number.isSafeInteger(published?.observedAt) && published.observedAt > 0 && published.observedAt <= clock()) {
-        publishedRatings.set(row.id, { id: published.id, rating: published.rating, observedAt: published.observedAt });
+        fields.publishedIgdb = { id: published.id, rating: published.rating, observedAt: published.observedAt };
       }
+      if (Number.isSafeInteger(cover?.id) && cover.id > 0 && cover.id === detail.steam_app_id &&
+          cover.value === detail.cover_image && isSteamPortraitArtwork(cover.value, cover.id) &&
+          Number.isSafeInteger(cover.observedAt) && cover.observedAt > 0 && cover.observedAt <= clock()) {
+        fields.publishedCover = { id: cover.id, observedAt: cover.observedAt, value: cover.value };
+      }
+      if (fields.publishedIgdb || fields.publishedCover) publishedFields.set(row.id, fields);
       const ratings = ratingsById.get(row.id);
       games.push(ratings ? applyProviderRatings(detail, ratings, clock()) : detail);
     }
   }
   assert.equal((await count())?.total, size, 'Browse source inventory changed during construction');
-  return { games, publishedRatings };
+  return { games, publishedFields };
 }
 
-function planPages(modes, publishedRatings) {
+function planPages(modes, publishedFields) {
   const pages = [];
   const metadata = {};
   for (const { sort, identities, exact, qualified } of modes) {
@@ -96,10 +105,9 @@ function planPages(modes, publishedRatings) {
     metadata[sort] = { total, exact, ...(qualified && { qualified }) };
     for (let offset = 0; offset < total; offset += pageSize) {
       const page = offset / pageSize + 1;
-      const items = identities.slice(offset, offset + pageSize).map(identity => {
-        const rating = publishedRatings.get(identity.id);
-        return rating ? { ...identity, publishedIgdb: rating } : identity;
-      });
+      const items = identities.slice(offset, offset + pageSize).map(identity => ({
+        ...identity, ...publishedFields.get(identity.id),
+      }));
       const data = { items, total, page, pageSize, totalIsExact: exact,
         hasMore: offset + pageSize < total,
         ...(!exact && { notice: 'Results are from a bounded catalogue selection. Use filters to narrow the search.' }) };
@@ -110,7 +118,7 @@ function planPages(modes, publishedRatings) {
 }
 
 export function createBrowseOrderReader(key, send = fetch) {
-  assert.match(key ?? '', sha, 'The protected Browse source credential is unavailable');
+  assert.ok(sha.test(key ?? ''), 'The protected Browse source credential is unavailable');
   return async (sort) => {
     assert.ok(qualifiedSorts.includes(sort), 'Unsupported Browse source cohort');
     const response = await send(`https://www.verdict.games/api/internal/catalogue-browse-order?sort=${sort}`, {
@@ -188,7 +196,7 @@ export async function publishHostedBrowse({ db, readFence, quota, hold, apply, c
   }
 
   const useProviderRatings = providerRatings && await db.prepare("SELECT 1 AS available FROM sqlite_master WHERE name='catalogue_provider_evidence'").bind().first();
-  const { games, publishedRatings } = await readCatalogue(db, fence.denied, deadline, clock, useProviderRatings);
+  const { games, publishedFields } = await readCatalogue(db, fence.denied, deadline, clock, useProviderRatings);
   const build = rank ?? await loadBrowseRanker();
   const modes = build(games, observed);
   const { modes: qualified, deferred } = readOrder ? await readQualifiedModes(games, readOrder, clock) : { modes: [], deferred: {} };
@@ -199,7 +207,7 @@ export async function publishHostedBrowse({ db, readFence, quota, hold, apply, c
     return { outcome: 'browse-extra-deferred', generation: current.generation, expiresAt: current.expires_at, extraDeferred: deferred };
   }
   const { metadata, pages } = planPages(
-    [...modes.filter(mode => !qualified.some(({ sort }) => sort === mode.sort)), ...qualified], publishedRatings);
+    [...modes.filter(mode => !qualified.some(({ sort }) => sort === mode.sort)), ...qualified], publishedFields);
   assert.ok(metadata.relevance?.total && metadata['recently-added']?.total && pages.length <= 140,
     'Browse generation lacks a required cohort or exceeds its page budget');
   const expiresAt = observed + leaseMs;
