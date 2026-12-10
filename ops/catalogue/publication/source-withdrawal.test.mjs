@@ -5,6 +5,7 @@ import { test } from 'node:test';
 import { createWithdrawalLedger } from '../database/withdrawal-ledger.mjs';
 import { createGameMutationAdapter, createGuardedSourceMutations, createPostgresSourceMutationStore } from '../transactions/guarded-source-mutations.mjs';
 import { createSourceMutationWorker, restrictSourceMutationControls } from '../transactions/source-mutation-worker.mjs';
+import { reviewedSteamReservation } from '../../../scripts/lib/guarded-catalogue-write.mjs';
 
 const id = ordinal => `00000000-0000-4000-8000-${String(ordinal).padStart(12, '0')}`;
 const generation = 'a'.repeat(64);
@@ -45,6 +46,31 @@ test('withdrawal treats a missing source freeze readback as frozen', async () =>
     const store = createPostgresSourceMutationStore(async () => rows);
     assert.equal(await store.hasScopedPublicationUpdateFreeze(), frozen);
   }
+});
+
+test('frozen source admits only the exact reviewed Steam command and an intact scoped executor', async () => {
+  let now = Date.parse('2026-12-11T01:00:00.000Z');
+  let ready = true;
+  const games = [id(1), id(2)];
+  const approval = reviewedSteamReservation(id(5), games, '1'.repeat(64), '2'.repeat(64),
+    '2026-12-11T01:00:00.000Z', '2026-12-11T02:00:00.000Z');
+  const command = { id: approval.id, payloadSha256: approval.payloadSha256, targets: { games } };
+  const coordinator = { reserveAutomation: async value => value };
+  const { automation } = restrictSourceMutationControls({}, coordinator, {
+    hasScopedPublicationUpdateFreeze: async () => true,
+    hasScopedSteamScoreControls: async () => ready,
+  }, approval, () => now);
+  assert.equal(await automation.reserveAutomation(command), command);
+  await assert.rejects(automation.reserveAutomation({ ...command, id: id(7) }), /blocks automation/);
+  await assert.rejects(automation.reserveAutomation({ ...command, payloadSha256: '3'.repeat(64) }), /blocks automation/);
+  await assert.rejects(automation.reserveAutomation({ ...command, targets: { games: [id(1)] } }), /blocks automation/);
+  ready = false;
+  await assert.rejects(automation.reserveAutomation(command), /blocks automation/);
+  ready = true;
+  now = Date.parse(approval.from) - 1;
+  await assert.rejects(automation.reserveAutomation(command), /blocks automation/);
+  now = Date.parse(approval.expiresAt);
+  await assert.rejects(automation.reserveAutomation(command), /blocks automation/);
 });
 
 for (const scoped of [false, true]) test(`${scoped ? 'scoped' : 'ordinary'} withdrawal persists a deny after a lost commit response`, async () => {

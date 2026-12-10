@@ -299,6 +299,24 @@ export function createPostgresSourceMutationStore(sql) {
       const [row] = await sql`SELECT catalogue_mutation.verify_scoped_withdrawal_targets(${sql.json(targets)}::jsonb) AS matches`;
       return row?.matches === true;
     },
+    async hasScopedSteamScoreControls() {
+      const [row] = await sql`SELECT EXISTS (
+        SELECT 1 FROM pg_catalog.pg_proc p
+        JOIN pg_catalog.pg_roles executor ON executor.oid=p.proowner
+        JOIN pg_catalog.pg_roles operator ON operator.rolname='catalogue_steam_score_operator'
+        WHERE p.oid=pg_catalog.to_regprocedure('catalogue_mutation.apply_scoped_steam_score(uuid,uuid,text,timestamptz,jsonb)')
+          AND p.prosecdef AND executor.rolname='catalogue_steam_score_executor'
+          AND NOT executor.rolcanlogin AND NOT executor.rolbypassrls
+          AND NOT operator.rolsuper AND NOT operator.rolbypassrls AND NOT operator.rolcreaterole
+          AND pg_catalog.has_function_privilege(operator.oid,p.oid,'EXECUTE')
+          AND NOT pg_catalog.has_function_privilege(current_user,p.oid,'EXECUTE')
+          AND pg_catalog.to_regclass('catalogue_score_maintenance.queue') IS NOT NULL
+          AND (SELECT count(*) FROM pg_catalog.pg_trigger
+            WHERE tgname LIKE 'scoped_publication_%' AND tgenabled='A'
+              AND tgfoid=pg_catalog.to_regprocedure('catalogue_mutation.reject_scoped_publication_mutation()'))=5
+      ) AS active`;
+      return row?.active === true;
+    },
     async readAliasOwners(names) {
       if (!Array.isArray(names) || !names.length || names.length > 100 ||
           names.some(name => typeof name !== "string" || !/^[a-z0-9-]{1,100}$/.test(name)) ||

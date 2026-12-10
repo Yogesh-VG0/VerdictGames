@@ -7,6 +7,7 @@ import { createPublicationD1, verifyStagedWorker } from '../ops/catalogue/public
 import { createScopedRenewalCloudflare } from '../ops/catalogue/publication/renew-scoped-publication.mjs';
 import { migrationDigest } from '../ops/catalogue/publication/reconcile-current-data.mjs';
 import { verifySteamPublicationIncumbent, verifySteamRecoveryPair } from '../ops/catalogue/publication/steam-score-publication.mjs';
+import { reviewedSteamReservation } from './lib/guarded-catalogue-write.mjs';
 
 const project = 'vjzsvnaswronkctazarn';
 const digest = /^[a-f0-9]{64}$/;
@@ -14,7 +15,7 @@ const uuid = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
 
 export function readReviewedSteamRequest(env, now = Date.now()) {
   const mode = env.STEAM_CORRECTION_MODE;
-  assert.ok(mode === 'plan' || mode === 'apply', 'Choose plan or apply');
+  assert.ok(['plan', 'verify-apply', 'apply'].includes(mode), 'Choose plan, verify-apply or apply');
   const ids = (env.STEAM_CORRECTION_IDS ?? '').trim().split(/\s*,\s*/).sort();
   assert.ok(ids.length <= 5 && ids.every(id => uuid.test(id)) && new Set(ids).size === ids.length,
     'Supply one to five distinct catalogue game UUIDs');
@@ -33,6 +34,7 @@ export function readReviewedSteamRequest(env, now = Date.now()) {
     && Date.parse(verified.expiresAt) > now,
   'The approval must bind the live project, exact games, current plan, verified backup and reviewed publication packages');
   return { mode, ids, planSha256: verified.planSha256, approvalSha256: hash,
+    ...(mode === 'verify-apply' && { expiresAt: verified.expiresAt }),
     backupSha256: verified.backupSha256, successorSha256: verified.successorSha256, recoverySha256: verified.recoverySha256 };
 }
 
@@ -88,13 +90,13 @@ export function verifyReviewedSteamPackages(request, evidence, key, now = Date.n
 }
 
 export function readSteamSourceConnection(env, mode) {
-  assert.ok(mode === 'plan' || mode === 'apply', 'Choose plan or apply');
+  assert.ok(['plan', 'verify-apply', 'apply'].includes(mode), 'Choose plan, verify-apply or apply');
   let address, config;
   try {
-    address = new URL((mode === 'plan' ? env.STEAM_CORRECTION_PLAN_URL : env.STEAM_CORRECTION_SOURCE_URL) ?? '');
+    address = new URL((mode === 'apply' ? env.STEAM_CORRECTION_SOURCE_URL : env.STEAM_CORRECTION_PLAN_URL) ?? '');
     config = JSON.parse(env.CATALOGUE_PUBLISHER_CONFIG ?? '');
   } catch { throw new Error('The protected Steam source connection is unconfigured'); }
-  const role = mode === 'plan' ? 'catalogue_steam_score_reader' : 'catalogue_steam_score_operator';
+  const role = mode === 'apply' ? 'catalogue_steam_score_operator' : 'catalogue_steam_score_reader';
   const user = decodeURIComponent(address.username);
   const direct = address.hostname === `db.${project}.supabase.co` && user === role;
   const pooled = address.hostname === config.sourceSessionPoolerHost
@@ -121,12 +123,19 @@ async function main(env) {
   }
   const request = readReviewedSteamRequest(env);
   const { address, config } = readSteamSourceConnection(env, request.mode);
-  if (request.mode === 'apply') {
+  let window;
+  if (request.mode !== 'plan') {
     const key = Buffer.from(env.CATALOGUE_PUBLISHER_SIGNING_KEY ?? '', 'base64');
+    const evidence = JSON.parse(env.STEAM_CORRECTION_PACKAGE_EVIDENCE ?? '');
     let packages;
     try {
-      packages = verifyReviewedSteamPackages(request, JSON.parse(env.STEAM_CORRECTION_PACKAGE_EVIDENCE ?? ''), key);
+      packages = verifyReviewedSteamPackages(request, evidence, key);
     } finally { key.fill(0); }
+    const recoveryPoint = Date.parse(JSON.parse(evidence.backup.body).recoveryPoint);
+    window = { from: Math.max(...packages.map(candidate => candidate.from)),
+      until: Math.min(...packages.map(candidate => candidate.until), recoveryPoint + 24 * 3_600_000) };
+    if (request.mode === 'apply') assert.ok(Date.now() >= window.from && Date.now() < window.until,
+      'The signed Steam source window is closed');
     const { accountId, workerName, visibilityDatabaseId } = config;
     const readToken = env.CATALOGUE_PUBLISHER_CF_READ_TOKEN;
     assert.ok(readToken && accountId && workerName && visibilityDatabaseId, 'Protected Worker readback is unavailable');
@@ -147,6 +156,15 @@ async function main(env) {
     if (request.mode === 'plan') {
       const plan = await readSteamScoreWritePlan(sql, request.ids);
       console.log(JSON.stringify({ outcome: 'plan-read', ...plan }));
+      return;
+    }
+    if (request.mode === 'verify-apply') {
+      const plan = await readSteamScoreWritePlan(sql, request.ids);
+      assert.equal(plan.planSha256, request.planSha256, 'The live approved Steam plan changed');
+      const expiresAt = new Date(Math.min(Date.parse(request.expiresAt), window.until)).toISOString();
+      console.log(JSON.stringify({ outcome: 'reviewed-steam-reservation-qualified',
+        approval: reviewedSteamReservation(env.CATALOGUE_SOURCE_MUTATION_MAINTENANCE_ACTOR, request.ids,
+          request.planSha256, request.approvalSha256, new Date(window.from).toISOString(), expiresAt) }));
       return;
     }
     const receipt = await applySteamScoreCorrectionBatch(sql, request.ids, request.planSha256, undefined, {

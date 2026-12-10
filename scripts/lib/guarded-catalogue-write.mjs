@@ -28,6 +28,16 @@ function commandFor(operation, actorId, ids, inputs, invocation = "") {
   return { id, actorId, targets: { games }, payloadSha256 };
 }
 
+export function reviewedSteamReservation(actorId, ids, planSha256, approvalSha256, from, expiresAt) {
+  if (!uuid.test(actorId ?? "") || !/^[a-f0-9]{64}$/.test(planSha256 ?? "") ||
+      !/^[a-f0-9]{64}$/.test(approvalSha256 ?? "") || !Array.isArray(ids) || ids.length > 5 ||
+      !(Date.parse(from) < Date.parse(expiresAt))) {
+    throw Error("Invalid reviewed Steam reservation approval");
+  }
+  const { id, payloadSha256, targets } = commandFor('steam-score-correction', actorId, ids, { planSha256 }, approvalSha256);
+  return { kind: 'reviewed-steam-score-reservation-v1', id, payloadSha256, games: targets.games, from, expiresAt };
+}
+
 async function send(url, proof, command, action) {
   const response = await fetch(url, {
     method: "POST", redirect: "error", cache: "no-store", signal: AbortSignal.timeout(6000),
