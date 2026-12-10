@@ -1,0 +1,172 @@
+import assert from 'node:assert/strict';
+import { createHash, timingSafeEqual } from 'node:crypto';
+import { pathToFileURL } from 'node:url';
+import { applySteamScoreCorrectionBatch, readSteamScoreWritePlan } from './lib/steam-score-correction-queue.mjs';
+import { openHostedPublication, publicationSignature } from '../ops/catalogue/publication/hosted-publication.mjs';
+import { createPublicationD1, verifyStagedWorker } from '../ops/catalogue/publication/hosted-publication-adapters.mjs';
+import { createScopedRenewalCloudflare } from '../ops/catalogue/publication/renew-scoped-publication.mjs';
+import { migrationDigest } from '../ops/catalogue/publication/reconcile-current-data.mjs';
+import { verifySteamPublicationIncumbent, verifySteamRecoveryPair } from '../ops/catalogue/publication/steam-score-publication.mjs';
+
+const project = 'vjzsvnaswronkctazarn';
+const digest = /^[a-f0-9]{64}$/;
+const uuid = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
+
+export function readReviewedSteamRequest(env, now = Date.now()) {
+  const mode = env.STEAM_CORRECTION_MODE;
+  assert.ok(mode === 'plan' || mode === 'apply', 'Choose plan or apply');
+  const ids = (env.STEAM_CORRECTION_IDS ?? '').trim().split(/\s*,\s*/).sort();
+  assert.ok(ids.length <= 5 && ids.every(id => uuid.test(id)) && new Set(ids).size === ids.length,
+    'Supply one to five distinct catalogue game UUIDs');
+  if (mode === 'plan') return { mode, ids };
+  const approval = env.STEAM_CORRECTION_APPROVAL ?? '';
+  const hash = createHash('sha256').update(approval).digest('hex');
+  assert.ok(env.CATALOGUE_SOURCE_MUTATION_GUARD === '1' && hash === env.STEAM_CORRECTION_APPROVAL_SHA256,
+    'The exact protected approval and armed source guard are required');
+  let verified;
+  try { verified = JSON.parse(approval); }
+  catch { throw new Error('The protected approval is invalid'); }
+  assert.ok(verified?.sourceProject === project && Array.isArray(verified.gameIds)
+    && JSON.stringify([...verified.gameIds].sort()) === JSON.stringify(ids)
+    && [verified.planSha256, verified.backupSha256, verified.successorSha256, verified.recoverySha256]
+      .every(value => typeof value === 'string' && digest.test(value))
+    && Date.parse(verified.expiresAt) > now,
+  'The approval must bind the live project, exact games, current plan, verified backup and reviewed publication packages');
+  return { mode, ids, planSha256: verified.planSha256, approvalSha256: hash,
+    backupSha256: verified.backupSha256, successorSha256: verified.successorSha256, recoverySha256: verified.recoverySha256 };
+}
+
+function verifyRecoveryReceipt(receipt, backupSha256, now) {
+  const cutoff = Date.parse(receipt.recoveryPoint);
+  const restore = Date.parse(receipt.restoredAt);
+  const downloaded = Date.parse(receipt.downloadedAt);
+  assert.ok(receipt.kind === 'verdict-recovery-verified-v1' && receipt.project === project
+    && digest.test(receipt.archiveSha256 ?? '') && receipt.archiveSha256 === backupSha256
+    && receipt.downloadedSha256 === receipt.archiveSha256
+    && digest.test(receipt.restoreSha256 ?? '') && /^[A-Za-z0-9_-]{10,}$/.test(receipt.driveFileId ?? '')
+    && cutoff <= restore && cutoff <= downloaded && Math.max(restore, downloaded) <= now
+    && cutoff >= now - 24 * 60 * 60_000,
+  'The recovery receipt must record the current isolated restore and an exact offsite download');
+}
+
+export function attestSteamRecoveryReceipt(body, expectedDigest, key, now = Date.now()) {
+  assert.ok(typeof body === 'string' && Buffer.byteLength(body) <= 2048 &&
+    digest.test(expectedDigest ?? '') && createHash('sha256').update(body).digest('hex') === expectedDigest,
+  'The exact private verified recovery receipt is required');
+  const receipt = JSON.parse(body);
+  assert.deepEqual(Object.keys(receipt ?? {}).sort(), ['archiveSha256', 'downloadedAt', 'downloadedSha256',
+    'driveFileId', 'kind', 'project', 'recoveryPoint', 'restoreSha256', 'restoredAt'],
+  'The offsite recovery verifier must supply only its exact receipt fields');
+  verifyRecoveryReceipt(receipt, receipt.archiveSha256, now);
+  return { outcome: 'recovery-receipt-attested', receiptSha256: expectedDigest, signature: publicationSignature(body, key) };
+}
+
+export function verifyReviewedSteamPackages(request, evidence, key, now = Date.now()) {
+  const envelope = evidence?.backup;
+  assert.ok(digest.test(envelope?.signature ?? '') && timingSafeEqual(Buffer.from(envelope.signature, 'hex'),
+    Buffer.from(publicationSignature(envelope.body, key), 'hex')), 'The independent recovery receipt signature did not verify');
+  verifyRecoveryReceipt(JSON.parse(envelope.body), request.backupSha256, now);
+  const packages = [];
+  for (const [purpose, expected] of [['successor', request.successorSha256], ['recovery', request.recoverySha256]]) {
+    const { id, candidate } = openHostedPublication(evidence[purpose] ?? {}, key);
+    const manifest = candidate.plan?.manifest;
+    const correction = manifest?.steamScoreCorrection;
+    assert.ok(id === expected && candidate.kind === 'generation' && candidate.source?.projectRef === project
+      && candidate.until > now && correction?.purpose === purpose && correction.planSha256 === request.planSha256
+      && JSON.stringify(correction.gameIds) === JSON.stringify(request.ids)
+      && candidate.plan.generation === candidate.successor.generation
+      && candidate.plan.manifestSha256 === candidate.successor.generation && migrationDigest(manifest) === candidate.successor.generation
+      && manifest.artifacts?.static === candidate.successor.assetSha256 && manifest.epoch === candidate.successor.epoch,
+    'Signed publication evidence must match the exact reviewed Steam batch and its intended purpose');
+    packages.push(candidate);
+  }
+  const [successor, recovery] = packages;
+  verifySteamRecoveryPair(successor, recovery);
+  assert.notEqual(recovery.successor.workerVersion, successor.active.workerVersion,
+    'Steam recovery requires an independently staged Worker');
+  return packages;
+}
+
+export function readSteamSourceConnection(env, mode) {
+  assert.ok(mode === 'plan' || mode === 'apply', 'Choose plan or apply');
+  let address, config;
+  try {
+    address = new URL((mode === 'plan' ? env.STEAM_CORRECTION_PLAN_URL : env.STEAM_CORRECTION_SOURCE_URL) ?? '');
+    config = JSON.parse(env.CATALOGUE_PUBLISHER_CONFIG ?? '');
+  } catch { throw new Error('The protected Steam source connection is unconfigured'); }
+  const role = mode === 'plan' ? 'catalogue_steam_score_reader' : 'catalogue_steam_score_operator';
+  const user = decodeURIComponent(address.username);
+  const direct = address.hostname === `db.${project}.supabase.co` && user === role;
+  const pooled = address.hostname === config.sourceSessionPoolerHost
+    && address.hostname.endsWith('.pooler.supabase.com') && user === `${role}.${project}`;
+  assert.ok(config.sourceProjectRef === project && (direct || pooled)
+    && ['postgres:', 'postgresql:'].includes(address.protocol)
+    && (!address.port || address.port === '5432') && address.pathname === '/postgres'
+    && !address.hash && address.password && env.CATALOGUE_PUBLISHER_SOURCE_CA
+    && [...address.searchParams.keys()].every(key => key === 'sslmode'),
+  'Use the dedicated Verdict Games TLS source role for this operation');
+  address.search = '';
+  return { address, config };
+}
+
+async function main(env) {
+  if (env.STEAM_CORRECTION_MODE === 'attest-recovery') {
+    readReviewedSteamRequest({ ...env, STEAM_CORRECTION_MODE: 'plan' });
+    const key = Buffer.from(env.CATALOGUE_PUBLISHER_SIGNING_KEY ?? '', 'base64');
+    try {
+      console.log(JSON.stringify(attestSteamRecoveryReceipt(env.STEAM_CORRECTION_VERIFIED_RECOVERY,
+        env.STEAM_CORRECTION_APPROVAL_SHA256, key)));
+    } finally { key.fill(0); }
+    return;
+  }
+  const request = readReviewedSteamRequest(env);
+  const { address, config } = readSteamSourceConnection(env, request.mode);
+  if (request.mode === 'apply') {
+    const key = Buffer.from(env.CATALOGUE_PUBLISHER_SIGNING_KEY ?? '', 'base64');
+    let packages;
+    try {
+      packages = verifyReviewedSteamPackages(request, JSON.parse(env.STEAM_CORRECTION_PACKAGE_EVIDENCE ?? ''), key);
+    } finally { key.fill(0); }
+    const { accountId, workerName, visibilityDatabaseId } = config;
+    const readToken = env.CATALOGUE_PUBLISHER_CF_READ_TOKEN;
+    assert.ok(readToken && accountId && workerName && visibilityDatabaseId, 'Protected Worker readback is unavailable');
+    const cloud = createScopedRenewalCloudflare({ accountId, workerName, visibilityDatabaseId,
+      workerReadToken: readToken, ledgerReadToken: readToken });
+    const control = createPublicationD1({ accountId, databaseId: visibilityDatabaseId, readToken });
+    const [latest] = await Promise.all([cloud.readLatestVersion(), verifySteamPublicationIncumbent(cloud, control, packages[0].active),
+      ...packages.map(candidate => verifyStagedWorker(cloud, candidate.successor, config))]);
+    assert.equal(latest, packages[1].successor.workerVersion, 'The reviewed Steam recovery upload is no longer latest');
+  }
+  const { default: postgres } = await import('postgres');
+  const sql = postgres(address.href, {
+    max: 1, prepare: false, connect_timeout: 4, idle_timeout: 2,
+    ssl: { rejectUnauthorized: true, ca: env.CATALOGUE_PUBLISHER_SOURCE_CA },
+    connection: { application_name: 'verdict-reviewed-steam-correction' },
+  });
+  try {
+    if (request.mode === 'plan') {
+      const plan = await readSteamScoreWritePlan(sql, request.ids);
+      console.log(JSON.stringify({ outcome: 'plan-read', ...plan }));
+      return;
+    }
+    const receipt = await applySteamScoreCorrectionBatch(sql, request.ids, request.planSha256, undefined, {
+      invocation: request.approvalSha256,
+      onCommand: commandId => console.log(JSON.stringify({ outcome: 'reservation-requested', commandId })),
+    });
+    assert.ok(receipt?.kind === 'steam-score-correction' && receipt.planSha256 === request.planSha256
+      && Array.isArray(receipt.games)
+      && JSON.stringify(receipt.games.map(game => game.id).sort()) === JSON.stringify(request.ids),
+    'The protected source receipt differs from the approved Steam batch');
+    console.log(JSON.stringify({ outcome: 'source-committed', planSha256: request.planSha256, applied: receipt.games.length }));
+  } finally {
+    await sql.end({ timeout: 3 });
+  }
+}
+
+if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url) {
+  try { await main(process.env); }
+  catch {
+    console.error('Reviewed Steam correction stopped. Use the protected transition journal to resolve any emitted command ID before retrying.');
+    process.exitCode = 1;
+  }
+}

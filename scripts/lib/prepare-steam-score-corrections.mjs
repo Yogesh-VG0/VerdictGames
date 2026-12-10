@@ -1,0 +1,222 @@
+import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
+import { readFileSync, writeFileSync, renameSync } from 'node:fs';
+import { pathToFileURL } from 'node:url';
+import { setTimeout as pause } from 'node:timers/promises';
+import { migrationDigest } from '../../ops/catalogue/publication/reconcile-current-data.mjs';
+import { fetchSteamReviews } from '../../src/lib/external/steam-reviews-api.mjs';
+import { computeProviderVerdict, getVerdictLabel, validSteamReviewCounts } from '../../src/lib/utils/scoring.ts';
+import { isLegacySharedSteamListing } from '../../src/lib/utils/steam-identity.mjs';
+
+const uuid = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
+const slug = /^[a-z0-9-]{1,100}$/;
+const batchLimit = 12;
+const day = 86_400_000;
+const formula = 'verdict-v2-steam-wilson-half-up';
+export const steamCorrectionEvidenceLifetime = 2 * day;
+const normalize = value => typeof value === 'string' ? value.normalize('NFKD').toLowerCase().replace(/[^a-z0-9]/g, '') : '';
+
+function matchesSteamIdentity(row, official) {
+  if (official.steam_appid !== row.steam_app_id || official.type !== 'game' || !Array.isArray(official.developers)) {
+    return false;
+  }
+  const name = normalize(official.name);
+  const developers = official.developers.map(normalize);
+  const title = normalize(row.title);
+  const developer = normalize(row.developer);
+  if (name === title && developers.includes(developer)) return true;
+  // Steam's AppID 3540 storefront includes a trademark and PopCap's legal suffix.
+  return row.slug === 'peggle-nights' && row.steam_app_id === 3540 &&
+    title === 'pegglenights' && developer === 'popcapgames' &&
+    name === 'peggletmnights' && developers.includes('popcapgamesinc');
+}
+
+function proposedSteamScores(row, positive, total, observedAt) {
+  const { verdictScore, communityScore, criticScore, criticSourceCount, confidence } = computeProviderVerdict({
+    steamPositiveCount: positive, steamTotalCount: total, rawgRating: null, rawgCount: null,
+    igdbRating: row.igdb_rating, metacritic: row.rawg_metacritic,
+  });
+  return { steam_positive_count: positive, steam_total_count: total, review_count: total,
+    user_score: Math.round(100 * positive / total), score_source: 'steam', confidence,
+    community_score: communityScore, critic_score: criticScore, critic_source_count: criticSourceCount,
+    score: verdictScore, verdict_score: verdictScore,
+    verdict_label: getVerdictLabel(verdictScore, confidence, false,
+      observedAt - Date.parse(row.release_date) < 14 * day && total < 20) };
+}
+
+/** Recheck the exact queue projection while holding its catalogue row lock. */
+export function verifyPreparedSteamCorrection(source, prepared, now = Date.now()) {
+  const sample = prepared?.observation;
+  const observed = Date.parse(sample?.observedAt ?? '');
+  assert.ok(prepared?.status === 'prepared' && source && source.is_adult === false &&
+    typeof source.source_revision === 'string' && source.source_revision.length > 0 &&
+    prepared.id === source.id && prepared.canonicalSlug === source.slug && prepared.appId === source.steam_app_id &&
+    source.app_owner_count === 1 && !isLegacySharedSteamListing(source.slug, source.steam_app_id) &&
+    source.manual_score == null && !source.is_provisional && Date.parse(source.release_date) <= observed &&
+    migrationDigest(source) === prepared.sourceRowSha256 &&
+    observed <= now && now - observed < steamCorrectionEvidenceLifetime &&
+    sample.provider === 'steam' && sample.formula === formula &&
+    sample.provenance?.languages === 'all' && sample.provenance.purchaseType === 1 &&
+    /^[a-f0-9]{64}$/.test(sample.provenance.identitySha256 ?? '') &&
+    /^[a-f0-9]{64}$/.test(sample.provenance.summarySha256 ?? '') &&
+    validSteamReviewCounts(sample.positive, sample.total) && sample.negative === sample.total - sample.positive,
+  'Prepared Steam evidence is stale, conflicted or from another scoring scope');
+  const fields = proposedSteamScores(source, sample.positive, sample.total, observed);
+  assert.equal(migrationDigest(prepared.proposed), migrationDigest(fields), 'Prepared Steam score components differ');
+  return fields;
+}
+
+async function readSteamIdentity(appId, fetcher = fetch) {
+  const url = new URL('https://store.steampowered.com/api/appdetails');
+  url.search = new URLSearchParams({ appids: String(appId), cc: 'us', l: 'english' });
+  const response = await fetcher(url, { redirect: 'error', signal: AbortSignal.timeout(5000) });
+  if (!response.ok) throw new Error('Steam identity unavailable');
+  const item = (await response.json())[appId];
+  return item?.success === true ? item.data : null;
+}
+
+export async function prepareSteamScoreCorrections(rows, { readIdentity = readSteamIdentity,
+  readReviews = appId => fetchSteamReviews(appId, { languages: ['all'], limit: 1 }), clock = Date.now } = {}) {
+  assert.ok(Array.isArray(rows) && rows.length >= 1 && rows.length <= batchLimit &&
+    new Set(rows.map(row => row.id)).size === rows.length, 'Supply one to twelve distinct authoritative games');
+  const results = [];
+  for (const row of rows) {
+    const { id, slug: canonicalSlug, steam_app_id: appId } = row;
+    assert.ok(uuid.test(id ?? '') && slug.test(canonicalSlug ?? '') &&
+      row.is_adult === false &&
+      validSteamReviewCounts(row.steam_positive_count, Math.min(row.steam_total_count, row.review_count)) &&
+      row.steam_total_count !== row.review_count, 'Source row does not belong to the Steam discrepancy queue');
+    const target = { id, canonicalSlug, appId };
+    if (!Number.isSafeInteger(appId) || appId < 1 || isLegacySharedSteamListing(canonicalSlug, appId) ||
+        rows.some(other => other !== row && other.steam_app_id === appId) ||
+        !normalize(row.title) || !normalize(row.developer) || row.app_owner_count !== 1) {
+      results.push({ ...target, status: 'identity-conflicted' });
+      continue;
+    }
+    const date = Date.parse(row.release_date ?? '');
+    if (row.manual_score != null || row.is_provisional || !Number.isFinite(date) || date > clock()) {
+      results.push({ ...target, status: 'insufficient-evidence' });
+      continue;
+    }
+    let official, response;
+    try {
+      official = await readIdentity(appId);
+      if (!official) {
+        results.push({ ...target, status: 'unavailable' });
+        continue;
+      }
+      if (!matchesSteamIdentity(row, official)) {
+        results.push({ ...target, status: 'identity-conflicted' });
+        continue;
+      }
+      if (official.release_date?.coming_soon !== false) {
+        results.push({ ...target, status: 'insufficient-evidence' });
+        continue;
+      }
+      response = await readReviews(appId);
+    } catch (error) {
+      results.push({ ...target, status: error.steamReviewReason === 'zero_summary_without_reviews' ?
+        'insufficient-evidence' : 'unavailable' });
+      continue;
+    }
+    const summary = response?.query_summary;
+    const positive = summary?.total_positive;
+    const total = summary?.total_reviews;
+    if (!validSteamReviewCounts(positive, total) || summary.total_negative !== total - positive) {
+      results.push({ ...target, status: 'insufficient-evidence' });
+      continue;
+    }
+    const observedAt = clock();
+    results.push({
+      ...target, status: 'prepared', sourceRowSha256: migrationDigest(row),
+      observation: { provider: 'steam', positive, negative: summary.total_negative, total, observedAt: new Date(observedAt).toISOString(), formula,
+        provenance: { languages: 'all', purchaseType: 1,
+          identitySha256: migrationDigest({ appId, title: official.name, developers: official.developers }),
+          summarySha256: migrationDigest(summary) } },
+      proposed: proposedSteamScores(row, positive, total, observedAt),
+    });
+  }
+  return results;
+}
+
+export async function resumeSteamScorePreparation(rows, checkpoint, { save, fetcher = fetch, clock = Date.now,
+  delay = () => pause(700), requestLimit = 48 } = {}) {
+  assert.ok(Array.isArray(rows) && rows.length > 0 && rows.length <= 128 &&
+    new Set(rows.map(row => row.id)).size === rows.length &&
+    rows.every(row => typeof row.source_revision === 'string' && row.source_revision.length > 0),
+  'A resumable cohort needs up to 128 exact current authoritative rows');
+  assert.ok(Number.isInteger(requestLimit) && requestLimit >= 2 && requestLimit <= 48 && typeof save === 'function',
+    'Invalid Steam preparation budget');
+  const cohortSha256 = migrationDigest(rows);
+  const journal = checkpoint ?? { schema: 2, cohortSha256, results: [] };
+  assert.ok(journal.schema === 2 && journal.cohortSha256 === cohortSha256 &&
+    Array.isArray(journal.results) && journal.results.length <= rows.length &&
+    journal.results.every((item, index) => item.id === rows[index].id && item.canonicalSlug === rows[index].slug &&
+      item.appId === rows[index].steam_app_id), 'Steam preparation journal differs from the exact source cohort');
+  for (let index = 0; index < journal.results.length; index++) {
+    const result = journal.results[index];
+    if (result.status === 'prepared') verifyPreparedSteamCorrection(rows[index], result, clock());
+  }
+  let attempts = 0;
+  let stopped = false;
+  const fetchOne = async (...args) => {
+    attempts++;
+    await delay();
+    try {
+      const response = await fetcher(...args);
+      stopped ||= response.status === 429 || response.status >= 500;
+      return response;
+    } catch (error) {
+      stopped = true;
+      throw error;
+    }
+  };
+  for (const row of rows.slice(journal.results.length)) {
+    if (stopped || requestLimit - attempts < 2) break;
+    const [result] = await prepareSteamScoreCorrections([row], {
+      readIdentity: id => readSteamIdentity(id, fetchOne),
+      readReviews: id => fetchSteamReviews(id, { languages: ['all'], limit: 1 }, fetchOne),
+      clock,
+    });
+    // An outage is a pause, not a terminal disposition for the current identity.
+    if (stopped) break;
+    if (result.status === 'prepared') verifyPreparedSteamCorrection(row, result, clock());
+    journal.results.push(result);
+    await save(journal);
+  }
+  return { journal, attempts, providerDeferred: stopped };
+}
+
+if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url) {
+  const [input, output, mode] = process.argv.slice(2);
+  assert.ok(input && output, 'Supply the protected source JSON file and its private output path');
+  const rows = JSON.parse(readFileSync(input, 'utf8').trim());
+  assert.ok(mode === undefined || mode === '--resume', 'Unknown Steam preparation mode');
+  if (mode === '--resume') {
+    const { DatabaseSync } = await import('node:sqlite');
+    const lock = new DatabaseSync(output + '.lock.sqlite');
+    try {
+      lock.exec('BEGIN EXCLUSIVE');
+      let checkpoint;
+      try { checkpoint = JSON.parse(readFileSync(output, 'utf8')); }
+      catch (error) { if (error.code !== 'ENOENT') throw error; }
+      const { journal, attempts, providerDeferred } = await resumeSteamScorePreparation(rows, checkpoint, {
+        save: data => {
+          const next = output + '.' + randomUUID() + '.next';
+          writeFileSync(next, JSON.stringify(data, null, 2) + '\n', { flag: 'wx', mode: 0o600 });
+          renameSync(next, output);
+        },
+      });
+      const counts = {};
+      for (const { status } of journal.results) counts[status] = (counts[status] ?? 0) + 1;
+      console.log(JSON.stringify({ recorded: journal.results.length, remaining: rows.length - journal.results.length, attempts,
+        providerDeferred, dispositions: counts }));
+    } finally { lock.close(); }
+  } else {
+    const results = await prepareSteamScoreCorrections(rows);
+    writeFileSync(output, JSON.stringify({ schema: 1, results }, null, 2) + '\n', { flag: 'wx', mode: 0o600 });
+    const counts = {};
+    for (const { status } of results) counts[status] = (counts[status] ?? 0) + 1;
+    console.log(JSON.stringify(counts));
+  }
+}

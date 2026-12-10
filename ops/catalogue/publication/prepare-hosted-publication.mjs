@@ -12,6 +12,7 @@ import { migrationDigest } from "./reconcile-current-data.mjs";
 import { bindCurrentPublicDocuments } from "./build-current-public-documents.mjs";
 import { createScopedRenewalCloudflare } from "./renew-scoped-publication.mjs";
 import { stageHostedGeneration } from "./stage-hosted-generation.mjs";
+import { deriveSteamRecoveryInput, verifySteamPublicationIncumbent, verifySteamRecoveryPair } from "./steam-score-publication.mjs";
 
 const sha256 = bytes => createHash("sha256").update(bytes).digest("hex");
 
@@ -93,13 +94,28 @@ export async function prepareHostedGenerationCandidate({ plan, active, worker, w
     ...(distribution && { distribution }) };
 }
 
-export async function prepareAndStageHostedGeneration(input, { config, cloud, writeToken, openPrior, clock = Date.now }) {
+export async function prepareAndStageHostedGeneration(input, { config, cloud, control, writeToken, openPrior, clock = Date.now }) {
   const candidate = await prepareHostedGenerationCandidate({ ...input, worker: {} });
   const { active, successor, from, until } = candidate;
   const now = clock();
   assert.ok(Number.isSafeInteger(from) && Number.isSafeInteger(until) && until > from &&
     until - from <= 86_400_000 && until > now && until < successor.expiresAt,
   "Changed-generation release window is invalid");
+  let stagedFrom;
+  if (candidate.plan.manifest.steamScoreCorrection?.purpose === 'recovery') {
+    assert.ok(typeof openPrior === 'function', 'Steam recovery staging requires the prior signed successor');
+    const prior = openPrior(input.priorEnvelope ?? {}).candidate;
+    verifySteamRecoveryPair(prior, candidate);
+    assert.equal(input.bundleSha256, candidate.plan.manifest.steamScoreCorrection.bundleSha256,
+      'Steam recovery must bind its inspected Worker bundle');
+    assert.ok(now < prior.until, 'The signed Steam successor review window expired');
+    await verifySteamPublicationIncumbent(cloud, control, prior.active);
+    stagedFrom = prior.active;
+  } else if (candidate.plan.manifest.steamScoreCorrection?.purpose === 'successor') {
+    assert.equal(input.bundleSha256, candidate.plan.manifest.steamScoreCorrection.bundleSha256,
+      'The Steam successor must bind its inspected Worker bundle');
+    await verifySteamPublicationIncumbent(cloud, control, active);
+  }
   let trustedLatest;
   if (candidate.replacement) {
     assert.equal(typeof openPrior, 'function', 'Replacement staging requires the prior signed candidate');
@@ -107,7 +123,7 @@ export async function prepareAndStageHostedGeneration(input, { config, cloud, wr
     assert.equal(prior.id, candidate.replacement.priorCandidate, 'Replacement staging predecessor changed');
     trustedLatest = prior.candidate.successor;
   }
-  const upload = await stageHostedGeneration({ config, cloud, writeToken, active, release: successor,
+  const upload = await stageHostedGeneration({ config, cloud, writeToken, active, release: successor, stagedFrom,
     directory: input.directory, hashes: input.hashes, bundle: readFileSync(input.bundle), bundleSha256: input.bundleSha256,
     expectedLatest: input.expectedLatest ?? trustedLatest?.workerVersion, replacement: candidate.replacement, trustedLatest,
     deadline: Math.min(until, now + 240_000), clock });
@@ -243,18 +259,18 @@ END`;
 
 if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url) {
   const [mode, input, output] = process.argv.slice(2);
-  assert.ok(input && ["stamp", "seal", "seal-generation", "stage-generation", "enqueue"].includes(mode) && (mode === "enqueue" || output),
-    "Supply stamp, seal, seal-generation, stage-generation or enqueue with a private input file and an output path when producing a file");
+  assert.ok(input && ["stamp", "seal", "seal-generation", "stage-generation", "stage-steam-recovery", "enqueue"].includes(mode) &&
+    (mode === "enqueue" || output), "Supply a publication mode, private input file and output path when producing a file");
   const json = readFileSync(input, "utf8").replace(/^\uFEFF/, "");
   if (mode === "stamp") {
     const { settings, inspectedAssets, cataloguePaths } = await prepareHostedPublicationArtifacts(JSON.parse(json));
     writeFileSync(output, JSON.stringify(settings) + "\n", { flag: "wx", mode: 0o600 });
     console.log(JSON.stringify({ inspectedAssets, cataloguePaths }));
-  } else if (mode === "seal" || mode === "seal-generation" || mode === "stage-generation") {
+  } else if (mode === "seal" || mode === "seal-generation" || mode === "stage-generation" || mode === "stage-steam-recovery") {
     const key = Buffer.from(process.env.CATALOGUE_PUBLISHER_SIGNING_KEY ?? "", "base64");
     try {
       let staged;
-      if (mode === "stage-generation") {
+      if (mode === "stage-generation" || mode === "stage-steam-recovery") {
         const env = process.env;
         const config = JSON.parse(env.CATALOGUE_PUBLISHER_CONFIG ?? "null");
         assert.ok(config?.workerName === "verdictgames-offline-scoped-preview", "Missing exact production publication configuration");
@@ -262,8 +278,15 @@ if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url) 
         const readToken = env.CATALOGUE_PUBLISHER_CF_READ_TOKEN;
         const cloud = createScopedRenewalCloudflare({ accountId, workerName, visibilityDatabaseId,
           workerReadToken: readToken, ledgerReadToken: readToken });
-        staged = await prepareAndStageHostedGeneration(JSON.parse(json), { config, cloud, writeToken: env.CATALOGUE_PUBLISHER_WORKER_WRITE_TOKEN,
-          openPrior: previous => openHostedPublication(previous, key) });
+        const control = createPublicationD1({ accountId, databaseId: visibilityDatabaseId, readToken });
+        const request = JSON.parse(json);
+        const staging = mode === "stage-steam-recovery"
+          ? { ...deriveSteamRecoveryInput(request, openHostedPublication(request.priorEnvelope ?? {}, key).candidate),
+            priorEnvelope: request.priorEnvelope }
+          : request;
+        staged = await prepareAndStageHostedGeneration(staging, { config, cloud, control,
+          writeToken: env.CATALOGUE_PUBLISHER_WORKER_WRITE_TOKEN,
+          openPrior: envelope => openHostedPublication(envelope, key) });
       }
       const body = mode === "seal" ? json : JSON.stringify(staged?.candidate ?? await prepareHostedGenerationCandidate(JSON.parse(json)));
       const envelope = { body, signature: publicationSignature(body, key) };

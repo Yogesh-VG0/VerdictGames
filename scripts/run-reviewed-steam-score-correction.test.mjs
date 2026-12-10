@@ -1,0 +1,173 @@
+import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
+import { DatabaseSync } from 'node:sqlite';
+import { test } from 'node:test';
+import { attestSteamRecoveryReceipt, readReviewedSteamRequest, readSteamSourceConnection,
+  verifyReviewedSteamPackages } from './run-reviewed-steam-score-correction.mjs';
+import { hostedPublicationSchema, publicationSignature } from '../ops/catalogue/publication/hosted-publication.mjs';
+import { migrationDigest } from '../ops/catalogue/publication/reconcile-current-data.mjs';
+import { deriveSteamRecoveryInput, verifySteamPublicationIncumbent } from '../ops/catalogue/publication/steam-score-publication.mjs';
+
+const id = '44913bb1-2cb1-4629-8bc9-7c0bbceca498';
+const valid = {
+  sourceProject: 'vjzsvnaswronkctazarn',
+  gameIds: [id],
+  planSha256: 'a'.repeat(64),
+  backupSha256: 'b'.repeat(64),
+  successorSha256: 'c'.repeat(64),
+  recoverySha256: 'd'.repeat(64),
+  expiresAt: '2026-12-08T00:30:00Z',
+};
+const now = Date.parse('2026-12-08T00:00:00Z');
+
+function apply(overrides = {}) {
+  const bytes = JSON.stringify({ ...valid, ...overrides });
+  return {
+    STEAM_CORRECTION_MODE: 'apply',
+    STEAM_CORRECTION_IDS: id,
+    CATALOGUE_SOURCE_MUTATION_GUARD: '1',
+    STEAM_CORRECTION_APPROVAL: bytes,
+    STEAM_CORRECTION_APPROVAL_SHA256: createHash('sha256').update(bytes).digest('hex'),
+  };
+}
+
+test('plan accepts only exact unique UUIDs without arming writes', () => {
+  assert.deepEqual(readReviewedSteamRequest({ STEAM_CORRECTION_MODE: 'plan', STEAM_CORRECTION_IDS: id }), { mode: 'plan', ids: [id] });
+  assert.throws(() => readReviewedSteamRequest({ STEAM_CORRECTION_MODE: 'plan', STEAM_CORRECTION_IDS: `${id},${id}` }), /distinct/);
+});
+
+test('the hosted planner and operator reject owner and cross-mode credentials', () => {
+  const project = 'vjzsvnaswronkctazarn';
+  const sourceSessionPoolerHost = 'fixture.pooler.supabase.com';
+  const base = {
+    CATALOGUE_PUBLISHER_CONFIG: JSON.stringify({ sourceProjectRef: project, sourceSessionPoolerHost }),
+    CATALOGUE_PUBLISHER_SOURCE_CA: 'fixture-ca',
+    STEAM_CORRECTION_PLAN_URL: `postgres://catalogue_steam_score_reader:fixture@db.${project}.supabase.co/postgres?sslmode=require`,
+    STEAM_CORRECTION_SOURCE_URL: `postgres://catalogue_steam_score_operator.${project}:fixture@${sourceSessionPoolerHost}/postgres`,
+  };
+  assert.equal(readSteamSourceConnection(base, 'plan').address.username, 'catalogue_steam_score_reader');
+  assert.equal(readSteamSourceConnection(base, 'plan').address.search, '');
+  assert.equal(readSteamSourceConnection(base, 'apply').address.username, `catalogue_steam_score_operator.${project}`);
+  for (const STEAM_CORRECTION_PLAN_URL of [base.STEAM_CORRECTION_SOURCE_URL,
+    `postgres://postgres:fixture@db.${project}.supabase.co/postgres`]) {
+    assert.throws(() => readSteamSourceConnection({ ...base, STEAM_CORRECTION_PLAN_URL }, 'plan'), /dedicated/);
+  }
+  assert.throws(() => readSteamSourceConnection({ ...base, STEAM_CORRECTION_SOURCE_URL: base.STEAM_CORRECTION_PLAN_URL }, 'apply'), /dedicated/);
+});
+
+test('apply is bound to the protected approval, exact games and three reviewed archive digests', () => {
+  const env = apply();
+  assert.equal(readReviewedSteamRequest(env, now).planSha256, valid.planSha256);
+  assert.throws(() => readReviewedSteamRequest({ ...env, CATALOGUE_SOURCE_MUTATION_GUARD: '' }, now), /armed/);
+  assert.throws(() => readReviewedSteamRequest({ ...env, STEAM_CORRECTION_APPROVAL: env.STEAM_CORRECTION_APPROVAL + ' ' }, now), /exact/);
+  for (const change of [{ gameIds: [] }, { backupSha256: '' }, { recoverySha256: '' }, { successorSha256: '' },
+    { expiresAt: '2026-12-07T23:59:59Z' }, { sourceProject: 'another-project' }]) {
+    assert.throws(() => readReviewedSteamRequest(apply(change), now), /must bind/);
+  }
+});
+
+test('apply requires independently signed recovery evidence and both exact publication packages', () => {
+  const key = Buffer.alloc(32, 42);
+  const verify = (value) => {
+    const body = JSON.stringify(value);
+    return { body, signature: publicationSignature(body, key) };
+  };
+  const buildRelease = (index) => {
+    const generation = String(index).repeat(64);
+    return { epoch: 0, generation, workerVersion: `00000000-0000-4000-8000-00000000000${index}`,
+      assetSha256: generation, sitemapSha256: generation, workerContentEtag: generation,
+      projectionSha256: generation, sourceControlsSha256: generation, expiresAt: now + 3600_000,
+      routingVersion: 'dpl_fixtureDeployment' };
+  };
+  const active = buildRelease(1);
+  const next = buildRelease(2);
+  const fallback = { ...next, workerVersion: buildRelease(3).workerVersion,
+    workerContentEtag: buildRelease(3).workerContentEtag };
+  const packet = (purpose, incumbent, release) => {
+    const manifest = { epoch: release.epoch, visibleIdentitySha256: '7'.repeat(64),
+      artifacts: { static: release.assetSha256, d1: '8'.repeat(64) },
+      steamScoreCorrection: { purpose, planSha256: valid.planSha256, gameIds: [id] } };
+    const generation = migrationDigest(manifest);
+    return { kind: 'generation', active: incumbent, successor: { ...release, generation },
+      from: now - 60_000, until: now + 600_000,
+      source: { projectRef: valid.sourceProject }, denied: [], canaries: { denied: ['/game/excluded'] },
+      plan: { manifest, generation, manifestSha256: generation, expectedActive: incumbent.generation } };
+  };
+  const successor = packet('successor', active, next);
+  const recovery = packet('recovery', successor.successor, fallback);
+  const backup = { kind: 'verdict-recovery-verified-v1', project: valid.sourceProject, archiveSha256: valid.backupSha256,
+    downloadedSha256: valid.backupSha256, driveFileId: 'fixtureDriveId', restoreSha256: '2'.repeat(64),
+    recoveryPoint: '2026-12-07T23:00:00Z', restoredAt: '2026-12-07T23:20:00Z', downloadedAt: '2026-12-07T23:40:00Z' };
+  const body = JSON.stringify(backup);
+  const receiptDigest = (text) => createHash('sha256').update(text).digest('hex');
+  const attestation = attestSteamRecoveryReceipt(body, receiptDigest(body), key, now);
+  assert.equal(attestation.signature, verify(backup).signature);
+  assert.throws(() => attestSteamRecoveryReceipt(body + ' ', receiptDigest(body), key, now), /exact private/);
+  assert.throws(() => attestSteamRecoveryReceipt(body, receiptDigest(body), key, now + 24 * 3_600_000), /current isolated restore/);
+  const unrelated = JSON.stringify({ ...backup, active: successor.active });
+  assert.throws(() => attestSteamRecoveryReceipt(unrelated, receiptDigest(unrelated), key, now), /exact receipt fields/);
+  const evidence = { backup: { body, signature: attestation.signature }, successor: verify(successor), recovery: verify(recovery) };
+  const request = { ids: [id], planSha256: valid.planSha256, backupSha256: valid.backupSha256,
+    successorSha256: migrationDigest(successor), recoverySha256: migrationDigest(recovery) };
+  assert.deepEqual(verifyReviewedSteamPackages(request, evidence, key, now), [successor, recovery]);
+  assert.throws(() => verifyReviewedSteamPackages(request, {}, key, now), /signature/);
+  assert.throws(() => verifyReviewedSteamPackages(request, { ...evidence, backup: verify({ ...backup, downloadedSha256: 'f'.repeat(64) }) },
+    key, now), /isolated restore and an exact offsite download/);
+  assert.throws(() => verifyReviewedSteamPackages(request, { ...evidence, recovery: evidence.successor }, key, now), /exact reviewed Steam batch/);
+  for (const [release, reason] of [
+    [{ ...fallback, projectionSha256: 'f'.repeat(64) }, /corrected release/],
+    [{ ...fallback, epoch: fallback.epoch + 1 }, /visibility epoch/],
+    [{ ...fallback, workerVersion: active.workerVersion }, /independently staged/],
+  ]) {
+    const changed = packet('recovery', successor.successor, release);
+    assert.throws(() => verifyReviewedSteamPackages({ ...request, recoverySha256: migrationDigest(changed) },
+      { ...evidence, recovery: verify(changed) }, key, now), reason);
+  }
+});
+
+test('derives recovery staging from the corrected successor and refuses changed projection bytes', () => {
+  const source = { kind: 'frozen-projection', projectRef: valid.sourceProject };
+  const hashes = { 'sitemap-catalogue.xml': '1'.repeat(64), 'game/exact.html': '2'.repeat(64) };
+  const d1Receipt = { projectionDigest: '3'.repeat(64) };
+  const manifest = { artifacts: { static: migrationDigest(hashes), d1: migrationDigest(d1Receipt) },
+    steamScoreCorrection: { purpose: 'successor', planSha256: valid.planSha256, gameIds: [id], bundleSha256: '4'.repeat(64) } };
+  const generation = migrationDigest(manifest);
+  const staged = { kind: 'generation', source, denied: [id], from: now, until: now + 60_000,
+    plan: { manifest, generation, manifestSha256: generation },
+    successor: { generation, epoch: 2, assetSha256: manifest.artifacts.static, sitemapSha256: hashes['sitemap-catalogue.xml'] } };
+  const request = { source, hashes, d1Receipt, bundleSha256: manifest.steamScoreCorrection.bundleSha256,
+    state: { epoch: 2, denied: [id], pending: 0 } };
+  const derived = deriveSteamRecoveryInput(request, staged);
+  assert.equal(derived.active, staged.successor);
+  assert.equal(derived.plan.expectedActive, generation);
+  assert.notEqual(derived.plan.generation, generation);
+  assert.deepEqual(derived.plan.manifest.steamScoreCorrection, { ...manifest.steamScoreCorrection, purpose: 'recovery' });
+  assert.throws(() => deriveSteamRecoveryInput({ ...request, state: { ...request.state, denied: [] } }, staged), /visibility state/);
+  assert.throws(() => deriveSteamRecoveryInput({ ...request, d1Receipt: {} }, staged), /exact inspected/);
+  assert.throws(() => deriveSteamRecoveryInput({ ...request, bundleSha256: 'f'.repeat(64) }, staged), /exact inspected/);
+});
+
+test('a live Steam publication predecessor still needs the exact acknowledged transition', async t => {
+  const db = new DatabaseSync(':memory:');
+  t.after(() => db.close());
+  for (const sql of hostedPublicationSchema) db.exec(sql);
+  const active = { workerVersion: 'worker-a', generation: '3'.repeat(64), epoch: 1 };
+  const cloud = { readDeployment: async () => active.workerVersion, readLedger: async () =>
+    ({ generation: active.generation, manifestSha256: active.generation, epoch: active.epoch, pending: 0 }) };
+  const control = { prepare: sql => ({ bind: (...params) => ({ first: () => db.prepare(sql).get(...params) }) }) };
+  const claim = db.prepare(`INSERT INTO hosted_publication_transition
+    (predecessor,target,candidate_sha256,claim_utc) VALUES(?,?,?,?)`);
+  const claimTime = new Date(now - 1000).toISOString();
+  claim.run('worker-old', active.workerVersion, 'old-candidate', claimTime);
+  await assert.rejects(verifySteamPublicationIncumbent(cloud, control, active), /acknowledged signed receipt/);
+  db.prepare(`UPDATE hosted_publication_transition SET accepted_utc=?, receipt=? WHERE target=?`)
+    .run(new Date(now).toISOString(), JSON.stringify({ outcome: 'reconciled',
+      generation: active.generation, workerVersion: active.workerVersion }), active.workerVersion);
+  await verifySteamPublicationIncumbent(cloud, control, active);
+  claim.run(active.workerVersion, 'worker-b', 'new-candidate', claimTime);
+  await assert.rejects(verifySteamPublicationIncumbent(cloud, control, active), /acknowledged signed receipt/);
+  db.prepare(`INSERT INTO hosted_publication_transition_event
+    (predecessor,claim_utc,target,candidate_sha256,event,observed_utc) VALUES(?,?,?,?,'recovered',?)`)
+    .run(active.workerVersion, claimTime, 'worker-b', 'new-candidate', new Date(now).toISOString());
+  await verifySteamPublicationIncumbent(cloud, control, active);
+});
