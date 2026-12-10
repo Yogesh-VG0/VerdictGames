@@ -12,7 +12,6 @@ import { migrationDigest } from "./reconcile-current-data.mjs";
 import { bindCurrentPublicDocuments } from "./build-current-public-documents.mjs";
 import { createScopedRenewalCloudflare } from "./renew-scoped-publication.mjs";
 import { stageHostedGeneration } from "./stage-hosted-generation.mjs";
-import { bindFullCatalogueStage } from "./stage-full-catalogue.mjs";
 
 const sha256 = bytes => createHash("sha256").update(bytes).digest("hex");
 
@@ -52,7 +51,7 @@ export async function prepareHostedPublicationArtifacts({ kind = "generation", r
 }
 
 export async function prepareHostedGenerationCandidate({ plan, active, worker, window, source, routes, directory,
-  state, hashes, settings, d1Receipt, canaries, distribution, fullCatalogueStage }) {
+  state, hashes, settings, d1Receipt, canaries, distribution }) {
   const manifest = plan?.manifest;
   assert.ok(manifest && plan.generation === migrationDigest(manifest) && plan.manifestSha256 === plan.generation &&
     plan.expectedActive === active.generation && plan.generation !== active.generation &&
@@ -65,7 +64,6 @@ export async function prepareHostedGenerationCandidate({ plan, active, worker, w
   assert.ok(source?.projectionSha256 === projectionSha256 && source.sealedAt <= window.from &&
     (manifest.dirtySource ? source.kind === "dirty-projection" : source.kind === "frozen-projection" && source.complete === true),
   "Generation lacks a matching sealed source projection");
-  if (manifest.fullCatalogueStage) bindFullCatalogueStage(manifest, source, fullCatalogueStage);
   const denied = new Set(state.denied);
   const visible = routes.games.filter(({ id }) => !denied.has(id)).map(({ id, slug }) => [id, slug]).sort();
   assert.equal(migrationDigest(visible), manifest.visibleIdentitySha256, "Inspected public routes differ from the staged D1 identities");
