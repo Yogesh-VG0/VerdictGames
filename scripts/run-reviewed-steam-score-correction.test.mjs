@@ -5,7 +5,7 @@ import { test } from 'node:test';
 import { readReviewedSteamRequest, readSteamSourceConnection, verifyReviewedSteamPackages } from './run-reviewed-steam-score-correction.mjs';
 import { hostedPublicationSchema, publicationSignature } from '../ops/catalogue/publication/hosted-publication.mjs';
 import { migrationDigest } from '../ops/catalogue/publication/reconcile-current-data.mjs';
-import { verifySteamPublicationIncumbent } from '../ops/catalogue/publication/steam-score-publication.mjs';
+import { deriveSteamRecoveryInput, verifySteamPublicationIncumbent } from '../ops/catalogue/publication/steam-score-publication.mjs';
 
 const id = '44913bb1-2cb1-4629-8bc9-7c0bbceca498';
 const valid = {
@@ -114,6 +114,28 @@ test('apply requires independently signed recovery evidence and both exact publi
     assert.throws(() => verifyReviewedSteamPackages({ ...request, recoverySha256: migrationDigest(changed) },
       { ...evidence, recovery: verify(changed) }, key, now), reason);
   }
+});
+
+test('derives recovery staging from the corrected successor and refuses changed projection bytes', () => {
+  const source = { kind: 'frozen-projection', projectRef: valid.sourceProject };
+  const hashes = { 'sitemap-catalogue.xml': '1'.repeat(64), 'game/exact.html': '2'.repeat(64) };
+  const d1Receipt = { projectionDigest: '3'.repeat(64) };
+  const manifest = { artifacts: { static: migrationDigest(hashes), d1: migrationDigest(d1Receipt) },
+    steamScoreCorrection: { purpose: 'successor', planSha256: valid.planSha256, gameIds: [id], bundleSha256: '4'.repeat(64) } };
+  const generation = migrationDigest(manifest);
+  const staged = { kind: 'generation', source, denied: [id], from: now, until: now + 60_000,
+    plan: { manifest, generation, manifestSha256: generation },
+    successor: { generation, epoch: 2, assetSha256: manifest.artifacts.static, sitemapSha256: hashes['sitemap-catalogue.xml'] } };
+  const request = { source, hashes, d1Receipt, bundleSha256: manifest.steamScoreCorrection.bundleSha256,
+    state: { epoch: 2, denied: [id], pending: 0 } };
+  const derived = deriveSteamRecoveryInput(request, staged);
+  assert.equal(derived.active, staged.successor);
+  assert.equal(derived.plan.expectedActive, generation);
+  assert.notEqual(derived.plan.generation, generation);
+  assert.deepEqual(derived.plan.manifest.steamScoreCorrection, { ...manifest.steamScoreCorrection, purpose: 'recovery' });
+  assert.throws(() => deriveSteamRecoveryInput({ ...request, state: { ...request.state, denied: [] } }, staged), /visibility state/);
+  assert.throws(() => deriveSteamRecoveryInput({ ...request, d1Receipt: {} }, staged), /exact inspected/);
+  assert.throws(() => deriveSteamRecoveryInput({ ...request, bundleSha256: 'f'.repeat(64) }, staged), /exact inspected/);
 });
 
 test('a live Steam publication predecessor still needs the exact acknowledged transition', async t => {
