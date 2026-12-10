@@ -6,9 +6,46 @@ import { createWithdrawalLedger } from '../database/withdrawal-ledger.mjs';
 import { createGameMutationAdapter, createGuardedSourceMutations, createPostgresSourceMutationStore } from '../transactions/guarded-source-mutations.mjs';
 import { createSourceMutationWorker, restrictSourceMutationControls } from '../transactions/source-mutation-worker.mjs';
 import { reviewedSteamReservation } from '../../../scripts/lib/guarded-catalogue-write.mjs';
+import { installWithdrawalVisibility, withdrawalVisibilitySha256 } from './install-withdrawal-visibility.mjs';
 
 const id = ordinal => `00000000-0000-4000-8000-${String(ordinal).padStart(12, '0')}`;
 const generation = 'a'.repeat(64);
+
+test('metered withdrawal schema preserves the incumbent certificate and existing denies', async () => {
+  using sql = new DatabaseSync(':memory:');
+  for (const name of ['withdrawal-ledger.sql', 'source-mutation-barrier.sql']) {
+    sql.exec(readFileSync(new URL('../database/' + name, import.meta.url), 'utf8'));
+  }
+  sql.prepare('UPDATE visibility_epoch SET active_generation=? WHERE slot=1').run(generation);
+  sql.prepare("INSERT INTO visibility_command VALUES (?,?,?,'hidden','withdraw',1,2)").run(id(1), id(2), id(3));
+  const db = {
+    prepare(query) {
+      return { bind(...params) {
+        return { first: async () => sql.prepare(query).get(...params), all: async () => ({ results: sql.prepare(query).all(...params) }),
+          execute: () => ({ success: true, meta: { rows_written: sql.prepare(query).run(...params).changes } }) };
+      } };
+    },
+    async batch(statements) {
+      sql.exec('BEGIN');
+      try {
+        const result = statements.map(statement => statement.execute());
+        sql.exec('COMMIT');
+        return result;
+      } catch (error) {
+        sql.exec('ROLLBACK');
+        throw error;
+      }
+    },
+  };
+  const approval = { epoch: 1, generation, schemaSha256: withdrawalVisibilitySha256 };
+  await assert.rejects(installWithdrawalVisibility(db, { ...approval, epoch: 0 }, async () => null), /certificate and epoch/);
+  await assert.rejects(installWithdrawalVisibility(db, approval, async () => null), /metered allowance/);
+  const permit = async ({ batchSha256, writes }) => ({ batchSha256, rows: writes, deadline: Infinity });
+  assert.deepEqual(await installWithdrawalVisibility(db, approval, permit),
+    { outcome: 'withdrawal-visibility-installed', epoch: 1, denied: 1 });
+  assert.deepEqual(await installWithdrawalVisibility(db, approval, async () => assert.fail('Already installed')),
+    { outcome: 'withdrawal-visibility-already-installed', epoch: 1, denied: 1 });
+});
 
 test('frozen source rejects other reservations and still permits settlement', async () => {
   let reserved = 0;

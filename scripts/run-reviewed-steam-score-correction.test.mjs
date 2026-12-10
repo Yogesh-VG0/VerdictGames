@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
 import { test } from 'node:test';
-import { attestSteamRecoveryReceipt, readReviewedSteamRequest, readSteamSourceConnection,
+import { attestSteamPackagePair, attestSteamRecoveryReceipt, readReviewedSteamRequest, readSteamSourceConnection,
   verifyReviewedSteamPackages } from './run-reviewed-steam-score-correction.mjs';
 import { hostedPublicationSchema, publicationSignature } from '../ops/catalogue/publication/hosted-publication.mjs';
 import { migrationDigest } from '../ops/catalogue/publication/reconcile-current-data.mjs';
@@ -110,6 +110,14 @@ test('apply requires independently signed recovery evidence and both exact publi
   const request = { ids: [id], planSha256: valid.planSha256, backupSha256: valid.backupSha256,
     successorSha256: migrationDigest(successor), recoverySha256: migrationDigest(recovery) };
   assert.deepEqual(verifyReviewedSteamPackages(request, evidence, key, now), [successor, recovery]);
+  const unsigned = JSON.stringify({ backup: evidence.backup, successor: evidence.successor.body, recovery: evidence.recovery.body });
+  const signed = attestSteamPackagePair(unsigned, receiptDigest(unsigned), [id], key, now);
+  assert.equal(signed.successorSha256, request.successorSha256);
+  assert.equal(signed.successorSignature, evidence.successor.signature);
+  assert.equal(signed.recoverySha256, request.recoverySha256);
+  assert.equal(signed.recoverySignature, evidence.recovery.signature);
+  assert.throws(() => attestSteamPackagePair(unsigned + ' ', receiptDigest(unsigned), [id], key, now), /exact private/);
+  assert.throws(() => attestSteamPackagePair(unsigned, receiptDigest(unsigned), [], key, now), /exact reviewed Steam batch/);
   assert.throws(() => verifyReviewedSteamPackages(request, {}, key, now), /signature/);
   assert.throws(() => verifyReviewedSteamPackages(request, { ...evidence, backup: verify({ ...backup, downloadedSha256: 'f'.repeat(64) }) },
     key, now), /isolated restore and an exact offsite download/);

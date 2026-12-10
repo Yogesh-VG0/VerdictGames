@@ -89,6 +89,35 @@ export function verifyReviewedSteamPackages(request, evidence, key, now = Date.n
   return packages;
 }
 
+export function attestSteamPackagePair(input, expectedDigest, ids, key, now = Date.now()) {
+  assert.ok(typeof input === 'string' && Buffer.byteLength(input) <= 45_000 &&
+    createHash('sha256').update(input).digest('hex') === expectedDigest, 'The exact private staged package intake is required');
+  const { backup, successor, recovery } = JSON.parse(input);
+  const backupReceipt = JSON.parse(backup.body);
+  const proof = body => ({ body, signature: publicationSignature(body, key) });
+  const envelopes = { backup, successor: proof(successor), recovery: proof(recovery) };
+  const first = JSON.parse(successor);
+  const request = { ids, planSha256: first.plan?.manifest?.steamScoreCorrection?.planSha256,
+    backupSha256: backupReceipt.archiveSha256, successorSha256: migrationDigest(first),
+    recoverySha256: migrationDigest(JSON.parse(recovery)) };
+  const packages = verifyReviewedSteamPackages(request, envelopes, key, now);
+  return { packages, outcome: 'reviewed-steam-packages-attested', intakeSha256: expectedDigest,
+    successorSha256: request.successorSha256, recoverySha256: request.recoverySha256,
+    successorSignature: envelopes.successor.signature, recoverySignature: envelopes.recovery.signature };
+}
+
+async function verifyHostedSteamWorkers(packages, config, readToken) {
+  const { accountId, workerName, visibilityDatabaseId } = config;
+  assert.ok(readToken && accountId && workerName === 'verdictgames-offline-scoped-preview' && visibilityDatabaseId &&
+    config.sourceProjectRef === project, 'Protected Worker readback is unavailable');
+  const cloud = createScopedRenewalCloudflare({ accountId, workerName, visibilityDatabaseId,
+    workerReadToken: readToken, ledgerReadToken: readToken });
+  const control = createPublicationD1({ accountId, databaseId: visibilityDatabaseId, readToken });
+  const [latest] = await Promise.all([cloud.readLatestVersion(), verifySteamPublicationIncumbent(cloud, control, packages[0].active),
+    ...packages.map(candidate => verifyStagedWorker(cloud, candidate.successor, config))]);
+  assert.equal(latest, packages[1].successor.workerVersion, 'The reviewed Steam recovery upload is no longer latest');
+}
+
 export function readSteamSourceConnection(env, mode) {
   assert.ok(['plan', 'verify-apply', 'apply'].includes(mode), 'Choose plan, verify-apply or apply');
   let address, config;
@@ -112,6 +141,27 @@ export function readSteamSourceConnection(env, mode) {
 }
 
 async function main(env) {
+  if (env.STEAM_CORRECTION_MODE === 'attest-packages') {
+    const { ids } = readReviewedSteamRequest({ ...env, STEAM_CORRECTION_MODE: 'plan' });
+    const { address, config } = readSteamSourceConnection(env, 'plan');
+    const key = Buffer.from(env.CATALOGUE_PUBLISHER_SIGNING_KEY ?? '', 'base64');
+    let receipt;
+    try {
+      receipt = attestSteamPackagePair(env.STEAM_CORRECTION_UNSIGNED_PACKAGES, env.STEAM_CORRECTION_APPROVAL_SHA256, ids, key);
+    } finally { key.fill(0); }
+    const { packages, ...signed } = receipt;
+    await verifyHostedSteamWorkers(packages, config, env.CATALOGUE_PUBLISHER_CF_READ_TOKEN);
+    const { default: postgres } = await import('postgres');
+    const sql = postgres(address.href, { max: 1, prepare: false, connect_timeout: 4, idle_timeout: 2,
+      ssl: { rejectUnauthorized: true, ca: env.CATALOGUE_PUBLISHER_SOURCE_CA },
+      connection: { application_name: 'verdict-reviewed-steam-package-proof' } });
+    try {
+      const plan = await readSteamScoreWritePlan(sql, ids);
+      assert.equal(plan.planSha256, packages[0].plan.manifest.steamScoreCorrection.planSha256, 'The current plan differs from the staged package');
+      console.log(JSON.stringify(signed));
+    } finally { await sql.end({ timeout: 3 }); }
+    return;
+  }
   if (env.STEAM_CORRECTION_MODE === 'attest-recovery') {
     readReviewedSteamRequest({ ...env, STEAM_CORRECTION_MODE: 'plan' });
     const key = Buffer.from(env.CATALOGUE_PUBLISHER_SIGNING_KEY ?? '', 'base64');
@@ -136,15 +186,7 @@ async function main(env) {
       until: Math.min(...packages.map(candidate => candidate.until), recoveryPoint + 24 * 3_600_000) };
     if (request.mode === 'apply') assert.ok(Date.now() >= window.from && Date.now() < window.until,
       'The signed Steam source window is closed');
-    const { accountId, workerName, visibilityDatabaseId } = config;
-    const readToken = env.CATALOGUE_PUBLISHER_CF_READ_TOKEN;
-    assert.ok(readToken && accountId && workerName && visibilityDatabaseId, 'Protected Worker readback is unavailable');
-    const cloud = createScopedRenewalCloudflare({ accountId, workerName, visibilityDatabaseId,
-      workerReadToken: readToken, ledgerReadToken: readToken });
-    const control = createPublicationD1({ accountId, databaseId: visibilityDatabaseId, readToken });
-    const [latest] = await Promise.all([cloud.readLatestVersion(), verifySteamPublicationIncumbent(cloud, control, packages[0].active),
-      ...packages.map(candidate => verifyStagedWorker(cloud, candidate.successor, config))]);
-    assert.equal(latest, packages[1].successor.workerVersion, 'The reviewed Steam recovery upload is no longer latest');
+    await verifyHostedSteamWorkers(packages, config, env.CATALOGUE_PUBLISHER_CF_READ_TOKEN);
   }
   const { default: postgres } = await import('postgres');
   const sql = postgres(address.href, {

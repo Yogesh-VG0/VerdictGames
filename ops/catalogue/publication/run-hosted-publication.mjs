@@ -30,6 +30,7 @@ import { prepareHostedDiscovery } from './hosted-discovery-release.mjs';
 import { applyMetadataReceipt, metadataEntries, metadataRolloverWindow, revalidateMetadataCanaries, verifyMetadataReceipt } from './provider-metadata-generation.mjs';
 import { hourlyPlayersCron, isFreshSlot, isRoutinePublicationSlot, matchesSlot } from '../../maintenance-cron/slots.mjs';
 import { fullCatalogueStageSchema, installFullCatalogueStage, verifyFullCatalogueStageReceipt } from "./stage-full-catalogue.mjs";
+import { installWithdrawalVisibility } from "./install-withdrawal-visibility.mjs";
 
 const workerName = "verdictgames-offline-scoped-preview";
 const sourceMaxMs = 5 * 60_000;
@@ -97,7 +98,8 @@ async function run(env, allowPreparation = true) {
   assert.ok(["verify", "verify-config", "verify-staged", "verify-provider-evidence", "verify-renewal-intent", "apply", "collect-players",
     "verify-browse", "verify-extra-browse", "publish-browse", "verify-providers", "verify-provider-rotation", "publish-providers",
     "verify-provider-generation", "publish-provider-generation", "verify-static-provider", "accept-static-checkpoint",
-    'verify-discovery', 'prepare-discovery', 'attest-player-retention', 'install-full-catalogue-stage'].includes(mode) &&
+    'verify-discovery', 'prepare-discovery', 'attest-player-retention', 'install-full-catalogue-stage',
+    'install-withdrawal-visibility'].includes(mode) &&
     env.GITHUB_ACTIONS === "true" &&
     env.GITHUB_REPOSITORY === "Yogesh-VG0/VerdictGames" && env.GITHUB_REF === "refs/heads/main" &&
     env.GITHUB_RUN_ATTEMPT === "1", "Publisher requires a first-attempt canonical hosted job");
@@ -109,10 +111,26 @@ async function run(env, allowPreparation = true) {
   const readToken = env.CATALOGUE_PUBLISHER_CF_READ_TOKEN?.trim();
   assert.match(readToken ?? "", /^[A-Za-z0-9_-]{20,}$/, "Protected Cloudflare read credential has an invalid format");
   const writeToken = ['apply', 'collect-players', 'publish-browse', 'publish-providers', 'publish-provider-generation', 'prepare-discovery',
-    'accept-static-checkpoint', 'install-full-catalogue-stage'].includes(mode) ?
+    'accept-static-checkpoint', 'install-full-catalogue-stage', 'install-withdrawal-visibility'].includes(mode) ?
     env.CATALOGUE_PUBLISHER_D1_WRITE_TOKEN?.trim() : undefined;
   const control = createPublicationD1({ accountId, databaseId: visibilityDatabaseId, readToken, writeToken });
   const catalogue = createPublicationD1({ accountId, databaseId: catalogueDatabaseId, readToken, writeToken });
+  if (mode === 'install-withdrawal-visibility') {
+    phase = 'metered withdrawal visibility installer';
+    assert.ok(env.GITHUB_ACTOR_ID === '175027490' && env.GITHUB_EVENT_NAME === 'workflow_dispatch' &&
+      visibilityDatabaseId === 'd78646ce-9923-4f2f-8904-cb9c7b1bc9ef' && env.CATALOGUE_PUBLISHER_STAGED_RELEASE?.length < 350,
+    'Withdrawal visibility requires the exact owner workflow and binding');
+    const input = JSON.parse(env.CATALOGUE_PUBLISHER_STAGED_RELEASE);
+    assert.deepEqual(Object.keys(input).sort(), ['epoch', 'generation', 'schemaSha256']);
+    const cloud = createScopedRenewalCloudflare({ accountId, workerName, visibilityDatabaseId,
+      workerReadToken: readToken, ledgerReadToken: readToken });
+    const live = await cloud.readLedger();
+    assert.ok(live.epoch === input.epoch && live.generation === input.generation &&
+      live.manifestSha256 === input.generation && live.pending === 0,
+    'Withdrawal installer requires the exact settled incumbent certificate');
+    return installWithdrawalVisibility(control, input, createPublicationWriteBudget(control,
+      () => readPublicationQuota({ ...config, analyticsToken: readToken, billingToken: readToken }), { protectedWrites: 5_000 }));
+  }
   if (mode === 'install-full-catalogue-stage') {
     assert.ok(env.GITHUB_ACTOR_ID === '175027490' && env.GITHUB_EVENT_NAME === 'workflow_dispatch' &&
       catalogueDatabaseId === '1426deb1-88c9-49b3-9aa4-90e59df13f3e' &&
