@@ -36,20 +36,36 @@ export function readReviewedSteamRequest(env, now = Date.now()) {
     backupSha256: verified.backupSha256, successorSha256: verified.successorSha256, recoverySha256: verified.recoverySha256 };
 }
 
-export function verifyReviewedSteamPackages(request, evidence, key, now = Date.now()) {
-  const envelope = evidence?.backup;
-  assert.ok(digest.test(envelope?.signature ?? '') && timingSafeEqual(Buffer.from(envelope.signature, 'hex'),
-    Buffer.from(publicationSignature(envelope.body, key), 'hex')), 'The independent recovery receipt signature did not verify');
-  const receipt = JSON.parse(envelope.body);
+function verifyRecoveryReceipt(receipt, backupSha256, now) {
   const cutoff = Date.parse(receipt.recoveryPoint);
   const restore = Date.parse(receipt.restoredAt);
   const downloaded = Date.parse(receipt.downloadedAt);
   assert.ok(receipt.kind === 'verdict-recovery-verified-v1' && receipt.project === project
-    && receipt.archiveSha256 === request.backupSha256 && receipt.downloadedSha256 === receipt.archiveSha256
+    && digest.test(receipt.archiveSha256 ?? '') && receipt.archiveSha256 === backupSha256
+    && receipt.downloadedSha256 === receipt.archiveSha256
     && digest.test(receipt.restoreSha256 ?? '') && /^[A-Za-z0-9_-]{10,}$/.test(receipt.driveFileId ?? '')
     && cutoff <= restore && cutoff <= downloaded && Math.max(restore, downloaded) <= now
     && cutoff >= now - 24 * 60 * 60_000,
   'The recovery receipt must record the current isolated restore and an exact offsite download');
+}
+
+export function attestSteamRecoveryReceipt(body, expectedDigest, key, now = Date.now()) {
+  assert.ok(typeof body === 'string' && Buffer.byteLength(body) <= 2048 &&
+    digest.test(expectedDigest ?? '') && createHash('sha256').update(body).digest('hex') === expectedDigest,
+  'The exact private verified recovery receipt is required');
+  const receipt = JSON.parse(body);
+  assert.deepEqual(Object.keys(receipt ?? {}).sort(), ['archiveSha256', 'downloadedAt', 'downloadedSha256',
+    'driveFileId', 'kind', 'project', 'recoveryPoint', 'restoreSha256', 'restoredAt'],
+  'The offsite recovery verifier must supply only its exact receipt fields');
+  verifyRecoveryReceipt(receipt, receipt.archiveSha256, now);
+  return { outcome: 'recovery-receipt-attested', receiptSha256: expectedDigest, signature: publicationSignature(body, key) };
+}
+
+export function verifyReviewedSteamPackages(request, evidence, key, now = Date.now()) {
+  const envelope = evidence?.backup;
+  assert.ok(digest.test(envelope?.signature ?? '') && timingSafeEqual(Buffer.from(envelope.signature, 'hex'),
+    Buffer.from(publicationSignature(envelope.body, key), 'hex')), 'The independent recovery receipt signature did not verify');
+  verifyRecoveryReceipt(JSON.parse(envelope.body), request.backupSha256, now);
   const packages = [];
   for (const [purpose, expected] of [['successor', request.successorSha256], ['recovery', request.recoverySha256]]) {
     const { id, candidate } = openHostedPublication(evidence[purpose] ?? {}, key);
@@ -94,6 +110,15 @@ export function readSteamSourceConnection(env, mode) {
 }
 
 async function main(env) {
+  if (env.STEAM_CORRECTION_MODE === 'attest-recovery') {
+    readReviewedSteamRequest({ ...env, STEAM_CORRECTION_MODE: 'plan' });
+    const key = Buffer.from(env.CATALOGUE_PUBLISHER_SIGNING_KEY ?? '', 'base64');
+    try {
+      console.log(JSON.stringify(attestSteamRecoveryReceipt(env.STEAM_CORRECTION_VERIFIED_RECOVERY,
+        env.STEAM_CORRECTION_APPROVAL_SHA256, key)));
+    } finally { key.fill(0); }
+    return;
+  }
   const request = readReviewedSteamRequest(env);
   const { address, config } = readSteamSourceConnection(env, request.mode);
   if (request.mode === 'apply') {

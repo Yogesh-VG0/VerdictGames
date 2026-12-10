@@ -2,7 +2,8 @@ import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
 import { test } from 'node:test';
-import { readReviewedSteamRequest, readSteamSourceConnection, verifyReviewedSteamPackages } from './run-reviewed-steam-score-correction.mjs';
+import { attestSteamRecoveryReceipt, readReviewedSteamRequest, readSteamSourceConnection,
+  verifyReviewedSteamPackages } from './run-reviewed-steam-score-correction.mjs';
 import { hostedPublicationSchema, publicationSignature } from '../ops/catalogue/publication/hosted-publication.mjs';
 import { migrationDigest } from '../ops/catalogue/publication/reconcile-current-data.mjs';
 import { deriveSteamRecoveryInput, verifySteamPublicationIncumbent } from '../ops/catalogue/publication/steam-score-publication.mjs';
@@ -97,7 +98,15 @@ test('apply requires independently signed recovery evidence and both exact publi
   const backup = { kind: 'verdict-recovery-verified-v1', project: valid.sourceProject, archiveSha256: valid.backupSha256,
     downloadedSha256: valid.backupSha256, driveFileId: 'fixtureDriveId', restoreSha256: '2'.repeat(64),
     recoveryPoint: '2026-12-07T23:00:00Z', restoredAt: '2026-12-07T23:20:00Z', downloadedAt: '2026-12-07T23:40:00Z' };
-  const evidence = { backup: verify(backup), successor: verify(successor), recovery: verify(recovery) };
+  const body = JSON.stringify(backup);
+  const receiptDigest = (text) => createHash('sha256').update(text).digest('hex');
+  const attestation = attestSteamRecoveryReceipt(body, receiptDigest(body), key, now);
+  assert.equal(attestation.signature, verify(backup).signature);
+  assert.throws(() => attestSteamRecoveryReceipt(body + ' ', receiptDigest(body), key, now), /exact private/);
+  assert.throws(() => attestSteamRecoveryReceipt(body, receiptDigest(body), key, now + 24 * 3_600_000), /current isolated restore/);
+  const unrelated = JSON.stringify({ ...backup, active: successor.active });
+  assert.throws(() => attestSteamRecoveryReceipt(unrelated, receiptDigest(unrelated), key, now), /exact receipt fields/);
+  const evidence = { backup: { body, signature: attestation.signature }, successor: verify(successor), recovery: verify(recovery) };
   const request = { ids: [id], planSha256: valid.planSha256, backupSha256: valid.backupSha256,
     successorSha256: migrationDigest(successor), recoverySha256: migrationDigest(recovery) };
   assert.deepEqual(verifyReviewedSteamPackages(request, evidence, key, now), [successor, recovery]);

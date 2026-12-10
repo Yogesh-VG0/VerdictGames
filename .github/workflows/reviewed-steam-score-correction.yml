@@ -4,16 +4,16 @@ on:
   workflow_dispatch:
     inputs:
       mode:
-        description: Read a prepared plan or apply an approved exact batch
+        description: Read a prepared plan, attest an independently verified recovery receipt, or apply an approved exact batch
         type: choice
-        options: [plan, apply]
+        options: [plan, attest-recovery, apply]
         default: plan
       game_ids:
         description: One to five reviewed game UUIDs, separated by commas
         type: string
         required: true
       approval_sha256:
-        description: SHA-256 of the protected approval JSON for apply mode
+        description: SHA-256 of the protected approval JSON or verified recovery receipt, as required by the mode
         type: string
         required: false
 
@@ -31,7 +31,8 @@ jobs:
       github.ref == 'refs/heads/main' &&
       github.actor_id == '175027490' &&
       github.triggering_actor == github.actor &&
-      (inputs.mode == 'plan' || (inputs.mode == 'apply' && vars.CATALOGUE_REVIEWED_STEAM_CORRECTION_ENABLED == 'true'))
+      (inputs.mode == 'plan' || inputs.mode == 'attest-recovery' ||
+       (inputs.mode == 'apply' && vars.CATALOGUE_REVIEWED_STEAM_CORRECTION_ENABLED == 'true'))
     runs-on: ubuntu-latest
     timeout-minutes: 4
     environment: catalogue-publication
@@ -51,7 +52,8 @@ jobs:
           STEAM_CORRECTION_APPROVAL_SHA256: ${{ inputs.approval_sha256 }}
           STEAM_CORRECTION_APPROVAL: ${{ inputs.mode == 'apply' && secrets.CATALOGUE_STEAM_CORRECTION_APPROVAL || '' }}
           STEAM_CORRECTION_PACKAGE_EVIDENCE: ${{ inputs.mode == 'apply' && secrets.CATALOGUE_STEAM_CORRECTION_PACKAGE_EVIDENCE || '' }}
-          CATALOGUE_PUBLISHER_SIGNING_KEY: ${{ inputs.mode == 'apply' && secrets.CATALOGUE_PUBLISHER_SIGNING_KEY || '' }}
+          STEAM_CORRECTION_VERIFIED_RECOVERY: ${{ inputs.mode == 'attest-recovery' && secrets.CATALOGUE_STEAM_CORRECTION_VERIFIED_RECOVERY || '' }}
+          CATALOGUE_PUBLISHER_SIGNING_KEY: ${{ (inputs.mode == 'apply' || inputs.mode == 'attest-recovery') && secrets.CATALOGUE_PUBLISHER_SIGNING_KEY || '' }}
           CATALOGUE_PUBLISHER_CF_READ_TOKEN: ${{ inputs.mode == 'apply' && secrets.CATALOGUE_PUBLISHER_CF_READ_TOKEN || '' }}
           STEAM_CORRECTION_SOURCE_URL: ${{ inputs.mode == 'apply' && secrets.CATALOGUE_STEAM_CORRECTION_SOURCE_URL || '' }}
           STEAM_CORRECTION_PLAN_URL: ${{ inputs.mode == 'plan' && secrets.CATALOGUE_STEAM_CORRECTION_PLAN_URL || '' }}
