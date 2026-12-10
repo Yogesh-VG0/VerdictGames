@@ -3,7 +3,6 @@ name: Catalogue health
 on:
   schedule:
     - cron: "37 15 * * *"
-  workflow_dispatch:
 
 permissions:
   contents: read
