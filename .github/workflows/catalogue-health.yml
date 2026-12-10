@@ -3,6 +3,7 @@ name: Catalogue health
 on:
   schedule:
     - cron: "37 15 * * *"
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -49,3 +50,6 @@ jobs:
         env:
           PLAYWRIGHT_MODULE_PATH: ${{ runner.temp }}/catalogue-health/node_modules/playwright/index.mjs
         run: node scripts/check-game-route-health.mjs
+      - name: Check hosted news and deals freshness
+        if: ${{ !cancelled() && (steps.receipts.outcome == 'success' || steps.receipts.outcome == 'failure') }}
+        run: node scripts/check-gx-feed-health.mjs
