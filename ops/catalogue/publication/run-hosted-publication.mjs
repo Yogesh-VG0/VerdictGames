@@ -29,7 +29,9 @@ import { publishDiscoveryIndexes } from './publish-discovery-indexes.mjs';
 import { prepareHostedDiscovery } from './hosted-discovery-release.mjs';
 import { applyMetadataReceipt, metadataEntries, metadataRolloverWindow, revalidateMetadataCanaries, verifyMetadataReceipt } from './provider-metadata-generation.mjs';
 import { hourlyPlayersCron, isFreshSlot, isRoutinePublicationSlot, matchesSlot } from '../../maintenance-cron/slots.mjs';
-import { fullCatalogueStageSchema, installFullCatalogueStage, verifyFullCatalogueStageReceipt } from "./stage-full-catalogue.mjs";
+import { fullCatalogueStageSchema, installFullCatalogueStage, planFullCatalogueStage,
+  readFullCatalogueStage, verifyFullCatalogueStageReceipt } from "./stage-full-catalogue.mjs";
+import { installServingCatalogueStage, prepareServingCatalogue, runServingCatalogueStaging } from "./prepare-serving-catalogue.mjs";
 import { installWithdrawalVisibility } from "./install-withdrawal-visibility.mjs";
 
 const workerName = "verdictgames-offline-scoped-preview";
@@ -99,7 +101,7 @@ async function run(env, allowPreparation = true) {
     "verify-browse", "verify-extra-browse", "publish-browse", "verify-providers", "verify-provider-rotation", "publish-providers",
     "verify-provider-generation", "publish-provider-generation", "verify-static-provider", "accept-static-checkpoint",
     'verify-discovery', 'prepare-discovery', 'attest-player-retention', 'install-full-catalogue-stage',
-    'install-withdrawal-visibility'].includes(mode) &&
+    'install-withdrawal-visibility', 'verify-serving-plan', 'stage-serving-catalogue'].includes(mode) &&
     env.GITHUB_ACTIONS === "true" &&
     env.GITHUB_REPOSITORY === "Yogesh-VG0/VerdictGames" && env.GITHUB_REF === "refs/heads/main" &&
     env.GITHUB_RUN_ATTEMPT === "1", "Publisher requires a first-attempt canonical hosted job");
@@ -111,10 +113,48 @@ async function run(env, allowPreparation = true) {
   const readToken = env.CATALOGUE_PUBLISHER_CF_READ_TOKEN?.trim();
   assert.match(readToken ?? "", /^[A-Za-z0-9_-]{20,}$/, "Protected Cloudflare read credential has an invalid format");
   const writeToken = ['apply', 'collect-players', 'publish-browse', 'publish-providers', 'publish-provider-generation', 'prepare-discovery',
-    'accept-static-checkpoint', 'install-full-catalogue-stage', 'install-withdrawal-visibility'].includes(mode) ?
+    'accept-static-checkpoint', 'install-full-catalogue-stage', 'install-withdrawal-visibility', 'stage-serving-catalogue'].includes(mode) ?
     env.CATALOGUE_PUBLISHER_D1_WRITE_TOKEN?.trim() : undefined;
   const control = createPublicationD1({ accountId, databaseId: visibilityDatabaseId, readToken, writeToken });
   const catalogue = createPublicationD1({ accountId, databaseId: catalogueDatabaseId, readToken, writeToken });
+  if (mode === 'verify-serving-plan' || mode === 'stage-serving-catalogue') {
+    phase = 'authoritative serving stage';
+    assert.ok(env.GITHUB_ACTOR_ID === '175027490' && env.GITHUB_EVENT_NAME === 'workflow_dispatch' &&
+      catalogueDatabaseId === '1426deb1-88c9-49b3-9aa4-90e59df13f3e' &&
+      env.CATALOGUE_PUBLISHER_STAGED_RELEASE?.length < 300,
+    'Serving stage requires the protected owner and the exact catalogue binding');
+    const input = JSON.parse(env.CATALOGUE_PUBLISHER_STAGED_RELEASE);
+    assert.deepEqual(Object.keys(input).sort(), mode === 'verify-serving-plan' ? ['plan', 'stage'] : ['limit', 'plan', 'stage']);
+    assert.ok([input.plan, input.stage].every(value => /^[a-f0-9]{64}$/.test(value ?? '')));
+    if (mode === 'stage-serving-catalogue') {
+      assert.ok(Number.isSafeInteger(input.limit) && input.limit > 0 && input.limit <= 24);
+    }
+    const row = await catalogue.prepare('SELECT receipt FROM full_catalogue_stage_receipt WHERE stage=?').bind(input.stage).first();
+    assert.ok(row?.receipt, 'The authoritative stage has no hosted receipt');
+    const receipt = JSON.parse(row.receipt);
+    assert.equal(receipt.stage, input.stage);
+    const projection = await readFullCatalogueStage(catalogue, receipt);
+    const source = { kind: 'frozen-projection', complete: true, controlsSha256: receipt.sourceControlsSha256,
+      projectionSha256: receipt.projectionSha256 };
+    const d1Receipt = { before: receipt.before, projectionDigest: receipt.projectionSha256,
+      visibleIdentitySha256: receipt.visibleIdentitySha256 };
+    const plan = prepareServingCatalogue(planFullCatalogueStage({ source, projection, d1Receipt }), input.stage);
+    assert.equal(plan.servingPlanSha256, input.plan, 'Hosted serving plan differs from the exact dispatch approval');
+    if (mode === 'verify-serving-plan') return { outcome: 'serving-plan-verified', plan: input.plan,
+      batches: plan.batches.length, counts: plan.counts };
+    const protectedWrites = 10_000;
+    let usage;
+    const hold = createPublicationWriteBudget(control, async () => {
+      if (!usage || Date.now() - Date.parse(usage.observedAt) >= 45_000) {
+        usage = await readPublicationQuota({ ...config, analyticsToken: readToken, billingToken: readToken });
+      }
+      return usage;
+    }, { protectedWrites });
+    const installed = await installServingCatalogueStage(catalogue, plan, hold);
+    if (installed.outcome === 'quota-deferred') return installed;
+    // The first hosted run measures one real batch before raising the slot limit.
+    return runServingCatalogueStaging(catalogue, plan, hold, { limit: installed.outcome === 'installed' ? 1 : input.limit });
+  }
   if (mode === 'install-withdrawal-visibility') {
     phase = 'metered withdrawal visibility installer';
     assert.ok(env.GITHUB_ACTOR_ID === '175027490' && env.GITHUB_EVENT_NAME === 'workflow_dispatch' &&
