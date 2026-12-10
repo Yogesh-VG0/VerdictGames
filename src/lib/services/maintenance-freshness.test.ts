@@ -38,6 +38,6 @@ describe('consolidated maintenance safeguards', () => {
     expect(getProvider('https://api.rawg.io/api/games')).toBe('rawg');
     expect(getProvider('https://api.rawg.io.invalid/api/games')).toBe('other');
     expect(providerBudgets['refresh-player-counts']).toEqual({ steam: 36 });
-    expect(providerBudgets['refresh-upcoming-snapshot']).toEqual({ rawg: 50, steam: 3 });
+    expect(providerBudgets['refresh-upcoming-snapshot']).toEqual({ rawg: 50, steam: 3, igdb: 2, nintendo: 1 });
   });
 });

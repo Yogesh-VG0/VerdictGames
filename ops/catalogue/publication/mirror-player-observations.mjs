@@ -1,0 +1,175 @@
+import assert from 'node:assert/strict';
+import { migrationDigest } from './reconcile-current-data.mjs';
+import { isLegacySharedSteamListing, legacySharedSteamKeys } from '../../../src/lib/utils/steam-identity.mjs';
+
+// Replay retained receipts because v1 could checkpoint a PostgreSQL timestamp
+// that SQLite could not compare. Preserve v1 receipts as evidence.
+const prefix = 'postgres-player-v2:';
+const throughPrefix = 'postgres-player-v2;';
+const maxBatch = 96;
+const uuid = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
+const generation = /^[a-f0-9]{64}$/;
+const revision = /^\d{1,19}$/;
+const slot = rev => prefix + rev.padStart(19, '0');
+
+export function certifiedPlayerVisibilityFence(certificate, state) {
+  assert.ok(certificate.generation && certificate.generation === certificate.manifestSha256 &&
+    certificate.epoch === state.epoch && certificate.pending === 0 && state.pending === 0,
+  'Catalogue visibility certificate did not verify');
+  return { generation: certificate.generation, epoch: certificate.epoch, pending: state.pending, denied: state.denied };
+}
+
+export async function readCommittedObservations(sql, after) {
+  return sql.begin('read only', async tx => {
+    await tx.unsafe("SET LOCAL lock_timeout='250ms'; SET LOCAL statement_timeout='1500ms'; SET LOCAL transaction_timeout='4500ms'").simple();
+    return tx`SELECT revision::text,game_id::text,slug,app_id,
+      to_char(observed_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS observed_at,
+      to_char(captured_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS captured_at,players,current_mapping
+      FROM catalogue_player_mirror.committed_observations AS source
+      WHERE source.revision>${after}::bigint ORDER BY source.revision LIMIT ${maxBatch}`;
+  });
+}
+
+const baseTimestamp = "g.detail->>'players_updated_at'";
+const identified = `SELECT item.value->>0 AS game_id,item.value->>1 AS slug,item.value->>2 AS app_id,
+      item.value->>3 AS observation_id,item.value->>4 AS recorded_at,item.value->>5 AS player_count,
+      ${baseTimestamp} AS base_at,
+      julianday(CASE WHEN substr(${baseTimestamp},-3) GLOB '[+-][0-9][0-9]'
+        THEN (${baseTimestamp})||':00' ELSE ${baseTimestamp} END) AS base_julian
+    FROM json_each(?) item
+    JOIN game g ON g.id=item.value->>0 AND g.slug=item.value->>1
+      AND CAST(g.detail->>'steam_app_id' AS INTEGER)=item.value->>2`;
+const newerThanBase = 'base_at IS NULL OR julianday(recorded_at)>base_julian';
+const mapped = `SELECT * FROM (${identified}) WHERE ${newerThanBase}`;
+const headSql = "SELECT slot FROM hosted_player_slot WHERE slot>=? AND slot<? ORDER BY slot DESC LIMIT 1";
+
+const wrongIdentities = JSON.stringify(legacySharedSteamKeys.map(key => {
+  const [slug, app] = key.split(':');
+  return [slug, Number(app)];
+}));
+
+/** Remove only the latest derived value. Delivery receipts and source history remain intact. */
+export async function retireMismatchedPlayerOverlays({ catalogue, readVisibility, hold, clock = Date.now }) {
+  const { results } = await catalogue.prepare(`SELECT g.id,g.slug,p.provider_app_id,p.observation_id
+    FROM json_each(?) bad JOIN game g ON g.slug=bad.value->>0
+    JOIN hosted_player_latest p ON p.game_id=g.id AND p.provider_app_id=bad.value->>1
+    ORDER BY g.id`).bind(wrongIdentities).all();
+  if (!results.length) return null;
+  assert.ok(results.length <= legacySharedSteamKeys.length && results.every(row =>
+    uuid.test(row.id) && uuid.test(row.observation_id) &&
+    isLegacySharedSteamListing(row.slug, row.provider_app_id)), 'Invalid mismatched player overlay evidence');
+  const fence = await readVisibility();
+  assert.ok(generation.test(fence?.generation ?? '') && fence.pending === 0, 'Overlay cleanup requires a settled certificate');
+  const batchSha256 = migrationDigest({ purpose: 'retire-mismatched-player-overlays', fence, results });
+  const permit = await hold({ batchSha256, writes: results.length });
+  if (!permit) return { outcome: 'player-overlay-cleanup-deferred', candidates: results.length };
+  assert.ok(permit.batchSha256 === batchSha256 && permit.rows === results.length &&
+    clock() < permit.deadline, 'Invalid mismatched-overlay write hold');
+  assert.equal(migrationDigest(await readVisibility()), migrationDigest(fence), 'Overlay cleanup visibility changed');
+  assert.ok(clock() < permit.deadline, 'Overlay cleanup write hold expired');
+  const targets = JSON.stringify(results.map(row => [row.id, row.slug, row.provider_app_id, row.observation_id]));
+  const exact = `SELECT p.game_id,p.provider_app_id,p.observation_id
+    FROM json_each(?) item JOIN game g ON g.id=item.value->>0 AND g.slug=item.value->>1
+    JOIN hosted_player_latest p ON p.game_id=g.id AND p.provider_app_id=item.value->>2 AND p.observation_id=item.value->>3`;
+  let written = null;
+  let acknowledged = false;
+  try {
+    const deleted = await catalogue.prepare(`DELETE FROM hosted_player_latest
+      WHERE (game_id,provider_app_id,observation_id) IN (${exact}) RETURNING game_id`).bind(targets).all();
+    written = deleted.meta.rows_written;
+    acknowledged = true;
+  } catch {
+    // A response can be lost after the exact removal commits. Read back the targeted rows.
+  }
+  assert.ok(!acknowledged || Number.isSafeInteger(written) && written >= 0 && written <= results.length,
+    'Unexpected overlay cleanup write count');
+  assert.equal((await catalogue.prepare(exact).bind(targets).all()).results.length, 0,
+    'Mismatched overlay cleanup did not converge');
+  assert.equal(migrationDigest(await readVisibility()), migrationDigest(fence), 'Overlay cleanup visibility changed after write');
+  return { outcome: 'player-overlay-cleanup-verified', candidates: results.length, rowsWritten: written };
+}
+
+export async function mirrorPlayerObservations({ catalogue, readSource, readVisibility, hold, clock = Date.now }) {
+  const [head, fence] = await Promise.all([
+    catalogue.prepare(headSql).bind(prefix, throughPrefix).first(), readVisibility(),
+  ]);
+  assert.ok(generation.test(fence?.generation ?? '') && fence.pending === 0 && Array.isArray(fence.denied),
+    'Player mirror requires an active visibility certificate');
+  const after = head ? head.slot.slice(prefix.length) : '0';
+  assert.match(after, revision, 'Invalid player mirror checkpoint');
+  const rows = await readSource(after);
+  assert.ok(Array.isArray(rows) && rows.length <= maxBatch, 'Player mirror exceeded its source read bound');
+  if (!rows.length) return { outcome: 'player-mirror-current' };
+  let last = BigInt(after);
+  const payload = [];
+  const counts = new Map();
+  const captured = [];
+  const denied = new Set(fence.denied);
+  for (const row of rows) {
+    const { revision: rev, game_id: id, slug, app_id: app, observed_at: observed, players, current_mapping: current } = row;
+    const time = Date.parse(observed);
+    const received = Date.parse(row.captured_at);
+    assert.ok(revision.test(rev) && BigInt(rev) > last && uuid.test(id) && /^[a-z0-9_-]{1,200}$/.test(slug) &&
+      Number.isSafeInteger(app) && app > 0 && Number.isFinite(time) && time <= clock() &&
+      new Date(time).toISOString() === observed && Number.isSafeInteger(players) && players >= 0 &&
+      received >= time && received <= clock() && typeof current === 'boolean', 'Invalid committed player observation');
+    last = BigInt(rev);
+    if (!current || denied.has(id) || isLegacySharedSteamListing(slug, app)) continue;
+    const identity = JSON.stringify([id, app, observed]);
+    assert.ok(!counts.has(identity) || counts.get(identity) === players, 'Conflicting source counts for one observation');
+    counts.set(identity, players);
+    captured.push(received);
+    const key = migrationDigest({ purpose: 'postgres-mirrored-player', rev, id, app });
+    const observation = `${key.slice(0,8)}-${key.slice(8,12)}-8${key.slice(13,16)}-8${key.slice(17,20)}-${key.slice(20,32)}`;
+    payload.push([id, slug, app, observation, observed, players]);
+  }
+  const expected = slot(last.toString());
+  const data = JSON.stringify(payload);
+  const digest = migrationDigest({ lane: prefix, fence, rows, after });
+  const saves = () => catalogue.prepare('SELECT generation,observation_sha256,observations FROM hosted_player_slot WHERE slot=?')
+    .bind(expected).first();
+  const capacity = payload.length + 1;
+  const permit = await hold({ batchSha256: digest, writes: capacity });
+  if (!permit) return { outcome: 'player-mirror-awaits-write-budget', checkpoint: after, inspected: rows.length };
+  assert.ok(permit.rows === capacity && permit.batchSha256 === digest && clock() < permit.deadline,
+    'Player mirror received an invalid write hold');
+  assert.equal(migrationDigest(await readVisibility()), migrationDigest(fence), 'Player mirror visibility changed before write');
+  assert.ok(clock() < permit.deadline, 'Player mirror write hold expired');
+  const checkpoint = catalogue.prepare(`WITH identified AS MATERIALIZED (${identified}),
+    eligible AS (SELECT * FROM identified WHERE ${newerThanBase})
+    SELECT CASE WHEN
+    (SELECT slot FROM hosted_player_slot WHERE slot>=? AND slot<? ORDER BY slot DESC LIMIT 1) IS ?
+    AND NOT EXISTS (SELECT 1 FROM identified WHERE base_at IS NOT NULL AND base_julian IS NULL)
+    AND NOT EXISTS (SELECT 1 FROM eligible m JOIN hosted_player_latest p ON p.game_id=m.game_id AND p.provider_app_id=m.app_id
+      WHERE julianday(p.recorded_at) IS NULL OR
+        (julianday(p.recorded_at)=julianday(m.recorded_at) AND p.player_count<>m.player_count))
+    THEN 1 ELSE json('[') END AS ready`).bind(data, prefix, throughPrefix, head?.slot ?? null);
+  const updates = catalogue.prepare(`INSERT INTO hosted_player_latest(game_id,provider_app_id,observation_id,recorded_at,player_count)
+    SELECT game_id, app_id, observation_id, recorded_at, player_count FROM (${mapped}) WHERE true ORDER BY recorded_at
+    ON CONFLICT(game_id) DO UPDATE SET provider_app_id=excluded.provider_app_id,
+      observation_id=excluded.observation_id,recorded_at=excluded.recorded_at,player_count=excluded.player_count
+    WHERE excluded.provider_app_id<>hosted_player_latest.provider_app_id OR
+      julianday(excluded.recorded_at)>julianday(hosted_player_latest.recorded_at)`).bind(data);
+  const record = catalogue.prepare('INSERT INTO hosted_player_slot(slot,cutoff_ms,generation,observation_sha256,observations) VALUES (?,?,?,?,?)')
+    .bind(expected, clock(), fence.generation, digest, rows.length);
+  let metered = null;
+  try {
+    const results = await catalogue.batch([checkpoint, updates, record]);
+    metered = results.reduce((total, value) => total + value.meta.rows_written, 0);
+  } catch {
+    // A lost acknowledgement is accepted only with the exact durable receipt.
+  }
+  const stored = await saves();
+  assert.ok(stored?.generation === fence.generation && stored.observation_sha256 === digest &&
+    stored.observations === rows.length && (metered === null || metered <= capacity), 'Player mirror batch did not persist exactly');
+  assert.equal(migrationDigest(await readVisibility()), migrationDigest(fence), 'Player mirror visibility changed after write');
+  const publicRows = await catalogue.prepare(`SELECT count(*) AS mapped,count(DISTINCT m.game_id) AS games,
+    count(CASE WHEN julianday(p.recorded_at)>julianday(m.recorded_at) OR
+      (julianday(p.recorded_at)=julianday(m.recorded_at) AND p.player_count=m.player_count) THEN 1 END) AS verified
+    FROM (${mapped}) m LEFT JOIN hosted_player_latest p ON p.game_id=m.game_id AND p.provider_app_id=m.app_id`).bind(data).first();
+  assert.ok(publicRows && publicRows.mapped === publicRows.verified, 'Player mirror public projection readback differs');
+  return { outcome: 'player-mirror-reconciled', checkpoint: last.toString(), inspected: rows.length,
+    mappingCandidates: payload.length, eligibleObservations: publicRows.mapped, eligibleGames: publicRows.games,
+    publicMatches: publicRows.verified, rowsWritten: metered,
+    oldestCaptureLagMs: captured.length ? clock() - Math.min(...captured) : null };
+}

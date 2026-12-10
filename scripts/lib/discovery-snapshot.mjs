@@ -8,6 +8,30 @@ import { isPublicRawgContentAllowed } from '../../src/lib/utils/public-safety.mj
 const rankingEndpoint = 'https://api.rawg.io/api/games/lists/popular';
 const rankingWorstCaseAttempts = 14;
 const rankingKey = (type, year) => `discovery:rawg:${type}:${year}:v1`;
+const upcomingWindowSize = 95;
+const supplementalWindowSize = 24;
+const proposalLimit = 12;
+
+export function discoveryCandidateWindow(upcoming, supplemental, slot, prioritySlug) {
+  const eligible = rows => rows.filter(row => /^[a-z0-9-]{1,100}$/.test(row.slug) && isPublicRawgContentAllowed(row));
+  const supplementalRows = eligible(supplemental.slice(0, supplementalWindowSize)).map(row => ({ ...row, supplemental: true }));
+  // A Steam-chart referral carries an independent AppID requirement. Keep
+  // that evidence when the same identity also appears in Upcoming.
+  const referredIds = new Set(supplementalRows.map(row => row.id));
+  const referredSlugs = new Set(supplementalRows.map(row => row.slug));
+  const upcomingRows = eligible(upcoming).filter(row => !referredIds.has(row.id) && !referredSlugs.has(row.slug));
+  const windowCount = Math.max(1, Math.ceil(upcomingRows.length / upcomingWindowSize));
+  const windowIndex = slot % windowCount;
+  const window = upcomingRows.slice(windowIndex * upcomingWindowSize, (windowIndex + 1) * upcomingWindowSize);
+  const priority = supplementalRows.find(row => row.slug === prioritySlug) ?? upcomingRows.find(row => row.slug === prioritySlug);
+  const rows = priority ? [priority] : [];
+  for (let index = 0; index < Math.max(window.length, supplementalRows.length); index++) {
+    if (window[index]) rows.push(window[index]);
+    if (supplementalRows[index]) rows.push(supplementalRows[index]);
+  }
+  return { rows, windowIndex, windowCount, qualificationTurn: Math.floor(slot / windowCount) };
+}
+
 export async function refreshDiscoverySnapshot(sql, onSnapshot) {
   const now = new Date();
   const end = new Date(now); end.setUTCFullYear(end.getUTCFullYear() + 3);
@@ -25,18 +49,24 @@ export async function refreshDiscoverySnapshot(sql, onSnapshot) {
 
 /** Prepare discovery evidence for the service-only scheduler receipt. Canonical
  * identity, alias ownership and visibility must be checked before publication. */
-export async function prepareCatalogueDiscovery(sql, snapshot, supplemental = []) {
+export async function prepareCatalogueDiscovery(sql, snapshot, supplemental = [], { slot, prioritySlug } = {}) {
   if (!isUpcomingSnapshot(snapshot) || !snapshot.complete || snapshot.count !== snapshot.results.length) {
     throw new Error('Discovery candidates require a complete source snapshot');
   }
-  const eligible = [...supplemental.slice(0, 24).map(row => ({ ...row, supplemental: true })), ...snapshot.results]
-    .filter(row => /^[a-z0-9-]{1,100}$/.test(row.slug) && isPublicRawgContentAllowed(row));
+  const scheduledAt = Date.parse(slot);
+  const turn = Math.floor((Number.isFinite(scheduledAt) ? scheduledAt : Date.now()) / (6 * 60 * 60_000));
+  const { rows, windowIndex, windowCount, qualificationTurn } = discoveryCandidateWindow(snapshot.results, supplemental, turn, prioritySlug);
   return sql.begin('read only', async tx => {
     await tx`SET LOCAL lock_timeout='250ms'`;
     await tx`SET LOCAL statement_timeout='1500ms'`;
     await tx`SET LOCAL transaction_timeout='4500ms'`;
-    const selected = await selectEssentialDiscoveryGames(tx, eligible);
-    const reserved = selected.length ? await tx`SELECT slug FROM public.games WHERE slug=ANY(${selected.map(row => row.slug)}::text[])` : [];
+    const selected = await selectEssentialDiscoveryGames(tx, rows, upcomingWindowSize + supplementalWindowSize + 1);
+    const selectedSlugs = selected.map(row => row.slug);
+    const reserved = selected.length ? await tx`
+      SELECT slug FROM public.games WHERE slug=ANY(${selectedSlugs}::text[])
+      UNION
+      SELECT slug FROM catalogue_mutation.slug_owner WHERE slug=ANY(${selectedSlugs}::text[])
+    ` : [];
     const slugs = new Set(reserved.map(row => row.slug));
     const candidates = [];
     for (const game of selected) {
@@ -51,7 +81,14 @@ export async function prepareCatalogueDiscovery(sql, snapshot, supplemental = []
     if (!source?.source_fetched_at) {
       throw new Error('The reviewed proposal no longer matches its source snapshot');
     }
-    return { provider: 'rawg', state: 'awaiting-identity-review', sourceFetchedAt: source.source_fetched_at, candidates };
+    const first = candidates.length ? qualificationTurn % candidates.length : 0;
+    const rotated = [...candidates.slice(first), ...candidates.slice(0, first)];
+    const priority = candidates.find(candidate => candidate.slug === prioritySlug);
+    if (priority && !rotated.slice(0, proposalLimit).includes(priority)) {
+      rotated.unshift(priority);
+    }
+    return { provider: 'rawg', state: 'awaiting-identity-review', sourceFetchedAt: source.source_fetched_at,
+      candidates: rotated.slice(0, proposalLimit), windowIndex, windowCount, qualificationTurn };
   });
 }
 

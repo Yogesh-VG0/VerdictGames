@@ -95,7 +95,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
       - name: Restore validated prior evidence
@@ -139,7 +139,7 @@ jobs:
           fi
           node ops/igdb-evidence/collector.mjs "${source[@]}" \
             "$RUNNER_TEMP/igdb-evidence.json" --metadata-next "${args[@]}"
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: igdb-maintenance-evidence
           path: ${{ runner.temp }}/igdb-evidence.json
@@ -176,7 +176,7 @@ jobs:
           persist-credentials: false
 
       - name: Set up Node.js
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
 
@@ -222,7 +222,7 @@ jobs:
           persist-credentials: false
 
       - name: Set up Node.js
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
           cache: npm
@@ -290,6 +290,7 @@ jobs:
           TWITCH_CLIENT_ID: ${{ secrets.TWITCH_CLIENT_ID }}
           TWITCH_CLIENT_SECRET: ${{ secrets.TWITCH_CLIENT_SECRET }}
           SUPABASE_DB_URL: ${{ secrets.SUPABASE_DB_URL }}
+          CATALOGUE_HOSTED_DISCOVERY_IGDB_STOREFRONT: ${{ vars.CATALOGUE_HOSTED_DISCOVERY_CANDIDATES == 'true' && vars.CATALOGUE_HOSTED_DISCOVERY_ENRICH_ENABLED == 'true' && vars.CATALOGUE_HOSTED_DISCOVERY_IGDB_STOREFRONT || '' }}
         run: node scripts/check-rawg-availability.mjs "${{ needs.resolve.outputs.job }}"
 
       - name: Restore backfill checkpoint
@@ -331,6 +332,8 @@ jobs:
           CATALOGUE_HOSTED_COMMUNITY_RANKINGS: ${{ vars.CATALOGUE_HOSTED_COMMUNITY_RANKINGS }}
           CATALOGUE_HOSTED_DISCOVERY_CANDIDATES: ${{ vars.CATALOGUE_HOSTED_DISCOVERY_CANDIDATES }}
           CATALOGUE_HOSTED_DISCOVERY_ENRICH_ENABLED: ${{ vars.CATALOGUE_HOSTED_DISCOVERY_ENRICH_ENABLED }}
+          CATALOGUE_HOSTED_DISCOVERY_IGDB_STOREFRONT: ${{ vars.CATALOGUE_HOSTED_DISCOVERY_IGDB_STOREFRONT }}
+          CATALOGUE_HOSTED_DISCOVERY_CONSOLE_STOREFRONT: ${{ vars.CATALOGUE_HOSTED_DISCOVERY_CONSOLE_STOREFRONT }}
           CATALOGUE_HOSTED_DISCOVERY_ROTATION: ${{ vars.CATALOGUE_HOSTED_DISCOVERY_ROTATION }}
           CATALOGUE_DISCOVERY_PRIORITY_SLUG: ${{ vars.CATALOGUE_DISCOVERY_PRIORITY_SLUG }}
           CATALOGUE_SCOPED_PUBLICATION_HOLD: ${{ vars.CATALOGUE_SCOPED_PUBLICATION_HOLD }}
@@ -338,6 +341,7 @@ jobs:
           CATALOGUE_STEAM_BATCH_WRITES_ENABLED: ${{ steps.pressure.outputs.batch_writes }}
           CATALOGUE_PLAYER_CRON_ENABLED: ${{ vars.CATALOGUE_PLAYER_CRON_ENABLED }}
           CATALOGUE_EDGE_PLAYER_WRITER: ${{ steps.player_owner.outputs.writer == 'd1' }}
+          CATALOGUE_PLAYER_MIRROR_ENABLED: ${{ vars.CATALOGUE_PLAYER_MIRROR_ENABLED }}
           CATALOGUE_BOUNDED_STEAM_REVIEWS: ${{ vars.CATALOGUE_BOUNDED_STEAM_REVIEWS }}
           CATALOGUE_BOUNDED_CURATION: ${{ vars.CATALOGUE_BOUNDED_CURATION }}
           CATALOGUE_BOUNDED_MOBILE_REVERIFY: ${{ vars.CATALOGUE_BOUNDED_MOBILE_REVERIFY }}
@@ -467,11 +471,12 @@ jobs:
       always() && !cancelled() && vars.CATALOGUE_PUBLISHER_ENABLED == 'true' && github.event.inputs.mode == 'external_cron' &&
       github.actor_id == vars.CATALOGUE_EXTERNAL_CRON_ACTOR_ID && needs.resolve.outputs.slot != '' &&
       ((needs.resolve.outputs.job == 'refresh-player-counts' &&
-        (needs.run.outputs.persisted_job_step == 'success' || vars.CATALOGUE_BOOTSTRAP_RENEWAL == 'true')) ||
+        (needs.run.outputs.persisted_job_step == 'success' || vars.CATALOGUE_BOOTSTRAP_RENEWAL == 'true' ||
+         vars.CATALOGUE_AUTO_RENEWAL == 'true')) ||
        (needs.resolve.outputs.job == 'refresh-upcoming-snapshot' && vars.CATALOGUE_HOSTED_STATIC_UPDATES == 'true' &&
         needs.run.outputs.persisted_job_step == 'success'))
     uses: ./.github/workflows/catalogue-publication.yml
     secrets: inherit
     with:
-      bootstrap_only: ${{ needs.run.outputs.persisted_job_step != 'success' }}
+      renewal_slot: ${{ needs.run.outputs.persisted_job_step != 'success' && needs.resolve.outputs.slot || '' }}
       discovery_slot: ${{ needs.resolve.outputs.job == 'refresh-upcoming-snapshot' }}

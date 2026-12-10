@@ -1,4 +1,5 @@
 import type { ExploreSort, RawgListType } from '@/lib/api';
+import { CANONICAL_PLATFORMS } from '@/lib/utils/platform';
 
 export const EXPLORE_PAGE_SIZE = 20;
 export const EXPLORE_MAX_PAGE = 250;
@@ -8,7 +9,7 @@ export const EXPLORE_GENRES = {
   sports: 'Sports', fighting: 'Fighting', platformer: 'Platformer', indie: 'Indie',
 } as Record<string, string>;
 export const EXPLORE_TYPES = new Set(['best-of-year', 'popular-in-year', 'all-time', 'recent', 'genre']);
-export const EXPLORE_PLATFORMS = new Set(['PC', 'PlayStation 5', 'PlayStation 4', 'Xbox Series X|S', 'Xbox One', 'Nintendo Switch', 'Android', 'iOS', 'Linux', 'macOS']);
+export const EXPLORE_PLATFORMS: ReadonlySet<string> = new Set(CANONICAL_PLATFORMS);
 
 const alphabetical = [
   { label: 'Name A–Z', value: 'name-asc' },

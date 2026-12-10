@@ -68,31 +68,40 @@ async function providerResult(response, expected) {
 
 /** Uploads an immutable version, leaving deployment and source activation to the signed publisher. */
 export async function stageHostedGeneration({ config, cloud, writeToken, active, release, directory, hashes, bundle,
-  bundleSha256, retainedPackage, expectedLatest = active.workerVersion, stagedFrom, deadline, send = fetch, clock = Date.now }) {
+  bundleSha256, retainedPackage, expectedLatest = active.workerVersion, replacement, trustedLatest, stagedFrom,
+  deadline, send = fetch, clock = Date.now }) {
   const { accountId, workerName } = config;
   const deployedVersion = stagedFrom?.workerVersion ?? active.workerVersion;
   assert.ok(/^[a-f0-9]{32}$/.test(accountId) && workerName === "verdictgames-offline-scoped-preview" &&
     /^[A-Za-z0-9_-]{20,}$/.test(writeToken ?? "") && uuid.test(active.workerVersion) && uuid.test(expectedLatest) &&
     release.generation !== active.generation && clock() < deadline &&
-    (stagedFrom ? uuid.test(deployedVersion) && deployedVersion !== active.workerVersion &&
+    !(stagedFrom && replacement) && (stagedFrom ? uuid.test(deployedVersion) && deployedVersion !== active.workerVersion &&
       expectedLatest === active.workerVersion && ['assetSha256', 'sitemapSha256', 'projectionSha256',
         'sourceControlsSha256', 'routingVersion', 'epoch'].every(field => release[field] === active[field])
-      : release.assetSha256 !== active.assetSha256) &&
+      : replacement || release.assetSha256 !== active.assetSha256) &&
     release.expiresAt > deadline && Buffer.isBuffer(bundle) && bundle.length <= 6 * 1024 * 1024 &&
     sha256(bundle) === bundleSha256, "Invalid changed-generation staging request");
   assert.equal(migrationDigest(hashes), release.assetSha256, "Asset inventory differs from the staged release");
   if (stagedFrom) await verifyStagedWorker(cloud, active, config, clock);
   const incumbent = await cloud.readVersion(active.workerVersion);
   const runtime = incumbent.resources.script_runtime;
-  assert.ok(await cloud.readDeployment() === deployedVersion && runtime?.assets?.raw_run_worker_first === true &&
+  async function deploymentMatches() {
+    if (!replacement) return await cloud.readDeployment() === deployedVersion;
+    const [live] = await cloud.readDeploymentHistory();
+    return live?.id === replacement.deployment.id && live.version === replacement.deployment.version;
+  }
+  assert.ok(await deploymentMatches() && runtime?.assets?.raw_run_worker_first === true &&
     runtime.assets.serve_directly === false && runtime.assets.html_handling === "none" && runtime.assets.base_path === "/" &&
     runtime.usage_model === "standard", "The staging target is not the accepted Worker-first release");
   assert.equal(incumbent.resources.bindings.find(binding => binding.name === "VISIBILITY")?.id, config.visibilityDatabaseId);
   const checkUploadBase = async () => {
-    const [deployed, uploaded] = await Promise.all([cloud.readDeployment(), cloud.readLatestVersion()]);
-    assert.ok(deployed === deployedVersion && uploaded === expectedLatest, "Cloudflare upload or deployment moved before staging");
+    const [deployed, uploaded] = await Promise.all([deploymentMatches(), cloud.readLatestVersion()]);
+    assert.ok(deployed && uploaded === expectedLatest, "Cloudflare upload or deployment moved before staging");
   };
-  if (expectedLatest !== active.workerVersion) {
+  if (replacement && expectedLatest !== active.workerVersion) {
+    assert.equal(trustedLatest?.workerVersion, expectedLatest, 'Replacement latest upload lacks a signed predecessor');
+    await verifyStagedWorker(cloud, trustedLatest, config, clock);
+  } else if (expectedLatest !== active.workerVersion) {
     const latest = await cloud.readVersion(expectedLatest);
     assert.ok(latest.resources.bindings.some(binding => binding.name === "PUBLICATION_ASSET_SHA256" &&
       binding.text === active.assetSha256) && latest.resources.bindings.some(binding => binding.name === "PUBLIC_CATALOGUE_GENERATION" &&
@@ -157,7 +166,7 @@ export async function stageHostedGeneration({ config, cloud, writeToken, active,
   const successor = { ...release, workerVersion: uploaded.id, workerContentEtag: exact.resources?.script?.etag };
   assert.match(successor.workerContentEtag ?? "", sha);
   await verifyStagedWorker(cloud, successor, config, clock);
-  assert.ok(await cloud.readDeployment() === deployedVersion && await cloud.readLatestVersion() === uploaded.id,
+  assert.ok(await deploymentMatches() && await cloud.readLatestVersion() === uploaded.id,
     "Cloudflare upload or deployment moved while verifying the staged version");
   return { successor, files: Object.keys(manifest).length, uploaded: requested.length, transferredBytes };
 }

@@ -28,7 +28,7 @@ type FeedKey =
   | "news_popular"
   | "news_feed";
 
-type FeedResponse<T> = { data: T; source: "live" | "cache" | "empty" };
+type FeedResponse<T> = { data: T; source: "live" | "cache" | "empty"; fetchedAt?: string };
 const acceptsFeed = (payload: unknown) => Array.isArray(payload) ? payload.length > 0 : Boolean(payload);
 const pendingFeeds = new Map<FeedKey, {
   fetcher: () => Promise<unknown>;
@@ -170,7 +170,7 @@ async function readGXFeed<T>(feedKey: FeedKey, liveFetcher: () => Promise<T>, st
 
   // Fresh durable snapshots are the first choice. A visitor should not pay
   // upstream latency (or trigger writes) on every cache miss at the CDN.
-  let stored: { data: T; source: "cache" } | null = null;
+  let stored: FeedResponse<T> | null = null;
   if (cacheTable) {
     try {
       const { data, error } = await boundedHomepageRead(1400, async () => measureHomepagePhase('provider_snapshot', () =>
@@ -179,8 +179,10 @@ async function readGXFeed<T>(feedKey: FeedKey, liveFetcher: () => Promise<T>, st
       const parsed = parsePayload<T>(data?.payload);
       if (data && parsed !== null && acceptPayload(parsed)) {
         const age = Date.now() - Date.parse(data.fetched_at);
-        if (age >= 0 && age < staleTtlMs) return { data: parsed, source: 'cache' };
-        if (age >= 0 && age < 2 * staleTtlMs) stored = { data: parsed, source: 'cache' };
+        if (age >= 0 && age < 2 * staleTtlMs) {
+          stored = { data: parsed, source: 'cache', fetchedAt: data.fetched_at };
+          if (age < staleTtlMs) return stored;
+        }
       }
     } catch {
       console.warn(`[GX Cache] Snapshot read failed for ${feedKey}`);
@@ -201,8 +203,9 @@ async function readGXFeed<T>(feedKey: FeedKey, liveFetcher: () => Promise<T>, st
     return result;
   }
 
-  await writeGXFeedSnapshot(feedKey, liveData);
-  return { data: liveData, source: "live" };
+  const fetchedAt = new Date().toISOString();
+  await writeGXFeedSnapshot(feedKey, liveData, fetchedAt);
+  return { data: liveData, source: "live", fetchedAt };
 }
 
 /** Preserve last-known-good provider data without adding a snapshot read. */

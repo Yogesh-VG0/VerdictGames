@@ -32,6 +32,11 @@ it.each([
   ['deus-ex-human-revolution', 'deus-ex-human-revolution-directors-cut', 238010],
   ['castlevania-lords-of-shadow', 'castlevania-lords-of-shadow-ultimate-edition', 234080],
   ['batman-arkham-city', 'batman-arkham-city-game-of-the-year-edition', 200260],
+  ['destiny-2-shadowkeep', 'destiny-2', 1085660],
+  ['halo-combat-evolved', 'halo-combat-evolved-anniversary', 1064221],
+  ['marvels-spider-man', 'marvels-spider-man-remastered', 1817070],
+  ['ghost-of-tsushima', 'ghost-of-tsushima-directors-cut', 2215430],
+  ['control', 'control-ultimate-edition', 870780],
 ])('attributes Steam reviews and activity to the exact edition of %s', (base, edition, appId) => {
   const row = makeGameRow({
     slug: base, steam_app_id: appId, steam_url: `https://store.steampowered.com/app/${appId}/`,
@@ -79,6 +84,24 @@ it('does not show Judgment Steam ratings for a Lost Judgment catalogue record', 
   expect(game.currentPlayers).toBeUndefined();
   expect(row.user_score).toBe(94);
   expect(isLegacySharedSteamListing('lost-judgment', 2058190)).toBe(false);
+});
+
+it('withholds the unverified edition blend and generated Steam evidence while preserving the base game', () => {
+  const row = makeGameRow({
+    slug: 'destiny-2-shadowkeep', steam_app_id: 1085660, score_source: 'steam',
+    score: 76, verdict_score: 76, confidence: 0.8, community_score: 77,
+    critic_score: 83, review_count: 645037, steam_total_count: 645037, user_score: 77,
+    pros: ['Mostly Positive Steam reviews (77% positive)', 'Highly rated by 445 players', 'Editorial note'],
+  });
+  expect(mapGameRow(row)).toMatchObject({
+    score: 0, verdictScore: undefined, verdictLabel: 'NOT YET RATED', confidence: undefined,
+    communityScore: undefined, scoreSource: undefined, reviewCount: 0, steamAppId: undefined,
+    steamReviewCount: undefined, criticScore: 83, pros: ['Editorial note'],
+  });
+  expect(mapGameRow({ ...row, slug: 'destiny-2' })).toMatchObject({
+    score: 76, verdictScore: 76, confidence: 0.8, communityScore: 77,
+    scoreSource: 'steam', reviewCount: 645037, steamAppId: 1085660, steamReviewCount: 645037,
+  });
 });
 
 it('shares the exact reviewed paid classification with compact Search cards', () => {

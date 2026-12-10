@@ -61,7 +61,7 @@ test("an accepted package without a qualified change is read back without writes
   }
   store.exec(`CREATE TABLE hosted_publication_transition (predecessor TEXT, target TEXT, candidate_sha256 TEXT,
     accepted_utc TEXT); INSERT INTO hosted_publication_transition VALUES ('old','new','release','2026-12-03')`);
-  const selected = await prepareHostedStaticProvider({
+  const input = {
     current: { active: { workerVersion: "old" },
       successor: { workerVersion: "new", assetSha256, expiresAt: 20_000_000, epoch: 0 }, denied: [],
       source: { kind: "frozen-projection" } },
@@ -79,8 +79,13 @@ test("an accepted package without a qualified change is read back without writes
       assert.equal(observed, assetSha256);
     }, hold: () => assert.fail("Unchanged inventory may not write"), send: () => assert.fail("No new bundle is needed"),
     key, apply: true, clock: () => 0,
-  });
+  };
+  const selected = await prepareHostedStaticProvider(input);
   assert.deepEqual(selected, { outcome: "static-provider-checkpoint-verified", assets: 1, change: false });
+  assert.equal(await prepareHostedStaticProvider({
+    ...input, recoverOnly: true,
+    catalogue: { prepare: () => assert.fail("A recovery-only slot must not fetch new candidates") },
+  }), null);
 });
 
 for (const metadata of [false, true]) test(metadata
@@ -145,7 +150,7 @@ for (const metadata of [false, true]) test(metadata
       unsafe: () => ({ simple: async () => {} }),
     })) } : undefined,
     verifyActive: async proof => assert.equal(proof.routingVersion, opts.routingVersion),
-    apply: true, clock: () => metadata ? draft.until + 100 : now + 100,
+    apply: true, recoverOnly: true, clock: () => metadata ? draft.until + 100 : now + 100,
   };
   const reply = code => async (url, request) => {
     assert.ok(url.endsWith("/" + latest + "?include=modules") && request.redirect === "manual" && !request.method);

@@ -7,6 +7,7 @@ import { isPublicSafeGame } from '@/lib/utils/publicSafety';
 import { dedupePublicCanonicalRows } from '@/lib/utils/publicCanonical';
 import { confidenceWeightedScore } from '@/lib/utils/quality';
 import { hasEarlyAccessSignal, hasKnownFullRelease } from '@/lib/utils/release-status';
+import { CANONICAL_PLATFORMS } from '@/lib/utils/platform';
 import type { GameRow } from '@/lib/supabase/types';
 
 // Explicit opt-in: real historical public data stays in ignored local evidence.
@@ -63,7 +64,7 @@ describe.runIf(process.env.RUN_CATALOGUE_PARITY === '1')('Postgres catalogue par
         ...['Action','RPG','Adventure','Shooter','Strategy','Simulation','Puzzle','Racing','Sports','Fighting','Platformer','Indie'].map(genre=>['genre',0,genre] as [string,number,string])];
       for(const [type,year,genre] of categories) {
         for(const sort of type==='all-time'?['default']:type==='best-of-year'?['default','name-asc','newest']:['default','rating','popular','name-asc','name-desc','newest','oldest','added']) {
-          for(const platform of ['','PC','PlayStation 5','PlayStation 4','Xbox Series X|S','Xbox One','Nintendo Switch','Android','iOS','Linux','macOS']) {
+          for(const platform of ['', ...CANONICAL_PLATFORMS]) {
             const expected=reference(type,year,genre,sort,platform);
             partitions++;
             // Check every page partition offline; sample SQL boundaries without
@@ -72,7 +73,7 @@ describe.runIf(process.env.RUN_CATALOGUE_PARITY === '1')('Postgres catalogue par
               const slice=expected.slice(start,start+20);expect(new Set(slice.map(row=>row.id)).size).toBe(slice.length);pageChecks++;
             }
             const sqlCase=type!=='popular-in-year' || [1970,1998,2004,2015,2024,2025,2026].includes(year);
-            if(!sqlCase || !['','PC','PlayStation 5','Xbox Series X|S'].includes(platform))continue;
+            if(!sqlCase || !['','PC','PlayStation 5','Xbox Series X|S','Nintendo Switch','Nintendo Switch 2'].includes(platform))continue;
             for(const page of [...new Set([1,2,Math.max(1,Math.ceil(expected.length/40))])]) {
               const start=performance.now();
               const [response]=await sql.unsafe('SELECT public.explore_catalogue_page($1,$2,$3,$4,$5,$6,40,$7::date) AS data',[type,year,genre,platform,sort,page,day]);

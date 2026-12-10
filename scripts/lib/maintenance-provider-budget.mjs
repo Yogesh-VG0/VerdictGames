@@ -3,7 +3,7 @@ import { appendFileSync } from 'node:fs';
 // Loaded only by the scheduled worker step. Count fetch attempts, including
 // provider retries, without writing credentials, URLs, or response data.
 export const providerBudgets = {
-  'refresh-upcoming-snapshot': { rawg: 50, steam: 3 },
+  'refresh-upcoming-snapshot': { rawg: 50, steam: 3, igdb: 2, nintendo: 1 },
   're-enrich': { rawg: 50, steam: 40, igdb: 30 },
   'discover-standard': { rawg: 115, steam: 40, igdb: 45 },
   'discover-steam-popular': { rawg: 18, steam: 15, igdb: 12 },
@@ -21,6 +21,7 @@ export function getProvider(input) {
   if (host === 'api.rawg.io') return 'rawg';
   if (host === 'api.steampowered.com' || host === 'store.steampowered.com') return 'steam';
   if (host === 'api.igdb.com' || host === 'id.twitch.tv') return 'igdb';
+  if (host === 'www.nintendo.com') return 'nintendo';
   if (host === 'itunes.apple.com') return 'apple';
   return 'other';
 }

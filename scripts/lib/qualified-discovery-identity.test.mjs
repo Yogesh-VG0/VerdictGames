@@ -1,10 +1,11 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { pickNewIdentityCandidate, prepareHostedDiscoveryIdentity, prepareIdentityEvidence,
-  readRecentDiscoveryCandidate } from "./qualified-discovery-identity.mjs";
+import { pickIgdbStorefrontCandidate, pickNewIdentityCandidate, prepareHostedDiscoveryIdentity, prepareIdentityEvidence, prepareIgdbStorefrontIdentity,
+  prepareNintendoDiscoveryIdentity, readNintendoProductEvidence, readRecentDiscoveryCandidate } from "./qualified-discovery-identity.mjs";
 import { getProvider, providerBudgets } from "./maintenance-provider-budget.mjs";
 import { RawgRequestError } from "./rawg-client.mjs";
 import { isPublicContentAllowed, isPublicRawgContentAllowed } from "../../src/lib/utils/public-safety.mjs";
+import { discoveryCandidateWindow, prepareCatalogueDiscovery } from "./discovery-snapshot.mjs";
 
 const candidate = { slug: "fixture-new-game", title: "Fixture New Game", providerId: 1, releaseDate: "2026-12-03" };
 const record = { slug: candidate.slug, title: candidate.title, rawg_id: 1, steam_app_id: 2,
@@ -27,6 +28,90 @@ function readOnly(found) {
     return work(query);
   } };
 }
+
+test('Nintendo qualification binds exact product, edition, publisher, platform and date without a Steam or RAWG identity', async () => {
+  const url = 'https://www.nintendo.com/us/store/products/metroid-ravenous-switch-2/';
+  const sku = '7100135071';
+  const nsuid = '70010000135071';
+  const title = 'Metroid™ Ravenous';
+  const day = '2027-01-28';
+  const nextData = { props: { pageProps: { analytics: { product: { sku, nsuid, name: title } },
+    initialApolloState: { [`Product:{"sku":"${sku}"}`]: { sku, nsuid, name: title, isUpgrade: false,
+      releaseDate: day + 'T00:00:00.000Z' } } } } };
+  const product = { '@type': ['VideoGame', 'Product'], name: title, sku, gamePlatform: 'Nintendo Switch 2',
+    publisher: { name: 'Nintendo' }, contentRating: 'Teen',
+    offers: { url: new URL(url).pathname, price: '59.99' } };
+  const storefront = item => readNintendoProductEvidence(
+    `<script id="__NEXT_DATA__" type="application/json">${JSON.stringify(nextData)}</script>` +
+    `<script type="application/ld+json">${JSON.stringify({ '@graph': [item] })}</script>`, url);
+  const evidence = storefront(product);
+  assert.equal(evidence.id, nsuid);
+  assert.equal(evidence.releaseDate, day);
+  assert.equal(storefront({ ...product, sku: '7100135072' }), null);
+  const timestamp = Date.parse(day) / 1000;
+  const igdb = { id: 25, name: 'Metroid Ravenous', slug: 'metroid-ravenous', game_type: 0,
+    first_release_date: timestamp, release_dates: [{ date: timestamp, date_format: { format: 'YYYYMMDD' },
+      status: { name: 'Full Release' } }], platforms: [{ name: 'Nintendo Switch 2' }],
+    cover: { image_id: 'co123' }, screenshots: [{ image_id: 'sc123', width: 1920, height: 1080 }],
+    involved_companies: [{ developer: true, publisher: true, company: { name: 'Nintendo' } }] };
+  const now = new Date('2026-12-09');
+  const verify = (provider, row, claimed = false) => prepareNintendoDiscoveryIdentity(readOnly(claimed), provider, url,
+    { now, readStore: async () => row, hasCapacity: () => true });
+  const proof = await verify(igdb, evidence);
+  assert.deepEqual(proof.mappings, [['igdb', '25'], ['nintendo', nsuid]]);
+  assert.equal(proof.record.rawg_id, null);
+  assert.equal(proof.record.steam_app_id, null);
+  assert.equal(proof.record.steam_url, null);
+  assert.equal(await verify(igdb, { ...evidence, platform: 'Nintendo Switch' }), null);
+  assert.equal(await verify(igdb, { ...evidence, releaseDate: '2027-01-29' }), null);
+  assert.equal(await verify(igdb, { ...evidence, rating: 'Adults Only' }), null);
+  assert.equal(await verify(igdb, evidence, true), null);
+});
+
+test('an independent IGDB and Steam identity requires the same edition, companies and dated release', async () => {
+  const created = new Date('2026-11-30T12:00:00Z');
+  const release = Date.parse('2026-12-03T00:00:00Z') / 1000;
+  const igdb = { id: 123, slug: 'fixture-new-game', name: candidate.title, game_type: 0,
+    summary: 'A storefront fixture with a distinct identity.', first_release_date: release,
+    release_dates: [{ date: release, date_format: { format: 'YYYYMMDD' }, status: { name: 'Full Release' } }],
+    platforms: [{ name: 'PC (Microsoft Windows)' }], cover: { image_id: 'co123' },
+    screenshots: [{ image_id: 'sc123', width: 1920, height: 1080 }],
+    involved_companies: [{ developer: true, company: { name: 'Fixture Studio' } },
+      { publisher: true, company: { name: 'Fixture Publisher' } }],
+    websites: [{ url: 'https://store.steampowered.com/app/2/' }] };
+  const storefront = { ...steam, developers: ['Fixture Studio'], publishers: ['Fixture Publisher'], platforms: { windows: true },
+    release_date: { coming_soon: true, date: 'Dec 3, 2026' }, content_descriptors: { ids: [] }, is_free: false };
+  const reasons = [];
+  const sql = readOnly(false);
+  const qualify = (game, store, database = sql) => prepareIgdbStorefrontIdentity(database, game, {
+    now: created, hasCapacity: () => true, onDeferred: reason => reasons.push(reason), readStore: async appId => {
+      assert.equal(appId, 2);
+      return store;
+    },
+  });
+  const proof = await qualify(igdb, storefront);
+  assert.ok(proof, reasons.join(', '));
+  assert.equal(proof.state, 'qualified-private-proposal');
+  assert.equal(proof.record.rawg_id, null);
+  assert.equal(proof.record.igdb_id, 123);
+  assert.deepEqual(proof.mappings, [['igdb', '123'], ['steam', '2']]);
+  assert.equal(proof.record.release_status, 'upcoming');
+  assert.equal(await qualify(igdb, { ...storefront, release_date: { coming_soon: true, date: 'Dec 2, 2026' } }), null);
+  assert.equal(await qualify(igdb, { ...storefront, content_descriptors: { ids: [3, 5] } }), null);
+  assert.equal(await qualify(igdb, { ...storefront, publishers: ['Wrong Publisher'] }), null);
+  assert.equal(await qualify({ ...igdb, websites: [...igdb.websites, { url: 'https://store.steampowered.com/app/3/' }] }, storefront), null);
+  assert.equal(await qualify(igdb, storefront, readOnly(true)), null);
+  assert.deepEqual(reasons, ['release-date-conflict', 'steam-identity', 'company-evidence', 'igdb-identity', 'source-identity-or-ownership']);
+
+  const alternate = { ...igdb, id: 124, name: 'Another Valid Game', slug: 'another-valid-game',
+    websites: [{ url: 'https://store.steampowered.com/app/6/' }] };
+  const known = { begin: async (mode, work) => {
+    assert.equal(mode, 'read only');
+    return work(async fragments => fragments[0].includes('SELECT') ? [{ provider: 'steam', identity: '6' }] : []);
+  } };
+  assert.equal(await pickIgdbStorefrontCandidate(known, [{ ...igdb, id: 1, screenshots: [] }, alternate, igdb], 3, created), igdb);
+  assert.equal(await pickIgdbStorefrontCandidate(known, [alternate, igdb, { ...igdb, id: 125 }], 3, created), null);
+});
 
 test("qualification reads current canonical, alias and provider ownership before producing a private proof", async () => {
   const sql = readOnly(false);
@@ -76,6 +161,29 @@ test("a vanished RAWG record defers and a provider authorization failure propaga
   assert.deepEqual(reads.executed, []);
 });
 
+test("an exact Steam-chart referral fills a missing RAWG link only with corroborating identity", async () => {
+  const observed = { ...candidate, expectedSteamId: 2 };
+  const holds = [];
+  const options = {
+    hasCapacity: () => true,
+    readRawg: async path => path.endsWith('/stores') ? { results: [] } : {
+      ...rawg, name: candidate.title, released: candidate.releaseDate, developers: [{ name: 'Fixture Studio' }],
+      background_image: 'https://media.rawg.io/media/games/fixture.jpg',
+    },
+    readStore: async () => ({ ...steam, developers: ['Fixture Studio'], content_descriptors: { ids: [] } }),
+    onDeferred: reason => holds.push(reason),
+  };
+  assert.equal((await prepareHostedDiscoveryIdentity(readOnly(false), observed, options)).state, 'qualified-private-proposal');
+  assert.equal(await prepareHostedDiscoveryIdentity(readOnly(false), candidate, options), null);
+  assert.equal(await prepareHostedDiscoveryIdentity(readOnly(false), observed, {
+    ...options, readStore: async () => ({ ...await options.readStore(), developers: ['Different Studio'] }),
+  }), null);
+  assert.equal(await prepareHostedDiscoveryIdentity(readOnly(false), observed, {
+    ...options, readStore: async () => ({ ...await options.readStore(), release_date: { date: 'Dec 4, 2026' } }),
+  }), null);
+  assert.deepEqual(holds, ['missing-steam-link', 'developer-evidence', 'release-date-conflict']);
+});
+
 test("successive hosted slots give every current proposal a bounded qualification attempt", () => {
   const others = [
     { slug: "another-game", title: "Another Game", providerId: 2 },
@@ -91,6 +199,71 @@ test("successive hosted slots give every current proposal a bounded qualificatio
   assert.deepEqual(slots, [candidate, ...others]);
   const proposal = { state: "awaiting-identity-review", sourceFetchedAt: new Date(window).toISOString(), candidates };
   assert.equal(pickNewIdentityCandidate(proposal, candidate.slug, window + 1_000), candidate);
+});
+
+function upcomingGame(id) {
+  return { id, name: `Fixture Game ${id}`, slug: `fixture-game-${id}`, tba: false, released: "2027-01-01",
+    added: 100, ratings_count: 0, rating: 0, genres: [], tags: [], platforms: [] };
+}
+
+test("candidate windows scan the full upcoming feed and retain the pinned identity and supplemental lane", () => {
+  const upcoming = Array.from({ length: 550 }, (_, index) => upcomingGame(index + 1));
+  const supplemental = Array.from({ length: 24 }, (_, index) => upcomingGame(1001 + index));
+  const seen = new Set();
+  for (let slot = 0; slot < 6; slot++) {
+    const { rows, windowIndex, windowCount } = discoveryCandidateWindow(upcoming, supplemental, slot, "fixture-game-550");
+    assert.equal(windowIndex, slot);
+    assert.equal(windowCount, 6);
+    assert.equal(rows[0].id, 550);
+    assert.ok(rows.length <= 120);
+    assert.equal(rows.filter(row => row.supplemental).length, 24);
+    rows.slice(1).filter(row => !row.supplemental).forEach(row => seen.add(row.id));
+  }
+  assert.equal(seen.size, 550);
+});
+
+test("a Steam-chart referral retains its independent mapping when Upcoming contains the same identity", () => {
+  const upcoming = [upcomingGame(1), upcomingGame(2), { ...upcomingGame(3), slug: "fixture-game-1" }];
+  const supplemental = [{ ...upcomingGame(1), expectedSteamId: 4084710 }];
+  const { rows } = discoveryCandidateWindow(upcoming, supplemental, 0);
+  assert.deepEqual(rows.map(row => row.id), [2, 1]);
+  assert.equal(rows[1].expectedSteamId, 4084710);
+  assert.equal(rows[1].supplemental, true);
+});
+
+test("bounded receipts move past existing identities, reserved aliases and the first twelve missing games", async () => {
+  const upcoming = Array.from({ length: 200 }, (_, index) => upcomingGame(index + 1));
+  const snapshot = { complete: true, count: upcoming.length, results: upcoming };
+  const slotDuration = 6 * 60 * 60_000;
+  const attempts = [];
+  for (let turn = 0; turn < 20; turn++) {
+    const slot = new Date(turn * 3 * slotDuration).toISOString();
+    const sql = { async begin(mode, work) {
+      assert.equal(mode, "read only");
+      const query = async (fragments, ...args) => {
+        const statement = fragments.join("?").trim();
+        if (statement.startsWith("SET LOCAL")) return [];
+        if (statement.startsWith("SELECT DISTINCT rawg_id")) {
+          assert.equal(args[0].length, 95);
+          return [{ rawg_id: 1 }];
+        }
+        if (statement.startsWith("SELECT slug FROM public.games")) {
+          assert.match(statement, /catalogue_mutation.slug_owner/);
+          return [{ slug: "fixture-game-2" }];
+        }
+        assert.match(statement, /discovery:rawg:upcoming:v1/);
+        return [{ source_fetched_at: slot }];
+      };
+      query.json = value => value;
+      return work(query);
+    } };
+    const proposal = await prepareCatalogueDiscovery(sql, snapshot, [], { slot });
+    assert.equal(proposal.windowIndex, 0);
+    assert.equal(proposal.candidates.length, 12);
+    assert.ok(proposal.candidates.every(row => row.providerId > 2));
+    attempts.push(pickNewIdentityCandidate(proposal, undefined, Date.parse(slot) + 1000).providerId);
+  }
+  assert.deepEqual(attempts, Array.from({ length: 20 }, (_, index) => index + 3));
 });
 
 test("the upcoming slot spends two RAWG requests and one Steam request on a private identity", async () => {

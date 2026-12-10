@@ -32,6 +32,7 @@ describe('public Steam supplements', () => {
   it.each([
     ['metro-exodus-enhanced-edition', 412020],
     ['nierautomata-game-of-the-yorha-edition', 524220],
+    ['destiny-2-shadowkeep', 1085660],
   ])('does not serve base app supplements for %s', async (slug, appId) => {
     fixture.row = { ...fixture.row, steam_app_id: appId };
     await expect(loadPublicSteamGame(slug)).resolves.toMatchObject({ steam_app_id: null });

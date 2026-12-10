@@ -8,6 +8,7 @@ import { useAuth } from "@/hooks/useAuth";
 import { cn } from "@/lib/utils";
 import PixelButton from "@/components/ui/PixelButton";
 import PlatformIcon from "@/components/ui/PlatformIcon";
+import { CANONICAL_PLATFORMS } from "@/lib/utils/platform";
 import { useToast } from "@/components/ui/Toast";
 
 interface ReviewFormProps {
@@ -17,7 +18,6 @@ interface ReviewFormProps {
   onSuccess?: () => void;
 }
 
-const PLATFORMS = ["PC", "PlayStation 5", "PlayStation 4", "Xbox Series X|S", "Xbox One", "Nintendo Switch", "Android", "iOS"] as const;
 
 export default function ReviewForm({ gameId, gameSlug, onAuthRequired, onSuccess }: ReviewFormProps) {
   const { user } = useAuth();
@@ -146,7 +146,7 @@ export default function ReviewForm({ gameId, gameSlug, onAuthRequired, onSuccess
             <div className="space-y-1.5">
               <label className="text-xs text-secondary font-medium">Platform</label>
               <div className="flex gap-2 flex-wrap">
-                {PLATFORMS.map((p) => (
+                {CANONICAL_PLATFORMS.map((p) => (
                   <button
                     key={p}
                     type="button"

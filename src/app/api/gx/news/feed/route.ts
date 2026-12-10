@@ -9,7 +9,7 @@ import { isRelevantGamingHeadline } from '@/lib/utils/news-relevance';
 export const dynamic = "force-dynamic";
 
 export async function GET() {
-  const { data: raw, source } = await loadPublicGXNews("news_feed");
+  const { data: raw, source, fetchedAt } = await loadPublicGXNews("news_feed");
   if (source === "empty") {
     return jsonError("Gaming news is temporarily unavailable.", 503);
   }
@@ -23,6 +23,8 @@ export async function GET() {
     related: a.related,
   }));
   const response = jsonOk(news, 200, { cacheControl: GX_NEWS_API_CACHE_CONTROL });
-  response.headers.set("x-verdict-news-source", source === "data-cache" ? "data-cache-path" : "durable-fallback");
+  response.headers.set("x-verdict-news-source", source === "data-cache" ? "data-cache-path" :
+    source === "live" ? "provider-refresh" : "durable-fallback");
+  if (fetchedAt) response.headers.set("x-verdict-news-fetched-at", fetchedAt);
   return response;
 }

@@ -26,7 +26,7 @@ export default function HomepageMostAnticipatedSection({ games }: HomepageMostAn
             href="/explore?type=best-of-year"
             linkLabel="See all"
             icon={<Rocket className="w-5 h-5" />}
-            subtitle="Upcoming games and full releases ranked by RAWG interest"
+            subtitle="Upcoming games and Early Access titles awaiting full release, ranked by RAWG interest"
             gradient="linear-gradient(90deg, #06b6d4 0%, #3b82f6 25%, #8b5cf6 50%, #06b6d4 75%, #3b82f6 100%)"
           />
           <HorizontalScroll snap>

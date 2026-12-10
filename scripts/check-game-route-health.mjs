@@ -5,6 +5,7 @@ const generationHash = /^[a-f0-9]{64}$/;
 const gameSlug = /^[a-z0-9-]{1,100}$/;
 const propagationWindow = 6 * 60 * 1000;
 const popularWindow = 24 * 60 * 60 * 1000;
+const additionalActivityProbes = 2;
 const reviewCanary = 'age-of-empires-iii-definitive-edition';
 const rotation = [
   ['valheim', 'the-finals', '1080-snowboarding'],
@@ -92,7 +93,25 @@ async function readBrowserObservation(slug, generation, observedAt, modulePath) 
   }
 }
 
+function selectActivityProbes(items, now) {
+  if (!Array.isArray(items)) return [];
+  const leader = items?.[0];
+  if (!leader) return [];
+  const seen = new Set([leader.slug]);
+  const remaining = [];
+  for (const game of items.slice(1, 25)) {
+    if (seen.has(game?.slug)) continue;
+    seen.add(game?.slug);
+    remaining.push(game);
+  }
+  if (!remaining.length) return [leader];
+  const start = Math.floor(now / popularWindow) % remaining.length;
+  return [leader, ...Array.from({ length: Math.min(additionalActivityProbes, remaining.length) },
+    (_, index) => remaining[(start + index) % remaining.length])];
+}
+
 export async function checkPublicCatalogueHealth({ now = Date.now(), fetcher = fetch, browserObservation } = {}) {
+  const startedAt = performance.now();
   const pages = await checkGameRouteHealth({ now, fetcher });
   const sitemap = await fetcher(`${origin}/sitemap-catalogue.xml`, {
     method: 'HEAD', redirect: 'manual', signal: AbortSignal.timeout(8_000),
@@ -111,12 +130,6 @@ export async function checkPublicCatalogueHealth({ now = Date.now(), fetcher = f
     return body?.success === true ? body.data : null;
   };
   const popular = await read('/api/search?sort=trending&activity=popular');
-  const observed = popular?.items?.[0];
-  if (!observed?.id || !gameSlug.test(observed.slug ?? '') || !Number.isSafeInteger(observed.steamAppId) ||
-      observed.steamAppId <= 0) {
-    return { pages, generation, signed: Boolean(signed), activity: { state: 'no-eligible-observation' } };
-  }
-  const detail = await read(`/api/games/${observed.slug}`);
   const signedPage = async slug => {
     const response = await fetcher(`${origin}/game/${slug}`, {
       redirect: 'manual', signal: AbortSignal.timeout(8_000),
@@ -130,33 +143,54 @@ export async function checkPublicCatalogueHealth({ now = Date.now(), fetcher = f
     await response.body?.cancel();
     return '';
   };
-  const [activityPage, reviewPage, reviewReference] = await Promise.all([
-    signedPage(observed.slug), signedPage(reviewCanary), read(`/api/games/${reviewCanary}`),
+  const sample = [];
+  for (const observed of selectActivityProbes(popular?.items, now)) {
+    if (!observed?.id || !gameSlug.test(observed.slug ?? '') || !Number.isSafeInteger(observed.steamAppId) ||
+        observed.steamAppId <= 0) {
+      sample.push({ state: 'invalid-ranked-entry' });
+      continue;
+    }
+    const [activityPage, detail] = await Promise.all([
+      signedPage(observed.slug).catch(() => ''), read(`/api/games/${observed.slug}`).catch(() => null),
+    ]);
+    const ssrObservation = signedObservation(activityPage);
+    const checkedAt = now + performance.now() - startedAt;
+    const dynamic = detail ? activityState(observed, detail, checkedAt) : 'detail-unavailable';
+    const reference = dynamic === 'current' ? detail : observed;
+    const rendered = ssrObservation && activityState(reference, { ...reference, ...ssrObservation }, checkedAt);
+    let hydrated = 'not-run';
+    // Legacy overdue HTML remains an alert even when the browser can hydrate it.
+    if (signed && activityPage && !ssrObservation && browserObservation &&
+        (dynamic === 'current' || dynamic === 'propagating')) {
+      try {
+        const actual = await browserObservation(observed.slug, generation, reference.playersUpdatedAt);
+        hydrated = actual ? activityState(reference, { ...reference, ...actual },
+          now + performance.now() - startedAt) : 'missing';
+      } catch {
+        hydrated = 'unavailable';
+      }
+    }
+    sample.push({ slug: observed.slug, state: dynamic, signedHtml: rendered || 'missing', browser: hydrated,
+      rankedObservedAt: observed.playersUpdatedAt ?? null, detailObservedAt: detail?.playersUpdatedAt ?? null });
+  }
+  const [reviewPage, reviewReference] = await Promise.all([
+    signedPage(reviewCanary), read(`/api/games/${reviewCanary}`),
   ]);
-  const ssrObservation = signedObservation(activityPage);
-  const dynamic = activityState(observed, detail, now);
-  const reference = dynamic === 'current' ? detail : observed;
-  const rendered = ssrObservation &&
-    activityState(reference, { ...reference, ...ssrObservation }, now);
   const signedScore = reviewPage.match(/<title>[^<]*\b(\d{1,3})\/100 Verdict\b[^<]*<\/title>/i);
   const verdict = reviewReference?.verdictScore ?? reviewReference?.score;
-  let hydrated = 'not-run';
-  // New static exports deliberately leave volatile activity out of the signed bytes.
-  // A legacy card with an overdue observation remains an alert even if it hydrates.
-  if (signed && activityPage && !ssrObservation && browserObservation &&
-      (dynamic === 'current' || dynamic === 'propagating')) {
-    try {
-      const actual = await browserObservation(observed.slug, generation, reference.playersUpdatedAt);
-      hydrated = actual ? activityState(reference, { ...reference, ...actual }, Math.max(now, Date.now())) : 'missing';
-    } catch {
-      hydrated = 'unavailable';
-    }
-  }
   return { pages, generation, signed: Boolean(signed),
-    activity: { slug: observed.slug, state: dynamic, signedHtml: rendered || 'missing', browser: hydrated },
+    activity: sample[0] ?? { state: 'no-eligible-observation' }, activitySamples: sample,
     review: { slug: reviewCanary, state: signedReviewState(reviewPage, reviewReference),
       verdict: !signedScore || !Number.isInteger(verdict) ? 'missing' :
         Number(signedScore[1]) === verdict ? 'current' : 'mismatch' } };
+}
+
+export function catalogueHealthAccepted({ signed, activitySamples, review }) {
+  const inWindow = state => ['current', 'propagating'].includes(state);
+  return signed && activitySamples.length > 0 && activitySamples.every(sample =>
+    inWindow(sample.state) && (inWindow(sample.signedHtml) ||
+      (sample.signedHtml === 'missing' && sample.browser === 'current'))) &&
+    review?.state === 'current' && review.verdict === 'current';
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
@@ -165,9 +199,5 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     readBrowserObservation(slug, generation, observedAt, modulePath));
   const results = await checkPublicCatalogueHealth({ browserObservation });
   console.log(JSON.stringify(results));
-  const inWindow = state => ['current', 'propagating'].includes(state);
-  const visible = inWindow(results.activity.signedHtml) ||
-    (results.activity.signedHtml === 'missing' && results.activity.browser === 'current');
-  if (!results.signed || !inWindow(results.activity.state) || !visible ||
-      results.review?.state !== 'current' || results.review?.verdict !== 'current') process.exitCode = 1;
+  if (!catalogueHealthAccepted(results)) process.exitCode = 1;
 }

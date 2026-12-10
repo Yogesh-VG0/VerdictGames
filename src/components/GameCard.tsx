@@ -99,7 +99,7 @@ export default function GameCard({
 }: GameCardProps) {
   const identity = { slug: game.slug, rawgId: game.rawgId ?? 0, catalogueId: game.isPreview ? undefined : game.id };
   const href = game.isPreview && isUnreleased(game)
-    ? upcomingGameHref({ ...identity, name: game.title }) : catalogueGameHref(identity);
+    ? upcomingGameHref({ ...identity, name: game.title, released: game.releaseDate }) : catalogueGameHref(identity);
   const ratingLabel = game.isPreview ? sourceLabel(game.scoreSource) || 'Provider' : 'Verdict';
   const ratingTitle = game.isPreview
     ? `${ratingLabel} rating: ${game.score}`
