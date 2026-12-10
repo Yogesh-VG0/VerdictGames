@@ -71,6 +71,25 @@ try {
   assert.throws(() => verifyPreparedSteamCorrection(row, sample.observation, Date.now() + 172_800_000), /stale/);
   const [{ unchanged }] = await sql`SELECT count(*)::int AS unchanged FROM games WHERE review_count=100 AND steam_total_count=120`;
   assert.equal(unchanged, 5);
+
+  const canary = '00275937-b1da-4905-8c03-7546b289f68e';
+  await sql`INSERT INTO public.games
+    SELECT ${canary}::uuid, 'fixture-canary', 'Fixture Canary', developer, 999999, release_date, release_status,
+      is_adult, is_provisional, manual_score, steam_positive_count, steam_total_count, review_count, igdb_rating,
+      rawg_metacritic, score, verdict_score, user_score, community_score, critic_score, confidence, score_source, now(),
+      critic_source_count, verdict_label FROM public.games WHERE slug='fixture-4'`;
+  assert.deepEqual(await seedSteamScoreCorrections(sql, { canariesOnly: true }), { scanned: 5, queued: 1 });
+  const collectCanaries = () => collectSteamScoreCorrections(sql, { canariesOnly: true, hasCapacity: () => true, prepare: allowed });
+  assert.equal((await collectCanaries()).prepared, 1);
+  assert.equal((await collectCanaries()).scanned, 0);
+  const beforeCanary = await readSteamScoreWritePlan(sql, [canary]);
+  await sql`UPDATE public.games SET updated_at=updated_at+interval '1 second' WHERE id=${canary}::uuid`;
+  await assert.rejects(readSteamScoreWritePlan(sql, [canary]), /stale/);
+  assert.equal((await collectCanaries()).prepared, 1);
+  assert.notEqual((await readSteamScoreWritePlan(sql, [canary])).planSha256, beforeCanary.planSha256);
+  assert.deepEqual(fetched.slice(-2), [999999, 999999]);
+  await sql`DELETE FROM catalogue_score_maintenance.queue WHERE game_id=${canary}::uuid`;
+  await sql`DELETE FROM public.games WHERE id=${canary}::uuid`;
   const withdrawalInstall = process.env.VERDICT_WITHDRAWAL_INSTALL_SQL;
   if (withdrawalInstall) {
     const ledger = readFileSync(new URL('../../ops/catalogue/transactions/guarded-source-mutations.sql', import.meta.url), 'utf8');

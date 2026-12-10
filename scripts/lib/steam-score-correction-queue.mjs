@@ -7,6 +7,13 @@ const seedPageSize = 128;
 const batchLimit = 4;
 const applyLimit = 5;
 const uuid = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
+const reviewedCanaries = Object.freeze([
+  '00275937-b1da-4905-8c03-7546b289f68e',
+  '003aef55-31d9-4e54-a661-b765ca9b31dc',
+  '00c6664f-1ae1-4261-809c-6f775a10bd93',
+  '0170998d-c00e-46a5-92f3-351462704b4b',
+  '022627ee-3c77-4978-8860-cfc5774495b4',
+]);
 
 async function bounded(tx) {
   await tx`SET LOCAL lock_timeout='250ms'`;
@@ -28,9 +35,17 @@ export async function readSteamCorrectionSource(tx, id, { lock = false } = {}) {
   return row ?? null;
 }
 
-export async function seedSteamScoreCorrections(sql) {
+export async function seedSteamScoreCorrections(sql, { canariesOnly = false } = {}) {
   return sql.begin(async tx => {
     await bounded(tx);
+    if (canariesOnly) {
+      const queued = await tx`INSERT INTO catalogue_score_maintenance.queue (game_id)
+        SELECT id FROM public.games WHERE id=ANY(${reviewedCanaries}::uuid[])
+        AND is_adult IS NOT TRUE AND steam_total_count>0 AND review_count>0
+        AND steam_positive_count BETWEEN 0 AND LEAST(review_count, steam_total_count)
+        AND review_count<>steam_total_count ON CONFLICT DO NOTHING`;
+      return { scanned: reviewedCanaries.length, queued: queued.count };
+    }
     const [checkpoint] = await tx`SELECT after_id,completed FROM catalogue_score_maintenance.checkpoint
       WHERE slot=1 FOR UPDATE`;
     if (checkpoint.completed) return { scanned: 0, queued: 0 };
@@ -48,15 +63,19 @@ export async function seedSteamScoreCorrections(sql) {
   });
 }
 
-async function leaseCorrection(sql, token) {
+async function leaseCorrection(sql, token, canariesOnly) {
   return sql.begin(async tx => {
     await bounded(tx);
     const [item] = await tx`UPDATE catalogue_score_maintenance.queue
       SET lease_id=${token}, lease_until=statement_timestamp()+interval '2 minutes', attempts=attempts+1
       WHERE game_id=(
-        SELECT game_id FROM catalogue_score_maintenance.queue
+        SELECT game_id FROM catalogue_score_maintenance.queue q
         WHERE ((status IN ('queued','unavailable') AND next_attempt_at<=statement_timestamp())
-          OR (status='prepared' AND expires_at<=statement_timestamp()))
+          OR (status='prepared' AND expires_at<=statement_timestamp())
+          ${canariesOnly ? tx`OR (status='source-changed' AND next_attempt_at<=statement_timestamp())
+            OR (status='prepared' AND EXISTS (SELECT 1 FROM public.games g WHERE g.id=q.game_id
+              AND g.updated_at::text IS DISTINCT FROM q.observation->>'sourceRevision'))` : tx``})
+        ${canariesOnly ? tx`AND game_id=ANY(${reviewedCanaries}::uuid[])` : tx``}
           AND (lease_until IS NULL OR lease_until<=statement_timestamp())
         ORDER BY CASE status WHEN 'queued' THEN 0 WHEN 'unavailable' THEN 1 ELSE 2 END, next_attempt_at, game_id
         LIMIT 1 FOR UPDATE SKIP LOCKED
@@ -74,11 +93,13 @@ async function finishCorrection(sql, id, token, result) {
       WHERE game_id=${id} AND lease_id=${token} AND lease_until>statement_timestamp() FOR UPDATE`;
     if (!leased) return null;
     let status = result.status;
+    let sourceRevision;
     if (status === 'prepared') {
       const current = await readSteamCorrectionSource(tx, id, { lock: true });
       if (migrationDigest(current) !== result.sourceRowSha256) status = 'source-changed';
+      else sourceRevision = current.source_revision;
     }
-    const evidence = status === 'prepared' ? result : null;
+    const evidence = status === 'prepared' ? { ...result, sourceRevision } : null;
     const expiry = evidence ? new Date(Date.parse(evidence.observation.observedAt) + steamCorrectionEvidenceLifetime) : null;
     const written = await tx`UPDATE catalogue_score_maintenance.queue
       SET status=${status}, observation=${evidence ? tx.json(evidence) : null}, expires_at=${expiry},
@@ -91,14 +112,14 @@ async function finishCorrection(sql, id, token, result) {
 }
 
 export async function collectSteamScoreCorrections(sql, { hasCapacity, prepare = prepareSteamScoreCorrections,
-  token = randomUUID, canStart = () => true }) {
+  token = randomUUID, canStart = () => true, canariesOnly = false }) {
   const stats = { scanned: 0, prepared: 0, unavailable: 0, identityConflicted: 0, insufficientEvidence: 0,
     sourceChanged: 0, leaseLost: 0 };
   const keys = { prepared: 'prepared', unavailable: 'unavailable', 'identity-conflicted': 'identityConflicted',
     'insufficient-evidence': 'insufficientEvidence', 'source-changed': 'sourceChanged' };
   for (let i = 0; i < batchLimit && canStart() && hasCapacity(); i++) {
     const lease = token();
-    const item = await leaseCorrection(sql, lease);
+    const item = await leaseCorrection(sql, lease, canariesOnly);
     if (!item) break;
     stats.scanned++;
     const { source } = item;
