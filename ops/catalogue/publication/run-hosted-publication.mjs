@@ -33,6 +33,7 @@ import { fullCatalogueStageSchema, installFullCatalogueStage, planFullCatalogueS
   readFullCatalogueStage, verifyFullCatalogueStageReceipt } from "./stage-full-catalogue.mjs";
 import { installServingCatalogueStage, prepareServingCatalogue, runServingCatalogueStaging } from "./prepare-serving-catalogue.mjs";
 import { installWithdrawalVisibility } from "./install-withdrawal-visibility.mjs";
+import { verifyScopedWithdrawalReceipt } from "./scoped-withdrawal-publication.mjs";
 
 const workerName = "verdictgames-offline-scoped-preview";
 const sourceMaxMs = 5 * 60_000;
@@ -629,6 +630,10 @@ async function run(env, allowPreparation = true) {
           verifyDiscoveryPlan(candidate);
           return;
         }
+        if (manifest.incumbentWithdrawal) {
+          await verifyScopedWithdrawalReceipt(catalogue, control, candidate);
+          return;
+        }
         if (manifest.fullCatalogueStage) await verifyFullCatalogueStageReceipt(catalogue, manifest, candidate.source);
         const row = await catalogue.prepare("SELECT receipt FROM dirty_publication_receipt WHERE slot=?").bind(1).first();
         const data = JSON.parse(row?.receipt ?? "null");
@@ -647,6 +652,7 @@ async function run(env, allowPreparation = true) {
           migrationDigest([...state.denied].sort()) === migrationDigest([...value.denied].sort()) &&
           Object.values(preflight).every(item => item.checkedAt <= now && now - item.checkedAt <= sourceMaxMs),
         'Publication activation fence or source changed after promotion');
+        if (value.plan.manifest.incumbentWithdrawal) await verifyScopedWithdrawalReceipt(catalogue, control, value);
       },
       async verifyRecovery(release, { inactive = false } = {}) {
         const proof = { ...candidate, kind: 'renewal', from: Date.now(), active: release, successor: release };
