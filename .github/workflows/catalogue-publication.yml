@@ -85,6 +85,7 @@ jobs:
           CATALOGUE_PUBLISHER_STAGED_RELEASE: ${{ github.event.inputs.staged_release }}
           CATALOGUE_PUBLISHER_PORTRAIT_SLUG: ${{ github.event.inputs.portrait_slug }}
           CATALOGUE_PUBLISHER_PRESENTATION_SLUG: ${{ github.event.inputs.presentation_slug }}
+          CATALOGUE_REVIEWED_PRESENTATION_QUEUE: ${{ inputs.player_slot == '' && github.workflow == 'Scheduled maintenance' && vars.CATALOGUE_REVIEWED_PRESENTATION_QUEUE || '' }}
           CATALOGUE_AUTO_RENEWAL: ${{ vars.CATALOGUE_AUTO_RENEWAL }}
           CATALOGUE_BOOTSTRAP_RENEWAL: ${{ vars.CATALOGUE_BOOTSTRAP_RENEWAL }}
           CATALOGUE_RENEWAL_SLOT: ${{ inputs.renewal_slot }}

@@ -15,6 +15,7 @@ import { collectRegenerationEvidence } from "./regenerate-provider-evidence.mjs"
 import { initialRenewalWindow, prepareInitialHostedRenewal } from "./bootstrap-hosted-renewal.mjs";
 import { readPlayerWriterFence, runHostedPlayerObservations } from "./hosted-player-observations.mjs";
 import { certifiedPlayerVisibilityFence, mirrorPlayerObservations, readCommittedObservations, retireMismatchedPlayerOverlays } from './mirror-player-observations.mjs';
+import { nextReviewedPresentation } from './reviewed-presentation-queue.mjs';
 import { createBrowseOrderReader, publishHostedBrowse } from './hosted-browse-generation.mjs';
 import { refreshHostedPortrait, refreshHostedProviders } from './hosted-provider-regeneration.mjs';
 import { acceptStaticCheckpoint, prepareHostedStaticProvider, readHostedStaticCheckpoint } from "./hosted-static-provider.mjs";
@@ -799,6 +800,10 @@ async function run(env, allowPreparation = true) {
         }
         const metadata = env.CATALOGUE_HOSTED_METADATA_UPDATES === 'true';
         if (metadata) discoverySql ??= await openDiscoverySource(config, env, true);
+        const presentationQueue = env.CATALOGUE_REVIEWED_PRESENTATION_QUEUE;
+        const queuedPresentation = metadata && scheduledRoutine && !repairSlug && presentationQueue &&
+          await cloud.readLatestVersion() === successor.workerVersion
+          ? await nextReviewedPresentation(control, presentationQueue) : null;
         if (portraitSlug) {
           assert.equal(await cloud.readLatestVersion(), successor.workerVersion, 'Resolve the existing staged release before a portrait repair');
           await verifyAcceptedRelease({ ...candidate, kind: 'renewal', from: Date.now(), active: successor }, successor);
@@ -813,7 +818,8 @@ async function run(env, allowPreparation = true) {
           requiresRatingReadback: env.CATALOGUE_HOSTED_BROWSE_ENABLED === 'true',
           releaseCorrections: env.CATALOGUE_HOSTED_RELEASE_CORRECTIONS === 'true',
           portraitSlug,
-          presentationSlug,
+          presentationSlug: presentationSlug || queuedPresentation?.slug,
+          presentationId: queuedPresentation?.id,
           browser: { NEXT_PUBLIC_SUPABASE_URL: `https://${config.sourceProjectRef}.supabase.co`,
             NEXT_PUBLIC_SUPABASE_ANON_KEY: env.CATALOGUE_DISCOVERY_BROWSER_KEY },
           routingVersion, verifyActive: release => verifyAcceptedRelease({

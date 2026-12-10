@@ -288,7 +288,7 @@ async function recoverHostedStaticProvider({ active, activeCheckpoint, current, 
 
 export async function prepareHostedStaticProvider({ current, id, control, catalogue, ledger, hold, cloud, config,
   readToken, writeToken, key, routingVersion, verifyActive, apply, source, browser, steamEnabled, releaseCorrections, portraitSlug,
-  presentationSlug, steamPairs, projectionCapacity, requiresRatingReadback,
+  presentationSlug, presentationId, steamPairs, projectionCapacity, requiresRatingReadback,
   recoverOnly = false, send = fetch, clock = Date.now }) {
   const now = clock();
   const active = { ...current.successor, routingVersion };
@@ -320,6 +320,7 @@ export async function prepareHostedStaticProvider({ current, id, control, catalo
     db: catalogue, sql: source, active, state, now, steamEnabled, steamPairs, releaseCorrections, portraitSlug, presentationSlug,
   });
   if (metadata) {
+    if (presentationId) assert.equal(metadata.refresh.id, presentationId, 'Reviewed presentation identity changed');
     const needsAdmission = metadataEntries(metadata.refresh).some(entry => entry.patch.cover_image || entry.patch.steam_review_summary);
     if (apply && needsAdmission && projectionCapacity && !await projectionCapacity()) {
       return { outcome: 'static-provider-awaits-projection-capacity' };

@@ -12,8 +12,36 @@ import { migrationDigest } from "./reconcile-current-data.mjs";
 import { createPublicationWriteBudget, publicationWriteBudgetSchema } from "./publication-write-budget.mjs";
 import { prepareHostedGenerationCandidate, prepareHostedPublicationArtifacts } from "./prepare-hosted-publication.mjs";
 import { acceptanceAdmissionSchema, admissionSchema, readWindow, reserveLane } from "../edge/read-admission.mjs";
+import { nextReviewedPresentation, reviewedPresentationReceipt } from "./reviewed-presentation-queue.mjs";
 
 const instant = Date.parse("2026-12-11T23:00:00Z");
+
+test('the owned presentation queue waits for its window and skips only exact accepted receipts', async t => {
+  const sqlite = new DatabaseSync(':memory:');
+  t.after(() => sqlite.close());
+  sqlite.exec(hostedPublicationSchema[1]);
+  const db = { prepare: sql => ({ bind: (...args) => ({ first: () => sqlite.prepare(sql).get(...args) }) }) };
+  const from = '2026-12-11T22:00:00Z';
+  const until = '2026-12-12T00:00:00Z';
+  const slugs = ['ghost-of-tsushima', 'valheim'];
+  const setting = JSON.stringify({ from, until, slugs });
+  assert.equal(await nextReviewedPresentation(db, setting, Date.parse(from) - 1000), null);
+  assert.equal(await nextReviewedPresentation(db, setting, Date.parse(until)), null);
+  await assert.rejects(nextReviewedPresentation(db, JSON.stringify({ from, until, slugs: ['another-title'] }), instant),
+    /exact reviewed presentations/);
+  const ghost = { id: '360a5deb-c2e9-4ba6-8c61-b3c47218109c', slug: slugs[0] };
+  const candidate = { plan: { manifest: { providerMetadata: { refresh: { kind: 'reviewed-presentation', ...ghost } } } } };
+  assert.deepEqual(reviewedPresentationReceipt(candidate), ghost);
+  assert.deepEqual({ ...await nextReviewedPresentation(db, setting, instant) }, ghost);
+  const insert = sqlite.prepare('INSERT INTO hosted_publication_transition VALUES (?,?,?,?,?,?)');
+  insert.run('prior-worker', 'target-worker', 'candidate', from, null, null);
+  assert.equal((await nextReviewedPresentation(db, setting, instant)).slug, ghost.slug);
+  const acknowledge = sqlite.prepare('UPDATE hosted_publication_transition SET accepted_utc=?,receipt=?');
+  acknowledge.run(from, JSON.stringify({ outcome: 'accepted', workerVersion: 'other-worker', reviewedPresentation: ghost }));
+  assert.equal((await nextReviewedPresentation(db, setting, instant)).slug, ghost.slug);
+  acknowledge.run(from, JSON.stringify({ outcome: 'reconciled', workerVersion: 'target-worker', reviewedPresentation: ghost }));
+  assert.equal((await nextReviewedPresentation(db, setting, instant)).slug, slugs[1]);
+});
 
 test('projection configuration errors do not include supplied credential values', () => {
   const secret = 'fixture-value-that-must-not-appear';
