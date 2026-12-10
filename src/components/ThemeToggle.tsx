@@ -1,28 +1,33 @@
 "use client";
 
 import { useTheme } from "@/hooks/useTheme";
-import { motion } from "framer-motion";
+import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
 import { Sun, Moon } from "lucide-react";
 
 export default function ThemeToggle() {
   const { theme, toggle } = useTheme();
+  const reducedMotion = useReducedMotion();
 
   return (
     <motion.button
-      whileTap={{ scale: 0.9 }}
+      type="button"
+      whileTap={reducedMotion ? undefined : { scale: 0.9 }}
       onClick={toggle}
       className="relative w-9 h-9 rounded-xl border border-border bg-surface-2 flex items-center justify-center text-secondary hover:text-foreground hover:border-border-hover transition-colors"
       aria-label={`Switch to ${theme === "dark" ? "light" : "dark"} mode`}
     >
-      <motion.span
-        key={theme}
-        initial={{ rotate: -90, opacity: 0 }}
-        animate={{ rotate: 0, opacity: 1 }}
-        transition={{ duration: 0.2 }}
-        className="flex items-center justify-center"
-      >
-        {theme === "dark" ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
-      </motion.span>
+      <AnimatePresence initial={false}>
+        <motion.span
+          key={theme}
+          initial={reducedMotion ? false : { rotate: -90, opacity: 0 }}
+          animate={{ rotate: 0, opacity: 1 }}
+          transition={{ duration: 0.2 }}
+          aria-hidden="true"
+          className="flex items-center justify-center"
+        >
+          {theme === "dark" ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
+        </motion.span>
+      </AnimatePresence>
     </motion.button>
   );
 }

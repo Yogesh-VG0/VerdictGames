@@ -142,6 +142,12 @@ try {
           assert.equal(await players.getByText('Players Now', { exact: true }).count(), 0);
         }
         if (name === 'game' && width === 390) {
+          const breadcrumb = page.getByRole('navigation', { name: 'Breadcrumb' });
+          assert.equal(await breadcrumb.getByRole('link', { name: 'Home', exact: true }).getAttribute('href'), '/');
+          const developer = page.getByRole('link', { name: 'Supergiant Games', exact: true });
+          const hub = page.getByRole('link', { name: 'Supergiant Games Open developer page', exact: true });
+          assert.equal(await developer.getAttribute('href'), '/developers/supergiant-games');
+          assert.equal(await hub.getAttribute('href'), '/developers/supergiant-games');
           const trailer = page.getByRole('button', { name: 'Play Hades trailer', exact: true });
           await trailer.scrollIntoViewIfNeeded();
           await trailer.locator('img').first().waitFor();

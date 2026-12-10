@@ -10,7 +10,7 @@ export function isRelevantGamingHeadline(title: string, href = ''): boolean {
   const gaming = /\b(video[ -]?games?|games?|gaming|gameplay|gamers?|playstation|xbox|nintendo|steam|dlc|esports?|rpg|controller|console)\b/i;
   const schedule = /\b(?:release schedule|when (?:is|does)|where to watch|streaming on)\b.*\b(?:episode|season)\b|\bepisode\s+\d+\b.*\b(?:release date|release schedule|streaming)\b/i;
   const gameConnection = /\b(video[ -]?games?|game adaptation|gameplay|playable|crossover|dlc|game developer|game studio)\b/i;
-  const merchandise = /\b(funko(?: pop)?|collectible (?:toy|figure|statue)|scale (?:figure|statue)|action figure|holiday ornament|plush(?:ie| toy)?|merch(?:andise)?)\b/i;
+  const merchandise = /\b(funko(?: pop)?|collectible (?:toy|figure|statue)|scale (?:figure|statue)|action figure|holiday ornament|plush(?:ie| toy)?|merch(?:andise)?|t[ -]?shirts?)\b/i;
   // A franchise or console name alone does not make a shopping story news
   // about a game. Actual in-game items may use the same merchandise terms.
   if (merchandise.test(title) && !/\b(in.game|playable|dlc|in-game store)\b/i.test(title)) return false;

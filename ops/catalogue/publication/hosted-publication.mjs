@@ -5,6 +5,7 @@ import { activatePlannedCatalogue } from "./plan-catalogue-generation.mjs";
 import { migrationDigest } from "./reconcile-current-data.mjs";
 import { renewScopedPublication } from "./renew-scoped-publication.mjs";
 import { publicationEventsAvailable, publicationJournalWriteKey, publicationTransitionEventSchema, transitionJournal } from "./publication-transition-journal.mjs";
+import { reviewedPresentationReceipt } from "./reviewed-presentation-queue.mjs";
 
 const sha = /^[0-9a-f]{64}$/;
 const uuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
@@ -277,7 +278,9 @@ export async function runHostedPublication({ candidate, id, envelope, control, c
     await evidence.verifyAcceptedSource(candidate);
     const routingVersion = await evidence.verifyLiveSuccessor(successor);
     assert.ok(routingVersion, "The live successor failed acceptance");
-    const receipt = { outcome: "reconciled", generation: successor.generation, workerVersion: target, routingVersion };
+    const reviewedPresentation = reviewedPresentationReceipt(candidate);
+    const receipt = { outcome: "reconciled", generation: successor.generation, workerVersion: target, routingVersion,
+      ...(reviewedPresentation && { reviewedPresentation }) };
     const budgetKey = publicationJournalWriteKey({ purpose: "publication-acknowledgement", id, claimAt: existing.claim_utc }, clock());
     const budget = await hold({ batchSha256: budgetKey, writes: 1 });
     assert.ok(budget?.batchSha256 === budgetKey && budget.rows === 1, "Publication acknowledgement is outside its budget");
@@ -367,7 +370,9 @@ export async function runHostedPublication({ candidate, id, envelope, control, c
     stage('verify public propagation');
     assert.equal(await evidence.verifyProduction(successor), true, "New generation failed production acceptance");
   }
-  const receipt = { outcome: "accepted", generation: successor.generation, workerVersion: target };
+  const reviewedPresentation = reviewedPresentationReceipt(candidate);
+  const receipt = { outcome: "accepted", generation: successor.generation, workerVersion: target,
+    ...(reviewedPresentation && { reviewedPresentation }) };
   stage('acknowledge accepted publication');
   await journal.accept(previous, target, id, permit.claimAt, receipt, permit);
   return receipt;

@@ -1,8 +1,12 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
 import { test } from 'node:test';
 import { hostedPlayerObservationSchema } from './hosted-player-observations.mjs';
-import { certifiedPlayerVisibilityFence, mirrorPlayerObservations, retireMismatchedPlayerOverlays } from './mirror-player-observations.mjs';
+import { certifiedPlayerVisibilityFence, mirrorPlayerObservations, recoverDeferredPlayerObservations,
+  retireMismatchedPlayerOverlays } from './mirror-player-observations.mjs';
+import { publicationSignature } from './hosted-publication.mjs';
+import { pruneAcknowledgedPlayerReceipts, verifyPlayerArchiveProof } from './player-mirror-retention.mjs';
 
 const id = '10000000-0000-4000-8000-000000000000';
 const clock = () => Date.parse('2026-12-09T10:00:00.000Z');
@@ -51,7 +55,8 @@ function fixture(t) {
   db.prepare('INSERT INTO game VALUES (?,?,?)').run(id, 'sample', JSON.stringify({ steam_app_id: 50 }));
   const state = { rows: [observation], deny: [], loseResponse: false, denyBudget: false };
   const catalogue = {
-    prepare: sql => ({ bind: (...params) => ({ sql, params, first: async () => db.prepare(sql).get(...params) ?? null }) }),
+    prepare: sql => ({ bind: (...params) => ({ sql, params, first: async () => db.prepare(sql).get(...params) ?? null,
+      all: async () => ({ results: db.prepare(sql).all(...params) }) }) }),
     async batch(statements) {
       db.exec('BEGIN');
       let results;
@@ -81,7 +86,7 @@ function fixture(t) {
     hold: async ({ batchSha256, writes }) => state.denyBudget ? null : { rows: writes, batchSha256, deadline: clock()+5000 },
     ...override,
   });
-  return { db, state, run, latest: () => db.prepare('SELECT * FROM hosted_player_latest').get() };
+  return { db, state, catalogue, run, latest: () => db.prepare('SELECT * FROM hosted_player_latest').get() };
 }
 
 test('rejects an unsettled or mismatched certificate or visibility ledger before the source read', async t => {
@@ -206,6 +211,7 @@ test('rejects a moved visibility fence before touching the projection', async t 
 
 test('accounts for skipped receipts while distinguishing a conflicting base count from a zero', async t => {
   const { db, state, run } = fixture(t);
+  db.exec(readFileSync(new URL('./install-player-mirror-dispositions.sql', import.meta.url), 'utf8'));
   const idFor = n => `10000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
   const add = db.prepare('INSERT INTO game VALUES (?,?,?)');
   const baseRow = (game, count) => add.run(idFor(game), `game-${game}`, JSON.stringify({
@@ -222,7 +228,8 @@ test('accounts for skipped receipts while distinguishing a conflicting base coun
     { ...observation, revision: '7', game_id: idFor(7), slug: 'destiny-2-shadowkeep', app_id: 1085660 },
     { ...observation, revision: '8', game_id: idFor(8), slug: 'game-8' },
   ];
-  const result = await run();
+  state.loseResponse = true;
+  const result = await run({ recordDispositions: true });
   assert.equal(result.inspected, 8);
   assert.equal(result.publicMatches, 1);
   assert.match(result.receiptDigest, /^[a-f0-9]{64}$/);
@@ -231,4 +238,109 @@ test('accounts for skipped receipts while distinguishing a conflicting base coun
     baseCovered: 1, baseUnresolved: 2, newerOverlay: 0, overlayMatch: 1,
   });
   assert.equal(db.prepare('SELECT COUNT(*) AS n FROM hosted_player_latest').get().n, 1);
+  const evidence = db.prepare('SELECT observation_sha256,revisions FROM hosted_player_mirror_disposition').get();
+  assert.equal(evidence.observation_sha256, result.receiptDigest);
+  const revisions = JSON.parse(evidence.revisions);
+  assert.deepEqual(revisions.map(([key, disposition]) => [key, disposition]), [
+    ['1', 'overlayMatch'], ['2', 'baseCovered'], ['3', 'baseUnresolved'], ['4', 'visibilityDenied'],
+    ['5', 'sourceMappingChanged'], ['6', 'missingD1Identity'], ['7', 'wrongSteamListing'], ['8', 'baseUnresolved'],
+  ]);
+  assert.deepEqual(revisions.map(([, , payload]) => payload?.[5] ?? null), [0, 0, null, null, null, null, null, null]);
+  assert.equal((await run({ recordDispositions: true })).outcome, 'player-mirror-current');
+});
+
+test('the durable evidence is metered and commits atomically with the source checkpoint', async t => {
+  const { db, run } = fixture(t);
+  await assert.rejects(run({ recordDispositions: true }), /did not persist exactly/);
+  assert.equal(db.prepare('SELECT count(*) AS n FROM hosted_player_slot').get().n, 0);
+  assert.equal(db.prepare('SELECT count(*) AS n FROM hosted_player_latest').get().n, 0);
+  db.exec(readFileSync(new URL('./install-player-mirror-dispositions.sql', import.meta.url), 'utf8'));
+  assert.equal((await run({ recordDispositions: true })).rowsWritten, 3);
+});
+
+test('recovers the exact skipped zero after identity admission without rewinding or overwriting its durable receipt', async t => {
+  const { db, state, catalogue, run, latest } = fixture(t);
+  for (const path of ['./install-player-mirror-dispositions.sql', './install-player-mirror-recovery.sql']) {
+    db.exec(readFileSync(new URL(path, import.meta.url), 'utf8'));
+  }
+  db.exec('DELETE FROM game');
+  assert.equal((await run({ recordDispositions: true, recordRecovery: true })).rowsWritten, 3);
+  const checkpoint = db.prepare('SELECT slot FROM hosted_player_slot').get().slot;
+  const original = db.prepare('SELECT revisions FROM hosted_player_mirror_disposition').get().revisions;
+  assert.equal(JSON.parse(original)[0][1], 'missingD1Identity');
+  assert.equal(latest(), undefined);
+  db.prepare('INSERT INTO game VALUES (?,?,?)').run(id, 'sample', JSON.stringify({ steam_app_id: 50 }));
+  const tx = (parts) => parts[0].includes('SELECT revision') ? Promise.resolve([observation]) : '';
+  tx.unsafe = () => ({ simple: async () => {} });
+  const sql = { begin: async (_mode, read) => read(tx) };
+  let now = clock();
+  const options = { catalogue, sql, clock: () => now,
+    readVisibility: async () => ({ generation: 'a'.repeat(64), epoch: 1, pending: 0, denied: state.deny }),
+    hold: async ({ batchSha256, writes }) => ({ rows: writes, batchSha256, deadline: now + 5000 }) };
+  db.exec("UPDATE hosted_player_mirror_retry SET reason='baseUnresolved'");
+  await assert.rejects(recoverDeferredPlayerObservations(options), /Invalid player recovery queue/);
+  assert.equal(latest(), undefined);
+  db.exec("UPDATE hosted_player_mirror_retry SET reason='missingD1Identity'");
+  state.deny = [id];
+  assert.deepEqual(await recoverDeferredPlayerObservations(options),
+    { outcome: 'player-mirror-recovery-reconciled', attempted: 1, resolved: 0, rowsWritten: 1 });
+  assert.equal(latest(), undefined);
+  assert.equal(await recoverDeferredPlayerObservations(options), null);
+  now += 4 * 3_600_000;
+  state.deny = [];
+  state.loseResponse = true;
+  assert.deepEqual(await recoverDeferredPlayerObservations(options),
+    { outcome: 'player-mirror-recovery-reconciled', attempted: 1, resolved: 1, rowsWritten: null });
+  assert.equal(latest().player_count, 0);
+  assert.equal(db.prepare('SELECT slot FROM hosted_player_slot').get().slot, checkpoint);
+  assert.equal(db.prepare('SELECT revisions FROM hosted_player_mirror_disposition').get().revisions, original);
+  assert.equal(await recoverDeferredPlayerObservations(options), null);
+});
+
+test('player source pruning waits seven days and retains all deferred revisions', async t => {
+  const { db, state, catalogue, run } = fixture(t);
+  for (const path of ['./install-player-mirror-dispositions.sql', './install-player-mirror-retention-d1.sql']) {
+    db.exec(readFileSync(new URL(path, import.meta.url), 'utf8'));
+  }
+  const absent = '10000000-0000-4000-8000-000000000002';
+  state.rows.push({ ...observation, revision: '2', game_id: absent, slug: 'pending' });
+  const delivery = await run({ recordDispositions: true });
+  const slot = db.prepare('SELECT slot FROM hosted_player_slot').get().slot;
+  const config = { catalogueDatabaseId: 'the-catalogue', sourceProjectRef: 'the-source' };
+  const key = Buffer.alloc(32, 7);
+  const archiveSha256 = 'a'.repeat(64);
+  const recoveryPoint = new Date(clock()).toISOString();
+  const verified = { kind: 'verdictgames-player-mirror-archive-v1', databaseId: config.catalogueDatabaseId,
+    slot, receiptSha256: delivery.receiptDigest, archivedThroughRevision: '2',
+    recovery: { kind: 'verdict-recovery-verified-v1', project: config.sourceProjectRef,
+      recoveryPoint, restoredAt: recoveryPoint, downloadedAt: recoveryPoint,
+      archiveSha256, downloadedSha256: archiveSha256, restoreSha256: 'b'.repeat(64), driveFileId: 'fixtureDriveId' } };
+  const body = JSON.stringify(verified);
+  const envelope = { body, signature: publicationSignature(body, key) };
+  const proof = verifyPlayerArchiveProof(envelope, key, config, clock());
+  assert.throws(() => verifyPlayerArchiveProof({ ...envelope, body: body + ' ' }, key, config, clock()), /independently verified/);
+  assert.throws(() => verifyPlayerArchiveProof(envelope, key, { ...config, catalogueDatabaseId: 'foreign' }, clock()), /exact restored/);
+  const sevenDays = 7 * 86_400_000;
+  let now = clock() + sevenDays - 1;
+  let calls = 0;
+  const options = { catalogue, proof, clock: () => now,
+    hold: async ({ batchSha256, writes }) => ({ batchSha256, rows: writes, deadline: now + 1000 }),
+    prune: async (replays, through, point) => {
+      calls++;
+      assert.deepEqual(replays.map(row => [row[5], row[6]]), [[0, '1']]);
+      assert.equal(through, '2');
+      assert.equal(point, recoveryPoint);
+      return 1;
+    } };
+  assert.equal(await pruneAcknowledgedPlayerReceipts(options), null);
+  assert.equal(calls, 0);
+  now++;
+  await assert.rejects(pruneAcknowledgedPlayerReceipts({ ...options, proof: { ...proof, receiptSha256: 'f'.repeat(64) } }),
+    /archived checkpoint changed/);
+  assert.deepEqual(await pruneAcknowledgedPlayerReceipts(options), {
+    outcome: 'player-mirror-retention-acknowledged', checkpoint: slot, eligible: 1, deleted: 1,
+  });
+  assert.equal(await pruneAcknowledgedPlayerReceipts(options), null);
+  assert.equal(calls, 1);
+  assert.equal(db.prepare('SELECT observations FROM hosted_player_slot').get().observations, 2);
 });
