@@ -1,8 +1,9 @@
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
 import { migrationDigest } from "./reconcile-current-data.mjs";
-import { readScopedWithdrawalReceipt, verifyScopedWithdrawalReceipt } from "./scoped-withdrawal-publication.mjs";
+import { readScopedWithdrawalReceipt, scopedWithdrawalEnvelope, verifyScopedWithdrawalReceipt } from "./scoped-withdrawal-publication.mjs";
 
 test("scoped withdrawal retains the incumbent data and verifies exact live identities and predecessor", async () => {
   using catalogue = new DatabaseSync(":memory:");
@@ -28,4 +29,34 @@ test("scoped withdrawal retains the incumbent data and verifies exact live ident
   catalogue.exec("UPDATE game SET slug='other' WHERE id='b'");
   await assert.rejects(verifyScopedWithdrawalReceipt(d1(catalogue), d1(control), candidate), /differs from its signed proof/);
   await assert.rejects(readScopedWithdrawalReceipt(d1(catalogue), active, targets, []), /reviewed scope/);
+});
+
+test("protected intake binds the exact six withdrawals and identical fallback assets to their signed body", () => {
+  const now = 4000;
+  const hex = ch => ch.repeat(64);
+  const uuid = n => "00000000-0000-4000-8000-" + String(n).padStart(12, "0");
+  const active = { workerVersion: uuid(1), generation: hex("a"), assetSha256: hex("b"), sitemapSha256: hex("c"),
+    projectionSha256: hex("d"), sourceControlsSha256: hex("e"), epoch: 0, expiresAt: now + 60_000, routingVersion: "dpl_fixture" };
+  const manifest = { incumbentWithdrawal: { baseGeneration: active.generation },
+    artifacts: { d1: hex("5"), static: hex("9") }, visibleIdentitySha256: hex("6"), epoch: 2, expiresAt: active.expiresAt };
+  const expectedGeneration = migrationDigest(manifest);
+  const successor = { ...active, workerVersion: uuid(2), generation: expectedGeneration, assetSha256: hex("9"),
+    sitemapSha256: hex("1"), workerContentEtag: hex("2"), epoch: 2 };
+  const recovery = { ...successor, workerVersion: uuid(3), workerContentEtag: hex("3"), generation: hex("7") };
+  const targets = Array.from({ length: 6 }, (_, n) => ({ id: uuid(n + 4), slug: "fixture-" + n }));
+  const body = { kind: "generation", active, successor, scopedWithdrawalRecovery: recovery, from: 3000, until: 5000,
+    denied: targets.map(row => row.id), canaries: { denied: targets.map(row => "/game/" + row.slug) },
+    source: { kind: "frozen-projection", complete: true, controlsSha256: active.sourceControlsSha256 },
+    plan: { manifest, manifestSha256: expectedGeneration, generation: expectedGeneration, expectedActive: active.generation },
+    withdrawal: { commandId: uuid(10), receiptSha256: hex("4"), targets } };
+  const key = Buffer.alloc(32, 5);
+  const open = (candidate, when = now) => {
+    const text = JSON.stringify(candidate);
+    return scopedWithdrawalEnvelope(text, createHash("sha256").update(text).digest("hex"), key, when);
+  };
+  assert.deepEqual(open(body).recovery, recovery);
+  assert.throws(() => open(body, 5000), /independently staged/);
+  assert.throws(() => open({ ...body, scopedWithdrawalRecovery: { ...recovery, assetSha256: active.assetSha256 } }),
+    /identical|denial-preserving/);
+  assert.throws(() => scopedWithdrawalEnvelope(JSON.stringify(body), hex("0"), key, now), /protected withdrawal intake/);
 });
