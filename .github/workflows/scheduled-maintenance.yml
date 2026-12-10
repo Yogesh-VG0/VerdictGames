@@ -481,3 +481,15 @@ jobs:
     with:
       renewal_slot: ${{ needs.run.outputs.persisted_job_step != 'success' && needs.resolve.outputs.slot || '' }}
       discovery_slot: ${{ needs.resolve.outputs.job == 'refresh-upcoming-snapshot' }}
+
+  catalogue-serving-stage:
+    needs: [resolve, run, catalogue-publication]
+    if: >-
+      vars.CATALOGUE_AUTOMATIC_SERVING_STAGE != '' && github.event.inputs.mode == 'external_cron' &&
+      github.actor_id == vars.CATALOGUE_EXTERNAL_CRON_ACTOR_ID && needs.resolve.outputs.job == 'refresh-player-counts' &&
+      needs.run.outputs.claimed_slot == 'true' && needs.run.outputs.persisted_job_step == 'success' &&
+      needs.catalogue-publication.result == 'success'
+    uses: ./.github/workflows/catalogue-publication.yml
+    secrets: inherit
+    with:
+      serving_slot: ${{ needs.resolve.outputs.slot }}

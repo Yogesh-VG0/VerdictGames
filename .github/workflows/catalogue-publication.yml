@@ -7,6 +7,10 @@ on:
         description: Already claimed UTC slot for the exclusive D1 player writer
         type: string
         default: ''
+      serving_slot:
+        description: Already claimed UTC slot for isolated serving-table staging
+        type: string
+        default: ''
       renewal_slot:
         description: Limit an owned slot with failed maintenance to protected renewal
         type: string
@@ -76,14 +80,16 @@ jobs:
       - name: Verify or publish the signed catalogue generation
         env:
           CATALOGUE_PUBLISHER_MODE: >-
-            ${{ inputs.player_slot != '' && 'collect-players' ||
+            ${{ inputs.serving_slot != '' && 'stage-serving-catalogue' ||
+                inputs.player_slot != '' && 'collect-players' ||
                 github.workflow == 'Scheduled maintenance' && github.event.inputs.mode == 'external_cron' && 'apply' ||
                 github.event.inputs.mode }}
           AUTOMATIC_SLOT: ${{ inputs.player_slot }}
           CATALOGUE_PUBLICATION_SLOT: ${{ github.event.inputs.scheduled_slot_utc }}
           CATALOGUE_EXTERNAL_CRON_ACTOR_ID: ${{ vars.CATALOGUE_EXTERNAL_CRON_ACTOR_ID }}
           CATALOGUE_EDGE_PLAYER_FENCE: ${{ inputs.player_slot != '' && secrets.CATALOGUE_EDGE_PLAYER_FENCE || '' }}
-          CATALOGUE_PUBLISHER_STAGED_RELEASE: ${{ github.event.inputs.staged_release }}
+          CATALOGUE_PUBLISHER_STAGED_RELEASE: ${{ inputs.serving_slot != '' && vars.CATALOGUE_AUTOMATIC_SERVING_STAGE || github.event.inputs.staged_release }}
+          CATALOGUE_SERVING_STAGE_SLOT: ${{ inputs.serving_slot }}
           CATALOGUE_PUBLISHER_PORTRAIT_SLUG: ${{ github.event.inputs.portrait_slug }}
           CATALOGUE_PUBLISHER_PRESENTATION_SLUG: ${{ github.event.inputs.presentation_slug }}
           CATALOGUE_REVIEWED_PRESENTATION_QUEUE: ${{ inputs.player_slot == '' && github.workflow == 'Scheduled maintenance' && vars.CATALOGUE_REVIEWED_PRESENTATION_QUEUE || '' }}
