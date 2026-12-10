@@ -97,6 +97,10 @@ test("serving batches resume without replacing live player rows and the FTS swap
     assert.equal((await stageServingCatalogueBatch(db, plan, ordinal, grant)).outcome, "staged");
   }
   assert.equal((await verifyServingCatalogueStage(db, plan)).projectionDigest, plan.d1Receipt.projectionDigest);
+  sqlite.exec("UPDATE next_catalogue_game SET detail='{}' WHERE slug='sealed-game-0'");
+  await assert.rejects(() => verifyServingCatalogueStage(db, plan), /Serving record differs/);
+  const originalDetail = plan.batches.flat().find(([table, row]) => table === "game" && row[1] === "sealed-game-0")[1][8];
+  sqlite.prepare("UPDATE next_catalogue_game SET detail=? WHERE slug='sealed-game-0'").run(originalDetail);
   assert.equal(sqlite.prepare("SELECT count(*) AS count FROM game").get().count, 1);
   sqlite.exec("BEGIN");
   assert.throws(() => sqlite.exec(servingCatalogueSwap("activate").join(";") + ";INSERT INTO facet VALUES ('bad')"));

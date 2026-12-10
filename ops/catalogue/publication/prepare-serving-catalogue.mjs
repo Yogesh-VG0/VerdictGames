@@ -29,6 +29,12 @@ const candidateInserts = {
   search_source: replaceTableNames(searchSourceInsert.source),
   search_text: replaceTableNames(searchSourceInsert.texts),
 };
+const readbackColumns = {
+  game: ["id", "slug", "title", "title_key", "developer_key", "publisher_key", "rank", "card", "detail", "facets"],
+  facet: ["kind", "key", "rank", "game_id"],
+  game_search: ["rowid", "title_key", "developer_key", "publisher_key"],
+  search_source: ["ordinal", "evidence"],
+};
 
 /** Recover the exact public projection from a local copy of the certified staging plan. */
 export function openServingCatalogueStage({ receipt, batches }) {
@@ -219,6 +225,34 @@ export async function verifyServingCatalogueStage(db, plan) {
       ? await db.prepare(query + ` WHERE ${name} MATCH ?`).bind('shorts : "|all|"').first()
       : await db.prepare(query).bind().first();
     assert.equal(row?.count, descriptor.counts[table], "Serving row count changed for " + table);
+  }
+  const ordinaryRows = Object.fromEntries(Object.keys(readbackColumns).map(table => [table, new Map()]));
+  for (const batch of plan.batches) {
+    for (const [table, values] of batch) {
+      if (!Object.hasOwn(ordinaryRows, table)) continue;
+      const key = JSON.stringify(values.slice(0, table === "facet" ? 3 : 1));
+      ordinaryRows[table].set(key, migrationDigest(values));
+    }
+  }
+  for (const [table, columns] of Object.entries(readbackColumns)) {
+    const keys = columns.slice(0, table === "facet" ? 3 : 1);
+    const key = keys.join(",");
+    let cursor = [];
+    for (let offset = 0; offset < descriptor.counts[table]; offset += 512) {
+      const where = cursor.length ? `WHERE (${key}) > ${placeholders(keys)}` : "";
+      const { results } = await db.prepare(`SELECT ${columns.join(",")} FROM ${stagedName(table)}
+        ${where} ORDER BY ${key} LIMIT 512`).bind(...cursor).all();
+      assert.ok(results.length > 0, "Serving readback ended before the expected row count");
+      for (const row of results) {
+        const values = columns.map(column => row[column]);
+        const rowKey = JSON.stringify(values.slice(0, table === "facet" ? 3 : 1));
+        const expected = ordinaryRows[table].get(rowKey);
+        assert.equal(migrationDigest(values), expected, "Serving record differs from the exact plan: " + table);
+        ordinaryRows[table].delete(rowKey);
+      }
+      cursor = keys.map(column => results.at(-1)[column]);
+    }
+    assert.equal(ordinaryRows[table].size, 0, "Serving readback is missing rows: " + table);
   }
   const { results } = await db.prepare("SELECT id,slug FROM next_catalogue_game ORDER BY id LIMIT ?")
     .bind(descriptor.counts.game + 1).all();
