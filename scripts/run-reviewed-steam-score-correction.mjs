@@ -63,47 +63,59 @@ export function attestSteamRecoveryReceipt(body, expectedDigest, key, now = Date
   return { outcome: 'recovery-receipt-attested', receiptSha256: expectedDigest, signature: publicationSignature(body, key) };
 }
 
-export function verifyReviewedSteamPackages(request, evidence, key, now = Date.now()) {
-  const envelope = evidence?.backup;
+function verifySignedSteamBackup(envelope, backupSha256, key, now) {
   assert.ok(digest.test(envelope?.signature ?? '') && timingSafeEqual(Buffer.from(envelope.signature, 'hex'),
     Buffer.from(publicationSignature(envelope.body, key), 'hex')), 'The independent recovery receipt signature did not verify');
-  verifyRecoveryReceipt(JSON.parse(envelope.body), request.backupSha256, now);
-  const packages = [];
-  for (const [purpose, expected] of [['successor', request.successorSha256], ['recovery', request.recoverySha256]]) {
-    const { id, candidate } = openHostedPublication(evidence[purpose] ?? {}, key);
-    const manifest = candidate.plan?.manifest;
-    const correction = manifest?.steamScoreCorrection;
-    assert.ok(id === expected && candidate.kind === 'generation' && candidate.source?.projectRef === project
-      && candidate.until > now && correction?.purpose === purpose && correction.planSha256 === request.planSha256
-      && JSON.stringify(correction.gameIds) === JSON.stringify(request.ids)
-      && candidate.plan.generation === candidate.successor.generation
-      && candidate.plan.manifestSha256 === candidate.successor.generation && migrationDigest(manifest) === candidate.successor.generation
-      && manifest.artifacts?.static === candidate.successor.assetSha256 && manifest.epoch === candidate.successor.epoch,
-    'Signed publication evidence must match the exact reviewed Steam batch and its intended purpose');
-    packages.push(candidate);
-  }
-  const [successor, recovery] = packages;
+  verifyRecoveryReceipt(JSON.parse(envelope.body), backupSha256, now);
+}
+
+function verifySteamCandidate(envelope, purpose, expectedId, request, key, now) {
+  const { id, candidate } = openHostedPublication(envelope ?? {}, key);
+  const manifest = candidate.plan?.manifest;
+  const correction = manifest?.steamScoreCorrection;
+  assert.ok(id === expectedId && candidate.kind === 'generation' && candidate.source?.projectRef === project
+    && candidate.until > now && correction?.purpose === purpose && digest.test(request.planSha256 ?? '')
+    && correction.planSha256 === request.planSha256 && JSON.stringify(correction.gameIds) === JSON.stringify(request.ids)
+    && candidate.plan.generation === candidate.successor.generation
+    && candidate.plan.manifestSha256 === candidate.successor.generation && migrationDigest(manifest) === candidate.successor.generation
+    && manifest.artifacts?.static === candidate.successor.assetSha256 && manifest.epoch === candidate.successor.epoch,
+  'Signed publication evidence must match the exact reviewed Steam batch and its intended purpose');
+  return candidate;
+}
+
+export function verifyReviewedSteamPackages(request, evidence, key, now = Date.now()) {
+  verifySignedSteamBackup(evidence?.backup, request.backupSha256, key, now);
+  const successor = verifySteamCandidate(evidence.successor, 'successor', request.successorSha256, request, key, now);
+  const recovery = verifySteamCandidate(evidence.recovery, 'recovery', request.recoverySha256, request, key, now);
   verifySteamRecoveryPair(successor, recovery);
   assert.notEqual(recovery.successor.workerVersion, successor.active.workerVersion,
     'Steam recovery requires an independently staged Worker');
-  return packages;
+  return [successor, recovery];
 }
 
-export function attestSteamPackagePair(input, expectedDigest, ids, key, now = Date.now()) {
+export function attestStagedSteamPackages(mode, input, expectedDigest, ids, key, now = Date.now()) {
   assert.ok(typeof input === 'string' && Buffer.byteLength(input) <= 45_000 &&
     createHash('sha256').update(input).digest('hex') === expectedDigest, 'The exact private staged package intake is required');
   const { backup, successor, recovery } = JSON.parse(input);
-  const backupReceipt = JSON.parse(backup.body);
   const proof = body => ({ body, signature: publicationSignature(body, key) });
-  const envelopes = { backup, successor: proof(successor), recovery: proof(recovery) };
-  const first = JSON.parse(successor);
+  const successorProof = mode === 'attest-successor' ? proof(successor) : successor;
+  const first = JSON.parse(successorProof.body);
   const request = { ids, planSha256: first.plan?.manifest?.steamScoreCorrection?.planSha256,
-    backupSha256: backupReceipt.archiveSha256, successorSha256: migrationDigest(first),
-    recoverySha256: migrationDigest(JSON.parse(recovery)) };
-  const packages = verifyReviewedSteamPackages(request, envelopes, key, now);
+    backupSha256: JSON.parse(backup.body).archiveSha256, successorSha256: migrationDigest(first) };
+  if (mode === 'attest-successor') {
+    assert.equal(recovery, undefined, 'Successor attestation precedes recovery staging');
+    verifySignedSteamBackup(backup, request.backupSha256, key, now);
+    const candidate = verifySteamCandidate(successorProof, 'successor', request.successorSha256, request, key, now);
+    return { packages: [candidate], outcome: 'reviewed-steam-successor-attested', intakeSha256: expectedDigest,
+      successorSha256: request.successorSha256, successorSignature: successorProof.signature };
+  }
+  assert.equal(mode, 'attest-packages', 'Unknown Steam package attestation mode');
+  request.recoverySha256 = migrationDigest(JSON.parse(recovery));
+  const recoveryProof = proof(recovery);
+  const packages = verifyReviewedSteamPackages(request, { backup, successor: successorProof, recovery: recoveryProof }, key, now);
   return { packages, outcome: 'reviewed-steam-packages-attested', intakeSha256: expectedDigest,
     successorSha256: request.successorSha256, recoverySha256: request.recoverySha256,
-    successorSignature: envelopes.successor.signature, recoverySignature: envelopes.recovery.signature };
+    successorSignature: successorProof.signature, recoverySignature: recoveryProof.signature };
 }
 
 async function verifyHostedSteamWorkers(packages, config, readToken) {
@@ -115,7 +127,7 @@ async function verifyHostedSteamWorkers(packages, config, readToken) {
   const control = createPublicationD1({ accountId, databaseId: visibilityDatabaseId, readToken });
   const [latest] = await Promise.all([cloud.readLatestVersion(), verifySteamPublicationIncumbent(cloud, control, packages[0].active),
     ...packages.map(candidate => verifyStagedWorker(cloud, candidate.successor, config))]);
-  assert.equal(latest, packages[1].successor.workerVersion, 'The reviewed Steam recovery upload is no longer latest');
+  assert.equal(latest, packages.at(-1).successor.workerVersion, 'The reviewed Steam package upload is no longer latest');
 }
 
 export function readSteamSourceConnection(env, mode) {
@@ -141,13 +153,14 @@ export function readSteamSourceConnection(env, mode) {
 }
 
 async function main(env) {
-  if (env.STEAM_CORRECTION_MODE === 'attest-packages') {
+  if (['attest-successor', 'attest-packages'].includes(env.STEAM_CORRECTION_MODE)) {
     const { ids } = readReviewedSteamRequest({ ...env, STEAM_CORRECTION_MODE: 'plan' });
     const { address, config } = readSteamSourceConnection(env, 'plan');
     const key = Buffer.from(env.CATALOGUE_PUBLISHER_SIGNING_KEY ?? '', 'base64');
     let receipt;
     try {
-      receipt = attestSteamPackagePair(env.STEAM_CORRECTION_UNSIGNED_PACKAGES, env.STEAM_CORRECTION_APPROVAL_SHA256, ids, key);
+      receipt = attestStagedSteamPackages(env.STEAM_CORRECTION_MODE, env.STEAM_CORRECTION_UNSIGNED_PACKAGES,
+        env.STEAM_CORRECTION_APPROVAL_SHA256, ids, key);
     } finally { key.fill(0); }
     const { packages, ...signed } = receipt;
     await verifyHostedSteamWorkers(packages, config, env.CATALOGUE_PUBLISHER_CF_READ_TOKEN);
