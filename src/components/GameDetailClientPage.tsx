@@ -1570,7 +1570,12 @@ export default function GameDetailClientPage({
             {related && related.length > 0 && (
               <section className="mt-12 pt-8 border-t border-border">
                 <SectionHeader title="You Might Also Like" icon={<Target className="w-5 h-5" />} />
-                <GameGrid games={related} columns={4} />
+                <GameGrid games={related} columns={4} prioritizeImages={false} describe={candidate => {
+                  if (game.franchise && candidate.franchise === game.franchise) return "Same franchise";
+                  if (game.developer && candidate.developer === game.developer) return "Same developer";
+                  const sharedGenre = game.genres.find(genre => candidate.genres.includes(genre));
+                  return sharedGenre ? `Shared genre · ${sharedGenre}` : undefined;
+                }} />
               </section>
             )}
           </FadeInSection>

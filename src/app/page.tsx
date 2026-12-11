@@ -9,6 +9,7 @@ import HomepageMostAnticipatedSection from "@/components/HomepageMostAnticipated
 import SectionHeader from "@/components/SectionHeader";
 import HomepageClientSections from "@/components/HomepageClientSections";
 import HomepageNewsSection from "@/components/HomepageNewsSection";
+import HomepageRankingTable from "@/components/HomepageRankingTable";
 import GradientText from "@/components/ui/GradientText";
 import { PLATFORM_FILTER_OPTIONS } from "@/components/ui/PlatformIcon";
 import { buildSearchPagePath, DEFAULT_SEARCH_GAMES_STATE } from "@/lib/search";
@@ -162,6 +163,8 @@ export default async function HomePage() {
                     </div>
                   ))}
                 </HorizontalScroll>
+                <HomepageRankingTable games={topRatedGames.map(({ slug, title, score, reviewCount }) =>
+                  ({ slug, title, score, reviewCount }))} />
               </FadeInSection>
             </div>
           </section>

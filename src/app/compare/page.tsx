@@ -6,8 +6,9 @@ import { useQuery } from "@tanstack/react-query";
 import { motion } from "framer-motion";
 import Link from "next/link";
 import { compareGames, searchGames, getGameBySlug } from "@/lib/api";
-import { cn, formatDate } from "@/lib/utils";
+import { cn } from "@/lib/utils";
 import { displaySteamReviewEvidence } from '@/lib/utils/scoring';
+import { formatReleaseTiming, resolveReleaseTiming } from "@/lib/utils/release-timing";
 import { PlatformMarks } from "@/components/ui/PlatformIcon";
 import ScoreRing from "@/components/ui/ScoreRing";
 import VerdictBadge from "@/components/ui/VerdictBadge";
@@ -21,6 +22,35 @@ import GradientText from "@/components/ui/GradientText";
 import SteamObservationTime from "@/components/SteamObservationTime";
 
 const playerNumber = new Intl.NumberFormat('en');
+
+function compareRelease(game: Game) {
+  return formatReleaseTiming(resolveReleaseTiming(game.releaseDate, {
+    evidence: game.releaseTiming,
+    tba: game.releaseDateTba,
+    upcoming: game.releaseStatus === "upcoming",
+  }));
+}
+
+function CompareSteamEvidence({ evidence }: { evidence: ReturnType<typeof displaySteamReviewEvidence> }) {
+  if (!evidence?.count) return <>—</>;
+  return (
+    <>
+      {evidence.percent != null && <span className="tabular-nums">{evidence.percent}%</span>}
+      <span className="block text-xs font-normal text-secondary">{playerNumber.format(evidence.count)} Steam reviews</span>
+    </>
+  );
+}
+
+function Confidence({ game }: { game: Game }) {
+  const value = game.confidence;
+  if (game.isProvisional || game.score <= 0 || value == null || !Number.isFinite(value) || value < 0 || value > 1) return <>—</>;
+  return (
+    <>
+      <span className="tabular-nums">{Math.round(value * 100)}%</span>
+      {value < 0.3 && <span className="block text-xs font-normal text-secondary">Limited evidence</span>}
+    </>
+  );
+}
 
 function CompareSteamPlayers({ game }: { game: Game }) {
   const count = game.currentPlayers;
@@ -219,9 +249,9 @@ function CompareContent() {
   }
 
   const game1 = data?.game1;
-  const leftSteam = game1 ? displaySteamReviewEvidence(game1)?.percent ?? undefined : undefined;
+  const leftSteam = game1 ? displaySteamReviewEvidence(game1) : null;
   const game2 = data?.game2;
-  const rightSteam = game2 ? displaySteamReviewEvidence(game2)?.percent ?? undefined : undefined;
+  const rightSteam = game2 ? displaySteamReviewEvidence(game2) : null;
 
   return (
     <div className="max-w-4xl mx-auto px-4 py-8 space-y-8 page-enter">
@@ -309,6 +339,10 @@ function CompareContent() {
 
           {/* Detail comparison table */}
           <div className="rounded-2xl border border-border bg-surface p-4 md:p-6">
+            <CompareCell label="Review confidence" v1={<Confidence game={game1} />} v2={<Confidence game={game2} />} />
+            <p className="border-b border-border py-2 text-center text-xs text-secondary">
+              Confidence reflects the volume and source coverage of available ratings.
+            </p>
             <CompareCell
               label="Developer"
               v1={game1.developer || "—"}
@@ -316,8 +350,8 @@ function CompareContent() {
             />
             <CompareCell
               label="Release"
-              v1={formatDate(game1.releaseDate)}
-              v2={formatDate(game2.releaseDate)}
+              v1={compareRelease(game1)}
+              v2={compareRelease(game2)}
             />
             <CompareCell
               label="Genres"
@@ -326,9 +360,9 @@ function CompareContent() {
             />
             <CompareCell
               label="Steam Score"
-              v1={leftSteam != null ? `${leftSteam}%` : "—"}
-              v2={rightSteam != null ? `${rightSteam}%` : "—"}
-              higher={scoreHigher(leftSteam, rightSteam)}
+              v1={<CompareSteamEvidence evidence={leftSteam} />}
+              v2={<CompareSteamEvidence evidence={rightSteam} />}
+              higher={scoreHigher(leftSteam?.percent ?? undefined, rightSteam?.percent ?? undefined)}
             />
             <CompareCell
               label="IGDB Rating"
@@ -337,10 +371,9 @@ function CompareContent() {
               higher={scoreHigher(game1.igdbRating, game2.igdbRating)}
             />
             <CompareCell
-              label="Reviews"
+              label="Reviews used in scoring"
               v1={game1.reviewCount.toLocaleString()}
               v2={game2.reviewCount.toLocaleString()}
-              higher={scoreHigher(game1.reviewCount, game2.reviewCount)}
             />
             <CompareCell
               label="Last Steam player count"
