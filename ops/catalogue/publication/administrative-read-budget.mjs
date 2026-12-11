@@ -4,6 +4,8 @@ const maxSampleMs = 120_000;
 const dayMs = 86_400_000;
 export const adminReadDailyCap = 1_600_000;
 export const accountReadStop = 3_000_000;
+export const steamActivationReadLimit = 1_250_000;
+export const steamServingPreflightReadLimit = 260_000;
 const maxDailyLeases = 96;
 
 export class D1ReadBudgetError extends Error {

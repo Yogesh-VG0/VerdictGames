@@ -38,7 +38,7 @@ import { sameScopedWithdrawalWithNewRouting, scopedWithdrawalEnvelope, verifySco
 
 import { applyScopedSteamIndexes, readScopedSteamIndexProof, scopedSteamIndexesMatch } from "./scoped-steam-indexes.mjs";
 
-import { accountReadStop, D1ReadBudgetError, openAdministrativeReadBudget } from "./administrative-read-budget.mjs";
+import { accountReadStop, D1ReadBudgetError, openAdministrativeReadBudget, steamActivationReadLimit } from "./administrative-read-budget.mjs";
 
 const workerName = "verdictgames-offline-scoped-preview";
 const sourceMaxMs = 5 * 60_000;
@@ -133,9 +133,12 @@ async function run(env, allowPreparation = true, readBudget) {
     // One indexed row classifies the protected transition before leasing the
     // larger budget. The regular publisher still authenticates the full body.
     if (mode === 'apply') {
-      const queue = await accounting.prepare(`SELECT body->>'$.plan.manifest.steamScoreCorrection.indexesSha256' IS NOT NULL AS scoped
-        FROM hosted_publication_candidate WHERE slot=1`).bind().first();
-      if (queue?.scoped === 1) limit = 1_250_000;
+      const queue = await accounting.prepare(`SELECT body->>'$.plan.manifest.steamScoreCorrection.indexesSha256' IS NOT NULL
+        AND NOT EXISTS (SELECT 1 FROM hosted_publication_transition
+          WHERE predecessor=body->>'$.active.workerVersion'
+          AND candidate_sha256=candidate.candidate_sha256 AND accepted_utc IS NOT NULL) AS scoped
+        FROM hosted_publication_candidate AS candidate WHERE slot=1`).bind().first();
+      if (queue?.scoped === 1) limit = steamActivationReadLimit;
     }
     readBudget = await openAdministrativeReadBudget({ control: accounting, readUsage: async () => sample, limit });
     try {

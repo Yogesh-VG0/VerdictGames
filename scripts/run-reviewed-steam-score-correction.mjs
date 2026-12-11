@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
-import { D1ReadBudgetError, openAdministrativeReadBudget } from '../ops/catalogue/publication/administrative-read-budget.mjs';
+import { D1ReadBudgetError, openAdministrativeReadBudget, steamActivationReadLimit,
+  steamServingPreflightReadLimit } from '../ops/catalogue/publication/administrative-read-budget.mjs';
 import { createHash, timingSafeEqual } from 'node:crypto';
 import { pathToFileURL } from 'node:url';
 import { applySteamScoreCorrectionBatch, readSteamScoreWritePlan } from './lib/steam-score-correction-queue.mjs';
@@ -192,9 +193,18 @@ async function verifySteamServingReadback(config, env, proof) {
   const writeToken = env.CATALOGUE_PUBLISHER_D1_ACCOUNTING_TOKEN?.trim();
   const control = createPublicationD1({ accountId, databaseId: visibilityDatabaseId, readToken, writeToken });
   const readUsage = () => readPublicationQuota({ ...config, analyticsToken: readToken, billingToken: readToken });
-  const budget = await openAdministrativeReadBudget({ control, readUsage, limit: 260_000 });
+  // Require space for the readback and the ensuing guarded activation
+  // before the source mutation. The publisher independently readmits on handoff.
+  const budget = await openAdministrativeReadBudget({ control, readUsage,
+    limit: steamServingPreflightReadLimit + steamActivationReadLimit });
   try {
-    const catalogue = createPublicationD1({ accountId, databaseId: catalogueDatabaseId, readToken, readBudget: budget });
+    const preflight = {
+      book(rows) {
+        if (budget.remaining() - rows < steamActivationReadLimit) throw new D1ReadBudgetError();
+        return budget.book(rows);
+      },
+    };
+    const catalogue = createPublicationD1({ accountId, databaseId: catalogueDatabaseId, readToken, readBudget: preflight });
     assert.ok(await scopedSteamIndexesMatch(catalogue, proof.patch, false), 'The live Steam serving precondition changed');
   } finally {
     await budget.close();
