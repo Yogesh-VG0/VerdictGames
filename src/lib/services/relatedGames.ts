@@ -32,6 +32,11 @@ const LOW_SIGNAL_TAGS = new Set([
   "splitscreen",
   "onlinecoop",
   "localcoop",
+  "coop",
+  "cooperative",
+  "pvp",
+  "mmo",
+  "massivelymultiplayer",
 ]);
 
 type RelatedCandidateSource = "franchise" | "developer" | "genre" | "tag" | "fallback";
@@ -137,7 +142,7 @@ function scoreCandidate(target: RelatedGameTarget, candidate: RelatedCandidateBu
   }
 
   if (candidate.sources.has("developer") || isSameValue(target.developer, row.developer)) {
-    score += 80;
+    score += getSharedCount(targetGenres, candidateGenres) || getSharedCount(targetTags, candidateTags) ? 64 : 28;
   }
 
   if (isSameValue(target.publisher, row.publisher)) {
@@ -374,7 +379,7 @@ export function precomputeRelatedGames(rows: GameRow[], now: number) {
 const coalesceRelatedRankings = createRelatedReadCoalescer<RelatedRankings>();
 const readCachedRelatedRankings = unstable_cache(
   (game: RelatedGameTarget) => coalesceRelatedRankings(JSON.stringify(game), () => fetchRelatedRankings(game)),
-  ["related-games-v7"],
+  ["related-games-v8"],
   { revalidate: RELATED_GAMES_REVALIDATE_SECONDS },
 );
 

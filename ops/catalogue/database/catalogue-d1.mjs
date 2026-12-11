@@ -21,10 +21,12 @@ export function developerSlug(value) {
 
 const normalize = value => value.normalize('NFC').toLowerCase().trim();
 const filterKinds = ['genre', 'platform', 'year', 'monetization'];
+const reviewFloors = [100, 1000, 10000];
+const supportedModes = new Set(['co-op', 'multiplayer']);
 const batchLimit = 128;
 const pageLimit = 24;
 
-export function* catalogueRows(games, previousRanks = []) {
+export function* catalogueRows(games, previousRanks = [], discoveryEvidence) {
   const ordered = [...games].sort(gameOrder);
   const ranks = catalogueRankKeys(previousRanks, ordered.map(game => game.id));
   for (const [index, game] of ordered.entries()) {
@@ -44,6 +46,21 @@ export function* catalogueRows(games, previousRanks = []) {
     const indexedFacets = browse ? [['browse', '', rank, id]] : [];
     if (browse) for (const kind of filterKinds) {
       for (const value of facets[kind]) indexedFacets.push([kind, value, rank, id]);
+    }
+    // Opt in on a future generation so a staged plan's bytes and ranks stay
+    // identical. Mode evidence must be separately qualified for this identity.
+    if (browse && discoveryEvidence) {
+      const count = game.review_count;
+      if (Number.isSafeInteger(count)) for (const floor of reviewFloors) {
+        if (count >= floor) indexedFacets.push(['min-reviews', String(floor), rank, id]);
+      }
+      const proof = discoveryEvidence.get(id);
+      if (proof?.source === 'igdb' && Number.isSafeInteger(proof.providerId) && proof.providerId > 0 &&
+          proof.providerId === game.igdb_id && proof.slug === slug && Array.isArray(proof.modes)) {
+        for (const mode of new Set(proof.modes)) {
+          if (supportedModes.has(mode)) indexedFacets.push(['mode', mode, rank, id]);
+        }
+      }
     }
     if (developerSlug(developer)) indexedFacets.push(['developer', developerSlug(developer), rank, id]);
     if (developerSlug(publisher)) indexedFacets.push(['publisher', developerSlug(publisher), rank, id]);
@@ -66,6 +83,21 @@ export function placeholders(row) {
 }
 
 export const insertRankIndex = 'CREATE UNIQUE INDEX game_rank ON game(rank)';
+
+function browseFilters(params) {
+  const filters = filterKinds.flatMap(kind => {
+    const key = normalize(params.get(kind) ?? '');
+    if (key.length > 48) throw new RangeError('Filter value is too long.');
+    return key ? [[kind, key]] : [];
+  });
+  const floor = params.get('minReviews');
+  const mode = params.get('mode');
+  if (floor !== null && !reviewFloors.some(value => String(value) === floor)) throw new RangeError('Invalid minimum review count.');
+  if (mode !== null && !supportedModes.has(mode)) throw new RangeError('Invalid game mode.');
+  if (floor !== null) filters.push(['min-reviews', floor]);
+  if (mode !== null) filters.push(['mode', mode]);
+  return filters;
+}
 
 export function compileCatalogueQuery(route, params) {
   switch (route) {
@@ -101,13 +133,10 @@ export function compileCatalogueQuery(route, params) {
       };
     }
     case 'browse': {
-      const filters = filterKinds.flatMap(kind => {
-        const key = normalize(params.get(kind) ?? '');
-        if (key.length > 48) throw new RangeError('Filter value is too long.');
-        return key ? [[kind, key]] : [];
-      });
+      const filters = browseFilters(params);
       // A selective lead term helps common combinations. Additional terms filter only within the bounded cohort.
-      const lead = filters.find(([kind]) => kind === 'year') ?? filters[0] ?? ['browse', ''];
+      const lead = filters.find(([kind]) => kind === 'year')
+        ?? filters.find(([kind]) => kind === 'mode' || kind === 'min-reviews') ?? filters[0] ?? ['browse', ''];
       const remainder = filters.filter(([kind]) => kind !== lead[0]);
       if (remainder.length === 0) return {
         sql: `WITH candidates AS MATERIALIZED (SELECT rank,game_id FROM facet
@@ -138,7 +167,7 @@ export function compileCatalogueQuery(route, params) {
 
 export function browsePage(result, params) {
   const cards = JSON.parse(result.cards);
-  const limit = filterKinds.filter(kind => params.get(kind)?.trim()).length > 1 ? batchLimit : pageLimit;
+  const limit = browseFilters(params).length > 1 ? batchLimit : pageLimit;
   const next = cards.length === pageLimit ? result.last_hit : result.scanned >= limit ? result.scanned_through : null;
   return { cards, next };
 }
