@@ -12,6 +12,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { isMutation, isTrustedMutationOrigin, rateLimitBucket } from "@/lib/security/request";
 import { createHmac } from 'node:crypto';
+import { withdrawnCatalogueFallback } from '@/lib/catalogue-withdrawal-fallback';
 import { getServerSupabase } from '@/lib/supabase/server';
 
 // ── Rate limit configuration ──
@@ -127,6 +128,8 @@ function checkRateLimit(
 
 export async function proxy(request: NextRequest) {
   const { pathname } = request.nextUrl;
+  const denial = withdrawnCatalogueFallback(pathname);
+  if (denial) return denial;
   const requestHeaders = new Headers(request.headers);
 
   if (isMutation(request.method)) {
@@ -203,5 +206,5 @@ export async function proxy(request: NextRequest) {
 }
 
 export const config = {
-  matcher: ["/api/:path*", "/search"],
+  matcher: ["/api/:path*", "/search", "/game/:path*", "/developers/:path*"],
 };
