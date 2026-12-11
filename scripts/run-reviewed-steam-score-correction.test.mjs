@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { localSteamBridgeFetch } from "./run-reviewed-steam-score-correction.mjs";
 import { createHash } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
 import { test } from 'node:test';
@@ -183,4 +184,22 @@ test('a live Steam publication predecessor still needs the exact acknowledged tr
     (predecessor,claim_utc,target,candidate_sha256,event,observed_utc) VALUES(?,?,?,?,'recovered',?)`)
     .run(active.workerVersion, claimTime, 'worker-b', 'new-candidate', new Date(now).toISOString());
   await verifySteamPublicationIncumbent(cloud, control, active);
+});
+
+test('hosted direct Steam transport admits only the exact guarded maintenance endpoint', async () => {
+  const origin = 'https://bridge.example';
+  const env = { binding: true };
+  const paths = [];
+  const send = localSteamBridgeFetch(origin, {
+    async fetch(request, received) {
+      assert.equal(received, env);
+      paths.push(new URL(request.url).pathname);
+      return Response.json({ success: true });
+    },
+  }, env);
+  assert.equal((await send(origin + '/internal/source/maintenance-mutation', { method: 'POST' })).status, 200);
+  await assert.rejects(send(origin + '/internal/source/game-mutation', { method: 'POST' }), /outside its reviewed endpoint/);
+  await assert.rejects(send(origin + '/internal/source/maintenance-mutation?other=1'), /outside its reviewed endpoint/);
+  await assert.rejects(send('https://unrelated.example/internal/source/maintenance-mutation'), /outside its reviewed endpoint/);
+  assert.deepEqual(paths, ['/internal/source/maintenance-mutation']);
 });

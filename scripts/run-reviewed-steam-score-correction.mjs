@@ -12,6 +12,8 @@ import { enqueueHostedPublication } from '../ops/catalogue/publication/prepare-h
 import { readUploadedModule } from '../ops/catalogue/publication/hosted-static-provider.mjs';
 import { createPublicationWriteBudget, publicationDailyWriteCap } from '../ops/catalogue/publication/publication-write-budget.mjs';
 import { reviewedSteamReservation } from './lib/guarded-catalogue-write.mjs';
+import { createGameMutationAdapter, createGuardedSourceMutations, createPostgresSourceMutationStore } from '../ops/catalogue/transactions/guarded-source-mutations.mjs';
+import { createSourceMutationWorker, restrictSourceMutationControls } from '../ops/catalogue/transactions/source-mutation-worker.mjs';
 
 const project = 'vjzsvnaswronkctazarn';
 const workerName = 'verdictgames-offline-scoped-preview';
@@ -41,7 +43,7 @@ export function readReviewedSteamRequest(env, now = Date.now()) {
     && Date.parse(verified.expiresAt) > now,
   'The approval must bind the live project, exact games, current plan, verified backup and reviewed publication packages');
   return { mode, ids, planSha256: verified.planSha256, approvalSha256: hash,
-    ...(mode === 'verify-apply' && { expiresAt: verified.expiresAt }),
+    expiresAt: verified.expiresAt,
     backupSha256: verified.backupSha256, successorSha256: verified.successorSha256, recoverySha256: verified.recoverySha256 };
 }
 
@@ -148,6 +150,14 @@ async function verifyHostedSteamWorkers(packages, config, env, checkCapacity = f
       assert.equal(template, candidate.plan.manifest.steamScoreCorrection.bundleSha256,
         'The immutable Worker differs from the inspected Steam package');
     }));
+    phase = 'protected D1 account quota before scoped reads';
+    const usage = await readPublicationQuota({ ...config, analyticsToken: readToken, billingToken: readToken });
+    if (checkCapacity) {
+      const held = await control.prepare('SELECT coalesce(sum(held_rows),0) AS n FROM publication_write_hold WHERE utc_day=?')
+        .bind(usage.utcDay).first();
+      assert.ok(Number.isSafeInteger(held?.n) && usage.rowsWritten + held.n + scopedSteamIndexWriteCount(proof.patch) + 5_000 < publicationDailyWriteCap,
+        'The protected Steam release has insufficient account capacity');
+    }
     phase = 'bounded live D1 serving precondition';
     assert.ok(config.catalogueDatabaseId && config.catalogueDatabaseId !== visibilityDatabaseId);
     const catalogue = createPublicationD1({ accountId, databaseId: config.catalogueDatabaseId, readToken });
@@ -156,24 +166,20 @@ async function verifyHostedSteamWorkers(packages, config, env, checkCapacity = f
     phase = 'pinned Vercel production routing';
     const token = await readVercelPublicationToken(config, env.CATALOGUE_PUBLISHER_VERCEL_CLIENT_SECRET);
     await verifyPublicationRouting(config, token, packages[0].active);
-    if (checkCapacity) {
-      const usage = await readPublicationQuota({ ...config, analyticsToken: readToken, billingToken: readToken });
-      const held = await control.prepare('SELECT coalesce(sum(held_rows),0) AS n FROM publication_write_hold WHERE utc_day=?')
-        .bind(usage.utcDay).first();
-      assert.ok(Number.isSafeInteger(held?.n) && usage.rowsWritten + held.n + scopedSteamIndexWriteCount(proof.patch) + 5_000 < publicationDailyWriteCap,
-        'The protected Steam release has insufficient account capacity');
-    }
   }
 }
 
 export function readSteamSourceConnection(env, mode) {
-  assert.ok(['plan', 'verify-apply', 'apply'].includes(mode), 'Choose plan, verify-apply or apply');
+  assert.ok(['plan', 'verify-apply', 'apply', 'bridge'].includes(mode), 'Invalid protected Steam source connection mode');
   let address, config;
   try {
-    address = new URL((mode === 'apply' ? env.STEAM_CORRECTION_SOURCE_URL : env.STEAM_CORRECTION_PLAN_URL) ?? '');
+    const connection = mode === 'bridge' ? env.STEAM_CORRECTION_BRIDGE_URL :
+      mode === 'apply' ? env.STEAM_CORRECTION_SOURCE_URL : env.STEAM_CORRECTION_PLAN_URL;
+    address = new URL(connection ?? '');
     config = readConfig(env.CATALOGUE_PUBLISHER_CONFIG);
   } catch { throw new Error('The protected Steam source connection is unconfigured'); }
-  const role = mode === 'apply' ? 'catalogue_steam_score_operator' : 'catalogue_steam_score_reader';
+  const role = mode === 'bridge' ? 'catalogue_mutation_worker' :
+    mode === 'apply' ? 'catalogue_steam_score_operator' : 'catalogue_steam_score_reader';
   const user = decodeURIComponent(address.username);
   const direct = address.hostname === `db.${project}.supabase.co` && user === role;
   const pooled = address.hostname === config.sourceSessionPoolerHost
@@ -212,6 +218,61 @@ async function queueSettledSteam({ packages, envelope, id, config, env }) {
     'The settled Steam fence, recovery, incumbent queue or serving evidence changed');
   const hold = createPublicationWriteBudget(control, () => readPublicationQuota({ ...config, analyticsToken: readToken, billingToken: readToken }));
   return enqueueHostedPublication({ candidate, envelope, id, config, cloud, control, hold, expectedPrevious: current.signature });
+}
+
+export function localSteamBridgeFetch(origin, worker, environment) {
+  const scope = new URL(origin);
+  assert.ok(scope.protocol === 'https:' && scope.origin === origin);
+  return async (url, options) => {
+    const target = new URL(url);
+    assert.ok(target.origin === origin && target.pathname === '/internal/source/maintenance-mutation' &&
+      !target.search && !target.hash, 'The scoped Steam bridge request is outside its reviewed endpoint');
+    return worker.fetch(new Request(target, options), environment);
+  };
+}
+
+async function sourceBridgeTransport(env, config, postgres, request, window, indexes, incumbent) {
+  assert.ok(request.mode === 'apply' && indexes, 'Hosted direct transport requires the exact scoped Steam release');
+  const { address } = readSteamSourceConnection(env, 'bridge');
+  const { accountId, visibilityDatabaseId } = config;
+  const readToken = env.CATALOGUE_PUBLISHER_CF_READ_TOKEN?.trim();
+  const writeToken = env.CATALOGUE_PUBLISHER_D1_WRITE_TOKEN?.trim();
+  const actorId = env.CATALOGUE_SOURCE_MUTATION_MAINTENANCE_ACTOR;
+  const proof = env.CATALOGUE_SOURCE_MUTATION_MAINTENANCE_PROOF;
+  const origin = env.CATALOGUE_SOURCE_MUTATION_ORIGIN;
+  assert.ok(readToken && writeToken && /^[a-f0-9]{64}$/.test(proof ?? '') &&
+    uuid.test(actorId ?? '') && origin === 'https://verdictgames-source-mutation.yogeshvadivel456.workers.dev');
+  const until = Math.min(Date.parse(request.expiresAt), window.until);
+  assert.ok(window.from <= Date.now() && Date.now() < until, 'The exact Steam source window is closed');
+  const approval = reviewedSteamReservation(actorId, request.ids, request.planSha256, request.approvalSha256,
+    new Date(window.from).toISOString(), new Date(until).toISOString());
+  const sql = postgres(address.href, { max: 1, prepare: false, connect_timeout: 4, idle_timeout: 2,
+    ssl: { rejectUnauthorized: true, ca: env.CATALOGUE_PUBLISHER_SOURCE_CA },
+    connection: { application_name: 'verdict-reviewed-steam-bridge' } });
+  try {
+    const db = createPublicationD1({ accountId, databaseId: visibilityDatabaseId, readToken, writeToken });
+    const source = createPostgresSourceMutationStore(sql);
+    assert.ok(await source.hasScopedSteamScoreControls() && await source.verifyAutomation(actorId) === actorId,
+      'The scoped source controls or maintenance actor are inactive');
+    const writeBudget = createPublicationWriteBudget(db, () =>
+      readPublicationQuota({ ...config, analyticsToken: readToken, billingToken: readToken }), { protectedWrites: 5_000 });
+    const batchSha256 = migrationDigest({ purpose: 'reviewed-steam-source-barrier', command: approval.id });
+    const permit = await writeBudget({ batchSha256, writes: 121 });
+    assert.ok(permit?.batchSha256 === batchSha256 && permit.rows === 121 && Date.now() < permit.deadline,
+      'The scoped source reservation is outside the protected D1 budget');
+    const cloud = createScopedRenewalCloudflare({ accountId, workerName, visibilityDatabaseId,
+      workerReadToken: readToken, ledgerReadToken: readToken });
+    await verifySteamPublicationIncumbent(cloud, db, incumbent);
+    const coordinator = createGuardedSourceMutations({ db, source, authorize: context => context.actorId });
+    const controls = restrictSourceMutationControls(createGameMutationAdapter(coordinator), coordinator, source, approval);
+    const worker = createSourceMutationWorker({ ...controls, verifyAdmin: source.verifyAdmin, verifyAutomation: source.verifyAutomation });
+    return { sql, fetchRequest: localSteamBridgeFetch(origin, worker, {
+      SOURCE_MUTATION_ORIGIN: origin, SOURCE_MUTATION_MAINTENANCE_ACTOR: actorId, SOURCE_MUTATION_MAINTENANCE_PROOF: proof,
+    }) };
+  } catch (error) {
+    await sql.end({ timeout: 2 });
+    throw error;
+  }
 }
 
 async function main(env) {
@@ -261,6 +322,7 @@ async function main(env) {
   let queue;
   let window;
   let scopedIndexProof;
+  let sourceIncumbent;
   if (request.mode !== 'plan') {
     phase = 'signed Steam approval and recovery';
     const key = Buffer.from(env.CATALOGUE_PUBLISHER_SIGNING_KEY ?? '', 'base64');
@@ -275,6 +337,7 @@ async function main(env) {
     assert.equal(packages[0].plan.manifest.steamScoreCorrection.actorId, env.CATALOGUE_SOURCE_MUTATION_MAINTENANCE_ACTOR,
       'Signed Steam actor differs from the protected source actor');
     scopedIndexProof = readScopedSteamIndexProof(packages[0]);
+    sourceIncumbent = packages[0].active;
     const recoveryPoint = Date.parse(JSON.parse(evidence.backup.body).recoveryPoint);
     window = { from: Math.max(...packages.map(candidate => candidate.from)),
       until: Math.min(...packages.map(candidate => candidate.until), recoveryPoint + 24 * 3_600_000) };
@@ -289,6 +352,7 @@ async function main(env) {
   }
   phase = 'protected Steam source plan or mutation';
   const { default: postgres } = await import('postgres');
+  let bridge;
   const sql = postgres(address.href, {
     max: 1, prepare: false, connect_timeout: 4, idle_timeout: 2,
     ssl: { rejectUnauthorized: true, ca: env.CATALOGUE_PUBLISHER_SOURCE_CA },
@@ -310,7 +374,13 @@ async function main(env) {
           request.planSha256, request.approvalSha256, new Date(window.from).toISOString(), expiresAt) }));
       return;
     }
+    if (env.STEAM_CORRECTION_BRIDGE_URL) {
+      phase = 'exact guarded PostgreSQL and D1 source bridge';
+      bridge = await sourceBridgeTransport(env, config, postgres, request, window, scopedIndexProof, sourceIncumbent);
+    }
+    phase = 'bounded protected Steam source mutation';
     const receipt = await applySteamScoreCorrectionBatch(sql, request.ids, request.planSha256, undefined, {
+      ...(bridge && { fetchRequest: bridge.fetchRequest }),
       invocation: request.approvalSha256,
       onCommand: commandId => console.log(JSON.stringify({ outcome: 'reservation-requested', commandId })),
     });
@@ -321,7 +391,7 @@ async function main(env) {
     console.log(JSON.stringify({ outcome: 'source-committed', planSha256: request.planSha256, applied: receipt.games.length }));
     if (scopedIndexProof) console.log(JSON.stringify(await queue()));
   } finally {
-    await sql.end({ timeout: 3 });
+    await Promise.all([sql.end({ timeout: 3 }), bridge?.sql.end({ timeout: 3 })]);
   }
 }
 

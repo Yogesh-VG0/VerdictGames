@@ -38,8 +38,8 @@ export function reviewedSteamReservation(actorId, ids, planSha256, approvalSha25
   return { kind: 'reviewed-steam-score-reservation-v1', id, payloadSha256, games: targets.games, from, expiresAt };
 }
 
-async function send(url, proof, command, action) {
-  const response = await fetch(url, {
+async function send(url, proof, command, action, fetchRequest) {
+  const response = await fetchRequest(url, {
     method: "POST", redirect: "error", cache: "no-store", signal: AbortSignal.timeout(6000),
     headers: { Authorization: "Bearer " + proof, "Content-Type": "application/json" },
     body: JSON.stringify({ ...command, action }),
@@ -91,7 +91,7 @@ export async function runCatalogueWrite(sql, operation, write, { transaction = t
   });
 }
 
-export async function withCatalogueReservation(operation, ids, inputs, apply, { invocation = randomUUID(), onCommand } = {}) {
+export async function withCatalogueReservation(operation, ids, inputs, apply, { invocation = randomUUID(), onCommand, fetchRequest = fetch } = {}) {
   const { CATALOGUE_SOURCE_MUTATION_ORIGIN: endpoint, CATALOGUE_SOURCE_MUTATION_MAINTENANCE_PROOF: proof,
     CATALOGUE_SOURCE_MUTATION_MAINTENANCE_ACTOR: actorId } = process.env;
   const origin = new URL(endpoint ?? "");
@@ -103,7 +103,7 @@ export async function withCatalogueReservation(operation, ids, inputs, apply, { 
   const command = commandFor(operation, actorId, ids, inputs, invocation);
   onCommand?.(command.id);
   const expectedDigest = hash({ actor: actorId, payload: command.payloadSha256, targets: command.targets });
-  const { intent } = await send(url, proof, command, "reserve");
+  const { intent } = await send(url, proof, command, "reserve", fetchRequest);
   if (intent?.id !== command.id || intent.actor !== actorId || intent.digest !== expectedDigest) {
     throw Error("Catalogue maintenance reservation does not match the requested intent");
   }
@@ -118,7 +118,7 @@ export async function withCatalogueReservation(operation, ids, inputs, apply, { 
     // same command, including if the source response was interrupted.
     await apply(bound, "cancelled");
   }
-  const receipt = await send(url, proof, command, "settle");
+  const receipt = await send(url, proof, command, "settle", fetchRequest);
   if (receipt.commandId !== command.id || receipt.outcome !== "committed") {
     throw writeFailure ?? Error("Catalogue maintenance command did not commit");
   }

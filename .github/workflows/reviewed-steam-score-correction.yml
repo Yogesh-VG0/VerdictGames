@@ -56,6 +56,7 @@ jobs:
           STEAM_CORRECTION_UNSIGNED_PACKAGES: ${{ (inputs.mode == 'attest-successor' || inputs.mode == 'attest-packages') && secrets.CATALOGUE_STEAM_CORRECTION_UNSIGNED_PACKAGES || '' }}
           CATALOGUE_PUBLISHER_SIGNING_KEY: ${{ inputs.mode != 'plan' && secrets.CATALOGUE_PUBLISHER_SIGNING_KEY || '' }}
           CATALOGUE_PUBLISHER_CF_READ_TOKEN: ${{ (inputs.mode == 'apply' || inputs.mode == 'queue' || inputs.mode == 'verify-apply' || (inputs.mode == 'attest-successor' || inputs.mode == 'attest-packages')) && secrets.CATALOGUE_PUBLISHER_CF_READ_TOKEN || '' }}
+          STEAM_CORRECTION_BRIDGE_URL: ${{ inputs.mode == 'apply' && secrets.CATALOGUE_STEAM_CORRECTION_BRIDGE_URL || '' }}
           STEAM_CORRECTION_SOURCE_URL: ${{ inputs.mode == 'apply' && secrets.CATALOGUE_STEAM_CORRECTION_SOURCE_URL || '' }}
           STEAM_CORRECTION_PLAN_URL: ${{ (inputs.mode == 'plan' || inputs.mode == 'verify-apply' || (inputs.mode == 'attest-successor' || inputs.mode == 'attest-packages')) && secrets.CATALOGUE_STEAM_CORRECTION_PLAN_URL || '' }}
           CATALOGUE_PUBLISHER_D1_WRITE_TOKEN: ${{ (inputs.mode == 'apply' || inputs.mode == 'queue') && secrets.CATALOGUE_PUBLISHER_D1_WRITE_TOKEN || '' }}
