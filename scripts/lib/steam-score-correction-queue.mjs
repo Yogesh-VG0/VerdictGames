@@ -169,9 +169,10 @@ function reviewedBatch(ids) {
   return [...ids].sort();
 }
 
-export async function readSteamScoreWritePlan(sql, requested) {
+export async function readSteamScoreWritePlan(sql, requested, verifyProjection) {
   const ids = reviewedBatch(requested);
   const plan = await sql.begin('read only', tx => buildScoreWritePlan(tx, ids));
+  verifyProjection?.(plan);
   return { ids, planSha256: migrationDigest(plan) };
 }
 

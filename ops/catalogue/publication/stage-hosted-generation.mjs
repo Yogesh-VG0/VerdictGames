@@ -98,8 +98,8 @@ export async function stageHostedGeneration({ config, cloud, writeToken, active,
     const [deployed, uploaded] = await Promise.all([deploymentMatches(), cloud.readLatestVersion()]);
     assert.ok(deployed && uploaded === expectedLatest, "Cloudflare upload or deployment moved before staging");
   };
-  if (replacement && expectedLatest !== active.workerVersion) {
-    assert.equal(trustedLatest?.workerVersion, expectedLatest, 'Replacement latest upload lacks a signed predecessor');
+  if ((replacement || trustedLatest) && expectedLatest !== active.workerVersion) {
+    assert.equal(trustedLatest?.workerVersion, expectedLatest, 'Reviewed latest upload lacks a pinned predecessor');
     await verifyStagedWorker(cloud, trustedLatest, config, clock);
   } else if (expectedLatest !== active.workerVersion) {
     const latest = await cloud.readVersion(expectedLatest);

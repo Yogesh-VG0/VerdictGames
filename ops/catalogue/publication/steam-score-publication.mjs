@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { matchesCertificate } from './hosted-publication.mjs';
 import { publicationEventsAvailable, unrecoveredPublicationClaim } from './publication-transition-journal.mjs';
 import { migrationDigest } from './reconcile-current-data.mjs';
+import { readScopedSteamIndexProof } from './scoped-steam-indexes.mjs';
 
 const sha = /^[a-f0-9]{64}$/;
 const uuid = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
@@ -38,6 +39,12 @@ export function verifySteamRecoveryPair(successor, recovery) {
     recovery.successor.generation !== successor.successor.generation,
   'Steam recovery must be linked to the exact signed successor and reviewed Steam batch');
   assert.deepEqual(recovery.active, successor.successor, 'The Steam recovery predecessor changed');
+  if (original.indexesSha256 !== undefined || replacement.indexesSha256 !== undefined) {
+    const a = readScopedSteamIndexProof(successor);
+    const b = readScopedSteamIndexProof(recovery);
+    assert.ok(a && b && a.digest === b.digest && original.predecessorProjectionSha256 === replacement.predecessorProjectionSha256,
+      'Steam recovery changed the exact reviewed serving indexes');
+  }
   if (original.bundleSha256 !== undefined || replacement.bundleSha256 !== undefined) {
     assert.ok(sha.test(original.bundleSha256 ?? '') && replacement.bundleSha256 === original.bundleSha256,
       'Steam recovery changed the reviewed Worker bundle');

@@ -347,7 +347,7 @@ async function checkChangedDocument(response, release, expected, runtime = false
   return assets.length > 0 && assets.length <= 96 ? assets : null;
 }
 
-export function publicationCanaries(config, routing, canaries, send = fetch) {
+export function publicationCanaries(config, routing, canaries, send = fetch, { maxChangedDocuments = 3 } = {}) {
   const origins = { canonical: canonicalOrigin, edge: config.workerOrigin, direct: routing.origin };
   for (const [name, value] of Object.entries(origins)) {
     const origin = new URL(value);
@@ -363,7 +363,7 @@ export function publicationCanaries(config, routing, canaries, send = fetch) {
   assert.ok(Array.isArray(visible) && visible.length >= 2 && visible.length <= 6 && visible.every(path => scoped.test(path)) &&
     visible.some(path => path.startsWith("/game/")) && visible.some(path => path.startsWith("/developers/")) &&
     Array.isArray(denied) && denied.length > 0 && denied.length <= 25 && denied.every(path => scoped.test(path)) &&
-    denied.every(path => !visible.includes(path)) && changed.length <= 3 && changed.every(([path, digest]) =>
+    denied.every(path => !visible.includes(path)) && changed.length <= maxChangedDocuments && changed.every(([path, digest]) =>
       scoped.test(path) && visible.includes(path) && /^[a-f0-9]{64}$/.test(digest)), "Incomplete private publication canaries");
   async function read(host, path, method = "HEAD") {
     return send(origins[host] + path, { method, redirect: "manual", cache: "no-store",
