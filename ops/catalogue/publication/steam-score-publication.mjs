@@ -11,14 +11,32 @@ export async function verifySteamPublicationIncumbent(cloud, control, active) {
   const [deployment, ledger, events] = await Promise.all([
     cloud.readDeployment(), cloud.readLedger(), publicationEventsAvailable(control),
   ]);
-  const receipt = await control.prepare(`SELECT 1 AS accepted FROM hosted_publication_transition
-    WHERE target=? AND accepted_utc IS NOT NULL AND receipt->>'$.workerVersion'=? AND receipt->>'$.generation'=?
-    AND receipt->>'$.outcome' IN ('accepted','reconciled')
-    AND NOT EXISTS (SELECT 1 FROM hosted_publication_transition WHERE predecessor=? AND accepted_utc IS NULL
-      AND EXISTS (${unrecoveredPublicationClaim(events)})) LIMIT 1`)
-    .bind(active.workerVersion, active.workerVersion, active.generation, active.workerVersion, active.workerVersion).first();
-  assert.ok(deployment === active.workerVersion && matchesCertificate(ledger, active) && receipt?.accepted === 1,
-    'The live Steam publication predecessor requires its acknowledged signed receipt');
+  const failure = 'The live Steam publication predecessor requires its acknowledged signed receipt';
+  assert.ok(deployment === active.workerVersion && matchesCertificate(ledger, active), failure);
+  const claim = await control.prepare(`SELECT 1 FROM hosted_publication_transition
+    WHERE predecessor=? AND accepted_utc IS NULL
+    AND EXISTS (${unrecoveredPublicationClaim(events)})`, 16)
+    .bind(active.workerVersion, active.workerVersion).first();
+  assert.ok(!claim, failure);
+
+  // Older hosted journals only index the predecessor. Materialize each primary
+  // key slice before applying the target/receipt predicates to bound scanned rows.
+  let cursor = '';
+  for (let page = 0; page < 32; page++) {
+    const slice = await control.prepare(`WITH batch AS MATERIALIZED (
+      SELECT predecessor,target,accepted_utc,receipt
+      FROM hosted_publication_transition WHERE predecessor>? ORDER BY predecessor LIMIT 32
+    )
+    SELECT count(*) AS scanned,max(predecessor) AS cursor,max(CASE
+      WHEN target=? AND accepted_utc IS NOT NULL AND receipt->>'$.workerVersion'=?
+        AND receipt->>'$.generation'=? AND receipt->>'$.outcome' IN ('accepted','reconciled')
+      THEN 1 ELSE 0 END) AS matched FROM batch`, 64)
+      .bind(cursor, active.workerVersion, active.workerVersion, active.generation).first();
+    if (slice?.matched === 1) return;
+    if (slice?.scanned !== 32 || !(slice.cursor > cursor)) break;
+    cursor = slice.cursor;
+  }
+  assert.fail(failure);
 }
 
 /** Recovery can replace the serving version while preserving the corrected projection and bytes. */
