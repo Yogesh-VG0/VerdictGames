@@ -48,7 +48,7 @@ export function parseDiscoveryBrowse(params) {
   return { kind: 'discovery', generation: cursor?.[1], rank, page, floor, mode, filters };
 }
 
-export function discoveryBrowseQuery({ filters: [lead, ...others], rank }, identitySql) {
+export function discoveryBrowseQuery({ filters: [lead, ...others], rank, mode }, identitySql) {
   return {
     sql: `WITH candidates AS MATERIALIZED (SELECT rank, game_id FROM facet
                 WHERE kind=? AND key=? AND rank>? ORDER BY rank LIMIT ${scanSize + 1}),
@@ -59,9 +59,11 @@ export function discoveryBrowseQuery({ filters: [lead, ...others], rank }, ident
                 ORDER BY c.rank LIMIT ${pageSize + 1})
             SELECT (SELECT count(*) FROM candidates) AS scanned,
               (SELECT rank FROM candidates ORDER BY rank LIMIT 1 OFFSET ${scanSize - 1}) AS through,
+              (SELECT generation FROM browse_release WHERE slot=1) AS generation,
+              CASE WHEN ? IS NOT NULL THEN (SELECT modes->>'_modeRevision' FROM browse_release WHERE slot=1) END AS modeRevision,
               json_group_array(${identitySql} ORDER BY hits.rank) AS identities
             FROM hits CROSS JOIN game g ON g.id=hits.game_id`,
-    params: [...lead, rank, ...others.flat()],
+    params: [...lead, rank, ...others.flat(), mode ?? null],
   };
 }
 

@@ -5,6 +5,8 @@ import { isSteamPortraitArtwork, needsProviderPortrait, selectLandscapeArtwork }
 import { isLegacySharedSteamListing } from '../../../src/lib/utils/steam-identity.mjs';
 import { readQualifiedSteamPortrait } from '../../../scripts/lib/steam-portrait-artwork.mjs';
 import { planMissingProviderMetadata } from './provider-metadata-fields.mjs';
+import { hasConflictingIgdbIdentity } from '../../../src/lib/utils/reviewed-game-metadata.mjs';
+import { publishHostedModeFacets } from './hosted-mode-facets.mjs';
 
 const hour = 3_600_000;
 const freshness = 7 * 24 * hour;
@@ -34,7 +36,7 @@ function rawgMetadataEvidence(rawg, slug) {
   };
 }
 
-export function providerRatingEvidence(cohort, evidence, now) {
+export function providerRatingEvidence(cohort, evidence, now, modeFacets = false) {
   const targets = new Map(cohort.map(row => [row.id, row]));
   const rows = [];
   for (const rawg of evidence.rawg) {
@@ -58,14 +60,15 @@ export function providerRatingEvidence(cohort, evidence, now) {
   for (const igdb of evidence.igdb) {
     const target = targets.get(igdb.id);
     assert.ok(target?.slug === igdb.slug && Number(target.igdb_id) === igdb.igdbId, 'IGDB evidence does not match a mapped game');
-    if (!rating(igdb.igdb?.aggregatedRating, 100) || !Number.isSafeInteger(igdb.igdb.aggregatedRatingCount) ||
-        igdb.igdb.aggregatedRatingCount <= 0) continue;
-    const fields = { igdb_rating: Math.round(igdb.igdb.aggregatedRating) };
-    if (Array.isArray(igdb.igdb?.modes)) {
-      const modes = ['co-op', 'multiplayer'].filter(mode => igdb.igdb.modes.includes(mode));
+    if (hasConflictingIgdbIdentity(Number(target.steam_app_id), igdb.igdbId, Number(target.rawg_id))) continue;
+    const fields = {};
+    if (rating(igdb.igdb?.aggregatedRating, 100) && Number.isSafeInteger(igdb.igdb.aggregatedRatingCount) &&
+        igdb.igdb.aggregatedRatingCount > 0) fields.igdb_rating = Math.round(igdb.igdb.aggregatedRating);
+    if (Array.isArray(igdb.igdb?.modes) && (modeFacets || fields.igdb_rating)) {
+      const modes = ['co-op', 'multiplayer', 'single-player', 'split-screen', 'mmo'].filter(mode => igdb.igdb.modes.includes(mode));
       if (modes.length) fields.igdb_modes = { slug: target.slug, modes };
     }
-    rows.push({ id: target.id, provider: 'igdb', providerId: igdb.igdbId, observedAt: now, fields });
+    if (Object.keys(fields).length) rows.push({ id: target.id, provider: 'igdb', providerId: igdb.igdbId, observedAt: now, fields });
   }
   for (const steam of evidence.steam ?? []) {
     assert.ok(Number(targets.get(steam.id)?.steam_app_id) === steam.appId &&
@@ -144,13 +147,20 @@ export async function refreshHostedPortrait({ db, slug, quota, hold, readFence, 
 export async function refreshHostedProviders({ db, quota, hold, readFence, env, apply, clock = Date.now, collect = collectRegenerationEvidence, ratingCoverage = false }) {
   const start = clock();
   const slot = Math.floor(start / ((ratingCoverage ? 1 : 6) * hour));
+  const modeFacets = ratingCoverage && env?.CATALOGUE_HOSTED_MODE_FACETS === 'true';
   const fence = await readFence();
   const tables = await db.prepare("SELECT name FROM sqlite_master WHERE name IN ('catalogue_provider_evidence','catalogue_provider_slot')").bind().all();
   const provisioned = tables.results.length === 2;
   const readSlot = () => db.prepare('SELECT certificate,evidence_sha256,stored FROM catalogue_provider_slot WHERE slot=?').bind(slot).first();
-  if (apply && provisioned && await readSlot()) return { outcome: 'provider-generation-current' };
+  const previous = apply && provisioned ? await readSlot() : null;
+  if (previous && (!modeFacets || previous.certificate !== fence.generation)) return { outcome: 'provider-generation-current' };
   const usage = await quota();
   assert.ok(usage?.scope === 'account' && usage.plan === 'free', 'Provider regeneration quota is unavailable');
+  const reserve = async (key, writes) => {
+    const batchSha256 = migrationDigest({ provider: slot, key });
+    const grant = await hold({ batchSha256, writes });
+    assert.ok(grant?.batchSha256 === batchSha256 && grant.rows === writes && clock() < grant.deadline, 'Provider write permit is unavailable');
+  };
   const pivot = `${((slot * 0x09e3779b) >>> 0).toString(16).padStart(8, '0')}-0000-0000-0000-000000000000`;
   const deny = new Set(fence.denied);
   const shard = ratingCoverage ? hourlyProviderShard(start) : null;
@@ -165,6 +175,18 @@ export async function refreshHostedProviders({ db, quota, hold, readFence, env, 
       db.prepare(`SELECT ${sourceFields} FROM game WHERE id<? ORDER BY id LIMIT 64`).bind(pivot),
     ]);
     inventory = [...left.results, ...right.results];
+  }
+  if (previous) {
+    const cohort = inventory.filter(row => uuid.test(row.id) && !deny.has(row.id));
+    const { results } = await db.prepare(`SELECT e.game_id AS id,e.provider,e.provider_id AS providerId,
+        e.observed_at AS observedAt,e.fields FROM json_each(?) j
+      CROSS JOIN catalogue_provider_evidence e ON e.game_id=j.value AND e.provider='igdb'
+      WHERE e.observed_at>=? AND e.observed_at<? AND e.fields->'igdb_modes' IS NOT NULL LIMIT 161`, 600)
+      .bind(JSON.stringify(cohort.map(row => row.id)), slot * hour, (slot + 1) * hour).all();
+    assert.ok(results.length <= 160, 'Persisted mode observations exceed the hourly provider bound');
+    const rows = results.map(row => ({ ...row, fields: JSON.parse(row.fields) }));
+    const modeChanges = rows.length ? await publishHostedModeFacets({ db, fence, rows, cohort, reserve, readFence, clock }) : 0;
+    return { outcome: 'provider-generation-current', modeChanges };
   }
   if (provisioned && env.CATALOGUE_HOSTED_METADATA_UPDATES === 'true' && (shard?.includeRawg ?? true)) {
     const missing = (await db.prepare(`
@@ -201,7 +223,7 @@ export async function refreshHostedProviders({ db, quota, hold, readFence, env, 
   const cohort = inventory.filter(row => !deny.has(row.id) && uuid.test(row.id));
   const evidence = await collect(cohort, { env, ratingCoverage, includeRawg: shard?.includeRawg ?? true,
     steamRotation: shard?.cycle ?? slot });
-  const rows = providerRatingEvidence(cohort, evidence, clock());
+  const rows = providerRatingEvidence(cohort, evidence, clock(), modeFacets);
   assert.deepEqual(await readFence(), fence, 'Visibility changed during provider regeneration');
   if (!rows.length) return { outcome: 'provider-rating-evidence-unavailable', rawgMatches: evidence.rawg.length, igdbMatches: evidence.igdb.length };
   assert.ok(rows.length <= (ratingCoverage ? 165 : 11), 'Provider regeneration exceeded the bounded cohort');
@@ -211,11 +233,6 @@ export async function refreshHostedProviders({ db, quota, hold, readFence, env, 
     ...(env?.CATALOGUE_HOSTED_STEAM_AGGREGATES === 'true' && { steam: rows.filter(x => x.provider === 'steam').length }),
     ...(shard && { shard: shard.first, igdbCandidates: evidence.igdbCandidates }) };
   if (!apply) return result;
-  const reserve = async (key, writes) => {
-    const batchSha256 = migrationDigest({ provider: slot, key });
-    const grant = await hold({ batchSha256, writes });
-    assert.ok(grant?.batchSha256 === batchSha256 && grant.rows === writes && clock() < grant.deadline, 'Provider write permit is unavailable');
-  };
   if (!provisioned) {
     const budget = 8;
     await reserve('schema', budget);
@@ -253,5 +270,11 @@ export async function refreshHostedProviders({ db, quota, hold, readFence, env, 
   const [saved, verified] = await Promise.all([readSlot(), db.prepare(`SELECT (${exactSql}) AS exact`).bind(payload).first()]);
   assert.ok(saved?.evidence_sha256 === digest && saved.stored === rows.length && verified?.exact === rows.length &&
     (metered === undefined || metered <= rows.length + 1), 'The exact provider generation did not persist within its budget');
-  return { ...result, rowsWritten: metered ?? null };
+  // Rating evidence has its own durable receipt. An optional facet hold may
+  // be deferred without undoing that receipt or restarting provider I/O.
+  let modeChanges;
+  if (modeFacets && rows.some(row => row.fields.igdb_modes)) {
+    modeChanges = await publishHostedModeFacets({ db, fence, rows, cohort, reserve, readFence, clock });
+  }
+  return { ...result, rowsWritten: metered ?? null, ...(modeChanges !== undefined && { modeChanges }) };
 }

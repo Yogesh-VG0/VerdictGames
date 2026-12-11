@@ -699,7 +699,7 @@ function SearchClientPageContent({
           </div>
         </div>
         {discovery && <p className="text-sm text-secondary">
-          Catalogue Rank orders games by Verdict score. Minimum reviews counts the sample used for scoring. Verified modes apply to the game edition and may vary by platform.
+          Catalogue Rank orders games by Verdict score. Minimum reviews counts the sample used for scoring. Mode filters include editions with verified support. Coverage varies by game and platform.
         </p>}
         {(activeGameFilters || discoveryError) && <button type="button" className={RESET_FILTERS_BUTTON_CLASS}
           onClick={clearGameFilters}>Clear search and filters</button>}

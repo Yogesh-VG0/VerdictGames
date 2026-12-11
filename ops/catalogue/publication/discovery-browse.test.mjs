@@ -42,7 +42,7 @@ test('public Browse Worker honors combined facet scope, sparse cursor pages and 
     insertGame.run(...game);
     for (const row of facets) insertFacet.run(...row);
   }
-  db.exec(`CREATE TABLE browse_release (slot INTEGER PRIMARY KEY, generation TEXT, certificate TEXT, observed_at INTEGER, expires_at INTEGER);
+  db.exec(`CREATE TABLE browse_release (slot INTEGER PRIMARY KEY, generation TEXT, certificate TEXT, observed_at INTEGER, expires_at INTEGER, modes TEXT NOT NULL);
     INSERT INTO source_mutation_barrier(command_id,intent_sha256) VALUES ('fixture',printf('%064d',0));
     UPDATE source_mutation_barrier SET outcome='committed',source_xid='1',receipt_sha256='fixture',deleted_games_json='[]'`);
   db.prepare("INSERT INTO source_deleted_game VALUES (?,?,'fixture')").run(games[72].id, games[72].slug);
@@ -52,7 +52,7 @@ test('public Browse Worker honors combined facet scope, sparse cursor pages and 
   const certificate = 'c'.repeat(64);
   db.prepare('INSERT INTO visibility_certificate SELECT ?,?,epoch FROM visibility_epoch').run(certificate, certificate);
   db.prepare('UPDATE visibility_epoch SET active_generation=?').run(certificate);
-  db.prepare('INSERT INTO browse_release VALUES (1,?,?,?,?)').run(generation, certificate, now, now + 5000);
+  db.prepare('INSERT INTO browse_release VALUES (1,?,?,?,?,?)').run(generation, certificate, now, now + 5000, '{}');
 
   const origin = 'https://browse.example.test';
   const rate = { limit: async () => ({ success: true }) };
@@ -103,6 +103,15 @@ test('public Browse Worker honors combined facet scope, sparse cursor pages and 
     query = scope + '&page=' + (page + 1) + '&after=' + data.nextCursor;
   }
   assert.deepEqual(seen, ['game-68', ...games.slice(75).map(({ slug }) => slug)]);
+  const oldModeCursor = (await (await call(scope)).json()).data.nextCursor;
+  db.prepare("UPDATE browse_release SET modes=json_set(modes,'$._modeRevision',?)").run('f'.repeat(64));
+  const revised = await call(scope);
+  const next = (await revised.json()).data.nextCursor;
+  assert.notEqual(next, oldModeCursor);
+  assert.ok(next.startsWith(revised.headers.get('X-Verdict-Catalogue-Generation') + '.'));
+  assert.equal((await call(scope + '&page=2&after=' + oldModeCursor)).status, 503);
+  assert.equal((await call(scope + '&page=2&after=' + next)).status, 200);
+  assert.equal((await call(scope.replace('mode=co-op&', ''))).headers.get('X-Verdict-Catalogue-Generation'), generation);
   db.prepare('UPDATE browse_release SET generation=? WHERE slot=1').run('e'.repeat(64));
   assert.equal((await call(scope)).status, 200);
   assert.equal((await call(scope + '&page=2&after=' + generation + '.64')).status, 503);

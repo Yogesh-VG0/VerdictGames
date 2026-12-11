@@ -42,14 +42,23 @@ test('uses one bounded IGDB games request for a rating shard and leaves RAWG idl
       requested.push(url);
       if (url === 'https://id.twitch.tv/oauth2/token') return Response.json({ access_token: 'fixture' });
       assert.match(request.body, /limit 136;/);
-      return Response.json([{ id: 101, aggregated_rating: 88.5, aggregated_rating_count: 13 }]);
+      assert.match(request.body, /game_modes\.name/);
+      return Response.json([
+        { id: 101, aggregated_rating: 88.5, aggregated_rating_count: 13 },
+        { id: 102, game_modes: [{ name: 'Co-operative' }, { name: 'Massively Multiplayer Online (MMO)' }] },
+        { id: 103, game_modes: [{ name: 'Unknown' }] },
+      ]);
     } }),
   });
   assert.deepEqual(requested, ['https://id.twitch.tv/oauth2/token', 'https://api.igdb.com/v4/games']);
   assert.equal(result.rawgCandidates, 0);
   assert.equal(result.igdbCandidates, 135);
-  assert.deepEqual(result.igdb, [{ id: 'identity-100', slug: 'game-100', igdbId: 101,
-    igdb: { aggregatedRating: 88.5, aggregatedRatingCount: 13 } }]);
+  assert.deepEqual(result.igdb, [
+    { id: 'identity-100', slug: 'game-100', igdbId: 101, igdb: { aggregatedRating: 88.5, aggregatedRatingCount: 13 } },
+    { id: 'identity-101', slug: 'game-101', igdbId: 102,
+      igdb: { aggregatedRating: undefined, aggregatedRatingCount: undefined, modes: ['co-op', 'multiplayer', 'mmo'] } },
+    { id: 'identity-102', slug: 'game-102', igdbId: 103, igdb: { aggregatedRating: undefined, aggregatedRatingCount: undefined } },
+  ]);
 });
 
 test('collects artwork evidence without an extra request only for the exact allowed RAWG edition', async () => {

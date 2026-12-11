@@ -1307,6 +1307,27 @@ const cachedHero = cacheHomepageRail('homepage-hero-v16', 'refresh_hero', async 
   return games;
 });
 
+async function fetchCurrentHeroRows(ids: string[]) {
+  const { data, error } = await withHomepageRailSlot(async () => getPublicSupabase().from('games')
+    .select(HERO_CANDIDATE_COLUMNS).in('id', ids).limit(HOMEPAGE_HERO_FETCH_TARGET)
+    .abortSignal(AbortSignal.timeout(2000)));
+  if (error) throw error;
+  return (data ?? []) as unknown as GameRow[];
+}
+
+const pendingHeroReads = new Map<string, Promise<GameRow[]>>();
+
+function readHeroRows(ids: string[]) {
+  const key = JSON.stringify([...ids].sort());
+  const existing = pendingHeroReads.get(key);
+  if (existing) return existing;
+  // Only share work that is still in flight. A settled response can never
+  // authorize another request after a source withdrawal or mapping change.
+  const read = fetchCurrentHeroRows(ids).finally(() => pendingHeroReads.delete(key));
+  pendingHeroReads.set(key, read);
+  return read;
+}
+
 // The rail cache proposes order and membership only. This indexed lookup
 // runs outside unstable_cache for both Home and the public homepage API.
 async function readCurrentHomepageHero() {
@@ -1319,11 +1340,8 @@ async function readCurrentHomepageHero() {
   }
   const ordered = candidates.slice(0, HOMEPAGE_HERO_FETCH_TARGET);
   if (!ordered.length) throw new IncompleteCatalogueRead([], ['hero']);
-  const { data, error } = await withHomepageRailSlot(() => measureHomepagePhase('database', () => getPublicSupabase().from('games')
-    .select(HERO_CANDIDATE_COLUMNS).in('id', ordered.map(({ id }) => id)).limit(HOMEPAGE_HERO_FETCH_TARGET)
-    .abortSignal(AbortSignal.timeout(2000))));
-  if (error) throw error;
-  const source = new Map(((data ?? []) as unknown as GameRow[]).map(row => [row.id, row]));
+  const current = await measureHomepagePhase('database', () => readHeroRows(ordered.map(({ id }) => id)));
+  const source = new Map(current.map(row => [row.id, row]));
   const today = new Date().toISOString().slice(0, 10);
   const launchCutoff = new Date(Date.now() - 14 * 86_400_000).toISOString().slice(0, 10);
   const recentCutoff = monthsAgoISO(6);

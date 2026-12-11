@@ -2,6 +2,8 @@ import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';
 import { test } from 'node:test';
 import { applyProviderRatings, providerRatingEvidence, refreshHostedPortrait, refreshHostedProviders } from './hosted-provider-regeneration.mjs';
+import { publishHostedModeFacets } from './hosted-mode-facets.mjs';
+import { schema } from '../database/catalogue-d1.mjs';
 
 const id = '3d1931b3-14bf-4c68-8c77-207b819bc4b2';
 const now = Date.parse('2026-12-03T12:30:00Z');
@@ -26,11 +28,74 @@ test('retains normalized modes with the exact IGDB rating observation', () => {
     modes: ['co-op', 'co-op', 'multiplayer', 'single-player'] } };
   const sampled = { rawg: [], igdb: [igdb] };
   const [row] = providerRatingEvidence([game], sampled, now);
-  assert.deepEqual(row.fields, { igdb_rating: 91, igdb_modes: { slug: 'hades', modes: ['co-op', 'multiplayer'] } });
+  assert.deepEqual(row.fields, { igdb_rating: 91, igdb_modes: { slug: 'hades', modes: ['co-op', 'multiplayer', 'single-player'] } });
   assert.throws(() => providerRatingEvidence([{ ...game, slug: 'hades-ii' }], sampled, now), /mapped game/);
   assert.deepEqual(providerRatingEvidence([game], { rawg: [], igdb: [
     { ...igdb, igdb: { ...igdb.igdb, aggregatedRatingCount: 0 } },
   ] }, now), []);
+});
+
+test('publishes exact incrementally observed modes under the same certificate and bounded hold', async t => {
+  const sqlite = new DatabaseSync(':memory:');
+  t.after(() => sqlite.close());
+  for (const sql of schema) sqlite.exec(sql);
+  sqlite.exec(`CREATE TABLE catalogue_provider_evidence(game_id TEXT,provider TEXT,provider_id INTEGER,observed_at INTEGER,fields TEXT,
+    PRIMARY KEY(game_id,provider)) WITHOUT ROWID;
+    CREATE TABLE browse_release(slot INTEGER PRIMARY KEY, generation TEXT, certificate TEXT, observed_at INTEGER, expires_at INTEGER, modes TEXT)`);
+  const peer = { ...game, id: 'd0fc2732-655e-4916-8c9f-e07a6b13c401', slug: 'other-edition' };
+  const seed = { ...game, id: 'b1488368-10a4-424c-b04b-02b045e9071e', slug: 'counter-strike-2', steam_app_id: 730, igdb_id: 3 };
+  for (const [index, row] of [game, peer, seed].entries()) {
+    const rank = index + 1;
+    sqlite.prepare("INSERT INTO game VALUES (?,?,?,'','','',?,'{}',?,'{}')").run(row.id, row.slug, row.slug, rank, JSON.stringify(row));
+    sqlite.prepare("INSERT INTO facet VALUES ('browse','',?,?),('provider-igdb',?,?,?)")
+      .run(rank, row.id, String(row.igdb_id), rank, row.id);
+  }
+  sqlite.prepare("INSERT INTO facet VALUES ('discovery-ready','co-op-v1',0,?),('discovery-ready','multiplayer-v1',0,?),('mode','multiplayer',3,?)")
+    .run(game.id, seed.id, seed.id);
+  const fence = { generation: 'c'.repeat(64), epoch: 2, denied: [] };
+  sqlite.prepare("INSERT INTO browse_release VALUES (1,?,?,?,?, '{}')").run('d'.repeat(64), fence.generation, now, now + 5000);
+  const plans = [];
+  const db = { prepare(sql, bound) { return { bind(...args) { return {
+    all: async () => {
+      if (/FROM json_each\(\?\) j/.test(sql)) plans.push(...sqlite.prepare('EXPLAIN QUERY PLAN ' + sql).all(...args).map(row => row.detail));
+      assert.ok(Number.isSafeInteger(bound));
+      return { results: sqlite.prepare(sql).all(...args) };
+    },
+    first: async () => sqlite.prepare(sql).get(...args),
+  }; } }; }, async batch(statements) {
+    sqlite.exec('BEGIN');
+    try { const results = await Promise.all(statements.map(statement => statement.all())); sqlite.exec('COMMIT'); return results; }
+    catch (error) { sqlite.exec('ROLLBACK'); throw error; }
+  } };
+  const observation = (target, modes, observedAt = now) => ({ id: target.id, provider: 'igdb', providerId: target.igdb_id, observedAt,
+    fields: { igdb_modes: { slug: target.slug, modes } } });
+  function persist(rows) {
+    for (const row of rows) sqlite.prepare('INSERT OR REPLACE INTO catalogue_provider_evidence VALUES (?,?,?,?,?)')
+      .run(row.id, row.provider, row.providerId, row.observedAt, JSON.stringify(row.fields));
+  }
+  const rows = [observation(game, ['co-op', 'multiplayer']), observation(seed, ['single-player'])];
+  persist(rows);
+  const holds = [];
+  const run = overrides => publishHostedModeFacets({ db, fence, rows, cohort: [game, seed], clock: () => now,
+    reserve: async (_, writes) => holds.push(writes), readFence: async () => fence, ...overrides });
+  assert.equal(await run(), 0, 'another catalogue edition claims the IGDB ID');
+  sqlite.prepare("DELETE FROM facet WHERE kind='provider-igdb' AND game_id=?").run(peer.id);
+  await assert.rejects(() => run({ reserve: async () => { throw Error('quota'); } }), /quota/);
+  await assert.rejects(() => run({ readFence: async () => ({ ...fence, denied: [game.id] }) }), /Visibility changed/);
+  holds.length = 0;
+  assert.equal(await run({ reserve: async () => persist([observation(game, ['single-player'], now + 1)]) }), 0,
+    'a newer observation between planning and admission prevents a stale write');
+  persist(rows);
+  assert.equal(await run(), 2);
+  assert.deepEqual(holds, [3]);
+  assert.equal(await run(), 0, 'an unchanged slot creates neither writes nor a new revision');
+  assert.equal(sqlite.prepare("SELECT count(*) AS n FROM facet WHERE kind='mode'").get().n, 3);
+  const replacement = [observation(game, ['single-player'], now + 1)];
+  persist(replacement);
+  assert.equal(await run(), 0, 'superseded evidence cannot remove or add membership');
+  assert.equal(await run({ rows: replacement, clock: () => now + 1 }), 2);
+  assert.equal(sqlite.prepare("SELECT game_id FROM facet WHERE kind='mode'").get().game_id, seed.id);
+  assert.ok(plans.some(plan => /SEARCH facet USING PRIMARY KEY.*rank</.test(plan)));
 });
 
 test('stages at most one durable provider sample per six-hour slot', async t => {

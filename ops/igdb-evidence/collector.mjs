@@ -69,14 +69,19 @@ export async function prepareIgdbRatings({ games, slugs, ...credentials }) {
   const exact = new Map();
   for (const row of rows) {
     assert.ok(ids.includes(row.id) && !exact.has(row.id), 'Unexpected or duplicate IGDB rating identity');
-    const names = Array.isArray(row.game_modes) && row.game_modes.length <= 12
-      ? row.game_modes.map(mode => typeof mode?.name === 'string' ? mode.name.toLowerCase() : '') : [];
+    const names = Array.isArray(row.game_modes) && row.game_modes.length > 0 && row.game_modes.length <= 12 &&
+      row.game_modes.every(mode => typeof mode?.name === 'string' && mode.name.length <= 48)
+      ? row.game_modes.map(mode => mode.name.toLowerCase()) : null;
     const modes = [
-      ...(names.includes('co-operative') ? ['co-op'] : []),
-      ...(names.includes('multiplayer') || names.includes('massively multiplayer online (mmo)') ? ['multiplayer'] : []),
+      ...(names?.includes('co-operative') ? ['co-op'] : []),
+      ...(names?.includes('multiplayer') || names?.includes('massively multiplayer online (mmo)') ? ['multiplayer'] : []),
+      ...(names?.includes('single player') ? ['single-player'] : []),
+      ...(names?.includes('split screen') ? ['split-screen'] : []),
+      ...(names?.includes('massively multiplayer online (mmo)') ? ['mmo'] : []),
     ];
     exact.set(row.id, { aggregatedRating: row.aggregated_rating, aggregatedRatingCount: row.aggregated_rating_count,
-      ...(modes.length && { modes }) });
+      ...(names?.some(name => ['co-operative', 'multiplayer', 'massively multiplayer online (mmo)', 'single player', 'split screen'].includes(name))
+        && { modes }) });
   }
   return targets.filter(target => exact.has(target.igdbId)).map(target => ({ ...target, igdb: exact.get(target.igdbId) }));
 }

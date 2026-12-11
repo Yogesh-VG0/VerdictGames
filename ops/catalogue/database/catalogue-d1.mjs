@@ -57,6 +57,8 @@ export function* catalogueRows(games, previousRanks = [], discoveryEvidence) {
     if (browse) for (const kind of filterKinds) {
       for (const value of facets[kind]) indexedFacets.push([kind, value, rank, id]);
     }
+    if (discoveryEvidence && Number.isSafeInteger(game.igdb_id) && game.igdb_id > 0)
+      indexedFacets.push(['provider-igdb', String(game.igdb_id), rank, id]);
     // Opt in on a future generation so a staged plan's bytes and ranks stay
     // identical. Mode evidence must be separately qualified for this identity.
     if (browse && discoveryEvidence) {

@@ -135,13 +135,18 @@ describe('homepage rail cache using the installed Next.js implementation', () =>
       expect(hit.timing).not.toContain('refresh_hero');
       expect(state.reads).toBe(beforeHit + 1);
 
+      const beforeBurst = state.reads;
+      const burst = await Promise.all(Array.from({ length: 8 }, () => request(loadHomepageDataWithStatus)));
+      expect(burst).toEqual(Array.from({ length: 8 }, () => cold));
+      expect(state.reads - beforeBurst).toBe(1);
+
       const heroKey = Array.from(entries.keys()).find(key => key.includes('homepage-hero-v16'))!;
       expect(heroKey).toBe('function () { [native code] }-homepage-hero-v16-[]');
       const today = new Date().toISOString().slice(0, 10);
       expect(entries.has(`function () { [native code] }-homepage-established-trending-ids-v2-["${today}"]`)).toBe(true);
       entries.delete(heroKey);
       expect(await request(loadHomepageDataWithStatus)).toEqual(cold);
-      const heroOnlyReads = state.reads - beforeHit - 1;
+      const heroOnlyReads = state.reads - beforeBurst - 1;
       expect(heroOnlyReads).toBeGreaterThan(0);
       expect(heroOnlyReads).toBeLessThan(coldReads);
 

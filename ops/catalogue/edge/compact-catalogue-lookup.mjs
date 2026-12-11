@@ -99,6 +99,7 @@ const discoveryFence = `SELECT (SELECT json_group_array(target.value) FROM json_
   ) AS permitted ${certifiedVisibility} AND e.active_generation=?`;
 const browseRelease = `FROM browse_release WHERE slot=1 AND certificate=? AND observed_at<=? AND expires_at>?`;
 const discoveryRelease = `SELECT generation,certificate,expires_at
+  ,CASE WHEN ? IS NOT NULL THEN modes->>'_modeRevision' END AS modeRevision
   ${browseRelease}
   AND (? IS NULL OR EXISTS (SELECT 1 FROM facet WHERE kind='discovery-ready' AND key='review-counts-v1' AND rank=0))
   AND (? IS NULL OR EXISTS (SELECT 1 FROM facet WHERE kind='discovery-ready' AND key=? AND rank=0))`;
@@ -116,10 +117,15 @@ export async function readCompactLookup(env, request, expected, grant, clock = D
       (search && (typeof vista.denied !== 'string' || JSON.parse(vista.denied).length > 64))) return null;
   const releaseArgs = [vista.certificate, clock(), clock()];
   const release = discovery
-    ? await catalogue.prepare(discoveryRelease).bind(...releaseArgs, request.floor, request.mode, request.mode && request.mode + '-v1').first()
+    ? await catalogue.prepare(discoveryRelease).bind(request.mode, ...releaseArgs, request.floor, request.mode, request.mode && request.mode + '-v1').first()
     : await catalogue.prepare(`SELECT generation,certificate,expires_at ${browseRelease}`).bind(...releaseArgs).first();
-  if (!digest.test(release?.generation ?? '') || expected && expected !== release.generation) return null;
-  if (discovery && (request.generation && request.generation !== release.generation ||
+  if (!digest.test(release?.generation ?? '') || release.modeRevision != null && !digest.test(release.modeRevision)) return null;
+  const lookupGeneration = release.modeRevision
+    ? Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',
+      new TextEncoder().encode(release.generation + release.modeRevision))), byte => byte.toString(16).padStart(2, '0')).join('')
+    : release.generation;
+  if (expected && expected !== lookupGeneration) return null;
+  if (discovery && (request.generation && request.generation !== lookupGeneration ||
       grant.hold - meter.rows < discoveryReadBound)) return null;
   let query;
   if (request.kind === 'activity') query = catalogue.prepare(activitySql).bind(request.slug);
@@ -141,12 +147,14 @@ export async function readCompactLookup(env, request, expected, grant, clock = D
   };
   const projection = result.results[0];
   if (discovery) {
-    if (!projection || !withinLease()) return null;
+    if (!projection || projection.generation !== release.generation ||
+      projection.modeRevision !== (release.modeRevision ?? null) || !withinLease()) return null;
     const ids = JSON.parse(projection.identities).map(({ id }) => id);
     if (ids.length > 26 || grant.hold - meter.rows < 160) return null;
     const fence = await visibility.prepare(discoveryFence).bind(JSON.stringify(ids), vista.certificate).first();
     if (typeof fence?.permitted !== 'string' || !withinLease()) return null;
-    return { release, data: discoveryBrowsePage(projection, request, release.generation, new Set(JSON.parse(fence.permitted))) };
+    return { release: { ...release, generation: lookupGeneration },
+      data: discoveryBrowsePage(projection, request, lookupGeneration, new Set(JSON.parse(fence.permitted))) };
   }
   if (request.kind === 'activity') {
     const observed = Date.parse(projection?.observedAt ?? '');
