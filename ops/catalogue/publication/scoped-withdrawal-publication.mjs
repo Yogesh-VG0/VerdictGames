@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
+import { isDeepStrictEqual } from "node:util";
 import { openHostedPublication, publicationSignature } from "./hosted-publication.mjs";
 import { migrationDigest } from "./reconcile-current-data.mjs";
 
@@ -73,4 +74,22 @@ export function scopedWithdrawalEnvelope(body, expectedSha256, key, now = Date.n
       .every(field => recovery[field] === successor[field]),
   "Scoped withdrawal requires the reviewed six identities and independently staged denial-preserving recovery");
   return { envelope, candidate, id, recovery };
+}
+
+/** Rebind an already signed withdrawal after the production fallback deploys. */
+export function sameScopedWithdrawalWithNewRouting(previous, next) {
+  if (!previous?.withdrawal || !previous.scopedWithdrawalRecovery ||
+      previous.plan?.manifest?.incumbentWithdrawal === undefined ||
+      next.from <= previous.from || next.source.sealedAt !== next.from ||
+      next.active.routingVersion === previous.active.routingVersion) return false;
+
+  const routingVersion = next.active.routingVersion;
+  return isDeepStrictEqual(next, {
+    ...previous,
+    from: next.from,
+    source: { ...previous.source, sealedAt: next.from },
+    active: { ...previous.active, routingVersion },
+    successor: { ...previous.successor, routingVersion },
+    scopedWithdrawalRecovery: { ...previous.scopedWithdrawalRecovery, routingVersion },
+  });
 }

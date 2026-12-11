@@ -34,7 +34,7 @@ import { fullCatalogueStageSchema, installFullCatalogueStage, planFullCatalogueS
 import { installServingCatalogueStage, maxServingBatchesPerSlot, prepareServingCatalogue,
   runServingCatalogueStaging } from "./prepare-serving-catalogue.mjs";
 import { installWithdrawalVisibility } from "./install-withdrawal-visibility.mjs";
-import { scopedWithdrawalEnvelope, verifyScopedWithdrawalReceipt } from "./scoped-withdrawal-publication.mjs";
+import { sameScopedWithdrawalWithNewRouting, scopedWithdrawalEnvelope, verifyScopedWithdrawalReceipt } from "./scoped-withdrawal-publication.mjs";
 
 const workerName = "verdictgames-offline-scoped-preview";
 const sourceMaxMs = 5 * 60_000;
@@ -225,29 +225,34 @@ async function run(env, allowPreparation = true) {
     assert.ok(env.GITHUB_ACTOR_ID === '175027490' && env.GITHUB_EVENT_NAME === 'workflow_dispatch',
       "Only the protected owner can queue the exact settled withdrawal");
     const key = Buffer.from(env.CATALOGUE_PUBLISHER_SIGNING_KEY ?? '', 'base64');
-    let opened;
+    let sql;
     try {
-      opened = scopedWithdrawalEnvelope(env.CATALOGUE_SCOPED_WITHDRAWAL_BODY, env.CATALOGUE_PUBLISHER_STAGED_RELEASE, key);
-    } finally { key.fill(0); }
-    const { candidate, recovery } = opened;
-    const sql = await openPublicationSource(config, env);
-    try {
+      const opened = scopedWithdrawalEnvelope(env.CATALOGUE_SCOPED_WITHDRAWAL_BODY, env.CATALOGUE_PUBLISHER_STAGED_RELEASE, key);
+      const { candidate, recovery } = opened;
+      const vercelToken = await readVercelPublicationToken(config, env.CATALOGUE_PUBLISHER_VERCEL_CLIENT_SECRET);
+      sql = await openPublicationSource(config, env);
       const ledger = createWithdrawalLedger(control);
       const [fence, visibility, latest, current] = await Promise.all([
         cloud.readLedger(), ledger.publicationState(), cloud.readLatestVersion(),
-        control.prepare("SELECT signature,body->>'$.successor.generation' AS generation FROM hosted_publication_candidate WHERE slot=1").bind().first(),
+        control.prepare("SELECT body,signature,candidate_sha256 FROM hosted_publication_candidate WHERE slot=1").bind().first(),
+        verifyPublicationRouting(config, vercelToken, candidate.active),
         verifyPublicationDeployment(cloud, candidate), verifyPublicationSourceSettlement(control, candidate),
         verifyPublicationSource(candidate, sql, control), verifyScopedWithdrawalReceipt(catalogue, control, candidate),
         verifyStagedWorker(cloud, candidate.successor, config), verifyStagedWorker(cloud, recovery, config),
       ]);
+      const previous = current && openHostedPublication(current, key).candidate;
       assert.ok(matchesPublicationPredecessor(fence, candidate) && visibility.pending === 0 &&
         visibility.epoch === candidate.successor.epoch && latest === recovery.workerVersion &&
-        (current?.generation === candidate.active.generation || current?.signature === opened.envelope.signature),
+        (previous?.successor.generation === candidate.active.generation || current?.signature === opened.envelope.signature ||
+          (previous && sameScopedWithdrawalWithNewRouting(previous, candidate))),
       "The current withdrawal fence, recovery upload or protected queue changed");
       assert.deepEqual([...visibility.denied].sort(), [...candidate.denied].sort());
       return enqueueHostedPublication({ ...opened, control, cloud, config,
         hold: createPublicationWriteBudget(control, quota), expectedPrevious: current.signature });
-    } finally { await sql.end({ timeout: 2 }); }
+    } finally {
+      key.fill(0);
+      if (sql) await sql.end({ timeout: 2 });
+    }
   }
   const hostedSchedule = mode === 'apply' &&
     env.GITHUB_WORKFLOW === 'Scheduled maintenance' && env.GITHUB_ACTOR_ID === env.CATALOGUE_EXTERNAL_CRON_ACTOR_ID;

@@ -3,7 +3,7 @@ import { createHash } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
 import { migrationDigest } from "./reconcile-current-data.mjs";
-import { readScopedWithdrawalReceipt, scopedWithdrawalEnvelope, verifyScopedWithdrawalReceipt } from "./scoped-withdrawal-publication.mjs";
+import { readScopedWithdrawalReceipt, sameScopedWithdrawalWithNewRouting, scopedWithdrawalEnvelope, verifyScopedWithdrawalReceipt } from "./scoped-withdrawal-publication.mjs";
 
 test("scoped withdrawal retains the incumbent data and verifies exact live identities and predecessor", async () => {
   using catalogue = new DatabaseSync(":memory:");
@@ -55,6 +55,15 @@ test("protected intake binds the exact six withdrawals and identical fallback as
     return scopedWithdrawalEnvelope(text, createHash("sha256").update(text).digest("hex"), key, when);
   };
   assert.deepEqual(open(body).recovery, recovery);
+  const routingVersion = "dpl_replacement";
+  const rebound = { ...body, from: 3900, source: { ...body.source, sealedAt: 3900 },
+    active: { ...active, routingVersion }, successor: { ...successor, routingVersion },
+    scopedWithdrawalRecovery: { ...recovery, routingVersion } };
+  assert.ok(sameScopedWithdrawalWithNewRouting(open(body).candidate, open(rebound).candidate));
+  assert.equal(sameScopedWithdrawalWithNewRouting(body, { ...rebound, until: 6000 }), false);
+  assert.equal(sameScopedWithdrawalWithNewRouting(body, { ...rebound, denied: [] }), false);
+  assert.equal(sameScopedWithdrawalWithNewRouting(body, { ...rebound, withdrawal: { ...body.withdrawal, receiptSha256: hex("0") } }), false);
+  assert.equal(sameScopedWithdrawalWithNewRouting(body, { ...rebound, scopedWithdrawalRecovery: { ...recovery, routingVersion, workerVersion: uuid(11) } }), false);
   assert.throws(() => open(body, 5000), /independently staged/);
   assert.throws(() => open({ ...body, scopedWithdrawalRecovery: { ...recovery, assetSha256: active.assetSha256 } }),
     /identical|denial-preserving/);
