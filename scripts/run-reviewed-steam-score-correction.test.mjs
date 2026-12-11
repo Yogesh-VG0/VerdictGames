@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { rebindSteamPublicationPair } from '../ops/catalogue/publication/steam-score-publication.mjs';
-import { localSteamBridgeFetch } from "./run-reviewed-steam-score-correction.mjs";
+import { localSteamBridgeFetch, steamMetadataBudget } from "./run-reviewed-steam-score-correction.mjs";
 import { createHash } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
 import { test } from 'node:test';
@@ -182,22 +182,44 @@ test('a live Steam publication predecessor still needs the exact acknowledged tr
   const active = { workerVersion: 'worker-a', generation: '3'.repeat(64), epoch: 1 };
   const cloud = { readDeployment: async () => active.workerVersion, readLedger: async () =>
     ({ generation: active.generation, manifestSha256: active.generation, epoch: active.epoch, pending: 0 }) };
-  const control = { prepare: sql => ({ bind: (...params) => ({ first: () => db.prepare(sql).get(...params) }) }) };
+  let boundedPages = 0;
+  const control = { prepare: (sql, limit) => ({ bind: (...params) => ({ first: () => {
+    if (sql.startsWith('WITH batch')) {
+      const plan = db.prepare('EXPLAIN QUERY PLAN ' + sql).all(...params);
+      assert.ok(plan.some(row => row.detail.includes('USING PRIMARY KEY (predecessor>?)')));
+      assert.equal(limit, 64);
+      boundedPages++;
+    }
+    return db.prepare(sql).get(...params);
+  } }) }) };
   const claim = db.prepare(`INSERT INTO hosted_publication_transition
     (predecessor,target,candidate_sha256,claim_utc) VALUES(?,?,?,?)`);
   const claimTime = new Date(now - 1000).toISOString();
+  for (let i = 0; i < 36; i++) claim.run(String(i).padStart(2, '0'), 'other-worker', 'old-candidate', claimTime);
   claim.run('worker-old', active.workerVersion, 'old-candidate', claimTime);
   await assert.rejects(verifySteamPublicationIncumbent(cloud, control, active), /acknowledged signed receipt/);
   db.prepare(`UPDATE hosted_publication_transition SET accepted_utc=?, receipt=? WHERE target=?`)
     .run(new Date(now).toISOString(), JSON.stringify({ outcome: 'reconciled',
       generation: active.generation, workerVersion: active.workerVersion }), active.workerVersion);
   await verifySteamPublicationIncumbent(cloud, control, active);
+  assert.equal(boundedPages, 4, 'Miss and match each require two bounded pages');
   claim.run(active.workerVersion, 'worker-b', 'new-candidate', claimTime);
   await assert.rejects(verifySteamPublicationIncumbent(cloud, control, active), /acknowledged signed receipt/);
   db.prepare(`INSERT INTO hosted_publication_transition_event
     (predecessor,claim_utc,target,candidate_sha256,event,observed_utc) VALUES(?,?,?,?,'recovered',?)`)
     .run(active.workerVersion, claimTime, 'worker-b', 'new-candidate', new Date(now).toISOString());
   await verifySteamPublicationIncumbent(cloud, control, active);
+});
+
+test('read-only Steam metadata has a pre-execution envelope and stops after uncertain metering', () => {
+  const usage = { observedAt: new Date().toISOString(), rowsRead: 100 };
+  assert.throws(() => steamMetadataBudget({ ...usage, observedAt: 'invalid' }), /budget unavailable/i);
+  assert.throws(() => steamMetadataBudget({ ...usage, rowsRead: 2_999_000 }), /budget unavailable/i);
+  const budget = steamMetadataBudget(usage);
+  assert.throws(() => budget.book(8193), /budget unavailable/i);
+  budget.book(64)(4);
+  assert.throws(() => budget.book(64)(undefined), /metering/i);
+  assert.throws(() => budget.book(1), /budget unavailable/i);
 });
 
 test('hosted direct Steam transport admits only the exact guarded maintenance endpoint', async () => {

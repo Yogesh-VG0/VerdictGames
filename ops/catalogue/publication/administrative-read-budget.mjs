@@ -43,10 +43,10 @@ export async function openAdministrativeReadBudget({ control, readUsage, limit, 
   const row = await control.prepare(`INSERT INTO publication_write_hold(utc_day,batch_sha256,held_rows)
     SELECT ?,?,? FROM (
       SELECT coalesce(sum(held_rows),0) AS previous,count(*) AS leases
-      FROM publication_write_hold WHERE utc_day=?
+      FROM (SELECT held_rows FROM publication_write_hold WHERE utc_day=? LIMIT ${maxDailyLeases})
     )
     WHERE leases < ? AND previous + ? <= ? AND previous + ? + ? <= ?
-    RETURNING held_rows`).bind(bucket, id, held, bucket, maxDailyLeases, held, adminReadDailyCap, held,
+    RETURNING held_rows`, maxDailyLeases + 8).bind(bucket, id, held, bucket, maxDailyLeases, held, adminReadDailyCap, held,
       usage.rowsRead, accountReadStop).first();
   if (row?.held_rows !== held) throw new D1ReadBudgetError();
 
@@ -81,7 +81,7 @@ export async function openAdministrativeReadBudget({ control, readUsage, limit, 
       // Include bounded lease accounting overhead in the retained charge.
       const charged = Math.min(held, used + 2 * maxDailyLeases + 2);
       await control.prepare(`UPDATE publication_write_hold SET held_rows=?
-        WHERE utc_day=? AND batch_sha256=? AND held_rows=?`).bind(charged, bucket, id, held).all();
+        WHERE utc_day=? AND batch_sha256=? AND held_rows=?`, 8).bind(charged, bucket, id, held).all();
     },
   };
 }

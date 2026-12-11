@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { D1ReadBudgetError, openAdministrativeReadBudget, steamActivationReadLimit,
+import { accountReadStop, D1ReadBudgetError, openAdministrativeReadBudget, steamActivationReadLimit,
   steamServingPreflightReadLimit } from '../ops/catalogue/publication/administrative-read-budget.mjs';
 import { createHash, timingSafeEqual } from 'node:crypto';
 import { pathToFileURL } from 'node:url';
@@ -12,7 +12,8 @@ import { rebindSteamPublicationPair, verifySteamPublicationIncumbent, verifyStea
 import { readScopedSteamIndexProof, scopedSteamIndexesMatch, scopedSteamIndexWriteCount, verifyScopedSteamPlanProjection } from '../ops/catalogue/publication/scoped-steam-indexes.mjs';
 import { enqueueHostedPublication } from '../ops/catalogue/publication/prepare-hosted-publication.mjs';
 import { readUploadedModule } from '../ops/catalogue/publication/hosted-static-provider.mjs';
-import { createPublicationWriteBudget, publicationDailyWriteCap } from '../ops/catalogue/publication/publication-write-budget.mjs';
+import { createPublicationWriteBudget, publicationDailyWriteCap, publicationHeldRows,
+  publicationWriteHoldReadLimit } from '../ops/catalogue/publication/publication-write-budget.mjs';
 import { reviewedSteamReservation } from './lib/guarded-catalogue-write.mjs';
 import { createGameMutationAdapter, createGuardedSourceMutations, createPostgresSourceMutationStore } from '../ops/catalogue/transactions/guarded-source-mutations.mjs';
 import { createSourceMutationWorker, restrictSourceMutationControls } from '../ops/catalogue/transactions/source-mutation-worker.mjs';
@@ -151,9 +152,12 @@ async function verifyHostedSteamWorkers(packages, config, env, { checkCapacity =
   const { accountId, visibilityDatabaseId } = config;
   assert.ok(readToken && accountId && (config.workerName === undefined || config.workerName === workerName) && visibilityDatabaseId &&
     config.sourceProjectRef === project, 'Protected Worker readback is unavailable');
+  phase = 'protected D1 account quota before scoped reads';
+  const usage = await readSteamAdministrativeQuota(config, readToken);
+  const readBudget = steamMetadataBudget(usage);
   const cloud = createScopedRenewalCloudflare({ accountId, workerName, visibilityDatabaseId,
-    workerReadToken: readToken, ledgerReadToken: readToken });
-  const control = createPublicationD1({ accountId, databaseId: visibilityDatabaseId, readToken });
+    workerReadToken: readToken, ledgerReadToken: readToken, readBudget });
+  const control = createPublicationD1({ accountId, databaseId: visibilityDatabaseId, readToken, readBudget, defaultReadRows: 64 });
   phase = 'exact incumbent and staged Worker metadata';
   const [latest] = await Promise.all([cloud.readLatestVersion(), verifySteamPublicationIncumbent(cloud, control, packages[0].active),
     ...packages.map(candidate => verifyStagedWorker(cloud, candidate.successor, config))]);
@@ -169,10 +173,8 @@ async function verifyHostedSteamWorkers(packages, config, env, { checkCapacity =
       assert.equal(template, candidate.plan.manifest.steamScoreCorrection.bundleSha256,
         'The immutable Worker differs from the inspected Steam package');
     }));
-    phase = 'protected D1 account quota before scoped reads';
-    const usage = await readPublicationQuota({ ...config, analyticsToken: readToken, billingToken: readToken });
     if (checkCapacity) {
-      const held = await control.prepare('SELECT coalesce(sum(held_rows),0) AS n FROM publication_write_hold WHERE utc_day=?')
+      const held = await control.prepare(publicationHeldRows, publicationWriteHoldReadLimit)
         .bind(usage.utcDay).first();
       assert.ok(Number.isSafeInteger(held?.n) && usage.rowsWritten + held.n + scopedSteamIndexWriteCount(proof.patch) + 5_000 < publicationDailyWriteCap,
         'The protected Steam release has insufficient account capacity');
@@ -185,6 +187,36 @@ async function verifyHostedSteamWorkers(packages, config, env, { checkCapacity =
     const token = await readVercelPublicationToken(config, env.CATALOGUE_PUBLISHER_VERCEL_CLIENT_SECRET);
     await verifyPublicationRouting(config, token, packages[0].active);
   }
+}
+
+async function readSteamAdministrativeQuota(config, readToken) {
+  const usage = await readPublicationQuota({ ...config, analyticsToken: readToken, billingToken: readToken })
+    .catch(() => { throw new D1ReadBudgetError('Fresh Steam administrative read capacity is unavailable'); });
+  if (usage.rowsRead >= accountReadStop) throw new D1ReadBudgetError();
+  return usage;
+}
+
+// Attestations use a read-only credential. Account headroom qualifies the
+// entire bounded envelope, and uncertain queries stop further requests.
+export function steamMetadataBudget(usage) {
+  const limit = 8192;
+  const deadline = Date.parse(usage.observedAt) + 120_000;
+  if (!Number.isFinite(deadline) || Date.now() >= deadline || usage.rowsRead + limit >= accountReadStop) {
+    throw new D1ReadBudgetError();
+  }
+  let remaining = limit;
+  return {
+    book(rows) {
+      if (Date.now() >= deadline || rows > remaining) throw new D1ReadBudgetError();
+      remaining -= rows;
+      return actual => {
+        if (!Number.isSafeInteger(actual) || actual < 0 || actual > rows) {
+          remaining = 0;
+          throw new D1ReadBudgetError('Incomplete Steam administrative read metering');
+        }
+      };
+    },
+  };
 }
 
 async function verifySteamServingReadback(config, env, proof) {
@@ -245,19 +277,27 @@ async function queueSettledSteam({ packages, envelope, id, config, env }) {
   assert.ok(config.workerName === undefined || config.workerName === workerName);
   const readToken = env.CATALOGUE_PUBLISHER_CF_READ_TOKEN?.trim();
   const writeToken = env.CATALOGUE_PUBLISHER_D1_WRITE_TOKEN?.trim();
-  const cloud = createScopedRenewalCloudflare({ accountId, workerName, visibilityDatabaseId,
-    workerReadToken: readToken, ledgerReadToken: readToken });
-  const control = createPublicationD1({ accountId, databaseId: visibilityDatabaseId, readToken, writeToken });
-  const [state, latest, current] = await Promise.all([
-    cloud.readLedger(), cloud.readLatestVersion(),
-    control.prepare("SELECT signature,body->>'$.successor.generation' AS generation FROM hosted_publication_candidate WHERE slot=1").bind().first(),
-    verifyStagedWorker(cloud, recovery, config), verifyPublicationSourceSettlement(control, candidate),
-  ]);
-  assert.ok(matchesPublicationPredecessor(state, candidate) && latest === recovery.workerVersion &&
-    (current?.generation === candidate.active.generation || current?.signature === envelope.signature),
-    'The settled Steam fence, recovery or incumbent queue changed');
-  const hold = createPublicationWriteBudget(control, () => readPublicationQuota({ ...config, analyticsToken: readToken, billingToken: readToken }));
-  return enqueueHostedPublication({ candidate, envelope, id, config, cloud, control, hold, expectedPrevious: current.signature });
+  const accounting = createPublicationD1({ accountId, databaseId: visibilityDatabaseId, readToken, writeToken });
+  const readUsage = () => readSteamAdministrativeQuota(config, readToken);
+  const readBudget = await openAdministrativeReadBudget({ control: accounting, readUsage, limit: 65_536 });
+  try {
+    const cloud = createScopedRenewalCloudflare({ accountId, workerName, visibilityDatabaseId,
+      workerReadToken: readToken, ledgerReadToken: readToken, readBudget });
+    const control = createPublicationD1({ accountId, databaseId: visibilityDatabaseId, readToken, writeToken,
+      readBudget, defaultReadRows: 4_096 });
+    const [state, latest, current] = await Promise.all([
+      cloud.readLedger(), cloud.readLatestVersion(),
+      control.prepare("SELECT signature,body->>'$.successor.generation' AS generation FROM hosted_publication_candidate WHERE slot=1").bind().first(),
+      verifyStagedWorker(cloud, recovery, config), verifyPublicationSourceSettlement(control, candidate),
+    ]);
+    assert.ok(matchesPublicationPredecessor(state, candidate) && latest === recovery.workerVersion &&
+      (current?.generation === candidate.active.generation || current?.signature === envelope.signature),
+      'The settled Steam fence, recovery or incumbent queue changed');
+    const hold = createPublicationWriteBudget(control, readUsage);
+    return await enqueueHostedPublication({ candidate, envelope, id, config, cloud, control, hold, expectedPrevious: current.signature });
+  } finally {
+    await readBudget.close();
+  }
 }
 
 export function localSteamBridgeFetch(origin, worker, environment) {
@@ -289,8 +329,13 @@ async function sourceBridgeTransport(env, config, postgres, request, window, ind
   const sql = postgres(address.href, { max: 1, prepare: false, connect_timeout: 4, idle_timeout: 2,
     ssl: { rejectUnauthorized: true, ca: env.CATALOGUE_PUBLISHER_SOURCE_CA },
     connection: { application_name: 'verdict-reviewed-steam-bridge' } });
+  let readBudget;
   try {
-    const db = createPublicationD1({ accountId, databaseId: visibilityDatabaseId, readToken, writeToken });
+    const accounting = createPublicationD1({ accountId, databaseId: visibilityDatabaseId, readToken, writeToken });
+    const readUsage = () => readSteamAdministrativeQuota(config, readToken);
+    readBudget = await openAdministrativeReadBudget({ control: accounting, readUsage, limit: 65_536 });
+    const db = createPublicationD1({ accountId, databaseId: visibilityDatabaseId, readToken, writeToken,
+      readBudget, defaultReadRows: 4_096 });
     const source = createPostgresSourceMutationStore(sql);
     assert.ok(await source.hasScopedSteamScoreControls() && await source.verifyAutomation(actorId) === actorId,
       'The scoped source controls or maintenance actor are inactive');
@@ -301,16 +346,16 @@ async function sourceBridgeTransport(env, config, postgres, request, window, ind
     assert.ok(permit?.batchSha256 === batchSha256 && permit.rows === 121 && Date.now() < permit.deadline,
       'The scoped source reservation is outside the protected D1 budget');
     const cloud = createScopedRenewalCloudflare({ accountId, workerName, visibilityDatabaseId,
-      workerReadToken: readToken, ledgerReadToken: readToken });
+      workerReadToken: readToken, ledgerReadToken: readToken, readBudget });
     await verifySteamPublicationIncumbent(cloud, db, incumbent);
     const coordinator = createGuardedSourceMutations({ db, source, authorize: context => context.actorId });
     const controls = restrictSourceMutationControls(createGameMutationAdapter(coordinator), coordinator, source, approval);
     const worker = createSourceMutationWorker({ ...controls, verifyAdmin: source.verifyAdmin, verifyAutomation: source.verifyAutomation });
-    return { sql, fetchRequest: localSteamBridgeFetch(origin, worker, {
+    return { sql, readBudget, fetchRequest: localSteamBridgeFetch(origin, worker, {
       SOURCE_MUTATION_ORIGIN: origin, SOURCE_MUTATION_MAINTENANCE_ACTOR: actorId, SOURCE_MUTATION_MAINTENANCE_PROOF: proof,
     }) };
   } catch (error) {
-    await sql.end({ timeout: 2 });
+    await Promise.all([sql.end({ timeout: 2 }), readBudget?.close()]);
     throw error;
   }
 }
@@ -429,9 +474,13 @@ async function main(env) {
       && JSON.stringify(receipt.games.map(game => game.id).sort()) === JSON.stringify(request.ids),
     'The protected source receipt differs from the approved Steam batch');
     console.log(JSON.stringify({ outcome: 'source-committed', planSha256: request.planSha256, applied: receipt.games.length }));
+    if (bridge) {
+      await bridge.readBudget.close();
+      bridge.readBudget = undefined;
+    }
     if (scopedIndexProof) console.log(JSON.stringify(await queue()));
   } finally {
-    await Promise.all([sql.end({ timeout: 3 }), bridge?.sql.end({ timeout: 3 })]);
+    await Promise.all([sql.end({ timeout: 3 }), bridge?.sql.end({ timeout: 3 }), bridge?.readBudget?.close()]);
   }
 }
 

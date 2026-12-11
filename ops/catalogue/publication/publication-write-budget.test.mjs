@@ -36,6 +36,14 @@ test("the former Search and Browse reservation does not block measured batches",
   assert.equal(await budget(request("c", 1)), null);
 });
 
+test("daily hold accounting refuses a truncated indexed bucket", async t => {
+  const { budget, db } = fixture(t, { rowsWritten: 0 });
+  const insert = db.prepare("INSERT INTO publication_write_hold VALUES (?,?,?)");
+  for (let i = 0; i < 4097; i++) insert.run(fresh.utcDay, i.toString(16).padStart(64, "0"), 2);
+  assert.equal(await budget(request("e", 1)), null);
+  assert.equal(db.prepare("SELECT COUNT(*) AS n FROM publication_write_hold").get().n, 4097);
+});
+
 test("stale, missing, partial and previous-day quota evidence cannot admit writes", async t => {
   const cases = [
     [{ observedAt: null }, start],

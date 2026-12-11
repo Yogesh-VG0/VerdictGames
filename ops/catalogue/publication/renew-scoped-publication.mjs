@@ -3,11 +3,13 @@ import assert from "node:assert/strict";
 const sha = /^[a-f0-9]{64}$/;
 const uuid = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
 const minute = 60_000;
+// One primary-key row, one certificate lookup and two pending-only indexes.
+const ledgerReadEnvelope = 64;
 export const recurringRenewalLeadMs = 150 * minute;
 const digestFields = ["generation", "assetSha256", "sitemapSha256", "projectionSha256", "sourceControlsSha256"];
 
 export function createScopedRenewalCloudflare({ accountId, workerName, visibilityDatabaseId,
-  workerToken, workerReadToken = workerToken, ledgerReadToken, send = fetch, now = Date.now }) {
+  workerToken, workerReadToken = workerToken, ledgerReadToken, readBudget, send = fetch, now = Date.now }) {
   assert.ok(/^[a-f0-9]{32}$/.test(accountId ?? "") && /^[a-z0-9-]{1,63}$/.test(workerName ?? "") &&
     uuid.test(visibilityDatabaseId ?? "") && workerReadToken && ledgerReadToken,
   "Incomplete Cloudflare renewal configuration");
@@ -50,6 +52,7 @@ export function createScopedRenewalCloudflare({ accountId, workerName, visibilit
       });
     },
     async readLedger() {
+      const settleRead = readBudget?.book(ledgerReadEnvelope);
       const result = await request(`/d1/database/${visibilityDatabaseId}/query`, ledgerReadToken, { sql: `
         SELECT state.epoch, state.active_generation AS generation, cert.manifest_sha256 AS manifestSha256,
           EXISTS(SELECT 1 FROM visibility_command WHERE source_revision IS NULL) +
@@ -59,6 +62,7 @@ export function createScopedRenewalCloudflare({ accountId, workerName, visibilit
       const readback = result?.[0];
       assert.ok(result?.length === 1 && readback?.success === true && readback.meta?.rows_written === 0 &&
         readback.results?.length === 1, "No complete read-only visibility receipt");
+      settleRead?.(readback.meta.rows_read);
       return { ...readback.results[0], checkedAt: now() };
     },
     async readVersion(version) {

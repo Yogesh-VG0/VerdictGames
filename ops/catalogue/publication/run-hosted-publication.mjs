@@ -215,7 +215,7 @@ async function run(env, allowPreparation = true, readBudget) {
     const input = JSON.parse(env.CATALOGUE_PUBLISHER_STAGED_RELEASE);
     assert.deepEqual(Object.keys(input).sort(), ['epoch', 'generation', 'schemaSha256']);
     const cloud = createScopedRenewalCloudflare({ accountId, workerName, visibilityDatabaseId,
-      workerReadToken: readToken, ledgerReadToken: readToken });
+      workerReadToken: readToken, ledgerReadToken: readToken, readBudget });
     const live = await cloud.readLedger();
     assert.ok(live.epoch === input.epoch && live.generation === input.generation &&
       live.manifestSha256 === input.generation && live.pending === 0,
@@ -248,7 +248,7 @@ async function run(env, allowPreparation = true, readBudget) {
   }
   const cloud = createScopedRenewalCloudflare({ accountId, workerName, visibilityDatabaseId,
     workerToken: mode === "apply" ? env.CATALOGUE_PUBLISHER_WORKER_WRITE_TOKEN?.trim() : undefined, workerReadToken: readToken,
-    ledgerReadToken: readToken });
+    ledgerReadToken: readToken, readBudget });
   if (mode === "queue-scoped-withdrawal") {
     phase = "verify and queue the settled scoped withdrawal";
     assert.ok(env.GITHUB_ACTOR_ID === '175027490' && env.GITHUB_EVENT_NAME === 'workflow_dispatch',
