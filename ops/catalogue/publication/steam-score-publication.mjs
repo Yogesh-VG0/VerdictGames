@@ -89,3 +89,20 @@ export function deriveSteamRecoveryInput(input, successor) {
       expectedActive: successor.successor.generation },
   };
 }
+
+/** Reissue unchanged immutable packages for a new recovery and route window. */
+export function rebindSteamPublicationPair(successor, recovery, { routingVersion, from, until }) {
+  verifySteamRecoveryPair(successor, recovery);
+  assert.ok(/^dpl_[A-Za-z0-9]{6,}$/.test(routingVersion ?? '') &&
+    Number.isSafeInteger(from) && from > Math.max(successor.from, recovery.from) &&
+    Number.isSafeInteger(until) && until > from && until - from <= 86_400_000 &&
+    until < Math.min(successor.successor.expiresAt, recovery.successor.expiresAt),
+  'The renewed Steam source and publication window is invalid');
+  const bind = candidate => ({ ...candidate, from, until,
+    active: { ...candidate.active, routingVersion },
+    successor: { ...candidate.successor, routingVersion },
+  });
+  const result = [bind(successor), bind(recovery)];
+  verifySteamRecoveryPair(...result);
+  return result;
+}
