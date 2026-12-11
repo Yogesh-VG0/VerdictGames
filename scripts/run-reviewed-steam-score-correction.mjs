@@ -6,7 +6,7 @@ import { matchesPublicationPredecessor, openHostedPublication, publicationSignat
 import { createPublicationD1, readPublicationQuota, readVercelPublicationToken, verifyPublicationRouting, verifyStagedWorker } from '../ops/catalogue/publication/hosted-publication-adapters.mjs';
 import { createScopedRenewalCloudflare } from '../ops/catalogue/publication/renew-scoped-publication.mjs';
 import { migrationDigest } from '../ops/catalogue/publication/reconcile-current-data.mjs';
-import { verifySteamPublicationIncumbent, verifySteamRecoveryPair } from '../ops/catalogue/publication/steam-score-publication.mjs';
+import { rebindSteamPublicationPair, verifySteamPublicationIncumbent, verifySteamRecoveryPair } from '../ops/catalogue/publication/steam-score-publication.mjs';
 import { readScopedSteamIndexProof, scopedSteamIndexesMatch, scopedSteamIndexWriteCount, verifyScopedSteamPlanProjection } from '../ops/catalogue/publication/scoped-steam-indexes.mjs';
 import { enqueueHostedPublication } from '../ops/catalogue/publication/prepare-hosted-publication.mjs';
 import { readUploadedModule } from '../ops/catalogue/publication/hosted-static-provider.mjs';
@@ -105,8 +105,25 @@ export function verifyReviewedSteamPackages(request, evidence, key, now = Date.n
 export function attestStagedSteamPackages(mode, input, expectedDigest, ids, key, now = Date.now()) {
   assert.ok(typeof input === 'string' && Buffer.byteLength(input) <= 45_000 &&
     createHash('sha256').update(input).digest('hex') === expectedDigest, 'The exact private staged package intake is required');
-  const { backup, successor, recovery } = JSON.parse(input);
+  const { backup, successor, recovery, rebind } = JSON.parse(input);
   const proof = body => ({ body, signature: publicationSignature(body, key) });
+  if (mode === 'reattest-packages') {
+    const previous = [openHostedPublication(successor, key).candidate, openHostedPublication(recovery, key).candidate];
+    assert.ok(readScopedSteamIndexProof(previous[0]) && readScopedSteamIndexProof(previous[1]),
+      'Only the previously attested scoped Steam package can be reissued');
+    const receipt = JSON.parse(backup.body);
+    verifySignedSteamBackup(backup, receipt.archiveSha256, key, now);
+    assert.ok(rebind?.until <= Date.parse(receipt.recoveryPoint) + 86_400_000 && rebind.until > now,
+      'The new Steam window must be covered by current verified recovery');
+    const [forward, fallback] = rebindSteamPublicationPair(...previous, rebind);
+    const joined = { successor: proof(JSON.stringify(forward)), recovery: proof(JSON.stringify(fallback)) };
+    const request = { ids, planSha256: forward.plan.manifest.steamScoreCorrection.planSha256, backupSha256: receipt.archiveSha256,
+      successorSha256: migrationDigest(forward), recoverySha256: migrationDigest(fallback) };
+    const packages = verifyReviewedSteamPackages(request, { backup, ...joined }, key, now);
+    return { packages, outcome: 'reviewed-steam-packages-reattested', intakeSha256: expectedDigest,
+      successorSha256: request.successorSha256, recoverySha256: request.recoverySha256,
+      successorSignature: joined.successor.signature, recoverySignature: joined.recovery.signature };
+  }
   const successorProof = mode === 'attest-successor' ? proof(successor) : successor;
   const first = JSON.parse(successorProof.body);
   const request = { ids, planSha256: first.plan?.manifest?.steamScoreCorrection?.planSha256,
@@ -276,7 +293,7 @@ async function sourceBridgeTransport(env, config, postgres, request, window, ind
 }
 
 async function main(env) {
-  if (['attest-successor', 'attest-packages'].includes(env.STEAM_CORRECTION_MODE)) {
+  if (['attest-successor', 'attest-packages', 'reattest-packages'].includes(env.STEAM_CORRECTION_MODE)) {
     const { ids } = readReviewedSteamRequest({ ...env, STEAM_CORRECTION_MODE: 'plan' });
     phase = 'protected plan login and pinned endpoint';
     const { address, config } = readSteamSourceConnection(env, 'plan');

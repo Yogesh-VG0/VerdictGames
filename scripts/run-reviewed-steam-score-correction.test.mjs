@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { rebindSteamPublicationPair } from '../ops/catalogue/publication/steam-score-publication.mjs';
 import { localSteamBridgeFetch } from "./run-reviewed-steam-score-correction.mjs";
 import { createHash } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
@@ -97,6 +98,19 @@ test('apply requires independently signed recovery evidence and both exact publi
   };
   const successor = packet('successor', active, next);
   const recovery = packet('recovery', successor.successor, fallback);
+  const window = { routingVersion: 'dpl_replacement', from: now + 60_000, until: now + 900_000 };
+  const [rebound, reboundRecovery] = rebindSteamPublicationPair(successor, recovery, window);
+  assert.equal(rebound.from, window.from);
+  assert.equal(reboundRecovery.until, window.until);
+  assert.equal(rebound.successor.workerVersion, successor.successor.workerVersion);
+  assert.equal(reboundRecovery.successor.workerVersion, recovery.successor.workerVersion);
+  assert.equal(rebound.successor.routingVersion, window.routingVersion);
+  assert.deepEqual(rebound.plan, successor.plan);
+  assert.deepEqual(reboundRecovery.plan, recovery.plan);
+  assert.deepEqual(reboundRecovery.active, rebound.successor);
+  assert.throws(() => rebindSteamPublicationPair(successor, recovery, { ...window, from: successor.from }), /window is invalid/);
+  assert.throws(() => rebindSteamPublicationPair(successor, recovery, { ...window, until: successor.successor.expiresAt }), /window is invalid/);
+
   const backup = { kind: 'verdict-recovery-verified-v1', project: valid.sourceProject, archiveSha256: valid.backupSha256,
     downloadedSha256: valid.backupSha256, driveFileId: 'fixtureDriveId', restoreSha256: '2'.repeat(64),
     recoveryPoint: '2026-12-07T23:00:00Z', restoredAt: '2026-12-07T23:20:00Z', downloadedAt: '2026-12-07T23:40:00Z' };
