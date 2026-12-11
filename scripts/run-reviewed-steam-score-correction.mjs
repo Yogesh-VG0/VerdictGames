@@ -12,7 +12,8 @@ import { rebindSteamPublicationPair, verifySteamPublicationIncumbent, verifyStea
 import { readScopedSteamIndexProof, scopedSteamIndexesMatch, scopedSteamIndexWriteCount, verifyScopedSteamPlanProjection } from '../ops/catalogue/publication/scoped-steam-indexes.mjs';
 import { enqueueHostedPublication } from '../ops/catalogue/publication/prepare-hosted-publication.mjs';
 import { readUploadedModule } from '../ops/catalogue/publication/hosted-static-provider.mjs';
-import { createPublicationWriteBudget, publicationDailyWriteCap } from '../ops/catalogue/publication/publication-write-budget.mjs';
+import { createPublicationWriteBudget, publicationDailyWriteCap, publicationHeldRows,
+  publicationWriteHoldReadLimit } from '../ops/catalogue/publication/publication-write-budget.mjs';
 import { reviewedSteamReservation } from './lib/guarded-catalogue-write.mjs';
 import { createGameMutationAdapter, createGuardedSourceMutations, createPostgresSourceMutationStore } from '../ops/catalogue/transactions/guarded-source-mutations.mjs';
 import { createSourceMutationWorker, restrictSourceMutationControls } from '../ops/catalogue/transactions/source-mutation-worker.mjs';
@@ -173,8 +174,7 @@ async function verifyHostedSteamWorkers(packages, config, env, { checkCapacity =
         'The immutable Worker differs from the inspected Steam package');
     }));
     if (checkCapacity) {
-      const held = await control.prepare(`SELECT CASE WHEN count(*) < 4097 THEN coalesce(sum(held_rows),0) END AS n
-        FROM (SELECT held_rows FROM publication_write_hold WHERE utc_day=? LIMIT 4097)`, 4200)
+      const held = await control.prepare(publicationHeldRows, publicationWriteHoldReadLimit)
         .bind(usage.utcDay).first();
       assert.ok(Number.isSafeInteger(held?.n) && usage.rowsWritten + held.n + scopedSteamIndexWriteCount(proof.patch) + 5_000 < publicationDailyWriteCap,
         'The protected Steam release has insufficient account capacity');
