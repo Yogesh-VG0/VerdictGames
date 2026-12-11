@@ -7,7 +7,7 @@ import { motion } from "framer-motion";
 import Link from "next/link";
 import { compareGames, searchGames, getGameBySlug } from "@/lib/api";
 import { cn } from "@/lib/utils";
-import { displaySteamReviewEvidence } from '@/lib/utils/scoring';
+import { displaySteamReviewEvidence, verdictConfidencePercent } from '@/lib/utils/scoring';
 import { formatReleaseTiming, resolveReleaseTiming } from "@/lib/utils/release-timing";
 import { PlatformMarks } from "@/components/ui/PlatformIcon";
 import ScoreRing from "@/components/ui/ScoreRing";
@@ -42,12 +42,12 @@ function CompareSteamEvidence({ evidence }: { evidence: ReturnType<typeof displa
 }
 
 function Confidence({ game }: { game: Game }) {
-  const value = game.confidence;
-  if (game.isProvisional || game.score <= 0 || value == null || !Number.isFinite(value) || value < 0 || value > 1) return <>—</>;
+  const percent = verdictConfidencePercent(game);
+  if (percent == null) return <>—</>;
   return (
     <>
-      <span className="tabular-nums">{Math.round(value * 100)}%</span>
-      {value < 0.3 && <span className="block text-xs font-normal text-secondary">Limited evidence</span>}
+      <span className="tabular-nums">{percent}%</span>
+      {(game.confidence ?? 0) < 0.3 && <span className="block text-xs font-normal text-secondary">Limited evidence</span>}
     </>
   );
 }

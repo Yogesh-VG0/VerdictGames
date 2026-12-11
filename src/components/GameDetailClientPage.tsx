@@ -23,7 +23,7 @@ import SteamObservationTime from "@/components/SteamObservationTime";
 import type { SteamNewsArticle, SteamAchievementItem } from "@/lib/api";
 import type { Game, PaginatedResponse, Review } from "@/lib/types";
 import { formatDate, scoreColor, cn, formatPrice, scoreGlowClass, formatTimeAgo } from "@/lib/utils";
-import { displaySteamReviewEvidence } from '@/lib/utils/scoring';
+import { displaySteamReviewEvidence, verdictConfidencePercent } from '@/lib/utils/scoring';
 import PlatformIcon from "@/components/ui/PlatformIcon";
 import HeroImage from "@/components/ui/HeroImage";
 import SafeImage from "@/components/ui/SafeImage";
@@ -522,6 +522,7 @@ export default function GameDetailClientPage({
   const developerHref = developerSlug ? `/developers/${encodeURIComponent(developerSlug)}` : null;
   const observedPlayerCount = Number.isFinite(Date.parse(game.playersUpdatedAt ?? '')) ? game.currentPlayers : undefined;
   const steamReviewSummary = game.steamReviewSummary;
+  const reviewConfidence = verdictConfidencePercent(game);
   const steamEvidence = displaySteamReviewEvidence(game);
   const steamReviewCount = steamEvidence?.count ?? 0;
   const steamRatingLabel = steamEvidence?.label;
@@ -770,16 +771,13 @@ export default function GameDetailClientPage({
                       </div>
                     </div>
                     <ScoreChips game={game} variant="full" className="justify-center" />
-                    <p className="text-[9px] text-tertiary text-center flex items-center justify-center gap-1">
+                    <p className="text-xs text-secondary text-center">
+                      <span className="block font-medium text-foreground">
+                        {reviewConfidence != null ? `Review confidence ${reviewConfidence}%` : "Review confidence unavailable"}
+                      </span>
                       {game.confidence != null && game.confidence < 0.3
                         ? "Limited rating evidence. Verdict labels are capped until confidence improves."
-                        : "Verdict adjusts available ratings for review confidence. Provider scores are shown separately."}
-                      <span
-                        className="inline-flex items-center justify-center w-3.5 h-3.5 rounded-full bg-surface-2 border border-border text-tertiary hover:text-accent hover:border-accent/30 cursor-help transition-colors"
-                        title="A Verdict score can differ from an IGDB critic average or a Steam review percentage. It combines available evidence with confidence in the amount of rating data; the provider values remain visible above."
-                      >
-                        ?
-                      </span>
+                        : "Confidence reflects the volume and source coverage of available ratings."}
                     </p>
                   </div>
                 </div>
