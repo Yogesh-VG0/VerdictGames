@@ -550,7 +550,7 @@ async function fetchRelatedGameTarget(slug: string): Promise<RelatedGameTarget |
     const signal = AbortSignal.timeout(2_200);
     const overall = currentHomepageSignal();
     const { data, error } = await getPublicSupabase().from("games")
-      .select("id,slug,title,genres,tags,platforms,developer,publisher,franchise,release_date,description,steam_app_id")
+      .select("id,slug,title,genres,tags,platforms,developer,publisher,franchise,release_date,description,steam_app_id,is_adult")
       .eq("slug", slug).abortSignal(homepageSignal(signal)).maybeSingle()
       .then(result => result, error => { throw relatedDatabaseError(error, signal, overall); });
     if (error) throw relatedDatabaseError(error, signal, overall);
@@ -580,7 +580,7 @@ async function fetchRelatedGameTarget(slug: string): Promise<RelatedGameTarget |
 const coalesceRelatedTarget = createRelatedReadCoalescer<RelatedGameTarget | null>();
 const readCachedRelatedTarget = unstable_cache(
   (target: string) => coalesceRelatedTarget(target, () => fetchRelatedGameTarget(target)),
-  ["related-target-v2"],
+  ["related-target-v3"],
   { revalidate: 300 },
 );
 
