@@ -3,7 +3,6 @@
 import { useState, useEffect, Suspense } from "react";
 import { useSearchParams, useRouter } from "next/navigation";
 import { useQuery } from "@tanstack/react-query";
-import { motion } from "framer-motion";
 import Link from "next/link";
 import { compareGames, searchGames, getGameBySlug } from "@/lib/api";
 import { cn } from "@/lib/utils";
@@ -15,6 +14,7 @@ import VerdictBadge from "@/components/ui/VerdictBadge";
 import PixelBadge from "@/components/ui/PixelBadge";
 import FadeInSection from "@/components/FadeInSection";
 import SafeImage from "@/components/ui/SafeImage";
+import { OrientedCardImage } from "@/components/CatalogueCardArtwork";
 import { Skeleton } from "@/components/ui/Skeleton";
 import type { Game } from "@/lib/types";
 import { Swords, Gamepad2 } from "lucide-react";
@@ -73,18 +73,18 @@ function CompareCell({ label, v1, v2, higher = "none" }: {
   higher?: "left" | "right" | "none";
 }) {
   return (
-    <div className="grid grid-cols-3 gap-2 py-3 border-b border-border last:border-0 items-center">
+    <div className="grid grid-cols-2 gap-2 py-3 border-b border-border last:border-0 items-center sm:grid-cols-3">
+      <div className="col-span-2 text-center text-xs font-semibold text-secondary sm:col-span-1 sm:col-start-2 sm:row-start-1">
+        {label}
+      </div>
       <div className={cn(
-        "text-sm font-medium text-right pr-2",
+        "min-w-0 break-words text-center text-sm font-medium sm:col-start-1 sm:row-start-1 sm:pr-2 sm:text-right",
         higher === "left" ? "text-accent" : "text-foreground"
       )}>
         {v1}
       </div>
-      <div className="text-center text-xs text-tertiary uppercase tracking-wider font-bold">
-        {label}
-      </div>
       <div className={cn(
-        "text-sm font-medium pl-2",
+        "min-w-0 break-words text-center text-sm font-medium sm:col-start-3 sm:row-start-1 sm:pl-2 sm:text-left",
         higher === "right" ? "text-accent" : "text-foreground"
       )}>
         {v2}
@@ -203,10 +203,10 @@ function scoreHigher(a?: number, b?: number): "left" | "right" | "none" {
 
 function GameHeader({ game }: { game: Game }) {
   return (
-    <Link href={`/game/${game.slug}`} className="flex flex-col items-center gap-3 group">
-      <div className="relative w-24 h-32 sm:w-28 sm:h-36 rounded-xl overflow-hidden border border-border group-hover:border-accent/40 transition-colors bg-surface-2">
+    <Link href={`/game/${game.slug}`} prefetch={false} className="group flex min-w-0 flex-col items-center gap-3">
+      <div className="relative aspect-[3/4] w-24 rounded-xl overflow-hidden border border-border group-hover:border-accent/40 transition-colors bg-surface-2 sm:w-28">
         {game.coverImage ? (
-          <SafeImage src={game.coverImage} alt={game.title} fill sizes="112px" className="object-cover" />
+          <OrientedCardImage image={game.coverImage} layout="portrait" sizes="(min-width: 640px) 112px, 96px" />
         ) : (
           <div className="w-full h-full flex items-center justify-center text-tertiary"><Gamepad2 className="w-6 h-6" /></div>
         )}
@@ -292,49 +292,19 @@ function CompareContent() {
       )}
 
       {game1 && game2 && (
-        <motion.div
-          initial={false}
-          animate={{ opacity: 1, y: 0 }}
-          transition={{ duration: 0.4 }}
-          className="space-y-6"
-        >
-          {/* Headers */}
-          <div className="grid grid-cols-3 gap-4 items-end">
-            <div className="flex justify-center"><GameHeader game={game1} /></div>
-            <div className="text-center text-2xl font-bold text-tertiary pb-3">VS</div>
-            <div className="flex justify-center"><GameHeader game={game2} /></div>
-          </div>
-
-          {/* Score rings */}
-          <div className="grid grid-cols-3 gap-4 items-center">
-            <div className="flex justify-center">
-              <div className="flex flex-col items-center gap-1 text-center">
-                <ScoreRing score={game1.score} size={64} strokeWidth={4} />
-                {game1.score > 0 && (game1.confidence ?? 0) < 0.3 && <span className="text-xs text-secondary">Limited rating evidence</span>}
-              </div>
-            </div>
-            <div className="text-center text-xs text-tertiary uppercase tracking-wider font-bold">
-              Verdict Score
-            </div>
-            <div className="flex justify-center">
-              <div className="flex flex-col items-center gap-1 text-center">
-                <ScoreRing score={game2.score} size={64} strokeWidth={4} />
-                {game2.score > 0 && (game2.confidence ?? 0) < 0.3 && <span className="text-xs text-secondary">Limited rating evidence</span>}
-              </div>
-            </div>
-          </div>
-
-          {/* Verdict badges */}
-          <div className="grid grid-cols-3 gap-4 items-center">
-            <div className="flex justify-center">
-              <VerdictBadge label={game1.verdictLabel} />
-            </div>
-            <div className="text-center text-xs text-tertiary uppercase tracking-wider font-bold">
-              Verdict
-            </div>
-            <div className="flex justify-center">
-              <VerdictBadge label={game2.verdictLabel} />
-            </div>
+        <div className="space-y-6">
+          <div className="grid grid-cols-2 items-stretch gap-3 sm:gap-6">
+            {[game1, game2].map((game, side) => (
+              <section key={side} aria-label={`Verdict for ${game.title}`}
+                className="grid min-w-0 grid-rows-[1fr_auto] justify-items-center gap-4 rounded-xl border border-border bg-surface p-3 text-center sm:p-5">
+                <GameHeader game={game} />
+                <div className="flex flex-col items-center gap-1.5">
+                  <ScoreRing score={game.score} size={64} strokeWidth={4} />
+                  <VerdictBadge label={game.verdictLabel} />
+                  {game.score > 0 && (game.confidence ?? 0) < 0.3 && <span className="text-xs text-secondary">Limited rating evidence</span>}
+                </div>
+              </section>
+            ))}
           </div>
 
           {/* Detail comparison table */}
@@ -348,6 +318,7 @@ function CompareContent() {
               v1={game1.developer || "—"}
               v2={game2.developer || "—"}
             />
+            <CompareCell label="Publisher" v1={game1.publisher || "—"} v2={game2.publisher || "—"} />
             <CompareCell
               label="Release"
               v1={compareRelease(game1)}
@@ -413,7 +384,7 @@ function CompareContent() {
               />
             )}
           </div>
-        </motion.div>
+        </div>
       )}
 
       {!slug1 && !slug2 && (

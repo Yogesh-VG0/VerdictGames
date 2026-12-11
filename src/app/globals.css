@@ -418,12 +418,22 @@ button, a, summary { -webkit-tap-highlight-color: transparent; }
   -webkit-background-clip: text;
   background-clip: text;
 }
+.light [data-slot="gradient-text"] > span {
+  filter: brightness(0.53) saturate(1.12);
+}
+@media (forced-colors: active) {
+  [data-slot="gradient-text"] > span {
+    color: CanvasText;
+    background: none !important;
+    filter: none;
+  }
+}
 
 /* ═══════════════════════════════════════════════════
    Premium Visual Effects
    ═══════════════════════════════════════════════════ */
 
-/* Animated gradient border */
+/* Gradient border */
 .gradient-border {
   position: relative;
   background: var(--vg-surface);
@@ -436,13 +446,7 @@ button, a, summary { -webkit-tap-highlight-color: transparent; }
   border-radius: 17px;
   background: linear-gradient(135deg, var(--vg-accent), var(--vg-pixel-cyan), var(--vg-accent));
   background-size: 200% 200%;
-  animation: gradient-shift 4s ease infinite;
   z-index: -1;
-}
-
-@keyframes gradient-shift {
-  0%, 100% { background-position: 0% 50%; }
-  50% { background-position: 100% 50%; }
 }
 
 /* Score glow effect — subtle, not distracting */
@@ -647,23 +651,6 @@ button, a, summary { -webkit-tap-highlight-color: transparent; }
 /* ═══════════════════════════════════════════════════
    Enhanced Micro-Interactions
    ═══════════════════════════════════════════════════ */
-
-/* Smooth page transitions */
-@keyframes page-enter {
-  from {
-    opacity: 0;
-    transform: translateY(8px);
-  }
-  to {
-    opacity: 1;
-    transform: translateY(0);
-  }
-}
-
-.page-enter {
-  /* Primary content is available immediately, including before hydration. */
-  animation: none;
-}
 
 /* Ripple effect for buttons */
 @keyframes ripple {

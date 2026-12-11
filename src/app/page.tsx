@@ -1,5 +1,5 @@
 import type { Metadata } from "next";
-import { Flame, Trophy } from "lucide-react";
+import { CalendarDays, Flame, Scale, Trophy } from "lucide-react";
 import HeroCarousel from "@/components/HeroCarousel";
 import FadeInSection from "@/components/FadeInSection";
 import GameCard from "@/components/GameCard";
@@ -61,7 +61,7 @@ export default async function HomePage() {
   const { data: homepage } = homepageResult;
   const mostAnticipatedGames = anticipatedResult.data;
   const degraded = homepageResult.degraded;
-  const featured = homepage.hero.filter((game) => game.headerImage);
+  const featured = homepage.hero;
   const { items: trendingGames } = getHomepagePopularityForDisplay(homepage.trending);
   const hasTrendingGames = trendingGames.length > 0;
   const hasMostAnticipatedGames = mostAnticipatedGames.length > 0;
@@ -81,10 +81,15 @@ export default async function HomePage() {
       {/* ── 1. Hero Carousel ── */}
       <section className="relative">
         <div className="absolute inset-0 hero-spotlight pointer-events-none" />
-        <FadeInSection>
-          {featured.length > 0 ? <HeroCarousel games={featured.map(toSpotlightGame)} interval={7000} /> : null}
-        </FadeInSection>
+        {featured.length > 0 ? <HeroCarousel games={featured.map(toSpotlightGame)} interval={7000} /> : null}
       </section>
+      <nav aria-label="Catalogue shortcuts" className="mx-auto flex max-w-[1400px] flex-wrap gap-2 px-4 pt-4">
+        {([{ href: '/calendar', label: 'Release calendar', Icon: CalendarDays }, { href: '/compare', label: 'Compare games', Icon: Scale }]).map(({ href, label, Icon }) => (
+          <a key={href} href={href} className="inline-flex min-h-10 items-center gap-2 rounded-full border border-control-border px-3 text-sm text-secondary hover:border-accent hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent">
+            <Icon size={16} aria-hidden="true" /> {label}
+          </a>
+        ))}
+      </nav>
 
       {/* ── 2. Trending Now ── */}
       {hasTrendingGames || !degraded ? (
@@ -156,6 +161,8 @@ export default async function HomePage() {
                     </a>
                   ))}
                 </nav>
+                <HomepageRankingTable games={topRatedGames.map(({ slug, title, score, reviewCount }) =>
+                  ({ slug, title, score, reviewCount }))} />
                 <HorizontalScroll>
                   {topRatedGames.map((game) => (
                     <div key={game.id} className={CARD_WIDTH}>
@@ -163,8 +170,6 @@ export default async function HomePage() {
                     </div>
                   ))}
                 </HorizontalScroll>
-                <HomepageRankingTable games={topRatedGames.map(({ slug, title, score, reviewCount }) =>
-                  ({ slug, title, score, reviewCount }))} />
               </FadeInSection>
             </div>
           </section>

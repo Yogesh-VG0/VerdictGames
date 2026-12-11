@@ -223,7 +223,7 @@ export default function HeroCarousel({ games, interval = 7000 }: { games: Spotli
           </div>
           <div aria-hidden="true" className="pointer-events-none absolute inset-0 hidden bg-[linear-gradient(90deg,rgba(17,14,22,0.98)_0%,rgba(17,14,22,0.90)_31%,rgba(17,14,22,0.36)_60%,transparent_83%),linear-gradient(0deg,rgba(17,14,22,0.98)_0%,rgba(17,14,22,0.22)_25%,transparent_52%)] lg:block" />
         </div>
-        <div className="relative flex h-[18.5rem] min-w-0 flex-col justify-center border-t border-border px-5 py-4 sm:h-[22rem] sm:px-8 lg:h-auto lg:max-w-[min(48%,34rem)] lg:border-0 lg:px-10 lg:py-6 xl:px-12">
+        <div className="relative flex h-[18.5rem] min-w-0 flex-col justify-center border-t border-border px-5 py-4 sm:h-[20rem] sm:px-8 lg:h-auto lg:max-w-[min(48%,34rem)] lg:border-0 lg:px-10 lg:py-6 xl:px-12">
           <div key={game.id} className={cn("flex max-w-[34rem] flex-col items-start gap-2.5 sm:gap-3",
             !initialFrame && "motion-safe:animate-[hero-copy-in_220ms_ease-out]")}>
             <p className="flex flex-wrap items-center gap-x-2.5 gap-y-1.5 text-xs">
@@ -253,7 +253,7 @@ export default function HeroCarousel({ games, interval = 7000 }: { games: Spotli
           </div>
         </div>
       </div>
-      {games.length > 1 && <div className="mt-1 flex flex-col items-stretch justify-between gap-1 sm:mt-2.5 sm:gap-2 lg:absolute lg:inset-x-14 lg:bottom-5 lg:mt-0 lg:flex-row lg:items-center lg:gap-6 xl:inset-x-[4.5rem]">
+      {games.length > 1 && <div className="mt-1 flex flex-col items-stretch justify-between gap-1 sm:mt-2.5 sm:gap-2 md:flex-row md:items-center md:gap-4 lg:absolute lg:inset-x-14 lg:bottom-5 lg:mt-0 lg:gap-6 xl:inset-x-[4.5rem]">
         <div className="flex shrink-0 items-center justify-end gap-1.5 sm:gap-2 lg:order-2">
           <span className="mr-auto text-xs font-medium tabular-nums text-secondary lg:mr-1 lg:text-white/85" aria-hidden="true">{index + 1} / {games.length}</span>
           {!reducedMotion && <button type="button"

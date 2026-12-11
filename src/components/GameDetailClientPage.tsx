@@ -687,6 +687,18 @@ export default function GameDetailClientPage({
           </div>
           </div>
         </div>
+        <nav aria-label="On this game page" className="flex flex-wrap gap-2">
+          {[
+            { id: 'game-verdict', label: 'Verdict' },
+            { id: 'game-details', label: 'Details' },
+            ...(game.screenshots.length || game.trailerUrl ? [{ id: 'game-media', label: 'Media' }] : []),
+            ...(!isPreviewGame ? [{ id: 'game-reviews', label: 'Player reviews' }] : []),
+          ].map(({ id, label }) => (
+            <a key={id} href={`#${id}`} className="inline-flex min-h-10 items-center rounded-full border border-control-border px-3 text-sm text-secondary hover:border-accent hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent">
+              {label}
+            </a>
+          ))}
+        </nav>
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-8">
 
           {/* ─── MAIN CONTENT (ABOVE REVIEWS) ─── */}
@@ -696,15 +708,16 @@ export default function GameDetailClientPage({
             <FadeInSection>
               {isProvisional || isPreviewGame || game.verdictLabel === 'NOT YET RATED' ? (
                 <motion.section
+                  id="game-verdict"
                   initial={false}
                   animate={{ opacity: 1, y: 0 }}
                   transition={{ delay: 0.2, duration: 0.5 }}
-                  className="rounded-2xl border border-accent/20 bg-surface overflow-hidden"
+                  className="scroll-mt-24 rounded-2xl border border-accent/20 bg-surface overflow-hidden"
                 >
                   <div className="p-6 md:p-8 text-center space-y-4">
                     <div className="text-4xl">🚀</div>
                     <div className="inline-flex items-center gap-2 px-4 py-2 rounded-full bg-accent/10 border border-accent/20">
-                      <span className="w-2 h-2 rounded-full bg-accent animate-pulse" />
+                      <span className="w-2 h-2 rounded-full bg-accent" aria-hidden="true" />
                       <span className="text-sm font-bold text-accent uppercase tracking-wider">
                         {game.verdictLabel === 'CANCELLED' ? 'Cancelled' : game.releaseStatus?.replace('_','-') === 'early-access' ? 'Available in Early Access' : game.verdictLabel === 'NOT YET RATED' ? 'Not yet rated' : isPreviewGame
                           ? "Preview"
@@ -730,10 +743,11 @@ export default function GameDetailClientPage({
                 </motion.section>
               ) : (
               <motion.section
+                id="game-verdict"
                 initial={false}
                 animate={{ opacity: 1, y: 0 }}
                 transition={{ delay: 0.2, duration: 0.5 }}
-                className="rounded-2xl border border-border bg-surface overflow-hidden"
+                className="scroll-mt-24 rounded-2xl border border-border bg-surface overflow-hidden"
               >
                 {/* Score header band */}
                 <div className="relative p-4 sm:p-5 md:p-6 mesh-gradient">
@@ -953,7 +967,7 @@ export default function GameDetailClientPage({
             {/* ── Media ── */}
             <FadeInSection>
               {(game.screenshots.length > 0 || game.trailerUrl) && (
-                <section className="rounded-2xl border border-border bg-surface p-5 md:p-6 space-y-4">
+                <section id="game-media" className="scroll-mt-24 rounded-2xl border border-border bg-surface p-5 md:p-6 space-y-4">
                   <h3 className="text-sm font-bold text-foreground uppercase tracking-wider section-title-line">
                     Media
                   </h3>
@@ -1255,7 +1269,7 @@ export default function GameDetailClientPage({
 
               {/* ── Game Details ── */}
               <FadeInSection>
-                <section className="rounded-2xl border border-border bg-surface p-5 space-y-4">
+                <section id="game-details" className="scroll-mt-24 rounded-2xl border border-border bg-surface p-5 space-y-4">
                   <h3 className="text-sm font-bold text-foreground uppercase tracking-wider section-title-line">
                     Details
                   </h3>
@@ -1411,7 +1425,7 @@ export default function GameDetailClientPage({
           </div>
 
           {/* ─── MAIN CONTENT (REVIEWS & COMMENTS) ─── */}
-          <div className="order-3 lg:col-span-8 space-y-8">
+          <div id="game-reviews" className="order-3 scroll-mt-24 lg:col-span-8 space-y-8">
 
             {/* ── Player Thoughts ── */}
             {!isPreviewGame && (

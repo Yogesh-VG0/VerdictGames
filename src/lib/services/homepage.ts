@@ -33,7 +33,7 @@ import {hasEarlyAccessSignal,hasUnreleasedStatus,hasKnownFullRelease,hasUnavaila
 import { isPrimaryDiscoveryGame } from '@/lib/utils/discovery';
 import { mapGameRow } from "@/lib/db/mappers";
 import { GAME_CARD_COLUMNS_WITH_DESC } from "@/lib/db/columns";
-import { admitCataloguePayload, coalesceCatalogueRead, readCachedCatalogue } from '@/lib/db/cached-catalogue';
+import { admitCataloguePayload, coalesceCatalogueRead, IncompleteCatalogueRead, readCachedCatalogue } from '@/lib/db/cached-catalogue';
 import { measureHomepagePhase, startHomepagePhase } from '@/lib/services/homepage-timing';
 import { boundedHomepageRead, currentHomepageSignal } from '@/lib/services/homepage-budget';
 import { isFutureDate } from "@/lib/utils";
@@ -416,6 +416,7 @@ function isHomepageHeroBackfillCandidate(row: GameRow): boolean {
    ═══════════════════════════════════════════════════ */
 
 const HERO_GAME_COLUMNS = GAME_CARD_COLUMNS_WITH_DESC + ',rawg_id,igdb_id';
+const HERO_CANDIDATE_COLUMNS = HERO_GAME_COLUMNS + ',is_adult,franchise';
 
 export function mapHomepageHeroCard(row: GameRow): Game {
   const release = matchReviewedCatalogueRelease(row);
@@ -440,7 +441,7 @@ export function mapHomepageHeroCard(row: GameRow): Game {
   };
 }
 
-export async function fetchHeroCandidates(limit = 12): Promise<Game[]> {
+export async function fetchHeroCandidates(limit = HOMEPAGE_HERO_FETCH_TARGET): Promise<Game[]> {
   const supabase = getPublicSupabase();
   const today = new Date().toISOString().slice(0, 10);
   const launchCutoff = new Date(Date.now() - 14 * 86400000).toISOString().slice(0, 10);
@@ -448,7 +449,7 @@ export async function fetchHeroCandidates(limit = 12): Promise<Game[]> {
   // Recent, well-supported releases must not require a multiplayer-scale
   // concurrent player count to earn a spotlight.
   const { data: freshReleases, error: freshError } = await measureHomepagePhase('database', () => supabase.from('games')
-    .select(HERO_GAME_COLUMNS).gte('release_date', monthsAgoISO(6))
+    .select(HERO_CANDIDATE_COLUMNS).gte('release_date', monthsAgoISO(6))
     .lte('release_date', today)
     .or(`and(score.gte.80,confidence.gte.0.5,review_count.gte.1000),and(release_status.eq.released,release_date.gte.${launchCutoff},or(verdict_score.gte.75,score.gte.75),critic_score.gte.85,review_count.gte.100)`)
     .not('header_image', 'is', null).neq('header_image', '')
@@ -461,7 +462,7 @@ export async function fetchHeroCandidates(limit = 12): Promise<Game[]> {
   const manualCutoff = monthsAgoISO(36);
   const { data: manualFeatured, error: featuredError } = await measureHomepagePhase('database', () => supabase
     .from("games")
-    .select(HERO_GAME_COLUMNS)
+    .select(HERO_CANDIDATE_COLUMNS)
     .eq("is_featured_manual", true)
     .not("header_image", "is", null)
     .neq("header_image", "")
@@ -474,38 +475,57 @@ export async function fetchHeroCandidates(limit = 12): Promise<Game[]> {
     .limit(4)) as { data: GameRow[] | null; error: unknown };
   if (featuredError) throw featuredError;
 
-  // Step 2: Auto-selected recent high-quality games with header art
+  // Read both existing release windows together. A short recent result used
+  // to require a fourth, best-effort query before it could fill the carousel.
   const cutoff24 = monthsAgoISO(24);
   const cutoff60 = monthsAgoISO(60);
 
   const initialPool = await measureHomepagePhase('database', () => supabase
     .from("games")
-    .select(HERO_GAME_COLUMNS)
+    .select(HERO_CANDIDATE_COLUMNS)
     .not("header_image", "is", null)
     .neq("header_image", "")
     .gte("score", 76)
     .gt("score", 0)
     .gte("confidence", 0.5)
     .gte("review_count", 5000)
-    .gte("release_date", cutoff24)
+    .gte("release_date", cutoff60)
     .lte("release_date", today)
+    .or(`release_date.gte.${cutoff24},and(release_date.lt.${cutoff24},or(current_players.gte.2000,and(critic_source_count.gte.1,critic_score.gte.85,review_count.gte.50000)))`)
     .order("verdict_score", { ascending: false, nullsFirst: false })
     .order("score", { ascending: false })
-    .limit(80)) as { data: GameRow[] | null; error: unknown };
+    .order("id", { ascending: true })
+    .limit(152)) as { data: GameRow[] | null; error: unknown };
   if (initialPool.error) throw initialPool.error;
+  const projected = new Map<string, Game>();
+  const renderableHero = (row: GameRow): Game | undefined => {
+    const retained = projected.get(row.id);
+    if (retained) return retained;
+    if (!hasWideHeroArtwork(row)) return;
+    const game = mapHomepageHeroCard(row);
+    const reviewed = reviewedHeroArtwork({
+      slug: row.slug, igdbId: row.igdb_id, rawgId: row.rawg_id, steamAppId: row.steam_app_id,
+    });
+    if (!game.headerImage || game.headerImage === game.coverImage ||
+      (reviewed?.url !== game.headerImage && !isPremiumHeroArtwork(game.headerImage, row.steam_app_id))) return;
+    projected.set(row.id, game);
+    return game;
+  };
   const isReadyHero = (r: GameRow) =>
     isSurfaceReady(r, "homepageRail") &&
     isPublicSafeGame(r) &&
     hasUsableCardImage(r) &&
-    hasWideHeroArtwork(r) &&
     !hasUnreleasedStatus(r) &&
     (!r.is_provisional || hasKnownFullRelease(r)) &&
-    !isFutureDate(r.release_date);
+    !isFutureDate(r.release_date) &&
+    Boolean(renderableHero(r));
   const finishSelection = startHomepagePhase('candidate_selection');
-  const combined = deduplicateBySteamAppId([
-    ...(freshReleases ?? []) as unknown as GameRow[], ...(manualFeatured ?? []), ...(initialPool.data ?? []),
-  ]);
-  const ready = combined.filter(isReadyHero);
+  const candidates = initialPool.data ?? [];
+  const recent = candidates.filter(row => row.release_date && row.release_date >= cutoff24).slice(0, 80);
+  const older = candidates.filter(row => row.release_date && row.release_date < cutoff24).slice(0, 72);
+  const ready = deduplicateBySteamAppId([
+    ...(freshReleases ?? []) as unknown as GameRow[], ...(manualFeatured ?? []), ...recent,
+  ].filter(isReadyHero));
   const qualityFiltered = ready.filter(r => isQualityGame(r, "hero"));
   const heroFiltered = qualityFiltered.filter(isHomepageHeroAutoCandidate);
   const byHeroScore = (a: GameRow, b: GameRow) => getHomepageHeroScore(b) - getHomepageHeroScore(a);
@@ -529,47 +549,24 @@ export async function fetchHeroCandidates(limit = 12): Promise<Game[]> {
     ranked = prioritizeById(ranked, backfill, limit);
   }
 
-  finishSelection();
-
-  // The raw 24-month pool can be full while the qualified hero is short.
-  // Widen only in that case and keep the existing quality and player gates.
-  if (ranked.length < Math.min(limit, HOMEPAGE_HERO_TARGET)) {
-    try {
-      const older = await boundedHomepageRead(1500, () => measureHomepagePhase('database', () => supabase
-        .from("games")
-        .select(HERO_GAME_COLUMNS)
-        .not("header_image", "is", null)
-        .neq("header_image", "")
-        .gte("score", 76)
-        .gte("confidence", 0.5)
-        .gte("review_count", 5000)
-        .or("current_players.gte.2000,and(critic_source_count.gte.1,critic_score.gte.85,review_count.gte.50000)")
-        .gte("release_date", cutoff60)
-        .lt("release_date", cutoff24)
-        .order("verdict_score", { ascending: false, nullsFirst: false })
-        .order("score", { ascending: false })
-        .limit(72)));
-      if (!older.error) {
-        ranked = deduplicateBySteamAppId([
-          ...ranked,
-          ...((older.data ?? []) as unknown as GameRow[])
-            .filter(isReadyHero)
-            .filter(row => isQualityGame(row, "hero") &&
-              (isHomepageHeroAutoCandidate(row) || isHomepageHeroBackfillCandidate(row)))
-            .sort(byHeroScore),
-        ]).slice(0, limit);
-      }
-    } catch {
-      // A late or unavailable supplementary read leaves the qualified pool.
-      currentHomepageSignal()?.throwIfAborted();
-    }
+  if (ranked.length < Math.min(limit, HOMEPAGE_HERO_FETCH_TARGET)) {
+    const olderEligible = older.filter(isReadyHero)
+      .filter(row => isQualityGame(row, "hero") &&
+        (isHomepageHeroAutoCandidate(row) || isHomepageHeroBackfillCandidate(row)))
+      .sort(byHeroScore);
+    ranked = deduplicateBySteamAppId([...ranked, ...olderEligible]).slice(0, limit);
   }
+  finishSelection();
 
   // Genre diversity: max 2 per primary genre
   // Prefer genre diversity and fill remaining places with other qualified games.
-  const diversified = prioritizeById(applyGenreDiversity(ranked, limit, 2), ranked, limit);
+  const recentIds = new Set(ready.map(row => row.id));
+  const recentRanked = ranked.filter(row => recentIds.has(row.id));
+  const diversified = recentRanked.length >= HOMEPAGE_HERO_TARGET
+    ? prioritizeById(applyGenreDiversity(recentRanked, limit, 2), ranked, limit)
+    : applyGenreDiversity(ranked, limit, 2);
 
-  const released = diversified.map(mapHomepageHeroCard);
+  const released = diversified.map(row => projected.get(row.id)!);
   // A confirmed, independently reviewed launch can qualify from catalogue
   // evidence when the third-party ranking snapshot is absent or slow.
   const verifiedLaunch = ready.filter(row => freshIds.has(row.id) && row.header_image !== row.cover_image
@@ -577,7 +574,7 @@ export async function fetchHeroCandidates(limit = 12): Promise<Game[]> {
       && isPrimaryDiscoveryGame(row) && (row.verdict_score ?? row.score ?? 0) >= 75
       && (row.critic_score ?? 0) >= 85 && (row.critic_source_count ?? 0) >= 1 && (row.review_count ?? 0) >= 100)
     .sort((a, b) => getHomepageHeroScore(b) - getHomepageHeroScore(a))[0];
-  const launch = verifiedLaunch && { ...mapHomepageHeroCard(verifiedLaunch), spotlightReason: "Recent Release" as const };
+  const launch = verifiedLaunch && { ...projected.get(verifiedLaunch.id)!, spotlightReason: "Recent Release" as const };
   const fallback = launch ? [launch, ...released.filter(game => game.id !== launch.id)].slice(0, limit) : released;
   try {
     return await boundedHomepageRead(2200, async () => {
@@ -587,7 +584,7 @@ export async function fetchHeroCandidates(limit = 12): Promise<Game[]> {
       const upcoming = selectHeroDiscoveryCandidates(snapshot,today);
       if(!upcoming.length)return fallback;
       const {data,error} = await measureHomepagePhase('candidate_hydration', () =>
-        measureHomepagePhase('database', () => supabase.from('games').select(HERO_GAME_COLUMNS+',igdb_summary,wikipedia_excerpt')
+        measureHomepagePhase('database', () => supabase.from('games').select(HERO_CANDIDATE_COLUMNS+',igdb_summary,wikipedia_excerpt')
           .in('rawg_id',upcoming.map(item=>item.id)).abortSignal(AbortSignal.timeout(3000))));
       if(error)return fallback;
       const rows=(data || []) as unknown as GameRow[];
@@ -601,20 +598,18 @@ export async function fetchHeroCandidates(limit = 12): Promise<Game[]> {
             || !hasKnownFullRelease(row) && !matchReviewedCatalogueRelease(row)
           : hasKnownFullRelease(row) || hasUnavailableStatus(row)
             || verifiedTiming?.precision !== 'day' || verifiedTiming.value !== item.released) return [];
-        const game=mapHomepageHeroCard(row);
-        if (!hasWideHeroArtwork(row)) return [];
-        const header = game.headerImage;
-        return [{ ...game, headerImage: header, spotlightReason: isRecentLaunch ? "Recent Release" as const : "Upcoming" as const }];
+        const game = renderableHero(row);
+        return game ? [{ ...game, spotlightReason: isRecentLaunch ? "Recent Release" as const : "Upcoming" as const }] : [];
       });
       const recent = spotlights.find(game => game.releaseDate <= today && !game.isProvisional) ?? launch;
       const forthcoming = spotlights.find(game => game.releaseDate > today && game.isProvisional);
       const spotlightIds = new Set([recent?.id, forthcoming?.id]);
       const otherReleased = released.filter(game => !spotlightIds.has(game.id));
-      return [
+      return createHomepageSlots().claim([
         ...(recent ? [recent] : otherReleased.splice(0, 1)),
         ...(forthcoming ? [forthcoming] : []),
         ...otherReleased,
-      ].slice(0, limit);
+      ], limit, 'hero');
     });
   } catch { return fallback; }
 }
@@ -1288,7 +1283,12 @@ function cacheHomepageRail<T, Args extends unknown[]>(
   return unstable_cache(refresh.bind(null), [key], { revalidate });
 }
 
-const cachedHero = cacheHomepageRail('homepage-hero-v15', 'refresh_hero', () => fetchHeroCandidates(HOMEPAGE_HERO_FETCH_TARGET));
+const cachedHero = cacheHomepageRail('homepage-hero-v16', 'refresh_hero', async () => {
+  const games = await fetchHeroCandidates(HOMEPAGE_HERO_FETCH_TARGET);
+  const available = createHomepageSlots().claim(games.filter(game => game.headerImage), HOMEPAGE_HERO_TARGET, 'hero');
+  if (available.length < HOMEPAGE_HERO_TARGET) throw new IncompleteCatalogueRead(games, ['hero']);
+  return games;
+});
 const readEstablishedTrendingIds = cacheHomepageRail('homepage-established-trending-ids-v2', 'refresh_trending',
   fetchEstablishedTrendingIds, 4 * 60 * 60);
 const cachedTrendingRows = cacheHomepageRail('homepage-trending-v5', 'refresh_trending',
@@ -1469,7 +1469,9 @@ export async function fetchHomepageData(): Promise<HomepageData> {
   ]);
 
   const finishSelection = startHomepagePhase('candidate_selection');
-  const heroRaw = resolveHomepageSection(heroResult, "hero rail", [] as Game[]);
+  const heroRaw = (heroResult.status === 'rejected' && heroResult.reason instanceof IncompleteCatalogueRead
+    ? heroResult.reason.data as Game[]
+    : resolveHomepageSection(heroResult, "hero rail", [] as Game[])).filter(game => game.headerImage);
   const trendingRaw = resolveHomepageSection(trendingPrimaryResult, "trending rail", [] as GameRow[]);
   const { picks: popularity } = selectPublicPopularity(trendingRaw, trendingRaw.length, Date.now());
   const topRatedRaw = resolveHomepageSection(topRatedResult, "top rated rail", [] as Game[]);

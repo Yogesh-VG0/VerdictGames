@@ -117,7 +117,8 @@ try {
           await page.waitForTimeout(350);
           const position = await heading.evaluate(el => getComputedStyle(el).backgroundPositionX);
           await page.waitForTimeout(250);
-          assert.notEqual(await heading.evaluate(el => getComputedStyle(el).backgroundPositionX), position, 'Visible heading gradient animates');
+          assert.equal(await heading.evaluate(el => getComputedStyle(el).backgroundPositionX), position, 'Visible heading gradient stays static');
+          assert.equal(await heading.evaluate(el => el.getAnimations().length), 0, 'Heading launches no animations');
           const offscreen = () => [...document.querySelectorAll('[data-slot="gradient-text"] > span:first-child')]
             .filter(el => { const r = el.getBoundingClientRect(); return r.top > innerHeight + 150 || r.bottom < -150; })
             .map(el => ({ text: el.textContent, position: getComputedStyle(el).backgroundPositionX }));
