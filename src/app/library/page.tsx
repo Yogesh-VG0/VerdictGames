@@ -11,9 +11,9 @@ import GameCard from "@/components/GameCard";
 import FadeInSection from "@/components/FadeInSection";
 import SectionHeader from "@/components/SectionHeader";
 import { cn } from "@/lib/utils";
-import type { LibraryStatus } from "@/lib/types";
+import type { LibraryStatus, UserGame } from "@/lib/types";
 import {
-  BookOpen, Gamepad2, CheckCircle2, Star, Pause, XCircle,
+  BookOpen, Download, Gamepad2, CheckCircle2, Star, Pause, XCircle,
 } from "lucide-react";
 import type { ReactNode } from "react";
 
@@ -25,6 +25,32 @@ const STATUS_TABS: { key: string; label: string; icon: ReactNode }[] = [
   { key: "paused", label: "Paused", icon: <Pause className="w-3.5 h-3.5" /> },
   { key: "dropped", label: "Dropped", icon: <XCircle className="w-3.5 h-3.5" /> },
 ];
+
+function downloadLibraryView(items: UserGame[], status: string) {
+  const games = items.map(item => ({
+    slug: item.game?.slug,
+    title: item.game?.title,
+    gameId: item.gameId,
+    status: item.status,
+    rating: item.personalRating,
+    hoursPlayed: item.hoursPlayed,
+    notes: item.notes,
+    startedAt: item.startedAt,
+    completedAt: item.completedAt,
+    addedAt: item.createdAt,
+  }));
+  const body = JSON.stringify({
+    version: 1, exportedAt: new Date().toISOString(), view: status, games,
+  }, null, 2);
+  const url = URL.createObjectURL(new Blob([body + "\n"], { type: "application/json" }));
+  const anchor = document.createElement("a");
+  anchor.href = url;
+  anchor.download = `verdict-games-library-${status}.json`;
+  document.body.append(anchor);
+  anchor.click();
+  anchor.remove();
+  window.setTimeout(() => URL.revokeObjectURL(url), 1_000);
+}
 
 function LibraryContent() {
   const { user, hasSession, loading: authLoading } = useAuth();
@@ -53,6 +79,7 @@ function LibraryContent() {
     queryFn: getLibraryStats,
     enabled: !!user,
   });
+  const loadedItems = library.isSuccess ? library.data : undefined;
 
   const removeMutation = useMutation({
     mutationFn: (gameId: string) => removeFromLibrary(gameId),
@@ -133,22 +160,33 @@ function LibraryContent() {
       </FadeInSection>
 
       {/* Status tabs */}
-      <div className="flex gap-1 overflow-x-auto pb-2 scrollbar-hide">
-        {STATUS_TABS.map((tab) => (
-          <button
-            key={tab.key}
-            onClick={() => setActiveTab(tab.key)}
-            className={cn(
-              "flex items-center gap-1.5 px-4 py-2 rounded-xl text-sm font-medium whitespace-nowrap transition-all",
-              activeTab === tab.key
-                ? "bg-action text-action-foreground"
-                : "bg-surface-2 text-secondary hover:text-foreground hover:bg-elevated border border-border"
-            )}
-          >
-            <span>{tab.icon}</span>
-            <span>{tab.label}</span>
+      <div className="flex flex-col gap-2 sm:flex-row sm:items-start sm:justify-between">
+        <div role="group" aria-label="Filter library by status" className="flex min-w-0 gap-1 overflow-x-auto pb-2 scrollbar-hide">
+          {STATUS_TABS.map((tab) => (
+            <button
+              key={tab.key}
+              type="button"
+              aria-pressed={activeTab === tab.key}
+              onClick={() => setActiveTab(tab.key)}
+              className={cn(
+                "flex items-center gap-1.5 px-4 py-2 rounded-xl text-sm font-medium whitespace-nowrap transition-all",
+                activeTab === tab.key
+                  ? "bg-action text-action-foreground"
+                  : "bg-surface-2 text-secondary hover:text-foreground hover:bg-elevated border border-border"
+              )}
+            >
+              <span aria-hidden="true">{tab.icon}</span>
+              <span>{tab.label}</span>
+            </button>
+          ))}
+        </div>
+        {!!loadedItems?.length && (
+          <button type="button" onClick={() => downloadLibraryView(loadedItems, activeTab)}
+            className="inline-flex min-h-9 w-fit shrink-0 items-center gap-2 rounded-xl border border-control-border px-3 text-sm font-medium text-secondary hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent">
+            <Download size={16} aria-hidden="true" />
+            Export shown games
           </button>
-        ))}
+        )}
       </div>
 
       {/* Library grid */}

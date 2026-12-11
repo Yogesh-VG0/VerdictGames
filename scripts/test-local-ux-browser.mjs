@@ -96,6 +96,13 @@ try {
         assert.equal(data.overflow, false, `${name}/${theme}/${width}: horizontal overflow`);
         assert.ok(data.headerRight <= width + 1, `${name}/${theme}/${width}: header controls offscreen`);
         if (name === 'home' && width === 390) {
+          const rankings = page.getByRole('navigation', { name: 'Top rated by platform' });
+          const shortcuts = await rankings.getByRole('link').evaluateAll(links => links.map(link => {
+            const url = new URL(link.href);
+            return [url.pathname, url.searchParams.get('sort'), url.searchParams.get('platform')];
+          }));
+          assert.deepEqual(shortcuts, ['PC', 'PlayStation 5', 'Xbox Series X|S', 'Nintendo Switch']
+            .map(platform => ['/search', 'top-rated', platform]), 'Homepage uses the existing platform ranking filters');
           const heading = page.locator('[data-slot="gradient-text"] > span').first();
           await heading.scrollIntoViewIfNeeded();
           await page.waitForTimeout(350);

@@ -157,6 +157,7 @@ export default function HeroCarousel({ games, interval = 7000 }: { games: Spotli
   const showVerdict = !game.isProvisional && game.score > 0 && (game.confidence ?? 0) >= 0.3;
   const summary = getHeroSummary(game);
   const release = releaseLabel(game);
+  const initialFrame = page === 0;
 
   return (
     <section
@@ -208,20 +209,22 @@ export default function HeroCarousel({ games, interval = 7000 }: { games: Spotli
         <div className={cn("relative aspect-[2.35/1] overflow-hidden bg-[#15101d] sm:aspect-[2.7/1] lg:absolute lg:inset-0 lg:aspect-auto",
           !reducedMotion && games.length > 1 && "cursor-pointer")}>
           <div key={game.id} className={cn('absolute inset-0', scrubbing
-            ? 'motion-safe:animate-[hero-scrub-in_180ms_ease-out]' : 'motion-safe:animate-[hero-art-in_260ms_ease-out]')}>
+            ? 'motion-safe:animate-[hero-scrub-in_180ms_ease-out]'
+            : !initialFrame && 'motion-safe:animate-[hero-art-in_260ms_ease-out]')}>
             <HeroImage
               src={game.headerImage ?? ""}
               alt=""
               alternate={game.heroArtworkFallback}
               sizes="(min-width: 1400px) 1350px, (min-width: 640px) calc(100vw - 50px), calc(100vw - 26px)"
-              priority={page === 0 && index === 0}
+              eager={initialFrame}
               className={game.heroArtworkMobileFocalPoint ? artworkPositions[game.heroArtworkMobileFocalPoint] : 'object-center'}
             />
           </div>
           <div aria-hidden="true" className="pointer-events-none absolute inset-0 hidden bg-[linear-gradient(90deg,rgba(17,14,22,0.98)_0%,rgba(17,14,22,0.90)_31%,rgba(17,14,22,0.36)_60%,transparent_83%),linear-gradient(0deg,rgba(17,14,22,0.98)_0%,rgba(17,14,22,0.22)_25%,transparent_52%)] lg:block" />
         </div>
         <div className="relative flex h-[18.5rem] min-w-0 flex-col justify-center border-t border-border px-5 py-4 sm:h-[22rem] sm:px-8 lg:h-auto lg:max-w-[min(48%,34rem)] lg:border-0 lg:px-10 lg:py-6 xl:px-12">
-          <div key={game.id} className="flex max-w-[34rem] flex-col items-start gap-2.5 motion-safe:animate-[hero-copy-in_220ms_ease-out] sm:gap-3">
+          <div key={game.id} className={cn("flex max-w-[34rem] flex-col items-start gap-2.5 sm:gap-3",
+            !initialFrame && "motion-safe:animate-[hero-copy-in_220ms_ease-out]")}>
             <p className="flex flex-wrap items-center gap-x-2.5 gap-y-1.5 text-xs">
               <span className="rounded-full border border-accent/25 bg-accent/8 px-2.5 py-1 font-semibold text-accent lg:border-[#d9c4fa]/45 lg:bg-[#412864] lg:text-[#f1e5ff]">{getHeroReason(game)}</span>
               {release && <span className="font-medium text-secondary lg:text-white/85">{release}</span>}
@@ -292,7 +295,7 @@ export default function HeroCarousel({ games, interval = 7000 }: { games: Spotli
               {position >= firstPreview && position < firstPreview + 3 && <span
                 className={cn("pointer-events-none absolute inset-0.5 hidden overflow-hidden rounded-sm sm:block",
                   position !== index && "opacity-70")}>
-                <SafeImage src={entry.coverImage || entry.headerImage || ''} alt="" fill sizes="56px" quality={75}
+                <SafeImage src={entry.coverImage || entry.headerImage || ''} alt="" fill sizes="56px" quality={75} fetchPriority="low"
                   className="object-cover object-[50%_35%]" fallback={<span className="text-sm font-semibold text-secondary">{position + 1}</span>} />
               </span>}
             </button>

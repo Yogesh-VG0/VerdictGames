@@ -33,6 +33,7 @@ function SafeImageContent({
   width,
   height,
   loading,
+  fetchPriority,
   priority,
   preload,
   style,
@@ -69,7 +70,7 @@ function SafeImageContent({
         height={typeof height === "number" ? height : undefined}
         className={cn(fill ? "absolute inset-0 w-full h-full" : undefined, className)}
         loading={priority || preload ? "eager" : loading ?? "lazy"}
-        fetchPriority={priority || preload ? "high" : "auto"}
+        fetchPriority={fetchPriority ?? (priority || preload ? "high" : "auto")}
         decoding="async"
         style={style as CSSProperties | undefined}
         onLoad={(event) => onLoad?.(event)}
@@ -92,7 +93,7 @@ function SafeImageContent({
       loading={loading}
       priority={priority}
       preload={preload}
-      fetchPriority={priority ? 'high' : undefined}
+      fetchPriority={fetchPriority ?? (priority ? "high" : undefined)}
       loader={loader ?? (providerSupported ? providerImageLoader : undefined)}
       unoptimized={resolvedUnoptimized}
       style={style}

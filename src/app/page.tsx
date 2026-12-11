@@ -10,6 +10,8 @@ import SectionHeader from "@/components/SectionHeader";
 import HomepageClientSections from "@/components/HomepageClientSections";
 import HomepageNewsSection from "@/components/HomepageNewsSection";
 import GradientText from "@/components/ui/GradientText";
+import { PLATFORM_FILTER_OPTIONS } from "@/components/ui/PlatformIcon";
+import { buildSearchPagePath, DEFAULT_SEARCH_GAMES_STATE } from "@/lib/search";
 import { getHomepagePopularityForDisplay } from "@/lib/services/homepage-popularity";
 import {
   HOMEPAGE_REVALIDATE_SECONDS,
@@ -19,6 +21,8 @@ import {
 import { HOME_DESCRIPTION, HOME_TITLE, serializeJsonLd, SITE_NAME, SITE_URL } from "@/lib/seo";
 
 const CARD_WIDTH = "shrink-0 w-44 sm:w-52 md:w-56 lg:w-60 h-full";
+const TOP_RATED_PLATFORMS = PLATFORM_FILTER_OPTIONS.filter(({ label }) =>
+  ["PC", "PlayStation", "Xbox", "Switch family"].includes(label));
 
 export const revalidate = 300;
 // Catalogue data is cached independently in the service layer. Render the
@@ -140,6 +144,17 @@ export default async function HomePage() {
                   subtitle="High Verdict scores with substantial review evidence, balanced by recency and player activity"
                   gradient="linear-gradient(90deg, #facc15 0%, #f97316 25%, #eab308 50%, #22c55e 75%, #facc15 100%)"
                 />
+                <nav aria-label="Top rated by platform" className="mb-4 flex flex-wrap gap-2">
+                  {TOP_RATED_PLATFORMS.map(({ label, value }) => (
+                    <a key={value} href={buildSearchPagePath({
+                      browseTab: "games",
+                      games: { ...DEFAULT_SEARCH_GAMES_STATE, platform: value, sort: "top-rated" },
+                    })}
+                    className="inline-flex min-h-9 items-center rounded-full border border-control-border px-3 text-sm font-medium text-secondary hover:border-accent hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent">
+                      {label}
+                    </a>
+                  ))}
+                </nav>
                 <HorizontalScroll>
                   {topRatedGames.map((game) => (
                     <div key={game.id} className={CARD_WIDTH}>
