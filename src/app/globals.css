@@ -72,6 +72,17 @@
   color-scheme: light;
 }
 
+/* The desktop spotlight places scoring on a dark artwork scrim in either theme. */
+@media (min-width: 64rem) {
+  .hero-cinematic-evidence {
+    --vg-border-hover: rgb(255 255 255 / 30%);
+    --vg-score-great: #4ade80;
+    --vg-score-good: #a3e635;
+    --vg-score-mixed: #facc15;
+    --vg-score-bad: #f87171;
+  }
+}
+
 /* ── Tailwind v4 Theme Mapping ── */
 @theme inline {
   --color-background: var(--vg-bg);
