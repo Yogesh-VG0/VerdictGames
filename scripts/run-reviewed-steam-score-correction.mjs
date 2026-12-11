@@ -9,6 +9,7 @@ import { migrationDigest } from '../ops/catalogue/publication/reconcile-current-
 import { verifySteamPublicationIncumbent, verifySteamRecoveryPair } from '../ops/catalogue/publication/steam-score-publication.mjs';
 import { readScopedSteamIndexProof, scopedSteamIndexesMatch, scopedSteamIndexWriteCount, verifyScopedSteamPlanProjection } from '../ops/catalogue/publication/scoped-steam-indexes.mjs';
 import { enqueueHostedPublication } from '../ops/catalogue/publication/prepare-hosted-publication.mjs';
+import { readUploadedModule } from '../ops/catalogue/publication/hosted-static-provider.mjs';
 import { createPublicationWriteBudget, publicationDailyWriteCap } from '../ops/catalogue/publication/publication-write-budget.mjs';
 import { reviewedSteamReservation } from './lib/guarded-catalogue-write.mjs';
 
@@ -137,6 +138,14 @@ async function verifyHostedSteamWorkers(packages, config, env, checkCapacity = f
   assert.equal(latest, packages.at(-1).successor.workerVersion, 'The reviewed Steam package upload is no longer latest');
   const proof = readScopedSteamIndexProof(packages[0]);
   if (proof) {
+    await Promise.all(packages.map(async candidate => {
+      const module = await readUploadedModule({ ...config, workerName }, candidate.successor.workerVersion, readToken, fetch);
+      const segments = module.toString('utf8').split(candidate.successor.generation);
+      assert.equal(segments.length, 5, 'The exact Worker generation literals did not verify');
+      const template = createHash('sha256').update(segments.join('{{VERDICT_CATALOGUE_GENERATION}}')).digest('hex');
+      assert.equal(template, candidate.plan.manifest.steamScoreCorrection.bundleSha256,
+        'The immutable Worker differs from the inspected Steam package');
+    }));
     assert.ok(config.catalogueDatabaseId && config.catalogueDatabaseId !== visibilityDatabaseId);
     const catalogue = createPublicationD1({ accountId, databaseId: config.catalogueDatabaseId, readToken });
     assert.ok(await scopedSteamIndexesMatch(catalogue, proof.patch, false), 'The live Steam serving precondition changed');
