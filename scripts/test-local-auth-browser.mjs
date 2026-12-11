@@ -38,6 +38,13 @@ try {
     games.push(game.data.id);
     assert.ifError((await admin.from('user_games').insert({ user_id: identity.profileId, game_id: game.data.id,
       status: 'playing', notes: `Local private ${label}` })).error);
+    const backlog = await admin.from('games').insert({
+      slug: `browser-fixture-${run}-backlog-${label.toLowerCase()}`, title: `Separate Backlog ${label}`,
+      cover_image: '/icon.png', platforms: ['PC'], genres: ['Adventure'], release_date: '2025-01-01',
+    }).select('id').single();
+    assert.ifError(backlog.error);
+    games.push(backlog.data.id);
+    assert.ifError((await admin.from('user_games').insert({ user_id: identity.profileId, game_id: backlog.data.id, status: 'wishlist' })).error);
   }
   const history = await admin.from('scheduler_runs').insert([
     { job_name: 're-enrich', status: 'success', started_at: new Date(Date.now() - 3600000).toISOString(), finished_at: new Date(Date.now() - 3500000).toISOString(), metadata: { local_browser_run: run } },
@@ -98,6 +105,10 @@ try {
     }
     await page.getByText(identity.title, { exact: true }).waitFor();
     assert.equal(await page.getByText(users[1 - index].title, { exact: true }).count(), 0, 'Previous/other identity library must not render');
+    const titleFilter = page.getByRole('searchbox', { name: 'Find a game in your library' });
+    assert.equal(await titleFilter.inputValue(), '');
+    await titleFilter.fill('Ownership Adventure');
+    assert.equal(await page.getByText(/^Separate Backlog/).count(), 0);
     const downloaded = page.waitForEvent('download');
     await page.getByRole('button', { name: 'Export shown games' }).click();
     const file = await downloaded;

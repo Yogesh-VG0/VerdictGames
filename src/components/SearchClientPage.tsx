@@ -16,7 +16,9 @@ import { GameGridSkeleton } from "@/components/ui/Skeleton";
 import { OrientedCardImage } from "@/components/CatalogueCardArtwork";
 import { PLATFORM_FILTER_OPTIONS, platformFilterIcon } from "@/components/ui/PlatformIcon";
 import { searchGames, getGXDeals, getGXFreeToPlay, getGXTopGames } from "@/lib/api";
-import { ACTIVITY_MODES, BROWSE_QUERY_EVENT, buildSearchApiPath, buildSearchPagePath, normalizeSearchGamesState, parseSearchPageState, SEARCH_GENRE_OPTIONS, SITE_SEARCH_EVENT, searchGamesStateToFilters, type ActivityMode, type SearchBrowseTab, type SearchPageState } from "@/lib/search";
+import { ACTIVITY_MODES, BROWSE_QUERY_EVENT, buildSearchApiPath, buildSearchPagePath, DISCOVERY_MODES, discoveryScopeError,
+  hasDiscoveryScope, MINIMUM_REVIEW_COUNTS, normalizeSearchGamesState, parseSearchPageState, SEARCH_GENRE_OPTIONS,
+  SITE_SEARCH_EVENT, searchGamesStateToFilters, type ActivityMode, type SearchBrowseTab, type SearchPageState } from "@/lib/search";
 import type { Game, GXDeal, GXFreeGame, GXTopGame, MonetizationType, Platform, SortOption, PaginatedResponse } from "@/lib/types";
 import { cn } from "@/lib/utils";
 
@@ -122,16 +124,7 @@ interface SearchClientPageProps {
 }
 
 function getSearchClientPageStateKey(initialState: SearchPageState): string {
-  return [
-    initialState.browseTab,
-    initialState.games.query,
-    initialState.games.platform,
-    initialState.games.genre,
-    initialState.games.year,
-    initialState.games.monetization,
-    initialState.games.sort,
-    String(initialState.games.page),
-  ].join("|");
+  return JSON.stringify(initialState);
 }
 
 export default function SearchClientPage({
@@ -171,7 +164,17 @@ function SearchClientPageContent({
   const [sort, setSort] = useState<SortOption>(initialState.games.sort);
   const [activity, setActivity] = useState<ActivityMode>(initialState.games.activity ?? "rising");
   const [page, setPage] = useState(initialState.games.page);
+  const [minReviews, setMinReviews] = useState(initialState.games.minReviews);
+  const [mode, setMode] = useState(initialState.games.mode);
+  const [after, setAfter] = useState(initialState.games.after);
+  const [invalidLink, setInvalidLink] = useState(initialState.games.discoveryError);
+  const [previousDiscoveryPages, setPreviousDiscoveryPages] = useState(() => new Map<string, { page: number; after?: string }>());
   const historyReady = useRef(false);
+  const resetGamePage = useCallback(() => {
+    setPage(1);
+    setAfter(undefined);
+    setInvalidLink(undefined);
+  }, []);
 
   const [gxGenre, setGxGenre] = useState<string>("All");
   const [gxPlatform, setGxPlatform] = useState<string>("All");
@@ -200,15 +203,17 @@ function SearchClientPageContent({
       }
 
       setDebouncedQuery(normalizedQuery);
-      setPage(1);
+      resetGamePage();
     }, 400);
     return () => clearTimeout(timer);
-  }, [debouncedQuery, query]);
+  }, [debouncedQuery, query, resetGamePage]);
 
   const normalizedGamesState = useMemo(
-    () => normalizeSearchGamesState({ query: debouncedQuery, platform, genre, year, monetization, sort, activity, page }),
-    [debouncedQuery, platform, genre, year, monetization, sort, activity, page]
+    () => normalizeSearchGamesState({ query: debouncedQuery, platform, genre, year, monetization, sort, activity, page, minReviews, mode, after }),
+    [debouncedQuery, platform, genre, year, monetization, sort, activity, page, minReviews, mode, after]
   );
+  const discovery = hasDiscoveryScope(normalizedGamesState);
+  const discoveryError = invalidLink ?? discoveryScopeError(normalizedGamesState);
   const filters = useMemo(() => searchGamesStateToFilters(normalizedGamesState), [normalizedGamesState]);
   const searchApiPath = useMemo(() => buildSearchApiPath(filters), [filters]);
   const initialSearchApiPath = useMemo(
@@ -224,13 +229,14 @@ function SearchClientPageContent({
   const { data, error, isError, isLoading, isFetching, refetch } = useQuery({
     queryKey: ["search", searchApiPath],
     queryFn: ({ signal }) => searchGames(filters, signal),
-    enabled: browseTab === "games",
+    enabled: browseTab === "games" && !discoveryError,
     initialData: shouldUseInitialGamesData ? initialGamesData ?? undefined : undefined,
     staleTime: 30_000,
+    gcTime: discovery ? 0 : undefined,
     retry: false,
   });
 
-  const games = data?.items ?? [];
+  const games = discoveryError || (discovery && isError) ? [] : data?.items ?? [];
   const totalCount = data?.total ?? 0;
   const hasMore = data?.hasMore ?? false;
   const totalPages = Math.ceil(totalCount / (data?.pageSize ?? 25));
@@ -355,12 +361,12 @@ function SearchClientPageContent({
     const initial = !historyReady.current;
     historyReady.current = true;
     const currentPath = `${window.location.pathname}${window.location.search}`;
-    if (currentPath !== normalizedPagePath) {
+    if (!invalidLink && currentPath !== normalizedPagePath) {
       if (initial) window.history.replaceState(window.history.state, "", normalizedPagePath);
       else window.history.pushState(window.history.state, "", normalizedPagePath);
     }
     window.dispatchEvent(new Event(BROWSE_QUERY_EVENT));
-  }, [normalizedPagePath]);
+  }, [invalidLink, normalizedPagePath]);
 
   useEffect(() => {
     const restore = () => {
@@ -368,7 +374,7 @@ function SearchClientPageContent({
       const state = parseSearchPageState(new URLSearchParams(window.location.search));
       const games = state.games;
       const path = buildSearchPagePath(state);
-      if (`/search${window.location.search}` !== path) window.history.replaceState(window.history.state, "", path);
+      if (!games.discoveryError && `/search${window.location.search}` !== path) window.history.replaceState(window.history.state, "", path);
       setBrowseTab(state.browseTab);
       setQuery(games.query);
       setDebouncedQuery(games.query);
@@ -379,6 +385,10 @@ function SearchClientPageContent({
       setSort(games.sort);
       setActivity(games.activity ?? 'rising');
       setPage(games.page);
+      setMinReviews(games.minReviews);
+      setMode(games.mode);
+      setAfter(games.after);
+      setInvalidLink(games.discoveryError);
     };
     const submitSiteSearch = (event: Event) => {
       const value = (event as CustomEvent<unknown>).detail;
@@ -387,7 +397,7 @@ function SearchClientPageContent({
       setBrowseTab('games');
       setQuery(nextQuery);
       setDebouncedQuery(nextQuery);
-      setPage(1);
+      resetGamePage();
     };
     window.addEventListener('popstate', restore);
     window.addEventListener(SITE_SEARCH_EVENT, submitSiteSearch);
@@ -395,18 +405,59 @@ function SearchClientPageContent({
       window.removeEventListener('popstate', restore);
       window.removeEventListener(SITE_SEARCH_EVENT, submitSiteSearch);
     };
-  }, []);
+  }, [resetGamePage]);
 
   const isInitialLoad = browseTab === "games" && !data && (isLoading || isFetching);
   const isResultsRefreshing = browseTab === "games" && !!data && isFetching;
-  const searchErrorMessage = browseTab === "games" && isError
+  const searchErrorMessage = discoveryError ?? (browseTab === "games" && isError
     ? error instanceof Error
       ? error.message
       : "Failed to load search results."
-    : null;
-  const activeGameFilters = Boolean(debouncedQuery || platform !== 'All' || genre || year || monetization !== 'All');
+    : null);
+  const activeGameFilters = Boolean(debouncedQuery || platform !== 'All' || genre || year || monetization !== 'All' || discovery);
   const activeActivity = ACTIVITY_MODES.find(mode => mode.key === activity);
   const pageHeader = useMemo(() => getSearchPageHeader(browseTab, freeSubTab, sort, activity), [browseTab, freeSubTab, sort, activity]);
+  const clearGameFilters = () => {
+    setQuery('');
+    setDebouncedQuery('');
+    setPlatform('All');
+    setGenre('');
+    setYear('');
+    setMonetization('All');
+    setMinReviews(undefined);
+    setMode(undefined);
+    if (sort === 'catalogue-rank') setSort('relevance');
+    resetGamePage();
+  };
+  const activeFilterCount = [platform !== 'All', monetization !== 'All', genre, year, minReviews, mode].filter(Boolean).length;
+  const changeDiscoveryFilter = (key: 'reviews' | 'mode', value: string) => {
+    const remaining = key === 'reviews' ? mode : minReviews;
+    (key === 'reviews' ? setMinReviews : setMode)(value || undefined);
+    setSort(value || remaining ? 'catalogue-rank' : 'relevance');
+    resetGamePage();
+  };
+  const moveDiscoveryPage = (nextPage: number, cursor?: string) => {
+    setPage(nextPage);
+    setAfter(cursor);
+    window.scrollTo({ top: 0, behavior: preferredScrollBehavior() });
+  };
+  const previousDiscoveryPage = previousDiscoveryPages.get(searchApiPath);
+  const nextCursor = discovery && !searchErrorMessage ? data?.nextCursor : undefined;
+  const discoveryPagination = discovery && (page > 1 || nextCursor) && (
+    <nav aria-label="Filtered game pages" className="flex flex-wrap items-center justify-center gap-2 pt-8">
+      {page > 1 && <button type="button" className={RESET_FILTERS_BUTTON_CLASS} onClick={() => moveDiscoveryPage(1)}>First page</button>}
+      {page > 2 && previousDiscoveryPage && <button type="button" className={RESET_FILTERS_BUTTON_CLASS}
+        onClick={() => moveDiscoveryPage(previousDiscoveryPage.page, previousDiscoveryPage.after)}>Previous</button>}
+      {nextCursor && <button type="button" className={RESET_FILTERS_BUTTON_CLASS} onClick={() => {
+        const nextPath = buildSearchApiPath({ ...filters, page: page + 1, after: nextCursor });
+        setPreviousDiscoveryPages(previous => {
+          const retained = previous.size < 100 ? new Map(previous) : new Map<string, { page: number; after?: string }>();
+          return retained.set(nextPath, { page, after });
+        });
+        moveDiscoveryPage(page + 1, nextCursor);
+      }}>Next</button>}
+    </nav>
+  );
 
   const resetDealsFilters = useCallback(() => {
     setGxGenre("All");
@@ -514,7 +565,7 @@ function SearchClientPageContent({
       <div>
         <button type="button" aria-controls="search-filter-controls" aria-expanded={filtersOpen} onClick={() => setFiltersOpen(!filtersOpen)}
           className="md:hidden w-full text-left rounded-xl border border-border px-4 py-3 text-sm font-medium text-foreground">
-          Filters and sorting{[platform !== 'All', monetization !== 'All', Boolean(genre), Boolean(year)].filter(Boolean).length > 0 ? ` (${[platform !== 'All', monetization !== 'All', Boolean(genre), Boolean(year)].filter(Boolean).length} active)` : ''}
+          Filters and sorting{activeFilterCount ? ` (${activeFilterCount} active)` : ''}
         </button>
         <div id="search-filter-controls" className={cn('space-y-4', filtersOpen ? 'block pt-4 md:pt-0' : 'hidden md:block')}>
         <div className="space-y-2">
@@ -528,7 +579,7 @@ function SearchClientPageContent({
               selected={platform}
               onChange={(value) => {
                 setPlatform(value);
-                setPage(1);
+                resetGamePage();
               }}
               labelFn={(value) => PLATFORM_FILTER_OPTIONS.find((option) => option.value === value)?.label ?? value}
               iconFn={(value) => platformFilterIcon(value)}
@@ -547,7 +598,7 @@ function SearchClientPageContent({
               selected={monetization}
               onChange={(value) => {
                 setMonetization(value as MonetizationType | "All");
-                setPage(1);
+                resetGamePage();
               }}
             />
           </div>
@@ -564,7 +615,7 @@ function SearchClientPageContent({
               value={genre}
               onChange={(e) => {
                 setGenre(e.target.value);
-                setPage(1);
+                resetGamePage();
               }}
               className="vg-select text-sm"
             >
@@ -587,7 +638,7 @@ function SearchClientPageContent({
               value={year}
               onChange={(e) => {
                 setYear(e.target.value);
-                setPage(1);
+                resetGamePage();
               }}
               className="vg-select text-sm"
             >
@@ -597,6 +648,28 @@ function SearchClientPageContent({
                   {candidate}
                 </option>
               ))}
+            </select>
+          </div>
+
+          <div className="space-y-2">
+            <label htmlFor="search-review-count" className="block text-xs uppercase tracking-wider text-secondary font-medium">
+              Minimum reviews
+            </label>
+            <select id="search-review-count" name="minReviews" value={minReviews ?? ''}
+              onChange={event => changeDiscoveryFilter('reviews', event.target.value)} className="vg-select text-sm">
+              <option value="">Any review count</option>
+              {MINIMUM_REVIEW_COUNTS.map(count => <option key={count} value={count}>{Number(count).toLocaleString('en-US')}+</option>)}
+            </select>
+          </div>
+
+          <div className="space-y-2">
+            <label htmlFor="search-game-mode" className="block text-xs uppercase tracking-wider text-secondary font-medium">
+              Verified game mode
+            </label>
+            <select id="search-game-mode" name="mode" value={mode ?? ''}
+              onChange={event => changeDiscoveryFilter('mode', event.target.value)} className="vg-select text-sm">
+              <option value="">Any game mode</option>
+              {DISCOVERY_MODES.map(({ key, label }) => <option key={key} value={key}>{label}</option>)}
             </select>
           </div>
 
@@ -614,16 +687,22 @@ function SearchClientPageContent({
                 { label: "Recently Added", value: "recently-added" as SortOption },
                 { label: "Top Rated", value: "top-rated" as SortOption },
                 { label: "Player activity", value: "trending" as SortOption },
+                ...(discovery ? [{ label: 'Catalogue Rank', value: 'catalogue-rank' as const }] : []),
               ]}
               selected={sort}
               onChange={(value) => {
                 setSort(value);
                 if (value === 'trending' && sort !== 'trending') setActivity('popular');
-                setPage(1);
+                resetGamePage();
               }}
             />
           </div>
         </div>
+        {discovery && <p className="text-sm text-secondary">
+          Catalogue Rank orders games by Verdict score. Minimum reviews counts the sample used for scoring. Verified modes apply to the game edition and may vary by platform.
+        </p>}
+        {(activeGameFilters || discoveryError) && <button type="button" className={RESET_FILTERS_BUTTON_CLASS}
+          onClick={clearGameFilters}>Clear search and filters</button>}
         </div>
       </div>
       )}
@@ -684,7 +763,8 @@ function SearchClientPageContent({
               {data?.notice && <p role="status" className="mb-4 text-sm text-secondary">{data.notice}</p>}
               <div className="flex items-center gap-2 mb-4">
                 <p className="text-xs text-tertiary">
-                  Showing {(page - 1) * (data?.pageSize ?? 25) + 1}–{Math.min(page * (data?.pageSize ?? 25), totalCount)} of {totalCount} game{totalCount !== 1 ? "s" : ""}{data?.totalIsExact === false ? ' in this discovery selection' : ''}
+                  {discovery ? `${games.length} matching game${games.length === 1 ? '' : 's'} on this page` :
+                    `Showing ${(page - 1) * (data?.pageSize ?? 25) + 1}–${Math.min(page * (data?.pageSize ?? 25), totalCount)} of ${totalCount} game${totalCount !== 1 ? 's' : ''}${data?.totalIsExact === false ? ' in this discovery selection' : ''}`}
                 </p>
                 {isResultsRefreshing && (
                   <div className="w-3.5 h-3.5 border-2 border-accent border-t-transparent rounded-full animate-spin" />
@@ -694,7 +774,8 @@ function SearchClientPageContent({
                 <GameGrid games={games} columns={5} className="transition-opacity duration-200" />
               </div>
 
-              {totalPages > 1 && (
+              {discoveryPagination}
+              {!discovery && totalPages > 1 && (
                 <div className="flex items-center justify-center gap-2 pt-8">
                   <button
                     onClick={() => { setPage((currentPage) => Math.max(1, currentPage - 1)); window.scrollTo({ top: 0, behavior: preferredScrollBehavior() }); }}
@@ -755,17 +836,20 @@ function SearchClientPageContent({
               className="text-center py-16 space-y-4"
             >
               <div className="text-5xl">⚠️</div>
-              <p className="text-foreground font-semibold text-lg">Browse results are temporarily unavailable</p>
+              <p className="text-foreground font-semibold text-lg">
+                {discoveryError ? 'Adjust your Browse filters' : 'Browse results are temporarily unavailable'}
+              </p>
               <p className="text-sm text-secondary max-w-md mx-auto">
-                We couldn&apos;t load this game list right now. Please try again in a moment.
+                {discoveryError ?? 'We couldn’t load this game list right now. Please try again in a moment.'}
               </p>
               <div className="flex flex-wrap justify-center gap-3">
-                <button type="button" onClick={() => void refetch()} disabled={isFetching} className={RESET_FILTERS_BUTTON_CLASS}>
+                {!discoveryError && <button type="button" onClick={() => void refetch()} disabled={isFetching} className={RESET_FILTERS_BUTTON_CLASS}>
                   <RotateCcw className="w-4 h-4" />
                   {isFetching ? "Retrying…" : "Retry"}
-                </button>
+                </button>}
+                {discoveryError && <button type="button" onClick={clearGameFilters} className={RESET_FILTERS_BUTTON_CLASS}>Clear search and filters</button>}
                 {page > 1 && (
-                  <button type="button" onClick={() => setPage(1)} className={RESET_FILTERS_BUTTON_CLASS}>Go to first page</button>
+                  <button type="button" onClick={resetGamePage} className={RESET_FILTERS_BUTTON_CLASS}>Go to first page</button>
                 )}
               </div>
             </motion.div>
@@ -779,19 +863,19 @@ function SearchClientPageContent({
               className="text-center py-16 space-y-4"
             >
               <p className="text-foreground font-semibold text-lg">
-                {page > 1 && totalCount > 0 ? 'There are no results on this page'
+                {discovery && (nextCursor || page > 1) ? 'No matching games on this page'
+                  : page > 1 && totalCount > 0 ? 'There are no results on this page'
                   : activeGameFilters ? 'No games match these filters'
                   : sort === 'trending' ? 'No games currently qualify for ' + (activeActivity?.label ?? 'this activity view')
                   : sort === 'upcoming' ? 'No upcoming games in this selection' : 'No games in this selection'}
               </p>
               {data?.notice && <p role="status" className="text-sm text-secondary">{data.notice}</p>}
               {debouncedQuery && <p className="text-sm text-secondary">Search term &quot;{debouncedQuery}&quot;</p>}
-              {page > 1 && totalCount > 0 ? (
+              {discoveryPagination}
+              {!discovery && page > 1 && totalCount > 0 ? (
                 <button type="button" onClick={() => setPage(1)} className={RESET_FILTERS_BUTTON_CLASS}>Go to first page</button>
-              ) : activeGameFilters ? (
-                <button type="button" onClick={() => {
-                  setQuery(''); setDebouncedQuery(''); setPlatform('All'); setGenre(''); setYear(''); setMonetization('All'); setPage(1);
-                }} className={RESET_FILTERS_BUTTON_CLASS}>Clear search and filters</button>
+              ) : !discovery && activeGameFilters ? (
+                <button type="button" onClick={clearGameFilters} className={RESET_FILTERS_BUTTON_CLASS}>Clear search and filters</button>
               ) : sort === 'trending' && activity !== 'popular' ? (
                 <button type="button" onClick={() => { setActivity('popular'); setPage(1); }} className={RESET_FILTERS_BUTTON_CLASS}>View Popular Now</button>
               ) : null}

@@ -2,7 +2,7 @@
 
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { motion, AnimatePresence } from "framer-motion";
-import { useState, useEffect, Suspense } from "react";
+import { useState, useEffect, useMemo, Suspense } from "react";
 import { useSearchParams } from "next/navigation";
 import { getLibrary, getLibraryStats, updateLibraryGame, removeFromLibrary } from "@/lib/api";
 import { useAuth } from "@/hooks/useAuth";
@@ -57,15 +57,14 @@ function LibraryContent() {
   const searchParams = useSearchParams();
   const [authOpen, setAuthOpen] = useState(false);
   const [activeTab, setActiveTab] = useState("all");
+  const [titleFilter, setTitleFilter] = useState<{ owner: string; value: string }>();
   const queryClient = useQueryClient();
 
   // Read status from URL params (e.g. /library?status=wishlist from toast link)
   useEffect(() => {
-    const urlStatus = searchParams.get("status");
-    if (urlStatus && STATUS_TABS.some(t => t.key === urlStatus)) {
-      // eslint-disable-next-line react-hooks/set-state-in-effect
-      setActiveTab(urlStatus);
-    }
+    const urlStatus = searchParams.get("status") ?? "all";
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    setActiveTab(STATUS_TABS.some(t => t.key === urlStatus) ? urlStatus : "all");
   }, [searchParams]);
 
   const library = useQuery({
@@ -79,7 +78,18 @@ function LibraryContent() {
     queryFn: getLibraryStats,
     enabled: !!user,
   });
-  const loadedItems = library.isSuccess ? library.data : undefined;
+  const titleValue = titleFilter?.owner === user?.id ? titleFilter?.value ?? "" : "";
+  const titleQuery = titleValue.trim().toLocaleLowerCase();
+  const shownItems = useMemo(() => library.isSuccess
+    ? library.data.filter(item => !titleQuery || item.game?.title.toLocaleLowerCase().includes(titleQuery))
+    : [], [library.data, library.isSuccess, titleQuery]);
+  const changeTab = (status: string) => {
+    setActiveTab(status);
+    const current = new URL(window.location.href);
+    if (status === "all") current.searchParams.delete("status");
+    else current.searchParams.set("status", status);
+    window.history.replaceState(null, "", current);
+  };
 
   const removeMutation = useMutation({
     mutationFn: (gameId: string) => removeFromLibrary(gameId),
@@ -167,7 +177,7 @@ function LibraryContent() {
               key={tab.key}
               type="button"
               aria-pressed={activeTab === tab.key}
-              onClick={() => setActiveTab(tab.key)}
+              onClick={() => changeTab(tab.key)}
               className={cn(
                 "flex items-center gap-1.5 px-4 py-2 rounded-xl text-sm font-medium whitespace-nowrap transition-all",
                 activeTab === tab.key
@@ -180,12 +190,24 @@ function LibraryContent() {
             </button>
           ))}
         </div>
-        {!!loadedItems?.length && (
-          <button type="button" onClick={() => downloadLibraryView(loadedItems, activeTab)}
-            className="inline-flex min-h-9 w-fit shrink-0 items-center gap-2 rounded-xl border border-control-border px-3 text-sm font-medium text-secondary hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent">
-            <Download size={16} aria-hidden="true" />
-            Export shown games
-          </button>
+      </div>
+
+      <div className="flex flex-wrap items-end gap-3">
+        <div className="w-full sm:w-64 space-y-2">
+          <label htmlFor="library-title" className="block text-sm font-medium text-secondary">Find a game in your library</label>
+          <input id="library-title" type="search" maxLength={120} value={titleValue}
+            onChange={event => setTitleFilter({ owner: user.id, value: event.target.value })}
+            className="min-h-10 w-full rounded-lg border border-control-border bg-surface px-3 text-sm text-foreground" />
+        </div>
+        {shownItems.length > 0 && (
+          <div>
+            <button type="button" onClick={() => downloadLibraryView(shownItems, activeTab)} aria-describedby="library-export-scope"
+              className="inline-flex min-h-10 w-fit items-center gap-2 rounded-xl border border-control-border px-3 text-sm font-medium text-secondary hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent">
+              <Download size={16} aria-hidden="true" />
+              Export shown games
+            </button>
+            <p id="library-export-scope" className="mt-1 text-xs text-secondary">Private JSON with personal ratings, playtime and notes for the games shown.</p>
+          </div>
         )}
       </div>
 
@@ -209,9 +231,9 @@ function LibraryContent() {
               <p className="text-secondary font-medium">Your library could not be loaded.</p>
               <button type="button" onClick={() => void library.refetch()} className="rounded-xl bg-action text-action-foreground px-5 py-2.5">Try again</button>
             </div>
-          ) : library.data && library.data.length > 0 ? (
+          ) : shownItems.length > 0 ? (
             <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-4">
-              {library.data.map((item, index) => (
+              {shownItems.map((item, index) => (
                 <div key={item.id} className="flex min-w-0 flex-col gap-2">
                   {item.game && <GameCard game={item.game} priority={index < 4} />}
 
@@ -248,6 +270,8 @@ function LibraryContent() {
                 </div>
               ))}
             </div>
+          ) : titleQuery && library.data?.length ? (
+            <p role="status" className="text-center py-10 text-secondary">No games match this title.</p>
           ) : (
             <div className="text-center py-16 space-y-3">
               <Gamepad2 className="w-10 h-10 text-accent mx-auto" />

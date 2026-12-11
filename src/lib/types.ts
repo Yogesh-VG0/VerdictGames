@@ -26,7 +26,7 @@ export type MonetizationType =
 
 export type VerdictLabel = "MUST PLAY" | "WORTH IT" | "MIXED" | "SKIP" | "COMING SOON" | "JUST RELEASED" | "NOT YET RATED" | "CANCELLED";
 
-export type SortOption = "relevance" | "newest" | "upcoming" | "recently-added" | "top-rated" | "trending";
+export type SortOption = "relevance" | "newest" | "upcoming" | "recently-added" | "top-rated" | "trending" | "catalogue-rank";
 
 export type LibraryStatus = "wishlist" | "playing" | "completed" | "dropped" | "paused";
 
@@ -273,11 +273,15 @@ export interface SearchFilters {
   monetization?: MonetizationType | "All";
   sort?: SortOption;
   activity?: import('@/lib/search').ActivityMode;
+  minReviews?: string;
+  mode?: string;
+  after?: string;
   page?: number;
 }
 
 export interface PaginatedResponse<T> {
   notice?: string;
+  nextCursor?: string;
   items: T[];
   total: number;
   page: number;

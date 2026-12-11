@@ -45,8 +45,9 @@ import AuthModal from "@/components/AuthModal";
 import { getGameNotices } from "@/lib/utils/gameNotices";
 import { useAuth } from "@/hooks/useAuth";
 import { slugify } from "@/lib/utils/slugify";
+import { relatedDeveloperFor, sharedRelatedGameplay } from "@/lib/utils/related-gameplay";
 import { formatReleaseTiming, resolveReleaseTiming } from '@/lib/utils/release-timing';
-import { valheimDeveloper } from '@/lib/utils/reviewed-game-metadata.mjs';
+import { aWayOutDeveloper, valheimDeveloper } from '@/lib/utils/reviewed-game-metadata.mjs';
 import {
   Zap, Trophy, Newspaper, MessageSquare, Clock,
   BarChart3, Target, ThumbsUp, ThumbsDown, Gamepad2,
@@ -518,7 +519,8 @@ export default function GameDetailClientPage({
   const notices = getGameNotices(game);
   const developerName = game.developer?.trim() || null;
   const developerSlug = game.id === valheimDeveloper.id && developerName === valheimDeveloper.name
-    ? valheimDeveloper.legacySlug : developerName && slugify(developerName);
+    ? valheimDeveloper.legacySlug : game.id === aWayOutDeveloper.id && developerName === aWayOutDeveloper.name
+      ? aWayOutDeveloper.slug : developerName && slugify(developerName);
   const developerHref = developerSlug ? `/developers/${encodeURIComponent(developerSlug)}` : null;
   const observedPlayerCount = Number.isFinite(Date.parse(game.playersUpdatedAt ?? '')) ? game.currentPlayers : undefined;
   const steamReviewSummary = game.steamReviewSummary;
@@ -1570,7 +1572,11 @@ export default function GameDetailClientPage({
                 <SectionHeader title="You Might Also Like" icon={<Target className="w-5 h-5" />} />
                 <GameGrid games={related} columns={4} prioritizeImages={false} describe={candidate => {
                   if (game.franchise && candidate.franchise === game.franchise) return "Same franchise";
-                  if (game.developer && candidate.developer === game.developer) return "Same developer";
+                  const [gameplay] = sharedRelatedGameplay(game.tags, candidate.tags);
+                  if (gameplay) return `Shared gameplay tag · ${gameplay}`;
+                  const developer = ({ id, slug, developer, steamAppId }: Game) =>
+                    relatedDeveloperFor({ id, slug, developer, steam_app_id: steamAppId });
+                  if (game.developer && developer(candidate) === developer(game)) return "Same developer";
                   const sharedGenre = game.genres.find(genre => candidate.genres.includes(genre));
                   return sharedGenre ? `Shared genre · ${sharedGenre}` : undefined;
                 }} />

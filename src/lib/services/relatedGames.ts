@@ -15,6 +15,7 @@ import { currentHomepageSignal, homepageSignal } from "@/lib/services/homepage-b
 import type { RelatedGameTarget } from "@/lib/services/game-detail";
 import { RelatedDependencyError, relatedDatabaseError } from "@/lib/services/related-errors";
 import { createRelatedReadCoalescer } from "@/lib/services/related-read";
+import { isRelatedGameplayTag, relatedDeveloperFor, sharedRelatedGameplay } from "@/lib/utils/related-gameplay";
 
 export const RELATED_GAMES_REVALIDATE_SECONDS = 300;
 export const RELATED_GAMES_API_CACHE_CONTROL = `s-maxage=${RELATED_GAMES_REVALIDATE_SECONDS}, stale-while-revalidate=300`;
@@ -28,7 +29,6 @@ const LOW_SIGNAL_TAGS = new Set([
   "fullcontrollersupport",
   "onlinemultiplayer",
   "localmultiplayer",
-  "split screen",
   "splitscreen",
   "onlinecoop",
   "localcoop",
@@ -37,7 +37,12 @@ const LOW_SIGNAL_TAGS = new Set([
   "pvp",
   "mmo",
   "massivelymultiplayer",
+  "earlyaccess",
+  "partialcontrollersupport",
+  "steamtradingcards",
+  "steamworkshop",
 ]);
+const COOPERATIVE_TAGS = new Set(['coop', 'cooperative', 'onlinecoop', 'localcoop', 'splitscreencoop']);
 
 type RelatedCandidateSource = "franchise" | "developer" | "genre" | "tag" | "fallback";
 
@@ -74,15 +79,21 @@ function uniqueStrings(values: Array<string | null | undefined>): string[] {
 function pickSignalTags(tags: string[], genres: string[]): string[] {
   const genreKeys = new Set(genres.map((genre) => normalizeSignal(genre)));
 
-  return uniqueStrings(tags).filter((tag) => {
+  const matching = uniqueStrings(tags).filter((tag) => {
     const key = normalizeSignal(tag);
     return key.length > 0 && !LOW_SIGNAL_TAGS.has(key) && !genreKeys.has(key);
   });
+  return matching.sort((a, b) => Number(isRelatedGameplayTag(b)) - Number(isRelatedGameplayTag(a)));
 }
 
 function getSharedCount(left: string[], right: string[]): number {
   const rightSet = new Set(right.map((value) => normalizeSignal(value)));
   return left.reduce((count, value) => count + (rightSet.has(normalizeSignal(value)) ? 1 : 0), 0);
+}
+
+function isCoopFocused(tags: string[]) {
+  const keys = tags.map(normalizeSignal);
+  return !keys.includes('singleplayer') && keys.some(tag => COOPERATIVE_TAGS.has(tag));
 }
 
 function getGenreMatchScore(targetGenres: string[], candidateGenres: string[]): number {
@@ -157,8 +168,11 @@ function scoreCandidate(target: RelatedGameTarget, candidate: RelatedCandidateBu
     score += 12;
   }
 
-  score += getGenreMatchScore(targetGenres, candidateGenres);
+  const genreScore = getGenreMatchScore(targetGenres, candidateGenres);
+  score += genreScore;
+  if (genreScore && isCoopFocused(target.tags) && isCoopFocused(row.tags ?? [])) score += 36;
   score += Math.min(getSharedCount(targetTags, candidateTags), 4) * 18;
+  score += Math.min(sharedRelatedGameplay(targetTags, candidateTags).length, 3) * 26;
   score += Math.min(getSharedCount(targetPlatforms, candidatePlatforms), 2) * 6;
   score += getReleaseAffinityScore(target.releaseDate, row.release_date);
   score += Math.min((row.confidence ?? 0) * 24, 24);
@@ -359,7 +373,7 @@ export function precomputeRelatedRankings(rows: GameRow[], now: number, requeste
   return targets.map(row => {
     const game: RelatedGameTarget = {
       id: row.id, slug: row.slug, title: row.title, genres: row.genres, tags: row.tags,
-      platforms: normalizePlatforms(row.platforms as string[]), developer: row.developer, publisher: row.publisher,
+      platforms: normalizePlatforms(row.platforms as string[]), developer: relatedDeveloperFor(row), publisher: row.publisher,
       franchise: row.franchise ?? undefined, releaseDate: row.release_date ?? "",
     };
     const groups = candidateSelections(game, today).map(selection => ({
@@ -379,7 +393,7 @@ export function precomputeRelatedGames(rows: GameRow[], now: number) {
 const coalesceRelatedRankings = createRelatedReadCoalescer<RelatedRankings>();
 const readCachedRelatedRankings = unstable_cache(
   (game: RelatedGameTarget) => coalesceRelatedRankings(JSON.stringify(game), () => fetchRelatedRankings(game)),
-  ["related-games-v8"],
+  ["related-games-v9"],
   { revalidate: RELATED_GAMES_REVALIDATE_SECONDS },
 );
 

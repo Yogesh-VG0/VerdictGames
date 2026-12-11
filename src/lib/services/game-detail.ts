@@ -6,6 +6,7 @@ import { createRelatedReadCoalescer } from "@/lib/services/related-read";
 import { mapGameRow } from "@/lib/db/mappers";
 import { getReviewedReleaseTiming, readReleaseTimings } from '@/lib/services/release-timing';
 import { getReviewedStoreLaunch } from '@/lib/utils/reviewed-release-timing';
+import { relatedDeveloperFor } from '@/lib/utils/related-gameplay';
 import { reviewedUpcomingArtwork } from '@/lib/utils/reviewed-upcoming-artwork';
 import { formatReleaseTiming, resolveReleaseTiming, type ReleaseTiming } from '@/lib/utils/release-timing';
 import { hasEarlyAccessSignal, hasKnownFullRelease, hasUnreleasedStatus } from '@/lib/utils/release-status';
@@ -549,7 +550,7 @@ async function fetchRelatedGameTarget(slug: string): Promise<RelatedGameTarget |
     const signal = AbortSignal.timeout(2_200);
     const overall = currentHomepageSignal();
     const { data, error } = await getPublicSupabase().from("games")
-      .select("id,slug,title,genres,tags,platforms,developer,publisher,franchise,release_date,description")
+      .select("id,slug,title,genres,tags,platforms,developer,publisher,franchise,release_date,description,steam_app_id")
       .eq("slug", slug).abortSignal(homepageSignal(signal)).maybeSingle()
       .then(result => result, error => { throw relatedDatabaseError(error, signal, overall); });
     if (error) throw relatedDatabaseError(error, signal, overall);
@@ -558,7 +559,7 @@ async function fetchRelatedGameTarget(slug: string): Promise<RelatedGameTarget |
       if (!isPublicSafeGame(row)) return null;
       return {
         id: row.id, slug: row.slug, title: row.title, genres: row.genres, tags: row.tags,
-        platforms: normalizePlatforms(row.platforms as string[]), developer: row.developer, publisher: row.publisher,
+        platforms: normalizePlatforms(row.platforms as string[]), developer: relatedDeveloperFor(row), publisher: row.publisher,
         franchise: row.franchise ?? undefined, releaseDate: row.release_date ?? "",
       };
     }
@@ -579,7 +580,7 @@ async function fetchRelatedGameTarget(slug: string): Promise<RelatedGameTarget |
 const coalesceRelatedTarget = createRelatedReadCoalescer<RelatedGameTarget | null>();
 const readCachedRelatedTarget = unstable_cache(
   (target: string) => coalesceRelatedTarget(target, () => fetchRelatedGameTarget(target)),
-  ["related-target-v1"],
+  ["related-target-v2"],
   { revalidate: 300 },
 );
 

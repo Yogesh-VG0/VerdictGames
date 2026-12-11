@@ -166,7 +166,12 @@ async function run(env, allowPreparation = true, readBudget) {
     'Serving stage requires the protected owner and the exact catalogue binding');
     const input = JSON.parse(env.CATALOGUE_PUBLISHER_STAGED_RELEASE);
     const fields = mode === 'verify-serving-plan' ? ['plan', 'stage'] : ['limit', 'plan', 'stage'];
-    assert.deepEqual(Object.keys(input).sort(), automatic ? [...fields, 'until'] : fields);
+    if (automatic) fields.push('until');
+    if (Object.hasOwn(input, 'discoveryFacets')) {
+      assert.equal(input.discoveryFacets, true, 'Discovery facets require explicit activation in a new serving plan');
+      fields.push('discoveryFacets');
+    }
+    assert.deepEqual(Object.keys(input).sort(), fields.sort());
     assert.ok([input.plan, input.stage].every(value => /^[a-f0-9]{64}$/.test(value ?? '')));
     if (automatic) {
       const now = Date.now();
@@ -190,7 +195,8 @@ async function run(env, allowPreparation = true, readBudget) {
       projectionSha256: receipt.projectionSha256 };
     const d1Receipt = { before: receipt.before, projectionDigest: receipt.projectionSha256,
       visibleIdentitySha256: receipt.visibleIdentitySha256 };
-    const plan = prepareServingCatalogue(planFullCatalogueStage({ source, projection, d1Receipt }), input.stage);
+    const plan = prepareServingCatalogue(planFullCatalogueStage({ source, projection, d1Receipt }), input.stage,
+      input.discoveryFacets ? new Map() : undefined);
     assert.equal(plan.servingPlanSha256, input.plan, 'Hosted serving plan differs from the exact dispatch approval');
     if (mode === 'verify-serving-plan') return { outcome: 'serving-plan-verified', plan: input.plan,
       batches: plan.batches.length, counts: plan.counts };

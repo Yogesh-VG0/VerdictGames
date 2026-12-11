@@ -33,3 +33,12 @@ export const legacySharedSteamKeys = [...sharedSteamListings].map(([slug, appId]
 export function isLegacySharedSteamListing(slug, appId) {
   return sharedSteamListings.has(slug) && sharedSteamListings.get(slug) === appId;
 }
+
+const wrongSteamBlends = new Set([
+  'control', 'destiny-2-shadowkeep', 'ghost-of-tsushima', 'halo-combat-evolved', 'marvels-spider-man',
+]);
+
+export function hasLegacyWrongSteamBlend(row) {
+  return row.score_source === 'steam' && wrongSteamBlends.has(row.slug) &&
+    isLegacySharedSteamListing(row.slug, row.steam_app_id);
+}
