@@ -672,9 +672,10 @@ async function run(env, allowPreparation = true) {
           return;
         }
         if (steamIndexes) {
-          const after = await scopedSteamIndexesMatch(catalogue, steamIndexes.patch, true);
-          const before = manifest.steamScoreCorrection.purpose === 'successor' && await scopedSteamIndexesMatch(catalogue, steamIndexes.patch, false);
-          assert.ok(after || before, 'Live D1 does not match the exact reviewed Steam precondition or postcondition');
+          const before = manifest.steamScoreCorrection.purpose === 'successor' &&
+            await scopedSteamIndexesMatch(catalogue, steamIndexes.patch, false);
+          assert.ok(before || await scopedSteamIndexesMatch(catalogue, steamIndexes.patch, true),
+            'Live D1 does not match the exact reviewed Steam precondition or postcondition');
           return;
         }
         if (manifest.incumbentWithdrawal) {

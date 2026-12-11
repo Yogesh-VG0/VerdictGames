@@ -76,24 +76,35 @@ export function verifyScopedSteamPlanProjection(patch, planRows) {
 function checks(db, patch, forward) {
   const i = forward ? 2 : 1;
   const before = forward ? "new" : "old";
-  return db.prepare(`SELECT
-    (SELECT count(*) FROM game g JOIN json_each(?) m ON g.id=m.value->>0 AND g.rank=m.value->>CAST(? AS INTEGER)) +
-    (SELECT count(*) FROM search_source s JOIN json_each(?) m ON s.evidence->>'id'=m.value->>0 AND s.ordinal=m.value->>CAST(? AS INTEGER)) +
-    (SELECT count(*) FROM facet f JOIN json_each(?) m ON f.game_id=m.value->>0 AND f.rank=m.value->>CAST(? AS INTEGER)) +
-    (SELECT count(*) FROM game_search g JOIN json_each(?) m ON g.rowid=m.value->>CAST(? AS INTEGER)
-      AND g.title_key=m.value->>2 AND g.developer_key=m.value->>3 AND g.publisher_key=m.value->>4) +
-    (SELECT count(*) FROM search_text t JOIN json_each(?) m ON t.rowid=m.value->>CAST(? AS INTEGER)
-      WHERE search_text MATCH 'shorts : "|all|"') +
-    (SELECT count(*) FROM game g JOIN json_each(?) m ON g.id=m.value->>'id'
-      AND g.detail=m.value->>? AND g.card=m.value->>?) +
-    (SELECT count(*) FROM search_source s JOIN json_each(?) m ON s.evidence->>'id'=m.value->>'id'
-      AND s.evidence=m.value->>?) AS exact,
-    (SELECT count(*) FROM facet f JOIN json_each(?) m ON f.game_id=m.value->>0 AND f.rank<>m.value->>CAST(? AS INTEGER)) AS unexpected_facets,
-    (SELECT count(*) FROM game g JOIN json_each(?) m ON g.rank=-(m.value->>CAST(? AS INTEGER))) +
-    (SELECT count(*) FROM search_source s JOIN json_each(?) m ON s.ordinal=-(m.value->>CAST(? AS INTEGER))) AS reserved_keys`)
-    .bind(json(patch.ranks), i, json(patch.search), i, json(patch.ranks), i,
-    json(patch.legacy), i - 1, json(patch.fts), i - 1, json(patch.scores), before + "Detail", before + "Card",
-    json(patch.scores), before + "Search", json(patch.ranks), i, json(patch.ranks), i, json(patch.search), i);
+  const scores = patch.scores.map(row => [row.id, row[before + "Detail"], row[before + "Card"], row[before + "Search"]]);
+  // A single facet pass avoids rescanning the 77,000-row table for every move.
+  // Indexed game and FTS lookups explicitly drive from the small reviewed scope.
+  return db.prepare(`SELECT exact + matched_facets AS exact, total_facets - matched_facets AS unexpected_facets, reserved_keys
+    FROM (
+      WITH moves AS MATERIALIZED (SELECT value->>0 AS id, value->>CAST(? AS INTEGER) AS rank FROM json_each(?)),
+        score AS MATERIALIZED (SELECT value FROM json_each(?)),
+        facets AS MATERIALIZED (
+          SELECT count(*) AS total_facets,
+            coalesce(sum(CASE WHEN EXISTS (SELECT 1 FROM moves m WHERE m.id=f.game_id AND m.rank=f.rank) THEN 1 ELSE 0 END),0) AS matched_facets
+          FROM facet f WHERE f.game_id IN (SELECT id FROM moves)
+        )
+      SELECT
+        (SELECT count(*) FROM moves m CROSS JOIN game g ON g.id=m.id AND g.rank=m.rank) +
+        (SELECT count(*) FROM json_each(?) m CROSS JOIN search_source s
+          ON s.ordinal=m.value->>CAST(? AS INTEGER) AND s.evidence->>'id'=m.value->>0) +
+        (SELECT count(*) FROM json_each(?) m CROSS JOIN game_search g
+          ON g.rowid=m.value->>CAST(? AS INTEGER) AND g.title_key=m.value->>2 AND g.developer_key=m.value->>3 AND g.publisher_key=m.value->>4) +
+        (SELECT count(*) FROM json_each(?) m CROSS JOIN search_text t ON t.rowid=m.value->>CAST(? AS INTEGER)
+          WHERE search_text MATCH 'shorts : "|all|"') +
+        (SELECT count(*) FROM score m CROSS JOIN game g ON g.id=m.value->>0 AND g.detail=m.value->>1 AND g.card=m.value->>2) +
+        (SELECT count(*) FROM search_source s WHERE EXISTS (SELECT 1 FROM score m WHERE s.evidence=m.value->>3)) AS exact,
+        (SELECT count(*) FROM moves m CROSS JOIN game g ON g.rank=-m.rank) +
+        (SELECT count(*) FROM json_each(?) m CROSS JOIN search_source s ON s.ordinal=-(m.value->>CAST(? AS INTEGER))) AS reserved_keys,
+        facets.*
+      FROM facets
+    )`)
+    .bind(i, json(patch.ranks), json(scores), json(patch.search), i, json(patch.legacy), i - 1,
+      json(patch.fts), i - 1, json(patch.search), i);
 }
 
 function expected(patch) {
@@ -113,8 +124,10 @@ export function scopedSteamIndexWriteCount(patch) {
 export async function applyScopedSteamIndexes({ db, patch, digest, ids, hold, admit, clock = Date.now }) {
   validateScopedSteamIndexes(patch, digest, ids);
   await admit();
-  if (await scopedSteamIndexesMatch(db, patch, true)) return { outcome: "scoped-steam-already-applied" };
-  assert.ok(await scopedSteamIndexesMatch(db, patch, false), "Scoped Steam predecessor differs from the reviewed evidence");
+  if (!await scopedSteamIndexesMatch(db, patch, false)) {
+    assert.ok(await scopedSteamIndexesMatch(db, patch, true), "Scoped Steam predecessor differs from the reviewed evidence");
+    return { outcome: "scoped-steam-already-applied" };
+  }
   const writes = scopedSteamIndexWriteCount(patch);
   const batchSha256 = migrationDigest({ purpose: "scoped-steam-indexes", digest });
   const permit = await hold({ batchSha256, writes });
@@ -138,7 +151,8 @@ export async function applyScopedSteamIndexes({ db, patch, digest, ids, hold, ad
     bind(`INSERT INTO search_text(search_text,rowid,title,developer,publisher,facets,shorts)
       SELECT 'delete',value->>0,value->>2,value->>3,value->>4,value->>5,value->>6 FROM json_each(?)`, [fts]),
     bind("UPDATE game AS g SET rank=m.value->>2 FROM json_each(?) m WHERE g.id=m.value->>0", [rank]),
-    bind("UPDATE facet AS f SET rank=m.value->>2 FROM json_each(?) m WHERE f.game_id=m.value->>0", [rank]),
+    bind(`UPDATE facet AS f SET rank=(SELECT m.value->>2 FROM json_each(?) m WHERE f.game_id=m.value->>0)
+      WHERE game_id IN (SELECT value->>0 FROM json_each(?))`, [rank, rank]),
     bind("UPDATE search_source AS s SET ordinal=m.value->>2 FROM json_each(?) m WHERE s.ordinal=-(m.value->>1)", [search]),
     bind(`INSERT INTO game_search(rowid,title_key,developer_key,publisher_key)
       SELECT value->>1,value->>2,value->>3,value->>4 FROM json_each(?)`, [legacy]),

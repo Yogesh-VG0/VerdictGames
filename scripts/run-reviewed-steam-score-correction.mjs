@@ -126,18 +126,20 @@ export function attestStagedSteamPackages(mode, input, expectedDigest, ids, key,
 }
 
 async function verifyHostedSteamWorkers(packages, config, env, checkCapacity = false) {
-  const readToken = env.CATALOGUE_PUBLISHER_CF_READ_TOKEN;
+  const readToken = env.CATALOGUE_PUBLISHER_CF_READ_TOKEN?.trim();
   const { accountId, visibilityDatabaseId } = config;
   assert.ok(readToken && accountId && (config.workerName === undefined || config.workerName === workerName) && visibilityDatabaseId &&
     config.sourceProjectRef === project, 'Protected Worker readback is unavailable');
   const cloud = createScopedRenewalCloudflare({ accountId, workerName, visibilityDatabaseId,
     workerReadToken: readToken, ledgerReadToken: readToken });
   const control = createPublicationD1({ accountId, databaseId: visibilityDatabaseId, readToken });
+  phase = 'exact incumbent and staged Worker metadata';
   const [latest] = await Promise.all([cloud.readLatestVersion(), verifySteamPublicationIncumbent(cloud, control, packages[0].active),
     ...packages.map(candidate => verifyStagedWorker(cloud, candidate.successor, config))]);
   assert.equal(latest, packages.at(-1).successor.workerVersion, 'The reviewed Steam package upload is no longer latest');
   const proof = readScopedSteamIndexProof(packages[0]);
   if (proof) {
+    phase = 'immutable Worker module bytes';
     await Promise.all(packages.map(async candidate => {
       const workerBytes = await readUploadedModule({ ...config, workerName }, candidate.successor.workerVersion, readToken, fetch);
       const segments = workerBytes.toString('utf8').split(candidate.successor.generation);
@@ -146,10 +148,12 @@ async function verifyHostedSteamWorkers(packages, config, env, checkCapacity = f
       assert.equal(template, candidate.plan.manifest.steamScoreCorrection.bundleSha256,
         'The immutable Worker differs from the inspected Steam package');
     }));
+    phase = 'bounded live D1 serving precondition';
     assert.ok(config.catalogueDatabaseId && config.catalogueDatabaseId !== visibilityDatabaseId);
     const catalogue = createPublicationD1({ accountId, databaseId: config.catalogueDatabaseId, readToken });
     assert.ok(await scopedSteamIndexesMatch(catalogue, proof.patch, false), 'The live Steam serving precondition changed');
     assert.ok(packages.every(candidate => candidate.successor.routingVersion === packages[0].active.routingVersion));
+    phase = 'pinned Vercel production routing';
     const token = await readVercelPublicationToken(config, env.CATALOGUE_PUBLISHER_VERCEL_CLIENT_SECRET);
     await verifyPublicationRouting(config, token, packages[0].active);
     if (checkCapacity) {
@@ -191,8 +195,8 @@ async function queueSettledSteam({ packages, envelope, id, config, env }) {
   assert.ok(proof, 'The queue requires the exact scoped Steam serving patch');
   const { accountId, visibilityDatabaseId, catalogueDatabaseId } = config;
   assert.ok(config.workerName === undefined || config.workerName === workerName);
-  const readToken = env.CATALOGUE_PUBLISHER_CF_READ_TOKEN;
-  const writeToken = env.CATALOGUE_PUBLISHER_D1_WRITE_TOKEN;
+  const readToken = env.CATALOGUE_PUBLISHER_CF_READ_TOKEN?.trim();
+  const writeToken = env.CATALOGUE_PUBLISHER_D1_WRITE_TOKEN?.trim();
   const cloud = createScopedRenewalCloudflare({ accountId, workerName, visibilityDatabaseId,
     workerReadToken: readToken, ledgerReadToken: readToken });
   const control = createPublicationD1({ accountId, databaseId: visibilityDatabaseId, readToken, writeToken });
@@ -323,8 +327,11 @@ async function main(env) {
 
 if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url) {
   try { await main(process.env); }
-  catch {
-    console.error('Reviewed Steam correction stopped during ' + phase + '. Resolve any emitted command ID in the protected journal before retrying.');
+  catch (error) {
+    const trace = String(error?.stack ?? '').match(/(?:scripts|ops)\/[A-Za-z0-9_./-]+\.mjs:\d+:\d+/)?.[0];
+    const status = String(error?.message ?? '').match(/\bHTTP [45]\d{2}\b/)?.[0];
+    console.error('Reviewed Steam correction stopped during ' + phase, status ?? '', trace ?? '',
+      'Resolve any emitted command ID in the protected journal before retrying.');
     process.exitCode = 1;
   }
 }
