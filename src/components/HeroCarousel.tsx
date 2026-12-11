@@ -164,6 +164,7 @@ export default function HeroCarousel({ games, interval = 7000 }: { games: Spotli
     <section
       aria-roledescription="carousel"
       aria-label="Featured games"
+      data-hero-layout="cinematic"
       role="region"
       tabIndex={0}
       className="relative mx-auto max-w-[1400px] px-3 pt-3 outline-none focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent sm:px-6 sm:pt-5"

@@ -98,7 +98,7 @@ export function applyProviderRatings(game, rows, now) {
   return result;
 }
 
-function hourlyProviderShard(at) {
+export function hourlyProviderShard(at) {
   const utcHour = new Date(at).getUTCHours();
   const logicalHour = utcHour >= 13 ? utcHour - 2 : Math.max(0, utcHour - 1);
   const rotation = Math.floor(at / (24 * hour)) * 22 + logicalHour;
@@ -144,9 +144,11 @@ export async function refreshHostedPortrait({ db, slug, quota, hold, readFence, 
   return observedAt;
 }
 
-export async function refreshHostedProviders({ db, quota, hold, readFence, env, apply, clock = Date.now, collect = collectRegenerationEvidence, ratingCoverage = false }) {
+export async function refreshHostedProviders({ db, quota, hold, readFence, env, apply, clock = Date.now,
+  collect = collectRegenerationEvidence, ratingCoverage = false, slotTime }) {
   const start = clock();
-  const slot = Math.floor(start / ((ratingCoverage ? 1 : 6) * hour));
+  const rotationTime = slotTime ?? start;
+  const slot = Math.floor(rotationTime / ((ratingCoverage ? 1 : 6) * hour));
   const modeFacets = ratingCoverage && env?.CATALOGUE_HOSTED_MODE_FACETS === 'true';
   const fence = await readFence();
   const tables = await db.prepare("SELECT name FROM sqlite_master WHERE name IN ('catalogue_provider_evidence','catalogue_provider_slot')").bind().all();
@@ -163,7 +165,7 @@ export async function refreshHostedProviders({ db, quota, hold, readFence, env, 
   };
   const pivot = `${((slot * 0x09e3779b) >>> 0).toString(16).padStart(8, '0')}-0000-0000-0000-000000000000`;
   const deny = new Set(fence.denied);
-  const shard = ratingCoverage ? hourlyProviderShard(start) : null;
+  const shard = ratingCoverage ? hourlyProviderShard(rotationTime) : null;
   let inventory;
   if (shard) {
     inventory = (await db.prepare(`SELECT ${sourceFields} FROM game WHERE id>=? AND id<? ORDER BY id LIMIT 241`)

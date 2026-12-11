@@ -1,9 +1,10 @@
 import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';
 import { test } from 'node:test';
-import { applyProviderRatings, providerRatingEvidence, refreshHostedPortrait, refreshHostedProviders } from './hosted-provider-regeneration.mjs';
+import { applyProviderRatings, hourlyProviderShard, providerRatingEvidence, refreshHostedPortrait, refreshHostedProviders } from './hosted-provider-regeneration.mjs';
 import { publishHostedModeFacets } from './hosted-mode-facets.mjs';
 import { schema } from '../database/catalogue-d1.mjs';
+import { hourlyPlayersCron, matchesSlot } from '../../maintenance-cron/slots.mjs';
 
 const id = '3d1931b3-14bf-4c68-8c77-207b819bc4b2';
 const now = Date.parse('2026-12-03T12:30:00Z');
@@ -12,6 +13,16 @@ const evidence = {
   rawg: [{ id, rawgId: 1, observedAt: new Date(now).toISOString(), rating: 4.5, ratingCount: 11, metacritic: null }],
   igdb: [{ id, igdbId: 2, slug: game.slug, igdb: { aggregatedRating: 91.4, aggregatedRatingCount: 5 } }],
 };
+
+test('owned hourly slots cover each provider shard once per cycle across midnight', () => {
+  const first = Date.parse('2026-12-07T00:13:00Z');
+  const slots = Array.from({ length: 24 * 6 }, (_, index) => first + index * 3_600_000)
+    .filter(time => matchesSlot(hourlyPlayersCron, time));
+  const shards = slots.map(hourlyProviderShard);
+  assert.equal(new Set(shards.slice(0, 64).map(row => row.first)).size, 64);
+  assert.equal(new Set(shards.slice(64, 128).map(row => row.first)).size, 64);
+  assert.deepEqual(shards.slice(0, 64).map(row => row.first), shards.slice(64, 128).map(row => row.first));
+});
 
 test('requires matched provider identity and preserves user and editorial evidence', () => {
   const ratings = providerRatingEvidence([game], evidence, now);

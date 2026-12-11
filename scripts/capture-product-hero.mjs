@@ -26,6 +26,8 @@ try {
       });
       try {
         const page = await context.newPage();
+        const errors = [];
+        page.on('pageerror', error => errors.push(error.message));
         const response = await page.goto(origin + pathname, { waitUntil: 'domcontentloaded', timeout: 20_000 });
         const hero = page.getByRole('region', { name: 'Featured games', exact: true });
         const prefix = `${width}-${theme}`;
@@ -49,6 +51,7 @@ try {
           await hero.getByRole('group', { name: /^\d+ of \d+$/ }).locator('img').first().evaluate(image =>
             Promise.race([image.decode().catch(() => {}), new Promise(resolve => setTimeout(resolve, 4000))])).catch(() => {});
           const details = await hero.evaluate(element => ({
+            layout: element.getAttribute('data-hero-layout'),
             title: element.querySelector('h1')?.textContent?.trim(),
             destination: [...element.querySelectorAll('a')].find(link => link.pathname.startsWith('/game/'))?.pathname,
             stageHeight: element.querySelector('[aria-roledescription="slide"]')?.getBoundingClientRect().height,
@@ -62,7 +65,7 @@ try {
           }));
           const screenshot = `${prefix}-slide-${index + 1}.jpg`;
           await hero.screenshot({ path: join(output, screenshot), type: 'jpeg', quality: 82, timeout: 10_000 });
-          observations.push({ engine, width, theme, index: index + 1, count, status: response?.status(), screenshot, ...details });
+          observations.push({ engine, width, theme, index: index + 1, count, status: response?.status(), screenshot, errors: [...errors], ...details });
         }
       } catch (error) {
         observations.push({ width, theme, error: error.message });
