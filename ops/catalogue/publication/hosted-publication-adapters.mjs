@@ -25,24 +25,38 @@ async function providerJson(send, url, token, body, provider) {
   return { value: await response.json(), date: response.headers.get("date") };
 }
 
-export function createPublicationD1({ accountId, databaseId, readToken, writeToken, send = fetch }) {
+export function createPublicationD1({ accountId, databaseId, readToken, writeToken, send = fetch, readBudget, defaultReadRows = 16_000 }) {
   assert.ok(/^[a-f0-9]{32}$/.test(accountId ?? "") && uuid.test(databaseId ?? ""), "Invalid publication D1 binding");
   const url = `${cfRoot}/accounts/${accountId}/d1/database/${databaseId}/query`;
   async function query(statements) {
     assert.ok(statements.length > 0 && statements.length <= 40, "Invalid publication D1 batch");
     const writing = statements.some(row => !/^SELECT\b/i.test(row.sql.trim()));
     const token = writing ? writeToken : readToken;
-    const { value } = await providerJson(send, url, token, statements.length === 1 ? statements[0] : { batch: statements }, "D1");
+    const allowances = statements.map(statement => {
+      if (statement.maxRowsRead !== undefined) return statement.maxRowsRead;
+      if (/^INSERT\s+INTO\s+\w+\s*(?:\([^;]+?\)\s*)?VALUES\s*\(/i.test(statement.sql.trim()) &&
+          !/\bSELECT\b/i.test(statement.sql)) return 256;
+      return defaultReadRows;
+    });
+    const finish = readBudget?.book(allowances.reduce((sum, allowance) => sum + allowance, 0));
+    const requests = statements.map(({ sql, params }) => ({ sql, params }));
+    const { value } = await providerJson(send, url, token, requests.length === 1 ? requests[0] : { batch: requests }, "D1");
     assert.ok(value.success === true && value.result?.length === statements.length &&
       value.result.every(row => row.success === true && Array.isArray(row.results) &&
         Number.isSafeInteger(row.meta?.rows_written) && (writing || row.meta.rows_written === 0)),
     "D1 did not return complete metered results");
+    if (finish) {
+      const reads = value.result.map(row => row.meta.rows_read);
+      finish(reads.every((rows, index) => Number.isSafeInteger(rows) && rows >= 0 && rows <= allowances[index])
+        ? reads.reduce((sum, rows) => sum + rows, 0) : undefined);
+    }
     return value.result;
   }
   return {
-    prepare(sql) {
+    prepare(sql, maxRowsRead) {
+      assert.ok(maxRowsRead === undefined || Number.isSafeInteger(maxRowsRead) && maxRowsRead > 0 && maxRowsRead <= 250_000);
       return { bind(...params) {
-        const statement = { sql, params };
+        const statement = { sql, params, ...(maxRowsRead && { maxRowsRead }) };
         const all = async () => (await query([statement]))[0];
         return { statement, all, first: async () => (await all()).results[0] ?? null };
       } };
@@ -76,7 +90,7 @@ export async function readPublicationQuota({ accountId, analyticsToken, billingT
   assert.ok(plan === "free" && !analytics.value.errors?.length && Number.isSafeInteger(usage?.rowsWritten) &&
     Number.isSafeInteger(usage.rowsRead) && usage.rowsRead >= 0 && usage.rowsRead < 4_000_000,
   "Complete Workers Free quota readback is unavailable");
-  return { observedAt: analytics.date, scope: "account", plan, utcDay, rowsWritten: usage.rowsWritten };
+  return { observedAt: analytics.date, scope: "account", plan, utcDay, rowsWritten: usage.rowsWritten, rowsRead: usage.rowsRead };
 }
 
 export function publicationSourceAddress(value, projectRef, sessionPoolerHost) {

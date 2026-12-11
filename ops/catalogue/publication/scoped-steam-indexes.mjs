@@ -7,6 +7,7 @@ const scoreFields = new Set(["steam_positive_count", "steam_total_count", "revie
   "confidence", "community_score", "critic_score", "critic_source_count", "score", "verdict_score", "verdict_label"]);
 const isKey = n => Number.isSafeInteger(n) && n > 0;
 const json = JSON.stringify;
+const scopedProofReadLimit = 250_000;
 
 function assertMoves(moves) {
   assert.ok(Array.isArray(moves) && moves.length <= 256);
@@ -79,14 +80,17 @@ function checks(db, patch, forward) {
   const scores = patch.scores.map(row => [row.id, row[before + "Detail"], row[before + "Card"], row[before + "Search"]]);
   // A single facet pass avoids rescanning the 77,000-row table for every move.
   // Indexed game and FTS lookups explicitly drive from the small reviewed scope.
-  return db.prepare(`SELECT exact + matched_facets AS exact, total_facets - matched_facets AS unexpected_facets, reserved_keys
+  return db.prepare(`SELECT exact + matched_facets AS exact,
+      total_facets - matched_facets + truncated AS unexpected_facets, reserved_keys
     FROM (
       WITH moves AS MATERIALIZED (SELECT value->>0 AS id, value->>CAST(? AS INTEGER) AS rank FROM json_each(?)),
         score AS MATERIALIZED (SELECT value FROM json_each(?)),
+        facet_inventory AS MATERIALIZED (SELECT game_id,rank FROM facet LIMIT 100001),
+        search_inventory AS MATERIALIZED (SELECT evidence FROM search_source LIMIT 12001),
         facets AS MATERIALIZED (
           SELECT count(*) AS total_facets,
             coalesce(sum(CASE WHEN EXISTS (SELECT 1 FROM moves m WHERE m.id=f.game_id AND m.rank=f.rank) THEN 1 ELSE 0 END),0) AS matched_facets
-          FROM facet f WHERE f.game_id IN (SELECT id FROM moves)
+          FROM facet_inventory f WHERE f.game_id IN (SELECT id FROM moves)
         )
       SELECT
         (SELECT count(*) FROM moves m CROSS JOIN game g ON g.id=m.id AND g.rank=m.rank) +
@@ -97,12 +101,14 @@ function checks(db, patch, forward) {
         (SELECT count(*) FROM json_each(?) m CROSS JOIN search_text t ON t.rowid=m.value->>CAST(? AS INTEGER)
           WHERE search_text MATCH 'shorts : "|all|"') +
         (SELECT count(*) FROM score m CROSS JOIN game g ON g.id=m.value->>0 AND g.detail=m.value->>1 AND g.card=m.value->>2) +
-        (SELECT count(*) FROM search_source s WHERE EXISTS (SELECT 1 FROM score m WHERE s.evidence=m.value->>3)) AS exact,
+        (SELECT count(*) FROM search_inventory s WHERE EXISTS (SELECT 1 FROM score m WHERE s.evidence=m.value->>3)) AS exact,
+        (SELECT count(*) >= 100001 FROM facet_inventory) +
+        (SELECT count(*) >= 12001 FROM search_inventory) AS truncated,
         (SELECT count(*) FROM moves m CROSS JOIN game g ON g.rank=-m.rank) +
         (SELECT count(*) FROM json_each(?) m CROSS JOIN search_source s ON s.ordinal=-(m.value->>CAST(? AS INTEGER))) AS reserved_keys,
         facets.*
       FROM facets
-    )`)
+    )`, scopedProofReadLimit)
     .bind(i, json(patch.ranks), json(scores), json(patch.search), i, json(patch.legacy), i - 1,
       json(patch.fts), i - 1, json(patch.search), i);
 }
@@ -135,24 +141,24 @@ export async function applyScopedSteamIndexes({ db, patch, digest, ids, hold, ad
   await admit();
   const check = checks(db, patch, false).statement;
   const checked = db.prepare(`SELECT json_extract(CASE WHEN exact=? AND unexpected_facets=0 AND reserved_keys=0
-    THEN '[1]' ELSE 'scope changed' END,'$[0]') FROM (${check.sql})`)
+    THEN '[1]' ELSE 'scope changed' END,'$[0]') FROM (${check.sql})`, scopedProofReadLimit)
     .bind(expected(patch), ...check.params);
   const rank = json(patch.ranks);
   const search = json(patch.search);
   const scores = json(patch.scores);
   const legacy = json(patch.legacy);
   const fts = json(patch.fts);
-  const bind = (statement, params) => db.prepare(statement).bind(...params);
+  const bind = (statement, params, maxRead = 4_096) => db.prepare(statement, maxRead).bind(...params);
   const ops = [
     bind("UPDATE game SET rank=-rank WHERE id IN (SELECT value->>0 FROM json_each(?))", [rank]),
-    bind("UPDATE facet SET rank=-rank WHERE game_id IN (SELECT value->>0 FROM json_each(?))", [rank]),
+    bind("UPDATE facet SET rank=-rank WHERE game_id IN (SELECT value->>0 FROM json_each(?))", [rank], 100_000),
     bind("UPDATE search_source SET ordinal=-ordinal WHERE ordinal IN (SELECT value->>1 FROM json_each(?))", [search]),
     bind("DELETE FROM game_search WHERE rowid IN (SELECT value->>0 FROM json_each(?))", [legacy]),
     bind(`INSERT INTO search_text(search_text,rowid,title,developer,publisher,facets,shorts)
       SELECT 'delete',value->>0,value->>2,value->>3,value->>4,value->>5,value->>6 FROM json_each(?)`, [fts]),
     bind("UPDATE game AS g SET rank=m.value->>2 FROM json_each(?) m WHERE g.id=m.value->>0", [rank]),
     bind(`UPDATE facet AS f SET rank=(SELECT m.value->>2 FROM json_each(?) m WHERE f.game_id=m.value->>0)
-      WHERE game_id IN (SELECT value->>0 FROM json_each(?))`, [rank, rank]),
+      WHERE game_id IN (SELECT value->>0 FROM json_each(?))`, [rank, rank], 100_000),
     bind("UPDATE search_source AS s SET ordinal=m.value->>2 FROM json_each(?) m WHERE s.ordinal=-(m.value->>1)", [search]),
     bind(`INSERT INTO game_search(rowid,title_key,developer_key,publisher_key)
       SELECT value->>1,value->>2,value->>3,value->>4 FROM json_each(?)`, [legacy]),
@@ -161,7 +167,7 @@ export async function applyScopedSteamIndexes({ db, patch, digest, ids, hold, ad
     bind(`UPDATE game AS g SET detail=m.value->>'newDetail',card=m.value->>'newCard'
       FROM json_each(?) m WHERE g.id=m.value->>'id'`, [scores]),
     bind(`UPDATE search_source AS s SET evidence=m.value->>'newSearch'
-      FROM json_each(?) m WHERE s.evidence->>'id'=m.value->>'id'`, [scores]),
+      FROM json_each(?) m WHERE s.evidence->>'id'=m.value->>'id'`, [scores], 60_000),
   ];
   let written;
   try {
