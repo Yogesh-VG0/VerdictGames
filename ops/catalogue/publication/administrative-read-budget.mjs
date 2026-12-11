@@ -7,6 +7,7 @@ export const accountReadStop = 3_000_000;
 export const steamActivationReadLimit = 1_250_000;
 export const steamServingPreflightReadLimit = 260_000;
 const maxDailyLeases = 96;
+const leaseAccountingReads = 2 * maxDailyLeases + 2;
 
 export class D1ReadBudgetError extends Error {
   constructor(message = 'Protected D1 read budget unavailable') {
@@ -35,11 +36,11 @@ export async function openAdministrativeReadBudget({ control, readUsage, limit, 
   const measured = Date.parse(usage?.observedAt);
   if (usage?.scope !== 'account' || usage.plan !== 'free' || usage.utcDay !== utcDay ||
       !(measured <= now && measured >= now - maxSampleMs) || now >= deadline ||
-      !validRows(usage.rowsRead) || usage.rowsRead + limit >= accountReadStop) throw new D1ReadBudgetError();
+      !validRows(usage.rowsRead) || usage.rowsRead + limit + leaseAccountingReads >= accountReadStop) throw new D1ReadBudgetError();
 
   const bucket = 'reads:' + utcDay;
   const id = randomBytes(32).toString('hex');
-  const held = limit + 2;
+  const held = limit + leaseAccountingReads;
   const row = await control.prepare(`INSERT INTO publication_write_hold(utc_day,batch_sha256,held_rows)
     SELECT ?,?,? FROM (
       SELECT coalesce(sum(held_rows),0) AS previous,count(*) AS leases
@@ -55,6 +56,7 @@ export async function openAdministrativeReadBudget({ control, readUsage, limit, 
   let inFlight = 0;
   let uncertain = false;
   let closed = false;
+  let settlement;
   return {
     remaining() {
       return closed || uncertain || clock() >= deadline ? 0 : limit - used - reserved;
@@ -75,13 +77,17 @@ export async function openAdministrativeReadBudget({ control, readUsage, limit, 
         used += actual;
       };
     },
-    async close() {
+    close() {
+      if (closed) return settlement;
       closed = true;
-      if (uncertain || inFlight || clock() >= deadline) return;
-      // Include bounded lease accounting overhead in the retained charge.
-      const charged = Math.min(held, used + 2 * maxDailyLeases + 2);
-      await control.prepare(`UPDATE publication_write_hold SET held_rows=?
-        WHERE utc_day=? AND batch_sha256=? AND held_rows=?`, 8).bind(charged, bucket, id, held).all();
+      settlement = (async () => {
+        if (uncertain || inFlight || clock() >= deadline) return;
+        const charged = used + leaseAccountingReads;
+        if (charged === held) return;
+        await control.prepare(`UPDATE publication_write_hold SET held_rows=?
+          WHERE utc_day=? AND batch_sha256=? AND held_rows=?`, 8).bind(charged, bucket, id, held).all();
+      })();
+      return settlement;
     },
   };
 }
