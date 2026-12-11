@@ -6,7 +6,7 @@ on:
       mode:
         description: Read a prepared plan, attest an independently verified recovery receipt, or apply an approved exact batch
         type: choice
-        options: [plan, attest-recovery, attest-successor, attest-packages, verify-apply, apply]
+        options: [plan, attest-recovery, attest-successor, attest-packages, verify-apply, apply, queue]
         default: plan
       game_ids:
         description: One to five reviewed game UUIDs, separated by commas
@@ -31,7 +31,7 @@ jobs:
       github.ref == 'refs/heads/main' &&
       github.actor_id == '175027490' &&
       github.triggering_actor == github.actor &&
-      (inputs.mode == 'plan' || inputs.mode == 'attest-recovery' || (inputs.mode == 'attest-successor' || inputs.mode == 'attest-packages') || inputs.mode == 'verify-apply' ||
+      (inputs.mode == 'plan' || inputs.mode == 'attest-recovery' || (inputs.mode == 'attest-successor' || inputs.mode == 'attest-packages') || inputs.mode == 'verify-apply' || inputs.mode == 'queue' ||
        (inputs.mode == 'apply' && vars.CATALOGUE_REVIEWED_STEAM_CORRECTION_ENABLED == 'true'))
     runs-on: ubuntu-latest
     timeout-minutes: 4
@@ -50,17 +50,19 @@ jobs:
           STEAM_CORRECTION_MODE: ${{ inputs.mode }}
           STEAM_CORRECTION_IDS: ${{ inputs.game_ids }}
           STEAM_CORRECTION_APPROVAL_SHA256: ${{ inputs.approval_sha256 }}
-          STEAM_CORRECTION_APPROVAL: ${{ (inputs.mode == 'apply' || inputs.mode == 'verify-apply') && secrets.CATALOGUE_STEAM_CORRECTION_APPROVAL || '' }}
-          STEAM_CORRECTION_PACKAGE_EVIDENCE: ${{ (inputs.mode == 'apply' || inputs.mode == 'verify-apply') && secrets.CATALOGUE_STEAM_CORRECTION_PACKAGE_EVIDENCE || '' }}
+          STEAM_CORRECTION_APPROVAL: ${{ (inputs.mode == 'apply' || inputs.mode == 'queue' || inputs.mode == 'verify-apply') && secrets.CATALOGUE_STEAM_CORRECTION_APPROVAL || '' }}
+          STEAM_CORRECTION_PACKAGE_EVIDENCE: ${{ (inputs.mode == 'apply' || inputs.mode == 'queue' || inputs.mode == 'verify-apply') && secrets.CATALOGUE_STEAM_CORRECTION_PACKAGE_EVIDENCE || '' }}
           STEAM_CORRECTION_VERIFIED_RECOVERY: ${{ inputs.mode == 'attest-recovery' && secrets.CATALOGUE_STEAM_CORRECTION_VERIFIED_RECOVERY || '' }}
           STEAM_CORRECTION_UNSIGNED_PACKAGES: ${{ (inputs.mode == 'attest-successor' || inputs.mode == 'attest-packages') && secrets.CATALOGUE_STEAM_CORRECTION_UNSIGNED_PACKAGES || '' }}
           CATALOGUE_PUBLISHER_SIGNING_KEY: ${{ inputs.mode != 'plan' && secrets.CATALOGUE_PUBLISHER_SIGNING_KEY || '' }}
-          CATALOGUE_PUBLISHER_CF_READ_TOKEN: ${{ (inputs.mode == 'apply' || inputs.mode == 'verify-apply' || (inputs.mode == 'attest-successor' || inputs.mode == 'attest-packages')) && secrets.CATALOGUE_PUBLISHER_CF_READ_TOKEN || '' }}
+          CATALOGUE_PUBLISHER_CF_READ_TOKEN: ${{ (inputs.mode == 'apply' || inputs.mode == 'queue' || inputs.mode == 'verify-apply' || (inputs.mode == 'attest-successor' || inputs.mode == 'attest-packages')) && secrets.CATALOGUE_PUBLISHER_CF_READ_TOKEN || '' }}
           STEAM_CORRECTION_SOURCE_URL: ${{ inputs.mode == 'apply' && secrets.CATALOGUE_STEAM_CORRECTION_SOURCE_URL || '' }}
           STEAM_CORRECTION_PLAN_URL: ${{ (inputs.mode == 'plan' || inputs.mode == 'verify-apply' || (inputs.mode == 'attest-successor' || inputs.mode == 'attest-packages')) && secrets.CATALOGUE_STEAM_CORRECTION_PLAN_URL || '' }}
+          CATALOGUE_PUBLISHER_D1_WRITE_TOKEN: ${{ (inputs.mode == 'apply' || inputs.mode == 'queue') && secrets.CATALOGUE_PUBLISHER_D1_WRITE_TOKEN || '' }}
+          CATALOGUE_PUBLISHER_VERCEL_CLIENT_SECRET: ${{ (inputs.mode == 'apply' || inputs.mode == 'verify-apply' || inputs.mode == 'attest-successor' || inputs.mode == 'attest-packages') && secrets.CATALOGUE_PUBLISHER_VERCEL_CLIENT_SECRET || '' }}
           CATALOGUE_PUBLISHER_SOURCE_CA: ${{ secrets.CATALOGUE_PUBLISHER_SOURCE_CA }}
           CATALOGUE_PUBLISHER_CONFIG: ${{ secrets.CATALOGUE_PUBLISHER_CONFIG }}
-          CATALOGUE_SOURCE_MUTATION_GUARD: ${{ (inputs.mode == 'apply' || inputs.mode == 'verify-apply') && '1' || '' }}
+          CATALOGUE_SOURCE_MUTATION_GUARD: ${{ (inputs.mode == 'apply' || inputs.mode == 'queue' || inputs.mode == 'verify-apply') && '1' || '' }}
           CATALOGUE_SOURCE_MUTATION_ORIGIN: ${{ inputs.mode == 'apply' && vars.CATALOGUE_SOURCE_MUTATION_ORIGIN || '' }}
-          CATALOGUE_SOURCE_MUTATION_MAINTENANCE_ACTOR: ${{ (inputs.mode == 'apply' || inputs.mode == 'verify-apply' || inputs.mode == 'attest-successor' || inputs.mode == 'attest-packages') && vars.CATALOGUE_SOURCE_MUTATION_MAINTENANCE_ACTOR || '' }}
+          CATALOGUE_SOURCE_MUTATION_MAINTENANCE_ACTOR: ${{ (inputs.mode == 'apply' || inputs.mode == 'queue' || inputs.mode == 'verify-apply' || inputs.mode == 'attest-successor' || inputs.mode == 'attest-packages') && vars.CATALOGUE_SOURCE_MUTATION_MAINTENANCE_ACTOR || '' }}
           CATALOGUE_SOURCE_MUTATION_MAINTENANCE_PROOF: ${{ inputs.mode == 'apply' && secrets.CATALOGUE_SOURCE_MUTATION_MAINTENANCE_PROOF || '' }}

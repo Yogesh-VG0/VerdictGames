@@ -36,6 +36,8 @@ import { installServingCatalogueStage, maxServingBatchesPerSlot, prepareServingC
 import { installWithdrawalVisibility } from "./install-withdrawal-visibility.mjs";
 import { sameScopedWithdrawalWithNewRouting, scopedWithdrawalEnvelope, verifyScopedWithdrawalReceipt } from "./scoped-withdrawal-publication.mjs";
 
+import { applyScopedSteamIndexes, readScopedSteamIndexProof, scopedSteamIndexesMatch } from "./scoped-steam-indexes.mjs";
+
 const workerName = "verdictgames-offline-scoped-preview";
 const sourceMaxMs = 5 * 60_000;
 let phase = "hosted identity";
@@ -537,6 +539,7 @@ async function run(env, allowPreparation = true) {
   try { opened = openHostedPublication(queued, key); } finally { key.fill(0); }
   const { candidate, id } = opened;
   const { active, successor, kind } = candidate;
+  const steamIndexes = readScopedSteamIndexProof(candidate);
   assert.ok(config.vercelProjectId?.startsWith("prj_"), "Candidate verification needs the pinned Vercel project");
   assert.equal(candidate.source?.projectRef, config.sourceProjectRef, "Candidate belongs to a different source project");
   if (mode === "apply" && Date.now() < candidate.from) return { outcome: "outside-window" };
@@ -558,7 +561,8 @@ async function run(env, allowPreparation = true) {
     const routing = release => verifyPublicationRouting(config, vercelToken, release);
     async function checkRoutes(release, check) {
       const before = await routing(release);
-      const result = await check(publicationCanaries(config, before, candidate.canaries));
+      const result = await check(publicationCanaries(config, before, candidate.canaries, fetch,
+        { maxChangedDocuments: steamIndexes?.ids.length ?? 3 }));
       assert.deepEqual(await routing(release), before, "Vercel routing changed during publication canaries");
       return result;
     }
@@ -667,6 +671,12 @@ async function run(env, allowPreparation = true) {
           verifyDiscoveryPlan(candidate);
           return;
         }
+        if (steamIndexes) {
+          const after = await scopedSteamIndexesMatch(catalogue, steamIndexes.patch, true);
+          const before = manifest.steamScoreCorrection.purpose === 'successor' && await scopedSteamIndexesMatch(catalogue, steamIndexes.patch, false);
+          assert.ok(after || before, 'Live D1 does not match the exact reviewed Steam precondition or postcondition');
+          return;
+        }
         if (manifest.incumbentWithdrawal) {
           await verifyScopedWithdrawalReceipt(catalogue, control, candidate);
           return;
@@ -689,6 +699,19 @@ async function run(env, allowPreparation = true) {
           migrationDigest([...state.denied].sort()) === migrationDigest([...value.denied].sort()) &&
           Object.values(preflight).every(item => item.checkedAt <= now && now - item.checkedAt <= sourceMaxMs),
         'Publication activation fence or source changed after promotion');
+        if (steamIndexes) {
+          if (value.plan.manifest.steamScoreCorrection.purpose === 'successor') {
+            assert.equal(mode, 'apply', 'Only the protected apply mode can perform scoped Steam index writes');
+            await applyScopedSteamIndexes({ db: catalogue, ...steamIndexes, hold, async admit() {
+              const [deployment, visibility] = await Promise.all([cloud.readDeployment(), cloud.readLedger()]);
+              assert.ok(deployment === successor.workerVersion && Date.now() < value.until &&
+                matchesPublicationPredecessor(visibility, value), 'Steam index write lost the guarded activation fence');
+              await verifyPublicationSourceSettlement(control, value);
+            } });
+          }
+          assert.ok(await scopedSteamIndexesMatch(catalogue, steamIndexes.patch, true),
+            'The corrected D1 scope did not independently read back');
+        }
         if (value.plan.manifest.incumbentWithdrawal) await verifyScopedWithdrawalReceipt(catalogue, control, value);
       },
       async verifyRecovery(release, { inactive = false } = {}) {
@@ -743,6 +766,7 @@ async function run(env, allowPreparation = true) {
             const [deployed, state] = await Promise.all([cloud.readDeployment(), cloud.readLedger()]);
             return deployed === release.workerVersion && matches(state);
           } }) : await read() === 'accepted';
+        if (accepted && steamIndexes && !await scopedSteamIndexesMatch(catalogue, steamIndexes.patch, true)) return false;
         if (accepted && publishProvider && protectedProjection && await protectedProjection(metadataPair ? 3 : 2) !== true) return false;
         if (accepted && publishProvider && kind === "generation" && candidate.plan.manifest.providerRefresh) {
           await applyProviderStaticRating(catalogue, candidate, hold);
