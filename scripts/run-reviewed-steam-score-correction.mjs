@@ -139,8 +139,8 @@ async function verifyHostedSteamWorkers(packages, config, env, checkCapacity = f
   const proof = readScopedSteamIndexProof(packages[0]);
   if (proof) {
     await Promise.all(packages.map(async candidate => {
-      const module = await readUploadedModule({ ...config, workerName }, candidate.successor.workerVersion, readToken, fetch);
-      const segments = module.toString('utf8').split(candidate.successor.generation);
+      const workerBytes = await readUploadedModule({ ...config, workerName }, candidate.successor.workerVersion, readToken, fetch);
+      const segments = workerBytes.toString('utf8').split(candidate.successor.generation);
       assert.equal(segments.length, 5, 'The exact Worker generation literals did not verify');
       const template = createHash('sha256').update(segments.join('{{VERDICT_CATALOGUE_GENERATION}}')).digest('hex');
       assert.equal(template, candidate.plan.manifest.steamScoreCorrection.bundleSha256,
