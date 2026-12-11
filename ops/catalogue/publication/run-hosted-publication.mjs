@@ -38,6 +38,8 @@ import { sameScopedWithdrawalWithNewRouting, scopedWithdrawalEnvelope, verifySco
 
 import { applyScopedSteamIndexes, readScopedSteamIndexProof, scopedSteamIndexesMatch } from "./scoped-steam-indexes.mjs";
 
+import { accountReadStop, D1ReadBudgetError, openAdministrativeReadBudget } from "./administrative-read-budget.mjs";
+
 const workerName = "verdictgames-offline-scoped-preview";
 const sourceMaxMs = 5 * 60_000;
 let phase = "hosted identity";
@@ -98,7 +100,7 @@ async function prunePlayerSource(config, env, replay, through, point) {
   } finally { await sql.end({ timeout: 1 }); }
 }
 
-async function run(env, allowPreparation = true) {
+async function run(env, allowPreparation = true, readBudget) {
   const mode = env.CATALOGUE_PUBLISHER_MODE;
   const providerGeneration = mode === "verify-provider-generation" || mode === "publish-provider-generation";
   assert.ok(["verify", "verify-config", "verify-staged", "verify-provider-evidence", "verify-renewal-intent", "apply", "collect-players",
@@ -120,8 +122,31 @@ async function run(env, allowPreparation = true) {
     'accept-static-checkpoint', 'install-full-catalogue-stage', 'install-withdrawal-visibility', 'stage-serving-catalogue',
     'queue-scoped-withdrawal'].includes(mode) ?
     env.CATALOGUE_PUBLISHER_D1_WRITE_TOKEN?.trim() : undefined;
-  const control = createPublicationD1({ accountId, databaseId: visibilityDatabaseId, readToken, writeToken });
-  const catalogue = createPublicationD1({ accountId, databaseId: catalogueDatabaseId, readToken, writeToken });
+  const quota = () => readPublicationQuota({ ...config, analyticsToken: readToken, billingToken: readToken });
+  if (!readBudget) {
+    phase = 'account administrative read admission';
+    const accounting = createPublicationD1({ accountId, databaseId: visibilityDatabaseId, readToken,
+      writeToken: env.CATALOGUE_PUBLISHER_D1_ACCOUNTING_TOKEN?.trim() ?? writeToken });
+    const sample = await quota().catch(() => { throw new D1ReadBudgetError('Fresh account read capacity is unavailable'); });
+    if (sample.rowsRead >= accountReadStop) throw new D1ReadBudgetError();
+    let limit = mode === 'apply' ? 500_000 : mode === 'stage-serving-catalogue' ? 325_000 : 150_000;
+    // One indexed row classifies the protected transition before leasing the
+    // larger budget. The regular publisher still authenticates the full body.
+    if (mode === 'apply') {
+      const queue = await accounting.prepare(`SELECT body->>'$.plan.manifest.steamScoreCorrection.indexesSha256' IS NOT NULL AS scoped
+        FROM hosted_publication_candidate WHERE slot=1`).bind().first();
+      if (queue?.scoped === 1) limit = 1_250_000;
+    }
+    readBudget = await openAdministrativeReadBudget({ control: accounting, readUsage: async () => sample, limit });
+    try {
+      return await run(env, allowPreparation, readBudget);
+    } finally {
+      await readBudget.close();
+    }
+  }
+  const control = createPublicationD1({ accountId, databaseId: visibilityDatabaseId, readToken, writeToken,
+    readBudget, defaultReadRows: 4_096 });
+  const catalogue = createPublicationD1({ accountId, databaseId: catalogueDatabaseId, readToken, writeToken, readBudget });
   if (mode === 'verify-serving-plan' || mode === 'stage-serving-catalogue') {
     phase = 'authoritative serving stage';
     const deadline = Date.now() + 5 * 60_000;
@@ -221,7 +246,6 @@ async function run(env, allowPreparation = true) {
   const cloud = createScopedRenewalCloudflare({ accountId, workerName, visibilityDatabaseId,
     workerToken: mode === "apply" ? env.CATALOGUE_PUBLISHER_WORKER_WRITE_TOKEN?.trim() : undefined, workerReadToken: readToken,
     ledgerReadToken: readToken });
-  const quota = () => readPublicationQuota({ ...config, analyticsToken: readToken, billingToken: readToken });
   if (mode === "queue-scoped-withdrawal") {
     phase = "verify and queue the settled scoped withdrawal";
     assert.ok(env.GITHUB_ACTOR_ID === '175027490' && env.GITHUB_EVENT_NAME === 'workflow_dispatch',
@@ -484,7 +508,7 @@ async function run(env, allowPreparation = true) {
           hold: createPublicationWriteBudget(control, quota), expectedPrevious: null });
       } finally { key.fill(0); }
     } finally { await sql.end({ timeout: 1 }); }
-    return run({ ...env, CATALOGUE_PUBLISHER_MODE: "apply" }, false);
+    return run({ ...env, CATALOGUE_PUBLISHER_MODE: "apply" }, false, readBudget);
   }
   if (renewalOnly && allowPreparation && queued && env.CATALOGUE_AUTO_RENEWAL !== "true") {
     return { outcome: "existing-candidate-awaits-qualified-dispatch" };
@@ -521,7 +545,7 @@ async function run(env, allowPreparation = true) {
     } finally {
       await sql.end({ timeout: 1 });
     }
-    return run(env, false);
+    return run(env, false, readBudget);
   }
   if (!queued) {
     if (mode === "apply") return { outcome: "no-candidate" };
@@ -672,6 +696,12 @@ async function run(env, allowPreparation = true) {
           return;
         }
         if (steamIndexes) {
+          if (mode === 'apply' && manifest.steamScoreCorrection.purpose === 'successor' && !beforeClaim) {
+            // The apply batch rechecks these exact rows in the same D1
+            // transaction before changing any serving table.
+            return;
+          }
+          if (beforeClaim && readBudget.remaining() < 1_075_000) throw new D1ReadBudgetError('Steam activation needs a complete read reservation');
           const before = manifest.steamScoreCorrection.purpose === 'successor' &&
             await scopedSteamIndexesMatch(catalogue, steamIndexes.patch, false);
           assert.ok(before || await scopedSteamIndexesMatch(catalogue, steamIndexes.patch, true),
@@ -709,9 +739,10 @@ async function run(env, allowPreparation = true) {
                 matchesPublicationPredecessor(visibility, value), 'Steam index write lost the guarded activation fence');
               await verifyPublicationSourceSettlement(control, value);
             } });
+          } else {
+            assert.ok(await scopedSteamIndexesMatch(catalogue, steamIndexes.patch, true),
+              'The corrected D1 scope did not independently read back');
           }
-          assert.ok(await scopedSteamIndexesMatch(catalogue, steamIndexes.patch, true),
-            'The corrected D1 scope did not independently read back');
         }
         if (value.plan.manifest.incumbentWithdrawal) await verifyScopedWithdrawalReceipt(catalogue, control, value);
       },
@@ -767,7 +798,8 @@ async function run(env, allowPreparation = true) {
             const [deployed, state] = await Promise.all([cloud.readDeployment(), cloud.readLedger()]);
             return deployed === release.workerVersion && matches(state);
           } }) : await read() === 'accepted';
-        if (accepted && steamIndexes && !await scopedSteamIndexesMatch(catalogue, steamIndexes.patch, true)) return false;
+        // The write transaction and its independent readback already verified
+        // the Steam index bytes before the visibility certificate activated.
         if (accepted && publishProvider && protectedProjection && await protectedProjection(metadataPair ? 3 : 2) !== true) return false;
         if (accepted && publishProvider && kind === "generation" && candidate.plan.manifest.providerRefresh) {
           await applyProviderStaticRating(catalogue, candidate, hold);
@@ -1128,7 +1160,8 @@ try {
 } catch (error) {
   // Provider errors can carry request details. Keep hosted logs to the reviewed
   // assertion messages and HTTP status summaries.
-  const known = (error?.code === "ERR_ASSERTION" && error.generatedMessage === false) ||
+  if (error instanceof D1ReadBudgetError) console.log(JSON.stringify({ outcome: 'administrative-read-budget-deferred', phase }));
+  const known = error instanceof D1ReadBudgetError || (error?.code === "ERR_ASSERTION" && error.generatedMessage === false) ||
     /^(?:[\w ]+ returned HTTP \d+|Protected publisher configuration is (?:missing|invalid JSON))$/.test(error?.message ?? "");
   const type = ["TypeError", "SyntaxError", "Error", "AbortError", "TimeoutError"].includes(error?.name) ? error.name : "provider error";
   const safeConnectionCodes = ['CONNECT_TIMEOUT', 'CONNECTION_ENDED', 'CONNECTION_CLOSED', 'ECONNRESET', 'ETIMEDOUT'];

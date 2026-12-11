@@ -59,6 +59,7 @@ jobs:
           STEAM_CORRECTION_BRIDGE_URL: ${{ inputs.mode == 'apply' && secrets.CATALOGUE_STEAM_CORRECTION_BRIDGE_URL || '' }}
           STEAM_CORRECTION_SOURCE_URL: ${{ inputs.mode == 'apply' && secrets.CATALOGUE_STEAM_CORRECTION_SOURCE_URL || '' }}
           STEAM_CORRECTION_PLAN_URL: ${{ (inputs.mode == 'plan' || inputs.mode == 'verify-apply' || (inputs.mode == 'attest-successor' || inputs.mode == 'attest-packages' || inputs.mode == 'reattest-packages')) && secrets.CATALOGUE_STEAM_CORRECTION_PLAN_URL || '' }}
+          CATALOGUE_PUBLISHER_D1_ACCOUNTING_TOKEN: ${{ (inputs.mode == 'apply' || inputs.mode == 'verify-apply') && secrets.CATALOGUE_PUBLISHER_D1_WRITE_TOKEN || '' }}
           CATALOGUE_PUBLISHER_D1_WRITE_TOKEN: ${{ (inputs.mode == 'apply' || inputs.mode == 'queue') && secrets.CATALOGUE_PUBLISHER_D1_WRITE_TOKEN || '' }}
           CATALOGUE_PUBLISHER_VERCEL_CLIENT_SECRET: ${{ (inputs.mode == 'apply' || inputs.mode == 'verify-apply' || inputs.mode == 'attest-successor' || inputs.mode == 'attest-packages' || inputs.mode == 'reattest-packages') && secrets.CATALOGUE_PUBLISHER_VERCEL_CLIENT_SECRET || '' }}
           CATALOGUE_PUBLISHER_SOURCE_CA: ${{ secrets.CATALOGUE_PUBLISHER_SOURCE_CA }}

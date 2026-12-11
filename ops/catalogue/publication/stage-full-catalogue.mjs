@@ -1,3 +1,4 @@
+import { openAdministrativeReadBudget } from "./administrative-read-budget.mjs";
 import assert from "node:assert/strict";
 import { readFileSync, writeFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
@@ -140,7 +141,7 @@ export async function readFullCatalogueStage(db, receipt) {
   checkDescriptor(receipt);
   const { stage, batchesSha256 } = receipt;
   const checkpoints = await db.prepare(`SELECT ordinal,digest FROM full_catalogue_stage_batch
-    WHERE stage=? ORDER BY ordinal LIMIT ?`).bind(stage, batchesSha256.length + 1).all();
+    WHERE stage=? ORDER BY ordinal LIMIT ?`, batchesSha256.length + 4).bind(stage, batchesSha256.length + 1).all();
   assert.deepEqual(checkpoints.results.map(({ ordinal, digest }) => [ordinal, digest]),
     batchesSha256.map((digest, ordinal) => [ordinal, digest]), "Full catalogue checkpoints are incomplete");
   const games = [];
@@ -148,7 +149,7 @@ export async function readFullCatalogueStage(db, receipt) {
   const mobile = [];
   for (let next = 0; next < receipt.games;) {
     const { results } = await db.prepare(`SELECT ordinal,payload FROM full_catalogue_stage_game
-      WHERE stage=? AND ordinal>=? ORDER BY ordinal LIMIT 64`).bind(stage, next).all();
+      WHERE stage=? AND ordinal>=? ORDER BY ordinal LIMIT 64`, 68).bind(stage, next).all();
     assert.ok(results.length > 0, "Full catalogue stage has missing rows");
     for (const { ordinal, payload } of results) {
       assert.equal(ordinal, next++, "Full catalogue stage has a gap");
@@ -253,12 +254,18 @@ async function runProtectedCommand(mode, plan, env, limit = "12") {
   const readToken = env.CATALOGUE_PUBLISHER_CF_READ_TOKEN;
   const writeToken = env.CATALOGUE_PUBLISHER_D1_WRITE_TOKEN;
   const options = { accountId: config.accountId, readToken, writeToken };
-  const db = createPublicationD1({ ...options, databaseId: config.catalogueDatabaseId });
-  const control = createPublicationD1({ ...options, databaseId: config.visibilityDatabaseId });
+  const accounting = createPublicationD1({ ...options, databaseId: config.visibilityDatabaseId });
   const quota = () => readPublicationQuota({ ...config, billingToken: readToken, analyticsToken: readToken });
-  const hold = createPublicationWriteBudget(control, quota, { protectedWrites: 5_000 });
-  if (mode === "install") return installFullCatalogueStage(db, hold);
-  return runFullCatalogueStaging({ db, plan, hold, limit: Number(limit) });
+  const readBudget = await openAdministrativeReadBudget({ control: accounting, readUsage: quota, limit: 150_000 });
+  try {
+    const db = createPublicationD1({ ...options, databaseId: config.catalogueDatabaseId, readBudget });
+    const control = createPublicationD1({ ...options, databaseId: config.visibilityDatabaseId, readBudget, defaultReadRows: 4_096 });
+    const hold = createPublicationWriteBudget(control, quota, { protectedWrites: 5_000 });
+    if (mode === "install") return await installFullCatalogueStage(db, hold);
+    return await runFullCatalogueStaging({ db, plan, hold, limit: Number(limit) });
+  } finally {
+    await readBudget.close();
+  }
 }
 
 if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url) {

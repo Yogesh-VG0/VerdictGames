@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { D1ReadBudgetError, openAdministrativeReadBudget } from '../ops/catalogue/publication/administrative-read-budget.mjs';
 import { createHash, timingSafeEqual } from 'node:crypto';
 import { pathToFileURL } from 'node:url';
 import { applySteamScoreCorrectionBatch, readSteamScoreWritePlan } from './lib/steam-score-correction-queue.mjs';
@@ -144,7 +145,7 @@ export function attestStagedSteamPackages(mode, input, expectedDigest, ids, key,
     successorSignature: successorProof.signature, recoverySignature: recoveryProof.signature };
 }
 
-async function verifyHostedSteamWorkers(packages, config, env, checkCapacity = false) {
+async function verifyHostedSteamWorkers(packages, config, env, { checkCapacity = false, checkServing = false } = {}) {
   const readToken = env.CATALOGUE_PUBLISHER_CF_READ_TOKEN?.trim();
   const { accountId, visibilityDatabaseId } = config;
   assert.ok(readToken && accountId && (config.workerName === undefined || config.workerName === workerName) && visibilityDatabaseId &&
@@ -177,12 +178,26 @@ async function verifyHostedSteamWorkers(packages, config, env, checkCapacity = f
     }
     phase = 'bounded live D1 serving precondition';
     assert.ok(config.catalogueDatabaseId && config.catalogueDatabaseId !== visibilityDatabaseId);
-    const catalogue = createPublicationD1({ accountId, databaseId: config.catalogueDatabaseId, readToken });
-    assert.ok(await scopedSteamIndexesMatch(catalogue, proof.patch, false), 'The live Steam serving precondition changed');
+    if (checkServing) await verifySteamServingReadback(config, env, proof);
     assert.ok(packages.every(candidate => candidate.successor.routingVersion === packages[0].active.routingVersion));
     phase = 'pinned Vercel production routing';
     const token = await readVercelPublicationToken(config, env.CATALOGUE_PUBLISHER_VERCEL_CLIENT_SECRET);
     await verifyPublicationRouting(config, token, packages[0].active);
+  }
+}
+
+async function verifySteamServingReadback(config, env, proof) {
+  const { accountId, visibilityDatabaseId, catalogueDatabaseId } = config;
+  const readToken = env.CATALOGUE_PUBLISHER_CF_READ_TOKEN?.trim();
+  const writeToken = env.CATALOGUE_PUBLISHER_D1_ACCOUNTING_TOKEN?.trim();
+  const control = createPublicationD1({ accountId, databaseId: visibilityDatabaseId, readToken, writeToken });
+  const readUsage = () => readPublicationQuota({ ...config, analyticsToken: readToken, billingToken: readToken });
+  const budget = await openAdministrativeReadBudget({ control, readUsage, limit: 260_000 });
+  try {
+    const catalogue = createPublicationD1({ accountId, databaseId: catalogueDatabaseId, readToken, readBudget: budget });
+    assert.ok(await scopedSteamIndexesMatch(catalogue, proof.patch, false), 'The live Steam serving precondition changed');
+  } finally {
+    await budget.close();
   }
 }
 
@@ -216,23 +231,21 @@ async function queueSettledSteam({ packages, envelope, id, config, env }) {
   const recovery = packages[1].successor;
   const proof = readScopedSteamIndexProof(candidate);
   assert.ok(proof, 'The queue requires the exact scoped Steam serving patch');
-  const { accountId, visibilityDatabaseId, catalogueDatabaseId } = config;
+  const { accountId, visibilityDatabaseId } = config;
   assert.ok(config.workerName === undefined || config.workerName === workerName);
   const readToken = env.CATALOGUE_PUBLISHER_CF_READ_TOKEN?.trim();
   const writeToken = env.CATALOGUE_PUBLISHER_D1_WRITE_TOKEN?.trim();
   const cloud = createScopedRenewalCloudflare({ accountId, workerName, visibilityDatabaseId,
     workerReadToken: readToken, ledgerReadToken: readToken });
   const control = createPublicationD1({ accountId, databaseId: visibilityDatabaseId, readToken, writeToken });
-  const catalogue = createPublicationD1({ accountId, databaseId: catalogueDatabaseId, readToken });
-  const [state, latest, current, before] = await Promise.all([
+  const [state, latest, current] = await Promise.all([
     cloud.readLedger(), cloud.readLatestVersion(),
     control.prepare("SELECT signature,body->>'$.successor.generation' AS generation FROM hosted_publication_candidate WHERE slot=1").bind().first(),
-    scopedSteamIndexesMatch(catalogue, proof.patch, false),
     verifyStagedWorker(cloud, recovery, config), verifyPublicationSourceSettlement(control, candidate),
   ]);
   assert.ok(matchesPublicationPredecessor(state, candidate) && latest === recovery.workerVersion &&
-    (current?.generation === candidate.active.generation || current?.signature === envelope.signature) && before,
-    'The settled Steam fence, recovery, incumbent queue or serving evidence changed');
+    (current?.generation === candidate.active.generation || current?.signature === envelope.signature),
+    'The settled Steam fence, recovery or incumbent queue changed');
   const hold = createPublicationWriteBudget(control, () => readPublicationQuota({ ...config, analyticsToken: readToken, billingToken: readToken }));
   return enqueueHostedPublication({ candidate, envelope, id, config, cloud, control, hold, expectedPrevious: current.signature });
 }
@@ -365,7 +378,7 @@ async function main(env) {
       return;
     }
     phase = 'verified worker bindings, current catalogue and routing';
-    await verifyHostedSteamWorkers(packages, config, env, true);
+    await verifyHostedSteamWorkers(packages, config, env, { checkCapacity: true, checkServing: request.mode === "apply" });
   }
   phase = 'protected Steam source plan or mutation';
   const { default: postgres } = await import('postgres');
@@ -415,6 +428,7 @@ async function main(env) {
 if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url) {
   try { await main(process.env); }
   catch (error) {
+    if (error instanceof D1ReadBudgetError) console.log(JSON.stringify({ outcome: 'administrative-read-budget-deferred', phase }));
     const trace = String(error?.stack ?? '').match(/(?:scripts|ops)\/[A-Za-z0-9_./-]+\.mjs:\d+:\d+/)?.[0];
     const status = String(error?.message ?? '').match(/\bHTTP [45]\d{2}\b/)?.[0];
     console.error('Reviewed Steam correction stopped during ' + phase, status ?? '', trace ?? '',

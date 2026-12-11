@@ -1,0 +1,85 @@
+﻿import { randomBytes } from 'node:crypto';
+
+const maxSampleMs = 120_000;
+const dayMs = 86_400_000;
+export const adminReadDailyCap = 1_600_000;
+export const accountReadStop = 3_000_000;
+const maxDailyLeases = 96;
+
+export class D1ReadBudgetError extends Error {
+  constructor(message = 'Protected D1 read budget unavailable') {
+    super(message);
+    this.name = 'D1ReadBudgetError';
+  }
+}
+
+const validRows = value => Number.isSafeInteger(value) && value >= 0;
+
+/** Reserve one run before its first D1 request. Both accounted reads and
+ * outstanding holds count against the account watermark to cover analytics lag.
+ * The existing write-hold table is keyed separately for reads.
+ */
+export async function openAdministrativeReadBudget({ control, readUsage, limit, clock = Date.now }) {
+  if (!validRows(limit) || limit < 1 || limit > adminReadDailyCap) throw new RangeError('Invalid D1 administrative read limit');
+  let usage;
+  try {
+    usage = await readUsage();
+  } catch {
+    throw new D1ReadBudgetError('Fresh account read capacity is unavailable');
+  }
+  const now = clock();
+  const utcDay = new Date(now).toISOString().slice(0, 10);
+  const deadline = Date.parse(utcDay + 'T00:00:00.000Z') + dayMs - maxSampleMs;
+  const measured = Date.parse(usage?.observedAt);
+  if (usage?.scope !== 'account' || usage.plan !== 'free' || usage.utcDay !== utcDay ||
+      !(measured <= now && measured >= now - maxSampleMs) || now >= deadline ||
+      !validRows(usage.rowsRead) || usage.rowsRead + limit >= accountReadStop) throw new D1ReadBudgetError();
+
+  const bucket = 'reads:' + utcDay;
+  const id = randomBytes(32).toString('hex');
+  const held = limit + 2;
+  const row = await control.prepare(`INSERT INTO publication_write_hold(utc_day,batch_sha256,held_rows)
+    SELECT ?,?,? FROM (
+      SELECT coalesce(sum(held_rows),0) AS previous,count(*) AS leases
+      FROM publication_write_hold WHERE utc_day=?
+    )
+    WHERE leases < ? AND previous + ? <= ? AND previous + ? + ? <= ?
+    RETURNING held_rows`).bind(bucket, id, held, bucket, maxDailyLeases, held, adminReadDailyCap, held,
+      usage.rowsRead, accountReadStop).first();
+  if (row?.held_rows !== held) throw new D1ReadBudgetError();
+
+  let reserved = 0;
+  let used = 0;
+  let inFlight = 0;
+  let uncertain = false;
+  let closed = false;
+  return {
+    remaining() {
+      return closed || uncertain || clock() >= deadline ? 0 : limit - used - reserved;
+    },
+    book(rows) {
+      if (closed || uncertain || clock() >= deadline || !validRows(rows) || used + reserved + rows > limit) {
+        throw new D1ReadBudgetError();
+      }
+      reserved += rows;
+      inFlight++;
+      return (actual) => {
+        reserved -= rows;
+        inFlight--;
+        if (!validRows(actual) || actual > rows) {
+          uncertain = true;
+          throw new D1ReadBudgetError('D1 statement exceeded its reviewed read envelope or returned incomplete metering');
+        }
+        used += actual;
+      };
+    },
+    async close() {
+      closed = true;
+      if (uncertain || inFlight || clock() >= deadline) return;
+      // Include bounded lease accounting overhead in the retained charge.
+      const charged = Math.min(held, used + 2 * maxDailyLeases + 2);
+      await control.prepare(`UPDATE publication_write_hold SET held_rows=?
+        WHERE utc_day=? AND batch_sha256=? AND held_rows=?`).bind(charged, bucket, id, held).all();
+    },
+  };
+}

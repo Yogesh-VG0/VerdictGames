@@ -193,7 +193,7 @@ export async function stageServingCatalogueBatch(db, plan, ordinal, hold, clock 
 export async function runServingCatalogueStaging(db, plan, hold, { limit = 1, clock = Date.now, deadline = Infinity } = {}) {
   assert.ok(Number.isSafeInteger(limit) && limit > 0 && limit <= maxServingBatchesPerSlot, "Invalid serving staging batch limit");
   const descriptor = readServingCataloguePlan(plan);
-  const rows = await db.prepare("SELECT ordinal,digest FROM next_catalogue_batch ORDER BY ordinal LIMIT ?")
+  const rows = await db.prepare("SELECT ordinal,digest FROM next_catalogue_batch ORDER BY ordinal LIMIT ?", plan.batches.length + 4)
     .bind(plan.batches.length + 1).all();
   for (const { ordinal, digest } of rows.results) {
     assert.equal(digest, descriptor.batchesSha256[ordinal], "Candidate serving checkpoint differs");
@@ -224,8 +224,8 @@ export async function verifyServingCatalogueStage(db, plan) {
     const name = stagedName(table);
     const query = `SELECT count(*) AS count FROM ${name}`;
     const row = table === "search_text"
-      ? await db.prepare(query + ` WHERE ${name} MATCH ?`).bind('shorts : "|all|"').first()
-      : await db.prepare(query).bind().first();
+      ? await db.prepare(query + ` WHERE ${name} MATCH ?`, 22_000).bind('shorts : "|all|"').first()
+      : await db.prepare(query, descriptor.counts[table] + 256).bind().first();
     assert.equal(row?.count, descriptor.counts[table], "Serving row count changed for " + table);
   }
   const ordinaryRows = Object.fromEntries(Object.keys(readbackColumns).map(table => [table, new Map()]));
@@ -243,7 +243,7 @@ export async function verifyServingCatalogueStage(db, plan) {
     for (let offset = 0; offset < descriptor.counts[table]; offset += 512) {
       const where = cursor.length ? `WHERE (${key}) > ${placeholders(keys)}` : "";
       const { results } = await db.prepare(`SELECT ${columns.join(",")} FROM ${stagedName(table)}
-        ${where} ORDER BY ${key} LIMIT 512`).bind(...cursor).all();
+        ${where} ORDER BY ${key} LIMIT 512`, 520).bind(...cursor).all();
       assert.ok(results.length > 0, "Serving readback ended before the expected row count");
       for (const row of results) {
         const values = columns.map(column => row[column]);
