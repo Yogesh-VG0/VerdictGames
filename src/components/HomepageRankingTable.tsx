@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useId, useState } from "react";
 
 type RankingGame = {
   slug: string;
@@ -11,6 +11,7 @@ type RankingGame = {
 
 export default function HomepageRankingTable({ games }: { games: RankingGame[] }) {
   const [minimum, setMinimum] = useState(0);
+  const minimumId = useId();
   const ranked = games.map((game, index) => ({ ...game, rank: index + 1 }))
     .filter(game => game.reviewCount >= minimum);
 
@@ -19,16 +20,16 @@ export default function HomepageRankingTable({ games }: { games: RankingGame[] }
       <summary className="cursor-pointer py-3 text-sm font-semibold text-foreground focus-visible:outline-2 focus-visible:outline-accent">
         View ranking table
       </summary>
-      <label className="mb-2 inline-flex flex-wrap items-center gap-2 text-sm text-secondary">
-        Minimum reviews
-        <select value={minimum} onChange={event => setMinimum(Number(event.target.value))}
+      <div className="mb-2 inline-flex flex-wrap items-center gap-2 text-sm text-secondary">
+        <label htmlFor={minimumId}>Minimum reviews</label>
+        <select id={minimumId} value={minimum} onChange={event => setMinimum(Number(event.target.value))}
           className="min-h-9 rounded-lg border border-control-border bg-surface-2 px-2 text-foreground focus-visible:outline-2 focus-visible:outline-accent">
           <option value={0}>Any</option>
           <option value={100}>100</option>
           <option value={1000}>1,000</option>
           <option value={10000}>10,000</option>
         </select>
-      </label>
+      </div>
       <p role="status" className="mb-2 text-xs text-secondary">{ranked.length} of {games.length} games in this collection</p>
       {ranked.length > 0 && (
         <table className="w-full table-fixed border-collapse text-sm tabular-nums">
