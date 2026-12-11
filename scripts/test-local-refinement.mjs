@@ -9,6 +9,9 @@ const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
 assert.equal(new URL(url).hostname, '127.0.0.1');
 assert.equal(new URL(process.env.SUPABASE_DB_URL).hostname, '127.0.0.1');
 const base = 'http://127.0.0.1:3100';
+const mail = new URL(process.env.VERDICT_LOCAL_MAILPIT_URL ?? 'http://127.0.0.1:54324');
+assert.equal(mail.hostname, '127.0.0.1');
+assert.equal(mail.protocol, 'http:');
 const admin = createClient(url, process.env.SUPABASE_SERVICE_ROLE_KEY, { auth: { persistSession:false, autoRefreshToken:false } });
 const sql = postgres(process.env.SUPABASE_DB_URL, { max:2 });
 const { chromium } = await import(pathToFileURL(process.env.PLAYWRIGHT_MODULE_PATH).href);
@@ -22,9 +25,9 @@ const evidence = { checks: [], latencyMs: {}, mail: {} };
 function check(value, label) { assert.ok(value, label); evidence.checks.push(label); console.log(`PASS ${label}`); }
 async function messageFor(subject, recipient = email) {
   for (let attempt = 0; attempt < 30; attempt++) {
-    const inbox = await (await fetch('http://127.0.0.1:54324/api/v1/messages')).json();
+    const inbox = await (await fetch(new URL('/api/v1/messages', mail))).json();
     const message = inbox.messages?.find(item => item.Subject === subject && item.To?.some(to => to.Address === recipient));
-    if (message) return (await (await fetch(`http://127.0.0.1:54324/api/v1/message/${message.ID}`)).json()).HTML;
+    if (message) return (await (await fetch(new URL(`/api/v1/message/${encodeURIComponent(message.ID)}`, mail))).json()).HTML;
     await new Promise(resolve => setTimeout(resolve, 200));
   }
   throw new Error('Expected local Mailpit message was not delivered');
