@@ -31,8 +31,8 @@ export default function AboutPage() {
         </div>
       </header>
 
-      <section className="rounded-2xl border border-border bg-surface/50 p-6 sm:p-8 space-y-4 backdrop-blur-sm">
-        <h2 className="text-sm font-bold text-foreground uppercase tracking-wider">How it works</h2>
+      <section id="scoring" aria-labelledby="scoring-heading" className="scroll-mt-24 rounded-2xl border border-border bg-surface/50 p-6 sm:p-8 space-y-4 backdrop-blur-sm">
+        <h2 id="scoring-heading" className="text-sm font-bold text-foreground uppercase tracking-wider">How Verdict scores work</h2>
         <p className="text-sm text-secondary leading-relaxed">
           The Verdict Score combines available community and critic evidence on a 0–100 scale. The community
           score uses Steam recommendations when available. RAWG ratings can supply a lower-confidence estimate.

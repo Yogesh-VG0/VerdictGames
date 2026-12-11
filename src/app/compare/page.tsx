@@ -7,6 +7,7 @@ import Link from "next/link";
 import { compareGames, searchGames, getGameBySlug } from "@/lib/api";
 import { cn } from "@/lib/utils";
 import { displaySteamReviewEvidence, verdictConfidencePercent } from '@/lib/utils/scoring';
+import { formatReviewedSteamModes } from '@/lib/utils/reviewed-discovery-modes.mjs';
 import { formatReleaseTiming, resolveReleaseTiming } from "@/lib/utils/release-timing";
 import { PlatformMarks } from "@/components/ui/PlatformIcon";
 import ScoreRing from "@/components/ui/ScoreRing";
@@ -252,6 +253,8 @@ function CompareContent() {
   const leftSteam = game1 ? displaySteamReviewEvidence(game1) : null;
   const game2 = data?.game2;
   const rightSteam = game2 ? displaySteamReviewEvidence(game2) : null;
+  const leftModes = game1 && formatReviewedSteamModes(game1);
+  const rightModes = game2 && formatReviewedSteamModes(game2);
 
   return (
     <div className="max-w-4xl mx-auto px-4 py-8 space-y-8 page-enter">
@@ -311,7 +314,8 @@ function CompareContent() {
           <div className="rounded-2xl border border-border bg-surface p-4 md:p-6">
             <CompareCell label="Review confidence" v1={<Confidence game={game1} />} v2={<Confidence game={game2} />} />
             <p className="border-b border-border py-2 text-center text-xs text-secondary">
-              Confidence reflects the volume and source coverage of available ratings.
+              Confidence reflects the volume and source coverage of available ratings.{' '}
+              <Link href="/about#scoring" prefetch={false} className="text-accent underline underline-offset-2">How Verdict scores work</Link>
             </p>
             <CompareCell
               label="Developer"
@@ -330,13 +334,13 @@ function CompareContent() {
               v2={game2.genres.slice(0, 3).join(", ") || "—"}
             />
             <CompareCell
-              label="Steam Score"
+              label="Positive Steam reviews"
               v1={<CompareSteamEvidence evidence={leftSteam} />}
               v2={<CompareSteamEvidence evidence={rightSteam} />}
               higher={scoreHigher(leftSteam?.percent ?? undefined, rightSteam?.percent ?? undefined)}
             />
             <CompareCell
-              label="IGDB Rating"
+              label="IGDB critic rating"
               v1={game1.igdbRating ? Math.round(game1.igdbRating).toString() : "—"}
               v2={game2.igdbRating ? Math.round(game2.igdbRating).toString() : "—"}
               higher={scoreHigher(game1.igdbRating, game2.igdbRating)}
@@ -376,6 +380,9 @@ function CompareContent() {
               v1={<PlatformMarks platforms={game1.platforms} limit={4} className="justify-end" />}
               v2={<PlatformMarks platforms={game2.platforms} limit={4} />}
             />
+            {(leftModes || rightModes) && (
+              <CompareCell label="Verified Steam modes" v1={leftModes || "Unverified"} v2={rightModes || "Unverified"} />
+            )}
             {(game1.hltbMain || game2.hltbMain) && (
               <CompareCell
                 label="HLTB Main"

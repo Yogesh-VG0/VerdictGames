@@ -58,10 +58,14 @@ export function providerRatingEvidence(cohort, evidence, now) {
   for (const igdb of evidence.igdb) {
     const target = targets.get(igdb.id);
     assert.ok(target?.slug === igdb.slug && Number(target.igdb_id) === igdb.igdbId, 'IGDB evidence does not match a mapped game');
-    if (rating(igdb.igdb?.aggregatedRating, 100) && Number.isSafeInteger(igdb.igdb.aggregatedRatingCount) && igdb.igdb.aggregatedRatingCount > 0) {
-      rows.push({ id: target.id, provider: 'igdb', providerId: igdb.igdbId, observedAt: now,
-        fields: { igdb_rating: Math.round(igdb.igdb.aggregatedRating) } });
+    if (!rating(igdb.igdb?.aggregatedRating, 100) || !Number.isSafeInteger(igdb.igdb.aggregatedRatingCount) ||
+        igdb.igdb.aggregatedRatingCount <= 0) continue;
+    const fields = { igdb_rating: Math.round(igdb.igdb.aggregatedRating) };
+    if (Array.isArray(igdb.igdb?.modes)) {
+      const modes = ['co-op', 'multiplayer'].filter(mode => igdb.igdb.modes.includes(mode));
+      if (modes.length) fields.igdb_modes = { slug: target.slug, modes };
     }
+    rows.push({ id: target.id, provider: 'igdb', providerId: igdb.igdbId, observedAt: now, fields });
   }
   for (const steam of evidence.steam ?? []) {
     assert.ok(Number(targets.get(steam.id)?.steam_app_id) === steam.appId &&

@@ -9,11 +9,13 @@ import { GET } from './route';
 describe('homepage failure cache boundary', () => {
   beforeEach(() => load.mockReset());
   afterEach(() => vi.restoreAllMocks());
-  it('keeps successful public collections cacheable', async () => {
+  it('prevents successful hero responses from outliving the source visibility check', async () => {
     load.mockResolvedValue({ data: { hero: ['game'], trending: [] }, degraded: false });
     const response = await GET();
     expect(response.status).toBe(200);
-    expect(response.headers.get('Cache-Control')).toContain('s-maxage=300');
+    for (const name of ['Cache-Control', 'CDN-Cache-Control', 'Vercel-CDN-Cache-Control']) {
+      expect(response.headers.get(name)).toContain('no-store');
+    }
     const body = await response.text();
     expect(response.headers.get('Server-Timing')).toContain('serialization;dur=');
     expect(response.headers.get('Server-Timing')).toContain(`response_bytes;desc="${Buffer.byteLength(body)}"`);
@@ -25,7 +27,7 @@ describe('homepage failure cache boundary', () => {
       slug: 'example', steamAppId: 10, coverImage: '/cover.jpg', trendingReason: 'Popular Now',
       currentPlayers: 5_000, playersUpdatedAt: new Date(now - 86_400_000 + 420_000).toISOString(),
     };
-    load.mockResolvedValue({ data: { trending: [popular, { ...popular, slug: 'expired',
+    load.mockResolvedValue({ data: { hero: [], trending: [popular, { ...popular, slug: 'expired',
       playersUpdatedAt: new Date(now - 86_400_001).toISOString() }] }, degraded: false });
     const response = await GET();
     expect(response.headers.get('Cache-Control')).toBe('s-maxage=300, stale-while-revalidate=120');

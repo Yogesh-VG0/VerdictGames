@@ -24,6 +24,7 @@ import type { SteamNewsArticle, SteamAchievementItem } from "@/lib/api";
 import type { Game, PaginatedResponse, Review } from "@/lib/types";
 import { formatDate, scoreColor, cn, formatPrice, scoreGlowClass, formatTimeAgo } from "@/lib/utils";
 import { displaySteamReviewEvidence, verdictConfidencePercent } from '@/lib/utils/scoring';
+import { formatReviewedSteamModes } from '@/lib/utils/reviewed-discovery-modes.mjs';
 import PlatformIcon from "@/components/ui/PlatformIcon";
 import HeroImage from "@/components/ui/HeroImage";
 import SafeImage from "@/components/ui/SafeImage";
@@ -525,6 +526,7 @@ export default function GameDetailClientPage({
   const observedPlayerCount = Number.isFinite(Date.parse(game.playersUpdatedAt ?? '')) ? game.currentPlayers : undefined;
   const steamReviewSummary = game.steamReviewSummary;
   const reviewConfidence = verdictConfidencePercent(game);
+  const reviewedSteamModes = formatReviewedSteamModes(game);
   const steamEvidence = displaySteamReviewEvidence(game);
   const steamReviewCount = steamEvidence?.count ?? 0;
   const steamRatingLabel = steamEvidence?.label;
@@ -794,6 +796,8 @@ export default function GameDetailClientPage({
                       {game.confidence != null && game.confidence < 0.3
                         ? "Limited rating evidence. Verdict labels are capped until confidence improves."
                         : "Confidence reflects the volume and source coverage of available ratings."}
+                      {' '}
+                      <Link href="/about#scoring" prefetch={false} className="text-accent underline underline-offset-2">How Verdict scores work</Link>
                     </p>
                   </div>
                 </div>
@@ -1311,6 +1315,12 @@ export default function GameDetailClientPage({
                       <dt className="text-tertiary">Genres</dt>
                       <dd className="text-foreground font-medium text-right max-w-[60%]">{game.genres.join(", ") || "—"}</dd>
                     </div>
+                    {reviewedSteamModes && (
+                      <div className="flex justify-between gap-4">
+                        <dt className="text-tertiary">Verified Steam modes</dt>
+                        <dd className="text-foreground font-medium text-right">{reviewedSteamModes}</dd>
+                      </div>
+                    )}
                     <div className="flex justify-between">
                       <dt className="text-tertiary">Monetization</dt>
                       <dd>

@@ -3,13 +3,15 @@ import { readFileSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
 import { test } from 'node:test';
 import { catalogueRows, schema } from '../database/catalogue-d1.mjs';
-import { reviewedSteamDiscoveryModes } from '../database/reviewed-discovery-modes.mjs';
+import { formatReviewedSteamModes, reviewedSteamDiscoveryModes } from '../../../src/lib/utils/reviewed-discovery-modes.mjs';
 import { discoveryBrowseQuery, parseDiscoveryBrowse } from '../edge/discovery-browse.mjs';
 import worker from '../edge/precomputed-browse-worker.mjs';
 
 test('reviewed storefront modes require an exact edition', () => {
   const game = { id: 'b1488368-10a4-424c-b04b-02b045e9071e', slug: 'counter-strike-2', steam_app_id: 730 };
   assert.deepEqual(reviewedSteamDiscoveryModes(game), ['multiplayer']);
+  assert.equal(formatReviewedSteamModes({ id: game.id, slug: game.slug, steamAppId: game.steam_app_id }), 'Multiplayer');
+  assert.equal(formatReviewedSteamModes({ id: game.id, slug: game.slug, steamAppId: 570 }), '');
   assert.deepEqual(reviewedSteamDiscoveryModes({ ...game, slug: 'counter-strike-global-offensive' }), []);
   assert.deepEqual(reviewedSteamDiscoveryModes({ ...game, steam_app_id: 570 }), []);
   assert.deepEqual(reviewedSteamDiscoveryModes({ ...game, id: 'different-row' }), []);

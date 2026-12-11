@@ -1,4 +1,5 @@
 import { createHomepageSlots } from '@/lib/services/homepage-slots';
+import { withdrawnCatalogueFallback } from '@/lib/catalogue-withdrawal-fallback';
 import { getFreshPlayerSignals, hasBrowseTrendingSignal, isPremiumTrendingCandidate } from '@/lib/utils/trending';
 import { homepageReleaseWindow, selectHomepageNewReleases } from '@/lib/services/homepage-releases';
 import { matchReviewedCatalogueRelease, matchReviewedPendingCatalogueRelease } from './reviewed-catalogue-releases';
@@ -418,6 +419,35 @@ function isHomepageHeroBackfillCandidate(row: GameRow): boolean {
 const HERO_GAME_COLUMNS = GAME_CARD_COLUMNS_WITH_DESC + ',rawg_id,igdb_id';
 const HERO_CANDIDATE_COLUMNS = HERO_GAME_COLUMNS + ',is_adult,franchise';
 
+function renderableHeroCard(row: GameRow): Game | undefined {
+  if (!hasWideHeroArtwork(row)) return;
+  const game = mapHomepageHeroCard(row);
+  const reviewed = reviewedHeroArtwork({
+    slug: row.slug, igdbId: row.igdb_id, rawgId: row.rawg_id, steamAppId: row.steam_app_id,
+  });
+  if (game.headerImage && game.headerImage !== game.coverImage &&
+    (reviewed?.url === game.headerImage || isPremiumHeroArtwork(game.headerImage, row.steam_app_id))) return game;
+}
+
+function isPublicHeroRow(row: GameRow) {
+  return !withdrawnCatalogueFallback('/game/' + row.slug) &&
+    isPublicSafeGame(row) && isSurfaceReady(row, 'homepageRail') && hasUsableCardImage(row) && hasWideHeroArtwork(row);
+}
+
+function isHeroFreshSpotlight(row: GameRow) {
+  const score = row.verdict_score ?? row.score ?? 0;
+  const reviews = getEvidenceReviewCount(row);
+  return !row.is_provisional && row.verdict_label !== 'COMING SOON' &&
+    (score >= 85 && reviews >= 25000 || score >= 88 && hasStrongCriticEvidence(row) && reviews >= 5000);
+}
+
+function isConfirmedHeroLaunch(row: GameRow, cutoff: string) {
+  return row.header_image !== row.cover_image && Boolean(row.release_date && row.release_date >= cutoff) &&
+    !row.is_provisional && hasKnownFullRelease(row) && isPrimaryDiscoveryGame(row) &&
+    (row.verdict_score ?? row.score ?? 0) >= 75 && (row.critic_score ?? 0) >= 85 &&
+    (row.critic_source_count ?? 0) >= 1 && (row.review_count ?? 0) >= 100;
+}
+
 export function mapHomepageHeroCard(row: GameRow): Game {
   const release = matchReviewedCatalogueRelease(row);
   const game = mapGameRow(release ? { ...row, release_status: 'released', release_date: release.date } : row);
@@ -501,20 +531,12 @@ export async function fetchHeroCandidates(limit = HOMEPAGE_HERO_FETCH_TARGET): P
   const renderableHero = (row: GameRow): Game | undefined => {
     const retained = projected.get(row.id);
     if (retained) return retained;
-    if (!hasWideHeroArtwork(row)) return;
-    const game = mapHomepageHeroCard(row);
-    const reviewed = reviewedHeroArtwork({
-      slug: row.slug, igdbId: row.igdb_id, rawgId: row.rawg_id, steamAppId: row.steam_app_id,
-    });
-    if (!game.headerImage || game.headerImage === game.coverImage ||
-      (reviewed?.url !== game.headerImage && !isPremiumHeroArtwork(game.headerImage, row.steam_app_id))) return;
-    projected.set(row.id, game);
+    const game = renderableHeroCard(row);
+    if (game) projected.set(row.id, game);
     return game;
   };
   const isReadyHero = (r: GameRow) =>
-    isSurfaceReady(r, "homepageRail") &&
-    isPublicSafeGame(r) &&
-    hasUsableCardImage(r) &&
+    isPublicHeroRow(r) &&
     !hasUnreleasedStatus(r) &&
     (!r.is_provisional || hasKnownFullRelease(r)) &&
     !isFutureDate(r.release_date) &&
@@ -532,9 +554,7 @@ export async function fetchHeroCandidates(limit = HOMEPAGE_HERO_FETCH_TARGET): P
   let ranked = heroFiltered.sort(byHeroScore);
 
   const freshIds = new Set(((freshReleases ?? []) as unknown as GameRow[]).map(row => row.id));
-  const freshSpotlights = ready.filter(row => freshIds.has(row.id) && !row.is_provisional && row.verdict_label !== 'COMING SOON')
-    .filter(row => ((row.verdict_score ?? row.score ?? 0) >= 85 && getEvidenceReviewCount(row) >= 25000)
-      || ((row.verdict_score ?? row.score ?? 0) >= 88 && hasStrongCriticEvidence(row) && getEvidenceReviewCount(row) >= 5000))
+  const freshSpotlights = ready.filter(row => freshIds.has(row.id) && isHeroFreshSpotlight(row))
     .sort((a,b) => getHomepageHeroScore(b)-getHomepageHeroScore(a) || b.release_date!.localeCompare(a.release_date!))
     .slice(0, 4);
   ranked = prioritizeById(freshSpotlights, ranked, limit);
@@ -569,10 +589,7 @@ export async function fetchHeroCandidates(limit = HOMEPAGE_HERO_FETCH_TARGET): P
   const released = diversified.map(row => projected.get(row.id)!);
   // A confirmed, independently reviewed launch can qualify from catalogue
   // evidence when the third-party ranking snapshot is absent or slow.
-  const verifiedLaunch = ready.filter(row => freshIds.has(row.id) && row.header_image !== row.cover_image
-      && row.release_date! >= launchCutoff && hasKnownFullRelease(row) && !row.is_provisional
-      && isPrimaryDiscoveryGame(row) && (row.verdict_score ?? row.score ?? 0) >= 75
-      && (row.critic_score ?? 0) >= 85 && (row.critic_source_count ?? 0) >= 1 && (row.review_count ?? 0) >= 100)
+  const verifiedLaunch = ready.filter(row => freshIds.has(row.id) && isConfirmedHeroLaunch(row, launchCutoff))
     .sort((a, b) => getHomepageHeroScore(b) - getHomepageHeroScore(a))[0];
   const launch = verifiedLaunch && { ...projected.get(verifiedLaunch.id)!, spotlightReason: "Recent Release" as const };
   const fallback = launch ? [launch, ...released.filter(game => game.id !== launch.id)].slice(0, limit) : released;
@@ -590,7 +607,7 @@ export async function fetchHeroCandidates(limit = HOMEPAGE_HERO_FETCH_TARGET): P
       const rows=(data || []) as unknown as GameRow[];
       const spotlights=upcoming.flatMap(item=>{
         const row=rows.find(row=>row.rawg_id===item.id);
-        if (!row || row.release_date !== item.released || !isPublicSafeGame(row) || !isPrimaryDiscoveryGame(row)) return [];
+        if (!row || row.release_date !== item.released || !isPublicHeroRow(row) || !isPrimaryDiscoveryGame(row)) return [];
         const isRecentLaunch = item.released! <= today;
         const verifiedTiming = matchReviewedPendingCatalogueRelease(row)?.timing;
         if (isRecentLaunch
@@ -1289,6 +1306,52 @@ const cachedHero = cacheHomepageRail('homepage-hero-v16', 'refresh_hero', async 
   if (available.length < HOMEPAGE_HERO_TARGET) throw new IncompleteCatalogueRead(games, ['hero']);
   return games;
 });
+
+// The rail cache proposes order and membership only. This indexed lookup
+// runs outside unstable_cache for both Home and the public homepage API.
+async function readCurrentHomepageHero() {
+  let candidates: Game[];
+  try {
+    candidates = await cachedHero();
+  } catch (error) {
+    if (!(error instanceof IncompleteCatalogueRead)) throw error;
+    candidates = error.data as Game[];
+  }
+  const ordered = candidates.slice(0, HOMEPAGE_HERO_FETCH_TARGET);
+  if (!ordered.length) throw new IncompleteCatalogueRead([], ['hero']);
+  const { data, error } = await withHomepageRailSlot(() => measureHomepagePhase('database', () => getPublicSupabase().from('games')
+    .select(HERO_CANDIDATE_COLUMNS).in('id', ordered.map(({ id }) => id)).limit(HOMEPAGE_HERO_FETCH_TARGET)
+    .abortSignal(AbortSignal.timeout(2000))));
+  if (error) throw error;
+  const source = new Map(((data ?? []) as unknown as GameRow[]).map(row => [row.id, row]));
+  const today = new Date().toISOString().slice(0, 10);
+  const launchCutoff = new Date(Date.now() - 14 * 86_400_000).toISOString().slice(0, 10);
+  const recentCutoff = monthsAgoISO(6);
+  const earliest = monthsAgoISO(60);
+  const qualified = ordered.flatMap(candidate => {
+    const row = source.get(candidate.id);
+    if (!row || row.slug !== candidate.slug || !row.release_date || !isPublicHeroRow(row) || hasUnavailableStatus(row)) return [];
+    const game = renderableHeroCard(row);
+    if (!game || game.steamAppId !== candidate.steamAppId) return [];
+
+    if (candidate.spotlightReason === 'Upcoming') {
+      const timing = matchReviewedPendingCatalogueRelease(row)?.timing;
+      return game.isProvisional && row.release_date > today && row.release_date === candidate.releaseDate &&
+        timing?.precision === 'day' && timing.value === row.release_date && !hasKnownFullRelease(row) &&
+        isPrimaryDiscoveryGame(row) ? [{ ...game, spotlightReason: candidate.spotlightReason }] : [];
+    }
+    if (row.release_date < earliest || row.release_date > today || hasUnreleasedStatus(row) ||
+      (row.is_provisional && !hasKnownFullRelease(row))) return [];
+    if (candidate.spotlightReason === 'Recent Release' && isConfirmedHeroLaunch(row, launchCutoff)) {
+      return [{ ...game, spotlightReason: candidate.spotlightReason }];
+    }
+    return (row.release_date >= recentCutoff && isHeroFreshSpotlight(row) ||
+      isQualityGame(row, 'hero') && (isHomepageHeroAutoCandidate(row) || isHomepageHeroBackfillCandidate(row))) ? [game] : [];
+  });
+  const hero = createHomepageSlots().claim(qualified, HOMEPAGE_HERO_FETCH_TARGET, 'hero');
+  if (hero.length < HOMEPAGE_HERO_TARGET) throw new IncompleteCatalogueRead(hero, ['hero']);
+  return hero;
+}
 const readEstablishedTrendingIds = cacheHomepageRail('homepage-established-trending-ids-v2', 'refresh_trending',
   fetchEstablishedTrendingIds, 4 * 60 * 60);
 const cachedTrendingRows = cacheHomepageRail('homepage-trending-v5', 'refresh_trending',
@@ -1461,7 +1524,7 @@ export async function fetchHomepageData(): Promise<HomepageData> {
   // Rail cache lookups can overlap. The queue above caps database refreshes
   // even when stale lookups start background work together.
   const [heroResult, trendingPrimaryResult, newReleasesResult, topRatedResult, recsResult] = await Promise.allSettled([
-    measureHomepagePhase('rail_hero', () => boundedHomepageRead(9000, cachedHero)),
+    measureHomepagePhase('rail_hero', () => boundedHomepageRead(9000, readCurrentHomepageHero)),
     measureHomepagePhase('rail_trending', () => boundedHomepageRead(7500, cachedTrending)),
     measureHomepagePhase('rail_new_releases', () => boundedHomepageRead(7500, cachedNewReleases)),
     measureHomepagePhase('rail_top_rated', () => boundedHomepageRead(9000, cachedTopRated)),

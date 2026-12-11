@@ -63,13 +63,20 @@ export async function prepareIgdbRatings({ games, slugs, ...credentials }) {
   const targets = verifiedTargets(games, slugs, 160);
   const ids = targets.map(row => row.igdbId);
   const query = await igdbQuery(credentials);
-  const rows = await query('games', `fields id,aggregated_rating,aggregated_rating_count;
+  const rows = await query('games', `fields id,aggregated_rating,aggregated_rating_count,game_modes.name;
     where id = (${ids.join(',')}); limit ${ids.length + 1};`);
   assert.ok(Array.isArray(rows) && rows.length <= ids.length, 'Unexpected IGDB rating cohort');
   const exact = new Map();
   for (const row of rows) {
     assert.ok(ids.includes(row.id) && !exact.has(row.id), 'Unexpected or duplicate IGDB rating identity');
-    exact.set(row.id, { aggregatedRating: row.aggregated_rating, aggregatedRatingCount: row.aggregated_rating_count });
+    const names = Array.isArray(row.game_modes) && row.game_modes.length <= 12
+      ? row.game_modes.map(mode => typeof mode?.name === 'string' ? mode.name.toLowerCase() : '') : [];
+    const modes = [
+      ...(names.includes('co-operative') ? ['co-op'] : []),
+      ...(names.includes('multiplayer') || names.includes('massively multiplayer online (mmo)') ? ['multiplayer'] : []),
+    ];
+    exact.set(row.id, { aggregatedRating: row.aggregated_rating, aggregatedRatingCount: row.aggregated_rating_count,
+      ...(modes.length && { modes }) });
   }
   return targets.filter(target => exact.has(target.igdbId)).map(target => ({ ...target, igdb: exact.get(target.igdbId) }));
 }

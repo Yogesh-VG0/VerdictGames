@@ -1,7 +1,7 @@
 import { catalogueRankKeys } from './catalogue-rank-keys.mjs';
 import { hasLegacyWrongSteamBlend } from '../../../src/lib/utils/steam-identity.mjs';
 import { hasConflictingIgdbIdentity, reviewedGameMetadata } from '../../../src/lib/utils/reviewed-game-metadata.mjs';
-import { reviewedSteamDiscoveryModes } from './reviewed-discovery-modes.mjs';
+import { reviewedSteamDiscoveryModes } from '../../../src/lib/utils/reviewed-discovery-modes.mjs';
 import { SEARCH_GENRE_OPTIONS } from '../../../src/lib/utils/search-genres.mjs';
 
 export const schema = [

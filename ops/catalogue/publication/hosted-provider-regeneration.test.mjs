@@ -21,6 +21,18 @@ test('requires matched provider identity and preserves user and editorial eviden
   assert.throws(() => providerRatingEvidence([{ ...game, rawg_id: 3 }], evidence, now), /mapped game/);
 });
 
+test('retains normalized modes with the exact IGDB rating observation', () => {
+  const igdb = { ...evidence.igdb[0], igdb: { ...evidence.igdb[0].igdb,
+    modes: ['co-op', 'co-op', 'multiplayer', 'single-player'] } };
+  const sampled = { rawg: [], igdb: [igdb] };
+  const [row] = providerRatingEvidence([game], sampled, now);
+  assert.deepEqual(row.fields, { igdb_rating: 91, igdb_modes: { slug: 'hades', modes: ['co-op', 'multiplayer'] } });
+  assert.throws(() => providerRatingEvidence([{ ...game, slug: 'hades-ii' }], sampled, now), /mapped game/);
+  assert.deepEqual(providerRatingEvidence([game], { rawg: [], igdb: [
+    { ...igdb, igdb: { ...igdb.igdb, aggregatedRatingCount: 0 } },
+  ] }, now), []);
+});
+
 test('stages at most one durable provider sample per six-hour slot', async t => {
   const sqlite = new DatabaseSync(':memory:');
   t.after(() => sqlite.close());
