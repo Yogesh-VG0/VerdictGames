@@ -101,7 +101,8 @@ export default function HeroCarousel({ games, interval = 7000 }: { games: Spotli
     };
   }, [page, interval, reducedMotion, rotating]);
 
-  function moveBy(offset: number) {
+  function moveBy(offset: number, pointerSelection = false) {
+    if (pointerSelection) setResumeUnderPointer(true);
     setPage(value => value + offset);
   }
 
@@ -266,8 +267,8 @@ export default function HeroCarousel({ games, interval = 7000 }: { games: Spotli
             {playing ? <Pause size={15} aria-hidden="true" /> : <Play size={15} aria-hidden="true" />}
             {playing ? 'Pause' : 'Play'}
           </button>}
-          <button type="button" className={buttonStyle} aria-label="Previous game" onClick={() => moveBy(-1)}><ChevronLeft size={19} /></button>
-          <button type="button" className={buttonStyle} aria-label="Next game" onClick={() => moveBy(1)}><ChevronRight size={19} /></button>
+          <button type="button" className={buttonStyle} aria-label="Previous game" onClick={event => moveBy(-1, event.detail > 0)}><ChevronLeft size={19} /></button>
+          <button type="button" className={buttonStyle} aria-label="Next game" onClick={event => moveBy(1, event.detail > 0)}><ChevronRight size={19} /></button>
         </div>
         <div role="group" style={{ gridTemplateColumns: `repeat(${games.length}, minmax(0, 1fr))` }}
           className="relative order-first grid min-w-0 flex-1 touch-pan-y select-none max-[359px]:-mx-2.5 sm:gap-1.5 lg:max-w-[32rem] lg:gap-1"
