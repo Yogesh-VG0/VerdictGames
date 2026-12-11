@@ -963,7 +963,10 @@ async function run(env, allowPreparation = true) {
       if (prepared) return { ...prepared, outcome: "renewal-candidate-prepared" };
     }
     if (renewalOnly && kind !== 'renewal') return { outcome: 'renewal-only-no-eligible-renewal' };
-    const discoveryRecovery = scheduledStatic && !scheduledDiscovery && env.CATALOGUE_HOSTED_DISCOVERY_WRITES === 'true' &&
+    // A protected source release can own the latest upload while its signed
+    // packages are being attested. Resume discovery recovery after that window.
+    const discoveryRecovery = scheduledStatic && !protectedPublication && !scheduledDiscovery &&
+      env.CATALOGUE_HOSTED_DISCOVERY_WRITES === 'true' &&
       await cloud.readLatestVersion() !== successor.workerVersion;
     if ((mode === 'verify-discovery' || mode === 'prepare-discovery' || scheduledDiscovery || discoveryRecovery) &&
         await cloud.readDeployment() === successor.workerVersion) {
