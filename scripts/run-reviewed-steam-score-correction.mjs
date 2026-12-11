@@ -9,10 +9,14 @@ import { migrationDigest } from '../ops/catalogue/publication/reconcile-current-
 import { verifySteamPublicationIncumbent, verifySteamRecoveryPair } from '../ops/catalogue/publication/steam-score-publication.mjs';
 import { readScopedSteamIndexProof, scopedSteamIndexesMatch, scopedSteamIndexWriteCount, verifyScopedSteamPlanProjection } from '../ops/catalogue/publication/scoped-steam-indexes.mjs';
 import { enqueueHostedPublication } from '../ops/catalogue/publication/prepare-hosted-publication.mjs';
+import { readUploadedModule } from '../ops/catalogue/publication/hosted-static-provider.mjs';
 import { createPublicationWriteBudget, publicationDailyWriteCap } from '../ops/catalogue/publication/publication-write-budget.mjs';
 import { reviewedSteamReservation } from './lib/guarded-catalogue-write.mjs';
 
 const project = 'vjzsvnaswronkctazarn';
+const workerName = 'verdictgames-offline-scoped-preview';
+let phase = 'mode and protected inputs';
+const readConfig = value => JSON.parse(value?.replace(/^\uFEFF/, '').trim() ?? '');
 const digest = /^[a-f0-9]{64}$/;
 const uuid = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
 
@@ -123,8 +127,8 @@ export function attestStagedSteamPackages(mode, input, expectedDigest, ids, key,
 
 async function verifyHostedSteamWorkers(packages, config, env, checkCapacity = false) {
   const readToken = env.CATALOGUE_PUBLISHER_CF_READ_TOKEN;
-  const { accountId, workerName, visibilityDatabaseId } = config;
-  assert.ok(readToken && accountId && workerName === 'verdictgames-offline-scoped-preview' && visibilityDatabaseId &&
+  const { accountId, visibilityDatabaseId } = config;
+  assert.ok(readToken && accountId && (config.workerName === undefined || config.workerName === workerName) && visibilityDatabaseId &&
     config.sourceProjectRef === project, 'Protected Worker readback is unavailable');
   const cloud = createScopedRenewalCloudflare({ accountId, workerName, visibilityDatabaseId,
     workerReadToken: readToken, ledgerReadToken: readToken });
@@ -134,6 +138,14 @@ async function verifyHostedSteamWorkers(packages, config, env, checkCapacity = f
   assert.equal(latest, packages.at(-1).successor.workerVersion, 'The reviewed Steam package upload is no longer latest');
   const proof = readScopedSteamIndexProof(packages[0]);
   if (proof) {
+    await Promise.all(packages.map(async candidate => {
+      const workerBytes = await readUploadedModule({ ...config, workerName }, candidate.successor.workerVersion, readToken, fetch);
+      const segments = workerBytes.toString('utf8').split(candidate.successor.generation);
+      assert.equal(segments.length, 5, 'The exact Worker generation literals did not verify');
+      const template = createHash('sha256').update(segments.join('{{VERDICT_CATALOGUE_GENERATION}}')).digest('hex');
+      assert.equal(template, candidate.plan.manifest.steamScoreCorrection.bundleSha256,
+        'The immutable Worker differs from the inspected Steam package');
+    }));
     assert.ok(config.catalogueDatabaseId && config.catalogueDatabaseId !== visibilityDatabaseId);
     const catalogue = createPublicationD1({ accountId, databaseId: config.catalogueDatabaseId, readToken });
     assert.ok(await scopedSteamIndexesMatch(catalogue, proof.patch, false), 'The live Steam serving precondition changed');
@@ -155,7 +167,7 @@ export function readSteamSourceConnection(env, mode) {
   let address, config;
   try {
     address = new URL((mode === 'apply' ? env.STEAM_CORRECTION_SOURCE_URL : env.STEAM_CORRECTION_PLAN_URL) ?? '');
-    config = JSON.parse(env.CATALOGUE_PUBLISHER_CONFIG ?? '');
+    config = readConfig(env.CATALOGUE_PUBLISHER_CONFIG);
   } catch { throw new Error('The protected Steam source connection is unconfigured'); }
   const role = mode === 'apply' ? 'catalogue_steam_score_operator' : 'catalogue_steam_score_reader';
   const user = decodeURIComponent(address.username);
@@ -177,7 +189,8 @@ async function queueSettledSteam({ packages, envelope, id, config, env }) {
   const recovery = packages[1].successor;
   const proof = readScopedSteamIndexProof(candidate);
   assert.ok(proof, 'The queue requires the exact scoped Steam serving patch');
-  const { accountId, workerName, visibilityDatabaseId, catalogueDatabaseId } = config;
+  const { accountId, visibilityDatabaseId, catalogueDatabaseId } = config;
+  assert.ok(config.workerName === undefined || config.workerName === workerName);
   const readToken = env.CATALOGUE_PUBLISHER_CF_READ_TOKEN;
   const writeToken = env.CATALOGUE_PUBLISHER_D1_WRITE_TOKEN;
   const cloud = createScopedRenewalCloudflare({ accountId, workerName, visibilityDatabaseId,
@@ -200,7 +213,9 @@ async function queueSettledSteam({ packages, envelope, id, config, env }) {
 async function main(env) {
   if (['attest-successor', 'attest-packages'].includes(env.STEAM_CORRECTION_MODE)) {
     const { ids } = readReviewedSteamRequest({ ...env, STEAM_CORRECTION_MODE: 'plan' });
+    phase = 'protected plan login and pinned endpoint';
     const { address, config } = readSteamSourceConnection(env, 'plan');
+    phase = 'exact recovery and staged package envelope';
     const key = Buffer.from(env.CATALOGUE_PUBLISHER_SIGNING_KEY ?? '', 'base64');
     let receipt;
     try {
@@ -208,6 +223,7 @@ async function main(env) {
         env.STEAM_CORRECTION_APPROVAL_SHA256, ids, key);
     } finally { key.fill(0); }
     const { packages, ...signed } = receipt;
+    phase = 'verified worker bindings, current catalogue and routing';
     assert.equal(packages[0].plan.manifest.steamScoreCorrection.actorId, env.CATALOGUE_SOURCE_MUTATION_MAINTENANCE_ACTOR,
       'Staged Steam actor differs from the protected source actor');
     await verifyHostedSteamWorkers(packages, config, env);
@@ -216,6 +232,7 @@ async function main(env) {
       ssl: { rejectUnauthorized: true, ca: env.CATALOGUE_PUBLISHER_SOURCE_CA },
       connection: { application_name: 'verdict-reviewed-steam-package-proof' } });
     try {
+      phase = 'exact live score plan';
       const proof = readScopedSteamIndexProof(packages[0]);
       const plan = await readSteamScoreWritePlan(sql, ids, proof ? rows => verifyScopedSteamPlanProjection(proof.patch, rows) : undefined);
       assert.equal(plan.planSha256, packages[0].plan.manifest.steamScoreCorrection.planSha256, 'The current plan differs from the staged package');
@@ -233,13 +250,15 @@ async function main(env) {
     return;
   }
   const request = readReviewedSteamRequest(env);
-  const connection = request.mode === 'queue' ? { config: JSON.parse(env.CATALOGUE_PUBLISHER_CONFIG ?? '') } :
+  phase = 'protected source connection or settled queue';
+  const connection = request.mode === 'queue' ? { config: readConfig(env.CATALOGUE_PUBLISHER_CONFIG) } :
     readSteamSourceConnection(env, request.mode);
   const { address, config } = connection;
   let queue;
   let window;
   let scopedIndexProof;
   if (request.mode !== 'plan') {
+    phase = 'signed Steam approval and recovery';
     const key = Buffer.from(env.CATALOGUE_PUBLISHER_SIGNING_KEY ?? '', 'base64');
     const evidence = JSON.parse(env.STEAM_CORRECTION_PACKAGE_EVIDENCE ?? '');
     let packages;
@@ -261,8 +280,10 @@ async function main(env) {
       console.log(JSON.stringify(await queue()));
       return;
     }
+    phase = 'verified worker bindings, current catalogue and routing';
     await verifyHostedSteamWorkers(packages, config, env, true);
   }
+  phase = 'protected Steam source plan or mutation';
   const { default: postgres } = await import('postgres');
   const sql = postgres(address.href, {
     max: 1, prepare: false, connect_timeout: 4, idle_timeout: 2,
@@ -303,7 +324,7 @@ async function main(env) {
 if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url) {
   try { await main(process.env); }
   catch {
-    console.error('Reviewed Steam correction stopped. Use the protected transition journal to resolve any emitted command ID before retrying.');
+    console.error('Reviewed Steam correction stopped during ' + phase + '. Resolve any emitted command ID in the protected journal before retrying.');
     process.exitCode = 1;
   }
 }
