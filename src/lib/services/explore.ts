@@ -121,13 +121,17 @@ export async function loadExplore(type: RawgListType, page = 1, pageSize = 20, y
     try {
       const response = await measure('snapshot', options?.calendar ? readCalendarUpcomingSnapshot : readUpcoming);
       const seen = new Set<number>();
-      const upcoming = response.results.filter(item => {
+      const matching = response.results.filter(item => {
         const reviewed = getReviewedReleaseTiming(item.id, item.released);
+        if (options?.calendar && options.releaseMonth &&
+            releaseTimingMonth(reviewed ?? resolveReleaseTiming(item.released, { tba: item.tba })) !== options.releaseMonth) return false;
         const reviewedFuture = reviewed?.precision === 'day' && reviewed.value > today ||
           reviewed?.precision === 'month' && reviewed.value > today.slice(0, 7);
+        const calendarDate = options?.calendar && options.releaseMonth && !item.tba && item.released?.slice(0, 7) === options.releaseMonth;
         return isPublicSafeRawgGame(item) && (item.tba || !item.released || item.released > today ||
-          reviewedFuture) && !seen.has(item.id) && Boolean(seen.add(item.id));
+          reviewedFuture || calendarDate) && !seen.has(item.id) && Boolean(seen.add(item.id));
       });
+      const upcoming = options?.calendar ? matching.slice(0, 100) : matching;
       let matchesUnavailable = false;
       const ids = upcoming.map(item => item.id).filter(id => Number.isSafeInteger(id) && id > 0);
       const includeReviewedNintendo = upcoming.some(matchReviewedNintendoPreview);
@@ -158,10 +162,14 @@ export async function loadExplore(type: RawgListType, page = 1, pageSize = 20, y
         && (!platform || upcomingPlatforms(item).some(name => name === platform || platform === 'Xbox Series X|S' && name === 'Xbox Series S/X')));
       const identity = (item: typeof safeUpcoming[number]) => ({ title: item.name, igdbId: byId.get(item.id)?.igdb_id });
       const evidence = await readReleaseTimings(eligibleUpcoming.map(identity));
-      const releaseTimings = new Map(safeUpcoming.map(item => [item.id, resolveReleaseTiming(item.released, {
-        upcoming: true, tba: item.tba,
-        evidence: getReviewedReleaseTiming(item.id, item.released, evidence(identity(item), item.released)),
-      })]));
+      const releaseTimings = new Map(safeUpcoming.map(item => {
+        const confirmed = getReviewedReleaseTiming(item.id, item.released, evidence(identity(item), item.released));
+        const recentCalendarDate = options?.calendar && item.released && item.released <= today;
+        // An expired provider date might be a postponement. Require an independent date before showing it.
+        const timing = resolveReleaseTiming(item.released, { upcoming: true,
+          tba: item.tba || Boolean(recentCalendarDate && !confirmed), evidence: confirmed });
+        return [item.id, timing] as const;
+      }));
       const ordered = safeUpcoming
         .filter(item => !options?.releaseMonth || releaseTimingMonth(releaseTimings.get(item.id)!) === options.releaseMonth)
         .sort((a,b) => {
@@ -217,7 +225,7 @@ export async function loadExplore(type: RawgListType, page = 1, pageSize = 20, y
           screenshots:[],clip:null};
       });
       return {items:mapped,count:distinct.length,page,pageSize,hasNext:page*pageSize<distinct.length,source:'rawg',
-        fetchedAt:response.fetchedAt,degraded:matchesUnavailable || !response.complete || Date.now()-Date.parse(response.fetchedAt)>43200_000,
+        fetchedAt:response.fetchedAt,degraded:matchesUnavailable || upcoming.length < matching.length || !response.complete || Date.now()-Date.parse(response.fetchedAt)>43200_000,
         ...(matchesUnavailable ? {notice:'Some catalogue details are temporarily unavailable. Showing upcoming provider records.'} : {}),
         definition:'Upcoming games and Early Access releases, ordered by interest on RAWG. Library additions and want-to-play counts are shown separately. Dates can change.'};
 

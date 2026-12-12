@@ -35,8 +35,9 @@ export function discoveryCandidateWindow(upcoming, supplemental, slot, priorityS
 export async function refreshDiscoverySnapshot(sql, onSnapshot) {
   const now = new Date();
   const end = new Date(now); end.setUTCFullYear(end.getUTCFullYear() + 3);
+  const start = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - 1, 1));
   const result = await collectRawgPages(page => rawgFetchJson('/games', { timeoutMs: 8000, attempts: 2,
-    params: { dates: `${now.toISOString().slice(0,10)},${end.toISOString().slice(0,10)}`, ordering: '-added', page_size: 40, page, exclude_additions: true } }),1000);
+    params: { dates: `${start.toISOString().slice(0,10)},${end.toISOString().slice(0,10)}`, ordering: '-added', page_size: 40, page, exclude_additions: true } }),1000);
   if (!result.complete) throw new Error('Upcoming snapshot exceeds read budget');
   if (!isUpcomingSnapshot(result)) throw new Error('Invalid upcoming snapshot; previous value preserved');
   // Store the validated public feed used by Upcoming.
@@ -54,8 +55,11 @@ export async function prepareCatalogueDiscovery(sql, snapshot, supplemental = []
     throw new Error('Discovery candidates require a complete source snapshot');
   }
   const scheduledAt = Date.parse(slot);
-  const turn = Math.floor((Number.isFinite(scheduledAt) ? scheduledAt : Date.now()) / (6 * 60 * 60_000));
-  const { rows, windowIndex, windowCount, qualificationTurn } = discoveryCandidateWindow(snapshot.results, supplemental, turn, prioritySlug);
+  const timestamp = Number.isFinite(scheduledAt) ? scheduledAt : Date.now();
+  const turn = Math.floor(timestamp / (6 * 60 * 60_000));
+  const day = new Date(timestamp).toISOString().slice(0, 10);
+  const upcoming = snapshot.results.filter(row => row.tba || !row.released || row.released >= day);
+  const { rows, windowIndex, windowCount, qualificationTurn } = discoveryCandidateWindow(upcoming, supplemental, turn, prioritySlug);
   return sql.begin('read only', async tx => {
     await tx`SET LOCAL lock_timeout='250ms'`;
     await tx`SET LOCAL statement_timeout='1500ms'`;

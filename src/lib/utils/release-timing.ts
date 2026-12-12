@@ -64,8 +64,8 @@ export function selectIgdbTiming(entries: IgdbReleaseDate[], rawDate?: string | 
     const year = entry.y && entry.y > 1900 ? String(entry.y) : date.slice(0, 4);
     const month = entry.m && entry.m >= 1 && entry.m <= 12 ? String(entry.m).padStart(2, '0') : date.slice(5, 7);
     if (!year || rawDate && rawDate.slice(0, 4) !== year) continue;
-    if (format === 'YYYYMMMMDD' && date) timings.push(resolveReleaseTiming(date));
-    if (format === 'YYYYMMMM' && month) timings.push({ precision: 'month', value: `${year}-${month}` });
+    if ((format === 'YYYYMMDD' || format === 'YYYYMMMMDD') && date) timings.push(resolveReleaseTiming(date));
+    if ((format === 'YYYYMM' || format === 'YYYYMMMM') && month) timings.push({ precision: 'month', value: `${year}-${month}` });
     if (format === 'YYYY') timings.push({ precision: 'year', value: year });
     if (format && /^YYYYQ[1-4]$/.test(format)) timings.push({ precision: 'quarter', value: `${year}-${format.slice(-2)}` });
   }
