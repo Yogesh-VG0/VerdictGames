@@ -1,7 +1,14 @@
 import { describe, expect, it } from "vitest";
-import { computeConfidence, computeProviderVerdict, displaySteamReviewEvidence, effectiveEvidenceReviewCount, getVerdictLabel, resolveCommunityEvidenceSource } from "../scoring";
+import { computeConfidence, computeProviderVerdict, displaySteamReviewEvidence, effectiveEvidenceReviewCount, getVerdictLabel, resolveCommunityEvidenceSource, verdictConfidencePercent } from "../scoring";
 
 describe("scoring evidence trust", () => {
+  it("distinguishes low, missing and provisional confidence", () => {
+    expect(verdictConfidencePercent({ score: 74, confidence: 0 })).toBe(0);
+    expect(verdictConfidencePercent({ score: 74, confidence: 0.617 })).toBe(62);
+    expect(verdictConfidencePercent({ score: 74 })).toBeUndefined();
+    expect(verdictConfidencePercent({ score: 74, confidence: Infinity })).toBeUndefined();
+    expect(verdictConfidencePercent({ score: 74, confidence: 0.8, isProvisional: true })).toBeUndefined();
+  });
   it("prefers direct Steam evidence over fallback counts", () => {
     const steamConfidence = computeConfidence(4000, 0, "steam");
     const fallbackConfidence = computeConfidence(4000, 0, "fallback");

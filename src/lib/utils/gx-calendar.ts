@@ -4,6 +4,7 @@ import { getDiscoveryCanonicalTitle } from "@/lib/utils/discovery";
 import { normalizePlatforms } from "@/lib/utils/platform";
 import { slugify } from "@/lib/utils/slugify";
 import { isPublicSafeGame } from '@/lib/utils/publicSafety';
+import { resolveReleaseTiming } from '@/lib/utils/release-timing';
 
 type CalendarParamRecord = Record<string, string | string[] | undefined>;
 type CalendarParamSource = URLSearchParams | CalendarParamRecord | { get(name: string): string | null } | undefined;
@@ -513,11 +514,15 @@ function toCalendarGame(game: Game): CalendarGame {
 function applyGXCalendarContext(baseGame: Game, gx: GXCalendarGame): CalendarGame {
   const calendarPlatforms = normalizePlatforms(gx.platforms);
   const resolvedTag = resolveGXCalendarTag(gx);
+  const originalDay = gx.originalReleaseDate?.slice(0, 10);
+  const entryDay = gx.releaseDate.slice(0, 10);
+  const laterLaunch = originalDay && originalDay < entryDay;
 
   return {
     ...baseGame,
     id: buildCalendarEntryId(gx),
     releaseDate: gx.releaseDate,
+    ...(laterLaunch && { releaseTiming: resolveReleaseTiming(entryDay) }),
     platforms: calendarPlatforms.length > 0 ? calendarPlatforms : baseGame.platforms,
     calendarOriginalReleaseDate: gx.originalReleaseDate ?? baseGame.releaseDate ?? undefined,
     calendarEntryTag: resolvedTag?.label ?? null,

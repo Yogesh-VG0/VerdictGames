@@ -2,6 +2,7 @@ import { catalogueSearchMatch } from '../database/search-source-index.mjs';
 import { visibilityPermitsServing } from '../database/withdrawal-ledger.mjs';
 import { admittedCatalogue } from './read-admission.mjs';
 import { isLegacySharedSteamListing } from '../../../src/lib/utils/steam-identity.mjs';
+import { discoveryBrowsePage, discoveryBrowseQuery, discoveryReadBound } from './discovery-browse.mjs';
 
 const digest = /^[a-f0-9]{64}$/;
 const slug = /^[a-z0-9-]{1,100}$/;
@@ -88,21 +89,51 @@ const activitySql = `SELECT g.id,g.slug,p.provider_app_id AS steamAppId,p.record
   FROM game g JOIN hosted_player_latest p ON p.game_id=g.id AND p.provider_app_id=CAST(g.detail->>'steam_app_id' AS INTEGER)
   WHERE g.slug=?`;
 
+const discoveryIdentities = `json_object('id',g.id,'slug',g.slug,'rank',hits.rank,
+  'publishedIgdb',${publishedIgdb},'publishedCover',${publishedCover})`;
+const discoveryFence = `SELECT (SELECT json_group_array(target.value) FROM json_each(?) target
+    WHERE (SELECT action FROM visibility_command WHERE game_id=target.value AND source_revision IS NOT NULL
+      ORDER BY source_revision DESC LIMIT 1) IS NOT 'withdraw'
+    AND NOT EXISTS (SELECT 1 FROM source_deleted_game WHERE game_id=target.value)
+    AND NOT EXISTS (SELECT 1 FROM source_hidden_game WHERE game_id=target.value)
+  ) AS permitted ${certifiedVisibility} AND e.active_generation=?`;
+const browseRelease = `FROM browse_release WHERE slot=1 AND certificate=? AND observed_at<=? AND expires_at>?`;
+const discoveryRelease = `SELECT generation,certificate,expires_at
+  ,CASE WHEN ? IS NOT NULL THEN modes->>'_modeRevision' END AS modeRevision
+  ${browseRelease}
+  AND (? IS NULL OR EXISTS (SELECT 1 FROM facet WHERE kind='discovery-ready' AND key='review-counts-v1' AND rank=0))
+  AND (? IS NULL OR EXISTS (SELECT 1 FROM facet WHERE kind='discovery-ready' AND key=? AND rank=0))`;
+
 export async function readCompactLookup(env, request, expected, grant, clock = Date.now) {
   const meter = { rows: 0 };
   const visibility = admittedCatalogue(env.VISIBILITY, grant, meter);
   const catalogue = admittedCatalogue(env.CATALOGUE, grant, meter);
   const search = request.kind === 'search';
+  const discovery = request.kind === 'discovery';
+  if (discovery && grant.hold < discoveryReadBound) return null;
   const vista = await visibility.prepare(search ? searchVisibilitySql : projectionVisibilitySql).bind().first();
   if (!digest.test(vista?.certificate ?? '') ||
       (request.expectedCertificate && vista.certificate !== request.expectedCertificate) ||
       (search && (typeof vista.denied !== 'string' || JSON.parse(vista.denied).length > 64))) return null;
-  const release = await catalogue.prepare(`SELECT generation,certificate,expires_at FROM browse_release
-    WHERE slot=1 AND certificate=? AND observed_at<=? AND expires_at>?`).bind(vista.certificate, clock(), clock()).first();
-  if (!digest.test(release?.generation ?? '') || expected && expected !== release.generation) return null;
+  const releaseArgs = [vista.certificate, clock(), clock()];
+  const release = discovery
+    ? await catalogue.prepare(discoveryRelease).bind(request.mode, ...releaseArgs, request.floor, request.mode, request.mode && request.mode + '-v1').first()
+    : await catalogue.prepare(`SELECT generation,certificate,expires_at ${browseRelease}`).bind(...releaseArgs).first();
+  if (!digest.test(release?.generation ?? '') || release.modeRevision != null && !digest.test(release.modeRevision)) return null;
+  const lookupGeneration = release.modeRevision
+    ? Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',
+      new TextEncoder().encode(release.generation + release.modeRevision))), byte => byte.toString(16).padStart(2, '0')).join('')
+    : release.generation;
+  if (expected && expected !== lookupGeneration) return null;
+  if (discovery && (request.generation && request.generation !== lookupGeneration ||
+      grant.hold - meter.rows < discoveryReadBound)) return null;
   let query;
   if (request.kind === 'activity') query = catalogue.prepare(activitySql).bind(request.slug);
   else if (request.kind === 'compare') query = catalogue.prepare(comparisonSql).bind(request.g1, request.g2);
+  else if (discovery) {
+    const { sql, params } = discoveryBrowseQuery(request, discoveryIdentities);
+    query = catalogue.prepare(sql).bind(...params);
+  }
   else query = catalogue.prepare(searchSql).bind(catalogueSearchMatch(request), request.query, request.query, vista.denied,
     (request.page - 1) * pageSize);
   const result = await query.all();
@@ -115,6 +146,16 @@ export async function readCompactLookup(env, request, expected, grant, clock = D
     return fence?.permitted === 1 && withinLease();
   };
   const projection = result.results[0];
+  if (discovery) {
+    if (!projection || projection.generation !== release.generation ||
+      projection.modeRevision !== (release.modeRevision ?? null) || !withinLease()) return null;
+    const ids = JSON.parse(projection.identities).map(({ id }) => id);
+    if (ids.length > 26 || grant.hold - meter.rows < 160) return null;
+    const fence = await visibility.prepare(discoveryFence).bind(JSON.stringify(ids), vista.certificate).first();
+    if (typeof fence?.permitted !== 'string' || !withinLease()) return null;
+    return { release: { ...release, generation: lookupGeneration },
+      data: discoveryBrowsePage(projection, request, lookupGeneration, new Set(JSON.parse(fence.permitted))) };
+  }
   if (request.kind === 'activity') {
     const observed = Date.parse(projection?.observedAt ?? '');
     return projection && !isLegacySharedSteamListing(projection.slug, projection.steamAppId) &&

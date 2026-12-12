@@ -8,8 +8,8 @@ const beliefs = [
 ];
 
 const scale = [
-  { range: "88–100", label: "MUST PLAY", desc: "Starts at 88 with high confidence or 90 with moderate confidence.", tone: "text-score-great border-score-great/30 bg-score-great/5" },
-  { range: "72+", label: "WORTH IT", desc: "Starts at 72 with sufficient confidence, or 75 with limited confidence.", tone: "text-score-good border-score-good/30 bg-score-good/5" },
+  { range: "88–100 or 90–100", label: "MUST PLAY", desc: "Starts at 88 with confidence of at least 50%, or 90 with confidence from 30% to under 50%.", tone: "text-score-great border-score-great/30 bg-score-great/5" },
+  { range: "72+ or 75+", label: "WORTH IT", desc: "Starts at 72 with confidence of at least 30%, or 75 with lower confidence.", tone: "text-score-good border-score-good/30 bg-score-good/5" },
   { range: "50–71 or 50–74", label: "MIXED", desc: "The upper limit depends on confidence.", tone: "text-score-mixed border-score-mixed/30 bg-score-mixed/5" },
   { range: "Below 50", label: "SKIP", desc: "Applies when there is a positive score below 50.", tone: "text-score-bad border-score-bad/30 bg-score-bad/5" },
 ];
@@ -31,8 +31,8 @@ export default function AboutPage() {
         </div>
       </header>
 
-      <section className="rounded-2xl border border-border bg-surface/50 p-6 sm:p-8 space-y-4 backdrop-blur-sm">
-        <h2 className="text-sm font-bold text-foreground uppercase tracking-wider">How it works</h2>
+      <section id="scoring" aria-labelledby="scoring-heading" className="scroll-mt-24 rounded-2xl border border-border bg-surface/50 p-6 sm:p-8 space-y-4 backdrop-blur-sm">
+        <h2 id="scoring-heading" className="text-sm font-bold text-foreground uppercase tracking-wider">How Verdict scores work</h2>
         <p className="text-sm text-secondary leading-relaxed">
           The Verdict Score combines available community and critic evidence on a 0–100 scale. The community
           score uses Steam recommendations when available. RAWG ratings can supply a lower-confidence estimate.
@@ -64,6 +64,7 @@ export default function AboutPage() {
 
       <section className="space-y-5">
         <h2 className="text-lg font-semibold text-foreground">Verdict scale</h2>
+        <p className="text-sm text-secondary">Games without a qualifying score show <strong>Not Yet Rated</strong>. Upcoming and recent games can show their release status while evidence comes in.</p>
         <div className="grid sm:grid-cols-2 gap-3">
           {scale.map((row) => (
             <div

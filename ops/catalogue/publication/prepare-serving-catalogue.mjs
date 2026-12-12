@@ -72,7 +72,7 @@ export function openServingCatalogueStage({ receipt, batches }) {
 }
 
 /** Produce deterministic, byte-bounded serving-table batches without touching the incumbent or player overlays. */
-export function prepareServingCatalogue(stage, expectedStage) {
+export function prepareServingCatalogue(stage, expectedStage, discoveryEvidence) {
   assert.equal(stage.receipt.stage, expectedStage, "Serving preparation requires the independently verified stage ID");
   const { projection, d1Receipt } = openServingCatalogueStage(stage);
   const observations = new Map(projection.games.map(row => [row.id, []]));
@@ -98,7 +98,7 @@ export function prepareServingCatalogue(stage, expectedStage) {
     bytes += size;
     counts[table]++;
   }
-  for (const row of catalogueRows(games)) {
+  for (const row of catalogueRows(games, [], discoveryEvidence)) {
     add("game", row.game);
     add("game_search", row.search);
     for (const facet of row.facets) add("facet", facet);

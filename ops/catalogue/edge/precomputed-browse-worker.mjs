@@ -2,10 +2,11 @@ import { visibilityPermitsServing } from "../database/withdrawal-ledger.mjs";
 import { acceptsProof } from "./catalogue-proof.mjs";
 import { readWindow, requestProjectionAcceptance, reserveCatalogueRead } from "./read-admission.mjs";
 import { parseCompactLookup, readCompactLookup } from './compact-catalogue-lookup.mjs';
+import { isDiscoveryBrowse, parseDiscoveryBrowse } from './discovery-browse.mjs';
 
 const sorts = new Set(["relevance", "recently-added"]);
 const extraSorts = new Set(["newest", "top-rated"]);
-const keys = new Set(["q", "genre", "platform", "year", "monetization", "sort", "page"]);
+const keys = new Set(["q", "genre", "platform", "year", "monetization", "sort", "page", "minReviews", "mode", "after"]);
 const digest = /^[0-9a-f]{64}$/;
 const headers = { "Cache-Control": "private, no-store", "Content-Type": "application/json; charset=utf-8",
   "X-Content-Type-Options": "nosniff", "X-Robots-Tag": "noindex, nofollow" };
@@ -133,8 +134,13 @@ const worker = {
     const rolling = env.BROWSE_ROLLING === '1';
     const extra = rolling && env.BROWSE_EXTENDED === '1' && extraSorts.has(sort);
     const upcomingFallback = rolling && env.BROWSE_UPCOMING_FALLBACK === '1' && sort === 'upcoming';
-    const lookup = rolling && env.CATALOGUE_INDEXED_LOOKUPS === '1' ? parseCompactLookup(url.pathname, params) : null;
     if (url.search.length > 512 || (!focusedLookup && names.some(name => !keys.has(name))) || names.length !== new Set(names).size) return fail(400);
+    const discovery = !focusedLookup && isDiscoveryBrowse(params);
+    const lookup = discovery ? parseDiscoveryBrowse(params) : rolling && env.CATALOGUE_INDEXED_LOOKUPS === '1'
+      ? parseCompactLookup(url.pathname, params) : null;
+    if (discovery && !lookup) return fail(400);
+    if (discovery && (!rolling || env.CATALOGUE_INDEXED_LOOKUPS !== '1' ||
+      env.CATALOGUE_DISCOVERY_BROWSE !== '1')) return fail(503);
     if (!lookup && (focusedLookup || url.search.length > 256 ||
       !(sorts.has(sort) || extra || upcomingFallback) ||
       !Number.isSafeInteger(page) || page < 1 || page > 400 || params.get("q") ||

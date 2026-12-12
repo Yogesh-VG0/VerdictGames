@@ -2,6 +2,11 @@ name: Public product browser evidence
 
 on:
   workflow_dispatch:
+    inputs:
+      require_cinematic:
+        description: Require the released cinematic hero
+        type: boolean
+        default: false
   pull_request:
     paths:
       - '.github/workflows/product-browser-evidence.yml'
@@ -27,6 +32,7 @@ jobs:
         browser: [chromium, firefox, webkit]
     env:
       PLAYWRIGHT_BROWSER: ${{ matrix.browser }}
+      REQUIRE_CINEMATIC_HERO: ${{ inputs.require_cinematic && 'true' || 'false' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -57,12 +63,15 @@ jobs:
             assert.equal(row.error, undefined, JSON.stringify(row));
             assert.equal(row.status, 200);
             assert.ok(row.title && row.destination && row.stageHeight > 0);
+            assert.deepEqual(row.errors, [], row.destination);
+            assert.ok(row.images[0]?.width > 0 && row.images[0]?.height > 0, row.destination);
+            if (process.env.REQUIRE_CINEMATIC_HERO === 'true') assert.equal(row.layout, 'cinematic');
             assert.equal(row.overflow, false, `${row.width} ${row.theme} ${row.title}`);
           }
           for (const width of [1440, 768, 390]) for (const theme of ['dark', 'light']) {
             const frames = hero.filter(row => row.width === width && row.theme === theme);
-            assert.ok(frames.length > 0);
-            assert.equal(frames.length, frames[0].count);
+            assert.equal(frames.length, 13, `${width} ${theme}: expected all hero games`);
+            assert.ok(frames.every(frame => frame.count === 13));
             assert.equal(new Set(frames.map(row => row.destination)).size, frames.length);
             assert.ok(Math.max(...frames.map(row => row.stageHeight)) - Math.min(...frames.map(row => row.stageHeight)) <= 1);
           }

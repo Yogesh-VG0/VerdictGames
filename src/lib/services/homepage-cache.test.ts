@@ -4,7 +4,8 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { describe, expect, it, vi } from 'vitest';
 import { currentHomepageSignal } from './homepage-budget';
 
-const state = vi.hoisted(() => ({ reads: 0, active: 0, peak: 0, aborted: 0, stall: false, dealsReads: 0, widerReads: 0, olderRows: [] as Record<string, unknown>[], rows: [] as Record<string, unknown>[] }));
+const state = vi.hoisted(() => ({ reads: 0, active: 0, peak: 0, aborted: 0, stall: false, dealsReads: 0, heroPools: 0,
+  heroSource: undefined as Record<string, unknown>[] | undefined, rows: [] as Record<string, unknown>[] }));
 vi.mock('@/lib/services/upcoming-snapshot', () => ({ readCachedUpcomingSnapshot: async () => ({ results: [] }) }));
 vi.mock('@/lib/services/community-ranking', () => ({ readHomepageReleaseRanking: async () => null }));
 vi.mock('@/lib/services/gx-feeds', () => ({ GX_FEEDS_API_CACHE_CONTROL: 's-maxage=300', loadHomepageDeals: async () => {
@@ -13,9 +14,11 @@ vi.mock('@/lib/services/gx-feeds', () => ({ GX_FEEDS_API_CACHE_CONTROL: 's-maxag
 } }));
 vi.mock('@/lib/supabase/public', () => ({ getPublicSupabase: () => ({ from: () => {
   const chain: Record<string, unknown> = {};
-  let older = false;
-  chain.lt = () => { older = true; return chain; };
-  for (const key of ['select', 'eq', 'not', 'neq', 'gte', 'lte', 'gt', 'order', 'limit', 'in', 'or', 'abortSignal']) {
+  let limit = 0;
+  let ids: string[] | undefined;
+  chain.limit = (value: number) => { limit = value; return chain; };
+  chain.in = (column: string, values: string[]) => { if (column === 'id') ids = values; return chain; };
+  for (const key of ['select', 'eq', 'not', 'neq', 'gte', 'lte', 'lt', 'gt', 'order', 'or', 'abortSignal']) {
     chain[key] = () => chain;
   }
   chain.then = async (resolve: (value: unknown) => unknown, reject: (error: unknown) => unknown) => {
@@ -23,8 +26,10 @@ vi.mock('@/lib/supabase/public', () => ({ getPublicSupabase: () => ({ from: () =
     state.peak = Math.max(state.peak, ++state.active);
     try {
       await delay(state.stall ? 30_000 : 8, undefined, { signal: currentHomepageSignal() });
-      if (older) state.widerReads++;
-      return resolve({ data: older ? state.olderRows : state.rows, error: null });
+      if (limit === 152) state.heroPools++;
+      const data = limit === 20 && ids
+        ? (state.heroSource ?? state.rows).filter(row => ids?.includes(String(row.id))) : state.rows;
+      return resolve({ data, error: null });
     } catch (error) {
       state.aborted++;
       return reject(error);
@@ -36,7 +41,7 @@ vi.mock('@/lib/supabase/public', () => ({ getPublicSupabase: () => ({ from: () =
 } }) }));
 
 describe('homepage rail cache using the installed Next.js implementation', () => {
-  it('widens a populated raw hero pool only when too few games qualify', async () => {
+  it('fills the last hero slot from the same query after missing artwork is excluded', async () => {
     createRequire(import.meta.url)('next/dist/server/node-environment');
     const { fetchHeroCandidates } = await import('./homepage');
     const [fixture] = JSON.parse(readFileSync(new URL('../../../scripts/fixtures/public-games.json', import.meta.url), 'utf8'));
@@ -48,17 +53,13 @@ describe('homepage rail cache using the installed Next.js implementation', () =>
       release_status: 'released', current_players: 8000, players_updated_at: new Date().toISOString(),
     }));
     try {
-      state.rows = rows.slice(0, 13).map((row, index) => index < 12 ? row : { ...row, header_image: row.cover_image });
-      state.olderRows = [rows[13]];
+      state.rows = rows.map((row, index) => index === 12 ? { ...row, header_image: row.cover_image } : row);
       expect((await fetchHeroCandidates(13)).map(game => game.slug)).toContain(rows[13].slug);
-      expect(state.widerReads).toBe(1);
-      state.rows = rows.slice(0, 13);
-      expect(await fetchHeroCandidates(13)).toHaveLength(13);
-      expect(state.widerReads).toBe(1);
+      expect(state.heroPools).toBe(1);
+      expect(state.reads).toBe(3);
     } finally {
       state.rows = [];
-      state.olderRows = [];
-      state.reads = state.peak = state.widerReads = 0;
+      state.reads = state.peak = state.heroPools = 0;
     }
   });
 
@@ -70,9 +71,20 @@ describe('homepage rail cache using the installed Next.js implementation', () =>
     const { fetchHomepageData, loadHomepageDataWithStatus } = await import('./homepage');
     const { withHomepageTimings } = await import('./homepage-timing');
     const fixture = JSON.parse(readFileSync(new URL('../../../scripts/fixtures/public-games.json', import.meta.url), 'utf8'));
-    state.rows = fixture.slice(0, 24).map((entry: Record<string, unknown>, index: number) => ({
-      ...entry,
+    state.rows = Array.from({ length: 16 }, (_, index) => ({
+      ...fixture[index % fixture.length],
       id: String(index),
+      title: `Fixture Game ${index}`,
+      steam_app_id: 10_000 + index,
+      score: 91,
+      verdict_score: 91,
+      confidence: 0.9,
+      review_count: 50_000,
+      steam_total_count: 50_000,
+      current_players: 8_000,
+      players_updated_at: new Date().toISOString(),
+      release_status: 'released',
+      is_provisional: false,
       header_image: 'https://images.igdb.com/igdb/image/upload/t_1080p/arfixture.jpg',
       release_date: new Date(Date.now() - 8 * 86400000).toISOString().slice(0, 10),
     }));
@@ -121,15 +133,20 @@ describe('homepage rail cache using the installed Next.js implementation', () =>
       expect(hit.result).toEqual(cold);
       expect(hit.timing).toContain('rail_hero;dur=');
       expect(hit.timing).not.toContain('refresh_hero');
-      expect(state.reads).toBe(beforeHit);
+      expect(state.reads).toBe(beforeHit + 1);
 
-      const heroKey = Array.from(entries.keys()).find(key => key.includes('homepage-hero-v15'))!;
-      expect(heroKey).toBe('function () { [native code] }-homepage-hero-v15-[]');
+      const beforeBurst = state.reads;
+      const burst = await Promise.all(Array.from({ length: 8 }, () => request(loadHomepageDataWithStatus)));
+      expect(burst).toEqual(Array.from({ length: 8 }, () => cold));
+      expect(state.reads - beforeBurst).toBe(1);
+
+      const heroKey = Array.from(entries.keys()).find(key => key.includes('homepage-hero-v16'))!;
+      expect(heroKey).toBe('function () { [native code] }-homepage-hero-v16-[]');
       const today = new Date().toISOString().slice(0, 10);
       expect(entries.has(`function () { [native code] }-homepage-established-trending-ids-v2-["${today}"]`)).toBe(true);
       entries.delete(heroKey);
       expect(await request(loadHomepageDataWithStatus)).toEqual(cold);
-      const heroOnlyReads = state.reads - beforeHit;
+      const heroOnlyReads = state.reads - beforeBurst - 1;
       expect(heroOnlyReads).toBeGreaterThan(0);
       expect(heroOnlyReads).toBeLessThan(coldReads);
 
@@ -143,8 +160,33 @@ describe('homepage rail cache using the installed Next.js implementation', () =>
       expect(state.reads - beforeStale).toBe(heroOnlyReads);
       expect(entries.get(heroKey)?.isStale).toBe(false);
 
+      const [gone, withdrawn, adult, noArt, renamed] = cold.data.hero;
+      state.heroSource = state.rows.filter(row => row.id !== gone.id).map(row => {
+        if (row.id === withdrawn.id) return { ...row, release_status: 'withdrawn' };
+        if (row.id === adult.id) return { ...row, is_adult: true };
+        if (row.id === noArt.id) return { ...row, header_image: '' };
+        if (row.id === renamed.id) return { ...row, slug: 'different-edition' };
+        return row;
+      });
+      const fenced = await request(loadHomepageDataWithStatus);
+      const denied = [gone, withdrawn, adult, noArt, renamed].map(({ id }) => id);
+      expect(fenced.data.hero.every(({ id }) => !denied.includes(id))).toBe(true);
+      expect(fenced.degraded).toBe(true);
+      state.heroSource = [];
+      expect((await request(loadHomepageDataWithStatus)).data.hero).toEqual([]);
+      state.heroSource = undefined;
+
+      const completeRows = state.rows;
+      state.rows = completeRows.slice(0, 8);
+      entries.delete(heroKey);
+      const partial = await request(loadHomepageDataWithStatus);
+      expect(partial.degraded).toBe(true);
+      expect(partial.data.hero).toHaveLength(8);
+      expect(entries.has(heroKey)).toBe(false);
+      state.rows = completeRows;
+
       if (process.env.HOMEPAGE_REPLAY_REPORT === '1') {
-        console.info(JSON.stringify({ coldReads, nestedReads: coldReads, warmRailReads: 0, heroOnlyReads,
+        console.info(JSON.stringify({ coldReads, nestedReads: coldReads, warmRailReads: 1, heroOnlyReads,
           coldMs: Math.round(coldMs), nestedMs: Math.round(nestedMs), warmRailsMs: Math.round(warmRailsMs), peakReads: state.peak }));
       }
 
@@ -170,11 +212,12 @@ describe('homepage rail cache using the installed Next.js implementation', () =>
       expect(state.reads - beforeStall).toBe(state.aborted);
       expect(state.active).toBe(0);
       expect(state.peak).toBeLessThanOrEqual(3);
-      expect([...entries.keys()].some(key => key.includes('homepage-hero-v15'))).toBe(false);
+      expect([...entries.keys()].some(key => key.includes('homepage-hero-v16'))).toBe(false);
 
       state.stall = false;
       expect(await request(loadHomepageDataWithStatus)).toEqual(cold);
     } finally {
+      state.heroSource = undefined;
       vi.unstubAllEnvs();
     }
   }, 18_000);

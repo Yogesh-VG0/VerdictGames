@@ -28,7 +28,7 @@ import { acceptDiscoverySource, materializeDiscoverySource, verifyDiscoveryPlan 
 import { publishDiscoveryIndexes } from './publish-discovery-indexes.mjs';
 import { prepareHostedDiscovery } from './hosted-discovery-release.mjs';
 import { applyMetadataReceipt, metadataEntries, metadataRolloverWindow, revalidateMetadataCanaries, verifyMetadataReceipt } from './provider-metadata-generation.mjs';
-import { hourlyPlayersCron, isFreshSlot, isRoutinePublicationSlot, matchesSlot } from '../../maintenance-cron/slots.mjs';
+import { hourlyPlayersCron, isFreshSlot, isRoutinePublicationSlot, matchesSlot, parseUtcMinute } from '../../maintenance-cron/slots.mjs';
 import { fullCatalogueStageSchema, installFullCatalogueStage, planFullCatalogueStage,
   readFullCatalogueStage, verifyFullCatalogueStageReceipt } from "./stage-full-catalogue.mjs";
 import { installServingCatalogueStage, maxServingBatchesPerSlot, prepareServingCatalogue,
@@ -166,7 +166,12 @@ async function run(env, allowPreparation = true, readBudget) {
     'Serving stage requires the protected owner and the exact catalogue binding');
     const input = JSON.parse(env.CATALOGUE_PUBLISHER_STAGED_RELEASE);
     const fields = mode === 'verify-serving-plan' ? ['plan', 'stage'] : ['limit', 'plan', 'stage'];
-    assert.deepEqual(Object.keys(input).sort(), automatic ? [...fields, 'until'] : fields);
+    if (automatic) fields.push('until');
+    if (Object.hasOwn(input, 'discoveryFacets')) {
+      assert.equal(input.discoveryFacets, true, 'Discovery facets require explicit activation in a new serving plan');
+      fields.push('discoveryFacets');
+    }
+    assert.deepEqual(Object.keys(input).sort(), fields.sort());
     assert.ok([input.plan, input.stage].every(value => /^[a-f0-9]{64}$/.test(value ?? '')));
     if (automatic) {
       const now = Date.now();
@@ -190,7 +195,8 @@ async function run(env, allowPreparation = true, readBudget) {
       projectionSha256: receipt.projectionSha256 };
     const d1Receipt = { before: receipt.before, projectionDigest: receipt.projectionSha256,
       visibleIdentitySha256: receipt.visibleIdentitySha256 };
-    const plan = prepareServingCatalogue(planFullCatalogueStage({ source, projection, d1Receipt }), input.stage);
+    const plan = prepareServingCatalogue(planFullCatalogueStage({ source, projection, d1Receipt }), input.stage,
+      input.discoveryFacets ? new Map() : undefined);
     assert.equal(plan.servingPlanSha256, input.plan, 'Hosted serving plan differs from the exact dispatch approval');
     if (mode === 'verify-serving-plan') return { outcome: 'serving-plan-verified', plan: input.plan,
       batches: plan.batches.length, counts: plan.counts };
@@ -295,7 +301,9 @@ async function run(env, allowPreparation = true, readBudget) {
     'Renewal fallback requires a fresh owned player slot');
   }
   const scheduledBrowse = scheduled && !renewalOnly && env.CATALOGUE_HOSTED_BROWSE_ENABLED === 'true';
-  const scheduledProviders = scheduled && !renewalOnly && env.CATALOGUE_HOSTED_PROVIDER_ENABLED === 'true';
+  const providerSlot = parseUtcMinute(env.CATALOGUE_PUBLICATION_SLOT);
+  const scheduledProviders = scheduled && !renewalOnly && env.CATALOGUE_HOSTED_PROVIDER_ENABLED === 'true' &&
+    Number.isFinite(providerSlot) && matchesSlot(hourlyPlayersCron, providerSlot);
   const holdUntil = Date.parse(env.CATALOGUE_PROTECTED_PUBLICATION_UNTIL ?? "");
   const clock = Date.now();
   const protectedPublication = holdUntil > clock && holdUntil - clock <= 36 * 3_600_000;
@@ -372,6 +380,7 @@ async function run(env, allowPreparation = true, readBudget) {
     try {
       const result = await refreshHostedProviders({ db: catalogue, readFence: readGenerationFence, quota,
         hold: createPublicationWriteBudget(control, quota), env, apply: !verify,
+        ...(scheduledProviders && { slotTime: providerSlot }),
         ratingCoverage: mode === 'verify-provider-rotation' || scheduledProviders && env.CATALOGUE_HOSTED_IGDB_ROTATION_ENABLED === 'true' });
       if (mode === 'verify-provider-rotation') assert.ok(result.igdb > 0, 'The exact IGDB rating shard yielded no qualified evidence');
       if (!scheduledProviders) return result;

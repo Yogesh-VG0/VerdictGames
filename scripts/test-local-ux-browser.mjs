@@ -96,12 +96,29 @@ try {
         assert.equal(data.overflow, false, `${name}/${theme}/${width}: horizontal overflow`);
         assert.ok(data.headerRight <= width + 1, `${name}/${theme}/${width}: header controls offscreen`);
         if (name === 'home' && width === 390) {
+          const rankings = page.getByRole('navigation', { name: 'Top rated by platform' });
+          const shortcuts = await rankings.getByRole('link').evaluateAll(links => links.map(link => {
+            const url = new URL(link.href);
+            return [url.pathname, url.searchParams.get('sort'), url.searchParams.get('platform')];
+          }));
+          assert.deepEqual(shortcuts, ['PC', 'PlayStation 5', 'Xbox Series X|S', 'Nintendo Switch']
+            .map(platform => ['/search', 'top-rated', platform]), 'Homepage uses the existing platform ranking filters');
+          const rankingSummary = page.getByText('View ranking table', { exact: true });
+          await rankingSummary.click();
+          const rankingTable = page.getByRole('table', { name: 'Top Rated homepage collection' });
+          assert.ok(await rankingTable.locator('tbody tr').count());
+          await page.getByLabel('Minimum reviews', { exact: true }).selectOption('10000');
+          const shownCounts = await rankingTable.locator('tbody tr td:last-child').allTextContents();
+          assert.ok(shownCounts.every(value => Number(value.replaceAll(',', '')) >= 10000));
+          assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false);
+          await rankingSummary.click();
           const heading = page.locator('[data-slot="gradient-text"] > span').first();
           await heading.scrollIntoViewIfNeeded();
           await page.waitForTimeout(350);
           const position = await heading.evaluate(el => getComputedStyle(el).backgroundPositionX);
           await page.waitForTimeout(250);
-          assert.notEqual(await heading.evaluate(el => getComputedStyle(el).backgroundPositionX), position, 'Visible heading gradient animates');
+          assert.equal(await heading.evaluate(el => getComputedStyle(el).backgroundPositionX), position, 'Visible heading gradient stays static');
+          assert.equal(await heading.evaluate(el => el.getAnimations().length), 0, 'Heading launches no animations');
           const offscreen = () => [...document.querySelectorAll('[data-slot="gradient-text"] > span:first-child')]
             .filter(el => { const r = el.getBoundingClientRect(); return r.top > innerHeight + 150 || r.bottom < -150; })
             .map(el => ({ text: el.textContent, position: getComputedStyle(el).backgroundPositionX }));
@@ -133,11 +150,15 @@ try {
           await second.fill('Baldur');
           await page.getByRole('option').first().waitFor();
           await second.press('ArrowDown'); await second.press('Enter');
-          await page.getByText('Verdict Score', { exact: true }).waitFor();
+          await page.getByRole('region', { name: 'Verdict for Hades', exact: true }).waitFor();
+          const compared = games.find(game => game.slug === 'ux-fixture-baldurs-gate-iii');
+          await page.getByRole('region', { name: `Verdict for ${compared.title}`, exact: true }).waitFor();
+          assert.ok(await page.getByText('Review confidence', { exact: true }).isVisible());
+          assert.ok(await page.getByText('Reviews used in scoring', { exact: true }).isVisible());
           assert.ok(page.url().includes('g2='), 'Keyboard comparison selection persists in URL');
           const players = page.getByText('Last Steam player count', { exact: true }).locator('..');
           const observations = await players.locator('time').evaluateAll(nodes => nodes.map(node => Date.parse(node.dateTime)));
-          assert.deepEqual(observations, [now.getTime(), Date.parse(games.find(game => game.slug === 'ux-fixture-baldurs-gate-iii').players_updated_at)],
+          assert.deepEqual(observations, [now.getTime(), Date.parse(compared.players_updated_at)],
             'Compare preserves each Steam observation timestamp even when one is older');
           assert.equal(await players.getByText('Players Now', { exact: true }).count(), 0);
         }

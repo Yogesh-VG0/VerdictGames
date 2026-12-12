@@ -44,7 +44,7 @@ describe('release date precision', () => {
   );
 
   it.each(['2027-12-31', '2027-01-01', '2028-02-29'])('preserves a source-confirmed exact boundary date %s', date => {
-    const evidence = selectIgdbTiming([fromDate(date, 'YYYYMMMMDD')], date);
+    const evidence = selectIgdbTiming([fromDate(date, 'YYYYMMDD')], date);
     expect(resolveReleaseTiming(date, { upcoming: true, evidence })).toEqual({ precision: 'day', value: date });
     expect(resolveReleaseTiming(date)).toEqual({ precision: 'day', value: date });
   });
@@ -53,7 +53,7 @@ describe('release date precision', () => {
     const timing = resolveReleaseTiming('2028-02-29', { upcoming: true });
     expect(formatReleaseTiming(timing)).toBe('Feb 2028');
     expect(releaseTimingMonth(timing)).toBe('2028-02');
-    expect(selectIgdbTiming([fromDate('2028-02-01', 'YYYYMMMM')], '2028-02-29')).toEqual(timing);
+    expect(selectIgdbTiming([fromDate('2028-02-01', 'YYYYMM')], '2028-02-29')).toEqual(timing);
   });
 
   it('uses the date-format quarter instead of the placeholder month', () => {

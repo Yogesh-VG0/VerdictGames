@@ -1,5 +1,6 @@
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
 import {NextRequest} from 'next/server';
+import {buildSearchApiPath, buildSearchPagePath, getSearchRobotsRule, parseSearchPageState, searchGamesStateToFilters} from '@/lib/search';
 const mocks=vi.hoisted(()=>({load:vi.fn(),configured:vi.fn()}));
 vi.mock('@/lib/services/search',()=>({loadSearchResults:mocks.load,SEARCH_API_CACHE_CONTROL:'s-maxage=300, stale-while-revalidate=300',SEARCH_REVALIDATE_SECONDS:300}));
 vi.mock('@/lib/supabase/public',()=>({hasPublicSupabaseEnv:mocks.configured}));
@@ -56,5 +57,28 @@ describe('public search cache boundary',()=>{
     const search=await GET(new NextRequest('http://localhost/api/search?q=Hades'));
     expect(browse.headers.get('cache-control')).toBe('no-store');
     expect(search.headers.get('cache-control')).toBe('s-maxage=300, stale-while-revalidate=300');
+  });
+  it('preserves evidence filters through both URL serializers and keeps responses out of the CDN', async () => {
+    const after = 'a'.repeat(64) + '.98';
+    const path = '/search?minReviews=1000&mode=co-op&genre=Action&platform=Nintendo+Switch&page=2&after=' + after;
+    const state = parseSearchPageState(new URL('http://localhost' + path).searchParams);
+    expect(state.games.discoveryError).toBeUndefined();
+    expect(getSearchRobotsRule(state)).toBe('noindex,follow');
+    expect(parseSearchPageState(new URL('http://localhost' + buildSearchPagePath(state)).searchParams)).toEqual(state);
+    const apiPath = buildSearchApiPath(searchGamesStateToFilters(state.games));
+    mocks.load.mockResolvedValue({ items: [], total: 0 });
+    const response = await GET(new NextRequest('http://localhost' + apiPath));
+    expect(response.status).toBe(200);
+    expect(response.headers.get('cache-control')).toBe('no-store');
+    expect(mocks.load).toHaveBeenCalledWith(state.games);
+    expect(buildSearchApiPath({ minReviews: '1000', mode: 'multiplayer' })).not.toBe(buildSearchApiPath({ minReviews: '1000', mode: 'co-op' }));
+  });
+  it.each(['minReviews=42', 'mode=', 'mode=co-op&mode=multiplayer', 'mode=co-op&q=Hades',
+    'mode=co-op&sort=top-rated', 'mode=co-op&page=2', 'mode=co-op&platform=Android', 'mode=co-op&platform=invalid',
+    'mode=co-op&tab=deals', 'mode=co-op&activity=rising'])('rejects unsupported scope before a read for %s', async query => {
+    const response = await GET(new NextRequest('http://localhost/api/search?' + query));
+    expect(response.status).toBe(400);
+    expect(response.headers.get('vercel-cdn-cache-control')).toContain('no-store');
+    expect(mocks.load).not.toHaveBeenCalled();
   });
 });

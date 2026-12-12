@@ -3,17 +3,19 @@
 import { useState, useEffect, Suspense } from "react";
 import { useSearchParams, useRouter } from "next/navigation";
 import { useQuery } from "@tanstack/react-query";
-import { motion } from "framer-motion";
 import Link from "next/link";
 import { compareGames, searchGames, getGameBySlug } from "@/lib/api";
-import { cn, formatDate } from "@/lib/utils";
-import { displaySteamReviewEvidence } from '@/lib/utils/scoring';
+import { cn } from "@/lib/utils";
+import { displaySteamReviewEvidence, verdictConfidencePercent } from '@/lib/utils/scoring';
+import { formatReviewedSteamModes } from '@/lib/utils/reviewed-discovery-modes.mjs';
+import { formatReleaseTiming, resolveReleaseTiming } from "@/lib/utils/release-timing";
 import { PlatformMarks } from "@/components/ui/PlatformIcon";
 import ScoreRing from "@/components/ui/ScoreRing";
 import VerdictBadge from "@/components/ui/VerdictBadge";
 import PixelBadge from "@/components/ui/PixelBadge";
 import FadeInSection from "@/components/FadeInSection";
 import SafeImage from "@/components/ui/SafeImage";
+import { OrientedCardImage } from "@/components/CatalogueCardArtwork";
 import { Skeleton } from "@/components/ui/Skeleton";
 import type { Game } from "@/lib/types";
 import { Swords, Gamepad2 } from "lucide-react";
@@ -21,6 +23,35 @@ import GradientText from "@/components/ui/GradientText";
 import SteamObservationTime from "@/components/SteamObservationTime";
 
 const playerNumber = new Intl.NumberFormat('en');
+
+function compareRelease(game: Game) {
+  return formatReleaseTiming(resolveReleaseTiming(game.releaseDate, {
+    evidence: game.releaseTiming,
+    tba: game.releaseDateTba,
+    upcoming: game.releaseStatus === "upcoming",
+  }));
+}
+
+function CompareSteamEvidence({ evidence }: { evidence: ReturnType<typeof displaySteamReviewEvidence> }) {
+  if (!evidence?.count) return <>—</>;
+  return (
+    <>
+      {evidence.percent != null && <span className="tabular-nums">{evidence.percent}%</span>}
+      <span className="block text-xs font-normal text-secondary">{playerNumber.format(evidence.count)} Steam reviews</span>
+    </>
+  );
+}
+
+function Confidence({ game }: { game: Game }) {
+  const percent = verdictConfidencePercent(game);
+  if (percent == null) return <>—</>;
+  return (
+    <>
+      <span className="tabular-nums">{percent}%</span>
+      {(game.confidence ?? 0) < 0.3 && <span className="block text-xs font-normal text-secondary">Limited evidence</span>}
+    </>
+  );
+}
 
 function CompareSteamPlayers({ game }: { game: Game }) {
   const count = game.currentPlayers;
@@ -43,18 +74,18 @@ function CompareCell({ label, v1, v2, higher = "none" }: {
   higher?: "left" | "right" | "none";
 }) {
   return (
-    <div className="grid grid-cols-3 gap-2 py-3 border-b border-border last:border-0 items-center">
+    <div className="grid grid-cols-2 gap-2 py-3 border-b border-border last:border-0 items-center sm:grid-cols-3">
+      <div className="col-span-2 text-center text-xs font-semibold text-secondary sm:col-span-1 sm:col-start-2 sm:row-start-1">
+        {label}
+      </div>
       <div className={cn(
-        "text-sm font-medium text-right pr-2",
+        "min-w-0 break-words text-center text-sm font-medium sm:col-start-1 sm:row-start-1 sm:pr-2 sm:text-right",
         higher === "left" ? "text-accent" : "text-foreground"
       )}>
         {v1}
       </div>
-      <div className="text-center text-xs text-tertiary uppercase tracking-wider font-bold">
-        {label}
-      </div>
       <div className={cn(
-        "text-sm font-medium pl-2",
+        "min-w-0 break-words text-center text-sm font-medium sm:col-start-3 sm:row-start-1 sm:pl-2 sm:text-left",
         higher === "right" ? "text-accent" : "text-foreground"
       )}>
         {v2}
@@ -173,10 +204,10 @@ function scoreHigher(a?: number, b?: number): "left" | "right" | "none" {
 
 function GameHeader({ game }: { game: Game }) {
   return (
-    <Link href={`/game/${game.slug}`} className="flex flex-col items-center gap-3 group">
-      <div className="relative w-24 h-32 sm:w-28 sm:h-36 rounded-xl overflow-hidden border border-border group-hover:border-accent/40 transition-colors bg-surface-2">
+    <Link href={`/game/${game.slug}`} prefetch={false} className="group flex min-w-0 flex-col items-center gap-3">
+      <div className="relative aspect-[3/4] w-24 rounded-xl overflow-hidden border border-border group-hover:border-accent/40 transition-colors bg-surface-2 sm:w-28">
         {game.coverImage ? (
-          <SafeImage src={game.coverImage} alt={game.title} fill sizes="112px" className="object-cover" />
+          <OrientedCardImage image={game.coverImage} layout="portrait" sizes="(min-width: 640px) 112px, 96px" />
         ) : (
           <div className="w-full h-full flex items-center justify-center text-tertiary"><Gamepad2 className="w-6 h-6" /></div>
         )}
@@ -219,9 +250,11 @@ function CompareContent() {
   }
 
   const game1 = data?.game1;
-  const leftSteam = game1 ? displaySteamReviewEvidence(game1)?.percent ?? undefined : undefined;
+  const leftSteam = game1 ? displaySteamReviewEvidence(game1) : null;
   const game2 = data?.game2;
-  const rightSteam = game2 ? displaySteamReviewEvidence(game2)?.percent ?? undefined : undefined;
+  const rightSteam = game2 ? displaySteamReviewEvidence(game2) : null;
+  const leftModes = game1 && formatReviewedSteamModes(game1);
+  const rightModes = game2 && formatReviewedSteamModes(game2);
 
   return (
     <div className="max-w-4xl mx-auto px-4 py-8 space-y-8 page-enter">
@@ -262,62 +295,38 @@ function CompareContent() {
       )}
 
       {game1 && game2 && (
-        <motion.div
-          initial={false}
-          animate={{ opacity: 1, y: 0 }}
-          transition={{ duration: 0.4 }}
-          className="space-y-6"
-        >
-          {/* Headers */}
-          <div className="grid grid-cols-3 gap-4 items-end">
-            <div className="flex justify-center"><GameHeader game={game1} /></div>
-            <div className="text-center text-2xl font-bold text-tertiary pb-3">VS</div>
-            <div className="flex justify-center"><GameHeader game={game2} /></div>
-          </div>
-
-          {/* Score rings */}
-          <div className="grid grid-cols-3 gap-4 items-center">
-            <div className="flex justify-center">
-              <div className="flex flex-col items-center gap-1 text-center">
-                <ScoreRing score={game1.score} size={64} strokeWidth={4} />
-                {game1.score > 0 && (game1.confidence ?? 0) < 0.3 && <span className="text-xs text-secondary">Limited rating evidence</span>}
-              </div>
-            </div>
-            <div className="text-center text-xs text-tertiary uppercase tracking-wider font-bold">
-              Verdict Score
-            </div>
-            <div className="flex justify-center">
-              <div className="flex flex-col items-center gap-1 text-center">
-                <ScoreRing score={game2.score} size={64} strokeWidth={4} />
-                {game2.score > 0 && (game2.confidence ?? 0) < 0.3 && <span className="text-xs text-secondary">Limited rating evidence</span>}
-              </div>
-            </div>
-          </div>
-
-          {/* Verdict badges */}
-          <div className="grid grid-cols-3 gap-4 items-center">
-            <div className="flex justify-center">
-              <VerdictBadge label={game1.verdictLabel} />
-            </div>
-            <div className="text-center text-xs text-tertiary uppercase tracking-wider font-bold">
-              Verdict
-            </div>
-            <div className="flex justify-center">
-              <VerdictBadge label={game2.verdictLabel} />
-            </div>
+        <div className="space-y-6">
+          <div className="grid grid-cols-2 items-stretch gap-3 sm:gap-6">
+            {[game1, game2].map((game, side) => (
+              <section key={side} aria-label={`Verdict for ${game.title}`}
+                className="grid min-w-0 grid-rows-[1fr_auto] justify-items-center gap-4 rounded-xl border border-border bg-surface p-3 text-center sm:p-5">
+                <GameHeader game={game} />
+                <div className="flex flex-col items-center gap-1.5">
+                  <ScoreRing score={game.score} size={64} strokeWidth={4} />
+                  <VerdictBadge label={game.verdictLabel} />
+                  {game.score > 0 && (game.confidence ?? 0) < 0.3 && <span className="text-xs text-secondary">Limited rating evidence</span>}
+                </div>
+              </section>
+            ))}
           </div>
 
           {/* Detail comparison table */}
           <div className="rounded-2xl border border-border bg-surface p-4 md:p-6">
+            <CompareCell label="Review confidence" v1={<Confidence game={game1} />} v2={<Confidence game={game2} />} />
+            <p className="border-b border-border py-2 text-center text-xs text-secondary">
+              Confidence reflects the volume and source coverage of available ratings.{' '}
+              <Link href="/about#scoring" prefetch={false} className="text-accent underline underline-offset-2">How Verdict scores work</Link>
+            </p>
             <CompareCell
               label="Developer"
               v1={game1.developer || "—"}
               v2={game2.developer || "—"}
             />
+            <CompareCell label="Publisher" v1={game1.publisher || "—"} v2={game2.publisher || "—"} />
             <CompareCell
               label="Release"
-              v1={formatDate(game1.releaseDate)}
-              v2={formatDate(game2.releaseDate)}
+              v1={compareRelease(game1)}
+              v2={compareRelease(game2)}
             />
             <CompareCell
               label="Genres"
@@ -325,22 +334,21 @@ function CompareContent() {
               v2={game2.genres.slice(0, 3).join(", ") || "—"}
             />
             <CompareCell
-              label="Steam Score"
-              v1={leftSteam != null ? `${leftSteam}%` : "—"}
-              v2={rightSteam != null ? `${rightSteam}%` : "—"}
-              higher={scoreHigher(leftSteam, rightSteam)}
+              label="Positive Steam reviews"
+              v1={<CompareSteamEvidence evidence={leftSteam} />}
+              v2={<CompareSteamEvidence evidence={rightSteam} />}
+              higher={scoreHigher(leftSteam?.percent ?? undefined, rightSteam?.percent ?? undefined)}
             />
             <CompareCell
-              label="IGDB Rating"
+              label="IGDB critic rating"
               v1={game1.igdbRating ? Math.round(game1.igdbRating).toString() : "—"}
               v2={game2.igdbRating ? Math.round(game2.igdbRating).toString() : "—"}
               higher={scoreHigher(game1.igdbRating, game2.igdbRating)}
             />
             <CompareCell
-              label="Reviews"
+              label="Reviews used in scoring"
               v1={game1.reviewCount.toLocaleString()}
               v2={game2.reviewCount.toLocaleString()}
-              higher={scoreHigher(game1.reviewCount, game2.reviewCount)}
             />
             <CompareCell
               label="Last Steam player count"
@@ -372,6 +380,9 @@ function CompareContent() {
               v1={<PlatformMarks platforms={game1.platforms} limit={4} className="justify-end" />}
               v2={<PlatformMarks platforms={game2.platforms} limit={4} />}
             />
+            {(leftModes || rightModes) && (
+              <CompareCell label="Verified Steam modes" v1={leftModes || "Unverified"} v2={rightModes || "Unverified"} />
+            )}
             {(game1.hltbMain || game2.hltbMain) && (
               <CompareCell
                 label="HLTB Main"
@@ -380,7 +391,7 @@ function CompareContent() {
               />
             )}
           </div>
-        </motion.div>
+        </div>
       )}
 
       {!slug1 && !slug2 && (
