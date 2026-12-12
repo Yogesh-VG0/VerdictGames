@@ -78,7 +78,7 @@ test('public Browse Worker honors combined facet scope, sparse cursor pages and 
   const { sql, params } = discoveryBrowseQuery(parseDiscoveryBrowse(new URLSearchParams(scope)), "json_object('id',g.id)");
   const plan = db.prepare('EXPLAIN QUERY PLAN ' + sql).all(...params).map(({ detail }) => detail);
   assert.ok(plan.some(line => /SEARCH facet USING PRIMARY KEY.*rank>/.test(line)), plan.join('\n'));
-  assert.equal(plan.filter(line => /SEARCH f USING PRIMARY KEY.*rank=/.test(line)).length, 5, plan.join('\n'));
+  assert.equal(plan.filter(line => /SEARCH f (?:EXISTS )?USING PRIMARY KEY.*rank=/.test(line)).length, 5, plan.join('\n'));
   assert.ok(plan.some(line => /SEARCH g USING (COVERING )?INDEX.*id=/.test(line)), plan.join('\n'));
 
   const witness = db.prepare("DELETE FROM facet WHERE kind='discovery-ready' AND key='co-op-v1' RETURNING *").get();
