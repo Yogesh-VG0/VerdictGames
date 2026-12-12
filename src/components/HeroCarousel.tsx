@@ -12,6 +12,7 @@ import VerdictBadge from "@/components/ui/VerdictBadge";
 import type { SpotlightGame } from "@/lib/ui/homepage-props";
 import { cn } from "@/lib/utils";
 import { getHeroReason, getHeroSummary } from "@/lib/utils/homepageHero";
+import { heroThumbnailLoader } from "@/lib/utils/image-loader";
 import { formatReleaseTiming } from "@/lib/utils/release-timing";
 
 const motionPreference = "(prefers-reduced-motion: reduce)";
@@ -70,7 +71,6 @@ export default function HeroCarousel({ games, interval = 7000 }: { games: Spotli
   const rotating = playing && (!hovered || resumeUnderPointer) && !hidden && !reducedMotion && !scrubbing && games.length > 1;
   const index = games.length ? ((page % games.length) + games.length) % games.length : 0;
   const game = games[index];
-  const firstPreview = Math.max(0, Math.min(index - 1, games.length - 3));
 
   useEffect(() => {
     if (scrubbing) return;
@@ -294,12 +294,12 @@ export default function HeroCarousel({ games, interval = 7000 }: { games: Spotli
                 position === index && 'sm:ring-2 sm:ring-inset sm:ring-accent lg:ring-[#d9c4fa]')}>
               <span aria-hidden="true" className={cn("h-1 w-full rounded-full bg-border sm:w-2 lg:bg-white/60",
                 position === index && "sm:bg-accent lg:bg-[#d9c4fa]")} />
-              {position >= firstPreview && position < firstPreview + 3 && <span
+              <span
                 className={cn("pointer-events-none absolute inset-0.5 hidden overflow-hidden rounded-sm sm:block",
                   position !== index && "opacity-70")}>
-                <SafeImage src={entry.coverImage || entry.headerImage || ''} alt="" fill sizes="56px" quality={75} fetchPriority="low"
+                <SafeImage src={entry.coverImage || entry.headerImage || ''} alt="" fill sizes="(min-width: 1024px) 38px, 56px" loader={heroThumbnailLoader} loading="lazy" fetchPriority="low"
                   className="object-cover object-[50%_35%]" fallback={<span className="text-sm font-semibold text-secondary">{position + 1}</span>} />
-              </span>}
+              </span>
             </button>
           ))}
           <motion.span aria-hidden="true" style={{ width: `${100 / games.length}%`, x: indicatorOffset }}
