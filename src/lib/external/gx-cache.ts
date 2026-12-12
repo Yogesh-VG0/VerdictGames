@@ -277,9 +277,11 @@ export async function gxFetchCalendarMonthSnapshot(
     };
   }
 
+  let feedAvailable = false;
   try {
     const liveEntries = await liveFetcher();
     const liveItems = filterGXCalendarEntriesByMonth(liveEntries, month);
+    feedAvailable = true;
     // The rolling feed can succeed without covering the requested month.
     if (liveItems.length) {
       const fetchedAt = new Date().toISOString();
@@ -309,5 +311,6 @@ export async function gxFetchCalendarMonthSnapshot(
     month,
     items: [],
     source: "empty",
+    feedAvailable,
   };
 }

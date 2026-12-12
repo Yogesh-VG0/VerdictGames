@@ -113,7 +113,7 @@ async function fetchCalendarMonth(month: string, limit: number): Promise<Calenda
     month >= getCalendarMonthKey() ? boundedHomepageRead(4200, () => loadExplore('best-of-year', 1, CALENDAR_MAX_LIMIT, undefined, undefined, 'oldest', '', undefined, { snapshotOnly: true, calendar: true, releaseMonth: month })).catch(() => null) : null,
   ]);
   const { data, error } = dbResult;
-  const gxCalendar = gxResult ?? { items: [], source: 'empty' as const, fetchedAt: undefined };
+  const gxCalendar = gxResult ?? { items: [], source: 'empty' as const, fetchedAt: undefined, feedAvailable: false };
 
   const monthRows = (data ?? []).filter(row => isPublicSafeGame(row)
     && !["cancelled", "canceled", "delisted", "tba"].includes(row.release_status ?? ""));
@@ -178,7 +178,7 @@ async function fetchCalendarMonth(month: string, limit: number): Promise<Calenda
   const unavailable = [
     ...(error ? ['catalogue'] : []),
     ...(context.incomplete ? ['catalogue calendar matches'] : []),
-    ...(gxCalendar.source === 'empty' ? ['GX calendar'] : []),
+    ...(gxCalendar.source === 'empty' && !gxCalendar.feedAvailable ? ['GX calendar'] : []),
     ...(month >= getCalendarMonthKey() && (!usableUpcoming || upcoming?.degraded || upcoming?.hasNext) ? ['upcoming snapshot'] : []),
   ];
   const dataForMonth: CalendarMonthResponse = {

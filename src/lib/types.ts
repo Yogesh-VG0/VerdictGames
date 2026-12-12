@@ -390,6 +390,7 @@ export interface GXCalendarMonthResponse {
   items: GXCalendarGame[];
   source: GXCalendarSource;
   fetchedAt?: string;
+  feedAvailable?: boolean;
 }
 
 export interface CalendarGame extends Game {

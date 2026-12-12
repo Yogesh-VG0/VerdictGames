@@ -24,7 +24,7 @@ it('preserves a retained month and its original timestamp when the feed does not
     source: 'snapshot', fetchedAt, items: [game],
   });
   await expect(gxFetchCalendarMonthSnapshot(month, async () => [])).resolves.toEqual({
-    month, source: 'empty', items: [],
+    month, source: 'empty', items: [], feedAvailable: true,
   });
   expect(store.write).not.toHaveBeenCalled();
 });

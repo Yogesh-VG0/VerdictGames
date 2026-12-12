@@ -46,6 +46,14 @@ describe('calendar snapshot fallback', () => {
     expect(result).toMatchObject({ items: [], unavailable: true });
   });
 
+  it('distinguishes a rolling feed outside the requested month from an outage', async () => {
+    state.upcoming.mockResolvedValue({ source: 'rawg', fetchedAt: new Date().toISOString(), items: [] });
+    state.gx.mockResolvedValue({ source: 'empty', items: [], feedAvailable: true });
+    expect(await loadCalendarMonth(month)).not.toHaveProperty('unavailable');
+    state.gx.mockResolvedValue({ source: 'empty', items: [], feedAvailable: false });
+    expect(await loadCalendarMonth(month)).toHaveProperty('unavailable', true);
+  });
+
   it('keeps a canonical calendar match when the other lookup times out', async () => {
     state.upcoming.mockResolvedValue({ source: 'rawg', fetchedAt: new Date().toISOString(), items: [] });
     state.gx.mockResolvedValue({ source: 'live', items: [{
