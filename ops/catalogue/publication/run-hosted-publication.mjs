@@ -215,7 +215,7 @@ async function run(env, allowPreparation = true, readBudget) {
     const input = JSON.parse(env.CATALOGUE_PUBLISHER_STAGED_RELEASE);
     assert.deepEqual(Object.keys(input).sort(), ['epoch', 'generation', 'schemaSha256']);
     const cloud = createScopedRenewalCloudflare({ accountId, workerName, visibilityDatabaseId,
-      workerReadToken: readToken, ledgerReadToken: readToken });
+      workerReadToken: readToken, ledgerReadToken: readToken, readBudget });
     const live = await cloud.readLedger();
     assert.ok(live.epoch === input.epoch && live.generation === input.generation &&
       live.manifestSha256 === input.generation && live.pending === 0,
@@ -248,7 +248,7 @@ async function run(env, allowPreparation = true, readBudget) {
   }
   const cloud = createScopedRenewalCloudflare({ accountId, workerName, visibilityDatabaseId,
     workerToken: mode === "apply" ? env.CATALOGUE_PUBLISHER_WORKER_WRITE_TOKEN?.trim() : undefined, workerReadToken: readToken,
-    ledgerReadToken: readToken });
+    ledgerReadToken: readToken, readBudget });
   if (mode === "queue-scoped-withdrawal") {
     phase = "verify and queue the settled scoped withdrawal";
     assert.ok(env.GITHUB_ACTOR_ID === '175027490' && env.GITHUB_EVENT_NAME === 'workflow_dispatch',
@@ -299,8 +299,9 @@ async function run(env, allowPreparation = true, readBudget) {
   const holdUntil = Date.parse(env.CATALOGUE_PROTECTED_PUBLICATION_UNTIL ?? "");
   const clock = Date.now();
   const protectedPublication = holdUntil > clock && holdUntil - clock <= 36 * 3_600_000;
-  const scheduledStatic = scheduled && !renewalOnly && env.CATALOGUE_HOSTED_STATIC_UPDATES === "true";
-  const scheduledRoutine = scheduledStatic && !protectedPublication && isRoutinePublicationSlot(env.CATALOGUE_PUBLICATION_SLOT);
+  // A protected source release owns the inactive upload until its window closes.
+  const scheduledStatic = scheduled && !renewalOnly && !protectedPublication && env.CATALOGUE_HOSTED_STATIC_UPDATES === "true";
+  const scheduledRoutine = scheduledStatic && isRoutinePublicationSlot(env.CATALOGUE_PUBLICATION_SLOT);
   const portraitSlug = allowPreparation ? env.CATALOGUE_PUBLISHER_PORTRAIT_SLUG : undefined;
   const presentationSlug = allowPreparation ? env.CATALOGUE_PUBLISHER_PRESENTATION_SLUG : undefined;
   const repairSlug = portraitSlug || presentationSlug;
@@ -311,7 +312,7 @@ async function run(env, allowPreparation = true, readBudget) {
       env.CATALOGUE_HOSTED_METADATA_UPDATES === 'true' && (!portraitSlug || env.CATALOGUE_HOSTED_STEAM_AGGREGATES === 'true'),
     'A targeted repair requires the protected owner publication workflow');
   }
-  const scheduledDiscovery = scheduledStatic && !protectedPublication && env.CATALOGUE_DISCOVERY_SLOT === 'true' &&
+  const scheduledDiscovery = scheduledStatic && env.CATALOGUE_DISCOVERY_SLOT === 'true' &&
     env.CATALOGUE_HOSTED_DISCOVERY_WRITES === 'true';
   const readPlayerVisibilityFence = async () => {
     const [certificate, state] = await Promise.all([cloud.readLedger(), createWithdrawalLedger(control).publicationState()]);
@@ -1001,7 +1002,7 @@ async function run(env, allowPreparation = true, readBudget) {
     if (renewalOnly && kind !== 'renewal') return { outcome: 'renewal-only-no-eligible-renewal' };
     // A protected source release can own the latest upload while its signed
     // packages are being attested. Resume discovery recovery after that window.
-    const discoveryRecovery = scheduledStatic && !protectedPublication && !scheduledDiscovery &&
+    const discoveryRecovery = scheduledStatic && !scheduledDiscovery &&
       env.CATALOGUE_HOSTED_DISCOVERY_WRITES === 'true' &&
       await cloud.readLatestVersion() !== successor.workerVersion;
     if ((mode === 'verify-discovery' || mode === 'prepare-discovery' || scheduledDiscovery || discoveryRecovery) &&
