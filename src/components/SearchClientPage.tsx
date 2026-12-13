@@ -1,6 +1,6 @@
 "use client";
 
-import { orderDeals, type DealsSortMode } from "@/lib/utils/deal-order";
+import { dealSortOptions, orderDeals, type DealsSortMode } from "@/lib/utils/deal-order";
 import { preferredScrollBehavior } from '@/lib/utils/motion';
 import { useState, useEffect, useCallback, useMemo, useRef, useSyncExternalStore } from "react";
 import Link from "next/link";
@@ -31,12 +31,7 @@ const allYears = Array.from({length:latestFilterYear - 1970 + 1}, (_, index) => 
 
 type FreeSubTab = "free" | "subscriptions";
 
-const DEALS_SORT_OPTIONS: { value: DealsSortMode; label: string }[] = [
-  { value: "discount", label: "Biggest Discount" },
-  { value: "price-low", label: "Lowest price by currency" },
-  { value: "price-high", label: "Highest price by currency" },
-  { value: "name", label: "A → Z" },
-];
+
 
 const GX_QUERY_STALE_TIME = 5 * 60 * 1000;
 const MONETIZATION_OPTIONS = ["All", "Free", "Paid"] as const;
@@ -356,6 +351,8 @@ function SearchClientPageContent({
 
     return orderDeals(result, dealsSortMode);
   }, [dealsData, gxGenre, gxPlatform, gxStore, dealsSortMode]);
+  const listingSorts = dealSortOptions(filteredDeals);
+  const activeListingSort = listingSorts.find(option => option.value === dealsSortMode) ?? listingSorts[0];
 
   const filteredFreeGames = useMemo(() => {
     if (!freeData) return [];
@@ -1126,17 +1123,17 @@ function SearchClientPageContent({
 
             <div className="flex items-center justify-between pt-1">
               <span className="text-xs text-tertiary">
-                {dealsLoading ? "Loading deals…" : `${filteredDeals.length} deal${filteredDeals.length !== 1 ? "s" : ""} found`}
+                {dealsLoading ? "Loading deals…" : `${filteredDeals.length} listing${filteredDeals.length !== 1 ? "s" : ""} found`}
               </span>
               <select
                 id="deals-sort"
                 name="dealsSort"
-                value={dealsSortMode}
+                value={activeListingSort.value}
                 onChange={(e) => setDealsSortMode(e.target.value as DealsSortMode)}
                 aria-label="Sort deals"
                 className="text-xs bg-surface-2 border border-border rounded-lg px-3 py-1.5 text-secondary focus:outline-none focus:border-accent/40"
               >
-                {DEALS_SORT_OPTIONS.map((option) => (
+                {listingSorts.map((option) => (
                   <option key={option.value} value={option.value}>{option.label}</option>
                 ))}
               </select>

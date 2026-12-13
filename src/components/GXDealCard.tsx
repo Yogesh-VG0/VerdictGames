@@ -100,43 +100,30 @@ export default function GXDealCard({ deal, priority = false }: GXDealCardProps) 
           </div>
         )}
 
-        {/* Store + genres — single row, never wraps, consistent height */}
-        <div className="flex items-center gap-2 min-h-[20px] overflow-hidden">
-          {deal.storeName && (
-            <span
-              className={cn(
-                "shrink-0 text-[10px] font-bold px-2 py-0.5 rounded-md border border-border truncate max-w-[50%]",
-                "bg-surface-2 text-secondary"
-              )}
-              style={deal.storeColor ? { color: deal.storeColor } : undefined}
-            >
-              {deal.storeName}
-            </span>
-          )}
-          <span className="text-[10px] text-tertiary font-medium truncate min-w-0">
-            {deal.genres.slice(0, 2).join(" · ")}
-          </span>
+        <div className="min-h-5 text-xs font-medium text-secondary break-words">
+          {deal.storeName || deal.genres[0]}
         </div>
 
         {/* Get Deal CTA — always links to external store */}
         <div className="text-xs text-secondary">
           {deal.isPromotion ? 'Store promotion' : priceLabel ? (
             <><span className="font-semibold text-foreground">{priceLabel}</span>{originalPrice && <del className="ml-2">{originalPrice}</del>}</>
-          ) : 'Store listing · check current price'}
+          ) : 'Price at store'}
         </div>
         {deal.buyUrl && (
           <a
             href={deal.buyUrl}
+            aria-label={[(discount > 0 ? "View Offer" : "Check Store"), deal.title, deal.storeName].filter(Boolean).join(" · ")}
             target="_blank"
             rel="noopener noreferrer"
             onClick={(e) => e.stopPropagation()}
             className={cn(
-              "mt-auto flex items-center justify-center gap-1.5 w-full px-3 py-2 rounded-xl text-xs font-bold transition-all duration-200",
+              "mt-auto flex min-h-10 items-center justify-center gap-1.5 w-full px-1 py-2 rounded-xl text-xs font-bold transition-all duration-200",
               "bg-pixel-green/15 text-pixel-green border border-pixel-green/20",
               "hover:bg-pixel-green hover:text-black hover:border-pixel-green"
             )}
           >
-            <ExternalLink className="w-3 h-3" />
+            <ExternalLink aria-hidden="true" className="hidden sm:block w-3 h-3" />
             {discount > 0 ? 'View Offer' : 'Check Store'}
           </a>
         )}

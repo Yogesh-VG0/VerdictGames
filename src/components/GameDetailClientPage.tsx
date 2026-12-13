@@ -514,7 +514,6 @@ export default function GameDetailClientPage({
 
   const currentPrice = formatPrice(game.priceCurrent, game.priceCurrency);
   const lowestPrice = formatPrice(game.priceLowest, game.priceCurrency);
-  const sc = scoreColor(game.score);
   const isPreviewGame = game.isPreview === true;
   const isProvisional = game.isProvisional || game.releaseStatus === "upcoming" || game.verdictLabel === "COMING SOON";
   const notices = getGameNotices(game);
@@ -575,10 +574,11 @@ export default function GameDetailClientPage({
                   </span>
                 ))}
                 {game.isFree && (
-                  <PixelBadge variant="success" size="md">Free to Play</PixelBadge>
+                  <span className="rounded-lg bg-emerald-950 px-2.5 py-1 text-xs font-semibold text-emerald-100">Free to Play</span>
                 )}
                 {(game.releaseDate || game.releaseTiming?.precision !== 'tba' && game.releaseTiming) && (
                   <span className="text-xs hero-overlay-text-muted font-medium ml-1">
+                    {game.originalEarlyAccessDay ? "Full release · " : ""}
                     {formatReleaseTiming(game.releaseTiming ?? resolveReleaseTiming(game.releaseDate))}
                   </span>
                 )}
@@ -763,32 +763,17 @@ export default function GameDetailClientPage({
                         <VerdictBadge label={game.verdictLabel} size="lg" />
                       </div>
                       <p className="text-sm md:text-base text-secondary leading-relaxed">
-                        {game.verdictSummary}
+                        {game.verdictSummary.startsWith("Verdict " + game.score + "/100, based on")
+                          ? <span className="font-medium">Verdict score{game.reviewCount > 0 && ` · ${game.reviewCount.toLocaleString("en-US")} scoring review${game.reviewCount === 1 ? "" : "s"}`}</span>
+                          : game.verdictSummary}
                       </p>
                     </div>
                   </div>
 
                   {/* Rating breakdown */}
                   <div className="mt-5 pt-4 border-t border-border/50 space-y-3">
-                    <div className="grid grid-cols-3 gap-4">
-                      <div className="text-center space-y-0.5">
-                        <p className={cn("text-xl font-bold", sc)}>{game.score}</p>
-                        <p className="text-[10px] text-tertiary uppercase tracking-wider">Verdict</p>
-                      </div>
-                      <div className="text-center space-y-0.5">
-                        <p className={cn("text-xl font-bold", steamPositivePercent != null ? scoreColor(steamPositivePercent) : "text-tertiary")}>
-                          {steamPositivePercent != null ? `${steamPositivePercent}%` : "—"}
-                        </p>
-                        <p className="text-[10px] text-tertiary uppercase tracking-wider">Steam</p>
-                      </div>
-                      <div className="text-center space-y-0.5">
-                        <p className={cn("text-xl font-bold", game.igdbRating ? scoreColor(game.igdbRating) : "text-tertiary")}>
-                          {game.igdbRating ? Math.round(game.igdbRating) : "—"}
-                        </p>
-                        <p className="text-[10px] text-tertiary uppercase tracking-wider">IGDB critics</p>
-                      </div>
-                    </div>
-                    <ScoreChips game={game} variant="full" className="justify-center" />
+                    {(steamPositivePercent != null || game.igdbRating != null || game.rawgMetacritic != null) &&
+                      <ScoreChips game={game} variant="full" className="justify-center" />}
                     <p className="text-xs text-secondary text-center">
                       <span className="block font-medium text-foreground">
                         {reviewConfidence != null ? `Review confidence ${reviewConfidence}%` : "Review confidence unavailable"}

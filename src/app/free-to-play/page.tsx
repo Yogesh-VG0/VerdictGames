@@ -1,10 +1,13 @@
 "use client";
 
+import DiscoverySidebar from "@/components/DiscoverySidebar";
+import SortDropdown from "@/components/ui/SortDropdown";
+
 import { useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import Link from "next/link";
-import { motion, AnimatePresence } from "framer-motion";
-import { Gift, Gamepad2, SlidersHorizontal, Crown, ExternalLink } from "lucide-react";
+import { motion } from "framer-motion";
+import { Gift, Gamepad2, Crown, ExternalLink } from "lucide-react";
 import { getGXFreeToPlay, getGXTopGames } from "@/lib/api";
 import type { GXFreeGame, GXTopGame } from "@/lib/types";
 import { cn } from "@/lib/utils";
@@ -230,7 +233,7 @@ export default function FreeToPlayPage() {
   };
 
   return (
-    <div className="max-w-[1400px] mx-auto px-4 sm:px-6 py-6 sm:py-8 space-y-6 overflow-x-hidden page-enter">
+    <div className="max-w-[1400px] mx-auto px-4 sm:px-6 py-6 sm:py-8 space-y-6 overflow-x-clip page-enter">
       {/* Quick Nav */}
       <GXPageNav />
 
@@ -275,98 +278,26 @@ export default function FreeToPlayPage() {
         </button>
       </div>
 
-      {/* Filters */}
-      <div className="space-y-3">
-        {/* Service filter (subscriptions tab only) */}
-        <AnimatePresence mode="wait">
-          {activeTab === "subscriptions" && services.length > 1 && (
-            <motion.div
-              initial={false}
-              animate={undefined}
-              exit={undefined}
-              className="overflow-hidden space-y-1.5"
-            >
-              <label className="text-xs font-medium text-tertiary uppercase tracking-wider flex items-center gap-1.5">
-                <Crown className="w-3.5 h-3.5" /> Service
-              </label>
-              <div className="flex gap-2 overflow-x-auto scrollbar-hide pb-1 -mx-4 px-4 sm:mx-0 sm:px-0">
-                <button
-                  onClick={() => setSelectedService("All")}
-                  className={cn(
-                    "px-3 py-1.5 rounded-lg text-xs font-medium whitespace-nowrap transition-all",
-                    selectedService === "All"
-                      ? "bg-accent/20 text-accent border border-accent/30"
-                      : "bg-surface-2 text-secondary hover:text-foreground border border-transparent"
-                  )}
-                >
-                  All Services
-                </button>
-                {services.map((s) => (
-                  <button
-                    key={s}
-                    onClick={() => setSelectedService(s)}
-                    className={cn(
-                      "px-3 py-1.5 rounded-lg text-xs font-medium whitespace-nowrap transition-all",
-                      selectedService === s
-                        ? "bg-accent/20 text-accent border border-accent/30"
-                        : "bg-surface-2 text-secondary hover:text-foreground border border-transparent"
-                    )}
-                  >
-                    {s}
-                  </button>
-                ))}
-              </div>
-            </motion.div>
-          )}
-        </AnimatePresence>
+      <div className="discovery-layout">
+        <DiscoverySidebar label="Free game filters" summary={[selectedService, selectedGenre].filter(value => value !== "All").join(" · ") || "All genres"}>
+          {activeTab === "subscriptions" && services.length > 1 && <div className="grid gap-2">
+            <label htmlFor="free-to-play-service" className="text-sm text-secondary">Service</label>
+            <SortDropdown id="free-to-play-service" selected={selectedService} onChange={setSelectedService}
+              options={[{ value: "All", label: "All Services" }, ...services.map(value => ({ label: value, value }))]} />
+          </div>}
+          {genres.length > 1 && <div className="grid gap-2">
+            <label htmlFor="free-to-play-genre" className="text-sm text-secondary">Genre</label>
+            <SortDropdown id="free-to-play-genre" selected={selectedGenre} onChange={setSelectedGenre}
+              options={[{ value: "All", label: "All Genres" }, ...genres.map(value => ({ label: value, value }))]} />
+          </div>}
+          {(selectedGenre !== "All" || selectedService !== "All") && <button className="min-h-11 text-sm text-accent underline"
+            onClick={() => { setSelectedGenre("All"); setSelectedService("All"); }}>Reset filters</button>}
+        </DiscoverySidebar>
+        <div className="min-w-0 space-y-4">
+          <p role="status" className="text-sm text-secondary">
+            {isLoading ? "Loading games…" : (activeTab === "free" ? freeError : topError) ? "Count unavailable" : `${filteredCount} game${filteredCount !== 1 ? "s" : ""} found`}
+          </p>
 
-        {/* Genre filter */}
-        {genres.length > 1 && (
-          <div className="space-y-1.5">
-            <label className="text-xs font-medium text-tertiary uppercase tracking-wider flex items-center gap-1.5">
-              <SlidersHorizontal className="w-3.5 h-3.5" /> Genre
-            </label>
-            <div className="flex gap-2 overflow-x-auto scrollbar-hide pb-1 -mx-4 px-4 sm:mx-0 sm:px-0">
-              <button
-                onClick={() => setSelectedGenre("All")}
-                className={cn(
-                  "px-3 py-1.5 rounded-lg text-xs font-medium whitespace-nowrap transition-all",
-                  selectedGenre === "All"
-                    ? "bg-accent/20 text-accent border border-accent/30"
-                    : "bg-surface-2 text-secondary hover:text-foreground border border-transparent"
-                )}
-              >
-                All Genres
-              </button>
-              {genres.map((g) => (
-                <button
-                  key={g}
-                  onClick={() => setSelectedGenre(g)}
-                  className={cn(
-                    "px-3 py-1.5 rounded-lg text-xs font-medium whitespace-nowrap transition-all",
-                    selectedGenre === g
-                      ? "bg-accent/20 text-accent border border-accent/30"
-                      : "bg-surface-2 text-secondary hover:text-foreground border border-transparent"
-                  )}
-                >
-                  {g}
-                </button>
-              ))}
-            </div>
-          </div>
-        )}
-
-        {/* Count */}
-        <div className="flex items-center justify-between pt-1">
-          <span className="text-xs text-tertiary">
-            {isLoading
-              ? "Loading games…"
-              : `${filteredCount} game${filteredCount !== 1 ? "s" : ""} found`}
-          </span>
-        </div>
-      </div>
-
-      {/* Grid */}
       {(activeTab === "free" ? freeError && !freeGames : topError && !topGames) ? (
         <button type="button" onClick={() => void (activeTab === "free" ? retryFree() : retryTop())}>Games are temporarily unavailable. Try again</button>
       ) : isLoading ? (
@@ -409,6 +340,9 @@ export default function FreeToPlayPage() {
               ))}
         </div>
       )}
+
+        </div>
+      </div>
 
       {/* Attribution */}
       <p className="text-center text-[10px] text-tertiary pt-4">

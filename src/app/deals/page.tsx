@@ -1,23 +1,18 @@
 "use client";
 
-import { orderDeals, type DealsSortMode as SortMode } from "@/lib/utils/deal-order";
+import DiscoverySidebar from "@/components/DiscoverySidebar";
+import SortDropdown from "@/components/ui/SortDropdown";
+
+import { dealSortOptions, orderDeals, type DealsSortMode as SortMode } from "@/lib/utils/deal-order";
 import { useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { motion } from "framer-motion";
-import { Tag, SlidersHorizontal, Store } from "lucide-react";
+import { Tag } from "lucide-react";
 import { getGXDeals } from "@/lib/api";
 import GXDealCard from "@/components/GXDealCard";
 import GXPageNav from "@/components/GXPageNav";
 import { GameGridSkeleton } from "@/components/ui/Skeleton";
-import { cn } from "@/lib/utils";
 
-
-const SORT_OPTIONS: { value: SortMode; label: string }[] = [
-  { value: "discount", label: "Biggest Discount" },
-  { value: "price-low", label: "Lowest price by currency" },
-  { value: "price-high", label: "Highest price by currency" },
-  { value: "name", label: "A → Z" },
-];
 
 export default function DealsPage() {
   const [selectedGenre, setSelectedGenre] = useState("All");
@@ -60,9 +55,11 @@ export default function DealsPage() {
 
     return orderDeals(result, sortMode);
   }, [deals, selectedGenre, selectedStore, sortMode]);
+  const listingSorts = dealSortOptions(filtered);
+  const activeListingSort = listingSorts.find(option => option.value === sortMode) ?? listingSorts[0];
 
   return (
-    <div className="max-w-[1400px] mx-auto px-4 sm:px-6 py-6 sm:py-8 space-y-6 overflow-x-hidden page-enter">
+    <div className="max-w-[1400px] mx-auto px-4 sm:px-6 py-6 sm:py-8 space-y-6 overflow-x-clip page-enter">
       {/* Quick Nav */}
       <GXPageNav />
 
@@ -79,101 +76,30 @@ export default function DealsPage() {
         </p>
       </div>
 
-      {/* Filters */}
-      <div className="space-y-3">
-        {/* Store filter */}
-        {stores.length > 1 && (
-          <div className="space-y-1.5">
-            <label className="text-xs font-medium text-tertiary uppercase tracking-wider flex items-center gap-1.5">
-              <Store className="w-3.5 h-3.5" /> Store
-            </label>
-            <div className="flex gap-2 overflow-x-auto scrollbar-hide pb-1 -mx-4 px-4 sm:mx-0 sm:px-0">
-              <button
-                onClick={() => setSelectedStore("All")}
-                className={cn(
-                  "px-3 py-1.5 rounded-lg text-xs font-medium whitespace-nowrap transition-all",
-                  selectedStore === "All"
-                    ? "bg-accent/20 text-accent border border-accent/30"
-                    : "bg-surface-2 text-secondary hover:text-foreground border border-transparent"
-                )}
-              >
-                All Stores
-              </button>
-              {stores.map((s) => (
-                <button
-                  key={s}
-                  onClick={() => setSelectedStore(s)}
-                  className={cn(
-                    "px-3 py-1.5 rounded-lg text-xs font-medium whitespace-nowrap transition-all",
-                    selectedStore === s
-                      ? "bg-accent/20 text-accent border border-accent/30"
-                      : "bg-surface-2 text-secondary hover:text-foreground border border-transparent"
-                  )}
-                >
-                  {s}
-                </button>
-              ))}
-            </div>
+      <div className="discovery-layout">
+        <DiscoverySidebar label="Deal filters" summary={[selectedStore,selectedGenre].filter(value => value !== "All").join(" · ") || activeListingSort.label}>
+          <div className="grid gap-2">
+            <label htmlFor="deals-page-sort" className="text-sm text-secondary">Sort deals</label>
+            <SortDropdown id="deals-page-sort" name="sort" selected={activeListingSort.value} onChange={setSortMode} options={listingSorts} />
           </div>
-        )}
+          {stores.length > 1 && <div className="grid gap-2">
+            <label htmlFor="deals-store" className="text-sm text-secondary">Store</label>
+            <SortDropdown id="deals-store" selected={selectedStore} onChange={setSelectedStore}
+              options={[{ value: "All", label: "All Stores" }, ...stores.map(value => ({ label: value, value }))]} />
+          </div>}
+          {genres.length > 1 && <div className="grid gap-2">
+            <label htmlFor="deals-genre" className="text-sm text-secondary">Genre</label>
+            <SortDropdown id="deals-genre" selected={selectedGenre} onChange={setSelectedGenre}
+              options={[{ value: "All", label: "All Genres" }, ...genres.map(value => ({ label: value, value }))]} />
+          </div>}
+          {(selectedGenre !== "All" || selectedStore !== "All") && <button className="min-h-11 text-sm text-accent underline"
+            onClick={() => { setSelectedGenre("All"); setSelectedStore("All"); }}>Reset filters</button>}
+        </DiscoverySidebar>
+        <div className="min-w-0 space-y-4">
+          <p role="status" className="text-sm text-secondary">
+            {isLoading ? "Loading deals…" : isError ? "Count unavailable" : `${filtered.length} listing${filtered.length !== 1 ? "s" : ""} found`}
+          </p>
 
-        {/* Genre filter */}
-        {genres.length > 1 && (
-          <div className="space-y-1.5">
-            <label className="text-xs font-medium text-tertiary uppercase tracking-wider flex items-center gap-1.5">
-              <SlidersHorizontal className="w-3.5 h-3.5" /> Genre
-            </label>
-            <div className="flex gap-2 overflow-x-auto scrollbar-hide pb-1 -mx-4 px-4 sm:mx-0 sm:px-0">
-              <button
-                onClick={() => setSelectedGenre("All")}
-                className={cn(
-                  "px-3 py-1.5 rounded-lg text-xs font-medium whitespace-nowrap transition-all",
-                  selectedGenre === "All"
-                    ? "bg-accent/20 text-accent border border-accent/30"
-                    : "bg-surface-2 text-secondary hover:text-foreground border border-transparent"
-                )}
-              >
-                All Genres
-              </button>
-              {genres.map((g) => (
-                <button
-                  key={g}
-                  onClick={() => setSelectedGenre(g)}
-                  className={cn(
-                    "px-3 py-1.5 rounded-lg text-xs font-medium whitespace-nowrap transition-all",
-                    selectedGenre === g
-                      ? "bg-accent/20 text-accent border border-accent/30"
-                      : "bg-surface-2 text-secondary hover:text-foreground border border-transparent"
-                  )}
-                >
-                  {g}
-                </button>
-              ))}
-            </div>
-          </div>
-        )}
-
-        {/* Sort + count bar */}
-        <div className="flex items-center justify-between pt-1">
-          <span className="text-xs text-tertiary">
-            {isLoading ? "Loading deals…" : `${filtered.length} deal${filtered.length !== 1 ? "s" : ""} found`}
-          </span>
-          <select
-            id="deals-page-sort"
-            name="sort"
-            value={sortMode}
-            onChange={(e) => setSortMode(e.target.value as SortMode)}
-            aria-label="Sort deals"
-            className="text-xs bg-surface-2 border border-border rounded-lg px-3 py-1.5 text-secondary focus:outline-none focus:border-accent/40"
-          >
-            {SORT_OPTIONS.map((opt) => (
-              <option key={opt.value} value={opt.value}>{opt.label}</option>
-            ))}
-          </select>
-        </div>
-      </div>
-
-      {/* Grid */}
       {isLoading ? (
         <GameGridSkeleton count={10} columns={5} />
       ) : filtered.length === 0 ? (
@@ -201,6 +127,9 @@ export default function DealsPage() {
           ))}
         </div>
       )}
+
+        </div>
+      </div>
 
       {/* Attribution */}
       <p className="text-center text-[10px] text-tertiary pt-4">

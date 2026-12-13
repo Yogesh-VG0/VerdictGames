@@ -28,13 +28,13 @@ function GXPageNavMarkup({ isLinkActive }: { isLinkActive: (href: string) => boo
             href={href}
             aria-current={active ? "page" : undefined}
             className={cn(
-              "flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-semibold whitespace-nowrap transition-all duration-200 border",
+              "flex items-center gap-1.5 px-1.5 min-[380px]:px-2.5 sm:px-3.5 min-h-10 py-2 rounded-xl text-xs font-semibold whitespace-nowrap transition-all duration-200 border",
               active
                 ? "bg-accent/15 text-accent border-accent/30"
                 : "bg-surface-2/50 text-secondary border-transparent hover:text-foreground hover:bg-surface-2 hover:border-border"
             )}
           >
-            <Icon className="w-3.5 h-3.5" />
+            <Icon aria-hidden="true" className="hidden sm:inline w-3.5 h-3.5" />
             {label}
           </Link>
         );

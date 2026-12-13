@@ -6,6 +6,7 @@ import { useRouter, useSearchParams } from 'next/navigation';
 import { useQuery } from "@tanstack/react-query";
 import { motion, AnimatePresence } from "framer-motion";
 import { getRawgList, type RawgListGameItem, type RawgListType, type RawgListResponse } from "@/lib/api";
+import DiscoverySidebar from "@/components/DiscoverySidebar";
 import SortDropdown from '@/components/ui/SortDropdown';
 import { PlatformMarks } from "@/components/ui/PlatformIcon";
 import RawgInterest from "@/components/RawgInterest";
@@ -133,7 +134,7 @@ export default function ExplorePage({ initialData, initialKey = '' }: { initialD
       </div>
 
       {/* Tab navigation */}
-      <div className="flex flex-wrap gap-2 pb-1">
+      <div className="grid grid-cols-2 sm:flex sm:flex-wrap gap-2 pb-1">
         {TABS.map((tab) => {
           const Icon = tab.icon;
           const isActive = activeTab === tab.id;
@@ -144,13 +145,13 @@ export default function ExplorePage({ initialData, initialKey = '' }: { initialD
               onFocus={event => event.currentTarget.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'instant' })}
               onClick={() => handleTabChange(tab.id)}
               className={cn(
-                "flex items-center gap-2 px-4 py-2.5 rounded-xl text-sm font-medium whitespace-nowrap transition-all",
+                "flex min-h-11 items-center justify-center gap-2 px-1 sm:px-4 py-2 rounded-xl text-xs sm:text-sm font-medium transition-all last:col-span-2",
                 isActive
                   ? "bg-accent text-accent-foreground shadow-lg shadow-accent/20"
                   : "bg-surface border border-border text-secondary hover:text-foreground hover:border-border-hover"
               )}
             >
-              <Icon className="w-4 h-4" />
+              <Icon className="hidden sm:block w-4 h-4" aria-hidden="true" />
               {tab.id === 'popular-in-year' ? `Best of ${year}` : tab.label}
             </button>
           );
@@ -158,7 +159,7 @@ export default function ExplorePage({ initialData, initialKey = '' }: { initialD
       </div>
 
       <div className="discovery-layout">
-      <aside aria-label="Explore filters" className="discovery-sidebar space-y-4">
+      <DiscoverySidebar label="Explore filters" summary={[platform, activeTab === "genre" ? EXPLORE_GENRES[selectedGenre] : "", exploreSortOptions(activeTab).find(option => option.value === sort)?.label].filter(Boolean).join(" · ")}>
       {/* Genre selector (only for genre tab) */}
       <AnimatePresence mode="wait">
         {activeTab === "genre" && (
@@ -202,7 +203,7 @@ export default function ExplorePage({ initialData, initialKey = '' }: { initialD
         </div>
         {params.size > 0 && <button className="h-11 px-3 text-sm text-accent underline" onClick={() => startTransition(() => { setOptimisticSearch(''); router.push('/explore', { scroll: false }); })}>Reset filters</button>}
       </div>
-      </aside>
+      </DiscoverySidebar>
       <div className="min-w-0 space-y-5">
       <div className="flex items-center justify-between gap-4">
         <div className="min-w-0">
