@@ -265,20 +265,20 @@ export default function NavbarTop() {
       {/* ── Mobile header ── */}
       <header className="sticky top-0 z-50 min-[1100px]:hidden bg-background/95 backdrop-blur-xl border-b border-border">
         <div className="flex items-center justify-between px-4 h-14">
-          <Link href="/" prefetch={false} className="flex items-center gap-2.5 group">
+          <Link href="/" aria-label="Verdict.games home" prefetch={false} className="flex min-w-0 items-center gap-1 min-[360px]:gap-2.5 group">
             <SafeImage
               src="/VERDICT_LOGO_main.png"
               alt="Verdict Games"
               width={44}
               height={44}
-              className="h-10 w-10 rounded-lg drop-shadow-lg"
+              className="h-8 w-8 shrink-0 min-[360px]:h-10 min-[360px]:w-10 rounded-lg drop-shadow-lg"
               priority
             />
-            <span className="font-bold text-lg tracking-tight text-foreground">
+            <span aria-hidden="true" className="truncate font-bold text-base min-[360px]:text-lg tracking-tight text-foreground">
               Verdict<span className="text-accent">.games</span>
             </span>
           </Link>
-          <div className="flex items-center gap-2">
+          <div className="flex shrink-0 items-center gap-2">
             {!user && <button type="button" onClick={() => setAuthModalOpen(true)} className="hidden sm:block px-3 py-2 rounded-xl text-sm font-medium text-foreground border border-border">Sign In</button>}
             <motion.button
               ref={mobileSearchButtonRef}
@@ -482,7 +482,7 @@ export default function NavbarTop() {
       <header className="sticky top-0 z-50 hidden min-[1100px]:block bg-background/95 backdrop-blur-xl border-b border-border">
         <nav aria-label="Primary navigation" className="flex items-center gap-2 px-4 h-14 max-w-[1400px] mx-auto">
           {/* Logo */}
-          <Link href="/" prefetch={false} className="shrink-0 flex items-center gap-3 pl-3 group">
+          <Link href="/" aria-label="Verdict.games home" prefetch={false} className="shrink-0 flex items-center gap-3 pl-3 group">
             <SafeImage
               src="/VERDICT_LOGO_main.png"
               alt="Verdict Games"
@@ -491,7 +491,7 @@ export default function NavbarTop() {
               className="h-10 w-10 rounded-lg drop-shadow-lg"
               priority
             />
-            <span className="font-bold text-lg tracking-tight text-foreground">
+            <span aria-hidden="true" className="font-bold text-lg tracking-tight text-foreground">
               Verdict<span className="text-accent">.games</span>
             </span>
           </Link>
