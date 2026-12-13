@@ -1,6 +1,7 @@
 import { getUpcomingMetadataScore, projectBrowseCard, projectReviewedRelease, rankCatalogueCohort } from "@/lib/services/catalogue-discovery-ranking";
 import { unstable_cache } from "next/cache";
 import { unstable_rethrow } from "next/navigation";
+import { matchesChartFilters } from "@/lib/utils/chart-filters.mjs";
 import { ACTIVITY_MODES, chartFor, discoveryScopeError, expandGameSearchAlias, hasDiscoveryScope, matchesChartPage, searchGamesStateToFilters, type SearchGamesState } from "@/lib/search";
 import { GAME_CARD_COLUMNS_WITH_DESC } from "@/lib/db/columns";
 import { mapGameRow } from "@/lib/db/mappers";
@@ -621,7 +622,12 @@ export async function readAuthoritativePreparedBrowse(state: SearchGamesState): 
         !items.every(({ id, slug }) => byId.get(id)?.slug === slug) ||
         (state.minReviews && cards.some(game => game.reviewCount < Number(state.minReviews)))) return null;
     const ordered = items.map(({ id }) => byId.get(id)!);
-    if (chartFor(state.sort) && !matchesChartPage(state.sort, state.year, ordered)) return null;
+    if (chartFor(state.sort) && (!matchesChartPage(state.sort, state.year, ordered) ||
+      ordered.some(game => !matchesChartFilters(game, state)))) return null;
+    // A complete first window also exhausts the visibility-filtered scope.
+    // Later cursors never imply a global count.
+    if (chartFor(state.sort) && state.page === 1 && !pagination.hasMore)
+      return { ...pagination, items: ordered, total: ordered.length, totalIsExact: true };
     return { ...pagination, items: ordered };
   } catch (error) {
     // Preserve Next's dynamic-rendering signals and use the existing search on

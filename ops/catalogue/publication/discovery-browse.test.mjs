@@ -82,21 +82,26 @@ test('public Browse Worker honors combined facet scope, sparse cursor pages and 
     { headers: { Authorization: 'Bearer ' + env.PROBE_KEY } }), env);
   const scope = 'sort=catalogue-rank&minReviews=1000&mode=co-op&platform=Nintendo+Switch&monetization=Paid&genre=Strategy&year=2022';
   for (const invalid of [scope + '&q=Game', scope + '&minReviews=100', scope + '&page=2', scope.replace('1000', '42'),
-    scope.replace('Nintendo+Switch', 'Android'), scope.replace('catalogue-rank', 'top-rated'), 'after=5']) {
+    scope.replace('Nintendo+Switch', 'Android'), scope.replace('catalogue-rank', 'top-rated'), 'after=5', 'sort=highest-rated&minScore=101', 'sort=highest-rated&year=2011&toYear=2012',
+    'sort=most-reviewed&fromYear=2020&toYear=2019', 'sort=hidden-gems&developer=+', scope+'&publisher=Valve']) {
     assert.equal((await call(invalid)).status, 400);
   }
   assert.equal(statements, 0);
 
+  const longName = encodeURIComponent('\u6e38'.repeat(120));
+  assert.equal((await call('sort=highest-rated&developer='+longName+'&publisher='+longName)).status,200);
+  assert.equal((await call('sort=highest-rated&developer='+longName+'X')).status,400);
   const volume = (await (await call('sort=most-reviewed')).json()).data;
   assert.equal(volume.items[0].slug, 'game-68');
   for (const index of [72,73,74]) assert.ok(!volume.items.some(row=>row.slug==='game-'+index));
   assert.equal((await call('sort=highest-rated&page=2&after='+volume.nextCursor)).status,503);
   assert.equal((await call('sort=most-reviewed&page=2&after='+volume.nextCursor)).status,200);
+  assert.equal((await call('sort=most-reviewed&minScore=75&page=2&after='+volume.nextCursor)).status,503);
   const historical = (await (await call('sort=highest-rated&year=2022')).json()).data;
   assert.equal(historical.items[0].slug,'game-0');
   const gems = (await (await call('sort=hidden-gems')).json()).data;
   assert.equal(gems.items[0].slug,'game-0');
-  db.exec("DELETE FROM facet WHERE kind='discovery-ready' AND key='hidden-gems-v1'");
+  db.exec("DELETE FROM facet WHERE kind='discovery-ready' AND key='hidden-gems-v2'");
   assert.equal((await call('sort=hidden-gems')).status,503);
 
   const { sql, params } = discoveryBrowseQuery(parseDiscoveryBrowse(new URLSearchParams(scope)), "json_object('id',g.id)");

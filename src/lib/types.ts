@@ -265,7 +265,15 @@ export interface LibraryStats {
   genreBreakdown: Record<string, number>;
 }
 
-export interface SearchFilters {
+export interface ChartFilters {
+  developer?: string;
+  publisher?: string;
+  fromYear?: string;
+  toYear?: string;
+  minScore?: string;
+}
+
+export interface SearchFilters extends ChartFilters {
   query?: string;
   platform?: Platform | "All";
   genre?: string;

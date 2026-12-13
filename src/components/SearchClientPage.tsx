@@ -17,6 +17,8 @@ import { GameGridSkeleton } from "@/components/ui/Skeleton";
 import { OrientedCardImage } from "@/components/CatalogueCardArtwork";
 import { PLATFORM_FILTER_OPTIONS, platformFilterIcon } from "@/components/ui/PlatformIcon";
 import { searchGames, getGXDeals, getGXFreeToPlay, getGXTopGames } from "@/lib/api";
+import type { ChartFilters } from "@/lib/types";
+import { chartFilters, chartFields } from "@/lib/utils/chart-filters.mjs";
 import { CHART_SORTS, chartFor, ACTIVITY_MODES, TOP_RATED_DESCRIPTION, BROWSE_QUERY_EVENT, buildSearchApiPath, buildSearchPagePath, DISCOVERY_MODES, discoveryScopeError,
   hasDiscoveryScope, MINIMUM_REVIEW_COUNTS, normalizeSearchGamesState, parseSearchPageState, SEARCH_GENRE_OPTIONS,
   SITE_SEARCH_EVENT, searchGamesStateToFilters, type ActivityMode, type SearchBrowseTab, type SearchPageState } from "@/lib/search";
@@ -24,6 +26,7 @@ import type { Game, GXDeal, GXFreeGame, GXTopGame, MonetizationType, Platform, S
 import { cn } from "@/lib/utils";
 
 const latestFilterYear = new Date().getUTCFullYear() + 5;
+const chartLabels = { developer: 'Developer', publisher: 'Publisher', fromYear: 'From', toYear: 'Through', minScore: 'Minimum score' };
 const allYears = Array.from({length:latestFilterYear - 1970 + 1}, (_, index) => String(latestFilterYear - index));
 
 type FreeSubTab = "free" | "subscriptions";
@@ -192,6 +195,7 @@ function SearchClientPageContent({
   const [debouncedQuery, setDebouncedQuery] = useState(initialState.games.query);
   const [platform, setPlatform] = useState<Platform | "All">(initialState.games.platform);
   const [genre, setGenre] = useState(initialState.games.genre);
+  const [advanced, setAdvanced] = useState<ChartFilters>(() => chartFilters(initialState.games));
   const [year, setYear] = useState(initialState.games.year);
   const [monetization, setMonetization] = useState<MonetizationType | "All">(initialState.games.monetization);
   const [sort, setSort] = useState<SortOption>(initialState.games.sort);
@@ -242,8 +246,8 @@ function SearchClientPageContent({
   }, [debouncedQuery, query, resetGamePage]);
 
   const normalizedGamesState = useMemo(
-    () => normalizeSearchGamesState({ query: debouncedQuery, platform, genre, year, monetization, sort, activity, page, minReviews, mode, after }),
-    [debouncedQuery, platform, genre, year, monetization, sort, activity, page, minReviews, mode, after]
+    () => normalizeSearchGamesState({ ...advanced, query: debouncedQuery, platform, genre, year, monetization, sort, activity, page, minReviews, mode, after }),
+    [advanced, debouncedQuery, platform, genre, year, monetization, sort, activity, page, minReviews, mode, after]
   );
   const discovery = hasDiscoveryScope(normalizedGamesState);
   const discoveryError = invalidLink ?? discoveryScopeError(normalizedGamesState);
@@ -413,6 +417,7 @@ function SearchClientPageContent({
       setDebouncedQuery(games.query);
       setPlatform(games.platform);
       setGenre(games.genre);
+      setAdvanced(chartFilters(games));
       setYear(games.year);
       setMonetization(games.monetization);
       setSort(games.sort);
@@ -455,6 +460,7 @@ function SearchClientPageContent({
     setDebouncedQuery('');
     setPlatform('All');
     setGenre('');
+    setAdvanced({});
     setYear('');
     setMonetization('All');
     setMinReviews(undefined);
@@ -474,6 +480,11 @@ function SearchClientPageContent({
     window.scrollTo({ top: 0, behavior: preferredScrollBehavior() });
   };
   const activeFilters = [
+    ...chartFields.map(key => ({
+      name: chartLabels[key],
+      value: advanced[key] && chartLabels[key] + ' ' + advanced[key],
+      clear: () => setAdvanced(chartFilters({ ...advanced, [key]: undefined })),
+    })),
     { name: 'Platform', value: platform !== 'All' && (PLATFORM_FILTER_OPTIONS.find(item => item.value === platform)?.label ?? platform), clear: () => setPlatform('All') },
     { name: 'Price', value: monetization !== 'All' && monetization, clear: () => setMonetization('All') },
     { name: 'Genre', value: genre, clear: () => setGenre('') },
@@ -620,7 +631,7 @@ function SearchClientPageContent({
                   if (target instanceof HTMLButtonElement) target.focus();
                   else document.getElementById('search-games-query')?.focus({preventScroll:true});
                 }}>
-                {filter.value}<span aria-hidden="true">×</span>
+                <span className="break-all">{filter.value}</span><span aria-hidden="true">×</span>
               </button>
             ))}
           </div>
@@ -695,6 +706,7 @@ function SearchClientPageContent({
               name="year"
               value={year}
               onChange={(e) => {
+                if (e.target.value) setAdvanced(chartFilters({ ...advanced, fromYear: undefined, toYear: undefined }));
                 setYear(e.target.value);
                 resetGamePage();
               }}
@@ -754,6 +766,7 @@ function SearchClientPageContent({
                   setMinReviews(undefined);
                   setMode(undefined);
                 }
+                if (!chartFor(value)) setAdvanced({});
                 setSort(value);
                 if (value === 'trending' && sort !== 'trending') setActivity('popular');
                 resetGamePage();
@@ -761,6 +774,45 @@ function SearchClientPageContent({
             />
           </div>
         </div>
+        {chartFor(sort) && process.env.NEXT_PUBLIC_VERDICT_CHARTS === '1' && (
+          <details className="rounded-xl border border-border px-4 py-3">
+            <summary className="cursor-pointer text-sm font-medium">Company, release range and score</summary>
+            <p id="chart-filter-help" className="my-3 text-sm text-secondary">
+              Use exact company names. Suggestions come from this page. A range includes both years and replaces the single year.
+            </p>
+            <form key={JSON.stringify(advanced)} aria-label="Chart filters" aria-describedby="chart-filter-help"
+              className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3 items-end"
+              onSubmit={event => {
+                event.preventDefault();
+                const form = new FormData(event.currentTarget);
+                const next: ChartFilters = {};
+                for (const key of chartFields) {
+                  const value = String(form.get(key) ?? '').trim();
+                  if (value) next[key] = value;
+                }
+                if (next.fromYear || next.toYear) setYear('');
+                setAdvanced(next);
+                resetGamePage();
+              }}>
+              {chartFields.map(key => <div key={key} className="min-w-0 space-y-1">
+                <label className="block text-sm" htmlFor={'chart-' + key}>{chartLabels[key]}</label>
+                {key === 'developer' || key === 'publisher' ? <>
+                  <input className="vg-select w-full" id={'chart-' + key} name={key} list={key + '-names'}
+                    maxLength={120} defaultValue={advanced[key]} placeholder="Any company" />
+                  <datalist id={key + '-names'}>{[...new Set(games.map(game => game[key]).filter(Boolean))].sort()
+                    .map(name => <option key={name} value={name} />)}</datalist>
+                </> : key === 'minScore' ?
+                  <input className="vg-select w-full" id={'chart-' + key} name={key} defaultValue={advanced[key]}
+                    type="number" min="1" max="100" placeholder="Any score" /> :
+                  <select className="vg-select w-full" id={'chart-' + key} name={key} defaultValue={advanced[key] ?? ''}>
+                    <option value="">Any year</option>
+                    {allYears.map(value => <option key={value}>{value}</option>)}
+                  </select>}
+              </div>)}
+              <button type="submit" className={RESET_FILTERS_BUTTON_CLASS}>Apply chart filters</button>
+            </form>
+          </details>
+        )}
         {discovery && !chartFor(sort) && <p className="text-sm text-secondary">
           Catalogue Rank orders games by Verdict score. Minimum reviews counts the sample used for scoring. Mode filters include editions with verified support. Coverage varies by game and platform.
         </p>}
@@ -826,7 +878,7 @@ function SearchClientPageContent({
               {data?.notice && <p role="status" className="mb-4 text-sm text-secondary">{data.notice}</p>}
               <div className="mb-4 flex flex-wrap items-center gap-2">
                 <p className="text-xs text-secondary">
-                  {discovery ? `${games.length} matching game${games.length === 1 ? '' : 's'} on this page` :
+                  {discovery ? `${games.length} matching game${games.length === 1 ? '' : 's'}${data?.totalIsExact ? '' : ' on this page'}` :
                     `Showing ${(page - 1) * (data?.pageSize ?? 25) + 1}–${Math.min(page * (data?.pageSize ?? 25), totalCount)} of ${totalCount} game${totalCount !== 1 ? 's' : ''}${data?.totalIsExact === false ? ' in this discovery selection' : ''}`}
                 </p>
                 {isResultsRefreshing && (

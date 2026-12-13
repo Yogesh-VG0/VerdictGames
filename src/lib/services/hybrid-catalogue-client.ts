@@ -18,7 +18,8 @@ function createCatalogueRequester(origin: string, credential: string, generation
   return async (path: '/api/internal/catalogue' | '/api/internal/compare' | '/api/internal/activity' |
     '/api/internal/publication-projection', params: URLSearchParams): Promise<CatalogueReply> => {
     const url = new URL(path + '?' + params, endpoint);
-    if (url.pathname.length + url.search.length > 768) return { status: 400 };
+    const companyScope = path === '/api/internal/catalogue' && (params.has('developer') || params.has('publisher'));
+    if (url.pathname.length + url.search.length > (companyScope ? 3072 : 768)) return { status: 400 };
     try {
       const upstream = await send(url, { redirect: "error", cache: "no-store", signal: AbortSignal.timeout(3000),
         headers: { Authorization: "Bearer " + credential, ...(generation && { "X-Verdict-Catalogue-Generation": generation }) } });
@@ -79,6 +80,8 @@ export function createHybridCatalogueClient(origin: string, credential: string, 
     if (!Number.isSafeInteger(page) || page < 1) return Promise.resolve({ status: 400 });
     const params = new URLSearchParams({ q: query, genre, platform, year, monetization, sort, page: String(page) });
     if (after !== undefined) params.set('after', after);
+    for (const key of ['developer', 'publisher', 'fromYear', 'toYear', 'minScore'] as const)
+      if (state[key] !== undefined) params.set(key, state[key]);
     if (minReviews !== undefined) params.set('minReviews', minReviews);
     if (mode !== undefined) params.set('mode', mode);
     return request('/api/internal/catalogue', params);

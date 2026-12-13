@@ -1,4 +1,5 @@
-import type { MonetizationType, Platform, SearchFilters, SortOption } from "@/lib/types";
+import { chartFields, chartFilters, validChartFilters } from "@/lib/utils/chart-filters.mjs";
+import type { ChartFilters, MonetizationType, Platform, SearchFilters, SortOption } from "@/lib/types";
 import { SEARCH_GENRE_OPTIONS } from "@/lib/utils/search-genres.mjs";
 export { SEARCH_GENRE_OPTIONS };
 
@@ -21,7 +22,7 @@ export type ActivityMode = typeof ACTIVITY_MODES[number]['key'];
 export const SITE_SEARCH_EVENT = 'verdict:site-search';
 export const BROWSE_QUERY_EVENT = 'verdict:browse-query';
 
-export interface SearchGamesState {
+export interface SearchGamesState extends ChartFilters {
   query: string;
   platform: Platform | "All";
   genre: string;
@@ -240,6 +241,7 @@ function appendGamesParams(params: URLSearchParams, games: SearchGamesState) {
     params.set("sort", games.sort);
   }
   if (games.sort === 'trending' && games.activity && games.activity !== 'rising') params.set('activity', games.activity);
+  for (const key of chartFields) if (games[key] !== undefined) params.set(key, games[key]);
   if (games.minReviews !== undefined) params.set('minReviews', games.minReviews);
   if (games.mode !== undefined) params.set('mode', games.mode);
   if (games.after !== undefined) params.set('after', games.after);
@@ -249,7 +251,7 @@ function appendGamesParams(params: URLSearchParams, games: SearchGamesState) {
   }
 }
 
-export function normalizeSearchGamesState(input: {
+export function normalizeSearchGamesState(input: ChartFilters & {
   query?: string | null;
   platform?: string | null;
   genre?: string | null;
@@ -273,6 +275,7 @@ export function normalizeSearchGamesState(input: {
     monetization: normalizeMonetization(input.monetization),
     sort,
     ...(sort === 'trending' && activity && activity !== 'rising' && { activity }),
+    ...chartFilters(input),
     ...(input.minReviews !== undefined && { minReviews: input.minReviews }),
     ...(input.mode !== undefined && { mode: input.mode }),
     ...(input.after !== undefined && { after: input.after }),
@@ -292,13 +295,14 @@ export function parseSearchPageState(source: SearchParamSource): SearchPageState
       sort: readParam(source, "sort"),
       activity: readParam(source, "activity"),
       page: readParam(source, "page"),
+      ...Object.fromEntries(chartFields.map(key => [key, readParam(source, key)])),
       minReviews: readParam(source, "minReviews"),
       mode: readParam(source, "mode"),
       after: readParam(source, "after"),
     }),
   };
   if (hasDiscoveryScope(state.games)) {
-    const keys = ['minReviews', 'mode', 'after', 'q', 'platform', 'genre', 'year', 'monetization', 'sort', 'activity', 'page', 'tab'];
+    const keys = [...chartFields, 'minReviews', 'mode', 'after', 'q', 'platform', 'genre', 'year', 'monetization', 'sort', 'activity', 'page', 'tab'];
     const duplicate = keys.some(key => source instanceof URLSearchParams ? source.getAll(key).length > 1
       : isSearchParamRecord(source) && Array.isArray(source[key]) && source[key].length > 1);
     const invalid = Object.entries({ platform: state.games.platform, genre: state.games.genre, year: state.games.year,
@@ -315,11 +319,13 @@ export function parseSearchPageState(source: SearchParamSource): SearchPageState
 }
 
 export function hasDiscoveryScope(state: SearchGamesState) {
-  return state.minReviews !== undefined || state.mode !== undefined || state.after !== undefined || state.sort === 'catalogue-rank' || Boolean(chartFor(state.sort));
+  return chartFields.some(key => state[key] !== undefined) || state.minReviews !== undefined || state.mode !== undefined || state.after !== undefined || state.sort === 'catalogue-rank' || Boolean(chartFor(state.sort));
 }
 
 export function discoveryScopeError(state: SearchGamesState): string | undefined {
   if (!hasDiscoveryScope(state)) return;
+  if (chartFields.some(key => state[key] !== undefined) && (!chartFor(state.sort) || !validChartFilters(state, state.year)))
+    return 'Use a chart with a valid company, score from 1 to 100 and either one year or an ordered year range.';
   if (state.minReviews !== undefined && !MINIMUM_REVIEW_COUNTS.some(value => value === state.minReviews) ||
     state.mode !== undefined && !DISCOVERY_MODES.some(({ key }) => key === state.mode) ||
     state.minReviews === undefined && state.mode === undefined && !chartFor(state.sort) ||
@@ -340,6 +346,7 @@ export function searchGamesStateToFilters(state: SearchGamesState): SearchFilter
     monetization: state.monetization,
     sort: state.sort,
     ...(state.activity && { activity: state.activity }),
+    ...chartFilters(state),
     ...(state.minReviews !== undefined && { minReviews: state.minReviews }),
     ...(state.mode !== undefined && { mode: state.mode }),
     ...(state.after !== undefined && { after: state.after }),
@@ -377,6 +384,7 @@ export function buildSearchApiPath(filters: SearchFilters): string {
       sort: filters.sort ?? null,
       activity: filters.activity ?? null,
       page: filters.page ?? null,
+      ...chartFilters(filters),
       minReviews: filters.minReviews,
       mode: filters.mode,
       after: filters.after,

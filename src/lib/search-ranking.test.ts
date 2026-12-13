@@ -1,5 +1,22 @@
 import { expect, it } from 'vitest';
-import { getSearchRobotsRule, getSearchSeoCopy, matchesChartPage, parseSearchPageState } from './search';
+import { matchesChartFilters } from './utils/chart-filters.mjs';
+import { buildSearchApiPath, searchGamesStateToFilters, getSearchRobotsRule, getSearchSeoCopy, matchesChartPage, parseSearchPageState } from './search';
+
+it('round trips advanced chart links without weakening their predicates', () => {
+  const scope = {sort:'most-reviewed', developer:'Caf\u00e9 & Co', publisher:'A+B', fromYear:'1999', toYear:'2010', minScore:'81'};
+  const parsed = parseSearchPageState(scope).games;
+  expect(parsed.discoveryError).toBeUndefined();
+  const api = new URL(buildSearchApiPath(searchGamesStateToFilters(parsed)), 'https://verdict.games');
+  expect(parseSearchPageState(api.searchParams).games).toMatchObject(scope);
+  const card = {releaseDate:'2010-12-31', developer:'CAFE\u0301 & CO', publisher:'a+b', verdictScore:81};
+  expect(matchesChartFilters(card, parsed)).toBe(true);
+  for (const change of [{publisher:'A'}, {developer:'Cafe'}, {releaseDate:'1998-12-31'}, {verdictScore:80}])
+    expect(matchesChartFilters({...card, ...change}, parsed)).toBe(false);
+  for (const change of [{sort:'newest'}, {minScore:'101'}, {year:'2001'}, {fromYear:'2011'}, {publisher:' '}])
+    expect(parseSearchPageState({...scope,...change}).games.discoveryError).toBeTruthy();
+  api.searchParams.append('developer','Other');
+  expect(parseSearchPageState(api.searchParams).games.discoveryError).toBeTruthy();
+});
 
 it('checks corrected years, score, volume and stable ties again after chart hydration', () => {
   const first = { id:'a', releaseDate:'2021-07-28', verdictScore:93, reviewCount:100 };

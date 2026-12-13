@@ -96,6 +96,13 @@ for (const sort of ['highest-rated', 'most-reviewed', 'hidden-gems']) {
     ].map((platform) => ({ platform })),
     ...SEARCH_GENRE_OPTIONS.map((genre) => ({ genre })),
     ...Array.from({ length: Number(day.slice(0, 4)) - 1969 }, (_, i) => ({ year: String(1970 + i) })),
+    { developer: rows.find(g => g.developer).developer.toUpperCase() },
+    { publisher: rows.find(g => g.publisher).publisher },
+    ...rows.filter(g => g.developer && g.publisher).slice(0, 3).map(g => ({
+      developer: g.developer, publisher: g.publisher, year: g.date.slice(0, 4), minScore: '1'
+    })),
+    { fromYear: '1995', toYear: '2015', minScore: '81', platform: 'PC' },
+    { fromYear: '2010', toYear: '2010' }, { toYear: '2010' }, { fromYear: '2019' }, { minScore: '90' },
     { year: '2020', genre: 'Action', platform: 'PC' },
     { minReviews: '10000', platform: 'PC' },
   ];
@@ -108,6 +115,11 @@ for (const sort of ['highest-rated', 'most-reviewed', 'hidden-gems']) {
     const expected = rows
       .filter(
         (g) =>
+          (!scope.developer || g.developer.normalize().toLowerCase().trim() === scope.developer.normalize().toLowerCase().trim()) &&
+          (!scope.publisher || g.publisher.normalize().toLowerCase().trim() === scope.publisher.normalize().toLowerCase().trim()) &&
+          (!scope.fromYear || g.date.slice(0, 4) >= scope.fromYear) &&
+          (!scope.toYear || g.date.slice(0, 4) <= scope.toYear) &&
+          (!scope.minScore || g.verdict_score >= Number(scope.minScore)) &&
           (!scope.year || g.date.startsWith(scope.year)) &&
           (!scope.genre || [...g.genres, ...(g.tags ?? [])].includes(scope.genre)) &&
           (!scope.platform || g.platforms.some((p) => p === scope.platform || p === member)) &&
@@ -157,7 +169,7 @@ if (process.env.VG_LOCAL_D1 === '1') {
     const local = await mf.getD1Database('DB');
     for (const sql of setup) await local.prepare(sql).run();
     for (const [table, select] of [
-      ['game', "select id,slug,title,'','','',rank,'{}','{}','{}' from game"],
+      ['game', "select id,slug,title,'',developer_key,publisher_key,rank,card,'{}',facets from game"],
       ['facet', 'select kind,key,rank,game_id from facet'],
     ]) {
       const stmt = db.prepare(select);
@@ -174,6 +186,8 @@ if (process.env.VG_LOCAL_D1 === '1') {
         await insert.bind(JSON.stringify(rows.slice(i, i + 300))).run();
     }
     for (const input of [
+      'sort=highest-rated&fromYear=1995&toYear=2015&minScore=81&platform=PC',
+      'sort=highest-rated&developer=Valve+Software',
       'sort=highest-rated',
       'sort=most-reviewed&platform=PC',
       'sort=hidden-gems&genre=Action',

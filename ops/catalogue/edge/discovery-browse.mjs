@@ -1,3 +1,4 @@
+import { chartFields, chartFilters, validChartFilters, companyKey } from '../../../src/lib/utils/chart-filters.mjs';
 import { SEARCH_GENRE_OPTIONS } from '../../../src/lib/utils/search-genres.mjs';
 
 const pageSize = 25;
@@ -15,7 +16,7 @@ const monetizations = new Set(['Free', 'Paid', 'Free with IAP', 'Free with Ads',
 const cursorPattern = /^([a-f0-9]{64})\.([1-9]\d{0,15})$/;
 
 export function isDiscoveryBrowse(params) {
-  return params.has('minReviews') || params.has('mode') || params.has('after') || params.get('sort') === 'catalogue-rank' || charts.has(params.get('sort'));
+  return chartFields.some(key => params.has(key)) || params.has('minReviews') || params.has('mode') || params.has('after') || params.get('sort') === 'catalogue-rank' || charts.has(params.get('sort'));
 }
 
 export function parseDiscoveryBrowse(params) {
@@ -38,8 +39,14 @@ export function parseDiscoveryBrowse(params) {
       (platform !== 'All' && !platforms.has(platform)) || (monetization !== 'All' && !monetizations.has(monetization)) ||
       (year && !/^\d{4}$/.test(year)) || (genre && !SEARCH_GENRE_OPTIONS.includes(genre))) return null;
 
+  const advanced = chartFilters(Object.fromEntries(params));
+  if (Object.keys(advanced).length && (!chart || !validChartFilters(advanced, year))) return null;
+  const singleYear = year || (advanced.fromYear === advanced.toYear ? advanced.fromYear : undefined);
   const filters = [];
-  if (chart) filters.push(['chart',year ? chart+'-'+year : chart]);
+  const company = advanced.developer ? 'developer' : advanced.publisher ? 'publisher' : null;
+  if (chart) filters.push(['chart', company ? chart+'-'+company+'-'+companyKey(advanced[company]) :
+    singleYear ? chart+'-'+singleYear : chart]);
+  if (company && year) filters.push(['year', year]);
   // Sparse price classes are often empty. Prove absence by seeking the
   // exact posting instead of traversing years of unrelated records.
   const sparsePrice = !['All','Free','Paid'].includes(monetization);
@@ -59,13 +66,27 @@ export function parseDiscoveryBrowse(params) {
     filters.push(['platform', platform.toLowerCase(), ...(member ? [member.toLowerCase()] : [])]);
   }
   if (!sparsePrice && monetization !== 'All') filters.push(['monetization', monetization.toLowerCase()]);
-  return { kind: 'discovery', generation: cursor?.[1], rank, page, floor, mode, filters, chart };
+  return { kind: 'discovery', generation: cursor?.[1], rank, page, floor, mode, filters, chart, advanced };
 }
 
-export function discoveryBrowseQuery({ filters: [lead, ...others], rank, mode }, identitySql) {
+export function discoveryBrowseQuery({ filters: [lead, ...others], rank, mode, advanced = {} }, identitySql) {
   // Chart order and catalogue rank are separate key spaces. Resolve only
   // the bounded candidate window before probing canonical facet keys.
-  const chartFilters = lead[0] === 'chart' && others.length;
+  const predicates = [];
+  const values = [];
+  for (const [field, sql] of [
+    ['fromYear', "(base.facets->>'$.year[0]') >= ?"],
+    ['toYear', "(base.facets->>'$.year[0]') <= ?"],
+    ['minScore', "(base.card->>'$.verdict_score') >= ?"],
+  ]) if (advanced[field]) {
+    predicates.push(sql);
+    values.push(field === 'minScore' ? Number(advanced[field]) : advanced[field]);
+  }
+  if (advanced.developer && advanced.publisher) {
+    predicates.push('base.publisher_key = ?');
+    values.push(companyKey(advanced.publisher));
+  }
+  const chartFilters = lead[0] === 'chart' && (others.length || predicates.length);
   const scanSize = windowSize([lead, ...others]);
   return {
     sql: `WITH candidates AS MATERIALIZED (SELECT rank, game_id FROM facet
@@ -73,6 +94,7 @@ export function discoveryBrowseQuery({ filters: [lead, ...others], rank, mode },
               hits AS MATERIALIZED (SELECT c.rank, c.game_id FROM candidates c
                 ${chartFilters ? 'CROSS JOIN game base ON base.id=c.game_id' : ''}
                 WHERE c.rank <= coalesce((SELECT rank FROM candidates ORDER BY rank LIMIT 1 OFFSET ${scanSize - 1}), c.rank)
+                ${predicates.map(sql => 'AND ' + sql).join(' ')}
                 ${others.map(([, ...keys]) => `AND EXISTS (SELECT 1 FROM facet f
                   WHERE f.kind=? AND f.key ${keys.length === 1 ? '= ?' : 'IN (?, ?)'} AND f.rank=${chartFilters ? 'base' : 'c'}.rank)`).join(' ')}
                 ORDER BY c.rank LIMIT ${pageSize + 1})
@@ -82,7 +104,7 @@ export function discoveryBrowseQuery({ filters: [lead, ...others], rank, mode },
               CASE WHEN ? IS NOT NULL THEN (SELECT modes->>'_modeRevision' FROM browse_release WHERE slot=1) END AS modeRevision,
               json_group_array(${identitySql} ORDER BY hits.rank) AS identities
             FROM hits CROSS JOIN game g ON g.id=hits.game_id`,
-    params: [...lead, rank, ...others.flat(), mode ?? null],
+    params: [...lead, rank, ...values, ...others.flat(), mode ?? null],
   };
 }
 

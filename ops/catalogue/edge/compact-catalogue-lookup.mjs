@@ -119,13 +119,13 @@ export async function readCompactLookup(env, request, expected, grant, clock = D
   const releaseArgs = [vista.certificate, clock(), clock()];
   const release = discovery
     ? await catalogue.prepare(discoveryRelease).bind(request.mode, ...releaseArgs, request.floor,
-      request.chart ?? null, request.chart ? request.chart + '-v1' : null, request.mode, request.mode && request.mode + '-v1').first()
+      request.chart ?? null, request.chart ? request.chart + '-v2' : null, request.mode, request.mode && request.mode + '-v1').first()
     : await catalogue.prepare(`SELECT generation,certificate,expires_at ${browseRelease}`).bind(...releaseArgs).first();
   if (!digest.test(release?.generation ?? '') || release.modeRevision != null && !digest.test(release.modeRevision)) return null;
   // A continuation belongs to one ranking and one set of filters. A rank
   // from the score order has no meaning in a review-volume posting.
   const revision = request.chart
-    ? JSON.stringify([release.modeRevision ?? '', request.filters])
+    ? JSON.stringify([release.modeRevision ?? '', request.filters, request.advanced])
     : release.modeRevision;
   const lookupGeneration = revision
     ? Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',

@@ -1,3 +1,4 @@
+import { companyKey } from '../../../src/lib/utils/chart-filters.mjs';
 import { catalogueRankKeys } from './catalogue-rank-keys.mjs';
 import { hasLegacyWrongSteamBlend } from '../../../src/lib/utils/steam-identity.mjs';
 import { reviewedGameMetadata } from '../../../src/lib/utils/reviewed-game-metadata.mjs';
@@ -67,7 +68,12 @@ export function chartPostings(games, { day, previous = [] }) {
       postings.get(id).push(['chart', key, ranks[index], id]);
       const date = rows[index].reviewed_identity_release_date ?? rows[index].release_date;
       postings.get(id).push(['chart', key + '-' + date.slice(0, 4), ranks[index], id]);
-      if (index === 0) postings.get(id).push(['discovery-ready', key + '-v1', 0, id]);
+      for (const field of ['developer', 'publisher']) {
+        const value = companyKey(rows[index][field] ?? '');
+        if (value && value.length <= 120)
+          postings.get(id).push(['chart', key + '-' + field + '-' + value, ranks[index], id]);
+      }
+      if (index === 0) postings.get(id).push(['discovery-ready', key + '-v2', 0, id]);
     }
   }
   return postings;
