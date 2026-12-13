@@ -8,10 +8,22 @@ const expected = new Map([
   [14593, '367520'],
   [119133, '1245620'],
 ]);
-const ids = [...expected.keys()].join(',');
+// One candidate per review-count quantile from the closed catalogue with
+// both IDs and a pre-Dec 2025 date. Recheck the Steam pair before use.
+const stratified = new Map([
+  [129798,'2660410'],[18969,'443650'],[115848,'2005090'],[55197,'602430'],
+  [185776,'1771360'],[18357,'619390'],[6581,'251830'],[10329,'263740'],
+  [505,'22450'],[345129,'716500'],[7661,'215160'],[1889,'61700'],
+  [59573,'674520'],[204356,'1931730'],[24233,'98400'],[237573,'1805480'],
+  [8214,'200900'],[21634,'252610'],[19,'12150'],[2130,'236090'],
+  [19474,'1284410'],[117677,'1449690'],[339932,'206440'],[135243,'1426210'],
+]);
 const some = (rows, pred) => Array.isArray(rows) && rows.some(pred);
 const positive = (n) => Number.isSafeInteger(n) && n > 0;
 export async function observe(env, request = fetch, wait = pause) {
+  const discovery = env.VG_DISCOVERY_SAMPLE === 'true';
+  const sample = discovery ? stratified : expected;
+  const ids = [...sample.keys()].join(',');
   const result = { calls: 0, bytes: 0, checks: {} };
   const started = Date.now();
   const ageDays = (timestamp) => {
@@ -51,7 +63,7 @@ export async function observe(env, request = fetch, wait = pause) {
     if (typeof token.access_token !== 'string' || !token.access_token) throw Error('token');
     const query = async (name, body, limit) => {
       await wait(350);
-      const rows = await read(name, 'https://api.igdb.com/v4/' + name, {
+      const rows = await read(name === 'games' && result.checks.games ? 'upcoming' : name, 'https://api.igdb.com/v4/' + name, {
         method: 'POST',
         body,
         headers: {
@@ -70,13 +82,13 @@ export async function observe(env, request = fetch, wait = pause) {
       'games',
       'fields updated_at,game_modes,platforms,release_dates.platform,release_dates.date,involved_companies.company,involved_companies.developer,involved_companies.publisher,cover,artworks,external_games.uid,external_games.external_game_source.name; where id = (' +
         ids +
-        '); limit 3;',
-      3,
+        '); limit ' + sample.size + ';',
+      sample.size,
     );
-    if (new Set(games.map((g) => g.id)).size !== games.length || games.some((g) => !expected.has(g.id)))
+    if (new Set(games.map((g) => g.id)).size !== games.length || games.some((g) => !sample.has(g.id)))
       throw Error('identity');
     const exact = games.filter((g) =>
-      some(g.external_games, (e) => e.external_game_source?.name === 'Steam' && e.uid === expected.get(g.id)),
+      some(g.external_games, (e) => e.external_game_source?.name === 'Steam' && e.uid === sample.get(g.id)),
     );
     result.exact = exact.length;
     result.metadataAgeDays = ages(exact);
@@ -102,8 +114,8 @@ export async function observe(env, request = fetch, wait = pause) {
     const predicate = ' where game_id = (' + [...allowed].join(',') + ');';
     const times = await query(
       'game_time_to_beats',
-      'fields game_id,hastily,normally,completely,count,updated_at;' + predicate + ' limit 3;',
-      3,
+      'fields game_id,hastily,normally,completely,count,updated_at;' + predicate + ' limit ' + sample.size + ';',
+      sample.size,
     );
     if (
       times.some((t) => !allowed.has(t.game_id)) ||
@@ -118,12 +130,32 @@ export async function observe(env, request = fetch, wait = pause) {
     );
     result.timeAgeDays = ages(times);
     result.timeWithFiveSubmissions = times.filter(t => positive(t.hastily) && positive(t.count) && t.count >= 5).length;
+    let signalPredicate = predicate;
+    const now = Math.floor(Date.now() / 1000);
+    if (discovery) {
+      const upcoming = await query('games',
+        'fields first_release_date,game_type.type,game_status.status,external_games.uid,external_games.external_game_source.name;' +
+        ' where first_release_date > ' + now + ' & first_release_date < ' + (now + 31536000) +
+        ' & external_games != null; sort hypes desc; limit 30;', 30);
+      const pairs = upcoming.flatMap(g => {
+        const apps = new Set((g.external_games ?? []).filter(e => e.external_game_source?.name === 'Steam' &&
+          /^[1-9][0-9]{0,9}$/.test(e.uid)).map(e => e.uid));
+        return positive(g.id) && /^main game$/i.test(g.game_type?.type) && positive(g.first_release_date) &&
+          g.first_release_date > now && g.first_release_date < now + 31536000 &&
+          (g.game_status == null || /^(announced|unreleased|upcoming|in development|alpha|beta)$/i.test(g.game_status?.status)) && apps.size === 1 ? [{id:g.id, app:[...apps][0]}] : [];
+      });
+      const future = pairs.filter(p => pairs.filter(q => q.id === p.id || q.app === p.app).length === 1).slice(0, 6);
+      result.upcoming = { candidates:upcoming.length, uniqueSteam:future.length };
+      allowed.clear();
+      for (const game of future) allowed.add(game.id);
+      if (!allowed.size) throw Error('cohort');
+      signalPredicate = ' where game_id = (' + [...allowed].join(',') + ');';
+    }
     const signals = await query(
       'popularity_primitives',
-      'fields game_id,popularity_type,value,calculated_at;' + predicate + ' limit 60;',
+      'fields game_id,popularity_type,value,calculated_at;' + signalPredicate + ' limit 60;',
       60,
     );
-    const now = Math.floor(Date.now() / 1000);
     if (signals.some((t) => !allowed.has(t.game_id))) throw Error('signals');
     result.signals = result.types.map((type) => {
       const valid = signals.filter(
@@ -138,6 +170,7 @@ export async function observe(env, request = fetch, wait = pause) {
       return {
         type,
         observed: unique(valid),
+        ...(discovery && { positive48h: unique(valid.filter(t => t.value > 0 && now - t.calculated_at <= 172800)) }),
         within48h: unique(valid.filter((t) => now - t.calculated_at <= 172800)),
       };
     });
@@ -145,6 +178,7 @@ export async function observe(env, request = fetch, wait = pause) {
   } catch {
     result.igdb = false;
   }
+  if (discovery) return { ...result, elapsedMs:Date.now() - started };
   try {
     if (!env.RAWG_API_KEY) throw Error('credentials');
     const r = await read(
@@ -171,5 +205,5 @@ export async function observe(env, request = fetch, wait = pause) {
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const result = await observe(process.env);
   console.log(JSON.stringify(result));
-  if (!result.igdb || !result.rawg) process.exitCode = 1;
+  if (!result.igdb || (process.env.VG_DISCOVERY_SAMPLE !== 'true' && !result.rawg)) process.exitCode = 1;
 }
