@@ -104,6 +104,7 @@ for (const sort of ['highest-rated', 'most-reviewed', 'hidden-gems']) {
     { fromYear: '1995', toYear: '2015', minScore: '81', platform: 'PC' },
     { fromYear: '2010', toYear: '2010' }, { toYear: '2010' }, { fromYear: '2019' }, { minScore: '90' },
     { year: '2020', genre: 'Action', platform: 'PC' },
+    { monetization: 'Free' }, { monetization: 'Unknown' },
     { minReviews: '10000', platform: 'PC' },
   ];
   for (const scope of scopes) {
@@ -115,6 +116,7 @@ for (const sort of ['highest-rated', 'most-reviewed', 'hidden-gems']) {
     const expected = rows
       .filter(
         (g) =>
+          (!scope.monetization || g.monetization === scope.monetization) &&
           (!scope.developer || g.developer.normalize().toLowerCase().trim() === scope.developer.normalize().toLowerCase().trim()) &&
           (!scope.publisher || g.publisher.normalize().toLowerCase().trim() === scope.publisher.normalize().toLowerCase().trim()) &&
           (!scope.fromYear || g.date.slice(0, 4) >= scope.fromYear) &&

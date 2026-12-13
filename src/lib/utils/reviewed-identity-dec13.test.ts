@@ -1,6 +1,13 @@
 import { expect, it } from 'vitest';
 import { isReviewedIgdbMismatch } from './reviewed-igdb-identity.mjs';
-import { reviewedGameMetadata as reviewedIgdbMetadata } from './reviewed-game-metadata.mjs';
+import { reviewedDelistedOffers, reviewedGameMetadata as reviewedIgdbMetadata } from './reviewed-game-metadata.mjs';
+
+it.each(reviewedDelistedOffers)('quarantines only the conflicting free offer for $slug', ({id,slug,app}) => {
+  const row = {id,slug,steam_app_id:app,monetization:'Free',is_free:false};
+  expect(reviewedIgdbMetadata(row).monetization).toBe('Unknown');
+  for (const change of [{id:'other'}, {slug:'edition'}, {steam_app_id:1}, {is_free:true}, {monetization:'Paid'}])
+    expect(reviewedIgdbMetadata({...row,...change}).monetization).toBeUndefined();
+});
 
 it.each([
   [

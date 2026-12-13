@@ -86,7 +86,7 @@ for (const g of rows) {
   if (multipleIgdb) fields.push('sharedIgdb');
   if (wrongIgdb) fields.push('rejectedIgdb');
   if (g.monetization === 'Free' && g.is_free === false)
-    fields.push(m.monetization ? 'projectedPriceCorrection' : 'priceConflict');
+    fields.push(m.monetization === 'Unknown' ? 'delistedPriceUnknown' : m.monetization ? 'projectedPriceCorrection' : 'priceConflict');
   if (/\b(?:deluxe|ultimate|complete edition|definitive edition|remaster(?:ed)?)\b/i.test(g.title))
     fields.push('edition');
   if (
