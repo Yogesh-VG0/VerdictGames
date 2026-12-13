@@ -14,7 +14,8 @@ import { bindCurrentPublicDocuments } from "./build-current-public-documents.mjs
 import { createScopedRenewalCloudflare } from "./renew-scoped-publication.mjs";
 import { servingCutoverBinding, verifyServingSourceReconciliation } from "./serving-catalogue-cutover.mjs";
 import { stageHostedGeneration } from "./stage-hosted-generation.mjs";
-import { deriveSteamRecoveryInput, verifySteamPublicationIncumbent, verifySteamRecoveryPair } from "./steam-score-publication.mjs";
+import { deriveSteamRecoveryInput, expiredSteamUploadPredecessor, verifySteamPublicationIncumbent,
+  verifySteamRecoveryPair } from "./steam-score-publication.mjs";
 
 const sha256 = bytes => createHash("sha256").update(bytes).digest("hex");
 
@@ -137,6 +138,24 @@ export async function prepareAndStageHostedGeneration(input, { config, cloud, co
   }
   const deadline = Math.min(until, now + 240_000);
   let expectedLatest = input.expectedLatest ?? trustedLatest?.workerVersion;
+  if (input.expiredSteamPair !== undefined) {
+    assert.ok(candidate.servingRollback && !candidate.servingRollback.release.workerVersion &&
+      typeof openPrior === "function", "Steam pin handoff requires a new serving rollback and protected signing context");
+    const prior = openPrior(input.expiredSteamPair.successor ?? {}).candidate;
+    const recovery = openPrior(input.expiredSteamPair.recovery ?? {}).candidate;
+    trustedLatest = expiredSteamUploadPredecessor(prior, recovery, active, now);
+    await verifySteamPublicationIncumbent(cloud, control, active);
+    const queue = await control.prepare(`SELECT q.body->>'$.successor.workerVersion' AS target,
+      h.accepted_utc AS accepted FROM hosted_publication_candidate q
+      LEFT JOIN hosted_publication_transition h ON h.predecessor=q.body->>'$.active.workerVersion'
+        AND h.candidate_sha256=q.candidate_sha256 AND h.target=q.body->>'$.successor.workerVersion'
+      WHERE q.slot=1`, 16).bind().first();
+    assert.ok(queue?.target === active.workerVersion && queue.accepted,
+      "An unaccepted candidate still owns the protected queue");
+    assert.ok(expectedLatest === undefined || expectedLatest === trustedLatest.workerVersion,
+      "The requested upload pin differs from the expired Steam pair");
+    expectedLatest = trustedLatest.workerVersion;
+  }
   if (candidate.servingRollback) {
     const draft = input.servingRollback;
     const { release } = draft;
@@ -148,7 +167,7 @@ export async function prepareAndStageHostedGeneration(input, { config, cloud, co
       assert.equal(draft.hashes?.["sitemap-catalogue.xml"], active.sitemapSha256, "Serving rollback sitemap changed");
       const staged = await stageHostedGeneration({ config, cloud, writeToken, active, release, servingRollback: true,
         directory: draft.directory, hashes: draft.hashes, bundle: readFileSync(draft.bundle), bundleSha256: draft.bundleSha256,
-        expectedLatest, deadline, clock });
+        expectedLatest, trustedLatest, deadline, clock });
       trustedLatest = staged.successor;
       candidate.servingRollback = { manifest: draft.manifest, release: trustedLatest };
     }

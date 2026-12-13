@@ -77,6 +77,15 @@ export function verifySteamRecoveryPair(successor, recovery) {
   'Steam recovery changed the corrected D1 projection receipt');
 }
 
+export function expiredSteamUploadPredecessor(successor, recovery, active, now) {
+  verifySteamRecoveryPair(successor, recovery);
+  assert.ok(Number.isSafeInteger(now) && Number.isSafeInteger(successor.until) &&
+    Number.isSafeInteger(recovery.until) && now >= Math.max(successor.until, recovery.until),
+  'The Steam package still owns its approved upload window');
+  assert.deepEqual(successor.active, active, 'The expired Steam package belongs to a different incumbent');
+  return recovery.successor;
+}
+
 /** Derive the exact recovery plan from an authenticated staged successor. */
 export function deriveSteamRecoveryInput(input, successor) {
   const stage = successor.plan?.manifest;

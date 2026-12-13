@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { expiredSteamUploadPredecessor } from '../ops/catalogue/publication/steam-score-publication.mjs';
 import { rebindSteamPublicationPair } from '../ops/catalogue/publication/steam-score-publication.mjs';
 import { localSteamBridgeFetch, steamMetadataBudget } from "./run-reviewed-steam-score-correction.mjs";
 import { createHash } from 'node:crypto';
@@ -98,6 +99,12 @@ test('apply requires independently signed recovery evidence and both exact publi
   };
   const successor = packet('successor', active, next);
   const recovery = packet('recovery', successor.successor, fallback);
+  assert.throws(() => expiredSteamUploadPredecessor(successor, recovery, active, now), /still owns/);
+  assert.deepEqual(expiredSteamUploadPredecessor(successor, recovery, active, recovery.until), recovery.successor);
+  assert.throws(() => expiredSteamUploadPredecessor(successor, recovery, { ...active, epoch: 2 }, recovery.until),
+    /different incumbent/);
+  assert.throws(() => expiredSteamUploadPredecessor(successor, { ...recovery, active }, active, recovery.until),
+    /predecessor changed/);
   const window = { routingVersion: 'dpl_replacement', from: now + 60_000, until: now + 900_000 };
   const [rebound, reboundRecovery] = rebindSteamPublicationPair(successor, recovery, window);
   assert.equal(rebound.from, window.from);

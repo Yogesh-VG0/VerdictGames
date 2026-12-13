@@ -134,3 +134,19 @@ test("a signed serving rollback stages the incumbent assets as a distinct immuta
   assert.equal(staged.successor.workerVersion, successor);
   assert.equal(await options.cloud.readDeployment(), original);
 });
+
+test("a reviewed inactive upload can pass its pin to serving rollback while production stays pinned", async t => {
+  const { options, requests } = fixture(t);
+  const priorUpload = (await stageHostedGeneration(options)).successor;
+  const active = { ...options.active, assetSha256: priorUpload.assetSha256, sitemapSha256: priorUpload.sitemapSha256,
+    projectionSha256: "a".repeat(64), routingVersion: "dpl_fixture", epoch: 2 };
+  const rollback = { ...active, generation: "e".repeat(64), expiresAt: options.release.expiresAt };
+  const handoff = { ...options, active, release: rollback, servingRollback: true, expectedLatest: priorUpload.workerVersion };
+  await assert.rejects(stageHostedGeneration(handoff), /does not carry the accepted catalogue/);
+  await assert.rejects(stageHostedGeneration({ ...handoff, trustedLatest: { ...priorUpload, assetSha256: "7".repeat(64) } }),
+    /bindings differ/);
+  assert.equal(requests.length, 3);
+  const staged = await stageHostedGeneration({ ...handoff, trustedLatest: priorUpload });
+  assert.equal(staged.successor.workerVersion, recovery);
+  assert.equal(await options.cloud.readDeployment(), original);
+});
