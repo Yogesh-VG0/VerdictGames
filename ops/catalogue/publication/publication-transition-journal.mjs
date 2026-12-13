@@ -44,9 +44,11 @@ export function transitionJournal(db, hold, clock) {
       FROM hosted_publication_transition h WHERE h.predecessor=?`, previous).first();
   }
   function event(previous, claimedAt, name, proof = null) {
+    const conflicting = name === 'activation-intent' ? 'rollback-intent' : name === 'rollback-intent' ? 'activation-intent' : null;
     return stmt(`INSERT INTO ${eventTable}(predecessor,claim_utc,target,candidate_sha256,event,observed_utc,proof)
       SELECT h.predecessor,h.claim_utc,h.target,h.candidate_sha256,?,?,? FROM hosted_publication_transition h
       WHERE h.predecessor=? AND h.claim_utc=? AND h.accepted_utc IS NULL AND NOT ${events('recovered')}
+        ${conflicting ? 'AND NOT ' + events(conflicting) : ''}
       ON CONFLICT(predecessor,claim_utc,event) DO NOTHING RETURNING event`, name, iso(), proof, previous, claimedAt);
   }
   async function permit(batchSha256, writes) {
@@ -78,9 +80,9 @@ export function transitionJournal(db, hold, clock) {
       assert.equal((await event(previous, budget.claimAt, operation).first())?.event, operation,
         'Exact claim changed before recording deployment intent');
     },
-    async reserveRollback(previous, claim) {
-      const key = publicationJournalWriteKey({ purpose: 'publication-interrupted-rollback', previous, claimAt: claim.claim_utc }, clock());
-      const budget = await permit(key, 1);
+    async reserveRollback(previous, claim, writes = 1) {
+      const key = publicationJournalWriteKey({ purpose: 'publication-interrupted-rollback', previous, claimAt: claim.claim_utc, writes }, clock());
+      const budget = await permit(key, writes);
       assert.ok(budget, 'Interrupted publication rollback is outside its write budget');
       return { ...budget, claimAt: claim.claim_utc };
     },

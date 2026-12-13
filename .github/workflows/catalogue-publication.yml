@@ -11,6 +11,10 @@ on:
         description: Already claimed UTC slot for isolated serving-table staging
         type: string
         default: ''
+      serving_activation:
+        description: Exact serving plan returned by the protected staging job
+        type: string
+        default: ''
       renewal_slot:
         description: Limit an owned slot with failed maintenance to protected renewal
         type: string
@@ -19,6 +23,10 @@ on:
         description: Successful trusted hosted discovery slot
         type: boolean
         default: false
+    outputs:
+      serving_plan:
+        description: Durable verified serving plan digest
+        value: ${{ jobs.publish.outputs.serving_plan }}
   workflow_dispatch:
     inputs:
       mode:
@@ -53,6 +61,9 @@ jobs:
       ((inputs.player_slot != '' && vars.CATALOGUE_EDGE_PLAYER_WRITER == 'true') ||
        (inputs.player_slot == '' && (vars.CATALOGUE_PUBLISHER_ENABLED == 'true' ||
        (inputs.serving_slot != '' && vars.CATALOGUE_AUTOMATIC_SERVING_STAGE != '' && vars.CATALOGUE_REVIEWED_STEAM_CORRECTION_ENABLED != 'true') ||
+       (inputs.serving_activation != '' && vars.CATALOGUE_SERVING_ACTIVATION_INTENT != '' &&
+        vars.CATALOGUE_REVIEWED_STEAM_CORRECTION_ENABLED != 'true' && github.workflow == 'Scheduled maintenance' &&
+        github.event.inputs.mode == 'external_cron' && github.actor_id == vars.CATALOGUE_EXTERNAL_CRON_ACTOR_ID) ||
        (github.actor_id == '175027490' &&
         (github.event.inputs.mode == 'verify' || github.event.inputs.mode == 'verify-config' || github.event.inputs.mode == 'verify-staged' ||
          github.event.inputs.mode == 'verify-provider-evidence' || github.event.inputs.mode == 'verify-renewal-intent' ||
@@ -65,8 +76,10 @@ jobs:
        (github.workflow == 'Scheduled maintenance' && github.event.inputs.mode == 'external_cron' &&
         github.actor_id == vars.CATALOGUE_EXTERNAL_CRON_ACTOR_ID))
     runs-on: ubuntu-latest
-    timeout-minutes: 8
+    timeout-minutes: ${{ inputs.serving_slot != '' && 13 || 8 }}
     environment: catalogue-publication
+    outputs:
+      serving_plan: ${{ steps.publisher.outputs.serving_plan }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -80,6 +93,7 @@ jobs:
       - run: npm ci --ignore-scripts
         if: github.event.inputs.mode == 'verify-discovery' || github.event.inputs.mode == 'prepare-discovery' || github.event.inputs.portrait_slug || github.event.inputs.presentation_slug || (inputs.discovery_slot && vars.CATALOGUE_HOSTED_DISCOVERY_WRITES == 'true') || (vars.CATALOGUE_HOSTED_METADATA_UPDATES == 'true' && inputs.player_slot == '' && (github.event.inputs.mode == 'external_cron' || github.event.inputs.mode == 'verify-static-provider'))
       - name: Verify or publish the signed catalogue generation
+        id: publisher
         env:
           CATALOGUE_PUBLISHER_MODE: >-
             ${{ inputs.serving_slot != '' && 'stage-serving-catalogue' ||
@@ -92,6 +106,8 @@ jobs:
           CATALOGUE_EDGE_PLAYER_FENCE: ${{ inputs.player_slot != '' && secrets.CATALOGUE_EDGE_PLAYER_FENCE || '' }}
           CATALOGUE_PUBLISHER_STAGED_RELEASE: ${{ inputs.serving_slot != '' && vars.CATALOGUE_AUTOMATIC_SERVING_STAGE || github.event.inputs.staged_release }}
           CATALOGUE_SERVING_STAGE_SLOT: ${{ inputs.serving_slot }}
+          CATALOGUE_SERVING_ACTIVATION_PLAN: ${{ inputs.serving_activation }}
+          CATALOGUE_SERVING_ACTIVATION_INTENT: ${{ (inputs.serving_activation != '' || inputs.serving_slot != '') && vars.CATALOGUE_SERVING_ACTIVATION_INTENT || '' }}
           CATALOGUE_SCOPED_WITHDRAWAL_BODY: ${{ github.actor_id == '175027490' && github.event.inputs.mode == 'queue-scoped-withdrawal' && secrets.CATALOGUE_SCOPED_WITHDRAWAL_BODY || '' }}
           CATALOGUE_PUBLISHER_PORTRAIT_SLUG: ${{ github.event.inputs.portrait_slug }}
           CATALOGUE_PUBLISHER_PRESENTATION_SLUG: ${{ github.event.inputs.presentation_slug }}

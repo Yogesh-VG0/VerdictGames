@@ -5,6 +5,7 @@ const sha256 = /^[a-f0-9]{64}$/;
 export const publicationDailyWriteCap = 95_000;
 const dayHoldProbeLimit = 4097;
 export const publicationWriteHoldReadLimit = dayHoldProbeLimit + 63;
+export const publicationWriteSettlementReadLimit = 8;
 const dayHoldSlice = `SELECT held_rows FROM publication_write_hold WHERE utc_day=? LIMIT ${dayHoldProbeLimit}`;
 export const publicationHeldRows = `SELECT COALESCE(SUM(held_rows),0) AS n FROM (${dayHoldSlice})
   HAVING COUNT(*) < ${dayHoldProbeLimit}`;
@@ -25,7 +26,7 @@ const reserve = `INSERT INTO publication_write_hold (utc_day,batch_sha256,held_r
   ON CONFLICT(utc_day,batch_sha256) DO NOTHING
   RETURNING held_rows`;
 
-export function createPublicationWriteBudget(db, readAccountUsage, { protectedWrites = 0, clock = Date.now } = {}) {
+export function createPublicationWriteBudget(db, readAccountUsage, { protectedWrites = 0, settleMeasured = false, clock = Date.now } = {}) {
   if (!Number.isSafeInteger(protectedWrites) || protectedWrites < 0 || protectedWrites >= publicationDailyWriteCap) {
     throw new RangeError("Invalid protected catalogue write reserve");
   }
@@ -46,6 +47,24 @@ export function createPublicationWriteBudget(db, readAccountUsage, { protectedWr
     const held = writes + 1;
     const row = await db.prepare(reserve, publicationWriteHoldReadLimit).bind(utcDay, batchSha256, held, usage.rowsWritten, protectedWrites,
       held, utcDay, publicationDailyWriteCap).first();
-    return row?.held_rows === held ? { utcDay, rows: writes, batchSha256, deadline: midnight - maxAgeMs } : null;
+    if (row?.held_rows !== held) return null;
+    const permit = { utcDay, rows: writes, batchSha256, deadline: midnight - maxAgeMs };
+    if (!settleMeasured) return permit;
+    let settlement;
+    return { ...permit, settle(actual) {
+      if (settlement) return settlement;
+      settlement = (async () => {
+        // The initial insert and the settlement write both remain charged.
+        // The unused reservation must already cover this additional write.
+        if (!Number.isSafeInteger(actual) || actual < 1 || actual >= writes - 1 || clock() >= permit.deadline) return 0;
+        const charged = actual + 2;
+        const updated = await db.prepare(`UPDATE publication_write_hold SET held_rows=?
+          WHERE utc_day=? AND batch_sha256=? AND held_rows=? RETURNING held_rows`,
+        publicationWriteSettlementReadLimit).bind(charged, utcDay, batchSha256, held).first();
+        return updated?.held_rows === charged ? held - charged : 0;
+      })();
+      return settlement;
+    } };
+
   };
 }

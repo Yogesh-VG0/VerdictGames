@@ -12,6 +12,7 @@ import { createPublicationWriteBudget } from "./publication-write-budget.mjs";
 import { migrationDigest } from "./reconcile-current-data.mjs";
 import { bindCurrentPublicDocuments } from "./build-current-public-documents.mjs";
 import { createScopedRenewalCloudflare } from "./renew-scoped-publication.mjs";
+import { servingCutoverBinding } from "./serving-catalogue-cutover.mjs";
 import { stageHostedGeneration } from "./stage-hosted-generation.mjs";
 import { deriveSteamRecoveryInput, verifySteamPublicationIncumbent, verifySteamRecoveryPair } from "./steam-score-publication.mjs";
 
@@ -53,7 +54,7 @@ export async function prepareHostedPublicationArtifacts({ kind = "generation", r
 }
 
 export async function prepareHostedGenerationCandidate({ plan, active, worker, window, source, routes, directory,
-  state, hashes, settings, d1Receipt, canaries, distribution, withdrawal, replacement }) {
+  state, hashes, settings, d1Receipt, canaries, distribution, withdrawal, replacement, servingRollback }) {
   const manifest = plan?.manifest;
   assert.ok(manifest && plan.generation === migrationDigest(manifest) && plan.manifestSha256 === plan.generation &&
     plan.expectedActive === (replacement?.ledgerGeneration ?? active.generation) && plan.generation !== active.generation &&
@@ -88,11 +89,16 @@ export async function prepareHostedGenerationCandidate({ plan, active, worker, w
   if (plan.upload?.some(path => /^(?:game|developers)\/[^/]+\.html$/.test(path))) {
     assert.ok(Object.keys(changedDocuments).length > 0, "Select at least one changed public document for byte verification");
   }
-  return { kind: "generation", plan, active, successor, source, from: window.from, until: window.until,
+  const candidate = { kind: "generation", plan, active, successor, source, from: window.from, until: window.until,
     denied: state.denied, canaries: { ...canaries, ...(Object.keys(changedDocuments).length && { changedDocuments }) },
     ...(withdrawal && { withdrawal }),
     ...(replacement && { replacement }),
-    ...(distribution && { distribution }) };
+    ...(distribution && { distribution }),
+    ...(servingRollback && { servingRollback }) };
+  const serving = servingCutoverBinding(candidate);
+  if (serving) assert.ok(d1Receipt.servingPlanSha256 === serving.plan && /^[1-9]\d{0,19}$/.test(d1Receipt.before ?? ""),
+    "The signed serving generation lacks the verified completion receipt");
+  return candidate;
 }
 
 export async function prepareAndStageHostedGeneration(input, { config, cloud, control, writeToken, openPrior, clock = Date.now }) {
