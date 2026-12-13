@@ -3,11 +3,11 @@ import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
 import { projectCurrentPublicGame } from "../database/public-catalogue-projection.mjs";
 import { migrationDigest } from "./reconcile-current-data.mjs";
-import { installServingCatalogueStage, prepareServingCatalogue, readServingCatalogueCompletion, runServingCatalogueStaging, sealServingCatalogueCompletion, servingCatalogueSwap,
+import { validateServingChartDay, servingVerificationReadLimit, installServingCatalogueStage, prepareServingCatalogue, readServingCatalogueCompletion, runServingCatalogueStaging, sealServingCatalogueCompletion, servingCatalogueSwap,
   stageServingCatalogueBatch, verifyServingCatalogueStage } from "./prepare-serving-catalogue.mjs";
 import { planFullCatalogueStage } from "./stage-full-catalogue.mjs";
 
-function fixture(count) {
+function fixture(count, ranked = false) {
   const games = Array.from({ length: count }, (_, index) => {
     const suffix = String(index).padStart(12, "0");
     return projectCurrentPublicGame({
@@ -20,6 +20,9 @@ function fixture(count) {
       tags: [],
       platforms: ["PC"],
       is_adult: false,
+      ...(ranked && { explore_primary_safe: true, cover_image: 'https://example.org/poster.jpg',
+        review_count: 500, verdict_score: 90, release_date: '2020-01-01', release_status: 'released',
+        is_provisional: false }),
     });
   });
   const players = [{ game_id: games[1].id, player_count: 0, recorded_at: "2026-12-11T00:00:00Z" }];
@@ -49,7 +52,23 @@ test("serving preparation matches the sealed projection, including a zero observ
   assert.throws(() => prepareServingCatalogue(changed, stage.receipt.stage), /batch digest differs/);
 });
 
-test("serving batches resume without replacing live player rows and the FTS swap can roll back", async () => {
+test("chart days require discovery, full rankings and separate approval even for unchanged membership", () => {
+  for (const day of [null, '', '2026-02-29', '2027-01-01'])
+    assert.throws(() => validateServingChartDay(day, true, '2026-12-14'), /Chart day/);
+  const short = fixture(249, true).stage;
+  assert.throws(() => prepareServingCatalogue(short, short.receipt.stage, undefined, '2020-01-02'), /Chart day/);
+  assert.throws(() => prepareServingCatalogue(short, short.receipt.stage, new Map(), '2020-01-02'), /verdict-250/);
+  const { stage } = fixture(250, true);
+  const plan = day => prepareServingCatalogue(stage, stage.receipt.stage, new Map(), day);
+  const first = plan('2020-01-02');
+  const second = plan('2020-01-03');
+  assert.deepEqual(first.batchesSha256, second.batchesSha256);
+  assert.notEqual(first.servingPlanSha256, second.servingPlanSha256);
+  assert.equal(plan('2020-01-02').servingPlanSha256, first.servingPlanSha256);
+  assert.ok(servingVerificationReadLimit(first) < servingVerificationReadLimit({ ...first, chartDay: undefined }));
+});
+
+for (const ranked of [false, true]) test("serving batches resume, verify and roll back with charts " + ranked, async () => {
   using sqlite = new DatabaseSync(":memory:");
   sqlite.exec(`CREATE TABLE game(id TEXT PRIMARY KEY);
     CREATE TABLE facet(game_id TEXT REFERENCES game(id));
@@ -61,8 +80,10 @@ test("serving batches resume without replacing live player rows and the FTS swap
     INSERT INTO facet VALUES ('old');
     INSERT INTO search_text VALUES ('incumbent');
     INSERT INTO hosted_player_latest VALUES ('known',403);`);
-  const { stage } = fixture(7);
-  const plan = prepareServingCatalogue(stage, stage.receipt.stage);
+  const count = ranked ? 250 : 7;
+  const { stage } = fixture(count, ranked);
+  const plan = ranked ? prepareServingCatalogue(stage, stage.receipt.stage, new Map(), '2020-01-02')
+    : prepareServingCatalogue(stage, stage.receipt.stage);
   let loseReply = false;
   const db = {
     prepare(sql) {
@@ -103,6 +124,11 @@ test("serving batches resume without replacing live player rows and the FTS swap
   }
   assert.equal((await runServingCatalogueStaging(db, plan, rejectHold, { verify: false })).outcome,
     "serving-stage-awaits-full-read-budget");
+  if (ranked) {
+    sqlite.exec("INSERT INTO next_catalogue_facet SELECT 'zz-extra','',1,game_id FROM next_catalogue_facet LIMIT 1");
+    await assert.rejects(verifyServingCatalogueStage(db, plan), /facet count changed/);
+    sqlite.exec("DELETE FROM next_catalogue_facet WHERE kind='zz-extra'");
+  }
   const verified = await verifyServingCatalogueStage(db, plan);
   assert.equal(verified.projectionDigest, plan.d1Receipt.projectionDigest);
   assert.equal((await runServingCatalogueStaging(db, plan, rejectHold, { remainingReads: () => 100 })).outcome,
@@ -127,8 +153,8 @@ test("serving batches resume without replacing live player rows and the FTS swap
   sqlite.exec("ROLLBACK");
   assert.equal(sqlite.prepare("SELECT id FROM game").get().id, "old");
   await db.batch(servingCatalogueSwap("activate").map(sql => db.prepare(sql).bind()));
-  assert.equal(sqlite.prepare("SELECT count(*) AS count FROM game").get().count, 7);
-  assert.equal(sqlite.prepare("SELECT count(*) AS count FROM search_text WHERE search_text MATCH 'sealed'").get().count, 7);
+  assert.equal(sqlite.prepare("SELECT count(*) AS count FROM game").get().count, count);
+  assert.equal(sqlite.prepare("SELECT count(*) AS count FROM search_text WHERE search_text MATCH 'sealed'").get().count, count);
   assert.equal(sqlite.prepare("SELECT player_count FROM hosted_player_latest").get().player_count, 403);
   await db.batch(servingCatalogueSwap("rollback").map(sql => db.prepare(sql).bind()));
   assert.equal(sqlite.prepare("SELECT count(*) AS count FROM search_text WHERE search_text MATCH 'incumbent'").get().count, 1);

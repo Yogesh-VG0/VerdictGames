@@ -33,7 +33,7 @@ import { fullCatalogueStageSchema, installFullCatalogueStage, planFullCatalogueS
   readFullCatalogueStage } from "./stage-full-catalogue.mjs";
 import { archiveServingSuspension, matchesServingSuspension, readServingCutoverState, reserveServingCutover,
   servingCutoverBinding, suspendServingCertificate, switchServingCutover, verifyServingCutoverReceipt } from "./serving-catalogue-cutover.mjs";
-import { installServingCatalogueStage, maxServingBatchesPerSlot, prepareServingCatalogue,
+import { installServingCatalogueStage, maxServingBatchesPerSlot, prepareServingCatalogue, validateServingChartDay,
   readServingCatalogueCompletion, runServingCatalogueStaging, sealServingCatalogueCompletion,
   servingCompletionReadLimit, servingPassReadLimit } from "./prepare-serving-catalogue.mjs";
 import { installWithdrawalVisibility } from "./install-withdrawal-visibility.mjs";
@@ -185,6 +185,10 @@ async function run(env, allowPreparation = true, readBudget) {
       assert.equal(input.discoveryFacets, true, 'Discovery facets require explicit activation in a new serving plan');
       fields.push('discoveryFacets');
     }
+    if (Object.hasOwn(input, 'chartDay')) {
+      validateServingChartDay(input.chartDay, input.discoveryFacets === true);
+      fields.push('chartDay');
+    }
     assert.deepEqual(Object.keys(input).sort(), fields.sort());
     assert.ok([input.plan, input.stage].every(value => /^[a-f0-9]{64}$/.test(value ?? '')));
     if (automatic) {
@@ -234,7 +238,7 @@ async function run(env, allowPreparation = true, readBudget) {
     const d1Receipt = { before: receipt.before, projectionDigest: receipt.projectionSha256,
       visibleIdentitySha256: receipt.visibleIdentitySha256 };
     const plan = prepareServingCatalogue(planFullCatalogueStage({ source, projection, d1Receipt }), input.stage,
-      input.discoveryFacets ? new Map() : undefined);
+      input.discoveryFacets ? new Map() : undefined, input.chartDay);
     assert.equal(plan.servingPlanSha256, input.plan, 'Hosted serving plan differs from the exact dispatch approval');
     if (mode === 'verify-serving-plan') return { outcome: 'serving-plan-verified', plan: input.plan,
       batches: plan.batches.length, counts: plan.counts,

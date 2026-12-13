@@ -83,9 +83,18 @@ export function openServingCatalogueStage({ receipt, batches }) {
   return { projection, d1Receipt };
 }
 
+// Only a separately approved discovery generation may carry a chart day.
+// Never derive membership from the clock on a later staging pass.
+export function validateServingChartDay(day, discovery, today = new Date().toISOString().slice(0, 10)) {
+  assert.ok(discovery && typeof day === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(day) &&
+    Number.isFinite(Date.parse(day)) && new Date(day).toISOString().slice(0, 10) === day && day <= today,
+    'Chart day requires discovery facets and a real, nonfuture UTC date');
+}
+
 /** Produce deterministic, byte-bounded serving-table batches without touching the incumbent or player overlays. */
 export function prepareServingCatalogue(stage, expectedStage, discoveryEvidence, chartDay) {
   assert.equal(stage.receipt.stage, expectedStage, "Serving preparation requires the independently verified stage ID");
+  if (chartDay !== undefined) validateServingChartDay(chartDay, discoveryEvidence instanceof Map);
   const { projection, d1Receipt } = openServingCatalogueStage(stage);
   const observations = new Map(projection.games.map(row => [row.id, []]));
   for (const { game_id, recorded_at, player_count } of projection.players) {
@@ -118,7 +127,14 @@ export function prepareServingCatalogue(stage, expectedStage, discoveryEvidence,
   for (const row of search.source) add("search_source", row);
   for (const row of search.texts) add("search_text", row);
   if (batch.length) batches.push(batch);
-  const descriptor = { stage: expectedStage, d1Receipt, counts, batchesSha256: batches.map(migrationDigest) };
+  if (chartDay) {
+    const ready = new Set();
+    for (const chunk of batches) for (const [table, fields] of chunk)
+      if (table === 'facet' && fields[0] === 'discovery-ready') ready.add(fields[1]);
+    for (const chart of ['highest-rated', 'most-reviewed', 'hidden-gems', 'verdict-250'])
+      assert.ok(ready.has(chart + '-v2'), 'Incomplete ranking projection: ' + chart);
+  }
+  const descriptor = { stage: expectedStage, d1Receipt, counts, ...(chartDay && { chartDay }), batchesSha256: batches.map(migrationDigest) };
   return { ...descriptor, servingPlanSha256: migrationDigest(descriptor), batches };
 }
 
@@ -237,8 +253,11 @@ function countReadLimit(table, count) {
   return table === "search_text" ? 22_000 : count + 4;
 }
 
-function servingVerificationReadLimit(plan) {
-  const inventories = tables.reduce((sum, table) => sum + countReadLimit(table, plan.counts[table]), 0);
+// A chart generation has many more facets. Verify cardinality in the same
+// ordered pass that validates every facet digest, including an end sentinel.
+const inlineFacetCount = (plan, table) => Boolean(plan.chartDay) && table === 'facet';
+export function servingVerificationReadLimit(plan) {
+  const inventories = tables.reduce((sum, table) => sum + (inlineFacetCount(plan, table) ? 0 : countReadLimit(table, plan.counts[table])), 0);
   const pages = Object.keys(readbackColumns).reduce((sum, table) => sum + Math.ceil(plan.counts[table] / 512), 0);
   return indexedReadLimit + plan.batches.length + 4 + inventories + pages * 520 + plan.counts.game + 4;
 }
@@ -252,6 +271,7 @@ export async function verifyServingCatalogueStage(db, plan) {
   assert.deepEqual(checkpoints.results.map(({ ordinal, digest }) => [ordinal, digest]),
     descriptor.batchesSha256.map((digest, ordinal) => [ordinal, digest]), "Serving batches are incomplete");
   for (const table of tables) {
+    if (inlineFacetCount(plan, table)) continue;
     const name = stagedName(table);
     const expected = descriptor.counts[table];
     const bound = countReadLimit(table, expected);
@@ -275,8 +295,12 @@ export async function verifyServingCatalogueStage(db, plan) {
     let cursor = [];
     for (let offset = 0; offset < descriptor.counts[table]; offset += 512) {
       const where = cursor.length ? `WHERE (${key}) > ${placeholders(keys)}` : "";
+      const left = descriptor.counts[table] - offset;
+      const checkCount = inlineFacetCount(plan, table);
+      const limit = checkCount && left <= 512 ? left + 1 : 512;
       const { results } = await db.prepare(`SELECT ${columns.join(",")} FROM ${stagedName(table)}
-        ${where} ORDER BY ${key} LIMIT 512`, 520).bind(...cursor).all();
+        ${where} ORDER BY ${key} LIMIT ${limit}`, 520).bind(...cursor).all();
+      if (checkCount) assert.equal(results.length, Math.min(512, left), "Serving facet count changed");
       assert.ok(results.length > 0, "Serving readback ended before the expected row count");
       for (const row of results) {
         const values = columns.map(column => row[column]);
