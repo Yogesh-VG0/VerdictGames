@@ -2,6 +2,7 @@ import type { ExploreSort, RawgListType } from '@/lib/api';
 import { CANONICAL_PLATFORMS } from '@/lib/utils/platform';
 
 export const EXPLORE_PAGE_SIZE = 20;
+export const EXPLORE_PAGE_SIZES = [EXPLORE_PAGE_SIZE, 40] as const;
 export const EXPLORE_MAX_PAGE = 250;
 export const EXPLORE_GENRES = {
   'role-playing-games-rpg': 'RPG', action: 'Action', adventure: 'Adventure', shooter: 'Shooter',
@@ -23,7 +24,8 @@ const oldest = { label: 'Release oldest', value: 'oldest' } as const;
 
 export function exploreSortOptions(type: RawgListType): ReadonlyArray<{ label: string; value: ExploreSort }> {
   switch (type) {
-    case 'best-of-year': return [{ label: 'Community interest', value: 'default' }, ...alphabetical, newest, oldest];
+    case 'best-of-year': return [{ label: 'Community interest', value: 'default' },
+      { label: 'Want to play', value: 'want-to-play' }, ...alphabetical, newest, oldest];
     case 'all-time': return [{ label: 'RAWG community ranking', value: 'default' }, verdict];
     case 'popular-in-year': return [{ label: 'RAWG community ranking', value: 'default' }, verdict, reviews, ...alphabetical, newest, oldest, added];
     case 'recent': return [{ label: 'Release newest', value: 'default' }, verdict, reviews, ...alphabetical, oldest, added];
@@ -48,6 +50,7 @@ export function parseExploreFilters(get: (key: string) => string | null, current
   return {
     type,
     page: Math.max(1, Math.min(EXPLORE_MAX_PAGE, getInt('page', 1))),
+    pageSize: EXPLORE_PAGE_SIZES.find(n => String(n) === get('pageSize')) ?? EXPLORE_PAGE_SIZE,
     year: Math.max(1970, Math.min(currentYear, getInt('year', currentYear - 1))),
     genre: Object.hasOwn(EXPLORE_GENRES, requestedGenre) ? requestedGenre : 'action',
     platform: EXPLORE_PLATFORMS.has(requestedPlatform) ? requestedPlatform : '',
@@ -55,6 +58,6 @@ export function parseExploreFilters(get: (key: string) => string | null, current
   };
 }
 
-export function exploreFilterKey({ type, page, year, genre, sort, platform }: ReturnType<typeof parseExploreFilters>) {
-  return [type, page, type === 'popular-in-year' ? year : '', type === 'genre' ? genre : '', sort, platform].join('|');
+export function exploreFilterKey({ type, page, pageSize, year, genre, sort, platform }: ReturnType<typeof parseExploreFilters>) {
+  return [type, page, pageSize, type === 'popular-in-year' ? year : '', type === 'genre' ? genre : '', sort, platform].join('|');
 }

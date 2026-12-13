@@ -10,11 +10,12 @@ import SafeImage from "@/components/ui/SafeImage";
 import { OrientedCardImage } from "@/components/CatalogueCardArtwork";
 import { artworkKind, catalogueGameHref, upcomingGameHref } from "@/lib/utils/artwork";
 import CatalogueCardDestination from "@/components/CatalogueCardDestination";
+import SteamObservationTime from "@/components/SteamObservationTime";
 
 type RenderedGameCard = Omit<GameCardData, "verdictSummary"> & Partial<Pick<GameCardData, "verdictSummary">>;
 
 interface GameCardProps {
-  game: RenderedGameCard & { reviewCount?: number };
+  game: RenderedGameCard & { reviewCount?: number; currentPlayers?: number; steamReviewCount?: number };
   priority?: boolean;
   prefetch?: boolean;
   className?: string;
@@ -112,6 +113,11 @@ export default function GameCard({
     const rated = hasRealScore(game);
     const confidence = rated && !game.isPreview ? verdictConfidencePercent(game) : undefined;
     const count = game.reviewCount;
+    const measured = ['Trending Up', 'Popular Now', 'Past Momentum'].includes(game.trendingReason ?? '')
+      && Number.isSafeInteger(game.currentPlayers) && (game.currentPlayers ?? 0) > 0
+      && Number.isFinite(Date.parse(game.playersUpdatedAt ?? ''));
+    const established = game.trendingReason === 'Established Popularity'
+      && Number.isSafeInteger(game.steamReviewCount) && (game.steamReviewCount ?? 0) > 0;
     const status = game.verdictLabel === "CANCELLED" ? "Cancelled"
       : game.releaseStatus === "early-access" ? "Early Access"
       : isUnreleased(game) ? game.releaseDateTba ? "Date TBA" : "Upcoming"
@@ -141,7 +147,13 @@ export default function GameCard({
               {confidence != null && (game.confidence ?? 0) < 0.3 && " · Limited evidence"}
             </span>
           )}
-          {game.trendingReason && <span className="inline-block w-fit md:col-start-3 md:row-span-2 md:row-start-1"><TrendingEvidence game={game} /></span>}
+          {game.trendingReason && <span className="grid min-w-0 gap-1 tabular-nums md:col-start-3 md:row-span-2 md:row-start-1">
+            {measured ? <>
+              <span className="font-semibold text-foreground">{game.currentPlayers?.toLocaleString('en-US')} Steam players</span>
+              <span>{game.trendingReason} · <SteamObservationTime observedAt={game.playersUpdatedAt} /></span>
+            </> : established ? <span>{game.steamReviewCount?.toLocaleString('en-US')} Steam reviews</span>
+              : <span className="w-fit">{game.trendingReason}</span>}
+          </span>}
         </span>
         <span className="w-14 shrink-0 text-center text-xs text-secondary sm:w-20">
           {rated ? <><span className="block text-xl font-bold tabular-nums text-foreground">{game.score}</span>{ratingLabel}</> : "Unrated"}

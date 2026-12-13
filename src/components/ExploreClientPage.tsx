@@ -12,7 +12,7 @@ import RawgInterest from "@/components/RawgInterest";
 import CatalogueCardArtwork, { CatalogueCardSkeleton } from "@/components/CatalogueCardArtwork";
 import { catalogueGameHref, upcomingGameHref } from "@/lib/utils/artwork";
 import CatalogueCardDestination from "@/components/CatalogueCardDestination";
-import { EXPLORE_GENRES, EXPLORE_MAX_PAGE, EXPLORE_PAGE_SIZE, EXPLORE_PLATFORMS, exploreFilterKey, exploreSortOptions, parseExploreFilters } from "@/lib/utils/explore-filters";
+import { EXPLORE_GENRES, EXPLORE_MAX_PAGE, EXPLORE_PAGE_SIZE, EXPLORE_PAGE_SIZES, EXPLORE_PLATFORMS, exploreFilterKey, exploreSortOptions, parseExploreFilters } from "@/lib/utils/explore-filters";
 import { Flame, Trophy, Clock, Star, Gamepad2, TrendingUp } from "lucide-react";
 import Pagination from "@/components/ui/Pagination";
 import { cn } from "@/lib/utils";
@@ -92,7 +92,7 @@ export default function ExplorePage({ initialData, initialKey = '' }: { initialD
   }
   const queryKey = exploreFilterKey(filters);
 
-  const PAGE_SIZE = EXPLORE_PAGE_SIZE;
+  const PAGE_SIZE = filters.pageSize;
   
   const query = useQuery({
     queryKey: ["rawg-list", queryKey],
@@ -192,6 +192,12 @@ export default function ExplorePage({ initialData, initialKey = '' }: { initialD
         {activeTab === 'popular-in-year' && <div className="grid gap-2"><label htmlFor="explore-year" className="text-xs text-secondary">Release year</label><SortDropdown id="explore-year" selected={String(year)} onChange={value => updateFilters({ year: value })} options={Array.from({ length: currentYear - 1970 + 1 }, (_, index) => ({ label: String(currentYear - index), value: String(currentYear - index) }))} /></div>}
         <div className="grid gap-2"><label htmlFor="explore-platform" className="text-xs text-secondary">Platform</label><SortDropdown id="explore-platform" selected={platform} onChange={value => updateFilters({ platform: value })} options={['', ...EXPLORE_PLATFORMS].map(value => ({ label: value || 'All platforms', value }))} /></div>
         <div className="grid gap-2"><label htmlFor="explore-sort" className="text-xs text-secondary">Sort</label><SortDropdown id="explore-sort" selected={sort} onChange={value => updateFilters({ sort: value })} options={[...exploreSortOptions(activeTab)]} /></div>
+        <div className="grid gap-2">
+          <label htmlFor="explore-size" className="text-xs text-secondary">Per page</label>
+          <SortDropdown id="explore-size" selected={String(PAGE_SIZE)}
+            options={EXPLORE_PAGE_SIZES.map(size => ({ value: String(size), label: String(size) }))}
+            onChange={value => updateFilters({ pageSize: Number(value) === EXPLORE_PAGE_SIZE ? '' : value })} />
+        </div>
         {params.size > 0 && <button className="h-11 px-3 text-sm text-accent underline" onClick={() => startTransition(() => { setOptimisticSearch(''); router.push('/explore', { scroll: false }); })}>Reset filters</button>}
       </div>
       <div className="flex items-center justify-between gap-4">
@@ -199,6 +205,7 @@ export default function ExplorePage({ initialData, initialKey = '' }: { initialD
           <h2 className="text-lg font-bold text-foreground">{activeTab === 'popular-in-year' ? `Best of ${year}` : activeTabInfo?.label}</h2>
           <p className="max-w-3xl text-sm text-secondary leading-relaxed">{activeTab === 'popular-in-year'
             ? `${yearContext}. Releases from ${year}. Choose another release year above.`
+            : sort === 'want-to-play' ? 'Ranked by RAWG users who marked a game as want to play. Only games with a reported positive count appear.'
             : activeTabInfo?.desc}</p>
         </div>
         {query.data && !isPending && (
@@ -216,7 +223,9 @@ export default function ExplorePage({ initialData, initialKey = '' }: { initialD
           <>{Array.from({ length: PAGE_SIZE }).map((_, i) => <CatalogueCardSkeleton key={i} />)}</>
         ) : query.isError ? (
           <div className="col-span-full py-12 text-center space-y-3" role="alert">
-            <p>The game catalogue is temporarily unavailable.</p>
+            {sort === 'want-to-play' ? <><p>Want-to-play counts are temporarily unavailable.</p>
+              <button onClick={() => updateFilters({sort:'default'})} className="mr-4 text-accent underline">Show upcoming games</button></>
+              : <p>The game catalogue is temporarily unavailable.</p>}
             <button onClick={() => query.refetch()} className="text-accent underline">Try again</button>
           </div>
         ) : query.data?.items.length === 0 ? (

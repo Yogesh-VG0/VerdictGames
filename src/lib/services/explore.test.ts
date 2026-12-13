@@ -14,6 +14,25 @@ import { loadExplore, sortExploreItems } from './explore';
 import type { RawgListGameItem } from '@/lib/api';
 
 describe('Explore catalogue regressions', () => {
+  it('ranks direct intent separately from additions before pagination and excludes missing counts', async () => {
+    const counts = [0, undefined, 4, 17, 4, -2, 2.5, 31];
+    state.upcoming.mockResolvedValue({count:counts.length, results:counts.map((toplay, index) => ({
+      id:8000+index, name:'Upcoming '+index, slug:'upcoming-'+index, released:'2099-04-01',
+      background_image:'poster.jpg', tags:[], genres:[], tba:false, rating:0, ratings_count:0,
+      platforms:[{platform:{name:index===7?'Linux':'PC'}}], added:100-index, added_by_status:{toplay},
+    }))});
+    const read = (page:number, platform='') => loadExplore('best-of-year',page,2,2026,'action','want-to-play',platform);
+    const first = await read(1);
+    expect(first).toMatchObject({count:4,hasNext:true});
+    expect(first.items.map(x=>x.rawgId)).toEqual([8007,8003]);
+    expect((await read(2)).items.map(x=>x.rawgId)).toEqual([8002,8004]);
+    expect((await read(1,'PC')).items.map(x=>x.rawgId)).toEqual([8003,8002]);
+    expect((await loadExplore('best-of-year')).items[0].rawgId).toBe(8000);
+  });
+  it('does not substitute review volume when direct interest is unavailable', async () => {
+    state.upcoming.mockRejectedValue(new Error('provider offline'));
+    await expect(loadExplore('best-of-year',1,20,2026,'action','want-to-play')).rejects.toThrow();
+  });
   it('selects a stable upcoming identity before applying the requested display order', async () => {
     const item = { name: 'Same title', released: '2099-01-01', tba: false, rating: 0, ratings_count: 0,
       background_image: 'poster.jpg', tags: [], genres: [], platforms: [] };

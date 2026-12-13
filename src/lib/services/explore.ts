@@ -170,12 +170,14 @@ export async function loadExplore(type: RawgListType, page = 1, pageSize = 20, y
           tba: item.tba || Boolean(recentCalendarDate && !confirmed), evidence: confirmed });
         return [item.id, timing] as const;
       }));
+      const count = (n: number | undefined) => n !== undefined && Number.isSafeInteger(n) && n > 0 ? n : 0;
+      const wants = (item: typeof safeUpcoming[number]) => count(item.added_by_status?.toplay);
       const ordered = safeUpcoming
         .filter(item => !options?.releaseMonth || releaseTimingMonth(releaseTimings.get(item.id)!) === options.releaseMonth)
         // Pick the same representative for a shared identity in every sort.
-        .sort((a, b) => b.added - a.added || a.slug.localeCompare(b.slug) || a.id - b.id);
+        .sort((a, b) => count(b.added) - count(a.added) || a.slug.localeCompare(b.slug) || a.id - b.id);
       const identities = new Set<string>();
-      const distinct = ordered.filter(item => {
+      const representatives = ordered.filter(item => {
         const local = byId.get(item.id);
         const keys = [`slug:${local?.slug || item.slug}`, `title:${normalizeTitle(local?.title || item.name)}`];
         if (local?.steam_app_id) keys.push(`steam:${local.steam_app_id}`);
@@ -183,7 +185,12 @@ export async function loadExplore(type: RawgListType, page = 1, pageSize = 20, y
         for (const key of keys) identities.add(key);
         return true;
       });
-      if (sort !== 'default' && sort !== 'popular') distinct.sort((a, b) => {
+      // Keep one edition per identity before ordering. Missing counts do not
+      // represent zero demand and cannot earn a position on this chart.
+      const distinct = sort === 'want-to-play'
+        ? representatives.filter(item => wants(item) > 0).sort((a, b) => wants(b) - wants(a))
+        : representatives;
+      if (sort !== 'default' && sort !== 'popular' && sort !== 'want-to-play') distinct.sort((a, b) => {
         const result = sort === 'name-asc' ? a.name.localeCompare(b.name)
           : sort === 'name-desc' ? b.name.localeCompare(a.name)
           : compareUpcomingTiming(releaseTimings.get(a.id)!, releaseTimings.get(b.id)!, sort === 'newest');
@@ -219,8 +226,8 @@ export async function loadExplore(type: RawgListType, page = 1, pageSize = 20, y
             Boolean(item.released && item.released < today && releaseTiming.precision === 'day' &&
               getReviewedReleaseTiming(item.id, item.released)?.precision === 'day')),
           releaseTiming,releaseWindow:releaseTiming.precision === 'day' || releaseTiming.precision === 'tba' ? undefined : formatReleaseTiming(releaseTiming),
-          added:item.added,
-          toplay:item.added_by_status?.toplay || 0,playing:item.added_by_status?.playing || 0,owned:item.added_by_status?.owned || 0,
+          added:count(item.added),
+          toplay:wants(item),playing:count(item.added_by_status?.playing),owned:count(item.added_by_status?.owned),
           platforms:upcomingPlatforms(item),
           genres:item.genres?.length ? item.genres.map(g=>g.name) : local?.genres?.length ? local.genres : reviewed?.genres ?? [],
           screenshots:[],clip:null};
@@ -228,10 +235,12 @@ export async function loadExplore(type: RawgListType, page = 1, pageSize = 20, y
       return {items:mapped,count:distinct.length,page,pageSize,hasNext:page*pageSize<distinct.length,source:'rawg',
         fetchedAt:response.fetchedAt,degraded:matchesUnavailable || upcoming.length < matching.length || !response.complete || Date.now()-Date.parse(response.fetchedAt)>43200_000,
         ...(matchesUnavailable ? {notice:'Some catalogue details are temporarily unavailable. Showing upcoming provider records.'} : {}),
-        definition:'Upcoming games and Early Access releases, ordered by interest on RAWG. Library additions and want-to-play counts are shown separately. Dates can change.'};
+        definition:sort === 'want-to-play'
+          ? 'Games in the upcoming RAWG selection with a positive want-to-play count. Higher counts rank first, then more library additions. Early Access games may be awaiting full release.'
+          : 'Upcoming games and Early Access releases in the RAWG selection. Community interest ranks by library additions. Want-to-play counts are shown separately. Dates can change.'};
 
     } catch (error) {
-      if(options?.snapshotOnly || error && typeof error === 'object' && 'code' in error) throw error;
+      if(options?.snapshotOnly || sort === 'want-to-play' || error && typeof error === 'object' && 'code' in error) throw error;
       console.warn('[Explore] Stored catalogue fallback', { type: error instanceof Error ? error.name : 'provider' });
     }
   }

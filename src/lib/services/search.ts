@@ -683,10 +683,8 @@ export async function readPublicActivitySelection(state: SearchGamesState, legac
   if (candidates.length && (state.query || state.platform !== 'All' || state.genre || state.year || state.monetization !== 'All')) {
     const signal = AbortSignal.timeout(4500);
     const filter = createSearchQueryFactory(state, true);
-    const { query } = await filter('id', signal, candidates.map(({ row }) => row.id));
-    const { data, error } = await measureBrowsePhase('browse_database', () => query.abortSignal(signal));
-    if (error) throw error;
-    const admitted = new Set(((data ?? []) as unknown as { id: string }[]).map(({ id }) => id));
+    const matching = await hydrateBrowseCohort(filter, candidates.map(({ row }) => row.id), 'id', signal);
+    const admitted = new Set(matching.map(({ id }) => id));
     candidates = candidates.filter(({ row }) => admitted.has(row.id));
   }
   const offset = (state.page - 1) * SEARCH_PAGE_SIZE;

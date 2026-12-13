@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import { calendarFilters } from "@/lib/utils/calendar-filters";
 import CalendarClientPage from "@/components/CalendarClientPage";
 import { loadCalendarMonth, CALENDAR_REVALIDATE_SECONDS } from "@/lib/services/calendar";
 import { buildCalendarPagePath, getCalendarMonthKey, getCalendarSeoCopy, parseCalendarPageState } from "@/lib/utils/gx-calendar";
@@ -41,5 +42,12 @@ export default async function CalendarPage({ searchParams }: CalendarPageProps) 
   const today = new Date().toISOString().slice(0, 10);
   const currentMonth = getCalendarMonthKey();
 
-  return <CalendarClientPage initialMonth={state.month} initialMonthData={initialMonthData} today={today} currentMonth={currentMonth} />;
+  const params = new URLSearchParams();
+  for (const key of ['platform','from']) {
+    const value = resolvedSearchParams?.[key];
+    if (typeof value === 'string') params.set(key, value);
+  }
+  const { platform, future } = calendarFilters(params);
+  return <CalendarClientPage initialMonth={state.month} initialPlatform={platform} initialFuture={future}
+    initialMonthData={initialMonthData} today={today} currentMonth={currentMonth} />;
 }

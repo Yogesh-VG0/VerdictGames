@@ -816,7 +816,7 @@ export interface RawgListResponse {
 }
 
 export type RawgListType = "best-of-year" | "popular-in-year" | "all-time" | "recent" | "genre";
-export type ExploreSort = 'default' | 'rating' | 'popular' | 'name-asc' | 'name-desc' | 'newest' | 'oldest' | 'added';
+export type ExploreSort = 'default' | 'rating' | 'popular' | 'want-to-play' | 'name-asc' | 'name-desc' | 'newest' | 'oldest' | 'added';
 
 export async function getRawgList(
   type: RawgListType,
