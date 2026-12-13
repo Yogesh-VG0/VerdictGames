@@ -141,8 +141,10 @@ async function run(env, allowPreparation = true, readBudget) {
       if (queue?.scoped === 1) limit = steamActivationReadLimit;
     }
     const staging = mode === 'stage-serving-catalogue';
+    // Checkpointing rebooks each batch before starting its write hold. A
+    // partial lease only needs room to open the immutable stage and start work.
     readBudget = await openAdministrativeReadBudget({ control: accounting, readUsage: async () => sample, limit,
-      minimum: staging ? 65_000 : limit });
+      minimum: staging ? 30_000 : limit });
     try {
       const result = await run(env, allowPreparation, readBudget);
       return staging ? { ...result, administrativeReads: readBudget.usage() } : result;
