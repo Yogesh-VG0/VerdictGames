@@ -140,9 +140,12 @@ async function run(env, allowPreparation = true, readBudget) {
         FROM hosted_publication_candidate AS candidate WHERE slot=1`).bind().first();
       if (queue?.scoped === 1) limit = steamActivationReadLimit;
     }
-    readBudget = await openAdministrativeReadBudget({ control: accounting, readUsage: async () => sample, limit });
+    const staging = mode === 'stage-serving-catalogue';
+    readBudget = await openAdministrativeReadBudget({ control: accounting, readUsage: async () => sample, limit,
+      minimum: staging ? 65_000 : limit });
     try {
-      return await run(env, allowPreparation, readBudget);
+      const result = await run(env, allowPreparation, readBudget);
+      return staging ? { ...result, administrativeReads: readBudget.usage() } : result;
     } finally {
       await readBudget.close();
     }
@@ -179,12 +182,14 @@ async function run(env, allowPreparation = true, readBudget) {
       if (!(until > now && until <= now + 14 * 86_400_000)) return { outcome: 'serving-stage-intent-outside-window' };
       const utcStart = Date.parse(new Date(now).toISOString().slice(0, 10) + 'T00:00:00Z');
       if (now - utcStart < 30 * 60_000) return { outcome: 'serving-stage-awaits-protected-window' };
-      const fence = await control.prepare(`SELECT EXISTS (SELECT 1 FROM source_mutation_barrier WHERE outcome IS NULL)
-        OR EXISTS (SELECT 1 FROM visibility_command WHERE source_revision IS NULL) AS pending`).bind().first();
-      if (fence?.pending !== 0) return { outcome: 'serving-stage-awaits-source-settlement' };
     }
     if (mode === 'stage-serving-catalogue') {
       assert.ok(Number.isSafeInteger(input.limit) && input.limit > 0 && input.limit <= maxServingBatchesPerSlot);
+      const fence = await control.prepare(`SELECT EXISTS (SELECT 1 FROM source_mutation_barrier
+          INDEXED BY one_pending_source_mutation WHERE outcome IS NULL)
+        OR EXISTS (SELECT 1 FROM visibility_command
+          INDEXED BY pending_visibility_cursor WHERE source_revision IS NULL) AS pending`, 8).bind().first();
+      if (fence?.pending !== 0) return { outcome: 'serving-stage-awaits-source-settlement' };
     }
     const row = await catalogue.prepare('SELECT receipt FROM full_catalogue_stage_receipt WHERE stage=?').bind(input.stage).first();
     assert.ok(row?.receipt, 'The authoritative stage has no hosted receipt');
@@ -208,10 +213,13 @@ async function run(env, allowPreparation = true, readBudget) {
       }
       return usage;
     }, { protectedWrites });
-    const installed = await installServingCatalogueStage(catalogue, plan, hold);
+    const fullBudget = readBudget.allowance === 325_000;
+    const installed = await installServingCatalogueStage(catalogue, plan, hold, Date.now, { allowInstall: fullBudget });
+    if (installed.outcome === 'serving-install-awaits-full-read-budget') return installed;
     if (installed.outcome === 'quota-deferred') return installed;
     // The first hosted run measures one real batch before raising the slot limit.
-    return runServingCatalogueStaging(catalogue, plan, hold, { limit: installed.outcome === 'installed' ? 1 : input.limit, deadline });
+    return runServingCatalogueStaging(catalogue, plan, hold, { limit: installed.outcome === 'installed' ? 1 : input.limit, deadline,
+      remainingReads: () => readBudget.remaining(), verify: fullBudget });
   }
   if (mode === 'install-withdrawal-visibility') {
     phase = 'metered withdrawal visibility installer';
