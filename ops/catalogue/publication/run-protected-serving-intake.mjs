@@ -1,0 +1,112 @@
+import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
+import { openAdministrativeReadBudget } from "./administrative-read-budget.mjs";
+import { createPublicationD1, openPublicationSource, readPublicationQuota, readVercelPublicationToken,
+  verifyPublicationRouting, verifyPublicationSource, verifyStagedWorker } from "./hosted-publication-adapters.mjs";
+import { openHostedPublication, publicationSignature } from "./hosted-publication.mjs";
+import { readUploadedModule, verifyStaticCheckpointIntake } from "./hosted-static-provider.mjs";
+import { enqueueHostedPublication } from "./prepare-hosted-publication.mjs";
+import { createPublicationWriteBudget } from "./publication-write-budget.mjs";
+import { migrationDigest } from "./reconcile-current-data.mjs";
+import { createScopedRenewalCloudflare } from "./renew-scoped-publication.mjs";
+import { servingCutoverBinding, verifyServingSourceReconciliation } from "./serving-catalogue-cutover.mjs";
+import { verifyFullCatalogueStageReceipt } from "./stage-full-catalogue.mjs";
+import { expiredSteamUploadPredecessor, verifySteamPublicationIncumbent } from "./steam-score-publication.mjs";
+
+const sha256 = value => createHash("sha256").update(value).digest("hex");
+const sha = /^[a-f0-9]{64}$/;
+let phase = "exact intake identity";
+
+async function main(env) {
+  const mode = env.SERVING_INTAKE_MODE;
+  const raw = env.SERVING_INTAKE ?? "";
+  const pairRaw = env.SERVING_EXPIRED_STEAM_PAIR ?? "";
+  assert.ok(["verify-pin", "sign-and-queue"].includes(mode) && Buffer.byteLength(raw) <= 45_000 &&
+    Buffer.byteLength(pairRaw) <= 45_000 && sha256(raw) === env.SERVING_INTAKE_SHA256);
+  const { body, completion, successorModuleSha256, rollbackModuleSha256, expiredSteamPairSha256 } = JSON.parse(raw);
+  assert.ok(sha256(pairRaw) === expiredSteamPairSha256 && sha.test(successorModuleSha256) && sha.test(rollbackModuleSha256));
+  const candidate = JSON.parse(body);
+  const { active, successor, from, until, servingRollback } = candidate;
+  const config = JSON.parse(env.CATALOGUE_PUBLISHER_CONFIG);
+  assert.ok(config.workerName === "verdictgames-offline-scoped-preview" && candidate.source.projectRef === config.sourceProjectRef &&
+    Number.isSafeInteger(from) && Number.isSafeInteger(until) && until > Date.now() && until > from &&
+    until - from <= 86_400_000 && until < successor.expiresAt);
+  const key = Buffer.from(env.CATALOGUE_PUBLISHER_SIGNING_KEY ?? "", "base64");
+  let budget;
+  let sql;
+  try {
+    const final = mode === "sign-and-queue";
+    const binding = servingCutoverBinding(candidate, { requireStagedRollback: final });
+    assert.ok(binding && candidate.plan.manifest.servingSourceWithdrawal);
+    const envelope = final ? { body, signature: publicationSignature(body, key) } : null;
+    const opened = final ? openHostedPublication(envelope, key) : null;
+    const previous = JSON.parse(pairRaw);
+    const latestSteam = expiredSteamUploadPredecessor(openHostedPublication(previous.successor, key).candidate,
+      openHostedPublication(previous.recovery, key).candidate, active, Date.now());
+    const { accountId, visibilityDatabaseId, catalogueDatabaseId, workerName } = config;
+    assert.ok(catalogueDatabaseId !== visibilityDatabaseId);
+    const readToken = env.CATALOGUE_PUBLISHER_CF_READ_TOKEN;
+    const writeToken = env.CATALOGUE_PUBLISHER_D1_WRITE_TOKEN;
+    const accounting = createPublicationD1({ accountId, databaseId: visibilityDatabaseId, readToken, writeToken });
+    const quota = () => readPublicationQuota({ ...config, analyticsToken: readToken, billingToken: readToken });
+    phase = "administrative admission";
+    budget = await openAdministrativeReadBudget({ control: accounting, readUsage: quota, limit: 8_192 });
+    const control = createPublicationD1({ accountId, databaseId: visibilityDatabaseId, readToken, writeToken,
+      defaultReadRows: 64, readBudget: budget });
+    const catalogue = createPublicationD1({ accountId, databaseId: catalogueDatabaseId, readToken,
+      defaultReadRows: 64, readBudget: budget });
+    const cloud = createScopedRenewalCloudflare({ accountId, workerName, visibilityDatabaseId,
+      workerReadToken: readToken, ledgerReadToken: readToken, readBudget: budget });
+    phase = "protected route, source, Worker pin and queue verification";
+    const vercel = await readVercelPublicationToken(config, env.CATALOGUE_PUBLISHER_VERCEL_CLIENT_SECRET);
+    sql = await openPublicationSource(config, env);
+    const [latest, , , , stage, queue] = await Promise.all([
+      cloud.readLatestVersion(), verifySteamPublicationIncumbent(cloud, control, active),
+      verifyPublicationRouting(config, vercel, active), verifyPublicationSource(candidate, sql, control),
+      verifyFullCatalogueStageReceipt(catalogue, candidate.plan.manifest, candidate.source),
+      control.prepare(`SELECT q.signature,q.body->>'$.successor.workerVersion' AS target,h.accepted_utc AS accepted
+        FROM hosted_publication_candidate q LEFT JOIN hosted_publication_transition h
+          ON h.predecessor=q.body->>'$.active.workerVersion' AND h.candidate_sha256=q.candidate_sha256
+          AND h.target=q.body->>'$.successor.workerVersion' WHERE q.slot=1`, 16).bind().first(),
+    ]);
+    assert.ok(queue && (queue.target === active.workerVersion && queue.accepted || final && queue.signature === envelope.signature),
+      "The protected queue has a different owner");
+    assert.ok(latest === (final ? successor.workerVersion : latestSteam.workerVersion));
+    phase = "exact static and staged source intake";
+    const [checkpoint, reconciled, scoped] = await Promise.all([
+      verifyStaticCheckpointIntake(control, successor.assetSha256, key, candidate.plan.manifest.servingStaticCheckpointSha256),
+      verifyServingSourceReconciliation(control, candidate, stage.before),
+      catalogue.prepare("SELECT digest FROM next_catalogue_plan WHERE slot=1", 4).bind().first(),
+    ]);
+    assert.ok(reconciled && scoped?.digest === binding.plan && completion.before === stage.before &&
+      completion.projectionDigest === stage.projectionSha256 && completion.visibleIdentitySha256 === stage.visibleIdentitySha256 &&
+      completion.servingPlanSha256 === binding.plan && migrationDigest(completion) === candidate.plan.manifest.artifacts.d1);
+    assert.equal(checkpoint.checkpoint.hashes["sitemap-catalogue.xml"], successor.sitemapSha256);
+    if (!final) {
+      await verifyStagedWorker(cloud, latestSteam, config);
+      console.log(JSON.stringify({ outcome: "serving-pin-verified", intakeSha256: env.SERVING_INTAKE_SHA256,
+        latest, stage: binding.stage, plan: binding.plan }));
+      return;
+    }
+    phase = "uploaded Worker bytes and signed queue";
+    await Promise.all([[successor, successorModuleSha256], [servingRollback.release, rollbackModuleSha256]].map(async ([release, digest]) => {
+      await verifyStagedWorker(cloud, release, config);
+      assert.equal(sha256(await readUploadedModule(config, release.workerVersion, readToken, fetch)), digest);
+    }));
+    assert.equal(await cloud.readLatestVersion(), successor.workerVersion);
+    await enqueueHostedPublication({ envelope, ...opened, control, cloud, config, expectedPrevious: queue.signature,
+      hold: createPublicationWriteBudget(control, quota, { protectedWrites: 25_000 }) });
+    console.log(JSON.stringify({ outcome: "serving-candidate-signed-and-queued", intakeSha256: env.SERVING_INTAKE_SHA256,
+      stage: binding.stage, plan: binding.plan, candidate: opened.id }));
+  } finally {
+    key.fill(0);
+    await Promise.all([budget?.close(), sql?.end({ timeout: 2 })]);
+  }
+}
+
+try {
+  await main(process.env);
+} catch (error) {
+  console.error("Protected serving intake stopped during " + phase + " (" + error.name + ")");
+  process.exitCode = 1;
+}
