@@ -7,9 +7,27 @@ vi.mock('@/lib/supabase/server', () => ({ getServerSupabase: () => ({ from: () =
   return query;
 } }) }));
 
-import { gxFetchWithCache } from './gx-cache';
+import { gxFetchCalendarMonthSnapshot, gxFetchWithCache } from './gx-cache';
 
 afterEach(() => { vi.unstubAllEnvs(); vi.resetAllMocks(); });
+
+it('preserves a retained month and its original timestamp when the feed does not cover it', async () => {
+  vi.stubEnv('NEXT_PUBLIC_SUPABASE_URL', 'http://localhost');
+  vi.stubEnv('SUPABASE_SERVICE_ROLE_KEY', 'fixture');
+  const month = `${new Date().getUTCFullYear() + 1}-06`;
+  const fetchedAt = '2026-04-03T17:00:00.000Z';
+  const game = { title: 'Fixture release', releaseDate: `${month}-19` };
+  store.read.mockResolvedValueOnce({ data: { payload: [game], fetched_at: fetchedAt, snapshot_version: 2 } });
+  store.read.mockResolvedValueOnce({ data: null });
+
+  await expect(gxFetchCalendarMonthSnapshot(month, async () => [])).resolves.toMatchObject({
+    source: 'snapshot', fetchedAt, items: [game],
+  });
+  await expect(gxFetchCalendarMonthSnapshot(month, async () => [])).resolves.toEqual({
+    month, source: 'empty', items: [], feedAvailable: true,
+  });
+  expect(store.write).not.toHaveBeenCalled();
+});
 
 it('shares a single cold provider refresh and write for concurrent identical callers', async () => {
   vi.stubEnv('NEXT_PUBLIC_SUPABASE_URL', 'http://localhost');

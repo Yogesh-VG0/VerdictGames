@@ -47,7 +47,7 @@ function isGameFeed(payload: unknown): boolean {
     && entry.game.platforms.every((platform: unknown) => typeof (platform as { name?: unknown } | null)?.name === 'string'));
 }
 
-const GX_GAME_SNAPSHOT_MAX_FRESH_MS = 60 * 60 * 1000;
+export const GX_GAME_SNAPSHOT_MAX_FRESH_MS = 60 * 60 * 1000;
 
 async function loadMatchedGamesBySlug(slugs: string[], requireCatalogue = false): Promise<Map<string, GXMatchedGame>> {
   const uniqueSlugs = Array.from(

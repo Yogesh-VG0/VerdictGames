@@ -1,6 +1,7 @@
 "use client";
 
 import { Game } from "@/lib/types";
+import { Fragment } from "react";
 import GameCard from "./GameCard";
 import { cn } from "@/lib/utils";
 
@@ -8,6 +9,8 @@ interface GameGridProps {
   games: Game[];
   columns?: 2 | 3 | 4 | 5;
   className?: string;
+  describe?: (game: Game) => string | undefined;
+  prioritizeImages?: boolean;
 }
 
 const colMap = {
@@ -21,6 +24,8 @@ export default function GameGrid({
   games,
   columns = 4,
   className,
+  describe,
+  prioritizeImages = true,
 }: GameGridProps) {
   if (games.length === 0) {
     return (
@@ -32,9 +37,16 @@ export default function GameGrid({
 
   return (
     <div className={cn("grid gap-4", colMap[columns], className)}>
-      {games.map((game, i) => (
-        <GameCard key={game.id} game={game} priority={i < columns} />
-      ))}
+      {games.map((game, i) => {
+        const description = describe?.(game);
+        const card = <GameCard game={game} priority={prioritizeImages && i < columns} />;
+        return description ? (
+          <div key={game.id} className="min-w-0">
+            {card}
+            <p className="mt-2 text-xs text-secondary">{description}</p>
+          </div>
+        ) : <Fragment key={game.id}>{card}</Fragment>;
+      })}
     </div>
   );
 }

@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { unstable_rethrow } from "next/navigation";
-import { jsonUnavailable } from "@/lib/api/response";
-import { parseSearchPageState } from "@/lib/search";
+import { jsonBadRequest, jsonUnavailable } from "@/lib/api/response";
+import { hasDiscoveryScope, parseSearchPageState } from "@/lib/search";
 import { loadSearchResults, SEARCH_API_CACHE_CONTROL, SEARCH_REVALIDATE_SECONDS } from "@/lib/services/search";
 import { boundedHomepageRead } from "@/lib/services/homepage-budget";
 import { measureBrowsePhase, withBrowseTimings } from "@/lib/services/homepage-timing";
@@ -23,6 +23,7 @@ export async function GET(request: NextRequest) {
 
 async function readBrowse(request: NextRequest) {
   const state = parseSearchPageState(request.nextUrl.searchParams);
+  if (state.games.discoveryError) return jsonBadRequest(state.games.discoveryError);
   if (!hasPublicSupabaseEnv()) return jsonUnavailable("Browse results are temporarily unavailable.");
 
   try {
@@ -33,7 +34,7 @@ async function readBrowse(request: NextRequest) {
       {
         status: 200,
         headers: {
-          "Cache-Control": usesEdgePreparedBrowse(state.games) || state.games.sort === "trending" || data.notice && state.games.sort === "upcoming"
+          "Cache-Control": hasDiscoveryScope(state.games) || usesEdgePreparedBrowse(state.games) || state.games.sort === "trending" || data.notice && state.games.sort === "upcoming"
             ? "no-store" : SEARCH_API_CACHE_CONTROL,
         },
       }

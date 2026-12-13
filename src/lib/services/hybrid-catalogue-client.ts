@@ -1,6 +1,5 @@
 import type { SearchGamesState } from "@/lib/search";
 
-export type CatalogueRequest = SearchGamesState & { after?: string };
 export type CatalogueReply =
   | { status: 200; generation: string; body: Uint8Array<ArrayBuffer>; browseLease?: { certificate: string; expiresAt: number } }
   | { status: 400 | 409 | 429 | 503; retryAfter?: string };
@@ -75,11 +74,13 @@ function createCatalogueRequester(origin: string, credential: string, generation
 
 export function createHybridCatalogueClient(origin: string, credential: string, generation: string | null, send = fetch) {
   const request = createCatalogueRequester(origin, credential, generation, send);
-  return (state: CatalogueRequest): Promise<CatalogueReply> => {
-    const { query, genre, platform, year, monetization, sort, page, after } = state;
+  return (state: SearchGamesState): Promise<CatalogueReply> => {
+    const { query, genre, platform, year, monetization, sort, page, after, minReviews, mode } = state;
     if (!Number.isSafeInteger(page) || page < 1) return Promise.resolve({ status: 400 });
     const params = new URLSearchParams({ q: query, genre, platform, year, monetization, sort, page: String(page) });
     if (after !== undefined) params.set('after', after);
+    if (minReviews !== undefined) params.set('minReviews', minReviews);
+    if (mode !== undefined) params.set('mode', mode);
     return request('/api/internal/catalogue', params);
   };
 }
