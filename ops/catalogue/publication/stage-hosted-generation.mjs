@@ -68,17 +68,19 @@ async function providerResult(response, expected) {
 
 /** Uploads an immutable version, leaving deployment and source activation to the signed publisher. */
 export async function stageHostedGeneration({ config, cloud, writeToken, active, release, directory, hashes, bundle,
-  bundleSha256, retainedPackage, expectedLatest = active.workerVersion, replacement, trustedLatest, stagedFrom,
+  bundleSha256, retainedPackage, expectedLatest = active.workerVersion, replacement, trustedLatest, stagedFrom, servingRollback = false,
   deadline, send = fetch, clock = Date.now }) {
   const { accountId, workerName } = config;
   const deployedVersion = stagedFrom?.workerVersion ?? active.workerVersion;
   assert.ok(/^[a-f0-9]{32}$/.test(accountId) && workerName === "verdictgames-offline-scoped-preview" &&
     /^[A-Za-z0-9_-]{20,}$/.test(writeToken ?? "") && uuid.test(active.workerVersion) && uuid.test(expectedLatest) &&
     release.generation !== active.generation && clock() < deadline &&
-    !(stagedFrom && replacement) && (stagedFrom ? uuid.test(deployedVersion) && deployedVersion !== active.workerVersion &&
+    !(stagedFrom && replacement) && (!servingRollback || !stagedFrom && !replacement && !trustedLatest &&
+      ['assetSha256', 'sitemapSha256', 'projectionSha256', 'routingVersion', 'epoch'].every(field => release[field] === active[field])) &&
+    (stagedFrom ? uuid.test(deployedVersion) && deployedVersion !== active.workerVersion &&
       expectedLatest === active.workerVersion && ['assetSha256', 'sitemapSha256', 'projectionSha256',
         'sourceControlsSha256', 'routingVersion', 'epoch'].every(field => release[field] === active[field])
-      : replacement || release.assetSha256 !== active.assetSha256) &&
+      : replacement || servingRollback || release.assetSha256 !== active.assetSha256) &&
     release.expiresAt > deadline && Buffer.isBuffer(bundle) && bundle.length <= 6 * 1024 * 1024 &&
     sha256(bundle) === bundleSha256, "Invalid changed-generation staging request");
   assert.equal(migrationDigest(hashes), release.assetSha256, "Asset inventory differs from the staged release");

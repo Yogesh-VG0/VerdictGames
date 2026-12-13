@@ -60,3 +60,20 @@ test("stale, missing, partial and previous-day quota evidence cannot admit write
     assert.equal(db.prepare("SELECT COUNT(*) AS holds FROM publication_write_hold").get().holds, 0);
   }
 });
+
+
+test("verified staging settlement charges measured writes plus both ledger writes and leaves uncertain holds intact", async t => {
+  const { db } = fixture(t);
+  const binding = { prepare: sql => ({ bind: (...params) => ({ first: async () => db.prepare(sql).get(...params) ?? null }) }) };
+  const budget = createPublicationWriteBudget(binding, async () => fresh,
+    { settleMeasured: true, clock: () => Date.parse(start) });
+  const settled = await budget(request("a", 50));
+  const uncertain = await budget(request("b", 50));
+  const result = settled.settle(40);
+  assert.equal(result, settled.settle(42));
+  assert.equal(await result, 9);
+  assert.equal(await uncertain.settle(undefined), 0);
+  assert.deepEqual(db.prepare("SELECT held_rows FROM publication_write_hold ORDER BY batch_sha256").all().map(r => r.held_rows),
+    [42, 51]);
+  assert.equal(await budget(request("a", 50)), null);
+});

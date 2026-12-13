@@ -2,14 +2,15 @@ import assert from "node:assert/strict";
 import { catalogueRows, insertRankIndex, placeholders, schema, statements } from "../database/catalogue-d1.mjs";
 import { createSearchSource, searchSourceInsert, searchSourceSchema } from "../database/search-source-index.mjs";
 import { migrationDigest } from "./reconcile-current-data.mjs";
-import { publicationWriteHoldReadLimit } from "./publication-write-budget.mjs";
+import { publicationWriteHoldReadLimit, publicationWriteSettlementReadLimit } from "./publication-write-budget.mjs";
 import { planFullCatalogueStage } from "./stage-full-catalogue.mjs";
 
 const tables = ["game", "facet", "game_search", "search_source", "search_text"];
 const maxBatchRows = 32;
 const indexedReadLimit = 4;
 const insertReadLimit = 256;
-const batchReadLimit = publicationWriteHoldReadLimit + 3 * indexedReadLimit + (maxBatchRows + 1) * insertReadLimit;
+const batchReadLimit = publicationWriteHoldReadLimit + publicationWriteSettlementReadLimit +
+  3 * indexedReadLimit + (maxBatchRows + 1) * insertReadLimit;
 const maxBatchBytes = 256_000;
 const schemaReadLimit = 4_096;
 // Initial schema probe, receipt transaction, confirmation and one ambiguous-response check.
@@ -197,7 +198,8 @@ export async function stageServingCatalogueBatch(db, plan, ordinal, hold, clock 
   const rowsWritten = results.reduce((sum, result) => sum + result.meta.rows_written, 0);
   assert.ok(rowsWritten <= writes, "Serving batch exceeded its reserved writes");
   assert.equal((await checkpoint())?.digest, digest, "Serving batch checkpoint missing");
-  return { outcome: "staged", rowsWritten };
+  const releasedWrites = await permit.settle?.(rowsWritten);
+  return { outcome: "staged", rowsWritten, ...(releasedWrites && { releasedWrites }) };
 }
 
 export async function runServingCatalogueStaging(db, plan, hold, { limit = 1, clock = Date.now, deadline = Infinity, remainingReads = () => Infinity, verify = true } = {}) {
@@ -211,18 +213,22 @@ export async function runServingCatalogueStaging(db, plan, hold, { limit = 1, cl
   const done = new Set(rows.results.map(({ ordinal }) => ordinal));
   const pending = plan.batches.map((_, ordinal) => ordinal).filter(ordinal => !done.has(ordinal));
   let spent = 0;
+  let releasedWrites = 0;
   for (const ordinal of pending.slice(0, limit)) {
     if (clock() >= deadline || remainingReads() < batchReadLimit) break;
     const result = await stageServingCatalogueBatch(db, plan, ordinal, hold, clock);
-    if (result.outcome === "quota-deferred") return { outcome: "quota-deferred", completed: done.size, spent };
+    if (result.outcome === "quota-deferred") return { outcome: "quota-deferred", completed: done.size, spent,
+      ...(releasedWrites && { releasedWrites }) };
     spent += result.rowsWritten ?? 0;
+    releasedWrites += result.releasedWrites ?? 0;
     done.add(ordinal);
   }
-  if (done.size !== plan.batches.length) return { outcome: "checkpointed", completed: done.size, total: plan.batches.length, spent };
+  const progress = { completed: done.size, total: plan.batches.length, spent, ...(releasedWrites && { releasedWrites }) };
+  if (done.size !== plan.batches.length) return { outcome: "checkpointed", ...progress };
   if (!verify || clock() >= deadline || remainingReads() < servingVerificationReadLimit(plan) + servingCompletionReadLimit) {
-    return { outcome: "serving-stage-awaits-full-read-budget", completed: done.size, total: plan.batches.length, spent };
+    return { outcome: "serving-stage-awaits-full-read-budget", ...progress };
   }
-  return { outcome: "serving-stage-verified", completed: done.size, spent, receipt: await verifyServingCatalogueStage(db, plan) };
+  return { outcome: "serving-stage-verified", ...progress, receipt: await verifyServingCatalogueStage(db, plan) };
 }
 
 function countReadLimit(table, count) {

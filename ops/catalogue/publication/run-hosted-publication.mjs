@@ -22,7 +22,7 @@ import { nextReviewedPresentation } from './reviewed-presentation-queue.mjs';
 import { pruneAcknowledgedPlayerReceipts, verifyArchivedMirrorCheckpoint, verifyPlayerArchiveProof } from './player-mirror-retention.mjs';
 import { createBrowseOrderReader, publishHostedBrowse } from './hosted-browse-generation.mjs';
 import { refreshHostedPortrait, refreshHostedProviders } from './hosted-provider-regeneration.mjs';
-import { acceptStaticCheckpoint, prepareHostedStaticProvider, readHostedStaticCheckpoint } from "./hosted-static-provider.mjs";
+import { acceptStaticCheckpoint, verifyStaticCheckpointIntake, prepareHostedStaticProvider, readHostedStaticCheckpoint } from "./hosted-static-provider.mjs";
 import { applyProviderStaticRating, providerStaticCandidate, verifyProviderStaticReceipt } from "./provider-static-generation.mjs";
 import { acceptDiscoverySource, materializeDiscoverySource, verifyDiscoveryPlan } from './prepare-discovery-release.mjs';
 import { publishDiscoveryIndexes } from './publish-discovery-indexes.mjs';
@@ -30,7 +30,9 @@ import { prepareHostedDiscovery } from './hosted-discovery-release.mjs';
 import { applyMetadataReceipt, metadataEntries, metadataRolloverWindow, revalidateMetadataCanaries, verifyMetadataReceipt } from './provider-metadata-generation.mjs';
 import { hourlyPlayersCron, isFreshSlot, isRoutinePublicationSlot, matchesSlot, parseUtcMinute } from '../../maintenance-cron/slots.mjs';
 import { fullCatalogueStageSchema, installFullCatalogueStage, planFullCatalogueStage,
-  readFullCatalogueStage, verifyFullCatalogueStageReceipt } from "./stage-full-catalogue.mjs";
+  readFullCatalogueStage } from "./stage-full-catalogue.mjs";
+import { archiveServingSuspension, matchesServingSuspension, readServingCutoverState, reserveServingCutover,
+  servingCutoverBinding, suspendServingCertificate, switchServingCutover, verifyServingCutoverReceipt } from "./serving-catalogue-cutover.mjs";
 import { installServingCatalogueStage, maxServingBatchesPerSlot, prepareServingCatalogue,
   readServingCatalogueCompletion, runServingCatalogueStaging, sealServingCatalogueCompletion, servingCompletionReadLimit } from "./prepare-serving-catalogue.mjs";
 import { installWithdrawalVisibility } from "./install-withdrawal-visibility.mjs";
@@ -143,8 +145,14 @@ async function run(env, allowPreparation = true, readBudget) {
     const staging = mode === 'stage-serving-catalogue';
     // Checkpointing rebooks each batch before starting its write hold. A
     // partial lease only needs room to open the immutable stage and start work.
-    readBudget = await openAdministrativeReadBudget({ control: accounting, readUsage: async () => sample, limit,
-      minimum: staging ? 30_000 : limit });
+    try {
+      readBudget = await openAdministrativeReadBudget({ control: accounting, readUsage: async () => sample, limit,
+        minimum: staging ? 30_000 : limit });
+    } catch (error) {
+      if (staging && env.CATALOGUE_SERVING_STAGE_SLOT && error instanceof D1ReadBudgetError &&
+          error.reason === 'reservation-unavailable') return { outcome: 'serving-stage-read-quota-deferred' };
+      throw error;
+    }
     try {
       const result = await run(env, allowPreparation, readBudget);
       return staging ? { ...result, administrativeReads: readBudget.usage() } : result;
@@ -193,9 +201,27 @@ async function run(env, allowPreparation = true, readBudget) {
           INDEXED BY pending_visibility_cursor WHERE source_revision IS NULL) AS pending`, 8).bind().first();
       if (fence?.pending !== 0) return { outcome: 'serving-stage-awaits-source-settlement' };
     }
+    async function markServingActivation(result) {
+      const raw = automatic && env.CATALOGUE_SERVING_ACTIVATION_INTENT;
+      if (!raw) return result;
+      assert.ok(raw.length < 512, 'Serving activation intent is too large');
+      const intent = JSON.parse(raw);
+      assert.deepEqual(Object.keys(intent).sort(), ['candidate', 'plan', 'stage']);
+      if (intent.plan !== input.plan || intent.stage !== input.stage || !/^[a-f0-9]{64}$/.test(intent.candidate ?? '')) return result;
+      const queued = await control.prepare(`SELECT 1 AS ready FROM hosted_publication_candidate AS q WHERE q.slot=1
+        AND q.candidate_sha256=? AND NOT EXISTS (SELECT 1 FROM hosted_publication_transition h
+          WHERE h.predecessor=q.body->>'$.active.workerVersion' AND h.candidate_sha256=q.candidate_sha256
+          AND (h.accepted_utc IS NOT NULL AND NOT EXISTS (SELECT 1 FROM hosted_static_asset_checkpoint a
+            WHERE a.asset_sha256=q.body->>'$.successor.assetSha256' AND a.ordinal=0
+              AND a.payload_sha256=q.body->>'$.plan.manifest.servingStaticCheckpointSha256')
+            OR EXISTS (SELECT 1 FROM hosted_publication_transition_event e
+              WHERE e.predecessor=h.predecessor AND e.claim_utc=h.claim_utc AND e.event='recovered'
+              AND e.candidate_sha256=h.candidate_sha256 AND e.target=h.target)))`, 32).bind(intent.candidate).first();
+      return queued?.ready === 1 ? { ...result, activationPlan: input.plan } : result;
+    }
     if (mode === 'stage-serving-catalogue') {
       const complete = await readServingCatalogueCompletion(catalogue, input.stage, input.plan);
-      if (complete) return { outcome: 'serving-stage-already-sealed', receipt: complete };
+      if (complete) return markServingActivation({ outcome: 'serving-stage-already-sealed', receipt: complete });
     }
     const row = await catalogue.prepare('SELECT receipt FROM full_catalogue_stage_receipt WHERE stage=?').bind(input.stage).first();
     assert.ok(row?.receipt, 'The authoritative stage has no hosted receipt');
@@ -219,7 +245,7 @@ async function run(env, allowPreparation = true, readBudget) {
         usage = await readPublicationQuota({ ...config, analyticsToken: readToken, billingToken: readToken });
       }
       return usage;
-    }, { protectedWrites });
+    }, { protectedWrites, settleMeasured: true });
     const fullBudget = readBudget.allowance === 325_000;
     const installed = await installServingCatalogueStage(catalogue, plan, hold, Date.now, { allowInstall: fullBudget });
     if (installed.outcome === 'serving-install-awaits-full-read-budget') return installed;
@@ -230,7 +256,8 @@ async function run(env, allowPreparation = true, readBudget) {
     if (result.outcome !== 'serving-stage-verified') return result;
     const sealed = readBudget.remaining() >= servingCompletionReadLimit &&
       await sealServingCatalogueCompletion(catalogue, plan, result.receipt, hold);
-    return { ...result, outcome: sealed ? 'serving-stage-sealed' : 'serving-stage-awaits-receipt-budget' };
+    if (!sealed) return { ...result, outcome: 'serving-stage-awaits-receipt-budget' };
+    return markServingActivation({ ...result, outcome: 'serving-stage-sealed' });
   }
   if (mode === 'install-withdrawal-visibility') {
     phase = 'metered withdrawal visibility installer';
@@ -310,6 +337,12 @@ async function run(env, allowPreparation = true, readBudget) {
   }
   const hostedSchedule = mode === 'apply' &&
     env.GITHUB_WORKFLOW === 'Scheduled maintenance' && env.GITHUB_ACTOR_ID === env.CATALOGUE_EXTERNAL_CRON_ACTOR_ID;
+  const servingActivationPlan = env.CATALOGUE_SERVING_ACTIVATION_PLAN;
+  if (servingActivationPlan) {
+    assert.ok(hostedSchedule && /^\d+$/.test(env.CATALOGUE_EXTERNAL_CRON_ACTOR_ID ?? '') &&
+      /^[a-f0-9]{64}$/.test(servingActivationPlan) && !allowPreparation,
+    'Automatic serving activation requires the protected hosted stage');
+  }
   const scheduled = hostedSchedule && allowPreparation;
   const renewalOnly = Boolean(env.CATALOGUE_RENEWAL_SLOT);
   if (renewalOnly) {
@@ -580,7 +613,7 @@ async function run(env, allowPreparation = true, readBudget) {
     return run(env, false, readBudget);
   }
   if (!queued) {
-    if (mode === "apply") return { outcome: "no-candidate" };
+    if (mode === "apply") return { outcome: servingActivationPlan ? "serving-cutover-awaits-signed-candidate" : "no-candidate" };
     phase = "Cloudflare deployment, certificate and quota readback";
     const [version, certificate, usage] = await Promise.all([cloud.readDeployment(), cloud.readLedger(), quota()]);
     assert.ok(version && certificate.generation && certificate.generation === certificate.manifestSha256 && certificate.pending === 0,
@@ -596,6 +629,20 @@ async function run(env, allowPreparation = true, readBudget) {
   const { candidate, id } = opened;
   const { active, successor, kind } = candidate;
   const steamIndexes = readScopedSteamIndexProof(candidate);
+  const serving = servingCutoverBinding(candidate);
+  if (servingActivationPlan) {
+    const raw = env.CATALOGUE_SERVING_ACTIVATION_INTENT ?? '';
+    assert.ok(raw.length > 0 && raw.length < 512, 'Automatic serving activation needs its exact protected intent');
+    const intent = JSON.parse(raw);
+    assert.deepEqual(Object.keys(intent).sort(), ['candidate', 'plan', 'stage']);
+    if (!serving || id !== intent.candidate || serving.plan !== servingActivationPlan ||
+        serving.plan !== intent.plan || serving.stage !== intent.stage) return { outcome: 'serving-cutover-awaits-exact-signed-candidate' };
+  } else if (serving && hostedSchedule) {
+    const accepted = await control.prepare(`SELECT 1 AS accepted FROM hosted_publication_transition
+      WHERE predecessor=? AND candidate_sha256=? AND target=? AND accepted_utc IS NOT NULL`, 8)
+      .bind(active.workerVersion, id, successor.workerVersion).first();
+    if (!accepted) return { outcome: 'serving-cutover-awaits-exact-automatic-intent' };
+  }
   assert.ok(config.vercelProjectId?.startsWith("prj_"), "Candidate verification needs the pinned Vercel project");
   assert.equal(candidate.source?.projectRef, config.sourceProjectRef, "Candidate belongs to a different source project");
   if (mode === "apply" && Date.now() < candidate.from) return { outcome: "outside-window" };
@@ -671,7 +718,73 @@ async function run(env, allowPreparation = true, readBudget) {
         (!metadataPatch.steam_review_summary || (game.steamReviewSummary &&
           migrationDigest(game.steamReviewSummary) === migrationDigest(metadataPatch.steam_review_summary)));
     }
+    async function requireServingFence({ rollback = false } = {}) {
+      const [worker, state] = await Promise.all([cloud.readDeployment(), cloud.readLedger(), routing(active)]);
+      assert.ok((worker === successor.workerVersion || rollback && worker === candidate.servingRollback.release.workerVersion) &&
+        matchesServingSuspension(state, candidate), 'Serving cutover lost its suspended certificate or staged Worker fence');
+    }
     const evidence = {
+      async reserveServing(value) {
+        const binding = await verifyServingCutoverReceipt(catalogue, control, value);
+        assert.equal(await readServingCutoverState(catalogue, binding), 'staged', 'Serving cutover must begin with the incumbent tables');
+        assert.equal(env.CATALOGUE_HOSTED_BROWSE_ENABLED, 'true', 'The serving cutover needs protected Browse publication');
+        const checkpointKey = Buffer.from(env.CATALOGUE_PUBLISHER_SIGNING_KEY ?? '', 'base64');
+        try {
+          await Promise.all([verifyStagedWorker(cloud, value.servingRollback.release, config),
+            verifyStaticCheckpointIntake(control, successor.assetSha256, checkpointKey, value.plan.manifest.servingStaticCheckpointSha256)]);
+        } finally { checkpointKey.fill(0); }
+        return reserveServingCutover(binding, hold);
+      },
+      async suspendServing(value) {
+        await suspendServingCertificate(control, value);
+        await requireServingFence();
+      },
+      async archiveServingSuspension(value, release) {
+        await archiveServingSuspension(control, value, release, hold);
+      },
+      async activateServing(value, permit) {
+        const binding = await verifyServingCutoverReceipt(catalogue, control, value);
+        assert.ok(Date.now() < value.until, 'Signed serving cutover window expired');
+        const bounded = { ...permit, deadline: Math.min(permit.deadline, value.until) };
+        return switchServingCutover(catalogue, binding, 'activate', bounded, { async admit() {
+          await requireServingFence();
+          assert.ok(Date.now() < value.until, 'Signed serving cutover window expired during admission');
+        } });
+      },
+      async verifyServingForActivation(value) {
+        const binding = await verifyServingCutoverReceipt(catalogue, control, value);
+        assert.equal(await readServingCutoverState(catalogue, binding), 'active', 'The exact serving swap did not complete');
+        await requireServingFence();
+      },
+      async verifyServingRollback(value) {
+        const { release } = value.servingRollback;
+        const source = { ...value.source, projectionSha256: release.projectionSha256, controlsSha256: release.sourceControlsSha256 };
+        const rollback = { ...value, kind: 'renewal', active: release, successor: release, source };
+        const [, , state] = await Promise.all([verifyStagedWorker(cloud, release, config),
+          verifyPublicationSource(rollback, sql, control), ledger.publicationState(), requireServingFence({ rollback: true })]);
+        assert.ok(state.epoch === release.epoch && state.pending === 0 &&
+          migrationDigest([...state.denied].sort()) === migrationDigest([...value.denied].sort()),
+        'The signed rollback visibility changed');
+      },
+      async rollbackServing(value, initialPermit) {
+        const binding = servingCutoverBinding(value);
+        if (await readServingCutoverState(catalogue, binding) === 'rolled-back') return;
+        const permit = initialPermit ?? await reserveServingCutover(binding, hold, { recovery: true });
+        assert.ok(permit, 'Serving rollback needs fresh D1 write admission');
+        const bounded = { ...permit, deadline: Math.min(permit.deadline, value.servingRollback.release.expiresAt) };
+        return switchServingCutover(catalogue, binding, 'rollback', bounded,
+          { admit: () => requireServingFence({ rollback: true }) });
+      },
+      async verifyServingRollbackProduction(release) {
+        if (!await this.verifyProduction(release, { publishProvider: false })) return false;
+        const browse = await publishCurrentBrowse();
+        return Boolean(browse.generation);
+      },
+      async verifyServingRestored(value, reversed = false) {
+        const binding = servingCutoverBinding(value);
+        assert.equal(await readServingCutoverState(catalogue, binding), reversed ? 'rolled-back' : 'staged',
+          'The incumbent serving tables were not restored');
+      },
       async read() {
         const [current, source, staged, routes, state] = await Promise.all([
           cloud.readLedger(), verifyPublicationSource(candidate, sql, control), verifyStagedWorker(cloud, successor, config),
@@ -691,7 +804,8 @@ async function run(env, allowPreparation = true, readBudget) {
       async verifyGeneration(_candidate, proofs, { beforeClaim = false } = {}) {
         const now = Date.now();
         assert.ok(Object.values(proofs).every(item => item.checkedAt <= now && now - item.checkedAt <= sourceMaxMs) &&
-          proofs.ledger.epoch === successor.epoch && matchesPublicationPredecessor(proofs.ledger, candidate) &&
+          proofs.ledger.epoch === successor.epoch && (matchesPublicationPredecessor(proofs.ledger, candidate) ||
+            serving && !beforeClaim && matchesServingSuspension(proofs.ledger, candidate)) &&
           proofs.source.projectionSha256 === successor.projectionSha256 && proofs.staged.workerVersion === successor.workerVersion &&
           proofs.ingress.routingVersion === successor.routingVersion && proofs.ingress.withdrawalPathsPassed === true,
         "Generation source, route or visibility evidence is stale or mismatched");
@@ -744,7 +858,12 @@ async function run(env, allowPreparation = true, readBudget) {
           await verifyScopedWithdrawalReceipt(catalogue, control, candidate);
           return;
         }
-        if (manifest.fullCatalogueStage) await verifyFullCatalogueStageReceipt(catalogue, manifest, candidate.source);
+        if (serving) {
+          const binding = await verifyServingCutoverReceipt(catalogue, control, candidate);
+          const state = await readServingCutoverState(catalogue, binding);
+          assert.ok(!beforeClaim || state === 'staged', 'The serving stage has already moved');
+          return;
+        }
         const row = await catalogue.prepare("SELECT receipt FROM dirty_publication_receipt WHERE slot=?").bind(1).first();
         const data = JSON.parse(row?.receipt ?? "null");
         assert.ok(data?.projectionDigest === successor.projectionSha256 && data.visibleIdentitySha256 === manifest.visibleIdentitySha256 &&
@@ -758,7 +877,8 @@ async function run(env, allowPreparation = true, readBudget) {
         const now = Date.now();
         assert.ok(live === successor.workerVersion && source.controlsSha256 === successor.sourceControlsSha256 &&
           source.projectionSha256 === successor.projectionSha256 && route.routingVersion === preflight.ingress.routingVersion &&
-          matchesPublicationPredecessor(fence, value) && state.epoch === successor.epoch && state.pending === 0 &&
+          (matchesPublicationPredecessor(fence, value) || serving && matchesServingSuspension(fence, value)) &&
+          state.epoch === successor.epoch && state.pending === 0 &&
           migrationDigest([...state.denied].sort()) === migrationDigest([...value.denied].sort()) &&
           Object.values(preflight).every(item => item.checkedAt <= now && now - item.checkedAt <= sourceMaxMs),
         'Publication activation fence or source changed after promotion');
@@ -796,6 +916,10 @@ async function run(env, allowPreparation = true, readBudget) {
         const source = await verifyPublicationSource(value, sql, control);
         assert.equal(source.controlsSha256, successor.sourceControlsSha256, 'Acknowledgement source controls changed');
         if (value.plan?.manifest?.incumbentWithdrawal) await verifyScopedWithdrawalReceipt(catalogue, control, value);
+        if (serving) {
+          const binding = await verifyServingCutoverReceipt(catalogue, control, value);
+          assert.equal(await readServingCutoverState(catalogue, binding), 'active', 'Accepted serving tables differ from the signed receipt');
+        }
       },
       async verifyLiveSuccessor(release) {
         // The exact signed Worker and certificate are already active under a
@@ -832,6 +956,10 @@ async function run(env, allowPreparation = true, readBudget) {
           } }) : await read() === 'accepted';
         // The write transaction and its independent readback already verified
         // the Steam index bytes before the visibility certificate activated.
+        if (accepted && publishProvider && serving && release.generation === successor.generation) {
+          const browse = await publishCurrentBrowse();
+          if (!browse.generation) return false;
+        }
         if (accepted && publishProvider && protectedProjection && await protectedProjection(metadataPair ? 3 : 2) !== true) return false;
         if (accepted && publishProvider && kind === "generation" && candidate.plan.manifest.providerRefresh) {
           await applyProviderStaticRating(catalogue, candidate, hold);
@@ -949,6 +1077,17 @@ async function run(env, allowPreparation = true, readBudget) {
     }
     const transition = { candidate, id, envelope: queued, control, catalogue, ledger, hold, cloud, evidence,
       stage: name => { phase = name; } };
+    async function executeTransition(options = {}) {
+      const result = await runHostedPublication({ ...transition, ...options });
+      if (!serving || mode !== 'apply' || !['accepted', 'reconciled', 'already-accepted'].includes(result.outcome)) return result;
+      await verifyAcceptedRelease({ ...candidate, kind: 'renewal', from: Date.now(), active: successor }, successor, { pinRouting: true });
+      const checkpointKey = Buffer.from(env.CATALOGUE_PUBLISHER_SIGNING_KEY ?? '', 'base64');
+      try {
+        const checkpoint = await acceptStaticCheckpoint(control, successor.assetSha256, checkpointKey,
+          candidate.plan.manifest.servingStaticCheckpointSha256, hold);
+        return { ...result, staticCheckpoint: checkpoint.outcome };
+      } finally { checkpointKey.fill(0); }
+    }
     let recoveredMetadata = false;
     let rollover;
     if (mode === 'apply') {
@@ -956,7 +1095,7 @@ async function run(env, allowPreparation = true, readBudget) {
       const outstanding = unrecoveredPublicationClaim(events);
       const unaccepted = await control.prepare(`SELECT 1 AS pending FROM hosted_publication_transition
         WHERE predecessor=? AND accepted_utc IS NULL AND EXISTS (${outstanding})`).bind(active.workerVersion, active.workerVersion).first();
-      if (unaccepted) return await runHostedPublication({ ...transition, recoverOnly: true });
+      if (unaccepted) return await executeTransition({ recoverOnly: true });
       if (events && kind === 'generation' && candidate.plan.manifest.providerMetadata && Date.now() >= candidate.until) {
         recoveredMetadata = Boolean(await control.prepare(`SELECT 1 FROM hosted_publication_transition
           WHERE predecessor=? AND target=? AND accepted_utc IS NULL AND NOT EXISTS (${outstanding})`)
@@ -1174,7 +1313,7 @@ async function run(env, allowPreparation = true, readBudget) {
         await materializeDiscoverySource(discoverySql, candidate);
       }
     }
-    return await runHostedPublication(transition);
+    return await executeTransition();
   } finally {
     await discoverySql?.end({ timeout: 1 });
     await sql.end({ timeout: 1 });
@@ -1182,8 +1321,14 @@ async function run(env, allowPreparation = true, readBudget) {
 }
 
 try {
-  const result = await run(process.env);
+  const result = await run(process.env, !process.env.CATALOGUE_SERVING_ACTIVATION_PLAN);
   report(result);
+  if (result.outcome === 'checkpointed' && result.spent > 0 && process.env.CATALOGUE_SERVING_STAGE_SLOT &&
+      isFreshSlot(process.env.CATALOGUE_SERVING_STAGE_SLOT)) {
+    // One additional independently admitted batch in the same trusted slot.
+    // An exhausted allowance, expired slot or no progress ends the job.
+    report(await run(process.env));
+  }
   if (["renewal-candidate-prepared", "static-provider-candidate-prepared", 'discovery-candidate-prepared',
     'metadata-candidate-revalidated'].includes(result.outcome)) {
     const transition = await run({ ...process.env, CATALOGUE_PUBLISHER_MODE: 'apply' }, false);
@@ -1205,6 +1350,11 @@ try {
 
 function report(result) {
   console.log(JSON.stringify(result));
+  if (result.activationPlan && process.env.GITHUB_OUTPUT) {
+    const plan = result.activationPlan;
+    assert.match(plan ?? '', /^[a-f0-9]{64}$/, 'Missing sealed serving plan digest');
+    appendFileSync(process.env.GITHUB_OUTPUT, 'serving_plan=' + plan + '\n');
+  }
   if (result.outcome === 'projection-quota-deferred' && process.env.GITHUB_STEP_SUMMARY) {
     appendFileSync(process.env.GITHUB_STEP_SUMMARY,
       '\nCatalogue publication deferred by the daily candidate limit. The exact signed candidate remains queued for an owned slot after the UTC rollover.\n');

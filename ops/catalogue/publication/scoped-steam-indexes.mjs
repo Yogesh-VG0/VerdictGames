@@ -78,8 +78,12 @@ function checks(db, patch, forward) {
   const i = forward ? 2 : 1;
   const before = forward ? "new" : "old";
   const scores = patch.scores.map(row => [row.id, row[before + "Detail"], row[before + "Card"], row[before + "Search"]]);
-  // A single facet pass avoids rescanning the 77,000-row table for every move.
-  // Indexed game and FTS lookups explicitly drive from the small reviewed scope.
+  // Avoid an indexed temporary-table lookup for each facet. Workerd meters
+  // repeated membership reads even when SQLite shows one outer table scan.
+  const ranksByGame = json(Object.fromEntries(patch.ranks.map(move => [move[0], move[i]])));
+  const searchByGame = json(Object.fromEntries(scores.map(([id,,, evidence]) => [id, evidence])));
+  const facetRank = `json_extract(?,'$."' || game_id || '"')`;
+  const sourceEvidence = `json_extract(?,'$."' || (evidence->>'id') || '"')`;
   return db.prepare(`SELECT exact + matched_facets AS exact,
       total_facets - matched_facets + truncated AS unexpected_facets, reserved_keys
     FROM (
@@ -87,13 +91,13 @@ function checks(db, patch, forward) {
         score AS MATERIALIZED (SELECT value FROM json_each(?)),
         facets AS MATERIALIZED (
           SELECT count(*) >= 100001 AS truncated,
-            coalesce(sum(game_id IN (SELECT id FROM moves)),0) AS total_facets,
-            coalesce(sum((game_id,rank) IN (SELECT id,rank FROM moves)),0) AS matched_facets
+            coalesce(sum(${facetRank} IS NOT NULL),0) AS total_facets,
+            coalesce(sum(rank=${facetRank}),0) AS matched_facets
           FROM (SELECT game_id,rank FROM facet LIMIT 100001)
         ),
         search_inventory AS MATERIALIZED (
           SELECT count(*) >= 12001 AS truncated,
-            coalesce(sum(evidence IN (SELECT value->>3 FROM score)),0) AS matched_scores
+            coalesce(sum(evidence=${sourceEvidence}),0) AS matched_scores
           FROM (SELECT evidence FROM search_source LIMIT 12001)
         )
       SELECT
@@ -112,8 +116,8 @@ function checks(db, patch, forward) {
         facets.total_facets, facets.matched_facets
       FROM facets CROSS JOIN search_inventory
     )`, scopedProofReadLimit)
-    .bind(i, json(patch.ranks), json(scores), json(patch.search), i, json(patch.legacy), i - 1,
-      json(patch.fts), i - 1, json(patch.search), i);
+    .bind(i, json(patch.ranks), json(scores), ranksByGame, ranksByGame, searchByGame, json(patch.search), i,
+      json(patch.legacy), i - 1, json(patch.fts), i - 1, json(patch.search), i);
 }
 
 function expected(patch) {
@@ -149,19 +153,22 @@ export async function applyScopedSteamIndexes({ db, patch, digest, ids, hold, ad
   const rank = json(patch.ranks);
   const search = json(patch.search);
   const scores = json(patch.scores);
+  const ranksByGame = json(Object.fromEntries(patch.ranks.map(([id,, after]) => [id, after])));
+  const searchByGame = json(Object.fromEntries(patch.scores.map(({ id, newSearch }) => [id, newSearch])));
+  const facetRank = `json_extract(?,'$."' || game_id || '"')`;
+  const searchEvidence = `json_extract(?,'$."' || (evidence->>'id') || '"')`;
   const legacy = json(patch.legacy);
   const fts = json(patch.fts);
   const bind = (statement, params, maxRead = 4_096) => db.prepare(statement, maxRead).bind(...params);
   const ops = [
     bind("UPDATE game SET rank=-rank WHERE id IN (SELECT value->>0 FROM json_each(?))", [rank]),
-    bind("UPDATE facet SET rank=-rank WHERE game_id IN (SELECT value->>0 FROM json_each(?))", [rank], 100_000),
+    bind(`UPDATE facet SET rank=-rank WHERE ${facetRank} IS NOT NULL`, [ranksByGame], 100_000),
     bind("UPDATE search_source SET ordinal=-ordinal WHERE ordinal IN (SELECT value->>1 FROM json_each(?))", [search]),
     bind("DELETE FROM game_search WHERE rowid IN (SELECT value->>0 FROM json_each(?))", [legacy]),
     bind(`INSERT INTO search_text(search_text,rowid,title,developer,publisher,facets,shorts)
       SELECT 'delete',value->>0,value->>2,value->>3,value->>4,value->>5,value->>6 FROM json_each(?)`, [fts]),
     bind("UPDATE game AS g SET rank=m.value->>2 FROM json_each(?) m WHERE g.id=m.value->>0", [rank]),
-    bind(`UPDATE facet AS f SET rank=(SELECT m.value->>2 FROM json_each(?) m WHERE f.game_id=m.value->>0)
-      WHERE game_id IN (SELECT value->>0 FROM json_each(?))`, [rank, rank], 100_000),
+    bind(`UPDATE facet SET rank=${facetRank} WHERE ${facetRank} IS NOT NULL`, [ranksByGame, ranksByGame], 100_000),
     bind("UPDATE search_source AS s SET ordinal=m.value->>2 FROM json_each(?) m WHERE s.ordinal=-(m.value->>1)", [search]),
     bind(`INSERT INTO game_search(rowid,title_key,developer_key,publisher_key)
       SELECT value->>1,value->>2,value->>3,value->>4 FROM json_each(?)`, [legacy]),
@@ -169,8 +176,8 @@ export async function applyScopedSteamIndexes({ db, patch, digest, ids, hold, ad
       SELECT value->>1,value->>2,value->>3,value->>4,value->>5,value->>6 FROM json_each(?)`, [fts]),
     bind(`UPDATE game AS g SET detail=m.value->>'newDetail',card=m.value->>'newCard'
       FROM json_each(?) m WHERE g.id=m.value->>'id'`, [scores]),
-    bind(`UPDATE search_source AS s SET evidence=m.value->>'newSearch'
-      FROM json_each(?) m WHERE s.evidence->>'id'=m.value->>'id'`, [scores], 60_000),
+    bind(`UPDATE search_source SET evidence=${searchEvidence} WHERE ${searchEvidence} IS NOT NULL`,
+      [searchByGame, searchByGame], 60_000),
   ];
   let written;
   try {

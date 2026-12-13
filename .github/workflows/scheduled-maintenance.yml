@@ -495,3 +495,16 @@ jobs:
     secrets: inherit
     with:
       serving_slot: ${{ needs.resolve.outputs.slot }}
+
+
+  catalogue-serving-activation:
+    needs: [catalogue-serving-stage]
+    if: >-
+      needs.catalogue-serving-stage.result == 'success' &&
+      needs.catalogue-serving-stage.outputs.serving_plan != '' &&
+      vars.CATALOGUE_SERVING_ACTIVATION_INTENT != '' && vars.CATALOGUE_REVIEWED_STEAM_CORRECTION_ENABLED != 'true' &&
+      github.event.inputs.mode == 'external_cron' && github.actor_id == vars.CATALOGUE_EXTERNAL_CRON_ACTOR_ID
+    uses: ./.github/workflows/catalogue-publication.yml
+    secrets: inherit
+    with:
+      serving_activation: ${{ needs.catalogue-serving-stage.outputs.serving_plan }}

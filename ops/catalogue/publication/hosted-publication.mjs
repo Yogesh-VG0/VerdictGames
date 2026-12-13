@@ -5,6 +5,7 @@ import { activatePlannedCatalogue } from "./plan-catalogue-generation.mjs";
 import { migrationDigest } from "./reconcile-current-data.mjs";
 import { renewScopedPublication } from "./renew-scoped-publication.mjs";
 import { publicationEventsAvailable, publicationJournalWriteKey, publicationTransitionEventSchema, transitionJournal } from "./publication-transition-journal.mjs";
+import { matchesServingSuspension, servingCutoverBinding } from "./serving-catalogue-cutover.mjs";
 import { reviewedPresentationReceipt } from "./reviewed-presentation-queue.mjs";
 
 const sha = /^[0-9a-f]{64}$/;
@@ -48,6 +49,7 @@ export function openHostedPublication({ body, signature, candidate_sha256 }, key
   "Invalid hosted publication release or automatic window");
   validateWithdrawal(candidate);
   validateSteamPublication(candidate);
+  servingCutoverBinding(candidate);
   const id = migrationDigest(candidate);
   if (candidate_sha256 !== undefined) assert.equal(candidate_sha256, id, "Queued candidate identity did not verify");
   return { candidate, id };
@@ -179,12 +181,54 @@ function rollbackProof(history, claim, active, successor, now) {
   return null;
 }
 
+async function finishServingRollback({ claim, candidate, envelope, journal, cloud, ledger, evidence, stage, clock, servingPermit, claimPermit }) {
+  const { release, manifest } = candidate.servingRollback;
+  assert.ok(claim?.managed && claim.intent && !claim.activation_intent && clock() < release.expiresAt,
+    'A serving rollback needs the exact interrupted claim before certificate activation');
+  let [worker, state] = await Promise.all([cloud.readDeployment(), cloud.readLedger()]);
+  if (worker !== release.workerVersion || !matchesCertificate(state, release)) {
+    assert.ok(matchesServingSuspension(state, candidate) &&
+      (worker === candidate.successor.workerVersion || worker === release.workerVersion),
+    'The serving rollback no longer owns its suspended incumbent');
+    stage('verify signed serving rollback');
+    await evidence.verifyServingRollback(candidate);
+    const permit = claimPermit?.claimAt === claim.claim_utc && clock() < claimPermit.deadline
+      ? claimPermit : await journal.reserveRollback(candidate.active.workerVersion, claim, 6);
+    if (!claim.rollback_intent) await journal.intent(candidate.active.workerVersion, permit, 'rollback-intent');
+    await evidence.rollbackServing(candidate, servingPermit);
+    await evidence.verifyServingRestored(candidate, true);
+    [worker, state] = await Promise.all([cloud.readDeployment(), cloud.readLedger()]);
+    assert.ok(matchesServingSuspension(state, candidate) &&
+      (worker === candidate.successor.workerVersion || worker === release.workerVersion) &&
+      clock() < Math.min(release.expiresAt, permit.deadline), 'The serving rollback fence changed');
+    if (worker !== release.workerVersion) await promoteOnce(cloud, release.workerVersion, 'rollback');
+    [worker, state] = await Promise.all([cloud.readDeployment(), cloud.readLedger()]);
+    assert.ok(worker === release.workerVersion && matchesServingSuspension(state, candidate) &&
+      clock() < Math.min(release.expiresAt, permit.deadline), 'The signed rollback Worker did not verify');
+    await activatePlannedCatalogue(ledger, { manifest, generation: release.generation, manifestSha256: release.generation,
+      expectedActive: candidate.active.generation }, clock());
+  }
+  assert.ok((await journal.read(candidate.active.workerVersion))?.rollback_intent &&
+    matchesCertificate(await cloud.readLedger(), release), 'The serving rollback certificate did not verify');
+  await evidence.verifyServingRestored(candidate, true);
+  await evidence.archiveServingSuspension(candidate, release);
+  assert.equal(await evidence.verifyServingRollbackProduction(release), true, 'Serving rollback failed public acceptance');
+  await journal.recover(candidate.active.workerVersion, claim,
+    { reason: 'signed-serving-rollback', generation: release.generation, workerVersion: release.workerVersion }, envelope);
+  return { outcome: 'serving-cutover-rolled-back', generation: release.generation, workerVersion: release.workerVersion };
+}
+
 async function recoverClaim({ claim, candidate, envelope, journal, cloud, control, ledger, evidence, stage, clock }) {
   const { active, successor, kind } = candidate;
   if (clock() - Date.parse(claim.claim_utc) < 2 * minute) return { outcome: 'claim-settling' };
   stage('read outstanding deployment history and certificate');
   let [history, state] = await Promise.all([cloud.readDeploymentHistory(), cloud.readLedger()]);
-  if (candidate.withdrawal || steamSourceTransition(candidate)) {
+  const serving = servingCutoverBinding(candidate);
+  if (serving && !claim.activation_intent && matchesServingSuspension(state, candidate)) {
+    return finishServingRollback({ claim, candidate, envelope, journal, cloud, ledger, evidence, stage, clock });
+  }
+  const matchesPending = fence => serving ? matchesServingSuspension(fence, candidate) : matchesPublicationPredecessor(fence, candidate);
+  if (candidate.withdrawal || steamSourceTransition(candidate) || serving && claim.activation_intent) {
     const reason = candidate.replacement && history[0]?.id !== candidate.replacement.deployment.id ? null :
       rollbackProof(history, claim, { ...active, workerVersion: candidate.replacement?.deployment.version ?? active.workerVersion },
         successor, clock());
@@ -197,18 +241,19 @@ async function recoverClaim({ claim, candidate, envelope, journal, cloud, contro
       (!candidate.replacement || prior.id === candidate.replacement.deployment.id) &&
       latest.id !== prior.id && prior.createdAt < claimedAt &&
       latest.createdAt >= claimedAt && latest.createdAt < candidate.until && latest.createdAt <= clock() && clock() < recoveryUntil;
-    assert.ok((reason === 'before-promotion' || interruptedActivation) && matchesPublicationPredecessor(state, candidate),
-      'Settled source mutation requires exact successor recovery. The old certificate stays fenced');
+    assert.ok((!serving && reason === 'before-promotion' || interruptedActivation) && matchesPending(state),
+      'The interrupted activation requires exact successor recovery. The incumbent certificate stays fenced');
     await verifyPublicationSourceSettlement(control, candidate);
     const proofs = await evidence.read(candidate);
     await evidence.verifyGeneration(candidate, proofs);
     const [confirmed, fresh] = await Promise.all([cloud.readDeploymentHistory(), cloud.readLedger()]);
-    assert.ok(migrationDigest(confirmed) === migrationDigest(history) && matchesPublicationPredecessor(fresh, candidate),
-      'Withdrawal state moved before recording recovery');
+    assert.ok(migrationDigest(confirmed) === migrationDigest(history) && matchesPending(fresh),
+      'Publication state moved before recording recovery');
     if (interruptedActivation) {
       stage('verify interrupted withdrawal activation');
       const budget = await journal.reserveWithdrawalActivation(active.workerVersion, claim);
       await evidence.verifyActivation(candidate, proofs);
+      if (serving) await evidence.verifyServingForActivation(candidate);
       await verifyPublicationSourceSettlement(control, candidate);
       assert.ok(clock() < Math.min(recoveryUntil, budget.deadline), 'Withdrawal recovery window expired');
       // Only the caller that records the unique D1 intent can send activation.
@@ -217,8 +262,9 @@ async function recoverClaim({ claim, candidate, envelope, journal, cloud, contro
       assert.ok(clock() < Math.min(recoveryUntil, budget.deadline), 'Withdrawal recovery window expired');
       await activatePlannedCatalogue(ledger, candidate.plan, clock());
       assert.ok(matchesCertificate(await cloud.readLedger(), successor), 'Recovered withdrawal certificate did not verify');
+      if (serving) await evidence.archiveServingSuspension(candidate, successor);
       const routingVersion = await evidence.verifyLiveSuccessor(successor);
-      assert.ok(routingVersion, 'Recovered withdrawal successor failed public acceptance');
+      assert.ok(routingVersion, 'Recovered successor failed public acceptance');
       const receipt = { outcome: candidate.withdrawal ? 'withdrawal-activation-recovered' : 'reconciled', generation: successor.generation,
         workerVersion: successor.workerVersion, routingVersion };
       await journal.accept(active.workerVersion, successor.workerVersion, claim.candidate_sha256, claim.claim_utc, receipt, budget);
@@ -241,6 +287,7 @@ async function recoverClaim({ claim, candidate, envelope, journal, cloud, contro
     await evidence.verifyRecovery(active, { inactive: true });
     const budget = await journal.reserveRollback(active.workerVersion, claim);
     await journal.intent(active.workerVersion, budget, 'rollback-intent');
+    if (serving) await evidence.verifyServingRestored(candidate);
     const [current, fresh] = await Promise.all([cloud.readDeployment(), cloud.readLedger()]);
     assert.ok(current === successor.workerVersion && matchesCertificate(fresh, active), 'Publication state moved before rollback');
     await promoteOnce(cloud, active.workerVersion, 'rollback');
@@ -248,6 +295,7 @@ async function recoverClaim({ claim, candidate, envelope, journal, cloud, contro
   }
   const reason = rollbackProof(history, claim, active, successor, clock());
   assert.ok(reason && matchesCertificate(state, active), 'Incomplete publication claim has ambiguous deployment history');
+  if (serving) await evidence.verifyServingRestored(candidate);
   stage('verify recovery source controls and incumbent routes');
   const source = await evidence.verifyRecovery(active);
   stage('confirm recovery fence and record claim history');
@@ -299,6 +347,7 @@ export async function runHostedPublication({ candidate, id, envelope, control, c
   assert.equal(id, migrationDigest(candidate), "Publication candidate changed");
   validateWithdrawal(candidate);
   validateSteamPublication(candidate);
+  const serving = servingCutoverBinding(candidate);
   const previous = active.workerVersion;
   const target = successor.workerVersion;
   if (!await publicationEventsAvailable(control)) {
@@ -315,6 +364,14 @@ export async function runHostedPublication({ candidate, id, envelope, control, c
     "Another publication owns the incumbent version");
   stage('read live publication state');
   const [live, current] = await Promise.all([cloud.readDeployment(), cloud.readLedger()]);
+  if (serving && live === candidate.servingRollback.release.workerVersion &&
+      matchesCertificate(current, candidate.servingRollback.release)) {
+    assert.ok(existing && existing.target === target && existing.candidate_sha256 === id && !existing.accepted_utc,
+      'Serving rollback is live without its matching publication claim');
+    if (existing.recovered) return { outcome: 'serving-cutover-rolled-back',
+      generation: candidate.servingRollback.release.generation, workerVersion: live };
+    return finishServingRollback({ claim: existing, candidate, envelope, journal, cloud, ledger, evidence, stage, clock });
+  }
   if (live === target && matchesCertificate(current, successor)) {
     assert.ok(existing && !existing.recovered && existing.target === target && existing.candidate_sha256 === id,
       "Successor is live without its exact outstanding publication claim");
@@ -322,6 +379,7 @@ export async function runHostedPublication({ candidate, id, envelope, control, c
     stage('reconcile public acceptance');
     await verifyPublicationSourceSettlement(control, candidate);
     await evidence.verifyAcceptedSource(candidate);
+    if (serving) await evidence.archiveServingSuspension(candidate, successor);
     const routingVersion = await evidence.verifyLiveSuccessor(successor);
     assert.ok(routingVersion, "The live successor failed acceptance");
     const reviewedPresentation = reviewedPresentationReceipt(candidate);
@@ -374,6 +432,8 @@ export async function runHostedPublication({ candidate, id, envelope, control, c
     const admission = await evidence.verifyGeneration(candidate, await readEvidence(), { beforeClaim: true });
     if (admission === 'daily-limit') return { outcome: 'projection-quota-deferred', generation: successor.generation };
     if (await stageDistribution(catalogue, candidate, hold, clock)) return { outcome: "distribution-checkpointed" };
+    const servingPermit = serving && await evidence.reserveServing(candidate);
+    if (serving && !servingPermit) return { outcome: 'serving-cutover-quota-deferred', generation: successor.generation };
     stage('claim staged generation');
     assert.equal(await claim(8), true, "Publication claim unavailable or outside its write budget");
     stage('recheck staged generation and ingress');
@@ -395,12 +455,27 @@ export async function runHostedPublication({ candidate, id, envelope, control, c
       await evidence.verifyActivation(candidate, preflight);
       await verifyPublicationSourceSettlement(control, candidate);
       assert.ok(clock() < Math.min(until, permit.deadline), "Activation window expired after Worker promotion");
+      if (serving) {
+        stage('suspend incumbent serving certificate');
+        await evidence.suspendServing(candidate);
+        stage('swap verified serving tables');
+        await evidence.activateServing(candidate, servingPermit);
+        await evidence.verifyServingForActivation(candidate);
+        assert.ok(clock() < Math.min(until, permit.deadline), "Serving cutover window expired before the certificate");
+        // A lost intent response can leave a durable marker. Once attempted,
+        // only the journal can authorize recovery of the exact successor.
+        activationStarted = true;
+      }
       stage('activate visibility certificate');
       await journal.intent(previous, permit, 'activation-intent');
       activationStarted = true;
       await activatePlannedCatalogue(ledger, plan, clock());
     } catch (error) {
       const [deployed, fence] = await Promise.all([cloud.readDeployment(), cloud.readLedger()]);
+      if (serving && !activationStarted && deployed === target && matchesServingSuspension(fence, candidate)) {
+        return finishServingRollback({ claim: await journal.read(previous), candidate, envelope, journal, cloud, ledger,
+          evidence, stage, clock, servingPermit, claimPermit: permit });
+      }
       // A timed-out D1 mutation may still commit. Leave the promoted Worker
       // fail-closed until its exact certificate can be read back.
       if (!candidate.withdrawal && !steamSourceTransition(candidate) && !activationStarted && deployed === target &&
@@ -408,12 +483,16 @@ export async function runHostedPublication({ candidate, id, envelope, control, c
           fence.epoch === active.epoch && fence.pending === 0 && clock() < active.expiresAt &&
           await evidence.canRestoreWorker(active)) {
         await journal.intent(previous, permit, 'rollback-intent');
+        if (serving) await evidence.verifyServingRestored(candidate);
+        const [checked, state] = await Promise.all([cloud.readDeployment(), cloud.readLedger()]);
+        assert.ok(checked === target && matchesCertificate(state, active), 'The incumbent rollback fence changed');
         await promoteOnce(cloud, previous, 'rollback');
       }
       throw error;
     }
     stage('read activated certificate');
     assert.ok(matchesCertificate(await cloud.readLedger(), successor), "New certificate did not verify");
+    if (serving) await evidence.archiveServingSuspension(candidate, successor);
     stage('verify public propagation');
     assert.equal(await evidence.verifyProduction(successor), true, "New generation failed production acceptance");
   }

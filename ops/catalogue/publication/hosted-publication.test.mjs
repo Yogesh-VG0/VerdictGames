@@ -156,7 +156,7 @@ test("generation preparation binds staged delivery, exact sitemap bytes and the 
   await assert.rejects(prepareHostedGenerationCandidate(input), /catalogue sitemap differs/);
 });
 
-function fixture(t, kind, withWithdrawal = false, withSteam = false) {
+function fixture(t, kind, withWithdrawal = false, withSteam = false, withServing = false) {
   const database = new DatabaseSync(":memory:");
   t.after(() => database.close());
   for (const sql of [...hostedPublicationSchema, publicationWriteBudgetSchema]) database.exec(sql);
@@ -190,10 +190,19 @@ function fixture(t, kind, withWithdrawal = false, withSteam = false) {
     actorId: "aaaaaaaa-aaaa-4aaa-aaaa-aaaaaaaaaaaa", gameIds: ["dddddddd-dddd-4ddd-addd-dddddddddddd"] } : null;
   const manifest = { epoch: release.epoch, expiresAt: release.expiresAt, sourceDigest: release.projectionSha256,
     tombstonesSha256: migrationDigest(denied), artifacts: { static: release.assetSha256, d1: "4".repeat(64) },
-    visibleIdentitySha256: "5".repeat(64), ...(withSteam && { steamScoreCorrection }) };
+    visibleIdentitySha256: "5".repeat(64), ...(withSteam && { steamScoreCorrection }),
+    ...(withServing && { fullCatalogueStage: "7".repeat(64), servingPlanSha256: "8".repeat(64),
+      servingStaticCheckpointSha256: "a".repeat(64) }) };
   const successor = { ...release, generation: kind === "renewal" ? active.generation : migrationDigest(manifest) };
   const plan = { manifest, manifestSha256: successor.generation, generation: successor.generation, expectedActive: active.generation };
+  const rollbackManifest = { servingRollbackOf: successor.generation, sourceDigest: active.projectionSha256,
+    epoch: active.epoch, expiresAt: active.expiresAt, tombstonesSha256: manifest.tombstonesSha256,
+    artifacts: { static: active.assetSha256 } };
+  const rollback = { ...active, generation: migrationDigest(rollbackManifest),
+    workerVersion: "abababab-abab-4bab-abab-abababababab", workerContentEtag: "9".repeat(64),
+    sourceControlsSha256: successor.sourceControlsSha256 };
   const candidate = { kind, active, successor, plan, from, until, denied, canaries: {},
+    ...(withServing && { servingRollback: { release: rollback, manifest: rollbackManifest }, canaries: { runtime: true } }),
     ...(withdrawal && { withdrawal, canaries: { denied: ["/game/withdrawn"] } }),
     ...((withdrawal || withSteam) && { source: { kind: "frozen-projection", complete: true,
       controlsSha256: successor.sourceControlsSha256 } }) };
@@ -239,7 +248,7 @@ function fixture(t, kind, withWithdrawal = false, withSteam = false) {
       c.manifest_sha256 AS manifestSha256, EXISTS (SELECT 1 FROM source_mutation_barrier WHERE outcome IS NULL) AS pending
       FROM visibility_epoch e LEFT JOIN visibility_certificate c
       ON c.generation=e.active_generation AND c.epoch=e.epoch WHERE e.slot=1`).get(), checkedAt: instant } :
-      ({ generation: live.generation, manifestSha256: live.generation, epoch: live.epoch, pending: 0, checkedAt: instant }),
+      ({ generation: live.generation, manifestSha256: live.manifest ?? live.generation, epoch: live.epoch, pending: 0, checkedAt: instant }),
     promote: async (version, kind) => {
       live.sends++;
       if (live.unknownBeforeResponse) throw new Error('Unknown provider write');
@@ -250,7 +259,36 @@ function fixture(t, kind, withWithdrawal = false, withSteam = false) {
       if (live.lostResponse) throw new Error("fixture interrupted after commit");
     },
   };
+  const servingEvents = [];
   const evidence = {
+    async reserveServing() { return live.noServingBudget ? null : { fixture: true }; },
+    async suspendServing() {
+      assert.equal(live.worker, successor.workerVersion);
+      servingEvents.push('suspend');
+      live.manifest = 'serving-cutover:' + successor.generation;
+      if (live.lostSuspension) throw new Error('Fixture suspension acknowledgement lost');
+    },
+    async activateServing() {
+      assert.equal(live.manifest, 'serving-cutover:' + successor.generation);
+      servingEvents.push('forward');
+      live.servingState = 'active';
+      if (live.lostServingResponse) throw new Error('Fixture serving swap acknowledgement lost');
+    },
+    async verifyServingForActivation() { assert.equal(live.servingState, 'active'); },
+    async verifyServingRollback() { assert.equal(live.manifest, 'serving-cutover:' + successor.generation); },
+    async rollbackServing() {
+      assert.equal(live.manifest, 'serving-cutover:' + successor.generation);
+      servingEvents.push('reverse');
+      live.servingState = 'rolled-back';
+      if (live.lostReverseResponse) throw new Error('Fixture reverse swap acknowledgement lost');
+    },
+    async verifyServingRestored(candidate, reversed = false) {
+      assert.equal(live.servingState ?? 'staged', reversed ? 'rolled-back' : 'staged');
+    },
+    async archiveServingSuspension(candidate, release) {
+      assert.equal(live.generation, release.generation);
+      servingEvents.push('archive');
+    },
     async read() {
       live.readCount++;
       if (live.readCount === 2 && live.failBeforePromotion) throw new Error('Fixture pre-promotion error');
@@ -272,6 +310,7 @@ function fixture(t, kind, withWithdrawal = false, withSteam = false) {
       assert.ok(!live.sourceDrift, 'Source drift');
       return { checkedAt: now, controlsSha256: active.sourceControlsSha256 };
     },
+    async verifyServingRollbackProduction(release) { return this.verifyProduction(release); },
     verifyProduction: async release => !live.rejectProbe && (live.verifyDynamic?.(now) ?? true) &&
       release.routingVersion === (live.routingVersion ?? active.routingVersion) &&
       live.worker === release.workerVersion && live.generation === release.generation,
@@ -290,11 +329,13 @@ function fixture(t, kind, withWithdrawal = false, withSteam = false) {
     if (withdrawal || withSteam) await createWithdrawalLedger(control).activate(generation, digest, epoch, prior);
     live.stateChanges++;
     live.generation = generation;
+    live.manifest = generation;
+    if (withServing) servingEvents.push('certificate');
     if (live.activationResponseLost) throw new Error('Fixture certificate response lost after commit');
   } };
   const envelope = { candidate_sha256: id, body, signature };
   return { run: args => runHostedPublication({ candidate, id, envelope, control, catalogue: control, ledger, hold, cloud, evidence, clock, ...args }),
-    live, database, history, candidate, envelope, cloud, hold, control, clock, key, advance: time => { now += time; },
+    live, database, history, candidate, envelope, cloud, hold, control, clock, key, servingEvents, advance: time => { now += time; },
     setMetered: value => { metered = value; } };
 }
 
@@ -983,4 +1024,52 @@ test('the reservation client distinguishes explicit daily exhaustion from generi
   assert.equal(await reserve(503, reason), false);
   assert.equal(await reserve(429), false);
   assert.equal(await reserve(429, { ...reason, 'cache-control': 'public' }), false);
+});
+
+
+test("serving cutover suspends the old certificate before swapping and publishes only after readback", async t => {
+  const fx = fixture(t, "generation", false, false, true);
+  fx.live.noServingBudget = true;
+  assert.equal((await fx.run()).outcome, 'serving-cutover-quota-deferred');
+  assert.equal(fx.live.sends, 0);
+  fx.live.noServingBudget = false;
+  assert.equal((await fx.run()).outcome, 'accepted');
+  assert.deepEqual(fx.servingEvents, ['suspend', 'forward', 'certificate', 'archive']);
+  assert.equal(fx.live.worker, fx.candidate.successor.workerVersion);
+  assert.equal((await fx.run()).outcome, 'already-accepted');
+});
+
+test("serving cutover never reopens the old certificate after the tables could have changed", async t => {
+  const fx = fixture(t, "generation", false, false, true);
+  fx.live.lostServingResponse = true;
+  const result = await fx.run();
+  assert.equal(result.outcome, 'serving-cutover-rolled-back');
+  assert.deepEqual(fx.servingEvents, ['suspend', 'forward', 'reverse', 'certificate', 'archive']);
+  assert.equal(fx.live.generation, fx.candidate.servingRollback.release.generation);
+  assert.notEqual(fx.live.generation, fx.candidate.active.generation);
+  assert.equal((await fx.run()).outcome, 'serving-cutover-rolled-back');
+});
+
+test("serving recovery completes the exact successor after an ambiguous certificate attempt", async t => {
+  const fx = fixture(t, "generation", false, false, true);
+  fx.live.unknownActivationResponse = true;
+  await assert.rejects(fx.run(), /certificate response unknown/);
+  assert.deepEqual(fx.servingEvents, ['suspend', 'forward']);
+  assert.equal(fx.live.manifest, 'serving-cutover:' + fx.candidate.successor.generation);
+  fx.live.unknownActivationResponse = false;
+  fx.advance(121_000);
+  assert.equal((await fx.run()).outcome, 'reconciled');
+  assert.deepEqual(fx.servingEvents, ['suspend', 'forward', 'certificate', 'archive']);
+  assert.equal(fx.live.sends, 1);
+});
+
+test("interrupted serving rollback can acknowledge the distinct certificate after the response is lost", async t => {
+  const fx = fixture(t, "generation", false, false, true);
+  fx.live.lostSuspension = true;
+  fx.live.activationResponseLost = true;
+  await assert.rejects(fx.run(), /lost after commit/);
+  assert.equal(fx.live.generation, fx.candidate.servingRollback.release.generation);
+  fx.live.activationResponseLost = false;
+  assert.equal((await fx.run()).outcome, 'serving-cutover-rolled-back');
+  assert.deepEqual(fx.servingEvents, ['suspend', 'reverse', 'certificate', 'archive']);
 });

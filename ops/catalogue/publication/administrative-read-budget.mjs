@@ -56,6 +56,7 @@ export async function openAdministrativeReadBudget({ control, readUsage, limit, 
     RETURNING held_rows`, maxDailyLeases + 8).bind(bucket, id, maximumHold, adminReadDailyCap, accountHeadroom,
       bucket, maxDailyLeases, minimumHold).first();
   const held = row?.held_rows;
+  if (row === null) throw new D1ReadBudgetError('Protected D1 reservation unavailable', 'reservation-unavailable');
   if (!validRows(held) || held < minimumHold || held > maximumHold) throw new D1ReadBudgetError();
   const allowance = held - leaseAccountingReads;
 

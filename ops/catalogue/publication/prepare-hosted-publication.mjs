@@ -12,6 +12,7 @@ import { createPublicationWriteBudget } from "./publication-write-budget.mjs";
 import { migrationDigest } from "./reconcile-current-data.mjs";
 import { bindCurrentPublicDocuments } from "./build-current-public-documents.mjs";
 import { createScopedRenewalCloudflare } from "./renew-scoped-publication.mjs";
+import { servingCutoverBinding } from "./serving-catalogue-cutover.mjs";
 import { stageHostedGeneration } from "./stage-hosted-generation.mjs";
 import { deriveSteamRecoveryInput, verifySteamPublicationIncumbent, verifySteamRecoveryPair } from "./steam-score-publication.mjs";
 
@@ -53,7 +54,8 @@ export async function prepareHostedPublicationArtifacts({ kind = "generation", r
 }
 
 export async function prepareHostedGenerationCandidate({ plan, active, worker, window, source, routes, directory,
-  state, hashes, settings, d1Receipt, canaries, distribution, withdrawal, replacement }) {
+  state, hashes, settings, d1Receipt, canaries, distribution, withdrawal, replacement, servingRollback },
+  { requireStagedRollback = true } = {}) {
   const manifest = plan?.manifest;
   assert.ok(manifest && plan.generation === migrationDigest(manifest) && plan.manifestSha256 === plan.generation &&
     plan.expectedActive === (replacement?.ledgerGeneration ?? active.generation) && plan.generation !== active.generation &&
@@ -88,15 +90,20 @@ export async function prepareHostedGenerationCandidate({ plan, active, worker, w
   if (plan.upload?.some(path => /^(?:game|developers)\/[^/]+\.html$/.test(path))) {
     assert.ok(Object.keys(changedDocuments).length > 0, "Select at least one changed public document for byte verification");
   }
-  return { kind: "generation", plan, active, successor, source, from: window.from, until: window.until,
+  const candidate = { kind: "generation", plan, active, successor, source, from: window.from, until: window.until,
     denied: state.denied, canaries: { ...canaries, ...(Object.keys(changedDocuments).length && { changedDocuments }) },
     ...(withdrawal && { withdrawal }),
     ...(replacement && { replacement }),
-    ...(distribution && { distribution }) };
+    ...(distribution && { distribution }),
+    ...(servingRollback && { servingRollback: { release: servingRollback.release, manifest: servingRollback.manifest } }) };
+  const serving = servingCutoverBinding(candidate, { requireStagedRollback });
+  if (serving) assert.ok(d1Receipt.servingPlanSha256 === serving.plan && /^[1-9]\d{0,19}$/.test(d1Receipt.before ?? ""),
+    "The signed serving generation lacks the verified completion receipt");
+  return candidate;
 }
 
 export async function prepareAndStageHostedGeneration(input, { config, cloud, control, writeToken, openPrior, clock = Date.now }) {
-  const candidate = await prepareHostedGenerationCandidate({ ...input, worker: {} });
+  const candidate = await prepareHostedGenerationCandidate({ ...input, worker: {} }, { requireStagedRollback: false });
   const { active, successor, from, until } = candidate;
   const now = clock();
   assert.ok(Number.isSafeInteger(from) && Number.isSafeInteger(until) && until > from &&
@@ -124,11 +131,31 @@ export async function prepareAndStageHostedGeneration(input, { config, cloud, co
     assert.equal(prior.id, candidate.replacement.priorCandidate, 'Replacement staging predecessor changed');
     trustedLatest = prior.candidate.successor;
   }
+  const deadline = Math.min(until, now + 240_000);
+  let expectedLatest = input.expectedLatest ?? trustedLatest?.workerVersion;
+  if (candidate.servingRollback) {
+    const draft = input.servingRollback;
+    const { release } = draft;
+    if (release.workerVersion || release.workerContentEtag) {
+      servingCutoverBinding(candidate);
+      await verifyStagedWorker(cloud, release, config, clock);
+      trustedLatest = release;
+    } else {
+      assert.equal(draft.hashes?.["sitemap-catalogue.xml"], active.sitemapSha256, "Serving rollback sitemap changed");
+      const staged = await stageHostedGeneration({ config, cloud, writeToken, active, release, servingRollback: true,
+        directory: draft.directory, hashes: draft.hashes, bundle: readFileSync(draft.bundle), bundleSha256: draft.bundleSha256,
+        expectedLatest, deadline, clock });
+      trustedLatest = staged.successor;
+      candidate.servingRollback = { manifest: draft.manifest, release: trustedLatest };
+    }
+    expectedLatest = trustedLatest.workerVersion;
+  }
   const upload = await stageHostedGeneration({ config, cloud, writeToken, active, release: successor, stagedFrom,
     directory: input.directory, hashes: input.hashes, bundle: readFileSync(input.bundle), bundleSha256: input.bundleSha256,
-    expectedLatest: input.expectedLatest ?? trustedLatest?.workerVersion, replacement: candidate.replacement, trustedLatest,
-    deadline: Math.min(until, now + 240_000), clock });
-  return { candidate: { ...candidate, successor: upload.successor },
+    expectedLatest, replacement: candidate.replacement, trustedLatest, deadline, clock });
+  const ready = { ...candidate, successor: upload.successor };
+  servingCutoverBinding(ready);
+  return { candidate: ready,
     files: upload.files, uploaded: upload.uploaded, transferredBytes: upload.transferredBytes };
 }
 
@@ -143,6 +170,7 @@ export async function enqueueHostedPublication({ envelope, id, candidate, contro
     await verifyPublicationSourceSettlement(control, candidate);
   }
   await verifyStagedWorker(cloud, candidate.successor, config, now);
+  if (servingCutoverBinding(candidate)) await verifyStagedWorker(cloud, candidate.servingRollback.release, config, now);
   const previous = await control.prepare(`SELECT signature, body->>'$.replacement.priorCandidate' IS NOT NULL
     AND NOT EXISTS (SELECT 1 FROM hosted_publication_transition WHERE candidate_sha256=q.candidate_sha256
       AND predecessor=q.body->>'$.active.workerVersion' AND accepted_utc IS NOT NULL) AS recovery_pending

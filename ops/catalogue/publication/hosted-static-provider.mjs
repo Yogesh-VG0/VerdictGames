@@ -60,7 +60,7 @@ export function packStaticCheckpoint(checkpoint, assetSha256, key) {
 async function readCheckpoint(db, assetSha256, key, bootstrapDigest) {
   assert.match(assetSha256, sha);
   const { results } = await db.prepare(`SELECT ordinal,parts,payload_sha256,encoded FROM hosted_static_asset_checkpoint
-    WHERE asset_sha256=? ORDER BY ordinal LIMIT 17`).bind(assetSha256).all();
+    WHERE asset_sha256=? ORDER BY ordinal LIMIT 17`, maxChunks + 4).bind(assetSha256).all();
   if (!results.length) return null;
   const { parts, payload_sha256: digest } = results[0];
   assert.ok(parts === results.length && parts <= maxChunks && sha.test(digest) &&
@@ -81,17 +81,23 @@ export async function readHostedStaticCheckpoint(db, assetSha256, key) {
   return (await readCheckpoint(db, assetSha256, key))?.checkpoint ?? null;
 }
 
-export async function acceptStaticCheckpoint(db, assetSha256, key, bootstrapDigest, hold, clock = Date.now) {
+export async function verifyStaticCheckpointIntake(db, assetSha256, key, bootstrapDigest) {
   assert.match(bootstrapDigest ?? "", sha, "The accepted inventory upload needs the exact transfer digest");
   const proof = await readCheckpoint(db, assetSha256, key, bootstrapDigest);
   assert.ok(proof, "The accepted inventory upload is missing");
+  return proof;
+}
+
+export async function acceptStaticCheckpoint(db, assetSha256, key, bootstrapDigest, hold, clock = Date.now) {
+  const proof = await verifyStaticCheckpointIntake(db, assetSha256, key, bootstrapDigest);
   if (!proof.accepted) {
     const batchSha256 = migrationDigest({ purpose: "accept-static-checkpoint", assetSha256, bootstrapDigest });
     const budget = await hold({ batchSha256, writes: proof.parts });
     assert.ok(budget?.batchSha256 === batchSha256 && budget.rows === proof.parts && clock() < budget.deadline,
       "Static checkpoint acceptance write budget unavailable");
     const result = await db.prepare(`UPDATE hosted_static_asset_checkpoint SET payload_sha256=?
-      WHERE asset_sha256=? AND payload_sha256=?`).bind(proof.signature, assetSha256, bootstrapDigest).all();
+      WHERE asset_sha256=? AND payload_sha256=?
+      AND ordinal>=0 AND ordinal<?`, maxChunks + 4).bind(proof.signature, assetSha256, bootstrapDigest, proof.parts).all();
     assert.equal(result.meta.rows_written, proof.parts, "Checkpoint acceptance did not write its complete inventory");
   }
   assert.ok(await readHostedStaticCheckpoint(db, assetSha256, key), "Accepted static checkpoint did not verify");

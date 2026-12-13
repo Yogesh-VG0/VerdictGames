@@ -119,3 +119,18 @@ test("accepts the exact Next.js dynamic-route chunk names used by the current st
   assert.equal(validPublicationAssetPath("game/[slug]/page-06af18bc4022714f.js"), false);
   assert.equal(validPublicationAssetPath("_next/static/chunks/app/game/[slug]/../page-06af18bc4022714f.js"), false);
 });
+
+test("a signed serving rollback stages the incumbent assets as a distinct immutable release", async t => {
+  const { options, requests } = fixture(t);
+  const projectionSha256 = "2".repeat(64);
+  const active = { ...options.active, assetSha256: options.release.assetSha256, sitemapSha256: options.release.sitemapSha256,
+    projectionSha256, routingVersion: "dpl_fixture", epoch: 0 };
+  const rollback = { ...options.release, projectionSha256, routingVersion: active.routingVersion, epoch: active.epoch };
+  await assert.rejects(stageHostedGeneration({ ...options, active, release: rollback }), /Invalid changed-generation/);
+  await assert.rejects(stageHostedGeneration({ ...options, active, servingRollback: true,
+    release: { ...rollback, projectionSha256: "3".repeat(64) } }), /Invalid changed-generation/);
+  assert.deepEqual(requests, []);
+  const staged = await stageHostedGeneration({ ...options, active, release: rollback, servingRollback: true });
+  assert.equal(staged.successor.workerVersion, successor);
+  assert.equal(await options.cloud.readDeployment(), original);
+});
