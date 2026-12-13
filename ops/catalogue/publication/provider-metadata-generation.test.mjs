@@ -448,14 +448,14 @@ test('a single-game update keeps a developer canary and can requalify the exact 
 });
 
 
-test('a signed Steam graduation repairs the original year without replacing identity or reviews', async () => {
+for (const sourceUpdated of [false, true]) test(`a signed Steam graduation repairs the original year with refreshed source ${sourceUpdated}`, async () => {
 
   const now = Date.parse('2026-12-14T00:00:00Z');
   const id = '298478cc-4a3e-4892-9ff6-aeeae15dbfd7';
   const incumbent = { ...old, id, slug:'path-of-exile-2', title:'Path of Exile 2', steam_app_id:2694490, rawg_id:391403,
     release_date:'2024-12-06', release_status:null, tags:['Early Access'], platforms:['PC'], genres:['RPG'],
     developer:'Fixture Studio', publisher:'Fixture Games', monetization:'Free', is_free:true, cover_image:photo, screenshots:[photo], description:summary };
-  const authoritative = { ...incumbent };
+  const authoritative = sourceUpdated ? { ...incumbent, release_status:'released', release_date:'2026-12-11' } : { ...incumbent };
   const fixture = sqliteFixture(incumbent, now - 20_000);
   const { sql } = fixture;
   sql.exec('DROP TABLE game; DROP TABLE search_source; ' + [...schema, ...searchSourceSchema].join('; '));

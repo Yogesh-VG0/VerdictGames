@@ -96,14 +96,14 @@ async function reviewedPresentation(db, sql, target, denied, signedPatch) {
       source.rawg_id !== milestone.rawg || record.rawg_id !== milestone.rawg ||
       patch.release_date !== milestone.full || patch.release_status !== 'released' ||
       ![milestone.previous, milestone.full].includes(source.release_date) ||
-      ![source.release_date, milestone.full].includes(record.release_date) ||
+      ![milestone.previous, milestone.full].includes(record.release_date) ||
       (milestone.free && (!patch.is_free || !record.is_free || record.monetization !== 'Free')))) return null;
   const studio = patch.developer || (milestone && record.developer) ? developerSlug(record.developer) : undefined;
   return { record: { ...record, ...Object.fromEntries(authoritativeFields.map(key => [key, source[key]])),
     release_date: source.release_date, release_status: source.release_status }, raw: row.detail,
     proof: { id: row.id, slug: target, providerId, sourceSha256: migrationDigest(source),
       evidenceSha256: migrationDigest(milestone ? { milestone, patch } : patch), patch,
-      ...(milestone && { releaseCorrections: true, previousYear: source.release_date.slice(0, 4) }), ...(studio && { studio }) } };
+      ...(milestone && { releaseCorrections: true, previousYear: milestone.previous.slice(0, 4) }), ...(studio && { studio }) } };
 }
 
 export async function findProviderMetadata({ db, sql, active, state, now, steamEnabled = false, steamPairs = false, releaseCorrections = false, portraitSlug, presentationSlug }) {
