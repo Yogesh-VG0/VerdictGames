@@ -32,7 +32,7 @@ import { hourlyPlayersCron, isFreshSlot, isRoutinePublicationSlot, matchesSlot, 
 import { fullCatalogueStageSchema, installFullCatalogueStage, planFullCatalogueStage,
   readFullCatalogueStage, verifyFullCatalogueStageReceipt } from "./stage-full-catalogue.mjs";
 import { installServingCatalogueStage, maxServingBatchesPerSlot, prepareServingCatalogue,
-  runServingCatalogueStaging } from "./prepare-serving-catalogue.mjs";
+  readServingCatalogueCompletion, runServingCatalogueStaging, sealServingCatalogueCompletion, servingCompletionReadLimit } from "./prepare-serving-catalogue.mjs";
 import { installWithdrawalVisibility } from "./install-withdrawal-visibility.mjs";
 import { sameScopedWithdrawalWithNewRouting, scopedWithdrawalEnvelope, verifyScopedWithdrawalReceipt } from "./scoped-withdrawal-publication.mjs";
 
@@ -193,6 +193,10 @@ async function run(env, allowPreparation = true, readBudget) {
           INDEXED BY pending_visibility_cursor WHERE source_revision IS NULL) AS pending`, 8).bind().first();
       if (fence?.pending !== 0) return { outcome: 'serving-stage-awaits-source-settlement' };
     }
+    if (mode === 'stage-serving-catalogue') {
+      const complete = await readServingCatalogueCompletion(catalogue, input.stage, input.plan);
+      if (complete) return { outcome: 'serving-stage-already-sealed', receipt: complete };
+    }
     const row = await catalogue.prepare('SELECT receipt FROM full_catalogue_stage_receipt WHERE stage=?').bind(input.stage).first();
     assert.ok(row?.receipt, 'The authoritative stage has no hosted receipt');
     const receipt = JSON.parse(row.receipt);
@@ -206,7 +210,8 @@ async function run(env, allowPreparation = true, readBudget) {
       input.discoveryFacets ? new Map() : undefined);
     assert.equal(plan.servingPlanSha256, input.plan, 'Hosted serving plan differs from the exact dispatch approval');
     if (mode === 'verify-serving-plan') return { outcome: 'serving-plan-verified', plan: input.plan,
-      batches: plan.batches.length, counts: plan.counts };
+      batches: plan.batches.length, counts: plan.counts,
+      sealed: await readServingCatalogueCompletion(catalogue, input.stage, input.plan) };
     const protectedWrites = automatic ? 25_000 : 10_000;
     let usage;
     const hold = createPublicationWriteBudget(control, async () => {
@@ -220,8 +225,12 @@ async function run(env, allowPreparation = true, readBudget) {
     if (installed.outcome === 'serving-install-awaits-full-read-budget') return installed;
     if (installed.outcome === 'quota-deferred') return installed;
     // The first hosted run measures one real batch before raising the slot limit.
-    return runServingCatalogueStaging(catalogue, plan, hold, { limit: installed.outcome === 'installed' ? 1 : input.limit, deadline,
+    const result = await runServingCatalogueStaging(catalogue, plan, hold, { limit: installed.outcome === 'installed' ? 1 : input.limit, deadline,
       remainingReads: () => readBudget.remaining(), verify: fullBudget });
+    if (result.outcome !== 'serving-stage-verified') return result;
+    const sealed = readBudget.remaining() >= servingCompletionReadLimit &&
+      await sealServingCatalogueCompletion(catalogue, plan, result.receipt, hold);
+    return { ...result, outcome: sealed ? 'serving-stage-sealed' : 'serving-stage-awaits-receipt-budget' };
   }
   if (mode === 'install-withdrawal-visibility') {
     phase = 'metered withdrawal visibility installer';

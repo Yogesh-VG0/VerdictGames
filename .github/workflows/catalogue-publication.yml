@@ -59,7 +59,7 @@ jobs:
          github.event.inputs.mode == 'verify-browse' || github.event.inputs.mode == 'verify-extra-browse' || github.event.inputs.mode == 'verify-providers' ||
          github.event.inputs.mode == 'verify-provider-rotation' || github.event.inputs.mode == 'verify-provider-generation' ||
          github.event.inputs.mode == 'verify-static-provider' || github.event.inputs.mode == 'verify-discovery' ||
-         github.event.inputs.mode == 'attest-player-retention' ||
+         github.event.inputs.mode == 'attest-player-retention' || github.event.inputs.mode == 'verify-serving-plan' ||
          (github.event.inputs.mode == 'stage-serving-catalogue' && vars.CATALOGUE_REVIEWED_STEAM_CORRECTION_ENABLED != 'true')))))) &&
       (github.actor_id == '175027490' ||
        (github.workflow == 'Scheduled maintenance' && github.event.inputs.mode == 'external_cron' &&
