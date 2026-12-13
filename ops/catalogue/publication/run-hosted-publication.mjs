@@ -251,8 +251,17 @@ async function run(env, allowPreparation = true, readBudget) {
     if (installed.outcome === 'serving-install-awaits-full-read-budget') return installed;
     if (installed.outcome === 'quota-deferred') return installed;
     // The first hosted run measures one real batch before raising the slot limit.
-    const result = await runServingCatalogueStaging(catalogue, plan, hold, { limit: installed.outcome === 'installed' ? 1 : input.limit, deadline,
-      remainingReads: () => readBudget.remaining(), verify: fullBudget });
+    const remainingReads = () => readBudget.remaining();
+    let result = await runServingCatalogueStaging(catalogue, plan, hold, { limit: installed.outcome === 'installed' ? 1 : input.limit,
+      deadline, remainingReads, verify: fullBudget });
+    // The second pass uses the same sealed plan and read lease. The batch
+    // runner checks the remaining read budget and books each write separately.
+    if (automatic && installed.outcome !== 'installed' && result.outcome === 'checkpointed' && result.spent > 0) {
+      const next = await runServingCatalogueStaging(catalogue, plan, hold, { limit: input.limit,
+        deadline: Date.now() + 5 * 60_000, remainingReads, verify: fullBudget });
+      const releasedWrites = (result.releasedWrites ?? 0) + (next.releasedWrites ?? 0);
+      result = { ...next, spent: result.spent + next.spent, ...(releasedWrites && { releasedWrites }) };
+    }
     if (result.outcome !== 'serving-stage-verified') return result;
     const sealed = readBudget.remaining() >= servingCompletionReadLimit &&
       await sealServingCatalogueCompletion(catalogue, plan, result.receipt, hold);
