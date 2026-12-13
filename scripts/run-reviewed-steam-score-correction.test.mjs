@@ -4,7 +4,7 @@ import { localSteamBridgeFetch, steamMetadataBudget } from "./run-reviewed-steam
 import { createHash } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
 import { test } from 'node:test';
-import { attestStagedSteamPackages, attestSteamRecoveryReceipt, readReviewedSteamRequest, readSteamSourceConnection,
+import { attestStagedSteamPackages, attestSteamRecoveryReceipt, readReviewedSteamRequest, readSteamMeteringCandidate, readSteamSourceConnection,
   verifyReviewedSteamPackages } from './run-reviewed-steam-score-correction.mjs';
 import { hostedPublicationSchema, publicationSignature } from '../ops/catalogue/publication/hosted-publication.mjs';
 import { migrationDigest } from '../ops/catalogue/publication/reconcile-current-data.mjs';
@@ -126,6 +126,12 @@ test('apply requires independently signed recovery evidence and both exact publi
   const request = { ids: [id], planSha256: valid.planSha256, backupSha256: valid.backupSha256,
     successorSha256: migrationDigest(successor), recoverySha256: migrationDigest(recovery) };
   assert.deepEqual(verifyReviewedSteamPackages(request, evidence, key, now), [successor, recovery]);
+  const archived = { successor: evidence.successor };
+  assert.deepEqual(readSteamMeteringCandidate(archived, request.successorSha256, [id], key), successor);
+  assert.throws(() => readSteamMeteringCandidate(archived, request.successorSha256, [], key), /differs from the signed/);
+  assert.throws(() => readSteamMeteringCandidate(archived, request.recoverySha256, [id], key), /differs from the signed/);
+  assert.throws(() => readSteamMeteringCandidate(archived, request.successorSha256, [id], Buffer.alloc(32)), /signature/);
+  assert.throws(() => verifyReviewedSteamPackages(request, evidence, key, now + 24 * 3_600_000), /current isolated restore/);
   const firstIntake = JSON.stringify({ backup: evidence.backup, successor: evidence.successor.body });
   const first = attestStagedSteamPackages('attest-successor', firstIntake, receiptDigest(firstIntake), [id], key, now);
   assert.equal(first.successorSha256, request.successorSha256);

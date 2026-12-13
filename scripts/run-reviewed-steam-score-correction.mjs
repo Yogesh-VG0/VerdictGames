@@ -181,7 +181,8 @@ async function verifyHostedSteamWorkers(packages, config, env, { checkCapacity =
     }
     phase = 'bounded live D1 serving precondition';
     assert.ok(config.catalogueDatabaseId && config.catalogueDatabaseId !== visibilityDatabaseId);
-    if (checkServing) await verifySteamServingReadback(config, env, proof);
+    if (checkServing) console.log(JSON.stringify({ outcome: 'steam-serving-preflight-metered',
+      ...await verifySteamServingReadback(config, env, proof) }));
     assert.ok(packages.every(candidate => candidate.successor.routingVersion === packages[0].active.routingVersion));
     phase = 'pinned Vercel production routing';
     const token = await readVercelPublicationToken(config, env.CATALOGUE_PUBLISHER_VERCEL_CLIENT_SECRET);
@@ -219,7 +220,20 @@ export function steamMetadataBudget(usage) {
   };
 }
 
-async function verifySteamServingReadback(config, env, proof) {
+export function readSteamMeteringCandidate(evidence, candidateId, ids, key) {
+  assert.match(candidateId ?? '', digest, 'The exact archived Steam successor digest is required');
+  const { candidate, id } = openHostedPublication(evidence?.successor ?? {}, key);
+  const { manifest } = candidate.plan ?? {};
+  const correction = manifest?.steamScoreCorrection;
+  assert.ok(id === candidateId && candidate.kind === 'generation' && candidate.source?.projectRef === project &&
+    correction?.purpose === 'successor' && JSON.stringify(correction.gameIds) === JSON.stringify(ids) &&
+    migrationDigest(manifest) === candidate.successor.generation && candidate.plan.generation === candidate.successor.generation &&
+    candidate.plan.manifestSha256 === candidate.successor.generation,
+  'The metering request differs from the signed Steam successor');
+  return candidate;
+}
+
+async function verifySteamServingReadback(config, env, proof, { reserveActivation = true, verifyIncumbent } = {}) {
   const { accountId, visibilityDatabaseId, catalogueDatabaseId } = config;
   const readToken = env.CATALOGUE_PUBLISHER_CF_READ_TOKEN?.trim();
   const writeToken = env.CATALOGUE_PUBLISHER_D1_ACCOUNTING_TOKEN?.trim();
@@ -227,20 +241,57 @@ async function verifySteamServingReadback(config, env, proof) {
   const readUsage = () => readPublicationQuota({ ...config, analyticsToken: readToken, billingToken: readToken });
   // Require space for the readback and the ensuing guarded activation
   // before the source mutation. The publisher independently readmits on handoff.
+  const activationReserve = reserveActivation ? steamActivationReadLimit : 0;
   const budget = await openAdministrativeReadBudget({ control, readUsage,
-    limit: steamServingPreflightReadLimit + steamActivationReadLimit });
+    limit: steamServingPreflightReadLimit + activationReserve });
   try {
     const preflight = {
       book(rows) {
-        if (budget.remaining() - rows < steamActivationReadLimit) throw new D1ReadBudgetError();
+        if (budget.remaining() - rows < activationReserve) throw new D1ReadBudgetError();
         return budget.book(rows);
       },
     };
     const catalogue = createPublicationD1({ accountId, databaseId: catalogueDatabaseId, readToken, readBudget: preflight });
+    await verifyIncumbent?.(budget);
+    const before = budget.usage().reads;
     assert.ok(await scopedSteamIndexesMatch(catalogue, proof.patch, false), 'The live Steam serving precondition changed');
+    const servingReads = budget.usage().reads - before;
+    await verifyIncumbent?.(budget);
+    return { servingReads, ...budget.usage() };
   } finally {
     await budget.close();
   }
+}
+
+async function meterSteamServing(env) {
+  const { ids } = readReviewedSteamRequest({ ...env, STEAM_CORRECTION_MODE: 'plan' });
+  const config = readConfig(env.CATALOGUE_PUBLISHER_CONFIG);
+  const { accountId, visibilityDatabaseId, catalogueDatabaseId } = config;
+  const readToken = env.CATALOGUE_PUBLISHER_CF_READ_TOKEN?.trim();
+  assert.ok(readToken && config.sourceProjectRef === project && config.workerName === workerName &&
+    visibilityDatabaseId && catalogueDatabaseId && visibilityDatabaseId !== catalogueDatabaseId,
+  'The Steam metering production bindings are unavailable');
+  const key = Buffer.from(env.CATALOGUE_PUBLISHER_SIGNING_KEY ?? '', 'base64');
+  let candidate;
+  try {
+    candidate = readSteamMeteringCandidate(JSON.parse(env.STEAM_CORRECTION_PACKAGE_EVIDENCE ?? ''),
+      env.STEAM_CORRECTION_APPROVAL_SHA256, ids, key);
+  } finally { key.fill(0); }
+  const proof = readScopedSteamIndexProof(candidate);
+  assert.ok(proof, 'The signed successor has no bounded Steam serving proof');
+  const token = await readVercelPublicationToken(config, env.CATALOGUE_PUBLISHER_VERCEL_CLIENT_SECRET);
+  const route = await verifyPublicationRouting(config, token);
+  const measure = await verifySteamServingReadback(config, env, proof, { reserveActivation: false,
+    async verifyIncumbent(readBudget) {
+      const cloud = createScopedRenewalCloudflare({ accountId, workerName, visibilityDatabaseId,
+        workerReadToken: readToken, ledgerReadToken: readToken, readBudget });
+      const control = createPublicationD1({ accountId, databaseId: visibilityDatabaseId, readToken, readBudget, defaultReadRows: 64 });
+      await verifySteamPublicationIncumbent(cloud, control, candidate.active);
+    },
+  });
+  assert.deepEqual(await verifyPublicationRouting(config, token), route, 'Production routing changed during Steam metering');
+  return { outcome: 'steam-serving-metered', generation: candidate.active.generation,
+    routingVersion: route.routingVersion, indexesSha256: proof.digest, ...measure };
 }
 
 export function readSteamSourceConnection(env, mode) {
@@ -361,6 +412,11 @@ async function sourceBridgeTransport(env, config, postgres, request, window, ind
 }
 
 async function main(env) {
+  if (env.STEAM_CORRECTION_MODE === 'meter-serving') {
+    phase = 'hosted Steam serving metering';
+    console.log(JSON.stringify(await meterSteamServing(env)));
+    return;
+  }
   if (['attest-successor', 'attest-packages', 'reattest-packages'].includes(env.STEAM_CORRECTION_MODE)) {
     const { ids } = readReviewedSteamRequest({ ...env, STEAM_CORRECTION_MODE: 'plan' });
     phase = 'protected plan login and pinned endpoint';
