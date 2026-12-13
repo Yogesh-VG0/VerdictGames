@@ -82,9 +82,11 @@ export async function applySteamObservations(sql, updates, timestamp) {
           SELECT ROUND(LN((incoming.count::numeric + 1)) - LN((snap.player_count::numeric + 1)), 4)
           FROM public.player_snapshots AS snap
           WHERE snap.game_id = g.id AND snap.player_count > 0
-            AND snap.recorded_at >= ${timestamp}::timestamptz - interval '36 hours'
-            AND snap.recorded_at < ${timestamp}::timestamptz - interval '5 minutes'
-          ORDER BY snap.recorded_at DESC LIMIT 1
+            AND snap.recorded_at >= ${timestamp}::timestamptz - interval '27 hours'
+            AND snap.recorded_at <= ${timestamp}::timestamptz - interval '21 hours'
+          -- Compare similar times of day even when maintenance slots drift.
+          ORDER BY abs(extract(epoch from (snap.recorded_at - (${timestamp}::timestamptz - interval '24 hours')))),
+                   snap.recorded_at DESC, snap.id LIMIT 1
         ), 0) ELSE 0 END
     FROM incoming
     WHERE g.id = incoming.id AND g.steam_app_id = incoming.app_id

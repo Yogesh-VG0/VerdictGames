@@ -141,22 +141,9 @@ async function applyPlayerCountUpdates(updates, timestamp) {
     if (!update?.id || !Number.isFinite(players)) continue;
     const safeCount = Math.max(0, Math.trunc(players));
     try {
-      const result = await withSteamObservationWriter(sql, mirror, tx => tx`
-        UPDATE games AS g
-        SET current_players = ${safeCount},
-            players_updated_at = ${timestamp},
-            momentum = CASE WHEN ${safeCount}::integer > 0 THEN COALESCE((
-              SELECT ROUND(LN((${safeCount}::numeric + 1)) - LN((snap.player_count + 1)::numeric), 4)
-              FROM public.player_snapshots snap
-              WHERE snap.game_id = g.id AND snap.player_count > 0
-                AND snap.recorded_at >= ${timestamp}::timestamptz - interval '36 hours'
-                AND snap.recorded_at < ${timestamp}::timestamptz - interval '5 minutes'
-              ORDER BY snap.recorded_at DESC LIMIT 1
-            ), 0) ELSE 0 END
-        WHERE g.id = ${update.id} AND g.steam_app_id = ${update.appId}
-          AND (g.players_updated_at IS NULL OR g.players_updated_at < ${timestamp}::timestamptz)
-      `);
-      applied += Number(result.count ?? 0);
+      const result = await withSteamObservationWriter(sql, mirror, tx =>
+        applySteamObservations(tx, [{ id: update.id, appId: update.appId, players: safeCount }], timestamp));
+      applied += result.length;
     } catch (err) {
       if (isInfrastructureDbError(err)) throw err;
       // Non-fatal: skip individual update failures

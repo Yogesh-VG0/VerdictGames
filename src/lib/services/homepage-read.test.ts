@@ -155,7 +155,7 @@ describe('homepage trending read failures',()=>{
   expect(state.responses).toHaveLength(0);
  });
  it('still accepts a genuinely empty successful candidate pool',async()=>{
-  state.responses=[{data:[],error:null},{data:[],error:null},{data:[],error:null}];
+  state.responses=Array.from({length:4},()=>({data:[],error:null}));
   await expect(fetchHomepageTrendingCandidates()).resolves.toEqual([]);
  });
  it('reads the durable review-rank cache before entering the shorter activity cache',async()=>{
@@ -163,9 +163,9 @@ describe('homepage trending read failures',()=>{
   const established={id:'established'};
   const editorial={id:'editorial'};
   state.responses=[{data:[{id:established.id}],error:null},{data:[fresh],error:null},
-    {data:[established],error:null},{data:[editorial],error:null}];
-  await expect(readSharedActivityCandidates()).resolves.toEqual([fresh,established,editorial]);
-  expect(state.cacheSteps).toEqual(['homepage-established-trending-ids-v2','homepage-trending-v5']);
+    {data:[{id:'popular'}],error:null},{data:[established],error:null},{data:[editorial],error:null}];
+  await expect(readSharedActivityCandidates()).resolves.toEqual([fresh,{id:'popular'},established,editorial]);
+  expect(state.cacheSteps).toEqual(['homepage-established-trending-ids-v2','homepage-trending-v6']);
  });
  it('keeps the primary recommendation pool on discovery failure and ranks only fresh member rows',async()=>{
   state.responses=[{data:[{id:'cached'}],error:null},{data:null,error:{code:'57014'}},

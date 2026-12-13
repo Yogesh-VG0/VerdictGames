@@ -32,6 +32,9 @@ test("persists a Steam observation only while the sampled AppID still belongs to
     const statement = parts.join("?");
     assert.match(statement, /g\.id = incoming\.id AND g\.steam_app_id = incoming\.app_id/);
     assert.match(statement, /g\.players_updated_at IS NULL OR g\.players_updated_at </);
+    assert.match(statement, /interval '27 hours'/);
+    assert.match(statement, /interval '21 hours'/);
+    assert.match(statement, /ORDER BY abs.*interval '24 hours'/);
     return [{ id: "a", current_players: 0 }];
   };
   assert.deepEqual(await applySteamObservations(sql, updates, timestamp), [{ id: "a", current_players: 0 }]);

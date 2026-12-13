@@ -1,6 +1,6 @@
 import { createHomepageSlots } from '@/lib/services/homepage-slots';
 import { withdrawnCatalogueFallback } from '@/lib/catalogue-withdrawal-fallback';
-import { getFreshPlayerSignals, hasBrowseTrendingSignal, isPremiumTrendingCandidate } from '@/lib/utils/trending';
+import { PLAYER_ACTIVITY_FRESH_MS, getFreshPlayerSignals, hasBrowseTrendingSignal, isPremiumTrendingCandidate } from '@/lib/utils/trending';
 import { homepageReleaseWindow, selectHomepageNewReleases } from '@/lib/services/homepage-releases';
 import { matchReviewedCatalogueRelease, matchReviewedPendingCatalogueRelease } from './reviewed-catalogue-releases';
 /**
@@ -661,11 +661,21 @@ export async function fetchHomepageTrendingCandidates(establishedIds?: readonly 
     .not("steam_app_id", "is", null)
     .gte("players_updated_at", oldestObservation).lte("players_updated_at", latestObservation)
     .gte("current_players", 100)
-    .or("momentum.gte.0.0391,current_players.gte." + PLAYER_POPULARITY_MINIMUM)
+    .gte("momentum", 0.0391)
     .order("players_updated_at", { ascending: false, nullsFirst: false })
     .order("current_players", { ascending: false, nullsFirst: false })
-    .order("id").limit(100));
+    .order("id").limit(50));
   if (activity.error) throw activity.error;
+  // Reserve half the shared pool for high concurrency regardless of growth.
+  // A later sampling run cannot crowd out a busier, still fresh observation.
+  const popular = await measureHomepagePhase('database', () => base()
+    .not("steam_app_id", "is", null)
+    .gte("players_updated_at", new Date(now - PLAYER_ACTIVITY_FRESH_MS).toISOString())
+    .lte("players_updated_at", latestObservation)
+    .gte("current_players", PLAYER_POPULARITY_MINIMUM)
+    .order("current_players", { ascending: false, nullsFirst: false })
+    .order("id").limit(50));
+  if (popular.error) throw popular.error;
 
   const ids = establishedIds ?? await measureHomepagePhase('database', () => readEstablishedTrendingIds(today));
   let established: GameRow[] = [];
@@ -681,7 +691,7 @@ export async function fetchHomepageTrendingCandidates(establishedIds?: readonly 
     .eq("is_trending_manual", true).order("id").limit(20));
   if (editorial.error) throw editorial.error;
 
-  return [...(activity.data ?? []), ...established, ...(editorial.data ?? [])] as unknown as GameRow[];
+  return [...(activity.data ?? []), ...(popular.data ?? []), ...established, ...(editorial.data ?? [])] as unknown as GameRow[];
 }
 /* ═══════════════════════════════════════════════════
    New Releases — CONTRACT
@@ -1372,7 +1382,7 @@ async function readCurrentHomepageHero() {
 }
 const readEstablishedTrendingIds = cacheHomepageRail('homepage-established-trending-ids-v2', 'refresh_trending',
   fetchEstablishedTrendingIds, 4 * 60 * 60);
-const cachedTrendingRows = cacheHomepageRail('homepage-trending-v5', 'refresh_trending',
+const cachedTrendingRows = cacheHomepageRail('homepage-trending-v6', 'refresh_trending',
   (ids: readonly string[]) => fetchHomepageTrendingCandidates(ids));
 const cachedTrending = async () => {
   // Keep the four-hour ID cache outside the five-minute data-cache callback.
