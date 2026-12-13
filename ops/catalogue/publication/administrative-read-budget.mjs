@@ -23,8 +23,9 @@ const validRows = value => Number.isSafeInteger(value) && value >= 0;
  * outstanding holds count against the account watermark to cover analytics lag.
  * The existing write-hold table is keyed separately for reads.
  */
-export async function openAdministrativeReadBudget({ control, readUsage, limit, clock = Date.now }) {
+export async function openAdministrativeReadBudget({ control, readUsage, limit, minimum = limit, clock = Date.now }) {
   if (!validRows(limit) || limit < 1 || limit > adminReadDailyCap) throw new RangeError('Invalid D1 administrative read limit');
+  if (!validRows(minimum) || minimum < 1 || minimum > limit) throw new RangeError('Invalid minimum D1 administrative read limit');
   let usage;
   try {
     usage = await readUsage();
@@ -37,20 +38,26 @@ export async function openAdministrativeReadBudget({ control, readUsage, limit, 
   const measured = Date.parse(usage?.observedAt);
   if (usage?.scope !== 'account' || usage.plan !== 'free' || usage.utcDay !== utcDay ||
       !(measured <= now && measured >= now - maxSampleMs) || now >= deadline ||
-      !validRows(usage.rowsRead) || usage.rowsRead + limit + leaseAccountingReads >= accountReadStop) throw new D1ReadBudgetError();
+      !validRows(usage.rowsRead) || usage.rowsRead + minimum + leaseAccountingReads >= accountReadStop) throw new D1ReadBudgetError();
 
   const bucket = 'reads:' + utcDay;
   const id = randomBytes(32).toString('hex');
-  const held = limit + leaseAccountingReads;
+  const maximumHold = limit + leaseAccountingReads;
+  const minimumHold = minimum + leaseAccountingReads;
+  const accountHeadroom = accountReadStop - usage.rowsRead;
   const row = await control.prepare(`INSERT INTO publication_write_hold(utc_day,batch_sha256,held_rows)
-    SELECT ?,?,? FROM (
-      SELECT coalesce(sum(held_rows),0) AS previous,count(*) AS leases
-      FROM (SELECT held_rows FROM publication_write_hold WHERE utc_day=? LIMIT ${maxDailyLeases})
+    SELECT ?,?,approved FROM (
+      SELECT MIN(?, ?-previous, ?-previous) AS approved,leases FROM (
+        SELECT coalesce(sum(held_rows),0) AS previous,count(*) AS leases
+        FROM (SELECT held_rows FROM publication_write_hold WHERE utc_day=? LIMIT ${maxDailyLeases})
+      )
     )
-    WHERE leases < ? AND previous + ? <= ? AND previous + ? + ? <= ?
-    RETURNING held_rows`, maxDailyLeases + 8).bind(bucket, id, held, bucket, maxDailyLeases, held, adminReadDailyCap, held,
-      usage.rowsRead, accountReadStop).first();
-  if (row?.held_rows !== held) throw new D1ReadBudgetError();
+    WHERE leases < ? AND approved >= ?
+    RETURNING held_rows`, maxDailyLeases + 8).bind(bucket, id, maximumHold, adminReadDailyCap, accountHeadroom,
+      bucket, maxDailyLeases, minimumHold).first();
+  const held = row?.held_rows;
+  if (!validRows(held) || held < minimumHold || held > maximumHold) throw new D1ReadBudgetError();
+  const allowance = held - leaseAccountingReads;
 
   let reserved = 0;
   let used = 0;
@@ -59,11 +66,13 @@ export async function openAdministrativeReadBudget({ control, readUsage, limit, 
   let closed = false;
   let settlement;
   return {
+    allowance,
+    usage: () => ({ allowance, reads: used, accountingReads: leaseAccountingReads, uncertain: uncertain || inFlight > 0 }),
     remaining() {
-      return closed || uncertain || clock() >= deadline ? 0 : limit - used - reserved;
+      return closed || uncertain || clock() >= deadline ? 0 : allowance - used - reserved;
     },
     book(rows) {
-      if (closed || uncertain || clock() >= deadline || !validRows(rows) || used + reserved + rows > limit) {
+      if (closed || uncertain || clock() >= deadline || !validRows(rows) || used + reserved + rows > allowance) {
         throw new D1ReadBudgetError();
       }
       reserved += rows;

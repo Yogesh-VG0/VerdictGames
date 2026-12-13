@@ -52,13 +52,15 @@ jobs:
       github.repository == 'Yogesh-VG0/VerdictGames' && github.ref == 'refs/heads/main' &&
       ((inputs.player_slot != '' && vars.CATALOGUE_EDGE_PLAYER_WRITER == 'true') ||
        (inputs.player_slot == '' && (vars.CATALOGUE_PUBLISHER_ENABLED == 'true' ||
+       (inputs.serving_slot != '' && vars.CATALOGUE_AUTOMATIC_SERVING_STAGE != '' && vars.CATALOGUE_REVIEWED_STEAM_CORRECTION_ENABLED != 'true') ||
        (github.actor_id == '175027490' &&
         (github.event.inputs.mode == 'verify' || github.event.inputs.mode == 'verify-config' || github.event.inputs.mode == 'verify-staged' ||
          github.event.inputs.mode == 'verify-provider-evidence' || github.event.inputs.mode == 'verify-renewal-intent' ||
          github.event.inputs.mode == 'verify-browse' || github.event.inputs.mode == 'verify-extra-browse' || github.event.inputs.mode == 'verify-providers' ||
          github.event.inputs.mode == 'verify-provider-rotation' || github.event.inputs.mode == 'verify-provider-generation' ||
          github.event.inputs.mode == 'verify-static-provider' || github.event.inputs.mode == 'verify-discovery' ||
-         github.event.inputs.mode == 'attest-player-retention'))))) &&
+         github.event.inputs.mode == 'attest-player-retention' ||
+         (github.event.inputs.mode == 'stage-serving-catalogue' && vars.CATALOGUE_REVIEWED_STEAM_CORRECTION_ENABLED != 'true')))))) &&
       (github.actor_id == '175027490' ||
        (github.workflow == 'Scheduled maintenance' && github.event.inputs.mode == 'external_cron' &&
         github.actor_id == vars.CATALOGUE_EXTERNAL_CRON_ACTOR_ID))

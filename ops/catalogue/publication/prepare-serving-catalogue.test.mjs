@@ -3,7 +3,7 @@ import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
 import { projectCurrentPublicGame } from "../database/public-catalogue-projection.mjs";
 import { migrationDigest } from "./reconcile-current-data.mjs";
-import { installServingCatalogueStage, prepareServingCatalogue, servingCatalogueSwap,
+import { installServingCatalogueStage, prepareServingCatalogue, runServingCatalogueStaging, servingCatalogueSwap,
   stageServingCatalogueBatch, verifyServingCatalogueStage } from "./prepare-serving-catalogue.mjs";
 import { planFullCatalogueStage } from "./stage-full-catalogue.mjs";
 
@@ -86,7 +86,12 @@ test("serving batches resume without replacing live player rows and the FTS swap
     },
   };
   const grant = async request => ({ ...request, rows: request.writes, deadline: Infinity });
+  const rejectHold = async () => assert.fail("A low read budget cannot create a write hold");
+  assert.equal((await installServingCatalogueStage(db, plan, rejectHold, Date.now, { allowInstall: false })).outcome,
+    "serving-install-awaits-full-read-budget");
   assert.equal((await installServingCatalogueStage(db, plan, grant)).outcome, "installed");
+  assert.deepEqual(await runServingCatalogueStaging(db, plan, rejectHold, { remainingReads: () => 0 }),
+    { outcome: "checkpointed", completed: 0, total: plan.batches.length, spent: 0 });
   assert.equal((await installServingCatalogueStage(db, plan, async () => null)).outcome, "already-installed");
   assert.equal((await stageServingCatalogueBatch(db, plan, 0, async () => null)).outcome, "quota-deferred");
   loseReply = true;
@@ -96,6 +101,8 @@ test("serving batches resume without replacing live player rows and the FTS swap
   for (let ordinal = 1; ordinal < plan.batches.length; ordinal++) {
     assert.equal((await stageServingCatalogueBatch(db, plan, ordinal, grant)).outcome, "staged");
   }
+  assert.equal((await runServingCatalogueStaging(db, plan, rejectHold, { verify: false })).outcome,
+    "serving-stage-awaits-full-read-budget");
   assert.equal((await verifyServingCatalogueStage(db, plan)).projectionDigest, plan.d1Receipt.projectionDigest);
   sqlite.exec("UPDATE next_catalogue_game SET detail='{}' WHERE slug='sealed-game-0'");
   await assert.rejects(() => verifyServingCatalogueStage(db, plan), /Serving record differs/);

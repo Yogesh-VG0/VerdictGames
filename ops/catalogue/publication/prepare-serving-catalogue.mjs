@@ -2,10 +2,14 @@ import assert from "node:assert/strict";
 import { catalogueRows, insertRankIndex, placeholders, schema, statements } from "../database/catalogue-d1.mjs";
 import { createSearchSource, searchSourceInsert, searchSourceSchema } from "../database/search-source-index.mjs";
 import { migrationDigest } from "./reconcile-current-data.mjs";
+import { publicationWriteHoldReadLimit } from "./publication-write-budget.mjs";
 import { planFullCatalogueStage } from "./stage-full-catalogue.mjs";
 
 const tables = ["game", "facet", "game_search", "search_source", "search_text"];
 const maxBatchRows = 32;
+const indexedReadLimit = 4;
+const insertReadLimit = 256;
+const batchReadLimit = publicationWriteHoldReadLimit + 3 * indexedReadLimit + (maxBatchRows + 1) * insertReadLimit;
 const maxBatchBytes = 256_000;
 export const maxServingBatchesPerSlot = 96;
 // D1 counts the table write and each ordinary secondary index. Local D1 reports
@@ -117,7 +121,7 @@ export function readServingCataloguePlan(plan) {
   return descriptor;
 }
 
-export async function installServingCatalogueStage(db, plan, hold, clock = Date.now) {
+export async function installServingCatalogueStage(db, plan, hold, clock = Date.now, { allowInstall = true } = {}) {
   const descriptor = readServingCataloguePlan(plan);
   const names = servingCandidateSchema.map(sql => sql.match(/^CREATE (?:VIRTUAL TABLE|TABLE|UNIQUE INDEX) (\w+)/)[1]);
   const existing = await db.prepare(`SELECT name,sql FROM sqlite_schema WHERE name IN (${names.map(() => "?").join(",")}) ORDER BY name`)
@@ -132,6 +136,7 @@ export async function installServingCatalogueStage(db, plan, hold, clock = Date.
     await verify();
     return { outcome: "already-installed" };
   }
+  if (!allowInstall) return { outcome: "serving-install-awaits-full-read-budget" };
   const writes = 256;
   const batchSha256 = migrationDigest({ purpose: "install-serving-catalogue-stage", descriptor, servingCandidateSchema });
   const permit = await hold({ batchSha256, writes });
@@ -156,9 +161,9 @@ export async function stageServingCatalogueBatch(db, plan, ordinal, hold, clock 
     Buffer.byteLength(JSON.stringify(rows)) <= maxBatchBytes, "Invalid serving batch");
   const digest = migrationDigest(rows);
   assert.equal(digest, descriptor.batchesSha256[ordinal], "Serving batch digest differs");
-  const scope = await db.prepare("SELECT digest FROM next_catalogue_plan WHERE slot=1").bind().first();
+  const scope = await db.prepare("SELECT digest FROM next_catalogue_plan WHERE slot=1", indexedReadLimit).bind().first();
   assert.equal(scope?.digest, plan.servingPlanSha256, "Candidate tables belong to a different serving plan");
-  const checkpoint = () => db.prepare("SELECT digest FROM next_catalogue_batch WHERE ordinal=?").bind(ordinal).first();
+  const checkpoint = () => db.prepare("SELECT digest FROM next_catalogue_batch WHERE ordinal=?", indexedReadLimit).bind(ordinal).first();
   const prior = await checkpoint();
   if (prior) {
     assert.equal(prior.digest, digest, "Serving batch checkpoint differs");
@@ -167,7 +172,7 @@ export async function stageServingCatalogueBatch(db, plan, ordinal, hold, clock 
   const operations = rows.map(([table, values]) => {
     assert.ok(Object.hasOwn(candidateInserts, table), "Unexpected serving table");
     const base = candidateInserts[table];
-    return db.prepare(base.endsWith("VALUES") ? base + " " + placeholders(values) : base).bind(...values);
+    return db.prepare(base.endsWith("VALUES") ? base + " " + placeholders(values) : base, insertReadLimit).bind(...values);
   });
   const writes = 1 + rows.reduce((sum, [table]) => sum + rowWriteReserve[table], 0);
   const batchSha256 = migrationDigest({ purpose: "stage-serving-catalogue", plan: plan.servingPlanSha256, ordinal, digest });
@@ -177,7 +182,7 @@ export async function stageServingCatalogueBatch(db, plan, ordinal, hold, clock 
   }
   let results;
   try {
-    results = await db.batch([...operations, db.prepare("INSERT INTO next_catalogue_batch VALUES (?,?)").bind(ordinal, digest)]);
+    results = await db.batch([...operations, db.prepare("INSERT INTO next_catalogue_batch VALUES (?,?)", insertReadLimit).bind(ordinal, digest)]);
   } catch (error) {
     if ((await checkpoint())?.digest !== digest) throw error;
     return { outcome: "reconciled" };
@@ -190,7 +195,7 @@ export async function stageServingCatalogueBatch(db, plan, ordinal, hold, clock 
   return { outcome: "staged", rowsWritten };
 }
 
-export async function runServingCatalogueStaging(db, plan, hold, { limit = 1, clock = Date.now, deadline = Infinity } = {}) {
+export async function runServingCatalogueStaging(db, plan, hold, { limit = 1, clock = Date.now, deadline = Infinity, remainingReads = () => Infinity, verify = true } = {}) {
   assert.ok(Number.isSafeInteger(limit) && limit > 0 && limit <= maxServingBatchesPerSlot, "Invalid serving staging batch limit");
   const descriptor = readServingCataloguePlan(plan);
   const rows = await db.prepare("SELECT ordinal,digest FROM next_catalogue_batch ORDER BY ordinal LIMIT ?", plan.batches.length + 4)
@@ -202,13 +207,14 @@ export async function runServingCatalogueStaging(db, plan, hold, { limit = 1, cl
   const pending = plan.batches.map((_, ordinal) => ordinal).filter(ordinal => !done.has(ordinal));
   let spent = 0;
   for (const ordinal of pending.slice(0, limit)) {
-    if (clock() >= deadline) break;
+    if (clock() >= deadline || remainingReads() < batchReadLimit) break;
     const result = await stageServingCatalogueBatch(db, plan, ordinal, hold, clock);
     if (result.outcome === "quota-deferred") return { outcome: "quota-deferred", completed: done.size, spent };
     spent += result.rowsWritten ?? 0;
     done.add(ordinal);
   }
   if (done.size !== plan.batches.length) return { outcome: "checkpointed", completed: done.size, total: plan.batches.length, spent };
+  if (!verify) return { outcome: "serving-stage-awaits-full-read-budget", completed: done.size, total: plan.batches.length, spent };
   return { outcome: "serving-stage-verified", completed: done.size, spent, receipt: await verifyServingCatalogueStage(db, plan) };
 }
 

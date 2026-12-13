@@ -18,7 +18,7 @@ function fixture(t) {
   let now = start;
   const usage = () => ({ scope: 'account', plan: 'free', utcDay: new Date(now).toISOString().slice(0, 10),
     observedAt: new Date(now).toISOString(), rowsRead: 150_000 });
-  const open = (limit, sample = usage) => openAdministrativeReadBudget({ control: db, readUsage: async () => sample(), limit,
+  const open = (limit, sample = usage, minimum = limit) => openAdministrativeReadBudget({ control: db, readUsage: async () => sample(), limit, minimum,
     clock: () => now });
   return { sql, usage, open, advance: ms => { now += ms; } };
 }
@@ -84,4 +84,21 @@ test('D1 adapter refuses an unreserved request and stops after missing row metad
   await assert.rejects(db.prepare('SELECT 1', 10).bind().all(), /incomplete metering/);
   await assert.rejects(db.prepare('SELECT 1', 10).bind().all(), D1ReadBudgetError);
   assert.equal(calls, 1);
+});
+
+test('an explicitly elastic lease uses only unheld administrative reads and settles actual usage', async t => {
+  const { sql, open } = fixture(t);
+  const uncertain = await open(1_509_808);
+  assert.throws(() => uncertain.book(10)(undefined), /incomplete metering/);
+  await uncertain.close();
+  assert.equal(sql.prepare('SELECT held_rows FROM publication_write_hold').get().held_rows, 1_510_002);
+  await assert.rejects(open(325_000, undefined, 89_805), D1ReadBudgetError);
+  const stage = await open(325_000, undefined, 65_000);
+  assert.equal(stage.allowance, 89_804);
+  assert.throws(() => stage.book(89_805), D1ReadBudgetError);
+  stage.book(2_000)(450);
+  assert.deepEqual(stage.usage(), { allowance: 89_804, reads: 450, accountingReads: 194, uncertain: false });
+  await stage.close();
+  assert.deepEqual(sql.prepare('SELECT held_rows FROM publication_write_hold ORDER BY held_rows').all().map(row => row.held_rows),
+    [644, 1_510_002]);
 });
