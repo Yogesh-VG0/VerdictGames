@@ -88,6 +88,12 @@ export function createHybridCatalogueClient(origin: string, credential: string, 
   };
 }
 
+export function createVerdictRankingClient(origin: string, credential: string) {
+  const request = createCatalogueRequester(origin, credential, null, fetch);
+  return (platform: string, page: number) => request('/api/internal/catalogue',
+    new URLSearchParams({ sort: 'verdict-250', platform: platform || 'All', page: String(page) }));
+}
+
 export function createHybridCompareClient(origin: string, credential: string, send = fetch) {
   const request = createCatalogueRequester(origin, credential, null, send);
   return (g1: string, g2: string) => request('/api/internal/compare', new URLSearchParams({ g1, g2 }));

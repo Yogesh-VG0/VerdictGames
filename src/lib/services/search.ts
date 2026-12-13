@@ -2,7 +2,7 @@ import { getUpcomingMetadataScore, projectBrowseCard, projectReviewedRelease, ra
 import { unstable_cache } from "next/cache";
 import { unstable_rethrow } from "next/navigation";
 import { matchesChartFilters } from "@/lib/utils/chart-filters.mjs";
-import { ACTIVITY_MODES, chartFor, discoveryScopeError, expandGameSearchAlias, hasDiscoveryScope, matchesChartPage, searchGamesStateToFilters, type SearchGamesState } from "@/lib/search";
+import { DEFAULT_SEARCH_GAMES_STATE, ACTIVITY_MODES, chartFor, discoveryScopeError, expandGameSearchAlias, hasDiscoveryScope, matchesChartPage, searchGamesStateToFilters, type SearchGamesState } from "@/lib/search";
 import { GAME_CARD_COLUMNS_WITH_DESC } from "@/lib/db/columns";
 import { mapGameRow } from "@/lib/db/mappers";
 import { getPublicSupabase, hasPublicSupabaseEnv } from "@/lib/supabase/public";
@@ -548,6 +548,27 @@ const readScopedBrowsePool = unstable_cache(
   ['scoped-browse-ranked-ids-v1'],
   { revalidate: SEARCH_REVALIDATE_SECONDS, tags: ['public-search'] },
 );
+
+export async function readRankedCards(platform: string, page: number, size: number) {
+  const { readVerdictRanks } = await import('./edge-prepared-browse');
+  const { total, expiresAt, items } = await readVerdictRanks(platform, page, size);
+  const scope = { ...DEFAULT_SEARCH_GAMES_STATE, sort: 'highest-rated' as const };
+  const byId = new Map<string, Game>();
+  for (let i = 0; i < items.length; i += 20) {
+    const batch = items.slice(i, i + 20);
+    const cards = await readBrowseCards(batch.map(item => item.id), undefined, scope,
+      new Map(batch.map(item => [item.id, item])));
+    for (const card of cards) byId.set(card.id, card);
+  }
+  const games = items.map(({ id, slug, rank }) => {
+    const game = byId.get(id);
+    if (!game || game.slug !== slug || (platform && !game.platforms.some(p => p === platform)))
+      throw new Error('Ranking identity changed');
+    return { ...game, rank };
+  });
+  if (!(Date.now() < expiresAt) || !matchesChartPage(scope.sort, '', games)) throw new Error('Ranking changed');
+  return { games, total };
+}
 
 async function readBrowseCards(ids: string[], projection?: 'newest' | 'trending' | 'upcoming', scope?: SearchGamesState,
   published?: Map<string, PublishedBrowseIdentity>): Promise<Game[]> {

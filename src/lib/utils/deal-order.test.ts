@@ -8,6 +8,9 @@ const discount = {...paid,originalPrice:20};
 const options = (deal:GXDeal) => dealSortOptions([deal]).map(option => option.value);
 
 it('publishes only sorts supported by the current listings', () => {
+  const advertised = { ...listing, advertisedDiscount: 25, dealType: 'percentage', buyUrl: 'https://example.com/game' };
+  expect(options(advertised)).toEqual(['discount','feed','name']);
+  expect(orderDeals([listing,advertised,discount], 'discount')).toEqual([discount,advertised,listing]);
   expect(options(listing)).toEqual(['feed','name']);
   expect(options({...discount,isPromotion:true})).toEqual(['feed','name']);
   expect(options(paid)).toEqual(['feed','price-low','price-high','name']);

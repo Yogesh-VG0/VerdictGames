@@ -7,6 +7,7 @@ interface CatalogueCardArtworkProps {
   imageKind?: 'cover' | 'artwork';
   layout: 'portrait' | 'landscape';
   priority?: boolean;
+  poster?: boolean;
 }
 
 export function OrientedCardImage({ image, imageKind, layout, priority, alt = '', sizes, className, alternate, fallbackClassName }:
@@ -34,16 +35,16 @@ export function OrientedCardImage({ image, imageKind, layout, priority, alt = ''
 export default function CatalogueCardArtwork(props: CatalogueCardArtworkProps & { sizes?: string }) {
   const portrait = props.layout === 'portrait';
   return (
-    <div className={cn('relative overflow-hidden border-b border-border bg-surface-2', portrait ? 'aspect-[3/4]' : 'aspect-video')}>
+    <div className={cn('relative overflow-hidden border-b border-border bg-surface-2', props.poster ? 'aspect-[2/3]' : portrait ? 'aspect-[3/4]' : 'aspect-video')}>
       <OrientedCardImage {...props} sizes={props.sizes ?? '(max-width: 639px) 240px, (max-width: 1023px) 288px, 320px'} />
     </div>
   );
 }
 
-export function CatalogueCardSkeleton() {
+export function CatalogueCardSkeleton({ poster = false }: { poster?: boolean }) {
   return (
     <div className="overflow-hidden rounded-2xl border border-border bg-surface" aria-hidden="true">
-      <div className="aspect-video border-b border-border bg-surface-2 motion-safe:animate-pulse" />
+      <div className={cn("border-b border-border bg-surface-2 motion-safe:animate-pulse", poster ? "aspect-[2/3]" : "aspect-video")} />
       <div className="grid gap-2 p-2.5 sm:p-3">
         <div className="h-10 w-4/5 rounded bg-surface-2 motion-safe:animate-pulse" />
         <div className="h-4 w-2/3 rounded bg-surface-2 motion-safe:animate-pulse" />

@@ -1,7 +1,7 @@
 "use client";
 
 import { preferredScrollBehavior } from '@/lib/utils/motion';
-import { useOptimistic, useTransition } from 'react';
+import { useOptimistic, useState, useTransition } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { useQuery } from "@tanstack/react-query";
 import { motion, AnimatePresence } from "framer-motion";
@@ -14,7 +14,7 @@ import CatalogueCardArtwork, { CatalogueCardSkeleton } from "@/components/Catalo
 import { catalogueGameHref, upcomingGameHref } from "@/lib/utils/artwork";
 import CatalogueCardDestination from "@/components/CatalogueCardDestination";
 import { EXPLORE_GENRES, EXPLORE_MAX_PAGE, EXPLORE_PAGE_SIZE, EXPLORE_PAGE_SIZES, EXPLORE_PLATFORMS, exploreFilterKey, exploreSortOptions, parseExploreFilters } from "@/lib/utils/explore-filters";
-import { Flame, Trophy, Clock, Star, Gamepad2, TrendingUp } from "lucide-react";
+import { Flame, Trophy, Clock, Star, Gamepad2, TrendingUp, LayoutGrid, List } from "lucide-react";
 import Pagination from "@/components/ui/Pagination";
 import { cn } from "@/lib/utils";
 import { formatReleaseTiming } from '@/lib/utils/release-timing';
@@ -34,20 +34,27 @@ function formatNumber(n: number): string {
   return String(n);
 }
 
-function GameCard({ game, rank, priority = false, showRating = true }: { game: RawgListGameItem; rank?: number; priority?: boolean; showRating?: boolean }) {
+function GameCard({ game, rank, compact, priority = false, showRating = true }: { game: RawgListGameItem; rank?: number; compact: boolean; priority?: boolean; showRating?: boolean }) {
+  const wide = game.imageKind === 'artwork' || (!game.image && game.landscapeImageKind === 'artwork');
+  const score = game.metricSource === 'catalogue' && game.verdictScore
+    ? Math.round(game.verdictScore) : null;
   return (
     <article className="signal-card relative flex flex-col overflow-hidden rounded-2xl border border-border bg-surface hover:border-border-hover">
     <CatalogueCardDestination
       href={showRating ? catalogueGameHref(game) : upcomingGameHref(game)}
       prefetch={false}
-      className="group flex flex-1 flex-col focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent"
+      className={cn("group flex flex-1 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent", compact ? "items-center" : "flex-col")}
     >
-      <div className="relative">
-        <CatalogueCardArtwork image={game.landscapeImage ?? game.image} imageKind={game.landscapeImageKind ?? game.imageKind}
-          layout="landscape" priority={priority} sizes="(max-width: 639px) 48vw, (max-width: 767px) 33vw, (max-width: 1279px) 25vw, 280px" />
+      <div className={cn("relative", compact && "w-24 shrink-0 sm:w-28")}>
+        <CatalogueCardArtwork image={game.image ?? game.landscapeImage ?? null} imageKind={game.imageKind ?? game.landscapeImageKind}
+          layout={wide ? "landscape" : "portrait"} poster={!wide} priority={priority}
+          sizes={compact ? "112px" : "(max-width: 639px) 48vw, (max-width: 1023px) 33vw, (max-width: 1535px) 20vw, 280px"} />
+        {!compact && score !== null && <span className="absolute right-2 top-2 rounded-lg bg-black/85 px-2 py-1 text-sm font-bold tabular-nums text-white" title="Verdict Score">
+          <span className="sr-only">Verdict Score </span>{score}<span className="sr-only"> out of 100</span>
+        </span>}
         {rank != null && <span className="absolute top-2 left-2 rounded-lg border border-white/10 bg-black/75 px-2 py-1 text-xs font-bold text-white">#{rank}</span>}
       </div>
-      <div className="flex flex-1 flex-col gap-1.5 p-3">
+      <div className="flex min-w-0 flex-1 flex-col gap-1.5 p-2.5 sm:p-3">
         <h3 className="line-clamp-2 break-words text-sm font-semibold leading-5 text-foreground sm:text-base" title={game.name}>{game.name}</h3>
         <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs leading-4">
           <p className="font-medium tabular-nums text-secondary">
@@ -56,13 +63,13 @@ function GameCard({ game, rank, priority = false, showRating = true }: { game: R
           </p>
           {game.earlyAccess && <span className="rounded-md bg-accent/10 px-1.5 py-0.5 font-medium text-accent">Early Access</span>}
         </div>
-        {game.genres.length > 0 && <p className="truncate text-xs text-secondary">{game.genres.slice(0, 2).join(' · ')}</p>}
+        {compact && game.genres.length > 0 && <p className="truncate text-xs text-secondary">{game.genres.slice(0, 2).join(' · ')}</p>}
         <div className="flex min-w-0 flex-wrap content-start items-center gap-x-2 gap-y-1 text-[11px] text-secondary">
           {game.metricSource === 'catalogue' && game.ratingsCount > 0 && <span title="Catalogue review count">{formatNumber(game.ratingsCount)} reviews</span>}
-          {game.metricSource === 'catalogue' && Boolean(game.verdictScore) && <span className="font-semibold text-accent" title="Stored Verdict Score">{Math.round(game.verdictScore!)} / 100</span>}
+          {compact && score !== null && <span className="font-semibold text-accent" title="Stored Verdict Score">{score} / 100</span>}
           {showRating && game.metricSource === 'rawg' && game.ratingsCount > 0 && <><span className="whitespace-nowrap font-semibold text-accent" title="RAWG community rating">{game.rating.toFixed(2)} / 5</span><span className="whitespace-nowrap">{formatNumber(game.ratingsCount)} ratings</span></>}
         </div>
-        <PlatformMarks platforms={game.platforms} limit={4} className="text-secondary" />
+        <PlatformMarks platforms={game.platforms} limit={4} className="mt-auto text-secondary" />
       </div>
     </CatalogueCardDestination>
     {!showRating && <RawgInterest added={game.added} toplay={game.toplay} className="border-t border-border px-2.5" />}
@@ -72,6 +79,7 @@ function GameCard({ game, rank, priority = false, showRating = true }: { game: R
 
 
 export default function ExplorePage({ initialData, initialKey = '' }: { initialData?: RawgListResponse; initialKey?: string }) {
+  const [compact, setCompact] = useState(false);
   const router = useRouter();
   const routeParams = useSearchParams();
   const [isPending, startTransition] = useTransition();
@@ -84,7 +92,7 @@ export default function ExplorePage({ initialData, initialKey = '' }: { initialD
     const next = new URLSearchParams(params.toString());
     next.delete('page');
     for (const [key, value] of Object.entries(changes)) {
-      if (value === '' || value === 'default' || value === 1) next.delete(key); else next.set(key, String(value));
+      if (value === '' || (value === 'default' && activeTab !== 'all-time') || value === 1) next.delete(key); else next.set(key, String(value));
     }
     startTransition(() => {
       setOptimisticSearch(next.toString());
@@ -121,14 +129,14 @@ export default function ExplorePage({ initialData, initialKey = '' }: { initialD
   const activeTabInfo = TABS.find((t) => t.id === activeTab);
 
   return (
-    <div className="max-w-[1400px] mx-auto px-4 sm:px-6 py-6 sm:py-8 space-y-6 overflow-x-clip">
+    <div className="max-w-[1400px] mx-auto px-4 sm:px-6 py-4 sm:py-8 space-y-4 sm:space-y-6 overflow-x-clip">
       {/* Header */}
       <div>
         <h1 className="text-2xl sm:text-3xl font-bold text-foreground flex items-center gap-3">
           <TrendingUp className="w-7 h-7 text-pink-500" />
           <span className="bg-gradient-to-r from-pink-500 via-rose-400 to-amber-400 bg-clip-text text-transparent">Explore Games</span>
         </h1>
-        <p className="text-sm text-secondary mt-1">
+        <p className="hidden text-sm text-secondary mt-1 sm:block">
           Discover the most popular, anticipated, and highest-rated games.
         </p>
       </div>
@@ -207,25 +215,33 @@ export default function ExplorePage({ initialData, initialKey = '' }: { initialD
       <div className="min-w-0 space-y-5">
       <div className="flex items-center justify-between gap-4">
         <div className="min-w-0">
-          <h2 className="text-lg font-bold text-foreground">{activeTab === 'popular-in-year' ? `Best of ${year}` : activeTabInfo?.label}</h2>
+          <h2 className="text-lg font-bold text-foreground">{activeTab === 'popular-in-year' ? `Best of ${year}` : activeTab === 'all-time' && query.data ? (query.data.source === 'rawg' ? 'RAWG community ranking' : 'Verdict Top 250') : activeTabInfo?.label}</h2>
           <p className="max-w-3xl text-sm text-secondary leading-relaxed">{activeTab === 'popular-in-year'
             ? `${yearContext}. Releases from ${year}.`
             : sort === 'want-to-play' ? 'Ranked by RAWG users who marked a game as want to play. Only games with a reported positive count appear.'
-            : activeTabInfo?.desc}</p>
+            : activeTab === 'all-time' && query.data?.source === 'catalogue' ? 'Global positions · At least 100 reviews' : activeTabInfo?.desc}</p>
         </div>
         {query.data && !isPending && (
-          <span className="shrink-0 whitespace-nowrap text-xs text-tertiary">
+          <div className="flex shrink-0 flex-col items-end gap-1 sm:flex-row sm:items-center sm:gap-3"><span className="whitespace-nowrap text-xs text-secondary">
             {query.data.count.toLocaleString('en-US')} {query.data.count === 1 ? 'game' : 'games'}
           </span>
+          <div role="group" aria-label="Results layout" className="flex rounded-xl border border-border">
+            {([['Poster grid', LayoutGrid], ['Compact list', List]] as const).map(([label, Icon], i) =>
+              <button key={label} type="button" aria-label={label} title={label} aria-pressed={compact === Boolean(i)}
+                onClick={() => setCompact(Boolean(i))}
+                className="grid size-11 place-items-center rounded-xl text-secondary aria-pressed:bg-surface-2 aria-pressed:text-accent focus-visible:outline-2 focus-visible:outline-accent">
+                <Icon size={18} aria-hidden="true" />
+              </button>)}
+          </div></div>
         )}
       </div>
       {(query.data?.notice || query.data?.degraded) && !isPending && <p role="status" className="text-sm text-secondary">{query.data.notice || (query.data.source === 'rawg' ? 'Showing saved RAWG rankings while we check for updates.' : activeTab === 'best-of-year' ? 'Showing saved upcoming games. Community counts are temporarily unavailable.' : 'RAWG rankings are temporarily unavailable. Showing Verdict rankings instead.')}</p>}
 
       {(isPending || query.isLoading) && <p role="status" className="flex items-center gap-2 text-sm text-secondary"><span className="h-2 w-2 rounded-full bg-accent motion-safe:animate-pulse" aria-hidden="true" />Updating games…</p>}
       {/* Feedback belongs beside the results being replaced, not in a distant toast. */}
-      <div aria-busy={isPending || query.isLoading} className="grid grid-cols-2 gap-3 sm:grid-cols-3 sm:gap-4 lg:grid-cols-4 2xl:grid-cols-5">
+      <div aria-busy={isPending || query.isLoading} className={cn("grid gap-3 sm:gap-4", compact ? "grid-cols-1" : "grid-cols-2 sm:grid-cols-3 xl:grid-cols-4 2xl:grid-cols-5")}>
         {isPending || query.isLoading ? (
-          <>{Array.from({ length: PAGE_SIZE }).map((_, i) => <CatalogueCardSkeleton key={i} />)}</>
+          <>{Array.from({ length: PAGE_SIZE }).map((_, i) => <CatalogueCardSkeleton key={i} poster={!compact} />)}</>
         ) : query.isError ? (
           <div className="col-span-full py-12 text-center space-y-3" role="alert">
             {sort === 'want-to-play' ? <><p>Want-to-play counts are temporarily unavailable.</p>
@@ -243,6 +259,7 @@ export default function ExplorePage({ initialData, initialKey = '' }: { initialD
             <GameCard
               key={game.slug}
               game={game}
+              compact={compact}
               rank={activeTab === "all-time" ? game.rank : undefined}
               priority={i === 0}
               showRating={activeTab !== 'best-of-year'}

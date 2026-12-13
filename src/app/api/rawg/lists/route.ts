@@ -1,7 +1,7 @@
 import { NextRequest } from 'next/server';
 import { jsonOk, jsonError } from '@/lib/api/response';
 import { loadExplore } from '@/lib/services/explore';
-import { EXPLORE_TYPES, EXPLORE_GENRES, EXPLORE_MAX_PAGE, EXPLORE_PAGE_SIZE, EXPLORE_PLATFORMS, normalizeExploreSort } from '@/lib/utils/explore-filters';
+import { EXPLORE_TYPES, EXPLORE_GENRES, EXPLORE_MAX_PAGE, EXPLORE_PAGE_SIZE, EXPLORE_PLATFORMS, defaultExploreSort, normalizeExploreSort } from '@/lib/utils/explore-filters';
 import type { RawgListType } from '@/lib/api';
 
 export async function GET(request: NextRequest) {
@@ -12,7 +12,7 @@ export async function GET(request: NextRequest) {
   const currentYear = new Date().getUTCFullYear();
   const year = Number(sp.get('year') ?? currentYear - 1);
   const genre = sp.get('genre') ?? 'action';
-  const sort = EXPLORE_TYPES.has(type) ? normalizeExploreSort(type, sp.get('sort') ?? 'default') : null;
+  const sort = EXPLORE_TYPES.has(type) ? normalizeExploreSort(type, sp.get('sort') ?? defaultExploreSort(type)) : null;
   const platform = sp.get('platform') ?? '';
   if (!sort || platform && !EXPLORE_PLATFORMS.has(platform) || type === 'genre' && !Object.hasOwn(EXPLORE_GENRES, genre)) return jsonError('Invalid category sorting or filters.', 400);
   if (!EXPLORE_TYPES.has(type) || !Number.isInteger(page) || page < 1 || page > EXPLORE_MAX_PAGE || !Number.isInteger(pageSize) || pageSize < 1 || pageSize > 40 || !Number.isInteger(year) || year < 1970 || year > currentYear || !/^[a-z-]{1,40}$/.test(genre)) return jsonError('Invalid browse filters.', 400);
@@ -26,7 +26,7 @@ export async function GET(request: NextRequest) {
     const data = await loadExplore(type, page, pageSize, year, genre, sort, platform, (phase, milliseconds) => {
       if (timings.length < 8 && /^[a-z_]{1,24}$/.test(phase) && Number.isFinite(milliseconds)) timings.push(`${phase};dur=${Math.max(0,Math.round(milliseconds))}`);
     });
-    return timed(jsonOk(data, 200, { cacheControl: data.degraded
+    return timed(jsonOk(data, 200, { cacheControl: type === 'all-time' && data.source === 'catalogue' ? 'private, no-store' : data.degraded
       ? 'public, s-maxage=60, stale-while-revalidate=300'
       : 'public, s-maxage=3600, stale-while-revalidate=86400' }));
   } catch (error) {

@@ -8,7 +8,7 @@ import {
   discoveryBrowseQuery,
   discoveryBrowsePage,
 } from '../../ops/catalogue/edge/discovery-browse.mjs';
-import { reviewedGameMetadata } from '../../src/lib/utils/reviewed-game-metadata.mjs';
+import { reviewedGameMetadata, hasConflictingIgdbIdentity } from '../../src/lib/utils/reviewed-game-metadata.mjs';
 import { hasLegacyWrongSteamBlend } from '../../src/lib/utils/steam-identity.mjs';
 import { isPublicContentAllowed } from '../../src/lib/utils/public-safety.mjs';
 import { SEARCH_GENRE_OPTIONS } from '../../src/lib/utils/search-genres.mjs';
@@ -51,11 +51,14 @@ for (const raw of games) {
     continue;
   if (!(g.verdict_score > 0 && g.verdict_score <= 100 && g.review_count >= 100) || !date || date > day)
     continue;
+  const dated = new Date(Date.parse(day) - 31536000000).toISOString().slice(0,10);
+  const corroborated = date <= dated && g.rawg_id > 0 && g.rawg_rating > 0 && g.rawg_rating <= 5 &&
+    [g.rawg_metacritic, g.igdb_id && !hasConflictingIgdbIdentity(g.steam_app_id,g.igdb_id,g.rawg_id)
+      ? g.igdb_rating : null].some(v => v > 0 && v <= 100);
   if (
     g.release_status
       ? !/^(full[ _-])?release[d]?$/i.test(g.release_status)
-      : !g.steam_app_id ||
-        !(g.steam_total_count > 0) ||
+      : !(corroborated || (g.steam_app_id && g.steam_total_count > 0)) ||
         g.explore_early_access ||
         g.tags?.some((t) => /^early[ _-]access$/i.test(t))
   )
@@ -81,6 +84,34 @@ for (const sort of ['highest-rated', 'most-reviewed', 'hidden-gems']) {
     sort === 'most-reviewed' ? ['review_count', 'verdict_score'] : ['verdict_score', 'review_count'];
   rows.sort((a, b) => b[fields[0]] - a[fields[0]] || b[fields[1]] - a[fields[1]] || (a.id < b.id ? -1 : 1));
   output.charts[sort] = { count: rows.length, before2010: rows.filter((g) => g.date < '2010').length };
+  if (sort === 'highest-rated') {
+    const pools = new Map();
+    for (const game of rows) {
+      const key = game.steam_total_count > 0 && game.steam_app_id ? 's' + game.steam_app_id :
+        game.igdb_id ? 'i' + game.igdb_id : game.id;
+      if (!pools.has(key)) pools.set(key, game);
+    }
+    const top = [...pools.values()].slice(0, 250);
+    assert.equal(top.length, 250);
+    output.top250 = { before2010: top.filter(g => g.date < '2010').length, platforms: {} };
+    for (const platform of ['All','PC','PlayStation 5','PlayStation 4','Xbox Series X|S','Xbox One',
+      'Nintendo Switch','Nintendo Switch 2','Android','iOS','macOS','Linux']) {
+      for (const denied of [[], [top[0].id, top[20].id]]) {
+        const expected = top.flatMap((g, i) => !denied.includes(g.id) && (platform === 'All' ||
+          g.platforms?.includes(platform) || platform === 'Xbox Series X|S' && g.platforms?.includes('Xbox Series S/X'))
+          ? [{ id: g.id, rank: i + 1, slug: g.slug }] : []);
+        if (!denied.length) output.top250.platforms[platform] = expected.length;
+        for (let page = 1; page <= 13; page++) {
+          const req = parseDiscoveryBrowse(new URLSearchParams({ sort: 'verdict-250', platform, page: String(page) }));
+          const q = discoveryBrowseQuery({ ...req, denied: JSON.stringify(denied) }, identity);
+          const actual = discoveryBrowsePage(db.prepare(q.sql).get(...q.params), req, generation, allowed);
+          assert.equal(actual.total, expected.length);
+          assert.equal(actual.hasMore, page * 20 < expected.length);
+          assert.deepEqual(actual.items, expected.slice((page - 1) * 20, page * 20));
+        }
+      }
+    }
+  }
   const scopes = [
     {},
     ...[
@@ -188,6 +219,8 @@ if (process.env.VG_LOCAL_D1 === '1') {
         await insert.bind(JSON.stringify(rows.slice(i, i + 300))).run();
     }
     for (const input of [
+      'sort=verdict-250&page=1',
+      'sort=verdict-250&page=13',
       'sort=highest-rated&fromYear=1995&toYear=2015&minScore=81&platform=PC',
       'sort=highest-rated&developer=Valve+Software',
       'sort=highest-rated',
@@ -198,6 +231,7 @@ if (process.env.VG_LOCAL_D1 === '1') {
       'sort=catalogue-rank&year=2020&minReviews=100&monetization=Subscription',
     ]) {
       const req = parseDiscoveryBrowse(new URLSearchParams(input));
+      if (req.chart === 'verdict-250') req.denied = '[]';
       for (const baseline of input.startsWith('sort=catalogue-rank') ? [true, false] : [false]) {
         const query = discoveryBrowseQuery(
           baseline ? { ...req, filters: [...req.filters.slice(1), req.filters[0]] } : req,
@@ -212,6 +246,7 @@ if (process.env.VG_LOCAL_D1 === '1') {
           JSON.parse(row.identities),
           JSON.parse(db.prepare(query.sql).get(...query.params).identities),
         );
+        if (req.chart === 'verdict-250') assert.ok(result.meta.rows_read <= 640);
         output.localD1.push({
           input,
           baseline,

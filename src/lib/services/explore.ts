@@ -121,6 +121,23 @@ export async function loadExplore(type: RawgListType, page = 1, pageSize = 20, y
       console.warn('[Explore] RAWG ranking unavailable; using labelled Verdict ranking');
     }
   }
+  if (type === 'all-time' && process.env.NEXT_PUBLIC_VERDICT_CHARTS === '1') {
+    const { readRankedCards } = await import('./search');
+    const { games, total } = await readRankedCards(platform, page, pageSize);
+    return {
+      source: 'catalogue', count: total, page, pageSize, hasNext: page * pageSize < total,
+      degraded: communityDefault,
+      definition: 'Released primary games with at least 100 reviews and a non-provisional Verdict Score. Ordered by score, then review volume and stable game ID. Shared review pools appear once. Platform filters retain global positions.',
+      items: games.map(game => ({
+        catalogueId: game.id, rawgId: game.rawgId ?? 0, slug: game.slug, name: game.title, rank: game.rank,
+        ...selectCatalogueArtwork({ cover_image: game.coverImage, header_image: game.headerImage, steam_app_id: game.steamAppId }),
+        tags: game.tags ?? [], released: game.releaseDate, tba: false, earlyAccess: false,
+        metricSource: 'catalogue', verdictScore: game.verdictScore, rating: 0, ratingsCount: game.reviewCount,
+        metacritic: null, added: 0, toplay: 0, playing: 0, owned: 0, platforms: game.platforms,
+        genres: game.genres, screenshots: [], clip: null,
+      })),
+    };
+  }
   let items: RawgListGameItem[] | undefined;
   const source = 'catalogue' as const;
   let fetchedAt = new Date().toISOString();

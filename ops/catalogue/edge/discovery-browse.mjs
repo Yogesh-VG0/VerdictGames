@@ -16,7 +16,7 @@ const monetizations = new Set(['Free', 'Paid', 'Free with IAP', 'Free with Ads',
 const cursorPattern = /^([a-f0-9]{64})\.([1-9]\d{0,15})$/;
 
 export function isDiscoveryBrowse(params) {
-  return chartFields.some(key => params.has(key)) || params.has('minReviews') || params.has('mode') || params.has('after') || params.get('sort') === 'catalogue-rank' || charts.has(params.get('sort'));
+  return params.get('sort') === 'verdict-250' || chartFields.some(key => params.has(key)) || params.has('minReviews') || params.has('mode') || params.has('after') || params.get('sort') === 'catalogue-rank' || charts.has(params.get('sort'));
 }
 
 export function parseDiscoveryBrowse(params) {
@@ -30,6 +30,13 @@ export function parseDiscoveryBrowse(params) {
   const monetization = params.get('monetization') ?? 'All';
   const genre = params.get('genre') ?? '';
   const year = params.get('year') ?? '';
+  if (params.get('sort') === 'verdict-250') {
+    if ([...params.keys()].some(key => !['page','sort','platform'].includes(key) || params.getAll(key).length !== 1)
+      || !/^(?:[1-9]|1[0-3])$/.test(params.get('page') ?? '1')
+      || !(platforms.has(platform) || ['Android','iOS','All'].includes(platform))) return null;
+    const key = platform === 'All' ? 'verdict-250' : 'verdict-250-' + platform;
+    return { kind: 'discovery', chart: 'verdict-250', filters: [['chart', key]], page, floor: null, mode: null };
+  }
   const chart = charts.has(params.get('sort')) ? params.get('sort') : null;
   if (params.get('q') || params.has('activity') || (!chart && params.get('sort') !== 'catalogue-rank') ||
       (!chart && !floor && !mode) || (floor !== null && !['100', '1000', '10000'].includes(floor)) ||
@@ -69,7 +76,28 @@ export function parseDiscoveryBrowse(params) {
   return { kind: 'discovery', generation: cursor?.[1], rank, page, floor, mode, filters, chart, advanced };
 }
 
-export function discoveryBrowseQuery({ filters: [lead, ...others], rank, mode, advanced = {} }, identitySql) {
+export function discoveryBrowseQuery({ filters: [lead, ...others], rank, mode, advanced = {}, chart, page, denied }, identitySql) {
+  if (chart === 'verdict-250') {
+    // Keep absolute ranks even when a withdrawal removes a row before pagination.
+    const visible = "kind='chart' AND key=? AND rank BETWEEN 1 AND 250 AND game_id NOT IN (SELECT value FROM json_each(?))";
+    return {
+      sql: `WITH pool AS MATERIALIZED (
+          SELECT json_group_array(json_array(game_id,rank)) AS entries FROM
+            (SELECT game_id,rank FROM facet WHERE ${visible} ORDER BY rank)
+        ), hits AS MATERIALIZED (
+          SELECT json_extract(entries,'$[' || n || '][0]') AS game_id,
+            json_extract(entries,'$[' || n || '][1]') AS rank
+          FROM pool, (SELECT CAST(? AS INTEGER) + CAST(value AS INTEGER) AS n
+            FROM json_each('[0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19]'))
+          WHERE n < json_array_length(entries)
+        )
+        SELECT (SELECT json_array_length(entries) FROM pool) AS total,
+          (SELECT generation FROM browse_release WHERE slot=1) AS generation, NULL AS modeRevision,
+          json_group_array(${identitySql} ORDER BY hits.rank) AS identities
+        FROM hits CROSS JOIN game g ON g.id=hits.game_id`,
+      params: [lead[1], denied, (page - 1) * 20],
+    };
+  }
   // Chart order and catalogue rank are separate key spaces. Resolve only
   // the bounded candidate window before probing canonical facet keys.
   const predicates = [];
@@ -111,6 +139,11 @@ export function discoveryBrowseQuery({ filters: [lead, ...others], rank, mode, a
 export function discoveryBrowsePage(result, request, generation, permittedIds) {
   const scanSize = windowSize(request.filters);
   const identities = JSON.parse(result.identities);
+  if (request.chart === 'verdict-250') {
+    if (identities.some(item => !permittedIds.has(item.id))) throw new Error('Ranking visibility changed');
+    return { items: identities, total: result.total, page: request.page, pageSize: 20,
+      totalIsExact: true, hasMore: request.page * 20 < result.total };
+  }
   const last = identities[pageSize - 1]?.rank;
   const next = identities.length > pageSize ? last : result.scanned > scanSize ? result.through : null;
   const nextCursor = next && request.page < 10_000 ? `${generation}.${next}` : undefined;

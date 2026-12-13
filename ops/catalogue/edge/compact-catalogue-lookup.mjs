@@ -112,10 +112,11 @@ export async function readCompactLookup(env, request, expected, grant, clock = D
   const search = request.kind === 'search';
   const discovery = request.kind === 'discovery';
   if (discovery && grant.hold < discoveryReadBound) return null;
-  const vista = await visibility.prepare(search ? searchVisibilitySql : projectionVisibilitySql).bind().first();
+  const needsDenied = search || request.chart === 'verdict-250';
+  const vista = await visibility.prepare(needsDenied ? searchVisibilitySql : projectionVisibilitySql).bind().first();
   if (!digest.test(vista?.certificate ?? '') ||
       (request.expectedCertificate && vista.certificate !== request.expectedCertificate) ||
-      (search && (typeof vista.denied !== 'string' || JSON.parse(vista.denied).length > 64))) return null;
+      (needsDenied && (typeof vista.denied !== 'string' || JSON.parse(vista.denied).length > 64))) return null;
   const releaseArgs = [vista.certificate, clock(), clock()];
   const release = discovery
     ? await catalogue.prepare(discoveryRelease).bind(request.mode, ...releaseArgs, request.floor,
@@ -138,7 +139,7 @@ export async function readCompactLookup(env, request, expected, grant, clock = D
   if (request.kind === 'activity') query = catalogue.prepare(activitySql).bind(request.slug);
   else if (request.kind === 'compare') query = catalogue.prepare(comparisonSql).bind(request.g1, request.g2);
   else if (discovery) {
-    const { sql, params } = discoveryBrowseQuery(request, discoveryIdentities);
+    const { sql, params } = discoveryBrowseQuery({ ...request, denied: vista.denied }, discoveryIdentities);
     query = catalogue.prepare(sql).bind(...params);
   }
   else query = catalogue.prepare(searchSql).bind(catalogueSearchMatch(request), request.query, request.query, vista.denied,

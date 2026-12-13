@@ -47,11 +47,11 @@ export default function GXDealCard({ deal, priority = false }: GXDealCardProps) 
 
       {discount > 0 && (
         <div className="absolute top-2.5 right-2.5 rounded-xl px-2.5 py-1 bg-pixel-green/90 text-black text-xs font-bold backdrop-blur-md border border-white/10">
-          −{discount}%
+          {deal.advertisedDiscount ? 'Listed ' : ''}−{discount}%
         </div>
       )}
 
-      {deal.badge && (discount > 0 || deal.isPromotion) && (
+      {deal.badge && !deal.advertisedDiscount && (discount > 0 || deal.isPromotion) && (
         <div className="absolute top-2.5 left-2.5">
           <span className="text-[10px] text-white/90 bg-accent/80 backdrop-blur-md px-2 py-0.5 rounded-lg font-bold border border-white/10 uppercase tracking-wider">
             {deal.badge}

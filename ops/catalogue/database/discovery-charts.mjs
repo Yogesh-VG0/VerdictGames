@@ -1,7 +1,7 @@
 import { companyKey } from '../../../src/lib/utils/chart-filters.mjs';
 import { catalogueRankKeys } from './catalogue-rank-keys.mjs';
 import { hasLegacyWrongSteamBlend } from '../../../src/lib/utils/steam-identity.mjs';
-import { reviewedGameMetadata } from '../../../src/lib/utils/reviewed-game-metadata.mjs';
+import { reviewedGameMetadata, hasConflictingIgdbIdentity } from '../../../src/lib/utils/reviewed-game-metadata.mjs';
 import { isPublicContentAllowed } from '../../../src/lib/utils/public-safety.mjs';
 
 // Derive only from an accepted projection. The caller supplies a deterministic
@@ -22,6 +22,13 @@ export function chartPostings(games, { day, previous = [] }) {
       const state = String(g.release_status ?? '')
         .toLowerCase()
         .replace(/[-_]/g, ' ');
+      // Older console releases frequently predate status collection. Require both
+      // user and critic evidence, never just an elapsed projected release date.
+      const historical = Date.parse(day) - Date.parse(date) >= 365 * 86400000 &&
+        Number.isSafeInteger(g.rawg_id) && g.rawg_id > 0 && g.rawg_rating > 0 && g.rawg_rating <= 5 &&
+        ((g.rawg_metacritic > 0 && g.rawg_metacritic <= 100) ||
+          (g.igdb_id > 0 && g.igdb_rating > 0 && g.igdb_rating <= 100 &&
+            !hasConflictingIgdbIdentity(g.steam_app_id, g.igdb_id, g.rawg_id)));
       return (
         g.explore_primary_safe === true &&
         !/\bdemo(?: version)?\s*$/i.test(g.title) &&
@@ -38,8 +45,7 @@ export function chartPostings(games, { day, previous = [] }) {
           (!state &&
             !g.explore_early_access &&
             !g.tags?.some((x) => /^early[ _-]access$/i.test(x)) &&
-            g.steam_app_id &&
-            g.steam_total_count > 0)) &&
+            ((g.steam_app_id && g.steam_total_count > 0) || historical))) &&
         Number.isSafeInteger(g.review_count) &&
         g.review_count >= 100 &&
         Number.isFinite(g.verdict_score) &&
@@ -74,6 +80,26 @@ export function chartPostings(games, { day, previous = [] }) {
           postings.get(id).push(['chart', key + '-' + field + '-' + value, ranks[index], id]);
       }
       if (index === 0) postings.get(id).push(['discovery-ready', key + '-v2', 0, id]);
+    }
+  }
+  // One entry per shared review pool. This never changes the source identities.
+  const pools = new Set();
+  let position = 0;
+  for (const game of charts['highest-rated']) {
+    const pool = game.steam_app_id && game.steam_total_count > 0
+      ? 'steam:' + game.steam_app_id : game.igdb_id ? 'igdb:' + game.igdb_id : game.id;
+    if (pools.has(pool)) continue;
+    pools.add(pool);
+    const entries = postings.get(game.id);
+    entries.push(['chart', 'verdict-250', ++position, game.id]);
+    const platforms = new Set((game.platforms ?? []).map(p => p === 'Xbox Series S/X' ? 'Xbox Series X|S' : p));
+    for (const platform of platforms) {
+      if (typeof platform === 'string' && platform && platform.length <= 40)
+        entries.push(['chart', 'verdict-250-' + platform, position, game.id]);
+    }
+    if (position === 250) {
+      entries.push(['discovery-ready', 'verdict-250-v2', 0, game.id]);
+      break;
     }
   }
   return postings;

@@ -2,7 +2,7 @@ import { DISCOVERY_CURSOR, discoveryScopeError, hasDiscoveryScope, type SearchGa
 import type { Game, PaginatedResponse } from "@/lib/types";
 import type { GameRow } from "@/lib/supabase/types";
 import { timingSafeEqual } from 'node:crypto';
-import { createHybridCatalogueClient, createHybridCompareClient, createHybridPlayerClient, createHybridPublicationClient } from "./hybrid-catalogue-client";
+import { createVerdictRankingClient, createHybridCatalogueClient, createHybridCompareClient, createHybridPlayerClient, createHybridPublicationClient } from "./hybrid-catalogue-client";
 import { steamReviewSummaryForApp } from '@/lib/external/steam-review-summary.mjs';
 import { isLegacySharedSteamListing } from '@/lib/utils/steam-identity.mjs';
 import { isSteamPortraitArtwork, needsProviderPortrait } from '@/lib/utils/artwork-policy.mjs';
@@ -234,6 +234,45 @@ export function usesEdgePreparedBrowse(state: SearchGamesState) {
 
 function hasLookupFilters(state: SearchGamesState) {
   return hasDiscoveryScope(state) || Boolean(state.query || state.genre || state.year || state.platform !== 'All' || state.monetization !== 'All');
+}
+
+export async function readVerdictRanks(platform: string, page: number, size: number) {
+  const config = configuration();
+  if (!usesIndexedCatalogue() || !config || !Number.isInteger(size) || size < 1 || size > 40 || !Number.isSafeInteger(page) || page < 1)
+    throw new Error('Ranking unavailable');
+  const read = createVerdictRankingClient(config.origin, config.key);
+  const items: (PublishedBrowseIdentity & { rank: number })[] = [];
+  let total = -1, expiresAt = Infinity, generation = '', certificate = '';
+  const offset = (page - 1) * size;
+  const first = Math.min(13, 1 + Math.floor(offset / 20));
+  for (let n = first; n <= 13 && n <= Math.ceil((offset + size) / 20); n++) {
+    const reply = await read(platform, n);
+    if (reply.status !== 200 || !reply.browseLease || (generation &&
+        (generation !== reply.generation || certificate !== reply.browseLease.certificate)))
+      throw new Error('Ranking lease unavailable');
+    generation = reply.generation;
+    certificate = reply.browseLease.certificate;
+    expiresAt = Math.min(expiresAt, reply.browseLease.expiresAt);
+    const decoded = JSON.parse(new TextDecoder().decode(reply.body));
+    const data = decoded?.data;
+    if (decoded?.success !== true || data?.page !== n || data.pageSize !== 20 || data.totalIsExact !== true ||
+        !Number.isSafeInteger(data.total) || data.total < 0 || data.total > 250 || (total !== -1 && total !== data.total) ||
+        !Array.isArray(data.items) || data.items.length !== Math.max(0, Math.min(20, data.total - (n - 1) * 20)))
+      throw new Error('Invalid ranking page');
+    total = data.total;
+    if ((page - 1) * size >= total) break;
+    for (const item of data.items) {
+      if (!uuid.test(item.id) || !slug.test(item.slug) || !Number.isSafeInteger(item.rank) ||
+          item.rank <= (items.at(-1)?.rank ?? (n - 1) * 20) || item.rank > 250 ||
+          items.some(row => row.id === item.id || row.slug === item.slug)) throw new Error('Invalid ranking identity');
+      const publishedIgdb = readPublishedIgdb(item.publishedIgdb);
+      const publishedCover = readPublishedSteamCover(item.publishedCover);
+      items.push({ id: item.id, slug: item.slug, rank: item.rank,
+        ...(publishedIgdb && { publishedIgdb }), ...(publishedCover && { publishedCover }) });
+    }
+    if (n * 20 >= total) break;
+  }
+  return { total, expiresAt, items: items.slice(offset % 20, offset % 20 + size) };
 }
 
 export async function readEdgePreparedBrowse(state: SearchGamesState): Promise<(PaginatedResponse<PublishedBrowseIdentity> & { expiresAt: number }) | null> {

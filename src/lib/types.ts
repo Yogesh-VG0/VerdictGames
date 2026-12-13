@@ -313,6 +313,7 @@ export interface AuthUser {
    ═══════════════════════════════════════════════════ */
 
 export interface GXDeal {
+  advertisedDiscount?: number;
   id: string;
   title: string;
   cover: string | null;

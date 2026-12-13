@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { SearchGamesState } from "@/lib/search";
-import { applyPublishedIgdb, applyPublishedSteamCover, canRefreshPublishedIgdb, readEdgePreparedBrowse, readLatestPlayerActivity,
+import { readVerdictRanks, applyPublishedIgdb, applyPublishedSteamCover, canRefreshPublishedIgdb, readEdgePreparedBrowse, readLatestPlayerActivity,
   readPreparedComparison, readPublicationProjection, readPublishedGameIgdb, usesEdgePreparedBrowse } from "./edge-prepared-browse";
 
 const state: SearchGamesState = { query: "", genre: "", year: "", platform: "All", monetization: "All", sort: "relevance", page: 1 };
@@ -18,6 +18,30 @@ describe("the staged server-only Browse scope", () => {
     vi.stubEnv("VERDICT_EDGE_BROWSE_KEY", "b".repeat(64));
   });
   afterEach(() => { vi.unstubAllEnvs(); vi.unstubAllGlobals(); });
+
+  it('retains absolute positions and rejects mixed ranking generations', async () => {
+    vi.stubEnv('VERDICT_EDGE_INDEXED_LOOKUPS_ENABLED', 'true');
+    let change = false;
+    vi.stubGlobal('fetch', async (url: URL) => {
+      expect(url.searchParams.get('platform')).toBe('Nintendo Switch 2');
+      const page = Number(url.searchParams.get('page'));
+      const items = Array.from({ length: page === 1 ? 20 : 3 }, (_, i) => {
+        const rank = 2 * ((page - 1) * 20 + i + 1);
+        return { id: data.items[0].id.slice(0,-2) + String(rank).padStart(2,'0'), slug: 'game-' + rank, rank };
+      });
+      const result = answer({page, pageSize:20, total:23, totalIsExact:true, hasMore:page === 1, items},
+        (change && page === 2 ? 'f' : 'a').repeat(64));
+      result.headers.set('x-verdict-catalogue-certificate','c'.repeat(64));
+      result.headers.set('x-verdict-catalogue-expires',String(Date.now()+60000));
+      return result;
+    });
+    const result = await readVerdictRanks('Nintendo Switch 2',1,40);
+    expect(result.items).toHaveLength(23);
+    expect(result.items.at(-1)?.rank).toBe(46);
+    expect((await readVerdictRanks('Nintendo Switch 2',2,15)).items[0].rank).toBe(32);
+    change = true;
+    await expect(readVerdictRanks('Nintendo Switch 2',1,40)).rejects.toThrow('lease');
+  });
 
   it('uses reserved admission only with a separate publisher proof and the exact registered scope', async () => {
     vi.stubEnv('VERDICT_EDGE_INDEXED_LOOKUPS_ENABLED', 'true');
