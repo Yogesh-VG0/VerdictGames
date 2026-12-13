@@ -39,13 +39,13 @@ function GameCard({ game, rank, compact, priority = false, showRating = true }: 
   const score = game.metricSource === 'catalogue' && game.verdictScore
     ? Math.round(game.verdictScore) : null;
   return (
-    <article className="signal-card relative flex flex-col overflow-hidden rounded-2xl border border-border bg-surface hover:border-border-hover">
+    <article className={cn("signal-card relative flex flex-col overflow-hidden rounded-2xl border border-border bg-surface hover:border-border-hover", wide && !compact && "self-start")}>
     <CatalogueCardDestination
       href={showRating ? catalogueGameHref(game) : upcomingGameHref(game)}
       prefetch={false}
       className={cn("group flex flex-1 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent", compact ? "items-center" : "flex-col")}
     >
-      <div className={cn("relative", compact && "w-24 shrink-0 sm:w-28")}>
+      <div className={cn("relative", compact && "w-24 shrink-0 sm:w-20")}>
         <CatalogueCardArtwork image={game.image ?? game.landscapeImage ?? null} imageKind={game.imageKind ?? game.landscapeImageKind}
           layout={wide ? "landscape" : "portrait"} poster={!wide} priority={priority}
           sizes={compact ? "112px" : "(max-width: 639px) 48vw, (max-width: 1023px) 33vw, (max-width: 1535px) 20vw, 280px"} />
@@ -54,7 +54,8 @@ function GameCard({ game, rank, compact, priority = false, showRating = true }: 
         </span>}
         {rank != null && <span className="absolute top-2 left-2 rounded-lg border border-white/10 bg-black/75 px-2 py-1 text-xs font-bold text-white">#{rank}</span>}
       </div>
-      <div className="flex min-w-0 flex-1 flex-col gap-1.5 p-2.5 sm:p-3">
+      <div className={cn("flex min-w-0 flex-1 flex-col gap-1.5 p-2.5 sm:p-3", compact &&
+        "sm:grid sm:grid-cols-[minmax(0,1fr)_auto_8rem] sm:items-center sm:gap-x-5 sm:px-5")}>
         <h3 className="line-clamp-2 break-words text-sm font-semibold leading-5 text-foreground sm:text-base" title={game.name}>{game.name}</h3>
         <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs leading-4">
           <p className="font-medium tabular-nums text-secondary">
@@ -64,12 +65,13 @@ function GameCard({ game, rank, compact, priority = false, showRating = true }: 
           {game.earlyAccess && <span className="rounded-md bg-accent/10 px-1.5 py-0.5 font-medium text-accent">Early Access</span>}
         </div>
         {compact && game.genres.length > 0 && <p className="truncate text-xs text-secondary">{game.genres.slice(0, 2).join(' · ')}</p>}
-        <div className="flex min-w-0 flex-wrap content-start items-center gap-x-2 gap-y-1 text-[11px] text-secondary">
+        <div className={cn("flex min-w-0 flex-wrap content-start items-center gap-x-2 gap-y-1 text-xs text-secondary", compact &&
+          "sm:col-start-3 sm:row-start-1 sm:row-span-3 sm:flex-col-reverse sm:items-end sm:justify-center sm:tabular-nums")}>
           {game.metricSource === 'catalogue' && game.ratingsCount > 0 && <span title="Catalogue review count">{formatNumber(game.ratingsCount)} reviews</span>}
-          {compact && score !== null && <span className="font-semibold text-accent" title="Stored Verdict Score">{score} / 100</span>}
+          {compact && score !== null && <span className="font-bold text-accent sm:text-lg" title="Verdict Score">{score} / 100</span>}
           {showRating && game.metricSource === 'rawg' && game.ratingsCount > 0 && <><span className="whitespace-nowrap font-semibold text-accent" title="RAWG community rating">{game.rating.toFixed(2)} / 5</span><span className="whitespace-nowrap">{formatNumber(game.ratingsCount)} ratings</span></>}
         </div>
-        <PlatformMarks platforms={game.platforms} limit={4} className="mt-auto text-secondary" />
+        <PlatformMarks platforms={game.platforms} limit={4} className={cn("text-secondary", compact ? "sm:col-start-2 sm:row-start-1 sm:row-span-3" : "mt-auto")} />
       </div>
     </CatalogueCardDestination>
     {!showRating && <RawgInterest added={game.added} toplay={game.toplay} className="border-t border-border px-2.5" />}
