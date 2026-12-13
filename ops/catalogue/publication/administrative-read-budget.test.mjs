@@ -25,7 +25,7 @@ function fixture(t) {
 
 test('daily reservations serialize across jobs, retain actual reads and stay out of the write ledger', async t => {
   const { sql, open } = fixture(t);
-  const first = await open(adminReadDailyCap - 100);
+  const first = await open(adminReadDailyCap - 200);
   await assert.rejects(open(100), D1ReadBudgetError);
   const meter = first.book(80);
   meter(17);
@@ -47,9 +47,27 @@ test('fresh public headroom is required and an uncertain query keeps the reserva
   assert.throws(() => done(76), /reviewed read envelope/);
   assert.throws(() => first.book(1), D1ReadBudgetError);
   await first.close();
-  assert.equal(sql.prepare('SELECT held_rows FROM publication_write_hold').get().held_rows, 102);
+  assert.equal(sql.prepare('SELECT held_rows FROM publication_write_hold').get().held_rows, 294);
   advance(86_400_000);
   assert.ok(await open(100));
+});
+
+test('settlement retains the same accounting envelope reserved at admission and closes once', async t => {
+  const { sql, open } = fixture(t);
+  const budget = await open(500);
+  assert.equal(sql.prepare('SELECT held_rows FROM publication_write_hold').get().held_rows, 694);
+  budget.book(30)(23);
+  const first = budget.close();
+  assert.equal(budget.close(), first);
+  await first;
+  assert.equal(sql.prepare('SELECT held_rows FROM publication_write_hold').get().held_rows, 217);
+  assert.throws(() => budget.book(1), D1ReadBudgetError);
+});
+
+test('the account watermark includes fixed accounting reads before creating the lease', async t => {
+  const { sql, open, usage } = fixture(t);
+  await assert.rejects(open(100, () => ({ ...usage(), rowsRead: accountReadStop - 294 })), D1ReadBudgetError);
+  assert.equal(sql.prepare('SELECT COUNT(*) AS n FROM publication_write_hold').get().n, 0);
 });
 
 test('D1 adapter refuses an unreserved request and stops after missing row metadata', async t => {

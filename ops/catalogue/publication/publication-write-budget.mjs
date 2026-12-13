@@ -3,6 +3,11 @@ const sha256 = /^[a-f0-9]{64}$/;
 // Keep the last 5,000 Free rows for production recovery and unrelated account
 // writes. A durable hold counts against the account reading until the day resets.
 export const publicationDailyWriteCap = 95_000;
+const dayHoldProbeLimit = 4097;
+export const publicationWriteHoldReadLimit = dayHoldProbeLimit + 63;
+const dayHoldSlice = `SELECT held_rows FROM publication_write_hold WHERE utc_day=? LIMIT ${dayHoldProbeLimit}`;
+export const publicationHeldRows = `SELECT COALESCE(SUM(held_rows),0) AS n FROM (${dayHoldSlice})
+  HAVING COUNT(*) < ${dayHoldProbeLimit}`;
 
 export const publicationWriteBudgetSchema = `CREATE TABLE IF NOT EXISTS publication_write_hold (
   utc_day TEXT NOT NULL, batch_sha256 TEXT NOT NULL,
@@ -15,7 +20,7 @@ export const publicationWriteBudgetSchema = `CREATE TABLE IF NOT EXISTS publicat
 // duplicate hold must reconcile the original batch rather than issuing it again.
 const reserve = `INSERT INTO publication_write_hold (utc_day,batch_sha256,held_rows)
   SELECT ?,?,? WHERE ? + ? + ? + (
-    SELECT COALESCE(SUM(held_rows),0) FROM publication_write_hold WHERE utc_day=?
+    ${publicationHeldRows}
   ) <= ?
   ON CONFLICT(utc_day,batch_sha256) DO NOTHING
   RETURNING held_rows`;
@@ -39,7 +44,7 @@ export function createPublicationWriteBudget(db, readAccountUsage, { protectedWr
 
     // The budget table uses its primary B-tree and no secondary write indexes.
     const held = writes + 1;
-    const row = await db.prepare(reserve).bind(utcDay, batchSha256, held, usage.rowsWritten, protectedWrites,
+    const row = await db.prepare(reserve, publicationWriteHoldReadLimit).bind(utcDay, batchSha256, held, usage.rowsWritten, protectedWrites,
       held, utcDay, publicationDailyWriteCap).first();
     return row?.held_rows === held ? { utcDay, rows: writes, batchSha256, deadline: midnight - maxAgeMs } : null;
   };
