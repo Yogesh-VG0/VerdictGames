@@ -34,7 +34,8 @@ import { fullCatalogueStageSchema, installFullCatalogueStage, planFullCatalogueS
 import { archiveServingSuspension, matchesServingSuspension, readServingCutoverState, reserveServingCutover,
   servingCutoverBinding, suspendServingCertificate, switchServingCutover, verifyServingCutoverReceipt } from "./serving-catalogue-cutover.mjs";
 import { installServingCatalogueStage, maxServingBatchesPerSlot, prepareServingCatalogue,
-  readServingCatalogueCompletion, runServingCatalogueStaging, sealServingCatalogueCompletion, servingCompletionReadLimit } from "./prepare-serving-catalogue.mjs";
+  readServingCatalogueCompletion, runServingCatalogueStaging, sealServingCatalogueCompletion,
+  servingCompletionReadLimit, servingPassReadLimit } from "./prepare-serving-catalogue.mjs";
 import { installWithdrawalVisibility } from "./install-withdrawal-visibility.mjs";
 import { sameScopedWithdrawalWithNewRouting, scopedWithdrawalEnvelope, verifyScopedWithdrawalReceipt } from "./scoped-withdrawal-publication.mjs";
 
@@ -257,7 +258,7 @@ async function run(env, allowPreparation = true, readBudget) {
     // The second pass uses the same sealed plan and read lease. The batch
     // runner checks the remaining read budget and books each write separately.
     if (automatic && isFreshSlot(slot) && installed.outcome !== 'installed' &&
-        result.outcome === 'checkpointed' && result.spent > 0) {
+        result.outcome === 'checkpointed' && result.spent > 0 && remainingReads() >= servingPassReadLimit(plan)) {
       const next = await runServingCatalogueStaging(catalogue, plan, hold, { limit: input.limit,
         deadline: Date.now() + 5 * 60_000, remainingReads, verify: fullBudget });
       const releasedWrites = (result.releasedWrites ?? 0) + (next.releasedWrites ?? 0);
