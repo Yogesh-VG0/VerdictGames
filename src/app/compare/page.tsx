@@ -118,8 +118,14 @@ function GameSearchInput({ value, selectedTitle, onSelect, placeholder, inputId,
     staleTime: 30_000,
   });
   const settled = query === debouncedQuery;
-  const suggestions = settled ? results?.items.slice(0, 6) ?? [] : [];
+  // Preserve relevance for partial matches, but prefer the title the player typed
+  // over a more popular sequel. Keep the shared query cache in its original order.
+  const exactTitle = (game: Game) => Number(game.title.trim().toLowerCase() === query.trim().toLowerCase());
+  const suggestions = settled ? results?.items.slice().sort((a, b) => exactTitle(b) - exactTitle(a)).slice(0, 6) ?? [] : [];
   const activeOptionId = open && suggestions[active] ? `${inputId}-option-${active}` : undefined;
+  useEffect(() => {
+    if (activeOptionId) document.getElementById(activeOptionId)?.scrollIntoView({ block: 'nearest' });
+  }, [activeOptionId]);
   const choose = (game: Game) => { onSelect(game.slug); setQuery(game.title); setOpen(false); setActive(-1); };
 
   return (
@@ -178,7 +184,7 @@ function GameSearchInput({ value, selectedTitle, onSelect, placeholder, inputId,
             >
               <div className="relative w-8 h-11 rounded-lg overflow-hidden shrink-0 bg-surface-2">
                 {g.coverImage ? (
-                  <SafeImage src={g.coverImage} alt={g.title} fill sizes="32px" className="object-cover" />
+                  <SafeImage src={g.coverImage} alt="" fill sizes="32px" className="object-cover" />
                 ) : (
                   <div className="w-full h-full flex items-center justify-center text-tertiary"><Gamepad2 className="w-3.5 h-3.5" /></div>
                 )}

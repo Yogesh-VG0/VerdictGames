@@ -194,9 +194,15 @@ export default function ListsPage({ initialData }: { initialData?: ListSummaries
       ) : (
         <div className="text-center py-16 space-y-4 rounded-2xl border border-border bg-surface">
           <ListPlus className="w-10 h-10 text-accent mx-auto" />
-          <p className="text-foreground font-semibold text-lg">No Lists Yet</p>
+          <p role="status" className="text-foreground font-semibold text-lg">
+            {tab === 'mine' ? 'You have no lists yet' : collectionType === 'community' ? 'No public community lists yet'
+              : collectionType === 'editorial' ? 'No editorial picks yet' : 'No public lists yet'}
+          </p>
           <p className="text-sm text-secondary max-w-md mx-auto">
-            Editorial collections will appear here once curated. Explore games by genre or platform in the meantime.
+            {tab === 'mine' ? 'Your public and private lists will appear here.'
+              : collectionType === 'community' ? 'Lists shared publicly by players will appear here.'
+              : collectionType === 'editorial' ? 'Collections selected by our editors will appear here.'
+              : 'Explore games by genre or platform while you wait for new collections.'}
           </p>
           <div className="flex flex-col sm:flex-row justify-center gap-3 pt-2">
             <Link href="/search?sort=top-rated" className="px-4 py-2 text-sm font-medium text-accent border border-accent/30 rounded-xl hover:bg-accent/10 transition-colors">
@@ -207,7 +213,7 @@ export default function ListsPage({ initialData }: { initialData?: ListSummaries
             </Link>
           </div>
           {/* Admin-only seed button */}
-          {user?.role === "admin" && (
+          {user?.role === "admin" && tab === 'all' && collectionType !== 'community' && (
             <div className="pt-4 border-t border-border mt-4 mx-auto max-w-xs">
               <button
                 onClick={() => {
