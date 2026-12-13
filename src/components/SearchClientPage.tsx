@@ -83,7 +83,7 @@ function getSearchPageHeader(browseTab: SearchBrowseTab, freeSubTab: FreeSubTab,
     }
     case "top-rated":
       return {
-        title: "Top Rated Games",
+        title: "Verdict Picks",
         subtitle: TOP_RATED_DESCRIPTION,
         gradient: "linear-gradient(90deg, #facc15, #f97316, #22c55e)",
         icon: <Trophy className="w-6 h-6 text-yellow-500" />,
@@ -529,7 +529,7 @@ function SearchClientPageContent({
   }, []);
 
   return (
-    <div className="max-w-[1400px] mx-auto px-4 py-8 sm:py-10 space-y-8 overflow-x-hidden page-enter">
+    <div className="max-w-[1400px] mx-auto px-4 py-8 sm:py-10 space-y-6 overflow-x-clip page-enter">
       <motion.div
         initial={false}
         animate={{ opacity: 1, y: 0 }}
@@ -614,7 +614,8 @@ function SearchClientPageContent({
       )}
 
       {browseTab === "games" && (
-      <div>
+      <div className="discovery-layout">
+      <aside aria-label="Game filters" className="discovery-sidebar">
         <button type="button" aria-controls="search-filter-controls" aria-expanded={filtersOpen} onClick={() => setFiltersOpen(!filtersOpen)}
           className="md:hidden w-full text-left rounded-xl border border-border px-4 py-3 text-sm font-medium text-foreground">
           Filters and sorting{activeFilterCount ? ` (${activeFilterCount} active)` : ''}
@@ -637,6 +638,36 @@ function SearchClientPageContent({
           </div>
         )}
         <div id="search-filter-controls" className={cn('space-y-4', filtersOpen ? 'block pt-4 md:pt-0' : 'hidden md:block')}>
+          <div className="space-y-2 ">
+            <label htmlFor="search-sort" className="block text-xs uppercase tracking-wider text-secondary font-medium">
+              Sort
+            </label>
+            <SortDropdown
+              id="search-sort"
+              name="sort"
+              options={[
+                { label: "Relevance", value: "relevance" as SortOption },
+                { label: "Newest Released", value: "newest" as SortOption },
+                { label: "Upcoming", value: "upcoming" as SortOption },
+                { label: "Recently Added", value: "recently-added" as SortOption },
+                { label: "Verdict Picks", value: "top-rated" as SortOption },
+                { label: "Player activity", value: "trending" as SortOption },
+                ...(process.env.NEXT_PUBLIC_VERDICT_CHARTS === '1' ? CHART_SORTS : CHART_SORTS.filter(chart => chart.value === sort)),
+                ...(minReviews || mode ? [{ label: 'Catalogue Rank', value: 'catalogue-rank' as const }] : []),
+              ]}
+              selected={sort}
+              onChange={(value) => {
+                if (!chartFor(value) && value !== 'catalogue-rank') {
+                  setMinReviews(undefined);
+                  setMode(undefined);
+                }
+                if (!chartFor(value)) setAdvanced({});
+                setSort(value);
+                if (value === 'trending' && sort !== 'trending') setActivity('popular');
+                resetGamePage();
+              }}
+            />
+          </div>
         <div className="space-y-2">
           <label className="text-[10px] uppercase tracking-wider text-tertiary font-medium block">
             Platform
@@ -673,7 +704,7 @@ function SearchClientPageContent({
           </div>
         </div>
 
-        <div className="flex flex-wrap items-end gap-4">
+        <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-1">
           <div className="space-y-2">
             <label htmlFor="search-genre-filter" className="block text-xs uppercase tracking-wider text-secondary font-medium">
               Genre
@@ -743,36 +774,6 @@ function SearchClientPageContent({
             </select>
           </div>
 
-          <div className="space-y-2 sm:ml-auto">
-            <label htmlFor="search-sort" className="block text-xs uppercase tracking-wider text-secondary font-medium">
-              Sort
-            </label>
-            <SortDropdown
-              id="search-sort"
-              name="sort"
-              options={[
-                { label: "Relevance", value: "relevance" as SortOption },
-                { label: "Newest Released", value: "newest" as SortOption },
-                { label: "Upcoming", value: "upcoming" as SortOption },
-                { label: "Recently Added", value: "recently-added" as SortOption },
-                { label: "Top Rated", value: "top-rated" as SortOption },
-                { label: "Player activity", value: "trending" as SortOption },
-                ...(process.env.NEXT_PUBLIC_VERDICT_CHARTS === '1' ? CHART_SORTS : CHART_SORTS.filter(chart => chart.value === sort)),
-                ...(minReviews || mode ? [{ label: 'Catalogue Rank', value: 'catalogue-rank' as const }] : []),
-              ]}
-              selected={sort}
-              onChange={(value) => {
-                if (!chartFor(value) && value !== 'catalogue-rank') {
-                  setMinReviews(undefined);
-                  setMode(undefined);
-                }
-                if (!chartFor(value)) setAdvanced({});
-                setSort(value);
-                if (value === 'trending' && sort !== 'trending') setActivity('popular');
-                resetGamePage();
-              }}
-            />
-          </div>
         </div>
         {chartFor(sort) && process.env.NEXT_PUBLIC_VERDICT_CHARTS === '1' && (
           <details className="rounded-xl border border-border px-4 py-3">
@@ -781,7 +782,7 @@ function SearchClientPageContent({
               Use exact company names. Suggestions come from this page. A range includes both years and replaces the single year.
             </p>
             <form key={JSON.stringify(advanced)} aria-label="Chart filters" aria-describedby="chart-filter-help"
-              className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3 items-end"
+              className="grid gap-3 sm:grid-cols-2 lg:grid-cols-1 items-end"
               onSubmit={event => {
                 event.preventDefault();
                 const form = new FormData(event.currentTarget);
@@ -819,16 +820,16 @@ function SearchClientPageContent({
         {(activeGameFilters || discoveryError) && <button type="button" className={RESET_FILTERS_BUTTON_CLASS}
           onClick={clearGameFilters}>Clear search and filters</button>}
         </div>
-      </div>
-      )}
-
-      {browseTab === "games" && sort === "trending" && (
-        <div className="space-y-2 border-t border-border pt-4">
+      </aside>
+      <div className="min-w-0 space-y-5">
+      {sort === "trending" && (
+        <div className="space-y-2">
           <div className="flex flex-wrap items-center gap-2" role="group" aria-label="Player activity">
             {ACTIVITY_MODES.filter(mode => mode.key !== 'editorial').map(mode => <button key={mode.key} type="button"
               aria-pressed={activity === mode.key} onClick={() => { setActivity(mode.key); setPage(1); }}
-              className={cn('min-h-10 rounded-lg border px-3 text-xs font-medium focus-visible:outline-2 focus-visible:outline-accent sm:text-sm',
-                activity === mode.key ? 'border-accent bg-accent/10 text-foreground' : 'border-border text-secondary hover:text-foreground')}>
+              className={cn('min-h-10 rounded-lg px-3 font-medium focus-visible:outline-2 focus-visible:outline-accent',
+                mode.key === 'popular' || mode.key === 'rising' ? 'text-sm' : 'text-xs',
+                activity === mode.key ? 'bg-action text-action-foreground' : 'text-secondary hover:bg-surface-2 hover:text-foreground')}>
               {mode.label}
             </button>)}
           </div>
@@ -843,8 +844,6 @@ function SearchClientPageContent({
         </div>
       )}
 
-      {browseTab === "games" && (
-      <div>
         <AnimatePresence mode="wait">
           {isInitialLoad ? (
             <motion.div
@@ -1025,6 +1024,7 @@ function SearchClientPageContent({
             </motion.div>
           ) : null}
         </AnimatePresence>
+      </div>
       </div>
       )}
 

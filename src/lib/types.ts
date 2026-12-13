@@ -148,7 +148,7 @@ export interface Game {
 export type GameCardData = Pick<Game,
   'id' | 'slug' | 'title' | 'coverImage' | 'platforms' | 'genres' | 'releaseDate' | 'releaseDateTba'
   | 'score' | 'verdictLabel' | 'verdictSummary' | 'confidence' | 'scoreSource' | 'isPreview' | 'rawgId'
-  | 'isProvisional' | 'releaseStatus' | 'releaseTiming' | 'trendingReason' | 'playersUpdatedAt'>;
+  | 'isProvisional' | 'releaseStatus' | 'releaseTiming' | 'trendingReason' | 'playersUpdatedAt' | 'currentPlayers'>;
 
 export interface Review {
   id: string;

@@ -1,3 +1,4 @@
+import { storeReleases, storeReleasePatch } from '../utils/store-release-history.mjs';
 import type { GameRow } from '@/lib/supabase/types';
 import { hasKnownFullRelease, hasUnreleasedStatus } from '@/lib/utils/release-status';
 import type { ReleaseTiming } from '@/lib/utils/release-timing';
@@ -14,6 +15,10 @@ type ReviewedRelease = {
 // Publisher or storefront evidence for specific catalogue records. This
 // corrects the public rail projection, without changing stored lifecycle data.
 export const reviewedCatalogueReleases: ReviewedRelease[] = [
+  ...storeReleases.flatMap(item => item.previous && item.full ? [{
+    slug:item.slug, date:item.full, catalogueDate:item.previous, identity:'steam_app_id' as const,
+    providerId:item.app, source:item.source,
+  }] : []),
   { slug: 'grand-theft-auto-vi', date: '2026-11-19', identity: 'rawg_id', providerId: 972995, source: 'https://www.rockstargames.com/VI/out-now' },
   { slug: 'hades-ii', date: '2025-09-25', identity: 'steam_app_id', providerId: 1145350, source: 'https://www.supergiantgames.com/blog/hades2-now-available/' },
   { slug: 'hollow-knight-silksong', date: '2025-09-04', identity: 'steam_app_id', providerId: 1030300, source: 'https://www.teamcherry.com.au/blog/hollow-knight-silksong-release-trailer' },
@@ -50,6 +55,10 @@ export const reviewedCatalogueReleases: ReviewedRelease[] = [
 type ReleaseIdentity = Pick<GameRow, 'slug' | 'rawg_id' | 'igdb_id' | 'steam_app_id' | 'release_status' | 'release_date'>;
 
 export function matchReviewedCatalogueRelease(row: ReleaseIdentity, candidates = reviewedCatalogueReleases) {
+  if (storeReleases.some(item => item.previous && item.full && item.slug === row.slug)) {
+    const patch = storeReleasePatch(row);
+    return 'release_date' in patch && patch.release_date ? candidates.find(game => game.slug === row.slug && game.date === patch.release_date) : undefined;
+  }
   if (row.release_status && !hasKnownFullRelease(row)) return undefined;
   return candidates.find(game => game.slug === row.slug && row[game.identity] === game.providerId
     && (game.date === row.release_date || Boolean(game.catalogueDate && game.catalogueDate === row.release_date)));

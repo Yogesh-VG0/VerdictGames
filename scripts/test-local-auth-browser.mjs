@@ -92,13 +92,24 @@ try {
     const dialog = page.getByRole('dialog');
     await dialog.getByLabel('Email', { exact: true }).fill(identity.email);
     await dialog.getByLabel('Password', { exact: true }).fill(identity.password);
-    await dialog.locator('button[type="submit"]').click();
-    try { await page.locator('#desktop-profile-button').waitFor(); }
+    const form = dialog.locator('form');
+    assert.ok(await form.evaluate((element, expected) =>
+      element.checkValidity() && element.querySelector('input[type="email"]')?.value === expected.email &&
+      element.querySelector('input[type="password"]')?.value === expected.password,
+      { email: identity.email, password: identity.password }), 'Login form did not retain the fixture fields');
+    await form.evaluate(element => element.addEventListener('submit', () => { element.dataset.sent = 'true'; }, { once: true }));
+    try {
+      await Promise.all([
+        page.waitForRequest(request => request.method() === 'POST' && new URL(request.url()).pathname === '/auth/v1/token'),
+        dialog.locator('button[type="submit"]').click(),
+      ]);
+      await page.locator('#desktop-profile-button').waitFor();
+    }
     catch (error) {
       const alerts = (await page.getByRole('alert').allTextContents()).map(text => text
         .replace(/[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/gi, '[fixture email]')
         .replace(/eyJ[A-Za-z0-9_.-]+/g, '[redacted token]').slice(0, 300));
-      console.error('Browser sign-in diagnostics:', JSON.stringify({ alerts, authEvents: authEvents.slice(-12), consoleClasses,
+      console.error('Browser sign-in diagnostics:', JSON.stringify({ alerts, submitted: await form.evaluateAll(forms => forms[0]?.dataset.sent === 'true'), authEvents: authEvents.slice(-12), consoleClasses,
         cookieNames: (await context.cookies()).map(cookie => cookie.name) }));
       await page.screenshot({ path: `${output}/local-auth-failure.png` });
       throw error;
@@ -161,7 +172,9 @@ try {
     }
     await page.locator('#desktop-profile-button').click();
     await page.getByRole('button', { name: 'Sign Out', exact: true }).click();
-    await page.getByRole('dialog', { name: 'Sign Out?' }).getByRole('button', { name: 'Sign Out', exact: true }).click();
+    const confirmation = page.getByRole('dialog', { name: 'Sign Out?' });
+    await confirmation.getByRole('button', { name: 'Sign Out', exact: true }).click();
+    await confirmation.waitFor({ state: 'detached' });
     await page.getByRole('button', { name: 'Sign In to Get Started' }).waitFor();
     assert.equal(await page.getByText(identity.title, { exact: true }).count(), 0, 'Private library must disappear on logout');
     assert.equal(await page.getByRole('button', { name: 'Export shown games' }).count(), 0);

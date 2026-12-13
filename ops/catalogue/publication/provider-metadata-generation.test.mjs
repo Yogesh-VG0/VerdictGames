@@ -446,3 +446,52 @@ test('a single-game update keeps a developer canary and can requalify the exact 
   assert.throws(() => revalidateMetadataCanaries(interrupted, 'Fixture Studio', before,
     { ...after, [developerDocument]: '3'.repeat(64) }, live), /original certified Worker/);
 });
+
+
+test('a signed Steam graduation repairs the original year without replacing identity or reviews', async () => {
+
+  const now = Date.parse('2026-12-14T00:00:00Z');
+  const id = '298478cc-4a3e-4892-9ff6-aeeae15dbfd7';
+  const incumbent = { ...old, id, slug:'path-of-exile-2', title:'Path of Exile 2', steam_app_id:2694490, rawg_id:391403,
+    release_date:'2024-12-06', release_status:null, tags:['Early Access'], platforms:['PC'], genres:['RPG'],
+    developer:'Fixture Studio', publisher:'Fixture Games', monetization:'Free', is_free:true, cover_image:photo, screenshots:[photo], description:summary };
+  const authoritative = { ...incumbent };
+  const fixture = sqliteFixture(incumbent, now - 20_000);
+  const { sql } = fixture;
+  sql.exec('DROP TABLE game; DROP TABLE search_source; ' + [...schema, ...searchSourceSchema].join('; '));
+  const [row] = [...catalogueRows([incumbent])];
+  sql.prepare(statements.game + ' ' + placeholders(row.game)).run(...row.game);
+  for (const facet of row.facets) sql.prepare(statements.facets + ' ' + placeholders(facet)).run(...facet);
+  const search = createSearchSource([incumbent], []);
+  sql.prepare(searchSourceInsert.source).run(...search.source[0]);
+  sql.prepare(searchSourceInsert.texts).run(...search.texts[0]);
+  const active = { generation: '4'.repeat(64), sourceControlsSha256: '5'.repeat(64), projectionSha256: '6'.repeat(64),
+    sitemapSha256: '2'.repeat(64), routingVersion: 'dpl_fixture', expiresAt: now + 86_400_000, epoch: 1 };
+  const baseline = { 'game/path-of-exile-2.html': '1'.repeat(64), 'developers/fixture-studio.html': '6'.repeat(64),
+    'sitemap-catalogue.xml': active.sitemapSha256 };
+  active.assetSha256 = migrationDigest(baseline);
+  const sourceStub = { begin: async (_, read) => read(Object.assign(async () => [authoritative], {
+    unsafe: () => ({ simple: async () => {} }),
+  })) };
+
+  const { refresh } = await findProviderMetadata({ db:fixture.d1, sql:sourceStub, active, now, state:{denied:[]}, presentationSlug:incumbent.slug });
+  assert.equal(refresh.previousYear, '2024');
+  assert.equal(refresh.patch.release_date, '2026-12-11');
+  const { plan, release } = bindMetadataAssets({ active, refresh, baseline,
+    hashes: { ...baseline, 'game/path-of-exile-2.html': '3'.repeat(64) }, state: { epoch: 1, pending: 0, denied: [] } });
+  const candidate = { active, successor: release, plan, denied: [], until: now + 60_000,
+    canaries: { changedDocuments: plan.manifest.providerMetadata.documents } };
+  await applyMetadataReceipt(fixture.d1, sourceStub, candidate, async budget => {
+    assert.equal(budget.writes, 256);
+    return { ...budget, rows: budget.writes, deadline: now + 1_000 };
+  }, () => now);
+  assert.equal((await verifyMetadataReceipt(fixture.d1, sourceStub, candidate, () => now)).applied, true);
+  const match = q => Boolean(sql.prepare('SELECT rowid FROM search_text WHERE search_text MATCH ?').get(q));
+  assert.equal(match('facets : "|y:2024|"'), false);
+  assert.equal(match('facets : "|y:2026|" AND title : "exile"'), true);
+  const rowAfter = JSON.parse(sql.prepare('SELECT detail FROM game WHERE id=?').get(id).detail);
+  assert.equal(rowAfter.review_count, incumbent.review_count);
+  assert.equal(rowAfter.score, incumbent.score);
+  assert.equal(JSON.parse(sql.prepare('SELECT evidence FROM search_source').get().evidence).release_status, 'released');
+  sql.close();
+});

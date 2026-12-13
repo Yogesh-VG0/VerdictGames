@@ -1,3 +1,4 @@
+import { movedReleases, reconcileStoreRelease } from '../utils/store-release-history.mjs';
 import { unstable_cache } from 'next/cache';
 import { getPublicSupabase } from '@/lib/supabase/public';
 import { isPublicSafeGame, isPublicSafeRawgGame } from '@/lib/utils/publicSafety';
@@ -35,7 +36,7 @@ const readUpcomingMatches = unstable_cache(async (ids:number[], includeReviewedN
     : query.in('rawg_id',ids);
   const {data,error} = await matched.abortSignal(homepageSignal(AbortSignal.timeout(1800)));
   if (error) throw error;
-  return data || [];
+  return (data || []).map(reconcileStoreRelease);
 }, ['upcoming-public-matches-v4'], {revalidate:300,tags:['public-explore']});
 // A failure throws so Next retains its last good snapshot on revalidation.
 
@@ -46,19 +47,25 @@ const readCatalogueChunk = unstable_cache(async (type: RawgListType, year: numbe
     let query = getPublicSupabase().from('games').select(columns);
     if (type === 'best-of-year') query = query.or(`release_date.gt.${day},release_status.in.(announced,coming_soon,upcoming,tba,early_access),tags.cs.{"Early Access"},tags.cs.{"early-access"},tags.cs.{"early access"}`);
     else query = query.lte('release_date', day);
-    if (type === 'popular-in-year') query = query.gte('release_date', `${year}-01-01`).lte('release_date', `${year}-12-31`);
-    if (type === 'recent') query = query.gte('release_date', since.toISOString().slice(0, 10));
+    const first = type === 'popular-in-year' ? `${year}-01-01` : type === 'recent' ? since.toISOString().slice(0,10) : '';
+    const last = type === 'popular-in-year' ? `${year}-12-31` : day;
+    if (first) {
+      const extra = movedReleases.filter(r => r.full && r.full >= first && r.full <= last).map(r => r.id);
+      query = extra.length ? query.or(`and(release_date.gte.${first},release_date.lte.${last}),id.in.(${extra.join(',')})`)
+        : query.gte('release_date',first).lte('release_date',last);
+    }
     if (type === 'genre') query = query.contains('genres', [EXPLORE_GENRES[genre]]);
     if (type === 'all-time' || type === 'popular-in-year') query = query.gte('review_count', 100);
     const { data, error } = await query.order('id').range(offset, offset + 249).abortSignal(AbortSignal.timeout(5000));
     if (error) throw error;
     const rows = (data || []) as unknown as GameRow[];
-    return { complete: rows.length < 250, rows: rows.filter(row => isPublicSafeGame(row) && isPrimaryDiscoveryGame(row)
+    return { complete: rows.length < 250, rows: rows.map(reconcileStoreRelease).filter((row: GameRow) =>
+      (!first || !!row.release_date && row.release_date >= first && row.release_date <= last) && isPublicSafeGame(row) && isPrimaryDiscoveryGame(row)
       && (type !== 'best-of-year' || !hasKnownFullRelease(row))
       && !['cancelled', 'canceled', 'delisted'].includes(row.release_status || '')
       && (!['all-time','popular-in-year','recent'].includes(type) || !hasEarlyAccessSignal(row) && !['announced','coming_soon','upcoming','tba'].includes(row.release_status || '')))
-      .map(row => ({ ...row, description: '' })), fetchedAt: new Date().toISOString() };
-}, ['explore-catalogue-chunk-v3'], { revalidate: 21600 });
+      .map((row: GameRow) => ({ ...row, description: '' })), fetchedAt: new Date().toISOString() };
+}, ['explore-catalogue-chunk-v4'], { revalidate: 21600 });
 
 async function readCataloguePool(type: RawgListType, year: number, genre: string, day: string) {
   const rows: GameRow[] = [];

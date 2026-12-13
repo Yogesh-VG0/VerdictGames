@@ -74,14 +74,14 @@ export async function applySteamObservations(sql, updates, timestamp) {
     WITH incoming AS (
       SELECT id::uuid, app_id::bigint, count::integer FROM
         (VALUES ${sql(updates.map(({ id, appId, players }) => [id, appId, players]))}) AS batch(id, app_id, count)
-    )
+    ), measured AS (
     UPDATE public.games AS g
     SET current_players = incoming.count,
         players_updated_at = ${timestamp}::timestamptz,
         momentum = CASE WHEN incoming.count > 0 THEN COALESCE((
           SELECT ROUND(LN((incoming.count::numeric + 1)) - LN((snap.player_count::numeric + 1)), 4)
           FROM public.player_snapshots AS snap
-          WHERE snap.game_id = g.id AND snap.player_count > 0
+          WHERE snap.game_id = g.id AND snap.steam_app_id = incoming.app_id AND snap.player_count > 0
             AND snap.recorded_at >= ${timestamp}::timestamptz - interval '27 hours'
             AND snap.recorded_at <= ${timestamp}::timestamptz - interval '21 hours'
           -- Compare similar times of day even when maintenance slots drift.
@@ -92,7 +92,12 @@ export async function applySteamObservations(sql, updates, timestamp) {
     WHERE g.id = incoming.id AND g.steam_app_id = incoming.app_id
       AND concat(g.slug, ':', g.steam_app_id) <> ALL(${legacySharedSteamKeys}::text[])
       AND (g.players_updated_at IS NULL OR g.players_updated_at < ${timestamp}::timestamptz)
-    RETURNING g.id, g.current_players
+    RETURNING g.id, g.current_players, g.steam_app_id, g.players_updated_at
+    ), recorded AS (
+      INSERT INTO public.player_snapshots(game_id, steam_app_id, player_count, recorded_at)
+      SELECT id, steam_app_id, current_players, players_updated_at FROM measured WHERE current_players > 0
+    )
+    SELECT id, current_players FROM measured
   `;
 }
 

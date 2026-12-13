@@ -185,8 +185,8 @@ describe('Explore catalogue regressions', () => {
     expect(timings.every(([,ms])=>Number.isFinite(ms)&&ms>=0)).toBe(true);
   });
   it('uses title cover art instead of a gameplay header for year and genre grids', async () => {
-    state.rows = [{ slug:'game', title:'Game', cover_image:'poster.jpg', header_image:'gameplay.jpg', score:90, tags:[], genres:[] }];
-    expect((await loadExplore('popular-in-year')).items[0].image).toBe('poster.jpg');
+    state.rows = [{ slug:'game', title:'Game', release_date:'2026-05-02', cover_image:'poster.jpg', header_image:'gameplay.jpg', score:90, tags:[], genres:[] }];
+    expect((await loadExplore('popular-in-year',1,20,2026)).items[0].image).toBe('poster.jpg');
   });
   it.each(['compact', 'legacy'])('reuses stored artwork without Steam HEAD calls on the %s path', async mode => {
     const rows = Array.from({ length: 16 }, (_, index) => ({

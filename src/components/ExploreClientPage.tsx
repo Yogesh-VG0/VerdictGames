@@ -120,7 +120,7 @@ export default function ExplorePage({ initialData, initialKey = '' }: { initialD
   const activeTabInfo = TABS.find((t) => t.id === activeTab);
 
   return (
-    <div className="max-w-[1400px] mx-auto px-4 sm:px-6 py-6 sm:py-8 space-y-6 overflow-x-hidden">
+    <div className="max-w-[1400px] mx-auto px-4 sm:px-6 py-6 sm:py-8 space-y-6 overflow-x-clip">
       {/* Header */}
       <div>
         <h1 className="text-2xl sm:text-3xl font-bold text-foreground flex items-center gap-3">
@@ -157,6 +157,8 @@ export default function ExplorePage({ initialData, initialKey = '' }: { initialD
         })}
       </div>
 
+      <div className="discovery-layout">
+      <aside aria-label="Explore filters" className="discovery-sidebar space-y-4">
       {/* Genre selector (only for genre tab) */}
       <AnimatePresence mode="wait">
         {activeTab === "genre" && (
@@ -166,7 +168,7 @@ export default function ExplorePage({ initialData, initialKey = '' }: { initialD
             exit={undefined}
             className="overflow-hidden"
           >
-            <div className="flex gap-2 overflow-x-auto scrollbar-hide pb-1 -mx-4 px-4 sm:mx-0 sm:px-0">
+            <div className="flex gap-2 overflow-x-auto lg:flex-wrap scrollbar-hide pb-1 -mx-4 px-4 sm:mx-0 sm:px-0">
               {GENRES.map((g) => (
                 <button
                   key={g.slug}
@@ -188,7 +190,7 @@ export default function ExplorePage({ initialData, initialKey = '' }: { initialD
       </AnimatePresence>
 
       {/* Section header */}
-      <div className="flex flex-wrap items-end gap-4 rounded-2xl border border-border bg-surface p-4">
+      <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-1">
         {activeTab === 'popular-in-year' && <div className="grid gap-2"><label htmlFor="explore-year" className="text-xs text-secondary">Release year</label><SortDropdown id="explore-year" selected={String(year)} onChange={value => updateFilters({ year: value })} options={Array.from({ length: currentYear - 1970 + 1 }, (_, index) => ({ label: String(currentYear - index), value: String(currentYear - index) }))} /></div>}
         <div className="grid gap-2"><label htmlFor="explore-platform" className="text-xs text-secondary">Platform</label><SortDropdown id="explore-platform" selected={platform} onChange={value => updateFilters({ platform: value })} options={['', ...EXPLORE_PLATFORMS].map(value => ({ label: value || 'All platforms', value }))} /></div>
         <div className="grid gap-2"><label htmlFor="explore-sort" className="text-xs text-secondary">Sort</label><SortDropdown id="explore-sort" selected={sort} onChange={value => updateFilters({ sort: value })} options={[...exploreSortOptions(activeTab)]} /></div>
@@ -200,11 +202,13 @@ export default function ExplorePage({ initialData, initialKey = '' }: { initialD
         </div>
         {params.size > 0 && <button className="h-11 px-3 text-sm text-accent underline" onClick={() => startTransition(() => { setOptimisticSearch(''); router.push('/explore', { scroll: false }); })}>Reset filters</button>}
       </div>
+      </aside>
+      <div className="min-w-0 space-y-5">
       <div className="flex items-center justify-between gap-4">
         <div className="min-w-0">
           <h2 className="text-lg font-bold text-foreground">{activeTab === 'popular-in-year' ? `Best of ${year}` : activeTabInfo?.label}</h2>
           <p className="max-w-3xl text-sm text-secondary leading-relaxed">{activeTab === 'popular-in-year'
-            ? `${yearContext}. Releases from ${year}. Choose another release year above.`
+            ? `${yearContext}. Releases from ${year}.`
             : sort === 'want-to-play' ? 'Ranked by RAWG users who marked a game as want to play. Only games with a reported positive count appear.'
             : activeTabInfo?.desc}</p>
         </div>
@@ -257,6 +261,8 @@ export default function ExplorePage({ initialData, initialKey = '' }: { initialD
 
       {query.data && !isPending && <details className="text-xs text-secondary"><summary className="cursor-pointer py-2">How these games are ranked</summary><p className="max-w-3xl leading-relaxed">{query.data.definition}</p>{query.data.fetchedAt && <p className="mt-2">Updated {new Date(query.data.fetchedAt).toLocaleDateString()}</p>}</details>}
 
+      </div>
+      </div>
       {/* Attribution */}
       <p className="text-center text-[10px] text-tertiary pt-4">
         Game data from <a href="https://rawg.io" target="_blank" rel="noreferrer" className="underline">RAWG</a>, IGDB and Steam.

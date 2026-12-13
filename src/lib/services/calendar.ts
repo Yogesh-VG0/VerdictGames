@@ -1,3 +1,4 @@
+import { movedReleases } from '../utils/store-release-history.mjs';
 import { unstable_cache } from "next/cache";
 import { GAME_CARD_COLUMNS_WITH_DESC } from "@/lib/db/columns";
 import { mapGameRow } from "@/lib/db/mappers";
@@ -96,12 +97,10 @@ async function fetchCalendarMonth(month: string, limit: number): Promise<Calenda
   const lastDay = new Date(Date.UTC(Number.parseInt(year, 10), Number.parseInt(mon, 10), 0)).getUTCDate();
   const end = `${year}-${mon}-${String(lastDay).padStart(2, "0")}`;
 
-  const query = supabase
-    .from("games")
-    .select(GAME_CARD_COLUMNS_WITH_DESC)
-    .not("release_date", "is", null)
-    .gte("release_date", start)
-    .lte("release_date", end)
+  const moved = movedReleases.filter(r => r.full?.startsWith(month)).map(r=>r.id);
+  const base = supabase.from("games").select(GAME_CARD_COLUMNS_WITH_DESC).not("release_date", "is", null);
+  const query = (moved.length ? base.or(`and(release_date.gte.${start},release_date.lte.${end}),id.in.(${moved.join(',')})`)
+    : base.gte("release_date", start).lte("release_date", end))
     .order("release_date", { ascending: true })
     .limit(limit * 2)
     .abortSignal(AbortSignal.timeout(4000));

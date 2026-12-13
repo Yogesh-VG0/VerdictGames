@@ -1,3 +1,4 @@
+import { storeReleasePatch } from './store-release-history.mjs';
 import { isLegacySharedSteamListing } from './steam-identity.mjs';
 import { isReviewedIgdbMismatch, reviewedIgdbMetadata } from './reviewed-igdb-identity.mjs';
 
@@ -88,9 +89,13 @@ export const reviewedPlatformGames = [
 
 /**
  * @param {{id?: string, slug?: string, steam_app_id?: number | null, steam_url?: string | null, rawg_id?: number | null, igdb_id?: number | null, release_date?: string | null, description?: string | null, screenshots?: string[] | null, header_image?: string | null, is_featured_manual?: boolean | null, developer?: string | null, monetization?: string | null, is_free?: boolean | null}} row
- * @returns {{developer?: string, description?: string, cover_image?: string, header_image?: string, is_free?: boolean, monetization?: 'Paid'|'Free'|'Unknown', platforms?: string[], release_date?: string, steam_app_id?: null, steam_url?: string | null, reviewed_full_release_month?: string, reviewed_identity_release_date?: string, igdb_id?: null, igdb_url?: null, igdb_rating?: null, igdb_summary?: null, screenshots?: string[], critic_score?: number | null, critic_source_count?: number, confidence?: number, score?: number, verdict_score?: number}}
+ * @returns {{developer?: string, description?: string, cover_image?: string, header_image?: string, is_free?: boolean, release_status?: string, monetization?: 'Paid'|'Free'|'Unknown', platforms?: string[], release_date?: string, steam_app_id?: null, steam_url?: string | null, reviewed_full_release_month?: string, reviewed_identity_release_date?: string, igdb_id?: null, igdb_url?: null, igdb_rating?: null, igdb_summary?: null, screenshots?: string[], critic_score?: number | null, critic_source_count?: number, confidence?: number, score?: number, verdict_score?: number}}
  */
 export function reviewedGameMetadata(row) {
+  return { ...reviewedFields(row), ...storeReleasePatch(row) };
+}
+
+function reviewedFields(row) {
   if (row.monetization === 'Free' && row.is_free === false && reviewedDelistedOffers.some(
     offer => offer.id === row.id && offer.slug === row.slug && offer.app === row.steam_app_id
   )) return { ...reviewedIgdbMetadata(row), monetization: 'Unknown' };

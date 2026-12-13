@@ -1,3 +1,4 @@
+import { storeReleases } from './store-release-history.mjs';
 import type { ReleaseTiming } from './release-timing';
 
 // Preserve the previously reviewed publisher windows when provider precision is absent.
@@ -20,6 +21,8 @@ export function getReviewedStoreLaunch(rawgId?: number | null, observedDate?: st
 }
 
 export function reviewedOriginalEarlyAccessDay(slug: string, steamAppId?: number | null, fullDay?: string | null) {
+  const record = storeReleases.find(item => item.slug === slug && item.app === steamAppId && item.full === fullDay);
+  if (record?.early && record.full) return record.early;
   // https://www.valheimgame.com/news/valheim-1-0-has-arrived-/
   if (slug === 'valheim' && steamAppId === 892970 && fullDay === '2026-09-09') return '2021-02-02';
 }

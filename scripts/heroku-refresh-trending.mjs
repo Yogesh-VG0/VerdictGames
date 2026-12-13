@@ -254,33 +254,7 @@ if (PLAYERS_ONLY) {
     metadata: runMetadata,
   });
 } else {
-// ── Step 2b: Compute momentum + snapshot player counts ──
-console.log("\n📸 Step 2b: Computing momentum + snapshotting player counts...");
 try {
-  const gamesWithPlayers = EDGE_PLAYER_WRITER ? [] : applied === null ? await sql`
-    SELECT id, current_players FROM games
-    WHERE players_updated_at = ${now} AND current_players IS NOT NULL AND current_players > 0
-  ` : applied.filter(game => game.current_players > 0);
-
-  if (gamesWithPlayers.length > 0) {
-    // Snapshot the measured count after momentum has used the prior observation.
-    const [recentSnap] = await sql`
-      SELECT id FROM player_snapshots
-      WHERE recorded_at > NOW() - INTERVAL '5 minutes'
-      LIMIT 1
-    `;
-    if (!recentSnap) {
-      for (let i = 0; i < gamesWithPlayers.length; i += 100) {
-        const batch = gamesWithPlayers.slice(i, i + 100);
-        const values = batch.map(g => ({ game_id: g.id, player_count: g.current_players, recorded_at: now }));
-        await sql`INSERT INTO player_snapshots ${sql(values)}`;
-      }
-      console.log(`  📸 Snapshotted ${gamesWithPlayers.length} player counts`);
-    } else {
-      console.log("  ⏭️ Snapshot insert skipped (duplicate protection)");
-    }
-  }
-
   // Keep the source history recoverable until the catalogue handoff is complete.
   if (!EDGE_PLAYER_WRITER && process.env.CATALOGUE_SCOPED_PUBLICATION_HOLD !== "true") {
     const deleted = await sql`

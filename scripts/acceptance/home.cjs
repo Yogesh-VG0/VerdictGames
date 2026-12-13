@@ -47,46 +47,9 @@ async function run(engine) {
     }
     await hero.locator('[aria-roledescription=slide][aria-label="1 of 13"]').waitFor();
     log({ section: 'hero wrap', pass: true });
-    const summary = p.getByText('View ranking table', { exact: true });
-    await summary.click();
-    const rows = () =>
-      p.locator('main details tbody tr').evaluateAll((items) =>
-        items.map((tr) => ({
-          rank: Number(tr.cells[0].innerText),
-          slug: tr.querySelector('a').pathname,
-          score: Number(tr.cells[2].innerText),
-          reviews: Number(tr.cells[3].innerText.replaceAll(',', '')),
-        })),
-      );
-    const initial = await rows();
-    for (const width of [320, 360, 390, 430, 768, 1024, 1280, 1440, 1920]) {
-      await p.setViewportSize({ width, height: 900 });
-      for (const minimum of [0, 100, 1000, 10000]) {
-        await p.getByLabel('Minimum reviews', { exact: true }).selectOption(String(minimum));
-        for (const sort of ['rank', 'reviews', 'score']) {
-          await p.getByLabel('Sort this collection').selectOption(sort);
-          const expected = initial
-            .filter((row) => row.reviews >= minimum)
-            .sort((a, b) => (sort === 'rank' ? a.rank - b.rank : b[sort] - a[sort] || a.rank - b.rank));
-          const actual = await rows();
-          const overflow = await p.evaluate(() => document.documentElement.scrollWidth > innerWidth);
-          const pass = initial.length > 0 && !overflow && JSON.stringify(actual) === JSON.stringify(expected);
-          log({
-            section: 'collection table',
-            width,
-            sort,
-            minimum,
-            expected: expected.map((x) => x.rank),
-            actual: actual.map((x) => x.rank),
-            overflow,
-            pass,
-          });
-          if (!pass) process.exitCode = 1;
-        }
-      }
-    }
-    await p.getByLabel('Minimum reviews', { exact: true }).selectOption('0');
-    await summary.click();
+    const removed = await p.locator('main [aria-label="Discovery collections"],main [aria-label="Top rated by platform"],main table,main [name="minReviews"]').count();
+    log({section:'artwork collections', removed, pass:removed===0});
+    if (removed) process.exitCode=1;
     for (const label of ['initial', 'Deals', 'Free to Play', 'New Releases']) {
       if (label !== 'initial') {
         await p.getByRole('button', { name: label, exact: true }).first().click();

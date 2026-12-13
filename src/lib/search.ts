@@ -454,7 +454,7 @@ export function getSearchSeoCopy(state: SearchPageState): { title: string; descr
     }
     case "top-rated":
       return {
-        title: `Top Rated Games${pageSuffix}`,
+        title: `Verdict Picks${pageSuffix}`,
         description: TOP_RATED_DESCRIPTION,
       };
     case "newest":

@@ -15,6 +15,7 @@ import { normalizeTitle, slugify } from "@/lib/utils/slugify";
 import { isFutureDate } from "@/lib/utils";
 import {searchGenrePredicate} from '@/lib/utils/searchGenre';
 import { hasUnavailableStatus } from "@/lib/utils/release-status";
+import { movedReleases } from '@/lib/utils/store-release-history.mjs';
 import { reviewedCatalogueReleases, reviewedPendingCatalogueReleases } from './reviewed-catalogue-releases';
 import { applyPublishedIgdb, applyPublishedSteamCover, readEdgePreparedBrowse, usesEdgePreparedBrowse,
   type PublishedBrowseIdentity } from './edge-prepared-browse';
@@ -159,7 +160,13 @@ function createSearchQueryFactory(state: SearchGamesState, filterOnly = false) {
     }
 
     if (year && !(ids && chartFor(sort))) {
-      query = query.gte("release_date", `${year}-01-01`).lte("release_date", `${year}-12-31`);
+      const incoming = movedReleases.filter(item => item.full?.startsWith(String(year)));
+      const outgoing = movedReleases.filter(item => item.previous?.startsWith(String(year)));
+      const original = (item: typeof movedReleases[number]) =>
+        `and(id.eq.${item.id},slug.eq.${item.slug},steam_app_id.eq.${item.app},rawg_id.eq.${item.rawg},release_date.eq.${item.previous},or(release_status.is.null,release_status.in.(early_access,early-access,released)))`;
+      if (incoming.length) query = query.or([`and(release_date.gte.${year}-01-01,release_date.lte.${year}-12-31)`, ...incoming.map(original)].join(','));
+      else query = query.gte("release_date", `${year}-01-01`).lte("release_date", `${year}-12-31`);
+      for (const item of outgoing) query = query.or(`id.neq.${item.id},slug.neq.${item.slug},steam_app_id.is.null,steam_app_id.neq.${item.app},rawg_id.is.null,rawg_id.neq.${item.rawg},release_date.neq.${item.previous},release_status.not.in.(early_access,early-access,released)`);
     }
 
     if (monetization && monetization !== "All") {

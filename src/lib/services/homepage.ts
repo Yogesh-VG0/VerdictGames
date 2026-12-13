@@ -1,3 +1,4 @@
+import { movedReleases } from '../utils/store-release-history.mjs';
 import { createHomepageSlots } from '@/lib/services/homepage-slots';
 import { withdrawnCatalogueFallback } from '@/lib/catalogue-withdrawal-fallback';
 import { PLAYER_ACTIVITY_FRESH_MS, getFreshPlayerSignals, hasBrowseTrendingSignal, isPremiumTrendingCandidate } from '@/lib/utils/trending';
@@ -850,7 +851,7 @@ export async function fetchNewReleases(limit = 20): Promise<Game[]> {
   const now = Date.now();
   const { today, cutoff, reviewed } = homepageReleaseWindow(now);
   const earliestStoredDate = reviewed.reduce((earliest, game) =>
-    game.catalogueDate && game.catalogueDate < earliest ? game.catalogueDate : earliest, cutoff);
+    game.catalogueDate && game.catalogueDate.slice(0,4) === game.date.slice(0,4) && game.catalogueDate < earliest ? game.catalogueDate : earliest, cutoff);
   const eligible = ['release_status.in.(released,"full release",full_release,full-release)'];
   if (reviewed.length) eligible.push(`slug.in.(${reviewed.map(game => game.slug).join(',')})`);
 
@@ -869,7 +870,13 @@ export async function fetchNewReleases(limit = 20): Promise<Game[]> {
 
   if (error) throw error;
 
-  return selectHomepageNewReleases(data ?? [], now).map(mapGameRow).filter(game => game.verdictLabel !== 'COMING SOON').slice(0, limit);
+  // Old Early Access dates fall below the ordered query limit, even with a wider cutoff.
+  const moved = movedReleases.filter(r => r.full && r.full >= cutoff && r.full <= today).map(r => r.id);
+  const extra = moved.length ? await supabase.from('games').select(GAME_CARD_COLUMNS_WITH_DESC + ",igdb_id,rawg_id")
+    .in('id', moved).limit(moved.length) : null;
+  if (extra?.error) throw extra.error;
+  const combined = new Map([...(data ?? []), ...((extra?.data ?? []) as unknown as GameRow[])].map(row => [row.id,row]));
+  return selectHomepageNewReleases([...combined.values()], now).map(mapGameRow).filter(game => game.verdictLabel !== 'COMING SOON').slice(0, limit);
 }
 
 /* ═══════════════════════════════════════════════════

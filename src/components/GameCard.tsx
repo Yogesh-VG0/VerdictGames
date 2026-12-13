@@ -35,6 +35,7 @@ function isUnreleased(game: RenderedGameCard): boolean {
   return game.isProvisional || game.verdictLabel === "COMING SOON";
 }
 
+const compactPlayers = new Intl.NumberFormat("en", { notation: "compact", maximumFractionDigits: 1 });
 const momentumDateFormat = new Intl.DateTimeFormat("en", { month: "short", day: "numeric", timeZone: "UTC" });
 
 function TrendingEvidence({ game }: { game: RenderedGameCard }) {
@@ -301,31 +302,29 @@ export default function GameCard({
             </div>
           )}
 
-          {game.trendingReason && (
-            <div className="absolute bottom-2.5 right-2.5 z-[1]">
-              <TrendingEvidence game={game} />
-            </div>
-          )}
         </div>
 
-        <div className="p-3.5 space-y-2">
-          <h3 className="min-h-10 break-words text-sm font-semibold leading-5 text-foreground line-clamp-2 group-hover:text-accent transition-colors">
+        <div className="p-3 sm:p-3.5 space-y-1.5">
+          <h3 className="break-words text-sm font-semibold leading-5 text-foreground line-clamp-2 group-hover:text-accent transition-colors">
             {game.title}
           </h3>
 
-          <div className="min-h-[20px]">
-            {(hasRealScore(game) || game.verdictLabel === 'NOT YET RATED') && <VerdictBadge label={game.verdictLabel} size="sm" />}
-            {hasRealScore(game) && game.confidence != null && game.confidence < 0.3 && <p className="text-[10px] text-tertiary mt-1">Limited rating evidence</p>}
-          </div>
-
-          <div className="flex items-center gap-1 text-[10px] text-tertiary font-medium min-h-[16px]">
+          {game.verdictLabel === 'NOT YET RATED' && <VerdictBadge label={game.verdictLabel} size="sm" />}
+          {hasRealScore(game) && game.confidence != null && game.confidence < 0.3 && <p className="text-xs text-secondary">Limited rating evidence</p>}
+          {['Popular Now', 'Trending Up', 'Past Momentum'].includes(game.trendingReason ?? '') &&
+            (game.currentPlayers ?? 0) > 0 && Number.isFinite(Date.parse(game.playersUpdatedAt ?? '')) ? (
+            <div className="text-xs leading-4 text-secondary tabular-nums">
+              <p className="font-medium text-foreground">{compactPlayers.format(game.currentPlayers!)} Steam players</p>
+              <span>{game.trendingReason} · <SteamObservationTime observedAt={game.playersUpdatedAt} /></span>
+            </div>
+          ) : <div className="flex flex-wrap items-center gap-1 text-xs text-secondary font-medium min-h-[16px]">
             {game.releaseStatus === 'early-access' && !isUnreleased(game) ? <span className="font-semibold text-accent">Early Access</span> : game.genres.length > 0 ? game.genres.slice(0, 2).map((g, i) => (
               <span key={g}>
                 {i > 0 && <span className="mx-0.5 opacity-40">&middot;</span>}
                 {g}
               </span>
             )) : <span className="opacity-0">—</span>}
-          </div>
+          </div>}
         </div>
       </article>
     </CatalogueCardDestination>

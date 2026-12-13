@@ -821,6 +821,30 @@ input[type="range"]::-moz-range-thumb:hover {
 }
 
 /* Shared native selects retain the platform's keyboard and menu behavior. */
+.discovery-layout {
+  display: grid;
+  gap: 1.25rem;
+  grid-template-columns: minmax(0, 1fr);
+  align-items: start;
+}
+.discovery-sidebar { min-width: 0; }
+.discovery-sidebar .vg-select { width: 100%; min-width: 0; }
+@media (min-width: 64rem) {
+  .discovery-layout { grid-template-columns: clamp(15rem, 21vw, 18rem) minmax(0, 1fr); gap: 2rem; }
+  .discovery-sidebar {
+    position: sticky;
+    top: 5rem;
+    max-height: calc(100dvh - 6rem);
+    overflow-y: auto;
+    scrollbar-width: thin;
+    padding: 1.125rem;
+    background: var(--vg-surface);
+    border: 1px solid var(--vg-border);
+    border-radius: 1rem;
+  }
+  .discovery-sidebar [role="radiogroup"] button { padding-inline: .625rem; border-radius: .5rem; }
+  .discovery-sidebar label { font-size: .8125rem; letter-spacing: normal; text-transform: none; color: var(--vg-text); }
+}
 .vg-select {
   appearance: none;
   display: block;

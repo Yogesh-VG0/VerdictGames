@@ -96,22 +96,11 @@ try {
         assert.equal(data.overflow, false, `${name}/${theme}/${width}: horizontal overflow`);
         assert.ok(data.headerRight <= width + 1, `${name}/${theme}/${width}: header controls offscreen`);
         if (name === 'home' && width === 390) {
-          const rankings = page.getByRole('navigation', { name: 'Top rated by platform' });
-          const shortcuts = await rankings.getByRole('link').evaluateAll(links => links.map(link => {
-            const url = new URL(link.href);
-            return [url.pathname, url.searchParams.get('sort'), url.searchParams.get('platform')];
-          }));
-          assert.deepEqual(shortcuts, ['PC', 'PlayStation 5', 'Xbox Series X|S', 'Nintendo Switch']
-            .map(platform => ['/search', 'top-rated', platform]), 'Homepage uses the existing platform ranking filters');
-          const rankingSummary = page.getByText('View ranking table', { exact: true });
-          await rankingSummary.click();
-          const rankingTable = page.getByRole('table', { name: 'Top Rated homepage collection' });
-          assert.ok(await rankingTable.locator('tbody tr').count());
-          await page.getByLabel('Minimum reviews', { exact: true }).selectOption('10000');
-          const shownCounts = await rankingTable.locator('tbody tr td:last-child').allTextContents();
-          assert.ok(shownCounts.every(value => Number(value.replaceAll(',', '')) >= 10000));
-          assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false);
-          await rankingSummary.click();
+          assert.equal(await page.getByText('View ranking table', {exact:true}).count(), 0);
+          assert.equal(await page.locator('main [aria-label="Discovery collections"],main [aria-label="Top rated by platform"]').count(), 0);
+          const picks = page.locator('main section').filter({has:page.getByRole('heading',{name:'Verdict Picks'})});
+          assert.ok(await picks.locator('a[href^="/game/"]').count());
+          assert.ok(await picks.locator('a[href="/search?sort=top-rated"]').count());
           const heading = page.locator('[data-slot="gradient-text"] > span').first();
           await heading.scrollIntoViewIfNeeded();
           await page.waitForTimeout(350);

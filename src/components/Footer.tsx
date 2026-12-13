@@ -22,7 +22,7 @@ export default function Footer() {
               <ul className="space-y-2 text-sm text-tertiary">
                 <li><Link href="/search?sort=trending" prefetch={false} className="hover:text-accent transition-colors">Trending</Link></li>
                 <li><Link href="/search?sort=newest" prefetch={false} className="hover:text-accent transition-colors">New Releases</Link></li>
-                <li><Link href="/search?sort=top-rated" prefetch={false} className="hover:text-accent transition-colors">Top Rated</Link></li>
+                <li><Link href="/search?sort=top-rated" prefetch={false} className="hover:text-accent transition-colors">Verdict Picks</Link></li>
                 <li><Link href={SHARED_NAV_DESTINATIONS.deals} prefetch={false} className="hover:text-accent transition-colors">{SHARED_NAV_LABELS.deals}</Link></li>
                 <li><Link href={SHARED_NAV_DESTINATIONS.freeToPlay} prefetch={false} className="hover:text-accent transition-colors">{SHARED_NAV_LABELS.freeToPlay}</Link></li>
                 <li><Link href="/calendar" prefetch={false} className="hover:text-accent transition-colors">Upcoming</Link></li>
@@ -54,7 +54,7 @@ export default function Footer() {
           </div>
           <div className="mt-8 pt-6 border-t border-border flex flex-col sm:flex-row items-center justify-between gap-4">
             <p className="text-[11px] text-tertiary">
-              &copy; {new Date().getFullYear()} verdict.games &mdash; Data from <a href="https://rawg.io" className="underline hover:text-foreground">RAWG</a>, <a href="https://store.steampowered.com" className="underline hover:text-foreground">Steam</a>, <a href="https://www.igdb.com" className="underline hover:text-foreground">IGDB</a>, CheapShark, Wikipedia, HLTB &amp; GX Corner.
+              &copy; {new Date().getFullYear()} verdict.games &mdash; Data from <a href="https://rawg.io" className="underline hover:text-foreground">RAWG</a>, <a href="https://store.steampowered.com" className="underline hover:text-foreground">Steam</a>, <a href="https://www.igdb.com" className="underline hover:text-foreground">IGDB</a>, CheapShark, Wikipedia &amp; GX Corner.
             </p>
             <p className="text-[10px] text-tertiary">
               All game titles, trademarks, and copyrights belong to their respective owners.
