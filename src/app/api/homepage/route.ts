@@ -41,7 +41,7 @@ export async function GET() {
       endSerialization();
       return new NextResponse(body, {
         headers: {
-          ...(degraded ? PRIVATE_RESPONSE_HEADERS : { 'Cache-Control': homepageApiCacheControl(expiresAt, now) }),
+          ...(degraded || data.hero.length ? PRIVATE_RESPONSE_HEADERS : { 'Cache-Control': homepageApiCacheControl(expiresAt, now) }),
           'Content-Type': 'application/json',
           'Server-Timing': [serverTiming(), `response_bytes;desc="${bytes}"`].join(', '),
         },

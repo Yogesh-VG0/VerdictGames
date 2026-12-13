@@ -1,6 +1,14 @@
 import type { MonetizationType, Platform, SearchFilters, SortOption } from "@/lib/types";
+import { SEARCH_GENRE_OPTIONS } from "@/lib/utils/search-genres.mjs";
+export { SEARCH_GENRE_OPTIONS };
 
 export type SearchBrowseTab = "games" | "deals" | "free";
+export const MINIMUM_REVIEW_COUNTS = ['100', '1000', '10000'] as const;
+export const DISCOVERY_MODES = [
+  { key: 'co-op', label: 'Co-op' },
+  { key: 'multiplayer', label: 'Multiplayer' },
+] as const;
+export const DISCOVERY_CURSOR = /^[a-f0-9]{64}\.[1-9]\d{0,15}$/;
 export const ACTIVITY_MODES = [
   { key: 'popular', label: 'Popular Now', description: 'Steam player counts observed in the past 24 hours.' },
   { key: 'rising', label: 'Trending Up', description: 'Qualifying Steam player growth observed in the past 24 hours.' },
@@ -12,14 +20,6 @@ export type ActivityMode = typeof ACTIVITY_MODES[number]['key'];
 export const SITE_SEARCH_EVENT = 'verdict:site-search';
 export const BROWSE_QUERY_EVENT = 'verdict:browse-query';
 
-export const SEARCH_GENRE_OPTIONS = [
-  "Action", "Action RPG", "Adventure", "Battle Royale", "Card Game",
-  "Detective", "Endless Runner", "Horror", "Indie", "Metroidvania",
-  "MMORPG", "Open World", "Party", "Platformer", "Puzzle",
-  "Roguelike", "RPG", "Sandbox", "Shooter", "Simulation",
-  "Social Deduction", "Strategy", "Survival", "Turn-Based Strategy",
-] as const;
-
 export interface SearchGamesState {
   query: string;
   platform: Platform | "All";
@@ -28,6 +28,10 @@ export interface SearchGamesState {
   monetization: MonetizationType | "All";
   sort: SortOption;
   activity?: ActivityMode;
+  minReviews?: string;
+  mode?: string;
+  after?: string;
+  discoveryError?: string;
   page: number;
 }
 
@@ -46,7 +50,7 @@ type SearchParamSource =
   | undefined;
 
 const VALID_BROWSE_TABS = new Set<SearchBrowseTab>(["games", "deals", "free"]);
-const VALID_SORTS = new Set<SortOption>(["relevance", "newest", "upcoming", "recently-added", "top-rated", "trending"]);
+const VALID_SORTS = new Set<SortOption>(["relevance", "newest", "upcoming", "recently-added", "top-rated", "trending", "catalogue-rank"]);
 const VALID_PLATFORMS = new Set<Platform | "All">([
   "All",
   "PC",
@@ -153,13 +157,13 @@ function normalizeSort(value: string | null | undefined): SortOption {
   return VALID_SORTS.has((value ?? "") as SortOption) ? (value as SortOption) : "relevance";
 }
 
-function normalizePage(value: number | string | null | undefined): number {
+function normalizePage(value: number | string | null | undefined, max = 100): number {
   const candidate = typeof value === "number" ? value : /^\d+$/.test(value ?? "") ? Number(value) : 1;
   if (!Number.isSafeInteger(candidate) || candidate < 1) {
     return 1;
   }
 
-  return Math.min(candidate, 100);
+  return Math.min(candidate, max);
 }
 
 function normalizeYear(value: string | null | undefined): string {
@@ -210,6 +214,9 @@ function appendGamesParams(params: URLSearchParams, games: SearchGamesState) {
     params.set("sort", games.sort);
   }
   if (games.sort === 'trending' && games.activity && games.activity !== 'rising') params.set('activity', games.activity);
+  if (games.minReviews !== undefined) params.set('minReviews', games.minReviews);
+  if (games.mode !== undefined) params.set('mode', games.mode);
+  if (games.after !== undefined) params.set('after', games.after);
 
   if (games.page > 1) {
     params.set("page", String(games.page));
@@ -225,8 +232,12 @@ export function normalizeSearchGamesState(input: {
   sort?: string | null;
   activity?: string | null;
   page?: number | string | null;
+  minReviews?: string;
+  mode?: string;
+  after?: string;
 }): SearchGamesState {
-  const sort = normalizeSort(input.sort);
+  const sort = normalizeSort(input.sort ??
+    (input.minReviews !== undefined || input.mode !== undefined ? 'catalogue-rank' : undefined));
   const activity = ACTIVITY_MODES.find(mode => mode.key === input.activity)?.key;
   return {
     query: sanitizeSearchQuery(input.query),
@@ -236,12 +247,15 @@ export function normalizeSearchGamesState(input: {
     monetization: normalizeMonetization(input.monetization),
     sort,
     ...(sort === 'trending' && activity && activity !== 'rising' && { activity }),
-    page: normalizePage(input.page),
+    ...(input.minReviews !== undefined && { minReviews: input.minReviews }),
+    ...(input.mode !== undefined && { mode: input.mode }),
+    ...(input.after !== undefined && { after: input.after }),
+    page: normalizePage(input.page, sort === 'catalogue-rank' ? 10_000 : 100),
   };
 }
 
 export function parseSearchPageState(source: SearchParamSource): SearchPageState {
-  return {
+  const state = {
     browseTab: normalizeBrowseTab(readParam(source, "tab")),
     games: normalizeSearchGamesState({
       query: readParam(source, "q"),
@@ -252,8 +266,42 @@ export function parseSearchPageState(source: SearchParamSource): SearchPageState
       sort: readParam(source, "sort"),
       activity: readParam(source, "activity"),
       page: readParam(source, "page"),
+      minReviews: readParam(source, "minReviews"),
+      mode: readParam(source, "mode"),
+      after: readParam(source, "after"),
     }),
   };
+  if (hasDiscoveryScope(state.games)) {
+    const keys = ['minReviews', 'mode', 'after', 'q', 'platform', 'genre', 'year', 'monetization', 'sort', 'activity', 'page', 'tab'];
+    const duplicate = keys.some(key => source instanceof URLSearchParams ? source.getAll(key).length > 1
+      : isSearchParamRecord(source) && Array.isArray(source[key]) && source[key].length > 1);
+    const invalid = Object.entries({ platform: state.games.platform, genre: state.games.genre, year: state.games.year,
+      monetization: state.games.monetization, sort: state.games.sort, page: String(state.games.page) })
+      .some(([key, value]) => { const raw = readParam(source, key); return raw !== undefined && raw !== value; });
+    const tab = readParam(source, 'tab');
+    state.games.discoveryError = duplicate || invalid || (tab !== undefined && tab !== 'games') || readParam(source, 'activity') !== undefined ||
+      Boolean(readParam(source, 'q')?.trim())
+      ? 'The Browse link includes an unsupported filter or value.'
+      : discoveryScopeError(state.games);
+    state.browseTab = 'games';
+  }
+  return state;
+}
+
+export function hasDiscoveryScope(state: SearchGamesState) {
+  return state.minReviews !== undefined || state.mode !== undefined || state.after !== undefined || state.sort === 'catalogue-rank';
+}
+
+export function discoveryScopeError(state: SearchGamesState): string | undefined {
+  if (!hasDiscoveryScope(state)) return;
+  if (state.minReviews !== undefined && !MINIMUM_REVIEW_COUNTS.some(value => value === state.minReviews) ||
+    state.mode !== undefined && !DISCOVERY_MODES.some(({ key }) => key === state.mode) ||
+    state.minReviews === undefined && state.mode === undefined ||
+    (state.after !== undefined && (!DISCOVERY_CURSOR.test(state.after) || !Number.isSafeInteger(Number(state.after.split('.')[1])))) ||
+    Boolean(state.after) !== (state.page > 1)) return 'The Browse link includes an invalid review, mode or page filter.';
+  if (state.query || state.sort !== 'catalogue-rank' || state.platform === 'Android' || state.platform === 'iOS') {
+    return 'Review and game mode filters work with Catalogue Rank, an empty search box and supported desktop or console platforms.';
+  }
 }
 
 export function searchGamesStateToFilters(state: SearchGamesState): SearchFilters {
@@ -265,6 +313,9 @@ export function searchGamesStateToFilters(state: SearchGamesState): SearchFilter
     monetization: state.monetization,
     sort: state.sort,
     ...(state.activity && { activity: state.activity }),
+    ...(state.minReviews !== undefined && { minReviews: state.minReviews }),
+    ...(state.mode !== undefined && { mode: state.mode }),
+    ...(state.after !== undefined && { after: state.after }),
     page: state.page,
   };
 }
@@ -299,6 +350,9 @@ export function buildSearchApiPath(filters: SearchFilters): string {
       sort: filters.sort ?? null,
       activity: filters.activity ?? null,
       page: filters.page ?? null,
+      minReviews: filters.minReviews,
+      mode: filters.mode,
+      after: filters.after,
     })
   );
 
@@ -310,6 +364,7 @@ export function isIndexableSearchState(state: SearchPageState): boolean {
   return state.browseTab === "games"
     && state.games.page === 1
     && !state.games.query
+    && !hasDiscoveryScope(state.games)
     && state.games.platform === "All"
     && !state.games.genre
     && !state.games.year

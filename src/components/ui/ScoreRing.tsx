@@ -1,6 +1,3 @@
-"use client";
-
-import { motion, useReducedMotion } from "framer-motion";
 import { scoreColorVar, cn } from "@/lib/utils";
 
 interface ScoreRingProps {
@@ -16,7 +13,6 @@ export default function ScoreRing({
   strokeWidth = 4,
   className,
 }: ScoreRingProps) {
-  const reducedMotion = useReducedMotion();
   const radius = (size - strokeWidth) / 2;
   const circumference = 2 * Math.PI * radius;
   const offset = circumference - (score / 100) * circumference;
@@ -24,7 +20,7 @@ export default function ScoreRing({
 
   return (
     <div className={cn("relative", className)} style={{ width: size, height: size }}>
-      <svg width={size} height={size} className="-rotate-90">
+      <svg width={size} height={size} className="-rotate-90" aria-hidden="true">
         {/* Background track */}
         <circle
           cx={size / 2}
@@ -35,7 +31,7 @@ export default function ScoreRing({
           strokeWidth={strokeWidth}
         />
         {/* Score arc */}
-        <motion.circle
+        <circle
           cx={size / 2}
           cy={size / 2}
           r={radius}
@@ -44,11 +40,7 @@ export default function ScoreRing({
           strokeWidth={strokeWidth}
           strokeLinecap="round"
           strokeDasharray={circumference}
-          initial={reducedMotion ? false : { strokeDashoffset: circumference }}
-          animate={{
-            strokeDashoffset: offset,
-          }}
-          transition={{ duration: reducedMotion ? 0 : 0.4, ease: [0.23, 1, 0.32, 1] }}
+          strokeDashoffset={offset}
         />
       </svg>
       {/* Score label */}

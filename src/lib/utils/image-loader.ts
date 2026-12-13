@@ -30,6 +30,16 @@ export function providerImageLoader({ src, width }: ImageLoaderProps): string {
   return url.toString();
 }
 
+export function heroThumbnailLoader(props: ImageLoaderProps): string {
+  if (!supportsProviderImageLoader(props.src)) return props.src;
+  const url = new URL(props.src);
+  if (url.hostname !== 'images.igdb.com') return providerImageLoader(props);
+  const base = url.pathname.includes('/t_cover_') ? 'cover_small' : 'thumb';
+  const size = props.width <= 96 ? base : `${base}_2x`;
+  url.pathname = url.pathname.replace(/\/t_[a-z0-9_]+\//i, `/t_${size}/`).replace(/\.(jpg|png|webp)$/i, '.webp');
+  return url.href;
+}
+
 // Fit retains the original landscape composition for the CSS focal crop.
 export function igdbHeroImageLoader({ src, width }: ImageLoaderProps): string {
   const url = new URL(src);

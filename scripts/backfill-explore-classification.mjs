@@ -20,7 +20,9 @@ if(hosted){
  assert.equal(address.hostname,'db.vjzsvnaswronkctazarn.supabase.co','Hosted execution is restricted to the approved project');
  assert.equal(address.pathname,'/postgres');
 }else{
- const state=JSON.parse(execFileSync(process.platform==='win32'?'supabase.exe':'supabase',['status','-o','json'],{encoding:'utf8',stdio:['ignore','pipe','pipe']}));
+ const workdir=process.env.VERDICT_TEST_SUPABASE_WORKDIR;
+ const state=JSON.parse(execFileSync(process.platform==='win32'?'supabase.exe':'supabase',
+  ['status','-o','json',...(workdir?['--workdir',path.resolve(workdir)]:[])],{encoding:'utf8',stdio:['ignore','pipe','pipe']}));
  address=new URL(state.DB_URL);assert.equal(address.hostname,'127.0.0.1');
  const database=argument('--database');
  if(database){assert.match(database,/^(verdict_perf_[0-9]{8}|verdict_replay_[a-f0-9]{12})$/);address.pathname='/'+database;}

@@ -96,6 +96,16 @@ export default function HomepageClientSections({
               subtitle={discoverTab === 'new' ? 'Released in the last 90 days' : 'Find your next obsession'}
               gradient="linear-gradient(90deg, #06b6d4 0%, #3b82f6 25%, #8b5cf6 50%, #3b82f6 75%, #06b6d4 100%)"
             />
+            <nav aria-label="Discovery collections" className="mb-4 flex flex-wrap gap-x-4 gap-y-2 text-sm font-medium">
+              {[
+                ["Explore games", "/explore"],
+                ["Hidden indie gems", "/lists/hidden-indie-gems"],
+                ["Co-op games", "/lists/best-co-op-games"],
+                ["Multiplayer games", "/lists/best-multiplayer-experiences"],
+              ].map(([label, href]) => (
+                <a key={href} href={href} className="text-accent underline-offset-4 hover:underline focus-visible:outline-2 focus-visible:outline-accent">{label}</a>
+              ))}
+            </nav>
             <div className="flex items-center gap-2.5 mb-8 overflow-x-auto no-scrollbar pb-1">
               {DISCOVER_TABS.map((tab) => (
                 <button

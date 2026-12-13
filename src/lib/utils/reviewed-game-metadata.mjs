@@ -20,6 +20,10 @@ export const valheimDeveloper = Object.freeze({
   id: '1c43ab96-9e09-494d-86d8-50376b90d906', slug: 'iron-gate-studio', legacySlug: 'dvoid',
   oldName: 'Dvoid', name: 'Iron Gate Studio',
 });
+export const aWayOutDeveloper = Object.freeze({
+  id: 'da6747a1-9066-4368-bc54-12e7363b14a3', slug: 'hazelight',
+  name: 'Hazelight Studios', catalogueName: 'Hazelight', app: 1222700,
+});
 
 // Steam 566050 is a strategy collection while IGDB 370810 is a visual novel.
 // Steam 421650 is QC Games' Breach while IGDB 251831 is the 2023 title.
@@ -80,6 +84,9 @@ export const reviewedPlatformGames = [
 export function reviewedGameMetadata(row) {
   const reviewedIgdb = reviewedIgdbMetadata(row);
   if (Object.keys(reviewedIgdb).length) return reviewedIgdb;
+  // https://store.steampowered.com/app/1222700/A_Way_Out/?l=english
+  if (row.id === aWayOutDeveloper.id && row.slug === 'a-way-out' && row.steam_app_id === aWayOutDeveloper.app &&
+      row.developer === 'Electronic Arts') return { developer: aWayOutDeveloper.name };
   const platformEvidence = reviewedPlatformGames.find(game => row.id === game.id && row.slug === game.slug && row.steam_app_id === game.app);
   const sharedSteamListing = isLegacySharedSteamListing(row.slug, row.steam_app_id);
   if (platformEvidence && !sharedSteamListing) return { platforms: platformEvidence.platforms };

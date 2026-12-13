@@ -3,6 +3,7 @@
 import assert from 'node:assert/strict';
 import { randomBytes, randomUUID } from 'node:crypto';
 import { mkdirSync } from 'node:fs';
+import { readFile } from 'node:fs/promises';
 import { pathToFileURL } from 'node:url';
 import { createClient } from '@supabase/supabase-js';
 
@@ -37,6 +38,13 @@ try {
     games.push(game.data.id);
     assert.ifError((await admin.from('user_games').insert({ user_id: identity.profileId, game_id: game.data.id,
       status: 'playing', notes: `Local private ${label}` })).error);
+    const backlog = await admin.from('games').insert({
+      slug: `browser-fixture-${run}-backlog-${label.toLowerCase()}`, title: `Separate Backlog ${label}`,
+      cover_image: '/icon.png', platforms: ['PC'], genres: ['Adventure'], release_date: '2025-01-01',
+    }).select('id').single();
+    assert.ifError(backlog.error);
+    games.push(backlog.data.id);
+    assert.ifError((await admin.from('user_games').insert({ user_id: identity.profileId, game_id: backlog.data.id, status: 'wishlist' })).error);
   }
   const history = await admin.from('scheduler_runs').insert([
     { job_name: 're-enrich', status: 'success', started_at: new Date(Date.now() - 3600000).toISOString(), finished_at: new Date(Date.now() - 3500000).toISOString(), metadata: { local_browser_run: run } },
@@ -97,6 +105,19 @@ try {
     }
     await page.getByText(identity.title, { exact: true }).waitFor();
     assert.equal(await page.getByText(users[1 - index].title, { exact: true }).count(), 0, 'Previous/other identity library must not render');
+    const titleFilter = page.getByRole('searchbox', { name: 'Find a game in your library' });
+    assert.equal(await titleFilter.inputValue(), '');
+    await titleFilter.fill('Ownership Adventure');
+    assert.equal(await page.getByText(/^Separate Backlog/).count(), 0);
+    const downloaded = page.waitForEvent('download');
+    await page.getByRole('button', { name: 'Export shown games' }).click();
+    const file = await downloaded;
+    assert.equal(file.suggestedFilename(), 'verdict-games-library-all.json');
+    const exported = JSON.parse(await readFile(await file.path(), 'utf8'));
+    assert.equal(exported.version, 1);
+    assert.deepEqual(exported.games.map(game => game.title), [identity.title], 'Only the active library is exported');
+    assert.equal(exported.games[0].notes, `Local private ${index === 0 ? 'A' : 'B'}`);
+    assert.equal('userId' in exported.games[0] || 'id' in exported.games[0], false, 'Exclude account and library-row identifiers');
     const own = await page.evaluate(async () => (await (await fetch('/api/auth/me')).json()).data.id);
     assert.equal(own, identity.id, 'Browser cookie session must match current identity');
     await page.waitForFunction(() => [...document.querySelectorAll('.page-enter')].every(el => Number(getComputedStyle(el).opacity) > 0.99));
@@ -143,6 +164,7 @@ try {
     await page.getByRole('dialog', { name: 'Sign Out?' }).getByRole('button', { name: 'Sign Out', exact: true }).click();
     await page.getByRole('button', { name: 'Sign In to Get Started' }).waitFor();
     assert.equal(await page.getByText(identity.title, { exact: true }).count(), 0, 'Private library must disappear on logout');
+    assert.equal(await page.getByRole('button', { name: 'Export shown games' }).count(), 0);
   }
   assert.deepEqual(pageErrors, [], 'No browser JavaScript errors');
   assert.equal(injectedProfileFailure, true, 'Browser exercised real transient profile failure recovery');

@@ -1,28 +1,21 @@
 "use client";
 
-import { useState, useEffect } from "react";
+import { useState, useEffect, useRef } from "react";
 import Link from "next/link";
 import { useQuery } from "@tanstack/react-query";
-import { motion } from "framer-motion";
 import { getGlobalReviews, getTopRated, getSteamReviews, searchGames, getAllEditorialReviews } from "@/lib/api";
 import type { SteamPlayerReview } from "@/lib/api";
 import ReviewCard from "@/components/ReviewCard";
 import FilterChips from "@/components/ui/FilterChips";
 import SortDropdown from "@/components/ui/SortDropdown";
 import { ReviewCardSkeleton } from "@/components/ui/Skeleton";
-import type { Platform } from "@/lib/types";
+import type { Game, Platform } from "@/lib/types";
 import { PLATFORM_FILTER_OPTIONS, platformFilterIcon } from "@/components/ui/PlatformIcon";
 import { PenLine, Star, ThumbsUp, ThumbsDown, Search, MessageSquare, ChevronLeft, ChevronRight, PenSquare } from "lucide-react";
 import GradientText from "@/components/ui/GradientText";
 import SafeImage from "@/components/ui/SafeImage";
-import { slugify } from "@/lib/utils/slugify";
 import { useAuth } from "@/hooks/useAuth";
 import { cn, formatDate } from "@/lib/utils";
-
-const listItem = {
-  hidden: { opacity: 0, y: 16 },
-  show: { opacity: 1, y: 0, transition: { duration: 0.3, ease: "easeOut" as const } },
-};
 
 function formatPlaytime(minutes: number): string {
   const hours = Math.round(minutes / 60);
@@ -69,46 +62,58 @@ export default function ReviewsPage() {
   const [sort, setSort] = useState<"newest" | "helpful">("newest");
   const [platform, setPlatform] = useState<"All" | Platform>("All");
   const [steamGameQuery, setSteamGameQuery] = useState("");
+  const steamSearch = useRef<HTMLInputElement>(null);
   const [steamGameSlug, setSteamGameSlug] = useState<string | null>(null);
   const [showSuggestions, setShowSuggestions] = useState(false);
+  const [resolveEdition, setResolveEdition] = useState(false);
   const [debouncedSteamQuery, setDebouncedSteamQuery] = useState("");
   const [steamReviewPage, setSteamReviewPage] = useState(1);
   const STEAM_REVIEWS_PER_PAGE = 5;
 
-  // Debounce steam game query for suggestions
-   
   useEffect(() => {
-    const timer = setTimeout(() => setDebouncedSteamQuery(steamGameQuery), 300);
+    const timer = setTimeout(() => setDebouncedSteamQuery(steamGameQuery.trim()), 300);
     return () => clearTimeout(timer);
   }, [steamGameQuery]);
 
   const suggestionsQuery = useQuery({
     queryKey: ["gameSuggestions", debouncedSteamQuery],
     queryFn: () => searchGames({ query: debouncedSteamQuery, page: 1 }),
-    enabled: debouncedSteamQuery.length >= 2 && showSuggestions,
+    enabled: source === "steam" && debouncedSteamQuery.length >= 2 && showSuggestions,
     staleTime: 30_000,
   });
 
-  const { data, isLoading } = useQuery({
+  const suggestions = showSuggestions && debouncedSteamQuery === steamGameQuery.trim()
+    ? suggestionsQuery.data?.items ?? [] : [];
+
+  function selectSteamGame(game: Game) {
+    setSteamGameQuery(game.title);
+    setSteamGameSlug(game.slug);
+    setSteamReviewPage(1);
+    setShowSuggestions(false);
+    setResolveEdition(false);
+  }
+
+  const { data, isLoading, isError } = useQuery({
     queryKey: ["globalReviews", sort, platform, user?.id ?? null],
     queryFn: () =>
       getGlobalReviews({
         sort,
         platform: platform === "All" ? "All" : platform,
       }),
+    enabled: source === "community",
   });
 
   const { data: topGames } = useQuery({
     queryKey: ["topRatedPicks"],
     queryFn: () => getTopRated(6),
-    enabled: !isLoading && (!data || data.items.length === 0),
+    enabled: source === "community" && data?.items.length === 0,
     staleTime: 60_000,
   });
 
   const steamReviewsQuery = useQuery({
     queryKey: ["steamReviewsPage", steamGameSlug],
     queryFn: () => getSteamReviews(steamGameSlug!, 20),
-    enabled: !!steamGameSlug,
+    enabled: source === "steam" && !!steamGameSlug,
     staleTime: 30 * 60 * 1000,
   });
 
@@ -121,12 +126,7 @@ export default function ReviewsPage() {
 
   return (
     <div className="max-w-[1400px] mx-auto px-4 py-6 space-y-6 overflow-x-hidden">
-      <motion.div
-        initial={false}
-        animate={{ opacity: 1, y: 0 }}
-        transition={{ duration: 0.4 }}
-        className="space-y-1"
-      >
+      <div className="space-y-1">
         <h1 className="text-2xl font-bold text-foreground flex items-center gap-3">
           <MessageSquare className="w-6 h-6 text-rose-500" />
           <GradientText text="Reviews" gradient="linear-gradient(90deg, #f43f5e 0%, #e879f9 25%, #c084fc 50%, #e879f9 75%, #f43f5e 100%)" />
@@ -134,15 +134,15 @@ export default function ReviewsPage() {
         <p className="text-sm text-secondary">
           Editorial verdicts, player thoughts, and Steam reviews.
         </p>
-      </motion.div>
+      </div>
 
       {/* Source tabs */}
-      <div className="flex items-center gap-2 overflow-x-auto -mx-4 px-4 scrollbar-hide">
+      <div role="group" aria-label="Review sources" className="flex flex-wrap items-center gap-2">
         <button
           onClick={() => setSource("editorial")}
           aria-pressed={source === 'editorial'}
           className={cn(
-            "px-4 py-2 rounded-xl text-sm font-medium transition-all flex items-center gap-2 shrink-0",
+            "min-h-11 whitespace-nowrap px-2.5 sm:px-4 rounded-xl text-xs sm:text-sm font-medium transition-colors flex items-center gap-1.5",
             source === "editorial"
               ? "bg-action text-action-foreground border border-action"
               : "bg-surface-2 text-secondary hover:text-foreground border border-border"
@@ -155,7 +155,7 @@ export default function ReviewsPage() {
           onClick={() => setSource("community")}
           aria-pressed={source === 'community'}
           className={cn(
-            "px-4 py-2 rounded-xl text-sm font-medium transition-all shrink-0",
+            "min-h-11 whitespace-nowrap px-2.5 sm:px-4 rounded-xl text-xs sm:text-sm font-medium transition-colors",
             source === "community"
               ? "bg-action text-action-foreground border border-action"
               : "bg-surface-2 text-secondary hover:text-foreground border border-border"
@@ -167,7 +167,7 @@ export default function ReviewsPage() {
           onClick={() => setSource("steam")}
           aria-pressed={source === 'steam'}
           className={cn(
-            "px-4 py-2 rounded-xl text-sm font-medium transition-all flex items-center gap-2",
+            "min-h-11 whitespace-nowrap px-2.5 sm:px-4 rounded-xl text-xs sm:text-sm font-medium transition-colors flex items-center",
             source === "steam"
               ? "bg-action text-action-foreground border border-action"
               : "bg-surface-2 text-secondary hover:text-foreground border border-border"
@@ -191,14 +191,9 @@ export default function ReviewsPage() {
             </div>
           )}
           {!editorialQuery.isLoading && editorialQuery.data && editorialQuery.data.reviews.length > 0 && (
-            <motion.div
-              className="grid grid-cols-1 gap-4"
-              initial={false}
-              animate="show"
-              variants={{ show: { transition: { staggerChildren: 0.05 } } }}
-            >
+            <div className="grid grid-cols-1 gap-4">
               {editorialQuery.data.reviews.map((review) => (
-                <motion.div key={review.id} variants={listItem}>
+                <div key={review.id}>
                   <Link
                     href={`/game/${review.games.slug}`}
                     className="block rounded-xl border border-accent/20 bg-gradient-to-br from-accent/5 to-transparent p-5 hover:border-accent/40 transition-all group"
@@ -263,9 +258,9 @@ export default function ReviewsPage() {
                       </div>
                     </div>
                   </Link>
-                </motion.div>
+                </div>
               ))}
-            </motion.div>
+            </div>
           )}
           {!editorialQuery.isLoading && (!editorialQuery.data || editorialQuery.data.reviews.length === 0) && (
             <div className="rounded-xl border border-dashed border-border bg-surface-2 p-8 text-center space-y-2">
@@ -286,41 +281,48 @@ export default function ReviewsPage() {
           {/* Game search */}
           <form
             className="flex gap-2"
+            onBlur={(e) => { if (!e.currentTarget.contains(e.relatedTarget)) setShowSuggestions(false); }}
+            onKeyDown={(e) => {
+              if (e.key !== "Escape" || !showSuggestions) return;
+              steamSearch.current?.focus();
+              setShowSuggestions(false);
+              setResolveEdition(false);
+            }}
             onSubmit={(e) => {
               e.preventDefault();
-              const q = steamGameQuery.trim();
-              if (q) { setSteamGameSlug(slugify(q)); setSteamReviewPage(1); }
+              const query = steamGameQuery.trim().toLowerCase();
+              const matches = suggestions.filter(game => game.title.toLowerCase() === query || game.slug === query);
+              if (matches.length === 1) selectSteamGame(matches[0]);
+              else if (query) { setShowSuggestions(true); setResolveEdition(true); }
             }}
           >
             <div className="relative flex-1">
               <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-tertiary" />
               <input
-                id="community-reviews-game-search"
+                id="steam-reviews-game-search"
+                ref={steamSearch}
                 name="gameQuery"
                 type="text"
                 value={steamGameQuery}
-                onChange={(e) => { setSteamGameQuery(e.target.value); setShowSuggestions(true); }}
+                onChange={(e) => { setSteamGameQuery(e.target.value); setShowSuggestions(true); setResolveEdition(false); }}
                 onFocus={() => setShowSuggestions(true)}
-                onBlur={() => setTimeout(() => setShowSuggestions(false), 200)}
                 placeholder="Enter a game title e.g. Elden Ring…"
-                aria-label="Search games for community reviews"
+                aria-label="Search games for Steam reviews"
+                aria-describedby={resolveEdition ? "steam-reviews-search-status" : undefined}
                 className="w-full pl-9 pr-4 py-2.5 text-sm rounded-xl border border-border bg-surface-2 text-foreground placeholder:text-tertiary focus:outline-none focus:ring-2 focus:ring-accent/30 focus:border-accent/50"
               />
               {/* Suggestions dropdown */}
-              {showSuggestions && suggestionsQuery.data && suggestionsQuery.data.items.length > 0 && (
-                <div className="absolute top-full left-0 right-0 mt-1 z-50 rounded-xl border border-border bg-surface shadow-xl max-h-48 overflow-y-auto">
-                  {suggestionsQuery.data.items.slice(0, 6).map((game) => (
+              {suggestions.length > 0 && (
+                <div role="group" aria-label="Matching catalogue games" className="absolute top-full left-0 right-0 mt-1 z-50 rounded-xl border border-border bg-surface shadow-xl max-h-48 overflow-y-auto">
+                  {suggestions.slice(0, 6).map((game) => (
                     <button
                       key={game.id}
                       type="button"
-                      onMouseDown={(e) => e.preventDefault()}
                       onClick={() => {
-                        setSteamGameQuery(game.title);
-                        setSteamGameSlug(game.slug);
-                        setSteamReviewPage(1);
-                        setShowSuggestions(false);
+                        steamSearch.current?.focus();
+                        selectSteamGame(game);
                       }}
-                      className="w-full flex items-center gap-2.5 px-3 py-2 text-left hover:bg-surface-2 transition-colors text-sm"
+                      className="w-full flex items-center gap-2.5 px-3 py-2 text-left hover:bg-surface-2 focus-visible:bg-surface-2 transition-colors text-sm"
                     >
                       {game.coverImage && (
                         <SafeImage src={game.coverImage} alt="" width={24} height={32} className="rounded object-cover shrink-0" />
@@ -341,6 +343,15 @@ export default function ReviewsPage() {
               Search
             </button>
           </form>
+          {resolveEdition && (
+            <p id="steam-reviews-search-status" role="status" className="text-sm text-secondary">
+              {steamGameQuery.trim().length < 2 ? "Enter at least two characters."
+                : debouncedSteamQuery !== steamGameQuery.trim() || suggestionsQuery.isFetching
+                ? "Finding matching games…"
+                : suggestionsQuery.isError ? "Catalogue search is temporarily unavailable."
+                  : suggestions.length ? "Choose an edition from the matching games." : "No games match that title."}
+            </p>
+          )}
 
           {steamGameSlug && (
             <div className="space-y-3">
@@ -424,6 +435,7 @@ export default function ReviewsPage() {
                     return (
                       <div className="flex items-center justify-center gap-1.5 pt-2">
                         <button
+                          aria-label="Previous review page"
                           onClick={() => setSteamReviewPage((p) => Math.max(1, p - 1))}
                           disabled={steamReviewPage === 1}
                           className="p-1.5 rounded-lg border border-border text-secondary hover:text-foreground hover:bg-surface-2 transition-colors disabled:opacity-30 disabled:cursor-not-allowed"
@@ -436,6 +448,8 @@ export default function ReviewsPage() {
                           ) : (
                             <button
                               key={pg}
+                              aria-label={`Review page ${pg}`}
+                              aria-current={pg === steamReviewPage ? "page" : undefined}
                               onClick={() => setSteamReviewPage(pg)}
                               className={cn(
                                 "min-w-[28px] h-7 rounded-lg text-[11px] font-medium transition-colors",
@@ -449,6 +463,7 @@ export default function ReviewsPage() {
                           )
                         )}
                         <button
+                          aria-label="Next review page"
                           onClick={() => setSteamReviewPage((p) => Math.min(totalPages, p + 1))}
                           disabled={steamReviewPage === totalPages}
                           className="p-1.5 rounded-lg border border-border text-secondary hover:text-foreground hover:bg-surface-2 transition-colors disabled:opacity-30 disabled:cursor-not-allowed"
@@ -471,6 +486,7 @@ export default function ReviewsPage() {
                     : "No Steam reviews found for this game yet."}
                 </div>
               )}
+              {steamReviewsQuery.isError && <p role="status" className="text-sm text-secondary">Steam reviews are temporarily unavailable.</p>}
             </div>
           )}
 
@@ -521,10 +537,7 @@ export default function ReviewsPage() {
       </div>
 
       {/* Reviews list */}
-      <motion.div
-        initial={false}
-        animate="show"
-        variants={{ show: { transition: { staggerChildren: 0.05 } } }}
+      <div
         className="space-y-4 max-w-4xl"
         aria-busy={isLoading}
       >
@@ -534,10 +547,10 @@ export default function ReviewsPage() {
           ))}</div>
         ) : data && data.items.length > 0 ? (
           data.items.map((review) => (
-            <motion.div key={review.id} variants={listItem}>
-              <ReviewCard review={review} />
-            </motion.div>
+            <ReviewCard key={review.id} review={review} />
           ))
+        ) : isError ? (
+          <p role="status" className="text-sm text-secondary">Player reviews are temporarily unavailable.</p>
         ) : (
           <div className="space-y-8">
             {/* Enhanced empty state */}
@@ -601,7 +614,7 @@ export default function ReviewsPage() {
             )}
           </div>
         )}
-      </motion.div>
+      </div>
       </>
       )}
     </div>

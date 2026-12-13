@@ -16,7 +16,7 @@ import {hasUnreleasedStatus,hasKnownFullRelease} from '../utils/release-status';
 import {getPlayerGrowthEvidence} from '../utils/trending';
 import { resolveReleaseTiming } from '../utils/release-timing';
 import { steamReviewSummaryForApp } from '../external/steam-review-summary.mjs';
-import { isLegacySharedSteamListing } from '../utils/steam-identity.mjs';
+import { hasLegacyWrongSteamBlend, isLegacySharedSteamListing } from '../utils/steam-identity.mjs';
 import { getReviewedReleaseTiming, reviewedOriginalEarlyAccessDay } from '../utils/reviewed-release-timing';
 import { reviewedGameMetadata } from '../utils/reviewed-game-metadata.mjs';
 import { reviewedCataloguePortrait } from '../utils/artwork';
@@ -50,10 +50,6 @@ const GENERATED_TAG_CLAIMS = new Set([
 ]);
 const GENERATED_ACTIVITY_CLAIM = /^(?:Active community with [\d,.\u00a0\u202f ]+ concurrent players|Healthy player count of [\d,.\u00a0\u202f ]+ concurrent)$/;
 const GENERATED_STEAM_REVIEW_CLAIM = /^(?:[\w ]+ (?:Steam reviews|on Steam) \(\d+% positive(?: from [\d,.]+K? reviews)?\)|\d+ user reviews on Steam \(\d+% positive from [\d,.]+K? reviews\)|Highly rated by [\d,]+ players)$/;
-// These reviewed rows carry a stored blend from the known wrong Steam listing.
-const REVIEWED_WRONG_STEAM_BLENDS = new Set([
-  'control', 'destiny-2-shadowkeep', 'ghost-of-tsushima', 'halo-combat-evolved', 'marvels-spider-man',
-]);
 
 function sanitizePros(pros: string[], reviewCount: number): string[] {
   return pros.filter(p => !GENERATED_TAG_CLAIMS.has(p) && !GENERATED_ACTIVITY_CLAIM.test(p)).map((p) => {
@@ -154,7 +150,7 @@ export function mapGameRowAt(input: GameRow, observedNow: number): Game {
     platforms: strings(reviewed.platforms ?? input.platforms), screenshots: strings(reviewed.screenshots ?? input.screenshots),
     pros: strings(input.pros), cons: strings(input.cons), release_status: typeof input.release_status === "string" ? input.release_status : null };
   const sharedLegacy = isLegacySharedSteamListing(input.slug, input.steam_app_id);
-  const unverifiedSteamBlend = sharedLegacy && row.score_source === 'steam' && REVIEWED_WRONG_STEAM_BLENDS.has(row.slug);
+  const unverifiedSteamBlend = hasLegacyWrongSteamBlend(input);
   const flagProvisional = (row as GameRow & { is_provisional?: boolean }).is_provisional ?? false;
   const releaseStatus = row.release_status?.toLowerCase().replace(/_/g,'-') || undefined;
   const originalEarlyAccessDay = reviewedOriginalEarlyAccessDay(row.slug, row.steam_app_id, row.release_date);

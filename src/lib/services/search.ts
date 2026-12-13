@@ -1,7 +1,7 @@
 import { getUpcomingMetadataScore, projectBrowseCard, projectReviewedRelease, rankCatalogueCohort } from "@/lib/services/catalogue-discovery-ranking";
 import { unstable_cache } from "next/cache";
 import { unstable_rethrow } from "next/navigation";
-import { ACTIVITY_MODES, expandGameSearchAlias, searchGamesStateToFilters, type SearchGamesState } from "@/lib/search";
+import { ACTIVITY_MODES, discoveryScopeError, expandGameSearchAlias, hasDiscoveryScope, searchGamesStateToFilters, type SearchGamesState } from "@/lib/search";
 import { GAME_CARD_COLUMNS_WITH_DESC } from "@/lib/db/columns";
 import { mapGameRow } from "@/lib/db/mappers";
 import { getPublicSupabase, hasPublicSupabaseEnv } from "@/lib/supabase/public";
@@ -214,6 +214,9 @@ function createSearchQueryFactory(state: SearchGamesState, filterOnly = false) {
           .order("confidence", { ascending: false, nullsFirst: false })
           .order("score", { ascending: false })
           .order("id", { ascending: true });
+        break;
+      case "catalogue-rank":
+        query = query.not("cover_image", "is", null).neq("cover_image", "");
         break;
       case "trending":
         query = query
@@ -609,7 +612,8 @@ export async function readAuthoritativePreparedBrowse(state: SearchGamesState): 
       ? readBrowseCards(ids, projection, scope, published) : readSharedBrowseCards(ids, projection, scope));
     const byId = new Map(cards.map(game => [game.id, game]));
     if (!usesEdgePreparedBrowse(state) || Date.now() >= expiresAt || cards.length !== ids.length ||
-        !items.every(({ id, slug }) => byId.get(id)?.slug === slug)) return null;
+        !items.every(({ id, slug }) => byId.get(id)?.slug === slug) ||
+        (state.minReviews && cards.some(game => game.reviewCount < Number(state.minReviews)))) return null;
     return { ...pagination, items: items.map(({ id }) => byId.get(id)!) };
   } catch (error) {
     // Preserve Next's dynamic-rendering signals and use the existing search on
@@ -620,6 +624,12 @@ export async function readAuthoritativePreparedBrowse(state: SearchGamesState): 
 }
 
 export async function loadSearchResults(state: SearchGamesState): Promise<PaginatedResponse<Game>> {
+  if (hasDiscoveryScope(state)) {
+    if (state.discoveryError || discoveryScopeError(state)) throw new Error('Unsupported Browse filters.');
+    const results = await readAuthoritativePreparedBrowse(state);
+    if (!results) throw new Error('Indexed Browse filters are temporarily unavailable.');
+    return results;
+  }
   const expandedQuery = expandGameSearchAlias(state.query);
   if (expandedQuery !== state.query) state = { ...state, query: expandedQuery };
   if (state.sort === 'trending') return measureBrowsePhase('browse_activity', () => readPublicActivitySelection(state));

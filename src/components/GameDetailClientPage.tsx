@@ -23,7 +23,8 @@ import SteamObservationTime from "@/components/SteamObservationTime";
 import type { SteamNewsArticle, SteamAchievementItem } from "@/lib/api";
 import type { Game, PaginatedResponse, Review } from "@/lib/types";
 import { formatDate, scoreColor, cn, formatPrice, scoreGlowClass, formatTimeAgo } from "@/lib/utils";
-import { displaySteamReviewEvidence } from '@/lib/utils/scoring';
+import { displaySteamReviewEvidence, verdictConfidencePercent } from '@/lib/utils/scoring';
+import { formatReviewedSteamModes } from '@/lib/utils/reviewed-discovery-modes.mjs';
 import PlatformIcon from "@/components/ui/PlatformIcon";
 import HeroImage from "@/components/ui/HeroImage";
 import SafeImage from "@/components/ui/SafeImage";
@@ -45,8 +46,9 @@ import AuthModal from "@/components/AuthModal";
 import { getGameNotices } from "@/lib/utils/gameNotices";
 import { useAuth } from "@/hooks/useAuth";
 import { slugify } from "@/lib/utils/slugify";
+import { relatedDeveloperFor, sharedRelatedGameplay } from "@/lib/utils/related-gameplay";
 import { formatReleaseTiming, resolveReleaseTiming } from '@/lib/utils/release-timing';
-import { valheimDeveloper } from '@/lib/utils/reviewed-game-metadata.mjs';
+import { aWayOutDeveloper, valheimDeveloper } from '@/lib/utils/reviewed-game-metadata.mjs';
 import {
   Zap, Trophy, Newspaper, MessageSquare, Clock,
   BarChart3, Target, ThumbsUp, ThumbsDown, Gamepad2,
@@ -518,10 +520,13 @@ export default function GameDetailClientPage({
   const notices = getGameNotices(game);
   const developerName = game.developer?.trim() || null;
   const developerSlug = game.id === valheimDeveloper.id && developerName === valheimDeveloper.name
-    ? valheimDeveloper.legacySlug : developerName && slugify(developerName);
+    ? valheimDeveloper.legacySlug : game.id === aWayOutDeveloper.id && developerName === aWayOutDeveloper.name
+      ? aWayOutDeveloper.slug : developerName && slugify(developerName);
   const developerHref = developerSlug ? `/developers/${encodeURIComponent(developerSlug)}` : null;
   const observedPlayerCount = Number.isFinite(Date.parse(game.playersUpdatedAt ?? '')) ? game.currentPlayers : undefined;
   const steamReviewSummary = game.steamReviewSummary;
+  const reviewConfidence = verdictConfidencePercent(game);
+  const reviewedSteamModes = formatReviewedSteamModes(game);
   const steamEvidence = displaySteamReviewEvidence(game);
   const steamReviewCount = steamEvidence?.count ?? 0;
   const steamRatingLabel = steamEvidence?.label;
@@ -684,6 +689,18 @@ export default function GameDetailClientPage({
           </div>
           </div>
         </div>
+        <nav aria-label="On this game page" className="flex flex-wrap gap-2">
+          {[
+            { id: 'game-verdict', label: 'Verdict' },
+            { id: 'game-details', label: 'Details' },
+            ...(game.screenshots.length || game.trailerUrl ? [{ id: 'game-media', label: 'Media' }] : []),
+            ...(!isPreviewGame ? [{ id: 'game-reviews', label: 'Player reviews' }] : []),
+          ].map(({ id, label }) => (
+            <a key={id} href={`#${id}`} className="inline-flex min-h-10 items-center rounded-full border border-control-border px-3 text-sm text-secondary hover:border-accent hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent">
+              {label}
+            </a>
+          ))}
+        </nav>
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-8">
 
           {/* ─── MAIN CONTENT (ABOVE REVIEWS) ─── */}
@@ -693,15 +710,16 @@ export default function GameDetailClientPage({
             <FadeInSection>
               {isProvisional || isPreviewGame || game.verdictLabel === 'NOT YET RATED' ? (
                 <motion.section
+                  id="game-verdict"
                   initial={false}
                   animate={{ opacity: 1, y: 0 }}
                   transition={{ delay: 0.2, duration: 0.5 }}
-                  className="rounded-2xl border border-accent/20 bg-surface overflow-hidden"
+                  className="scroll-mt-24 rounded-2xl border border-accent/20 bg-surface overflow-hidden"
                 >
                   <div className="p-6 md:p-8 text-center space-y-4">
                     <div className="text-4xl">🚀</div>
                     <div className="inline-flex items-center gap-2 px-4 py-2 rounded-full bg-accent/10 border border-accent/20">
-                      <span className="w-2 h-2 rounded-full bg-accent animate-pulse" />
+                      <span className="w-2 h-2 rounded-full bg-accent" aria-hidden="true" />
                       <span className="text-sm font-bold text-accent uppercase tracking-wider">
                         {game.verdictLabel === 'CANCELLED' ? 'Cancelled' : game.releaseStatus?.replace('_','-') === 'early-access' ? 'Available in Early Access' : game.verdictLabel === 'NOT YET RATED' ? 'Not yet rated' : isPreviewGame
                           ? "Preview"
@@ -727,10 +745,11 @@ export default function GameDetailClientPage({
                 </motion.section>
               ) : (
               <motion.section
+                id="game-verdict"
                 initial={false}
                 animate={{ opacity: 1, y: 0 }}
                 transition={{ delay: 0.2, duration: 0.5 }}
-                className="rounded-2xl border border-border bg-surface overflow-hidden"
+                className="scroll-mt-24 rounded-2xl border border-border bg-surface overflow-hidden"
               >
                 {/* Score header band */}
                 <div className="relative p-4 sm:p-5 md:p-6 mesh-gradient">
@@ -770,16 +789,15 @@ export default function GameDetailClientPage({
                       </div>
                     </div>
                     <ScoreChips game={game} variant="full" className="justify-center" />
-                    <p className="text-[9px] text-tertiary text-center flex items-center justify-center gap-1">
+                    <p className="text-xs text-secondary text-center">
+                      <span className="block font-medium text-foreground">
+                        {reviewConfidence != null ? `Review confidence ${reviewConfidence}%` : "Review confidence unavailable"}
+                      </span>
                       {game.confidence != null && game.confidence < 0.3
                         ? "Limited rating evidence. Verdict labels are capped until confidence improves."
-                        : "Verdict adjusts available ratings for review confidence. Provider scores are shown separately."}
-                      <span
-                        className="inline-flex items-center justify-center w-3.5 h-3.5 rounded-full bg-surface-2 border border-border text-tertiary hover:text-accent hover:border-accent/30 cursor-help transition-colors"
-                        title="A Verdict score can differ from an IGDB critic average or a Steam review percentage. It combines available evidence with confidence in the amount of rating data; the provider values remain visible above."
-                      >
-                        ?
-                      </span>
+                        : "Confidence reflects the volume and source coverage of available ratings."}
+                      {' '}
+                      <Link href="/about#scoring" prefetch={false} className="text-accent underline underline-offset-2">How Verdict scores work</Link>
                     </p>
                   </div>
                 </div>
@@ -953,7 +971,7 @@ export default function GameDetailClientPage({
             {/* ── Media ── */}
             <FadeInSection>
               {(game.screenshots.length > 0 || game.trailerUrl) && (
-                <section className="rounded-2xl border border-border bg-surface p-5 md:p-6 space-y-4">
+                <section id="game-media" className="scroll-mt-24 rounded-2xl border border-border bg-surface p-5 md:p-6 space-y-4">
                   <h3 className="text-sm font-bold text-foreground uppercase tracking-wider section-title-line">
                     Media
                   </h3>
@@ -1255,7 +1273,7 @@ export default function GameDetailClientPage({
 
               {/* ── Game Details ── */}
               <FadeInSection>
-                <section className="rounded-2xl border border-border bg-surface p-5 space-y-4">
+                <section id="game-details" className="scroll-mt-24 rounded-2xl border border-border bg-surface p-5 space-y-4">
                   <h3 className="text-sm font-bold text-foreground uppercase tracking-wider section-title-line">
                     Details
                   </h3>
@@ -1297,6 +1315,12 @@ export default function GameDetailClientPage({
                       <dt className="text-tertiary">Genres</dt>
                       <dd className="text-foreground font-medium text-right max-w-[60%]">{game.genres.join(", ") || "—"}</dd>
                     </div>
+                    {reviewedSteamModes && (
+                      <div className="flex justify-between gap-4">
+                        <dt className="text-tertiary">Verified Steam modes</dt>
+                        <dd className="text-foreground font-medium text-right">{reviewedSteamModes}</dd>
+                      </div>
+                    )}
                     <div className="flex justify-between">
                       <dt className="text-tertiary">Monetization</dt>
                       <dd>
@@ -1411,7 +1435,7 @@ export default function GameDetailClientPage({
           </div>
 
           {/* ─── MAIN CONTENT (REVIEWS & COMMENTS) ─── */}
-          <div className="order-3 lg:col-span-8 space-y-8">
+          <div id="game-reviews" className="order-3 scroll-mt-24 lg:col-span-8 space-y-8">
 
             {/* ── Player Thoughts ── */}
             {!isPreviewGame && (
@@ -1570,7 +1594,16 @@ export default function GameDetailClientPage({
             {related && related.length > 0 && (
               <section className="mt-12 pt-8 border-t border-border">
                 <SectionHeader title="You Might Also Like" icon={<Target className="w-5 h-5" />} />
-                <GameGrid games={related} columns={4} />
+                <GameGrid games={related} columns={4} prioritizeImages={false} describe={candidate => {
+                  if (game.franchise && candidate.franchise === game.franchise) return "Same franchise";
+                  const [gameplay] = sharedRelatedGameplay(game.tags, candidate.tags);
+                  if (gameplay) return `Shared gameplay tag · ${gameplay}`;
+                  const developer = ({ id, slug, developer, steamAppId }: Game) =>
+                    relatedDeveloperFor({ id, slug, developer, steam_app_id: steamAppId });
+                  if (game.developer && developer(candidate) === developer(game)) return "Same developer";
+                  const sharedGenre = game.genres.find(genre => candidate.genres.includes(genre));
+                  return sharedGenre ? `Shared genre · ${sharedGenre}` : undefined;
+                }} />
               </section>
             )}
           </FadeInSection>

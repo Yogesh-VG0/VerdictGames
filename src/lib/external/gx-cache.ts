@@ -268,7 +268,7 @@ export async function gxFetchCalendarMonthSnapshot(
 ): Promise<GXCalendarMonthResponse> {
   const existingSnapshot = await readCalendarMonthSnapshot(month);
 
-  if (isPastCalendarMonth(month) && existingSnapshot && existingSnapshot.snapshotVersion >= GX_CALENDAR_SNAPSHOT_VERSION) {
+  if (isPastCalendarMonth(month) && existingSnapshot?.items.length && existingSnapshot.snapshotVersion >= GX_CALENDAR_SNAPSHOT_VERSION) {
     return {
       month,
       items: existingSnapshot.items,
@@ -277,31 +277,28 @@ export async function gxFetchCalendarMonthSnapshot(
     };
   }
 
+  let feedAvailable = false;
   try {
     const liveEntries = await liveFetcher();
     const liveItems = filterGXCalendarEntriesByMonth(liveEntries, month);
-    const fetchedAt = new Date().toISOString();
-    const shouldMergeExistingSnapshot = Boolean(
-      existingSnapshot
-      && (isCurrentCalendarMonth(month) || isPastCalendarMonth(month) || existingSnapshot.snapshotVersion < GX_CALENDAR_SNAPSHOT_VERSION)
-    );
-    const items = shouldMergeExistingSnapshot && existingSnapshot
-      ? mergeGXCalendarSnapshotItems(existingSnapshot.items, liveItems)
-      : liveItems;
+    feedAvailable = true;
+    // The rolling feed can succeed without covering the requested month.
+    if (liveItems.length) {
+      const fetchedAt = new Date().toISOString();
+      const items = existingSnapshot && (isCurrentCalendarMonth(month) || isPastCalendarMonth(month)
+        || existingSnapshot.snapshotVersion < GX_CALENDAR_SNAPSHOT_VERSION)
+        ? mergeGXCalendarSnapshotItems(existingSnapshot.items, liveItems)
+        : liveItems;
 
-    await writeCalendarMonthSnapshot(month, items, fetchedAt);
+      await writeCalendarMonthSnapshot(month, items, fetchedAt);
 
-    return {
-      month,
-      items,
-      source: "live",
-      fetchedAt,
-    };
+      return { month, items, source: "live", fetchedAt };
+    }
   } catch (liveErr) {
     console.warn(`[GX Cache] Live GX calendar fetch failed for ${month}:`, (liveErr as Error).message);
   }
 
-  if (existingSnapshot) {
+  if (existingSnapshot?.items.length) {
     return {
       month,
       items: existingSnapshot.items,
@@ -314,5 +311,6 @@ export async function gxFetchCalendarMonthSnapshot(
     month,
     items: [],
     source: "empty",
+    feedAvailable,
   };
 }
