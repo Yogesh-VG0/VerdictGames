@@ -5,6 +5,8 @@ import { verifyFullCatalogueStageReceipt } from "./stage-full-catalogue.mjs";
 import { verifySourceMutationPrefix } from "../transactions/guarded-source-mutations.mjs";
 
 const digest = /^[a-f0-9]{64}$/;
+const uuid = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
+const xid = /^[1-9]\d{0,19}$/;
 const marker = "serving_catalogue_activation";
 const schema = `CREATE TABLE ${marker} (
   slot INTEGER PRIMARY KEY CHECK(slot=1), generation TEXT NOT NULL,
@@ -17,10 +19,43 @@ const metadataReads = 8_192;
 const swapWrites = 10 * schemaLimit + 2;
 const tables = ["game", "facet", "game_search", "search_source", "search_text"];
 
+export async function verifyServingSourceReconciliation(control, candidate, before) {
+  const proof = candidate.plan.manifest.servingSourceWithdrawal;
+  const { epoch } = candidate.successor;
+  if (!proof) return verifySourceMutationPrefix(control, before, epoch);
+  if (proof.before !== before) return false;
+
+  // The committed-XID index bounds this to two records even when the ledger grows.
+  // The second record detects any other post-seal commit, including a tied XID.
+  const row = await control.prepare(`WITH latest AS MATERIALIZED (
+      SELECT command_id,source_xid,intent_sha256,receipt_sha256,automation_intent,hidden_games_json,deleted_games_json
+      FROM source_mutation_barrier INDEXED BY source_mutation_committed_xid
+      WHERE outcome='committed' ORDER BY length(source_xid) DESC,source_xid DESC LIMIT 2
+    )
+    SELECT epoch,
+      EXISTS(SELECT 1 FROM source_mutation_barrier INDEXED BY one_pending_source_mutation WHERE outcome IS NULL) AS pending,
+      (SELECT json_group_array(json_array(command_id,source_xid,intent_sha256,receipt_sha256,
+        automation_intent,hidden_games_json,deleted_games_json))
+        FROM latest WHERE (length(source_xid), source_xid) >= (length(?), ?)) AS commits
+    FROM visibility_epoch WHERE slot=1`, 24).bind(before, before).first();
+  if (row?.epoch !== epoch || row.pending !== 0) return false;
+  const commits = JSON.parse(row.commits);
+  if (commits.length !== 1) return false;
+  const [command, sourceXid, intent, receipt, automation, hidden, deleted] = commits[0];
+  if (command !== proof.commandId || sourceXid !== proof.sourceXid || intent !== proof.intentSha256 ||
+      receipt !== proof.receiptSha256 || automation !== null || JSON.parse(deleted).length !== 0 ||
+      migrationDigest(JSON.parse(hidden).sort()) !== migrationDigest(proof.gameIds)) return false;
+  const ids = proof.gameIds.map(() => "?").join(",");
+  const matches = await control.prepare(`SELECT count(*) AS matched FROM source_hidden_game
+    WHERE game_id IN (${ids}) AND command_id=?`, 8 + proof.gameIds.length * 4).bind(...proof.gameIds, command).first();
+  return matches?.matched === proof.gameIds.length;
+}
+
 export function servingCutoverBinding(candidate, { requireStagedRollback = true } = {}) {
   const { manifest } = candidate.plan ?? {};
   if (manifest?.fullCatalogueStage === undefined && manifest?.servingPlanSha256 === undefined &&
-      manifest?.servingStaticCheckpointSha256 === undefined && !candidate.servingRollback) return null;
+      manifest?.servingStaticCheckpointSha256 === undefined && manifest?.servingSourceWithdrawal === undefined &&
+      !candidate.servingRollback) return null;
   assert.ok(candidate.kind === "generation" && digest.test(manifest.fullCatalogueStage ?? "") &&
     digest.test(manifest.servingPlanSha256 ?? "") && digest.test(manifest.servingStaticCheckpointSha256 ?? "") &&
     digest.test(candidate.successor?.generation ?? "") && candidate.canaries?.runtime === true &&
@@ -29,6 +64,18 @@ export function servingCutoverBinding(candidate, { requireStagedRollback = true 
     !manifest.dirtySource && !manifest.steamScoreCorrection && !manifest.incumbentWithdrawal &&
     !manifest.providerMetadata && !manifest.providerRefresh && !manifest.discovery,
   "Signed serving cutover must be a standalone frozen catalogue generation");
+  if (manifest.servingSourceWithdrawal !== undefined) {
+    const proof = manifest.servingSourceWithdrawal;
+    assert.ok(proof && uuid.test(proof.commandId ?? "") && digest.test(proof.intentSha256 ?? "") &&
+      digest.test(proof.receiptSha256 ?? "") && xid.test(proof.before ?? "") &&
+      digest.test(proof.sealedControlsSha256 ?? "") && digest.test(proof.currentControlsSha256 ?? "") &&
+      proof.currentControlsSha256 === candidate.successor.sourceControlsSha256 &&
+      xid.test(proof.sourceXid ?? "") && BigInt(proof.sourceXid) >= BigInt(proof.before) &&
+      Array.isArray(proof.gameIds) && proof.gameIds.length > 0 && proof.gameIds.length <= 100 &&
+      proof.gameIds.every((id, i) => typeof id === "string" && uuid.test(id) &&
+        (i === 0 || proof.gameIds[i - 1] < id) && candidate.denied?.includes(id)),
+    "Invalid signed serving source withdrawal proof");
+  }
   const { active, successor, servingRollback } = candidate;
   const { release, manifest: rollback } = servingRollback ?? {};
   assert.ok(release && rollback && digest.test(release.generation ?? "") &&
@@ -111,8 +158,17 @@ export async function verifyServingCutoverReceipt(db, control, candidate) {
   assert.ok(receipt && receipt.before === sourceStage.before && receipt.projectionDigest === sourceStage.projectionSha256 &&
     receipt.visibleIdentitySha256 === sourceStage.visibleIdentitySha256 && migrationDigest(receipt) === manifest.artifacts.d1,
   "Signed serving cutover does not match the durable completion receipt");
-  assert.ok(await verifySourceMutationPrefix(control, receipt.before, candidate.successor.epoch),
+  assert.ok(await verifyServingSourceReconciliation(control, candidate, receipt.before),
     "Source mutations have advanced beyond the sealed serving stage");
+  const withdrawal = manifest.servingSourceWithdrawal;
+  if (withdrawal) {
+    const state = await readServingCutoverState(db, binding);
+    const table = state === "active" ? "game" : "next_catalogue_game";
+    const ids = withdrawal.gameIds.map(() => "?").join(",");
+    const exposed = await db.prepare(`SELECT id FROM ${table} WHERE id IN (${ids}) LIMIT 1`,
+      8 + withdrawal.gameIds.length * 4).bind(...withdrawal.gameIds).first();
+    assert.ok(!exposed, "A reconciled withdrawal is present in the sealed serving catalogue");
+  }
   return binding;
 }
 

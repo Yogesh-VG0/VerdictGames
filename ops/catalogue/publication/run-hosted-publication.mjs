@@ -34,7 +34,8 @@ import { fullCatalogueStageSchema, installFullCatalogueStage, planFullCatalogueS
 import { archiveServingSuspension, matchesServingSuspension, readServingCutoverState, reserveServingCutover,
   servingCutoverBinding, suspendServingCertificate, switchServingCutover, verifyServingCutoverReceipt } from "./serving-catalogue-cutover.mjs";
 import { installServingCatalogueStage, maxServingBatchesPerSlot, prepareServingCatalogue,
-  readServingCatalogueCompletion, runServingCatalogueStaging, sealServingCatalogueCompletion, servingCompletionReadLimit } from "./prepare-serving-catalogue.mjs";
+  readServingCatalogueCompletion, runServingCatalogueStaging, sealServingCatalogueCompletion,
+  servingCompletionReadLimit, servingPassReadLimit } from "./prepare-serving-catalogue.mjs";
 import { installWithdrawalVisibility } from "./install-withdrawal-visibility.mjs";
 import { sameScopedWithdrawalWithNewRouting, scopedWithdrawalEnvelope, verifyScopedWithdrawalReceipt } from "./scoped-withdrawal-publication.mjs";
 
@@ -251,8 +252,18 @@ async function run(env, allowPreparation = true, readBudget) {
     if (installed.outcome === 'serving-install-awaits-full-read-budget') return installed;
     if (installed.outcome === 'quota-deferred') return installed;
     // The first hosted run measures one real batch before raising the slot limit.
-    const result = await runServingCatalogueStaging(catalogue, plan, hold, { limit: installed.outcome === 'installed' ? 1 : input.limit, deadline,
-      remainingReads: () => readBudget.remaining(), verify: fullBudget });
+    const remainingReads = () => readBudget.remaining();
+    let result = await runServingCatalogueStaging(catalogue, plan, hold, { limit: installed.outcome === 'installed' ? 1 : input.limit,
+      deadline, remainingReads, verify: fullBudget });
+    // The second pass uses the same sealed plan and read lease. The batch
+    // runner checks the remaining read budget and books each write separately.
+    if (automatic && isFreshSlot(slot) && installed.outcome !== 'installed' &&
+        result.outcome === 'checkpointed' && result.spent > 0 && remainingReads() >= servingPassReadLimit(plan)) {
+      const next = await runServingCatalogueStaging(catalogue, plan, hold, { limit: input.limit,
+        deadline: Date.now() + 5 * 60_000, remainingReads, verify: fullBudget });
+      const releasedWrites = (result.releasedWrites ?? 0) + (next.releasedWrites ?? 0);
+      result = { ...next, spent: result.spent + next.spent, ...(releasedWrites && { releasedWrites }) };
+    }
     if (result.outcome !== 'serving-stage-verified') return result;
     const sealed = readBudget.remaining() >= servingCompletionReadLimit &&
       await sealServingCatalogueCompletion(catalogue, plan, result.receipt, hold);
@@ -664,7 +675,10 @@ async function run(env, allowPreparation = true, readBudget) {
     const routing = release => verifyPublicationRouting(config, vercelToken, release);
     async function checkRoutes(release, check) {
       const before = await routing(release);
-      const result = await check(publicationCanaries(config, before, candidate.canaries, fetch,
+      // The rollback carries the incumbent bytes under its own certificate.
+      const rollback = serving && release.generation === candidate.servingRollback.release.generation;
+      const canaries = rollback ? { ...candidate.canaries, changedDocuments: undefined } : candidate.canaries;
+      const result = await check(publicationCanaries(config, before, canaries, fetch,
         { maxChangedDocuments: steamIndexes?.ids.length ?? 3 }));
       assert.deepEqual(await routing(release), before, "Vercel routing changed during publication canaries");
       return result;
@@ -1323,12 +1337,6 @@ async function run(env, allowPreparation = true, readBudget) {
 try {
   const result = await run(process.env, !process.env.CATALOGUE_SERVING_ACTIVATION_PLAN);
   report(result);
-  if (result.outcome === 'checkpointed' && result.spent > 0 && process.env.CATALOGUE_SERVING_STAGE_SLOT &&
-      isFreshSlot(process.env.CATALOGUE_SERVING_STAGE_SLOT)) {
-    // One additional independently admitted batch in the same trusted slot.
-    // An exhausted allowance, expired slot or no progress ends the job.
-    report(await run(process.env));
-  }
   if (["renewal-candidate-prepared", "static-provider-candidate-prepared", 'discovery-candidate-prepared',
     'metadata-candidate-revalidated'].includes(result.outcome)) {
     const transition = await run({ ...process.env, CATALOGUE_PUBLISHER_MODE: 'apply' }, false);

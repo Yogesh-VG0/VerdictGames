@@ -86,9 +86,14 @@ function checkDescriptor(receipt) {
 
 export function bindFullCatalogueStage(manifest, source, receipt) {
   checkDescriptor(receipt);
+  const withdrawal = manifest.servingSourceWithdrawal;
+  const matchesControls = withdrawal === undefined
+    ? receipt.sourceControlsSha256 === source.controlsSha256
+    : withdrawal?.before === receipt.before && withdrawal.sealedControlsSha256 === receipt.sourceControlsSha256 &&
+      withdrawal.currentControlsSha256 === source.controlsSha256;
   assert.ok(manifest.fullCatalogueStage === receipt.stage && !manifest.dirtySource &&
     source.kind === "frozen-projection" && source.complete === true &&
-    receipt.sourceControlsSha256 === source.controlsSha256 && receipt.projectionSha256 === source.projectionSha256 &&
+    matchesControls && receipt.projectionSha256 === source.projectionSha256 &&
     receipt.projectionSha256 === manifest.sourceDigest && receipt.visibleIdentitySha256 === manifest.visibleIdentitySha256,
   "Signed full catalogue stage does not match the sealed release");
   return receipt;

@@ -12,7 +12,7 @@ import { createPublicationWriteBudget } from "./publication-write-budget.mjs";
 import { migrationDigest } from "./reconcile-current-data.mjs";
 import { bindCurrentPublicDocuments } from "./build-current-public-documents.mjs";
 import { createScopedRenewalCloudflare } from "./renew-scoped-publication.mjs";
-import { servingCutoverBinding } from "./serving-catalogue-cutover.mjs";
+import { servingCutoverBinding, verifyServingSourceReconciliation } from "./serving-catalogue-cutover.mjs";
 import { stageHostedGeneration } from "./stage-hosted-generation.mjs";
 import { deriveSteamRecoveryInput, verifySteamPublicationIncumbent, verifySteamRecoveryPair } from "./steam-score-publication.mjs";
 
@@ -97,7 +97,8 @@ export async function prepareHostedGenerationCandidate({ plan, active, worker, w
     ...(distribution && { distribution }),
     ...(servingRollback && { servingRollback: { release: servingRollback.release, manifest: servingRollback.manifest } }) };
   const serving = servingCutoverBinding(candidate, { requireStagedRollback });
-  if (serving) assert.ok(d1Receipt.servingPlanSha256 === serving.plan && /^[1-9]\d{0,19}$/.test(d1Receipt.before ?? ""),
+  if (serving) assert.ok(d1Receipt.servingPlanSha256 === serving.plan && /^[1-9]\d{0,19}$/.test(d1Receipt.before ?? "") &&
+    (!manifest.servingSourceWithdrawal || manifest.servingSourceWithdrawal.before === d1Receipt.before),
     "The signed serving generation lacks the verified completion receipt");
   return candidate;
 }
@@ -109,6 +110,9 @@ export async function prepareAndStageHostedGeneration(input, { config, cloud, co
   assert.ok(Number.isSafeInteger(from) && Number.isSafeInteger(until) && until > from &&
     until - from <= 86_400_000 && until > now && until < successor.expiresAt,
   "Changed-generation release window is invalid");
+  const withdrawalProof = candidate.plan.manifest.servingSourceWithdrawal;
+  if (withdrawalProof) assert.ok(await verifyServingSourceReconciliation(control, candidate, withdrawalProof.before),
+    "The signed serving withdrawal no longer matches the protected source ledger");
   let stagedFrom;
   if (candidate.plan.manifest.steamScoreCorrection?.purpose === 'recovery') {
     assert.ok(typeof openPrior === 'function', 'Steam recovery staging requires the prior signed successor');
@@ -170,7 +174,12 @@ export async function enqueueHostedPublication({ envelope, id, candidate, contro
     await verifyPublicationSourceSettlement(control, candidate);
   }
   await verifyStagedWorker(cloud, candidate.successor, config, now);
-  if (servingCutoverBinding(candidate)) await verifyStagedWorker(cloud, candidate.servingRollback.release, config, now);
+  if (servingCutoverBinding(candidate)) {
+    const proof = candidate.plan.manifest.servingSourceWithdrawal;
+    if (proof) assert.ok(await verifyServingSourceReconciliation(control, candidate, proof.before),
+      "The signed serving withdrawal no longer matches the protected source ledger");
+    await verifyStagedWorker(cloud, candidate.servingRollback.release, config, now);
+  }
   const previous = await control.prepare(`SELECT signature, body->>'$.replacement.priorCandidate' IS NOT NULL
     AND NOT EXISTS (SELECT 1 FROM hosted_publication_transition WHERE candidate_sha256=q.candidate_sha256
       AND predecessor=q.body->>'$.active.workerVersion' AND accepted_utc IS NOT NULL) AS recovery_pending

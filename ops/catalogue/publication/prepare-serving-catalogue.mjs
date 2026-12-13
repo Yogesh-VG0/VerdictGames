@@ -11,6 +11,8 @@ const indexedReadLimit = 4;
 const insertReadLimit = 256;
 const batchReadLimit = publicationWriteHoldReadLimit + publicationWriteSettlementReadLimit +
   3 * indexedReadLimit + (maxBatchRows + 1) * insertReadLimit;
+const checkpointReadLimit = plan => plan.batches.length + indexedReadLimit;
+export const servingPassReadLimit = plan => checkpointReadLimit(plan) + batchReadLimit;
 const maxBatchBytes = 256_000;
 const schemaReadLimit = 4_096;
 // Initial schema probe, receipt transaction, confirmation and one ambiguous-response check.
@@ -205,7 +207,7 @@ export async function stageServingCatalogueBatch(db, plan, ordinal, hold, clock 
 export async function runServingCatalogueStaging(db, plan, hold, { limit = 1, clock = Date.now, deadline = Infinity, remainingReads = () => Infinity, verify = true } = {}) {
   assert.ok(Number.isSafeInteger(limit) && limit > 0 && limit <= maxServingBatchesPerSlot, "Invalid serving staging batch limit");
   const descriptor = readServingCataloguePlan(plan);
-  const rows = await db.prepare("SELECT ordinal,digest FROM next_catalogue_batch ORDER BY ordinal LIMIT ?", plan.batches.length + 4)
+  const rows = await db.prepare("SELECT ordinal,digest FROM next_catalogue_batch ORDER BY ordinal LIMIT ?", checkpointReadLimit(plan))
     .bind(plan.batches.length + 1).all();
   for (const { ordinal, digest } of rows.results) {
     assert.equal(digest, descriptor.batchesSha256[ordinal], "Candidate serving checkpoint differs");
