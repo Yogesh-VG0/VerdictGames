@@ -1,6 +1,22 @@
 // Reviewed Steam milestones. Keep storefront days separate from worldwide
 // announcements, and do not infer launches from the passage of a target date.
 export const storeReleases = [
+  { id:'48d8801b-5a27-4be3-abe5-18242f8501ef', slug:'dayz', app:221100, rawg:9811,
+    early:'2013-12-16', previous:'2013-12-16', full:'2018-12-13',
+    publisher:'https://dayz.com/article/general/dayz-1-0' },
+  { id:'8fbf1298-d436-45b8-8d36-25dfe12a6da9', slug:'rimworld', app:294100, rawg:12130,
+    early:'2016-07-15', previous:'2016-07-15', full:'2018-10-17',
+    publisher:'https://ludeon.com/blog/2016/06/steam-release-on-july-15/' },
+  { id:'4e664f55-a210-440a-aead-f391f6008832', slug:'hunt-showdown', app:594650, rawg:47428,
+    early:'2018-02-22', previous:'2018-02-22', full:'2019-08-27',
+    publisher:'https://www.huntshowdown.com/news/crytek-launch-hunt-showdown-early-access' },
+  { id:'b0bf7d98-315c-4ce7-b9b8-c9dcf5751ddf', slug:'raft', app:648800, rawg:46301,
+    early:'2018-05-23', full:'2022-06-20' },
+  { id:'577ad50b-d5dd-414e-8745-3181c7a66bbe', slug:'vampire-survivors', app:1794680, rawg:685577,
+    early:'2021-12-17', full:'2022-10-20' },
+  { id:'2affa3f0-f8b9-4880-8ed7-f325bd8b0c16', slug:'dead-cells', app:588650, rawg:11726,
+    early:'2017-05-10', full:'2018-08-07', publisher:'https://deadcells.com/products' },
+
   { id:'298478cc-4a3e-4892-9ff6-aeeae15dbfd7', slug:'path-of-exile-2', app:2694490, rawg:391403,
     early:'2024-12-06', full:'2026-12-11', previous:'2024-12-06', free:true,
     announcement:'https://store.steampowered.com/news/app/2694490/view/698783137904199598',
@@ -22,7 +38,7 @@ export const storeReleases = [
     early:'2024-04-18', previous:'2026-10-30', target:'2027-03',
     announcement:'https://norestforthewicked.com/news/no-rest-for-the-wicked-1-0-delay-announcement' },
 ].map(entry => ({...entry, source:'https://store.steampowered.com/app/'+entry.app+'/',
-  observedAt:'2026-12-13T19:13:00Z', platform:'Steam', status:entry.full?'released':'early_access',
+  observedAt:[221100,294100,594650,648800,1794680,588650].includes(entry.app) ? '2026-12-13T20:09:00Z' : '2026-12-13T19:13:00Z', platform:'Steam', status:entry.full?'released':'early_access',
   precision:entry.full || entry.target?.length===10 ? 'day' : entry.target ? 'month' : 'tba'}));
 
 export function storeReleasePatch(row) {
