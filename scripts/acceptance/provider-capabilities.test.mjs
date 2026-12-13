@@ -10,7 +10,7 @@ const wait = async (ms) => assert.ok(ms >= 350);
 test('checks exact Steam identity before extra queries and reports only fixed aggregate fields', async () => {
   const replies = [
     { access_token: 'private-token' },
-    [{ id: 2 }],
+    [{ id: 2 }, { id: 10 }, { id: 42 }],
     [
       {
         id: 113112,
@@ -54,7 +54,7 @@ test('checks exact Steam identity before extra queries and reports only fixed ag
   assert.equal(result.timeWithFiveSubmissions,0);
   assert.equal(result.rawgAgeDays,null);
   assert.equal(result.intent, true);
-  assert.deepEqual(result.signals, [{ type: 2, observed: 1, within48h: 0 }]);
+  assert.deepEqual(result.signals, [{ type: 2, observed: 1, within48h: 0 }, { type: 10, observed: 0, within48h: 0 }]);
   assert.ok(!JSON.stringify(result).includes('private'));
 });
 test('no retries on quota, no secret-bearing exception output, no reads without credentials', async () => {
