@@ -45,12 +45,16 @@ async function main(env) {
       openHostedPublication(previous.recovery, key).candidate, active, Date.now());
     const { accountId, visibilityDatabaseId, catalogueDatabaseId, workerName } = config;
     assert.ok(catalogueDatabaseId !== visibilityDatabaseId);
-    const readToken = env.CATALOGUE_PUBLISHER_CF_READ_TOKEN;
-    const writeToken = env.CATALOGUE_PUBLISHER_D1_WRITE_TOKEN;
+    const readToken = env.CATALOGUE_PUBLISHER_CF_READ_TOKEN?.trim();
+    const writeToken = env.CATALOGUE_PUBLISHER_D1_WRITE_TOKEN?.trim();
+    assert.match(readToken ?? "", /^[A-Za-z0-9_-]{20,}$/, "Invalid protected reader");
+    assert.match(writeToken ?? "", /^[A-Za-z0-9_-]{20,}$/, "Invalid protected accounting writer");
     const accounting = createPublicationD1({ accountId, databaseId: visibilityDatabaseId, readToken, writeToken });
     const quota = () => readPublicationQuota({ ...config, analyticsToken: readToken, billingToken: readToken });
+    phase = "fresh account quota";
+    const sample = await quota();
     phase = "administrative admission";
-    budget = await openAdministrativeReadBudget({ control: accounting, readUsage: quota, limit: 8_192 });
+    budget = await openAdministrativeReadBudget({ control: accounting, readUsage: async () => sample, limit: 8_192 });
     const control = createPublicationD1({ accountId, databaseId: visibilityDatabaseId, readToken, writeToken,
       defaultReadRows: 64, readBudget: budget });
     const catalogue = createPublicationD1({ accountId, databaseId: catalogueDatabaseId, readToken,
@@ -107,6 +111,8 @@ async function main(env) {
 try {
   await main(process.env);
 } catch (error) {
-  console.error("Protected serving intake stopped during " + phase + " (" + error.name + ")");
+  const diagnostic = /^(?:Cloudflare subscriptions|D1 analytics|D1) returned HTTP \d+$/.test(error.message)
+    ? error.message : error.reason === "reservation-unavailable" ? error.reason : error.name;
+  console.error("Protected serving intake stopped during " + phase + " (" + diagnostic + ")");
   process.exitCode = 1;
 }
