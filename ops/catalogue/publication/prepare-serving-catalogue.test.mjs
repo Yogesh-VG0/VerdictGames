@@ -3,7 +3,7 @@ import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
 import { projectCurrentPublicGame } from "../database/public-catalogue-projection.mjs";
 import { migrationDigest } from "./reconcile-current-data.mjs";
-import { installServingCatalogueStage, prepareServingCatalogue, runServingCatalogueStaging, servingCatalogueSwap,
+import { installServingCatalogueStage, prepareServingCatalogue, readServingCatalogueCompletion, runServingCatalogueStaging, sealServingCatalogueCompletion, servingCatalogueSwap,
   stageServingCatalogueBatch, verifyServingCatalogueStage } from "./prepare-serving-catalogue.mjs";
 import { planFullCatalogueStage } from "./stage-full-catalogue.mjs";
 
@@ -103,7 +103,20 @@ test("serving batches resume without replacing live player rows and the FTS swap
   }
   assert.equal((await runServingCatalogueStaging(db, plan, rejectHold, { verify: false })).outcome,
     "serving-stage-awaits-full-read-budget");
-  assert.equal((await verifyServingCatalogueStage(db, plan)).projectionDigest, plan.d1Receipt.projectionDigest);
+  const verified = await verifyServingCatalogueStage(db, plan);
+  assert.equal(verified.projectionDigest, plan.d1Receipt.projectionDigest);
+  assert.equal((await runServingCatalogueStaging(db, plan, rejectHold, { remainingReads: () => 100 })).outcome,
+    "serving-stage-awaits-full-read-budget");
+  assert.equal(await readServingCatalogueCompletion(db, plan.stage, plan.servingPlanSha256), null);
+  await assert.rejects(sealServingCatalogueCompletion(db, plan, { ...verified, projectionDigest: "changed" }, rejectHold),
+    /exact verified receipt/);
+  assert.equal(await sealServingCatalogueCompletion(db, plan, verified, async () => null), false);
+  loseReply = true;
+  assert.equal(await sealServingCatalogueCompletion(db, plan, verified, grant), true);
+  loseReply = false;
+  assert.deepEqual(await readServingCatalogueCompletion(db, plan.stage, plan.servingPlanSha256), verified);
+  assert.equal(await sealServingCatalogueCompletion(db, plan, verified, rejectHold), true);
+  await assert.rejects(readServingCatalogueCompletion(db, "other stage", plan.servingPlanSha256), /staged scope/);
   sqlite.exec("UPDATE next_catalogue_game SET detail='{}' WHERE slug='sealed-game-0'");
   await assert.rejects(() => verifyServingCatalogueStage(db, plan), /Serving record differs/);
   const originalDetail = plan.batches.flat().find(([table, row]) => table === "game" && row[1] === "sealed-game-0")[1][8];

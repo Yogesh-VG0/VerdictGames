@@ -11,6 +11,11 @@ const indexedReadLimit = 4;
 const insertReadLimit = 256;
 const batchReadLimit = publicationWriteHoldReadLimit + 3 * indexedReadLimit + (maxBatchRows + 1) * insertReadLimit;
 const maxBatchBytes = 256_000;
+const schemaReadLimit = 4_096;
+// Initial schema probe, receipt transaction, confirmation and one ambiguous-response check.
+export const servingCompletionReadLimit = 4 * schemaReadLimit + publicationWriteHoldReadLimit + 20;
+const servingCompletionSchema = `CREATE TABLE next_catalogue_verified (
+  digest TEXT PRIMARY KEY, stage TEXT NOT NULL, receipt TEXT NOT NULL) WITHOUT ROWID`;
 export const maxServingBatchesPerSlot = 96;
 // D1 counts the table write and each ordinary secondary index. Local D1 reports
 // one write for the sampled FTS inserts. Allow two per FTS row until the first
@@ -214,25 +219,39 @@ export async function runServingCatalogueStaging(db, plan, hold, { limit = 1, cl
     done.add(ordinal);
   }
   if (done.size !== plan.batches.length) return { outcome: "checkpointed", completed: done.size, total: plan.batches.length, spent };
-  if (!verify) return { outcome: "serving-stage-awaits-full-read-budget", completed: done.size, total: plan.batches.length, spent };
+  if (!verify || clock() >= deadline || remainingReads() < servingVerificationReadLimit(plan) + servingCompletionReadLimit) {
+    return { outcome: "serving-stage-awaits-full-read-budget", completed: done.size, total: plan.batches.length, spent };
+  }
   return { outcome: "serving-stage-verified", completed: done.size, spent, receipt: await verifyServingCatalogueStage(db, plan) };
+}
+
+function countReadLimit(table, count) {
+  return table === "search_text" ? 22_000 : count + 4;
+}
+
+function servingVerificationReadLimit(plan) {
+  const inventories = tables.reduce((sum, table) => sum + countReadLimit(table, plan.counts[table]), 0);
+  const pages = Object.keys(readbackColumns).reduce((sum, table) => sum + Math.ceil(plan.counts[table] / 512), 0);
+  return indexedReadLimit + plan.batches.length + 4 + inventories + pages * 520 + plan.counts.game + 4;
 }
 
 export async function verifyServingCatalogueStage(db, plan) {
   const descriptor = readServingCataloguePlan(plan);
-  const scope = await db.prepare("SELECT digest FROM next_catalogue_plan WHERE slot=1").bind().first();
+  const scope = await db.prepare("SELECT digest FROM next_catalogue_plan WHERE slot=1", indexedReadLimit).bind().first();
   assert.equal(scope?.digest, plan.servingPlanSha256, "Candidate serving scope changed");
-  const checkpoints = await db.prepare("SELECT ordinal,digest FROM next_catalogue_batch ORDER BY ordinal LIMIT ?")
+  const checkpoints = await db.prepare("SELECT ordinal,digest FROM next_catalogue_batch ORDER BY ordinal LIMIT ?", plan.batches.length + 4)
     .bind(plan.batches.length + 1).all();
   assert.deepEqual(checkpoints.results.map(({ ordinal, digest }) => [ordinal, digest]),
     descriptor.batchesSha256.map((digest, ordinal) => [ordinal, digest]), "Serving batches are incomplete");
   for (const table of tables) {
     const name = stagedName(table);
-    const query = `SELECT count(*) AS count FROM ${name}`;
+    const expected = descriptor.counts[table];
+    const bound = countReadLimit(table, expected);
     const row = table === "search_text"
-      ? await db.prepare(query + ` WHERE ${name} MATCH ?`, 22_000).bind('shorts : "|all|"').first()
-      : await db.prepare(query, descriptor.counts[table] + 256).bind().first();
-    assert.equal(row?.count, descriptor.counts[table], "Serving row count changed for " + table);
+      ? await db.prepare(`SELECT count(*) AS count FROM (SELECT rowid FROM ${name} WHERE ${name} MATCH ? LIMIT ?)`, bound)
+        .bind('shorts : "|all|"', expected + 1).first()
+      : await db.prepare(`SELECT count(*) AS count FROM (SELECT 1 FROM ${name} LIMIT ?)`, bound).bind(expected + 1).first();
+    assert.equal(row?.count, expected, "Serving row count changed for " + table);
   }
   const ordinaryRows = Object.fromEntries(Object.keys(readbackColumns).map(table => [table, new Map()]));
   for (const batch of plan.batches) {
@@ -262,11 +281,53 @@ export async function verifyServingCatalogueStage(db, plan) {
     }
     assert.equal(ordinaryRows[table].size, 0, "Serving readback is missing rows: " + table);
   }
-  const { results } = await db.prepare("SELECT id,slug FROM next_catalogue_game ORDER BY id LIMIT ?")
+  const { results } = await db.prepare("SELECT id,slug FROM next_catalogue_game ORDER BY id LIMIT ?", descriptor.counts.game + 4)
     .bind(descriptor.counts.game + 1).all();
   assert.equal(migrationDigest(results.map(row => [row.id, row.slug])), descriptor.d1Receipt.visibleIdentitySha256,
     "Serving catalogue identities differ from the sealed stage");
   return { ...descriptor.d1Receipt, servingPlanSha256: plan.servingPlanSha256 };
+}
+
+export async function readServingCatalogueCompletion(db, stage, digest) {
+  const schema = await db.prepare("SELECT sql FROM sqlite_schema WHERE type='table' AND name='next_catalogue_verified' LIMIT 1",
+    schemaReadLimit).bind().first();
+  if (!schema) return null;
+  assert.equal(schema.sql, servingCompletionSchema, "Serving completion schema changed");
+  const row = await db.prepare("SELECT stage,receipt FROM next_catalogue_verified WHERE digest=?", indexedReadLimit).bind(digest).first();
+  if (!row) return null;
+  const receipt = JSON.parse(row.receipt);
+  const scope = await db.prepare("SELECT digest FROM next_catalogue_plan WHERE slot=1", indexedReadLimit).bind().first();
+  assert.ok(row.stage === stage && receipt.servingPlanSha256 === digest && scope?.digest === digest,
+    "Serving completion differs from its staged scope");
+  return receipt;
+}
+
+export async function sealServingCatalogueCompletion(db, plan, receipt, hold, clock = Date.now) {
+  const expected = { ...plan.d1Receipt, servingPlanSha256: plan.servingPlanSha256 };
+  assert.deepEqual(receipt, expected, "Serving completion requires the exact verified receipt");
+  const prior = await readServingCatalogueCompletion(db, plan.stage, plan.servingPlanSha256);
+  if (prior) {
+    assert.deepEqual(prior, expected, "Durable serving receipt changed");
+    return true;
+  }
+  const batchSha256 = migrationDigest({ purpose: "seal-serving-stage", stage: plan.stage, receipt });
+  const writes = 8;
+  const permit = await hold({ batchSha256, writes });
+  if (permit?.batchSha256 !== batchSha256 || permit.rows !== writes || clock() >= permit.deadline) return false;
+  try {
+    const results = await db.batch([
+      db.prepare(servingCompletionSchema.replace("CREATE TABLE ", "CREATE TABLE IF NOT EXISTS "), schemaReadLimit).bind(),
+      db.prepare(`INSERT INTO next_catalogue_verified(digest,stage,receipt) VALUES (?,?,?)
+        ON CONFLICT(digest) DO NOTHING`, indexedReadLimit).bind(plan.servingPlanSha256, plan.stage, JSON.stringify(receipt)),
+    ]);
+    assert.ok(results.length === 2 && results.every(row => row.success && Number.isSafeInteger(row.meta?.rows_written)) &&
+      results.reduce((total, row) => total + row.meta.rows_written, 0) <= writes, "Serving receipt exceeded its write reservation");
+  } catch (error) {
+    if (!await readServingCatalogueCompletion(db, plan.stage, plan.servingPlanSha256)) throw error;
+  }
+  assert.deepEqual(await readServingCatalogueCompletion(db, plan.stage, plan.servingPlanSha256), expected,
+    "Durable serving receipt did not verify");
+  return true;
 }
 
 /** Execute these statements together under the protected publication fence. */
