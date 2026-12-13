@@ -87,12 +87,25 @@ export const reviewedPlatformGames = [
     platforms: ['PlayStation 4', 'PC'] },
 ];
 
+// The first listing was unlisted. The other Steam URLs redirected away
+// from the game on December 14. None establishes a permanent free offer.
+const missingOffers = new Map([
+  ['4211a9ca-92c8-4d03-b236-b5578ef9e927', ['half-life-2-lost-coast', 340]],
+  ['c21c567b-c01a-4ca1-a632-16462f6da034', ['pro-evolution-soccer-2017', 456610]],
+  ['ff757ca3-a853-4e9a-8056-5e8ea96cc21f', ['breach', 421650]],
+  ['20001a4e-497e-42ca-b0c8-86db50f8c8ad', ['szone-online', 316390]],
+]);
+
 /**
  * @param {{id?: string, slug?: string, steam_app_id?: number | null, steam_url?: string | null, rawg_id?: number | null, igdb_id?: number | null, release_date?: string | null, description?: string | null, screenshots?: string[] | null, header_image?: string | null, is_featured_manual?: boolean | null, developer?: string | null, monetization?: string | null, is_free?: boolean | null}} row
  * @returns {{developer?: string, description?: string, cover_image?: string, header_image?: string, is_free?: boolean, release_status?: string, monetization?: 'Paid'|'Free'|'Unknown', platforms?: string[], release_date?: string, steam_app_id?: null, steam_url?: string | null, reviewed_full_release_month?: string, reviewed_identity_release_date?: string, igdb_id?: null, igdb_url?: null, igdb_rating?: null, igdb_summary?: null, screenshots?: string[], critic_score?: number | null, critic_source_count?: number, confidence?: number, score?: number, verdict_score?: number}}
  */
 export function reviewedGameMetadata(row) {
-  return { ...reviewedFields(row), ...storeReleasePatch(row) };
+  const patch = { ...reviewedFields(row), ...storeReleasePatch(row) };
+  const offer = missingOffers.get(row.id);
+  if (offer && offer[0] === row.slug && offer[1] === row.steam_app_id &&
+      row.monetization === 'Free' && row.is_free === false) patch.monetization = 'Unknown';
+  return patch;
 }
 
 function reviewedFields(row) {

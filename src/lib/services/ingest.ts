@@ -7,7 +7,6 @@
  *   3. Check for duplicates via slug or rawg_id
  *   4. Enrich with multiple sources in parallel:
  *      - Steam reviews + player counts + price
- *      - CheapShark deals / pricing
  *      - IGDB metadata (ratings, trailers, links)
  *      - Wikipedia summaries
  *   5. Merge all data into unified game record
@@ -41,7 +40,6 @@ import {
   extractSteamPrice,
 } from "../external/steam";
 import { hasSteamAdultOnlyDescriptor } from '../utils/public-safety.mjs';
-import { findCheapSharkDeal } from "../external/cheapshark";
 import { findIgdbMatch, extractIgdbEnrichment, isIgdbConfigured } from "../external/igdb";
 import { validateAndGetSteamCover } from "../utils/mediaReadiness";
 import { matchedIgdbArtwork, preferExistingCover, reviewedHeroArtwork, selectLandscapeArtwork, verifiedSteamLibraryHero } from '../utils/artwork-policy.mjs';
@@ -225,7 +223,6 @@ export async function ingestGame(options: IngestOptions): Promise<IngestResult> 
     steamReviewData,
     steamAppData,
     steamPlayerData,
-    cheapSharkData,
     candidateIgdbData,
     wikiData,
     hltbData,
@@ -233,7 +230,6 @@ export async function ingestGame(options: IngestOptions): Promise<IngestResult> 
     steamAppId ? getSteamReviewSummary(steamAppId) : Promise.resolve(null),
     steamAppId ? getSteamAppDetails(steamAppId) : Promise.resolve(null),
     steamAppId ? getSteamPlayerCount(steamAppId) : Promise.resolve(null),
-    findCheapSharkDeal(fullGame.name, steamAppId).catch(() => null),
     isIgdbConfigured()
       ? findIgdbMatch(
           fullGame.name,
@@ -268,27 +264,10 @@ export async function ingestGame(options: IngestOptions): Promise<IngestResult> 
   ];
   const hasFreeTag = allTags.some((t) => freeIndicators.includes(t));
 
-  // ── Step 7: Process CheapShark data ──
-  let cheapsharkId: string | null = null;
   let priceCurrent: number | null = steamPrice?.priceCurrent ?? null;
   const priceCurrency: string = steamPrice?.priceCurrency ?? "USD";
-  let priceLowest: number | null = null;
-  let priceDealUrl: string | null = null;
   const isFree = steamPrice?.isFree ?? hasFreeTag;
   if (isFree) priceCurrent = 0;
-
-  if (cheapSharkData) {
-    cheapsharkId = cheapSharkData.cheapsharkId;
-    // CheapShark may have better deal prices
-    if (!isFree && priceCurrency === 'USD' && cheapSharkData.priceCurrent !== null && cheapSharkData.priceCurrent > 0) {
-      if (priceCurrent === null || cheapSharkData.priceCurrent < priceCurrent) {
-        priceCurrent = cheapSharkData.priceCurrent;
-      }
-    }
-    priceLowest = cheapSharkData.priceLowest;
-    priceDealUrl = cheapSharkData.priceDealUrl;
-    enrichmentSources.push("cheapshark");
-  }
 
   // ── Step 8: Process IGDB data ──
   let igdbEnrichment: ReturnType<typeof extractIgdbEnrichment> | null = null;
@@ -449,8 +428,6 @@ export async function ingestGame(options: IngestOptions): Promise<IngestResult> 
     // Multi-source fields
     price_current: priceCurrent,
     price_currency: priceCurrency,
-    price_lowest: priceLowest,
-    price_deal_url: priceDealUrl,
     is_free: isFree,
     current_players: currentPlayers,
     players_updated_at: currentPlayers !== null ? new Date().toISOString() : null,
@@ -466,7 +443,6 @@ export async function ingestGame(options: IngestOptions): Promise<IngestResult> 
     metacritic_url: fullGame.metacritic_url ?? null,
     website_url: igdbEnrichment?.websiteUrl ?? fullGame.website ?? null,
     reddit_url: igdbEnrichment?.redditUrl ?? fullGame.reddit_url ?? null,
-    cheapshark_id: cheapsharkId,
     steam_rating_label: steamRatingLabel,
     rawg_metacritic: rawgMetacritic,
     rawg_rating: rawgRating,
@@ -593,20 +569,6 @@ export async function ingestGame(options: IngestOptions): Promise<IngestResult> 
         source_name: "igdb",
         source_game_id: String(igdbEnrichment.igdbId),
         source_url: igdbEnrichment.igdbUrl,
-      },
-      { onConflict: "source_name,source_game_id" }
-    );
-  }
-
-  // CheapShark source
-  if (cheapsharkId) {
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    await (supabase.from("game_sources") as any).upsert(
-      {
-        game_id: gameId,
-        source_name: "cheapshark",
-        source_game_id: cheapsharkId,
-        source_url: priceDealUrl,
       },
       { onConflict: "source_name,source_game_id" }
     );

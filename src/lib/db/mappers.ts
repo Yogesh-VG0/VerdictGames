@@ -107,7 +107,6 @@ function computeTrendingReason(row: GameRow, label: VerdictLabel, observedNow: n
   const observationAge = observedNow - Date.parse(row.players_updated_at ?? '');
   if (currentPlayers > 10000 && observationAge >= 0 && observationAge <= 24 * 60 * 60 * 1000) return "🎮 Popular Now";
   if (score >= 90 && reviewCount >= 150) return "Top Rated";
-  if (row.price_deal_url && row.price_lowest != null && score >= 75) return "On Sale";
   if (score >= 82 && reviewCount < 150 && currentPlayers < 5000) return "💎 Hidden Gem";
 
   // 5. Cooling-off signal — keep this narrow so strong top-rated games do not look weak by default
@@ -149,6 +148,8 @@ export function mapGameRowAt(input: GameRow, observedNow: number): Game {
     tags: strings(input.tags), genres: strings(input.genres),
     platforms: strings(reviewed.platforms ?? input.platforms), screenshots: strings(reviewed.screenshots ?? input.screenshots),
     pros: strings(input.pros), cons: strings(input.cons), release_status: reviewed.release_status ?? (typeof input.release_status === "string" ? input.release_status : null) };
+  // A historical comparison link never proves a current sale or an edition match.
+  const legacyQuote = Boolean(row.price_deal_url?.includes('cheapshark.com/'));
   const sharedLegacy = isLegacySharedSteamListing(input.slug, input.steam_app_id);
   const unverifiedSteamBlend = hasLegacyWrongSteamBlend(input);
   const flagProvisional = (row as GameRow & { is_provisional?: boolean }).is_provisional ?? false;
@@ -286,10 +287,10 @@ export function mapGameRowAt(input: GameRow, observedNow: number): Game {
     trending: row.trending,
 
     // Multi-source fields
-    priceCurrent: row.price_current === 0 && row.is_free === false ? undefined : row.price_current ?? undefined,
+    priceCurrent: legacyQuote || (row.price_current === 0 && row.is_free === false) ? undefined : row.price_current ?? undefined,
     priceCurrency: row.price_currency ?? undefined,
-    priceLowest: row.price_lowest ?? undefined,
-    priceDealUrl: row.price_deal_url ?? undefined,
+    priceLowest: legacyQuote ? undefined : row.price_lowest ?? undefined,
+    priceDealUrl: legacyQuote ? undefined : row.price_deal_url ?? undefined,
     isFree: row.is_free ?? undefined,
     currentPlayers: sharedLegacy ? undefined : row.current_players ?? undefined,
     peakPlayers24h: sharedLegacy ? undefined : row.peak_players_24h ?? undefined,

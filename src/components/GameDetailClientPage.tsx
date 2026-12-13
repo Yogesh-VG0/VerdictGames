@@ -2,6 +2,7 @@
 
 import { useState, useCallback, useRef, useEffect, useLayoutEffect, useSyncExternalStore } from "react";
 import Link from "next/link";
+import PCPriceCheck from '@/components/PCPriceCheck';
 import { useQuery } from "@tanstack/react-query";
 import { motion } from "framer-motion";
 import {
@@ -22,7 +23,7 @@ import dynamic from "next/dynamic";
 import SteamObservationTime from "@/components/SteamObservationTime";
 import type { SteamNewsArticle, SteamAchievementItem } from "@/lib/api";
 import type { Game, PaginatedResponse, Review } from "@/lib/types";
-import { formatDate, scoreColor, cn, formatPrice, scoreGlowClass, formatTimeAgo } from "@/lib/utils";
+import { formatDate, scoreColor, cn, scoreGlowClass, formatTimeAgo } from "@/lib/utils";
 import { displaySteamReviewEvidence, verdictConfidencePercent } from '@/lib/utils/scoring';
 import { formatReviewedSteamModes } from '@/lib/utils/reviewed-discovery-modes.mjs';
 import PlatformIcon from "@/components/ui/PlatformIcon";
@@ -512,8 +513,7 @@ export default function GameDetailClientPage({
     );
   }
 
-  const currentPrice = formatPrice(game.priceCurrent, game.priceCurrency);
-  const lowestPrice = formatPrice(game.priceLowest, game.priceCurrency);
+
   const isPreviewGame = game.isPreview === true;
   const isProvisional = game.isProvisional || game.releaseStatus === "upcoming" || game.verdictLabel === "COMING SOON";
   const notices = getGameNotices(game);
@@ -1167,7 +1167,7 @@ export default function GameDetailClientPage({
 
               {/* ── Where to Play ── */}
               <FadeInSection>
-                {(game.steamUrl || game.playStoreUrl || game.appStoreUrl || game.websiteUrl || currentPrice) && (
+                {(game.steamUrl || game.playStoreUrl || game.appStoreUrl || game.websiteUrl || game.steamAppId) && (
                   <section className="rounded-2xl border border-border bg-surface p-5 space-y-4">
                     <h3 className="text-sm font-bold text-foreground uppercase tracking-wider section-title-line">
                       Where to Play
@@ -1209,18 +1209,6 @@ export default function GameDetailClientPage({
                           <span className="text-xs text-tertiary group-hover:text-secondary transition-colors">→</span>
                         </a>
                       )}
-                      {game.priceDealUrl && (
-                        <a
-                          href={game.priceDealUrl}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          className="flex items-center gap-3 px-4 py-3 text-sm font-medium rounded-xl border border-border bg-surface-2 text-foreground hover:border-warning hover:bg-warning/5 transition-all group w-full"
-                        >
-                          <Tag className="w-4 h-4 text-warning" />
-                          <span className="flex-1">Best Deal</span>
-                          <span className="text-xs text-tertiary group-hover:text-warning transition-colors">→</span>
-                        </a>
-                      )}
                       {game.websiteUrl && (
                         <a
                           href={game.websiteUrl}
@@ -1234,24 +1222,7 @@ export default function GameDetailClientPage({
                         </a>
                       )}
                     </div>
-
-                    {/* Price info */}
-                    {(currentPrice || lowestPrice) && (
-                      <div className="pt-3 border-t border-border/50 space-y-1.5">
-                        {currentPrice && (
-                          <div className="flex justify-between text-sm">
-                            <span className="text-tertiary">Current price</span>
-                            <span className="font-bold text-accent">{currentPrice}</span>
-                          </div>
-                        )}
-                        {lowestPrice && (
-                          <div className="flex justify-between text-sm">
-                            <span className="text-tertiary">All-time low</span>
-                            <span className="font-semibold text-success">{lowestPrice}</span>
-                          </div>
-                        )}
-                      </div>
-                    )}
+                    {game.steamAppId && !game.isFree && !game.isPreview && <PCPriceCheck slug={game.slug} app={game.steamAppId} />}
                   </section>
                 )}
               </FadeInSection>
@@ -1598,10 +1569,9 @@ export default function GameDetailClientPage({
         <FadeInSection>
           <div className="text-[10px] text-tertiary border-t border-border pt-4 mt-8 space-y-1">
             <p>
-              Data sourced from RAWG, Steam, IGDB, CheapShark, Wikipedia, HLTB, and GX Corner.
-              {game.enrichmentSources && game.enrichmentSources.length > 0 && (
-                <> Sources: {game.enrichmentSources.join(", ")}.</>
-              )}
+              {game.enrichmentSources?.length
+                ? <>Catalogue sources include {game.enrichmentSources.join(", ")}.</>
+                : <>Catalogue data from Verdict Games.</>}
             </p>
             <p>
               All game titles, trademarks, and copyrights belong to their respective owners.
