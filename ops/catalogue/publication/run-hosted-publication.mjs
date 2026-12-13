@@ -256,7 +256,8 @@ async function run(env, allowPreparation = true, readBudget) {
       deadline, remainingReads, verify: fullBudget });
     // The second pass uses the same sealed plan and read lease. The batch
     // runner checks the remaining read budget and books each write separately.
-    if (automatic && installed.outcome !== 'installed' && result.outcome === 'checkpointed' && result.spent > 0) {
+    if (automatic && isFreshSlot(slot) && installed.outcome !== 'installed' &&
+        result.outcome === 'checkpointed' && result.spent > 0) {
       const next = await runServingCatalogueStaging(catalogue, plan, hold, { limit: input.limit,
         deadline: Date.now() + 5 * 60_000, remainingReads, verify: fullBudget });
       const releasedWrites = (result.releasedWrites ?? 0) + (next.releasedWrites ?? 0);
@@ -1332,12 +1333,6 @@ async function run(env, allowPreparation = true, readBudget) {
 try {
   const result = await run(process.env, !process.env.CATALOGUE_SERVING_ACTIVATION_PLAN);
   report(result);
-  if (result.outcome === 'checkpointed' && result.spent > 0 && process.env.CATALOGUE_SERVING_STAGE_SLOT &&
-      isFreshSlot(process.env.CATALOGUE_SERVING_STAGE_SLOT)) {
-    // One additional independently admitted batch in the same trusted slot.
-    // An exhausted allowance, expired slot or no progress ends the job.
-    report(await run(process.env));
-  }
   if (["renewal-candidate-prepared", "static-provider-candidate-prepared", 'discovery-candidate-prepared',
     'metadata-candidate-revalidated'].includes(result.outcome)) {
     const transition = await run({ ...process.env, CATALOGUE_PUBLISHER_MODE: 'apply' }, false);
