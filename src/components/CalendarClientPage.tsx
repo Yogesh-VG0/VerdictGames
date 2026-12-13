@@ -375,7 +375,7 @@ export default function CalendarClientPage({ initialMonth, initialMonthData, tod
                 }}
                 className={`shrink-0 px-3 py-2 rounded-xl text-xs sm:text-sm font-medium transition-all relative ${
                   monthOption.key === selectedMonth
-                    ? "bg-accent text-white shadow-lg shadow-accent/20"
+                    ? "bg-accent text-accent-foreground shadow-lg shadow-accent/20"
                     : isCurrent
                       ? "bg-accent/10 border border-accent/30 text-accent"
                       : "bg-surface border border-border text-secondary hover:text-foreground hover:border-border-hover"

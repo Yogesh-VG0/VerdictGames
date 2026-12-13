@@ -80,7 +80,7 @@ export default function ListsPage({ initialData }: { initialData?: ListSummaries
               aria-pressed={tab === t.id}
               className={`px-4 py-2 rounded-xl text-sm font-medium transition-all ${
                 tab === t.id
-                  ? "bg-accent text-white shadow-lg shadow-accent/20"
+                  ? "bg-accent text-accent-foreground shadow-lg shadow-accent/20"
                   : "bg-surface border border-border text-secondary hover:text-foreground"
               }`}
             >
@@ -202,7 +202,7 @@ export default function ListsPage({ initialData }: { initialData?: ListSummaries
             <Link href="/search?sort=top-rated" className="px-4 py-2 text-sm font-medium text-accent border border-accent/30 rounded-xl hover:bg-accent/10 transition-colors">
               Browse Top Rated
             </Link>
-            <Link href="/search?sort=trending" className="px-4 py-2 text-sm font-medium text-white bg-accent rounded-xl hover:bg-accent-hover transition-colors">
+            <Link href="/search?sort=trending" className="px-4 py-2 text-sm font-medium text-accent-foreground bg-accent rounded-xl hover:bg-accent-hover transition-colors">
               Explore Trending
             </Link>
           </div>

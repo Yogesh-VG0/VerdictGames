@@ -293,7 +293,7 @@ export default function NewsPage() {
                     {article.related.slice(0, 2).map((rel) => (
                       <span
                         key={rel.url}
-                        className="text-[8px] text-tertiary/70 bg-surface-2 px-1.5 py-0.5 rounded-full border border-border"
+                        className="text-[10px] text-tertiary bg-surface-2 px-1.5 py-0.5 rounded-full border border-border"
                       >
                         {rel.name}
                       </span>

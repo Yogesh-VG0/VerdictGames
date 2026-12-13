@@ -1,7 +1,9 @@
 import { SEARCH_GENRE_OPTIONS } from '../../../src/lib/utils/search-genres.mjs';
 
 const pageSize = 25;
-const scanSize = 64;
+// Chart intersections also resolve the canonical game rank per candidate.
+const windowSize = filters => filters[0][0] === 'chart' && filters.length > 3 ? 32 : 64;
+const charts = new Set(['highest-rated','most-reviewed','hidden-gems']);
 const platforms = new Set(['PC', 'PlayStation 5', 'PlayStation 4', 'Xbox Series X|S', 'Xbox One',
   'Nintendo Switch', 'Nintendo Switch 2', 'macOS', 'Linux']);
 const platformFamilies = new Map([
@@ -13,7 +15,7 @@ const monetizations = new Set(['Free', 'Paid', 'Free with IAP', 'Free with Ads',
 const cursorPattern = /^([a-f0-9]{64})\.([1-9]\d{0,15})$/;
 
 export function isDiscoveryBrowse(params) {
-  return params.has('minReviews') || params.has('mode') || params.has('after') || params.get('sort') === 'catalogue-rank';
+  return params.has('minReviews') || params.has('mode') || params.has('after') || params.get('sort') === 'catalogue-rank' || charts.has(params.get('sort'));
 }
 
 export function parseDiscoveryBrowse(params) {
@@ -27,8 +29,9 @@ export function parseDiscoveryBrowse(params) {
   const monetization = params.get('monetization') ?? 'All';
   const genre = params.get('genre') ?? '';
   const year = params.get('year') ?? '';
-  if (params.get('q') || params.get('sort') !== 'catalogue-rank' ||
-      (!floor && !mode) || (floor !== null && !['100', '1000', '10000'].includes(floor)) ||
+  const chart = charts.has(params.get('sort')) ? params.get('sort') : null;
+  if (params.get('q') || params.has('activity') || (!chart && params.get('sort') !== 'catalogue-rank') ||
+      (!chart && !floor && !mode) || (floor !== null && !['100', '1000', '10000'].includes(floor)) ||
       (mode !== null && !['co-op', 'multiplayer'].includes(mode)) ||
       (after !== null && !cursor) || !Number.isSafeInteger(rank) ||
       !Number.isSafeInteger(page) || page < 1 || page > 10_000 || Boolean(cursor) !== (page > 1) ||
@@ -36,11 +39,16 @@ export function parseDiscoveryBrowse(params) {
       (year && !/^\d{4}$/.test(year)) || (genre && !SEARCH_GENRE_OPTIONS.includes(genre))) return null;
 
   const filters = [];
+  if (chart) filters.push(['chart',year ? chart+'-'+year : chart]);
+  // Sparse price classes are often empty. Prove absence by seeking the
+  // exact posting instead of traversing years of unrelated records.
+  const sparsePrice = !['All','Free','Paid'].includes(monetization);
+  if (sparsePrice) filters.push(['monetization',monetization.toLowerCase()]);
   // Verified modes have the smallest coverage. Start there so a rare match
   // does not require walking a year of unrelated releases. Every posting
   // uses the same global rank, including cursors issued before this change.
   if (mode) filters.push(['mode', mode]);
-  if (year) filters.push(['year', year]);
+  if (year && !chart) filters.push(['year', year]);
   // The lead is a single key. A platform family needs the IN predicate below.
   const exactConsole = ['Nintendo Switch 2', 'PlayStation 4', 'Xbox One', 'macOS', 'Linux'].includes(platform);
   if (exactConsole) filters.push(['platform', platform.toLowerCase()]);
@@ -50,18 +58,23 @@ export function parseDiscoveryBrowse(params) {
     const member = platformFamilies.get(platform);
     filters.push(['platform', platform.toLowerCase(), ...(member ? [member.toLowerCase()] : [])]);
   }
-  if (monetization !== 'All') filters.push(['monetization', monetization.toLowerCase()]);
-  return { kind: 'discovery', generation: cursor?.[1], rank, page, floor, mode, filters };
+  if (!sparsePrice && monetization !== 'All') filters.push(['monetization', monetization.toLowerCase()]);
+  return { kind: 'discovery', generation: cursor?.[1], rank, page, floor, mode, filters, chart };
 }
 
 export function discoveryBrowseQuery({ filters: [lead, ...others], rank, mode }, identitySql) {
+  // Chart order and catalogue rank are separate key spaces. Resolve only
+  // the bounded candidate window before probing canonical facet keys.
+  const chartFilters = lead[0] === 'chart' && others.length;
+  const scanSize = windowSize([lead, ...others]);
   return {
     sql: `WITH candidates AS MATERIALIZED (SELECT rank, game_id FROM facet
                 WHERE kind=? AND key=? AND rank>? ORDER BY rank LIMIT ${scanSize + 1}),
               hits AS MATERIALIZED (SELECT c.rank, c.game_id FROM candidates c
+                ${chartFilters ? 'CROSS JOIN game base ON base.id=c.game_id' : ''}
                 WHERE c.rank <= coalesce((SELECT rank FROM candidates ORDER BY rank LIMIT 1 OFFSET ${scanSize - 1}), c.rank)
                 ${others.map(([, ...keys]) => `AND EXISTS (SELECT 1 FROM facet f
-                  WHERE f.kind=? AND f.key ${keys.length === 1 ? '= ?' : 'IN (?, ?)'} AND f.rank=c.rank)`).join(' ')}
+                  WHERE f.kind=? AND f.key ${keys.length === 1 ? '= ?' : 'IN (?, ?)'} AND f.rank=${chartFilters ? 'base' : 'c'}.rank)`).join(' ')}
                 ORDER BY c.rank LIMIT ${pageSize + 1})
             SELECT (SELECT count(*) FROM candidates) AS scanned,
               (SELECT rank FROM candidates ORDER BY rank LIMIT 1 OFFSET ${scanSize - 1}) AS through,
@@ -74,6 +87,7 @@ export function discoveryBrowseQuery({ filters: [lead, ...others], rank, mode },
 }
 
 export function discoveryBrowsePage(result, request, generation, permittedIds) {
+  const scanSize = windowSize(request.filters);
   const identities = JSON.parse(result.identities);
   const last = identities[pageSize - 1]?.rank;
   const next = identities.length > pageSize ? last : result.scanned > scanSize ? result.through : null;

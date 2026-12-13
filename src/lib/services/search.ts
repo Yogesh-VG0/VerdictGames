@@ -1,7 +1,7 @@
 import { getUpcomingMetadataScore, projectBrowseCard, projectReviewedRelease, rankCatalogueCohort } from "@/lib/services/catalogue-discovery-ranking";
 import { unstable_cache } from "next/cache";
 import { unstable_rethrow } from "next/navigation";
-import { ACTIVITY_MODES, discoveryScopeError, expandGameSearchAlias, hasDiscoveryScope, searchGamesStateToFilters, type SearchGamesState } from "@/lib/search";
+import { ACTIVITY_MODES, chartFor, discoveryScopeError, expandGameSearchAlias, hasDiscoveryScope, matchesChartPage, searchGamesStateToFilters, type SearchGamesState } from "@/lib/search";
 import { GAME_CARD_COLUMNS_WITH_DESC } from "@/lib/db/columns";
 import { mapGameRow } from "@/lib/db/mappers";
 import { getPublicSupabase, hasPublicSupabaseEnv } from "@/lib/supabase/public";
@@ -157,7 +157,7 @@ function createSearchQueryFactory(state: SearchGamesState, filterOnly = false) {
       query = query.or(searchGenrePredicate(genre));
     }
 
-    if (year) {
+    if (year && !(ids && chartFor(sort))) {
       query = query.gte("release_date", `${year}-01-01`).lte("release_date", `${year}-12-31`);
     }
 
@@ -215,6 +215,9 @@ function createSearchQueryFactory(state: SearchGamesState, filterOnly = false) {
           .order("score", { ascending: false })
           .order("id", { ascending: true });
         break;
+      case "highest-rated":
+      case "most-reviewed":
+      case "hidden-gems":
       case "catalogue-rank":
         query = query.not("cover_image", "is", null).neq("cover_image", "");
         break;
@@ -535,7 +538,7 @@ const readScopedBrowsePool = unstable_cache(
 async function readBrowseCards(ids: string[], projection?: 'newest' | 'trending' | 'upcoming', scope?: SearchGamesState,
   published?: Map<string, PublishedBrowseIdentity>): Promise<Game[]> {
   const hasRating = published && [...published.values()].some(item => item.publishedIgdb);
-  const columns = GAME_CARD_COLUMNS_WITH_DESC + (projection === 'newest' ? NEWEST_EVIDENCE_COLUMNS : hasRating ? ',igdb_id' : '') +
+  const columns = GAME_CARD_COLUMNS_WITH_DESC + (projection === 'newest' || (scope && chartFor(scope.sort)) ? NEWEST_EVIDENCE_COLUMNS : hasRating ? ',igdb_id' : '') +
     (hasRating ? ',igdb_rating' : '') + (published?.size ? ',last_enriched_at' : '');
   const signal = AbortSignal.timeout(5000);
   let data: GameRow[];
@@ -617,7 +620,9 @@ export async function readAuthoritativePreparedBrowse(state: SearchGamesState): 
     if (!usesEdgePreparedBrowse(state) || Date.now() >= expiresAt || cards.length !== ids.length ||
         !items.every(({ id, slug }) => byId.get(id)?.slug === slug) ||
         (state.minReviews && cards.some(game => game.reviewCount < Number(state.minReviews)))) return null;
-    return { ...pagination, items: items.map(({ id }) => byId.get(id)!) };
+    const ordered = items.map(({ id }) => byId.get(id)!);
+    if (chartFor(state.sort) && !matchesChartPage(state.sort, state.year, ordered)) return null;
+    return { ...pagination, items: ordered };
   } catch (error) {
     // Preserve Next's dynamic-rendering signals and use the existing search on
     // provider timeouts or a changed public identity.

@@ -363,7 +363,7 @@ function AuthModalContent({ isOpen, onClose, defaultTab = "login", message }: Au
                   <ShieldCheck className="h-5 w-5" />
                 </div>
                 <div className="min-w-0">
-                  <p className="text-[11px] font-semibold uppercase tracking-[0.22em] text-accent/80">{eyebrow}</p>
+                  <p className="text-[11px] font-semibold uppercase tracking-[0.22em] text-accent">{eyebrow}</p>
                   <h2 id="auth-modal-title" className="mt-1 text-xl font-bold text-foreground sm:text-2xl">
                     {heading}
                   </h2>

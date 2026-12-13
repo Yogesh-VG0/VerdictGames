@@ -122,7 +122,7 @@ function PlayerObservation({ count, observedAt }: { count: number; observedAt?: 
         <span className="text-lg font-bold text-accent tabular-nums">{playerCountFormat.format(count)}</span>
       </div>
       {Number.isFinite(observed) && (
-        <p className="text-[10px] text-tertiary/60 mt-0.5">
+        <p className="text-[10px] text-tertiary mt-0.5">
           Observed <SteamObservationTime observedAt={observedAt} />
         </p>
       )}
@@ -401,7 +401,7 @@ export default function GameDetailClientPage({
                   className={cn(
                     "min-w-[26px] h-[26px] rounded-lg text-[10px] font-medium transition-colors",
                     pg === achievementsPage
-                      ? "bg-accent text-white"
+                      ? "bg-accent text-accent-foreground"
                       : "text-secondary hover:text-foreground hover:bg-surface-2 border border-border"
                   )}
                 >

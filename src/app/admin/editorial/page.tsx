@@ -127,7 +127,7 @@ export default function AdminEditorialPage() {
         </div>
         <Link
           href="/admin/editorial/new"
-          className="inline-flex items-center gap-2 px-4 py-2 rounded-xl text-sm font-medium bg-accent text-white shadow-sm shadow-accent/20 hover:bg-accent-hover transition-all"
+          className="inline-flex items-center gap-2 px-4 py-2 rounded-xl text-sm font-medium bg-accent text-accent-foreground shadow-sm shadow-accent/20 hover:bg-accent-hover transition-all"
         >
           <Plus className="w-4 h-4" />
           New Editorial
@@ -189,7 +189,7 @@ export default function AdminEditorialPage() {
                       {/* Status Badges */}
                       <div className="flex items-center gap-2 shrink-0">
                         {review.is_featured && (
-                          <span className="text-[10px] bg-yellow-500/20 text-yellow-400 px-2 py-0.5 rounded-full font-medium flex items-center gap-1">
+                          <span className="text-[10px] bg-yellow-500/20 text-warning px-2 py-0.5 rounded-full font-medium flex items-center gap-1">
                             <Star className="w-3 h-3" />
                             Featured
                           </span>
@@ -198,8 +198,8 @@ export default function AdminEditorialPage() {
                           className={cn(
                             "text-[10px] px-2 py-0.5 rounded-full font-medium",
                             review.is_published
-                              ? "bg-green-500/20 text-green-400"
-                              : "bg-gray-500/20 text-gray-400"
+                              ? "bg-green-500/20 text-success"
+                              : "bg-gray-500/20 text-secondary"
                           )}
                         >
                           {review.is_published ? "Published" : "Draft"}
@@ -236,8 +236,8 @@ export default function AdminEditorialPage() {
                         className={cn(
                           "inline-flex items-center gap-1 px-2 py-1 rounded-lg text-[10px] font-medium transition-all",
                           review.is_published
-                            ? "bg-orange-500/10 text-orange-400 hover:bg-orange-500/20"
-                            : "bg-green-500/10 text-green-400 hover:bg-green-500/20"
+                            ? "bg-orange-500/10 text-pixel-orange hover:bg-orange-500/20"
+                            : "bg-green-500/10 text-success hover:bg-green-500/20"
                         )}
                       >
                         {review.is_published ? <EyeOff className="w-3 h-3" /> : <Eye className="w-3 h-3" />}
@@ -248,8 +248,8 @@ export default function AdminEditorialPage() {
                         className={cn(
                           "inline-flex items-center gap-1 px-2 py-1 rounded-lg text-[10px] font-medium transition-all",
                           review.is_featured
-                            ? "bg-yellow-500/20 text-yellow-400 hover:bg-yellow-500/30"
-                            : "bg-gray-500/10 text-gray-400 hover:bg-gray-500/20"
+                            ? "bg-yellow-500/20 text-warning hover:bg-yellow-500/30"
+                            : "bg-gray-500/10 text-secondary hover:bg-gray-500/20"
                         )}
                       >
                         <Star className="w-3 h-3" />

@@ -17,7 +17,7 @@ import { GameGridSkeleton } from "@/components/ui/Skeleton";
 import { OrientedCardImage } from "@/components/CatalogueCardArtwork";
 import { PLATFORM_FILTER_OPTIONS, platformFilterIcon } from "@/components/ui/PlatformIcon";
 import { searchGames, getGXDeals, getGXFreeToPlay, getGXTopGames } from "@/lib/api";
-import { ACTIVITY_MODES, TOP_RATED_DESCRIPTION, BROWSE_QUERY_EVENT, buildSearchApiPath, buildSearchPagePath, DISCOVERY_MODES, discoveryScopeError,
+import { CHART_SORTS, chartFor, ACTIVITY_MODES, TOP_RATED_DESCRIPTION, BROWSE_QUERY_EVENT, buildSearchApiPath, buildSearchPagePath, DISCOVERY_MODES, discoveryScopeError,
   hasDiscoveryScope, MINIMUM_REVIEW_COUNTS, normalizeSearchGamesState, parseSearchPageState, SEARCH_GENRE_OPTIONS,
   SITE_SEARCH_EVENT, searchGamesStateToFilters, type ActivityMode, type SearchBrowseTab, type SearchPageState } from "@/lib/search";
 import type { Game, GXDeal, GXFreeGame, GXTopGame, MonetizationType, Platform, SortOption, PaginatedResponse } from "@/lib/types";
@@ -85,6 +85,13 @@ function getSearchPageHeader(browseTab: SearchBrowseTab, freeSubTab: FreeSubTab,
         gradient: "linear-gradient(90deg, #facc15, #f97316, #22c55e)",
         icon: <Trophy className="w-6 h-6 text-yellow-500" />,
       };
+    case "highest-rated":
+    case "most-reviewed":
+    case "hidden-gems": {
+      const chart = chartFor(sort)!;
+      return { title: chart.label, subtitle: chart.description,
+        gradient: "linear-gradient(90deg, #facc15, #f97316, #22c55e)", icon: <Trophy className="w-6 h-6 text-yellow-500" /> };
+    }
     case "catalogue-rank":
       return {
         title: "Catalogue Rank",
@@ -452,14 +459,13 @@ function SearchClientPageContent({
     setMonetization('All');
     setMinReviews(undefined);
     setMode(undefined);
-    if (sort === 'catalogue-rank') setSort('relevance');
+    if (sort === 'catalogue-rank' || chartFor(sort)) setSort('relevance');
     resetGamePage();
   };
-  const activeFilterCount = [platform !== 'All', monetization !== 'All', genre, year, minReviews, mode].filter(Boolean).length;
   const changeDiscoveryFilter = (key: 'reviews' | 'mode', value: string) => {
     const remaining = key === 'reviews' ? mode : minReviews;
     (key === 'reviews' ? setMinReviews : setMode)(value || undefined);
-    setSort(value || remaining ? 'catalogue-rank' : 'relevance');
+    if (!chartFor(sort)) setSort(value || remaining ? 'catalogue-rank' : 'relevance');
     resetGamePage();
   };
   const moveDiscoveryPage = (nextPage: number, cursor?: string) => {
@@ -467,6 +473,15 @@ function SearchClientPageContent({
     setAfter(cursor);
     window.scrollTo({ top: 0, behavior: preferredScrollBehavior() });
   };
+  const activeFilters = [
+    { name: 'Platform', value: platform !== 'All' && (PLATFORM_FILTER_OPTIONS.find(item => item.value === platform)?.label ?? platform), clear: () => setPlatform('All') },
+    { name: 'Price', value: monetization !== 'All' && monetization, clear: () => setMonetization('All') },
+    { name: 'Genre', value: genre, clear: () => setGenre('') },
+    { name: 'Year', value: year, clear: () => setYear('') },
+    { name: 'Minimum reviews', value: minReviews && Number(minReviews).toLocaleString('en-US') + '+ reviews', clear: () => changeDiscoveryFilter('reviews', '') },
+    { name: 'Game mode', value: DISCOVERY_MODES.find(item => item.key === mode)?.label, clear: () => changeDiscoveryFilter('mode', '') },
+  ].filter(filter => filter.value);
+  const activeFilterCount = activeFilters.length;
   const previousDiscoveryPage = previousDiscoveryPages.get(searchApiPath);
   const nextCursor = discovery && !searchErrorMessage ? data?.nextCursor : undefined;
   const discoveryPagination = discovery && (page > 1 || nextCursor) && (
@@ -593,6 +608,23 @@ function SearchClientPageContent({
           className="md:hidden w-full text-left rounded-xl border border-border px-4 py-3 text-sm font-medium text-foreground">
           Filters and sorting{activeFilterCount ? ` (${activeFilterCount} active)` : ''}
         </button>
+        {activeFilterCount > 0 && (
+          <div role="group" aria-label="Active filters" className="my-3 flex flex-wrap items-center gap-2">
+            {activeFilters.map(filter => (
+              <button key={filter.name} type="button" aria-label={`Remove ${filter.name.toLowerCase()} filter, ${filter.value}`}
+                className="inline-flex min-h-10 items-center gap-2 rounded-full border border-control-border bg-surface-2 px-3 text-sm text-foreground focus-visible:outline-2 focus-visible:outline-accent"
+                onClick={event => {
+                  const target = event.currentTarget.nextElementSibling ?? event.currentTarget.previousElementSibling;
+                  filter.clear();
+                  resetGamePage();
+                  if (target instanceof HTMLButtonElement) target.focus();
+                  else document.getElementById('search-games-query')?.focus({preventScroll:true});
+                }}>
+                {filter.value}<span aria-hidden="true">×</span>
+              </button>
+            ))}
+          </div>
+        )}
         <div id="search-filter-controls" className={cn('space-y-4', filtersOpen ? 'block pt-4 md:pt-0' : 'hidden md:block')}>
         <div className="space-y-2">
           <label className="text-[10px] uppercase tracking-wider text-tertiary font-medium block">
@@ -713,10 +745,15 @@ function SearchClientPageContent({
                 { label: "Recently Added", value: "recently-added" as SortOption },
                 { label: "Top Rated", value: "top-rated" as SortOption },
                 { label: "Player activity", value: "trending" as SortOption },
-                ...(discovery ? [{ label: 'Catalogue Rank', value: 'catalogue-rank' as const }] : []),
+                ...(process.env.NEXT_PUBLIC_VERDICT_CHARTS === '1' ? CHART_SORTS : CHART_SORTS.filter(chart => chart.value === sort)),
+                ...(minReviews || mode ? [{ label: 'Catalogue Rank', value: 'catalogue-rank' as const }] : []),
               ]}
               selected={sort}
               onChange={(value) => {
+                if (!chartFor(value) && value !== 'catalogue-rank') {
+                  setMinReviews(undefined);
+                  setMode(undefined);
+                }
                 setSort(value);
                 if (value === 'trending' && sort !== 'trending') setActivity('popular');
                 resetGamePage();
@@ -724,7 +761,7 @@ function SearchClientPageContent({
             />
           </div>
         </div>
-        {discovery && <p className="text-sm text-secondary">
+        {discovery && !chartFor(sort) && <p className="text-sm text-secondary">
           Catalogue Rank orders games by Verdict score. Minimum reviews counts the sample used for scoring. Mode filters include editions with verified support. Coverage varies by game and platform.
         </p>}
         {(activeGameFilters || discoveryError) && <button type="button" className={RESET_FILTERS_BUTTON_CLASS}
@@ -859,7 +896,7 @@ function SearchClientPageContent({
                             onClick={() => { setPage(candidate); window.scrollTo({ top: 0, behavior: preferredScrollBehavior() }); }}
                             className={`w-9 h-9 text-sm font-medium rounded-lg transition-colors ${
                               candidate === page
-                                ? "bg-accent text-white"
+                                ? "bg-accent text-accent-foreground"
                                 : "text-secondary hover:text-foreground hover:bg-surface-2"
                             }`}
                           >

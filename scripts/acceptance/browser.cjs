@@ -38,6 +38,12 @@ const shots = out + '/screens';
 fs.mkdirSync(shots, { recursive: true });
 const append = (name, row) => fs.appendFileSync(out + '/' + name + '.jsonl', JSON.stringify(row) + '\n');
 const retry = process.argv.includes('--retry');
+const access = process.argv.includes('--accessibility');
+const auditTheme = process.argv.includes('--dark') ? 'dark' : 'light';
+const auditFile = auditTheme === 'dark' ? 'accessibility-dark' : 'accessibility';
+const singleEngine = access && process.argv.find((arg) => arg.startsWith('--engine='))?.slice(9);
+if (singleEngine) assert.ok(['chromium', 'firefox', 'webkit'].includes(singleEngine));
+if (access && !singleEngine) fs.writeFileSync(out + '/' + auditFile + '.jsonl', '');
 const read = (name) =>
   fs
     .readFileSync(out + '/' + name + '.jsonl', 'utf8')
@@ -55,15 +61,27 @@ if (retry) {
       incomplete.add(key(r.engine, r.template));
   }
 }
-for (const file of ['layouts', 'templates']) {
+const flagged = access
+  ? new Set(
+      read('layouts')
+        .filter((x) => x.nameCandidates)
+        .map((x) => x.template),
+    )
+  : new Set();
+for (const file of access ? [] : ['layouts', 'templates']) {
   const previous = retry ? read(file).filter((r) => !incomplete.has(key(r.engine, r.template))) : [];
   fs.writeFileSync(out + '/' + file + '.jsonl', previous.map((r) => JSON.stringify(r) + '\n').join(''));
 }
 async function runBrowser(engine, targets) {
+  if (singleEngine && engine !== singleEngine) return;
   if (retry && ![...incomplete].some((x) => x.startsWith(engine + ' '))) return;
   const b = await pw[engine].launch(engine === 'chromium' ? { channel: 'chrome' } : {});
   try {
-    const context = await b.newContext({ viewport: { width: 1440, height: 960 }, reducedMotion: 'reduce' });
+    const context = await b.newContext({
+      viewport: { width: 1440, height: 960 },
+      reducedMotion: 'reduce',
+      colorScheme: auditTheme,
+    });
     const images = new Set();
     await context.route('**/*', (route) => {
       const r = route.request(),
@@ -92,12 +110,19 @@ async function runBrowser(engine, targets) {
       if (u.pathname.startsWith('/api/')) requests.push([u.pathname, r.status()]);
     });
     await p.goto(base + '/library', { waitUntil: 'domcontentloaded' });
+    await p.waitForTimeout(900);
     await p.getByRole('button', { name: 'Sign In to Get Started' }).click();
     const dialog = p.getByRole('dialog');
     await dialog.getByLabel('Email', { exact: true }).fill(email);
     await dialog.getByLabel('Password', { exact: true }).fill(password);
     await dialog.locator('button[type=submit]').click();
-    await p.locator('#desktop-profile-button').waitFor({ timeout: 18000 });
+    await p
+      .locator('#desktop-profile-button')
+      .waitFor({ timeout: 18000 })
+      .catch((error) => {
+        console.warn(engine, requests);
+        throw error;
+      });
     // Keep this layout sweep separate from login, logout and isolation checks.
     // Replay only the current context's read-only profile for this fixed user.
     const me = await context.request.get(base + '/api/auth/me');
@@ -121,6 +146,8 @@ async function runBrowser(engine, targets) {
       '/explore?type=all-time&sort=rating',
     ]) {
       const path = targets[template] ?? template;
+      if (access && process.argv.includes('--scheduler') && template !== '/admin/scheduler') continue;
+      if (access && engine !== 'chromium' && !flagged.has(template)) continue;
       if (retry && !incomplete.has(key(engine, template))) continue;
       requests = [];
       errors = [];
@@ -130,6 +157,51 @@ async function runBrowser(engine, targets) {
         status = response.status();
         await p.waitForTimeout(650);
         await p.locator('main').first().waitFor({ state: 'attached', timeout: 3500 });
+        if (access) {
+          await p.evaluate(fs.readFileSync(require.resolve('axe-core/axe.min.js'), 'utf8'));
+          for (const width of [390, 1440]) {
+            await p.setViewportSize({ width, height: 920 });
+            await p.waitForTimeout(350);
+            const result = await p.evaluate(async (contrast) => {
+              const rules = [
+                'button-name',
+                'link-name',
+                'select-name',
+                'label',
+                'aria-input-field-name',
+                'image-alt',
+                'aria-command-name',
+                'aria-required-attr',
+                'aria-valid-attr-value',
+                'duplicate-id-aria',
+                'aria-hidden-focus',
+                'scrollable-region-focusable',
+                'nested-interactive',
+              ];
+              if (contrast) rules.push('color-contrast');
+              const { violations, incomplete, passes } = await window.axe.run(document, {
+                runOnly: { type: 'rule', values: rules },
+              });
+              return {
+                passes: passes.map((v) => v.id),
+                incomplete: incomplete.map((v) => v.id),
+                violations: violations.map((v) => ({
+                  id: v.id,
+                  count: v.nodes.length,
+                  nodes: v.nodes
+                    .slice(0, 5)
+                    .map((n) => ({ selector: n.target, reason: n.failureSummary.slice(0, 300) })),
+                })),
+              };
+            }, engine === 'chromium');
+            const theme = await p.evaluate(() =>
+              document.documentElement.classList.contains('light') ? 'light' : 'dark',
+            );
+            append(auditFile, { engine, template, status, width, theme, ...result });
+          }
+          console.log(engine, template, 'accessibility');
+          continue;
+        }
         const dom = await p.evaluate(() => {
           const main = document.querySelector('main');
           const label = (e) =>
@@ -231,7 +303,7 @@ async function runBrowser(engine, targets) {
         console.log(engine, template, status, dom.body);
       } catch (e) {
         process.exitCode = 1;
-        append('templates', { engine, template, error: e.name });
+        append(access ? auditFile : 'templates', { engine, template, error: e.name });
         console.log('ERROR', engine, template, e.name);
       }
     }
@@ -288,15 +360,13 @@ async function runBrowser(engine, targets) {
       );
     assert.ifError(
       (
-        await admin
-          .from('user_games')
-          .insert(
-            games.map((g, i) => ({
-              user_id: owner,
-              game_id: g.id,
-              status: ['playing', 'completed', 'wishlist'][i],
-            })),
-          )
+        await admin.from('user_games').insert(
+          games.map((g, i) => ({
+            user_id: owner,
+            game_id: g.id,
+            status: ['playing', 'completed', 'wishlist'][i],
+          })),
+        )
       ).error,
     );
     const editorial = await insert('editorial_reviews', {

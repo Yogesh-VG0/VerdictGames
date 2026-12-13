@@ -26,7 +26,7 @@ export type MonetizationType =
 
 export type VerdictLabel = "MUST PLAY" | "WORTH IT" | "MIXED" | "SKIP" | "COMING SOON" | "JUST RELEASED" | "NOT YET RATED" | "CANCELLED";
 
-export type SortOption = "relevance" | "newest" | "upcoming" | "recently-added" | "top-rated" | "trending" | "catalogue-rank";
+export type SortOption = "relevance" | "newest" | "upcoming" | "recently-added" | "top-rated" | "trending" | "catalogue-rank" | "highest-rated" | "most-reviewed" | "hidden-gems";
 
 export type LibraryStatus = "wishlist" | "playing" | "completed" | "dropped" | "paused";
 

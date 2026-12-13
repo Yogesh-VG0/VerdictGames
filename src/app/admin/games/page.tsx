@@ -11,28 +11,28 @@ import SafeImage from "@/components/ui/SafeImage";
 const SECTION_FILTERS = [
   { key: "featured", label: "Featured (Hero)", icon: Sparkles, color: "text-accent" },
   { key: "trending", label: "Trending", icon: TrendingUp, color: "text-pixel-orange" },
-  { key: "top-rated", label: "Top Rated", icon: Star, color: "text-yellow-400" },
-  { key: "new-releases", label: "New Releases", icon: Clock, color: "text-green-400" },
-  { key: "hero-eligible", label: "Hero Eligible", icon: Layout, color: "text-purple-400" },
+  { key: "top-rated", label: "Top Rated", icon: Star, color: "text-warning" },
+  { key: "new-releases", label: "New Releases", icon: Clock, color: "text-success" },
+  { key: "hero-eligible", label: "Hero Eligible", icon: Layout, color: "text-accent" },
 ] as const;
 
 type SectionFilter = typeof SECTION_FILTERS[number]["key"];
 
 // Quality filter definitions with icons and labels
 const QUALITY_FILTERS = [
-  { key: "missing-cover", label: "Missing Cover", icon: ImageOff, color: "text-red-400" },
-  { key: "missing-header", label: "Missing Header", icon: ImageOff, color: "text-orange-400" },
-  { key: "missing-screenshots", label: "No Screenshots", icon: ImageOff, color: "text-yellow-400" },
-  { key: "missing-description", label: "No Description", icon: FileText, color: "text-yellow-400" },
-  { key: "missing-genres", label: "No Genres", icon: Tag, color: "text-blue-400" },
-  { key: "missing-tags", label: "No Tags", icon: Tag, color: "text-blue-300" },
-  { key: "missing-trailer", label: "No Trailer", icon: Video, color: "text-purple-400" },
+  { key: "missing-cover", label: "Missing Cover", icon: ImageOff, color: "text-danger" },
+  { key: "missing-header", label: "Missing Header", icon: ImageOff, color: "text-pixel-orange" },
+  { key: "missing-screenshots", label: "No Screenshots", icon: ImageOff, color: "text-warning" },
+  { key: "missing-description", label: "No Description", icon: FileText, color: "text-warning" },
+  { key: "missing-genres", label: "No Genres", icon: Tag, color: "text-pixel-cyan" },
+  { key: "missing-tags", label: "No Tags", icon: Tag, color: "text-pixel-cyan" },
+  { key: "missing-trailer", label: "No Trailer", icon: Video, color: "text-accent" },
   { key: "missing-store-link", label: "No Store Link", icon: ShoppingBag, color: "text-pink-400" },
-  { key: "low-confidence", label: "Low Confidence", icon: AlertTriangle, color: "text-orange-500" },
+  { key: "low-confidence", label: "Low Confidence", icon: AlertTriangle, color: "text-pixel-orange" },
   { key: "provisional", label: "Provisional", icon: Clock, color: "text-amber-400" },
-  { key: "stale-enrichment", label: "Stale (>30d)", icon: Clock, color: "text-gray-400" },
-  { key: "no-provider", label: "No Provider", icon: Database, color: "text-red-300" },
-  { key: "zero-reviews", label: "Zero Reviews", icon: Star, color: "text-gray-500" },
+  { key: "stale-enrichment", label: "Stale (>30d)", icon: Clock, color: "text-secondary" },
+  { key: "no-provider", label: "No Provider", icon: Database, color: "text-danger" },
+  { key: "zero-reviews", label: "Zero Reviews", icon: Star, color: "text-secondary" },
 ] as const;
 
 type QualityFilter = typeof QUALITY_FILTERS[number]["key"];
@@ -116,7 +116,7 @@ export default function AdminGamesPage() {
         </div>
         <Link
           href="/admin/games/new"
-          className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-accent text-white text-sm font-medium hover:bg-accent-hover transition-colors"
+          className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-accent text-accent-foreground text-sm font-medium hover:bg-accent-hover transition-colors"
         >
           ➕ Add Game
         </Link>
@@ -139,6 +139,7 @@ export default function AdminGamesPage() {
           )}
         </div>
         <select
+          aria-label="Sort games"
           value={sortBy}
           onChange={(e) => { setSortBy(e.target.value as SortOption); setPage(1); }}
           className="rounded-xl border border-border bg-surface px-4 py-3 text-sm text-foreground focus:outline-none focus:border-accent/50 transition-all"
@@ -162,7 +163,7 @@ export default function AdminGamesPage() {
                 onClick={() => handleSectionFilterClick(key)}
                 className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium transition-all ${
                   isActive
-                    ? "bg-accent text-white"
+                    ? "bg-accent text-accent-foreground"
                     : "bg-surface-2 text-secondary hover:text-foreground hover:bg-white/5 border border-border"
                 }`}
               >
@@ -174,7 +175,7 @@ export default function AdminGamesPage() {
           {sectionFilter && (
             <button
               onClick={() => { setSectionFilter(null); setPage(1); }}
-              className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg text-xs font-medium bg-red-500/10 text-red-400 hover:bg-red-500/20 transition-all"
+              className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg text-xs font-medium bg-red-500/10 text-danger hover:bg-red-500/20 transition-all"
             >
               <XCircle className="w-3.5 h-3.5" />
               Clear
@@ -195,7 +196,7 @@ export default function AdminGamesPage() {
                 onClick={() => handleFilterClick(key)}
                 className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium transition-all ${
                   isActive
-                    ? "bg-accent text-white"
+                    ? "bg-accent text-accent-foreground"
                     : "bg-surface-2 text-secondary hover:text-foreground hover:bg-white/5 border border-border"
                 }`}
               >
@@ -207,7 +208,7 @@ export default function AdminGamesPage() {
           {activeFilter && (
             <button
               onClick={() => { setActiveFilter(null); setPage(1); }}
-              className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg text-xs font-medium bg-red-500/10 text-red-400 hover:bg-red-500/20 transition-all"
+              className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg text-xs font-medium bg-red-500/10 text-danger hover:bg-red-500/20 transition-all"
             >
               <XCircle className="w-3.5 h-3.5" />
               Clear Filter
@@ -293,7 +294,7 @@ export default function AdminGamesPage() {
               games.data.games.map((game) => {
                 // Compute confidence color
                 const conf = game.confidence ?? 0;
-                const confColor = conf >= 0.7 ? "text-green-400" : conf >= 0.4 ? "text-yellow-400" : conf >= 0.2 ? "text-orange-400" : "text-red-400";
+                const confColor = conf >= 0.7 ? "text-success" : conf >= 0.4 ? "text-warning" : conf >= 0.2 ? "text-pixel-orange" : "text-danger";
                 const confBg = conf >= 0.7 ? "bg-green-500/10" : conf >= 0.4 ? "bg-yellow-500/10" : conf >= 0.2 ? "bg-orange-500/10" : "bg-red-500/10";
                 
                 return (
@@ -305,7 +306,7 @@ export default function AdminGamesPage() {
                           <SafeImage src={game.coverImage} alt="" fill className="object-cover" sizes="40px" />
                         ) : (
                           <div className="w-full h-full flex items-center justify-center">
-                            <ImageOff className="w-4 h-4 text-red-400" />
+                            <ImageOff className="w-4 h-4 text-danger" />
                           </div>
                         )}
                       </div>
@@ -334,10 +335,10 @@ export default function AdminGamesPage() {
                           <span className="text-[9px] bg-accent/20 text-accent px-1 py-0.5 rounded font-medium">F</span>
                         )}
                         {!game.coverImage && (
-                          <span className="text-[9px] bg-red-500/20 text-red-400 px-1 py-0.5 rounded font-medium">!img</span>
+                          <span className="text-[9px] bg-red-500/20 text-danger px-1 py-0.5 rounded font-medium">!img</span>
                         )}
                         {!game.hasTrailer && (
-                          <span className="text-[9px] bg-purple-500/10 text-purple-300 px-1 py-0.5 rounded font-medium">!vid</span>
+                          <span className="text-[9px] bg-purple-500/10 text-accent px-1 py-0.5 rounded font-medium">!vid</span>
                         )}
                       </div>
                     </div>
@@ -346,7 +347,7 @@ export default function AdminGamesPage() {
                     <div className="flex items-center gap-1 flex-wrap">
                       {game.enrichmentSources?.length > 0 ? (
                         game.enrichmentSources.slice(0, 3).map((src) => (
-                          <span key={src} className="text-[9px] bg-blue-500/10 text-blue-300 px-1.5 py-0.5 rounded font-medium uppercase">
+                          <span key={src} className="text-[9px] bg-blue-500/10 text-pixel-cyan px-1.5 py-0.5 rounded font-medium uppercase">
                             {src.slice(0, 4)}
                           </span>
                         ))
@@ -354,7 +355,7 @@ export default function AdminGamesPage() {
                         <span className="text-[9px] text-tertiary">none</span>
                       )}
                       {game.hasStoreLink && (
-                        <CheckCircle className="w-3 h-3 text-green-400" />
+                        <CheckCircle className="w-3 h-3 text-success" />
                       )}
                     </div>
                   </td>

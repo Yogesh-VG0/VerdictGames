@@ -141,7 +141,7 @@ export default function ResetPasswordClientPage({ initialError }: ResetPasswordC
           ) : (
             <>
               <div className="mb-5">
-                <p className="text-[11px] font-semibold uppercase tracking-[0.22em] text-accent/80">
+                <p className="text-[11px] font-semibold uppercase tracking-[0.22em] text-accent">
                   {hasSession ? "Choose a new password" : codeEmail ? "Check your email" : "Account recovery"}
                 </p>
                 <h2 className="mt-1 text-2xl font-bold text-foreground">
@@ -231,7 +231,7 @@ export default function ResetPasswordClientPage({ initialError }: ResetPasswordC
                   <button
                     type="submit"
                     disabled={submitting}
-                    className="flex h-11 w-full items-center justify-center gap-2 rounded-2xl bg-accent text-sm font-semibold text-white transition-colors hover:bg-accent-hover disabled:opacity-50"
+                    className="flex h-11 w-full items-center justify-center gap-2 rounded-2xl bg-accent text-sm font-semibold text-accent-foreground transition-colors hover:bg-accent-hover disabled:opacity-50"
                   >
                     {submitting ? (
                       <>
@@ -266,7 +266,7 @@ export default function ResetPasswordClientPage({ initialError }: ResetPasswordC
                   <button
                     type="submit"
                     disabled={resending}
-                    className="flex h-11 w-full items-center justify-center gap-2 rounded-2xl bg-accent text-sm font-semibold text-white transition-colors hover:bg-accent-hover disabled:opacity-50"
+                    className="flex h-11 w-full items-center justify-center gap-2 rounded-2xl bg-accent text-sm font-semibold text-accent-foreground transition-colors hover:bg-accent-hover disabled:opacity-50"
                   >
                     {resending ? (
                       <>

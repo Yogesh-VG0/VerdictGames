@@ -43,14 +43,14 @@ test('public Browse Worker honors combined facet scope, sparse cursor pages and 
     developer: 'Studio', publisher: 'Publisher', cover_image: '/cover.webp', release_date: '2022-10-01',
     score: 90, verdict_score: 99 - index / 20, confidence: 80, igdb_id: 3000 + index, tags: ['Strategy', 'Co-op'],
     genres: ['Action'], platforms: index === 70 ? ['PC'] : ['Nintendo Switch 2'], monetization: 'Paid',
-    review_count: index >= 68 && index !== 69 ? 1000 : 999,
+    review_count: index >= 68 && index !== 69 ? 1000 : 999, release_status: 'released', explore_primary_safe: true,
   }));
   const evidence = new Map(games.filter((_, index) => index !== 71).map(game => [game.id, {
     source: 'igdb', slug: game.slug, providerId: game.igdb_id, modes: ['co-op'],
   }]));
   const insertGame = db.prepare('INSERT INTO game VALUES (?,?,?,?,?,?,?,?,?,?)');
   const insertFacet = db.prepare('INSERT INTO facet VALUES (?,?,?,?)');
-  for (const { game, facets } of catalogueRows(games, [], evidence)) {
+  for (const { game, facets } of catalogueRows(games, [], evidence, { day: '2026-12-11' })) {
     insertGame.run(...game);
     for (const row of facets) insertFacet.run(...row);
   }
@@ -86,6 +86,18 @@ test('public Browse Worker honors combined facet scope, sparse cursor pages and 
     assert.equal((await call(invalid)).status, 400);
   }
   assert.equal(statements, 0);
+
+  const volume = (await (await call('sort=most-reviewed')).json()).data;
+  assert.equal(volume.items[0].slug, 'game-68');
+  for (const index of [72,73,74]) assert.ok(!volume.items.some(row=>row.slug==='game-'+index));
+  assert.equal((await call('sort=highest-rated&page=2&after='+volume.nextCursor)).status,503);
+  assert.equal((await call('sort=most-reviewed&page=2&after='+volume.nextCursor)).status,200);
+  const historical = (await (await call('sort=highest-rated&year=2022')).json()).data;
+  assert.equal(historical.items[0].slug,'game-0');
+  const gems = (await (await call('sort=hidden-gems')).json()).data;
+  assert.equal(gems.items[0].slug,'game-0');
+  db.exec("DELETE FROM facet WHERE kind='discovery-ready' AND key='hidden-gems-v1'");
+  assert.equal((await call('sort=hidden-gems')).status,503);
 
   const { sql, params } = discoveryBrowseQuery(parseDiscoveryBrowse(new URLSearchParams(scope)), "json_object('id',g.id)");
   const plan = db.prepare('EXPLAIN QUERY PLAN ' + sql).all(...params).map(({ detail }) => detail);

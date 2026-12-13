@@ -69,9 +69,9 @@ export default function GXDealCard({ deal, priority = false }: GXDealCardProps) 
       className="flex flex-col group rounded-2xl border border-border bg-surface overflow-hidden card-shimmer hover:border-accent/30 hover:shadow-[0_0_30px_-8px_rgba(168,85,247,0.15)] transition-all duration-500"
     >
       {cardHref && isExternal ? (
-        <a href={cardHref} target="_blank" rel="noopener noreferrer" className="block">{imageContent}</a>
+        <a href={cardHref} aria-label={`View offer for ${deal.title} (opens in a new tab)`} target="_blank" rel="noopener noreferrer" className="block">{imageContent}</a>
       ) : cardHref ? (
-        <Link href={cardHref} prefetch={false} className="block">{imageContent}</Link>
+        <Link href={cardHref} aria-label={`View ${deal.title}`} prefetch={false} className="block">{imageContent}</Link>
       ) : (
         imageContent
       )}

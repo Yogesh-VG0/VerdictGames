@@ -33,7 +33,7 @@ interface Candidate {
 }
 
 const SOURCE_LABELS: Record<CandidateSource, string> = { rawg: "RAWG", google_play: "Google Play", app_store: "App Store" };
-const SOURCE_COLORS: Record<CandidateSource, string> = { rawg: "bg-blue-500/10 text-blue-400 border-blue-500/20", google_play: "bg-green-500/10 text-green-400 border-green-500/20", app_store: "bg-sky-500/10 text-sky-400 border-sky-500/20" };
+const SOURCE_COLORS: Record<CandidateSource, string> = { rawg: "bg-blue-500/10 text-pixel-cyan border-blue-500/20", google_play: "bg-green-500/10 text-success border-green-500/20", app_store: "bg-sky-500/10 text-pixel-cyan border-sky-500/20" };
 
 const PLATFORMS = ["PC", "PlayStation 5", "PlayStation 4", "Xbox Series X|S", "Xbox One", "Nintendo Switch", "Nintendo Switch 2", "Android", "iOS", "macOS", "Linux"];
 const RELEASE_STATUSES = [
@@ -239,7 +239,7 @@ export default function AdminAddGamePage() {
 
   const tabClass = (t: Mode) =>
     `flex items-center gap-2 px-4 py-2.5 text-sm font-medium rounded-xl transition-all ${mode === t
-      ? "bg-accent text-white shadow-sm shadow-accent/20"
+      ? "bg-accent text-accent-foreground shadow-sm shadow-accent/20"
       : "text-secondary hover:text-foreground hover:bg-surface-2"
     }`;
 
@@ -287,9 +287,9 @@ export default function AdminAddGamePage() {
                     onClick={() => setSearchSource(s.value)}
                     className={`px-3 py-1.5 rounded-lg text-xs font-medium border transition-all flex items-center gap-1.5 ${
                       searchSource === s.value
-                        ? s.value === "rawg" ? "bg-blue-500/20 border-blue-500/40 text-blue-400"
-                          : s.value === "google_play" ? "bg-green-500/20 border-green-500/40 text-green-400"
-                          : s.value === "app_store" ? "bg-sky-500/20 border-sky-500/40 text-sky-400"
+                        ? s.value === "rawg" ? "bg-blue-500/20 border-blue-500/40 text-pixel-cyan"
+                          : s.value === "google_play" ? "bg-green-500/20 border-green-500/40 text-success"
+                          : s.value === "app_store" ? "bg-sky-500/20 border-sky-500/40 text-pixel-cyan"
                           : "bg-accent/20 border-accent/40 text-accent"
                         : "bg-surface-2 border-border text-tertiary hover:text-secondary"
                     }`}
@@ -311,7 +311,7 @@ export default function AdminAddGamePage() {
                 <button
                   onClick={handleSearch}
                   disabled={loading}
-                  className="px-5 py-2.5 rounded-xl bg-accent text-white text-sm font-medium hover:bg-accent-hover transition-colors disabled:opacity-50 flex items-center gap-2 shrink-0"
+                  className="px-5 py-2.5 rounded-xl bg-accent text-accent-foreground text-sm font-medium hover:bg-accent-hover transition-colors disabled:opacity-50 flex items-center gap-2 shrink-0"
                 >
                   {loading ? <Loader2 className="w-4 h-4 animate-spin" /> : <Search className="w-4 h-4" />}
                   Search
@@ -346,7 +346,7 @@ export default function AdminAddGamePage() {
                 {sourceCounts.rawg > 0 && (
                   <button
                     onClick={() => setSourceFilter("rawg")}
-                    className={`px-3 py-1.5 rounded-lg text-xs font-medium border transition-all flex items-center gap-1.5 ${sourceFilter === "rawg" ? "bg-blue-500/20 border-blue-500/40 text-blue-400" : "bg-surface-2 border-border text-tertiary hover:text-secondary"}`}
+                    className={`px-3 py-1.5 rounded-lg text-xs font-medium border transition-all flex items-center gap-1.5 ${sourceFilter === "rawg" ? "bg-blue-500/20 border-blue-500/40 text-pixel-cyan" : "bg-surface-2 border-border text-tertiary hover:text-secondary"}`}
                   >
                     <Gamepad2 className="w-3 h-3" /> RAWG ({sourceCounts.rawg})
                   </button>
@@ -354,7 +354,7 @@ export default function AdminAddGamePage() {
                 {sourceCounts.google_play > 0 && (
                   <button
                     onClick={() => setSourceFilter("google_play")}
-                    className={`px-3 py-1.5 rounded-lg text-xs font-medium border transition-all flex items-center gap-1.5 ${sourceFilter === "google_play" ? "bg-green-500/20 border-green-500/40 text-green-400" : "bg-surface-2 border-border text-tertiary hover:text-secondary"}`}
+                    className={`px-3 py-1.5 rounded-lg text-xs font-medium border transition-all flex items-center gap-1.5 ${sourceFilter === "google_play" ? "bg-green-500/20 border-green-500/40 text-success" : "bg-surface-2 border-border text-tertiary hover:text-secondary"}`}
                   >
                     <Smartphone className="w-3 h-3" /> Google Play ({sourceCounts.google_play})
                   </button>
@@ -362,7 +362,7 @@ export default function AdminAddGamePage() {
                 {sourceCounts.app_store > 0 && (
                   <button
                     onClick={() => setSourceFilter("app_store")}
-                    className={`px-3 py-1.5 rounded-lg text-xs font-medium border transition-all flex items-center gap-1.5 ${sourceFilter === "app_store" ? "bg-sky-500/20 border-sky-500/40 text-sky-400" : "bg-surface-2 border-border text-tertiary hover:text-secondary"}`}
+                    className={`px-3 py-1.5 rounded-lg text-xs font-medium border transition-all flex items-center gap-1.5 ${sourceFilter === "app_store" ? "bg-sky-500/20 border-sky-500/40 text-pixel-cyan" : "bg-surface-2 border-border text-tertiary hover:text-secondary"}`}
                   >
                     <Store className="w-3 h-3" /> App Store ({sourceCounts.app_store})
                   </button>
@@ -430,13 +430,13 @@ export default function AdminAddGamePage() {
                         {/* RAWG rating */}
                         {c.rating != null && c.rating > 0 && (
                           <span className="flex items-center gap-1">
-                            <Star className="w-3 h-3 text-yellow-500" /> {c.rating.toFixed(1)}{c.ratingsCount != null ? ` (${c.ratingsCount.toLocaleString()})` : ""}
+                            <Star className="w-3 h-3 text-warning" /> {c.rating.toFixed(1)}{c.ratingsCount != null ? ` (${c.ratingsCount.toLocaleString()})` : ""}
                           </span>
                         )}
                         {/* Store score (5-star) */}
                         {c.score != null && c.score > 0 && (
                           <span className="flex items-center gap-1">
-                            <Star className="w-3 h-3 text-yellow-500" /> {c.score.toFixed(1)}/5
+                            <Star className="w-3 h-3 text-warning" /> {c.score.toFixed(1)}/5
                           </span>
                         )}
                         {c.metacritic && (
@@ -492,7 +492,7 @@ export default function AdminAddGamePage() {
                   <p className="text-xs text-tertiary mt-0.5">
                     Review the selected game and edit the title if needed before ingesting
                     {selectedCandidate.source !== "rawg" && (
-                      <span className="text-yellow-400/80"> — mobile store data will be fetched automatically</span>
+                      <span className="text-warning/80"> — mobile store data will be fetched automatically</span>
                     )}
                   </p>
                 </div>
@@ -538,10 +538,10 @@ export default function AdminAddGamePage() {
                       <span className="flex items-center gap-1"><Calendar className="w-3 h-3" /> {selectedCandidate.released}</span>
                     )}
                     {selectedCandidate.rating != null && selectedCandidate.rating > 0 && (
-                      <span className="flex items-center gap-1"><Star className="w-3 h-3 text-yellow-500" /> {selectedCandidate.rating.toFixed(1)}</span>
+                      <span className="flex items-center gap-1"><Star className="w-3 h-3 text-warning" /> {selectedCandidate.rating.toFixed(1)}</span>
                     )}
                     {selectedCandidate.score != null && selectedCandidate.score > 0 && (
-                      <span className="flex items-center gap-1"><Star className="w-3 h-3 text-yellow-500" /> {selectedCandidate.score.toFixed(1)}/5</span>
+                      <span className="flex items-center gap-1"><Star className="w-3 h-3 text-warning" /> {selectedCandidate.score.toFixed(1)}/5</span>
                     )}
                     {selectedCandidate.metacritic && (
                       <span className="px-1.5 py-0.5 rounded bg-accent/10 text-accent font-semibold text-[10px]">MC {selectedCandidate.metacritic}</span>
@@ -601,7 +601,7 @@ export default function AdminAddGamePage() {
               <button
                 onClick={handleIngest}
                 disabled={loading || step === "ingesting"}
-                className="w-full sm:w-auto px-6 py-2.5 rounded-xl bg-accent text-white font-medium text-sm hover:bg-accent-hover transition-colors disabled:opacity-50 disabled:cursor-not-allowed flex items-center justify-center gap-2"
+                className="w-full sm:w-auto px-6 py-2.5 rounded-xl bg-accent text-accent-foreground font-medium text-sm hover:bg-accent-hover transition-colors disabled:opacity-50 disabled:cursor-not-allowed flex items-center justify-center gap-2"
               >
                 {step === "ingesting" ? (
                   <>
@@ -664,7 +664,7 @@ export default function AdminAddGamePage() {
           <button
             onClick={handleOtherSubmit}
             disabled={loading}
-            className="w-full sm:w-auto px-6 py-2.5 rounded-xl bg-accent text-white font-medium text-sm hover:bg-accent-hover transition-colors disabled:opacity-50 disabled:cursor-not-allowed flex items-center gap-2"
+            className="w-full sm:w-auto px-6 py-2.5 rounded-xl bg-accent text-accent-foreground font-medium text-sm hover:bg-accent-hover transition-colors disabled:opacity-50 disabled:cursor-not-allowed flex items-center gap-2"
           >
             {loading ? <Loader2 className="w-4 h-4 animate-spin" /> : <Link2 className="w-4 h-4" />}
             Import from URL
@@ -810,7 +810,7 @@ export default function AdminAddGamePage() {
           <button
             onClick={handleOtherSubmit}
             disabled={loading}
-            className="w-full sm:w-auto px-6 py-2.5 rounded-xl bg-accent text-white font-medium text-sm hover:bg-accent-hover transition-colors disabled:opacity-50 disabled:cursor-not-allowed flex items-center gap-2"
+            className="w-full sm:w-auto px-6 py-2.5 rounded-xl bg-accent text-accent-foreground font-medium text-sm hover:bg-accent-hover transition-colors disabled:opacity-50 disabled:cursor-not-allowed flex items-center gap-2"
           >
             {loading ? <Loader2 className="w-4 h-4 animate-spin" /> : <FileEdit className="w-4 h-4" />}
             Create Provisional Page

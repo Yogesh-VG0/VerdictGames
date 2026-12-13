@@ -102,6 +102,7 @@ const discoveryRelease = `SELECT generation,certificate,expires_at
   ,CASE WHEN ? IS NOT NULL THEN modes->>'_modeRevision' END AS modeRevision
   ${browseRelease}
   AND (? IS NULL OR EXISTS (SELECT 1 FROM facet WHERE kind='discovery-ready' AND key='review-counts-v1' AND rank=0))
+  AND (? IS NULL OR EXISTS (SELECT 1 FROM facet WHERE kind='discovery-ready' AND key=? AND rank=0))
   AND (? IS NULL OR EXISTS (SELECT 1 FROM facet WHERE kind='discovery-ready' AND key=? AND rank=0))`;
 
 export async function readCompactLookup(env, request, expected, grant, clock = Date.now) {
@@ -117,12 +118,18 @@ export async function readCompactLookup(env, request, expected, grant, clock = D
       (search && (typeof vista.denied !== 'string' || JSON.parse(vista.denied).length > 64))) return null;
   const releaseArgs = [vista.certificate, clock(), clock()];
   const release = discovery
-    ? await catalogue.prepare(discoveryRelease).bind(request.mode, ...releaseArgs, request.floor, request.mode, request.mode && request.mode + '-v1').first()
+    ? await catalogue.prepare(discoveryRelease).bind(request.mode, ...releaseArgs, request.floor,
+      request.chart ?? null, request.chart ? request.chart + '-v1' : null, request.mode, request.mode && request.mode + '-v1').first()
     : await catalogue.prepare(`SELECT generation,certificate,expires_at ${browseRelease}`).bind(...releaseArgs).first();
   if (!digest.test(release?.generation ?? '') || release.modeRevision != null && !digest.test(release.modeRevision)) return null;
-  const lookupGeneration = release.modeRevision
+  // A continuation belongs to one ranking and one set of filters. A rank
+  // from the score order has no meaning in a review-volume posting.
+  const revision = request.chart
+    ? JSON.stringify([release.modeRevision ?? '', request.filters])
+    : release.modeRevision;
+  const lookupGeneration = revision
     ? Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',
-      new TextEncoder().encode(release.generation + release.modeRevision))), byte => byte.toString(16).padStart(2, '0')).join('')
+      new TextEncoder().encode(release.generation + revision))), byte => byte.toString(16).padStart(2, '0')).join('')
     : release.generation;
   if (expected && expected !== lookupGeneration) return null;
   if (discovery && (request.generation && request.generation !== lookupGeneration ||

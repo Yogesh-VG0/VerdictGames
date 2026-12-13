@@ -563,7 +563,7 @@ export default function ReviewsPage() {
               <div className="flex flex-col sm:flex-row justify-center gap-3 pt-2">
                 <Link
                   href="/search?sort=trending"
-                  className="inline-flex items-center justify-center gap-2 px-6 py-3 text-sm font-semibold text-white bg-accent rounded-xl hover:bg-action-hover transition-colors"
+                  className="inline-flex items-center justify-center gap-2 px-6 py-3 text-sm font-semibold text-accent-foreground bg-accent rounded-xl hover:bg-action-hover transition-colors"
                 >
                   Review a Trending Game
                 </Link>

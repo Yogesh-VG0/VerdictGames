@@ -4,7 +4,7 @@ import type { Game, SortOption } from "@/lib/types";
 import type { SearchGamesState } from "@/lib/search";
 import type { GameRow } from "@/lib/supabase/types";
 import { isFutureDate } from "@/lib/utils";
-import { isPrimaryDiscoveryGame } from "@/lib/utils/discovery";
+import { DEMO_SUFFIX, isPrimaryDiscoveryGame } from "@/lib/utils/discovery";
 import { hasUsableCardImage } from "@/lib/utils/mediaReadiness";
 import { dedupePublicCanonicalRows } from "@/lib/utils/publicCanonical";
 import { isReviewedSoftware } from "@/lib/utils/public-safety.mjs";
@@ -268,7 +268,7 @@ export function rankCatalogueCohort(data: GameRow[], state: Pick<SearchGamesStat
       return false;
     }
 
-    if (isBroadDiscovery && storedSafety!==true && !isPrimaryDiscoveryGame(row)) {
+    if (isBroadDiscovery && (DEMO_SUFFIX.test(row.title) || (storedSafety!==true && !isPrimaryDiscoveryGame(row)))) {
       return false;
     }
 

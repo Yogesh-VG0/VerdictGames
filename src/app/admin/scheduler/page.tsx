@@ -194,10 +194,10 @@ function getRunSummaryText(run: SchedulerRun, meta: Record<string, unknown> | nu
 }
 
 function StatusIcon({ status }: { status: string }) {
-  if (status === "success") return <CheckCircle2 className="w-4 h-4 text-green-500" />;
-  if (status === "error") return <XCircle className="w-4 h-4 text-red-500" />;
+  if (status === "success") return <CheckCircle2 className="w-4 h-4 text-success" />;
+  if (status === "error") return <XCircle className="w-4 h-4 text-danger" />;
   if (status === "running") return <Loader2 className="w-4 h-4 text-amber-500 animate-spin" />;
-  if (status === "stale") return <Clock className="w-4 h-4 text-orange-400" />;
+  if (status === "stale") return <Clock className="w-4 h-4 text-pixel-orange" />;
   if (status === "deferred") return <Clock className="w-4 h-4 text-amber-400" />;
   return <Clock className="w-4 h-4 text-secondary" />;
 }
@@ -207,10 +207,10 @@ function StatusBadge({ status }: { status: string }) {
     <span
       className={cn(
         "inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-xs font-medium",
-        status === "success" && "bg-green-500/10 text-green-500",
-        status === "error" && "bg-red-500/10 text-red-500",
+        status === "success" && "bg-green-500/10 text-success",
+        status === "error" && "bg-red-500/10 text-danger",
         status === "running" && "bg-amber-500/10 text-amber-500",
-        status === "stale" && "bg-orange-400/10 text-orange-400",
+        status === "stale" && "bg-orange-400/10 text-pixel-orange",
         status === "deferred" && "bg-amber-400/10 text-amber-400"
       )}
     >
@@ -294,7 +294,7 @@ function RunRow({ run }: { run: SchedulerRun }) {
             <span title={formatTimestamp(run.started_at)}>{formatRelative(run.started_at)}</span>
             <span>{formatDuration(run.duration_ms)}</span>
             {(run.rows_created > 0 || run.rows_updated > 0) && (
-              <span className="text-green-500">
+              <span className="text-success">
                 +{run.rows_created > 0 ? `${run.rows_created} created` : `${run.rows_updated} updated`}
               </span>
             )}
@@ -302,7 +302,7 @@ function RunRow({ run }: { run: SchedulerRun }) {
               <span className="text-secondary">{run.rows_skipped} skipped</span>
             )}
             {run.error_message && (
-              <span className="text-red-500 truncate max-w-[200px]">{run.error_message}</span>
+              <span className="text-danger truncate max-w-[200px]">{run.error_message}</span>
             )}
           </div>
         </div>
@@ -342,7 +342,7 @@ function RunRow({ run }: { run: SchedulerRun }) {
 
           {/* Error */}
           {run.error_message && (
-            <div className="bg-red-500/10 border border-red-500/20 rounded-lg px-3 py-2 text-xs text-red-400 font-mono whitespace-pre-wrap break-all">
+            <div className="bg-red-500/10 border border-red-500/20 rounded-lg px-3 py-2 text-xs text-danger font-mono whitespace-pre-wrap break-all">
               {run.error_message}
             </div>
           )}
@@ -467,17 +467,17 @@ export default function SchedulerPage() {
         <div className={cn(
           "rounded-xl px-4 py-3 text-sm whitespace-pre-line border",
           triggerMsg.startsWith("Failed") || triggerMsg.startsWith("Trigger failed")
-            ? "bg-red-500/10 border-red-500/20 text-red-400"
+            ? "bg-red-500/10 border-red-500/20 text-danger"
             : triggerMsg.includes("GitHub Actions")
               ? "bg-amber-500/10 border-amber-500/20 text-amber-400"
-              : "bg-green-500/10 border-green-500/20 text-green-500"
+              : "bg-green-500/10 border-green-500/20 text-success"
         )}>
           {triggerMsg}
         </div>
       )}
 
       <div className="rounded-xl border border-purple-500/20 bg-purple-500/5 px-4 py-3 text-sm text-secondary flex gap-3">
-        <Server className="w-4 h-4 text-purple-400 shrink-0 mt-0.5" />
+        <Server className="w-4 h-4 text-accent shrink-0 mt-0.5" />
         <p>
           Cloudflare Cron dispatches the hosted GitHub Actions maintenance jobs. The run history below reflects persisted job receipts.
           Use the protected workflow to preview and apply a single editorial list.
@@ -488,9 +488,9 @@ export default function SchedulerPage() {
       <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
         {[
           { label: "Total (7d)", value: totalRuns, icon: BarChart3, color: "text-accent" },
-          { label: "Succeeded", value: totalSuccess, icon: CheckCircle2, color: "text-green-500" },
-          { label: "Failed", value: totalErrors, icon: XCircle, color: "text-red-500" },
-          { label: "Stale / Running", value: `${totalStale} / ${totalRunning}`, icon: Clock, color: "text-orange-400" },
+          { label: "Succeeded", value: totalSuccess, icon: CheckCircle2, color: "text-success" },
+          { label: "Failed", value: totalErrors, icon: XCircle, color: "text-danger" },
+          { label: "Stale / Running", value: `${totalStale} / ${totalRunning}`, icon: Clock, color: "text-pixel-orange" },
         ].map((card) => (
           <div key={card.label} className="bg-surface rounded-xl border border-border p-4">
             <div className="flex items-center gap-2 text-xs text-tertiary mb-1">
@@ -540,7 +540,7 @@ export default function SchedulerPage() {
                         </span>
                       )}
                       {isGitHubScheduled && (
-                        <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full text-[10px] font-medium bg-purple-500/10 text-purple-400" title={isGitHubActionsOnly ? "This job is scheduled on GitHub Actions and cannot be triggered from the dashboard" : "This job is scheduled on GitHub Actions; dashboard runs are manual fallbacks only"}>
+                        <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full text-[10px] font-medium bg-purple-500/10 text-accent" title={isGitHubActionsOnly ? "This job is scheduled on GitHub Actions and cannot be triggered from the dashboard" : "This job is scheduled on GitHub Actions; dashboard runs are manual fallbacks only"}>
                           <Server className="w-3 h-3" /> GitHub schedule
                         </span>
                       )}
@@ -569,7 +569,7 @@ export default function SchedulerPage() {
                       className={cn(
                         "flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium transition-all disabled:opacity-50",
                         isGitHubActionsOnly
-                          ? "bg-purple-500/10 text-purple-400 border border-purple-500/20 hover:bg-purple-500/20"
+                          ? "bg-purple-500/10 text-accent border border-purple-500/20 hover:bg-purple-500/20"
                           : "bg-pixel-cyan/10 text-pixel-cyan border border-pixel-cyan/20 hover:bg-pixel-cyan/20"
                       )}
                     >
@@ -599,7 +599,7 @@ export default function SchedulerPage() {
         </div>
         <div className="p-4 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
           {[
-            { job: "re-enrich", label: "Re-enrich Stale Games", desc: "Refresh oldest-enriched games with fresh data from RAWG, IGDB, and Steam (~2 min)", color: "bg-green-500/10 text-green-500 border-green-500/20" },
+            { job: "re-enrich", label: "Re-enrich Stale Games", desc: "Refresh oldest-enriched games with fresh data from RAWG, IGDB, and Steam (~2 min)", color: "bg-green-500/10 text-success border-green-500/20" },
           ].map((action) => {
             const isRunning = triggerMutation.isPending && triggerMutation.variables === action.job;
             return (
@@ -616,7 +616,7 @@ export default function SchedulerPage() {
                   {isRunning ? <Loader2 className="w-4 h-4 animate-spin" /> : <Play className="w-4 h-4" />}
                   <span className="font-medium text-sm">{isRunning ? "Running..." : action.label}</span>
                 </div>
-                <p className="text-xs opacity-75 leading-relaxed">{action.desc}</p>
+                <p className="text-xs text-secondary leading-relaxed">{action.desc}</p>
               </button>
             );
           })}
@@ -636,7 +636,7 @@ export default function SchedulerPage() {
               onClick={() => setFilter(null)}
               className={cn(
                 "px-2.5 py-1 rounded-lg text-xs font-medium transition-colors whitespace-nowrap",
-                !filter ? "bg-accent text-white" : "text-secondary hover:text-foreground hover:bg-surface-2"
+                !filter ? "bg-accent text-accent-foreground" : "text-secondary hover:text-foreground hover:bg-surface-2"
               )}
             >
               All
@@ -647,7 +647,7 @@ export default function SchedulerPage() {
                 onClick={() => setFilter(name === filter ? null : name)}
                 className={cn(
                   "px-2.5 py-1 rounded-lg text-xs font-medium transition-colors whitespace-nowrap",
-                  filter === name ? "bg-accent text-white" : "text-secondary hover:text-foreground hover:bg-surface-2"
+                  filter === name ? "bg-accent text-accent-foreground" : "text-secondary hover:text-foreground hover:bg-surface-2"
                 )}
               >
                 {JOB_LABELS[name]?.label || name}

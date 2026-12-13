@@ -1,4 +1,5 @@
 import { catalogueRankKeys } from './catalogue-rank-keys.mjs';
+import { chartPostings } from './discovery-charts.mjs';
 import { hasLegacyWrongSteamBlend } from '../../../src/lib/utils/steam-identity.mjs';
 import { hasConflictingIgdbIdentity, reviewedGameMetadata } from '../../../src/lib/utils/reviewed-game-metadata.mjs';
 import { reviewedSteamDiscoveryModes } from '../../../src/lib/utils/reviewed-discovery-modes.mjs';
@@ -31,7 +32,9 @@ const supportedModes = new Set(['co-op', 'multiplayer']);
 const batchLimit = 128;
 const pageLimit = 24;
 
-export function* catalogueRows(games, previousRanks = [], discoveryEvidence) {
+export function* catalogueRows(games, previousRanks = [], discoveryEvidence, charts) {
+  if (charts && !discoveryEvidence) throw new Error('Charts require discovery facets');
+  const postings = charts && chartPostings(games, charts);
   const ordered = [...games].sort(gameOrder);
   const ranks = catalogueRankKeys(previousRanks, ordered.map(game => game.id));
   const discoveryWitnesses = new Set();
@@ -54,6 +57,7 @@ export function* catalogueRows(games, previousRanks = [], discoveryEvidence) {
     const card = { id, slug, title, cover_image, verdict_score, confidence, score, genres, platforms, developer, publisher,
       release_date, release_status, monetization };
     const indexedFacets = browse ? [['browse', '', rank, id]] : [];
+    if (postings?.has(id)) indexedFacets.push(...postings.get(id));
     if (browse) for (const kind of filterKinds) {
       for (const value of facets[kind]) indexedFacets.push([kind, value, rank, id]);
     }
