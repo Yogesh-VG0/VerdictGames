@@ -2,7 +2,7 @@
 
 import { orderDeals, type DealsSortMode } from "@/lib/utils/deal-order";
 import { preferredScrollBehavior } from '@/lib/utils/motion';
-import { useState, useEffect, useCallback, useMemo, useRef } from "react";
+import { useState, useEffect, useCallback, useMemo, useRef, useSyncExternalStore } from "react";
 import Link from "next/link";
 import { useQuery } from "@tanstack/react-query";
 import { motion, AnimatePresence } from "framer-motion";
@@ -154,6 +154,15 @@ export default function SearchClientPage({
   );
 }
 
+function readListPreference() {
+  try { return sessionStorage.getItem('verdict.browse.layout') === 'list'; }
+  catch { return false; }
+}
+function subscribeToLayout(refresh: () => void) {
+  window.addEventListener('pageshow', refresh);
+  return () => window.removeEventListener('pageshow', refresh);
+}
+
 function SearchClientPageContent({
   initialState,
   initialGamesData,
@@ -163,7 +172,15 @@ function SearchClientPageContent({
 }: SearchClientPageProps) {
   const [browseTab, setBrowseTab] = useState<SearchBrowseTab>(initialState.browseTab);
   const [filtersOpen, setFiltersOpen] = useState(false);
-  const [compact, setCompact] = useState(false);
+  const initialList = useSyncExternalStore(subscribeToLayout, readListPreference, () => false);
+  const [chosenList, setChosenList] = useState<boolean>();
+  const compact = chosenList ?? initialList;
+  function chooseLayout(list: boolean) {
+    setChosenList(list);
+    try {
+      sessionStorage.setItem('verdict.browse.layout', list ? 'list' : 'grid');
+    } catch { /* Keep the in-memory selection. */ }
+  }
   const [query, setQuery] = useState(initialState.games.query);
   const [debouncedQuery, setDebouncedQuery] = useState(initialState.games.query);
   const [platform, setPlatform] = useState<Platform | "All">(initialState.games.platform);
@@ -781,7 +798,7 @@ function SearchClientPageContent({
                 <div role="group" aria-label="Results layout" className="ml-auto flex rounded-xl border border-control-border p-1">
                   {["Grid", "List"].map(label => (
                     <button key={label} type="button" aria-pressed={compact === (label === "List")}
-                      onClick={() => setCompact(label === "List")}
+                      onClick={() => chooseLayout(label === "List")}
                       className="min-h-10 rounded-lg px-4 text-sm font-medium text-secondary hover:text-foreground aria-pressed:bg-surface-2 aria-pressed:text-foreground focus-visible:outline-2 focus-visible:outline-accent">
                       {label}
                     </button>

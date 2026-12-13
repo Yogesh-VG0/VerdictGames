@@ -98,7 +98,7 @@ export function sortExploreItems(items: RawgListGameItem[], sort: ExploreSort, t
 }
 
 export type ExplorePhase = 'snapshot' | 'matches' | 'catalogue_query' | 'legacy_pool';
-export async function loadExplore(type: RawgListType, page = 1, pageSize = 20, year = new Date().getFullYear() - 1, genre = 'action', sort: ExploreSort = 'default', platform = '', onTiming?: (phase: ExplorePhase, milliseconds: number) => void, options?: { snapshotOnly?: boolean; releaseMonth?: string; calendar?: boolean }): Promise<RawgListResponse> {
+export async function loadExplore(type: RawgListType, page = 1, pageSize = 20, year = new Date().getUTCFullYear() - 1, genre = 'action', sort: ExploreSort = 'default', platform = '', onTiming?: (phase: ExplorePhase, milliseconds: number) => void, options?: { snapshotOnly?: boolean; releaseMonth?: string; calendar?: boolean }): Promise<RawgListResponse> {
   // Measure outside cache callbacks so diagnostics never multiply cache keys.
   async function measure<T>(phase: ExplorePhase, operation: () => PromiseLike<T>): Promise<T> {
     const start = performance.now();
@@ -172,13 +172,8 @@ export async function loadExplore(type: RawgListType, page = 1, pageSize = 20, y
       }));
       const ordered = safeUpcoming
         .filter(item => !options?.releaseMonth || releaseTimingMonth(releaseTimings.get(item.id)!) === options.releaseMonth)
-        .sort((a,b) => {
-        const result = sort === 'name-asc' ? a.name.localeCompare(b.name)
-          : sort === 'name-desc' ? b.name.localeCompare(a.name)
-          : sort === 'newest' || sort === 'oldest' ? compareUpcomingTiming(releaseTimings.get(a.id)!, releaseTimings.get(b.id)!, sort === 'newest')
-          : b.added-a.added;
-        return result || a.slug.localeCompare(b.slug);
-      });
+        // Pick the same representative for a shared identity in every sort.
+        .sort((a, b) => b.added - a.added || a.slug.localeCompare(b.slug) || a.id - b.id);
       const identities = new Set<string>();
       const distinct = ordered.filter(item => {
         const local = byId.get(item.id);
@@ -187,6 +182,12 @@ export async function loadExplore(type: RawgListType, page = 1, pageSize = 20, y
         if (keys.some(key => identities.has(key))) return false;
         for (const key of keys) identities.add(key);
         return true;
+      });
+      if (sort !== 'default' && sort !== 'popular') distinct.sort((a, b) => {
+        const result = sort === 'name-asc' ? a.name.localeCompare(b.name)
+          : sort === 'name-desc' ? b.name.localeCompare(a.name)
+          : compareUpcomingTiming(releaseTimings.get(a.id)!, releaseTimings.get(b.id)!, sort === 'newest');
+        return result || a.slug.localeCompare(b.slug) || a.id - b.id;
       });
       const visible = distinct.slice((page-1)*pageSize,page*pageSize);
       const mapped:RawgListGameItem[] = visible.map(item => {

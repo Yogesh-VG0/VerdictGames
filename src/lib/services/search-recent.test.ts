@@ -180,7 +180,7 @@ describe('bounded Recently Added cohort',()=>{
     expect(result.total).toBe(500);expect(result.totalIsExact).toBe(false);
     expect(result.items.map(row=>row.id)).toEqual(rows.slice(0,500).map(row=>row.id).sort((a,b)=>a.localeCompare(b)).slice(0,25));
     expect(state.calls[0].columns).toBe('id');expect(state.calls[0].range).toEqual([0,499]);
-    expect(state.calls.filter(call=>call.ids && call.ids.length>25).map(call=>call.ids!.length)).toEqual([200,200,100]);
+    expect(state.calls.filter(call=>call.ids && call.ids.length>25).map(call=>call.ids!.length)).toEqual([125,125,125,125]);
     expect(state.peak).toBe(2);
   });
   it('does not rebuild a filtered Top Rated cohort for an empty second page', async () => {

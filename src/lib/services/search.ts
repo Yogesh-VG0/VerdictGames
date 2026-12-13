@@ -268,7 +268,10 @@ async function hydrateBrowseCohort(
   const worker = async () => {
     while (cursor < ids.length) {
       signal.throwIfAborted();
-      const batch = ids.slice(cursor, cursor += 200);
+      // 200 percent-encoded UUIDs alone consume ~7.8 KB. The select list
+      // and filters then exceed the gateway request-line limit (HTTP 414).
+      // Keep the same cohort and concurrency, with room for filter predicates.
+      const batch = ids.slice(cursor, cursor += 125);
       const {query} = await createQuery(columns, signal, batch);
       const started = performance.now();
       const {data, error} = await measureBrowsePhase('browse_database', () => query.abortSignal(signal)) as unknown as {data:GameRow[]|null; error:unknown};

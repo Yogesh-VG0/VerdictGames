@@ -7,6 +7,18 @@ import { formatReviewedSteamModes, reviewedSteamDiscoveryModes } from '../../../
 import { discoveryBrowseQuery, parseDiscoveryBrowse } from '../edge/discovery-browse.mjs';
 import worker from '../edge/precomputed-browse-worker.mjs';
 
+test('lead on sparse postings without dropping family members or review thresholds', () => {
+  const params = new URLSearchParams({sort:'catalogue-rank',platform:'PlayStation 5',year:'2024',genre:'Action',minReviews:'100'});
+  const filters = () => parseDiscoveryBrowse(params).filters;
+  assert.deepEqual(filters(), [['year','2024'],['genre','action'],['min-reviews','100'],['platform','playstation 5','playstation 4']]);
+  params.set('mode','co-op');
+  assert.deepEqual(filters()[0], ['mode','co-op']);
+  params.delete('mode');
+  params.delete('year');
+  params.set('platform','Nintendo Switch 2');
+  assert.deepEqual(filters()[0], ['platform','nintendo switch 2']);
+});
+
 test('reviewed storefront modes require an exact edition', () => {
   const game = { id: 'b1488368-10a4-424c-b04b-02b045e9071e', slug: 'counter-strike-2', steam_app_id: 730 };
   assert.deepEqual(reviewedSteamDiscoveryModes(game), ['multiplayer']);

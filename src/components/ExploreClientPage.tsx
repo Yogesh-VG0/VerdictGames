@@ -115,6 +115,8 @@ export default function ExplorePage({ initialData, initialKey = '' }: { initialD
     updateFilters({ type: tab, sort: '', genre: '', year: '' });
   };
 
+  const yearContext = year === currentYear ? 'Year in progress'
+    : year === currentYear - 1 ? 'Last completed year' : 'Completed year';
   const activeTabInfo = TABS.find((t) => t.id === activeTab);
 
   return (
@@ -195,11 +197,13 @@ export default function ExplorePage({ initialData, initialKey = '' }: { initialD
       <div className="flex items-center justify-between gap-4">
         <div className="min-w-0">
           <h2 className="text-lg font-bold text-foreground">{activeTab === 'popular-in-year' ? `Best of ${year}` : activeTabInfo?.label}</h2>
-          <p className="max-w-3xl text-sm text-secondary leading-relaxed">{activeTabInfo?.desc}</p>
+          <p className="max-w-3xl text-sm text-secondary leading-relaxed">{activeTab === 'popular-in-year'
+            ? `${yearContext}. Releases from ${year}. Choose another release year above.`
+            : activeTabInfo?.desc}</p>
         </div>
         {query.data && !isPending && (
           <span className="shrink-0 whitespace-nowrap text-xs text-tertiary">
-            {query.data.count.toLocaleString()} {query.data.count === 1 ? 'game' : 'games'}
+            {query.data.count.toLocaleString('en-US')} {query.data.count === 1 ? 'game' : 'games'}
           </span>
         )}
       </div>
@@ -233,11 +237,11 @@ export default function ExplorePage({ initialData, initialKey = '' }: { initialD
         )}
       </div>
 
-      {/* Pagination — RAWG API caps at ~500 pages (10,000 results) */}
+      {/* Pagination — Keep the page cap aligned with the API */}
       {query.data && !isPending && query.data.count > 0 && (
         <Pagination
           currentPage={page}
-          totalPages={Math.min(Math.ceil(query.data.count / PAGE_SIZE), EXPLORE_MAX_PAGE)}
+          totalPages={Math.min(Math.ceil(query.data.count / query.data.pageSize), EXPLORE_MAX_PAGE)}
           onPageChange={(p) => { updateFilters({ page: p }); window.scrollTo({ top: 0, behavior: preferredScrollBehavior() }); }}
         />
       )}

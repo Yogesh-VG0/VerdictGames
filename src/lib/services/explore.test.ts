@@ -14,6 +14,20 @@ import { loadExplore, sortExploreItems } from './explore';
 import type { RawgListGameItem } from '@/lib/api';
 
 describe('Explore catalogue regressions', () => {
+  it('selects a stable upcoming identity before applying the requested display order', async () => {
+    const item = { name: 'Same title', released: '2099-01-01', tba: false, rating: 0, ratings_count: 0,
+      background_image: 'poster.jpg', tags: [], genres: [], platforms: [] };
+    state.upcoming.mockResolvedValue({ count: 3, results: [
+      { ...item, id: 6001, slug: 'same-a', added: 100 },
+      { ...item, id: 6002, slug: 'same-b', added: 900 },
+      { ...item, id: 6003, slug: 'another', name: 'Another title', added: 200 },
+    ] });
+    for (const sort of ['default', 'oldest', 'newest', 'name-asc', 'name-desc'] as const) {
+      const pages = await Promise.all([1, 2].map(page => loadExplore('best-of-year', page, 1, 2026, 'action', sort)));
+      expect(pages.map(p => p.count)).toEqual([2, 2]);
+      expect(pages.flatMap(p => p.items.map(g => g.rawgId)).sort()).toEqual([6002, 6003]);
+    }
+  });
   afterEach(() => { vi.unstubAllGlobals(); vi.unstubAllEnvs(); });
   beforeEach(() => { state.rows = []; state.compact = null; state.upcoming.mockReset(); state.dates.mockReset(); });
   it('corrects the exact Metroid preview before platform filtering, while keeping it a provider preview', async () => {

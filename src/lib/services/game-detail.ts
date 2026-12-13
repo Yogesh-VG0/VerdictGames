@@ -493,6 +493,9 @@ async function loadGameDetailUncached(args: {
   if (record && !isPublicSafeGame(record)) return restricted;
   if (args.publication && record?.slug !== requestedSlug) return missing;
   if (!record) {
+    // Catalogue-only installations have no preview provider. A configured
+    // provider's timeout or failure must still propagate as unavailable.
+    if (!process.env.RAWG_API_KEY) return missing;
     const previewRecord = rawgId != null
       ? (await getCachedRawgPreviewRecordByRawgId(rawgId)) ?? await getCachedRawgPreviewRecordBySlug(lookupSlug)
       : await getCachedRawgPreviewRecordBySlug(lookupSlug);

@@ -36,11 +36,17 @@ export function parseDiscoveryBrowse(params) {
       (year && !/^\d{4}$/.test(year)) || (genre && !SEARCH_GENRE_OPTIONS.includes(genre))) return null;
 
   const filters = [];
-  if (year) filters.push(['year', year]);
+  // Verified modes have the smallest coverage. Start there so a rare match
+  // does not require walking a year of unrelated releases. Every posting
+  // uses the same global rank, including cursors issued before this change.
   if (mode) filters.push(['mode', mode]);
-  if (floor) filters.push(['min-reviews', floor]);
+  if (year) filters.push(['year', year]);
+  // The lead is a single key. A platform family needs the IN predicate below.
+  const exactConsole = ['Nintendo Switch 2', 'PlayStation 4', 'Xbox One', 'macOS', 'Linux'].includes(platform);
+  if (exactConsole) filters.push(['platform', platform.toLowerCase()]);
   if (genre) filters.push(['genre', genre.toLowerCase()]);
-  if (platform !== 'All') {
+  if (floor) filters.push(['min-reviews', floor]);
+  if (platform !== 'All' && !exactConsole) {
     const member = platformFamilies.get(platform);
     filters.push(['platform', platform.toLowerCase(), ...(member ? [member.toLowerCase()] : [])]);
   }

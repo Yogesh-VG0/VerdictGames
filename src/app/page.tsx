@@ -145,7 +145,7 @@ export default async function HomePage() {
                 <SectionHeader
                   title="Top Rated"
                   href="/search?sort=top-rated"
-                  linkLabel="View all"
+                  linkLabel="Browse other top picks"
                   icon={<Trophy className="w-5 h-5" />}
                   subtitle="High Verdict scores with substantial review evidence, balanced by recency and player activity"
                   gradient="linear-gradient(90deg, #facc15 0%, #f97316 25%, #eab308 50%, #22c55e 75%, #facc15 100%)"

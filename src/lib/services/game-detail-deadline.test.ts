@@ -298,6 +298,17 @@ describe('game-detail slug deadline with the installed SDK and Next cache', () =
     expect(attempts).toHaveLength(2);
   });
 
+  it('serves a private catalogue miss when previews are not configured', async () => {
+    vi.stubEnv('RAWG_API_KEY', '');
+    const attempts = useTransport({ after: 10, rows: [] });
+    const pending = request();
+    await vi.advanceTimersByTimeAsync(10);
+    const { response } = await pending;
+    expect(response.status).toBe(404);
+    expect(response.headers.get('cache-control')).toContain('private, no-store');
+    expect(attempts).toHaveLength(1);
+  });
+
   it('keeps actual not-found responses private', async () => {
     const attempts = useTransport();
     const { response } = await request('invalid!');
