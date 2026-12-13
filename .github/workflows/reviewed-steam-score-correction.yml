@@ -1,6 +1,8 @@
 name: Reviewed Steam score correction
 
 on:
+  schedule:
+    - cron: "7 0 * * *"
   workflow_dispatch:
     inputs:
       mode:
@@ -31,7 +33,8 @@ jobs:
       github.ref == 'refs/heads/main' &&
       github.actor_id == '175027490' &&
       github.triggering_actor == github.actor &&
-      (inputs.mode == 'plan' || inputs.mode == 'meter-serving' || inputs.mode == 'attest-recovery' || (inputs.mode == 'attest-successor' || inputs.mode == 'attest-packages' || inputs.mode == 'reattest-packages') || inputs.mode == 'verify-apply' || inputs.mode == 'queue' ||
+      ((github.event_name == 'schedule' && vars.CATALOGUE_STEAM_METERING_INTENT != '') ||
+       inputs.mode == 'plan' || inputs.mode == 'meter-serving' || inputs.mode == 'attest-recovery' || (inputs.mode == 'attest-successor' || inputs.mode == 'attest-packages' || inputs.mode == 'reattest-packages') || inputs.mode == 'verify-apply' || inputs.mode == 'queue' ||
        (inputs.mode == 'apply' && vars.CATALOGUE_REVIEWED_STEAM_CORRECTION_ENABLED == 'true'))
     runs-on: ubuntu-latest
     timeout-minutes: 4
@@ -47,21 +50,23 @@ jobs:
       - run: npm ci --ignore-scripts --omit=dev
       - run: node scripts/run-reviewed-steam-score-correction.mjs
         env:
-          STEAM_CORRECTION_MODE: ${{ inputs.mode }}
+          STEAM_CORRECTION_MODE: ${{ inputs.mode || 'meter-serving' }}
+          STEAM_CORRECTION_METERING_INTENT: ${{ github.event_name == 'schedule' && vars.CATALOGUE_STEAM_METERING_INTENT || '' }}
+          STEAM_CORRECTION_METERING_EVIDENCE: ${{ (inputs.mode == 'meter-serving' || github.event_name == 'schedule') && secrets.CATALOGUE_STEAM_SERVING_METERING_EVIDENCE || '' }}
           STEAM_CORRECTION_IDS: ${{ inputs.game_ids }}
           STEAM_CORRECTION_APPROVAL_SHA256: ${{ inputs.approval_sha256 }}
           STEAM_CORRECTION_APPROVAL: ${{ (inputs.mode == 'apply' || inputs.mode == 'queue' || inputs.mode == 'verify-apply') && secrets.CATALOGUE_STEAM_CORRECTION_APPROVAL || '' }}
-          STEAM_CORRECTION_PACKAGE_EVIDENCE: ${{ (inputs.mode == 'apply' || inputs.mode == 'queue' || inputs.mode == 'verify-apply' || inputs.mode == 'meter-serving') && secrets.CATALOGUE_STEAM_CORRECTION_PACKAGE_EVIDENCE || '' }}
+          STEAM_CORRECTION_PACKAGE_EVIDENCE: ${{ (inputs.mode == 'apply' || inputs.mode == 'queue' || inputs.mode == 'verify-apply') && secrets.CATALOGUE_STEAM_CORRECTION_PACKAGE_EVIDENCE || '' }}
           STEAM_CORRECTION_VERIFIED_RECOVERY: ${{ inputs.mode == 'attest-recovery' && secrets.CATALOGUE_STEAM_CORRECTION_VERIFIED_RECOVERY || '' }}
           STEAM_CORRECTION_UNSIGNED_PACKAGES: ${{ (inputs.mode == 'attest-successor' || inputs.mode == 'attest-packages' || inputs.mode == 'reattest-packages') && secrets.CATALOGUE_STEAM_CORRECTION_UNSIGNED_PACKAGES || '' }}
           CATALOGUE_PUBLISHER_SIGNING_KEY: ${{ inputs.mode != 'plan' && secrets.CATALOGUE_PUBLISHER_SIGNING_KEY || '' }}
-          CATALOGUE_PUBLISHER_CF_READ_TOKEN: ${{ (inputs.mode == 'apply' || inputs.mode == 'queue' || inputs.mode == 'verify-apply' || inputs.mode == 'meter-serving' || (inputs.mode == 'attest-successor' || inputs.mode == 'attest-packages' || inputs.mode == 'reattest-packages')) && secrets.CATALOGUE_PUBLISHER_CF_READ_TOKEN || '' }}
+          CATALOGUE_PUBLISHER_CF_READ_TOKEN: ${{ (inputs.mode == 'apply' || inputs.mode == 'queue' || inputs.mode == 'verify-apply' || inputs.mode == 'meter-serving' || github.event_name == 'schedule' || (inputs.mode == 'attest-successor' || inputs.mode == 'attest-packages' || inputs.mode == 'reattest-packages')) && secrets.CATALOGUE_PUBLISHER_CF_READ_TOKEN || '' }}
           STEAM_CORRECTION_BRIDGE_URL: ${{ inputs.mode == 'apply' && secrets.CATALOGUE_STEAM_CORRECTION_BRIDGE_URL || '' }}
           STEAM_CORRECTION_SOURCE_URL: ${{ inputs.mode == 'apply' && secrets.CATALOGUE_STEAM_CORRECTION_SOURCE_URL || '' }}
           STEAM_CORRECTION_PLAN_URL: ${{ (inputs.mode == 'plan' || inputs.mode == 'verify-apply' || (inputs.mode == 'attest-successor' || inputs.mode == 'attest-packages' || inputs.mode == 'reattest-packages')) && secrets.CATALOGUE_STEAM_CORRECTION_PLAN_URL || '' }}
-          CATALOGUE_PUBLISHER_D1_ACCOUNTING_TOKEN: ${{ (inputs.mode == 'apply' || inputs.mode == 'verify-apply' || inputs.mode == 'meter-serving') && secrets.CATALOGUE_PUBLISHER_D1_WRITE_TOKEN || '' }}
+          CATALOGUE_PUBLISHER_D1_ACCOUNTING_TOKEN: ${{ (inputs.mode == 'apply' || inputs.mode == 'verify-apply' || inputs.mode == 'meter-serving' || github.event_name == 'schedule') && secrets.CATALOGUE_PUBLISHER_D1_WRITE_TOKEN || '' }}
           CATALOGUE_PUBLISHER_D1_WRITE_TOKEN: ${{ (inputs.mode == 'apply' || inputs.mode == 'queue') && secrets.CATALOGUE_PUBLISHER_D1_WRITE_TOKEN || '' }}
-          CATALOGUE_PUBLISHER_VERCEL_CLIENT_SECRET: ${{ (inputs.mode == 'apply' || inputs.mode == 'verify-apply' || inputs.mode == 'meter-serving' || inputs.mode == 'attest-successor' || inputs.mode == 'attest-packages' || inputs.mode == 'reattest-packages') && secrets.CATALOGUE_PUBLISHER_VERCEL_CLIENT_SECRET || '' }}
+          CATALOGUE_PUBLISHER_VERCEL_CLIENT_SECRET: ${{ (inputs.mode == 'apply' || inputs.mode == 'verify-apply' || inputs.mode == 'meter-serving' || github.event_name == 'schedule' || inputs.mode == 'attest-successor' || inputs.mode == 'attest-packages' || inputs.mode == 'reattest-packages') && secrets.CATALOGUE_PUBLISHER_VERCEL_CLIENT_SECRET || '' }}
           CATALOGUE_PUBLISHER_SOURCE_CA: ${{ secrets.CATALOGUE_PUBLISHER_SOURCE_CA }}
           CATALOGUE_PUBLISHER_CONFIG: ${{ secrets.CATALOGUE_PUBLISHER_CONFIG }}
           CATALOGUE_SOURCE_MUTATION_GUARD: ${{ (inputs.mode == 'apply' || inputs.mode == 'queue' || inputs.mode == 'verify-apply') && '1' || '' }}

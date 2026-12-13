@@ -4,7 +4,7 @@ import { localSteamBridgeFetch, steamMetadataBudget } from "./run-reviewed-steam
 import { createHash } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
 import { test } from 'node:test';
-import { attestStagedSteamPackages, attestSteamRecoveryReceipt, readReviewedSteamRequest, readSteamMeteringCandidate, readSteamSourceConnection,
+import { attestStagedSteamPackages, attestSteamRecoveryReceipt, readReviewedSteamRequest, readSteamMeteringCandidate, readSteamMeteringIntent, readSteamSourceConnection,
   verifyReviewedSteamPackages } from './run-reviewed-steam-score-correction.mjs';
 import { hostedPublicationSchema, publicationSignature } from '../ops/catalogue/publication/hosted-publication.mjs';
 import { migrationDigest } from '../ops/catalogue/publication/reconcile-current-data.mjs';
@@ -244,4 +244,17 @@ test('hosted direct Steam transport admits only the exact guarded maintenance en
   await assert.rejects(send(origin + '/internal/source/maintenance-mutation?other=1'), /outside its reviewed endpoint/);
   await assert.rejects(send('https://unrelated.example/internal/source/maintenance-mutation'), /outside its reviewed endpoint/);
   assert.deepEqual(paths, ['/internal/source/maintenance-mutation']);
+});
+
+test('scheduled serving metering is limited to one exact UTC rollover without accepting a mutation intent', () => {
+  const start = '2026-12-14T00:05:00Z';
+  const until = '2026-12-14T01:00:00Z';
+  const intent = { start, until, candidateSha256: 'c'.repeat(64), gameIds: id };
+  const env = { GITHUB_EVENT_NAME: 'schedule', STEAM_CORRECTION_METERING_INTENT: JSON.stringify(intent) };
+  assert.equal(readSteamMeteringIntent(env, Date.parse(start) - 1), null);
+  assert.deepEqual(readSteamMeteringIntent(env, Date.parse(start)), intent);
+  assert.equal(readSteamMeteringIntent(env, Date.parse(until)), null);
+  assert.equal(readSteamMeteringIntent(env, Date.parse(start) + 86_400_000), null);
+  assert.throws(() => readSteamMeteringIntent({ ...env, STEAM_CORRECTION_METERING_INTENT:
+    JSON.stringify({ ...intent, mode: 'apply' }) }, Date.parse(start)), /strictly deep-equal/i);
 });

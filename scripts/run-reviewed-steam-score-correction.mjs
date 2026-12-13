@@ -263,8 +263,27 @@ async function verifySteamServingReadback(config, env, proof, { reserveActivatio
   }
 }
 
+export function readSteamMeteringIntent(env, now = Date.now()) {
+  if (env.GITHUB_EVENT_NAME !== 'schedule') {
+    return { gameIds: env.STEAM_CORRECTION_IDS, candidateSha256: env.STEAM_CORRECTION_APPROVAL_SHA256 };
+  }
+  const encoded = env.STEAM_CORRECTION_METERING_INTENT ?? '';
+  assert.ok(encoded.length > 0 && encoded.length < 512, 'The scheduled read-only metering intent is unavailable');
+  const intent = JSON.parse(encoded);
+  assert.deepEqual(Object.keys(intent).sort(), ['candidateSha256', 'gameIds', 'start', 'until']);
+  assert.match(intent.candidateSha256 ?? '', digest);
+  const start = Date.parse(intent.start);
+  const until = Date.parse(intent.until);
+  assert.ok(start % 86_400_000 === 5 * 60_000 && until - start === 55 * 60_000,
+    'The metering intent must bind one exact UTC quota rollover');
+  if (now < start || now >= until) return null;
+  return intent;
+}
+
 async function meterSteamServing(env) {
-  const { ids } = readReviewedSteamRequest({ ...env, STEAM_CORRECTION_MODE: 'plan' });
+  const intent = readSteamMeteringIntent(env);
+  if (!intent) return { outcome: 'steam-metering-outside-window' };
+  const { ids } = readReviewedSteamRequest({ ...env, STEAM_CORRECTION_MODE: 'plan', STEAM_CORRECTION_IDS: intent.gameIds });
   const config = readConfig(env.CATALOGUE_PUBLISHER_CONFIG);
   const { accountId, visibilityDatabaseId, catalogueDatabaseId } = config;
   const readToken = env.CATALOGUE_PUBLISHER_CF_READ_TOKEN?.trim();
@@ -274,8 +293,8 @@ async function meterSteamServing(env) {
   const key = Buffer.from(env.CATALOGUE_PUBLISHER_SIGNING_KEY ?? '', 'base64');
   let candidate;
   try {
-    candidate = readSteamMeteringCandidate(JSON.parse(env.STEAM_CORRECTION_PACKAGE_EVIDENCE ?? ''),
-      env.STEAM_CORRECTION_APPROVAL_SHA256, ids, key);
+    candidate = readSteamMeteringCandidate(JSON.parse(env.STEAM_CORRECTION_METERING_EVIDENCE ?? ''),
+      intent.candidateSha256, ids, key);
   } finally { key.fill(0); }
   const proof = readScopedSteamIndexProof(candidate);
   assert.ok(proof, 'The signed successor has no bounded Steam serving proof');
