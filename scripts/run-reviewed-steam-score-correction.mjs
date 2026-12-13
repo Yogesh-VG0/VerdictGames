@@ -487,7 +487,7 @@ async function main(env) {
 if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url) {
   try { await main(process.env); }
   catch (error) {
-    if (error instanceof D1ReadBudgetError) console.log(JSON.stringify({ outcome: 'administrative-read-budget-deferred', phase }));
+    if (error instanceof D1ReadBudgetError) console.log(JSON.stringify({ outcome: 'administrative-read-budget-deferred', phase, reason: error.reason }));
     const trace = String(error?.stack ?? '').match(/(?:scripts|ops)\/[A-Za-z0-9_./-]+\.mjs:\d+:\d+/)?.[0];
     const status = String(error?.message ?? '').match(/\bHTTP [45]\d{2}\b/)?.[0];
     console.error('Reviewed Steam correction stopped during ' + phase, status ?? '', trace ?? '',

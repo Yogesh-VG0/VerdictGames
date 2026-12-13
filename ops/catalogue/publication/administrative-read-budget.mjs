@@ -10,9 +10,10 @@ const maxDailyLeases = 96;
 const leaseAccountingReads = 2 * maxDailyLeases + 2;
 
 export class D1ReadBudgetError extends Error {
-  constructor(message = 'Protected D1 read budget unavailable') {
+  constructor(message = 'Protected D1 read budget unavailable', reason = 'admission-unavailable') {
     super(message);
     this.name = 'D1ReadBudgetError';
+    this.reason = reason;
   }
 }
 
@@ -72,7 +73,7 @@ export async function openAdministrativeReadBudget({ control, readUsage, limit, 
         inFlight--;
         if (!validRows(actual) || actual > rows) {
           uncertain = true;
-          throw new D1ReadBudgetError('D1 statement exceeded its reviewed read envelope or returned incomplete metering');
+          throw new D1ReadBudgetError('D1 statement exceeded its reviewed read envelope or returned incomplete metering', 'uncertain-metering');
         }
         used += actual;
       };
