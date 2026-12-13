@@ -85,12 +85,16 @@ function checks(db, patch, forward) {
     FROM (
       WITH moves AS MATERIALIZED (SELECT value->>0 AS id, value->>CAST(? AS INTEGER) AS rank FROM json_each(?)),
         score AS MATERIALIZED (SELECT value FROM json_each(?)),
-        facet_inventory AS MATERIALIZED (SELECT game_id,rank FROM facet LIMIT 100001),
-        search_inventory AS MATERIALIZED (SELECT evidence FROM search_source LIMIT 12001),
         facets AS MATERIALIZED (
-          SELECT count(*) AS total_facets,
-            coalesce(sum(CASE WHEN EXISTS (SELECT 1 FROM moves m WHERE m.id=f.game_id AND m.rank=f.rank) THEN 1 ELSE 0 END),0) AS matched_facets
-          FROM facet_inventory f WHERE f.game_id IN (SELECT id FROM moves)
+          SELECT count(*) >= 100001 AS truncated,
+            coalesce(sum(game_id IN (SELECT id FROM moves)),0) AS total_facets,
+            coalesce(sum((game_id,rank) IN (SELECT id,rank FROM moves)),0) AS matched_facets
+          FROM (SELECT game_id,rank FROM facet LIMIT 100001)
+        ),
+        search_inventory AS MATERIALIZED (
+          SELECT count(*) >= 12001 AS truncated,
+            coalesce(sum(evidence IN (SELECT value->>3 FROM score)),0) AS matched_scores
+          FROM (SELECT evidence FROM search_source LIMIT 12001)
         )
       SELECT
         (SELECT count(*) FROM moves m CROSS JOIN game g ON g.id=m.id AND g.rank=m.rank) +
@@ -101,13 +105,12 @@ function checks(db, patch, forward) {
         (SELECT count(*) FROM json_each(?) m CROSS JOIN search_text t ON t.rowid=m.value->>CAST(? AS INTEGER)
           WHERE search_text MATCH 'shorts : "|all|"') +
         (SELECT count(*) FROM score m CROSS JOIN game g ON g.id=m.value->>0 AND g.detail=m.value->>1 AND g.card=m.value->>2) +
-        (SELECT count(*) FROM search_inventory s WHERE EXISTS (SELECT 1 FROM score m WHERE s.evidence=m.value->>3)) AS exact,
-        (SELECT count(*) >= 100001 FROM facet_inventory) +
-        (SELECT count(*) >= 12001 FROM search_inventory) AS truncated,
+        search_inventory.matched_scores AS exact,
+        facets.truncated + search_inventory.truncated AS truncated,
         (SELECT count(*) FROM moves m CROSS JOIN game g ON g.rank=-m.rank) +
         (SELECT count(*) FROM json_each(?) m CROSS JOIN search_source s ON s.ordinal=-(m.value->>CAST(? AS INTEGER))) AS reserved_keys,
-        facets.*
-      FROM facets
+        facets.total_facets, facets.matched_facets
+      FROM facets CROSS JOIN search_inventory
     )`, scopedProofReadLimit)
     .bind(i, json(patch.ranks), json(scores), json(patch.search), i, json(patch.legacy), i - 1,
       json(patch.fts), i - 1, json(patch.search), i);

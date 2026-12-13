@@ -33,10 +33,16 @@ test("Steam D1 patch moves a retained denial, preserves the mirror, and recovers
     fts: [[2, 1, "arcade saga", "", "", "", "|all|"], [1, 3, "retained denial", "", "", "", "|all|"]] };
   let batchCalls = 0;
   let drift = true;
+  let proofPlan;
   const db = {
     prepare(statement) {
       return { bind(...params) {
-        return { statement: { sql: statement, params }, first: () => sql.prepare(statement).get(...params),
+        return { statement: { sql: statement, params }, first: () => {
+          if (statement.startsWith('SELECT exact + matched_facets')) {
+            proofPlan = sql.prepare('EXPLAIN QUERY PLAN ' + statement).all(...params).map(row => row.detail);
+          }
+          return sql.prepare(statement).get(...params);
+        },
           exec() {
             const q = sql.prepare(statement);
             return q.columns().length ? (q.all(...params), { meta: { rows_written: 0 } }) : { meta: { rows_written: q.run(...params).changes } };
@@ -65,6 +71,8 @@ test("Steam D1 patch moves a retained denial, preserves the mirror, and recovers
   drift = false;
   assert.equal((await invoke()).outcome, "scoped-steam-indexes-persisted");
   assert.ok(await scopedSteamIndexesMatch(db, patch, true));
+  assert.equal(proofPlan.filter(line => /^SCAN facet(?: |$)/.test(line)).length, 1, proofPlan.join('\n'));
+  assert.equal(proofPlan.filter(line => /^SCAN search_source(?: |$)/.test(line)).length, 1, proofPlan.join('\n'));
   assert.deepEqual({ ...sql.prepare("SELECT rank,detail FROM game WHERE id=?").get(denied) }, { rank: 3, detail: other });
   assert.equal(sql.prepare("SELECT rowid FROM search_text WHERE search_text MATCH 'arcade'").get().rowid, 1);
   assert.equal(sql.prepare("SELECT count FROM hosted_player_latest").get().count, 8004);
