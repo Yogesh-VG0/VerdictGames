@@ -27,16 +27,15 @@ export async function verifyServingSourceReconciliation(control, candidate, befo
 
   // The committed-XID index bounds this to two records even when the ledger grows.
   // The second record detects any other post-seal commit, including a tied XID.
-  const row = await control.prepare(`WITH latest AS MATERIALIZED (
-      SELECT command_id,source_xid,intent_sha256,receipt_sha256,automation_intent,hidden_games_json,deleted_games_json
-      FROM source_mutation_barrier INDEXED BY source_mutation_committed_xid
-      WHERE outcome='committed' ORDER BY length(source_xid) DESC,source_xid DESC LIMIT 2
-    )
-    SELECT epoch,
+  const row = await control.prepare(`SELECT epoch,
       EXISTS(SELECT 1 FROM source_mutation_barrier INDEXED BY one_pending_source_mutation WHERE outcome IS NULL) AS pending,
       (SELECT json_group_array(json_array(command_id,source_xid,intent_sha256,receipt_sha256,
         automation_intent,hidden_games_json,deleted_games_json))
-        FROM latest WHERE (length(source_xid), source_xid) >= (length(?), ?)) AS commits
+        FROM (
+          SELECT command_id,source_xid,intent_sha256,receipt_sha256,automation_intent,hidden_games_json,deleted_games_json
+          FROM source_mutation_barrier INDEXED BY source_mutation_committed_xid
+          WHERE outcome='committed' ORDER BY length(source_xid) DESC,source_xid DESC LIMIT 2
+        ) WHERE (length(source_xid), source_xid) >= (length(?), ?)) AS commits
     FROM visibility_epoch WHERE slot=1`, 24).bind(before, before).first();
   if (row?.epoch !== epoch || row.pending !== 0) return false;
   const commits = JSON.parse(row.commits);

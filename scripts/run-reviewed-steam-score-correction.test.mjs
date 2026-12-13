@@ -1,6 +1,4 @@
 import assert from 'node:assert/strict';
-import { expiredSteamUploadPredecessor } from '../ops/catalogue/publication/steam-score-publication.mjs';
-import { rebindSteamPublicationPair } from '../ops/catalogue/publication/steam-score-publication.mjs';
 import { localSteamBridgeFetch, steamMetadataBudget } from "./run-reviewed-steam-score-correction.mjs";
 import { createHash } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
@@ -8,8 +6,10 @@ import { test } from 'node:test';
 import { attestStagedSteamPackages, attestSteamRecoveryReceipt, readReviewedSteamRequest, readSteamMeteringCandidate, readSteamMeteringIntent, readSteamSourceConnection,
   verifyReviewedSteamPackages } from './run-reviewed-steam-score-correction.mjs';
 import { hostedPublicationSchema, publicationSignature } from '../ops/catalogue/publication/hosted-publication.mjs';
+import { createPublicationD1 } from '../ops/catalogue/publication/hosted-publication-adapters.mjs';
 import { migrationDigest } from '../ops/catalogue/publication/reconcile-current-data.mjs';
-import { deriveSteamRecoveryInput, verifySteamPublicationIncumbent } from '../ops/catalogue/publication/steam-score-publication.mjs';
+import { deriveSteamRecoveryInput, expiredSteamUploadPredecessor, rebindSteamPublicationPair,
+  verifySteamPublicationIncumbent } from '../ops/catalogue/publication/steam-score-publication.mjs';
 
 const id = '44913bb1-2cb1-4629-8bc9-7c0bbceca498';
 const actorId = '20179d89-e464-4406-81db-9c244379a507';
@@ -198,15 +198,20 @@ test('a live Steam publication predecessor still needs the exact acknowledged tr
   const cloud = { readDeployment: async () => active.workerVersion, readLedger: async () =>
     ({ generation: active.generation, manifestSha256: active.generation, epoch: active.epoch, pending: 0 }) };
   let boundedPages = 0;
-  const control = { prepare: (sql, limit) => ({ bind: (...params) => ({ first: () => {
-    if (sql.startsWith('WITH batch')) {
-      const plan = db.prepare('EXPLAIN QUERY PLAN ' + sql).all(...params);
-      assert.ok(plan.some(row => row.detail.includes('USING PRIMARY KEY (predecessor>?)')));
-      assert.equal(limit, 64);
-      boundedPages++;
-    }
-    return db.prepare(sql).get(...params);
-  } }) }) };
+  const control = createPublicationD1({ accountId: 'a'.repeat(32), databaseId: id, readToken: 'read-fixture',
+    async send(_url, options) {
+      assert.equal(options.headers.Authorization, 'Bearer read-fixture');
+      const { sql, params } = JSON.parse(options.body);
+      if (sql.includes('AS scanned')) {
+        const plan = db.prepare('EXPLAIN QUERY PLAN ' + sql).all(...params);
+        assert.ok(plan.some(row => row.detail.includes('USING PRIMARY KEY (predecessor>?)')));
+        boundedPages++;
+      }
+      return Response.json({ success: true, result: [
+        { success: true, results: db.prepare(sql).all(...params), meta: { rows_written: 0 } },
+      ] });
+    },
+  });
   const claim = db.prepare(`INSERT INTO hosted_publication_transition
     (predecessor,target,candidate_sha256,claim_utc) VALUES(?,?,?,?)`);
   const claimTime = new Date(now - 1000).toISOString();
