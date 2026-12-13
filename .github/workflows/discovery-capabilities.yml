@@ -1,0 +1,33 @@
+name: Read discovery provider capabilities
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: verdict-games-discovery-capabilities
+  cancel-in-progress: false
+jobs:
+  observe:
+    if: >-
+      github.repository == 'Yogesh-VG0/VerdictGames' &&
+      github.ref == 'refs/heads/main' &&
+      github.actor_id == '175027490' &&
+      github.run_attempt == 1
+    runs-on: ubuntu-latest
+    environment: catalogue-publication
+    timeout-minutes: 2
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - run: node --test scripts/acceptance/provider-capabilities.test.mjs
+      - name: Check fixed public IDs and return aggregate coverage only
+        env:
+          TWITCH_CLIENT_ID: ${{ secrets.TWITCH_CLIENT_ID }}
+          TWITCH_CLIENT_SECRET: ${{ secrets.TWITCH_CLIENT_SECRET }}
+          RAWG_API_KEY: ${{ secrets.RAWG_API_KEY }}
+        run: node scripts/acceptance/provider-capabilities.mjs
