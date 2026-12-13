@@ -675,7 +675,10 @@ async function run(env, allowPreparation = true, readBudget) {
     const routing = release => verifyPublicationRouting(config, vercelToken, release);
     async function checkRoutes(release, check) {
       const before = await routing(release);
-      const result = await check(publicationCanaries(config, before, candidate.canaries, fetch,
+      // The rollback carries the incumbent bytes under its own certificate.
+      const rollback = serving && release.generation === candidate.servingRollback.release.generation;
+      const canaries = rollback ? { ...candidate.canaries, changedDocuments: undefined } : candidate.canaries;
+      const result = await check(publicationCanaries(config, before, canaries, fetch,
         { maxChangedDocuments: steamIndexes?.ids.length ?? 3 }));
       assert.deepEqual(await routing(release), before, "Vercel routing changed during publication canaries");
       return result;
