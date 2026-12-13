@@ -3,6 +3,7 @@ import { SEARCH_GENRE_OPTIONS } from "@/lib/utils/search-genres.mjs";
 export { SEARCH_GENRE_OPTIONS };
 
 export type SearchBrowseTab = "games" | "deals" | "free";
+export const TOP_RATED_DESCRIPTION = "This selection balances Verdict scores and review evidence with release age, critic coverage and recent player activity.";
 export const MINIMUM_REVIEW_COUNTS = ['100', '1000', '10000'] as const;
 export const DISCOVERY_MODES = [
   { key: 'co-op', label: 'Co-op' },
@@ -418,7 +419,7 @@ export function getSearchSeoCopy(state: SearchPageState): { title: string; descr
     case "top-rated":
       return {
         title: `Top Rated Games${pageSuffix}`,
-        description: "Browse the highest-rated games on verdict.games.",
+        description: TOP_RATED_DESCRIPTION,
       };
     case "newest":
       return {

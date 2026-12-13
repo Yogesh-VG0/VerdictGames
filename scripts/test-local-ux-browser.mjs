@@ -389,6 +389,23 @@ try {
       await page.getByRole('button', { name: 'Filters and sorting', expanded: true }).click();
       await platformFilters.waitFor({ state: 'hidden' });
 
+      const layout = page.getByRole('group', { name: 'Results layout' });
+      const listButton = layout.getByRole('button', { name: 'List', exact: true });
+      const gridButton = layout.getByRole('button', { name: 'Grid', exact: true });
+      await listButton.waitFor();
+      const originalUrl = page.url();
+      const gridLinks = await page.locator('main a:has(article)').evaluateAll(links => links.map(link => link.href));
+      assert.ok(gridLinks.length > 0);
+      await listButton.press('Enter');
+      const rows = page.locator('ol[aria-label="Game results"]');
+      await rows.waitFor();
+      assert.equal(await listButton.getAttribute('aria-pressed'), 'true');
+      assert.deepEqual(await rows.locator('a').evaluateAll(links => links.map(link => link.href)), gridLinks);
+      assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false);
+      await gridButton.press('Space');
+      await rows.waitFor({ state: 'detached' });
+      assert.equal(page.url(), originalUrl);
+
       const searchField = page.getByRole('searchbox', { name: 'Search games', exact: true });
       const outageQuery = 'local-outage-fixture';
       const isOutageSearch = url => url.origin === base && url.pathname === '/api/search' && url.searchParams.get('q') === outageQuery;

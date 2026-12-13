@@ -2,6 +2,7 @@
 
 import { Gamepad2 } from "lucide-react";
 import type { GameCardData } from "@/lib/types";
+import { verdictConfidencePercent } from "@/lib/utils/scoring";
 import { scoreColor, cn, sourceLabel, scoreGlowClass, getStableYear } from "@/lib/utils";
 import VerdictBadge from "@/components/ui/VerdictBadge";
 import { PlatformMarks } from "@/components/ui/PlatformIcon";
@@ -13,11 +14,12 @@ import CatalogueCardDestination from "@/components/CatalogueCardDestination";
 type RenderedGameCard = Omit<GameCardData, "verdictSummary"> & Partial<Pick<GameCardData, "verdictSummary">>;
 
 interface GameCardProps {
-  game: RenderedGameCard;
+  game: RenderedGameCard & { reviewCount?: number };
   priority?: boolean;
   prefetch?: boolean;
   className?: string;
-  variant?: "default" | "spotlight";
+  variant?: "default" | "spotlight" | "compact";
+  position?: number;
 }
 
 function yearFromGame(game: RenderedGameCard): string | null {
@@ -46,6 +48,7 @@ function TrendingEvidence({ game }: { game: RenderedGameCard }) {
 }
 
 function hasRealScore(game: RenderedGameCard): boolean {
+  if (game.verdictLabel === "CANCELLED" || game.verdictLabel === "NOT YET RATED") return false;
   if (isUnreleased(game)) return false;
   if (game.score === 0 && game.scoreSource === "gx") return false;
   if (game.verdictLabel === "JUST RELEASED") return false;
@@ -96,6 +99,7 @@ export default function GameCard({
   prefetch = false,
   className,
   variant = "default",
+  position,
 }: GameCardProps) {
   const identity = { slug: game.slug, rawgId: game.rawgId ?? 0, catalogueId: game.isPreview ? undefined : game.id };
   const href = game.isPreview && isUnreleased(game)
@@ -104,6 +108,47 @@ export default function GameCard({
   const ratingTitle = game.isPreview
     ? `${ratingLabel} rating: ${game.score}`
     : `Verdict score: ${game.score}. Provider ratings are separate; this score accounts for review confidence.`;
+  if (variant === "compact") {
+    const rated = hasRealScore(game);
+    const confidence = rated && !game.isPreview ? verdictConfidencePercent(game) : undefined;
+    const count = game.reviewCount;
+    const status = game.verdictLabel === "CANCELLED" ? "Cancelled"
+      : game.releaseStatus === "early-access" ? "Early Access"
+      : isUnreleased(game) ? game.releaseDateTba ? "Date TBA" : "Upcoming"
+      : game.verdictLabel === "JUST RELEASED" ? "Just released" : null;
+    return (
+      <CatalogueCardDestination href={href} prefetch={prefetch}
+        className="group flex items-center gap-2 rounded-xl px-2 py-3 hover:bg-surface-2 focus-visible:outline-2 focus-visible:outline-accent sm:gap-4 sm:px-4 sm:py-2">
+        {position != null && <span className="w-7 shrink-0 text-center text-xs tabular-nums text-secondary">
+          <span className="sr-only">Result </span>{position}
+        </span>}
+        <div className="relative grid h-16 w-12 shrink-0 place-items-center overflow-hidden rounded-md bg-surface-2">
+          {game.coverImage ? <BlurImage src={game.coverImage} alt="" sizes="48px" priority={priority} />
+            : <Gamepad2 aria-hidden className="size-5 text-secondary" />}
+        </div>
+        <span className="grid min-w-0 flex-1 items-center gap-1 text-xs text-secondary md:grid-cols-[minmax(0,1fr)_12rem_9rem] md:gap-x-4">
+          <span className="block text-sm font-semibold text-foreground [overflow-wrap:anywhere] group-hover:underline sm:text-base">{game.title}</span>
+          <span className="flex flex-wrap items-center gap-2 md:col-start-1 md:row-start-2">
+            {status && <span>{status}</span>}
+            {status !== "Date TBA" && yearFromGame(game)}
+            <PlatformMarks platforms={game.platforms} />
+          </span>
+          {rated && !game.isPreview && (
+            <span className="block tabular-nums md:col-start-2 md:row-span-2 md:row-start-1">
+              {count != null && Number.isSafeInteger(count) && count > 0
+                ? `${count.toLocaleString("en-US")} scoring review${count === 1 ? "" : "s"}` : "Review count unavailable"}
+              {confidence != null && ` · ${confidence}% confidence`}
+              {confidence != null && (game.confidence ?? 0) < 0.3 && " · Limited evidence"}
+            </span>
+          )}
+          {game.trendingReason && <span className="inline-block w-fit md:col-start-3 md:row-span-2 md:row-start-1"><TrendingEvidence game={game} /></span>}
+        </span>
+        <span className="w-14 shrink-0 text-center text-xs text-secondary sm:w-20">
+          {rated ? <><span className="block text-xl font-bold tabular-nums text-foreground">{game.score}</span>{ratingLabel}</> : "Unrated"}
+        </span>
+      </CatalogueCardDestination>
+    );
+  }
   if (variant === "spotlight") {
     return (
       <CatalogueCardDestination href={href} prefetch={prefetch} className={cn("block group rounded-2xl focus-visible:outline-2 focus-visible:outline-accent", className)}>

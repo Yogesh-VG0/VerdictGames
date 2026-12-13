@@ -9,6 +9,7 @@ import { motion, AnimatePresence } from "framer-motion";
 import { Calendar, ChevronLeft, ChevronRight, Clock, ExternalLink, Flame, Gamepad2, Gift, RotateCcw, Search as SearchIcon, Sparkles, Tag, Trophy } from "lucide-react";
 import FilterChips from "@/components/ui/FilterChips";
 import GameGrid from "@/components/GameGrid";
+import GameCard from "@/components/GameCard";
 import GXDealCard from "@/components/GXDealCard";
 import SectionHeader from "@/components/SectionHeader";
 import SortDropdown from "@/components/ui/SortDropdown";
@@ -16,7 +17,7 @@ import { GameGridSkeleton } from "@/components/ui/Skeleton";
 import { OrientedCardImage } from "@/components/CatalogueCardArtwork";
 import { PLATFORM_FILTER_OPTIONS, platformFilterIcon } from "@/components/ui/PlatformIcon";
 import { searchGames, getGXDeals, getGXFreeToPlay, getGXTopGames } from "@/lib/api";
-import { ACTIVITY_MODES, BROWSE_QUERY_EVENT, buildSearchApiPath, buildSearchPagePath, DISCOVERY_MODES, discoveryScopeError,
+import { ACTIVITY_MODES, TOP_RATED_DESCRIPTION, BROWSE_QUERY_EVENT, buildSearchApiPath, buildSearchPagePath, DISCOVERY_MODES, discoveryScopeError,
   hasDiscoveryScope, MINIMUM_REVIEW_COUNTS, normalizeSearchGamesState, parseSearchPageState, SEARCH_GENRE_OPTIONS,
   SITE_SEARCH_EVENT, searchGamesStateToFilters, type ActivityMode, type SearchBrowseTab, type SearchPageState } from "@/lib/search";
 import type { Game, GXDeal, GXFreeGame, GXTopGame, MonetizationType, Platform, SortOption, PaginatedResponse } from "@/lib/types";
@@ -80,7 +81,14 @@ function getSearchPageHeader(browseTab: SearchBrowseTab, freeSubTab: FreeSubTab,
     case "top-rated":
       return {
         title: "Top Rated Games",
-        subtitle: "Browse the highest-rated games across all platforms.",
+        subtitle: TOP_RATED_DESCRIPTION,
+        gradient: "linear-gradient(90deg, #facc15, #f97316, #22c55e)",
+        icon: <Trophy className="w-6 h-6 text-yellow-500" />,
+      };
+    case "catalogue-rank":
+      return {
+        title: "Catalogue Rank",
+        subtitle: "Games ordered by Verdict score within your selected filters.",
         gradient: "linear-gradient(90deg, #facc15, #f97316, #22c55e)",
         icon: <Trophy className="w-6 h-6 text-yellow-500" />,
       };
@@ -155,6 +163,7 @@ function SearchClientPageContent({
 }: SearchClientPageProps) {
   const [browseTab, setBrowseTab] = useState<SearchBrowseTab>(initialState.browseTab);
   const [filtersOpen, setFiltersOpen] = useState(false);
+  const [compact, setCompact] = useState(false);
   const [query, setQuery] = useState(initialState.games.query);
   const [debouncedQuery, setDebouncedQuery] = useState(initialState.games.query);
   const [platform, setPlatform] = useState<Platform | "All">(initialState.games.platform);
@@ -761,17 +770,45 @@ function SearchClientPageContent({
                 </div>
               )}
               {data?.notice && <p role="status" className="mb-4 text-sm text-secondary">{data.notice}</p>}
-              <div className="flex items-center gap-2 mb-4">
-                <p className="text-xs text-tertiary">
+              <div className="mb-4 flex flex-wrap items-center gap-2">
+                <p className="text-xs text-secondary">
                   {discovery ? `${games.length} matching game${games.length === 1 ? '' : 's'} on this page` :
                     `Showing ${(page - 1) * (data?.pageSize ?? 25) + 1}–${Math.min(page * (data?.pageSize ?? 25), totalCount)} of ${totalCount} game${totalCount !== 1 ? 's' : ''}${data?.totalIsExact === false ? ' in this discovery selection' : ''}`}
                 </p>
                 {isResultsRefreshing && (
                   <div className="w-3.5 h-3.5 border-2 border-accent border-t-transparent rounded-full animate-spin" />
                 )}
+                <div role="group" aria-label="Results layout" className="ml-auto flex rounded-xl border border-control-border p-1">
+                  {["Grid", "List"].map(label => (
+                    <button key={label} type="button" aria-pressed={compact === (label === "List")}
+                      onClick={() => setCompact(label === "List")}
+                      className="min-h-10 rounded-lg px-4 text-sm font-medium text-secondary hover:text-foreground aria-pressed:bg-surface-2 aria-pressed:text-foreground focus-visible:outline-2 focus-visible:outline-accent">
+                      {label}
+                    </button>
+                  ))}
+                </div>
               </div>
               <div className="relative min-h-[260px]">
-                <GameGrid games={games} columns={5} className="transition-opacity duration-200" />
+                {compact ? (
+                  <>
+                    <details className="mb-3 text-sm text-secondary">
+                      <summary className="w-fit cursor-pointer py-2 font-medium text-foreground focus-visible:outline-2 focus-visible:outline-accent">
+                        How to read these results
+                      </summary>
+                      <p>Scoring reviews show the community sample used for a Verdict. Confidence reflects sample size and source coverage. It does not predict how much you’ll like the game.</p>
+                      {sort === "top-rated" && <p className="mt-2">Recent releases and active games can place above older games with higher scores. Ties use review evidence, player count, critic coverage, release date and then game ID.</p>}
+                    </details>
+                    <ol aria-label="Game results" start={discovery ? undefined : (page - 1) * (data?.pageSize ?? 25) + 1}
+                      className="divide-y divide-border rounded-2xl border border-border bg-surface">
+                      {games.map((game, index) => (
+                        <li key={game.id}>
+                          <GameCard game={game} variant="compact"
+                            position={discovery ? undefined : (page - 1) * (data?.pageSize ?? 25) + index + 1} />
+                        </li>
+                      ))}
+                    </ol>
+                  </>
+                ) : <GameGrid games={games} columns={5} className="transition-opacity duration-200" />}
               </div>
 
               {discoveryPagination}
