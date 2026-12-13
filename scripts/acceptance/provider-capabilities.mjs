@@ -13,6 +13,13 @@ const some = (rows, pred) => Array.isArray(rows) && rows.some(pred);
 const positive = (n) => Number.isSafeInteger(n) && n > 0;
 export async function observe(env, request = fetch, wait = pause) {
   const result = { calls: 0, bytes: 0, checks: {} };
+  const started = Date.now();
+  const ageDays = (timestamp) => {
+    const elapsed = Date.now() - timestamp;
+    return Number.isFinite(elapsed) && elapsed >= 0 ? Math.floor(elapsed / 86400000) : null;
+  };
+  const ages = rows => rows.map(row => positive(row.updated_at) ? ageDays(row.updated_at * 1000) : null)
+    .filter(age => age !== null).sort((a, b) => a - b);
   async function read(name, url, init = {}) {
     if (++result.calls > 6) throw Error('limit');
     const r = await request(url, { ...init, redirect: 'error', signal: AbortSignal.timeout(7000) });
@@ -58,7 +65,7 @@ export async function observe(env, request = fetch, wait = pause) {
     };
     const types = await query('popularity_types', 'fields name,updated_at; sort id asc; limit 20;', 20);
     const available = new Set(types.map((t) => t.id).filter(positive));
-    result.types = [1, 2, 3, 4, 5, 6, 7].filter((id) => available.has(id));
+    result.types = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10].filter((id) => available.has(id));
     const games = await query(
       'games',
       'fields updated_at,game_modes,platforms,release_dates.platform,release_dates.date,involved_companies.company,involved_companies.developer,involved_companies.publisher,cover,artworks,external_games.uid,external_games.external_game_source.name; where id = (' +
@@ -72,6 +79,7 @@ export async function observe(env, request = fetch, wait = pause) {
       some(g.external_games, (e) => e.external_game_source?.name === 'Steam' && e.uid === expected.get(g.id)),
     );
     result.exact = exact.length;
+    result.metadataAgeDays = ages(exact);
     const count = (fn) => exact.filter(fn).length;
     result.coverage = {
       modes: count((g) => some(g.game_modes, positive)),
@@ -108,6 +116,8 @@ export async function observe(env, request = fetch, wait = pause) {
         times.filter((t) => positive(t[k]) && positive(t.count)).length,
       ]),
     );
+    result.timeAgeDays = ages(times);
+    result.timeWithFiveSubmissions = times.filter(t => positive(t.hastily) && positive(t.count) && t.count >= 5).length;
     const signals = await query(
       'popularity_primitives',
       'fields game_id,popularity_type,value,calculated_at;' + predicate + ' limit 60;',
@@ -141,11 +151,12 @@ export async function observe(env, request = fetch, wait = pause) {
       'detail',
       'https://api.rawg.io/api/games/274755?' + new URLSearchParams({ key: env.RAWG_API_KEY }),
     );
-    if (r.id !== 274755 || r.slug !== 'hades') throw Error('identity');
+    if (r.id !== 274755 || r.slug !== 'hades-2018') throw Error('identity');
     result.fields = ['developers', 'publishers', 'genres', 'tags', 'platforms', 'stores'].filter(
       (k) => Array.isArray(r[k]) && r[k].length,
     );
     result.intent = positive(r.added_by_status?.toplay);
+    result.rawgAgeDays = ageDays(Date.parse(r.updated));
     result.platformDates = some(
       r.platforms,
       (p) => positive(p.platform?.id) && /^\d{4}-\d\d-\d\d$/.test(p.released_at),
@@ -154,6 +165,7 @@ export async function observe(env, request = fetch, wait = pause) {
   } catch {
     result.rawg = false;
   }
+  result.elapsedMs = Date.now() - started;
   return result;
 }
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
