@@ -17,6 +17,7 @@
  * Server-only. Called from POST /api/ingest/game.
  */
 
+import { isReviewedSoftware } from '@/lib/utils/public-safety.mjs';
 import { withVerifiedEditorialModes } from '@/lib/utils/editorial-eligibility.mjs';
 import { withCatalogueReservation } from "../../../scripts/lib/guarded-catalogue-write.mjs";
 import { getServerSupabase } from "../supabase/server";
@@ -170,7 +171,7 @@ export async function ingestGame(options: IngestOptions): Promise<IngestResult> 
   const slug = slugify(bestMatch.name);
 
   // ── Block known-bad slugs from being re-ingested ──
-  if (BLOCKED_SLUGS.has(slug)) {
+  if (BLOCKED_SLUGS.has(slug) || isReviewedSoftware({ name: bestMatch.name, id: bestMatch.id, slug })) {
     return {
       success: false,
       gameId: null,

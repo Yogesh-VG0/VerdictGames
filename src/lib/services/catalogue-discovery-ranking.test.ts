@@ -26,6 +26,13 @@ function game(overrides: Partial<GameRow> = {}): GameRow {
   } as GameRow;
 }
 
+it("keeps reviewed software out even with a stale primary classification", () => {
+  const row = { ...game({ title: "Wallpaper Engine", steam_app_id: 431960 }), explore_primary_safe: true };
+  const state = { query: "wallpaper engine", sort: "relevance" } as const;
+  expect(rankCatalogueCohort([row], state, true, observedNow)).toEqual([]);
+  expect(rankCatalogueCohort([{ ...row, steam_app_id: 200 }], state, true, observedNow)).toHaveLength(1);
+});
+
 const observedNow = Date.parse("2026-11-26T12:00:00Z");
 
 describe("catalogue ranking clock", () => {

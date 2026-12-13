@@ -20,7 +20,7 @@ import { chooseEnrichedHeader } from './artwork-quality.mjs';
 import { matchedIgdbArtwork, preferExistingCover, reviewedHeroArtwork, selectLandscapeArtwork, steamLibraryHeroAsset, verifiedSteamLibraryHero } from '../../src/lib/utils/artwork-policy.mjs';
 import { hasConflictingIgdbIdentity } from '../../src/lib/utils/reviewed-game-metadata.mjs';
 import { isLegacySharedSteamListing } from '../../src/lib/utils/steam-identity.mjs';
-import { hasSteamAdultOnlyDescriptor } from '../../src/lib/utils/public-safety.mjs';
+import { hasSteamAdultOnlyDescriptor, isReviewedSoftware } from '../../src/lib/utils/public-safety.mjs';
 import { refreshIgdbCatalogue } from './igdb-fallback.mjs';
 import { runCatalogueWrite } from './guarded-catalogue-write.mjs';
 import { hltbPlaytimeFields, selectHltbPlaytime } from "../../src/lib/external/hltb-playtime.mjs";
@@ -442,7 +442,7 @@ export async function ingestGameDirect(sql, query, options = {}) {
   if (!rawgDetail && sc(best) < 30) return { success: false, gameId: null, slug: null, title: best?.name ?? null, rawgId: best?.id ?? null, message: `No confident match for "${query}".`, alreadyExisted: false };
 
   const slug = slugify(best.name);
-  if (BLOCKED.has(slug)) return { success: false, gameId: null, slug: null, title: best.name, rawgId: best.id, message: `"${slug}" is blocklisted.`, alreadyExisted: false };
+  if (BLOCKED.has(slug) || isReviewedSoftware({ name: best.name, id: best.id, slug })) return { success: false, gameId: null, slug: null, title: best.name, rawgId: best.id, message: `"${slug}" is blocklisted.`, alreadyExisted: false };
 
   // ── 3. Check existence ──
   if (target) {

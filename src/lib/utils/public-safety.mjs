@@ -21,7 +21,18 @@ export function hasSteamAdultOnlyDescriptor(app, appId) {
 }
 // Use the PostgreSQL word boundary under the C collation for the sitemap projection.
 export const explicitContentPostgresPattern = explicit.source.replaceAll('\\b', '\\y');
-export function isPublicContentAllowed({ title = '', name = '', tags = [], genres = [], description = '', is_adult = false }) {
+// Steam lists this product as desktop customization software. This eligibility
+// check is independent of age ratings and never changes an adult flag.
+// https://store.steampowered.com/app/431960/Wallpaper_Engine/
+export function isReviewedSoftware(row) {
+  const title = row.title ?? row.name;
+  return typeof title === 'string' && /^wallpaper engine$/i.test(title.trim()) &&
+    (row.steam_app_id === 431960 || row.rawg_id === 817974 || row.id === 817974 || row.slug === 'wallpaper-engine');
+}
+
+export function isPublicContentAllowed(row) {
+  if (isReviewedSoftware(row)) return false;
+  const { title = '', name = '', tags = [], genres = [], description = '', is_adult = false } = row;
   if (is_adult === true || (tags != null && !Array.isArray(tags)) || (genres != null && !Array.isArray(genres))) return false;
   const terms = [...(tags || []), ...(genres || [])].map(value => {
     if (typeof value === 'string') return value;
