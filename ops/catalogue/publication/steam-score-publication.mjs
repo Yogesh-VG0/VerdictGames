@@ -19,19 +19,16 @@ export async function verifySteamPublicationIncumbent(cloud, control, active) {
     .bind(active.workerVersion, active.workerVersion).first();
   assert.ok(!claim, failure);
 
-  // Older hosted journals only index the predecessor. Materialize each primary
-  // key slice before applying the target/receipt predicates to bound scanned rows.
+  // Limit the primary-key slice before applying the target and receipt checks.
   let cursor = '';
   for (let page = 0; page < 32; page++) {
-    const slice = await control.prepare(`WITH batch AS MATERIALIZED (
-      SELECT predecessor,target,accepted_utc,receipt
-      FROM hosted_publication_transition WHERE predecessor>? ORDER BY predecessor LIMIT 32
-    )
-    SELECT count(*) AS scanned,max(predecessor) AS cursor,max(CASE
+    const slice = await control.prepare(`SELECT count(*) AS scanned,max(predecessor) AS cursor,max(CASE
       WHEN target=? AND accepted_utc IS NOT NULL AND receipt->>'$.workerVersion'=?
         AND receipt->>'$.generation'=? AND receipt->>'$.outcome' IN ('accepted','reconciled')
-      THEN 1 ELSE 0 END) AS matched FROM batch`, 64)
-      .bind(cursor, active.workerVersion, active.workerVersion, active.generation).first();
+      THEN 1 ELSE 0 END) AS matched FROM (
+        SELECT predecessor,target,accepted_utc,receipt
+        FROM hosted_publication_transition WHERE predecessor>? ORDER BY predecessor LIMIT 32
+      )`, 64).bind(active.workerVersion, active.workerVersion, active.generation, cursor).first();
     if (slice?.matched === 1) return;
     if (slice?.scanned !== 32 || !(slice.cursor > cursor)) break;
     cursor = slice.cursor;
@@ -75,6 +72,17 @@ export function verifySteamRecoveryPair(successor, recovery) {
   assert.ok(sha.test(forward.visibleIdentitySha256 ?? '') && sha.test(forward.artifacts?.d1 ?? '') &&
     fallback.visibleIdentitySha256 === forward.visibleIdentitySha256 && fallback.artifacts?.d1 === forward.artifacts.d1,
   'Steam recovery changed the corrected D1 projection receipt');
+}
+
+export function expiredSteamUploadPredecessor(successor, recovery, active, now) {
+  verifySteamRecoveryPair(successor, recovery);
+  assert.ok(Number.isSafeInteger(now) && Number.isSafeInteger(successor.until) &&
+    Number.isSafeInteger(recovery.until) && now >= Math.max(successor.until, recovery.until),
+  'The Steam package still owns its approved upload window');
+  // Routing is verified independently against the live aliases at the handoff.
+  assert.deepEqual({ ...successor.active, routingVersion: active.routingVersion }, active,
+    'The expired Steam package belongs to a different incumbent');
+  return recovery.successor;
 }
 
 /** Derive the exact recovery plan from an authenticated staged successor. */

@@ -75,7 +75,7 @@ export async function stageHostedGeneration({ config, cloud, writeToken, active,
   assert.ok(/^[a-f0-9]{32}$/.test(accountId) && workerName === "verdictgames-offline-scoped-preview" &&
     /^[A-Za-z0-9_-]{20,}$/.test(writeToken ?? "") && uuid.test(active.workerVersion) && uuid.test(expectedLatest) &&
     release.generation !== active.generation && clock() < deadline &&
-    !(stagedFrom && replacement) && (!servingRollback || !stagedFrom && !replacement && !trustedLatest &&
+    !(stagedFrom && replacement) && (!servingRollback || !stagedFrom && !replacement &&
       ['assetSha256', 'sitemapSha256', 'projectionSha256', 'routingVersion', 'epoch'].every(field => release[field] === active[field])) &&
     (stagedFrom ? uuid.test(deployedVersion) && deployedVersion !== active.workerVersion &&
       expectedLatest === active.workerVersion && ['assetSha256', 'sitemapSha256', 'projectionSha256',
