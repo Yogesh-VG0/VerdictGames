@@ -101,6 +101,8 @@ test('apply requires independently signed recovery evidence and both exact publi
   const recovery = packet('recovery', successor.successor, fallback);
   assert.throws(() => expiredSteamUploadPredecessor(successor, recovery, active, now), /still owns/);
   assert.deepEqual(expiredSteamUploadPredecessor(successor, recovery, active, recovery.until), recovery.successor);
+  assert.deepEqual(expiredSteamUploadPredecessor(successor, recovery, { ...active, routingVersion: 'dpl_replacement' },
+    recovery.until), recovery.successor);
   assert.throws(() => expiredSteamUploadPredecessor(successor, recovery, { ...active, epoch: 2 }, recovery.until),
     /different incumbent/);
   assert.throws(() => expiredSteamUploadPredecessor(successor, { ...recovery, active }, active, recovery.until),

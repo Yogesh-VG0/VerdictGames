@@ -82,7 +82,9 @@ export function expiredSteamUploadPredecessor(successor, recovery, active, now) 
   assert.ok(Number.isSafeInteger(now) && Number.isSafeInteger(successor.until) &&
     Number.isSafeInteger(recovery.until) && now >= Math.max(successor.until, recovery.until),
   'The Steam package still owns its approved upload window');
-  assert.deepEqual(successor.active, active, 'The expired Steam package belongs to a different incumbent');
+  // Routing is verified independently against the live aliases at the handoff.
+  assert.deepEqual({ ...successor.active, routingVersion: active.routingVersion }, active,
+    'The expired Steam package belongs to a different incumbent');
   return recovery.successor;
 }
 

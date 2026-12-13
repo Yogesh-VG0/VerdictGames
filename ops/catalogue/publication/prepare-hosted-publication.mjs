@@ -5,7 +5,8 @@ import { join, relative, resolve, sep } from "node:path";
 import { pathToFileURL } from "node:url";
 import { openHostedPublication, publicationSignature, verifyPublicationDeployment,
   verifyPublicationSourceSettlement, verifyWithdrawalSettlement } from "./hosted-publication.mjs";
-import { createPublicationD1, openPublicationSource, readPublicationQuota, verifyPublicationSource, verifyStagedWorker } from "./hosted-publication-adapters.mjs";
+import { createPublicationD1, openPublicationSource, readPublicationQuota, readVercelPublicationToken,
+  verifyPublicationRouting, verifyPublicationSource, verifyStagedWorker } from "./hosted-publication-adapters.mjs";
 import { publicationEventsAvailable, publicationJournalWriteKey, transitionJournal, unrecoveredPublicationClaim } from "./publication-transition-journal.mjs";
 import { inspectCompactVisibility, createIdentityInventory } from "./visibility-export.mjs";
 import { createPublicationWriteBudget } from "./publication-write-budget.mjs";
@@ -104,7 +105,7 @@ export async function prepareHostedGenerationCandidate({ plan, active, worker, w
   return candidate;
 }
 
-export async function prepareAndStageHostedGeneration(input, { config, cloud, control, writeToken, openPrior, clock = Date.now }) {
+export async function prepareAndStageHostedGeneration(input, { config, cloud, control, writeToken, openPrior, verifyRouting, clock = Date.now }) {
   const candidate = await prepareHostedGenerationCandidate({ ...input, worker: {} }, { requireStagedRollback: false });
   const { active, successor, from, until } = candidate;
   const now = clock();
@@ -140,11 +141,12 @@ export async function prepareAndStageHostedGeneration(input, { config, cloud, co
   let expectedLatest = input.expectedLatest ?? trustedLatest?.workerVersion;
   if (input.expiredSteamPair !== undefined) {
     assert.ok(candidate.servingRollback && !candidate.servingRollback.release.workerVersion &&
-      typeof openPrior === "function", "Steam pin handoff requires a new serving rollback and protected signing context");
+      typeof openPrior === "function" && typeof verifyRouting === "function",
+    "Steam pin handoff requires a new serving rollback and protected signing context");
     const prior = openPrior(input.expiredSteamPair.successor ?? {}).candidate;
     const recovery = openPrior(input.expiredSteamPair.recovery ?? {}).candidate;
     trustedLatest = expiredSteamUploadPredecessor(prior, recovery, active, now);
-    await verifySteamPublicationIncumbent(cloud, control, active);
+    await Promise.all([verifySteamPublicationIncumbent(cloud, control, active), verifyRouting(active)]);
     const queue = await control.prepare(`SELECT q.body->>'$.successor.workerVersion' AS target,
       h.accepted_utc AS accepted FROM hosted_publication_candidate q
       LEFT JOIN hosted_publication_transition h ON h.predecessor=q.body->>'$.active.workerVersion'
@@ -346,7 +348,9 @@ if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url) 
           : request;
         staged = await prepareAndStageHostedGeneration(staging, { config, cloud, control,
           writeToken: env.CATALOGUE_PUBLISHER_WORKER_WRITE_TOKEN,
-          openPrior: envelope => openHostedPublication(envelope, key) });
+          openPrior: envelope => openHostedPublication(envelope, key),
+          verifyRouting: async release => verifyPublicationRouting(config,
+            await readVercelPublicationToken(config, env.CATALOGUE_PUBLISHER_VERCEL_CLIENT_SECRET), release) });
       }
       const body = mode === "seal" ? json : JSON.stringify(staged?.candidate ?? await prepareHostedGenerationCandidate(JSON.parse(json)));
       const envelope = { body, signature: publicationSignature(body, key) };
