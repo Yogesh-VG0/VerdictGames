@@ -17,7 +17,7 @@ const metadataReads = 8_192;
 const swapWrites = 10 * schemaLimit + 2;
 const tables = ["game", "facet", "game_search", "search_source", "search_text"];
 
-export function servingCutoverBinding(candidate) {
+export function servingCutoverBinding(candidate, { requireStagedRollback = true } = {}) {
   const { manifest } = candidate.plan ?? {};
   if (manifest?.fullCatalogueStage === undefined && manifest?.servingPlanSha256 === undefined &&
       manifest?.servingStaticCheckpointSha256 === undefined && !candidate.servingRollback) return null;
@@ -34,9 +34,9 @@ export function servingCutoverBinding(candidate) {
   assert.ok(release && rollback && digest.test(release.generation ?? "") &&
     migrationDigest(rollback) === release.generation && release.generation !== active.generation &&
     release.generation !== successor.generation && rollback.servingRollbackOf === successor.generation &&
-    release.workerVersion !== active.workerVersion && release.workerVersion !== successor.workerVersion &&
-    /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(release.workerVersion ?? "") &&
-    digest.test(release.workerContentEtag ?? "") &&
+    (!requireStagedRollback || (release.workerVersion !== active.workerVersion && release.workerVersion !== successor.workerVersion &&
+      /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(release.workerVersion ?? "") &&
+      digest.test(release.workerContentEtag ?? ""))) &&
     release.assetSha256 === active.assetSha256 && rollback.artifacts?.static === active.assetSha256 &&
     release.sitemapSha256 === active.sitemapSha256 && release.projectionSha256 === active.projectionSha256 &&
     rollback.sourceDigest === active.projectionSha256 && release.sourceControlsSha256 === successor.sourceControlsSha256 &&
