@@ -151,7 +151,7 @@ export async function observe(env, request = fetch, wait = pause) {
       'detail',
       'https://api.rawg.io/api/games/274755?' + new URLSearchParams({ key: env.RAWG_API_KEY }),
     );
-    if (r.id !== 274755 || r.slug !== 'hades') throw Error('identity');
+    if (r.id !== 274755 || r.slug !== 'hades-2018') throw Error('identity');
     result.fields = ['developers', 'publishers', 'genres', 'tags', 'platforms', 'stores'].filter(
       (k) => Array.isArray(r[k]) && r[k].length,
     );
