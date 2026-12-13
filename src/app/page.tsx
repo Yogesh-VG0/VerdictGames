@@ -65,10 +65,9 @@ export default async function HomePage() {
   const hasTrendingGames = trendingGames.length > 0;
   const hasMostAnticipatedGames = mostAnticipatedGames.length > 0;
   const ranked = Boolean(chart?.items.length);
-  const topRatedGames = (ranked ? chart!.items : homepage.topRated)
-    .filter(game => game.coverImage)
-    .sort((a,b) => b.score - a.score || b.reviewCount - a.reviewCount || a.id.localeCompare(b.id))
-    .slice(0, 20);
+  const selection = chart?.items.length ? chart.items : [...homepage.topRated]
+    .sort((a,b) => b.score - a.score || b.reviewCount - a.reviewCount || a.id.localeCompare(b.id));
+  const topRatedGames = selection.filter(game => game.coverImage).slice(0, 20);
   const hasTopRatedGames = topRatedGames.length > 0;
 
   return (
@@ -112,7 +111,7 @@ export default async function HomePage() {
                 {hasTrendingGames && <HorizontalScroll>
                   {trendingGames.map((game) => (
                     <div key={game.id} className={CARD_WIDTH}>
-                      <GameCard game={toHomepageCard(game)} priority={false} />
+                      <GameCard game={toHomepageCard(game,true)} priority={false} />
                     </div>
                   ))}
                 </HorizontalScroll>}
@@ -172,8 +171,8 @@ export default async function HomePage() {
           ...[...featured, ...trendingGames, ...topRatedGames, ...homepage.newReleases].map(game => game.slug),
           ...mostAnticipatedGames.map(game => game.slug),
         ])].join(",")}
-        initialRecommendations={homepage.recommendations.map(toHomepageCard)}
-        initialNewReleases={homepage.newReleases.map(toHomepageCard)}
+        initialRecommendations={homepage.recommendations.map(game => toHomepageCard(game))}
+        initialNewReleases={homepage.newReleases.map(game => toHomepageCard(game))}
       />
 
       {/* ── 6. Gaming News ── */}

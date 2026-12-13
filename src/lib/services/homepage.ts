@@ -1444,7 +1444,7 @@ const getCachedHomepageMostAnticipated = unstable_cache(
     const { loadExplore } = await import('@/lib/services/explore');
     // Keep a short reserve from the same loaded snapshot for windows that
     // expire between cache refreshes. No additional provider request.
-    const data = await loadExplore('best-of-year', 1, HOMEPAGE_MOST_ANTICIPATED_TARGET + 5, undefined, undefined, 'default', '', undefined, { snapshotOnly: true });
+    const data = await loadExplore('best-of-year', 1, HOMEPAGE_MOST_ANTICIPATED_TARGET + 5, undefined, undefined, 'want-to-play', '', undefined, { snapshotOnly: true });
     signal?.throwIfAborted();
     if (data.source !== 'rawg' || data.degraded || !isValidAnticipationSnapshot(data.fetchedAt)) {
       throw new Error('Discovery snapshot temporarily unavailable');
@@ -1464,7 +1464,7 @@ const getCachedHomepageMostAnticipated = unstable_cache(
       });
     return { data: items, fetchedAt: data.fetchedAt };
   }),
-  ["homepage-most-anticipated-v14"],
+  ["homepage-most-anticipated-v15"],
   { revalidate: 300 }
 );
 

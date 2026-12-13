@@ -56,6 +56,7 @@ describe('homepage discovery cache admission', () => {
     });
     expect(await read()).toEqual(result);
     expect(state.load).toHaveBeenCalledTimes(1);
+    expect(state.load.mock.calls[0][5]).toBe('want-to-play');
   });
 
   it('keeps a usable last-known-good cache value and its original timestamp after refresh fails', async () => {

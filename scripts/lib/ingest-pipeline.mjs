@@ -25,6 +25,7 @@ import { refreshIgdbCatalogue } from './igdb-fallback.mjs';
 import { runCatalogueWrite } from './guarded-catalogue-write.mjs';
 import { hltbPlaytimeFields, selectHltbPlaytime } from "../../src/lib/external/hltb-playtime.mjs";
 import {igdbVerifiedReleaseFields} from '../../src/lib/external/igdb-record.mjs';
+import { reconcileStoreObservation } from './reconcile-store-observation.mjs';
 import {steamVerifiedFullRelease} from '../../src/lib/external/steam-release-evidence.mjs';
 import { computeProviderVerdict, getVerdictLabel, validSteamReviewCounts } from '../../src/lib/utils/scoring.ts';
 
@@ -408,7 +409,7 @@ export async function ingestGameDirect(sql, query, options = {}) {
     return reason ? { success: false, gameId: null, slug: null, title: game.name, rawgId: game.id,
       message: `Rejected matched title "${game.name}" (${reason})`, alreadyExisted } : null;
   };
-  const [target] = expectedGameId ? await sql`SELECT id, slug, release_status, release_date, header_image, igdb_id,
+  const [target] = expectedGameId ? await sql`SELECT id, slug, release_status, release_date::text, tags, is_free, monetization, header_image, igdb_id,
     rawg_id, steam_app_id, is_featured_manual FROM games WHERE id = ${expectedGameId}` : [];
   if (expectedGameId && !target) return { success: false, message: "Expected catalogue game is missing" };
   const verifiedId = Number(target?.rawg_id ?? expectedRawgId);
@@ -542,7 +543,9 @@ export async function ingestGameDirect(sql, query, options = {}) {
     developer: fullGame.developers?.[0]?.name, publisher: fullGame.publishers?.[0]?.name, requireCompanies: true,
   });
   const igdbRelease = igdbVerifiedReleaseFields(artworkIgdb, new Date(), existing?.release_status);
-  const verifiedRelease = igdbRelease.release_status || fullGame.tba ? igdbRelease : steamVerifiedFullRelease(steamDet, {
+  const observed = reconcileStoreObservation(target, fullGame, linkedSteamId, steamDet, igdbRelease);
+  const verifiedRelease = observed.release_date ? { release_date:observed.release_date, release_status:'released' }
+    : igdbRelease.release_status || fullGame.tba ? igdbRelease : steamVerifiedFullRelease(steamDet, {
     appId:artworkSteamId, currentStatus:existing?.release_status, catalogueDate:existing?.release_date || fullGame.released, tags:allTags,
   });
   const knownFullRelease = ['released','full release'].includes(String(existing?.release_status ?? '').toLowerCase().replace(/[-_]/g, ' ').trim());
@@ -713,6 +716,24 @@ export async function ingestGameDirect(sql, query, options = {}) {
       }
       upd[key] = val;
     }
+    if (target) {
+      if (!verifiedRelease.release_date && target.release_date &&
+          (target.release_status === 'early_access' || target.release_status === 'early-access' ||
+            (!target.release_status && target.tags?.includes('Early Access')))) {
+        delete upd.release_date;
+      }
+      // Keep the pair consistent when provider data is missing, conflicting
+      // or editorially controlled. Never infer Paid from an absent free tag.
+      delete upd.is_free;
+      delete upd.monetization;
+      if (observed.monetization && !target.is_featured_manual && cur?.monetization === target.monetization &&
+          ['Paid','Free','Unknown',null].includes(cur.monetization)) {
+        upd.is_free = observed.is_free;
+        upd.monetization = observed.monetization;
+      } else if (target.is_free !== isFree) {
+        for (const key of ['price_current','price_currency','price_lowest','price_deal_url']) delete upd[key];
+      }
+    }
     if (curPlayers === null) {
       delete upd.current_players;
       delete upd.players_updated_at;
@@ -788,7 +809,9 @@ export async function reEnrichBatch(sql, { limit = 10 } = {}) {
     SELECT g.id, g.title
     FROM public.games g
     LEFT JOIN public.maintenance_item_due_state s ON s.game_id = g.id AND s.job = 're-enrich'
-    WHERE (g.release_date BETWEEN current_date - 30 AND current_date + 30 OR g.trending IS TRUE)
+    WHERE (g.release_date BETWEEN current_date - 30 AND current_date + 30 OR g.trending IS TRUE
+      OR (g.steam_app_id IS NOT NULL AND g.rawg_id IS NOT NULL AND
+        (g.release_status IN ('early_access','early-access') OR (g.release_status IS NULL AND 'Early Access' = ANY(g.tags)))))
       AND CASE WHEN s.failures > 0 THEN s.next_attempt_at
         ELSE LEAST(s.next_attempt_at, COALESCE(g.last_enriched_at + interval '2 days', '-infinity')) END <= now()
       AND (g.is_refreshing IS DISTINCT FROM true OR g.refresh_started_at < ${lockCutoff} OR g.refresh_started_at IS NULL)

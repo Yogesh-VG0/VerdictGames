@@ -273,7 +273,8 @@ function SearchClientPageContent({
     retry: false,
   });
 
-  const games = discoveryError || (discovery && isError) ? [] : data?.items ?? [];
+  const results = discoveryError || (discovery && isError) ? [] : data?.items ?? [];
+  const games = sort === 'trending' ? results : results.map(game => game.trendingReason ? { ...game, trendingReason: undefined } : game);
   const totalCount = data?.total ?? 0;
   const hasMore = data?.hasMore ?? false;
   const totalPages = Math.ceil(totalCount / (data?.pageSize ?? 25));
@@ -560,8 +561,9 @@ function SearchClientPageContent({
           <button
             key={key}
             onClick={() => setBrowseTab(key)}
+            aria-pressed={browseTab === key}
             className={cn(
-              "flex items-center gap-2 px-4 py-2.5 rounded-xl text-sm font-medium whitespace-nowrap transition-all border",
+              "flex items-center justify-center gap-2 px-2 min-[380px]:px-4 py-2.5 rounded-xl text-sm font-medium whitespace-nowrap transition-all border",
               browseTab === key
                 ? key === "deals"
                   ? "bg-pixel-green/15 text-pixel-green border-pixel-green/30 shadow-sm"
@@ -571,7 +573,7 @@ function SearchClientPageContent({
                 : "bg-surface border-border text-secondary hover:text-foreground hover:border-border-hover"
             )}
           >
-            <Icon className="w-4 h-4" />
+            <Icon aria-hidden="true" className="hidden min-[380px]:block w-4 h-4" />
             {label}
           </button>
         ))}

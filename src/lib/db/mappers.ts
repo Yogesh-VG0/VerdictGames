@@ -105,7 +105,7 @@ function computeTrendingReason(row: GameRow, label: VerdictLabel, observedNow: n
 
   // 4. Quality / popularity tiers
   const observationAge = observedNow - Date.parse(row.players_updated_at ?? '');
-  if (currentPlayers > 10000 && observationAge >= 0 && observationAge <= 72 * 60 * 60 * 1000) return "🎮 Popular Now";
+  if (currentPlayers > 10000 && observationAge >= 0 && observationAge <= 24 * 60 * 60 * 1000) return "🎮 Popular Now";
   if (score >= 90 && reviewCount >= 150) return "Top Rated";
   if (row.price_deal_url && row.price_lowest != null && score >= 75) return "On Sale";
   if (score >= 82 && reviewCount < 150 && currentPlayers < 5000) return "💎 Hidden Gem";
