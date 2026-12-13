@@ -65,7 +65,7 @@ export async function observe(env, request = fetch, wait = pause) {
     };
     const types = await query('popularity_types', 'fields name,updated_at; sort id asc; limit 20;', 20);
     const available = new Set(types.map((t) => t.id).filter(positive));
-    result.types = [1, 2, 3, 4, 5, 6, 7].filter((id) => available.has(id));
+    result.types = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10].filter((id) => available.has(id));
     const games = await query(
       'games',
       'fields updated_at,game_modes,platforms,release_dates.platform,release_dates.date,involved_companies.company,involved_companies.developer,involved_companies.publisher,cover,artworks,external_games.uid,external_games.external_game_source.name; where id = (' +
@@ -151,7 +151,7 @@ export async function observe(env, request = fetch, wait = pause) {
       'detail',
       'https://api.rawg.io/api/games/274755?' + new URLSearchParams({ key: env.RAWG_API_KEY }),
     );
-    if (r.id !== 274755 || r.slug !== 'hades') throw Error('identity');
+    if (r.id !== 274755 || r.slug !== 'hades-2018') throw Error('identity');
     result.fields = ['developers', 'publishers', 'genres', 'tags', 'platforms', 'stores'].filter(
       (k) => Array.isArray(r[k]) && r[k].length,
     );

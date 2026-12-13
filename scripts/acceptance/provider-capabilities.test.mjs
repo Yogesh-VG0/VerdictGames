@@ -10,7 +10,7 @@ const wait = async (ms) => assert.ok(ms >= 350);
 test('checks exact Steam identity before extra queries and reports only fixed aggregate fields', async () => {
   const replies = [
     { access_token: 'private-token' },
-    [{ id: 2 }],
+    [{ id: 2 }, { id: 10 }, { id: 42 }],
     [
       {
         id: 113112,
@@ -22,7 +22,7 @@ test('checks exact Steam identity before extra queries and reports only fixed ag
     ],
     [{ game_id: 113112, hastily: 420, count: 1, updated_at: Math.floor(Date.now()/1000)-172800 }],
     [{ game_id: 113112, popularity_type: 2, value: 1, calculated_at: 100 }],
-    { id: 274755, slug: 'hades', added_by_status: { toplay: 5 }, developers: [{ name: 'private-text' }] },
+    { id: 274755, slug: 'hades-2018', added_by_status: { toplay: 5 }, developers: [{ name: 'private-text' }] },
   ];
   const hosts = [];
   const result = await observe(
@@ -54,7 +54,7 @@ test('checks exact Steam identity before extra queries and reports only fixed ag
   assert.equal(result.timeWithFiveSubmissions,0);
   assert.equal(result.rawgAgeDays,null);
   assert.equal(result.intent, true);
-  assert.deepEqual(result.signals, [{ type: 2, observed: 1, within48h: 0 }]);
+  assert.deepEqual(result.signals, [{ type: 2, observed: 1, within48h: 0 }, { type: 10, observed: 0, within48h: 0 }]);
   assert.ok(!JSON.stringify(result).includes('private'));
 });
 test('no retries on quota, no secret-bearing exception output, no reads without credentials', async () => {
@@ -76,7 +76,7 @@ test('a wrong identity cannot qualify metadata or request additional signals', a
     { access_token: 'private-token' },
     [{ id: 1 }],
     [{ id: 113112, external_games: [{ external_game_source: { name: 'Steam' }, uid: '367520' }] }],
-    { id: 274755, slug: 'hades-ii' },
+    { id: 274755, slug: 'hades' },
   ];
   const r = await observe(env, async () => Response.json(replies.shift()), wait);
   assert.equal(r.calls, 4);
