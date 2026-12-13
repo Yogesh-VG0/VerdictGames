@@ -131,33 +131,37 @@ export async function observe(env, request = fetch, wait = pause) {
     result.timeAgeDays = ages(times);
     result.timeWithFiveSubmissions = times.filter(t => positive(t.hastily) && positive(t.count) && t.count >= 5).length;
     let signalPredicate = predicate;
+    const follows = new Map();
     const now = Math.floor(Date.now() / 1000);
     if (discovery) {
       const upcoming = await query('games',
-        'fields first_release_date,game_type.type,game_status.status,external_games.uid,external_games.external_game_source.name;' +
+        'fields first_release_date,hypes,game_type.type,game_status.status,external_games.uid,external_games.external_game_source.name;' +
         ' where first_release_date > ' + now + ' & first_release_date < ' + (now + 31536000) +
-        ' & external_games != null; sort hypes desc; limit 30;', 30);
+        ' & external_games != null; sort first_release_date asc; limit 100;', 100);
       const pairs = upcoming.flatMap(g => {
         const apps = new Set((g.external_games ?? []).filter(e => e.external_game_source?.name === 'Steam' &&
           /^[1-9][0-9]{0,9}$/.test(e.uid)).map(e => e.uid));
         return positive(g.id) && /^main game$/i.test(g.game_type?.type) && positive(g.first_release_date) &&
           g.first_release_date > now && g.first_release_date < now + 31536000 &&
-          (g.game_status == null || /^(announced|unreleased|upcoming|in development|alpha|beta)$/i.test(g.game_status?.status)) && apps.size === 1 ? [{id:g.id, app:[...apps][0]}] : [];
+          (g.game_status == null || /^(announced|unreleased|upcoming|in development|alpha|beta)$/i.test(g.game_status?.status)) && apps.size === 1 ? [{id:g.id, app:[...apps][0], hypes:g.hypes}] : [];
       });
-      const future = pairs.filter(p => pairs.filter(q => q.id === p.id || q.app === p.app).length === 1).slice(0, 6);
+      const future = pairs.filter(p => pairs.filter(q => q.id === p.id || q.app === p.app).length === 1).slice(0, 24);
       result.upcoming = { candidates:upcoming.length, uniqueSteam:future.length };
       allowed.clear();
-      for (const game of future) allowed.add(game.id);
+      for (const game of future) {
+        allowed.add(game.id);
+        if (positive(game.hypes)) follows.set(game.id, game.hypes);
+      }
       if (!allowed.size) throw Error('cohort');
-      signalPredicate = ' where game_id = (' + [...allowed].join(',') + ');';
+      signalPredicate = ' where game_id = (' + [...allowed].join(',') + ') & popularity_type = (1,2,10);';
     }
     const signals = await query(
       'popularity_primitives',
-      'fields game_id,popularity_type,value,calculated_at;' + signalPredicate + ' limit 60;',
-      60,
+      'fields game_id,popularity_type,value,calculated_at;' + signalPredicate + (discovery ? ' limit 72;' : ' limit 60;'),
+      discovery ? 72 : 60,
     );
     if (signals.some((t) => !allowed.has(t.game_id))) throw Error('signals');
-    result.signals = result.types.map((type) => {
+    result.signals = result.types.filter(type => !discovery || [1,2,10].includes(type)).map((type) => {
       const valid = signals.filter(
         (t) =>
           t.popularity_type === type &&
@@ -166,6 +170,20 @@ export async function observe(env, request = fetch, wait = pause) {
           positive(t.calculated_at) &&
           t.calculated_at <= now,
       );
+      if (discovery && type === 10) {
+        // Association with follows cannot establish units or a sorting convention.
+        const pairs = valid.filter(t => t.value > 0 && now - t.calculated_at <= 172800 &&
+          follows.has(t.game_id) && valid.filter(s => s.game_id === t.game_id).length === 1);
+        let same = 0, opposite = 0;
+        pairs.forEach((a,i) => {
+          for (const b of pairs.slice(i+1)) {
+            const sign = (a.value - b.value) * (follows.get(a.game_id) - follows.get(b.game_id));
+            if (sign > 0) same++;
+            if (sign < 0) opposite++;
+          }
+        });
+        result.agreement = { paired: pairs.length, same, opposite };
+      }
       const unique = (rows) => new Set(rows.map((t) => t.game_id)).size;
       return {
         type,
