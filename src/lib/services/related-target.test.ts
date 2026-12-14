@@ -46,7 +46,10 @@ it("reads only the related ranking projection and normalizes the existing alias"
   });
   expect(mocks.eq).toHaveBeenCalledWith("slug", canonical);
   expect(mocks.from.mock.calls).toEqual([["games"]]);
-  expect(mocks.select.mock.calls[0][0].split(",")).toHaveLength(11);
+  expect(mocks.select.mock.calls[0][0].split(",")).toEqual([
+    "id", "slug", "title", "genres", "tags", "platforms", "developer", "publisher",
+    "franchise", "release_date", "description", "steam_app_id", "is_adult",
+  ]);
   expect(mocks.getRawgGame).not.toHaveBeenCalled();
 });
 
@@ -54,6 +57,8 @@ it("rejects invalid and non-public results without calling the provider", async 
   await expect(loadRelatedGameTarget("not/a/slug")).resolves.toBeNull();
   expect(mocks.from).not.toHaveBeenCalled();
   mocks.result.data = { ...mocks.result.data, tags: ["Hentai"] };
+  await expect(loadRelatedGameTarget("target")).resolves.toBeNull();
+  mocks.result.data = { ...mocks.result.data, tags: ["Exploration"], is_adult: true };
   await expect(loadRelatedGameTarget("target")).resolves.toBeNull();
   expect(mocks.getRawgGame).not.toHaveBeenCalled();
 });

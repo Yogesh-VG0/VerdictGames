@@ -39,7 +39,7 @@ describe('existing discovery worker public snapshot maintenance',()=>{
   const sql={begin:async (options:string,run:(connection:typeof tx)=>Promise<unknown>)=>{
    expect(options).toBe('read only');return run(tx);
   }};
-  expect(await prepareCatalogueDiscovery(sql,snapshot)).toMatchObject({provider:'rawg', state:'awaiting-identity-review',
+  expect(await prepareCatalogueDiscovery(sql,snapshot,[],{slot:'2026-12-03T14:53:00Z'})).toMatchObject({provider:'rawg', state:'awaiting-identity-review',
    sourceFetchedAt:'2026-12-03T14:53:00Z',candidates:[{providerId:3,slug:'game-3'}]});
   await expect(prepareCatalogueDiscovery(sql,{...snapshot,complete:false})).rejects.toThrow('complete source snapshot');
  });

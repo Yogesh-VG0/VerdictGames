@@ -8,7 +8,12 @@ import path from 'node:path';
 
 const endpoint = execFileSync('docker', ['context', 'inspect', '--format', '{{.Endpoints.docker.Host}}'], { encoding: 'utf8' }).trim();
 assert.ok(endpoint.startsWith('npipe:') || endpoint.startsWith('unix:'), 'Replay requires a local Docker socket');
-const container = 'supabase_db_Verdict_Games';
+const workdir = process.env.VERDICT_TEST_SUPABASE_WORKDIR;
+const project = workdir
+  ? /^project_id\s*=\s*"([A-Za-z0-9_-]+)"\s*$/m.exec(readFileSync(path.resolve(workdir, 'supabase/config.toml'), 'utf8'))?.[1]
+  : 'Verdict_Games';
+assert.ok(project, 'Local Supabase project identity is unavailable');
+const container = 'supabase_db_' + project;
 const id = randomBytes(6).toString('hex');
 const replay = `verdict_replay_${id}`;
 const restored = `verdict_restore_${id}`;

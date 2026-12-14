@@ -1,29 +1,47 @@
 import assert from "node:assert/strict";
+import { createHash } from 'node:crypto';
 import { appendFileSync } from 'node:fs';
 import { createWithdrawalLedger } from "../database/withdrawal-ledger.mjs";
-import { checkPublicationSitemap, createPublicationD1, createPublicationProjectionReservation, publicationCanaries, publicationSourceAddress, readCertifiedComparison, readPublicationProjectionCapacity, readPublicationQuota, readPublicationSourceControls, readVercelPublicationToken,
+import { checkPublicationSitemap, createPublicationD1, createPublicationProjectionReservation, openPublicationSource, publicationCanaries, publicationSourceAddress, readCertifiedComparison, readPublicationProjectionCapacity, readPublicationQuota, readPublicationSourceControls, readVercelPublicationToken,
   verifyPublicationRouting, verifyPublicationSource, verifyStagedWorker, waitForPublicationReadback } from "./hosted-publication-adapters.mjs";
-import { openHostedPublication, publicationSignature, runHostedPublication } from "./hosted-publication.mjs";
+import { matchesPublicationPredecessor, openHostedPublication, publicationSignature, runHostedPublication,
+  verifyPublicationDeployment, verifyPublicationSourceSettlement } from "./hosted-publication.mjs";
 import { publicationEventsAvailable, unrecoveredPublicationClaim } from "./publication-transition-journal.mjs";
 import { createRenewalStager, nextRenewalWindow, prepareRecurringRenewal, renewalOnlyAction } from "./hosted-recurring-renewal.mjs";
 import { enqueueHostedPublication } from "./prepare-hosted-publication.mjs";
-import { createPublicationWriteBudget } from "./publication-write-budget.mjs";
+import { createPublicationWriteBudget, servingWriteHeadroom } from "./publication-write-budget.mjs";
 import { migrationDigest } from "./reconcile-current-data.mjs";
 import { createScopedRenewalCloudflare, recurringRenewalLeadMs, verifyScopedRenewal } from "./renew-scoped-publication.mjs";
 import { collectSteamActivity, readSteamActivityCohort } from "./regenerate-steam-activity.mjs";
 import { collectRegenerationEvidence } from "./regenerate-provider-evidence.mjs";
 import { initialRenewalWindow, prepareInitialHostedRenewal } from "./bootstrap-hosted-renewal.mjs";
 import { readPlayerWriterFence, runHostedPlayerObservations } from "./hosted-player-observations.mjs";
-import { certifiedPlayerVisibilityFence, mirrorPlayerObservations, readCommittedObservations, retireMismatchedPlayerOverlays } from './mirror-player-observations.mjs';
+import { certifiedPlayerVisibilityFence, mirrorPlayerObservations, readCommittedObservations,
+  recoverDeferredPlayerObservations, retireMismatchedPlayerOverlays } from './mirror-player-observations.mjs';
+import { nextReviewedPresentation } from './reviewed-presentation-queue.mjs';
+import { pruneAcknowledgedPlayerReceipts, verifyArchivedMirrorCheckpoint, verifyPlayerArchiveProof } from './player-mirror-retention.mjs';
 import { createBrowseOrderReader, publishHostedBrowse } from './hosted-browse-generation.mjs';
 import { refreshHostedPortrait, refreshHostedProviders } from './hosted-provider-regeneration.mjs';
-import { acceptStaticCheckpoint, prepareHostedStaticProvider, readHostedStaticCheckpoint } from "./hosted-static-provider.mjs";
+import { acceptStaticCheckpoint, verifyStaticCheckpointIntake, prepareHostedStaticProvider, readHostedStaticCheckpoint } from "./hosted-static-provider.mjs";
 import { applyProviderStaticRating, providerStaticCandidate, verifyProviderStaticReceipt } from "./provider-static-generation.mjs";
 import { acceptDiscoverySource, materializeDiscoverySource, verifyDiscoveryPlan } from './prepare-discovery-release.mjs';
 import { publishDiscoveryIndexes } from './publish-discovery-indexes.mjs';
 import { prepareHostedDiscovery } from './hosted-discovery-release.mjs';
 import { applyMetadataReceipt, metadataEntries, metadataRolloverWindow, revalidateMetadataCanaries, verifyMetadataReceipt } from './provider-metadata-generation.mjs';
-import { hourlyPlayersCron, isFreshSlot, isRoutinePublicationSlot, matchesSlot } from '../../maintenance-cron/slots.mjs';
+import { hourlyPlayersCron, isFreshSlot, isRoutinePublicationSlot, matchesSlot, parseUtcMinute } from '../../maintenance-cron/slots.mjs';
+import { fullCatalogueStageSchema, installFullCatalogueStage, planFullCatalogueStage,
+  readFullCatalogueStage } from "./stage-full-catalogue.mjs";
+import { archiveServingSuspension, matchesServingSuspension, readServingCutoverState, reserveServingCutover,
+  servingCutoverBinding, suspendServingCertificate, switchServingCutover, verifyServingCutoverReceipt } from "./serving-catalogue-cutover.mjs";
+import { installServingCatalogueStage, maxServingBatchesPerSlot, prepareServingCatalogue,
+  readServingCatalogueCompletion, runServingCatalogueStaging, sealServingCatalogueCompletion,
+  servingCompletionReadLimit, servingPassReadLimit } from "./prepare-serving-catalogue.mjs";
+import { installWithdrawalVisibility } from "./install-withdrawal-visibility.mjs";
+import { sameScopedWithdrawalWithNewRouting, scopedWithdrawalEnvelope, verifyScopedWithdrawalReceipt } from "./scoped-withdrawal-publication.mjs";
+
+import { applyScopedSteamIndexes, readScopedSteamIndexProof, scopedSteamIndexesMatch } from "./scoped-steam-indexes.mjs";
+
+import { accountReadStop, D1ReadBudgetError, openAdministrativeReadBudget, steamActivationReadLimit } from "./administrative-read-budget.mjs";
 
 const workerName = "verdictgames-offline-scoped-preview";
 const sourceMaxMs = 5 * 60_000;
@@ -37,11 +55,7 @@ function unpackConfig(value) {
 
 async function openSource(config, env) {
   phase = "restricted source connection";
-  const address = publicationSourceAddress(env.CATALOGUE_PUBLISHER_SOURCE_URL, config.sourceProjectRef, config.sourceSessionPoolerHost);
-  const ca = env.CATALOGUE_PUBLISHER_SOURCE_CA;
-  const { default: postgres } = await import("postgres");
-  return postgres(address, { max: 1, connect_timeout: 4, idle_timeout: 2, prepare: false,
-    ssl: { rejectUnauthorized: true, ...(ca && { ca }) }, connection: { application_name: "verdict-hosted-publication-proof" } });
+  return openPublicationSource(config, env);
 }
 
 async function openDiscoverySource(config, env, verifyOnly = false) {
@@ -63,13 +77,40 @@ async function openDiscoverySource(config, env, verifyOnly = false) {
     connection: { application_name: 'verdict-discovery-publication' } });
 }
 
-async function run(env, allowPreparation = true) {
+async function prunePlayerSource(config, env, replay, through, point) {
+  const url = new URL(env.CATALOGUE_PLAYER_MIRROR_PRUNER_URL ?? '');
+  const role = 'catalogue_player_mirror_pruner';
+  const user = decodeURIComponent(url.username);
+  const direct = url.hostname === `db.${config.sourceProjectRef}.supabase.co` && user === role;
+  const pooled = url.hostname === config.sourceSessionPoolerHost && user === `${role}.${config.sourceProjectRef}`;
+  const mode = url.searchParams.get('sslmode');
+  assert.ok((direct || pooled) && ['postgres:', 'postgresql:'].includes(url.protocol) &&
+    (!url.port || url.port === '5432') && url.pathname === '/postgres' && !url.hash && url.password &&
+    [...url.searchParams.keys()].every(key => key === 'sslmode') && (!mode || mode === 'verify-full') &&
+    env.CATALOGUE_PUBLISHER_SOURCE_CA, 'Player pruning requires its dedicated pinned TLS role');
+  url.search = '';
+  const { default: postgres } = await import('postgres');
+  const sql = postgres(url.href, { max: 1, connect_timeout: 4, idle_timeout: 2, prepare: false,
+    ssl: { rejectUnauthorized: true, ca: env.CATALOGUE_PUBLISHER_SOURCE_CA },
+    connection: { application_name: 'verdict-player-mirror-retention' } });
+  try {
+    return await sql.begin(async tx => {
+      await tx.unsafe("SET LOCAL lock_timeout='250ms'; SET LOCAL statement_timeout='1500ms'; SET LOCAL transaction_timeout='4500ms'").simple();
+      const [receipt] = await tx`SELECT catalogue_player_mirror.prune_exact_replays(${tx.json(replay)},${through}::bigint,
+        ${point}::timestamptz) AS removed`;
+      return receipt?.removed;
+    });
+  } finally { await sql.end({ timeout: 1 }); }
+}
+
+async function run(env, allowPreparation = true, readBudget, admissionSample) {
   const mode = env.CATALOGUE_PUBLISHER_MODE;
   const providerGeneration = mode === "verify-provider-generation" || mode === "publish-provider-generation";
   assert.ok(["verify", "verify-config", "verify-staged", "verify-provider-evidence", "verify-renewal-intent", "apply", "collect-players",
     "verify-browse", "verify-extra-browse", "publish-browse", "verify-providers", "verify-provider-rotation", "publish-providers",
     "verify-provider-generation", "publish-provider-generation", "verify-static-provider", "accept-static-checkpoint",
-    'verify-discovery', 'prepare-discovery'].includes(mode) &&
+    'verify-discovery', 'prepare-discovery', 'attest-player-retention', 'install-full-catalogue-stage',
+    'install-withdrawal-visibility', 'verify-serving-plan', 'stage-serving-catalogue', 'queue-scoped-withdrawal'].includes(mode) &&
     env.GITHUB_ACTIONS === "true" &&
     env.GITHUB_REPOSITORY === "Yogesh-VG0/VerdictGames" && env.GITHUB_REF === "refs/heads/main" &&
     env.GITHUB_RUN_ATTEMPT === "1", "Publisher requires a first-attempt canonical hosted job");
@@ -81,16 +122,250 @@ async function run(env, allowPreparation = true) {
   const readToken = env.CATALOGUE_PUBLISHER_CF_READ_TOKEN?.trim();
   assert.match(readToken ?? "", /^[A-Za-z0-9_-]{20,}$/, "Protected Cloudflare read credential has an invalid format");
   const writeToken = ['apply', 'collect-players', 'publish-browse', 'publish-providers', 'publish-provider-generation', 'prepare-discovery',
-    'accept-static-checkpoint'].includes(mode) ?
+    'accept-static-checkpoint', 'install-full-catalogue-stage', 'install-withdrawal-visibility', 'stage-serving-catalogue',
+    'queue-scoped-withdrawal'].includes(mode) ?
     env.CATALOGUE_PUBLISHER_D1_WRITE_TOKEN?.trim() : undefined;
-  const control = createPublicationD1({ accountId, databaseId: visibilityDatabaseId, readToken, writeToken });
-  const catalogue = createPublicationD1({ accountId, databaseId: catalogueDatabaseId, readToken, writeToken });
+  const quota = () => readPublicationQuota({ ...config, analyticsToken: readToken, billingToken: readToken });
+  if (!readBudget) {
+    phase = 'account administrative read admission';
+    const accounting = createPublicationD1({ accountId, databaseId: visibilityDatabaseId, readToken,
+      writeToken: env.CATALOGUE_PUBLISHER_D1_ACCOUNTING_TOKEN?.trim() ?? writeToken });
+    const sample = await quota().catch(() => { throw new D1ReadBudgetError('Fresh account read capacity is unavailable'); });
+    if (sample.rowsRead >= accountReadStop) throw new D1ReadBudgetError();
+    let limit = mode === 'apply' ? 500_000 : mode === 'stage-serving-catalogue' ? 325_000 : 150_000;
+    // One indexed row classifies the protected transition before leasing the
+    // larger budget. The regular publisher still authenticates the full body.
+    if (mode === 'apply') {
+      const queue = await accounting.prepare(`SELECT body->>'$.plan.manifest.steamScoreCorrection.indexesSha256' IS NOT NULL
+        AND NOT EXISTS (SELECT 1 FROM hosted_publication_transition
+          WHERE predecessor=body->>'$.active.workerVersion'
+          AND candidate_sha256=candidate.candidate_sha256 AND accepted_utc IS NOT NULL) AS scoped
+        FROM hosted_publication_candidate AS candidate WHERE slot=1`).bind().first();
+      if (queue?.scoped === 1) limit = steamActivationReadLimit;
+    }
+    const staging = mode === 'stage-serving-catalogue';
+    // Checkpointing rebooks each batch before starting its write hold. A
+    // partial lease only needs room to open the immutable stage and start work.
+    try {
+      readBudget = await openAdministrativeReadBudget({ control: accounting, readUsage: async () => sample, limit,
+        minimum: staging ? 30_000 : limit });
+    } catch (error) {
+      if (staging && env.CATALOGUE_SERVING_STAGE_SLOT && error instanceof D1ReadBudgetError &&
+          error.reason === 'reservation-unavailable') return { outcome: 'serving-stage-read-quota-deferred' };
+      throw error;
+    }
+    try {
+      const result = await run(env, allowPreparation, readBudget, sample);
+      return staging ? { ...result, administrativeReads: readBudget.usage() } : result;
+    } finally {
+      await readBudget.close();
+    }
+  }
+  const control = createPublicationD1({ accountId, databaseId: visibilityDatabaseId, readToken, writeToken,
+    readBudget, defaultReadRows: 4_096 });
+  const catalogue = createPublicationD1({ accountId, databaseId: catalogueDatabaseId, readToken, writeToken, readBudget });
+  if (mode === 'verify-serving-plan' || mode === 'stage-serving-catalogue') {
+    phase = 'authoritative serving stage';
+    const deadline = Date.now() + 5 * 60_000;
+    const slot = env.CATALOGUE_SERVING_STAGE_SLOT;
+    const automatic = mode === 'stage-serving-catalogue' && Boolean(slot);
+    const operator = env.GITHUB_ACTOR_ID === '175027490' && env.GITHUB_EVENT_NAME === 'workflow_dispatch';
+    const scheduled = automatic && env.GITHUB_WORKFLOW === 'Scheduled maintenance' &&
+      /^\d+$/.test(env.CATALOGUE_EXTERNAL_CRON_ACTOR_ID ?? '') &&
+      env.GITHUB_ACTOR_ID === env.CATALOGUE_EXTERNAL_CRON_ACTOR_ID &&
+      isFreshSlot(slot) && matchesSlot(hourlyPlayersCron, Date.parse(slot));
+    assert.ok((automatic ? scheduled : operator) &&
+      catalogueDatabaseId === '1426deb1-88c9-49b3-9aa4-90e59df13f3e' &&
+      env.CATALOGUE_PUBLISHER_STAGED_RELEASE?.length < 400,
+    'Serving stage requires the protected owner and the exact catalogue binding');
+    const input = JSON.parse(env.CATALOGUE_PUBLISHER_STAGED_RELEASE);
+    const fields = mode === 'verify-serving-plan' ? ['plan', 'stage'] : ['limit', 'plan', 'stage'];
+    if (automatic) fields.push('until');
+    if (Object.hasOwn(input, 'discoveryFacets')) {
+      assert.equal(input.discoveryFacets, true, 'Discovery facets require explicit activation in a new serving plan');
+      fields.push('discoveryFacets');
+    }
+    assert.deepEqual(Object.keys(input).sort(), fields.sort());
+    assert.ok([input.plan, input.stage].every(value => /^[a-f0-9]{64}$/.test(value ?? '')));
+    if (automatic) {
+      const now = Date.now();
+      const until = Date.parse(input.until);
+      if (!(until > now && until <= now + 14 * 86_400_000)) return { outcome: 'serving-stage-intent-outside-window' };
+      const utcStart = Date.parse(new Date(now).toISOString().slice(0, 10) + 'T00:00:00Z');
+      if (now - utcStart < 30 * 60_000) return { outcome: 'serving-stage-awaits-protected-window' };
+    }
+    if (mode === 'stage-serving-catalogue') {
+      assert.ok(Number.isSafeInteger(input.limit) && input.limit > 0 && input.limit <= maxServingBatchesPerSlot);
+      const fence = await control.prepare(`SELECT EXISTS (SELECT 1 FROM source_mutation_barrier
+          INDEXED BY one_pending_source_mutation WHERE outcome IS NULL)
+        OR EXISTS (SELECT 1 FROM visibility_command
+          INDEXED BY pending_visibility_cursor WHERE source_revision IS NULL) AS pending`, 8).bind().first();
+      if (fence?.pending !== 0) return { outcome: 'serving-stage-awaits-source-settlement' };
+    }
+    async function markServingActivation(result) {
+      const raw = automatic && env.CATALOGUE_SERVING_ACTIVATION_INTENT;
+      if (!raw) return result;
+      assert.ok(raw.length < 512, 'Serving activation intent is too large');
+      const intent = JSON.parse(raw);
+      assert.deepEqual(Object.keys(intent).sort(), ['candidate', 'plan', 'stage']);
+      if (intent.plan !== input.plan || intent.stage !== input.stage || !/^[a-f0-9]{64}$/.test(intent.candidate ?? '')) return result;
+      const queued = await control.prepare(`SELECT 1 AS ready FROM hosted_publication_candidate AS q WHERE q.slot=1
+        AND q.candidate_sha256=? AND NOT EXISTS (SELECT 1 FROM hosted_publication_transition h
+          WHERE h.predecessor=q.body->>'$.active.workerVersion' AND h.candidate_sha256=q.candidate_sha256
+          AND (h.accepted_utc IS NOT NULL AND NOT EXISTS (SELECT 1 FROM hosted_static_asset_checkpoint a
+            WHERE a.asset_sha256=q.body->>'$.successor.assetSha256' AND a.ordinal=0
+              AND a.payload_sha256=q.body->>'$.plan.manifest.servingStaticCheckpointSha256')
+            OR EXISTS (SELECT 1 FROM hosted_publication_transition_event e
+              WHERE e.predecessor=h.predecessor AND e.claim_utc=h.claim_utc AND e.event='recovered'
+              AND e.candidate_sha256=h.candidate_sha256 AND e.target=h.target)))`, 32).bind(intent.candidate).first();
+      return queued?.ready === 1 ? { ...result, activationPlan: input.plan } : result;
+    }
+    const protectedWrites = automatic ? 25_000 : 10_000;
+    if (mode === 'stage-serving-catalogue') {
+      phase = 'serving stage completion lookup';
+      const complete = await readServingCatalogueCompletion(catalogue, input.stage, input.plan);
+      if (complete) return markServingActivation({ outcome: 'serving-stage-already-sealed', receipt: complete });
+      if (automatic) {
+        phase = 'serving stage write admission';
+        const capacity = await servingWriteHeadroom(control, admissionSample, protectedWrites);
+        // Even the smallest nonempty batch needs a row, checkpoint and hold.
+        if (!capacity || capacity.available < 3) return { outcome: 'serving-stage-write-deferred', capacity, spent: 0 };
+      }
+    }
+    phase = 'serving stage frozen projection readback';
+    const row = await catalogue.prepare('SELECT receipt FROM full_catalogue_stage_receipt WHERE stage=?').bind(input.stage).first();
+    assert.ok(row?.receipt, 'The authoritative stage has no hosted receipt');
+    const receipt = JSON.parse(row.receipt);
+    assert.equal(receipt.stage, input.stage);
+    const projection = await readFullCatalogueStage(catalogue, receipt);
+    const source = { kind: 'frozen-projection', complete: true, controlsSha256: receipt.sourceControlsSha256,
+      projectionSha256: receipt.projectionSha256 };
+    const d1Receipt = { before: receipt.before, projectionDigest: receipt.projectionSha256,
+      visibleIdentitySha256: receipt.visibleIdentitySha256 };
+    const plan = prepareServingCatalogue(planFullCatalogueStage({ source, projection, d1Receipt }), input.stage,
+      input.discoveryFacets ? new Map() : undefined);
+    assert.equal(plan.servingPlanSha256, input.plan, 'Hosted serving plan differs from the exact dispatch approval');
+    if (mode === 'verify-serving-plan') return { outcome: 'serving-plan-verified', plan: input.plan,
+      batches: plan.batches.length, counts: plan.counts,
+      sealed: await readServingCatalogueCompletion(catalogue, input.stage, input.plan) };
+    let usage;
+    const hold = createPublicationWriteBudget(control, async () => {
+      if (!usage || Date.now() - Date.parse(usage.observedAt) >= 45_000) {
+        usage = await readPublicationQuota({ ...config, analyticsToken: readToken, billingToken: readToken });
+      }
+      return usage;
+    }, { protectedWrites, settleMeasured: true });
+    const fullBudget = readBudget.allowance === 325_000;
+    phase = 'serving stage installation check';
+    const installed = await installServingCatalogueStage(catalogue, plan, hold, Date.now, { allowInstall: fullBudget });
+    if (installed.outcome === 'serving-install-awaits-full-read-budget') return installed;
+    if (installed.outcome === 'quota-deferred') return installed;
+    // The first hosted run measures one real batch before raising the slot limit.
+    phase = 'serving stage first checkpoint pass';
+    const remainingReads = () => readBudget.remaining();
+    let result = await runServingCatalogueStaging(catalogue, plan, hold, { limit: installed.outcome === 'installed' ? 1 : input.limit,
+      deadline, remainingReads, verify: fullBudget });
+    // The second pass uses the same sealed plan and read lease. The batch
+    // runner checks the remaining read budget and books each write separately.
+    if (automatic && isFreshSlot(slot) && installed.outcome !== 'installed' &&
+        result.outcome === 'checkpointed' && result.spent > 0 && remainingReads() >= servingPassReadLimit(plan)) {
+      phase = 'serving stage second checkpoint pass';
+      const next = await runServingCatalogueStaging(catalogue, plan, hold, { limit: input.limit,
+        deadline: Date.now() + 5 * 60_000, remainingReads, verify: fullBudget });
+      const releasedWrites = (result.releasedWrites ?? 0) + (next.releasedWrites ?? 0);
+      result = { ...next, spent: result.spent + next.spent, ...(releasedWrites && { releasedWrites }) };
+    }
+    if (result.outcome !== 'serving-stage-verified') return result;
+    phase = 'serving stage completion seal';
+    const sealed = readBudget.remaining() >= servingCompletionReadLimit &&
+      await sealServingCatalogueCompletion(catalogue, plan, result.receipt, hold);
+    if (!sealed) return { ...result, outcome: 'serving-stage-awaits-receipt-budget' };
+    return markServingActivation({ ...result, outcome: 'serving-stage-sealed' });
+  }
+  if (mode === 'install-withdrawal-visibility') {
+    phase = 'metered withdrawal visibility installer';
+    assert.ok(env.GITHUB_ACTOR_ID === '175027490' && env.GITHUB_EVENT_NAME === 'workflow_dispatch' &&
+      visibilityDatabaseId === 'd78646ce-9923-4f2f-8904-cb9c7b1bc9ef' && env.CATALOGUE_PUBLISHER_STAGED_RELEASE?.length < 350,
+    'Withdrawal visibility requires the exact owner workflow and binding');
+    const input = JSON.parse(env.CATALOGUE_PUBLISHER_STAGED_RELEASE);
+    assert.deepEqual(Object.keys(input).sort(), ['epoch', 'generation', 'schemaSha256']);
+    const cloud = createScopedRenewalCloudflare({ accountId, workerName, visibilityDatabaseId,
+      workerReadToken: readToken, ledgerReadToken: readToken, readBudget });
+    const live = await cloud.readLedger();
+    assert.ok(live.epoch === input.epoch && live.generation === input.generation &&
+      live.manifestSha256 === input.generation && live.pending === 0,
+    'Withdrawal installer requires the exact settled incumbent certificate');
+    return installWithdrawalVisibility(control, input, createPublicationWriteBudget(control,
+      () => readPublicationQuota({ ...config, analyticsToken: readToken, billingToken: readToken }), { protectedWrites: 5_000 }));
+  }
+  if (mode === 'install-full-catalogue-stage') {
+    assert.ok(env.GITHUB_ACTOR_ID === '175027490' && env.GITHUB_EVENT_NAME === 'workflow_dispatch' &&
+      catalogueDatabaseId === '1426deb1-88c9-49b3-9aa4-90e59df13f3e' &&
+      migrationDigest(fullCatalogueStageSchema) === env.CATALOGUE_PUBLISHER_STAGED_RELEASE,
+    'Full catalogue schema installation requires the exact owner-reviewed binding and schema');
+    phase = 'metered full catalogue stage schema';
+    return installFullCatalogueStage(catalogue, createPublicationWriteBudget(control,
+      () => readPublicationQuota({ ...config, analyticsToken: readToken, billingToken: readToken }), { protectedWrites: 5_000 }));
+  }
+  if (mode === 'attest-player-retention') {
+    assert.ok(env.GITHUB_ACTOR_ID === '175027490' && env.GITHUB_EVENT_NAME === 'workflow_dispatch',
+      'Only the protected owner can attest an independently restored checkpoint');
+    const body = env.CATALOGUE_PLAYER_MIRROR_VERIFIED_CHECKPOINT;
+    assert.ok(typeof body === 'string' && Buffer.byteLength(body) <= 4096, 'The private checkpoint receipt is required');
+    const receiptSha256 = createHash('sha256').update(body).digest('hex');
+    assert.equal(receiptSha256, env.CATALOGUE_PUBLISHER_STAGED_RELEASE, 'The exact reviewed checkpoint receipt is required');
+    const key = Buffer.from(env.CATALOGUE_PUBLISHER_SIGNING_KEY ?? '', 'base64');
+    try {
+      const signature = publicationSignature(body, key);
+      await verifyArchivedMirrorCheckpoint(catalogue, verifyPlayerArchiveProof({ body, signature }, key, config));
+      return { outcome: 'player-retention-archive-attested', receiptSha256, signature };
+    } finally { key.fill(0); }
+  }
   const cloud = createScopedRenewalCloudflare({ accountId, workerName, visibilityDatabaseId,
     workerToken: mode === "apply" ? env.CATALOGUE_PUBLISHER_WORKER_WRITE_TOKEN?.trim() : undefined, workerReadToken: readToken,
-    ledgerReadToken: readToken });
-  const quota = () => readPublicationQuota({ ...config, analyticsToken: readToken, billingToken: readToken });
+    ledgerReadToken: readToken, readBudget });
+  if (mode === "queue-scoped-withdrawal") {
+    phase = "verify and queue the settled scoped withdrawal";
+    assert.ok(env.GITHUB_ACTOR_ID === '175027490' && env.GITHUB_EVENT_NAME === 'workflow_dispatch',
+      "Only the protected owner can queue the exact settled withdrawal");
+    const key = Buffer.from(env.CATALOGUE_PUBLISHER_SIGNING_KEY ?? '', 'base64');
+    let sql;
+    try {
+      const opened = scopedWithdrawalEnvelope(env.CATALOGUE_SCOPED_WITHDRAWAL_BODY, env.CATALOGUE_PUBLISHER_STAGED_RELEASE, key);
+      const { candidate, recovery } = opened;
+      const vercelToken = await readVercelPublicationToken(config, env.CATALOGUE_PUBLISHER_VERCEL_CLIENT_SECRET);
+      sql = await openPublicationSource(config, env);
+      const ledger = createWithdrawalLedger(control);
+      const [fence, visibility, latest, current] = await Promise.all([
+        cloud.readLedger(), ledger.publicationState(), cloud.readLatestVersion(),
+        control.prepare("SELECT body,signature,candidate_sha256 FROM hosted_publication_candidate WHERE slot=1").bind().first(),
+        verifyPublicationRouting(config, vercelToken, candidate.active),
+        verifyPublicationDeployment(cloud, candidate), verifyPublicationSourceSettlement(control, candidate),
+        verifyPublicationSource(candidate, sql, control), verifyScopedWithdrawalReceipt(catalogue, control, candidate),
+        verifyStagedWorker(cloud, candidate.successor, config), verifyStagedWorker(cloud, recovery, config),
+      ]);
+      const previous = current && openHostedPublication(current, key).candidate;
+      assert.ok(matchesPublicationPredecessor(fence, candidate) && visibility.pending === 0 &&
+        visibility.epoch === candidate.successor.epoch && latest === recovery.workerVersion &&
+        (previous?.successor.generation === candidate.active.generation || current?.signature === opened.envelope.signature ||
+          (previous && sameScopedWithdrawalWithNewRouting(previous, candidate))),
+      "The current withdrawal fence, recovery upload or protected queue changed");
+      assert.deepEqual([...visibility.denied].sort(), [...candidate.denied].sort());
+      return enqueueHostedPublication({ ...opened, control, cloud, config,
+        hold: createPublicationWriteBudget(control, quota), expectedPrevious: current.signature });
+    } finally {
+      key.fill(0);
+      if (sql) await sql.end({ timeout: 2 });
+    }
+  }
   const hostedSchedule = mode === 'apply' &&
     env.GITHUB_WORKFLOW === 'Scheduled maintenance' && env.GITHUB_ACTOR_ID === env.CATALOGUE_EXTERNAL_CRON_ACTOR_ID;
+  const servingActivationPlan = env.CATALOGUE_SERVING_ACTIVATION_PLAN;
+  if (servingActivationPlan) {
+    assert.ok(hostedSchedule && /^\d+$/.test(env.CATALOGUE_EXTERNAL_CRON_ACTOR_ID ?? '') &&
+      /^[a-f0-9]{64}$/.test(servingActivationPlan) && !allowPreparation,
+    'Automatic serving activation requires the protected hosted stage');
+  }
   const scheduled = hostedSchedule && allowPreparation;
   const renewalOnly = Boolean(env.CATALOGUE_RENEWAL_SLOT);
   if (renewalOnly) {
@@ -101,8 +376,14 @@ async function run(env, allowPreparation = true) {
     'Renewal fallback requires a fresh owned player slot');
   }
   const scheduledBrowse = scheduled && !renewalOnly && env.CATALOGUE_HOSTED_BROWSE_ENABLED === 'true';
-  const scheduledProviders = scheduled && !renewalOnly && env.CATALOGUE_HOSTED_PROVIDER_ENABLED === 'true';
-  const scheduledStatic = scheduled && !renewalOnly && env.CATALOGUE_HOSTED_STATIC_UPDATES === "true";
+  const providerSlot = parseUtcMinute(env.CATALOGUE_PUBLICATION_SLOT);
+  const scheduledProviders = scheduled && !renewalOnly && env.CATALOGUE_HOSTED_PROVIDER_ENABLED === 'true' &&
+    Number.isFinite(providerSlot) && matchesSlot(hourlyPlayersCron, providerSlot);
+  const holdUntil = Date.parse(env.CATALOGUE_PROTECTED_PUBLICATION_UNTIL ?? "");
+  const clock = Date.now();
+  const protectedPublication = holdUntil > clock && holdUntil - clock <= 36 * 3_600_000;
+  // A protected source release owns the inactive upload until its window closes.
+  const scheduledStatic = scheduled && !renewalOnly && !protectedPublication && env.CATALOGUE_HOSTED_STATIC_UPDATES === "true";
   const scheduledRoutine = scheduledStatic && isRoutinePublicationSlot(env.CATALOGUE_PUBLICATION_SLOT);
   const portraitSlug = allowPreparation ? env.CATALOGUE_PUBLISHER_PORTRAIT_SLUG : undefined;
   const presentationSlug = allowPreparation ? env.CATALOGUE_PUBLISHER_PRESENTATION_SLUG : undefined;
@@ -132,17 +413,33 @@ async function run(env, allowPreparation = true) {
       playerSource = await openSource(config, env);
       stage = 'visibility-and-checkpoint';
       const hold = createPublicationWriteBudget(control, quota);
+      const recordRecovery = env.CATALOGUE_PLAYER_MIRROR_RECOVERY === 'true';
       const result = await mirrorPlayerObservations({ catalogue, readVisibility: readPlayerVisibilityFence,
         readSource: async after => {
           stage = 'committed-source-read';
           const rows = await readCommittedObservations(playerSource, after);
           stage = 'overlay-admission-and-write';
           return rows;
-        }, hold });
+        }, hold, recordDispositions: env.CATALOGUE_PLAYER_MIRROR_DISPOSITIONS === 'true', recordRecovery });
       console.log(JSON.stringify(result));
       stage = 'overlay-cleanup';
       const cleanup = await retireMismatchedPlayerOverlays({ catalogue, readVisibility: readPlayerVisibilityFence, hold });
       if (cleanup) console.log(JSON.stringify(cleanup));
+      if (recordRecovery) {
+        stage = 'deferred-player-recovery';
+        const recovery = await recoverDeferredPlayerObservations({ catalogue, sql: playerSource, readVisibility: readPlayerVisibilityFence, hold });
+        if (recovery) console.log(JSON.stringify(recovery));
+      }
+      if (env.CATALOGUE_PLAYER_MIRROR_ARCHIVE_PROOF) {
+        stage = 'archived-player-receipt-retention';
+        const key = Buffer.from(env.CATALOGUE_PUBLISHER_SIGNING_KEY ?? '', 'base64');
+        try {
+          const proof = verifyPlayerArchiveProof(JSON.parse(env.CATALOGUE_PLAYER_MIRROR_ARCHIVE_PROOF), key, config);
+          const retained = await pruneAcknowledgedPlayerReceipts({ catalogue, proof, hold,
+            prune: (rows, through, point) => prunePlayerSource(config, env, rows, through, point) });
+          if (retained) console.log(JSON.stringify(retained));
+        } finally { key.fill(0); }
+      }
     } catch (error) {
       const code = ['42501', '42P01', '55P03', '57014', '25P04', 'CONNECT_TIMEOUT', 'ERR_ASSERTION'].includes(error?.code)
         ? error.code : undefined;
@@ -159,6 +456,7 @@ async function run(env, allowPreparation = true) {
     try {
       const result = await refreshHostedProviders({ db: catalogue, readFence: readGenerationFence, quota,
         hold: createPublicationWriteBudget(control, quota), env, apply: !verify,
+        ...(scheduledProviders && { slotTime: providerSlot }),
         ratingCoverage: mode === 'verify-provider-rotation' || scheduledProviders && env.CATALOGUE_HOSTED_IGDB_ROTATION_ENABLED === 'true' });
       if (mode === 'verify-provider-rotation') assert.ok(result.igdb > 0, 'The exact IGDB rating shard yielded no qualified evidence');
       if (!scheduledProviders) return result;
@@ -298,7 +596,7 @@ async function run(env, allowPreparation = true) {
           hold: createPublicationWriteBudget(control, quota), expectedPrevious: null });
       } finally { key.fill(0); }
     } finally { await sql.end({ timeout: 1 }); }
-    return run({ ...env, CATALOGUE_PUBLISHER_MODE: "apply" }, false);
+    return run({ ...env, CATALOGUE_PUBLISHER_MODE: "apply" }, false, readBudget);
   }
   if (renewalOnly && allowPreparation && queued && env.CATALOGUE_AUTO_RENEWAL !== "true") {
     return { outcome: "existing-candidate-awaits-qualified-dispatch" };
@@ -335,10 +633,10 @@ async function run(env, allowPreparation = true) {
     } finally {
       await sql.end({ timeout: 1 });
     }
-    return run(env, false);
+    return run(env, false, readBudget);
   }
   if (!queued) {
-    if (mode === "apply") return { outcome: "no-candidate" };
+    if (mode === "apply") return { outcome: servingActivationPlan ? "serving-cutover-awaits-signed-candidate" : "no-candidate" };
     phase = "Cloudflare deployment, certificate and quota readback";
     const [version, certificate, usage] = await Promise.all([cloud.readDeployment(), cloud.readLedger(), quota()]);
     assert.ok(version && certificate.generation && certificate.generation === certificate.manifestSha256 && certificate.pending === 0,
@@ -353,6 +651,21 @@ async function run(env, allowPreparation = true) {
   try { opened = openHostedPublication(queued, key); } finally { key.fill(0); }
   const { candidate, id } = opened;
   const { active, successor, kind } = candidate;
+  const steamIndexes = readScopedSteamIndexProof(candidate);
+  const serving = servingCutoverBinding(candidate);
+  if (servingActivationPlan) {
+    const raw = env.CATALOGUE_SERVING_ACTIVATION_INTENT ?? '';
+    assert.ok(raw.length > 0 && raw.length < 512, 'Automatic serving activation needs its exact protected intent');
+    const intent = JSON.parse(raw);
+    assert.deepEqual(Object.keys(intent).sort(), ['candidate', 'plan', 'stage']);
+    if (!serving || id !== intent.candidate || serving.plan !== servingActivationPlan ||
+        serving.plan !== intent.plan || serving.stage !== intent.stage) return { outcome: 'serving-cutover-awaits-exact-signed-candidate' };
+  } else if (serving && hostedSchedule) {
+    const accepted = await control.prepare(`SELECT 1 AS accepted FROM hosted_publication_transition
+      WHERE predecessor=? AND candidate_sha256=? AND target=? AND accepted_utc IS NOT NULL`, 8)
+      .bind(active.workerVersion, id, successor.workerVersion).first();
+    if (!accepted) return { outcome: 'serving-cutover-awaits-exact-automatic-intent' };
+  }
   assert.ok(config.vercelProjectId?.startsWith("prj_"), "Candidate verification needs the pinned Vercel project");
   assert.equal(candidate.source?.projectRef, config.sourceProjectRef, "Candidate belongs to a different source project");
   if (mode === "apply" && Date.now() < candidate.from) return { outcome: "outside-window" };
@@ -374,7 +687,11 @@ async function run(env, allowPreparation = true) {
     const routing = release => verifyPublicationRouting(config, vercelToken, release);
     async function checkRoutes(release, check) {
       const before = await routing(release);
-      const result = await check(publicationCanaries(config, before, candidate.canaries));
+      // The rollback carries the incumbent bytes under its own certificate.
+      const rollback = serving && release.generation === candidate.servingRollback.release.generation;
+      const canaries = rollback ? { ...candidate.canaries, changedDocuments: undefined } : candidate.canaries;
+      const result = await check(publicationCanaries(config, before, canaries, fetch,
+        { maxChangedDocuments: steamIndexes?.ids.length ?? 3 }));
       assert.deepEqual(await routing(release), before, "Vercel routing changed during publication canaries");
       return result;
     }
@@ -427,7 +744,73 @@ async function run(env, allowPreparation = true) {
         (!metadataPatch.steam_review_summary || (game.steamReviewSummary &&
           migrationDigest(game.steamReviewSummary) === migrationDigest(metadataPatch.steam_review_summary)));
     }
+    async function requireServingFence({ rollback = false } = {}) {
+      const [worker, state] = await Promise.all([cloud.readDeployment(), cloud.readLedger(), routing(active)]);
+      assert.ok((worker === successor.workerVersion || rollback && worker === candidate.servingRollback.release.workerVersion) &&
+        matchesServingSuspension(state, candidate), 'Serving cutover lost its suspended certificate or staged Worker fence');
+    }
     const evidence = {
+      async reserveServing(value) {
+        const binding = await verifyServingCutoverReceipt(catalogue, control, value);
+        assert.equal(await readServingCutoverState(catalogue, binding), 'staged', 'Serving cutover must begin with the incumbent tables');
+        assert.equal(env.CATALOGUE_HOSTED_BROWSE_ENABLED, 'true', 'The serving cutover needs protected Browse publication');
+        const checkpointKey = Buffer.from(env.CATALOGUE_PUBLISHER_SIGNING_KEY ?? '', 'base64');
+        try {
+          await Promise.all([verifyStagedWorker(cloud, value.servingRollback.release, config),
+            verifyStaticCheckpointIntake(control, successor.assetSha256, checkpointKey, value.plan.manifest.servingStaticCheckpointSha256)]);
+        } finally { checkpointKey.fill(0); }
+        return reserveServingCutover(binding, hold);
+      },
+      async suspendServing(value) {
+        await suspendServingCertificate(control, value);
+        await requireServingFence();
+      },
+      async archiveServingSuspension(value, release) {
+        await archiveServingSuspension(control, value, release, hold);
+      },
+      async activateServing(value, permit) {
+        const binding = await verifyServingCutoverReceipt(catalogue, control, value);
+        assert.ok(Date.now() < value.until, 'Signed serving cutover window expired');
+        const bounded = { ...permit, deadline: Math.min(permit.deadline, value.until) };
+        return switchServingCutover(catalogue, binding, 'activate', bounded, { async admit() {
+          await requireServingFence();
+          assert.ok(Date.now() < value.until, 'Signed serving cutover window expired during admission');
+        } });
+      },
+      async verifyServingForActivation(value) {
+        const binding = await verifyServingCutoverReceipt(catalogue, control, value);
+        assert.equal(await readServingCutoverState(catalogue, binding), 'active', 'The exact serving swap did not complete');
+        await requireServingFence();
+      },
+      async verifyServingRollback(value) {
+        const { release } = value.servingRollback;
+        const source = { ...value.source, projectionSha256: release.projectionSha256, controlsSha256: release.sourceControlsSha256 };
+        const rollback = { ...value, kind: 'renewal', active: release, successor: release, source };
+        const [, , state] = await Promise.all([verifyStagedWorker(cloud, release, config),
+          verifyPublicationSource(rollback, sql, control), ledger.publicationState(), requireServingFence({ rollback: true })]);
+        assert.ok(state.epoch === release.epoch && state.pending === 0 &&
+          migrationDigest([...state.denied].sort()) === migrationDigest([...value.denied].sort()),
+        'The signed rollback visibility changed');
+      },
+      async rollbackServing(value, initialPermit) {
+        const binding = servingCutoverBinding(value);
+        if (await readServingCutoverState(catalogue, binding) === 'rolled-back') return;
+        const permit = initialPermit ?? await reserveServingCutover(binding, hold, { recovery: true });
+        assert.ok(permit, 'Serving rollback needs fresh D1 write admission');
+        const bounded = { ...permit, deadline: Math.min(permit.deadline, value.servingRollback.release.expiresAt) };
+        return switchServingCutover(catalogue, binding, 'rollback', bounded,
+          { admit: () => requireServingFence({ rollback: true }) });
+      },
+      async verifyServingRollbackProduction(release) {
+        if (!await this.verifyProduction(release, { publishProvider: false })) return false;
+        const browse = await publishCurrentBrowse();
+        return Boolean(browse.generation);
+      },
+      async verifyServingRestored(value, reversed = false) {
+        const binding = servingCutoverBinding(value);
+        assert.equal(await readServingCutoverState(catalogue, binding), reversed ? 'rolled-back' : 'staged',
+          'The incumbent serving tables were not restored');
+      },
       async read() {
         const [current, source, staged, routes, state] = await Promise.all([
           cloud.readLedger(), verifyPublicationSource(candidate, sql, control), verifyStagedWorker(cloud, successor, config),
@@ -447,13 +830,16 @@ async function run(env, allowPreparation = true) {
       async verifyGeneration(_candidate, proofs, { beforeClaim = false } = {}) {
         const now = Date.now();
         assert.ok(Object.values(proofs).every(item => item.checkedAt <= now && now - item.checkedAt <= sourceMaxMs) &&
-          proofs.ledger.epoch === successor.epoch && proofs.ledger.generation === active.generation && proofs.ledger.pending === 0 &&
+          proofs.ledger.epoch === successor.epoch && (matchesPublicationPredecessor(proofs.ledger, candidate) ||
+            serving && !beforeClaim && matchesServingSuspension(proofs.ledger, candidate)) &&
           proofs.source.projectionSha256 === successor.projectionSha256 && proofs.staged.workerVersion === successor.workerVersion &&
           proofs.ingress.routingVersion === successor.routingVersion && proofs.ingress.withdrawalPathsPassed === true,
         "Generation source, route or visibility evidence is stale or mismatched");
         const { manifest } = candidate.plan;
         const state = await ledger.publicationState();
         assert.ok(state.epoch === successor.epoch && state.pending === 0, "Live D1 visibility changed");
+        await verifyPublicationSourceSettlement(control, candidate);
+
         async function checkComparison() {
           if (!compareTarget || mode !== 'apply') return;
           const precheckQualified = beforeClaim && protectedProjection &&
@@ -481,6 +867,29 @@ async function run(env, allowPreparation = true) {
           verifyDiscoveryPlan(candidate);
           return;
         }
+        if (steamIndexes) {
+          if (mode === 'apply' && manifest.steamScoreCorrection.purpose === 'successor' && !beforeClaim) {
+            // The apply batch rechecks these exact rows in the same D1
+            // transaction before changing any serving table.
+            return;
+          }
+          if (beforeClaim && readBudget.remaining() < 1_075_000) throw new D1ReadBudgetError('Steam activation needs a complete read reservation');
+          const before = manifest.steamScoreCorrection.purpose === 'successor' &&
+            await scopedSteamIndexesMatch(catalogue, steamIndexes.patch, false);
+          assert.ok(before || await scopedSteamIndexesMatch(catalogue, steamIndexes.patch, true),
+            'Live D1 does not match the exact reviewed Steam precondition or postcondition');
+          return;
+        }
+        if (manifest.incumbentWithdrawal) {
+          await verifyScopedWithdrawalReceipt(catalogue, control, candidate);
+          return;
+        }
+        if (serving) {
+          const binding = await verifyServingCutoverReceipt(catalogue, control, candidate);
+          const state = await readServingCutoverState(catalogue, binding);
+          assert.ok(!beforeClaim || state === 'staged', 'The serving stage has already moved');
+          return;
+        }
         const row = await catalogue.prepare("SELECT receipt FROM dirty_publication_receipt WHERE slot=?").bind(1).first();
         const data = JSON.parse(row?.receipt ?? "null");
         assert.ok(data?.projectionDigest === successor.projectionSha256 && data.visibleIdentitySha256 === manifest.visibleIdentitySha256 &&
@@ -494,11 +903,26 @@ async function run(env, allowPreparation = true) {
         const now = Date.now();
         assert.ok(live === successor.workerVersion && source.controlsSha256 === successor.sourceControlsSha256 &&
           source.projectionSha256 === successor.projectionSha256 && route.routingVersion === preflight.ingress.routingVersion &&
-          fence.generation === active.generation && fence.manifestSha256 === active.generation &&
-          fence.epoch === active.epoch && fence.pending === 0 && state.epoch === active.epoch && state.pending === 0 &&
+          (matchesPublicationPredecessor(fence, value) || serving && matchesServingSuspension(fence, value)) &&
+          state.epoch === successor.epoch && state.pending === 0 &&
           migrationDigest([...state.denied].sort()) === migrationDigest([...value.denied].sort()) &&
           Object.values(preflight).every(item => item.checkedAt <= now && now - item.checkedAt <= sourceMaxMs),
         'Publication activation fence or source changed after promotion');
+        if (steamIndexes) {
+          if (value.plan.manifest.steamScoreCorrection.purpose === 'successor') {
+            assert.equal(mode, 'apply', 'Only the protected apply mode can perform scoped Steam index writes');
+            await applyScopedSteamIndexes({ db: catalogue, ...steamIndexes, hold, async admit() {
+              const [deployment, visibility] = await Promise.all([cloud.readDeployment(), cloud.readLedger()]);
+              assert.ok(deployment === successor.workerVersion && Date.now() < value.until &&
+                matchesPublicationPredecessor(visibility, value), 'Steam index write lost the guarded activation fence');
+              await verifyPublicationSourceSettlement(control, value);
+            } });
+          } else {
+            assert.ok(await scopedSteamIndexesMatch(catalogue, steamIndexes.patch, true),
+              'The corrected D1 scope did not independently read back');
+          }
+        }
+        if (value.plan.manifest.incumbentWithdrawal) await verifyScopedWithdrawalReceipt(catalogue, control, value);
       },
       async verifyRecovery(release, { inactive = false } = {}) {
         const proof = { ...candidate, kind: 'renewal', from: Date.now(), active: release, successor: release };
@@ -517,6 +941,11 @@ async function run(env, allowPreparation = true) {
       async verifyAcceptedSource(value) {
         const source = await verifyPublicationSource(value, sql, control);
         assert.equal(source.controlsSha256, successor.sourceControlsSha256, 'Acknowledgement source controls changed');
+        if (value.plan?.manifest?.incumbentWithdrawal) await verifyScopedWithdrawalReceipt(catalogue, control, value);
+        if (serving) {
+          const binding = await verifyServingCutoverReceipt(catalogue, control, value);
+          assert.equal(await readServingCutoverState(catalogue, binding), 'active', 'Accepted serving tables differ from the signed receipt');
+        }
       },
       async verifyLiveSuccessor(release) {
         // The exact signed Worker and certificate are already active under a
@@ -551,6 +980,12 @@ async function run(env, allowPreparation = true) {
             const [deployed, state] = await Promise.all([cloud.readDeployment(), cloud.readLedger()]);
             return deployed === release.workerVersion && matches(state);
           } }) : await read() === 'accepted';
+        // The write transaction and its independent readback already verified
+        // the Steam index bytes before the visibility certificate activated.
+        if (accepted && publishProvider && serving && release.generation === successor.generation) {
+          const browse = await publishCurrentBrowse();
+          if (!browse.generation) return false;
+        }
         if (accepted && publishProvider && protectedProjection && await protectedProjection(metadataPair ? 3 : 2) !== true) return false;
         if (accepted && publishProvider && kind === "generation" && candidate.plan.manifest.providerRefresh) {
           await applyProviderStaticRating(catalogue, candidate, hold);
@@ -668,6 +1103,17 @@ async function run(env, allowPreparation = true) {
     }
     const transition = { candidate, id, envelope: queued, control, catalogue, ledger, hold, cloud, evidence,
       stage: name => { phase = name; } };
+    async function executeTransition(options = {}) {
+      const result = await runHostedPublication({ ...transition, ...options });
+      if (!serving || mode !== 'apply' || !['accepted', 'reconciled', 'already-accepted'].includes(result.outcome)) return result;
+      await verifyAcceptedRelease({ ...candidate, kind: 'renewal', from: Date.now(), active: successor }, successor, { pinRouting: true });
+      const checkpointKey = Buffer.from(env.CATALOGUE_PUBLISHER_SIGNING_KEY ?? '', 'base64');
+      try {
+        const checkpoint = await acceptStaticCheckpoint(control, successor.assetSha256, checkpointKey,
+          candidate.plan.manifest.servingStaticCheckpointSha256, hold);
+        return { ...result, staticCheckpoint: checkpoint.outcome, acceptedGeneration: successor.generation };
+      } finally { checkpointKey.fill(0); }
+    }
     let recoveredMetadata = false;
     let rollover;
     if (mode === 'apply') {
@@ -675,7 +1121,7 @@ async function run(env, allowPreparation = true) {
       const outstanding = unrecoveredPublicationClaim(events);
       const unaccepted = await control.prepare(`SELECT 1 AS pending FROM hosted_publication_transition
         WHERE predecessor=? AND accepted_utc IS NULL AND EXISTS (${outstanding})`).bind(active.workerVersion, active.workerVersion).first();
-      if (unaccepted) return await runHostedPublication({ ...transition, recoverOnly: true });
+      if (unaccepted) return await executeTransition({ recoverOnly: true });
       if (events && kind === 'generation' && candidate.plan.manifest.providerMetadata && Date.now() >= candidate.until) {
         recoveredMetadata = Boolean(await control.prepare(`SELECT 1 FROM hosted_publication_transition
           WHERE predecessor=? AND target=? AND accepted_utc IS NULL AND NOT EXISTS (${outstanding})`)
@@ -747,7 +1193,10 @@ async function run(env, allowPreparation = true) {
       if (prepared) return { ...prepared, outcome: "renewal-candidate-prepared" };
     }
     if (renewalOnly && kind !== 'renewal') return { outcome: 'renewal-only-no-eligible-renewal' };
-    const discoveryRecovery = scheduledStatic && !scheduledDiscovery && env.CATALOGUE_HOSTED_DISCOVERY_WRITES === 'true' &&
+    // A protected source release can own the latest upload while its signed
+    // packages are being attested. Resume discovery recovery after that window.
+    const discoveryRecovery = scheduledStatic && !scheduledDiscovery &&
+      env.CATALOGUE_HOSTED_DISCOVERY_WRITES === 'true' &&
       await cloud.readLatestVersion() !== successor.workerVersion;
     if ((mode === 'verify-discovery' || mode === 'prepare-discovery' || scheduledDiscovery || discoveryRecovery) &&
         await cloud.readDeployment() === successor.workerVersion) {
@@ -799,6 +1248,10 @@ async function run(env, allowPreparation = true) {
         }
         const metadata = env.CATALOGUE_HOSTED_METADATA_UPDATES === 'true';
         if (metadata) discoverySql ??= await openDiscoverySource(config, env, true);
+        const presentationQueue = env.CATALOGUE_REVIEWED_PRESENTATION_QUEUE;
+        const queuedPresentation = metadata && scheduledRoutine && !repairSlug && presentationQueue &&
+          await cloud.readLatestVersion() === successor.workerVersion
+          ? await nextReviewedPresentation(control, presentationQueue) : null;
         if (portraitSlug) {
           assert.equal(await cloud.readLatestVersion(), successor.workerVersion, 'Resolve the existing staged release before a portrait repair');
           await verifyAcceptedRelease({ ...candidate, kind: 'renewal', from: Date.now(), active: successor }, successor);
@@ -813,7 +1266,8 @@ async function run(env, allowPreparation = true) {
           requiresRatingReadback: env.CATALOGUE_HOSTED_BROWSE_ENABLED === 'true',
           releaseCorrections: env.CATALOGUE_HOSTED_RELEASE_CORRECTIONS === 'true',
           portraitSlug,
-          presentationSlug,
+          presentationSlug: presentationSlug || queuedPresentation?.slug,
+          presentationId: queuedPresentation?.id,
           browser: { NEXT_PUBLIC_SUPABASE_URL: `https://${config.sourceProjectRef}.supabase.co`,
             NEXT_PUBLIC_SUPABASE_ANON_KEY: env.CATALOGUE_DISCOVERY_BROWSER_KEY },
           routingVersion, verifyActive: release => verifyAcceptedRelease({
@@ -851,7 +1305,7 @@ async function run(env, allowPreparation = true) {
           renewalWindow: renewal ? { from: new Date(renewal.from).toISOString(), until: new Date(renewal.until).toISOString() } : null };
       }
       phase = "candidate preflight";
-      assert.equal(worker, active.workerVersion, "Incumbent Worker is different");
+      await verifyPublicationDeployment(cloud, candidate);
       if (kind === 'generation' && candidate.plan.manifest.providerMetadata && !env.CATALOGUE_DISCOVERY_SOURCE_URL) {
         const [proof, , budget] = await Promise.all([evidence.verifyRecovery(active), verifyStagedWorker(cloud, successor, config), quota()]);
         return { outcome: 'incumbent-and-upload-verified', workerVersion: active.workerVersion,
@@ -860,6 +1314,7 @@ async function run(env, allowPreparation = true) {
       }
       const [proofs, budget] = await Promise.all([evidence.read(), quota()]);
       assert.equal(await cloud.readDeployment(), worker, "Incumbent Worker changed during verification");
+      if (candidate.replacement) await verifyPublicationDeployment(cloud, candidate);
       if (kind === "renewal") verifyScopedRenewal(active, successor, proofs);
       else await evidence.verifyGeneration(candidate, proofs);
       return { outcome: "preflight-verified", kind, accountWrites: budget.rowsWritten, candidateSha256: id };
@@ -884,7 +1339,7 @@ async function run(env, allowPreparation = true) {
         await materializeDiscoverySource(discoverySql, candidate);
       }
     }
-    return await runHostedPublication(transition);
+    return await executeTransition();
   } finally {
     await discoverySql?.end({ timeout: 1 });
     await sql.end({ timeout: 1 });
@@ -892,7 +1347,7 @@ async function run(env, allowPreparation = true) {
 }
 
 try {
-  const result = await run(process.env);
+  const result = await run(process.env, !process.env.CATALOGUE_SERVING_ACTIVATION_PLAN);
   report(result);
   if (["renewal-candidate-prepared", "static-provider-candidate-prepared", 'discovery-candidate-prepared',
     'metadata-candidate-revalidated'].includes(result.outcome)) {
@@ -902,7 +1357,8 @@ try {
 } catch (error) {
   // Provider errors can carry request details. Keep hosted logs to the reviewed
   // assertion messages and HTTP status summaries.
-  const known = (error?.code === "ERR_ASSERTION" && error.generatedMessage === false) ||
+  if (error instanceof D1ReadBudgetError) console.log(JSON.stringify({ outcome: 'administrative-read-budget-deferred', phase }));
+  const known = error instanceof D1ReadBudgetError || (error?.code === "ERR_ASSERTION" && error.generatedMessage === false) ||
     /^(?:[\w ]+ returned HTTP \d+|Protected publisher configuration is (?:missing|invalid JSON))$/.test(error?.message ?? "");
   const type = ["TypeError", "SyntaxError", "Error", "AbortError", "TimeoutError"].includes(error?.name) ? error.name : "provider error";
   const safeConnectionCodes = ['CONNECT_TIMEOUT', 'CONNECTION_ENDED', 'CONNECTION_CLOSED', 'ECONNRESET', 'ETIMEDOUT'];
@@ -914,6 +1370,16 @@ try {
 
 function report(result) {
   console.log(JSON.stringify(result));
+  if (result.acceptedGeneration && result.staticCheckpoint === 'static-provider-checkpoint-accepted' &&
+      process.env.CATALOGUE_SERVING_ACTIVATION_PLAN && process.env.GITHUB_OUTPUT) {
+    assert.match(result.acceptedGeneration, /^[a-f0-9]{64}$/);
+    appendFileSync(process.env.GITHUB_OUTPUT, 'accepted_generation=' + result.acceptedGeneration + '\n');
+  }
+  if (result.activationPlan && process.env.GITHUB_OUTPUT) {
+    const plan = result.activationPlan;
+    assert.match(plan ?? '', /^[a-f0-9]{64}$/, 'Missing sealed serving plan digest');
+    appendFileSync(process.env.GITHUB_OUTPUT, 'serving_plan=' + plan + '\n');
+  }
   if (result.outcome === 'projection-quota-deferred' && process.env.GITHUB_STEP_SUMMARY) {
     appendFileSync(process.env.GITHUB_STEP_SUMMARY,
       '\nCatalogue publication deferred by the daily candidate limit. The exact signed candidate remains queued for an owned slot after the UTC rollover.\n');

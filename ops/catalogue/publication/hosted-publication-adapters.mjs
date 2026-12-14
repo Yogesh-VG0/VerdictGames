@@ -25,24 +25,38 @@ async function providerJson(send, url, token, body, provider) {
   return { value: await response.json(), date: response.headers.get("date") };
 }
 
-export function createPublicationD1({ accountId, databaseId, readToken, writeToken, send = fetch }) {
+export function createPublicationD1({ accountId, databaseId, readToken, writeToken, send = fetch, readBudget, defaultReadRows = 16_000 }) {
   assert.ok(/^[a-f0-9]{32}$/.test(accountId ?? "") && uuid.test(databaseId ?? ""), "Invalid publication D1 binding");
   const url = `${cfRoot}/accounts/${accountId}/d1/database/${databaseId}/query`;
   async function query(statements) {
     assert.ok(statements.length > 0 && statements.length <= 40, "Invalid publication D1 batch");
     const writing = statements.some(row => !/^SELECT\b/i.test(row.sql.trim()));
     const token = writing ? writeToken : readToken;
-    const { value } = await providerJson(send, url, token, statements.length === 1 ? statements[0] : { batch: statements }, "D1");
+    const allowances = statements.map(statement => {
+      if (statement.maxRowsRead !== undefined) return statement.maxRowsRead;
+      if (/^INSERT\s+INTO\s+\w+\s*(?:\([^;]+?\)\s*)?VALUES\s*\(/i.test(statement.sql.trim()) &&
+          !/\bSELECT\b/i.test(statement.sql)) return 256;
+      return defaultReadRows;
+    });
+    const finish = readBudget?.book(allowances.reduce((sum, allowance) => sum + allowance, 0));
+    const requests = statements.map(({ sql, params }) => ({ sql, params }));
+    const { value } = await providerJson(send, url, token, requests.length === 1 ? requests[0] : { batch: requests }, "D1");
     assert.ok(value.success === true && value.result?.length === statements.length &&
       value.result.every(row => row.success === true && Array.isArray(row.results) &&
         Number.isSafeInteger(row.meta?.rows_written) && (writing || row.meta.rows_written === 0)),
     "D1 did not return complete metered results");
+    if (finish) {
+      const reads = value.result.map(row => row.meta.rows_read);
+      finish(reads.every((rows, index) => Number.isSafeInteger(rows) && rows >= 0 && rows <= allowances[index])
+        ? reads.reduce((sum, rows) => sum + rows, 0) : undefined);
+    }
     return value.result;
   }
   return {
-    prepare(sql) {
+    prepare(sql, maxRowsRead) {
+      assert.ok(maxRowsRead === undefined || Number.isSafeInteger(maxRowsRead) && maxRowsRead > 0 && maxRowsRead <= 250_000);
       return { bind(...params) {
-        const statement = { sql, params };
+        const statement = { sql, params, ...(maxRowsRead && { maxRowsRead }) };
         const all = async () => (await query([statement]))[0];
         return { statement, all, first: async () => (await all()).results[0] ?? null };
       } };
@@ -76,7 +90,7 @@ export async function readPublicationQuota({ accountId, analyticsToken, billingT
   assert.ok(plan === "free" && !analytics.value.errors?.length && Number.isSafeInteger(usage?.rowsWritten) &&
     Number.isSafeInteger(usage.rowsRead) && usage.rowsRead >= 0 && usage.rowsRead < 4_000_000,
   "Complete Workers Free quota readback is unavailable");
-  return { observedAt: analytics.date, scope: "account", plan, utcDay, rowsWritten: usage.rowsWritten };
+  return { observedAt: analytics.date, scope: "account", plan, utcDay, rowsWritten: usage.rowsWritten, rowsRead: usage.rowsRead };
 }
 
 export function publicationSourceAddress(value, projectRef, sessionPoolerHost) {
@@ -113,6 +127,14 @@ export async function readPublicationSourceControls(sql) {
         row.roles?.join(",") === "anon,authenticated") && capture?.enabled === 0;
     return { restricted, sha256: migrationDigest({ triggers, policies, capture }) };
   });
+}
+
+export async function openPublicationSource(config, env) {
+  const address = publicationSourceAddress(env.CATALOGUE_PUBLISHER_SOURCE_URL, config.sourceProjectRef, config.sourceSessionPoolerHost);
+  const ca = env.CATALOGUE_PUBLISHER_SOURCE_CA;
+  const { default: postgres } = await import("postgres");
+  return postgres(address, { max: 1, connect_timeout: 4, idle_timeout: 2, prepare: false,
+    ssl: { rejectUnauthorized: true, ...(ca && { ca }) }, connection: { application_name: "verdict-hosted-publication-proof" } });
 }
 
 export async function verifyPublicationSource(candidate, sql, visibility, clock = Date.now) {
@@ -339,7 +361,7 @@ async function checkChangedDocument(response, release, expected, runtime = false
   return assets.length > 0 && assets.length <= 96 ? assets : null;
 }
 
-export function publicationCanaries(config, routing, canaries, send = fetch) {
+export function publicationCanaries(config, routing, canaries, send = fetch, { maxChangedDocuments = 3 } = {}) {
   const origins = { canonical: canonicalOrigin, edge: config.workerOrigin, direct: routing.origin };
   for (const [name, value] of Object.entries(origins)) {
     const origin = new URL(value);
@@ -355,7 +377,7 @@ export function publicationCanaries(config, routing, canaries, send = fetch) {
   assert.ok(Array.isArray(visible) && visible.length >= 2 && visible.length <= 6 && visible.every(path => scoped.test(path)) &&
     visible.some(path => path.startsWith("/game/")) && visible.some(path => path.startsWith("/developers/")) &&
     Array.isArray(denied) && denied.length > 0 && denied.length <= 25 && denied.every(path => scoped.test(path)) &&
-    denied.every(path => !visible.includes(path)) && changed.length <= 3 && changed.every(([path, digest]) =>
+    denied.every(path => !visible.includes(path)) && changed.length <= maxChangedDocuments && changed.every(([path, digest]) =>
       scoped.test(path) && visible.includes(path) && /^[a-f0-9]{64}$/.test(digest)), "Incomplete private publication canaries");
   async function read(host, path, method = "HEAD") {
     return send(origins[host] + path, { method, redirect: "manual", cache: "no-store",

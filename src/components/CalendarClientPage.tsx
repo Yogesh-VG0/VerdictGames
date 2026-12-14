@@ -119,7 +119,9 @@ function getCalendarContextBadge(game: CalendarGame): { label: string; color: st
     return { label: launchLabel, color: game.calendarEntryTagColor ?? "#4d4dff" };
   }
 
-  if (game.calendarEntryTag) {
+  // The provider's generic tag does not establish the lifecycle of this
+  // edition or the status of its later platform launch.
+  if (game.calendarEntryTag && !/^early[\s_-]*access$/i.test(game.calendarEntryTag.trim())) {
     return {
       label: formatCalendarTagLabel(game.calendarEntryTag),
       color: game.calendarEntryTagColor ?? null,
@@ -154,14 +156,15 @@ function getCalendarExternalLabel(game: CalendarGame): string {
 }
 
 function getCalendarStatus(game: CalendarGame, today: string): { label: string; className: string } {
-  if (game.releaseStatus === "early-access" && !game.calendarOriginalReleaseDate) {
-    return { label: "Early Access", className: "text-accent bg-accent/10" };
-  }
   if (!game.releaseDate) {
     return { label: "TBA", className: "text-tertiary bg-surface-2" };
   }
 
   const entryDay = game.releaseDate.slice(0, 10);
+  const originalDay = game.calendarOriginalReleaseDate?.slice(0, 10);
+  if (game.releaseStatus === "early-access" && (!originalDay || originalDay === entryDay)) {
+    return { label: entryDay > today ? "Early Access launch" : "Early Access", className: "text-accent bg-accent/10" };
+  }
   if (entryDay > today) {
     return { label: "Coming Soon", className: "text-accent bg-accent/10" };
   }
@@ -388,10 +391,12 @@ export default function CalendarClientPage({ initialMonth, initialMonthData, tod
           })}
         </div>
 
-        <div className="flex gap-1.5 mt-3 overflow-x-auto scrollbar-hide">
+        <div role="group" aria-label="Filter calendar by platform" className="flex gap-1.5 mt-3 overflow-x-auto scrollbar-hide">
           {PLATFORM_FILTER_OPTIONS.map((platformOption) => (
             <button
               key={platformOption.value}
+              type="button"
+              aria-pressed={platformOption.value === selectedPlatform}
               onClick={() => setSelectedPlatform(platformOption.value)}
               className={`shrink-0 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium transition-all ${
                 platformOption.value === selectedPlatform
@@ -444,7 +449,7 @@ export default function CalendarClientPage({ initialMonth, initialMonthData, tod
                       aria-controls={`calendar-day-${date}`}
                       className="w-full flex items-center gap-3 px-4 py-3 hover:bg-surface-2 transition-colors text-left"
                     >
-                      <div className={`w-2 h-2 rounded-full shrink-0 ${isToday ? "bg-accent animate-pulse" : "bg-tertiary"}`} />
+                      <div className={`w-2 h-2 rounded-full shrink-0 ${isToday ? "bg-accent" : "bg-tertiary"}`} />
                       <h3 className="text-sm font-bold text-foreground flex-1">
                         {formatted}
                         {isToday && <span className="ml-2 text-[10px] text-accent font-medium uppercase">Today</span>}
@@ -507,9 +512,8 @@ export default function CalendarClientPage({ initialMonth, initialMonthData, tod
                                       <div className="flex items-center gap-2 flex-wrap">
                                         {contextBadge && (
                                           <span
-                                            className="text-[10px] font-medium px-2 py-1 rounded-lg border bg-surface-2"
+                                            className="text-[10px] font-medium px-2 py-1 rounded-lg border bg-surface-2 text-secondary"
                                             style={{
-                                              color: contextBadge.color ?? undefined,
                                               borderColor: contextBadge.color ?? undefined,
                                             }}
                                           >
@@ -535,7 +539,8 @@ export default function CalendarClientPage({ initialMonth, initialMonthData, tod
                                   </div>
 
                                   <div className="shrink-0 text-right">
-                                    {game.score > 0 && !(game.releaseDate && game.releaseDate.slice(0, 10) > today) ? (
+                                    {game.score > 0 && !game.isProvisional && game.verdictLabel !== "COMING SOON" &&
+                                      !(game.releaseDate && game.releaseDate.slice(0, 10) > today) ? (
                                       <div className="text-center">
                                         <p className={`text-lg font-bold tabular-nums ${
                                           game.score >= 80 ? "text-score-great" :
@@ -546,11 +551,11 @@ export default function CalendarClientPage({ initialMonth, initialMonthData, tod
                                         </p>
                                         <p className="text-[8px] text-tertiary uppercase">Verdict</p>
                                       </div>
-                                    ) : (
+                                    ) : status.label ? (
                                       <span className={`text-[10px] font-medium px-2 py-1 rounded-lg ${status.className}`}>
                                         {status.label}
                                       </span>
-                                    )}
+                                    ) : null}
                                   </div>
                                 </>
                               );

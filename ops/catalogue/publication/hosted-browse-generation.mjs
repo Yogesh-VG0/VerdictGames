@@ -55,12 +55,12 @@ async function readCatalogue(db, denied, deadline, clock, useProviderRatings) {
   let seen = 0;
   while (seen < size) {
     assert.ok(clock() < deadline, 'Browse generation source read expired');
-    const { results } = await db.prepare('SELECT id,slug,detail FROM game WHERE id>? ORDER BY id LIMIT ?').bind(last, sourcePageSize).all();
+    const { results } = await db.prepare('SELECT id,slug,detail FROM game WHERE id>? ORDER BY id LIMIT ?', sourcePageSize + 4).bind(last, sourcePageSize).all();
     assert.ok(results.length && results.length <= Math.min(sourcePageSize, size - seen), 'Browse source inventory changed');
     const ratingsById = new Map();
     if (useProviderRatings) {
       const sample = await db.prepare(`SELECT game_id,provider,provider_id,observed_at,fields FROM catalogue_provider_evidence
-        WHERE game_id>=? AND game_id<=? ORDER BY game_id,provider`).bind(results[0].id, results.at(-1).id).all();
+        WHERE game_id>=? AND game_id<=? ORDER BY game_id,provider LIMIT ?`, results.length * 2 + 8).bind(results[0].id, results.at(-1).id, results.length * 2 + 1).all();
       assert.ok(sample.results.length <= results.length * 2, 'Provider evidence is outside its scoped cohort');
       for (const row of sample.results) {
         if (!ratingsById.has(row.game_id)) ratingsById.set(row.game_id, []);

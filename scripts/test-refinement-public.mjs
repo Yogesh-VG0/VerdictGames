@@ -74,11 +74,11 @@ try {
   evidence.interactions.push('Explore genre/sort URLs survive refresh and browser back');
   await page.goto(`${base}/lists`);
   const heading=page.locator('[data-slot="gradient-text"] > span').first();
-  const toggle=page.getByRole('button',{name:'Pause animated headings',exact:true});
-  await toggle.click();await heading.scrollIntoViewIfNeeded();
-  const position=await heading.evaluate(el=>el.style.backgroundPositionX);await page.waitForTimeout(350);
-  assert.equal(await heading.evaluate(el=>el.style.backgroundPositionX),position);
-  await page.reload();assert.equal(await page.getByRole('button',{name:'Resume animated headings',exact:true}).getAttribute('aria-pressed'),'true');
-  evidence.interactions.push('Heading pause persists across navigation and refresh');
+  await heading.scrollIntoViewIfNeeded();
+  assert.equal(await heading.evaluate(el=>el.getAnimations().length),0);
+  assert.notEqual(await heading.evaluate(el=>getComputedStyle(el).backgroundImage),'none');
+  await page.reload();
+  assert.equal(await heading.evaluate(el=>el.getAnimations().length),0);
+  evidence.interactions.push('Gradient headings stay static across navigation and refresh');
   await context.close();
 } finally { await browser.close();writeFileSync(`${output}/results.json`,JSON.stringify(evidence,null,2)); }

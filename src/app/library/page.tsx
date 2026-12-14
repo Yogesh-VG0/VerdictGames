@@ -2,7 +2,7 @@
 
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { motion, AnimatePresence } from "framer-motion";
-import { useState, useEffect, Suspense } from "react";
+import { useState, useEffect, useMemo, Suspense } from "react";
 import { useSearchParams } from "next/navigation";
 import { getLibrary, getLibraryStats, updateLibraryGame, removeFromLibrary } from "@/lib/api";
 import { useAuth } from "@/hooks/useAuth";
@@ -11,9 +11,9 @@ import GameCard from "@/components/GameCard";
 import FadeInSection from "@/components/FadeInSection";
 import SectionHeader from "@/components/SectionHeader";
 import { cn } from "@/lib/utils";
-import type { LibraryStatus } from "@/lib/types";
+import type { LibraryStatus, UserGame } from "@/lib/types";
 import {
-  BookOpen, Gamepad2, CheckCircle2, Star, Pause, XCircle,
+  BookOpen, Download, Gamepad2, CheckCircle2, Star, Pause, XCircle,
 } from "lucide-react";
 import type { ReactNode } from "react";
 
@@ -26,20 +26,45 @@ const STATUS_TABS: { key: string; label: string; icon: ReactNode }[] = [
   { key: "dropped", label: "Dropped", icon: <XCircle className="w-3.5 h-3.5" /> },
 ];
 
+function downloadLibraryView(items: UserGame[], status: string) {
+  const games = items.map(item => ({
+    slug: item.game?.slug,
+    title: item.game?.title,
+    gameId: item.gameId,
+    status: item.status,
+    rating: item.personalRating,
+    hoursPlayed: item.hoursPlayed,
+    notes: item.notes,
+    startedAt: item.startedAt,
+    completedAt: item.completedAt,
+    addedAt: item.createdAt,
+  }));
+  const body = JSON.stringify({
+    version: 1, exportedAt: new Date().toISOString(), view: status, games,
+  }, null, 2);
+  const url = URL.createObjectURL(new Blob([body + "\n"], { type: "application/json" }));
+  const anchor = document.createElement("a");
+  anchor.href = url;
+  anchor.download = `verdict-games-library-${status}.json`;
+  document.body.append(anchor);
+  anchor.click();
+  anchor.remove();
+  window.setTimeout(() => URL.revokeObjectURL(url), 1_000);
+}
+
 function LibraryContent() {
   const { user, hasSession, loading: authLoading } = useAuth();
   const searchParams = useSearchParams();
   const [authOpen, setAuthOpen] = useState(false);
   const [activeTab, setActiveTab] = useState("all");
+  const [titleFilter, setTitleFilter] = useState<{ owner: string; value: string }>();
   const queryClient = useQueryClient();
 
   // Read status from URL params (e.g. /library?status=wishlist from toast link)
   useEffect(() => {
-    const urlStatus = searchParams.get("status");
-    if (urlStatus && STATUS_TABS.some(t => t.key === urlStatus)) {
-      // eslint-disable-next-line react-hooks/set-state-in-effect
-      setActiveTab(urlStatus);
-    }
+    const urlStatus = searchParams.get("status") ?? "all";
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    setActiveTab(STATUS_TABS.some(t => t.key === urlStatus) ? urlStatus : "all");
   }, [searchParams]);
 
   const library = useQuery({
@@ -53,6 +78,18 @@ function LibraryContent() {
     queryFn: getLibraryStats,
     enabled: !!user,
   });
+  const titleValue = titleFilter?.owner === user?.id ? titleFilter?.value ?? "" : "";
+  const titleQuery = titleValue.trim().toLocaleLowerCase();
+  const shownItems = useMemo(() => library.isSuccess
+    ? library.data.filter(item => !titleQuery || item.game?.title.toLocaleLowerCase().includes(titleQuery))
+    : [], [library.data, library.isSuccess, titleQuery]);
+  const changeTab = (status: string) => {
+    setActiveTab(status);
+    const current = new URL(window.location.href);
+    if (status === "all") current.searchParams.delete("status");
+    else current.searchParams.set("status", status);
+    window.history.replaceState(null, "", current);
+  };
 
   const removeMutation = useMutation({
     mutationFn: (gameId: string) => removeFromLibrary(gameId),
@@ -133,22 +170,45 @@ function LibraryContent() {
       </FadeInSection>
 
       {/* Status tabs */}
-      <div className="flex gap-1 overflow-x-auto pb-2 scrollbar-hide">
-        {STATUS_TABS.map((tab) => (
-          <button
-            key={tab.key}
-            onClick={() => setActiveTab(tab.key)}
-            className={cn(
-              "flex items-center gap-1.5 px-4 py-2 rounded-xl text-sm font-medium whitespace-nowrap transition-all",
-              activeTab === tab.key
-                ? "bg-action text-action-foreground"
-                : "bg-surface-2 text-secondary hover:text-foreground hover:bg-elevated border border-border"
-            )}
-          >
-            <span>{tab.icon}</span>
-            <span>{tab.label}</span>
-          </button>
-        ))}
+      <div className="flex flex-col gap-2 sm:flex-row sm:items-start sm:justify-between">
+        <div role="group" aria-label="Filter library by status" className="flex min-w-0 gap-1 overflow-x-auto pb-2 scrollbar-hide">
+          {STATUS_TABS.map((tab) => (
+            <button
+              key={tab.key}
+              type="button"
+              aria-pressed={activeTab === tab.key}
+              onClick={() => changeTab(tab.key)}
+              className={cn(
+                "flex items-center gap-1.5 px-4 py-2 rounded-xl text-sm font-medium whitespace-nowrap transition-all",
+                activeTab === tab.key
+                  ? "bg-action text-action-foreground"
+                  : "bg-surface-2 text-secondary hover:text-foreground hover:bg-elevated border border-border"
+              )}
+            >
+              <span aria-hidden="true">{tab.icon}</span>
+              <span>{tab.label}</span>
+            </button>
+          ))}
+        </div>
+      </div>
+
+      <div className="flex flex-wrap items-end gap-3">
+        <div className="w-full sm:w-64 space-y-2">
+          <label htmlFor="library-title" className="block text-sm font-medium text-secondary">Find a game in your library</label>
+          <input id="library-title" type="search" maxLength={120} value={titleValue}
+            onChange={event => setTitleFilter({ owner: user.id, value: event.target.value })}
+            className="min-h-10 w-full rounded-lg border border-control-border bg-surface px-3 text-sm text-foreground" />
+        </div>
+        {shownItems.length > 0 && (
+          <div>
+            <button type="button" onClick={() => downloadLibraryView(shownItems, activeTab)} aria-describedby="library-export-scope"
+              className="inline-flex min-h-10 w-fit items-center gap-2 rounded-xl border border-control-border px-3 text-sm font-medium text-secondary hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent">
+              <Download size={16} aria-hidden="true" />
+              Export shown games
+            </button>
+            <p id="library-export-scope" className="mt-1 text-xs text-secondary">Private JSON with personal ratings, playtime and notes for the games shown.</p>
+          </div>
+        )}
       </div>
 
       {/* Library grid */}
@@ -171,9 +231,9 @@ function LibraryContent() {
               <p className="text-secondary font-medium">Your library could not be loaded.</p>
               <button type="button" onClick={() => void library.refetch()} className="rounded-xl bg-action text-action-foreground px-5 py-2.5">Try again</button>
             </div>
-          ) : library.data && library.data.length > 0 ? (
+          ) : shownItems.length > 0 ? (
             <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-4">
-              {library.data.map((item, index) => (
+              {shownItems.map((item, index) => (
                 <div key={item.id} className="flex min-w-0 flex-col gap-2">
                   {item.game && <GameCard game={item.game} priority={index < 4} />}
 
@@ -210,6 +270,8 @@ function LibraryContent() {
                 </div>
               ))}
             </div>
+          ) : titleQuery && library.data?.length ? (
+            <p role="status" className="text-center py-10 text-secondary">No games match this title.</p>
           ) : (
             <div className="text-center py-16 space-y-3">
               <Gamepad2 className="w-10 h-10 text-accent mx-auto" />

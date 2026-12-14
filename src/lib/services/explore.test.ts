@@ -82,6 +82,24 @@ describe('Explore catalogue regressions', () => {
     expect(first.items[0]).toMatchObject({ slug: 'canonical-one', image: 'https://images.igdb.com/igdb/image/upload/t_cover_big/co123.jpg' });
     expect((await loadExplore('best-of-year', 2, 1)).items[0].slug).toBe('game-2');
   });
+  it('keeps independently confirmed recent Calendar dates without returning old provider guesses to Explore', async () => {
+    vi.stubEnv('TWITCH_CLIENT_ID', 'fixture');
+    vi.stubEnv('TWITCH_CLIENT_SECRET', 'fixture');
+    const released = '2020-12-07';
+    const games = ['Confirmed Earlier Release', 'Unconfirmed Earlier Release'].map((name, index) => ({
+      id: index + 1, slug: index ? 'unconfirmed-earlier' : 'confirmed-earlier', name, released, tba: false,
+      rating: 0, ratings_count: 0, tags: [], genres: [], platforms: [], added: 1,
+    }));
+    state.upcoming.mockResolvedValue({ count: games.length, results: games });
+    state.dates.mockResolvedValue([{ name: games[0].name, release_dates: [{
+      date: Date.parse(released) / 1000, date_format: { format: 'YYYYMMDD' }, status: { name: 'Full Release' },
+    }] }]);
+    expect((await loadExplore('best-of-year', 1, 20, 2020, 'action', 'default', '', undefined,
+      { calendar: true, snapshotOnly: true, releaseMonth: '2020-12' })).items).toMatchObject([
+      { name: games[0].name, releaseTiming: { precision: 'day', value: released } },
+    ]);
+    expect((await loadExplore('best-of-year')).items).toEqual([]);
+  });
   it('uses the reviewed portrait for the exact upcoming edition and retains its landscape art without a provider lookup', async () => {
     state.upcoming.mockResolvedValue({ count: 1, results: [{ id: 973389, slug: 'exodus-archetype-entertainment', name: 'Exodus (Archetype Entertainment)', released: '2099-04-07', tba:false, rating:0, ratings_count:0, background_image: 'https://media.rawg.io/media/screenshots/c78/example.jpg', tags: [], genres: [], platforms: [], added: 23, added_by_status: { toplay: 12 } }] });
     const result = await loadExplore('best-of-year');

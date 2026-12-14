@@ -32,20 +32,23 @@ export function unrecoveredPublicationClaim(available) {
 export function transitionJournal(db, hold, clock) {
   const stmt = (sql, ...args) => db.prepare(sql).bind(...args);
   const iso = () => new Date(clock()).toISOString();
-  const events = name => `EXISTS (SELECT 1 FROM ${eventTable} e
+  const events = (name, withProof = false) => `EXISTS (SELECT 1 FROM ${eventTable} e
     WHERE e.predecessor=h.predecessor AND e.claim_utc=h.claim_utc AND e.target=h.target
-      AND e.candidate_sha256=h.candidate_sha256 AND e.event='${name}')`;
+      AND e.candidate_sha256=h.candidate_sha256 AND e.event='${name}'${withProof ? ' AND e.proof IS NOT NULL' : ''})`;
   async function read(previous) {
     return stmt(`SELECT h.*, ${events('claimed')} AS managed,
       ${events('promotion-intent')} AS intent, ${events('rollback-intent')} AS rollback_intent,
       ${events('activation-intent')} AS activation_intent,
+      ${events('activation-intent', true)} AS activation_retried,
       ${events('recovered')} AS recovered
       FROM hosted_publication_transition h WHERE h.predecessor=?`, previous).first();
   }
   function event(previous, claimedAt, name, proof = null) {
+    const conflicting = name === 'activation-intent' ? 'rollback-intent' : name === 'rollback-intent' ? 'activation-intent' : null;
     return stmt(`INSERT INTO ${eventTable}(predecessor,claim_utc,target,candidate_sha256,event,observed_utc,proof)
       SELECT h.predecessor,h.claim_utc,h.target,h.candidate_sha256,?,?,? FROM hosted_publication_transition h
       WHERE h.predecessor=? AND h.claim_utc=? AND h.accepted_utc IS NULL AND NOT ${events('recovered')}
+        ${conflicting ? 'AND NOT ' + events(conflicting) : ''}
       ON CONFLICT(predecessor,claim_utc,event) DO NOTHING RETURNING event`, name, iso(), proof, previous, claimedAt);
   }
   async function permit(batchSha256, writes) {
@@ -77,11 +80,32 @@ export function transitionJournal(db, hold, clock) {
       assert.equal((await event(previous, budget.claimAt, operation).first())?.event, operation,
         'Exact claim changed before recording deployment intent');
     },
-    async reserveRollback(previous, claim) {
-      const key = publicationJournalWriteKey({ purpose: 'publication-interrupted-rollback', previous, claimAt: claim.claim_utc }, clock());
-      const budget = await permit(key, 1);
+    async reserveRollback(previous, claim, writes = 1) {
+      const key = publicationJournalWriteKey({ purpose: 'publication-interrupted-rollback', previous, claimAt: claim.claim_utc, writes }, clock());
+      const budget = await permit(key, writes);
       assert.ok(budget, 'Interrupted publication rollback is outside its write budget');
       return { ...budget, claimAt: claim.claim_utc };
+    },
+    async reserveWithdrawalActivation(previous, claim) {
+      const key = publicationJournalWriteKey({ purpose: 'withdrawal-interrupted-activation', previous,
+        claimAt: claim.claim_utc, candidate: claim.candidate_sha256, retry: Boolean(claim.activation_intent) }, clock());
+      const budget = await permit(key, 8);
+      assert.ok(budget, 'Interrupted withdrawal activation is outside its write budget');
+      return { ...budget, claimAt: claim.claim_utc };
+    },
+    async retryWithdrawalActivation(previous, claim, budget) {
+      assert.ok(clock() < budget.deadline, 'Withdrawal activation retry permit expired');
+      // The first intent already exists. Record one retry against that exact
+      // row before replaying the idempotent certificate compare-and-set.
+      const result = await stmt(`UPDATE ${eventTable} SET proof=?
+        WHERE predecessor=? AND claim_utc=? AND target=? AND candidate_sha256=?
+          AND event='activation-intent' AND proof IS NULL
+          AND EXISTS (SELECT 1 FROM hosted_publication_transition h
+            WHERE h.predecessor=? AND h.claim_utc=? AND h.target=? AND h.candidate_sha256=?
+              AND h.accepted_utc IS NULL AND NOT ${events('recovered')} AND NOT ${events('rollback-intent')})
+        RETURNING event`, JSON.stringify({ retriedAt: iso() }), previous, claim.claim_utc, claim.target, claim.candidate_sha256,
+      previous, claim.claim_utc, claim.target, claim.candidate_sha256).first();
+      assert.equal(result?.event, 'activation-intent', 'Withdrawal activation retry already recorded or claim changed');
     },
     async recover(previous, claim, proof, envelope) {
       const key = publicationJournalWriteKey({ purpose: 'publication-claim-recovery', previous, claimAt: claim.claim_utc,

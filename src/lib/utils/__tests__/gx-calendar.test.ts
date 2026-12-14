@@ -67,6 +67,15 @@ function createGXCalendarGame(overrides: Partial<GXCalendarGame> = {}): GXCalend
   };
 }
 
+it('groups a later platform launch on its event date instead of the original release day', () => {
+  const source = createGame({ releaseTiming: { precision: 'day', value: '2026-04-16' }, releaseStatus: 'released' });
+  const [launch] = mergeCalendarGames([source], [createGXCalendarGame({
+    releaseDate: '2026-04-29', originalReleaseDate: '2026-04-16', platforms: ['Nintendo Switch'],
+  })]);
+  expect(launch.calendarOriginalReleaseDate).toBe('2026-04-16');
+  expect(launch.releaseTiming).toEqual({ precision: 'day', value: '2026-04-29' });
+});
+
 describe("dedupeGXCalendarGames", () => {
   it("merges confusable short-title and subtitle variants into a single fuller entry", () => {
     const items = dedupeGXCalendarGames([
