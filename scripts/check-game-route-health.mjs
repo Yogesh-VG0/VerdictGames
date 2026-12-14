@@ -7,6 +7,11 @@ const propagationWindow = 6 * 60 * 1000;
 const popularWindow = 24 * 60 * 60 * 1000;
 const additionalActivityProbes = 2;
 const reviewCanary = 'age-of-empires-iii-definitive-edition';
+const activationGames = [
+  { slug: 'counter-strike-2', steamAppId: 730, id: 'b1488368-10a4-424c-b04b-02b045e9071e' },
+  { slug: 'marvel-rivals', steamAppId: 2767030, id: '05035f3c-cc92-4579-8f47-359340dcb86e' },
+  { slug: 'stardew-valley', steamAppId: 413150, id: 'a47c3af5-61d1-4416-af66-376c528f61e3' },
+];
 const rotation = [
   ['valheim', 'the-finals', '1080-snowboarding'],
   ['counter-strike-2', 'rayman-legends-retold', '10000000'],
@@ -58,7 +63,10 @@ function signedObservation(html) {
 
 function signedReviewState(html, detail) {
   const summary = detail?.steamReviewSummary;
-  if (!Number.isSafeInteger(summary?.total) || !Number.isSafeInteger(summary?.positive) ||
+  if (detail?.steamAppId !== 933110 || detail.slug !== reviewCanary ||
+      !Number.isSafeInteger(summary?.total) || !Number.isSafeInteger(summary?.positive) ||
+      !Number.isSafeInteger(summary?.negative) || summary.negative < 0 || summary.positive < 0 ||
+      summary.negative + summary.positive !== summary.total ||
       summary.appId !== detail.steamAppId || summary.scope !== 'all-languages' || summary.purchase !== 'steam') {
     return 'invalid-reference';
   }
@@ -110,7 +118,7 @@ function selectActivityProbes(items, now) {
     (_, index) => remaining[(start + index) % remaining.length])];
 }
 
-export async function checkPublicCatalogueHealth({ now = Date.now(), fetcher = fetch, browserObservation } = {}) {
+export async function checkPublicCatalogueHealth({ now = Date.now(), fetcher = fetch, browserObservation, expectedGeneration } = {}) {
   const startedAt = performance.now();
   const pages = await checkGameRouteHealth({ now, fetcher });
   const sitemap = await fetcher(`${origin}/sitemap-catalogue.xml`, {
@@ -118,7 +126,8 @@ export async function checkPublicCatalogueHealth({ now = Date.now(), fetcher = f
   });
   const generation = sitemap.headers.get('x-verdict-generation');
   const signed = sitemap.status === 200 && sitemap.headers.get('content-type')?.includes('xml') &&
-    generationHash.test(generation ?? '') && pages.every(page => page.passed && page.generation === generation);
+    generationHash.test(generation ?? '') && (expectedGeneration === undefined || generation === expectedGeneration) &&
+    pages.every(page => page.passed && page.generation === generation);
 
   const read = async path => {
     const response = await fetcher(origin + path, { redirect: 'manual', signal: AbortSignal.timeout(8_000) });
@@ -144,7 +153,18 @@ export async function checkPublicCatalogueHealth({ now = Date.now(), fetcher = f
     return '';
   };
   const sample = [];
-  for (const observed of selectActivityProbes(popular?.items, now)) {
+  const probes = selectActivityProbes(popular?.items, now);
+  if (expectedGeneration !== undefined) {
+    if (!probes.length) sample.push({ state: 'no-eligible-observation' });
+    for (const target of activationGames) {
+      const entry = probes.find(item => item?.slug === target.slug);
+      if (!entry) probes.push(target);
+      else if (entry.id !== target.id || entry.steamAppId !== target.steamAppId) {
+        sample.push({ slug: target.slug, state: 'identity-mismatch' });
+      }
+    }
+  }
+  for (const observed of probes) {
     if (!observed?.id || !gameSlug.test(observed.slug ?? '') || !Number.isSafeInteger(observed.steamAppId) ||
         observed.steamAppId <= 0) {
       sample.push({ state: 'invalid-ranked-entry' });
@@ -155,7 +175,8 @@ export async function checkPublicCatalogueHealth({ now = Date.now(), fetcher = f
     ]);
     const ssrObservation = signedObservation(activityPage);
     const checkedAt = now + performance.now() - startedAt;
-    const dynamic = detail ? activityState(observed, detail, checkedAt) : 'detail-unavailable';
+    const baseline = activationGames.includes(observed) ? { ...detail, ...observed } : observed;
+    const dynamic = detail ? activityState(baseline, detail, checkedAt) : 'detail-unavailable';
     const reference = dynamic === 'current' ? detail : observed;
     const rendered = ssrObservation && activityState(reference, { ...reference, ...ssrObservation }, checkedAt);
     let hydrated = 'not-run';
@@ -166,6 +187,14 @@ export async function checkPublicCatalogueHealth({ now = Date.now(), fetcher = f
         const actual = await browserObservation(observed.slug, generation, reference.playersUpdatedAt);
         hydrated = actual ? activityState(reference, { ...reference, ...actual },
           now + performance.now() - startedAt) : 'missing';
+        // A sample can advance during navigation. A later time alone cannot
+        // establish that the displayed count came from this game's API.
+        if (hydrated === 'current' && Date.parse(actual.playersUpdatedAt) > Date.parse(reference.playersUpdatedAt)) {
+          const latest = await read(`/api/games/${observed.slug}`);
+          if (!latest || activityState(reference, latest, now + performance.now() - startedAt) !== 'current' ||
+              Date.parse(latest.playersUpdatedAt) !== Date.parse(actual.playersUpdatedAt) ||
+              latest.currentPlayers !== actual.currentPlayers) hydrated = 'unconfirmed-observation';
+        }
       } catch {
         hydrated = 'unavailable';
       }
@@ -197,7 +226,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   const modulePath = process.env.PLAYWRIGHT_MODULE_PATH;
   const browserObservation = modulePath && ((slug, generation, observedAt) =>
     readBrowserObservation(slug, generation, observedAt, modulePath));
-  const results = await checkPublicCatalogueHealth({ browserObservation });
+  const results = await checkPublicCatalogueHealth({ browserObservation, expectedGeneration: process.env.EXPECTED_CATALOGUE_GENERATION });
   console.log(JSON.stringify(results));
   if (!catalogueHealthAccepted(results)) process.exitCode = 1;
 }
