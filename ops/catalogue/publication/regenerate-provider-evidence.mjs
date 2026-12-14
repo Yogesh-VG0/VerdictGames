@@ -29,7 +29,8 @@ export async function collectRegenerationEvidence(cohort, { env = process.env, r
   const igdbRead = ratingCoverage ? igdbRatings : igdb;
   const steamTargets = env.CATALOGUE_HOSTED_STEAM_AGGREGATES === 'true'
     ? exactTargets(cohort.filter(row => !isLegacySharedSteamListing(row.slug, Number(row.steam_app_id))), "steam_app_id", cohort.length) : [];
-  const steamTarget = steamTargets.find(row => row.needs_portrait === 1 &&
+  const steamTarget = steamTargets.find(row => row.needs_summary === 1) ??
+    steamTargets.find(row => row.needs_portrait === 1 &&
     needsProviderPortrait(row.cover_image, row.steam_app_id)) ??
     (steamTargets.length ? steamTargets[steamRotation % steamTargets.length] : null);
   const [rawgBatch, igdbBatch, steamBatch] = await Promise.allSettled([
@@ -60,7 +61,8 @@ export async function collectRegenerationEvidence(cohort, { env = process.env, r
       const appId = steamTarget.steam_app_id;
       const [aggregate, cover] = await Promise.allSettled([
         steam(appId, { languages: ['all'], limit: 1 }),
-        Object.hasOwn(steamTarget, 'cover_image') && needsProviderPortrait(steamTarget.cover_image, appId) ? portrait(appId) : null,
+        !steamTarget.needs_summary && Object.hasOwn(steamTarget, 'cover_image') &&
+          needsProviderPortrait(steamTarget.cover_image, appId) ? portrait(appId) : null,
       ]);
       const summary = aggregate.status === 'fulfilled' ? parseSteamReviewSummary(aggregate.value.query_summary) : null;
       const coverImage = cover.status === 'fulfilled' ? cover.value : null;

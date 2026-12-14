@@ -144,6 +144,32 @@ export async function refreshHostedPortrait({ db, slug, quota, hold, readFence, 
   return observedAt;
 }
 
+// The December 14 signed route checks found an absent scoped summary and two
+// legacy activity documents. A verified summary change rerenders that exact
+// document through the normal signed metadata publisher, without player data.
+const reviewedRoutes = [
+  ['7ccd3c11-2d98-482d-a313-09827119f2fc', 'age-of-empires-iii-definitive-edition', 933110],
+  ['05035f3c-cc92-4579-8f47-359340dcb86e', 'marvel-rivals', 2767030],
+  ['a47c3af5-61d1-4416-af66-376c528f61e3', 'stardew-valley', 413150],
+];
+
+export async function pendingRouteSummary(db, deny, start, slot) {
+  const since = Date.parse('2026-12-14T05:53:49Z');
+  if (start <= since) return null;
+  for (let offset = 0; offset < reviewedRoutes.length; offset++) {
+    const [id, slug, app] = reviewedRoutes[(Math.floor(slot / 2) + offset) % reviewedRoutes.length];
+    if (deny.has(id)) continue;
+    const row = await db.prepare(`SELECT id,slug,detail->>'steam_app_id' AS steam_app_id FROM game
+      WHERE id=? AND slug=? AND detail->>'steam_app_id'=? AND coalesce(detail->>'is_adult',0)=0
+      AND coalesce(detail->'steam_review_summary'->>'observedAt',0)<?
+      AND NOT EXISTS (SELECT 1 FROM catalogue_provider_evidence WHERE game_id=? AND provider='steam'
+        AND provider_id=? AND observed_at>? AND fields->>'steam_review_summary' IS NOT NULL)`, 16)
+      .bind(id, slug, app, since, id, app, start - 24 * hour).first();
+    if (row) return row;
+  }
+  return null;
+}
+
 export async function refreshHostedProviders({ db, quota, hold, readFence, env, apply, clock = Date.now,
   collect = collectRegenerationEvidence, ratingCoverage = false, slotTime }) {
   const start = clock();
@@ -208,7 +234,8 @@ export async function refreshHostedProviders({ db, quota, hold, readFence, env, 
       ...inventory.filter(row => !reserved.has(row.id))];
   }
   if (provisioned && env.CATALOGUE_HOSTED_METADATA_UPDATES === 'true' && env.CATALOGUE_HOSTED_STEAM_AGGREGATES === 'true' && slot % 2 === 0) {
-    const portrait = (await db.prepare(`SELECT ${sourceFields},1 AS needs_portrait FROM game
+    const summary = await pendingRouteSummary(db, deny, start, slot);
+    const portrait = !summary && (await db.prepare(`SELECT ${sourceFields},1 AS needs_portrait FROM game
       WHERE detail->>'steam_app_id' IS NOT NULL AND coalesce(detail->>'is_featured_manual',0)=0
         AND (coalesce(detail->>'cover_image','')='' OR detail->>'cover_image' LIKE '%/header.jpg%'
           OR detail->>'cover_image' LIKE 'https://media.rawg.io/%')
@@ -216,7 +243,10 @@ export async function refreshHostedProviders({ db, quota, hold, readFence, env, 
       ORDER BY coalesce(unixepoch(detail->>'created_at'),0)>=? DESC,id>=? DESC,id LIMIT 2`)
       .bind(start - 24 * hour, Math.floor((start - 7 * 24 * hour) / 1000), pivot).all()).results
       .find(row => !deny.has(row.id));
-    if (portrait) {
+    if (summary) {
+      const existing = inventory.find(row => row.id === summary.id);
+      inventory = [{ ...existing, ...summary, needs_summary: 1 }, ...inventory.filter(row => row.id !== summary.id)];
+    } else if (portrait) {
       const existing = inventory.find(row => row.id === portrait.id);
       inventory = [{ ...portrait, ...existing, needs_portrait: 1,
         ...(existing ? {} : { rawg_id: null, igdb_id: null }) }, ...inventory.filter(row => row.id !== portrait.id)];
