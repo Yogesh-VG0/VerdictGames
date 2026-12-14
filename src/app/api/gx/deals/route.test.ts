@@ -13,7 +13,10 @@ afterEach(() => vi.restoreAllMocks());
 
 describe("deals cache freshness", () => {
   it.each([
-    [0, "s-maxage=300, stale-while-revalidate=3600"],
+    [0, "public, s-maxage=300, stale-while-revalidate=60"],
+    [3_290_000, "public, s-maxage=300, stale-while-revalidate=10"],
+    [3_590_000, "public, s-maxage=10"],
+    [-1, "no-store"],
     [3_600_000, "no-store"],
   ])("sets cache policy for a snapshot aged %d ms", async (age, policy) => {
     const now = Date.parse("2026-12-12T08:33:40Z");
