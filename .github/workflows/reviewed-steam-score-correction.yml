@@ -2,7 +2,9 @@ name: Reviewed Steam score correction
 
 on:
   schedule:
-    - cron: "7 0 * * *"
+    # The second opportunity covers a dropped dispatch only. Both check the
+    # protected intent and same-day run history under publisher concurrency.
+    - cron: "7,32 0 * * *"
   workflow_dispatch:
     inputs:
       mode:
@@ -21,6 +23,7 @@ on:
 
 permissions:
   contents: read
+  actions: read
 
 concurrency:
   group: verdictgames-catalogue-publication-publisher
@@ -51,6 +54,7 @@ jobs:
       - run: node scripts/run-reviewed-steam-score-correction.mjs
         env:
           STEAM_CORRECTION_MODE: ${{ inputs.mode || 'meter-serving' }}
+          STEAM_SCHEDULE_READ_TOKEN: ${{ github.event_name == 'schedule' && github.token || '' }}
           STEAM_CORRECTION_METERING_INTENT: ${{ github.event_name == 'schedule' && vars.CATALOGUE_STEAM_METERING_INTENT || '' }}
           STEAM_CORRECTION_METERING_EVIDENCE: ${{ (inputs.mode == 'meter-serving' || github.event_name == 'schedule') && secrets.CATALOGUE_STEAM_SERVING_METERING_EVIDENCE || '' }}
           STEAM_CORRECTION_IDS: ${{ inputs.game_ids }}
