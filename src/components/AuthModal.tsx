@@ -168,7 +168,6 @@ function AuthModalContent({ isOpen, onClose, defaultTab = "login", message }: Au
   useLayoutEffect(() => {
     if (!isOpen) return;
     previousFocusRef.current = document.activeElement as HTMLElement;
-    document.body.style.overflow = "hidden";
 
     // Set initial focus before paint. A later callback could move typing
     // from the password field back to the visible email field.
@@ -177,9 +176,16 @@ function AuthModalContent({ isOpen, onClose, defaultTab = "login", message }: Au
       const firstInput = el.querySelector<HTMLElement>('input:not([disabled])') ?? el.querySelector<HTMLElement>('button:not([disabled])');
       firstInput?.focus();
     }
+  }, [isOpen]);
 
+  // Restore after React has committed the closing dialog. Layout cleanup
+  // runs before that commit and focus can be moved back into the exiting UI.
+  useEffect(() => {
+    if (!isOpen) return;
+    const overflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
     return () => {
-      document.body.style.overflow = "";
+      document.body.style.overflow = overflow;
       previousFocusRef.current?.focus();
     };
   }, [isOpen]);
