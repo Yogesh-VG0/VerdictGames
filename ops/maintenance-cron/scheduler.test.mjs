@@ -7,6 +7,28 @@ import { dispatchScheduled } from "./worker.mjs";
 import { dispatchCredential } from "./dispatch-credential.mjs";
 import { externalOwns, isFreshSlot, isRoutinePublicationSlot, matchesSlot, parsePlan, slots, workflowCron } from "./slots.mjs";
 import { handoffSchedules, preparePlan } from "./prepare-plan.mjs";
+import { firstScheduledMeter } from "./steam-meter.mjs";
+
+test("rollover meter recovers a missing dispatch only and fails closed on ambiguous history", async () => {
+  const env = { GITHUB_RUN_ID: "52", GITHUB_RUN_NUMBER: "9", GITHUB_RUN_ATTEMPT: "1",
+    GITHUB_EVENT_NAME: "schedule", STEAM_SCHEDULE_READ_TOKEN: "test" };
+  const intent = { start: "2026-12-14T00:05:00Z", until: "2026-12-14T01:00:00Z" };
+  const run = { event: "schedule", id: 52, run_number: 9, created_at: "2026-12-14T00:32:02Z" };
+  const check = (runs, total = runs.length) => firstScheduledMeter(env, intent, async (url, options) => {
+    assert.equal(url.searchParams.get("created"), "2026-12-14");
+    assert.equal(url.searchParams.get("event"), "schedule");
+    assert.equal(options.redirect, "error");
+    return Response.json({ total_count: total, workflow_runs: runs });
+  });
+  assert.equal(await check([run]), true);
+  assert.equal(await check([run, { ...run, id: 51, run_number: 8, conclusion: "failure" }]), false);
+  assert.equal(await check([{ ...run, id: 53, run_number: 10 }, run]), true);
+  await assert.rejects(check([run], 2), /Incomplete/);
+  await assert.rejects(check([{ ...run, id: 51 }]), /Unconfirmed/);
+  await assert.rejects(check([{ ...run, created_at: intent.until }]), /Unconfirmed/);
+  await assert.rejects(firstScheduledMeter(env, intent, async () => new Response("", { status: 503 })), /unavailable/);
+  assert.equal(await firstScheduledMeter({ ...env, GITHUB_RUN_ATTEMPT: "2" }, intent, assert.fail), false);
+});
 import { expectedClaims, readClaimAudit } from "./audit-slots.mjs";
 
 const now = Date.parse("2026-11-25T06:48:00.000Z");
