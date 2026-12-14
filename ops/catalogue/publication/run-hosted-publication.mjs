@@ -1111,7 +1111,7 @@ async function run(env, allowPreparation = true, readBudget, admissionSample) {
       try {
         const checkpoint = await acceptStaticCheckpoint(control, successor.assetSha256, checkpointKey,
           candidate.plan.manifest.servingStaticCheckpointSha256, hold);
-        return { ...result, staticCheckpoint: checkpoint.outcome };
+        return { ...result, staticCheckpoint: checkpoint.outcome, acceptedGeneration: successor.generation };
       } finally { checkpointKey.fill(0); }
     }
     let recoveredMetadata = false;
@@ -1370,6 +1370,11 @@ try {
 
 function report(result) {
   console.log(JSON.stringify(result));
+  if (result.acceptedGeneration && result.staticCheckpoint === 'static-provider-checkpoint-accepted' &&
+      process.env.CATALOGUE_SERVING_ACTIVATION_PLAN && process.env.GITHUB_OUTPUT) {
+    assert.match(result.acceptedGeneration, /^[a-f0-9]{64}$/);
+    appendFileSync(process.env.GITHUB_OUTPUT, 'accepted_generation=' + result.acceptedGeneration + '\n');
+  }
   if (result.activationPlan && process.env.GITHUB_OUTPUT) {
     const plan = result.activationPlan;
     assert.match(plan ?? '', /^[a-f0-9]{64}$/, 'Missing sealed serving plan digest');
