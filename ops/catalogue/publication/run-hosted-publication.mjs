@@ -9,7 +9,7 @@ import { matchesPublicationPredecessor, openHostedPublication, publicationSignat
 import { publicationEventsAvailable, unrecoveredPublicationClaim } from "./publication-transition-journal.mjs";
 import { createRenewalStager, nextRenewalWindow, prepareRecurringRenewal, renewalOnlyAction } from "./hosted-recurring-renewal.mjs";
 import { enqueueHostedPublication } from "./prepare-hosted-publication.mjs";
-import { createPublicationWriteBudget } from "./publication-write-budget.mjs";
+import { createPublicationWriteBudget, servingWriteHeadroom } from "./publication-write-budget.mjs";
 import { migrationDigest } from "./reconcile-current-data.mjs";
 import { createScopedRenewalCloudflare, recurringRenewalLeadMs, verifyScopedRenewal } from "./renew-scoped-publication.mjs";
 import { collectSteamActivity, readSteamActivityCohort } from "./regenerate-steam-activity.mjs";
@@ -103,7 +103,7 @@ async function prunePlayerSource(config, env, replay, through, point) {
   } finally { await sql.end({ timeout: 1 }); }
 }
 
-async function run(env, allowPreparation = true, readBudget) {
+async function run(env, allowPreparation = true, readBudget, admissionSample) {
   const mode = env.CATALOGUE_PUBLISHER_MODE;
   const providerGeneration = mode === "verify-provider-generation" || mode === "publish-provider-generation";
   assert.ok(["verify", "verify-config", "verify-staged", "verify-provider-evidence", "verify-renewal-intent", "apply", "collect-players",
@@ -155,7 +155,7 @@ async function run(env, allowPreparation = true, readBudget) {
       throw error;
     }
     try {
-      const result = await run(env, allowPreparation, readBudget);
+      const result = await run(env, allowPreparation, readBudget, sample);
       return staging ? { ...result, administrativeReads: readBudget.usage() } : result;
     } finally {
       await readBudget.close();
@@ -224,10 +224,17 @@ async function run(env, allowPreparation = true, readBudget) {
               AND e.candidate_sha256=h.candidate_sha256 AND e.target=h.target)))`, 32).bind(intent.candidate).first();
       return queued?.ready === 1 ? { ...result, activationPlan: input.plan } : result;
     }
+    const protectedWrites = automatic ? 25_000 : 10_000;
     if (mode === 'stage-serving-catalogue') {
       phase = 'serving stage completion lookup';
       const complete = await readServingCatalogueCompletion(catalogue, input.stage, input.plan);
       if (complete) return markServingActivation({ outcome: 'serving-stage-already-sealed', receipt: complete });
+      if (automatic) {
+        phase = 'serving stage write admission';
+        const capacity = await servingWriteHeadroom(control, admissionSample, protectedWrites);
+        // Even the smallest nonempty batch needs a row, checkpoint and hold.
+        if (!capacity || capacity.available < 3) return { outcome: 'serving-stage-write-deferred', capacity, spent: 0 };
+      }
     }
     phase = 'serving stage frozen projection readback';
     const row = await catalogue.prepare('SELECT receipt FROM full_catalogue_stage_receipt WHERE stage=?').bind(input.stage).first();
@@ -245,7 +252,6 @@ async function run(env, allowPreparation = true, readBudget) {
     if (mode === 'verify-serving-plan') return { outcome: 'serving-plan-verified', plan: input.plan,
       batches: plan.batches.length, counts: plan.counts,
       sealed: await readServingCatalogueCompletion(catalogue, input.stage, input.plan) };
-    const protectedWrites = automatic ? 25_000 : 10_000;
     let usage;
     const hold = createPublicationWriteBudget(control, async () => {
       if (!usage || Date.now() - Date.parse(usage.observedAt) >= 45_000) {

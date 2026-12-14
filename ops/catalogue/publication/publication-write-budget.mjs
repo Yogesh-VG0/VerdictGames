@@ -26,6 +26,27 @@ const reserve = `INSERT INTO publication_write_hold (utc_day,batch_sha256,held_r
   ON CONFLICT(utc_day,batch_sha256) DO NOTHING
   RETURNING held_rows`;
 
+function writeWindow(usage, now) {
+  const utcDay = new Date(now).toISOString().slice(0, 10);
+  const midnight = Date.parse(utcDay + "T00:00:00.000Z") + 86_400_000;
+  const measured = Date.parse(usage?.observedAt);
+  if (usage?.scope !== "account" || usage?.plan !== "free" || usage?.utcDay !== utcDay || !Number.isFinite(measured) ||
+      new Date(measured).toISOString().slice(0, 10) !== utcDay || measured > now || now - measured >= maxAgeMs ||
+      now >= midnight - maxAgeMs || !Number.isSafeInteger(usage?.rowsWritten) || usage.rowsWritten < 0) return null;
+  return { utcDay, midnight };
+}
+
+// A negative preflight can skip expensive reads. Only an atomic hold permits writes.
+export async function servingWriteHeadroom(db, usage, protectedWrites, now = Date.now()) {
+  if (!Number.isSafeInteger(protectedWrites) || protectedWrites < 0 || protectedWrites >= publicationDailyWriteCap ||
+      !writeWindow(usage, now)) return null;
+  const row = await db.prepare(publicationHeldRows, publicationWriteHoldReadLimit).bind(usage.utcDay).first();
+  if (!Number.isSafeInteger(row?.n) || row.n < 0) return null;
+  const balance = publicationDailyWriteCap - protectedWrites - usage.rowsWritten - row.n;
+  return { utcDay: usage.utcDay, observedAt: usage.observedAt, cap: publicationDailyWriteCap,
+    accountWrites: usage.rowsWritten, heldRows: row.n, protectedWrites, balance, available: Math.max(0, balance) };
+}
+
 export function createPublicationWriteBudget(db, readAccountUsage, { protectedWrites = 0, settleMeasured = false, clock = Date.now } = {}) {
   if (!Number.isSafeInteger(protectedWrites) || protectedWrites < 0 || protectedWrites >= publicationDailyWriteCap) {
     throw new RangeError("Invalid protected catalogue write reserve");
@@ -36,12 +57,9 @@ export function createPublicationWriteBudget(db, readAccountUsage, { protectedWr
     }
     const usage = await readAccountUsage();
     const now = clock();
-    const utcDay = new Date(now).toISOString().slice(0, 10);
-    const midnight = Date.parse(utcDay + "T00:00:00.000Z") + 86_400_000;
-    const measured = Date.parse(usage?.observedAt);
-    if (usage?.scope !== "account" || usage?.plan !== "free" || usage?.utcDay !== utcDay || !Number.isFinite(measured) ||
-        new Date(measured).toISOString().slice(0, 10) !== utcDay || measured > now || now - measured >= maxAgeMs ||
-        now >= midnight - maxAgeMs || !Number.isSafeInteger(usage?.rowsWritten) || usage.rowsWritten < 0) return null;
+    const window = writeWindow(usage, now);
+    if (!window) return null;
+    const { utcDay, midnight } = window;
 
     // The budget table uses its primary B-tree and no secondary write indexes.
     const held = writes + 1;
