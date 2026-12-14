@@ -88,10 +88,33 @@ try {
     } else await route.continue();
   });
   for (const [index, identity] of users.entries()) {
+    // Simulate immediate focus by an autofill client before the first frame.
+    // Exercise focus with harmless text before supplying either fixture field.
+    if (index === 0) await page.evaluate(() => {
+      const observer = new MutationObserver(() => {
+        const password = document.querySelector('[role="dialog"] input[type="password"]');
+        if (!password) return;
+        observer.disconnect();
+        password.focus();
+      });
+      observer.observe(document.body, { childList: true, subtree: true });
+    });
     await page.getByRole('button', { name: 'Sign In to Get Started' }).click();
     const dialog = page.getByRole('dialog');
-    await dialog.getByLabel('Email', { exact: true }).fill(identity.email);
-    await dialog.getByLabel('Password', { exact: true }).fill(identity.password);
+    const emailInput = dialog.getByLabel('Email', { exact: true });
+    const passwordInput = dialog.getByLabel('Password', { exact: true });
+    await passwordInput.waitFor();
+    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+    if (index === 0) {
+      assert.ok(await passwordInput.evaluate(el => el === document.activeElement), 'Dialog stole password focus');
+      await page.keyboard.insertText('focus-probe');
+      assert.equal(await passwordInput.inputValue(), 'focus-probe');
+      assert.equal(await emailInput.inputValue(), '');
+    } else {
+      assert.ok(await emailInput.evaluate(el => el === document.activeElement), 'Login should focus email by default');
+    }
+    await emailInput.fill(identity.email);
+    await passwordInput.fill(identity.password);
     const form = dialog.locator('form');
     assert.ok(await form.evaluate((element, expected) =>
       element.checkValidity() && element.querySelector('input[type="email"]')?.value === expected.email &&

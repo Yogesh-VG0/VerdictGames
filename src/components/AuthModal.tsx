@@ -8,7 +8,7 @@
 
 "use client";
 
-import { Suspense, useState, useRef, useEffect, useCallback, useMemo } from "react";
+import { Suspense, useState, useRef, useEffect, useLayoutEffect, useCallback, useMemo } from "react";
 import { usePathname, useSearchParams, useRouter } from "next/navigation";
 import Link from 'next/link';
 import { motion, AnimatePresence, useReducedMotion } from "framer-motion";
@@ -165,22 +165,20 @@ function AuthModalContent({ isOpen, onClose, defaultTab = "login", message }: Au
   }, [defaultTab, isOpen]);
 
   // Focus trap + body scroll lock
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!isOpen) return;
     previousFocusRef.current = document.activeElement as HTMLElement;
     document.body.style.overflow = "hidden";
 
-    // Focus on the next frame, independent of the motion preference/duration.
-    const timer = requestAnimationFrame(() => {
-      const el = modalRef.current;
-      if (el) {
-        const firstInput = el.querySelector<HTMLElement>('input:not([disabled])') ?? el.querySelector<HTMLElement>('button:not([disabled])');
-        firstInput?.focus();
-      }
-    });
+    // Set initial focus before paint. A later callback could move typing
+    // from the password field back to the visible email field.
+    const el = modalRef.current;
+    if (el && !el.contains(document.activeElement)) {
+      const firstInput = el.querySelector<HTMLElement>('input:not([disabled])') ?? el.querySelector<HTMLElement>('button:not([disabled])');
+      firstInput?.focus();
+    }
 
     return () => {
-      cancelAnimationFrame(timer);
       document.body.style.overflow = "";
       previousFocusRef.current?.focus();
     };
