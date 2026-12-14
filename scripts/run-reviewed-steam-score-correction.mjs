@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { firstScheduledMeter } from '../ops/maintenance-cron/steam-meter.mjs';
 import { accountReadStop, D1ReadBudgetError, openAdministrativeReadBudget, steamActivationReadLimit,
   steamServingPreflightReadLimit } from '../ops/catalogue/publication/administrative-read-budget.mjs';
 import { createHash, timingSafeEqual } from 'node:crypto';
@@ -283,6 +284,10 @@ export function readSteamMeteringIntent(env, now = Date.now()) {
 async function meterSteamServing(env) {
   const intent = readSteamMeteringIntent(env);
   if (!intent) return { outcome: 'steam-metering-outside-window' };
+  if (env.GITHUB_EVENT_NAME === 'schedule') {
+    if (!await firstScheduledMeter(env, intent)) return { outcome: 'steam-metering-earlier-run' };
+    if (!readSteamMeteringIntent(env)) return { outcome: 'steam-metering-outside-window' };
+  }
   const { ids } = readReviewedSteamRequest({ ...env, STEAM_CORRECTION_MODE: 'plan', STEAM_CORRECTION_IDS: intent.gameIds });
   const config = readConfig(env.CATALOGUE_PUBLISHER_CONFIG);
   const { accountId, visibilityDatabaseId, catalogueDatabaseId } = config;

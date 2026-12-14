@@ -225,9 +225,11 @@ async function run(env, allowPreparation = true, readBudget) {
       return queued?.ready === 1 ? { ...result, activationPlan: input.plan } : result;
     }
     if (mode === 'stage-serving-catalogue') {
+      phase = 'serving stage completion lookup';
       const complete = await readServingCatalogueCompletion(catalogue, input.stage, input.plan);
       if (complete) return markServingActivation({ outcome: 'serving-stage-already-sealed', receipt: complete });
     }
+    phase = 'serving stage frozen projection readback';
     const row = await catalogue.prepare('SELECT receipt FROM full_catalogue_stage_receipt WHERE stage=?').bind(input.stage).first();
     assert.ok(row?.receipt, 'The authoritative stage has no hosted receipt');
     const receipt = JSON.parse(row.receipt);
@@ -252,10 +254,12 @@ async function run(env, allowPreparation = true, readBudget) {
       return usage;
     }, { protectedWrites, settleMeasured: true });
     const fullBudget = readBudget.allowance === 325_000;
+    phase = 'serving stage installation check';
     const installed = await installServingCatalogueStage(catalogue, plan, hold, Date.now, { allowInstall: fullBudget });
     if (installed.outcome === 'serving-install-awaits-full-read-budget') return installed;
     if (installed.outcome === 'quota-deferred') return installed;
     // The first hosted run measures one real batch before raising the slot limit.
+    phase = 'serving stage first checkpoint pass';
     const remainingReads = () => readBudget.remaining();
     let result = await runServingCatalogueStaging(catalogue, plan, hold, { limit: installed.outcome === 'installed' ? 1 : input.limit,
       deadline, remainingReads, verify: fullBudget });
@@ -263,12 +267,14 @@ async function run(env, allowPreparation = true, readBudget) {
     // runner checks the remaining read budget and books each write separately.
     if (automatic && isFreshSlot(slot) && installed.outcome !== 'installed' &&
         result.outcome === 'checkpointed' && result.spent > 0 && remainingReads() >= servingPassReadLimit(plan)) {
+      phase = 'serving stage second checkpoint pass';
       const next = await runServingCatalogueStaging(catalogue, plan, hold, { limit: input.limit,
         deadline: Date.now() + 5 * 60_000, remainingReads, verify: fullBudget });
       const releasedWrites = (result.releasedWrites ?? 0) + (next.releasedWrites ?? 0);
       result = { ...next, spent: result.spent + next.spent, ...(releasedWrites && { releasedWrites }) };
     }
     if (result.outcome !== 'serving-stage-verified') return result;
+    phase = 'serving stage completion seal';
     const sealed = readBudget.remaining() >= servingCompletionReadLimit &&
       await sealServingCatalogueCompletion(catalogue, plan, result.receipt, hold);
     if (!sealed) return { ...result, outcome: 'serving-stage-awaits-receipt-budget' };
