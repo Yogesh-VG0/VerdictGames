@@ -27,6 +27,9 @@ on:
       serving_plan:
         description: Durable verified serving plan digest
         value: ${{ jobs.publish.outputs.serving_plan }}
+      accepted_generation:
+        description: Serving generation after pinned routing and durable static checkpoint acceptance
+        value: ${{ jobs.publish.outputs.accepted_generation }}
   workflow_dispatch:
     inputs:
       mode:
@@ -80,6 +83,7 @@ jobs:
     environment: catalogue-publication
     outputs:
       serving_plan: ${{ steps.publisher.outputs.serving_plan }}
+      accepted_generation: ${{ steps.publisher.outputs.accepted_generation }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
