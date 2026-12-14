@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';
 import { test } from 'node:test';
-import { applyProviderRatings, hourlyProviderShard, providerRatingEvidence, refreshHostedPortrait, refreshHostedProviders } from './hosted-provider-regeneration.mjs';
+import { collectRegenerationEvidence } from './regenerate-provider-evidence.mjs';
+import { pendingRouteSummary, applyProviderRatings, hourlyProviderShard, providerRatingEvidence, refreshHostedPortrait, refreshHostedProviders } from './hosted-provider-regeneration.mjs';
 import { publishHostedModeFacets } from './hosted-mode-facets.mjs';
 import { schema } from '../database/catalogue-d1.mjs';
 import { hourlyPlayersCron, matchesSlot } from '../../maintenance-cron/slots.mjs';
@@ -179,4 +180,40 @@ test('a targeted portrait requires one visible Steam identity and stores only pr
   insert.run('1c43ab96-9e09-494d-86d8-50376b90d906', 'another-game', JSON.stringify({ steam_app_id: 1145360 }));
   await assert.rejects(refreshHostedPortrait(input), /does not qualify/);
   assert.equal(providerReads, 1);
+});
+
+test('signed health repairs use one mapped summary, skip denied and pending evidence, and stop after publication', async t => {
+  const sqlite = new DatabaseSync(':memory:');
+  t.after(() => sqlite.close());
+  sqlite.exec("CREATE TABLE game(id TEXT PRIMARY KEY, slug TEXT, detail TEXT); CREATE TABLE catalogue_provider_evidence(game_id TEXT,provider TEXT,provider_id INTEGER,observed_at INTEGER,fields TEXT,PRIMARY KEY(game_id,provider))");
+  const db = { prepare: sql => ({ bind: (...args) => ({ first: () => sqlite.prepare(sql).get(...args) }) }) };
+  const at = Date.parse('2026-12-15T02:00:00Z');
+  const target = '7ccd3c11-2d98-482d-a313-09827119f2fc';
+  const put = (app, fields = {}) => sqlite.prepare("INSERT OR REPLACE INTO game VALUES (?,?,?)")
+    .run(target, 'age-of-empires-iii-definitive-edition', JSON.stringify({ steam_app_id: app, ...fields }));
+  const check = (denied = []) => pendingRouteSummary(db, new Set(denied), at, 0);
+  put(123);
+  assert.equal(await check(), null);
+  put(933110, { is_adult: true });
+  assert.equal(await check(), null);
+  put(933110);
+  assert.equal(await check([target]), null);
+  const row = await check();
+  assert.equal(row.id, target);
+  const calls = [];
+  const result = await collectRegenerationEvidence([{ id, steam_app_id: 730 }, { ...row, needs_summary: 1, cover_image: null }], {
+    env: { CATALOGUE_HOSTED_STEAM_AGGREGATES: 'true' }, clock: () => at,
+    steam: async (app, options) => {
+      calls.push([app, options]);
+      return { query_summary: { total_reviews: 30, total_positive: 25, total_negative: 5, review_score_desc: 'Positive' } };
+    }, portrait: async () => calls.push('portrait'),
+  });
+  assert.deepEqual(calls, [[933110, { languages: ['all'], limit: 1 }]]);
+  assert.equal(result.steam[0].summary.total, 30);
+  sqlite.prepare("INSERT INTO catalogue_provider_evidence VALUES (?,'steam',933110,?,?)")
+    .run(target, at - 1000, JSON.stringify({ steam_review_summary: result.steam[0].summary }));
+  assert.equal(await check(), null);
+  sqlite.exec("DELETE FROM catalogue_provider_evidence");
+  put(933110, { steam_review_summary: { observedAt: at - 1000 } });
+  assert.equal(await check(), null);
 });
