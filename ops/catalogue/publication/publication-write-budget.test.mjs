@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
-import { createPublicationWriteBudget, publicationWriteBudgetSchema } from "./publication-write-budget.mjs";
+import { createPublicationWriteBudget, servingWriteHeadroom, publicationWriteBudgetSchema } from "./publication-write-budget.mjs";
 
 const request = (digit, writes) => ({ batchSha256: digit.repeat(64), writes });
 const start = "2026-12-02T10:00:00.000Z";
@@ -14,7 +14,7 @@ function fixture(t, overrides, current = start) {
   const binding = { prepare: sql => ({ bind: (...params) => ({ first: async () => db.prepare(sql).get(...params) }) }) };
   const budget = createPublicationWriteBudget(binding, async () => ({ ...fresh, ...overrides }),
     { clock: () => Date.parse(current) });
-  return { budget, db };
+  return { budget, db, binding };
 }
 
 test("simultaneous holds stay below the account cap and preserve recovery capacity", async t => {
@@ -76,4 +76,19 @@ test("verified staging settlement charges measured writes plus both ledger write
   assert.deepEqual(db.prepare("SELECT held_rows FROM publication_write_hold ORDER BY batch_sha256").all().map(r => r.held_rows),
     [42, 51]);
   assert.equal(await budget(request("a", 50)), null);
+});
+
+test("serving preflight charges unresolved holds and preserves the reserve through rollover", async t => {
+  const { db, budget, binding } = fixture(t);
+  const now = Date.parse(start);
+  await budget(request("a", 35000));
+  const sample = { ...fresh, rowsWritten: 35993 };
+  const capacity = await servingWriteHeadroom(binding, sample, 25000, now);
+  assert.equal(capacity.heldRows, 35001);
+  assert.equal(capacity.balance, -994);
+  assert.equal(capacity.available, 0);
+  assert.equal(await servingWriteHeadroom(binding, sample, 25000, now + 120000), null);
+  const tomorrow = { ...fresh, utcDay: "2026-12-03", observedAt: "2026-12-03T00:05:00Z", rowsWritten: 100 };
+  assert.equal((await servingWriteHeadroom(binding, tomorrow, 25000, Date.parse(tomorrow.observedAt))).available, 69900);
+  assert.equal(db.prepare("SELECT held_rows FROM publication_write_hold").get().held_rows, 35001);
 });
