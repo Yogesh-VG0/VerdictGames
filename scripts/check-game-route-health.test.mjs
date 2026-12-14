@@ -38,8 +38,8 @@ function publicFixture({ observation = ranked, detail = ranked, pageGeneration =
     if (pathname === '/api/search') return Response.json({ success: true, data: { items: [observation] } });
     if (pathname === '/api/games/valheim') return Response.json({ success: true, data: detail });
     if (pathname === '/api/games/age-of-empires-iii-definitive-edition') return Response.json({ success: true,
-      data: { steamAppId: 933110, verdictScore: 85,
-        steamReviewSummary: { appId: 933110, purchase: 'steam', scope: 'all-languages', positive: 4000, total: 5000 } } });
+      data: { slug: 'age-of-empires-iii-definitive-edition', steamAppId: 933110, verdictScore: 85,
+        steamReviewSummary: { appId: 933110, purchase: 'steam', scope: 'all-languages', positive: 4000, negative: 1000, total: 5000 } } });
     assert.ok(pathname.startsWith('/game/'));
     return new Response(`<link rel="canonical" href="${value}"><title>A game — ${titleScore}/100 Verdict</title><main>
       <div><span>Last Steam observation</span><span>${signedCount}</span></div>
@@ -50,6 +50,39 @@ function publicFixture({ observation = ranked, detail = ranked, pageGeneration =
     });
   };
 }
+
+test('activation checks exact generation, off-chart identities, and advancing browser samples', async () => {
+  const targets = {
+    'counter-strike-2': [730, 'b1488368-10a4-424c-b04b-02b045e9071e'],
+    'marvel-rivals': [2767030, '05035f3c-cc92-4579-8f47-359340dcb86e'],
+    'stardew-valley': [413150, 'a47c3af5-61d1-4416-af66-376c528f61e3'],
+  };
+  const fallback = publicFixture({ signedCount: 'unavailable' });
+  const probe = (expectedGeneration, mismatch = false) => checkPublicCatalogueHealth({
+    now, expectedGeneration,
+    fetcher: (url, opts) => {
+      const [, slug] = new URL(url).pathname.split('/api/games/');
+      if (!Object.hasOwn(targets, slug)) return fallback(url, opts);
+      const [steamAppId, id] = targets[slug];
+      return Response.json({ success: true, data: { ...ranked, slug, steamAppId, id: mismatch ? 'wrong' : id } });
+    },
+    browserObservation: async () => ({ currentPlayers: ranked.currentPlayers, playersUpdatedAt: ranked.playersUpdatedAt }),
+  });
+  const ok = await probe(activeGeneration);
+  assert.equal(ok.activitySamples.length, 4);
+  assert.equal(catalogueHealthAccepted(ok), true);
+  assert.equal(catalogueHealthAccepted(await probe('f'.repeat(64))), false);
+  assert.equal(catalogueHealthAccepted(await probe(activeGeneration, true)), false);
+  const advanced = { ...ranked, playersUpdatedAt: new Date(now - 1000).toISOString(), currentPlayers: 1234 };
+  for (const confirm of [false, true]) {
+    let reads = 0;
+    const result = await checkPublicCatalogueHealth({ now, browserObservation: async () => advanced,
+      fetcher: (url, opts) => url.endsWith('/api/games/valheim') && ++reads === 2 && confirm
+        ? Response.json({ success: true, data: advanced }) : fallback(url, opts) });
+    assert.equal(catalogueHealthAccepted(result), confirm);
+    assert.equal(reads, 2);
+  }
+});
 
 test('rejects mixed-generation or unsigned canonical HTML even when it returns 200', async () => {
   const healthy = await checkPublicCatalogueHealth({ now, fetcher: publicFixture() });

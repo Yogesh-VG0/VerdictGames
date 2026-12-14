@@ -12,6 +12,7 @@ export const providerBudgets = {
   'refresh-trending': { steam: 36, igdb: 6 },
   'refresh-player-counts': { steam: 36 },
   'refresh-steam-reviews': { steam: 25 },
+  'steam-score-correction-collect': { steam: 8 },
   'backfill-mobile-ios': { apple: 25 },
 };
 

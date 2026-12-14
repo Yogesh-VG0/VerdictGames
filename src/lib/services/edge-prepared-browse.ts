@@ -1,4 +1,4 @@
-import type { SearchGamesState } from "@/lib/search";
+import { DISCOVERY_CURSOR, discoveryScopeError, hasDiscoveryScope, type SearchGamesState } from "@/lib/search";
 import type { Game, PaginatedResponse } from "@/lib/types";
 import type { GameRow } from "@/lib/supabase/types";
 import { timingSafeEqual } from 'node:crypto';
@@ -218,6 +218,7 @@ export async function readPreparedComparison(g1: string, g2: string, publication
 }
 
 export function usesEdgePreparedBrowse(state: SearchGamesState) {
+  if (hasDiscoveryScope(state)) return !state.discoveryError && !discoveryScopeError(state) && usesIndexedCatalogue();
   // Price labels and eligibility must come from the same authoritative read.
   // Legacy contentless FTS postings may retain a superseded price token.
   if (state.monetization !== 'All') return false;
@@ -232,7 +233,7 @@ export function usesEdgePreparedBrowse(state: SearchGamesState) {
 }
 
 function hasLookupFilters(state: SearchGamesState) {
-  return Boolean(state.query || state.genre || state.year || state.platform !== 'All' || state.monetization !== 'All');
+  return hasDiscoveryScope(state) || Boolean(state.query || state.genre || state.year || state.platform !== 'All' || state.monetization !== 'All');
 }
 
 export async function readEdgePreparedBrowse(state: SearchGamesState): Promise<(PaginatedResponse<PublishedBrowseIdentity> & { expiresAt: number }) | null> {
@@ -249,12 +250,21 @@ export async function readEdgePreparedBrowse(state: SearchGamesState): Promise<(
     if (!(expiresAt > Date.now())) return null;
     const decoded = JSON.parse(new TextDecoder().decode(response.body));
     const data = decoded?.data;
+    const discovery = hasDiscoveryScope(state);
     if (decoded?.success !== true || data?.page !== state.page || data?.pageSize !== 25 ||
       !Number.isSafeInteger(data.total) || data.total < 0 || !Array.isArray(data.items) ||
       typeof data.totalIsExact !== "boolean" || typeof data.hasMore !== "boolean") return null;
     const offset = (state.page - 1) * data.pageSize;
-    if (data.items.length !== Math.max(0, Math.min(data.pageSize, data.total - offset)) ||
-      data.hasMore !== (offset + data.items.length < data.total) ||
+    const next = data.nextCursor;
+    const validPagination = discovery ? data.totalIsExact === false && data.total === data.items.length &&
+      data.items.length <= data.pageSize && (data.hasMore
+        ? typeof next === 'string' && DISCOVERY_CURSOR.test(next) && next.startsWith(response.generation + '.') &&
+          Number.isSafeInteger(Number(next.split('.')[1])) &&
+          Number(next.split('.')[1]) > Number(state.after?.split('.')[1] ?? 0)
+        : next === undefined)
+      : next === undefined && data.items.length === Math.max(0, Math.min(data.pageSize, data.total - offset)) &&
+        data.hasMore === (offset + data.items.length < data.total);
+    if (!validPagination ||
       !data.items.every((item: PublishedBrowseIdentity) => item && typeof item.id === 'string' && uuid.test(item.id) &&
         typeof item.slug === 'string' && slug.test(item.slug))) return null;
     const items: PublishedBrowseIdentity[] = data.items.map(({ id, slug, publishedIgdb, publishedCover }: PublishedBrowseIdentity) => {
@@ -264,7 +274,8 @@ export async function readEdgePreparedBrowse(state: SearchGamesState): Promise<(
     });
     if (new Set(items.map(({ id }) => id)).size !== items.length) return null;
     return { items, expiresAt, page: data.page, pageSize: data.pageSize, total: data.total,
-      hasMore: data.hasMore, totalIsExact: data.totalIsExact, ...(typeof data.notice === "string" && { notice: data.notice }) };
+      hasMore: data.hasMore, totalIsExact: data.totalIsExact, ...(next && { nextCursor: next }),
+      ...(typeof data.notice === "string" && { notice: data.notice }) };
   } catch {
     return null;
   }

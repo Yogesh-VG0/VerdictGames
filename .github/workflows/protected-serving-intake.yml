@@ -1,0 +1,52 @@
+name: Protected serving intake
+
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        type: choice
+        options: [verify-pin, sign-and-queue]
+        required: true
+      intake_sha256:
+        description: Exact SHA-256 of the reviewed private serving intake
+        type: string
+        required: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: verdictgames-catalogue-publication-publisher
+  cancel-in-progress: false
+
+jobs:
+  intake:
+    if: >-
+      github.repository == 'Yogesh-VG0/VerdictGames' && github.ref == 'refs/heads/main' &&
+      github.actor_id == '175027490' && github.triggering_actor == github.actor &&
+      vars.CATALOGUE_REVIEWED_STEAM_CORRECTION_ENABLED != 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    environment: catalogue-publication
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci --ignore-scripts --omit=dev
+      - run: node ops/catalogue/publication/run-protected-serving-intake.mjs
+        env:
+          SERVING_INTAKE_MODE: ${{ inputs.mode }}
+          SERVING_INTAKE_SHA256: ${{ inputs.intake_sha256 }}
+          SERVING_INTAKE: ${{ secrets.CATALOGUE_SERVING_PRIVATE_INTAKE }}
+          SERVING_EXPIRED_STEAM_PAIR: ${{ secrets.CATALOGUE_SERVING_EXPIRED_STEAM_PAIR }}
+          CATALOGUE_PUBLISHER_CONFIG: ${{ secrets.CATALOGUE_PUBLISHER_CONFIG }}
+          CATALOGUE_PUBLISHER_SIGNING_KEY: ${{ secrets.CATALOGUE_PUBLISHER_SIGNING_KEY }}
+          CATALOGUE_PUBLISHER_CF_READ_TOKEN: ${{ secrets.CATALOGUE_PUBLISHER_CF_READ_TOKEN }}
+          CATALOGUE_PUBLISHER_D1_WRITE_TOKEN: ${{ secrets.CATALOGUE_PUBLISHER_D1_WRITE_TOKEN }}
+          CATALOGUE_PUBLISHER_VERCEL_CLIENT_SECRET: ${{ secrets.CATALOGUE_PUBLISHER_VERCEL_CLIENT_SECRET }}
+          CATALOGUE_PUBLISHER_SOURCE_URL: ${{ secrets.CATALOGUE_PUBLISHER_SOURCE_URL }}
+          CATALOGUE_PUBLISHER_SOURCE_CA: ${{ secrets.CATALOGUE_PUBLISHER_SOURCE_CA }}

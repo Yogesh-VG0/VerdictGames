@@ -1,25 +1,91 @@
 import { acceptsProof } from "../edge/catalogue-proof.mjs";
 import { UUID, boundedJson, privateHeaders } from "./private-library-worker.mjs";
 
+const sha = /^[a-f0-9]{64}$/;
+
+function reviewedSteamReservation(command, approval, now) {
+  const games = command?.targets?.games;
+  const from = Date.parse(approval?.from);
+  const expires = Date.parse(approval?.expiresAt);
+  return approval?.kind === 'reviewed-steam-score-reservation-v1' &&
+    from <= now && expires > now && expires - from <= 24 * 3_600_000 &&
+    UUID.test(approval.id ?? '') && command.id === approval.id &&
+    sha.test(approval.payloadSha256 ?? '') && command.payloadSha256 === approval.payloadSha256 &&
+    Array.isArray(games) && games.length > 0 && games.length <= 5 &&
+    games.every(id => UUID.test(id)) && new Set(games).size === games.length &&
+    JSON.stringify(games) === JSON.stringify(approval.games);
+}
+
+export function restrictSourceMutationControls(games, coordinator, store, steamApproval, clock = Date.now) {
+  async function withdrawalStrategy(frozen) {
+    if (frozen) {
+      if (!await store.hasScopedWithdrawalControls()) throw new Error('Scoped withdrawal source controls are inactive');
+      return true;
+    }
+    if (!await store.hasActiveGameGuard()) throw new Error('Source reservation guard is inactive');
+    return false;
+  }
+
+  return {
+    games: {
+      reconcileOtherPending: games.reconcileOtherPending,
+      async mutate(command, context, existingOnly) {
+        const frozen = await store.hasScopedPublicationUpdateFreeze();
+        const withdrawal = command.action === 'update' && command.rows.some(row => row?.isAdult === true);
+        if (frozen && !withdrawal) throw new Error('The source freeze admits only scoped withdrawals');
+        const scoped = withdrawal && await withdrawalStrategy(frozen);
+        if (scoped && !await store.verifyScopedWithdrawalTargets(command.rows)) {
+          throw new Error('Withdrawal target identities did not verify');
+        }
+        return games.mutate(command, context, existingOnly, scoped);
+      },
+    },
+    automation: {
+      reconcileOtherPending: coordinator.reconcileOtherPending,
+      settleAutomation: coordinator.settleAutomation,
+      async reserveAutomation(command, context) {
+        if (await store.hasScopedPublicationUpdateFreeze()) {
+          if (!reviewedSteamReservation(command, steamApproval, clock()) ||
+              !await store.hasScopedSteamScoreControls()) throw new Error('The source freeze blocks automation reservations');
+        }
+        return coordinator.reserveAutomation(command, context);
+      },
+    },
+    async verifyWithdrawalReadiness() {
+      await withdrawalStrategy(await store.hasScopedPublicationUpdateFreeze());
+      return coordinator.verifyWithdrawalReadiness();
+    },
+  };
+}
+
 /** Invoked by the incumbent server after authentication, never by a browser. */
-export function createSourceMutationWorker({ games, verifyAdmin, automation, verifyAutomation }) {
+export function createSourceMutationWorker({ games, verifyAdmin, automation, verifyAutomation, verifyWithdrawalReadiness }) {
   const reply = (status, data) => Response.json(data, { status, headers: {
     ...privateHeaders, ...(status === 503 && { "Retry-After": "30" }),
   } });
   return { async fetch(request, env) {
     const url = new URL(request.url);
     const automated = url.pathname === "/internal/source/maintenance-mutation";
+    const readiness = url.pathname === "/internal/source/withdrawal-readiness";
     const proof = automated ? env.SOURCE_MUTATION_MAINTENANCE_PROOF : env.SOURCE_MUTATION_PROOF;
     if (url.origin !== env.SOURCE_MUTATION_ORIGIN ||
-        (!automated && url.pathname !== "/internal/source/game-mutation") ||
+        (!automated && !readiness && url.pathname !== "/internal/source/game-mutation") ||
         url.search || request.method !== "POST" || request.headers.has("Origin") || request.headers.has("Cookie") ||
         !acceptsProof(request, proof)) return reply(404, { success: false });
     if (request.headers.get("Content-Type")?.split(";")[0].trim() !== "application/json") {
       return reply(415, { success: false });
     }
     let body;
-    try { body = await boundedJson(request, automated ? 8_192 : 65_536); }
+    try { body = await boundedJson(request, readiness ? 1024 : automated ? 8_192 : 65_536); }
     catch (error) { return reply(error instanceof RangeError ? 413 : 400, { success: false }); }
+    if (readiness) {
+      if (!body || !UUID.test(body.actorId ?? '') || Object.keys(body).some(key => key !== 'actorId')) return reply(400, { success: false });
+      try {
+        const actorId = body.actorId.toLowerCase();
+        if (await verifyAdmin(actorId) !== actorId) return reply(403, { success: false });
+        return reply(200, { success: true, ...await verifyWithdrawalReadiness() });
+      } catch { return reply(503, { success: false }); }
+    }
     if (automated) {
       const actorId = env.SOURCE_MUTATION_MAINTENANCE_ACTOR;
       if (!automation || !verifyAutomation || !UUID.test(actorId ?? "") || body?.actorId !== actorId ||

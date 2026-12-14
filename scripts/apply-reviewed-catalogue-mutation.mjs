@@ -1,8 +1,8 @@
 import { openSync, readFileSync, fstatSync, closeSync } from "node:fs";
 
-const [manifest, apply] = process.argv.slice(2);
-if (!manifest || apply !== "--apply" || process.argv.length !== 4) {
-  throw Error("Supply the reviewed command manifest and --apply");
+const [manifest, mode] = process.argv.slice(2);
+if (!manifest || !['--apply', '--verify-withdrawal'].includes(mode) || process.argv.length !== 4) {
+  throw Error("Supply the reviewed command manifest and --apply or --verify-withdrawal");
 }
 const uuid = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
 const file = openSync(manifest, "r");
@@ -24,19 +24,29 @@ const origin = new URL(endpoint ?? "");
 if (enabled !== "1" || origin.protocol !== "https:" || origin.origin !== endpoint || !/^[a-f0-9]{64}$/.test(proof ?? "")) {
   throw Error("Guarded operational mutation is unconfigured");
 }
-const response = await fetch(new URL("/internal/source/game-mutation", origin), {
+const verify = mode === '--verify-withdrawal';
+if (verify && (command.action !== 'update' || !command.rows.every(row => row.isAdult === true && row.slug === undefined))) {
+  throw Error('Withdrawal verification requires a visibility-only manifest');
+}
+const response = await fetch(new URL(verify ? "/internal/source/withdrawal-readiness" : "/internal/source/game-mutation", origin), {
   method: "POST", redirect: "error", cache: "no-store", signal: AbortSignal.timeout(6000),
   headers: { Authorization: "Bearer " + proof, "Content-Type": "application/json" },
-  body: JSON.stringify(command),
+  body: JSON.stringify(verify ? { actorId: command.actorId } : command),
 });
 if (!response.ok) {
   await response.body?.cancel();
   throw Error("Catalogue command could not be confirmed (" + response.status + "). Preserve the original manifest for recovery.");
 }
 const receipt = await response.json();
-if (receipt?.success !== true || receipt?.commandId !== command.id || !Array.isArray(receipt.affected) ||
-    receipt.affected.length !== command.rows.length || !command.rows.every(({ gameId }) =>
-      receipt.affected.some(row => row.id === gameId))) {
-  throw Error("Catalogue receipt does not match the reviewed command");
+if (verify) {
+  if (receipt?.success !== true || !Number.isSafeInteger(receipt.epoch) || receipt.epoch < 0 ||
+      !/^[a-f0-9]{64}$/.test(receipt.generation ?? '')) throw Error('Invalid withdrawal readiness receipt');
+  console.log(JSON.stringify({ withdrawalReady: true, epoch: receipt.epoch, generation: receipt.generation }));
+} else {
+  if (receipt?.success !== true || receipt?.commandId !== command.id || !Array.isArray(receipt.affected) ||
+      receipt.affected.length !== command.rows.length || !command.rows.every(({ gameId }) =>
+        receipt.affected.some(row => row.id === gameId))) {
+    throw Error("Catalogue receipt does not match the reviewed command");
+  }
+  console.log(JSON.stringify({ commandId: receipt.commandId, processed: receipt.affected.length, publicationPending: true }));
 }
-console.log(JSON.stringify({ commandId: receipt.commandId, processed: receipt.affected.length, publicationPending: true }));

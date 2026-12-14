@@ -35,6 +35,12 @@ export function normalizedConfidence(value: number | null | undefined): number {
   return value != null && Number.isFinite(value) && value >= 0 && value <= 1 ? value : 0;
 }
 
+export function verdictConfidencePercent({ score, isProvisional, confidence }: Pick<Game, 'score' | 'isProvisional' | 'confidence'>) {
+  if (isProvisional || !(score > 0) || confidence == null || !Number.isFinite(confidence) ||
+      confidence < 0 || confidence > 1) return undefined;
+  return Math.round(confidence * 100);
+}
+
 /** The displayed Steam percentage and count must come from the same observation. */
 export function displaySteamReviewEvidence(game: Pick<Game, 'steamAppId' | 'steamReviewSummary' | 'steamReviewCount' | 'steamRatingLabel' | 'scoreSource' | 'userScore' | 'reviewCount'>) {
   if (!game.steamAppId) return null;

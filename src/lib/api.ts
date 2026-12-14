@@ -29,17 +29,6 @@ import {
 import { buildCalendarApiPath, getCalendarMonthKey, resolveCalendarMonthKey } from "./utils/gx-calendar";
 import { buildSearchApiPath } from "@/lib/search";
 
-/** Must match `PAGE_SIZE` in `src/app/api/search/route.ts` */
-const PAGE_SIZE = 24;
-
-const EMPTY_PAGE = <T,>(): PaginatedResponse<T> => ({
-  items: [],
-  total: 0,
-  page: 1,
-  pageSize: PAGE_SIZE,
-  hasMore: false,
-});
-
 /* ═══════════════════════════════════════════════════
    INTERNAL HELPERS
    ═══════════════════════════════════════════════════ */
@@ -402,10 +391,9 @@ export async function getGlobalReviews(options?: {
   if (options?.platform) params.set("platform", options.platform);
   if (options?.page) params.set("page", String(options.page));
 
-  const data = await apiFetch<PaginatedResponse<Review>>(
+  return apiFetchOrThrow<PaginatedResponse<Review>>(
     `/api/reviews?${params.toString()}`
   );
-  return data ?? EMPTY_PAGE<Review>();
 }
 
 /* ═══════════════════════════════════════════════════

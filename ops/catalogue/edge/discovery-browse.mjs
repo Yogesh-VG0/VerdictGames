@@ -1,0 +1,84 @@
+import { SEARCH_GENRE_OPTIONS } from '../../../src/lib/utils/search-genres.mjs';
+
+const pageSize = 25;
+const scanSize = 64;
+const platforms = new Set(['PC', 'PlayStation 5', 'PlayStation 4', 'Xbox Series X|S', 'Xbox One',
+  'Nintendo Switch', 'Nintendo Switch 2', 'macOS', 'Linux']);
+const platformFamilies = new Map([
+  ['PlayStation 5', 'PlayStation 4'],
+  ['Xbox Series X|S', 'Xbox One'],
+  ['Nintendo Switch', 'Nintendo Switch 2'],
+]);
+const monetizations = new Set(['Free', 'Paid', 'Free with IAP', 'Free with Ads', 'Subscription', 'Unknown']);
+const cursorPattern = /^([a-f0-9]{64})\.([1-9]\d{0,15})$/;
+
+export function isDiscoveryBrowse(params) {
+  return params.has('minReviews') || params.has('mode') || params.has('after') || params.get('sort') === 'catalogue-rank';
+}
+
+export function parseDiscoveryBrowse(params) {
+  const floor = params.get('minReviews');
+  const mode = params.get('mode');
+  const after = params.get('after');
+  const cursor = cursorPattern.exec(after ?? '');
+  const rank = Number(cursor?.[2] ?? 0);
+  const page = Number(params.get('page') ?? '1');
+  const platform = params.get('platform') ?? 'All';
+  const monetization = params.get('monetization') ?? 'All';
+  const genre = params.get('genre') ?? '';
+  const year = params.get('year') ?? '';
+  if (params.get('q') || params.get('sort') !== 'catalogue-rank' ||
+      (!floor && !mode) || (floor !== null && !['100', '1000', '10000'].includes(floor)) ||
+      (mode !== null && !['co-op', 'multiplayer'].includes(mode)) ||
+      (after !== null && !cursor) || !Number.isSafeInteger(rank) ||
+      !Number.isSafeInteger(page) || page < 1 || page > 10_000 || Boolean(cursor) !== (page > 1) ||
+      (platform !== 'All' && !platforms.has(platform)) || (monetization !== 'All' && !monetizations.has(monetization)) ||
+      (year && !/^\d{4}$/.test(year)) || (genre && !SEARCH_GENRE_OPTIONS.includes(genre))) return null;
+
+  const filters = [];
+  if (year) filters.push(['year', year]);
+  if (mode) filters.push(['mode', mode]);
+  if (floor) filters.push(['min-reviews', floor]);
+  if (genre) filters.push(['genre', genre.toLowerCase()]);
+  if (platform !== 'All') {
+    const member = platformFamilies.get(platform);
+    filters.push(['platform', platform.toLowerCase(), ...(member ? [member.toLowerCase()] : [])]);
+  }
+  if (monetization !== 'All') filters.push(['monetization', monetization.toLowerCase()]);
+  return { kind: 'discovery', generation: cursor?.[1], rank, page, floor, mode, filters };
+}
+
+export function discoveryBrowseQuery({ filters: [lead, ...others], rank, mode }, identitySql) {
+  return {
+    sql: `WITH candidates AS MATERIALIZED (SELECT rank, game_id FROM facet
+                WHERE kind=? AND key=? AND rank>? ORDER BY rank LIMIT ${scanSize + 1}),
+              hits AS MATERIALIZED (SELECT c.rank, c.game_id FROM candidates c
+                WHERE c.rank <= coalesce((SELECT rank FROM candidates ORDER BY rank LIMIT 1 OFFSET ${scanSize - 1}), c.rank)
+                ${others.map(([, ...keys]) => `AND EXISTS (SELECT 1 FROM facet f
+                  WHERE f.kind=? AND f.key ${keys.length === 1 ? '= ?' : 'IN (?, ?)'} AND f.rank=c.rank)`).join(' ')}
+                ORDER BY c.rank LIMIT ${pageSize + 1})
+            SELECT (SELECT count(*) FROM candidates) AS scanned,
+              (SELECT rank FROM candidates ORDER BY rank LIMIT 1 OFFSET ${scanSize - 1}) AS through,
+              (SELECT generation FROM browse_release WHERE slot=1) AS generation,
+              CASE WHEN ? IS NOT NULL THEN (SELECT modes->>'_modeRevision' FROM browse_release WHERE slot=1) END AS modeRevision,
+              json_group_array(${identitySql} ORDER BY hits.rank) AS identities
+            FROM hits CROSS JOIN game g ON g.id=hits.game_id`,
+    params: [...lead, rank, ...others.flat(), mode ?? null],
+  };
+}
+
+export function discoveryBrowsePage(result, request, generation, permittedIds) {
+  const identities = JSON.parse(result.identities);
+  const last = identities[pageSize - 1]?.rank;
+  const next = identities.length > pageSize ? last : result.scanned > scanSize ? result.through : null;
+  const nextCursor = next && request.page < 10_000 ? `${generation}.${next}` : undefined;
+  const items = identities.slice(0, pageSize).filter(item => permittedIds.has(item.id))
+    .map(({ id, slug, publishedIgdb, publishedCover }) => ({ id, slug, publishedIgdb, publishedCover }));
+  return { items, total: items.length, page: request.page, pageSize, hasMore: Boolean(nextCursor), totalIsExact: false,
+    ...(nextCursor && { nextCursor }) };
+}
+
+// The lead covers at most 65 index entries, each additional predicate is
+// one exact-key probe per candidate (two for platform families), and game plus
+// visibility lookups cover at most 26 hits. Include headroom for D1 metering.
+export const discoveryReadBound = 800;

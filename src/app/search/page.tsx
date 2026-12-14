@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
+import { connection } from "next/server";
 import SearchClientPage from "@/components/SearchClientPage";
-import { buildSearchPagePath, getSearchRobotsRule, getSearchSeoCopy, parseSearchPageState } from "@/lib/search";
+import { buildSearchPagePath, getSearchRobotsRule, getSearchSeoCopy, hasDiscoveryScope, parseSearchPageState } from "@/lib/search";
 import { loadSearchResults, SEARCH_REVALIDATE_SECONDS } from "@/lib/services/search";
 import { boundedHomepageRead } from "@/lib/services/homepage-budget";
 import { withBrowseTimings } from "@/lib/services/homepage-timing";
@@ -47,7 +48,8 @@ export async function generateMetadata({ searchParams }: SearchPageProps): Promi
 export default async function SearchPage({ searchParams }: SearchPageProps) {
   const resolvedSearchParams = searchParams ? await searchParams : undefined;
   const state = parseSearchPageState(resolvedSearchParams);
-  const initialGamesData = state.browseTab === "games" && hasPublicSupabaseEnv()
+  if (hasDiscoveryScope(state.games)) await connection();
+  const initialGamesData = state.browseTab === "games" && !state.games.discoveryError && hasPublicSupabaseEnv()
     ? await withBrowseTimings("page", () => boundedHomepageRead(8500, () => loadSearchResults(state.games))).catch(() => null)
     : null;
   return (

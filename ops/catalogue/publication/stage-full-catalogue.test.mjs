@@ -1,0 +1,108 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { DatabaseSync } from "node:sqlite";
+import { projectCurrentPublicGame } from "../database/public-catalogue-projection.mjs";
+import { migrationDigest } from "./reconcile-current-data.mjs";
+import { fullCatalogueStageSchema, installFullCatalogueStage, planFullCatalogueStage, readFullCatalogueStage, runFullCatalogueStaging,
+  stageFullCatalogueBatch, verifyFullCatalogueStageReceipt } from "./stage-full-catalogue.mjs";
+
+function sealedFixture(count) {
+  const games = Array.from({ length: count }, (_, index) => {
+    const suffix = String(index).padStart(12, "0");
+    return projectCurrentPublicGame({ id: "00000000-0000-4000-8000-" + suffix,
+      slug: "game-" + suffix, title: "Game " + suffix, is_adult: false });
+  });
+  const players = games.slice(-2).reverse().map((game, index) => ({
+    game_id: game.id, player_count: index, recorded_at: "2026-12-10T17:00:00.123456Z",
+  }));
+  const projection = { schemaVersion: 1, before: "1234", games, players,
+    mobile: [{ game_id: games[0].id, store: "app_store", is_verified: true }] };
+  const projectionDigest = migrationDigest(projection);
+  return { projection, source: { kind: "frozen-projection", complete: true, projectionSha256: projectionDigest,
+    controlsSha256: "a".repeat(64) },
+  d1Receipt: { before: projection.before, projectionDigest,
+    visibleIdentitySha256: migrationDigest(games.map(({ id, slug }) => [id, slug]).sort()) } };
+}
+
+function sqliteAdapter(sqlite) {
+  let loseReply = false;
+  return {
+    loseNextReply() { loseReply = true; },
+    prepare(sql) {
+      return { bind(...params) {
+        const query = sqlite.prepare(sql);
+        return { async all() { return { success: true, results: query.all(...params) }; },
+          async first() { return query.get(...params) ?? null; }, write() { query.run(...params); } };
+      } };
+    },
+    async batch(statements) {
+      sqlite.exec("BEGIN");
+      try {
+        for (const statement of statements) statement.write();
+        sqlite.exec("COMMIT");
+      } catch (error) {
+        sqlite.exec("ROLLBACK");
+        throw error;
+      }
+      if (loseReply) {
+        loseReply = false;
+        throw Error("Fixture lost a committed response");
+      }
+      return statements.map(() => ({ success: true, meta: { rows_written: 1 } }));
+    },
+  };
+}
+
+const grant = async requested => ({ ...requested, rows: requested.writes, deadline: Infinity });
+
+test("stages 8,341 exact projections across bounded resumptions without touching live player data", async () => {
+  using sqlite = new DatabaseSync(":memory:");
+  for (const sql of fullCatalogueStageSchema) sqlite.exec(sql);
+  sqlite.exec("CREATE TABLE hosted_player_latest (count INTEGER); INSERT INTO hosted_player_latest VALUES (145)");
+  const db = sqliteAdapter(sqlite);
+  const fixture = sealedFixture(8_341);
+  const plan = planFullCatalogueStage(fixture);
+  assert.ok(plan.batches.length > 80);
+  const blocked = await runFullCatalogueStaging({ db, plan, hold: async () => null });
+  assert.equal(blocked.outcome, "quota-deferred");
+  assert.equal(blocked.staged, 0);
+  db.loseNextReply();
+  const first = await runFullCatalogueStaging({ db, plan, hold: grant, limit: 1 });
+  assert.equal(first.staged, 1);
+  assert.equal(await stageFullCatalogueBatch(db, plan.receipt, 0, plan.batches[0],
+    async () => assert.fail("An acknowledged batch needs no new hold")), "already-staged");
+  await assert.rejects(readFullCatalogueStage(db, plan.receipt), /incomplete/);
+  let result = first;
+  while (result.outcome === "checkpointed") result = await runFullCatalogueStaging({ db, plan, hold: grant, limit: 24 });
+  assert.equal(result.outcome, "verified-stage");
+  assert.equal(result.staged, plan.batches.length);
+  assert.equal(sqlite.prepare("SELECT count FROM hosted_player_latest").get().count, 145);
+  assert.equal(migrationDigest(await readFullCatalogueStage(db, plan.receipt)), migrationDigest(fixture.projection));
+  const manifest = { fullCatalogueStage: plan.receipt.stage, sourceDigest: plan.receipt.projectionSha256,
+    visibleIdentitySha256: plan.receipt.visibleIdentitySha256 };
+  assert.deepEqual(await verifyFullCatalogueStageReceipt(db, manifest, fixture.source), plan.receipt);
+  await assert.rejects(verifyFullCatalogueStageReceipt(db, manifest, { ...fixture.source, controlsSha256: "b".repeat(64) }),
+    /does not match/);
+});
+
+test("altered payloads and corrupt hosted readback fail closed", async () => {
+  using sqlite = new DatabaseSync(":memory:");
+  for (const sql of fullCatalogueStageSchema) sqlite.exec(sql);
+  const db = sqliteAdapter(sqlite);
+  const plan = planFullCatalogueStage(sealedFixture(2));
+  await assert.rejects(stageFullCatalogueBatch(db, plan.receipt, 0, [[0, "{}"]], grant), /differs/);
+  await stageFullCatalogueBatch(db, plan.receipt, 0, plan.batches[0], grant);
+  sqlite.prepare("UPDATE full_catalogue_stage_game SET payload=json_set(payload,'$.game.title','Altered') WHERE ordinal=0").run();
+  await assert.rejects(readFullCatalogueStage(db, plan.receipt), /differ from sealed source/);
+});
+
+test("installs the reviewed schema once under a hold and rejects partial schema", async () => {
+  using sqlite = new DatabaseSync(":memory:");
+  const db = sqliteAdapter(sqlite);
+  await assert.rejects(installFullCatalogueStage(db, async () => null), /allowance/);
+  assert.equal((await installFullCatalogueStage(db, grant)).outcome, "stage-schema-installed");
+  assert.equal((await installFullCatalogueStage(db, async () => assert.fail("Existing schema needs no new hold"))).outcome,
+    "stage-schema-already-installed");
+  sqlite.exec("DROP TABLE full_catalogue_stage_game");
+  await assert.rejects(installFullCatalogueStage(db, grant), /differs from the reviewed definition/);
+});

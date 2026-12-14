@@ -12,11 +12,12 @@ import VerdictBadge from "@/components/ui/VerdictBadge";
 import type { SpotlightGame } from "@/lib/ui/homepage-props";
 import { cn } from "@/lib/utils";
 import { getHeroReason, getHeroSummary } from "@/lib/utils/homepageHero";
+import { heroThumbnailLoader } from "@/lib/utils/image-loader";
 import { formatReleaseTiming } from "@/lib/utils/release-timing";
 
 const motionPreference = "(prefers-reduced-motion: reduce)";
 const desktopPlayback = "(min-width: 1024px) and (hover: hover) and (pointer: fine)";
-const buttonStyle = "inline-flex size-11 shrink-0 items-center justify-center rounded-full border border-border text-foreground hover:bg-surface-2 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent";
+const buttonStyle = "inline-flex size-11 shrink-0 items-center justify-center rounded-full border border-border text-foreground hover:bg-surface-2 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent lg:border-white/30 lg:bg-black/35 lg:text-white lg:hover:bg-black/65 lg:focus-visible:outline-white";
 const artworkPositions = { left: 'object-[20%_center]', right: 'object-[80%_center]' };
 
 function subscribeMotion(callback: () => void) {
@@ -100,7 +101,8 @@ export default function HeroCarousel({ games, interval = 7000 }: { games: Spotli
     };
   }, [page, interval, reducedMotion, rotating]);
 
-  function moveBy(offset: number) {
+  function moveBy(offset: number, pointerSelection = false) {
+    if (pointerSelection) setResumeUnderPointer(true);
     setPage(value => value + offset);
   }
 
@@ -149,21 +151,25 @@ export default function HeroCarousel({ games, interval = 7000 }: { games: Spotli
 
   function togglePlayback() {
     setPlayback(playing ? 'paused' : 'playing');
-    setResumeUnderPointer(!playing && hovered);
+    setResumeUnderPointer(!playing);
   }
 
   if (!game) return null;
   const showVerdict = !game.isProvisional && game.score > 0 && (game.confidence ?? 0) >= 0.3;
   const summary = getHeroSummary(game);
   const release = releaseLabel(game);
+  const initialFrame = page === 0;
 
   return (
     <section
       aria-roledescription="carousel"
       aria-label="Featured games"
+      data-hero-layout="cinematic"
       role="region"
       tabIndex={0}
-      className="mx-auto max-w-[1400px] px-3 pt-3 outline-none focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent sm:px-6 sm:pt-5"
+      className="relative mx-auto max-w-[1400px] px-3 pt-3 outline-none focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent sm:px-6 sm:pt-5"
+      onMouseEnter={() => setHovered(true)}
+      onMouseLeave={() => { setHovered(false); setResumeUnderPointer(false); }}
       onFocus={event => {
         if (event.target.matches(':focus-visible')) setPlayback('paused');
       }}
@@ -176,8 +182,6 @@ export default function HeroCarousel({ games, interval = 7000 }: { games: Spotli
       }}
     >
       <div role="group" aria-roledescription="slide" aria-label={`${index + 1} of ${games.length}`}
-        onMouseEnter={() => setHovered(true)}
-        onMouseLeave={() => { setHovered(false); setResumeUnderPointer(false); }}
         onPointerDown={() => { swiped.current = false; }}
         onClick={event => {
           if (!reducedMotion && games.length > 1 && !swiped.current && event.detail > 0 &&
@@ -185,7 +189,7 @@ export default function HeroCarousel({ games, interval = 7000 }: { games: Spotli
             togglePlayback();
           }
         }}
-        className="touch-pan-y overflow-hidden rounded-[1.35rem] border border-border bg-surface lg:grid lg:h-[27rem] lg:grid-cols-[minmax(20rem,1fr)_minmax(0,2fr)] lg:grid-rows-[minmax(0,1fr)] xl:h-[29rem]"
+        className="relative touch-pan-y overflow-hidden rounded-[1.35rem] border border-border bg-surface lg:flex lg:h-[29rem] lg:items-center lg:bg-[#110e16] lg:pb-20 xl:h-[32rem]"
         onTouchStart={event => {
           if (event.touches.length !== 1) { touch.current = undefined; return; }
           const point = event.touches[0];
@@ -204,68 +208,71 @@ export default function HeroCarousel({ games, interval = 7000 }: { games: Spotli
           }
         }}
       >
-        <div className={cn("relative aspect-[2.35/1] overflow-hidden bg-[#15101d] sm:aspect-[2.7/1] lg:col-start-2 lg:row-start-1 lg:aspect-auto",
+        <div className={cn("relative aspect-[2.35/1] overflow-hidden bg-[#15101d] sm:aspect-[2.7/1] lg:absolute lg:inset-0 lg:aspect-auto",
           !reducedMotion && games.length > 1 && "cursor-pointer")}>
           <div key={game.id} className={cn('absolute inset-0', scrubbing
-            ? 'motion-safe:animate-[hero-scrub-in_180ms_ease-out]' : 'motion-safe:animate-[hero-art-in_260ms_ease-out]')}>
+            ? 'motion-safe:animate-[hero-scrub-in_180ms_ease-out]'
+            : !initialFrame && 'motion-safe:animate-[hero-art-in_260ms_ease-out]')}>
             <HeroImage
               src={game.headerImage ?? ""}
               alt=""
               alternate={game.heroArtworkFallback}
-              sizes="(min-width: 1400px) 902px, (min-width: 1024px) 66vw, (min-width: 640px) calc(100vw - 48px), calc(100vw - 24px)"
-              priority={page === 0 && index === 0}
+              sizes="(min-width: 1400px) 1350px, (min-width: 640px) calc(100vw - 50px), calc(100vw - 26px)"
+              eager={initialFrame}
               className={game.heroArtworkMobileFocalPoint ? artworkPositions[game.heroArtworkMobileFocalPoint] : 'object-center'}
             />
           </div>
+          <div aria-hidden="true" className="pointer-events-none absolute inset-0 hidden bg-[linear-gradient(90deg,rgba(17,14,22,0.98)_0%,rgba(17,14,22,0.90)_31%,rgba(17,14,22,0.36)_60%,transparent_83%),linear-gradient(0deg,rgba(17,14,22,0.98)_0%,rgba(17,14,22,0.22)_25%,transparent_52%)] lg:block" />
         </div>
-        <div className="flex h-[18.5rem] min-w-0 flex-col justify-center border-t border-border px-5 py-4 sm:h-[22rem] sm:px-8 lg:col-start-1 lg:row-start-1 lg:h-full lg:border-r lg:border-t-0 lg:py-7 xl:px-10">
-          <div key={game.id} className="flex max-w-[34rem] flex-col items-start gap-2.5 motion-safe:animate-[hero-copy-in_220ms_ease-out] sm:gap-3">
+        <div className="relative flex h-[18.5rem] min-w-0 flex-col justify-center border-t border-border px-5 py-4 sm:h-[20rem] sm:px-8 lg:h-auto lg:max-w-[min(48%,34rem)] lg:border-0 lg:px-10 lg:py-6 xl:px-12">
+          <div key={game.id} className={cn("flex max-w-[34rem] flex-col items-start gap-2.5 sm:gap-3",
+            !initialFrame && "motion-safe:animate-[hero-copy-in_220ms_ease-out]")}>
             <p className="flex flex-wrap items-center gap-x-2.5 gap-y-1.5 text-xs">
-              <span className="rounded-full border border-accent/25 bg-accent/8 px-2.5 py-1 font-semibold text-accent">{getHeroReason(game)}</span>
-              {release && <span className="font-medium text-secondary">{release}</span>}
+              <span className="rounded-full border border-accent/25 bg-accent/8 px-2.5 py-1 font-semibold text-accent lg:border-[#d9c4fa]/45 lg:bg-[#412864] lg:text-[#f1e5ff]">{getHeroReason(game)}</span>
+              {release && <span className="font-medium text-secondary lg:text-white/85">{release}</span>}
             </p>
-            <h1 className="line-clamp-2 break-words text-pretty text-[clamp(1.75rem,3.2vw,3.25rem)] font-bold leading-[1.04] tracking-[-0.04em] text-foreground">{game.title}</h1>
-            {summary && <p className="line-clamp-3 max-w-[37ch] text-sm leading-relaxed text-secondary sm:text-base lg:line-clamp-4">{summary}</p>}
-            <div className="flex flex-wrap items-center gap-x-4 gap-y-2 text-secondary">
+            <h1 className="line-clamp-2 break-words text-pretty text-[clamp(1.75rem,3.2vw,3.25rem)] font-bold leading-[1.04] tracking-[-0.04em] text-foreground lg:text-[clamp(2.5rem,4vw,3.5rem)] lg:text-white">{game.title}</h1>
+            {summary && <p className="line-clamp-3 max-w-[37ch] text-sm leading-relaxed text-secondary sm:text-base lg:text-white/85">{summary}</p>}
+            <div className="hero-cinematic-evidence flex flex-wrap items-center gap-x-4 gap-y-2 text-secondary lg:text-white/90">
               {showVerdict && <div className="flex items-center gap-2" aria-label={`Verdict score ${game.score} out of 100`}>
                 <ScoreRing score={game.score} size={38} strokeWidth={2.5} />
                 <span className="grid gap-0.5 text-[10px] font-semibold">Verdict <VerdictBadge label={game.verdictLabel} size="sm" /></span>
               </div>}
               {!game.isProvisional && game.score > 0 && !showVerdict && <span className="text-xs">Limited rating evidence</span>}
-              <PlatformMarks platforms={game.platforms} size={17} className="sm:rounded-md sm:border sm:border-border sm:px-2 sm:py-1.5" />
+              <PlatformMarks platforms={game.platforms} size={17} className="sm:rounded-md sm:border sm:border-border sm:px-2 sm:py-1.5 lg:border-white/30 lg:[&_[role=img]]:text-white/90" />
             </div>
             <div className="mt-1 flex flex-wrap items-center gap-2">
               <CatalogueCardDestination href={`/game/${game.slug}`}
-                className="inline-flex min-h-11 items-center gap-2.5 rounded-lg bg-[#7444bd] px-4 text-sm font-semibold text-white hover:bg-[#6236a5] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent">
+                className="inline-flex min-h-11 items-center gap-2.5 rounded-lg bg-[#7444bd] px-4 text-sm font-semibold text-white hover:bg-[#6236a5] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent lg:focus-visible:outline-white">
                 {showVerdict ? 'Read verdict' : 'View game'}<ArrowRight size={16} aria-hidden="true" />
               </CatalogueCardDestination>
               {game.trailerUrl && <a href={game.trailerUrl} target="_blank" rel="noopener noreferrer"
-                className="inline-flex min-h-11 items-center gap-2 rounded-lg px-3 text-sm font-semibold text-foreground hover:bg-surface-2 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent">
+                className="inline-flex min-h-11 items-center gap-2 rounded-lg px-3 text-sm font-semibold text-foreground hover:bg-surface-2 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent lg:text-white lg:hover:bg-white/15 lg:focus-visible:outline-white">
                 <Play size={15} aria-hidden="true" /> Trailer
               </a>}
             </div>
           </div>
         </div>
       </div>
-      {games.length > 1 && <div className="mt-1 flex flex-col items-stretch justify-between gap-1 sm:mt-2.5 sm:gap-2 lg:flex-row lg:items-center lg:gap-3">
+      {games.length > 1 && <div className="mt-1 flex flex-col items-stretch justify-between gap-1 sm:mt-2.5 sm:gap-2 md:flex-row md:items-center md:gap-4 lg:absolute lg:inset-x-14 lg:bottom-5 lg:mt-0 lg:gap-6 xl:inset-x-[4.5rem]">
         <div className="flex shrink-0 items-center justify-end gap-1.5 sm:gap-2 lg:order-2">
-          <span className="mr-auto text-xs font-medium tabular-nums text-secondary lg:mr-1" aria-hidden="true">{index + 1} / {games.length}</span>
+          <span className="mr-auto text-xs font-medium tabular-nums text-secondary lg:mr-1 lg:text-white/85" aria-hidden="true">{index + 1} / {games.length}</span>
           {!reducedMotion && <button type="button"
             className={cn(buttonStyle, "relative w-[5.75rem] gap-1.5 text-xs font-semibold")}
             onClick={togglePlayback}
             aria-label={playing ? 'Pause slideshow' : 'Play slideshow'}>
-            <svg aria-hidden="true" viewBox="0 0 92 44" className="pointer-events-none absolute inset-0 size-full overflow-visible text-accent">
+            <svg aria-hidden="true" viewBox="0 0 92 44" className="pointer-events-none absolute inset-0 size-full overflow-visible text-accent lg:text-[#d9c4fa]">
               <rect ref={playbackOutline} x="1" y="1" width="90" height="42" rx="21" pathLength="100"
                 fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeDasharray="100" strokeDashoffset="100" />
             </svg>
             {playing ? <Pause size={15} aria-hidden="true" /> : <Play size={15} aria-hidden="true" />}
             {playing ? 'Pause' : 'Play'}
           </button>}
-          <button type="button" className={buttonStyle} aria-label="Previous game" onClick={() => moveBy(-1)}><ChevronLeft size={19} /></button>
-          <button type="button" className={buttonStyle} aria-label="Next game" onClick={() => moveBy(1)}><ChevronRight size={19} /></button>
+          <button type="button" className={buttonStyle} aria-label="Previous game" onClick={event => moveBy(-1, event.detail > 0)}><ChevronLeft size={19} /></button>
+          <button type="button" className={buttonStyle} aria-label="Next game" onClick={event => moveBy(1, event.detail > 0)}><ChevronRight size={19} /></button>
         </div>
         <div role="group" style={{ gridTemplateColumns: `repeat(${games.length}, minmax(0, 1fr))` }}
-          className="relative order-first grid min-w-0 flex-1 touch-pan-y select-none sm:gap-1.5"
+          className="relative order-first grid min-w-0 flex-1 touch-pan-y select-none max-[359px]:-mx-2.5 sm:gap-1.5 lg:max-w-[32rem] lg:gap-1"
           onPointerDown={startScrub} onPointerMove={moveScrub} onPointerUp={finishScrub}
           onPointerCancel={finishScrub}
           onLostPointerCapture={event => {
@@ -283,11 +290,14 @@ export default function HeroCarousel({ games, interval = 7000 }: { games: Spotli
           {games.map((entry, position) => (
             <button type="button" key={entry.id} data-slide-index={position} onClick={() => setPage(position)}
               aria-label={`Go to slide ${position + 1}: ${entry.title}`} aria-current={position === index ? 'true' : undefined} title={entry.title}
-              className={cn('relative flex h-8 min-w-0 items-center overflow-hidden rounded-md px-0.5 focus-visible:outline-2 focus-visible:outline-accent sm:h-11 sm:rounded-lg sm:border-2 sm:bg-surface-2 sm:px-0',
-                position === index ? 'sm:border-accent' : 'sm:border-border sm:hover:border-secondary')}>
-              <span aria-hidden="true" className="h-1 w-full rounded-full bg-border sm:hidden" />
-              <span className="absolute inset-0 hidden sm:block">
-                <SafeImage src={entry.coverImage || entry.headerImage || ''} alt="" fill sizes="88px" quality={75}
+              className={cn('relative flex h-8 min-w-0 items-center justify-center overflow-hidden rounded-md px-0.5 focus-visible:outline-2 focus-visible:outline-accent sm:h-11 sm:px-0 lg:focus-visible:outline-white',
+                position === index && 'sm:ring-2 sm:ring-inset sm:ring-accent lg:ring-[#d9c4fa]')}>
+              <span aria-hidden="true" className={cn("h-1 w-full rounded-full bg-border sm:w-2 lg:bg-white/60",
+                position === index && "sm:bg-accent lg:bg-[#d9c4fa]")} />
+              <span
+                className={cn("pointer-events-none absolute inset-0.5 hidden overflow-hidden rounded-sm sm:block",
+                  position !== index && "opacity-70")}>
+                <SafeImage src={entry.coverImage || entry.headerImage || ''} alt="" fill sizes="(min-width: 1024px) 38px, 56px" loader={heroThumbnailLoader} loading="lazy" fetchPriority="low"
                   className="object-cover object-[50%_35%]" fallback={<span className="text-sm font-semibold text-secondary">{position + 1}</span>} />
               </span>
             </button>

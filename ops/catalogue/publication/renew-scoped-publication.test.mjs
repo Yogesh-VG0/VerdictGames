@@ -122,3 +122,33 @@ test("Cloudflare readback separates credentials and refuses split routing or unm
   await cloudflare.promote(successor.workerVersion);
   assert.equal(requests.length, 7);
 });
+
+test("hosted ledger reads book capacity before transport and settle reported reads", async () => {
+  const events = [];
+  let admitted = false;
+  let rowsRead = 3;
+  const cloudflare = createScopedRenewalCloudflare({ accountId: "1".repeat(32), workerName: "scoped-test",
+    visibilityDatabaseId: active.workerVersion, workerReadToken: "worker-fixture", ledgerReadToken: "read-fixture",
+    now: () => now,
+    readBudget: { book(limit) {
+      if (!admitted) throw new Error("budget deferred");
+      events.push("book");
+      return observed => {
+        events.push("settle");
+        assert.ok(Number.isSafeInteger(observed) && observed <= limit, "incomplete read metering");
+      };
+    } },
+    send: async () => {
+      events.push("send");
+      return Response.json({ success: true, result: [{ success: true, meta: { rows_written: 0, rows_read: rowsRead },
+        results: [evidence.ledger] }] });
+    },
+  });
+  await assert.rejects(cloudflare.readLedger(), /budget deferred/);
+  assert.deepEqual(events, []);
+  admitted = true;
+  assert.deepEqual(await cloudflare.readLedger(), evidence.ledger);
+  assert.deepEqual(events, ["book", "send", "settle"]);
+  rowsRead = undefined;
+  await assert.rejects(cloudflare.readLedger(), /incomplete read metering/);
+});

@@ -1,19 +1,48 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { mkdirSync, mkdtempSync, rmdirSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
+import { createWithdrawalLedger } from "../database/withdrawal-ledger.mjs";
 import { test } from "node:test";
 import { hostedPublicationSchema, openHostedPublication, publicationSignature, runHostedPublication } from "./hosted-publication.mjs";
 import { createPublicationD1, createPublicationProjectionReservation, publicationCanaries, publicationSourceAddress, readCertifiedComparison, readPublicationQuota, readPublicationSourceControls, readVercelPublicationToken,
   verifyPublicationRouting, verifyPublicationSource, verifyStagedWorker, waitForPublicationReadback } from "./hosted-publication-adapters.mjs";
 import { migrationDigest } from "./reconcile-current-data.mjs";
 import { createPublicationWriteBudget, publicationWriteBudgetSchema } from "./publication-write-budget.mjs";
-import { prepareHostedGenerationCandidate, prepareHostedPublicationArtifacts } from "./prepare-hosted-publication.mjs";
+import { enqueueHostedPublication, prepareHostedGenerationCandidate, prepareHostedPublicationArtifacts, replacementTrigger } from "./prepare-hosted-publication.mjs";
 import { acceptanceAdmissionSchema, admissionSchema, readWindow, reserveLane } from "../edge/read-admission.mjs";
+import { nextReviewedPresentation, reviewedPresentationReceipt } from "./reviewed-presentation-queue.mjs";
 
 const instant = Date.parse("2026-12-11T23:00:00Z");
+
+test('the owned presentation queue waits for its window and skips only exact accepted receipts', async t => {
+  const sqlite = new DatabaseSync(':memory:');
+  t.after(() => sqlite.close());
+  sqlite.exec(hostedPublicationSchema[1]);
+  const db = { prepare: sql => ({ bind: (...args) => ({ first: () => sqlite.prepare(sql).get(...args) }) }) };
+  const from = '2026-12-11T22:00:00Z';
+  const until = '2026-12-12T00:00:00Z';
+  const slugs = ['ghost-of-tsushima', 'valheim'];
+  const setting = JSON.stringify({ from, until, slugs });
+  assert.equal(await nextReviewedPresentation(db, setting, Date.parse(from) - 1000), null);
+  assert.equal(await nextReviewedPresentation(db, setting, Date.parse(until)), null);
+  await assert.rejects(nextReviewedPresentation(db, JSON.stringify({ from, until, slugs: ['another-title'] }), instant),
+    /exact reviewed presentations/);
+  const ghost = { id: '360a5deb-c2e9-4ba6-8c61-b3c47218109c', slug: slugs[0] };
+  const candidate = { plan: { manifest: { providerMetadata: { refresh: { kind: 'reviewed-presentation', ...ghost } } } } };
+  assert.deepEqual(reviewedPresentationReceipt(candidate), ghost);
+  assert.deepEqual({ ...await nextReviewedPresentation(db, setting, instant) }, ghost);
+  const insert = sqlite.prepare('INSERT INTO hosted_publication_transition VALUES (?,?,?,?,?,?)');
+  insert.run('prior-worker', 'target-worker', 'candidate', from, null, null);
+  assert.equal((await nextReviewedPresentation(db, setting, instant)).slug, ghost.slug);
+  const acknowledge = sqlite.prepare('UPDATE hosted_publication_transition SET accepted_utc=?,receipt=?');
+  acknowledge.run(from, JSON.stringify({ outcome: 'accepted', workerVersion: 'other-worker', reviewedPresentation: ghost }));
+  assert.equal((await nextReviewedPresentation(db, setting, instant)).slug, ghost.slug);
+  acknowledge.run(from, JSON.stringify({ outcome: 'reconciled', workerVersion: 'target-worker', reviewedPresentation: ghost }));
+  assert.equal((await nextReviewedPresentation(db, setting, instant)).slug, slugs[1]);
+});
 
 test('projection configuration errors do not include supplied credential values', () => {
   const secret = 'fixture-value-that-must-not-appear';
@@ -127,14 +156,17 @@ test("generation preparation binds staged delivery, exact sitemap bytes and the 
   await assert.rejects(prepareHostedGenerationCandidate(input), /catalogue sitemap differs/);
 });
 
-function fixture(t, kind) {
+function fixture(t, kind, withWithdrawal = false, withSteam = false, withServing = false) {
   const database = new DatabaseSync(":memory:");
   t.after(() => database.close());
   for (const sql of [...hostedPublicationSchema, publicationWriteBudgetSchema]) database.exec(sql);
   const control = {
     prepare(sql) { return { bind: (...args) => ({
       first: async () => database.prepare(sql).get(...args) ?? null,
-      execute: () => ({ results: database.prepare(sql).all(...args) }),
+      execute: () => {
+        const statement = database.prepare(sql);
+        return statement.columns().length ? { results: statement.all(...args) } : { meta: statement.run(...args) };
+      },
     }) }; },
     async batch(statements) {
       database.exec('BEGIN');
@@ -148,11 +180,32 @@ function fixture(t, kind) {
       }
     },
   };
-  const manifest = { epoch: next.epoch, expiresAt: next.expiresAt, sourceDigest: next.projectionSha256,
-    tombstonesSha256: migrationDigest(denied), artifacts: { static: next.assetSha256 } };
-  const successor = { ...next, generation: kind === "renewal" ? active.generation : migrationDigest(manifest) };
+  const withdrawal = withWithdrawal ? { commandId: "cccccccc-cccc-4ccc-accc-cccccccccccc",
+    receiptSha256: "f".repeat(64), targets: [{ id: denied[0], slug: "withdrawn" }],
+    ...(withWithdrawal === "recovery-window" && { recoveryUntil: until + 300_000 }) } : null;
+  const release = withdrawal ? { ...next, epoch: active.epoch + 2,
+    sourceControlsSha256: withWithdrawal === "existing-controls" ? active.sourceControlsSha256 : "1".repeat(64),
+    sitemapSha256: "2".repeat(64), assetSha256: "3".repeat(64) } : withSteam ? { ...next, epoch: active.epoch + 2 } : next;
+  const steamScoreCorrection = withSteam ? { purpose: "successor", planSha256: "6".repeat(64),
+    actorId: "aaaaaaaa-aaaa-4aaa-aaaa-aaaaaaaaaaaa", gameIds: ["dddddddd-dddd-4ddd-addd-dddddddddddd"] } : null;
+  const manifest = { epoch: release.epoch, expiresAt: release.expiresAt, sourceDigest: release.projectionSha256,
+    tombstonesSha256: migrationDigest(denied), artifacts: { static: release.assetSha256, d1: "4".repeat(64) },
+    visibleIdentitySha256: "5".repeat(64), ...(withSteam && { steamScoreCorrection }),
+    ...(withServing && { fullCatalogueStage: "7".repeat(64), servingPlanSha256: "8".repeat(64),
+      servingStaticCheckpointSha256: "a".repeat(64) }) };
+  const successor = { ...release, generation: kind === "renewal" ? active.generation : migrationDigest(manifest) };
   const plan = { manifest, manifestSha256: successor.generation, generation: successor.generation, expectedActive: active.generation };
-  const candidate = { kind, active, successor, plan, from, until, denied, canaries: {} };
+  const rollbackManifest = { servingRollbackOf: successor.generation, sourceDigest: active.projectionSha256,
+    epoch: active.epoch, expiresAt: active.expiresAt, tombstonesSha256: manifest.tombstonesSha256,
+    artifacts: { static: active.assetSha256 } };
+  const rollback = { ...active, generation: migrationDigest(rollbackManifest),
+    workerVersion: "abababab-abab-4bab-abab-abababababab", workerContentEtag: "9".repeat(64),
+    sourceControlsSha256: successor.sourceControlsSha256 };
+  const candidate = { kind, active, successor, plan, from, until, denied, canaries: {},
+    ...(withServing && { servingRollback: { release: rollback, manifest: rollbackManifest }, canaries: { runtime: true } }),
+    ...(withdrawal && { withdrawal, canaries: { denied: ["/game/withdrawn"] } }),
+    ...((withdrawal || withSteam) && { source: { kind: "frozen-projection", complete: true,
+      controlsSha256: successor.sourceControlsSha256 } }) };
   const id = migrationDigest(candidate);
   let metered = 19_850;
   const key = Buffer.alloc(32, 4);
@@ -161,6 +214,20 @@ function fixture(t, kind) {
   const opened = openHostedPublication({ body, signature, candidate_sha256: id }, key);
   assert.equal(opened.id, id);
   database.prepare("INSERT INTO hosted_publication_candidate VALUES (1,?,?,?)").run(id, body, signature);
+  if (withdrawal || withSteam) {
+    for (const file of ["withdrawal-ledger.sql", "source-mutation-barrier.sql", "source-mutation-visibility.sql"]) {
+      database.exec(readFileSync(new URL("../database/" + file, import.meta.url), "utf8"));
+    }
+    database.prepare("UPDATE visibility_epoch SET epoch=?, active_generation=? WHERE slot=1").run(active.epoch, active.generation);
+    database.prepare("INSERT INTO visibility_certificate(generation,manifest_sha256,epoch) VALUES(?,?,?)")
+      .run(active.generation, active.generation, active.epoch);
+    if (withdrawal) {
+      database.prepare("INSERT INTO source_mutation_barrier(command_id,intent_sha256) VALUES(?,?)")
+        .run(withdrawal.commandId, "b".repeat(64));
+      database.prepare(`UPDATE source_mutation_barrier SET outcome='committed',source_xid='42',receipt_sha256=?,
+        deleted_games_json='[]',hidden_games_json=? WHERE command_id=?`).run(withdrawal.receiptSha256, JSON.stringify(denied), withdrawal.commandId);
+    }
+  }
   let now = instant;
   const clock = () => now;
   const reserve = createPublicationWriteBudget(control, async () => ({ plan: "free", scope: "account", rowsWritten: metered,
@@ -177,8 +244,11 @@ function fixture(t, kind) {
   };
   const history = [{ id: 'original', version: active.workerVersion, createdAt: instant - 5000 }];
   const cloud = { readDeployment: async () => live.worker, readDeploymentHistory: async () => history.slice(0, 3),
-    readLedger: async () => ({ generation: live.generation, manifestSha256: live.generation, epoch: live.epoch,
-      pending: 0, checkedAt: instant }),
+    readLedger: async () => withdrawal || withSteam ? { ...database.prepare(`SELECT e.epoch,e.active_generation AS generation,
+      c.manifest_sha256 AS manifestSha256, EXISTS (SELECT 1 FROM source_mutation_barrier WHERE outcome IS NULL) AS pending
+      FROM visibility_epoch e LEFT JOIN visibility_certificate c
+      ON c.generation=e.active_generation AND c.epoch=e.epoch WHERE e.slot=1`).get(), checkedAt: instant } :
+      ({ generation: live.generation, manifestSha256: live.manifest ?? live.generation, epoch: live.epoch, pending: 0, checkedAt: instant }),
     promote: async (version, kind) => {
       live.sends++;
       if (live.unknownBeforeResponse) throw new Error('Unknown provider write');
@@ -189,7 +259,36 @@ function fixture(t, kind) {
       if (live.lostResponse) throw new Error("fixture interrupted after commit");
     },
   };
+  const servingEvents = [];
   const evidence = {
+    async reserveServing() { return live.noServingBudget ? null : { fixture: true }; },
+    async suspendServing() {
+      assert.equal(live.worker, successor.workerVersion);
+      servingEvents.push('suspend');
+      live.manifest = 'serving-cutover:' + successor.generation;
+      if (live.lostSuspension) throw new Error('Fixture suspension acknowledgement lost');
+    },
+    async activateServing() {
+      assert.equal(live.manifest, 'serving-cutover:' + successor.generation);
+      servingEvents.push('forward');
+      live.servingState = 'active';
+      if (live.lostServingResponse) throw new Error('Fixture serving swap acknowledgement lost');
+    },
+    async verifyServingForActivation() { assert.equal(live.servingState, 'active'); },
+    async verifyServingRollback() { assert.equal(live.manifest, 'serving-cutover:' + successor.generation); },
+    async rollbackServing() {
+      assert.equal(live.manifest, 'serving-cutover:' + successor.generation);
+      servingEvents.push('reverse');
+      live.servingState = 'rolled-back';
+      if (live.lostReverseResponse) throw new Error('Fixture reverse swap acknowledgement lost');
+    },
+    async verifyServingRestored(candidate, reversed = false) {
+      assert.equal(live.servingState ?? 'staged', reversed ? 'rolled-back' : 'staged');
+    },
+    async archiveServingSuspension(candidate, release) {
+      assert.equal(live.generation, release.generation);
+      servingEvents.push('archive');
+    },
     async read() {
       live.readCount++;
       if (live.readCount === 2 && live.failBeforePromotion) throw new Error('Fixture pre-promotion error');
@@ -198,12 +297,12 @@ function fixture(t, kind) {
       staged: { ...successor, checkedAt: instant, workerFirst: true },
       ingress: { checkedAt: instant, routingVersion: active.routingVersion, canonicalReadsPassed: true, withdrawalPathsPassed: true } };
     },
-    async verifyGeneration(_, proofs, { beforeClaim = false } = {}) {
-      assert.equal(proofs.ledger.epoch, successor.epoch, "Source or visibility drift");
+    async verifyGeneration(candidate, proofs, { beforeClaim = false } = {}) {
+      assert.equal(proofs.ledger.epoch, candidate.successor.epoch, "Source or visibility drift");
       if (beforeClaim && live.dailyLimit) return 'daily-limit';
     },
-    async verifyActivation() {
-      assert.equal(live.epoch, active.epoch, 'Source or visibility drift');
+    async verifyActivation(candidate) {
+      assert.equal((await cloud.readLedger()).epoch, candidate.successor.epoch, 'Source or visibility drift');
       if (live.failActivation) throw new Error("Fixture certificate rejected before activation");
     },
     async verifyAcceptedSource() { assert.ok(!live.sourceDrift, 'Source drift'); },
@@ -211,6 +310,7 @@ function fixture(t, kind) {
       assert.ok(!live.sourceDrift, 'Source drift');
       return { checkedAt: now, controlsSha256: active.sourceControlsSha256 };
     },
+    async verifyServingRollbackProduction(release) { return this.verifyProduction(release); },
     verifyProduction: async release => !live.rejectProbe && (live.verifyDynamic?.(now) ?? true) &&
       release.routingVersion === (live.routingVersion ?? active.routingVersion) &&
       live.worker === release.workerVersion && live.generation === release.generation,
@@ -221,19 +321,244 @@ function fixture(t, kind) {
     canRestoreWorker: async () => true,
   };
   const ledger = { async activate(generation, digest, epoch, prior) {
+    live.activationAttempts = (live.activationAttempts ?? 0) + 1;
     assert.equal(digest, generation);
-    assert.equal(epoch, live.epoch);
+    assert.equal(epoch, (await cloud.readLedger()).epoch);
     assert.equal(prior, live.generation);
     if (live.unknownActivationResponse) throw new Error('Fixture certificate response unknown');
+    if (withdrawal || withSteam) await createWithdrawalLedger(control).activate(generation, digest, epoch, prior);
     live.stateChanges++;
     live.generation = generation;
+    live.manifest = generation;
+    if (withServing) servingEvents.push('certificate');
     if (live.activationResponseLost) throw new Error('Fixture certificate response lost after commit');
   } };
   const envelope = { candidate_sha256: id, body, signature };
   return { run: args => runHostedPublication({ candidate, id, envelope, control, catalogue: control, ledger, hold, cloud, evidence, clock, ...args }),
-    live, database, history, candidate, envelope, cloud, advance: time => { now += time; },
+    live, database, history, candidate, envelope, cloud, hold, control, clock, key, servingEvents, advance: time => { now += time; },
     setMetered: value => { metered = value; } };
 }
+
+test("Steam promotion waits for exact source settlement and never reopens the old certificate", async t => {
+  const fx = fixture(t, "generation", false, true);
+  const { actorId: actor, gameIds, planSha256 } = fx.candidate.plan.manifest.steamScoreCorrection;
+  const id = "cccccccc-cccc-4ccc-accc-cccccccccccc";
+  const targets = { games: gameIds };
+  const payload = createHash("sha256").update(JSON.stringify(["steam-score-correction", gameIds, { planSha256 }])).digest("hex");
+  const digest = migrationDigest({ actor, payload, targets });
+  await assert.rejects(fx.run(), /visibility fence differs/);
+  fx.database.prepare(`INSERT INTO source_mutation_barrier(command_id,intent_sha256,automation_intent,reserved_at)
+    VALUES(?,?,?,?)`).run(id, digest, JSON.stringify({ id, actor, targets, digest }), Math.floor(instant / 1000));
+  await assert.rejects(fx.run(), /visibility fence differs/);
+  fx.database.prepare(`UPDATE source_mutation_barrier SET outcome='committed',source_xid='42',receipt_sha256=?,
+    deleted_games_json='[]' WHERE command_id=?`).run("b".repeat(64), id);
+  fx.database.prepare("UPDATE source_mutation_barrier SET intent_sha256=? WHERE command_id=?").run("c".repeat(64), id);
+  await assert.rejects(fx.run(), /committed source barrier differs/);
+  fx.database.prepare("UPDATE source_mutation_barrier SET intent_sha256=? WHERE command_id=?").run(digest, id);
+  assert.equal(fx.live.sends, 0);
+  fx.live.failActivation = true;
+  await assert.rejects(fx.run(), /certificate rejected/);
+  assert.equal((await fx.cloud.readLedger()).manifestSha256, null);
+  assert.equal(fx.live.sends, 1);
+  fx.advance(125_000);
+  fx.live.failActivation = false;
+  assert.equal((await fx.run()).outcome, "reconciled");
+  assert.equal(fx.live.sends, 1);
+  assert.equal((await fx.cloud.readLedger()).manifestSha256, fx.candidate.successor.generation);
+});
+
+function replacementFixture(fx, accepted = false, deployedVersion = 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee') {
+  const prior = fx.candidate;
+  const deployment = { id: 'dddddddd-dddd-4ddd-8ddd-dddddddddddd',
+    version: deployedVersion, createdAt: fx.clock() - 1000 };
+  fx.live.worker = deployment.version;
+  fx.history.unshift(deployment);
+  const replacement = { priorCandidate: fx.envelope.candidate_sha256,
+    claimedAt: fx.database.prepare('SELECT claim_utc FROM hosted_publication_transition').get().claim_utc,
+    ledgerGeneration: accepted ? prior.successor.generation : prior.active.generation, deployment };
+  const expiresAt = fx.clock() + 1_800_000;
+  const manifest = { ...prior.plan.manifest, epoch: prior.successor.epoch + 1, expiresAt };
+  const generation = migrationDigest(manifest);
+  const successor = { ...prior.successor, epoch: manifest.epoch, expiresAt, generation,
+    workerVersion: 'ffffffff-ffff-4fff-8fff-ffffffffffff' };
+  const candidate = { ...prior, active: accepted ? prior.successor : prior.active, replacement, successor,
+    plan: { ...prior.plan, manifest, manifestSha256: generation, generation, expectedActive: replacement.ledgerGeneration },
+    from: fx.clock() - 500, until: fx.clock() + 600_000 };
+  const id = migrationDigest(candidate);
+  const body = JSON.stringify(candidate);
+  const envelope = { body, signature: publicationSignature(body, fx.key), candidate_sha256: id };
+  openHostedPublication(envelope, fx.key);
+  fx.database.exec(replacementTrigger);
+  const visibilityDatabaseId = 'cccccccc-cccc-4ccc-8ccc-cccccccccccc';
+  fx.cloud.readVersion = async () => ({ resources: {
+    script: { etag: successor.workerContentEtag, handlers: ['fetch'] },
+    script_runtime: { assets: { raw_run_worker_first: true, serve_directly: false } },
+    bindings: [
+      ...Object.entries({ PUBLIC_CATALOGUE_GENERATION: generation, PUBLICATION_ASSET_SHA256: successor.assetSha256,
+        PUBLICATION_SITEMAP_SHA256: successor.sitemapSha256, PUBLICATION_EXPIRES_AT: String(expiresAt),
+        PUBLICATION_WORKER_FIRST: '1' }).map(([name, text]) => ({ name, text, type: 'plain_text' })),
+      { name: 'VISIBILITY', type: 'd1', id: visibilityDatabaseId }, { name: 'ASSETS', type: 'assets' },
+    ],
+  } });
+  return { candidate, id, envelope, enqueue: () => enqueueHostedPublication({ candidate, id, envelope,
+    control: fx.control, cloud: fx.cloud, hold: fx.hold, config: { visibilityDatabaseId }, now: fx.clock,
+    openPrior: envelope => openHostedPublication(envelope, fx.key),
+    verifySource: async () => { assert.ok(!fx.live.sourceDrift, 'Changed fixture source controls'); } }) };
+}
+
+test('signed withdrawal replacement atomically fences a late activation and keeps every denial', async t => {
+  const fx = fixture(t, 'generation', true);
+  fx.live.unknownActivationResponse = true;
+  await assert.rejects(fx.run(), /response unknown/);
+  fx.advance(120_100);
+  const retry = replacementFixture(fx);
+  fx.setMetered(95_000);
+  await assert.rejects(retry.enqueue(), /outside its write budget/);
+  assert.equal((await fx.cloud.readLedger()).epoch, fx.candidate.successor.epoch);
+  fx.setMetered(1_000);
+  fx.live.sourceDrift = true;
+  await assert.rejects(retry.enqueue(), /Changed fixture source controls/);
+  assert.equal((await fx.cloud.readLedger()).epoch, fx.candidate.successor.epoch);
+  fx.live.sourceDrift = false;
+  const observed = fx.history[0];
+  fx.history[0] = { ...observed, id: active.workerVersion };
+  await assert.rejects(retry.enqueue(), /Reviewed replacement deployment changed/);
+  fx.history[0] = observed;
+  assert.equal((await retry.enqueue()).outcome, 'withdrawal-replacement-queued');
+  assert.equal((await retry.enqueue()).outcome, 'already-queued');
+  assert.equal((await fx.cloud.readLedger()).manifestSha256, null);
+  assert.equal((await fx.cloud.readLedger()).epoch, retry.candidate.successor.epoch);
+  await assert.rejects(createWithdrawalLedger(fx.control).activate(fx.candidate.successor.generation,
+    fx.candidate.successor.generation, fx.candidate.successor.epoch, active.generation), /not eligible/);
+  assert.equal(fx.database.prepare("SELECT count(*) n FROM hosted_publication_transition_event WHERE event='recovered'").get().n, 1);
+  fx.live.unknownActivationResponse = false;
+  assert.equal((await fx.run(retry)).outcome, 'accepted');
+  assert.equal((await fx.cloud.readLedger()).generation, retry.candidate.successor.generation);
+  assert.equal(fx.database.prepare('SELECT count(*) n FROM visibility_denied_games').get().n, 1);
+});
+
+test('replacement preserves an accepted journal row after expiry or unrelated deployment', async t => {
+  for (const expired of [false, true]) {
+    const fx = fixture(t, 'generation', true);
+    assert.equal((await fx.run()).outcome, 'accepted');
+    fx.advance(expired ? fx.candidate.successor.expiresAt - instant + 1000 : 180_000);
+    const retry = replacementFixture(fx, true, expired ? fx.candidate.successor.workerVersion : undefined);
+    assert.equal((await retry.enqueue()).outcome, 'withdrawal-replacement-queued');
+    assert.equal((await fx.run(retry)).outcome, 'accepted');
+    assert.equal(fx.database.prepare('SELECT count(*) n FROM hosted_publication_transition WHERE accepted_utc IS NOT NULL').get().n, 2);
+  }
+});
+
+test("a settled withdrawal replaces the fenced certificate and never restores the old epoch", async t => {
+  const fx = fixture(t, "generation", true);
+  assert.equal((await fx.cloud.readLedger()).manifestSha256, null);
+  fx.live.activationResponseLost = true;
+  await assert.rejects(fx.run(), /response lost after commit/);
+  fx.live.activationResponseLost = false;
+  assert.equal((await fx.run()).outcome, "reconciled");
+  assert.equal(fx.live.sends, 1);
+  assert.equal(fx.live.stateChanges, 1);
+  assert.equal((await fx.cloud.readLedger()).epoch, active.epoch + 2);
+  assert.equal(fx.database.prepare("SELECT count(*) AS n FROM visibility_denied_games").get().n, 1);
+});
+
+test("withdrawal publication fails closed on receipt drift, missing quota and partial promotion", async t => {
+  const drift = fixture(t, "generation", true);
+  drift.database.prepare("UPDATE source_mutation_barrier SET receipt_sha256=?").run("a".repeat(64));
+  await assert.rejects(drift.run(), /durable withdrawal receipt/);
+  assert.equal(drift.live.sends, 0);
+  const quota = fixture(t, "generation", true);
+  quota.setMetered(95_000);
+  await assert.rejects(quota.run(), /claim unavailable/);
+  assert.equal(quota.live.sends, 0);
+
+  const interrupted = fixture(t, "generation", true);
+  interrupted.live.failActivation = true;
+  await assert.rejects(interrupted.run(), /certificate rejected/);
+  assert.equal(interrupted.live.sends, 1);
+  assert.equal((await interrupted.cloud.readLedger()).manifestSha256, null);
+  interrupted.advance(120_100);
+  interrupted.live.failActivation = false;
+  assert.equal((await interrupted.run()).outcome, "withdrawal-activation-recovered");
+  assert.equal(interrupted.live.sends, 1);
+  assert.equal(interrupted.live.stateChanges, 1);
+
+  const ambiguous = fixture(t, "generation", true);
+  ambiguous.live.unknownActivationResponse = true;
+  await assert.rejects(ambiguous.run(), /response unknown/);
+  ambiguous.advance(120_100);
+  await assert.rejects(ambiguous.run(), /response unknown/);
+  ambiguous.advance(60_100);
+  await assert.rejects(ambiguous.run(), /requires exact successor recovery/);
+  assert.equal(ambiguous.live.sends, 1);
+  assert.equal(ambiguous.live.activationAttempts, 2);
+  assert.equal((await ambiguous.cloud.readLedger()).manifestSha256, null);
+});
+
+test("withdrawal replays only the exact ambiguous activation after renewed evidence", async t => {
+  const fx = fixture(t, "generation", true);
+  fx.live.unknownActivationResponse = true;
+  await assert.rejects(fx.run(), /response unknown/);
+  fx.advance(120_100);
+  fx.live.unknownActivationResponse = false;
+  const results = await Promise.allSettled([fx.run(), fx.run()]);
+  assert.ok(results.some(result => result.status === "fulfilled" && result.value.outcome === "withdrawal-activation-recovered"));
+  assert.equal(fx.live.activationAttempts, 2);
+  assert.equal(fx.live.sends, 1);
+  assert.equal(fx.live.stateChanges, 1);
+  assert.equal(fx.database.prepare("SELECT count(*) AS n FROM visibility_denied_games").get().n, 1);
+});
+
+test("a signed recovery window covers only the promoted withdrawal successor", async t => {
+  for (const withWithdrawal of [true, "recovery-window"]) {
+    const fx = fixture(t, "generation", withWithdrawal);
+    fx.live.failActivation = true;
+    await assert.rejects(fx.run(), /certificate rejected/);
+    fx.advance(until - instant + 1_000);
+    fx.live.failActivation = false;
+    if (withWithdrawal === "recovery-window") {
+      assert.equal((await fx.run()).outcome, "withdrawal-activation-recovered");
+    } else {
+      await assert.rejects(fx.run(), /requires exact successor recovery/);
+      assert.equal((await fx.cloud.readLedger()).manifestSha256, null);
+    }
+    assert.equal(fx.live.sends, 1);
+  }
+  const drift = fixture(t, "generation", "recovery-window");
+  drift.live.failActivation = true;
+  await assert.rejects(drift.run(), /certificate rejected/);
+  drift.advance(120_100);
+  drift.history.unshift({ id: 'unrelated', version: 'dddddddd-dddd-4ddd-addd-dddddddddddd', createdAt: instant + 1_000 });
+  await assert.rejects(drift.run(), /requires exact successor recovery/);
+  assert.equal(drift.live.sends, 1);
+  assert.equal((await drift.cloud.readLedger()).manifestSha256, null);
+});
+
+test("an interrupted withdrawal claim can retry after proving promotion never started", async t => {
+  const fx = fixture(t, "generation", true);
+  fx.live.failBeforePromotion = true;
+  await assert.rejects(fx.run(), /pre-promotion error/);
+  fx.advance(120_100);
+  assert.equal((await fx.run()).outcome, "withdrawal-claim-recovered");
+  assert.equal((await fx.cloud.readLedger()).manifestSha256, null);
+  assert.equal((await fx.run()).outcome, "accepted");
+  assert.equal(fx.live.sends, 1);
+});
+
+test("concurrent publishers admit one withdrawal successor and one certificate", async t => {
+  const fx = fixture(t, "generation", true);
+  const results = await Promise.allSettled([fx.run(), fx.run()]);
+  assert.ok(results.some(result => result.status === "fulfilled" && result.value.outcome === "accepted"));
+  assert.equal(fx.live.sends, 1);
+  assert.equal(fx.live.stateChanges, 1);
+  assert.equal((await fx.cloud.readLedger()).manifestSha256, fx.candidate.successor.generation);
+});
+
+test("another withdrawal can reuse the already installed source controls", async t => {
+  const fx = fixture(t, "generation", "existing-controls");
+  assert.equal(fx.candidate.active.sourceControlsSha256, fx.candidate.successor.sourceControlsSha256);
+  assert.equal((await fx.run()).outcome, "accepted");
+});
 
 test('an authenticated daily quota deferral leaves the candidate queued without a claim', async t => {
   const fx = fixture(t, 'generation');
@@ -699,4 +1024,52 @@ test('the reservation client distinguishes explicit daily exhaustion from generi
   assert.equal(await reserve(503, reason), false);
   assert.equal(await reserve(429), false);
   assert.equal(await reserve(429, { ...reason, 'cache-control': 'public' }), false);
+});
+
+
+test("serving cutover suspends the old certificate before swapping and publishes only after readback", async t => {
+  const fx = fixture(t, "generation", false, false, true);
+  fx.live.noServingBudget = true;
+  assert.equal((await fx.run()).outcome, 'serving-cutover-quota-deferred');
+  assert.equal(fx.live.sends, 0);
+  fx.live.noServingBudget = false;
+  assert.equal((await fx.run()).outcome, 'accepted');
+  assert.deepEqual(fx.servingEvents, ['suspend', 'forward', 'certificate', 'archive']);
+  assert.equal(fx.live.worker, fx.candidate.successor.workerVersion);
+  assert.equal((await fx.run()).outcome, 'already-accepted');
+});
+
+test("serving cutover never reopens the old certificate after the tables could have changed", async t => {
+  const fx = fixture(t, "generation", false, false, true);
+  fx.live.lostServingResponse = true;
+  const result = await fx.run();
+  assert.equal(result.outcome, 'serving-cutover-rolled-back');
+  assert.deepEqual(fx.servingEvents, ['suspend', 'forward', 'reverse', 'certificate', 'archive']);
+  assert.equal(fx.live.generation, fx.candidate.servingRollback.release.generation);
+  assert.notEqual(fx.live.generation, fx.candidate.active.generation);
+  assert.equal((await fx.run()).outcome, 'serving-cutover-rolled-back');
+});
+
+test("serving recovery completes the exact successor after an ambiguous certificate attempt", async t => {
+  const fx = fixture(t, "generation", false, false, true);
+  fx.live.unknownActivationResponse = true;
+  await assert.rejects(fx.run(), /certificate response unknown/);
+  assert.deepEqual(fx.servingEvents, ['suspend', 'forward']);
+  assert.equal(fx.live.manifest, 'serving-cutover:' + fx.candidate.successor.generation);
+  fx.live.unknownActivationResponse = false;
+  fx.advance(121_000);
+  assert.equal((await fx.run()).outcome, 'reconciled');
+  assert.deepEqual(fx.servingEvents, ['suspend', 'forward', 'certificate', 'archive']);
+  assert.equal(fx.live.sends, 1);
+});
+
+test("interrupted serving rollback can acknowledge the distinct certificate after the response is lost", async t => {
+  const fx = fixture(t, "generation", false, false, true);
+  fx.live.lostSuspension = true;
+  fx.live.activationResponseLost = true;
+  await assert.rejects(fx.run(), /lost after commit/);
+  assert.equal(fx.live.generation, fx.candidate.servingRollback.release.generation);
+  fx.live.activationResponseLost = false;
+  assert.equal((await fx.run()).outcome, 'serving-cutover-rolled-back');
+  assert.deepEqual(fx.servingEvents, ['suspend', 'reverse', 'certificate', 'archive']);
 });

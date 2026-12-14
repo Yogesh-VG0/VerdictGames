@@ -17,6 +17,7 @@ type HeroImageProps = {
   src: string;
   alt: string;
   priority?: boolean;
+  eager?: boolean;
   alternate?: string;
   className?: string;
   sizes?: string;
@@ -29,6 +30,7 @@ function HeroImageContent({
   src,
   alt,
   priority = false,
+  eager = false,
   alternate,
   className,
   sizes = "100vw",
@@ -60,7 +62,9 @@ function HeroImageContent({
       className={cn("object-cover", className)}
       style={{ objectFit: fit }}
       sizes={sizes}
-      preload={priority && !useAlternate}
+      preload={priority && !eager && !useAlternate}
+      loading={eager ? "eager" : undefined}
+      fetchPriority={eager ? "high" : undefined}
       loader={cloudinary ? cloudinaryHeroImageLoader
         : activeSrc.startsWith('https://images.igdb.com/') && isProviderHeroArtwork(activeSrc) ? igdbHeroImageLoader : undefined}
       unoptimized={cloudinary ? false : undefined}

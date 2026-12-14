@@ -1,5 +1,5 @@
 import type { Metadata } from "next";
-import { Flame, Trophy } from "lucide-react";
+import { CalendarDays, Flame, Scale, Trophy } from "lucide-react";
 import HeroCarousel from "@/components/HeroCarousel";
 import FadeInSection from "@/components/FadeInSection";
 import GameCard from "@/components/GameCard";
@@ -9,7 +9,10 @@ import HomepageMostAnticipatedSection from "@/components/HomepageMostAnticipated
 import SectionHeader from "@/components/SectionHeader";
 import HomepageClientSections from "@/components/HomepageClientSections";
 import HomepageNewsSection from "@/components/HomepageNewsSection";
+import HomepageRankingTable from "@/components/HomepageRankingTable";
 import GradientText from "@/components/ui/GradientText";
+import { PLATFORM_FILTER_OPTIONS } from "@/components/ui/PlatformIcon";
+import { buildSearchPagePath, DEFAULT_SEARCH_GAMES_STATE } from "@/lib/search";
 import { getHomepagePopularityForDisplay } from "@/lib/services/homepage-popularity";
 import {
   HOMEPAGE_REVALIDATE_SECONDS,
@@ -19,6 +22,8 @@ import {
 import { HOME_DESCRIPTION, HOME_TITLE, serializeJsonLd, SITE_NAME, SITE_URL } from "@/lib/seo";
 
 const CARD_WIDTH = "shrink-0 w-44 sm:w-52 md:w-56 lg:w-60 h-full";
+const TOP_RATED_PLATFORMS = PLATFORM_FILTER_OPTIONS.filter(({ label }) =>
+  ["PC", "PlayStation", "Xbox", "Switch family"].includes(label));
 
 export const revalidate = 300;
 // Catalogue data is cached independently in the service layer. Render the
@@ -56,7 +61,7 @@ export default async function HomePage() {
   const { data: homepage } = homepageResult;
   const mostAnticipatedGames = anticipatedResult.data;
   const degraded = homepageResult.degraded;
-  const featured = homepage.hero.filter((game) => game.headerImage);
+  const featured = homepage.hero;
   const { items: trendingGames } = getHomepagePopularityForDisplay(homepage.trending);
   const hasTrendingGames = trendingGames.length > 0;
   const hasMostAnticipatedGames = mostAnticipatedGames.length > 0;
@@ -76,10 +81,15 @@ export default async function HomePage() {
       {/* ── 1. Hero Carousel ── */}
       <section className="relative">
         <div className="absolute inset-0 hero-spotlight pointer-events-none" />
-        <FadeInSection>
-          {featured.length > 0 ? <HeroCarousel games={featured.map(toSpotlightGame)} interval={7000} /> : null}
-        </FadeInSection>
+        {featured.length > 0 ? <HeroCarousel games={featured.map(toSpotlightGame)} interval={7000} /> : null}
       </section>
+      <nav aria-label="Catalogue shortcuts" className="mx-auto flex max-w-[1400px] flex-wrap gap-2 px-4 pt-4">
+        {([{ href: '/calendar', label: 'Release calendar', Icon: CalendarDays }, { href: '/compare', label: 'Compare games', Icon: Scale }]).map(({ href, label, Icon }) => (
+          <a key={href} href={href} className="inline-flex min-h-10 items-center gap-2 rounded-full border border-control-border px-3 text-sm text-secondary hover:border-accent hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent">
+            <Icon size={16} aria-hidden="true" /> {label}
+          </a>
+        ))}
+      </nav>
 
       {/* ── 2. Trending Now ── */}
       {hasTrendingGames || !degraded ? (
@@ -140,6 +150,19 @@ export default async function HomePage() {
                   subtitle="High Verdict scores with substantial review evidence, balanced by recency and player activity"
                   gradient="linear-gradient(90deg, #facc15 0%, #f97316 25%, #eab308 50%, #22c55e 75%, #facc15 100%)"
                 />
+                <nav aria-label="Top rated by platform" className="mb-4 flex flex-wrap gap-2">
+                  {TOP_RATED_PLATFORMS.map(({ label, value }) => (
+                    <a key={value} href={buildSearchPagePath({
+                      browseTab: "games",
+                      games: { ...DEFAULT_SEARCH_GAMES_STATE, platform: value, sort: "top-rated" },
+                    })}
+                    className="inline-flex min-h-9 items-center rounded-full border border-control-border px-3 text-sm font-medium text-secondary hover:border-accent hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent">
+                      {label}
+                    </a>
+                  ))}
+                </nav>
+                <HomepageRankingTable games={topRatedGames.map(({ slug, title, score, reviewCount }) =>
+                  ({ slug, title, score, reviewCount }))} />
                 <HorizontalScroll>
                   {topRatedGames.map((game) => (
                     <div key={game.id} className={CARD_WIDTH}>
