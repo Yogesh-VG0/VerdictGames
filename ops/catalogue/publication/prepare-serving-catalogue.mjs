@@ -204,7 +204,7 @@ export async function stageServingCatalogueBatch(db, plan, ordinal, hold, clock 
   return { outcome: "staged", rowsWritten, ...(releasedWrites && { releasedWrites }) };
 }
 
-export async function runServingCatalogueStaging(db, plan, hold, { limit = 1, clock = Date.now, deadline = Infinity, remainingReads = () => Infinity, verify = true } = {}) {
+export async function runServingCatalogueStaging(db, plan, hold, { limit = 1, clock = Date.now, deadline = Infinity, remainingReads = () => Infinity, verify = true, sealOnly = false } = {}) {
   assert.ok(Number.isSafeInteger(limit) && limit > 0 && limit <= maxServingBatchesPerSlot, "Invalid serving staging batch limit");
   const descriptor = readServingCataloguePlan(plan);
   const rows = await db.prepare("SELECT ordinal,digest FROM next_catalogue_batch ORDER BY ordinal LIMIT ?", checkpointReadLimit(plan))
@@ -214,6 +214,7 @@ export async function runServingCatalogueStaging(db, plan, hold, { limit = 1, cl
   }
   const done = new Set(rows.results.map(({ ordinal }) => ordinal));
   const pending = plan.batches.map((_, ordinal) => ordinal).filter(ordinal => !done.has(ordinal));
+  if (sealOnly) assert.equal(pending.length, 0, "Seal recovery requires all checkpoints");
   let spent = 0;
   let releasedWrites = 0;
   for (const ordinal of pending.slice(0, limit)) {
@@ -237,10 +238,23 @@ function countReadLimit(table, count) {
   return table === "search_text" ? 22_000 : count + 4;
 }
 
+// FTS5 scans the preceding rowids again on each cursor page. The stored
+// search terms fit in one bounded response. Include an extra row to detect
+// additions and retain the exact per-record digest check below.
+function pageSize(table, count) {
+  return table === "game_search" ? count + 1 : 512;
+}
+function pageReads(table, count) {
+  return pageSize(table, count) + 8;
+}
+
 function servingVerificationReadLimit(plan) {
   const inventories = tables.reduce((sum, table) => sum + countReadLimit(table, plan.counts[table]), 0);
-  const pages = Object.keys(readbackColumns).reduce((sum, table) => sum + Math.ceil(plan.counts[table] / 512), 0);
-  return indexedReadLimit + plan.batches.length + 4 + inventories + pages * 520 + plan.counts.game + 4;
+  const pages = Object.keys(readbackColumns).reduce((sum, table) => {
+    const count = plan.counts[table];
+    return sum + Math.ceil(count / pageSize(table, count)) * pageReads(table, count);
+  }, 0);
+  return indexedReadLimit + plan.batches.length + 4 + inventories + pages + plan.counts.game + 4;
 }
 
 export async function verifyServingCatalogueStage(db, plan) {
@@ -273,10 +287,11 @@ export async function verifyServingCatalogueStage(db, plan) {
     const keys = columns.slice(0, table === "facet" ? 3 : 1);
     const key = keys.join(",");
     let cursor = [];
-    for (let offset = 0; offset < descriptor.counts[table]; offset += 512) {
+    const size = pageSize(table, descriptor.counts[table]);
+    for (let offset = 0; offset < descriptor.counts[table]; offset += size) {
       const where = cursor.length ? `WHERE (${key}) > ${placeholders(keys)}` : "";
       const { results } = await db.prepare(`SELECT ${columns.join(",")} FROM ${stagedName(table)}
-        ${where} ORDER BY ${key} LIMIT 512`, 520).bind(...cursor).all();
+        ${where} ORDER BY ${key} LIMIT ${size}`, pageReads(table, descriptor.counts[table])).bind(...cursor).all();
       assert.ok(results.length > 0, "Serving readback ended before the expected row count");
       for (const row of results) {
         const values = columns.map(column => row[column]);
