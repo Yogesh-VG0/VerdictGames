@@ -727,10 +727,11 @@ export async function ingestGameDirect(sql, query, options = {}) {
     if (updateHeader || Object.keys(upd).length > 0) {
       const affected = await runCatalogueWrite(sql, "provider-ingest", async (tx, register) => {
         register([existing.id], [cur?.write_revision, upd, updateHeader, existing.header_image, mappings]);
+        // Bind through text so postgres.js preserves fractional microseconds.
         const revision = tx` AND rawg_id IS NOT DISTINCT FROM ${existing.rawg_id}
           AND steam_app_id IS NOT DISTINCT FROM ${existing.steam_app_id}
           AND igdb_id IS NOT DISTINCT FROM ${existing.igdb_id}
-          AND updated_at = ${cur?.write_revision ?? null}::timestamptz`;
+          AND updated_at = ${cur?.write_revision ?? null}::text::timestamptz`;
         const result = updateHeader
           ? await tx`UPDATE games SET ${tx(upd)}, header_image = CASE WHEN header_image IS NOT DISTINCT FROM ${existing.header_image}
               AND (is_featured_manual IS NOT TRUE OR NULLIF(header_image, '') IS NULL)
@@ -815,15 +816,25 @@ export async function reEnrichBatch(sql, { limit = 10 } = {}) {
     ) picked ON true`;
   const priority = snapshot.filter(game => game.id);
   const catalogue = snapshot[0]?.catalogue ?? null;
+  // Keep at least half of deep rotation in strict oldest-due order.
+  // Prefer games without a verified IGDB mapping for the remaining slots.
+  const slots = batchLimit - priority.length;
   const rotating = await sql`
-    SELECT g.id, g.title, g.last_enriched_at
-    FROM public.games g
-    LEFT JOIN public.maintenance_item_due_state s ON s.game_id = g.id AND s.job = 're-enrich'
-    WHERE g.id <> ALL(${priority.map(game => game.id)}::uuid[])
-      AND COALESCE(s.next_attempt_at, g.last_enriched_at + interval '45 days', '-infinity') <= now()
-      AND (g.is_refreshing IS DISTINCT FROM true OR g.refresh_started_at < ${lockCutoff} OR g.refresh_started_at IS NULL)
-    ORDER BY COALESCE(s.next_attempt_at, g.last_enriched_at, '-infinity'), g.id
-    LIMIT ${batchLimit - priority.length}`;
+    WITH due AS (
+      SELECT g.id,g.title,g.last_enriched_at,
+        COALESCE(s.next_attempt_at,g.last_enriched_at,'-infinity') AS due_at,
+        (m.game_id IS NULL AND g.rawg_id > 0) IS TRUE AS needs_rawg
+      FROM public.games g
+      LEFT JOIN public.game_sources m ON m.game_id=g.id AND m.source_name='igdb' AND m.source_game_id=g.igdb_id::text
+      LEFT JOIN public.maintenance_item_due_state s ON s.game_id=g.id AND s.job='re-enrich'
+      WHERE g.id <> ALL(${priority.map(game => game.id)}::uuid[])
+        AND COALESCE(s.next_attempt_at, g.last_enriched_at + interval '45 days', '-infinity') <= now()
+        AND (g.is_refreshing IS DISTINCT FROM true OR g.refresh_started_at < ${lockCutoff} OR g.refresh_started_at IS NULL)
+    ), ranked AS (
+      SELECT *, row_number() OVER (PARTITION BY needs_rawg ORDER BY due_at,id) AS n FROM due
+    )
+    SELECT id,title,last_enriched_at FROM ranked
+    ORDER BY (needs_rawg AND n<=${Math.floor(slots/2)}) DESC, due_at,id LIMIT ${slots}`;
   const all = [...priority.map(game => ({ ...game, dueDays: 1 })), ...rotating.map(game => ({ ...game, dueDays: 45 }))];
   const log = [`Selected ${all.length} due games (${priority.length} priority, ${rotating.length} rotating)`];
 

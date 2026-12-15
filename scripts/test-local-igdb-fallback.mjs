@@ -6,6 +6,7 @@ import path from 'node:path';
 import {pathToFileURL} from 'node:url';
 import {spawnSync} from 'node:child_process';
 import postgres from 'postgres';
+import { rotateMetadata } from './lib/metadata-rotation.mjs';
 import {checkProviderClaims} from './lib/test-provider-claims.mjs';
 import { refreshIgdbCatalogue,upsertIgdbEssential } from './lib/igdb-fallback.mjs';
 const address=new URL(process.env.SUPABASE_DB_URL);assert.equal(address.hostname,'127.0.0.1');
@@ -29,6 +30,28 @@ try {
   assert.equal(stored.rawg_id,null);assert.equal(stored.review_count,0);assert.equal(stored.verdict_score,0);
   assert.deepEqual(stored.platforms,['PC']);assert.deepEqual(stored.genres,['RPG']);
   assert.match(stored.cover_image,/images\.igdb\.com/);
+  const rotation = async (repair, response) => rotateMetadata(sql, async (endpoint,body) => {
+    assert.equal(endpoint,'games');
+    assert.ok(body.includes(String(id)));
+    return response;
+  }, {repair,pause:async()=>{}});
+  const observed = {...game,updated_at:Math.floor(Date.now()/1000)-60,
+    involved_companies:[{developer:true,company:{name:'Local Fixture Studio'}}]};
+  const compare = await rotation(false,[observed]);
+  assert.equal(compare.pending,1);
+  assert.equal((await sql`SELECT developer FROM games WHERE id=${stored.id}`)[0].developer,stored.developer);
+  const retry = () => sql`UPDATE public.igdb_rotation SET due_at=now() WHERE game_id=${stored.id}`;
+  await retry();
+  const bad = await rotation(true,[observed,observed]);
+  assert.ok(bad.unavailable > 0);
+  assert.equal((await sql`SELECT checked_at FROM public.igdb_rotation WHERE game_id=${stored.id}`)[0].checked_at,null);
+  await retry();
+  const repaired = await rotation(true,[observed]);
+  assert.equal(repaired.patched,1);
+  const [actual] = await sql`SELECT developer,last_enriched_at FROM public.games WHERE id=${stored.id}`;
+  assert.equal(actual.developer,'Local Fixture Studio');
+  assert.deepEqual(actual.last_enriched_at,stored.last_enriched_at);
+  console.log('PASS comparison only, malformed response, verified repair and independent enrichment clock');
   const canonical=stored.slug;
   await sql`UPDATE public.games SET review_count=1234,verdict_score=87,confidence=0.9,rawg_id=${id},
     description='Preserve this manually edited description.',cover_image='https://images.igdb.com/igdb/image/upload/t_cover_big/coOLD.jpg',
