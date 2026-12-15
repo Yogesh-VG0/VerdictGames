@@ -83,9 +83,9 @@ export default async function HomePage() {
         <div className="absolute inset-0 hero-spotlight pointer-events-none" />
         {featured.length > 0 ? <HeroCarousel games={featured.map(toSpotlightGame)} interval={7000} /> : null}
       </section>
-      <nav aria-label="Catalogue shortcuts" className="mx-auto flex max-w-[1400px] flex-wrap gap-2 px-4 pt-4">
+      <nav aria-label="Catalogue shortcuts" className="mx-auto grid grid-cols-2 sm:flex max-w-[1400px] sm:flex-wrap gap-2 px-4 pt-4">
         {([{ href: '/calendar', label: 'Release calendar', Icon: CalendarDays }, { href: '/compare', label: 'Compare games', Icon: Scale }]).map(({ href, label, Icon }) => (
-          <a key={href} href={href} className="inline-flex min-h-10 items-center gap-2 rounded-full border border-control-border px-3 text-sm text-secondary hover:border-accent hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent">
+          <a key={href} href={href} className="inline-flex min-h-11 items-center justify-center gap-1.5 rounded-full border border-control-border px-1 text-xs min-[380px]:text-sm sm:px-3 text-secondary hover:border-accent hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent">
             <Icon size={16} aria-hidden="true" /> {label}
           </a>
         ))}
@@ -101,10 +101,10 @@ export default async function HomePage() {
                 <SectionHeader
                   title="Popular & Trending"
                   href="/search?sort=trending&activity=popular"
-                  linkLabel="Browse player activity"
+                  linkLabel="View all"
                   icon={<Flame className="w-5 h-5" />}
                   subtitle={hasTrendingGames
-                    ? `${trendingGames.length} games ranked by player activity, growth, long-term popularity or editorial selection`
+                    ? `${trendingGames.length} games across player activity, growth and editorial picks`
                     : "No games currently have enough activity or popularity evidence for this collection."}
                   gradient="linear-gradient(90deg, #f97316 0%, #ef4444 25%, #f97316 50%, #eab308 75%, #f97316 100%)"
                 />
@@ -183,14 +183,14 @@ export default async function HomePage() {
         <div className="max-w-[1400px] mx-auto px-4 py-10">
           <FadeInSection>
             <div className="text-center space-y-4">
-              <h2 className="text-xl sm:text-2xl font-bold">
+              <h2 className="text-balance text-xl sm:text-2xl font-bold">
                 <GradientText text="Multi-Source" gradient="linear-gradient(90deg, #a855f7 0%, #06b6d4 50%, #22c55e 100%)" className="font-bold" />{" "}
                 <span className="text-foreground">Game Intelligence</span>
               </h2>
               <p className="text-sm text-secondary max-w-2xl mx-auto">
                 Sources vary by game.
               </p>
-              <div className="flex items-center justify-center gap-4 sm:gap-8 flex-wrap pt-4">
+              <div className="mx-auto grid max-w-5xl grid-cols-2 gap-x-3 gap-y-5 pt-3 sm:grid-cols-3 lg:grid-cols-6">
                 {[
                   { name: "RAWG", desc: "Metadata & Images", color: "text-foreground" },
                   { name: "Steam", desc: "Reviews & Players", color: "text-pixel-cyan" },
@@ -201,7 +201,7 @@ export default async function HomePage() {
                 ].map((src) => (
                   <div key={src.name} className="text-center">
                     <p className={`text-sm sm:text-base font-bold ${src.color}`}>{src.name}</p>
-                    <p className="text-[10px] sm:text-xs text-tertiary">{src.desc}</p>
+                    <p className="text-xs text-secondary">{src.desc}</p>
                   </div>
                 ))}
               </div>
