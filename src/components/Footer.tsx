@@ -4,7 +4,7 @@ import { SHARED_NAV_DESTINATIONS, SHARED_NAV_LABELS } from "@/lib/shared-nav";
 
 export default function Footer() {
   return (
-    <footer className="border-t border-border bg-surface/50">
+    <footer className="border-t border-border bg-surface/50 pb-[calc(var(--bottom-nav-height,56px)+env(safe-area-inset-bottom))] md:pb-0">
       <div className="max-w-[1400px] mx-auto px-4 py-12">
         <FadeInSection>
           <div className="grid grid-cols-2 md:grid-cols-4 gap-8">
@@ -59,7 +59,7 @@ export default function Footer() {
                 Made by <a href="https://yogeshv.me" className="font-medium text-secondary underline underline-offset-2 hover:text-foreground focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent">Yogesh Vadivel</a>
               </span>
             </p>
-            <p className="text-[10px] text-tertiary">
+            <p className="text-[10px] text-tertiary md:pr-12">
               All game titles, trademarks, and copyrights belong to their respective owners.
             </p>
           </div>
