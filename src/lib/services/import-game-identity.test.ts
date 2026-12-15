@@ -18,3 +18,63 @@ it("rejects the resolved provider title before writing the game or its mappings"
   expect(sql).toHaveBeenCalledTimes(1);
   expect(sql.mock.calls[0][0].join("")).toMatch(/^SELECT/);
 });
+
+it.each([
+  [{ id: "existing", rawg_id: 22, slug: "saga" }],
+  [{ id: "by-slug", slug: "saga" }, { id: "by-provider", rawg_id: 21 }],
+].map(matches => ({ matches })))("refuses ambiguous RAWG ownership before reusing a slug", async ({ matches }) => {
+  provider.rawg.mockResolvedValue({ results: [{ id: 21, name: "Saga", slug: "saga" }] });
+  const sql = vi.fn().mockResolvedValue(matches);
+  const result = await ingestGameDirect(sql as never, "Saga");
+  expect(result).toMatchObject({ success: false, message: "Catalogue slug and RAWG identity conflict" });
+  expect(sql).toHaveBeenCalledTimes(1);
+  expect(sql.mock.calls[0][0].join("")).toContain("LIMIT 2");
+});
+
+it.each([
+  ["https://store.steampowered.com/app/999/", "Steam association conflicts with the stored identity"],
+  ["https://example.org/store.steampowered.com/app/123/", "RAWG did not confirm the expected Steam app"],
+])("checks the exact Steam listing on untargeted refresh of %s", async (url, message) => {
+  const game = { id: 21, name: "Saga", slug: "saga", stores: [{ store: { slug: "steam" }, url }] };
+  provider.rawg.mockImplementation(async (endpoint: string) =>
+    endpoint === "/games" ? { results: [game] } : endpoint === "/games/21" ? game : { results: [] });
+  const sql = vi.fn().mockResolvedValue([{ id: "existing", rawg_id: 21, steam_app_id: 123, slug: "saga" }]);
+  const result = await ingestGameDirect(sql as never, "Saga", {
+    forceRefresh: true, expectedSteamAppId: url.includes("example.org") ? 123 : undefined,
+  });
+  expect(result).toMatchObject({ success: false, message });
+  expect(sql).toHaveBeenCalledTimes(1);
+});
+
+it("stops a new listing from sharing another edition's Steam reviews", async () => {
+  const game = { id: 21, name: "Saga", slug: "saga", stores: [
+    { store: { slug: "steam" }, url: "https://store.steampowered.com/app/123/Saga/" },
+  ] };
+  provider.rawg.mockImplementation(async (endpoint: string) =>
+    endpoint === "/games" ? { results: [game] } : endpoint === "/games/21" ? game : { results: [] });
+  const sql = vi.fn().mockResolvedValueOnce([]).mockResolvedValueOnce([{ owner: true }]);
+  const result = await ingestGameDirect(sql as never, "Saga");
+  expect(result).toMatchObject({ success: false, message: "Steam app already belongs to another catalogue identity" });
+  expect(sql).toHaveBeenCalledTimes(2);
+  expect(sql.mock.calls[1][0].join("")).toContain("public.game_sources");
+});
+
+it("does not count an unrelated existing slug as a successful Steam discovery", async () => {
+  provider.rawg.mockResolvedValue({ results: [{ id: 21, name: "Saga", slug: "saga" }] });
+  const sql = vi.fn().mockResolvedValue([{ id: "existing", rawg_id: 21, steam_app_id: 123 }]);
+  const result = await ingestGameDirect(sql as never, "Saga", { expectedSteamAppId: 999 });
+  expect(result).toMatchObject({ success: false, message: "Existing catalogue entry does not confirm the expected Steam app" });
+  expect(sql).toHaveBeenCalledTimes(1);
+});
+
+it("rejects disagreement between RAWG store details and listing links", async () => {
+  const game = { id: 21, name: "Saga", stores: [{ store: { slug: "steam" }, url: "https://store.steampowered.com/app/123" }] };
+  provider.rawg.mockImplementation(async (endpoint: string) => {
+    if (endpoint === "/games/21/stores") return { results: [{ store_id: 1, url: "https://store.steampowered.com/app/999/" }] };
+    return endpoint === "/games/21" ? game : { results: [] };
+  });
+  const sql = vi.fn().mockResolvedValue([]);
+  const result = await ingestGameDirect(sql as never, "Saga", { expectedRawgId: 21 });
+  expect(result).toMatchObject({ success: false, message: "Conflicting Steam store listings" });
+  expect(sql).toHaveBeenCalledTimes(1);
+});

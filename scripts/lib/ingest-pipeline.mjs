@@ -156,10 +156,17 @@ async function getRawgStoreLinks(id) {
     return [];
   }
 }
-function extractSteamAppId(stores, links) {
-  if (links?.length) { const sl = links.find(s => s.store_id === 1); if (sl?.url) { const m = sl.url.match(/store\.steampowered\.com\/app\/(\d+)/); if (m) return +m[1]; } }
-  if (!stores) return null; const ss = stores.find(s => s.store?.slug === "steam" || s.store?.name?.toLowerCase() === "steam");
-  if (!ss?.url) return null; const m = ss.url.match(/store\.steampowered\.com\/app\/(\d+)/); return m ? +m[1] : null;
+function steamListingIds(stores, links) {
+  const ids = new Set();
+  for (const entry of [...(links ?? []), ...(stores ?? [])]) {
+    if (entry.store_id !== 1 && entry.store?.slug !== "steam" && entry.store?.name?.toLowerCase() !== "steam") continue;
+    if (!entry.url || !URL.canParse(entry.url)) continue;
+    const url = new URL(entry.url);
+    if (!["https:", "http:"].includes(url.protocol) || url.hostname !== "store.steampowered.com") continue;
+    const id = Number(url.pathname.match(/^\/app\/(\d+)(?:\/|$)/)?.[1]);
+    if (Number.isSafeInteger(id) && id > 0 && id <= 2_147_483_647) ids.add(id);
+  }
+  return ids;
 }
 function extractPlayStoreUrl(stores, links) {
   if (links?.length) { const pl = links.find(s => s.store_id === 8); if (pl?.url) return pl.url; }
@@ -426,9 +433,15 @@ export async function ingestGameDirect(sql, query, options = {}) {
       LIMIT 1`;
     if (conflict) return { success: false, message: "RAWG identity already belongs to another game" };
   }
-  const [matchedExisting] = target ? [] : await sql`SELECT id, slug, release_status, release_date, header_image, igdb_id, rawg_id, steam_app_id, is_featured_manual
-    FROM games WHERE slug = ${slug} OR rawg_id = ${best.id} LIMIT 1`;
-  const existing = target ?? matchedExisting;
+  const matches = target ? [target] : await sql`SELECT id, slug, release_status, release_date::text, tags, is_free, monetization, header_image, igdb_id, rawg_id, steam_app_id, is_featured_manual
+    FROM games WHERE slug = ${slug} OR rawg_id = ${best.id} LIMIT 2`;
+  const [existing] = matches;
+  if (matches.length > 1 || (existing?.rawg_id != null && Number(existing.rawg_id) !== best.id)) {
+    return { success: false, message: "Catalogue slug and RAWG identity conflict" };
+  }
+  if (existing && !forceRefresh && expectedSteamAppId && existing.steam_app_id !== expectedSteamAppId) {
+    return { success: false, message: "Existing catalogue entry does not confirm the expected Steam app" };
+  }
   if (existing && !forceRefresh) return rejected(best, true) ??
     { success: true, gameId: existing.id, slug: existing.slug, title: best.name, rawgId: best.id, message: "Already exists.", alreadyExisted: true };
 
@@ -441,16 +454,28 @@ export async function ingestGameDirect(sql, query, options = {}) {
   if (fullGame?.id !== best.id) return { success: false, message: "RAWG detail identity mismatch" };
   const rejectedIdentity = rejected(fullGame, Boolean(existing));
   if (rejectedIdentity) return rejectedIdentity;
-  const linkedSteamId = extractSteamAppId(fullGame.stores, storeLinks);
+  const steamIds = steamListingIds(fullGame.stores, storeLinks);
+  if (steamIds.size > 1) return { success: false, message: "Conflicting Steam store listings" };
+  const [linkedSteamId = null] = steamIds;
   if (expectedSteamAppId && Number(linkedSteamId) !== expectedSteamAppId) {
     return { success: false, message: "RAWG did not confirm the expected Steam app" };
   }
-  if (target?.steam_app_id && linkedSteamId && Number(target.steam_app_id) !== Number(linkedSteamId)) {
+  if (existing?.steam_app_id && linkedSteamId && Number(existing.steam_app_id) !== Number(linkedSteamId)) {
     return { success: false, message: "Steam association conflicts with the stored identity" };
   }
-  const steamAppId = target?.steam_app_id ?? linkedSteamId;
+  const steamAppId = existing?.steam_app_id ?? linkedSteamId;
   if (isLegacySharedSteamListing(existing?.slug ?? slug, steamAppId ?? existing?.steam_app_id)) {
     return { success: false, message: 'Steam lists this app under another catalogue identity.' };
+  }
+  // A newly linked app must not borrow another edition's reviews or activity.
+  if (steamAppId && !existing?.steam_app_id) {
+    const [owner] = await sql`
+      SELECT 1 FROM public.games WHERE steam_app_id = ${steamAppId}
+      UNION ALL
+      SELECT 1 FROM public.game_sources WHERE source_name = 'steam' AND source_game_id = ${String(steamAppId)}
+        AND game_id IS DISTINCT FROM ${existing?.id ?? null}::uuid
+      LIMIT 1`;
+    if (owner) return { success: false, message: "Steam app already belongs to another catalogue identity" };
   }
   const playStoreUrl = extractPlayStoreUrl(fullGame.stores, storeLinks);
   const releaseYear = fullGame.released ? new Date(fullGame.released).getFullYear() : undefined;
@@ -459,7 +484,7 @@ export async function ingestGameDirect(sql, query, options = {}) {
   const [steamRev, steamDet, steamPl, candidateIgdbData, wikiData, hltbData] = await Promise.all([
     steamAppId ? getSteamReviews(steamAppId) : null,
     steamAppId ? getSteamDetails(steamAppId) : null,
-    steamAppId && !target ? getSteamPlayers(steamAppId) : null,
+    steamAppId && !existing ? getSteamPlayers(steamAppId) : null,
     igdbConfigured() ? findIgdb(fullGame.name, releaseYear).catch(e => { console.warn("[ingest] IGDB failed:", e.message); return null; }) : null,
     findWiki(fullGame.name).catch(() => null),
     fetchHLTB(fullGame.name).catch(() => null),
@@ -507,7 +532,7 @@ export async function ingestGameDirect(sql, query, options = {}) {
     developer: fullGame.developers?.[0]?.name, publisher: fullGame.publishers?.[0]?.name, requireCompanies: true,
   });
   const igdbRelease = igdbVerifiedReleaseFields(artworkIgdb, new Date(), existing?.release_status);
-  const observed = reconcileStoreObservation(target, fullGame, linkedSteamId, steamDet, igdbRelease);
+  const observed = reconcileStoreObservation(existing, fullGame, linkedSteamId, steamDet, igdbRelease);
   const verifiedRelease = observed.release_date ? { release_date:observed.release_date, release_status:'released' }
     : igdbRelease.release_status || fullGame.tba ? igdbRelease : steamVerifiedFullRelease(steamDet, {
     appId:artworkSteamId, currentStatus:existing?.release_status, catalogueDate:existing?.release_date || fullGame.released, tags:allTags,
@@ -680,53 +705,52 @@ export async function ingestGameDirect(sql, query, options = {}) {
       }
       upd[key] = val;
     }
-    if (target) {
-      if (!verifiedRelease.release_date && target.release_date &&
-          (target.release_status === 'early_access' || target.release_status === 'early-access' ||
-            (!target.release_status && target.tags?.includes('Early Access')))) {
-        delete upd.release_date;
-      }
-      // Keep the pair consistent when provider data is missing, conflicting
-      // or editorially controlled. Never infer Paid from an absent free tag.
-      delete upd.is_free;
-      delete upd.monetization;
-      if (observed.monetization && !target.is_featured_manual && cur?.monetization === target.monetization &&
-          ['Paid','Free','Unknown',null].includes(cur.monetization)) {
-        upd.is_free = observed.is_free;
-        upd.monetization = observed.monetization;
-      } else if (target.is_free !== isFree) {
-        for (const key of ['price_current','price_currency','price_lowest','price_deal_url']) delete upd[key];
-      }
+    if (!verifiedRelease.release_date && existing.release_date &&
+        (existing.release_status === 'early_access' || existing.release_status === 'early-access' ||
+          (!existing.release_status && existing.tags?.includes('Early Access')))) {
+      delete upd.release_date;
     }
-    if (curPlayers === null) {
-      delete upd.current_players;
-      delete upd.players_updated_at;
-    } else upd.momentum = 0;
+    // Keep the pair consistent when provider data is missing, conflicting
+    // or editorially controlled. Never infer Paid from an absent free tag.
+    delete upd.is_free;
+    delete upd.monetization;
+    if (observed.monetization && !existing.is_featured_manual && cur?.monetization === existing.monetization &&
+        ['Paid','Free','Unknown',null].includes(cur.monetization)) {
+      upd.is_free = observed.is_free;
+      upd.monetization = observed.monetization;
+    } else if (existing.is_free !== isFree) {
+      for (const key of ['price_current','price_currency','price_lowest','price_deal_url']) delete upd[key];
+    }
+    // Metadata refresh must not reset a measured baseline or its timestamp.
+    delete upd.current_players;
+    delete upd.players_updated_at;
     delete upd.peak_players_24h;
     if (cur?.cover_image && !Object.hasOwn(upd, 'cover_image')) upd.media_source = cur.media_source;
 
     const updateHeader = header && header !== existing.header_image;
     if (updateHeader || Object.keys(upd).length > 0) {
-      const guarded = process.env.CATALOGUE_SOURCE_MUTATION_GUARD === "1";
       const affected = await runCatalogueWrite(sql, "provider-ingest", async (tx, register) => {
         register([existing.id], [cur?.write_revision, upd, updateHeader, existing.header_image]);
-        const revision = guarded ? tx` AND updated_at = ${cur?.write_revision ?? null}::timestamptz` : tx``;
+        const revision = tx` AND rawg_id IS NOT DISTINCT FROM ${existing.rawg_id}
+          AND steam_app_id IS NOT DISTINCT FROM ${existing.steam_app_id}
+          AND igdb_id IS NOT DISTINCT FROM ${existing.igdb_id}
+          AND updated_at = ${cur?.write_revision ?? null}::timestamptz`;
         const result = updateHeader
           ? await tx`UPDATE games SET ${tx(upd)}, header_image = CASE WHEN header_image IS NOT DISTINCT FROM ${existing.header_image}
               AND (is_featured_manual IS NOT TRUE OR NULLIF(header_image, '') IS NULL)
               THEN ${header} ELSE header_image END WHERE id = ${existing.id}${revision}`
           : await tx`UPDATE games SET ${tx(upd)} WHERE id = ${existing.id}${revision}`;
-        if (guarded && result.count !== 1) throw Error("Provider ingest game changed before source commit");
+        if (result.count !== 1) throw Error("Provider ingest game changed before source commit");
         return result.count;
       }, { transaction: false });
-      if (guarded && affected !== 1) throw Error("Provider ingest game update could not be confirmed");
+      if (affected !== 1) throw Error("Provider ingest game update could not be confirmed");
     }
     gameId = existing.id;
   } else {
     // INSERT
     const [row] = await sql`INSERT INTO games ${sql(rec)} ON CONFLICT (slug) DO NOTHING RETURNING id`;
     if (row) { gameId = row.id; }
-    else { const [ex] = await sql`SELECT id FROM games WHERE slug = ${slug} LIMIT 1`; gameId = ex?.id ?? null; }
+    else return { success: false, message: "Catalogue slug claimed during ingest. Recheck identity before retrying." };
   }
 
   if (!gameId) return { success: false, gameId: null, slug, title: fullGame.name, rawgId: fullGame.id, message: "DB insert failed.", alreadyExisted: false };
