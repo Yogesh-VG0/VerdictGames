@@ -488,7 +488,11 @@ jobs:
       always() && !cancelled() && vars.CATALOGUE_AUTOMATIC_SERVING_STAGE != '' &&
       !startsWith(needs.resolve.outputs.slot, format('{0}T', vars.CATALOGUE_STAGE_EXHAUSTED_UTC_DAY)) &&
       vars.CATALOGUE_REVIEWED_STEAM_CORRECTION_ENABLED != 'true' && github.event.inputs.mode == 'external_cron' &&
-      github.actor_id == vars.CATALOGUE_EXTERNAL_CRON_ACTOR_ID && needs.resolve.outputs.job == 'refresh-player-counts' &&
+      github.actor_id == vars.CATALOGUE_EXTERNAL_CRON_ACTOR_ID &&
+      (needs.resolve.outputs.job == 'refresh-player-counts' ||
+       (needs.resolve.outputs.job == 'refresh-trending' && needs.resolve.outputs.slot == '2026-12-16T00:17:00.000Z' &&
+        vars.CATALOGUE_SERVING_ACTIVATION_INTENT != '' && vars.CATALOGUE_SCOPED_PUBLICATION_HOLD == 'true' &&
+        vars.CATALOGUE_PUBLISHER_ENABLED != 'true')) &&
       needs.run.outputs.claimed_slot == 'true' && needs.run.outputs.persisted_job_step == 'success' &&
       (needs.catalogue-publication.result == 'success' ||
        (vars.CATALOGUE_PUBLISHER_ENABLED != 'true' && needs.catalogue-publication.result == 'skipped'))
