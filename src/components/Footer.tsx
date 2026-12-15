@@ -55,6 +55,9 @@ export default function Footer() {
           <div className="mt-8 pt-6 border-t border-border flex flex-col sm:flex-row items-center justify-between gap-4">
             <p className="text-[11px] text-tertiary">
               &copy; {new Date().getFullYear()} verdict.games &mdash; Data from <a href="https://rawg.io" className="underline hover:text-foreground">RAWG</a>, <a href="https://store.steampowered.com" className="underline hover:text-foreground">Steam</a>, <a href="https://www.igdb.com" className="underline hover:text-foreground">IGDB</a>, CheapShark, Wikipedia &amp; GX Corner.
+              <span className="mt-2 block">
+                Made by <a href="https://yogeshv.me" className="font-medium text-secondary underline underline-offset-2 hover:text-foreground focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent">Yogesh Vadivel</a>
+              </span>
             </p>
             <p className="text-[10px] text-tertiary">
               All game titles, trademarks, and copyrights belong to their respective owners.
