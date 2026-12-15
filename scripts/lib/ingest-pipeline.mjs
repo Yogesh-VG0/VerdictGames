@@ -636,6 +636,20 @@ export async function ingestGameDirect(sql, query, options = {}) {
   if (conflict) return { success:false, message:'Provider identity belongs to another catalogue entry' };
 
   // ── 6. Upsert game ──
+  const mappings = [['rawg', String(fullGame.id), 'https://rawg.io/games/' + fullGame.slug]];
+  if (steamAppId) mappings.push(['steam', String(steamAppId), 'https://store.steampowered.com/app/' + steamAppId]);
+  if (artworkIgdb && ie?.igdbId) mappings.push(['igdb', String(ie.igdbId), ie.igdbUrl]);
+  async function bindSources(tx, owner) {
+    await tx`INSERT INTO public.game_sources (game_id, source_name, source_game_id, source_url)
+      VALUES ${tx(mappings.map(row => [owner, ...row]))}
+      ON CONFLICT (source_name, source_game_id) DO NOTHING`;
+    const [owned] = await tx`SELECT COUNT(*)::int AS total FROM public.game_sources
+      JOIN (VALUES ${tx(mappings.map(([name,id]) => [name,id]))}) AS wanted(provider, external_id)
+        ON source_name = wanted.provider AND source_game_id = wanted.external_id
+      WHERE game_id = ${owner}`;
+    if (owned.total !== mappings.length) throw Error("Provider ownership changed during ingest");
+  }
+
   let gameId;
   if (existing) {
     // UPDATE — preserve editorial fields that may have been manually edited
@@ -712,7 +726,7 @@ export async function ingestGameDirect(sql, query, options = {}) {
     const updateHeader = header && header !== existing.header_image;
     if (updateHeader || Object.keys(upd).length > 0) {
       const affected = await runCatalogueWrite(sql, "provider-ingest", async (tx, register) => {
-        register([existing.id], [cur?.write_revision, upd, updateHeader, existing.header_image]);
+        register([existing.id], [cur?.write_revision, upd, updateHeader, existing.header_image, mappings]);
         const revision = tx` AND rawg_id IS NOT DISTINCT FROM ${existing.rawg_id}
           AND steam_app_id IS NOT DISTINCT FROM ${existing.steam_app_id}
           AND igdb_id IS NOT DISTINCT FROM ${existing.igdb_id}
@@ -723,32 +737,27 @@ export async function ingestGameDirect(sql, query, options = {}) {
               THEN ${header} ELSE header_image END WHERE id = ${existing.id}${revision}`
           : await tx`UPDATE games SET ${tx(upd)} WHERE id = ${existing.id}${revision}`;
         if (result.count !== 1) throw Error("Provider ingest game changed before source commit");
+        await bindSources(tx, existing.id);
         return result.count;
-      }, { transaction: false });
+      });
       if (affected !== 1) throw Error("Provider ingest game update could not be confirmed");
+    } else {
+      await sql.begin(tx => bindSources(tx, existing.id));
     }
     gameId = existing.id;
   } else {
     // INSERT
-    const [row] = await sql`INSERT INTO games ${sql(rec)} ON CONFLICT (slug) DO NOTHING RETURNING id`;
+    const row = await sql.begin(async tx => {
+      const [created] = await tx`INSERT INTO games ${tx(rec)} ON CONFLICT (slug) DO NOTHING RETURNING id`;
+      if (created) await bindSources(tx, created.id);
+      return created;
+    });
     if (row) { gameId = row.id; }
     else return { success: false, message: "Catalogue slug claimed during ingest. Recheck identity before retrying." };
   }
 
   if (!gameId) return { success: false, gameId: null, slug, title: fullGame.name, rawgId: fullGame.id, message: "DB insert failed.", alreadyExisted: false };
 
-  // ── 7. Source mappings ──
-  const mappings = [['rawg', String(fullGame.id), 'https://rawg.io/games/' + fullGame.slug]];
-  if (steamAppId) mappings.push(['steam', String(steamAppId), 'https://store.steampowered.com/app/' + steamAppId]);
-  if (artworkIgdb && ie?.igdbId) mappings.push(['igdb', String(ie.igdbId), ie.igdbUrl]);
-  await sql`INSERT INTO public.game_sources (game_id, source_name, source_game_id, source_url)
-    VALUES ${sql(mappings.map(row => [gameId, ...row]))}
-    ON CONFLICT (source_name, source_game_id) DO NOTHING`;
-  const [owned] = await sql`SELECT COUNT(*)::int AS total FROM public.game_sources
-    JOIN (VALUES ${sql(mappings.map(([name,id]) => [name,id]))}) AS wanted(provider, external_id)
-      ON source_name = wanted.provider AND source_game_id = wanted.external_id
-    WHERE game_id = ${gameId}`;
-  if (owned.total !== mappings.length) return { success:false, gameId, message:'Provider ownership changed during ingest' };
   return { success: true, gameId, slug, title: fullGame.name, rawgId: fullGame.id, message: existing ? `"${fullGame.name}" refreshed.` : `"${fullGame.name}" ingested.`, alreadyExisted: !!existing };
 }
 
@@ -765,18 +774,47 @@ export async function reEnrichBatch(sql, { limit = 10 } = {}) {
   const batchLimit = Math.min(Math.max(1, limit), 50);
   const lockCutoff = new Date(Date.now() - 10 * 60000).toISOString();
   const priorityLimit = Math.min(Math.max(0, batchLimit - 1), 4);
-  const priority = await sql`
-    SELECT g.id, g.title, g.last_enriched_at
-    FROM public.games g
-    LEFT JOIN public.maintenance_item_due_state s ON s.game_id = g.id AND s.job = 're-enrich'
-    WHERE (g.release_date BETWEEN current_date - 30 AND current_date + 30 OR g.trending IS TRUE
+  // Reuse the priority scan. Report target breaches even when all due
+  // games are locked or backing off. Timestamps alone do not qualify growth.
+  const snapshot = await sql`
+    WITH candidates AS MATERIALIZED (
+      SELECT g.id, g.title, g.last_enriched_at, g.players_updated_at, g.current_players,
+        g.steam_app_id, g.is_refreshing, g.refresh_started_at, s.next_attempt_at, s.failures,
+        ((g.release_date BETWEEN current_date - 30 AND current_date + 30 OR g.trending IS TRUE
       OR (g.steam_app_id IS NOT NULL AND g.rawg_id IS NOT NULL AND
-        (g.release_status IN ('early_access','early-access') OR (g.release_status IS NULL AND 'Early Access' = ANY(g.tags)))))
-      AND CASE WHEN s.failures > 0 THEN s.next_attempt_at
-        ELSE LEAST(s.next_attempt_at, COALESCE(g.last_enriched_at + interval '1 day', '-infinity')) END <= now()
+        (g.release_status IN ('early_access','early-access') OR (g.release_status IS NULL AND 'Early Access' = ANY(g.tags)))))) IS TRUE AS urgent
+      FROM public.games g
+      LEFT JOIN public.maintenance_item_due_state s ON s.game_id = g.id AND s.job = 're-enrich'
+    ), cohorts AS (
+      SELECT urgent, count(*) AS total,
+        count(*) FILTER (WHERE last_enriched_at IS NULL OR last_enriched_at > now()) AS unknown,
+        count(*) FILTER (WHERE last_enriched_at BETWEEN
+          now() - CASE WHEN urgent THEN interval '1 day' ELSE interval '45 days' END AND now()) AS fresh,
+        floor(extract(epoch FROM now()-min(last_enriched_at) FILTER (WHERE last_enriched_at <= now()))/3600) AS oldest,
+        count(*) FILTER (WHERE failures > 0 AND next_attempt_at > now()) AS backing_off,
+        count(*) FILTER (WHERE steam_app_id > 0) AS steam_rows,
+        count(*) FILTER (WHERE steam_app_id > 0 AND current_players >= 0
+          AND players_updated_at BETWEEN now()-interval '24 hours' AND now()) AS recent_players,
+        floor(extract(epoch FROM now()-min(players_updated_at) FILTER
+          (WHERE steam_app_id > 0 AND current_players >= 0 AND players_updated_at <= now()))/3600) AS oldest_players
+      FROM candidates GROUP BY urgent
+    ), summary AS (
+      SELECT jsonb_object_agg(CASE WHEN urgent THEN 'priority' ELSE 'rotation' END,
+        jsonb_build_object('total',total,'unknown',unknown,'fresh',fresh,'backlog',total-fresh,
+          'oldestHours',oldest,'backingOff',backing_off,'steamRows',steam_rows,
+          'recentPlayerRows',recent_players,'oldestPlayerHours',oldest_players)) AS catalogue
+      FROM cohorts
+    )
+    SELECT picked.*, summary.catalogue FROM summary LEFT JOIN (
+      SELECT g.id, g.title, g.last_enriched_at FROM candidates g WHERE urgent
+      AND CASE WHEN g.failures > 0 THEN g.next_attempt_at
+        ELSE LEAST(g.next_attempt_at, COALESCE(g.last_enriched_at + interval '1 day', '-infinity')) END <= now()
       AND (g.is_refreshing IS DISTINCT FROM true OR g.refresh_started_at < ${lockCutoff} OR g.refresh_started_at IS NULL)
-    ORDER BY COALESCE(s.next_attempt_at, g.last_enriched_at, '-infinity'), g.id
-    LIMIT ${priorityLimit}`;
+    ORDER BY COALESCE(g.next_attempt_at, g.last_enriched_at, '-infinity'), g.id
+    LIMIT ${priorityLimit}
+    ) picked ON true`;
+  const priority = snapshot.filter(game => game.id);
+  const catalogue = snapshot[0]?.catalogue ?? null;
   const rotating = await sql`
     SELECT g.id, g.title, g.last_enriched_at
     FROM public.games g
@@ -833,5 +871,5 @@ export async function reEnrichBatch(sql, { limit = 10 } = {}) {
     await new Promise(r => setTimeout(r, 500)); // rate limit
   }
   coverage.exceptions = fail - coverage.deferred;
-  return { refreshed: ok, failed: fail, coverage, total: all.length, fastPathCount: priority.length, staleCount: rotating.length, log };
+  return { refreshed: ok, failed: fail, coverage, catalogue, total: all.length, fastPathCount: priority.length, staleCount: rotating.length, log };
 }

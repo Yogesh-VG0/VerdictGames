@@ -67,7 +67,7 @@ try {
     }
   }
 
-  console.log(JSON.stringify({ selectedMetadataCoverage: data.coverage }));
+  console.log(JSON.stringify({ selectedMetadataCoverage: data.coverage, catalogueBeforeRefresh: data.catalogue }));
   if (data.total > 0 && data.failed === data.total) {
     throw new Error(`All ${data.total} re-enrichments failed`);
   }
@@ -84,7 +84,7 @@ try {
   await finishRun(sql, run.id, {
     rows_scanned: data.total,
     rows_updated: data.refreshed,
-    metadata: { elapsed, failed: data.failed, limit: LIMIT, selectedMetadataCoverage: data.coverage },
+    metadata: { elapsed, failed: data.failed, limit: LIMIT, selectedMetadataCoverage: data.coverage, catalogueBeforeRefresh: data.catalogue },
   });
 } catch (err) {
   console.error(`❌ Re-enrichment failed:`, err.message);

@@ -258,7 +258,7 @@ export async function ingestGame(options: IngestOptions): Promise<IngestResult> 
   ] as const;
   const idsToCheck = claims.filter(([, id]) => Number.isSafeInteger(id) && id > 0);
   const owners = supabase.from("games").select("id")
-    .or(idsToCheck.map(([provider, id]) => provider + "_id.eq." + id).join(","));
+    .or(idsToCheck.map(([provider, id]) => (provider === "steam" ? "steam_app_id" : provider + "_id") + ".eq." + id).join(","));
   const mappings = supabase.from("game_sources").select("game_id")
     .or(idsToCheck.map(([provider, id]) => "and(source_name.eq." + provider + ",source_game_id.eq." + id + ")").join(","));
   const conflicts = await Promise.all([
@@ -565,8 +565,18 @@ export async function ingestGame(options: IngestOptions): Promise<IngestResult> 
     }, { onConflict: "source_name,source_game_id", ignoreDuplicates: true });
     if (error) return { success: false, gameId, slug, alreadyExisted: Boolean(existing), message: "Provider mapping requires reconciliation." };
     const { data: mapping, error: verifyError } = await supabase.from("game_sources")
-      .select("game_id").eq("source_name", provider).eq("source_game_id", String(id)).maybeSingle();
+      .select("game_id,source_url").eq("source_name", provider).eq("source_game_id", String(id)).maybeSingle();
     if (verifyError || mapping?.game_id !== gameId) return { success: false, gameId, slug, alreadyExisted: Boolean(existing), message: "Provider ownership changed during ingest." };
+    // The database can reserve the identity before PostgREST returns.
+    // Only complete an empty reservation still owned by this game.
+    if (mapping.source_url === null && (raw || sourceUrl)) {
+      const { error: fillError } = await supabase.from("game_sources").update({
+        ...(raw && { raw_data: raw as unknown as Json }), source_url: sourceUrl ?? null,
+      }).eq("game_id", gameId).eq("source_name", provider).eq("source_game_id", String(id))
+        .is("source_url", null).is("raw_data", null);
+      if (fillError) return { success: false, gameId, slug, alreadyExisted: Boolean(existing),
+        message: "Provider provenance requires reconciliation." };
+    }
   }
 
   // ── Step 14: Verify mobile store listings (non-blocking) ──

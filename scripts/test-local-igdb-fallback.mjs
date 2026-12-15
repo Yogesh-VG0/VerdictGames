@@ -6,8 +6,10 @@ import path from 'node:path';
 import {pathToFileURL} from 'node:url';
 import {spawnSync} from 'node:child_process';
 import postgres from 'postgres';
+import {checkProviderClaims} from './lib/test-provider-claims.mjs';
 import { refreshIgdbCatalogue,upsertIgdbEssential } from './lib/igdb-fallback.mjs';
 const address=new URL(process.env.SUPABASE_DB_URL);assert.equal(address.hostname,'127.0.0.1');
+await checkProviderClaims(address.href);
 const sql=postgres(address.href,{max:1});const id=randomInt(1000000000,1900000000);
 const slug='local-igdb-fallback-'+id;
 const run='local-igdb-worker-'+randomUUID();
@@ -51,9 +53,7 @@ try {
   console.log('PASS verified full-release progress, disambiguated provider slug, original public identity and no regression from historical release dates');
   const [mapping]=await sql`SELECT * FROM public.game_sources WHERE source_name='igdb' AND source_game_id=${String(id)}`;
   assert.equal(mapping.game_id,stored.id);
-  const [collision]=await sql`INSERT INTO public.games(slug,title,igdb_id) VALUES(${slug+'-collision'},'Local conflicting provider fixture',${id}) RETURNING id`;
-  try {await assert.rejects(()=>upsertIgdbEssential(sql,game,{allowCreate:true}),/Ambiguous/);}
-  finally {await sql`DELETE FROM public.games WHERE id=${collision.id}`;}
+  await assert.rejects(sql`INSERT INTO public.games(slug,title,igdb_id) VALUES(${slug+'-collision'},'Local conflicting provider fixture',${id}) RETURNING id`, {code:'23514'});
   await assert.rejects(()=>refreshIgdbCatalogue(sql,async()=>null),/unavailable/);
   console.log('PASS permanent RAWG outage: new IGDB upcoming record, source identity, normalized metadata, preserved scores/editorials/artwork, ambiguity rejection and provider failure visibility');
   // Exercise the actual health-gate -> CLI worker boundary, with every fetch
