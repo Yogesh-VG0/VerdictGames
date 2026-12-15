@@ -123,7 +123,7 @@ export async function getSteamAppDetails(
     const entry = data?.[String(appId)];
 
     if (entry?.success === false) return null;
-    if (entry?.success !== true || !entry.data || (strict && entry.data.steam_appid !== appId)) {
+    if (entry?.success !== true || !entry.data || entry.data.steam_appid !== appId) {
       if (strict) throw new Error("Steam app details returned an invalid app record");
       return null;
     }
@@ -177,34 +177,6 @@ export async function getSteamPlayerCount(
     console.error(`[Steam] Failed to fetch player count for ${appId}`);
     return null;
   }
-}
-
-/**
- * Extract price data from a Steam app details response.
- * Returns price in cents, or null if free / not available.
- */
-export function extractSteamPrice(
-  appData: SteamAppDetails["data"]
-): {
-  priceCurrent: number | null;  // cents
-  priceCurrency: string;
-  isFree: boolean;
-} {
-  if (!appData) return { priceCurrent: null, priceCurrency: "USD", isFree: false };
-
-  if (appData.is_free) {
-    return { priceCurrent: 0, priceCurrency: "USD", isFree: true };
-  }
-
-  if (appData.price_overview) {
-    return {
-      priceCurrent: appData.price_overview.final,   // already in cents
-      priceCurrency: appData.price_overview.currency,
-      isFree: false,
-    };
-  }
-
-  return { priceCurrent: null, priceCurrency: "USD", isFree: false };
 }
 
 /**

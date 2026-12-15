@@ -192,7 +192,7 @@ function mapRawgPreviewGame(args: {
       : `Preview data sourced from RAWG while verdict.games builds a full tracked page for ${detail.name}.`,
     pros: [],
     cons: [],
-    monetization: "Paid",
+    monetization: "Unknown",
     performanceNotes: "",
     monetizationNotes: "",
     steamUrl: steamAppId ? `https://store.steampowered.com/app/${steamAppId}` : undefined,

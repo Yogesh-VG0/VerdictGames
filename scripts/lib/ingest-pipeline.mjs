@@ -1,3 +1,4 @@
+import { steamListingIds, steamOffer } from "../../src/lib/external/steam-listing.mjs";
 /**
  * VERDICT.GAMES — Portable Ingest Pipeline
  *
@@ -156,18 +157,6 @@ async function getRawgStoreLinks(id) {
     return [];
   }
 }
-function steamListingIds(stores, links) {
-  const ids = new Set();
-  for (const entry of [...(links ?? []), ...(stores ?? [])]) {
-    if (entry.store_id !== 1 && entry.store?.slug !== "steam" && entry.store?.name?.toLowerCase() !== "steam") continue;
-    if (!entry.url || !URL.canParse(entry.url)) continue;
-    const url = new URL(entry.url);
-    if (!["https:", "http:"].includes(url.protocol) || url.hostname !== "store.steampowered.com") continue;
-    const id = Number(url.pathname.match(/^\/app\/(\d+)(?:\/|$)/)?.[1]);
-    if (Number.isSafeInteger(id) && id > 0 && id <= 2_147_483_647) ids.add(id);
-  }
-  return ids;
-}
 function extractPlayStoreUrl(stores, links) {
   if (links?.length) { const pl = links.find(s => s.store_id === 8); if (pl?.url) return pl.url; }
   if (!stores) return null; const ps = stores.find(s => s.store?.slug === "google-play" || s.store?.name?.toLowerCase().includes("google play"));
@@ -195,18 +184,13 @@ async function getSteamReviews(appId) {
 }
 async function getSteamDetails(appId) {
   try { const r = await fetch(`${STEAM_STORE_BASE}/appdetails?appids=${appId}&cc=us&l=english`, { signal: AbortSignal.timeout(10000) });
-    if (!r.ok) return null; const d = await r.json(); const e = d[String(appId)]; return e?.success ? e.data : null; } catch { return null; }
+    if (!r.ok) return null; const d = await r.json(); const e = d[String(appId)]; return e?.success && e.data?.steam_appid === appId ? e.data : null; } catch { return null; }
 }
 async function getSteamPlayers(appId) {
   try { const r = await fetch(`${STEAM_API_BASE}/ISteamUserStats/GetNumberOfCurrentPlayers/v1/?appid=${appId}`, { signal: AbortSignal.timeout(10000) });
     if (!r.ok) return null; return observedSteamPlayers(await r.json()); } catch { return null; }
 }
-function steamPrice(d) {
-  if (!d) return { cur: null, currency: "USD", free: false };
-  if (d.is_free) return { cur: 0, currency: "USD", free: true };
-  if (d.price_overview) return { cur: d.price_overview.final, currency: d.price_overview.currency, free: false };
-  return { cur: null, currency: "USD", free: false };
-}
+
 
 // ══════════════════════════════════════════════════
 // IGDB API
@@ -372,6 +356,9 @@ const BLOCKED = new Set(["grand-theft-aito-vi"]);
  * @param {string} query - game title to search
  * @param {object} [options]
  * @param {boolean} [options.forceRefresh] - re-enrich even if exists
+ * @param {string} [options.expectedGameId]
+ * @param {number} [options.expectedSteamAppId]
+ * @param {number} [options.expectedRawgId]
  * @param {string}  [options.expectedSlug] - hint for best-match selection
  * @param {(title: string) => string | null} [options.rejectResolvedTitle] - optional final identity check before enrichment or writes
  * @returns {Promise<{success:boolean, gameId:string|null, slug:string|null, title:string|null, rawgId:number|null, message:string, alreadyExisted:boolean}>}
@@ -498,14 +485,13 @@ export async function ingestGameDirect(sql, query, options = {}) {
   const sScore = steamRev && validSteamReviewCounts(steamRev.total_positive, steamRev.total_reviews)
     ? Math.round(steamRev.total_positive * 100 / steamRev.total_reviews) : null;
   if (sScore != null) sources.push("steam");
-  const sp = steamDet ? steamPrice(steamDet) : null;
   const curPlayers = steamPl ?? null;
   const allTags = [...(fullGame.tags ?? []).map(t => t.name.toLowerCase()), ...(fullGame.genres ?? []).map(g => g.name.toLowerCase())];
   const hasFreeTag = allTags.some(t => ["free-to-play","free to play","f2p"].includes(t));
 
   // Storefront amounts only. Compare third-party offers on user request.
-  const isFree = sp?.free ?? hasFreeTag;
-  const pCur = isFree ? 0 : sp?.cur ?? null, pCurr = sp?.currency ?? "USD";
+  const offer = steamOffer(steamAppId, steamDet, hasFreeTag);
+  const isFree = offer?.isFree ?? null;
 
   // ── Process IGDB ──
   let ie = null;
@@ -613,7 +599,7 @@ export async function ingestGameDirect(sql, query, options = {}) {
     })
     : selectedHeader;
   const finalSS = igdbSS.length ? igdbSS : ssUrls;
-  const monetization = isFree ? "Free" : "Paid";
+  const monetization = !offer ? "Unknown" : isFree ? "Free" : "Paid";
   const now = new Date().toISOString();
 
   const rec = {
@@ -630,7 +616,7 @@ export async function ingestGameDirect(sql, query, options = {}) {
     confidence: conf, verdict_score: finalScore, user_score: sScore,
     featured: false, trending: false,
     rawg_id: fullGame.id, steam_app_id: steamAppId,
-    price_current: pCur, price_currency: pCurr,
+    price_current: offer?.priceCurrent ?? null, price_currency: offer?.priceCurrency ?? null,
     is_free: isFree, current_players: curPlayers,
     players_updated_at: curPlayers !== null ? now : null, peak_players_24h: null,
     trailer_url: ie?.trailerUrl ?? null, trailer_thumbnail: ie?.trailerThumbnail ?? null,
@@ -714,11 +700,11 @@ export async function ingestGameDirect(sql, query, options = {}) {
     // or editorially controlled. Never infer Paid from an absent free tag.
     delete upd.is_free;
     delete upd.monetization;
-    if (observed.monetization && !existing.is_featured_manual && cur?.monetization === existing.monetization &&
+    if (offer && observed.is_free === isFree && observed.monetization && !existing.is_featured_manual && cur?.monetization === existing.monetization &&
         ['Paid','Free','Unknown',null].includes(cur.monetization)) {
       upd.is_free = observed.is_free;
       upd.monetization = observed.monetization;
-    } else if (existing.is_free !== isFree) {
+    } else if (!offer || existing.is_free !== isFree || existing.monetization !== monetization) {
       for (const key of ['price_current','price_currency','price_lowest','price_deal_url']) delete upd[key];
     }
     // Metadata refresh must not reset a measured baseline or its timestamp.

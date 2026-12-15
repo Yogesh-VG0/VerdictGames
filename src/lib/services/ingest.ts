@@ -1,3 +1,4 @@
+import { steamListingIds, steamOffer } from "@/lib/external/steam-listing.mjs";
 /**
  * VERDICT.GAMES — Multi-Source Game Ingestion Service
  *
@@ -26,7 +27,6 @@ import {
   getRawgGame,
   getRawgScreenshots,
   getRawgStoreLinks,
-  extractSteamAppId,
   extractPlayStoreUrl,
   mapRawgPlatforms,
   type RawgGameDetail,
@@ -37,7 +37,6 @@ import {
   getSteamPlayerCount,
   steamScoreToPercent,
   steamStoreUrl,
-  extractSteamPrice,
 } from "../external/steam";
 import { hasSteamAdultOnlyDescriptor } from '../utils/public-safety.mjs';
 import { findIgdbMatch, extractIgdbEnrichment, isIgdbConfigured } from "../external/igdb";
@@ -180,7 +179,7 @@ export async function ingestGame(options: IngestOptions): Promise<IngestResult> 
   }
 
   // ── Step 2: Check if game already exists ──
-  const { data: existing } = await supabase
+  const { data: existing, error: lookupError } = await supabase
     .from("games")
     .select("id, slug, updated_at, cover_image, header_image, media_source, release_status, igdb_id, rawg_id, steam_app_id, is_featured_manual")
     .or(`slug.eq.${slug},rawg_id.eq.${bestMatch.id}`)
@@ -191,6 +190,9 @@ export async function ingestGame(options: IngestOptions): Promise<IngestResult> 
       rawg_id: number | null; steam_app_id: number | null; is_featured_manual: boolean;
     } | null, { merge: false }>();
 
+  if (lookupError || (existing?.rawg_id != null && existing.rawg_id !== bestMatch.id)) {
+    return { success: false, gameId: null, slug: null, alreadyExisted: false, message: "Catalogue identity could not be confirmed." };
+  }
   if (existing && !forceRefresh) {
     return {
       success: true,
@@ -209,7 +211,13 @@ export async function ingestGame(options: IngestOptions): Promise<IngestResult> 
   ]);
 
   // ── Step 4: Extract Steam App ID ──
-  const steamAppId = extractSteamAppId(fullGame.stores, storeLinks);
+  const ids = steamListingIds(fullGame.stores, storeLinks);
+  const [linkedId] = ids;
+  if (fullGame.id !== bestMatch.id || ids.size > 1 ||
+      (existing?.steam_app_id && linkedId && existing.steam_app_id !== linkedId)) {
+    return { success: false, gameId: null, slug: null, alreadyExisted: Boolean(existing), message: "Conflicting provider identity." };
+  }
+  const steamAppId = existing?.steam_app_id ?? linkedId ?? null;
   if (isLegacySharedSteamListing(existing?.slug ?? slugify(fullGame.name), steamAppId ?? existing?.steam_app_id)) {
     return { success: false, gameId: null, slug: null, alreadyExisted: false, message: 'Steam lists this app under another catalogue identity.' };
   }
@@ -229,7 +237,7 @@ export async function ingestGame(options: IngestOptions): Promise<IngestResult> 
   ] = await Promise.all([
     steamAppId ? getSteamReviewSummary(steamAppId) : Promise.resolve(null),
     steamAppId ? getSteamAppDetails(steamAppId) : Promise.resolve(null),
-    steamAppId ? getSteamPlayerCount(steamAppId) : Promise.resolve(null),
+    steamAppId && !existing ? getSteamPlayerCount(steamAppId) : Promise.resolve(null),
     isIgdbConfigured()
       ? findIgdbMatch(
           fullGame.name,
@@ -254,7 +262,6 @@ export async function ingestGame(options: IngestOptions): Promise<IngestResult> 
     enrichmentSources.push("steam");
   }
 
-  const steamPrice = steamAppData ? extractSteamPrice(steamAppData) : null;
   const currentPlayers = steamPlayerData ?? null;
 
   const freeIndicators = ["free-to-play", "free to play", "f2p"];
@@ -264,10 +271,7 @@ export async function ingestGame(options: IngestOptions): Promise<IngestResult> 
   ];
   const hasFreeTag = allTags.some((t) => freeIndicators.includes(t));
 
-  let priceCurrent: number | null = steamPrice?.priceCurrent ?? null;
-  const priceCurrency: string = steamPrice?.priceCurrency ?? "USD";
-  const isFree = steamPrice?.isFree ?? hasFreeTag;
-  if (isFree) priceCurrent = 0;
+  const offer = steamOffer(steamAppId, steamAppData, hasFreeTag);
 
   // ── Step 8: Process IGDB data ──
   let igdbEnrichment: ReturnType<typeof extractIgdbEnrichment> | null = null;
@@ -404,7 +408,6 @@ export async function ingestGame(options: IngestOptions): Promise<IngestResult> 
     verdict_summary: generateVerdictSummary(fullGame.name, score),
     pros: generateSmartPros(fullGame, steamReviewData, igdbData),
     cons: generateSmartCons(fullGame, steamReviewData, igdbData),
-    monetization: isFree ? "Free" : "Paid",
     performance_notes: "",
     monetization_notes: "",
     steam_url: steamAppId ? steamStoreUrl(steamAppId) : null,
@@ -426,12 +429,16 @@ export async function ingestGame(options: IngestOptions): Promise<IngestResult> 
     steam_app_id: steamAppId,
 
     // Multi-source fields
-    price_current: priceCurrent,
-    price_currency: priceCurrency,
-    is_free: isFree,
-    current_players: currentPlayers,
-    players_updated_at: currentPlayers !== null ? new Date().toISOString() : null,
-    peak_players_24h: null as number | null,    // would need historical tracking
+    // Existing offers and activity have dedicated verified maintenance writers.
+    ...(!existing && {
+      monetization: !offer ? "Unknown" : offer.isFree ? "Free" : "Paid",
+      price_current: offer?.priceCurrent ?? null,
+      price_currency: offer?.priceCurrency ?? null,
+      is_free: offer?.isFree ?? null,
+      current_players: currentPlayers,
+      players_updated_at: currentPlayers !== null ? new Date().toISOString() : null,
+      peak_players_24h: null as number | null,
+    }),
     trailer_url: igdbEnrichment?.trailerUrl ?? null,
     trailer_thumbnail: igdbEnrichment?.trailerThumbnail ?? null,
     igdb_id: existing?.igdb_id ?? artworkIgdb?.id ?? null,

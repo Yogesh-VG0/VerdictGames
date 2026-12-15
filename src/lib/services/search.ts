@@ -477,7 +477,7 @@ async function fetchSearchResults(state: SearchGamesState,poolOnly=false): Promi
             verdictSummary: "",
             pros: [],
             cons: [],
-            monetization: "Paid",
+            monetization: "Unknown",
             performanceNotes: "",
             monetizationNotes: "",
             reviewCount: rawgGame.ratings_count ?? 0,
