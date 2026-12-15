@@ -64,6 +64,15 @@ describe('synthetic catalogue lifecycle', () => {
     expect(catalogueRelease(initial,candidate,123,{...store,genres:[{id:70}]},null,now).fields).toEqual({release_date:row.release_date});
     expect(protectIgdbMilestones(row,{release_status:'released',release_date:null})).toEqual({release_date:row.release_date, release_status:'early_access'});
     expect(protectIgdbMilestones(row,fields)).toEqual(fields);
+    const legacy = {...row,release_date:null};
+    const evidence = { id:77, release_dates:[row.release_date, candidate.released].map((day,i)=>({
+      date:Date.parse(day)/1000,date_format:{format:'YYYYMMDD'},status:{name:i?'Full Release':'Early Access'},
+    })) };
+    const release = {...fields,igdb_id:77};
+    expect(protectIgdbMilestones(legacy,release,evidence)).toEqual(fields);
+    for (const weak of [{...evidence,id:78}, {...evidence,release_dates:evidence.release_dates.slice(1)}]) {
+      expect(protectIgdbMilestones(legacy,release,weak).release_status).toBe('early_access');
+    }
   });
 
   it('keeps a partial refresh from resetting editorial metadata, player history or review evidence', () => {

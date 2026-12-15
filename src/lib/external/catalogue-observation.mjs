@@ -78,7 +78,9 @@ export function catalogueRelease(existing, rawg, linkedApp, steam, confirmed, no
   else if (status === 'early access' || (!status && existing?.tags?.some(t => /^early[ _-]access$/i.test(t)))) {
     // A status without a precise day cannot turn the first playable day
     // into a full release. A partial transition needs another observation.
-    fields = result(previous, igdb.release_status === 'early_access' ? 'early_access' : undefined);
+    const transition = protectIgdbMilestones(existing, {...igdb, igdb_id:confirmed?.id}, confirmed);
+    fields = transition.release_status === 'released' && !rawg.tba && rawg.released === transition.release_date
+      ? result(transition.release_date, 'released') : result(previous, igdb.release_status === 'early_access' ? 'early_access' : undefined);
   } else if (igdb.release_status) fields = result(igdb.release_date ?? (igdb.release_status === 'released' ? null : previous),igdb.release_status);
   else {
     const tags = [...(rawg.tags ?? []), ...(rawg.genres ?? [])].map(t => t.name);
@@ -93,15 +95,29 @@ export function catalogueRelease(existing, rawg, linkedApp, steam, confirmed, no
 
 // Only an exact full day can replace a first-playable day. A later port,
 // cancelled estimate or partial response cannot reset an accepted milestone.
-export function protectIgdbMilestones(existing, record) {
+export function protectIgdbMilestones(existing, record, source) {
   const status = String(existing.release_status ?? '').toLowerCase().replace(/[-_]/g,' ');
   const previous = { release_status: existing.release_status, release_date: existing.release_date };
   if (['cancelled','canceled','delisted','withdrawn'].includes(status)) return previous;
   if (['released','full release'].includes(status) && (existing.release_date || record.release_status !== 'released')) return previous;
   const early = status === 'early access' || (!status && existing.tags?.some(t => /^early[ _-]access$/i.test(t)));
-  if (early && !['cancelled','delisted'].includes(record.release_status) &&
-      !(record.release_status === 'released' && exactDay(record.release_date) && existing.release_date &&
-        (existing.release_date instanceof Date ? existing.release_date.toISOString().slice(0,10) : existing.release_date) < record.release_date)) return previous;
+  if (early && !['cancelled','delisted'].includes(record.release_status)) {
+    const full = exactDay(record.release_date);
+    const stored = existing.release_date instanceof Date
+      ? existing.release_date.toISOString().slice(0,10) : exactDay(existing.release_date);
+    if (record.release_status !== 'released' || !full || (stored && stored >= full)) return previous;
+    // A legacy row can lack its first playable day. Require the provider's
+    // own day-precision release pair on the same identity in that case.
+    if (!stored) {
+      if (!source?.id || source.id !== record.igdb_id || !Array.isArray(source.release_dates)) return previous;
+      const days = source.release_dates.filter(item => item?.date_format?.format === 'YYYYMMDD' &&
+        Number.isSafeInteger(item.date) && item.date > 0 && item.date < 8640000000000)
+        .map(item => ({ status:String(item.status?.name ?? '').toLowerCase().replace(/[-_]/g,' '),
+          day:new Date(item.date*1000).toISOString().slice(0,10) }));
+      if (!days.some(item => item.status === 'early access' && item.day < full) ||
+          !days.some(item => item.status === 'full release' && item.day === full)) return previous;
+    }
+  }
   return { release_date:record.release_date || existing.release_date, release_status:record.release_status || existing.release_status };
 }
 export function preserveRefreshEvidence(patch, previous) {

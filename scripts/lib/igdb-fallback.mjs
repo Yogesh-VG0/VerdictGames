@@ -53,7 +53,7 @@ export async function upsertIgdbEssential(sql,game,{allowCreate=false}={}) {
       const cover=preferExistingCover(existing.cover_image,record.cover_image)?existing.cover_image:record.cover_image||existing.cover_image;
       if(existing.steam_app_id && record.steam_app_id && existing.steam_app_id!==record.steam_app_id)
         return {created:0,updated:0,skipped:1};
-      const lifecycle=protectIgdbMilestones(existing,record);
+      const lifecycle=protectIgdbMilestones(existing,record,game);
       const update={igdb_id:record.igdb_id,igdb_url:record.igdb_url,igdb_summary:record.igdb_summary||existing.igdb_summary,
         igdb_rating:record.igdb_rating??existing.igdb_rating,
         steam_app_id:existing.steam_app_id||record.steam_app_id,steam_url:existing.steam_url||record.steam_url,
