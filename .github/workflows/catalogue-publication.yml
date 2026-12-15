@@ -79,7 +79,7 @@ jobs:
        (github.workflow == 'Scheduled maintenance' && github.event.inputs.mode == 'external_cron' &&
         github.actor_id == vars.CATALOGUE_EXTERNAL_CRON_ACTOR_ID))
     runs-on: ubuntu-latest
-    timeout-minutes: ${{ inputs.serving_slot != '' && 13 || 8 }}
+    timeout-minutes: ${{ inputs.serving_slot == '2026-12-16T00:17:00.000Z' && 28 || inputs.serving_slot != '' && 13 || 8 }}
     environment: catalogue-publication
     outputs:
       serving_plan: ${{ steps.publisher.outputs.serving_plan }}
@@ -96,6 +96,13 @@ jobs:
         if: github.event.inputs.mode != 'verify-discovery' && github.event.inputs.mode != 'prepare-discovery' && !github.event.inputs.portrait_slug && !github.event.inputs.presentation_slug && !(inputs.discovery_slot && vars.CATALOGUE_HOSTED_DISCOVERY_WRITES == 'true') && !(vars.CATALOGUE_HOSTED_METADATA_UPDATES == 'true' && inputs.player_slot == '' && (github.event.inputs.mode == 'external_cron' || github.event.inputs.mode == 'verify-static-provider'))
       - run: npm ci --ignore-scripts
         if: github.event.inputs.mode == 'verify-discovery' || github.event.inputs.mode == 'prepare-discovery' || github.event.inputs.portrait_slug || github.event.inputs.presentation_slug || (inputs.discovery_slot && vars.CATALOGUE_HOSTED_DISCOVERY_WRITES == 'true') || (vars.CATALOGUE_HOSTED_METADATA_UPDATES == 'true' && inputs.player_slot == '' && (github.event.inputs.mode == 'external_cron' || github.event.inputs.mode == 'verify-static-provider'))
+      - name: Wait for the protected verification window before reserving reads
+        if: inputs.serving_slot == '2026-12-16T00:17:00.000Z'
+        run: |
+          node --input-type=module -e '
+            import { setTimeout } from "node:timers/promises";
+            import { sealRecoveryDelay } from "./ops/catalogue/publication/seal-recovery.mjs";
+            await setTimeout(sealRecoveryDelay(Date.now()));'
       - name: Verify or publish the signed catalogue generation
         id: publisher
         env:

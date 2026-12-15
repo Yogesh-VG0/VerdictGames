@@ -85,8 +85,10 @@ for (const ranked of [false, true]) test("serving batches resume, verify and rol
   const plan = ranked ? prepareServingCatalogue(stage, stage.receipt.stage, new Map(), '2020-01-02')
     : prepareServingCatalogue(stage, stage.receipt.stage);
   let loseReply = false;
+  const searchReads = [];
   const db = {
-    prepare(sql) {
+    prepare(sql, budget) {
+      if (sql.startsWith("SELECT rowid,title_key")) searchReads.push({ sql, budget });
       return { bind(...values) {
         return { first: () => sqlite.prepare(sql).get(...values) ?? null,
           all: () => ({ results: sqlite.prepare(sql).all(...values) }),
@@ -115,6 +117,7 @@ for (const ranked of [false, true]) test("serving batches resume, verify and rol
     { outcome: "checkpointed", completed: 0, total: plan.batches.length, spent: 0 });
   assert.equal((await installServingCatalogueStage(db, plan, async () => null)).outcome, "already-installed");
   assert.equal((await stageServingCatalogueBatch(db, plan, 0, async () => null)).outcome, "quota-deferred");
+  await assert.rejects(runServingCatalogueStaging(db, plan, rejectHold, { sealOnly: true }), /requires all checkpoints/);
   loseReply = true;
   assert.equal((await stageServingCatalogueBatch(db, plan, 0, grant)).outcome, "reconciled");
   loseReply = false;
@@ -129,8 +132,13 @@ for (const ranked of [false, true]) test("serving batches resume, verify and rol
     await assert.rejects(verifyServingCatalogueStage(db, plan), /facet count changed/);
     sqlite.exec("DELETE FROM next_catalogue_facet WHERE kind='zz-extra'");
   }
-  const verified = await verifyServingCatalogueStage(db, plan);
+  searchReads.length = 0;
+  const { receipt: verified } = await runServingCatalogueStaging(db, plan, rejectHold, { sealOnly: true });
   assert.equal(verified.projectionDigest, plan.d1Receipt.projectionDigest);
+  assert.equal(searchReads.length, 1);
+  assert.doesNotMatch(searchReads[0].sql, /WHERE/);
+  assert.ok(searchReads[0].sql.endsWith("LIMIT " + (plan.counts.game_search + 1)));
+  assert.ok(searchReads[0].budget >= plan.counts.game_search + 1);
   assert.equal((await runServingCatalogueStaging(db, plan, rejectHold, { remainingReads: () => 100 })).outcome,
     "serving-stage-awaits-full-read-budget");
   assert.equal(await readServingCatalogueCompletion(db, plan.stage, plan.servingPlanSha256), null);

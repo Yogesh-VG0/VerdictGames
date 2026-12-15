@@ -220,7 +220,7 @@ export async function stageServingCatalogueBatch(db, plan, ordinal, hold, clock 
   return { outcome: "staged", rowsWritten, ...(releasedWrites && { releasedWrites }) };
 }
 
-export async function runServingCatalogueStaging(db, plan, hold, { limit = 1, clock = Date.now, deadline = Infinity, remainingReads = () => Infinity, verify = true } = {}) {
+export async function runServingCatalogueStaging(db, plan, hold, { limit = 1, clock = Date.now, deadline = Infinity, remainingReads = () => Infinity, verify = true, sealOnly = false } = {}) {
   assert.ok(Number.isSafeInteger(limit) && limit > 0 && limit <= maxServingBatchesPerSlot, "Invalid serving staging batch limit");
   const descriptor = readServingCataloguePlan(plan);
   const rows = await db.prepare("SELECT ordinal,digest FROM next_catalogue_batch ORDER BY ordinal LIMIT ?", checkpointReadLimit(plan))
@@ -230,6 +230,7 @@ export async function runServingCatalogueStaging(db, plan, hold, { limit = 1, cl
   }
   const done = new Set(rows.results.map(({ ordinal }) => ordinal));
   const pending = plan.batches.map((_, ordinal) => ordinal).filter(ordinal => !done.has(ordinal));
+  if (sealOnly) assert.equal(pending.length, 0, "Seal recovery requires all checkpoints");
   let spent = 0;
   let releasedWrites = 0;
   for (const ordinal of pending.slice(0, limit)) {
@@ -256,10 +257,23 @@ function countReadLimit(table, count) {
 // A chart generation has many more facets. Verify cardinality in the same
 // ordered pass that validates every facet digest, including an end sentinel.
 const inlineFacetCount = (plan, table) => Boolean(plan.chartDay) && table === 'facet';
+// FTS5 scans the preceding rowids again on each cursor page. The stored
+// search terms fit in one bounded response. Include an extra row to detect
+// additions and retain the exact per-record digest check below.
+function pageSize(table, count) {
+  return table === "game_search" ? count + 1 : 512;
+}
+function pageReads(table, count) {
+  return pageSize(table, count) + 8;
+}
+
 export function servingVerificationReadLimit(plan) {
   const inventories = tables.reduce((sum, table) => sum + (inlineFacetCount(plan, table) ? 0 : countReadLimit(table, plan.counts[table])), 0);
-  const pages = Object.keys(readbackColumns).reduce((sum, table) => sum + Math.ceil(plan.counts[table] / 512), 0);
-  return indexedReadLimit + plan.batches.length + 4 + inventories + pages * 520 + plan.counts.game + 4;
+  const pages = Object.keys(readbackColumns).reduce((sum, table) => {
+    const count = plan.counts[table];
+    return sum + Math.ceil(count / pageSize(table, count)) * pageReads(table, count);
+  }, 0);
+  return indexedReadLimit + plan.batches.length + 4 + inventories + pages + plan.counts.game + 4;
 }
 
 export async function verifyServingCatalogueStage(db, plan) {
@@ -293,14 +307,15 @@ export async function verifyServingCatalogueStage(db, plan) {
     const keys = columns.slice(0, table === "facet" ? 3 : 1);
     const key = keys.join(",");
     let cursor = [];
-    for (let offset = 0; offset < descriptor.counts[table]; offset += 512) {
+    const size = pageSize(table, descriptor.counts[table]);
+    for (let offset = 0; offset < descriptor.counts[table]; offset += size) {
       const where = cursor.length ? `WHERE (${key}) > ${placeholders(keys)}` : "";
       const left = descriptor.counts[table] - offset;
       const checkCount = inlineFacetCount(plan, table);
-      const limit = checkCount && left <= 512 ? left + 1 : 512;
+      const limit = checkCount && left <= size ? left + 1 : size;
       const { results } = await db.prepare(`SELECT ${columns.join(",")} FROM ${stagedName(table)}
-        ${where} ORDER BY ${key} LIMIT ${limit}`, 520).bind(...cursor).all();
-      if (checkCount) assert.equal(results.length, Math.min(512, left), "Serving facet count changed");
+        ${where} ORDER BY ${key} LIMIT ${limit}`, pageReads(table, descriptor.counts[table])).bind(...cursor).all();
+      if (checkCount) assert.equal(results.length, Math.min(size, left), "Serving facet count changed");
       assert.ok(results.length > 0, "Serving readback ended before the expected row count");
       for (const row of results) {
         const values = columns.map(column => row[column]);
