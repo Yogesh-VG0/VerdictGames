@@ -123,6 +123,7 @@ try {
     await form.evaluate(element => element.addEventListener('submit', () => { element.dataset.sent = 'true'; }, { once: true }));
     try {
       await Promise.all([
+        page.waitForResponse(response => response.request().method() === "POST" && new URL(response.url()).pathname === "/auth/v1/token"),
         page.waitForRequest(request => request.method() === 'POST' && new URL(request.url()).pathname === '/auth/v1/token'),
         dialog.locator('button[type="submit"]').click(),
       ]);
@@ -196,7 +197,19 @@ try {
     await page.locator('#desktop-profile-button').click();
     await page.getByRole('button', { name: 'Sign Out', exact: true }).click();
     const confirmation = page.getByRole('dialog', { name: 'Sign Out?' });
-    await confirmation.getByRole('button', { name: 'Sign Out', exact: true }).click();
+    const confirmLogout = confirmation.getByRole('button', { name: 'Sign Out', exact: true });
+    if (index === 0) {
+      const logoutEndpoint = url => url.pathname === '/auth/v1/logout';
+      const rejectLogout = route => route.fulfill({ status: 429, json: { message: 'Simulated local logout rejection' } });
+      await page.route(logoutEndpoint, rejectLogout);
+      await confirmLogout.click();
+      await confirmation.getByRole('alert').waitFor();
+      assert.match(await confirmation.getByRole('alert').innerText(), /session may still be active/i);
+      assert.equal(await page.getByRole('button', { name: 'Sign In to Get Started' }).count(), 0);
+      assert.ok(await page.locator('#desktop-profile-button').isVisible());
+      await page.unroute(logoutEndpoint, rejectLogout);
+    }
+    await confirmLogout.click();
     await confirmation.waitFor({ state: 'detached' });
     await page.getByRole('button', { name: 'Sign In to Get Started' }).waitFor();
     assert.equal(await page.getByText(identity.title, { exact: true }).count(), 0, 'Private library must disappear on logout');
