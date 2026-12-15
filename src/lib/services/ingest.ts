@@ -1,3 +1,4 @@
+import { admissionFailure, confirmedIgdb, catalogueRelease, preserveRefreshEvidence } from '../external/catalogue-observation.mjs';
 import { steamListingIds, steamOffer } from "@/lib/external/steam-listing.mjs";
 /**
  * VERDICT.GAMES — Multi-Source Game Ingestion Service
@@ -38,14 +39,12 @@ import {
   steamScoreToPercent,
   steamStoreUrl,
 } from "../external/steam";
-import { hasSteamAdultOnlyDescriptor } from '../utils/public-safety.mjs';
 import { findIgdbMatch, extractIgdbEnrichment, isIgdbConfigured } from "../external/igdb";
 import { validateAndGetSteamCover } from "../utils/mediaReadiness";
-import { matchedIgdbArtwork, preferExistingCover, reviewedHeroArtwork, selectLandscapeArtwork, verifiedSteamLibraryHero } from '../utils/artwork-policy.mjs';
+import { preferExistingCover, reviewedHeroArtwork, selectLandscapeArtwork, verifiedSteamLibraryHero } from '../utils/artwork-policy.mjs';
 import { hasConflictingIgdbIdentity } from '../utils/reviewed-game-metadata.mjs';
 import { isLegacySharedSteamListing } from '../utils/steam-identity.mjs';
 import { findGameWikiSummary } from "../external/wikipedia";
-import {igdbVerifiedReleaseFields} from '../external/igdb-record.mjs';
 import { fetchHLTBData } from "../external/howlongtobeat";
 import { hltbPlaytimeFields } from "../external/hltb-playtime.mjs";
 import { slugify } from "../utils/slugify";
@@ -181,12 +180,12 @@ export async function ingestGame(options: IngestOptions): Promise<IngestResult> 
   // ── Step 2: Check if game already exists ──
   const { data: existing, error: lookupError } = await supabase
     .from("games")
-    .select("id, slug, updated_at, cover_image, header_image, media_source, release_status, igdb_id, rawg_id, steam_app_id, is_featured_manual")
+    .select("id, slug, updated_at, cover_image, header_image, media_source, release_status, release_date, tags, steam_total_count, igdb_id, rawg_id, steam_app_id, is_featured_manual")
     .or(`slug.eq.${slug},rawg_id.eq.${bestMatch.id}`)
     .maybeSingle()
     .overrideTypes<{
       id: string; slug: string; updated_at: string; cover_image: string; header_image: string | null;
-      media_source: string | null; release_status: string | null; igdb_id: number | null;
+      media_source: string | null; release_status: string | null; release_date: string | null; tags: string[] | null; steam_total_count: number | null; igdb_id: number | null;
       rawg_id: number | null; steam_app_id: number | null; is_featured_manual: boolean;
     } | null, { merge: false }>();
 
@@ -247,10 +246,28 @@ export async function ingestGame(options: IngestOptions): Promise<IngestResult> 
     findGameWikiSummary(fullGame.name).catch(() => null),
     fetchHLTBData(fullGame.name).catch(() => null),
   ]);
-  if (hasSteamAdultOnlyDescriptor(steamAppData, steamAppId)) {
-    return { success: false, gameId: null, slug: null, alreadyExisted: Boolean(existing), message: 'Steam classifies this title as adult-only.' };
+  const rejection = admissionFailure(fullGame, steamAppId, steamAppData);
+  if (rejection) return { success: false, gameId: null, slug: null, alreadyExisted: Boolean(existing), message: rejection };
+  const igdbData = hasConflictingIgdbIdentity(steamAppId, candidateIgdbData?.id, fullGame.id)
+    ? null : confirmedIgdb(existing, fullGame, steamAppId, candidateIgdbData);
+
+  // Check both ownership representations before writing. A conflict or
+  // failed lookup must never turn into an upsert that moves an edition.
+  const claims = [
+    ["rawg", fullGame.id], ["steam", steamAppId], ["igdb", igdbData?.id],
+  ] as const;
+  const idsToCheck = claims.filter(([, id]) => Number.isSafeInteger(id) && id > 0);
+  const owners = supabase.from("games").select("id")
+    .or(idsToCheck.map(([provider, id]) => provider + "_id.eq." + id).join(","));
+  const mappings = supabase.from("game_sources").select("game_id")
+    .or(idsToCheck.map(([provider, id]) => "and(source_name.eq." + provider + ",source_game_id.eq." + id + ")").join(","));
+  const conflicts = await Promise.all([
+    (existing ? owners.neq("id", existing.id) : owners).limit(1),
+    (existing ? mappings.neq("game_id", existing.id) : mappings).limit(1),
+  ]);
+  if (conflicts.some(result => result.error || result.data?.length)) {
+    return { success: false, gameId: null, slug: null, alreadyExisted: Boolean(existing), message: "Provider ownership could not be confirmed." };
   }
-  const igdbData = hasConflictingIgdbIdentity(steamAppId ?? existing?.steam_app_id, candidateIgdbData?.id, fullGame.id) ? null : candidateIgdbData;
 
   // ── Step 6: Process Steam data ──
   let steamScore: number | null = null;
@@ -312,8 +329,8 @@ export async function ingestGame(options: IngestOptions): Promise<IngestResult> 
     : rawgMetacritic ? "metacritic" : communityScore != null ? "rawg" : null;
 
   // Determine if upcoming or just released
-  const verifiedRelease = igdbVerifiedReleaseFields(igdbData, new Date(), existing?.release_status);
-  const releaseDate = verifiedRelease.release_date ?? fullGame.released ?? null;
+  const { fields: verifiedRelease } = catalogueRelease(existing, fullGame, linkedId, steamAppData, igdbData);
+  const releaseDate = verifiedRelease.release_date;
   const isUpcoming = releaseDate ? new Date(releaseDate) > new Date() : false;
   const isJustReleasedForLabel = releaseDate
     ? (Date.now() - new Date(releaseDate).getTime()) < 14 * 86400000 && reviewCount < 20
@@ -376,9 +393,7 @@ export async function ingestGame(options: IngestOptions): Promise<IngestResult> 
   const finalScreenshots = igdbScreenshots.length > 0 ? igdbScreenshots : screenshotUrls;
   const artworkRawg = fullGame.id === bestMatch.id && (existing?.rawg_id == null || existing.rawg_id === fullGame.id) ? fullGame : null;
   const artworkSteamId = existing?.steam_app_id != null && existing.steam_app_id !== steamAppId ? null : steamAppId;
-  const artworkIgdb = matchedIgdbArtwork(igdbData, {
-    igdbId: existing?.igdb_id, steamAppId: artworkSteamId, title: fullGame.name, releaseDate: fullGame.released,
-  });
+  const artworkIgdb = igdbData;
   const artwork = {
     igdb: artworkIgdb, rawg: artworkRawg, rawgScreenshots: artworkRawg ? screenshotUrls : [],
     steam: steamAppData, steamAppId: artworkSteamId, steamHeroUrl: listedSteamHero, existing: existing?.header_image, cover: finalCover,
@@ -400,7 +415,6 @@ export async function ingestGame(options: IngestOptions): Promise<IngestResult> 
     tags,
     developer,
     publisher,
-    release_date: releaseDate,
     ...verifiedRelease,
     description: buildDescription(fullGame, igdbData, wikiData),
     score,
@@ -468,7 +482,7 @@ export async function ingestGame(options: IngestOptions): Promise<IngestResult> 
     // Keep the canonical identity pinned. A rename has a separate guarded
     // command. The same revision protects manual artwork and metadata edits.
     const patch: Partial<typeof gameRecord> = { ...gameRecord };
-    delete patch.slug;
+    preserveRefreshEvidence(patch, existing);
     if (!patch.header_image || patch.header_image === existing.header_image) delete patch.header_image;
     const { data, error } = await supabase.from("games").update(patch as Database["public"]["Tables"]["games"]["Update"])
       .eq("id", existing.id).eq("slug", existing.slug).eq("updated_at", existing.updated_at)
@@ -492,13 +506,14 @@ export async function ingestGame(options: IngestOptions): Promise<IngestResult> 
     gameId = existing.id;
   } else if (existing && forceRefresh) {
     const { header_image, ...metadata } = gameRecord;
+    preserveRefreshEvidence(metadata, existing);
     // Update existing record
      
     const { error: updateError } = await (supabase
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       .from("games") as any)
       .update(metadata)
-      .eq("id", existing.id);
+      .eq("id", existing.id).eq("updated_at", existing.updated_at).select("id").single();
 
     if (updateError) {
       return {
@@ -540,45 +555,18 @@ export async function ingestGame(options: IngestOptions): Promise<IngestResult> 
   }
 
   // ── Step 13: Create source mappings ──
-  // RAWG source
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  await (supabase.from("game_sources") as any).upsert(
-    {
-      game_id: gameId,
-      source_name: "rawg",
-      source_game_id: String(fullGame.id),
-      source_url: `https://rawg.io/games/${fullGame.slug}`,
-      raw_data: fullGame as unknown as Record<string, unknown>,
-    },
-    { onConflict: "source_name,source_game_id" }
-  );
-
-  // Steam source
-  if (steamAppId) {
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    await (supabase.from("game_sources") as any).upsert(
-      {
-        game_id: gameId,
-        source_name: "steam",
-        source_game_id: String(steamAppId),
-        source_url: steamStoreUrl(steamAppId),
-      },
-      { onConflict: "source_name,source_game_id" }
-    );
-  }
-
-  // IGDB source
-  if (artworkIgdb && igdbEnrichment?.igdbId) {
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    await (supabase.from("game_sources") as any).upsert(
-      {
-        game_id: gameId,
-        source_name: "igdb",
-        source_game_id: String(igdbEnrichment.igdbId),
-        source_url: igdbEnrichment.igdbUrl,
-      },
-      { onConflict: "source_name,source_game_id" }
-    );
+  for (const [provider, id] of idsToCheck) {
+    const sourceUrl = provider === "rawg" ? "https://rawg.io/games/" + fullGame.slug
+      : provider === "steam" ? steamStoreUrl(id) : igdbEnrichment?.igdbUrl;
+    const raw = provider === "rawg" ? fullGame : provider === "igdb" ? igdbData : null;
+    const { error } = await supabase.from("game_sources").upsert({
+      ...(raw && { raw_data: raw as unknown as Json }),
+      game_id: gameId, source_name: provider, source_game_id: String(id), source_url: sourceUrl ?? null,
+    }, { onConflict: "source_name,source_game_id", ignoreDuplicates: true });
+    if (error) return { success: false, gameId, slug, alreadyExisted: Boolean(existing), message: "Provider mapping requires reconciliation." };
+    const { data: mapping, error: verifyError } = await supabase.from("game_sources")
+      .select("game_id").eq("source_name", provider).eq("source_game_id", String(id)).maybeSingle();
+    if (verifyError || mapping?.game_id !== gameId) return { success: false, gameId, slug, alreadyExisted: Boolean(existing), message: "Provider ownership changed during ingest." };
   }
 
   // ── Step 14: Verify mobile store listings (non-blocking) ──

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { reconcileStoreObservation } from '../../../scripts/lib/reconcile-store-observation.mjs';
+import { reconcileStoreObservation } from './catalogue-observation.mjs';
 
 const row = { steam_app_id:123, rawg_id:45, release_date:'2024-12-06', release_status:'early_access' };
 const rawg = { id:45, released:'2026-12-11', tags:[{name:'Early Access'},{name:'Free to Play'}] };
@@ -30,5 +30,47 @@ describe('scheduled re-enrichment of an existing game', () => {
     for (const details of [store,{...store,is_free:false,price_overview:{initial:999,final:0}}]) {
       expect(reconcileStoreObservation(row,{...rawg,tags:[]},123,details,{},now)).not.toHaveProperty('monetization');
     }
+  });
+});
+
+import { admissionFailure, catalogueRelease, confirmedIgdb, preserveRefreshEvidence, protectIgdbMilestones } from './catalogue-observation.mjs';
+import { igdbEssentialRecord } from './igdb-record.mjs';
+
+describe('synthetic catalogue lifecycle', () => {
+  const candidate = { ...rawg, name: 'Harbor Chronicle' };
+  it('blocks ambiguous editions, restricted details and non-game records before scoring', () => {
+    expect(admissionFailure(candidate, 123, store)).toBeNull();
+    for (const type of ['dlc','demo','software','music','video','bundle',undefined]) {
+      expect(admissionFailure(candidate, 123, { ...store, type })).toBeTruthy();
+    }
+    expect(admissionFailure(candidate, 123, null)).toBeTruthy();
+    expect(admissionFailure(candidate, 123, { ...store, steam_appid: 456 })).toBeTruthy();
+    expect(admissionFailure({ ...candidate, esrb_rating:{slug:'adults-only'} }, null, null)).toBeTruthy();
+    expect(admissionFailure(candidate, 123, { ...store, content_descriptors:{ids:[3]} })).toBeTruthy();
+    expect(confirmedIgdb({...row,igdb_id:4},candidate,123,{id:5,name:candidate.name})).toBeNull();
+    expect(igdbEssentialRecord({ id:5,name:candidate.name,slug:'harbor-chronicle',
+      websites:[123,456].map(id=>({url:'https://store.steampowered.com/app/'+id})) })).toBeNull();
+  });
+
+  it('graduates an exact pair and prevents a later refresh from reverting the full date', () => {
+    const initial = { ...row, release_status:null, tags:['Early Access'] };
+    const { fields } = catalogueRelease(initial,candidate,123,store,null,now);
+    expect(fields).toEqual({ release_status:'released',release_date:candidate.released });
+    const released = {...initial,...fields};
+    for (const releasedDay of [row.release_date,'2027-01-02',null]) {
+      expect(catalogueRelease(released,{...candidate,released:releasedDay},123,null,null,now).fields.release_date).toBe(candidate.released);
+      expect(protectIgdbMilestones(released,{release_status:'early_access',release_date:releasedDay})).toEqual(fields);
+    }
+    expect(catalogueRelease(initial,candidate,123,{...store,genres:[{id:70}]},null,now).fields).toEqual({release_date:row.release_date});
+    expect(protectIgdbMilestones(row,{release_status:'released',release_date:null})).toEqual({release_date:row.release_date, release_status:'early_access'});
+    expect(protectIgdbMilestones(row,fields)).toEqual(fields);
+  });
+
+  it('keeps a partial refresh from resetting editorial metadata, player history or review evidence', () => {
+    const patch = {score:70,confidence:0,steam_total_count:null,steam_positive_count:null,review_count:1,
+      developer:'',publisher:'',cover_image:null,genres:[],tags:['Action'],platforms:[],momentum:0,current_players:0,
+      players_updated_at:now.toISOString(),featured:false,slug:'other',website_url:'https://example.org'};
+    preserveRefreshEvidence(patch,{steam_total_count:234,tags:['Early Access']});
+    expect(patch).toEqual({website_url:'https://example.org'});
   });
 });

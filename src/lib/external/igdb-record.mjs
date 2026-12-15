@@ -58,7 +58,11 @@ export function igdbEssentialRecord(game,now=new Date()) {
   let steamId=null;
   for(const site of game.websites||[]) {
     try {const url=new URL(site.url);const match=url.pathname.match(/^\/app\/([0-9]+)(?:\/|$)/);
-      if(url.protocol==='https:'&&url.hostname==='store.steampowered.com'&&match&&Number.isSafeInteger(Number(match[1]))) steamId=Number(match[1]);
+      if(url.protocol==='https:'&&url.hostname==='store.steampowered.com'&&match) {
+        const id=Number(match[1]);
+        if(!Number.isSafeInteger(id)||id<1||id>2147483647||(steamId && steamId!==id)) return null;
+        steamId=id;
+      }
     } catch { /* Identity is never guessed from names or arbitrary hosts. */ }
   }
   const screenshots=(game.screenshots||[]).map(item=>image(item.image_id).replace('t_cover_big_2x','t_screenshot_big')).filter(Boolean).slice(0,8);

@@ -1,5 +1,5 @@
 import { expect, it, vi } from "vitest";
-import { ingestGameDirect } from "../../../scripts/lib/ingest-pipeline.mjs";
+import { ingestGameDirect, reEnrichBatch } from "../../../scripts/lib/ingest-pipeline.mjs";
 
 const provider = vi.hoisted(() => ({ rawg: vi.fn() }));
 vi.mock("../../../scripts/lib/rawg-client.mjs", () => ({ rawgFetchJson: provider.rawg }));
@@ -77,4 +77,16 @@ it("rejects disagreement between RAWG store details and listing links", async ()
   const result = await ingestGameDirect(sql as never, "Saga", { expectedRawgId: 21 });
   expect(result).toMatchObject({ success: false, message: "Conflicting Steam store listings" });
   expect(sql).toHaveBeenCalledTimes(1);
+});
+
+
+it("reserves rotation capacity and reports selected ages without fetching locked games", async () => {
+  const sql = vi.fn().mockResolvedValueOnce([{id:'a', title:'Priority', last_enriched_at:null}])
+    .mockResolvedValueOnce([{id:'b', title:'Archive', last_enriched_at:new Date(Date.now()-72*3600000)}])
+    .mockResolvedValue([]);
+  const batch = await reEnrichBatch(sql as never,{limit:2});
+  expect(sql.mock.calls[0].at(-1)).toBe(1);
+  expect(sql.mock.calls[1].at(-1)).toBe(1);
+  expect(batch.coverage).toEqual({priority:1, rotating:1, locked:2, missing:1, oldestHours:72, deferred:0, exceptions:0});
+  expect(batch.refreshed).toBe(0);
 });
