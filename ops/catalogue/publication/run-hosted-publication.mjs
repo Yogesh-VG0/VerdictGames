@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { sealRecoverySlot, assertSealRecovery } from "./seal-recovery.mjs";
 import { createHash } from 'node:crypto';
 import { appendFileSync } from 'node:fs';
 import { createWithdrawalLedger } from "../database/withdrawal-ledger.mjs";
@@ -169,17 +170,19 @@ async function run(env, allowPreparation = true, readBudget, admissionSample) {
     const deadline = Date.now() + 5 * 60_000;
     const slot = env.CATALOGUE_SERVING_STAGE_SLOT;
     const automatic = mode === 'stage-serving-catalogue' && Boolean(slot);
+    const sealOnly = automatic && slot === sealRecoverySlot;
     const operator = env.GITHUB_ACTOR_ID === '175027490' && env.GITHUB_EVENT_NAME === 'workflow_dispatch';
     const scheduled = automatic && env.GITHUB_WORKFLOW === 'Scheduled maintenance' &&
       /^\d+$/.test(env.CATALOGUE_EXTERNAL_CRON_ACTOR_ID ?? '') &&
       env.GITHUB_ACTOR_ID === env.CATALOGUE_EXTERNAL_CRON_ACTOR_ID &&
-      isFreshSlot(slot) && matchesSlot(hourlyPlayersCron, Date.parse(slot));
+      isFreshSlot(slot) && (matchesSlot(hourlyPlayersCron, Date.parse(slot)) || sealOnly);
     assert.ok((automatic ? scheduled : operator) &&
       catalogueDatabaseId === '1426deb1-88c9-49b3-9aa4-90e59df13f3e' &&
       env.CATALOGUE_PUBLISHER_STAGED_RELEASE?.length < 400,
     'Serving stage requires the protected owner and the exact catalogue binding');
     const input = JSON.parse(env.CATALOGUE_PUBLISHER_STAGED_RELEASE);
     const fields = mode === 'verify-serving-plan' ? ['plan', 'stage'] : ['limit', 'plan', 'stage'];
+    if (sealOnly) assertSealRecovery(env, input, Date.now());
     if (automatic) fields.push('until');
     if (Object.hasOwn(input, 'discoveryFacets')) {
       assert.equal(input.discoveryFacets, true, 'Discovery facets require explicit activation in a new serving plan');
@@ -257,14 +260,14 @@ async function run(env, allowPreparation = true, readBudget, admissionSample) {
     }, { protectedWrites, settleMeasured: true });
     const fullBudget = readBudget.allowance === 325_000;
     phase = 'serving stage installation check';
-    const installed = await installServingCatalogueStage(catalogue, plan, hold, Date.now, { allowInstall: fullBudget });
+    const installed = await installServingCatalogueStage(catalogue, plan, hold, Date.now, { allowInstall: fullBudget && !sealOnly });
     if (installed.outcome === 'serving-install-awaits-full-read-budget') return installed;
     if (installed.outcome === 'quota-deferred') return installed;
     // The first hosted run measures one real batch before raising the slot limit.
     phase = 'serving stage first checkpoint pass';
     const remainingReads = () => readBudget.remaining();
     let result = await runServingCatalogueStaging(catalogue, plan, hold, { limit: installed.outcome === 'installed' ? 1 : input.limit,
-      deadline, remainingReads, verify: fullBudget });
+      deadline, remainingReads, verify: fullBudget, sealOnly });
     // The second pass uses the same sealed plan and read lease. The batch
     // runner checks the remaining read budget and books each write separately.
     if (automatic && isFreshSlot(slot) && installed.outcome !== 'installed' &&

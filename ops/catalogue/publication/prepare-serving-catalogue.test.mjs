@@ -64,8 +64,10 @@ test("serving batches resume without replacing live player rows and the FTS swap
   const { stage } = fixture(7);
   const plan = prepareServingCatalogue(stage, stage.receipt.stage);
   let loseReply = false;
+  const searchReads = [];
   const db = {
-    prepare(sql) {
+    prepare(sql, budget) {
+      if (sql.startsWith("SELECT rowid,title_key")) searchReads.push({ sql, budget });
       return { bind(...values) {
         return { first: () => sqlite.prepare(sql).get(...values) ?? null,
           all: () => ({ results: sqlite.prepare(sql).all(...values) }),
@@ -94,6 +96,7 @@ test("serving batches resume without replacing live player rows and the FTS swap
     { outcome: "checkpointed", completed: 0, total: plan.batches.length, spent: 0 });
   assert.equal((await installServingCatalogueStage(db, plan, async () => null)).outcome, "already-installed");
   assert.equal((await stageServingCatalogueBatch(db, plan, 0, async () => null)).outcome, "quota-deferred");
+  await assert.rejects(runServingCatalogueStaging(db, plan, rejectHold, { sealOnly: true }), /requires all checkpoints/);
   loseReply = true;
   assert.equal((await stageServingCatalogueBatch(db, plan, 0, grant)).outcome, "reconciled");
   loseReply = false;
@@ -103,8 +106,12 @@ test("serving batches resume without replacing live player rows and the FTS swap
   }
   assert.equal((await runServingCatalogueStaging(db, plan, rejectHold, { verify: false })).outcome,
     "serving-stage-awaits-full-read-budget");
-  const verified = await verifyServingCatalogueStage(db, plan);
+  const { receipt: verified } = await runServingCatalogueStaging(db, plan, rejectHold, { sealOnly: true });
   assert.equal(verified.projectionDigest, plan.d1Receipt.projectionDigest);
+  assert.equal(searchReads.length, 1);
+  assert.doesNotMatch(searchReads[0].sql, /WHERE/);
+  assert.ok(searchReads[0].sql.endsWith("LIMIT " + (plan.counts.game_search + 1)));
+  assert.ok(searchReads[0].budget >= plan.counts.game_search + 1);
   assert.equal((await runServingCatalogueStaging(db, plan, rejectHold, { remainingReads: () => 100 })).outcome,
     "serving-stage-awaits-full-read-budget");
   assert.equal(await readServingCatalogueCompletion(db, plan.stage, plan.servingPlanSha256), null);
