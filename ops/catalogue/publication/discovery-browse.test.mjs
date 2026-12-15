@@ -114,6 +114,24 @@ test('public Browse Worker honors combined facet scope, sparse cursor pages and 
   assert.equal((await call(scope)).status, 503);
   assert.equal((await call(scope.replace('mode=co-op&', ''))).status, 200);
   insertFacet.run(witness.kind, witness.key, witness.rank, witness.game_id);
+  const firstPage = await call(scope);
+  const firstCursor = (await firstPage.json()).data.nextCursor;
+  assert.ok(firstCursor);
+  for (const changed of [
+    scope.replace('1000', '100'),
+    scope.replace('2022', '2021'),
+    scope.replace('Nintendo+Switch', 'Nintendo+Switch+2'),
+    scope.replace('Paid', 'Free'),
+    scope.replace('Strategy', 'Action'),
+    scope.replace('mode=co-op&', ''),
+  ]) {
+    const before = statements;
+    const crossed = await call(changed + '&page=2&after=' + firstCursor);
+    assert.equal(crossed.status, 503, changed);
+    assert.equal(statements - before, 2, 'Reject mismatched filters before scanning candidates');
+  }
+  const reordered = scope.split('&').reverse().join('&');
+  assert.equal((await call(reordered+'&page=2&after='+firstCursor)).status, 200);
   const seen = [];
   let query = scope;
   for (let page = 1; page <= 10; page++) {
@@ -128,10 +146,15 @@ test('public Browse Worker honors combined facet scope, sparse cursor pages and 
     if (page === 1) assert.deepEqual(data.items, []);
     seen.push(...data.items.map(({ slug }) => slug));
     if (!data.nextCursor) break;
-    assert.match(data.nextCursor, new RegExp('^' + generation + '\\.\\d+$'));
+    assert.match(data.nextCursor, new RegExp('^' + firstPage.headers.get('X-Verdict-Catalogue-Generation') + '\\.\\d+$'));
     query = scope + '&page=' + (page + 1) + '&after=' + data.nextCursor;
   }
   assert.deepEqual(seen, ['game-68', ...games.slice(75).map(({ slug }) => slug)]);
+  const reviewOnly = scope.replace('mode=co-op&', '');
+  const noMode = await call(reviewOnly);
+  const reviewCursor = (await noMode.json()).data.nextCursor;
+  assert.ok(reviewCursor);
+  assert.equal((await call(reviewOnly.replace('1000','100')+'&page=2&after='+reviewCursor)).status, 503);
   const oldModeCursor = (await (await call(scope)).json()).data.nextCursor;
   db.prepare("UPDATE browse_release SET modes=json_set(modes,'$._modeRevision',?)").run('f'.repeat(64));
   const revised = await call(scope);
@@ -140,7 +163,9 @@ test('public Browse Worker honors combined facet scope, sparse cursor pages and 
   assert.ok(next.startsWith(revised.headers.get('X-Verdict-Catalogue-Generation') + '.'));
   assert.equal((await call(scope + '&page=2&after=' + oldModeCursor)).status, 503);
   assert.equal((await call(scope + '&page=2&after=' + next)).status, 200);
-  assert.equal((await call(scope.replace('mode=co-op&', ''))).headers.get('X-Verdict-Catalogue-Generation'), generation);
+  assert.equal((await call(reviewOnly)).headers.get('X-Verdict-Catalogue-Generation'),
+    noMode.headers.get('X-Verdict-Catalogue-Generation'));
+  assert.equal((await call(reviewOnly+'&page=2&after='+reviewCursor)).status, 200);
   db.prepare('UPDATE browse_release SET generation=? WHERE slot=1').run('e'.repeat(64));
   assert.equal((await call(scope)).status, 200);
   assert.equal((await call(scope + '&page=2&after=' + generation + '.64')).status, 503);

@@ -125,7 +125,7 @@ export async function readCompactLookup(env, request, expected, grant, clock = D
   if (!digest.test(release?.generation ?? '') || release.modeRevision != null && !digest.test(release.modeRevision)) return null;
   // A continuation belongs to one ranking and one set of filters. A rank
   // from the score order has no meaning in a review-volume posting.
-  const revision = request.chart
+  const revision = discovery
     ? JSON.stringify([release.modeRevision ?? '', request.filters, request.advanced])
     : release.modeRevision;
   const lookupGeneration = revision
