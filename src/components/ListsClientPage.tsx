@@ -170,22 +170,18 @@ export default function ListsPage({ initialData }: { initialData?: ListSummaries
                   <h3 className="text-sm font-semibold text-foreground group-hover:text-accent transition-colors line-clamp-1">
                     {list.title}
                   </h3>
-                  <p className="text-xs text-secondary line-clamp-2">
-                    {list.description}
-                  </p>
-                  <div className="flex gap-1">
-                    <div className="flex items-center gap-2 text-[10px] text-tertiary">
-                      <span>by {list.curatedBy}</span>
-                      <span>·</span>
-                      <div className="flex gap-1">
-                        {list.tags.slice(0, 2).map((tag) => (
-                          <span key={tag} className="uppercase tracking-wider">
-                            {tag}
-                          </span>
-                        ))}
-                      </div>
+                  {list.description?.trim() && (
+                    <p className="text-xs text-secondary line-clamp-2">{list.description}</p>
+                  )}
+                  {(list.curatedBy?.trim() || list.tags.length > 0) && (
+                    <div className="flex flex-wrap items-center gap-2 text-xs text-tertiary">
+                      {list.curatedBy?.trim() && <span className="min-w-0 break-words">by {list.curatedBy}</span>}
+                      {list.curatedBy?.trim() && list.tags.length > 0 && <span aria-hidden="true">?</span>}
+                      {list.tags.slice(0, 2).map((tag) => (
+                        <span key={tag} className="min-w-0 break-words uppercase tracking-wider">{tag}</span>
+                      ))}
                     </div>
-                  </div>
+                  )}
                 </div>
               </Link>
             </motion.div>

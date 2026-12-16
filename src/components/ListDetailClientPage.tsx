@@ -58,6 +58,7 @@ export default function ListDetailClientPage({ slug, initialList, privateOwner }
     );
   }
 
+  const curator = list.curatedBy?.trim();
   return (
     <div className="max-w-[1400px] mx-auto px-4 py-6 space-y-6 overflow-x-hidden">
       {/* Header */}
@@ -71,32 +72,38 @@ export default function ListDetailClientPage({ slug, initialList, privateOwner }
         <h1 className="text-2xl md:text-3xl font-bold text-foreground break-words">
           {list.title}
         </h1>
-        <p className="text-sm text-secondary max-w-2xl leading-relaxed break-words">
-          {list.description}
-        </p>
+        {list.description?.trim() && (
+          <p className="text-sm text-secondary max-w-2xl leading-relaxed break-words">
+            {list.description}
+          </p>
+        )}
         <div className="flex items-center gap-2 text-xs text-tertiary flex-wrap">
-          <span className="shrink-0">
-            Curated by{" "}
-            {list.isSystemManaged ? (
-              <span className="font-medium">{list.curatedBy}</span>
-            ) : (
-              <Link
-                href={`/profile/${encodeURIComponent(list.curatedBy)}`}
-                className="text-accent hover:text-accent-hover font-medium"
-              >
-                {list.curatedBy}
-              </Link>
-            )}
-          </span>
-          <span className="hidden sm:inline">·</span>
+          {curator && (
+            <>
+              <span className="min-w-0 break-words">
+                Curated by{" "}
+                {list.isSystemManaged ? (
+                  <span className="font-medium">{curator}</span>
+                ) : (
+                  <Link
+                    href={`/profile/${encodeURIComponent(curator)}`}
+                    className="text-accent hover:text-accent-hover font-medium focus-visible:underline"
+                  >
+                    {curator}
+                  </Link>
+                )}
+              </span>
+              <span aria-hidden="true" className="hidden sm:inline">?</span>
+            </>
+          )}
           <span className="shrink-0">{list.gameCount} {list.gameCount === 1 ? "game" : "games"}</span>
-          <div className="flex gap-1 flex-wrap basis-full sm:basis-auto">
+          {list.tags.length > 0 && <div className="flex gap-1 flex-wrap basis-full sm:basis-auto">
             {list.tags.slice(0, 3).map((tag) => (
               <PixelBadge key={tag} variant="muted" size="sm">
                 {tag}
               </PixelBadge>
             ))}
-          </div>
+          </div>}
         </div>
       </div>
 
