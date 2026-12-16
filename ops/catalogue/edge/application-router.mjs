@@ -1,0 +1,90 @@
+import {checkRateLimit, getConfigForPath} from '../../../src/lib/security/burst.ts';
+import {rateLimitBucket} from '../../../src/lib/security/request.ts';
+import {applicationPaths,anonymousForms,cataloguePaths} from './public-shell.mjs';
+
+const shells=new Set([...applicationPaths,...anonymousForms,...cataloguePaths.map(p=>p.split('?')[0])]);
+const marker='x-verdict-binding-pin';
+const host='https://www.verdict.games';
+const noStore={'cache-control':'private, no-store','cdn-cache-control':'no-store',
+  'cloudflare-cdn-cache-control':'no-store','vercel-cdn-cache-control':'no-store'};
+const closed=(status=503)=>new Response(null,{status,headers:noStore});
+const valid=pin=>typeof pin==='string' && /^[a-f0-9]{64}$/.test(pin);
+
+// Only for private service bindings. The marker identifies a coordinated
+// deployment, never a substitute for authentication or catalogue admission.
+export function pinnedService(pin,role,handler){
+  if(!valid(pin)||!['ORIGIN','SEARCH','EXPLORE','SHELL','OWNER'].includes(role))throw Error('Invalid binding pin');
+  const identity=role+':'+pin;
+  return {async fetch(request,env,ctx){
+    if(request.headers.get(marker)!==identity || env.RELEASE_PIN!==pin)return closed();
+    const clean=new Request(request,{redirect:'manual'});
+    clean.headers.delete(marker);
+    const response=await handler.fetch(clean,env,ctx);
+    const out=new Response(response.body,response);
+    out.headers.set(marker,identity);
+    return out;
+  }};
+}
+
+// Deploy one immutable router per approved binding set. Reverting a release
+// requires reverting the whole set. Never retry a denied request on another
+// version. ORIGIN retains all application and signed-document protections.
+export function applicationRouter(pin){
+  if(!valid(pin))throw Error('Invalid router pin');
+  return {async fetch(request,env){
+    const url=new URL(request.url);
+    if(url.origin!==host || request.headers.has(marker) ||
+       url.searchParams.has('__vg_prepare') || url.pathname.startsWith('/__shell/'))return closed(404);
+    if(env.RELEASE_PIN!==pin)return closed();
+    // Use this only behind the Cloudflare zone. Discard viewer-supplied
+    // forwarding chains before either application or fast-path throttling.
+    const ip=request.headers.get('cf-connecting-ip');
+    if(!ip || ip.length>45 || !/^[a-fA-F0-9:.]+$/.test(ip))return closed();
+    const path=url.pathname;
+    const read=request.method==='GET'||request.method==='HEAD';
+    const personal=request.headers.has('cookie')||request.headers.has('authorization')||
+      request.headers.has('proxy-authorization');
+    let role='ORIGIN';
+    if(read){
+      if(path==='/api/search' && !personal)role='SEARCH';
+      else if(path==='/api/rawg/lists' && !personal)role='EXPLORE';
+      else if(path==='/api/library/stats'||/^\/api\/lists\/[a-z0-9_-]{1,150}$/i.test(path)&&
+          url.search==='?scope=mine')role='OWNER';
+      else if(shells.has(path)||
+          /^\/library\/lists\/[a-z0-9_-]{1,150}$/i.test(path))role='SHELL';
+    }
+    let limits;
+    if(read && (path.startsWith('/api/') || path==='/search')){
+      const config=getConfigForPath(path,request.method);
+      const result=checkRateLimit(ip+':'+rateLimitBucket(path)+':'+request.method,config);
+      limits={'X-RateLimit-Limit':String(config.limit),'X-RateLimit-Remaining':String(result.remaining),
+        'X-RateLimit-Reset':String(Math.ceil(result.resetAt/1000))};
+      if(!result.allowed)return Response.json({error:'Too many requests. Please try again later.'},
+        {status:429,headers:{...limits,...noStore,'retry-after':String(Math.max(1,Math.ceil((result.resetAt-Date.now())/1000)))}});
+    }
+    try {
+      const input=new Request(request,{redirect:'manual'});
+      input.headers.delete('forwarded');
+      input.headers.delete('x-real-ip');
+      input.headers.set('x-forwarded-for',ip);
+      input.headers.set('x-forwarded-host',url.host);
+      input.headers.set('x-forwarded-proto','https');
+      const identity=role+':'+pin;
+      input.headers.set(marker,identity);
+      const response=await env[role].fetch(input);
+      if(response.headers.get(marker)!==identity){
+        await response.body?.cancel();
+        return closed();
+      }
+      const out=new Response(response.body,response);
+      out.headers.delete(marker);
+      if(limits && !out.headers.has('X-RateLimit-Limit'))
+        for(const [name,value] of Object.entries(limits))out.headers.set(name,value);
+      if(personal || !read || role==='OWNER' || response.status>=400 || response.headers.has('set-cookie') ||
+          /^\/(?:api\/)?(?:auth|admin|library|settings|profile|reset-password|lists)(?:\/|$)/.test(path)){
+        for(const [name,value] of Object.entries(noStore))out.headers.set(name,value);
+      }
+      return out;
+    }catch{return closed()}
+  }};
+}

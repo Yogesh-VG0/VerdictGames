@@ -1,0 +1,74 @@
+import {expect,it,vi} from 'vitest';
+import {applicationRouter,pinnedService} from '../../../ops/catalogue/edge/application-router.mjs';
+
+const origin='https://www.verdict.games';
+const current='a'.repeat(64),rollback='b'.repeat(64);
+function fixture(pin=current,ip='192.0.2.44'){
+  const calls:string[]=[];
+  const route=applicationRouter(pin);
+  const service=(name:string,version=pin)=>{
+    const worker=pinnedService(version,name.toUpperCase(),{async fetch(r:Request){
+      calls.push(name);
+      expect(r.headers.get('x-verdict-binding-pin')).toBeNull();
+      expect(r.headers.get('x-forwarded-for')).toBe(ip);
+      expect(r.headers.has('forwarded')).toBe(false);
+      expect(r.redirect).toBe('manual');
+      return new Response(r.method==='POST'?await r.text():name,{headers:{'Cache-Control':'public'}});
+    }});
+    return {fetch:(r:Request)=>worker.fetch(r,{RELEASE_PIN:version},undefined)};
+  };
+  const env={RELEASE_PIN:pin,ORIGIN:service('origin'),SHELL:service('shell'),OWNER:service('owner'),
+    SEARCH:service('search'),EXPLORE:service('explore')};
+  function send(path:string,headers:Record<string,string>={},method='GET'){
+    return route.fetch(new Request(origin+path,{method,headers:{'cf-connecting-ip':ip,
+      'x-forwarded-for':'203.0.113.3',forwarded:'for=203.0.113.4',...headers},
+      body:method==='POST'?'request body':undefined}),env);
+  }
+  return {calls,env,service,send};
+}
+
+it('limits prepared and fallback reads together even with changing forwarding headers',async()=>{
+  const {send,calls}=fixture(current,'192.0.2.55');
+  for(let i=0;i<60;i++){
+    const r=await send('/api/search?q=test',{'x-forwarded-for':'192.0.2.'+i,...(i%2?{cookie:'session=x'}:{})});
+    expect(r.status).toBe(200);
+    expect(r.headers.get('X-RateLimit-Remaining')).toBe(String(59-i));
+  }
+  const denied=await send('/api/search?q=other');
+  expect(denied.status).toBe(429);
+  expect(denied.headers.get('retry-after')).toBeTruthy();
+  expect(calls).toHaveLength(60);
+  expect((await fixture().send('/api/search?q=test')).status).toBe(200);
+});
+
+it('pins both releases and stops on a mixed deployment or a denied read',async()=>{
+  for(const pin of [current,rollback]){
+    const {env,service,calls,send}=fixture(pin);
+    expect(await (await send('/')).text()).toBe('shell');
+    env.SEARCH=service('search',pin===rollback?current:rollback);
+    expect((await send('/api/search?q=x')).status).toBe(503);
+    env.EXPLORE.fetch=vi.fn(async()=>new Response(null,{status:403,headers:{'x-verdict-binding-pin':'EXPLORE:'+pin}}));
+    expect((await send('/api/rawg/lists')).status).toBe(403);
+    env.EXPLORE=service('owner');
+    expect((await send('/api/rawg/lists')).status).toBe(503);
+    env.EXPLORE.fetch=vi.fn(async()=>new Response('wrong deployment'));
+    expect((await send('/api/rawg/lists')).status).toBe(503);
+    env.SHELL.fetch=vi.fn(async()=>{throw Error('unreachable')});
+    expect((await send('/about')).status).toBe(503);
+    expect(calls).toEqual(['shell']);
+  }
+});
+
+it('preserves private cache boundaries, delegates mutations once, rejects internal requests',async()=>{
+  const {send,calls}=fixture();
+  for(const path of ['/api/library/stats','/api/lists/a?scope=mine','/api/search?q=a','/library/lists/a']){
+    const r=await send(path,{cookie:'session=x'});
+    expect(r.headers.get('Cache-Control')).toContain('no-store');
+    expect(r.headers.get('Cloudflare-CDN-Cache-Control')).toBe('no-store');
+  }
+  expect(await (await send('/api/library/stats',{},'POST')).text()).toBe('request body');
+  expect((await send('/?__vg_prepare=1')).status).toBe(404);
+  expect((await send('/',{'x-verdict-binding-pin':current})).status).toBe(404);
+  expect((await send('/',{'cf-connecting-ip':''})).status).toBe(503);
+  expect(calls).toEqual(['owner','owner','origin','shell','origin']);
+});
