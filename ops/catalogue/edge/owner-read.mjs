@@ -19,7 +19,7 @@ function session(header,key,now) {
   }catch { return; }
 }
 
-export function ownerRead({origin,publishableKey,columns,project,libraryStats=false,send=fetch,clock=Date.now}) {
+export function ownerRead({origin,publishableKey,columns,project,libraryStats=false,aggregateStats=false,send=fetch,clock=Date.now}) {
   if(!/^https:\/\/[a-z0-9]{20}\.supabase\.co$/.test(origin)||
      !/^sb_publishable_[\w-]+$/.test(publishableKey))throw Error('Invalid public Supabase configuration');
   const key='sb-'+new URL(origin).hostname.split('.')[0]+'-auth-token';
@@ -57,6 +57,19 @@ export function ownerRead({origin,publishableKey,columns,project,libraryStats=fa
       if(!uuid.test(verified?.id)||verified.is_anonymous===true)return null;
       const owner=await read('/rest/v1/rpc/auth_profile_id');
       if(!uuid.test(owner))return null;
+      if(stats && aggregateStats){
+        const result=await read('/rest/v1/rpc/my_library_summary_v1');
+        if(result?.owner!==owner)throw Error('Invalid library owner');
+        const {total,wishlist,playing,completed,paused,dropped,totalHours,averageRating,genreBreakdown}=result;
+        const count=n=>Number.isSafeInteger(n)&&n>=0;
+        if(![total,wishlist,playing,completed,paused,dropped,averageRating].every(count)||
+           wishlist+playing+completed+paused+dropped!==total||averageRating>100||
+           !Number.isFinite(totalHours)||!genreBreakdown||typeof genreBreakdown!=='object'||
+           Array.isArray(genreBreakdown)||!Object.values(genreBreakdown).every(n=>count(n)&&n>0))
+          throw Error('Invalid library summary');
+        return reply(200,{success:true,data:{total,wishlist,playing,completed,paused,dropped,
+          totalHours,averageRating,genreBreakdown}});
+      }
       if(stats){
         const data=await collectLibraryStats(owner,(_,limit)=>read('/rest/v1/user_games?'+
           new URLSearchParams({select:libraryColumns,user_id:'eq.'+owner,order:'game_id.asc',limit:String(limit)}),true),true);
