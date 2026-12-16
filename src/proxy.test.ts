@@ -1,0 +1,48 @@
+﻿import { NextRequest } from 'next/server';
+import { afterEach, expect, test, vi } from 'vitest';
+
+afterEach(() => {
+  vi.restoreAllMocks();
+  vi.resetModules();
+});
+
+test('unchanged request headers need no override and response keeps rate limits', async () => {
+  const { proxy } = await import('./proxy');
+  const req = new NextRequest('https://example.org/api/games/test', {
+    headers: { cookie: 'session=fixture', authorization: 'Bearer fixture' },
+  });
+  const response = await proxy(req);
+  expect(response.headers.get('x-middleware-next')).toBe('1');
+  expect(response.headers.get('x-ratelimit-remaining')).toBe('59');
+  expect(response.headers.get('x-middleware-override-headers')).toBeNull();
+  expect([...response.headers.keys()].some(name => name.startsWith('x-middleware-request-'))).toBe(false);
+  expect(req.headers.get('cookie')).toBe('session=fixture');
+  expect(req.headers.get('authorization')).toBe('Bearer fixture');
+  const mutation = new NextRequest(req.url, { method: 'POST', headers: { origin: 'https://elsewhere.example' } });
+  expect((await proxy(mutation)).status).toBe(403);
+});
+
+test('full stores keep live limits, recycle expired windows and move renewed entries to the back', async () => {
+  const { proxy } = await import('./proxy');
+  const now = vi.spyOn(Date, 'now').mockReturnValue(100000);
+  const req = new NextRequest('https://example.org/api/auth/me');
+  const read = (id: number) => {
+    req.headers.set('x-forwarded-for', 'fixture-' + id);
+    return proxy(req);
+  };
+  await read(0);
+  await read(1);
+  now.mockReturnValue(101000);
+  for (let i = 2; i < 10000; i++) await read(i);
+  for (let i = 0; i < 9; i++) await read(2);
+  expect((await read(2)).status).toBe(429);
+  expect((await read(10000)).status).toBe(429);
+  now.mockReturnValue(160001);
+  expect((await read(0)).headers.get('x-ratelimit-remaining')).toBe('9');
+  expect((await read(10000)).status).toBe(200);
+  expect((await read(10001)).status).toBe(429);
+  expect((await read(2)).status).toBe(429);
+  now.mockReturnValue(161001);
+  expect((await read(10001)).status).toBe(200);
+  expect((await read(0)).headers.get('x-ratelimit-remaining')).toBe('8');
+});

@@ -17,24 +17,25 @@ import { getServerSupabase } from '@/lib/supabase/server';
 
 // ── Rate limit configuration ──
 
+// A common duration keeps the oldest insertion first to expire.
+const WINDOW_SECONDS = 60;
+
 interface RateLimitConfig {
   /** Max requests in the window */
   limit: number;
-  /** Window size in seconds */
-  windowSeconds: number;
 }
 
 /** Default: generous read limit */
-const DEFAULT_LIMIT: RateLimitConfig = { limit: 60, windowSeconds: 60 };
+const DEFAULT_LIMIT: RateLimitConfig = { limit: 60 };
 
 /** Stricter limit for write/mutating endpoints */
-const WRITE_LIMIT: RateLimitConfig = { limit: 20, windowSeconds: 60 };
+const WRITE_LIMIT: RateLimitConfig = { limit: 20 };
 
 /** Very strict limit for auth-related endpoints */
-const AUTH_LIMIT: RateLimitConfig = { limit: 10, windowSeconds: 60 };
+const AUTH_LIMIT: RateLimitConfig = { limit: 10 };
 
 /** Strict limit for expensive operations (ingest, batch) */
-const INGEST_LIMIT: RateLimitConfig = { limit: 5, windowSeconds: 60 };
+const INGEST_LIMIT: RateLimitConfig = { limit: 5 };
 
 // Map path prefixes to rate limit configs
 function getConfigForPath(pathname: string, method: string): RateLimitConfig {
@@ -101,12 +102,18 @@ function checkRateLimit(
   const entry = store.get(key);
 
   if (!entry || now > entry.resetAt) {
+    // Renewed buckets move to the back. Under saturation inspect only the
+    // oldest bucket, never evict a live counter or scan 10,000 keys per miss.
+    if (entry) store.delete(key);
     if (store.size >= MAX_ENTRIES) {
-      for (const [storedKey, stored] of store) if (stored.resetAt <= now) store.delete(storedKey);
-      if (store.size >= MAX_ENTRIES) return { allowed: false, remaining: 0, resetAt: now + 1000 };
+      const oldest = store.entries().next().value;
+      if (!oldest || oldest[1].resetAt > now) {
+        return { allowed: false, remaining: 0, resetAt: now + 1000 };
+      }
+      store.delete(oldest[0]);
     }
     // New window
-    const resetAt = now + config.windowSeconds * 1000;
+    const resetAt = now + WINDOW_SECONDS * 1000;
     store.set(key, { count: 1, resetAt });
     return { allowed: true, remaining: config.limit - 1, resetAt };
   }
@@ -130,7 +137,6 @@ export async function proxy(request: NextRequest) {
   const { pathname } = request.nextUrl;
   const denial = withdrawnCatalogueFallback(pathname);
   if (denial) return denial;
-  const requestHeaders = new Headers(request.headers);
 
   if (isMutation(request.method)) {
     if (!isTrustedMutationOrigin(request.headers, request.nextUrl.origin, process.env.NEXT_PUBLIC_SITE_URL)) {
@@ -166,7 +172,7 @@ export async function proxy(request: NextRequest) {
     const bucket = createHmac('sha256', process.env.CRON_SECRET || process.env.SUPABASE_SERVICE_ROLE_KEY).update(key).digest('hex');
     try {
       const { data, error } = await getServerSupabase().rpc('consume_api_rate_limit', {
-        p_bucket: bucket, p_limit: config.limit, p_window: config.windowSeconds,
+        p_bucket: bucket, p_limit: config.limit, p_window: WINDOW_SECONDS,
       }).abortSignal(AbortSignal.timeout(5000));
       if (error || !data?.[0]) throw new Error('Rate-limit storage unavailable');
       allowed = data[0].allowed;
@@ -197,7 +203,7 @@ export async function proxy(request: NextRequest) {
   }
 
   // Add rate limit headers to successful responses
-  const response = NextResponse.next({ request: { headers: requestHeaders } });
+  const response = NextResponse.next();
   response.headers.set("X-RateLimit-Limit", String(config.limit));
   response.headers.set("X-RateLimit-Remaining", String(remaining));
   response.headers.set("X-RateLimit-Reset", String(Math.ceil(resetAt / 1000)));
