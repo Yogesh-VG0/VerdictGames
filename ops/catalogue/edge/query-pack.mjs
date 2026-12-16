@@ -27,29 +27,42 @@ function cardBytes(pack,index) {
 }
 function select(pack,state,rank,rankPrepared) {
   const q=state.query.toLowerCase();
-  if(q.length<3 || q.length>100 || /[\u0000-\u001f%_]/.test(q) || q==='counter strike 2') return null;
+  if(q.length<2 || q.length>100 || /[\u0000-\u001f%_]/.test(q) || q==='counter strike 2') return null;
   // A slug can be an exact match even if it occurs only as part of another
   // field. Include every exact slug rather than inferring it from text.
   const lists=state.facets.map(key=>pack.postings[key]);
   if(lists.some(x=>!x)) return null;
   const slug=slugify(q);
   const match=/^[a-z0-9-]{2,100}$/.test(slug) ? pack.slugs.indexOf(slug) : -1;
-  let extra=match<0?undefined:match;
   const found=[];
-  let start=0,matched=0;
-  while(matched<150) {
-    const pos=pack.words.indexOf(q,start);
-    if(pos<0 && extra===undefined) break;
-    let index=pos<0?Infinity:locate(pack.offsets,pos);
-    if(extra!==undefined && extra<=index) {
-      index=extra;
-      extra=undefined;
-    }
-    if(index===Infinity) break;
-    start=pack.offsets[index+1]??pack.words.length;
-    if(lists.every(list=>list[locate(list,index)]===index)) {
+  let matched=0;
+  const smallest=lists.reduce((best,list)=>!best||list.length<best.length?list:best,null);
+  const eligible=index=>lists.every(list=>list[locate(list,index)]===index);
+  // Postings use the same order as the SQL cohort. For a selective facet,
+  // inspect only its candidates, keeping hidden SQL slots in the count.
+  if(smallest && smallest.length<=150) {
+    for(const index of smallest) {
+      if(!eligible(index))continue;
+      if(index!==match && !pack.words.slice(pack.offsets[index],pack.offsets[index+1]).includes(q))continue;
       matched++;
-      if(pack.records[index]) found.push(index);
+      if(pack.records[index])found.push(index);
+    }
+  } else {
+    let extra=match<0?undefined:match;
+    let start=0;
+    while(matched<150) {
+      const pos=pack.words.indexOf(q,start);
+      if(pos<0 && extra===undefined) break;
+      let index=pos<0?Infinity:locate(pack.offsets,pos);
+      if(extra!==undefined && extra<=index) {
+        index=extra;
+        extra=undefined;
+      }
+      start=pack.offsets[index+1]??pack.words.length;
+      if(eligible(index)) {
+        matched++;
+        if(pack.records[index]) found.push(index);
+      }
     }
   }
   // Preserve the main application's broad-query notice and external preview fallback.

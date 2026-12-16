@@ -94,3 +94,24 @@ test('compact order resolves only possible collisions before ranking all represe
   assert.throws(()=>queryBytes(pack,search,rank),/Missing prepared ranker/);
   assert.throws(()=>prepareQueryPack({...data,rankingTerms:()=>[0,Infinity,1,2]}),/Invalid ranking/);
 });
+
+test('short queries and sparse filters preserve exact slugs, hidden slots and stable paging',()=>{
+  const input=fixture();
+  for(const [i,x] of input.search.entries()){
+    if(i<150)x.facets.push('year=2020');
+    if(i===149)x.facets.push('genre=Last');
+  }
+  const pack=prepareQueryPack(input);
+  const state={...search,facets:['year=2020'],query:'no'};
+  const {total,totalIsExact}=read(pack,state);
+  assert.equal(total,149);
+  assert.equal(totalIsExact,false);
+  const ids=[1,2,3,4,5,6].flatMap(page=>read(pack,{...state,page}).items.map(x=>x.id));
+  assert.deepEqual(ids,input.search.slice(0,150).filter(x=>x.card).map(x=>x.row.id));
+  const last={...state,facets:['year=2020','genre=Last']};
+  assert.equal(read(pack,{...last,query:'unique 149'}).items[0].id,'1149');
+  assert.equal(read(pack,{...last,query:'unique 148'}).total,0);
+  assert.equal(read(pack,{...last,query:'no'}).total,1);
+  assert.equal(read(pack,{...search,query:'no'}).totalIsExact,false);
+  assert.equal(read(pack,{...search,query:'zz'}),undefined);
+});
