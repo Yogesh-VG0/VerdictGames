@@ -8,10 +8,16 @@ const body=new TextEncoder().encode('public page');
 const hash=await hashShell(body);
 test('preparation pins both public responses to the earliest expiry',async()=>{
   const issued=Date.now();
+  const hero=Array.from({length:13},(_,i)=>'<button aria-label="Go to slide '+(i+1)+': Title"></button>').join('');
   const prepare=overrides=>preparePublicShell({issued,generation,certificateExpires:issued+20000,
     render:async path=>({sourceGeneration:generation,validUntil:issued+(path==='/'?5000:8000),complete:true,
-      response:new Response('<html><a href="/game/example">'+path+'</a><a href="https://yogeshv.me">Author</a></html>',
+      response:new Response('<html><a href="/game/example">'+path+hero+'</a><a href="https://yogeshv.me">Author</a></html>',
         {headers:{'content-type':'text/html'}}),...overrides})});
+  for(const content of ['',hero+'Some game collections are temporarily unavailable']){
+    const response=new Response('<html><a href="/game/title"></a><a href="https://yogeshv.me"></a>'+content+'</html>',
+      {headers:{'content-type':'text/html'}});
+    await assert.rejects(prepare({response}),/Incomplete homepage/);
+  }
   const pack=await prepare({});
   assert.equal(pack.manifest.expires,issued+5000);
   assert.equal(pack.files.size,2);
