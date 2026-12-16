@@ -74,10 +74,16 @@ export function applicationRouter(pin){
     const read=request.method==='GET'||request.method==='HEAD';
     const personal=request.headers.has('cookie')||request.headers.has('authorization')||
       request.headers.has('proxy-authorization');
+    // Some browser ports still attach same-origin cookies despite omit.
+    // Only the two explicitly public GETs may opt out of cookie handling.
+    const publicRead=request.method==='GET' && (path==='/api/search'||path==='/api/rawg/lists') &&
+      request.headers.get('x-verdict-public')==='discovery' &&
+      !['authorization','proxy-authorization','next-action','x-http-method-override','x-verdict-publication-projection']
+        .some(key=>request.headers.has(key));
     let role='ORIGIN';
     if(read){
-      if(path==='/api/search' && !personal)role='SEARCH';
-      else if(path==='/api/rawg/lists' && !personal)role='EXPLORE';
+      if(path==='/api/search' && (!personal||publicRead))role='SEARCH';
+      else if(path==='/api/rawg/lists' && (!personal||publicRead))role='EXPLORE';
       else if(path==='/api/library/stats'||/^\/api\/lists\/[a-z0-9_-]{1,150}$/i.test(path)&&
           url.search==='?scope=mine')role='OWNER';
       else if(shells.has(path)||
@@ -94,6 +100,8 @@ export function applicationRouter(pin){
     }
     try {
       const input=new Request(request,{redirect:'manual'});
+      input.headers.delete('x-verdict-public');
+      if(publicRead)input.headers.delete('cookie');
       input.headers.delete('forwarded');
       input.headers.delete('x-real-ip');
       input.headers.set('x-forwarded-for',ip);
@@ -108,6 +116,7 @@ export function applicationRouter(pin){
       }
       const out=new Response(response.body,response);
       out.headers.delete(marker);
+      if(publicRead)out.headers.delete('set-cookie');
       if(limits && !out.headers.has('X-RateLimit-Limit'))
         for(const [name,value] of Object.entries(limits))out.headers.set(name,value);
       if(personal || !read || role==='OWNER' || response.status>=400 || response.headers.has('set-cookie') ||

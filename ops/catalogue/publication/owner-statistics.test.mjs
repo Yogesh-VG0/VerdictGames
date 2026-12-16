@@ -58,3 +58,38 @@ test('stats fast path enforces opt-in, profile binding, exact count and no-store
   range='*/0'; rows=[];
   assert.equal((await (await get()).json()).data.total,0);
 });
+
+test('opt-in aggregate binds the verified owner and never replays failed reads',async()=>{
+  const origin='https://fixturetestonlyabcde.supabase.co';
+  const cookie='sb-fixturetestonlyabcde-auth-token=base64-'+Buffer.from(JSON.stringify({
+    expires_at:9999999999,access_token:'sample.test.only'})).toString('base64url');
+  const rows=Array.from({length:1236},(_,i)=>row(i+1));
+  const data=await collectLibraryStats(owner,async(after,n)=>{
+    const rest=rows.filter(r=>!after||r.game_id>after);
+    return {rows:rest.slice(0,n),count:rest.length};
+  });
+  let summary={owner,...data},calls=0;
+  const handle=ownerRead({origin,publishableKey:'sb_publishable_test',libraryStats:true,aggregateStats:true,
+    async send(url,init){
+      assert.equal(init.headers.authorization,'Bearer sample.test.only');
+      assert.equal(init.redirect,'manual');
+      if(url===origin+'/auth/v1/user')return Response.json({id:row(5).game_id});
+      if(url===origin+'/rest/v1/rpc/auth_profile_id')return Response.json(owner);
+      assert.equal(url,origin+'/rest/v1/rpc/my_library_summary_v1');
+      calls++;
+      return Response.json(summary);
+    }});
+  const get=()=>handle(new Request('https://www.verdict.games/api/library/stats',{headers:{cookie}}));
+  const result=await get();
+  assert.equal(result.status,200);
+  assert.deepEqual((await result.json()).data,JSON.parse(JSON.stringify(data)));
+  assert.match(result.headers.get('cache-control'),/no-store/);
+  for(const invalid of [{owner:row(4).game_id},{total:10},{totalHours:'NaN'},
+    {averageRating:101},{genreBreakdown:{Action:-1}}]){
+    summary={owner,...data,...invalid};
+    const denied=await get();
+    assert.equal(denied.status,503);
+    assert.match(denied.headers.get('cache-control'),/no-store/);
+  }
+  assert.equal(calls,6);
+});
