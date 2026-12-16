@@ -69,22 +69,25 @@ async function selectDue(sql) {
       FROM due WHERE due_at IS NULL OR due_at <= now()
         OR (urgent AND failures=0 AND checked_at <= now()-interval '6 days')
     )
-    SELECT r.*,g.title,g.release_status,g.release_date,g.tags,g.steam_app_id,g.is_featured_manual,
+    SELECT statement_timestamp()::text AS selected_at,r.*,g.title,g.release_status,g.release_date,g.tags,g.steam_app_id,g.is_featured_manual,
       g.platforms,g.genres,g.developer,g.publisher,g.updated_at::text AS revision
     FROM ranked r JOIN public.games g ON g.id=r.id
     ORDER BY coalesce(outcome='pending' AND backlog_n <= 8,false) DESC, (urgent AND n <= 120) DESC, attempted_at NULLS FIRST,r.id LIMIT 500`;
 }
 
 async function apply(sql, row, patch, updated) {
-  return runCatalogueWrite(sql, 'igdb-essential', async (tx, register) => {
+  let revision;
+  const result = await runCatalogueWrite(sql, 'igdb-essential', async (tx, register) => {
     register([row.id],[row.revision,row.igdb_id,patch,updated.toISOString()]);
     const changed = await tx`UPDATE public.games g SET ${tx(patch)}
       WHERE g.id=${row.id} AND g.updated_at=${row.revision}::text::timestamptz
       AND g.igdb_id=${row.igdb_id} AND g.is_refreshing IS NOT TRUE
       AND EXISTS (SELECT FROM public.game_sources WHERE game_id=g.id AND source_name='igdb'
         AND source_game_id=g.igdb_id::text FOR UPDATE)
-      AND NOT EXISTS (SELECT FROM public.games other WHERE other.igdb_id=g.igdb_id AND other.id<>g.id)`;
+      AND NOT EXISTS (SELECT FROM public.games other WHERE other.igdb_id=g.igdb_id AND other.id<>g.id)
+      RETURNING g.updated_at::text AS revision`;
     if (changed.count !== 1) throw Error('Metadata ownership or revision changed');
+    revision = changed[0].revision;
     if (patch.release_date) {
       await tx`INSERT INTO public.igdb_release_transition
         (game_id,provider_id,previous_status,previous_date,full_release,provider_updated_at)
@@ -93,27 +96,40 @@ async function apply(sql, row, patch, updated) {
     }
     return 1;
   });
+  if (result !== 1 || !revision) throw Error('Metadata commit unconfirmed');
+  return revision;
 }
 
 async function checkpoint(sql, receipts) {
-  await sql`
+  // Network calls run outside transactions. Only credit the exact revision and
+  // unique source owner sampled, even when another run finishes out of order.
+  const written = await sql`
     INSERT INTO public.igdb_rotation AS old
       (game_id,provider_id,attempted_at,checked_at,provider_updated_at,outcome,failures,due_at)
-    SELECT t.id,t.provider,now(),CASE WHEN t.valid THEN now() END,t.updated,t.result,t.failures,
+    SELECT t.id,t.provider,t.selected,CASE WHEN t.valid THEN now() END,t.updated,t.result,t.failures,
       now()+t.days*interval '1 day'
     FROM jsonb_to_recordset(${sql.json(receipts)}::jsonb)
-      AS t(id uuid,provider int,valid boolean,updated timestamptz,result text,failures int,days int)
+      AS t(id uuid,provider int,revision timestamptz,selected timestamptz,valid boolean,updated timestamptz,result text,failures int,days int)
     JOIN public.games g ON g.id=t.id AND g.igdb_id=t.provider
+    WHERE g.updated_at=t.revision AND g.is_refreshing IS NOT TRUE
+      AND EXISTS (SELECT FROM public.game_sources m WHERE m.game_id=g.id
+        AND m.source_name='igdb' AND m.source_game_id=t.provider::text)
+      AND NOT EXISTS (SELECT FROM public.games other WHERE other.igdb_id=t.provider AND other.id<>t.id)
     ON CONFLICT (game_id) DO UPDATE SET provider_id=excluded.provider_id,
       attempted_at=excluded.attempted_at, outcome=excluded.outcome,
       checked_at=coalesce(excluded.checked_at,CASE WHEN old.provider_id=excluded.provider_id THEN old.checked_at END),
       provider_updated_at=coalesce(excluded.provider_updated_at,CASE WHEN old.provider_id=excluded.provider_id THEN old.provider_updated_at END),
-      failures=excluded.failures,due_at=excluded.due_at`;
+      failures=excluded.failures,due_at=excluded.due_at
+    WHERE old.attempted_at < excluded.attempted_at
+      AND (old.provider_id<>excluded.provider_id OR old.provider_updated_at IS NULL
+        OR excluded.provider_updated_at IS NULL OR old.provider_updated_at<=excluded.provider_updated_at)
+    RETURNING game_id`;
+  return new Set(written.map(row => row.game_id));
 }
 
 export async function rotateMetadata(sql, query, { pause = sleep, repair = false } = {}) {
   const rows = await selectDue(sql);
-  const stats = { requests:0, current:0, patched:0, pending:0, review:0, missing:0, unavailable:0, deferred:0 };
+  const stats = { requests:0, current:0, patched:0, pending:0, review:0, missing:0, unavailable:0, deferred:0, superseded:0 };
   for (let i=0; i<rows.length; i+=100) {
     if (!hasOptionalMaintenanceFetchCapacity('https://api.igdb.com', 2)) {
       stats.deferred = rows.length-i;
@@ -124,7 +140,14 @@ export async function rotateMetadata(sql, query, { pause = sleep, repair = false
     const byId = new Map();
     await pause(300);
     stats.requests++;
-    const response = await query('games','fields '+fields+'; where id = ('+[...ids].join(',')+'); limit 100;');
+    let response;
+    try {
+      response = await query('games','fields '+fields+'; where id = ('+[...ids].join(',')+'); limit 100;');
+    } catch {
+      // Checkpoint the attempted slice before surfacing the provider failure.
+      // Otherwise repeated timeouts can permanently pin the oldest batch.
+      response = null;
+    }
     let outage = !Array.isArray(response) || !response.length || response.length > batch.length;
     if (!outage) for (const game of response) {
       if (!ids.has(game?.id) || byId.has(game.id)) { outage=true; break; }
@@ -139,17 +162,23 @@ export async function rotateMetadata(sql, query, { pause = sleep, repair = false
         comparison = { outcome:'review' };
       }
       let result = comparison.outcome;
+      let revision = row.revision;
       if (repair && result === 'pending' && stats.patched < 8) {
-        if (await apply(sql,row,comparison.patch,comparison.updated) !== 1) throw Error('Metadata commit unconfirmed');
+        revision = await apply(sql,row,comparison.patch,comparison.updated);
         result = 'patched';
       }
       stats[result]++;
       const valid = result === 'current' || result === 'patched';
       const failures = valid || result === 'pending' ? 0 : Math.min(6,row.failures+1);
-      receipts.push({ id:row.id,provider:row.igdb_id,valid,updated:comparison.updated?.toISOString() ?? null,
+      receipts.push({ id:row.id,revision,selected:row.selected_at,provider:row.igdb_id,valid,updated:comparison.updated?.toISOString() ?? null,
         result,failures,days:valid ? (row.urgent ? 6 : 28) : Math.min(30,2**Math.max(0,failures-1)) });
     }
-    await checkpoint(sql,receipts);
+    const recorded = await checkpoint(sql,receipts);
+    for (const receipt of receipts) {
+      if (recorded.has(receipt.id)) continue;
+      stats.superseded++;
+      if (receipt.result === 'current') stats.current--;
+    }
     if (outage) {
       stats.deferred = rows.length-i-batch.length;
       break;
@@ -162,7 +191,7 @@ export async function rotateMetadata(sql, query, { pause = sleep, repair = false
           OR g.release_status IN ('early_access','early-access') OR (g.release_status IS NULL AND 'Early Access'=ANY(g.tags)),false) AS urgent
       FROM public.games g
     ), state AS (
-      SELECT i.*,r.outcome,r.checked_at,
+      SELECT i.*,r.outcome,r.checked_at,r.attempted_at,r.due_at,
         (i.owners=1 AND i.igdb_id>0 AND m.game_id IS NOT NULL) AS eligible
       FROM inventory i
       LEFT JOIN public.game_sources m ON m.game_id=i.id AND m.source_name='igdb' AND m.source_game_id=i.igdb_id::text
@@ -172,6 +201,11 @@ export async function rotateMetadata(sql, query, { pause = sleep, repair = false
       count(*) FILTER (WHERE eligible AND urgent)::int AS priority,
       count(*) FILTER (WHERE eligible AND outcome IN ('current','patched')
         AND checked_at BETWEEN now()-CASE WHEN urgent THEN interval '7 days' ELSE interval '30 days' END AND now())::int AS compared,
+      count(*) FILTER (WHERE eligible AND attempted_at IS NULL)::int AS never_attempted,
+      count(*) FILTER (WHERE eligible AND (due_at IS NULL OR due_at<=now()
+        OR (urgent AND outcome IN ('current','patched') AND checked_at<=now()-interval '6 days')))::int AS due,
+      count(*) FILTER (WHERE eligible AND outcome='unavailable')::int AS unavailable,
+      floor(extract(epoch FROM now()-min(attempted_at) FILTER (WHERE eligible AND attempted_at<=now()))/3600)::int AS oldest_attempt_hours,
       count(*) FILTER (WHERE eligible AND checked_at IS NULL)::int AS never_checked,
       count(*) FILTER (WHERE eligible AND outcome='pending')::int AS pending,
       count(*) FILTER (WHERE eligible AND outcome IN ('review','missing','unavailable'))::int AS unresolved,

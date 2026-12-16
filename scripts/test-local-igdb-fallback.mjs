@@ -42,6 +42,23 @@ try {
   assert.equal((await sql`SELECT developer FROM games WHERE id=${stored.id}`)[0].developer,stored.developer);
   const retry = () => sql`UPDATE public.igdb_rotation SET due_at=now() WHERE game_id=${stored.id}`;
   await retry();
+  const outage = await rotateMetadata(sql,async()=>{ throw Error('synthetic provider timeout'); },{pause:async()=>{}});
+  assert.ok(outage.unavailable > 0);
+  assert.ok(outage.coverage.unavailable > 0);
+  const [failed] = await sql`SELECT checked_at,due_at>now() AS backed_off FROM public.igdb_rotation WHERE game_id=${stored.id}`;
+  assert.equal(failed.checked_at,null);
+  assert.equal(failed.backed_off,true);
+  await retry();
+  const delayed = await rotateMetadata(sql,async()=>{
+    const newer = await rotation(false,[{...observed,updated_at:observed.updated_at+1}]);
+    assert.equal(newer.pending,1);
+    return [observed];
+  },{pause:async()=>{}});
+  assert.equal(delayed.superseded,1);
+  const [winner]=await sql`SELECT provider_updated_at FROM public.igdb_rotation WHERE game_id=${stored.id}`;
+  assert.equal(+winner.provider_updated_at,(observed.updated_at+1)*1000);
+  observed.updated_at+=2;
+  await retry();
   const bad = await rotation(true,[observed,observed]);
   assert.ok(bad.unavailable > 0);
   assert.equal((await sql`SELECT checked_at FROM public.igdb_rotation WHERE game_id=${stored.id}`)[0].checked_at,null);
