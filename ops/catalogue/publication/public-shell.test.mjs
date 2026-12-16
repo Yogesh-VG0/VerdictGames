@@ -38,7 +38,7 @@ async function fixture(t) {
   const env={PUBLIC_CATALOGUE_GENERATION:generation,READ_ADMISSION_GENERATION:generation,
     PUBLIC_SHELL_MANIFEST:await hashShell(new TextEncoder().encode(JSON.stringify(release))),
     READ_ADMISSION:{getByName:()=>({reserve:async (_,start)=>({start,ok:true,hold:32})})},
-    VISIBILITY:{prepare:()=>({bind:(gen,pin)=>({first:async()=>({permitted:Number(gen===generation&&pin===generation)})})})},
+    VISIBILITY:{prepare:()=>({bind:(gen,pin)=>({all:async()=>({success:true,meta:{rows_read:3},results:[{permitted:Number(gen===generation&&pin===generation)}]})})})},
     SHELL_BYTES:{fetch:async req=>{
       assert.equal(req.url,'https://private.invalid/'+hash);
       return new Response(body,{headers:{'content-length':String(body.length)}});
@@ -135,4 +135,49 @@ test('private fallback overrides shared cache directives on success and error an
   assert.equal((await send('/api/news')).headers.get('cache-control'),'public');
   env.APP.fetch=()=>{throw Error('offline')};
   assert.equal((await send('/library')).status,503);
+});
+
+test('visibility checks close the admission lane on missing or excessive D1 measurements',async t=>{
+  const {send,env}=await fixture(t);
+  const closed=[];
+  env.READ_ADMISSION.getByName=()=>({
+    reserve:async(_,start)=>({ok:true,start,hold:32}),
+    close:async start=>closed.push(start)
+  });
+  for(const rows_read of [undefined,-1,33,2.5,32]){
+    env.VISIBILITY.prepare=()=>({bind:()=>({all:async()=>({
+      success:true,meta:{rows_read},results:[{permitted:1}]
+    })})});
+    assert.equal((await send()).status,rows_read===32?200:503);
+  }
+  assert.deepEqual(closed,Array(4).fill(Date.parse('2026-12-16T00:00:00Z')));
+});
+
+test('offline forms exclude tokens, cookies, redirects and router traffic',async()=>{
+  const issued=Date.now();
+  const prepare=meta=>prepareApplicationShell({build:generation,issued,includeForms:true,render:async path=>({
+    upstreamRequests:0,response:new Response('<html>'+meta+'<a href="https://yogeshv.me">Creator</a>'+path+'</html>',
+      {headers:{'content-type':'text/html'}})
+  })});
+  await assert.rejects(prepare(''),/privacy metadata/);
+  const pack=await prepare('<meta name="robots" content="noindex, nofollow">');
+  const handler=publicShell(pack.manifest);
+  const env={APP_BUILD:generation,APP_SHELL_MANIFEST:pack.pin,
+    SHELL_BYTES:{fetch:async req=>{
+      const file=pack.files.get(new URL(req.url).pathname.slice(1));
+      return new Response(file,{headers:{'content-length':String(file.length)}});
+    }},APP:{fetch:async()=>new Response('dynamic')}};
+  const read=(path,headers={})=>handler.fetch(new Request('https://www.verdict.games'+path,
+    {headers:{accept:'text/html',...headers}}),env);
+  for(const path of ['/reset-password','/auth/confirm']){
+    const form=await read(path);
+    assert.equal(form.headers.get('x-verdict-build'),generation);
+    assert.equal(form.headers.get('referrer-policy'),'no-referrer');
+    assert.equal(form.headers.get('x-robots-tag'),'noindex, nofollow');
+    for(const res of [await read(path+'?code=fixture'),await read(path,{cookie:'session=example'}),
+        await read(path,{authorization:'Bearer example'}),await read(path,{rsc:'1'})]){
+      assert.match(res.headers.get('cache-control'),/no-store/);
+      assert.equal(await res.text(),'dynamic');
+    }
+  }
 });

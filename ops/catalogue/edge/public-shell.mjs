@@ -1,7 +1,10 @@
 import { visibilityPermitsServing } from '../database/withdrawal-ledger.mjs';
-import { reserveCatalogueRead } from './read-admission.mjs';
+import { admittedCatalogue, reserveCatalogueRead } from './read-admission.mjs';
 
 export const applicationPaths = Object.freeze(['/about','/privacy','/terms','/news','/deals','/free-to-play','/compare','/reviews']);
+// Only bare, anonymous forms. Never render a callback, query string or session.
+export const anonymousForms = Object.freeze(['/auth/confirm','/reset-password']);
+const offlinePaths = [...applicationPaths,...anonymousForms];
 export const cataloguePaths = Object.freeze(['/','/explore?type=all-time&sort=rating','/calendar','/search','/explore']);
 const privatePath = /^\/(?:api\/(?:auth|library|admin|follow|profile|recommendations|lists|internal|cron|ingest)|admin|auth|library|settings|profile|reset-password|lists)(?:\/|$)/;
 async function forward(request, env, url) {
@@ -38,17 +41,18 @@ export function publicShell(release, application) {
   const encoded = JSON.stringify(release);
   const { generation, issued, expires, pages } = JSON.parse(encoded);
   const independent = release.kind==='application';
-  const paths = independent ? applicationPaths : cataloguePaths;
+  const paths = independent ? offlinePaths : cataloguePaths;
   if ((release.kind!==undefined && !independent) || !digest.test(generation) || !Number.isSafeInteger(issued) || !Number.isSafeInteger(expires) ||
       expires<=issued || expires-issued>(independent ? 86400000 : 300000) || !Array.isArray(pages) || !pages.length ||
-      (independent && pages.length!==applicationPaths.length) ||
+      (independent && (!applicationPaths.every(path=>pages.some(page=>page.path===path)) ||
+        ![applicationPaths.length,offlinePaths.length].includes(pages.length))) ||
       pages.some(p=>!paths.includes(p.path)||!digest.test(p.hash)||!Number.isInteger(p.size)||p.size<1||p.size>1048576) ||
       new Set(pages.map(p=>p.path)).size!==pages.length) throw Error('Invalid public release');
   let pin;
   return {async fetch(request,env) {
     const url=new URL(request.url);
     if (url.origin!==origin || url.pathname.startsWith('/__shell/')) return blocked(404);
-    if (staticApp && applicationPaths.includes(url.pathname)) return staticApp.fetch(request,env);
+    if (staticApp && offlinePaths.includes(url.pathname)) return staticApp.fetch(request,env);
     const page=pages.find(p=>origin+p.path===url.href);
     if (!page || !['GET','HEAD'].includes(request.method) || privateHeaders.some(k=>request.headers.has(k)) ||
         !request.headers.get('accept')?.split(',').some(v=>v.trim()==='text/html')) return forward(request,env,url);
@@ -65,11 +69,12 @@ export function publicShell(release, application) {
           response.headers.get('content-length')!==String(page.size)) return blocked(503);
       const body=await response.arrayBuffer();
       if (body.byteLength!==page.size || await hashShell(body)!==page.hash || !fresh() || Date.now()>=grant.deadline ||
-          (!independent && !await visibilityPermitsServing(env.VISIBILITY,generation,generation)) ||
+          (!independent && !await visibilityPermitsServing(admittedCatalogue(env.VISIBILITY,grant),generation,generation)) ||
           !fresh() || Date.now()>=grant.deadline) return blocked(503);
       return new Response(request.method==='HEAD'?null:body,{headers:{
         'Content-Type':'text/html; charset=utf-8','Cache-Control':'private, no-store','CDN-Cache-Control':'no-store',
-        'X-Content-Type-Options':'nosniff','X-Frame-Options':'DENY','Referrer-Policy':'strict-origin-when-cross-origin',
+        'X-Content-Type-Options':'nosniff','X-Frame-Options':'DENY','Referrer-Policy':anonymousForms.includes(page.path)?'no-referrer':'strict-origin-when-cross-origin',
+        ...(anonymousForms.includes(page.path)?{'X-Robots-Tag':'noindex, nofollow'}:{}),
         'Permissions-Policy':'camera=(), microphone=(), geolocation=()',
         'Strict-Transport-Security':'max-age=63072000; includeSubDomains; preload',
         [independent?'X-Verdict-Build':'X-Verdict-Generation']:generation,
