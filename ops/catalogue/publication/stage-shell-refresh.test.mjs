@@ -25,6 +25,16 @@ test('stage only complete verified bytes, retain previous pins on drift and resu
   assert.equal(stored.size,20);
   const baseline=renders;
   assert.deepEqual(await run({previous}),{changed:false});
+  const firstPage=JSON.parse(stored.get(previous.catalogue.pin)).pages[0].hash;
+  const original=stored.get(firstPage);
+  stored.delete(firstPage);
+  assert.equal((await run({previous})).changed,true);
+  assert.deepEqual(stored.get(firstPage),original);
+  stored.set(firstPage,new Uint8Array(original.length));
+  await assert.rejects(run({previous}),/readback/);
+  stored.set(firstPage,original);
+  let checks=0;
+  await assert.rejects(run({previous,readVerifiedState:()=>({...state,epoch:state.epoch+checks++})}),/Source changed/);
   const altered={...previous,catalogue:{...previous.catalogue,expires:time+86400000}};
   assert.equal((await run({previous:altered})).catalogue.expires,previous.catalogue.expires);
   time+=250000;

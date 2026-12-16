@@ -26,12 +26,25 @@ export async function stageShellRefresh({ readVerifiedState, renderCatalogue, re
     if (!(bytes instanceof Uint8Array) || digest(bytes)!==receipt.pin) return false;
     const doc=JSON.parse(new TextDecoder().decode(bytes));
     publicShell(doc);
-    return doc.kind===kind && doc.generation===identity && doc.issued<=issued && doc.expires===receipt.expires;
+    if (doc.kind!==kind || doc.generation!==identity || doc.issued>issued || doc.expires!==receipt.expires)
+      return false;
+    // A retained manifest can outlive individual objects after interruption or retention.
+    // Rebuild missing objects through putIfAbsent. Never overwrite corrupt immutable bytes.
+    for (const page of doc.pages) {
+      const body=await privateStore.get(page.hash);
+      if (!(body instanceof Uint8Array) || body.byteLength!==page.size || digest(body)!==page.hash) return false;
+    }
+    return true;
   }
   const reuseApp=previous?.source.build===build && await retained(previous.application,'application',build);
   const current=reuseApp && sameSource(previous.source) && await retained(previous.catalogue,undefined,generation);
-  if (current && previous.catalogue.expires>issued+60000 && previous.application.expires>issued+60000)
-    return {changed:false};
+  if (current) {
+    const next=await readVerifiedState();
+    const checked=clock();
+    if (!sameSource(next) || checked<issued) throw Error('Source changed during retention check');
+    if (Math.min(previous.catalogue.expires,previous.application.expires)>checked+60000)
+      return {changed:false};
+  }
   const application = reuseApp
     ? previous.application : await stage(await prepareApplicationShell({build,issued,includeViews:true,render:renderOffline}));
   const catalogue=await stage(await preparePublicShell({generation,certificateExpires,issued,
