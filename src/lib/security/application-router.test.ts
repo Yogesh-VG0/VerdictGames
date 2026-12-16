@@ -114,3 +114,23 @@ it('binds prepared misses and ownership checks to the exact origin release',asyn
   expect(app.fetch).toHaveBeenCalledTimes(1);
   expect(calls).toEqual(['origin','origin']);
 });
+
+it('removes residual browser cookies only on opted-in public discovery reads',async()=>{
+  const {env,send}=fixture(current,'192.0.2.87');
+  const headers={'x-verdict-public':'discovery',cookie:'session=private'};
+  for(const [path,role] of [['/api/search?q=portal','SEARCH'],['/api/rawg/lists?type=genre','EXPLORE']] as const){
+    env[role].fetch=vi.fn(async(r:Request)=>{
+      expect(r.headers.has('cookie')).toBe(false);
+      expect(r.headers.has('x-verdict-public')).toBe(false);
+      return new Response('public',{headers:{'set-cookie':'session=other','x-verdict-binding-pin':role+':'+current}});
+    });
+    const response=await send(path,headers);
+    expect(await response.text()).toBe('public');
+    expect(response.headers.has('set-cookie')).toBe(false);
+    expect(response.headers.get('Cache-Control')).toContain('no-store');
+    expect(await (await send(path,{...headers,authorization:'Bearer test'})).text()).toBe('origin');
+    expect(await (await send(path,{cookie:headers.cookie})).text()).toBe('origin');
+  }
+  expect(await (await send('/api/library/stats',headers)).text()).toBe('owner');
+  expect(await (await send('/api/search',headers,'POST')).text()).toBe('request body');
+});
