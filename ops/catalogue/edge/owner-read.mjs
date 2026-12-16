@@ -1,3 +1,4 @@
+import {collectLibraryStats,libraryColumns} from '../../../src/lib/services/library-statistics.mjs';
 // Private binding only. The normal application owns refresh, chunked cookies,
 // legacy profiles, large lists, administration, writes and unsupported inputs.
 const uuid=/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/;
@@ -18,7 +19,7 @@ function session(header,key,now) {
   }catch { return; }
 }
 
-export function ownerRead({origin,publishableKey,columns,project,send=fetch,clock=Date.now}) {
+export function ownerRead({origin,publishableKey,columns,project,libraryStats=false,send=fetch,clock=Date.now}) {
   if(!/^https:\/\/[a-z0-9]{20}\.supabase\.co$/.test(origin)||
      !/^sb_publishable_[\w-]+$/.test(publishableKey))throw Error('Invalid public Supabase configuration');
   const key='sb-'+new URL(origin).hostname.split('.')[0]+'-auth-token';
@@ -26,19 +27,27 @@ export function ownerRead({origin,publishableKey,columns,project,send=fetch,cloc
     const url=new URL(request.url);
     const slug=url.pathname.match(/^\/api\/lists\/([a-z0-9_-]{1,150})$/i)?.[1];
     const head=request.method==='HEAD';
-    if(!slug || !head&&request.method!=='GET'||url.origin!=='https://www.verdict.games'||
-       url.search!=='?scope=mine'||['authorization','proxy-authorization','next-action','range','origin',
+    const stats=libraryStats && url.pathname==='/api/library/stats' && !url.search && !head;
+    if((!stats && (!slug || url.search!=='?scope=mine')) || !head&&request.method!=='GET'||url.origin!=='https://www.verdict.games'||
+       ['authorization','proxy-authorization','next-action','range','origin',
        'x-http-method-override','x-verdict-publication-projection'].some(k=>request.headers.has(k)))return null;
     const token=session(request.headers.get('cookie'),key,clock());
     if(!token)return null;
     const reply=(status,body)=>new Response(head?null:JSON.stringify(body),{status,
       headers:head?headers:{...headers,'content-type':'application/json; charset=utf-8'}});
     const deadline=AbortSignal.timeout(10000);
-    const read=async path=>{
+    const read=async (path,exact=false)=>{
       const r=await send(origin+path,{method:'GET',redirect:'manual',cache:'no-store',signal:deadline,
-        headers:{apikey:publishableKey,authorization:'Bearer '+token,accept:'application/json'}});
+        headers:{...(exact?{prefer:'count=exact'}:{}),apikey:publishableKey,authorization:'Bearer '+token,accept:'application/json'}});
       if(path==='/auth/v1/user' && [401,403].includes(r.status))return null;
       if(r.status!==200)throw Error('Private read unavailable');
+      if(exact){
+        const rows=await r.json();
+        const range=r.headers.get('content-range')?.split('/');
+        if(range?.length!==2||!/^\d+$/.test(range[1])||range[0]!== (rows.length?'0-'+(rows.length-1):'*'))
+          throw Error('Missing library count');
+        return {rows,count:Number(range[1])};
+      }
       return r.json();
     };
     try {
@@ -46,6 +55,11 @@ export function ownerRead({origin,publishableKey,columns,project,send=fetch,cloc
       if(!uuid.test(verified?.id)||verified.is_anonymous===true)return null;
       const owner=await read('/rest/v1/rpc/auth_profile_id');
       if(!uuid.test(owner))return null;
+      if(stats){
+        const data=await collectLibraryStats(owner,(_,limit)=>read('/rest/v1/user_games?'+
+          new URLSearchParams({select:libraryColumns,user_id:'eq.'+owner,order:'game_id.asc',limit:String(limit)}),true),true);
+        return data===null?null:reply(200,{success:true,data});
+      }
       const select=head?'id,slug,owner_id':'*,membership:list_items(count),entries:list_items(id,position,game_id,game:games('+columns+'))';
       const p=new URLSearchParams({select,slug:'eq.'+slug,owner_id:'eq.'+owner,limit:'2'});
       if(!head)p.set('entries.limit','40');
@@ -66,7 +80,7 @@ export function ownerRead({origin,publishableKey,columns,project,send=fetch,cloc
       const data=await project(list);
       return data===null?null:reply(200,{success:true,data});
     }catch {
-      return reply(503,{success:false,error:'List data temporarily unavailable'});
+      return reply(503,{success:false,error:stats?'Library statistics are temporarily unavailable. Please retry.':'List data temporarily unavailable'});
     }
   };
 }

@@ -14,6 +14,7 @@ export function preparedOwner(pack,pin) {
       env.PUBLIC_CATALOGUE_GENERATION===pack.generation&&Date.now()>=pack.issued&&Date.now()<pack.expires;
     if(live()){
       const handle=ownerRead({origin:env.NEXT_PUBLIC_SUPABASE_URL,publishableKey:env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY,
+        libraryStats:env.OWNER_STATS_ENABLED==='1',
         columns:GAME_CARD_COLUMNS_WITH_DESC+',hltb_main,rawg_id,igdb_id,franchise',
         async project(list){
           const seen=new Set(),titles=new Set(),groups=new Set(),games=[];
