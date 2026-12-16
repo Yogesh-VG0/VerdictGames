@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { eligibleHandoff, replacementId } from './sealed-handoff.mjs';
 import { sealRecoverySlot, assertSealRecovery } from "./seal-recovery.mjs";
 import { createHash } from 'node:crypto';
 import { appendFileSync } from 'node:fs';
@@ -212,7 +213,8 @@ async function run(env, allowPreparation = true, readBudget, admissionSample) {
       const intent = JSON.parse(raw);
       assert.deepEqual(Object.keys(intent).sort(), ['candidate', 'plan', 'stage']);
       if (intent.plan !== input.plan || intent.stage !== input.stage || !/^[a-f0-9]{64}$/.test(intent.candidate ?? '')) return result;
-      const queued = await control.prepare(`SELECT 1 AS ready FROM hosted_publication_candidate AS q WHERE q.slot=1
+      const queued = await control.prepare(`SELECT 1 AS ready, q.body->>'$.from' AS starts,
+        q.body->>'$.until' AS ends FROM hosted_publication_candidate AS q WHERE q.slot=1
         AND q.candidate_sha256=? AND NOT EXISTS (SELECT 1 FROM hosted_publication_transition h
           WHERE h.predecessor=q.body->>'$.active.workerVersion' AND h.candidate_sha256=q.candidate_sha256
           AND (h.accepted_utc IS NOT NULL AND NOT EXISTS (SELECT 1 FROM hosted_static_asset_checkpoint a
@@ -221,7 +223,9 @@ async function run(env, allowPreparation = true, readBudget, admissionSample) {
             OR EXISTS (SELECT 1 FROM hosted_publication_transition_event e
               WHERE e.predecessor=h.predecessor AND e.claim_utc=h.claim_utc AND e.event='recovered'
               AND e.candidate_sha256=h.candidate_sha256 AND e.target=h.target)))`, 32).bind(intent.candidate).first();
-      return queued?.ready === 1 ? { ...result, activationPlan: input.plan } : result;
+      if (!queued || !eligibleHandoff({ candidate: intent.candidate, slot, attempt: env.GITHUB_RUN_ATTEMPT,
+        from: queued.starts, until: queued.ends, now: Date.now() })) return result;
+      return queued.ready === 1 ? { ...result, activationPlan: input.plan } : result;
     }
     const protectedWrites = automatic ? 25_000 : 10_000;
     if (mode === 'stage-serving-catalogue') {
@@ -656,6 +660,11 @@ async function run(env, allowPreparation = true, readBudget, admissionSample) {
   const { active, successor, kind } = candidate;
   const steamIndexes = readScopedSteamIndexProof(candidate);
   const serving = servingCutoverBinding(candidate);
+  if (id === replacementId && mode === 'apply' && (servingActivationPlan || !hostedSchedule)) {
+    assert.ok(servingActivationPlan && eligibleHandoff({ candidate: id, slot: env.CATALOGUE_PUBLICATION_SLOT,
+      attempt: env.GITHUB_RUN_ATTEMPT, from: candidate.from, until: candidate.until, now: Date.now() }),
+    'Sealed handoff requires the sole approved hosted slot');
+  }
   if (servingActivationPlan) {
     const raw = env.CATALOGUE_SERVING_ACTIVATION_INTENT ?? '';
     assert.ok(raw.length > 0 && raw.length < 512, 'Automatic serving activation needs its exact protected intent');
