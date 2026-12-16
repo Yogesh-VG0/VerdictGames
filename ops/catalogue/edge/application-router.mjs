@@ -33,13 +33,24 @@ export function applicationRouter(pin){
   if(!valid(pin))throw Error('Invalid router pin');
   return {async fetch(request,env){
     const url=new URL(request.url);
-    if(url.origin!==host || request.headers.has(marker) ||
+    const apex=url.origin==='https://verdict.games'||url.origin==='http://verdict.games';
+    if((url.origin!==host && !apex && url.origin!=='http://www.verdict.games') ||
+       request.headers.has(marker) ||
        url.searchParams.has('__vg_prepare') || url.pathname.startsWith('/__shell/'))return closed(404);
     if(env.RELEASE_PIN!==pin)return closed();
     // Use this only behind the Cloudflare zone. Discard viewer-supplied
     // forwarding chains before either application or fast-path throttling.
     const ip=request.headers.get('cf-connecting-ip');
     if(!ip || ip.length>45 || !/^[a-fA-F0-9:.]+$/.test(ip))return closed();
+    if(url.origin!==host){
+      // Never resolve a path beginning with // as a new authority, or
+      // replay mutations across origins. Keep callback URLs out of caches.
+      if(request.method!=='GET' && request.method!=='HEAD')return closed(403);
+      url.protocol='https:';
+      url.hostname='www.verdict.games';
+      return new Response(null,{status:308,headers:{...noStore,Location:url.href,
+        'Referrer-Policy':'no-referrer'}});
+    }
     const path=url.pathname;
     const read=request.method==='GET'||request.method==='HEAD';
     const personal=request.headers.has('cookie')||request.headers.has('authorization')||

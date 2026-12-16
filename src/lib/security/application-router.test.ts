@@ -72,3 +72,28 @@ it('preserves private cache boundaries, delegates mutations once, rejects intern
   expect((await send('/',{'cf-connecting-ip':''})).status).toBe(503);
   expect(calls).toEqual(['owner','owner','origin','shell','origin']);
 });
+
+it('canonicalizes only public hosts without resolving network paths or forwarding credentials',async()=>{
+  const {calls,env}=fixture();
+  const route=applicationRouter(current);
+  function send(url:string,method='GET'){
+    return route.fetch(new Request(url,{method,headers:{'cf-connecting-ip':'192.0.2.31'}}),env);
+  }
+  for(const base of ['https://verdict.games','http://verdict.games','http://www.verdict.games']){
+    for(const path of ['/','/search?q=X%2BY&q=Z','//example.org/test','/game/portal-2']){
+      for(const method of ['GET','HEAD']){
+        const res=await send(base+path,method);
+        expect(res.status).toBe(308);
+        expect(res.headers.get('Location')).toBe(origin+path);
+        expect(res.headers.get('Cache-Control')).toContain('no-store');
+        expect(res.headers.get('Referrer-Policy')).toBe('no-referrer');
+      }
+    }
+  }
+  expect((await send('https://verdict.games/api/reviews','POST')).status).toBe(403);
+  expect((await send('https://verdict.games/?__vg_prepare')).status).toBe(404);
+  expect((await send('https://verdict.games.example.org/')).status).toBe(404);
+  env.RELEASE_PIN=rollback;
+  expect((await send('https://verdict.games/')).status).toBe(503);
+  expect(calls).toEqual([]);
+});
