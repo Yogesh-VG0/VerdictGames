@@ -19,7 +19,26 @@ export function pinnedService(pin,role,handler){
     if(request.headers.get(marker)!==identity || env.RELEASE_PIN!==pin)return closed();
     const clean=new Request(request,{redirect:'manual'});
     clean.headers.delete(marker);
-    const response=await handler.fetch(clean,env,ctx);
+    // A prepared service can miss or need an ownership HEAD. Never accept
+    // an unmarked fallback or a previous release behind a current wrapper.
+    let bindings=env;
+    if(role!=='ORIGIN' && env.APP){
+      bindings=Object.create(env,{APP:{enumerable:true,value:{async fetch(input){
+        if(new URL(input.url).origin!==host || !['GET','HEAD'].includes(input.method) ||
+           input.headers.has(marker))return closed();
+        const forwarded=new Request(input,{redirect:'manual'});
+        forwarded.headers.set(marker,'ORIGIN:'+pin);
+        const result=await env.APP.fetch(forwarded);
+        if(result.headers.get(marker)!=='ORIGIN:'+pin){
+          await result.body?.cancel();
+          return closed();
+        }
+        const response=new Response(result.body,result);
+        response.headers.delete(marker);
+        return response;
+      }}}});
+    }
+    const response=await handler.fetch(clean,bindings,ctx);
     const out=new Response(response.body,response);
     out.headers.set(marker,identity);
     return out;
@@ -33,13 +52,24 @@ export function applicationRouter(pin){
   if(!valid(pin))throw Error('Invalid router pin');
   return {async fetch(request,env){
     const url=new URL(request.url);
-    if(url.origin!==host || request.headers.has(marker) ||
+    const apex=url.origin==='https://verdict.games'||url.origin==='http://verdict.games';
+    if((url.origin!==host && !apex && url.origin!=='http://www.verdict.games') ||
+       request.headers.has(marker) ||
        url.searchParams.has('__vg_prepare') || url.pathname.startsWith('/__shell/'))return closed(404);
     if(env.RELEASE_PIN!==pin)return closed();
     // Use this only behind the Cloudflare zone. Discard viewer-supplied
     // forwarding chains before either application or fast-path throttling.
     const ip=request.headers.get('cf-connecting-ip');
     if(!ip || ip.length>45 || !/^[a-fA-F0-9:.]+$/.test(ip))return closed();
+    if(url.origin!==host){
+      // Never resolve a path beginning with // as a new authority, or
+      // replay mutations across origins. Keep callback URLs out of caches.
+      if(request.method!=='GET' && request.method!=='HEAD')return closed(403);
+      url.protocol='https:';
+      url.hostname='www.verdict.games';
+      return new Response(null,{status:308,headers:{...noStore,Location:url.href,
+        'Referrer-Policy':'no-referrer'}});
+    }
     const path=url.pathname;
     const read=request.method==='GET'||request.method==='HEAD';
     const personal=request.headers.has('cookie')||request.headers.has('authorization')||
