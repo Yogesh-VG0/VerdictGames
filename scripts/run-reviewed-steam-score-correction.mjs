@@ -6,7 +6,7 @@ import { createHash, timingSafeEqual } from 'node:crypto';
 import { pathToFileURL } from 'node:url';
 import { applySteamScoreCorrectionBatch, readSteamScoreWritePlan } from './lib/steam-score-correction-queue.mjs';
 import { matchesPublicationPredecessor, openHostedPublication, publicationSignature, verifyPublicationSourceSettlement } from '../ops/catalogue/publication/hosted-publication.mjs';
-import { createPublicationD1, readPublicationQuota, readVercelPublicationToken, verifyPublicationRouting, verifyStagedWorker } from '../ops/catalogue/publication/hosted-publication-adapters.mjs';
+import { createPublicationD1, readPublicationQuota, readRoutingCredential, verifyPublicationRouting, verifyStagedWorker } from '../ops/catalogue/publication/hosted-publication-adapters.mjs';
 import { createScopedRenewalCloudflare } from '../ops/catalogue/publication/renew-scoped-publication.mjs';
 import { migrationDigest } from '../ops/catalogue/publication/reconcile-current-data.mjs';
 import { rebindSteamPublicationPair, verifySteamPublicationIncumbent, verifySteamRecoveryPair } from '../ops/catalogue/publication/steam-score-publication.mjs';
@@ -185,8 +185,8 @@ async function verifyHostedSteamWorkers(packages, config, env, { checkCapacity =
     if (checkServing) console.log(JSON.stringify({ outcome: 'steam-serving-preflight-metered',
       ...await verifySteamServingReadback(config, env, proof) }));
     assert.ok(packages.every(candidate => candidate.successor.routingVersion === packages[0].active.routingVersion));
-    phase = 'pinned Vercel production routing';
-    const token = await readVercelPublicationToken(config, env.CATALOGUE_PUBLISHER_VERCEL_CLIENT_SECRET);
+    phase = 'pinned production routing';
+    const token = await readRoutingCredential(config, env);
     await verifyPublicationRouting(config, token, packages[0].active);
   }
 }
@@ -303,7 +303,7 @@ async function meterSteamServing(env) {
   } finally { key.fill(0); }
   const proof = readScopedSteamIndexProof(candidate);
   assert.ok(proof, 'The signed successor has no bounded Steam serving proof');
-  const token = await readVercelPublicationToken(config, env.CATALOGUE_PUBLISHER_VERCEL_CLIENT_SECRET);
+  const token = await readRoutingCredential(config, env);
   const route = await verifyPublicationRouting(config, token);
   const measure = await verifySteamServingReadback(config, env, proof, { reserveActivation: false,
     async verifyIncumbent(readBudget) {

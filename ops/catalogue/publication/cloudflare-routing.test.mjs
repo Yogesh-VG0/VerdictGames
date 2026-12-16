@@ -1,0 +1,83 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {cloudflareRouteIdentity,validRoutingVersion} from './cloudflare-routing.mjs';
+import {publicationCanaries,verifyPublicationRouting,readRoutingCredential} from './hosted-publication-adapters.mjs';
+
+const token='test_'.repeat(8);
+function fixture(){
+  const accountId='a'.repeat(32),zoneId='b'.repeat(32),pin='c'.repeat(64);
+  const roles=['GATEWAY','ORIGIN','SEARCH','EXPLORE','OWNER','SHELL'];
+  const workers=Object.fromEntries(roles.map((role,i)=>[role,{name:'verdictgames-'+role.toLowerCase(),
+    version:'00000000-0000-4000-8000-00000000000'+i,etag:String(i).repeat(64)}]));
+  const config={accountId,cloudflareRouting:{zoneId,pin,workers},workerOrigin:'https://edge.workers.dev'};
+  const domains=['verdict.games','www.verdict.games'].map(hostname=>({hostname,service:workers.GATEWAY.name,zone_id:zoneId,environment:'production'}));
+  const state={routes:[],domains,info:{page:1,total_count:2},disabled:false,requests:0};
+  const send=async(input,init)=>{
+    const url=new URL(input);
+    assert.equal(init.redirect,'manual');
+    if(url.host==='www.verdict.games'){
+      assert.equal(init.headers,undefined);
+      return new Response(null,{status:state.down?503:200,headers:{'content-type':'text/html; charset=utf-8'}});
+    }
+    if(url.host==='verdict.games'){
+      assert.equal(init.headers,undefined);
+      return new Response(null,{status:308,headers:{location:'https://www.verdict.games/','cache-control':'no-store'}});
+    }
+    assert.equal(url.origin,'https://api.cloudflare.com');
+    assert.equal(init.headers.Authorization,'Bearer '+token);
+    assert.equal(init.method,'GET');
+    const p=url.pathname;
+    const reply=result=>Response.json({success:true,result});
+    if(p.endsWith('/domains'))return Response.json({success:true,result:state.domains,result_info:state.info});
+    if(p.endsWith('/routes'))return reply(state.routes);
+    if(p.endsWith(zoneId))return reply({id:zoneId,account:{id:accountId},name:'verdict.games',status:'active',paused:false});
+    const role=roles.find(r=>p.includes('/'+workers[r].name+'/'));
+    const w=workers[role];
+    if(p.endsWith('/subdomain'))return reply({enabled:state.disabled,previews_enabled:false});
+    if(p.endsWith('/deployments')){
+      const drift=++state.requests>6&&state.drift;
+      return reply({deployments:[{versions:[{percentage:state.split?90:100,version_id:drift?'other':w.version}]}]});
+    }
+    assert.ok(p.endsWith('/versions/'+w.version));
+    const bindings=[{name:'RELEASE_PIN',type:'plain_text',text:state.pin??pin}];
+    for(const name of role==='GATEWAY'?roles.slice(1):role==='ORIGIN'?[]:['APP']){
+      bindings.push({name,type:'service',service:state.service??workers[name==='APP'?'ORIGIN':name].name,environment:'production'});
+    }
+    return reply({id:w.version,resources:{script:{etag:state.etag??w.etag},bindings}});
+  };
+  return {config,state,send};
+}
+
+test('checks private services, both custom domains and deployment stability',async()=>{
+  const {config,send,state}=fixture();
+  const version=cloudflareRouteIdentity(config);
+  assert.ok(validRoutingVersion(version));
+  assert.equal(await readRoutingCredential(config,{CATALOGUE_PUBLISHER_CF_READ_TOKEN:token}),token);
+  const route=await verifyPublicationRouting(config,token,{routingVersion:version},send);
+  assert.deepEqual(route,{routingVersion:version,origin:'https://verdict.games'});
+  assert.equal(state.requests,12);
+  await assert.rejects(verifyPublicationRouting(config,token,{routingVersion:'dpl_abcdef'},send));
+  await assert.rejects(readRoutingCredential({cloudflareRouting:null},{}));
+  for(const bad of ['cf_','cf_'+'a'.repeat(63),[version],null])assert.equal(validRoutingVersion(bad),false);
+});
+test('refuses unverified aliases, pagination, preview exposure, split deployments, wrong content and mid-read drift',async()=>{
+  for(const problem of [{down:true},{domains:[]},{routes:[{}]},{info:{page:1,total_count:3}},{disabled:true},{split:true},
+    {service:'untrusted'},{pin:'wrong'},{etag:'wrong'},{drift:true}]){
+    const {config,send,state}=fixture();
+    Object.assign(state,problem);
+    await assert.rejects(verifyPublicationRouting(config,token,undefined,send),/drift/);
+  }
+});
+test('apex redirects cannot substitute for denial on the edge or canonical route',async()=>{
+  const {config,send}=fixture();
+  const routing=await verifyPublicationRouting(config,token,undefined,send);
+  for(const fail of ['','verdict.games','www.verdict.games','edge.workers.dev']){
+    const probes=publicationCanaries(config,routing,{visible:['/game/example','/developers/example'],denied:['/game/hidden']},
+      async raw=>{
+        const u=new URL(raw);
+        return new Response(null,{status:u.host===fail?200:u.host==='verdict.games'?308:404,
+          headers:{'cache-control':'no-store',location:'https://www.verdict.games'+u.pathname}});
+      },{reportDenialFailure(){}});
+    assert.equal(await probes.checkDenials(),!fail);
+  }
+});

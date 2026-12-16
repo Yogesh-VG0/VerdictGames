@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { openAdministrativeReadBudget } from "./administrative-read-budget.mjs";
-import { createPublicationD1, openPublicationSource, readPublicationQuota, readVercelPublicationToken,
+import { createPublicationD1, openPublicationSource, readPublicationQuota, readRoutingCredential,
   verifyPublicationRouting, verifyPublicationSource, verifyStagedWorker } from "./hosted-publication-adapters.mjs";
 import { openHostedPublication, publicationSignature } from "./hosted-publication.mjs";
 import { readUploadedModule, verifyStaticCheckpointIntake } from "./hosted-static-provider.mjs";
@@ -64,7 +64,7 @@ async function main(env) {
     const cloud = createScopedRenewalCloudflare({ accountId, workerName, visibilityDatabaseId,
       workerReadToken: readToken, ledgerReadToken: readToken, readBudget: budget });
     phase = "protected route, source, Worker pin and queue verification";
-    const vercel = await readVercelPublicationToken(config, env.CATALOGUE_PUBLISHER_VERCEL_CLIENT_SECRET);
+    const vercel = await readRoutingCredential(config, env);
     sql = await openPublicationSource(config, env);
     const [latest, , , , stage, queue] = await Promise.all([
       cloud.readLatestVersion(), verifySteamPublicationIncumbent(cloud, control, active),

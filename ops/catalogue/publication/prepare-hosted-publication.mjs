@@ -5,7 +5,7 @@ import { join, relative, resolve, sep } from "node:path";
 import { pathToFileURL } from "node:url";
 import { openHostedPublication, publicationSignature, verifyPublicationDeployment,
   verifyPublicationSourceSettlement, verifyWithdrawalSettlement } from "./hosted-publication.mjs";
-import { createPublicationD1, openPublicationSource, readPublicationQuota, readVercelPublicationToken,
+import { createPublicationD1, openPublicationSource, readPublicationQuota, readRoutingCredential,
   verifyPublicationRouting, verifyPublicationSource, verifyStagedWorker } from "./hosted-publication-adapters.mjs";
 import { publicationEventsAvailable, publicationJournalWriteKey, transitionJournal, unrecoveredPublicationClaim } from "./publication-transition-journal.mjs";
 import { inspectCompactVisibility, createIdentityInventory } from "./visibility-export.mjs";
@@ -350,7 +350,7 @@ if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url) 
           writeToken: env.CATALOGUE_PUBLISHER_WORKER_WRITE_TOKEN,
           openPrior: envelope => openHostedPublication(envelope, key),
           verifyRouting: async release => verifyPublicationRouting(config,
-            await readVercelPublicationToken(config, env.CATALOGUE_PUBLISHER_VERCEL_CLIENT_SECRET), release) });
+            await readRoutingCredential(config, env), release) });
       }
       const body = mode === "seal" ? json : JSON.stringify(staged?.candidate ?? await prepareHostedGenerationCandidate(JSON.parse(json)));
       const envelope = { body, signature: publicationSignature(body, key) };

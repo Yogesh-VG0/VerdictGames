@@ -1,3 +1,4 @@
+import {cloudflareRouteIdentity, verifyCloudflareRouting} from './cloudflare-routing.mjs';
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { setTimeout as delay } from "node:timers/promises";
@@ -178,6 +179,16 @@ export async function verifyStagedWorker(cloud, version, config, clock = Date.no
 
 const vercelReadScopes = new Set(["read:integration-configuration", "read:deployment", "read:project"]);
 
+export async function readRoutingCredential(config, env) {
+  if (Object.hasOwn(config, 'cloudflareRouting')) {
+    cloudflareRouteIdentity(config);
+    const token = env.CATALOGUE_PUBLISHER_CF_READ_TOKEN?.trim();
+    assert.ok(token, 'Missing Cloudflare routing read credential');
+    return token;
+  }
+  return readVercelPublicationToken(config, env.CATALOGUE_PUBLISHER_VERCEL_CLIENT_SECRET);
+}
+
 export async function readVercelPublicationToken(config, clientSecret, send = fetch) {
   const { vercelIntegrationId, vercelInstallationId, vercelTeamId, vercelProjectId } = config;
   assert.ok(/^oac_[a-zA-Z0-9]+$/.test(vercelIntegrationId ?? "") && /^icfg_[a-zA-Z0-9]+$/.test(vercelInstallationId ?? "") &&
@@ -215,6 +226,7 @@ export async function readVercelPublicationToken(config, clientSecret, send = fe
 }
 
 export async function verifyPublicationRouting(config, vercelToken, release, send = fetch) {
+  if (Object.hasOwn(config, 'cloudflareRouting')) return verifyCloudflareRouting(config,vercelToken,release,send);
   assert.ok(/^prj_[a-zA-Z0-9]+$/.test(config.vercelProjectId ?? "") && /^team_[a-zA-Z0-9]+$/.test(config.vercelTeamId ?? "") &&
     (release === undefined || deploymentId.test(release.routingVersion)), "Missing pinned Vercel routing identity");
   async function read(path) {
@@ -362,11 +374,14 @@ async function checkChangedDocument(response, release, expected, runtime = false
 }
 
 export function publicationCanaries(config, routing, canaries, send = fetch, { maxChangedDocuments = 3, reportDenialFailure = console.warn } = {}) {
+  const cloudflare = Object.hasOwn(config, 'cloudflareRouting');
+  if (cloudflare) assert.ok(routing.routingVersion === cloudflareRouteIdentity(config) && routing.origin === 'https://verdict.games',
+    'Cloudflare canary identity mismatch');
   const origins = { canonical: canonicalOrigin, edge: config.workerOrigin, direct: routing.origin };
   for (const [name, value] of Object.entries(origins)) {
     const origin = new URL(value);
     assert.ok(origin.protocol === "https:" && origin.origin === value &&
-      (name === "canonical" || origin.hostname.endsWith(name === "edge" ? ".workers.dev" : ".vercel.app")),
+      (name === "canonical" || (name === "direct" && cloudflare) || origin.hostname.endsWith(name === "edge" ? ".workers.dev" : ".vercel.app")),
     "Unexpected production canary origin");
   }
   const visible = canaries.visible;
@@ -399,7 +414,12 @@ export function publicationCanaries(config, routing, canaries, send = fetch, { m
         [["canonical", path], ["edge", path], ["direct", path], ["canonical", path + "?__vg_incumbent=1"]]);
       const responses = await Promise.all(targets.map(async ([host, path]) => {
         const response = await read(host, path);
-        if (deniedResponse(response, host)) return null;
+        // Cloudflare application services have no public origin. Verify the
+        // apex redirects only to this exact path, independently denied above.
+        if (cloudflare && host === 'direct') {
+          if (response.status === 308 && noStore(response) &&
+            response.headers.get('location') === canonicalOrigin + path) return null;
+        } else if (deniedResponse(response, host)) return null;
         // Only emit a fixed route class and status. Never log restricted paths or arbitrary headers.
         const route = host === "canonical" && path.includes("?") ? "fallback" : host;
         const disabled = response.status === 402 && response.headers.get("x-vercel-error") === "DEPLOYMENT_DISABLED";

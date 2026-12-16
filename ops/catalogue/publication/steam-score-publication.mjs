@@ -1,3 +1,4 @@
+import {validRoutingVersion} from './cloudflare-routing.mjs';
 import assert from 'node:assert/strict';
 import { matchesCertificate } from './hosted-publication.mjs';
 import { publicationEventsAvailable, unrecoveredPublicationClaim } from './publication-transition-journal.mjs';
@@ -119,7 +120,7 @@ export function deriveSteamRecoveryInput(input, successor) {
 /** Reissue unchanged immutable packages for a new recovery and route window. */
 export function rebindSteamPublicationPair(successor, recovery, { routingVersion, from, until }) {
   verifySteamRecoveryPair(successor, recovery);
-  assert.ok(/^dpl_[A-Za-z0-9]{6,}$/.test(routingVersion ?? '') &&
+  assert.ok(validRoutingVersion(routingVersion ?? '') &&
     Number.isSafeInteger(from) && from > Math.max(successor.from, recovery.from) &&
     Number.isSafeInteger(until) && until > from && until - from <= 86_400_000 &&
     until < Math.min(successor.successor.expiresAt, recovery.successor.expiresAt),

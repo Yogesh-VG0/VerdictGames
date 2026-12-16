@@ -1,3 +1,4 @@
+import {validRoutingVersion} from './cloudflare-routing.mjs';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
@@ -299,7 +300,8 @@ export function makeMetadataCandidate({ plan, release, staged, current, from, un
 
 export function revalidateMetadataCanaries(candidate, developer, activeAssets, stagedAssets, routingVersion) {
   const stagedRoutingVersion = candidate.stagedRoutingVersion ?? candidate.active.routingVersion;
-  assert.ok(/^dpl_[a-zA-Z0-9]{6,}$/.test(routingVersion) && /^dpl_[a-zA-Z0-9]{6,}$/.test(stagedRoutingVersion) &&
+  assert.ok(validRoutingVersion(routingVersion) && validRoutingVersion(stagedRoutingVersion) &&
+    routingVersion.startsWith('cf_') === stagedRoutingVersion.startsWith('cf_') &&
     candidate.plan.manifest.artifacts.vercel === migrationDigest(stagedRoutingVersion) &&
     migrationDigest(activeAssets) === candidate.active.assetSha256 &&
     migrationDigest(stagedAssets) === candidate.successor.assetSha256,
