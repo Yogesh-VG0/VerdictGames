@@ -151,7 +151,7 @@ export async function searchGames(
   filters: SearchFilters,
   signal?: AbortSignal
 ): Promise<PaginatedResponse<Game>> {
-  return apiFetchOrThrow<PaginatedResponse<Game>>(buildSearchApiPath(filters), { signal: boundedClientSignal(signal) });
+  return apiFetchOrThrow<PaginatedResponse<Game>>(buildSearchApiPath(filters), { credentials: "omit", signal: boundedClientSignal(signal) });
 }
 
 /** Get a single game by slug. Pass rawgId for RAWG-sourced links to avoid slug collisions. */
@@ -836,5 +836,5 @@ export async function getRawgList(
   if (opts.sort) params.set('sort', opts.sort);
   if (opts.platform) params.set('platform', opts.platform);
 
-  return apiFetchOrThrow<RawgListResponse>(`/api/rawg/lists?${params}`);
+  return apiFetchOrThrow<RawgListResponse>(`/api/rawg/lists?${params}`, { credentials: "omit" });
 }
