@@ -24,6 +24,10 @@ export function shellJournal(storage,verifyActive,fence,clock=Date.now) {
   const keyFor=pin=>'renew/'+pin;
   const stage=pin=>first('SELECT receipt FROM shell_stage WHERE parent=?',pin)?.receipt;
   return {
+    committed(parent,pin){
+      return current().pin===pin &&
+        !!first('SELECT 1 FROM shell_history WHERE parent=? AND pin=?',parent,pin);
+    },
     async readVerifiedActive(){
       const row=current();
       if(await verifyActive(JSON.parse(row.receipt))!==true||current().pin!==row.pin)

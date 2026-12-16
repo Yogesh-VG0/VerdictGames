@@ -1,3 +1,4 @@
+import {renewalClock} from './renewal-clock.mjs';
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {partitionQueries} from './partition-queries.mjs';
@@ -106,4 +107,68 @@ test('durable journal survives restart, rejects revoked authority and rolls back
   assert.equal(stats()[0],1);
   restart();
   assert.equal((await run()).state,'current');
+});
+
+function controlledClock(){
+  const {publisher,set,stats}=fixture();
+  let time=100000,record,alarm,edge;
+  const alerts=[];
+  const storage={
+    get:()=>record,
+    put:(_key,v)=>{record=v},
+    setAlarm:t=>{alarm=t},
+    transaction:fn=>fn(storage)
+  };
+  const commit=publisher.compareAndPublish;
+  publisher.compareAndPublish=request=>{
+    commit(request);
+    edge=[request.previous,request.target];
+  };
+  publisher.committed=(from,to)=>edge?.[0]===from&&edge[1]===to;
+  const create=()=>renewalClock({storage,publisher,clock:()=>time,alert:e=>alerts.push(e.reason)});
+  return {publisher,storage,create,move:t=>{time=t;set(t)},stats,alerts,scheduled:()=>alarm};
+}
+
+test('durable alarm survives restart, deduplicates delivery and advances after verified publication',async()=>{
+  const c=controlledClock();
+  const first=await c.create().arm();
+  assert.equal(c.scheduled(),180000);
+  await assert.rejects(c.create().arm(),/already registered/);
+  c.move(180000);
+  const runner=c.create();
+  const [a,b]=await Promise.all([runner.alarm(),runner.alarm()]);
+  assert.deepEqual(a,b);
+  assert.deepEqual(c.stats(),[1,2,1]);
+  assert.equal(c.scheduled(),360000);
+  c.storage.put('',first);
+  assert.equal((await c.create().alarm()).due,360000);
+  assert.deepEqual(c.stats(),[1,2,1]);
+});
+
+test('missed deadline and authority failure never replay a switch',async()=>{
+  for(const missed of [true,false]){
+    const c=controlledClock();
+    await c.create().arm();
+    c.move(missed?240000:180000);
+    if(!missed)c.publisher.readVerifiedActive=()=>{throw Error('fence')};
+    assert.equal((await c.create().alarm()).state,'blocked');
+    assert.deepEqual(c.stats(),[0,0,0]);
+    assert.deepEqual(c.alerts,[missed?'overlap-exhausted':'authority-unavailable']);
+  }
+});
+
+test('only retry known temporary staging interruptions and persist the retry budget',async()=>{
+  const c=controlledClock();
+  await c.create().arm();
+  c.publisher.stageShell=()=>{throw Object.assign(Error('offline'),{code:'SHELL_STAGE_TEMPORARY'})};
+  c.move(180000);
+  assert.equal((await c.create().alarm()).state,'retrying');
+  assert.equal(c.scheduled(),185000);
+  assert.equal((await c.create().alarm()).attempts,1);
+  c.move(185000);
+  assert.equal((await c.create().alarm()).state,'retrying');
+  c.move(195000);
+  assert.equal((await c.create().alarm()).state,'blocked');
+  assert.deepEqual(c.alerts,['retry-window-exhausted']);
+  assert.equal(c.stats()[2],0);
 });

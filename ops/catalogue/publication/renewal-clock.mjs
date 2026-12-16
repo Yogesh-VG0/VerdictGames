@@ -1,0 +1,90 @@
+import {renewQueryShell, shellIdentity} from './renew-query-shell.mjs';
+import {shellRefreshDue} from './stage-shell-refresh.mjs';
+
+// Private publisher only. Bind one SQLite object to one protected publication
+// authority. Arm from its verified live pointer, never a caller-supplied time.
+// Cloudflare alarm redelivery is at least once. Keep a per-pointer retry
+// budget across restarts and do not resubmit an ambiguous activation.
+export function renewalClock({storage,publisher,alert,clock=Date.now}) {
+  const key='same-source-renewal';
+  let running;
+  async function schedule(active) {
+    const due=shellRefreshDue(active);
+    if(!Number.isSafeInteger(due)||due<=clock()||!(/^[a-f0-9]{64}$/.test(active.queries)))
+      throw Error('Missing safe renewal interval');
+    const record={pin:shellIdentity(active),due,attempts:0,state:'armed'};
+    await storage.transaction(async tx=>{
+      await tx.put(key,record);
+      await tx.setAlarm(due);
+    });
+    return record;
+  }
+  async function stop(record,reason) {
+    const incident={...record,state:'blocked',reason};
+    await storage.put(key,incident);
+    await alert(incident);
+    return incident;
+  }
+  async function tick(){
+    const record=await storage.get(key);
+    if(!record)return {state:'unarmed'};
+    if(record.state==='blocked'){
+      await alert(record);
+      return record;
+    }
+    let active;
+    try{active=await publisher.readVerifiedActive()}catch{
+      return stop(record,'authority-unavailable');
+    }
+    if(shellIdentity(active)!==record.pin){
+      // Recovery from loss of process immediately after atomic publication.
+      // Require a journal edge from the armed predecessor to the live pin.
+      if(await publisher.committed(record.pin,shellIdentity(active))!==true)
+        return stop(record,'unrecognized-pointer');
+      if(shellRefreshDue(active)<=clock())return stop(record,'recovery-too-late');
+      return schedule(active);
+    }
+    if(shellRefreshDue(active)!==record.due || clock()>=record.due+60000)
+      return stop(record,'overlap-exhausted');
+    if(clock()<record.due){
+      await storage.setAlarm(record.due);
+      return record;
+    }
+    if(record.retryAt>clock()){
+      await storage.setAlarm(record.retryAt);
+      return record;
+    }
+    if(record.attempts>=3)return stop(record,'attempts-exhausted');
+    const attempt={...record,attempts:record.attempts+1};
+    await storage.put(key,attempt);
+    try{
+      const receipt=await renewQueryShell({publisher,clock});
+      const live=await publisher.readVerifiedActive();
+      if(receipt.state!=='renewed'||receipt.target!==shellIdentity(live)||
+         await publisher.committed(record.pin,receipt.target)!==true)
+        return stop(attempt,'unconfirmed-pointer');
+      return await schedule(live);
+    }catch(error){
+      // Only an explicitly classified pre-commit transient is retryable.
+      if(error?.code!=='SHELL_STAGE_TEMPORARY')return stop(attempt,'publication-unconfirmed');
+      const retry=clock()+5000*attempt.attempts;
+      if(attempt.attempts>=3||retry>=record.due+60000)return stop(attempt,'retry-window-exhausted');
+      await storage.transaction(async tx=>{
+        await tx.put(key,{...attempt,retryAt:retry});
+        await tx.setAlarm(retry);
+      });
+      return {...attempt,state:'retrying'};
+    }
+  }
+  function exclusive(fn){
+    if(!running)running=fn().finally(()=>{running=undefined});
+    return running;
+  }
+  return {
+    arm:()=>exclusive(async()=>{
+      if(await storage.get(key))throw Error('Renewal already registered');
+      return schedule(await publisher.readVerifiedActive());
+    }),
+    alarm:()=>exclusive(tick)
+  };
+}
