@@ -1,3 +1,5 @@
+import { hasConflictingIgdbIdentity } from '../../src/lib/utils/reviewed-game-metadata.mjs';
+import { isLegacySharedSteamListing } from '../../src/lib/utils/steam-identity.mjs';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { igdbEssentialRecord } from '../../src/lib/external/igdb-record.mjs';
 import { protectIgdbMilestones } from '../../src/lib/external/catalogue-observation.mjs';
@@ -11,6 +13,8 @@ const normalize = value => value?.normalize('NFKC').trim().toLowerCase();
 export function compareMetadata(row, source, now = new Date()) {
   if (!source) return { outcome: 'missing' };
   const review = { outcome: 'review' };
+  if (hasConflictingIgdbIdentity(row.steam_app_id,row.igdb_id,row.rawg_id) ||
+      isLegacySharedSteamListing(row.slug,row.steam_app_id)) return review;
   if (source.id !== row.igdb_id || source.game_type !== 0 ||
       !Number.isSafeInteger(source.updated_at) || source.updated_at <= 0 ||
       source.updated_at * 1000 > now.getTime() ||
@@ -18,6 +22,10 @@ export function compareMetadata(row, source, now = new Date()) {
   const record = igdbEssentialRecord(source, now);
   if (!record || normalize(record.title) !== normalize(row.title) ||
       (record.steam_app_id && row.steam_app_id && row.steam_app_id !== record.steam_app_id)) return review;
+  // A contested mapping needs an independent, exact Steam cross-link.
+  // Never infer ownership from the provider title or from the first row.
+  if (row.shared && (!row.cross_claim || !record.steam_app_id ||
+      row.steam_app_id !== record.steam_app_id)) return review;
   const patch = {};
   for (const key of ['developer','publisher']) {
     if (!row[key]?.trim() && typeof record[key] === 'string' && record[key].trim()) patch[key] = record[key];
@@ -49,6 +57,11 @@ export function compareMetadata(row, source, now = new Date()) {
           d.date > 0 && d.date * 1000 <= now.getTime())) return review;
     patch.release_status = 'early_access';
   }
+  if ((patch.release_status ?? row.release_status) === 'early_access' &&
+      record.release_status === 'early_access' && !row.release_date && record.release_date &&
+      !source.release_dates?.some(d=>/^full[ _-]release$/i.test(d.status?.name) && d.date*1000<=now.getTime())) {
+    patch.release_date = record.release_date;
+  }
   const updated = new Date(source.updated_at * 1000);
   if (Object.keys(patch).length && !patch.release_date && record.release_status &&
       row.release_status && record.release_status !== row.release_status) return review;
@@ -56,6 +69,16 @@ export function compareMetadata(row, source, now = new Date()) {
   if ((record.release_status && row.release_status && record.release_status !== row.release_status) ||
       (record.release_date && row.release_date && record.release_date !== day(row.release_date))) return review;
   return { outcome: 'current', updated };
+}
+
+// Only a unique Steam owner with both existing claims can receive an
+// IGDB metadata patch for a disputed ID. This never moves a provider ID.
+function independentClaim(sql) {
+  return sql`(g.steam_app_id>0 AND EXISTS (
+    SELECT FROM public.game_sources s WHERE s.game_id=g.id AND s.source_name='steam'
+      AND s.source_game_id=g.steam_app_id::text
+    ) AND NOT EXISTS (SELECT FROM public.games rival WHERE rival.id<>g.id
+      AND rival.steam_app_id=g.steam_app_id))`;
 }
 
 async function selectDue(sql) {
@@ -66,7 +89,7 @@ async function selectDue(sql) {
       SELECT id,igdb_id,count(*) OVER (PARTITION BY igdb_id) AS owners
       FROM public.games WHERE igdb_id > 0
     ), due AS (
-      SELECT g.id,g.igdb_id,r.provider_updated_at,coalesce(r.failures,0) AS failures,
+      SELECT g.id,g.igdb_id,g0.owners>1 AS shared,r.provider_updated_at,coalesce(r.failures,0) AS failures,
         r.attempted_at,coalesce(g.release_date BETWEEN current_date-30 AND current_date+30
           OR g.release_status IN ('early_access','early-access') OR (g.release_status IS NULL AND g.tags && ARRAY['Early Access','early access','early_access','early-access']::text[]),false) AS urgent,
         (coalesce(cardinality(g.platforms),0)=0 OR coalesce(cardinality(g.genres),0)=0 OR
@@ -75,7 +98,7 @@ async function selectDue(sql) {
       FROM owners g0 JOIN public.games g ON g.id=g0.id
       JOIN public.game_sources m ON m.game_id=g.id AND m.source_name='igdb' AND m.source_game_id=g.igdb_id::text
       LEFT JOIN public.igdb_rotation r ON r.game_id=g.id AND r.provider_id=g.igdb_id
-      WHERE g0.owners=1 AND g.is_refreshing IS NOT TRUE
+      WHERE g.is_refreshing IS NOT TRUE AND (g0.owners=1 OR ${independentClaim(sql)})
     ), ranked AS (
       SELECT *,row_number() OVER (PARTITION BY outcome ORDER BY attempted_at,id) AS backlog_n,
         row_number() OVER (PARTITION BY incomplete ORDER BY attempted_at NULLS FIRST,id) AS gap_n,
@@ -83,7 +106,8 @@ async function selectDue(sql) {
       FROM due WHERE due_at IS NULL OR due_at <= now()
         OR (urgent AND failures=0 AND checked_at <= now()-interval '6 days')
     )
-    SELECT statement_timestamp()::text AS selected_at,r.*,g.title,g.release_status,g.release_date,g.tags,g.steam_app_id,g.is_featured_manual,
+    SELECT statement_timestamp()::text AS selected_at,r.*,g.slug,g.rawg_id,
+      CASE WHEN r.shared THEN ${independentClaim(sql)} ELSE false END AS cross_claim,g.title,g.release_status,g.release_date,g.tags,g.steam_app_id,g.is_featured_manual,
       g.platforms,g.genres,g.developer,g.publisher,g.updated_at::text AS revision
     FROM ranked r JOIN public.games g ON g.id=r.id
     ORDER BY coalesce(outcome='pending' AND backlog_n <= 8,false) DESC, (urgent AND n <= 120) DESC,
@@ -99,11 +123,12 @@ async function apply(sql, row, patch, updated) {
       AND g.igdb_id=${row.igdb_id} AND g.is_refreshing IS NOT TRUE
       AND EXISTS (SELECT FROM public.game_sources WHERE game_id=g.id AND source_name='igdb'
         AND source_game_id=g.igdb_id::text FOR UPDATE)
-      AND NOT EXISTS (SELECT FROM public.games other WHERE other.igdb_id=g.igdb_id AND other.id<>g.id)
+      AND ((${row.shared} AND g.steam_app_id=${row.steam_app_id} AND ${independentClaim(tx)})
+        OR (NOT ${row.shared} AND NOT EXISTS (SELECT FROM public.games other WHERE other.igdb_id=g.igdb_id AND other.id<>g.id)))
       RETURNING g.updated_at::text AS revision`;
     if (changed.count !== 1) throw Error('Metadata ownership or revision changed');
     revision = changed[0].revision;
-    if (patch.release_date) {
+    if (patch.release_status === 'released' && patch.release_date) {
       await tx`INSERT INTO public.igdb_release_transition
         (game_id,provider_id,previous_status,previous_date,full_release,provider_updated_at)
         VALUES (${row.id},${row.igdb_id},${row.release_status},${day(row.release_date)},
@@ -124,12 +149,13 @@ async function checkpoint(sql, receipts) {
     SELECT t.id,t.provider,t.selected,CASE WHEN t.valid THEN now() END,t.updated,t.result,t.failures,
       now()+t.days*interval '1 day'
     FROM jsonb_to_recordset(${sql.json(receipts)}::jsonb)
-      AS t(id uuid,provider int,revision timestamptz,selected timestamptz,valid boolean,updated timestamptz,result text,failures int,days int)
+      AS t(id uuid,provider int,cross_app int,revision timestamptz,selected timestamptz,valid boolean,updated timestamptz,result text,failures int,days int)
     JOIN public.games g ON g.id=t.id AND g.igdb_id=t.provider
     WHERE g.updated_at=t.revision AND g.is_refreshing IS NOT TRUE
       AND EXISTS (SELECT FROM public.game_sources m WHERE m.game_id=g.id
         AND m.source_name='igdb' AND m.source_game_id=t.provider::text)
-      AND NOT EXISTS (SELECT FROM public.games other WHERE other.igdb_id=t.provider AND other.id<>t.id)
+      AND ((t.cross_app=g.steam_app_id AND ${independentClaim(sql)}) OR
+        t.cross_app IS NULL AND NOT EXISTS (SELECT FROM public.games other WHERE other.igdb_id=t.provider AND other.id<>t.id))
     ON CONFLICT (game_id) DO UPDATE SET provider_id=excluded.provider_id,
       attempted_at=excluded.attempted_at, outcome=excluded.outcome,
       checked_at=coalesce(excluded.checked_at,CASE WHEN old.provider_id=excluded.provider_id THEN old.checked_at END),
@@ -185,7 +211,7 @@ export async function rotateMetadata(sql, query, { pause = sleep, repair = false
       stats[result]++;
       const valid = result === 'current' || result === 'patched';
       const failures = valid || result === 'pending' ? 0 : Math.min(6,row.failures+1);
-      receipts.push({ id:row.id,revision,selected:row.selected_at,provider:row.igdb_id,valid,updated:comparison.updated?.toISOString() ?? null,
+      receipts.push({ id:row.id,revision,selected:row.selected_at,provider:row.igdb_id,cross_app:row.shared?row.steam_app_id:null,valid,updated:comparison.updated?.toISOString() ?? null,
         result,failures,days:valid ? (row.urgent ? 6 : 28) : Math.min(30,2**Math.max(0,failures-1)) });
     }
     const recorded = await checkpoint(sql,receipts);
@@ -201,7 +227,7 @@ export async function rotateMetadata(sql, query, { pause = sleep, repair = false
   }
   const [coverage] = await sql`
     WITH inventory AS (
-      SELECT g.id,g.igdb_id,
+      SELECT g.id,g.igdb_id,g.steam_app_id,
         (coalesce(cardinality(g.platforms),0)=0 OR coalesce(cardinality(g.genres),0)=0 OR
           nullif(trim(g.developer),'') IS NULL OR nullif(trim(g.publisher),'') IS NULL) AS incomplete,
         count(*) OVER (PARTITION BY g.igdb_id) AS owners,
@@ -210,8 +236,8 @@ export async function rotateMetadata(sql, query, { pause = sleep, repair = false
       FROM public.games g
     ), state AS (
       SELECT i.*,r.outcome,r.checked_at,r.attempted_at,r.due_at,
-        (i.owners=1 AND i.igdb_id>0 AND m.game_id IS NOT NULL) AS eligible
-      FROM inventory i
+        ((i.owners=1 OR ${independentClaim(sql)}) AND i.igdb_id>0 AND m.game_id IS NOT NULL) AS eligible
+      FROM inventory i JOIN public.games g ON g.id=i.id
       LEFT JOIN public.game_sources m ON m.game_id=i.id AND m.source_name='igdb' AND m.source_game_id=i.igdb_id::text
       LEFT JOIN public.igdb_rotation r ON r.game_id=i.id AND r.provider_id=i.igdb_id
     )

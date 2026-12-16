@@ -47,3 +47,21 @@ it("restores historical hardware without inferring modern ports or overwriting e
   expect(compareMetadata({...game,platforms:[]},evidence,now).patch).toEqual({platforms:["Nintendo 64","PlayStation 2"]});
   expect(compareMetadata(game,evidence,now).patch).toBeUndefined();
 });
+
+it("requires two independent owner claims and the matching IGDB Steam URL on a shared IGDB id", () => {
+  const contested = {...game,shared:true,cross_claim:true};
+  const linked = {...source,websites:[{url:"https://store.steampowered.com/app/27/"}]};
+  expect(compareMetadata(contested,linked,now).patch).toEqual({release_status:"released",release_date:"2026-11-12"});
+  expect(compareMetadata(contested,source,now).outcome).toBe("review");
+  expect(compareMetadata({...contested,cross_claim:false},linked,now).outcome).toBe("review");
+  expect(compareMetadata({...contested,steam_app_id:30},linked,now).outcome).toBe("review");
+});
+
+it("fills an absent playable day without recording a graduation or accepting an estimate", () => {
+  expect(compareMetadata({...tagged,release_date:null},ongoing,now).patch)
+    .toEqual({release_date:"2024-04-20",release_status:"early_access"});
+  expect(compareMetadata({...game,release_date:null},ongoing,now).patch).toEqual({release_date:"2024-04-20"});
+  const estimate = {...early,date_format:{format:"YYYY"}};
+  expect(compareMetadata({...tagged,release_date:null},{...ongoing,release_dates:[estimate]},now).patch)
+    .toEqual({release_status:"early_access"});
+});
