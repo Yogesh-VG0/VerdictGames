@@ -361,7 +361,7 @@ async function checkChangedDocument(response, release, expected, runtime = false
   return assets.length > 0 && assets.length <= 96 ? assets : null;
 }
 
-export function publicationCanaries(config, routing, canaries, send = fetch, { maxChangedDocuments = 3 } = {}) {
+export function publicationCanaries(config, routing, canaries, send = fetch, { maxChangedDocuments = 3, reportDenialFailure = console.warn } = {}) {
   const origins = { canonical: canonicalOrigin, edge: config.workerOrigin, direct: routing.origin };
   for (const [name, value] of Object.entries(origins)) {
     const origin = new URL(value);
@@ -397,8 +397,19 @@ export function publicationCanaries(config, routing, canaries, send = fetch, { m
     for (let offset = 0; offset < denied.length; offset += 3) {
       const targets = denied.slice(offset, offset + 3).flatMap(path =>
         [["canonical", path], ["edge", path], ["direct", path], ["canonical", path + "?__vg_incumbent=1"]]);
-      const responses = await Promise.all(targets.map(async ([host, path]) => deniedResponse(await read(host, path), host)));
-      if (!responses.every(Boolean)) return false;
+      const responses = await Promise.all(targets.map(async ([host, path]) => {
+        const response = await read(host, path);
+        if (deniedResponse(response, host)) return null;
+        // Only emit a fixed route class and status. Never log restricted paths or arbitrary headers.
+        const route = host === "canonical" && path.includes("?") ? "fallback" : host;
+        const disabled = response.status === 402 && response.headers.get("x-vercel-error") === "DEPLOYMENT_DISABLED";
+        return route + " HTTP " + response.status + (disabled ? " DEPLOYMENT_DISABLED" : "");
+      }));
+      const failures = [...new Set(responses.filter(Boolean))];
+      if (failures.length) {
+        reportDenialFailure("Withdrawal probe failed on " + failures.join(", "));
+        return false;
+      }
     }
     return true;
   }

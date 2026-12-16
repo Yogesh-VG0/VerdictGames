@@ -845,12 +845,16 @@ async function run(env, allowPreparation = true, readBudget, admissionSample) {
       },
       async verifyGeneration(_candidate, proofs, { beforeClaim = false } = {}) {
         const now = Date.now();
-        assert.ok(Object.values(proofs).every(item => item.checkedAt <= now && now - item.checkedAt <= sourceMaxMs) &&
-          proofs.ledger.epoch === successor.epoch && (matchesPublicationPredecessor(proofs.ledger, candidate) ||
-            serving && !beforeClaim && matchesServingSuspension(proofs.ledger, candidate)) &&
-          proofs.source.projectionSha256 === successor.projectionSha256 && proofs.staged.workerVersion === successor.workerVersion &&
-          proofs.ingress.routingVersion === successor.routingVersion && proofs.ingress.withdrawalPathsPassed === true,
-        "Generation source, route or visibility evidence is stale or mismatched");
+        assert.ok(Object.values(proofs).every(item => item.checkedAt <= now && now - item.checkedAt <= sourceMaxMs),
+          "Generation preflight evidence is stale or future-dated");
+        assert.ok(proofs.ledger.epoch === successor.epoch, "Generation visibility epoch changed");
+        assert.ok(matchesPublicationPredecessor(proofs.ledger, candidate) ||
+          serving && !beforeClaim && matchesServingSuspension(proofs.ledger, candidate),
+          "Generation predecessor or suspension does not match");
+        assert.ok(proofs.source.projectionSha256 === successor.projectionSha256, "Generation source projection changed");
+        assert.ok(proofs.staged.workerVersion === successor.workerVersion, "Staged Worker version changed");
+        assert.ok(proofs.ingress.routingVersion === successor.routingVersion, "Generation routing version changed");
+        assert.ok(proofs.ingress.withdrawalPathsPassed === true, "Generation withdrawal probes failed");
         const { manifest } = candidate.plan;
         const state = await ledger.publicationState();
         assert.ok(state.epoch === successor.epoch && state.pending === 0, "Live D1 visibility changed");
