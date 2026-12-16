@@ -10,10 +10,17 @@ import ListDetailClientPage from './ListDetailClientPage';
 type View = 'search' | 'genre' | 'owned';
 
 function OwnedResults({ slug }: { slug: string }) {
-  const {user,loading}=useAuth();
+  const {user,loading,hasSession,sessionId,refreshUser}=useAuth();
   const [owner,setOwner]=useState<string>();
-  if (!loading && user && !owner) setOwner(user.id);
-  if (loading || (user && !owner)) return <p role="status">Loading your list?</p>;
+  if (sessionId && !owner) setOwner(sessionId);
+  if (loading || (user && !owner)) return <p role="status">Loading your list...</p>;
+  if (!user && hasSession && sessionId===owner) {
+    return <div className="min-h-[60vh] px-4 py-12 text-center">
+      <p role="status">Your account could not be verified. Wait a moment and try again.</p>
+      <button type="button" className="min-h-11 underline underline-offset-4"
+        onClick={() => void refreshUser()}>Retry account verification</button>
+    </div>;
+  }
   if (!owner || user?.id!==owner) return <p role="status">List not found</p>;
   return <ListDetailClientPage privateOwner={owner} slug={slug}/>;
 }
@@ -27,7 +34,7 @@ export default function DeferredResults({view}:{view:View}) {
   const mounted = useSyncExternalStore(subscribe, browser, server);
   if (!mounted) return <div data-offline-view={view} className="mx-auto min-h-[60vh] max-w-[1400px] px-4 py-8">
     <h1 className="text-2xl font-bold">{{search:'Browse Games',genre:'Explore Games',owned:'Private List'}[view]}</h1>
-    <p role="status" aria-busy="true">Loading games?</p>
+    <p role="status" aria-busy="true">Loading games...</p>
   </div>;
   return <ActiveResults view={view}/>;
 }
