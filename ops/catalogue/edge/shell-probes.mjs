@@ -4,7 +4,7 @@ import { visibilityPermitsServing } from '../database/withdrawal-ledger.mjs';
 // One instance per projection object. Keep only unused budget in memory.
 // Eviction, ambiguity or concurrent completion can waste capacity, never
 // recreate it. No decision or pending D1 response is shared with later probes.
-export function shellProbes(authority, sql, visibility) {
+export function shellProbes(authority, sql, visibility, exactReads = false) {
   let spare;
   const open = start => readWindow(Date.now())?.start === start &&
     sql.exec("SELECT 1 FROM admission WHERE slot=1 AND lane='projection' AND day=? AND closed=0", start)
@@ -21,9 +21,11 @@ export function shellProbes(authority, sql, visibility) {
     const meter = {rows:0};
     const db = admittedCatalogue(visibility,{...grant,stub:authority,deadline:window.deadline},meter);
     if (!await visibilityPermitsServing(db,generation,generation) || !open(start)) return false;
-    // Charge at least eight rows even for a two-row indexed check. Cap each
-    // reservation at four probes and burn all remaining rows on any failure.
-    const hold = grant.hold - Math.max(8,meter.rows);
+    // The durable reservation is never refunded. Only reuse the remainder
+    // of a confirmed two-row primary lookup. Still require eight available
+    // before every read. Unexpected query plans retain the conservative charge.
+    const charge = exactReads === true && meter.rows === 2 ? 2 : Math.max(8,meter.rows);
+    const hold = grant.hold - charge;
     if (hold >= 8 && (!spare || spare.hold < hold)) spare = {ok:true,start,generation,hold};
     return true;
   };

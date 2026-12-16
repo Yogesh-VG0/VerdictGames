@@ -21,7 +21,7 @@ function fixture(t) {
     if(state.fail)throw Error('lost');
     return {success:true,results:state.visible?[{permitted:1}]:[],meta:{rows_read:state.rows}};
   }})})};
-  const create=()=>shellProbes(authority,sql,visibility);
+  const create=(exact=false)=>shellProbes(authority,sql,visibility,exact);
   return {state,probe:create(),create,sql,now,authority,held:()=>db.prepare('SELECT held FROM admission').get().held};
 }
 
@@ -78,4 +78,35 @@ test('actual metering, missing telemetry and day boundaries fail closed',async t
   Date.now.mock.mockImplementation(()=>2*now);
   assert.equal(await probe(generation,now),false);
   assert.ok(await probe(generation,2*now));
+});
+
+test('two-row accounting preserves headroom and all six protected acceptances',async t=>{
+  const {state,create,sql,now,held}=fixture(t);
+  const probe=create(true);
+  for(let i=0;i<1077*13;i++)assert.ok(await probe(generation,now));
+  assert.equal(await probe(generation,now),false);
+  assert.equal(state.calls,1077*13);
+  assert.equal(held(),1077*32);
+  for(let i=0;i<6;i++)assert.equal(reserveProjectionAcceptance(sql,String(i).repeat(64),generation,now),true);
+  assert.equal(held(),36000);
+});
+
+test('exact mode spends fresh reads and burns spare on withdrawal, ambiguous metering and changed costs',async t=>{
+  const {state,create,now,held}=fixture(t);
+  const probe=create(true);
+  assert.ok(await probe(generation,now));
+  state.visible=false;
+  assert.equal(await probe(generation,now),false);
+  state.visible=true;
+  state.rows=3;
+  for(let i=0;i<4;i++)assert.ok(await probe(generation,now));
+  assert.equal(held(),64);
+  state.rows=2;
+  for(let i=0;i<12;i++)assert.ok(await probe(generation,now));
+  assert.equal(held(),96);
+  state.rows=9;
+  assert.equal(await probe(generation,now),false);
+  state.rows=2;
+  assert.equal(await probe(generation,now),false);
+  assert.equal(state.calls,19);
 });

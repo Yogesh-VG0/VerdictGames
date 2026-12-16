@@ -32,7 +32,8 @@ export class CatalogueReadAdmission extends ExistingAdmission {
       const window = readWindow(Date.now());
       if (!window || window.start !== start) return false;
       if (this.env.SHELL_METERED_PROBES === '1') {
-        this.#probe ??= shellProbes(this,this.ctx.storage.sql,this.env.VISIBILITY);
+        this.#probe ??= shellProbes(this,this.ctx.storage.sql,this.env.VISIBILITY,
+          this.env.SHELL_EXACT_TWO_ROW_PROBES === '1');
         return await this.#probe(generation,start);
       }
       const grant = this.reserve('projection',start);
