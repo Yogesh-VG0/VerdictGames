@@ -53,3 +53,16 @@ it('checks private document access without returning contents or trusting caller
   expect(state.owns).toHaveBeenCalledWith(state.db,'collection',owner);
   expect(state.owned).not.toHaveBeenCalled();
 });
+
+it('uses the request client for verification and denies private reads during an auth outage',async()=>{
+  vi.resetAllMocks();
+  state.user.mockRejectedValueOnce(new Error('provider unavailable'));
+  const log=vi.spyOn(console,'error').mockImplementation(()=>{});
+  try {
+    const response=await request('?scope=mine');
+    expect(state.user).toHaveBeenCalledWith({strict:true},state.db);
+    expect(response.status).toBe(503);
+    privateHeaders(response);
+    expect(state.owned).not.toHaveBeenCalled();
+  } finally {log.mockRestore();}
+});

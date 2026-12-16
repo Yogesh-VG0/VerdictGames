@@ -31,7 +31,7 @@ export async function GET(request: NextRequest) {
     const { getAuthSupabase, getCurrentUser } = await import("@/lib/supabase/auth");
     const supabase = await getAuthSupabase();
 
-    const user = await getCurrentUser();
+    const user = await getCurrentUser({}, supabase);
     const currentProfileId = user?.profileId ?? null;
 
     let query = supabase
@@ -97,8 +97,9 @@ export async function GET(request: NextRequest) {
 
 export async function POST(request: NextRequest) {
   try {
-    const { getCurrentUser } = await import("@/lib/supabase/auth");
-    const user = await getCurrentUser();
+    const { getAuthSupabase, getCurrentUser } = await import("@/lib/supabase/auth");
+    const supabase = await getAuthSupabase();
+    const user = await getCurrentUser({}, supabase);
     if (!user) return jsonError("Not authenticated", 401);
 
     const body = await request.json();
@@ -114,8 +115,7 @@ export async function POST(request: NextRequest) {
     if (Array.isArray(pros) && pros.length > 10) return jsonBadRequest("max 10 pros");
     if (Array.isArray(cons) && cons.length > 10) return jsonBadRequest("max 10 cons");
 
-    const { getAuthSupabase } = await import("@/lib/supabase/auth");
-    const supabase = await getAuthSupabase();
+
 
     // Check for existing review by this user on this game
     const { data: existing } = await supabase

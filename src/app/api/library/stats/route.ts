@@ -8,11 +8,10 @@ import type { LibraryStats } from "@/lib/types";
 export const maxDuration = 30;
 
 export async function GET() {
-  const user = await getCurrentUser();
-  if (!user) return jsonError("Not authenticated", 401);
-
   try {
     const supabase = await getAuthSupabase();
+    const user = await getCurrentUser({ strict: true }, supabase);
+    if (!user) return jsonError("Not authenticated", 401);
 
     // Get all user games with joined game data for genre breakdown
     const { data: userGames, error } = await supabase

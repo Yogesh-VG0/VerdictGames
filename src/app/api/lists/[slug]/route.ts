@@ -9,9 +9,10 @@ export async function GET(request: NextRequest, { params }: { params: Promise<{ 
   if(!['public','mine'].includes(scope))return jsonError('Invalid collection scope.',400);
   try {
     if(scope==='mine'){
-      const user=await getCurrentUser();
+      const db=await getAuthSupabase();
+      const user=await getCurrentUser({strict:true},db);
       if(!user)return jsonError('Not authenticated.',401);
-      const list=await readOwnedList(await getAuthSupabase(),slug,user.profileId);
+      const list=await readOwnedList(db,slug,user.profileId);
       return list?jsonPrivateOk(list):jsonNotFound('List');
     }
     const list = await loadPublicList(slug);
@@ -32,9 +33,10 @@ export async function HEAD(request: NextRequest, context: { params: Promise<{ sl
   }
   const reply=(status:number)=>new Response(null,{status,headers:PRIVATE_RESPONSE_HEADERS});
   try {
-    const user=await getCurrentUser({strict:true});
+    const db=await getAuthSupabase();
+    const user=await getCurrentUser({strict:true},db);
     if (!user) return reply(404);
     const {slug}=await context.params;
-    return reply(await ownsList(await getAuthSupabase(),slug,user.profileId) ? 204 : 404);
+    return reply(await ownsList(db,slug,user.profileId) ? 204 : 404);
   } catch { return reply(503); }
 }
