@@ -38,6 +38,17 @@ export function compareMetadata(row, source, now = new Date()) {
         d.date > 0 && d.date * 1000 <= now.getTime() && day(new Date(d.date * 1000)) === release.release_date)) {
     Object.assign(patch, release);
   }
+  // A tag alone is historical evidence. Only explicit current status
+  // can fill this gap, and never replace a stored date with a future port.
+  const tagged = row.tags?.some(tag => /^early[ _-]access$/i.test(tag));
+  if (!row.release_status && tagged && !patch.release_status) {
+    if (record.release_status !== 'early_access' ||
+        (row.release_date && day(row.release_date) > day(now)) ||
+        (record.release_date && row.release_date && record.release_date !== day(row.release_date)) ||
+        source.release_dates?.some(d => /^full[ _-]release$/i.test(d.status?.name) &&
+          d.date > 0 && d.date * 1000 <= now.getTime())) return review;
+    patch.release_status = 'early_access';
+  }
   const updated = new Date(source.updated_at * 1000);
   if (Object.keys(patch).length && !patch.release_date && record.release_status &&
       row.release_status && record.release_status !== row.release_status) return review;
@@ -48,7 +59,7 @@ export function compareMetadata(row, source, now = new Date()) {
 }
 
 async function selectDue(sql) {
-  // Reserve at least 372 places for the oldest due rows. Unused priority
+  // Reserve at least 308 places for the oldest due rows. Unused priority
   // places spill into rotation. A remap invalidates the old receipt.
   return sql`
     WITH owners AS (
@@ -57,7 +68,9 @@ async function selectDue(sql) {
     ), due AS (
       SELECT g.id,g.igdb_id,r.provider_updated_at,coalesce(r.failures,0) AS failures,
         r.attempted_at,coalesce(g.release_date BETWEEN current_date-30 AND current_date+30
-          OR g.release_status IN ('early_access','early-access') OR (g.release_status IS NULL AND 'Early Access'=ANY(g.tags)),false) AS urgent,
+          OR g.release_status IN ('early_access','early-access') OR (g.release_status IS NULL AND g.tags && ARRAY['Early Access','early access','early_access','early-access']::text[]),false) AS urgent,
+        (coalesce(cardinality(g.platforms),0)=0 OR coalesce(cardinality(g.genres),0)=0 OR
+          nullif(trim(g.developer),'') IS NULL OR nullif(trim(g.publisher),'') IS NULL) AS incomplete,
         r.due_at,r.checked_at,r.outcome
       FROM owners g0 JOIN public.games g ON g.id=g0.id
       JOIN public.game_sources m ON m.game_id=g.id AND m.source_name='igdb' AND m.source_game_id=g.igdb_id::text
@@ -65,6 +78,7 @@ async function selectDue(sql) {
       WHERE g0.owners=1 AND g.is_refreshing IS NOT TRUE
     ), ranked AS (
       SELECT *,row_number() OVER (PARTITION BY outcome ORDER BY attempted_at,id) AS backlog_n,
+        row_number() OVER (PARTITION BY incomplete ORDER BY attempted_at NULLS FIRST,id) AS gap_n,
         row_number() OVER (PARTITION BY urgent ORDER BY attempted_at NULLS FIRST,id) AS n
       FROM due WHERE due_at IS NULL OR due_at <= now()
         OR (urgent AND failures=0 AND checked_at <= now()-interval '6 days')
@@ -72,7 +86,8 @@ async function selectDue(sql) {
     SELECT statement_timestamp()::text AS selected_at,r.*,g.title,g.release_status,g.release_date,g.tags,g.steam_app_id,g.is_featured_manual,
       g.platforms,g.genres,g.developer,g.publisher,g.updated_at::text AS revision
     FROM ranked r JOIN public.games g ON g.id=r.id
-    ORDER BY coalesce(outcome='pending' AND backlog_n <= 8,false) DESC, (urgent AND n <= 120) DESC, attempted_at NULLS FIRST,r.id LIMIT 500`;
+    ORDER BY coalesce(outcome='pending' AND backlog_n <= 8,false) DESC, (urgent AND n <= 120) DESC,
+      (incomplete AND gap_n <= 64) DESC, attempted_at NULLS FIRST,r.id LIMIT 500`;
 }
 
 async function apply(sql, row, patch, updated) {
@@ -186,9 +201,12 @@ export async function rotateMetadata(sql, query, { pause = sleep, repair = false
   }
   const [coverage] = await sql`
     WITH inventory AS (
-      SELECT g.id,g.igdb_id,count(*) OVER (PARTITION BY g.igdb_id) AS owners,
+      SELECT g.id,g.igdb_id,
+        (coalesce(cardinality(g.platforms),0)=0 OR coalesce(cardinality(g.genres),0)=0 OR
+          nullif(trim(g.developer),'') IS NULL OR nullif(trim(g.publisher),'') IS NULL) AS incomplete,
+        count(*) OVER (PARTITION BY g.igdb_id) AS owners,
         coalesce(g.release_date BETWEEN current_date-30 AND current_date+30
-          OR g.release_status IN ('early_access','early-access') OR (g.release_status IS NULL AND 'Early Access'=ANY(g.tags)),false) AS urgent
+          OR g.release_status IN ('early_access','early-access') OR (g.release_status IS NULL AND g.tags && ARRAY['Early Access','early access','early_access','early-access']::text[]),false) AS urgent
       FROM public.games g
     ), state AS (
       SELECT i.*,r.outcome,r.checked_at,r.attempted_at,r.due_at,
@@ -199,6 +217,10 @@ export async function rotateMetadata(sql, query, { pause = sleep, repair = false
     )
     SELECT count(*)::int AS total,count(*) FILTER (WHERE eligible)::int AS eligible,
       count(*) FILTER (WHERE eligible AND urgent)::int AS priority,
+      count(*) FILTER (WHERE incomplete)::int AS incomplete,
+      count(*) FILTER (WHERE eligible AND incomplete)::int AS incomplete_eligible,
+      count(*) FILTER (WHERE igdb_id>0 AND owners>1)::int AS shared_rows,
+      count(DISTINCT igdb_id) FILTER (WHERE igdb_id>0 AND owners>1)::int AS shared_groups,
       count(*) FILTER (WHERE eligible AND outcome IN ('current','patched')
         AND checked_at BETWEEN now()-CASE WHEN urgent THEN interval '7 days' ELSE interval '30 days' END AND now())::int AS compared,
       count(*) FILTER (WHERE eligible AND attempted_at IS NULL)::int AS never_attempted,

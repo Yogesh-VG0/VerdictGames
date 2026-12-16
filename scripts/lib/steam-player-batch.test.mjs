@@ -30,6 +30,11 @@ test("persists a Steam observation only while the sampled AppID still belongs to
       return "values";
     }
     const statement = parts.join("?");
+    if (statement.startsWith("concat(")) {
+      assert.match(statement, /rival.steam_app_id = g.steam_app_id AND rival.id <> g.id/);
+      assert.match(statement, /claim.game_id IS DISTINCT FROM g.id/);
+      return "unique";
+    }
     assert.match(statement, /g\.id = incoming\.id AND g\.steam_app_id = incoming\.app_id/);
     assert.match(statement, /g\.players_updated_at IS NULL OR g\.players_updated_at </);
     assert.match(statement, /snap\.steam_app_id = incoming\.app_id/);
@@ -56,6 +61,7 @@ test("a short recovery window reduces only the native hourly rotation and preser
   const reads = [priority, [], rotation];
   const calls = [];
   const batch = await readLegacySteamPlayerBatch(async (parts, ...values) => {
+    if (parts[0].startsWith("concat(")) return "unique";
     calls.push(values);
     return reads.shift();
   }, active);
@@ -91,6 +97,7 @@ test("hourly Steam refresh reuses recent observations and reserves slots for sta
   const reads = [priority, [{ cursor: "example-cursor" }], rotation];
   const calls = [];
   const batch = await readLegacySteamPlayerBatch(async (parts, ...values) => {
+    if (parts[0].startsWith("concat(")) return "unique";
     calls.push(values);
     return reads.shift();
   }, { playersOnly: true, eventName: "workflow_dispatch", now });
@@ -111,7 +118,7 @@ test("hourly refresh skips only sufficiently recent observations and advances th
   const rotation = Array.from({ length: 24 }, (_, i) => row(i + 37, 100, i < 8 ? 180 : 240));
   const run = playersOnly => {
     const reads = [priority, [], rotation];
-    return readSteamPlayerBatch(async () => reads.shift(), { playersOnly, now });
+    return readSteamPlayerBatch(async parts => parts[0].startsWith("concat(") ? "unique" : reads.shift(), { playersOnly, now });
   };
   const full = await run(false);
   const hourly = await run(true);

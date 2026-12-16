@@ -57,6 +57,23 @@ export function withSteamObservationWriter(sql, enabled, write) {
   });
 }
 
+// Exclude reviewed shadow editions first. An unreviewed collision or
+// conflicting provider claim makes even the apparent primary ineligible.
+// Recheck in the mutation statement after the external request completes.
+function uncontestedSteamOwner(sql) {
+  return sql`concat(g.slug, ':', g.steam_app_id) <> ALL(${legacySharedSteamKeys}::text[])
+    AND NOT EXISTS (
+      SELECT FROM public.games rival
+      WHERE rival.steam_app_id = g.steam_app_id AND rival.id <> g.id
+        AND concat(rival.slug, ':', rival.steam_app_id) <> ALL(${legacySharedSteamKeys}::text[])
+    )
+    AND NOT EXISTS (
+      SELECT FROM public.game_sources claim
+      WHERE claim.source_name = 'steam' AND claim.source_game_id = g.steam_app_id::text
+        AND claim.game_id IS DISTINCT FROM g.id
+    )`;
+}
+
 export async function applySteamObservations(sql, updates, timestamp) {
   if (updates.length > PRIORITY_LIMIT + ROTATION_LIMIT || !Number.isFinite(Date.parse(timestamp))) {
     throw new RangeError("Invalid Steam observation batch.");
@@ -90,7 +107,7 @@ export async function applySteamObservations(sql, updates, timestamp) {
         ), 0) ELSE 0 END
     FROM incoming
     WHERE g.id = incoming.id AND g.steam_app_id = incoming.app_id
-      AND concat(g.slug, ':', g.steam_app_id) <> ALL(${legacySharedSteamKeys}::text[])
+      AND ${uncontestedSteamOwner(sql)}
       AND (g.players_updated_at IS NULL OR g.players_updated_at < ${timestamp}::timestamptz)
     RETURNING g.id, g.current_players, g.steam_app_id, g.players_updated_at
     ), recorded AS (
@@ -103,8 +120,8 @@ export async function applySteamObservations(sql, updates, timestamp) {
 
 export async function readSteamPlayerBatch(sql, { playersOnly = false, now = Date.now() } = {}) {
   const priorityPool = await sql`
-    SELECT id, title, steam_app_id, players_updated_at, current_players FROM public.games
-    WHERE steam_app_id > 0 AND concat(slug, ':', steam_app_id) <> ALL(${legacySharedSteamKeys}::text[])
+    SELECT id, title, steam_app_id, players_updated_at, current_players FROM public.games AS g
+    WHERE steam_app_id > 0 AND ${uncontestedSteamOwner(sql)}
       AND (trending IS TRUE OR is_featured_manual IS TRUE OR current_players >= 1000)
     ORDER BY current_players DESC NULLS LAST, id
     LIMIT ${PRIORITY_POOL_LIMIT}
@@ -122,14 +139,14 @@ export async function readSteamPlayerBatch(sql, { playersOnly = false, now = Dat
   const cursor = lastRun?.cursor ?? EMPTY_CURSOR;
   const priorityIds = selected.map(row => row.id);
   const rotating = await sql`
-    SELECT id, title, steam_app_id, players_updated_at, current_players FROM public.games
-    WHERE steam_app_id > 0 AND concat(slug, ':', steam_app_id) <> ALL(${legacySharedSteamKeys}::text[]) AND id > ${cursor}::uuid AND id <> ALL(${priorityIds}::uuid[])
+    SELECT id, title, steam_app_id, players_updated_at, current_players FROM public.games AS g
+    WHERE steam_app_id > 0 AND ${uncontestedSteamOwner(sql)} AND id > ${cursor}::uuid AND id <> ALL(${priorityIds}::uuid[])
     ORDER BY id LIMIT ${ROTATION_LIMIT}
   `;
   const remaining = ROTATION_LIMIT - rotating.length;
   const wrapped = remaining > 0 && cursor !== EMPTY_CURSOR ? await sql`
-    SELECT id, title, steam_app_id, players_updated_at, current_players FROM public.games
-    WHERE steam_app_id > 0 AND concat(slug, ':', steam_app_id) <> ALL(${legacySharedSteamKeys}::text[]) AND id <= ${cursor}::uuid AND id <> ALL(${priorityIds}::uuid[])
+    SELECT id, title, steam_app_id, players_updated_at, current_players FROM public.games AS g
+    WHERE steam_app_id > 0 AND ${uncontestedSteamOwner(sql)} AND id <= ${cursor}::uuid AND id <> ALL(${priorityIds}::uuid[])
     ORDER BY id LIMIT ${remaining}
   ` : [];
   const scannedRotation = [...rotating, ...wrapped];
@@ -147,9 +164,9 @@ export async function readLegacySteamPlayerBatch(sql, options = {}) {
   const hourly = options.playersOnly === true && limit === ROTATION_LIMIT;
   const priorityPool = hourly ? await sql`
     WITH eligible AS MATERIALIZED (
-      SELECT id, title, steam_app_id, current_players, players_updated_at FROM public.games
+      SELECT id, title, steam_app_id, current_players, players_updated_at FROM public.games AS g
       WHERE steam_app_id > 0 AND is_adult IS NOT TRUE
-        AND concat(slug, ':', steam_app_id) <> ALL(${legacySharedSteamKeys}::text[])
+        AND ${uncontestedSteamOwner(sql)}
         AND (trending = TRUE OR is_featured_manual = TRUE OR current_players >= 1000)
     ), anchors AS MATERIALIZED (
       SELECT * FROM eligible ORDER BY current_players DESC NULLS LAST, id LIMIT ${ANCHOR_LIMIT}
@@ -163,8 +180,8 @@ export async function readLegacySteamPlayerBatch(sql, options = {}) {
     ORDER BY cohort, CASE WHEN cohort = 0 THEN current_players END DESC NULLS LAST,
       CASE WHEN cohort = 1 THEN players_updated_at END ASC NULLS FIRST, id
   ` : await sql`
-    SELECT id, title, steam_app_id, current_players, players_updated_at FROM public.games
-    WHERE steam_app_id > 0 AND concat(slug, ':', steam_app_id) <> ALL(${legacySharedSteamKeys}::text[])
+    SELECT id, title, steam_app_id, current_players, players_updated_at FROM public.games AS g
+    WHERE steam_app_id > 0 AND ${uncontestedSteamOwner(sql)}
       AND (trending IS TRUE OR is_featured_manual IS TRUE OR current_players >= 1000)
     ORDER BY current_players DESC NULLS LAST, id
     LIMIT ${limit === ROTATION_LIMIT ? PRIORITY_POOL_LIMIT : PRIORITY_LIMIT}
@@ -181,14 +198,14 @@ export async function readLegacySteamPlayerBatch(sql, options = {}) {
   const priorityIds = priority.map(row => row.id);
   const scanLimit = hourly ? limit * 2 : limit;
   const rotating = await sql`
-    SELECT id, title, steam_app_id, players_updated_at, current_players FROM public.games
-    WHERE steam_app_id > 0 AND concat(slug, ':', steam_app_id) <> ALL(${legacySharedSteamKeys}::text[]) AND id > ${cursor}::uuid AND id <> ALL(${priorityIds}::uuid[])
+    SELECT id, title, steam_app_id, players_updated_at, current_players FROM public.games AS g
+    WHERE steam_app_id > 0 AND ${uncontestedSteamOwner(sql)} AND id > ${cursor}::uuid AND id <> ALL(${priorityIds}::uuid[])
     ORDER BY id LIMIT ${scanLimit}
   `;
   const remaining = scanLimit - rotating.length;
   const wrapped = remaining > 0 && cursor !== EMPTY_CURSOR ? await sql`
-    SELECT id, title, steam_app_id, players_updated_at, current_players FROM public.games
-    WHERE steam_app_id > 0 AND concat(slug, ':', steam_app_id) <> ALL(${legacySharedSteamKeys}::text[]) AND id <= ${cursor}::uuid AND id <> ALL(${priorityIds}::uuid[])
+    SELECT id, title, steam_app_id, players_updated_at, current_players FROM public.games AS g
+    WHERE steam_app_id > 0 AND ${uncontestedSteamOwner(sql)} AND id <= ${cursor}::uuid AND id <> ALL(${priorityIds}::uuid[])
     ORDER BY id LIMIT ${remaining}
   ` : [];
   const dueRotation = [];

@@ -16,6 +16,15 @@ export async function checkSteamObservation(sql, id) {
       (${id}, ${appId}, 400, '2026-12-12T12:00:00Z')`;
     const write = (appId, timestamp) => applySteamObservations(tx, [{id, appId, players:199}], timestamp);
     assert.equal((await write(appId-1, now)).length, 0);
+    // Simulate a legacy collision before the deferred ownership trigger runs.
+    const [rival] = await tx`INSERT INTO public.games (slug,title,steam_app_id)
+      VALUES ('ambiguous-steam-drill','Ambiguous Steam drill',${appId}) RETURNING id`;
+    assert.equal((await write(appId, now)).length, 0);
+    await tx`UPDATE public.games SET steam_app_id=NULL WHERE id=${rival.id}`;
+    await tx`INSERT INTO public.game_sources(game_id,source_name,source_game_id)
+      VALUES (${rival.id},'steam',${String(appId)})`;
+    assert.equal((await write(appId, now)).length, 0);
+    await tx`DELETE FROM public.game_sources WHERE game_id=${rival.id} AND source_name='steam'`;
     assert.equal((await write(appId, now)).length, 1);
     assert.equal((await write(appId, now)).length, 0);
     const [row] = await tx`SELECT current_players, momentum FROM public.games WHERE id=${id}`;

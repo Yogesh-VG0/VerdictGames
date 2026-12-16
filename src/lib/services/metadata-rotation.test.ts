@@ -23,3 +23,27 @@ it("does not advance manual choices or accept an older provider revision", () =>
   expect(compareMetadata({...game,is_featured_manual:true},source,now).outcome).toBe("review");
   expect(compareMetadata({...game,provider_updated_at:now},source,now).outcome).toBe("review");
 });
+
+const tagged = { ...game, release_status:null, tags:["Early Access"] };
+const early = { ...full, date:Date.parse(game.release_date)/1000, status:{name:"Early Access"} };
+const ongoing = { ...source, game_status:{status:"Early Access"}, release_dates:[early] };
+
+it("repairs confirmed Early Access without replacing history with a future port", () => {
+  const later = {...full,date:Date.parse("2027-03-01")/1000};
+  const result = compareMetadata(tagged,{...ongoing,release_dates:[later,early]},now);
+  expect(result.patch).toEqual({release_status:"early_access"});
+  expect(compareMetadata(game,{...ongoing,release_dates:[later,early]},now).outcome).toBe("current");
+  expect(compareMetadata(tagged,source,now).patch).toEqual({release_status:"released",release_date:"2026-11-12"});
+});
+
+it.each([{game_status:null},{game_status:{status:"Not Early Access"}},{platforms:[null]},
+  {release_dates:[early,full]},{release_dates:[{...early,date:early.date-86400}]}])(
+  "leaves contradictory or malformed lifecycle evidence unresolved %o", override => {
+    expect(compareMetadata(tagged,{...ongoing,...override},now).outcome).toBe("review");
+  });
+
+it("restores historical hardware without inferring modern ports or overwriting existing platforms", () => {
+  const evidence = {...ongoing, platforms:[{name:"Nintendo 64"},{name:"PlayStation 2"},{name:"Nintendo 64"},{name:"Unknown"}]};
+  expect(compareMetadata({...game,platforms:[]},evidence,now).patch).toEqual({platforms:["Nintendo 64","PlayStation 2"]});
+  expect(compareMetadata(game,evidence,now).patch).toBeUndefined();
+});
