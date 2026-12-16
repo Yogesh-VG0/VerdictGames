@@ -1,6 +1,7 @@
+import { movedReleases } from '../utils/store-release-history.mjs';
 import { createHomepageSlots } from '@/lib/services/homepage-slots';
 import { withdrawnCatalogueFallback } from '@/lib/catalogue-withdrawal-fallback';
-import { getFreshPlayerSignals, hasBrowseTrendingSignal, isPremiumTrendingCandidate } from '@/lib/utils/trending';
+import { PLAYER_ACTIVITY_FRESH_MS, getFreshPlayerSignals, hasBrowseTrendingSignal, isPremiumTrendingCandidate } from '@/lib/utils/trending';
 import { homepageReleaseWindow, selectHomepageNewReleases } from '@/lib/services/homepage-releases';
 import { matchReviewedCatalogueRelease, matchReviewedPendingCatalogueRelease } from './reviewed-catalogue-releases';
 /**
@@ -661,11 +662,21 @@ export async function fetchHomepageTrendingCandidates(establishedIds?: readonly 
     .not("steam_app_id", "is", null)
     .gte("players_updated_at", oldestObservation).lte("players_updated_at", latestObservation)
     .gte("current_players", 100)
-    .or("momentum.gte.0.0391,current_players.gte." + PLAYER_POPULARITY_MINIMUM)
+    .gte("momentum", 0.0391)
     .order("players_updated_at", { ascending: false, nullsFirst: false })
     .order("current_players", { ascending: false, nullsFirst: false })
-    .order("id").limit(100));
+    .order("id").limit(50));
   if (activity.error) throw activity.error;
+  // Reserve half the shared pool for high concurrency regardless of growth.
+  // A later sampling run cannot crowd out a busier, still fresh observation.
+  const popular = await measureHomepagePhase('database', () => base()
+    .not("steam_app_id", "is", null)
+    .gte("players_updated_at", new Date(now - PLAYER_ACTIVITY_FRESH_MS).toISOString())
+    .lte("players_updated_at", latestObservation)
+    .gte("current_players", PLAYER_POPULARITY_MINIMUM)
+    .order("current_players", { ascending: false, nullsFirst: false })
+    .order("id").limit(50));
+  if (popular.error) throw popular.error;
 
   const ids = establishedIds ?? await measureHomepagePhase('database', () => readEstablishedTrendingIds(today));
   let established: GameRow[] = [];
@@ -681,7 +692,7 @@ export async function fetchHomepageTrendingCandidates(establishedIds?: readonly 
     .eq("is_trending_manual", true).order("id").limit(20));
   if (editorial.error) throw editorial.error;
 
-  return [...(activity.data ?? []), ...established, ...(editorial.data ?? [])] as unknown as GameRow[];
+  return [...(activity.data ?? []), ...(popular.data ?? []), ...established, ...(editorial.data ?? [])] as unknown as GameRow[];
 }
 /* ═══════════════════════════════════════════════════
    New Releases — CONTRACT
@@ -840,7 +851,7 @@ export async function fetchNewReleases(limit = 20): Promise<Game[]> {
   const now = Date.now();
   const { today, cutoff, reviewed } = homepageReleaseWindow(now);
   const earliestStoredDate = reviewed.reduce((earliest, game) =>
-    game.catalogueDate && game.catalogueDate < earliest ? game.catalogueDate : earliest, cutoff);
+    game.catalogueDate && game.catalogueDate.slice(0,4) === game.date.slice(0,4) && game.catalogueDate < earliest ? game.catalogueDate : earliest, cutoff);
   const eligible = ['release_status.in.(released,"full release",full_release,full-release)'];
   if (reviewed.length) eligible.push(`slug.in.(${reviewed.map(game => game.slug).join(',')})`);
 
@@ -859,7 +870,13 @@ export async function fetchNewReleases(limit = 20): Promise<Game[]> {
 
   if (error) throw error;
 
-  return selectHomepageNewReleases(data ?? [], now).map(mapGameRow).filter(game => game.verdictLabel !== 'COMING SOON').slice(0, limit);
+  // Old Early Access dates fall below the ordered query limit, even with a wider cutoff.
+  const moved = movedReleases.filter(r => r.full && r.full >= cutoff && r.full <= today).map(r => r.id);
+  const extra = moved.length ? await supabase.from('games').select(GAME_CARD_COLUMNS_WITH_DESC + ",igdb_id,rawg_id")
+    .in('id', moved).limit(moved.length) : null;
+  if (extra?.error) throw extra.error;
+  const combined = new Map([...(data ?? []), ...((extra?.data ?? []) as unknown as GameRow[])].map(row => [row.id,row]));
+  return selectHomepageNewReleases([...combined.values()], now).map(mapGameRow).filter(game => game.verdictLabel !== 'COMING SOON').slice(0, limit);
 }
 
 /* ═══════════════════════════════════════════════════
@@ -1372,7 +1389,7 @@ async function readCurrentHomepageHero() {
 }
 const readEstablishedTrendingIds = cacheHomepageRail('homepage-established-trending-ids-v2', 'refresh_trending',
   fetchEstablishedTrendingIds, 4 * 60 * 60);
-const cachedTrendingRows = cacheHomepageRail('homepage-trending-v5', 'refresh_trending',
+const cachedTrendingRows = cacheHomepageRail('homepage-trending-v6', 'refresh_trending',
   (ids: readonly string[]) => fetchHomepageTrendingCandidates(ids));
 const cachedTrending = async () => {
   // Keep the four-hour ID cache outside the five-minute data-cache callback.
@@ -1427,7 +1444,7 @@ const getCachedHomepageMostAnticipated = unstable_cache(
     const { loadExplore } = await import('@/lib/services/explore');
     // Keep a short reserve from the same loaded snapshot for windows that
     // expire between cache refreshes. No additional provider request.
-    const data = await loadExplore('best-of-year', 1, HOMEPAGE_MOST_ANTICIPATED_TARGET + 5, undefined, undefined, 'default', '', undefined, { snapshotOnly: true });
+    const data = await loadExplore('best-of-year', 1, HOMEPAGE_MOST_ANTICIPATED_TARGET + 5, undefined, undefined, 'want-to-play', '', undefined, { snapshotOnly: true });
     signal?.throwIfAborted();
     if (data.source !== 'rawg' || data.degraded || !isValidAnticipationSnapshot(data.fetchedAt)) {
       throw new Error('Discovery snapshot temporarily unavailable');
@@ -1447,7 +1464,7 @@ const getCachedHomepageMostAnticipated = unstable_cache(
       });
     return { data: items, fetchedAt: data.fetchedAt };
   }),
-  ["homepage-most-anticipated-v14"],
+  ["homepage-most-anticipated-v15"],
   { revalidate: 300 }
 );
 

@@ -116,7 +116,7 @@ export default function MediaCarousel({
         aria-labelledby={showNavigation ? `${carouselId}-tab-${activeIndex}` : undefined}
         aria-label={showNavigation ? undefined : `Screenshot ${activeIndex + 1} of ${slides.length}`}
       >
-        <AnimatePresence mode="wait">
+        <AnimatePresence mode="wait" initial={false}>
           <motion.div
             key={activeIndex}
             initial={reducedMotion ? false : { opacity: 0 }}

@@ -35,7 +35,7 @@ import { fullCatalogueStageSchema, installFullCatalogueStage, planFullCatalogueS
   readFullCatalogueStage } from "./stage-full-catalogue.mjs";
 import { archiveServingSuspension, matchesServingSuspension, readServingCutoverState, reserveServingCutover,
   servingCutoverBinding, suspendServingCertificate, switchServingCutover, verifyServingCutoverReceipt } from "./serving-catalogue-cutover.mjs";
-import { installServingCatalogueStage, maxServingBatchesPerSlot, prepareServingCatalogue,
+import { installServingCatalogueStage, maxServingBatchesPerSlot, prepareServingCatalogue, validateServingChartDay,
   readServingCatalogueCompletion, runServingCatalogueStaging, sealServingCatalogueCompletion,
   servingCompletionReadLimit, servingPassReadLimit } from "./prepare-serving-catalogue.mjs";
 import { installWithdrawalVisibility } from "./install-withdrawal-visibility.mjs";
@@ -189,6 +189,10 @@ async function run(env, allowPreparation = true, readBudget, admissionSample) {
       assert.equal(input.discoveryFacets, true, 'Discovery facets require explicit activation in a new serving plan');
       fields.push('discoveryFacets');
     }
+    if (Object.hasOwn(input, 'chartDay')) {
+      validateServingChartDay(input.chartDay, input.discoveryFacets === true);
+      fields.push('chartDay');
+    }
     assert.deepEqual(Object.keys(input).sort(), fields.sort());
     assert.ok([input.plan, input.stage].every(value => /^[a-f0-9]{64}$/.test(value ?? '')));
     if (automatic) {
@@ -250,7 +254,7 @@ async function run(env, allowPreparation = true, readBudget, admissionSample) {
     const d1Receipt = { before: receipt.before, projectionDigest: receipt.projectionSha256,
       visibleIdentitySha256: receipt.visibleIdentitySha256 };
     const plan = prepareServingCatalogue(planFullCatalogueStage({ source, projection, d1Receipt }), input.stage,
-      input.discoveryFacets ? new Map() : undefined);
+      input.discoveryFacets ? new Map() : undefined, input.chartDay);
     assert.equal(plan.servingPlanSha256, input.plan, 'Hosted serving plan differs from the exact dispatch approval');
     if (mode === 'verify-serving-plan') return { outcome: 'serving-plan-verified', plan: input.plan,
       batches: plan.batches.length, counts: plan.counts,
@@ -841,12 +845,16 @@ async function run(env, allowPreparation = true, readBudget, admissionSample) {
       },
       async verifyGeneration(_candidate, proofs, { beforeClaim = false } = {}) {
         const now = Date.now();
-        assert.ok(Object.values(proofs).every(item => item.checkedAt <= now && now - item.checkedAt <= sourceMaxMs) &&
-          proofs.ledger.epoch === successor.epoch && (matchesPublicationPredecessor(proofs.ledger, candidate) ||
-            serving && !beforeClaim && matchesServingSuspension(proofs.ledger, candidate)) &&
-          proofs.source.projectionSha256 === successor.projectionSha256 && proofs.staged.workerVersion === successor.workerVersion &&
-          proofs.ingress.routingVersion === successor.routingVersion && proofs.ingress.withdrawalPathsPassed === true,
-        "Generation source, route or visibility evidence is stale or mismatched");
+        assert.ok(Object.values(proofs).every(item => item.checkedAt <= now && now - item.checkedAt <= sourceMaxMs),
+          "Generation preflight evidence is stale or future-dated");
+        assert.ok(proofs.ledger.epoch === successor.epoch, "Generation visibility epoch changed");
+        assert.ok(matchesPublicationPredecessor(proofs.ledger, candidate) ||
+          serving && !beforeClaim && matchesServingSuspension(proofs.ledger, candidate),
+          "Generation predecessor or suspension does not match");
+        assert.ok(proofs.source.projectionSha256 === successor.projectionSha256, "Generation source projection changed");
+        assert.ok(proofs.staged.workerVersion === successor.workerVersion, "Staged Worker version changed");
+        assert.ok(proofs.ingress.routingVersion === successor.routingVersion, "Generation routing version changed");
+        assert.ok(proofs.ingress.withdrawalPathsPassed === true, "Generation withdrawal probes failed");
         const { manifest } = candidate.plan;
         const state = await ledger.publicationState();
         assert.ok(state.epoch === successor.epoch && state.pending === 0, "Live D1 visibility changed");

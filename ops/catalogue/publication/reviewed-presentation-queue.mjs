@@ -1,6 +1,9 @@
 import assert from 'node:assert/strict';
 
+import { storeReleases } from '../../../src/lib/utils/store-release-history.mjs';
+
 const approved = Object.freeze({
+  ...Object.fromEntries(storeReleases.filter(item => item.full && item.previous).map(item => [item.slug, item.id])),
   'ghost-of-tsushima': '360a5deb-c2e9-4ba6-8c61-b3c47218109c',
   'halo-combat-evolved': '9833238d-5092-42be-b532-cba720f503af',
   'marvels-spider-man': '2381ae6d-6751-47d3-b7fe-baa7b4f11af5',

@@ -1,3 +1,4 @@
+import { protectIgdbMilestones } from '../../src/lib/external/catalogue-observation.mjs';
 import { igdbEssentialRecord } from '../../src/lib/external/igdb-record.mjs';
 import { preferExistingCover, reviewedHeroArtwork, selectLandscapeArtwork } from '../../src/lib/utils/artwork-policy.mjs';
 import { runCatalogueWrite } from './guarded-catalogue-write.mjs';
@@ -50,19 +51,17 @@ export async function upsertIgdbEssential(sql,game,{allowCreate=false}={}) {
       const existing=matches[0];
       if(existing.igdb_id&&existing.igdb_id!==record.igdb_id) throw new Error('Conflicting IGDB identity; existing mapping preserved');
       const cover=preferExistingCover(existing.cover_image,record.cover_image)?existing.cover_image:record.cover_image||existing.cover_image;
-      const explicitCurrentStatus=Boolean(game.game_status?.status);
-      const preserveStatus=!explicitCurrentStatus && (['released','cancelled','delisted'].includes(existing.release_status)
-        || existing.release_status==='early_access'&&record.release_status!=='released');
-      const preserveFullReleaseDate=existing.release_status==='released'&&!explicitCurrentStatus&&record.release_status!=='released';
-      const update={igdb_id:record.igdb_id,igdb_url:record.igdb_url,igdb_summary:record.igdb_summary,
+      if(existing.steam_app_id && record.steam_app_id && existing.steam_app_id!==record.steam_app_id)
+        return {created:0,updated:0,skipped:1};
+      const lifecycle=protectIgdbMilestones(existing,record,game);
+      const update={igdb_id:record.igdb_id,igdb_url:record.igdb_url,igdb_summary:record.igdb_summary||existing.igdb_summary,
         igdb_rating:record.igdb_rating??existing.igdb_rating,
         steam_app_id:existing.steam_app_id||record.steam_app_id,steam_url:existing.steam_url||record.steam_url,
         platforms:[...new Set([...(existing.platforms||[]),...record.platforms])],
         genres:existing.genres?.length?existing.genres:record.genres,
         developer:existing.developer||record.developer,publisher:existing.publisher||record.publisher,
         description:!existing.description||existing.description===existing.igdb_summary?record.description||existing.description:existing.description,
-        release_date:preserveFullReleaseDate?existing.release_date:record.release_date||existing.release_date,
-        release_status:preserveStatus?existing.release_status:record.release_status||existing.release_status,
+        ...lifecycle,
         cover_image:cover,media_source:cover===existing.cover_image?existing.media_source:record.media_source,
         header_image:selectLandscapeArtwork({
           igdb:game, cover:existing.cover_image, existing:existing.header_image, steamAppId:existing.steam_app_id,
@@ -77,7 +76,7 @@ export async function upsertIgdbEssential(sql,game,{allowCreate=false}={}) {
     } else {
       if(!allowCreate||record.release_status!=='upcoming'||!record.cover_image||record.description.length<20
         ||!record.platforms.length||!record.genres.length) return {created:0,updated:0,skipped:1};
-      const inserted=await tx`INSERT INTO public.games ${tx({...record,rawg_id:null,score:0,verdict_score:0,confidence:0,
+      const inserted=await tx`INSERT INTO public.games ${tx({...record,rawg_id:null,monetization:"Unknown",is_free:null,score:0,verdict_score:0,confidence:0,
         review_count:0,verdict_label:'COMING SOON',is_provisional:true,pros:[],cons:[],featured:false,trending:false,score_source:'pending'})}
         ON CONFLICT(slug) DO NOTHING RETURNING id`;
       if(!inserted.length) return {created:0,updated:0,skipped:1};

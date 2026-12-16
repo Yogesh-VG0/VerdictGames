@@ -80,7 +80,7 @@ export default function ListsPage({ initialData }: { initialData?: ListSummaries
               aria-pressed={tab === t.id}
               className={`px-4 py-2 rounded-xl text-sm font-medium transition-all ${
                 tab === t.id
-                  ? "bg-accent text-white shadow-lg shadow-accent/20"
+                  ? "bg-accent text-accent-foreground shadow-lg shadow-accent/20"
                   : "bg-surface border border-border text-secondary hover:text-foreground"
               }`}
             >
@@ -170,22 +170,18 @@ export default function ListsPage({ initialData }: { initialData?: ListSummaries
                   <h3 className="text-sm font-semibold text-foreground group-hover:text-accent transition-colors line-clamp-1">
                     {list.title}
                   </h3>
-                  <p className="text-xs text-secondary line-clamp-2">
-                    {list.description}
-                  </p>
-                  <div className="flex gap-1">
-                    <div className="flex items-center gap-2 text-[10px] text-tertiary">
-                      <span>by {list.curatedBy}</span>
-                      <span>·</span>
-                      <div className="flex gap-1">
-                        {list.tags.slice(0, 2).map((tag) => (
-                          <span key={tag} className="uppercase tracking-wider">
-                            {tag}
-                          </span>
-                        ))}
-                      </div>
+                  {list.description?.trim() && (
+                    <p className="text-xs text-secondary line-clamp-2">{list.description}</p>
+                  )}
+                  {(list.curatedBy?.trim() || list.tags.length > 0) && (
+                    <div className="flex flex-wrap items-center gap-2 text-xs text-tertiary">
+                      {list.curatedBy?.trim() && <span className="min-w-0 break-words">by {list.curatedBy}</span>}
+                      {list.curatedBy?.trim() && list.tags.length > 0 && <span aria-hidden="true">?</span>}
+                      {list.tags.slice(0, 2).map((tag) => (
+                        <span key={tag} className="min-w-0 break-words uppercase tracking-wider">{tag}</span>
+                      ))}
                     </div>
-                  </div>
+                  )}
                 </div>
               </Link>
             </motion.div>
@@ -194,20 +190,26 @@ export default function ListsPage({ initialData }: { initialData?: ListSummaries
       ) : (
         <div className="text-center py-16 space-y-4 rounded-2xl border border-border bg-surface">
           <ListPlus className="w-10 h-10 text-accent mx-auto" />
-          <p className="text-foreground font-semibold text-lg">No Lists Yet</p>
+          <p role="status" className="text-foreground font-semibold text-lg">
+            {tab === 'mine' ? 'You have no lists yet' : collectionType === 'community' ? 'No public community lists yet'
+              : collectionType === 'editorial' ? 'No editorial picks yet' : 'No public lists yet'}
+          </p>
           <p className="text-sm text-secondary max-w-md mx-auto">
-            Editorial collections will appear here once curated. Explore games by genre or platform in the meantime.
+            {tab === 'mine' ? 'Your public and private lists will appear here.'
+              : collectionType === 'community' ? 'Lists shared publicly by players will appear here.'
+              : collectionType === 'editorial' ? 'Collections selected by our editors will appear here.'
+              : 'Explore games by genre or platform while you wait for new collections.'}
           </p>
           <div className="flex flex-col sm:flex-row justify-center gap-3 pt-2">
             <Link href="/search?sort=top-rated" className="px-4 py-2 text-sm font-medium text-accent border border-accent/30 rounded-xl hover:bg-accent/10 transition-colors">
               Browse Top Rated
             </Link>
-            <Link href="/search?sort=trending" className="px-4 py-2 text-sm font-medium text-white bg-accent rounded-xl hover:bg-accent-hover transition-colors">
+            <Link href="/search?sort=trending" className="px-4 py-2 text-sm font-medium text-accent-foreground bg-accent rounded-xl hover:bg-accent-hover transition-colors">
               Explore Trending
             </Link>
           </div>
           {/* Admin-only seed button */}
-          {user?.role === "admin" && (
+          {user?.role === "admin" && tab === 'all' && collectionType !== 'community' && (
             <div className="pt-4 border-t border-border mt-4 mx-auto max-w-xs">
               <button
                 onClick={() => {

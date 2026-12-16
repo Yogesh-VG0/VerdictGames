@@ -88,17 +88,52 @@ try {
     } else await route.continue();
   });
   for (const [index, identity] of users.entries()) {
+    // Simulate immediate focus by an autofill client before the first frame.
+    // Exercise focus with harmless text before supplying either fixture field.
+    if (index === 0) await page.evaluate(() => {
+      const observer = new MutationObserver(() => {
+        const password = document.querySelector('[role="dialog"] input[type="password"]');
+        if (!password) return;
+        observer.disconnect();
+        password.focus();
+      });
+      observer.observe(document.body, { childList: true, subtree: true });
+    });
     await page.getByRole('button', { name: 'Sign In to Get Started' }).click();
     const dialog = page.getByRole('dialog');
-    await dialog.getByLabel('Email', { exact: true }).fill(identity.email);
-    await dialog.getByLabel('Password', { exact: true }).fill(identity.password);
-    await dialog.locator('button[type="submit"]').click();
-    try { await page.locator('#desktop-profile-button').waitFor(); }
+    const emailInput = dialog.getByLabel('Email', { exact: true });
+    const passwordInput = dialog.getByLabel('Password', { exact: true });
+    await passwordInput.waitFor();
+    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+    if (index === 0) {
+      assert.ok(await passwordInput.evaluate(el => el === document.activeElement), 'Dialog stole password focus');
+      await page.keyboard.insertText('focus-probe');
+      assert.equal(await passwordInput.inputValue(), 'focus-probe');
+      assert.equal(await emailInput.inputValue(), '');
+    } else {
+      assert.ok(await emailInput.evaluate(el => el === document.activeElement), 'Login should focus email by default');
+    }
+    await emailInput.fill(identity.email);
+    await passwordInput.fill(identity.password);
+    const form = dialog.locator('form');
+    assert.ok(await form.evaluate((element, expected) =>
+      element.checkValidity() && element.querySelector('input[type="email"]')?.value === expected.email &&
+      element.querySelector('input[type="password"]')?.value === expected.password,
+      { email: identity.email, password: identity.password }), 'Login form did not retain the fixture fields');
+    await form.evaluate(element => element.addEventListener('submit', () => { element.dataset.sent = 'true'; }, { once: true }));
+    try {
+      await Promise.all([
+        page.waitForResponse(response => response.request().method() === "POST" && new URL(response.url()).pathname === "/auth/v1/token"),
+        page.waitForRequest(request => request.method() === 'POST' && new URL(request.url()).pathname === '/auth/v1/token'),
+        dialog.locator('button[type="submit"]').click(),
+      ]);
+      await page.locator('#desktop-profile-button').waitFor();
+    }
     catch (error) {
       const alerts = (await page.getByRole('alert').allTextContents()).map(text => text
         .replace(/[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/gi, '[fixture email]')
         .replace(/eyJ[A-Za-z0-9_.-]+/g, '[redacted token]').slice(0, 300));
-      console.error('Browser sign-in diagnostics:', JSON.stringify({ alerts, authEvents: authEvents.slice(-12), consoleClasses,
+      console.error('Browser sign-in diagnostics:', JSON.stringify({ alerts, submitted: await form.evaluateAll(forms => forms[0]?.dataset.sent === 'true'), authEvents: authEvents.slice(-12), consoleClasses,
         cookieNames: (await context.cookies()).map(cookie => cookie.name) }));
       await page.screenshot({ path: `${output}/local-auth-failure.png` });
       throw error;
@@ -161,7 +196,21 @@ try {
     }
     await page.locator('#desktop-profile-button').click();
     await page.getByRole('button', { name: 'Sign Out', exact: true }).click();
-    await page.getByRole('dialog', { name: 'Sign Out?' }).getByRole('button', { name: 'Sign Out', exact: true }).click();
+    const confirmation = page.getByRole('dialog', { name: 'Sign Out?' });
+    const confirmLogout = confirmation.getByRole('button', { name: 'Sign Out', exact: true });
+    if (index === 0) {
+      const logoutEndpoint = url => url.pathname === '/auth/v1/logout';
+      const rejectLogout = route => route.fulfill({ status: 429, json: { message: 'Simulated local logout rejection' } });
+      await page.route(logoutEndpoint, rejectLogout);
+      await confirmLogout.click();
+      await confirmation.getByRole('alert').waitFor();
+      assert.match(await confirmation.getByRole('alert').innerText(), /session may still be active/i);
+      assert.equal(await page.getByRole('button', { name: 'Sign In to Get Started' }).count(), 0);
+      assert.ok(await page.locator('#desktop-profile-button').isVisible());
+      await page.unroute(logoutEndpoint, rejectLogout);
+    }
+    await confirmLogout.click();
+    await confirmation.waitFor({ state: 'detached' });
     await page.getByRole('button', { name: 'Sign In to Get Started' }).waitFor();
     assert.equal(await page.getByText(identity.title, { exact: true }).count(), 0, 'Private library must disappear on logout');
     assert.equal(await page.getByRole('button', { name: 'Export shown games' }).count(), 0);

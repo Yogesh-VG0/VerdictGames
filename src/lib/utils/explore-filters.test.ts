@@ -10,6 +10,12 @@ const cases: RawgListType[] = ['best-of-year', 'popular-in-year', 'all-time', 'r
 const read = (params: Record<string, string>, year = 2026) => parseExploreFilters(key => params[key] ?? null, year);
 
 describe('Explore public filters', () => {
+  it('bounds page density and separates server and client result keys', () => {
+    expect(read({pageSize:'40'}).pageSize).toBe(40);
+    for (const value of ['0','1000','-1','40.9','40e0']) expect(read({pageSize:value}).pageSize).toBe(20);
+    expect(exploreFilterKey(read({pageSize:'40'}))).not.toBe(exploreFilterKey(read({})));
+    expect(read({type:'recent',sort:'want-to-play'}).sort).toBe('default');
+  });
   it('keeps the SQL validator aligned with the exact public platforms', () => {
     const migration = readFileSync('supabase/migrations/20261208215500_bound_explore_catalogue_sorts.sql', 'utf8');
     const allowed = migration.match(/p_platform NOT IN \(([^)]+)\)/)?.[1];

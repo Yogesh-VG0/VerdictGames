@@ -12,6 +12,10 @@ describe('published sitemap eligibility', () => {
     expect(sitemapRowPaths('games', { ...game, has_art: false })).toEqual(['/game/valid-game']);
   });
 
+  it('omits reviewed desktop software and its derived developer link', () => {
+    expect(sitemapRowPaths('games', { ...game, title: 'Wallpaper Engine', slug: 'wallpaper-engine' })).toEqual([]);
+  });
+
   it('excludes known aliases, unsafe descriptions and unsafe tags', () => {
     expect(sitemapRowPaths('games', { ...game, slug: 'black-myth-wu-kong' })).toEqual([]);
     expect(sitemapRowPaths('games', { ...game, unsafe_description: true })).toEqual([]);

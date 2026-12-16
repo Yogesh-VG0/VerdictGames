@@ -25,15 +25,39 @@ function titleSimilarity(query: string, title: string): number {
 }
 
 export function rankCatalogueMatches<T extends Candidate>(rows: T[], query: string, now = Date.now()): T[] {
-  const scored = dedupePublicCanonicalRows(rows, { query, observedNow: now }).map(row => {
-    const similarity = titleSimilarity(query, row.title);
-    const quality = Math.min(1, confidenceWeightedScore(row) / 100);
-    const volume = Math.min(1, Math.log10((row.review_count ?? 0) + 1) / 6);
-    const ageDays = row.release_date ? (now - Date.parse(row.release_date)) / 86400000 : Infinity;
-    const recency = ageDays < 365 ? 1 : ageDays < 730 ? 0.8 : ageDays < 1825 ? 0.6 : 0.3;
-    const readiness = row.cover_image && row.title ? 0.05 : 0;
-    return { row, relevance: similarity * 0.5 + quality * 0.25 + volume * 0.15 + recency * 0.1 + readiness };
-  });
+  return rankCanonicalMatches(dedupePublicCanonicalRows(rows, { query, observedNow: now }), query, now);
+}
+
+export function catalogueRankingTerms(row: Candidate, now: number) {
+  const quality = Math.min(1, confidenceWeightedScore(row) / 100);
+  const volume = Math.min(1, Math.log10((row.review_count ?? 0) + 1) / 6);
+  const ageDays = row.release_date ? (now - Date.parse(row.release_date)) / 86400000 : Infinity;
+  const recency = ageDays < 365 ? 1 : ageDays < 730 ? 0.8 : ageDays < 1825 ? 0.6 : 0.3;
+  const readiness = row.cover_image && row.title ? 0.05 : 0;
+  return [quality * 0.25, volume * 0.15, recency * 0.1, readiness] as const;
+}
+
+type Terms = ReturnType<typeof catalogueRankingTerms>;
+
+function relevance(query: string, title: string, [quality, volume, recency, readiness]: Terms) {
+  return titleSimilarity(query, title) * 0.5 + quality + volume + recency + readiness;
+}
+
+// Prepared from the same clock and canonical grouping as the public catalogue.
+// The ordinal preserves the ID tie-break without initializing a collator per isolate.
+export function rankPreparedMatches(
+  rows: { index: number; title: string; terms: Terms; ordinal: number }[],
+  query: string,
+) {
+  return rows.map(row => ({ ...row, relevance: relevance(query, row.title, row.terms) }))
+    .sort((a, b) => b.relevance - a.relevance || a.ordinal - b.ordinal);
+}
+
+function rankCanonicalMatches<T extends Candidate>(rows: T[], query: string, now: number): T[] {
+  const scored = rows.map(row => ({
+    row,
+    relevance: relevance(query, row.title, catalogueRankingTerms(row, now)),
+  }));
   scored.sort((left, right) => right.relevance - left.relevance || left.row.id.localeCompare(right.row.id));
   return scored.map(entry => entry.row);
 }

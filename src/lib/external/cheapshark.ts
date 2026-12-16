@@ -17,7 +17,7 @@ async function trackedFetch(endpoint: string, url: string, init?: RequestInit): 
   try {
     const headers = new Headers(init?.headers);
     headers.set('User-Agent', 'VerdictGames/1.0 (https://verdict.games; contact@verdict.games)');
-    const res = await fetch(url, { ...init, headers });
+    const res = await fetch(url, { ...init, headers, redirect: "error", signal: AbortSignal.timeout(4000) });
     recordProviderUsage("cheapshark", endpoint, res.ok, Date.now() - start);
     return res;
   } catch (err) {
@@ -146,13 +146,12 @@ export async function getCheapSharkGame(
       next: { revalidate: 1800 },
     });
 
-    if (!res.ok) return null;
+    if (!res.ok) throw new Error('Price provider unavailable');
 
     const data: CheapSharkGameInfo = await res.json();
     return data;
-  } catch (err) {
-    console.error(`[CheapShark] Game fetch failed for ID ${gameId}:`, err);
-    return null;
+  } catch {
+    throw new Error('Price lookup unavailable');
   }
 }
 
@@ -185,98 +184,13 @@ export async function getCheapSharkDeals(options?: {
       next: { revalidate: 1800 },
     });
 
-    if (!res.ok) return [];
+    if (!res.ok) throw new Error('Price provider unavailable');
 
     const data: CheapSharkDeal[] = await res.json();
     return data ?? [];
-  } catch (err) {
-    console.error("[CheapShark] Deals fetch failed:", err);
-    return [];
+  } catch {
+    throw new Error('Price lookup unavailable');
   }
-}
-
-/**
- * Find the best CheapShark match for a game and extract deal data.
- * Used during ingestion to enrich games with pricing info.
- */
-export async function findCheapSharkDeal(
-  title: string,
-  steamAppId?: number | null
-): Promise<{
-  cheapsharkId: string | null;
-  priceCurrent: number | null;   // cents
-  priceLowest: number | null;    // cents
-  priceDealUrl: string | null;
-  isFree: boolean;
-} | null> {
-  try {
-    // If we have a Steam App ID, try to find deals directly
-    if (steamAppId) {
-      const deals = await getCheapSharkDeals({ steamAppId });
-      if (deals.length > 0) {
-        const bestDeal = deals[0];
-        const gameResults = await searchCheapShark(title, 1);
-        const cheapsharkId = gameResults[0]?.gameID ?? bestDeal.gameID;
-
-        // Fetch cheapest-ever price
-        let priceLowest: number | null = null;
-        if (cheapsharkId) {
-          const gameInfo = await getCheapSharkGame(cheapsharkId);
-          if (gameInfo?.cheapestPriceEver) {
-            priceLowest = dollarsToCents(gameInfo.cheapestPriceEver.price);
-          }
-        }
-
-        return {
-          cheapsharkId,
-          priceCurrent: dollarsToCents(bestDeal.salePrice),
-          priceLowest,
-          priceDealUrl: `https://www.cheapshark.com/redirect?dealID=${bestDeal.dealID}`,
-          isFree: bestDeal.salePrice === "0.00",
-        };
-      }
-    }
-
-    // Fallback: search by title
-    const results = await searchCheapShark(title, 3);
-    if (!results.length) return null;
-
-    // Find best match — prefer one with matching Steam App ID
-    let best = results[0];
-    if (steamAppId) {
-      const steamMatch = results.find((r) => r.steamAppID === String(steamAppId));
-      if (steamMatch) best = steamMatch;
-    }
-
-    // Get full game info for cheapest-ever price
-    const gameInfo = await getCheapSharkGame(best.gameID);
-    const priceLowest = gameInfo?.cheapestPriceEver
-      ? dollarsToCents(gameInfo.cheapestPriceEver.price)
-      : null;
-
-    // Get current best deal
-    const currentPrice = dollarsToCents(best.cheapest);
-
-    return {
-      cheapsharkId: best.gameID,
-      priceCurrent: currentPrice,
-      priceLowest,
-      priceDealUrl: best.cheapestDealID
-        ? `https://www.cheapshark.com/redirect?dealID=${best.cheapestDealID}`
-        : null,
-      isFree: best.cheapest === "0.00",
-    };
-  } catch (err) {
-    console.error(`[CheapShark] findCheapSharkDeal failed for "${title}":`, err);
-    return null;
-  }
-}
-
-/* ───────── Helpers ───────── */
-
-/** Convert a dollar string like "14.99" to cents (1499). */
-function dollarsToCents(price: string): number {
-  return Math.round(parseFloat(price) * 100);
 }
 
 /** Get the store name for a CheapShark store ID. */
@@ -286,5 +200,5 @@ export function getStoreName(storeId: string): string {
 
 /** Build a CheapShark deal redirect URL. */
 export function cheapSharkDealUrl(dealId: string): string {
-  return `https://www.cheapshark.com/redirect?dealID=${dealId}`;
+  return `https://www.cheapshark.com/redirect?dealID=${encodeURIComponent(decodeURIComponent(dealId))}`;
 }

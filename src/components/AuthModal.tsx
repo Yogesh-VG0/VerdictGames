@@ -8,7 +8,7 @@
 
 "use client";
 
-import { Suspense, useState, useRef, useEffect, useCallback, useMemo } from "react";
+import { Suspense, useState, useRef, useEffect, useLayoutEffect, useCallback, useMemo } from "react";
 import { usePathname, useSearchParams, useRouter } from "next/navigation";
 import Link from 'next/link';
 import { motion, AnimatePresence, useReducedMotion } from "framer-motion";
@@ -165,23 +165,27 @@ function AuthModalContent({ isOpen, onClose, defaultTab = "login", message }: Au
   }, [defaultTab, isOpen]);
 
   // Focus trap + body scroll lock
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!isOpen) return;
     previousFocusRef.current = document.activeElement as HTMLElement;
+
+    // Set initial focus before paint. A later callback could move typing
+    // from the password field back to the visible email field.
+    const el = modalRef.current;
+    if (el && !el.contains(document.activeElement)) {
+      const firstInput = el.querySelector<HTMLElement>('input:not([disabled])') ?? el.querySelector<HTMLElement>('button:not([disabled])');
+      firstInput?.focus();
+    }
+  }, [isOpen]);
+
+  // Restore after React has committed the closing dialog. Layout cleanup
+  // runs before that commit and focus can be moved back into the exiting UI.
+  useEffect(() => {
+    if (!isOpen) return;
+    const overflow = document.body.style.overflow;
     document.body.style.overflow = "hidden";
-
-    // Focus on the next frame, independent of the motion preference/duration.
-    const timer = requestAnimationFrame(() => {
-      const el = modalRef.current;
-      if (el) {
-        const firstInput = el.querySelector<HTMLElement>('input:not([disabled])') ?? el.querySelector<HTMLElement>('button:not([disabled])');
-        firstInput?.focus();
-      }
-    });
-
     return () => {
-      cancelAnimationFrame(timer);
-      document.body.style.overflow = "";
+      document.body.style.overflow = overflow;
       previousFocusRef.current?.focus();
     };
   }, [isOpen]);
@@ -363,7 +367,7 @@ function AuthModalContent({ isOpen, onClose, defaultTab = "login", message }: Au
                   <ShieldCheck className="h-5 w-5" />
                 </div>
                 <div className="min-w-0">
-                  <p className="text-[11px] font-semibold uppercase tracking-[0.22em] text-accent/80">{eyebrow}</p>
+                  <p className="text-[11px] font-semibold uppercase tracking-[0.22em] text-accent">{eyebrow}</p>
                   <h2 id="auth-modal-title" className="mt-1 text-xl font-bold text-foreground sm:text-2xl">
                     {heading}
                   </h2>

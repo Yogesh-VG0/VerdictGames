@@ -1,14 +1,15 @@
 "use client";
 
-import { orderDeals, type DealsSortMode } from "@/lib/utils/deal-order";
+import { dealSortOptions, orderDeals, type DealsSortMode } from "@/lib/utils/deal-order";
 import { preferredScrollBehavior } from '@/lib/utils/motion';
-import { useState, useEffect, useCallback, useMemo, useRef } from "react";
+import { useState, useEffect, useCallback, useMemo, useRef, useSyncExternalStore } from "react";
 import Link from "next/link";
 import { useQuery } from "@tanstack/react-query";
 import { motion, AnimatePresence } from "framer-motion";
 import { Calendar, ChevronLeft, ChevronRight, Clock, ExternalLink, Flame, Gamepad2, Gift, RotateCcw, Search as SearchIcon, Sparkles, Tag, Trophy } from "lucide-react";
 import FilterChips from "@/components/ui/FilterChips";
 import GameGrid from "@/components/GameGrid";
+import GameCard from "@/components/GameCard";
 import GXDealCard from "@/components/GXDealCard";
 import SectionHeader from "@/components/SectionHeader";
 import SortDropdown from "@/components/ui/SortDropdown";
@@ -16,23 +17,21 @@ import { GameGridSkeleton } from "@/components/ui/Skeleton";
 import { OrientedCardImage } from "@/components/CatalogueCardArtwork";
 import { PLATFORM_FILTER_OPTIONS, platformFilterIcon } from "@/components/ui/PlatformIcon";
 import { searchGames, getGXDeals, getGXFreeToPlay, getGXTopGames } from "@/lib/api";
-import { ACTIVITY_MODES, BROWSE_QUERY_EVENT, buildSearchApiPath, buildSearchPagePath, DISCOVERY_MODES, discoveryScopeError,
+import type { ChartFilters } from "@/lib/types";
+import { chartFilters, chartFields } from "@/lib/utils/chart-filters.mjs";
+import { CHART_SORTS, chartFor, ACTIVITY_MODES, TOP_RATED_DESCRIPTION, BROWSE_QUERY_EVENT, buildSearchApiPath, buildSearchPagePath, DISCOVERY_MODES, discoveryScopeError,
   hasDiscoveryScope, MINIMUM_REVIEW_COUNTS, normalizeSearchGamesState, parseSearchPageState, SEARCH_GENRE_OPTIONS,
   SITE_SEARCH_EVENT, searchGamesStateToFilters, type ActivityMode, type SearchBrowseTab, type SearchPageState } from "@/lib/search";
 import type { Game, GXDeal, GXFreeGame, GXTopGame, MonetizationType, Platform, SortOption, PaginatedResponse } from "@/lib/types";
 import { cn } from "@/lib/utils";
 
 const latestFilterYear = new Date().getUTCFullYear() + 5;
+const chartLabels = { developer: 'Developer', publisher: 'Publisher', fromYear: 'From', toYear: 'Through', minScore: 'Minimum score' };
 const allYears = Array.from({length:latestFilterYear - 1970 + 1}, (_, index) => String(latestFilterYear - index));
 
 type FreeSubTab = "free" | "subscriptions";
 
-const DEALS_SORT_OPTIONS: { value: DealsSortMode; label: string }[] = [
-  { value: "discount", label: "Biggest Discount" },
-  { value: "price-low", label: "Lowest price by currency" },
-  { value: "price-high", label: "Highest price by currency" },
-  { value: "name", label: "A → Z" },
-];
+
 
 const GX_QUERY_STALE_TIME = 5 * 60 * 1000;
 const MONETIZATION_OPTIONS = ["All", "Free", "Paid"] as const;
@@ -79,8 +78,22 @@ function getSearchPageHeader(browseTab: SearchBrowseTab, freeSubTab: FreeSubTab,
     }
     case "top-rated":
       return {
-        title: "Top Rated Games",
-        subtitle: "Browse the highest-rated games across all platforms.",
+        title: "Verdict Picks",
+        subtitle: TOP_RATED_DESCRIPTION,
+        gradient: "linear-gradient(90deg, #facc15, #f97316, #22c55e)",
+        icon: <Trophy className="w-6 h-6 text-yellow-500" />,
+      };
+    case "highest-rated":
+    case "most-reviewed":
+    case "hidden-gems": {
+      const chart = chartFor(sort)!;
+      return { title: chart.label, subtitle: chart.description,
+        gradient: "linear-gradient(90deg, #facc15, #f97316, #22c55e)", icon: <Trophy className="w-6 h-6 text-yellow-500" /> };
+    }
+    case "catalogue-rank":
+      return {
+        title: "Catalogue Rank",
+        subtitle: "Games ordered by Verdict score within your selected filters.",
         gradient: "linear-gradient(90deg, #facc15, #f97316, #22c55e)",
         icon: <Trophy className="w-6 h-6 text-yellow-500" />,
       };
@@ -146,6 +159,15 @@ export default function SearchClientPage({
   );
 }
 
+function readListPreference() {
+  try { return sessionStorage.getItem('verdict.browse.layout') === 'list'; }
+  catch { return false; }
+}
+function subscribeToLayout(refresh: () => void) {
+  window.addEventListener('pageshow', refresh);
+  return () => window.removeEventListener('pageshow', refresh);
+}
+
 function SearchClientPageContent({
   initialState,
   initialGamesData,
@@ -155,10 +177,20 @@ function SearchClientPageContent({
 }: SearchClientPageProps) {
   const [browseTab, setBrowseTab] = useState<SearchBrowseTab>(initialState.browseTab);
   const [filtersOpen, setFiltersOpen] = useState(false);
+  const initialList = useSyncExternalStore(subscribeToLayout, readListPreference, () => false);
+  const [chosenList, setChosenList] = useState<boolean>();
+  const compact = chosenList ?? initialList;
+  function chooseLayout(list: boolean) {
+    setChosenList(list);
+    try {
+      sessionStorage.setItem('verdict.browse.layout', list ? 'list' : 'grid');
+    } catch { /* Keep the in-memory selection. */ }
+  }
   const [query, setQuery] = useState(initialState.games.query);
   const [debouncedQuery, setDebouncedQuery] = useState(initialState.games.query);
   const [platform, setPlatform] = useState<Platform | "All">(initialState.games.platform);
   const [genre, setGenre] = useState(initialState.games.genre);
+  const [advanced, setAdvanced] = useState<ChartFilters>(() => chartFilters(initialState.games));
   const [year, setYear] = useState(initialState.games.year);
   const [monetization, setMonetization] = useState<MonetizationType | "All">(initialState.games.monetization);
   const [sort, setSort] = useState<SortOption>(initialState.games.sort);
@@ -209,8 +241,8 @@ function SearchClientPageContent({
   }, [debouncedQuery, query, resetGamePage]);
 
   const normalizedGamesState = useMemo(
-    () => normalizeSearchGamesState({ query: debouncedQuery, platform, genre, year, monetization, sort, activity, page, minReviews, mode, after }),
-    [debouncedQuery, platform, genre, year, monetization, sort, activity, page, minReviews, mode, after]
+    () => normalizeSearchGamesState({ ...advanced, query: debouncedQuery, platform, genre, year, monetization, sort, activity, page, minReviews, mode, after }),
+    [advanced, debouncedQuery, platform, genre, year, monetization, sort, activity, page, minReviews, mode, after]
   );
   const discovery = hasDiscoveryScope(normalizedGamesState);
   const discoveryError = invalidLink ?? discoveryScopeError(normalizedGamesState);
@@ -236,7 +268,8 @@ function SearchClientPageContent({
     retry: false,
   });
 
-  const games = discoveryError || (discovery && isError) ? [] : data?.items ?? [];
+  const results = discoveryError || (discovery && isError) ? [] : data?.items ?? [];
+  const games = sort === 'trending' ? results : results.map(game => game.trendingReason ? { ...game, trendingReason: undefined } : game);
   const totalCount = data?.total ?? 0;
   const hasMore = data?.hasMore ?? false;
   const totalPages = Math.ceil(totalCount / (data?.pageSize ?? 25));
@@ -318,6 +351,8 @@ function SearchClientPageContent({
 
     return orderDeals(result, dealsSortMode);
   }, [dealsData, gxGenre, gxPlatform, gxStore, dealsSortMode]);
+  const listingSorts = dealSortOptions(filteredDeals);
+  const activeListingSort = listingSorts.find(option => option.value === dealsSortMode) ?? listingSorts[0];
 
   const filteredFreeGames = useMemo(() => {
     if (!freeData) return [];
@@ -380,6 +415,7 @@ function SearchClientPageContent({
       setDebouncedQuery(games.query);
       setPlatform(games.platform);
       setGenre(games.genre);
+      setAdvanced(chartFilters(games));
       setYear(games.year);
       setMonetization(games.monetization);
       setSort(games.sort);
@@ -422,18 +458,18 @@ function SearchClientPageContent({
     setDebouncedQuery('');
     setPlatform('All');
     setGenre('');
+    setAdvanced({});
     setYear('');
     setMonetization('All');
     setMinReviews(undefined);
     setMode(undefined);
-    if (sort === 'catalogue-rank') setSort('relevance');
+    if (sort === 'catalogue-rank' || chartFor(sort)) setSort('relevance');
     resetGamePage();
   };
-  const activeFilterCount = [platform !== 'All', monetization !== 'All', genre, year, minReviews, mode].filter(Boolean).length;
   const changeDiscoveryFilter = (key: 'reviews' | 'mode', value: string) => {
     const remaining = key === 'reviews' ? mode : minReviews;
     (key === 'reviews' ? setMinReviews : setMode)(value || undefined);
-    setSort(value || remaining ? 'catalogue-rank' : 'relevance');
+    if (!chartFor(sort)) setSort(value || remaining ? 'catalogue-rank' : 'relevance');
     resetGamePage();
   };
   const moveDiscoveryPage = (nextPage: number, cursor?: string) => {
@@ -441,6 +477,20 @@ function SearchClientPageContent({
     setAfter(cursor);
     window.scrollTo({ top: 0, behavior: preferredScrollBehavior() });
   };
+  const activeFilters = [
+    ...chartFields.map(key => ({
+      name: chartLabels[key],
+      value: advanced[key] && chartLabels[key] + ' ' + advanced[key],
+      clear: () => setAdvanced(chartFilters({ ...advanced, [key]: undefined })),
+    })),
+    { name: 'Platform', value: platform !== 'All' && (PLATFORM_FILTER_OPTIONS.find(item => item.value === platform)?.label ?? platform), clear: () => setPlatform('All') },
+    { name: 'Price', value: monetization !== 'All' && monetization, clear: () => setMonetization('All') },
+    { name: 'Genre', value: genre, clear: () => setGenre('') },
+    { name: 'Year', value: year, clear: () => setYear('') },
+    { name: 'Minimum reviews', value: minReviews && Number(minReviews).toLocaleString('en-US') + '+ reviews', clear: () => changeDiscoveryFilter('reviews', '') },
+    { name: 'Game mode', value: DISCOVERY_MODES.find(item => item.key === mode)?.label, clear: () => changeDiscoveryFilter('mode', '') },
+  ].filter(filter => filter.value);
+  const activeFilterCount = activeFilters.length;
   const previousDiscoveryPage = previousDiscoveryPages.get(searchApiPath);
   const nextCursor = discovery && !searchErrorMessage ? data?.nextCursor : undefined;
   const discoveryPagination = discovery && (page > 1 || nextCursor) && (
@@ -477,7 +527,7 @@ function SearchClientPageContent({
   }, []);
 
   return (
-    <div className="max-w-[1400px] mx-auto px-4 py-8 sm:py-10 space-y-8 overflow-x-hidden page-enter">
+    <div className="max-w-[1400px] mx-auto px-4 py-8 sm:py-10 space-y-6 overflow-x-clip page-enter">
       <motion.div
         initial={false}
         animate={{ opacity: 1, y: 0 }}
@@ -508,8 +558,9 @@ function SearchClientPageContent({
           <button
             key={key}
             onClick={() => setBrowseTab(key)}
+            aria-pressed={browseTab === key}
             className={cn(
-              "flex items-center gap-2 px-4 py-2.5 rounded-xl text-sm font-medium whitespace-nowrap transition-all border",
+              "flex items-center justify-center gap-2 px-2 min-[380px]:px-4 py-2.5 rounded-xl text-sm font-medium whitespace-nowrap transition-all border",
               browseTab === key
                 ? key === "deals"
                   ? "bg-pixel-green/15 text-pixel-green border-pixel-green/30 shadow-sm"
@@ -519,7 +570,7 @@ function SearchClientPageContent({
                 : "bg-surface border-border text-secondary hover:text-foreground hover:border-border-hover"
             )}
           >
-            <Icon className="w-4 h-4" />
+            <Icon aria-hidden="true" className="hidden min-[380px]:block w-4 h-4" />
             {label}
           </button>
         ))}
@@ -562,12 +613,60 @@ function SearchClientPageContent({
       )}
 
       {browseTab === "games" && (
-      <div>
+      <div className="discovery-layout">
+      <aside aria-label="Game filters" className="discovery-sidebar">
         <button type="button" aria-controls="search-filter-controls" aria-expanded={filtersOpen} onClick={() => setFiltersOpen(!filtersOpen)}
           className="md:hidden w-full text-left rounded-xl border border-border px-4 py-3 text-sm font-medium text-foreground">
           Filters and sorting{activeFilterCount ? ` (${activeFilterCount} active)` : ''}
         </button>
+        {activeFilterCount > 0 && (
+          <div role="group" aria-label="Active filters" className="my-3 flex flex-wrap items-center gap-2">
+            {activeFilters.map(filter => (
+              <button key={filter.name} type="button" aria-label={`Remove ${filter.name.toLowerCase()} filter, ${filter.value}`}
+                className="inline-flex min-h-10 items-center gap-2 rounded-full border border-control-border bg-surface-2 px-3 text-sm text-foreground focus-visible:outline-2 focus-visible:outline-accent"
+                onClick={event => {
+                  const target = event.currentTarget.nextElementSibling ?? event.currentTarget.previousElementSibling;
+                  filter.clear();
+                  resetGamePage();
+                  if (target instanceof HTMLButtonElement) target.focus();
+                  else document.getElementById('search-games-query')?.focus({preventScroll:true});
+                }}>
+                <span className="break-all">{filter.value}</span><span aria-hidden="true">×</span>
+              </button>
+            ))}
+          </div>
+        )}
         <div id="search-filter-controls" className={cn('space-y-4', filtersOpen ? 'block pt-4 md:pt-0' : 'hidden md:block')}>
+          <div className="space-y-2 ">
+            <label htmlFor="search-sort" className="block text-xs uppercase tracking-wider text-secondary font-medium">
+              Sort
+            </label>
+            <SortDropdown
+              id="search-sort"
+              name="sort"
+              options={[
+                { label: "Relevance", value: "relevance" as SortOption },
+                { label: "Newest Released", value: "newest" as SortOption },
+                { label: "Upcoming", value: "upcoming" as SortOption },
+                { label: "Recently Added", value: "recently-added" as SortOption },
+                { label: "Verdict Picks", value: "top-rated" as SortOption },
+                { label: "Player activity", value: "trending" as SortOption },
+                ...(process.env.NEXT_PUBLIC_VERDICT_CHARTS === '1' ? CHART_SORTS : CHART_SORTS.filter(chart => chart.value === sort)),
+                ...(minReviews || mode ? [{ label: 'Catalogue Rank', value: 'catalogue-rank' as const }] : []),
+              ]}
+              selected={sort}
+              onChange={(value) => {
+                if (!chartFor(value) && value !== 'catalogue-rank') {
+                  setMinReviews(undefined);
+                  setMode(undefined);
+                }
+                if (!chartFor(value)) setAdvanced({});
+                setSort(value);
+                if (value === 'trending' && sort !== 'trending') setActivity('popular');
+                resetGamePage();
+              }}
+            />
+          </div>
         <div className="space-y-2">
           <label className="text-[10px] uppercase tracking-wider text-tertiary font-medium block">
             Platform
@@ -604,7 +703,7 @@ function SearchClientPageContent({
           </div>
         </div>
 
-        <div className="flex flex-wrap items-end gap-4">
+        <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-1">
           <div className="space-y-2">
             <label htmlFor="search-genre-filter" className="block text-xs uppercase tracking-wider text-secondary font-medium">
               Genre
@@ -637,6 +736,7 @@ function SearchClientPageContent({
               name="year"
               value={year}
               onChange={(e) => {
+                if (e.target.value) setAdvanced(chartFilters({ ...advanced, fromYear: undefined, toYear: undefined }));
                 setYear(e.target.value);
                 resetGamePage();
               }}
@@ -673,47 +773,62 @@ function SearchClientPageContent({
             </select>
           </div>
 
-          <div className="space-y-2 sm:ml-auto">
-            <label htmlFor="search-sort" className="block text-xs uppercase tracking-wider text-secondary font-medium">
-              Sort
-            </label>
-            <SortDropdown
-              id="search-sort"
-              name="sort"
-              options={[
-                { label: "Relevance", value: "relevance" as SortOption },
-                { label: "Newest Released", value: "newest" as SortOption },
-                { label: "Upcoming", value: "upcoming" as SortOption },
-                { label: "Recently Added", value: "recently-added" as SortOption },
-                { label: "Top Rated", value: "top-rated" as SortOption },
-                { label: "Player activity", value: "trending" as SortOption },
-                ...(discovery ? [{ label: 'Catalogue Rank', value: 'catalogue-rank' as const }] : []),
-              ]}
-              selected={sort}
-              onChange={(value) => {
-                setSort(value);
-                if (value === 'trending' && sort !== 'trending') setActivity('popular');
-                resetGamePage();
-              }}
-            />
-          </div>
         </div>
-        {discovery && <p className="text-sm text-secondary">
+        {chartFor(sort) && process.env.NEXT_PUBLIC_VERDICT_CHARTS === '1' && (
+          <details className="rounded-xl border border-border px-4 py-3">
+            <summary className="cursor-pointer text-sm font-medium">Company, release range and score</summary>
+            <p id="chart-filter-help" className="my-3 text-sm text-secondary">
+              Use exact company names. Suggestions come from this page. A range includes both years and replaces the single year.
+            </p>
+            <form key={JSON.stringify(advanced)} aria-label="Chart filters" aria-describedby="chart-filter-help"
+              className="grid gap-3 sm:grid-cols-2 lg:grid-cols-1 items-end"
+              onSubmit={event => {
+                event.preventDefault();
+                const form = new FormData(event.currentTarget);
+                const next: ChartFilters = {};
+                for (const key of chartFields) {
+                  const value = String(form.get(key) ?? '').trim();
+                  if (value) next[key] = value;
+                }
+                if (next.fromYear || next.toYear) setYear('');
+                setAdvanced(next);
+                resetGamePage();
+              }}>
+              {chartFields.map(key => <div key={key} className="min-w-0 space-y-1">
+                <label className="block text-sm" htmlFor={'chart-' + key}>{chartLabels[key]}</label>
+                {key === 'developer' || key === 'publisher' ? <>
+                  <input className="vg-select w-full" id={'chart-' + key} name={key} list={key + '-names'}
+                    maxLength={120} defaultValue={advanced[key]} placeholder="Any company" />
+                  <datalist id={key + '-names'}>{[...new Set(games.map(game => game[key]).filter(Boolean))].sort()
+                    .map(name => <option key={name} value={name} />)}</datalist>
+                </> : key === 'minScore' ?
+                  <input className="vg-select w-full" id={'chart-' + key} name={key} defaultValue={advanced[key]}
+                    type="number" min="1" max="100" placeholder="Any score" /> :
+                  <select className="vg-select w-full" id={'chart-' + key} name={key} defaultValue={advanced[key] ?? ''}>
+                    <option value="">Any year</option>
+                    {allYears.map(value => <option key={value}>{value}</option>)}
+                  </select>}
+              </div>)}
+              <button type="submit" className={RESET_FILTERS_BUTTON_CLASS}>Apply chart filters</button>
+            </form>
+          </details>
+        )}
+        {discovery && !chartFor(sort) && <p className="text-sm text-secondary">
           Catalogue Rank orders games by Verdict score. Minimum reviews counts the sample used for scoring. Mode filters include editions with verified support. Coverage varies by game and platform.
         </p>}
         {(activeGameFilters || discoveryError) && <button type="button" className={RESET_FILTERS_BUTTON_CLASS}
           onClick={clearGameFilters}>Clear search and filters</button>}
         </div>
-      </div>
-      )}
-
-      {browseTab === "games" && sort === "trending" && (
-        <div className="space-y-2 border-t border-border pt-4">
+      </aside>
+      <div className="min-w-0 space-y-5">
+      {sort === "trending" && (
+        <div className="space-y-2">
           <div className="flex flex-wrap items-center gap-2" role="group" aria-label="Player activity">
             {ACTIVITY_MODES.filter(mode => mode.key !== 'editorial').map(mode => <button key={mode.key} type="button"
               aria-pressed={activity === mode.key} onClick={() => { setActivity(mode.key); setPage(1); }}
-              className={cn('min-h-10 rounded-lg border px-3 text-xs font-medium focus-visible:outline-2 focus-visible:outline-accent sm:text-sm',
-                activity === mode.key ? 'border-accent bg-accent/10 text-foreground' : 'border-border text-secondary hover:text-foreground')}>
+              className={cn('min-h-10 rounded-lg px-3 font-medium focus-visible:outline-2 focus-visible:outline-accent',
+                mode.key === 'popular' || mode.key === 'rising' ? 'text-sm' : 'text-xs',
+                activity === mode.key ? 'bg-action text-action-foreground' : 'text-secondary hover:bg-surface-2 hover:text-foreground')}>
               {mode.label}
             </button>)}
           </div>
@@ -728,8 +843,6 @@ function SearchClientPageContent({
         </div>
       )}
 
-      {browseTab === "games" && (
-      <div>
         <AnimatePresence mode="wait">
           {isInitialLoad ? (
             <motion.div
@@ -761,17 +874,45 @@ function SearchClientPageContent({
                 </div>
               )}
               {data?.notice && <p role="status" className="mb-4 text-sm text-secondary">{data.notice}</p>}
-              <div className="flex items-center gap-2 mb-4">
-                <p className="text-xs text-tertiary">
-                  {discovery ? `${games.length} matching game${games.length === 1 ? '' : 's'} on this page` :
+              <div className="mb-4 flex flex-wrap items-center gap-2">
+                <p className="text-xs text-secondary">
+                  {discovery ? `${games.length} matching game${games.length === 1 ? '' : 's'}${data?.totalIsExact ? '' : ' on this page'}` :
                     `Showing ${(page - 1) * (data?.pageSize ?? 25) + 1}–${Math.min(page * (data?.pageSize ?? 25), totalCount)} of ${totalCount} game${totalCount !== 1 ? 's' : ''}${data?.totalIsExact === false ? ' in this discovery selection' : ''}`}
                 </p>
                 {isResultsRefreshing && (
                   <div className="w-3.5 h-3.5 border-2 border-accent border-t-transparent rounded-full animate-spin" />
                 )}
+                <div role="group" aria-label="Results layout" className="ml-auto flex rounded-xl border border-control-border p-1">
+                  {["Grid", "List"].map(label => (
+                    <button key={label} type="button" aria-pressed={compact === (label === "List")}
+                      onClick={() => chooseLayout(label === "List")}
+                      className="min-h-10 rounded-lg px-4 text-sm font-medium text-secondary hover:text-foreground aria-pressed:bg-surface-2 aria-pressed:text-foreground focus-visible:outline-2 focus-visible:outline-accent">
+                      {label}
+                    </button>
+                  ))}
+                </div>
               </div>
               <div className="relative min-h-[260px]">
-                <GameGrid games={games} columns={5} className="transition-opacity duration-200" />
+                {compact ? (
+                  <>
+                    <details className="mb-3 text-sm text-secondary">
+                      <summary className="w-fit cursor-pointer py-2 font-medium text-foreground focus-visible:outline-2 focus-visible:outline-accent">
+                        How to read these results
+                      </summary>
+                      <p>Scoring reviews show the community sample used for a Verdict. Confidence reflects sample size and source coverage. It does not predict how much you’ll like the game.</p>
+                      {sort === "top-rated" && <p className="mt-2">Recent releases and active games can place above older games with higher scores. Ties use review evidence, player count, critic coverage, release date and then game ID.</p>}
+                    </details>
+                    <ol aria-label="Game results" start={discovery ? undefined : (page - 1) * (data?.pageSize ?? 25) + 1}
+                      className="divide-y divide-border rounded-2xl border border-border bg-surface">
+                      {games.map((game, index) => (
+                        <li key={game.id}>
+                          <GameCard game={game} variant="compact"
+                            position={discovery ? undefined : (page - 1) * (data?.pageSize ?? 25) + index + 1} />
+                        </li>
+                      ))}
+                    </ol>
+                  </>
+                ) : <GameGrid games={games} columns={5} className="transition-opacity duration-200" />}
               </div>
 
               {discoveryPagination}
@@ -805,7 +946,7 @@ function SearchClientPageContent({
                             onClick={() => { setPage(candidate); window.scrollTo({ top: 0, behavior: preferredScrollBehavior() }); }}
                             className={`w-9 h-9 text-sm font-medium rounded-lg transition-colors ${
                               candidate === page
-                                ? "bg-accent text-white"
+                                ? "bg-accent text-accent-foreground"
                                 : "text-secondary hover:text-foreground hover:bg-surface-2"
                             }`}
                           >
@@ -882,6 +1023,7 @@ function SearchClientPageContent({
             </motion.div>
           ) : null}
         </AnimatePresence>
+      </div>
       </div>
       )}
 
@@ -981,17 +1123,17 @@ function SearchClientPageContent({
 
             <div className="flex items-center justify-between pt-1">
               <span className="text-xs text-tertiary">
-                {dealsLoading ? "Loading deals…" : `${filteredDeals.length} deal${filteredDeals.length !== 1 ? "s" : ""} found`}
+                {dealsLoading ? "Loading deals…" : `${filteredDeals.length} listing${filteredDeals.length !== 1 ? "s" : ""} found`}
               </span>
               <select
                 id="deals-sort"
                 name="dealsSort"
-                value={dealsSortMode}
+                value={activeListingSort.value}
                 onChange={(e) => setDealsSortMode(e.target.value as DealsSortMode)}
                 aria-label="Sort deals"
                 className="text-xs bg-surface-2 border border-border rounded-lg px-3 py-1.5 text-secondary focus:outline-none focus:border-accent/40"
               >
-                {DEALS_SORT_OPTIONS.map((option) => (
+                {listingSorts.map((option) => (
                   <option key={option.value} value={option.value}>{option.label}</option>
                 ))}
               </select>

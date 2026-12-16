@@ -24,7 +24,9 @@ const hash = bytes => createHash('sha256').update(bytes).digest('hex');
 const authoritativeFields = ['score', 'review_count', 'user_score', 'verdict_score', 'confidence', 'community_score',
   'critic_score', 'critic_source_count', 'steam_total_count', 'score_source', 'rawg_metacritic', 'rawg_rating',
   'igdb_rating', 'is_provisional', 'verdict_label', 'verdict_summary', 'pros', 'cons'];
-const reviewedProjectionFields = new Set(['monetization', 'is_free', 'release_date', 'platforms']);
+import { storeReleases } from '../../../src/lib/utils/store-release-history.mjs';
+
+const reviewedProjectionFields = new Set(['monetization', 'is_free', 'release_date', 'release_status', 'platforms']);
 
 function readSource(sql, id, steam = false, presentation = false) {
   return sql.begin('read only', async tx => {
@@ -89,11 +91,19 @@ async function reviewedPresentation(db, sql, target, denied, signedPatch) {
     providerId = pairs.find(([previous, current]) => Number.isSafeInteger(previous) && previous > 0 && previous === current)?.[0];
     if (!providerId) return null;
   }
-  const studio = patch.developer ? developerSlug(record.developer) : undefined;
+  const milestone = storeReleases.find(item => item.id === row.id && item.full && item.previous);
+  if (milestone && (source.steam_app_id !== milestone.app || providerId !== milestone.app ||
+      source.rawg_id !== milestone.rawg || record.rawg_id !== milestone.rawg ||
+      patch.release_date !== milestone.full || patch.release_status !== 'released' ||
+      ![milestone.previous, milestone.full].includes(source.release_date) ||
+      ![milestone.previous, milestone.full].includes(record.release_date) ||
+      (milestone.free && (!patch.is_free || !record.is_free || record.monetization !== 'Free')))) return null;
+  const studio = patch.developer || (milestone && record.developer) ? developerSlug(record.developer) : undefined;
   return { record: { ...record, ...Object.fromEntries(authoritativeFields.map(key => [key, source[key]])),
     release_date: source.release_date, release_status: source.release_status }, raw: row.detail,
     proof: { id: row.id, slug: target, providerId, sourceSha256: migrationDigest(source),
-      evidenceSha256: migrationDigest(patch), patch, ...(studio && { studio }) } };
+      evidenceSha256: migrationDigest(milestone ? { milestone, patch } : patch), patch,
+      ...(milestone && { releaseCorrections: true, previousYear: milestone.previous.slice(0, 4) }), ...(studio && { studio }) } };
 }
 
 export async function findProviderMetadata({ db, sql, active, state, now, steamEnabled = false, steamPairs = false, releaseCorrections = false, portraitSlug, presentationSlug }) {
@@ -335,6 +345,14 @@ async function verifyMetadataEntry(db, sql, refresh, active, denied, clock) {
     const detail = JSON.parse(reviewed.raw);
     const next = { ...detail, ...patch };
     if (Object.entries(patch).every(([key, value]) => migrationDigest(detail[key] ?? null) === migrationDigest(value))) {
+      if (refresh.releaseCorrections) {
+        const { results } = await db.prepare(`SELECT g.card->>'release_date' AS day, g.card->>'release_status' AS status,
+          s.evidence->>'release_date' AS search_day, s.evidence->>'release_status' AS search_status
+          FROM game g JOIN search_source s ON s.evidence->>'id'=g.id WHERE g.id=? LIMIT 2`).bind(refresh.id).all();
+        assert.deepEqual(results.map(row => [row.day, row.status, row.search_day, row.search_status]),
+          [[patch.release_date, patch.release_status, patch.release_date, patch.release_status]]);
+        if (changesYear(refresh)) await verifyReleaseYear(db, refresh);
+      }
       if (patch.monetization) await verifyReviewedMonetization(db, refresh.id, patch.monetization);
       if (patch.platforms) await verifyReviewedPlatforms(db, refresh.id, patch.platforms);
       return { applied: true };
@@ -420,7 +438,7 @@ export async function applyMetadataReceipt(db, sql, candidate, hold, clock = Dat
   const reindex = patch.platforms ? await reviewedPlatformStatements(db, id, proof)
     : proof.monetizationChanged ? await reviewedMonetizationStatements(db, id, proof)
     : changesYear(refresh) ? await releaseYearStatements(db, refresh, proof) : [];
-  const updateCards = patch.release_date || patch.cover_image || patch.platforms || (refresh.kind === 'reviewed-presentation' && patch.monetization);
+  const updateCards = patch.release_date || patch.release_status || patch.cover_image || patch.platforms || (refresh.kind === 'reviewed-presentation' && patch.monetization);
   const writes = reindex.length ? 256 : updateCards ? 4 : 2;
   const permit = await hold({ batchSha256, writes });
   assert.ok(permit?.batchSha256 === batchSha256 && permit.rows === writes && clock() < Math.min(permit.deadline, candidate.until),

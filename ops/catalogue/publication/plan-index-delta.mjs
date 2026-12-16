@@ -29,14 +29,16 @@ function delta(oldRows, newRows, identity, replace = false) {
 /** Compare against accepted previous physical keys. Text tokens and Browse
  * facets keep their rows when only a game's card evidence changes. */
 export function planCatalogueIndexDelta({ previous, games, mobile, expectedProjectionSha256, expectedPriorIndexSha256, buildBrowseOrder,
-  discoveryEvidence }) {
+  discoveryEvidence, chartDay }) {
   const projectionSha256 = migrationDigest({ games, mobile });
   const priorIndexSha256 = migrationDigest(previous);
   assert.equal(projectionSha256, expectedProjectionSha256, "Search and Browse candidate differs from the sealed projection");
   assert.equal(priorIndexSha256, expectedPriorIndexSha256, "Prior physical indexes differ from the accepted generation");
   const priorRanks = previous.catalogue.map(row => [row.game[0], row.game[6]]);
   const previousOrdinals = previous.search.source.map(([ordinal, evidence]) => [JSON.parse(evidence).id, ordinal]);
-  const catalogue = [...catalogueRows(games, priorRanks, discoveryEvidence)];
+  const oldCharts = previous.catalogue.flatMap(row => row.facets.filter(([kind]) => kind === 'chart'));
+  assert.ok(!oldCharts.length || chartDay, 'Chart-bearing generations require a chart day');
+  const catalogue = [...catalogueRows(games, priorRanks, discoveryEvidence, chartDay && { day: chartDay, previous: oldCharts })];
   const search = createSearchSource(games, mobile, previousOrdinals);
   const browse = buildBrowseOrder?.(games, search);
   if (previous.browseOrder !== undefined || browse !== undefined) {

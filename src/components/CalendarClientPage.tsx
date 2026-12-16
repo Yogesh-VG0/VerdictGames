@@ -13,12 +13,15 @@ import PlatformIcon, {
   getFilterPlatforms,
 } from "@/components/ui/PlatformIcon";
 import { getCalendarGames } from "@/lib/api";
-import { buildCalendarMonthOptions, buildCalendarPagePath, getLocalCalendarDay } from "@/lib/utils/gx-calendar";
+import { buildCalendarMonthOptions, getLocalCalendarDay } from "@/lib/utils/gx-calendar";
+import { calendarDestination, calendarFilters, matchesCalendarEntry } from "@/lib/utils/calendar-filters";
 import type { CalendarGame, CalendarMonthResponse, Platform } from "@/lib/types";
 import { ArrowUpRight, CalendarDays, Gamepad2, CalendarX } from "lucide-react";
 
 interface CalendarClientPageProps {
   initialMonth: string;
+  initialPlatform?: Platform | "All";
+  initialFuture?: boolean;
   initialMonthData: CalendarMonthResponse;
   today: string;
   currentMonth: string;
@@ -176,12 +179,14 @@ function getCalendarStatus(game: CalendarGame, today: string): { label: string; 
   return { label: "Released", className: "text-score-good bg-score-good/10" };
 }
 
-export default function CalendarClientPage({ initialMonth, initialMonthData, today: initialToday, currentMonth }: CalendarClientPageProps) {
+export default function CalendarClientPage({ initialMonth, initialMonthData, today: initialToday, currentMonth,
+  initialPlatform = 'All', initialFuture = false }: CalendarClientPageProps) {
   const [today, setToday] = useState(initialToday);
   const [selectedMonth, setSelectedMonth] = useState(initialMonth);
   const [monthData, setMonthData] = useState(initialMonthData);
   const [isMonthLoading, setIsMonthLoading] = useState(false);
-  const [selectedPlatform, setSelectedPlatform] = useState<Platform | "All">("All");
+  const [selectedPlatform, setSelectedPlatform] = useState<Platform | "All">(initialPlatform);
+  const [future, setFuture] = useState(initialFuture);
   const [collapsedDays, setCollapsedDays] = useState<Set<string>>(new Set());
   const monthNavRef = useRef<HTMLDivElement>(null);
   const isDragging = useRef(false);
@@ -194,6 +199,8 @@ export default function CalendarClientPage({ initialMonth, initialMonthData, tod
   const [serverSnapshot, setServerSnapshot] = useState(initialMonthData);
   if (serverSnapshot !== initialMonthData) {
     setServerSnapshot(initialMonthData);
+    setSelectedPlatform(initialPlatform);
+    setFuture(initialFuture);
     setSelectedMonth(initialMonth);
     setMonthData(initialMonthData);
     setIsMonthLoading(false);
@@ -269,16 +276,9 @@ export default function CalendarClientPage({ initialMonth, initialMonthData, tod
   }, [selectedMonth]);
 
   const games = useMemo(() => {
-    if (selectedPlatform === "All") {
-      return monthData.items;
-    }
-
     const familyPlatforms = getFilterPlatforms(selectedPlatform);
-    return monthData.items.filter((game) => {
-      const platforms = game.calendarEntryPlatforms ?? game.platforms;
-      return familyPlatforms.some((platform) => platforms.includes(platform));
-    });
-  }, [monthData.items, selectedPlatform]);
+    return monthData.items.filter(game => matchesCalendarEntry(game, familyPlatforms, future ? today : undefined));
+  }, [monthData.items, selectedPlatform, today, future]);
 
   const grouped = useMemo(() => {
     if (!games.length) return {} as Record<string, CalendarGame[]>;
@@ -328,8 +328,32 @@ export default function CalendarClientPage({ initialMonth, initialMonthData, tod
     setSelectedMonth(month);
     setCollapsedDays(new Set());
     setIsMonthLoading(true);
-    window.history.replaceState(window.history.state, "", buildCalendarPagePath(month));
+    window.history.pushState(null, "", calendarDestination(month, selectedPlatform, future));
     void loadMonth(month);
+  }, [loadMonth, selectedMonth, selectedPlatform, future]);
+
+  function changeFilters(platform: Platform | 'All', upcoming: boolean) {
+    if (selectedPlatform === platform && future === upcoming) return;
+    setSelectedPlatform(platform);
+    setFuture(upcoming);
+    setCollapsedDays(new Set());
+    window.history.pushState(null, '', calendarDestination(selectedMonth, platform, upcoming));
+  }
+
+  useEffect(() => {
+    const restore = () => {
+      if (window.location.pathname !== '/calendar') return;
+      const state = calendarFilters(new URLSearchParams(window.location.search));
+      setSelectedPlatform(state.platform);
+      setFuture(state.future);
+      setCollapsedDays(new Set());
+      if (selectedMonth !== state.month) {
+        setSelectedMonth(state.month);
+        void loadMonth(state.month);
+      }
+    };
+    window.addEventListener('popstate', restore);
+    return () => window.removeEventListener('popstate', restore);
   }, [loadMonth, selectedMonth]);
 
   return (
@@ -375,7 +399,7 @@ export default function CalendarClientPage({ initialMonth, initialMonthData, tod
                 }}
                 className={`shrink-0 px-3 py-2 rounded-xl text-xs sm:text-sm font-medium transition-all relative ${
                   monthOption.key === selectedMonth
-                    ? "bg-accent text-white shadow-lg shadow-accent/20"
+                    ? "bg-accent text-accent-foreground shadow-lg shadow-accent/20"
                     : isCurrent
                       ? "bg-accent/10 border border-accent/30 text-accent"
                       : "bg-surface border border-border text-secondary hover:text-foreground hover:border-border-hover"
@@ -397,7 +421,7 @@ export default function CalendarClientPage({ initialMonth, initialMonthData, tod
               key={platformOption.value}
               type="button"
               aria-pressed={platformOption.value === selectedPlatform}
-              onClick={() => setSelectedPlatform(platformOption.value)}
+              onClick={() => changeFilters(platformOption.value, future)}
               className={`shrink-0 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium transition-all ${
                 platformOption.value === selectedPlatform
                   ? "bg-accent/15 text-accent border border-accent/30"
@@ -405,15 +429,24 @@ export default function CalendarClientPage({ initialMonth, initialMonthData, tod
               }`}
             >
               {platformOption.value !== "All" && (
-                <span className="shrink-0 w-3.5 h-3.5 flex items-center justify-center">
+                <span aria-hidden="true" className="shrink-0 w-3.5 h-3.5 flex items-center justify-center">
                   <PlatformIcon platform={platformOption.value} size={14} />
                 </span>
               )}
               {platformOption.label}
             </button>
           ))}
-          <span className="shrink-0 self-center text-[10px] text-tertiary ml-auto pl-2">
-            {isMonthLoading ? "Loading…" : `${games.length} game${games.length !== 1 ? "s" : ""}`}
+        </div>
+        <div className="mt-2 flex flex-wrap items-center gap-x-4 text-sm text-secondary">
+          <label className="inline-flex min-h-10 cursor-pointer items-center gap-2">
+            <input type="checkbox" checked={future} className="size-4 accent-accent"
+              onChange={e => changeFilters(selectedPlatform, e.target.checked)} />
+            Today onward
+          </label>
+          {(future || selectedPlatform !== 'All') && <button type="button" onClick={() => changeFilters('All', false)}
+            className="min-h-10 text-accent underline underline-offset-4">Clear filters</button>}
+          <span role="status" className="ml-auto tabular-nums">
+            {isMonthLoading ? "Loading…" : `${games.length} release${games.length !== 1 ? "s" : ""}`}
           </span>
         </div>
       </div>
@@ -607,7 +640,7 @@ export default function CalendarClientPage({ initialMonth, initialMonthData, tod
             className={`text-center py-16 space-y-4 transition-opacity ${isMonthLoading ? "opacity-60" : ""}`}
           >
             <CalendarX className="w-10 h-10 text-accent mx-auto" />
-            <p className="text-foreground font-semibold text-lg">{monthData.unavailable ? "Release calendar is temporarily unavailable" : "No releases found for this month"}</p>
+            <p className="text-foreground font-semibold text-lg">{monthData.unavailable ? "Release calendar is temporarily unavailable" : future || selectedPlatform !== 'All' ? 'No releases match these filters this month' : "No releases found for this month"}</p>
             <p className="text-secondary text-sm max-w-md mx-auto">
               Try selecting a different month, or browse games that are already available.
             </p>

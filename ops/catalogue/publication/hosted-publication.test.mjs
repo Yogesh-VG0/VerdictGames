@@ -956,6 +956,19 @@ test("production probes insist on denial through the edge, origin and bypass and
   assert.equal(await contract.checkDenials(), false);
 });
 
+test("disabled deployments cannot establish a withdrawal and diagnostics omit private evidence", async () => {
+  const errors = [];
+  const contract = publicationCanaries({ workerOrigin: "https://fixture.workers.dev" }, { origin: "https://fixture.vercel.app" },
+    { visible: ["/game/hades", "/developers/fixture"], denied: ["/game/private-fixture"] },
+    async input => new URL(input).hostname.endsWith(".dev")
+      ? new Response(null, { status: 404, headers: { "cache-control": "no-store" } })
+      : new Response("private body", { status: 402, headers: {
+        "cache-control": "public, max-age=0, must-revalidate", "x-vercel-error": "DEPLOYMENT_DISABLED", "x-extra": "private",
+      } }), { reportDenialFailure: value => errors.push(value) });
+  assert.equal(await contract.checkDenials(), false);
+  assert.deepEqual(errors, ["Withdrawal probe failed on canonical HTTP 402 DEPLOYMENT_DISABLED, direct HTTP 402 DEPLOYMENT_DISABLED, fallback HTTP 402 DEPLOYMENT_DISABLED"]);
+});
+
 test("changed publication probes require the inspected document bytes on the canonical route", async () => {
   const expected = "<html>Provider rating 81</html>";
   const headers = { "cache-control": "no-store", "x-verdict-generation": next.generation, "content-type": "text/html" };

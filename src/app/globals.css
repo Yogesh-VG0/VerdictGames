@@ -52,19 +52,19 @@
   --vg-accent-hover: #513394;
   --vg-accent-soft: rgba(102, 66, 192, 0.08);
   --vg-accent-glow: rgba(102, 66, 192, 0.2);
-  --vg-pixel-green: #16a34a;
-  --vg-pixel-cyan: #0891b2;
-  --vg-pixel-orange: #ea580c;
-  --vg-success: #059669;
-  --vg-warning: #d97706;
-  --vg-danger: #dc2626;
+  --vg-pixel-green: #116b33;
+  --vg-pixel-cyan: #08647c;
+  --vg-pixel-orange: #a33b08;
+  --vg-success: #056447;
+  --vg-warning: #8e4a05;
+  --vg-danger: #b41d28;
   --vg-text: #0f172a;
   --vg-text-secondary: #475569;
-  --vg-text-muted: #64748b;
-  --vg-score-great: #147b36;
-  --vg-score-good: #42720b;
-  --vg-score-mixed: #895d00;
-  --vg-score-bad: #dc2626;
+  --vg-text-muted: #506078;
+  --vg-score-great: #10612b;
+  --vg-score-good: #355c09;
+  --vg-score-mixed: #764b00;
+  --vg-score-bad: #b41d28;
   --vg-action: #172033;
   --vg-on-action: #ffffff;
   --vg-action-hover: #303c52;
@@ -821,6 +821,30 @@ input[type="range"]::-moz-range-thumb:hover {
 }
 
 /* Shared native selects retain the platform's keyboard and menu behavior. */
+.discovery-layout {
+  display: grid;
+  gap: 1.25rem;
+  grid-template-columns: minmax(0, 1fr);
+  align-items: start;
+}
+.discovery-sidebar { min-width: 0; }
+.discovery-sidebar .vg-select { width: 100%; min-width: 0; }
+@media (min-width: 64rem) {
+  .discovery-layout { grid-template-columns: clamp(15rem, 21vw, 18rem) minmax(0, 1fr); gap: 2rem; }
+  .discovery-sidebar {
+    position: sticky;
+    top: 5rem;
+    max-height: calc(100dvh - 6rem);
+    overflow-y: auto;
+    scrollbar-width: thin;
+    padding: 1.125rem;
+    background: var(--vg-surface);
+    border: 1px solid var(--vg-border);
+    border-radius: 1rem;
+  }
+  .discovery-sidebar [role="radiogroup"] button { padding-inline: .625rem; border-radius: .5rem; }
+  .discovery-sidebar label { font-size: .8125rem; letter-spacing: normal; text-transform: none; color: var(--vg-text); }
+}
 .vg-select {
   appearance: none;
   display: block;
@@ -837,6 +861,13 @@ input[type="range"]::-moz-range-thumb:hover {
   background-image: url("data:image/svg+xml,%3Csvg width='10' height='6' viewBox='0 0 10 6' fill='none' xmlns='http://www.w3.org/2000/svg'%3E%3Cpath d='M1 1L5 5L9 1' stroke='%2394a3b8' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
   background-repeat: no-repeat;
   background-position: right 14px center;
+}
+input.vg-select {
+  appearance: auto;
+  cursor: text;
+  background-image: none;
+  padding-right: 1rem;
+  scroll-margin-top: 5rem;
 }
 .vg-select:focus-visible { outline: 2px solid var(--vg-accent); outline-offset: 3px; }
 .vg-select:hover { border-color: var(--vg-accent); }

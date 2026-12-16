@@ -6,6 +6,7 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { pathToFileURL } from 'node:url';
 import postgres from 'postgres';
+import { checkSteamObservation } from './lib/check-steam-observation.mjs';
 import { recordMaintenanceAttempt } from './lib/maintenance-due.mjs';
 import { buildSeedHash, publishManagedList } from './lib/curated-publisher.mjs';
 
@@ -69,6 +70,8 @@ try {
   assert.equal(permission.anon_read, false);
   assert.equal(permission.user_write, false);
   await sql`INSERT INTO public.games (id, slug, title) VALUES (${fixtureGame}, ${fixtureList}, 'Local maintenance fixture')`;
+  await checkSteamObservation(sql, fixtureGame);
+  console.log('PASS identity-bound Steam sample, comparable baseline, replay and AppID change');
   await recordMaintenanceAttempt(sql, 'app_store', fixtureGame, false, 35);
   await recordMaintenanceAttempt(sql, 'app_store', fixtureGame, false, 35);
   const [failure] = await sql`SELECT failures, next_attempt_at > now() + interval '47 hours' AS backed_off

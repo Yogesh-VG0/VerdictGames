@@ -18,15 +18,15 @@ export default function HomepageMostAnticipatedSection({ games }: HomepageMostAn
   if (games.length === 0) return null;
 
   return (
-    <section className="py-12 sm:py-16" aria-label="Most Anticipated">
+    <section className="py-8 sm:py-10" aria-label="Most Anticipated">
       <div className="max-w-[1400px] mx-auto px-4">
         <FadeInSection>
           <SectionHeader
             title="Most Anticipated"
-            href="/explore?type=best-of-year"
+            href="/explore?type=best-of-year&sort=want-to-play"
             linkLabel="See all"
             icon={<Rocket className="w-5 h-5" />}
-            subtitle="Upcoming games and Early Access titles awaiting full release, ranked by RAWG interest"
+            subtitle="Upcoming games and Early Access launches selected by RAWG want-to-play counts"
             gradient="linear-gradient(90deg, #06b6d4 0%, #3b82f6 25%, #8b5cf6 50%, #06b6d4 75%, #3b82f6 100%)"
           />
           <HorizontalScroll snap>

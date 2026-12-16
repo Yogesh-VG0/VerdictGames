@@ -77,10 +77,10 @@ const labelClass = "text-xs font-semibold text-secondary uppercase tracking-wide
 const readOnlyClass =
   "w-full rounded-xl border border-border bg-surface-2 px-4 py-3 text-sm text-tertiary cursor-not-allowed";
 
-function Field({ label, children }: { label: string; children: React.ReactNode }) {
+function Field({ label, htmlFor, children }: { label: string; htmlFor: string; children: React.ReactNode }) {
   return (
     <div className="space-y-1.5">
-      <label className={labelClass}>{label}</label>
+      <label htmlFor={htmlFor} className={labelClass}>{label}</label>
       {children}
     </div>
   );
@@ -439,6 +439,7 @@ export default function AdminGameEditor({ params }: { params: Promise<{ id: stri
         </div>
         <div className="flex gap-2 items-center">
           <select
+            aria-label="Refresh source"
             value={reingestSource}
             onChange={(e) => setReingestSource(e.target.value)}
             className="h-9 px-2 text-xs rounded-xl border border-border bg-surface-2 text-foreground focus:outline-none focus:border-accent/50"
@@ -460,7 +461,7 @@ export default function AdminGameEditor({ params }: { params: Promise<{ id: stri
           <button
             onClick={() => saveMutation.mutate()}
             disabled={saveMutation.isPending}
-            className="px-4 py-2 rounded-xl text-xs font-medium bg-accent text-white shadow-sm shadow-accent/20 hover:bg-accent-hover transition-all disabled:opacity-50"
+            className="px-4 py-2 rounded-xl text-xs font-medium bg-accent text-accent-foreground shadow-sm shadow-accent/20 hover:bg-accent-hover transition-all disabled:opacity-50"
           >
             {saveMutation.isPending ? "Saving..." : "Save Changes"}
           </button>
@@ -513,7 +514,7 @@ export default function AdminGameEditor({ params }: { params: Promise<{ id: stri
             className={cn(
               "flex items-center gap-1.5 px-4 py-2.5 rounded-xl text-xs font-medium transition-all whitespace-nowrap",
               tab === t.key
-                ? "bg-accent text-white shadow-sm shadow-accent/20"
+                ? "bg-accent text-accent-foreground shadow-sm shadow-accent/20"
                 : "text-secondary hover:text-foreground hover:bg-surface-2"
             )}
           >
@@ -529,42 +530,42 @@ export default function AdminGameEditor({ params }: { params: Promise<{ id: stri
         {/* ═══ OVERVIEW TAB ═══ */}
         {tab === "overview" && (
           <>
-            <Field label="Title">
-              <input type="text" value={form.title} onChange={(e) => setField("title", e.target.value)} className={inputClass} />
+            <Field label="Title" htmlFor="edit-title">
+              <input id="edit-title" type="text" value={form.title} onChange={(e) => setField("title", e.target.value)} className={inputClass} />
             </Field>
-            <Field label="Subtitle">
-              <input type="text" value={form.subtitle} onChange={(e) => setField("subtitle", e.target.value)} className={inputClass} placeholder="Optional tagline" />
+            <Field label="Subtitle" htmlFor="edit-subtitle">
+              <input id="edit-subtitle" type="text" value={form.subtitle} onChange={(e) => setField("subtitle", e.target.value)} className={inputClass} placeholder="Optional tagline" />
             </Field>
-            <Field label="Slug (read-only)">
-              <input type="text" value={game.data.slug} readOnly className={readOnlyClass} />
+            <Field label="Slug (read-only)" htmlFor="edit-slug-read-only">
+              <input id="edit-slug-read-only" type="text" value={game.data.slug} readOnly className={readOnlyClass} />
             </Field>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-              <Field label="Developer">
-                <input type="text" value={form.developer} onChange={(e) => setField("developer", e.target.value)} className={inputClass} />
+              <Field label="Developer" htmlFor="edit-developer">
+                <input id="edit-developer" type="text" value={form.developer} onChange={(e) => setField("developer", e.target.value)} className={inputClass} />
               </Field>
-              <Field label="Publisher">
-                <input type="text" value={form.publisher} onChange={(e) => setField("publisher", e.target.value)} className={inputClass} />
+              <Field label="Publisher" htmlFor="edit-publisher">
+                <input id="edit-publisher" type="text" value={form.publisher} onChange={(e) => setField("publisher", e.target.value)} className={inputClass} />
               </Field>
             </div>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-              <Field label="Release Date">
-                <input type="date" value={form.release_date} onChange={(e) => setField("release_date", e.target.value)} className={inputClass} />
+              <Field label="Release Date" htmlFor="edit-release-date">
+                <input id="edit-release-date" type="date" value={form.release_date} onChange={(e) => setField("release_date", e.target.value)} className={inputClass} />
               </Field>
-              <Field label="Franchise">
-                <input type="text" value={form.franchise} onChange={(e) => setField("franchise", e.target.value)} className={inputClass} placeholder="e.g., The Elder Scrolls" />
+              <Field label="Franchise" htmlFor="edit-franchise">
+                <input id="edit-franchise" type="text" value={form.franchise} onChange={(e) => setField("franchise", e.target.value)} className={inputClass} placeholder="e.g., The Elder Scrolls" />
               </Field>
             </div>
-            <Field label="Genres (comma-separated)">
-              <input type="text" value={genresText} onChange={(e) => setGenresText(e.target.value)} className={inputClass} placeholder="Action, RPG, Open World" />
+            <Field label="Genres (comma-separated)" htmlFor="edit-genres-comma-separated">
+              <input id="edit-genres-comma-separated" type="text" value={genresText} onChange={(e) => setGenresText(e.target.value)} className={inputClass} placeholder="Action, RPG, Open World" />
             </Field>
-            <Field label="Tags (comma-separated)">
-              <input type="text" value={tagsText} onChange={(e) => setTagsText(e.target.value)} className={inputClass} placeholder="Singleplayer, Co-op, Moddable" />
+            <Field label="Tags (comma-separated)" htmlFor="edit-tags-comma-separated">
+              <input id="edit-tags-comma-separated" type="text" value={tagsText} onChange={(e) => setTagsText(e.target.value)} className={inputClass} placeholder="Singleplayer, Co-op, Moddable" />
             </Field>
-            <Field label="Platforms (comma-separated)">
-              <input type="text" value={platformsText} onChange={(e) => setPlatformsText(e.target.value)} className={inputClass} placeholder="PC, PlayStation 5, Xbox Series X|S" />
+            <Field label="Platforms (comma-separated)" htmlFor="edit-platforms-comma-separated">
+              <input id="edit-platforms-comma-separated" type="text" value={platformsText} onChange={(e) => setPlatformsText(e.target.value)} className={inputClass} placeholder="PC, PlayStation 5, Xbox Series X|S" />
             </Field>
-            <Field label="Description">
-              <textarea value={form.description} onChange={(e) => setField("description", e.target.value)} rows={6} className={`${inputClass} resize-y`} />
+            <Field label="Description" htmlFor="edit-description">
+              <textarea id="edit-description" value={form.description} onChange={(e) => setField("description", e.target.value)} rows={6} className={`${inputClass} resize-y`} />
             </Field>
           </>
         )}
@@ -573,16 +574,16 @@ export default function AdminGameEditor({ params }: { params: Promise<{ id: stri
         {tab === "editorial" && (
           <>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-              <Field label="Score (0-100)">
-                <input
+              <Field label="Score (0-100)" htmlFor="edit-score-0-100">
+                <input id="edit-score-0-100"
                   type="number" min={0} max={100}
                   value={form.score}
                   onChange={(e) => setField("score", parseInt(e.target.value, 10) || 0)}
                   className={inputClass}
                 />
               </Field>
-              <Field label="Verdict Label">
-                <select
+              <Field label="Verdict Label" htmlFor="edit-verdict-label">
+                <select id="edit-verdict-label"
                   value={form.verdict_label}
                   onChange={(e) => setField("verdict_label", e.target.value)}
                   className={inputClass}
@@ -593,12 +594,12 @@ export default function AdminGameEditor({ params }: { params: Promise<{ id: stri
                 </select>
               </Field>
             </div>
-            <Field label="Verdict Summary">
-              <textarea value={form.verdict_summary} onChange={(e) => setField("verdict_summary", e.target.value)} rows={3} className={`${inputClass} resize-y`} />
+            <Field label="Verdict Summary" htmlFor="edit-verdict-summary">
+              <textarea id="edit-verdict-summary" value={form.verdict_summary} onChange={(e) => setField("verdict_summary", e.target.value)} rows={3} className={`${inputClass} resize-y`} />
             </Field>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-              <Field label="Pros (one per line)">
-                <textarea
+              <Field label="Pros (one per line)" htmlFor="edit-pros-one-per-line">
+                <textarea id="edit-pros-one-per-line"
                   value={prosText}
                   onChange={(e) => setProsText(e.target.value)}
                   rows={5}
@@ -606,8 +607,8 @@ export default function AdminGameEditor({ params }: { params: Promise<{ id: stri
                   className={`${inputClass} resize-y !focus:border-pixel-green/50`}
                 />
               </Field>
-              <Field label="Cons (one per line)">
-                <textarea
+              <Field label="Cons (one per line)" htmlFor="edit-cons-one-per-line">
+                <textarea id="edit-cons-one-per-line"
                   value={consText}
                   onChange={(e) => setConsText(e.target.value)}
                   rows={5}
@@ -617,8 +618,8 @@ export default function AdminGameEditor({ params }: { params: Promise<{ id: stri
               </Field>
             </div>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-              <Field label="Monetization">
-                <select value={form.monetization} onChange={(e) => setField("monetization", e.target.value)} className={inputClass}>
+              <Field label="Monetization" htmlFor="edit-monetization">
+                <select id="edit-monetization" value={form.monetization} onChange={(e) => setField("monetization", e.target.value)} className={inputClass}>
                   <option value="">—</option>
                   <option value="Free">Free</option>
                   <option value="Paid">Paid</option>
@@ -626,11 +627,11 @@ export default function AdminGameEditor({ params }: { params: Promise<{ id: stri
                 </select>
               </Field>
             </div>
-            <Field label="Performance Notes">
-              <textarea value={form.performance_notes} onChange={(e) => setField("performance_notes", e.target.value)} rows={3} className={`${inputClass} resize-y`} placeholder="Runs well on modern hardware..." />
+            <Field label="Performance Notes" htmlFor="edit-performance-notes">
+              <textarea id="edit-performance-notes" value={form.performance_notes} onChange={(e) => setField("performance_notes", e.target.value)} rows={3} className={`${inputClass} resize-y`} placeholder="Runs well on modern hardware..." />
             </Field>
-            <Field label="Monetization Notes">
-              <textarea value={form.monetization_notes} onChange={(e) => setField("monetization_notes", e.target.value)} rows={3} className={`${inputClass} resize-y`} placeholder="One-time purchase, no microtransactions..." />
+            <Field label="Monetization Notes" htmlFor="edit-monetization-notes">
+              <textarea id="edit-monetization-notes" value={form.monetization_notes} onChange={(e) => setField("monetization_notes", e.target.value)} rows={3} className={`${inputClass} resize-y`} placeholder="One-time purchase, no microtransactions..." />
             </Field>
           </>
         )}
@@ -638,9 +639,9 @@ export default function AdminGameEditor({ params }: { params: Promise<{ id: stri
         {/* ═══ MEDIA TAB ═══ */}
         {tab === "media" && (
           <>
-            <Field label="Cover Image">
+            <Field label="Cover Image" htmlFor="edit-cover-image">
               <div className="flex gap-2">
-                <input type="url" value={form.cover_image} onChange={(e) => setField("cover_image", e.target.value)} className={`flex-1 ${inputClass}`} placeholder="https://... or upload" />
+                <input id="edit-cover-image" type="url" value={form.cover_image} onChange={(e) => setField("cover_image", e.target.value)} className={`flex-1 ${inputClass}`} placeholder="https://... or upload" />
                 <label className="px-3 py-2 rounded-xl text-xs font-medium bg-pixel-cyan/10 text-pixel-cyan border border-pixel-cyan/20 hover:bg-pixel-cyan/20 transition-all cursor-pointer shrink-0 flex items-center gap-1.5">
                   {uploading === "cover_image" ? (
                     <span className="animate-pulse">Uploading...</span>
@@ -673,9 +674,9 @@ export default function AdminGameEditor({ params }: { params: Promise<{ id: stri
               </div>
             )}
 
-            <Field label="Header Image">
+            <Field label="Header Image" htmlFor="edit-header-image">
               <div className="flex gap-2">
-                <input type="url" value={form.header_image} onChange={(e) => setField("header_image", e.target.value)} className={`flex-1 ${inputClass}`} placeholder="https://... or upload" />
+                <input id="edit-header-image" type="url" value={form.header_image} onChange={(e) => setField("header_image", e.target.value)} className={`flex-1 ${inputClass}`} placeholder="https://... or upload" />
                 <label className="px-3 py-2 rounded-xl text-xs font-medium bg-pixel-cyan/10 text-pixel-cyan border border-pixel-cyan/20 hover:bg-pixel-cyan/20 transition-all cursor-pointer shrink-0 flex items-center gap-1.5">
                   {uploading === "header_image" ? (
                     <span className="animate-pulse">Uploading...</span>
@@ -708,11 +709,11 @@ export default function AdminGameEditor({ params }: { params: Promise<{ id: stri
               </div>
             )}
 
-            <Field label="Trailer URL">
-              <input type="url" value={form.trailer_url} onChange={(e) => setField("trailer_url", e.target.value)} className={inputClass} placeholder="https://youtube.com/watch?v=..." />
+            <Field label="Trailer URL" htmlFor="edit-trailer-url">
+              <input id="edit-trailer-url" type="url" value={form.trailer_url} onChange={(e) => setField("trailer_url", e.target.value)} className={inputClass} placeholder="https://youtube.com/watch?v=..." />
             </Field>
-            <Field label="Trailer Thumbnail URL">
-              <input type="url" value={form.trailer_thumbnail} onChange={(e) => setField("trailer_thumbnail", e.target.value)} className={inputClass} placeholder="https://..." />
+            <Field label="Trailer Thumbnail URL" htmlFor="edit-trailer-thumbnail-url">
+              <input id="edit-trailer-thumbnail-url" type="url" value={form.trailer_thumbnail} onChange={(e) => setField("trailer_thumbnail", e.target.value)} className={inputClass} placeholder="https://..." />
             </Field>
 
             {/* Screenshots manager */}
@@ -729,7 +730,7 @@ export default function AdminGameEditor({ params }: { params: Promise<{ id: stri
                 />
                 <button
                   onClick={addScreenshot}
-                  className="px-4 py-2 rounded-xl text-xs font-medium bg-accent text-white hover:bg-accent-hover transition-all shrink-0"
+                  className="px-4 py-2 rounded-xl text-xs font-medium bg-accent text-accent-foreground hover:bg-accent-hover transition-all shrink-0"
                 >
                   Add
                 </button>
@@ -783,28 +784,28 @@ export default function AdminGameEditor({ params }: { params: Promise<{ id: stri
         {/* ═══ STORE / LINKS TAB ═══ */}
         {tab === "links" && (
           <>
-            <Field label="Steam URL">
-              <input type="url" value={form.steam_url} onChange={(e) => setField("steam_url", e.target.value)} className={inputClass} placeholder="https://store.steampowered.com/app/..." />
+            <Field label="Steam URL" htmlFor="edit-steam-url">
+              <input id="edit-steam-url" type="url" value={form.steam_url} onChange={(e) => setField("steam_url", e.target.value)} className={inputClass} placeholder="https://store.steampowered.com/app/..." />
             </Field>
-            <Field label="Google Play URL">
-              <input type="url" value={form.play_store_url} onChange={(e) => setField("play_store_url", e.target.value)} className={inputClass} placeholder="https://play.google.com/store/apps/..." />
+            <Field label="Google Play URL" htmlFor="edit-google-play-url">
+              <input id="edit-google-play-url" type="url" value={form.play_store_url} onChange={(e) => setField("play_store_url", e.target.value)} className={inputClass} placeholder="https://play.google.com/store/apps/..." />
             </Field>
-            <Field label="Official Website">
-              <input type="url" value={form.website_url} onChange={(e) => setField("website_url", e.target.value)} className={inputClass} />
+            <Field label="Official Website" htmlFor="edit-official-website">
+              <input id="edit-official-website" type="url" value={form.website_url} onChange={(e) => setField("website_url", e.target.value)} className={inputClass} />
             </Field>
             <hr className="border-border" />
             <h4 className="text-xs font-semibold text-tertiary uppercase tracking-wider">External References</h4>
-            <Field label="Wikipedia URL">
-              <input type="url" value={form.wikipedia_url} onChange={(e) => setField("wikipedia_url", e.target.value)} className={inputClass} />
+            <Field label="Wikipedia URL" htmlFor="edit-wikipedia-url">
+              <input id="edit-wikipedia-url" type="url" value={form.wikipedia_url} onChange={(e) => setField("wikipedia_url", e.target.value)} className={inputClass} />
             </Field>
-            <Field label="Metacritic URL">
-              <input type="url" value={form.metacritic_url} onChange={(e) => setField("metacritic_url", e.target.value)} className={inputClass} />
+            <Field label="Metacritic URL" htmlFor="edit-metacritic-url">
+              <input id="edit-metacritic-url" type="url" value={form.metacritic_url} onChange={(e) => setField("metacritic_url", e.target.value)} className={inputClass} />
             </Field>
-            <Field label="Reddit URL">
-              <input type="url" value={form.reddit_url} onChange={(e) => setField("reddit_url", e.target.value)} className={inputClass} />
+            <Field label="Reddit URL" htmlFor="edit-reddit-url">
+              <input id="edit-reddit-url" type="url" value={form.reddit_url} onChange={(e) => setField("reddit_url", e.target.value)} className={inputClass} />
             </Field>
-            <Field label="IGDB URL">
-              <input type="url" value={form.igdb_url} onChange={(e) => setField("igdb_url", e.target.value)} className={inputClass} />
+            <Field label="IGDB URL" htmlFor="edit-igdb-url">
+              <input id="edit-igdb-url" type="url" value={form.igdb_url} onChange={(e) => setField("igdb_url", e.target.value)} className={inputClass} />
             </Field>
           </>
         )}
@@ -814,33 +815,34 @@ export default function AdminGameEditor({ params }: { params: Promise<{ id: stri
           <>
             <p className="text-xs text-tertiary">Read-only diagnostics from the enrichment pipeline.</p>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-              <Field label="Game ID">
-                <input type="text" value={game.data.id} readOnly className={readOnlyClass} />
+              <Field label="Game ID" htmlFor="edit-game-id">
+                <input id="edit-game-id" type="text" value={game.data.id} readOnly className={readOnlyClass} />
               </Field>
-              <Field label="Score Source">
-                <input type="text" value={game.data.scoreSource ?? "unknown"} readOnly className={readOnlyClass} />
+              <Field label="Score Source" htmlFor="edit-score-source">
+                <input id="edit-score-source" type="text" value={game.data.scoreSource ?? "unknown"} readOnly className={readOnlyClass} />
               </Field>
-              <Field label="Current Players">
-                <input type="text" value={game.data.currentPlayers?.toLocaleString() ?? "N/A"} readOnly className={readOnlyClass} />
+              <Field label="Current Players" htmlFor="edit-current-players">
+                <input id="edit-current-players" type="text" value={game.data.currentPlayers?.toLocaleString() ?? "N/A"} readOnly className={readOnlyClass} />
               </Field>
-              <Field label="Momentum">
-                <input type="text" value={game.data.momentum?.toFixed(2) ?? "N/A"} readOnly className={readOnlyClass} />
+              <Field label="Momentum" htmlFor="edit-momentum">
+                <input id="edit-momentum" type="text" value={game.data.momentum?.toFixed(2) ?? "N/A"} readOnly className={readOnlyClass} />
               </Field>
-              <Field label="Steam Review Count">
-                <input type="text" value={game.data.reviewCount?.toLocaleString() ?? "N/A"} readOnly className={readOnlyClass} />
+              <Field label="Steam Review Count" htmlFor="edit-steam-review-count">
+                <input id="edit-steam-review-count" type="text" value={game.data.reviewCount?.toLocaleString() ?? "N/A"} readOnly className={readOnlyClass} />
               </Field>
-              <Field label="User Score (Steam %)">
-                <input type="text" value={game.data.userScore != null ? `${game.data.userScore}%` : "N/A"} readOnly className={readOnlyClass} />
+              <Field label="User Score (Steam %)" htmlFor="edit-user-score-steam">
+                <input id="edit-user-score-steam" type="text" value={game.data.userScore != null ? `${game.data.userScore}%` : "N/A"} readOnly className={readOnlyClass} />
               </Field>
-              <Field label="IGDB Rating">
-                <input type="text" value={game.data.igdbRating != null ? String(Math.round(game.data.igdbRating)) : "N/A"} readOnly className={readOnlyClass} />
+              <Field label="IGDB Rating" htmlFor="edit-igdb-rating">
+                <input id="edit-igdb-rating" type="text" value={game.data.igdbRating != null ? String(Math.round(game.data.igdbRating)) : "N/A"} readOnly className={readOnlyClass} />
               </Field>
-              <Field label="Metacritic Score">
-                <input type="text" value="See Metacritic URL" readOnly className={readOnlyClass} />
+              <Field label="Metacritic Score" htmlFor="edit-metacritic-score">
+                <input id="edit-metacritic-score" type="text" value="See Metacritic URL" readOnly className={readOnlyClass} />
               </Field>
             </div>
             <div className="pt-4 flex items-center gap-2">
               <select
+                aria-label="Metadata refresh source"
                 value={reingestSource}
                 onChange={(e) => setReingestSource(e.target.value)}
                 className="h-9 px-2 text-xs rounded-xl border border-border bg-surface-2 text-foreground focus:outline-none focus:border-accent/50"

@@ -34,7 +34,7 @@ interface AuthContextType {
   verifyConfirmationLink: (tokenHash: string) => Promise<{ error?: string }>;
   updatePassword: (password: string) => Promise<{ error?: string }>;
   clearPasswordRecovery: () => void;
-  signOut: () => Promise<void>;
+  signOut: () => Promise<boolean>;
   refreshUser: () => Promise<void>;
 }
 
@@ -166,7 +166,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     try {
       const profile = await loadOwnProfile(authId,
         () => requestId === profileRequest.current && activeAuthId.current === authId);
-      if (profile) {
+      if (profile && requestId === profileRequest.current && activeAuthId.current === authId) {
         resolvedAuthId.current = authId;
         setUser(profile);
       }
@@ -330,29 +330,21 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   };
 
   const signOut = async () => {
-    if (!supabase) return;
-    await supabase.auth.signOut();
-    activateIdentity(null);
-    setHasSession(false);
-    setIsPasswordRecovery(false);
-    setSessionEmail(null);
-    setUser(null);
+    if (!supabase) return false;
+    // SIGNED_OUT owns cache and identity cleanup. A rejected global logout
+    // can leave the session intact, and a late result must never clear a newer one.
+    try {
+      const { error } = await supabase.auth.signOut();
+      return !error;
+    } catch {
+      return false;
+    }
   };
 
   const refreshUser = async () => {
-    if (!supabase) return;
-    const { data: { user: authUser } } = await supabase.auth.getUser();
-    if (authUser) {
-      activateIdentity(authUser.id);
-      setHasSession(true);
-      setSessionEmail(authUser.email ?? null);
-      await fetchProfile(authUser.id, true);
-    } else {
-      activateIdentity(null);
-      setHasSession(false);
-      setSessionEmail(null);
-      setUser(null);
-    }
+    // A settings save can finish after an account switch. Refresh only the
+    // originating profile through the existing identity-checked request.
+    if (sessionId && activeAuthId.current === sessionId) await fetchProfile(sessionId, true);
   };
 
   return (

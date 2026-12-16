@@ -84,7 +84,7 @@ export default function Pagination({
                 className={cn(
                   "min-w-[2rem] h-8 px-1.5 rounded-lg text-xs font-medium tabular-nums transition-all",
                   p === currentPage
-                    ? "bg-accent text-white shadow-sm shadow-accent/20"
+                    ? "bg-accent text-accent-foreground shadow-sm shadow-accent/20"
                     : "text-secondary hover:text-foreground hover:bg-surface-2"
                 )}
               >
@@ -138,7 +138,7 @@ export default function Pagination({
           <span className="text-xs text-tertiary">of {totalPages.toLocaleString()}</span>
           <button
             type="submit"
-            className="h-7 px-3 text-xs font-medium rounded-lg bg-accent text-white hover:bg-accent-hover transition-colors"
+            className="h-7 px-3 text-xs font-medium rounded-lg bg-accent text-accent-foreground hover:bg-accent-hover transition-colors"
           >
             Go
           </button>

@@ -7,6 +7,18 @@ import { formatReviewedSteamModes, reviewedSteamDiscoveryModes } from '../../../
 import { discoveryBrowseQuery, parseDiscoveryBrowse } from '../edge/discovery-browse.mjs';
 import worker from '../edge/precomputed-browse-worker.mjs';
 
+test('lead on sparse postings without dropping family members or review thresholds', () => {
+  const params = new URLSearchParams({sort:'catalogue-rank',platform:'PlayStation 5',year:'2024',genre:'Action',minReviews:'100'});
+  const filters = () => parseDiscoveryBrowse(params).filters;
+  assert.deepEqual(filters(), [['year','2024'],['genre','action'],['min-reviews','100'],['platform','playstation 5','playstation 4']]);
+  params.set('mode','co-op');
+  assert.deepEqual(filters()[0], ['mode','co-op']);
+  params.delete('mode');
+  params.delete('year');
+  params.set('platform','Nintendo Switch 2');
+  assert.deepEqual(filters()[0], ['platform','nintendo switch 2']);
+});
+
 test('reviewed storefront modes require an exact edition', () => {
   const game = { id: 'b1488368-10a4-424c-b04b-02b045e9071e', slug: 'counter-strike-2', steam_app_id: 730 };
   assert.deepEqual(reviewedSteamDiscoveryModes(game), ['multiplayer']);
@@ -31,14 +43,14 @@ test('public Browse Worker honors combined facet scope, sparse cursor pages and 
     developer: 'Studio', publisher: 'Publisher', cover_image: '/cover.webp', release_date: '2022-10-01',
     score: 90, verdict_score: 99 - index / 20, confidence: 80, igdb_id: 3000 + index, tags: ['Strategy', 'Co-op'],
     genres: ['Action'], platforms: index === 70 ? ['PC'] : ['Nintendo Switch 2'], monetization: 'Paid',
-    review_count: index >= 68 && index !== 69 ? 1000 : 999,
+    review_count: index >= 68 && index !== 69 ? 1000 : 999, release_status: 'released', explore_primary_safe: true,
   }));
   const evidence = new Map(games.filter((_, index) => index !== 71).map(game => [game.id, {
     source: 'igdb', slug: game.slug, providerId: game.igdb_id, modes: ['co-op'],
   }]));
   const insertGame = db.prepare('INSERT INTO game VALUES (?,?,?,?,?,?,?,?,?,?)');
   const insertFacet = db.prepare('INSERT INTO facet VALUES (?,?,?,?)');
-  for (const { game, facets } of catalogueRows(games, [], evidence)) {
+  for (const { game, facets } of catalogueRows(games, [], evidence, { day: '2026-12-11' })) {
     insertGame.run(...game);
     for (const row of facets) insertFacet.run(...row);
   }
@@ -70,10 +82,27 @@ test('public Browse Worker honors combined facet scope, sparse cursor pages and 
     { headers: { Authorization: 'Bearer ' + env.PROBE_KEY } }), env);
   const scope = 'sort=catalogue-rank&minReviews=1000&mode=co-op&platform=Nintendo+Switch&monetization=Paid&genre=Strategy&year=2022';
   for (const invalid of [scope + '&q=Game', scope + '&minReviews=100', scope + '&page=2', scope.replace('1000', '42'),
-    scope.replace('Nintendo+Switch', 'Android'), scope.replace('catalogue-rank', 'top-rated'), 'after=5']) {
+    scope.replace('Nintendo+Switch', 'Android'), scope.replace('catalogue-rank', 'top-rated'), 'after=5', 'sort=highest-rated&minScore=101', 'sort=highest-rated&year=2011&toYear=2012',
+    'sort=most-reviewed&fromYear=2020&toYear=2019', 'sort=hidden-gems&developer=+', scope+'&publisher=Valve']) {
     assert.equal((await call(invalid)).status, 400);
   }
   assert.equal(statements, 0);
+
+  const longName = encodeURIComponent('\u6e38'.repeat(120));
+  assert.equal((await call('sort=highest-rated&developer='+longName+'&publisher='+longName)).status,200);
+  assert.equal((await call('sort=highest-rated&developer='+longName+'X')).status,400);
+  const volume = (await (await call('sort=most-reviewed')).json()).data;
+  assert.equal(volume.items[0].slug, 'game-68');
+  for (const index of [72,73,74]) assert.ok(!volume.items.some(row=>row.slug==='game-'+index));
+  assert.equal((await call('sort=highest-rated&page=2&after='+volume.nextCursor)).status,503);
+  assert.equal((await call('sort=most-reviewed&page=2&after='+volume.nextCursor)).status,200);
+  assert.equal((await call('sort=most-reviewed&minScore=75&page=2&after='+volume.nextCursor)).status,503);
+  const historical = (await (await call('sort=highest-rated&year=2022')).json()).data;
+  assert.equal(historical.items[0].slug,'game-0');
+  const gems = (await (await call('sort=hidden-gems')).json()).data;
+  assert.equal(gems.items[0].slug,'game-0');
+  db.exec("DELETE FROM facet WHERE kind='discovery-ready' AND key='hidden-gems-v2'");
+  assert.equal((await call('sort=hidden-gems')).status,503);
 
   const { sql, params } = discoveryBrowseQuery(parseDiscoveryBrowse(new URLSearchParams(scope)), "json_object('id',g.id)");
   const plan = db.prepare('EXPLAIN QUERY PLAN ' + sql).all(...params).map(({ detail }) => detail);
@@ -85,6 +114,24 @@ test('public Browse Worker honors combined facet scope, sparse cursor pages and 
   assert.equal((await call(scope)).status, 503);
   assert.equal((await call(scope.replace('mode=co-op&', ''))).status, 200);
   insertFacet.run(witness.kind, witness.key, witness.rank, witness.game_id);
+  const firstPage = await call(scope);
+  const firstCursor = (await firstPage.json()).data.nextCursor;
+  assert.ok(firstCursor);
+  for (const changed of [
+    scope.replace('1000', '100'),
+    scope.replace('2022', '2021'),
+    scope.replace('Nintendo+Switch', 'Nintendo+Switch+2'),
+    scope.replace('Paid', 'Free'),
+    scope.replace('Strategy', 'Action'),
+    scope.replace('mode=co-op&', ''),
+  ]) {
+    const before = statements;
+    const crossed = await call(changed + '&page=2&after=' + firstCursor);
+    assert.equal(crossed.status, 503, changed);
+    assert.equal(statements - before, 2, 'Reject mismatched filters before scanning candidates');
+  }
+  const reordered = scope.split('&').reverse().join('&');
+  assert.equal((await call(reordered+'&page=2&after='+firstCursor)).status, 200);
   const seen = [];
   let query = scope;
   for (let page = 1; page <= 10; page++) {
@@ -99,10 +146,15 @@ test('public Browse Worker honors combined facet scope, sparse cursor pages and 
     if (page === 1) assert.deepEqual(data.items, []);
     seen.push(...data.items.map(({ slug }) => slug));
     if (!data.nextCursor) break;
-    assert.match(data.nextCursor, new RegExp('^' + generation + '\\.\\d+$'));
+    assert.match(data.nextCursor, new RegExp('^' + firstPage.headers.get('X-Verdict-Catalogue-Generation') + '\\.\\d+$'));
     query = scope + '&page=' + (page + 1) + '&after=' + data.nextCursor;
   }
   assert.deepEqual(seen, ['game-68', ...games.slice(75).map(({ slug }) => slug)]);
+  const reviewOnly = scope.replace('mode=co-op&', '');
+  const noMode = await call(reviewOnly);
+  const reviewCursor = (await noMode.json()).data.nextCursor;
+  assert.ok(reviewCursor);
+  assert.equal((await call(reviewOnly.replace('1000','100')+'&page=2&after='+reviewCursor)).status, 503);
   const oldModeCursor = (await (await call(scope)).json()).data.nextCursor;
   db.prepare("UPDATE browse_release SET modes=json_set(modes,'$._modeRevision',?)").run('f'.repeat(64));
   const revised = await call(scope);
@@ -111,7 +163,9 @@ test('public Browse Worker honors combined facet scope, sparse cursor pages and 
   assert.ok(next.startsWith(revised.headers.get('X-Verdict-Catalogue-Generation') + '.'));
   assert.equal((await call(scope + '&page=2&after=' + oldModeCursor)).status, 503);
   assert.equal((await call(scope + '&page=2&after=' + next)).status, 200);
-  assert.equal((await call(scope.replace('mode=co-op&', ''))).headers.get('X-Verdict-Catalogue-Generation'), generation);
+  assert.equal((await call(reviewOnly)).headers.get('X-Verdict-Catalogue-Generation'),
+    noMode.headers.get('X-Verdict-Catalogue-Generation'));
+  assert.equal((await call(reviewOnly+'&page=2&after='+reviewCursor)).status, 200);
   db.prepare('UPDATE browse_release SET generation=? WHERE slot=1').run('e'.repeat(64));
   assert.equal((await call(scope)).status, 200);
   assert.equal((await call(scope + '&page=2&after=' + generation + '.64')).status, 503);

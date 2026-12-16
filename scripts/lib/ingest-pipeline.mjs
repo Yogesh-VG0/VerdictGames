@@ -1,3 +1,5 @@
+import { admissionFailure, confirmedIgdb, catalogueRelease, preserveRefreshEvidence } from '../../src/lib/external/catalogue-observation.mjs';
+import { steamListingIds, steamOffer } from "../../src/lib/external/steam-listing.mjs";
 /**
  * VERDICT.GAMES — Portable Ingest Pipeline
  *
@@ -17,15 +19,13 @@ import { rawgFetchJson } from "./rawg-client.mjs";
 import { isInfrastructureDbError } from "./scheduler-logger.mjs";
 import { fetchSteamReviews } from "../../src/lib/external/steam-reviews-api.mjs";
 import { chooseEnrichedHeader } from './artwork-quality.mjs';
-import { matchedIgdbArtwork, preferExistingCover, reviewedHeroArtwork, selectLandscapeArtwork, steamLibraryHeroAsset, verifiedSteamLibraryHero } from '../../src/lib/utils/artwork-policy.mjs';
+import { preferExistingCover, reviewedHeroArtwork, selectLandscapeArtwork, steamLibraryHeroAsset, verifiedSteamLibraryHero } from '../../src/lib/utils/artwork-policy.mjs';
 import { hasConflictingIgdbIdentity } from '../../src/lib/utils/reviewed-game-metadata.mjs';
 import { isLegacySharedSteamListing } from '../../src/lib/utils/steam-identity.mjs';
-import { hasSteamAdultOnlyDescriptor } from '../../src/lib/utils/public-safety.mjs';
+import { isReviewedSoftware } from '../../src/lib/utils/public-safety.mjs';
 import { refreshIgdbCatalogue } from './igdb-fallback.mjs';
 import { runCatalogueWrite } from './guarded-catalogue-write.mjs';
 import { hltbPlaytimeFields, selectHltbPlaytime } from "../../src/lib/external/hltb-playtime.mjs";
-import {igdbVerifiedReleaseFields} from '../../src/lib/external/igdb-record.mjs';
-import {steamVerifiedFullRelease} from '../../src/lib/external/steam-release-evidence.mjs';
 import { computeProviderVerdict, getVerdictLabel, validSteamReviewCounts } from '../../src/lib/utils/scoring.ts';
 
 // ══════════════════════════════════════════════════
@@ -35,8 +35,6 @@ const STEAM_STORE_BASE = "https://store.steampowered.com/api";
 const STEAM_API_BASE = "https://api.steampowered.com";
 const IGDB_BASE = "https://api.igdb.com/v4";
 const TWITCH_TOKEN_URL = "https://id.twitch.tv/oauth2/token";
-const CHEAPSHARK_BASE = "https://www.cheapshark.com/api/1.0";
-const cheapSharkHeaders = { 'User-Agent': 'VerdictGames/1.0 (https://verdict.games; contact@verdict.games)' };
 const WIKI_BASE = "https://en.wikipedia.org/api/rest_v1";
 
 // ══════════════════════════════════════════════════
@@ -157,11 +155,6 @@ async function getRawgStoreLinks(id) {
     return [];
   }
 }
-function extractSteamAppId(stores, links) {
-  if (links?.length) { const sl = links.find(s => s.store_id === 1); if (sl?.url) { const m = sl.url.match(/store\.steampowered\.com\/app\/(\d+)/); if (m) return +m[1]; } }
-  if (!stores) return null; const ss = stores.find(s => s.store?.slug === "steam" || s.store?.name?.toLowerCase() === "steam");
-  if (!ss?.url) return null; const m = ss.url.match(/store\.steampowered\.com\/app\/(\d+)/); return m ? +m[1] : null;
-}
 function extractPlayStoreUrl(stores, links) {
   if (links?.length) { const pl = links.find(s => s.store_id === 8); if (pl?.url) return pl.url; }
   if (!stores) return null; const ps = stores.find(s => s.store?.slug === "google-play" || s.store?.name?.toLowerCase().includes("google play"));
@@ -189,18 +182,13 @@ async function getSteamReviews(appId) {
 }
 async function getSteamDetails(appId) {
   try { const r = await fetch(`${STEAM_STORE_BASE}/appdetails?appids=${appId}&cc=us&l=english`, { signal: AbortSignal.timeout(10000) });
-    if (!r.ok) return null; const d = await r.json(); const e = d[String(appId)]; return e?.success ? e.data : null; } catch { return null; }
+    if (!r.ok) return null; const d = await r.json(); const e = d[String(appId)]; return e?.success && e.data?.steam_appid === appId ? e.data : null; } catch { return null; }
 }
 async function getSteamPlayers(appId) {
   try { const r = await fetch(`${STEAM_API_BASE}/ISteamUserStats/GetNumberOfCurrentPlayers/v1/?appid=${appId}`, { signal: AbortSignal.timeout(10000) });
     if (!r.ok) return null; return observedSteamPlayers(await r.json()); } catch { return null; }
 }
-function steamPrice(d) {
-  if (!d) return { cur: null, currency: "USD", free: false };
-  if (d.is_free) return { cur: 0, currency: "USD", free: true };
-  if (d.price_overview) return { cur: d.price_overview.final, currency: d.price_overview.currency, free: false };
-  return { cur: null, currency: "USD", free: false };
-}
+
 
 // ══════════════════════════════════════════════════
 // IGDB API
@@ -268,36 +256,6 @@ function igdbEnrich(g) {
     wikipediaUrl: wikiUrl, websiteUrl: webUrl, redditUrl: redditUrl,
     coverUrl: g.cover?.image_id ? igdbImg(g.cover.image_id, "cover_big_2x") : null,
     screenshots: (g.screenshots ?? []).slice(0, 6).map(s => igdbImg(s.image_id, "screenshot_big")) };
-}
-
-// ══════════════════════════════════════════════════
-// CheapShark API
-// ══════════════════════════════════════════════════
-function cents(p) { return Math.round(parseFloat(p) * 100); }
-async function csSearch(title, lim = 5) {
-  try { const r = await fetch(`${CHEAPSHARK_BASE}/games?title=${encodeURIComponent(title)}&limit=${lim}&exact=0`, { headers: cheapSharkHeaders, signal: AbortSignal.timeout(10000) });
-    if (!r.ok) return []; return await r.json() ?? []; } catch { return []; }
-}
-async function csGame(id) {
-  try { const r = await fetch(`${CHEAPSHARK_BASE}/games?id=${id}`, { headers: cheapSharkHeaders, signal: AbortSignal.timeout(10000) });
-    if (!r.ok) return null; return r.json(); } catch { return null; }
-}
-async function csDeals(steamAppId) {
-  try { const r = await fetch(`${CHEAPSHARK_BASE}/deals?steamAppID=${steamAppId}&pageSize=5&sortBy=Deal+Rating`, { headers: cheapSharkHeaders, signal: AbortSignal.timeout(10000) });
-    if (!r.ok) return []; return await r.json() ?? []; } catch { return []; }
-}
-async function findDeal(title, steamAppId) {
-  try {
-    if (steamAppId) { const deals = await csDeals(steamAppId);
-      if (deals.length) { const d = deals[0]; const sr = await csSearch(title, 1); const csId = sr[0]?.gameID ?? d.gameID;
-        let low = null; if (csId) { const gi = await csGame(csId); if (gi?.cheapestPriceEver) low = cents(gi.cheapestPriceEver.price); }
-        return { csId, cur: cents(d.salePrice), low, dealUrl: `https://www.cheapshark.com/redirect?dealID=${d.dealID}`, free: d.salePrice === "0.00" }; } }
-    const sr = await csSearch(title, 3); if (!sr.length) return null;
-    let best = sr[0]; if (steamAppId) { const sm = sr.find(r => r.steamAppID === String(steamAppId)); if (sm) best = sm; }
-    const gi = await csGame(best.gameID); const low = gi?.cheapestPriceEver ? cents(gi.cheapestPriceEver.price) : null;
-    return { csId: best.gameID, cur: cents(best.cheapest), low,
-      dealUrl: best.cheapestDealID ? `https://www.cheapshark.com/redirect?dealID=${best.cheapestDealID}` : null, free: best.cheapest === "0.00" };
-  } catch { return null; }
 }
 
 // ══════════════════════════════════════════════════
@@ -396,6 +354,9 @@ const BLOCKED = new Set(["grand-theft-aito-vi"]);
  * @param {string} query - game title to search
  * @param {object} [options]
  * @param {boolean} [options.forceRefresh] - re-enrich even if exists
+ * @param {string} [options.expectedGameId]
+ * @param {number} [options.expectedSteamAppId]
+ * @param {number} [options.expectedRawgId]
  * @param {string}  [options.expectedSlug] - hint for best-match selection
  * @param {(title: string) => string | null} [options.rejectResolvedTitle] - optional final identity check before enrichment or writes
  * @returns {Promise<{success:boolean, gameId:string|null, slug:string|null, title:string|null, rawgId:number|null, message:string, alreadyExisted:boolean}>}
@@ -408,7 +369,7 @@ export async function ingestGameDirect(sql, query, options = {}) {
     return reason ? { success: false, gameId: null, slug: null, title: game.name, rawgId: game.id,
       message: `Rejected matched title "${game.name}" (${reason})`, alreadyExisted } : null;
   };
-  const [target] = expectedGameId ? await sql`SELECT id, slug, release_status, release_date, header_image, igdb_id,
+  const [target] = expectedGameId ? await sql`SELECT id, slug, release_status, release_date::text, tags, steam_total_count, is_free, monetization, header_image, igdb_id,
     rawg_id, steam_app_id, is_featured_manual FROM games WHERE id = ${expectedGameId}` : [];
   if (expectedGameId && !target) return { success: false, message: "Expected catalogue game is missing" };
   const verifiedId = Number(target?.rawg_id ?? expectedRawgId);
@@ -442,7 +403,7 @@ export async function ingestGameDirect(sql, query, options = {}) {
   if (!rawgDetail && sc(best) < 30) return { success: false, gameId: null, slug: null, title: best?.name ?? null, rawgId: best?.id ?? null, message: `No confident match for "${query}".`, alreadyExisted: false };
 
   const slug = slugify(best.name);
-  if (BLOCKED.has(slug)) return { success: false, gameId: null, slug: null, title: best.name, rawgId: best.id, message: `"${slug}" is blocklisted.`, alreadyExisted: false };
+  if (BLOCKED.has(slug) || isReviewedSoftware({ name: best.name, id: best.id, slug })) return { success: false, gameId: null, slug: null, title: best.name, rawgId: best.id, message: `"${slug}" is blocklisted.`, alreadyExisted: false };
 
   // ── 3. Check existence ──
   if (target) {
@@ -457,9 +418,15 @@ export async function ingestGameDirect(sql, query, options = {}) {
       LIMIT 1`;
     if (conflict) return { success: false, message: "RAWG identity already belongs to another game" };
   }
-  const [matchedExisting] = target ? [] : await sql`SELECT id, slug, release_status, release_date, header_image, igdb_id, rawg_id, steam_app_id, is_featured_manual
-    FROM games WHERE slug = ${slug} OR rawg_id = ${best.id} LIMIT 1`;
-  const existing = target ?? matchedExisting;
+  const matches = target ? [target] : await sql`SELECT id, slug, release_status, release_date::text, tags, steam_total_count, is_free, monetization, header_image, igdb_id, rawg_id, steam_app_id, is_featured_manual
+    FROM games WHERE slug = ${slug} OR rawg_id = ${best.id} LIMIT 2`;
+  const [existing] = matches;
+  if (matches.length > 1 || (existing?.rawg_id != null && Number(existing.rawg_id) !== best.id)) {
+    return { success: false, message: "Catalogue slug and RAWG identity conflict" };
+  }
+  if (existing && !forceRefresh && expectedSteamAppId && existing.steam_app_id !== expectedSteamAppId) {
+    return { success: false, message: "Existing catalogue entry does not confirm the expected Steam app" };
+  }
   if (existing && !forceRefresh) return rejected(best, true) ??
     { success: true, gameId: existing.id, slug: existing.slug, title: best.name, rawgId: best.id, message: "Already exists.", alreadyExisted: true };
 
@@ -472,50 +439,57 @@ export async function ingestGameDirect(sql, query, options = {}) {
   if (fullGame?.id !== best.id) return { success: false, message: "RAWG detail identity mismatch" };
   const rejectedIdentity = rejected(fullGame, Boolean(existing));
   if (rejectedIdentity) return rejectedIdentity;
-  const linkedSteamId = extractSteamAppId(fullGame.stores, storeLinks);
+  const steamIds = steamListingIds(fullGame.stores, storeLinks);
+  if (steamIds.size > 1) return { success: false, message: "Conflicting Steam store listings" };
+  const [linkedSteamId = null] = steamIds;
   if (expectedSteamAppId && Number(linkedSteamId) !== expectedSteamAppId) {
     return { success: false, message: "RAWG did not confirm the expected Steam app" };
   }
-  if (target?.steam_app_id && linkedSteamId && Number(target.steam_app_id) !== Number(linkedSteamId)) {
+  if (existing?.steam_app_id && linkedSteamId && Number(existing.steam_app_id) !== Number(linkedSteamId)) {
     return { success: false, message: "Steam association conflicts with the stored identity" };
   }
-  const steamAppId = target?.steam_app_id ?? linkedSteamId;
+  const steamAppId = existing?.steam_app_id ?? linkedSteamId;
   if (isLegacySharedSteamListing(existing?.slug ?? slug, steamAppId ?? existing?.steam_app_id)) {
     return { success: false, message: 'Steam lists this app under another catalogue identity.' };
+  }
+  // A newly linked app must not borrow another edition's reviews or activity.
+  if (steamAppId && !existing?.steam_app_id) {
+    const [owner] = await sql`
+      SELECT 1 FROM public.games WHERE steam_app_id = ${steamAppId}
+      UNION ALL
+      SELECT 1 FROM public.game_sources WHERE source_name = 'steam' AND source_game_id = ${String(steamAppId)}
+        AND game_id IS DISTINCT FROM ${existing?.id ?? null}::uuid
+      LIMIT 1`;
+    if (owner) return { success: false, message: "Steam app already belongs to another catalogue identity" };
   }
   const playStoreUrl = extractPlayStoreUrl(fullGame.stores, storeLinks);
   const releaseYear = fullGame.released ? new Date(fullGame.released).getFullYear() : undefined;
   const sources = ["rawg"];
 
-  const [steamRev, steamDet, steamPl, csData, candidateIgdbData, wikiData, hltbData] = await Promise.all([
+  const [steamRev, steamDet, steamPl, candidateIgdbData, wikiData, hltbData] = await Promise.all([
     steamAppId ? getSteamReviews(steamAppId) : null,
     steamAppId ? getSteamDetails(steamAppId) : null,
-    steamAppId && !target ? getSteamPlayers(steamAppId) : null,
-    findDeal(fullGame.name, steamAppId).catch(() => null),
+    steamAppId && !existing ? getSteamPlayers(steamAppId) : null,
     igdbConfigured() ? findIgdb(fullGame.name, releaseYear).catch(e => { console.warn("[ingest] IGDB failed:", e.message); return null; }) : null,
     findWiki(fullGame.name).catch(() => null),
     fetchHLTB(fullGame.name).catch(() => null),
   ]);
-  if (hasSteamAdultOnlyDescriptor(steamDet, steamAppId)) {
-    return { success: false, message: 'Steam classifies this title as adult-only.' };
-  }
-  const igdbData = hasConflictingIgdbIdentity(steamAppId ?? existing?.steam_app_id, candidateIgdbData?.id, fullGame.id) ? null : candidateIgdbData;
+  const rejection = admissionFailure(fullGame, steamAppId, steamDet);
+  if (rejection) return { success: false, gameId: null, slug: null, alreadyExisted: Boolean(existing), message: rejection };
+  const igdbData = hasConflictingIgdbIdentity(steamAppId, candidateIgdbData?.id, fullGame.id)
+    ? null : confirmedIgdb(existing, fullGame, steamAppId, candidateIgdbData);
 
   // ── Process Steam ──
   const sScore = steamRev && validSteamReviewCounts(steamRev.total_positive, steamRev.total_reviews)
     ? Math.round(steamRev.total_positive * 100 / steamRev.total_reviews) : null;
   if (sScore != null) sources.push("steam");
-  const sp = steamDet ? steamPrice(steamDet) : null;
   const curPlayers = steamPl ?? null;
   const allTags = [...(fullGame.tags ?? []).map(t => t.name.toLowerCase()), ...(fullGame.genres ?? []).map(g => g.name.toLowerCase())];
   const hasFreeTag = allTags.some(t => ["free-to-play","free to play","f2p"].includes(t));
 
-  // ── Process CheapShark ──
-  const isFree = sp?.free ?? hasFreeTag;
-  let csId = null, pCur = isFree ? 0 : sp?.cur ?? null, pCurr = sp?.currency ?? "USD", pLow = null, pDealUrl = null;
-  if (csData) { csId = csData.csId;
-    if (!isFree && pCurr === 'USD' && csData.cur > 0 && (pCur === null || csData.cur < pCur)) pCur = csData.cur;
-    pLow = csData.low; pDealUrl = csData.dealUrl; sources.push("cheapshark"); }
+  // Storefront amounts only. Compare third-party offers on user request.
+  const offer = steamOffer(steamAppId, steamDet, hasFreeTag);
+  const isFree = offer?.isFree ?? null;
 
   // ── Process IGDB ──
   let ie = null;
@@ -537,17 +511,10 @@ export async function ingestGameDirect(sql, query, options = {}) {
   const scoreSrc = sTot ? "steam" : ie?.igdbRating ? "igdb"
     : fullGame.metacritic ? "metacritic" : commScore != null ? "rawg" : null;
   const artworkSteamId = existing?.steam_app_id != null && existing.steam_app_id !== steamAppId ? null : steamAppId;
-  const artworkIgdb = matchedIgdbArtwork(igdbData, {
-    igdbId: existing?.igdb_id, steamAppId: artworkSteamId, title: fullGame.name, releaseDate: fullGame.released,
-    developer: fullGame.developers?.[0]?.name, publisher: fullGame.publishers?.[0]?.name, requireCompanies: true,
-  });
-  const igdbRelease = igdbVerifiedReleaseFields(artworkIgdb, new Date(), existing?.release_status);
-  const verifiedRelease = igdbRelease.release_status || fullGame.tba ? igdbRelease : steamVerifiedFullRelease(steamDet, {
-    appId:artworkSteamId, currentStatus:existing?.release_status, catalogueDate:existing?.release_date || fullGame.released, tags:allTags,
-  });
-  const knownFullRelease = ['released','full release'].includes(String(existing?.release_status ?? '').toLowerCase().replace(/[-_]/g, ' ').trim());
-  const relDate = verifiedRelease.release_date ?? (knownFullRelease ? existing.release_date
-    : verifiedRelease.release_status === 'released' ? null : fullGame.released ?? null);
+  const artworkIgdb = igdbData;
+  const { fields: verifiedRelease, observed, knownFull: knownFullRelease } =
+    catalogueRelease(existing, fullGame, linkedSteamId, steamDet, igdbData);
+  const relDate = verifiedRelease.release_date;
   const isUpcoming = relDate ? new Date(relDate) > new Date() : false;
   const isJustRel = relDate ? (Date.now() - new Date(relDate).getTime()) < 14 * 86400000 && revCount < 20 : false;
   const vl = getVerdictLabel(finalScore, conf, isUpcoming, isJustRel);
@@ -621,13 +588,13 @@ export async function ingestGameDirect(sql, query, options = {}) {
     })
     : selectedHeader;
   const finalSS = igdbSS.length ? igdbSS : ssUrls;
-  const monetization = isFree ? "Free" : "Paid";
+  const monetization = !offer ? "Unknown" : isFree ? "Free" : "Paid";
   const now = new Date().toISOString();
 
   const rec = {
     slug, title: fullGame.name, subtitle: null, cover_image: cover, header_image: header,
     screenshots: finalSS, platforms, genres, tags, developer: dev, publisher: pub,
-    release_date: relDate, ...verifiedRelease, description: buildDesc(fullGame, igdbData, wikiData),
+    ...verifiedRelease, description: buildDesc(fullGame, igdbData, wikiData),
     score: finalScore, verdict_label: vl, verdict_summary: genSummary(fullGame.name, finalScore),
     pros: genPros(fullGame, steamRev, igdbData, curPlayers), cons: genCons(fullGame, steamRev, igdbData),
     monetization, performance_notes: "", monetization_notes: "",
@@ -638,7 +605,7 @@ export async function ingestGameDirect(sql, query, options = {}) {
     confidence: conf, verdict_score: finalScore, user_score: sScore,
     featured: false, trending: false,
     rawg_id: fullGame.id, steam_app_id: steamAppId,
-    price_current: pCur, price_currency: pCurr, price_lowest: pLow, price_deal_url: pDealUrl,
+    price_current: offer?.priceCurrent ?? null, price_currency: offer?.priceCurrency ?? null,
     is_free: isFree, current_players: curPlayers,
     players_updated_at: curPlayers !== null ? now : null, peak_players_24h: null,
     trailer_url: ie?.trailerUrl ?? null, trailer_thumbnail: ie?.trailerThumbnail ?? null,
@@ -648,7 +615,7 @@ export async function ingestGameDirect(sql, query, options = {}) {
     metacritic_url: fullGame.metacritic_url ?? null,
     website_url: ie?.websiteUrl ?? fullGame.website ?? null,
     reddit_url: ie?.redditUrl ?? fullGame.reddit_url ?? null,
-    cheapshark_id: csId, steam_rating_label: sTot != null ? steamRev?.review_score_desc ?? null : null,
+    steam_rating_label: sTot != null ? steamRev?.review_score_desc ?? null : null,
     rawg_metacritic: fullGame.metacritic ?? null, rawg_rating: fullGame.rating ?? null,
     score_source: scoreSrc,
     ...hltbPlaytimeFields(hltbData, now),
@@ -657,7 +624,32 @@ export async function ingestGameDirect(sql, query, options = {}) {
     is_provisional: !knownFullRelease && verifiedRelease.release_status !== 'released' && !steamRev && !igdbData,
   };
 
+  const [conflict] = await sql`
+    SELECT 1 FROM public.games WHERE igdb_id = ${artworkIgdb?.id ?? null}
+      AND id IS DISTINCT FROM ${existing?.id ?? null}::uuid
+    UNION ALL
+    SELECT 1 FROM public.game_sources WHERE game_id IS DISTINCT FROM ${existing?.id ?? null}::uuid
+      AND ((source_name='rawg' AND source_game_id=${String(fullGame.id)})
+        OR (source_name='igdb' AND source_game_id=${artworkIgdb ? String(artworkIgdb.id) : null})
+        OR (source_name='steam' AND source_game_id=${steamAppId ? String(steamAppId) : null}))
+    LIMIT 1`;
+  if (conflict) return { success:false, message:'Provider identity belongs to another catalogue entry' };
+
   // ── 6. Upsert game ──
+  const mappings = [['rawg', String(fullGame.id), 'https://rawg.io/games/' + fullGame.slug]];
+  if (steamAppId) mappings.push(['steam', String(steamAppId), 'https://store.steampowered.com/app/' + steamAppId]);
+  if (artworkIgdb && ie?.igdbId) mappings.push(['igdb', String(ie.igdbId), ie.igdbUrl]);
+  async function bindSources(tx, owner) {
+    await tx`INSERT INTO public.game_sources (game_id, source_name, source_game_id, source_url)
+      VALUES ${tx(mappings.map(row => [owner, ...row]))}
+      ON CONFLICT (source_name, source_game_id) DO NOTHING`;
+    const [owned] = await tx`SELECT COUNT(*)::int AS total FROM public.game_sources
+      JOIN (VALUES ${tx(mappings.map(([name,id]) => [name,id]))}) AS wanted(provider, external_id)
+        ON source_name = wanted.provider AND source_game_id = wanted.external_id
+      WHERE game_id = ${owner}`;
+    if (owned.total !== mappings.length) throw Error("Provider ownership changed during ingest");
+  }
+
   let gameId;
   if (existing) {
     // UPDATE — preserve editorial fields that may have been manually edited
@@ -713,60 +705,59 @@ export async function ingestGameDirect(sql, query, options = {}) {
       }
       upd[key] = val;
     }
-    if (curPlayers === null) {
-      delete upd.current_players;
-      delete upd.players_updated_at;
-    } else upd.momentum = 0;
+    // Keep the pair consistent when provider data is missing, conflicting
+    // or editorially controlled. Never infer Paid from an absent free tag.
+    delete upd.is_free;
+    delete upd.monetization;
+    if (offer && observed.is_free === isFree && observed.monetization && !existing.is_featured_manual && cur?.monetization === existing.monetization &&
+        ['Paid','Free','Unknown',null].includes(cur.monetization)) {
+      upd.is_free = observed.is_free;
+      upd.monetization = observed.monetization;
+    } else if (!offer || existing.is_free !== isFree || existing.monetization !== monetization) {
+      for (const key of ['price_current','price_currency','price_lowest','price_deal_url']) delete upd[key];
+    }
+    // Metadata refresh must not reset a measured baseline or its timestamp.
+    delete upd.current_players;
+    delete upd.players_updated_at;
     delete upd.peak_players_24h;
     if (cur?.cover_image && !Object.hasOwn(upd, 'cover_image')) upd.media_source = cur.media_source;
 
+    preserveRefreshEvidence(upd, existing);
     const updateHeader = header && header !== existing.header_image;
     if (updateHeader || Object.keys(upd).length > 0) {
-      const guarded = process.env.CATALOGUE_SOURCE_MUTATION_GUARD === "1";
       const affected = await runCatalogueWrite(sql, "provider-ingest", async (tx, register) => {
-        register([existing.id], [cur?.write_revision, upd, updateHeader, existing.header_image]);
-        const revision = guarded ? tx` AND updated_at = ${cur?.write_revision ?? null}::timestamptz` : tx``;
+        register([existing.id], [cur?.write_revision, upd, updateHeader, existing.header_image, mappings]);
+        // Bind through text so postgres.js preserves fractional microseconds.
+        const revision = tx` AND rawg_id IS NOT DISTINCT FROM ${existing.rawg_id}
+          AND steam_app_id IS NOT DISTINCT FROM ${existing.steam_app_id}
+          AND igdb_id IS NOT DISTINCT FROM ${existing.igdb_id}
+          AND updated_at = ${cur?.write_revision ?? null}::text::timestamptz`;
         const result = updateHeader
           ? await tx`UPDATE games SET ${tx(upd)}, header_image = CASE WHEN header_image IS NOT DISTINCT FROM ${existing.header_image}
               AND (is_featured_manual IS NOT TRUE OR NULLIF(header_image, '') IS NULL)
               THEN ${header} ELSE header_image END WHERE id = ${existing.id}${revision}`
           : await tx`UPDATE games SET ${tx(upd)} WHERE id = ${existing.id}${revision}`;
-        if (guarded && result.count !== 1) throw Error("Provider ingest game changed before source commit");
+        if (result.count !== 1) throw Error("Provider ingest game changed before source commit");
+        await bindSources(tx, existing.id);
         return result.count;
-      }, { transaction: false });
-      if (guarded && affected !== 1) throw Error("Provider ingest game update could not be confirmed");
+      });
+      if (affected !== 1) throw Error("Provider ingest game update could not be confirmed");
+    } else {
+      await sql.begin(tx => bindSources(tx, existing.id));
     }
     gameId = existing.id;
   } else {
     // INSERT
-    const [row] = await sql`INSERT INTO games ${sql(rec)} ON CONFLICT (slug) DO NOTHING RETURNING id`;
+    const row = await sql.begin(async tx => {
+      const [created] = await tx`INSERT INTO games ${tx(rec)} ON CONFLICT (slug) DO NOTHING RETURNING id`;
+      if (created) await bindSources(tx, created.id);
+      return created;
+    });
     if (row) { gameId = row.id; }
-    else { const [ex] = await sql`SELECT id FROM games WHERE slug = ${slug} LIMIT 1`; gameId = ex?.id ?? null; }
+    else return { success: false, message: "Catalogue slug claimed during ingest. Recheck identity before retrying." };
   }
 
   if (!gameId) return { success: false, gameId: null, slug, title: fullGame.name, rawgId: fullGame.id, message: "DB insert failed.", alreadyExisted: false };
-
-  // ── 7. Source mappings ──
-  await sql`INSERT INTO game_sources (game_id, source_name, source_game_id, source_url)
-    VALUES (${gameId}, 'rawg', ${String(fullGame.id)}, ${"https://rawg.io/games/" + fullGame.slug})
-    ON CONFLICT (source_name, source_game_id) DO NOTHING`.catch((error) => {
-      if (isInfrastructureDbError(error)) throw error;
-    });
-  if (steamAppId) await sql`INSERT INTO game_sources (game_id, source_name, source_game_id, source_url)
-    VALUES (${gameId}, 'steam', ${String(steamAppId)}, ${"https://store.steampowered.com/app/" + steamAppId})
-    ON CONFLICT (source_name, source_game_id) DO NOTHING`.catch((error) => {
-      if (isInfrastructureDbError(error)) throw error;
-    });
-  if (artworkIgdb && ie?.igdbId) await sql`INSERT INTO game_sources (game_id, source_name, source_game_id, source_url)
-    VALUES (${gameId}, 'igdb', ${String(ie.igdbId)}, ${ie.igdbUrl})
-    ON CONFLICT (source_name, source_game_id) DO NOTHING`.catch((error) => {
-      if (isInfrastructureDbError(error)) throw error;
-    });
-  if (csId) await sql`INSERT INTO game_sources (game_id, source_name, source_game_id, source_url)
-    VALUES (${gameId}, 'cheapshark', ${csId}, ${pDealUrl})
-    ON CONFLICT (source_name, source_game_id) DO NOTHING`.catch((error) => {
-      if (isInfrastructureDbError(error)) throw error;
-    });
 
   return { success: true, gameId, slug, title: fullGame.name, rawgId: fullGame.id, message: existing ? `"${fullGame.name}" refreshed.` : `"${fullGame.name}" ingested.`, alreadyExisted: !!existing };
 }
@@ -783,37 +774,85 @@ export async function ingestGameDirect(sql, query, options = {}) {
 export async function reEnrichBatch(sql, { limit = 10 } = {}) {
   const batchLimit = Math.min(Math.max(1, limit), 50);
   const lockCutoff = new Date(Date.now() - 10 * 60000).toISOString();
-  const priorityLimit = Math.min(batchLimit, 4);
-  const priority = await sql`
-    SELECT g.id, g.title
-    FROM public.games g
-    LEFT JOIN public.maintenance_item_due_state s ON s.game_id = g.id AND s.job = 're-enrich'
-    WHERE (g.release_date BETWEEN current_date - 30 AND current_date + 30 OR g.trending IS TRUE)
-      AND CASE WHEN s.failures > 0 THEN s.next_attempt_at
-        ELSE LEAST(s.next_attempt_at, COALESCE(g.last_enriched_at + interval '2 days', '-infinity')) END <= now()
+  const priorityLimit = Math.min(Math.max(0, batchLimit - 1), 4);
+  // Reuse the priority scan. Report target breaches even when all due
+  // games are locked or backing off. Timestamps alone do not qualify growth.
+  const snapshot = await sql`
+    WITH candidates AS MATERIALIZED (
+      SELECT g.id, g.title, g.last_enriched_at, g.players_updated_at, g.current_players,
+        g.steam_app_id, g.is_refreshing, g.refresh_started_at, s.next_attempt_at, s.failures,
+        ((g.release_date BETWEEN current_date - 30 AND current_date + 30 OR g.trending IS TRUE
+      OR (g.steam_app_id IS NOT NULL AND g.rawg_id IS NOT NULL AND
+        (g.release_status IN ('early_access','early-access') OR (g.release_status IS NULL AND 'Early Access' = ANY(g.tags)))))) IS TRUE AS urgent
+      FROM public.games g
+      LEFT JOIN public.maintenance_item_due_state s ON s.game_id = g.id AND s.job = 're-enrich'
+    ), cohorts AS (
+      SELECT urgent, count(*) AS total,
+        count(*) FILTER (WHERE last_enriched_at IS NULL OR last_enriched_at > now()) AS unknown,
+        count(*) FILTER (WHERE last_enriched_at BETWEEN
+          now() - CASE WHEN urgent THEN interval '1 day' ELSE interval '45 days' END AND now()) AS fresh,
+        floor(extract(epoch FROM now()-min(last_enriched_at) FILTER (WHERE last_enriched_at <= now()))/3600) AS oldest,
+        count(*) FILTER (WHERE failures > 0 AND next_attempt_at > now()) AS backing_off,
+        count(*) FILTER (WHERE steam_app_id > 0) AS steam_rows,
+        count(*) FILTER (WHERE steam_app_id > 0 AND current_players >= 0
+          AND players_updated_at BETWEEN now()-interval '24 hours' AND now()) AS recent_players,
+        floor(extract(epoch FROM now()-min(players_updated_at) FILTER
+          (WHERE steam_app_id > 0 AND current_players >= 0 AND players_updated_at <= now()))/3600) AS oldest_players
+      FROM candidates GROUP BY urgent
+    ), summary AS (
+      SELECT jsonb_object_agg(CASE WHEN urgent THEN 'priority' ELSE 'rotation' END,
+        jsonb_build_object('total',total,'unknown',unknown,'fresh',fresh,'backlog',total-fresh,
+          'oldestHours',oldest,'backingOff',backing_off,'steamRows',steam_rows,
+          'recentPlayerRows',recent_players,'oldestPlayerHours',oldest_players)) AS catalogue
+      FROM cohorts
+    )
+    SELECT picked.*, summary.catalogue FROM summary LEFT JOIN (
+      SELECT g.id, g.title, g.last_enriched_at FROM candidates g WHERE urgent
+      AND CASE WHEN g.failures > 0 THEN g.next_attempt_at
+        ELSE LEAST(g.next_attempt_at, COALESCE(g.last_enriched_at + interval '1 day', '-infinity')) END <= now()
       AND (g.is_refreshing IS DISTINCT FROM true OR g.refresh_started_at < ${lockCutoff} OR g.refresh_started_at IS NULL)
-    ORDER BY COALESCE(s.next_attempt_at, g.last_enriched_at, '-infinity'), g.id
-    LIMIT ${priorityLimit}`;
+    ORDER BY COALESCE(g.next_attempt_at, g.last_enriched_at, '-infinity'), g.id
+    LIMIT ${priorityLimit}
+    ) picked ON true`;
+  const priority = snapshot.filter(game => game.id);
+  const catalogue = snapshot[0]?.catalogue ?? null;
+  // Keep at least half of deep rotation in strict oldest-due order.
+  // Prefer games without a verified IGDB mapping for the remaining slots.
+  const slots = batchLimit - priority.length;
   const rotating = await sql`
-    SELECT g.id, g.title
-    FROM public.games g
-    LEFT JOIN public.maintenance_item_due_state s ON s.game_id = g.id AND s.job = 're-enrich'
-    WHERE g.id <> ALL(${priority.map(game => game.id)}::uuid[])
-      AND COALESCE(s.next_attempt_at, g.last_enriched_at + interval '45 days', '-infinity') <= now()
-      AND (g.is_refreshing IS DISTINCT FROM true OR g.refresh_started_at < ${lockCutoff} OR g.refresh_started_at IS NULL)
-    ORDER BY COALESCE(s.next_attempt_at, g.last_enriched_at, '-infinity'), g.id
-    LIMIT ${batchLimit - priority.length}`;
-  const all = [...priority.map(game => ({ ...game, dueDays: 2 })), ...rotating.map(game => ({ ...game, dueDays: 45 }))];
+    WITH due AS (
+      SELECT g.id,g.title,g.last_enriched_at,
+        COALESCE(s.next_attempt_at,g.last_enriched_at,'-infinity') AS due_at,
+        (m.game_id IS NULL AND g.rawg_id > 0) IS TRUE AS needs_rawg
+      FROM public.games g
+      LEFT JOIN public.game_sources m ON m.game_id=g.id AND m.source_name='igdb' AND m.source_game_id=g.igdb_id::text
+      LEFT JOIN public.maintenance_item_due_state s ON s.game_id=g.id AND s.job='re-enrich'
+      WHERE g.id <> ALL(${priority.map(game => game.id)}::uuid[])
+        AND COALESCE(s.next_attempt_at, g.last_enriched_at + interval '45 days', '-infinity') <= now()
+        AND (g.is_refreshing IS DISTINCT FROM true OR g.refresh_started_at < ${lockCutoff} OR g.refresh_started_at IS NULL)
+    ), ranked AS (
+      SELECT *, row_number() OVER (PARTITION BY needs_rawg ORDER BY due_at,id) AS n FROM due
+    )
+    SELECT id,title,last_enriched_at FROM ranked
+    ORDER BY (needs_rawg AND n<=${Math.floor(slots/2)}) DESC, due_at,id LIMIT ${slots}`;
+  const all = [...priority.map(game => ({ ...game, dueDays: 1 })), ...rotating.map(game => ({ ...game, dueDays: 45 }))];
   const log = [`Selected ${all.length} due games (${priority.length} priority, ${rotating.length} rotating)`];
 
+  // Record only aggregate ages for rows already selected. Do not issue a
+  // second catalogue scan or count missing observations as fresh.
+  const coverage = { priority: priority.length, rotating: rotating.length,
+    missing: 0, oldestHours: null, exceptions: 0, deferred: 0, locked: 0 };
   let ok = 0, fail = 0;
   for (const game of all) {
+    const observed = new Date(game.last_enriched_at ?? NaN).getTime();
+    if (!Number.isFinite(observed) || observed > Date.now()) coverage.missing++;
+    else coverage.oldestHours = Math.max(coverage.oldestHours ?? 0, Math.floor((Date.now() - observed) / 3600000));
     const now = new Date().toISOString();
     // Acquire lock
     try { const [lk] = await sql`UPDATE games SET is_refreshing = true, refresh_started_at = ${now}
       WHERE id = ${game.id}
         AND (is_refreshing = false OR is_refreshing IS NULL OR refresh_started_at < ${lockCutoff} OR refresh_started_at IS NULL) RETURNING id`;
-      if (!lk) { log.push(`SKIP ${game.title} — locked`); continue; }
+      if (!lk) { coverage.locked++; log.push(`SKIP ${game.title} — locked`); continue; }
     } catch (error) {
       if (isInfrastructureDbError(error)) throw error;
       fail++;
@@ -825,7 +864,7 @@ export async function reEnrichBatch(sql, { limit = 10 } = {}) {
     try {
       const r = await ingestGameDirect(sql, game.title, { forceRefresh: true, expectedGameId: game.id });
       succeeded = r.success;
-      if (r.success) { ok++; log.push(`OK ${game.title}`); } else { fail++; log.push(`FAIL ${game.title} — ${r.message}`); }
+      if (r.success) { ok++; log.push(`OK ${game.title}`); } else { coverage.deferred++; fail++; log.push(`FAIL ${game.title} — ${r.message}`); }
     } catch (e) {
       if (isInfrastructureDbError(e)) throw e;
       fail++;
@@ -842,5 +881,6 @@ export async function reEnrichBatch(sql, { limit = 10 } = {}) {
     await recordMaintenanceAttempt(sql, "re-enrich", game.id, succeeded, game.dueDays);
     await new Promise(r => setTimeout(r, 500)); // rate limit
   }
-  return { refreshed: ok, failed: fail, total: all.length, fastPathCount: priority.length, staleCount: rotating.length, log };
+  coverage.exceptions = fail - coverage.deferred;
+  return { refreshed: ok, failed: fail, coverage, catalogue, total: all.length, fastPathCount: priority.length, staleCount: rotating.length, log };
 }

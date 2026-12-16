@@ -2,6 +2,7 @@
 
 import { useState, useCallback, useRef, useEffect, useLayoutEffect, useSyncExternalStore } from "react";
 import Link from "next/link";
+import PCPriceCheck from '@/components/PCPriceCheck';
 import { useQuery } from "@tanstack/react-query";
 import { motion } from "framer-motion";
 import {
@@ -22,7 +23,7 @@ import dynamic from "next/dynamic";
 import SteamObservationTime from "@/components/SteamObservationTime";
 import type { SteamNewsArticle, SteamAchievementItem } from "@/lib/api";
 import type { Game, PaginatedResponse, Review } from "@/lib/types";
-import { formatDate, scoreColor, cn, formatPrice, scoreGlowClass, formatTimeAgo } from "@/lib/utils";
+import { formatDate, scoreColor, cn, scoreGlowClass, formatTimeAgo } from "@/lib/utils";
 import { displaySteamReviewEvidence, verdictConfidencePercent } from '@/lib/utils/scoring';
 import { formatReviewedSteamModes } from '@/lib/utils/reviewed-discovery-modes.mjs';
 import PlatformIcon from "@/components/ui/PlatformIcon";
@@ -122,7 +123,7 @@ function PlayerObservation({ count, observedAt }: { count: number; observedAt?: 
         <span className="text-lg font-bold text-accent tabular-nums">{playerCountFormat.format(count)}</span>
       </div>
       {Number.isFinite(observed) && (
-        <p className="text-[10px] text-tertiary/60 mt-0.5">
+        <p className="text-[10px] text-tertiary mt-0.5">
           Observed <SteamObservationTime observedAt={observedAt} />
         </p>
       )}
@@ -401,7 +402,7 @@ export default function GameDetailClientPage({
                   className={cn(
                     "min-w-[26px] h-[26px] rounded-lg text-[10px] font-medium transition-colors",
                     pg === achievementsPage
-                      ? "bg-accent text-white"
+                      ? "bg-accent text-accent-foreground"
                       : "text-secondary hover:text-foreground hover:bg-surface-2 border border-border"
                   )}
                 >
@@ -512,9 +513,7 @@ export default function GameDetailClientPage({
     );
   }
 
-  const currentPrice = formatPrice(game.priceCurrent, game.priceCurrency);
-  const lowestPrice = formatPrice(game.priceLowest, game.priceCurrency);
-  const sc = scoreColor(game.score);
+
   const isPreviewGame = game.isPreview === true;
   const isProvisional = game.isProvisional || game.releaseStatus === "upcoming" || game.verdictLabel === "COMING SOON";
   const notices = getGameNotices(game);
@@ -575,10 +574,11 @@ export default function GameDetailClientPage({
                   </span>
                 ))}
                 {game.isFree && (
-                  <PixelBadge variant="success" size="md">Free to Play</PixelBadge>
+                  <span className="rounded-lg bg-emerald-950 px-2.5 py-1 text-xs font-semibold text-emerald-100">Free to Play</span>
                 )}
                 {(game.releaseDate || game.releaseTiming?.precision !== 'tba' && game.releaseTiming) && (
                   <span className="text-xs hero-overlay-text-muted font-medium ml-1">
+                    {game.originalEarlyAccessDay ? "Full release · " : ""}
                     {formatReleaseTiming(game.releaseTiming ?? resolveReleaseTiming(game.releaseDate))}
                   </span>
                 )}
@@ -763,32 +763,17 @@ export default function GameDetailClientPage({
                         <VerdictBadge label={game.verdictLabel} size="lg" />
                       </div>
                       <p className="text-sm md:text-base text-secondary leading-relaxed">
-                        {game.verdictSummary}
+                        {game.verdictSummary.startsWith("Verdict " + game.score + "/100, based on")
+                          ? <span className="font-medium">Verdict score{game.reviewCount > 0 && ` · ${game.reviewCount.toLocaleString("en-US")} scoring review${game.reviewCount === 1 ? "" : "s"}`}</span>
+                          : game.verdictSummary}
                       </p>
                     </div>
                   </div>
 
                   {/* Rating breakdown */}
                   <div className="mt-5 pt-4 border-t border-border/50 space-y-3">
-                    <div className="grid grid-cols-3 gap-4">
-                      <div className="text-center space-y-0.5">
-                        <p className={cn("text-xl font-bold", sc)}>{game.score}</p>
-                        <p className="text-[10px] text-tertiary uppercase tracking-wider">Verdict</p>
-                      </div>
-                      <div className="text-center space-y-0.5">
-                        <p className={cn("text-xl font-bold", steamPositivePercent != null ? scoreColor(steamPositivePercent) : "text-tertiary")}>
-                          {steamPositivePercent != null ? `${steamPositivePercent}%` : "—"}
-                        </p>
-                        <p className="text-[10px] text-tertiary uppercase tracking-wider">Steam</p>
-                      </div>
-                      <div className="text-center space-y-0.5">
-                        <p className={cn("text-xl font-bold", game.igdbRating ? scoreColor(game.igdbRating) : "text-tertiary")}>
-                          {game.igdbRating ? Math.round(game.igdbRating) : "—"}
-                        </p>
-                        <p className="text-[10px] text-tertiary uppercase tracking-wider">IGDB critics</p>
-                      </div>
-                    </div>
-                    <ScoreChips game={game} variant="full" className="justify-center" />
+                    {(steamPositivePercent != null || game.igdbRating != null || game.rawgMetacritic != null) &&
+                      <ScoreChips game={game} variant="full" className="justify-center" />}
                     <p className="text-xs text-secondary text-center">
                       <span className="block font-medium text-foreground">
                         {reviewConfidence != null ? `Review confidence ${reviewConfidence}%` : "Review confidence unavailable"}
@@ -1182,7 +1167,7 @@ export default function GameDetailClientPage({
 
               {/* ── Where to Play ── */}
               <FadeInSection>
-                {(game.steamUrl || game.playStoreUrl || game.appStoreUrl || game.websiteUrl || currentPrice) && (
+                {(game.steamUrl || game.playStoreUrl || game.appStoreUrl || game.websiteUrl || game.steamAppId) && (
                   <section className="rounded-2xl border border-border bg-surface p-5 space-y-4">
                     <h3 className="text-sm font-bold text-foreground uppercase tracking-wider section-title-line">
                       Where to Play
@@ -1224,18 +1209,6 @@ export default function GameDetailClientPage({
                           <span className="text-xs text-tertiary group-hover:text-secondary transition-colors">→</span>
                         </a>
                       )}
-                      {game.priceDealUrl && (
-                        <a
-                          href={game.priceDealUrl}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          className="flex items-center gap-3 px-4 py-3 text-sm font-medium rounded-xl border border-border bg-surface-2 text-foreground hover:border-warning hover:bg-warning/5 transition-all group w-full"
-                        >
-                          <Tag className="w-4 h-4 text-warning" />
-                          <span className="flex-1">Best Deal</span>
-                          <span className="text-xs text-tertiary group-hover:text-warning transition-colors">→</span>
-                        </a>
-                      )}
                       {game.websiteUrl && (
                         <a
                           href={game.websiteUrl}
@@ -1249,24 +1222,7 @@ export default function GameDetailClientPage({
                         </a>
                       )}
                     </div>
-
-                    {/* Price info */}
-                    {(currentPrice || lowestPrice) && (
-                      <div className="pt-3 border-t border-border/50 space-y-1.5">
-                        {currentPrice && (
-                          <div className="flex justify-between text-sm">
-                            <span className="text-tertiary">Current price</span>
-                            <span className="font-bold text-accent">{currentPrice}</span>
-                          </div>
-                        )}
-                        {lowestPrice && (
-                          <div className="flex justify-between text-sm">
-                            <span className="text-tertiary">All-time low</span>
-                            <span className="font-semibold text-success">{lowestPrice}</span>
-                          </div>
-                        )}
-                      </div>
-                    )}
+                    {game.steamAppId && !game.isFree && !game.isPreview && <PCPriceCheck slug={game.slug} app={game.steamAppId} />}
                   </section>
                 )}
               </FadeInSection>
@@ -1613,10 +1569,9 @@ export default function GameDetailClientPage({
         <FadeInSection>
           <div className="text-[10px] text-tertiary border-t border-border pt-4 mt-8 space-y-1">
             <p>
-              Data sourced from RAWG, Steam, IGDB, CheapShark, Wikipedia, HLTB, and GX Corner.
-              {game.enrichmentSources && game.enrichmentSources.length > 0 && (
-                <> Sources: {game.enrichmentSources.join(", ")}.</>
-              )}
+              {game.enrichmentSources?.length
+                ? <>Catalogue sources include {game.enrichmentSources.join(", ")}.</>
+                : <>Catalogue data from Verdict Games.</>}
             </p>
             <p>
               All game titles, trademarks, and copyrights belong to their respective owners.

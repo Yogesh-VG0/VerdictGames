@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { applySteamObservations, isSteamObservationDue, legacySteamRotationLimit, readLegacySteamPlayerBatch, readSteamPlayerBatch, selectSteamPriority, withSteamObservationWriter } from "./steam-player-batch.mjs";
+import { steamSnapshotMode, applySteamObservations, isSteamObservationDue, legacySteamRotationLimit, readLegacySteamPlayerBatch, readSteamPlayerBatch, selectSteamPriority, withSteamObservationWriter } from "./steam-player-batch.mjs";
 
 test("sets the mirror marker inside the same transaction as the observation write", async () => {
   const events = [];
@@ -30,8 +30,19 @@ test("persists a Steam observation only while the sampled AppID still belongs to
       return "values";
     }
     const statement = parts.join("?");
+    if (statement.startsWith("concat(")) {
+      assert.match(statement, /rival.steam_app_id = g.steam_app_id AND rival.id <> g.id/);
+      assert.match(statement, /claim.game_id IS DISTINCT FROM g.id/);
+      return "unique";
+    }
+    if (statement.includes("pg_catalog.pg_attribute")) return [{mode:"identity"}];
     assert.match(statement, /g\.id = incoming\.id AND g\.steam_app_id = incoming\.app_id/);
     assert.match(statement, /g\.players_updated_at IS NULL OR g\.players_updated_at </);
+    assert.match(statement, /snap\.steam_app_id = incoming\.app_id/);
+    assert.match(statement, /INSERT INTO public\.player_snapshots\(game_id, steam_app_id, player_count, recorded_at\)/);
+    assert.match(statement, /interval '27 hours'/);
+    assert.match(statement, /interval '21 hours'/);
+    assert.match(statement, /ORDER BY abs.*interval '24 hours'/);
     return [{ id: "a", current_players: 0 }];
   };
   assert.deepEqual(await applySteamObservations(sql, updates, timestamp), [{ id: "a", current_players: 0 }]);
@@ -51,6 +62,7 @@ test("a short recovery window reduces only the native hourly rotation and preser
   const reads = [priority, [], rotation];
   const calls = [];
   const batch = await readLegacySteamPlayerBatch(async (parts, ...values) => {
+    if (parts[0].startsWith("concat(")) return "unique";
     calls.push(values);
     return reads.shift();
   }, active);
@@ -86,6 +98,7 @@ test("hourly Steam refresh reuses recent observations and reserves slots for sta
   const reads = [priority, [{ cursor: "example-cursor" }], rotation];
   const calls = [];
   const batch = await readLegacySteamPlayerBatch(async (parts, ...values) => {
+    if (parts[0].startsWith("concat(")) return "unique";
     calls.push(values);
     return reads.shift();
   }, { playersOnly: true, eventName: "workflow_dispatch", now });
@@ -106,7 +119,7 @@ test("hourly refresh skips only sufficiently recent observations and advances th
   const rotation = Array.from({ length: 24 }, (_, i) => row(i + 37, 100, i < 8 ? 180 : 240));
   const run = playersOnly => {
     const reads = [priority, [], rotation];
-    return readSteamPlayerBatch(async () => reads.shift(), { playersOnly, now });
+    return readSteamPlayerBatch(async parts => parts[0].startsWith("concat(") ? "unique" : reads.shift(), { playersOnly, now });
   };
   const full = await run(false);
   const hourly = await run(true);
@@ -119,4 +132,24 @@ test("hourly refresh skips only sufficiently recent observations and advances th
   assert.equal(isSteamObservationDue(row(1, 100, -1), now), true);
   assert.equal(isSteamObservationDue({ ...row(1, 1500, 60), players_updated_at: null }, now), true);
   assert.equal(isSteamObservationDue(row(1, 1500, 90), now), true);
+});
+
+test('pre-migration observations check ownership and never attribute legacy history', async () => {
+  const seen = [];
+  const sql = parts => {
+    if (!parts.raw) return 'values';
+    const text = parts.join('?');
+    if (text.includes('pg_catalog.pg_attribute')) return [{mode:'current-only'}];
+    seen.push(text);
+    return [];
+  };
+  await applySteamObservations(sql, [{id:'a',appId:1234,players:9}], '2026-12-17T02:00:00Z');
+  assert.equal(seen.length,2);
+  assert.match(seen[0], /claim.game_id IS DISTINCT FROM g.id/);
+  assert.match(seen[1], /momentum = 0/);
+  assert.match(seen[1], /g.steam_app_id = incoming.app_id/);
+  assert.match(seen[1], /g.players_updated_at </);
+  assert.doesNotMatch(seen[1], /player_snapshots/);
+  await assert.rejects(steamSnapshotMode(() => [{mode:'invalid'}]), /Unsupported/);
+  await assert.rejects(steamSnapshotMode(() => {throw Error('offline')}), /offline/);
 });

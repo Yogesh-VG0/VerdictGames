@@ -3,6 +3,35 @@ import { computeConfidence, computeCriticScore, computeVerdictScore, normalizedS
 // Each entry binds the saved UUID and provider identity to independently reviewed
 // contamination. Media replacements are the exact Steam listing's assets.
 const reviewed = [
+  // Steam 638230 and Wikidata Q677274 identify Journey. IGDB 15467 and
+  // the saved gallery are shared with Strange Journey (Q840253).
+  {
+    slug: 'journey', id: 'b2da267c-6372-40a8-a11a-252bbeefdfbe',
+    steam: 638230, rawg: 3254, igdb: 15467, incorrectCritic: 90, requirePair: true,
+    cover: 'co26fw', gallery: ['mq7moenvlgnqyclhdsw0', 'scpuoq', 'scpuoy', 'scpuoo', 'scpuop', 'scpuor'],
+    screenshot: 'ss_c7741b2d22bdd5e5765816c9ef1b1e675616ce81.1920x1080.jpg',
+    descriptionPrefix: "Create your Sim's unique Star Wars story",
+    description: 'Cross a desert of shifting sand and explore the ruins of a lost civilization on the way to a distant mountain, alone or with another traveler.',
+  },
+  // The Steam pixel remaster is not Final Fantasy X (Q223381, IGDB 418).
+  // Do not substitute the original 1987 game's numeric identifier.
+  {
+    slug: 'final-fantasy', id: '4e7dc8e3-a69e-45b6-af26-b6bc4e733667',
+    steam: 1173770, rawg: 1571, igdb: 418, incorrectCritic: 95, requirePair: true,
+    cover: 'co1tr1', gallery: ['sc9ge7', 'sc9ge8', 'sc9ge9', 'sc9gea', 'sc9geb', 'sc9gec'],
+    screenshot: 'ss_7e34ab09960bc0f761461c06433386e68c0a0174.1920x1080.jpg',
+    descriptionPrefix: 'Final Fantasy X is the tenth main installment',
+    description: 'Choose classes for four Warriors of Light and guide them on a quest to restore the power of the crystals in this pixel remaster of the first Final Fantasy.',
+    oldReleaseDate: '2002-10-05', newReleaseDate: '2021-07-28',
+  },
+  // Steam 364360 (Q20712541) versus 594570 (Q29061507). Do not infer
+  // a replacement critic input from the sequel or replace unverified art.
+  {
+    slug: 'total-war-warhammer', id: 'd8fab0b2-4e0b-4485-8bcf-12aa03af8f59',
+    steam: 364360, rawg: 9845, igdb: 28028, incorrectCritic: 88, requirePair: true,
+    gallery: [], descriptionPrefix: 'Total War: Warhammer II is a strategy game',
+    description: 'Lead a faction across the Old World, managing provinces and alliances between real-time battles fought by armies of soldiers, monsters and spellcasters.',
+  },
   {
     slug: 'here-be-dragons', id: '04356713-ddaa-43d7-894f-cb09a0f65c00',
     steam: 945680, rawg: 244820, igdb: 11667, incorrectCritic: 84,
@@ -60,6 +89,8 @@ function correctRating(row) {
 
 export function reviewedIgdbMetadata(row) {
   const item = reviewed.find(record => row.id === record.id && row.slug === record.slug);
+  if (item?.requirePair && (row.steam_app_id !== item.steam || row.igdb_id !== item.igdb ||
+      row.rawg_id !== item.rawg)) return {};
   if (!item || (row.igdb_id != null && row.igdb_id !== item.igdb) ||
     (row.steam_app_id != null && row.steam_app_id !== item.steam) ||
     (row.rawg_id != null && row.rawg_id !== item.rawg)) return {};

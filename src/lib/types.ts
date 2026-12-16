@@ -26,7 +26,7 @@ export type MonetizationType =
 
 export type VerdictLabel = "MUST PLAY" | "WORTH IT" | "MIXED" | "SKIP" | "COMING SOON" | "JUST RELEASED" | "NOT YET RATED" | "CANCELLED";
 
-export type SortOption = "relevance" | "newest" | "upcoming" | "recently-added" | "top-rated" | "trending" | "catalogue-rank";
+export type SortOption = "relevance" | "newest" | "upcoming" | "recently-added" | "top-rated" | "trending" | "catalogue-rank" | "highest-rated" | "most-reviewed" | "hidden-gems";
 
 export type LibraryStatus = "wishlist" | "playing" | "completed" | "dropped" | "paused";
 
@@ -148,7 +148,7 @@ export interface Game {
 export type GameCardData = Pick<Game,
   'id' | 'slug' | 'title' | 'coverImage' | 'platforms' | 'genres' | 'releaseDate' | 'releaseDateTba'
   | 'score' | 'verdictLabel' | 'verdictSummary' | 'confidence' | 'scoreSource' | 'isPreview' | 'rawgId'
-  | 'isProvisional' | 'releaseStatus' | 'releaseTiming' | 'trendingReason' | 'playersUpdatedAt'>;
+  | 'isProvisional' | 'releaseStatus' | 'releaseTiming' | 'trendingReason' | 'playersUpdatedAt' | 'currentPlayers'>;
 
 export interface Review {
   id: string;
@@ -265,7 +265,15 @@ export interface LibraryStats {
   genreBreakdown: Record<string, number>;
 }
 
-export interface SearchFilters {
+export interface ChartFilters {
+  developer?: string;
+  publisher?: string;
+  fromYear?: string;
+  toYear?: string;
+  minScore?: string;
+}
+
+export interface SearchFilters extends ChartFilters {
   query?: string;
   platform?: Platform | "All";
   genre?: string;
@@ -305,6 +313,7 @@ export interface AuthUser {
    ═══════════════════════════════════════════════════ */
 
 export interface GXDeal {
+  advertisedDiscount?: number;
   id: string;
   title: string;
   cover: string | null;

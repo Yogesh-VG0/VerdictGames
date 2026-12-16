@@ -60,7 +60,9 @@ try {
     igdb_id: null, rawg_id: null, steam_app_id: 427410, title: 'The Third Featured Game',
     steam_url: 'https://store.steampowered.com/app/427410',
     header_image: 'https://shared.fastly.steamstatic.com/store_item_assets/steam/apps/427410/library_hero.jpg' });
-  if (phase === 'after') games.push({ ...games[0], id: randomUUID(), slug: 'ux-fixture-missing-art', title: 'A Very Long Adventure Title: The Complete Collector’s Edition', cover_image: '', header_image: '', screenshots: [], featured: false, trending: false });
+  if (phase === 'after') games.push({ ...games[0], id: randomUUID(), slug: 'ux-fixture-missing-art',
+    igdb_id: null, rawg_id: null, steam_app_id: null, steam_url: null, current_players: null, players_updated_at: null,
+    title: 'A Very Long Adventure Title: The Complete Collector’s Edition', cover_image: '', header_image: '', screenshots: [], featured: false, trending: false });
   assert.equal((await admin.from('games').select('id').in('slug', games.map(g => g.slug))).data?.length, 0, 'Never overwrite an existing record');
   const inserted = await admin.from('games').insert(games).select('id');
   assert.ifError(inserted.error); ids.push(...inserted.data.map(g => g.id));
@@ -96,22 +98,11 @@ try {
         assert.equal(data.overflow, false, `${name}/${theme}/${width}: horizontal overflow`);
         assert.ok(data.headerRight <= width + 1, `${name}/${theme}/${width}: header controls offscreen`);
         if (name === 'home' && width === 390) {
-          const rankings = page.getByRole('navigation', { name: 'Top rated by platform' });
-          const shortcuts = await rankings.getByRole('link').evaluateAll(links => links.map(link => {
-            const url = new URL(link.href);
-            return [url.pathname, url.searchParams.get('sort'), url.searchParams.get('platform')];
-          }));
-          assert.deepEqual(shortcuts, ['PC', 'PlayStation 5', 'Xbox Series X|S', 'Nintendo Switch']
-            .map(platform => ['/search', 'top-rated', platform]), 'Homepage uses the existing platform ranking filters');
-          const rankingSummary = page.getByText('View ranking table', { exact: true });
-          await rankingSummary.click();
-          const rankingTable = page.getByRole('table', { name: 'Top Rated homepage collection' });
-          assert.ok(await rankingTable.locator('tbody tr').count());
-          await page.getByLabel('Minimum reviews', { exact: true }).selectOption('10000');
-          const shownCounts = await rankingTable.locator('tbody tr td:last-child').allTextContents();
-          assert.ok(shownCounts.every(value => Number(value.replaceAll(',', '')) >= 10000));
-          assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false);
-          await rankingSummary.click();
+          assert.equal(await page.getByText('View ranking table', {exact:true}).count(), 0);
+          assert.equal(await page.locator('main [aria-label="Discovery collections"],main [aria-label="Top rated by platform"]').count(), 0);
+          const picks = page.locator('main section').filter({has:page.getByRole('heading',{name:'Verdict Picks'})});
+          assert.ok(await picks.locator('a[href^="/game/"]').count());
+          assert.ok(await picks.locator('a[href="/search?sort=top-rated"]').count());
           const heading = page.locator('[data-slot="gradient-text"] > span').first();
           await heading.scrollIntoViewIfNeeded();
           await page.waitForTimeout(350);
@@ -388,6 +379,23 @@ try {
       await platformFilters.waitFor({ state: 'visible' });
       await page.getByRole('button', { name: 'Filters and sorting', expanded: true }).click();
       await platformFilters.waitFor({ state: 'hidden' });
+
+      const layout = page.getByRole('group', { name: 'Results layout' });
+      const listButton = layout.getByRole('button', { name: 'List', exact: true });
+      const gridButton = layout.getByRole('button', { name: 'Grid', exact: true });
+      await listButton.waitFor();
+      const originalUrl = page.url();
+      const gridLinks = await page.locator('main a:has(article)').evaluateAll(links => links.map(link => link.href));
+      assert.ok(gridLinks.length > 0);
+      await listButton.press('Enter');
+      const rows = page.locator('ol[aria-label="Game results"]');
+      await rows.waitFor();
+      assert.equal(await listButton.getAttribute('aria-pressed'), 'true');
+      assert.deepEqual(await rows.locator('a').evaluateAll(links => links.map(link => link.href)), gridLinks);
+      assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false);
+      await gridButton.press('Space');
+      await rows.waitFor({ state: 'detached' });
+      assert.equal(page.url(), originalUrl);
 
       const searchField = page.getByRole('searchbox', { name: 'Search games', exact: true });
       const outageQuery = 'local-outage-fixture';

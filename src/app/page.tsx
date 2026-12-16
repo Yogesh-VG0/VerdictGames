@@ -9,10 +9,8 @@ import HomepageMostAnticipatedSection from "@/components/HomepageMostAnticipated
 import SectionHeader from "@/components/SectionHeader";
 import HomepageClientSections from "@/components/HomepageClientSections";
 import HomepageNewsSection from "@/components/HomepageNewsSection";
-import HomepageRankingTable from "@/components/HomepageRankingTable";
 import GradientText from "@/components/ui/GradientText";
-import { PLATFORM_FILTER_OPTIONS } from "@/components/ui/PlatformIcon";
-import { buildSearchPagePath, DEFAULT_SEARCH_GAMES_STATE } from "@/lib/search";
+import { DEFAULT_SEARCH_GAMES_STATE } from "@/lib/search";
 import { getHomepagePopularityForDisplay } from "@/lib/services/homepage-popularity";
 import {
   HOMEPAGE_REVALIDATE_SECONDS,
@@ -22,9 +20,6 @@ import {
 import { HOME_DESCRIPTION, HOME_TITLE, serializeJsonLd, SITE_NAME, SITE_URL } from "@/lib/seo";
 
 const CARD_WIDTH = "shrink-0 w-44 sm:w-52 md:w-56 lg:w-60 h-full";
-const TOP_RATED_PLATFORMS = PLATFORM_FILTER_OPTIONS.filter(({ label }) =>
-  ["PC", "PlayStation", "Xbox", "Switch family"].includes(label));
-
 export const revalidate = 300;
 // Catalogue data is cached independently in the service layer. Render the
 // shell at request time so a transient database outage cannot block a deploy.
@@ -54,9 +49,13 @@ const websiteJsonLd = serializeJsonLd({
 });
 
 export default async function HomePage() {
-  const [homepageResult, anticipatedResult] = await Promise.all([
+  const [homepageResult, anticipatedResult, chart] = await Promise.all([
     loadHomepageDataWithStatus(),
     loadHomepageMostAnticipatedWithStatus(),
+    process.env.NEXT_PUBLIC_VERDICT_CHARTS === '1'
+      ? import('@/lib/services/search').then(({readAuthoritativePreparedBrowse}) =>
+          readAuthoritativePreparedBrowse({...DEFAULT_SEARCH_GAMES_STATE, sort:'highest-rated'}))
+      : null,
   ]);
   const { data: homepage } = homepageResult;
   const mostAnticipatedGames = anticipatedResult.data;
@@ -65,9 +64,10 @@ export default async function HomePage() {
   const { items: trendingGames } = getHomepagePopularityForDisplay(homepage.trending);
   const hasTrendingGames = trendingGames.length > 0;
   const hasMostAnticipatedGames = mostAnticipatedGames.length > 0;
-  const topRatedGames = homepage.topRated
-    .filter((game) => game.coverImage)
-    .slice(0, 20);
+  const ranked = Boolean(chart?.items.length);
+  const selection = chart?.items.length ? chart.items : [...homepage.topRated]
+    .sort((a,b) => b.score - a.score || b.reviewCount - a.reviewCount || a.id.localeCompare(b.id));
+  const topRatedGames = selection.filter(game => game.coverImage).slice(0, 20);
   const hasTopRatedGames = topRatedGames.length > 0;
 
   return (
@@ -83,9 +83,9 @@ export default async function HomePage() {
         <div className="absolute inset-0 hero-spotlight pointer-events-none" />
         {featured.length > 0 ? <HeroCarousel games={featured.map(toSpotlightGame)} interval={7000} /> : null}
       </section>
-      <nav aria-label="Catalogue shortcuts" className="mx-auto flex max-w-[1400px] flex-wrap gap-2 px-4 pt-4">
+      <nav aria-label="Catalogue shortcuts" className="mx-auto grid grid-cols-2 sm:flex max-w-[1400px] sm:flex-wrap gap-2 px-4 pt-4">
         {([{ href: '/calendar', label: 'Release calendar', Icon: CalendarDays }, { href: '/compare', label: 'Compare games', Icon: Scale }]).map(({ href, label, Icon }) => (
-          <a key={href} href={href} className="inline-flex min-h-10 items-center gap-2 rounded-full border border-control-border px-3 text-sm text-secondary hover:border-accent hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent">
+          <a key={href} href={href} className="inline-flex min-h-11 items-center justify-center gap-1.5 rounded-full border border-control-border px-1 text-xs min-[380px]:text-sm sm:px-3 text-secondary hover:border-accent hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent">
             <Icon size={16} aria-hidden="true" /> {label}
           </a>
         ))}
@@ -94,24 +94,24 @@ export default async function HomePage() {
       {/* ── 2. Trending Now ── */}
       {hasTrendingGames || !degraded ? (
         <>
-          <section className="relative py-12 sm:py-16">
+          <section className="relative py-8 sm:py-10">
             <div className="absolute inset-0 mesh-gradient opacity-50 pointer-events-none" />
             <div className="max-w-[1400px] mx-auto px-4 relative">
               <FadeInSection>
                 <SectionHeader
                   title="Popular & Trending"
                   href="/search?sort=trending&activity=popular"
-                  linkLabel="Browse player activity"
+                  linkLabel="View all"
                   icon={<Flame className="w-5 h-5" />}
                   subtitle={hasTrendingGames
-                    ? `${trendingGames.length} games ranked by player activity, growth, long-term popularity or editorial selection`
+                    ? `${trendingGames.length} games across player activity, growth and editorial picks`
                     : "No games currently have enough activity or popularity evidence for this collection."}
                   gradient="linear-gradient(90deg, #f97316 0%, #ef4444 25%, #f97316 50%, #eab308 75%, #f97316 100%)"
                 />
                 {hasTrendingGames && <HorizontalScroll>
                   {trendingGames.map((game) => (
                     <div key={game.id} className={CARD_WIDTH}>
-                      <GameCard game={toHomepageCard(game)} priority={false} />
+                      <GameCard game={toHomepageCard(game,true)} priority={false} />
                     </div>
                   ))}
                 </HorizontalScroll>}
@@ -138,31 +138,17 @@ export default async function HomePage() {
       {hasTopRatedGames ? (
         <>
           {/* ── 5. Top Rated ── */}
-          <section className="relative py-12 sm:py-16">
+          <section className="relative py-8 sm:py-10">
             <div className="absolute inset-0 mesh-gradient opacity-30 pointer-events-none" />
             <div className="max-w-[1400px] mx-auto px-4 relative">
               <FadeInSection>
                 <SectionHeader
-                  title="Top Rated"
-                  href="/search?sort=top-rated"
+                  title={ranked ? "Highest Rated" : "Verdict Picks"}
+                  href={ranked ? "/search?sort=highest-rated" : "/search?sort=top-rated"}
                   linkLabel="View all"
                   icon={<Trophy className="w-5 h-5" />}
-                  subtitle="High Verdict scores with substantial review evidence, balanced by recency and player activity"
                   gradient="linear-gradient(90deg, #facc15 0%, #f97316 25%, #eab308 50%, #22c55e 75%, #facc15 100%)"
                 />
-                <nav aria-label="Top rated by platform" className="mb-4 flex flex-wrap gap-2">
-                  {TOP_RATED_PLATFORMS.map(({ label, value }) => (
-                    <a key={value} href={buildSearchPagePath({
-                      browseTab: "games",
-                      games: { ...DEFAULT_SEARCH_GAMES_STATE, platform: value, sort: "top-rated" },
-                    })}
-                    className="inline-flex min-h-9 items-center rounded-full border border-control-border px-3 text-sm font-medium text-secondary hover:border-accent hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent">
-                      {label}
-                    </a>
-                  ))}
-                </nav>
-                <HomepageRankingTable games={topRatedGames.map(({ slug, title, score, reviewCount }) =>
-                  ({ slug, title, score, reviewCount }))} />
                 <HorizontalScroll>
                   {topRatedGames.map((game) => (
                     <div key={game.id} className={CARD_WIDTH}>
@@ -185,8 +171,8 @@ export default async function HomePage() {
           ...[...featured, ...trendingGames, ...topRatedGames, ...homepage.newReleases].map(game => game.slug),
           ...mostAnticipatedGames.map(game => game.slug),
         ])].join(",")}
-        initialRecommendations={homepage.recommendations.map(toHomepageCard)}
-        initialNewReleases={homepage.newReleases.map(toHomepageCard)}
+        initialRecommendations={homepage.recommendations.map(game => toHomepageCard(game))}
+        initialNewReleases={homepage.newReleases.map(game => toHomepageCard(game))}
       />
 
       {/* ── 6. Gaming News ── */}
@@ -197,26 +183,25 @@ export default async function HomePage() {
         <div className="max-w-[1400px] mx-auto px-4 py-10">
           <FadeInSection>
             <div className="text-center space-y-4">
-              <h2 className="text-xl sm:text-2xl font-bold">
+              <h2 className="text-balance text-xl sm:text-2xl font-bold">
                 <GradientText text="Multi-Source" gradient="linear-gradient(90deg, #a855f7 0%, #06b6d4 50%, #22c55e 100%)" className="font-bold" />{" "}
                 <span className="text-foreground">Game Intelligence</span>
               </h2>
               <p className="text-sm text-secondary max-w-2xl mx-auto">
-                We combine available metadata, reviews, prices and playtime from these sources. Coverage varies by game.
+                Sources vary by game.
               </p>
-              <div className="flex items-center justify-center gap-4 sm:gap-8 flex-wrap pt-4">
+              <div className="mx-auto grid max-w-5xl grid-cols-2 gap-x-3 gap-y-5 pt-3 sm:grid-cols-3 lg:grid-cols-6">
                 {[
                   { name: "RAWG", desc: "Metadata & Images", color: "text-foreground" },
                   { name: "Steam", desc: "Reviews & Players", color: "text-pixel-cyan" },
-                  { name: "IGDB", desc: "Ratings & Trailers", color: "text-accent" },
+                  { name: "IGDB", desc: "Ratings & Artwork", color: "text-accent" },
                   { name: "CheapShark", desc: "Deals & Prices", color: "text-pixel-green" },
                   { name: "Wikipedia", desc: "Descriptions", color: "text-pixel-orange" },
-                  { name: "HLTB", desc: "Playtime Data", color: "text-pixel-cyan" },
-                  { name: "GX Corner", desc: "Live Trends & News", color: "text-accent" },
+                  { name: "GX Corner", desc: "Games & News", color: "text-accent" },
                 ].map((src) => (
                   <div key={src.name} className="text-center">
                     <p className={`text-sm sm:text-base font-bold ${src.color}`}>{src.name}</p>
-                    <p className="text-[10px] sm:text-xs text-tertiary">{src.desc}</p>
+                    <p className="text-xs text-secondary">{src.desc}</p>
                   </div>
                 ))}
               </div>

@@ -23,7 +23,6 @@ import { getSteamAppDetails } from '@/lib/external/steam';
 
 export const GX_FEEDS_REVALIDATE_SECONDS = 300;
 export const GX_FEEDS_API_CACHE_CONTROL = "s-maxage=300, stale-while-revalidate=3600";
-export const GX_NEWS_API_CACHE_CONTROL = "public, s-maxage=300, stale-while-revalidate=60";
 
 type GXMatchedGame = {
   slug: string;
@@ -238,11 +237,20 @@ async function loadGXTopGamesUncached(): Promise<GXTopGame[]> {
   });
 }
 
-export const loadGXDeals = unstable_cache(
-  async () => boundedHomepageRead(8000, loadGXDealsUncached),
+const cachedDeals = unstable_cache(
+  async (cacheInterval: number) => {
+    void cacheInterval; // Used only by the Next.js cache key.
+    return boundedHomepageRead(8000, loadGXDealsUncached);
+  },
   ["gx-feeds-v5", "deals"],
   { revalidate: GX_FEEDS_REVALIDATE_SECONDS }
 );
+
+export function loadGXDeals() {
+  // The durable snapshot still gates upstream calls. Recheck it on the
+  // first visit in each interval even after hours without traffic.
+  return cachedDeals(Math.floor(Date.now() / (1000 * GX_FEEDS_REVALIDATE_SECONDS)));
+}
 
 // The homepage can use the durable feed as-is. Dedicated Deals retains live
 // refresh and canonical game-link hydration through its current entry point.

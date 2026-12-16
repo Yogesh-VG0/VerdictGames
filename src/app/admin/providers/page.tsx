@@ -30,19 +30,19 @@ async function fetchProviderUsage(): Promise<UsageResponse> {
 }
 
 function getStatusColor(provider: ProviderUsage): string {
-  if (!provider.isEnabled) return "text-gray-500";
-  if (provider.percentUsed !== null && provider.percentUsed >= 90) return "text-red-400";
-  if (provider.percentUsed !== null && provider.percentUsed >= 70) return "text-yellow-400";
-  if (provider.todayErrors > provider.todaySuccess * 0.1) return "text-orange-400";
-  return "text-green-400";
+  if (!provider.isEnabled) return "text-secondary";
+  if (provider.percentUsed !== null && provider.percentUsed >= 90) return "text-danger";
+  if (provider.percentUsed !== null && provider.percentUsed >= 70) return "text-warning";
+  if (provider.todayErrors > provider.todaySuccess * 0.1) return "text-pixel-orange";
+  return "text-success";
 }
 
 function getLatencyColor(ms: number): string {
-  if (ms === 0) return "text-gray-500";
-  if (ms < 200) return "text-green-400";
-  if (ms < 500) return "text-yellow-400";
-  if (ms < 1000) return "text-orange-400";
-  return "text-red-400";
+  if (ms === 0) return "text-secondary";
+  if (ms < 200) return "text-success";
+  if (ms < 500) return "text-warning";
+  if (ms < 1000) return "text-pixel-orange";
+  return "text-danger";
 }
 
 export default function AdminProvidersPage() {
@@ -95,7 +95,7 @@ export default function AdminProvidersPage() {
         </div>
         <div className="rounded-2xl border border-border bg-surface p-4">
           <div className="flex items-center gap-2 text-secondary text-xs font-medium mb-2">
-            <CheckCircle className="w-4 h-4 text-green-400" />
+            <CheckCircle className="w-4 h-4 text-success" />
             Success Rate
           </div>
           <p className="text-2xl font-bold text-foreground tabular-nums">
@@ -104,7 +104,7 @@ export default function AdminProvidersPage() {
         </div>
         <div className="rounded-2xl border border-border bg-surface p-4">
           <div className="flex items-center gap-2 text-secondary text-xs font-medium mb-2">
-            <AlertTriangle className="w-4 h-4 text-red-400" />
+            <AlertTriangle className="w-4 h-4 text-danger" />
             Errors
           </div>
           <p className="text-2xl font-bold text-foreground tabular-nums">
@@ -113,7 +113,7 @@ export default function AdminProvidersPage() {
         </div>
         <div className="rounded-2xl border border-border bg-surface p-4">
           <div className="flex items-center gap-2 text-secondary text-xs font-medium mb-2">
-            <Clock className="w-4 h-4 text-blue-400" />
+            <Clock className="w-4 h-4 text-pixel-cyan" />
             Avg Successful Latency
           </div>
           <p className="text-2xl font-bold text-foreground tabular-nums">
@@ -147,7 +147,7 @@ export default function AdminProvidersPage() {
               ))
             ) : error ? (
               <tr>
-                <td colSpan={7} className="px-4 py-12 text-center text-red-400 text-sm">
+                <td colSpan={7} className="px-4 py-12 text-center text-danger text-sm">
                   Failed to load provider usage
                 </td>
               </tr>
@@ -176,12 +176,12 @@ export default function AdminProvidersPage() {
                     <td className="px-4 py-3 text-right tabular-nums text-foreground">
                       {provider.todayRequests.toLocaleString()}
                     </td>
-                    <td className="px-4 py-3 text-right tabular-nums text-green-400 hidden sm:table-cell">
+                    <td className="px-4 py-3 text-right tabular-nums text-success hidden sm:table-cell">
                       {provider.todaySuccess.toLocaleString()}
                       <span className="text-tertiary text-xs ml-1">({successRate}%)</span>
                     </td>
                     <td className="px-4 py-3 text-right tabular-nums hidden sm:table-cell">
-                      <span className={provider.todayErrors > 0 ? "text-red-400" : "text-tertiary"}>
+                      <span className={provider.todayErrors > 0 ? "text-danger" : "text-tertiary"}>
                         {provider.todayErrors.toLocaleString()}
                       </span>
                     </td>
@@ -213,12 +213,12 @@ export default function AdminProvidersPage() {
                     </td>
                     <td className="px-4 py-3 text-center">
                       {provider.isEnabled ? (
-                        <span className="inline-flex items-center gap-1 text-[10px] px-2 py-0.5 rounded-full bg-green-500/10 text-green-400 font-medium">
+                        <span className="inline-flex items-center gap-1 text-[10px] px-2 py-0.5 rounded-full bg-green-500/10 text-success font-medium">
                           <span className="w-1.5 h-1.5 rounded-full bg-green-400" />
                           Enabled
                         </span>
                       ) : (
-                        <span className="inline-flex items-center gap-1 text-[10px] px-2 py-0.5 rounded-full bg-red-500/10 text-red-400 font-medium">
+                        <span className="inline-flex items-center gap-1 text-[10px] px-2 py-0.5 rounded-full bg-red-500/10 text-danger font-medium">
                           <span className="w-1.5 h-1.5 rounded-full bg-red-400" />
                           Disabled
                         </span>

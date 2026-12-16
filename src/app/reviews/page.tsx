@@ -262,7 +262,18 @@ export default function ReviewsPage() {
               ))}
             </div>
           )}
-          {!editorialQuery.isLoading && (!editorialQuery.data || editorialQuery.data.reviews.length === 0) && (
+          {editorialQuery.isError && (
+            <div className="flex flex-wrap items-center gap-3 text-sm text-secondary">
+              <p role="status">{editorialQuery.data?.reviews.length
+                ? "Showing saved reviews. Newer reviews could not be loaded."
+                : "Editorial reviews are temporarily unavailable."}</p>
+              <button type="button" className="min-h-11 font-medium text-foreground underline underline-offset-4"
+                disabled={editorialQuery.isFetching} onClick={() => void editorialQuery.refetch()}>
+                {editorialQuery.isFetching ? "Retrying?" : "Try again"}
+              </button>
+            </div>
+          )}
+          {editorialQuery.isSuccess && editorialQuery.data.reviews.length === 0 && (
             <div className="rounded-xl border border-dashed border-border bg-surface-2 p-8 text-center space-y-2">
               <PenSquare className="w-8 h-8 text-tertiary mx-auto" />
               <p className="text-secondary text-sm font-medium">No editorial reviews yet</p>
@@ -563,7 +574,7 @@ export default function ReviewsPage() {
               <div className="flex flex-col sm:flex-row justify-center gap-3 pt-2">
                 <Link
                   href="/search?sort=trending"
-                  className="inline-flex items-center justify-center gap-2 px-6 py-3 text-sm font-semibold text-white bg-accent rounded-xl hover:bg-action-hover transition-colors"
+                  className="inline-flex items-center justify-center gap-2 px-6 py-3 text-sm font-semibold text-accent-foreground bg-accent rounded-xl hover:bg-action-hover transition-colors"
                 >
                   Review a Trending Game
                 </Link>

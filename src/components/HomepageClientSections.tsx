@@ -84,7 +84,7 @@ export default function HomepageClientSections({
   return (
     <>
       {/* ── 4. Discover — tabbed ── */}
-      <section className="relative py-12 sm:py-16">
+      <section className="relative py-8 sm:py-10">
         <div className="absolute inset-0 mesh-gradient opacity-30 pointer-events-none" />
         <div className="max-w-[1400px] mx-auto px-4 relative">
           <FadeInSection>
@@ -93,33 +93,23 @@ export default function HomepageClientSections({
               href={discoverTab === "deals" ? "/search?tab=deals" : discoverTab === "free" ? "/search?tab=free" : "/search?sort=newest"}
               linkLabel={discoverTab === "deals" ? "See all deals" : discoverTab === "free" ? "See all free games" : "See all new releases"}
               icon={<Gamepad2 className="w-5 h-5" />}
-              subtitle={discoverTab === 'new' ? 'Released in the last 90 days' : 'Find your next obsession'}
+              subtitle={discoverTab === 'new' ? 'Released in the last 90 days' : undefined}
               gradient="linear-gradient(90deg, #06b6d4 0%, #3b82f6 25%, #8b5cf6 50%, #3b82f6 75%, #06b6d4 100%)"
             />
-            <nav aria-label="Discovery collections" className="mb-4 flex flex-wrap gap-x-4 gap-y-2 text-sm font-medium">
-              {[
-                ["Explore games", "/explore"],
-                ["Hidden indie gems", "/lists/hidden-indie-gems"],
-                ["Co-op games", "/lists/best-co-op-games"],
-                ["Multiplayer games", "/lists/best-multiplayer-experiences"],
-              ].map(([label, href]) => (
-                <a key={href} href={href} className="text-accent underline-offset-4 hover:underline focus-visible:outline-2 focus-visible:outline-accent">{label}</a>
-              ))}
-            </nav>
-            <div className="flex items-center gap-2.5 mb-8 overflow-x-auto no-scrollbar pb-1">
+            <div className="flex items-center gap-1.5 sm:gap-2.5 mb-5 overflow-x-auto no-scrollbar pb-1">
               {DISCOVER_TABS.map((tab) => (
                 <button
                   key={tab.value}
                   aria-pressed={discoverTab === tab.value}
                   onClick={() => setDiscoverTab(tab.value)}
                   className={cn(
-                    "px-4 py-2 rounded-xl text-sm font-medium transition-all whitespace-nowrap flex items-center gap-2",
+                    "px-1.5 min-[380px]:px-3 sm:px-4 min-h-10 rounded-xl text-xs min-[380px]:text-sm font-medium transition-all whitespace-nowrap flex items-center justify-center gap-2 grow sm:grow-0",
                     discoverTab === tab.value
                       ? "bg-accent text-accent-foreground shadow-sm shadow-accent/20"
                       : "bg-surface-2 text-secondary hover:text-foreground hover:bg-elevated border border-border"
                   )}
                 >
-                  <span>{tab.icon}</span>
+                  <span className="hidden sm:inline" aria-hidden="true">{tab.icon}</span>
                   {tab.label}
                 </button>
               ))}
@@ -251,7 +241,7 @@ export default function HomepageClientSections({
       </div>
 
       {/* ── 3. For You ── */}
-      <section className="py-12 sm:py-16">
+      <section className="py-8 sm:py-10">
         <div className="max-w-[1400px] mx-auto px-4">
           <FadeInSection>
             {recommendedGames.length > 0 ? (

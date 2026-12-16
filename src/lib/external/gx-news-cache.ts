@@ -8,7 +8,10 @@ const fetchers = { news_feed: getGXNewsFeed, news_popular: getGXPopularNews };
 
 class NewsProviderUnavailable extends Error {}
 
-const cachedNews = unstable_cache(async (key: keyof typeof fetchers) => {
+// Include the hour in the key so the first request after a quiet period
+// fills a new entry instead of receiving yesterday's background revalidation.
+const cachedNews = unstable_cache(async (key: keyof typeof fetchers, cacheHour: number) => {
+  void cacheHour; // Used only by the Next.js cache key.
   const data = await boundedHomepageRead(3500, fetchers[key]).catch(() => {
     throw new NewsProviderUnavailable("GX news is unavailable");
   });
@@ -22,7 +25,7 @@ const cachedNews = unstable_cache(async (key: keyof typeof fetchers) => {
 export async function loadPublicGXNews(key: keyof typeof fetchers) {
   let skipRepeatFetch = false;
   try {
-    const result = await boundedHomepageRead(4750, () => cachedNews(key));
+    const result = await boundedHomepageRead(4750, () => cachedNews(key, Math.floor(Date.now() / hour)));
     const age = Date.now() - result.fetchedAt;
     if (age >= 0 && age < 2 * hour) {
       return { data: result.data, source: "data-cache" as const, fetchedAt: new Date(result.fetchedAt).toISOString() };

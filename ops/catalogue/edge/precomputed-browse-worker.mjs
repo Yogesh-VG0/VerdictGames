@@ -6,7 +6,7 @@ import { isDiscoveryBrowse, parseDiscoveryBrowse } from './discovery-browse.mjs'
 
 const sorts = new Set(["relevance", "recently-added"]);
 const extraSorts = new Set(["newest", "top-rated"]);
-const keys = new Set(["q", "genre", "platform", "year", "monetization", "sort", "page", "minReviews", "mode", "after"]);
+const keys = new Set(["q", "genre", "platform", "year", "monetization", "sort", "page", "developer", "publisher", "minScore", "fromYear", "toYear", "minReviews", "mode", "after"]);
 const digest = /^[0-9a-f]{64}$/;
 const headers = { "Cache-Control": "private, no-store", "Content-Type": "application/json; charset=utf-8",
   "X-Content-Type-Options": "nosniff", "X-Robots-Tag": "noindex, nofollow" };
@@ -134,7 +134,9 @@ const worker = {
     const rolling = env.BROWSE_ROLLING === '1';
     const extra = rolling && env.BROWSE_EXTENDED === '1' && extraSorts.has(sort);
     const upcomingFallback = rolling && env.BROWSE_UPCOMING_FALLBACK === '1' && sort === 'upcoming';
-    if (url.search.length > 512 || (!focusedLookup && names.some(name => !keys.has(name))) || names.length !== new Set(names).size) return fail(400);
+    // Two 120-character company names can require nine encoded bytes per character.
+    const companyScope = !focusedLookup && (params.has('developer') || params.has('publisher'));
+    if (url.search.length > (companyScope ? 2816 : 512) || (!focusedLookup && names.some(name => !keys.has(name))) || names.length !== new Set(names).size) return fail(400);
     const discovery = !focusedLookup && isDiscoveryBrowse(params);
     const lookup = discovery ? parseDiscoveryBrowse(params) : rolling && env.CATALOGUE_INDEXED_LOOKUPS === '1'
       ? parseCompactLookup(url.pathname, params) : null;

@@ -4,9 +4,10 @@ import type { Game, SortOption } from "@/lib/types";
 import type { SearchGamesState } from "@/lib/search";
 import type { GameRow } from "@/lib/supabase/types";
 import { isFutureDate } from "@/lib/utils";
-import { isPrimaryDiscoveryGame } from "@/lib/utils/discovery";
+import { DEMO_SUFFIX, isPrimaryDiscoveryGame } from "@/lib/utils/discovery";
 import { hasUsableCardImage } from "@/lib/utils/mediaReadiness";
 import { dedupePublicCanonicalRows } from "@/lib/utils/publicCanonical";
+import { isReviewedSoftware } from "@/lib/utils/public-safety.mjs";
 import { isPublicSafeGame } from "@/lib/utils/publicSafety";
 import { confidenceWeightedScore, getCriticSourceCount, getEvidenceReviewCount,
   getNewReleaseDiscoveryScore, hasStrongCriticEvidence, isQualityGame } from "@/lib/utils/quality";
@@ -261,13 +262,13 @@ export function rankCatalogueCohort(data: GameRow[], state: Pick<SearchGamesStat
 
   const dated = isNewest ? data.map(projectReviewedRelease) : data;
   let rows = dated.filter((row) => {
-    if (hasUnavailableStatus(row)) return false;
+    if (hasUnavailableStatus(row) || isReviewedSoftware(row)) return false;
     const storedSafety=usesStoredClassification?(row as GameRow & {explore_primary_safe?:boolean|null}).explore_primary_safe:undefined;
     if (storedSafety===false || (storedSafety!==true && !isPublicSafeGame(row)) || !hasUsableCardImage(row)) {
       return false;
     }
 
-    if (isBroadDiscovery && storedSafety!==true && !isPrimaryDiscoveryGame(row)) {
+    if (isBroadDiscovery && (DEMO_SUFFIX.test(row.title) || (storedSafety!==true && !isPrimaryDiscoveryGame(row)))) {
       return false;
     }
 

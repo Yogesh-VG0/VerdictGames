@@ -30,10 +30,10 @@ async function updateEditorialReview(id: string, data: Record<string, unknown>) 
 const inputClass = "w-full rounded-xl border border-border bg-surface px-4 py-3 text-sm text-foreground focus:outline-none focus:border-accent/50 focus:ring-1 focus:ring-accent/20 transition-all";
 const labelClass = "text-xs font-semibold text-secondary uppercase tracking-wider";
 
-function Field({ label, children }: { label: string; children: React.ReactNode }) {
+function Field({ label, htmlFor, children }: { label: string; htmlFor: string; children: React.ReactNode }) {
   return (
     <div className="space-y-1.5">
-      <label className={labelClass}>{label}</label>
+      <label htmlFor={htmlFor} className={labelClass}>{label}</label>
       {children}
     </div>
   );
@@ -124,7 +124,7 @@ function EditorialReviewForm({
             className={cn(
               "px-3 py-2 rounded-xl text-xs font-medium transition-all flex items-center gap-1.5",
               form.is_published
-                ? "bg-green-500/10 text-green-400 border border-green-500/20"
+                ? "bg-green-500/10 text-success border border-green-500/20"
                 : "bg-surface-2 text-secondary border border-border"
             )}
           >
@@ -138,7 +138,7 @@ function EditorialReviewForm({
             className={cn(
               "px-3 py-2 rounded-xl text-xs font-medium transition-all flex items-center gap-1.5",
               form.is_featured
-                ? "bg-yellow-500/20 text-yellow-400 border border-yellow-500/20"
+                ? "bg-yellow-500/20 text-warning border border-yellow-500/20"
                 : "bg-surface-2 text-secondary border border-border"
             )}
           >
@@ -148,7 +148,7 @@ function EditorialReviewForm({
           <button
             onClick={() => saveMutation.mutate()}
             disabled={saveMutation.isPending}
-            className="px-4 py-2 rounded-xl text-xs font-medium bg-accent text-white shadow-sm shadow-accent/20 hover:bg-accent-hover transition-all disabled:opacity-50 flex items-center gap-1.5"
+            className="px-4 py-2 rounded-xl text-xs font-medium bg-accent text-accent-foreground shadow-sm shadow-accent/20 hover:bg-accent-hover transition-all disabled:opacity-50 flex items-center gap-1.5"
           >
             <Save className="w-4 h-4" />
             {saveMutation.isPending ? "Saving..." : "Save Changes"}
@@ -163,8 +163,8 @@ function EditorialReviewForm({
       )}
 
       <div className="rounded-2xl border border-border bg-surface p-6 space-y-6">
-        <Field label="Review Title (Optional Headline)">
-          <input
+        <Field label="Review Title (Optional Headline)" htmlFor="edit-review-title-optional-headline">
+          <input id="edit-review-title-optional-headline"
             type="text"
             value={form.title}
             onChange={(e) => setField("title", e.target.value)}
@@ -173,8 +173,8 @@ function EditorialReviewForm({
           />
         </Field>
 
-        <Field label="Review Content">
-          <textarea
+        <Field label="Review Content" htmlFor="edit-review-content">
+          <textarea id="edit-review-content"
             value={form.content}
             onChange={(e) => setField("content", e.target.value)}
             rows={12}
@@ -184,8 +184,8 @@ function EditorialReviewForm({
         </Field>
 
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-          <Field label="Score (0-100, optional)">
-            <input
+          <Field label="Score (0-100, optional)" htmlFor="edit-score-0-100-optional">
+            <input id="edit-score-0-100-optional"
               type="number"
               min={0}
               max={100}
@@ -195,8 +195,8 @@ function EditorialReviewForm({
               placeholder="Leave empty to use game's score"
             />
           </Field>
-          <Field label="Verdict Label (optional)">
-            <select
+          <Field label="Verdict Label (optional)" htmlFor="edit-verdict-label-optional">
+            <select id="edit-verdict-label-optional"
               value={form.verdict_label}
               onChange={(e) => setField("verdict_label", e.target.value)}
               className={inputClass}
@@ -210,8 +210,8 @@ function EditorialReviewForm({
         </div>
 
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-          <Field label="Pros (one per line)">
-            <textarea
+          <Field label="Pros (one per line)" htmlFor="edit-pros-one-per-line">
+            <textarea id="edit-pros-one-per-line"
               value={prosText}
               onChange={(e) => setProsText(e.target.value)}
               rows={5}
@@ -219,8 +219,8 @@ function EditorialReviewForm({
               className={`${inputClass} resize-y`}
             />
           </Field>
-          <Field label="Cons (one per line)">
-            <textarea
+          <Field label="Cons (one per line)" htmlFor="edit-cons-one-per-line">
+            <textarea id="edit-cons-one-per-line"
               value={consText}
               onChange={(e) => setConsText(e.target.value)}
               rows={5}
@@ -231,8 +231,8 @@ function EditorialReviewForm({
         </div>
 
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-          <Field label="Playtime (hours)">
-            <input
+          <Field label="Playtime (hours)" htmlFor="edit-playtime-hours">
+            <input id="edit-playtime-hours"
               type="number"
               min={0}
               step={0.5}
@@ -242,8 +242,8 @@ function EditorialReviewForm({
               placeholder="e.g., 25.5"
             />
           </Field>
-          <Field label="Platform Played">
-            <input
+          <Field label="Platform Played" htmlFor="edit-platform-played">
+            <input id="edit-platform-played"
               type="text"
               value={form.platform_played}
               onChange={(e) => setField("platform_played", e.target.value)}
@@ -251,8 +251,8 @@ function EditorialReviewForm({
               placeholder="e.g., PC, PS5, Xbox"
             />
           </Field>
-          <Field label="Version Reviewed">
-            <input
+          <Field label="Version Reviewed" htmlFor="edit-version-reviewed">
+            <input id="edit-version-reviewed"
               type="text"
               value={form.version_reviewed}
               onChange={(e) => setField("version_reviewed", e.target.value)}

@@ -16,7 +16,7 @@
 import { startRun, finishRun, acquireLock, releaseLock, checkMinInterval, isInfrastructureDbError } from './lib/scheduler-logger.mjs';
 import { connectDb, closeDb } from './lib/db-connect.mjs';
 import { groupSteamPlayerRows } from './lib/steam-player-groups.mjs';
-import { applySteamObservations, observedSteamPlayers, readLegacySteamPlayerBatch, readSteamPlayerBatch, withSteamObservationWriter } from './lib/steam-player-batch.mjs';
+import { steamSnapshotMode, applySteamObservations, observedSteamPlayers, readLegacySteamPlayerBatch, readSteamPlayerBatch, withSteamObservationWriter } from './lib/steam-player-batch.mjs';
 
 // Load .env for local development; hosted schedulers inject environment variables.
 try {
@@ -134,29 +134,16 @@ function appendTrendingCandidate(row, match, trendingIds, trendingGroupKeys, mat
   return true;
 }
 
-async function applyPlayerCountUpdates(updates, timestamp) {
+async function applyPlayerCountUpdates(updates, timestamp, mode) {
   let applied = 0;
   for (const update of updates) {
     const players = Number(update?.players);
     if (!update?.id || !Number.isFinite(players)) continue;
     const safeCount = Math.max(0, Math.trunc(players));
     try {
-      const result = await withSteamObservationWriter(sql, mirror, tx => tx`
-        UPDATE games AS g
-        SET current_players = ${safeCount},
-            players_updated_at = ${timestamp},
-            momentum = CASE WHEN ${safeCount}::integer > 0 THEN COALESCE((
-              SELECT ROUND(LN((${safeCount}::numeric + 1)) - LN((snap.player_count + 1)::numeric), 4)
-              FROM public.player_snapshots snap
-              WHERE snap.game_id = g.id AND snap.player_count > 0
-                AND snap.recorded_at >= ${timestamp}::timestamptz - interval '36 hours'
-                AND snap.recorded_at < ${timestamp}::timestamptz - interval '5 minutes'
-              ORDER BY snap.recorded_at DESC LIMIT 1
-            ), 0) ELSE 0 END
-        WHERE g.id = ${update.id} AND g.steam_app_id = ${update.appId}
-          AND (g.players_updated_at IS NULL OR g.players_updated_at < ${timestamp}::timestamptz)
-      `);
-      applied += Number(result.count ?? 0);
+      const result = await withSteamObservationWriter(sql, mirror, tx =>
+        applySteamObservations(tx, [{ id: update.id, appId: update.appId, players: safeCount }], timestamp, mode));
+      applied += result.length;
     } catch (err) {
       if (isInfrastructureDbError(err)) throw err;
       // Non-fatal: skip individual update failures
@@ -247,17 +234,18 @@ for (let i = 0; i < steamGroups.length; i += 10) {
 }
 
 playerCursor = cursor;
+const snapshotMode = pendingPlayerUpdates.length ? await steamSnapshotMode(sql) : null;
 const applied = USE_BATCHED_OBSERVATIONS
   ? await withSteamObservationWriter(sql, mirror && pendingPlayerUpdates.length > 0,
-    tx => applySteamObservations(tx, pendingPlayerUpdates, now))
+    tx => applySteamObservations(tx, pendingPlayerUpdates, now, snapshotMode))
   : null;
-const playerUpdates = applied === null ? await applyPlayerCountUpdates(pendingPlayerUpdates, now) : applied.length;
+const playerUpdates = applied === null ? await applyPlayerCountUpdates(pendingPlayerUpdates, now, snapshotMode) : applied.length;
 console.log(`  Updated ${playerUpdates} player counts`);
 if (steamGames.length > 0 && playerUpdates === 0) {
   throw new Error(`Steam current-player refresh failed for all ${steamGames.length} games`);
 }
 
-const runMetadata = { ...runEvidence, ...(!EDGE_PLAYER_WRITER && { player_cursor: playerCursor }), steam_requests: steamGroups.length,
+const runMetadata = { ...runEvidence, ...(snapshotMode && { steam_snapshot_mode: snapshotMode }), ...(!EDGE_PLAYER_WRITER && { player_cursor: playerCursor }), steam_requests: steamGroups.length,
   steam_update_statements: applied === null ? pendingPlayerUpdates.length : Number(pendingPlayerUpdates.length > 0),
   ...('deferred' in playerBatch ? { steam_fresh_deferred: playerBatch.deferred } : {}) };
 if (PLAYERS_ONLY) {
@@ -267,33 +255,7 @@ if (PLAYERS_ONLY) {
     metadata: runMetadata,
   });
 } else {
-// ── Step 2b: Compute momentum + snapshot player counts ──
-console.log("\n📸 Step 2b: Computing momentum + snapshotting player counts...");
 try {
-  const gamesWithPlayers = EDGE_PLAYER_WRITER ? [] : applied === null ? await sql`
-    SELECT id, current_players FROM games
-    WHERE players_updated_at = ${now} AND current_players IS NOT NULL AND current_players > 0
-  ` : applied.filter(game => game.current_players > 0);
-
-  if (gamesWithPlayers.length > 0) {
-    // Snapshot the measured count after momentum has used the prior observation.
-    const [recentSnap] = await sql`
-      SELECT id FROM player_snapshots
-      WHERE recorded_at > NOW() - INTERVAL '5 minutes'
-      LIMIT 1
-    `;
-    if (!recentSnap) {
-      for (let i = 0; i < gamesWithPlayers.length; i += 100) {
-        const batch = gamesWithPlayers.slice(i, i + 100);
-        const values = batch.map(g => ({ game_id: g.id, player_count: g.current_players, recorded_at: now }));
-        await sql`INSERT INTO player_snapshots ${sql(values)}`;
-      }
-      console.log(`  📸 Snapshotted ${gamesWithPlayers.length} player counts`);
-    } else {
-      console.log("  ⏭️ Snapshot insert skipped (duplicate protection)");
-    }
-  }
-
   // Keep the source history recoverable until the catalogue handoff is complete.
   if (!EDGE_PLAYER_WRITER && process.env.CATALOGUE_SCOPED_PUBLICATION_HOLD !== "true") {
     const deleted = await sql`

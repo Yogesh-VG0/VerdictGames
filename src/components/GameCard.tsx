@@ -2,6 +2,7 @@
 
 import { Gamepad2 } from "lucide-react";
 import type { GameCardData } from "@/lib/types";
+import { verdictConfidencePercent } from "@/lib/utils/scoring";
 import { scoreColor, cn, sourceLabel, scoreGlowClass, getStableYear } from "@/lib/utils";
 import VerdictBadge from "@/components/ui/VerdictBadge";
 import { PlatformMarks } from "@/components/ui/PlatformIcon";
@@ -9,15 +10,17 @@ import SafeImage from "@/components/ui/SafeImage";
 import { OrientedCardImage } from "@/components/CatalogueCardArtwork";
 import { artworkKind, catalogueGameHref, upcomingGameHref } from "@/lib/utils/artwork";
 import CatalogueCardDestination from "@/components/CatalogueCardDestination";
+import SteamObservationTime from "@/components/SteamObservationTime";
 
 type RenderedGameCard = Omit<GameCardData, "verdictSummary"> & Partial<Pick<GameCardData, "verdictSummary">>;
 
 interface GameCardProps {
-  game: RenderedGameCard;
+  game: RenderedGameCard & { reviewCount?: number; currentPlayers?: number; steamReviewCount?: number };
   priority?: boolean;
   prefetch?: boolean;
   className?: string;
-  variant?: "default" | "spotlight";
+  variant?: "default" | "spotlight" | "compact";
+  position?: number;
 }
 
 function yearFromGame(game: RenderedGameCard): string | null {
@@ -32,6 +35,7 @@ function isUnreleased(game: RenderedGameCard): boolean {
   return game.isProvisional || game.verdictLabel === "COMING SOON";
 }
 
+const compactPlayers = new Intl.NumberFormat("en", { notation: "compact", maximumFractionDigits: 1 });
 const momentumDateFormat = new Intl.DateTimeFormat("en", { month: "short", day: "numeric", timeZone: "UTC" });
 
 function TrendingEvidence({ game }: { game: RenderedGameCard }) {
@@ -46,6 +50,7 @@ function TrendingEvidence({ game }: { game: RenderedGameCard }) {
 }
 
 function hasRealScore(game: RenderedGameCard): boolean {
+  if (game.verdictLabel === "CANCELLED" || game.verdictLabel === "NOT YET RATED") return false;
   if (isUnreleased(game)) return false;
   if (game.score === 0 && game.scoreSource === "gx") return false;
   if (game.verdictLabel === "JUST RELEASED") return false;
@@ -96,6 +101,7 @@ export default function GameCard({
   prefetch = false,
   className,
   variant = "default",
+  position,
 }: GameCardProps) {
   const identity = { slug: game.slug, rawgId: game.rawgId ?? 0, catalogueId: game.isPreview ? undefined : game.id };
   const href = game.isPreview && isUnreleased(game)
@@ -104,6 +110,58 @@ export default function GameCard({
   const ratingTitle = game.isPreview
     ? `${ratingLabel} rating: ${game.score}`
     : `Verdict score: ${game.score}. Provider ratings are separate; this score accounts for review confidence.`;
+  if (variant === "compact") {
+    const rated = hasRealScore(game);
+    const confidence = rated && !game.isPreview ? verdictConfidencePercent(game) : undefined;
+    const count = game.reviewCount;
+    const measured = ['Trending Up', 'Popular Now', 'Past Momentum'].includes(game.trendingReason ?? '')
+      && Number.isSafeInteger(game.currentPlayers) && (game.currentPlayers ?? 0) > 0
+      && Number.isFinite(Date.parse(game.playersUpdatedAt ?? ''));
+    const established = game.trendingReason === 'Established Popularity'
+      && Number.isSafeInteger(game.steamReviewCount) && (game.steamReviewCount ?? 0) > 0;
+    const status = game.verdictLabel === "CANCELLED" ? "Cancelled"
+      : game.releaseStatus === "early-access" ? "Early Access"
+      : isUnreleased(game) ? game.releaseDateTba ? "Date TBA" : "Upcoming"
+      : game.verdictLabel === "JUST RELEASED" ? "Just released" : null;
+    return (
+      <CatalogueCardDestination href={href} prefetch={prefetch}
+        className="group flex items-center gap-2 rounded-xl px-2 py-3 hover:bg-surface-2 focus-visible:outline-2 focus-visible:outline-accent sm:gap-4 sm:px-4 sm:py-2">
+        {position != null && <span className="w-7 shrink-0 text-center text-xs tabular-nums text-secondary">
+          <span className="sr-only">Result </span>{position}
+        </span>}
+        <div className="relative grid h-16 w-12 shrink-0 place-items-center overflow-hidden rounded-md bg-surface-2">
+          {game.coverImage ? <BlurImage src={game.coverImage} alt="" sizes="48px" priority={priority} />
+            : <Gamepad2 aria-hidden className="size-5 text-secondary" />}
+        </div>
+        <span className="grid min-w-0 flex-1 items-center gap-1 text-xs text-secondary md:grid-cols-[minmax(0,1fr)_12rem_9rem] md:gap-x-4">
+          <span className="block text-sm font-semibold text-foreground [overflow-wrap:anywhere] group-hover:underline sm:text-base">{game.title}</span>
+          <span className="flex flex-wrap items-center gap-2 md:col-start-1 md:row-start-2">
+            {status && <span>{status}</span>}
+            {status !== "Date TBA" && yearFromGame(game)}
+            <PlatformMarks platforms={game.platforms} />
+          </span>
+          {rated && !game.isPreview && (
+            <span className="block tabular-nums md:col-start-2 md:row-span-2 md:row-start-1">
+              {count != null && Number.isSafeInteger(count) && count > 0
+                ? `${count.toLocaleString("en-US")} scoring review${count === 1 ? "" : "s"}` : "Review count unavailable"}
+              {confidence != null && ` · ${confidence}% confidence`}
+              {confidence != null && (game.confidence ?? 0) < 0.3 && " · Limited evidence"}
+            </span>
+          )}
+          {game.trendingReason && <span className="grid min-w-0 gap-1 tabular-nums md:col-start-3 md:row-span-2 md:row-start-1">
+            {measured ? <>
+              <span className="font-semibold text-foreground">{game.currentPlayers?.toLocaleString('en-US')} Steam players</span>
+              <span>{game.trendingReason} · <SteamObservationTime observedAt={game.playersUpdatedAt} /></span>
+            </> : established ? <span>{game.steamReviewCount?.toLocaleString('en-US')} Steam reviews</span>
+              : <span className="w-fit">{game.trendingReason}</span>}
+          </span>}
+        </span>
+        <span className="w-14 shrink-0 text-center text-xs text-secondary sm:w-20">
+          {rated ? <><span className="block text-xl font-bold tabular-nums text-foreground">{game.score}</span>{ratingLabel}</> : "Unrated"}
+        </span>
+      </CatalogueCardDestination>
+    );
+  }
   if (variant === "spotlight") {
     return (
       <CatalogueCardDestination href={href} prefetch={prefetch} className={cn("block group rounded-2xl focus-visible:outline-2 focus-visible:outline-accent", className)}>
@@ -244,31 +302,29 @@ export default function GameCard({
             </div>
           )}
 
-          {game.trendingReason && (
-            <div className="absolute bottom-2.5 right-2.5 z-[1]">
-              <TrendingEvidence game={game} />
-            </div>
-          )}
         </div>
 
-        <div className="p-3.5 space-y-2">
-          <h3 className="min-h-10 break-words text-sm font-semibold leading-5 text-foreground line-clamp-2 group-hover:text-accent transition-colors">
+        <div className="p-3 sm:p-3.5 space-y-1.5">
+          <h3 className="break-words text-sm font-semibold leading-5 text-foreground line-clamp-2 group-hover:text-accent transition-colors">
             {game.title}
           </h3>
 
-          <div className="min-h-[20px]">
-            {(hasRealScore(game) || game.verdictLabel === 'NOT YET RATED') && <VerdictBadge label={game.verdictLabel} size="sm" />}
-            {hasRealScore(game) && game.confidence != null && game.confidence < 0.3 && <p className="text-[10px] text-tertiary mt-1">Limited rating evidence</p>}
-          </div>
-
-          <div className="flex items-center gap-1 text-[10px] text-tertiary font-medium min-h-[16px]">
+          {game.verdictLabel === 'NOT YET RATED' && <VerdictBadge label={game.verdictLabel} size="sm" />}
+          {hasRealScore(game) && game.confidence != null && game.confidence < 0.3 && <p className="text-xs text-secondary">Limited rating evidence</p>}
+          {['Popular Now', 'Trending Up', 'Past Momentum'].includes(game.trendingReason ?? '') &&
+            (game.currentPlayers ?? 0) > 0 && Number.isFinite(Date.parse(game.playersUpdatedAt ?? '')) ? (
+            <div className="text-xs leading-4 text-secondary tabular-nums">
+              <p className="font-medium text-foreground">{compactPlayers.format(game.currentPlayers!)} Steam players</p>
+              <span>{game.trendingReason} · <SteamObservationTime observedAt={game.playersUpdatedAt} /></span>
+            </div>
+          ) : <div className="flex flex-wrap items-center gap-1 text-xs text-secondary font-medium min-h-[16px]">
             {game.releaseStatus === 'early-access' && !isUnreleased(game) ? <span className="font-semibold text-accent">Early Access</span> : game.genres.length > 0 ? game.genres.slice(0, 2).map((g, i) => (
               <span key={g}>
                 {i > 0 && <span className="mx-0.5 opacity-40">&middot;</span>}
                 {g}
               </span>
             )) : <span className="opacity-0">—</span>}
-          </div>
+          </div>}
         </div>
       </article>
     </CatalogueCardDestination>

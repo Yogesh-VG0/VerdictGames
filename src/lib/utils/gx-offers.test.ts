@@ -27,6 +27,15 @@ describe('GX offer normalization', () => {
     expect(readGXOffer(deal([{ ...price, currency: { abbr: '$' } }])).currency).toBeNull();
     expect(readGXOffer(deal([{ ...price, url: url + 'another-edition', store: { key: 'instantGaming' } }])).price).toBeNull();
   });
+  it('keeps percentage-only listings separate from comparable prices', () => {
+    const offer = { ...price, price: null, originalPrice: null, currency: null };
+    const listing = { ...deal([offer]), dealType: 'percentage' as const };
+    expect(readGXOffer(listing)).toMatchObject({ advertisedDiscount: 20, price: null, currency: null, discount: null });
+    for (const row of [{ ...listing, url: url + 'other' }, { ...listing, dealType: 'bundle' as const },
+      { ...deal([offer], 'UP TO'), dealType: 'percentage' as const }, { ...deal([offer, offer]), dealType: 'percentage' as const },
+      { ...deal([{ ...offer, discount: 100 }]), dealType: 'percentage' as const }])
+      expect(readGXOffer(row).advertisedDiscount).toBeUndefined();
+  });
   it('requires a matching store, provider link and entitlement tag', () => {
     expect(readGXEntitlement(subscription('xbox', 'GAMEPASS', 'https://www.xbox.com/game'))?.serviceName).toBe('Game Pass');
     expect(readGXEntitlement(subscription('ps', 'PS + EXTRA', 'https://store.playstation.com/en-us/concept/1'))?.serviceTag).toBe('Extra');

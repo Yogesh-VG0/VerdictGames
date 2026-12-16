@@ -11,9 +11,13 @@ type RankingGame = {
 
 export default function HomepageRankingTable({ games }: { games: RankingGame[] }) {
   const [minimum, setMinimum] = useState(0);
+  const [order, setOrder] = useState("rank");
   const minimumId = useId();
+  const orderId = useId();
   const ranked = games.map((game, index) => ({ ...game, rank: index + 1 }))
     .filter(game => game.reviewCount >= minimum);
+  if (order === "score") ranked.sort((a, b) => b.score - a.score || a.rank - b.rank);
+  if (order === "reviews") ranked.sort((a, b) => b.reviewCount - a.reviewCount || a.rank - b.rank);
 
   return (
     <details className="mt-4 rounded-xl border border-border bg-surface px-3 sm:px-4">
@@ -29,8 +33,15 @@ export default function HomepageRankingTable({ games }: { games: RankingGame[] }
           <option value={1000}>1,000</option>
           <option value={10000}>10,000</option>
         </select>
+        <label htmlFor={orderId}>Sort this collection</label>
+        <select id={orderId} value={order} onChange={event => setOrder(event.target.value)}
+          className="min-h-9 max-w-full rounded-lg border border-control-border bg-surface-2 px-2 text-foreground focus-visible:outline-2 focus-visible:outline-accent">
+          <option value="rank">Homepage rank</option>
+          <option value="score">Highest Verdict score</option>
+          <option value="reviews">Most reviewed</option>
+        </select>
       </div>
-      <p role="status" className="mb-2 text-xs text-secondary">{ranked.length} of {games.length} games in this collection</p>
+      <p role="status" className="mb-2 text-xs text-secondary">{ranked.length} of {games.length} games in this collection. Rank shows the original homepage position.</p>
       {ranked.length > 0 && (
         <table className="w-full table-fixed border-collapse text-sm tabular-nums">
           <caption className="sr-only">Top Rated homepage collection</caption>

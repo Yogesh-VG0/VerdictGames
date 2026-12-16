@@ -115,7 +115,7 @@ function NumberedPagination({
             className={cn(
               "min-w-[28px] h-7 rounded-lg text-[11px] font-medium transition-colors",
               page === currentPage
-                ? "bg-accent text-white"
+                ? "bg-accent text-accent-foreground"
                 : "text-secondary hover:text-foreground hover:bg-surface-2 border border-border"
             )}
           >

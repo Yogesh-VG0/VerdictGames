@@ -1,8 +1,6 @@
 import { jsonError, jsonOk } from "@/lib/api/response";
 import { loadPublicGXNews } from "@/lib/external/gx-news-cache";
-import {
-  GX_NEWS_API_CACHE_CONTROL,
-} from "@/lib/services/gx-feeds";
+import { publicFeedCacheControl } from "@/lib/services/gx-feed-freshness";
 import type { GXNewsItem } from "@/lib/types";
 import { isRelevantGamingHeadline } from '@/lib/utils/news-relevance';
 
@@ -22,7 +20,7 @@ export async function GET() {
     publisherFavicon: a.publisher_favicon,
     related: a.related,
   }));
-  const response = jsonOk(news, 200, { cacheControl: GX_NEWS_API_CACHE_CONTROL });
+  const response = jsonOk(news, 200, { cacheControl: publicFeedCacheControl(fetchedAt) });
   response.headers.set("x-verdict-news-source", source === "data-cache" ? "data-cache-path" :
     source === "live" ? "provider-refresh" : "durable-fallback");
   if (fetchedAt) response.headers.set("x-verdict-news-fetched-at", fetchedAt);

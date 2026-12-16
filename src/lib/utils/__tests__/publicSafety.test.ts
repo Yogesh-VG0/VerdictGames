@@ -3,6 +3,13 @@ import { isPublicSafeGame, filterPublicSafeGames, isPublicSafeRawgGame } from ".
 import { hasSteamAdultOnlyDescriptor } from '../public-safety.mjs';
 
 describe("isPublicSafeGame", () => {
+  it("excludes the reviewed utility without matching loosely related games or a reused ID", () => {
+    expect(isPublicSafeGame({ title: "Wallpaper Engine", steam_app_id: 431960 })).toBe(false);
+    expect(isPublicSafeRawgGame({ name: " Wallpaper Engine ", id: 817974 })).toBe(false);
+    expect(isPublicSafeGame({ title: "Wallpaper Engine Simulator", steam_app_id: 431960 })).toBe(true);
+    expect(isPublicSafeRawgGame({ name: "Wallpaper Engine", id: 621 })).toBe(true);
+  });
+
   it("blocks games with NSFW tag", () => {
     const game = { tags: ["action", "nsfw", "adventure"], genres: ["rpg"], description: "" };
     expect(isPublicSafeGame(game)).toBe(false);

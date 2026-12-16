@@ -6,8 +6,11 @@ import path from 'node:path';
 import {pathToFileURL} from 'node:url';
 import {spawnSync} from 'node:child_process';
 import postgres from 'postgres';
+import { rotateMetadata } from './lib/metadata-rotation.mjs';
+import {checkProviderClaims} from './lib/test-provider-claims.mjs';
 import { refreshIgdbCatalogue,upsertIgdbEssential } from './lib/igdb-fallback.mjs';
 const address=new URL(process.env.SUPABASE_DB_URL);assert.equal(address.hostname,'127.0.0.1');
+await checkProviderClaims(address.href);
 const sql=postgres(address.href,{max:1});const id=randomInt(1000000000,1900000000);
 const slug='local-igdb-fallback-'+id;
 const run='local-igdb-worker-'+randomUUID();
@@ -27,6 +30,57 @@ try {
   assert.equal(stored.rawg_id,null);assert.equal(stored.review_count,0);assert.equal(stored.verdict_score,0);
   assert.deepEqual(stored.platforms,['PC']);assert.deepEqual(stored.genres,['RPG']);
   assert.match(stored.cover_image,/images\.igdb\.com/);
+  const rotation = async (repair, response) => rotateMetadata(sql, async (endpoint,body) => {
+    assert.equal(endpoint,'games');
+    assert.ok(body.includes(String(id)));
+    return response;
+  }, {repair,pause:async()=>{}});
+  const observed = {...game,updated_at:Math.floor(Date.now()/1000)-60,
+    involved_companies:[{developer:true,company:{name:'Local Fixture Studio'}}]};
+  const compare = await rotation(false,[observed]);
+  assert.equal(compare.pending,1);
+  assert.equal((await sql`SELECT developer FROM games WHERE id=${stored.id}`)[0].developer,stored.developer);
+  // An old comparison must not override the retry deadline for a newer proposal.
+  await sql`UPDATE games SET release_date=current_date WHERE id=${stored.id}`;
+  await sql`UPDATE igdb_rotation SET checked_at=now()-interval '10 days',
+    due_at=now()+interval '12 hours' WHERE game_id=${stored.id}`;
+  let selectedEarly=false;
+  await rotateMetadata(sql,async(_endpoint,body)=>{
+    if (body.includes(String(id))) selectedEarly=true;
+    return [];
+  },{pause:async()=>{}});
+  assert.equal(selectedEarly,false,'pending urgent fixture is still backing off');
+  await sql`UPDATE games SET release_date=${stored.release_date} WHERE id=${stored.id}`;
+  await sql`UPDATE igdb_rotation SET checked_at=null WHERE game_id=${stored.id}`;
+  const retry = () => sql`UPDATE public.igdb_rotation SET due_at=now() WHERE game_id=${stored.id}`;
+  await retry();
+  const outage = await rotateMetadata(sql,async()=>{ throw Error('synthetic provider timeout'); },{pause:async()=>{}});
+  assert.ok(outage.unavailable > 0);
+  assert.ok(outage.coverage.unavailable > 0);
+  const [failed] = await sql`SELECT checked_at,due_at>now() AS backed_off FROM public.igdb_rotation WHERE game_id=${stored.id}`;
+  assert.equal(failed.checked_at,null);
+  assert.equal(failed.backed_off,true);
+  await retry();
+  const delayed = await rotateMetadata(sql,async()=>{
+    const newer = await rotation(false,[{...observed,updated_at:observed.updated_at+1}]);
+    assert.equal(newer.pending,1);
+    return [observed];
+  },{pause:async()=>{}});
+  assert.equal(delayed.superseded,1);
+  const [winner]=await sql`SELECT provider_updated_at FROM public.igdb_rotation WHERE game_id=${stored.id}`;
+  assert.equal(+winner.provider_updated_at,(observed.updated_at+1)*1000);
+  observed.updated_at+=2;
+  await retry();
+  const bad = await rotation(true,[observed,observed]);
+  assert.ok(bad.unavailable > 0);
+  assert.equal((await sql`SELECT checked_at FROM public.igdb_rotation WHERE game_id=${stored.id}`)[0].checked_at,null);
+  await retry();
+  const repaired = await rotation(true,[observed]);
+  assert.equal(repaired.patched,1);
+  const [actual] = await sql`SELECT developer,last_enriched_at FROM public.games WHERE id=${stored.id}`;
+  assert.equal(actual.developer,'Local Fixture Studio');
+  assert.deepEqual(actual.last_enriched_at,stored.last_enriched_at);
+  console.log('PASS comparison only, malformed response, verified repair and independent enrichment clock');
   const canonical=stored.slug;
   await sql`UPDATE public.games SET review_count=1234,verdict_score=87,confidence=0.9,rawg_id=${id},
     description='Preserve this manually edited description.',cover_image='https://images.igdb.com/igdb/image/upload/t_cover_big/coOLD.jpg',
@@ -51,9 +105,7 @@ try {
   console.log('PASS verified full-release progress, disambiguated provider slug, original public identity and no regression from historical release dates');
   const [mapping]=await sql`SELECT * FROM public.game_sources WHERE source_name='igdb' AND source_game_id=${String(id)}`;
   assert.equal(mapping.game_id,stored.id);
-  const [collision]=await sql`INSERT INTO public.games(slug,title,igdb_id) VALUES(${slug+'-collision'},'Local conflicting provider fixture',${id}) RETURNING id`;
-  try {await assert.rejects(()=>upsertIgdbEssential(sql,game,{allowCreate:true}),/Ambiguous/);}
-  finally {await sql`DELETE FROM public.games WHERE id=${collision.id}`;}
+  await assert.rejects(sql`INSERT INTO public.games(slug,title,igdb_id) VALUES(${slug+'-collision'},'Local conflicting provider fixture',${id}) RETURNING id`, {code:'23514'});
   await assert.rejects(()=>refreshIgdbCatalogue(sql,async()=>null),/unavailable/);
   console.log('PASS permanent RAWG outage: new IGDB upcoming record, source identity, normalized metadata, preserved scores/editorials/artwork, ambiguity rejection and provider failure visibility');
   // Exercise the actual health-gate -> CLI worker boundary, with every fetch

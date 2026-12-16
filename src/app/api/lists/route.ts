@@ -14,9 +14,10 @@ export async function GET(request: NextRequest) {
   if (!Number.isInteger(page) || page < 1 || page > 1000 || !['public', 'mine'].includes(scope) || owner && !/^[a-f0-9-]{36}$/i.test(owner)) return jsonError('Invalid list filters.', 400);
   try {
     if (scope === 'mine') {
-      const user = await getCurrentUser();
+      const db = await getAuthSupabase();
+      const user = await getCurrentUser({ strict: true }, db);
       if (!user) return jsonError('Not authenticated.', 401);
-      const result = await readListSummaries(await getAuthSupabase(), page, user.profileId, true, kind);
+      const result = await readListSummaries(db, page, user.profileId, true, kind);
       return jsonPrivateOk(summaryView ? result : result.items);
     }
     const result = await loadPublicListSummaries(page, owner, kind);

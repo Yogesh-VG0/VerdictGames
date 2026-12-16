@@ -57,7 +57,40 @@ export function withSteamObservationWriter(sql, enabled, write) {
   });
 }
 
-export async function applySteamObservations(sql, updates, timestamp) {
+// Exclude reviewed shadow editions first. An unreviewed collision or
+// conflicting provider claim makes even the apparent primary ineligible.
+// Recheck in the mutation statement after the external request completes.
+function uncontestedSteamOwner(sql) {
+  return sql`concat(g.slug, ':', g.steam_app_id) <> ALL(${legacySharedSteamKeys}::text[])
+    AND NOT EXISTS (
+      SELECT FROM public.games rival
+      WHERE rival.steam_app_id = g.steam_app_id AND rival.id <> g.id
+        AND concat(rival.slug, ':', rival.steam_app_id) <> ALL(${legacySharedSteamKeys}::text[])
+    )
+    AND NOT EXISTS (
+      SELECT FROM public.game_sources claim
+      WHERE claim.source_name = 'steam' AND claim.source_game_id = g.steam_app_id::text
+        AND claim.game_id IS DISTINCT FROM g.id
+    )`;
+}
+
+// Read once per scheduled batch. Do not infer an old schema from a failed
+// query: errors and unexpected column types must abort before any write.
+export async function steamSnapshotMode(sql) {
+  const [row] = await sql`
+    SELECT CASE
+      WHEN count(*) FILTER (WHERE attname IN ('id','game_id','player_count','recorded_at')) <> 4 THEN 'invalid'
+      WHEN count(*) FILTER (WHERE attname='steam_app_id') = 0 THEN 'current-only'
+      WHEN bool_or(attname='steam_app_id' AND atttypid='bigint'::regtype) THEN 'identity'
+      ELSE 'invalid'
+    END AS mode
+    FROM pg_catalog.pg_attribute
+    WHERE attrelid='public.player_snapshots'::regclass AND attnum>0 AND NOT attisdropped`;
+  if (!['current-only','identity'].includes(row?.mode)) throw Error('Unsupported Steam snapshot schema');
+  return row.mode;
+}
+
+export async function applySteamObservations(sql, updates, timestamp, mode) {
   if (updates.length > PRIORITY_LIMIT + ROTATION_LIMIT || !Number.isFinite(Date.parse(timestamp))) {
     throw new RangeError("Invalid Steam observation batch.");
   }
@@ -70,34 +103,60 @@ export async function applySteamObservations(sql, updates, timestamp) {
     }
     ids.add(id);
   }
+  const schema = mode ?? await steamSnapshotMode(sql);
+  if (schema === 'current-only') {
+    // Preserve direct observations before the protected migration. An
+    // unbound historical sample is never evidence of same-app growth.
+    return await sql`
+      WITH incoming AS (
+        SELECT id::uuid, app_id::bigint, count::integer FROM
+          (VALUES ${sql(updates.map(({ id, appId, players }) => [id, appId, players]))}) AS batch(id, app_id, count)
+      )
+      UPDATE public.games AS g
+      SET current_players = incoming.count, players_updated_at = ${timestamp}::timestamptz, momentum = 0
+      FROM incoming
+      WHERE g.id = incoming.id AND g.steam_app_id = incoming.app_id
+        AND ${uncontestedSteamOwner(sql)}
+        AND (g.players_updated_at IS NULL OR g.players_updated_at < ${timestamp}::timestamptz)
+      RETURNING g.id, g.current_players
+    `;
+  }
+  if (schema !== 'identity') throw Error('Unsupported Steam snapshot mode');
   return await sql`
     WITH incoming AS (
       SELECT id::uuid, app_id::bigint, count::integer FROM
         (VALUES ${sql(updates.map(({ id, appId, players }) => [id, appId, players]))}) AS batch(id, app_id, count)
-    )
+    ), measured AS (
     UPDATE public.games AS g
     SET current_players = incoming.count,
         players_updated_at = ${timestamp}::timestamptz,
         momentum = CASE WHEN incoming.count > 0 THEN COALESCE((
           SELECT ROUND(LN((incoming.count::numeric + 1)) - LN((snap.player_count::numeric + 1)), 4)
           FROM public.player_snapshots AS snap
-          WHERE snap.game_id = g.id AND snap.player_count > 0
-            AND snap.recorded_at >= ${timestamp}::timestamptz - interval '36 hours'
-            AND snap.recorded_at < ${timestamp}::timestamptz - interval '5 minutes'
-          ORDER BY snap.recorded_at DESC LIMIT 1
+          WHERE snap.game_id = g.id AND snap.steam_app_id = incoming.app_id AND snap.player_count > 0
+            AND snap.recorded_at >= ${timestamp}::timestamptz - interval '27 hours'
+            AND snap.recorded_at <= ${timestamp}::timestamptz - interval '21 hours'
+          -- Compare similar times of day even when maintenance slots drift.
+          ORDER BY abs(extract(epoch from (snap.recorded_at - (${timestamp}::timestamptz - interval '24 hours')))),
+                   snap.recorded_at DESC, snap.id LIMIT 1
         ), 0) ELSE 0 END
     FROM incoming
     WHERE g.id = incoming.id AND g.steam_app_id = incoming.app_id
-      AND concat(g.slug, ':', g.steam_app_id) <> ALL(${legacySharedSteamKeys}::text[])
+      AND ${uncontestedSteamOwner(sql)}
       AND (g.players_updated_at IS NULL OR g.players_updated_at < ${timestamp}::timestamptz)
-    RETURNING g.id, g.current_players
+    RETURNING g.id, g.current_players, g.steam_app_id, g.players_updated_at
+    ), recorded AS (
+      INSERT INTO public.player_snapshots(game_id, steam_app_id, player_count, recorded_at)
+      SELECT id, steam_app_id, current_players, players_updated_at FROM measured WHERE current_players > 0
+    )
+    SELECT id, current_players FROM measured
   `;
 }
 
 export async function readSteamPlayerBatch(sql, { playersOnly = false, now = Date.now() } = {}) {
   const priorityPool = await sql`
-    SELECT id, title, steam_app_id, players_updated_at, current_players FROM public.games
-    WHERE steam_app_id > 0 AND concat(slug, ':', steam_app_id) <> ALL(${legacySharedSteamKeys}::text[])
+    SELECT id, title, steam_app_id, players_updated_at, current_players FROM public.games AS g
+    WHERE steam_app_id > 0 AND ${uncontestedSteamOwner(sql)}
       AND (trending IS TRUE OR is_featured_manual IS TRUE OR current_players >= 1000)
     ORDER BY current_players DESC NULLS LAST, id
     LIMIT ${PRIORITY_POOL_LIMIT}
@@ -115,14 +174,14 @@ export async function readSteamPlayerBatch(sql, { playersOnly = false, now = Dat
   const cursor = lastRun?.cursor ?? EMPTY_CURSOR;
   const priorityIds = selected.map(row => row.id);
   const rotating = await sql`
-    SELECT id, title, steam_app_id, players_updated_at, current_players FROM public.games
-    WHERE steam_app_id > 0 AND concat(slug, ':', steam_app_id) <> ALL(${legacySharedSteamKeys}::text[]) AND id > ${cursor}::uuid AND id <> ALL(${priorityIds}::uuid[])
+    SELECT id, title, steam_app_id, players_updated_at, current_players FROM public.games AS g
+    WHERE steam_app_id > 0 AND ${uncontestedSteamOwner(sql)} AND id > ${cursor}::uuid AND id <> ALL(${priorityIds}::uuid[])
     ORDER BY id LIMIT ${ROTATION_LIMIT}
   `;
   const remaining = ROTATION_LIMIT - rotating.length;
   const wrapped = remaining > 0 && cursor !== EMPTY_CURSOR ? await sql`
-    SELECT id, title, steam_app_id, players_updated_at, current_players FROM public.games
-    WHERE steam_app_id > 0 AND concat(slug, ':', steam_app_id) <> ALL(${legacySharedSteamKeys}::text[]) AND id <= ${cursor}::uuid AND id <> ALL(${priorityIds}::uuid[])
+    SELECT id, title, steam_app_id, players_updated_at, current_players FROM public.games AS g
+    WHERE steam_app_id > 0 AND ${uncontestedSteamOwner(sql)} AND id <= ${cursor}::uuid AND id <> ALL(${priorityIds}::uuid[])
     ORDER BY id LIMIT ${remaining}
   ` : [];
   const scannedRotation = [...rotating, ...wrapped];
@@ -140,9 +199,9 @@ export async function readLegacySteamPlayerBatch(sql, options = {}) {
   const hourly = options.playersOnly === true && limit === ROTATION_LIMIT;
   const priorityPool = hourly ? await sql`
     WITH eligible AS MATERIALIZED (
-      SELECT id, title, steam_app_id, current_players, players_updated_at FROM public.games
+      SELECT id, title, steam_app_id, current_players, players_updated_at FROM public.games AS g
       WHERE steam_app_id > 0 AND is_adult IS NOT TRUE
-        AND concat(slug, ':', steam_app_id) <> ALL(${legacySharedSteamKeys}::text[])
+        AND ${uncontestedSteamOwner(sql)}
         AND (trending = TRUE OR is_featured_manual = TRUE OR current_players >= 1000)
     ), anchors AS MATERIALIZED (
       SELECT * FROM eligible ORDER BY current_players DESC NULLS LAST, id LIMIT ${ANCHOR_LIMIT}
@@ -156,8 +215,8 @@ export async function readLegacySteamPlayerBatch(sql, options = {}) {
     ORDER BY cohort, CASE WHEN cohort = 0 THEN current_players END DESC NULLS LAST,
       CASE WHEN cohort = 1 THEN players_updated_at END ASC NULLS FIRST, id
   ` : await sql`
-    SELECT id, title, steam_app_id, current_players, players_updated_at FROM public.games
-    WHERE steam_app_id > 0 AND concat(slug, ':', steam_app_id) <> ALL(${legacySharedSteamKeys}::text[])
+    SELECT id, title, steam_app_id, current_players, players_updated_at FROM public.games AS g
+    WHERE steam_app_id > 0 AND ${uncontestedSteamOwner(sql)}
       AND (trending IS TRUE OR is_featured_manual IS TRUE OR current_players >= 1000)
     ORDER BY current_players DESC NULLS LAST, id
     LIMIT ${limit === ROTATION_LIMIT ? PRIORITY_POOL_LIMIT : PRIORITY_LIMIT}
@@ -174,14 +233,14 @@ export async function readLegacySteamPlayerBatch(sql, options = {}) {
   const priorityIds = priority.map(row => row.id);
   const scanLimit = hourly ? limit * 2 : limit;
   const rotating = await sql`
-    SELECT id, title, steam_app_id, players_updated_at, current_players FROM public.games
-    WHERE steam_app_id > 0 AND concat(slug, ':', steam_app_id) <> ALL(${legacySharedSteamKeys}::text[]) AND id > ${cursor}::uuid AND id <> ALL(${priorityIds}::uuid[])
+    SELECT id, title, steam_app_id, players_updated_at, current_players FROM public.games AS g
+    WHERE steam_app_id > 0 AND ${uncontestedSteamOwner(sql)} AND id > ${cursor}::uuid AND id <> ALL(${priorityIds}::uuid[])
     ORDER BY id LIMIT ${scanLimit}
   `;
   const remaining = scanLimit - rotating.length;
   const wrapped = remaining > 0 && cursor !== EMPTY_CURSOR ? await sql`
-    SELECT id, title, steam_app_id, players_updated_at, current_players FROM public.games
-    WHERE steam_app_id > 0 AND concat(slug, ':', steam_app_id) <> ALL(${legacySharedSteamKeys}::text[]) AND id <= ${cursor}::uuid AND id <> ALL(${priorityIds}::uuid[])
+    SELECT id, title, steam_app_id, players_updated_at, current_players FROM public.games AS g
+    WHERE steam_app_id > 0 AND ${uncontestedSteamOwner(sql)} AND id <= ${cursor}::uuid AND id <> ALL(${priorityIds}::uuid[])
     ORDER BY id LIMIT ${remaining}
   ` : [];
   const dueRotation = [];

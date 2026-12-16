@@ -1,7 +1,8 @@
 import { getUpcomingMetadataScore, projectBrowseCard, projectReviewedRelease, rankCatalogueCohort } from "@/lib/services/catalogue-discovery-ranking";
 import { unstable_cache } from "next/cache";
 import { unstable_rethrow } from "next/navigation";
-import { ACTIVITY_MODES, discoveryScopeError, expandGameSearchAlias, hasDiscoveryScope, searchGamesStateToFilters, type SearchGamesState } from "@/lib/search";
+import { matchesChartFilters } from "@/lib/utils/chart-filters.mjs";
+import { DEFAULT_SEARCH_GAMES_STATE, ACTIVITY_MODES, chartFor, discoveryScopeError, expandGameSearchAlias, hasDiscoveryScope, matchesChartPage, searchGamesStateToFilters, type SearchGamesState } from "@/lib/search";
 import { GAME_CARD_COLUMNS_WITH_DESC } from "@/lib/db/columns";
 import { mapGameRow } from "@/lib/db/mappers";
 import { getPublicSupabase, hasPublicSupabaseEnv } from "@/lib/supabase/public";
@@ -14,12 +15,13 @@ import { normalizeTitle, slugify } from "@/lib/utils/slugify";
 import { isFutureDate } from "@/lib/utils";
 import {searchGenrePredicate} from '@/lib/utils/searchGenre';
 import { hasUnavailableStatus } from "@/lib/utils/release-status";
+import { movedReleases } from '@/lib/utils/store-release-history.mjs';
 import { reviewedCatalogueReleases, reviewedPendingCatalogueReleases } from './reviewed-catalogue-releases';
 import { applyPublishedIgdb, applyPublishedSteamCover, readEdgePreparedBrowse, usesEdgePreparedBrowse,
   type PublishedBrowseIdentity } from './edge-prepared-browse';
 import { selectPublicPopularity } from './homepage-popularity';
 import { measureBrowsePhase } from './homepage-timing';
-import { reviewedExpiredFreeIds, reviewedPaidIds, reviewedPlatformGames } from '@/lib/utils/reviewed-game-metadata.mjs';
+import { reviewedDelistedOffers, reviewedExpiredFreeIds, reviewedPaidIds, reviewedPlatformGames } from '@/lib/utils/reviewed-game-metadata.mjs';
 
 export { getBrowseTopRatedScore, isBrowseTopRatedEligible } from "@/lib/services/catalogue-discovery-ranking";
 
@@ -157,8 +159,14 @@ function createSearchQueryFactory(state: SearchGamesState, filterOnly = false) {
       query = query.or(searchGenrePredicate(genre));
     }
 
-    if (year) {
-      query = query.gte("release_date", `${year}-01-01`).lte("release_date", `${year}-12-31`);
+    if (year && !(ids && chartFor(sort))) {
+      const incoming = movedReleases.filter(item => item.full?.startsWith(String(year)));
+      const outgoing = movedReleases.filter(item => item.previous?.startsWith(String(year)));
+      const original = (item: typeof movedReleases[number]) =>
+        `and(id.eq.${item.id},slug.eq.${item.slug},steam_app_id.eq.${item.app},rawg_id.eq.${item.rawg},release_date.eq.${item.previous},or(release_status.is.null,release_status.in.(early_access,early-access,released)))`;
+      if (incoming.length) query = query.or([`and(release_date.gte.${year}-01-01,release_date.lte.${year}-12-31)`, ...incoming.map(original)].join(','));
+      else query = query.gte("release_date", `${year}-01-01`).lte("release_date", `${year}-12-31`);
+      for (const item of outgoing) query = query.or(`id.neq.${item.id},slug.neq.${item.slug},steam_app_id.is.null,steam_app_id.neq.${item.app},rawg_id.is.null,rawg_id.neq.${item.rawg},release_date.neq.${item.previous},release_status.not.in.(early_access,early-access,released)`);
     }
 
     if (monetization && monetization !== "All") {
@@ -166,6 +174,12 @@ function createSearchQueryFactory(state: SearchGamesState, filterOnly = false) {
       if (monetization === 'Free') {
         query = query.eq('monetization', 'Free').or(`id.not.in.(${reviewed}),is_free.not.is.false`)
           .not('id', 'in', `(${reviewedExpiredFreeIds.join(',')})`);
+        for (const {id, slug, app} of reviewedDelistedOffers)
+          query = query.or(`id.neq.${id},slug.neq.${slug},steam_app_id.is.null,steam_app_id.neq.${app},is_free.not.is.false`);
+      } else if (monetization === 'Unknown') {
+        const conflicts = reviewedDelistedOffers.map(({id, slug, app}) =>
+          `and(id.eq.${id},slug.eq.${slug},steam_app_id.eq.${app},monetization.eq.Free,is_free.is.false)`);
+        query = query.or(['monetization.eq.Unknown', ...conflicts].join(','));
       } else if (monetization === 'Paid') {
         query = query.or(`monetization.eq.Paid,and(monetization.eq.Free,is_free.is.false,id.in.(${reviewed})),and(monetization.eq.Free,id.in.(${reviewedExpiredFreeIds.join(',')}))`);
       } else {
@@ -215,6 +229,9 @@ function createSearchQueryFactory(state: SearchGamesState, filterOnly = false) {
           .order("score", { ascending: false })
           .order("id", { ascending: true });
         break;
+      case "highest-rated":
+      case "most-reviewed":
+      case "hidden-gems":
       case "catalogue-rank":
         query = query.not("cover_image", "is", null).neq("cover_image", "");
         break;
@@ -268,7 +285,10 @@ async function hydrateBrowseCohort(
   const worker = async () => {
     while (cursor < ids.length) {
       signal.throwIfAborted();
-      const batch = ids.slice(cursor, cursor += 200);
+      // 200 percent-encoded UUIDs alone consume ~7.8 KB. The select list
+      // and filters then exceed the gateway request-line limit (HTTP 414).
+      // Keep the same cohort and concurrency, with room for filter predicates.
+      const batch = ids.slice(cursor, cursor += 125);
       const {query} = await createQuery(columns, signal, batch);
       const started = performance.now();
       const {data, error} = await measureBrowsePhase('browse_database', () => query.abortSignal(signal)) as unknown as {data:GameRow[]|null; error:unknown};
@@ -457,7 +477,7 @@ async function fetchSearchResults(state: SearchGamesState,poolOnly=false): Promi
             verdictSummary: "",
             pros: [],
             cons: [],
-            monetization: "Paid",
+            monetization: "Unknown",
             performanceNotes: "",
             monetizationNotes: "",
             reviewCount: rawgGame.ratings_count ?? 0,
@@ -529,10 +549,31 @@ const readScopedBrowsePool = unstable_cache(
   { revalidate: SEARCH_REVALIDATE_SECONDS, tags: ['public-search'] },
 );
 
+export async function readRankedCards(platform: string, page: number, size: number) {
+  const { readVerdictRanks } = await import('./edge-prepared-browse');
+  const { total, expiresAt, items } = await readVerdictRanks(platform, page, size);
+  const scope = { ...DEFAULT_SEARCH_GAMES_STATE, sort: 'highest-rated' as const };
+  const byId = new Map<string, Game>();
+  for (let i = 0; i < items.length; i += 20) {
+    const batch = items.slice(i, i + 20);
+    const cards = await readBrowseCards(batch.map(item => item.id), undefined, scope,
+      new Map(batch.map(item => [item.id, item])));
+    for (const card of cards) byId.set(card.id, card);
+  }
+  const games = items.map(({ id, slug, rank }) => {
+    const game = byId.get(id);
+    if (!game || game.slug !== slug || (platform && !game.platforms.some(p => p === platform)))
+      throw new Error('Ranking identity changed');
+    return { ...game, rank };
+  });
+  if (!(Date.now() < expiresAt) || !matchesChartPage(scope.sort, '', games)) throw new Error('Ranking changed');
+  return { games, total };
+}
+
 async function readBrowseCards(ids: string[], projection?: 'newest' | 'trending' | 'upcoming', scope?: SearchGamesState,
   published?: Map<string, PublishedBrowseIdentity>): Promise<Game[]> {
   const hasRating = published && [...published.values()].some(item => item.publishedIgdb);
-  const columns = GAME_CARD_COLUMNS_WITH_DESC + (projection === 'newest' ? NEWEST_EVIDENCE_COLUMNS : hasRating ? ',igdb_id' : '') +
+  const columns = GAME_CARD_COLUMNS_WITH_DESC + (projection === 'newest' || (scope && chartFor(scope.sort)) ? NEWEST_EVIDENCE_COLUMNS : hasRating ? ',igdb_id' : '') +
     (hasRating ? ',igdb_rating' : '') + (published?.size ? ',last_enriched_at' : '');
   const signal = AbortSignal.timeout(5000);
   let data: GameRow[];
@@ -614,7 +655,14 @@ export async function readAuthoritativePreparedBrowse(state: SearchGamesState): 
     if (!usesEdgePreparedBrowse(state) || Date.now() >= expiresAt || cards.length !== ids.length ||
         !items.every(({ id, slug }) => byId.get(id)?.slug === slug) ||
         (state.minReviews && cards.some(game => game.reviewCount < Number(state.minReviews)))) return null;
-    return { ...pagination, items: items.map(({ id }) => byId.get(id)!) };
+    const ordered = items.map(({ id }) => byId.get(id)!);
+    if (chartFor(state.sort) && (!matchesChartPage(state.sort, state.year, ordered) ||
+      ordered.some(game => !matchesChartFilters(game, state)))) return null;
+    // A complete first window also exhausts the visibility-filtered scope.
+    // Later cursors never imply a global count.
+    if (chartFor(state.sort) && state.page === 1 && !pagination.hasMore)
+      return { ...pagination, items: ordered, total: ordered.length, totalIsExact: true };
+    return { ...pagination, items: ordered };
   } catch (error) {
     // Preserve Next's dynamic-rendering signals and use the existing search on
     // provider timeouts or a changed public identity.
@@ -675,10 +723,8 @@ export async function readPublicActivitySelection(state: SearchGamesState, legac
   if (candidates.length && (state.query || state.platform !== 'All' || state.genre || state.year || state.monetization !== 'All')) {
     const signal = AbortSignal.timeout(4500);
     const filter = createSearchQueryFactory(state, true);
-    const { query } = await filter('id', signal, candidates.map(({ row }) => row.id));
-    const { data, error } = await measureBrowsePhase('browse_database', () => query.abortSignal(signal));
-    if (error) throw error;
-    const admitted = new Set(((data ?? []) as unknown as { id: string }[]).map(({ id }) => id));
+    const matching = await hydrateBrowseCohort(filter, candidates.map(({ row }) => row.id), 'id', signal);
+    const admitted = new Set(matching.map(({ id }) => id));
     candidates = candidates.filter(({ row }) => admitted.has(row.id));
   }
   const offset = (state.page - 1) * SEARCH_PAGE_SIZE;

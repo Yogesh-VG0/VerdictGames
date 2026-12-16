@@ -1,3 +1,4 @@
+import { steamListingIds } from "./steam-listing.mjs";
 /**
  * VERDICT.GAMES — RAWG API Integration
  *
@@ -420,27 +421,8 @@ export function extractSteamAppId(
   stores: RawgSearchResult["stores"],
   storeLinks?: RawgStoreLink[]
 ): number | null {
-  // Try dedicated store links first (these have real URLs)
-  if (storeLinks?.length) {
-    // Steam store_id is 1 in RAWG
-    const steamLink = storeLinks.find((s) => s.store_id === 1);
-    if (steamLink?.url) {
-      const match = steamLink.url.match(/store\.steampowered\.com\/app\/(\d+)/);
-      if (match) return parseInt(match[1], 10);
-    }
-  }
-
-  // Fallback to game detail stores (may have empty URLs)
-  if (!stores) return null;
-
-  const steamStore = stores.find(
-    (s) => s.store.slug === "steam" || s.store.name.toLowerCase() === "steam"
-  );
-
-  if (!steamStore?.url) return null;
-
-  const match = steamStore.url.match(/store\.steampowered\.com\/app\/(\d+)/);
-  return match ? parseInt(match[1], 10) : null;
+  const ids = steamListingIds(stores, storeLinks);
+  return ids.size === 1 ? [...ids][0] : null;
 }
 
 /**

@@ -33,7 +33,8 @@ try {
 
 import { startRun, finishRun, acquireLock, releaseLock, checkMinInterval } from './lib/scheduler-logger.mjs';
 import { connectDb, closeDb } from './lib/db-connect.mjs';
-import { reEnrichBatch } from './lib/ingest-pipeline.mjs';
+import { rotateMetadata } from './lib/metadata-rotation.mjs';
+import { reEnrichBatch, queryIgdbDirect } from './lib/ingest-pipeline.mjs';
 
 const LIMIT = process.argv.includes("--limit")
   ? parseInt(process.argv[process.argv.indexOf("--limit") + 1])
@@ -57,6 +58,7 @@ const locked = await acquireLock(sql, 're-enrich');
 if (!locked) { await closeDb(sql, 're-enrich'); process.exit(0); }
 const run = await startRun(sql, 're-enrich', { limit: LIMIT });
 
+let rotation = null;
 try {
   const data = await reEnrichBatch(sql, { limit: LIMIT });
 
@@ -67,6 +69,16 @@ try {
     }
   }
 
+  console.log(JSON.stringify({ selectedMetadataCoverage: data.coverage, catalogueBeforeRefresh: data.catalogue }));
+  const mode = process.env.IGDB_METADATA_ROTATION;
+  if (mode === 'compare' || mode === 'repair') {
+    if (mode === 'repair' && process.env.CATALOGUE_SOURCE_MUTATION_GUARD !== '1') {
+      throw Error('Metadata repairs require guarded catalogue writes');
+    }
+    rotation = await rotateMetadata(sql, queryIgdbDirect, { repair: mode === 'repair' });
+    console.log(JSON.stringify({ rotation }));
+    if (rotation.unavailable) throw Error('Metadata provider unavailable or response invalid');
+  }
   if (data.total > 0 && data.failed === data.total) {
     throw new Error(`All ${data.total} re-enrichments failed`);
   }
@@ -82,13 +94,14 @@ try {
 
   await finishRun(sql, run.id, {
     rows_scanned: data.total,
+    outcome: rotation?.deferred ? 'deferred' : null,
     rows_updated: data.refreshed,
-    metadata: { elapsed, failed: data.failed, limit: LIMIT },
+    metadata: { rotation, elapsed, failed: data.failed, limit: LIMIT, selectedMetadataCoverage: data.coverage, catalogueBeforeRefresh: data.catalogue },
   });
 } catch (err) {
   console.error(`❌ Re-enrichment failed:`, err.message);
   try {
-    await finishRun(sql, run.id, { error_message: err.message });
+    await finishRun(sql, run.id, { error_message: err.message, metadata: { rotation } });
   } catch (logError) {
     console.error(`❌ Could not record re-enrichment failure: ${logError.message}`);
   }

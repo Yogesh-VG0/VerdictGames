@@ -9,9 +9,16 @@ const row = (id: number) => ({
 });
 
 function fixture(results: unknown[][]) {
-  return vi.fn<(_query: TemplateStringsArray, ...parameters: unknown[]) => Promise<unknown[]>>(
+  const execute = vi.fn<(_query: TemplateStringsArray, ...parameters: unknown[]) => Promise<unknown[]>>(
     async () => results.shift() ?? [],
   );
+  return Object.assign((parts: TemplateStringsArray, ...args: unknown[]) => {
+    if (!parts[0].startsWith("concat(")) return execute(parts, ...args);
+    expect(parts.join("?")).toContain("rival.steam_app_id = g.steam_app_id");
+    expect(parts.join("?")).toContain("claim.source_game_id = g.steam_app_id::text");
+    expect(args).toEqual([legacySharedSteamKeys, legacySharedSteamKeys]);
+    return "ownership predicate";
+  }, { mock:execute.mock });
 }
 
 describe("bounded Steam player observations", () => {
@@ -25,9 +32,9 @@ describe("bounded Steam player observations", () => {
       rows: [...priority, ...rotating],
       cursor: rotating.at(-1)?.id,
     });
-    expect(sql).toHaveBeenCalledTimes(3);
-    expect(sql.mock.calls[0].slice(1)).toEqual([legacySharedSteamKeys, 72]);
-    expect(sql.mock.calls[2].slice(1)).toEqual([legacySharedSteamKeys, previousCursor, priority.map(game => game.id), 24]);
+    expect(sql.mock.calls).toHaveLength(3);
+    expect(sql.mock.calls[0].slice(1)).toEqual(["ownership predicate", 72]);
+    expect(sql.mock.calls[2].slice(1)).toEqual(["ownership predicate", previousCursor, priority.map(game => game.id), 24]);
   });
 
   it("wraps the cursor using only the remaining budget and excludes priority rows", async () => {
@@ -38,7 +45,7 @@ describe("bounded Steam player observations", () => {
       rows: [row(1), row(99), row(2), row(3)],
       cursor: row(3).id,
     });
-    expect(sql.mock.calls[3].slice(1)).toEqual([legacySharedSteamKeys, previousCursor, [row(1).id], 23]);
+    expect(sql.mock.calls[3].slice(1)).toEqual(["ownership predicate", previousCursor, [row(1).id], 23]);
   });
 
   it("records only genuine current counts, including observed zero", () => {

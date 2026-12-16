@@ -28,6 +28,7 @@ export default function NavbarTop() {
   const [authModalOpen, setAuthModalOpen] = useState(false);
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [signOutConfirmOpen, setSignOutConfirmOpen] = useState(false);
+  const [signOutState, setSignOutState] = useState<"idle" | "pending" | "failed">("idle");
   const inputRef = useRef<HTMLInputElement>(null);
   const { user, signOut } = useAuth();
   const [profileDropdownOpen, setProfileDropdownOpen] = useState(false);
@@ -126,15 +127,22 @@ export default function NavbarTop() {
       lastSignOutTriggerRef.current = trigger ?? null;
     }
 
+    setSignOutState("idle");
     setSignOutConfirmOpen(true);
   }, []);
 
   const confirmSignOut = useCallback(async () => {
-    await signOut();
+    if (signOutState === "pending") return;
+    setSignOutState("pending");
+    if (!await signOut()) {
+      setSignOutState("failed");
+      return;
+    }
+    setSignOutState("idle");
     setSignOutConfirmOpen(false);
     setSidebarOpen(false);
     setProfileDropdownOpen(false);
-  }, [signOut]);
+  }, [signOut, signOutState]);
 
   // Body scroll lock for sidebar
   useEffect(() => {
@@ -265,20 +273,20 @@ export default function NavbarTop() {
       {/* ── Mobile header ── */}
       <header className="sticky top-0 z-50 min-[1100px]:hidden bg-background/95 backdrop-blur-xl border-b border-border">
         <div className="flex items-center justify-between px-4 h-14">
-          <Link href="/" prefetch={false} className="flex items-center gap-2.5 group">
+          <Link href="/" aria-label="Verdict.games home" prefetch={false} className="flex min-w-0 items-center gap-1 min-[360px]:gap-2.5 group">
             <SafeImage
               src="/VERDICT_LOGO_main.png"
               alt="Verdict Games"
               width={44}
               height={44}
-              className="h-10 w-10 rounded-lg drop-shadow-lg"
+              className="h-8 w-8 shrink-0 min-[360px]:h-10 min-[360px]:w-10 rounded-lg drop-shadow-lg"
               priority
             />
-            <span className="font-bold text-lg tracking-tight text-foreground">
+            <span aria-hidden="true" className="truncate font-bold text-base min-[360px]:text-lg tracking-tight text-foreground">
               Verdict<span className="text-accent">.games</span>
             </span>
           </Link>
-          <div className="flex items-center gap-2">
+          <div className="flex shrink-0 items-center gap-2">
             {!user && <button type="button" onClick={() => setAuthModalOpen(true)} className="hidden sm:block px-3 py-2 rounded-xl text-sm font-medium text-foreground border border-border">Sign In</button>}
             <motion.button
               ref={mobileSearchButtonRef}
@@ -482,7 +490,7 @@ export default function NavbarTop() {
       <header className="sticky top-0 z-50 hidden min-[1100px]:block bg-background/95 backdrop-blur-xl border-b border-border">
         <nav aria-label="Primary navigation" className="flex items-center gap-2 px-4 h-14 max-w-[1400px] mx-auto">
           {/* Logo */}
-          <Link href="/" prefetch={false} className="shrink-0 flex items-center gap-3 pl-3 group">
+          <Link href="/" aria-label="Verdict.games home" prefetch={false} className="shrink-0 flex items-center gap-3 pl-3 group">
             <SafeImage
               src="/VERDICT_LOGO_main.png"
               alt="Verdict Games"
@@ -491,7 +499,7 @@ export default function NavbarTop() {
               className="h-10 w-10 rounded-lg drop-shadow-lg"
               priority
             />
-            <span className="font-bold text-lg tracking-tight text-foreground">
+            <span aria-hidden="true" className="font-bold text-lg tracking-tight text-foreground">
               Verdict<span className="text-accent">.games</span>
             </span>
           </Link>
@@ -667,7 +675,7 @@ export default function NavbarTop() {
               animate={{ opacity: 1 }}
               exit={reducedMotion ? undefined : { opacity: 0 }}
               className="fixed inset-0 z-[70] bg-black/50 backdrop-blur-sm"
-              onClick={() => setSignOutConfirmOpen(false)}
+              onClick={() => { if (signOutState !== "pending") setSignOutConfirmOpen(false); }}
             />
             <motion.div
               ref={signOutDialogRef}
@@ -676,7 +684,7 @@ export default function NavbarTop() {
               aria-labelledby="sign-out-dialog-title"
               aria-describedby="sign-out-dialog-description"
               onKeyDown={(e) => {
-                if (e.key === "Escape") setSignOutConfirmOpen(false);
+                if (e.key === "Escape" && signOutState !== "pending") setSignOutConfirmOpen(false);
                 trapFocus(e, signOutDialogRef);
               }}
               initial={reducedMotion ? false : { opacity: 0, scale: 0.95 }}
@@ -689,22 +697,29 @@ export default function NavbarTop() {
                 <LogOut className="w-8 h-8 text-danger mx-auto" />
                 <h3 id="sign-out-dialog-title" className="text-lg font-bold text-foreground">Sign Out?</h3>
                 <p id="sign-out-dialog-description" className="text-sm text-secondary">Are you sure you want to sign out of your account?</p>
+                {signOutState === "failed" && (
+                  <p role="alert" className="text-sm text-foreground">
+                    Sign-out failed. Your session may still be active. Try again before leaving this device.
+                  </p>
+                )}
               </div>
               <div className="flex gap-3">
                 <button
                   ref={signOutCancelButtonRef}
+                  disabled={signOutState === "pending"}
                   type="button"
-                  onClick={() => setSignOutConfirmOpen(false)}
+                  onClick={() => { if (signOutState !== "pending") setSignOutConfirmOpen(false); }}
                   className="flex-1 px-4 py-2.5 rounded-xl text-sm font-medium bg-surface-2 border border-border text-secondary hover:text-foreground hover:bg-elevated transition-colors"
                 >
                   Cancel
                 </button>
                 <button
                   type="button"
+                  aria-disabled={signOutState === "pending"}
                   onClick={confirmSignOut}
                   className="flex-1 px-4 py-2.5 rounded-xl text-sm font-medium bg-danger text-white hover:bg-danger/90 transition-colors"
                 >
-                  Sign Out
+                  {signOutState === "pending" ? "Signing out…" : "Sign Out"}
                 </button>
               </div>
             </motion.div>

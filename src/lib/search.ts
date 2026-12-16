@@ -1,8 +1,10 @@
-import type { MonetizationType, Platform, SearchFilters, SortOption } from "@/lib/types";
+import { chartFields, chartFilters, validChartFilters } from "@/lib/utils/chart-filters.mjs";
+import type { ChartFilters, MonetizationType, Platform, SearchFilters, SortOption } from "@/lib/types";
 import { SEARCH_GENRE_OPTIONS } from "@/lib/utils/search-genres.mjs";
 export { SEARCH_GENRE_OPTIONS };
 
 export type SearchBrowseTab = "games" | "deals" | "free";
+export const TOP_RATED_DESCRIPTION = "This selection balances Verdict scores and review evidence with release age, critic coverage and recent player activity.";
 export const MINIMUM_REVIEW_COUNTS = ['100', '1000', '10000'] as const;
 export const DISCOVERY_MODES = [
   { key: 'co-op', label: 'Co-op' },
@@ -20,7 +22,7 @@ export type ActivityMode = typeof ACTIVITY_MODES[number]['key'];
 export const SITE_SEARCH_EVENT = 'verdict:site-search';
 export const BROWSE_QUERY_EVENT = 'verdict:browse-query';
 
-export interface SearchGamesState {
+export interface SearchGamesState extends ChartFilters {
   query: string;
   platform: Platform | "All";
   genre: string;
@@ -50,7 +52,32 @@ type SearchParamSource =
   | undefined;
 
 const VALID_BROWSE_TABS = new Set<SearchBrowseTab>(["games", "deals", "free"]);
-const VALID_SORTS = new Set<SortOption>(["relevance", "newest", "upcoming", "recently-added", "top-rated", "trending", "catalogue-rank"]);
+export const CHART_SORTS = [
+  { value: 'highest-rated', label: 'Highest Verdict score', description: 'Released games with at least 100 reviews, ordered by Verdict score and then review count.' },
+  { value: 'most-reviewed', label: 'Most reviewed', description: 'Released games with at least 100 reviews, ordered by the review count used for scoring.' },
+  { value: 'hidden-gems', label: 'Hidden gems', description: 'Released games scoring at least 80 with 100 to 999 reviews, ordered by Verdict score.' },
+] as const;
+export const chartFor = (sort: SortOption) => CHART_SORTS.find(chart => chart.value === sort);
+
+// A corrected identity can change a card between index publication and hydration.
+// Reject the page if it no longer supports the published order.
+export function matchesChartPage(sort: SortOption, year: string | undefined,
+  games: readonly { id: string, reviewCount: number, verdictScore?: number, releaseDate: string, isProvisional?: boolean }[]) {
+  return games.every((game, i) => {
+    const score = game.verdictScore ?? 0;
+    if (game.isProvisional || !Number.isFinite(score) || score <= 0 || score > 100 ||
+        !Number.isSafeInteger(game.reviewCount) || game.reviewCount < 100 ||
+        (year && !game.releaseDate.startsWith(year + '-')) ||
+        (sort === 'hidden-gems' && (score < 80 || game.reviewCount >= 1000))) return false;
+    if (!i) return true;
+    const prior = games[i - 1];
+    const rating = (prior.verdictScore ?? 0) - score;
+    const volume = prior.reviewCount - game.reviewCount;
+    const difference = sort === 'most-reviewed' ? volume || rating : rating || volume;
+    return difference > 0 || (difference === 0 && prior.id.localeCompare(game.id) < 0);
+  });
+}
+const VALID_SORTS = new Set<SortOption>(["relevance", "newest", "upcoming", "recently-added", "top-rated", "trending", "catalogue-rank", ...CHART_SORTS.map(chart => chart.value)]);
 const VALID_PLATFORMS = new Set<Platform | "All">([
   "All",
   "PC",
@@ -214,6 +241,7 @@ function appendGamesParams(params: URLSearchParams, games: SearchGamesState) {
     params.set("sort", games.sort);
   }
   if (games.sort === 'trending' && games.activity && games.activity !== 'rising') params.set('activity', games.activity);
+  for (const key of chartFields) if (games[key] !== undefined) params.set(key, games[key]);
   if (games.minReviews !== undefined) params.set('minReviews', games.minReviews);
   if (games.mode !== undefined) params.set('mode', games.mode);
   if (games.after !== undefined) params.set('after', games.after);
@@ -223,7 +251,7 @@ function appendGamesParams(params: URLSearchParams, games: SearchGamesState) {
   }
 }
 
-export function normalizeSearchGamesState(input: {
+export function normalizeSearchGamesState(input: ChartFilters & {
   query?: string | null;
   platform?: string | null;
   genre?: string | null;
@@ -247,10 +275,11 @@ export function normalizeSearchGamesState(input: {
     monetization: normalizeMonetization(input.monetization),
     sort,
     ...(sort === 'trending' && activity && activity !== 'rising' && { activity }),
+    ...chartFilters(input),
     ...(input.minReviews !== undefined && { minReviews: input.minReviews }),
     ...(input.mode !== undefined && { mode: input.mode }),
     ...(input.after !== undefined && { after: input.after }),
-    page: normalizePage(input.page, sort === 'catalogue-rank' ? 10_000 : 100),
+    page: normalizePage(input.page, sort === 'catalogue-rank' || chartFor(sort) ? 10_000 : 100),
   };
 }
 
@@ -266,13 +295,14 @@ export function parseSearchPageState(source: SearchParamSource): SearchPageState
       sort: readParam(source, "sort"),
       activity: readParam(source, "activity"),
       page: readParam(source, "page"),
+      ...Object.fromEntries(chartFields.map(key => [key, readParam(source, key)])),
       minReviews: readParam(source, "minReviews"),
       mode: readParam(source, "mode"),
       after: readParam(source, "after"),
     }),
   };
   if (hasDiscoveryScope(state.games)) {
-    const keys = ['minReviews', 'mode', 'after', 'q', 'platform', 'genre', 'year', 'monetization', 'sort', 'activity', 'page', 'tab'];
+    const keys = [...chartFields, 'minReviews', 'mode', 'after', 'q', 'platform', 'genre', 'year', 'monetization', 'sort', 'activity', 'page', 'tab'];
     const duplicate = keys.some(key => source instanceof URLSearchParams ? source.getAll(key).length > 1
       : isSearchParamRecord(source) && Array.isArray(source[key]) && source[key].length > 1);
     const invalid = Object.entries({ platform: state.games.platform, genre: state.games.genre, year: state.games.year,
@@ -289,17 +319,20 @@ export function parseSearchPageState(source: SearchParamSource): SearchPageState
 }
 
 export function hasDiscoveryScope(state: SearchGamesState) {
-  return state.minReviews !== undefined || state.mode !== undefined || state.after !== undefined || state.sort === 'catalogue-rank';
+  return chartFields.some(key => state[key] !== undefined) || state.minReviews !== undefined || state.mode !== undefined || state.after !== undefined || state.sort === 'catalogue-rank' || Boolean(chartFor(state.sort));
 }
 
 export function discoveryScopeError(state: SearchGamesState): string | undefined {
   if (!hasDiscoveryScope(state)) return;
+  if (chartFields.some(key => state[key] !== undefined) && (!chartFor(state.sort) || !validChartFilters(state, state.year)))
+    return 'Use a chart with a valid company, score from 1 to 100 and either one year or an ordered year range.';
   if (state.minReviews !== undefined && !MINIMUM_REVIEW_COUNTS.some(value => value === state.minReviews) ||
     state.mode !== undefined && !DISCOVERY_MODES.some(({ key }) => key === state.mode) ||
-    state.minReviews === undefined && state.mode === undefined ||
+    state.minReviews === undefined && state.mode === undefined && !chartFor(state.sort) ||
     (state.after !== undefined && (!DISCOVERY_CURSOR.test(state.after) || !Number.isSafeInteger(Number(state.after.split('.')[1])))) ||
     Boolean(state.after) !== (state.page > 1)) return 'The Browse link includes an invalid review, mode or page filter.';
-  if (state.query || state.sort !== 'catalogue-rank' || state.platform === 'Android' || state.platform === 'iOS') {
+  if (state.query || (!chartFor(state.sort) && state.sort !== 'catalogue-rank') || state.platform === 'Android' || state.platform === 'iOS') {
+    if (chartFor(state.sort)) return 'Clear the search box and select All platforms or a supported desktop or console platform for this chart.';
     return 'Review and game mode filters work with Catalogue Rank, an empty search box and supported desktop or console platforms.';
   }
 }
@@ -313,6 +346,7 @@ export function searchGamesStateToFilters(state: SearchGamesState): SearchFilter
     monetization: state.monetization,
     sort: state.sort,
     ...(state.activity && { activity: state.activity }),
+    ...chartFilters(state),
     ...(state.minReviews !== undefined && { minReviews: state.minReviews }),
     ...(state.mode !== undefined && { mode: state.mode }),
     ...(state.after !== undefined && { after: state.after }),
@@ -350,6 +384,7 @@ export function buildSearchApiPath(filters: SearchFilters): string {
       sort: filters.sort ?? null,
       activity: filters.activity ?? null,
       page: filters.page ?? null,
+      ...chartFilters(filters),
       minReviews: filters.minReviews,
       mode: filters.mode,
       after: filters.after,
@@ -407,6 +442,8 @@ export function getSearchSeoCopy(state: SearchPageState): { title: string; descr
     };
   }
 
+  const chart = chartFor(state.games.sort);
+  if (chart) return { title: chart.label + pageSuffix, description: chart.description };
   switch (state.games.sort) {
     case "trending": {
       const mode = ACTIVITY_MODES.find(entry => entry.key === (state.games.activity ?? 'rising'))!;
@@ -417,8 +454,8 @@ export function getSearchSeoCopy(state: SearchPageState): { title: string; descr
     }
     case "top-rated":
       return {
-        title: `Top Rated Games${pageSuffix}`,
-        description: "Browse the highest-rated games on verdict.games.",
+        title: `Verdict Picks${pageSuffix}`,
+        description: TOP_RATED_DESCRIPTION,
       };
     case "newest":
       return {

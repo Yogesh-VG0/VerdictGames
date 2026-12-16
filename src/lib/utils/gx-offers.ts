@@ -28,7 +28,14 @@ export function readGXOffer(entry: GXDealEntry) {
   const originalPrice = price !== null && original !== null && original > price ? original : null;
   const discount = originalPrice !== null && price !== null
     ? Math.round(100 * (originalPrice - price) / originalPrice) : null;
+  // The US feed also carries percentage-only listings. Never infer an amount or currency.
+  const advertised = quote?.discount;
+  const advertisedDiscount = !isPromotion && entry.dealType === 'percentage' && entryUrl &&
+    quote?.price == null && quote?.originalPrice == null && prices.length === 1 &&
+    typeof advertised === 'number' && Number.isInteger(advertised) && advertised > 0 && advertised < 100
+    ? advertised : null;
   return {
+    ...(advertisedDiscount && { advertisedDiscount }),
     isPromotion, price, originalPrice, currency: price !== null ? currency ?? null : null,
     discount: discount !== null && discount > 0 && discount <= 100 ? discount : null,
     buyUrl: (httpsUrl(quote?.url) ?? entryUrl)?.href ?? null,

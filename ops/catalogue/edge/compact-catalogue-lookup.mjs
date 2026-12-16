@@ -102,6 +102,7 @@ const discoveryRelease = `SELECT generation,certificate,expires_at
   ,CASE WHEN ? IS NOT NULL THEN modes->>'_modeRevision' END AS modeRevision
   ${browseRelease}
   AND (? IS NULL OR EXISTS (SELECT 1 FROM facet WHERE kind='discovery-ready' AND key='review-counts-v1' AND rank=0))
+  AND (? IS NULL OR EXISTS (SELECT 1 FROM facet WHERE kind='discovery-ready' AND key=? AND rank=0))
   AND (? IS NULL OR EXISTS (SELECT 1 FROM facet WHERE kind='discovery-ready' AND key=? AND rank=0))`;
 
 export async function readCompactLookup(env, request, expected, grant, clock = Date.now) {
@@ -111,18 +112,25 @@ export async function readCompactLookup(env, request, expected, grant, clock = D
   const search = request.kind === 'search';
   const discovery = request.kind === 'discovery';
   if (discovery && grant.hold < discoveryReadBound) return null;
-  const vista = await visibility.prepare(search ? searchVisibilitySql : projectionVisibilitySql).bind().first();
+  const needsDenied = search || request.chart === 'verdict-250';
+  const vista = await visibility.prepare(needsDenied ? searchVisibilitySql : projectionVisibilitySql).bind().first();
   if (!digest.test(vista?.certificate ?? '') ||
       (request.expectedCertificate && vista.certificate !== request.expectedCertificate) ||
-      (search && (typeof vista.denied !== 'string' || JSON.parse(vista.denied).length > 64))) return null;
+      (needsDenied && (typeof vista.denied !== 'string' || JSON.parse(vista.denied).length > 64))) return null;
   const releaseArgs = [vista.certificate, clock(), clock()];
   const release = discovery
-    ? await catalogue.prepare(discoveryRelease).bind(request.mode, ...releaseArgs, request.floor, request.mode, request.mode && request.mode + '-v1').first()
+    ? await catalogue.prepare(discoveryRelease).bind(request.mode, ...releaseArgs, request.floor,
+      request.chart ?? null, request.chart ? request.chart + '-v2' : null, request.mode, request.mode && request.mode + '-v1').first()
     : await catalogue.prepare(`SELECT generation,certificate,expires_at ${browseRelease}`).bind(...releaseArgs).first();
   if (!digest.test(release?.generation ?? '') || release.modeRevision != null && !digest.test(release.modeRevision)) return null;
-  const lookupGeneration = release.modeRevision
+  // A continuation belongs to one ranking and one set of filters. A rank
+  // from the score order has no meaning in a review-volume posting.
+  const revision = discovery
+    ? JSON.stringify([release.modeRevision ?? '', request.filters, request.advanced])
+    : release.modeRevision;
+  const lookupGeneration = revision
     ? Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',
-      new TextEncoder().encode(release.generation + release.modeRevision))), byte => byte.toString(16).padStart(2, '0')).join('')
+      new TextEncoder().encode(release.generation + revision))), byte => byte.toString(16).padStart(2, '0')).join('')
     : release.generation;
   if (expected && expected !== lookupGeneration) return null;
   if (discovery && (request.generation && request.generation !== lookupGeneration ||
@@ -131,7 +139,7 @@ export async function readCompactLookup(env, request, expected, grant, clock = D
   if (request.kind === 'activity') query = catalogue.prepare(activitySql).bind(request.slug);
   else if (request.kind === 'compare') query = catalogue.prepare(comparisonSql).bind(request.g1, request.g2);
   else if (discovery) {
-    const { sql, params } = discoveryBrowseQuery(request, discoveryIdentities);
+    const { sql, params } = discoveryBrowseQuery({ ...request, denied: vista.denied }, discoveryIdentities);
     query = catalogue.prepare(sql).bind(...params);
   }
   else query = catalogue.prepare(searchSql).bind(catalogueSearchMatch(request), request.query, request.query, vista.denied,

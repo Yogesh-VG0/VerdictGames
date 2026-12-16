@@ -85,7 +85,7 @@ export default function AdminShell({ children }: { children: React.ReactNode }) 
                     className={cn(
                       "flex items-center gap-2 px-3 py-2.5 rounded-xl text-sm font-medium transition-all whitespace-nowrap",
                       active
-                        ? "bg-accent text-white shadow-sm shadow-accent/20"
+                        ? "bg-accent text-accent-foreground shadow-sm shadow-accent/20"
                         : "text-secondary hover:text-foreground hover:bg-surface-2"
                     )}
                   >

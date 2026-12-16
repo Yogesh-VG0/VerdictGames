@@ -1,3 +1,4 @@
+import { storeReleasePatch } from './store-release-history.mjs';
 import { isLegacySharedSteamListing } from './steam-identity.mjs';
 import { isReviewedIgdbMismatch, reviewedIgdbMetadata } from './reviewed-igdb-identity.mjs';
 
@@ -38,6 +39,15 @@ const zeusGallery = ['1cb10ca7b48813ec8efbf7c505f9e10184392688', '5f57540d8fc246
   '334c3d900f8923dde9de3883b68d7e24fd3bde45', '11bc6a980dcf08e095b01c7fd30e8dd04375ade4']
   .map(image => 'https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/566050/ss_' + image + '.1920x1080.jpg?t=1626116105');
 
+// Steam's exact /app/<id>/ pages carried a removal notice on 2026-12-14.
+// Quarantine conflicting Free claims only. Delisting does not establish a price.
+export const reviewedDelistedOffers = [
+  { id:'935c0395-78e6-4455-9878-da8033fb48d3', slug:'universe-sandbox', app:72200 },
+  { id:'4542a124-7fe6-4643-b83a-7584cc76e7e1', slug:'sam-and-max-104-abe-lincoln-must-die', app:8230 },
+  { id:'bfebaf42-0a7c-496a-9fa3-08b9b1f99c86', slug:'ballistic-overkill', app:296300 },
+  { id:'f7ced1ff-869f-4a62-ba89-e89e36287c1d', slug:'warface-ice-breaker', app:291480 },
+];
+
 // Evidence is the exact base-game listing in the US Steam store. Mobile
 // records were checked against Supercell's exact Google Play packages.
 const reviewedPaidApps = new Map([
@@ -77,11 +87,31 @@ export const reviewedPlatformGames = [
     platforms: ['PlayStation 4', 'PC'] },
 ];
 
+// The first listing was unlisted. The other Steam URLs redirected away
+// from the game on December 14. None establishes a permanent free offer.
+const missingOffers = new Map([
+  ['4211a9ca-92c8-4d03-b236-b5578ef9e927', ['half-life-2-lost-coast', 340]],
+  ['c21c567b-c01a-4ca1-a632-16462f6da034', ['pro-evolution-soccer-2017', 456610]],
+  ['ff757ca3-a853-4e9a-8056-5e8ea96cc21f', ['breach', 421650]],
+  ['20001a4e-497e-42ca-b0c8-86db50f8c8ad', ['szone-online', 316390]],
+]);
+
 /**
  * @param {{id?: string, slug?: string, steam_app_id?: number | null, steam_url?: string | null, rawg_id?: number | null, igdb_id?: number | null, release_date?: string | null, description?: string | null, screenshots?: string[] | null, header_image?: string | null, is_featured_manual?: boolean | null, developer?: string | null, monetization?: string | null, is_free?: boolean | null}} row
- * @returns {{developer?: string, description?: string, cover_image?: string, header_image?: string, is_free?: boolean, monetization?: 'Paid'|'Free', platforms?: string[], release_date?: string, steam_app_id?: null, steam_url?: string | null, reviewed_full_release_month?: string, reviewed_identity_release_date?: string, igdb_id?: null, igdb_url?: null, igdb_rating?: null, igdb_summary?: null, screenshots?: string[], critic_score?: number | null, critic_source_count?: number, confidence?: number, score?: number, verdict_score?: number}}
+ * @returns {{developer?: string, description?: string, cover_image?: string, header_image?: string, is_free?: boolean, release_status?: string, monetization?: 'Paid'|'Free'|'Unknown', platforms?: string[], release_date?: string, steam_app_id?: null, steam_url?: string | null, reviewed_full_release_month?: string, reviewed_identity_release_date?: string, igdb_id?: null, igdb_url?: null, igdb_rating?: null, igdb_summary?: null, screenshots?: string[], critic_score?: number | null, critic_source_count?: number, confidence?: number, score?: number, verdict_score?: number}}
  */
 export function reviewedGameMetadata(row) {
+  const patch = { ...reviewedFields(row), ...storeReleasePatch(row) };
+  const offer = missingOffers.get(row.id);
+  if (offer && offer[0] === row.slug && offer[1] === row.steam_app_id &&
+      row.monetization === 'Free' && row.is_free === false) patch.monetization = 'Unknown';
+  return patch;
+}
+
+function reviewedFields(row) {
+  if (row.monetization === 'Free' && row.is_free === false && reviewedDelistedOffers.some(
+    offer => offer.id === row.id && offer.slug === row.slug && offer.app === row.steam_app_id
+  )) return { ...reviewedIgdbMetadata(row), monetization: 'Unknown' };
   const reviewedIgdb = reviewedIgdbMetadata(row);
   if (Object.keys(reviewedIgdb).length) return reviewedIgdb;
   // https://store.steampowered.com/app/1222700/A_Way_Out/?l=english
