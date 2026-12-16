@@ -168,8 +168,28 @@ async function checkpoint(sql, receipts) {
   return new Set(written.map(row => row.game_id));
 }
 
+// Keep the same SQL admission, repair cap and five-request ceiling. A run
+// interrupted after one request must still reach the oldest ordinary rows.
+// SQL already orders each lane by age and caps its priority membership.
+export function interleaveRotation(rows) {
+  const pending=[], urgent=[], gaps=[], oldest=[];
+  for (const row of rows) {
+    if (row.outcome==='pending' && row.backlog_n<=8) pending.push(row);
+    else if (row.urgent && row.n<=120) urgent.push(row);
+    else if (row.incomplete && row.gap_n<=64) gaps.push(row);
+    else oldest.push(row);
+  }
+  const result=[];
+  while (result.length<rows.length) {
+    const end=result.length+100;
+    result.push(...pending.splice(0,8), ...urgent.splice(0,24), ...gaps.splice(0,13));
+    for (const lane of [oldest,urgent,gaps]) result.push(...lane.splice(0,end-result.length));
+  }
+  return result;
+}
+
 export async function rotateMetadata(sql, query, { pause = sleep, repair = false } = {}) {
-  const rows = await selectDue(sql);
+  const rows = interleaveRotation(await selectDue(sql));
   const stats = { requests:0, current:0, patched:0, pending:0, review:0, missing:0, unavailable:0, deferred:0, superseded:0 };
   for (let i=0; i<rows.length; i+=100) {
     if (!hasOptionalMaintenanceFetchCapacity('https://api.igdb.com', 2)) {

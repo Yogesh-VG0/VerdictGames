@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { compareMetadata } from "../../../scripts/lib/metadata-rotation.mjs";
+import { compareMetadata, interleaveRotation } from "../../../scripts/lib/metadata-rotation.mjs";
 
 const now = new Date("2026-11-14T00:00:00Z");
 const game = { igdb_id: 415, title: "Island", release_date: "2024-04-20", release_status: "early_access",
@@ -64,4 +64,21 @@ it("fills an absent playable day without recording a graduation or accepting an 
   const estimate = {...early,date_format:{format:"YYYY"}};
   expect(compareMetadata({...tagged,release_date:null},{...ongoing,release_dates:[estimate]},now).patch)
     .toEqual({release_status:"early_access"});
+});
+
+it("shares even the first permitted fetch with the oldest games and keeps every admitted row once", () => {
+  // PostgreSQL row_number() can arrive as text.
+  const pending = Array.from({length:8},(_,i)=>({outcome:"pending",backlog_n:String(i+1)}));
+  const urgent = Array.from({length:120},(_,i)=>({urgent:true,n:String(i+1)}));
+  const gaps = Array.from({length:64},(_,i)=>({incomplete:true,gap_n:String(i+1)}));
+  const oldest = Array.from({length:308},(_,i)=>({id:i}));
+  const input = [...pending,...urgent,...gaps,...oldest];
+  const result = interleaveRotation(input);
+  expect(result.slice(0,100)).toEqual([...pending,...urgent.slice(0,24),...gaps.slice(0,13),...oldest.slice(0,55)]);
+  expect(result).toHaveLength(500);
+  expect(new Set(result)).toEqual(new Set(input));
+  expect(result.filter((row: object) => "id" in row)).toEqual(oldest);
+  expect(interleaveRotation(urgent)).toEqual(urgent);
+  expect(interleaveRotation([])).toEqual([]);
+  expect(interleaveRotation([...gaps,...oldest.slice(0,4)])).toHaveLength(68);
 });
