@@ -74,7 +74,23 @@ function uncontestedSteamOwner(sql) {
     )`;
 }
 
-export async function applySteamObservations(sql, updates, timestamp) {
+// Read once per scheduled batch. Do not infer an old schema from a failed
+// query: errors and unexpected column types must abort before any write.
+export async function steamSnapshotMode(sql) {
+  const [row] = await sql`
+    SELECT CASE
+      WHEN count(*) FILTER (WHERE attname IN ('id','game_id','player_count','recorded_at')) <> 4 THEN 'invalid'
+      WHEN count(*) FILTER (WHERE attname='steam_app_id') = 0 THEN 'current-only'
+      WHEN bool_or(attname='steam_app_id' AND atttypid='bigint'::regtype) THEN 'identity'
+      ELSE 'invalid'
+    END AS mode
+    FROM pg_catalog.pg_attribute
+    WHERE attrelid='public.player_snapshots'::regclass AND attnum>0 AND NOT attisdropped`;
+  if (!['current-only','identity'].includes(row?.mode)) throw Error('Unsupported Steam snapshot schema');
+  return row.mode;
+}
+
+export async function applySteamObservations(sql, updates, timestamp, mode) {
   if (updates.length > PRIORITY_LIMIT + ROTATION_LIMIT || !Number.isFinite(Date.parse(timestamp))) {
     throw new RangeError("Invalid Steam observation batch.");
   }
@@ -87,6 +103,25 @@ export async function applySteamObservations(sql, updates, timestamp) {
     }
     ids.add(id);
   }
+  const schema = mode ?? await steamSnapshotMode(sql);
+  if (schema === 'current-only') {
+    // Preserve direct observations before the protected migration. An
+    // unbound historical sample is never evidence of same-app growth.
+    return await sql`
+      WITH incoming AS (
+        SELECT id::uuid, app_id::bigint, count::integer FROM
+          (VALUES ${sql(updates.map(({ id, appId, players }) => [id, appId, players]))}) AS batch(id, app_id, count)
+      )
+      UPDATE public.games AS g
+      SET current_players = incoming.count, players_updated_at = ${timestamp}::timestamptz, momentum = 0
+      FROM incoming
+      WHERE g.id = incoming.id AND g.steam_app_id = incoming.app_id
+        AND ${uncontestedSteamOwner(sql)}
+        AND (g.players_updated_at IS NULL OR g.players_updated_at < ${timestamp}::timestamptz)
+      RETURNING g.id, g.current_players
+    `;
+  }
+  if (schema !== 'identity') throw Error('Unsupported Steam snapshot mode');
   return await sql`
     WITH incoming AS (
       SELECT id::uuid, app_id::bigint, count::integer FROM

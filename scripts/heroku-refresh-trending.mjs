@@ -16,7 +16,7 @@
 import { startRun, finishRun, acquireLock, releaseLock, checkMinInterval, isInfrastructureDbError } from './lib/scheduler-logger.mjs';
 import { connectDb, closeDb } from './lib/db-connect.mjs';
 import { groupSteamPlayerRows } from './lib/steam-player-groups.mjs';
-import { applySteamObservations, observedSteamPlayers, readLegacySteamPlayerBatch, readSteamPlayerBatch, withSteamObservationWriter } from './lib/steam-player-batch.mjs';
+import { steamSnapshotMode, applySteamObservations, observedSteamPlayers, readLegacySteamPlayerBatch, readSteamPlayerBatch, withSteamObservationWriter } from './lib/steam-player-batch.mjs';
 
 // Load .env for local development; hosted schedulers inject environment variables.
 try {
@@ -134,7 +134,7 @@ function appendTrendingCandidate(row, match, trendingIds, trendingGroupKeys, mat
   return true;
 }
 
-async function applyPlayerCountUpdates(updates, timestamp) {
+async function applyPlayerCountUpdates(updates, timestamp, mode) {
   let applied = 0;
   for (const update of updates) {
     const players = Number(update?.players);
@@ -142,7 +142,7 @@ async function applyPlayerCountUpdates(updates, timestamp) {
     const safeCount = Math.max(0, Math.trunc(players));
     try {
       const result = await withSteamObservationWriter(sql, mirror, tx =>
-        applySteamObservations(tx, [{ id: update.id, appId: update.appId, players: safeCount }], timestamp));
+        applySteamObservations(tx, [{ id: update.id, appId: update.appId, players: safeCount }], timestamp, mode));
       applied += result.length;
     } catch (err) {
       if (isInfrastructureDbError(err)) throw err;
@@ -234,17 +234,18 @@ for (let i = 0; i < steamGroups.length; i += 10) {
 }
 
 playerCursor = cursor;
+const snapshotMode = pendingPlayerUpdates.length ? await steamSnapshotMode(sql) : null;
 const applied = USE_BATCHED_OBSERVATIONS
   ? await withSteamObservationWriter(sql, mirror && pendingPlayerUpdates.length > 0,
-    tx => applySteamObservations(tx, pendingPlayerUpdates, now))
+    tx => applySteamObservations(tx, pendingPlayerUpdates, now, snapshotMode))
   : null;
-const playerUpdates = applied === null ? await applyPlayerCountUpdates(pendingPlayerUpdates, now) : applied.length;
+const playerUpdates = applied === null ? await applyPlayerCountUpdates(pendingPlayerUpdates, now, snapshotMode) : applied.length;
 console.log(`  Updated ${playerUpdates} player counts`);
 if (steamGames.length > 0 && playerUpdates === 0) {
   throw new Error(`Steam current-player refresh failed for all ${steamGames.length} games`);
 }
 
-const runMetadata = { ...runEvidence, ...(!EDGE_PLAYER_WRITER && { player_cursor: playerCursor }), steam_requests: steamGroups.length,
+const runMetadata = { ...runEvidence, ...(snapshotMode && { steam_snapshot_mode: snapshotMode }), ...(!EDGE_PLAYER_WRITER && { player_cursor: playerCursor }), steam_requests: steamGroups.length,
   steam_update_statements: applied === null ? pendingPlayerUpdates.length : Number(pendingPlayerUpdates.length > 0),
   ...('deferred' in playerBatch ? { steam_fresh_deferred: playerBatch.deferred } : {}) };
 if (PLAYERS_ONLY) {
