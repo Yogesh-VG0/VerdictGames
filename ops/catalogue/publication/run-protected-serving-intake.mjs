@@ -7,6 +7,8 @@ import { openHostedPublication, publicationSignature } from "./hosted-publicatio
 import { readUploadedModule, verifyStaticCheckpointIntake } from "./hosted-static-provider.mjs";
 import { enqueueHostedPublication } from "./prepare-hosted-publication.mjs";
 import { createPublicationWriteBudget } from "./publication-write-budget.mjs";
+import { assertReplacement } from "./sealed-handoff.mjs";
+import { readServingCatalogueCompletion } from "./prepare-serving-catalogue.mjs";
 import { migrationDigest } from "./reconcile-current-data.mjs";
 import { createScopedRenewalCloudflare } from "./renew-scoped-publication.mjs";
 import { servingCutoverBinding, verifyServingSourceReconciliation } from "./serving-catalogue-cutover.mjs";
@@ -23,7 +25,7 @@ async function main(env) {
   const pairRaw = env.SERVING_EXPIRED_STEAM_PAIR ?? "";
   assert.ok(["verify-pin", "sign-and-queue"].includes(mode) && Buffer.byteLength(raw) <= 45_000 &&
     Buffer.byteLength(pairRaw) <= 45_000 && sha256(raw) === env.SERVING_INTAKE_SHA256);
-  const { body, completion, successorModuleSha256, rollbackModuleSha256, expiredSteamPairSha256 } = JSON.parse(raw);
+  const { body, completion, successorModuleSha256, rollbackModuleSha256, expiredSteamPairSha256, expiredCandidate } = JSON.parse(raw);
   assert.ok(sha256(pairRaw) === expiredSteamPairSha256 && sha.test(successorModuleSha256) && sha.test(rollbackModuleSha256));
   const candidate = JSON.parse(body);
   const { active, successor, from, until, servingRollback } = candidate;
@@ -68,12 +70,22 @@ async function main(env) {
       cloud.readLatestVersion(), verifySteamPublicationIncumbent(cloud, control, active),
       verifyPublicationRouting(config, vercel, active), verifyPublicationSource(candidate, sql, control),
       verifyFullCatalogueStageReceipt(catalogue, candidate.plan.manifest, candidate.source),
-      control.prepare(`SELECT q.signature,q.body->>'$.successor.workerVersion' AS target,h.accepted_utc AS accepted
+      control.prepare(`SELECT q.signature,q.body,q.candidate_sha256,
+          (EXISTS (SELECT 1 FROM hosted_publication_transition WHERE predecessor=q.body->>'$.active.workerVersion')
+           OR EXISTS (SELECT 1 FROM hosted_publication_transition_event WHERE predecessor=q.body->>'$.active.workerVersion')) AS claimed,
+          q.body->>'$.successor.workerVersion' AS target,h.accepted_utc AS accepted
         FROM hosted_publication_candidate q LEFT JOIN hosted_publication_transition h
           ON h.predecessor=q.body->>'$.active.workerVersion' AND h.candidate_sha256=q.candidate_sha256
           AND h.target=q.body->>'$.successor.workerVersion' WHERE q.slot=1`, 16).bind().first(),
     ]);
-    assert.ok(queue && (queue.target === active.workerVersion && queue.accepted || final && queue.signature === envelope.signature),
+    const replacement = final && expiredCandidate !== undefined && queue?.signature !== envelope.signature;
+    if (replacement) {
+      phase = "signed expired predecessor and durable seal";
+      assertReplacement({ prior: openHostedPublication(queue, key), next: opened, expiredCandidate,
+        seal: await readServingCatalogueCompletion(catalogue, binding.stage, binding.plan), completion,
+        claimed: queue.claimed, now: Date.now() });
+    }
+    assert.ok(queue && (replacement || queue.target === active.workerVersion && queue.accepted || final && queue.signature === envelope.signature),
       "The protected queue has a different owner");
     assert.ok(latest === (final ? successor.workerVersion : latestSteam.workerVersion));
     phase = "exact static and staged source intake";
