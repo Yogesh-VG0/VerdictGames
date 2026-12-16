@@ -110,3 +110,36 @@ test('exact mode spends fresh reads and burns spare on withdrawal, ambiguous met
   assert.equal(await probe(generation,now),false);
   assert.equal(state.calls,19);
 });
+
+test('overlapping batches retain distinct holds without caching any permission',async t=>{
+  const {state,create,now,held}=fixture(t);
+  const probe=create(true);
+  const wave=()=>Promise.all(Array.from({length:12},()=>probe(generation,now)));
+  for(let i=0;i<13;i++)assert.ok((await wave()).every(Boolean));
+  assert.equal(state.calls,156);
+  assert.equal(held(),384);
+  assert.ok((await wave()).every(Boolean));
+  assert.equal(held(),768);
+  state.visible=false;
+  assert.equal(await probe(generation,now),false);
+  state.visible=true;
+  assert.ok(await probe(generation,now));
+  assert.equal(held(),800);
+});
+
+test('a pending read cannot resurrect another generation or grow the pool beyond 16',async t=>{
+  const {state,create,now,held}=fixture(t);
+  const probe=create(true);
+  const {promise,resolve}=Promise.withResolvers();
+  state.wait=promise;
+  const old=probe(generation,now);
+  const next='b'.repeat(64);
+  const wave=()=>Promise.all(Array.from({length:17},()=>probe(next,now)));
+  const pending=wave();
+  resolve();
+  assert.equal(await old,false);
+  assert.ok((await pending).every(Boolean));
+  assert.equal(held(),18*32);
+  assert.ok((await wave()).every(Boolean));
+  assert.equal(held(),19*32);
+});
