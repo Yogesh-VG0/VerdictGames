@@ -40,6 +40,18 @@ try {
   const compare = await rotation(false,[observed]);
   assert.equal(compare.pending,1);
   assert.equal((await sql`SELECT developer FROM games WHERE id=${stored.id}`)[0].developer,stored.developer);
+  // An old comparison must not override the retry deadline for a newer proposal.
+  await sql`UPDATE games SET release_date=current_date WHERE id=${stored.id}`;
+  await sql`UPDATE igdb_rotation SET checked_at=now()-interval '10 days',
+    due_at=now()+interval '12 hours' WHERE game_id=${stored.id}`;
+  let selectedEarly=false;
+  await rotateMetadata(sql,async(_endpoint,body)=>{
+    if (body.includes(String(id))) selectedEarly=true;
+    return [];
+  },{pause:async()=>{}});
+  assert.equal(selectedEarly,false,'pending urgent fixture is still backing off');
+  await sql`UPDATE games SET release_date=${stored.release_date} WHERE id=${stored.id}`;
+  await sql`UPDATE igdb_rotation SET checked_at=null WHERE game_id=${stored.id}`;
   const retry = () => sql`UPDATE public.igdb_rotation SET due_at=now() WHERE game_id=${stored.id}`;
   await retry();
   const outage = await rotateMetadata(sql,async()=>{ throw Error('synthetic provider timeout'); },{pause:async()=>{}});

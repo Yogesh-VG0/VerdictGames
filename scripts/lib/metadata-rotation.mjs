@@ -81,6 +81,13 @@ function independentClaim(sql) {
       AND rival.steam_app_id=g.steam_app_id))`;
 }
 
+// A previous successful check may be old while a newer pending patch or
+// failure is backing off. Selection and coverage must use the same clock.
+function dueForRotation(sql) {
+  return sql`(due_at IS NULL OR due_at<=now() OR
+    (urgent AND outcome IN ('current','patched') AND checked_at<=now()-interval '6 days'))`;
+}
+
 async function selectDue(sql) {
   // Reserve at least 308 places for the oldest due rows. Unused priority
   // places spill into rotation. A remap invalidates the old receipt.
@@ -103,8 +110,7 @@ async function selectDue(sql) {
       SELECT *,row_number() OVER (PARTITION BY outcome ORDER BY attempted_at,id) AS backlog_n,
         row_number() OVER (PARTITION BY incomplete ORDER BY attempted_at NULLS FIRST,id) AS gap_n,
         row_number() OVER (PARTITION BY urgent ORDER BY attempted_at NULLS FIRST,id) AS n
-      FROM due WHERE due_at IS NULL OR due_at <= now()
-        OR (urgent AND failures=0 AND checked_at <= now()-interval '6 days')
+      FROM due WHERE ${dueForRotation(sql)}
     )
     SELECT statement_timestamp()::text AS selected_at,r.*,g.slug,g.rawg_id,
       CASE WHEN r.shared THEN ${independentClaim(sql)} ELSE false END AS cross_claim,g.title,g.release_status,g.release_date,g.tags,g.steam_app_id,g.is_featured_manual,
@@ -270,8 +276,7 @@ export async function rotateMetadata(sql, query, { pause = sleep, repair = false
       count(*) FILTER (WHERE eligible AND outcome IN ('current','patched')
         AND checked_at BETWEEN now()-CASE WHEN urgent THEN interval '7 days' ELSE interval '30 days' END AND now())::int AS compared,
       count(*) FILTER (WHERE eligible AND attempted_at IS NULL)::int AS never_attempted,
-      count(*) FILTER (WHERE eligible AND (due_at IS NULL OR due_at<=now()
-        OR (urgent AND outcome IN ('current','patched') AND checked_at<=now()-interval '6 days')))::int AS due,
+      count(*) FILTER (WHERE eligible AND ${dueForRotation(sql)})::int AS due,
       count(*) FILTER (WHERE eligible AND outcome='unavailable')::int AS unavailable,
       floor(extract(epoch FROM now()-min(attempted_at) FILTER (WHERE eligible AND attempted_at<=now()))/3600)::int AS oldest_attempt_hours,
       count(*) FILTER (WHERE eligible AND checked_at IS NULL)::int AS never_checked,
