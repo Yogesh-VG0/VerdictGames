@@ -1,3 +1,4 @@
+import {validRoutingVersion} from './cloudflare-routing.mjs';
 import assert from "node:assert/strict";
 import { createHash, createHmac, timingSafeEqual } from "node:crypto";
 import { distributeDirtyBatch, verifyDirtyDistribution } from "./distribute-dirty-catalogue.mjs";
@@ -41,7 +42,7 @@ export function openHostedPublication({ body, signature, candidate_sha256 }, key
     [active, successor].every(release => ["generation", "assetSha256", "sitemapSha256", "projectionSha256",
       "sourceControlsSha256"].every(field => sha.test(release[field] ?? "")) &&
       Number.isSafeInteger(release.expiresAt) && Number.isSafeInteger(release.epoch) && release.epoch >= 0 &&
-      /^dpl_[a-zA-Z0-9]{6,}$/.test(release.routingVersion ?? "")) &&
+      validRoutingVersion(release.routingVersion ?? "")) &&
     until < successor.expiresAt && active.routingVersion === successor.routingVersion && sha.test(successor.workerContentEtag ?? "") &&
     Array.isArray(denied) && denied.length <= 50 && denied.every(id => uuid.test(id)) &&
     new Set(denied).size === denied.length && typeof canaries === "object" && canaries !== null &&

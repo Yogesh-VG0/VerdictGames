@@ -1,3 +1,4 @@
+import {validRoutingVersion} from './cloudflare-routing.mjs';
 import assert from "node:assert/strict";
 import { migrationDigest } from "./reconcile-current-data.mjs";
 import { recurringRenewalLeadMs } from "./renew-scoped-publication.mjs";
@@ -159,7 +160,9 @@ export async function prepareRecurringRenewal({ candidate, id, envelope, control
   const proof = { kind: "renewal", source: candidate.source, active, successor: active,
     from: timing.from, until: timing.until, denied: candidate.denied, canaries: candidate.canaries };
   const routingVersion = await verifyActive(proof);
-  assert.match(routingVersion ?? "", /^dpl_[a-zA-Z0-9]{6,}$/, "Renewal requires a verified live Vercel release");
+  assert.ok(validRoutingVersion(routingVersion) &&
+    routingVersion.startsWith('cf_') === Boolean(active.routingVersion?.startsWith('cf_')),
+  "Renewal requires a verified live Vercel release or matching Cloudflare routing authority");
   const currentRelease = { ...active, routingVersion };
   const batchSha256 = migrationDigest({ purpose: "prepare-recurring-renewal", predecessor: active.workerVersion });
   const permit = await hold({ batchSha256, writes: 1 });

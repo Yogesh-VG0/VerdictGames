@@ -1,3 +1,4 @@
+import {validRoutingVersion} from './cloudflare-routing.mjs';
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { gzipSync, gunzipSync } from "node:zlib";
@@ -39,7 +40,7 @@ function inspectCheckpoint(checkpoint, assetSha256) {
   const { draft } = checkpoint;
   if (draft) {
     assert.ok(sha.test(draft.generation) && sha.test(draft.bundleSha256) && sha.test(draft.oldAssets) &&
-      /^[a-f0-9-]{36}$/.test(draft.predecessor) && /^dpl_[a-zA-Z0-9]{6,}$/.test(draft.routingVersion) &&
+      /^[a-f0-9-]{36}$/.test(draft.predecessor) && validRoutingVersion(draft.routingVersion) &&
       Number.isSafeInteger(draft.from) && draft.until === draft.from + stageWindow && draft.refresh,
     "Static checkpoint contains an invalid recovery draft");
   }

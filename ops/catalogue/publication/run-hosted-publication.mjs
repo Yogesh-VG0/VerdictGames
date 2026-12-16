@@ -4,7 +4,7 @@ import { sealRecoverySlot, assertSealRecovery } from "./seal-recovery.mjs";
 import { createHash } from 'node:crypto';
 import { appendFileSync } from 'node:fs';
 import { createWithdrawalLedger } from "../database/withdrawal-ledger.mjs";
-import { checkPublicationSitemap, createPublicationD1, createPublicationProjectionReservation, openPublicationSource, publicationCanaries, publicationSourceAddress, readCertifiedComparison, readPublicationProjectionCapacity, readPublicationQuota, readPublicationSourceControls, readVercelPublicationToken,
+import { checkPublicationSitemap, createPublicationD1, createPublicationProjectionReservation, openPublicationSource, publicationCanaries, publicationSourceAddress, readCertifiedComparison, readPublicationProjectionCapacity, readPublicationQuota, readPublicationSourceControls, readRoutingCredential,
   verifyPublicationRouting, verifyPublicationSource, verifyStagedWorker, waitForPublicationReadback } from "./hosted-publication-adapters.mjs";
 import { matchesPublicationPredecessor, openHostedPublication, publicationSignature, runHostedPublication,
   verifyPublicationDeployment, verifyPublicationSourceSettlement } from "./hosted-publication.mjs";
@@ -344,7 +344,7 @@ async function run(env, allowPreparation = true, readBudget, admissionSample) {
     try {
       const opened = scopedWithdrawalEnvelope(env.CATALOGUE_SCOPED_WITHDRAWAL_BODY, env.CATALOGUE_PUBLISHER_STAGED_RELEASE, key);
       const { candidate, recovery } = opened;
-      const vercelToken = await readVercelPublicationToken(config, env.CATALOGUE_PUBLISHER_VERCEL_CLIENT_SECRET);
+      const vercelToken = await readRoutingCredential(config, env);
       sql = await openPublicationSource(config, env);
       const ledger = createWithdrawalLedger(control);
       const [fence, visibility, latest, current] = await Promise.all([
@@ -543,8 +543,8 @@ async function run(env, allowPreparation = true, readBudget, admissionSample) {
     phase = "protected publisher credentials";
     const key = Buffer.from(env.CATALOGUE_PUBLISHER_SIGNING_KEY ?? "", "base64");
     try { publicationSignature("credential-format-check", key); } finally { key.fill(0); }
-    phase = "Vercel private integration readback";
-    const vercelToken = await readVercelPublicationToken(config, env.CATALOGUE_PUBLISHER_VERCEL_CLIENT_SECRET);
+    phase = "Protected routing readback";
+    const vercelToken = await readRoutingCredential(config, env);
     const sql = await openSource(config, env);
     try {
       phase = "protected publisher connection readback";
@@ -589,7 +589,7 @@ async function run(env, allowPreparation = true, readBudget, admissionSample) {
     assert.ok(input && input.length <= 16_384, "Missing protected provider publication intent");
     const intent = JSON.parse(input);
     const base = JSON.parse(env.CATALOGUE_BOOTSTRAP_RENEWAL_INTENT);
-    const vercelToken = await readVercelPublicationToken(config, env.CATALOGUE_PUBLISHER_VERCEL_CLIENT_SECRET);
+    const vercelToken = await readRoutingCredential(config, env);
     const sql = await openSource(config, env);
     try {
       const ledger = createWithdrawalLedger(control);
@@ -622,7 +622,7 @@ async function run(env, allowPreparation = true, readBudget, admissionSample) {
     const intent = JSON.parse(raw);
     const window = initialRenewalWindow(intent);
     if (!verifyIntent && (Date.now() < window.from || Date.now() >= window.until)) return { outcome: "initial-renewal-outside-window" };
-    const vercelToken = await readVercelPublicationToken(config, env.CATALOGUE_PUBLISHER_VERCEL_CLIENT_SECRET);
+    const vercelToken = await readRoutingCredential(config, env);
     const sql = await openSource(config, env);
     try {
       phase = "initial renewal source and route acceptance";
@@ -682,7 +682,7 @@ async function run(env, allowPreparation = true, readBudget, admissionSample) {
       .bind(active.workerVersion, id, successor.workerVersion).first();
     if (!accepted) return { outcome: 'serving-cutover-awaits-exact-automatic-intent' };
   }
-  assert.ok(config.vercelProjectId?.startsWith("prj_"), "Candidate verification needs the pinned Vercel project");
+  assert.ok(Object.hasOwn(config, "cloudflareRouting") || config.vercelProjectId?.startsWith("prj_"), "Candidate verification needs a pinned routing identity");
   assert.equal(candidate.source?.projectRef, config.sourceProjectRef, "Candidate belongs to a different source project");
   if (mode === "apply" && Date.now() < candidate.from) return { outcome: "outside-window" };
   if (renewalOnly) {
@@ -695,8 +695,8 @@ async function run(env, allowPreparation = true, readBudget, admissionSample) {
   }
   const ledger = createWithdrawalLedger(control);
   const hold = createPublicationWriteBudget(control, quota);
-  phase = "Vercel private integration readback";
-  const vercelToken = await readVercelPublicationToken(config, env.CATALOGUE_PUBLISHER_VERCEL_CLIENT_SECRET);
+  phase = "Protected routing readback";
+  const vercelToken = await readRoutingCredential(config, env);
   const sql = await openSource(config, env);
   let discoverySql;
   try {
@@ -708,7 +708,7 @@ async function run(env, allowPreparation = true, readBudget, admissionSample) {
       const canaries = rollback ? { ...candidate.canaries, changedDocuments: undefined } : candidate.canaries;
       const result = await check(publicationCanaries(config, before, canaries, fetch,
         { maxChangedDocuments: steamIndexes?.ids.length ?? 3 }));
-      assert.deepEqual(await routing(release), before, "Vercel routing changed during publication canaries");
+      assert.deepEqual(await routing(release), before, "Production routing changed during publication canaries");
       return result;
     }
     function publishCurrentBrowse() {
@@ -952,7 +952,7 @@ async function run(env, allowPreparation = true, readBudget, admissionSample) {
           verifyPublicationSource(proof, sql, control), verifyStagedWorker(cloud, release, config), ledger.publicationState(),
           probes.checkDenials(), inactive ? true : probes.checkVisible(release), inactive ? true : probes.checkSitemap(release),
         ]);
-        assert.deepEqual(await routing(), route, 'Vercel routing changed during recovery');
+        assert.deepEqual(await routing(), route, 'Production routing changed during recovery');
         assert.ok(source.restrictionsActive && state.epoch === release.epoch && state.pending === 0 && denials && visible && sitemap &&
           migrationDigest([...state.denied].sort()) === migrationDigest([...candidate.denied].sort()),
         'Recovery source, visibility or incumbent public readback differs');
