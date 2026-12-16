@@ -1,5 +1,6 @@
+import { GAME_CARD_COLUMNS_WITH_DESC } from '../db/columns';
 import { afterEach, expect, it, vi } from 'vitest';
-import { prepareOwnerCards } from '../../../ops/catalogue/publication/prepare-owner-cards.mjs';
+import { exactOwnerRows, prepareOwnerCards } from '../../../ops/catalogue/publication/prepare-owner-cards.mjs';
 import { preparedOwner } from '../../../ops/catalogue/edge/owner-prepared.mjs';
 
 afterEach(()=>vi.unstubAllGlobals());
@@ -38,4 +39,24 @@ it('verifies the live row on each read and delegates changed, stale or ambiguous
   expect(await (await get()).json()).toMatchObject({data:{games:[]}});
   env.PUBLIC_CATALOGUE_GENERATION=pin;
   expect((await get()).status).toBe(418);
+});
+
+it('reconciles export precision only inside one frozen snapshot and retains exact live confidence',async()=>{
+  const fields=(GAME_CARD_COLUMNS_WITH_DESC+',hltb_main,rawg_id,igdb_id,franchise').split(',');
+  const row={...Object.fromEntries(fields.map(key=>[key,null])),id:'example',confidence:0.658365,
+    publicEligible:true,current_players:30};
+  let readonly=true,players=30;
+  const snapshot={async unsafe(query:string){
+    if(query.includes('current_setting'))return [{ro:readonly?'on':'off',isolation:'repeatable read'}];
+    if(query.includes('confidence::text'))return [{id:row.id,value:'0.658365'}];
+    if(query.includes('row_to_json'))return [{payload:JSON.stringify({...row,current_players:players,confidence:0.6583649})}];
+    return [];
+  }};
+  expect(await exactOwnerRows(snapshot,[row])).toMatchObject([{confidence:0.6583649}]);
+  players++;
+  expect(await exactOwnerRows(snapshot,[row])).toEqual([]);
+  players--;
+  expect(await exactOwnerRows(snapshot,[{...row,confidence:0.658366}])).toEqual([]);
+  readonly=false;
+  await expect(exactOwnerRows(snapshot,[row])).rejects.toThrow('Frozen transaction');
 });
