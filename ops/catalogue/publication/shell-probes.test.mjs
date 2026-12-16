@@ -1,0 +1,81 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {DatabaseSync} from 'node:sqlite';
+import {shellProbes} from '../edge/shell-probes.mjs';
+import {admissionSchema,acceptanceAdmissionSchema,reserveLane,reserveProjectionAcceptance} from '../edge/read-admission.mjs';
+
+const generation='a'.repeat(64);
+function fixture(t) {
+  const now=86400000;
+  t.mock.method(Date,'now',()=>now);
+  const db=new DatabaseSync(':memory:');
+  t.after(()=>db.close());
+  db.exec(admissionSchema+';'+acceptanceAdmissionSchema);
+  const sql={exec:(query,...args)=>({toArray:()=>db.prepare(query).all(...args)})};
+  const authority={reserve:(lane,start)=>reserveLane(sql,lane,start),
+    close:()=>db.exec('UPDATE admission SET closed=1')};
+  const state={rows:2,visible:true,calls:0};
+  const visibility={prepare:()=>({bind:()=>({async all(){
+    state.calls++;
+    await state.wait;
+    if(state.fail)throw Error('lost');
+    return {success:true,results:state.visible?[{permitted:1}]:[],meta:{rows_read:state.rows}};
+  }})})};
+  const create=()=>shellProbes(authority,sql,visibility);
+  return {state,probe:create(),create,sql,now,authority,held:()=>db.prepare('SELECT held FROM admission').get().held};
+}
+
+test('fresh reads preserve withdrawals, closure and the full protected reserve',async t=>{
+  const {state,probe,sql,now,held}=fixture(t);
+  for(let i=0;i<4308;i++)assert.equal(await probe(generation,now),true);
+  assert.equal(await probe(generation,now),false);
+  assert.equal(state.calls,4308);
+  assert.equal(held(),1077*32);
+  for(let i=0;i<6;i++)assert.equal(reserveProjectionAcceptance(sql,String(i).repeat(64),generation,now),true);
+  assert.equal(held(),36000);
+});
+
+test('ambiguous reads, eviction, generation change and withdrawal burn leftovers',async t=>{
+  const {state,probe,create,now,held}=fixture(t);
+  assert.ok(await probe(generation,now));
+  state.visible=false;
+  assert.equal(await probe(generation,now),false);
+  state.visible=true;
+  assert.ok(await probe(generation,now));
+  state.fail=true;
+  assert.equal(await probe(generation,now),false);
+  state.fail=false;
+  assert.ok(await probe(generation,now));
+  assert.ok(await probe('b'.repeat(64),now));
+  assert.ok(await create()(generation,now));
+  assert.equal(held(),160);
+});
+
+test('overlapping checks cannot spend the same rows or return after closure',async t=>{
+  const {state,probe,now,held,authority}=fixture(t);
+  assert.ok(await probe(generation,now));
+  const {promise,resolve}=Promise.withResolvers();
+  state.wait=promise;
+  const a=probe(generation,now),b=probe(generation,now);
+  assert.equal(held(),64);
+  authority.close();
+  resolve();
+  assert.deepEqual(await Promise.all([a,b]),[false,false]);
+  assert.equal(await probe(generation,now),false);
+});
+
+test('actual metering, missing telemetry and day boundaries fail closed',async t=>{
+  const {state,probe,now,held}=fixture(t);
+  state.rows=21;
+  assert.ok(await probe(generation,now));
+  state.rows=10;
+  assert.ok(await probe(generation,now));
+  state.rows=undefined;
+  assert.equal(await probe(generation,now),false);
+  assert.equal(held(),64);
+  state.rows=2;
+  assert.equal(await probe(generation,now),false);
+  Date.now.mock.mockImplementation(()=>2*now);
+  assert.equal(await probe(generation,now),false);
+  assert.ok(await probe(generation,2*now));
+});

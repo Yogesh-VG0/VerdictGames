@@ -4,7 +4,7 @@ import { verifyQueryPair } from './partition-queries.mjs';
 
 const hash = value => createHash('sha256').update(JSON.stringify(value)).digest('hex');
 const hex = /^[a-f0-9]{64}$/;
-function identity(receipt) {
+export function shellIdentity(receipt) {
   const {source,application,catalogue,queries}=receipt;
   return hash([source.generation,source.build,source.revision,source.epoch,source.certificateExpires,
     application.pin,application.expires,catalogue.pin,catalogue.expires,queries]);
@@ -16,8 +16,8 @@ function identity(receipt) {
 // The journal CAS and serving pointer must use one durable transaction.
 export async function renewQueryShell({publisher,clock=Date.now}) {
   const active=await publisher.readVerifiedActive();
-  if(!hex.test(active.queries))throw Error('Missing current query pair');
-  const previous=identity(active);
+  if(typeof active.queries!=='string'||!hex.test(active.queries))throw Error('Missing current query pair');
+  const previous=shellIdentity(active);
   const due=shellRefreshDue(active);
   if(clock()<due)return {state:'current',due};
   const cutoff=due+60000;
@@ -37,7 +37,9 @@ export async function renewQueryShell({publisher,clock=Date.now}) {
   const receipts={};
   for(const name of ['search','genre']) {
     const part=parts[name];
-    if(part.value.expires!==staged.catalogue.expires || part.value.generation!==active.source.generation ||
+    if(!Number.isSafeInteger(part.value.issued)||!Number.isSafeInteger(part.value.expires)||
+       part.value.expires<=part.value.issued||part.value.expires-part.value.issued>300000||
+       part.value.expires!==staged.catalogue.expires || part.value.generation!==active.source.generation ||
        part.value.issued>clock() || part.value.issued<due || !hex.test(part.pin))
       throw Error('Invalid staged lease');
     const path=key+'/'+name+'/'+part.pin;
@@ -47,18 +49,18 @@ export async function renewQueryShell({publisher,clock=Date.now}) {
   }
   const queries=verifyQueryPair(parts,receipts);
   const next={...staged,queries};
-  const target=identity(next);
-  const incumbent=identity(await publisher.readVerifiedActive());
+  const target=shellIdentity(next);
+  const incumbent=shellIdentity(await publisher.readVerifiedActive());
   if(incumbent!==previous && incumbent!==target)throw Error('Serving state changed');
   if(incumbent===previous) {
     const deadline=requireShellOverlap(active,next,clock());
     // On a lost acknowledgement, read the authoritative pointer. Never
     // blindly issue a second write or switch back to a stale incumbent.
-    try { await publisher.compareAndPublish({previous,target,deadline,next,receipts}); }
+    try { await publisher.compareAndPublish({previous,target,deadline,next,receipts,parts}); }
     catch { /* authoritative readback below */ }
   }
   const live=await publisher.readVerifiedActive();
-  if(identity(live)!==target || clock()>=live.catalogue.expires || clock()>=live.application.expires)
+  if(shellIdentity(live)!==target || clock()>=live.catalogue.expires || clock()>=live.application.expires)
     throw Error('Unconfirmed publication');
   return {state:'renewed',target,due:shellRefreshDue(live)};
 }

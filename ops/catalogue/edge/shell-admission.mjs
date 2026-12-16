@@ -1,11 +1,13 @@
+import { visibilityPermitsServing } from '../database/withdrawal-ledger.mjs';
 import { CatalogueReadAdmission as ExistingAdmission } from './read-admission-object.mjs';
 import { admittedCatalogue, readWindow } from './read-admission.mjs';
-import { visibilityPermitsServing } from '../database/withdrawal-ledger.mjs';
+import { shellProbes } from './shell-probes.mjs';
 
 // Export in place of the existing class on the SAME namespace only. Never
 // cache a visibility decision. Join callers only before the query starts.
 export class CatalogueReadAdmission extends ExistingAdmission {
   #waiting;
+  #probe;
 
   async confirmShell(generation, start) {
     if (this.ctx.id.name !== 'catalogue-r4-projection' || this.env.SHELL_GROUP_VISIBILITY !== '1' ||
@@ -29,6 +31,10 @@ export class CatalogueReadAdmission extends ExistingAdmission {
       const { generation, start } = batch;
       const window = readWindow(Date.now());
       if (!window || window.start !== start) return false;
+      if (this.env.SHELL_METERED_PROBES === '1') {
+        this.#probe ??= shellProbes(this,this.ctx.storage.sql,this.env.VISIBILITY);
+        return await this.#probe(generation,start);
+      }
       const grant = this.reserve('projection',start);
       if (!grant.ok) return false;
       const db = admittedCatalogue(this.env.VISIBILITY,{...grant,stub:this,deadline:window.deadline});
