@@ -172,3 +172,39 @@ test('only retry known temporary staging interruptions and persist the retry bud
   assert.deepEqual(c.alerts,['retry-window-exhausted']);
   assert.equal(c.stats()[2],0);
 });
+
+test('a temporary initial read recovers across restart without staging before verification',async()=>{
+  const c=controlledClock();
+  await c.create().arm();
+  const read=c.publisher.readVerifiedActive;
+  let reads=0;
+  c.publisher.readVerifiedActive=()=>{
+    reads++;
+    throw Object.assign(Error('busy'),{code:'SHELL_READ_TEMPORARY'});
+  };
+  c.move(180000);
+  assert.equal((await c.create().alarm()).retryAt,185000);
+  await c.create().alarm();
+  assert.equal(reads,1);
+  assert.deepEqual(c.stats(),[0,0,0]);
+  c.publisher.readVerifiedActive=read;
+  c.move(185000);
+  assert.equal((await c.create().alarm()).due,360000);
+  assert.deepEqual(c.stats(),[1,2,1]);
+});
+
+test('transient reads cannot extend overlap or resubmit an uncertain switch',async()=>{
+  for(const afterCommit of [false,true]){
+    const c=controlledClock();
+    await c.create().arm();
+    const read=c.publisher.readVerifiedActive;
+    c.publisher.readVerifiedActive=()=>{
+      if(afterCommit && !c.stats()[2])return read();
+      throw Object.assign(Error('busy'),{code:'SHELL_READ_TEMPORARY'});
+    };
+    c.move(afterCommit?180000:239999);
+    assert.equal((await c.create().alarm()).state,'blocked');
+    assert.equal((await c.create().alarm()).state,'blocked');
+    assert.equal(c.stats()[2],afterCommit?1:0);
+  }
+});

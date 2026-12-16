@@ -25,6 +25,15 @@ export function renewalClock({storage,publisher,alert,clock=Date.now}) {
     await alert(incident);
     return incident;
   }
+  async function retry(attempt){
+    const retryAt=clock()+5000*attempt.attempts;
+    if(attempt.attempts>=3||retryAt>=attempt.due+60000)return stop(attempt,'retry-window-exhausted');
+    await storage.transaction(async tx=>{
+      await tx.put(key,{...attempt,retryAt});
+      await tx.setAlarm(retryAt);
+    });
+    return {...attempt,state:'retrying',retryAt};
+  }
   async function tick(){
     const record=await storage.get(key);
     if(!record)return {state:'unarmed'};
@@ -32,8 +41,16 @@ export function renewalClock({storage,publisher,alert,clock=Date.now}) {
       await alert(record);
       return record;
     }
+    if(record.retryAt>clock()){
+      await storage.setAlarm(record.retryAt);
+      return record;
+    }
     let active;
-    try{active=await publisher.readVerifiedActive()}catch{
+    try{active=await publisher.readVerifiedActive()}catch(error){
+      // Only an explicitly transient read before any staging. Re-read the
+      // pointer and verify the journal on every attempt, including restarts.
+      if(error?.code==='SHELL_READ_TEMPORARY' && clock()>=record.due)
+        return retry({...record,attempts:record.attempts+1});
       return stop(record,'authority-unavailable');
     }
     if(shellIdentity(active)!==record.pin){
@@ -50,10 +67,6 @@ export function renewalClock({storage,publisher,alert,clock=Date.now}) {
       await storage.setAlarm(record.due);
       return record;
     }
-    if(record.retryAt>clock()){
-      await storage.setAlarm(record.retryAt);
-      return record;
-    }
     if(record.attempts>=3)return stop(record,'attempts-exhausted');
     const attempt={...record,attempts:record.attempts+1};
     await storage.put(key,attempt);
@@ -67,13 +80,7 @@ export function renewalClock({storage,publisher,alert,clock=Date.now}) {
     }catch(error){
       // Only an explicitly classified pre-commit transient is retryable.
       if(error?.code!=='SHELL_STAGE_TEMPORARY')return stop(attempt,'publication-unconfirmed');
-      const retry=clock()+5000*attempt.attempts;
-      if(attempt.attempts>=3||retry>=record.due+60000)return stop(attempt,'retry-window-exhausted');
-      await storage.transaction(async tx=>{
-        await tx.put(key,{...attempt,retryAt:retry});
-        await tx.setAlarm(retry);
-      });
-      return {...attempt,state:'retrying'};
+      return retry(attempt);
     }
   }
   function exclusive(fn){
