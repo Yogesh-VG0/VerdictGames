@@ -10,11 +10,10 @@ import PixelBadge from "@/components/ui/PixelBadge";
 import PixelButton from "@/components/ui/PixelButton";
 import { Skeleton, GameGridSkeleton } from "@/components/ui/Skeleton";
 
-interface Props {
-  slug: string;
-  initialList: GameList;
-  privateOwner?: string;
-}
+type Props = { slug: string } & (
+  | { privateOwner: string; initialList?: GameList }
+  | { privateOwner?: never; initialList: GameList }
+);
 
 export default function ListDetailClientPage({ slug, initialList, privateOwner }: Props) {
   const {user,loading:authLoading}=useAuth();

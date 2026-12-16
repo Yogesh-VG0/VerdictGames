@@ -1,0 +1,39 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {stageShellRefresh} from './stage-shell-refresh.mjs';
+
+test('stage only complete verified bytes, retain previous pins on drift and resume interrupted writes',async()=>{
+  let time=1000000,renders=0;
+  const state={generation:'a'.repeat(64),build:'b'.repeat(64),epoch:42,revision:'c'.repeat(64),certificateExpires:time+3600000};
+  const stored=new Map();
+  const response=text=>new Response('<html><meta name="robots" content="noindex, nofollow">'+text+
+    '<a href="https://yogeshv.me">Creator</a></html>',{headers:{'content-type':'text/html'}});
+  const store={putIfAbsent(key,value){if(!stored.has(key))stored.set(key,value)},get:key=>stored.get(key)};
+  const renderOffline=path=>{
+    renders++;
+    const view=path.startsWith('/library/')?'owned':path.startsWith('/search')?'search':'genre';
+    return {response:response(path+'<div data-offline-view="'+view+'"></div>'),upstreamRequests:0};
+  };
+  const renderCatalogue=path=>({response:response(path+'<a href="/game/fixture"></a>'+
+    Array.from({length:13},(_,i)=>'aria-label="Go to slide '+(i+1)+': Fixture"').join(' ')),
+    complete:true,sourceGeneration:state.generation,validUntil:time+300000});
+  const run=(extra={})=>stageShellRefresh({clock:()=>time,readVerifiedState:()=>({...state}),
+    privateStore:store,renderOffline,renderCatalogue,...extra});
+  await assert.rejects(run({privateStore:{...store,get:()=>new Uint8Array(1)}}),/readback/);
+  assert.equal(stored.size,1);
+  const previous=await run();
+  assert.equal(stored.size,20);
+  const baseline=renders;
+  assert.deepEqual(await run({previous}),{changed:false});
+  const altered={...previous,catalogue:{...previous.catalogue,expires:time+86400000}};
+  assert.equal((await run({previous:altered})).catalogue.expires,previous.catalogue.expires);
+  time+=250000;
+  const refreshed=await run({previous});
+  assert.equal(refreshed.application.pin,previous.application.pin);
+  assert.notEqual(refreshed.catalogue.pin,previous.catalogue.pin);
+  assert.equal(renders,baseline);
+  let reads=0;
+  await assert.rejects(run({previous,readVerifiedState:()=>({...state,epoch:state.epoch+reads++})}),/Source changed/);
+  await assert.rejects(run({previous,renderCatalogue:path=>({...renderCatalogue(path),complete:false})}),/Unqualified/);
+  await assert.rejects(run({previous,readVerifiedState:()=>({...state,certificateExpires:time+10})}),/expiring/);
+});

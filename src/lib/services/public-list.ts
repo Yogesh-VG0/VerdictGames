@@ -57,6 +57,15 @@ export const loadPublicList = cache(unstable_cache((slug: string) => readListDet
 
 // Caller-authenticated/RLS reads stay outside all shared caches. The explicit
 // owner predicate also prevents a caller from reading another user's list.
+export async function ownsList(db: SupabaseClient<Database>, slug: string, ownerId: string) {
+  if (!/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i.test(ownerId) ||
+      !/^[a-z0-9_-]{1,150}$/i.test(slug)) return false;
+  const {data,error}=await db.from('lists').select('id').eq('slug',slug).eq('owner_id',ownerId)
+    .abortSignal(AbortSignal.timeout(PUBLIC_DATABASE_READ_TIMEOUT_MS)).maybeSingle();
+  if (error) throw error;
+  return Boolean(data?.id);
+}
+
 export async function readOwnedList(db: SupabaseClient<Database>, slug: string, ownerId: string) {
   if (!/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i.test(ownerId)) return null;
   return readListDetail(db,slug,ownerId);

@@ -1,6 +1,6 @@
 import { NextRequest } from 'next/server';
-import { jsonOk, jsonPrivateOk, jsonNotFound, jsonError } from '@/lib/api/response';
-import { loadPublicList, readOwnedList } from '@/lib/services/public-list';
+import { PRIVATE_RESPONSE_HEADERS, jsonOk, jsonPrivateOk, jsonNotFound, jsonError } from '@/lib/api/response';
+import { ownsList, loadPublicList, readOwnedList } from '@/lib/services/public-list';
 import { getCurrentUser, getAuthSupabase } from '@/lib/supabase/auth';
 export const maxDuration = 30;
 export async function GET(request: NextRequest, { params }: { params: Promise<{ slug: string }> }) {
@@ -21,4 +21,20 @@ export async function GET(request: NextRequest, { params }: { params: Promise<{ 
     console.error('[API] List unavailable', {scope,code});
     return jsonError('List data temporarily unavailable', 503);
   }
+}
+
+// Check owner access before returning the generic private HTML document.
+// The data request must still authenticate independently under RLS.
+export async function HEAD(request: NextRequest, context: { params: Promise<{ slug: string }> }) {
+  if (request.nextUrl.searchParams.get('scope') !== 'mine') {
+    const response=await GET(request,context);
+    return new Response(null,{status:response.status,headers:response.headers});
+  }
+  const reply=(status:number)=>new Response(null,{status,headers:PRIVATE_RESPONSE_HEADERS});
+  try {
+    const user=await getCurrentUser({strict:true});
+    if (!user) return reply(404);
+    const {slug}=await context.params;
+    return reply(await ownsList(await getAuthSupabase(),slug,user.profileId) ? 204 : 404);
+  } catch { return reply(503); }
 }

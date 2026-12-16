@@ -1,3 +1,4 @@
+import DeferredResults from '@/components/DeferredResults';
 import type { Metadata } from "next";
 import { connection } from "next/server";
 import SearchClientPage from "@/components/SearchClientPage";
@@ -25,6 +26,8 @@ interface SearchPageProps {
 
 export async function generateMetadata({ searchParams }: SearchPageProps): Promise<Metadata> {
   const resolvedSearchParams = searchParams ? await searchParams : undefined;
+  if (process.env.VERDICT_CF_PREPARE === '1' && resolvedSearchParams?.__vg_prepare === 'search')
+    return {title:'Browse Games',robots:{index:false,follow:true},alternates:{canonical:'/search'}};
   const state = parseSearchPageState(resolvedSearchParams);
   const canonicalPath = buildSearchPagePath(state);
   const pageUrl = `${SITE_URL}${canonicalPath}`;
@@ -48,6 +51,8 @@ export async function generateMetadata({ searchParams }: SearchPageProps): Promi
 export default async function SearchPage({ searchParams }: SearchPageProps) {
   const resolvedSearchParams = searchParams ? await searchParams : undefined;
   const state = parseSearchPageState(resolvedSearchParams);
+  if (process.env.VERDICT_CF_PREPARE === '1' && resolvedSearchParams?.__vg_prepare === 'search')
+    return <DeferredResults view="search"/>;
   if (hasDiscoveryScope(state.games)) await connection();
   const initialGamesData = state.browseTab === "games" && !state.games.discoveryError && hasPublicSupabaseEnv()
     ? await withBrowseTimings("page", () => boundedHomepageRead(8500, () => loadSearchResults(state.games))).catch(() => null)

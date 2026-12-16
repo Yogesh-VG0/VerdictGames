@@ -1,9 +1,9 @@
 import {beforeEach,describe,expect,it,vi} from 'vitest';
 import {NextRequest} from 'next/server';
-const state=vi.hoisted(()=>({user:vi.fn(),publicList:vi.fn(),owned:vi.fn(),db:{}}));
+const state=vi.hoisted(()=>({user:vi.fn(),owns:vi.fn(),publicList:vi.fn(),owned:vi.fn(),db:{}}));
 vi.mock('@/lib/supabase/auth',()=>({getCurrentUser:state.user,getAuthSupabase:async()=>state.db}));
-vi.mock('@/lib/services/public-list',()=>({loadPublicList:state.publicList,readOwnedList:state.owned}));
-import {GET} from './route';
+vi.mock('@/lib/services/public-list',()=>({loadPublicList:state.publicList,ownsList:state.owns,readOwnedList:state.owned}));
+import {GET,HEAD} from './route';
 const owner='00000000-0000-4000-8000-000000000001';
 const request=(query='')=>GET(new NextRequest('https://example.test/api/lists/collection'+query),{params:Promise.resolve({slug:'collection'})});
 const privateHeaders=(response:Response)=>{
@@ -36,4 +36,20 @@ describe('public and owned collection detail boundaries',()=>{
       const response=await request('?scope=mine');expect(response.status).toBe(503);privateHeaders(response);expect(JSON.stringify(log.mock.calls)).not.toContain('DO_NOT_LOG_PRIVATE_COLLECTION');
     }finally{log.mockRestore();}
   });
+});
+
+it('checks private document access without returning contents or trusting caller owner IDs', async()=>{
+  const check=()=>HEAD(new NextRequest('https://example.test/api/lists/collection?scope=mine&owner=spoofed',
+    {method:'HEAD'}),{params:Promise.resolve({slug:'collection'})});
+  vi.resetAllMocks();
+  state.user.mockResolvedValueOnce(null).mockResolvedValue({profileId:owner});
+  state.owns.mockResolvedValueOnce(false).mockResolvedValueOnce(true).mockRejectedValueOnce(new Error('offline'));
+  for(const status of [404,404,204,503]){
+    const response=await check();
+    expect(response.status).toBe(status);
+    privateHeaders(response);
+    expect(response.body).toBeNull();
+  }
+  expect(state.owns).toHaveBeenCalledWith(state.db,'collection',owner);
+  expect(state.owned).not.toHaveBeenCalled();
 });

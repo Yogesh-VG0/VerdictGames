@@ -437,7 +437,7 @@ export function mapListRow(
     games,
     curatedBy: row.curated_by,
     createdAt: row.created_at,
-    tags: row.tags,
+    tags: Array.isArray(row.tags) ? row.tags.filter(tag => typeof tag === "string") : [],
     ownerId: row.owner_id ?? undefined,
     isPublic: row.is_public,
     isSystemManaged: row.is_system_managed,

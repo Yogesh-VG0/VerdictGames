@@ -1,4 +1,4 @@
-import { hashShell, publicShell, applicationPaths, anonymousForms, cataloguePaths } from '../edge/public-shell.mjs';
+import { hashShell, publicShell, applicationPaths, anonymousForms, viewPaths, cataloguePaths } from '../edge/public-shell.mjs';
 
 // For the isolated renderer only. No upload, signing or production bindings.
 // Keep the byte store private and publish a pin only for a complete pair.
@@ -59,9 +59,9 @@ async function readDocument(response) {
 
 // A separate offline render with networking denied. Never put account,
 // community lists, catalogue rows or server-fetched records in this pack.
-export async function prepareApplicationShell({build,issued,render,includeForms=false}) {
+export async function prepareApplicationShell({build,issued,render,includeForms=false,includeViews=false}) {
   const pages=[],files=new Map();
-  for (const path of includeForms ? [...applicationPaths,...anonymousForms] : applicationPaths) {
+  for (const path of includeViews ? [...applicationPaths,...anonymousForms,...viewPaths] : includeForms ? [...applicationPaths,...anonymousForms] : applicationPaths) {
     const {response,upstreamRequests}=await render(path);
     if (upstreamRequests!==0 || response.status!==200 || response.redirected ||
         response.headers.has('set-cookie') || !/^text\/html(?:;|$)/i.test(response.headers.get('content-type')??''))
@@ -71,7 +71,10 @@ export async function prepareApplicationShell({build,issued,render,includeForms=
     if (!html.includes('href="https://yogeshv.me"') || !html.includes('</html>') ||
         /href="\/(?:game|developers|profile|lists)\/|NEXT_HTTP_ERROR_FALLBACK|temporarily unavailable/i.test(html))
       throw Error('Unexpected application content');
-    if (anonymousForms.includes(path) && !/<meta[^>]*name="robots"[^>]*content="noindex,\s*nofollow"/i.test(html))
+    const view=viewPaths.indexOf(path);
+    if (view>=0 && !html.includes('data-offline-view="'+['search','genre','owned'][view]+'"'))
+      throw Error('Missing neutral document');
+    if ((anonymousForms.includes(path) || view===2) && !/<meta[^>]*name="robots"[^>]*content="noindex,\s*nofollow"/i.test(html))
       throw Error('Missing form privacy metadata');
     const hash=await hashShell(bytes);
     if (files.has(hash)) throw Error('Duplicate application document');

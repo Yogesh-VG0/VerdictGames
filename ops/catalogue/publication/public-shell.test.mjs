@@ -181,3 +181,49 @@ test('offline forms exclude tokens, cookies, redirects and router traffic',async
     }
   }
 });
+
+test('neutral documents carry no personalized data and require independent owner confirmation',async()=>{
+  const issued=Date.now();
+  const {manifest,files,pin}=await prepareApplicationShell({build:generation,issued,includeViews:true,
+    render:async path=>{
+      const view=path.includes('__vg_prepare')?(path.startsWith('/search')?'search':path.startsWith('/explore')?'genre':'owned'):'';
+      return {upstreamRequests:0,response:new Response('<html><meta name="robots" content="noindex, nofollow">'+
+        '<div data-offline-view="'+view+'">'+path+'</div><a href="https://yogeshv.me">Creator</a></html>',
+        {headers:{'content-type':'text/html'}})};
+    }});
+  const shell=publicShell(manifest);
+  let status=404,reads=0;
+  const env={APP_BUILD:generation,APP_SHELL_MANIFEST:pin,SHELL_BYTES:{fetch:async req=>{
+    reads++;
+    const bytes=files.get(new URL(req.url).pathname.slice(1));
+    return new Response(bytes,{headers:{'content-length':String(bytes.length)}});
+  }},APP:{fetch:async request=>{
+    if (request.method!=='HEAD') return new Response('dynamic');
+    assert.equal(request.url,'https://www.verdict.games/api/lists/example?scope=mine');
+    assert.equal(request.headers.get('cookie'),'session=alpha');
+    return new Response(null,{status,headers:{'cache-control':'private, no-store'}});
+  }}};
+  const read=(path,headers={})=>shell.fetch(new Request('https://www.verdict.games'+path,
+    {headers:{accept:'text/html',cookie:'session=alpha',...headers}}),env);
+  for (status of [404,401,302,200,503]){
+    const res=await read('/library/lists/example');
+    assert.equal(res.status,[404,401].includes(status)?404:503);
+    assert.equal(reads,0);
+  }
+  status=204;
+  const own=await read('/library/lists/example');
+  assert.equal(own.status,200);
+  assert.match(own.headers.get('cache-control'),/no-store/);
+  assert.match(own.headers.get('x-robots-tag'),/noindex/);
+  assert.doesNotMatch(await own.text(),/alpha|example/);
+  for(const path of ['/search','/search?q=...','/search?q=foo&q=bar','/search?q=foo&tab=deals','/explore']){
+    assert.equal(await (await read(path)).text(),'dynamic');
+  }
+  assert.equal((await read('/search?__vg_prepare=search')).status,404);
+  assert.equal(await (await read('/search?q=foo',{rsc:'1'})).text(),'dynamic');
+  for(const path of ['/search?q=foo&platform=PC','/explore?type=genre&genre=puzzle']){
+    const res=await read(path);
+    assert.equal(res.headers.get('x-verdict-build'),generation);
+    assert.doesNotMatch(await res.text(),/foo|alpha|puzzle/);
+  }
+});
