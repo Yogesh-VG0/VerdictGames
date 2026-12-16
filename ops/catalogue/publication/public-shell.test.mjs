@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { hashShell, publicShell } from '../edge/public-shell.mjs';
-import { preparePublicShell } from './prepare-public-shell.mjs';
+import { prepareApplicationShell, preparePublicShell } from './prepare-public-shell.mjs';
 
 const generation='a'.repeat(64);
 const body=new TextEncoder().encode('public page');
@@ -76,4 +76,59 @@ test('drift, quota refusal and expiry fail closed',async t=>{
   env.SHELL_BYTES.fetch=req=>{t.mock.timers.tick(60000);return good(req)};
   assert.equal((await send()).status,503);
   assert.equal((await send()).status,503);
+});
+
+test('only a complete offline application pack can skip catalogue admission',async t=>{
+  const issued=Date.now(),build='b'.repeat(64);
+  t.mock.timers.enable({apis:['Date'],now:issued});
+  const prepare=(content='',upstreamRequests=0,headers={})=>prepareApplicationShell({build,issued,
+    render:async path=>({upstreamRequests,response:new Response(
+      '<html>'+path+content+'<a href="https://yogeshv.me">Creator</a></html>',
+      {headers:{'content-type':'text/html',...headers}})})});
+  await assert.rejects(prepare('',1));
+  await assert.rejects(prepare('',0,{'set-cookie':'session=example'}));
+  await assert.rejects(prepare('<a href="/game/withdrawn">'));
+  await assert.rejects(prepare('x'.repeat(1048577)));
+  await assert.rejects(preparePublicShell({paths:['/calendar']}),/Unsupported/);
+  const {manifest,files,pin}=await prepare();
+  assert.equal(files.size,8);
+  assert.throws(()=>publicShell({...manifest,pages:manifest.pages.slice(1)}));
+  const shell=publicShell({generation,issued,expires:issued+20000,pages:[{path:'/',hash,size:body.length}]},manifest);
+  const env={APP_BUILD:build,APP_SHELL_MANIFEST:pin,SHELL_BYTES:{fetch:async req=>{
+    const bytes=files.get(new URL(req.url).pathname.slice(1));
+    return new Response(bytes,{headers:{'content-length':String(bytes.length)}});
+  }}};
+  const read=path=>shell.fetch(new Request('https://www.verdict.games'+path,{headers:{accept:'text/html'}}),env);
+  assert.equal((await read('/')).status,503);
+  for(const {path} of manifest.pages){
+    const res=await read(path);
+    assert.equal(res.headers.get('x-verdict-build'),build);
+    assert.ok((await res.text()).includes(path));
+  }
+  for(const key of ['APP_BUILD','APP_SHELL_MANIFEST']){
+    const original=env[key];env[key]=generation;
+    assert.equal((await read('/news')).status,503);
+    env[key]=original;
+  }
+  t.mock.timers.tick(86400000);
+  assert.equal((await read('/news')).status,503);
+});
+
+test('private fallback overrides shared cache directives on success and error and retains session cookies',async t=>{
+  const {send,env}=await fixture(t);
+  env.APP.fetch=async req=>new Response(req.headers.get('cookie')??'guest',{status:401,headers:{
+    'set-cookie':'session=; Max-Age=0','cache-control':'public','cloudflare-cdn-cache-control':'max-age=600'}});
+  for(const cookie of ['alpha','bravo','']){
+    const res=await send('/',{cookie});
+    assert.equal(res.status,401);
+    assert.equal(await res.text(),cookie);
+    assert.match(res.headers.get('set-cookie'),/Max-Age=0/);
+    assert.match(res.headers.get('cloudflare-cdn-cache-control'),/no-store/);
+  }
+  env.APP.fetch=async()=>new Response('app',{headers:{'cache-control':'public'}});
+  for(const path of ['/api/auth/me','/api/library','/profile/example','/admin','/settings','/library/lists/example','/auth/confirm'])
+    assert.match((await send(path)).headers.get('cache-control'),/no-store/);
+  assert.equal((await send('/api/news')).headers.get('cache-control'),'public');
+  env.APP.fetch=()=>{throw Error('offline')};
+  assert.equal((await send('/library')).status,503);
 });
