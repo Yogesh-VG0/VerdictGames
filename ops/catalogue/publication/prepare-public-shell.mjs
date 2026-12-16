@@ -19,7 +19,7 @@ export async function preparePublicShell({generation, certificateExpires, issued
       const slides=new Set(Array.from(html.matchAll(/aria-label="Go to slide (\d+):/g),m=>Number(m[1])));
       if (html.includes('Some game collections are temporarily unavailable') ||
           Array.from({length:13},(_,i)=>i+1).some(i=>!slides.has(i))) throw Error('Incomplete homepage');
-    } else if (/temporarily unavailable|The game catalogue is temporarily unavailable|Results are unavailable for these filters|No games match these filters/.test(html)) {
+    } else if (/Some release sources are unavailable|temporarily unavailable|The game catalogue is temporarily unavailable|Results are unavailable for these filters|No games match these filters/.test(html)) {
       throw Error('Incomplete ranking');
     }
     if (!html.includes('href="https://yogeshv.me"') || !html.includes('</html>') ||

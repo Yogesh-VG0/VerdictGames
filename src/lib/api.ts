@@ -277,13 +277,19 @@ export async function getAllEditorialReviews(page: number = 1): Promise<{
   page: number;
   pageSize: number;
 }> {
-  const data = await apiFetch<{
+  const data = await apiFetchOrThrow<{
     reviews: EditorialReviewWithGame[];
     total: number;
     page: number;
     pageSize: number;
   }>(`/api/editorial-reviews?page=${page}`);
-  return data ?? { reviews: [], total: 0, page: 1, pageSize: 20 };
+  if (!Array.isArray(data?.reviews) || data.page !== page || !Number.isSafeInteger(data.total) || data.total < 0 ||
+      !Number.isSafeInteger(data.pageSize) || data.pageSize < 1 ||
+      data.reviews.length !== Math.min(data.pageSize, Math.max(0, data.total - (page - 1) * data.pageSize)) ||
+      data.reviews.some(review => !review?.games?.slug || !review.profiles?.username)) {
+    throw new Error("Incomplete editorial reviews");
+  }
+  return data;
 }
 
 /* ═══════════════════════════════════════════════════

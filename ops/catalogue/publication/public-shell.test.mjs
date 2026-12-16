@@ -18,6 +18,10 @@ test('preparation pins both public responses to the earliest expiry',async()=>{
       {headers:{'content-type':'text/html'}});
     await assert.rejects(prepare({response}),/Incomplete homepage/);
   }
+  await assert.rejects(preparePublicShell({generation,issued,certificateExpires:issued+20000,paths:['/','/explore?type=all-time&sort=rating','/calendar'],
+    render:async path=>({sourceGeneration:generation,validUntil:issued+5000,complete:true,
+      response:new Response('<html><a href="/game/example">'+path+hero+'</a><a href="https://yogeshv.me">Author</a>'+
+        (path==='/calendar'?'Some release sources are unavailable.':'')+'</html>',{headers:{'content-type':'text/html'}})})}),/Incomplete ranking/);
   const pack=await prepare({});
   assert.equal(pack.manifest.expires,issued+5000);
   assert.equal(pack.files.size,2);
