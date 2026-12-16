@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {stageShellRefresh} from './stage-shell-refresh.mjs';
+import {stageShellRefresh,shellRefreshDue,requireShellOverlap} from './stage-shell-refresh.mjs';
 
 test('stage only complete verified bytes, retain previous pins on drift and resume interrupted writes',async()=>{
   let time=1000000,renders=0;
@@ -35,9 +35,25 @@ test('stage only complete verified bytes, retain previous pins on drift and resu
   stored.set(firstPage,original);
   let checks=0;
   await assert.rejects(run({previous,readVerifiedState:()=>({...state,epoch:state.epoch+checks++})}),/Source changed/);
+  const path='/api/search?q=example';
+  const discovery=data=>({previous,discoveryPaths:[path],renderCatalogue:key=>key!==path?renderCatalogue(key):{
+    ...renderCatalogue(key),publicRequest:key,response:Response.json({success:true,data},{headers:{'cache-control':'s-maxage=300'}})}});
+  const page={total:1,page:1,pageSize:25,hasMore:false,items:[{slug:'fixture',id:'1'}]};
+  const prepared=await run(discovery(page));
+  assert.notEqual(prepared.catalogue.pin,previous.catalogue.pin);
+  assert.deepEqual(await run({...discovery(page),previous:prepared}),{changed:false});
+  await assert.rejects(run(discovery({...page,degraded:true})),/Incomplete/);
+  await assert.rejects(run(discovery({...page,items:[]})),/Incomplete/);
   const altered={...previous,catalogue:{...previous.catalogue,expires:time+86400000}};
   assert.equal((await run({previous:altered})).catalogue.expires,previous.catalogue.expires);
-  time+=250000;
+  time=shellRefreshDue(previous);
+  const renewal=await run({previous});
+  assert.equal(renewal.changed,true);
+  const cutoff=requireShellOverlap(previous,renewal,time);
+  assert.equal(cutoff,previous.catalogue.expires-60000);
+  assert.throws(()=>requireShellOverlap(previous,renewal,cutoff),/overlap/);
+  assert.throws(()=>requireShellOverlap(previous,{...renewal,source:{...state,epoch:43}},time),/overlap/);
+  time+=70000;
   const refreshed=await run({previous});
   assert.equal(refreshed.application.pin,previous.application.pin);
   assert.notEqual(refreshed.catalogue.pin,previous.catalogue.pin);

@@ -1,29 +1,49 @@
-import { hashShell, publicShell, applicationPaths, anonymousForms, viewPaths, cataloguePaths } from '../edge/public-shell.mjs';
+import { hashShell, publicShell, discoveryDocument, applicationPaths, anonymousForms, viewPaths, cataloguePaths } from '../edge/public-shell.mjs';
 
 // For the isolated renderer only. No upload, signing or production bindings.
 // Keep the byte store private and publish a pin only for a complete pair.
 export async function preparePublicShell({generation, certificateExpires, issued, render, paths=cataloguePaths.slice(0,2)}) {
   const pages=[], files=new Map();
-  if (!Array.isArray(paths) || !cataloguePaths.slice(0,2).every(path=>paths.includes(path)) ||
-      new Set(paths).size!==paths.length || paths.some(path=>!cataloguePaths.includes(path))) throw Error('Unsupported public path');
+  if (!Array.isArray(paths) || paths.length>cataloguePaths.length+32 || !cataloguePaths.slice(0,2).every(path=>paths.includes(path)) ||
+      new Set(paths).size!==paths.length || paths.some(path=>!cataloguePaths.includes(path) && !discoveryDocument(path))) throw Error('Unsupported public path');
   for (const path of paths) {
-    const {response, sourceGeneration, validUntil, complete}=await render(path);
+    const json=discoveryDocument(path);
+    const {response, sourceGeneration, validUntil, complete, publicRequest}=await render(path);
     if (complete!==true || sourceGeneration!==generation || !Number.isSafeInteger(validUntil) ||
         response.status!==200 || response.redirected || response.headers.has('set-cookie') ||
-        !/^text\/html(?:;|$)/i.test(response.headers.get('content-type')??'')) throw Error('Unqualified document');
+        (json && (publicRequest!==path || /private|no-store/i.test(response.headers.get('cache-control')??''))) ||
+        !(json ? /^application\/json(?:;|$)/i : /^text\/html(?:;|$)/i).test(response.headers.get('content-type')??'')) throw Error('Unqualified document');
     const bytes=await readDocument(response);
     const html=new TextDecoder('utf-8',{fatal:true}).decode(bytes);
-    // Partial rail failures still return a usable 200. Do not make that
-    // degraded response the next public snapshot.
-    if (path==='/') {
-      const slides=new Set(Array.from(html.matchAll(/aria-label="Go to slide (\d+):/g),m=>Number(m[1])));
-      if (html.includes('Some game collections are temporarily unavailable') ||
-          Array.from({length:13},(_,i)=>i+1).some(i=>!slides.has(i))) throw Error('Incomplete homepage');
-    } else if (/Some release sources are unavailable|temporarily unavailable|The game catalogue is temporarily unavailable|Results are unavailable for these filters|No games match these filters/.test(html)) {
-      throw Error('Incomplete ranking');
+    if (json) {
+      const lifetime=/(?:^|,)\s*s-maxage=(\d+)\s*(?:,|$)/i.exec(response.headers.get('cache-control')??'');
+      if (!lifetime || Number(lifetime[1])*1000<validUntil-issued ||
+          /private|no-store|no-cache/i.test(['cache-control','cdn-cache-control','cloudflare-cdn-cache-control','vercel-cdn-cache-control']
+            .map(key=>response.headers.get(key)).join(','))) throw Error('Uncacheable discovery response');
+      const {success,data}=JSON.parse(html);
+      const search=path.startsWith('/api/search');
+      const total=search?data?.total:data?.count;
+      if (success!==true || !Array.isArray(data?.items) || data.degraded || data.notice ||
+          data.page!==1 || !Number.isSafeInteger(total) || total<data.items.length ||
+          !Number.isSafeInteger(data.pageSize) || data.pageSize<1 || data.pageSize>40 ||
+          !data.items.length || data.items.length>data.pageSize ||
+          (search ? typeof data.hasMore!=='boolean' : typeof data.hasNext!=='boolean' || data.source!=='catalogue') ||
+          data.items.some(item=>!item?.slug || !(search?item.id:item.catalogueId)) ||
+          new Set(data.items.map(item=>search?item.id:item.catalogueId)).size!==data.items.length)
+        throw Error('Incomplete discovery response');
+    } else {
+      // Partial rail failures still return a usable 200. Do not make that
+      // degraded response the next public snapshot.
+      if (path==='/') {
+        const slides=new Set(Array.from(html.matchAll(/aria-label="Go to slide (\d+):/g),m=>Number(m[1])));
+        if (html.includes('Some game collections are temporarily unavailable') ||
+            Array.from({length:13},(_,i)=>i+1).some(i=>!slides.has(i))) throw Error('Incomplete homepage');
+      } else if (/Some release sources are unavailable|temporarily unavailable|The game catalogue is temporarily unavailable|Results are unavailable for these filters|No games match these filters/.test(html)) {
+        throw Error('Incomplete ranking');
+      }
+      if (!html.includes('href="https://yogeshv.me"') || !html.includes('</html>') ||
+          !html.includes('href="/game/') || html.includes('NEXT_HTTP_ERROR_FALLBACK')) throw Error('Missing public content');
     }
-    if (!html.includes('href="https://yogeshv.me"') || !html.includes('</html>') ||
-        !html.includes('href="/game/') || html.includes('NEXT_HTTP_ERROR_FALLBACK')) throw Error('Missing public content');
     const hash=await hashShell(bytes);
     if (files.has(hash)) throw Error('Duplicate document');
     files.set(hash,bytes);

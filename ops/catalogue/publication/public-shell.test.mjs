@@ -227,3 +227,25 @@ test('neutral documents carry no personalized data and require independent owner
     assert.doesNotMatch(await res.text(),/foo|alpha|puzzle/);
   }
 });
+
+test('prepared JSON shares visibility and pins, never accepts personalized or changed queries',async t=>{
+  const {env}=await fixture(t);
+  const issued=Date.now(), path='/api/search?q=fixture';
+  const bytes=new TextEncoder().encode('{"success":true}');
+  const release={generation,issued,expires:issued+1000,pages:[{path,size:bytes.length,hash:await hashShell(bytes)}]};
+  const app=publicShell(release);
+  env.PUBLIC_SHELL_MANIFEST=await hashShell(new TextEncoder().encode(JSON.stringify(release)));
+  env.SHELL_BYTES={fetch:()=>new Response(bytes,{headers:{'content-length':String(bytes.length)}})};
+  const get=(target=path,headers={})=>app.fetch(new Request('https://www.verdict.games'+target,
+    {headers:{accept:'application/json',...headers}}),env);
+  const response=await get();
+  assert.match(response.headers.get('content-type'),/application\/json/);
+  assert.match(response.headers.get('cache-control'),/no-store/);
+  assert.deepEqual(await response.json(),{success:true});
+  for (const h of [{cookie:'x=y'},{authorization:'Bearer fixture'},{rsc:'1'},{accept:'text/html'}])
+    assert.equal(await (await get(path,h)).text(),'dynamic');
+  assert.equal(await (await get(path+'&page=2')).text(),'dynamic');
+  assert.throws(()=>publicShell({...release,pages:[{...release.pages[0],path:'/api/lists/example?scope=mine'}]}));
+  env.VISIBILITY=null;
+  assert.equal((await get()).status,503);
+});

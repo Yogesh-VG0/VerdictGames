@@ -14,6 +14,14 @@ function viewFor(url) {
   if (!url.search && /^\/library\/lists\/[a-zA-Z0-9_-]{1,150}$/.test(url.pathname)) return viewPaths[2];
 }
 export const cataloguePaths = Object.freeze(['/','/explore?type=all-time&sort=rating','/calendar','/search','/explore']);
+// Only explicit build-time public discovery requests. Never learn keys from visitor traffic.
+// A different spelling, parameter order, page or filter always goes to the normal handler.
+export function discoveryDocument(path) {
+  if (typeof path!=='string' || path.length>320) return false;
+  if (path==='/api/search') return true;
+  if (/^\/api\/search\?q=[A-Za-z0-9+_-]{3,100}$/.test(path)) return true;
+  return /^\/api\/rawg\/lists\?type=genre(?:&page=1)?(?:&pageSize=(?:[1-9]|[12][0-9]|3[0-9]|40))?&genre=[a-z-]{1,40}(?:&sort=(?:default|rating|newest|oldest|name-asc|name-desc))?$/.test(path);
+}
 const privatePath = /^\/(?:api\/(?:auth|library|admin|follow|profile|recommendations|lists|internal|cron|ingest)|admin|auth|library|settings|profile|reset-password|lists)(?:\/|$)/;
 async function forward(request, env, url) {
   try {
@@ -55,7 +63,8 @@ export function publicShell(release, application) {
       (independent && (!applicationPaths.every(path=>pages.some(page=>page.path===path)) ||
         ![applicationPaths.length,applicationPaths.length+anonymousForms.length,offlinePaths.length].includes(pages.length) ||
         (pages.length<offlinePaths.length && pages.some(p=>viewPaths.includes(p.path))))) ||
-      pages.some(p=>!paths.includes(p.path)||!digest.test(p.hash)||!Number.isInteger(p.size)||p.size<1||p.size>1048576) ||
+      pages.length>paths.length+32 ||
+      pages.some(p=>(!paths.includes(p.path) && (independent || !discoveryDocument(p.path)))||!digest.test(p.hash)||!Number.isInteger(p.size)||p.size<1||p.size>1048576) ||
       new Set(pages.map(p=>p.path)).size!==pages.length) throw Error('Invalid public release');
   let pin;
   return {async fetch(request,env) {
@@ -65,9 +74,10 @@ export function publicShell(release, application) {
     const view=viewFor(url);
     if (staticApp && (view || offlinePaths.includes(url.pathname))) return staticApp.fetch(request,env);
     const page=pages.find(p=>view ? p.path===view : origin+p.path===url.href);
+    const json=page && discoveryDocument(page.path);
     const owned=view===viewPaths[2];
-    if (!page || !['GET','HEAD'].includes(request.method) || privateHeaders.some(k=>request.headers.has(k) && !(view && k==='cookie')) ||
-        !request.headers.get('accept')?.split(',').some(v=>v.trim()==='text/html')) return forward(request,env,url);
+    if (!page || (json && request.method!=='GET') || !['GET','HEAD'].includes(request.method) || privateHeaders.some(k=>request.headers.has(k) && !(view && k==='cookie')) ||
+        !request.headers.get('accept')?.split(',').some(v=>json ? ['application/json','*/*'].includes(v.trim()) : v.trim()==='text/html')) return forward(request,env,url);
     const fresh=()=>issued<=Date.now() && Date.now()<expires &&
       (independent ? env.APP_BUILD===generation :
         env.PUBLIC_CATALOGUE_GENERATION===generation && env.READ_ADMISSION_GENERATION===generation);
@@ -98,7 +108,8 @@ export function publicShell(release, application) {
             : !independent && !await visibilityPermitsServing(admittedCatalogue(env.VISIBILITY,grant),generation,generation)) ||
           !fresh() || Date.now()>=grant.deadline) return blocked(503);
       return new Response(request.method==='HEAD'?null:body,{headers:{
-        'Content-Type':'text/html; charset=utf-8','Cache-Control':'private, no-store','CDN-Cache-Control':'no-store',
+        'Content-Type':json?'application/json; charset=utf-8':'text/html; charset=utf-8',
+        ...(json?{'X-Robots-Tag':'noindex'}:{}),'Cache-Control':'private, no-store','CDN-Cache-Control':'no-store',
         'X-Content-Type-Options':'nosniff','X-Frame-Options':'DENY','Referrer-Policy':(view || anonymousForms.includes(page.path))?'no-referrer':'strict-origin-when-cross-origin',
         ...(view===viewPaths[0]?{'X-Robots-Tag':'noindex, follow'}:{}),
         ...(owned || anonymousForms.includes(page.path)?{'X-Robots-Tag':'noindex, nofollow'}:{}),
