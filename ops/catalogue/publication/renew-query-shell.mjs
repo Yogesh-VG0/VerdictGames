@@ -1,0 +1,64 @@
+import { createHash } from 'node:crypto';
+import { requireShellOverlap, shellRefreshDue } from './stage-shell-refresh.mjs';
+import { verifyQueryPair } from './partition-queries.mjs';
+
+const hash = value => createHash('sha256').update(JSON.stringify(value)).digest('hex');
+const hex = /^[a-f0-9]{64}$/;
+function identity(receipt) {
+  const {source,application,catalogue,queries}=receipt;
+  return hash([source.generation,source.build,source.revision,source.epoch,source.certificateExpires,
+    application.pin,application.expires,catalogue.pin,catalogue.expires,queries]);
+}
+
+// One bounded invocation. The private authority must independently verify the
+// signed generation, current routing, quota and journal. No DNS, first
+// activation, certificate extension, visibility change or cross-source switch.
+// The journal CAS and serving pointer must use one durable transaction.
+export async function renewQueryShell({publisher,clock=Date.now}) {
+  const active=await publisher.readVerifiedActive();
+  if(!hex.test(active.queries))throw Error('Missing current query pair');
+  const previous=identity(active);
+  const due=shellRefreshDue(active);
+  if(clock()<due)return {state:'current',due};
+  const cutoff=due+60000;
+  if(clock()>=cutoff)throw Error('Renewal overlap exhausted');
+  // Immutable first-writer checkpoints. A duplicate runner resumes the same
+  // exact stage even if the first died after writing one of the two bundles.
+  const key='renew/'+previous;
+  let staged=await publisher.readCheckpoint(key);
+  if(!staged) {
+    const candidate=await publisher.stageShell(active);
+    requireShellOverlap(active,candidate,clock());
+    await publisher.putCheckpointIfAbsent(key,candidate);
+    staged=await publisher.readCheckpoint(key);
+  }
+  requireShellOverlap(active,staged,clock());
+  const parts=await publisher.readVerifiedQueries(staged);
+  const receipts={};
+  for(const name of ['search','genre']) {
+    const part=parts[name];
+    if(part.value.expires!==staged.catalogue.expires || part.value.generation!==active.source.generation ||
+       part.value.issued>clock() || part.value.issued<due || !hex.test(part.pin))
+      throw Error('Invalid staged lease');
+    const path=key+'/'+name+'/'+part.pin;
+    if(!await publisher.hasBundle(path))await publisher.stageBundleIfAbsent(path,part);
+    receipts[name]=await publisher.verifyBundle(path,part);
+    requireShellOverlap(active,staged,clock());
+  }
+  const queries=verifyQueryPair(parts,receipts);
+  const next={...staged,queries};
+  const target=identity(next);
+  const incumbent=identity(await publisher.readVerifiedActive());
+  if(incumbent!==previous && incumbent!==target)throw Error('Serving state changed');
+  if(incumbent===previous) {
+    const deadline=requireShellOverlap(active,next,clock());
+    // On a lost acknowledgement, read the authoritative pointer. Never
+    // blindly issue a second write or switch back to a stale incumbent.
+    try { await publisher.compareAndPublish({previous,target,deadline,next,receipts}); }
+    catch { /* authoritative readback below */ }
+  }
+  const live=await publisher.readVerifiedActive();
+  if(identity(live)!==target || clock()>=live.catalogue.expires || clock()>=live.application.expires)
+    throw Error('Unconfirmed publication');
+  return {state:'renewed',target,due:shellRefreshDue(live)};
+}

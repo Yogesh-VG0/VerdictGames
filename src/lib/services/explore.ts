@@ -1,3 +1,4 @@
+import { projectExploreRow, catalogueGenreDefinition } from './explore-projection';
 import { movedReleases, reconcileStoreRelease } from '../utils/store-release-history.mjs';
 import { unstable_cache } from 'next/cache';
 import { getPublicSupabase } from '@/lib/supabase/public';
@@ -86,7 +87,7 @@ const definitions: Record<RawgListType, string> = {
   'popular-in-year': 'Released games from the selected year with at least 100 reviews. Verdict ranking balances scores with review confidence; popularity uses review volume. Alphabetical and date options use the selected order.',
   'all-time': 'VerdictGames Top 250: released primary games with at least 100 reviews, ordered by confidence-weighted Verdict ranking. Editions are deduplicated.',
   recent: 'Games released in the last 30 days. Release-date sorting uses the catalogue release date; added-to-catalogue sorting uses when the record was added.',
-  genre: 'Primary games classified in the selected catalogue genre, ordered by review volume. Highest-rated sorting requires at least 100 reviews.',
+  genre: catalogueGenreDefinition,
 };
 
 export function sortExploreItems(items: RawgListGameItem[], sort: ExploreSort, type: RawgListType) {
@@ -298,20 +299,11 @@ export async function loadExplore(type: RawgListType, page = 1, pageSize = 20, y
         notice: 'Genre rankings are temporarily unavailable. Showing catalogue matches in Browse order.' };
     }
     if (compact) {
-      const visible:RawgListGameItem[]=compact.rows.map(row=>({
-        catalogueId:row.id,rawgId:row.rawg_id || 0,slug:row.slug,name:row.title,...selectCatalogueArtwork(row),tags:row.tags || [],
-        released:row.release_date,
-        ...(type === 'best-of-year' ? { releaseTiming: resolveReleaseTiming(row.release_date, { upcoming: true,
-          tba: hasEarlyAccessSignal(row) && Boolean(row.release_date && row.release_date <= today),
-          evidence: getReviewedReleaseTiming(row.rawg_id, row.release_date),
-        }) } : {}),
-        tba:!row.release_date || type==='best-of-year' && hasEarlyAccessSignal(row) && Boolean(row.release_date && row.release_date<=today),
-        earlyAccess:hasEarlyAccessSignal(row),metricSource:'catalogue',verdictScore:mapGameRowAt(row, now).score,
-        rankingScore:row.ranking_score,catalogueAdded:row.created_at,
-        ...(row.rank ? {rank:row.rank} : {}),
-        rating:0,ratingsCount:row.review_count || 0,metacritic:null,added:0,toplay:0,playing:0,owned:0,
-        platforms:row.platforms || [],genres:row.genres || [],screenshots:[],clip:null,
-      }));
+      const visible=compact.rows.map(row=>projectExploreRow(row,now,type==='best-of-year' ? resolveReleaseTiming(row.release_date, {
+        upcoming:true,
+        tba:hasEarlyAccessSignal(row) && Boolean(row.release_date && row.release_date<=today),
+        evidence:getReviewedReleaseTiming(row.rawg_id,row.release_date),
+      }) : undefined));
       return {count:compact.count,page,pageSize,hasNext:page*pageSize<compact.count,items:visible,source:'catalogue',
         fetchedAt:compact.fetchedAt,degraded:type==='best-of-year' || communityDefault,definition:definitions[type]};
     }

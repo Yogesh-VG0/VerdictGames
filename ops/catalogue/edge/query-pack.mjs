@@ -91,6 +91,7 @@ function explore(pack,state) {
 export function queryBytes(pack,state,rank,rankPrepared) {
   if (!state || !Number.isSafeInteger(state.page) || state.page<1 || state.page>250 ||
       !Number.isSafeInteger(state.pageSize) || state.pageSize<1 || state.pageSize>40) return null;
+  if(pack.partition && pack.partition!==state.kind)return null;
   const data=state.kind==='search'?select(pack,state,rank,rankPrepared):state.kind==='genre'?explore(pack,state):null;
   if(!data) return null;
   const {items,...rest}=data;

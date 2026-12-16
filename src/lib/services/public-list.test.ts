@@ -4,13 +4,14 @@ import type {Database} from '@/lib/supabase/types';
 vi.mock('next/cache',()=>({unstable_cache:(fn:unknown)=>fn}));
 import {ownsList,readOwnedList} from './public-list';
 const owner='00000000-0000-4000-8000-000000000001';
-function client(fail=false,missingTags=false){
+function client(fail=false,missingTags=false,embed:Record<string,unknown>={}){
   const filters:[string,string,unknown][]=[];
   const db={from:(table:string)=>{
     const conditions=new Map<string,unknown>();const query:Record<string,unknown>={};
+    filters.push([table,'read',null]);
     for(const name of ['select','order','limit','gt','in','abortSignal'])query[name]=()=>query;
     query.eq=(key:string,value:unknown)=>{filters.push([table,key,value]);conditions.set(key,value);return query;};
-    query.maybeSingle=async()=>({error:fail?new Error('Unavailable'):null,data:conditions.get('owner_id')===owner?{id:'list',slug:'private',title:'Private',description:'',preview_text:'',body_text:'',tags:missingTags?null:[],owner_id:owner,is_public:false}:null});
+    query.maybeSingle=async()=>({error:fail?new Error('Unavailable'):null,data:conditions.get('owner_id')===owner?{id:'list',slug:'private',title:'Private',description:'',preview_text:'',body_text:'',tags:missingTags?null:[],owner_id:owner,is_public:false,...embed}:null});
     query.then=(resolve:(value:unknown)=>unknown)=>Promise.resolve({data:[],error:null}).then(resolve);
     return query;
   }} as unknown as SupabaseClient<Database>;
@@ -38,4 +39,20 @@ describe('uncached owner collection reads',()=>{
   it('propagates database failure instead of returning or caching empty success',async()=>{
     await expect(readOwnedList(client(true).db,'private',owner)).rejects.toThrow('Unavailable');
   });
+});
+
+it('uses the bounded owner embed only when the response is complete and owned', async()=>{
+  vi.stubEnv('VERDICT_PRIVATE_LIST_EMBED','1');
+  try {
+    const entries=[{id:'1',game_id:'hidden',position:1,game:null}];
+    for(const count of [1,2]) {
+      const {db,filters}=client(false,false,{entries,membership:[{count}]});
+      expect(await readOwnedList(db,'private',owner)).toMatchObject({games:[]});
+      expect(filters.some(([table])=>table==='list_items')).toBe(count!==1);
+    }
+    const other=client(false,false,{owner_id:'other',entries,membership:[{count:1}]});
+    expect(await readOwnedList(other.db,'private',owner)).toBeNull();
+  } finally {
+    vi.unstubAllEnvs();
+  }
 });
