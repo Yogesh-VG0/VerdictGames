@@ -40,13 +40,15 @@ export function ownerRead({origin,publishableKey,columns,project,libraryStats=fa
       const r=await send(origin+path,{method:'GET',redirect:'manual',cache:'no-store',signal:deadline,
         headers:{...(exact?{prefer:'count=exact'}:{}),apikey:publishableKey,authorization:'Bearer '+token,accept:'application/json'}});
       if(path==='/auth/v1/user' && [401,403].includes(r.status))return null;
-      if(r.status!==200)throw Error('Private read unavailable');
+      if(r.status!==200 && !(exact && r.status===206))throw Error('Private read unavailable');
       if(exact){
         const rows=await r.json();
         const range=r.headers.get('content-range')?.split('/');
         if(range?.length!==2||!/^\d+$/.test(range[1])||range[0]!== (rows.length?'0-'+(rows.length-1):'*'))
           throw Error('Missing library count');
-        return {rows,count:Number(range[1])};
+        const count=Number(range[1]);
+        if(r.status===206 && count<=rows.length)throw Error('Inconsistent partial library');
+        return {rows,count};
       }
       return r.json();
     };

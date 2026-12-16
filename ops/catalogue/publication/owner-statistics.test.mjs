@@ -26,7 +26,7 @@ test('stats fast path enforces opt-in, profile binding, exact count and no-store
   const origin='https://fixturetestonlyabcde.supabase.co';
   const cookie='sb-fixturetestonlyabcde-auth-token=base64-'+Buffer.from(JSON.stringify({
     expires_at:9999999999,access_token:'sample.test.only'})).toString('base64url');
-  let range='0-0/1', rows=[row(1)], calls=0;
+  let status=200, range='0-0/1', rows=[row(1)], calls=0;
   const get=(libraryStats=true,query='')=>ownerRead({origin,publishableKey:'sb_publishable_test',
     libraryStats,send:async(url,init)=>{
       calls++;
@@ -38,7 +38,7 @@ test('stats fast path enforces opt-in, profile binding, exact count and no-store
       assert.equal(u.searchParams.get('user_id'),'eq.'+owner);
       assert.equal(u.searchParams.get('order'),'game_id.asc');
       assert.equal(init.headers.prefer,'count=exact');
-      return Response.json(rows,{headers:{'content-range':range}});
+      return Response.json(rows,{status,headers:{'content-range':range}});
     }})(new Request('https://www.verdict.games/api/library/stats'+query,{headers:{cookie}}));
   assert.equal(await get(false),null);
   assert.equal(await get(true,'?owner=other'),null);
@@ -48,6 +48,11 @@ test('stats fast path enforces opt-in, profile binding, exact count and no-store
   assert.equal((await response.json()).data.playing,1);
   range='0-0/251';
   assert.equal(await get(),null);
+  status=206;
+  assert.equal(await get(),null);
+  range='0-0/1';
+  assert.equal((await get()).status,503);
+  status=200;
   range='0-0/*';
   assert.equal((await get()).status,503);
   range='*/0'; rows=[];
