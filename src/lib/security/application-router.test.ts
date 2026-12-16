@@ -97,3 +97,20 @@ it('canonicalizes only public hosts without resolving network paths or forwardin
   expect((await send('https://verdict.games/')).status).toBe(503);
   expect(calls).toEqual([]);
 });
+
+it('binds prepared misses and ownership checks to the exact origin release',async()=>{
+  const {env,send,service,calls}=fixture();
+  let app=service('origin');
+  const prepared=pinnedService(current,'SHELL',{fetch:(r:Request,e:typeof env & {APP:typeof app})=>e.APP.fetch(r)});
+  env.SHELL={fetch:(r:Request)=>prepared.fetch(r,{RELEASE_PIN:current,APP:app},undefined)};
+  expect(await (await send('/search')).text()).toBe('origin');
+  expect((await send('/library/lists/example',{},'HEAD')).headers.has('x-verdict-binding-pin')).toBe(false);
+  app=service('origin',rollback);
+  expect((await send('/search')).status).toBe(503);
+  app={fetch:vi.fn(async()=>new Response('unverified'))};
+  const denied=await send('/search');
+  expect(denied.status).toBe(503);
+  expect(await denied.text()).toBe('');
+  expect(app.fetch).toHaveBeenCalledTimes(1);
+  expect(calls).toEqual(['origin','origin']);
+});

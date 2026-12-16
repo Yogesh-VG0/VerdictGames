@@ -19,7 +19,26 @@ export function pinnedService(pin,role,handler){
     if(request.headers.get(marker)!==identity || env.RELEASE_PIN!==pin)return closed();
     const clean=new Request(request,{redirect:'manual'});
     clean.headers.delete(marker);
-    const response=await handler.fetch(clean,env,ctx);
+    // A prepared service can miss or need an ownership HEAD. Never accept
+    // an unmarked fallback or a previous release behind a current wrapper.
+    let bindings=env;
+    if(role!=='ORIGIN' && env.APP){
+      bindings=Object.create(env,{APP:{enumerable:true,value:{async fetch(input){
+        if(new URL(input.url).origin!==host || !['GET','HEAD'].includes(input.method) ||
+           input.headers.has(marker))return closed();
+        const forwarded=new Request(input,{redirect:'manual'});
+        forwarded.headers.set(marker,'ORIGIN:'+pin);
+        const result=await env.APP.fetch(forwarded);
+        if(result.headers.get(marker)!=='ORIGIN:'+pin){
+          await result.body?.cancel();
+          return closed();
+        }
+        const response=new Response(result.body,result);
+        response.headers.delete(marker);
+        return response;
+      }}}});
+    }
+    const response=await handler.fetch(clean,bindings,ctx);
     const out=new Response(response.body,response);
     out.headers.set(marker,identity);
     return out;
