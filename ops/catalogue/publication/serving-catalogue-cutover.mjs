@@ -25,8 +25,11 @@ export async function verifyServingSourceReconciliation(control, candidate, befo
   if (!proof) return verifySourceMutationPrefix(control, before, epoch);
   if (proof.before !== before) return false;
 
-  // The committed-XID index bounds this to two records even when the ledger grows.
-  // The second record detects any other post-seal commit, including a tied XID.
+  // The extra sentinel rejects an unaccounted commit, including a tied XID.
+  // The optional second settlement can only extend a withdrawal. It must
+  // preserve the entire original hidden inventory and the intermediate seal.
+  const chain = withdrawalChain(proof);
+  if (!chain || !proof.gameIds.every(id => candidate.denied?.includes(id))) return false;
   const row = await control.prepare(`SELECT epoch,
       EXISTS(SELECT 1 FROM source_mutation_barrier INDEXED BY one_pending_source_mutation WHERE outcome IS NULL) AS pending,
       (SELECT json_group_array(json_array(command_id,source_xid,intent_sha256,receipt_sha256,
@@ -34,20 +37,40 @@ export async function verifyServingSourceReconciliation(control, candidate, befo
         FROM (
           SELECT command_id,source_xid,intent_sha256,receipt_sha256,automation_intent,hidden_games_json,deleted_games_json
           FROM source_mutation_barrier INDEXED BY source_mutation_committed_xid
-          WHERE outcome='committed' ORDER BY length(source_xid) DESC,source_xid DESC LIMIT 2
+          WHERE outcome='committed' ORDER BY length(source_xid) DESC,source_xid DESC LIMIT ${chain.length + 1}
         ) WHERE (length(source_xid), source_xid) >= (length(?), ?)) AS commits
     FROM visibility_epoch WHERE slot=1`, 24).bind(before, before).first();
   if (row?.epoch !== epoch || row.pending !== 0) return false;
   const commits = JSON.parse(row.commits);
-  if (commits.length !== 1) return false;
-  const [command, sourceXid, intent, receipt, automation, hidden, deleted] = commits[0];
-  if (command !== proof.commandId || sourceXid !== proof.sourceXid || intent !== proof.intentSha256 ||
-      receipt !== proof.receiptSha256 || automation !== null || JSON.parse(deleted).length !== 0 ||
-      migrationDigest(JSON.parse(hidden).sort()) !== migrationDigest(proof.gameIds)) return false;
-  const ids = proof.gameIds.map(() => "?").join(",");
-  const matches = await control.prepare(`SELECT count(*) AS matched FROM source_hidden_game
-    WHERE game_id IN (${ids}) AND command_id=?`, 8 + proof.gameIds.length * 4).bind(...proof.gameIds, command).first();
-  return matches?.matched === proof.gameIds.length;
+  if (commits.length !== chain.length) return false;
+  for (const [i, step] of chain.entries()) {
+    const [command, sourceXid, intent, receipt, automation, hidden, deleted] = commits[chain.length - 1 - i];
+    if (command !== step.commandId || sourceXid !== step.sourceXid || intent !== step.intentSha256 ||
+        receipt !== step.receiptSha256 || automation !== null || !Array.isArray(JSON.parse(deleted)) ||
+        JSON.parse(deleted).length !== 0 || migrationDigest(JSON.parse(hidden).sort()) !== migrationDigest(step.gameIds)) return false;
+    const ids = step.gameIds.map(() => "?").join(",");
+    const matches = await control.prepare(`SELECT count(*) AS matched FROM source_hidden_game
+      WHERE game_id IN (${ids}) AND command_id=?`, 8 + step.gameIds.length * 4).bind(...step.gameIds, command).first();
+    if (matches?.matched !== step.gameIds.length) return false;
+  }
+  return true;
+}
+
+function withdrawalChain(proof) {
+  if (!Array.isArray(proof.gameIds) || proof.gameIds.length < 1 || proof.gameIds.length > 100 ||
+      !proof.gameIds.every((id,i) => uuid.test(id) && (!i || proof.gameIds[i-1] < id))) return null;
+  if (!Object.hasOwn(proof,'priorSettlement')) return [proof];
+  const prior = proof.priorSettlement;
+  if (!prior || Object.hasOwn(prior,'priorSettlement') || !withdrawalChain(prior) ||
+      prior.before !== proof.before || !xid.test(proof.before) || !xid.test(prior.sourceXid) || !xid.test(proof.sourceXid) ||
+      BigInt(prior.sourceXid) < BigInt(proof.before) || BigInt(proof.sourceXid) <= BigInt(prior.sourceXid) ||
+      !uuid.test(prior.commandId) || prior.commandId === proof.commandId ||
+      ![prior.intentSha256,prior.receiptSha256,prior.currentControlsSha256,prior.sealedControlsSha256].every(v=>digest.test(v)) ||
+      prior.sealedControlsSha256 !== proof.sealedControlsSha256 ||
+      prior.currentControlsSha256 !== proof.intermediateControlsSha256 ||
+      prior.gameIds.length !== 6 || proof.gameIds.length !== 7 ||
+      !prior.gameIds.every(id => proof.gameIds.includes(id))) return null;
+  return [prior,{...proof,gameIds:proof.gameIds.filter(id => !prior.gameIds.includes(id))}];
 }
 
 export function servingCutoverBinding(candidate, { requireStagedRollback = true } = {}) {
@@ -65,7 +88,7 @@ export function servingCutoverBinding(candidate, { requireStagedRollback = true 
   "Signed serving cutover must be a standalone frozen catalogue generation");
   if (manifest.servingSourceWithdrawal !== undefined) {
     const proof = manifest.servingSourceWithdrawal;
-    assert.ok(proof && uuid.test(proof.commandId ?? "") && digest.test(proof.intentSha256 ?? "") &&
+    assert.ok(proof && withdrawalChain(proof) && uuid.test(proof.commandId ?? "") && digest.test(proof.intentSha256 ?? "") &&
       digest.test(proof.receiptSha256 ?? "") && xid.test(proof.before ?? "") &&
       digest.test(proof.sealedControlsSha256 ?? "") && digest.test(proof.currentControlsSha256 ?? "") &&
       proof.currentControlsSha256 === candidate.successor.sourceControlsSha256 &&
