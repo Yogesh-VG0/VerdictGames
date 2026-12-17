@@ -25,7 +25,24 @@ export function cloudflareRouteIdentity({accountId,cloudflareRouting:route}){
   return 'cf_'+createHash('sha256').update(JSON.stringify([accountId,route.zoneId,aliases,route.pin,workers])).digest('hex');
 }
 
+// A private rehearsal cannot mint a routing proof. The production verifier
+// always requires both custom domains and both public origin checks.
+export async function verifyPrivateBindings(config,token,send=fetch){
+  await inspectBindings(config,token,null,send,false);
+  return {privateOnly:true,services:roles.length};
+}
+
 export async function verifyCloudflareRouting(config,token,release,send=fetch){
+  const routingVersion=await inspectBindings(config,token,release,send,true);
+  const response=await send('https://verdict.games/',{method:'HEAD',redirect:'manual',cache:'no-store',signal:AbortSignal.timeout(6000)});
+  requireMatch(response.status===308&&response.headers.get('location')==='https://www.verdict.games/'&&
+    /\bno-store\b/i.test(response.headers.get('cache-control')??''));
+  const canonical=await send('https://www.verdict.games/',{method:'HEAD',redirect:'manual',cache:'no-store',signal:AbortSignal.timeout(6000)});
+  requireMatch(canonical.status===200&&canonical.headers.get('content-type')?.startsWith('text/html'));
+  return {routingVersion,origin:'https://verdict.games'};
+}
+
+async function inspectBindings(config,token,release,send,publicTraffic){
   const routingVersion=cloudflareRouteIdentity(config);
   requireMatch(valid(/^[A-Za-z0-9_-]{20,}$/,token)&&(!release||release.routingVersion===routingVersion));
   const {zoneId,pin,workers}=config.cloudflareRouting;
@@ -48,6 +65,7 @@ export async function verifyCloudflareRouting(config,token,release,send=fetch){
       z.status==='active'&&z.paused===false&&Array.isArray(routes)&&routes.length===0);
     const relevant=domains.filter(d=>d.zone_id===zoneId||aliases.includes(d.hostname)||
       roles.some(role=>d.service===workers[role].name));
+    if(!publicTraffic)return requireMatch(relevant.length===0);
     requireMatch(relevant.length===2&&aliases.every(host=>relevant.some(d=>d.hostname===host&&
       d.zone_id===zoneId&&d.service===workers.GATEWAY.name&&d.environment==='production')));
   }
@@ -66,7 +84,7 @@ export async function verifyCloudflareRouting(config,token,release,send=fetch){
     const pins=bindings.filter(b=>b.name==='RELEASE_PIN');
     requireMatch(pins.length===1&&pins[0].type==='plain_text'&&pins[0].text===pin);
     const services=bindings.filter(b=>b.type==='service');
-    const required=role==='GATEWAY'?roles.slice(1):role==='ORIGIN'?[]:['APP'];
+    const required=role==='GATEWAY'?roles.slice(1):role==='ORIGIN'?[]:role==='SHELL'?['APP','OWNER']:['APP'];
     requireMatch(services.length===required.length&&required.every(name=>services.some(b=>
       b.name===name&&b.service===workers[name==='APP'?'ORIGIN':name].name&&
       b.environment==='production'&&!b.entrypoint)));
@@ -76,10 +94,5 @@ export async function verifyCloudflareRouting(config,token,release,send=fetch){
   // Verify version-scoped and mutable settings together before every use.
   await Promise.all(checks.map(check=>check()));
   await domains();
-  const response=await send('https://verdict.games/',{method:'HEAD',redirect:'manual',cache:'no-store',signal:AbortSignal.timeout(6000)});
-  requireMatch(response.status===308&&response.headers.get('location')==='https://www.verdict.games/'&&
-    /\bno-store\b/i.test(response.headers.get('cache-control')??''));
-  const canonical=await send('https://www.verdict.games/',{method:'HEAD',redirect:'manual',cache:'no-store',signal:AbortSignal.timeout(6000)});
-  requireMatch(canonical.status===200&&canonical.headers.get('content-type')?.startsWith('text/html'));
-  return {routingVersion,origin:'https://verdict.games'};
+  return routingVersion;
 }

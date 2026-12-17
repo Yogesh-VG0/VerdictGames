@@ -27,9 +27,16 @@ export function pinnedService(pin,role,handler){
         if(new URL(input.url).origin!==host || !['GET','HEAD'].includes(input.method) ||
            input.headers.has(marker))return closed();
         const forwarded=new Request(input,{redirect:'manual'});
-        forwarded.headers.set(marker,'ORIGIN:'+pin);
-        const result=await env.APP.fetch(forwarded);
-        if(result.headers.get(marker)!=='ORIGIN:'+pin){
+        // Ownership probes originate inside the shell, so they never pass
+        // through the gateway's OWNER dispatch. Pin that hop independently.
+        const probe=role==='SHELL' && input.method==='HEAD' &&
+          /^https:\/\/www\.verdict\.games\/api\/lists\/[a-z0-9_-]{1,150}\?scope=mine$/i.test(input.url);
+        const target=probe?'OWNER':'ORIGIN';
+        const service=probe?env.OWNER:env.APP;
+        if(!service)return closed();
+        forwarded.headers.set(marker,target+':'+pin);
+        const result=await service.fetch(forwarded);
+        if(result.headers.get(marker)!==target+':'+pin){
           await result.body?.cancel();
           return closed();
         }

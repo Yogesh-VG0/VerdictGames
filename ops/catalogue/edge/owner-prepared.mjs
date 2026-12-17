@@ -10,14 +10,20 @@ export function preparedOwner(pack,pin) {
      ![pack.issued,pack.expires].every(Number.isSafeInteger)||pack.expires<=pack.issued||
      pack.expires-pack.issued>300000)throw Error('Invalid owner card lease');
   return {async fetch(request,env) {
+    // These reads use only fresh Auth and RLS results. They never project
+    // a game card, even when the card pack expires mid-request.
+    const liveOnly=request.method==='HEAD' ||
+      (request.method==='GET' && new URL(request.url).pathname==='/api/library/stats');
     const live=()=>env.OWNER_READ_ENABLED==='1'&&env.OWNER_CARD_PIN===pin&&
-      env.PUBLIC_CATALOGUE_GENERATION===pack.generation&&Date.now()>=pack.issued&&Date.now()<pack.expires;
+      env.PUBLIC_CATALOGUE_GENERATION===pack.generation&&Date.now()>=pack.issued&&
+      (liveOnly || Date.now()<pack.expires);
     if(live()){
       const handle=ownerRead({origin:env.NEXT_PUBLIC_SUPABASE_URL,publishableKey:env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY,
         libraryStats:env.OWNER_STATS_ENABLED==='1',
         aggregateStats:env.OWNER_AGGREGATE_ENABLED==='1',
         columns:GAME_CARD_COLUMNS_WITH_DESC+',hltb_main,rawg_id,igdb_id,franchise',
         async project(list){
+          if(liveOnly || !live())return null;
           const seen=new Set(),titles=new Set(),groups=new Set(),games=[];
           for(const {game} of list.entries.sort((a,b)=>a.position-b.position||a.id.localeCompare(b.id))){
             if(!game||seen.has(game.id))continue;

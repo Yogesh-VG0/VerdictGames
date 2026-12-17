@@ -134,3 +134,28 @@ it('removes residual browser cookies only on opted-in public discovery reads',as
   expect(await (await send('/api/library/stats',headers)).text()).toBe('owner');
   expect(await (await send('/api/search',headers,'POST')).text()).toBe('request body');
 });
+
+it('sends shell ownership probes only to the pinned owner service and never retries a denial',async()=>{
+  const {env,send,calls}=fixture();
+  const probe=pinnedService(current,'SHELL',{fetch:(_:Request,bindings:{APP:typeof env.ORIGIN})=>
+    bindings.APP.fetch(new Request(origin+'/api/lists/sample?scope=mine',{method:'HEAD'}))});
+  const ownerService=(version:string,status:number)=>{
+    const worker=pinnedService(version,'OWNER',{fetch:(r:Request)=>{
+      expect(r.method).toBe('HEAD');
+      expect(r.headers.has('x-verdict-binding-pin')).toBe(false);
+      calls.push('owner');
+      return new Response(null,{status,headers:{'cache-control':'private, no-store'}});
+    }});
+    return {fetch:(r:Request)=>worker.fetch(r,{RELEASE_PIN:version},undefined)};
+  };
+  let owner:typeof env.OWNER|undefined=ownerService(current,204);
+  env.SHELL={fetch:(r:Request)=>probe.fetch(r,{RELEASE_PIN:current,APP:env.ORIGIN,OWNER:owner},undefined)};
+  expect((await send('/library/lists/sample')).status).toBe(204);
+  owner=ownerService(current,404);
+  expect((await send('/library/lists/sample')).status).toBe(404);
+  owner=ownerService(rollback,204);
+  expect((await send('/library/lists/sample')).status).toBe(503);
+  owner=undefined;
+  expect((await send('/library/lists/sample')).status).toBe(503);
+  expect(calls).toEqual(['owner','owner']);
+});

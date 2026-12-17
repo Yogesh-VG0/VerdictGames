@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {cloudflareRouteIdentity,validRoutingVersion} from './cloudflare-routing.mjs';
+import {verifyPrivateBindings,cloudflareRouteIdentity,validRoutingVersion} from './cloudflare-routing.mjs';
 import {publicationCanaries,verifyPublicationRouting,readRoutingCredential} from './hosted-publication-adapters.mjs';
 
 const token='test_'.repeat(8);
@@ -40,7 +40,7 @@ function fixture(){
     }
     assert.ok(p.endsWith('/versions/'+w.version));
     const bindings=[{name:'RELEASE_PIN',type:'plain_text',text:state.pin??pin}];
-    for(const name of role==='GATEWAY'?roles.slice(1):role==='ORIGIN'?[]:['APP']){
+    for(const name of role==='GATEWAY'?roles.slice(1):role==='ORIGIN'?[]:role==='SHELL'?['APP','OWNER']:['APP']){
       bindings.push({name,type:'service',service:state.service??workers[name==='APP'?'ORIGIN':name].name,environment:'production'});
     }
     return reply({id:w.version,resources:{script:{etag:state.etag??w.etag},bindings}});
@@ -80,4 +80,19 @@ test('apex redirects cannot substitute for denial on the edge or canonical route
       },{reportDenialFailure(){}});
     assert.equal(await probes.checkDenials(),!fail);
   }
+});
+
+test('private preflight requires zero routes and cannot produce a signed public routing identity',async()=>{
+  const {config,send,state}=fixture();
+  await assert.rejects(verifyPrivateBindings(config,token,send));
+  state.domains=[];
+  state.info.total_count=0;
+  assert.deepEqual(await verifyPrivateBindings(config,token,send),{privateOnly:true,services:6});
+  assert.equal(state.requests,12);
+  await assert.rejects(verifyPublicationRouting(config,token,{routingVersion:cloudflareRouteIdentity(config)},send));
+  state.routes=[{pattern:'www.verdict.games/*'}];
+  await assert.rejects(verifyPrivateBindings(config,token,send));
+  state.routes=[];
+  state.split=true;
+  await assert.rejects(verifyPrivateBindings(config,token,send));
 });
