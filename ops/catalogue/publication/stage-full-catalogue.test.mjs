@@ -4,7 +4,7 @@ import { DatabaseSync } from "node:sqlite";
 import { projectCurrentPublicGame } from "../database/public-catalogue-projection.mjs";
 import { migrationDigest } from "./reconcile-current-data.mjs";
 import { fullCatalogueStageSchema, installFullCatalogueStage, planFullCatalogueStage, readFullCatalogueStage, runFullCatalogueStaging,
-  stageFullCatalogueBatch, verifyFullCatalogueStageReceipt } from "./stage-full-catalogue.mjs";
+  restrictedStageWindow, stageRestrictedSource, stageFullCatalogueBatch, verifyFullCatalogueStageReceipt } from "./stage-full-catalogue.mjs";
 
 function sealedFixture(count) {
   const games = Array.from({ length: count }, (_, index) => {
@@ -105,4 +105,33 @@ test("installs the reviewed schema once under a hold and rejects partial schema"
     "stage-schema-already-installed");
   sqlite.exec("DROP TABLE full_catalogue_stage_game");
   await assert.rejects(installFullCatalogueStage(db, grant), /differs from the reviewed definition/);
+});
+
+test("restricted source has an owner-only window and resumes without altering the parent", async () => {
+  using sqlite = new DatabaseSync(":memory:");
+  for (const sql of fullCatalogueStageSchema) sqlite.exec(sql);
+  const db = sqliteAdapter(sqlite);
+  const parent = planFullCatalogueStage(sealedFixture(4));
+  const plan = planFullCatalogueStage(sealedFixture(541));
+  await runFullCatalogueStaging({ db, plan: parent, hold: grant });
+  const approval = { stage: plan.receipt.stage, plan: "b".repeat(64), chartDay: "2026-12-17",
+    from: 1000, until: 901000, restrictedSource: true };
+  const env = { GITHUB_ACTOR_ID: "175027490", GITHUB_EVENT_NAME: "workflow_dispatch",
+    CATALOGUE_PUBLISHER_MODE: "stage-serving-catalogue", CATALOGUE_SCOPED_PUBLICATION_HOLD: "true" };
+  assert.equal(restrictedStageWindow(approval, env, 1000).stage, plan.receipt.stage);
+  for (const time of [999, 781000, 901000]) assert.throws(() => restrictedStageWindow(approval, env, time));
+  for (const drift of [{ GITHUB_ACTOR_ID: "0" }, { CATALOGUE_SERVING_STAGE_SLOT: "scheduled" },
+    { CATALOGUE_PUBLISHER_MODE: "verify-serving-plan" }, { CATALOGUE_SCOPED_PUBLICATION_HOLD: "false" }])
+    assert.throws(() => restrictedStageWindow(approval, { ...env, ...drift }, 1000));
+  const opts = { db, plan, approval, deadline: 500000, hold: grant, clock: () => 2000, remaining: () => 150000 };
+  await assert.rejects(stageRestrictedSource({ ...opts, approval: { ...approval, stage: parent.receipt.stage } }));
+  let now = 2000;
+  const stopped = await stageRestrictedSource({ ...opts, clock: () => now,
+    hold: async request => { now = 500000; return grant(request); } });
+  assert.equal(stopped.outcome, "quota-deferred");
+  assert.equal(stopped.staged, 0);
+  db.loseNextReply();
+  assert.equal((await stageRestrictedSource(opts)).outcome, "verified-stage");
+  assert.equal((await stageRestrictedSource({ ...opts, hold: () => assert.fail() })).outcome, "verified-stage");
+  assert.equal((await readFullCatalogueStage(db, parent.receipt)).games.length, 4);
 });

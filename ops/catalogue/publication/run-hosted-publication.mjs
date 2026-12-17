@@ -191,6 +191,27 @@ async function run(env, allowPreparation = true, readBudget, admissionSample) {
       env.CATALOGUE_PUBLISHER_STAGED_RELEASE?.length < 400,
     'Serving stage requires the protected owner and the exact catalogue binding');
     const input = JSON.parse(env.CATALOGUE_PUBLISHER_STAGED_RELEASE);
+    if (input.restrictedSource === true) {
+      const { restrictedStageWindow, stageRestrictedSource } = await import('./stage-full-catalogue.mjs');
+      const scope = restrictedStageWindow(input, env);
+      assert.ok(operator && !automatic && writeToken && readBudget.allowance === 325_000);
+      const observer = createScopedRenewalCloudflare({ accountId, workerName, visibilityDatabaseId,
+        workerReadToken: readToken, ledgerReadToken: readToken, readBudget });
+      const queued = await control.prepare('SELECT candidate_sha256,body,signature FROM hosted_publication_candidate WHERE slot=1', 4).bind().first();
+      let plan;
+      const checked = await readRenewalState(queued, observer, control, config,
+        { ...env, CATALOGUE_PUBLISHER_STAGED_RELEASE: JSON.stringify(scope) }, catalogue, value => { plan = value; });
+      assert.ok(plan && checked.replacement?.stage === scope.stage && checked.replacement.plan === scope.plan);
+      restrictedStageWindow(input, env);
+      phase = 'isolated restricted source staging';
+      let sample;
+      const hold = createPublicationWriteBudget(control, async () => {
+        if (!sample || Date.now() - Date.parse(sample.observedAt) >= 45_000) sample = await quota();
+        return sample;
+      }, { protectedWrites: 25_000 });
+      return stageRestrictedSource({ db: catalogue, plan, hold, approval: input,
+        deadline: Math.min(deadline, input.until - 60_000), remaining: () => readBudget.remaining() });
+    }
     const fields = mode === 'verify-serving-plan' ? ['plan', 'stage'] : ['limit', 'plan', 'stage'];
     if (sealOnly) assertSealRecovery(env, input, Date.now());
     if (automatic) fields.push('until');
@@ -1415,14 +1436,14 @@ try {
   process.exitCode = 1;
 }
 
-async function readRenewalState(queued,cloud,control,config,env,catalogue){
+async function readRenewalState(queued,cloud,control,config,env,catalogue,onVerifiedStage){
     if (!queued) return { outcome: 'renewal-queue-empty' };
     const key = Buffer.from(env.CATALOGUE_PUBLISHER_SIGNING_KEY ?? '', 'base64');
     let envelope;
     try { envelope = openHostedPublication(queued, key); } finally { key.fill(0); }
     assert.equal(envelope.candidate.source?.projectRef, config.sourceProjectRef);
     const { observeRenewal } = await import('./observe-renewal.mjs');
-    // Only the explicit read-only owner dispatch gets a source connection.
+    // Only explicit owner verification and restricted source staging open the read connection.
     // Never reopen an expired activation slot or touch the hourly read budget.
     if(catalogue && envelope.candidate.servingRollback){
       const {candidate}=envelope;
@@ -1460,6 +1481,10 @@ async function readRenewalState(queued,cloud,control,config,env,catalogue){
           reconcile:before=>verifyServingSourceReconciliation(control,candidate,before)
         });
         assert.deepEqual(end,inspection,'Source changed during replacement verification');
+        if (onVerifiedStage) {
+          assert.deepEqual(await observeRenewal(envelope,cloud,control,config), observed, "Publication drifted during derivation");
+          onVerifiedStage(derived.restricted.stage);
+        }
         return {...observed,inspection,replacement:{...input,counts:derived.plan.counts,
           identical:derived.identical,batches:derived.plan.batches.length,
           excluded:derived.restricted.lineage.excluded.length}};
