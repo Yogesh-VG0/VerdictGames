@@ -72,6 +72,15 @@ export async function verifyPrivateStagedBindings(config,incumbent,token,send=fe
   return {privateOnly:true,stagedGateway:true,services:roles.length};
 }
 
+// During a fenced transition both hostnames still belong to the incumbent.
+// Inspect the non-serving version and its private services without issuing a
+// routing proof for it. Live verification remains mandatory after promotion.
+export async function inspectStagedGateway(config,incumbent,token,send=fetch){
+  requireIsolatedGatewayVersions([incumbent,config]);
+  requireMatch(config.cloudflareRouting.signedOrigin!==incumbent.cloudflareRouting.signedOrigin);
+  await inspectBindings(config,token,null,send,true,incumbent.cloudflareRouting.workers.GATEWAY.version);
+}
+
 async function inspectPublicRoute(config,token,release,send=fetch){
   const routingVersion=await inspectBindings(config,token,release,send,true);
   const response=await send('https://verdict.games/',{method:'HEAD',redirect:'manual',cache:'no-store',signal:AbortSignal.timeout(6000)});
@@ -105,7 +114,7 @@ export async function verifyHeldWithdrawalIngress(config,token,release,build,sen
 }
 
 async function inspectBindings(config,token,release,send,publicTraffic,incumbentGateway){
-  requireMatch(incumbentGateway===undefined||(!publicTraffic&&!release&&valid(version,incumbentGateway)));
+  requireMatch(incumbentGateway===undefined||(!release&&valid(version,incumbentGateway)));
   const routingVersion=cloudflareRouteIdentity(config);
   requireMatch(valid(/^[A-Za-z0-9_-]{20,}$/,token)&&(!release||release.routingVersion===routingVersion));
   const {zoneId,pin,workers}=config.cloudflareRouting;
