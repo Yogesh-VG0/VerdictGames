@@ -7,12 +7,16 @@ const document=/^\/(?:game|developers)\/[a-z0-9_-]+\/?$/i;
 const asset=/^\/(?:catalogue-runtime\/)?_next\/static\/[a-zA-Z0-9_./\[\]-]+\.(?:css|js|woff2?|ttf)$/;
 const brand=new Set(['/VERDICT_LOGO_main.png','/apple-icon.png','/favicon.ico','/icon.png','/icon-192.png',
   '/icon-32.png','/icon-512.png','/icon-maskable-512.png','/manifest.json','/og-default.png']);
-export function signedOrigin({generation,expires,origin,runtime},app,clock=Date.now){
+export function signedOrigin({generation,expires,origin,runtime,gameApi=[]},app,clock=Date.now){
   if(!/^[a-f0-9]{64}$/.test(generation)||!Number.isSafeInteger(expires)||
     !/^https:\/\/verdictgames-offline-scoped-preview\.[a-z0-9-]+\.workers\.dev$/.test(origin)||
     !Array.isArray(runtime)||!runtime.length||runtime.some(p=>(!asset.test(p)&&!brand.has(p))||p.includes('..')||p.includes('//')))
     throw Error('Invalid signed origin manifest');
   const assets=new Set(runtime);
+  const panels=new Set(gameApi);
+  if(!Array.isArray(gameApi)||panels.size!==gameApi.length||gameApi.length>20_000||
+    gameApi.some(k=>typeof k!=='string'||!/^\/api\/games\/[a-z0-9-]{1,100}\/(related|system-requirements)$/.test(k)))
+    throw Error('Invalid signed panel inventory');
   return {async fetch(request,env,ctx){
     const url=new URL(request.url);
     if(url.origin!==host)return denied(404);
@@ -28,7 +32,15 @@ export function signedOrigin({generation,expires,origin,runtime},app,clock=Date.
       path=resource='/VERDICT_LOGO_main.png';
     }
     const file=assets.has(path),map=path==='/sitemap.xml'||path==='/sitemap-catalogue.xml';
-    if(!file&&!map&&!document.test(path)){
+    const panel=panels.has(path);
+    if(panel){
+      resource=path;
+      if(path.endsWith('/related')){
+        const requested=Number(url.searchParams.get('limit')??'4');
+        resource+='?limit='+(Number.isFinite(requested)?Math.max(1,Math.min(12,Math.trunc(requested))):4);
+      }
+    }
+    if(!file&&!map&&!panel&&!document.test(path)){
       if(/^\/(?:game|developers|catalogue-runtime|game-api-assets)(?:\/|$)/i.test(path))return denied(404);
       return app.fetch(request,env,ctx);
     }
@@ -45,13 +57,13 @@ export function signedOrigin({generation,expires,origin,runtime},app,clock=Date.
         /(?:^|,)\s*no-store\s*(?:,|$)/i.test(r.headers.get('cache-control')??''))return r;
       await r.body?.cancel();
       const location=r.headers.get('location');
-      if(fresh()&&[307,308].includes(r.status)&&!file&&!map&&location&&document.test(location)&&
+      if(fresh()&&[307,308].includes(r.status)&&!file&&!map&&!panel&&location&&document.test(location)&&
         location!==url.pathname&&!r.headers.has('set-cookie')&&r.headers.get('cache-control')==='no-store')
         return new Response(null,{status:r.status,headers:{Location:location+url.search,'Cache-Control':'private, no-store'}});
       return denied(r.status===404?404:503);
     };
     try{
-      if(!file&&!map&&(url.searchParams.has('_rsc')||
+      if(!file&&!map&&!panel&&(url.searchParams.has('_rsc')||
         ['cookie','authorization','proxy-authorization','rsc','next-router-state-tree','next-action'].some(k=>request.headers.has(k)))){
         const before=await read('HEAD');
         if(before.status!==200)return before;

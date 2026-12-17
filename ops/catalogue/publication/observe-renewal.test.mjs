@@ -18,7 +18,7 @@ function fixture({ claim = null, live = 'a', pending = 0, changed = false, lates
 test('expired unclaimed generation never produces an activation or an inferred binding pin', async () => {
   assert.deepEqual(await fixture(), { outcome: 'renewal-state-observed', kind: 'generation',
     queueExpired: true, journal: 'unclaimed', deployed: 'predecessor', latestIsLive: false,
-    pinnedBindingsVerified: false, certificateMatches: true, pendingVisibility: false, expired: false,
+    frozenLiveSource: false, pinnedBindingsVerified: false, certificateMatches: true, pendingVisibility: false, expired: false,
     expiresAt: 12_000_000, leadStarts: 3_000_000, prepareBefore: 11_100_000 });
 });
 
@@ -41,6 +41,8 @@ test('warns under a hold and after a missed window without authorizing a retry',
   assert.match(renewalWarning(state,env,101),/Never replay/);
   assert.match(renewalWarning(state,env,state.prepareBefore),/fresh issuance/);
   const accepted={...state,deployed:'successor',journal:'accepted',latestIsLive:true};
+  assert.match(renewalWarning(accepted,env,101),/frozen source/);
+  accepted.frozenLiveSource=true;
   assert.equal(renewalWarning(accepted,env,101),null);
   assert.match(renewalWarning(accepted,{...env,CATALOGUE_SCOPED_PUBLICATION_HOLD:'true'},101),/gated/);
   assert.match(renewalWarning(accepted,env,state.leadStarts),/window open/);

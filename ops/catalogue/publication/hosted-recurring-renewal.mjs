@@ -27,11 +27,21 @@ export function nextRenewalWindow(candidate, now = Date.now()) {
 }
 
 export function renewalOnlyAction(candidate, id, receipt, now = Date.now()) {
-  if (candidate.kind === 'renewal') {
-    return now >= candidate.from && now < candidate.until ? 'activate' : null;
-  }
-  return receipt?.target === candidate.successor.workerVersion && receipt.candidate_sha256 === id &&
+  // Expired authority can never activate. A durable acceptance of that
+  // exact renewal can separately support the NEXT certificate's preparation.
+  if (candidate.kind === 'renewal' && now < candidate.until) return now >= candidate.from ? 'activate' : null;
+  return receipt && receipt.target === candidate.successor.workerVersion && receipt.candidate_sha256 === id &&
     receipt.accepted_utc && nextRenewalWindow(candidate, now) ? 'prepare' : null;
+}
+
+export async function renewalFallbackAction(candidate, id, control, now = Date.now()) {
+  if (candidate.kind === 'renewal') {
+    if (now < candidate.until) return renewalOnlyAction(candidate, id, null, now);
+    if (!nextRenewalWindow(candidate, now)) return null;
+  }
+  const receipt = await control.prepare(`SELECT target,candidate_sha256,accepted_utc
+    FROM hosted_publication_transition WHERE predecessor=?`, 8).bind(candidate.active.workerVersion).first();
+  return renewalOnlyAction(candidate, id, receipt, now);
 }
 
 export function extendScopedWorkerExpiry(source, previous, expiresAt) {

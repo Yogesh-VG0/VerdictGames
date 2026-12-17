@@ -424,7 +424,7 @@ export async function getSteamAchievements(
     getSteamGlobalAchievements(appId),
   ]);
 
-  if (!schema) return [];
+  if (!schema) throw new Error("Steam achievement schema unavailable");
 
   return schema
     .filter((a) => a.hidden === 0) // exclude hidden achievements
