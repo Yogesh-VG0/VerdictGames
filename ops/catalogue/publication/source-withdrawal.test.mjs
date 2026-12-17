@@ -110,7 +110,8 @@ test('frozen source admits only the exact reviewed Steam command and an intact s
   await assert.rejects(automation.reserveAutomation(command), /blocks automation/);
 });
 
-for (const scoped of [false, true]) test(`${scoped ? 'scoped' : 'ordinary'} withdrawal persists a deny after a lost commit response`, async () => {
+for (const mode of ['ordinary', 'scoped', 'software']) test(`${mode} withdrawal persists a deny after a lost commit response`, async () => {
+  const software = mode === 'software', scoped = mode !== 'ordinary';
   using sql = new DatabaseSync(':memory:');
   const install = file => sql.exec(readFileSync(new URL(`../database/${file}`, import.meta.url), 'utf8'));
   install('withdrawal-ledger.sql');
@@ -140,7 +141,10 @@ for (const scoped of [false, true]) test(`${scoped ? 'scoped' : 'ordinary'} with
     async claim(intent, outcome, write) {
       claims++;
       const result = await write(async (parts, ...values) => {
-        if (scoped) {
+        if (software) {
+          assert.match(parts.join('?'), /^SELECT \* FROM catalogue_mutation\.withdraw_reviewed_software/);
+          assert.deepEqual(values, [intent.id, game.id, game.slug, 1234]);
+        } else if (scoped) {
           assert.match(parts.join('?'), /^SELECT \* FROM catalogue_mutation\.apply_scoped_withdrawal/);
           assert.deepEqual(values, [intent.id, game.id, game.slug]);
           game.isAdult = true;
@@ -158,12 +162,17 @@ for (const scoped of [false, true]) test(`${scoped ? 'scoped' : 'ordinary'} with
   };
   const coordinator = createGuardedSourceMutations({ db, source, authorize: context => context.actorId });
   const operator = createGameMutationAdapter(coordinator);
-  const mutation = { id: id(2), action: 'update', rows: [{ gameId: game.id, expectedSlug: game.slug, isAdult: true }] };
+  const mutation = software ? { id: id(2), action: 'withdraw-software',
+    rows: [{ gameId: game.id, expectedSlug: game.slug, appId: 1234 }] } :
+    { id: id(2), action: 'update', rows: [{ gameId: game.id, expectedSlug: game.slug, isAdult: true }] };
   const actor = { actorId: id(3) };
   const ledger = createWithdrawalLedger(db);
   await ledger.activate(generation, generation, 0);
   const mutate = command => operator.mutate(command, actor, false, scoped);
-  if (scoped) {
+  if (software) {
+    await assert.rejects(operator.mutate(mutation, actor), /protected freeze/);
+    await assert.rejects(mutate({ ...mutation, rows: [{ ...mutation.rows[0], isAdult: true }] }), /software identity/);
+  } else if (scoped) {
     await assert.rejects(mutate({ ...mutation, rows: [{ ...mutation.rows[0], slug: 'changed' }] }), /only accepts exact/);
   }
   await assert.rejects(mutate(mutation), /withdrawal ledger is unavailable/);
@@ -173,14 +182,20 @@ for (const scoped of [false, true]) test(`${scoped ? 'scoped' : 'ordinary'} with
   install('source-mutation-visibility.sql');
   assert.deepEqual(await coordinator.verifyWithdrawalReadiness(), { epoch: 0, generation });
   await assert.rejects(mutate(mutation), /response lost/);
-  assert.equal(game.isAdult, true);
+  assert.equal(game.isAdult, !software);
   assert.equal((await ledger.publicationState()).epoch, 1);
   await assert.rejects(mutate({ ...mutation, id: id(4) }), /UNIQUE constraint failed/);
   assert.equal(claims, 1);
   assert.equal((await ledger.publicationState()).epoch, 1);
   await assert.rejects(coordinator.verifyWithdrawalReadiness(), /No settled active visibility certificate/);
   await assert.rejects(ledger.activate('b'.repeat(64), 'b'.repeat(64), 1), /Unresolved source mutation/);
-  await coordinator.reconcile(mutation.id);
+  if (software) {
+    await assert.rejects(operator.reconcileSoftware(mutation, { actorId: id(7) }), /reservation conflicts/);
+    await assert.rejects(operator.reconcileSoftware({ ...mutation, rows: [{ ...mutation.rows[0], appId: 789 }] }, actor),
+      /reservation conflicts/);
+    assert.equal((await operator.reconcileSoftware(mutation, actor)).id, mutation.id);
+    assert.equal(claims, 1);
+  } else await coordinator.reconcile(mutation.id);
   assert.deepEqual(await ledger.publicationState(), { epoch: 2, pending: 0, denied: [game.id] });
   assert.equal(await ledger.readDeletedGame(game.id), undefined);
   await ledger.activate('b'.repeat(64), 'b'.repeat(64), 2, generation);
@@ -207,4 +222,36 @@ test('readiness requires the existing service proof and a verified administrator
   assert.equal((await request(actorId, 'b'.repeat(64))).status, 404);
   assert.equal((await request(id(2))).status, 403);
   assert.deepEqual(await (await request(actorId)).json(), { success: true, epoch: 4, generation });
+});
+
+test('software withdrawal requires exact frozen admin scope and a current bounded window', async () => {
+  const row = { gameId: id(1), expectedSlug: 'tool', appId: 1234 };
+  const command = { id: id(2), rows: [row], action: 'withdraw-software' };
+  const context = { actorId: id(3) };
+  const approval = { kind: 'reviewed-software-v1', id: command.id, actorId: context.actorId,
+    gameId: row.gameId, slug: row.expectedSlug, appId: row.appId,
+    from: new Date(1000).toISOString(), until: new Date(2000).toISOString() };
+  let writes = 0, ready = false;
+  const run = (a, frozen = true, now = 1500) => restrictSourceMutationControls({
+    reconcileSoftware: async () => null,
+    mutate: async (_command, _context, _existing, scoped) => { assert.equal(scoped, true); writes++; }
+  }, {}, { hasScopedPublicationUpdateFreeze: async () => frozen, hasScopedWithdrawalControls: async () => true,
+    reviewedSoftwareReady: async (key, actor, target) => {
+      assert.equal(key, command.id);
+      assert.equal(actor, context.actorId);
+      assert.deepEqual(target, row);
+      return ready;
+    }, verifyScopedWithdrawalTargets: async () => true }, undefined, () => now, a).games.mutate(command, context);
+  for (const patch of [{ actorId: id(8) }, { slug: 'other' }, { appId: 88 }, { gameId: id(5) },
+    { id: id(9) }, { until: new Date(4000000).toISOString() }]) {
+    await assert.rejects(run({ ...approval, ...patch }), /approval/);
+  }
+  await assert.rejects(run(undefined), /approval/);
+  await assert.rejects(run(approval, false), /approval/);
+  await assert.rejects(run(approval, true, 2000), /approval/);
+  await assert.rejects(run(approval), /source controls changed/);
+  assert.equal(writes, 0);
+  ready = true;
+  await run(approval);
+  assert.equal(writes, 1);
 });
