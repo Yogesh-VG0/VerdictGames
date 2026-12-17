@@ -36,7 +36,8 @@ import { connectDb, closeDb } from './lib/db-connect.mjs';
 import { rotateMetadata } from './lib/metadata-rotation.mjs';
 import { reEnrichBatch, queryIgdbDirect } from './lib/ingest-pipeline.mjs';
 
-const LIMIT = process.argv.includes("--limit")
+import { admittedRotation } from './lib/maintenance-provider-budget.mjs';
+const LIMIT = admittedRotation ? admittedRotation.games : process.argv.includes("--limit")
   ? parseInt(process.argv[process.argv.indexOf("--limit") + 1])
   : 20;
 

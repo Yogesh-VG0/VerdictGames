@@ -68,3 +68,19 @@ test('only exact logo sizes use the pinned image, never a remote transformation 
     assert.equal(await (await get(other)).text(),'private');
   assert.deepEqual(calls,['GET','app','app','app']);
 });
+
+test('prepared panels strip credentials, clamp limits and refuse missing or expired assets',async()=>{
+  const api='/api/games/title/related';
+  const signed=signedOrigin({generation,origin,expires:20,runtime,gameApi:[api]},
+    {fetch(){assert.fail('must not bypass a signed panel')}},()=>1);
+  const request=new Request('https://www.verdict.games'+api+'?limit=77&private=1',{headers:{Cookie:'session=private'}});
+  for(const status of [200,404,503]){
+    const result=await signed.fetch(request,{PUBLIC_CATALOGUE_GENERATION:generation,SIGNED_CATALOGUE:{fetch(r){
+      assert.equal(r.url,origin+api+'?limit=12');
+      assert.equal(r.headers.has('cookie'),false);
+      return new Response(null,{status,headers:{'cache-control':'no-store','x-verdict-generation':generation}});
+    }}});
+    assert.equal(result.status,status);
+  }
+  assert.throws(()=>signedOrigin({generation,origin,expires:20,runtime,gameApi:['/api/games/title/reviews']},{}));
+});

@@ -6,7 +6,7 @@
  */
 
 import { NextRequest } from "next/server";
-import { jsonOk, jsonNotFound, jsonError } from "@/lib/api/response";
+import { jsonOk, jsonNotFound, jsonUnavailable } from "@/lib/api/response";
 import { getSteamAchievements } from "@/lib/external/steam";
 import { hasPublicSupabaseEnv } from "@/lib/supabase/public";
 import { loadPublicSteamGame } from "@/lib/services/public-steam-game";
@@ -19,7 +19,7 @@ export async function GET(
 
   try {
     if (!hasPublicSupabaseEnv()) {
-      return jsonOk({ achievements: [], total: 0 });
+      return jsonUnavailable("Game data temporarily unavailable.");
     }
 
     const game = await loadPublicSteamGame(slug);
@@ -32,7 +32,8 @@ export async function GET(
 
     // Parse limit from query
     const { searchParams } = new URL(request.url);
-    const limit = Math.min(parseInt(searchParams.get("limit") ?? "20"), 100);
+    const count = Number(searchParams.get("limit") ?? 20);
+    const limit = Number.isSafeInteger(count) ? Math.max(1, Math.min(count, 100)) : 20;
 
     return jsonOk({
       title: game.title,
@@ -46,8 +47,7 @@ export async function GET(
         globalUnlockPercent: a.percent,
       })),
     });
-  } catch (err) {
-    console.error(`[API] /games/${slug}/achievements error:`, err);
-    return jsonError("Failed to fetch achievements.");
+  } catch {
+    return jsonUnavailable("Achievements temporarily unavailable.");
   }
 }

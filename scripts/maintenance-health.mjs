@@ -48,6 +48,7 @@ try {
   console.log(JSON.stringify({fullEnrichment:coverage,publicationHeld:held}));
   summary.push('', '### Full enrichment across the catalogue',
     '', `${coverage.fresh}/${coverage.total} current within 45 days. ${coverage.backlog} overdue or unknown, ${coverage.unknown} missing or future dated, ${coverage.ancient} older than 90 days.`,
+    '', `Compact only job observations: ${coverage.compact_week} games in seven days, ${coverage.compact_fresh} in 45 days. Core coverage from either pass: ${coverage.core_fresh}/${coverage.total} distinct games in 45 days. Compact passes never advance full coverage.`,
     '', `Oldest known age ${coverage.oldest_hours ?? 'unavailable'} hours. Distinct rows in seven days ${coverage.week}. Minimum steady pace ${coverage.distinct_week_floor} per week before priority repeats.`);
   if (coverage.below_pace) {
     console.warn('::warning title=Full enrichment below required pace::Review provider capacity and rotation. Publication hold active = '+held);

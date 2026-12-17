@@ -1,0 +1,74 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {collectRotationEvidence,rotationBudget} from './rotation-budget.mjs';
+
+const env={CATALOGUE_BUDGET_JOB:'re-enrich',CATALOGUE_ROTATION_CAPACITY:'v1',CATALOGUE_ROTATION_CLAIMED:'true',
+  CATALOGUE_SOURCE_MUTATION_GUARD:'1',CATALOGUE_FOLLOWUP_CRON_ENABLED:'true',CATALOGUE_SCOPED_PUBLICATION_HOLD:'false',
+  CATALOGUE_PUBLISHER_ENABLED:'true',AUTOMATIC_SLOT:'2026-12-17T06:47:00.000Z'};
+
+test('only fresh claimed automatic enrichment slots with explicit headroom and no hold expand',()=>{
+  const now=Date.parse(env.AUTOMATIC_SLOT);
+  for(const key of Object.keys(env))assert.equal(rotationBudget({...env,[key]:''},now),null,key);
+  assert.equal(rotationBudget({...env,CATALOGUE_SCOPED_PUBLICATION_HOLD:'true'},now),null);
+  assert.equal(rotationBudget(env,now+31*60000),null);
+  for(const hour of ['06','13','04']){
+    const slot=env.AUTOMATIC_SLOT.replace('T06','T'+hour);
+    const plan=rotationBudget({...env,AUTOMATIC_SLOT:slot},Date.parse(slot));
+    if(hour==='04'){assert.equal(plan,null);continue;}
+    // Model four priority repeats, 20% rotation failures and two
+    // unresolved identities per slot. This is not a hosted success count.
+    const slots=plan.games-4;
+    assert.ok(2*Math.floor(slots*0.8)>=Math.ceil(8360/45));
+    assert.ok(4*3+2*4+(slots-2)+2<=plan.rawg);
+    assert.equal(plan.rawg*2*31,8680);
+  }
+});
+
+test('IGDB rotation joins by requested identity with bounded batches and no guessed responses',async()=>{
+  const games=Array.from({length:124},(_,i)=>({igdb_id:i+1}));
+  const calls=[];
+  const evidence=await collectRotationEvidence([...games,games[0],{}, {igdb_id:null}],async ids=>{
+    calls.push(ids.length);
+    return ids.filter(id=>id!==8).reverse().map(id=>({id,name:'Title '+id}));
+  });
+  assert.deepEqual(calls,[25,25,25,25,24]);
+  assert.equal(evidence.size,123);
+  assert.equal(evidence.has(8),false);
+  assert.equal(evidence.get(26).name,'Title 26');
+  const row={id:1,name:'Original'};
+  for(const bad of [null,[{...row,id:500}],[row,row],[null],[{id:1}]]){
+    await assert.rejects(collectRotationEvidence(games,async()=>bad),/Invalid IGDB/);
+  }
+});
+
+import {finishRefresh,preserveCompactFields} from './rotation-budget.mjs';
+
+test('compact writes cannot replace full timestamps or supplemental sources and URLs',()=>{
+  const patch={score:90,screenshots:['weak'],last_enriched_at:'now',enrichment_sources:['rawg'],
+    play_store_url:null,steam_url:'',wikipedia_excerpt:'partial',trailer_url:null};
+  preserveCompactFields(patch);
+  assert.deepEqual(patch,{score:90});
+});
+
+test('lost lease never advances a cursor or clears a replacement owner',async()=>{
+  let owned=false;
+  const writes=[];
+  const sql={begin:fn=>fn(async (parts,...args)=>{
+    if(parts[0].includes('public.games')){
+      assert.match(parts.join('?'),/is_refreshing IS TRUE AND refresh_started_at=\?::timestamptz/);
+      assert.deepEqual(args,['id','lease']);
+      return owned?[{id:'id'}]:[];
+    }
+    writes.push('compact');
+    return [{game_id:'id'}];
+  })};
+  const finish=(success,compact)=>finishRefresh(sql,'id','lease',success,42,compact,
+    async(_,job,id,ok,days)=>writes.push([job,id,ok,days]));
+  await assert.rejects(finish(true,true),/lease changed/);
+  assert.deepEqual(writes,[]);
+  owned=true;
+  await finish(false,true);
+  await finish(true,false);
+  await finish(true,true);
+  assert.deepEqual(writes,[['re-enrich','id',false,42],['re-enrich','id',true,42],['re-enrich','id',true,42],'compact']);
+});

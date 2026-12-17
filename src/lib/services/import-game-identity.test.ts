@@ -87,6 +87,6 @@ it("reserves rotation capacity and reports selected ages without fetching locked
   const batch = await reEnrichBatch(sql as never,{limit:2});
   expect(sql.mock.calls[0].at(-1)).toBe(1);
   expect(sql.mock.calls[1].at(-1)).toBe(1);
-  expect(batch.coverage).toEqual({priority:1, rotating:1, locked:2, missing:1, oldestHours:72, deferred:0, exceptions:0});
+  expect(batch.coverage).toEqual({compactSuccess:0, supplementalSuccess:0, batchedIgdb:0, priority:1, rotating:1, locked:2, missing:1, oldestHours:72, deferred:0, exceptions:0});
   expect(batch.refreshed).toBe(0);
 });

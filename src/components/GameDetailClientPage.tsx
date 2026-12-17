@@ -370,11 +370,12 @@ export default function GameDetailClientPage({
               <div className="shrink-0 text-right">
                 <p className={cn(
                   "text-xs font-bold tabular-nums",
+                  ach.globalUnlockPercent === null ? "text-tertiary" :
                   ach.globalUnlockPercent >= 50 ? "text-score-great" :
                   ach.globalUnlockPercent >= 20 ? "text-score-good" :
                   ach.globalUnlockPercent >= 5 ? "text-score-mixed" : "text-score-bad"
                 )}>
-                  {ach.globalUnlockPercent}%
+                  {ach.globalUnlockPercent === null ? "Unknown" : `${ach.globalUnlockPercent}%`}
                 </p>
                 <p className="text-[9px] text-tertiary">unlocked</p>
               </div>

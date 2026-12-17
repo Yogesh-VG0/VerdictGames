@@ -10,7 +10,7 @@ import { renewalWarning } from './observe-renewal.mjs';
 import { matchesPublicationPredecessor, openHostedPublication, publicationSignature, runHostedPublication,
   verifyPublicationDeployment, verifyPublicationSourceSettlement } from "./hosted-publication.mjs";
 import { publicationEventsAvailable, unrecoveredPublicationClaim } from "./publication-transition-journal.mjs";
-import { createRenewalStager, nextRenewalWindow, prepareRecurringRenewal, renewalOnlyAction } from "./hosted-recurring-renewal.mjs";
+import { createRenewalStager, nextRenewalWindow, prepareRecurringRenewal, renewalFallbackAction } from "./hosted-recurring-renewal.mjs";
 import { enqueueHostedPublication } from "./prepare-hosted-publication.mjs";
 import { createPublicationWriteBudget, servingWriteHeadroom } from "./publication-write-budget.mjs";
 import { migrationDigest } from "./reconcile-current-data.mjs";
@@ -715,9 +715,7 @@ async function run(env, allowPreparation = true, readBudget, admissionSample) {
   assert.equal(candidate.source?.projectRef, config.sourceProjectRef, "Candidate belongs to a different source project");
   if (mode === "apply" && Date.now() < candidate.from) return { outcome: "outside-window" };
   if (renewalOnly) {
-    const accepted = kind === 'renewal' ? null : await control.prepare(`SELECT target,candidate_sha256,accepted_utc
-      FROM hosted_publication_transition WHERE predecessor=?`).bind(active.workerVersion).first();
-    const action = renewalOnlyAction(candidate, id, accepted);
+    const action = await renewalFallbackAction(candidate, id, control);
     if (!action || action === 'prepare' && (!allowPreparation || await cloud.readDeployment() !== successor.workerVersion)) {
       return { outcome: 'renewal-only-outside-window-or-awaits-accepted-release' };
     }

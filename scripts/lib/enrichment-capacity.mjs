@@ -9,8 +9,15 @@ export async function measureEnrichment(tx) {
       count(*) FILTER (WHERE last_enriched_at BETWEEN now()-interval '45 days' AND now())::int AS fresh,
       count(*) FILTER (WHERE last_enriched_at IS NULL OR last_enriched_at>now())::int AS unknown,
       count(*) FILTER (WHERE last_enriched_at < now()-interval '90 days')::int AS ancient,
-      floor(extract(epoch FROM (now()-min(last_enriched_at) FILTER (WHERE last_enriched_at<=now())))/3600)::int AS oldest_hours
-    FROM public.games`;
+      floor(extract(epoch FROM (now()-min(last_enriched_at) FILTER (WHERE last_enriched_at<=now())))/3600)::int AS oldest_hours,
+      count(*) FILTER (WHERE compact BETWEEN now()-interval '7 days' AND now())::int AS compact_week,
+      count(*) FILTER (WHERE compact BETWEEN now()-interval '45 days' AND now())::int AS compact_fresh,
+      count(*) FILTER (WHERE compact BETWEEN now()-interval '45 days' AND now()
+        OR last_enriched_at BETWEEN now()-interval '45 days' AND now())::int AS core_fresh
+    FROM (
+      SELECT g.last_enriched_at, (to_jsonb(s)->>'compact_at')::timestamptz AS compact
+      FROM public.games g LEFT JOIN public.maintenance_item_due_state s ON s.game_id=g.id AND s.job='re-enrich'
+    ) observed`;
   return enrichmentReport(row);
 }
 

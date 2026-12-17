@@ -15,6 +15,8 @@ import { steamListingIds, steamOffer } from "../../src/lib/external/steam-listin
 import { recordMaintenanceAttempt } from './maintenance-due.mjs';
 import { observedSteamPlayers } from './steam-player-batch.mjs';
 import { withVerifiedEditorialModes } from '../../src/lib/utils/editorial-eligibility.mjs';
+import { admittedRotation, hasOptionalMaintenanceFetchCapacity } from './maintenance-provider-budget.mjs';
+import { collectRotationEvidence, finishRefresh, preserveCompactFields } from './rotation-budget.mjs';
 import { admitsFullRefresh, interleaveRefresh } from './enrichment-capacity.mjs';
 import { DEFAULT_ATTEMPTS, rawgFetchJson } from "./rawg-client.mjs";
 import { isInfrastructureDbError } from "./scheduler-logger.mjs";
@@ -232,6 +234,7 @@ function pickTrailer(vids, name) {
 }
 const IGDB_WEB = { OFFICIAL: 1, WIKIPEDIA: 3, REDDIT: 14 };
 
+const igdbDetailFields = 'name,slug,summary,storyline,aggregated_rating,aggregated_rating_count,rating,rating_count,total_rating,total_rating_count,first_release_date,game_status.status,release_dates.date,release_dates.date_format.format,release_dates.status.name,url,cover.image_id,screenshots.image_id,screenshots.width,screenshots.height,artworks.image_id,artworks.width,artworks.height,artworks.alpha_channel,artworks.animated,artworks.image_type.name,genres.name,themes.name,platforms.name,platforms.abbreviation,involved_companies.company.name,involved_companies.developer,involved_companies.publisher,videos.video_id,videos.name,websites.url,websites.category,similar_games.name,similar_games.slug,similar_games.cover.image_id,game_modes.name,player_perspectives.name';
 async function findIgdb(title, year) {
   const q = `search "${esc(title)}"; fields name,slug,summary,storyline,aggregated_rating,rating,total_rating,first_release_date,url,cover.image_id,screenshots.image_id,screenshots.width,screenshots.height,artworks.image_id,artworks.width,artworks.height,artworks.alpha_channel,artworks.animated,artworks.image_type.name,genres.name,platforms.name,videos.video_id,videos.name,websites.url,websites.category; where game_type = 0; limit 10;`;
   const res = await igdbQ("games", q); if (!res?.length) return null;
@@ -243,7 +246,7 @@ async function findIgdb(title, year) {
     if (g.cover?.image_id) s += 10; if (g.screenshots?.length) s += 5;
     if (s > bs) { bs = s; bm = g; } }
   // Follow-up full query for properly expanded nested fields
-  const full = await igdbQ("games", `where id = ${bm.id}; fields name,slug,summary,storyline,aggregated_rating,aggregated_rating_count,rating,rating_count,total_rating,total_rating_count,first_release_date,game_status.status,release_dates.date,release_dates.date_format.format,release_dates.status.name,url,cover.image_id,screenshots.image_id,screenshots.width,screenshots.height,artworks.image_id,artworks.width,artworks.height,artworks.alpha_channel,artworks.animated,artworks.image_type.name,genres.name,themes.name,platforms.name,platforms.abbreviation,involved_companies.company.name,involved_companies.developer,involved_companies.publisher,videos.video_id,videos.name,websites.url,websites.category,similar_games.name,similar_games.slug,similar_games.cover.image_id,game_modes.name,player_perspectives.name; limit 1;`);
+  const full = await igdbQ("games", `where id = ${bm.id}; fields ${igdbDetailFields}; limit 1;`);
   return full?.[0] ?? bm;
 }
 function igdbEnrich(g) {
@@ -415,9 +418,10 @@ export async function ingestGameDirect(sql, query, options = {}) {
       SELECT 1 FROM public.game_sources WHERE source_name = 'rawg'
         AND source_game_id = ${String(best.id)} AND game_id <> ${target.id}
       UNION ALL
-      SELECT 1 FROM public.games WHERE rawg_id = ${best.id} AND id <> ${target.id}
+      SELECT 1 FROM public.games WHERE id <> ${target.id} AND
+        (rawg_id = ${best.id} OR igdb_id = ${target.igdb_id ?? null} OR steam_app_id = ${target.steam_app_id ?? null})
       LIMIT 1`;
-    if (conflict) return { success: false, message: "RAWG identity already belongs to another game" };
+    if (conflict) return { success: false, message: "Provider identity already belongs to another game" };
   }
   const matches = target ? [target] : await sql`SELECT id, slug, release_status, release_date::text, tags, steam_total_count, is_free, monetization, header_image, igdb_id, rawg_id, steam_app_id, is_featured_manual
     FROM games WHERE slug = ${slug} OR rawg_id = ${best.id} LIMIT 2`;
@@ -432,8 +436,16 @@ export async function ingestGameDirect(sql, query, options = {}) {
     { success: true, gameId: existing.id, slug: existing.slug, title: best.name, rawgId: best.id, message: "Already exists.", alreadyExisted: true };
 
   // ── 4. Fetch full details ──
+  const rotation = admittedRotation && options.rotationEvidence instanceof Map && target;
+  const mappedId = Number(target?.igdb_id);
+  // Skip supplemental RAWG requests on exact detail rotation. Preserve
+  // stored media and links. Priority and unlinked games use full lookups.
+  const compact = rotation && rawgDetail && options.rotating;
+  if (rotation && mappedId > 0 && !options.rotationEvidence.has(mappedId)) {
+    return {success:false,message:'Mapped IGDB identity unavailable'};
+  }
   const [fullGame, screenshots, storeLinks] = await Promise.all([
-    rawgDetail ?? getRawgGame(best.id), getRawgScreenshots(best.id), getRawgStoreLinks(best.id),
+    rawgDetail ?? getRawgGame(best.id), compact ? [] : getRawgScreenshots(best.id), compact ? [] : getRawgStoreLinks(best.id),
   ]);
 
   // ── 5. Enrich from multiple sources ──
@@ -471,9 +483,9 @@ export async function ingestGameDirect(sql, query, options = {}) {
     steamAppId ? getSteamReviews(steamAppId) : null,
     steamAppId ? getSteamDetails(steamAppId) : null,
     steamAppId && !existing ? getSteamPlayers(steamAppId) : null,
-    igdbConfigured() ? findIgdb(fullGame.name, releaseYear).catch(e => { console.warn("[ingest] IGDB failed:", e.message); return null; }) : null,
-    findWiki(fullGame.name).catch(() => null),
-    fetchHLTB(fullGame.name).catch(() => null),
+    rotation && mappedId > 0 ? options.rotationEvidence.get(mappedId) : igdbConfigured() ? findIgdb(fullGame.name, releaseYear).catch(e => { console.warn("[ingest] IGDB failed:", e.message); return null; }) : null,
+    rotation ? null : findWiki(fullGame.name).catch(() => null),
+    rotation ? null : fetchHLTB(fullGame.name).catch(() => null),
   ]);
   const rejection = admissionFailure(fullGame, steamAppId, steamDet);
   if (rejection) return { success: false, gameId: null, slug: null, alreadyExisted: Boolean(existing), message: rejection };
@@ -481,6 +493,13 @@ export async function ingestGameDirect(sql, query, options = {}) {
     ? null : confirmedIgdb(existing, fullGame, steamAppId, candidateIgdbData);
 
   // ── Process Steam ──
+  if (rotation && ((mappedId > 0 && igdbData?.id !== mappedId) ||
+      (steamAppId && (!steamDet || !steamRev ||
+        !(validSteamReviewCounts(steamRev.total_positive, steamRev.total_reviews) ||
+          (steamRev.total_positive===0 && steamRev.total_reviews===0)))) ||
+      !fullGame.name?.trim() || !fullGame.slug)) {
+    return {success:false,message:'Required provider evidence incomplete'};
+  }
   const sScore = steamRev && validSteamReviewCounts(steamRev.total_positive, steamRev.total_reviews)
     ? Math.round(steamRev.total_positive * 100 / steamRev.total_reviews) : null;
   if (sScore != null) sources.push("steam");
@@ -724,6 +743,7 @@ export async function ingestGameDirect(sql, query, options = {}) {
     if (cur?.cover_image && !Object.hasOwn(upd, 'cover_image')) upd.media_source = cur.media_source;
 
     preserveRefreshEvidence(upd, existing);
+    if (compact) preserveCompactFields(upd);
     const updateHeader = header && header !== existing.header_image;
     if (updateHeader || Object.keys(upd).length > 0) {
       const affected = await runCatalogueWrite(sql, "provider-ingest", async (tx, register) => {
@@ -732,6 +752,8 @@ export async function ingestGameDirect(sql, query, options = {}) {
         const revision = tx` AND rawg_id IS NOT DISTINCT FROM ${existing.rawg_id}
           AND steam_app_id IS NOT DISTINCT FROM ${existing.steam_app_id}
           AND igdb_id IS NOT DISTINCT FROM ${existing.igdb_id}
+          AND (${options.lease ?? null}::timestamptz IS NULL OR
+            (is_refreshing IS TRUE AND refresh_started_at=${options.lease ?? null}::timestamptz))
           AND updated_at = ${cur?.write_revision ?? null}::text::timestamptz`;
         const result = updateHeader
           ? await tx`UPDATE games SET ${tx(upd)}, header_image = CASE WHEN header_image IS NOT DISTINCT FROM ${existing.header_image}
@@ -760,7 +782,7 @@ export async function ingestGameDirect(sql, query, options = {}) {
 
   if (!gameId) return { success: false, gameId: null, slug, title: fullGame.name, rawgId: fullGame.id, message: "DB insert failed.", alreadyExisted: false };
 
-  return { success: true, gameId, slug, title: fullGame.name, rawgId: fullGame.id, message: existing ? `"${fullGame.name}" refreshed.` : `"${fullGame.name}" ingested.`, alreadyExisted: !!existing };
+  return { success: true, compact:!!compact, gameId, slug, title: fullGame.name, rawgId: fullGame.id, message: existing ? `"${fullGame.name}" refreshed.` : `"${fullGame.name}" ingested.`, alreadyExisted: !!existing };
 }
 
 // ══════════════════════════════════════════════════
@@ -773,14 +795,17 @@ export async function ingestGameDirect(sql, query, options = {}) {
  * @param {number} [options.limit] - max games per run (default 10, max 50)
  */
 export async function reEnrichBatch(sql, { limit = 10 } = {}) {
-  const batchLimit = Math.min(Math.max(1, limit), 50);
+  const batchLimit = Math.min(Math.max(1, limit), admittedRotation?.games ?? 50);
+  const deadline = Date.now()+35*60000;
+  // Fail before contacting providers or claiming games on an older schema.
+  if (admittedRotation) await sql`SELECT compact_at FROM public.maintenance_item_due_state LIMIT 0`;
   const lockCutoff = new Date(Date.now() - 10 * 60000).toISOString();
   const priorityLimit = Math.min(Math.max(0, batchLimit - 1), 4);
   // Reuse the priority scan. Report target breaches even when all due
   // games are locked or backing off. Timestamps alone do not qualify growth.
   const snapshot = await sql`
     WITH candidates AS MATERIALIZED (
-      SELECT g.id, g.title, g.last_enriched_at, g.players_updated_at, g.current_players,
+      SELECT g.id, g.title, g.igdb_id, g.last_enriched_at, g.players_updated_at, g.current_players,
         g.steam_app_id, g.is_refreshing, g.refresh_started_at, s.next_attempt_at, s.failures,
         ((g.release_date BETWEEN current_date - 30 AND current_date + 30 OR g.trending IS TRUE
       OR (g.steam_app_id IS NOT NULL AND g.rawg_id IS NOT NULL AND
@@ -808,7 +833,7 @@ export async function reEnrichBatch(sql, { limit = 10 } = {}) {
       FROM cohorts
     )
     SELECT picked.*, summary.catalogue FROM summary LEFT JOIN (
-      SELECT g.id, g.title, g.last_enriched_at FROM candidates g WHERE urgent
+      SELECT g.id, g.title, g.igdb_id, g.last_enriched_at FROM candidates g WHERE urgent
       AND CASE WHEN g.failures > 0 THEN g.next_attempt_at
         ELSE LEAST(g.next_attempt_at, COALESCE(g.last_enriched_at + interval '1 day', '-infinity')) END <= now()
       AND (g.is_refreshing IS DISTINCT FROM true OR g.refresh_started_at < ${lockCutoff} OR g.refresh_started_at IS NULL)
@@ -822,7 +847,7 @@ export async function reEnrichBatch(sql, { limit = 10 } = {}) {
   const slots = batchLimit - priority.length;
   const rotating = await sql`
     WITH due AS (
-      SELECT g.id,g.title,g.last_enriched_at,
+      SELECT g.id,g.title,g.igdb_id,g.last_enriched_at, (g.rawg_id IS NULL OR g.rawg_id<=0) AS unmapped,
         COALESCE(s.next_attempt_at,g.last_enriched_at,'-infinity') AS due_at,
         (m.game_id IS NULL AND g.rawg_id > 0) IS TRUE AS needs_rawg
       FROM public.games g
@@ -830,23 +855,34 @@ export async function reEnrichBatch(sql, { limit = 10 } = {}) {
       LEFT JOIN public.maintenance_item_due_state s ON s.game_id=g.id AND s.job='re-enrich'
       WHERE g.id <> ALL(${priority.map(game => game.id)}::uuid[])
         AND COALESCE(s.next_attempt_at, g.last_enriched_at + interval '45 days', '-infinity') <= now()
+        AND (NOT ${!!admittedRotation} OR g.last_enriched_at IS NULL OR g.last_enriched_at>now()
+          OR g.last_enriched_at<=now()-interval '42 days')
         AND (g.is_refreshing IS DISTINCT FROM true OR g.refresh_started_at < ${lockCutoff} OR g.refresh_started_at IS NULL)
     ), ranked AS (
-      SELECT *, row_number() OVER (PARTITION BY needs_rawg ORDER BY due_at,id) AS n FROM due
+      SELECT *, row_number() OVER (PARTITION BY needs_rawg ORDER BY due_at,id) AS n,
+        row_number() OVER (PARTITION BY unmapped ORDER BY due_at,id) AS by_mapping FROM due
     )
-    SELECT id,title,last_enriched_at FROM (SELECT id,title,last_enriched_at,due_at FROM ranked
+    SELECT id,title,igdb_id,last_enriched_at,unmapped FROM (SELECT id,title,igdb_id,last_enriched_at,unmapped,due_at FROM ranked
+    WHERE NOT ${!!admittedRotation} OR NOT unmapped OR by_mapping <= 2
     ORDER BY (needs_rawg AND n<=${Math.floor(slots/2)}) DESC, due_at,id LIMIT ${slots}) picked ORDER BY due_at,id`;
   const all = interleaveRefresh(priority, rotating);
+  const rotationEvidence = admittedRotation ? await collectRotationEvidence(all, ids =>
+    igdbQ('games', `where id = (${ids.join(',')}) & game_type = 0; fields ${igdbDetailFields}; limit ${ids.length};`)) : null;
   const log = [`Selected ${all.length} due games (${priority.length} priority, ${rotating.length} rotating)`];
 
   // Record only aggregate ages for rows already selected. Do not issue a
   // second catalogue scan or count missing observations as fresh.
-  const coverage = { priority: priority.length, rotating: rotating.length,
+  const coverage = { compactSuccess:0, supplementalSuccess:0, batchedIgdb:rotationEvidence?.size ?? 0, priority: priority.length, rotating: rotating.length,
     missing: 0, oldestHours: null, exceptions: 0, deferred: 0, locked: 0 };
   let ok = 0, fail = 0;
   let budgetDeferred=0;
   for (const game of all) {
-    if (!admitsFullRefresh(DEFAULT_ATTEMPTS)) {
+    const compact = admittedRotation && game.dueDays===45 && !game.unmapped;
+    const admitted = compact ? hasOptionalMaintenanceFetchCapacity('https://api.rawg.io',DEFAULT_ATTEMPTS)
+      : admitsFullRefresh(DEFAULT_ATTEMPTS);
+    if (!admitted || (admittedRotation &&
+      (Date.now() >= deadline || !hasOptionalMaintenanceFetchCapacity('https://store.steampowered.com',4) ||
+       !hasOptionalMaintenanceFetchCapacity('https://api.igdb.com', 30)))) {
       budgetDeferred=all.length-ok-fail-coverage.locked;
       break;
     }
@@ -866,10 +902,12 @@ export async function reEnrichBatch(sql, { limit = 10 } = {}) {
       continue;
     }
 
-    let succeeded = false;
+    let succeeded = false, compactWritten = false;
     try {
-      const r = await ingestGameDirect(sql, game.title, { forceRefresh: true, expectedGameId: game.id });
+      const r = await ingestGameDirect(sql, game.title, { forceRefresh: true, expectedGameId: game.id, lease:now, rotationEvidence, rotating:game.dueDays===45 });
       succeeded = r.success;
+      compactWritten = r.compact === true;
+      if (succeeded) coverage[r.compact ? 'compactSuccess' : 'supplementalSuccess']++;
       if (r.success) { ok++; log.push(`OK ${game.title}`); } else { coverage.deferred++; fail++; log.push(`FAIL ${game.title} — ${r.message}`); }
     } catch (e) {
       if (isInfrastructureDbError(e)) throw e;
@@ -877,14 +915,9 @@ export async function reEnrichBatch(sql, { limit = 10 } = {}) {
       log.push(`ERR ${game.title} — ${e.message}`);
     }
     finally {
-      try {
-        await sql`UPDATE games SET is_refreshing = false, refresh_started_at = NULL WHERE id = ${game.id}`;
-      } catch (error) {
-        if (isInfrastructureDbError(error)) throw error;
-      }
+      const days = admittedRotation && game.dueDays===45 ? 42 : game.dueDays;
+      await finishRefresh(sql,game.id,now,succeeded,days,compactWritten,recordMaintenanceAttempt);
     }
-
-    await recordMaintenanceAttempt(sql, "re-enrich", game.id, succeeded, game.dueDays);
     await new Promise(r => setTimeout(r, 500)); // rate limit
   }
   coverage.exceptions = fail - coverage.deferred;

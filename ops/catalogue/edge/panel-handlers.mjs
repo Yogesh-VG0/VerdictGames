@@ -1,0 +1,20 @@
+import {gamePanels} from './game-panels.mjs';
+import {signedOrigin} from './signed-origin.mjs';
+import {GET as reviews} from '../../../src/app/api/games/[slug]/reviews/route.ts';
+import {GET as steam} from '../../../src/app/api/games/[slug]/steam-reviews/route.ts';
+import {GET as editorial} from '../../../src/app/api/games/[slug]/editorial/route.ts';
+import {GET as achievements} from '../../../src/app/api/games/[slug]/achievements/route.ts';
+import {GET as news} from '../../../src/app/api/games/[slug]/news/route.ts';
+import {GET as requirements} from '../../../src/app/api/games/[slug]/system-requirements/route.ts';
+import {GET as related} from '../../../src/app/api/games/[slug]/related/route.ts';
+
+export function panelOrigin(manifest,application){
+  const signed=signedOrigin(manifest,application);
+  // Paths are compiled from the exact release's verified API asset receipt.
+  const prepared=new Set(manifest.gameApi);
+  const handlers={reviews,editorial,news,achievements,related,'steam-reviews':steam,'system-requirements':requirements};
+  return {fetch(req,env,ctx){
+    if(prepared.has(new URL(req.url).pathname))return signed.fetch(req,env,ctx);
+    return gamePanels(probe=>signed.fetch(probe,env,ctx),handlers,signed).fetch(req,env,ctx);
+  }};
+}

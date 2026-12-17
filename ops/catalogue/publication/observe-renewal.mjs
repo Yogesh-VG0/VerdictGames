@@ -30,17 +30,19 @@ export async function observeRenewal({ candidate, id }, cloud, control, config, 
     await cloud.readLatestVersion() === latest && await cloud.readDeployment() === deployed,
   'Publication changed during observation');
   const clock = now();
+  const frozenFor = value => candidate.source?.kind==='frozen-projection' && candidate.source.complete===true &&
+    [value.projectionSha256, value.sourceControlsSha256].every(d => /^[0-9a-f]{64}$/.test(d)) &&
+    candidate.source.projectionSha256===value.projectionSha256 && candidate.source.controlsSha256===value.sourceControlsSha256;
   const exact = claim?.candidate_sha256 === id && claim.target === successor.workerVersion;
   return { outcome: 'renewal-state-observed', kind, queueExpired: clock >= until,
     journal: !claim ? 'unclaimed' : !exact ? 'conflict' : claim.accepted_utc ? 'accepted' : 'claimed',
     deployed: release === active ? 'predecessor' : 'successor', latestIsLive: latest === deployed,
-    pinnedBindingsVerified: pinned, certificateMatches: matchesCertificate(after, release),
+    frozenLiveSource: frozenFor(release), pinnedBindingsVerified: pinned, certificateMatches: matchesCertificate(after, release),
     pendingVisibility: after.pending !== 0, expired: clock >= release.expiresAt,
     ...(rollback ? {rollbackBindingsVerified:true,rollbackExpiresAt:rollback.expiresAt,
       latestIsQueuedSuccessor:latest===successor.workerVersion,successorExpiresAt:successor.expiresAt,
-      sameAssets:active.assetSha256===successor.assetSha256,
-      frozenIncumbent:candidate.source?.kind==='frozen-projection'&&candidate.source.complete===true&&
-        candidate.source.projectionSha256===active.projectionSha256&&candidate.source.controlsSha256===active.sourceControlsSha256} : {}),
+      sameAssets:/^[0-9a-f]{64}$/.test(active.assetSha256)&&active.assetSha256===successor.assetSha256,
+      frozenIncumbent:frozenFor(active)} : {}),
     expiresAt: release.expiresAt, leadStarts: release.expiresAt - recurringRenewalLeadMs,
     prepareBefore: release.expiresAt - 900_000 };
 }
@@ -59,5 +61,7 @@ export function renewalWarning(state,env,now=Date.now()){
      env.CATALOGUE_AUTO_RENEWAL!=='true')return 'Automatic renewal is gated. Preserve the hold and review the exact release.';
   if(state.deployed!=='successor'||state.journal!=='accepted'||!state.latestIsLive)
     return 'Check the queued release and latest upload before renewal.';
+  if(state.frozenLiveSource!==true)
+    return 'No matching frozen source for the deployed generation. Rebuild and sign from a fresh projection.';
   return now>=state.leadStarts?'Renewal window open. Verify the next signed expiry and production readback.':null;
 }

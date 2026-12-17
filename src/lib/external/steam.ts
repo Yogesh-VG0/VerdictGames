@@ -277,7 +277,7 @@ export interface SteamAchievement {
   description?: string;
   icon: string;            // URL to unlocked icon
   icongray: string;        // URL to locked icon
-  percent: number;         // global unlock percentage
+  percent: number | null;  // unknown if Steam omits this observation
 }
 
 interface SchemaForGameResponse {
@@ -301,7 +301,7 @@ interface GlobalAchievementResponse {
   achievementpercentages: {
     achievements: {
       name: string;
-      percent: number;
+      percent: number | string;
     }[];
   };
 }
@@ -371,7 +371,7 @@ export async function getSteamAchievementSchema(
   try {
     const res = await fetch(
       `${STEAM_API_BASE}/ISteamUserStats/GetSchemaForGame/v2/?key=${STEAM_API_KEY}&appid=${appId}&l=english`,
-      { next: { revalidate: 86400 } } // cache 24h — schema rarely changes
+      { redirect: "manual", signal: AbortSignal.timeout(4500), next: { revalidate: 86400 } } // cache 24h — schema rarely changes
     );
 
     if (!res.ok) return null;
@@ -403,7 +403,13 @@ export async function getSteamGlobalAchievements(
     const data: GlobalAchievementResponse = await res.json();
     const map = new Map<string, number>();
     for (const a of data?.achievementpercentages?.achievements ?? []) {
-      map.set(a.name, Math.round(a.percent * 10) / 10);
+      // Steam returns decimal strings as well as numbers. Reject blank,
+      // malformed and out-of-range data without conflating it with zero.
+      const value = typeof a.percent === "string" && /^\d+(?:\.\d+)?$/.test(a.percent)
+        ? Number(a.percent) : a.percent;
+      if (typeof value === "number" && Number.isFinite(value) && value >= 0 && value <= 100) {
+        map.set(a.name, Math.round(value * 10) / 10);
+      }
     }
     return map;
   } catch {
@@ -424,7 +430,7 @@ export async function getSteamAchievements(
     getSteamGlobalAchievements(appId),
   ]);
 
-  if (!schema) return [];
+  if (!schema) throw new Error("Steam achievement schema unavailable");
 
   return schema
     .filter((a) => a.hidden === 0) // exclude hidden achievements
@@ -434,7 +440,7 @@ export async function getSteamAchievements(
       description: a.description,
       icon: steamAchievementIcon(a.icon, appId),
       icongray: steamAchievementIcon(a.icongray, appId),
-      percent: percentages.get(a.name) ?? 0,
+      percent: percentages.get(a.name) ?? null,
     }))
-    .sort((a, b) => b.percent - a.percent);
+    .sort((a, b) => (b.percent ?? -1) - (a.percent ?? -1));
 }

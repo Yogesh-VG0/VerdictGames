@@ -27,7 +27,9 @@ export function getProvider(input) {
 }
 
 const job = process.env.CATALOGUE_BUDGET_JOB;
-const budget = job && providerBudgets[job];
+import { rotationBudget } from './rotation-budget.mjs';
+export const admittedRotation = rotationBudget(process.env);
+const budget = admittedRotation ?? (job && providerBudgets[job]);
 const counts = {};
 const blocked = new Set();
 

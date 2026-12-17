@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { hourlyPlayersCron, matchesSlot } from "../../maintenance-cron/slots.mjs";
 import { createRenewalStager, extendScopedWorkerExpiry, nextRenewalWindow, prepareRecurringRenewal,
-  renewalOnlyAction } from "./hosted-recurring-renewal.mjs";
+  renewalOnlyAction, renewalFallbackAction } from "./hosted-recurring-renewal.mjs";
 
 const current = "12345678-aaaa-aaaa-aaaa-123456789abc";
 const uploaded = "12345678-bbbb-bbbb-bbbb-123456789abc";
@@ -145,4 +145,30 @@ test("hosted renewal uses exact acceptance, current source proof and a durable q
   assert.deepEqual(calls, []);
   accepted = { ...accepted, accepted_utc: null };
   await assert.rejects(prepareRecurringRenewal(args), /prior durable acceptance/);
+});
+
+test('backup slot can prepare the next week after accepted renewal without replaying the expired slot', async () => {
+  const week = 7 * 86400000;
+  const previous = { ...candidate, kind: 'renewal', from: clock() - week, until: clock() - week + 1000 };
+  let reads = 0;
+  const receipt = { target: current, candidate_sha256: 'exact', accepted_utc: 'accepted' };
+  const control = { prepare(sql, bound) {
+    assert.equal(bound, 8);
+    assert.match(sql, /WHERE predecessor=\?/);
+    return { bind(key) {
+      assert.equal(key, previous.active.workerVersion);
+      return { first() { reads++; return receipt; } };
+    } };
+  } };
+  const slot = (now, id='exact') => renewalFallbackAction(previous, id, control, now);
+  assert.equal(await slot(previous.from), 'activate');
+  assert.equal(await slot(previous.until), null);
+  assert.equal(await slot(expiresAt - 900000), null);
+  assert.equal(reads, 0);
+  assert.equal(await slot(clock()), 'prepare');
+  assert.equal(await slot(clock(), 'wrong'), null);
+  receipt.accepted_utc = null;
+  assert.equal(await slot(clock()), null);
+  assert.equal(reads, 3);
+  assert.equal(renewalOnlyAction(previous, 'exact', null, clock()), null);
 });
