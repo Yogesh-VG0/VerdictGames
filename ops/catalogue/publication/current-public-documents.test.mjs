@@ -5,6 +5,8 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
+import { planFullCatalogueStage } from "./stage-full-catalogue.mjs";
+import { projectCurrentPublicGame } from "../database/public-catalogue-projection.mjs";
 import { bindCurrentPublicDocuments } from "./build-current-public-documents.mjs";
 import { createCurrentPublicDocuments, createCurrentPublicRoute } from "./current-public-documents.mjs";
 import { activateDirtyPublication, staticRouteIdentityDigest } from "./publish-dirty-catalogue.mjs";
@@ -91,6 +93,35 @@ test("public documents use certified bytes, reject implementation files, and rec
     /differ from the publication plan/);
   await assert.rejects(bindCurrentPublicDocuments(plan, directory, { ...source, aliases: { "other-alias": "fixture-title" } }, state, hashes, 100),
     /Alias ownership inventory differs/);
+
+  // The serving release has a full D1 stage, never an incremental receipt.
+  const frozenProjection = { schemaVersion: 1, before: "2", players: [], mobile: [],
+    games: [projectCurrentPublicGame({ ...source.games[0], title: "Fixture", is_adult: false })] };
+  const digest = migrationDigest(frozenProjection);
+  const authority = { kind: "frozen-projection", complete: true, controlsSha256: "c".repeat(64), projectionSha256: digest };
+  const seal = { before: "2", projectionDigest: digest, visibleIdentitySha256: manifest.visibleIdentitySha256,
+    servingPlanSha256: "b".repeat(64) };
+  const stage = planFullCatalogueStage({ projection: frozenProjection, source: authority, d1Receipt: seal }).receipt;
+  const { dirtySource, ...base } = manifest;
+  const frozenDocuments = { kind: "frozen-documents-v1", deniedIdentitiesSha256: migrationDigest([]), stage, seal, source: authority, projectionDigest: digest,
+    gameApiAssets: { ...prepared.receipt, projectionDigest: digest }, aliasOwners: dirtySource.aliasOwners,
+    staticRouteIdentitySha256: staticRouteIdentityDigest(frozenProjection.games, dirtySource.aliasOwners),
+    igdbInventorySha256: dirtySource.igdbInventorySha256 };
+  const frozenSource = { ...source, games: frozenProjection.games, projection: frozenProjection, frozenDocuments };
+  function bindFrozen(overrides = {}, input = frozenSource, now = 100) {
+    const item = { ...base, fullCatalogueStage: stage.stage, sourceDigest: digest,
+      servingPlanSha256: seal.servingPlanSha256, servingStaticCheckpointSha256: "d".repeat(64),
+      frozenDocumentsSha256: migrationDigest(frozenDocuments), ...overrides };
+    const pin = migrationDigest(item);
+    return bindCurrentPublicDocuments({ generation: pin, manifestSha256: pin, manifest: item },
+      directory, input, state, hashes, now);
+  }
+  assert.deepEqual((await bindFrozen()).gameApi, release.gameApi);
+  await assert.rejects(bindFrozen({ dirtySource }), /ambiguous/);
+  await assert.rejects(bindFrozen({ servingPlanSha256: "a".repeat(64) }), /seal mismatch/);
+  await assert.rejects(bindFrozen({ frozenDocumentsSha256: "e".repeat(64) }), /ambiguous/);
+  await assert.rejects(bindFrozen({}, { ...frozenSource, games: [{ ...frozenSource.games[0], title: "Changed" }] }), /projection changed/);
+  await assert.rejects(bindFrozen({}, frozenSource, 190), /expired/);
 
   using sql = new DatabaseSync(":memory:");
   sql.exec(readFileSync(new URL("../database/withdrawal-ledger.sql", import.meta.url), "utf8"));

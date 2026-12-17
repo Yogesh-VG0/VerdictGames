@@ -8,20 +8,47 @@ import { createIdentityInventory, expectedCatalogue, inspectCompactVisibility } 
 import { igdbInventoryPath } from "./plan-igdb-playtime.mjs";
 import { panelPayload } from "./current-public-documents.mjs";
 import { gameApiAssetPath, verifyGameApiAssets } from "./game-api-projections.mjs";
+import { bindFullCatalogueStage } from "./stage-full-catalogue.mjs";
 import { validSourceBinding } from "./read-dirty-public-projection.mjs";
 
 const checksum = /^[0-9a-f]{64}$/;
 const slug = /^[a-z0-9-]{1,100}$/;
 const runtimePath = /^\/_next\/static\/.+\.(?:js|css|woff2?)$/;
 
+// Keep the packed route inventory outside the queue body. The generation
+// authenticates its digest. Hosted intake independently reads the D1 seals.
+export function certifiedDocumentWindow(manifest, source, denied) {
+  if (manifest.fullCatalogueStage === undefined && manifest.frozenDocumentsSha256 === undefined) {
+    assert.ok(!source.frozenDocuments, "Unexpected frozen document inventory");
+    const window = manifest.dirtySource;
+    assert.ok(window?.publicDocuments === true && window?.distributionReceipt?.before === window?.before &&
+      window?.distributionReceipt?.projectionDigest === window?.projectionDigest &&
+      checksum.test(window?.distributionReceipt?.receiptDigest ?? ""), "Current D1 delivery receipt is required");
+    return window;
+  }
+  const frozen = source.frozenDocuments;
+  assert.ok(frozen?.kind === "frozen-documents-v1" && !manifest.dirtySource && !manifest.incumbentWithdrawal &&
+    checksum.test(manifest.frozenDocumentsSha256 ?? "") && migrationDigest(frozen) === manifest.frozenDocumentsSha256 &&
+    checksum.test(manifest.servingPlanSha256 ?? "") && checksum.test(manifest.servingStaticCheckpointSha256 ?? ""),
+  "Missing or ambiguous frozen document binding");
+  const stage = bindFullCatalogueStage(manifest, frozen.source, frozen.stage);
+  const { projection } = source;
+  assert.ok(projection?.before === stage.before && migrationDigest(projection) === stage.projectionSha256 &&
+    migrationDigest(projection.games) === migrationDigest(source.games.filter(game => !denied.has(game.id))) &&
+    frozen.deniedIdentitiesSha256 === migrationDigest(source.games.filter(game => denied.has(game.id))
+      .map(({ id, slug }) => [id, slug]).sort()) &&
+    frozen.projectionDigest === stage.projectionSha256 && frozen.gameApiAssets,
+  "Frozen document projection changed");
+  assert.deepEqual(frozen.seal, { before: stage.before, projectionDigest: stage.projectionSha256,
+    visibleIdentitySha256: stage.visibleIdentitySha256, servingPlanSha256: manifest.servingPlanSha256 },
+  "Frozen serving seal mismatch");
+  return frozen;
+}
+
 export async function bindCurrentPublicDocuments(plan, directory, source, state, hashes, now = Date.now()) {
   const { manifest, generation } = plan;
   assert.ok(checksum.test(generation) && migrationDigest(manifest) === generation &&
     plan.manifestSha256 === generation && now < manifest.expiresAt, "Invalid current catalogue generation");
-  const window = manifest.dirtySource;
-  assert.ok(window?.publicDocuments === true && window?.distributionReceipt?.before === window?.before &&
-    window?.distributionReceipt?.projectionDigest === window?.projectionDigest &&
-    checksum.test(window?.distributionReceipt?.receiptDigest ?? ""), "Current D1 delivery receipt is required");
   assert.equal(migrationDigest(hashes), manifest.artifacts.static, "Assets differ from the publication plan");
   assert.equal(state.epoch, manifest.epoch, "Visibility epoch moved");
   assert.equal(migrationDigest([...state.denied].sort()), manifest.tombstonesSha256, "Withdrawal inventory changed");
@@ -29,6 +56,7 @@ export async function bindCurrentPublicDocuments(plan, directory, source, state,
   assert.ok(origin.protocol === "https:" && origin.origin === source.origin, "Invalid public origin");
   const inventory = createIdentityInventory(source.games, source.aliases);
   const denied = new Set(state.denied);
+  const window = certifiedDocumentWindow(manifest, source, denied);
   const visibleGames = source.games.filter(game => !denied.has(game.id));
   const identities = visibleGames.map(game => [game.id, game.slug]).sort();
   assert.equal(migrationDigest(identities), manifest.visibleIdentitySha256, "Public source identities changed");
@@ -58,6 +86,11 @@ export async function bindCurrentPublicDocuments(plan, directory, source, state,
   let gameApi = [];
   if (window.gameApiAssets || Object.keys(hashes).some(path => gameApiAssetPath.test(path))) {
     gameApi = verifyGameApiAssets(window.gameApiAssets, visibleGames, hashes, window.projectionDigest, manifest.expiresAt);
+    if (manifest.frozenDocumentsSha256) {
+      const related = gameApi.filter(([, asset]) => asset.kind === "related");
+      assert.ok(related.length === visibleGames.length && gameApi.every(([, asset]) => asset.expiresAt > now),
+        "Incomplete or expired frozen API inventory");
+    }
     const visible = new Set(visibleGames.map(game => game.id));
     for (const [, asset] of gameApi) {
       const payload = panelPayload(asset, JSON.parse(readFileSync(join(root, asset.file.slice(1)), "utf8")));

@@ -16,7 +16,8 @@ export const LIST_PAGE_SIZE = 24;
 export interface ListSummaries { items: GameListSummary[]; hasNext: boolean; page: number }
 export const CURATED_GAME_COLUMNS = GAME_CARD_COLUMNS_WITH_DESC + ',hltb_main,rawg_id,igdb_id,franchise';
 
-export async function readListSummaries(client: SupabaseClient<Database>, page: number, ownerId?: string, privateScope = false, kind = 'all'): Promise<ListSummaries> {
+export async function readListSummaries(client: SupabaseClient<Database>, page: number, ownerId?: string, privateScope = false, kind = 'all',
+  visibleGame?: (game: GameRow) => boolean): Promise<ListSummaries> {
   let query = client.from('lists').select('id,slug,title,description,preview_text,cover_image,curated_by,created_at,tags,owner_id,is_public,is_system_managed,last_seeded_at');
   if (!privateScope) query = query.eq('is_public', true);
   if (ownerId) query = query.eq('owner_id', ownerId);
@@ -44,7 +45,7 @@ export async function readListSummaries(client: SupabaseClient<Database>, page: 
     for(const result of results) {
       if (result.error) throw result.error;
       for (const row of (result.data ?? []) as unknown as GameRow[]) {
-        if (isPublicSafeGame(row) && hasUsableCardImage(row)) games.set(row.id, row);
+        if ((!visibleGame || visibleGame(row)) && isPublicSafeGame(row) && hasUsableCardImage(row)) games.set(row.id, row);
       }
     }
   }

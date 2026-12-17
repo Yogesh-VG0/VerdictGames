@@ -92,6 +92,8 @@ export async function prepareApplicationShell({build,issued,render,includeForms=
         /href="\/(?:game|developers|profile|lists)\/|NEXT_HTTP_ERROR_FALLBACK|temporarily unavailable/i.test(html))
       throw Error('Unexpected application content');
     const view=viewPaths.indexOf(path);
+    if (path==='/settings' && !html.includes('Please sign in to edit your profile.'))
+      throw Error('Expected anonymous settings document');
     if (view>=0 && !html.includes('data-offline-view="'+['search','genre','owned'][view]+'"'))
       throw Error('Missing neutral document');
     if ((anonymousForms.includes(path) || view===2) && !/<meta[^>]*name="robots"[^>]*content="noindex,\s*nofollow"/i.test(html))

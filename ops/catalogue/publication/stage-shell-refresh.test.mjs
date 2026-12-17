@@ -12,7 +12,8 @@ test('stage only complete verified bytes, retain previous pins on drift and resu
   const renderOffline=path=>{
     renders++;
     const view=path.startsWith('/library/')?'owned':path.startsWith('/search')?'search':'genre';
-    return {response:response(path+'<div data-offline-view="'+view+'"></div>'),upstreamRequests:0};
+    return {response:response(path+(path==='/settings'?'Please sign in to edit your profile.':'')+
+      '<div data-offline-view="'+view+'"></div>'),upstreamRequests:0};
   };
   const renderCatalogue=path=>({response:response(path+'<a href="/game/fixture"></a>'+
     Array.from({length:13},(_,i)=>'aria-label="Go to slide '+(i+1)+': Fixture"').join(' ')),
@@ -22,7 +23,7 @@ test('stage only complete verified bytes, retain previous pins on drift and resu
   await assert.rejects(run({privateStore:{...store,get:()=>new Uint8Array(1)}}),/readback/);
   assert.equal(stored.size,1);
   const previous=await run();
-  assert.equal(stored.size,20);
+  assert.equal(stored.size,21);
   const baseline=renders;
   assert.deepEqual(await run({previous}),{changed:false});
   const firstPage=JSON.parse(stored.get(previous.catalogue.pin)).pages[0].hash;
