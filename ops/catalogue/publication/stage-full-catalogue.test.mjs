@@ -153,7 +153,23 @@ test("grouped recovery checks the exact prefix, retains old holds and refuses am
   await assert.rejects(stageRestrictedSource(opts), /prefix changed/);
   const next = { ...opts, approval: { ...opts.approval, resumeAt: 6 } };
   assert.equal((await stageRestrictedSource(next)).outcome, "verified-stage");
-  assert.equal(migrationDigest(await verifyRecoveredSource(db, plan.receipt)), plan.receipt.projectionSha256);
+  let reads = 8863;
+  const metered = { prepare(sql, limit = 16000) {
+    assert.ok(reads + limit <= 32000, "Read reservation must fit after the frozen parent scan");
+    return { bind(...args) {
+      const statement = db.prepare(sql).bind(...args);
+      return {
+        async first() { reads++; return statement.first(); },
+        async all() { const page = await statement.all(); reads += page.results.length; return page; },
+      };
+    } };
+  } };
+  // Model the tail of a production-sized replacement even with a small fixture.
+  reads += 8745 - plan.receipt.games - plan.receipt.batchesSha256.length;
+  assert.equal(migrationDigest(await verifyRecoveredSource(metered, plan.receipt)), plan.receipt.projectionSha256);
+  sqlite.prepare("INSERT INTO full_catalogue_stage_game VALUES (?,?,?)").run(plan.receipt.stage, plan.receipt.games, "{}");
+  await assert.rejects(verifyRecoveredSource(db, plan.receipt), /extra rows/);
+  sqlite.prepare("DELETE FROM full_catalogue_stage_game WHERE ordinal=?").run(plan.receipt.games);
   sqlite.exec("UPDATE full_catalogue_stage_game SET payload=json_set(payload,'$.game.title','drift') WHERE ordinal=0");
   await assert.rejects(verifyRecoveredSource(db, plan.receipt), /bytes differ/);
   sqlite.exec("UPDATE full_catalogue_stage_receipt SET receipt='{}'");

@@ -136,7 +136,7 @@ export function bindFullCatalogueStage(manifest, source, receipt) {
 export async function verifyFullCatalogueStageReceipt(db, manifest, source) {
   const { fullCatalogueStage } = manifest;
   assert.match(fullCatalogueStage ?? "", sha);
-  const row = await db.prepare("SELECT receipt FROM full_catalogue_stage_receipt WHERE stage=?").bind(fullCatalogueStage).first();
+  const row = await db.prepare("SELECT receipt FROM full_catalogue_stage_receipt WHERE stage=?", 4).bind(fullCatalogueStage).first();
   assert.ok(row?.receipt, "Signed full catalogue stage lacks its independently verified hosted receipt");
   return bindFullCatalogueStage(manifest, source, JSON.parse(row.receipt));
 }
@@ -188,7 +188,7 @@ export async function readFullCatalogueStage(db, receipt) {
   const mobile = [];
   for (let next = 0; next < receipt.games;) {
     const { results } = await db.prepare(`SELECT ordinal,payload FROM full_catalogue_stage_game
-      WHERE stage=? AND ordinal>=? ORDER BY ordinal LIMIT 64`, 68).bind(stage, next).all();
+      WHERE stage=? AND ordinal>=? AND ordinal<? ORDER BY ordinal LIMIT 64`, 68).bind(stage, next, receipt.games).all();
     assert.ok(results.length > 0, "Full catalogue stage has missing rows");
     for (const { ordinal, payload } of results) {
       assert.equal(ordinal, next++, "Full catalogue stage has a gap");
@@ -199,7 +199,9 @@ export async function readFullCatalogueStage(db, receipt) {
     }
   }
   assert.equal(games.length, receipt.games);
-  assert.equal(await db.prepare("SELECT 1 FROM full_catalogue_stage_game WHERE stage=? AND ordinal>=? LIMIT 1")
+  // The (stage,ordinal) key seeks directly to the first unexpected row.
+  // A generic scan reservation cannot fit after two full projection reads.
+  assert.equal(await db.prepare("SELECT 1 FROM full_catalogue_stage_game WHERE stage=? AND ordinal>=? LIMIT 1", 4)
     .bind(stage, receipt.games).first(), null, "Full catalogue stage has extra rows");
   function ordered(rows, count) {
     assert.equal(rows.length, count);
@@ -229,7 +231,7 @@ export async function verifyRecoveredSource(db, expected) {
 export async function certifyFullCatalogueStage(db, receipt, hold, clock = Date.now) {
   await readFullCatalogueStage(db, receipt);
   const { stage } = receipt;
-  const select = () => db.prepare("SELECT receipt FROM full_catalogue_stage_receipt WHERE stage=?").bind(stage).first();
+  const select = () => db.prepare("SELECT receipt FROM full_catalogue_stage_receipt WHERE stage=?", 4).bind(stage).first();
   const prior = await select();
   if (prior) {
     assert.deepEqual(JSON.parse(prior.receipt), receipt, "Stored full catalogue receipt differs");
