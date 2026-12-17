@@ -1,0 +1,102 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { withdrawalRoute, buildCloudflareTransition, verifyCloudflareTransition } from "./cloudflare-transition.mjs";
+import { cloudflareRouteIdentity } from "./cloudflare-routing.mjs";
+import { migrationDigest } from "./reconcile-current-data.mjs";
+
+const uuid = n => "00000000-0000-4000-8000-" + String(n).padStart(12,"0");
+const hash = n => migrationDigest(String(n));
+function config(generation, n) {
+  const workers = Object.fromEntries(["GATEWAY","ORIGIN","SHELL","OWNER","SEARCH","EXPLORE"].map((role,i) =>
+    [role,{name:"verdictgames-"+role.toLowerCase()+(role==="GATEWAY"?"":"-"+n),version:uuid(n+i),etag:hash(n+i)}]));
+  return {accountId:"a".repeat(32),cloudflareRouting:{zoneId:"b".repeat(32),workers,
+    signedOrigin:generation,runtimePin:hash(n),pin:hash(n+1)}};
+}
+function fixture() {
+  const first = config(hash(0),10);
+  first.applicationBuild=hash(111);
+  const active = {generation:hash(0),workerVersion:uuid(1),epoch:1,expiresAt:5000,
+    routingVersion:cloudflareRouteIdentity(first)};
+  const manifest = {incumbentWithdrawal:{baseGeneration:active.generation},artifacts:{static:hash(3)},
+    withdrawalRoutingHandoff:{from:"dpl_fixture",to:active.routingVersion}};
+  const generation = migrationDigest(manifest);
+  const successor = {...active, generation, workerVersion:uuid(2),epoch:3,assetSha256:hash(3),sitemapSha256:hash(4),
+    projectionSha256:hash(5),sourceControlsSha256:hash(6)};
+  const scopedWithdrawalRecovery = {...successor,generation:hash(7),workerVersion:uuid(3)};
+  const candidate = {kind:"generation",active,successor,scopedWithdrawalRecovery,from:1000,until:2000,
+    retireExpiredServing:hash(8),withdrawal:{targets:[{id:uuid(9)}]},
+    plan:{manifest,expectedActive:active.generation,generation,manifestSha256:generation}};
+  const opened = {candidate,id:migrationDigest(candidate)};
+  const configs = {active:first,successor:config(generation,20),recovery:config(hash(7),30)};
+  const pin = migrationDigest(buildCloudflareTransition(opened,configs));
+  return {opened,configs,pin};
+}
+
+test("detached routing pins bind all releases without modifying signed manifest or predecessor",()=>{
+  const {opened,configs,pin} = fixture();
+  const before = structuredClone(opened);
+  for(const phase of Object.keys(configs)){
+    const route = verifyCloudflareTransition(opened,configs,pin,phase,1000);
+    assert.deepEqual(route,{generation:configs[phase].cloudflareRouting.signedOrigin,
+      routingVersion:cloudflareRouteIdentity(configs[phase])});
+  }
+  assert.deepEqual(opened,before);
+  for(const [phase,now] of [["successor",999],["active",2000],["recovery",2001],["other",1001],["active",NaN]])
+    assert.throws(()=>verifyCloudflareTransition(opened,configs,pin,phase,now));
+  assert.throws(()=>verifyCloudflareTransition(opened,configs,hash(88),"active",1000));
+});
+
+test("a drifted config or candidate invalidates even an unchanged phase",()=>{
+  for(const phase of ["active","successor","recovery"]){
+    const {opened,configs,pin} = fixture();
+    configs[phase].cloudflareRouting.workers.SEARCH.version = uuid(88);
+    assert.throws(()=>verifyCloudflareTransition(opened,configs,pin,"active",1000));
+    const f = fixture();
+    f.opened.candidate[phase==="recovery"?"scopedWithdrawalRecovery":phase].workerVersion = uuid(88);
+    f.opened.id = migrationDigest(f.opened.candidate);
+    assert.throws(()=>verifyCloudflareTransition(f.opened,f.configs,pin,"active",1000));
+  }
+});
+
+test("reject invalid transitions even at proof construction",()=>{
+  for(const change of [
+    (c,r)=>r.recovery.accountId="c".repeat(32),
+    (c,r)=>r.successor.cloudflareRouting.workers.GATEWAY.name="verdictgames-other",
+    (c,r)=>r.recovery.cloudflareRouting.workers.GATEWAY.version=r.active.cloudflareRouting.workers.GATEWAY.version,
+    (c,r)=>r.successor.cloudflareRouting.workers.SHELL.name=r.recovery.cloudflareRouting.workers.ORIGIN.name,
+    (c,r)=>r.successor.cloudflareRouting.zoneId="d".repeat(32),
+    (c,r)=>delete r.successor.cloudflareRouting.runtimePin,
+    (c,r)=>r.recovery.cloudflareRouting.signedOrigin=c.successor.generation,
+    c=>c.plan.manifest.artifacts.static=hash(9),
+    c=>c.scopedWithdrawalRecovery.workerVersion=c.active.workerVersion,
+    c=>c.scopedWithdrawalRecovery.projectionSha256=hash(9),
+    c=>c.successor.routingVersion="dpl_unknown",
+    c=>delete c.withdrawal
+  ]){
+    const {opened,configs}=fixture();
+    change(opened.candidate,configs);
+    opened.id=migrationDigest(opened.candidate);
+    assert.throws(()=>buildCloudflareTransition(opened,configs));
+  }
+});
+
+test('resolve only exact signed releases through independent owner pin, without config injection',()=>{
+  const {opened,configs,pin}=fixture();
+  const config={...configs.active,workerOrigin:'https://trusted.workers.dev',
+    cloudflareWithdrawal:{applicationBuild:configs.active.applicationBuild,
+      successor:configs.successor.cloudflareRouting,recovery:configs.recovery.cloudflareRouting,
+      workerOrigin:'https://untrusted.invalid'}};
+  for(const [phase,release] of Object.entries({active:opened.candidate.active,successor:opened.candidate.successor,
+      recovery:opened.candidate.scopedWithdrawalRecovery})){
+    const resolved=withdrawalRoute(config,opened,pin,release,1400);
+    assert.equal(resolved.phase,phase);
+    assert.equal(resolved.config.workerOrigin,config.workerOrigin);
+    assert.equal(resolved.pins.routingVersion,cloudflareRouteIdentity(configs[phase]));
+    assert.throws(()=>withdrawalRoute(config,opened,pin,{...release,epoch:20},1400));
+    assert.throws(()=>withdrawalRoute(config,opened,undefined,release,1400));
+    assert.throws(()=>withdrawalRoute(config,opened,pin,release,2000));
+  }
+  config.cloudflareWithdrawal.applicationBuild=hash(462);
+  assert.throws(()=>withdrawalRoute(config,opened,pin,opened.candidate.active,1400));
+  assert.equal(withdrawalRoute({}, {candidate:{}},undefined,undefined,0), null);
+});

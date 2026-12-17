@@ -41,17 +41,71 @@ export async function verifyPrivateBindings(config,token,send=fetch){
   return {privateOnly:true,services:roles.length};
 }
 
-export async function verifyCloudflareRouting(config,token,release,send=fetch){
+// Keep both hostnames on one gateway script. Versioned gateway bindings must
+// never resolve to a secondary service also used by a different generation.
+export function requireIsolatedGatewayVersions(configs){
+  const [active]=configs;
+  const versions=new Set(), services=new Set();
+  requireMatch(configs.length>=2);
+  for(const config of configs){
+    cloudflareRouteIdentity(config);
+    const {workers,zoneId,runtimePin}=config.cloudflareRouting;
+    requireMatch(config.accountId===active.accountId&&zoneId===active.cloudflareRouting.zoneId&&
+      valid(sha,runtimePin)&&workers.GATEWAY.name===active.cloudflareRouting.workers.GATEWAY.name&&
+      !versions.has(workers.GATEWAY.version));
+    versions.add(workers.GATEWAY.version);
+    for(const role of roles.slice(1)){
+      requireMatch(!services.has(workers[role].name));
+      services.add(workers[role].name);
+    }
+  }
+}
+
+// Read the uploaded gateway version directly, without assigning it traffic.
+// Only the incumbent gateway may be deployed. Its own services and the new
+// isolated secondaries must already be pinned and privately deployed.
+export async function verifyPrivateStagedBindings(config,incumbent,token,send=fetch){
+  requireIsolatedGatewayVersions([incumbent,config]);
+  requireMatch(config.cloudflareRouting.signedOrigin!==incumbent.cloudflareRouting.signedOrigin);
+  await inspectBindings(incumbent,token,null,send,false);
+  await inspectBindings(config,token,null,send,false,incumbent.cloudflareRouting.workers.GATEWAY.version);
+  return {privateOnly:true,stagedGateway:true,services:roles.length};
+}
+
+async function inspectPublicRoute(config,token,release,send=fetch){
   const routingVersion=await inspectBindings(config,token,release,send,true);
   const response=await send('https://verdict.games/',{method:'HEAD',redirect:'manual',cache:'no-store',signal:AbortSignal.timeout(6000)});
   requireMatch(response.status===308&&response.headers.get('location')==='https://www.verdict.games/'&&
     /\bno-store\b/i.test(response.headers.get('cache-control')??''));
-  const canonical=await send('https://www.verdict.games/',{method:'HEAD',redirect:'manual',cache:'no-store',signal:AbortSignal.timeout(6000)});
+  const canonical=await send('https://www.verdict.games/',{method:'HEAD',headers:{Accept:'text/html'},redirect:'manual',cache:'no-store',signal:AbortSignal.timeout(6000)});
+  return {routingVersion,canonical};
+}
+
+export async function verifyCloudflareRouting(config,token,release,send=fetch){
+  const {routingVersion,canonical}=await inspectPublicRoute(config,token,release,send);
   requireMatch(canonical.status===200&&canonical.headers.get('content-type')?.startsWith('text/html'));
   return {routingVersion,origin:'https://verdict.games'};
 }
 
-async function inspectBindings(config,token,release,send,publicTraffic){
+
+// This negative proof is usable only before a settled withdrawal is activated.
+// It cannot be returned by the serving verifier or acknowledge a deployment.
+export async function verifyHeldWithdrawalIngress(config,token,release,build,send=fetch){
+  requireMatch(valid(sha,build)&&valid(sha,config.cloudflareRouting.runtimePin)&&
+    release?.generation===config.cloudflareRouting.signedOrigin);
+  const {routingVersion,canonical}=await inspectPublicRoute(config,token,release,send);
+  const safe=r=>!r.headers.has('set-cookie')&&!r.headers.has('location')&&
+    /(?:^|,)\s*no-store\s*(?:,|$)/i.test(r.headers.get('cache-control')??'');
+  requireMatch(canonical.status===503&&safe(canonical)&&!canonical.headers.has('x-verdict-generation'));
+  const about=await send('https://www.verdict.games/about',{method:'HEAD',headers:{Accept:'text/html'},
+    redirect:'manual',cache:'no-store',signal:AbortSignal.timeout(6000)});
+  requireMatch(about.status===200&&safe(about)&&about.headers.get('x-verdict-build')===build&&
+    about.headers.get('content-type')?.startsWith('text/html'));
+  return {routingVersion,origin:'https://verdict.games',withdrawalHeld:true};
+}
+
+async function inspectBindings(config,token,release,send,publicTraffic,incumbentGateway){
+  requireMatch(incumbentGateway===undefined||(!publicTraffic&&!release&&valid(version,incumbentGateway)));
   const routingVersion=cloudflareRouteIdentity(config);
   requireMatch(valid(/^[A-Za-z0-9_-]{20,}$/,token)&&(!release||release.routingVersion===routingVersion));
   const {zoneId,pin,workers}=config.cloudflareRouting;
@@ -84,7 +138,8 @@ async function inspectBindings(config,token,release,send,publicTraffic){
     const w=workers[role], root=account+'/scripts/'+w.name;
     async function current(){
       const weights=(await read(root+'/deployments')).deployments?.[0]?.versions;
-      requireMatch(weights?.length===1&&weights[0].percentage===100&&weights[0].version_id===w.version);
+      const expected=role==='GATEWAY'&&incumbentGateway?incumbentGateway:w.version;
+      requireMatch(weights?.length===1&&weights[0].percentage===100&&weights[0].version_id===expected);
     }
     await current();
     const [v,sub]=await Promise.all([read(root+'/versions/'+w.version),read(root+'/subdomain')]);

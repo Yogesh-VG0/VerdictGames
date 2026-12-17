@@ -1,3 +1,5 @@
+import { withdrawalRoute } from "./cloudflare-transition.mjs";
+import { cloudflareRouteIdentity, verifyHeldWithdrawalIngress } from "./cloudflare-routing.mjs";
 import assert from "node:assert/strict";
 import { eligibleHandoff, replacementId } from './sealed-handoff.mjs';
 import { sealRecoverySlot, assertSealRecovery } from "./seal-recovery.mjs";
@@ -49,6 +51,14 @@ import { accountReadStop, D1ReadBudgetError, openAdministrativeReadBudget, steam
 const workerName = "verdictgames-offline-scoped-preview";
 const sourceMaxMs = 5 * 60_000;
 let phase = "hosted identity";
+
+function publicationRoute(config, opened, env, release, token, held=false) {
+  const route=withdrawalRoute(config,opened,env.CATALOGUE_WITHDRAWAL_ROUTING_SHA256,release,Date.now());
+  if (!route) return verifyPublicationRouting(config,token,release);
+  if (held && route.phase==='active')
+    return verifyHeldWithdrawalIngress(route.config,token,route.pins,route.config.applicationBuild);
+  return verifyPublicationRouting(route.config,token,route.pins);
+}
 
 function unpackConfig(value) {
   if (!value?.trim()) throw new Error("Protected publisher configuration is missing");
@@ -494,7 +504,7 @@ async function run(env, allowPreparation = true, readBudget, admissionSample) {
       const ledger = createWithdrawalLedger(control);
       const [fence, visibility, latest] = await Promise.all([
         cloud.readLedger(), ledger.publicationState(), cloud.readLatestVersion(),
-        verifyPublicationRouting(config, vercelToken, candidate.active),
+        publicationRoute(config, opened, env, candidate.active, vercelToken, true),
         verifyPublicationDeployment(cloud, candidate), verifyPublicationSourceSettlement(control, candidate),
         verifyPublicationSource(candidate, sql, control), verifyScopedWithdrawalReceipt(catalogue, control, candidate),
         verifyStagedWorker(cloud, candidate.successor, config), verifyStagedWorker(cloud, recovery, config),
@@ -847,15 +857,31 @@ async function run(env, allowPreparation = true, readBudget, admissionSample) {
   const sql = await openSource(config, env);
   let discoverySql;
   try {
-    const routing = release => verifyPublicationRouting(config, vercelToken, release);
-    async function checkRoutes(release, check) {
-      const before = await routing(release);
+    // After acceptance the protected config is rebound to the accepted
+    // successor. Routine reads must not depend on an expired cutover window.
+    const transitionRouting = Boolean(candidate.plan?.manifest?.withdrawalRoutingHandoff);
+    const rebound = transitionRouting && config.cloudflareRouting?.signedOrigin===successor.generation;
+    if (rebound) {
+      const accepted=await control.prepare(`SELECT 1 AS accepted FROM hosted_publication_transition
+        WHERE predecessor=? AND target=? AND candidate_sha256=? AND accepted_utc IS NOT NULL
+          AND receipt->>'$.routingVersion'=? AND receipt->>'$.generation'=?`,8)
+        .bind(active.workerVersion,successor.workerVersion,id,cloudflareRouteIdentity(config),successor.generation).first();
+      assert.ok(accepted?.accepted===1 && await cloud.readDeployment()===successor.workerVersion,
+        'Cloudflare routing rebind requires the accepted successor');
+    }
+    const handoff = transitionRouting && !rebound;
+    const routing = (release, held=false) => handoff
+      ? publicationRoute(config,opened,env,release,vercelToken,held)
+      : verifyPublicationRouting(config,vercelToken,release);
+    async function checkRoutes(release, check, held=false) {
+      const before = await routing(release,held);
+      const routeConfig=handoff ? withdrawalRoute(config,opened,env.CATALOGUE_WITHDRAWAL_ROUTING_SHA256,release,Date.now()).config : config;
       // The rollback carries the incumbent bytes under its own certificate.
       const rollback = serving && release.generation === candidate.servingRollback.release.generation;
       const canaries = rollback ? { ...candidate.canaries, changedDocuments: undefined } : candidate.canaries;
-      const result = await check(publicationCanaries(config, before, canaries, fetch,
+      const result = await check(publicationCanaries(routeConfig, before, canaries, fetch,
         { maxChangedDocuments: steamIndexes?.ids.length ?? 3 }));
-      assert.deepEqual(await routing(release), before, "Production routing changed during publication canaries");
+      assert.deepEqual(await routing(release,held), before, "Production routing changed during publication canaries");
       return result;
     }
     function publishCurrentBrowse() {
@@ -982,7 +1008,7 @@ async function run(env, allowPreparation = true, readBudget, admissionSample) {
               probes.checkDenials(), kind === "renewal" ? probes.checkVisible(active) : null,
             ]);
             return { withdrawalPathsPassed, canonicalReadsPassed };
-          }), ledger.publicationState(),
+          }, true), ledger.publicationState(),
         ]);
         assert.deepEqual([...state.denied].sort(), [...candidate.denied].sort(), "Live deny inventory differs from signed candidate");
         assert.ok(state.epoch === current.epoch && state.pending === 0, "Visibility changed during preflight");
@@ -1065,7 +1091,7 @@ async function run(env, allowPreparation = true, readBudget, admissionSample) {
       },
       async verifyActivation(value, preflight) {
         const [live, source, fence, state, route] = await Promise.all([
-          cloud.readDeployment(), verifyPublicationSource(value, sql, control), cloud.readLedger(), ledger.publicationState(), routing(active),
+          cloud.readDeployment(), verifyPublicationSource(value, sql, control), cloud.readLedger(), ledger.publicationState(), routing(active,true),
         ]);
         const now = Date.now();
         assert.ok(live === successor.workerVersion && source.controlsSha256 === successor.sourceControlsSha256 &&
@@ -1114,12 +1140,16 @@ async function run(env, allowPreparation = true, readBudget, admissionSample) {
           assert.equal(await readServingCutoverState(catalogue, binding), 'active', 'Accepted serving tables differ from the signed receipt');
         }
       },
+      async confirmedRoute(release) {
+        assert.ok(handoff && release===successor, 'Expected exact withdrawal successor');
+        return (await routing(release)).routingVersion;
+      },
       async verifyLiveSuccessor(release) {
         // The exact signed Worker and certificate are already active under a
         // durable claim. Verify the currently served route deployment in full
         // before acknowledging it. The signature and promotion pin stay intact.
-        const { routingVersion } = await routing();
-        const current = { ...release, routingVersion };
+        const { routingVersion } = await routing(handoff ? release : undefined);
+        const current = handoff ? release : { ...release, routingVersion };
         if (!await this.verifyProduction(current)) return null;
         await routing(current);
         return routingVersion;
@@ -1258,10 +1288,10 @@ async function run(env, allowPreparation = true, readBudget, admissionSample) {
       } finally { signingKey.fill(0); }
     }
     async function verifyAcceptedRelease(proof, release, { pinRouting = false } = {}) {
-      const { routingVersion } = await routing(pinRouting ? release : undefined);
+      const { routingVersion } = await routing((pinRouting && !rebound) || handoff ? release : undefined);
       const [source, , production, state] = await Promise.all([
         verifyPublicationSource(proof, sql, control), verifyStagedWorker(cloud, release, config),
-        evidence.verifyProduction({ ...release, routingVersion }, { publishProvider: false }), ledger.publicationState(),
+        evidence.verifyProduction(handoff ? release : { ...release, routingVersion }, { publishProvider: false }), ledger.publicationState(),
       ]);
       assert.ok(source.restrictionsActive && production && state.pending === 0 &&
         state.epoch === release.epoch && migrationDigest([...state.denied].sort()) === migrationDigest([...proof.denied].sort()),
