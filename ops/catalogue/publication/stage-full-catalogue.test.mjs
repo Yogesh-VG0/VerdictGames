@@ -135,3 +135,22 @@ test("restricted source has an owner-only window and resumes without altering th
   assert.equal((await stageRestrictedSource({ ...opts, hold: () => assert.fail() })).outcome, "verified-stage");
   assert.equal((await readFullCatalogueStage(db, parent.receipt)).games.length, 4);
 });
+
+test("grouped recovery checks the exact prefix, retains old holds and refuses ambiguous replay", async () => {
+  using sqlite = new DatabaseSync(":memory:");
+  for (const sql of fullCatalogueStageSchema) sqlite.exec(sql);
+  const db = sqliteAdapter(sqlite);
+  const plan = planFullCatalogueStage(sealedFixture(150));
+  const first = await runFullCatalogueStaging({ db, plan, hold: grant, limit: 2 });
+  assert.equal(first.staged, 2);
+  const opts = { db, plan, deadline: 400000, clock: () => 1, remaining: () => 200000,
+    approval: { stage: plan.receipt.stage, resumeAt: 2, until: 600000 }, hold: grant };
+  await assert.rejects(stageRestrictedSource({ ...opts, approval: { ...opts.approval, resumeAt: 3 } }), /prefix changed/);
+  assert.equal((await stageRestrictedSource({ ...opts, hold: async () => null })).outcome, "quota-deferred");
+  db.loseNextReply();
+  await assert.rejects(stageRestrictedSource(opts), /lost a committed response/);
+  await assert.rejects(stageRestrictedSource(opts), /prefix changed/);
+  const next = { ...opts, approval: { ...opts.approval, resumeAt: 6 } };
+  assert.equal((await stageRestrictedSource(next)).outcome, "verified-stage");
+  assert.equal(migrationDigest(await readFullCatalogueStage(db, plan.receipt)), plan.receipt.projectionSha256);
+});

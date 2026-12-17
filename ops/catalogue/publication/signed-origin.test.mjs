@@ -130,3 +130,28 @@ test('prepared origin requires complete coverage and binds each packed response 
   assert.equal((await get('related')).status,503);
   assert.equal(fallback,0);
 });
+
+test('namespaced Next assets resolve only to certified physical files through the signed service', async () => {
+  const physical='/_next/static/css/hashed.css';
+  const path='/catalogue-runtime'+physical;
+  const release={origin,generation,expiresAt:10,documents:[],aliases:[],runtime:[physical]};
+  const documents=createCurrentPublicDocuments(release,()=>1);
+  const edge=signedOrigin({...release,expires:10},{fetch:()=>assert.fail('unexpected fallback')},()=>1);
+  let permitted=1, reads=0;
+  const env={PUBLIC_CATALOGUE_GENERATION:generation,
+    VISIBILITY:{prepare:()=>({bind:()=>({first:()=>({permitted})})})},
+    ASSETS:{fetch:req=>{
+      assert.equal(req.url,origin+physical);
+      assert.equal(req.headers.has('cookie'),false);
+      reads++;
+      return new Response('body{}',{headers:{'Content-Type':'text/css'}});
+    }},
+    SIGNED_CATALOGUE:{fetch:req=>documents.fetch(req,env)}};
+  const get=url=>edge.fetch(new Request('https://www.verdict.games'+url,{headers:{cookie:'private=1'}}),env);
+  assert.equal(await (await get(path+'?bust=1')).text(),'body{}');
+  assert.equal((await documents.fetch(new Request(origin+path),env)).status,200);
+  assert.equal((await get(path+'.js')).status,404);
+  permitted=0;
+  assert.equal((await get(path)).status,503);
+  assert.equal(reads,2);
+});

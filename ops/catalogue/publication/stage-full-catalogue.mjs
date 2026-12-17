@@ -264,7 +264,12 @@ export async function runFullCatalogueStaging({ db, plan, hold, limit = 12, cloc
 // This authorizes only an additive namespace in the full source archive.
 // No serving table, queue, certificate or routing update is reachable here.
 export function restrictedStageWindow(input, env, now = Date.now()) {
-  assert.deepEqual(Object.keys(input).sort(), ['chartDay','from','plan','restrictedSource','stage','until']);
+  const fields = ['chartDay','from','plan','restrictedSource','stage','until'];
+  if (Object.hasOwn(input, 'resumeAt')) {
+    assert.ok(Number.isSafeInteger(input.resumeAt) && input.resumeAt > 0 && input.resumeAt <= 512);
+    fields.push('resumeAt');
+  }
+  assert.deepEqual(Object.keys(input).sort(), fields.sort());
   assert.ok(input.restrictedSource === true && env.CATALOGUE_SCOPED_PUBLICATION_HOLD === 'true' &&
     env.GITHUB_ACTOR_ID === '175027490' && env.GITHUB_EVENT_NAME === 'workflow_dispatch' &&
     env.CATALOGUE_PUBLISHER_MODE === 'stage-serving-catalogue' && !env.CATALOGUE_SERVING_STAGE_SLOT &&
@@ -275,6 +280,67 @@ export function restrictedStageWindow(input, env, now = Date.now()) {
   return { stage: input.stage, plan: input.plan, chartDay: input.chartDay };
 }
 
+// An interrupted dispatcher may have retained a reservation for its first
+// unwritten batch. Never consume or release that reservation. A reviewed
+// resume requires the exact contiguous prefix and a separate group hold.
+async function resumeRestrictedSource({ db, plan, approval, deadline, clock, remaining, hold }) {
+  const { receipt, batches } = plan;
+  checkDescriptor(receipt);
+  const { stage, batchesSha256 } = receipt;
+  assert.deepEqual(batches.map(migrationDigest), batchesSha256);
+  const total = batches.length;
+  let staged = approval.resumeAt;
+  assert.ok(staged <= total);
+  const prefix = await db.prepare(`SELECT ordinal,digest FROM full_catalogue_stage_batch
+    WHERE stage=? ORDER BY ordinal LIMIT ?`, total + 4).bind(stage, total + 1).all();
+  assert.deepEqual(prefix.results.map(row => [row.ordinal, row.digest]),
+    batchesSha256.slice(0, staged).map((digest, i) => [i, digest]), 'Source checkpoint prefix changed');
+  const first = batches.slice(0, staged).reduce((n, batch) => n + batch.length, 0);
+  const inventory = await db.prepare(`SELECT count(*) AS n,max(ordinal) AS last FROM
+    (SELECT ordinal FROM full_catalogue_stage_game WHERE stage=? ORDER BY ordinal LIMIT ?)`,
+    2 * receipt.games + 8).bind(stage, receipt.games + 1).first();
+  assert.ok(inventory.n === first && inventory.last === first - 1, 'Partial or unexpected source rows');
+  const progress = outcome => ({ outcome, stage, staged, total });
+  while (staged < total && clock() < deadline && remaining() >= 50_000) {
+    const statements = [];
+    let end = staged, size = 0, count = 0;
+    while (end < total && end < staged + 4) {
+      const batch = batches[end];
+      const bytes = Buffer.byteLength(JSON.stringify(batch));
+      if (end > staged && size + bytes > 384_000) break;
+      assert.ok(batch.length > 0 && batch.length <= maxBatchRows &&
+        batch.reduce((n, [, payload]) => n + Buffer.byteLength(payload), 0) <= maxBatchBytes);
+      const values = batch.map(() => '(?,?,?)').join(',');
+      statements.push(db.prepare('INSERT INTO full_catalogue_stage_game(stage,ordinal,payload) VALUES ' + values, 256)
+        .bind(...batch.flatMap(([position, payload]) => [stage, position, payload])));
+      statements.push(db.prepare('INSERT INTO full_catalogue_stage_batch(stage,ordinal,digest) VALUES (?,?,?)', 256)
+        .bind(stage, end, batchesSha256[end]));
+      size += bytes;
+      count += batch.length + 1;
+      end++;
+    }
+    const batchSha256 = migrationDigest({ purpose: 'restricted-source-resume-v1', stage, staged, end,
+      hashes: batchesSha256.slice(staged, end) });
+    const writes = count * writeWeight;
+    const permit = await hold({ batchSha256, writes });
+    if (permit?.batchSha256 !== batchSha256 || permit.rows !== writes || clock() >= permit.deadline)
+      return progress('quota-deferred');
+    const result = await db.batch(statements);
+    assert.ok(result.length === statements.length && result.every(row => row.success &&
+      Number.isSafeInteger(row.meta?.rows_written) && row.meta.rows_written >= 0) &&
+      result.reduce((n, row) => n + row.meta.rows_written, 0) <= writes, 'Unverified grouped source write');
+    const verified = await db.prepare(`SELECT ordinal,digest FROM full_catalogue_stage_batch
+      WHERE stage=? AND ordinal>=? ORDER BY ordinal LIMIT ?`, 12).bind(stage, staged, end - staged + 1).all();
+    assert.deepEqual(verified.results.map(row => [row.ordinal, row.digest]),
+      batchesSha256.slice(staged, end).map((digest, i) => [staged + i, digest]), 'Group readback changed');
+    staged = end;
+  }
+  // A final independent pass reads every source row. Reserve time to finish
+  // that pass, or leave an exact checkpoint for a new authorized dispatch.
+  if (staged < total || deadline - clock() < 100_000 || remaining() < 50_000) return progress('checkpointed');
+  return progress(await certifyFullCatalogueStage(db, receipt, hold, clock) ? 'verified-stage' : 'receipt-quota-deferred');
+}
+
 export async function stageRestrictedSource({ db, plan, hold, approval, deadline, clock = Date.now, remaining }) {
   assert.equal(plan.receipt.stage, approval.stage);
   assert.ok(plan.receipt.games <= 10_000 && plan.batches.length <= 512 && deadline <= approval.until);
@@ -283,6 +349,10 @@ export async function stageRestrictedSource({ db, plan, hold, approval, deadline
     const permit = await hold(request);
     return permit ? { ...permit, deadline: Math.min(permit.deadline, deadline) } : null;
   };
+  if (approval.resumeAt !== undefined) {
+    assert.ok(Number.isSafeInteger(approval.resumeAt) && approval.resumeAt > 0);
+    return resumeRestrictedSource({ db, plan, approval, deadline, clock, remaining, hold: guarded });
+  }
   let result;
   for (let pass = 0; pass < 22 && clock() < deadline && remaining() >= 50_000; pass++) {
     result = await runFullCatalogueStaging({ db, plan, hold: guarded, clock, limit: 24 });
