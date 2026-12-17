@@ -10,12 +10,23 @@ export async function measureEnrichment(tx) {
       count(*) FILTER (WHERE last_enriched_at IS NULL OR last_enriched_at>now())::int AS unknown,
       count(*) FILTER (WHERE last_enriched_at < now()-interval '90 days')::int AS ancient,
       floor(extract(epoch FROM (now()-min(last_enriched_at) FILTER (WHERE last_enriched_at<=now())))/3600)::int AS oldest_hours,
+      count(*) FILTER (WHERE igdb_id>0)::int AS gallery_scope,
+      count(*) FILTER (WHERE steam_app_id>0)::int AS listing_scope,
+      count(*) FILTER (WHERE gallery BETWEEN now()-interval '45 days' AND now())::int AS gallery_fresh,
+      count(*) FILTER (WHERE listing BETWEEN now()-interval '45 days' AND now())::int AS listing_fresh,
+      floor(extract(epoch FROM (now()-min(gallery) FILTER (WHERE gallery<=now())))/3600)::int AS gallery_oldest_hours,
+      floor(extract(epoch FROM (now()-min(listing) FILTER (WHERE listing<=now())))/3600)::int AS listing_oldest_hours,
       count(*) FILTER (WHERE compact BETWEEN now()-interval '7 days' AND now())::int AS compact_week,
       count(*) FILTER (WHERE compact BETWEEN now()-interval '45 days' AND now())::int AS compact_fresh,
       count(*) FILTER (WHERE compact BETWEEN now()-interval '45 days' AND now()
         OR last_enriched_at BETWEEN now()-interval '45 days' AND now())::int AS core_fresh
     FROM (
-      SELECT g.last_enriched_at, (to_jsonb(s)->>'compact_at')::timestamptz AS compact
+      SELECT g.last_enriched_at, g.igdb_id, g.steam_app_id,
+        CASE WHEN g.igdb_id>0 AND (to_jsonb(s)->>'gallery_igdb_id')::bigint=g.igdb_id
+          THEN (to_jsonb(s)->>'gallery_at')::timestamptz END AS gallery,
+        CASE WHEN g.steam_app_id>0 AND (to_jsonb(s)->>'listing_app_id')::bigint=g.steam_app_id
+          THEN (to_jsonb(s)->>'listing_at')::timestamptz END AS listing,
+        (to_jsonb(s)->>'compact_at')::timestamptz AS compact
       FROM public.games g LEFT JOIN public.maintenance_item_due_state s ON s.game_id=g.id AND s.job='re-enrich'
     ) observed`;
   return enrichmentReport(row);

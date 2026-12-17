@@ -15,7 +15,7 @@ import { currentHomepageSignal, homepageSignal } from "@/lib/services/homepage-b
 import type { RelatedGameTarget } from "@/lib/services/game-detail";
 import { RelatedDependencyError, relatedDatabaseError } from "@/lib/services/related-errors";
 import { createRelatedReadCoalescer } from "@/lib/services/related-read";
-import { isRelatedGameplayTag, relatedDeveloperFor, sharedRelatedGameplay } from "@/lib/utils/related-gameplay";
+import { isRelatedGameplayTag, relatedDeveloperFor } from "@/lib/utils/related-gameplay";
 
 export const RELATED_GAMES_REVALIDATE_SECONDS = 300;
 export const RELATED_GAMES_API_CACHE_CONTROL = `s-maxage=${RELATED_GAMES_REVALIDATE_SECONDS}, stale-while-revalidate=300`;
@@ -86,26 +86,35 @@ function pickSignalTags(tags: string[], genres: string[]): string[] {
   return matching.sort((a, b) => Number(isRelatedGameplayTag(b)) - Number(isRelatedGameplayTag(a)));
 }
 
-function getSharedCount(left: string[], right: string[]): number {
-  const rightSet = new Set(right.map((value) => normalizeSignal(value)));
-  return left.reduce((count, value) => count + (rightSet.has(normalizeSignal(value)) ? 1 : 0), 0);
+function signalKeys(values: string[]) {
+  const keys = new Set<string>();
+  for (const value of values) {
+    const key = normalizeSignal(value);
+    if (key) keys.add(key);
+  }
+  return keys;
 }
 
-function isCoopFocused(tags: string[]) {
-  const keys = tags.map(normalizeSignal);
-  return !keys.includes('singleplayer') && keys.some(tag => COOPERATIVE_TAGS.has(tag));
+function targetSignals(target: RelatedGameTarget) {
+  const genres = [...signalKeys(target.genres)];
+  const tags = pickSignalTags(target.tags, target.genres).slice(0, 4).map(normalizeSignal);
+  return {
+    genres, tags, gameplay: tags.filter(isRelatedGameplayTag),
+    platforms: [...signalKeys(target.platforms)],
+    coop: isCoopFocused(signalKeys(target.tags)),
+  };
 }
 
-function getGenreMatchScore(targetGenres: string[], candidateGenres: string[]): number {
-  const candidateSet = new Set(candidateGenres.map((genre) => normalizeSignal(genre)));
-  let score = 0;
+function sharedKeys(left: string[], right: Set<string>) {
+  let count = 0;
+  for (const key of left) if (right.has(key)) count++;
+  return count;
+}
 
-  targetGenres.slice(0, 3).forEach((genre, index) => {
-    if (!candidateSet.has(normalizeSignal(genre))) return;
-    score += index === 0 ? 40 : index === 1 ? 24 : 14;
-  });
-
-  return score;
+function isCoopFocused(keys: Set<string>) {
+  if (keys.has('singleplayer')) return false;
+  for (const tag of COOPERATIVE_TAGS) if (keys.has(tag)) return true;
+  return false;
 }
 
 function getReleaseAffinityScore(targetReleaseDate: string | undefined, candidateReleaseDate: string | null | undefined): number {
@@ -137,14 +146,18 @@ function isEligibleCandidate(target: RelatedGameTarget, row: GameRow, today: str
   return true;
 }
 
-function scoreCandidate(target: RelatedGameTarget, candidate: RelatedCandidateBucket): number {
+function scoreCandidate(target: RelatedGameTarget, candidate: RelatedCandidateBucket, signals: ReturnType<typeof targetSignals>): number {
   const row = candidate.row;
-  const targetGenres = uniqueStrings(target.genres);
-  const targetTags = pickSignalTags(target.tags, target.genres).slice(0, 4);
-  const targetPlatforms = uniqueStrings(target.platforms);
-  const candidateGenres = uniqueStrings(row.genres ?? []);
-  const candidateTags = pickSignalTags(row.tags ?? [], row.genres ?? []);
-  const candidatePlatforms = uniqueStrings((row.platforms ?? []).map((platform) => String(platform)));
+  const candidateGenres = signalKeys(row.genres ?? []);
+  const candidateTags = signalKeys(row.tags ?? []);
+  const coop = isCoopFocused(candidateTags);
+  // Only target tags are truncated. For the candidate we only need membership,
+  // never a complete sorted tag list. Match the genre/low-signal exclusions.
+  for (const key of signals.tags) {
+    if (candidateGenres.has(key) || LOW_SIGNAL_TAGS.has(key)) candidateTags.delete(key);
+  }
+  const sharedTags = sharedKeys(signals.tags, candidateTags);
+  const candidatePlatforms = signalKeys((row.platforms ?? []).map(String));
 
   let score = 0;
 
@@ -153,7 +166,7 @@ function scoreCandidate(target: RelatedGameTarget, candidate: RelatedCandidateBu
   }
 
   if (candidate.sources.has("developer") || isSameValue(target.developer, row.developer)) {
-    score += getSharedCount(targetGenres, candidateGenres) || getSharedCount(targetTags, candidateTags) ? 64 : 28;
+    score += sharedKeys(signals.genres, candidateGenres) || sharedTags ? 64 : 28;
   }
 
   if (isSameValue(target.publisher, row.publisher)) {
@@ -168,12 +181,14 @@ function scoreCandidate(target: RelatedGameTarget, candidate: RelatedCandidateBu
     score += 12;
   }
 
-  const genreScore = getGenreMatchScore(targetGenres, candidateGenres);
+  const genreScore = (candidateGenres.has(signals.genres[0]) ? 40 : 0)
+    + (candidateGenres.has(signals.genres[1]) ? 24 : 0)
+    + (candidateGenres.has(signals.genres[2]) ? 14 : 0);
   score += genreScore;
-  if (genreScore && isCoopFocused(target.tags) && isCoopFocused(row.tags ?? [])) score += 36;
-  score += Math.min(getSharedCount(targetTags, candidateTags), 4) * 18;
-  score += Math.min(sharedRelatedGameplay(targetTags, candidateTags).length, 3) * 26;
-  score += Math.min(getSharedCount(targetPlatforms, candidatePlatforms), 2) * 6;
+  if (genreScore && signals.coop && coop) score += 36;
+  score += Math.min(sharedTags, 4) * 18;
+  score += Math.min(sharedKeys(signals.gameplay, candidateTags), 3) * 26;
+  score += Math.min(sharedKeys(signals.platforms, candidatePlatforms), 2) * 6;
   score += getReleaseAffinityScore(target.releaseDate, row.release_date);
   score += Math.min((row.confidence ?? 0) * 24, 24);
   score += Math.min(confidenceWeightedScore(row) / 4, 28);
@@ -317,8 +332,9 @@ function mergeCandidateGroups(groups: Array<{ source: RelatedCandidateSource; ro
 type RelatedRankings = { all: Game[]; quality: Game[] };
 
 function rankCandidates(game: RelatedGameTarget, buckets: RelatedCandidateBucket[], now: number, today: string): RelatedRankings {
+  const signals = targetSignals(game);
   const eligible = buckets.filter(candidate => isEligibleCandidate(game, candidate.row, today))
-    .map(candidate => ({ row: candidate.row, score: scoreCandidate(game, candidate) }))
+    .map(candidate => ({ row: candidate.row, score: scoreCandidate(game, candidate, signals) }))
     .sort((left, right) => {
       const scoreDiff = right.score - left.score;
       if (scoreDiff !== 0) return scoreDiff;
@@ -333,11 +349,18 @@ function rankCandidates(game: RelatedGameTarget, buckets: RelatedCandidateBucket
 
       return (right.row.current_players ?? 0) - (left.row.current_players ?? 0) || left.row.id.localeCompare(right.row.id);
     });
-  return {
-    all: eligible.slice(0, 12).map(candidate => mapGameRowAt(candidate.row, now)),
-    quality: eligible.filter(candidate => isQualityGame(candidate.row, "generic"))
-      .slice(0, 12).map(candidate => mapGameRowAt(candidate.row, now)),
-  };
+  // Avoid mapping overlapping pools twice and stop testing quality once
+  // both the maximum API limit and the offline recommendation pool are met.
+  const all: Game[] = [], quality: Game[] = [];
+  for (const { row } of eligible) {
+    const qualifies = isQualityGame(row, "generic");
+    if (!qualifies && all.length >= 12) continue;
+    const card = mapGameRowAt(row, now);
+    if (all.length < 12) all.push(card);
+    if (qualifies) quality.push(card);
+    if (quality.length === 12) break;
+  }
+  return { all, quality };
 }
 
 async function fetchRelatedRankings(game: RelatedGameTarget): Promise<RelatedRankings> {

@@ -1,3 +1,4 @@
+import { migrationDigest } from './reconcile-current-data.mjs';
 import assert from 'node:assert/strict';
 import { matchesCertificate } from './hosted-publication.mjs';
 import { verifyStagedWorker } from './hosted-publication-adapters.mjs';
@@ -64,4 +65,23 @@ export function renewalWarning(state,env,now=Date.now()){
   if(state.frozenLiveSource!==true)
     return 'No matching frozen source for the deployed generation. Rebuild and sign from a fresh projection.';
   return now>=state.leadStarts?'Renewal window open. Verify the next signed expiry and production readback.':null;
+}
+
+// Report independent facts only. Passing these comparisons never grants
+// signing authority or approval to publish the old projection.
+export async function inspectFrozenStage(candidate, receipt, {controls,reconcile}){
+  const {source,successor,plan:{manifest}}=candidate;
+  const matched=!!receipt && migrationDigest(receipt)===manifest.artifacts.d1 &&
+    receipt.projectionDigest===successor.projectionSha256 &&
+    receipt.visibleIdentitySha256===manifest.visibleIdentitySha256;
+  const live=await controls();
+  const unchanged=live.restricted===true && live.sha256===source.controlsSha256 &&
+    live.sha256===successor.sourceControlsSha256;
+  return {
+    frozenSuccessor:source.kind==='frozen-projection'&&source.complete===true&&
+      source.projectionSha256===successor.projectionSha256,
+    freezeRestricted:live.restricted===true,controlsMatch:unchanged,
+    servingReceiptMatches:matched,
+    sourcePrefixMatches:matched ? await reconcile(receipt.before) : null
+  };
 }

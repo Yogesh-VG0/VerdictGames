@@ -16,7 +16,7 @@ import { recordMaintenanceAttempt } from './maintenance-due.mjs';
 import { observedSteamPlayers } from './steam-player-batch.mjs';
 import { withVerifiedEditorialModes } from '../../src/lib/utils/editorial-eligibility.mjs';
 import { admittedRotation, hasOptionalMaintenanceFetchCapacity } from './maintenance-provider-budget.mjs';
-import { collectRotationEvidence, finishRefresh, preserveCompactFields } from './rotation-budget.mjs';
+import { collectRotationEvidence, finishRefresh, preserveCompactFields, supplementalCohort, supplementalEvidence } from './rotation-budget.mjs';
 import { admitsFullRefresh, interleaveRefresh } from './enrichment-capacity.mjs';
 import { DEFAULT_ATTEMPTS, rawgFetchJson } from "./rawg-client.mjs";
 import { isInfrastructureDbError } from "./scheduler-logger.mjs";
@@ -148,13 +148,18 @@ async function getRawgScreenshots(id) {
   const data = await rawgFetchJson(`/games/${id}/screenshots`, {
     params: { page_size: 10 },
   });
-  return data.results ?? [];
+  if (!Array.isArray(data?.results) || !data.results.every(s=>typeof s?.image==='string' && s.image.startsWith('https://media.rawg.io/')))
+    throw Error('Invalid RAWG gallery response');
+  return data.results;
 }
-async function getRawgStoreLinks(id) {
+async function getRawgStoreLinks(id, strict) {
   try {
     const data = await rawgFetchJson(`/games/${id}/stores`);
-    return data.results ?? [];
-  } catch {
+    if (!Array.isArray(data?.results) || !data.results.every(s=>s && (s.game_id == null || s.game_id === id)))
+      throw Error('Invalid RAWG store response');
+    return data.results;
+  } catch (error) {
+    if (strict) throw error;
     return [];
   }
 }
@@ -445,7 +450,7 @@ export async function ingestGameDirect(sql, query, options = {}) {
     return {success:false,message:'Mapped IGDB identity unavailable'};
   }
   const [fullGame, screenshots, storeLinks] = await Promise.all([
-    rawgDetail ?? getRawgGame(best.id), compact ? [] : getRawgScreenshots(best.id), compact ? [] : getRawgStoreLinks(best.id),
+    rawgDetail ?? getRawgGame(best.id), compact ? [] : getRawgScreenshots(best.id), compact ? [] : getRawgStoreLinks(best.id, forceRefresh),
   ]);
 
   // ── 5. Enrich from multiple sources ──
@@ -607,7 +612,8 @@ export async function ingestGameDirect(sql, query, options = {}) {
       cover, reviewed: artwork.reviewed, protectExisting: existing.is_featured_manual,
     })
     : selectedHeader;
-  const finalSS = igdbSS.length ? igdbSS : ssUrls;
+  const evidence = supplementalEvidence(igdbData, steamDet, steamAppId);
+  const finalSS = evidence.galleryId ? igdbSS : ssUrls;
   const monetization = !offer ? "Unknown" : isFree ? "Free" : "Paid";
   const now = new Date().toISOString();
 
@@ -686,7 +692,7 @@ export async function ingestGameDirect(sql, query, options = {}) {
     // Fetch current editorial values to check which ones are already set
     const [cur] = await sql`SELECT ${sql(["title","subtitle","description","cover_image",
       "screenshots","pros","cons","verdict_summary","performance_notes","monetization_notes",
-      "monetization","developer","publisher","media_source"])}, updated_at::text AS write_revision
+      "monetization","developer","publisher","media_source","steam_url"])}, updated_at::text AS write_revision
       FROM games WHERE id = ${existing.id}`;
 
     const upd = {};
@@ -743,7 +749,7 @@ export async function ingestGameDirect(sql, query, options = {}) {
     if (cur?.cover_image && !Object.hasOwn(upd, 'cover_image')) upd.media_source = cur.media_source;
 
     preserveRefreshEvidence(upd, existing);
-    if (compact) preserveCompactFields(upd);
+    if (compact) preserveCompactFields(upd, evidence, cur);
     const updateHeader = header && header !== existing.header_image;
     if (updateHeader || Object.keys(upd).length > 0) {
       const affected = await runCatalogueWrite(sql, "provider-ingest", async (tx, register) => {
@@ -782,7 +788,7 @@ export async function ingestGameDirect(sql, query, options = {}) {
 
   if (!gameId) return { success: false, gameId: null, slug, title: fullGame.name, rawgId: fullGame.id, message: "DB insert failed.", alreadyExisted: false };
 
-  return { success: true, compact:!!compact, gameId, slug, title: fullGame.name, rawgId: fullGame.id, message: existing ? `"${fullGame.name}" refreshed.` : `"${fullGame.name}" ingested.`, alreadyExisted: !!existing };
+  return { success: true, compact:!!compact, evidence:rotation ? evidence : null, gameId, slug, title: fullGame.name, rawgId: fullGame.id, message: existing ? `"${fullGame.name}" refreshed.` : `"${fullGame.name}" ingested.`, alreadyExisted: !!existing };
 }
 
 // ══════════════════════════════════════════════════
@@ -798,14 +804,14 @@ export async function reEnrichBatch(sql, { limit = 10 } = {}) {
   const batchLimit = Math.min(Math.max(1, limit), admittedRotation?.games ?? 50);
   const deadline = Date.now()+35*60000;
   // Fail before contacting providers or claiming games on an older schema.
-  if (admittedRotation) await sql`SELECT compact_at FROM public.maintenance_item_due_state LIMIT 0`;
+  if (admittedRotation) await sql`SELECT compact_at,gallery_at,gallery_igdb_id,listing_at,listing_app_id FROM public.maintenance_item_due_state LIMIT 0`;
   const lockCutoff = new Date(Date.now() - 10 * 60000).toISOString();
   const priorityLimit = Math.min(Math.max(0, batchLimit - 1), 4);
   // Reuse the priority scan. Report target breaches even when all due
   // games are locked or backing off. Timestamps alone do not qualify growth.
   const snapshot = await sql`
     WITH candidates AS MATERIALIZED (
-      SELECT g.id, g.title, g.igdb_id, g.last_enriched_at, g.players_updated_at, g.current_players,
+      SELECT g.id, g.title, g.igdb_id, g.last_enriched_at, (g.rawg_id IS NULL OR g.rawg_id<=0) AS unmapped, g.players_updated_at, g.current_players,
         g.steam_app_id, g.is_refreshing, g.refresh_started_at, s.next_attempt_at, s.failures,
         ((g.release_date BETWEEN current_date - 30 AND current_date + 30 OR g.trending IS TRUE
       OR (g.steam_app_id IS NOT NULL AND g.rawg_id IS NOT NULL AND
@@ -833,7 +839,7 @@ export async function reEnrichBatch(sql, { limit = 10 } = {}) {
       FROM cohorts
     )
     SELECT picked.*, summary.catalogue FROM summary LEFT JOIN (
-      SELECT g.id, g.title, g.igdb_id, g.last_enriched_at FROM candidates g WHERE urgent
+      SELECT g.id, g.title, g.igdb_id, g.last_enriched_at, g.unmapped FROM candidates g WHERE urgent
       AND CASE WHEN g.failures > 0 THEN g.next_attempt_at
         ELSE LEAST(g.next_attempt_at, COALESCE(g.last_enriched_at + interval '1 day', '-infinity')) END <= now()
       AND (g.is_refreshing IS DISTINCT FROM true OR g.refresh_started_at < ${lockCutoff} OR g.refresh_started_at IS NULL)
@@ -865,6 +871,7 @@ export async function reEnrichBatch(sql, { limit = 10 } = {}) {
     SELECT id,title,igdb_id,last_enriched_at,unmapped FROM (SELECT id,title,igdb_id,last_enriched_at,unmapped,due_at FROM ranked
     WHERE NOT ${!!admittedRotation} OR NOT unmapped OR by_mapping <= 2
     ORDER BY (needs_rawg AND n<=${Math.floor(slots/2)}) DESC, due_at,id LIMIT ${slots}) picked ORDER BY due_at,id`;
+  const extras = admittedRotation ? supplementalCohort(priority,rotating,admittedRotation) : null;
   const all = interleaveRefresh(priority, rotating);
   const rotationEvidence = admittedRotation ? await collectRotationEvidence(all, ids =>
     igdbQ('games', `where id = (${ids.join(',')}) & game_type = 0; fields ${igdbDetailFields}; limit ${ids.length};`)) : null;
@@ -877,7 +884,7 @@ export async function reEnrichBatch(sql, { limit = 10 } = {}) {
   let ok = 0, fail = 0;
   let budgetDeferred=0;
   for (const game of all) {
-    const compact = admittedRotation && game.dueDays===45 && !game.unmapped;
+    const compact = Boolean(extras && !extras.has(game.id) && !game.unmapped);
     const admitted = compact ? hasOptionalMaintenanceFetchCapacity('https://api.rawg.io',DEFAULT_ATTEMPTS)
       : admitsFullRefresh(DEFAULT_ATTEMPTS);
     if (!admitted || (admittedRotation &&
@@ -902,11 +909,12 @@ export async function reEnrichBatch(sql, { limit = 10 } = {}) {
       continue;
     }
 
-    let succeeded = false, compactWritten = false;
+    let succeeded = false, compactWritten = false, observedFields;
     try {
-      const r = await ingestGameDirect(sql, game.title, { forceRefresh: true, expectedGameId: game.id, lease:now, rotationEvidence, rotating:game.dueDays===45 });
+      const r = await ingestGameDirect(sql, game.title, { forceRefresh: true, expectedGameId: game.id, lease:now, rotationEvidence, rotating:compact });
       succeeded = r.success;
       compactWritten = r.compact === true;
+      observedFields = r.evidence;
       if (succeeded) coverage[r.compact ? 'compactSuccess' : 'supplementalSuccess']++;
       if (r.success) { ok++; log.push(`OK ${game.title}`); } else { coverage.deferred++; fail++; log.push(`FAIL ${game.title} — ${r.message}`); }
     } catch (e) {
@@ -916,7 +924,7 @@ export async function reEnrichBatch(sql, { limit = 10 } = {}) {
     }
     finally {
       const days = admittedRotation && game.dueDays===45 ? 42 : game.dueDays;
-      await finishRefresh(sql,game.id,now,succeeded,days,compactWritten,recordMaintenanceAttempt);
+      await finishRefresh(sql,game.id,now,succeeded,days,compactWritten,recordMaintenanceAttempt,observedFields);
     }
     await new Promise(r => setTimeout(r, 500)); // rate limit
   }

@@ -33,3 +33,22 @@ it("does not turn a failed schema request into an empty game", async () => {
   const {getSteamAchievements}=await import("./steam");
   await expect(getSteamAchievements(321)).rejects.toThrow("schema unavailable");
 });
+
+it("ranks the complete visible schema before materializing the requested prefix", async () => {
+  vi.stubEnv("STEAM_API_KEY", "fixture");
+  const image = (app: number) => `https://cdn.cloudflare.steamstatic.com/steamcommunity/public/images/apps/${app}/${"a".repeat(40)}.jpg`;
+  const achievements = ["unknown", "hidden", "common", "rare"].map(name => ({
+    name, displayName: name, hidden: Number(name === "hidden"), icon: image(123), icongray: image(456),
+  }));
+  vi.stubGlobal("fetch", vi.fn(async (url: string) => url.includes("/GetSchemaForGame/")
+    ? Response.json({game:{availableGameStats:{achievements}}})
+    : Response.json({achievementpercentages:{achievements:[
+      {name:"hidden",percent:99},{name:"common",percent:77},{name:"rare",percent:11},
+    ]}})));
+  const {getSteamAchievementPage}=await import("./steam");
+  const page=await getSteamAchievementPage(123,1);
+  expect(page.total).toBe(3);
+  expect(page.achievements).toHaveLength(1);
+  expect(page.achievements[0]).toMatchObject({name:"common", percent:77, icongray:""});
+  expect(page.achievements[0].icon).toContain("/community_assets/images/apps/123/");
+});
