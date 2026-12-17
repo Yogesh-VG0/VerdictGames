@@ -16,7 +16,8 @@ export function panelOrigin(manifest,application){
   const signed=signedOrigin(manifest,application);
   // Paths are compiled from the exact release's verified API asset receipt.
   const lists=publicLists(manifest,signed,listFilters,(page,owner,kind,visible)=>
-    readListSummaries(getPublicSupabase(),page,owner,false,kind,visible));
+    readListSummaries(getPublicSupabase(),page,owner,false,kind,visible,{
+      generation:manifest.generation,snapshot:manifest.managedOverview}));
   const prepared=new Set(manifest.gameApi);
   const handlers={reviews,editorial,news,achievements,related,'steam-reviews':steam,'system-requirements':requirements};
   return {fetch(req,env,ctx){

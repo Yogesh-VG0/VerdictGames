@@ -97,6 +97,15 @@ test('prepared origin requires complete coverage and binds each packed response 
   const gameApi=members.map(({id,kind},index)=>[base+kind,
     {id,index,kind,file,slug:'title',expiresAt:20,count:2}]);
   const release={origin,generation,expiresAt:30,documents:[['/game/title','/game/title.html']],gameApi};
+  const card={id:'one',slug:'title'};
+  const list={isSystemManaged:true,isPublic:true,games:[card]};
+  const overview={generation,fingerprint:'e'.repeat(64),expires:20,result:{page:1,hasNext:false,items:[list]}};
+  const pack=managedOverview=>preparedOriginManifest(manifest,{...release,managedOverview});
+  assert.deepEqual(pack(overview).managedOverview,overview);
+  for(const change of [{generation:'0'.repeat(64)},{expires:31},{fingerprint:''}])
+    assert.throws(()=>pack({...overview,...change}),/Invalid prepared list/);
+  for(const change of [{ownerId:'private'},{isPublic:false},{games:[{...card,slug:'changed'}]}])
+    assert.throws(()=>pack({...overview,result:{...overview.result,items:[{...list,...change}]}}),/Invalid prepared list/);
   assert.throws(()=>preparedOriginManifest(manifest,{...release,gameApi:gameApi.slice(1)}),/Missing prepared/);
   assert.throws(()=>preparedOriginManifest(manifest,{...release,gameApi:[...gameApi,
     [base.replace('title','wrong')+'related',gameApi[0][1]]]}),/does not match/);
