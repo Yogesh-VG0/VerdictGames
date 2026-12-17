@@ -1,3 +1,4 @@
+import { searchSourceSchema, searchSourceInsert } from "../database/search-source-index.mjs";
 import assert from "node:assert/strict";
 import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
@@ -228,4 +229,41 @@ test("replacement rehearsal reproduces a pinned legacy plan and discards denied 
   assert.ok(!JSON.stringify(plan).includes(games[1].id));
   manifest.servingPlanSha256 = "c".repeat(64);
   assert.throws(derive, /cannot be reproduced/);
+});
+
+test("search indexes and response evidence apply reviewed graduation only to the verified edition", () => {
+  const released = { ...fixture(2).games[0], id: "298478cc-4a3e-4892-9ff6-aeeae15dbfd7",
+    slug: "path-of-exile-2", title: "Path of Exile 2", steam_app_id: 2694490, rawg_id: 391403,
+    release_date: "2024-12-06", release_status: "early_access" };
+  const edition = { ...released, id: fixture(2).games[1].id, slug: "another-edition" };
+  const games = [released, edition];
+  const projection = { schemaVersion: 1, before: "125", games, players: [], mobile: [] };
+  const seal = { kind: "frozen-projection", complete: true, controlsSha256: "b".repeat(64),
+    projectionSha256: migrationDigest(projection) };
+  const d1Receipt = { before: projection.before, projectionDigest: seal.projectionSha256,
+    visibleIdentitySha256: migrationDigest(games.map(({ id, slug }) => [id, slug]).sort()) };
+  const stage = planFullCatalogueStage({ source: seal, projection, d1Receipt });
+  const rows = prepareServingCatalogue(stage, stage.receipt.stage, new Map()).batches.flat();
+  const table = t => rows.filter(([name]) => name === t).map(([, values]) => values);
+  const source = table("search_source"), texts = table("search_text");
+  const game = table("game").find(row => row[0] === released.id);
+  assert.equal(JSON.parse(game[7]).release_date, "2026-12-11");
+  assert.equal(JSON.parse(game[8]).release_date, "2026-12-11");
+  assert.deepEqual(JSON.parse(game[9]).year, ["2026"]);
+  const byId = new Map(source.map(([key, json]) => [JSON.parse(json).id, [key, JSON.parse(json)]]));
+  const [key, evidence] = byId.get(released.id);
+  assert.equal(evidence.release_date, "2026-12-11");
+  assert.equal(evidence.release_status, "released");
+  assert.equal(byId.get(edition.id)[1].release_date, "2024-12-06");
+  assert.equal(released.release_date, "2024-12-06");
+  const sqlite = new DatabaseSync(":memory:");
+  try {
+    for (const sql of searchSourceSchema) sqlite.exec(sql);
+    for (const row of source) sqlite.prepare(searchSourceInsert.source).run(...row);
+    for (const row of texts) sqlite.prepare(searchSourceInsert.texts).run(...row);
+    const ids = year => sqlite.prepare("SELECT rowid FROM search_text WHERE search_text MATCH ?")
+      .all('facets : "|y:' + year + '|"').map(row => row.rowid);
+    assert.deepEqual(ids(2026), [key]);
+    assert.deepEqual(ids(2024), [byId.get(edition.id)[0]]);
+  } finally { sqlite.close(); }
 });

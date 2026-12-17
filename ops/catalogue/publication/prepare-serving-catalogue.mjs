@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { reconcileStoreRelease } from "../../../src/lib/utils/store-release-history.mjs";
 import { catalogueRows, insertRankIndex, placeholders, schema, statements } from "../database/catalogue-d1.mjs";
 import { createSearchSource, searchSourceInsert, searchSourceSchema } from "../database/search-source-index.mjs";
 import { migrationDigest } from "./reconcile-current-data.mjs";
@@ -107,7 +108,7 @@ export function deriveRestrictedServingPlan(receipt, projection, manifest, denie
     visibleIdentitySha256: receipt.visibleIdentitySha256 }, receipt.stage);
   assert.equal(base.servingPlanSha256, manifest.servingPlanSha256, "Legacy physical keys cannot be reproduced");
   const plan = prepareServingCatalogue(restricted.stage, restricted.stage.receipt.stage, new Map(), day,
-    { plan: base, expectedDigest: manifest.servingPlanSha256 });
+    { plan: base, expectedDigest: manifest.servingPlanSha256, historicalReplay: true });
   const identical = plan.batchesSha256.filter((hash, i) => hash === base.batchesSha256[i]).length;
   return { restricted, plan, identical };
 }
@@ -117,7 +118,11 @@ function assembleServingRows(projection, d1Receipt, expectedStage, discoveryEvid
   for (const { game_id, recorded_at, player_count } of projection.players) {
     observations.get(game_id).push([recorded_at, player_count]);
   }
-  const games = projection.games.map(game => ({ ...game, player_history: observations.get(game.id) }));
+  // Keep the archived source intact. A new discovery generation must materialize
+  // the same verified release milestone into cards, details and both indexes.
+  const reviewed = discoveryEvidence && !prior?.historicalReplay;
+  const games = projection.games.map(game => ({ ...(reviewed ? reconcileStoreRelease(game) : game),
+    player_history: observations.get(game.id) }));
   // A replacement may anchor physical keys to an independently verified prior plan.
   // Never use a prior score, card or ranking decision to select the new membership.
   const ranks = [], ordinals = [], charts = [];
