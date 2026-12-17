@@ -191,6 +191,31 @@ async function run(env, allowPreparation = true, readBudget, admissionSample) {
       env.CATALOGUE_PUBLISHER_STAGED_RELEASE?.length < 400,
     'Serving stage requires the protected owner and the exact catalogue binding');
     const input = JSON.parse(env.CATALOGUE_PUBLISHER_STAGED_RELEASE);
+    if (Object.hasOwn(input, 'chartBlocks')) {
+      const { checkChartWindow, stageChartBlocks } = await import('./isolated-chart-stage.mjs');
+      assert.ok(mode === 'stage-serving-catalogue' && !sealOnly && writeToken &&
+        env.CATALOGUE_SCOPED_PUBLICATION_HOLD === 'true' && env.CATALOGUE_PUBLISHER_ENABLED === 'false');
+      if (!checkChartWindow(input,Date.now(),slot)) return { outcome:'isolated-chart-outside-window' };
+      if (readBudget.remaining() < 65000) return { outcome:'isolated-chart-read-deferred' };
+      phase = 'isolated chart preflight';
+      const observer = createScopedRenewalCloudflare({ accountId, workerName, visibilityDatabaseId,
+        workerReadToken: readToken, ledgerReadToken: readToken, readBudget });
+      const queued = await control.prepare('SELECT candidate_sha256,body,signature FROM hosted_publication_candidate WHERE slot=1', 4).bind().first();
+      const scope = { stage:input.stage, plan:input.plan, chartDay:input.chartDay, recovered:true };
+      let plan;
+      const checked = await readRenewalState(queued, observer, control, config,
+        { ...env, CATALOGUE_PUBLISHER_STAGED_RELEASE:JSON.stringify(scope) }, catalogue, undefined,
+        value => { plan = value; });
+      assert.ok(plan && checked.replacement?.recovered && checkChartWindow(input,Date.now(),slot));
+      phase = 'isolated chart staging';
+      let sample;
+      const hold = createPublicationWriteBudget(control, async () => {
+        if (!sample || Date.now() - Date.parse(sample.observedAt) >= 45000) sample = await quota();
+        return sample;
+      }, { protectedWrites: 25000 });
+      return stageChartBlocks({ db:catalogue, plan, input, hold, remaining:() => readBudget.remaining(),
+        deadline:Math.min(deadline + 60000,input.until - 60000) });
+    }
     if (input.restrictedSource === true) {
       const { restrictedStageWindow, stageRestrictedSource } = await import('./stage-full-catalogue.mjs');
       const scope = restrictedStageWindow(input, env);
@@ -1436,7 +1461,7 @@ try {
   process.exitCode = 1;
 }
 
-async function readRenewalState(queued,cloud,control,config,env,catalogue,onVerifiedStage){
+async function readRenewalState(queued,cloud,control,config,env,catalogue,onVerifiedStage,onChartPlan){
     if (!queued) return { outcome: 'renewal-queue-empty' };
     const key = Buffer.from(env.CATALOGUE_PUBLISHER_SIGNING_KEY ?? '', 'base64');
     let envelope;
@@ -1467,7 +1492,9 @@ async function readRenewalState(queued,cloud,control,config,env,catalogue,onVeri
         'Replacement requires the unchanged, unclaimed predecessor and frozen successor');
         const input=JSON.parse(request);
         const recovered = input.recovered === true;
-        if (recovered) assert.ok(!onVerifiedStage && env.CATALOGUE_PUBLISHER_MODE === 'verify-renewal-readiness',
+        if (recovered) assert.ok(!onVerifiedStage && (onChartPlan
+          ? env.CATALOGUE_PUBLISHER_MODE === 'stage-serving-catalogue'
+          : env.CATALOGUE_PUBLISHER_MODE === 'verify-renewal-readiness'),
           'Recovered source verification is read-only');
         assert.deepEqual(Object.keys(input).sort(),recovered ? ['chartDay','plan','recovered','stage'] : ['chartDay','plan','stage']);
         validateServingChartDay(input.chartDay,true);
@@ -1489,6 +1516,10 @@ async function readRenewalState(queued,cloud,control,config,env,catalogue,onVeri
           reconcile:before=>verifyServingSourceReconciliation(control,candidate,before)
         });
         assert.deepEqual(end,inspection,'Source changed during replacement verification');
+        if (onChartPlan) {
+          assert.ok(recovered);
+          onChartPlan(derived.plan);
+        }
         if (onVerifiedStage) {
           assert.deepEqual(await observeRenewal(envelope,cloud,control,config), observed, "Publication drifted during derivation");
           onVerifiedStage(derived.restricted.stage);
