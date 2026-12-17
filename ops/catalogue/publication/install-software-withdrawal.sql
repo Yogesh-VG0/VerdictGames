@@ -50,7 +50,14 @@ LANGUAGE sql STABLE SET search_path='' AS $check$
       ('catalogue_mutation.slug_owner'::regclass,'scoped_publication_alias',62)
     ) expected(rel,name,kind) ON (t.tgrelid,t.tgname,t.tgtype)=(expected.rel,expected.name,expected.kind)
     WHERE t.tgfoid='catalogue_mutation.reject_scoped_publication_mutation()'::regprocedure
-      AND NOT t.tgisinternal AND t.tgenabled='A' AND t.tgqual IS NULL AND t.tgattr=''::int2vector)
+      AND NOT t.tgisinternal AND t.tgenabled='A' AND t.tgattr=''::int2vector
+      AND CASE WHEN t.tgname='scoped_publication_games_update' THEN
+        -- The frozen production trigger compares 83 signed fields. Pin the
+        -- complete definition, including the predicate and its ordering.
+        t.tgqual IS NOT NULL AND pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to(
+          pg_catalog.pg_get_triggerdef(t.oid,false),'UTF8')),'hex')
+          ='7ae6f7d670af16d39fb7b35d9b16421cfb0eae09298396bd638f2e9ab372c31f'
+      ELSE t.tgqual IS NULL END)
 $check$;
 REVOKE ALL ON FUNCTION catalogue_mutation.software_freeze_valid() FROM PUBLIC,anon,authenticated,service_role;
 GRANT EXECUTE ON FUNCTION catalogue_mutation.software_freeze_valid() TO catalogue_software_executor;

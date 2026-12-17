@@ -31,7 +31,46 @@ BEGIN
 END;
 $guard$;
 
+-- Reconstruct the conditional production freeze in this disposable fixture.
+DO $fixture$
+DECLARE col text; old_fields text; new_fields text;
+BEGIN
+  FOREACH col IN ARRAY string_to_array(
+    'id,slug,title,subtitle,cover_image,header_image,screenshots,platforms,genres,tags,developer,pub' ||
+    'lisher,release_date,description,score,verdict_label,verdict_summary,pros,cons,monetization,perf' ||
+    'ormance_notes,monetization_notes,steam_url,play_store_url,review_count,user_score,featured,rawg' ||
+    '_id,steam_app_id,created_at,price_current,price_currency,price_lowest,price_deal_url,is_free,pe' ||
+    'ak_players_24h,trailer_url,trailer_thumbnail,igdb_id,igdb_url,igdb_rating,igdb_summary,wikipedi' ||
+    'a_url,wikipedia_excerpt,metacritic_url,website_url,reddit_url,cheapshark_id,last_enriched_at,en' ||
+    'richment_sources,steam_rating_label,rawg_metacritic,rawg_rating,score_source,hltb_main,hltb_ext' ||
+    'ras,hltb_completionist,hltb_last_fetched,franchise,is_featured_manual,is_trending_manual,manual' ||
+    '_score,is_refreshing,refresh_started_at,steam_positive_count,steam_total_count,community_score,' ||
+    'critic_score,critic_source_count,confidence,verdict_score,is_provisional,release_status,media_s' ||
+    'ource,completeness_score,is_adult,explore_title_key,explore_year_suffix,explore_franchise_key,e' ||
+    'xplore_developer_key,explore_publisher_key,explore_primary_safe,explore_early_access', ',')
+  LOOP
+    IF NOT EXISTS (SELECT FROM pg_attribute WHERE attrelid='public.games'::regclass AND attname=col) THEN
+      EXECUTE format('ALTER TABLE public.games ADD COLUMN %I text',col);
+    END IF;
+    old_fields := concat_ws(',',old_fields,format('OLD.%I',col));
+    new_fields := concat_ws(',',new_fields,format('NEW.%I',col));
+  END LOOP;
+  EXECUTE format('CREATE OR REPLACE TRIGGER scoped_publication_games_update AFTER UPDATE ON public.games
+    FOR EACH ROW WHEN (ROW(%s) IS DISTINCT FROM ROW(%s))
+    EXECUTE FUNCTION catalogue_mutation.reject_scoped_publication_mutation()',old_fields,new_fields);
+END $fixture$;
+ALTER TABLE public.games ENABLE ALWAYS TRIGGER scoped_publication_games_update;
+
 \ir install-software-withdrawal.sql
+BEGIN;
+CREATE OR REPLACE TRIGGER scoped_publication_games_update AFTER UPDATE ON public.games
+  FOR EACH ROW WHEN (OLD.slug IS DISTINCT FROM NEW.slug)
+  EXECUTE FUNCTION catalogue_mutation.reject_scoped_publication_mutation();
+ALTER TABLE public.games ENABLE ALWAYS TRIGGER scoped_publication_games_update;
+DO $$ BEGIN
+  IF catalogue_mutation.software_freeze_valid() IS NOT FALSE THEN RAISE EXCEPTION 'Partial freeze accepted'; END IF;
+END $$;
+ROLLBACK;
 
 DO $check$
 DECLARE principal text;
