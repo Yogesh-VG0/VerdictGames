@@ -110,7 +110,7 @@ export function deriveRestrictedServingPlan(receipt, projection, manifest, denie
   const plan = prepareServingCatalogue(restricted.stage, restricted.stage.receipt.stage, new Map(), day,
     { plan: base, expectedDigest: manifest.servingPlanSha256, historicalReplay: !reviewed });
   const identical = plan.batchesSha256.filter((hash, i) => hash === base.batchesSha256[i]).length;
-  return { restricted, plan, identical };
+  return { restricted, plan, identical, base };
 }
 
 function assembleServingRows(projection, d1Receipt, expectedStage, discoveryEvidence, chartDay, prior) {

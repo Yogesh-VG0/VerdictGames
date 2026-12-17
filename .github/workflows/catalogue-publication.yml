@@ -116,7 +116,7 @@ jobs:
           CATALOGUE_PUBLICATION_SLOT: ${{ github.event.inputs.scheduled_slot_utc }}
           CATALOGUE_EXTERNAL_CRON_ACTOR_ID: ${{ vars.CATALOGUE_EXTERNAL_CRON_ACTOR_ID }}
           CATALOGUE_EDGE_PLAYER_FENCE: ${{ inputs.player_slot != '' && secrets.CATALOGUE_EDGE_PLAYER_FENCE || '' }}
-          CATALOGUE_PUBLISHER_STAGED_RELEASE: ${{ inputs.serving_slot != '' && vars.CATALOGUE_AUTOMATIC_SERVING_STAGE || github.event.inputs.staged_release }}
+          CATALOGUE_PUBLISHER_STAGED_RELEASE: ${{ inputs.serving_slot != '' && (vars.CATALOGUE_INACTIVE_DELTA || vars.CATALOGUE_AUTOMATIC_SERVING_STAGE) || github.event.inputs.staged_release }}
           CATALOGUE_SERVING_STAGE_SLOT: ${{ inputs.serving_slot }}
           CATALOGUE_SERVING_ACTIVATION_PLAN: ${{ inputs.serving_activation }}
           CATALOGUE_SERVING_ACTIVATION_INTENT: ${{ (inputs.serving_activation != '' || inputs.serving_slot != '') && vars.CATALOGUE_SERVING_ACTIVATION_INTENT || '' }}

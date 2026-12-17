@@ -134,6 +134,12 @@ async function run(env, allowPreparation = true, readBudget, admissionSample) {
     const accounting = createPublicationD1({ accountId, databaseId: visibilityDatabaseId, readToken,
       writeToken: env.CATALOGUE_PUBLISHER_D1_ACCOUNTING_TOKEN?.trim() ?? writeToken });
     const scheduledStage = mode === 'stage-serving-catalogue' && env.CATALOGUE_SERVING_STAGE_SLOT;
+    if (scheduledStage && env.CATALOGUE_PUBLISHER_STAGED_RELEASE?.includes('"delta"')) {
+      const window = JSON.parse(env.CATALOGUE_PUBLISHER_STAGED_RELEASE);
+      const stamp = Date.parse(env.CATALOGUE_SERVING_STAGE_SLOT);
+      if (!Array.isArray(window.slots) || !window.slots.includes(stamp) ||
+          Date.now() < window.from || Date.now() >= window.until) return {outcome:'inactive-slot-not-approved'};
+    }
     const usage = scheduledStage ? readPublicationQuota({ ...config, analyticsToken: readToken, billingToken: readToken,
       idleDayProbe: { databaseId: visibilityDatabaseId, readToken } }) : quota();
     const sample = await usage.catch(error => {
@@ -191,28 +197,88 @@ async function run(env, allowPreparation = true, readBudget, admissionSample) {
       env.CATALOGUE_PUBLISHER_STAGED_RELEASE?.length < 400,
     'Serving stage requires the protected owner and the exact catalogue binding');
     const input = JSON.parse(env.CATALOGUE_PUBLISHER_STAGED_RELEASE);
-    if (Object.hasOwn(input, 'chartBlocks')) {
+    if (Object.hasOwn(input, 'chartBlocks') || Object.hasOwn(input, 'delta')) {
+      const delta = Object.hasOwn(input, 'delta');
+      const windowInput = { ...input };
+      if (delta) {
+        assert.ok(!Object.hasOwn(input,'chartBlocks'));
+        if (automatic) {
+          assert.ok(Array.isArray(input.slots) && input.slots.length > 0 && input.slots.length <= 6 &&
+            input.slots.every((t,i)=>Number.isSafeInteger(t) && t>=input.from && t<input.until &&
+              (!i || input.slots[i-1]<t) && matchesSlot(hourlyPlayersCron,t)) &&
+            input.slots.includes(Date.parse(slot)), 'Missing exact inactive stage slot');
+          delete windowInput.slots;
+        }
+        windowInput.chartBlocks = input.delta;
+        delete windowInput.delta;
+      }
       const { checkChartWindow, stageChartBlocks } = await import('./isolated-chart-stage.mjs');
       assert.ok(mode === 'stage-serving-catalogue' && !sealOnly && writeToken &&
         env.CATALOGUE_SCOPED_PUBLICATION_HOLD === 'true' && env.CATALOGUE_PUBLISHER_ENABLED === 'false');
-      if (!checkChartWindow(input,Date.now(),slot)) return { outcome:'isolated-chart-outside-window' };
-      if (readBudget.remaining() < 65000) return { outcome:'isolated-chart-read-deferred' };
+      if (!checkChartWindow(windowInput,Date.now(),slot)) return { outcome:'isolated-chart-outside-window' };
+      if (readBudget.remaining() < (delta ? 300000 : 65000)) return { outcome:'isolated-chart-read-deferred' };
+      if (delta) {
+        const capacity = await servingWriteHeadroom(control,admissionSample,25000);
+        if (!capacity || capacity.available < 1100) return {outcome:'inactive-write-admission-deferred'};
+      }
       phase = 'isolated chart preflight';
       const observer = createScopedRenewalCloudflare({ accountId, workerName, visibilityDatabaseId,
         workerReadToken: readToken, ledgerReadToken: readToken, readBudget });
-      const queued = await control.prepare('SELECT candidate_sha256,body,signature FROM hosted_publication_candidate WHERE slot=1', 4).bind().first();
+      const observePrivateQueue = () => control.prepare('SELECT candidate_sha256,body,signature FROM hosted_publication_candidate WHERE slot=1',4).bind().first();
+      const queued = await observePrivateQueue();
       const scope = { stage:input.stage, plan:input.plan, chartDay:input.chartDay, recovered:true };
-      let plan;
+      let plan, parent;
       const checked = await readRenewalState(queued, observer, control, config,
         { ...env, CATALOGUE_PUBLISHER_STAGED_RELEASE:JSON.stringify(scope) }, catalogue, undefined,
-        value => { plan = value; });
-      assert.ok(plan && checked.replacement?.recovered && checkChartWindow(input,Date.now(),slot));
+        (value, base) => { plan = value; parent = base; }, delta);
+
+      assert.ok(plan && checked.replacement?.recovered && checkChartWindow(windowInput,Date.now(),slot));
       phase = 'isolated chart staging';
       let sample;
       const hold = createPublicationWriteBudget(control, async () => {
         if (!sample || Date.now() - Date.parse(sample.observedAt) >= 45000) sample = await quota();
         return sample;
       }, { protectedWrites: 25000 });
+      if (delta) {
+        phase = 'private replacement checkpoint';
+        const { chartStage, verifyChartBlocks, compactServingPlan } = await import('./isolated-chart-stage.mjs');
+        const { planInactiveTransition, resumeInactiveTransition } = await import('./inactive-transition.mjs');
+        const blocks = chartStage(plan).digest;
+        await verifyChartBlocks(catalogue,plan,blocks);
+        const target = compactServingPlan(plan,blocks);
+        const transition = planInactiveTransition(parent,target);
+        assert.equal(transition.digest,input.delta);
+        // A verified scope can be observed repeatedly without a second sweep.
+        const currentScope = await catalogue.prepare('SELECT digest FROM next_catalogue_plan WHERE slot=1',4).bind().first();
+        const until = Math.min(deadline + (automatic ? 300000 : 60000), input.until - 60000);
+        if (currentScope?.digest === target.servingPlanSha256) {
+          const prior = await readServingCatalogueCompletion(catalogue,target.stage,target.servingPlanSha256);
+          if (prior) {
+            assert.deepEqual(prior,{...target.d1Receipt,servingPlanSha256:target.servingPlanSha256});
+            return { outcome:'inactive-delta-already-sealed', physical:target.servingPlanSha256 };
+          }
+          const { verifyServingCatalogueStage, servingVerificationReadLimit } = await import('./prepare-serving-catalogue.mjs');
+          if (readBudget.remaining() < servingVerificationReadLimit(target)+servingCompletionReadLimit ||
+              until-Date.now() < 180000) return { outcome:'inactive-delta-needs-verification-window' };
+          phase = 'independent inactive replacement readback';
+          const receipt = await verifyServingCatalogueStage(catalogue,target,plan);
+          assert.ok(Date.now()<until && checkChartWindow(windowInput,Date.now(),slot));
+          assert.deepEqual(await observePrivateQueue(),queued);
+          const sealed = await sealServingCatalogueCompletion(catalogue, target, receipt, async request => {
+            if (Date.now()>=until) return null;
+            const permit = await hold(request);
+            return permit ? { ...permit,deadline:Math.min(until,permit.deadline) } : null;
+          });
+          return { outcome:sealed?'inactive-delta-sealed':'inactive-delta-seal-deferred', physical:target.servingPlanSha256 };
+        }
+        // Bound the first day independently of provider metric lag. The same
+        // absolute prefix is enforced by every same-day continuation.
+        const firstDay = Math.floor(input.from / 86400000) === Math.floor(Date.now() / 86400000);
+        const result = await resumeInactiveTransition({ db:catalogue,transition,expected:input.delta,hold,
+          maxPrefixWrites:firstDay && automatic ? 12000 : Infinity,
+          remaining:()=>readBudget.remaining(),deadline:until });
+        return { ...result, physical:target.servingPlanSha256 };
+      }
       return stageChartBlocks({ db:catalogue, plan, input, hold, remaining:() => readBudget.remaining(),
         deadline:Math.min(deadline + 60000,input.until - 60000) });
     }
@@ -1461,7 +1527,7 @@ try {
   process.exitCode = 1;
 }
 
-async function readRenewalState(queued,cloud,control,config,env,catalogue,onVerifiedStage,onChartPlan){
+async function readRenewalState(queued,cloud,control,config,env,catalogue,onVerifiedStage,onChartPlan,delta = false){
     if (!queued) return { outcome: 'renewal-queue-empty' };
     const key = Buffer.from(env.CATALOGUE_PUBLISHER_SIGNING_KEY ?? '', 'base64');
     let envelope;
@@ -1475,7 +1541,19 @@ async function readRenewalState(queued,cloud,control,config,env,catalogue,onVeri
       const {stage,plan}=servingCutoverBinding(candidate);
       const {verifyServingSourceReconciliation}=await import('./serving-catalogue-cutover.mjs');
       const {inspectFrozenStage}=await import('./observe-renewal.mjs');
-      const receipt=await readServingCatalogueCompletion(catalogue,stage,plan);
+      // An explicitly authorized restriction changes the private scope pointer.
+      // Check the original signed receipt as history only. The continuation
+      // also requires an exact prefix hash from the derived transition.
+      let receipt;
+      if (delta) {
+        assert.ok(onChartPlan && !onVerifiedStage && env.CATALOGUE_PUBLISHER_MODE === 'stage-serving-catalogue' &&
+          env.CATALOGUE_SCOPED_PUBLICATION_HOLD === 'true' && env.CATALOGUE_PUBLISHER_ENABLED === 'false');
+        const historical = await catalogue.prepare('SELECT receipt FROM next_catalogue_verified WHERE digest=? AND stage=?',4)
+          .bind(plan,stage).first();
+        assert.ok(historical);
+        receipt = JSON.parse(historical.receipt);
+        assert.equal(receipt.servingPlanSha256,plan);
+      } else receipt=await readServingCatalogueCompletion(catalogue,stage,plan);
       const sql=await openSource(config,env);
       try{
         const inspection=await inspectFrozenStage(candidate,receipt,{
@@ -1518,7 +1596,7 @@ async function readRenewalState(queued,cloud,control,config,env,catalogue,onVeri
         assert.deepEqual(end,inspection,'Source changed during replacement verification');
         if (onChartPlan) {
           assert.ok(recovered);
-          onChartPlan(derived.plan);
+          onChartPlan(derived.plan,derived.base);
         }
         if (onVerifiedStage) {
           assert.deepEqual(await observeRenewal(envelope,cloud,control,config), observed, "Publication drifted during derivation");
