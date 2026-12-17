@@ -389,17 +389,7 @@ function replacementFixture(fx, accepted = false, deployedVersion = 'eeeeeeee-ee
   const envelope = { body, signature: publicationSignature(body, fx.key), candidate_sha256: id };
   openHostedPublication(envelope, fx.key);
   fx.database.exec(replacementTrigger);
-  const visibilityDatabaseId = 'cccccccc-cccc-4ccc-8ccc-cccccccccccc';
-  fx.cloud.readVersion = async () => ({ resources: {
-    script: { etag: successor.workerContentEtag, handlers: ['fetch'] },
-    script_runtime: { assets: { raw_run_worker_first: true, serve_directly: false } },
-    bindings: [
-      ...Object.entries({ PUBLIC_CATALOGUE_GENERATION: generation, PUBLICATION_ASSET_SHA256: successor.assetSha256,
-        PUBLICATION_SITEMAP_SHA256: successor.sitemapSha256, PUBLICATION_EXPIRES_AT: String(expiresAt),
-        PUBLICATION_WORKER_FIRST: '1' }).map(([name, text]) => ({ name, text, type: 'plain_text' })),
-      { name: 'VISIBILITY', type: 'd1', id: visibilityDatabaseId }, { name: 'ASSETS', type: 'assets' },
-    ],
-  } });
+  const visibilityDatabaseId = stageFixtureWorker(fx, successor);
   return { candidate, id, envelope, enqueue: () => enqueueHostedPublication({ candidate, id, envelope,
     control: fx.control, cloud: fx.cloud, hold: fx.hold, config: { visibilityDatabaseId }, now: fx.clock,
     openPrior: envelope => openHostedPublication(envelope, fx.key),
@@ -1123,4 +1113,44 @@ test('idle UTC metering can issue only one read and never grants capacity on an 
   daily=[{dimensions:{date:'2026-12-17'},sum:{rowsRead:1,rowsWritten:0}}];
   assert.equal((await readPublicationQuota(scheduled)).rowsRead,1);
   assert.equal(calls,1);
+});
+
+function stageFixtureWorker(fx, successor) {
+  const { generation, expiresAt } = successor;
+  const visibilityDatabaseId = 'cccccccc-cccc-4ccc-8ccc-cccccccccccc';
+  fx.cloud.readVersion = async () => ({ resources: {
+    script: { etag: successor.workerContentEtag, handlers: ['fetch'] },
+    script_runtime: { assets: { raw_run_worker_first: true, serve_directly: false } },
+    bindings: [
+      ...Object.entries({ PUBLIC_CATALOGUE_GENERATION: generation, PUBLICATION_ASSET_SHA256: successor.assetSha256,
+        PUBLICATION_SITEMAP_SHA256: successor.sitemapSha256, PUBLICATION_EXPIRES_AT: String(expiresAt),
+        PUBLICATION_WORKER_FIRST: '1' }).map(([name, text]) => ({ name, text, type: 'plain_text' })),
+      { name: 'VISIBILITY', type: 'd1', id: visibilityDatabaseId }, { name: 'ASSETS', type: 'assets' },
+    ],
+  } });
+  return visibilityDatabaseId;
+}
+
+test("expired serving handoff cannot overwrite a changed or removed queue during admission", async t => {
+  for (const change of ["unchanged", "deleted", "drift", "epoch"]) {
+    const fx = fixture(t, "generation", true);
+    const previous = fx.database.prepare("SELECT * FROM hosted_publication_candidate").get();
+    const candidate = { ...fx.candidate, retireExpiredServing: previous.candidate_sha256,
+      scopedWithdrawalRecovery: fx.candidate.successor };
+    const id = migrationDigest(candidate);
+    const body = JSON.stringify(candidate);
+    const envelope = { body, signature: publicationSignature(body, fx.key) };
+    const visibilityDatabaseId = stageFixtureWorker(fx, candidate.successor);
+    const enqueue = () => enqueueHostedPublication({ candidate, id, envelope, expectedPrevious: previous.signature,
+      control: fx.control, cloud: fx.cloud, config: { visibilityDatabaseId }, now: fx.clock,
+      hold: async request => {
+        const permit = await fx.hold(request);
+        if (change === "epoch") fx.database.exec("UPDATE visibility_epoch SET epoch=epoch+1");
+        if (change === "deleted") fx.database.exec("DELETE FROM hosted_publication_candidate");
+        if (change === "drift") fx.database.prepare("UPDATE hosted_publication_candidate SET candidate_sha256=?").run("0".repeat(64));
+        return permit;
+      } });
+    if (change === "unchanged") assert.equal((await enqueue()).outcome, "queued");
+    else await assert.rejects(enqueue(), /queue changed/);
+  }
 });

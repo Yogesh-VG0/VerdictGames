@@ -210,17 +210,33 @@ export async function enqueueHostedPublication({ envelope, id, candidate, contro
   if (expectedPrevious !== undefined) {
     assert.equal(previous?.signature ?? null, expectedPrevious, "A new signed candidate replaced the renewal base");
   }
-  const outstanding = unrecoveredPublicationClaim(await publicationEventsAvailable(control));
+  const handoff = candidate.retireExpiredServing !== undefined;
+  if (handoff) assert.ok(expectedPrevious && candidate.withdrawal && candidate.scopedWithdrawalRecovery,
+    "A serving handoff requires the signed queue predecessor");
+  const outstanding = handoff
+    ? "SELECT 1 FROM hosted_publication_transition WHERE predecessor=?"
+    : unrecoveredPublicationClaim(await publicationEventsAvailable(control));
   assert.equal(await control.prepare(outstanding)
     .bind(candidate.active.workerVersion).first(), null, "An incumbent transition already has a claim");
   const batchSha256 = migrationDigest({ purpose: "queue-publication", id });
   const permit = await hold({ batchSha256, writes: 1 });
   assert.ok(permit?.batchSha256 === batchSha256 && permit.rows === 1 && now() < permit.deadline, "Publication queue is outside its budget");
+  if (handoff) assert.ok(now() < candidate.until, "Serving handoff expired before queue admission");
   const stored = await control.prepare(`INSERT INTO hosted_publication_candidate(slot,candidate_sha256,body,signature)
     SELECT 1,?,?,? WHERE NOT EXISTS (${outstanding})
+    ${handoff ? `AND EXISTS (SELECT 1 FROM hosted_publication_candidate WHERE slot=1 AND candidate_sha256=? AND signature=?)
+      AND EXISTS (SELECT 1 FROM visibility_epoch WHERE slot=1 AND epoch=? AND active_generation=?
+        AND NOT EXISTS (SELECT 1 FROM visibility_certificate WHERE epoch=visibility_epoch.epoch
+          AND generation=visibility_epoch.active_generation))
+      AND NOT EXISTS (SELECT 1 FROM visibility_command WHERE source_revision IS NULL)
+      AND NOT EXISTS (SELECT 1 FROM source_mutation_barrier WHERE outcome IS NULL)
+      AND (SELECT count(*) FROM visibility_denied_games)=?
+      AND NOT EXISTS (SELECT game_id FROM visibility_denied_games WHERE game_id NOT IN (SELECT value FROM json_each(?)))` : ""}
     ON CONFLICT(slot) DO UPDATE SET candidate_sha256=excluded.candidate_sha256, body=excluded.body, signature=excluded.signature
     WHERE hosted_publication_candidate.signature IS ? RETURNING signature`)
-    .bind(id, envelope.body, envelope.signature, candidate.active.workerVersion, previous?.signature ?? null).first();
+    .bind(id, envelope.body, envelope.signature, candidate.active.workerVersion,
+      ...(handoff ? [candidate.retireExpiredServing, expectedPrevious, candidate.successor.epoch,
+        candidate.active.generation, candidate.denied.length, JSON.stringify(candidate.denied)] : []), previous?.signature ?? null).first();
   assert.ok(stored?.signature === envelope.signature, "Publication queue changed during enqueue");
   return { outcome: "queued", candidateSha256: id };
 }

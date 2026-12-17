@@ -50,11 +50,36 @@ test("protected intake binds the exact six withdrawals and identical fallback as
     plan: { manifest, manifestSha256: expectedGeneration, generation: expectedGeneration, expectedActive: active.generation },
     withdrawal: { commandId: uuid(10), receiptSha256: hex("4"), targets } };
   const key = Buffer.alloc(32, 5);
-  const open = (candidate, when = now) => {
+  const open = (candidate, when = now, prior) => {
     const text = JSON.stringify(candidate);
-    return scopedWithdrawalEnvelope(text, createHash("sha256").update(text).digest("hex"), key, when);
+    return scopedWithdrawalEnvelope(text, createHash("sha256").update(text).digest("hex"), key, when, prior);
   };
   assert.deepEqual(open(body).recovery, recovery);
+  const retired = { active, kind: "generation", until: 2000, denied: body.denied,
+    successor: { workerVersion: uuid(30), generation: hex("1") },
+    servingRollback: { release: { workerVersion: uuid(31), generation: hex("2") } },
+    plan: { manifest: { fullCatalogueStage: hex("a") } } };
+  const prior = { candidate: retired, id: migrationDigest(retired) };
+  const extra = [{ id: uuid(11), slug: "newly-ineligible" }];
+  const denied = [...body.denied, extra[0].id].sort();
+  const tombstonesSha256 = migrationDigest(denied);
+  const updated = { ...manifest, tombstonesSha256, incumbentWithdrawal: {
+    ...manifest.incumbentWithdrawal, deniedSha256: tombstonesSha256, targetsSha256: migrationDigest(extra) } };
+  const generation = migrationDigest(updated);
+  const next = { ...body, retireExpiredServing: prior.id, denied,
+    successor: { ...successor, generation }, withdrawal: { ...body.withdrawal, targets: extra },
+    plan: { ...body.plan, manifest: updated, generation, manifestSha256: generation },
+    canaries: { denied: [...body.canaries.denied, "/game/newly-ineligible"] } };
+  assert.deepEqual(open(next, now, prior).candidate, next);
+  assert.throws(() => open(next), /handoff/);
+  assert.throws(() => open({ ...next, retireExpiredServing: undefined }), /reviewed identities/);
+  assert.throws(() => open({ ...next, denied: denied.slice(1) }, now, prior), /handoff/);
+  for (const patch of [{ until: next.from }, { active: { ...active, assetSha256: hex("7") } },
+    { successor }, { servingRollback: { release: recovery } }]) {
+    const candidate = { ...retired, ...patch };
+    const id = migrationDigest(candidate);
+    assert.throws(() => open({ ...next, retireExpiredServing: id }, now, { id, candidate }), /handoff/);
+  }
   const routingVersion = "dpl_replacement";
   const rebound = { ...body, from: 3900, source: { ...body.source, sealedAt: 3900 },
     active: { ...active, routingVersion }, successor: { ...successor, routingVersion },
