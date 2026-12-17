@@ -29,17 +29,50 @@ export function preparedOriginManifest(manifest,release){
     input.listInventory=related.map(([,api])=>[api.id,api.slug]);
     assert.equal(new Set(input.listInventory.map(([id])=>id)).size,related.length,'Duplicate prepared list identity');
   }
+  if(release.managedOverview){
+    const snapshot=release.managedOverview;
+    const inventory=new Map(input.listInventory);
+    assert.ok(snapshot.generation===generation && /^[a-f0-9]{64}$/.test(snapshot.fingerprint) &&
+      Number.isSafeInteger(snapshot.expires) && snapshot.expires>0 && snapshot.expires<=expires &&
+      snapshot.result.page===1 && typeof snapshot.result.hasNext==='boolean' &&
+      Array.isArray(snapshot.result.items) && snapshot.result.items.length<=24 &&
+      snapshot.result.items.every(list=>list.isSystemManaged===true && list.isPublic===true &&
+        !list.ownerId && list.games.length<=4 && list.games.every(g=>inventory.has(g.id)&&inventory.get(g.id)===g.slug)) &&
+      Buffer.byteLength(JSON.stringify(snapshot))<=128*1024,'Invalid prepared list projection');
+    input.managedOverview=snapshot;
+  }
   return input;
 }
 
-export async function buildPanelOrigin({build,manifest,release,pin,application}){
+// Compile the exact same public reader for hosted regeneration. Only trusted
+// source code enters the module. The public client never receives a user token.
+async function managedProjection(build,root,alias,input){
+  const result=await build({stdin:{resolveDir:root,contents:`
+    import {prepareManagedOverview} from './src/lib/services/lists.ts';
+    import {getPublicSupabase} from './ops/catalogue/edge/panel-public.mjs';
+    export default (generation,inventory,expires)=>
+      prepareManagedOverview(getPublicSupabase(),generation,new Map(inventory),expires);`},
+    alias,bundle:true,write:false,platform:'node',format:'esm'});
+  const url='data:text/javascript;base64,'+Buffer.from(result.outputFiles[0].contents).toString('base64');
+  const prepare=(await import(url)).default;
+  return prepare(input.generation,input.listInventory,Math.min(input.expires,Date.now()+86400000));
+}
+
+export async function buildPanelOrigin({build,manifest,release,pin,application,prepareLists=false}){
   assert.match(pin,/^[a-f0-9]{64}$/);
   assert.ok(application&&typeof application==='string');
   const root=fileURLToPath(new URL('../../../',import.meta.url));
   const adapter='./ops/catalogue/edge/panel-adapter.mjs';
   const alias=Object.fromEntries(['next/cache','next/server','@/lib/supabase/auth','@/lib/supabase/server'].map(k=>[k,adapter]));
   alias['@/lib/supabase/public']='./ops/catalogue/edge/panel-public.mjs';
-  const input=preparedOriginManifest(manifest,release);
+  let input=preparedOriginManifest(manifest,release);
+  if(prepareLists){
+    assert.ok(!release.managedOverview && input.listInventory?.length && !process.env.SUPABASE_SERVICE_ROLE_KEY,
+      'Overview preparation requires an isolated public build');
+    const managedOverview=await managedProjection(build,root,alias,input);
+    assert.ok(managedOverview && managedOverview.expires>Date.now(),'No current managed projection');
+    input=preparedOriginManifest(manifest,{...release,managedOverview});
+  }
   const contents=`import {pinnedService} from './ops/catalogue/edge/application-router.mjs';
     import {panelOrigin} from './ops/catalogue/edge/panel-handlers.mjs';
     import application from ${JSON.stringify(application)};

@@ -16,8 +16,21 @@ export const LIST_PAGE_SIZE = 24;
 export interface ListSummaries { items: GameListSummary[]; hasNext: boolean; page: number }
 export const CURATED_GAME_COLUMNS = GAME_CARD_COLUMNS_WITH_DESC + ',hltb_main,rawg_id,igdb_id,franchise';
 
+export interface ManagedOverview {
+  generation: string;
+  fingerprint: string;
+  expires: number;
+  result: ListSummaries;
+}
+
+interface Preparation {
+  generation: string;
+  snapshot?: ManagedOverview;
+  capture?: (fingerprint: string) => void;
+}
+
 export async function readListSummaries(client: SupabaseClient<Database>, page: number, ownerId?: string, privateScope = false, kind = 'all',
-  visibleGame?: (game: GameRow) => boolean): Promise<ListSummaries> {
+  visibleGame?: (game: GameRow) => boolean, preparation?: Preparation): Promise<ListSummaries> {
   let query = client.from('lists').select('id,slug,title,description,preview_text,cover_image,curated_by,created_at,tags,owner_id,is_public,is_system_managed,last_seeded_at');
   if (!privateScope) query = query.eq('is_public', true);
   if (ownerId) query = query.eq('owner_id', ownerId);
@@ -36,6 +49,19 @@ export async function readListSummaries(client: SupabaseClient<Database>, page: 
     items.push(...(result.data || []));
     if (!result.data || result.data.length < 1000) break;
     if (offset >= 9000) throw new Error('List membership exceeds supported read budget');
+  }
+  // Only unowned editorial collections can reuse a projection. Re-read
+  // membership and visibility under RLS even when a snapshot is available.
+  if (preparation && visibleGame && !privateScope && !ownerId && page === 1 &&
+      (kind === 'editorial' || kind === 'all') &&
+      lists.every(row => row.is_public && row.is_system_managed && row.owner_id == null)) {
+    const input = JSON.stringify([lists, items, (data?.length || 0) > LIST_PAGE_SIZE]);
+    const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(input));
+    const fingerprint = Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2,'0')).join('');
+    preparation.capture?.(fingerprint);
+    const cached = preparation.snapshot;
+    if (cached && cached.generation === preparation.generation && cached.expires > Date.now() &&
+        cached.fingerprint === fingerprint) return cached.result;
   }
   const gameIds = [...new Set((items || []).map(item => item.game_id))];
   const games = new Map<string, GameRow>();
@@ -81,4 +107,23 @@ const readCachedPublicListSummaries = unstable_cache((page: number, ownerId: str
 // must not create independent entries and duplicate catalogue refreshes.
 export function loadPublicListSummaries(page = 1, ownerId?: string, kind = 'all'): Promise<ListSummaries> {
   return readCachedPublicListSummaries(page, ownerId ?? null, kind);
+}
+
+
+// Build at publication time with the same reviewed game identities used by
+// the signed panels. Never include a community or account-owned list.
+export async function prepareManagedOverview(client: SupabaseClient<Database>, generation: string,
+  inventory: ReadonlyMap<string,string>, expiresAt: number): Promise<ManagedOverview | undefined> {
+  const now = Date.now();
+  if (!/^[a-f0-9]{64}$/.test(generation) || !inventory.size || !Number.isSafeInteger(expiresAt) || expiresAt <= now)
+    throw new Error('Invalid managed list generation');
+  let fingerprint = '';
+  const result = await readListSummaries(client, 1, undefined, false, 'editorial',
+    row => inventory.has(row.id) && inventory.get(row.id) === row.slug,
+    { generation, capture: value => { fingerprint = value; } });
+  if (!fingerprint) return;
+  // Date-based eligibility changes at UTC midnight even without a source edit.
+  const expires = Math.min(expiresAt, now + 86400000 - now % 86400000);
+  if (expires <= Date.now()) throw new Error('Expired editorial projection');
+  return { generation, fingerprint, expires, result };
 }

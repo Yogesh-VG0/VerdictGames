@@ -6,7 +6,7 @@ vi.mock('@/lib/utils/curatedLists', async (importOriginal) => ({
   ...await importOriginal<typeof import('@/lib/utils/curatedLists')>(),
   passesCuratedListSelection: () => true,
 }));
-import { readListSummaries } from './lists';
+import { prepareManagedOverview, readListSummaries } from './lists';
 function client(errorTable = '', empty = false, managed = true) {
   const calls: string[] = [];
   const rows: Record<string, unknown[]> = {
@@ -45,4 +45,26 @@ describe('collection summary contracts',()=>{
   it.each(['lists','list_items','games'])('propagates a failed %s read rather than caching an empty success',async table=>{
     await expect(readListSummaries(client(table).db,1)).rejects.toThrow('Unavailable');
   });
+});
+
+
+it('reuses only an unchanged public editorial page from the exact live generation', async () => {
+  const generation = 'a'.repeat(64);
+  const inventory = new Map([['4','game-4']]);
+  const snapshot = await prepareManagedOverview(client().db, generation, inventory, Date.now()+60000);
+  expect(snapshot?.result.items[0].gameCount).toBe(1);
+  const read = async (changes = {}, mine = false, owner?: string, managed = true) => {
+    const current = client('',false,managed);
+    await readListSummaries(current.db,1,owner,mine,'all',g=>inventory.get(g.id)===g.slug,
+      {generation, snapshot: {...snapshot!,...changes}});
+    return current.calls;
+  };
+  expect(await read()).toEqual(['lists','list_items']);
+  for(const drift of [{generation:'b'.repeat(64)},{fingerprint:'changed'},{expires:1}])
+    expect(await read(drift)).toContain('games');
+  expect(await read({},true)).toContain('games');
+  expect(await read({},false,'owner')).toContain('games');
+  expect(await read({},false,undefined,false)).toContain('games');
+  await expect(readListSummaries(client('list_items').db,1,undefined,false,'all',()=>true,
+    {generation,snapshot})).rejects.toThrow('Unavailable');
 });
