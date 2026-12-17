@@ -47,6 +47,31 @@ const privateHeaders = ['authorization','proxy-authorization','cookie','rsc','ne
   'next-router-segment-prefetch','next-url','next-action','x-middleware-prefetch','x-verdict-publication-projection',
   'range','if-none-match','if-modified-since','x-http-method-override','origin'];
 
+// Embed only the independently prepared application documents. No URL
+// exposes the byte store. Catalogue data still needs a visibility grant.
+export function embeddedApplication(manifest, documents) {
+  if (manifest?.kind!=='application') throw Error('Expected offline application pages');
+  const shell=publicShell(manifest);
+  const files=new Map();
+  for (const {hash,size} of manifest.pages) {
+    const html=documents[hash];
+    if (typeof html!=='string' || html.length>size) throw Error('Missing application bytes');
+    files.set(hash,html);
+  }
+  const encoder=new TextEncoder();
+  const store={fetch(request){
+    const html=files.get(new URL(request.url).pathname.slice(1));
+    if (html===undefined) return blocked(404);
+    const bytes=encoder.encode(html);
+    return new Response(bytes,{headers:{'content-length':String(bytes.length)}});
+  }};
+  // Pinned service bindings may be inherited. A spread loses the release
+  // pin and makes every otherwise valid shell fail verification.
+  return {fetch(request,env){
+    return shell.fetch(request,Object.create(env,{SHELL_BYTES:{value:store}}));
+  }};
+}
+
 // Only called with a release bound at build time. Pin the hash of the entire
 // shell manifest separately from the active signed catalogue generation.
 // SHELL_BYTES must be private (never a public static asset directory).

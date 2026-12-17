@@ -249,3 +249,22 @@ test('prepared JSON shares visibility and pins, never accepts personalized or ch
   env.VISIBILITY=null;
   assert.equal((await get()).status,503);
 });
+
+test('private embedded HTML retains inherited pins, UTF-8 bytes, integrity and callback fallback',async()=>{
+  const {embeddedApplication}=await import('../edge/public-shell.mjs');
+  const pack=await prepareApplicationShell({build:generation,issued:Date.now(),render:async path=>({
+    upstreamRequests:0,response:new Response('<html>\u8a66\u5408<a href="https://yogeshv.me">Creator</a>'+path+'</html>',
+      {headers:{'content-type':'text/html'}})
+  })});
+  const env=Object.create({APP_BUILD:generation,APP_SHELL_MANIFEST:pack.pin,APP:{fetch:()=>new Response('dynamic')}});
+  const files=Object.fromEntries([...pack.files].map(([hash,bytes])=>[hash,new TextDecoder().decode(bytes)]));
+  const send=(path='/about')=>embeddedApplication(pack.manifest,files).fetch(new Request('https://www.verdict.games'+path,
+    {headers:{accept:'text/html'}}),env);
+  assert.match(await (await send()).text(),/\u8a66\u5408/);
+  assert.equal(await (await send('/about?code=x')).text(),'dynamic');
+  assert.equal((await send('/__shell/test')).status,404);
+  const key=pack.manifest.pages.find(p=>p.path==='/about').hash;
+  files[key]=files[key].replace('Creator','Changed');
+  assert.equal((await send()).status,503);
+  assert.throws(()=>embeddedApplication({...pack.manifest,kind:undefined},files));
+});
