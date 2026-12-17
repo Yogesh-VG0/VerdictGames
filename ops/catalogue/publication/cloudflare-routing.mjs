@@ -84,7 +84,7 @@ async function inspectBindings(config,token,release,send,publicTraffic){
     const pins=bindings.filter(b=>b.name==='RELEASE_PIN');
     requireMatch(pins.length===1&&pins[0].type==='plain_text'&&pins[0].text===pin);
     const services=bindings.filter(b=>b.type==='service');
-    const required=role==='GATEWAY'?roles.slice(1):role==='ORIGIN'?[]:['APP'];
+    const required=role==='GATEWAY'?roles.slice(1):role==='ORIGIN'?[]:role==='SHELL'?['APP','OWNER']:['APP'];
     requireMatch(services.length===required.length&&required.every(name=>services.some(b=>
       b.name===name&&b.service===workers[name==='APP'?'ORIGIN':name].name&&
       b.environment==='production'&&!b.entrypoint)));

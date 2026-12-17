@@ -40,7 +40,7 @@ function fixture(){
     }
     assert.ok(p.endsWith('/versions/'+w.version));
     const bindings=[{name:'RELEASE_PIN',type:'plain_text',text:state.pin??pin}];
-    for(const name of role==='GATEWAY'?roles.slice(1):role==='ORIGIN'?[]:['APP']){
+    for(const name of role==='GATEWAY'?roles.slice(1):role==='ORIGIN'?[]:role==='SHELL'?['APP','OWNER']:['APP']){
       bindings.push({name,type:'service',service:state.service??workers[name==='APP'?'ORIGIN':name].name,environment:'production'});
     }
     return reply({id:w.version,resources:{script:{etag:state.etag??w.etag},bindings}});
