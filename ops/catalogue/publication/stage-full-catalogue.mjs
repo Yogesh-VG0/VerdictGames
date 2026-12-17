@@ -261,6 +261,36 @@ export async function runFullCatalogueStaging({ db, plan, hold, limit = 12, cloc
     staged: stored.size, total: batches.length };
 }
 
+// This authorizes only an additive namespace in the full source archive.
+// No serving table, queue, certificate or routing update is reachable here.
+export function restrictedStageWindow(input, env, now = Date.now()) {
+  assert.deepEqual(Object.keys(input).sort(), ['chartDay','from','plan','restrictedSource','stage','until']);
+  assert.ok(input.restrictedSource === true && env.CATALOGUE_SCOPED_PUBLICATION_HOLD === 'true' &&
+    env.GITHUB_ACTOR_ID === '175027490' && env.GITHUB_EVENT_NAME === 'workflow_dispatch' &&
+    env.CATALOGUE_PUBLISHER_MODE === 'stage-serving-catalogue' && !env.CATALOGUE_SERVING_STAGE_SLOT &&
+    [input.stage, input.plan].every(value => sha.test(value)) &&
+    Number.isSafeInteger(input.from) && Number.isSafeInteger(input.until) && input.from <= now &&
+    input.until > now + 120_000 && input.until - input.from <= 60 * 60_000,
+  'Restricted source requires a fresh owner window, publication hold and exact plan');
+  return { stage: input.stage, plan: input.plan, chartDay: input.chartDay };
+}
+
+export async function stageRestrictedSource({ db, plan, hold, approval, deadline, clock = Date.now, remaining }) {
+  assert.equal(plan.receipt.stage, approval.stage);
+  assert.ok(plan.receipt.games <= 10_000 && plan.batches.length <= 512 && deadline <= approval.until);
+  const guarded = async request => {
+    if (clock() >= deadline || remaining() < 25_000) return null;
+    const permit = await hold(request);
+    return permit ? { ...permit, deadline: Math.min(permit.deadline, deadline) } : null;
+  };
+  let result;
+  for (let pass = 0; pass < 22 && clock() < deadline && remaining() >= 50_000; pass++) {
+    result = await runFullCatalogueStaging({ db, plan, hold: guarded, clock, limit: 24 });
+    if (result.outcome !== 'checkpointed') return result;
+  }
+  return result ?? { outcome: 'restricted-stage-deferred', stage: approval.stage };
+}
+
 export async function installFullCatalogueStage(db, hold, clock = Date.now) {
   const statements = fullCatalogueStageSchema.map(statement => statement.replace(" IF NOT EXISTS", ""));
   const names = ["full_catalogue_stage_batch", "full_catalogue_stage_game", "full_catalogue_stage_receipt"];
