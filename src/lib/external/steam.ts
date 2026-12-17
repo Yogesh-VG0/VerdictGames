@@ -345,6 +345,10 @@ type AchievementSchemaItem = {
 // schemas still return the retired steamcommunity/public host and path.
 export function steamAchievementIcon(value: string | undefined, appId: number): string {
   if (!value) return '';
+  // Match only the two exact Steam CDN path forms on the common path.
+  // Keep the URL validator below for noncanonical but supported legacy forms.
+  const direct = /^https:\/\/(?:steamcdn-a\.akamaihd\.net|cdn\.(?:akamai|cloudflare)\.steamstatic\.com|shared\.(?:akamai|fastly)\.steamstatic\.com)\/(?:steamcommunity\/public|community_assets)\/images\/apps\/(\d+)\/([a-f0-9]{40}\.(?:jpg|png))$/.exec(value);
+  if (direct && Number(direct[1]) === appId) return `https://shared.akamai.steamstatic.com/community_assets/images/apps/${appId}/${direct[2]}`;
   try {
     const url = new URL(value);
     const legacy = ['steamcdn-a.akamaihd.net', 'cdn.akamai.steamstatic.com', 'cdn.cloudflare.steamstatic.com'].includes(url.hostname);
@@ -422,9 +426,11 @@ export async function getSteamGlobalAchievements(
  * Get merged achievement data: schema + global unlock percentages.
  * Returns achievements sorted by unlock % descending.
  */
-export async function getSteamAchievements(
-  appId: number
-): Promise<SteamAchievement[]> {
+export async function getSteamAchievements(appId: number): Promise<SteamAchievement[]> {
+  return (await getSteamAchievementPage(appId)).achievements;
+}
+
+export async function getSteamAchievementPage(appId: number, limit = Infinity) {
   const [schema, percentages] = await Promise.all([
     getSteamAchievementSchema(appId),
     getSteamGlobalAchievements(appId),
@@ -432,15 +438,20 @@ export async function getSteamAchievements(
 
   if (!schema) throw new Error("Steam achievement schema unavailable");
 
-  return schema
-    .filter((a) => a.hidden === 0) // exclude hidden achievements
-    .map((a) => ({
+  // Ordering and total still span every visible achievement. Only parse
+  // icon URLs and construct full rows for the requested prefix.
+  const ranked = schema.filter(a => a.hidden === 0)
+    .map(a => ({ a, percent: percentages.get(a.name) ?? null }))
+    .sort((a, b) => (b.percent ?? -1) - (a.percent ?? -1));
+  return {
+    total: ranked.length,
+    achievements: ranked.slice(0, limit).map(({ a, percent }) => ({
       name: a.name,
       displayName: a.displayName,
       description: a.description,
       icon: steamAchievementIcon(a.icon, appId),
       icongray: steamAchievementIcon(a.icongray, appId),
-      percent: percentages.get(a.name) ?? null,
-    }))
-    .sort((a, b) => (b.percent ?? -1) - (a.percent ?? -1));
+      percent,
+    })),
+  };
 }

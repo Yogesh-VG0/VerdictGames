@@ -609,7 +609,7 @@ async function run(env, allowPreparation = true, readBudget, admissionSample) {
   if (mode === 'verify-renewal-readiness') {
     phase = 'read-only renewal reconciliation';
     assert.ok(env.GITHUB_ACTOR_ID === '175027490' && env.GITHUB_EVENT_NAME === 'workflow_dispatch' && !writeToken);
-    return readRenewalState(queued,cloud,control,config,env);
+    return readRenewalState(queued,cloud,control,config,env,catalogue);
   }
   if (providerGeneration) {
     phase = "provider static generation intake";
@@ -1415,13 +1415,30 @@ try {
   process.exitCode = 1;
 }
 
-async function readRenewalState(queued,cloud,control,config,env){
+async function readRenewalState(queued,cloud,control,config,env,catalogue){
     if (!queued) return { outcome: 'renewal-queue-empty' };
     const key = Buffer.from(env.CATALOGUE_PUBLISHER_SIGNING_KEY ?? '', 'base64');
     let envelope;
     try { envelope = openHostedPublication(queued, key); } finally { key.fill(0); }
     assert.equal(envelope.candidate.source?.projectRef, config.sourceProjectRef);
     const { observeRenewal } = await import('./observe-renewal.mjs');
+    // Only the explicit read-only owner dispatch gets a source connection.
+    // Never reopen an expired activation slot or touch the hourly read budget.
+    if(catalogue && envelope.candidate.servingRollback){
+      const {candidate}=envelope;
+      const {stage,plan}=servingCutoverBinding(candidate);
+      const {verifyServingSourceReconciliation}=await import('./serving-catalogue-cutover.mjs');
+      const {inspectFrozenStage}=await import('./observe-renewal.mjs');
+      const receipt=await readServingCatalogueCompletion(catalogue,stage,plan);
+      const sql=await openSource(config,env);
+      try{
+        const inspection=await inspectFrozenStage(candidate,receipt,{
+          controls:()=>readPublicationSourceControls(sql),
+          reconcile:before=>verifyServingSourceReconciliation(control,candidate,before)
+        });
+        return {...await observeRenewal(envelope,cloud,control,config),inspection};
+      }finally{await sql.end({timeout:1})}
+    }
     return observeRenewal(envelope, cloud, control, config);
 }
 

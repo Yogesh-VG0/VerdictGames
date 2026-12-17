@@ -28,24 +28,66 @@ export async function collectRotationEvidence(rows,read){
   return evidence;
 }
 
+// Reserve at least four full supplemental reads for the oldest rotating
+// rows. Priority entries otherwise monopolize the two extra RAWG calls.
+// Unmapped rows already require full lookups. Leave two attempts for retries.
+export function supplementalCohort(priority, rotating, budget) {
+  const selected = new Set();
+  const rows = [...priority, ...rotating];
+  const missing = rows.filter(g => g.unmapped).length;
+  const slots = Math.max(0, Math.min(5, Math.floor((budget.rawg - rows.length - 3 * missing - 2) / 2)));
+  const age = g => {
+    const t = new Date(g.last_enriched_at ?? NaN).getTime();
+    return Number.isFinite(t) && t <= Date.now() ? t : 0;
+  };
+  for (const group of [rotating, priority]) {
+    const candidates = group.filter(g => !g.unmapped).sort((a,b) => age(a)-age(b));
+    for (const game of candidates.slice(0,group === rotating ? 4 : 1)) {
+      if (selected.size < slots) selected.add(game.id);
+    }
+  }
+  return selected;
+}
+
+// Use only identity-matched provider responses already in this batch.
+// Record observation scope separately from the public row's last full pass.
+export function supplementalEvidence(igdb, steam, appId) {
+  const shots = igdb?.screenshots;
+  const gallery = Number.isSafeInteger(igdb?.id) && igdb.id>0 && Array.isArray(shots) && shots.length>0 &&
+    shots.slice(0,6).every(item=>typeof item?.image_id==='string' && /^[a-zA-Z0-9_-]{1,100}$/.test(item.image_id));
+  const listing = Number.isSafeInteger(appId) && appId>0 && steam?.steam_appid===appId && steam.type==='game';
+  return { galleryId:gallery ? igdb.id : null, listingId:listing ? appId : null };
+}
+
 // A compact pass is an observation of core metadata only. Never let it
 // relabel supplemental information or claim a full enrichment.
-export function preserveCompactFields(patch) {
+export function preserveCompactFields(patch, observed={}, current={}) {
+  const gallery=patch.screenshots;
   for (const key of ['last_enriched_at','enrichment_sources','play_store_url','steam_url',
     'wikipedia_url','wikipedia_excerpt','screenshots','trailer_url','trailer_thumbnail',
     'website_url','reddit_url','metacritic_url','igdb_url']) delete patch[key];
+  if (!current.screenshots?.length && observed.galleryId && Array.isArray(gallery) && gallery.length &&
+      gallery.every(url=>/^https:\/\/images\.igdb\.com\/igdb\/image\/upload\/t_screenshot_big\/[a-zA-Z0-9_-]+\.jpg$/.test(url)))
+    patch.screenshots=gallery;
+  if (!current.steam_url && observed.listingId)
+    patch.steam_url='https://store.steampowered.com/app/'+observed.listingId;
 }
 
 // The durable retry cursor belongs to the same lease as the write. A process
 // resuming after another owner took over cannot release or reschedule it.
-export async function finishRefresh(sql, id, lease, succeeded, days, compact, checkpoint) {
+export async function finishRefresh(sql, id, lease, succeeded, days, compact, checkpoint, evidence) {
   return sql.begin(async tx=>{
     const [owned]=await tx`UPDATE public.games SET is_refreshing=false,refresh_started_at=NULL
       WHERE id=${id} AND is_refreshing IS TRUE AND refresh_started_at=${lease}::timestamptz RETURNING id`;
     if(!owned)throw Error('Refresh lease changed before checkpoint');
     await checkpoint(tx,'re-enrich',id,succeeded,days);
-    if(succeeded && compact) {
-      const [recorded]=await tx`UPDATE public.maintenance_item_due_state SET compact_at=now()
+    if(succeeded && (compact || evidence)) {
+      const [recorded]=await tx`UPDATE public.maintenance_item_due_state SET
+        compact_at=CASE WHEN ${compact} THEN now() ELSE compact_at END,
+        gallery_at=CASE WHEN ${evidence?.galleryId ?? null}::bigint IS NOT NULL THEN now() ELSE gallery_at END,
+        gallery_igdb_id=coalesce(${evidence?.galleryId ?? null}::bigint,gallery_igdb_id),
+        listing_at=CASE WHEN ${evidence?.listingId ?? null}::bigint IS NOT NULL THEN now() ELSE listing_at END,
+        listing_app_id=coalesce(${evidence?.listingId ?? null}::bigint,listing_app_id)
         WHERE game_id=${id} AND job='re-enrich' RETURNING game_id`;
       if(!recorded)throw Error('Missing compact refresh checkpoint');
     }

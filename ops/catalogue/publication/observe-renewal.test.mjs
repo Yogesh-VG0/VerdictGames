@@ -48,3 +48,20 @@ test('warns under a hold and after a missed window without authorizing a retry',
   assert.match(renewalWarning(accepted,env,state.leadStarts),/window open/);
   assert.match(renewalWarning({outcome:'renewal-observation-unavailable'},env,101),/Reconcile/);
 });
+
+test('separates frozen successor evidence from the live source, stage and pending mutations',async()=>{
+  const {inspectFrozenStage}=await import('./observe-renewal.mjs');
+  const {migrationDigest}=await import('./reconcile-current-data.mjs');
+  const receipt={projectionDigest:'a',before:'42',visibleIdentitySha256:'b'};
+  const candidate={source:{kind:'frozen-projection',complete:true,projectionSha256:'a',controlsSha256:'c'},
+    successor:{projectionSha256:'a',sourceControlsSha256:'c'},
+    plan:{manifest:{artifacts:{d1:migrationDigest(receipt)},visibleIdentitySha256:'b'}}};
+  const result=await inspectFrozenStage(candidate,receipt,{controls:async()=>({restricted:true,sha256:'c'}),
+    reconcile:async cutoff=>{assert.equal(cutoff,'42');return false}});
+  assert.deepEqual(result,{frozenSuccessor:true,controlsMatch:true,freezeRestricted:true,servingReceiptMatches:true,sourcePrefixMatches:false});
+  const changed=await inspectFrozenStage(candidate,{...receipt,before:'43'},{controls:async()=>({restricted:true,sha256:'d'}),
+    reconcile:async()=>assert.fail('never query against a changed receipt')});
+  assert.equal(changed.controlsMatch,false);
+  assert.equal(changed.servingReceiptMatches,false);
+  assert.equal(changed.sourcePrefixMatches,null);
+});

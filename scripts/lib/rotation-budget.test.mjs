@@ -72,3 +72,28 @@ test('lost lease never advances a cursor or clears a replacement owner',async()=
   await finish(true,true);
   assert.deepEqual(writes,[['re-enrich','id',false,42],['re-enrich','id',true,42],['re-enrich','id',true,42],'compact']);
 });
+
+import {supplementalCohort,supplementalEvidence} from './rotation-budget.mjs';
+
+test('oldest rotating rows receive full supplemental calls even under constant priority load',()=>{
+  const rows = Array.from({length:124},(_,id)=>({id,last_enriched_at:new Date(10000-id),unmapped:id>=122}));
+  const selected=supplementalCohort(rows.slice(0,4),rows.slice(4),{rawg:140});
+  assert.deepEqual([...selected],[121,120,119,118]);
+  assert.equal(124+3*2+2*selected.size+2,140);
+  assert.deepEqual([...supplementalCohort(rows.slice(0,4),rows.slice(4,122),{rawg:140})],[121,120,119,118,3]);
+});
+
+test('compact observations fill only verified empty media and store fields',()=>{
+  const data={id:4,screenshots:[{image_id:'sc12'}]};
+  const observed=supplementalEvidence(data,{steam_appid:5,type:'game'},5);
+  assert.deepEqual(observed,{galleryId:4,listingId:5});
+  const screenshots=['https://images.igdb.com/igdb/image/upload/t_screenshot_big/sc12.jpg'];
+  for(const current of [{},{screenshots:['curated'],steam_url:'manual'}]){
+    const patch={screenshots,steam_url:'ignored',last_enriched_at:'today'};
+    preserveCompactFields(patch,observed,current);
+    assert.deepEqual(patch,current.steam_url ? {} : {screenshots,steam_url:'https://store.steampowered.com/app/5'});
+  }
+  assert.deepEqual(supplementalEvidence({...data,screenshots:[{image_id:'../'}]},{steam_appid:6,type:'game'},5),
+    {galleryId:null,listingId:null});
+  assert.equal(supplementalEvidence(data,{steam_appid:5,type:'dlc'},5).listingId,null);
+});
