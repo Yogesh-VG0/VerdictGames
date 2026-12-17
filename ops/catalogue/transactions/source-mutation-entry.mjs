@@ -29,7 +29,11 @@ const sourceMutationWorker = {
     });
     try {
       const store = createPostgresSourceMutationStore(sql);
-      let steamApproval;
+      let steamApproval, softwareApproval;
+      if (admin && env.SOURCE_MUTATION_REVIEWED_SOFTWARE?.length <= 1024) {
+        try { softwareApproval = JSON.parse(env.SOURCE_MUTATION_REVIEWED_SOFTWARE); }
+        catch { return rejected(503); }
+      }
       if (maintenance && env.SOURCE_MUTATION_REVIEWED_STEAM?.length <= 1024) {
         try { steamApproval = JSON.parse(env.SOURCE_MUTATION_REVIEWED_STEAM); }
         catch { return rejected(503); }
@@ -41,7 +45,7 @@ const sourceMutationWorker = {
       });
       const games = createGameMutationAdapter(coordinator);
       return await createSourceMutationWorker({
-        ...restrictSourceMutationControls(games, coordinator, store, steamApproval),
+        ...restrictSourceMutationControls(games, coordinator, store, steamApproval, Date.now, softwareApproval),
         verifyAdmin: store.verifyAdmin, verifyAutomation: store.verifyAutomation,
       }).fetch(request, env);
     } finally {

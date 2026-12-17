@@ -93,6 +93,10 @@ export function createGuardedSourceMutations({ db, source, authorize }) {
   }
   return {
     verifyWithdrawalLedger,
+    async reconcileExact(command, context) {
+      const intent = validate(command, await authorize(context, command, "committed"));
+      return recover(await reserve(intent, true));
+    },
     async verifyWithdrawalReadiness() {
       await verifyWithdrawalLedger();
       const state = await statement(`SELECT state.epoch, cert.generation,
@@ -148,6 +152,17 @@ export async function verifySourceMutationPrefix(primary, before, epoch) {
 }
 
 function gameMutationIntent({ id, rows, action }) {
+  if (action === "withdraw-software") {
+    const row = Array.isArray(rows) && rows.length === 1 && rows[0];
+    if (!row || Object.keys(row).sort().join() !== "appId,expectedSlug,gameId" ||
+        typeof row.gameId !== "string" || !uuid.test(row.gameId) ||
+        typeof row.expectedSlug !== "string" || !/^[a-z0-9-]{1,100}$/.test(row.expectedSlug) ||
+        !Number.isSafeInteger(row.appId) || row.appId < 1 || row.appId > 4294967295) {
+      throw new TypeError("Invalid reviewed software identity");
+    }
+    const changes = [{ gameId: row.gameId, expectedSlug: row.expectedSlug, appId: row.appId }];
+    return { changes, command: { id, targets: { games: [row.gameId] }, payloadSha256: migrationDigest({ action, changes }) } };
+  }
   if (!Array.isArray(rows) || !rows.length || rows.length > 100 ||
       !["delete", "update", "patch", "withdraw-store"].includes(action) ||
       (action === "patch" && rows.length !== 1)) throw new TypeError("Invalid game mutation batch");
@@ -193,19 +208,34 @@ function gameMutationIntent({ id, rows, action }) {
 export function createGameMutationAdapter(coordinator) {
   return {
     reconcileOtherPending: id => coordinator.reconcileOtherPending(id),
+    reconcileSoftware(mutation, context) {
+      if (mutation.action !== 'withdraw-software') throw new TypeError('Software withdrawal required');
+      return coordinator.reconcileExact(gameMutationIntent(mutation).command, context);
+    },
     cancel: (mutation, context) => coordinator.cancel(gameMutationIntent(mutation).command, context),
     async mutate(mutation, context, existingOnly = false, scopedWithdrawal = false) {
       const { command, changes } = gameMutationIntent(mutation);
       const action = mutation.action;
-      if (scopedWithdrawal && (action !== 'update' || changes.some(row => row.isAdult !== true || row.slug !== undefined))) {
+      const software = action === 'withdraw-software';
+      if (software && !scopedWithdrawal) throw new Error('Software exclusion requires the protected freeze');
+      if (!software && scopedWithdrawal && (action !== 'update' || changes.some(row => row.isAdult !== true || row.slug !== undefined))) {
         throw new TypeError('Scoped withdrawal only accepts exact non-delete visibility changes');
       }
-      if (action === 'update' && changes.some(row => row.isAdult === true)) await coordinator.verifyWithdrawalLedger();
+      if (software || (action === 'update' && changes.some(row => row.isAdult === true))) await coordinator.verifyWithdrawalLedger();
       const write = async tx => {
         const affected = [];
         for (const row of changes) {
           const { gameId, expectedSlug, slug, isAdult } = row;
           let result;
+          if (software) {
+            const hidden = await tx`SELECT * FROM catalogue_mutation.withdraw_reviewed_software(
+              ${command.id},${gameId},${expectedSlug},${row.appId}::bigint)`;
+            if (hidden.length !== 1 || hidden[0].id !== gameId || hidden[0].slug !== expectedSlug) {
+              throw new Error("Software exclusion scope changed");
+            }
+            affected.push({ id: gameId, slug: expectedSlug, title: hidden[0].title, catalogueHidden: true });
+            continue;
+          }
           if (action === "delete") {
             result = await tx`DELETE FROM public.games WHERE id=${gameId} AND slug=${expectedSlug} RETURNING id,slug,title`;
           } else if (action === "withdraw-store") {
@@ -293,6 +323,11 @@ export function createPostgresSourceMutationStore(sql) {
             WHERE tgname LIKE 'scoped_publication_%' AND tgenabled='A')=5
       ) AS active`;
       return row?.active === true;
+    },
+    async reviewedSoftwareReady(commandId, actorId, { gameId, expectedSlug, appId }) {
+      const [row] = await sql`SELECT catalogue_mutation.reviewed_software_ready(
+        ${commandId},${actorId},${gameId},${expectedSlug},${appId}::bigint) AS ready`;
+      return row?.ready === true;
     },
     async verifyScopedWithdrawalTargets(rows) {
       const targets = rows.map(({ gameId: id, expectedSlug: slug }) => ({ id, slug }));

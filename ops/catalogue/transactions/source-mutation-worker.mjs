@@ -16,7 +16,7 @@ function reviewedSteamReservation(command, approval, now) {
     JSON.stringify(games) === JSON.stringify(approval.games);
 }
 
-export function restrictSourceMutationControls(games, coordinator, store, steamApproval, clock = Date.now) {
+export function restrictSourceMutationControls(games, coordinator, store, steamApproval, clock = Date.now, softwareApproval) {
   async function withdrawalStrategy(frozen) {
     if (frozen) {
       if (!await store.hasScopedWithdrawalControls()) throw new Error('Scoped withdrawal source controls are inactive');
@@ -31,11 +31,32 @@ export function restrictSourceMutationControls(games, coordinator, store, steamA
       reconcileOtherPending: games.reconcileOtherPending,
       async mutate(command, context, existingOnly) {
         const frozen = await store.hasScopedPublicationUpdateFreeze();
-        const withdrawal = command.action === 'update' && command.rows.some(row => row?.isAdult === true);
+        const software = command.action === 'withdraw-software';
+        if (software) {
+          const a = softwareApproval;
+          const from = Date.parse(a?.from), until = Date.parse(a?.until), now = clock();
+          const row = command.rows?.[0];
+          if (!frozen || !row || command.rows.length !== 1 || !a || a.kind !== 'reviewed-software-v1' ||
+              !UUID.test(a.id ?? '') || command.id !== a.id || !UUID.test(a.actorId ?? '') ||
+              context?.actorId !== a.actorId || a.gameId !== row.gameId || a.slug !== row.expectedSlug ||
+              a.appId !== row.appId || !(from <= now && now < until && until - from <= 3600000)) {
+            throw new Error('Missing exact software withdrawal approval');
+          }
+        }
+        // A lost reply after PostgreSQL commit makes the target ineligible
+        // for another write. Settle only an exact existing receipt first.
+        if (software) {
+          const committed = await games.reconcileSoftware(command, context);
+          if (committed) return committed;
+        }
+        const withdrawal = software || (command.action === 'update' && command.rows.some(row => row?.isAdult === true));
         if (frozen && !withdrawal) throw new Error('The source freeze admits only scoped withdrawals');
         const scoped = withdrawal && await withdrawalStrategy(frozen);
         if (scoped && !await store.verifyScopedWithdrawalTargets(command.rows)) {
           throw new Error('Withdrawal target identities did not verify');
+        }
+        if (software && !await store.reviewedSoftwareReady(command.id, context.actorId, command.rows[0])) {
+          throw new Error('Reviewed software target or source controls changed');
         }
         return games.mutate(command, context, existingOnly, scoped);
       },
@@ -109,7 +130,7 @@ export function createSourceMutationWorker({ games, verifyAdmin, automation, ver
       }
     }
     if (!UUID.test(body?.id ?? "") || !UUID.test(body?.actorId ?? "") ||
-        !["delete", "update", "patch", "withdraw-store"].includes(body?.action) ||
+        !["delete", "update", "patch", "withdraw-store", "withdraw-software"].includes(body?.action) ||
         (body.existingOnly !== undefined && (body.action !== "patch" || typeof body.existingOnly !== "boolean")) ||
         !Array.isArray(body?.rows) || body.rows.length < 1 || body.rows.length > 100) return reply(400, { success: false });
     try {
