@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {signedOrigin} from '../edge/signed-origin.mjs';
 
 const generation='a'.repeat(64),origin='https://verdictgames-offline-scoped-preview.example.workers.dev';
-const runtime=['/_next/static/css/hashed.css','/catalogue-runtime/_next/static/chunks/example.js'];
+const runtime=['/manifest.json','/VERDICT_LOGO_main.png','/_next/static/css/hashed.css','/catalogue-runtime/_next/static/chunks/example.js'];
 const document='/game/title';
 function fixture(){
   const calls=[],policy={now:1,gen:generation,status:200};
@@ -35,7 +35,7 @@ test('only public signed documents and exact runtime files use the binding',asyn
   assert.equal((await get('/catalogue-runtime/unknown.js')).status,404);
   assert.equal((await get('/game-api-assets/secret')).status,404);
   assert.equal(await (await get('/library')).text(),'private');
-  assert.deepEqual(calls,[...Array(6).fill('GET'),'app']);
+  assert.deepEqual(calls,[...Array(8).fill('GET'),'app']);
 });
 
 test('generation drift, origin failure, expiry, redirects and withdrawn games never fall through',async()=>{
@@ -58,4 +58,13 @@ test('personalized reads are fenced before and after the application',async()=>{
     assert.equal(r.status,withdraw?404:200);
     assert.equal(await r.text(),withdraw?'':'private');
   }
+});
+
+test('only exact logo sizes use the pinned image, never a remote transformation or duplicate parameter',async()=>{
+  const {get,calls}=fixture();
+  const url='/_next/image?url=%2FVERDICT_LOGO_main.png&w=96&q=75';
+  assert.equal(await (await get(url)).text(),'signed');
+  for(const other of [url+'&url=x',url.replace('96','1024'),url.replace('%2F','https://example.org/')])
+    assert.equal(await (await get(other)).text(),'private');
+  assert.deepEqual(calls,['GET','app','app','app']);
 });

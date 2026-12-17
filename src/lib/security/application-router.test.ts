@@ -196,6 +196,10 @@ it('isolates application assets from the signed runtime and verifies bytes even 
   expect((await send(file)).status).toBe(503);
   bindings.PUBLIC_CATALOGUE_GENERATION=generation;
   expect(read).toHaveBeenCalledTimes(2);
+  for(const [text,status] of [['export{}',200],['export{',503],['export{}!',503],['export[]',503]] as const){
+    read.mockResolvedValueOnce(new Response(text));
+    expect((await send(file)).status).toBe(status);
+  }
   content[0]=0;
   expect((await send(file,'HEAD')).status).toBe(503);
   expect((await send(file)).status).toBe(503);
