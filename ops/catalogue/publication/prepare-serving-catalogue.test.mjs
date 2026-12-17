@@ -267,3 +267,26 @@ test("search indexes and response evidence apply reviewed graduation only to the
     assert.deepEqual(ids(2024), [byId.get(edition.id)[0]]);
   } finally { sqlite.close(); }
 });
+
+test("a recovered source preserves its seal but derives reviewed serving bytes independently of archive replay", () => {
+  const { games, players } = fixture(252, true);
+  Object.assign(games[0], { id: "298478cc-4a3e-4892-9ff6-aeeae15dbfd7", title: "Path of Exile 2",
+    slug: "path-of-exile-2", steam_app_id: 2694490, rawg_id: 391403,
+    release_date: "2024-12-06", release_status: "early_access" });
+  const projection = { schemaVersion: 1, before: "124", games, players, mobile: [] };
+  const source = { kind: "frozen-projection", complete: true, controlsSha256: "b".repeat(64),
+    projectionSha256: migrationDigest(projection) };
+  const d1Receipt = { before: projection.before, projectionDigest: source.projectionSha256,
+    visibleIdentitySha256: migrationDigest(games.map(({ id, slug }) => [id, slug]).sort()) };
+  const stage = planFullCatalogueStage({ source, projection, d1Receipt });
+  const manifest = { fullCatalogueStage: stage.receipt.stage,
+    servingPlanSha256: prepareServingCatalogue(stage, stage.receipt.stage).servingPlanSha256 };
+  const derive = reviewed => deriveRestrictedServingPlan(stage.receipt, projection, manifest, [games[1].id],
+    "2020-01-02", { reviewed });
+  const legacy = derive(false), next = derive(true);
+  assert.deepEqual(legacy.restricted.stage.receipt, next.restricted.stage.receipt);
+  assert.notEqual(legacy.plan.servingPlanSha256, next.plan.servingPlanSha256);
+  const date = ({ plan }) => JSON.parse(plan.batches.flat().find(([t,v]) => t === "game" && v[0] === games[0].id)[1][8]).release_date;
+  assert.equal(date(legacy), "2024-12-06");
+  assert.equal(date(next), "2026-12-11");
+});

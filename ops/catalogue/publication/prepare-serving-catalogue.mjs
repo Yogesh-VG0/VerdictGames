@@ -102,13 +102,13 @@ export function prepareServingCatalogue(stage, expectedStage, discoveryEvidence,
 
 // Reproduce a legacy plan ONLY as a digest-pinned key source. Its rows never
 // become eligible for publication by this operation.
-export function deriveRestrictedServingPlan(receipt, projection, manifest, denied, day) {
+export function deriveRestrictedServingPlan(receipt, projection, manifest, denied, day, { reviewed = false } = {}) {
   const restricted = restrictFrozenStage(receipt, projection, manifest.fullCatalogueStage, denied);
   const base = assembleServingRows(projection, { before: receipt.before, projectionDigest: receipt.projectionSha256,
     visibleIdentitySha256: receipt.visibleIdentitySha256 }, receipt.stage);
   assert.equal(base.servingPlanSha256, manifest.servingPlanSha256, "Legacy physical keys cannot be reproduced");
   const plan = prepareServingCatalogue(restricted.stage, restricted.stage.receipt.stage, new Map(), day,
-    { plan: base, expectedDigest: manifest.servingPlanSha256, historicalReplay: true });
+    { plan: base, expectedDigest: manifest.servingPlanSha256, historicalReplay: !reviewed });
   const identical = plan.batchesSha256.filter((hash, i) => hash === base.batchesSha256[i]).length;
   return { restricted, plan, identical };
 }

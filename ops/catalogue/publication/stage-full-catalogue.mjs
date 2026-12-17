@@ -215,6 +215,17 @@ export async function readFullCatalogueStage(db, receipt) {
   return projection;
 }
 
+// Recompute the projection from D1 even when a receipt exists. A prior seal
+// alone cannot establish that an interrupted replacement is still intact.
+export async function verifyRecoveredSource(db, expected) {
+  checkDescriptor(expected);
+  const row = await db.prepare("SELECT receipt FROM full_catalogue_stage_receipt WHERE stage=?", 4)
+    .bind(expected.stage).first();
+  assert.ok(row?.receipt, "Recovered source is not certified");
+  assert.deepEqual(JSON.parse(row.receipt), expected, "Recovered source receipt changed");
+  return readFullCatalogueStage(db, expected);
+}
+
 export async function certifyFullCatalogueStage(db, receipt, hold, clock = Date.now) {
   await readFullCatalogueStage(db, receipt);
   const { stage } = receipt;
