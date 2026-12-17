@@ -788,7 +788,7 @@ test("hosted REST adapters pin targets, refuse redirects and require exact meter
       result: [{ success: true, meta: { rows_written: 0 }, results: [{ found: 1 }] }] });
     if (url.pathname.endsWith("/subscriptions")) return Response.json({ success: true,
       result: [{ rate_plan: { id: "workers-free-fixture" }, state: "Provisioned", price: 0 }] });
-    if (url.pathname.endsWith("/graphql")) return Response.json({ data: { viewer: { accounts: [{ daily: [{ sum: { rowsRead: 45, rowsWritten: 10 } }] }] } } },
+    if (url.pathname.endsWith("/graphql")) return Response.json({ data: { viewer: { accounts: [{ daily: [{ dimensions: {date: new Date(instant).toISOString().slice(0,10)}, sum: { rowsRead: 45, rowsWritten: 10 } }] }] } } },
       { headers: { date: new Date(instant).toUTCString() } });
     if (url.pathname.endsWith("/aliases")) {
       return Response.json({ aliases: [{ alias: "www.verdict.games" }, { alias: "verdict.games" }] });
@@ -1116,9 +1116,11 @@ test('idle UTC metering can issue only one read and never grants capacity on an 
   assert.equal(calls,0);
   await assert.rejects(readPublicationQuota(scheduled),/Waiting for account analytics/);
   assert.equal(calls,1);
-  daily=[{sum:{rowsRead:4000000,rowsWritten:0}}];
+  daily=[{dimensions:{date:'2026-12-16'},sum:{rowsRead:1,rowsWritten:0}}];
   await assert.rejects(readPublicationQuota(scheduled));
-  daily=[{sum:{rowsRead:1,rowsWritten:0}}];
+  daily=[{dimensions:{date:'2026-12-17'},sum:{rowsRead:4000000,rowsWritten:0}}];
+  await assert.rejects(readPublicationQuota(scheduled));
+  daily=[{dimensions:{date:'2026-12-17'},sum:{rowsRead:1,rowsWritten:0}}];
   assert.equal((await readPublicationQuota(scheduled)).rowsRead,1);
   assert.equal(calls,1);
 });

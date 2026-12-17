@@ -75,7 +75,7 @@ export async function readPublicationQuota({ accountId, analyticsToken, billingT
     otherSubscriptionIds.every(id => typeof id === "string" && /^[a-z0-9_]+$/.test(id) && !/worker|pages|durable|\bd1\b/i.test(id)),
     "Workers Free billing verification is unconfigured");
   const utcDay = new Date(clock()).toISOString().slice(0, 10);
-  const query = "query($account:String!,$day:Date!){viewer{accounts(filter:{accountTag:$account}){daily:d1AnalyticsAdaptiveGroups(filter:{date:$day},limit:2){sum{rowsWritten rowsRead}}}}}";
+  const query = "query($account:String!,$day:Date!){viewer{accounts(filter:{accountTag:$account}){daily:d1AnalyticsAdaptiveGroups(filter:{date:$day},limit:2){dimensions{date} sum{rowsWritten rowsRead}}}}}";
   const [billing, analytics] = await Promise.all([
     providerJson(send, `${cfRoot}/accounts/${accountId}/subscriptions`, billingToken, null, "Cloudflare subscriptions"),
     providerJson(send, `${cfRoot}/graphql`, analyticsToken, { query, variables: { account: accountId, day: utcDay } }, "D1 analytics"),
@@ -106,7 +106,8 @@ export async function readPublicationQuota({ accountId, analyticsToken, billingT
       'Unexpected D1 metering probe result');
     throw new IdleDayProbeError('Waiting for account analytics');
   }
-  const usage = accounts?.length === 1 && accounts[0].daily?.length === 1 ? accounts[0].daily[0].sum : null;
+  const usage = accounts?.length === 1 && accounts[0].daily?.length === 1 &&
+    accounts[0].daily[0]?.dimensions?.date === utcDay ? accounts[0].daily[0].sum : null;
   assert.ok(plan === "free" && !analytics.value.errors?.length && Number.isSafeInteger(usage?.rowsWritten) &&
     Number.isSafeInteger(usage.rowsRead) && usage.rowsWritten >= 0 && usage.rowsRead >= 0 && usage.rowsRead < 4_000_000,
   "Complete Workers Free quota readback is unavailable");
