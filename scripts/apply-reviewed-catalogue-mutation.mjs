@@ -1,3 +1,4 @@
+import { validSoftwareCommand } from "../ops/catalogue/transactions/software-withdrawal.mjs";
 import { openSync, readFileSync, fstatSync, closeSync } from "node:fs";
 
 const [manifest, mode] = process.argv.slice(2);
@@ -12,8 +13,9 @@ try {
   if (!stat.isFile() || stat.size < 1 || stat.size > 65_536) throw Error("Invalid command manifest size");
   command = JSON.parse(readFileSync(file, "utf8"));
 } finally { closeSync(file); }
+const software = validSoftwareCommand(command);
 if (!uuid.test(command?.id ?? "") || !uuid.test(command?.actorId ?? "") ||
-    !["delete", "update", "patch", "withdraw-store"].includes(command?.action) ||
+    (!software && !["delete", "update", "patch", "withdraw-store"].includes(command?.action)) ||
     !Array.isArray(command?.rows) || !command.rows.length || command.rows.length > 100 ||
     Object.keys(command).some(key => !["id", "actorId", "action", "rows"].includes(key))) {
   throw Error("Invalid reviewed catalogue command");
@@ -25,13 +27,13 @@ if (enabled !== "1" || origin.protocol !== "https:" || origin.origin !== endpoin
   throw Error("Guarded operational mutation is unconfigured");
 }
 const verify = mode === '--verify-withdrawal';
-if (verify && (command.action !== 'update' || !command.rows.every(row => row.isAdult === true && row.slug === undefined))) {
+if (verify && !software && (command.action !== 'update' || !command.rows.every(row => row.isAdult === true && row.slug === undefined))) {
   throw Error('Withdrawal verification requires a visibility-only manifest');
 }
 const response = await fetch(new URL(verify ? "/internal/source/withdrawal-readiness" : "/internal/source/game-mutation", origin), {
   method: "POST", redirect: "error", cache: "no-store", signal: AbortSignal.timeout(6000),
   headers: { Authorization: "Bearer " + proof, "Content-Type": "application/json" },
-  body: JSON.stringify(verify ? { actorId: command.actorId } : command),
+  body: JSON.stringify(verify && !software ? { actorId: command.actorId } : command),
 });
 if (!response.ok) {
   await response.body?.cancel();
@@ -39,7 +41,7 @@ if (!response.ok) {
 }
 const receipt = await response.json();
 if (verify) {
-  if (receipt?.success !== true || !Number.isSafeInteger(receipt.epoch) || receipt.epoch < 0 ||
+  if ((software && receipt?.softwareCommandId !== command.id) || receipt?.success !== true || !Number.isSafeInteger(receipt.epoch) || receipt.epoch < 0 ||
       !/^[a-f0-9]{64}$/.test(receipt.generation ?? '')) throw Error('Invalid withdrawal readiness receipt');
   console.log(JSON.stringify({ withdrawalReady: true, epoch: receipt.epoch, generation: receipt.generation }));
 } else {

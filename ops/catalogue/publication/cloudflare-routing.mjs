@@ -94,7 +94,17 @@ async function inspectBindings(config,token,release,send,publicTraffic){
     const pins=bindings.filter(b=>b.name==='RELEASE_PIN');
     requireMatch(pins.length===1&&pins[0].type==='plain_text'&&pins[0].text===pin);
     const {signedOrigin,runtimePin}=config.cloudflareRouting;
-    const text=(name,value)=>bindings.filter(b=>b.name===name&&b.type==='plain_text'&&b.text===value).length===1;
+    const text=(name,value)=>{
+      const matches=bindings.filter(b=>b.name===name);
+      return matches.length===1&&matches[0].type==='plain_text'&&matches[0].text===value;
+    };
+    // Both rehearsal and live acceptance must reject stale packs when a route is
+    // assigned. The release pin alone does not prove generation consistency.
+    if(runtimePin){
+      requireMatch(text('PUBLIC_CATALOGUE_GENERATION',signedOrigin));
+      if(['SEARCH','EXPLORE','SHELL'].includes(role)||bindings.some(b=>b.name==='READ_ADMISSION_GENERATION'))
+        requireMatch(text('READ_ADMISSION_GENERATION',signedOrigin));
+    }
     if(role==='ORIGIN'&&signedOrigin)requireMatch(text('PUBLIC_CATALOGUE_GENERATION',signedOrigin));
     if(role==='GATEWAY'){
       const assets=bindings.filter(b=>b.type==='assets');

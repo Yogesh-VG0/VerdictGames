@@ -1,5 +1,8 @@
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { spawnSync } from 'node:child_process';
 import { DatabaseSync } from 'node:sqlite';
 import { test } from 'node:test';
 import { createWithdrawalLedger } from '../database/withdrawal-ledger.mjs';
@@ -254,4 +257,79 @@ test('software withdrawal requires exact frozen admin scope and a current bounde
   ready = true;
   await run(approval);
   assert.equal(writes, 1);
+});
+
+test('software readiness checks the complete command, frozen controls, allowlist and D1 without writes', async () => {
+  const env = { SOURCE_MUTATION_ORIGIN: 'https://operator.invalid', SOURCE_MUTATION_PROOF: 'a'.repeat(64) };
+  const row = { gameId: id(1), expectedSlug: 'tool', appId: 1234 };
+  const command = { id: id(2), actorId: id(3), rows: [row], action: 'withdraw-software' };
+  const approval = { kind: 'reviewed-software-v1', id: command.id, actorId: command.actorId,
+    gameId: row.gameId, slug: row.expectedSlug, appId: row.appId,
+    from: new Date(1000).toISOString(), until: new Date(2000).toISOString() };
+  let now = 1500, allowed = false, frozen = true, checks = 0, writes = 0, reconciled = 0;
+  const worker = createSourceMutationWorker({
+    verifyAdmin: async actor => actor === command.actorId ? actor : null,
+    ...restrictSourceMutationControls({
+      reconcileOtherPending: async () => { reconciled++; },
+      reconcileSoftware: async () => null,
+      mutate: async () => { writes++; return { id: command.id, outcome: 'committed', result: [{ id: row.gameId }] }; },
+    }, { verifyWithdrawalReadiness: async () => { checks++; return { epoch: 4, generation }; } }, {
+      hasScopedPublicationUpdateFreeze: async () => frozen,
+      hasScopedWithdrawalControls: async () => true,
+      verifyScopedWithdrawalTargets: async rows => rows[0].gameId === row.gameId,
+      reviewedSoftwareReady: async (key, actor, target) =>
+        allowed && key === command.id && actor === command.actorId && target.appId === row.appId,
+    }, undefined, () => now, approval),
+  });
+  const send = (body, path = 'withdrawal-readiness') => worker.fetch(new Request(
+    env.SOURCE_MUTATION_ORIGIN + '/internal/source/' + path, {
+      method: 'POST', body: JSON.stringify(body),
+      headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + env.SOURCE_MUTATION_PROOF },
+    }), env);
+  assert.equal((await send(command)).status, 503);
+  allowed = true;
+  assert.equal((await send({ ...command, actorId: id(4) })).status, 403);
+  assert.equal((await send({ ...command, rows: [{ ...row, appId: 11 }] })).status, 503);
+  assert.equal((await send({ ...command, rows: [row, row] })).status, 400);
+  assert.equal((await send({ ...command, extra: true })).status, 400);
+  frozen = false;
+  assert.equal((await send(command)).status, 503);
+  frozen = true;
+  assert.equal(checks, 0);
+  assert.deepEqual(await (await send(command)).json(), { success: true, softwareCommandId: command.id, epoch: 4, generation });
+  assert.equal(checks, 1);
+  assert.equal(writes, 0);
+  now = 2000;
+  assert.equal((await send(command)).status, 503);
+  assert.equal((await send(command, 'game-mutation')).status, 503);
+  assert.equal(writes, 0);
+  now = 1500;
+  assert.equal((await send(command, 'game-mutation')).status, 200);
+  assert.equal(writes, 1);
+  assert.equal(reconciled, 0);
+});
+
+test('operator CLI requires a command-bound software preflight receipt', t => {
+  const dir = mkdtempSync(join(tmpdir(), 'vg-withdraw-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const file = join(dir, 'command.json');
+  const command = { id: id(2), actorId: id(3), rows: [{ gameId: id(1), expectedSlug: 'tool', appId: 1234 }],
+    action: 'withdraw-software' };
+  writeFileSync(file, JSON.stringify(command));
+  const script = new URL('../../../scripts/apply-reviewed-catalogue-mutation.mjs', import.meta.url);
+  const invoke = (mode, receipt) => spawnSync(process.execPath, ['--input-type=module', '-e', `
+    import assert from 'node:assert/strict';
+    process.argv = ['node', 'cli', ${JSON.stringify(file)}, '${mode}'];
+    globalThis.fetch = async (url, opts) => {
+      assert.equal(url.href, 'https://operator.invalid/internal/source/${mode === '--apply' ? 'game-mutation' : 'withdrawal-readiness'}');
+      assert.deepEqual(JSON.parse(opts.body), ${JSON.stringify(command)});
+      return Response.json(${JSON.stringify(receipt)});
+    };
+    await import('${script.href}');
+  `], { encoding: 'utf8', env: { CATALOGUE_SOURCE_MUTATION_GUARD: '1',
+    CATALOGUE_SOURCE_MUTATION_ORIGIN: 'https://operator.invalid', CATALOGUE_SOURCE_MUTATION_PROOF: 'a'.repeat(64) } });
+  const receipt = { success: true, generation, epoch: 4 };
+  assert.match(invoke('--verify-withdrawal', receipt).stderr, /Invalid withdrawal readiness receipt/);
+  assert.equal(invoke('--verify-withdrawal', { ...receipt, softwareCommandId: command.id }).status, 0);
+  assert.equal(invoke('--apply', { success: true, commandId: command.id, affected: [{ id: id(1) }] }).status, 0);
 });
