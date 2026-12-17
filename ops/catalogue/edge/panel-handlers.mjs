@@ -14,7 +14,8 @@ export function panelOrigin(manifest,application){
   const prepared=new Set(manifest.gameApi);
   const handlers={reviews,editorial,news,achievements,related,'steam-reviews':steam,'system-requirements':requirements};
   return {fetch(req,env,ctx){
-    if(prepared.has(new URL(req.url).pathname))return signed.fetch(req,env,ctx);
+    const path=new URL(req.url).pathname;
+    if(prepared.has(path)||(prepared.size&&path.endsWith('/related')))return signed.fetch(req,env,ctx);
     return gamePanels(probe=>signed.fetch(probe,env,ctx),handlers,signed).fetch(req,env,ctx);
   }};
 }

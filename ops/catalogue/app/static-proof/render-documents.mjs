@@ -6,6 +6,7 @@ import { spawnSync } from 'node:child_process';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { slugify } from '../../../../src/lib/utils/slug-format.mjs';
 import { isPublicContentAllowed } from '../../../../src/lib/utils/public-safety.mjs';
+import { catalogueDeveloperSlugs } from '../../publication/visibility-export.mjs';
 import { migrationDigest } from '../../publication/reconcile-current-data.mjs';
 
 const canonical = 'https://www.verdict.games/';
@@ -77,7 +78,8 @@ export function generateStaticParams() { return catalogueRenderInput().${list}.m
   writeFileSync(join(project, path), source);
 }
 
-export function inspectRenderedDocuments(out, routes, maximumFiles = 256) {
+export function inspectRenderedDocuments(out, routes, maximumFiles = 256, fullRender = false) {
+  const admitted = fullRender ? new Set(routes) : null;
   const hashes = {};
   const requiredRuntime = new Set();
   for (const route of routes) {
@@ -87,9 +89,14 @@ export function inspectRenderedDocuments(out, routes, maximumFiles = 256) {
     assert.ok(bytes.length <= 2 * 1024 * 1024 && html.includes('<main') &&
       html.includes(`rel="canonical" href="${canonical}${route}"`) &&
       !html.includes('data-next-error-hint="1"'), `Rendered catalogue page has an unexpected identity: ${route}`);
-    if (route.startsWith('game/')) {
-      assert.ok(!embeddedActivityCard.test(html) && !serializedActivityField.test(html) && !generatedActivityClaim.test(html),
-        `Rendered game page embeds stale activity instead of fetching the observation: ${route}`);
+    assert.ok(/<footer\b[^>]*>[\s\S]*?Made by\s+<a href="https:\/\/yogeshv\.me"[^>]*>Yogesh Vadivel<\/a>[\s\S]*?<\/footer>/.test(html),
+      'Rendered catalogue page lacks its creator backlink: ' + route);
+    assert.ok(!embeddedActivityCard.test(html) && !serializedActivityField.test(html) && !generatedActivityClaim.test(html),
+      'Rendered catalogue page embeds stale activity instead of fetching the observation: ' + route);
+    if (admitted) {
+      for (const [, target] of html.matchAll(/href="\/((?:game|developers)\/[^"?#]+)/g)) {
+        assert.ok(admitted.has(target), 'Unpublished catalogue link from ' + route + ' to ' + target);
+      }
     }
     const refs = [...html.matchAll(/(?:src|href)="((?:\/catalogue-runtime)?\/_next\/static\/[^"?]+)(?:\?[^"\s]*)?"/g)];
     assert.ok(refs.length > 0, 'A rendered route is missing its public runtime');
@@ -133,10 +140,12 @@ export function validateSealedCatalogueInput(inputBytes, expectedInputSha256, { 
   'Full catalogue rendering requires one sealed source and its corresponding D1 projection');
   const input = JSON.parse(inputBytes.toString('utf8'));
   assert.ok(Array.isArray(input.games) && Array.isArray(input.gameSlugs) &&
-    Array.isArray(input.developerSlugs) && input.developerSlugs.length === 0 &&
+    Array.isArray(input.developerSlugs) &&
     input.games.length > 0 && input.games.length <= maximumCatalogueGames && input.gameSlugs.length === input.games.length,
   'Full render requires exactly one route for every eligible game');
   const routes = validateRoutes(input);
+  assert.deepEqual([...input.developerSlugs].sort(), catalogueDeveloperSlugs(input.games),
+    'The full render requires every eligible developer route');
   const identities = input.games.map(({ id, slug }) => [id, slug]).sort();
   assert.equal(migrationDigest(identities), d1Receipt.visibleIdentitySha256,
     'Full rendered identity inventory differs from the certified D1 projection');
@@ -156,7 +165,7 @@ export function renderSealedCatalogueDocuments(inputFile, directory, expectedInp
   const auth = readBrowserAuth(browser);
   assert.equal(new URL(auth.NEXT_PUBLIC_SUPABASE_URL).origin, projectOrigin, 'Full render requires the incumbent public Auth project');
   return renderDocuments(inputBytes, input, routes, directory, auth,
-    { cpus: 4, timeout: 900_000, maximumFiles: routes.length + 256 });
+    { fullRender: true, cpus: 4, timeout: 900_000, maximumFiles: routes.length + 256 });
 }
 
 // This entry point has no production credentials and cannot stage a release.
@@ -164,16 +173,18 @@ export function renderCatalogueAudit(inputFile, directory) {
   const inputBytes = readFileSync(inputFile);
   assert.ok(inputBytes.length <= fullInputBytes, 'Audit input exceeds the local byte limit');
   const input = JSON.parse(inputBytes.toString('utf8'));
-  assert.ok(input.games.length > 0 && input.games.length <= maximumCatalogueGames && input.developerSlugs.length === 0 &&
+  assert.ok(input.games.length > 0 && input.games.length <= maximumCatalogueGames && Array.isArray(input.developerSlugs) &&
     input.gameSlugs.length === input.games.length, 'Audit requires one route per game');
   const routes = validateRoutes(input);
+  assert.deepEqual([...input.developerSlugs].sort(), catalogueDeveloperSlugs(input.games),
+    'The full render requires every eligible developer route');
   return renderDocuments(inputBytes, input, routes, directory, {
     NEXT_PUBLIC_SUPABASE_URL: 'https://aaaaaaaaaaaaaaaaaaaa.supabase.co',
     NEXT_PUBLIC_SUPABASE_ANON_KEY: 'sb_publishable_catalogue_audit_fixture',
-  }, { cpus: 4, timeout: 900_000, maximumFiles: routes.length + 256 });
+  }, { fullRender: true, cpus: 4, timeout: 900_000, maximumFiles: routes.length + 256 });
 }
 
-function renderDocuments(inputBytes, input, routes, directory, publicAuth, { cpus = 2, timeout = 180_000, maximumFiles = 256 } = {}) {
+function renderDocuments(inputBytes, input, routes, directory, publicAuth, { fullRender = false, cpus = 2, timeout = 180_000, maximumFiles = 256 } = {}) {
   const project = resolve(directory);
   mkdirSync(project);
   const copy = path => cpSync(join(root, path), join(project, path), { recursive: true });
@@ -205,12 +216,12 @@ export default { output: 'export', assetPrefix: '${assetPrefix}', images: { unop
   const env = Object.fromEntries(Object.entries(process.env).filter(([key]) =>
     /^(?:path|systemroot|windir|comspec|pathext|home|userprofile|tmp|temp|tmpdir|lang)$/i.test(key)));
   const result = spawnSync(process.execPath, [join(root, 'node_modules/next/dist/bin/next'), 'build', '--webpack'], {
-    cwd: project, env: { ...env, ...publicAuth, CATALOGUE_RENDER_INPUT: inputPath, NEXT_TELEMETRY_DISABLED: '1' },
+    cwd: project, env: { ...env, ...publicAuth, CATALOGUE_RENDER_INPUT: inputPath, CATALOGUE_FULL_RENDER: fullRender ? '1' : '0', NEXT_TELEMETRY_DISABLED: '1' },
     timeout, stdio: 'inherit',
   });
   assert.ok(!result.error && result.status === 0, 'The bounded Next export failed');
   const out = join(project, 'out');
-  const hashes = inspectRenderedDocuments(out, routes, maximumFiles);
+  const hashes = inspectRenderedDocuments(out, routes, maximumFiles, fullRender);
   return { out, routes, hashes };
 }
 

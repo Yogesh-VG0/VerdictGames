@@ -168,3 +168,32 @@ for (const ranked of [false, true]) test("serving batches resume, verify and rol
   assert.equal(sqlite.prepare("SELECT count(*) AS count FROM search_text WHERE search_text MATCH 'incumbent'").get().count, 1);
   assert.equal(sqlite.prepare("SELECT player_count FROM hosted_player_latest").get().player_count, 403);
 });
+
+test("replacement keeps compatible checkpoints and removes ineligible identities from both searches", () => {
+  const { stage, games, players } = fixture(90);
+  const plan = prepareServingCatalogue(stage, stage.receipt.stage);
+  const prior = { plan, expectedDigest: plan.servingPlanSha256 };
+  const kept = games.slice(1);
+  const projection = { schemaVersion: 1, before: "125", games: kept, players, mobile: [] };
+  const source = { kind: "frozen-projection", complete: true, controlsSha256: "b".repeat(64),
+    projectionSha256: migrationDigest(projection) };
+  const d1Receipt = { before: projection.before, projectionDigest: source.projectionSha256,
+    visibleIdentitySha256: migrationDigest(kept.map(({ id, slug }) => [id, slug]).sort()) };
+  const next = planFullCatalogueStage({ source, projection, d1Receipt });
+  const replace = () => prepareServingCatalogue(next, next.receipt.stage, undefined, undefined, prior);
+  const updated = replace();
+  assert.equal(updated.replaces, plan.servingPlanSha256);
+  assert.ok(updated.batchesSha256.some((digest, i) => digest === plan.batchesSha256[i]));
+  const byTable = (data, name) => data.batches.flat().filter(([table]) => table === name).map(([, row]) => row);
+  const gameRank = byTable(plan, "game").find(row => row[0] === games[0].id)[6];
+  const searchRank = byTable(plan, "search_source").find(row => JSON.parse(row[1]).id === games[0].id)[0];
+  for (const table of ["game", "game_search", "search_source", "search_text"]) {
+    const key = table === "game" ? games[0].id : table === "game_search" ? gameRank : searchRank;
+    assert.deepEqual(byTable(updated, table), byTable(plan, table).filter(row => row[0] !== key));
+  }
+  assert.ok(byTable(updated, "facet").every(row => row[3] !== games[0].id));
+  assert.throws(() => prepareServingCatalogue(next, next.receipt.stage, undefined, undefined,
+    { plan, expectedDigest: "a".repeat(64) }), /base plan changed/);
+  plan.batches[0][0][1][6]++;
+  assert.throws(replace, /checkpoint changed/);
+});

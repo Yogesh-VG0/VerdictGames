@@ -1,5 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import {preparedOriginManifest} from '../edge/build-panel-origin.mjs';
+import {createCurrentPublicDocuments} from './current-public-documents.mjs';
 import {signedOrigin} from '../edge/signed-origin.mjs';
 
 const generation='a'.repeat(64),origin='https://verdictgames-offline-scoped-preview.example.workers.dev';
@@ -78,9 +80,53 @@ test('prepared panels strip credentials, clamp limits and refuse missing or expi
     const result=await signed.fetch(request,{PUBLIC_CATALOGUE_GENERATION:generation,SIGNED_CATALOGUE:{fetch(r){
       assert.equal(r.url,origin+api+'?limit=12');
       assert.equal(r.headers.has('cookie'),false);
-      return new Response(null,{status,headers:{'cache-control':'no-store','x-verdict-generation':generation}});
+      return new Response(null,{status,headers:{'cache-control':'no-store','x-verdict-generation':generation,
+        'x-verdict-canonical-slug':'title','x-verdict-panel':'related','content-type':'application/json'}});
     }}});
     assert.equal(result.status,status);
   }
   assert.throws(()=>signedOrigin({generation,origin,expires:20,runtime,gameApi:['/api/games/title/reviews']},{}));
+});
+
+test('prepared origin requires complete coverage and binds each packed response to its route',async()=>{
+  const manifest={origin,generation,expires:30,runtime};
+  const base='/api/games/title/';
+  const file='/game-api-assets/title/related-pack.json';
+  const members=[{id:'one',kind:'related',data:{all:[{slug:'two'}],quality:[]}},
+    {id:'one',kind:'system-requirements',data:{success:true,data:{requirements:null}}}];
+  const gameApi=members.map(({id,kind},index)=>[base+kind,
+    {id,index,kind,file,slug:'title',expiresAt:20,count:2}]);
+  const release={origin,generation,expiresAt:30,documents:[['/game/title','/game/title.html']],gameApi};
+  assert.throws(()=>preparedOriginManifest(manifest,{...release,gameApi:gameApi.slice(1)}),/Missing prepared/);
+  assert.throws(()=>preparedOriginManifest(manifest,{...release,gameApi:[...gameApi,
+    [base.replace('title','wrong')+'related',gameApi[0][1]]]}),/does not match/);
+  let now=10,withdraw=false,active=true,fallback=0,change={};
+  const signed=createCurrentPublicDocuments(release,()=>now);
+  const front=signedOrigin(preparedOriginManifest(manifest,release),{fetch(){fallback++;return new Response()}},()=>now);
+  const env={PUBLIC_CATALOGUE_GENERATION:generation,
+    VISIBILITY:{prepare:()=>({bind:()=>({first:()=>active?{permitted:1}:null})})},
+    ASSETS:{fetch(req){
+      assert.equal(new URL(req.url).pathname,file);
+      if(withdraw)active=false;
+      return Response.json(members);
+    }},
+    SIGNED_CATALOGUE:{async fetch(req){
+      const res=await signed.fetch(req,env);
+      for(const [name,value] of Object.entries(change))res.headers.set(name,value);
+      return res;
+    }}};
+  const get=(kind,method='GET')=>front.fetch(new Request('https://www.verdict.games'+base+kind,{method}),env);
+  assert.deepEqual(await (await get('related/?limit=2')).json(),{success:true,data:[{slug:'two'}]});
+  assert.deepEqual(await (await get('system-requirements')).json(),members[1].data);
+  assert.equal((await get('related','HEAD')).body,null);
+  for(change of [{'x-verdict-canonical-slug':'other'},{'x-verdict-panel':'system-requirements'},
+    {'content-type':'text/html'},{'x-verdict-generation':'b'.repeat(64)}])
+    assert.equal((await get('related')).status,503);
+  change={};
+  now=20;
+  assert.equal((await get('related')).status,503);
+  now=10;
+  withdraw=true;
+  assert.equal((await get('related')).status,503);
+  assert.equal(fallback,0);
 });

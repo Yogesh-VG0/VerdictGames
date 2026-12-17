@@ -127,6 +127,7 @@ export default async function GameDetailPage({ params }: GameDetailPageProps) {
         rawgId={game.rawgId ?? null}
         initialGame={initialGame}
         refreshInitialGame={detail.refreshableFields}
+        publishedDeveloperSlug={detail.publishedDeveloperSlug}
       />
     </>
   );

@@ -1,0 +1,60 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { reviewWindow, reviewOrder, reviewCoverage } from './review-rotation.mjs';
+
+const env = { PRIMARY_JOB: 'refresh-player-counts', CATALOGUE_BOUNDED_STEAM_REVIEWS: 'true',
+  STEAM_REVIEW_ROTATION: 'v1', STEAM_REVIEW_CLAIMED: 'true', CATALOGUE_SCOPED_PUBLICATION_HOLD: 'false',
+  CATALOGUE_PUBLISHER_ENABLED: 'true', CATALOGUE_PLAYER_CRON_ENABLED: 'true', CATALOGUE_ADAPTIVE_STEAM_ENABLED: 'true' };
+const start = Date.parse('2026-12-17T01:13:00.000Z');
+const slot = t => ({ ...env, AUTOMATIC_SLOT: new Date(t).toISOString() });
+
+test('review expansion requires claimed, fresh, pressure-cleared hourly slots and no publication hold', () => {
+  assert.equal(reviewWindow(slot(start), start).cap, 16);
+  for (const flag of Object.keys(env)) {
+    assert.equal(reviewWindow({ ...slot(start), [flag]: undefined }, start), null);
+  }
+  assert.equal(reviewWindow({ ...slot(start), CATALOGUE_SCOPED_PUBLICATION_HOLD:'true' }, start), null);
+  assert.equal(reviewWindow(slot(start), start + 31*60_000), null);
+  assert.equal(reviewWindow(slot(start), start-1), null);
+});
+
+test('every UUID belongs to exactly one shard, including both ends, and a late slot leaves no permanent gap', () => {
+  const windows=[];
+  for(let i=0;windows.length<254 && i<300;i++){
+    const t=start+i*3600000;
+    const w=reviewWindow(slot(t),t);
+    if(w) windows.push(w);
+  }
+  assert.equal(windows.length,254);
+  const first=windows.slice(0,127);
+  assert.deepEqual(first, windows.slice(127));
+  assert.equal(new Set(first.map(w=>w.shard)).size,127);
+  const big = id=>BigInt('0x'+id.replaceAll('-',''));
+  let expected=0n;
+  for (const w of first.sort((a,b)=>a.shard-b.shard)) {
+    assert.equal(big(w.after),expected);
+    expected=big(w.last)+1n;
+  }
+  assert.equal(expected,1n<<128n);
+});
+
+test('prior attempts rotate behind missing observations and held failures are not requested', () => {
+  const games=Array.from({length:49},(_,i)=>({id:String(i)}));
+  const states=[{game_id:'8', waiting:true}];
+  for (let i=0;i<3;i++) {
+    const chosen=reviewOrder(games,states).slice(0,16);
+    assert.equal(chosen.length,16);
+    for(const g of chosen){
+      assert(!states.some(s=>s.game_id===g.id));
+      states.push({game_id:g.id,attempted_at:start+i*3600000});
+    }
+  }
+  assert.equal(states.length,49);
+});
+
+test('coverage treats missing and stale excerpts separately from successful runs',async()=>{
+  const result=await reviewCoverage(async()=>[{total:5314,cached:2934,fresh45:25,week:12}]);
+  assert.equal(result.backlog,5289);
+  assert.equal(result.missingOrInconsistent,2380);
+  assert.equal(result.belowPace,true);
+});

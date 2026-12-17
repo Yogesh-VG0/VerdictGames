@@ -62,6 +62,7 @@ interface GameDetailClientPageProps {
   rawgId?: number | null;
   initialGame: Game;
   refreshInitialGame?: boolean;
+  publishedDeveloperSlug?: string | null;
   initialReviewsData?: PaginatedResponse<Review>;
   initialRelated?: Game[];
   initialNewsData?: SteamNewsData;
@@ -136,6 +137,7 @@ export default function GameDetailClientPage({
   rawgId = null,
   initialGame,
   refreshInitialGame = false,
+  publishedDeveloperSlug,
   initialReviewsData,
   initialRelated,
   initialNewsData,
@@ -522,7 +524,8 @@ export default function GameDetailClientPage({
   const developerSlug = game.id === valheimDeveloper.id && developerName === valheimDeveloper.name
     ? valheimDeveloper.legacySlug : game.id === aWayOutDeveloper.id && developerName === aWayOutDeveloper.name
       ? aWayOutDeveloper.slug : developerName && slugify(developerName);
-  const developerHref = developerSlug ? `/developers/${encodeURIComponent(developerSlug)}` : null;
+  const hubSlug = publishedDeveloperSlug === undefined ? developerSlug : publishedDeveloperSlug;
+  const developerHref = hubSlug ? `/developers/${encodeURIComponent(hubSlug)}` : null;
   const observedPlayerCount = Number.isFinite(Date.parse(game.playersUpdatedAt ?? '')) ? game.currentPlayers : undefined;
   const steamReviewSummary = game.steamReviewSummary;
   const reviewConfidence = verdictConfidencePercent(game);
@@ -1253,7 +1256,7 @@ export default function GameDetailClientPage({
                               Open developer page
                             </span>
                           </Link>
-                        ) : "—"}
+                        ) : developerName || "—"}
                       </dd>
                     </div>
                     <div className="flex justify-between">

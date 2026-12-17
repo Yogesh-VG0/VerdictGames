@@ -16,6 +16,7 @@ import {
 } from "./read-frozen-catalogue.mjs";
 import { verifyFrozenReadbacks } from "./offline-catalogue-staging.mjs";
 import { buildDirtyD1Artifact } from "./build-dirty-d1-artifact.mjs";
+import { catalogueDeveloperSlugs } from "./visibility-export.mjs";
 import { migrationDigest } from "./reconcile-current-data.mjs";
 
 const project = "vjzsvnaswronkctazarn";
@@ -264,7 +265,7 @@ function materialize(approval, directory, key, destination, leasePath, freezePat
   try { d1Receipt = buildDirtyD1Artifact(db, projection, source.projectionSha256); }
   finally { db.close(); }
   const outputs = {
-    "render-input": { games: projection.games, gameSlugs: projection.games.map(game => game.slug), developerSlugs: [] },
+    "render-input": { games: projection.games, gameSlugs: projection.games.map(game => game.slug), developerSlugs: catalogueDeveloperSlugs(projection.games) },
     "render-evidence": { source, d1Receipt, projection },
     "identity-review": { aliases: verified.payload.aliases, excluded: verified.payload.denied, seen: verified.payload.seen,
       retired: receipt.retired },

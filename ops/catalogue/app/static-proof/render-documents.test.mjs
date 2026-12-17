@@ -16,13 +16,19 @@ test('rendered game documents must obtain the player observation after hydration
   mkdirSync(runtime, { recursive: true });
   writeFileSync(join(runtime, 'game.js'), '/* fixture runtime */');
 
-  const inspect = body => {
+  const inspect = (body, credit = '<footer>Made by <a href="https://yogeshv.me">Yogesh Vadivel</a></footer>') => {
     writeFileSync(join(root, 'fixture.html'), `<!doctype html>
       <link rel="canonical" href="https://www.verdict.games/game/fixture">
-      <script src="/catalogue-runtime/_next/static/game.js"></script><main>${body}</main>`);
+      <script src="/catalogue-runtime/_next/static/game.js"></script><main>${body}</main>${credit}`);
     return inspectRenderedDocuments(directory, ['game/fixture']);
   };
   assert.equal(Object.keys(inspect('<p>A game about keeping time.</p>')).length, 2);
+  assert.throws(() => inspect('No credit', ''), /creator backlink/);
+  const inspectComplete = () => inspectRenderedDocuments(directory, ['game/fixture'], 256, true);
+  inspect('<a href="/developers/unpublished">Unknown</a>');
+  assert.throws(inspectComplete, /Unpublished catalogue link/);
+  inspect('<a href="/game/fixture?tab=reviews">Known</a>');
+  assert.doesNotThrow(inspectComplete);
   for (const leak of [
     '<span>Last Steam observation</span><span>1,500</span>',
     '<script type="application/json">{"currentPlayers":1500}</script>',
@@ -39,10 +45,11 @@ test('full rendering requires the exact reviewed input and complete certified ga
     slug: 'fixture-game-' + index,
     title: 'Fixture Game ' + index,
     developer: 'Example Studio',
+    cover_image: 'cover.png',
     genres: [],
     tags: [],
   }));
-  const input = { games, gameSlugs: games.map(game => game.slug), developerSlugs: [] };
+  const input = { games, gameSlugs: games.map(game => game.slug), developerSlugs: ['example-studio'] };
   const projection = { games, players: [], mobile: [] };
   const source = { kind: 'frozen-projection', complete: true, sealedAt: 5,
     controlsSha256: 'b'.repeat(64), projectionSha256: migrationDigest(projection) };
@@ -53,7 +60,9 @@ test('full rendering requires the exact reviewed input and complete certified ga
     return validateSealedCatalogueInput(bytes, suppliedHash ?? createHash('sha256').update(bytes).digest('hex'), evidence, 10);
   };
   const evidence = { source, d1Receipt, projection };
-  assert.equal(checked(input, evidence).routes.length, 12);
+  assert.equal(checked(input, evidence).routes.length, 13);
+  assert.throws(() => checked({ ...input, developerSlugs: [] }, evidence), /every eligible developer/);
+  assert.throws(() => checked({ ...input, developerSlugs: ['other'] }, evidence), /absent/);
   assert.throws(() => validateDocumentInput(input), /bounded release cohort/);
   assert.throws(() => checked(input, { source, d1Receipt }, 'c'.repeat(64)), /reviewed digest/);
   assert.throws(() => checked(input, { source: { ...source, complete: false }, d1Receipt }), /sealed source/);
