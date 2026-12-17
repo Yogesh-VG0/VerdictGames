@@ -813,6 +813,9 @@ export async function reEnrichBatch(sql, { limit = 10 } = {}) {
     WITH candidates AS MATERIALIZED (
       SELECT g.id, g.title, g.igdb_id, g.last_enriched_at, (g.rawg_id IS NULL OR g.rawg_id<=0) AS unmapped, g.players_updated_at, g.current_players,
         g.steam_app_id, g.is_refreshing, g.refresh_started_at, s.next_attempt_at, s.failures,
+        greatest(CASE WHEN g.last_enriched_at<=now() THEN g.last_enriched_at END,
+          CASE WHEN (to_jsonb(s)->>'compact_at')::timestamptz<=now()
+            THEN (to_jsonb(s)->>'compact_at')::timestamptz END) AS core_at,
         ((g.release_date BETWEEN current_date - 30 AND current_date + 30 OR g.trending IS TRUE
       OR (g.steam_app_id IS NOT NULL AND g.rawg_id IS NOT NULL AND
         (g.release_status IN ('early_access','early-access') OR (g.release_status IS NULL AND 'Early Access' = ANY(g.tags)))))) IS TRUE AS urgent
@@ -841,9 +844,9 @@ export async function reEnrichBatch(sql, { limit = 10 } = {}) {
     SELECT picked.*, summary.catalogue FROM summary LEFT JOIN (
       SELECT g.id, g.title, g.igdb_id, g.last_enriched_at, g.unmapped FROM candidates g WHERE urgent
       AND CASE WHEN g.failures > 0 THEN g.next_attempt_at
-        ELSE LEAST(g.next_attempt_at, COALESCE(g.last_enriched_at + interval '1 day', '-infinity')) END <= now()
+        ELSE LEAST(g.next_attempt_at, COALESCE(g.core_at + interval '1 day', '-infinity')) END <= now()
       AND (g.is_refreshing IS DISTINCT FROM true OR g.refresh_started_at < ${lockCutoff} OR g.refresh_started_at IS NULL)
-    ORDER BY COALESCE(g.next_attempt_at, g.last_enriched_at, '-infinity'), g.id
+    ORDER BY COALESCE(g.core_at, '-infinity'), g.id
     LIMIT ${priorityLimit}
     ) picked ON true`;
   const priority = snapshot.filter(game => game.id);
@@ -871,10 +874,12 @@ export async function reEnrichBatch(sql, { limit = 10 } = {}) {
     SELECT id,title,igdb_id,last_enriched_at,unmapped FROM (SELECT id,title,igdb_id,last_enriched_at,unmapped,due_at FROM ranked
     WHERE NOT ${!!admittedRotation} OR NOT unmapped OR by_mapping <= 2
     ORDER BY (needs_rawg AND n<=${Math.floor(slots/2)}) DESC, due_at,id LIMIT ${slots}) picked ORDER BY due_at,id`;
-  const extras = admittedRotation ? supplementalCohort(priority,rotating,admittedRotation) : null;
   const all = interleaveRefresh(priority, rotating);
   const rotationEvidence = admittedRotation ? await collectRotationEvidence(all, ids =>
     igdbQ('games', `where id = (${ids.join(',')}) & game_type = 0; fields ${igdbDetailFields}; limit ${ids.length};`)) : null;
+  // Prefer supplemental calls for rows missing batched artwork evidence.
+  // Provider response order cannot affect selection.
+  const extras = admittedRotation ? supplementalCohort(priority,rotating,admittedRotation,rotationEvidence) : null;
   const log = [`Selected ${all.length} due games (${priority.length} priority, ${rotating.length} rotating)`];
 
   // Record only aggregate ages for rows already selected. Do not issue a
