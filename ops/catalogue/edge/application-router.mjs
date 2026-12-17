@@ -1,3 +1,4 @@
+import {applicationRuntime} from './application-runtime.mjs';
 import {checkRateLimit, getConfigForPath} from '../../../src/lib/security/burst.ts';
 import {rateLimitBucket} from '../../../src/lib/security/request.ts';
 import {applicationPaths,anonymousForms,cataloguePaths} from './public-shell.mjs';
@@ -55,7 +56,8 @@ export function pinnedService(pin,role,handler){
 // Deploy one immutable router per approved binding set. Reverting a release
 // requires reverting the whole set. Never retry a denied request on another
 // version. ORIGIN retains all application and signed-document protections.
-export function applicationRouter(pin){
+export function applicationRouter(pin,runtime){
+  const serve=runtime && applicationRuntime(runtime);
   if(!valid(pin))throw Error('Invalid router pin');
   return {async fetch(request,env){
     const url=new URL(request.url);
@@ -79,6 +81,11 @@ export function applicationRouter(pin){
     }
     const path=url.pathname;
     const read=request.method==='GET'||request.method==='HEAD';
+    if(serve && read && path.startsWith('/_next/static/') &&
+       !['range','x-http-method-override','next-action','x-verdict-publication-projection'].some(k=>request.headers.has(k))){
+      const response=serve(path,request.method,env);
+      if(response)return response;
+    }
     const personal=request.headers.has('cookie')||request.headers.has('authorization')||
       request.headers.has('proxy-authorization');
     // Some browser ports still attach same-origin cookies despite omit.

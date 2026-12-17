@@ -22,7 +22,16 @@ export function cloudflareRouteIdentity({accountId,cloudflareRouting:route}){
     return [role,w.name,w.version,w.etag];
   });
   requireMatch(new Set(workers.map(w=>w[1])).size===roles.length);
-  return 'cf_'+createHash('sha256').update(JSON.stringify([accountId,route.zoneId,aliases,route.pin,workers])).digest('hex');
+  const identity=[accountId,route.zoneId,aliases,route.pin,workers];
+  if(Object.hasOwn(route,'signedOrigin')){
+    requireMatch(valid(sha,route.signedOrigin)&&!workers.some(([,name])=>name==='verdictgames-offline-scoped-preview'));
+    identity.push(['SIGNED_CATALOGUE',route.signedOrigin]);
+  }
+  if(Object.hasOwn(route,'runtimePin')){
+    requireMatch(valid(sha,route.runtimePin)&&valid(sha,route.signedOrigin));
+    identity.push(['APP_RUNTIME_BYTES',route.runtimePin]);
+  }
+  return 'cf_'+createHash('sha256').update(JSON.stringify(identity)).digest('hex');
 }
 
 // A private rehearsal cannot mint a routing proof. The production verifier
@@ -46,6 +55,7 @@ async function inspectBindings(config,token,release,send,publicTraffic){
   const routingVersion=cloudflareRouteIdentity(config);
   requireMatch(valid(/^[A-Za-z0-9_-]{20,}$/,token)&&(!release||release.routingVersion===routingVersion));
   const {zoneId,pin,workers}=config.cloudflareRouting;
+  if(release&&config.cloudflareRouting.signedOrigin)requireMatch(release.generation===config.cloudflareRouting.signedOrigin);
   const zone='/zones/'+zoneId;
   const account='/accounts/'+config.accountId+'/workers';
   async function read(path,list=false){
@@ -83,10 +93,20 @@ async function inspectBindings(config,token,release,send,publicTraffic){
     requireMatch(Array.isArray(bindings));
     const pins=bindings.filter(b=>b.name==='RELEASE_PIN');
     requireMatch(pins.length===1&&pins[0].type==='plain_text'&&pins[0].text===pin);
+    const {signedOrigin,runtimePin}=config.cloudflareRouting;
+    const text=(name,value)=>bindings.filter(b=>b.name===name&&b.type==='plain_text'&&b.text===value).length===1;
+    if(role==='ORIGIN'&&signedOrigin)requireMatch(text('PUBLIC_CATALOGUE_GENERATION',signedOrigin));
+    if(role==='GATEWAY'){
+      const assets=bindings.filter(b=>b.type==='assets');
+      if(runtimePin)requireMatch(text('APP_RUNTIME_PIN',runtimePin)&&text('PUBLIC_CATALOGUE_GENERATION',signedOrigin)&&
+        assets.length===1&&assets[0].name==='APP_RUNTIME_BYTES'&&
+        v.resources.script_runtime?.assets?.raw_run_worker_first===true&&v.resources.script_runtime.assets.serve_directly===false);
+      else requireMatch(!assets.length);
+    }
     const services=bindings.filter(b=>b.type==='service');
-    const required=role==='GATEWAY'?roles.slice(1):role==='ORIGIN'?[]:role==='SHELL'?['APP','OWNER']:['APP'];
+    const required=role==='GATEWAY'?roles.slice(1):role==='ORIGIN'?(signedOrigin?['SIGNED_CATALOGUE']:[]):role==='SHELL'?['APP','OWNER']:['APP'];
     requireMatch(services.length===required.length&&required.every(name=>services.some(b=>
-      b.name===name&&b.service===workers[name==='APP'?'ORIGIN':name].name&&
+      b.name===name&&b.service===(name==='SIGNED_CATALOGUE'?'verdictgames-offline-scoped-preview':workers[name==='APP'?'ORIGIN':name].name)&&
       b.environment==='production'&&!b.entrypoint)));
     return current;
   }

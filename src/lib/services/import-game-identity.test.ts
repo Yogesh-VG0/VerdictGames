@@ -2,7 +2,7 @@ import { expect, it, vi } from "vitest";
 import { ingestGameDirect, reEnrichBatch } from "../../../scripts/lib/ingest-pipeline.mjs";
 
 const provider = vi.hoisted(() => ({ rawg: vi.fn() }));
-vi.mock("../../../scripts/lib/rawg-client.mjs", () => ({ rawgFetchJson: provider.rawg }));
+vi.mock("../../../scripts/lib/rawg-client.mjs", () => ({ rawgFetchJson: provider.rawg, DEFAULT_ATTEMPTS: 3 }));
 
 it("rejects the resolved provider title before writing the game or its mappings", async () => {
   provider.rawg.mockImplementation(async (endpoint: string) => {

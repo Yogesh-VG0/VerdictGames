@@ -1,3 +1,4 @@
+import { measureEnrichment } from './lib/enrichment-capacity.mjs';
 import { appendFileSync } from 'node:fs';
 import { connectDb, closeDb } from './lib/db-connect.mjs';
 
@@ -22,17 +23,18 @@ if (process.env.CATALOGUE_MOBILE_CRON_ENABLED === 'true') {
 }
 const sql = connectDb('maintenance-health');
 try {
-  const rows = await sql.begin('read only', async tx => {
+  const { rows, coverage } = await sql.begin('read only', async tx => {
     await tx`SET LOCAL lock_timeout='250ms'`;
     await tx`SET LOCAL statement_timeout='1200ms'`;
     await tx`SET LOCAL transaction_timeout='4500ms'`;
-    return tx`
+    const rows = await tx`
     SELECT job_name, max(finished_at) FILTER (WHERE status = 'success') AS last_success,
       max(finished_at) FILTER (WHERE status IN ('error', 'deferred')) AS last_problem
     FROM public.scheduler_runs
     WHERE job_name = ANY(${Object.keys(expectations)}::text[]) AND started_at >= now() - interval '10 days'
     GROUP BY job_name
     `;
+    return { rows, coverage:await measureEnrichment(tx) };
   });
   const summary = ['| Worker | Last success (UTC) | Last failure or deferral (UTC) |', '| --- | --- | --- |'];
   const stale = [];
@@ -41,6 +43,15 @@ try {
     const last = row?.last_success;
     if (!last || Date.now() - new Date(last).getTime() > hours * 3_600_000) stale.push(job);
     summary.push(`| ${job} | ${last?.toISOString() ?? 'Unavailable'} | ${row?.last_problem?.toISOString() ?? '-'} |`);
+  }
+  const held=process.env.CATALOGUE_SCOPED_PUBLICATION_HOLD==='true';
+  console.log(JSON.stringify({fullEnrichment:coverage,publicationHeld:held}));
+  summary.push('', '### Full enrichment across the catalogue',
+    '', `${coverage.fresh}/${coverage.total} current within 45 days. ${coverage.backlog} overdue or unknown, ${coverage.unknown} missing or future dated, ${coverage.ancient} older than 90 days.`,
+    '', `Oldest known age ${coverage.oldest_hours ?? 'unavailable'} hours. Distinct rows in seven days ${coverage.week}. Minimum steady pace ${coverage.distinct_week_floor} per week before priority repeats.`);
+  if (coverage.below_pace) {
+    console.warn('::warning title=Full enrichment below required pace::Review provider capacity and rotation. Publication hold active = '+held);
+    if (!held && coverage.week===0) stale.push('full enrichment stalled for seven days');
   }
   if (process.env.GITHUB_STEP_SUMMARY) appendFileSync(process.env.GITHUB_STEP_SUMMARY, summary.join('\n') + '\n');
   if (stale.length) {

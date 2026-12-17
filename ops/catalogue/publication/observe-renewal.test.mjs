@@ -33,3 +33,16 @@ test('distinguishes conflicting ownership, unfinished claims and exact acceptanc
   await assert.rejects(fixture({ live: 'other' }), /outside signed pair/);
   await assert.rejects(fixture({ changed: true }), /changed during observation/);
 });
+
+test('warns under a hold and after a missed window without authorizing a retry',async()=>{
+  const {renewalWarning}=await import('./observe-renewal.mjs');
+  const state={...await fixture(),pinnedBindingsVerified:true};
+  const env={CATALOGUE_AUTO_RENEWAL:'true',CATALOGUE_PUBLISHER_ENABLED:'true',CATALOGUE_SCOPED_PUBLICATION_HOLD:'false'};
+  assert.match(renewalWarning(state,env,101),/Never replay/);
+  assert.match(renewalWarning(state,env,state.prepareBefore),/fresh issuance/);
+  const accepted={...state,deployed:'successor',journal:'accepted',latestIsLive:true};
+  assert.equal(renewalWarning(accepted,env,101),null);
+  assert.match(renewalWarning(accepted,{...env,CATALOGUE_SCOPED_PUBLICATION_HOLD:'true'},101),/gated/);
+  assert.match(renewalWarning(accepted,env,state.leadStarts),/window open/);
+  assert.match(renewalWarning({outcome:'renewal-observation-unavailable'},env,101),/Reconcile/);
+});
