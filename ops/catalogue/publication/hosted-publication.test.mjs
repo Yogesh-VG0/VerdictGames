@@ -1086,3 +1086,39 @@ test("interrupted serving rollback can acknowledge the distinct certificate afte
   assert.equal((await fx.run()).outcome, 'serving-cutover-rolled-back');
   assert.deepEqual(fx.servingEvents, ['suspend', 'reverse', 'certificate', 'archive']);
 });
+
+test('idle UTC metering can issue only one read and never grants capacity on an empty bucket', async () => {
+  const instant = Date.parse('2026-12-17T01:13:00Z');
+  let daily = [], errors = [], calls = 0, observed = instant, subscriptions = [];
+  const send = async (url, options) => {
+    if (url.endsWith('/subscriptions')) return Response.json({success:true, result:subscriptions});
+    if (url.endsWith('/graphql')) return Response.json({errors,data:{viewer:{accounts:[{daily}]}}},
+      {headers:{date:new Date(observed).toUTCString()}});
+    calls++;
+    assert.equal(options.headers.Authorization, 'Bearer restricted');
+    assert.equal(options.redirect, 'manual');
+    assert.deepEqual(JSON.parse(options.body),{sql:'SELECT 1 AS probe FROM visibility_epoch LIMIT 1', params:[]});
+    return Response.json({success:true,result:[{success:true,results:[{probe:1}],meta:{rows_read:1,rows_written:0}}]});
+  };
+  const args={accountId:'a'.repeat(32),analyticsToken:'analytics',billingToken:'billing',
+    otherSubscriptionIds:[],send,clock:()=>instant};
+  const scheduled={...args,idleDayProbe:{databaseId:'00000000-0000-4000-8000-000000000001',readToken:'restricted'}};
+  await assert.rejects(readPublicationQuota(args));
+  observed-=120000;
+  await assert.rejects(readPublicationQuota(scheduled));
+  observed=instant;
+  errors=[{message:'partial'}];
+  await assert.rejects(readPublicationQuota(scheduled));
+  errors=[];
+  subscriptions=[{state:'Paid',price:5,rate_plan:{id:'workers-paid'}}];
+  await assert.rejects(readPublicationQuota(scheduled));
+  subscriptions=[];
+  assert.equal(calls,0);
+  await assert.rejects(readPublicationQuota(scheduled),/Waiting for account analytics/);
+  assert.equal(calls,1);
+  daily=[{sum:{rowsRead:4000000,rowsWritten:0}}];
+  await assert.rejects(readPublicationQuota(scheduled));
+  daily=[{sum:{rowsRead:1,rowsWritten:0}}];
+  assert.equal((await readPublicationQuota(scheduled)).rowsRead,1);
+  assert.equal(calls,1);
+});

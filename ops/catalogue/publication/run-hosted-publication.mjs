@@ -4,7 +4,7 @@ import { sealRecoverySlot, assertSealRecovery } from "./seal-recovery.mjs";
 import { createHash } from 'node:crypto';
 import { appendFileSync } from 'node:fs';
 import { createWithdrawalLedger } from "../database/withdrawal-ledger.mjs";
-import { checkPublicationSitemap, createPublicationD1, createPublicationProjectionReservation, openPublicationSource, publicationCanaries, publicationSourceAddress, readCertifiedComparison, readPublicationProjectionCapacity, readPublicationQuota, readPublicationSourceControls, readRoutingCredential,
+import { IdleDayProbeError, checkPublicationSitemap, createPublicationD1, createPublicationProjectionReservation, openPublicationSource, publicationCanaries, publicationSourceAddress, readCertifiedComparison, readPublicationProjectionCapacity, readPublicationQuota, readPublicationSourceControls, readRoutingCredential,
   verifyPublicationRouting, verifyPublicationSource, verifyStagedWorker, waitForPublicationReadback } from "./hosted-publication-adapters.mjs";
 import { matchesPublicationPredecessor, openHostedPublication, publicationSignature, runHostedPublication,
   verifyPublicationDeployment, verifyPublicationSourceSettlement } from "./hosted-publication.mjs";
@@ -127,12 +127,20 @@ async function run(env, allowPreparation = true, readBudget, admissionSample) {
     'accept-static-checkpoint', 'install-full-catalogue-stage', 'install-withdrawal-visibility', 'stage-serving-catalogue',
     'queue-scoped-withdrawal'].includes(mode) ?
     env.CATALOGUE_PUBLISHER_D1_WRITE_TOKEN?.trim() : undefined;
-  const quota = () => readPublicationQuota({ ...config, analyticsToken: readToken, billingToken: readToken });
+  const quota = () => readPublicationQuota({ ...config, idleDayProbe: undefined, analyticsToken: readToken, billingToken: readToken });
   if (!readBudget) {
     phase = 'account administrative read admission';
     const accounting = createPublicationD1({ accountId, databaseId: visibilityDatabaseId, readToken,
       writeToken: env.CATALOGUE_PUBLISHER_D1_ACCOUNTING_TOKEN?.trim() ?? writeToken });
-    const sample = await quota().catch(() => { throw new D1ReadBudgetError('Fresh account read capacity is unavailable'); });
+    const scheduledStage = mode === 'stage-serving-catalogue' && env.CATALOGUE_SERVING_STAGE_SLOT;
+    const usage = scheduledStage ? readPublicationQuota({ ...config, analyticsToken: readToken, billingToken: readToken,
+      idleDayProbe: { databaseId: visibilityDatabaseId, readToken } }) : quota();
+    const sample = await usage.catch(error => {
+      if (error instanceof IdleDayProbeError) {
+        console.log(JSON.stringify({ outcome: 'waiting-for-account-analytics', probeRowsRead: 1 }));
+      }
+      throw new D1ReadBudgetError('Fresh account read capacity is unavailable');
+    });
     if (sample.rowsRead >= accountReadStop) throw new D1ReadBudgetError();
     let limit = mode === 'apply' ? 500_000 : mode === 'stage-serving-catalogue' ? 325_000 : 150_000;
     // One indexed row classifies the protected transition before leasing the

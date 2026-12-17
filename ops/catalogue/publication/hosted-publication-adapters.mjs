@@ -66,7 +66,10 @@ export function createPublicationD1({ accountId, databaseId, readToken, writeTok
   };
 }
 
+export class IdleDayProbeError extends Error {}
+
 export async function readPublicationQuota({ accountId, analyticsToken, billingToken, workersFreeProductId, otherSubscriptionIds,
+  idleDayProbe,
   send = fetch, clock = Date.now }) {
   assert.ok(/^[a-f0-9]{32}$/.test(accountId ?? "") && Array.isArray(otherSubscriptionIds) &&
     otherSubscriptionIds.every(id => typeof id === "string" && /^[a-z0-9_]+$/.test(id) && !/worker|pages|durable|\bd1\b/i.test(id)),
@@ -87,9 +90,25 @@ export async function readPublicationQuota({ accountId, analyticsToken, billingT
     otherSubscriptionIds.includes(item.rate_plan?.id) || (item.rate_plan?.id === workersFreeProductId &&
     typeof workersFreeProductId === "string" && item.price === 0 && ["Provisioned", "Paid"].includes(item.state))) ? "free" : null;
   const accounts = analytics.value.data?.viewer?.accounts;
+  // An idle UTC day can have no analytics bucket at all. This is never
+  // evidence of unused quota. Only a scheduled stage may issue one fixed
+  // constant projection to seed telemetry. The next slot must recheck everything.
+  if (idleDayProbe && plan === 'free' && !analytics.value.errors?.length &&
+      Array.isArray(accounts) && accounts.length === 1 &&
+      Array.isArray(accounts[0].daily) && accounts[0].daily.length === 0 &&
+      Number.isFinite(Date.parse(analytics.date)) && Math.abs(clock()-Date.parse(analytics.date)) < 60_000 &&
+      new Date(Date.parse(analytics.date)).toISOString().slice(0,10) === utcDay &&
+      new Date(clock()).toISOString().slice(0,10) === utcDay) {
+    const db = createPublicationD1({ accountId, databaseId: idleDayProbe.databaseId,
+      readToken: idleDayProbe.readToken, send });
+    const result = await db.prepare("SELECT 1 AS probe FROM visibility_epoch LIMIT 1", 1).bind().all();
+    assert.ok(result.meta.rows_read === 1 && result.results.length === 1 && result.results[0].probe === 1,
+      'Unexpected D1 metering probe result');
+    throw new IdleDayProbeError('Waiting for account analytics');
+  }
   const usage = accounts?.length === 1 && accounts[0].daily?.length === 1 ? accounts[0].daily[0].sum : null;
   assert.ok(plan === "free" && !analytics.value.errors?.length && Number.isSafeInteger(usage?.rowsWritten) &&
-    Number.isSafeInteger(usage.rowsRead) && usage.rowsRead >= 0 && usage.rowsRead < 4_000_000,
+    Number.isSafeInteger(usage.rowsRead) && usage.rowsWritten >= 0 && usage.rowsRead >= 0 && usage.rowsRead < 4_000_000,
   "Complete Workers Free quota readback is unavailable");
   return { observedAt: analytics.date, scope: "account", plan, utcDay, rowsWritten: usage.rowsWritten, rowsRead: usage.rowsRead };
 }
