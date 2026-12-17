@@ -4,7 +4,7 @@ import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { migrationDigest } from "./reconcile-current-data.mjs";
-import { prepareGameApiAssets } from "./game-api-projections.mjs";
+import { packGameApiAssets, prepareGameApiAssets } from "./game-api-projections.mjs";
 
 const [receiptPath, projectionPath, incumbent, esbuild, output, apiScope, assetDirectory] = process.argv.slice(2);
 assert.ok(output, "Supply the D1 materialization receipt, exact public projection, incumbent checkout, esbuild and new private output");
@@ -41,9 +41,10 @@ const bundle = await build({
 });
 const ranked = await import("data:text/javascript;base64," + Buffer.from(bundle.outputFiles[0].contents).toString("base64"));
 if (apiScope) {
-  const { ids, steam, expiresAt } = json(apiScope);
-  const prepared = prepareGameApiAssets({ projection, receipt, ids, steam, expiresAt, now,
+  const { ids, steam, expiresAt, pack } = json(apiScope);
+  const single = prepareGameApiAssets({ projection, receipt, ids, steam, expiresAt, now,
     rank: ranked.precomputeRelatedRankings, parseRequirements: ranked.extractSystemRequirements });
+  const prepared = pack === true ? packGameApiAssets(single) : single;
   for (const [path, body] of prepared.assets) {
     const target = join(assetDirectory, path);
     mkdirSync(dirname(target), { recursive: true });

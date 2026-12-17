@@ -12,6 +12,14 @@ const unavailable = () => new Response(null, { status: 503,
 
 const withoutTrailingSlash = path => path.endsWith("/") ? path.slice(0, -1) : path;
 
+export function panelPayload(api, payload) {
+  if (api.index === undefined) return payload;
+  const item = payload?.[api.index];
+  if (!Array.isArray(payload) || payload.length !== api.count || item?.id !== api.id ||
+      item.kind !== api.kind || !item.data) throw Error("Panel identity mismatch");
+  return item.data;
+}
+
 export function createCurrentPublicDocuments(release, clock = Date.now) {
   const documents = new Map(release.documents);
   const runtime = new Set(release.runtime);
@@ -46,19 +54,21 @@ export function createCurrentPublicDocuments(release, clock = Date.now) {
       // Fetch only the version's certified path. Incoming cookies, ETags and
       // query strings never reach the byte store.
       const bytes = await env.ASSETS.fetch(new Request(new URL(file, release.origin), { method: request.method }));
-      if (api?.kind === "related" && bytes.ok) {
+      if (api && (api.kind === "related" || api.index !== undefined) && bytes.status === 200) {
         const headers = new Headers({ ...noStore, ...security, "X-Verdict-Generation": release.generation,
           "X-Verdict-Canonical-Slug": api.slug, "Content-Type": "application/json" });
         let body = null;
-        if (request.method === "GET") {
+        if (request.method === "GET" && api.kind === "system-requirements") {
+          body = JSON.stringify(panelPayload(api, await bytes.json()));
+        } else if (request.method === "GET") {
           const parsed = Number(url.searchParams.get("limit") ?? "4");
           const limit = Number.isFinite(parsed) ? Math.min(Math.max(Math.trunc(parsed), 1), 12) : 4;
-          const { all, quality } = await bytes.json();
+          const { all, quality } = panelPayload(api, await bytes.json());
           body = JSON.stringify({ success: true, data: (quality.length >= limit ? quality : all).slice(0, limit) });
         }
         return await permits() ? new Response(body, { headers }) : unavailable();
       }
-      if (!bytes.ok || !await permits()) {
+      if (bytes.status !== 200 || !await permits()) {
         await bytes.body?.cancel();
         return unavailable();
       }
