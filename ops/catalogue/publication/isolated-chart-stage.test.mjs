@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { DatabaseSync } from 'node:sqlite';
 import { migrationDigest } from './reconcile-current-data.mjs';
-import { chartStage, checkChartWindow, stageChartBlocks } from './isolated-chart-stage.mjs';
+import { compactServingPlan, verifyChartBlocks, chartStage, checkChartWindow, stageChartBlocks } from './isolated-chart-stage.mjs';
 
 test('isolated chart resume rejects drift and recovers an atomic commit without consuming the old hold', async () => {
   using sql = new DatabaseSync(':memory:');
@@ -40,6 +40,13 @@ test('isolated chart resume rejects drift and recovers an atomic commit without 
   assert.equal((await stageChartBlocks(opts)).staged,29);
   assert.equal((await stageChartBlocks(opts)).outcome,'verified-isolated-chart');
   assert.equal(claims.size,3);
+  const physical = compactServingPlan(plan,digest);
+  assert.equal(physical.logicalPlan,plan.servingPlanSha256);
+  assert.equal(physical.counts.facet,0);
+  assert.notEqual(physical.servingPlanSha256,plan.servingPlanSha256);
+  assert.equal(await verifyChartBlocks(db,plan,digest),digest);
+  await assert.rejects(verifyChartBlocks(db,plan,'d'.repeat(64)),/binding differs/);
   sql.exec("UPDATE isolated_chart_" + digest + " SET entries='[[1]]'");
   await assert.rejects(stageChartBlocks(opts),/readback differs/);
+  await assert.rejects(verifyChartBlocks(db,plan,digest),/readback differs/);
 });

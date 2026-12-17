@@ -5,6 +5,7 @@ import { test } from 'node:test';
 import { catalogueRows, schema } from '../database/catalogue-d1.mjs';
 import { formatReviewedSteamModes, reviewedSteamDiscoveryModes } from '../../../src/lib/utils/reviewed-discovery-modes.mjs';
 import { discoveryBrowseQuery, parseDiscoveryBrowse } from '../edge/discovery-browse.mjs';
+import { chartBlockSchema, packChartBlocks } from '../database/packed-chart-blocks.mjs';
 import worker from '../edge/precomputed-browse-worker.mjs';
 
 test('lead on sparse postings without dropping family members or review thresholds', () => {
@@ -103,6 +104,27 @@ test('public Browse Worker honors combined facet scope, sparse cursor pages and 
   assert.equal(gems.items[0].slug,'game-0');
   db.exec("DELETE FROM facet WHERE kind='discovery-ready' AND key='hidden-gems-v2'");
   assert.equal((await call('sort=hidden-gems')).status,503);
+
+  const pin = 'e'.repeat(64);
+  const name = 'isolated_chart_' + pin;
+  db.exec(chartBlockSchema.replace('chart_block',name));
+  const packed = packChartBlocks(db.prepare("SELECT kind,key,rank,game_id FROM facet WHERE kind='chart'").all()
+    .map(row => [row.kind,row.key,row.rank,row.game_id]));
+  for (const values of packed) db.prepare('INSERT INTO ' + name + ' VALUES(?,?,?)').run(...values);
+  db.exec('SAVEPOINT physical');
+  db.exec("DELETE FROM facet WHERE kind='chart' AND key='most-reviewed'");
+  db.prepare("UPDATE browse_release SET modes=json_set(modes,'$._chartBlocks',?)").run(pin);
+  assert.equal((await call('sort=most-reviewed')).status,503);
+  env.CATALOGUE_CHART_BINDING = [certificate,generation,pin].join(':');
+  const packedPage = (await (await call('sort=most-reviewed')).json()).data;
+  assert.deepEqual(packedPage.items,volume.items);
+  assert.equal((await call('sort=most-reviewed&page=2&after='+volume.nextCursor)).status,503);
+  assert.equal((await call('sort=most-reviewed&page=2&after='+packedPage.nextCursor)).status,200);
+  env.CATALOGUE_CHART_BINDING = [certificate,'a'.repeat(64),pin].join(':');
+  assert.equal((await call('sort=most-reviewed')).status,503);
+  db.exec('ROLLBACK TO physical; RELEASE physical');
+  assert.equal((await call('sort=most-reviewed')).status,503);
+  delete env.CATALOGUE_CHART_BINDING;
 
   const { sql, params } = discoveryBrowseQuery(parseDiscoveryBrowse(new URLSearchParams(scope)), "json_object('id',g.id)");
   const plan = db.prepare('EXPLAIN QUERY PLAN ' + sql).all(...params).map(({ detail }) => detail);
