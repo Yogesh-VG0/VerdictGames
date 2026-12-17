@@ -4,6 +4,33 @@ ALTER TABLE public.games ENABLE ALWAYS TRIGGER scoped_publication_games_membersh
 ALTER TABLE public.game_sources ENABLE ALWAYS TRIGGER scoped_publication_provider;
 ALTER TABLE public.mobile_store_listings ENABLE ALWAYS TRIGGER scoped_publication_store;
 ALTER TABLE catalogue_mutation.slug_owner ENABLE ALWAYS TRIGGER scoped_publication_alias;
+-- Local fixture only. Exact guard from install-scoped-steam-score-correction.sql.
+-- The add-on installer checks this definition and never replaces the production guard.
+CREATE OR REPLACE FUNCTION catalogue_mutation.reject_scoped_publication_mutation() RETURNS trigger
+LANGUAGE plpgsql SET search_path = 'pg_catalog' AS $guard$
+BEGIN
+  IF current_user = 'catalogue_discovery_materializer' AND TG_OP = 'INSERT' AND TG_LEVEL = 'STATEMENT'
+     AND TG_RELID IN ('public.games'::regclass, 'public.game_sources'::regclass, 'catalogue_mutation.slug_owner'::regclass) THEN
+    RETURN NULL;
+  END IF;
+  IF current_user = 'catalogue_withdrawal_executor' AND TG_OP = 'UPDATE' AND TG_LEVEL = 'ROW'
+     AND TG_RELID = 'public.games'::regclass AND NEW.is_adult IS TRUE
+     AND (to_jsonb(OLD) - ARRAY['is_adult','updated_at']) = (to_jsonb(NEW) - ARRAY['is_adult','updated_at']) THEN
+    RETURN NULL;
+  END IF;
+  IF current_user = 'catalogue_steam_score_executor' AND TG_OP='UPDATE' AND TG_LEVEL='ROW'
+     AND TG_RELID='public.games'::regclass THEN
+    IF (to_jsonb(OLD) - ARRAY['steam_positive_count','steam_total_count','review_count','user_score','score_source',
+        'confidence','community_score','critic_score','critic_source_count','score','verdict_score','verdict_label','updated_at'])
+     = (to_jsonb(NEW) - ARRAY['steam_positive_count','steam_total_count','review_count','user_score','score_source',
+        'confidence','community_score','critic_score','critic_source_count','score','verdict_score','verdict_label','updated_at']) THEN
+      RETURN NULL;
+    END IF;
+  END IF;
+  RAISE EXCEPTION 'Catalogue changes require a closed publication window' USING ERRCODE='55000';
+END;
+$guard$;
+
 \ir install-software-withdrawal.sql
 
 DO $check$

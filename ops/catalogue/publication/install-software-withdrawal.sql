@@ -40,7 +40,7 @@ LANGUAGE sql STABLE SET search_path='' AS $check$
   SELECT EXISTS (
     SELECT FROM pg_catalog.pg_proc WHERE oid='catalogue_mutation.reject_scoped_publication_mutation()'::regprocedure
     AND pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to(pg_catalog.replace(prosrc,E'\r\n',E'\n'),'UTF8')),'hex')
-      ='c304d162a06ee8f7cefb92244d734ca61325fc8a627364f1de980a73ff90d365'
+      ='13ad09a589ac4cd21cd459c7e7bb19a8df2a44c14f4d689fe7f72ec4cf97f5b4'
   ) AND (SELECT count(*)=5 FROM pg_catalog.pg_trigger t
     JOIN (VALUES
       ('public.games'::regclass,'scoped_publication_games_membership',46),
