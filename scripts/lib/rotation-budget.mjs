@@ -31,7 +31,7 @@ export async function collectRotationEvidence(rows,read){
 // Reserve at least four full supplemental reads for the oldest rotating
 // rows. Priority entries otherwise monopolize the two extra RAWG calls.
 // Unmapped rows already require full lookups. Leave two attempts for retries.
-export function supplementalCohort(priority, rotating, budget) {
+export function supplementalCohort(priority, rotating, budget, evidence) {
   const selected = new Set();
   const rows = [...priority, ...rotating];
   const missing = rows.filter(g => g.unmapped).length;
@@ -40,9 +40,19 @@ export function supplementalCohort(priority, rotating, budget) {
     const t = new Date(g.last_enriched_at ?? NaN).getTime();
     return Number.isFinite(t) && t <= Date.now() ? t : 0;
   };
+  const needsGallery = row => {
+    const id = Number(row.igdb_id);
+    const game = evidence?.get(id);
+    return !game || game.id !== id || supplementalEvidence(game, null, null).galleryId === null;
+  };
   for (const group of [rotating, priority]) {
     const candidates = group.filter(g => !g.unmapped).sort((a,b) => age(a)-age(b));
-    for (const game of candidates.slice(0,group === rotating ? 4 : 1)) {
+    // Protect two oldest rotating rows even under continuous artwork debt.
+    const oldest = group === rotating ? 2 : 0;
+    const rest = candidates.slice(oldest);
+    const ordered = [...candidates.slice(0,oldest), ...rest.filter(needsGallery),
+      ...rest.filter(row => !needsGallery(row))];
+    for (const game of ordered.slice(0,group === rotating ? 4 : 1)) {
       if (selected.size < slots) selected.add(game.id);
     }
   }

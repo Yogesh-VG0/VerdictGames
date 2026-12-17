@@ -97,3 +97,11 @@ test('compact observations fill only verified empty media and store fields',()=>
     {galleryId:null,listingId:null});
   assert.equal(supplementalEvidence(data,{steam_appid:5,type:'dlc'},5).listingId,null);
 });
+
+test('scarce supplemental calls target missing galleries while protecting oldest rows',()=>{
+  const rows=Array.from({length:10},(_,i)=>({id:i+1,igdb_id:i+1,last_enriched_at:new Date(1000+i)}));
+  const games=rows.map(({id})=>[id,{id,screenshots:id>8?[]:[{image_id:'ok'}]}]);
+  for(const sequence of [games,[...games].reverse()]){
+    assert.deepEqual([...supplementalCohort([],rows,{rawg:20},new Map(sequence))],[1,2,9,10]);
+  }
+});

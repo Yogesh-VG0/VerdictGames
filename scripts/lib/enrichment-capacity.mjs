@@ -4,7 +4,34 @@ import { hasOptionalMaintenanceFetchCapacity } from './maintenance-provider-budg
 // writer must not turn a stale catalogue into a passing freshness report.
 export async function measureEnrichment(tx) {
   const [row] = await tx`
+    WITH observations AS MATERIALIZED (
+      SELECT g.last_enriched_at, g.igdb_id, g.steam_app_id,
+        CASE WHEN g.igdb_id>0 AND count(*) OVER (PARTITION BY g.igdb_id)=1
+          AND (to_jsonb(s)->>'gallery_igdb_id')::bigint=g.igdb_id
+          THEN (to_jsonb(s)->>'gallery_at')::timestamptz END AS gallery,
+        CASE WHEN g.steam_app_id>0 AND count(*) OVER (PARTITION BY g.steam_app_id)=1
+          AND (to_jsonb(s)->>'listing_app_id')::bigint=g.steam_app_id
+          THEN (to_jsonb(s)->>'listing_at')::timestamptz END AS listing,
+        (to_jsonb(s)->>'compact_at')::timestamptz AS compact
+      FROM public.games g LEFT JOIN public.maintenance_item_due_state s ON s.game_id=g.id AND s.job='re-enrich'
+    ), combined AS (
+      SELECT *, greatest(CASE WHEN compact<=now() THEN compact END,
+        CASE WHEN last_enriched_at<=now() THEN last_enriched_at END) AS core
+      FROM observations
+    ), coverage AS (
+      -- LEAST ignores NULL in PostgreSQL. Explicitly reject missing applicable fields.
+      -- The due-state PK (job,game_id) ensures exactly one row per game.
+      SELECT *, CASE WHEN core IS NOT NULL
+          AND (coalesce(igdb_id,0)<=0 OR gallery<=now())
+          AND (coalesce(steam_app_id,0)<=0 OR listing<=now())
+        THEN least(core,gallery,listing) END AS covered_at
+      FROM combined
+    )
     SELECT count(*)::int AS total,
+      count(*) FILTER (WHERE covered_at>=now()-interval '7 days')::int AS field_week,
+      count(*) FILTER (WHERE covered_at>=now()-interval '45 days')::int AS field_fresh,
+      count(*) FILTER (WHERE covered_at IS NULL)::int AS field_unknown,
+      floor(extract(epoch FROM (now()-min(covered_at)))/3600)::int AS field_oldest_hours,
       count(*) FILTER (WHERE last_enriched_at BETWEEN now()-interval '7 days' AND now())::int AS week,
       count(*) FILTER (WHERE last_enriched_at BETWEEN now()-interval '45 days' AND now())::int AS fresh,
       count(*) FILTER (WHERE last_enriched_at IS NULL OR last_enriched_at>now())::int AS unknown,
@@ -18,17 +45,8 @@ export async function measureEnrichment(tx) {
       floor(extract(epoch FROM (now()-min(listing) FILTER (WHERE listing<=now())))/3600)::int AS listing_oldest_hours,
       count(*) FILTER (WHERE compact BETWEEN now()-interval '7 days' AND now())::int AS compact_week,
       count(*) FILTER (WHERE compact BETWEEN now()-interval '45 days' AND now())::int AS compact_fresh,
-      count(*) FILTER (WHERE compact BETWEEN now()-interval '45 days' AND now()
-        OR last_enriched_at BETWEEN now()-interval '45 days' AND now())::int AS core_fresh
-    FROM (
-      SELECT g.last_enriched_at, g.igdb_id, g.steam_app_id,
-        CASE WHEN g.igdb_id>0 AND (to_jsonb(s)->>'gallery_igdb_id')::bigint=g.igdb_id
-          THEN (to_jsonb(s)->>'gallery_at')::timestamptz END AS gallery,
-        CASE WHEN g.steam_app_id>0 AND (to_jsonb(s)->>'listing_app_id')::bigint=g.steam_app_id
-          THEN (to_jsonb(s)->>'listing_at')::timestamptz END AS listing,
-        (to_jsonb(s)->>'compact_at')::timestamptz AS compact
-      FROM public.games g LEFT JOIN public.maintenance_item_due_state s ON s.game_id=g.id AND s.job='re-enrich'
-    ) observed`;
+      count(*) FILTER (WHERE core>=now()-interval '45 days')::int AS core_fresh
+    FROM coverage`;
   return enrichmentReport(row);
 }
 
@@ -38,7 +56,14 @@ export function enrichmentReport(row) {
     || !total || week>fresh || fresh+unknown+ancient>total
     || (total===unknown ? oldest_hours!==null : !Number.isSafeInteger(oldest_hours) || oldest_hours<0))
     throw Error('Invalid catalogue enrichment coverage');
-  return { ...row, backlog:total-fresh, required_per_day:Math.ceil(total/45),
+  const {field_week,field_fresh,field_unknown,field_oldest_hours}=row;
+  if (![field_week,field_fresh,field_unknown].every(n=>Number.isSafeInteger(n) && n>=0)
+    || field_week>field_fresh || field_fresh+field_unknown>total
+    || (field_unknown===total ? field_oldest_hours!==null : !Number.isSafeInteger(field_oldest_hours) || field_oldest_hours<0))
+    throw Error('Invalid field coverage');
+  return { ...row, field_backlog:total-field_fresh,
+    field_week_deficit:Math.max(0,Math.ceil(total*7/45)-field_week),
+    backlog:total-fresh, required_per_day:Math.ceil(total/45),
     distinct_week_floor:Math.ceil(total*7/45),
     below_pace:week*45<total*7 && fresh<total };
 }

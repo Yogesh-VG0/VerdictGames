@@ -3,8 +3,8 @@ import test from 'node:test';
 import { admitsFullRefresh, enrichmentReport, interleaveRefresh, measureEnrichment } from './enrichment-capacity.mjs';
 
 test('a small successful batch does not qualify a full refresh cycle', () => {
-  const sample = { total:8360, week:77, fresh:77, unknown:6, ancient:8050, oldest_hours:6900 };
-  assert.deepEqual(enrichmentReport(sample), { ...sample, backlog:8283, required_per_day:186,
+  const sample = { total:8360, field_week:0, field_fresh:50, field_unknown:10, field_oldest_hours:6000, week:77, fresh:77, unknown:6, ancient:8050, oldest_hours:6900 };
+  assert.deepEqual(enrichmentReport(sample), { ...sample, field_backlog:8310, field_week_deficit:1301, backlog:8283, required_per_day:186,
     distinct_week_floor:1301, below_pace:true });
   assert.equal(enrichmentReport({ ...sample, week:1301, fresh:1301, ancient:0 }).below_pace,false);
   assert.equal(enrichmentReport({ ...sample, week:0, fresh:8360, unknown:0, ancient:0 }).below_pace,false);
@@ -19,7 +19,10 @@ test('one aggregate query covers missing observations even during holds', async(
     calls++;
     assert.match(query,/FROM public.games/);
     assert.match(query,/last_enriched_at>now/);
-    return [{total:100,week:0,fresh:0,unknown:100,ancient:0,oldest_hours:null}];
+    assert.match(query,/PARTITION BY g.igdb_id\)=1/);
+    assert.match(query,/PARTITION BY g.steam_app_id\)=1/);
+    assert.match(query,/least\(core,gallery,listing\)/);
+    return [{field_week:0,field_fresh:0,field_unknown:100,field_oldest_hours:null,total:100,week:0,fresh:0,unknown:100,ancient:0,oldest_hours:null}];
   });
   assert.equal(calls,1);
   assert.equal(report.backlog,100);
@@ -39,4 +42,16 @@ test('allow provider retries without exhausting the remaining budget',()=>{
   assert.equal(admitsFullRefresh(3,(host,n)=>host==='https://api.rawg.io' && n<=12),true);
   assert.equal(admitsFullRefresh(3,(_,n)=>n<=11),false);
   assert.equal(admitsFullRefresh(-1),false);
+});
+
+test('field evidence is distinct from full passes and impossible counts fail closed',()=>{
+  const row={total:45,week:0,fresh:0,unknown:45,ancient:0,oldest_hours:null,
+    field_week:6,field_fresh:30,field_unknown:4,field_oldest_hours:1296};
+  const result=enrichmentReport(row);
+  assert.equal(result.field_backlog,15);
+  assert.equal(result.field_week_deficit,1);
+  assert.equal(result.backlog,45);
+  assert.equal(enrichmentReport({...row,field_week:8}).field_week_deficit,0);
+  for (const patch of [{field_week:31},{field_unknown:16},{field_oldest_hours:null},{field_fresh:undefined}])
+    assert.throws(()=>enrichmentReport({...row,...patch}),/Invalid field coverage/);
 });
