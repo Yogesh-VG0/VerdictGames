@@ -36,7 +36,7 @@ on:
         description: Verify the live release, check an inactive Worker, or apply the signed candidate
         type: choice
         default: verify
-        options: [verify, verify-config, verify-staged, verify-provider-evidence, verify-renewal-intent, verify-browse, verify-extra-browse, publish-browse, verify-providers, verify-provider-rotation, publish-providers, verify-provider-generation, publish-provider-generation, verify-static-provider, verify-discovery, prepare-discovery, accept-static-checkpoint, attest-player-retention, install-full-catalogue-stage, install-withdrawal-visibility, verify-serving-plan, stage-serving-catalogue, queue-scoped-withdrawal, apply]
+        options: [verify, verify-config, verify-staged, verify-provider-evidence, verify-renewal-intent, verify-renewal-readiness, verify-browse, verify-extra-browse, publish-browse, verify-providers, verify-provider-rotation, publish-providers, verify-provider-generation, publish-provider-generation, verify-static-provider, verify-discovery, prepare-discovery, accept-static-checkpoint, attest-player-retention, install-full-catalogue-stage, install-withdrawal-visibility, verify-serving-plan, stage-serving-catalogue, queue-scoped-withdrawal, apply]
       staged_release:
         description: Exact Worker receipt JSON or SHA-256 for the requested attestation or checkpoint
         type: string
@@ -70,6 +70,7 @@ jobs:
        (github.actor_id == '175027490' &&
         (github.event.inputs.mode == 'verify' || github.event.inputs.mode == 'verify-config' || github.event.inputs.mode == 'verify-staged' ||
          github.event.inputs.mode == 'verify-provider-evidence' || github.event.inputs.mode == 'verify-renewal-intent' ||
+         github.event.inputs.mode == 'verify-renewal-readiness' ||
          github.event.inputs.mode == 'verify-browse' || github.event.inputs.mode == 'verify-extra-browse' || github.event.inputs.mode == 'verify-providers' ||
          github.event.inputs.mode == 'verify-provider-rotation' || github.event.inputs.mode == 'verify-provider-generation' ||
          github.event.inputs.mode == 'verify-static-provider' || github.event.inputs.mode == 'verify-discovery' ||
