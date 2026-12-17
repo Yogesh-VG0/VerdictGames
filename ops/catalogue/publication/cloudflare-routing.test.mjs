@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {verifyPrivateBindings,cloudflareRouteIdentity,validRoutingVersion} from './cloudflare-routing.mjs';
+import {verifyHeldWithdrawalIngress,verifyPrivateBindings,verifyPrivateStagedBindings,cloudflareRouteIdentity,validRoutingVersion} from './cloudflare-routing.mjs';
 import {publicationCanaries,verifyPublicationRouting,readRoutingCredential} from './hosted-publication-adapters.mjs';
 
 const token='test_'.repeat(8);
@@ -16,7 +16,7 @@ function fixture(){
     const url=new URL(input);
     assert.equal(init.redirect,'manual');
     if(url.host==='www.verdict.games'){
-      assert.equal(init.headers,undefined);
+      assert.deepEqual(init.headers,{Accept:'text/html'});
       return new Response(null,{status:state.down?503:200,headers:{'content-type':'text/html; charset=utf-8'}});
     }
     if(url.host==='verdict.games'){
@@ -36,9 +36,11 @@ function fixture(){
     if(p.endsWith('/subdomain'))return reply({enabled:state.disabled,previews_enabled:false});
     if(p.endsWith('/deployments')){
       const drift=++state.requests>6&&state.drift;
-      return reply({deployments:[{versions:[{percentage:state.split?90:100,version_id:drift?'other':w.version}]}]});
+      const deployed=role==='GATEWAY'&&state.incumbent?state.incumbent:w.version;
+      return reply({deployments:[{versions:[{percentage:state.split?90:100,version_id:drift?'other':deployed}]}]});
     }
     assert.ok(p.endsWith('/versions/'+w.version));
+    if(role==='GATEWAY')state.readGateway=w.version;
     const bindings=[{name:'RELEASE_PIN',type:'plain_text',text:state.pin??pin}];
     for(const name of role==='GATEWAY'?roles.slice(1):role==='ORIGIN'?[]:role==='SHELL'?['APP','OWNER']:['APP']){
       bindings.push({name,type:'service',service:state.service??workers[name==='APP'?'ORIGIN':name].name,environment:'production'});
@@ -60,6 +62,41 @@ function fixture(){
   };
   return {config,state,send};
 }
+
+test('private preflight reads the undeployed gateway while the incumbent remains at 100%',async()=>{
+  async function check(patch={}){
+    const first=fixture(), next=fixture();
+    for(const [i,{config,state}] of [first,next].entries()){
+      state.domains=[];
+      state.info.total_count=0;
+      config.cloudflareRouting.signedOrigin=state.signed=(i?'d':'a').repeat(64);
+      config.cloudflareRouting.runtimePin=state.runtime='e'.repeat(64);
+    }
+    const {workers}=next.config.cloudflareRouting;
+    for(const [role,w] of Object.entries(workers)){
+      w.version=w.version.replace(/^0/,'1');
+      if(role!=='GATEWAY')w.name+='-next';
+    }
+    next.state.incumbent=first.config.cloudflareRouting.workers.GATEWAY.version;
+    Object.assign(next.state,patch);
+    let sweeps=0;
+    const send=async(input,init)=>{
+      const current=sweeps<2?first:next;
+      if(new URL(input).pathname.endsWith('/domains'))sweeps++;
+      return current.send(input,init);
+    };
+    const result=await verifyPrivateStagedBindings(next.config,first.config,token,send);
+    assert.equal(first.state.readGateway,next.state.incumbent);
+    assert.equal(next.state.readGateway,workers.GATEWAY.version);
+    assert.equal(next.state.requests,12);
+    return result;
+  }
+  assert.deepEqual(await check(),{privateOnly:true,stagedGateway:true,services:6});
+  for(const problem of [{drift:true},{split:true},{disabled:true},{incumbent:null},{etag:'wrong'},
+    {routes:[{}]},{service:'other'},{runtime:'b'.repeat(64)},{signed:'f'.repeat(64)}]){
+    await assert.rejects(check(problem),/drift/);
+  }
+});
 
 test('checks private services, both custom domains and deployment stability',async()=>{
   const {config,send,state}=fixture();
@@ -162,4 +199,23 @@ test('public acceptance also rejects a stale admission pack behind a matching re
     };
     await assert.rejects(verifyPublicationRouting(config,token,release,send),/drift/);
   }
+});
+
+test('held withdrawal ingress requires an independent build, never counts as public acceptance',async()=>{
+  const {config,send,state}=fixture();
+  config.cloudflareRouting.signedOrigin=state.signed='d'.repeat(64);
+  config.cloudflareRouting.runtimePin=state.runtime='e'.repeat(64);
+  const release={generation:state.signed,routingVersion:cloudflareRouteIdentity(config)};
+  const build='b'.repeat(64);
+  const serve=(status=503,matched=build,cache='private, no-store')=>async(url,init)=>{
+    if(!url.startsWith('https://www.verdict.games/'))return send(url,init);
+    assert.equal(init.method,'HEAD');
+    assert.equal(init.headers.Accept,'text/html');
+    if(url.endsWith('/about'))return new Response(null,{headers:{'x-verdict-build':matched,'content-type':'text/html','cache-control':'no-store'}});
+    return new Response(null,{status,headers:{'cache-control':cache}});
+  };
+  assert.equal((await verifyHeldWithdrawalIngress(config,token,release,build,serve())).withdrawalHeld,true);
+  await assert.rejects(verifyPublicationRouting(config,token,release,serve()));
+  for(const fetcher of [serve(200),serve(404),serve(503,'other'),serve(503,build,'public')])
+    await assert.rejects(verifyHeldWithdrawalIngress(config,token,release,build,fetcher));
 });

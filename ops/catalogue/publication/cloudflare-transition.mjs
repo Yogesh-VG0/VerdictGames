@@ -1,0 +1,77 @@
+import assert from "node:assert/strict";
+import { cloudflareRouteIdentity, requireIsolatedGatewayVersions } from "./cloudflare-routing.mjs";
+import { migrationDigest } from "./reconcile-current-data.mjs";
+
+const phases = ["active", "successor", "recovery"];
+const sha = value => typeof value === "string" && /^[a-f0-9]{64}$/.test(value);
+const requireMatch = ok => assert.ok(ok, "Cloudflare withdrawal transition differs from its reviewed bindings");
+
+// Run only after scopedWithdrawalEnvelope has validated the exact handoff.
+// The plan digest defines the successor generation. Embedding that generation's
+// route (which includes signedOrigin) in the plan would make it self-referential.
+// This detached receipt is for owner review, never a claim or a deployment.
+export function buildCloudflareTransition({candidate, id}, configs) {
+  const { active, successor, scopedWithdrawalRecovery: recovery, plan, from, until } = candidate;
+  const manifest = plan?.manifest;
+  const releases = {active, successor, recovery};
+  requireMatch(sha(id) && migrationDigest(candidate) === id && candidate.kind === "generation" &&
+    sha(candidate.retireExpiredServing) && !candidate.replacement && candidate.withdrawal?.targets?.length === 1 &&
+    manifest?.incumbentWithdrawal?.baseGeneration === active.generation &&
+    manifest.withdrawalRoutingHandoff?.to === active.routingVersion &&
+    plan.expectedActive === active.generation && plan.generation === successor.generation &&
+    plan.manifestSha256 === successor.generation && migrationDigest(manifest) === successor.generation &&
+    manifest.artifacts?.static === successor.assetSha256 && successor.epoch === active.epoch + 2 &&
+    Number.isSafeInteger(from) && Number.isSafeInteger(until) && from < until && until < active.expiresAt &&
+    until < successor.expiresAt && recovery && ["assetSha256", "sitemapSha256", "projectionSha256",
+      "sourceControlsSha256", "epoch", "expiresAt"].every(k => recovery[k] === successor[k]));
+  const routes = {};
+  requireMatch(sha(configs.active.applicationBuild));
+  requireIsolatedGatewayVersions(phases.map(phase => configs[phase]));
+  const {accountId, cloudflareRouting: incumbent} = configs.active;
+  for (const phase of phases) {
+    const release = releases[phase];
+    const config = configs[phase];
+    const route = config?.cloudflareRouting;
+    // Preserve the signed incumbent CAS pin. Effective route IDs are used only
+    // for phase-specific reads and never written back into the candidate.
+    requireMatch(config?.accountId === accountId && route?.zoneId === incumbent.zoneId &&
+      sha(route?.runtimePin) && sha(release.generation) && route.signedOrigin === release.generation &&
+      release.routingVersion === active.routingVersion &&
+      typeof release.workerVersion === "string" && /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(release.workerVersion));
+    routes[phase] = { releaseSha256: migrationDigest(release), workerVersion: release.workerVersion,
+      generation: release.generation, routingVersion: cloudflareRouteIdentity(config) };
+  }
+  requireMatch(routes.active.routingVersion === active.routingVersion &&
+    ["generation", "workerVersion", "routingVersion"].every(field =>
+      new Set(phases.map(phase => routes[phase][field])).size === phases.length));
+  return {kind:"cloudflare-withdrawal-transition-v1", candidateSha256:id, applicationBuild:configs.active.applicationBuild, from, until, routes};
+}
+
+// ownerSha256 must be an independent protected pin. The caller still verifies
+// the signed queue, journal phase, live Worker and public routing separately.
+export function verifyCloudflareTransition(opened, configs, ownerSha256, phase, now) {
+  const proof = buildCloudflareTransition(opened, configs);
+  requireMatch(phases.includes(phase) && sha(ownerSha256) && migrationDigest(proof) === ownerSha256 &&
+    Number.isSafeInteger(now) && proof.from <= now && now < proof.until);
+  const {generation, routingVersion} = proof.routes[phase];
+  return {generation, routingVersion};
+}
+
+// The protected configuration carries only the two detached routing manifests.
+// Never accept account, origin, tokens or source overrides from those manifests.
+export function withdrawalRoute(config, opened, ownerSha256, release, now) {
+  const {candidate}=opened;
+  const {active,successor,scopedWithdrawalRecovery:recovery}=candidate;
+  const manifest=candidate.plan?.manifest;
+  if (!manifest?.withdrawalRoutingHandoff) return null;
+  const detached=config.cloudflareWithdrawal;
+  requireMatch(!!detached && !!release);
+  const configs={
+    active:{...config,applicationBuild:detached.applicationBuild},
+    successor:{...config,cloudflareRouting:detached.successor},
+    recovery:{...config,cloudflareRouting:detached.recovery}
+  };
+  const phase=phases.find(name=>migrationDigest({active,successor,recovery}[name])===migrationDigest(release));
+  const pins=verifyCloudflareTransition(opened,configs,ownerSha256,phase,now);
+  return {config:configs[phase],pins,phase};
+}
