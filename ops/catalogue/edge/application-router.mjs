@@ -4,10 +4,19 @@ import {rateLimitBucket} from '../../../src/lib/security/request.ts';
 import {applicationPaths,anonymousForms,cataloguePaths} from './public-shell.mjs';
 
 const shells=new Set([...applicationPaths,...anonymousForms,...cataloguePaths.map(p=>p.split('?')[0])]);
+// CI checks these namespaces against the application route tree. Leave
+// encoded paths and all nested route matching to the framework.
+const apiNamespaces=new Set(['admin','auth','calendar','compare','cron','developers','editorial-reviews',
+  'follow','games','gx','homepage','ingest','internal','library','lists','profile','rawg','recommendations','reviews','search']);
+const privatePath=/^\/(?:api\/)?(?:auth|admin|library|settings|profile|reset-password|lists|recommendations|follow|cron|internal|ingest)(?:\/|$)/;
 const marker='x-verdict-binding-pin';
 const host='https://www.verdict.games';
 const noStore={'cache-control':'private, no-store','cdn-cache-control':'no-store',
   'cloudflare-cdn-cache-control':'no-store','vercel-cdn-cache-control':'no-store'};
+const denialHeaders={...noStore,'x-content-type-options':'nosniff','x-frame-options':'DENY',
+  'referrer-policy':'no-referrer','content-security-policy':"default-src 'none'; frame-ancestors 'none'",
+  'strict-transport-security':'max-age=63072000; includeSubDomains; preload',
+  'permissions-policy':'camera=(), microphone=(), geolocation=()'};
 const closed=(status=503)=>new Response(null,{status,headers:noStore});
 const valid=pin=>typeof pin==='string' && /^[a-f0-9]{64}$/.test(pin);
 
@@ -112,8 +121,26 @@ export function applicationRouter(pin,runtime){
       if(!result.allowed)return Response.json({error:'Too many requests. Please try again later.'},
         {status:429,headers:{...limits,...noStore,'retry-after':String(Math.max(1,Math.ceil((result.resetAt-Date.now())/1000)))}});
     }
+    if(read && path.startsWith('/api/')){
+      const namespace=path.split('/',3)[2];
+      if(/^[a-z0-9-]+$/.test(namespace)&&!apiNamespaces.has(namespace))
+        return new Response(null,{status:404,headers:{...limits,...denialHeaders}});
+      // Supabase auth reads the session from cookies. Never infer a positive
+      // identity or short-circuit any request carrying potential credentials.
+      if(!personal && path==='/api/auth/me' && !url.search &&
+         !['next-action','x-http-method-override','x-verdict-publication-projection'].some(k=>request.headers.has(k))){
+        return new Response(request.method==='HEAD'?null:JSON.stringify({success:false,error:'Not authenticated'}),
+          {status:401,headers:{...limits,...denialHeaders,'content-type':'application/json','vary':'Cookie'}});
+      }
+    }
+    const sensitive=personal||!read||role==='OWNER'||privatePath.test(path);
     try {
       const input=new Request(request,{redirect:'manual'});
+      if(sensitive&&read){
+        input.headers.set('cache-control','private, no-store');
+        input.headers.delete('if-none-match');
+        input.headers.delete('if-modified-since');
+      }
       input.headers.delete('x-verdict-public');
       if(publicRead)input.headers.delete('cookie');
       input.headers.delete('forwarded');
@@ -133,8 +160,7 @@ export function applicationRouter(pin,runtime){
       if(publicRead)out.headers.delete('set-cookie');
       if(limits && !out.headers.has('X-RateLimit-Limit'))
         for(const [name,value] of Object.entries(limits))out.headers.set(name,value);
-      if(personal || !read || role==='OWNER' || response.status>=400 || response.headers.has('set-cookie') ||
-          /^\/(?:api\/)?(?:auth|admin|library|settings|profile|reset-password|lists)(?:\/|$)/.test(path)){
+      if(sensitive || response.status>=400 || response.headers.has('set-cookie')){
         for(const [name,value] of Object.entries(noStore))out.headers.set(name,value);
       }
       return out;

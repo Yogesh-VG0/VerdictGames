@@ -32,6 +32,12 @@ describe('collection summary contracts',()=>{
     expect(calls).toEqual(['lists','list_items','games']);
     expect(JSON.stringify(result)).not.toContain('full long description');
   });
+  it('removes withdrawn members before counts, managed artwork and thumbnail selection',async()=>{
+    const {items}=await readListSummaries(client().db,1,undefined,false,'all',row=>row.id==='4');
+    expect(items[0].gameCount).toBe(1);
+    expect(items[0].coverImage).toBe('poster-4.jpg');
+    expect(items[0].games.map(x=>x.id)).toEqual(['4']);
+  });
   it('omits unqualified managed promotion while keeping an empty personal list', async () => {
     expect((await readListSummaries(client('', true).db, 1)).items).toEqual([]);
     expect((await readListSummaries(client('', true, false).db, 1, 'owner', true)).items[0].gameCount).toBe(0);

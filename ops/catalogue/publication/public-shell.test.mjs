@@ -156,7 +156,8 @@ test('visibility checks close the admission lane on missing or excessive D1 meas
 test('offline forms exclude tokens, cookies, redirects and router traffic',async()=>{
   const issued=Date.now();
   const prepare=meta=>prepareApplicationShell({build:generation,issued,includeForms:true,render:async path=>({
-    upstreamRequests:0,response:new Response('<html>'+meta+'<a href="https://yogeshv.me">Creator</a>'+path+'</html>',
+    upstreamRequests:0,response:new Response('<html>'+meta+'<a href="https://yogeshv.me">Creator</a>'+path+
+      (path==='/settings'?'Please sign in to edit your profile.':'')+'</html>',
       {headers:{'content-type':'text/html'}})
   })});
   await assert.rejects(prepare(''),/privacy metadata/);
@@ -169,7 +170,8 @@ test('offline forms exclude tokens, cookies, redirects and router traffic',async
     }},APP:{fetch:async()=>new Response('dynamic')}};
   const read=(path,headers={})=>handler.fetch(new Request('https://www.verdict.games'+path,
     {headers:{accept:'text/html',...headers}}),env);
-  for(const path of ['/reset-password','/auth/confirm']){
+  assert.doesNotThrow(()=>publicShell({...pack.manifest,pages:pack.manifest.pages.filter(p=>p.path!=='/settings')}));
+  for(const path of ['/reset-password','/auth/confirm','/settings']){
     const form=await read(path);
     assert.equal(form.headers.get('x-verdict-build'),generation);
     assert.equal(form.headers.get('referrer-policy'),'no-referrer');
@@ -188,7 +190,8 @@ test('neutral documents carry no personalized data and require independent owner
     render:async path=>{
       const view=path.includes('__vg_prepare')?(path.startsWith('/search')?'search':path.startsWith('/explore')?'genre':'owned'):'';
       return {upstreamRequests:0,response:new Response('<html><meta name="robots" content="noindex, nofollow">'+
-        '<div data-offline-view="'+view+'">'+path+'</div><a href="https://yogeshv.me">Creator</a></html>',
+        '<div data-offline-view="'+view+'">'+path+'</div>'+(path==='/settings'?'Please sign in to edit your profile.':'')+
+        '<a href="https://yogeshv.me">Creator</a></html>',
         {headers:{'content-type':'text/html'}})};
     }});
   const shell=publicShell(manifest);

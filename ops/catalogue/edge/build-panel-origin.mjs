@@ -24,6 +24,11 @@ export function preparedOriginManifest(manifest,release){
       'Prepared panel does not match its signed document');
     }
   }
+  const related=release.gameApi.filter(([,api])=>api.kind==='related');
+  if(related.length&&related.every(([,api])=>api.id)){
+    input.listInventory=related.map(([,api])=>[api.id,api.slug]);
+    assert.equal(new Set(input.listInventory.map(([id])=>id)).size,related.length,'Duplicate prepared list identity');
+  }
   return input;
 }
 

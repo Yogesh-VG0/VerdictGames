@@ -1,4 +1,5 @@
 import {expect,it,vi} from 'vitest';
+import {readdirSync} from 'node:fs';
 import {applicationRouter,pinnedService} from '../../../ops/catalogue/edge/application-router.mjs';
 
 const origin='https://www.verdict.games';
@@ -26,6 +27,58 @@ function fixture(pin=current,ip='192.0.2.44'){
   }
   return {calls,env,service,send};
 }
+
+it('passes every API namespace and stops unknown reads without invoking the app',async()=>{
+  const {send,calls}=fixture(current,'192.0.2.66');
+  for(const entry of readdirSync('src/app/api',{withFileTypes:true})){
+    if(entry.isDirectory())expect((await send('/api/'+entry.name)).status,entry.name).toBe(200);
+  }
+  const count=calls.length;
+  for(const method of ['GET','HEAD']){
+    const missing=await send('/api/not-an-endpoint',{},method);
+    expect(missing.status).toBe(404);
+    expect(missing.headers.get('Cache-Control')).toContain('no-store');
+  }
+  expect(calls).toHaveLength(count);
+});
+
+it('denies only credential-free session reads after rate admission',async()=>{
+  const {send,calls}=fixture(current,'192.0.2.67');
+  for(const method of ['GET','HEAD']){
+    const denied=await send('/api/auth/me',{},method);
+    expect(denied.status).toBe(401);
+    expect(denied.headers.get('X-RateLimit-Remaining')).toBeTruthy();
+    expect(denied.headers.get('Cache-Control')).toContain('no-store');
+    if(method==='GET')expect(await denied.json()).toEqual({success:false,error:'Not authenticated'});
+    else expect(await denied.text()).toBe('');
+  }
+  expect(calls).toEqual([]);
+  for(const k of ['cookie','authorization','proxy-authorization']){
+    const res=await send('/api/auth/me',{[k]:'opaque'});
+    expect(await res.text()).toBe('origin');
+    expect(res.headers.get('Cloudflare-CDN-Cache-Control')).toBe('no-store');
+  }
+});
+
+it('pins legal and settings pages to the shell and prevents private revalidation',async()=>{
+  const {send,env}=fixture();
+  for(const path of ['/about','/privacy','/terms'])expect(await (await send(path)).text()).toBe('shell');
+  const observed:Request[]=[];
+  env.SHELL.fetch=vi.fn(async(r:Request)=>{
+    observed.push(r);
+    return new Response('settings',{headers:{'x-verdict-binding-pin':'SHELL:'+current,'cache-control':'public'}});
+  });
+  for(const cookie of ['', 'session=alpha','session=beta']){
+    const res=await send('/settings',{'if-none-match':'old','if-modified-since':'old',...(cookie?{cookie}:{})});
+    expect(res.headers.get('Cache-Control')).toContain('no-store');
+    expect(res.headers.get('Cloudflare-CDN-Cache-Control')).toBe('no-store');
+    const headers=observed.at(-1)!.headers;
+    expect(headers.get('cookie')).toBe(cookie||null);
+    expect(headers.has('if-none-match')||headers.has('if-modified-since')).toBe(false);
+    expect(headers.get('cache-control')).toContain('no-store');
+  }
+  expect(observed).toHaveLength(3);
+});
 
 it('limits prepared and fallback reads together even with changing forwarding headers',async()=>{
   const {send,calls}=fixture(current,'192.0.2.55');

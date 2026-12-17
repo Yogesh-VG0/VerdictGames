@@ -3,7 +3,7 @@ import { admittedCatalogue, readWindow, reserveCatalogueRead } from './read-admi
 
 export const applicationPaths = Object.freeze(['/about','/privacy','/terms','/news','/deals','/free-to-play','/compare','/reviews']);
 // Only bare, anonymous forms. Never render a callback, query string or session.
-export const anonymousForms = Object.freeze(['/auth/confirm','/reset-password']);
+export const anonymousForms = Object.freeze(['/auth/confirm','/reset-password','/settings']);
 export const viewPaths = Object.freeze(['/search?__vg_prepare=search','/explore?__vg_prepare=genre','/library/lists/__vg_prepare']);
 const offlinePaths = [...applicationPaths,...anonymousForms,...viewPaths];
 function viewFor(url) {
@@ -83,11 +83,16 @@ export function publicShell(release, application) {
   const { generation, issued, expires, pages } = JSON.parse(encoded);
   const independent = release.kind==='application';
   const paths = independent ? offlinePaths : cataloguePaths;
+  // Previous immutable builds omitted the signed-out settings page. Continue
+  // accepting those exact sets until their existing leases expire.
+  const applicationCount=pages?.length-(Array.isArray(pages)&&pages.some(p=>p.path==='/settings')?1:0);
+  const formsCount=applicationPaths.length+anonymousForms.length-1;
   if ((release.kind!==undefined && !independent) || !digest.test(generation) || !Number.isSafeInteger(issued) || !Number.isSafeInteger(expires) ||
       expires<=issued || expires-issued>(independent ? 86400000 : 300000) || !Array.isArray(pages) || !pages.length ||
       (independent && (!applicationPaths.every(path=>pages.some(page=>page.path===path)) ||
-        ![applicationPaths.length,applicationPaths.length+anonymousForms.length,offlinePaths.length].includes(pages.length) ||
-        (pages.length<offlinePaths.length && pages.some(p=>viewPaths.includes(p.path))))) ||
+        ![applicationPaths.length,formsCount,formsCount+viewPaths.length].includes(applicationCount) ||
+        (applicationCount===applicationPaths.length&&pages.length!==applicationCount) ||
+        (applicationCount===formsCount && pages.some(p=>viewPaths.includes(p.path))))) ||
       pages.length>paths.length+32 ||
       pages.some(p=>(!paths.includes(p.path) && (independent || !discoveryDocument(p.path)))||!digest.test(p.hash)||!Number.isInteger(p.size)||p.size<1||p.size>1048576) ||
       new Set(pages.map(p=>p.path)).size!==pages.length) throw Error('Invalid public release');
