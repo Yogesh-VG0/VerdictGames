@@ -17,6 +17,11 @@ export async function observeRenewal({ candidate, id }, cloud, control, config, 
   // Legacy predecessors can lack a content pin. Never invent one.
   const pinned = Boolean(release.workerContentEtag);
   if (pinned) await verifyStagedWorker(cloud, release, config);
+  const rollback=candidate.servingRollback?.release;
+  if(rollback){
+    await verifyStagedWorker(cloud,rollback,config);
+    if(release!==successor)await verifyStagedWorker(cloud,successor,config);
+  }
   const after = await cloud.readLedger();
   const finalClaim = await readClaim();
   const slot = await control.prepare('SELECT candidate_sha256 FROM hosted_publication_candidate WHERE slot=?', 8).bind(1).first();
@@ -31,6 +36,28 @@ export async function observeRenewal({ candidate, id }, cloud, control, config, 
     deployed: release === active ? 'predecessor' : 'successor', latestIsLive: latest === deployed,
     pinnedBindingsVerified: pinned, certificateMatches: matchesCertificate(after, release),
     pendingVisibility: after.pending !== 0, expired: clock >= release.expiresAt,
+    ...(rollback ? {rollbackBindingsVerified:true,rollbackExpiresAt:rollback.expiresAt,
+      latestIsQueuedSuccessor:latest===successor.workerVersion,successorExpiresAt:successor.expiresAt,
+      sameAssets:active.assetSha256===successor.assetSha256,
+      frozenIncumbent:candidate.source?.kind==='frozen-projection'&&candidate.source.complete===true&&
+        candidate.source.projectionSha256===active.projectionSha256&&candidate.source.controlsSha256===active.sourceControlsSha256} : {}),
     expiresAt: release.expiresAt, leadStarts: release.expiresAt - recurringRenewalLeadMs,
     prepareBefore: release.expiresAt - 900_000 };
+}
+
+// A warning must never grant an alternative activation path or veto an
+// already authorized handoff. A clean observation is not a renewal receipt.
+export function renewalWarning(state,env,now=Date.now()){
+  if(state.outcome!=='renewal-state-observed'||!state.pinnedBindingsVerified||
+    !state.certificateMatches||state.pendingVisibility)return 'Reconcile the live bindings and visibility journal.';
+  if(state.expired||now>=state.prepareBefore)return 'Renewal closed. Keep serving closed after expiry and require fresh issuance.';
+  if(state.expiresAt-now>48*3600000)return null;
+  if(state.journal==='conflict'||state.journal==='claimed')return 'Reconcile the open transition before any renewal.';
+  if(state.deployed==='predecessor'&&state.queueExpired)
+    return 'Expired queue still owns the slot. Require fresh source and routing qualification. Never replay.';
+  if(env.CATALOGUE_SCOPED_PUBLICATION_HOLD!=='false'||env.CATALOGUE_PUBLISHER_ENABLED!=='true'||
+     env.CATALOGUE_AUTO_RENEWAL!=='true')return 'Automatic renewal is gated. Preserve the hold and review the exact release.';
+  if(state.deployed!=='successor'||state.journal!=='accepted'||!state.latestIsLive)
+    return 'Check the queued release and latest upload before renewal.';
+  return now>=state.leadStarts?'Renewal window open. Verify the next signed expiry and production readback.':null;
 }

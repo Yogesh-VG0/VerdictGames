@@ -6,6 +6,7 @@ import { appendFileSync } from 'node:fs';
 import { createWithdrawalLedger } from "../database/withdrawal-ledger.mjs";
 import { IdleDayProbeError, checkPublicationSitemap, createPublicationD1, createPublicationProjectionReservation, openPublicationSource, publicationCanaries, publicationSourceAddress, readCertifiedComparison, readPublicationProjectionCapacity, readPublicationQuota, readPublicationSourceControls, readRoutingCredential,
   verifyPublicationRouting, verifyPublicationSource, verifyStagedWorker, waitForPublicationReadback } from "./hosted-publication-adapters.mjs";
+import { renewalWarning } from './observe-renewal.mjs';
 import { matchesPublicationPredecessor, openHostedPublication, publicationSignature, runHostedPublication,
   verifyPublicationDeployment, verifyPublicationSourceSettlement } from "./hosted-publication.mjs";
 import { publicationEventsAvailable, unrecoveredPublicationClaim } from "./publication-transition-journal.mjs";
@@ -243,7 +244,22 @@ async function run(env, allowPreparation = true, readBudget, admissionSample) {
     if (mode === 'stage-serving-catalogue') {
       phase = 'serving stage completion lookup';
       const complete = await readServingCatalogueCompletion(catalogue, input.stage, input.plan);
-      if (complete) return markServingActivation({ outcome: 'serving-stage-already-sealed', receipt: complete });
+      if (complete) {
+        const result=await markServingActivation({ outcome:'serving-stage-already-sealed',receipt:complete });
+        if(!automatic || result.activationPlan)return result;
+        // Use the settled stage's existing metered read allowance. Never
+        // dispatch or enqueue anything from the observer.
+        try {
+          if(readBudget.remaining()<5000)throw Error('No observation capacity');
+          const observer=createScopedRenewalCloudflare({accountId,workerName,visibilityDatabaseId,
+            workerReadToken:readToken,ledgerReadToken:readToken,readBudget});
+          const queued=await control.prepare('SELECT candidate_sha256,body,signature FROM hosted_publication_candidate WHERE slot=?').bind(1).first();
+          const renewal=await readRenewalState(queued,observer,control,config,env);
+          return {...result,renewal};
+        }catch{
+          return {...result,renewal:{outcome:'renewal-observation-unavailable'}};
+        }
+      }
       if (automatic) {
         phase = 'serving stage write admission';
         const capacity = await servingWriteHeadroom(control, admissionSample, protectedWrites);
@@ -593,13 +609,7 @@ async function run(env, allowPreparation = true, readBudget, admissionSample) {
   if (mode === 'verify-renewal-readiness') {
     phase = 'read-only renewal reconciliation';
     assert.ok(env.GITHUB_ACTOR_ID === '175027490' && env.GITHUB_EVENT_NAME === 'workflow_dispatch' && !writeToken);
-    if (!queued) return { outcome: 'renewal-queue-empty' };
-    const key = Buffer.from(env.CATALOGUE_PUBLISHER_SIGNING_KEY ?? '', 'base64');
-    let envelope;
-    try { envelope = openHostedPublication(queued, key); } finally { key.fill(0); }
-    assert.equal(envelope.candidate.source?.projectRef, config.sourceProjectRef);
-    const { observeRenewal } = await import('./observe-renewal.mjs');
-    return observeRenewal(envelope, cloud, control, config);
+    return readRenewalState(queued,cloud,control,config,env);
   }
   if (providerGeneration) {
     phase = "provider static generation intake";
@@ -1407,7 +1417,26 @@ try {
   process.exitCode = 1;
 }
 
+async function readRenewalState(queued,cloud,control,config,env){
+    if (!queued) return { outcome: 'renewal-queue-empty' };
+    const key = Buffer.from(env.CATALOGUE_PUBLISHER_SIGNING_KEY ?? '', 'base64');
+    let envelope;
+    try { envelope = openHostedPublication(queued, key); } finally { key.fill(0); }
+    assert.equal(envelope.candidate.source?.projectRef, config.sourceProjectRef);
+    const { observeRenewal } = await import('./observe-renewal.mjs');
+    return observeRenewal(envelope, cloud, control, config);
+}
+
 function report(result) {
+  if(result.renewal){
+    const warning=renewalWarning(result.renewal,process.env);
+    if(warning){
+      const deadline=result.renewal.expiresAt;
+      const note=warning+(Number.isSafeInteger(deadline)?' Expiry UTC '+new Date(deadline).toISOString():'');
+      console.warn('::warning title=Catalogue certificate needs attention::'+note);
+      if(process.env.GITHUB_STEP_SUMMARY)appendFileSync(process.env.GITHUB_STEP_SUMMARY,'\n'+note+'\n');
+    }
+  }
   console.log(JSON.stringify(result));
   if (result.acceptedGeneration && result.staticCheckpoint === 'static-provider-checkpoint-accepted' &&
       process.env.CATALOGUE_SERVING_ACTIVATION_PLAN && process.env.GITHUB_OUTPUT) {
