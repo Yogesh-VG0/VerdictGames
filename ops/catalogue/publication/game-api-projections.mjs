@@ -5,7 +5,7 @@ import { migrationDigest } from './reconcile-current-data.mjs';
 const uuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
 const slug = /^[a-z0-9-]{1,100}$/;
 const sha256 = /^[0-9a-f]{64}$/;
-export const gameApiAssetPath = /^game-api-assets\/([a-z0-9-]{1,100})\/(related|system-requirements)\.json$/;
+export const gameApiAssetPath = /^game-api-assets\/([a-z0-9-]{1,100})\/(related|system-requirements)(-pack)?\.json$/;
 const maxBytes = 128 * 1024;
 const hash = value => createHash('sha256').update(value).digest('hex');
 
@@ -64,17 +64,54 @@ export function prepareGameApiAssets({ projection, receipt, ids, rank, steam = [
   return { assets, receipt: { projectionDigest, files } };
 }
 
+// Keep each response independently expirable. Static Assets counts physical files,
+// so a full catalogue cannot dedicate one file to every panel alongside the HTML.
+export function packGameApiAssets({ assets, receipt }) {
+  const packed = new Map();
+  const files = {};
+  const paths = [...assets.keys()].sort();
+  assert.equal(paths.length, Object.keys(receipt.files).length);
+  for (let offset = 0; offset < paths.length; offset += 4) {
+    const file = paths[offset].replace('.json', '-pack.json');
+    const members = [];
+    const body = JSON.stringify(paths.slice(offset, offset + 4).map(path => {
+      const [, , kind, nested] = gameApiAssetPath.exec(path) ?? [];
+      const { id, expiresAt, sha256 } = receipt.files[path];
+      const bytes = assets.get(path);
+      assert.ok(kind && !nested && hash(bytes) === sha256 && Buffer.byteLength(bytes) <= maxBytes);
+      members.push({ id, kind, expiresAt });
+      return { id, kind, data: JSON.parse(bytes) };
+    }));
+    assert.ok(Buffer.byteLength(body) <= 4 * (maxBytes + 128));
+    packed.set(file, body);
+    files[file] = { sha256: hash(body), members };
+  }
+  return { assets: packed, receipt: { projectionDigest: receipt.projectionDigest, files } };
+}
+
 export function verifyGameApiAssets(receipt, gameInventory, hashes, projectionDigest, expiresAt) {
   const byId = gameIndex(gameInventory);
   const files = Object.entries(receipt?.files ?? {});
   assert.ok(files.length <= 20_000 && files.length === Object.keys(hashes).filter(path => gameApiAssetPath.test(path)).length &&
     receipt?.projectionDigest === projectionDigest, 'Game API assets lack the matching projection receipt');
-  return files.map(([path, entry]) => {
-    const [, key, kind] = gameApiAssetPath.exec(path) ?? [];
-    assert.ok(kind && byId.get(entry.id)?.slug === key && sha256.test(entry.sha256) && hashes[path] === entry.sha256 &&
-      Number.isSafeInteger(entry.expiresAt) && entry.expiresAt > 0 && entry.expiresAt <= expiresAt,
+  const seen = new Set();
+  return files.flatMap(([path, entry]) => {
+    const [, key, first, packed] = gameApiAssetPath.exec(path) ?? [];
+    const members = packed ? entry.members : [{ ...entry, kind: first }];
+    assert.ok(first && sha256.test(entry.sha256) && hashes[path] === entry.sha256 &&
+      Array.isArray(members) && members.length >= 1 && members.length <= 4 &&
+      byId.get(members[0].id)?.slug === key && members[0].kind === first,
     'Game API asset differs from its certified identity or bytes');
-    return [`/api/games/${key}/${kind}`, { file: `/${path}`, kind, slug: key, expiresAt: entry.expiresAt }];
+    return members.map(({ id, kind, expiresAt: until }, index) => {
+      const name = byId.get(id)?.slug;
+      const route = `/api/games/${name}/${kind}`;
+      assert.ok(name && ['related', 'system-requirements'].includes(kind) &&
+        Number.isSafeInteger(until) && until > 0 && until <= expiresAt && !seen.has(route) && seen.size < 20_000,
+      'Invalid or duplicate game API identity or expiry');
+      seen.add(route);
+      return [route, { file: '/' + path, kind, slug: name, expiresAt: until,
+        ...(packed && { index, id, count: members.length }) }];
+    });
   });
 }
 

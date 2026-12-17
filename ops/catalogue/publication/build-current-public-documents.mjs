@@ -6,6 +6,7 @@ import { migrationDigest } from "./reconcile-current-data.mjs";
 import { staticRouteIdentityDigest, verifyPublicPreparedPage } from "./publish-dirty-catalogue.mjs";
 import { createIdentityInventory, expectedCatalogue, inspectCompactVisibility } from "./visibility-export.mjs";
 import { igdbInventoryPath } from "./plan-igdb-playtime.mjs";
+import { panelPayload } from "./current-public-documents.mjs";
 import { gameApiAssetPath, verifyGameApiAssets } from "./game-api-projections.mjs";
 import { validSourceBinding } from "./read-dirty-public-projection.mjs";
 
@@ -59,8 +60,12 @@ export async function bindCurrentPublicDocuments(plan, directory, source, state,
     gameApi = verifyGameApiAssets(window.gameApiAssets, visibleGames, hashes, window.projectionDigest, manifest.expiresAt);
     const visible = new Set(visibleGames.map(game => game.id));
     for (const [, asset] of gameApi) {
-      if (asset.kind !== "related") continue;
-      const { all, quality } = JSON.parse(readFileSync(join(root, asset.file.slice(1)), "utf8"));
+      const payload = panelPayload(asset, JSON.parse(readFileSync(join(root, asset.file.slice(1)), "utf8")));
+      if (asset.kind !== "related") {
+        assert.ok(payload.success === true && Object.hasOwn(payload.data, "requirements"), "Invalid requirements");
+        continue;
+      }
+      const { all, quality } = payload;
       for (const items of [all, quality]) {
         assert.ok(Array.isArray(items) && items.length <= 12, "Invalid sealed recommendation pool");
         verifyPublicPreparedPage(JSON.stringify({ success: true, data: { items } }), visible);

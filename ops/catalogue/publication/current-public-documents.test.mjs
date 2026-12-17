@@ -9,7 +9,7 @@ import { bindCurrentPublicDocuments } from "./build-current-public-documents.mjs
 import { createCurrentPublicDocuments, createCurrentPublicRoute } from "./current-public-documents.mjs";
 import { activateDirtyPublication, staticRouteIdentityDigest } from "./publish-dirty-catalogue.mjs";
 import { migrationDigest } from "./reconcile-current-data.mjs";
-import { prepareGameApiAssets, preparePublishedEditorial } from "./game-api-projections.mjs";
+import { packGameApiAssets, verifyGameApiAssets, prepareGameApiAssets, preparePublishedEditorial } from "./game-api-projections.mjs";
 
 const origin = "https://www.verdict.games";
 const id = "00000000-0000-4000-8000-000000000011";
@@ -287,4 +287,50 @@ test("dirty activation requires live Worker-first and withdrawal evidence before
   primary.exec("UPDATE source_mutation_barrier SET source_xid='11'");
   assert.equal(await activateDirtyPublication(options), generation);
   assert.deepEqual(events, ["activate", "ack"]);
+});
+
+test("packed panels pin each identity and expiry, never expose neighbours, and recheck withdrawals", async () => {
+  const peer = "00000000-0000-4000-8000-000000000012";
+  const games = [{ id, slug: "a" }, { id: peer, slug: "b" }];
+  const projection = { before: "2", games };
+  const projectionDigest = migrationDigest(projection);
+  const single = prepareGameApiAssets({ projection, ids: [peer, id], now: 100, expiresAt: 190,
+    receipt: { before: "2", projectionDigest, visibleIdentitySha256: migrationDigest([[id, "a"], [peer, "b"]]) },
+    rank: () => games.map(g => [g.id, { all: games.filter(other => other !== g), quality: [] }]),
+  });
+  single.receipt.files["game-api-assets/a/related.json"].expiresAt = 160;
+  const { assets, receipt } = packGameApiAssets(single);
+  assert.equal(assets.size, 1);
+  const [[path, bytes]] = assets;
+  const hashes = { [path]: createHash("sha256").update(bytes).digest("hex") };
+  const verify = inventory => verifyGameApiAssets(receipt, inventory, hashes, projectionDigest, 200);
+  assert.throws(() => verify([games[0]]));
+  const gameApi = verify(games);
+  const members = receipt.files[path].members;
+  members[2].id = id;
+  assert.throws(() => verify(games), /duplicate/);
+  const generation = "a".repeat(64);
+  let now = 150, allowed = true, withdraw = false, raw = bytes;
+  const worker = createCurrentPublicDocuments({ origin, generation, expiresAt: 200, gameApi }, () => now);
+  const env = { PUBLIC_CATALOGUE_GENERATION: generation,
+    VISIBILITY: { prepare: () => ({ bind: () => ({ first: () => allowed ? { permitted: 1 } : null }) }) },
+    ASSETS: { fetch: () => {
+      if (withdraw) allowed = false;
+      return new Response(raw);
+    } },
+  };
+  const get = (url, method = "GET") => worker.fetch(new Request(origin + url, { method }), env);
+  assert.equal((await get("/" + path)).status, 404);
+  assert.deepEqual(await (await get("/api/games/a/related")).json(), { success: true, data: [games[1]] });
+  assert.deepEqual(await (await get("/api/games/b/system-requirements")).json(),
+    { success: true, data: { requirements: null } });
+  assert.equal((await get("/api/games/b/related", "HEAD")).body, null);
+  now = 160;
+  assert.equal((await get("/api/games/a/related")).status, 503);
+  assert.equal((await get("/api/games/b/related")).status, 200);
+  raw = JSON.stringify(JSON.parse(bytes).reverse());
+  assert.equal((await get("/api/games/b/related")).status, 503);
+  raw = bytes;
+  withdraw = true;
+  assert.equal((await get("/api/games/b/system-requirements")).status, 503);
 });
