@@ -32,3 +32,61 @@ describe('Steam review maintenance backpressure', () => {
     }
   });
 });
+
+const review = { recommendationid:'1234', review:'Original review', language:'english', voted_up:false };
+const game = { id:'owner', slug:'new-title', steam_app_id:777 };
+function fixture(conflict:string) {
+  const writes:string[]=[];
+  const sql = Object.assign(vi.fn((parts:TemplateStringsArray) => {
+    if (!parts.raw) return [];
+    const text=parts.join('?').trim();
+    if (text.startsWith('SELECT g.id,') || text.startsWith('SELECT id, slug, steam_app_id')) return [game];
+    if (text.startsWith('SELECT game_id,source_game_id')) return [{game_id:'owner',source_game_id:'777'}];
+    if (text.startsWith('SELECT id,slug')) {
+      expect(text).toContain('FOR SHARE');
+      if(conflict==='remapped')return [];
+      return conflict==='shared'?[game,{...game,id:'game2'}]:[game];
+    }
+    if(text.startsWith('SELECT game_id FROM public.game_sources')){
+      expect(text).toContain('FOR SHARE');
+      return conflict==='missing'?[]:[{game_id:conflict==='wrong-owner'?'rival':'owner'}];
+    }
+    if(text.startsWith('SELECT id FROM public.games'))return [game];
+    if(text.startsWith('SELECT 1 FROM public.steam_reviews'))return conflict==='old-cache'?[{}]:[];
+    if(/^(DELETE|INSERT|UPDATE)/.test(text)){
+      writes.push(text);
+      return {count:text.startsWith('INSERT')?1:0};
+    }
+    return [];
+  }),{begin:vi.fn((...args:unknown[])=> (args.at(-1) as (tx:unknown)=>Promise<unknown>)(sql))});
+  return {sql,writes};
+}
+
+describe.each([true,false])('Steam identity guard hosted=%s',hosted=>{
+  beforeEach(()=>fetchReviews.mockReset().mockResolvedValue({reviews:[review],query_summary:{total_reviews:1}}));
+  it.each(['shared','remapped','wrong-owner','missing','old-cache'])('refuses %s after provider read',async conflict=>{
+    const {sql,writes}=fixture(conflict);
+    expect(await refreshReviewBatch(sql,{hosted,pauseMs:0})).toMatchObject({refreshed:0,deferred:1,failed:0});
+    expect(fetchReviews).toHaveBeenCalledOnce();
+    expect(writes).toEqual([]);
+  });
+  it('allows a single exact owner and matching claim',async()=>{
+    const {sql,writes}=fixture('none');
+    expect(await refreshReviewBatch(sql,{hosted,pauseMs:0})).toMatchObject({refreshed:1,writtenReviews:1});
+    expect(writes).toHaveLength(3);
+  });
+  it.each([
+    [{...review,voted_up:'false'}],[{...review,appid:778}],[{...review,review:' '}],
+    [{...review,recommendationid:'fake'}],[{...review,votes_up:-1}],[{...review,language:'spanish'}],
+    [{...review,weighted_vote_score:'NaN'}],[review,review],
+  ].map(reviews=>({reviews})))('rejects malformed and conflicting reviews before cache mutation',async({reviews})=>{
+    fetchReviews.mockResolvedValueOnce({reviews,query_summary:{total_reviews:reviews.length}});
+    const {sql,writes}=fixture('none');
+    const warning=vi.spyOn(console,'warn').mockImplementation(()=>{});
+    try {
+      expect(await refreshReviewBatch(sql,{hosted,pauseMs:0})).toMatchObject({failed:1,refreshed:0});
+      expect(writes).toHaveLength(1);
+      expect(writes[0]).toContain('steam_review_refresh_state');
+    } finally {warning.mockRestore();}
+  });
+});
