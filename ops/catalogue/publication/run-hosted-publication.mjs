@@ -108,7 +108,7 @@ async function prunePlayerSource(config, env, replay, through, point) {
 async function run(env, allowPreparation = true, readBudget, admissionSample) {
   const mode = env.CATALOGUE_PUBLISHER_MODE;
   const providerGeneration = mode === "verify-provider-generation" || mode === "publish-provider-generation";
-  assert.ok(["verify", "verify-config", "verify-staged", "verify-provider-evidence", "verify-renewal-intent", "apply", "collect-players",
+  assert.ok(["verify", "verify-config", "verify-staged", "verify-provider-evidence", "verify-renewal-intent", "verify-renewal-readiness", "apply", "collect-players",
     "verify-browse", "verify-extra-browse", "publish-browse", "verify-providers", "verify-provider-rotation", "publish-providers",
     "verify-provider-generation", "publish-provider-generation", "verify-static-provider", "accept-static-checkpoint",
     'verify-discovery', 'prepare-discovery', 'attest-player-retention', 'install-full-catalogue-stage',
@@ -142,7 +142,7 @@ async function run(env, allowPreparation = true, readBudget, admissionSample) {
       throw new D1ReadBudgetError('Fresh account read capacity is unavailable');
     });
     if (sample.rowsRead >= accountReadStop) throw new D1ReadBudgetError();
-    let limit = mode === 'apply' ? 500_000 : mode === 'stage-serving-catalogue' ? 325_000 : 150_000;
+    let limit = mode === 'verify-renewal-readiness' ? 12_000 : mode === 'apply' ? 500_000 : mode === 'stage-serving-catalogue' ? 325_000 : 150_000;
     // One indexed row classifies the protected transition before leasing the
     // larger budget. The regular publisher still authenticates the full body.
     if (mode === 'apply') {
@@ -166,7 +166,7 @@ async function run(env, allowPreparation = true, readBudget, admissionSample) {
     }
     try {
       const result = await run(env, allowPreparation, readBudget, sample);
-      return staging ? { ...result, administrativeReads: readBudget.usage() } : result;
+      return staging || mode === 'verify-renewal-readiness' ? { ...result, administrativeReads: readBudget.usage() } : result;
     } finally {
       await readBudget.close();
     }
@@ -590,6 +590,17 @@ async function run(env, allowPreparation = true, readBudget, admissionSample) {
   }
   phase = "D1 candidate readback";
   const queued = await control.prepare("SELECT candidate_sha256,body,signature FROM hosted_publication_candidate WHERE slot=?").bind(1).first();
+  if (mode === 'verify-renewal-readiness') {
+    phase = 'read-only renewal reconciliation';
+    assert.ok(env.GITHUB_ACTOR_ID === '175027490' && env.GITHUB_EVENT_NAME === 'workflow_dispatch' && !writeToken);
+    if (!queued) return { outcome: 'renewal-queue-empty' };
+    const key = Buffer.from(env.CATALOGUE_PUBLISHER_SIGNING_KEY ?? '', 'base64');
+    let envelope;
+    try { envelope = openHostedPublication(queued, key); } finally { key.fill(0); }
+    assert.equal(envelope.candidate.source?.projectRef, config.sourceProjectRef);
+    const { observeRenewal } = await import('./observe-renewal.mjs');
+    return observeRenewal(envelope, cloud, control, config);
+  }
   if (providerGeneration) {
     phase = "provider static generation intake";
     assert.ok(env.GITHUB_ACTOR_ID === "175027490" && !queued, "Provider intake requires the owner and an empty initial queue");
