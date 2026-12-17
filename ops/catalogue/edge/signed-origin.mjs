@@ -1,0 +1,60 @@
+// Bind only to the protected publication Worker. The signed service still
+// owns visibility, withdrawals, byte integrity, expiry and canonical aliases.
+const host='https://www.verdict.games';
+const denied=(status=503)=>new Response(null,{status,headers:{'Cache-Control':'private, no-store',
+  'CDN-Cache-Control':'no-store','X-Robots-Tag':'noindex'}});
+const document=/^\/(?:game|developers)\/[a-z0-9_-]+\/?$/i;
+const asset=/^\/(?:catalogue-runtime\/)?_next\/static\/[a-zA-Z0-9_./\[\]-]+\.(?:css|js|woff2?|ttf)$/;
+export function signedOrigin({generation,expires,origin,runtime},app,clock=Date.now){
+  if(!/^[a-f0-9]{64}$/.test(generation)||!Number.isSafeInteger(expires)||
+    !/^https:\/\/verdictgames-offline-scoped-preview\.[a-z0-9-]+\.workers\.dev$/.test(origin)||
+    !Array.isArray(runtime)||!runtime.length||runtime.some(p=>!asset.test(p)||p.includes('..')||p.includes('//')))
+    throw Error('Invalid signed origin manifest');
+  const assets=new Set(runtime);
+  return {async fetch(request,env,ctx){
+    const url=new URL(request.url);
+    if(url.origin!==host)return denied(404);
+    let path;
+    try{path=decodeURIComponent(url.pathname)}catch{return denied(404)}
+    if(/[\\%]/.test(path)||path.includes('//')||path.split('/').some(s=>s==='.'||s==='..'))return denied(404);
+    const file=assets.has(path),map=path==='/sitemap.xml'||path==='/sitemap-catalogue.xml';
+    if(!file&&!map&&!document.test(path)){
+      if(/^\/(?:game|developers|catalogue-runtime|game-api-assets)(?:\/|$)/i.test(path))return denied(404);
+      return app.fetch(request,env,ctx);
+    }
+    if(!['GET','HEAD'].includes(request.method))return denied(405);
+    const fresh=()=>env.PUBLIC_CATALOGUE_GENERATION===generation&&clock()<expires;
+    if(!fresh()||!env.SIGNED_CATALOGUE)return denied();
+    const read=async method=>{
+      // Do not forward credentials, untrusted routing headers, projection
+      // switches, cache validators or fallback query parameters to the signer.
+      const r=await env.SIGNED_CATALOGUE.fetch(new Request(origin+url.pathname,{
+        method,redirect:'manual',cache:'no-store',signal:AbortSignal.timeout(6000)}));
+      if(r.status===200&&fresh()&&!r.headers.has('set-cookie')&&
+        r.headers.get('x-verdict-generation')===generation&&
+        /(?:^|,)\s*no-store\s*(?:,|$)/i.test(r.headers.get('cache-control')??''))return r;
+      await r.body?.cancel();
+      const location=r.headers.get('location');
+      if(fresh()&&[307,308].includes(r.status)&&!file&&!map&&location&&document.test(location)&&
+        location!==url.pathname&&!r.headers.has('set-cookie')&&r.headers.get('cache-control')==='no-store')
+        return new Response(null,{status:r.status,headers:{Location:location+url.search,'Cache-Control':'private, no-store'}});
+      return denied(r.status===404?404:503);
+    };
+    try{
+      if(!file&&!map&&(url.searchParams.has('_rsc')||
+        ['cookie','authorization','proxy-authorization','rsc','next-router-state-tree','next-action'].some(k=>request.headers.has(k)))){
+        const before=await read('HEAD');
+        if(before.status!==200)return before;
+        const response=await app.fetch(request,env,ctx);
+        let after;
+        try{after=await read('HEAD')}catch{await response.body?.cancel();return denied()}
+        if(after.status!==200){await response.body?.cancel();return after}
+        const out=new Response(response.body,response);
+        for(const key of ['cache-control','cdn-cache-control','cloudflare-cdn-cache-control','vercel-cdn-cache-control'])
+          out.headers.set(key,'private, no-store');
+        return out;
+      }
+      return await read(request.method);
+    }catch{return denied()}
+  }};
+}

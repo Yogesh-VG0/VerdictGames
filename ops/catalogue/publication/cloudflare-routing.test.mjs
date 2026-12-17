@@ -43,6 +43,10 @@ function fixture(){
     for(const name of role==='GATEWAY'?roles.slice(1):role==='ORIGIN'?[]:role==='SHELL'?['APP','OWNER']:['APP']){
       bindings.push({name,type:'service',service:state.service??workers[name==='APP'?'ORIGIN':name].name,environment:'production'});
     }
+    if(role==='ORIGIN'&&state.signed){
+      bindings.push({type:'plain_text',name:'PUBLIC_CATALOGUE_GENERATION',text:state.signed});
+      bindings.push({type:'service',name:'SIGNED_CATALOGUE',service:state.destination??'verdictgames-offline-scoped-preview',environment:'production'});
+    }
     return reply({id:w.version,resources:{script:{etag:state.etag??w.etag},bindings}});
   };
   return {config,state,send};
@@ -95,4 +99,21 @@ test('private preflight requires zero routes and cannot produce a signed public 
   state.routes=[];
   state.split=true;
   await assert.rejects(verifyPrivateBindings(config,token,send));
+});
+
+test('pins the generation and exact protected destination for a signed service hop',async()=>{
+  const {config,send,state}=fixture();
+  const previous=cloudflareRouteIdentity(config);
+  config.cloudflareRouting.signedOrigin='d'.repeat(64);
+  const routingVersion=cloudflareRouteIdentity(config);
+  assert.notEqual(previous,routingVersion);
+  await assert.rejects(verifyPublicationRouting(config,token,{routingVersion},send));
+  state.signed=config.cloudflareRouting.signedOrigin;
+  await assert.rejects(verifyPublicationRouting(config,token,{routingVersion,generation:'b'.repeat(64)},send));
+  await verifyPublicationRouting(config,token,{routingVersion,generation:state.signed},send);
+  state.destination='other';
+  await assert.rejects(verifyPublicationRouting(config,token,{routingVersion},send));
+  delete state.destination;
+  config.cloudflareRouting.runtimePin='c'.repeat(64);
+  await assert.rejects(verifyPublicationRouting(config,token,{routingVersion:cloudflareRouteIdentity(config)},send));
 });

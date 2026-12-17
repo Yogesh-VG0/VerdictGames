@@ -159,3 +159,45 @@ it('sends shell ownership probes only to the pinned owner service and never retr
   expect((await send('/library/lists/sample')).status).toBe(503);
   expect(calls).toEqual(['owner','owner']);
 });
+
+it('isolates application assets from the signed runtime and verifies bytes even on HEAD',async()=>{
+  const {prepareApplicationRuntime}=await import('../../../ops/catalogue/edge/application-runtime.mjs');
+  const generation='d'.repeat(64), file='/_next/static/chunks/AcD45_aZ.js';
+  const signed='/_next/static/chunks/AbCdEFgh.js';
+  const content=new TextEncoder().encode('export{}');
+  const files=new Map([file,signed,file+'.map','/game/title.html','/catalogue-runtime'+file].map(path=>[path,content] as const));
+  const runtime=['/catalogue-runtime'+signed];
+  await expect(prepareApplicationRuntime({generation,runtime:[]},files)).rejects.toThrow();
+  const pack=await prepareApplicationRuntime({generation,runtime},files);
+  expect(pack.manifest.entries.map(([name])=>name)).toEqual([file]);
+  const router=applicationRouter(current,pack.manifest);
+  const {env,calls}=fixture();
+  const read=vi.fn(async (r:Request)=>{
+    expect([...r.headers]).toEqual([]);
+    expect(r.method).toBe('GET');
+    expect(r.url).toBe('https://private.invalid/'+pack.manifest.entries[0][2]);
+    return new Response(content,{headers:{'content-length':String(content.length)}});
+  });
+  const bindings={...env,APP_RUNTIME_PIN:pack.pin,APP_RUNTIME_BYTES:{fetch:read},PUBLIC_CATALOGUE_GENERATION:generation};
+  const send=(path:string,method='GET')=>router.fetch(new Request(origin+path,{method,headers:{
+    'cf-connecting-ip':'192.0.2.44',cookie:'session=x',authorization:'Bearer example'}}),bindings);
+  const response=await send(file+'?v=xyz');
+  expect(response.headers.get('content-type')).toContain('javascript');
+  expect(response.headers.get('cache-control')).toContain('no-store');
+  expect(await response.text()).toBe('export{}');
+  expect((await send(file,'HEAD')).body).toBeNull();
+  expect(calls).toEqual([]);
+  for(const path of [signed,'/catalogue-runtime'+signed,file+'.map','/game/title.html'])
+    expect(await (await send(path)).text()).toBe('origin');
+  bindings.APP_RUNTIME_PIN=rollback;
+  expect((await send(file)).status).toBe(503);
+  bindings.APP_RUNTIME_PIN=pack.pin;
+  bindings.PUBLIC_CATALOGUE_GENERATION=rollback;
+  expect((await send(file)).status).toBe(503);
+  bindings.PUBLIC_CATALOGUE_GENERATION=generation;
+  expect(read).toHaveBeenCalledTimes(2);
+  content[0]=0;
+  expect((await send(file,'HEAD')).status).toBe(503);
+  expect((await send(file)).status).toBe(503);
+  expect(calls).toHaveLength(4);
+});
