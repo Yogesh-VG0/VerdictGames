@@ -3,17 +3,33 @@ import { hasOptionalMaintenanceFetchCapacity } from './maintenance-provider-budg
 // Use the same daily health snapshot during a publication hold. A suspended
 // writer must not turn a stale catalogue into a passing freshness report.
 export async function measureEnrichment(tx) {
-  const [row] = await tx`
-    WITH observations AS MATERIALIZED (
+  // Resolve the migration once. Serializing each entire due-state row for
+  // two window sorts can exceed the health transaction's statement limit.
+  const [schema] = await tx`
+    SELECT count(*)::int AS present,
+      count(*) FILTER (WHERE a.atttypid=expected.kind)::int AS compatible
+    FROM pg_catalog.pg_attribute a
+    JOIN (VALUES ('compact_at','timestamptz'::regtype),('gallery_at','timestamptz'::regtype),
+      ('gallery_igdb_id','bigint'::regtype),('listing_at','timestamptz'::regtype),
+      ('listing_app_id','bigint'::regtype)) expected(name,kind) ON a.attname=expected.name
+    WHERE a.attrelid='public.maintenance_item_due_state'::regclass AND NOT a.attisdropped`;
+  if (![0,5].includes(schema?.present) || schema.compatible!==schema.present)
+    throw Error('Incomplete compact observation schema');
+  const observations = schema.present===5 ? tx`
       SELECT g.last_enriched_at, g.igdb_id, g.steam_app_id,
         CASE WHEN g.igdb_id>0 AND count(*) OVER (PARTITION BY g.igdb_id)=1
-          AND (to_jsonb(s)->>'gallery_igdb_id')::bigint=g.igdb_id
-          THEN (to_jsonb(s)->>'gallery_at')::timestamptz END AS gallery,
+          AND s.gallery_igdb_id=g.igdb_id THEN s.gallery_at END AS gallery,
         CASE WHEN g.steam_app_id>0 AND count(*) OVER (PARTITION BY g.steam_app_id)=1
-          AND (to_jsonb(s)->>'listing_app_id')::bigint=g.steam_app_id
-          THEN (to_jsonb(s)->>'listing_at')::timestamptz END AS listing,
-        (to_jsonb(s)->>'compact_at')::timestamptz AS compact
-      FROM public.games g LEFT JOIN public.maintenance_item_due_state s ON s.game_id=g.id AND s.job='re-enrich'
+          AND s.listing_app_id=g.steam_app_id THEN s.listing_at END AS listing,
+        s.compact_at AS compact
+      FROM public.games g LEFT JOIN public.maintenance_item_due_state s ON s.game_id=g.id AND s.job='re-enrich'`
+    : tx`
+      SELECT g.last_enriched_at, g.igdb_id, g.steam_app_id,
+        NULL::timestamptz AS gallery, NULL::timestamptz AS listing, NULL::timestamptz AS compact
+      FROM public.games g`;
+  const [row] = await tx`
+    WITH observations AS MATERIALIZED (
+      ${observations}
     ), combined AS (
       SELECT *, greatest(CASE WHEN compact<=now() THEN compact END,
         CASE WHEN last_enriched_at<=now() THEN last_enriched_at END) AS core

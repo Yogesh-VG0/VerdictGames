@@ -13,20 +13,34 @@ test('a small successful batch does not qualify a full refresh cycle', () => {
   assert.throws(()=>enrichmentReport({ ...sample, total:0 }));
 });
 
-test('one aggregate query covers missing observations even during holds', async()=>{
-  let calls=0;
-  const report=await measureEnrichment(async ([query])=>{
-    calls++;
-    assert.match(query,/FROM public.games/);
-    assert.match(query,/last_enriched_at>now/);
-    assert.match(query,/PARTITION BY g.igdb_id\)=1/);
-    assert.match(query,/PARTITION BY g.steam_app_id\)=1/);
-    assert.match(query,/least\(core,gallery,listing\)/);
-    return [{field_week:0,field_fresh:0,field_unknown:100,field_oldest_hours:null,total:100,week:0,fresh:0,unknown:100,ancient:0,oldest_hours:null}];
-  });
-  assert.equal(calls,1);
-  assert.equal(report.backlog,100);
-  assert.equal(report.below_pace,true);
+test('health measures the whole catalogue before and after the compact migration', async()=>{
+  for (const present of [0,5]) {
+    let aggregates=0;
+    const report=await measureEnrichment((parts,fragment)=>{
+      if (parts[0].includes('pg_catalog.pg_attribute')) return [{present,compatible:present}];
+      if (!fragment) return parts[0];
+      aggregates++;
+      const query=parts.join(fragment);
+      assert.match(query,/FROM public.games/);
+      assert.match(query,/last_enriched_at>now/);
+      assert.doesNotMatch(query,/to_jsonb/);
+      assert.match(query,/least\(core,gallery,listing\)/);
+      if (present===5) {
+        assert.match(query,/PARTITION BY g.igdb_id\)=1/);
+        assert.match(query,/PARTITION BY g.steam_app_id\)=1/);
+        assert.match(query,/s.listing_app_id=g.steam_app_id/);
+      } else {
+        assert.doesNotMatch(query,/maintenance_item_due_state|PARTITION BY/);
+        assert.match(query,/NULL::timestamptz AS compact/);
+      }
+      return [{field_week:0,field_fresh:0,field_unknown:100,field_oldest_hours:null,total:100,week:0,fresh:0,unknown:100,ancient:0,oldest_hours:null}];
+    });
+    assert.equal(aggregates,1);
+    assert.equal(report.backlog,100);
+    assert.equal(report.below_pace,true);
+  }
+  for (const schema of [{present:4,compatible:4},{present:5,compatible:4}])
+    await assert.rejects(measureEnrichment(()=>[schema]),/Incomplete compact/);
 });
 
 test('fair interrupted prefixes preserve queue order, identity and retry cadence',()=>{
