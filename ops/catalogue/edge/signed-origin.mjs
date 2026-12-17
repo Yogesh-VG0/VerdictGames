@@ -5,10 +5,12 @@ const denied=(status=503)=>new Response(null,{status,headers:{'Cache-Control':'p
   'CDN-Cache-Control':'no-store','X-Robots-Tag':'noindex'}});
 const document=/^\/(?:game|developers)\/[a-z0-9_-]+\/?$/i;
 const asset=/^\/(?:catalogue-runtime\/)?_next\/static\/[a-zA-Z0-9_./\[\]-]+\.(?:css|js|woff2?|ttf)$/;
+const brand=new Set(['/VERDICT_LOGO_main.png','/apple-icon.png','/favicon.ico','/icon.png','/icon-192.png',
+  '/icon-32.png','/icon-512.png','/icon-maskable-512.png','/manifest.json','/og-default.png']);
 export function signedOrigin({generation,expires,origin,runtime},app,clock=Date.now){
   if(!/^[a-f0-9]{64}$/.test(generation)||!Number.isSafeInteger(expires)||
     !/^https:\/\/verdictgames-offline-scoped-preview\.[a-z0-9-]+\.workers\.dev$/.test(origin)||
-    !Array.isArray(runtime)||!runtime.length||runtime.some(p=>!asset.test(p)||p.includes('..')||p.includes('//')))
+    !Array.isArray(runtime)||!runtime.length||runtime.some(p=>(!asset.test(p)&&!brand.has(p))||p.includes('..')||p.includes('//')))
     throw Error('Invalid signed origin manifest');
   const assets=new Set(runtime);
   return {async fetch(request,env,ctx){
@@ -17,6 +19,14 @@ export function signedOrigin({generation,expires,origin,runtime},app,clock=Date.
     let path;
     try{path=decodeURIComponent(url.pathname)}catch{return denied(404)}
     if(/[\\%]/.test(path)||path.includes('//')||path.split('/').some(s=>s==='.'||s==='..'))return denied(404);
+    // Only the first-party logo can use the signed original. Other image
+    // transformations and remote URLs stay with the application.
+    let resource=url.pathname;
+    if(path==='/_next/image'&&assets.has('/VERDICT_LOGO_main.png')&&
+       url.searchParams.size===3&&url.searchParams.get('url')==='/VERDICT_LOGO_main.png'&&
+       /^(?:32|48|64|96|128|256)$/.test(url.searchParams.get('w'))&&url.searchParams.get('q')==='75'){
+      path=resource='/VERDICT_LOGO_main.png';
+    }
     const file=assets.has(path),map=path==='/sitemap.xml'||path==='/sitemap-catalogue.xml';
     if(!file&&!map&&!document.test(path)){
       if(/^\/(?:game|developers|catalogue-runtime|game-api-assets)(?:\/|$)/i.test(path))return denied(404);
@@ -28,7 +38,7 @@ export function signedOrigin({generation,expires,origin,runtime},app,clock=Date.
     const read=async method=>{
       // Do not forward credentials, untrusted routing headers, projection
       // switches, cache validators or fallback query parameters to the signer.
-      const r=await env.SIGNED_CATALOGUE.fetch(new Request(origin+url.pathname,{
+      const r=await env.SIGNED_CATALOGUE.fetch(new Request(origin+resource,{
         method,redirect:'manual',cache:'no-store',signal:AbortSignal.timeout(6000)}));
       if(r.status===200&&fresh()&&!r.headers.has('set-cookie')&&
         r.headers.get('x-verdict-generation')===generation&&
