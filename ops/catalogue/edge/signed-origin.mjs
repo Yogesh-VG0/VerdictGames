@@ -31,6 +31,13 @@ export function signedOrigin({generation,expires,origin,runtime,gameApi=[]},app,
        /^(?:32|48|64|96|128|256)$/.test(url.searchParams.get('w'))&&url.searchParams.get('q')==='75'){
       path=resource='/VERDICT_LOGO_main.png';
     }
+    // Next exports refer to a namespaced URL. Some signed inventories
+    // contain the original physical path and others already carry the prefix.
+    if(path.startsWith('/catalogue-runtime/_next/static/')&&!assets.has(path)){
+      const physical=path.slice('/catalogue-runtime'.length);
+      if(!assets.has(physical))return denied(404);
+      path=resource=physical;
+    }
     const file=assets.has(path),map=path==='/sitemap.xml'||path==='/sitemap-catalogue.xml';
     const panelPath=path.endsWith('/')?path.slice(0,-1):path;
     const panel=panels.has(panelPath);

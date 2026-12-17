@@ -10,6 +10,13 @@ const security = {
 const unavailable = () => new Response(null, { status: 503,
   headers: { ...noStore, "Retry-After": "60", "X-Robots-Tag": "noindex" } });
 
+function certifiedRuntime(assets, resource) {
+  if (assets.has(resource)) return resource;
+  if (!resource.startsWith("/catalogue-runtime/_next/static/")) return;
+  const physical = resource.slice("/catalogue-runtime".length);
+  if (assets.has(physical)) return physical;
+}
+
 const withoutTrailingSlash = path => path.endsWith("/") ? path.slice(0, -1) : path;
 
 export function panelPayload(api, payload) {
@@ -39,7 +46,7 @@ export function createCurrentPublicDocuments(release, clock = Date.now) {
     const canonical = aliases.get(path) ?? path;
     const igdbInventory = pathname === release.igdbInventory?.path ? release.igdbInventory : null;
     const api = gameApi.get(path);
-    const file = documents.get(canonical) ?? igdbInventory?.path ?? api?.file ?? (runtime.has(resource) ? resource : undefined);
+    const file = documents.get(canonical) ?? igdbInventory?.path ?? api?.file ?? certifiedRuntime(runtime, resource);
     if (!file) return missing();
     const expiry = api ? Math.min(api.expiresAt, release.expiresAt) : release.expiresAt;
     const permits = async () => clock() < expiry &&
@@ -106,7 +113,8 @@ export function createCurrentPublicRoute(release, originFetch = fetch, clock = D
         (path.endsWith(".html") && pages.has(path.slice(0, -5)))) {
       return new Response(null, { status: 404, headers: noStore });
     }
-    const runtime = assets.has(resource);
+    const runtime = certifiedRuntime(assets, resource);
+    if (!runtime && resource.startsWith("/catalogue-runtime/")) return new Response(null, { status: 404, headers: noStore });
     const inventory = url.pathname === release.igdbInventory?.path;
     const publicRead = request.method === 'GET' || request.method === 'HEAD';
     const personalised = request.headers.has('Authorization') || request.headers.has('Cookie');
