@@ -2,6 +2,7 @@ import { catalogueSearchMatch } from '../database/search-source-index.mjs';
 import { visibilityPermitsServing } from '../database/withdrawal-ledger.mjs';
 import { admittedCatalogue } from './read-admission.mjs';
 import { isLegacySharedSteamListing } from '../../../src/lib/utils/steam-identity.mjs';
+import { packedDiscoveryQuery } from '../database/packed-chart-blocks.mjs';
 import { discoveryBrowsePage, discoveryBrowseQuery, discoveryReadBound } from './discovery-browse.mjs';
 
 const digest = /^[a-f0-9]{64}$/;
@@ -98,7 +99,7 @@ const discoveryFence = `SELECT (SELECT json_group_array(target.value) FROM json_
     AND NOT EXISTS (SELECT 1 FROM source_hidden_game WHERE game_id=target.value)
   ) AS permitted ${certifiedVisibility} AND e.active_generation=?`;
 const browseRelease = `FROM browse_release WHERE slot=1 AND certificate=? AND observed_at<=? AND expires_at>?`;
-const discoveryRelease = `SELECT generation,certificate,expires_at
+const discoveryRelease = `SELECT generation,certificate,expires_at, modes->>'_chartBlocks' AS chartBlocks
   ,CASE WHEN ? IS NOT NULL THEN modes->>'_modeRevision' END AS modeRevision
   ${browseRelease}
   AND (? IS NULL OR EXISTS (SELECT 1 FROM facet WHERE kind='discovery-ready' AND key='review-counts-v1' AND rank=0))
@@ -125,8 +126,14 @@ export async function readCompactLookup(env, request, expected, grant, clock = D
   if (!digest.test(release?.generation ?? '') || release.modeRevision != null && !digest.test(release.modeRevision)) return null;
   // A continuation belongs to one ranking and one set of filters. A rank
   // from the score order has no meaning in a review-volume posting.
+  // A packed release must name its immutable table in both the published
+  // Browse generation and the Worker binding. Never silently use empty facets.
+  const packed = discovery && request.chart && request.chart !== 'verdict-250' &&
+    (release.chartBlocks != null || env.CATALOGUE_CHART_BINDING != null);
+  if (packed && (!digest.test(release.chartBlocks ?? '') ||
+      env.CATALOGUE_CHART_BINDING !== [vista.certificate,release.generation,release.chartBlocks].join(':'))) return null;
   const revision = discovery
-    ? JSON.stringify([release.modeRevision ?? '', request.filters, request.advanced])
+    ? JSON.stringify([release.modeRevision ?? '', request.filters, request.advanced, ...(packed ? [release.chartBlocks] : [])])
     : release.modeRevision;
   const lookupGeneration = revision
     ? Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',
@@ -139,7 +146,10 @@ export async function readCompactLookup(env, request, expected, grant, clock = D
   if (request.kind === 'activity') query = catalogue.prepare(activitySql).bind(request.slug);
   else if (request.kind === 'compare') query = catalogue.prepare(comparisonSql).bind(request.g1, request.g2);
   else if (discovery) {
-    const { sql, params } = discoveryBrowseQuery({ ...request, denied: vista.denied }, discoveryIdentities);
+    const scoped = { ...request, denied: vista.denied };
+    const { sql, params } = packed
+      ? packedDiscoveryQuery(scoped, discoveryIdentities, 'isolated_chart_' + release.chartBlocks)
+      : discoveryBrowseQuery(scoped, discoveryIdentities);
     query = catalogue.prepare(sql).bind(...params);
   }
   else query = catalogue.prepare(searchSql).bind(catalogueSearchMatch(request), request.query, request.query, vista.denied,

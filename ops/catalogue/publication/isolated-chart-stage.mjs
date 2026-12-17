@@ -46,28 +46,7 @@ export async function stageChartBlocks({ db, plan, input, hold, remaining, deadl
     candidate.stage === input.stage && candidate.chartDay === input.chartDay && deadline < input.until);
   const name = 'isolated_chart_' + digest;
   const schema = chartBlockSchema.replace('chart_block', name);
-  const installed = async () => {
-    const row = await db.prepare("SELECT sql FROM sqlite_schema WHERE name=? LIMIT 1",4096).bind(name).first();
-    if (!row) return false;
-    assert.equal(row.sql, schema, 'Unexpected isolated chart schema');
-    return true;
-  };
-  const readPrefix = async () => {
-    let count = 0;
-    for (;;) {
-      const after = count ? blocks[count - 1].slice(0,2) : [];
-      const where = count ? ' WHERE (last_key,last_rank) > (?,?)' : '';
-      const { results } = await db.prepare('SELECT last_key,last_rank,entries FROM ' + name +
-        where + ' ORDER BY last_key,last_rank LIMIT 32', 68).bind(...after).all();
-      for (const row of results) {
-        assert.ok(count < blocks.length);
-        const [key,rank,entries] = blocks[count++];
-        assert.ok(row.last_key === key && row.last_rank === rank && row.entries === entries,
-          'Isolated chart readback differs');
-      }
-      if (results.length < 32) return count;
-    }
-  };
+  const { installed, readPrefix } = chartReader(db, candidate);
   let staged = 0;
   const result = outcome => ({ outcome, digest, staged, total: blocks.length, postings });
   const write = async (statement, writes, step) => {
@@ -107,4 +86,56 @@ export async function stageChartBlocks({ db, plan, input, hold, remaining, deadl
   }
   assert.equal(await readPrefix(), blocks.length);
   return result('verified-isolated-chart');
+}
+
+function chartReader(db,{ digest, blocks }) {
+  const name = 'isolated_chart_' + digest;
+  const schema = chartBlockSchema.replace('chart_block', name);
+  const installed = async () => {
+    const row = await db.prepare("SELECT sql FROM sqlite_schema WHERE name=? LIMIT 1",4096).bind(name).first();
+    if (!row) return false;
+    assert.equal(row.sql, schema, 'Unexpected isolated chart schema');
+    return true;
+  };
+  const readPrefix = async () => {
+    let count = 0;
+    for (;;) {
+      const after = count ? blocks[count - 1].slice(0,2) : [];
+      const where = count ? ' WHERE (last_key,last_rank) > (?,?)' : '';
+      const { results } = await db.prepare('SELECT last_key,last_rank,entries FROM ' + name +
+        where + ' ORDER BY last_key,last_rank LIMIT 32', 68).bind(...after).all();
+      for (const row of results) {
+        assert.ok(count < blocks.length);
+        const [key,rank,entries] = blocks[count++];
+        assert.ok(row.last_key === key && row.last_rank === rank && row.entries === entries,
+          'Isolated chart readback differs');
+      }
+      if (results.length < 32) return count;
+    }
+  };
+
+  return { installed, readPrefix };
+}
+
+// Preserve batch positions and physical keys. A compact digest must never
+// compare equal to the unpacked plan, even for identical public results.
+export function compactServingPlan(plan, expected) {
+  const { digest, postings } = chartStage(plan);
+  assert.equal(digest, expected, 'Chart binding differs');
+  const { servingPlanSha256, batches: original, ...descriptor } = plan;
+  const batches = original.map(batch => batch.filter(([table,row]) =>
+    !(table === 'facet' && row[0] === 'chart' && !/^verdict-250(?:-|$)/.test(row[1]))));
+  const layout = { ...descriptor, logicalPlan:servingPlanSha256, chartBlocks:digest,
+    counts:{ ...descriptor.counts, facet:descriptor.counts.facet - postings },
+    batchesSha256:batches.map(migrationDigest) };
+  return { ...layout, batches, servingPlanSha256:migrationDigest(layout) };
+}
+
+export async function verifyChartBlocks(db, plan, expected) {
+  const candidate = chartStage(plan);
+  assert.equal(candidate.digest,expected,'Chart binding differs');
+  const { installed, readPrefix } = chartReader(db,candidate);
+  assert.ok(await installed(), 'Missing isolated chart');
+  assert.equal(await readPrefix(),candidate.blocks.length,'Incomplete isolated chart');
+  return candidate.digest;
 }

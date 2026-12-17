@@ -343,10 +343,20 @@ export function servingVerificationReadLimit(plan) {
     const count = plan.counts[table];
     return sum + Math.ceil(count / pageSize(table, count)) * pageReads(table, count);
   }, 0);
-  return indexedReadLimit + plan.batches.length + 4 + inventories + pages + plan.counts.game + 4;
+  // Schema probe and at most 1,500 immutable blocks, 32 per range read.
+  const chartReads = plan.chartBlocks ? 4096 + (1 + Math.floor(1500 / 32)) * 68 : 0;
+  return chartReads + indexedReadLimit + plan.batches.length + 4 + inventories + pages + plan.counts.game + 4;
 }
 
-export async function verifyServingCatalogueStage(db, plan) {
+export async function verifyServingCatalogueStage(db, plan, logicalPlan) {
+  if (plan.chartBlocks !== undefined || plan.logicalPlan !== undefined) {
+    assert.ok(logicalPlan && logicalPlan.servingPlanSha256 === plan.logicalPlan, 'Missing logical chart plan');
+    const { compactServingPlan, verifyChartBlocks } = await import('./isolated-chart-stage.mjs');
+    const expected = compactServingPlan(logicalPlan, plan.chartBlocks);
+    assert.equal(expected.servingPlanSha256, plan.servingPlanSha256, 'Physical chart plan changed');
+    assert.deepEqual(plan.batches.map(migrationDigest), expected.batchesSha256);
+    await verifyChartBlocks(db, logicalPlan, plan.chartBlocks);
+  }
   const descriptor = readServingCataloguePlan(plan);
   const scope = await db.prepare("SELECT digest FROM next_catalogue_plan WHERE slot=1", indexedReadLimit).bind().first();
   assert.equal(scope?.digest, plan.servingPlanSha256, "Candidate serving scope changed");
