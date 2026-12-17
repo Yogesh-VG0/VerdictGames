@@ -32,7 +32,11 @@ export function signedOrigin({generation,expires,origin,runtime,gameApi=[]},app,
       path=resource='/VERDICT_LOGO_main.png';
     }
     const file=assets.has(path),map=path==='/sitemap.xml'||path==='/sitemap-catalogue.xml';
-    const panel=panels.has(path);
+    const panelPath=path.endsWith('/')?path.slice(0,-1):path;
+    const panel=panels.has(panelPath);
+    if(panel)path=panelPath;
+    // An absent title in a prepared release must never trigger a live ranking.
+    if(!panel&&panels.size&&/^\/api\/games\/[^/]+\/related$/i.test(panelPath))return denied(404);
     if(panel){
       resource=path;
       if(path.endsWith('/related')){
@@ -54,6 +58,9 @@ export function signedOrigin({generation,expires,origin,runtime,gameApi=[]},app,
         method,redirect:'manual',cache:'no-store',signal:AbortSignal.timeout(6000)}));
       if(r.status===200&&fresh()&&!r.headers.has('set-cookie')&&
         r.headers.get('x-verdict-generation')===generation&&
+        (!panel||(r.headers.get('x-verdict-canonical-slug')===path.split('/')[3]&&
+          r.headers.get('x-verdict-panel')===path.split('/')[4]&&
+          /^application\/json(?:;|$)/i.test(r.headers.get('content-type')??'')))&&
         /(?:^|,)\s*no-store\s*(?:,|$)/i.test(r.headers.get('cache-control')??''))return r;
       await r.body?.cancel();
       const location=r.headers.get('location');

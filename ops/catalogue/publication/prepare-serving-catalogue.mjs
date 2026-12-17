@@ -3,7 +3,7 @@ import { catalogueRows, insertRankIndex, placeholders, schema, statements } from
 import { createSearchSource, searchSourceInsert, searchSourceSchema } from "../database/search-source-index.mjs";
 import { migrationDigest } from "./reconcile-current-data.mjs";
 import { publicationWriteHoldReadLimit, publicationWriteSettlementReadLimit } from "./publication-write-budget.mjs";
-import { planFullCatalogueStage } from "./stage-full-catalogue.mjs";
+import { planFullCatalogueStage, restrictFrozenStage } from "./stage-full-catalogue.mjs";
 
 const tables = ["game", "facet", "game_search", "search_source", "search_text"];
 const maxBatchRows = 32;
@@ -92,16 +92,51 @@ export function validateServingChartDay(day, discovery, today = new Date().toISO
 }
 
 /** Produce deterministic, byte-bounded serving-table batches without touching the incumbent or player overlays. */
-export function prepareServingCatalogue(stage, expectedStage, discoveryEvidence, chartDay) {
+export function prepareServingCatalogue(stage, expectedStage, discoveryEvidence, chartDay, prior) {
   assert.equal(stage.receipt.stage, expectedStage, "Serving preparation requires the independently verified stage ID");
   if (chartDay !== undefined) validateServingChartDay(chartDay, discoveryEvidence instanceof Map);
   const { projection, d1Receipt } = openServingCatalogueStage(stage);
+  return assembleServingRows(projection, d1Receipt, expectedStage, discoveryEvidence, chartDay, prior);
+}
+
+// Reproduce a legacy plan ONLY as a digest-pinned key source. Its rows never
+// become eligible for publication by this operation.
+export function deriveRestrictedServingPlan(receipt, projection, manifest, denied, day) {
+  const restricted = restrictFrozenStage(receipt, projection, manifest.fullCatalogueStage, denied);
+  const base = assembleServingRows(projection, { before: receipt.before, projectionDigest: receipt.projectionSha256,
+    visibleIdentitySha256: receipt.visibleIdentitySha256 }, receipt.stage);
+  assert.equal(base.servingPlanSha256, manifest.servingPlanSha256, "Legacy physical keys cannot be reproduced");
+  const plan = prepareServingCatalogue(restricted.stage, restricted.stage.receipt.stage, new Map(), day,
+    { plan: base, expectedDigest: manifest.servingPlanSha256 });
+  const identical = plan.batchesSha256.filter((hash, i) => hash === base.batchesSha256[i]).length;
+  return { restricted, plan, identical };
+}
+
+function assembleServingRows(projection, d1Receipt, expectedStage, discoveryEvidence, chartDay, prior) {
   const observations = new Map(projection.games.map(row => [row.id, []]));
   for (const { game_id, recorded_at, player_count } of projection.players) {
     observations.get(game_id).push([recorded_at, player_count]);
   }
   const games = projection.games.map(game => ({ ...game, player_history: observations.get(game.id) }));
-  const search = createSearchSource(games, projection.mobile);
+  // A replacement may anchor physical keys to an independently verified prior plan.
+  // Never use a prior score, card or ranking decision to select the new membership.
+  const ranks = [], ordinals = [], charts = [];
+  if (prior) {
+    const descriptor = readServingCataloguePlan(prior.plan);
+    assert.equal(prior.expectedDigest, prior.plan.servingPlanSha256, "Replacement base plan changed");
+    assert.ok(!descriptor.chartDay || chartDay, "Replacement cannot discard chart indexes");
+    for (const [i, batch] of prior.plan.batches.entries()) {
+      assert.equal(migrationDigest(batch), descriptor.batchesSha256[i], "Replacement checkpoint changed");
+      for (const [table, fields] of batch) {
+        if (table === "game") ranks.push([fields[0], fields[6]]);
+        if (table === "search_source") ordinals.push([JSON.parse(fields[1]).id, fields[0]]);
+        if (table === "facet" && fields[0] === "chart") charts.push(fields);
+      }
+    }
+    assert.equal(ranks.length, descriptor.counts.game);
+    assert.equal(ordinals.length, descriptor.counts.search_source);
+  }
+  const search = createSearchSource(games, projection.mobile, ordinals);
   const batches = [];
   const counts = Object.fromEntries(tables.map(table => [table, 0]));
   let batch = [];
@@ -119,7 +154,7 @@ export function prepareServingCatalogue(stage, expectedStage, discoveryEvidence,
     bytes += size;
     counts[table]++;
   }
-  for (const row of catalogueRows(games, [], discoveryEvidence, chartDay && { day: chartDay })) {
+  for (const row of catalogueRows(games, ranks, discoveryEvidence, chartDay && { day: chartDay, previous: charts })) {
     add("game", row.game);
     add("game_search", row.search);
     for (const facet of row.facets) add("facet", facet);
@@ -134,7 +169,37 @@ export function prepareServingCatalogue(stage, expectedStage, discoveryEvidence,
     for (const chart of ['highest-rated', 'most-reviewed', 'hidden-gems', 'verdict-250'])
       assert.ok(ready.has(chart + '-v2'), 'Incomplete ranking projection: ' + chart);
   }
-  const descriptor = { stage: expectedStage, d1Receipt, counts, ...(chartDay && { chartDay }), batchesSha256: batches.map(migrationDigest) };
+  if (prior) {
+    // Preserve complete batch preimages where possible. Rebuild changed batches
+    // from the new rows and append new facets after their parent games.
+    const key = ([table, values]) => JSON.stringify([table, ...values.slice(0, table === "facet" ? 3 : 1)]);
+    const pending = new Map(batches.flat().map(row => [key(row), row]));
+    assert.equal(pending.size, Object.values(counts).reduce((n, count) => n + count, 0), "Duplicate replacement row");
+    batches.length = 0;
+    for (const table of tables) counts[table] = 0;
+    const flush = () => {
+      if (batch.length) batches.push(batch);
+      batch = [];
+      bytes = 0;
+    };
+    batch = [];
+    bytes = 0;
+    const inserted = new Set();
+    for (const old of prior.plan.batches) {
+      for (const previous of old) {
+        const k = key(previous);
+        const row = pending.get(k);
+        if (!row || (row[0] === "facet" && !inserted.has(row[1][3]))) continue;
+        if (row[0] === "game") inserted.add(row[1][0]);
+        add(...row);
+        pending.delete(k);
+      }
+      flush();
+    }
+    for (const row of pending.values()) add(...row);
+    flush();
+  }
+  const descriptor = { stage: expectedStage, d1Receipt, counts, ...(prior && { replaces: prior.expectedDigest }), ...(chartDay && { chartDay }), batchesSha256: batches.map(migrationDigest) };
   return { ...descriptor, servingPlanSha256: migrationDigest(descriptor), batches };
 }
 

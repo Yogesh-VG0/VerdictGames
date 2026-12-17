@@ -54,9 +54,9 @@ export function createCurrentPublicDocuments(release, clock = Date.now) {
       // Fetch only the version's certified path. Incoming cookies, ETags and
       // query strings never reach the byte store.
       const bytes = await env.ASSETS.fetch(new Request(new URL(file, release.origin), { method: request.method }));
-      if (api && (api.kind === "related" || api.index !== undefined) && bytes.status === 200) {
+      if (api && bytes.status === 200) {
         const headers = new Headers({ ...noStore, ...security, "X-Verdict-Generation": release.generation,
-          "X-Verdict-Canonical-Slug": api.slug, "Content-Type": "application/json" });
+          "X-Verdict-Canonical-Slug": api.slug, "X-Verdict-Panel": api.kind, "Content-Type": "application/json" });
         let body = null;
         if (request.method === "GET" && api.kind === "system-requirements") {
           body = JSON.stringify(panelPayload(api, await bytes.json()));

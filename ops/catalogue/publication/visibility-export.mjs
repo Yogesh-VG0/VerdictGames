@@ -65,6 +65,11 @@ export function createIdentityInventory(rows, aliases = {}) {
   return { byId, bySlug };
 }
 
+export function catalogueDeveloperSlugs(games) {
+  return expectedCatalogue(createIdentityInventory(games), [])
+    .filter(path => path.startsWith('/developers/')).map(path => path.slice('/developers/'.length));
+}
+
 export function expectedCatalogue(inventory, deniedIds) {
   const paths = new Set();
   const denied = new Set(deniedIds);

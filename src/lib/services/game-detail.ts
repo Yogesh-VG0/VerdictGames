@@ -81,6 +81,8 @@ export type GameDetailLookupResult =
       redirectSlug: string | null;
       publishedFields?: boolean;
       refreshableFields?: boolean;
+      /** Only set for a complete export. Null means this generation has no matching hub. */
+      publishedDeveloperSlug?: string | null;
       edgeActivity?: NonNullable<Awaited<ReturnType<typeof readLatestPlayerActivity>>>;
       edgeActivityMs?: number;
     }

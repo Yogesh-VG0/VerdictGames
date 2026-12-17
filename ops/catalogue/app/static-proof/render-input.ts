@@ -8,6 +8,7 @@ import { reviewedGameMetadata } from '@/lib/utils/reviewed-game-metadata.mjs';
 
 type ExportInput = { games: GameRow[]; gameSlugs: string[]; developerSlugs: string[] };
 let input: ExportInput | undefined;
+let publishedDevelopers: Set<string> | undefined;
 let gamesBySlug: Map<string, GameRow> | undefined;
 
 export function catalogueRenderInput(): ExportInput {
@@ -26,15 +27,37 @@ export async function loadExportGame({ slug }: Parameters<typeof import('@/lib/s
   // activity from the existing public detail endpoint after hydration.
   delete game.currentPlayers;
   delete game.playersUpdatedAt;
-  return { ...requested, status: 'ok', game, canonicalSlug: slug, shouldRedirect: false, resolvedVia: 'slug', refreshableFields: true };
+  const source = catalogueRenderInput();
+  const full = process.env.CATALOGUE_FULL_RENDER === '1';
+  publishedDevelopers ??= new Set(source.developerSlugs);
+  const developer = slugify(row.developer || '');
+  const publishedDeveloperSlug = full ? (publishedDevelopers.has(developer) ? developer : null) : undefined;
+  return { ...requested, status: 'ok', game, publishedDeveloperSlug, canonicalSlug: slug, shouldRedirect: false, resolvedVia: 'slug', refreshableFields: true };
 }
 
+let developerGames: Map<string, GameRow[]> | undefined;
+
 export async function loadExportDeveloper(slug: string): Promise<DeveloperHub | null> {
-  const rows = catalogueRenderInput().games.filter(row => row.cover_image && slugify(row.developer) === slug);
+  if (!developerGames) {
+    developerGames = new Map();
+    for (const row of catalogueRenderInput().games) {
+      if (!row.cover_image || !row.developer) continue;
+      const key = slugify(row.developer);
+      const group = developerGames.get(key);
+      if (group) group.push(row);
+      else developerGames.set(key, [row]);
+    }
+  }
+  const rows = developerGames.get(slug) ?? [];
   if (!rows.length) return null;
   const name = rows.length === 1 ? reviewedGameMetadata(rows[0]).developer ?? rows[0].developer
     : rows.map(row => row.developer).sort()[0];
-  const games = rows.map(mapGameRow).sort((a, b) => b.releaseDate.localeCompare(a.releaseDate) || a.id.localeCompare(b.id));
+  const games = rows.map(row => {
+    const game = mapGameRow(row);
+    delete game.currentPlayers;
+    delete game.playersUpdatedAt;
+    return game;
+  }).sort((a, b) => b.releaseDate.localeCompare(a.releaseDate) || a.id.localeCompare(b.id));
   const averageScore = Math.round(games.reduce((sum, game) => sum + game.score, 0) / games.length);
   return { name, slug, games, gameCount: games.length, averageScore };
 }

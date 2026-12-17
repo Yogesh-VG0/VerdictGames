@@ -1,3 +1,4 @@
+import { reviewCoverage } from './lib/review-rotation.mjs';
 import { measureEnrichment } from './lib/enrichment-capacity.mjs';
 import { appendFileSync } from 'node:fs';
 import { connectDb, closeDb } from './lib/db-connect.mjs';
@@ -23,7 +24,7 @@ if (process.env.CATALOGUE_MOBILE_CRON_ENABLED === 'true') {
 }
 const sql = connectDb('maintenance-health');
 try {
-  const { rows, coverage } = await sql.begin('read only', async tx => {
+  const { rows, coverage, reviews } = await sql.begin('read only', async tx => {
     await tx`SET LOCAL lock_timeout='250ms'`;
     await tx`SET LOCAL statement_timeout='1200ms'`;
     await tx`SET LOCAL transaction_timeout='4500ms'`;
@@ -34,7 +35,7 @@ try {
     WHERE job_name = ANY(${Object.keys(expectations)}::text[]) AND started_at >= now() - interval '10 days'
     GROUP BY job_name
     `;
-    return { rows, coverage:await measureEnrichment(tx) };
+    return { rows, coverage:await measureEnrichment(tx), reviews:await reviewCoverage(tx) };
   });
   const summary = ['| Worker | Last success (UTC) | Last failure or deferral (UTC) |', '| --- | --- | --- |'];
   const stale = [];
@@ -43,6 +44,13 @@ try {
     const last = row?.last_success;
     if (!last || Date.now() - new Date(last).getTime() > hours * 3_600_000) stale.push(job);
     summary.push(`| ${job} | ${last?.toISOString() ?? 'Unavailable'} | ${row?.last_problem?.toISOString() ?? '-'} |`);
+  }
+  console.log(JSON.stringify({steamReviewCache:reviews}));
+  summary.push('', '### Steam review excerpts across all positive Steam mappings',
+    '', `${reviews.fresh72}/${reviews.total} within 72 hours, ${reviews.fresh45} within 45 days. Oldest confirmed cache ${reviews.oldest_hours ?? 'unknown'} hours.`,
+    '', `${reviews.week} within seven days, ${reviews.unattended} without an attempt in 45 days, ${reviews.failed} with failures, ${reviews.missingOrInconsistent} missing or inconsistent.`);
+  if (reviews.belowPace || reviews.unattended > 0) {
+    console.warn('::warning title=Steam excerpt backlog::Check rotation throughput, eligibility, quarantines and provider failures.');
   }
   const held=process.env.CATALOGUE_SCOPED_PUBLICATION_HOLD==='true';
   console.log(JSON.stringify({fullEnrichment:coverage,publicationHeld:held}));

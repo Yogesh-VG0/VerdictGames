@@ -3,6 +3,7 @@ import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { GAME_DETAIL_SLUG_REDIRECTS } from '../../../../src/lib/utils/game-slug-redirects.mjs';
+import { catalogueDeveloperSlugs } from '../../publication/visibility-export.mjs';
 import { renderCatalogueAudit } from './render-documents.mjs';
 
 const [snapshot, sitemap, directory, ...overlays] = process.argv.slice(2);
@@ -59,7 +60,7 @@ const aliases = Object.entries(GAME_DETAIL_SLUG_REDIRECTS).map(([alias, target])
 }));
 assert.ok(aliases.every(alias => !alias.canonicalCollision), 'Redirect aliases must not collide with canonical records');
 const inputFile = join(directory, 'render-input.json');
-writeFileSync(inputFile, JSON.stringify({ games: admitted, gameSlugs, developerSlugs: [] }), { flag: 'wx' });
+writeFileSync(inputFile, JSON.stringify({ games: admitted, gameSlugs, developerSlugs: catalogueDeveloperSlugs(admitted) }), { flag: 'wx' });
 const reportFile = join(directory, 'report.json');
 const report = { eligible: gameSlugs.length, excludedSnapshotRecords: [...games.keys()].filter(slug => !gameSlugs.includes(slug)),
   coverage, malformed, aliases, sharedProviderIdentifiers: [...providerIds].filter(([, owners]) => owners.length > 1) };

@@ -5,6 +5,9 @@ import { pathToFileURL } from 'node:url';
 import { legacySharedSteamKeys, isLegacySharedSteamListing } from '../src/lib/utils/steam-identity.mjs';
 import { createHash } from 'node:crypto';
 
+import { reviewWindow, reviewOrder } from './lib/review-rotation.mjs';
+import { isPublicContentAllowed } from '../src/lib/utils/public-safety.mjs';
+
 const integer = value => Math.max(0, Math.trunc(Number(value) || 0));
 function malformed() {
   throw Object.assign(new Error('Inconsistent Steam review evidence'), {steamReviewReason:'invalid_review'});
@@ -57,6 +60,8 @@ async function shortReviewTransaction(tx) {
 }
 
 export async function refreshReviewBatch(sql, { limit = 50, pauseMs = 1000, hosted = false } = {}) {
+  const start = Date.now();
+  const window = hosted && process.env.CATALOGUE_BUDGET_JOB === 'refresh-steam-reviews' ? reviewWindow(process.env, start) : null;
   const cap = hosted ? 1 : Math.max(1, Math.min(1000, limit));
   const select = tx => tx`
     SELECT g.id, g.slug, g.steam_app_id FROM public.games g
@@ -77,21 +82,38 @@ export async function refreshReviewBatch(sql, { limit = 50, pauseMs = 1000, host
     // Limit the primary-key walk before the join and due-state filter.
     // A sparse page defers to the next rotating slot.
     await tx`SET LOCAL ROLE anon`;
-    const candidates = await tx`SELECT id, slug, steam_app_id FROM public.games
+    const candidates = window ? await tx`SELECT id, slug, steam_app_id, title, tags, genres, is_adult, description FROM public.games
+      WHERE id BETWEEN ${window.after}::uuid AND ${window.last}::uuid AND steam_app_id>0 ORDER BY id LIMIT 257`
+      : await tx`SELECT id, slug, steam_app_id, title, tags, genres, is_adult, description FROM public.games
       WHERE id >= ${after}::uuid ORDER BY id LIMIT 32`;
     await tx`RESET ROLE`;
-    const eligible = candidates.filter(game => game.steam_app_id > 0);
+    if (candidates.length > 256) throw Error('Steam review shard exceeds bounded capacity');
+    const eligible = candidates.filter(game => game.steam_app_id > 0 && isPublicContentAllowed(game));
     if (!eligible.length) return [];
-    const waiting = await tx`SELECT game_id FROM public.steam_review_refresh_state
-      WHERE game_id=ANY(${eligible.map(game => game.id)}::uuid[]) AND next_attempt_at>now()`;
-    const deferred = new Set(waiting.map(row => row.game_id));
+    const waiting = await tx`SELECT game_id, attempted_at, next_attempt_at>now() AS waiting FROM public.steam_review_refresh_state
+      WHERE game_id=ANY(${eligible.map(game => game.id)}::uuid[])`;
+
     const claims=await tx`SELECT game_id,source_game_id FROM public.game_sources
       WHERE source_name='steam' AND source_game_id=ANY(${eligible.map(game=>String(game.steam_app_id))}::text[])`;
-    return eligible.filter(game => !deferred.has(game.id) && !isLegacySharedSteamListing(game.slug,game.steam_app_id) &&
-      claims.some(row=>row.game_id===game.id && row.source_game_id===String(game.steam_app_id))).slice(0, 1);
+    const owners = window ? await tx`SELECT steam_app_id, count(*)::int AS n FROM public.games
+      WHERE steam_app_id=ANY(${eligible.map(game=>game.steam_app_id)}::integer[])
+        AND concat(slug, ':', steam_app_id) <> ALL(${legacySharedSteamKeys}::text[])
+      GROUP BY steam_app_id` : [];
+    return reviewOrder(eligible, waiting).filter(game => {
+      const matching = claims.filter(row=>row.source_game_id===String(game.steam_app_id));
+      return !isLegacySharedSteamListing(game.slug,game.steam_app_id) &&
+        matching.length===1 && matching[0].game_id===game.id &&
+        (!window || owners.some(owner=>owner.steam_app_id===game.steam_app_id && owner.n===1));
+    }).slice(0, window?.cap ?? 1);
   }) : await select(sql);
   const stats = { scanned: 0, refreshed: 0, deferred: 0, failed: 0, deletedReviews: 0, writtenReviews: 0, failureReasons: {} };
+  if (window) Object.assign(stats, { shard: window.shard, selected: games.length });
   for (const game of games) {
+    // Reserve time for the ten-second fetch timeout, transaction and receipt.
+    if (window && (Date.now()-start >= 24_000 || !reviewWindow(process.env))) {
+      stats.unattempted = games.length - stats.scanned;
+      break;
+    }
     stats.scanned++;
     if(isLegacySharedSteamListing(game.slug,game.steam_app_id))continue;
     try {
@@ -122,7 +144,15 @@ export async function refreshReviewBatch(sql, { limit = 50, pauseMs = 1000, host
         const [conflict]=await tx`SELECT 1 FROM public.steam_reviews WHERE game_id=${game.id}
           AND (steam_app_id IS DISTINCT FROM ${game.steam_app_id} OR ${reviews.length===0})
           LIMIT 1 FOR SHARE`;
-        if(conflict)return null;
+        if (conflict) {
+          // Preserve the prior snapshot. Record an unsuccessful attempt so
+          // permanently ambiguous caches cannot pin the front of a shard.
+          if (window) await tx`INSERT INTO public.steam_review_refresh_state (game_id, attempted_at, next_attempt_at, failures)
+            VALUES (${game.id}, now(), now()+interval '72 hours', 1)
+            ON CONFLICT (game_id) DO UPDATE SET attempted_at=now(), next_attempt_at=now()+interval '72 hours',
+              failures=steam_review_refresh_state.failures+1`;
+          return null;
+        }
         const removed = await tx`DELETE FROM public.steam_reviews
           WHERE game_id = ${game.id} AND recommendation_id <> ALL(${reviews.map(review => review.recommendation_id)}::text[])`;
         const retained = reviews.length ? await tx`INSERT INTO public.steam_reviews ${tx(reviews, 'game_id', 'recommendation_id', ...REVIEW_COLUMNS)}
@@ -133,11 +163,13 @@ export async function refreshReviewBatch(sql, { limit = 50, pauseMs = 1000, host
           ON CONFLICT (game_id) DO UPDATE SET attempted_at = now(), next_attempt_at = now() + interval '72 hours', last_success_at = now(), failures = 0`;
         return { deleted: removed.count, written: retained?.count ?? 0 };
       });
-      if (!persisted) { stats.deferred++; continue; }
-      stats.deletedReviews += persisted.deleted;
-      stats.writtenReviews += persisted.written;
-      stats.refreshed++;
-      if (hosted) stats.lastRefresh = { slug: game.slug, fetchedAt };
+      if (!persisted) stats.deferred++;
+      else {
+        stats.deletedReviews += persisted.deleted;
+        stats.writtenReviews += persisted.written;
+        stats.refreshed++;
+        if (hosted) stats.lastRefresh = { slug: game.slug, fetchedAt };
+      }
     } catch (error) {
       // Do not issue another database write to record a capacity failure.
       // Leave the durable refresh marker and last good snapshot unchanged.

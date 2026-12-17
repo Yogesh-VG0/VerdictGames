@@ -418,6 +418,10 @@ jobs:
            vars.CATALOGUE_BOUNDED_STEAM_SCORE_CORRECTIONS == 'true')
         timeout-minutes: 2
         env:
+          STEAM_REVIEW_ROTATION: ${{ vars.STEAM_REVIEW_ROTATION }}
+          STEAM_REVIEW_CLAIMED: ${{ steps.slot.outputs.claimed }}
+          CATALOGUE_PUBLISHER_ENABLED: ${{ vars.CATALOGUE_PUBLISHER_ENABLED }}
+          CATALOGUE_ADAPTIVE_STEAM_ENABLED: ${{ steps.pressure.outputs.adaptive }}
           PRIMARY_JOB: ${{ needs.resolve.outputs.job }}
           AUTOMATIC_SLOT: ${{ needs.resolve.outputs.slot }}
           SUPABASE_DB_URL: ${{ secrets.SUPABASE_DB_URL }}

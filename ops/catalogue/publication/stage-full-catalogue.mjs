@@ -84,6 +84,40 @@ function checkDescriptor(receipt) {
     descriptor.batchesSha256.every(s => sha.test(s)), "Invalid full catalogue stage descriptor");
 }
 
+// Restrict a previously sealed snapshot under today's public policy. This is
+// preparation only. It cannot authorize staging, replace a source mutation
+// proof or confer a new observation time on the retained rows.
+export function restrictFrozenStage(receipt, projection, expectedStage, denied) {
+  checkDescriptor(receipt);
+  assert.ok(receipt.stage === expectedStage && projection.schemaVersion === receipt.schemaVersion &&
+    projection.before === receipt.before && projection.games.length === receipt.games &&
+    projection.players.length === receipt.players && projection.mobile.length === receipt.mobile &&
+    migrationDigest(projection) === receipt.projectionSha256 &&
+    migrationDigest(projection.games.map(g => [g.id, g.slug]).sort()) === receipt.visibleIdentitySha256,
+  "Replacement source differs from the pinned frozen inventory");
+  assert.ok(Array.isArray(denied) && new Set(denied).size === denied.length &&
+    denied.every(id => typeof id === "string" && /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(id)),
+  "Invalid withdrawal inventory");
+  const hidden = new Set(denied);
+  const original = new Set(projection.games.map(game => game.id));
+  assert.equal(original.size, receipt.games, "Duplicate frozen identity");
+  const games = projection.games.filter(game => !hidden.has(game.id) && projectCurrentPublicGame(game));
+  const visible = new Set(games.map(game => game.id));
+  const retain = row => {
+    assert.ok(original.has(row.game_id), "Unowned frozen evidence");
+    return visible.has(row.game_id);
+  };
+  const next = { ...projection, games, players: projection.players.filter(retain), mobile: projection.mobile.filter(retain) };
+  const source = { kind: "frozen-projection", complete: true, controlsSha256: receipt.sourceControlsSha256,
+    projectionSha256: migrationDigest(next) };
+  const d1Receipt = { before: receipt.before, projectionDigest: source.projectionSha256,
+    visibleIdentitySha256: migrationDigest(games.map(({ id, slug }) => [id, slug]).sort()) };
+  const stage = planFullCatalogueStage({ source, projection: next, d1Receipt });
+  const excluded = [...original].filter(id => !visible.has(id)).sort();
+  return { stage, projection: next, lineage: { parent: expectedStage, stage: stage.receipt.stage,
+    deniedSha256: migrationDigest([...hidden].sort()), excluded } };
+}
+
 export function bindFullCatalogueStage(manifest, source, receipt) {
   checkDescriptor(receipt);
   const withdrawal = manifest.servingSourceWithdrawal;
