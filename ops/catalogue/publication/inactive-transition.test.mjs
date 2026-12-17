@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { DatabaseSync } from 'node:sqlite';
-import { planInactiveTransition, resumeInactiveTransition } from './inactive-transition.mjs';
+import { skipCompletedPrivateScan, planInactiveTransition, resumeInactiveTransition } from './inactive-transition.mjs';
 import { migrationDigest } from './reconcile-current-data.mjs';
 
 test('private delta checks scope, deadline, interrupted transactions, committed replies and activation fence',async()=>{
@@ -62,4 +62,20 @@ test('private delta checks scope, deadline, interrupted transactions, committed 
   assert.equal(db.prepare('SELECT id FROM game').get().id,'active');
   db.exec("UPDATE next_catalogue_plan SET digest='unknown'");
   await assert.rejects(run(),/Unknown inactive/);
+});
+
+test('an existing seal suppresses scans only for the current private stage and an intact digest',async()=>{
+  using db=new DatabaseSync(':memory:');
+  db.exec('CREATE TABLE next_catalogue_plan(slot INTEGER PRIMARY KEY,digest TEXT); CREATE TABLE next_catalogue_verified(digest TEXT PRIMARY KEY,stage TEXT,receipt TEXT)');
+  const store={prepare(sql){return {bind:(...args)=>({first:()=>db.prepare(sql).get(...args)})}}};
+  const digest='a'.repeat(64),stage='b'.repeat(64);
+  db.prepare('INSERT INTO next_catalogue_plan VALUES(1,?)').run(digest);
+  assert.equal(await skipCompletedPrivateScan(store,stage),false);
+  db.prepare('INSERT INTO next_catalogue_verified VALUES(?,?,?)').run(digest,stage,JSON.stringify({servingPlanSha256:digest}));
+  assert.equal(await skipCompletedPrivateScan(store,stage),true);
+  assert.equal(await skipCompletedPrivateScan(store,'c'.repeat(64)),false);
+  db.exec("UPDATE next_catalogue_verified SET receipt='{}'");
+  await assert.rejects(skipCompletedPrivateScan(store,stage));
+  db.exec("UPDATE next_catalogue_plan SET digest='other'");
+  assert.equal(await skipCompletedPrivateScan(store,stage),false);
 });

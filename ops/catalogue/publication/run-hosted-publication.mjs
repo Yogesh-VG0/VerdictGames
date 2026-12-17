@@ -180,7 +180,8 @@ async function run(env, allowPreparation = true, readBudget, admissionSample) {
   }
   const control = createPublicationD1({ accountId, databaseId: visibilityDatabaseId, readToken, writeToken,
     readBudget, defaultReadRows: 4_096 });
-  const catalogue = createPublicationD1({ accountId, databaseId: catalogueDatabaseId, readToken, writeToken, readBudget });
+  const catalogue = createPublicationD1({ accountId, databaseId: catalogueDatabaseId, readToken, writeToken, readBudget,
+    stagingReads: mode === 'stage-serving-catalogue' && Boolean(env.CATALOGUE_SERVING_STAGE_SLOT) });
   if (mode === 'verify-serving-plan' || mode === 'stage-serving-catalogue') {
     phase = 'authoritative serving stage';
     const deadline = Date.now() + 5 * 60_000;
@@ -218,6 +219,12 @@ async function run(env, allowPreparation = true, readBudget, admissionSample) {
       if (!checkChartWindow(windowInput,Date.now(),slot)) return { outcome:'isolated-chart-outside-window' };
       if (readBudget.remaining() < (delta ? 300000 : 65000)) return { outcome:'isolated-chart-read-deferred' };
       if (delta) {
+        if (automatic) {
+          const { skipCompletedPrivateScan } = await import('./inactive-transition.mjs');
+          if (await skipCompletedPrivateScan(catalogue,input.stage)) {
+            return {outcome:'inactive-private-receipt-present-no-action'};
+          }
+        }
         const capacity = await servingWriteHeadroom(control,admissionSample,25000);
         if (!capacity || capacity.available < 1100) return {outcome:'inactive-write-admission-deferred'};
       }
@@ -1557,10 +1564,12 @@ async function readRenewalState(queued,cloud,control,config,env,catalogue,onVeri
       } else receipt=await readServingCatalogueCompletion(catalogue,stage,plan);
       const sql=await openSource(config,env);
       try{
+        phase = 'initial source controls and withdrawal reconciliation';
         const inspection=await inspectFrozenStage(candidate,receipt,{
           controls:()=>readPublicationSourceControls(sql),
           reconcile:before=>verifyServingSourceReconciliation(control,candidate,before)
         });
+        phase = 'incumbent deployment, queue and rollback readback';
         const observed=await observeRenewal(envelope,cloud,control,config);
         const request=env.CATALOGUE_PUBLISHER_STAGED_RELEASE;
         if (!request) return {...observed,inspection};
@@ -1581,15 +1590,19 @@ async function readRenewalState(queued,cloud,control,config,env,catalogue,onVeri
         const {deriveRestrictedServingPlan}=await import('./prepare-serving-catalogue.mjs');
         const {manifest}=candidate.plan;
         const parent=await verifyFullCatalogueStageReceipt(catalogue,manifest,candidate.source);
+        phase = 'read immutable parent D1 catalogue pages';
         const projection=await readFullCatalogueStage(catalogue,parent);
         const derived=deriveRestrictedServingPlan(parent,projection,manifest,candidate.denied,input.chartDay,{ reviewed: recovered });
         assert.equal(derived.plan.servingPlanSha256,input.plan,'Replacement plan differs');
         assert.equal(derived.plan.stage,input.stage,'Replacement stage differs');
         if (recovered) {
           const { verifyRecoveredSource } = await import('./stage-full-catalogue.mjs');
+          phase = 'read isolated replacement D1 catalogue pages';
           await verifyRecoveredSource(catalogue,derived.restricted.stage.receipt);
+          phase = 'recheck deployment and queue after source readback';
           assert.deepEqual(await observeRenewal(envelope,cloud,control,config),observed,'Publication changed during source readback');
         }
+        phase = 'final source controls and withdrawal reconciliation';
         const end=await inspectFrozenStage(candidate,receipt,{
           controls:()=>readPublicationSourceControls(sql),
           reconcile:before=>verifyServingSourceReconciliation(control,candidate,before)

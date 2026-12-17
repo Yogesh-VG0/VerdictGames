@@ -14,11 +14,11 @@ const deploymentHost = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.vercel\.app$/;
 const cfRoot = "https://api.cloudflare.com/client/v4";
 const sourceAddress = /^[a-z0-9]{20}$/;
 
-async function providerJson(send, url, token, body, provider) {
+async function providerJson(send, url, token, body, provider, timeoutMs = 8000) {
   assert.ok(token, `Missing ${provider} credential`);
   const response = await send(url, { method: body ? "POST" : "GET", redirect: "manual",
     headers: { Authorization: `Bearer ${token}`, Accept: "application/json", ...(body && { "Content-Type": "application/json" }) },
-    signal: AbortSignal.timeout(8_000), ...(body && { body: JSON.stringify(body) }) });
+    signal: AbortSignal.timeout(timeoutMs), ...(body && { body: JSON.stringify(body) }) });
   if (!response.ok) {
     await response.body?.cancel();
     throw new Error(`${provider} returned HTTP ${response.status}`);
@@ -26,7 +26,7 @@ async function providerJson(send, url, token, body, provider) {
   return { value: await response.json(), date: response.headers.get("date") };
 }
 
-export function createPublicationD1({ accountId, databaseId, readToken, writeToken, send = fetch, readBudget, defaultReadRows = 16_000 }) {
+export function createPublicationD1({ accountId, databaseId, readToken, writeToken, send = fetch, readBudget, defaultReadRows = 16_000, stagingReads = false }) {
   assert.ok(/^[a-f0-9]{32}$/.test(accountId ?? "") && uuid.test(databaseId ?? ""), "Invalid publication D1 binding");
   const url = `${cfRoot}/accounts/${accountId}/d1/database/${databaseId}/query`;
   async function query(statements) {
@@ -41,7 +41,13 @@ export function createPublicationD1({ accountId, databaseId, readToken, writeTok
     });
     const finish = readBudget?.book(allowances.reduce((sum, allowance) => sum + allowance, 0));
     const requests = statements.map(({ sql, params }) => ({ sql, params }));
-    const { value } = await providerJson(send, url, token, requests.length === 1 ? requests[0] : { batch: requests }, "D1");
+    // Archive payload pages may be slow across regions. Allow more time on
+    // metered, read-only staging requests. Never replay a timed-out request
+    // or release its unresolved reservation. Write deadlines are unchanged.
+    const archive = stagingReads && readBudget && !writing && statements.length === 1 &&
+      statements[0].maxRowsRead !== undefined;
+    const { value } = await providerJson(send, url, token,
+      requests.length === 1 ? requests[0] : { batch: requests }, "D1", archive ? 25_000 : 8_000);
     assert.ok(value.success === true && value.result?.length === statements.length &&
       value.result.every(row => row.success === true && Array.isArray(row.results) &&
         Number.isSafeInteger(row.meta?.rows_written) && (writing || row.meta.rows_written === 0)),
