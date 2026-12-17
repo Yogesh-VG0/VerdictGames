@@ -51,9 +51,31 @@ export async function verifyScopedWithdrawalReceipt(catalogue, control, candidat
   return current;
 }
 
+// The existing owner-only intake remains locked to six targets. A one-target
+// extension must explicitly name the expired queue entry in its signed body.
+// Both arguments come from openHostedPublication, including the prior signature.
+export function verifyExpiredServingHandoff(previous, next, now) {
+  const prior = previous?.candidate;
+  const target = next.withdrawal?.targets?.[0];
+  assert.ok(prior && previous.id === next.retireExpiredServing && previous.id === migrationDigest(prior) &&
+    prior.kind === "generation" && prior.servingRollback && prior.plan?.manifest?.fullCatalogueStage &&
+    !prior.withdrawal && !prior.replacement && prior.until < next.from &&
+    next.from <= now && now < next.until && next.until < prior.active.expiresAt &&
+    isDeepStrictEqual(prior.active, next.active) && prior.denied.length === 6 &&
+    next.withdrawal.targets.length === 1 && !prior.denied.includes(target.id) &&
+    isDeepStrictEqual([...next.denied].sort(), [...prior.denied, target.id].sort()) &&
+    next.plan.manifest.tombstonesSha256 === migrationDigest([...next.denied].sort()) &&
+    next.plan.manifest.incumbentWithdrawal.deniedSha256 === next.plan.manifest.tombstonesSha256 &&
+    next.plan.manifest.incumbentWithdrawal.targetsSha256 === migrationDigest([target]) &&
+    [next.successor, next.scopedWithdrawalRecovery].every(release =>
+      ![prior.successor.workerVersion, prior.servingRollback.release.workerVersion].includes(release.workerVersion) &&
+      ![prior.successor.generation, prior.servingRollback.release.generation].includes(release.generation)),
+  "Expired serving handoff requires the exact predecessor, one new withdrawal and all prior denials");
+}
+
 /** Sign only the exact owner-reviewed body. The caller must verify the
  * committed source, immutable assets and deployment before using the result. */
-export function scopedWithdrawalEnvelope(body, expectedSha256, key, now = Date.now()) {
+export function scopedWithdrawalEnvelope(body, expectedSha256, key, now = Date.now(), previous) {
   assert.ok(typeof body === "string" && Buffer.byteLength(body) <= 36_000 &&
     createHash("sha256").update(body).digest("hex") === expectedSha256, "Exact protected withdrawal intake required");
   const envelope = { body, signature: publicationSignature(body, key) };
@@ -61,7 +83,9 @@ export function scopedWithdrawalEnvelope(body, expectedSha256, key, now = Date.n
   const { active, successor, scopedWithdrawalRecovery: recovery } = candidate;
   const { plan } = candidate;
   const manifest = plan?.manifest;
-  assert.ok(candidate.withdrawal?.targets.length === 6 && !candidate.replacement && candidate.plan?.manifest?.incumbentWithdrawal &&
+  const handoff = candidate.retireExpiredServing !== undefined;
+  if (handoff) verifyExpiredServingHandoff(previous, candidate, now);
+  assert.ok((handoff || candidate.withdrawal?.targets.length === 6) && !candidate.replacement && candidate.plan?.manifest?.incumbentWithdrawal &&
     plan.generation === successor.generation && plan.manifestSha256 === successor.generation &&
     plan.expectedActive === active.generation && migrationDigest(manifest) === successor.generation &&
     manifest.epoch === successor.epoch && manifest.expiresAt === successor.expiresAt &&
@@ -72,7 +96,7 @@ export function scopedWithdrawalEnvelope(body, expectedSha256, key, now = Date.n
     recovery.generation !== active.generation &&
     ["assetSha256", "sitemapSha256", "projectionSha256", "sourceControlsSha256", "epoch", "routingVersion", "expiresAt"]
       .every(field => recovery[field] === successor[field]),
-  "Scoped withdrawal requires the reviewed six identities and independently staged denial-preserving recovery");
+  "Scoped withdrawal requires the reviewed identities and independently staged denial-preserving recovery");
   return { envelope, candidate, id, recovery };
 }
 

@@ -478,23 +478,24 @@ async function run(env, allowPreparation = true, readBudget, admissionSample) {
     const key = Buffer.from(env.CATALOGUE_PUBLISHER_SIGNING_KEY ?? '', 'base64');
     let sql;
     try {
-      const opened = scopedWithdrawalEnvelope(env.CATALOGUE_SCOPED_WITHDRAWAL_BODY, env.CATALOGUE_PUBLISHER_STAGED_RELEASE, key);
+      const current = await control.prepare("SELECT body,signature,candidate_sha256 FROM hosted_publication_candidate WHERE slot=1").bind().first();
+      const prior = current && openHostedPublication(current, key);
+      const opened = scopedWithdrawalEnvelope(env.CATALOGUE_SCOPED_WITHDRAWAL_BODY, env.CATALOGUE_PUBLISHER_STAGED_RELEASE, key, Date.now(), prior);
       const { candidate, recovery } = opened;
       const vercelToken = await readRoutingCredential(config, env);
       sql = await openPublicationSource(config, env);
       const ledger = createWithdrawalLedger(control);
-      const [fence, visibility, latest, current] = await Promise.all([
+      const [fence, visibility, latest] = await Promise.all([
         cloud.readLedger(), ledger.publicationState(), cloud.readLatestVersion(),
-        control.prepare("SELECT body,signature,candidate_sha256 FROM hosted_publication_candidate WHERE slot=1").bind().first(),
         verifyPublicationRouting(config, vercelToken, candidate.active),
         verifyPublicationDeployment(cloud, candidate), verifyPublicationSourceSettlement(control, candidate),
         verifyPublicationSource(candidate, sql, control), verifyScopedWithdrawalReceipt(catalogue, control, candidate),
         verifyStagedWorker(cloud, candidate.successor, config), verifyStagedWorker(cloud, recovery, config),
       ]);
-      const previous = current && openHostedPublication(current, key).candidate;
+      const previous = prior?.candidate;
       assert.ok(matchesPublicationPredecessor(fence, candidate) && visibility.pending === 0 &&
         visibility.epoch === candidate.successor.epoch && latest === recovery.workerVersion &&
-        (previous?.successor.generation === candidate.active.generation || current?.signature === opened.envelope.signature ||
+        (candidate.retireExpiredServing !== undefined || previous?.successor.generation === candidate.active.generation || current?.signature === opened.envelope.signature ||
           (previous && sameScopedWithdrawalWithNewRouting(previous, candidate))),
       "The current withdrawal fence, recovery upload or protected queue changed");
       assert.deepEqual([...visibility.denied].sort(), [...candidate.denied].sort());
