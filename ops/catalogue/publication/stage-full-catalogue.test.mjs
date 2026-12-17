@@ -4,7 +4,7 @@ import { DatabaseSync } from "node:sqlite";
 import { projectCurrentPublicGame } from "../database/public-catalogue-projection.mjs";
 import { migrationDigest } from "./reconcile-current-data.mjs";
 import { fullCatalogueStageSchema, installFullCatalogueStage, planFullCatalogueStage, readFullCatalogueStage, runFullCatalogueStaging,
-  restrictedStageWindow, stageRestrictedSource, stageFullCatalogueBatch, verifyFullCatalogueStageReceipt } from "./stage-full-catalogue.mjs";
+  restrictedStageWindow, stageRestrictedSource, stageFullCatalogueBatch, verifyRecoveredSource, verifyFullCatalogueStageReceipt } from "./stage-full-catalogue.mjs";
 
 function sealedFixture(count) {
   const games = Array.from({ length: count }, (_, index) => {
@@ -143,6 +143,7 @@ test("grouped recovery checks the exact prefix, retains old holds and refuses am
   const plan = planFullCatalogueStage(sealedFixture(150));
   const first = await runFullCatalogueStaging({ db, plan, hold: grant, limit: 2 });
   assert.equal(first.staged, 2);
+  await assert.rejects(verifyRecoveredSource(db, plan.receipt), /not certified/);
   const opts = { db, plan, deadline: 400000, clock: () => 1, remaining: () => 200000,
     approval: { stage: plan.receipt.stage, resumeAt: 2, until: 600000 }, hold: grant };
   await assert.rejects(stageRestrictedSource({ ...opts, approval: { ...opts.approval, resumeAt: 3 } }), /prefix changed/);
@@ -152,5 +153,9 @@ test("grouped recovery checks the exact prefix, retains old holds and refuses am
   await assert.rejects(stageRestrictedSource(opts), /prefix changed/);
   const next = { ...opts, approval: { ...opts.approval, resumeAt: 6 } };
   assert.equal((await stageRestrictedSource(next)).outcome, "verified-stage");
-  assert.equal(migrationDigest(await readFullCatalogueStage(db, plan.receipt)), plan.receipt.projectionSha256);
+  assert.equal(migrationDigest(await verifyRecoveredSource(db, plan.receipt)), plan.receipt.projectionSha256);
+  sqlite.exec("UPDATE full_catalogue_stage_game SET payload=json_set(payload,'$.game.title','drift') WHERE ordinal=0");
+  await assert.rejects(verifyRecoveredSource(db, plan.receipt), /bytes differ/);
+  sqlite.exec("UPDATE full_catalogue_stage_receipt SET receipt='{}'");
+  await assert.rejects(verifyRecoveredSource(db, plan.receipt), /receipt changed/);
 });

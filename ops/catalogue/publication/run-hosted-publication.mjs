@@ -1466,16 +1466,24 @@ async function readRenewalState(queued,cloud,control,config,env,catalogue,onVeri
           observed.latestIsQueuedSuccessor && observed.certificateMatches && !observed.expired,
         'Replacement requires the unchanged, unclaimed predecessor and frozen successor');
         const input=JSON.parse(request);
-        assert.deepEqual(Object.keys(input).sort(),['chartDay','plan','stage']);
+        const recovered = input.recovered === true;
+        if (recovered) assert.ok(!onVerifiedStage && env.CATALOGUE_PUBLISHER_MODE === 'verify-renewal-readiness',
+          'Recovered source verification is read-only');
+        assert.deepEqual(Object.keys(input).sort(),recovered ? ['chartDay','plan','recovered','stage'] : ['chartDay','plan','stage']);
         validateServingChartDay(input.chartDay,true);
         const {verifyFullCatalogueStageReceipt}=await import('./stage-full-catalogue.mjs');
         const {deriveRestrictedServingPlan}=await import('./prepare-serving-catalogue.mjs');
         const {manifest}=candidate.plan;
         const parent=await verifyFullCatalogueStageReceipt(catalogue,manifest,candidate.source);
         const projection=await readFullCatalogueStage(catalogue,parent);
-        const derived=deriveRestrictedServingPlan(parent,projection,manifest,candidate.denied,input.chartDay);
+        const derived=deriveRestrictedServingPlan(parent,projection,manifest,candidate.denied,input.chartDay,{ reviewed: recovered });
         assert.equal(derived.plan.servingPlanSha256,input.plan,'Replacement plan differs');
         assert.equal(derived.plan.stage,input.stage,'Replacement stage differs');
+        if (recovered) {
+          const { verifyRecoveredSource } = await import('./stage-full-catalogue.mjs');
+          await verifyRecoveredSource(catalogue,derived.restricted.stage.receipt);
+          assert.deepEqual(await observeRenewal(envelope,cloud,control,config),observed,'Publication changed during source readback');
+        }
         const end=await inspectFrozenStage(candidate,receipt,{
           controls:()=>readPublicationSourceControls(sql),
           reconcile:before=>verifyServingSourceReconciliation(control,candidate,before)
