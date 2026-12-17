@@ -201,3 +201,35 @@ for (const reconciled of [false, true]) test(
   sqlite.prepare("INSERT INTO source_mutation_barrier(command_id,intent_sha256) VALUES (?,?)").run("fixture", digest("7"));
   await assert.rejects(verifyServingCutoverReceipt(db, db, candidate), /Source mutations have advanced/);
 });
+
+test('a second withdrawal must preserve all earlier denies and account for every committed mutation', async t => {
+  const { verifyServingSourceReconciliation } = await import('./serving-catalogue-cutover.mjs');
+  const { sqlite, db } = fixture(t);
+  for (const file of ['withdrawal-ledger.sql','source-mutation-barrier.sql','source-mutation-visibility.sql'])
+    sqlite.exec(readFileSync(new URL('../database/' + file, import.meta.url),'utf8'));
+  const ids = Array.from({ length:8 }, (_,i) => '99111111-1111-4111-8111-11111111111'+i);
+  const commit = (n,hidden) => {
+    const commandId='12345678-1234-4234-8234-123456789ab'+n;
+    const intentSha256=migrationDigest(['intent',hidden]), receiptSha256=migrationDigest(['receipt',hidden]);
+    const sourceXid=String(50+n);
+    sqlite.prepare('INSERT INTO source_mutation_barrier(command_id,intent_sha256) VALUES (?,?)').run(commandId,intentSha256);
+    sqlite.prepare("UPDATE source_mutation_barrier SET outcome='committed',source_xid=?,receipt_sha256=?,deleted_games_json='[]',hidden_games_json=? WHERE command_id=?")
+      .run(sourceXid,receiptSha256,JSON.stringify(hidden),commandId);
+    return {commandId,intentSha256,receiptSha256,sourceXid,before:'50',sealedControlsSha256:'a'.repeat(64),gameIds:hidden};
+  };
+  const first = {...commit(1,ids.slice(0,6)),currentControlsSha256:'b'.repeat(64)};
+  const both = {...commit(2,[ids[6]]),gameIds:ids.slice(0,7),priorSettlement:first,
+    intermediateControlsSha256:first.currentControlsSha256,currentControlsSha256:'c'.repeat(64)};
+  const verify = (proof,denied=both.gameIds) => verifyServingSourceReconciliation(db,{
+    denied,plan:{manifest:{servingSourceWithdrawal:proof}},successor:sqlite.prepare('SELECT epoch FROM visibility_epoch').get()
+  },'50');
+  assert.equal(await verify(both),true);
+  assert.equal(await verify(first),false);
+  assert.equal(await verify(both,first.gameIds),false);
+  assert.equal(await verify({...both,intermediateControlsSha256:'d'.repeat(64)}),false);
+  assert.equal(await verify({...both,priorSettlement:{...first,sourceXid:both.sourceXid}}),false);
+  assert.equal(await verify({...both,priorSettlement:{...first,receiptSha256:'f'.repeat(64)}}),false);
+  assert.equal(await verify({...both,gameIds:ids.slice(1)}),false);
+  commit(3,[ids[7]]);
+  assert.equal(await verify(both),false);
+});
