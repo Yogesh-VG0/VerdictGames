@@ -319,7 +319,7 @@ export interface SteamAchievementItem {
   description: string | null;
   icon: string;
   iconGray: string;
-  globalUnlockPercent: number;
+  globalUnlockPercent: number | null;
 }
 
 export interface SteamAchievementsData {
@@ -352,7 +352,7 @@ export async function getGameAchievements(
   const data = await apiFetchOrThrow<SteamAchievementsData>(
     `/api/games/${encodeURIComponent(slug)}/achievements?limit=${limit}`, { credentials: "omit", signal: boundedClientSignal(signal) }
   );
-  checkedPanelItems(data.achievements, achievement => hasGameText(achievement.name) && Number.isFinite(achievement.globalUnlockPercent)
+  checkedPanelItems(data.achievements, achievement => hasGameText(achievement.name) && (achievement.globalUnlockPercent === null || (Number.isFinite(achievement.globalUnlockPercent) && achievement.globalUnlockPercent >= 0 && achievement.globalUnlockPercent <= 100))
     && (achievement.description === null || hasGameText(achievement.description)));
   return data;
 }
