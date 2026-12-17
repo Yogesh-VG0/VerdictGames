@@ -6,7 +6,7 @@ function positiveInteger(value, fallback) {
 }
 
 const DEFAULT_TIMEOUT_MS = positiveInteger(process.env.RAWG_TIMEOUT_MS, 30_000);
-const DEFAULT_ATTEMPTS = positiveInteger(process.env.RAWG_MAX_ATTEMPTS, 3);
+export const DEFAULT_ATTEMPTS = positiveInteger(process.env.RAWG_MAX_ATTEMPTS, 3);
 const MAX_CONCURRENCY = positiveInteger(process.env.RAWG_MAX_CONCURRENCY, 4);
 const CIRCUIT_FAILURE_LIMIT = positiveInteger(process.env.RAWG_CIRCUIT_FAILURES, 4);
 const CIRCUIT_COOLDOWN_MS = positiveInteger(process.env.RAWG_CIRCUIT_COOLDOWN_MS, 60_000);

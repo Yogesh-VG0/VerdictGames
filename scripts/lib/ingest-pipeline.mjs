@@ -15,7 +15,8 @@ import { steamListingIds, steamOffer } from "../../src/lib/external/steam-listin
 import { recordMaintenanceAttempt } from './maintenance-due.mjs';
 import { observedSteamPlayers } from './steam-player-batch.mjs';
 import { withVerifiedEditorialModes } from '../../src/lib/utils/editorial-eligibility.mjs';
-import { rawgFetchJson } from "./rawg-client.mjs";
+import { admitsFullRefresh, interleaveRefresh } from './enrichment-capacity.mjs';
+import { DEFAULT_ATTEMPTS, rawgFetchJson } from "./rawg-client.mjs";
 import { isInfrastructureDbError } from "./scheduler-logger.mjs";
 import { fetchSteamReviews } from "../../src/lib/external/steam-reviews-api.mjs";
 import { chooseEnrichedHeader } from './artwork-quality.mjs';
@@ -833,9 +834,9 @@ export async function reEnrichBatch(sql, { limit = 10 } = {}) {
     ), ranked AS (
       SELECT *, row_number() OVER (PARTITION BY needs_rawg ORDER BY due_at,id) AS n FROM due
     )
-    SELECT id,title,last_enriched_at FROM ranked
-    ORDER BY (needs_rawg AND n<=${Math.floor(slots/2)}) DESC, due_at,id LIMIT ${slots}`;
-  const all = [...priority.map(game => ({ ...game, dueDays: 1 })), ...rotating.map(game => ({ ...game, dueDays: 45 }))];
+    SELECT id,title,last_enriched_at FROM (SELECT id,title,last_enriched_at,due_at FROM ranked
+    ORDER BY (needs_rawg AND n<=${Math.floor(slots/2)}) DESC, due_at,id LIMIT ${slots}) picked ORDER BY due_at,id`;
+  const all = interleaveRefresh(priority, rotating);
   const log = [`Selected ${all.length} due games (${priority.length} priority, ${rotating.length} rotating)`];
 
   // Record only aggregate ages for rows already selected. Do not issue a
@@ -843,7 +844,12 @@ export async function reEnrichBatch(sql, { limit = 10 } = {}) {
   const coverage = { priority: priority.length, rotating: rotating.length,
     missing: 0, oldestHours: null, exceptions: 0, deferred: 0, locked: 0 };
   let ok = 0, fail = 0;
+  let budgetDeferred=0;
   for (const game of all) {
+    if (!admitsFullRefresh(DEFAULT_ATTEMPTS)) {
+      budgetDeferred=all.length-ok-fail-coverage.locked;
+      break;
+    }
     const observed = new Date(game.last_enriched_at ?? NaN).getTime();
     if (!Number.isFinite(observed) || observed > Date.now()) coverage.missing++;
     else coverage.oldestHours = Math.max(coverage.oldestHours ?? 0, Math.floor((Date.now() - observed) / 3600000));
@@ -882,5 +888,5 @@ export async function reEnrichBatch(sql, { limit = 10 } = {}) {
     await new Promise(r => setTimeout(r, 500)); // rate limit
   }
   coverage.exceptions = fail - coverage.deferred;
-  return { refreshed: ok, failed: fail, coverage, catalogue, total: all.length, fastPathCount: priority.length, staleCount: rotating.length, log };
+  return { refreshed: ok, failed: fail, coverage, catalogue, budgetDeferred, total: all.length-budgetDeferred, fastPathCount: priority.length, staleCount: rotating.length, log };
 }

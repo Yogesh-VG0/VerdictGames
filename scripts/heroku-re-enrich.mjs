@@ -94,9 +94,9 @@ try {
 
   await finishRun(sql, run.id, {
     rows_scanned: data.total,
-    outcome: rotation?.deferred ? 'deferred' : null,
+    outcome: rotation?.deferred || data.budgetDeferred ? 'deferred' : null,
     rows_updated: data.refreshed,
-    metadata: { rotation, elapsed, failed: data.failed, limit: LIMIT, selectedMetadataCoverage: data.coverage, catalogueBeforeRefresh: data.catalogue },
+    metadata: { rotation, budgetDeferred:data.budgetDeferred, elapsed, failed: data.failed, limit: LIMIT, selectedMetadataCoverage: data.coverage, catalogueBeforeRefresh: data.catalogue },
   });
 } catch (err) {
   console.error(`❌ Re-enrichment failed:`, err.message);
