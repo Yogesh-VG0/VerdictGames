@@ -3,7 +3,7 @@ import { catalogueRows, insertRankIndex, placeholders, schema, statements } from
 import { createSearchSource, searchSourceInsert, searchSourceSchema } from "../database/search-source-index.mjs";
 import { migrationDigest } from "./reconcile-current-data.mjs";
 import { publicationWriteHoldReadLimit, publicationWriteSettlementReadLimit } from "./publication-write-budget.mjs";
-import { planFullCatalogueStage } from "./stage-full-catalogue.mjs";
+import { planFullCatalogueStage, restrictFrozenStage } from "./stage-full-catalogue.mjs";
 
 const tables = ["game", "facet", "game_search", "search_source", "search_text"];
 const maxBatchRows = 32;
@@ -96,6 +96,23 @@ export function prepareServingCatalogue(stage, expectedStage, discoveryEvidence,
   assert.equal(stage.receipt.stage, expectedStage, "Serving preparation requires the independently verified stage ID");
   if (chartDay !== undefined) validateServingChartDay(chartDay, discoveryEvidence instanceof Map);
   const { projection, d1Receipt } = openServingCatalogueStage(stage);
+  return assembleServingRows(projection, d1Receipt, expectedStage, discoveryEvidence, chartDay, prior);
+}
+
+// Reproduce a legacy plan ONLY as a digest-pinned key source. Its rows never
+// become eligible for publication by this operation.
+export function deriveRestrictedServingPlan(receipt, projection, manifest, denied, day) {
+  const restricted = restrictFrozenStage(receipt, projection, manifest.fullCatalogueStage, denied);
+  const base = assembleServingRows(projection, { before: receipt.before, projectionDigest: receipt.projectionSha256,
+    visibleIdentitySha256: receipt.visibleIdentitySha256 }, receipt.stage);
+  assert.equal(base.servingPlanSha256, manifest.servingPlanSha256, "Legacy physical keys cannot be reproduced");
+  const plan = prepareServingCatalogue(restricted.stage, restricted.stage.receipt.stage, new Map(), day,
+    { plan: base, expectedDigest: manifest.servingPlanSha256 });
+  const identical = plan.batchesSha256.filter((hash, i) => hash === base.batchesSha256[i]).length;
+  return { restricted, plan, identical };
+}
+
+function assembleServingRows(projection, d1Receipt, expectedStage, discoveryEvidence, chartDay, prior) {
   const observations = new Map(projection.games.map(row => [row.id, []]));
   for (const { game_id, recorded_at, player_count } of projection.players) {
     observations.get(game_id).push([recorded_at, player_count]);

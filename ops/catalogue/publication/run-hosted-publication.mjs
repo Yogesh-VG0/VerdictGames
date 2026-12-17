@@ -143,7 +143,7 @@ async function run(env, allowPreparation = true, readBudget, admissionSample) {
       throw new D1ReadBudgetError('Fresh account read capacity is unavailable');
     });
     if (sample.rowsRead >= accountReadStop) throw new D1ReadBudgetError();
-    let limit = mode === 'verify-renewal-readiness' ? 12_000 : mode === 'apply' ? 500_000 : mode === 'stage-serving-catalogue' ? 325_000 : 150_000;
+    let limit = mode === 'verify-renewal-readiness' ? (env.CATALOGUE_PUBLISHER_STAGED_RELEASE ? 32_000 : 12_000) : mode === 'apply' ? 500_000 : mode === 'stage-serving-catalogue' ? 325_000 : 150_000;
     // One indexed row classifies the protected transition before leasing the
     // larger budget. The regular publisher still authenticates the full body.
     if (mode === 'apply') {
@@ -1436,7 +1436,33 @@ async function readRenewalState(queued,cloud,control,config,env,catalogue){
           controls:()=>readPublicationSourceControls(sql),
           reconcile:before=>verifyServingSourceReconciliation(control,candidate,before)
         });
-        return {...await observeRenewal(envelope,cloud,control,config),inspection};
+        const observed=await observeRenewal(envelope,cloud,control,config);
+        const request=env.CATALOGUE_PUBLISHER_STAGED_RELEASE;
+        if (!request) return {...observed,inspection};
+        assert.ok(request.length <= 300 && Object.values(inspection).every(value=>value===true) &&
+          observed.queueExpired && observed.journal==='unclaimed' && observed.deployed==='predecessor' &&
+          observed.pinnedBindingsVerified && observed.rollbackBindingsVerified && !observed.pendingVisibility &&
+          observed.latestIsQueuedSuccessor && observed.certificateMatches && !observed.expired,
+        'Replacement requires the unchanged, unclaimed predecessor and frozen successor');
+        const input=JSON.parse(request);
+        assert.deepEqual(Object.keys(input).sort(),['chartDay','plan','stage']);
+        validateServingChartDay(input.chartDay,true);
+        const {verifyFullCatalogueStageReceipt}=await import('./stage-full-catalogue.mjs');
+        const {deriveRestrictedServingPlan}=await import('./prepare-serving-catalogue.mjs');
+        const {manifest}=candidate.plan;
+        const parent=await verifyFullCatalogueStageReceipt(catalogue,manifest,candidate.source);
+        const projection=await readFullCatalogueStage(catalogue,parent);
+        const derived=deriveRestrictedServingPlan(parent,projection,manifest,candidate.denied,input.chartDay);
+        assert.equal(derived.plan.servingPlanSha256,input.plan,'Replacement plan differs');
+        assert.equal(derived.plan.stage,input.stage,'Replacement stage differs');
+        const end=await inspectFrozenStage(candidate,receipt,{
+          controls:()=>readPublicationSourceControls(sql),
+          reconcile:before=>verifyServingSourceReconciliation(control,candidate,before)
+        });
+        assert.deepEqual(end,inspection,'Source changed during replacement verification');
+        return {...observed,inspection,replacement:{...input,counts:derived.plan.counts,
+          identical:derived.identical,batches:derived.plan.batches.length,
+          excluded:derived.restricted.lineage.excluded.length}};
       }finally{await sql.end({timeout:1})}
     }
     return observeRenewal(envelope, cloud, control, config);

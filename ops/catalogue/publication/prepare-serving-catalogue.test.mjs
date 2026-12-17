@@ -3,7 +3,7 @@ import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
 import { projectCurrentPublicGame } from "../database/public-catalogue-projection.mjs";
 import { migrationDigest } from "./reconcile-current-data.mjs";
-import { validateServingChartDay, servingVerificationReadLimit, installServingCatalogueStage, prepareServingCatalogue, readServingCatalogueCompletion, runServingCatalogueStaging, sealServingCatalogueCompletion, servingCatalogueSwap,
+import { deriveRestrictedServingPlan, validateServingChartDay, servingVerificationReadLimit, installServingCatalogueStage, prepareServingCatalogue, readServingCatalogueCompletion, runServingCatalogueStaging, sealServingCatalogueCompletion, servingCatalogueSwap,
   stageServingCatalogueBatch, verifyServingCatalogueStage } from "./prepare-serving-catalogue.mjs";
 import { planFullCatalogueStage, restrictFrozenStage } from "./stage-full-catalogue.mjs";
 
@@ -213,4 +213,19 @@ test("restriction keeps the original source cutoff, preserves evidence and refus
   assert.throws(() => restrict([games[1].id, games[1].id]), /withdrawal inventory/);
   players[0].player_count++;
   assert.throws(() => restrict([]), /pinned frozen/);
+});
+
+test("replacement rehearsal reproduces a pinned legacy plan and discards denied rows before charting", () => {
+  const { stage, games, players } = fixture(251, true);
+  const manifest = { fullCatalogueStage: stage.receipt.stage,
+    servingPlanSha256: prepareServingCatalogue(stage, stage.receipt.stage).servingPlanSha256 };
+  const derive = () => deriveRestrictedServingPlan(stage.receipt, { schemaVersion: 1, before: "124",
+    games, players, mobile: [] }, manifest, [games[1].id], "2020-01-02");
+  const { plan, restricted } = derive();
+  assert.equal(plan.counts.game, 250);
+  assert.equal(plan.replaces, manifest.servingPlanSha256);
+  assert.equal(plan.stage, restricted.stage.receipt.stage);
+  assert.ok(!JSON.stringify(plan).includes(games[1].id));
+  manifest.servingPlanSha256 = "c".repeat(64);
+  assert.throws(derive, /cannot be reproduced/);
 });
