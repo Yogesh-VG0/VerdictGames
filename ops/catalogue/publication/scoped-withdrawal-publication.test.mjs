@@ -1,3 +1,4 @@
+import { cloudflareRouteIdentity } from "./cloudflare-routing.mjs";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
@@ -50,9 +51,9 @@ test("protected intake binds the exact six withdrawals and identical fallback as
     plan: { manifest, manifestSha256: expectedGeneration, generation: expectedGeneration, expectedActive: active.generation },
     withdrawal: { commandId: uuid(10), receiptSha256: hex("4"), targets } };
   const key = Buffer.alloc(32, 5);
-  const open = (candidate, when = now, prior) => {
+  const open = (candidate, when = now, prior, config) => {
     const text = JSON.stringify(candidate);
-    return scopedWithdrawalEnvelope(text, createHash("sha256").update(text).digest("hex"), key, when, prior);
+    return scopedWithdrawalEnvelope(text, createHash("sha256").update(text).digest("hex"), key, when, prior, config);
   };
   assert.deepEqual(open(body).recovery, recovery);
   const retired = { active, kind: "generation", until: 2000, denied: body.denied,
@@ -79,6 +80,24 @@ test("protected intake binds the exact six withdrawals and identical fallback as
     const candidate = { ...retired, ...patch };
     const id = migrationDigest(candidate);
     assert.throws(() => open({ ...next, retireExpiredServing: id }, now, { id, candidate }), /handoff/);
+  }
+  const workers = Object.fromEntries(["GATEWAY","ORIGIN","SHELL","OWNER","SEARCH","EXPLORE"].map((role,i) =>
+    [role, { name: "verdictgames-" + role.toLowerCase(), version: uuid(40+i), etag: hex(String(i)) }]));
+  const config = { accountId: "a".repeat(32), cloudflareRouting: {
+    zoneId: "b".repeat(32), pin: hex("a"), signedOrigin: active.generation, runtimePin: hex("f"), workers } };
+  const to = cloudflareRouteIdentity(config);
+  const migrated = { ...updated, withdrawalRoutingHandoff: { from: active.routingVersion, to } };
+  const migratedId = migrationDigest(migrated);
+  const handoff = { ...next, active: { ...active, routingVersion: to },
+    successor: { ...next.successor, routingVersion: to, generation: migratedId },
+    scopedWithdrawalRecovery: { ...recovery, routingVersion: to },
+    plan: { ...next.plan, manifest: migrated, generation: migratedId, manifestSha256: migratedId } };
+  assert.deepEqual(open(handoff, now, prior, config).candidate, handoff);
+  assert.throws(() => open(handoff, now, prior), /routing handoff/);
+  assert.throws(() => open({ ...handoff, active: { ...handoff.active, workerVersion: uuid(90) } }, now, prior, config), /handoff/);
+  for (const drift of [{ signedOrigin: hex("2") }, { runtimePin: hex("5") }, { pin: hex("4") }]) {
+    assert.throws(() => open(handoff, now, prior, { ...config, cloudflareRouting: {
+      ...config.cloudflareRouting, ...drift } }), /routing handoff/);
   }
   const routingVersion = "dpl_replacement";
   const rebound = { ...body, from: 3900, source: { ...body.source, sealedAt: 3900 },
