@@ -102,3 +102,24 @@ test('an explicitly elastic lease uses only unheld administrative reads and sett
   assert.deepEqual(sql.prepare('SELECT held_rows FROM publication_write_hold ORDER BY held_rows').all().map(row => row.held_rows),
     [644, 1_510_002]);
 });
+
+test('only metered staging reads use the longer timeout and uncertain operations are never replayed', async t => {
+  const {open,sql}=fixture(t);
+  const original=AbortSignal.timeout;
+  const durations=[];
+  t.mock.method(AbortSignal,'timeout',ms=>{durations.push(ms);return original.call(AbortSignal,ms);});
+  for(const [stagingReads,query,ms] of [[true,'SELECT ordinal FROM fixture',25000],
+    [false,'SELECT ordinal FROM fixture',8000],[true,'UPDATE fixture SET a=1',8000]]){
+    const budget=await open(100);
+    let attempts=0;
+    const db=createPublicationD1({accountId:'a'.repeat(32),databaseId:'11111111-1111-4111-8111-111111111111',
+      readToken:'test',writeToken:'test',readBudget:budget,stagingReads,
+      send:async()=>{attempts++;throw new DOMException('timeout','TimeoutError');}});
+    await assert.rejects(db.prepare(query,68).bind().all(),{name:'TimeoutError'});
+    assert.equal(attempts,1);
+    assert.equal(durations.at(-1),ms);
+    assert.equal(budget.usage().uncertain,true);
+    await budget.close();
+  }
+  assert.equal(sql.prepare('SELECT COUNT(*) AS n FROM publication_write_hold WHERE held_rows>=100').get().n,3);
+});

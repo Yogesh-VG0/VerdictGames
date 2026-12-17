@@ -123,3 +123,16 @@ export async function resumeInactiveTransition({db,transition,expected,deadline,
  }
  return result('awaits-independent-verification');
 }
+
+// Negative admission only. A matching private receipt suppresses redundant
+// scans, but cannot certify a plan, approve a swap or emit an activation ID.
+export async function skipCompletedPrivateScan(db, stage) {
+  assert.match(stage,/^[a-f0-9]{64}$/);
+  const row=await db.prepare(`SELECT v.digest,v.receipt FROM next_catalogue_plan p
+    JOIN next_catalogue_verified v ON v.digest=p.digest
+    WHERE p.slot=1 AND v.stage=?`,8).bind(stage).first();
+  if (!row) return false;
+  assert.match(row.digest,/^[a-f0-9]{64}$/);
+  assert.equal(JSON.parse(row.receipt).servingPlanSha256,row.digest);
+  return true;
+}
