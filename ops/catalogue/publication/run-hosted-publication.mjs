@@ -1,3 +1,4 @@
+import { buildGatewayApproval, switchWithdrawalGateway } from './cloudflare-gateway-switch.mjs';
 import { withdrawalRoute } from "./cloudflare-transition.mjs";
 import { cloudflareRouteIdentity, verifyHeldWithdrawalIngress } from "./cloudflare-routing.mjs";
 import assert from "node:assert/strict";
@@ -870,6 +871,28 @@ async function run(env, allowPreparation = true, readBudget, admissionSample) {
         'Cloudflare routing rebind requires the accepted successor');
     }
     const handoff = transitionRouting && !rebound;
+    // Consume only a separately pinned owner dispatch. Never arm a switch
+    // through renewal, a routine schedule or a read-only verification.
+    let gateway;
+    if (handoff && mode === 'apply' && env.CATALOGUE_GATEWAY_ONCE) {
+      assert.ok(!hostedSchedule && env.GITHUB_ACTOR_ID === '175027490' &&
+        env.GITHUB_EVENT_NAME === 'workflow_dispatch' && env.GITHUB_RUN_ATTEMPT === '1' &&
+        env.GITHUB_REF === 'refs/heads/main' && env.CATALOGUE_GATEWAY_ONCE.length < 512,
+      'Gateway activation requires the protected owner dispatch');
+      const { priorDeploymentId, from, until, pin } = JSON.parse(env.CATALOGUE_GATEWAY_ONCE);
+      const routePin = env.CATALOGUE_WITHDRAWAL_ROUTING_SHA256;
+      const approval = buildGatewayApproval(opened, config, routePin, priorDeploymentId, from, until);
+      assert.ok(migrationDigest(approval) === pin && from <= Date.now() && Date.now() < until,
+        'Gateway approval differs from the signed deployment or window');
+      gateway = () => switchWithdrawalGateway({ opened, config, routePin, approval, approvalPin: pin,
+        control, hold, cloud, readToken, writeToken: env.CATALOGUE_PUBLISHER_WORKER_WRITE_TOKEN?.trim() });
+    }
+    async function activateGateway(release) {
+      if (gateway && release === successor) {
+        await gateway();
+        gateway = undefined;
+      }
+    }
     const routing = (release, held=false) => handoff
       ? publicationRoute(config,opened,env,release,vercelToken,held)
       : verifyPublicationRouting(config,vercelToken,release);
@@ -1145,6 +1168,7 @@ async function run(env, allowPreparation = true, readBudget, admissionSample) {
         return (await routing(release)).routingVersion;
       },
       async verifyLiveSuccessor(release) {
+        await activateGateway(release);
         // The exact signed Worker and certificate are already active under a
         // durable claim. Verify the currently served route deployment in full
         // before acknowledging it. The signature and promotion pin stay intact.
@@ -1155,6 +1179,7 @@ async function run(env, allowPreparation = true, readBudget, admissionSample) {
         return routingVersion;
       },
       async verifyProduction(release, { publishProvider = true } = {}) {
+        await activateGateway(release);
         const matches = state => state.epoch === release.epoch && state.generation === release.generation &&
           state.manifestSha256 === release.generation && state.pending === 0;
         async function read() {
