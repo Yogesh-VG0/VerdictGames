@@ -301,7 +301,7 @@ interface GlobalAchievementResponse {
   achievementpercentages: {
     achievements: {
       name: string;
-      percent: number;
+      percent: number | string;
     }[];
   };
 }
@@ -403,8 +403,12 @@ export async function getSteamGlobalAchievements(
     const data: GlobalAchievementResponse = await res.json();
     const map = new Map<string, number>();
     for (const a of data?.achievementpercentages?.achievements ?? []) {
-      if (Number.isFinite(a.percent) && a.percent >= 0 && a.percent <= 100) {
-        map.set(a.name, Math.round(a.percent * 10) / 10);
+      // Steam returns decimal strings as well as numbers. Reject blank,
+      // malformed and out-of-range data without conflating it with zero.
+      const value = typeof a.percent === "string" && /^\d+(?:\.\d+)?$/.test(a.percent)
+        ? Number(a.percent) : a.percent;
+      if (typeof value === "number" && Number.isFinite(value) && value >= 0 && value <= 100) {
+        map.set(a.name, Math.round(value * 10) / 10);
       }
     }
     return map;

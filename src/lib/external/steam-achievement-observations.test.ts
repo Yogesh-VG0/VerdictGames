@@ -17,7 +17,7 @@ it("keeps genuine zero separate from absent and malformed Steam observations", a
       return Response.json({game:{availableGameStats:{achievements}}});
     }
     return Response.json({achievementpercentages:{achievements:[
-      {name:"zero",percent:0}, {name:"invalid",percent:101}, {name:"known",percent:17.5},
+      {name:"missing",percent:""}, {name:"zero",percent:0}, {name:"invalid",percent:101}, {name:"known",percent:"17.5"},
     ]}});
   }));
   const {getSteamAchievements}=await import("./steam");
