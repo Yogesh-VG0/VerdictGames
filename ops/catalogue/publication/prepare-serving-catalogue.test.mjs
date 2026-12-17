@@ -5,7 +5,7 @@ import { projectCurrentPublicGame } from "../database/public-catalogue-projectio
 import { migrationDigest } from "./reconcile-current-data.mjs";
 import { validateServingChartDay, servingVerificationReadLimit, installServingCatalogueStage, prepareServingCatalogue, readServingCatalogueCompletion, runServingCatalogueStaging, sealServingCatalogueCompletion, servingCatalogueSwap,
   stageServingCatalogueBatch, verifyServingCatalogueStage } from "./prepare-serving-catalogue.mjs";
-import { planFullCatalogueStage } from "./stage-full-catalogue.mjs";
+import { planFullCatalogueStage, restrictFrozenStage } from "./stage-full-catalogue.mjs";
 
 function fixture(count, ranked = false) {
   const games = Array.from({ length: count }, (_, index) => {
@@ -196,4 +196,21 @@ test("replacement keeps compatible checkpoints and removes ineligible identities
     { plan, expectedDigest: "a".repeat(64) }), /base plan changed/);
   plan.batches[0][0][1][6]++;
   assert.throws(replace, /checkpoint changed/);
+});
+
+test("restriction keeps the original source cutoff, preserves evidence and refuses drift", () => {
+  const { stage, games, players } = fixture(6);
+  const projection = { schemaVersion: 1, before: "124", games, players, mobile: [] };
+  const restrict = denied => restrictFrozenStage(stage.receipt, projection, stage.receipt.stage, denied);
+  const { stage: next, projection: output, lineage } = restrict([games[1].id]);
+  assert.notEqual(next.receipt.stage, stage.receipt.stage);
+  assert.equal(next.receipt.sourceControlsSha256, stage.receipt.sourceControlsSha256);
+  assert.equal(next.receipt.before, stage.receipt.before);
+  assert.deepEqual(output.games, games.filter((_, i) => i !== 1));
+  assert.deepEqual(output.players, []);
+  assert.deepEqual(lineage.excluded, [games[1].id]);
+  assert.deepEqual(restrict([]).projection, projection);
+  assert.throws(() => restrict([games[1].id, games[1].id]), /withdrawal inventory/);
+  players[0].player_count++;
+  assert.throws(() => restrict([]), /pinned frozen/);
 });
