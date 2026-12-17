@@ -1,3 +1,4 @@
+import { softwareIdentity } from "./software-withdrawal.mjs";
 import { migrationDigest } from "../publication/reconcile-current-data.mjs";
 
 const uuid = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
@@ -153,13 +154,7 @@ export async function verifySourceMutationPrefix(primary, before, epoch) {
 
 function gameMutationIntent({ id, rows, action }) {
   if (action === "withdraw-software") {
-    const row = Array.isArray(rows) && rows.length === 1 && rows[0];
-    if (!row || Object.keys(row).sort().join() !== "appId,expectedSlug,gameId" ||
-        typeof row.gameId !== "string" || !uuid.test(row.gameId) ||
-        typeof row.expectedSlug !== "string" || !/^[a-z0-9-]{1,100}$/.test(row.expectedSlug) ||
-        !Number.isSafeInteger(row.appId) || row.appId < 1 || row.appId > 4294967295) {
-      throw new TypeError("Invalid reviewed software identity");
-    }
+    const row = softwareIdentity(rows);
     const changes = [{ gameId: row.gameId, expectedSlug: row.expectedSlug, appId: row.appId }];
     return { changes, command: { id, targets: { games: [row.gameId] }, payloadSha256: migrationDigest({ action, changes }) } };
   }

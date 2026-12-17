@@ -1,3 +1,4 @@
+import { softwareIdentity, validSoftwareCommand } from "./software-withdrawal.mjs";
 import { acceptsProof } from "../edge/catalogue-proof.mjs";
 import { UUID, boundedJson, privateHeaders } from "./private-library-worker.mjs";
 
@@ -26,23 +27,35 @@ export function restrictSourceMutationControls(games, coordinator, store, steamA
     return false;
   }
 
+  function checkApproval(command, context, frozen) {
+    const a = softwareApproval;
+    const from = Date.parse(a?.from), until = Date.parse(a?.until), now = clock();
+    const row = softwareIdentity(command.rows);
+    if (!frozen || !a || a.kind !== 'reviewed-software-v1' ||
+        !UUID.test(a.id ?? '') || command.id !== a.id || !UUID.test(a.actorId ?? '') ||
+        context?.actorId !== a.actorId || a.gameId !== row.gameId || a.slug !== row.expectedSlug ||
+        a.appId !== row.appId || !(from <= now && now < until && until - from <= 3600000)) {
+      throw new Error('Missing exact software withdrawal approval');
+    }
+  }
+
+  async function checkSource(command, context) {
+    if (!await store.verifyScopedWithdrawalTargets(command.rows)) {
+      throw new Error('Withdrawal target identities did not verify');
+    }
+    if (command.action === 'withdraw-software' &&
+        !await store.reviewedSoftwareReady(command.id, context.actorId, command.rows[0])) {
+      throw new Error('Reviewed software target or source controls changed');
+    }
+  }
+
   return {
     games: {
       reconcileOtherPending: games.reconcileOtherPending,
       async mutate(command, context, existingOnly) {
         const frozen = await store.hasScopedPublicationUpdateFreeze();
         const software = command.action === 'withdraw-software';
-        if (software) {
-          const a = softwareApproval;
-          const from = Date.parse(a?.from), until = Date.parse(a?.until), now = clock();
-          const row = command.rows?.[0];
-          if (!frozen || !row || command.rows.length !== 1 || !a || a.kind !== 'reviewed-software-v1' ||
-              !UUID.test(a.id ?? '') || command.id !== a.id || !UUID.test(a.actorId ?? '') ||
-              context?.actorId !== a.actorId || a.gameId !== row.gameId || a.slug !== row.expectedSlug ||
-              a.appId !== row.appId || !(from <= now && now < until && until - from <= 3600000)) {
-            throw new Error('Missing exact software withdrawal approval');
-          }
-        }
+        if (software) checkApproval(command, context, frozen);
         // A lost reply after PostgreSQL commit makes the target ineligible
         // for another write. Settle only an exact existing receipt first.
         if (software) {
@@ -52,12 +65,8 @@ export function restrictSourceMutationControls(games, coordinator, store, steamA
         const withdrawal = software || (command.action === 'update' && command.rows.some(row => row?.isAdult === true));
         if (frozen && !withdrawal) throw new Error('The source freeze admits only scoped withdrawals');
         const scoped = withdrawal && await withdrawalStrategy(frozen);
-        if (scoped && !await store.verifyScopedWithdrawalTargets(command.rows)) {
-          throw new Error('Withdrawal target identities did not verify');
-        }
-        if (software && !await store.reviewedSoftwareReady(command.id, context.actorId, command.rows[0])) {
-          throw new Error('Reviewed software target or source controls changed');
-        }
+        if (scoped) await checkSource(command, context);
+        if (software) checkApproval(command, context, frozen);
         return games.mutate(command, context, existingOnly, scoped);
       },
     },
@@ -72,9 +81,15 @@ export function restrictSourceMutationControls(games, coordinator, store, steamA
         return coordinator.reserveAutomation(command, context);
       },
     },
-    async verifyWithdrawalReadiness() {
-      await withdrawalStrategy(await store.hasScopedPublicationUpdateFreeze());
-      return coordinator.verifyWithdrawalReadiness();
+    async verifyWithdrawalReadiness(command) {
+      const frozen = await store.hasScopedPublicationUpdateFreeze();
+      if (command) checkApproval(command, command, frozen);
+      await withdrawalStrategy(frozen);
+      if (command) await checkSource(command, command);
+      const result = await coordinator.verifyWithdrawalReadiness();
+      if (!command) return result;
+      checkApproval(command, command, frozen);
+      return { ...result, softwareCommandId: command.id };
     },
   };
 }
@@ -100,11 +115,12 @@ export function createSourceMutationWorker({ games, verifyAdmin, automation, ver
     try { body = await boundedJson(request, readiness ? 1024 : automated ? 8_192 : 65_536); }
     catch (error) { return reply(error instanceof RangeError ? 413 : 400, { success: false }); }
     if (readiness) {
-      if (!body || !UUID.test(body.actorId ?? '') || Object.keys(body).some(key => key !== 'actorId')) return reply(400, { success: false });
+      const software = validSoftwareCommand(body);
+      if (!software && (!body || !UUID.test(body.actorId ?? '') || Object.keys(body).some(key => key !== 'actorId'))) return reply(400, { success: false });
       try {
         const actorId = body.actorId.toLowerCase();
         if (await verifyAdmin(actorId) !== actorId) return reply(403, { success: false });
-        return reply(200, { success: true, ...await verifyWithdrawalReadiness() });
+        return reply(200, { success: true, ...await verifyWithdrawalReadiness(software ? body : undefined) });
       } catch { return reply(503, { success: false }); }
     }
     if (automated) {
@@ -129,6 +145,7 @@ export function createSourceMutationWorker({ games, verifyAdmin, automation, ver
         return reply(503, { success: false });
       }
     }
+    if (body?.action === 'withdraw-software' && !validSoftwareCommand(body)) return reply(400, { success: false });
     if (!UUID.test(body?.id ?? "") || !UUID.test(body?.actorId ?? "") ||
         !["delete", "update", "patch", "withdraw-store", "withdraw-software"].includes(body?.action) ||
         (body.existingOnly !== undefined && (body.action !== "patch" || typeof body.existingOnly !== "boolean")) ||
@@ -136,7 +153,8 @@ export function createSourceMutationWorker({ games, verifyAdmin, automation, ver
     try {
       const actorId = await verifyAdmin(body.actorId.toLowerCase());
       if (actorId !== body.actorId.toLowerCase()) return reply(403, { success: false });
-      if (!body.existingOnly) await games.reconcileOtherPending(body.id.toLowerCase());
+      // A reviewed software command may only settle its own exact receipt.
+      if (!body.existingOnly && body.action !== 'withdraw-software') await games.reconcileOtherPending(body.id.toLowerCase());
       const receipt = await games.mutate({ id: body.id.toLowerCase(), action: body.action, rows: body.rows },
         { actorId }, body.existingOnly === true);
       if (!receipt) return reply(404, { success: false });

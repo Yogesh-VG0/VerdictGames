@@ -47,7 +47,16 @@ function fixture(){
       bindings.push({type:'plain_text',name:'PUBLIC_CATALOGUE_GENERATION',text:state.signed});
       bindings.push({type:'service',name:'SIGNED_CATALOGUE',service:state.destination??'verdictgames-offline-scoped-preview',environment:'production'});
     }
-    return reply({id:w.version,resources:{script:{etag:state.etag??w.etag},bindings}});
+    if(state.runtime){
+      if(role!=='ORIGIN')bindings.push({type:'plain_text',name:'PUBLIC_CATALOGUE_GENERATION',text:state.signed});
+      if(['SEARCH','EXPLORE','SHELL'].includes(role))
+        bindings.push({type:'plain_text',name:'READ_ADMISSION_GENERATION',text:state.signed});
+      if(role==='GATEWAY')bindings.push({type:'plain_text',name:'APP_RUNTIME_PIN',text:state.runtime},
+        {type:'assets',name:'APP_RUNTIME_BYTES'});
+      state.change?.(role,bindings);
+    }
+    return reply({id:w.version,resources:{script:{etag:state.etag??w.etag},bindings,
+      script_runtime:{assets:{raw_run_worker_first:true,serve_directly:false}}}});
   };
   return {config,state,send};
 }
@@ -116,4 +125,41 @@ test('pins the generation and exact protected destination for a signed service h
   delete state.destination;
   config.cloudflareRouting.runtimePin='c'.repeat(64);
   await assert.rejects(verifyPublicationRouting(config,token,{routingVersion:cloudflareRouteIdentity(config)},send));
+});
+
+test('a private runtime rehearsal rejects mixed catalogue and admission generations before cutover',async()=>{
+  const {config,send,state}=fixture();
+  state.domains=[];
+  state.info.total_count=0;
+  config.cloudflareRouting.signedOrigin=state.signed='d'.repeat(64);
+  config.cloudflareRouting.runtimePin=state.runtime='e'.repeat(64);
+  assert.deepEqual(await verifyPrivateBindings(config,token,send),{privateOnly:true,services:6});
+  for(const target of Object.keys(config.cloudflareRouting.workers)){
+    state.change=(role,bindings)=>{
+      if(role===target)bindings.find(b=>b.name==='PUBLIC_CATALOGUE_GENERATION').text='a'.repeat(64);
+    };
+    await assert.rejects(verifyPrivateBindings(config,token,send),/drift/);
+    state.change=(role,bindings)=>{
+      if(role===target)bindings.push({type:'plain_text',name:'READ_ADMISSION_GENERATION',text:'f'.repeat(64)});
+    };
+    await assert.rejects(verifyPrivateBindings(config,token,send),/drift/);
+  }
+  state.change=(role,bindings)=>{
+    if(role==='EXPLORE')bindings.splice(bindings.findIndex(b=>b.name==='READ_ADMISSION_GENERATION'),1);
+  };
+  await assert.rejects(verifyPrivateBindings(config,token,send),/drift/);
+});
+
+test('public acceptance also rejects a stale admission pack behind a matching release pin',async()=>{
+  const {config,send,state}=fixture();
+  config.cloudflareRouting.signedOrigin=state.signed='d'.repeat(64);
+  config.cloudflareRouting.runtimePin=state.runtime='e'.repeat(64);
+  const release={generation:state.signed,routingVersion:cloudflareRouteIdentity(config)};
+  await verifyPublicationRouting(config,token,release,send);
+  for(const target of ['SHELL','SEARCH','EXPLORE']){
+    state.change=(role,bindings)=>{
+      if(role===target)bindings.find(b=>b.name==='READ_ADMISSION_GENERATION').text='a'.repeat(64);
+    };
+    await assert.rejects(verifyPublicationRouting(config,token,release,send),/drift/);
+  }
 });
