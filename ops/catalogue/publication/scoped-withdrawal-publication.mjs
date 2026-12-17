@@ -1,3 +1,4 @@
+import { cloudflareRouteIdentity } from "./cloudflare-routing.mjs";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
@@ -54,14 +55,27 @@ export async function verifyScopedWithdrawalReceipt(catalogue, control, candidat
 // The existing owner-only intake remains locked to six targets. A one-target
 // extension must explicitly name the expired queue entry in its signed body.
 // Both arguments come from openHostedPublication, including the prior signature.
-export function verifyExpiredServingHandoff(previous, next, now) {
+export function verifyExpiredServingHandoff(previous, next, now, config) {
   const prior = previous?.candidate;
   const target = next.withdrawal?.targets?.[0];
+  let incumbent = prior?.active;
+  // The queue retains the retired Vercel pin. Only an explicit migration in
+  // the signed manifest may rebind it. The owner intake also verifies live
+  // routes and all six deployed versions before the queue CAS.
+  const migration = next.plan?.manifest?.withdrawalRoutingHandoff;
+  if (migration !== undefined) {
+    assert.ok(/^dpl_[A-Za-z0-9]{6,}$/.test(incumbent?.routingVersion ?? "") &&
+      config?.cloudflareRouting?.signedOrigin === incumbent.generation &&
+      /^[a-f0-9]{64}$/.test(config.cloudflareRouting.runtimePin ?? "") &&
+      isDeepStrictEqual(migration, { from: incumbent.routingVersion, to: cloudflareRouteIdentity(config) }),
+    "Withdrawal routing handoff requires the retired deployment and protected Cloudflare bindings");
+    incumbent = { ...incumbent, routingVersion: migration.to };
+  }
   assert.ok(prior && previous.id === next.retireExpiredServing && previous.id === migrationDigest(prior) &&
     prior.kind === "generation" && prior.servingRollback && prior.plan?.manifest?.fullCatalogueStage &&
     !prior.withdrawal && !prior.replacement && prior.until < next.from &&
     next.from <= now && now < next.until && next.until < prior.active.expiresAt &&
-    isDeepStrictEqual(prior.active, next.active) && prior.denied.length === 6 &&
+    isDeepStrictEqual(incumbent, next.active) && prior.denied.length === 6 &&
     next.withdrawal.targets.length === 1 && !prior.denied.includes(target.id) &&
     isDeepStrictEqual([...next.denied].sort(), [...prior.denied, target.id].sort()) &&
     next.plan.manifest.tombstonesSha256 === migrationDigest([...next.denied].sort()) &&
@@ -75,7 +89,7 @@ export function verifyExpiredServingHandoff(previous, next, now) {
 
 /** Sign only the exact owner-reviewed body. The caller must verify the
  * committed source, immutable assets and deployment before using the result. */
-export function scopedWithdrawalEnvelope(body, expectedSha256, key, now = Date.now(), previous) {
+export function scopedWithdrawalEnvelope(body, expectedSha256, key, now = Date.now(), previous, config) {
   assert.ok(typeof body === "string" && Buffer.byteLength(body) <= 36_000 &&
     createHash("sha256").update(body).digest("hex") === expectedSha256, "Exact protected withdrawal intake required");
   const envelope = { body, signature: publicationSignature(body, key) };
@@ -84,7 +98,8 @@ export function scopedWithdrawalEnvelope(body, expectedSha256, key, now = Date.n
   const { plan } = candidate;
   const manifest = plan?.manifest;
   const handoff = candidate.retireExpiredServing !== undefined;
-  if (handoff) verifyExpiredServingHandoff(previous, candidate, now);
+  if (handoff) verifyExpiredServingHandoff(previous, candidate, now, config);
+  else assert.equal(manifest?.withdrawalRoutingHandoff, undefined);
   assert.ok((handoff || candidate.withdrawal?.targets.length === 6) && !candidate.replacement && candidate.plan?.manifest?.incumbentWithdrawal &&
     plan.generation === successor.generation && plan.manifestSha256 === successor.generation &&
     plan.expectedActive === active.generation && migrationDigest(manifest) === successor.generation &&

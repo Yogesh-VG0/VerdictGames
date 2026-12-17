@@ -480,7 +480,7 @@ async function run(env, allowPreparation = true, readBudget, admissionSample) {
     try {
       const current = await control.prepare("SELECT body,signature,candidate_sha256 FROM hosted_publication_candidate WHERE slot=1").bind().first();
       const prior = current && openHostedPublication(current, key);
-      const opened = scopedWithdrawalEnvelope(env.CATALOGUE_SCOPED_WITHDRAWAL_BODY, env.CATALOGUE_PUBLISHER_STAGED_RELEASE, key, Date.now(), prior);
+      const opened = scopedWithdrawalEnvelope(env.CATALOGUE_SCOPED_WITHDRAWAL_BODY, env.CATALOGUE_PUBLISHER_STAGED_RELEASE, key, Date.now(), prior, config);
       const { candidate, recovery } = opened;
       const vercelToken = await readRoutingCredential(config, env);
       sql = await openPublicationSource(config, env);
