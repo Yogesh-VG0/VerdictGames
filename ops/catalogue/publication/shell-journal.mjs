@@ -49,7 +49,7 @@ export function shellJournal(storage,verifyActive,fence,clock=Date.now) {
       });
     },
     compareAndPublish({previous,target,deadline,next,receipts,parts}){
-      const queries=verifyQueryPair(parts,receipts);
+      const queries=verifyQueryPair(parts,receipts,next.source);
       if(queries!==next.queries||target!==shellIdentity(next))throw Error('Invalid publication pair');
       storage.transactionSync(()=>{
         const {pin,receipt}=current();

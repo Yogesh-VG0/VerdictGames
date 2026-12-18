@@ -208,3 +208,26 @@ test('transient reads cannot extend overlap or resubmit an uncertain switch',asy
     assert.equal(c.stats()[2],afterCommit?1:0);
   }
 });
+
+test('owner-enabled releases cannot renew with a missing, stale or unverified owner projection',async()=>{
+  const {createHash}=await import('node:crypto');
+  for(const mode of ['missing','expired','readback','valid']){
+    const {publisher:p,run,stats}=fixture();
+    p.readVerifiedActive().source.ownerCards=true;
+    const parts=p.readVerifiedQueries();
+    if(mode!=='missing'){
+      const value={generation:parts.search.value.generation,issued:180000,expires:mode==='expired'?479999:480000,cards:{},shapes:[]};
+      const pin=createHash('sha256').update(JSON.stringify(value)).digest('hex');
+      parts.owner={value,pin};
+      const verify=p.verifyBundle;
+      p.verifyBundle=key=>key.includes('/owner/')&&mode==='readback'?{...verify(key),readbackHash:'wrong'}:verify(key);
+    }
+    if(mode==='valid'){
+      assert.equal((await run()).state,'renewed');
+      assert.deepEqual(stats(),[1,3,1]);
+    }else{
+      await assert.rejects(run());
+      assert.equal(stats()[2],0);
+    }
+  }
+});

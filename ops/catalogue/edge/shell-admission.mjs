@@ -1,7 +1,7 @@
 import { visibilityPermitsServing } from '../database/withdrawal-ledger.mjs';
 import { CatalogueReadAdmission as ExistingAdmission } from './read-admission-object.mjs';
 import { admittedCatalogue, readWindow } from './read-admission.mjs';
-import { shellProbes } from './shell-probes.mjs';
+import { admissionGeneration, shellProbes } from './shell-probes.mjs';
 
 // Export in place of the existing class on the SAME namespace only. Never
 // cache a visibility decision. Join callers only before the query starts.
@@ -11,7 +11,7 @@ export class CatalogueReadAdmission extends ExistingAdmission {
 
   async confirmShell(generation, start) {
     if (this.ctx.id.name !== 'catalogue-r4-projection' || this.env.SHELL_GROUP_VISIBILITY !== '1' ||
-        this.env.READ_ADMISSION_GENERATION !== generation || this.env.PUBLIC_CATALOGUE_GENERATION !== generation ||
+        !admissionGeneration(this.env,generation) ||
         !/^[a-f0-9]{64}$/.test(generation) || readWindow(Date.now())?.start !== start) return false;
     let batch = this.#waiting;
     if (!batch) {
@@ -21,7 +21,7 @@ export class CatalogueReadAdmission extends ExistingAdmission {
     }
     if (batch.generation !== generation || batch.start !== start || batch.count >= 32) return false;
     batch.count++;
-    return await batch.result;
+    return await batch.result && admissionGeneration(this.env,generation) && readWindow(Date.now())?.start===start;
   }
 
   async #flush(batch) {

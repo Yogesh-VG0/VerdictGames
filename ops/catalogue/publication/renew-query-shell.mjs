@@ -1,13 +1,13 @@
 import { createHash } from 'node:crypto';
 import { requireShellOverlap, shellRefreshDue } from './stage-shell-refresh.mjs';
-import { verifyQueryPair } from './partition-queries.mjs';
+import { verifyQueryPair, queryRoles } from './partition-queries.mjs';
 
 const hash = value => createHash('sha256').update(JSON.stringify(value)).digest('hex');
 const hex = /^[a-f0-9]{64}$/;
 export function shellIdentity(receipt) {
   const {source,application,catalogue,queries}=receipt;
   return hash([source.generation,source.build,source.revision,source.epoch,source.certificateExpires,
-    application.pin,application.expires,catalogue.pin,catalogue.expires,queries]);
+    application.pin,application.expires,catalogue.pin,catalogue.expires,queries,...queryRoles(source).slice(2)]);
 }
 
 // One bounded invocation. The private authority must independently verify the
@@ -35,7 +35,7 @@ export async function renewQueryShell({publisher,clock=Date.now}) {
   requireShellOverlap(active,staged,clock());
   const parts=await publisher.readVerifiedQueries(staged);
   const receipts={};
-  for(const name of ['search','genre']) {
+  for(const name of queryRoles(active.source)) {
     const part=parts[name];
     if(!Number.isSafeInteger(part.value.issued)||!Number.isSafeInteger(part.value.expires)||
        part.value.expires<=part.value.issued||part.value.expires-part.value.issued>300000||
@@ -47,7 +47,7 @@ export async function renewQueryShell({publisher,clock=Date.now}) {
     receipts[name]=await publisher.verifyBundle(path,part);
     requireShellOverlap(active,staged,clock());
   }
-  const queries=verifyQueryPair(parts,receipts);
+  const queries=verifyQueryPair(parts,receipts,active.source);
   const next={...staged,queries};
   const target=shellIdentity(next);
   const incumbent=shellIdentity(await publisher.readVerifiedActive());

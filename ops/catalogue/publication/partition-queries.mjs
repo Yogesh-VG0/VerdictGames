@@ -21,12 +21,20 @@ export function partitionQueries(pack) {
 }
 
 // Validate actual bundled sizes and readback, not only compressed index bytes.
-export function verifyQueryPair(parts,receipts) {
+export function queryRoles(source) {
+  if(source?.ownerCards===undefined)return ['search','genre'];
+  if(source.ownerCards!==true)throw Error('Invalid owner lease policy');
+  return ['search','genre','owner'];
+}
+
+export function verifyQueryPair(parts,receipts,source) {
+  if((Object.hasOwn(parts,'owner') || Object.hasOwn(receipts,'owner')) && source?.ownerCards!==true)
+    throw Error('Unexpected owner payload');
   const pair={};
-  for(const name of ['search','genre']) {
+  for(const name of queryRoles(source)) {
     const {value,pin}=parts[name];
     const receipt=receipts[name];
-    if(!receipt || value.partition!==name || pin!==digest(JSON.stringify(value)) ||
+    if(!receipt || (name==='owner' ? !value.cards || !Array.isArray(value.shapes) : value.partition!==name) || pin!==digest(JSON.stringify(value)) ||
        receipt.pin!==pin || !Number.isSafeInteger(receipt.compressedBytes) ||
        receipt.compressedBytes<1 || receipt.compressedBytes>3*1024*1024 ||
        !/^[a-f0-9]{64}$/.test(receipt.bundleHash) || receipt.readbackHash!==receipt.bundleHash ||
