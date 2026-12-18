@@ -60,6 +60,7 @@ export async function prepareRenderedService({build,pin,...inputs}){
   const files=renderedAssets(inputs);
   const {application,catalogue,source}=inputs;
   let manifestPin=catalogue.pin;
+  const timing={};
   let expression='publicShell('+JSON.stringify(catalogue.manifest)+','+JSON.stringify(application.manifest)+')';
   const {paired}=inputs;
   if(paired){
@@ -81,6 +82,9 @@ export async function prepareRenderedService({build,pin,...inputs}){
       for(const [k,v] of renderedAssets({...inputs,catalogue:entry,now:issued}))files.set(k,v);
       return {manifest,pin};
     });
+    timing.FROZEN_LEASE_PIN=plan.pin;
+    timing.SHELL_FIRST_ISSUED=String(sequence[0].manifest.issued);
+    timing.SHELL_LAST_EXPIRES=String(sequence.at(-1).manifest.expires);
     manifestPin=sha(JSON.stringify(sequence));
     expression='pairedShell('+[application.manifest,sequence,manifestPin,plan.pin].map(v=>JSON.stringify(v)).join(',')+')';
   }
@@ -99,6 +103,6 @@ export async function prepareRenderedService({build,pin,...inputs}){
     assets:{binding:'SHELL_BYTES',directory:'./bytes',run_worker_first:true,html_handling:'none'},
     admission:{name:'READ_ADMISSION',script_name:'verdictgames-shared-catalogue-admission',class_name:'CatalogueReadAdmission'},
     bindings:{RELEASE_PIN:pin,APP_BUILD:source.build,APP_SHELL_MANIFEST:application.pin,
-      ...(paired?{FROZEN_LEASE_PIN:paired.plan.pin}:{}),PUBLIC_SHELL_MANIFEST:manifestPin,PUBLIC_CATALOGUE_GENERATION:source.generation,
+      ...timing,PUBLIC_SHELL_MANIFEST:manifestPin,PUBLIC_CATALOGUE_GENERATION:source.generation,
       READ_ADMISSION_GENERATION:source.generation,SHELL_GROUP_VISIBILITY:'1'}};
 }

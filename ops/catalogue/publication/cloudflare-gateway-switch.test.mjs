@@ -78,7 +78,7 @@ function fixture(t) {
       if(path.endsWith('/deployments'))return reply({deployments:[{versions:versions(uuid(95))}]});
       assert.ok(path.endsWith('/versions/'+uuid(95)));
       const fields={PUBLIC_CATALOGUE_GENERATION:generation,READ_ADMISSION_GENERATION:generation,
-        ADMISSION_RECOVERY_GENERATION:recovery.generation,ADMISSION_PAIR_EXPIRES:String(Date.now()+60000),
+        ADMISSION_RECOVERY_GENERATION:recovery.generation,ADMISSION_PAIR_EXPIRES:String(Date.now()+900000),
         SHELL_GROUP_VISIBILITY:'1',SHELL_METERED_PROBES:'1'};
       return reply({id:uuid(95),resources:{bindings:[
         ...Object.entries(fields).map(([name,text])=>({name,text,type:'plain_text'})),
@@ -97,6 +97,8 @@ function fixture(t) {
         ...(role==='SHELL'?[{name:'SHELL_BYTES',type:'assets'},
           {name:'APP_SHELL_MANIFEST',type:'plain_text',text:'a'.repeat(64)},
           {name:'PUBLIC_SHELL_MANIFEST',type:'plain_text',text:'b'.repeat(64)},
+          {name:'SHELL_FIRST_ISSUED',type:'plain_text',text:String(Math.floor(Date.now()/60000)*60000-60000)},
+          {name:'SHELL_LAST_EXPIRES',type:'plain_text',text:String(Math.floor(Date.now()/60000)*60000+420000)},
           {name:'FROZEN_LEASE_PIN',type:'plain_text',text:'c'.repeat(64)}]
           :[{name:'FROZEN_LEASE_PIN',type:'plain_text',text:'c'.repeat(64)}]),
       {type:'plain_text',name:'SHELL_GROUP_VISIBILITY',text:'1'},

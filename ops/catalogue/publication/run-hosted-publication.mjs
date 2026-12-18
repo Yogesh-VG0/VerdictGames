@@ -904,6 +904,14 @@ async function run(env, allowPreparation = true, readBudget, admissionSample) {
       const approval = buildGatewayApproval(opened, config, routePin, priorDeploymentId, from, until);
       assert.ok(migrationDigest(approval) === pin && from <= Date.now() && Date.now() < until,
         'Gateway approval differs from the signed deployment or window');
+      // Before reserving a transition or moving the catalogue, ensure
+      // primary and recovery pages cover the entire approved switch.
+      const incumbent=withdrawalRoute(config,opened,routePin,candidate.active,Date.now());
+      for(const release of [candidate.successor,candidate.scopedWithdrawalRecovery]){
+        const target=withdrawalRoute(config,opened,routePin,release,Date.now());
+        await inspectStagedGateway(target.config,incumbent.config,readToken,fetch,until);
+      }
+      assert.ok(Date.now()<until,'Activation window closed during routing readback');
       gateway = () => switchWithdrawalGateway({ opened, config, routePin, approval, approvalPin: pin,
         control, hold, cloud, readToken, writeToken: env.CATALOGUE_PUBLISHER_WORKER_WRITE_TOKEN?.trim() });
     }

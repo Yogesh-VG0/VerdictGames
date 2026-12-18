@@ -13,7 +13,9 @@ export function pairedShell(application,windows,root,lease){
       const index=Math.min(windows.length-1,Math.floor((Date.now()-first)/180000));
       if(index<0)return deny();
       const {manifest,pin}=windows[index];
-      const valid=()=>env.PUBLIC_SHELL_MANIFEST===root&&env.FROZEN_LEASE_PIN===lease&&
+      const valid=()=>env.SHELL_FIRST_ISSUED===String(first)&&
+        env.SHELL_LAST_EXPIRES===String(windows.at(-1).manifest.expires)&&
+        env.PUBLIC_SHELL_MANIFEST===root&&env.FROZEN_LEASE_PIN===lease&&
         env.PUBLIC_CATALOGUE_GENERATION===manifest.generation&&env.READ_ADMISSION_GENERATION===manifest.generation&&
         env.SHELL_GROUP_VISIBILITY==='1'&&Date.now()>=manifest.issued&&Date.now()<manifest.expires;
       if(!valid())return deny();
