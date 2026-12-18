@@ -14,6 +14,7 @@ import { createScopedRenewalCloudflare } from "./renew-scoped-publication.mjs";
 import { servingCutoverBinding, verifyServingSourceReconciliation } from "./serving-catalogue-cutover.mjs";
 import { verifyFullCatalogueStageReceipt } from "./stage-full-catalogue.mjs";
 import { expiredSteamUploadPredecessor, verifySteamPublicationIncumbent } from "./steam-score-publication.mjs";
+import { verifyServingBridgePin } from "./verified-bridge-predecessor.mjs";
 
 const sha256 = value => createHash("sha256").update(value).digest("hex");
 const sha = /^[a-f0-9]{64}$/;
@@ -25,8 +26,15 @@ async function main(env) {
   const pairRaw = env.SERVING_EXPIRED_STEAM_PAIR ?? "";
   assert.ok(["verify-pin", "sign-and-queue"].includes(mode) && Buffer.byteLength(raw) <= 45_000 &&
     Buffer.byteLength(pairRaw) <= 45_000 && sha256(raw) === env.SERVING_INTAKE_SHA256);
-  const { body, completion, successorModuleSha256, rollbackModuleSha256, expiredSteamPairSha256, expiredCandidate } = JSON.parse(raw);
-  assert.ok(sha256(pairRaw) === expiredSteamPairSha256 && sha.test(successorModuleSha256) && sha.test(rollbackModuleSha256));
+  const { body, completion, successorModuleSha256, rollbackModuleSha256, expiredSteamPairSha256,
+    expiredCandidate, acceptedBridge } = JSON.parse(raw);
+  const bridgePin = acceptedBridge !== undefined;
+  assert.ok(sha.test(successorModuleSha256) && sha.test(rollbackModuleSha256));
+  if (bridgePin) {
+    assert.ok(mode === "verify-pin" && acceptedBridge?.kind === "acknowledged-withdrawal-v1" &&
+      expiredCandidate === undefined && expiredSteamPairSha256 === undefined,
+    "Acknowledged bridge intake supports independent pin verification only");
+  } else assert.equal(sha256(pairRaw), expiredSteamPairSha256);
   const candidate = JSON.parse(body);
   const { active, successor, from, until, servingRollback } = candidate;
   const config = JSON.parse(env.CATALOGUE_PUBLISHER_CONFIG);
@@ -42,8 +50,8 @@ async function main(env) {
     assert.ok(binding && candidate.plan.manifest.servingSourceWithdrawal);
     const envelope = final ? { body, signature: publicationSignature(body, key) } : null;
     const opened = final ? openHostedPublication(envelope, key) : null;
-    const previous = JSON.parse(pairRaw);
-    const latestSteam = expiredSteamUploadPredecessor(openHostedPublication(previous.successor, key).candidate,
+    const previous = bridgePin ? null : JSON.parse(pairRaw);
+    const latestSteam = bridgePin ? null : expiredSteamUploadPredecessor(openHostedPublication(previous.successor, key).candidate,
       openHostedPublication(previous.recovery, key).candidate, active, Date.now());
     const { accountId, visibilityDatabaseId, catalogueDatabaseId, workerName } = config;
     assert.ok(catalogueDatabaseId !== visibilityDatabaseId);
@@ -87,7 +95,7 @@ async function main(env) {
     }
     assert.ok(queue && (replacement || queue.target === active.workerVersion && queue.accepted || final && queue.signature === envelope.signature),
       "The protected queue has a different owner");
-    assert.ok(latest === (final ? successor.workerVersion : latestSteam.workerVersion));
+    if (!bridgePin) assert.ok(latest === (final ? successor.workerVersion : latestSteam.workerVersion));
     phase = "exact static and staged source intake";
     const [checkpoint, reconciled, scoped] = await Promise.all([
       verifyStaticCheckpointIntake(control, successor.assetSha256, key, candidate.plan.manifest.servingStaticCheckpointSha256),
@@ -98,6 +106,16 @@ async function main(env) {
       completion.projectionDigest === stage.projectionSha256 && completion.visibleIdentitySha256 === stage.visibleIdentitySha256 &&
       completion.servingPlanSha256 === binding.plan && migrationDigest(completion) === candidate.plan.manifest.artifacts.d1);
     assert.equal(checkpoint.checkpoint.hashes["sitemap-catalogue.xml"], successor.sitemapSha256);
+    if (bridgePin) {
+      phase = "acknowledged withdrawal bridge and current deployment";
+      assert.equal(checkpoint.checkpoint.hashes["sitemap.xml"], successor.sitemapSha256);
+      const proof = await verifyServingBridgePin({ mode, bridge: acceptedBridge, queue, key, config,
+        serving: candidate, control, cloud });
+      assert.equal(latest, proof.latestUpload);
+      console.log(JSON.stringify({ outcome: "serving-bridge-pin-verified", intakeSha256: env.SERVING_INTAKE_SHA256,
+        latest, stage: binding.stage, plan: binding.plan, predecessor: proof.candidateSha256 }));
+      return;
+    }
     if (!final) {
       await verifyStagedWorker(cloud, latestSteam, config);
       console.log(JSON.stringify({ outcome: "serving-pin-verified", intakeSha256: env.SERVING_INTAKE_SHA256,

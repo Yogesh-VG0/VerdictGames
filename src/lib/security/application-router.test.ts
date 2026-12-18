@@ -258,3 +258,31 @@ it('isolates application assets from the signed runtime and verifies bytes even 
   expect((await send(file)).status).toBe(503);
   expect(calls).toHaveLength(4);
 });
+
+it('holds all traffic except the canonical redirect and a pinned no-store shell proof',async()=>{
+  const {heldWithdrawalRouter}=await import('../../../ops/catalogue/edge/application-router.mjs');
+  const gateway=heldWithdrawalRouter(current,rollback);
+  const {env,calls}=fixture();
+  const send=(url:string,method='HEAD',headers={})=>gateway.fetch(new Request(url,{
+    method,headers:{'cf-connecting-ip':'192.0.2.44',...headers}}),env);
+  expect((await send('https://verdict.games/')).headers.get('location')).toBe(origin+'/');
+  for(const p of ['/','/about?x','/api/search','/sitemap.xml','/game/demo','/auth/confirm','/_next/static/a.js']){
+    const r=await send(origin+p);
+    expect(r.status).toBe(503);
+    expect(r.headers.get('cache-control')).toContain('no-store');
+  }
+  for(const method of ['GET','POST','OPTIONS'])expect((await send(origin+'/about',method)).status).toBe(503);
+  expect((await send(origin+'/about','HEAD',{cookie:'a=b'})).status).toBe(503);
+  expect(calls).toEqual([]);
+  expect((await send(origin+'/about')).status).toBe(503);
+  expect(calls).toEqual(['shell']);
+  const headers={'cache-control':'private, no-store','x-verdict-build':rollback,
+    'content-type':'text/html','x-verdict-binding-pin':'SHELL:'+current,'x-extra':'private'};
+  env.SHELL.fetch=async()=>new Response(null,{headers});
+  const proof=await send(origin+'/about');
+  expect(proof.status).toBe(200);
+  expect(proof.headers.get('x-extra')).toBeNull();
+  expect(proof.headers.get('x-verdict-build')).toBe(rollback);
+  headers['x-verdict-build']=current;
+  expect((await send(origin+'/about')).status).toBe(503);
+});

@@ -6,9 +6,37 @@ import { matchesCertificate, openHostedPublication, verifyWithdrawalSettlement }
 import { verifyStagedWorker } from './hosted-publication-adapters.mjs';
 import { migrationDigest } from './reconcile-current-data.mjs';
 import { verifySteamPublicationIncumbent } from './steam-score-publication.mjs';
+import { withdrawalDocumentPlan } from './withdrawal-documents.mjs';
 
 const check = ok => assert.ok(ok, 'Post-withdrawal serving predecessor is unverified or changed');
 const uuid = s => typeof s === 'string' && /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(s);
+
+// A post-bridge pin must come from the owner-digested private intake. Only
+// route manifests may cross this boundary, never accounts or credentials.
+// Verification alone cannot displace the acknowledged bridge in the queue.
+export async function verifyServingBridgePin({mode, bridge, queue, key, config, serving,
+  control, cloud, clock=Date.now}) {
+  check(mode==='verify-pin' && bridge?.kind==='acknowledged-withdrawal-v1' &&
+    queue?.candidate_sha256===bridge.candidateSha256 && !!queue.accepted && !config.cloudflareWithdrawal);
+  const {candidate}=openHostedPublication(queue,key);
+  const nested=withdrawalDocumentPlan(candidate);
+  const {active,successor,plan,denied}=serving;
+  check(isDeepStrictEqual(plan.manifest,nested.manifest) &&
+    plan.manifestSha256===nested.generation && plan.generation===nested.generation &&
+    plan.expectedActive===active.generation && successor.generation===nested.generation &&
+    successor.assetSha256===active.assetSha256 && successor.sitemapSha256===active.sitemapSha256 &&
+    successor.sourceControlsSha256===active.sourceControlsSha256 &&
+    successor.projectionSha256===nested.manifest.sourceDigest && successor.expiresAt===nested.manifest.expiresAt &&
+    successor.epoch===nested.manifest.epoch && successor.routingVersion===active.routingVersion &&
+    isDeepStrictEqual([...denied].sort(),[...candidate.denied].sort()) &&
+    candidate.scopedWithdrawalRecovery.generation===migrationDigest({...candidate.plan.manifest,
+      withdrawalRecoveryOf:candidate.successor.generation}));
+  const bridgeConfig={...config,cloudflareRouting:bridge.incumbent,
+    cloudflareWithdrawal:{applicationBuild:bridge.applicationBuild,successor:config.cloudflareRouting,
+      recovery:bridge.recovery}};
+  return verifyBridgePredecessor({control,cloud,key,config,bridgeConfig,active,clock,
+    routePin:bridge.routePin,candidateSha256:bridge.candidateSha256,deploymentId:bridge.deploymentId});
+}
 
 // Read-only pre-upload qualification. The queue and prior deployment ID must
 // be independently pinned by protected intake. Never infer acceptance from

@@ -167,3 +167,29 @@ export function applicationRouter(pin,runtime){
     }catch{return closed()}
   }};
 }
+
+// A separate immutable entry point for the settled-withdrawal hold. There
+// is no request header or mutable environment flag that opens the gateway.
+export function heldWithdrawalRouter(pin,build){
+  const router=applicationRouter(pin);
+  if(!valid(build))throw Error('Invalid held application build');
+  const deny=()=>new Response(null,{status:503,headers:denialHeaders});
+  return {async fetch(request,env){
+    if(request.url==='https://verdict.games/' && ['GET','HEAD'].includes(request.method))
+      return router.fetch(request,env);
+    if(request.url!==host+'/about'||request.method!=='HEAD'||env.RELEASE_PIN!==pin||
+       [marker,'authorization','cookie','proxy-authorization','x-http-method-override',
+        'next-action','x-verdict-publication-projection','range'].some(h=>request.headers.has(h)))return deny();
+    const ip=request.headers.get('cf-connecting-ip');
+    if(!ip)return deny();
+    try{
+      const probe=new Request(host+'/about',{method:'HEAD',headers:{'cf-connecting-ip':ip,accept:'text/html'}});
+      const res=await router.fetch(probe,{RELEASE_PIN:pin,SHELL:env.SHELL});
+      await res.body?.cancel();
+      if(res.status!==200||res.headers.has('set-cookie')||res.headers.has('location')||
+         res.headers.get('x-verdict-build')!==build||!res.headers.get('content-type')?.startsWith('text/html')||
+         !/(?:^|,)\s*no-store\s*(?:,|$)/i.test(res.headers.get('cache-control')??''))return deny();
+      return new Response(null,{headers:{...denialHeaders,'content-type':'text/html','x-verdict-build':build}});
+    }catch{return deny();}
+  }};
+}
