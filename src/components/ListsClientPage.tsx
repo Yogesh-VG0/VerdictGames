@@ -176,7 +176,7 @@ export default function ListsPage({ initialData }: { initialData?: ListSummaries
                   {(list.curatedBy?.trim() || list.tags.length > 0) && (
                     <div className="flex flex-wrap items-center gap-2 text-xs text-tertiary">
                       {list.curatedBy?.trim() && <span className="min-w-0 break-words">by {list.curatedBy}</span>}
-                      {list.curatedBy?.trim() && list.tags.length > 0 && <span aria-hidden="true">?</span>}
+                      {list.curatedBy?.trim() && list.tags.length > 0 && <span aria-hidden="true">&middot;</span>}
                       {list.tags.slice(0, 2).map((tag) => (
                         <span key={tag} className="min-w-0 break-words uppercase tracking-wider">{tag}</span>
                       ))}
