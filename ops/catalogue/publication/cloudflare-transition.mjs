@@ -86,9 +86,10 @@ export function attachHeldRoutes(base,held,staged) {
     base.sourceProjectRef===held.sourceProjectRef && base.workerName==='verdictgames-offline-scoped-preview' &&
     !Object.hasOwn(base,'cloudflareRouting') && !Object.hasOwn(base,'cloudflareWithdrawal'));
   const routes=[held.cloudflareRouting,staged.successor,staged.recovery];
-  for(const route of routes) {
+  const isolated=Object.hasOwn(staged.successor?.workers??{},'PRIVATE_APPLICATION');
+  for(const [index,route] of routes.entries()) {
     requireMatch(keys(route,'pin,runtimePin,signedOrigin,workers,zoneId') &&
-      keys(route.workers,'EXPLORE,GATEWAY,ORIGIN,OWNER,SEARCH,SHELL') &&
+      keys(route.workers,index>0&&isolated?'EXPLORE,GATEWAY,ORIGIN,OWNER,PRIVATE_APPLICATION,SEARCH,SHELL':'EXPLORE,GATEWAY,ORIGIN,OWNER,SEARCH,SHELL') &&
       Object.values(route.workers).every(worker=>keys(worker,'etag,name,version')));
   }
   requireMatch(new Set(routes.map(r=>r.signedOrigin)).size===3);
