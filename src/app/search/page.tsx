@@ -59,6 +59,7 @@ export default async function SearchPage({ searchParams }: SearchPageProps) {
     : null;
   return (
     <SearchClientPage
+      filterYear={new Date().getUTCFullYear()}
       key={buildSearchPagePath(state)}
       initialState={state}
       initialGamesData={initialGamesData}

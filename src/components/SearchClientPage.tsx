@@ -25,9 +25,7 @@ import { CHART_SORTS, chartFor, ACTIVITY_MODES, TOP_RATED_DESCRIPTION, BROWSE_QU
 import type { Game, GXDeal, GXFreeGame, GXTopGame, MonetizationType, Platform, SortOption, PaginatedResponse } from "@/lib/types";
 import { cn } from "@/lib/utils";
 
-const latestFilterYear = new Date().getUTCFullYear() + 5;
 const chartLabels = { developer: 'Developer', publisher: 'Publisher', fromYear: 'From', toYear: 'Through', minScore: 'Minimum score' };
-const allYears = Array.from({length:latestFilterYear - 1970 + 1}, (_, index) => String(latestFilterYear - index));
 
 type FreeSubTab = "free" | "subscriptions";
 
@@ -129,6 +127,7 @@ function getSearchPageHeader(browseTab: SearchBrowseTab, freeSubTab: FreeSubTab,
 }
 
 interface SearchClientPageProps {
+  filterYear: number;
   initialState: SearchPageState;
   initialGamesData: PaginatedResponse<Game> | null;
   initialDealsData?: GXDeal[] | null;
@@ -141,6 +140,7 @@ function getSearchClientPageStateKey(initialState: SearchPageState): string {
 }
 
 export default function SearchClientPage({
+  filterYear,
   initialState,
   initialGamesData,
   initialDealsData,
@@ -150,6 +150,7 @@ export default function SearchClientPage({
   return (
     <SearchClientPageContent
       key={getSearchClientPageStateKey(initialState)}
+      filterYear={filterYear}
       initialState={initialState}
       initialGamesData={initialGamesData}
       initialDealsData={initialDealsData}
@@ -169,12 +170,18 @@ function subscribeToLayout(refresh: () => void) {
 }
 
 function SearchClientPageContent({
+  filterYear,
   initialState,
   initialGamesData,
   initialDealsData,
   initialFreeData,
   initialTopGamesData,
 }: SearchClientPageProps) {
+  // Worker initialization may see epoch time. Hydrate from the exact render year.
+  const allYears = useMemo(() => {
+    const latest = filterYear + 5;
+    return Array.from({ length: latest - 1970 + 1 }, (_, index) => String(latest - index));
+  }, [filterYear]);
   const [browseTab, setBrowseTab] = useState<SearchBrowseTab>(initialState.browseTab);
   const [filtersOpen, setFiltersOpen] = useState(false);
   const initialList = useSyncExternalStore(subscribeToLayout, readListPreference, () => false);
