@@ -7,9 +7,10 @@ const document=/^\/(?:game|developers)\/[a-z0-9_-]+\/?$/i;
 const asset=/^\/(?:catalogue-runtime\/)?_next\/static\/[a-zA-Z0-9_./\[\]-]+\.(?:css|js|woff2?|ttf)$/;
 const brand=new Set(['/VERDICT_LOGO_main.png','/apple-icon.png','/favicon.ico','/icon.png','/icon-192.png',
   '/icon-32.png','/icon-512.png','/icon-maskable-512.png','/manifest.json','/og-default.png']);
+export const isSignedBrandAsset = path => brand.has(path);
 export function signedOrigin({generation,expires,origin,runtime,gameApi=[]},app,clock=Date.now){
   if(!/^[a-f0-9]{64}$/.test(generation)||!Number.isSafeInteger(expires)||
-    !/^https:\/\/verdictgames-offline-scoped-preview\.[a-z0-9-]+\.workers\.dev$/.test(origin)||
+    (origin!==host && !/^https:\/\/verdictgames-offline-scoped-preview\.[a-z0-9-]+\.workers\.dev$/.test(origin))||
     !Array.isArray(runtime)||!runtime.length||runtime.some(p=>(!asset.test(p)&&!brand.has(p))||p.includes('..')||p.includes('//')))
     throw Error('Invalid signed origin manifest');
   const assets=new Set(runtime);

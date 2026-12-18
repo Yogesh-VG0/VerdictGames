@@ -1,3 +1,4 @@
+import { isSignedBrandAsset } from "../edge/signed-origin.mjs";
 import assert from "node:assert/strict";
 import { readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
@@ -77,7 +78,7 @@ export async function bindCurrentPublicDocuments(plan, directory, source, state,
   const routes = new Set(documents.map(([path]) => path));
   const aliases = Object.entries(source.aliases ?? {}).flatMap(([alias, target]) =>
     slug.test(alias) && routes.has("/game/" + target) ? [["/game/" + alias, "/game/" + target]] : []);
-  const runtime = Object.keys(hashes).map(path => "/" + path).filter(path => runtimePath.test(path));
+  const runtime = Object.keys(hashes).map(path => "/" + path).filter(path => runtimePath.test(path) || isSignedBrandAsset(path));
   const igdbInventory = Object.hasOwn(hashes, igdbInventoryPath) ? window.igdbInventorySha256 : null;
   if (Object.hasOwn(hashes, igdbInventoryPath)) {
     assert.ok(checksum.test(igdbInventory) && hashes[igdbInventoryPath] === igdbInventory,
@@ -105,7 +106,8 @@ export async function bindCurrentPublicDocuments(plan, directory, source, state,
       }
     }
   }
-  return { origin: origin.origin, generation, expiresAt: manifest.expiresAt, documents, aliases, runtime,
+  const sitemaps = ["/sitemap.xml", "/sitemap-catalogue.xml"].filter(path => Object.hasOwn(hashes, path.slice(1)));
+  return { origin: origin.origin, generation, expiresAt: manifest.expiresAt, documents, aliases, runtime, sitemaps,
     ...(gameApi.length && { gameApi }),
     ...(igdbInventory && { igdbInventory: { path: "/" + igdbInventoryPath, sha256: igdbInventory } }) };
 }
