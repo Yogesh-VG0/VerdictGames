@@ -39,10 +39,12 @@ export function restrictSourceMutationControls(games, coordinator, store, steamA
     }
   }
 
-  async function checkSource(command, context) {
+  async function checkSource(command, context, step = () => {}) {
+    step("identity");
     if (!await store.verifyScopedWithdrawalTargets(command.rows)) {
       throw new Error('Withdrawal target identities did not verify');
     }
+    step("allowlist");
     if (command.action === 'withdraw-software' &&
         !await store.reviewedSoftwareReady(command.id, context.actorId, command.rows[0])) {
       throw new Error('Reviewed software target or source controls changed');
@@ -81,11 +83,15 @@ export function restrictSourceMutationControls(games, coordinator, store, steamA
         return coordinator.reserveAutomation(command, context);
       },
     },
-    async verifyWithdrawalReadiness(command) {
+    async verifyWithdrawalReadiness(command, step = () => {}) {
+      step("freeze");
       const frozen = await store.hasScopedPublicationUpdateFreeze();
+      step("approval");
       if (command) checkApproval(command, command, frozen);
+      step("controls");
       await withdrawalStrategy(frozen);
-      if (command) await checkSource(command, command);
+      if (command) await checkSource(command, command, step);
+      step("ledger");
       const result = await coordinator.verifyWithdrawalReadiness();
       if (!command) return result;
       checkApproval(command, command, frozen);
@@ -117,11 +123,20 @@ export function createSourceMutationWorker({ games, verifyAdmin, automation, ver
     if (readiness) {
       const software = validSoftwareCommand(body);
       if (!software && (!body || !UUID.test(body.actorId ?? '') || Object.keys(body).some(key => key !== 'actorId'))) return reply(400, { success: false });
+      let phase = "administrator";
       try {
         const actorId = body.actorId.toLowerCase();
         if (await verifyAdmin(actorId) !== actorId) return reply(403, { success: false });
-        return reply(200, { success: true, ...await verifyWithdrawalReadiness(software ? body : undefined) });
-      } catch { return reply(503, { success: false }); }
+        return reply(200, { success: true, ...await verifyWithdrawalReadiness(software ? body : undefined, value => {
+          if (["freeze","approval","controls","identity","allowlist","ledger"].includes(value)) phase = value;
+        }) });
+      } catch (err) {
+        // Only the proof-authenticated, non-mutating operator probe gets a
+        // bounded category. Never serialize SQL text, provider errors or IDs.
+        const code = ["28P01","28000","42501","53300","57014","CONNECT_TIMEOUT","CONNECTION_CLOSED",
+          "CONNECTION_ENDED","ECONNRESET","ETIMEDOUT","ECONNREFUSED"].includes(err?.code) ? err.code : "unavailable";
+        return reply(503, { success: false, phase, code });
+      }
     }
     if (automated) {
       const actorId = env.SOURCE_MUTATION_MAINTENANCE_ACTOR;
