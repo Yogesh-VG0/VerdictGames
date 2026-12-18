@@ -37,7 +37,7 @@ export async function verifyServingBridgePin({mode, bridge, queue, key, config, 
   if(forward!==undefined)check(forward?.successor && isDeepStrictEqual(bridge.recovery,config.cloudflareRouting));
   const bridgeConfig={...config,cloudflareRouting:bridge.incumbent,
     cloudflareWithdrawal:{applicationBuild:bridge.applicationBuild,successor:forward?.successor??config.cloudflareRouting,
-      recovery:bridge.recovery}};
+      recovery:bridge.recovery,...(bridge.acceptedShells?{acceptedShells:bridge.acceptedShells}:{})}};
   return verifyBridgePredecessor({control,cloud,key,config,bridgeConfig,active,clock,forward,
     routePin:bridge.routePin,candidateSha256:bridge.candidateSha256,deploymentId:bridge.deploymentId});
 }
@@ -118,8 +118,8 @@ export async function verifyBridgePredecessor({control, cloud, key, config, brid
   // Reconstruct the historical binding only. This neither extends nor
   // authorizes execution in the expired window.
   const route=withdrawalRoute(bridgeConfig,opened,routePin,successor,claim);
-  check(route?.phase==='successor' && receipt.routingVersion===route.pins.routingVersion);
-  let live=successor,routing=receipt.routingVersion;
+  check(route?.phase==='successor' && receipt.routingVersion===(route.acceptedRoutingVersion??route.pins.routingVersion));
+  let live=successor,routing=route.pins.routingVersion;
   if(recovered){
     const {review,approval,approvalPin}=forward;
     const started=Date.parse(hop.claim_utc),ended=Date.parse(hop.accepted_utc);

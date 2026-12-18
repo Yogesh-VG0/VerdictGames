@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { withdrawalRoute, buildCloudflareTransition, verifyCloudflareTransition } from "./cloudflare-transition.mjs";
+import { shellRenewalPin, withdrawalRoute, buildCloudflareTransition, verifyCloudflareTransition } from "./cloudflare-transition.mjs";
 import { cloudflareRouteIdentity } from "./cloudflare-routing.mjs";
 import { migrationDigest } from "./reconcile-current-data.mjs";
 
@@ -148,6 +148,27 @@ test('read-only bridge requires both controls, a complete signed frozen source a
   const proof=migrationDigest(buildCloudflareTransition(opened,configs));
   assert.throws(()=>verifyCloudflareTransition(opened,configs,pin,'successor',1001));
   verifyCloudflareTransition(opened,configs,proof,'successor',1001);
+  const renewed=structuredClone(configs),acceptedShells={};
+  for(const [i,lane] of ['successor','recovery'].entries()){
+    const shell=renewed[lane].cloudflareRouting.workers.SHELL;
+    acceptedShells[lane]={version:shell.version,etag:shell.etag};
+    Object.assign(shell,{version:uuid(201+i),etag:hash(201+i)});
+  }
+  const after=buildCloudflareTransition(opened,renewed);
+  const both=shellRenewalPin(buildCloudflareTransition(opened,configs),after);
+  const detached={...configs.active,cloudflareWithdrawal:{applicationBuild:configs.active.applicationBuild,
+    successor:renewed.successor.cloudflareRouting,recovery:renewed.recovery.cloudflareRouting,acceptedShells}};
+  const resolve=pin=>withdrawalRoute(detached,opened,pin,c.successor,1001);
+  assert.equal(resolve(both).acceptedRoutingVersion,cloudflareRouteIdentity(configs.successor));
+  assert.equal(resolve(both).pins.routingVersion,cloudflareRouteIdentity(renewed.successor));
+  for(const pin of [proof,migrationDigest(after)]) assert.throws(()=>resolve(pin));
+  for(const edit of [()=>acceptedShells.recovery.etag=hash(800),()=>acceptedShells.successor.name='other',
+    ()=>renewed.successor.cloudflareRouting.workers.OWNER.version=uuid(501)]){
+    const saved=structuredClone(detached.cloudflareWithdrawal);
+    edit();
+    assert.throws(()=>resolve(both));
+    Object.assign(acceptedShells,saved.acceptedShells);
+  }
   delete configs.recovery.cloudflareRouting.freezeControls;
   assert.throws(()=>buildCloudflareTransition(opened,configs));
   configs.recovery.cloudflareRouting.freezeControls=hash(6);
