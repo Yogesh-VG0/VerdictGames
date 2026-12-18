@@ -26,3 +26,35 @@ export function matchesCalendarEntry(game: Pick<CalendarGame,'releaseDate'|'cale
   const available = game.calendarEntryPlatforms ?? game.platforms;
   return !platforms.length || platforms.some(platform => available.includes(platform));
 }
+
+export function getCalendarStatus(game: Pick<CalendarGame, "releaseDate" | "calendarOriginalReleaseDate" | "calendarEntryTag" | "releaseStatus" | "score">, today: string): { label: string; className: string } {
+  if (!game.releaseDate) {
+    return { label: "TBA", className: "text-tertiary bg-surface-2" };
+  }
+
+  const entryDay = game.releaseDate.slice(0, 10);
+  // The event badge already explains the milestone. A scheduled date passing
+  // is not evidence that an Early Access title has graduated.
+  const event = game.calendarEntryTag?.trim().toLowerCase();
+  if (event === "full release pending" || event === "early access launch") {
+    return { label: "", className: "" };
+  }
+  const originalDay = game.calendarOriginalReleaseDate?.slice(0, 10);
+  if (game.releaseStatus === "early-access" && (!originalDay || originalDay === entryDay)) {
+    return { label: entryDay > today ? "Early Access launch" : "Early Access", className: "text-accent bg-accent/10" };
+  }
+  if (entryDay > today) {
+    return { label: "Coming Soon", className: "text-accent bg-accent/10" };
+  }
+
+  if ((!originalDay || originalDay === entryDay) &&
+      ["upcoming", "announced", "tba"].includes(game.releaseStatus ?? "")) {
+    return { label: "Unconfirmed", className: "text-tertiary bg-surface-2" };
+  }
+
+  if (game.score > 0) {
+    return { label: "", className: "" };
+  }
+
+  return { label: "Released", className: "text-score-good bg-score-good/10" };
+}
