@@ -1,4 +1,4 @@
-import { readWindow } from './read-admission.mjs';
+import { shellWindow } from './read-admission.mjs';
 import {slugify} from '../../../src/lib/utils/slug-format.mjs';
 // Linked into the private, version-pinned Worker at build time. No client
 // supplies the index, ranking function, or visibility capability.
@@ -157,7 +157,7 @@ export function preparedQueries({pack,pin,normalize,rank,rankPrepared,fallback,c
     const fresh=()=>env.QUERY_PACK_PIN===pin && env.PUBLIC_CATALOGUE_GENERATION===pack.generation &&
       env.READ_ADMISSION_GENERATION===pack.generation && clock()>=pack.issued && clock()<pack.expires;
     try {
-      const window=readWindow(clock());
+      const window=shellWindow(clock());
       if(!window||!fresh()||env.SHELL_GROUP_VISIBILITY!=='1')return denied();
       const body=queryBytes(pack,state,rank,rankPrepared);
       if(body===null) return fallback.fetch(request,env);

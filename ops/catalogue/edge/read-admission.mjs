@@ -40,8 +40,7 @@ export function reserveLane(sql, lane, expectedStart, clock = Date.now()) {
   const now = readWindow(clock);
   if (!now || now.start !== expectedStart) return { ok: false };
   const limit = readLanes[lane];
-  const heldForAcceptance = lane === 'projection' ? Math.max(0, acceptancePermits - candidatePermits * sql.exec(
-    'SELECT count(*) AS count FROM projection_acceptance WHERE day=?', now.start).toArray()[0].count) * limit.hold : 0;
+  const heldForAcceptance = lane === 'projection' ? remainingAcceptancePermits(sql,now.start)*limit.hold : 0;
   // One atomic statement admits, rolls the same lane forward, or denies.
   // Permits are never refunded. A lost response cannot grant unheld work.
   const rows = sql.exec(`INSERT INTO admission VALUES (1, ?, ?, ?, 1, 0)
@@ -155,4 +154,19 @@ export function admittedCatalogue(db, grant, meter = { rows: 0 }) {
       } };
     } };
   } };
+}
+
+// Only for confirmShell, which charges its own dual-day authority after
+// normal reservations close. Ordinary leases and acceptance are unchanged.
+export function shellWindow(now) {
+  if (!Number.isSafeInteger(now) || now<0) return null;
+  const ordinary=readWindow(now);
+  if(ordinary) return ordinary;
+  const start=Math.floor(now/utcDayMs)*utcDayMs;
+  return {start,deadline:start+utcDayMs,midnight:true};
+}
+
+export function remainingAcceptancePermits(sql,start) {
+  return Math.max(0, acceptancePermits - candidatePermits * sql.exec(
+    'SELECT count(*) AS count FROM projection_acceptance WHERE day=?', start).toArray()[0].count);
 }
