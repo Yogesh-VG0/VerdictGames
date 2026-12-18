@@ -100,3 +100,25 @@ test('resolve only exact signed releases through independent owner pin, without 
   assert.throws(()=>withdrawalRoute(config,opened,pin,opened.candidate.active,1400));
   assert.equal(withdrawalRoute({}, {candidate:{}},undefined,undefined,0), null);
 });
+
+test('protected handoff accepts only the matching private route and isolated staged versions',async()=>{
+  const {attachHeldRoutes}=await import('./cloudflare-transition.mjs');
+  const {opened,configs,pin}=fixture();
+  const held={...configs.active,sourceProjectRef:'x'.repeat(20)};
+  const base={accountId:held.accountId,sourceProjectRef:held.sourceProjectRef,
+    workerName:'verdictgames-offline-scoped-preview',catalogueDatabaseId:'original',vercelProjectId:'legacy'};
+  const stages={successor:configs.successor.cloudflareRouting,recovery:configs.recovery.cloudflareRouting};
+  const config=attachHeldRoutes(base,held,stages);
+  for(const key of Object.keys(base)) assert.equal(config[key],base[key]);
+  assert.equal(withdrawalRoute(config,opened,pin,opened.candidate.successor,1000).phase,'successor');
+  assert.ok(!Object.hasOwn(base,'cloudflareRouting'));
+  assert.throws(()=>attachHeldRoutes(config,held,stages));
+  assert.throws(()=>attachHeldRoutes(base,{...held,sourceProjectRef:'z'.repeat(20)},stages));
+  assert.throws(()=>attachHeldRoutes(base,held,{...stages,accountId:base.accountId}));
+  assert.throws(()=>attachHeldRoutes(base,held,{...stages,recovery:stages.successor}));
+  const changed=structuredClone(stages);
+  changed.recovery.workers.OWNER.version=uuid(2026);
+  assert.throws(()=>withdrawalRoute(attachHeldRoutes(base,held,changed),opened,pin,opened.candidate.active,1000));
+  changed.recovery.workers.OWNER.secret='forbidden';
+  assert.throws(()=>attachHeldRoutes(base,held,changed));
+});

@@ -75,3 +75,24 @@ export function withdrawalRoute(config, opened, ownerSha256, release, now) {
   const pins=verifyCloudflareTransition(opened,configs,ownerSha256,phase,now);
   return {config:configs[phase],pins,phase};
 }
+
+// Only called for an exact held dispatch. Do not replace the stored legacy
+// configuration or allow the transition to supply a credential or data source.
+export function attachHeldRoutes(base,held,staged) {
+  const keys=(obj,names)=>obj && Object.keys(obj).sort().join(',')===names;
+  requireMatch(keys(held,'accountId,applicationBuild,cloudflareRouting,sourceProjectRef') &&
+    keys(staged,'recovery,successor') && sha(held.applicationBuild) &&
+    base.accountId===held.accountId && /^[a-z]{20}$/.test(held.sourceProjectRef) &&
+    base.sourceProjectRef===held.sourceProjectRef && base.workerName==='verdictgames-offline-scoped-preview' &&
+    !Object.hasOwn(base,'cloudflareRouting') && !Object.hasOwn(base,'cloudflareWithdrawal'));
+  const routes=[held.cloudflareRouting,staged.successor,staged.recovery];
+  for(const route of routes) {
+    requireMatch(keys(route,'pin,runtimePin,signedOrigin,workers,zoneId') &&
+      keys(route.workers,'EXPLORE,GATEWAY,ORIGIN,OWNER,SEARCH,SHELL') &&
+      Object.values(route.workers).every(worker=>keys(worker,'etag,name,version')));
+  }
+  requireMatch(new Set(routes.map(r=>r.signedOrigin)).size===3);
+  requireIsolatedGatewayVersions(routes.map(cloudflareRouting=>({accountId:base.accountId,cloudflareRouting})));
+  return {...base,cloudflareRouting:held.cloudflareRouting,
+    cloudflareWithdrawal:{applicationBuild:held.applicationBuild,successor:staged.successor,recovery:staged.recovery}};
+}

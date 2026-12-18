@@ -201,6 +201,8 @@ jobs:
           CATALOGUE_PROVIDER_STATIC_INTENT: ${{ (github.event.inputs.mode == 'verify-provider-generation' || github.event.inputs.mode == 'publish-provider-generation') && secrets.CATALOGUE_PROVIDER_STATIC_INTENT || '' }}
           CATALOGUE_GATEWAY_ONCE: ${{ github.event_name == 'workflow_dispatch' && github.event.inputs.mode == 'apply' && vars.CATALOGUE_GATEWAY_ONCE || '' }}
           CATALOGUE_WITHDRAWAL_ROUTING_SHA256: ${{ vars.CATALOGUE_WITHDRAWAL_ROUTING_SHA256 }}
+          CATALOGUE_PRIVATE_ROUTE: ${{ github.workflow == 'Catalogue publication' && vars.CATALOGUE_SCOPED_PUBLICATION_HOLD == 'true' && (inputs.mode == 'queue-scoped-withdrawal' || inputs.mode == 'apply') && secrets.CATALOGUE_PRIVATE_ROUTE || '' }}
+          CATALOGUE_STAGED_ROUTES: ${{ github.workflow == 'Catalogue publication' && vars.CATALOGUE_SCOPED_PUBLICATION_HOLD == 'true' && (inputs.mode == 'queue-scoped-withdrawal' || inputs.mode == 'apply') && secrets.CATALOGUE_STAGED_ROUTES || '' }}
           CATALOGUE_PUBLISHER_CONFIG: ${{ secrets.CATALOGUE_PUBLISHER_CONFIG }}
           CATALOGUE_PUBLICATION_PROJECTION_ORIGIN: ${{ vars.CATALOGUE_PUBLICATION_PROJECTION_ORIGIN }}
           CATALOGUE_PUBLICATION_PROJECTION_PROOF: ${{ inputs.player_slot == '' && (github.event.inputs.mode == 'apply' || github.event.inputs.mode == 'external_cron') && secrets.CATALOGUE_PUBLICATION_PROJECTION_PROOF || '' }}
