@@ -143,3 +143,26 @@ test('a pending read cannot resurrect another generation or grow the pool beyond
   assert.ok((await wave()).every(Boolean));
   assert.equal(held(),19*32);
 });
+
+test('paired rollback must match an exact unexpired pin and recheck visibility under the same durable quota',async t=>{
+  const {admissionGeneration}=await import('../edge/shell-probes.mjs');
+  const {state,probe,now,held}=fixture(t);
+  const recovery='b'.repeat(64);
+  const env={READ_ADMISSION_GENERATION:generation,PUBLIC_CATALOGUE_GENERATION:generation};
+  assert.equal(admissionGeneration(env,recovery),false);
+  env.ADMISSION_RECOVERY_GENERATION=recovery;
+  assert.equal(admissionGeneration(env,generation),false);
+  env.ADMISSION_PAIR_EXPIRES='1797652800000';
+  assert.ok(admissionGeneration(env,generation));
+  assert.ok(admissionGeneration(env,recovery));
+  assert.equal(admissionGeneration(env,'c'.repeat(64)),false);
+  assert.equal(admissionGeneration(env,recovery,Number(env.ADMISSION_PAIR_EXPIRES)),false);
+  assert.equal(admissionGeneration({...env,READ_ADMISSION_GENERATION:recovery},recovery),false);
+  assert.ok(await probe(generation,now));
+  state.visible=false;
+  assert.equal(await probe(recovery,now),false);
+  state.visible=true;
+  assert.ok(await probe(recovery,now));
+  assert.equal(held(),96);
+  assert.equal(state.calls,3);
+});

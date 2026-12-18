@@ -1,6 +1,20 @@
 import { admittedCatalogue, readLanes, readWindow } from './read-admission.mjs';
 import { visibilityPermitsServing } from '../database/withdrawal-ledger.mjs';
 
+// Both release lanes use one durable quota. A pin only lets us ask D1.
+// The active certificate must still authorize that exact generation.
+export function admissionGeneration(env,generation,now=Date.now()) {
+  const primary=env.READ_ADMISSION_GENERATION;
+  if(typeof primary!=='string'||!/^[a-f0-9]{64}$/.test(primary)||
+      primary!==env.PUBLIC_CATALOGUE_GENERATION)return false;
+  if(env.ADMISSION_RECOVERY_GENERATION===undefined&&env.ADMISSION_PAIR_EXPIRES===undefined)
+    return generation===primary;
+  const recovery=env.ADMISSION_RECOVERY_GENERATION;
+  return typeof recovery==='string'&&/^[a-f0-9]{64}$/.test(recovery)&&recovery!==primary&&
+    typeof env.ADMISSION_PAIR_EXPIRES==='string'&&/^[0-9]{13}$/.test(env.ADMISSION_PAIR_EXPIRES)&&
+    now<Number(env.ADMISSION_PAIR_EXPIRES)&&(generation===primary||generation===recovery);
+}
+
 // One instance per projection object. Keep only unused budget in memory.
 // Eviction, ambiguity or concurrent completion can waste capacity, never
 // recreate it. No decision or pending D1 response is shared with later probes.
