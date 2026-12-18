@@ -60,11 +60,11 @@ In the repository's `catalogue-publication` GitHub environment, keep the main-on
 | Secret | Scope |
 | --- | --- |
 | `CATALOGUE_PUBLISHER_CONFIG` | Existing Cloudflare account, exact Worker, both D1 bindings, Workers Free product, allowed account subscriptions, Worker origin, pinned source project and TLS endpoint, and the Vercel project and installation identifiers. |
-| `CATALOGUE_PUBLISHER_CF_READ_TOKEN` | Account Analytics Read, Billing Read, D1 Read and Workers Scripts Read on the Verdict Games Cloudflare account. |
+| `CATALOGUE_PUBLISHER_CF_READ_TOKEN` | Account Analytics Read, Billing Read, D1 Read and Workers Scripts Read on the Verdict Games Cloudflare account. Private topology inspection also needs zone and route reads for verdict.games and Worker metadata reads for the deployment and domain inventory. |
 | `CATALOGUE_PUBLISHER_SOURCE_URL` and `CATALOGUE_PUBLISHER_SOURCE_CA` | Verified TLS address and CA for the dedicated catalogue publisher probe or projection reader. |
 | `CATALOGUE_PUBLISHER_VERCEL_CLIENT_SECRET` | Client secret for a private Vercel integration installed on the Verdict Games project only. Use Deployments Read and Projects Read with the default Integration Configuration Read. Pin `vercelIntegrationId`, `vercelInstallationId` and `vercelTeamId` in the configuration. The workflow mints an installation token per run and checks project and permission scope before verifying production aliases. |
 | `CATALOGUE_PUBLISHER_SIGNING_KEY` | Base64-encoded 32 random bytes, shared only with the protected candidate signer. |
-| `CATALOGUE_PUBLISHER_D1_WRITE_TOKEN` and `CATALOGUE_PUBLISHER_WORKER_WRITE_TOKEN` | Separate account-scoped D1 and Workers Scripts edit credentials. |
+| `CATALOGUE_PUBLISHER_D1_WRITE_TOKEN` and `CATALOGUE_PUBLISHER_WORKER_WRITE_TOKEN` | Separate credentials for D1 writes and Individual Workers Editor on the signed catalogue Worker and the pinned gateway only. |
 
 The repository owner can run `Catalogue publication` on `main` with `verify-config` while the production enable flag is off. This verifies the restricted TLS source connection, source controls, visibility certificate and free-plan quota. Vercel must resolve both production aliases to the same Ready production deployment in the pinned project. The publisher uses the direct origin returned by Vercel. Existing values for `incumbentRoutingVersion` and `vercelOrigin` are ignored.
 
@@ -156,3 +156,12 @@ The hosted inventory showed Verdict Games and ExpenseVision active and the Tokyo
 The November 29 ExpenseVision evidence covers 42 restored tables, 17 Storage objects, configuration escrow and encrypted offsite readback. Verify any newer recovery point before relying on that copy. Keep ExpenseVision active during the public migration. If a minimal private replacement becomes necessary, preserve and verify both projects, temporarily pause ExpenseVision, accept the new Verdict Games backend, then pause the old Verdict Games project and resume ExpenseVision within the two-active-project limit. Permanent deletion requires separate explicit approval.
 
 Cloudflare Free allows 100,000 D1 rows written and five million rows read per day, 500 MB per D1 database and 20,000 Static Assets per Worker version. Index updates count toward D1 writes. The verified historical local build is about 64 MiB. Check the live plan, account-wide consumption and projected import before hosted writes. [D1 pricing](https://developers.cloudflare.com/d1/platform/pricing/) · [D1 limits](https://developers.cloudflare.com/d1/platform/limits/) · [Workers limits](https://developers.cloudflare.com/workers/platform/limits/)
+
+## Private editor readback
+
+With the publisher disabled and the scoped hold active, dispatch `verify-private-editor` on protected main.
+Use the same `staged_release` as `verify-private-route` for this head. Set `editor_digest` to SHA-256 hex
+of UTF-8 `JSON.stringify([headSha,accountId,editorTokenId,[[catalogueName,catalogueVersion],[gatewayName,gatewayVersion]]])`
+from independent dashboard and release receipts. Use the token ID only in the local calculation. Never supply the bearer token as an input.
+The read token checks private topology first. A separate step verifies the account token and both current deployments using GET.
+A match proves identity and read access. Retain independent policy review and the protected activation and rollback checks.
