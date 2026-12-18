@@ -1,3 +1,4 @@
+import {recoveryDispatch,runForwardDispatch} from './forward-dispatch.mjs';
 import { heldDispatch, checkHeldBody } from './held-dispatch.mjs';
 import { buildGatewayApproval, switchWithdrawalGateway } from './cloudflare-gateway-switch.mjs';
 import { attachHeldRoutes, withdrawalRoute } from "./cloudflare-transition.mjs";
@@ -899,6 +900,12 @@ async function run(env, allowPreparation = true, readBudget, admissionSample) {
         env.GITHUB_EVENT_NAME === 'workflow_dispatch' && env.GITHUB_RUN_ATTEMPT === '1' &&
         env.GITHUB_REF === 'refs/heads/main' && env.CATALOGUE_GATEWAY_ONCE.length < 512,
       'Gateway activation requires the protected owner dispatch');
+      if(recoveryDispatch(env)){
+        phase='Protected forward recovery';
+        checkHeldBody(env,queued.body);
+        return await runForwardDispatch(env,{control,catalogue,cloud,sql,config,hold,readToken,
+          candidateId:id,routePin:env.CATALOGUE_WITHDRAWAL_ROUTING_SHA256});
+      }
       const { priorDeploymentId, from, until, pin } = JSON.parse(env.CATALOGUE_GATEWAY_ONCE);
       const routePin = env.CATALOGUE_WITHDRAWAL_ROUTING_SHA256;
       const approval = buildGatewayApproval(opened, config, routePin, priorDeploymentId, from, until);
