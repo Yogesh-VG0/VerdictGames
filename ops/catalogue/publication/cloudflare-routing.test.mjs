@@ -70,7 +70,8 @@ function fixture(){
       if(state.incumbent&&['SEARCH','EXPLORE','OWNER','SHELL'].includes(role))bindings.push(
         ...(role==='SHELL'?[{name:'SHELL_BYTES',type:'assets'},
           {name:'APP_SHELL_MANIFEST',type:'plain_text',text:'a'.repeat(64)},
-          {name:'PUBLIC_SHELL_MANIFEST',type:'plain_text',text:'b'.repeat(64)}]
+          {name:'PUBLIC_SHELL_MANIFEST',type:'plain_text',text:'b'.repeat(64)},
+          {name:'FROZEN_LEASE_PIN',type:'plain_text',text:'c'.repeat(64)}]
           :[{name:'FROZEN_LEASE_PIN',type:'plain_text',text:'c'.repeat(64)}]),
         {name:'SHELL_GROUP_VISIBILITY',type:'plain_text',text:'1'},
         {name:'READ_ADMISSION',type:'durable_object_namespace',namespace_id:'9'.repeat(32),class_name:'CatalogueReadAdmission'});
