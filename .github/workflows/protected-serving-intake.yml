@@ -50,3 +50,6 @@ jobs:
           CATALOGUE_PUBLISHER_VERCEL_CLIENT_SECRET: ${{ secrets.CATALOGUE_PUBLISHER_VERCEL_CLIENT_SECRET }}
           CATALOGUE_PUBLISHER_SOURCE_URL: ${{ secrets.CATALOGUE_PUBLISHER_SOURCE_URL }}
           CATALOGUE_PUBLISHER_SOURCE_CA: ${{ secrets.CATALOGUE_PUBLISHER_SOURCE_CA }}
+          CATALOGUE_PRIVATE_ROUTE: ${{ inputs.mode == 'verify-pin' && secrets.CATALOGUE_PRIVATE_ROUTE || '' }}
+          CATALOGUE_STAGED_ROUTES: ${{ inputs.mode == 'verify-pin' && secrets.CATALOGUE_STAGED_ROUTES || '' }}
+          CATALOGUE_WITHDRAWAL_ROUTING_SHA256: ${{ inputs.mode == 'verify-pin' && vars.CATALOGUE_WITHDRAWAL_ROUTING_SHA256 || '' }}

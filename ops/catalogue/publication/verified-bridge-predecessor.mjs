@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { isDeepStrictEqual } from 'node:util';
 import { cloudflareRouteIdentity } from './cloudflare-routing.mjs';
-import { withdrawalRoute } from './cloudflare-transition.mjs';
+import { attachHeldRoutes, withdrawalRoute } from './cloudflare-transition.mjs';
 import { matchesCertificate, openHostedPublication, verifyWithdrawalSettlement } from './hosted-publication.mjs';
 import { verifyStagedWorker } from './hosted-publication-adapters.mjs';
 import { migrationDigest } from './reconcile-current-data.mjs';
@@ -12,6 +12,29 @@ import {forwardActivationPlan} from './forward-approval.mjs';
 
 const check = ok => assert.ok(ok, 'Post-withdrawal serving predecessor is unverified or changed');
 const uuid = s => typeof s === 'string' && /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(s);
+
+// Only reconstruct the binding of an accepted handoff for a read-only pin
+// check. The original claim time never supplies authority for a new action.
+export function acceptedBridgeRoutes({mode,base,held,staged,routePin,bridge,opened,claim,clock=Date.now}){
+  const {successor,scopedWithdrawalRecovery:recovery}=opened.candidate;
+  const at=Date.parse(claim?.claim_utc), accepted=Date.parse(claim?.accepted_utc);
+  const now=clock();
+  check(mode==='verify-pin' && bridge?.kind==='acknowledged-withdrawal-v1' && !bridge.forward &&
+    bridge.routePin===routePin && bridge.candidateSha256===opened.id && opened.id===claim?.candidate_sha256 &&
+    at<=accepted && accepted<=now && now<successor.expiresAt && now<recovery.expiresAt &&
+    bridge.applicationBuild===held.applicationBuild && isDeepStrictEqual(bridge.incumbent,held.cloudflareRouting) &&
+    isDeepStrictEqual(bridge.recovery,staged.recovery) && isDeepStrictEqual(bridge.acceptedShells,staged.acceptedShells));
+  const config=attachHeldRoutes(base,held,staged);
+  const current=withdrawalRoute(config,opened,routePin,successor,at);
+  const fallback=withdrawalRoute(config,opened,routePin,recovery,at);
+  const receipt=JSON.parse(claim.receipt);
+  check(current.phase==='successor' && fallback.phase==='recovery' &&
+    ['accepted','reconciled'].includes(receipt.outcome) && receipt.workerVersion===successor.workerVersion &&
+    receipt.generation===successor.generation && receipt.routingVersion===(current.acceptedRoutingVersion??current.pins.routingVersion));
+  const live={...current.config};
+  delete live.cloudflareWithdrawal;
+  return {live,recovery:fallback.config};
+}
 
 // A post-bridge pin must come from the owner-digested private intake. Only
 // route manifests may cross this boundary, never accounts or credentials.
