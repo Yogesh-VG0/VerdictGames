@@ -9,7 +9,7 @@ function fixture(){
   const roles=['GATEWAY','ORIGIN','SEARCH','EXPLORE','OWNER','SHELL'];
   const workers=Object.fromEntries(roles.map((role,i)=>[role,{name:'verdictgames-'+role.toLowerCase(),
     version:'00000000-0000-4000-8000-00000000000'+i,etag:String(i).repeat(64)}]));
-  const config={accountId,cloudflareRouting:{zoneId,pin,workers},workerOrigin:'https://edge.workers.dev'};
+  const config={accountId,visibilityDatabaseId:'11111111-1111-4111-8111-111111111111',cloudflareRouting:{zoneId,pin,workers},workerOrigin:'https://edge.workers.dev'};
   const domains=['verdict.games','www.verdict.games'].map(hostname=>({hostname,service:workers.GATEWAY.name,zone_id:zoneId,environment:'production'}));
   const state={routes:[],domains,info:{page:1,total_count:2},disabled:false,requests:0};
   const send=async(input,init)=>{
@@ -31,6 +31,18 @@ function fixture(){
     if(p.endsWith('/domains'))return Response.json({success:true,result:state.domains,result_info:state.info});
     if(p.endsWith('/routes'))return reply(state.routes);
     if(p.endsWith(zoneId))return reply({id:zoneId,account:{id:accountId},name:'verdict.games',status:'active',paused:false});
+    if(p.includes('/verdictgames-shared-catalogue-admission/')){
+      const id='11111111-1111-4111-8111-111111111111';
+      if(p.endsWith('/deployments'))return reply({deployments:[{versions:[{version_id:id,percentage:100}]}]});
+      if(p.endsWith('/subdomain'))return reply({enabled:false,previews_enabled:false});
+      const fields={PUBLIC_CATALOGUE_GENERATION:'d'.repeat(64),READ_ADMISSION_GENERATION:'d'.repeat(64),
+        ADMISSION_RECOVERY_GENERATION:'b'.repeat(64),ADMISSION_PAIR_EXPIRES:String(Date.now()+60000),
+        SHELL_METERED_PROBES:'1',SHELL_GROUP_VISIBILITY:'1',...state.authority};
+      return reply({id,resources:{bindings:[
+        ...Object.entries(fields).map(([name,text])=>({name,text,type:'plain_text'})),
+        {name:'LOCAL',type:'durable_object_namespace',namespace_id:'9'.repeat(32),class_name:'CatalogueReadAdmission'},
+        {name:'VISIBILITY',type:'d1',id}]}});
+    }
     const role=roles.find(r=>p.includes('/'+workers[r].name+'/'));
     const w=workers[role];
     if(p.endsWith('/subdomain'))return reply({enabled:state.disabled,previews_enabled:false});
@@ -55,6 +67,9 @@ function fixture(){
         bindings.push({type:'plain_text',name:'READ_ADMISSION_GENERATION',text:state.signed});
       if(role==='GATEWAY')bindings.push({type:'plain_text',name:'APP_RUNTIME_PIN',text:state.runtime},
         {type:'assets',name:'APP_RUNTIME_BYTES'});
+      if(state.incumbent&&['SEARCH','EXPLORE'].includes(role))bindings.push(
+        {name:'SHELL_GROUP_VISIBILITY',type:'plain_text',text:'1'},
+        {name:'READ_ADMISSION',type:'durable_object_namespace',namespace_id:'9'.repeat(32),class_name:'CatalogueReadAdmission'});
       state.change?.(role,bindings);
     }
     return reply({id:w.version,resources:{script:{etag:state.etag??w.etag},bindings,
@@ -92,6 +107,9 @@ test('private preflight reads the undeployed gateway while the incumbent remains
     return result;
   }
   assert.deepEqual(await check(),{privateOnly:true,stagedGateway:true,services:6});
+  await assert.rejects(check({authority:{ADMISSION_PAIR_EXPIRES:'1700000000000'}}),/drift/);
+  await assert.rejects(check({change(role,b){if(role==='SEARCH')b.pop()}}),/drift/);
+  await assert.rejects(check({change(role,b){if(role==='EXPLORE')b.at(-1).namespace_id='f'.repeat(32)}}),/drift/);
   for(const problem of [{drift:true},{split:true},{disabled:true},{incumbent:null},{etag:'wrong'},
     {routes:[{}]},{service:'other'},{runtime:'b'.repeat(64)},{signed:'f'.repeat(64)}]){
     await assert.rejects(check(problem),/drift/);

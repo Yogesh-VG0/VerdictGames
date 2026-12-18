@@ -14,10 +14,11 @@ export function shellIdentity(receipt) {
 // signed generation, current routing, quota and journal. No DNS, first
 // activation, certificate extension, visibility change or cross-source switch.
 // The journal CAS and serving pointer must use one durable transaction.
-export async function renewQueryShell({publisher,clock=Date.now}) {
+export async function renewQueryShell({publisher,clock=Date.now,expectedPrevious}) {
   const active=await publisher.readVerifiedActive();
   if(typeof active.queries!=='string'||!hex.test(active.queries))throw Error('Missing current query pair');
   const previous=shellIdentity(active);
+  if(expectedPrevious!==undefined && expectedPrevious!==previous)throw Error('Armed pointer changed');
   const due=shellRefreshDue(active);
   if(clock()<due)return {state:'current',due};
   const cutoff=due+60000;

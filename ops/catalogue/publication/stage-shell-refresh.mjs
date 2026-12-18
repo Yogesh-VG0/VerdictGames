@@ -44,11 +44,12 @@ export async function stageShellRefresh({ readVerifiedState, renderCatalogue, re
   const issued=clock();
   const state=await readVerifiedState();
   const { generation, build, certificateExpires, epoch, revision }=state;
-  if (![generation,build,revision].every(v=>typeof v==='string' && hex.test(v)) ||
+  if ((state.ownerCards!==undefined && state.ownerCards!==true) || ![generation,build,revision].every(v=>typeof v==='string' && hex.test(v)) ||
       !Number.isSafeInteger(epoch) || epoch<0 || !Number.isSafeInteger(certificateExpires) ||
       certificateExpires<=issued+30000) throw Error('Invalid or expiring source');
   const sameSource=current=>current.generation===generation && current.build===build &&
-    current.epoch===epoch && current.revision===revision && current.certificateExpires===certificateExpires;
+    current.epoch===epoch && current.revision===revision && current.certificateExpires===certificateExpires &&
+    current.ownerCards===state.ownerCards;
   // Resume only immutable manifests whose bytes still match their pins.
   async function retained(receipt,kind,identity) {
     if (!receipt || !hex.test(receipt.pin) || receipt.expires<=issued+refreshLead) return false;

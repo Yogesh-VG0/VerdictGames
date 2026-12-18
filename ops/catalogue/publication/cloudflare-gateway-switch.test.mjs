@@ -29,7 +29,7 @@ function fixture(t) {
   const opened={candidate,id:hash(candidate)};
   const next=route(generation,20),back=route(hash(3),30);
   const routePin=hash(buildCloudflareTransition(opened,{active:old,successor:next,recovery:back}));
-  const config={...old,cloudflareWithdrawal:{applicationBuild,successor:next.cloudflareRouting,recovery:back.cloudflareRouting}};
+  const config={...old,visibilityDatabaseId:uuid(99),cloudflareWithdrawal:{applicationBuild,successor:next.cloudflareRouting,recovery:back.cloudflareRouting}};
   const approval=buildGatewayApproval(opened,config,routePin,uuid(90),2000,60000);
   const db=new DatabaseSync(':memory:');
   t.after(()=>db.close());
@@ -74,6 +74,17 @@ function fixture(t) {
     if(path.endsWith(zoneId))return reply({id:zoneId,account:{id:accountId},status:'active',paused:false,name:'verdict.games'});
     if(path.endsWith('/subdomain'))return reply({enabled:false,previews_enabled:false});
     const name=path.split('/scripts/')[1].split('/')[0];
+    if(name==='verdictgames-shared-catalogue-admission'){
+      if(path.endsWith('/deployments'))return reply({deployments:[{versions:versions(uuid(95))}]});
+      assert.ok(path.endsWith('/versions/'+uuid(95)));
+      const fields={PUBLIC_CATALOGUE_GENERATION:generation,READ_ADMISSION_GENERATION:generation,
+        ADMISSION_RECOVERY_GENERATION:recovery.generation,ADMISSION_PAIR_EXPIRES:String(Date.now()+60000),
+        SHELL_GROUP_VISIBILITY:'1',SHELL_METERED_PROBES:'1'};
+      return reply({id:uuid(95),resources:{bindings:[
+        ...Object.entries(fields).map(([name,text])=>({name,text,type:'plain_text'})),
+        {name:'LOCAL',type:'durable_object_namespace',class_name:'CatalogueReadAdmission',namespace_id:'d'.repeat(32)},
+        {name:'VISIBILITY',type:'d1',id:uuid(99)}]}});
+    }
     if(name===approval.gateway&&path.endsWith('/deployments'))return reply({deployments});
     const route=(name.endsWith('-20')||path.endsWith(uuid(20))?next:old).cloudflareRouting;
     const role=roles.find(r=>route.workers[r].name===name);
@@ -82,6 +93,9 @@ function fixture(t) {
     assert.ok(path.endsWith('/versions/'+w.version));
     const bindings=Object.entries({RELEASE_PIN:route.pin,PUBLIC_CATALOGUE_GENERATION:route.signedOrigin,
       READ_ADMISSION_GENERATION:route.signedOrigin}).map(([name,text])=>({name,text,type:'plain_text'}));
+    if(['SEARCH','EXPLORE'].includes(role))bindings.push(
+      {type:'plain_text',name:'SHELL_GROUP_VISIBILITY',text:'1'},
+      {type:'durable_object_namespace',name:'READ_ADMISSION',class_name:'CatalogueReadAdmission',namespace_id:'d'.repeat(32)});
     if(role==='GATEWAY')bindings.push({type:'assets',name:'APP_RUNTIME_BYTES'},
       {type:'plain_text',name:'APP_RUNTIME_PIN',text:route.runtimePin});
     for(const svc of role==='GATEWAY'?roles.slice(1):role==='ORIGIN'?['SIGNED_CATALOGUE']:role==='SHELL'?['APP','OWNER']:['APP'])
