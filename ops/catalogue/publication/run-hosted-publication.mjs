@@ -1,3 +1,4 @@
+import { heldDispatch, checkHeldBody } from './held-dispatch.mjs';
 import { buildGatewayApproval, switchWithdrawalGateway } from './cloudflare-gateway-switch.mjs';
 import { withdrawalRoute } from "./cloudflare-transition.mjs";
 import { cloudflareRouteIdentity, verifyHeldWithdrawalIngress } from "./cloudflare-routing.mjs";
@@ -129,6 +130,7 @@ async function run(env, allowPreparation = true, readBudget, admissionSample) {
     env.GITHUB_ACTIONS === "true" &&
     env.GITHUB_REPOSITORY === "Yogesh-VG0/VerdictGames" && env.GITHUB_REF === "refs/heads/main" &&
     env.GITHUB_RUN_ATTEMPT === "1", "Publisher requires a first-attempt canonical hosted job");
+  if (heldDispatch(env)) allowPreparation = false;
   phase = "protected configuration";
   const config = unpackConfig(env.CATALOGUE_PUBLISHER_CONFIG);
   assert.ok(config && config.visibilityDatabaseId !== config.catalogueDatabaseId &&
@@ -499,6 +501,7 @@ async function run(env, allowPreparation = true, readBudget, admissionSample) {
     try {
       const current = await control.prepare("SELECT body,signature,candidate_sha256 FROM hosted_publication_candidate WHERE slot=1").bind().first();
       const prior = current && openHostedPublication(current, key);
+      checkHeldBody(env, env.CATALOGUE_SCOPED_WITHDRAWAL_BODY);
       const opened = scopedWithdrawalEnvelope(env.CATALOGUE_SCOPED_WITHDRAWAL_BODY, env.CATALOGUE_PUBLISHER_STAGED_RELEASE, key, Date.now(), prior, config);
       const { candidate, recovery } = opened;
       if (Object.hasOwn(candidate.plan.manifest, "bridgeDocuments")) await checkWithdrawalAssets(control, candidate, key);
@@ -519,6 +522,7 @@ async function run(env, allowPreparation = true, readBudget, admissionSample) {
           (previous && sameScopedWithdrawalWithNewRouting(previous, candidate))),
       "The current withdrawal fence, recovery upload or protected queue changed");
       assert.deepEqual([...visibility.denied].sort(), [...candidate.denied].sort());
+      checkHeldBody(env, opened.envelope.body);
       return enqueueHostedPublication({ ...opened, control, cloud, config,
         hold: createPublicationWriteBudget(control, quota), expectedPrevious: current.signature });
     } finally {
@@ -739,6 +743,7 @@ async function run(env, allowPreparation = true, readBudget, admissionSample) {
   }
   phase = "D1 candidate readback";
   const queued = await control.prepare("SELECT candidate_sha256,body,signature FROM hosted_publication_candidate WHERE slot=?").bind(1).first();
+  checkHeldBody(env, queued?.body);
   if (mode === 'verify-renewal-readiness') {
     phase = 'read-only renewal reconciliation';
     assert.ok(env.GITHUB_ACTOR_ID === '175027490' && env.GITHUB_EVENT_NAME === 'workflow_dispatch' && !writeToken);
@@ -872,6 +877,7 @@ async function run(env, allowPreparation = true, readBudget, admissionSample) {
       assert.ok(accepted?.accepted===1 && await cloud.readDeployment()===successor.workerVersion,
         'Cloudflare routing rebind requires the accepted successor');
     }
+    if (heldDispatch(env)) assert.ok(transitionRouting && !rebound, 'Expected the unaccepted withdrawal handoff');
     const handoff = transitionRouting && !rebound;
     // Consume only a separately pinned owner dispatch. Never arm a switch
     // through renewal, a routine schedule or a read-only verification.
@@ -1328,6 +1334,7 @@ async function run(env, allowPreparation = true, readBudget, admissionSample) {
     const transition = { candidate, id, envelope: queued, control, catalogue, ledger, hold, cloud, evidence,
       stage: name => { phase = name; } };
     async function executeTransition(options = {}) {
+      checkHeldBody(env, queued.body);
       const result = await runHostedPublication({ ...transition, ...options });
       if (!serving || mode !== 'apply' || !['accepted', 'reconciled', 'already-accepted'].includes(result.outcome)) return result;
       await verifyAcceptedRelease({ ...candidate, kind: 'renewal', from: Date.now(), active: successor }, successor, { pinRouting: true });
