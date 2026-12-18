@@ -1,4 +1,5 @@
 import { cloudflareRouteIdentity } from "./cloudflare-routing.mjs";
+import { checkWithdrawalDocuments } from "./withdrawal-documents.mjs";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
@@ -49,6 +50,7 @@ export async function verifyScopedWithdrawalReceipt(catalogue, control, candidat
   ]);
   assert.ok(accepted?.accepted === 1, "Scoped withdrawal incumbent has no acknowledged publication");
   assert.deepEqual(current, receipt, "Scoped withdrawal D1 inventory differs from its signed proof");
+  if (Object.hasOwn(manifest, "bridgeDocuments")) await checkWithdrawalDocuments(catalogue, control, candidate);
   return current;
 }
 

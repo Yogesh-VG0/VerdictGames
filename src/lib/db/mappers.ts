@@ -154,7 +154,7 @@ export function mapGameRowAt(input: GameRow, observedNow: number): Game {
   const unverifiedSteamBlend = hasLegacyWrongSteamBlend(input);
   const flagProvisional = (row as GameRow & { is_provisional?: boolean }).is_provisional ?? false;
   const releaseStatus = row.release_status?.toLowerCase().replace(/_/g,'-') || undefined;
-  const originalEarlyAccessDay = reviewedOriginalEarlyAccessDay(row.slug, row.steam_app_id, row.release_date);
+  const originalEarlyAccessDay = reviewedOriginalEarlyAccessDay(row.slug, row.steam_app_id, row.release_date, row.id);
 
   /* Stubs may set verdict_label to COMING SOON without is_provisional (e.g. migration 008 not applied). */
   const rowVerdict = row.verdict_label as VerdictLabel | undefined;

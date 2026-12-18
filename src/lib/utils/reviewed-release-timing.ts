@@ -20,11 +20,19 @@ export function getReviewedStoreLaunch(rawgId?: number | null, observedDate?: st
   if (launch && (!steamAppId || steamAppId === launch.steam) && (!observedDate || observedDate.slice(0, 10) <= launch.date)) return launch;
 }
 
-export function reviewedOriginalEarlyAccessDay(slug: string, steamAppId?: number | null, fullDay?: string | null) {
-  const record = storeReleases.find(item => item.slug === slug && item.app === steamAppId && item.full === fullDay);
-  if (record?.early && record.full) return record.early;
+// Historical evidence only. A reviewed milestone does not authorize a source write.
+const reviewedMilestones = [
+  ...storeReleases,
   // https://www.valheimgame.com/news/valheim-1-0-has-arrived-/
-  if (slug === 'valheim' && steamAppId === 892970 && fullDay === '2026-09-09') return '2021-02-02';
+  { id: '1c43ab96-9e09-494d-86d8-50376b90d906', slug: 'valheim', app: 892970,
+    full: '2026-09-09', early: '2021-02-02' },
+];
+
+export function reviewedOriginalEarlyAccessDay(slug: string, steamAppId: number | null | undefined,
+  fullDay: string | null | undefined, gameId: string) {
+  const record = reviewedMilestones.find(item => item.id === gameId && item.slug === slug &&
+    item.app === steamAppId && item.full && item.full === fullDay);
+  return record?.early;
 }
 
 export function getReviewedReleaseTiming(rawgId: number | null | undefined, date?: string | null, providerTiming?: ReleaseTiming, steamAppId?: number | null): ReleaseTiming | undefined {
