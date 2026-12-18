@@ -1,3 +1,4 @@
+import {verifyPublicBytes} from './public-build-credentials.mjs';
 import {createHash} from 'node:crypto';
 import {prepareApplicationRuntime} from '../edge/application-runtime.mjs';
 
@@ -10,6 +11,7 @@ export async function prepareRuntimeOverlay({generation,build,expires,staticPin,
   if(![generation,build,staticPin].every(v=>typeof v==='string'&&hex.test(v))||
      !Number.isSafeInteger(expires)||expires<=Date.now()||!(files instanceof Map))
     throw Error('Invalid overlay source');
+  for(const bytes of files.values())verifyPublicBytes(bytes);
   const signed=new Map();
   for(const [path,size,pin] of inventory){
     if(!path.startsWith('/_next/static/'))continue;
