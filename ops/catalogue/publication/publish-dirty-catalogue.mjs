@@ -1,3 +1,4 @@
+import { reviewedOriginalEarlyAccessDay } from "../../../src/lib/utils/reviewed-release-timing.ts";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { activatePlannedCatalogue, planCatalogueGeneration } from "./plan-catalogue-generation.mjs";
@@ -17,18 +18,27 @@ const publicCardFields = new Set(`id slug title subtitle coverImage headerImage 
   releaseDate releaseTiming releaseDateTba description score verdictLabel verdictSummary pros cons monetization performanceNotes
   monetizationNotes steamUrl playStoreUrl steamAppId reviewCount userScore featured trending priceCurrent priceCurrency priceLowest
   priceDealUrl isFree currentPlayers peakPlayers24h playersUpdatedAt trailerUrl trailerThumbnail igdbRating igdbUrl wikipediaUrl
-  wikipediaExcerpt metacriticUrl websiteUrl redditUrl steamRatingLabel rawgMetacritic rawgRating scoreSource lastEnrichedAt
+  wikipediaExcerpt metacriticUrl websiteUrl redditUrl steamRatingLabel steamReviewCount originalEarlyAccessDay rawgMetacritic rawgRating scoreSource lastEnrichedAt
   enrichmentSources hltbMain hltbExtras hltbCompletionist franchise isFeaturedManual isTrendingManual trendingReason momentum
   isProvisional releaseStatus confidence communityScore criticScore verdictScore`.split(/\s+/));
 const pageFields = new Set(["items", "page", "pageSize", "total", "totalIsExact", "hasMore", "next", "notice"]);
 const scalar = value => value === null || ["string", "boolean", "number"].includes(typeof value);
+
+function verifiedCardEvidence(item) {
+  if (Object.hasOwn(item, "steamReviewCount") &&
+      (!Number.isSafeInteger(item.steamAppId) || item.steamAppId <= 0 || item.steamAppId > 4294967295 ||
+       !Number.isSafeInteger(item.steamReviewCount) || item.steamReviewCount <= 0)) return false;
+  return !Object.hasOwn(item, "originalEarlyAccessDay") ||
+    (typeof item.originalEarlyAccessDay === "string" &&
+      reviewedOriginalEarlyAccessDay(item.slug, item.steamAppId, item.releaseDate, item.id) === item.originalEarlyAccessDay);
+}
 
 export function verifyPublicPreparedPage(body, visible) {
   const page = JSON.parse(body);
   assert.ok(page?.success === true && Object.keys(page).every(key => key === "success" || key === "data") &&
     Array.isArray(page.data?.items) && page.data.items.length <= 25 &&
     Object.entries(page.data).every(([key, value]) => pageFields.has(key) && (key === "items" || scalar(value))) &&
-    page.data.items.every(item => item && visible.has(item.id) && Object.entries(item).every(([key, value]) =>
+    page.data.items.every(item => item && visible.has(item.id) && verifiedCardEvidence(item) && Object.entries(item).every(([key, value]) =>
       publicCardFields.has(key) && (key === "releaseTiming" && value !== null && typeof value === "object"
         ? Object.entries(value).every(([field, timing]) => ["precision", "value"].includes(field) && typeof timing === "string")
         : Array.isArray(value) ? value.every(scalar) : scalar(value)))),

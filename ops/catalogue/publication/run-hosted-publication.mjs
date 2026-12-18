@@ -43,6 +43,7 @@ import { installServingCatalogueStage, maxServingBatchesPerSlot, prepareServingC
   readServingCatalogueCompletion, runServingCatalogueStaging, sealServingCatalogueCompletion,
   servingCompletionReadLimit, servingPassReadLimit } from "./prepare-serving-catalogue.mjs";
 import { installWithdrawalVisibility } from "./install-withdrawal-visibility.mjs";
+import { checkWithdrawalAssets } from "./withdrawal-documents.mjs";
 import { sameScopedWithdrawalWithNewRouting, scopedWithdrawalEnvelope, verifyScopedWithdrawalReceipt } from "./scoped-withdrawal-publication.mjs";
 
 import { applyScopedSteamIndexes, readScopedSteamIndexProof, scopedSteamIndexesMatch } from "./scoped-steam-indexes.mjs";
@@ -500,6 +501,7 @@ async function run(env, allowPreparation = true, readBudget, admissionSample) {
       const prior = current && openHostedPublication(current, key);
       const opened = scopedWithdrawalEnvelope(env.CATALOGUE_SCOPED_WITHDRAWAL_BODY, env.CATALOGUE_PUBLISHER_STAGED_RELEASE, key, Date.now(), prior, config);
       const { candidate, recovery } = opened;
+      if (Object.hasOwn(candidate.plan.manifest, "bridgeDocuments")) await checkWithdrawalAssets(control, candidate, key);
       const vercelToken = await readRoutingCredential(config, env);
       sql = await openPublicationSource(config, env);
       const ledger = createWithdrawalLedger(control);
