@@ -150,3 +150,20 @@ test("a reviewed inactive upload can pass its pin to serving rollback while prod
   assert.equal(staged.successor.workerVersion, recovery);
   assert.equal(await options.cloud.readDeployment(), original);
 });
+
+test('version staging accepts explicit Wrangler OAuth and refuses mixed or malformed credentials', async t => {
+  const { options, requests } = fixture(t);
+  const token = 'fixture.session-for-local-test-only';
+  const wranglerSession = { type: 'oauth', token };
+  await assert.rejects(stageHostedGeneration({ ...options, wranglerSession }), /Invalid Wrangler/);
+  await assert.rejects(stageHostedGeneration({ ...options, writeToken: token }), /Invalid changed/);
+  const { writeToken, ...base } = options;
+  assert.ok(writeToken);
+  for (const invalid of [null,{type:'other',token},{type:'oauth',token:token+'\nHeader: invalid'}]){
+    await assert.rejects(stageHostedGeneration({ ...base, wranglerSession:invalid }), /Invalid Wrangler/);
+  }
+  assert.equal(requests.length,0);
+  const result = await stageHostedGeneration({ ...base, wranglerSession });
+  assert.equal(result.successor.workerVersion,successor);
+  assert.equal(await options.cloud.readDeployment(),original);
+});
