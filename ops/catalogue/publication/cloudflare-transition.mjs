@@ -1,3 +1,4 @@
+import { isMissedWithdrawal } from "./missed-withdrawal.mjs";
 import assert from "node:assert/strict";
 import { cloudflareRouteIdentity, requireIsolatedGatewayVersions } from "./cloudflare-routing.mjs";
 import { migrationDigest } from "./reconcile-current-data.mjs";
@@ -21,7 +22,8 @@ export function buildCloudflareTransition({candidate, id}, configs) {
     plan.expectedActive === active.generation && plan.generation === successor.generation &&
     plan.manifestSha256 === successor.generation && migrationDigest(manifest) === successor.generation &&
     manifest.artifacts?.static === successor.assetSha256 && successor.epoch === active.epoch + 2 &&
-    Number.isSafeInteger(from) && Number.isSafeInteger(until) && from < until && until < active.expiresAt &&
+    Number.isSafeInteger(from) && Number.isSafeInteger(until) && from < until &&
+    (until < active.expiresAt || isMissedWithdrawal(candidate)) &&
     until < successor.expiresAt && recovery && ["assetSha256", "sitemapSha256", "projectionSha256",
       "sourceControlsSha256", "epoch", "expiresAt"].every(k => recovery[k] === successor[k]));
   const routes = {};
