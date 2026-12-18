@@ -333,3 +333,24 @@ test('operator CLI requires a command-bound software preflight receipt', t => {
   assert.equal(invoke('--verify-withdrawal', { ...receipt, softwareCommandId: command.id }).status, 0);
   assert.equal(invoke('--apply', { success: true, commandId: command.id, affected: [{ id: id(1) }] }).status, 0);
 });
+
+test('private readiness diagnostics never reflect SQL, credentials or arbitrary error codes', async () => {
+  const env = { SOURCE_MUTATION_ORIGIN: 'https://operator.invalid', SOURCE_MUTATION_PROOF: 'a'.repeat(64) };
+  for (const code of ['42501','28P01','private value']) {
+    const worker = createSourceMutationWorker({
+      verifyAdmin: async actor => actor,
+      verifyWithdrawalReadiness: async (_,step) => {
+        step('identity');
+        step('private value');
+        throw Object.assign(new Error('private value'), {code});
+      },
+    });
+    const res = await worker.fetch(new Request(env.SOURCE_MUTATION_ORIGIN+'/internal/source/withdrawal-readiness',{
+      method:'POST',body:JSON.stringify({actorId:id(1)}),
+      headers:{Authorization:'Bearer '+env.SOURCE_MUTATION_PROOF,'Content-Type':'application/json'},
+    }),env);
+    assert.equal(res.status,503);
+    assert.match(res.headers.get('cache-control'),/no-store/);
+    assert.deepEqual(await res.json(),{success:false,phase:'identity',code:code==='private value'?'unavailable':code});
+  }
+});

@@ -84,6 +84,16 @@ export function enrichmentReport(row) {
     below_pace:week*45<total*7 && fresh<total };
 }
 
+// Games without a checkpoint must enter rotation before the coverage
+// deadline. An impossible future observation is unknown, never a reason
+// to postpone collection. A durable retry or compact checkpoint wins.
+export function rotationDueAt(sql, admitted) {
+  return sql`coalesce(s.next_attempt_at,
+    CASE WHEN g.last_enriched_at<=now() THEN g.last_enriched_at +
+      CASE WHEN ${!!admitted} THEN interval '42 days' ELSE interval '45 days' END END,
+    '-infinity'::timestamptz)`;
+}
+
 // One urgent record, then one rotating record, preserving each queue's order.
 // Interrupted runs must reach the oldest eligible game before all priority slots.
 export function interleaveRefresh(priority, rotating) {
