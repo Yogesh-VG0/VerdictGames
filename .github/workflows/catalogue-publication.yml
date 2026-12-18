@@ -36,9 +36,13 @@ on:
         description: Verify the live release, check an inactive Worker, or apply the signed candidate
         type: choice
         default: verify
-        options: [verify, verify-private-route, verify-config, verify-staged, verify-provider-evidence, verify-renewal-intent, verify-renewal-readiness, verify-browse, verify-extra-browse, publish-browse, verify-providers, verify-provider-rotation, publish-providers, verify-provider-generation, publish-provider-generation, verify-static-provider, verify-discovery, prepare-discovery, accept-static-checkpoint, attest-player-retention, install-full-catalogue-stage, install-withdrawal-visibility, verify-serving-plan, stage-serving-catalogue, queue-scoped-withdrawal, apply]
+        options: [verify, verify-private-route, verify-private-editor, verify-config, verify-staged, verify-provider-evidence, verify-renewal-intent, verify-renewal-readiness, verify-browse, verify-extra-browse, publish-browse, verify-providers, verify-provider-rotation, publish-providers, verify-provider-generation, publish-provider-generation, verify-static-provider, verify-discovery, prepare-discovery, accept-static-checkpoint, attest-player-retention, install-full-catalogue-stage, install-withdrawal-visibility, verify-serving-plan, stage-serving-catalogue, queue-scoped-withdrawal, apply]
       staged_release:
         description: Exact Worker receipt JSON or SHA-256 for the requested attestation or checkpoint
+        type: string
+        required: false
+      editor_digest:
+        description: Protected head, editor identity and active deployment digest for verify-private-editor
         type: string
         required: false
       portrait_slug:
@@ -63,7 +67,7 @@ jobs:
       github.repository == 'Yogesh-VG0/VerdictGames' && github.ref == 'refs/heads/main' &&
       github.event_name == 'workflow_dispatch' && github.workflow == 'Catalogue publication' &&
       github.actor_id == '175027490' && github.triggering_actor == github.actor && github.run_attempt == '1' &&
-      inputs.mode == 'verify-private-route' && vars.CATALOGUE_SCOPED_PUBLICATION_HOLD == 'true' &&
+      (inputs.mode == 'verify-private-route' || inputs.mode == 'verify-private-editor') && vars.CATALOGUE_SCOPED_PUBLICATION_HOLD == 'true' &&
       vars.CATALOGUE_PUBLISHER_ENABLED == 'false'
     runs-on: ubuntu-latest
     environment: catalogue-publication
@@ -81,9 +85,16 @@ jobs:
           HELD_ROUTE: ${{ secrets.CATALOGUE_PRIVATE_ROUTE }}
           READ_TOKEN: ${{ secrets.CATALOGUE_PUBLISHER_CF_READ_TOKEN }}
         run: node --input-type=module -e "import {inspectHeldRoute} from './ops/catalogue/publication/inspect-held-route.mjs'; console.log(await inspectHeldRoute(process.env))"
+      - name: Verify editor identity and current deployments with GET only
+        if: inputs.mode == 'verify-private-editor'
+        env:
+          HELD_ROUTE: ${{ secrets.CATALOGUE_PRIVATE_ROUTE }}
+          EXPECTED: ${{ inputs.editor_digest }}
+          EDITOR: ${{ secrets.CATALOGUE_PUBLISHER_WORKER_WRITE_TOKEN }}
+        run: node --input-type=module -e "import {inspectEditor} from './ops/catalogue/publication/inspect-editor.mjs'; console.log(await inspectEditor(process.env))"
   publish:
     if: >-
-      inputs.mode != 'verify-private-route' &&
+      inputs.mode != 'verify-private-route' && inputs.mode != 'verify-private-editor' &&
       github.repository == 'Yogesh-VG0/VerdictGames' && github.ref == 'refs/heads/main' &&
       ((inputs.player_slot != '' && vars.CATALOGUE_EDGE_PLAYER_WRITER == 'true') ||
        (inputs.player_slot == '' && (vars.CATALOGUE_PUBLISHER_ENABLED == 'true' ||
