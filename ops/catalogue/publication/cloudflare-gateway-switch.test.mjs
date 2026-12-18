@@ -93,7 +93,11 @@ function fixture(t) {
     assert.ok(path.endsWith('/versions/'+w.version));
     const bindings=Object.entries({RELEASE_PIN:route.pin,PUBLIC_CATALOGUE_GENERATION:route.signedOrigin,
       READ_ADMISSION_GENERATION:route.signedOrigin}).map(([name,text])=>({name,text,type:'plain_text'}));
-    if(['SEARCH','EXPLORE'].includes(role))bindings.push(
+    if(['SEARCH','EXPLORE','OWNER','SHELL'].includes(role))bindings.push(
+        ...(role==='SHELL'?[{name:'SHELL_BYTES',type:'assets'},
+          {name:'APP_SHELL_MANIFEST',type:'plain_text',text:'a'.repeat(64)},
+          {name:'PUBLIC_SHELL_MANIFEST',type:'plain_text',text:'b'.repeat(64)}]
+          :[{name:'FROZEN_LEASE_PIN',type:'plain_text',text:'c'.repeat(64)}]),
       {type:'plain_text',name:'SHELL_GROUP_VISIBILITY',text:'1'},
       {type:'durable_object_namespace',name:'READ_ADMISSION',class_name:'CatalogueReadAdmission',namespace_id:'d'.repeat(32)});
     if(role==='GATEWAY')bindings.push({type:'assets',name:'APP_RUNTIME_BYTES'},
