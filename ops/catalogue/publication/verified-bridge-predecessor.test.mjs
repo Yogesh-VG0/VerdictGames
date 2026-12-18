@@ -7,6 +7,8 @@ import {cloudflareRouteIdentity} from './cloudflare-routing.mjs';
 import {buildCloudflareTransition} from './cloudflare-transition.mjs';
 import {verifyBridgePredecessor,verifyServingBridgePin} from './verified-bridge-predecessor.mjs';
 
+import {forwardActivationPlan} from './forward-approval.mjs';
+import {verifyForwardGateway, verifyForwardActivation} from './forward-activation.mjs';
 const uuid=n=>'00000000-0000-4000-8000-'+String(n).padStart(12,'0');
 const iso=n=>new Date(n).toISOString();
 function route(n,signedOrigin){
@@ -137,4 +139,84 @@ test('fail closed on upload, deployment, routing, ledger and expiry drift',async
     change(input);
     await assert.rejects(verifyBridgePredecessor(input));
   }
+});
+
+function recoveredFixture(t){
+  const {pin,db}=fixture(t);
+  const {control,cloud,bridge,config,queue}=pin;
+  const c=JSON.parse(queue.body);
+  const {successor,scopedWithdrawalRecovery:recovery}=c;
+  const claim=db.prepare('SELECT claim_utc,accepted_utc,receipt FROM hosted_publication_transition').get();
+  const next={...config,cloudflareRouting:bridge.recovery};
+  const active={...recovery,routingVersion:cloudflareRouteIdentity(next)};
+  const review={kind:'withdrawal-forward-recovery-review-v1',candidateId:bridge.candidateSha256,
+    routePin:bridge.routePin,checkedAt:1520,until:c.until,claim:hash(claim),
+    documentGeneration:hash(c.plan.manifest.bridgeDocuments),denials:c.plan.manifest.tombstonesSha256,
+    current:{workerVersion:successor.workerVersion,generation:successor.generation,routingVersion:cloudflareRouteIdentity(config)},
+    recovery:{workerVersion:active.workerVersion,generation:active.generation,routingVersion:active.routingVersion}};
+  const approval=forwardActivationPlan(review,{from:1550,until:1900,catalogueDeployment:uuid(55),gatewayDeployment:uuid(57)});
+  const approvalPin=hash(approval);
+  bridge.forward={review,approval,approvalPin,successor:config.cloudflareRouting};
+  bridge.deploymentId=uuid(56);
+  db.prepare('INSERT INTO hosted_publication_transition VALUES(?,?,?,?,?,?)').run(uuid(2),uuid(3),bridge.candidateSha256,
+    iso(1600),iso(1800),JSON.stringify({outcome:'accepted',generation:active.generation,workerVersion:uuid(3),
+      routingVersion:active.routingVersion,forwardApproval:approvalPin}));
+  for(const event of ['claimed','promotion-intent','activation-intent'])
+    db.prepare('INSERT INTO hosted_publication_transition_event VALUES(?,?,?,?,?,?,?)').run(uuid(2),iso(1600),uuid(3),
+      bridge.candidateSha256,event,iso(1601),event==='promotion-intent'?JSON.stringify({forwardApproval:approvalPin}):null);
+  const history=[{id:uuid(56),version:uuid(3),createdAt:1700,operation:'Promote the certified catalogue generation'},
+    ...cloud.readDeploymentHistory()];
+  const ledger={...cloud.readLedger(),generation:active.generation,manifestSha256:active.generation};
+  const live={...cloud,readLedger:()=>ledger,readDeployment:()=>uuid(3),readDeploymentHistory:()=>history};
+  const serving={...pin.serving,active,successor:{...pin.serving.successor,routingVersion:active.routingVersion},
+    plan:{...pin.serving.plan,expectedActive:active.generation}};
+  return {input:{...pin,control,config:next,cloud:live,serving},history,db,ledger,
+    probe:{opened:{candidate:c,id:bridge.candidateSha256},config:pin.bridgeConfig,routePin:bridge.routePin,approval,
+      readToken:'r'.repeat(32),clock:()=>1600}};
+}
+
+test('forward predecessor requires both independently pinned acknowledged transitions',async t=>{
+  const {input,db}=recoveredFixture(t);
+  db.exec('PRAGMA query_only=ON');
+  const result=await verifyServingBridgePin(input);
+  assert.equal(result.generation,input.serving.active.generation);
+  for(const alter of [
+    f=>delete f.input.bridge.forward,
+    f=>f.input.mode='sign-and-queue',
+    f=>f.input.bridge.forward.review.claim=hash(19),
+    f=>f.input.bridge.forward.approvalPin=hash(20),
+    f=>f.input.bridge.forward.approval.from=1800,
+    f=>f.history.pop(),
+    f=>f.history[1].id=uuid(99),
+    f=>f.history[0].version=uuid(2),
+    f=>f.history[0].createdAt=1901,
+    f=>f.ledger.pending=1,
+    f=>f.db.exec("DELETE FROM hosted_publication_transition_event WHERE claim_utc='"+iso(1600)+"' AND event='claimed'"),
+    f=>f.db.exec("UPDATE hosted_publication_transition_event SET proof=NULL"),
+    f=>f.db.exec("UPDATE hosted_publication_transition SET receipt=json_set(receipt,'$.forwardApproval','x') WHERE predecessor='"+uuid(2)+"'"),
+    f=>f.db.exec("UPDATE hosted_publication_transition SET receipt=NULL,accepted_utc=NULL WHERE predecessor='"+uuid(1)+"'"),
+    f=>f.db.exec("UPDATE hosted_publication_transition SET receipt=NULL,accepted_utc=NULL WHERE predecessor='"+uuid(2)+"'"),
+  ]){
+    const f=recoveredFixture(t);
+    alter(f);
+    await assert.rejects(verifyServingBridgePin(f.input));
+  }
+});
+
+test('forward approval binds the gateway history and cannot reuse the initial promotion',async t=>{
+  const {probe,input}=recoveredFixture(t);
+  const entries=[{id:uuid(57),annotations:{'workers/message':'Verdict Games gateway '+hash('first')},created_on:iso(1400),versions:[{version_id:uuid(20),percentage:100}]},
+    {id:uuid(58),created_on:iso(700),versions:[{version_id:uuid(10),percentage:100}]}];
+  const send=async(url,opts)=>{
+    assert.equal(opts.method,'GET');
+    assert.equal(opts.redirect,'error');
+    assert.ok(url.endsWith('/workers/scripts/verdictgames-gateway/deployments?per_page=2'));
+    return Response.json({success:true,result:{deployments:entries}});
+  };
+  assert.equal(await verifyForwardGateway({...probe,send}),hash(entries));
+  entries[0].versions[0].percentage=90;
+  await assert.rejects(verifyForwardGateway({...probe,send}));
+  const {review,approval}=input.bridge.forward;
+  assert.throws(()=>forwardActivationPlan(review,{...approval,until:2100}));
+  await assert.rejects(verifyForwardActivation({...probe,review,approvalPin:hash('old')}),/activation pin/);
 });

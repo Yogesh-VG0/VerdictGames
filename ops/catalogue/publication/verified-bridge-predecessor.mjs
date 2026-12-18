@@ -8,6 +8,8 @@ import { migrationDigest } from './reconcile-current-data.mjs';
 import { verifySteamPublicationIncumbent } from './steam-score-publication.mjs';
 import { withdrawalDocumentPlan } from './withdrawal-documents.mjs';
 
+import {forwardActivationPlan} from './forward-approval.mjs';
+
 const check = ok => assert.ok(ok, 'Post-withdrawal serving predecessor is unverified or changed');
 const uuid = s => typeof s === 'string' && /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(s);
 
@@ -31,10 +33,12 @@ export async function verifyServingBridgePin({mode, bridge, queue, key, config, 
     isDeepStrictEqual([...denied].sort(),[...candidate.denied].sort()) &&
     candidate.scopedWithdrawalRecovery.generation===migrationDigest({...candidate.plan.manifest,
       withdrawalRecoveryOf:candidate.successor.generation}));
+  const forward=bridge.forward;
+  if(forward!==undefined)check(forward?.successor && isDeepStrictEqual(bridge.recovery,config.cloudflareRouting));
   const bridgeConfig={...config,cloudflareRouting:bridge.incumbent,
-    cloudflareWithdrawal:{applicationBuild:bridge.applicationBuild,successor:config.cloudflareRouting,
+    cloudflareWithdrawal:{applicationBuild:bridge.applicationBuild,successor:forward?.successor??config.cloudflareRouting,
       recovery:bridge.recovery}};
-  return verifyBridgePredecessor({control,cloud,key,config,bridgeConfig,active,clock,
+  return verifyBridgePredecessor({control,cloud,key,config,bridgeConfig,active,clock,forward,
     routePin:bridge.routePin,candidateSha256:bridge.candidateSha256,deploymentId:bridge.deploymentId});
 }
 
@@ -42,7 +46,9 @@ export async function verifyServingBridgePin({mode, bridge, queue, key, config, 
 // be independently pinned by protected intake. Never infer acceptance from
 // the presence of a Worker, a private rehearsal or a past owner window.
 export async function verifyBridgePredecessor({control, cloud, key, config, bridgeConfig,
-  routePin, candidateSha256, deploymentId, active, clock=Date.now}) {
+  routePin, candidateSha256, deploymentId, active, forward, clock=Date.now}) {
+  const recovered=forward!==undefined;
+  if(recovered)check(forward?.approvalPin && isDeepStrictEqual(forward.successor,bridgeConfig.cloudflareWithdrawal.successor));
   const snapshot = async () => {
     const [row,history,latest] = await Promise.all([
       control.prepare(`SELECT q.body,q.signature,q.candidate_sha256,h.claim_utc,h.accepted_utc,h.receipt,
@@ -51,8 +57,8 @@ export async function verifyBridgePredecessor({control, cloud, key, config, brid
         ON h.predecessor=q.body->>'$.active.workerVersion' AND h.candidate_sha256=q.candidate_sha256
         AND h.target=q.body->>'$.successor.workerVersion'
         WHERE q.slot=1 AND q.candidate_sha256=? AND h.accepted_utc IS NOT NULL
-        AND NOT EXISTS(SELECT 1 FROM hosted_publication_transition WHERE predecessor=h.target)
-        AND NOT EXISTS(SELECT 1 FROM hosted_publication_transition_event WHERE predecessor=h.target)
+        ${recovered ? '' : `AND NOT EXISTS(SELECT 1 FROM hosted_publication_transition WHERE predecessor=h.target)
+        AND NOT EXISTS(SELECT 1 FROM hosted_publication_transition_event WHERE predecessor=h.target)`}
         AND (SELECT count(*) FROM hosted_publication_transition_event e WHERE
           e.predecessor=h.predecessor AND e.target=h.target AND e.candidate_sha256=h.candidate_sha256
           AND e.claim_utc=h.claim_utc AND e.event IN ('claimed','promotion-intent','activation-intent'))=3
@@ -62,10 +68,27 @@ export async function verifyBridgePredecessor({control, cloud, key, config, brid
       cloud.readDeploymentHistory(), cloud.readLatestVersion(),
     ]);
     check(row && uuid(deploymentId) && history[0]?.id===deploymentId);
-    return {row,history,latest};
+    if(!recovered)return {row,history,latest};
+    const hop=await control.prepare(`SELECT h.claim_utc,h.accepted_utc,h.receipt,
+        (SELECT e.proof FROM hosted_publication_transition_event e WHERE e.predecessor=h.predecessor
+          AND e.claim_utc=h.claim_utc AND e.event='promotion-intent') AS proof
+      FROM hosted_publication_transition h JOIN hosted_publication_candidate q
+        ON q.slot=1 AND q.candidate_sha256=h.candidate_sha256
+      WHERE h.predecessor=? AND h.target=? AND h.candidate_sha256=? AND h.accepted_utc IS NOT NULL
+        AND NOT EXISTS(SELECT 1 FROM hosted_publication_transition WHERE predecessor=h.target)
+        AND NOT EXISTS(SELECT 1 FROM hosted_publication_transition_event WHERE predecessor=h.target)
+        AND (SELECT count(*) FROM hosted_publication_transition_event e WHERE e.predecessor=h.predecessor
+          AND e.target=h.target AND e.candidate_sha256=h.candidate_sha256 AND e.claim_utc=h.claim_utc
+          AND e.event IN ('claimed','promotion-intent','activation-intent'))=3
+        AND NOT EXISTS(SELECT 1 FROM hosted_publication_transition_event e WHERE e.predecessor=h.predecessor
+          AND e.claim_utc=h.claim_utc AND e.event IN ('recovered','rollback-intent'))`,128)
+      .bind(forward.review.current.workerVersion,active.workerVersion,candidateSha256).first();
+    check(hop && history.length===3);
+    return {row,history,latest,hop};
   };
   const before=await snapshot();
-  const {row,history:[deployed,previous],latest}=before;
+  const {row,history,latest,hop}=before;
+  const [deployed,previous]=recovered ? history.slice(1) : history;
   const opened=openHostedPublication(row,key);
   const {candidate:c}=opened;
   const {active:old,successor,scopedWithdrawalRecovery:recovery,plan,denied}=c;
@@ -91,21 +114,47 @@ export async function verifyBridgePredecessor({control, cloud, key, config, brid
     receipt.workerVersion===successor.workerVersion && recovery?.workerVersion===latest &&
     deployed.version===successor.workerVersion && deployed.createdAt>=claim && deployed.createdAt<=accepted &&
     deployed.operation==='Promote the certified catalogue generation' &&
-    previous?.version===old.workerVersion && previous.createdAt<claim && previous.id!==deploymentId);
+    previous?.version===old.workerVersion && previous.createdAt<claim && previous.id!==deployed.id);
   // Reconstruct the historical binding only. This neither extends nor
   // authorizes execution in the expired window.
   const route=withdrawalRoute(bridgeConfig,opened,routePin,successor,claim);
-  check(route?.phase==='successor' && receipt.routingVersion===route.pins.routingVersion &&
-    receipt.routingVersion===cloudflareRouteIdentity(config) &&
+  check(route?.phase==='successor' && receipt.routingVersion===route.pins.routingVersion);
+  let live=successor,routing=receipt.routingVersion;
+  if(recovered){
+    const {review,approval,approvalPin}=forward;
+    const started=Date.parse(hop.claim_utc),ended=Date.parse(hop.accepted_utc);
+    const recoveryRoute=withdrawalRoute(bridgeConfig,opened,routePin,recovery,started);
+    const proof=JSON.parse(hop.proof),ack=JSON.parse(hop.receipt);
+    const event=history[0], nested=withdrawalDocumentPlan(c);
+    check(isDeepStrictEqual(approval,forwardActivationPlan(review,approval)) &&
+      approvalPin===migrationDigest(approval) && approval.catalogueDeployment===deployed.id &&
+      review.checkedAt>=accepted && review.checkedAt<=started && review.until===c.until &&
+      review.candidateId===opened.id && review.routePin===routePin &&
+      review.claim===migrationDigest({claim_utc:row.claim_utc,accepted_utc:row.accepted_utc,receipt:row.receipt}) &&
+      review.documentGeneration===nested.generation && review.denials===m.tombstonesSha256 &&
+      isDeepStrictEqual(review.current,{...route.pins,workerVersion:successor.workerVersion}) &&
+      isDeepStrictEqual(review.recovery,{...recoveryRoute.pins,workerVersion:recovery.workerVersion}) &&
+      recovery.generation===migrationDigest({...m,withdrawalRecoveryOf:successor.generation}) &&
+      approval.from>=c.from && approval.until<=c.until && started>=approval.from &&
+      started<=event.createdAt && event.createdAt<=ended && ended<approval.until && ended<=clock() &&
+      event.version===latest && event.operation==='Promote the certified catalogue generation' &&
+      new Set(history.map(item=>item.id)).size===3 && history.every(item=>uuid(item.id)) &&
+      isDeepStrictEqual(proof,{forwardApproval:approvalPin}) && ack.forwardApproval===approvalPin &&
+      ['accepted','reconciled'].includes(ack.outcome) && ack.generation===recovery.generation &&
+      ack.workerVersion===recovery.workerVersion && ack.routingVersion===recoveryRoute.pins.routingVersion);
+    live=recovery;
+    routing=ack.routingVersion;
+  }
+  check(routing===cloudflareRouteIdentity(config) &&
     uuid(config.visibilityDatabaseId) && config.visibilityDatabaseId===bridgeConfig.visibilityDatabaseId &&
     uuid(config.catalogueDatabaseId) && config.catalogueDatabaseId!==config.visibilityDatabaseId &&
     config.catalogueDatabaseId===bridgeConfig.catalogueDatabaseId &&
     config.workerName==='verdictgames-offline-scoped-preview' && bridgeConfig.workerName===config.workerName &&
     config.sourceProjectRef===c.source.projectRef && config.sourceProjectRef===bridgeConfig.sourceProjectRef &&
-    isDeepStrictEqual(active,{...successor,routingVersion:receipt.routingVersion}));
+    isDeepStrictEqual(active,{...live,routingVersion:routing}));
   await Promise.all([verifyWithdrawalSettlement(control,c),verifySteamPublicationIncumbent(cloud,control,active),
-    verifyStagedWorker(cloud,active,config,clock),verifyStagedWorker(cloud,recovery,config,clock)]);
+    verifyStagedWorker(cloud,active,config,clock),verifyStagedWorker(cloud,recovered?successor:recovery,config,clock)]);
   const [after,ledger]=await Promise.all([snapshot(),cloud.readLedger()]);
-  check(isDeepStrictEqual(before,after) && matchesCertificate(ledger,successor) && clock()<successor.expiresAt);
+  check(isDeepStrictEqual(before,after) && matchesCertificate(ledger,live) && clock()<successor.expiresAt);
   return {candidateSha256:opened.id, deploymentId, latestUpload:latest, generation:active.generation};
 }

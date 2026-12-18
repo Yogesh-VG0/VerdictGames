@@ -93,7 +93,15 @@ async function main(env) {
         seal: await readServingCatalogueCompletion(catalogue, binding.stage, binding.plan), completion,
         claimed: queue.claimed, now: Date.now() });
     }
-    assert.ok(queue && (replacement || queue.target === active.workerVersion && queue.accepted || final && queue.signature === envelope.signature),
+    // A reviewed forward recovery keeps the original signed queue. Require
+    // both named hops here and both accepted journal receipts below. Never
+    // use this read-only exception for a signing or replacement dispatch.
+    const forward = bridgePin && mode === "verify-pin" && acceptedBridge.forward;
+    const acknowledged = forward
+      ? queue?.target === forward.review?.current?.workerVersion &&
+        active.workerVersion === forward.review?.recovery?.workerVersion
+      : queue?.target === active.workerVersion;
+    assert.ok(queue && (replacement || acknowledged && queue.accepted || final && queue.signature === envelope.signature),
       "The protected queue has a different owner");
     if (!bridgePin) assert.ok(latest === (final ? successor.workerVersion : latestSteam.workerVersion));
     phase = "exact static and staged source intake";

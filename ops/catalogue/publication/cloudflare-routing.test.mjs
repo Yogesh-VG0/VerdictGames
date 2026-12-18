@@ -67,7 +67,11 @@ function fixture(){
         bindings.push({type:'plain_text',name:'READ_ADMISSION_GENERATION',text:state.signed});
       if(role==='GATEWAY')bindings.push({type:'plain_text',name:'APP_RUNTIME_PIN',text:state.runtime},
         {type:'assets',name:'APP_RUNTIME_BYTES'});
-      if(state.incumbent&&['SEARCH','EXPLORE'].includes(role))bindings.push(
+      if(state.incumbent&&['SEARCH','EXPLORE','OWNER','SHELL'].includes(role))bindings.push(
+        ...(role==='SHELL'?[{name:'SHELL_BYTES',type:'assets'},
+          {name:'APP_SHELL_MANIFEST',type:'plain_text',text:'a'.repeat(64)},
+          {name:'PUBLIC_SHELL_MANIFEST',type:'plain_text',text:'b'.repeat(64)}]
+          :[{name:'FROZEN_LEASE_PIN',type:'plain_text',text:'c'.repeat(64)}]),
         {name:'SHELL_GROUP_VISIBILITY',type:'plain_text',text:'1'},
         {name:'READ_ADMISSION',type:'durable_object_namespace',namespace_id:'9'.repeat(32),class_name:'CatalogueReadAdmission'});
       state.change?.(role,bindings);
@@ -110,6 +114,8 @@ test('private preflight reads the undeployed gateway while the incumbent remains
   await assert.rejects(check({authority:{ADMISSION_PAIR_EXPIRES:'1700000000000'}}),/drift/);
   await assert.rejects(check({change(role,b){if(role==='SEARCH')b.pop()}}),/drift/);
   await assert.rejects(check({change(role,b){if(role==='EXPLORE')b.at(-1).namespace_id='f'.repeat(32)}}),/drift/);
+  await assert.rejects(check({change(role,b){if(role==='OWNER')b.find(v=>v.name==='FROZEN_LEASE_PIN').text='f'.repeat(64)}}),/drift/);
+  await assert.rejects(check({change(role,b){if(role==='SHELL')b.find(v=>v.name==='SHELL_BYTES').name='PUBLIC'}}),/drift/);
   for(const problem of [{drift:true},{split:true},{disabled:true},{incumbent:null},{etag:'wrong'},
     {routes:[{}]},{service:'other'},{runtime:'b'.repeat(64)},{signed:'f'.repeat(64)}]){
     await assert.rejects(check(problem),/drift/);

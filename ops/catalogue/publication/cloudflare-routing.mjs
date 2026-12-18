@@ -204,7 +204,22 @@ async function inspectBindings(config,token,release,send,publicTraffic,incumbent
       if(['SEARCH','EXPLORE','SHELL'].includes(role)||bindings.some(b=>b.name==='READ_ADMISSION_GENERATION'))
         requireMatch(text('READ_ADMISSION_GENERATION',signedOrigin));
     }
-    if(authority&&['SEARCH','EXPLORE'].includes(role)){
+    if(authority&&['SEARCH','EXPLORE','OWNER','SHELL'].includes(role)){
+      if(role==='SHELL'){
+        const assets=bindings.filter(b=>b.type==='assets');
+        requireMatch(assets.length===1&&assets[0].name==='SHELL_BYTES'&&
+          v.resources.script_runtime?.assets?.raw_run_worker_first===true&&
+          v.resources.script_runtime.assets.serve_directly===false&&
+          ['APP_SHELL_MANIFEST','PUBLIC_SHELL_MANIFEST'].every(name=>{
+            const value=bindings.find(b=>b.name===name)?.text;
+            return valid(sha,value)&&text(name,value);
+          }));
+      }else{
+        const lease=bindings.find(b=>b.name==='FROZEN_LEASE_PIN')?.text;
+        requireMatch(valid(sha,lease)&&text('FROZEN_LEASE_PIN',lease)&&
+          (!authority.lease||authority.lease===lease));
+        authority.lease=lease;
+      }
       const objects=bindings.filter(b=>b.type==='durable_object_namespace'||b.name==='READ_ADMISSION');
       const b=objects[0];
       requireMatch(objects.length===1&&b.type==='durable_object_namespace'&&b.name==='READ_ADMISSION'&&
