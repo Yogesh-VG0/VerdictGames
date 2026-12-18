@@ -14,7 +14,7 @@ import PlatformIcon, {
 } from "@/components/ui/PlatformIcon";
 import { getCalendarGames } from "@/lib/api";
 import { buildCalendarMonthOptions, getLocalCalendarDay } from "@/lib/utils/gx-calendar";
-import { calendarDestination, calendarFilters, matchesCalendarEntry } from "@/lib/utils/calendar-filters";
+import { calendarDestination, calendarFilters, getCalendarStatus, matchesCalendarEntry } from "@/lib/utils/calendar-filters";
 import type { CalendarGame, CalendarMonthResponse, Platform } from "@/lib/types";
 import { ArrowUpRight, CalendarDays, Gamepad2, CalendarX } from "lucide-react";
 
@@ -156,27 +156,6 @@ function getCalendarExternalLabel(game: CalendarGame): string {
   }
 
   return rawLabel.toLowerCase() === "check" ? "Check Store" : rawLabel;
-}
-
-function getCalendarStatus(game: CalendarGame, today: string): { label: string; className: string } {
-  if (!game.releaseDate) {
-    return { label: "TBA", className: "text-tertiary bg-surface-2" };
-  }
-
-  const entryDay = game.releaseDate.slice(0, 10);
-  const originalDay = game.calendarOriginalReleaseDate?.slice(0, 10);
-  if (game.releaseStatus === "early-access" && (!originalDay || originalDay === entryDay)) {
-    return { label: entryDay > today ? "Early Access launch" : "Early Access", className: "text-accent bg-accent/10" };
-  }
-  if (entryDay > today) {
-    return { label: "Coming Soon", className: "text-accent bg-accent/10" };
-  }
-
-  if (game.score > 0) {
-    return { label: "", className: "" };
-  }
-
-  return { label: "Released", className: "text-score-good bg-score-good/10" };
 }
 
 export default function CalendarClientPage({ initialMonth, initialMonthData, today: initialToday, currentMonth,

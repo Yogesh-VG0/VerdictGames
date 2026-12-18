@@ -1,5 +1,5 @@
 import { it, expect } from 'vitest';
-import { calendarDestination, calendarFilters, matchesCalendarEntry } from './calendar-filters';
+import { calendarDestination, calendarFilters, getCalendarStatus, matchesCalendarEntry } from './calendar-filters';
 import { PLATFORM_FILTER_OPTIONS } from '@/components/ui/PlatformIcon';
 
 it('round trips every calendar filter and month without turning a family into an exact generation', () => {
@@ -17,4 +17,17 @@ it('uses the release event platform and includes the local day', () => {
   expect(matchesCalendarEntry(game,['Nintendo Switch 2'])).toBe(false);
   expect(matchesCalendarEntry(game,['PC'],'2026-12-13')).toBe(true);
   expect(matchesCalendarEntry(game,[],'2026-12-14')).toBe(false);
+});
+
+it('does not infer a full launch from a passed milestone or a scheduled date', () => {
+  const game = { releaseDate: '2026-08-01', score: 0 };
+  const today = '2026-08-02';
+  for (const calendarEntryTag of ['Full release pending', 'Early Access launch']) {
+    expect(getCalendarStatus({ ...game, calendarEntryTag }, today).label).toBe('');
+  }
+  expect(getCalendarStatus({ ...game, releaseStatus: 'upcoming' }, today).label).toBe('Unconfirmed');
+  expect(getCalendarStatus({ ...game, releaseStatus: 'released' }, today).label).toBe('Released');
+  expect(getCalendarStatus({ ...game, releaseStatus: 'early-access' }, today).label).toBe('Early Access');
+  expect(getCalendarStatus({ ...game, releaseStatus: 'early-access',
+    calendarOriginalReleaseDate: '2024-01-01' }, '2026-07-01').label).toBe('Coming Soon');
 });
