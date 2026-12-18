@@ -67,13 +67,22 @@ async function providerResult(response, expected) {
 }
 
 /** Uploads an immutable version, leaving deployment and source activation to the signed publisher. */
-export async function stageHostedGeneration({ config, cloud, writeToken, active, release, directory, hashes, bundle,
+export async function stageHostedGeneration({ config, cloud, writeToken, wranglerSession, active, release, directory, hashes, bundle,
   bundleSha256, retainedPackage, expectedLatest = active.workerVersion, replacement, trustedLatest, stagedFrom, servingRollback = false,
   deadline, send = fetch, clock = Date.now }) {
   const { accountId, workerName } = config;
+  // Wrangler OAuth sessions have a different wire format from scoped API
+  // tokens. Never infer OAuth from punctuation or fall back between credentials.
+  if (wranglerSession !== undefined) {
+    assert.ok(writeToken === undefined && wranglerSession?.type === "oauth" &&
+      typeof wranglerSession.token === "string" && wranglerSession.token.length <= 4096 &&
+      /^[A-Za-z0-9_~-]+\.[A-Za-z0-9_~-]+$/.test(wranglerSession.token) &&
+      wranglerSession.token.length >= 20, "Invalid Wrangler OAuth session");
+    writeToken = wranglerSession.token;
+  }
   const deployedVersion = stagedFrom?.workerVersion ?? active.workerVersion;
   assert.ok(/^[a-f0-9]{32}$/.test(accountId) && workerName === "verdictgames-offline-scoped-preview" &&
-    /^[A-Za-z0-9_-]{20,}$/.test(writeToken ?? "") && uuid.test(active.workerVersion) && uuid.test(expectedLatest) &&
+    (wranglerSession !== undefined || /^[A-Za-z0-9_-]{20,}$/.test(writeToken ?? "")) && uuid.test(active.workerVersion) && uuid.test(expectedLatest) &&
     release.generation !== active.generation && clock() < deadline &&
     !(stagedFrom && replacement) && (!servingRollback || !stagedFrom && !replacement &&
       ['assetSha256', 'sitemapSha256', 'projectionSha256', 'routingVersion', 'epoch'].every(field => release[field] === active[field])) &&
