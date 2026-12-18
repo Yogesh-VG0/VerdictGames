@@ -1,3 +1,4 @@
+import { verifyMissedWithdrawal } from "./missed-withdrawal.mjs";
 import { cloudflareRouteIdentity } from "./cloudflare-routing.mjs";
 import { checkWithdrawalDocuments } from "./withdrawal-documents.mjs";
 import assert from "node:assert/strict";
@@ -100,7 +101,8 @@ export function scopedWithdrawalEnvelope(body, expectedSha256, key, now = Date.n
   const { plan } = candidate;
   const manifest = plan?.manifest;
   const handoff = candidate.retireExpiredServing !== undefined;
-  if (handoff) verifyExpiredServingHandoff(previous, candidate, now, config);
+  if (candidate.missedWithdrawal !== undefined) verifyMissedWithdrawal(previous, candidate, now, config);
+  else if (handoff) verifyExpiredServingHandoff(previous, candidate, now, config);
   else assert.equal(manifest?.withdrawalRoutingHandoff, undefined);
   assert.ok((handoff || candidate.withdrawal?.targets.length === 6) && !candidate.replacement && candidate.plan?.manifest?.incumbentWithdrawal &&
     plan.generation === successor.generation && plan.manifestSha256 === successor.generation &&
