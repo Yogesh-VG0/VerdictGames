@@ -1,4 +1,4 @@
-import {cloudflareRouteIdentity, verifyCloudflareRouting} from './cloudflare-routing.mjs';
+import {cloudflareRouteIdentity, verifiedFrozenControls, verifyCloudflareRouting} from './cloudflare-routing.mjs';
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { setTimeout as delay } from "node:timers/promises";
@@ -469,8 +469,18 @@ export function publicationCanaries(config, routing, canaries, send = fetch, { m
   }
   async function checkVisible(release) {
     const responses = await Promise.all(visible.flatMap(path => [read("canonical", path), read("edge", path)]));
-    if (!responses.every(response => response.status === 200 && noStore(response) &&
-        response.headers.get("x-verdict-generation") === release.generation)) return false;
+    // The frozen Worker serves only the canonical origin through its verified
+    // service binding. Its public workers.dev hostname must reject even visible paths.
+    const route = config.cloudflareRouting;
+    const isolated = cloudflare && route.freezeControls && config[verifiedFrozenControls] === route.freezeControls &&
+      route.signedOrigin === release.generation && route.workers.PRIVATE_APPLICATION;
+    if (!responses.every((response, index) => {
+      if (!noStore(response) || response.headers.has('set-cookie')) return false;
+      if (isolated && index % 2 === 1) return response.status === 404 &&
+        response.headers.get('cdn-cache-control') === 'no-store' && !response.headers.has('location') &&
+        !response.headers.has('x-verdict-generation');
+      return response.status === 200 && response.headers.get('x-verdict-generation') === release.generation;
+    })) return false;
     const assets = new Set();
     for (const [path, digest] of changed) {
       const references = await checkChangedDocument(await read("canonical", path, "GET"), release, digest, runtime);

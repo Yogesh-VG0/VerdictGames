@@ -37,7 +37,7 @@ const fence = `FROM hosted_publication_transition h
 // use the protected publisher's exclusive writer and deploy one gateway once.
 // A second invocation may reconcile a lost response but cannot redeliver it.
 export async function switchWithdrawalGateway({opened,config,routePin,approval,approvalPin,
-  control,hold,cloud,readToken,writeToken,send=fetch,clock=Date.now}) {
+  control,hold,cloud,readToken,writeToken,reconcileDeployment,send=fetch,clock=Date.now}) {
   const {active,successor} = opened.candidate;
   const {priorDeploymentId,from,until} = approval;
   const verify = () => {
@@ -82,7 +82,10 @@ export async function switchWithdrawalGateway({opened,config,routePin,approval,a
   const history=async()=> (await request()).deployments;
   const initial=await state();
   let deployment;
-  if(initial.proof===null){
+  if(reconcileDeployment!==undefined){
+    // Reconcile the original one-shot proof without arming a second dispatch.
+    check(uuid(reconcileDeployment)&&initial.proof===proof);
+  } else if(initial.proof===null){
     check(typeof writeToken==='string'&&/^[A-Za-z0-9_-]{20,}$/.test(writeToken));
     await verifyHeldWithdrawalIngress(prior.config,readToken,prior.pins,prior.config.applicationBuild,send);
     await inspectStagedGateway(next.config,prior.config,readToken,send,until);
@@ -106,7 +109,8 @@ export async function switchWithdrawalGateway({opened,config,routePin,approval,a
     deployment=resultId;
   } else check(initial.proof===proof);
   const [live,previous]=await history();
-  check(incumbent(previous)&&isVersion(live,approval.next)&&live.id!==previous.id&&
+  check((reconcileDeployment===undefined||live?.id===reconcileDeployment)&&
+    incumbent(previous)&&isVersion(live,approval.next)&&live.id!==previous.id&&
     live.annotations?.['workers/message']===message&&(!deployment||deployment===live.id)&&
     Date.parse(live.created_on)>=from&&Date.parse(live.created_on)<until);
   const route=await verifyCloudflareRouting(next.config,readToken,next.pins,send);

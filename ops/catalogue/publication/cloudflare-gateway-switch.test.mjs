@@ -123,6 +123,21 @@ test('single gateway deployment requires exact predecessor and independent readb
   assert.equal((await run()).reconciled,true);
   assert.equal(state.posts,1);
 });
+test('readback-only gateway reconciliation forbids missing proof or changed deployment',async t=>{
+  const {args,state,run}=fixture(t);
+  args.reconcileDeployment=uuid(91);
+  await assert.rejects(run());
+  assert.equal(state.posts,0);
+  delete args.reconcileDeployment;
+  await run();
+  args.reconcileDeployment=uuid(93);
+  await assert.rejects(run());
+  args.reconcileDeployment=state.deployments[0].id;
+  delete args.writeToken;
+  args.hold=()=>assert.fail('unexpected write');
+  assert.equal((await run()).reconciled,true);
+  assert.equal(state.posts,1);
+});
 test('lost response permits read-only reconciliation and never a second POST',async t=>{
   for(const drop of [true,false]){
     const {run,state}=fixture(t);

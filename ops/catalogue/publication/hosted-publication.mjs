@@ -343,7 +343,7 @@ async function promoteOnce(cloud, version, kind) {
 }
 
 export async function runHostedPublication({ candidate, id, envelope, control, catalogue, ledger, hold, cloud, evidence,
-  recoverOnly = false, stage = () => {}, clock = Date.now }) {
+  recoverOnly = false, reconcileUntil, stage = () => {}, clock = Date.now }) {
   const { active, successor, kind, from, until, plan } = candidate;
   assert.equal(id, migrationDigest(candidate), "Publication candidate changed");
   validateWithdrawal(candidate);
@@ -351,7 +351,14 @@ export async function runHostedPublication({ candidate, id, envelope, control, c
   const serving = servingCutoverBinding(candidate);
   const previous = active.workerVersion;
   const target = successor.workerVersion;
+  const reconciling = reconcileUntil !== undefined;
+  const checkReconciliation = () => {
+    if (reconciling) assert.ok(recoverOnly && candidate.withdrawal && Number.isSafeInteger(reconcileUntil) &&
+      reconcileUntil <= until && clock() < reconcileUntil, 'Invalid or expired reconciliation window');
+  };
+  checkReconciliation();
   if (!await publicationEventsAvailable(control)) {
+    assert.ok(!reconciling, 'Reconciliation requires an existing publication journal');
     const batchSha256 = publicationJournalWriteKey({ purpose: 'provision-publication-transition-journal' }, clock());
     const permit = await hold({ batchSha256, writes: 4 });
     if (permit?.batchSha256 === batchSha256 && permit.rows === 4 && clock() < permit.deadline) {
@@ -365,6 +372,10 @@ export async function runHostedPublication({ candidate, id, envelope, control, c
     "Another publication owns the incumbent version");
   stage('read live publication state');
   const [live, current] = await Promise.all([cloud.readDeployment(), cloud.readLedger()]);
+  if (reconciling) assert.ok(existing?.managed && existing.intent && existing.activation_intent &&
+    !existing.accepted_utc && !existing.rollback_intent && !existing.recovered &&
+    live === target && matchesCertificate(current, successor),
+    'Reconciliation requires the exact unaccepted live successor');
   if (serving && live === candidate.servingRollback.release.workerVersion &&
       matchesCertificate(current, candidate.servingRollback.release)) {
     assert.ok(existing && existing.target === target && existing.candidate_sha256 === id && !existing.accepted_utc,
@@ -389,6 +400,7 @@ export async function runHostedPublication({ candidate, id, envelope, control, c
     const budgetKey = publicationJournalWriteKey({ purpose: "publication-acknowledgement", id, claimAt: existing.claim_utc }, clock());
     const budget = await hold({ batchSha256: budgetKey, writes: 1 });
     assert.ok(budget?.batchSha256 === budgetKey && budget.rows === 1, "Publication acknowledgement is outside its budget");
+    checkReconciliation();
     stage('reconcile durable acknowledgement');
     await journal.accept(previous, target, id, existing.claim_utc, receipt, budget);
     return receipt;

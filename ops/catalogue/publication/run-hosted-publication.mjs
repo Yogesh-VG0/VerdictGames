@@ -894,7 +894,7 @@ async function run(env, allowPreparation = true, readBudget, admissionSample) {
     const handoff = transitionRouting && !rebound;
     // Consume only a separately pinned owner dispatch. Never arm a switch
     // through renewal, a routine schedule or a read-only verification.
-    let gateway;
+    let gateway, reconcileUntil;
     if (handoff && mode === 'apply' && env.CATALOGUE_GATEWAY_ONCE) {
       assert.ok(!hostedSchedule && env.GITHUB_ACTOR_ID === '175027490' &&
         env.GITHUB_EVENT_NAME === 'workflow_dispatch' && env.GITHUB_RUN_ATTEMPT === '1' &&
@@ -906,21 +906,29 @@ async function run(env, allowPreparation = true, readBudget, admissionSample) {
         return await runForwardDispatch(env,{control,catalogue,cloud,sql,config,hold,readToken,
           candidateId:id,routePin:env.CATALOGUE_WITHDRAWAL_ROUTING_SHA256});
       }
-      const { priorDeploymentId, from, until, pin } = JSON.parse(env.CATALOGUE_GATEWAY_ONCE);
+      const { priorDeploymentId, from, until, pin, reconcileDeployment } = JSON.parse(env.CATALOGUE_GATEWAY_ONCE);
       const routePin = env.CATALOGUE_WITHDRAWAL_ROUTING_SHA256;
       const approval = buildGatewayApproval(opened, config, routePin, priorDeploymentId, from, until);
       assert.ok(migrationDigest(approval) === pin && from <= Date.now() && Date.now() < until,
         'Gateway approval differs from the signed deployment or window');
       // Before reserving a transition or moving the catalogue, ensure
       // primary and recovery pages cover the entire approved switch.
-      const incumbent=withdrawalRoute(config,opened,routePin,candidate.active,Date.now());
-      for(const release of [candidate.successor,candidate.scopedWithdrawalRecovery]){
+      const reconciling = reconcileDeployment !== undefined;
+      if (reconciling) {
+        assert.equal(heldDispatch(env)?.reconcileDeployment, reconcileDeployment);
+        reconcileUntil = until;
+        await publicationRoute(config, opened, env, successor, vercelToken);
+      }
+      const incumbent=withdrawalRoute(config,opened,routePin,reconciling ? successor : candidate.active,Date.now());
+      const staged = reconciling ? [candidate.scopedWithdrawalRecovery] : [successor,candidate.scopedWithdrawalRecovery];
+      for(const release of staged){
         const target=withdrawalRoute(config,opened,routePin,release,Date.now());
         await inspectStagedGateway(target.config,incumbent.config,readToken,fetch,until);
       }
       assert.ok(Date.now()<until,'Activation window closed during routing readback');
       gateway = () => switchWithdrawalGateway({ opened, config, routePin, approval, approvalPin: pin,
-        control, hold, cloud, readToken, writeToken: env.CATALOGUE_PUBLISHER_WORKER_WRITE_TOKEN?.trim() });
+        control, hold, cloud, readToken, reconcileDeployment,
+        writeToken: reconciling ? undefined : env.CATALOGUE_PUBLISHER_WORKER_WRITE_TOKEN?.trim() });
     }
     async function activateGateway(release) {
       if (gateway && release === successor) {
@@ -1379,7 +1387,8 @@ async function run(env, allowPreparation = true, readBudget, admissionSample) {
       const outstanding = unrecoveredPublicationClaim(events);
       const unaccepted = await control.prepare(`SELECT 1 AS pending FROM hosted_publication_transition
         WHERE predecessor=? AND accepted_utc IS NULL AND EXISTS (${outstanding})`).bind(active.workerVersion, active.workerVersion).first();
-      if (unaccepted) return await executeTransition({ recoverOnly: true });
+      if (reconcileUntil !== undefined) assert.ok(unaccepted, 'Expected outstanding publication claim');
+      if (unaccepted) return await executeTransition({ recoverOnly: true, reconcileUntil });
       if (events && kind === 'generation' && candidate.plan.manifest.providerMetadata && Date.now() >= candidate.until) {
         recoveredMetadata = Boolean(await control.prepare(`SELECT 1 FROM hosted_publication_transition
           WHERE predecessor=? AND target=? AND accepted_utc IS NULL AND NOT EXISTS (${outstanding})`)
