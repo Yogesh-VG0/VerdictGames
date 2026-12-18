@@ -1,7 +1,7 @@
 import { heldDispatch, checkHeldBody } from './held-dispatch.mjs';
 import { buildGatewayApproval, switchWithdrawalGateway } from './cloudflare-gateway-switch.mjs';
-import { withdrawalRoute } from "./cloudflare-transition.mjs";
-import { cloudflareRouteIdentity, verifyHeldWithdrawalIngress } from "./cloudflare-routing.mjs";
+import { attachHeldRoutes, withdrawalRoute } from "./cloudflare-transition.mjs";
+import { cloudflareRouteIdentity, verifyHeldWithdrawalIngress, inspectStagedGateway } from "./cloudflare-routing.mjs";
 import assert from "node:assert/strict";
 import { eligibleHandoff, replacementId } from './sealed-handoff.mjs';
 import { sealRecoverySlot, assertSealRecovery } from "./seal-recovery.mjs";
@@ -130,9 +130,12 @@ async function run(env, allowPreparation = true, readBudget, admissionSample) {
     env.GITHUB_ACTIONS === "true" &&
     env.GITHUB_REPOSITORY === "Yogesh-VG0/VerdictGames" && env.GITHUB_REF === "refs/heads/main" &&
     env.GITHUB_RUN_ATTEMPT === "1", "Publisher requires a first-attempt canonical hosted job");
-  if (heldDispatch(env)) allowPreparation = false;
+  const dispatch = heldDispatch(env);
+  if (dispatch) allowPreparation = false;
   phase = "protected configuration";
-  const config = unpackConfig(env.CATALOGUE_PUBLISHER_CONFIG);
+  const base = unpackConfig(env.CATALOGUE_PUBLISHER_CONFIG);
+  const config = dispatch && !Object.hasOwn(base,'cloudflareRouting') ?
+    attachHeldRoutes(base,unpackConfig(env.CATALOGUE_PRIVATE_ROUTE),unpackConfig(env.CATALOGUE_STAGED_ROUTES)) : base;
   assert.ok(config && config.visibilityDatabaseId !== config.catalogueDatabaseId &&
     config.workerName === workerName, "Missing exact production bindings");
   const { accountId, visibilityDatabaseId, catalogueDatabaseId } = config;
@@ -504,6 +507,15 @@ async function run(env, allowPreparation = true, readBudget, admissionSample) {
       checkHeldBody(env, env.CATALOGUE_SCOPED_WITHDRAWAL_BODY);
       const opened = scopedWithdrawalEnvelope(env.CATALOGUE_SCOPED_WITHDRAWAL_BODY, env.CATALOGUE_PUBLISHER_STAGED_RELEASE, key, Date.now(), prior, config);
       const { candidate, recovery } = opened;
+      if (dispatch) {
+        phase = "verify both staged gateway versions before queue replacement";
+        const incumbent = withdrawalRoute(config,opened,dispatch.route,candidate.active,Date.now());
+        assert.equal(incumbent?.phase,'active');
+        for (const release of [candidate.successor,recovery]) {
+          const route = withdrawalRoute(config,opened,dispatch.route,release,Date.now());
+          await inspectStagedGateway(route.config,incumbent.config,readToken);
+        }
+      }
       if (Object.hasOwn(candidate.plan.manifest, "bridgeDocuments")) await checkWithdrawalAssets(control, candidate, key);
       const vercelToken = await readRoutingCredential(config, env);
       sql = await openPublicationSource(config, env);
