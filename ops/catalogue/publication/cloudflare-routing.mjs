@@ -2,6 +2,8 @@ import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
 
 const roles=['GATEWAY','ORIGIN','SHELL','OWNER','SEARCH','EXPLORE'];
+const boundRoles=route=>route?.workers&&Object.hasOwn(route.workers,'PRIVATE_APPLICATION')?
+  [...roles,'PRIVATE_APPLICATION']:roles;
 const aliases=['verdict.games','www.verdict.games'];
 const sha=/^[a-f0-9]{64}$/;
 const id=/^[a-f0-9]{32}$/;
@@ -12,16 +14,18 @@ const requireMatch=ok=>assert.ok(ok,'Cloudflare publication routing is incomplet
 export const validRoutingVersion=value=>valid(/^(?:dpl_[a-zA-Z0-9]{6,}|cf_[a-f0-9]{64})$/,value);
 
 // Only the protected publisher configuration supplies this manifest. Bind the
-// signed route to all six immutable Worker versions, not to mutable script names.
+// signed route to every immutable Worker version, not to mutable script names.
 export function cloudflareRouteIdentity({accountId,cloudflareRouting:route}){
   requireMatch(valid(id,accountId)&&valid(id,route?.zoneId)&&valid(sha,route.pin));
-  const workers=roles.map(role=>{
+  const selected=boundRoles(route);
+  if(selected!==roles)requireMatch(valid(sha,route.runtimePin));
+  const workers=selected.map(role=>{
     const w=route.workers?.[role];
     requireMatch(valid(/^verdictgames-[a-z0-9-]{1,48}$/,w?.name)&&
       valid(version,w.version)&&valid(sha,w.etag));
     return [role,w.name,w.version,w.etag];
   });
-  requireMatch(new Set(workers.map(w=>w[1])).size===roles.length);
+  requireMatch(new Set(workers.map(w=>w[1])).size===selected.length);
   const identity=[accountId,route.zoneId,aliases,route.pin,workers];
   if(Object.hasOwn(route,'signedOrigin')){
     requireMatch(valid(sha,route.signedOrigin)&&!workers.some(([,name])=>name==='verdictgames-offline-scoped-preview'));
@@ -38,7 +42,7 @@ export function cloudflareRouteIdentity({accountId,cloudflareRouting:route}){
 // always requires both custom domains and both public origin checks.
 export async function verifyPrivateBindings(config,token,send=fetch){
   await inspectBindings(config,token,null,send,false);
-  return {privateOnly:true,services:roles.length};
+  return {privateOnly:true,services:boundRoles(config.cloudflareRouting).length};
 }
 
 // Keep both hostnames on one gateway script. Versioned gateway bindings must
@@ -54,7 +58,7 @@ export function requireIsolatedGatewayVersions(configs){
       valid(sha,runtimePin)&&workers.GATEWAY.name===active.cloudflareRouting.workers.GATEWAY.name&&
       !versions.has(workers.GATEWAY.version));
     versions.add(workers.GATEWAY.version);
-    for(const role of roles.slice(1)){
+    for(const role of boundRoles(config.cloudflareRouting).slice(1)){
       requireMatch(!services.has(workers[role].name));
       services.add(workers[role].name);
     }
@@ -69,7 +73,7 @@ export async function verifyPrivateStagedBindings(config,incumbent,token,send=fe
   requireMatch(config.cloudflareRouting.signedOrigin!==incumbent.cloudflareRouting.signedOrigin);
   await inspectBindings(incumbent,token,null,send,false);
   await inspectBindings(config,token,null,send,false,incumbent.cloudflareRouting.workers.GATEWAY.version);
-  return {privateOnly:true,stagedGateway:true,services:roles.length};
+  return {privateOnly:true,stagedGateway:true,services:boundRoles(config.cloudflareRouting).length};
 }
 
 // During a fenced transition both hostnames still belong to the incumbent.
@@ -137,7 +141,7 @@ async function inspectBindings(config,token,release,send,publicTraffic,incumbent
     requireMatch(z.id===zoneId&&z.account?.id===config.accountId&&z.name===aliases[0]&&
       z.status==='active'&&z.paused===false&&Array.isArray(routes)&&routes.length===0);
     const relevant=domains.filter(d=>d.zone_id===zoneId||aliases.includes(d.hostname)||
-      roles.some(role=>d.service===workers[role].name));
+      boundRoles(config.cloudflareRouting).some(role=>d.service===workers[role].name));
     if(!publicTraffic)return requireMatch(relevant.length===0);
     requireMatch(relevant.length===2&&aliases.every(host=>relevant.some(d=>d.hostname===host&&
       d.zone_id===zoneId&&d.service===workers.GATEWAY.name&&d.environment==='production')));
@@ -248,13 +252,34 @@ async function inspectBindings(config,token,release,send,publicTraffic,incumbent
       else requireMatch(!assets.length);
     }
     const services=bindings.filter(b=>b.type==='service');
-    const required=role==='GATEWAY'?roles.slice(1):role==='ORIGIN'?(signedOrigin?['SIGNED_CATALOGUE']:[]):role==='SHELL'?['APP','OWNER']:['APP'];
+    const isolated=boundRoles(config.cloudflareRouting)!==roles;
+    if(isolated){
+      // Credential values are never retrieved. Operational canaries must
+      // separately verify the account, provider and mutation integrations.
+      if(role==='PRIVATE_APPLICATION')requireMatch(text('CATALOGUE_SOURCE_MUTATION_GUARD','1')&&
+        text('NEXT_PUBLIC_SITE_URL','https://www.verdict.games'));
+      const accountOnly=['SUPABASE_SERVICE_ROLE_KEY','RAWG_API_KEY','TWITCH_CLIENT_ID',
+        'TWITCH_CLIENT_SECRET','CLOUDINARY_CLOUD_NAME','CLOUDINARY_API_KEY','CLOUDINARY_API_SECRET',
+        'CRON_SECRET','CATALOGUE_SOURCE_MUTATION_ORIGIN','CATALOGUE_SOURCE_MUTATION_PROOF'];
+      const panel=['NEXT_PUBLIC_SUPABASE_URL','NEXT_PUBLIC_SUPABASE_ANON_KEY','STEAM_API_KEY'];
+      const secrets=role==='PRIVATE_APPLICATION'?[...panel,...accountOnly]:
+        role==='ORIGIN'?panel:role==='OWNER'?['NEXT_PUBLIC_SUPABASE_URL','NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY']:[];
+      requireMatch(!bindings.some(b=>(accountOnly.includes(b.name)||b.name==='STEAM_API_KEY'||b.type==='secret_text')&&
+        !secrets.includes(b.name)));
+      for(const name of secrets){
+        const matches=bindings.filter(b=>b.name===name);
+        requireMatch(matches.length===1&&matches[0].type==='secret_text');
+      }
+    }
+    const required=role==='GATEWAY'?roles.slice(1):role==='ORIGIN'?
+      (isolated?['SIGNED_CATALOGUE','PRIVATE_APPLICATION']:signedOrigin?['SIGNED_CATALOGUE']:[]):
+      role==='PRIVATE_APPLICATION'?[]:role==='SHELL'?['APP','OWNER']:['APP'];
     requireMatch(services.length===required.length&&required.every(name=>services.some(b=>
       b.name===name&&b.service===(name==='SIGNED_CATALOGUE'?'verdictgames-offline-scoped-preview':workers[name==='APP'?'ORIGIN':name].name)&&
       b.environment==='production'&&!b.entrypoint)));
     return current;
   }
-  const checks=await Promise.all(roles.map(check));
+  const checks=await Promise.all(boundRoles(config.cloudflareRouting).map(check));
   // Verify version-scoped and mutable settings together before every use.
   await Promise.all(checks.map(check=>check()));
   if(authority)await authority.recheck();

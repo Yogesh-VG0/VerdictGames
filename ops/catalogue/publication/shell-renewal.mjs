@@ -7,7 +7,11 @@ import {renewalClock} from './renewal-clock.mjs';
 // Construct once per private SQLite Durable Object. The initial protected
 // publisher seeds shell_live. No public fetch, credential or bootstrap path.
 // Heavy rendering and bundle preparation belong in the private adapters.
-export function createShellRenewal({storage,verifyActive,fence,alert,clock=Date.now,
+export function createShellRenewal(options) {
+  return renewalClock({...options,publisher:shellPublisher(options)});
+}
+
+export function shellPublisher({storage,verifyActive,fence,clock=Date.now,
   readVerifiedState,privateStore,renderOffline,renderCatalogue,discoveryPaths=[],
   prepareQueries,bundles}) {
   const paths=[...cataloguePaths,...discoveryPaths];
@@ -54,5 +58,5 @@ export function createShellRenewal({storage,verifyActive,fence,alert,clock=Date.
     stageBundleIfAbsent:(key,part)=>bundles.stageBundleIfAbsent(key,part),
     verifyBundle:(key,part)=>bundles.verifyBundle(key,part)
   };
-  return renewalClock({storage,publisher,clock,alert});
+  return publisher;
 }
