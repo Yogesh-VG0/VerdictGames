@@ -1,6 +1,6 @@
 import { isMissedWithdrawal } from "./missed-withdrawal.mjs";
 import assert from "node:assert/strict";
-import { cloudflareRouteIdentity, requireIsolatedGatewayVersions } from "./cloudflare-routing.mjs";
+import { verifiedFrozenControls, cloudflareRouteIdentity, requireIsolatedGatewayVersions } from "./cloudflare-routing.mjs";
 import { migrationDigest } from "./reconcile-current-data.mjs";
 
 const phases = ["active", "successor", "recovery"];
@@ -26,6 +26,17 @@ export function buildCloudflareTransition({candidate, id}, configs) {
     (until < active.expiresAt || isMissedWithdrawal(candidate)) &&
     until < successor.expiresAt && recovery && ["assetSha256", "sitemapSha256", "projectionSha256",
       "sourceControlsSha256", "epoch", "expiresAt"].every(k => recovery[k] === successor[k]));
+  const frozen = configs.successor.cloudflareRouting.freezeControls;
+  requireMatch(!Object.hasOwn(configs.active.cloudflareRouting,'freezeControls') &&
+    frozen === configs.recovery.cloudflareRouting.freezeControls);
+  if(frozen!==undefined){
+    // Existing verifyPublicationSource separately re-reads the exact database
+    // controls at activation. Dirty or incomplete sources are never eligible.
+    requireMatch(sha(frozen) && candidate.source?.kind==='frozen-projection' &&
+      candidate.source.complete===true && candidate.source.controlsSha256===frozen &&
+      successor.sourceControlsSha256===frozen && candidate.source.projectionSha256===successor.projectionSha256 &&
+      manifest.sourceDigest===successor.projectionSha256 && !!manifest.bridgeDocuments);
+  }
   const routes = {};
   requireMatch(sha(configs.active.applicationBuild));
   requireIsolatedGatewayVersions(phases.map(phase => configs[phase]));
@@ -75,7 +86,11 @@ export function withdrawalRoute(config, opened, ownerSha256, release, now) {
   };
   const phase=phases.find(name=>migrationDigest({active,successor,recovery}[name])===migrationDigest(release));
   const pins=verifyCloudflareTransition(opened,configs,ownerSha256,phase,now);
-  return {config:configs[phase],pins,phase};
+  const selected=configs[phase];
+  if(Object.hasOwn(selected.cloudflareRouting,'freezeControls')){
+    selected[verifiedFrozenControls]=selected.cloudflareRouting.freezeControls;
+  }
+  return {config:selected,pins,phase};
 }
 
 // Only called for an exact held dispatch. Do not replace the stored legacy
@@ -90,7 +105,7 @@ export function attachHeldRoutes(base,held,staged) {
   const routes=[held.cloudflareRouting,staged.successor,staged.recovery];
   const isolated=Object.hasOwn(staged.successor?.workers??{},'PRIVATE_APPLICATION');
   for(const [index,route] of routes.entries()) {
-    requireMatch(keys(route,'pin,runtimePin,signedOrigin,workers,zoneId') &&
+    requireMatch(keys(route,index>0&&isolated&&sha(route.freezeControls)?'freezeControls,pin,runtimePin,signedOrigin,workers,zoneId':'pin,runtimePin,signedOrigin,workers,zoneId') &&
       keys(route.workers,index>0&&isolated?'EXPLORE,GATEWAY,ORIGIN,OWNER,PRIVATE_APPLICATION,SEARCH,SHELL':'EXPLORE,GATEWAY,ORIGIN,OWNER,SEARCH,SHELL') &&
       Object.values(route.workers).every(worker=>keys(worker,'etag,name,version')));
   }

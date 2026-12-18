@@ -304,10 +304,19 @@ test('private application bindings are pin-bound and never attached directly to 
         {type:'plain_text',name:'CATALOGUE_SOURCE_MUTATION_GUARD',text:drift==='guard'?'0':'1'});
       ['SUPABASE_SERVICE_ROLE_KEY','RAWG_API_KEY','TWITCH_CLIENT_ID','TWITCH_CLIENT_SECRET',
        'CLOUDINARY_CLOUD_NAME','CLOUDINARY_API_KEY','CLOUDINARY_API_SECRET','CRON_SECRET',
-       'CATALOGUE_SOURCE_MUTATION_ORIGIN','CATALOGUE_SOURCE_MUTATION_PROOF'].forEach(secret);
+       ...(drift==='frozen'?[]:['CATALOGUE_SOURCE_MUTATION_ORIGIN','CATALOGUE_SOURCE_MUTATION_PROOF'])].forEach(secret);
     }
     if(role==='GATEWAY'&&drift==='direct')bindings.push({type:'service',name:'PRIVATE_APPLICATION',service,environment:'production'});
   };
   assert.equal((await verifyPrivateBindings(config,token,send)).services,7);
-  for(drift of ['leak','steam','guard','direct'])await assert.rejects(verifyPrivateBindings(config,token,send));
+  for(drift of ['leak','steam','guard','direct','frozen'])await assert.rejects(verifyPrivateBindings(config,token,send));
+  const {verifiedFrozenControls}=await import('./cloudflare-routing.mjs');
+  const writable=cloudflareRouteIdentity(config);
+  route.freezeControls='7'.repeat(64);
+  assert.notEqual(cloudflareRouteIdentity(config),writable);
+  await assert.rejects(verifyPrivateBindings(config,token,send));
+  config[verifiedFrozenControls]=route.freezeControls;
+  assert.equal((await verifyPrivateBindings(config,token,send)).services,7);
+  drift=undefined;
+  await assert.rejects(verifyPrivateBindings(config,token,send));
 });
