@@ -36,7 +36,7 @@ function fixture(){
       if(p.endsWith('/deployments'))return reply({deployments:[{versions:[{version_id:id,percentage:100}]}]});
       if(p.endsWith('/subdomain'))return reply({enabled:false,previews_enabled:false});
       const fields={PUBLIC_CATALOGUE_GENERATION:'d'.repeat(64),READ_ADMISSION_GENERATION:'d'.repeat(64),
-        ADMISSION_RECOVERY_GENERATION:'b'.repeat(64),ADMISSION_PAIR_EXPIRES:String(Date.now()+60000),
+        ADMISSION_RECOVERY_GENERATION:'b'.repeat(64),ADMISSION_PAIR_EXPIRES:String(Date.now()+900000),
         SHELL_METERED_PROBES:'1',SHELL_GROUP_VISIBILITY:'1',...state.authority};
       return reply({id,resources:{bindings:[
         ...Object.entries(fields).map(([name,text])=>({name,text,type:'plain_text'})),
@@ -71,6 +71,8 @@ function fixture(){
         ...(role==='SHELL'?[{name:'SHELL_BYTES',type:'assets'},
           {name:'APP_SHELL_MANIFEST',type:'plain_text',text:'a'.repeat(64)},
           {name:'PUBLIC_SHELL_MANIFEST',type:'plain_text',text:'b'.repeat(64)},
+          {name:'SHELL_FIRST_ISSUED',type:'plain_text',text:String(Math.floor(Date.now()/60000)*60000-60000)},
+          {name:'SHELL_LAST_EXPIRES',type:'plain_text',text:String(Math.floor(Date.now()/60000)*60000+420000)},
           {name:'FROZEN_LEASE_PIN',type:'plain_text',text:'c'.repeat(64)}]
           :[{name:'FROZEN_LEASE_PIN',type:'plain_text',text:'c'.repeat(64)}]),
         {name:'SHELL_GROUP_VISIBILITY',type:'plain_text',text:'1'},
@@ -113,6 +115,10 @@ test('private preflight reads the undeployed gateway while the incumbent remains
   }
   assert.deepEqual(await check(),{privateOnly:true,stagedGateway:true,services:6});
   await assert.rejects(check({authority:{ADMISSION_PAIR_EXPIRES:'1700000000000'}}),/drift/);
+  for(const [field,value] of [['SHELL_LAST_EXPIRES','1700000000000'],['SHELL_FIRST_ISSUED','9999999999999'],
+    ['SHELL_LAST_EXPIRES','9999999999999'],['SHELL_FIRST_ISSUED','']]){
+    await assert.rejects(check({change(role,b){if(role==='SHELL')b.find(v=>v.name===field).text=value}}),/drift/);
+  }
   await assert.rejects(check({change(role,b){if(role==='SEARCH')b.pop()}}),/drift/);
   await assert.rejects(check({change(role,b){if(role==='EXPLORE')b.at(-1).namespace_id='f'.repeat(32)}}),/drift/);
   await assert.rejects(check({change(role,b){if(role==='OWNER')b.find(v=>v.name==='FROZEN_LEASE_PIN').text='f'.repeat(64)}}),/drift/);

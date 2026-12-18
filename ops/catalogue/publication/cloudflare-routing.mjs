@@ -75,10 +75,10 @@ export async function verifyPrivateStagedBindings(config,incumbent,token,send=fe
 // During a fenced transition both hostnames still belong to the incumbent.
 // Inspect the non-serving version and its private services without issuing a
 // routing proof for it. Live verification remains mandatory after promotion.
-export async function inspectStagedGateway(config,incumbent,token,send=fetch){
+export async function inspectStagedGateway(config,incumbent,token,send=fetch,through=0){
   requireIsolatedGatewayVersions([incumbent,config]);
   requireMatch(config.cloudflareRouting.signedOrigin!==incumbent.cloudflareRouting.signedOrigin);
-  await inspectBindings(config,token,null,send,true,incumbent.cloudflareRouting.workers.GATEWAY.version);
+  await inspectBindings(config,token,null,send,true,incumbent.cloudflareRouting.workers.GATEWAY.version,through);
 }
 
 async function inspectPublicRoute(config,token,release,send=fetch){
@@ -113,7 +113,7 @@ export async function verifyHeldWithdrawalIngress(config,token,release,build,sen
   return {routingVersion,origin:'https://verdict.games',withdrawalHeld:true};
 }
 
-async function inspectBindings(config,token,release,send,publicTraffic,incumbentGateway){
+async function inspectBindings(config,token,release,send,publicTraffic,incumbentGateway,through=0){
   requireMatch(incumbentGateway===undefined||(!release&&valid(version,incumbentGateway)));
   const routingVersion=cloudflareRouteIdentity(config);
   requireMatch(valid(/^[A-Za-z0-9_-]{20,}$/,token)&&(!release||release.routingVersion===routingVersion));
@@ -176,7 +176,7 @@ async function inspectBindings(config,token,release,send,publicTraffic,incumbent
       valid(sha,primary)&&valid(sha,recovery)&&primary!==recovery&&
       [primary,recovery].includes(config.cloudflareRouting.signedOrigin)&&
       Number(field('ADMISSION_PAIR_EXPIRES'))>Date.now()&&/^\d{13}$/.test(field('ADMISSION_PAIR_EXPIRES')));
-    authority={namespace:local.namespace_id,recheck:async()=>requireMatch(await latest()===current)};
+    authority={expires:Number(field('ADMISSION_PAIR_EXPIRES')),namespace:local.namespace_id,recheck:async()=>requireMatch(await latest()===current)};
   }
   async function check(role){
     const w=workers[role], root=account+'/scripts/'+w.name;
@@ -206,6 +206,17 @@ async function inspectBindings(config,token,release,send,publicTraffic,incumbent
     }
     if(authority&&['SEARCH','EXPLORE','OWNER','SHELL'].includes(role)){
       if(role==='SHELL'){
+        // Version identity alone cannot prove the pages are still usable.
+        const time=name=>{
+          const value=bindings.find(b=>b.name===name)?.text;
+          requireMatch(valid(/^\d{13}$/,value)&&text(name,value));
+          return Number(value);
+        };
+        const first=time('SHELL_FIRST_ISSUED'),last=time('SHELL_LAST_EXPIRES');
+        requireMatch(Number.isSafeInteger(through)&&through>=0&&first<=Date.now()&&
+          last<=authority.expires&&last-first>=480000&&(last-first-300000)%180000===0);
+        authority.checkLease=()=>requireMatch(Date.now()>=first&&Math.max(Date.now(),through)<last);
+        authority.checkLease();
         const assets=bindings.filter(b=>b.type==='assets');
         requireMatch(assets.length===1&&assets[0].name==='SHELL_BYTES'&&
           v.resources.script_runtime?.assets?.raw_run_worker_first===true&&
@@ -248,5 +259,6 @@ async function inspectBindings(config,token,release,send,publicTraffic,incumbent
   await Promise.all(checks.map(check=>check()));
   if(authority)await authority.recheck();
   await domains();
+  if(authority)authority.checkLease();
   return routingVersion;
 }

@@ -85,7 +85,7 @@ export async function switchWithdrawalGateway({opened,config,routePin,approval,a
   if(initial.proof===null){
     check(typeof writeToken==='string'&&/^[A-Za-z0-9_-]{20,}$/.test(writeToken));
     await verifyHeldWithdrawalIngress(prior.config,readToken,prior.pins,prior.config.applicationBuild,send);
-    await inspectStagedGateway(next.config,prior.config,readToken,send);
+    await inspectStagedGateway(next.config,prior.config,readToken,send,until);
     check(incumbent((await history())[0]));
     verify();
     const permit=await hold({batchSha256:approvalPin,writes:1});
