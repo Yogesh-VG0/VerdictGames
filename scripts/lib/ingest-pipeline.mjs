@@ -15,9 +15,9 @@ import { steamListingIds, steamOffer } from "../../src/lib/external/steam-listin
 import { recordMaintenanceAttempt } from './maintenance-due.mjs';
 import { observedSteamPlayers } from './steam-player-batch.mjs';
 import { withVerifiedEditorialModes } from '../../src/lib/utils/editorial-eligibility.mjs';
-import { admittedRotation, hasOptionalMaintenanceFetchCapacity } from './maintenance-provider-budget.mjs';
+import { admittedRotation } from './maintenance-provider-budget.mjs';
 import { collectRotationEvidence, finishRefresh, preserveCompactFields, supplementalCohort, supplementalEvidence } from './rotation-budget.mjs';
-import { admitsFullRefresh, interleaveRefresh, rotationDueAt } from './enrichment-capacity.mjs';
+import { refreshAdmission, interleaveRefresh, rotationDueAt } from './enrichment-capacity.mjs';
 import { DEFAULT_ATTEMPTS, rawgFetchJson } from "./rawg-client.mjs";
 import { isInfrastructureDbError } from "./scheduler-logger.mjs";
 import { fetchSteamReviews } from "../../src/lib/external/steam-reviews-api.mjs";
@@ -381,6 +381,11 @@ export async function ingestGameDirect(sql, query, options = {}) {
   const [target] = expectedGameId ? await sql`SELECT id, slug, release_status, release_date::text, tags, steam_total_count, is_free, monetization, header_image, igdb_id,
     rawg_id, steam_app_id, is_featured_manual FROM games WHERE id = ${expectedGameId}` : [];
   if (expectedGameId && !target) return { success: false, message: "Expected catalogue game is missing" };
+  if (options.rotationEvidence instanceof Map && Object.hasOwn(options,'queuedIgdbId') &&
+      (Number(target?.igdb_id)!==Number(options.queuedIgdbId) ||
+       (options.rotating && !(Number.isSafeInteger(Number(target?.rawg_id)) && Number(target.rawg_id)>0)))) {
+    return {success:false,message:'Rotation identity changed before refresh'};
+  }
   const verifiedId = Number(target?.rawg_id ?? expectedRawgId);
   const rawgDetail = verifiedId > 0 && Number.isSafeInteger(verifiedId) ? await getRawgGame(verifiedId) : null;
   if (verifiedId > 0 && rawgDetail?.id !== verifiedId) {
@@ -883,19 +888,23 @@ export async function reEnrichBatch(sql, { limit = 10 } = {}) {
 
   // Record only aggregate ages for rows already selected. Do not issue a
   // second catalogue scan or count missing observations as fresh.
-  const coverage = { compactSuccess:0, supplementalSuccess:0, batchedIgdb:rotationEvidence?.size ?? 0, priority: priority.length, rotating: rotating.length,
+  const coverage = { deferFull:0, deferIgdb:0, compactSuccess:0, supplementalSuccess:0, batchedIgdb:rotationEvidence?.size ?? 0, priority: priority.length, rotating: rotating.length,
     missing: 0, oldestHours: null, exceptions: 0, deferred: 0, locked: 0 };
   let ok = 0, fail = 0;
   let budgetDeferred=0;
   for (const game of all) {
     const compact = Boolean(extras && !extras.has(game.id) && !game.unmapped);
-    const admitted = compact ? hasOptionalMaintenanceFetchCapacity('https://api.rawg.io',DEFAULT_ATTEMPTS)
-      : admitsFullRefresh(DEFAULT_ATTEMPTS);
-    if (!admitted || (admittedRotation &&
-      (Date.now() >= deadline || !hasOptionalMaintenanceFetchCapacity('https://store.steampowered.com',4) ||
-       !hasOptionalMaintenanceFetchCapacity('https://api.igdb.com', 30)))) {
+    const decision = refreshAdmission({compact, rotationEvidence, igdbId:game.igdb_id,
+      attempts:DEFAULT_ATTEMPTS, expired:Boolean(admittedRotation && Date.now() >= deadline)});
+    if (decision==='stop') {
       budgetDeferred=all.length-ok-fail-coverage.locked;
       break;
+    }
+    // Keep deferred identities due. No lock, failure penalty or timestamp.
+    if (decision!=='run') {
+      budgetDeferred++;
+      coverage[decision]++;
+      continue;
     }
     const observed = new Date(game.last_enriched_at ?? NaN).getTime();
     if (!Number.isFinite(observed) || observed > Date.now()) coverage.missing++;
@@ -915,7 +924,7 @@ export async function reEnrichBatch(sql, { limit = 10 } = {}) {
 
     let succeeded = false, compactWritten = false, observedFields;
     try {
-      const r = await ingestGameDirect(sql, game.title, { forceRefresh: true, expectedGameId: game.id, lease:now, rotationEvidence, rotating:compact });
+      const r = await ingestGameDirect(sql, game.title, { forceRefresh: true, expectedGameId: game.id, lease:now, rotationEvidence, queuedIgdbId:game.igdb_id, rotating:compact });
       succeeded = r.success;
       compactWritten = r.compact === true;
       observedFields = r.evidence;

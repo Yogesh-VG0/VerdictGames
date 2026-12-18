@@ -143,6 +143,41 @@ async function inspectBindings(config,token,release,send,publicTraffic,incumbent
       d.zone_id===zoneId&&d.service===workers.GATEWAY.name&&d.environment==='production')));
   }
   await domains();
+  // Hold services intentionally deny queries. Neither replacement may inherit
+  // that topology or create a second budget for a different role or lane.
+  let authority;
+  if(incumbentGateway){
+    const root=account+'/scripts/verdictgames-shared-catalogue-admission';
+    const latest=async()=>{
+      const weights=(await read(root+'/deployments')).deployments?.[0]?.versions;
+      requireMatch(weights?.length===1&&weights[0].percentage===100&&valid(version,weights[0].version_id));
+      return weights[0].version_id;
+    };
+    const current=await latest();
+    const [v,sub]=await Promise.all([read(root+'/versions/'+current),read(root+'/subdomain')]);
+    const bindings=v?.resources?.bindings;
+    requireMatch(v?.id===current && Array.isArray(bindings) && sub.enabled===false && sub.previews_enabled===false);
+    const one=name=>{
+      const matches=bindings.filter(b=>b.name===name);
+      requireMatch(matches.length===1);
+      return matches[0];
+    };
+    const field=name=>{
+      const b=one(name);
+      requireMatch(b.type==='plain_text');
+      return b.text;
+    };
+    const primary=field('PUBLIC_CATALOGUE_GENERATION'), recovery=field('ADMISSION_RECOVERY_GENERATION');
+    const local=one('LOCAL');
+    requireMatch(local.type==='durable_object_namespace'&&local.class_name==='CatalogueReadAdmission'&&
+      valid(id,local.namespace_id)&&!local.script_name&&one('VISIBILITY').type==='d1'&&
+      valid(version,config.visibilityDatabaseId)&&one('VISIBILITY').id===config.visibilityDatabaseId&&field('SHELL_GROUP_VISIBILITY')==='1'&&
+      field('SHELL_METERED_PROBES')==='1'&&field('READ_ADMISSION_GENERATION')===primary&&
+      valid(sha,primary)&&valid(sha,recovery)&&primary!==recovery&&
+      [primary,recovery].includes(config.cloudflareRouting.signedOrigin)&&
+      Number(field('ADMISSION_PAIR_EXPIRES'))>Date.now()&&/^\d{13}$/.test(field('ADMISSION_PAIR_EXPIRES')));
+    authority={namespace:local.namespace_id,recheck:async()=>requireMatch(await latest()===current)};
+  }
   async function check(role){
     const w=workers[role], root=account+'/scripts/'+w.name;
     async function current(){
@@ -169,6 +204,14 @@ async function inspectBindings(config,token,release,send,publicTraffic,incumbent
       if(['SEARCH','EXPLORE','SHELL'].includes(role)||bindings.some(b=>b.name==='READ_ADMISSION_GENERATION'))
         requireMatch(text('READ_ADMISSION_GENERATION',signedOrigin));
     }
+    if(authority&&['SEARCH','EXPLORE'].includes(role)){
+      const objects=bindings.filter(b=>b.type==='durable_object_namespace'||b.name==='READ_ADMISSION');
+      const b=objects[0];
+      requireMatch(objects.length===1&&b.type==='durable_object_namespace'&&b.name==='READ_ADMISSION'&&
+        b.namespace_id===authority.namespace&&b.class_name==='CatalogueReadAdmission'&&
+        (!b.script_name||b.script_name==='verdictgames-shared-catalogue-admission')&&
+        text('SHELL_GROUP_VISIBILITY','1'));
+    }
     if(role==='ORIGIN'&&signedOrigin)requireMatch(text('PUBLIC_CATALOGUE_GENERATION',signedOrigin));
     if(role==='GATEWAY'){
       const assets=bindings.filter(b=>b.type==='assets');
@@ -187,6 +230,7 @@ async function inspectBindings(config,token,release,send,publicTraffic,incumbent
   const checks=await Promise.all(roles.map(check));
   // Verify version-scoped and mutable settings together before every use.
   await Promise.all(checks.map(check=>check()));
+  if(authority)await authority.recheck();
   await domains();
   return routingVersion;
 }

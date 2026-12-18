@@ -71,7 +71,7 @@ export function renewalClock({storage,publisher,alert,clock=Date.now}) {
     const attempt={...record,attempts:record.attempts+1};
     await storage.put(key,attempt);
     try{
-      const receipt=await renewQueryShell({publisher,clock});
+      const receipt=await renewQueryShell({publisher,clock,expectedPrevious:record.pin});
       const live=await publisher.readVerifiedActive();
       if(receipt.state!=='renewed'||receipt.target!==shellIdentity(live)||
          await publisher.committed(record.pin,receipt.target)!==true)

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { admitsFullRefresh, enrichmentReport, interleaveRefresh, measureEnrichment } from './enrichment-capacity.mjs';
+import { refreshAdmission, admitsFullRefresh, enrichmentReport, interleaveRefresh, measureEnrichment } from './enrichment-capacity.mjs';
 
 test('a small successful batch does not qualify a full refresh cycle', () => {
   const sample = { total:8360, field_week:0, field_fresh:50, field_unknown:10, field_oldest_hours:6000, week:77, fresh:77, unknown:6, ancient:8050, oldest_hours:6900 };
@@ -68,4 +68,17 @@ test('field evidence is distinct from full passes and impossible counts fail clo
   assert.equal(enrichmentReport({...row,field_week:8}).field_week_deficit,0);
   for (const patch of [{field_week:31},{field_unknown:16},{field_oldest_hours:null},{field_fresh:undefined}])
     assert.throws(()=>enrichmentReport({...row,...patch}),/Invalid field coverage/);
+});
+
+test('rotation defers only the constrained provider work and keeps the shared limits',()=>{
+  const exact={compact:true,rotationEvidence:new Map([[31,{id:31}]]),igdbId:31,attempts:3};
+  const capped=(host,n)=>host.includes('rawg') ? n<=3 : !host.includes('igdb');
+  assert.equal(refreshAdmission({...exact,compact:false},capped),'deferFull');
+  assert.equal(refreshAdmission({...exact,igdbId:32},capped),'deferIgdb');
+  assert.equal(refreshAdmission({...exact,rotationEvidence:new Map([[31,{id:32}]])},capped),'deferIgdb');
+  assert.equal(refreshAdmission(exact,capped),'run');
+  assert.equal(refreshAdmission({...exact,expired:true},capped),'stop');
+  assert.equal(refreshAdmission(exact,host=>!host.includes('steam')),'stop');
+  assert.equal(refreshAdmission(exact,host=>!host.includes('rawg')),'stop');
+  assert.equal(refreshAdmission({...exact,rotationEvidence:null},capped),'stop');
 });
