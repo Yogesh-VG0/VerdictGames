@@ -1,4 +1,4 @@
-import {readWindow} from './read-admission.mjs';
+import {shellWindow} from './read-admission.mjs';
 
 const sha=/^[a-f0-9]{64}$/;
 const reject=()=>new Response(null,{status:503,headers:{'cache-control':'private, no-store',
@@ -57,7 +57,7 @@ export function frozenService(factory,pack,proof,role,clock=Date.now) {
       // returning results. Owner projections also require fresh Auth and RLS.
       const response=await handler.fetch(request,scoped);
       if(owner&&response.status===200&&request.method==='GET'&&new URL(request.url).pathname!=='/api/library/stats'){
-        const window=readWindow(clock());
+        const window=shellWindow(clock());
         if(!window||await env.READ_ADMISSION.getByName('catalogue-r4-projection').confirmShell(generation,window.start)!==true||
            clock()>=window.deadline){
           await response.body?.cancel();return reject();

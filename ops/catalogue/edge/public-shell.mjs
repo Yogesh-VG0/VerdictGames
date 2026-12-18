@@ -1,6 +1,6 @@
 import {readAssetBytes} from './asset-bytes.mjs';
 import { visibilityPermitsServing } from '../database/withdrawal-ledger.mjs';
-import { admittedCatalogue, readWindow, reserveCatalogueRead } from './read-admission.mjs';
+import { admittedCatalogue, shellWindow, reserveCatalogueRead } from './read-admission.mjs';
 
 export const applicationPaths = Object.freeze(['/about','/privacy','/terms','/news','/deals','/free-to-play','/compare','/reviews']);
 // Only bare, anonymous forms. Never render a callback, query string or session.
@@ -123,7 +123,7 @@ export function publicShell(release, application) {
           return blocked(503);
       }
       const grouped=!independent && env.SHELL_GROUP_VISIBILITY==='1';
-      const window=grouped && readWindow(Date.now());
+      const window=grouped && shellWindow(Date.now());
       if (grouped && !window) return blocked(503);
       const grant=independent || grouped ? {ok:true,deadline:grouped?window.deadline:expires}
         : await reserveCatalogueRead(env.READ_ADMISSION,'projection');
