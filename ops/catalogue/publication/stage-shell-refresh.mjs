@@ -77,6 +77,7 @@ export async function stageShellRefresh({ readVerifiedState, renderCatalogue, re
     if (checked<shellRefreshDue(previous))
       return {changed:false};
   }
+  await privateStore.prune?.();
   const application = reuseApp
     ? previous.application : await stage(await prepareApplicationShell({build,issued,includeViews:true,render:renderOffline}));
   const catalogue=await stage(await preparePublicShell({generation,certificateExpires,issued,
@@ -88,13 +89,13 @@ export async function stageShellRefresh({ readVerifiedState, renderCatalogue, re
   return {changed:true,source:{generation,build,certificateExpires,epoch,revision,...(state.ownerCards===true?{ownerCards:true}:{})},application,catalogue};
 
   async function stage({files,manifest,pin}) {
-    for(const [key,bytes] of files) await verifyStored(key,bytes);
-    await verifyStored(pin,Buffer.from(JSON.stringify(manifest)));
+    for(const [key,bytes] of files) await verifyStored(key,bytes,manifest.expires);
+    await verifyStored(pin,Buffer.from(JSON.stringify(manifest)),manifest.expires);
     return {pin,expires:manifest.expires};
   }
-  async function verifyStored(key,bytes) {
+  async function verifyStored(key,bytes,expires) {
     if(digest(bytes)!==key) throw Error('Invalid source digest');
-    await privateStore.putIfAbsent(key,bytes);
+    await privateStore.putIfAbsent(key,bytes,expires);
     const copy=await privateStore.get(key);
     if(!(copy instanceof Uint8Array) || copy.byteLength!==bytes.byteLength || digest(copy)!==key)
       throw Error('Private storage readback mismatch');

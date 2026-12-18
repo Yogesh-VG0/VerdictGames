@@ -43,7 +43,7 @@ function fixture(){
         {name:'LOCAL',type:'durable_object_namespace',namespace_id:'9'.repeat(32),class_name:'CatalogueReadAdmission'},
         {name:'VISIBILITY',type:'d1',id}]}});
     }
-    const role=roles.find(r=>p.includes('/'+workers[r].name+'/'));
+    const role=Object.keys(workers).find(r=>p.includes('/'+workers[r].name+'/'));
     const w=workers[role];
     if(p.endsWith('/subdomain'))return reply({enabled:state.disabled,previews_enabled:false});
     if(p.endsWith('/deployments')){
@@ -54,7 +54,7 @@ function fixture(){
     assert.ok(p.endsWith('/versions/'+w.version));
     if(role==='GATEWAY')state.readGateway=w.version;
     const bindings=[{name:'RELEASE_PIN',type:'plain_text',text:state.pin??pin}];
-    for(const name of role==='GATEWAY'?roles.slice(1):role==='ORIGIN'?[]:role==='SHELL'?['APP','OWNER']:['APP']){
+    for(const name of role==='GATEWAY'?roles.slice(1):['ORIGIN','PRIVATE_APPLICATION'].includes(role)?[]:role==='SHELL'?['APP','OWNER']:['APP']){
       bindings.push({name,type:'service',service:state.service??workers[name==='APP'?'ORIGIN':name].name,environment:'production'});
     }
     if(role==='ORIGIN'&&state.signed){
@@ -270,4 +270,44 @@ test('held topology check is bound to the exact main dispatch and redacts provid
   assert.deepEqual(await inspectHeldRoute(env,send),{privateOnly:true,services:6});
   for(const key of Object.keys(env))await assert.rejects(inspectHeldRoute({...env,[key]:'x'},send));
   await assert.rejects(inspectHeldRoute(env,async()=>new Response(token,{status:403})),/^Error: Private routing check failed during [a-z]+ HTTP 403$/);
+});
+
+test('private application bindings are pin-bound and never attached directly to the gateway',async()=>{
+  const {config,state,send}=fixture();
+  state.domains=[];
+  state.info.total_count=0;
+  const route=config.cloudflareRouting;
+  route.signedOrigin=state.signed='a'.repeat(64);
+  route.runtimePin=state.runtime='b'.repeat(64);
+  const legacy=cloudflareRouteIdentity(config);
+  const service='verdictgames-private-application';
+  route.workers.PRIVATE_APPLICATION={name:service,etag:'f'.repeat(64),version:'11111111-1111-4111-8111-111111111111'};
+  assert.notEqual(cloudflareRouteIdentity(config),legacy);
+  let drift;
+  state.change=(role,bindings)=>{
+    const secret=name=>bindings.push({type:'secret_text',name});
+    if(role==='ORIGIN'){
+      bindings.push({type:'service',name:'PRIVATE_APPLICATION',service,environment:'production'});
+      if(drift==='leak')secret('SUPABASE_SERVICE_ROLE_KEY');
+    }
+    if(role==='OWNER'){
+      secret('NEXT_PUBLIC_SUPABASE_URL');
+      secret('NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY');
+    }
+    if(['ORIGIN','PRIVATE_APPLICATION'].includes(role)){
+      secret('NEXT_PUBLIC_SUPABASE_URL');
+      secret('NEXT_PUBLIC_SUPABASE_ANON_KEY');
+      if(drift!=='steam')secret('STEAM_API_KEY');
+    }
+    if(role==='PRIVATE_APPLICATION'){
+      bindings.push({type:'plain_text',name:'NEXT_PUBLIC_SITE_URL',text:'https://www.verdict.games'},
+        {type:'plain_text',name:'CATALOGUE_SOURCE_MUTATION_GUARD',text:drift==='guard'?'0':'1'});
+      ['SUPABASE_SERVICE_ROLE_KEY','RAWG_API_KEY','TWITCH_CLIENT_ID','TWITCH_CLIENT_SECRET',
+       'CLOUDINARY_CLOUD_NAME','CLOUDINARY_API_KEY','CLOUDINARY_API_SECRET','CRON_SECRET',
+       'CATALOGUE_SOURCE_MUTATION_ORIGIN','CATALOGUE_SOURCE_MUTATION_PROOF'].forEach(secret);
+    }
+    if(role==='GATEWAY'&&drift==='direct')bindings.push({type:'service',name:'PRIVATE_APPLICATION',service,environment:'production'});
+  };
+  assert.equal((await verifyPrivateBindings(config,token,send)).services,7);
+  for(drift of ['leak','steam','guard','direct'])await assert.rejects(verifyPrivateBindings(config,token,send));
 });

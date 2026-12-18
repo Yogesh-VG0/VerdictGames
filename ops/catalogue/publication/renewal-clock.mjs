@@ -5,14 +5,18 @@ import {shellRefreshDue} from './stage-shell-refresh.mjs';
 // authority. Arm from its verified live pointer, never a caller-supplied time.
 // Cloudflare alarm redelivery is at least once. Keep a per-pointer retry
 // budget across restarts and do not resubmit an ambiguous activation.
-export function renewalClock({storage,publisher,alert,clock=Date.now}) {
+export function renewalClock(options) {
+  return publicationAlarm(options, shellIdentity, shellRefreshDue, renewQueryShell);
+}
+
+export function publicationAlarm({storage,publisher,alert,clock=Date.now},identity,dueAt,renew) {
   const key='same-source-renewal';
   let running;
   async function schedule(active) {
-    const due=shellRefreshDue(active);
+    const due=dueAt(active);
     if(!Number.isSafeInteger(due)||due<=clock()||!(/^[a-f0-9]{64}$/.test(active.queries)))
       throw Error('Missing safe renewal interval');
-    const record={pin:shellIdentity(active),due,attempts:0,state:'armed'};
+    const record={pin:identity(active),due,attempts:0,state:'armed'};
     await storage.transaction(async tx=>{
       await tx.put(key,record);
       await tx.setAlarm(due);
@@ -53,15 +57,15 @@ export function renewalClock({storage,publisher,alert,clock=Date.now}) {
         return retry({...record,attempts:record.attempts+1});
       return stop(record,'authority-unavailable');
     }
-    if(shellIdentity(active)!==record.pin){
+    if(identity(active)!==record.pin){
       // Recovery from loss of process immediately after atomic publication.
       // Require a journal edge from the armed predecessor to the live pin.
-      if(await publisher.committed(record.pin,shellIdentity(active))!==true)
+      if(await publisher.committed(record.pin,identity(active))!==true)
         return stop(record,'unrecognized-pointer');
-      if(shellRefreshDue(active)<=clock())return stop(record,'recovery-too-late');
+      if(dueAt(active)<=clock())return stop(record,'recovery-too-late');
       return schedule(active);
     }
-    if(shellRefreshDue(active)!==record.due || clock()>=record.due+60000)
+    if(dueAt(active)!==record.due || clock()>=record.due+60000)
       return stop(record,'overlap-exhausted');
     if(clock()<record.due){
       await storage.setAlarm(record.due);
@@ -71,9 +75,9 @@ export function renewalClock({storage,publisher,alert,clock=Date.now}) {
     const attempt={...record,attempts:record.attempts+1};
     await storage.put(key,attempt);
     try{
-      const receipt=await renewQueryShell({publisher,clock,expectedPrevious:record.pin});
+      const receipt=await renew({publisher,clock,expectedPrevious:record.pin});
       const live=await publisher.readVerifiedActive();
-      if(receipt.state!=='renewed'||receipt.target!==shellIdentity(live)||
+      if(receipt.state!=='renewed'||receipt.target!==identity(live)||
          await publisher.committed(record.pin,receipt.target)!==true)
         return stop(attempt,'unconfirmed-pointer');
       return await schedule(live);

@@ -15,6 +15,23 @@ export function shellIdentity(receipt) {
 // activation, certificate extension, visibility change or cross-source switch.
 // The journal CAS and serving pointer must use one durable transaction.
 export async function renewQueryShell({publisher,clock=Date.now,expectedPrevious}) {
+  const prepared=await prepareQueryRenewal({publisher,clock,expectedPrevious});
+  if(prepared.state==='current')return prepared;
+  const {previous,target,incumbent,commit}=prepared;
+  if(incumbent===previous) {
+    // On a lost acknowledgement, read the authoritative pointer. Never
+    // blindly issue a second write or switch back to a stale incumbent.
+    try { await publisher.compareAndPublish(commit); }
+    catch { /* authoritative readback below */ }
+  }
+  const live=await publisher.readVerifiedActive();
+  if(shellIdentity(live)!==target || clock()>=live.catalogue.expires || clock()>=live.application.expires)
+    throw Error('Unconfirmed publication');
+  return {state:'renewed',target,due:shellRefreshDue(live)};
+}
+
+// Stop before the serving CAS so paired publication can commit both or neither.
+export async function prepareQueryRenewal({publisher,clock=Date.now,expectedPrevious}) {
   const active=await publisher.readVerifiedActive();
   if(typeof active.queries!=='string'||!hex.test(active.queries))throw Error('Missing current query pair');
   const previous=shellIdentity(active);
@@ -53,15 +70,6 @@ export async function renewQueryShell({publisher,clock=Date.now,expectedPrevious
   const target=shellIdentity(next);
   const incumbent=shellIdentity(await publisher.readVerifiedActive());
   if(incumbent!==previous && incumbent!==target)throw Error('Serving state changed');
-  if(incumbent===previous) {
-    const deadline=requireShellOverlap(active,next,clock());
-    // On a lost acknowledgement, read the authoritative pointer. Never
-    // blindly issue a second write or switch back to a stale incumbent.
-    try { await publisher.compareAndPublish({previous,target,deadline,next,receipts,parts}); }
-    catch { /* authoritative readback below */ }
-  }
-  const live=await publisher.readVerifiedActive();
-  if(shellIdentity(live)!==target || clock()>=live.catalogue.expires || clock()>=live.application.expires)
-    throw Error('Unconfirmed publication');
-  return {state:'renewed',target,due:shellRefreshDue(live)};
+  const deadline=requireShellOverlap(active,next,clock());
+  return {previous,target,incumbent,commit:{previous,target,deadline,next,receipts,parts}};
 }

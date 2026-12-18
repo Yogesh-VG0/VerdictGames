@@ -65,9 +65,9 @@ async function managedProjection(build,root,alias,input){
   return prepare(input.generation,input.listInventory,Math.min(input.expires,Date.now()+86400000));
 }
 
-export async function buildPanelOrigin({build,manifest,release,pin,application,prepareLists=false}){
+export async function buildPanelOrigin({build,manifest,release,pin,application,prepareLists=false,privateApplication=false}){
   assert.match(pin,/^[a-f0-9]{64}$/);
-  assert.ok(application&&typeof application==='string');
+  assert.ok(privateApplication===true ? !application : application&&typeof application==='string');
   const root=fileURLToPath(new URL('../../../',import.meta.url));
   const adapter='./ops/catalogue/edge/panel-adapter.mjs';
   const alias=Object.fromEntries(['next/cache','next/server','@/lib/supabase/auth','@/lib/supabase/server'].map(k=>[k,adapter]));
@@ -82,14 +82,25 @@ export async function buildPanelOrigin({build,manifest,release,pin,application,p
   }
   const contents=`import {pinnedService} from './ops/catalogue/edge/application-router.mjs';
     import {panelOrigin} from './ops/catalogue/edge/panel-handlers.mjs';
-    import application from ${JSON.stringify(application)};
+    ${privateApplication?`import {privateFallback} from './ops/catalogue/edge/private-fallback.mjs';
+      const application=privateFallback('${pin}','${input.generation}');`:`import application from ${JSON.stringify(application)};`}
     export default pinnedService('${pin}','ORIGIN',panelOrigin(${JSON.stringify(input)},application));`;
   // The fallback is an external Worker module. Never compile authenticated
   // handlers through the public-only aliases.
-  const result=await build({stdin:{contents,resolveDir:root},alias,external:['node:*',application],
+  const result=await build({stdin:{contents,resolveDir:root},alias,external:privateApplication?['node:*']:['node:*',application],
     bundle:true,write:false,format:'esm',platform:'browser',minify:true,metafile:true,
     define:{'process.env.NODE_ENV':'"production"'}});
   assert.equal(result.outputFiles.length,1);
   assert.ok(!Object.keys(result.metafile.inputs).some(name=>/supabase\/(auth|server)\.ts$|node_modules\/(next|@supabase\/supabase-js)\//.test(name)));
   return result.outputFiles[0].contents;
+}
+
+// Emit a separate entry alongside the unmodified authenticated app bundle.
+// Neither its privileged bindings nor its code enter the public panel build.
+export function privateApplicationEntry(pin,generation,application){
+  for(const value of [pin,generation])assert.match(value,/^[a-f0-9]{64}$/);
+  assert.match(application,/^\.\/[a-zA-Z0-9_/-]+\.m?js$/);
+  return `import {privateFallback} from './private-fallback.mjs';
+import app from ${JSON.stringify(application)};
+export default privateFallback('${pin}','${generation}',app);`;
 }
