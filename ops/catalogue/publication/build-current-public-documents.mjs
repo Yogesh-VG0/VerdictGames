@@ -1,3 +1,4 @@
+import { isSignedBrandAsset } from "../edge/signed-origin.mjs";
 import assert from "node:assert/strict";
 import { readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
@@ -77,7 +78,7 @@ export async function bindCurrentPublicDocuments(plan, directory, source, state,
   const routes = new Set(documents.map(([path]) => path));
   const aliases = Object.entries(source.aliases ?? {}).flatMap(([alias, target]) =>
     slug.test(alias) && routes.has("/game/" + target) ? [["/game/" + alias, "/game/" + target]] : []);
-  const runtime = Object.keys(hashes).map(path => "/" + path).filter(path => runtimePath.test(path));
+  const runtime = Object.keys(hashes).map(path => "/" + path).filter(path => runtimePath.test(path) || isSignedBrandAsset(path));
   const igdbInventory = Object.hasOwn(hashes, igdbInventoryPath) ? window.igdbInventorySha256 : null;
   if (Object.hasOwn(hashes, igdbInventoryPath)) {
     assert.ok(checksum.test(igdbInventory) && hashes[igdbInventoryPath] === igdbInventory,

@@ -6,6 +6,13 @@ import {signedOrigin} from './signed-origin.mjs';
 
 export function preparedOriginManifest(manifest,release){
   const {origin,generation,runtime,expires}=manifest;
+  // Service bindings preserve the request URL. A document Worker will reject
+  // requests addressed to a different origin, even with the correct generation.
+  assert.equal(release.origin,origin,'Signed document origin mismatch');
+  if(origin==='https://www.verdict.games'){
+    assert.ok(Array.isArray(release.runtime) && Array.isArray(runtime));
+    assert.deepEqual([...runtime].sort(),[...release.runtime].sort(),'Signed runtime inventory mismatch');
+  }
   assert.equal(release.generation,generation);
   assert.equal(release.expiresAt,expires);
   assert.ok(Array.isArray(release.gameApi));
