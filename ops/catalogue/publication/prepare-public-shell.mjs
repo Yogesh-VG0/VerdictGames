@@ -1,3 +1,4 @@
+import {verifyPublicBytes} from './public-build-credentials.mjs';
 import { hashShell, publicShell, discoveryDocument, applicationPaths, anonymousForms, viewPaths, cataloguePaths } from '../edge/public-shell.mjs';
 
 // For the isolated renderer only. No upload, signing or production bindings.
@@ -14,6 +15,7 @@ export async function preparePublicShell({generation, certificateExpires, issued
         (json && (publicRequest!==path || /private|no-store/i.test(response.headers.get('cache-control')??''))) ||
         !(json ? /^application\/json(?:;|$)/i : /^text\/html(?:;|$)/i).test(response.headers.get('content-type')??'')) throw Error('Unqualified document');
     const bytes=await readDocument(response);
+    verifyPublicBytes(bytes);
     const html=new TextDecoder('utf-8',{fatal:true}).decode(bytes);
     if (json) {
       const lifetime=/(?:^|,)\s*s-maxage=(\d+)\s*(?:,|$)/i.exec(response.headers.get('cache-control')??'');
@@ -87,6 +89,7 @@ export async function prepareApplicationShell({build,issued,render,includeForms=
         response.headers.has('set-cookie') || !/^text\/html(?:;|$)/i.test(response.headers.get('content-type')??''))
       throw Error('Non-static application document');
     const bytes=await readDocument(response);
+    verifyPublicBytes(bytes);
     const html=new TextDecoder('utf-8',{fatal:true}).decode(bytes);
     if (!html.includes('href="https://yogeshv.me"') || !html.includes('</html>') ||
         /href="\/(?:game|developers|profile|lists)\/|NEXT_HTTP_ERROR_FALLBACK|temporarily unavailable/i.test(html))
