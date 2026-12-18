@@ -1,5 +1,5 @@
 const digest=/^[a-f0-9]{64}$/;
-const asset=/^\/_next\/static\/(?:chunks\/[\w-]{8}\.js|css\/[\w-]{8}\.css|_vinext_fonts\/[a-z0-9-]+-[a-f0-9]{12}\/[a-z0-9-]+-[a-f0-9]{8}\.woff2)$/;
+const asset=/^\/_next\/static\/(?:[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}\/_(?:build|ssg)Manifest\.js|chunks\/[\w-]{8}\.js|css\/[\w-]{8}\.css|_vinext_fonts\/[a-z0-9-]+-[a-f0-9]{12}\/[a-z0-9-]+-[a-f0-9]{8}\.woff2)$/;
 const types={js:'text/javascript; charset=utf-8',css:'text/css; charset=utf-8',woff2:'font/woff2'};
 const maximum=1024*1024;
 const noStore={'Cache-Control':'private, no-store','CDN-Cache-Control':'no-store',

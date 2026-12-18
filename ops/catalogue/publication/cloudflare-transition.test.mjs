@@ -116,6 +116,15 @@ test('protected handoff accepts only the matching private route and isolated sta
   assert.throws(()=>attachHeldRoutes(base,{...held,sourceProjectRef:'z'.repeat(20)},stages));
   assert.throws(()=>attachHeldRoutes(base,held,{...stages,accountId:base.accountId}));
   assert.throws(()=>attachHeldRoutes(base,held,{...stages,recovery:stages.successor}));
+  const split=structuredClone(stages);
+  const service=n=>({name:'verdictgames-private-'+n,version:uuid(n),etag:hash(n)});
+  split.successor.workers.PRIVATE_APPLICATION=service(200);
+  assert.throws(()=>attachHeldRoutes(base,held,split));
+  split.recovery.workers.PRIVATE_APPLICATION=service(201);
+  const paired=attachHeldRoutes(base,held,split);
+  assert.throws(()=>withdrawalRoute(paired,opened,pin,opened.candidate.successor,1000));
+  split.recovery.workers.PRIVATE_APPLICATION.secret='forbidden';
+  assert.throws(()=>attachHeldRoutes(base,held,split));
   const changed=structuredClone(stages);
   changed.recovery.workers.OWNER.version=uuid(2026);
   assert.throws(()=>withdrawalRoute(attachHeldRoutes(base,held,changed),opened,pin,opened.candidate.active,1000));
