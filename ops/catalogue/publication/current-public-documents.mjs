@@ -29,7 +29,7 @@ export function panelPayload(api, payload) {
 
 export function createCurrentPublicDocuments(release, clock = Date.now) {
   const documents = new Map(release.documents);
-  const runtime = new Set(release.runtime);
+  const runtime = new Set([...(release.runtime ?? []), ...(release.sitemaps ?? [])]);
   const aliases = new Map(release.aliases);
   const gameApi = new Map(release.gameApi);
   return { async fetch(request, env) {
@@ -98,7 +98,7 @@ export function createCurrentPublicRoute(release, originFetch = fetch, clock = D
   const documents = createCurrentPublicDocuments(release, clock);
   const pages = new Set([...release.documents, ...release.aliases].map(([path]) => path)
     .filter(path => /^\/(game|developers)\//.test(path)));
-  const assets = new Set(release.runtime);
+  const assets = new Set([...(release.runtime ?? []), ...(release.sitemaps ?? [])]);
   const apis = new Set((release.gameApi ?? []).map(([path]) => path));
   return { async fetch(request, env) {
     const url = new URL(request.url);

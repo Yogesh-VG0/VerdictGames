@@ -61,6 +61,7 @@ test("public documents use certified bytes, reject implementation files, and rec
     `<link rel="canonical" href="${origin + path}"><p>${[game, developer].includes(path) ? id : path}</p>`,
   ]));
   documents["sitemap.xml"] = paths.map(path => `<loc>${origin + path}</loc>`).join("");
+  documents["sitemap-catalogue.xml"] = documents["sitemap.xml"];
   documents["VERDICT_LOGO_main.png"] = "verified logo";
   documents["_next/static/site.js"] = "export {};";
   documents["catalogue-igdb.json"] = JSON.stringify({ games: [{ id, slug: "fixture-title", igdb_id: 202 }] });
@@ -153,6 +154,12 @@ test("public documents use certified bytes, reject implementation files, and rec
   }, () => now);
   const logo = () => edge.fetch(new Request(origin + "/_next/image?url=%2FVERDICT_LOGO_main.png&w=96&q=75",
     { headers: { Cookie: "private=1" } }), { ...env, SIGNED_CATALOGUE: { fetch: req => worker.fetch(req, env) } });
+  const sitemap = path => edge.fetch(new Request(origin + path), {
+    ...env, SIGNED_CATALOGUE: { fetch: req => worker.fetch(req, env) }
+  });
+  for (const path of ["/sitemap.xml", "/sitemap-catalogue.xml"]) {
+    assert.equal(await (await sitemap(path)).text(), documents["sitemap.xml"]);
+  }
   assert.equal(await (await logo()).text(), "verified logo");
   const send = (path, method = "GET", overrides = {}) => worker.fetch(new Request(origin + path, {
     method, headers: { Cookie: "test=private", "If-None-Match": '"stale"' },
@@ -194,7 +201,8 @@ test("public documents use certified bytes, reject implementation files, and rec
   assert.equal((await send("/catalogue-igdb.json")).status, 503);
   assert.equal((await send("/api/games/fixture-title/related")).status, 503);
   assert.equal((await logo()).status, 503);
-  assert.equal(assetReads, 8);
+  assert.equal((await sitemap("/sitemap.xml")).status, 503);
+  assert.equal(assetReads, 10);
   now = 200;
   assert.equal((await send(game)).status, 503);
 });

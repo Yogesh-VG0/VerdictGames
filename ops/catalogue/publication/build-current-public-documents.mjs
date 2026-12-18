@@ -106,7 +106,8 @@ export async function bindCurrentPublicDocuments(plan, directory, source, state,
       }
     }
   }
-  return { origin: origin.origin, generation, expiresAt: manifest.expiresAt, documents, aliases, runtime,
+  const sitemaps = ["/sitemap.xml", "/sitemap-catalogue.xml"].filter(path => Object.hasOwn(hashes, path.slice(1)));
+  return { origin: origin.origin, generation, expiresAt: manifest.expiresAt, documents, aliases, runtime, sitemaps,
     ...(gameApi.length && { gameApi }),
     ...(igdbInventory && { igdbInventory: { path: "/" + igdbInventoryPath, sha256: igdbInventory } }) };
 }
