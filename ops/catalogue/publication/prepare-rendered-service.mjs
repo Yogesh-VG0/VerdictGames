@@ -59,11 +59,36 @@ export async function prepareRenderedService({build,pin,...inputs}){
   check(/^[a-f0-9]{64}$/.test(pin));
   const files=renderedAssets(inputs);
   const {application,catalogue,source}=inputs;
+  let manifestPin=catalogue.pin;
+  let expression='publicShell('+JSON.stringify(catalogue.manifest)+','+JSON.stringify(application.manifest)+')';
+  const {paired}=inputs;
+  if(paired){
+    const {plan,catalogues}=paired;
+    const {windows,variants,source:frozen}=plan;
+    const offset=windows.findIndex(w=>w.issued===catalogue.manifest.issued);
+    check(plan.pin===sha(JSON.stringify([frozen,windows,variants]))&&
+      ['generation','revision','epoch','build','certificateExpires','count'].every(k=>source[k]===frozen[k])&&
+      offset>=0&&catalogues.length>1&&offset+catalogues.length<=windows.length&&windows.length<=480&&
+      catalogues[0].pin===catalogue.pin);
+    const sequence=catalogues.map((entry,i)=>{
+      const {manifest,pin}=entry;
+      const {issued,expires}=windows[offset+i];
+      check(Number.isSafeInteger(issued)&&issued===windows[0].issued+(offset+i)*180000&&
+        expires===issued+300000&&expires<=Math.min(application.manifest.expires,frozen.ordersExpire)&&
+        manifest.issued===issued&&manifest.expires===expires&&application.manifest.issued<=issued);
+      // Every interval has a separately rendered, checked set of pages.
+      // Future intervals are checked at their own issue time, never served early.
+      for(const [k,v] of renderedAssets({...inputs,catalogue:entry,now:issued}))files.set(k,v);
+      return {manifest,pin};
+    });
+    manifestPin=sha(JSON.stringify(sequence));
+    expression='pairedShell('+[application.manifest,sequence,manifestPin,plan.pin].map(v=>JSON.stringify(v)).join(',')+')';
+  }
   const contents=[
+    "import {pairedShell} from './ops/catalogue/edge/paired-shell.mjs';",
     "import {publicShell} from './ops/catalogue/edge/public-shell.mjs';",
     "import {pinnedService} from './ops/catalogue/edge/application-router.mjs';",
-    'export default pinnedService('+JSON.stringify(pin)+',"SHELL",publicShell('+
-      JSON.stringify(catalogue.manifest)+','+JSON.stringify(application.manifest)+'));'
+    'export default pinnedService('+JSON.stringify(pin)+',"SHELL",'+expression+');'
   ].join('\n');
   const result=await build({stdin:{contents,resolveDir:fileURLToPath(new URL('../../../',import.meta.url))},
     bundle:true,write:false,minify:true,platform:'browser',format:'esm'});
@@ -74,6 +99,6 @@ export async function prepareRenderedService({build,pin,...inputs}){
     assets:{binding:'SHELL_BYTES',directory:'./bytes',run_worker_first:true,html_handling:'none'},
     admission:{name:'READ_ADMISSION',script_name:'verdictgames-shared-catalogue-admission',class_name:'CatalogueReadAdmission'},
     bindings:{RELEASE_PIN:pin,APP_BUILD:source.build,APP_SHELL_MANIFEST:application.pin,
-      PUBLIC_SHELL_MANIFEST:catalogue.pin,PUBLIC_CATALOGUE_GENERATION:source.generation,
+      ...(paired?{FROZEN_LEASE_PIN:paired.plan.pin}:{}),PUBLIC_SHELL_MANIFEST:manifestPin,PUBLIC_CATALOGUE_GENERATION:source.generation,
       READ_ADMISSION_GENERATION:source.generation,SHELL_GROUP_VISIBILITY:'1'}};
 }

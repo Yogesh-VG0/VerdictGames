@@ -214,7 +214,8 @@ async function inspectBindings(config,token,release,send,publicTraffic,incumbent
             const value=bindings.find(b=>b.name===name)?.text;
             return valid(sha,value)&&text(name,value);
           }));
-      }else{
+      }
+      {
         const lease=bindings.find(b=>b.name==='FROZEN_LEASE_PIN')?.text;
         requireMatch(valid(sha,lease)&&text('FROZEN_LEASE_PIN',lease)&&
           (!authority.lease||authority.lease===lease));

@@ -4,7 +4,7 @@ import {prepareApplicationShell,preparePublicShell} from './prepare-public-shell
 import {cataloguePaths,publicShell} from '../edge/public-shell.mjs';
 import {renderedAssets,prepareRenderedService} from './prepare-rendered-service.mjs';
 
-async function fixture(){
+async function fixture(ttl=290000){
   const issued=Date.now(),source={generation:'a'.repeat(64),revision:'b'.repeat(64),epoch:6,
     build:'c'.repeat(64),certificateExpires:issued+600000,count:20};
   const slugs=Array.from({length:20},(_,i)=>'title-'+(i+1));
@@ -15,7 +15,7 @@ async function fixture(){
     render:path=>({upstreamRequests:0,response:response(path+'Please sign in to edit your profile.'+
       '<div data-offline-view="'+(path.startsWith('/library/')?'owned':path.startsWith('/search')?'search':'genre')+'"></div>')})});
   const catalogue=await preparePublicShell({...source,issued,paths:cataloguePaths,
-    render:path=>({sourceGeneration:source.generation,validUntil:issued+290000,complete:true,
+    render:path=>({sourceGeneration:source.generation,validUntil:issued+ttl,complete:true,
       response:response(path+slugs.map((slug,i)=>'<a href="/game/'+slug+'" aria-label="Go to slide '+(i+1)+': Title">Game</a>').join(''))})});
   return {application,catalogue,source,visible,ranking:{...source,slugs}};
 }
@@ -57,4 +57,44 @@ test('reject withdrawn links, reordered ranks, generation drift, expiry and dama
   }
   catalogue.files.values().next().value[0]^=1;
   assert.throws(()=>renderedAssets(args),/Invalid rendered shell/);
+});
+
+test('paired shell switches on the query interval and stops on revocation, wrong pin or expiry',async t=>{
+  const {createHash}=await import('node:crypto');
+  const {pairedShell}=await import('../edge/paired-shell.mjs');
+  const digest=v=>createHash('sha256').update(JSON.stringify(v)).digest('hex');
+  const start=Date.parse('2026-12-16T10:00:00Z');
+  t.mock.timers.enable({apis:['Date'],now:start});
+  const args=await fixture(300000);
+  t.mock.timers.setTime(start+180000);
+  const next=(await fixture(300000)).catalogue;
+  const catalogues=[args.catalogue,next];
+  const source={...args.source,ordersExpire:start+600000};
+  const windows=catalogues.map(({manifest:{issued,expires}})=>({issued,expires}));
+  const plan={source,windows,variants:[],pin:digest([source,windows,[]])};
+  const input={...args,paired:{plan,catalogues},pin:'d'.repeat(64),build:async opts=>{
+    assert.match(opts.stdin.contents,/pairedShell\(/);
+    return {outputFiles:[{contents:Buffer.from('fixture')}]};
+  }};
+  t.mock.timers.setTime(start);
+  const {bindings,files}=await prepareRenderedService(input);
+  const sequence=catalogues.map(({manifest,pin})=>({manifest,pin}));
+  const shell=pairedShell(args.application.manifest,sequence,digest(sequence),plan.pin);
+  let allowed=true;
+  const env={...bindings,READ_ADMISSION:{getByName:()=>({confirmShell:()=>allowed})},
+    SHELL_BYTES:{fetch(req){const b=files.get(new URL(req.url).pathname.slice(1));
+      return new Response(b,{headers:{'content-length':String(b.length)}})}}};
+  const status=async(ms,overrides={})=>{
+    t.mock.timers.setTime(start+ms);
+    const response=await shell.fetch(new Request('https://www.verdict.games/',{headers:{accept:'text/html'}}),{...env,...overrides});
+    return response.status;
+  };
+  assert.equal(await status(-1),503);
+  for(const ms of [0,179999,180000,300001,479999])assert.equal(await status(ms),200);
+  assert.equal(await status(480000),503);
+  assert.equal(await status(301000,{FROZEN_LEASE_PIN:'e'.repeat(64)}),503);
+  allowed=false;
+  assert.equal(await status(301000),503);
+  next.files.values().next().value[0]^=1;
+  await assert.rejects(prepareRenderedService({...input,now:start}),/Invalid rendered shell/);
 });
