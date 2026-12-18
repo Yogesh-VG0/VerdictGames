@@ -1,3 +1,4 @@
+import {readAssetBytes} from './asset-bytes.mjs';
 const digest=/^[a-f0-9]{64}$/;
 const asset=/^\/_next\/static\/(?:[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}\/_(?:build|ssg)Manifest\.js|chunks\/[\w-]{8}\.js|css\/[\w-]{8}\.css|_vinext_fonts\/[a-z0-9-]+-[a-f0-9]{12}\/[a-z0-9-]+-[a-f0-9]{8}\.woff2)$/;
 const types={js:'text/javascript; charset=utf-8',css:'text/css; charset=utf-8',woff2:'font/woff2'};
@@ -57,26 +58,8 @@ export function applicationRuntime(manifest){
           return unavailable();
         const response=await env.APP_RUNTIME_BYTES.fetch(new Request('https://private.invalid/'+file.sha,
           {redirect:'manual',signal:AbortSignal.timeout(2000)}));
-        if(response.status!==200||response.headers.has('set-cookie')||
-           (response.headers.has('content-length')&&response.headers.get('content-length')!==String(file.size))){
-          await response.body?.cancel();
-          return unavailable();
-        }
-        // A Worker assets binding may stream without Content-Length. Enforce
-        // the signed size while reading and authenticate every byte before use.
-        const body=new Uint8Array(file.size);
-        const reader=response.body.getReader();
-        let used=0;
-        try{
-          for(;;){
-            const {done,value}=await reader.read();
-            if(done)break;
-            if(value.length>body.length-used){await reader.cancel();return unavailable()}
-            body.set(value,used);
-            used+=value.length;
-          }
-        }finally{reader.releaseLock()}
-        if(used!==file.size||await hash(body)!==file.sha)return unavailable();
+        const body=await readAssetBytes(response,file.size);
+        if(!body||await hash(body)!==file.sha)return unavailable();
         return new Response(method==='HEAD'?null:body,{headers:{...noStore,'Content-Length':String(file.size),
           'Content-Type':file.type,'X-Content-Type-Options':'nosniff','Cross-Origin-Resource-Policy':'same-origin',
           'Strict-Transport-Security':'max-age=63072000; includeSubDomains; preload'}});

@@ -271,3 +271,19 @@ test('private embedded HTML retains inherited pins, UTF-8 bytes, integrity and c
   assert.equal((await send()).status,503);
   assert.throws(()=>embeddedApplication({...pack.manifest,kind:undefined},files));
 });
+test('headerless Worker assets still require the exact size and digest',async t=>{
+  const {send,env}=await fixture(t);
+  const stream=(text,headers)=>new Response(new ReadableStream({
+    start(controller){
+      for(const part of [text.slice(0,3),text.slice(3)])controller.enqueue(new TextEncoder().encode(part));
+      controller.close();
+    }
+  }),{headers});
+  env.SHELL_BYTES.fetch=()=>stream('public page');
+  assert.equal(await (await send()).text(),'public page');
+  for(const reply of [()=>stream('public pag'),()=>stream('public pages'),()=>stream('public fake'),
+    ()=>stream('public page',{'content-length':'12'}),()=>stream('public page',{'set-cookie':'bad=1'})]){
+    env.SHELL_BYTES.fetch=reply;
+    assert.equal((await send()).status,503);
+  }
+});
