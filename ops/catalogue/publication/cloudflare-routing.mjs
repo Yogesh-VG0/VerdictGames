@@ -1,6 +1,9 @@
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
 
+// A JSON deployment config cannot set this capability. Only the verified
+// withdrawal transition may select a bridge with no catalogue write secrets.
+export const verifiedFrozenControls=Symbol('verified frozen withdrawal controls');
 const roles=['GATEWAY','ORIGIN','SHELL','OWNER','SEARCH','EXPLORE'];
 const boundRoles=route=>route?.workers&&Object.hasOwn(route.workers,'PRIVATE_APPLICATION')?
   [...roles,'PRIVATE_APPLICATION']:roles;
@@ -34,6 +37,10 @@ export function cloudflareRouteIdentity({accountId,cloudflareRouting:route}){
   if(Object.hasOwn(route,'runtimePin')){
     requireMatch(valid(sha,route.runtimePin)&&valid(sha,route.signedOrigin));
     identity.push(['APP_RUNTIME_BYTES',route.runtimePin]);
+  }
+  if(Object.hasOwn(route,'freezeControls')){
+    requireMatch(selected!==roles&&valid(sha,route.freezeControls)&&valid(sha,route.signedOrigin));
+    identity.push(['FROZEN_SOURCE_ONLY',route.freezeControls]);
   }
   return 'cf_'+createHash('sha256').update(JSON.stringify(identity)).digest('hex');
 }
@@ -261,8 +268,12 @@ async function inspectBindings(config,token,release,send,publicTraffic,incumbent
       const accountOnly=['SUPABASE_SERVICE_ROLE_KEY','RAWG_API_KEY','TWITCH_CLIENT_ID',
         'TWITCH_CLIENT_SECRET','CLOUDINARY_CLOUD_NAME','CLOUDINARY_API_KEY','CLOUDINARY_API_SECRET',
         'CRON_SECRET','CATALOGUE_SOURCE_MUTATION_ORIGIN','CATALOGUE_SOURCE_MUTATION_PROOF'];
+      const frozen=Object.hasOwn(config.cloudflareRouting,'freezeControls');
+      if(frozen)requireMatch(config[verifiedFrozenControls]===config.cloudflareRouting.freezeControls);
+      const mutation=['CATALOGUE_SOURCE_MUTATION_ORIGIN','CATALOGUE_SOURCE_MUTATION_PROOF'];
+      if(frozen)requireMatch(!bindings.some(b=>mutation.includes(b.name)));
       const panel=['NEXT_PUBLIC_SUPABASE_URL','NEXT_PUBLIC_SUPABASE_ANON_KEY','STEAM_API_KEY'];
-      const secrets=role==='PRIVATE_APPLICATION'?[...panel,...accountOnly]:
+      const secrets=role==='PRIVATE_APPLICATION'?[...panel,...accountOnly.filter(name=>!frozen||!mutation.includes(name))]:
         role==='ORIGIN'?panel:role==='OWNER'?['NEXT_PUBLIC_SUPABASE_URL','NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY']:[];
       requireMatch(!bindings.some(b=>(accountOnly.includes(b.name)||b.name==='STEAM_API_KEY'||b.type==='secret_text')&&
         !secrets.includes(b.name)));

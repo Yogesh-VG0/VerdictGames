@@ -131,3 +131,28 @@ test('protected handoff accepts only the matching private route and isolated sta
   changed.recovery.workers.OWNER.secret='forbidden';
   assert.throws(()=>attachHeldRoutes(base,held,changed));
 });
+test('read-only bridge requires both controls, a complete signed frozen source and an independent route approval',()=>{
+  const {opened,configs,pin}=fixture();
+  const c=opened.candidate;
+  c.source={kind:'frozen-projection',complete:true,controlsSha256:hash(6),projectionSha256:hash(5)};
+  c.plan.manifest.sourceDigest=hash(5);
+  c.plan.manifest.bridgeDocuments={};
+  const gen=migrationDigest(c.plan.manifest);
+  c.plan.generation=c.plan.manifestSha256=c.successor.generation=configs.successor.cloudflareRouting.signedOrigin=gen;
+  opened.id=migrationDigest(c);
+  for(const [i,phase] of ['successor','recovery'].entries()){
+    const route=configs[phase].cloudflareRouting;
+    route.workers.PRIVATE_APPLICATION={name:'verdictgames-account-'+i,version:uuid(90+i),etag:hash(90+i)};
+    route.freezeControls=hash(6);
+  }
+  const proof=migrationDigest(buildCloudflareTransition(opened,configs));
+  assert.throws(()=>verifyCloudflareTransition(opened,configs,pin,'successor',1001));
+  verifyCloudflareTransition(opened,configs,proof,'successor',1001);
+  delete configs.recovery.cloudflareRouting.freezeControls;
+  assert.throws(()=>buildCloudflareTransition(opened,configs));
+  configs.recovery.cloudflareRouting.freezeControls=hash(6);
+  for(const changes of [{kind:'dirty-projection'},{controlsSha256:hash(33)},{complete:false}]){
+    const altered={...c,source:{...c.source,...changes}};
+    assert.throws(()=>buildCloudflareTransition({candidate:altered,id:migrationDigest(altered)},configs));
+  }
+});
