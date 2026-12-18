@@ -135,7 +135,10 @@ export async function stageHostedGeneration({ config, cloud, writeToken, wrangle
   const post = (url, token, body, json = false) => {
     const remaining = deadline - clock();
     assert.ok(remaining > 0, "Changed-generation staging deadline expired");
-    return send(url, { method: "POST", redirect: "manual", signal: AbortSignal.timeout(Math.min(remaining, 20_000)),
+    // A 50 MiB bucket expands to ~67 MiB on the wire. Only this immutable
+    // transfer gets more time. Never extend the overall deadline or retry.
+    const timeout = url === root + "/assets/upload?base64=true" ? 90_000 : 20_000;
+    return send(url, { method: "POST", redirect: "manual", signal: AbortSignal.timeout(Math.min(remaining, timeout)),
       headers: { Authorization: `Bearer ${token}`, ...(json && { "Content-Type": "application/json" }) }, body });
   };
   await checkUploadBase();

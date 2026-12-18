@@ -167,3 +167,14 @@ test('version staging accepts explicit Wrangler OAuth and refuses mixed or malfo
   assert.equal(result.successor.workerVersion,successor);
   assert.equal(await options.cloud.readDeployment(),original);
 });
+
+test("only immutable buckets have a longer timeout and respect the outer deadline", async t => {
+  const seen = [];
+  const real = AbortSignal.timeout.bind(AbortSignal);
+  t.mock.method(AbortSignal, "timeout", ms => { seen.push(ms); return real(ms); });
+  for (const limit of [120000, 17000]) {
+    const {options} = fixture(t);
+    await stageHostedGeneration({...options, release:{...options.release, expiresAt:150000}, deadline:limit + 1});
+    assert.deepEqual(seen.splice(0), [20000,90000,20000].map(ms => Math.min(ms,limit)));
+  }
+});
