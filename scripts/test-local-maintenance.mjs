@@ -7,6 +7,7 @@ import { spawnSync } from 'node:child_process';
 import { pathToFileURL } from 'node:url';
 import postgres from 'postgres';
 import { checkSteamObservation } from './lib/check-steam-observation.mjs';
+import { rotationDueAt } from './lib/enrichment-capacity.mjs';
 import { recordMaintenanceAttempt } from './lib/maintenance-due.mjs';
 import { buildSeedHash, publishManagedList } from './lib/curated-publisher.mjs';
 
@@ -65,6 +66,23 @@ try {
   assert.equal(after[0].n,3,'Fallback gate leaves the single progress/outage record to the worker');
   console.log('PASS local provider-outage health check: two deferred attempts, third attempt alerts, no ingestion, Steam independent, permanent errors fail');
 
+  // Reuse production selection SQL against isolated timestamps without
+  // modifying the catalogue or requesting external data.
+  for (const admitted of [false,true]) {
+    const rows=await sql`
+      SELECT name, ${rotationDueAt(sql,admitted)} <= now() AS due
+      FROM (VALUES ('missing',NULL::timestamptz,NULL::timestamptz),
+        ('future',now()+interval '1 year',NULL),
+        ('retry',now()+interval '1 year',now()+interval '1 day'),
+        ('recent',now()-interval '41 days',NULL),
+        ('buffer',now()-interval '42 days',NULL),
+        ('deadline',now()-interval '45 days',NULL),
+        ('compact',NULL,now()+interval '20 days')
+      ) g(name,last_enriched_at,checkpoint)
+      CROSS JOIN LATERAL (SELECT g.checkpoint AS next_attempt_at) s`;
+    assert.deepEqual(Object.fromEntries(rows.map(r=>[r.name,r.due])),
+      {missing:true,future:true,retry:false,recent:false,buffer:admitted,deadline:true,compact:false});
+  }
   const [permission] = await sql`SELECT has_table_privilege('anon', 'public.maintenance_item_due_state', 'SELECT') AS anon_read,
     has_table_privilege('authenticated', 'public.maintenance_item_due_state', 'UPDATE') AS user_write`;
   assert.equal(permission.anon_read, false);

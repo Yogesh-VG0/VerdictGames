@@ -17,7 +17,7 @@ import { observedSteamPlayers } from './steam-player-batch.mjs';
 import { withVerifiedEditorialModes } from '../../src/lib/utils/editorial-eligibility.mjs';
 import { admittedRotation, hasOptionalMaintenanceFetchCapacity } from './maintenance-provider-budget.mjs';
 import { collectRotationEvidence, finishRefresh, preserveCompactFields, supplementalCohort, supplementalEvidence } from './rotation-budget.mjs';
-import { admitsFullRefresh, interleaveRefresh } from './enrichment-capacity.mjs';
+import { admitsFullRefresh, interleaveRefresh, rotationDueAt } from './enrichment-capacity.mjs';
 import { DEFAULT_ATTEMPTS, rawgFetchJson } from "./rawg-client.mjs";
 import { isInfrastructureDbError } from "./scheduler-logger.mjs";
 import { fetchSteamReviews } from "../../src/lib/external/steam-reviews-api.mjs";
@@ -857,19 +857,18 @@ export async function reEnrichBatch(sql, { limit = 10 } = {}) {
   const rotating = await sql`
     WITH due AS (
       SELECT g.id,g.title,g.igdb_id,g.last_enriched_at, (g.rawg_id IS NULL OR g.rawg_id<=0) AS unmapped,
-        COALESCE(s.next_attempt_at,g.last_enriched_at,'-infinity') AS due_at,
+        ${rotationDueAt(sql, admittedRotation)} AS due_at,
         (m.game_id IS NULL AND g.rawg_id > 0) IS TRUE AS needs_rawg
       FROM public.games g
       LEFT JOIN public.game_sources m ON m.game_id=g.id AND m.source_name='igdb' AND m.source_game_id=g.igdb_id::text
       LEFT JOIN public.maintenance_item_due_state s ON s.game_id=g.id AND s.job='re-enrich'
       WHERE g.id <> ALL(${priority.map(game => game.id)}::uuid[])
-        AND COALESCE(s.next_attempt_at, g.last_enriched_at + interval '45 days', '-infinity') <= now()
         AND (NOT ${!!admittedRotation} OR g.last_enriched_at IS NULL OR g.last_enriched_at>now()
           OR g.last_enriched_at<=now()-interval '42 days')
         AND (g.is_refreshing IS DISTINCT FROM true OR g.refresh_started_at < ${lockCutoff} OR g.refresh_started_at IS NULL)
     ), ranked AS (
       SELECT *, row_number() OVER (PARTITION BY needs_rawg ORDER BY due_at,id) AS n,
-        row_number() OVER (PARTITION BY unmapped ORDER BY due_at,id) AS by_mapping FROM due
+        row_number() OVER (PARTITION BY unmapped ORDER BY due_at,id) AS by_mapping FROM due WHERE due_at<=now()
     )
     SELECT id,title,igdb_id,last_enriched_at,unmapped FROM (SELECT id,title,igdb_id,last_enriched_at,unmapped,due_at FROM ranked
     WHERE NOT ${!!admittedRotation} OR NOT unmapped OR by_mapping <= 2
