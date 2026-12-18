@@ -443,7 +443,15 @@ export function publicationCanaries(config, routing, canaries, send = fetch, { m
         // Cloudflare application services have no public origin. Verify the
         // apex redirects only to this exact path, independently denied above.
         if (cloudflare && host === 'direct') {
-          if (response.status === 308 && noStore(response) &&
+          // The verified maintenance router redirects only the apex root.
+          // It denies every withdrawal path directly until gateway promotion.
+          // Keep the live redirect check and all independent denials mandatory.
+          if (routing.withdrawalHeld === true) {
+            if (response.status === 503 && noStore(response) &&
+                !response.headers.has('location') && !response.headers.has('set-cookie') &&
+                ['cdn-cache-control','cloudflare-cdn-cache-control'].every(key =>
+                  response.headers.get(key) === 'no-store')) return null;
+          } else if (response.status === 308 && noStore(response) &&
             response.headers.get('location') === canonicalOrigin + path) return null;
         } else if (deniedResponse(response, host)) return null;
         // Only emit a fixed route class and status. Never log restricted paths or arbitrary headers.
