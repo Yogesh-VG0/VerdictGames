@@ -36,7 +36,7 @@ on:
         description: Verify the live release, check an inactive Worker, or apply the signed candidate
         type: choice
         default: verify
-        options: [verify, verify-config, verify-staged, verify-provider-evidence, verify-renewal-intent, verify-renewal-readiness, verify-browse, verify-extra-browse, publish-browse, verify-providers, verify-provider-rotation, publish-providers, verify-provider-generation, publish-provider-generation, verify-static-provider, verify-discovery, prepare-discovery, accept-static-checkpoint, attest-player-retention, install-full-catalogue-stage, install-withdrawal-visibility, verify-serving-plan, stage-serving-catalogue, queue-scoped-withdrawal, apply]
+        options: [verify, verify-private-route, verify-config, verify-staged, verify-provider-evidence, verify-renewal-intent, verify-renewal-readiness, verify-browse, verify-extra-browse, publish-browse, verify-providers, verify-provider-rotation, publish-providers, verify-provider-generation, publish-provider-generation, verify-static-provider, verify-discovery, prepare-discovery, accept-static-checkpoint, attest-player-retention, install-full-catalogue-stage, install-withdrawal-visibility, verify-serving-plan, stage-serving-catalogue, queue-scoped-withdrawal, apply]
       staged_release:
         description: Exact Worker receipt JSON or SHA-256 for the requested attestation or checkpoint
         type: string
@@ -58,8 +58,32 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  inspect-private-route:
+    if: >-
+      github.repository == 'Yogesh-VG0/VerdictGames' && github.ref == 'refs/heads/main' &&
+      github.event_name == 'workflow_dispatch' && github.workflow == 'Catalogue publication' &&
+      github.actor_id == '175027490' && github.triggering_actor == github.actor && github.run_attempt == '1' &&
+      inputs.mode == 'verify-private-route' && vars.CATALOGUE_SCOPED_PUBLICATION_HOLD == 'true' &&
+      vars.CATALOGUE_PUBLISHER_ENABLED == 'false'
+    runs-on: ubuntu-latest
+    environment: catalogue-publication
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Read private bindings without publication or signing access
+        env:
+          HOLD: ${{ vars.CATALOGUE_SCOPED_PUBLICATION_HOLD }}
+          PUBLISHER: ${{ vars.CATALOGUE_PUBLISHER_ENABLED }}
+          PIN: ${{ inputs.staged_release }}
+          BASE: ${{ secrets.CATALOGUE_PUBLISHER_CONFIG }}
+          HELD_ROUTE: ${{ secrets.CATALOGUE_PRIVATE_ROUTE }}
+          READ_TOKEN: ${{ secrets.CATALOGUE_PUBLISHER_CF_READ_TOKEN }}
+        run: node --input-type=module -e "import {inspectHeldRoute} from './ops/catalogue/publication/inspect-held-route.mjs'; console.log(await inspectHeldRoute(process.env))"
   publish:
     if: >-
+      inputs.mode != 'verify-private-route' &&
       github.repository == 'Yogesh-VG0/VerdictGames' && github.ref == 'refs/heads/main' &&
       ((inputs.player_slot != '' && vars.CATALOGUE_EDGE_PLAYER_WRITER == 'true') ||
        (inputs.player_slot == '' && (vars.CATALOGUE_PUBLISHER_ENABLED == 'true' ||

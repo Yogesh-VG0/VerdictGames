@@ -219,3 +219,24 @@ test('held withdrawal ingress requires an independent build, never counts as pub
   for(const fetcher of [serve(200),serve(404),serve(503,'other'),serve(503,build,'public')])
     await assert.rejects(verifyHeldWithdrawalIngress(config,token,release,build,fetcher));
 });
+
+test('held topology check is bound to the exact main dispatch and redacts provider failures',async()=>{
+  const {createHash}=await import('node:crypto');
+  const {inspectHeldRoute}=await import('./inspect-held-route.mjs');
+  const {config,send,state}=fixture();
+  state.domains=[];
+  state.info.total_count=0;
+  config.sourceProjectRef='a'.repeat(20);
+  config.cloudflareRouting.signedOrigin=state.signed='d'.repeat(64);
+  config.cloudflareRouting.runtimePin=state.runtime='e'.repeat(64);
+  const raw=JSON.stringify(config);
+  const sha='1'.repeat(40);
+  const env={GITHUB_REPOSITORY:'Yogesh-VG0/VerdictGames',GITHUB_REF:'refs/heads/main',GITHUB_ACTOR_ID:'175027490',
+    GITHUB_ACTOR:'owner',GITHUB_TRIGGERING_ACTOR:'owner',GITHUB_EVENT_NAME:'workflow_dispatch',
+    GITHUB_RUN_ATTEMPT:'1',GITHUB_WORKFLOW:'Catalogue publication',GITHUB_SHA:sha,HOLD:'true',PUBLISHER:'false',
+    HELD_ROUTE:raw,READ_TOKEN:token,PIN:sha+':'+createHash('sha256').update(raw).digest('hex'),
+    BASE:JSON.stringify({...config,workerName:'verdictgames-offline-scoped-preview'})};
+  assert.deepEqual(await inspectHeldRoute(env,send),{privateOnly:true,services:6});
+  for(const key of Object.keys(env))await assert.rejects(inspectHeldRoute({...env,[key]:'x'},send));
+  await assert.rejects(inspectHeldRoute(env,async()=>new Response(token,{status:403})),/^Error: Private routing check failed during [a-z]+ HTTP 403$/);
+});
