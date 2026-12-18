@@ -39,7 +39,7 @@ export async function inspectForwardFence({control,cloud,config,key,candidateId,
     const receipt=JSON.parse(claim.receipt);
     check(['accepted','reconciled','withdrawal-activation-recovered'].includes(receipt.outcome) &&
       receipt.workerVersion===successor.workerVersion && receipt.generation===successor.generation &&
-      receipt.routingVersion===current.pins.routingVersion);
+      receipt.routingVersion===(current.acceptedRoutingVersion??current.pins.routingVersion));
     await verifyPublicationSourceSettlement(control,c);
     const visible=await createWithdrawalLedger(control).publicationState();
     check(visible.pending===0 && visible.epoch===successor.epoch &&

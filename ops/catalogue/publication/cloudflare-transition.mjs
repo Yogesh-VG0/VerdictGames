@@ -85,12 +85,36 @@ export function withdrawalRoute(config, opened, ownerSha256, release, now) {
     recovery:{...config,cloudflareRouting:detached.recovery}
   };
   const phase=phases.find(name=>migrationDigest({active,successor,recovery}[name])===migrationDigest(release));
+  let acceptedRoutingVersion;
+  if (Object.hasOwn(detached,'acceptedShells')) {
+    // Derive the immutable journal identity by changing only SHELL version
+    // and etag. Both entire manifests must match the new protected pin.
+    const prior=detached.acceptedShells;
+    requireMatch(prior && Object.keys(prior).sort().join(',')==='recovery,successor');
+    const original={...configs};
+    for(const lane of ['successor','recovery']){
+      const route=configs[lane].cloudflareRouting;
+      const shell=route.workers.SHELL, old=prior[lane];
+      requireMatch(sha(route.freezeControls) && old && Object.keys(old).sort().join(',')==='etag,version' &&
+        old.version!==shell.version && old.etag!==shell.etag);
+      original[lane]={...configs[lane],cloudflareRouting:{...route,workers:{...route.workers,SHELL:{...shell,...old}}}};
+    }
+    const accepted=buildCloudflareTransition(opened,original);
+    const renewed=buildCloudflareTransition(opened,configs);
+    requireMatch(ownerSha256===shellRenewalPin(accepted,renewed));
+    acceptedRoutingVersion=accepted.routes.successor.routingVersion;
+    ownerSha256=migrationDigest(renewed);
+  }
   const pins=verifyCloudflareTransition(opened,configs,ownerSha256,phase,now);
   const selected=configs[phase];
   if(Object.hasOwn(selected.cloudflareRouting,'freezeControls')){
     selected[verifiedFrozenControls]=selected.cloudflareRouting.freezeControls;
   }
-  return {config:selected,pins,phase};
+  return {config:selected,pins,phase,...(acceptedRoutingVersion?{acceptedRoutingVersion}:{})};
+}
+
+export function shellRenewalPin(accepted,renewed){
+  return migrationDigest({kind:'frozen-shell-renewal-v1',accepted,renewed});
 }
 
 // Only called for an exact held dispatch. Do not replace the stored legacy
@@ -98,7 +122,7 @@ export function withdrawalRoute(config, opened, ownerSha256, release, now) {
 export function attachHeldRoutes(base,held,staged) {
   const keys=(obj,names)=>obj && Object.keys(obj).sort().join(',')===names;
   requireMatch(keys(held,'accountId,applicationBuild,cloudflareRouting,sourceProjectRef') &&
-    keys(staged,'recovery,successor') && sha(held.applicationBuild) &&
+    (keys(staged,'recovery,successor') || keys(staged,'acceptedShells,recovery,successor')) && sha(held.applicationBuild) &&
     base.accountId===held.accountId && /^[a-z]{20}$/.test(held.sourceProjectRef) &&
     base.sourceProjectRef===held.sourceProjectRef && base.workerName==='verdictgames-offline-scoped-preview' &&
     !Object.hasOwn(base,'cloudflareRouting') && !Object.hasOwn(base,'cloudflareWithdrawal'));
@@ -112,5 +136,5 @@ export function attachHeldRoutes(base,held,staged) {
   requireMatch(new Set(routes.map(r=>r.signedOrigin)).size===3);
   requireIsolatedGatewayVersions(routes.map(cloudflareRouting=>({accountId:base.accountId,cloudflareRouting})));
   return {...base,cloudflareRouting:held.cloudflareRouting,
-    cloudflareWithdrawal:{applicationBuild:held.applicationBuild,successor:staged.successor,recovery:staged.recovery}};
+    cloudflareWithdrawal:{applicationBuild:held.applicationBuild,...staged}};
 }
