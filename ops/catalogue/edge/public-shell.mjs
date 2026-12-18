@@ -1,3 +1,4 @@
+import {readAssetBytes} from './asset-bytes.mjs';
 import { visibilityPermitsServing } from '../database/withdrawal-ledger.mjs';
 import { admittedCatalogue, readWindow, reserveCatalogueRead } from './read-admission.mjs';
 
@@ -129,10 +130,8 @@ export function publicShell(release, application) {
       if (!grant.ok) return blocked(503);
       const response=await env.SHELL_BYTES.fetch(new Request('https://private.invalid/'+page.hash,
         {redirect:'manual',signal:AbortSignal.timeout(1500)}));
-      if (response.status!==200 || response.headers.has('set-cookie') ||
-          response.headers.get('content-length')!==String(page.size)) return blocked(503);
-      const body=await response.arrayBuffer();
-      if (body.byteLength!==page.size || await hashShell(body)!==page.hash || !fresh() || Date.now()>=grant.deadline ||
+      const body=await readAssetBytes(response,page.size);
+      if (!body || await hashShell(body)!==page.hash || !fresh() || Date.now()>=grant.deadline ||
           (grouped ? await env.READ_ADMISSION.getByName('catalogue-r4-projection')
             .confirmShell(generation,window.start)!==true
             : !independent && !await visibilityPermitsServing(admittedCatalogue(env.VISIBILITY,grant),generation,generation)) ||

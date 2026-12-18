@@ -1,3 +1,4 @@
+import {readAssetBytes} from './asset-bytes.mjs';
 import {applicationRouter} from './application-router.mjs';
 
 const unavailable=()=>new Response(null,{status:503,headers:{
@@ -27,11 +28,8 @@ export function overlayGateway(pin,{receipt,manifest}){
       if(!inspected){
         const r=await env.APP_RUNTIME_BYTES.fetch(new Request('https://private.invalid/'+expected,
           {redirect:'manual',signal:AbortSignal.timeout(2500)}));
-        if(r.status!==200||r.headers.has('set-cookie')||r.headers.get('content-length')!==String(raw.length)){
-          await r.body?.cancel();
-          return unavailable();
-        }
-        if(await hash(await r.arrayBuffer())!==expected||
+        const bytes=await readAssetBytes(r,raw.length);
+        if(!bytes||await hash(bytes)!==expected||
            await hash(new TextEncoder().encode(JSON.stringify(manifest)))!==receipt.overlay)
           return unavailable();
         inspected=true;
