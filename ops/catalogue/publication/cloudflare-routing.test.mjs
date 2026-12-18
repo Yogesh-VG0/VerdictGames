@@ -320,3 +320,22 @@ test('private application bindings are pin-bound and never attached directly to 
   drift=undefined;
   await assert.rejects(verifyPrivateBindings(config,token,send));
 });
+test('only verified maintenance accepts the private terminal apex denial before promotion',async()=>{
+  const {config,send}=fixture();
+  const routing=await verifyPublicationRouting(config,token,undefined,send);
+  const paths={visible:['/game/example','/developers/example'],denied:['/game/hidden']};
+  const check=(held,status,extra={},leak='')=>publicationCanaries(config,
+    {...routing,withdrawalHeld:held},paths,async raw=>{
+      const u=new URL(raw);
+      return new Response(null,{status:u.host==='verdict.games'?status:u.host===leak?200:404,
+        headers:{'cache-control':'private, no-store','cdn-cache-control':'no-store',
+          'cloudflare-cdn-cache-control':'no-store',...(u.host==='verdict.games'?extra:{})}});
+    },{reportDenialFailure(){}}).checkDenials();
+  assert.equal(await check(true,503),true);
+  assert.equal(await check(false,503),false);
+  for(const status of [200,302,308,403,404,500])assert.equal(await check(true,status),false);
+  for(const extra of [{location:'https://www.verdict.games/game/hidden'},{'set-cookie':'a=b'},
+    {'cache-control':'public'},{'cdn-cache-control':'public'},{'cloudflare-cdn-cache-control':'public'}])
+    assert.equal(await check(true,503,extra),false);
+  for(const host of ['www.verdict.games','edge.workers.dev'])assert.equal(await check(true,503,{},host),false);
+});
