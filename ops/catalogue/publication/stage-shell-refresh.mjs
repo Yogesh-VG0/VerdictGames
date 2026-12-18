@@ -24,7 +24,7 @@ export function requireShellOverlap(active, staged, now=Date.now()) {
       staged.changed!==true || !Number.isSafeInteger(now) || now>=cutoff ||
       staged.catalogue.pin===active.catalogue.pin ||
       shellRefreshDue(staged)<=now || staged.catalogue.expires<=active.catalogue.expires ||
-      !['generation','build','epoch','revision','certificateExpires'].every(key=>active.source[key]===staged.source[key]) ||
+      !['generation','build','epoch','revision','certificateExpires','ownerCards'].every(key=>active.source[key]===staged.source[key]) ||
       staged.catalogue.expires>active.source.certificateExpires)
     throw Error('No safe same-source publication overlap');
   return cutoff;
@@ -84,7 +84,7 @@ export async function stageShellRefresh({ readVerifiedState, renderCatalogue, re
   const completed=clock();
   if (!sameSource(next) || completed<issued || Math.min(application.expires,catalogue.expires)<=completed+30000)
     throw Error('Source changed or lease too short');
-  return {changed:true,source:{generation,build,certificateExpires,epoch,revision},application,catalogue};
+  return {changed:true,source:{generation,build,certificateExpires,epoch,revision,...(state.ownerCards===true?{ownerCards:true}:{})},application,catalogue};
 
   async function stage({files,manifest,pin}) {
     for(const [key,bytes] of files) await verifyStored(key,bytes);
