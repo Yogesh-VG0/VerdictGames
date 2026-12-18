@@ -339,3 +339,23 @@ test('only verified maintenance accepts the private terminal apex denial before 
     assert.equal(await check(true,503,extra),false);
   for(const host of ['www.verdict.games','edge.workers.dev'])assert.equal(await check(true,503,{},host),false);
 });
+test('frozen service binding requires public canonical success and direct origin isolation',async()=>{
+  const {verifiedFrozenControls,cloudflareRouteIdentity}=await import('./cloudflare-routing.mjs');
+  const {config}=fixture(),route=config.cloudflareRouting,generation='1'.repeat(64);
+  route.workers.PRIVATE_APPLICATION={...route.workers.OWNER,name:'verdictgames-private'};
+  Object.assign(route,{runtimePin:'2'.repeat(64),signedOrigin:generation,freezeControls:'3'.repeat(64)});
+  const routing={origin:'https://verdict.games',routingVersion:cloudflareRouteIdentity(config)};
+  const check=(edge=404,extra={},canonical=200)=>publicationCanaries(config,routing,
+    {visible:['/game/a','/developers/a'],denied:['/game/b']},async url=>{
+      const direct=url.startsWith(config.workerOrigin);
+      return new Response(null,{status:direct?edge:canonical,headers:{'cache-control':'no-store',
+        ...direct?{'cdn-cache-control':'no-store',...extra}:{'x-verdict-generation':generation}}});
+    }).checkVisible({generation});
+  assert.equal(await check(),false);
+  config[verifiedFrozenControls]=route.freezeControls;
+  assert.equal(await check(),true);
+  assert.equal(await check(404,{},404),false);
+  assert.equal(await check(200,{'x-verdict-generation':generation}),false);
+  for(const header of ['location','set-cookie','x-verdict-generation','cdn-cache-control','cache-control'])
+    assert.equal(await check(404,{[header]:'unexpected'}),false);
+});

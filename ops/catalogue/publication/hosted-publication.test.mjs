@@ -678,6 +678,20 @@ test("legacy rollback requires history, current source controls and a metered ac
   assert.equal(fx.live.sends, 0);
 });
 
+test('withdrawal acknowledgement only accepts an outstanding live certificate without activation or replay',async t=>{
+  const fx = fixture(t, 'generation', true);
+  const options = { recoverOnly: true, reconcileUntil: fx.candidate.until };
+  await assert.rejects(fx.run(options), /Reconciliation requires/);
+  fx.live.rejectProbe = true;
+  await assert.rejects(fx.run(), /failed production acceptance/);
+  await assert.rejects(fx.run(options), /live successor failed acceptance/);
+  fx.live.rejectProbe = false;
+  await assert.rejects(fx.run({ ...options, reconcileUntil: 0 }), /expired reconciliation/);
+  assert.equal((await fx.run(options)).outcome, 'reconciled');
+  await assert.rejects(fx.run(options), /Reconciliation requires/);
+  assert.equal(fx.live.sends, 1);
+  assert.equal(fx.live.stateChanges, 1);
+});
 test('a committed certificate with a lost response is acknowledged without rollback or replay', async t => {
   const fx = fixture(t, 'generation');
   fx.live.activationResponseLost = true;

@@ -27,6 +27,12 @@ export function heldDispatch(env, now = Date.now()) {
   if (mode === 'apply') {
     check(env.CATALOGUE_GATEWAY_ONCE?.length < 512);
     const gateway = JSON.parse(env.CATALOGUE_GATEWAY_ONCE);
+    if (Object.hasOwn(p,'reconcileDeployment') || Object.hasOwn(gateway,'reconcileDeployment')) {
+      check(!Object.hasOwn(p,'forward') && !Object.hasOwn(gateway,'kind') &&
+        typeof p.reconcileDeployment === 'string' &&
+        /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(p.reconcileDeployment) &&
+        p.reconcileDeployment === gateway.reconcileDeployment);
+    }
     check(sha(gateway.pin) && gateway.from === p.from && gateway.until === p.until);
   } else check(!env.CATALOGUE_GATEWAY_ONCE);
   return p;

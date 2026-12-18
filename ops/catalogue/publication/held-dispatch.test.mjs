@@ -17,6 +17,15 @@ for (const mode of ['queue-scoped-withdrawal','apply']) {
     CATALOGUE_PUBLISHER_STAGED_RELEASE:p.body,CATALOGUE_WITHDRAWAL_ROUTING_SHA256:p.route,
     CATALOGUE_HELD_BRIDGE:JSON.stringify(p),CATALOGUE_GATEWAY_ONCE:mode==='apply'?
       JSON.stringify({pin:'e'.repeat(64),from:100,until:200}):''};
+  if(mode==='apply') test('both guards must pin the same reconciliation-only deployment',()=>{
+    const reconcileDeployment='aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa';
+    const held={...env,CATALOGUE_HELD_BRIDGE:JSON.stringify({...p,reconcileDeployment})};
+    const gateway=JSON.stringify({...JSON.parse(env.CATALOGUE_GATEWAY_ONCE),reconcileDeployment});
+    checkHeldBody({...held,CATALOGUE_GATEWAY_ONCE:gateway},raw,150);
+    assert.throws(()=>checkHeldBody(held,raw,150));
+    assert.throws(()=>checkHeldBody({...env,CATALOGUE_GATEWAY_ONCE:gateway},raw,150));
+    assert.throws(()=>checkHeldBody({...held,CATALOGUE_GATEWAY_ONCE:gateway.replace(reconcileDeployment,'bad')},raw,150));
+  });
   test(mode+' requires an exact held owner dispatch and the matching body',()=>{
     checkHeldBody(env,raw,100);
     for(const key of Object.keys(env)) assert.throws(()=>checkHeldBody({...env,[key]:key === 'CATALOGUE_PUBLISHER_MODE' ? (mode==='apply'?'queue-scoped-withdrawal':'apply') : 'changed'},raw,150),key);
