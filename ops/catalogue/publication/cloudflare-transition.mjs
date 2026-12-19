@@ -103,22 +103,25 @@ export function withdrawalRoute(config, opened, ownerSha256, release, now) {
   };
   const phase=phases.find(name=>migrationDigest({active,successor,recovery}[name])===migrationDigest(release));
   let acceptedRoutingVersion;
-  if (Object.hasOwn(detached,'acceptedShells')) {
+  if (Object.hasOwn(detached,'acceptedShells') || Object.hasOwn(detached,'acceptedOrigins')) {
     // Derive the immutable journal identity by changing only SHELL version
     // and etag. Both entire manifests must match the new protected pin.
-    const prior=detached.acceptedShells;
-    requireMatch(prior && Object.keys(prior).sort().join(',')==='recovery,successor');
     const original={...configs};
-    for(const lane of ['successor','recovery']){
-      const route=configs[lane].cloudflareRouting;
-      const shell=route.workers.SHELL, old=prior[lane];
-      requireMatch(sha(route.freezeControls) && old && Object.keys(old).sort().join(',')==='etag,version' &&
-        old.version!==shell.version && old.etag!==shell.etag);
-      original[lane]={...configs[lane],cloudflareRouting:{...route,workers:{...route.workers,SHELL:{...shell,...old}}}};
+    for(const [field,role] of [['acceptedShells','SHELL'],['acceptedOrigins','ORIGIN']]){
+      const prior=detached[field];
+      if(!prior)continue;
+      requireMatch(Object.keys(prior).sort().join(',')==='recovery,successor');
+      for(const lane of ['successor','recovery']){
+        const route=original[lane].cloudflareRouting;
+        const worker=route.workers[role],old=prior[lane];
+        requireMatch(sha(route.freezeControls) && old && Object.keys(old).sort().join(',')==='etag,version' &&
+          old.version!==worker.version && (role==='ORIGIN'?old.etag===worker.etag:old.etag!==worker.etag));
+        original[lane]={...original[lane],cloudflareRouting:{...route,workers:{...route.workers,[role]:{...worker,...old}}}};
+      }
     }
     const accepted=buildCloudflareTransition(opened,original);
     const renewed=buildCloudflareTransition(opened,configs);
-    requireMatch(ownerSha256===shellRenewalPin(accepted,renewed));
+    requireMatch(ownerSha256===(detached.acceptedOrigins?originRenewalPin(accepted,renewed):shellRenewalPin(accepted,renewed)));
     acceptedRoutingVersion=accepted.routes.successor.routingVersion;
     ownerSha256=migrationDigest(renewed);
   }
@@ -130,6 +133,10 @@ export function withdrawalRoute(config, opened, ownerSha256, release, now) {
   return {config:selected,pins,phase,...(acceptedRoutingVersion?{acceptedRoutingVersion}:{})};
 }
 
+export function originRenewalPin(accepted,renewed){
+  return migrationDigest({kind:'frozen-origin-credential-renewal-v1',accepted,renewed});
+}
+
 export function shellRenewalPin(accepted,renewed){
   return migrationDigest({kind:'frozen-shell-renewal-v1',accepted,renewed});
 }
@@ -139,14 +146,14 @@ export function shellRenewalPin(accepted,renewed){
 export function attachHeldRoutes(base,held,staged) {
   const keys=(obj,names)=>obj && Object.keys(obj).sort().join(',')===names;
   requireMatch(keys(held,'accountId,applicationBuild,cloudflareRouting,sourceProjectRef') &&
-    (keys(staged,'recovery,successor') || keys(staged,'acceptedShells,recovery,successor')) && sha(held.applicationBuild) &&
+    (['recovery,successor','acceptedShells,recovery,successor','acceptedOrigins,recovery,successor','acceptedOrigins,acceptedShells,recovery,successor'].includes(Object.keys(staged??{}).sort().join(','))) && sha(held.applicationBuild) &&
     base.accountId===held.accountId && /^[a-z]{20}$/.test(held.sourceProjectRef) &&
     base.sourceProjectRef===held.sourceProjectRef && base.workerName==='verdictgames-offline-scoped-preview' &&
     !Object.hasOwn(base,'cloudflareRouting') && !Object.hasOwn(base,'cloudflareWithdrawal'));
   const routes=[held.cloudflareRouting,staged.successor,staged.recovery];
   const isolated=Object.hasOwn(staged.successor?.workers??{},'PRIVATE_APPLICATION');
   const restored=isolated && sha(routes[0].freezeControls);
-  if(restored)requireMatch(!staged.acceptedShells&&routes.every(route=>route.freezeControls===routes[0].freezeControls));
+  if(restored)requireMatch(routes.every(route=>route.freezeControls===routes[0].freezeControls));
   for(const [index,route] of routes.entries()) {
     requireMatch(keys(route,(restored||index>0)&&isolated&&sha(route.freezeControls)?'freezeControls,pin,runtimePin,signedOrigin,workers,zoneId':'pin,runtimePin,signedOrigin,workers,zoneId') &&
       keys(route.workers,(restored||index>0)&&isolated?'EXPLORE,GATEWAY,ORIGIN,OWNER,PRIVATE_APPLICATION,SEARCH,SHELL':'EXPLORE,GATEWAY,ORIGIN,OWNER,SEARCH,SHELL') &&
