@@ -1,44 +1,64 @@
 import { appendFileSync } from 'node:fs';
+import { pathToFileURL } from 'node:url';
 
 const canonical = 'https://www.verdict.games';
-const routes = ['/', '/search', '/explore', '/calendar', '/sitemap.xml'];
+const routes = ['/', '/search', '/explore', '/calendar', '/sitemap.xml', '/game/valheim'];
+const signedRoutes = new Set(['/sitemap.xml', '/game/valheim']);
 const minimumCoverageMs = 90 * 60_000;
+const minimumCertificateCoverageMs = 150 * 60_000;
+const deadline = value => /^\d{13}$/.test(value ?? '') ? Number(value) : null;
 
-const results = await Promise.all(routes.map(async path => {
-  try {
-    const response = await fetch(canonical + path, {
-      method: path === '/' ? 'GET' : 'HEAD',
-      redirect: 'manual',
-      cache: 'no-store',
-      signal: AbortSignal.timeout(10_000),
-    });
-    const deadline = response.headers.get('x-verdict-pages-until');
-    await response.body?.cancel();
-    return { path, status: response.status, deadline };
-  } catch {
-    return { path, status: 'unreachable', deadline: null };
+export async function inspectPublicPages({ send = fetch, clock = Date.now } = {}) {
+  const results = await Promise.all(routes.map(async path => {
+    try {
+      const response = await send(canonical + path, {
+        method: path === '/' ? 'GET' : 'HEAD',
+        redirect: 'manual',
+        cache: 'no-store',
+        signal: AbortSignal.timeout(10_000),
+      });
+      const pages = deadline(response.headers.get('x-verdict-pages-until'));
+      const catalogue = deadline(response.headers.get('x-verdict-catalogue-until'));
+      const generation = response.headers.get('x-verdict-generation');
+      await response.body?.cancel();
+      return { path, status: response.status, pages, catalogue, generation };
+    } catch {
+      return { path, status: 'unreachable', pages: null, catalogue: null, generation: null };
+    }
+  }));
+
+  const expiry = results[0].pages;
+  const signed = results.filter(result => signedRoutes.has(result.path));
+  const signedExpiry = signed.every(result => result.catalogue !== null)
+    ? Math.min(...signed.map(result => result.catalogue)) : null;
+  const observedAt = clock();
+  const iso = value => value === null ? 'unavailable' : new Date(value).toISOString();
+  const failures = results.filter(result => result.status !== 200).map(result => result.path);
+  if (expiry === null || expiry - observedAt < minimumCoverageMs) failures.push('homepage coverage under 90 minutes');
+  if (signedExpiry === null || signedExpiry - observedAt < minimumCertificateCoverageMs)
+    failures.push('signed catalogue coverage under 150 minutes or unavailable');
+  if (signed.some(result => !/^[a-f0-9]{64}$/.test(result.generation ?? '') ||
+        result.generation !== signed[0].generation || result.catalogue !== signed[0].catalogue))
+    failures.push('signed game and sitemap disagree on generation or certificate expiry');
+
+  const summary = [
+    '## Public page availability',
+    '',
+    `Observed ${iso(observedAt)}. Prepared pages valid through ${iso(expiry)}. Signed catalogue valid through ${iso(signedExpiry)}.`,
+    '',
+    '| Route | Status |',
+    '| --- | --- |',
+    ...results.map(({ path, status }) => `| ${path} | ${status} |`),
+  ].join('\n');
+  return { summary, failures };
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  const { summary, failures } = await inspectPublicPages();
+  console.log(summary);
+  if (process.env.GITHUB_STEP_SUMMARY) appendFileSync(process.env.GITHUB_STEP_SUMMARY, summary + '\n');
+  if (failures.length > 0) {
+    console.error(`::error title=Verdict Games availability requires attention::${failures.join(', ')}`);
+    process.exitCode = 1;
   }
-}));
-
-const home = results[0];
-const expiry = /^\d{13}$/.test(home.deadline ?? '') ? Number(home.deadline) : null;
-const observedAt = Date.now();
-const coverage = expiry ? new Date(expiry).toISOString() : 'unavailable';
-const failures = results.filter(result => result.status !== 200).map(result => result.path);
-if (expiry === null || expiry - observedAt < minimumCoverageMs) failures.push('homepage coverage under 90 minutes');
-
-const summary = [
-  '## Public page availability',
-  '',
-  `Observed ${new Date(observedAt).toISOString()}. Prepared pages valid through ${coverage}.`,
-  '',
-  '| Route | Status |',
-  '| --- | --- |',
-  ...results.map(({ path, status }) => `| ${path} | ${status} |`),
-];
-console.log(summary.join('\n'));
-if (process.env.GITHUB_STEP_SUMMARY) appendFileSync(process.env.GITHUB_STEP_SUMMARY, summary.join('\n') + '\n');
-if (failures.length > 0) {
-  console.error(`::error title=Verdict Games availability requires attention::${failures.join(', ')}`);
-  process.exitCode = 1;
 }
