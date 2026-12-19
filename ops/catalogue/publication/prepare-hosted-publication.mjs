@@ -97,7 +97,8 @@ export async function prepareHostedGenerationCandidate({ plan, active, worker, w
     ...(withdrawal && { withdrawal }),
     ...(replacement && { replacement }),
     ...(distribution && { distribution }),
-    ...(servingRollback && { servingRollback: { release: servingRollback.release, manifest: servingRollback.manifest } }) };
+    ...(servingRollback && { servingRollback: { release: servingRollback.release, manifest: servingRollback.manifest,
+      ...(servingRollback.previousBridge !== undefined && { previousBridge: servingRollback.previousBridge }) } }) };
   const serving = servingCutoverBinding(candidate, { requireStagedRollback });
   if (serving) assert.ok(d1Receipt.servingPlanSha256 === serving.plan && /^[1-9]\d{0,19}$/.test(d1Receipt.before ?? "") &&
     (!manifest.servingSourceWithdrawal || manifest.servingSourceWithdrawal.before === d1Receipt.before),

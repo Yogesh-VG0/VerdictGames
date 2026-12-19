@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { refreshedBridgeRollback } from "./refreshed-bridge-rollback.mjs";
 import { migrationDigest } from "./reconcile-current-data.mjs";
 import { readServingCatalogueCompletion, servingCatalogueSwap } from "./prepare-serving-catalogue.mjs";
 import { verifyFullCatalogueStageReceipt } from "./stage-full-catalogue.mjs";
@@ -107,13 +108,28 @@ export function servingCutoverBinding(candidate, { requireStagedRollback = true 
   const { manifest } = candidate.plan;
   const { active, successor, servingRollback } = candidate;
   const { release, manifest: rollback } = servingRollback ?? {};
+  let rollbackAssets = active.assetSha256;
+  // A sealed withdrawal may have expired before the serving table swap.
+  // Require the entire prior manifest to reproduce the acknowledged generation.
+  // Neither changing just a date nor substituting an arbitrary package is valid.
+  if (servingRollback?.previousBridge !== undefined) {
+    assert.ok(manifest.servingSourceWithdrawal && active.expiresAt <= candidate.from &&
+      manifest.artifacts.static !== active.assetSha256 && digest.test(manifest.frozenDocumentsSha256 ?? ""));
+    const expected = refreshedBridgeRollback(servingRollback.previousBridge, candidate);
+    assert.deepEqual(rollback, expected.manifest);
+    const pins = { ...release };
+    delete pins.workerVersion;
+    delete pins.workerContentEtag;
+    assert.deepEqual(pins, expected.release);
+    rollbackAssets = successor.assetSha256;
+  }
   assert.ok(release && rollback && digest.test(release.generation ?? "") &&
     migrationDigest(rollback) === release.generation && release.generation !== active.generation &&
     release.generation !== successor.generation && rollback.servingRollbackOf === successor.generation &&
     (!requireStagedRollback || (release.workerVersion !== active.workerVersion && release.workerVersion !== successor.workerVersion &&
       /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(release.workerVersion ?? "") &&
       digest.test(release.workerContentEtag ?? ""))) &&
-    release.assetSha256 === active.assetSha256 && rollback.artifacts?.static === active.assetSha256 &&
+    release.assetSha256 === rollbackAssets && rollback.artifacts?.static === rollbackAssets &&
     release.sitemapSha256 === active.sitemapSha256 && release.projectionSha256 === active.projectionSha256 &&
     rollback.sourceDigest === active.projectionSha256 && release.sourceControlsSha256 === successor.sourceControlsSha256 &&
     release.routingVersion === active.routingVersion && release.epoch === active.epoch && rollback.epoch === active.epoch &&
