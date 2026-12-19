@@ -45,11 +45,26 @@ test('optional discovery routes require the explicit public marker and reject se
   assert.deepEqual(catalogue.map(route => route.src), ['^/api/search$', '^/api/rawg/lists$']);
   for (const route of catalogue) {
     assert.deepEqual(route.methods, ['GET']);
-    assert.deepEqual(route.has, [{ type: 'header', key: 'x-verdict-public', value: 'discovery' }]);
+    assert.deepEqual(route.has.filter(condition => condition.type !== 'host'),
+      [{ type: 'header', key: 'x-verdict-public', value: 'discovery' }]);
     assert.deepEqual(route.missing.map(item => item.key), [
       'authorization', 'proxy-authorization', 'next-action',
       'x-http-method-override', 'x-verdict-publication-projection',
     ]);
     assert.deepEqual(route.transforms, routes[0].transforms);
+  }
+});
+
+test('preview rewrites cannot feed production hostnames back to themselves', () => {
+  const { routes } = edgePreviewConfig(base, { discovery: true });
+  for (const route of routes) {
+    const host = route.has.find(condition => condition.type === 'host');
+    assert(host);
+    const matches = new RegExp(host.value);
+    assert(matches.test('verdict-games-7hx7jcnwg-verdict-games-team.vercel.app'));
+    for (const excluded of ['verdict.games', 'www.verdict.games', 'edge.verdict.games',
+      'verdict-games-team.vercel.app', 'verdict-games-7hx7jcnwg-verdict-games-team.vercel.app.example.com']) {
+      assert(!matches.test(excluded), excluded);
+    }
   }
 });

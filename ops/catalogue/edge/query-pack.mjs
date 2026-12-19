@@ -150,7 +150,7 @@ export function preparedQueries({pack,pin,normalize,rank,rankPrepared,fallback,c
     if(request.method!=='GET'||url.origin!=='https://www.verdict.games' ||
        ['authorization','cookie','proxy-authorization','range','if-none-match','if-modified-since','rsc',
         'next-action','x-verdict-publication-projection','x-http-method-override','origin'].some(h=>request.headers.has(h)) ||
-       !request.headers.get('accept')?.split(',').some(x=>['*/*','application/json'].includes(x.trim())))
+       !(request.headers.get('accept') ?? '*/*').split(',').some(x=>['*/*','application/json'].includes(x.trim())))
       return fallback.fetch(request,env);
     const state=parse(url,normalize);
     if(!state) return fallback.fetch(request,env);
