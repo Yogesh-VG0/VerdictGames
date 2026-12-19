@@ -17,7 +17,11 @@ export function overlayGateway(pin,{receipt,manifest}){
   if(receipt.kind!=='paired-client-v1'||manifest.generation!==receipt.generation||
      !Number.isSafeInteger(receipt.expires)||!Number.isSafeInteger(raw.length)||raw.length>262144)
     throw Error('Invalid runtime receipt');
-  const router=applicationRouter(pin,manifest);
+  const signedOnly=manifest.signedOnly===true;
+  if(signedOnly && (manifest.entries.length!==0 ||
+      !receipt.inventory.some(([path])=>path.startsWith('/_next/static/'))))
+    throw Error('Invalid signed client inventory');
+  const router=applicationRouter(pin,signedOnly?undefined:manifest);
   let expected,inspected=false;
   return {async fetch(req,env,ctx){
     try{

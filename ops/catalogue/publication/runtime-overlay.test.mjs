@@ -26,3 +26,31 @@ test('additional application assets preserve all signed paths and reject incompl
   files.set('/_next/static/unknown.js',file);
   await assert.rejects(prepareRuntimeOverlay(input,files),/Unserved/);
 });
+test('fully signed clients forward through the pinned origin without duplicate client assets',async()=>{
+  const {overlayGateway}=await import('../edge/overlay-gateway.mjs');
+  const sha=b=>createHash('sha256').update(b).digest('hex');
+  const path='/_next/static/chunks/12345678.js',bytes=Buffer.from('export default 1;');
+  const input={build:sha('app'),generation:sha('generation'),staticPin:sha('static'),
+    inventory:[[path,bytes.length,sha(bytes)]],expires:Date.now()+60000};
+  const overlay=await prepareRuntimeOverlay(input,new Map([[path,bytes]]));
+  assert.equal(overlay.assets.size,1);
+  assert.equal(overlay.manifest.signedOnly,true);
+  const pin=sha('release');
+  const request=new Request('https://www.verdict.games'+path,{headers:{'cf-connecting-ip':'192.0.2.1'}});
+  let reads=0;
+  const env={RELEASE_PIN:pin,PUBLIC_CATALOGUE_GENERATION:input.generation,APP_RUNTIME_PIN:overlay.pin,
+    APP_RUNTIME_BYTES:{fetch:req=>new Response(overlay.assets.get(new URL(req.url).pathname.slice(1)))},
+    ORIGIN:{fetch:req=>{
+      reads++;
+      assert.equal(req.headers.get('x-verdict-binding-pin'),'ORIGIN:'+pin);
+      return new Response(bytes,{headers:{'x-verdict-binding-pin':'ORIGIN:'+pin}});
+    }}};
+  const gateway=overlayGateway(pin,overlay);
+  assert.equal(await (await gateway.fetch(request,env)).text(),bytes.toString());
+  assert.equal((await gateway.fetch(request,{...env,PUBLIC_CATALOGUE_GENERATION:sha('other')})).status,503);
+  const bad=overlayGateway(pin,overlay);
+  assert.equal((await bad.fetch(request,{...env,APP_RUNTIME_BYTES:{fetch:()=>new Response('bad')}})).status,503);
+  assert.equal(reads,1);
+  await assert.rejects(prepareRuntimeOverlay(input,new Map()),/No isolated/);
+  await assert.rejects(prepareRuntimeOverlay(input,new Map([[path,Buffer.from('changed')]])),/changed/);
+});
