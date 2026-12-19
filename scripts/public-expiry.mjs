@@ -1,0 +1,29 @@
+// Independent of publication ownership and the private write freeze.
+// Only fixed anonymous URLs. Do not log remote text or follow redirects.
+import {pathToFileURL} from 'node:url';
+export async function checkPublicExpiry({send=fetch,clock=Date.now}={}) {
+  const checks=[['/',['pages','runtime']],['/game/valheim',['catalogue']]];
+  const failures=[];
+  for(const [path,guards] of checks){
+    try{
+      const response=await send('https://www.verdict.games'+path,{
+        redirect:'manual',cache:'no-store',signal:AbortSignal.timeout(10000)});
+      await response.body?.cancel();
+      if(response.status!==200 || !response.headers.get('content-type')?.includes('text/html')){
+        failures.push(path+' HTTP '+response.status+' or invalid content type');
+        continue;
+      }
+      for(const guard of guards){
+        const raw=response.headers.get('x-verdict-'+guard+'-until');
+        if(!/^\d{13}$/.test(raw??'')) failures.push(guard+' expiry unavailable');
+        else if(Number(raw)<=clock()+150*60000) failures.push(guard+' within 150 minutes of expiry or expired');
+      }
+    }catch{failures.push(path+' read failed')}
+  }
+  return failures;
+}
+if(process.argv[1] && import.meta.url===pathToFileURL(process.argv[1]).href){
+  const failures=await checkPublicExpiry();
+  for(const reason of failures) console.error('::error::Verdict public delivery '+reason);
+  if(failures.length)process.exitCode=1;
+}

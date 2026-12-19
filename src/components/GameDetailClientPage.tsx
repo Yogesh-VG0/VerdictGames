@@ -798,6 +798,7 @@ export default function GameDetailClientPage({
                       <svg className="w-3.5 h-3.5" fill="currentColor" viewBox="0 0 20 20"><path fillRule="evenodd" d="M10 18a8 8 0 100-16 8 8 0 000 16zm3.707-9.293a1 1 0 00-1.414-1.414L9 10.586 7.707 9.293a1 1 0 00-1.414 1.414l2 2a1 1 0 001.414 0l4-4z" clipRule="evenodd" /></svg>
                       What works
                     </h4>
+                    {!game.pros.length && <p className="text-sm text-secondary">No specific strengths have been verified yet.</p>}
                     {game.pros.map((pro, i) => (
                       <p key={i} className="text-sm text-secondary pl-3 border-l-2 border-success/30">
                         {pro}
@@ -939,7 +940,7 @@ export default function GameDetailClientPage({
                 <h3 className="text-sm font-bold text-foreground uppercase tracking-wider section-title-line">
                   Overview
                 </h3>
-                <p className="text-secondary text-sm leading-relaxed">{game.description}</p>
+                <p className="text-secondary text-sm leading-relaxed">{game.description?.trim() || "A verified description is not available yet."}</p>
 
                 {/* Tags */}
                 {game.tags.length > 0 && (
@@ -1324,7 +1325,7 @@ export default function GameDetailClientPage({
                         <StatBar
                           value={game.criticScore}
                           max={100}
-                          label="Critic Score"
+                          label="Verdict critic score"
                           color={scoreColor(game.criticScore)}
                         />
                       )}

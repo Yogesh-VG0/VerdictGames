@@ -4,7 +4,7 @@ import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { migrationDigest } from "./reconcile-current-data.mjs";
-import { packGameApiAssets, prepareGameApiAssets } from "./game-api-projections.mjs";
+import { packGameApiAssets, prepareGameApiAssets, regeneratePackedPanels } from "./game-api-projections.mjs";
 
 const [receiptPath, projectionPath, incumbent, esbuild, output, apiScope, assetDirectory] = process.argv.slice(2);
 assert.ok(output, "Supply the D1 materialization receipt, exact public projection, incumbent checkout, esbuild and new private output");
@@ -41,7 +41,19 @@ const bundle = await build({
 });
 const ranked = await import("data:text/javascript;base64," + Buffer.from(bundle.outputFiles[0].contents).toString("base64"));
 if (apiScope) {
-  const { ids, steam, expiresAt, pack } = json(apiScope);
+  const { ids, steam, expiresAt, pack, unchangedInventory } = json(apiScope);
+  if (unchangedInventory !== undefined) {
+    assert.ok(pack === true && ids === undefined && steam === undefined);
+    const {previous,hashes,assetSha256}=json(unchangedInventory);
+    assert.equal(migrationDigest(hashes),assetSha256);
+    const result=regeneratePackedPanels({projection,receipt,rank:ranked.precomputeRelatedRankings,
+      previous,hashes,now,expiresAt});
+    assert.ok(Date.now() < expiresAt - 3600000);
+    writeFileSync(output, JSON.stringify(result), {flag:"wx",mode:0o600});
+    console.log(JSON.stringify({unchangedPacks:Object.keys(result.receipt.files).length,
+      panels:result.gameApi.length,expiresAt}));
+    process.exit(0);
+  }
   const single = prepareGameApiAssets({ projection, receipt, ids, steam, expiresAt, now,
     rank: ranked.precomputeRelatedRankings, parseRequirements: ranked.extractSystemRequirements });
   const prepared = pack === true ? packGameApiAssets(single) : single;

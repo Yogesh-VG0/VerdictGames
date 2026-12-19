@@ -85,11 +85,16 @@ export function applicationRouter(pin,runtime){
       if(request.method!=='GET' && request.method!=='HEAD')return closed(403);
       url.protocol='https:';
       url.hostname='www.verdict.games';
-      return new Response(null,{status:308,headers:{...noStore,Location:url.href,
-        'Referrer-Policy':'no-referrer'}});
+      return new Response(null,{status:308,headers:{...denialHeaders,Location:url.href}});
     }
     const path=url.pathname;
     const read=request.method==='GET'||request.method==='HEAD';
+    // The signed origin only knows canonical developer hubs. Preserve the
+    // reviewed Next redirect before routing to the document inventory.
+    if(read && (path==='/developers/iron-gate-studio'||path==='/developers/iron-gate-studio/')){
+      url.pathname='/developers/dvoid';
+      return new Response(null,{status:308,headers:{...denialHeaders,Location:url.href}});
+    }
     if(serve && read && path.startsWith('/_next/static/') &&
        !['range','x-http-method-override','next-action','x-verdict-publication-projection'].some(k=>request.headers.has(k))){
       const response=serve(path,request.method,env);

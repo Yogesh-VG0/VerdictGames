@@ -143,3 +143,26 @@ export function preparePublishedEditorial(game, rows) {
   assert.ok(Buffer.byteLength(JSON.stringify(response)) <= maxBytes, 'Published editorial exceeds the response budget');
   return response;
 }
+
+// Recompute the complete panel inventory from the sealed projection. A byte
+// change requires a new asset checkpoint, never a keep-assets renewal.
+// The signer separately verifies visibility, the release pair and routing.
+export function regeneratePackedPanels({projection, receipt, rank, previous, hashes, now, expiresAt}) {
+  assert.ok(Number.isSafeInteger(now) && Number.isSafeInteger(expiresAt) &&
+    expiresAt > now + 3600000 && expiresAt > previous.expiresAt &&
+    previous.gameApi?.length > 0, 'Insufficient panel renewal overlap');
+  const {games} = projection;
+  const fresh = packGameApiAssets(prepareGameApiAssets({
+    projection, receipt, rank, ids:games.map(game => game.id), now, expiresAt,
+  }));
+  const gameApi = verifyGameApiAssets(fresh.receipt, games, hashes, receipt.projectionDigest, expiresAt);
+  // Never extend a Steam observation. Only deterministic related rankings
+  // and explicit null requirements for games without Steam are renewable.
+  const identity = rows => rows.map(([route, {expiresAt: until, ...entry}]) => {
+    assert.ok(Number.isSafeInteger(until) && until > 0);
+    return [route, entry];
+  });
+  assert.ok(migrationDigest(identity(gameApi)) === migrationDigest(identity(previous.gameApi)),
+    'Changed panel scope requires fresh publication');
+  return {gameApi, receipt:fresh.receipt};
+}

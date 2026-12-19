@@ -495,39 +495,23 @@ describe("mapGameRow", () => {
     expect(game.playersUpdatedAt).toBe(observation);
   });
 
-  // ── Review count formatting (sanitizePros) ──
-
-  it("fixes legacy '0K reviews' text in pros", () => {
-    const game = mapGameRow(makeGameRow({
-      review_count: 91,
-      pros: ["Overwhelmingly Positive on Steam (100% positive from 0K reviews)"],
-    }));
-    expect(game.pros[0]).not.toContain("0K reviews");
-    expect(game.pros[0]).toContain("91 reviews");
+  it.each([4,91,5341,185015])('keeps %i scoring reviews out of generated Steam prose', count => {
+    const game = mapGameRow(makeGameRow({ review_count: count, steam_total_count: 239,
+      steam_app_id: 123456, pros: [
+        "Overwhelmingly Positive on Steam (100% positive from 0K reviews)",
+        "Very Positive on Steam (92% positive from 51K reviews)",
+        "Critically acclaimed (97/100 critic average)",
+        "The optional chapters reward exploration",
+      ] }));
+    expect(game.pros).toEqual(["The optional chapters reward exploration"]);
+    expect(game.steamReviewCount).toBe(239);
   });
 
-  it("formats review counts correctly for various magnitudes", () => {
-    // <1000 → plain number
-    const small = mapGameRow(makeGameRow({
-      review_count: 4,
-      pros: ["Very Positive on Steam (100% positive from 0K reviews)"],
-    }));
-    // 4-review game is provisional (0 reviews mapped to COMING SOON), but pros are still sanitized
-    expect(small.pros[0]).toContain("4 reviews");
-
-    // >=1000 <10000 → X.XK
-    const medium = mapGameRow(makeGameRow({
-      review_count: 5341,
-      pros: ["Overwhelmingly Positive on Steam (99% positive from 0K reviews)"],
-    }));
-    expect(medium.pros[0]).toContain("5.3K reviews");
-
-    // >=10000 → XK
-    const large = mapGameRow(makeGameRow({
-      review_count: 185015,
-      pros: ["Overwhelmingly Positive on Steam (98% positive from 0K reviews)"],
-    }));
-    expect(large.pros[0]).toContain("185K reviews");
+  it('filters historical tags only from a confirmed graduate without mutating evidence',()=>{
+    const tags=['Co-op','Early Access','Early-access','Early_Access'];
+    expect(mapGameRow(makeGameRow({release_status:'released',tags})).tags).toEqual(['Co-op']);
+    expect(mapGameRow(makeGameRow({release_status:'early_access',tags})).tags).toEqual(tags);
+    expect(tags).toHaveLength(4);
   });
 
   // ── Provisional state ──

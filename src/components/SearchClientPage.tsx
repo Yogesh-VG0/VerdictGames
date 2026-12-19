@@ -919,7 +919,7 @@ function SearchClientPageContent({
                       ))}
                     </ol>
                   </>
-                ) : <GameGrid games={games} columns={5} className="transition-opacity duration-200" />}
+                ) : <GameGrid games={games} columns={5} className="discovery-grid motion-safe:transition-opacity duration-200" />}
               </div>
 
               {discoveryPagination}

@@ -827,6 +827,15 @@ input[type="range"]::-moz-range-thumb:hover {
   grid-template-columns: minmax(0, 1fr);
   align-items: start;
 }
+
+/* Use the results track after sidebar layout. auto-fill keeps sparse pages
+   the same size as full pages, including the final page of a search. */
+@media (min-width: 40rem) {
+  .discovery-layout .discovery-grid {
+    grid-template-columns: repeat(auto-fill, minmax(max(11.5rem, calc((100% - 4rem) / 5)), 1fr));
+  }
+}
+.discovery-grid .discovery-title { min-block-size: 2lh; overflow-wrap: anywhere; }
 .discovery-sidebar { min-width: 0; }
 .discovery-sidebar .vg-select { width: 100%; min-width: 0; }
 @media (min-width: 64rem) {
