@@ -21,3 +21,9 @@ export function hasEarlyAccessSignal(game: ReleaseSignals) {
   return [game.release_status || '', ...(game.tags || []), ...(game.genres || [])]
     .some(value => normalizedStatus(value) === 'early access');
 }
+
+export function isAnticipatedCatalogueRelease(game: ReleaseSignals & { release_date?: string | null }, day: string) {
+  if (hasKnownFullRelease(game) || hasUnavailableStatus(game)) return false;
+  return normalizedStatus(game.release_status || '') === 'early access' ||
+    hasUnreleasedStatus(game) || Boolean(game.release_date && game.release_date > day);
+}

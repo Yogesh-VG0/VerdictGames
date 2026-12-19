@@ -18,6 +18,7 @@ type HeroImageProps = {
   alt: string;
   priority?: boolean;
   eager?: boolean;
+  revealAfterDecode?: boolean;
   alternate?: string;
   className?: string;
   sizes?: string;
@@ -31,6 +32,7 @@ function HeroImageContent({
   alt,
   priority = false,
   eager = false,
+  revealAfterDecode = false,
   alternate,
   className,
   sizes = "100vw",
@@ -39,6 +41,7 @@ function HeroImageContent({
   fallbackClassName,
 }: HeroImageProps) {
   const [useAlternate, setUseAlternate] = useState(false);
+  const [decodedSrc, setDecodedSrc] = useState<string>();
   const activeSrc = useAlternate && alternate ? alternate : src;
   const cloudinary = isCloudinaryHeroArtwork(activeSrc);
   if (!src) {
@@ -59,15 +62,23 @@ function HeroImageContent({
       src={activeSrc}
       alt={alt}
       fill
-      className={cn("object-cover", className)}
+      className={cn("object-cover", revealAfterDecode && decodedSrc !== activeSrc && "opacity-0", className)}
       style={{ objectFit: fit }}
       sizes={sizes}
-      preload={priority && !eager && !useAlternate}
-      loading={eager ? "eager" : undefined}
+      preload={priority && !eager && !revealAfterDecode && !useAlternate}
+      loading={eager || revealAfterDecode ? "eager" : undefined}
       fetchPriority={eager ? "high" : undefined}
       loader={cloudinary ? cloudinaryHeroImageLoader
         : activeSrc.startsWith('https://images.igdb.com/') && isProviderHeroArtwork(activeSrc) ? igdbHeroImageLoader : undefined}
       unoptimized={cloudinary ? false : undefined}
+      onLoad={revealAfterDecode ? event => {
+        const image = event.currentTarget;
+        void image.decode().then(() => {
+          if (image.isConnected) setDecodedSrc(activeSrc);
+        }, () => {
+          if (image.isConnected && image.complete && image.naturalWidth > 0) setDecodedSrc(activeSrc);
+        });
+      } : undefined}
       onError={alternate && !useAlternate ? () => setUseAlternate(true) : undefined}
       quality={85}
       fallback={fallback ?? <Gamepad2 className="w-8 h-8 text-accent/35" />}

@@ -17,6 +17,7 @@ import { releaseTimingMonth, resolveReleaseTiming } from '@/lib/utils/release-ti
 import { getReviewedReleaseTiming, getReviewedStoreLaunch } from '@/lib/utils/reviewed-release-timing';
 import { reviewedUpcomingArtwork } from '@/lib/utils/reviewed-upcoming-artwork';
 import { matchReviewedNintendoPreview } from '@/lib/utils/reviewed-nintendo-release.mjs';
+import { previewEdgeGX } from '@/lib/services/preview-edge-gx';
 
 export const CALENDAR_REVALIDATE_SECONDS = 300;
 export const CALENDAR_API_CACHE_CONTROL = `s-maxage=${CALENDAR_REVALIDATE_SECONDS}, stale-while-revalidate=3600`;
@@ -200,6 +201,17 @@ async function fetchCalendarMonth(month: string, limit: number): Promise<Calenda
 
 export async function loadCalendarMonth(month: string, limit = CALENDAR_DEFAULT_LIMIT): Promise<CalendarMonthResponse> {
   const normalizedLimit = normalizeCalendarLimit(limit);
+  if (process.env.VERCEL_ENV === "preview" && process.env.VERDICT_PREVIEW_EDGE_GX === "1") {
+    const params = new URLSearchParams({ month, limit: String(normalizedLimit) });
+    const response = await previewEdgeGX(new Request(`https://preview.invalid/api/calendar?${params}`), process.env);
+    if (response?.ok) {
+      const payload = await response.json();
+      if (payload?.success === true && payload.data?.month === month && Array.isArray(payload.data.items)) {
+        return payload.data;
+      }
+    }
+    return { ...createEmptyCalendarMonthResponse(month), unavailable: true };
+  }
   try {
     return await unstable_cache(
       () => fetchCalendarMonth(month, normalizedLimit),

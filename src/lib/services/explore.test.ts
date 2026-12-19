@@ -181,7 +181,7 @@ describe('Explore catalogue regressions', () => {
     const timings: [string,number][] = [];
     const result = await loadExplore('best-of-year',1,20,2025,'action','default','',(phase,ms)=>timings.push([phase,ms]));
     expect(result).toMatchObject({source:'catalogue',degraded:true,items:[]});
-    expect(timings.map(([phase])=>phase)).toEqual(['snapshot','catalogue_query','legacy_pool']);
+    expect(timings.map(([phase])=>phase)).toEqual(['snapshot','legacy_pool']);
     expect(timings.every(([,ms])=>Number.isFinite(ms)&&ms>=0)).toBe(true);
   });
   it('uses title cover art instead of a gameplay header for year and genre grids', async () => {

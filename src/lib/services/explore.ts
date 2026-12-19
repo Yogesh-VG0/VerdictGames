@@ -13,7 +13,7 @@ import { boundedHomepageRead, homepageSignal } from '@/lib/services/homepage-bud
 import { isPrimaryDiscoveryGame } from '@/lib/utils/discovery';
 import { dedupePublicCanonicalRows } from '@/lib/utils/publicCanonical';
 import { confidenceWeightedScore } from '@/lib/utils/quality';
-import { hasEarlyAccessSignal, hasKnownFullRelease } from '@/lib/utils/release-status';
+import { hasEarlyAccessSignal, hasKnownFullRelease, isAnticipatedCatalogueRelease } from '@/lib/utils/release-status';
 import { getReviewedReleaseTiming, readReleaseTimings } from '@/lib/services/release-timing';
 import { getReviewedStoreLaunch } from '@/lib/utils/reviewed-release-timing';
 import { compareUpcomingTiming, formatReleaseTiming, releaseTimingMonth, resolveReleaseTiming } from '@/lib/utils/release-timing';
@@ -21,6 +21,7 @@ import { readCataloguePage } from '@/lib/services/explore-query';
 import { loadProviderRanking } from '@/lib/services/provider-explore';
 import { mapGameRowAt } from '@/lib/db/mappers';
 import { matchReviewedNintendoPreview, metroidRavenousRelease } from '@/lib/utils/reviewed-nintendo-release.mjs';
+import { previewEdgeGX } from '@/lib/services/preview-edge-gx';
 import type { GameRow } from '@/lib/supabase/types';
 import type { Game } from '@/lib/types';
 import type { RawgListResponse, RawgListType, RawgListGameItem, ExploreSort } from '@/lib/api';
@@ -46,7 +47,7 @@ const readUpcomingMatches = unstable_cache(async (ids:number[], includeReviewedN
 const readCatalogueChunk = unstable_cache(async (type: RawgListType, year: number, genre: string, day: string, offset: number) => {
   const since = new Date(`${day}T00:00:00Z`); since.setUTCDate(since.getUTCDate() - 30);
     let query = getPublicSupabase().from('games').select(columns);
-    if (type === 'best-of-year') query = query.or(`release_date.gt.${day},release_status.in.(announced,coming_soon,upcoming,tba,early_access),tags.cs.{"Early Access"},tags.cs.{"early-access"},tags.cs.{"early access"}`);
+    if (type === 'best-of-year') query = query.or(`release_date.gt.${day},release_status.in.(announced,coming_soon,upcoming,unreleased,tba,early_access)`);
     else query = query.lte('release_date', day);
     const first = type === 'popular-in-year' ? `${year}-01-01` : type === 'recent' ? since.toISOString().slice(0,10) : '';
     const last = type === 'popular-in-year' ? `${year}-12-31` : day;
@@ -62,11 +63,11 @@ const readCatalogueChunk = unstable_cache(async (type: RawgListType, year: numbe
     const rows = (data || []) as unknown as GameRow[];
     return { complete: rows.length < 250, rows: rows.map(reconcileStoreRelease).filter((row: GameRow) =>
       (!first || !!row.release_date && row.release_date >= first && row.release_date <= last) && isPublicSafeGame(row) && isPrimaryDiscoveryGame(row)
-      && (type !== 'best-of-year' || !hasKnownFullRelease(row))
+      && (type !== 'best-of-year' || isAnticipatedCatalogueRelease(row, day))
       && !['cancelled', 'canceled', 'delisted'].includes(row.release_status || '')
       && (!['all-time','popular-in-year','recent'].includes(type) || !hasEarlyAccessSignal(row) && !['announced','coming_soon','upcoming','tba'].includes(row.release_status || '')))
       .map((row: GameRow) => ({ ...row, description: '' })), fetchedAt: new Date().toISOString() };
-}, ['explore-catalogue-chunk-v4'], { revalidate: 21600 });
+}, ['explore-catalogue-chunk-v5'], { revalidate: 21600 });
 
 async function readCataloguePool(type: RawgListType, year: number, genre: string, day: string) {
   const rows: GameRow[] = [];
@@ -107,6 +108,20 @@ export function sortExploreItems(items: RawgListGameItem[], sort: ExploreSort, t
 
 export type ExplorePhase = 'snapshot' | 'matches' | 'catalogue_query' | 'legacy_pool';
 export async function loadExplore(type: RawgListType, page = 1, pageSize = 20, year = new Date().getUTCFullYear() - 1, genre = 'action', sort: ExploreSort = 'default', platform = '', onTiming?: (phase: ExplorePhase, milliseconds: number) => void, options?: { snapshotOnly?: boolean; releaseMonth?: string; calendar?: boolean }): Promise<RawgListResponse> {
+  if (!options?.snapshotOnly && !options?.calendar &&
+      process.env.VERCEL_ENV === "preview" && process.env.VERDICT_PREVIEW_EDGE_GX === "1") {
+    const params = new URLSearchParams({ type, page: String(page), pageSize: String(pageSize),
+      year: String(year), genre, sort, platform });
+    const response = await previewEdgeGX(new Request(`https://preview.invalid/api/rawg/lists?${params}`), process.env);
+    if (response?.ok) {
+      const payload = await response.json();
+      const result = payload?.data;
+      if (payload?.success === true && result?.page === page && result.pageSize === pageSize &&
+          Array.isArray(result.items) && result.items.length <= pageSize &&
+          (result.source === 'rawg' || result.source === 'catalogue')) return result;
+    }
+    throw new Error('Preview catalogue feed is temporarily unavailable');
+  }
   // Measure outside cache callbacks so diagnostics never multiply cache keys.
   async function measure<T>(phase: ExplorePhase, operation: () => PromiseLike<T>): Promise<T> {
     const start = performance.now();
@@ -175,7 +190,9 @@ export async function loadExplore(type: RawgListType, page = 1, pageSize = 20, y
       const eligibleUpcoming = upcoming.filter(item => {
         const local = byId.get(item.id);
         return !local || isPublicSafeGame(local) && !hasKnownFullRelease(local)
-          && !matchReviewedCatalogueRelease(local) && isPrimaryDiscoveryGame(local);
+          && !matchReviewedCatalogueRelease(local) && isPrimaryDiscoveryGame(local)
+          && (options?.calendar || !local.release_date || local.release_date > today
+            || isAnticipatedCatalogueRelease(local, today));
       });
       const upcomingPlatforms = (item: typeof eligibleUpcoming[number]) => {
         const reviewed = matchReviewedNintendoPreview(item);
@@ -272,7 +289,10 @@ export async function loadExplore(type: RawgListType, page = 1, pageSize = 20, y
   if (!items) {
     let compact: Awaited<ReturnType<typeof readCataloguePage>>;
     try {
-      compact = await measure('catalogue_query', () => readCataloguePage(type,year,EXPLORE_GENRES[genre] || '',platform,type === 'all-time' ? 'default' : sort,page,pageSize,today));
+      // The installed SQL counts historical Early Access tags before slicing.
+      // For the upcoming fallback, filter the smaller status/date pool before paging.
+      compact = type === 'best-of-year' ? null : await measure('catalogue_query', () =>
+        readCataloguePage(type,year,EXPLORE_GENRES[genre] || '',platform,type === 'all-time' ? 'default' : sort,page,pageSize,today));
     } catch (error) {
       const genreName = EXPLORE_GENRES[genre];
       if (type !== 'genre' || sort !== 'default' || !genreName ||
@@ -299,13 +319,9 @@ export async function loadExplore(type: RawgListType, page = 1, pageSize = 20, y
         notice: 'Genre rankings are temporarily unavailable. Showing catalogue matches in Browse order.' };
     }
     if (compact) {
-      const visible=compact.rows.map(row=>projectExploreRow(row,now,type==='best-of-year' ? resolveReleaseTiming(row.release_date, {
-        upcoming:true,
-        tba:hasEarlyAccessSignal(row) && Boolean(row.release_date && row.release_date<=today),
-        evidence:getReviewedReleaseTiming(row.rawg_id,row.release_date),
-      }) : undefined));
+      const visible=compact.rows.map(row=>projectExploreRow(row,now));
       return {count:compact.count,page,pageSize,hasNext:page*pageSize<compact.count,items:visible,source:'catalogue',
-        fetchedAt:compact.fetchedAt,degraded:type==='best-of-year' || communityDefault,definition:definitions[type]};
+        fetchedAt:compact.fetchedAt,degraded:communityDefault,definition:definitions[type]};
     }
     const pool = await measure('legacy_pool', () => readCataloguePool(type, type === 'popular-in-year' ? year : 0, type === 'genre' ? genre : '', today));
     fetchedAt = pool.fetchedAt;

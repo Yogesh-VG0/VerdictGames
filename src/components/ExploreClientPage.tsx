@@ -93,7 +93,7 @@ export default function ExplorePage({ initialData, initialKey = '' }: { initialD
     const next = new URLSearchParams(params.toString());
     next.delete('page');
     for (const [key, value] of Object.entries(changes)) {
-      if (value === '' || (value === 'default' && activeTab !== 'all-time') || value === 1) next.delete(key); else next.set(key, String(value));
+      if (value === '' || (key === 'sort' && value === 'default' && activeTab !== 'all-time' && activeTab !== 'popular-in-year') || value === 1) next.delete(key); else next.set(key, String(value));
     }
     startTransition(() => {
       setOptimisticSearch(next.toString());
