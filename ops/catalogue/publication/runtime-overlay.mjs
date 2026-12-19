@@ -25,7 +25,13 @@ export async function prepareRuntimeOverlay({generation,build,expires,staticPin,
     }
   }
   const runtime=[...signed.keys()];
-  const overlay=await prepareApplicationRuntime({generation,runtime},files);
+  // When the catalogue already owns every client URL, only the pinned
+  // receipt belongs on the gateway. Never invent a second asset to serve.
+  const client=[...files.keys()].filter(path=>path.startsWith('/_next/static/'));
+  const covered=client.length>0 && client.every(path=>signed.has(path));
+  const manifest={generation,entries:[],signedOnly:true};
+  const overlay=covered ? {manifest,bytes:new Map(),pin:sha(JSON.stringify(manifest))}
+    : await prepareApplicationRuntime({generation,runtime},files);
   const paths=new Set(overlay.manifest.entries.map(([path])=>path));
   for(const path of files.keys()){
     if(path.startsWith('/_next/static/')&&!signed.has(path)&&!paths.has(path))
