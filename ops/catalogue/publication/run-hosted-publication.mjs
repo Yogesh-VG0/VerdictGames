@@ -950,7 +950,23 @@ async function run(env, allowPreparation = true, readBudget, admissionSample) {
       const routeConfig=handoff ? withdrawalRoute(config,opened,env.CATALOGUE_WITHDRAWAL_ROUTING_SHA256,release,Date.now()).config : config;
       // The rollback carries the incumbent bytes under its own certificate.
       const rollback = serving && release.generation === candidate.servingRollback.release.generation;
-      const canaries = rollback ? { ...candidate.canaries, changedDocuments: undefined } : candidate.canaries;
+      let canaries = rollback ? { ...candidate.canaries, changedDocuments: undefined } : candidate.canaries;
+      if (candidate.servingRollback?.previousBridge && release.generation === successor.generation) {
+        // A replacement frozen catalogue can regenerate documents from the predecessor.
+        // Use the complete inventory bound by the signed replacement, including the
+        // exact bytes of these same canary paths.
+        const checkpointKey = Buffer.from(env.CATALOGUE_PUBLISHER_SIGNING_KEY ?? "", "base64");
+        try {
+          const { checkpoint } = await verifyStaticCheckpointIntake(control, successor.assetSha256,
+            checkpointKey, candidate.plan.manifest.servingStaticCheckpointSha256);
+          const changedDocuments = Object.fromEntries(Object.keys(canaries.changedDocuments ?? {}).map(path => {
+            const digest = checkpoint.hashes[path.slice(1) + ".html"];
+            assert.match(digest ?? "", /^[a-f0-9]{64}$/, "Missing frozen canary document in signed inventory");
+            return [path, digest];
+          }));
+          canaries = { ...canaries, changedDocuments };
+        } finally { checkpointKey.fill(0); }
+      }
       const result = await check(publicationCanaries(routeConfig, before, canaries, fetch,
         { maxChangedDocuments: steamIndexes?.ids.length ?? 3 }));
       assert.deepEqual(await routing(release,held), before, "Production routing changed during publication canaries");
