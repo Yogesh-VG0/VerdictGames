@@ -93,7 +93,7 @@ export default function ListDetailClientPage({ slug, initialList, privateOwner }
                   </Link>
                 )}
               </span>
-              <span aria-hidden="true" className="hidden sm:inline">?</span>
+              <span aria-hidden="true" className="hidden sm:inline">&middot;</span>
             </>
           )}
           <span className="shrink-0">{list.gameCount} {list.gameCount === 1 ? "game" : "games"}</span>
