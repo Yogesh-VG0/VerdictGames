@@ -25,7 +25,7 @@ export function acceptedBridgeRoutes({mode,expiredPair,base,held,staged,routePin
     (expiredPair ? now>=successor.expiresAt && now>=recovery.expiresAt &&
       expiredPair.admission===successor.expiresAt : now<successor.expiresAt && now<recovery.expiresAt) &&
     bridge.applicationBuild===held.applicationBuild && isDeepStrictEqual(bridge.incumbent,held.cloudflareRouting) &&
-    isDeepStrictEqual(bridge.recovery,staged.recovery) && isDeepStrictEqual(bridge.acceptedShells,staged.acceptedShells));
+    isDeepStrictEqual(bridge.recovery,staged.recovery) && isDeepStrictEqual(bridge.acceptedShells,staged.acceptedShells) && isDeepStrictEqual(bridge.acceptedOrigins,staged.acceptedOrigins));
   const config=attachHeldRoutes(base,held,staged);
   const current=withdrawalRoute(config,opened,routePin,successor,at);
   const fallback=withdrawalRoute(config,opened,routePin,recovery,at);
@@ -84,7 +84,8 @@ export async function verifyServingBridgePin({mode, expiredPair, bridge, queue, 
   if(forward!==undefined)check(forward?.successor && isDeepStrictEqual(bridge.recovery,config.cloudflareRouting));
   const bridgeConfig={...config,cloudflareRouting:bridge.incumbent,
     cloudflareWithdrawal:{applicationBuild:bridge.applicationBuild,successor:forward?.successor??config.cloudflareRouting,
-      recovery:bridge.recovery,...(bridge.acceptedShells?{acceptedShells:bridge.acceptedShells}:{})}};
+      recovery:bridge.recovery,...(bridge.acceptedShells?{acceptedShells:bridge.acceptedShells}:{}),
+      ...(bridge.acceptedOrigins?{acceptedOrigins:bridge.acceptedOrigins}:{})}};
   return inspectPredecessor({control,cloud,key,config,bridgeConfig,active,clock,forward,
     routePin:bridge.routePin,candidateSha256:bridge.candidateSha256,deploymentId:bridge.deploymentId},!!expiredPair,restore?successor.workerVersion:undefined);
 }

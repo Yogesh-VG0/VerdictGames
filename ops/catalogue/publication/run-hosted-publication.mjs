@@ -910,7 +910,7 @@ async function run(env, allowPreparation = true, readBudget, admissionSample) {
         return await runForwardDispatch(env,{control,catalogue,cloud,sql,config,hold,readToken,
           candidateId:id,routePin:env.CATALOGUE_WITHDRAWAL_ROUTING_SHA256});
       }
-      assert.ok(!config.cloudflareWithdrawal?.acceptedShells, 'Renewed pages require an already accepted handoff');
+      assert.ok(!config.cloudflareWithdrawal?.acceptedShells && !config.cloudflareWithdrawal?.acceptedOrigins, 'Renewed pages require an already accepted handoff');
       const { priorDeploymentId, from, until, pin, reconcileDeployment } = JSON.parse(env.CATALOGUE_GATEWAY_ONCE);
       const routePin = env.CATALOGUE_WITHDRAWAL_ROUTING_SHA256;
       const approval = buildGatewayApproval(opened, config, routePin, priorDeploymentId, from, until);
