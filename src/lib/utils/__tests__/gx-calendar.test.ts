@@ -170,3 +170,11 @@ describe("mergeCalendarGames", () => {
     expect(merged[0]?.calendarHasDetailPage).toBe(true);
   });
 });
+
+it('does not invent a signed game URL for a provider-only slug', () => {
+  const entry = createGXCalendarGame({ slug: 'new-unmatched-entry', url: 'https://example.com/game' });
+  for (const game of [gxCalendarToGame(entry), ...mergeCalendarGames([], [entry])]) {
+    expect(game.calendarHasDetailPage).toBe(false);
+    expect(game.calendarUrl).toBe(entry.url);
+  }
+});

@@ -603,7 +603,9 @@ export function gxCalendarToGame(gx: GXCalendarGame): CalendarGame {
     calendarUrl: gx.url,
     calendarCtaLabel: gx.ctaLabel,
     calendarIsHot: gx.hotGame,
-    calendarHasDetailPage: Boolean(gx.slug),
+    // Provider slugs identify calendar entries. Only a matched catalogue
+    // row can establish an internal detail route.
+    calendarHasDetailPage: false,
   };
 }
 
