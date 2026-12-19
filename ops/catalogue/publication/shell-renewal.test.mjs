@@ -148,6 +148,28 @@ test('lost recovery fence rolls back the first lane too',async t=>{
   assert.deepEqual(c.successor.alerts,['publication-unconfirmed']);
 });
 
+test('a failed alarm registration after a paired commit is recovered without replay',async t=>{
+  const c=await setupPair(t);
+  await c.tick();
+  await c.tick();
+  const before=c.pins();
+  const storage=c.input.storage;
+  const transaction=storage.transaction;
+  storage.transaction=fn=>{
+    if(storage.get('same-source-renewal').state==='confirming')throw Error('alarm persistence unavailable');
+    return transaction(fn);
+  };
+  await assert.rejects(c.tick(),/alarm persistence unavailable/);
+  const committed=c.pins();
+  assert.ok(committed.every((pin,index)=>pin!==before[index]));
+  assert.equal(storage.get('same-source-renewal').state,'confirming');
+  assert.deepEqual(c.successor.alerts,[]);
+  storage.transaction=transaction;
+  assert.equal((await c.tick()).state,'armed');
+  assert.deepEqual(c.pins(),committed);
+  assert.equal(c.db.prepare('SELECT count(*) n FROM paired_shell_history').get().n,1);
+});
+
 
 test('private manifests serve refreshed pages without changing source or trusting the caller',async t=>{
   const c=await setupPair(t),lease='d'.repeat(64);

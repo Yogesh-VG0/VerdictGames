@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { matchesCertificate } from './hosted-publication.mjs';
 import { verifyStagedWorker } from './hosted-publication-adapters.mjs';
 import { recurringRenewalLeadMs } from './renew-scoped-publication.mjs';
+import { requiresPairedRenewal } from './hosted-recurring-renewal.mjs';
 
 // Diagnostics only. Never return a promotion plan, controls or an authorization.
 export async function observeRenewal({ candidate, id }, cloud, control, config, now = Date.now) {
@@ -35,7 +36,8 @@ export async function observeRenewal({ candidate, id }, cloud, control, config, 
     [value.projectionSha256, value.sourceControlsSha256].every(d => /^[0-9a-f]{64}$/.test(d)) &&
     candidate.source.projectionSha256===value.projectionSha256 && candidate.source.controlsSha256===value.sourceControlsSha256;
   const exact = claim?.candidate_sha256 === id && claim.target === successor.workerVersion;
-  return { outcome: 'renewal-state-observed', kind, queueExpired: clock >= until,
+  return { outcome: 'renewal-state-observed', kind,
+    ...(requiresPairedRenewal(candidate) ? {pairedRenewalRequired:true} : {}), queueExpired: clock >= until,
     journal: !claim ? 'unclaimed' : !exact ? 'conflict' : claim.accepted_utc ? 'accepted' : 'claimed',
     deployed: release === active ? 'predecessor' : 'successor', latestIsLive: latest === deployed,
     frozenLiveSource: frozenFor(release), pinnedBindingsVerified: pinned, certificateMatches: matchesCertificate(after, release),
@@ -58,6 +60,8 @@ export function renewalWarning(state,env,now=Date.now()){
   if(state.journal==='conflict'||state.journal==='claimed')return 'Reconcile the open transition before any renewal.';
   if(state.deployed==='predecessor'&&state.queueExpired)
     return 'Expired queue still owns the slot. Require fresh source and routing qualification. Never replay.';
+  if(state.pairedRenewalRequired)
+    return 'The live and recovery releases need paired certificate renewal. The single-Worker renewal cannot replace this release.';
   if(env.CATALOGUE_SCOPED_PUBLICATION_HOLD!=='false'||env.CATALOGUE_PUBLISHER_ENABLED!=='true'||
      env.CATALOGUE_AUTO_RENEWAL!=='true')return 'Automatic renewal is gated. Preserve the hold and review the exact release.';
   if(state.deployed!=='successor'||state.journal!=='accepted'||!state.latestIsLive)

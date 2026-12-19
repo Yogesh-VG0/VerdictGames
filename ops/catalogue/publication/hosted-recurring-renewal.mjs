@@ -11,10 +11,14 @@ const expiryMarker = /expiresAt:(\d+(?:e\d+)?),documents:/g;
 const sha256 = /^[a-f0-9]{64}$/;
 const uuid = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
 
+export function requiresPairedRenewal(candidate) {
+  return Boolean(candidate.servingRollback || candidate.scopedWithdrawalRecovery);
+}
+
 export function nextRenewalWindow(candidate, now = Date.now()) {
   // A previously sealed freeze only establishes source continuity while that
   // exact set of controls remains in effect. Dirty data needs a new source seal.
-  if (candidate.source.kind !== "frozen-projection") return null;
+  if (requiresPairedRenewal(candidate) || candidate.source.kind !== "frozen-projection") return null;
   const { expiresAt, projectionSha256, sourceControlsSha256 } = candidate.successor;
   // Give a missed hourly dispatch another opportunity on the existing schedule.
   // Source, routing, quota and visibility evidence must still be fresh at both.
@@ -27,6 +31,7 @@ export function nextRenewalWindow(candidate, now = Date.now()) {
 }
 
 export function renewalOnlyAction(candidate, id, receipt, now = Date.now()) {
+  if (requiresPairedRenewal(candidate)) return null;
   // Expired authority can never activate. A durable acceptance of that
   // exact renewal can separately support the NEXT certificate's preparation.
   if (candidate.kind === 'renewal' && now < candidate.until) return now >= candidate.from ? 'activate' : null;
@@ -35,6 +40,7 @@ export function renewalOnlyAction(candidate, id, receipt, now = Date.now()) {
 }
 
 export async function renewalFallbackAction(candidate, id, control, now = Date.now()) {
+  if (requiresPairedRenewal(candidate)) return null;
   if (candidate.kind === 'renewal') {
     if (now < candidate.until) return renewalOnlyAction(candidate, id, null, now);
     if (!nextRenewalWindow(candidate, now)) return null;

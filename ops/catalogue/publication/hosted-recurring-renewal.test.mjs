@@ -53,6 +53,19 @@ test("the December expiry has two owned hourly opportunities and retains the clo
   assert.equal(nextRenewalWindow(release, expiry - 15 * 60_000), null);
 });
 
+test("the single-Worker scheduler never prepares or activates a paired release", async () => {
+  for (const pairing of [{ servingRollback: { release: active } },
+    { scopedWithdrawalRecovery: active }]) {
+    const paired = { ...candidate, ...pairing, kind: 'renewal', from: clock() - 1, until: clock() + 1 };
+    const control = { prepare() { assert.fail('Paired release must stop before reading a single-Worker claim'); } };
+    assert.equal(nextRenewalWindow(paired, clock()), null);
+    assert.equal(await renewalFallbackAction(paired, 'exact-id', control, clock()), null);
+    const forbidden = () => assert.fail('Paired release must not use the single-Worker publisher');
+    assert.equal(await prepareRecurringRenewal({ candidate: paired, clock, control,
+      hold: forbidden, verifyActive: forbidden, stage: forbidden, enqueue: forbidden }), null);
+  }
+});
+
 function cloudFixture({ races = false, redirect = false } = {}) {
   const bindings = [{ name: "ASSETS", type: "assets" },
     { name: "PUBLICATION_EXPIRES_AT", type: "plain_text", text: String(expiresAt) },
