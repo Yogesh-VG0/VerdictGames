@@ -35,7 +35,9 @@ export function OrientedCardImage({ image, imageKind, layout, priority, alt = ''
 export default function CatalogueCardArtwork(props: CatalogueCardArtworkProps & { sizes?: string }) {
   const portrait = props.layout === 'portrait';
   return (
-    <div className={cn('relative overflow-hidden border-b border-border bg-surface-2', props.poster ? 'aspect-[2/3]' : portrait ? 'aspect-[3/4]' : 'aspect-video')}>
+    <div className={cn('relative overflow-hidden border-b border-border bg-surface-2', props.poster
+      ? props.image?.startsWith('https://images.igdb.com/igdb/image/upload/t_cover_') ? 'aspect-[3/4]' : 'aspect-[2/3]'
+      : portrait ? 'aspect-[3/4]' : 'aspect-video')}>
       <OrientedCardImage {...props} sizes={props.sizes ?? '(max-width: 639px) 240px, (max-width: 1023px) 288px, 320px'} />
     </div>
   );

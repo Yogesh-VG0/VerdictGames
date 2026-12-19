@@ -286,3 +286,22 @@ it('holds all traffic except the canonical redirect and a pinned no-store shell 
   headers['x-verdict-build']=current;
   expect((await send(origin+'/about')).status).toBe(503);
 });
+
+it.each(['GET','HEAD'])('preserves the developer alias in both gateway releases for %s',async method=>{
+  for(const pin of [current,rollback]){
+    const {send,calls,env}=fixture(pin);
+    const path='/developers/iron-gate-studio';
+    for(const suffix of ['','/']){
+      const res=await send(path+suffix+'?from=valheim',{},method);
+      expect(res.status).toBe(308);
+      expect(res.headers.get('location')).toBe(origin+'/developers/dvoid?from=valheim');
+      expect(res.headers.get('cache-control')).toContain('no-store');
+    }
+    expect(calls).toEqual([]);
+    for(const other of [path+'-2','/developers/dvoid','/api'+path])
+      expect((await send(other,{},method)).status).not.toBe(308);
+    expect((await send(path,{},'POST')).status).not.toBe(308);
+    env.RELEASE_PIN='0'.repeat(64);
+    expect((await send(path)).status).toBe(503);
+  }
+});

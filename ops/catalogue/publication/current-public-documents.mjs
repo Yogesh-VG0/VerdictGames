@@ -2,6 +2,7 @@ import { visibilityPermitsServing } from "../database/withdrawal-ledger.mjs";
 
 const noStore = { "Cache-Control": "no-store", "CDN-Cache-Control": "no-store" };
 const security = {
+  "Strict-Transport-Security": "max-age=63072000; includeSubDomains; preload",
   "X-Content-Type-Options": "nosniff",
   "X-Frame-Options": "DENY",
   "Referrer-Policy": "strict-origin-when-cross-origin",
@@ -79,7 +80,8 @@ export function createCurrentPublicDocuments(release, clock = Date.now) {
         await bytes.body?.cancel();
         return unavailable();
       }
-      const headers = new Headers({ ...noStore, ...security, "X-Verdict-Generation": release.generation });
+      const headers = new Headers({ ...noStore, ...security, "X-Verdict-Generation": release.generation,
+        "X-Verdict-Catalogue-Until": String(release.expiresAt) });
       const contentType = bytes.headers.get("Content-Type");
       if (contentType) headers.set("Content-Type", contentType);
       if (igdbInventory) {

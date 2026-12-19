@@ -26,6 +26,11 @@ export function pairedShell(application,windows,root,lease){
       const bound=Object.create(env,{PUBLIC_SHELL_MANIFEST:{value:pin}});
       const result=await handler.fetch(request,bound);
       if(!valid()){await result.body?.cancel();return deny()}
+      if(result.status===200 && request.method==='GET' && new URL(request.url).pathname==='/'){
+        const response=new Response(result.body,result);
+        response.headers.set('X-Verdict-Pages-Until',env.SHELL_LAST_EXPIRES);
+        return response;
+      }
       return result;
     }catch{return deny()}
   }};

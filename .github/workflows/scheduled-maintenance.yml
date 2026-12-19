@@ -76,6 +76,22 @@ permissions:
   contents: read
 
 jobs:
+  public-expiry:
+    if: >-
+      github.repository == 'Yogesh-VG0/VerdictGames' && github.ref == 'refs/heads/main' &&
+      github.event_name == 'schedule' &&
+      (github.event.schedule == '13 1-11,13-23 * * *' || github.event.schedule == '17 0,12 * * *')
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: scripts
+      - run: node scripts/public-expiry.mjs
+
   igdb-evidence:
     if: >-
       github.repository == 'Yogesh-VG0/VerdictGames' &&

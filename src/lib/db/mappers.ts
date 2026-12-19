@@ -51,29 +51,12 @@ const GENERATED_TAG_CLAIMS = new Set([
 const GENERATED_ACTIVITY_CLAIM = /^(?:Active community with [\d,.\u00a0\u202f ]+ concurrent players|Healthy player count of [\d,.\u00a0\u202f ]+ concurrent)$/;
 const GENERATED_STEAM_REVIEW_CLAIM = /^(?:[\w ]+ (?:Steam reviews|on Steam) \(\d+% positive(?: from [\d,.]+K? reviews)?\)|\d+ user reviews on Steam \(\d+% positive from [\d,.]+K? reviews\)|Highly rated by [\d,]+ players)$/;
 
-function sanitizePros(pros: string[], reviewCount: number): string[] {
-  return pros.filter(p => !GENERATED_TAG_CLAIMS.has(p) && !GENERATED_ACTIVITY_CLAIM.test(p)).map((p) => {
-    p=p.replace(/^Critically acclaimed \((\d+)\/100 critic average\)$/, 'IGDB critic average: $1/100');
-    // Fix "from 0K reviews" → use actual count
-    if (p.includes("from 0K reviews")) {
-      const countStr = reviewCount >= 1000
-        ? `${(reviewCount / 1000).toFixed(reviewCount >= 10000 ? 0 : 1)}K`
-        : String(reviewCount);
-      return p.replace("from 0K reviews", `from ${countStr} reviews`);
-    }
-    // Fix any other bad "XK reviews" where X is wrong (e.g. stored count differs from current)
-    const match = p.match(/(\d+) user reviews on Steam \((\d+)% positive from (\d+)K? reviews\)/);
-    if (match) {
-      const storedCount = parseInt(match[1]);
-      if (storedCount !== reviewCount && reviewCount > 0) {
-        const countStr = reviewCount >= 1000
-          ? `${(reviewCount / 1000).toFixed(reviewCount >= 10000 ? 0 : 1)}K`
-          : String(reviewCount);
-        return p.replace(/\d+ user reviews on Steam/, `${countStr} user reviews on Steam`);
-      }
-    }
-    return p;
-  });
+// Generated copy has no observation timestamp. Never combine its historic
+// percentage with the current scoring pool. Source badges own these metrics.
+function sanitizePros(pros: string[]): string[] {
+  return pros.filter(p => !GENERATED_TAG_CLAIMS.has(p) && !GENERATED_ACTIVITY_CLAIM.test(p) &&
+    !GENERATED_STEAM_REVIEW_CLAIM.test(p.trim()) &&
+    !/^Critically acclaimed \(\d+\/100 critic average\)$/.test(p.trim()));
 }
 
 function computeTrendingReason(row: GameRow, label: VerdictLabel, observedNow: number): string | undefined {
@@ -255,7 +238,9 @@ export function mapGameRowAt(input: GameRow, observedNow: number): Game {
     screenshots: row.screenshots,
     platforms: normalizePlatforms(row.platforms as string[]),
     genres: row.genres,
-    tags: row.tags,
+    tags: hasKnownFullRelease(row)
+      ? row.tags.filter(tag => !/^early[ _-]+access$/i.test(tag.trim()))
+      : row.tags,
     developer: typeof row.developer === "string" ? row.developer : "",
     publisher: typeof row.publisher === "string" ? row.publisher : "",
     releaseDate: row.release_date ?? "",
@@ -271,7 +256,7 @@ export function mapGameRowAt(input: GameRow, observedNow: number): Game {
     score,
     verdictLabel,
     verdictSummary: verdictSummary,
-    pros: sanitizePros(unverifiedSteamBlend ? row.pros.filter(pro => !GENERATED_STEAM_REVIEW_CLAIM.test(pro)) : row.pros, reviewCount),
+    pros: sanitizePros(row.pros),
     // Suppress the exact legacy auto-generated assertion until stored repair.
     // Editorial/user prose and actual release metadata are preserved.
     cons: row.cons.filter(con => con !== "Still in Early Access — content may be incomplete" && !GENERATED_TAG_CLAIMS.has(con)),

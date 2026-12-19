@@ -2,6 +2,8 @@ import {readAssetBytes} from './asset-bytes.mjs';
 import {applicationRouter} from './application-router.mjs';
 
 const unavailable=()=>new Response(null,{status:503,headers:{
+  'strict-transport-security':'max-age=63072000; includeSubDomains; preload',
+  'x-content-type-options':'nosniff','referrer-policy':'no-referrer',
   'cache-control':'private, no-store','cdn-cache-control':'no-store','x-robots-tag':'noindex'
 }});
 const hash=async bytes=>Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',bytes)),
@@ -37,6 +39,11 @@ export function overlayGateway(pin,{receipt,manifest}){
       if(!valid())return unavailable();
       const response=await router.fetch(req,Object.create(env,{APP_RUNTIME_PIN:{value:receipt.overlay}}),ctx);
       if(!valid()){await response.body?.cancel();return unavailable()}
+      if(path==='/' && response.status===200 && req.method==='GET'){
+        const out=new Response(response.body,response);
+        out.headers.set('X-Verdict-Runtime-Until',String(receipt.expires));
+        return out;
+      }
       return response;
     }catch{return unavailable()}
   }};
