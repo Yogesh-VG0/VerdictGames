@@ -151,7 +151,7 @@ export default function GameCard({
           {game.trendingReason && <span className="grid min-w-0 gap-1 tabular-nums md:col-start-3 md:row-span-2 md:row-start-1">
             {measured ? <>
               <span className="font-semibold text-foreground">{game.currentPlayers?.toLocaleString('en-US')} Steam players</span>
-              <span>{game.trendingReason} · <SteamObservationTime observedAt={game.playersUpdatedAt} /></span>
+              <span>{game.trendingReason}<span className="sr-only"> · Observed <SteamObservationTime observedAt={game.playersUpdatedAt} /></span></span>
             </> : established ? <span>{game.steamReviewCount?.toLocaleString('en-US')} Steam reviews</span>
               : <span className="w-fit">{game.trendingReason}</span>}
           </span>}
@@ -315,7 +315,7 @@ export default function GameCard({
             (game.currentPlayers ?? 0) > 0 && Number.isFinite(Date.parse(game.playersUpdatedAt ?? '')) ? (
             <div className="text-xs leading-4 text-secondary tabular-nums">
               <p className="font-medium text-foreground">{compactPlayers.format(game.currentPlayers!)} Steam players</p>
-              <span>{game.trendingReason} · <SteamObservationTime observedAt={game.playersUpdatedAt} /></span>
+              <span>{game.trendingReason}<span className="sr-only"> · Observed <SteamObservationTime observedAt={game.playersUpdatedAt} /></span></span>
             </div>
           ) : <div className="flex flex-wrap items-center gap-1 text-xs text-secondary font-medium min-h-[16px]">
             {game.releaseStatus === 'early-access' && !isUnreleased(game) ? <span className="font-semibold text-accent">Early Access</span> : game.genres.length > 0 ? game.genres.slice(0, 2).map((g, i) => (

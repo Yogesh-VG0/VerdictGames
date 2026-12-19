@@ -34,6 +34,7 @@ export function exploreSortOptions(type: RawgListType): ReadonlyArray<{ label: s
 }
 
 export function defaultExploreSort(type: RawgListType): ExploreSort {
+  if (type === 'popular-in-year') return 'popular';
   return type === 'all-time' && process.env.NEXT_PUBLIC_VERDICT_CHARTS === '1' ? 'rating' : 'default';
 }
 
@@ -58,7 +59,7 @@ export function parseExploreFilters(get: (key: string) => string | null, current
     year: Math.max(1970, Math.min(currentYear, getInt('year', currentYear - 1))),
     genre: Object.hasOwn(EXPLORE_GENRES, requestedGenre) ? requestedGenre : 'action',
     platform: EXPLORE_PLATFORMS.has(requestedPlatform) ? requestedPlatform : '',
-    sort: normalizeExploreSort(type, get('sort') ?? defaultExploreSort(type)) ?? 'default',
+    sort: normalizeExploreSort(type, get('sort') ?? defaultExploreSort(type)) ?? defaultExploreSort(type),
   };
 }
 

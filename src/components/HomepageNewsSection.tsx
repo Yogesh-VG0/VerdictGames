@@ -31,6 +31,15 @@ export default function HomepageNewsSection() {
     staleTime: 5 * 60 * 1000,
   });
 
+  if (gxNews.isError && !gxNews.data?.length) {
+    return (
+      <section className="mx-auto max-w-[1400px] px-4 py-8" aria-label="Gaming News">
+        <SectionHeader title="Gaming News" icon={<Newspaper className="h-5 w-5" />}
+          href="/news" linkLabel="View all news" />
+        <p className="text-sm text-secondary">Gaming news is temporarily unavailable.</p>
+      </section>
+    );
+  }
   if (!gxNews.data || gxNews.data.length === 0) {
     return null;
   }

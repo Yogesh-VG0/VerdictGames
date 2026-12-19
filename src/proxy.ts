@@ -14,6 +14,7 @@ import { isMutation, isTrustedMutationOrigin, rateLimitBucket } from "@/lib/secu
 import { createHmac } from 'node:crypto';
 import { withdrawnCatalogueFallback } from '@/lib/catalogue-withdrawal-fallback';
 import { getServerSupabase } from '@/lib/supabase/server';
+import { previewEdgeGX } from '@/lib/services/preview-edge-gx';
 
 import { WINDOW_SECONDS, checkRateLimit, getConfigForPath } from '@/lib/security/burst';
 
@@ -93,6 +94,11 @@ export async function proxy(request: NextRequest) {
         },
       }
     );
+  }
+
+  if (pathname.startsWith("/api/gx/")) {
+    const offloaded = await previewEdgeGX(request, process.env);
+    if (offloaded) return offloaded;
   }
 
   // Add rate limit headers to successful responses

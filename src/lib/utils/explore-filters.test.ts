@@ -10,6 +10,11 @@ const cases: RawgListType[] = ['best-of-year', 'popular-in-year', 'all-time', 'r
 const read = (params: Record<string, string>, year = 2026) => parseExploreFilters(key => params[key] ?? null, year);
 
 describe('Explore public filters', () => {
+  it('defaults Best by Year to review volume and keeps explicit community ranking', () => {
+    expect(read({type:'popular-in-year'})).toMatchObject({year:2025,sort:'popular'});
+    expect(read({type:'popular-in-year',sort:'default'}).sort).toBe('default');
+    expect(read({type:'popular-in-year',sort:'invalid'}).sort).toBe('popular');
+  });
   it('bounds page density and separates server and client result keys', () => {
     expect(read({pageSize:'40'}).pageSize).toBe(40);
     for (const value of ['0','1000','-1','40.9','40e0']) expect(read({pageSize:value}).pageSize).toBe(20);
