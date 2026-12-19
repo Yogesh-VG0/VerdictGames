@@ -38,13 +38,13 @@ export default function HomepageMostAnticipatedSection({ games }: HomepageMostAn
                   className="flex flex-1 flex-col focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent">
                   <CatalogueCardArtwork image={game.image} imageKind={game.imageKind} layout="landscape" />
                   <div className="flex flex-1 flex-col gap-1 p-3">
-                    <h3 className="line-clamp-2 break-words text-sm font-bold leading-5 text-foreground" title={game.name}>{game.name}</h3>
+                    <h3 className="catalogue-card-title line-clamp-2 break-words text-sm font-bold leading-5 text-foreground" title={game.name}>{game.name}</h3>
                     <div className="flex items-baseline justify-between gap-2 text-xs leading-4">
                       <p className="min-w-0 truncate text-secondary">{game.genres.slice(0, 2).join(" · ")}</p>
                       <p className="shrink-0 font-medium text-foreground">{game.releaseWindow ?? formatReleaseTiming(timing)}</p>
                     </div>
                     {game.earlyAccess && <p className="text-[11px] leading-4 text-secondary">Early Access · full release pending</p>}
-                    <PlatformMarks platforms={game.platforms ?? []} className="text-secondary" />
+                    <PlatformMarks platforms={game.platforms ?? []} className="mt-auto text-secondary" />
                   </div>
                 </CatalogueCardDestination>
                 <RawgInterest added={game.added} toplay={game.toplay} className="border-t border-border px-2.5" />

@@ -835,7 +835,10 @@ input[type="range"]::-moz-range-thumb:hover {
     grid-template-columns: repeat(auto-fill, minmax(max(11.5rem, calc((100% - 4rem) / 5)), 1fr));
   }
 }
-.discovery-grid .discovery-title { min-block-size: 2lh; overflow-wrap: anywhere; }
+.catalogue-poster-frame { aspect-ratio: 3 / 4; }
+.catalogue-art-backdrop { opacity: 0.55; }
+.catalogue-art-backdrop img { filter: blur(16px) saturate(0.85); transform: scale(1.18); }
+.catalogue-card-title, .discovery-grid .discovery-title { min-block-size: 2lh; overflow-wrap: anywhere; }
 .discovery-sidebar { min-width: 0; }
 .discovery-sidebar .vg-select { width: 100%; min-width: 0; }
 @media (min-width: 64rem) {
