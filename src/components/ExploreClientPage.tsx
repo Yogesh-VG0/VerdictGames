@@ -37,6 +37,10 @@ function formatNumber(n: number): string {
 function GameCard({ game, rank, compact, priority = false, showRating = true }: { game: RawgListGameItem; rank?: number; compact: boolean; priority?: boolean; showRating?: boolean }) {
   const score = game.metricSource === 'catalogue' && game.verdictScore
     ? Math.round(game.verdictScore) : null;
+  const useAlternateCover = game.imageKind !== 'cover' && game.landscapeImageKind === 'cover' && Boolean(game.landscapeImage);
+  const image = useAlternateCover ? game.landscapeImage : game.image ?? game.landscapeImage;
+  const imageKind = useAlternateCover || !game.image ? game.landscapeImageKind : game.imageKind;
+  const fallback = useAlternateCover ? game.image : game.landscapeImage;
   return (
     <article className="signal-card relative flex flex-col overflow-hidden rounded-2xl border border-border bg-surface hover:border-border-hover">
     <CatalogueCardDestination
@@ -45,7 +49,8 @@ function GameCard({ game, rank, compact, priority = false, showRating = true }: 
       className={cn("group flex flex-1 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent", compact ? "items-center" : "flex-col")}
     >
       <div className={cn("relative", compact && "w-24 shrink-0 sm:w-20")}>
-        <CatalogueCardArtwork image={game.image ?? game.landscapeImage ?? null} imageKind={game.imageKind ?? game.landscapeImageKind}
+        <CatalogueCardArtwork image={image ?? fallback ?? null} imageKind={imageKind}
+          alternate={image && fallback && fallback !== image ? fallback : undefined}
           layout="portrait" priority={priority}
           sizes={compact ? "112px" : "(max-width: 639px) 48vw, (max-width: 1023px) 33vw, (max-width: 1535px) 20vw, 280px"} />
         {!compact && score !== null && <span className="absolute right-2 top-2 rounded-lg bg-black/85 px-2 py-1 text-sm font-bold tabular-nums text-white" title="Verdict Score">
