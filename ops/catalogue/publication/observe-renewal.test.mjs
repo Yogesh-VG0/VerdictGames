@@ -44,6 +44,7 @@ test('warns under a hold and after a missed window without authorizing a retry',
   assert.match(renewalWarning(accepted,env,101),/frozen source/);
   accepted.frozenLiveSource=true;
   assert.equal(renewalWarning(accepted,env,101),null);
+  assert.match(renewalWarning({...accepted,pairedRenewalRequired:true},env,101),/paired certificate renewal/);
   assert.match(renewalWarning(accepted,{...env,CATALOGUE_SCOPED_PUBLICATION_HOLD:'true'},101),/gated/);
   assert.match(renewalWarning(accepted,env,state.leadStarts),/window open/);
   assert.match(renewalWarning({outcome:'renewal-observation-unavailable'},env,101),/Reconcile/);

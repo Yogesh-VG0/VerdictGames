@@ -51,11 +51,20 @@ export function publicationAlarm({storage,publisher,alert,clock=Date.now},identi
     }
     let active;
     try{active=await publisher.readVerifiedActive()}catch(error){
+      // A recorded target is retried as readback only, even if the old
+      // publication window has closed by the time of alarm redelivery.
+      if(record.state==='confirming' && error?.code==='SHELL_READ_TEMPORARY')throw error;
       // Only an explicitly transient read before any staging. Re-read the
       // pointer and verify the journal on every attempt, including restarts.
       if(error?.code==='SHELL_READ_TEMPORARY' && clock()>=record.due)
         return retry({...record,attempts:record.attempts+1});
       return stop(record,'authority-unavailable');
+    }
+    if(record.state==='confirming'){
+      if(identity(active)!==record.target || await publisher.committed(record.pin,record.target)!==true)
+        return stop(record,'unconfirmed-pointer');
+      if(dueAt(active)<=clock())return stop(record,'recovery-too-late');
+      return schedule(active);
     }
     if(identity(active)!==record.pin){
       // Recovery from loss of process immediately after atomic publication.
@@ -74,18 +83,19 @@ export function publicationAlarm({storage,publisher,alert,clock=Date.now},identi
     if(record.attempts>=3)return stop(record,'attempts-exhausted');
     const attempt={...record,attempts:record.attempts+1};
     await storage.put(key,attempt);
-    try{
-      const receipt=await renew({publisher,clock,expectedPrevious:record.pin});
-      const live=await publisher.readVerifiedActive();
-      if(receipt.state!=='renewed'||receipt.target!==identity(live)||
-         await publisher.committed(record.pin,receipt.target)!==true)
-        return stop(attempt,'unconfirmed-pointer');
-      return await schedule(live);
-    }catch(error){
+    let receipt;
+    try{receipt=await renew({publisher,clock,expectedPrevious:record.pin})}
+    catch(error){
       // Only an explicitly classified pre-commit transient is retryable.
       if(error?.code!=='SHELL_STAGE_TEMPORARY')return stop(attempt,'publication-unconfirmed');
       return retry(attempt);
     }
+    if(receipt.state!=='renewed'||!/^[a-f0-9]{64}$/.test(receipt.target)||receipt.target===record.pin)
+      return stop(attempt,'unconfirmed-pointer');
+    // Storage or alarm registration failures propagate to the provider.
+    // Redelivery must confirm the journal instead of repeating promotion.
+    await storage.put(key,{...attempt,state:'confirming',target:receipt.target});
+    return tick();
   }
   function exclusive(fn){
     if(!running)running=fn().finally(()=>{running=undefined});
