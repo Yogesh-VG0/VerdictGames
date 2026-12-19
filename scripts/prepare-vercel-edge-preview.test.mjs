@@ -1,0 +1,40 @@
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import test from 'node:test';
+import { edgePreviewConfig } from './prepare-vercel-edge-preview.mjs';
+
+const base = JSON.parse(readFileSync(new URL('../vercel.json', import.meta.url), 'utf8'));
+
+test('only the two exact public feed paths are routed and only for reads', () => {
+  const { routes, ...defaultConfig } = edgePreviewConfig(base);
+  assert.deepEqual(defaultConfig, base);
+  assert.deepEqual(routes.map(route => route.src), ['^/api/gx/deals$', '^/api/gx/news/feed$']);
+  for (const route of routes) {
+    assert.deepEqual(route.methods, ['GET', 'HEAD']);
+    assert.equal(route.dest, 'https://www.verdict.games' + route.src.slice(1, -1));
+    assert.equal(new RegExp(route.src).test('/api/auth/me'), false);
+    assert.equal(new RegExp(route.src).test('/api/gx/deals/snapshot'), false);
+  }
+});
+
+test('the upstream request excludes credentials and responses cannot set cookies or cache', () => {
+  for (const route of edgePreviewConfig(base).routes) {
+    const deletes = type => route.transforms.filter(rule => rule.type === type && rule.op === 'delete')
+      .map(rule => rule.target.key);
+    assert.deepEqual(deletes('request.headers'), [
+      'authorization', 'proxy-authorization', 'cookie',
+      'x-vercel-protection-bypass', 'x-vercel-set-bypass-cookie',
+    ]);
+    assert.deepEqual(deletes('response.headers'), ['set-cookie']);
+    for (const key of ['cache-control', 'cdn-cache-control', 'vercel-cdn-cache-control']) {
+      assert(route.transforms.some(rule => rule.target.key === key && rule.args === 'private, no-store'));
+    }
+  }
+});
+
+test('refuses conflicting routing, automatic deployment or scheduled mutations', () => {
+  for (const change of [{ routes: [] }, { rewrites: [] }, { proxy: {} },
+    { git: { deploymentEnabled: true } }, { crons: [{ path: '/api/cron', schedule: '0 0 * * *' }] }]) {
+    assert.throws(() => edgePreviewConfig({ ...base, ...change }), /Review the default/);
+  }
+});
