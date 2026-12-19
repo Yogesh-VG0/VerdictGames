@@ -11,10 +11,10 @@ import { assertReplacement } from "./sealed-handoff.mjs";
 import { readServingCatalogueCompletion } from "./prepare-serving-catalogue.mjs";
 import { migrationDigest } from "./reconcile-current-data.mjs";
 import { createScopedRenewalCloudflare } from "./renew-scoped-publication.mjs";
-import { servingCutoverBinding, verifyServingSourceReconciliation } from "./serving-catalogue-cutover.mjs";
+import { servingProjectionBinding, servingCutoverBinding, verifyServingSourceReconciliation } from "./serving-catalogue-cutover.mjs";
 import { verifyFullCatalogueStageReceipt } from "./stage-full-catalogue.mjs";
 import { expiredSteamUploadPredecessor, verifySteamPublicationIncumbent } from "./steam-score-publication.mjs";
-import { inspectStagedGateway } from './cloudflare-routing.mjs';
+import { inspectExpiredGatewayPair, inspectStagedGateway } from './cloudflare-routing.mjs';
 import { acceptedBridgeRoutes, verifyServingBridgePin } from "./verified-bridge-predecessor.mjs";
 
 const sha256 = value => createHash("sha256").update(value).digest("hex");
@@ -28,9 +28,12 @@ async function main(env) {
   assert.ok(["verify-pin", "sign-and-queue"].includes(mode) && Buffer.byteLength(raw) <= 45_000 &&
     Buffer.byteLength(pairRaw) <= 45_000 && sha256(raw) === env.SERVING_INTAKE_SHA256);
   const { body, completion, successorModuleSha256, rollbackModuleSha256, expiredSteamPairSha256,
-    expiredCandidate, acceptedBridge } = JSON.parse(raw);
+    expiredCandidate, acceptedBridge, expiredPair } = JSON.parse(raw);
   const bridgePin = acceptedBridge !== undefined;
-  assert.ok(sha.test(successorModuleSha256) && sha.test(rollbackModuleSha256));
+  if (expiredPair !== undefined) {
+    assert.ok(expiredPair && bridgePin && !acceptedBridge?.forward && mode === "verify-pin" &&
+      successorModuleSha256 === undefined && rollbackModuleSha256 === undefined);
+  } else assert.ok(sha.test(successorModuleSha256) && sha.test(rollbackModuleSha256));
   if (bridgePin) {
     assert.ok(mode === "verify-pin" && acceptedBridge?.kind === "acknowledged-withdrawal-v1" &&
       expiredCandidate === undefined && expiredSteamPairSha256 === undefined,
@@ -47,7 +50,7 @@ async function main(env) {
   let sql;
   try {
     const final = mode === "sign-and-queue";
-    const binding = servingCutoverBinding(candidate, { requireStagedRollback: final });
+    const binding = expiredPair ? servingProjectionBinding(candidate) : servingCutoverBinding(candidate, { requireStagedRollback: final });
     assert.ok(binding && candidate.plan.manifest.servingSourceWithdrawal);
     const envelope = final ? { body, signature: publicationSignature(body, key) } : null;
     const opened = final ? openHostedPublication(envelope, key) : null;
@@ -81,18 +84,20 @@ async function main(env) {
           AND h.target=q.body->>'$.successor.workerVersion'
         WHERE q.slot=1 AND h.accepted_utc IS NOT NULL AND q.candidate_sha256=?`,16)
         .bind(acceptedBridge.candidateSha256).first();
-      const resolved=acceptedBridgeRoutes({mode,base:config,bridge:acceptedBridge,claim,
+      const resolved=acceptedBridgeRoutes({mode,expiredPair,base:config,bridge:acceptedBridge,claim,
         opened:openHostedPublication(claim,key),held:JSON.parse(env.CATALOGUE_PRIVATE_ROUTE),
         staged:JSON.parse(env.CATALOGUE_STAGED_ROUTES),routePin:env.CATALOGUE_WITHDRAWAL_ROUTING_SHA256});
       config=resolved.live;
       fallback=resolved.recovery;
-      await inspectStagedGateway(fallback,config,readToken);
+      if(!expiredPair) await inspectStagedGateway(fallback,config,readToken);
     }
+    if(expiredPair) assert.ok(fallback && !final && !servingRollback);
     const vercel = await readRoutingCredential(config, env);
     sql = await openPublicationSource(config, env);
     const [latest, , , , stage, queue] = await Promise.all([
       cloud.readLatestVersion(), verifySteamPublicationIncumbent(cloud, control, active),
-      verifyPublicationRouting(config, vercel, active), verifyPublicationSource(candidate, sql, control),
+      expiredPair ? inspectExpiredGatewayPair(config,fallback,active,expiredPair,readToken)
+        : verifyPublicationRouting(config, vercel, active), verifyPublicationSource(candidate, sql, control),
       verifyFullCatalogueStageReceipt(catalogue, candidate.plan.manifest, candidate.source),
       control.prepare(`SELECT q.signature,q.body,q.candidate_sha256,
           (EXISTS (SELECT 1 FROM hosted_publication_transition WHERE predecessor=q.body->>'$.active.workerVersion')
@@ -133,9 +138,16 @@ async function main(env) {
     if (bridgePin) {
       phase = "acknowledged withdrawal bridge and current deployment";
       assert.equal(checkpoint.checkpoint.hashes["sitemap.xml"], successor.sitemapSha256);
-      const proof = await verifyServingBridgePin({ mode, bridge: acceptedBridge, queue, key, config,
+      const proof = await verifyServingBridgePin({ mode, expiredPair, bridge: acceptedBridge, queue, key, config,
         serving: candidate, control, cloud });
       assert.equal(latest, proof.latestUpload);
+      if(expiredPair){
+        await inspectExpiredGatewayPair(config,fallback,active,expiredPair,readToken);
+        assert.ok(Date.now()<until);
+        console.log(JSON.stringify({outcome:"expired-baseline-only",intakeSha256:env.SERVING_INTAKE_SHA256,
+          generation:successor.generation,stage:binding.stage,plan:binding.plan,predecessor:proof.candidateSha256}));
+        return;
+      }
       if(fallback){
         await inspectStagedGateway(fallback,config,readToken);
         await verifyPublicationRouting(config,vercel,active);

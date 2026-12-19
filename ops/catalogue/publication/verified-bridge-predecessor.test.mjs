@@ -220,3 +220,28 @@ test('forward approval binds the gateway history and cannot reuse the initial pr
   assert.throws(()=>forwardActivationPlan(review,{...approval,until:2100}));
   await assert.rejects(verifyForwardActivation({...probe,review,approvalPin:hash('old')}),/activation pin/);
 });
+test('expired receipt is evidence only, restricted to a new static projection of the same seal',async t=>{
+  function renewed(){
+    const {pin,db}=fixture(t);
+    db.exec('PRAGMA query_only=ON');
+    pin.clock=()=>82000;
+    pin.expiredPair={admission:80000};
+    const {plan,successor}=pin.serving;
+    plan.manifest.expiresAt=successor.expiresAt=110000;
+    plan.manifest.artifacts.static=successor.assetSha256=hash(99999);
+    plan.manifest.frozenDocumentsSha256=hash(222);
+    plan.manifest.servingStaticCheckpointSha256=hash(333);
+    plan.generation=plan.manifestSha256=successor.generation=hash(plan.manifest);
+    return pin;
+  }
+  await verifyServingBridgePin(renewed());
+  for(const change of [p=>delete p.expiredPair,p=>p.mode='sign-and-queue',p=>p.clock=()=>79999,
+    p=>p.clock=()=>110000,p=>p.serving.denied.pop(),p=>p.serving.servingRollback={},
+    p=>p.serving.plan.manifest.sourceDigest=hash(33),p=>p.serving.plan.manifest.artifacts.sitemap=hash(31),
+    p=>p.serving.plan.manifest.servingPlanSha256=hash(19)]){
+    const p=renewed();
+    change(p);
+    p.serving.plan.generation=p.serving.plan.manifestSha256=p.serving.successor.generation=hash(p.serving.plan.manifest);
+    await assert.rejects(verifyServingBridgePin(p));
+  }
+});

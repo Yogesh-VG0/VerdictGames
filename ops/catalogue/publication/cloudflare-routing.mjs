@@ -124,7 +124,19 @@ export async function verifyHeldWithdrawalIngress(config,token,release,build,sen
   return {routingVersion,origin:'https://verdict.games',withdrawalHeld:true};
 }
 
-async function inspectBindings(config,token,release,send,publicTraffic,incumbentGateway,through=0){
+// Historical evidence only. Never return a routing credential, usable lease or
+// promotion receipt. Both deployments must match the reviewed expired clocks.
+export async function inspectExpiredGatewayPair(config,fallback,active,expired,token,send=fetch){
+  requireIsolatedGatewayVersions([config,fallback]);
+  requireMatch(config.cloudflareRouting.signedOrigin!==fallback.cloudflareRouting.signedOrigin &&
+    Number.isSafeInteger(expired?.pages) && expired.pages<=active.expiresAt &&
+    expired.admission===active.expiresAt && active.expiresAt<=Date.now() &&
+    valid(version,expired.version));
+  await inspectBindings(config,token,active,send,true,undefined,0,expired);
+  await inspectBindings(fallback,token,null,send,true,config.cloudflareRouting.workers.GATEWAY.version,0,expired);
+}
+
+async function inspectBindings(config,token,release,send,publicTraffic,incumbentGateway,through=0,expired){
   requireMatch(incumbentGateway===undefined||(!release&&valid(version,incumbentGateway)));
   const routingVersion=cloudflareRouteIdentity(config);
   requireMatch(valid(/^[A-Za-z0-9_-]{20,}$/,token)&&(!release||release.routingVersion===routingVersion));
@@ -157,7 +169,7 @@ async function inspectBindings(config,token,release,send,publicTraffic,incumbent
   // Hold services intentionally deny queries. Neither replacement may inherit
   // that topology or create a second budget for a different role or lane.
   let authority;
-  if(incumbentGateway){
+  if(incumbentGateway||expired){
     const root=account+'/scripts/verdictgames-shared-catalogue-admission';
     const latest=async()=>{
       const weights=(await read(root+'/deployments')).deployments?.[0]?.versions;
@@ -186,7 +198,8 @@ async function inspectBindings(config,token,release,send,publicTraffic,incumbent
       field('SHELL_METERED_PROBES')==='1'&&field('READ_ADMISSION_GENERATION')===primary&&
       valid(sha,primary)&&valid(sha,recovery)&&primary!==recovery&&
       [primary,recovery].includes(config.cloudflareRouting.signedOrigin)&&
-      Number(field('ADMISSION_PAIR_EXPIRES'))>Date.now()&&/^\d{13}$/.test(field('ADMISSION_PAIR_EXPIRES')));
+      (expired ? current===expired.version && Number(field('ADMISSION_PAIR_EXPIRES'))===expired.admission :
+        Number(field('ADMISSION_PAIR_EXPIRES'))>Date.now())&&/^\d{13}$/.test(field('ADMISSION_PAIR_EXPIRES')));
     authority={expires:Number(field('ADMISSION_PAIR_EXPIRES')),namespace:local.namespace_id,recheck:async()=>requireMatch(await latest()===current)};
   }
   async function check(role){
@@ -226,7 +239,8 @@ async function inspectBindings(config,token,release,send,publicTraffic,incumbent
         const first=time('SHELL_FIRST_ISSUED'),last=time('SHELL_LAST_EXPIRES');
         requireMatch(Number.isSafeInteger(through)&&through>=0&&first<=Date.now()&&
           last<=authority.expires&&last-first>=480000&&(last-first-300000)%180000===0);
-        authority.checkLease=()=>requireMatch(Date.now()>=first&&Math.max(Date.now(),through)<last);
+        authority.checkLease=()=>requireMatch(expired ? last===expired.pages && last<=Date.now() :
+          Date.now()>=first&&Math.max(Date.now(),through)<last);
         authority.checkLease();
         const assets=bindings.filter(b=>b.type==='assets');
         requireMatch(assets.length===1&&assets[0].name==='SHELL_BYTES'&&
@@ -290,6 +304,7 @@ async function inspectBindings(config,token,release,send,publicTraffic,incumbent
       b.environment==='production'&&!b.entrypoint)));
     return current;
   }
+  if(expired)requireMatch(!!authority);
   const checks=await Promise.all(boundRoles(config.cloudflareRouting).map(check));
   // Verify version-scoped and mutable settings together before every use.
   await Promise.all(checks.map(check=>check()));
