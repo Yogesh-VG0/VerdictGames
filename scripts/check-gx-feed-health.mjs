@@ -1,6 +1,7 @@
 import { pathToFileURL } from 'node:url';
 
 const hour = 60 * 60_000;
+const maxClockSkewMs = 2_000;
 const origin = 'https://www.verdict.games';
 const feeds = [
   { path: '/api/gx/news/feed', kind: 'news', sources: ['provider-refresh', 'data-cache-path'] },
@@ -24,7 +25,7 @@ export function checkGXFeedHealth({ fetcher = fetch, clock = Date.now } = {}) {
         item => item && (kind === 'news' ? Number.isSafeInteger(item.id) : typeof item.id === 'string') &&
           typeof item.title === 'string',
       );
-      const state = !validFeed ? 'invalid-feed' : !(age >= 0) ? 'unknown-freshness' :
+      const state = !validFeed ? 'invalid-feed' : !(age >= -maxClockSkewMs) ? 'unknown-freshness' :
         age >= hour || !sources.includes(source) ? 'degraded' : 'current';
       return { path, state, source, fetchedAt, items: validFeed ? body.data.length : null };
     } catch {
