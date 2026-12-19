@@ -46,6 +46,7 @@ export function overlayGateway(pin,{receipt,manifest}){
       if(path==='/' && response.status===200 && req.method==='GET'){
         const out=new Response(response.body,response);
         out.headers.set('X-Verdict-Runtime-Until',String(receipt.expires));
+        out.headers.set('X-Verdict-Application-Build',receipt.build);
         return out;
       }
       return response;

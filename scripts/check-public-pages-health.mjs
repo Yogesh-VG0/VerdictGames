@@ -8,7 +8,10 @@ const minimumCoverageMs = 90 * 60_000;
 const minimumCertificateCoverageMs = 150 * 60_000;
 const deadline = value => /^\d{13}$/.test(value ?? '') ? Number(value) : null;
 
-export async function inspectPublicPages({ send = fetch, clock = Date.now } = {}) {
+const buildDigest = /^[a-f0-9]{64}$/;
+
+export async function inspectPublicPages({ send = fetch, clock = Date.now, expectedBuild = '' } = {}) {
+  if (expectedBuild && !buildDigest.test(expectedBuild)) throw Error('Expected a SHA-256 application build digest');
   const results = await Promise.all(routes.map(async path => {
     try {
       const response = await send(canonical + path, {
@@ -20,14 +23,15 @@ export async function inspectPublicPages({ send = fetch, clock = Date.now } = {}
       const pages = deadline(response.headers.get('x-verdict-pages-until'));
       const catalogue = deadline(response.headers.get('x-verdict-catalogue-until'));
       const generation = response.headers.get('x-verdict-generation');
+      const build = response.headers.get('x-verdict-application-build');
       await response.body?.cancel();
-      return { path, status: response.status, pages, catalogue, generation };
+      return { path, status: response.status, pages, catalogue, generation, build };
     } catch {
       return { path, status: 'unreachable', pages: null, catalogue: null, generation: null };
     }
   }));
 
-  const expiry = results[0].pages;
+  const { pages: expiry, build } = results[0];
   const signed = results.filter(result => signedRoutes.has(result.path));
   const signedExpiry = signed.every(result => result.catalogue !== null)
     ? Math.min(...signed.map(result => result.catalogue)) : null;
@@ -41,10 +45,14 @@ export async function inspectPublicPages({ send = fetch, clock = Date.now } = {}
         result.generation !== signed[0].generation || result.catalogue !== signed[0].catalogue))
     failures.push('signed game and sitemap disagree on generation or certificate expiry');
 
+  if (expectedBuild && build !== expectedBuild) failures.push('homepage does not identify the expected application build');
+
   const summary = [
     '## Public page availability',
     '',
     `Observed ${iso(observedAt)}. Prepared pages valid through ${iso(expiry)}. Signed catalogue valid through ${iso(signedExpiry)}.`,
+    '',
+    `Live application build ${buildDigest.test(build ?? '') ? build : 'unavailable'}.`,
     '',
     '| Route | Status |',
     '| --- | --- |',
@@ -54,7 +62,7 @@ export async function inspectPublicPages({ send = fetch, clock = Date.now } = {}
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  const { summary, failures } = await inspectPublicPages();
+  const { summary, failures } = await inspectPublicPages({ expectedBuild: process.env.EXPECTED_APPLICATION_BUILD });
   console.log(summary);
   if (process.env.GITHUB_STEP_SUMMARY) appendFileSync(process.env.GITHUB_STEP_SUMMARY, summary + '\n');
   if (failures.length > 0) {
