@@ -446,7 +446,10 @@ export function publicationCanaries(config, routing, canaries, send = fetch, { m
           // The verified maintenance router redirects only the apex root.
           // It denies every withdrawal path directly until gateway promotion.
           // Keep the live redirect check and all independent denials mandatory.
-          if (routing.withdrawalHeld === true) {
+          if (routing.expiredClosed === true) {
+            if (response.status === 503 && noStore(response) && !response.headers.has('location') &&
+                !response.headers.has('set-cookie') && response.headers.get('cdn-cache-control')==='no-store') return null;
+          } else if (routing.withdrawalHeld === true) {
             if (response.status === 503 && noStore(response) &&
                 !response.headers.has('location') && !response.headers.has('set-cookie') &&
                 ['cdn-cache-control','cloudflare-cdn-cache-control'].every(key =>

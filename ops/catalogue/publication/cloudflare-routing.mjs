@@ -92,6 +92,22 @@ export async function inspectStagedGateway(config,incumbent,token,send=fetch,thr
   await inspectBindings(config,token,null,send,true,incumbent.cloudflareRouting.workers.GATEWAY.version,through);
 }
 
+// Expired applications must remain closed while both replacement lanes are
+// inspected. This proof is only for the predecessor of a sealed table swap.
+export async function verifyClosedPredecessor(config,token,release,send=fetch){
+  requireMatch(valid(sha,config.cloudflareRouting.freezeControls) &&
+    config[verifiedFrozenControls]===config.cloudflareRouting.freezeControls);
+  const routingVersion=await inspectBindings(config,token,release,send,true);
+  for(const host of ['verdict.games','www.verdict.games']){
+    const response=await send('https://'+host+'/',{method:'HEAD',redirect:'manual',cache:'no-store',signal:AbortSignal.timeout(6000)});
+    requireMatch(response.status===503 && !response.headers.has('location') &&
+      !response.headers.has('x-verdict-generation') && !response.headers.has('set-cookie') &&
+      response.headers.get('cdn-cache-control')==='no-store' &&
+      response.headers.get('cache-control')?.split(',').map(s=>s.trim()).includes('no-store'));
+  }
+  return {routingVersion,origin:'https://verdict.games',expiredClosed:true};
+}
+
 async function inspectPublicRoute(config,token,release,send=fetch){
   const routingVersion=await inspectBindings(config,token,release,send,true);
   const response=await send('https://verdict.games/',{method:'HEAD',redirect:'manual',cache:'no-store',signal:AbortSignal.timeout(6000)});

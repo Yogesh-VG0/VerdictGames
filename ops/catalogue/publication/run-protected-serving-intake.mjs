@@ -30,12 +30,21 @@ async function main(env) {
   const { body, completion, successorModuleSha256, rollbackModuleSha256, expiredSteamPairSha256,
     expiredCandidate, acceptedBridge, expiredPair } = JSON.parse(raw);
   const bridgePin = acceptedBridge !== undefined;
-  if (expiredPair !== undefined) {
+  const restore = mode === "sign-and-queue" && !!expiredPair;
+  if(restore){
+    const permit=JSON.parse(env.CATALOGUE_FROZEN_RESTORE_ONCE ?? "null");
+    assert.ok(bridgePin && !acceptedBridge?.forward && env.CATALOGUE_SCOPED_PUBLICATION_HOLD==="true" &&
+      env.CATALOGUE_PUBLISHER_ENABLED==="false" && env.GITHUB_RUN_ATTEMPT==="1" &&
+      permit?.head===env.GITHUB_SHA && permit.intake===sha256(raw) &&
+      Number.isSafeInteger(permit.from) && Number.isSafeInteger(permit.until) &&
+      permit.from<=Date.now() && Date.now()<permit.until && permit.until-permit.from<=3600000);
+  }
+  if (expiredPair !== undefined && !restore) {
     assert.ok(expiredPair && bridgePin && !acceptedBridge?.forward && mode === "verify-pin" &&
       successorModuleSha256 === undefined && rollbackModuleSha256 === undefined);
   } else assert.ok(sha.test(successorModuleSha256) && sha.test(rollbackModuleSha256));
   if (bridgePin) {
-    assert.ok(mode === "verify-pin" && acceptedBridge?.kind === "acknowledged-withdrawal-v1" &&
+    assert.ok((mode === "verify-pin" || restore) && acceptedBridge?.kind === "acknowledged-withdrawal-v1" &&
       expiredCandidate === undefined && expiredSteamPairSha256 === undefined,
     "Acknowledged bridge intake supports independent pin verification only");
   } else assert.equal(sha256(pairRaw), expiredSteamPairSha256);
@@ -50,7 +59,7 @@ async function main(env) {
   let sql;
   try {
     const final = mode === "sign-and-queue";
-    const binding = expiredPair ? servingProjectionBinding(candidate) : servingCutoverBinding(candidate, { requireStagedRollback: final });
+    const binding = expiredPair && !restore ? servingProjectionBinding(candidate) : servingCutoverBinding(candidate, { requireStagedRollback: final });
     assert.ok(binding && candidate.plan.manifest.servingSourceWithdrawal);
     const envelope = final ? { body, signature: publicationSignature(body, key) } : null;
     const opened = final ? openHostedPublication(envelope, key) : null;
@@ -91,7 +100,9 @@ async function main(env) {
       fallback=resolved.recovery;
       if(!expiredPair) await inspectStagedGateway(fallback,config,readToken);
     }
-    if(expiredPair) assert.ok(fallback && !final && !servingRollback);
+    if(expiredPair) assert.ok(fallback && (restore ? servingRollback?.previousBridge &&
+      candidate.recoveryPredecessor===acceptedBridge.candidateSha256 && until-from<=3600000 &&
+      from<=Date.now() && active.expiresAt<=from : !final && !servingRollback));
     const vercel = await readRoutingCredential(config, env);
     sql = await openPublicationSource(config, env);
     const [latest, , , , stage, queue] = await Promise.all([
@@ -141,13 +152,14 @@ async function main(env) {
       const proof = await verifyServingBridgePin({ mode, expiredPair, bridge: acceptedBridge, queue, key, config,
         serving: candidate, control, cloud });
       assert.equal(latest, proof.latestUpload);
-      if(expiredPair){
+      if(expiredPair && !restore){
         await inspectExpiredGatewayPair(config,fallback,active,expiredPair,readToken);
         assert.ok(Date.now()<until);
         console.log(JSON.stringify({outcome:"expired-baseline-only",intakeSha256:env.SERVING_INTAKE_SHA256,
           generation:successor.generation,stage:binding.stage,plan:binding.plan,predecessor:proof.candidateSha256}));
         return;
       }
+      if(!restore){
       if(fallback){
         await inspectStagedGateway(fallback,config,readToken);
         await verifyPublicationRouting(config,vercel,active);
@@ -155,6 +167,7 @@ async function main(env) {
       console.log(JSON.stringify({ outcome: "serving-bridge-pin-verified", intakeSha256: env.SERVING_INTAKE_SHA256,
         latest, stage: binding.stage, plan: binding.plan, predecessor: proof.candidateSha256 }));
       return;
+      }
     }
     if (!final) {
       await verifyStagedWorker(cloud, latestSteam, config);
@@ -168,6 +181,10 @@ async function main(env) {
       assert.equal(sha256(await readUploadedModule(config, release.workerVersion, readToken, fetch)), digest);
     }));
     assert.equal(await cloud.readLatestVersion(), successor.workerVersion);
+    if(restore){
+      await inspectExpiredGatewayPair(config,fallback,active,expiredPair,readToken);
+      assert.ok(Date.now()<JSON.parse(env.CATALOGUE_FROZEN_RESTORE_ONCE).until && Date.now()<until);
+    }
     await enqueueHostedPublication({ envelope, ...opened, control, cloud, config, expectedPrevious: queue.signature,
       hold: createPublicationWriteBudget(control, quota, { protectedWrites: 25_000 }) });
     console.log(JSON.stringify({ outcome: "serving-candidate-signed-and-queued", intakeSha256: env.SERVING_INTAKE_SHA256,
