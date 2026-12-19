@@ -353,7 +353,7 @@ export async function runHostedPublication({ candidate, id, envelope, control, c
   const target = successor.workerVersion;
   const reconciling = reconcileUntil !== undefined;
   const checkReconciliation = () => {
-    if (reconciling) assert.ok(recoverOnly && candidate.withdrawal && Number.isSafeInteger(reconcileUntil) &&
+    if (reconciling) assert.ok(recoverOnly && (candidate.withdrawal || serving && candidate.servingRollback?.previousBridge) && Number.isSafeInteger(reconcileUntil) &&
       reconcileUntil <= until && clock() < reconcileUntil, 'Invalid or expired reconciliation window');
   };
   checkReconciliation();
