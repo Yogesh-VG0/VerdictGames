@@ -43,6 +43,13 @@ export function checkHeldBody(env, body, now = Date.now()) {
   if (!p) return;
   check(typeof body === 'string' && createHash('sha256').update(body).digest('hex') === p.body);
   const c = JSON.parse(body);
+  if(c.servingRollback?.previousBridge){
+    check(p.mode==='apply' && !p.forward && c.from<=p.from && p.until<=c.until &&
+      sha(c.recoveryPredecessor) && c.active.expiresAt<=c.from && c.denied.length===7 &&
+      c.plan.manifest.servingSourceWithdrawal && c.plan.manifest.fullCatalogueStage &&
+      !c.withdrawal && !c.replacement && !c.scopedWithdrawalRecovery);
+    return;
+  }
   check(c.from <= p.from && p.until <= c.until && sha(c.retireExpiredServing) &&
     c.plan?.manifest?.withdrawalRoutingHandoff && c.plan.manifest.bridgeDocuments &&
     c.withdrawal?.targets?.length === 1 && c.scopedWithdrawalRecovery);

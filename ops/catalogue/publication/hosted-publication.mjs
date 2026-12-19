@@ -510,9 +510,10 @@ export async function runHostedPublication({ candidate, id, envelope, control, c
     assert.equal(await evidence.verifyProduction(successor), true, "New generation failed production acceptance");
   }
   const reviewedPresentation = reviewedPresentationReceipt(candidate);
-  const routePin = candidate.plan?.manifest?.withdrawalRoutingHandoff
+  const routed = candidate.plan?.manifest?.withdrawalRoutingHandoff || candidate.servingRollback?.previousBridge;
+  const routePin = routed
     ? await evidence.confirmedRoute(successor) : undefined;
-  if (candidate.plan?.manifest?.withdrawalRoutingHandoff)
+  if (routed)
     assert.match(routePin, /^cf_[a-f0-9]{64}$/);
   const receipt = { outcome: "accepted", generation: successor.generation, workerVersion: target,
     ...(routePin && {routingVersion:routePin}),

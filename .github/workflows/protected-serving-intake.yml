@@ -39,6 +39,9 @@ jobs:
       - run: npm ci --ignore-scripts --omit=dev
       - run: node ops/catalogue/publication/run-protected-serving-intake.mjs
         env:
+          CATALOGUE_FROZEN_RESTORE_ONCE: ${{ vars.CATALOGUE_FROZEN_RESTORE_ONCE }}
+          CATALOGUE_SCOPED_PUBLICATION_HOLD: ${{ vars.CATALOGUE_SCOPED_PUBLICATION_HOLD }}
+          CATALOGUE_PUBLISHER_ENABLED: ${{ vars.CATALOGUE_PUBLISHER_ENABLED }}
           SERVING_INTAKE_MODE: ${{ inputs.mode }}
           SERVING_INTAKE_SHA256: ${{ inputs.intake_sha256 }}
           SERVING_INTAKE: ${{ secrets.CATALOGUE_SERVING_PRIVATE_INTAKE }}
@@ -50,6 +53,6 @@ jobs:
           CATALOGUE_PUBLISHER_VERCEL_CLIENT_SECRET: ${{ secrets.CATALOGUE_PUBLISHER_VERCEL_CLIENT_SECRET }}
           CATALOGUE_PUBLISHER_SOURCE_URL: ${{ secrets.CATALOGUE_PUBLISHER_SOURCE_URL }}
           CATALOGUE_PUBLISHER_SOURCE_CA: ${{ secrets.CATALOGUE_PUBLISHER_SOURCE_CA }}
-          CATALOGUE_PRIVATE_ROUTE: ${{ inputs.mode == 'verify-pin' && secrets.CATALOGUE_PRIVATE_ROUTE || '' }}
-          CATALOGUE_STAGED_ROUTES: ${{ inputs.mode == 'verify-pin' && secrets.CATALOGUE_STAGED_ROUTES || '' }}
-          CATALOGUE_WITHDRAWAL_ROUTING_SHA256: ${{ inputs.mode == 'verify-pin' && vars.CATALOGUE_WITHDRAWAL_ROUTING_SHA256 || '' }}
+          CATALOGUE_PRIVATE_ROUTE: ${{ (inputs.mode == 'verify-pin' || vars.CATALOGUE_FROZEN_RESTORE_ONCE != '') && secrets.CATALOGUE_PRIVATE_ROUTE || '' }}
+          CATALOGUE_STAGED_ROUTES: ${{ (inputs.mode == 'verify-pin' || vars.CATALOGUE_FROZEN_RESTORE_ONCE != '') && secrets.CATALOGUE_STAGED_ROUTES || '' }}
+          CATALOGUE_WITHDRAWAL_ROUTING_SHA256: ${{ (inputs.mode == 'verify-pin' || vars.CATALOGUE_FROZEN_RESTORE_ONCE != '') && vars.CATALOGUE_WITHDRAWAL_ROUTING_SHA256 || '' }}

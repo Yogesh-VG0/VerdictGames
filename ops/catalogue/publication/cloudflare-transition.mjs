@@ -1,3 +1,4 @@
+import { servingCutoverBinding } from './serving-catalogue-cutover.mjs';
 import { isMissedWithdrawal } from "./missed-withdrawal.mjs";
 import assert from "node:assert/strict";
 import { verifiedFrozenControls, cloudflareRouteIdentity, requireIsolatedGatewayVersions } from "./cloudflare-routing.mjs";
@@ -12,9 +13,23 @@ const requireMatch = ok => assert.ok(ok, "Cloudflare withdrawal transition diffe
 // route (which includes signedOrigin) in the plan would make it self-referential.
 // This detached receipt is for owner review, never a claim or a deployment.
 export function buildCloudflareTransition({candidate, id}, configs) {
-  const { active, successor, scopedWithdrawalRecovery: recovery, plan, from, until } = candidate;
+  const {active,successor,plan,from,until}=candidate;
+  const restored=!!candidate.servingRollback?.previousBridge;
+  const recovery=restored?candidate.servingRollback.release:candidate.scopedWithdrawalRecovery;
   const manifest = plan?.manifest;
   const releases = {active, successor, recovery};
+  if(restored){
+    const controls=candidate.source?.controlsSha256;
+    requireMatch(sha(id) && migrationDigest(candidate)===id && !candidate.scopedWithdrawalRecovery &&
+      !!servingCutoverBinding(candidate) && sha(controls) && candidate.source.kind==='frozen-projection' &&
+      candidate.source.complete===true && candidate.source.projectionSha256===manifest.sourceDigest &&
+      configs.active.cloudflareRouting.freezeControls===controls &&
+      configs.successor.cloudflareRouting.freezeControls===controls &&
+      configs.recovery.cloudflareRouting.freezeControls===controls &&
+      successor.sourceControlsSha256===controls && active.expiresAt<=from && from<until &&
+      until<successor.expiresAt && successor.expiresAt===recovery.expiresAt &&
+      sha(candidate.recoveryPredecessor) && candidate.denied.length===7);
+  }else{
   requireMatch(sha(id) && migrationDigest(candidate) === id && candidate.kind === "generation" &&
     sha(candidate.retireExpiredServing) && !candidate.replacement && candidate.withdrawal?.targets?.length === 1 &&
     manifest?.incumbentWithdrawal?.baseGeneration === active.generation &&
@@ -37,6 +52,7 @@ export function buildCloudflareTransition({candidate, id}, configs) {
       successor.sourceControlsSha256===frozen && candidate.source.projectionSha256===successor.projectionSha256 &&
       manifest.sourceDigest===successor.projectionSha256 && !!manifest.bridgeDocuments);
   }
+  }
   const routes = {};
   requireMatch(sha(configs.active.applicationBuild));
   requireIsolatedGatewayVersions(phases.map(phase => configs[phase]));
@@ -57,7 +73,7 @@ export function buildCloudflareTransition({candidate, id}, configs) {
   requireMatch(routes.active.routingVersion === active.routingVersion &&
     ["generation", "workerVersion", "routingVersion"].every(field =>
       new Set(phases.map(phase => routes[phase][field])).size === phases.length));
-  return {kind:"cloudflare-withdrawal-transition-v1", candidateSha256:id, applicationBuild:configs.active.applicationBuild, from, until, routes};
+  return {kind:restored?"cloudflare-serving-recovery-v1":"cloudflare-withdrawal-transition-v1", candidateSha256:id, applicationBuild:configs.active.applicationBuild, from, until, routes};
 }
 
 // ownerSha256 must be an independent protected pin. The caller still verifies
@@ -74,9 +90,10 @@ export function verifyCloudflareTransition(opened, configs, ownerSha256, phase, 
 // Never accept account, origin, tokens or source overrides from those manifests.
 export function withdrawalRoute(config, opened, ownerSha256, release, now) {
   const {candidate}=opened;
-  const {active,successor,scopedWithdrawalRecovery:recovery}=candidate;
+  const {active,successor}=candidate;
+  const recovery=candidate.servingRollback?.previousBridge?candidate.servingRollback.release:candidate.scopedWithdrawalRecovery;
   const manifest=candidate.plan?.manifest;
-  if (!manifest?.withdrawalRoutingHandoff) return null;
+  if (!manifest?.withdrawalRoutingHandoff && !candidate.servingRollback?.previousBridge) return null;
   const detached=config.cloudflareWithdrawal;
   requireMatch(!!detached && !!release);
   const configs={
@@ -128,9 +145,11 @@ export function attachHeldRoutes(base,held,staged) {
     !Object.hasOwn(base,'cloudflareRouting') && !Object.hasOwn(base,'cloudflareWithdrawal'));
   const routes=[held.cloudflareRouting,staged.successor,staged.recovery];
   const isolated=Object.hasOwn(staged.successor?.workers??{},'PRIVATE_APPLICATION');
+  const restored=isolated && sha(routes[0].freezeControls);
+  if(restored)requireMatch(!staged.acceptedShells&&routes.every(route=>route.freezeControls===routes[0].freezeControls));
   for(const [index,route] of routes.entries()) {
-    requireMatch(keys(route,index>0&&isolated&&sha(route.freezeControls)?'freezeControls,pin,runtimePin,signedOrigin,workers,zoneId':'pin,runtimePin,signedOrigin,workers,zoneId') &&
-      keys(route.workers,index>0&&isolated?'EXPLORE,GATEWAY,ORIGIN,OWNER,PRIVATE_APPLICATION,SEARCH,SHELL':'EXPLORE,GATEWAY,ORIGIN,OWNER,SEARCH,SHELL') &&
+    requireMatch(keys(route,(restored||index>0)&&isolated&&sha(route.freezeControls)?'freezeControls,pin,runtimePin,signedOrigin,workers,zoneId':'pin,runtimePin,signedOrigin,workers,zoneId') &&
+      keys(route.workers,(restored||index>0)&&isolated?'EXPLORE,GATEWAY,ORIGIN,OWNER,PRIVATE_APPLICATION,SEARCH,SHELL':'EXPLORE,GATEWAY,ORIGIN,OWNER,SEARCH,SHELL') &&
       Object.values(route.workers).every(worker=>keys(worker,'etag,name,version')));
   }
   requireMatch(new Set(routes.map(r=>r.signedOrigin)).size===3);

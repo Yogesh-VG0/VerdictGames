@@ -2,7 +2,7 @@ import {recoveryDispatch,runForwardDispatch} from './forward-dispatch.mjs';
 import { heldDispatch, checkHeldBody } from './held-dispatch.mjs';
 import { buildGatewayApproval, switchWithdrawalGateway } from './cloudflare-gateway-switch.mjs';
 import { attachHeldRoutes, withdrawalRoute } from "./cloudflare-transition.mjs";
-import { cloudflareRouteIdentity, verifyHeldWithdrawalIngress, inspectStagedGateway } from "./cloudflare-routing.mjs";
+import { verifyClosedPredecessor, cloudflareRouteIdentity, verifyHeldWithdrawalIngress, inspectStagedGateway } from "./cloudflare-routing.mjs";
 import assert from "node:assert/strict";
 import { eligibleHandoff, replacementId } from './sealed-handoff.mjs';
 import { sealRecoverySlot, assertSealRecovery } from "./seal-recovery.mjs";
@@ -59,6 +59,8 @@ let phase = "hosted identity";
 function publicationRoute(config, opened, env, release, token, held=false) {
   const route=withdrawalRoute(config,opened,env.CATALOGUE_WITHDRAWAL_ROUTING_SHA256,release,Date.now());
   if (!route) return verifyPublicationRouting(config,token,release);
+  if(route.phase==='active' && opened.candidate.servingRollback?.previousBridge)
+    return verifyClosedPredecessor(route.config,token,route.pins);
   if (held && route.phase==='active')
     return verifyHeldWithdrawalIngress(route.config,token,route.pins,route.config.applicationBuild);
   return verifyPublicationRouting(route.config,token,route.pins);
@@ -880,7 +882,9 @@ async function run(env, allowPreparation = true, readBudget, admissionSample) {
   try {
     // After acceptance the protected config is rebound to the accepted
     // successor. Routine reads must not depend on an expired cutover window.
-    const transitionRouting = Boolean(candidate.plan?.manifest?.withdrawalRoutingHandoff);
+    const restored=!!candidate.servingRollback?.previousBridge;
+    if(restored && mode==='apply')assert.ok(heldDispatch(env) && env.CATALOGUE_GATEWAY_ONCE && !hostedSchedule);
+    const transitionRouting = Boolean(candidate.plan?.manifest?.withdrawalRoutingHandoff || restored);
     const rebound = transitionRouting && config.cloudflareRouting?.signedOrigin===successor.generation;
     if (rebound) {
       const accepted=await control.prepare(`SELECT 1 AS accepted FROM hosted_publication_transition
@@ -921,7 +925,8 @@ async function run(env, allowPreparation = true, readBudget, admissionSample) {
         await publicationRoute(config, opened, env, successor, vercelToken);
       }
       const incumbent=withdrawalRoute(config,opened,routePin,reconciling ? successor : candidate.active,Date.now());
-      const staged = reconciling ? [candidate.scopedWithdrawalRecovery] : [successor,candidate.scopedWithdrawalRecovery];
+      const standby = restored ? candidate.servingRollback.release : candidate.scopedWithdrawalRecovery;
+      const staged = reconciling ? [standby] : [successor,standby];
       for(const release of staged){
         const target=withdrawalRoute(config,opened,routePin,release,Date.now());
         await inspectStagedGateway(target.config,incumbent.config,readToken,fetch,until);

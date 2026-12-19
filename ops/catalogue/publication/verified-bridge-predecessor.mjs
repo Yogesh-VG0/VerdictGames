@@ -19,7 +19,7 @@ export function acceptedBridgeRoutes({mode,expiredPair,base,held,staged,routePin
   const {successor,scopedWithdrawalRecovery:recovery}=opened.candidate;
   const at=Date.parse(claim?.claim_utc), accepted=Date.parse(claim?.accepted_utc);
   const now=clock();
-  check(mode==='verify-pin' && bridge?.kind==='acknowledged-withdrawal-v1' && !bridge.forward &&
+  check((mode==='verify-pin'||(mode==='sign-and-queue'&&expiredPair)) && bridge?.kind==='acknowledged-withdrawal-v1' && !bridge.forward &&
     bridge.routePin===routePin && bridge.candidateSha256===opened.id && opened.id===claim?.candidate_sha256 &&
     at<=accepted && accepted<=now && accepted<successor.expiresAt && accepted<recovery.expiresAt &&
     (expiredPair ? now>=successor.expiresAt && now>=recovery.expiresAt &&
@@ -43,7 +43,8 @@ export function acceptedBridgeRoutes({mode,expiredPair,base,held,staged,routePin
 // Verification alone cannot displace the acknowledged bridge in the queue.
 export async function verifyServingBridgePin({mode, expiredPair, bridge, queue, key, config, serving,
   control, cloud, clock=Date.now}) {
-  check(mode==='verify-pin' && bridge?.kind==='acknowledged-withdrawal-v1' &&
+  const restore=mode==='sign-and-queue' && !!expiredPair;
+  check((mode==='verify-pin'||restore) && bridge?.kind==='acknowledged-withdrawal-v1' &&
     queue?.candidate_sha256===bridge.candidateSha256 && !!queue.accepted && !config.cloudflareWithdrawal);
   const {candidate}=openHostedPublication(queue,key);
   const nested=withdrawalDocumentPlan(candidate);
@@ -53,7 +54,12 @@ export async function verifyServingBridgePin({mode, expiredPair, bridge, queue, 
     const expected={...nested.manifest,expiresAt:m.expiresAt,
       servingStaticCheckpointSha256:m.servingStaticCheckpointSha256,
       frozenDocumentsSha256:m.frozenDocumentsSha256,artifacts:{...nested.manifest.artifacts,static:m.artifacts.static}};
-    check(!bridge.forward && !serving.servingRollback && active.expiresAt===expiredPair.admission &&
+    if(restore)check(serving.recoveryPredecessor===bridge.candidateSha256 &&
+      isDeepStrictEqual(serving.servingRollback?.previousBridge,candidate.plan.manifest) &&
+      isDeepStrictEqual(serving.canaries,candidate.canaries) &&
+      isDeepStrictEqual(serving.source,{...candidate.source,projectionSha256:nested.manifest.sourceDigest}) &&
+      uuid(successor.workerVersion) && uuid(serving.servingRollback.release.workerVersion));
+    check(!bridge.forward && (restore || !serving.servingRollback) && active.expiresAt===expiredPair.admission &&
       active.expiresAt<=clock() && Number.isSafeInteger(m.expiresAt) && m.expiresAt>clock() &&
       isDeepStrictEqual(m,expected) && migrationDigest(m)===plan.generation &&
       plan.manifestSha256===plan.generation && plan.expectedActive===active.generation &&
@@ -80,7 +86,7 @@ export async function verifyServingBridgePin({mode, expiredPair, bridge, queue, 
     cloudflareWithdrawal:{applicationBuild:bridge.applicationBuild,successor:forward?.successor??config.cloudflareRouting,
       recovery:bridge.recovery,...(bridge.acceptedShells?{acceptedShells:bridge.acceptedShells}:{})}};
   return inspectPredecessor({control,cloud,key,config,bridgeConfig,active,clock,forward,
-    routePin:bridge.routePin,candidateSha256:bridge.candidateSha256,deploymentId:bridge.deploymentId},!!expiredPair);
+    routePin:bridge.routePin,candidateSha256:bridge.candidateSha256,deploymentId:bridge.deploymentId},!!expiredPair,restore?successor.workerVersion:undefined);
 }
 
 // Read-only pre-upload qualification. The queue and prior deployment ID must
@@ -91,7 +97,7 @@ export function verifyBridgePredecessor(input){
 }
 
 async function inspectPredecessor({control, cloud, key, config, bridgeConfig,
-  routePin, candidateSha256, deploymentId, active, forward, clock=Date.now},historical) {
+  routePin, candidateSha256, deploymentId, active, forward, clock=Date.now},historical,uploaded) {
   const recovered=forward!==undefined;
   if(recovered)check(forward?.approvalPin && isDeepStrictEqual(forward.successor,bridgeConfig.cloudflareWithdrawal.successor));
   const snapshot = async () => {
@@ -157,7 +163,7 @@ async function inspectPredecessor({control, cloud, key, config, bridgeConfig,
     claim>=c.from && claim<c.until && accepted>=claim && accepted<=clock() && accepted<successor.expiresAt &&
     (historical ? !recovered && clock()>=successor.expiresAt && clock()>=recovery.expiresAt : clock()<successor.expiresAt) &&
     ['accepted','reconciled'].includes(receipt.outcome) && receipt.generation===successor.generation &&
-    receipt.workerVersion===successor.workerVersion && recovery?.workerVersion===latest &&
+    receipt.workerVersion===successor.workerVersion && (uploaded ? historical && latest===uploaded && recovery.workerVersion!==uploaded : recovery?.workerVersion===latest) &&
     deployed.version===successor.workerVersion && deployed.createdAt>=claim && deployed.createdAt<=accepted &&
     deployed.operation==='Promote the certified catalogue generation' &&
     previous?.version===old.workerVersion && previous.createdAt<claim && previous.id!==deployed.id);
