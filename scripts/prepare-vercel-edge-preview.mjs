@@ -3,6 +3,7 @@ import { pathToFileURL } from 'node:url';
 
 const publicFeeds = ['/api/gx/deals', '/api/gx/news/feed'];
 const discoveryReads = ['/api/search', '/api/rawg/lists'];
+const previewHost = { type: 'host', value: '^verdict-games-[a-z0-9]+-verdict-games-team\\.vercel\\.app$' };
 const discoveryExclusions = [
   'authorization', 'proxy-authorization', 'next-action',
   'x-http-method-override', 'x-verdict-publication-projection',
@@ -29,12 +30,13 @@ export function edgePreviewConfig(base, { discovery = false } = {}) {
   ];
   const feeds = publicFeeds.map(path => ({
     src: `^${path}$`, methods: ['GET', 'HEAD'], dest: `https://www.verdict.games${path}`, transforms,
+    has: [previewHost],
   }));
   // Match the public opt-in used by the client's discovery requests. Calls
   // carrying account authorization or internal routing headers stay local.
   const catalogue = discovery ? discoveryReads.map(path => ({
     src: `^${path}$`, methods: ['GET'], dest: `https://www.verdict.games${path}`, transforms,
-    has: [{ type: 'header', key: 'x-verdict-public', value: 'discovery' }],
+    has: [previewHost, { type: 'header', key: 'x-verdict-public', value: 'discovery' }],
     missing: discoveryExclusions.map(key => ({ type: 'header', key })),
   })) : [];
   return { ...base, routes: [...feeds, ...catalogue] };

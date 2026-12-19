@@ -64,6 +64,10 @@ test('owner traffic bypasses lookup and withdrawal, timeout or pin drift never u
   const ok=await send();
   assert.equal(ok.status,200);
   assert.match(ok.headers.get('cache-control'),/no-store/);
+  const withoutAccept=await service.fetch(new Request('https://www.verdict.games/api/search?q=nova'),env);
+  assert.equal(withoutAccept.status,200);
+  assert.deepEqual(await withoutAccept.json(),await ok.json());
+  assert.equal((await send({accept:'text/html'})).status,418);
   assert.equal((await send({cookie:'session=private'})).status,418);
   assert.equal((await send({},'q=nova&q=private')).status,418);
   assert.equal((await send({},'q=nova&minReviews=100')).status,418);
