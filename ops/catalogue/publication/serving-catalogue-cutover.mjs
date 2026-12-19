@@ -73,7 +73,7 @@ function withdrawalChain(proof) {
   return [prior,{...proof,gameIds:proof.gameIds.filter(id => !prior.gameIds.includes(id))}];
 }
 
-export function servingCutoverBinding(candidate, { requireStagedRollback = true } = {}) {
+export function servingProjectionBinding(candidate) {
   const { manifest } = candidate.plan ?? {};
   if (manifest?.fullCatalogueStage === undefined && manifest?.servingPlanSha256 === undefined &&
       manifest?.servingStaticCheckpointSha256 === undefined && manifest?.servingSourceWithdrawal === undefined &&
@@ -98,6 +98,13 @@ export function servingCutoverBinding(candidate, { requireStagedRollback = true 
         (i === 0 || proof.gameIds[i - 1] < id) && candidate.denied?.includes(id)),
     "Invalid signed serving source withdrawal proof");
   }
+  return { stage: manifest.fullCatalogueStage, plan: manifest.servingPlanSha256, generation: candidate.successor.generation };
+}
+
+export function servingCutoverBinding(candidate, { requireStagedRollback = true } = {}) {
+  const binding = servingProjectionBinding(candidate);
+  if (!binding) return null;
+  const { manifest } = candidate.plan;
   const { active, successor, servingRollback } = candidate;
   const { release, manifest: rollback } = servingRollback ?? {};
   assert.ok(release && rollback && digest.test(release.generation ?? "") &&
@@ -113,7 +120,7 @@ export function servingCutoverBinding(candidate, { requireStagedRollback = true 
     Number.isSafeInteger(release.expiresAt) && release.expiresAt === rollback.expiresAt && release.expiresAt > candidate.until &&
     rollback.tombstonesSha256 === manifest.tombstonesSha256,
   "Serving cutover requires a distinct signed rollback certificate and staged Worker");
-  return { stage: manifest.fullCatalogueStage, plan: manifest.servingPlanSha256, generation: successor.generation };
+  return binding;
 }
 
 const suspension = candidate => "serving-cutover:" + candidate.successor.generation;

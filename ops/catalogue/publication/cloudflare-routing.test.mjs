@@ -359,3 +359,36 @@ test('frozen service binding requires public canonical success and direct origin
   for(const header of ['location','set-cookie','x-verdict-generation','cdn-cache-control','cache-control'])
     assert.equal(await check(404,{[header]:'unexpected'}),false);
 });
+test('paired expiry inspection cannot issue live routing proof or accept clock drift',async()=>{
+  const {inspectExpiredGatewayPair}=await import('./cloudflare-routing.mjs');
+  async function check(patch={}){
+    const first=fixture(),next=fixture();
+    const expired={version:'11111111-1111-4111-8111-111111111111',pages:1700000000000,admission:1700000600000};
+    for(const [i,{config,state}] of [first,next].entries()){
+      config.cloudflareRouting.signedOrigin=state.signed=(i?'b':'d').repeat(64);
+      config.cloudflareRouting.runtimePin=state.runtime='e'.repeat(64);
+      state.authority={ADMISSION_PAIR_EXPIRES:String(expired.admission)};
+      state.change=(role,bindings)=>{
+        if(role!=='SHELL')return;
+        bindings.find(b=>b.name==='SHELL_FIRST_ISSUED').text=String(expired.pages-480000);
+        bindings.find(b=>b.name==='SHELL_LAST_EXPIRES').text=String(expired.pages);
+      };
+    }
+    for(const [role,w] of Object.entries(next.config.cloudflareRouting.workers)){
+      w.version=w.version.replace(/^0/,'1');
+      if(role!=='GATEWAY')w.name+='-next';
+    }
+    first.state.incumbent=next.state.incumbent=first.config.cloudflareRouting.workers.GATEWAY.version;
+    let sweeps=0;
+    const send=(input,init)=>{
+      const current=sweeps<2?first:next;
+      if(new URL(input).pathname.endsWith('/domains'))sweeps++;
+      return current.send(input,init);
+    };
+    const active={routingVersion:cloudflareRouteIdentity(first.config),generation:first.state.signed,expiresAt:expired.admission};
+    return inspectExpiredGatewayPair(first.config,next.config,active,{...expired,...patch},token,send);
+  }
+  assert.equal(await check(),undefined);
+  for(const patch of [{pages:1700000000001},{admission:1700000600001},{version:'21111111-1111-4111-8111-111111111111'}])
+    await assert.rejects(check(patch));
+});
