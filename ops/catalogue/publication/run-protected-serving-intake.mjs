@@ -14,7 +14,8 @@ import { createScopedRenewalCloudflare } from "./renew-scoped-publication.mjs";
 import { servingCutoverBinding, verifyServingSourceReconciliation } from "./serving-catalogue-cutover.mjs";
 import { verifyFullCatalogueStageReceipt } from "./stage-full-catalogue.mjs";
 import { expiredSteamUploadPredecessor, verifySteamPublicationIncumbent } from "./steam-score-publication.mjs";
-import { verifyServingBridgePin } from "./verified-bridge-predecessor.mjs";
+import { inspectStagedGateway } from './cloudflare-routing.mjs';
+import { acceptedBridgeRoutes, verifyServingBridgePin } from "./verified-bridge-predecessor.mjs";
 
 const sha256 = value => createHash("sha256").update(value).digest("hex");
 const sha = /^[a-f0-9]{64}$/;
@@ -37,7 +38,7 @@ async function main(env) {
   } else assert.equal(sha256(pairRaw), expiredSteamPairSha256);
   const candidate = JSON.parse(body);
   const { active, successor, from, until, servingRollback } = candidate;
-  const config = JSON.parse(env.CATALOGUE_PUBLISHER_CONFIG);
+  let config = JSON.parse(env.CATALOGUE_PUBLISHER_CONFIG);
   assert.ok(config.workerName === "verdictgames-offline-scoped-preview" && candidate.source.projectRef === config.sourceProjectRef &&
     Number.isSafeInteger(from) && Number.isSafeInteger(until) && until > Date.now() && until > from &&
     until - from <= 86_400_000 && until < successor.expiresAt);
@@ -72,6 +73,21 @@ async function main(env) {
     const cloud = createScopedRenewalCloudflare({ accountId, workerName, visibilityDatabaseId,
       workerReadToken: readToken, ledgerReadToken: readToken, readBudget: budget });
     phase = "protected route, source, Worker pin and queue verification";
+    let fallback;
+    if (bridgePin && !Object.hasOwn(config,'cloudflareRouting')) {
+      const claim = await control.prepare(`SELECT q.body,q.signature,q.candidate_sha256,h.claim_utc,h.accepted_utc,h.receipt
+        FROM hosted_publication_candidate q JOIN hosted_publication_transition h
+          ON h.predecessor=q.body->>'$.active.workerVersion' AND h.candidate_sha256=q.candidate_sha256
+          AND h.target=q.body->>'$.successor.workerVersion'
+        WHERE q.slot=1 AND h.accepted_utc IS NOT NULL AND q.candidate_sha256=?`,16)
+        .bind(acceptedBridge.candidateSha256).first();
+      const resolved=acceptedBridgeRoutes({mode,base:config,bridge:acceptedBridge,claim,
+        opened:openHostedPublication(claim,key),held:JSON.parse(env.CATALOGUE_PRIVATE_ROUTE),
+        staged:JSON.parse(env.CATALOGUE_STAGED_ROUTES),routePin:env.CATALOGUE_WITHDRAWAL_ROUTING_SHA256});
+      config=resolved.live;
+      fallback=resolved.recovery;
+      await inspectStagedGateway(fallback,config,readToken);
+    }
     const vercel = await readRoutingCredential(config, env);
     sql = await openPublicationSource(config, env);
     const [latest, , , , stage, queue] = await Promise.all([
@@ -120,6 +136,10 @@ async function main(env) {
       const proof = await verifyServingBridgePin({ mode, bridge: acceptedBridge, queue, key, config,
         serving: candidate, control, cloud });
       assert.equal(latest, proof.latestUpload);
+      if(fallback){
+        await inspectStagedGateway(fallback,config,readToken);
+        await verifyPublicationRouting(config,vercel,active);
+      }
       console.log(JSON.stringify({ outcome: "serving-bridge-pin-verified", intakeSha256: env.SERVING_INTAKE_SHA256,
         latest, stage: binding.stage, plan: binding.plan, predecessor: proof.candidateSha256 }));
       return;

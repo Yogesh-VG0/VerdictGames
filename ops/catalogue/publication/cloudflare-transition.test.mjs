@@ -177,3 +177,24 @@ test('read-only bridge requires both controls, a complete signed frozen source a
     assert.throws(()=>buildCloudflareTransition({candidate:altered,id:migrationDigest(altered)},configs));
   }
 });
+test('accepted route reconstruction is read-only and requires a live certificate and journal proof',async()=>{
+  const {acceptedBridgeRoutes}=await import('./verified-bridge-predecessor.mjs');
+  const {opened,configs,pin}=fixture();
+  const held={...configs.active,sourceProjectRef:'x'.repeat(20)};
+  const base={accountId:held.accountId,sourceProjectRef:held.sourceProjectRef,workerName:'verdictgames-offline-scoped-preview'};
+  const staged={successor:configs.successor.cloudflareRouting,recovery:configs.recovery.cloudflareRouting};
+  const bridge={kind:'acknowledged-withdrawal-v1',candidateSha256:opened.id,incumbent:held.cloudflareRouting,
+    recovery:staged.recovery,applicationBuild:held.applicationBuild,routePin:pin};
+  const {workerVersion,generation}=opened.candidate.successor;
+  const claim={candidate_sha256:opened.id,claim_utc:new Date(1200).toISOString(),accepted_utc:new Date(1500).toISOString(),
+    receipt:JSON.stringify({outcome:'reconciled',workerVersion,generation,routingVersion:cloudflareRouteIdentity(configs.successor)})};
+  const input={mode:'verify-pin',base,held,staged,bridge,routePin:pin,opened,claim,clock:()=>3000};
+  const routes=acceptedBridgeRoutes(input);
+  assert.deepEqual(routes.live.cloudflareRouting,staged.successor);
+  assert.deepEqual(routes.recovery.cloudflareRouting,staged.recovery);
+  assert.equal(routes.live.cloudflareWithdrawal,undefined);
+  for(const changes of [{mode:'sign-and-queue'},{routePin:hash(432)},{clock:()=>5000},{clock:()=>1300},
+    {claim:{...claim,accepted_utc:null}},{claim:{...claim,receipt:'{}'}},{claim:{...claim,claim_utc:new Date(2010).toISOString()}},
+    {bridge:{...bridge,applicationBuild:hash(1)}},{bridge:{...bridge,forward:{}}}])
+    assert.throws(()=>acceptedBridgeRoutes({...input,...changes}));
+});
