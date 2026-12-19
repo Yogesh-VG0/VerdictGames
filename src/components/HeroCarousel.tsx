@@ -19,6 +19,28 @@ const motionPreference = "(prefers-reduced-motion: reduce)";
 const desktopPlayback = "(min-width: 1024px) and (hover: hover) and (pointer: fine)";
 const buttonStyle = "inline-flex size-11 shrink-0 items-center justify-center rounded-full border border-border text-foreground hover:bg-surface-2 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent lg:border-white/30 lg:bg-black/35 lg:text-white lg:hover:bg-black/65 lg:focus-visible:outline-white";
 const artworkPositions = { left: 'object-[20%_center]', right: 'object-[80%_center]' };
+const emptyThumbnail = 'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7';
+
+function HeroThumbnail({ src }: { src: string }) {
+  const [failed, setFailed] = useState(false);
+  const className = "size-full object-cover object-[50%_35%]";
+  const small = heroThumbnailLoader({ src, width: 56 });
+  // The smaller IGDB variants can be requested from the initial HTML. Below
+  // the rail breakpoint the browser selects the transparent local pixel.
+  if (!failed && small.startsWith('https://images.igdb.com/') && small !== src) {
+    const large = heroThumbnailLoader({ src, width: 112 });
+    return (
+      <picture>
+        <source media="(min-width: 640px)" srcSet={`${small} 1x, ${large} 2x`} />
+        {/* eslint-disable-next-line @next/next/no-img-element */}
+        <img src={emptyThumbnail} alt="" fetchPriority="low" decoding="async"
+          className={className} onError={() => setFailed(true)} />
+      </picture>
+    );
+  }
+  return <SafeImage src={src} alt="" fill sizes="(min-width: 1024px) 38px, 56px"
+    loader={heroThumbnailLoader} unoptimized={failed || undefined} loading="lazy" fetchPriority="low" className={className} />;
+}
 
 function subscribeMotion(callback: () => void) {
   const media = window.matchMedia(motionPreference);
@@ -210,16 +232,16 @@ export default function HeroCarousel({ games, interval = 7000 }: { games: Spotli
       >
         <div className={cn("relative aspect-[2.35/1] overflow-hidden bg-[#15101d] sm:aspect-[2.7/1] lg:absolute lg:inset-0 lg:aspect-auto",
           !reducedMotion && games.length > 1 && "cursor-pointer")}>
-          <div key={game.id} className={cn('absolute inset-0', scrubbing
-            ? 'motion-safe:animate-[hero-scrub-in_180ms_ease-out]'
-            : !initialFrame && 'motion-safe:animate-[hero-art-in_260ms_ease-out]')}>
+          <div key={game.id} className="absolute inset-0">
             <HeroImage
               src={game.headerImage ?? ""}
               alt=""
               alternate={game.heroArtworkFallback}
               sizes="(min-width: 1400px) 1350px, (min-width: 640px) calc(100vw - 50px), calc(100vw - 26px)"
               eager={initialFrame}
-              className={game.heroArtworkMobileFocalPoint ? artworkPositions[game.heroArtworkMobileFocalPoint] : 'object-center'}
+              revealAfterDecode
+              className={cn(game.heroArtworkMobileFocalPoint ? artworkPositions[game.heroArtworkMobileFocalPoint] : 'object-center',
+                !initialFrame && 'motion-safe:transition-opacity motion-safe:duration-200')}
             />
           </div>
           <div aria-hidden="true" className="pointer-events-none absolute inset-0 hidden bg-[linear-gradient(90deg,rgba(17,14,22,0.98)_0%,rgba(17,14,22,0.90)_31%,rgba(17,14,22,0.36)_60%,transparent_83%),linear-gradient(0deg,rgba(17,14,22,0.98)_0%,rgba(17,14,22,0.22)_25%,transparent_52%)] lg:block" />
@@ -297,8 +319,7 @@ export default function HeroCarousel({ games, interval = 7000 }: { games: Spotli
               <span
                 className={cn("pointer-events-none absolute inset-0.5 hidden overflow-hidden rounded-sm sm:block",
                   position !== index && "opacity-70")}>
-                <SafeImage src={entry.coverImage || entry.headerImage || ''} alt="" fill sizes="(min-width: 1024px) 38px, 56px" loader={heroThumbnailLoader} loading="lazy" fetchPriority="low"
-                  className="object-cover object-[50%_35%]" fallback={<span className="text-sm font-semibold text-secondary">{position + 1}</span>} />
+                <HeroThumbnail src={entry.coverImage || entry.headerImage || ''} />
               </span>
             </button>
           ))}
