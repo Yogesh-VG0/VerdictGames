@@ -51,6 +51,11 @@ test('fully signed clients forward through the pinned origin without duplicate c
   const bad=overlayGateway(pin,overlay);
   assert.equal((await bad.fetch(request,{...env,APP_RUNTIME_BYTES:{fetch:()=>new Response('bad')}})).status,503);
   assert.equal(reads,1);
+  const home=await gateway.fetch(new Request('https://www.verdict.games/',{headers:{'cf-connecting-ip':'192.0.2.1'}}),
+    {...env,SHELL:{fetch:()=>new Response('home',{headers:{'x-verdict-binding-pin':'SHELL:'+pin,
+      'content-type':'text/html','x-verdict-application-build':sha('wrong')}})}});
+  assert.equal(home.status,200);
+  assert.equal(home.headers.get('x-verdict-application-build'),input.build);
   await assert.rejects(prepareRuntimeOverlay(input,new Map()),/No isolated/);
   await assert.rejects(prepareRuntimeOverlay(input,new Map([[path,Buffer.from('changed')]])),/changed/);
 });

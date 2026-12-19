@@ -4,6 +4,10 @@ on:
   schedule:
     - cron: '17,47 * * * *'
   workflow_dispatch:
+    inputs:
+      expected_build:
+        description: SHA-256 digest of the application build expected on production
+        type: string
 
 permissions:
   contents: read
@@ -21,4 +25,6 @@ jobs:
         with:
           node-version: 24
       - name: Verify public routes and prepared-page deadline
+        env:
+          EXPECTED_APPLICATION_BUILD: ${{ inputs.expected_build }}
         run: node scripts/check-public-pages-health.mjs
