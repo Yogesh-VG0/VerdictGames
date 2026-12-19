@@ -38,3 +38,18 @@ test('refuses conflicting routing, automatic deployment or scheduled mutations',
     assert.throws(() => edgePreviewConfig({ ...base, ...change }), /Review the default/);
   }
 });
+
+test('optional discovery routes require the explicit public marker and reject sensitive headers', () => {
+  const { routes } = edgePreviewConfig(base, { discovery: true });
+  const catalogue = routes.slice(2);
+  assert.deepEqual(catalogue.map(route => route.src), ['^/api/search$', '^/api/rawg/lists$']);
+  for (const route of catalogue) {
+    assert.deepEqual(route.methods, ['GET']);
+    assert.deepEqual(route.has, [{ type: 'header', key: 'x-verdict-public', value: 'discovery' }]);
+    assert.deepEqual(route.missing.map(item => item.key), [
+      'authorization', 'proxy-authorization', 'next-action',
+      'x-http-method-override', 'x-verdict-publication-projection',
+    ]);
+    assert.deepEqual(route.transforms, routes[0].transforms);
+  }
+});
