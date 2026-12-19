@@ -13,7 +13,10 @@ export function OrientedCardImage({ image, imageKind, layout, priority, alt = ''
   CatalogueCardArtworkProps & { alt?: string; sizes: string; className?: string; alternate?: string; fallbackClassName?: string }) {
   const portrait = layout === 'portrait';
   const kind = imageKind ?? artworkKind(image);
-  const contained = kind ? (kind === 'cover') !== portrait : false;
+  // A portrait tile reserves the same area for every game. Keep real covers
+  // when available and fill that area with a centered crop for wide-only art.
+  // Wide thumbnails still show a cover-only image intact.
+  const contained = !portrait && kind === 'cover';
   return (
     <>
       {contained && (
@@ -35,7 +38,7 @@ export function OrientedCardImage({ image, imageKind, layout, priority, alt = ''
   );
 }
 
-export default function CatalogueCardArtwork(props: CatalogueCardArtworkProps & { sizes?: string }) {
+export default function CatalogueCardArtwork(props: CatalogueCardArtworkProps & { sizes?: string; alternate?: string }) {
   const portrait = props.layout === 'portrait';
   return (
     <div className={cn('relative overflow-hidden border-b border-border bg-surface-2', portrait ? 'catalogue-poster-frame' : 'aspect-video')}>
