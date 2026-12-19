@@ -21,6 +21,7 @@ import { readCataloguePage } from '@/lib/services/explore-query';
 import { loadProviderRanking } from '@/lib/services/provider-explore';
 import { mapGameRowAt } from '@/lib/db/mappers';
 import { matchReviewedNintendoPreview, metroidRavenousRelease } from '@/lib/utils/reviewed-nintendo-release.mjs';
+import { previewEdgeGX } from '@/lib/services/preview-edge-gx';
 import type { GameRow } from '@/lib/supabase/types';
 import type { Game } from '@/lib/types';
 import type { RawgListResponse, RawgListType, RawgListGameItem, ExploreSort } from '@/lib/api';
@@ -107,6 +108,20 @@ export function sortExploreItems(items: RawgListGameItem[], sort: ExploreSort, t
 
 export type ExplorePhase = 'snapshot' | 'matches' | 'catalogue_query' | 'legacy_pool';
 export async function loadExplore(type: RawgListType, page = 1, pageSize = 20, year = new Date().getUTCFullYear() - 1, genre = 'action', sort: ExploreSort = 'default', platform = '', onTiming?: (phase: ExplorePhase, milliseconds: number) => void, options?: { snapshotOnly?: boolean; releaseMonth?: string; calendar?: boolean }): Promise<RawgListResponse> {
+  if (!options?.snapshotOnly && !options?.calendar &&
+      process.env.VERCEL_ENV === "preview" && process.env.VERDICT_PREVIEW_EDGE_GX === "1") {
+    const params = new URLSearchParams({ type, page: String(page), pageSize: String(pageSize),
+      year: String(year), genre, sort, platform });
+    const response = await previewEdgeGX(new Request(`https://preview.invalid/api/rawg/lists?${params}`), process.env);
+    if (response?.ok) {
+      const payload = await response.json();
+      const result = payload?.data;
+      if (payload?.success === true && result?.page === page && result.pageSize === pageSize &&
+          Array.isArray(result.items) && result.items.length <= pageSize &&
+          (result.source === 'rawg' || result.source === 'catalogue')) return result;
+    }
+    throw new Error('Preview catalogue feed is temporarily unavailable');
+  }
   // Measure outside cache callbacks so diagnostics never multiply cache keys.
   async function measure<T>(phase: ExplorePhase, operation: () => PromiseLike<T>): Promise<T> {
     const start = performance.now();

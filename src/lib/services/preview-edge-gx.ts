@@ -1,6 +1,6 @@
 const allowed = new Set([
   "/api/gx/news/feed", "/api/gx/news/popular", "/api/gx/deals",
-  "/api/gx/free-to-play", "/api/gx/calendar", "/api/calendar",
+  "/api/gx/free-to-play", "/api/gx/calendar", "/api/calendar", "/api/rawg/lists",
 ]);
 const snapshotHeaders = [
   "x-verdict-news-source", "x-verdict-news-fetched-at",
@@ -20,6 +20,12 @@ export async function previewEdgeGX(request: Request, env: NodeJS.ProcessEnv, se
     const limit = incoming.searchParams.get("limit");
     if (incoming.pathname === "/api/calendar" && limit && /^\d{1,3}$/.test(limit) &&
         Number(limit) >= 1 && Number(limit) <= 200) url.searchParams.set("limit", limit);
+  }
+  if (incoming.pathname === "/api/rawg/lists") {
+    for (const key of ["type", "page", "pageSize", "year", "genre", "sort", "platform"]) {
+      const value = incoming.searchParams.get(key);
+      if (value && value.length <= 48) url.searchParams.set(key, value);
+    }
   }
   const headers = { "content-type": "application/json", "cache-control": "private, no-store" };
   const unavailable = () => Response.json({ success: false, error: "Feed temporarily unavailable." }, { status: 503, headers });

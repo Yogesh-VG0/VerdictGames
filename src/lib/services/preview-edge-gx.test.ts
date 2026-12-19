@@ -38,4 +38,13 @@ describe("protected preview public GX reads", () => {
       expect((await previewEdgeGX(request("/api/gx/news/feed"), env, send))?.status).toBe(503);
     }
   });
+
+  it("keeps Explore's source selection and pagination on the canonical public route", async () => {
+    const send = vi.fn<typeof fetch>().mockResolvedValue(Response.json({ success: true, data: [] }));
+    const response = await previewEdgeGX(request("/api/rawg/lists?type=popular-in-year&sort=popular&year=2025&page=2&nonce=ignored"), env, send);
+    expect(response?.status).toBe(200);
+    expect(String(send.mock.calls[0][0])).toBe(
+      "https://www.verdict.games/api/rawg/lists?type=popular-in-year&page=2&year=2025&sort=popular",
+    );
+  });
 });
