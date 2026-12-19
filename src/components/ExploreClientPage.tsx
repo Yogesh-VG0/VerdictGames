@@ -35,11 +35,10 @@ function formatNumber(n: number): string {
 }
 
 function GameCard({ game, rank, compact, priority = false, showRating = true }: { game: RawgListGameItem; rank?: number; compact: boolean; priority?: boolean; showRating?: boolean }) {
-  const wide = game.imageKind === 'artwork' || (!game.image && game.landscapeImageKind === 'artwork');
   const score = game.metricSource === 'catalogue' && game.verdictScore
     ? Math.round(game.verdictScore) : null;
   return (
-    <article className={cn("signal-card relative flex flex-col overflow-hidden rounded-2xl border border-border bg-surface hover:border-border-hover", wide && !compact && "self-start")}>
+    <article className="signal-card relative flex flex-col overflow-hidden rounded-2xl border border-border bg-surface hover:border-border-hover">
     <CatalogueCardDestination
       href={showRating ? catalogueGameHref(game) : upcomingGameHref(game)}
       prefetch={false}
@@ -47,7 +46,7 @@ function GameCard({ game, rank, compact, priority = false, showRating = true }: 
     >
       <div className={cn("relative", compact && "w-24 shrink-0 sm:w-20")}>
         <CatalogueCardArtwork image={game.image ?? game.landscapeImage ?? null} imageKind={game.imageKind ?? game.landscapeImageKind}
-          layout={wide ? "landscape" : "portrait"} poster={!wide} priority={priority}
+          layout="portrait" priority={priority}
           sizes={compact ? "112px" : "(max-width: 639px) 48vw, (max-width: 1023px) 33vw, (max-width: 1535px) 20vw, 280px"} />
         {!compact && score !== null && <span className="absolute right-2 top-2 rounded-lg bg-black/85 px-2 py-1 text-sm font-bold tabular-nums text-white" title="Verdict Score">
           <span className="sr-only">Verdict Score </span>{score}<span className="sr-only"> out of 100</span>
@@ -215,7 +214,7 @@ export default function ExplorePage({ initialData, initialKey = '' }: { initialD
       </div>
       </DiscoverySidebar>
       <div className="min-w-0 space-y-5">
-      <div className="flex items-center justify-between gap-4">
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between sm:gap-4">
         <div className="min-w-0">
           <h2 className="text-lg font-bold text-foreground">{activeTab === 'popular-in-year' ? `Best of ${year}` : activeTab === 'all-time' && query.data ? (query.data.source === 'rawg' ? 'RAWG community ranking' : 'Verdict Top 250') : activeTabInfo?.label}</h2>
           <p className="max-w-3xl text-sm text-secondary leading-relaxed">{activeTab === 'popular-in-year'
@@ -224,7 +223,7 @@ export default function ExplorePage({ initialData, initialKey = '' }: { initialD
             : activeTab === 'all-time' && query.data?.source === 'catalogue' ? 'Global positions · At least 100 reviews' : activeTabInfo?.desc}</p>
         </div>
         {query.data && !isPending && (
-          <div className="flex shrink-0 flex-col items-end gap-1 sm:flex-row sm:items-center sm:gap-3"><span className="whitespace-nowrap text-xs text-secondary">
+          <div className="flex shrink-0 items-center justify-between gap-3"><span className="whitespace-nowrap text-xs text-secondary">
             {query.data.count.toLocaleString('en-US')} {query.data.count === 1 ? 'game' : 'games'}
           </span>
           <div role="group" aria-label="Results layout" className="flex rounded-xl border border-border">
@@ -243,7 +242,7 @@ export default function ExplorePage({ initialData, initialKey = '' }: { initialD
       {/* Feedback belongs beside the results being replaced, not in a distant toast. */}
       <div aria-busy={isPending || query.isLoading} className={cn("grid gap-3 sm:gap-4", compact ? "grid-cols-1" : "discovery-grid grid-cols-2")}>
         {isPending || query.isLoading ? (
-          <>{Array.from({ length: PAGE_SIZE }).map((_, i) => <CatalogueCardSkeleton key={i} poster={!compact} />)}</>
+          <>{Array.from({ length: PAGE_SIZE }).map((_, i) => <CatalogueCardSkeleton key={i} compact={compact} />)}</>
         ) : query.isError ? (
           <div className="col-span-full py-12 text-center space-y-3" role="alert">
             {sort === 'want-to-play' ? <><p>Want-to-play counts are temporarily unavailable.</p>

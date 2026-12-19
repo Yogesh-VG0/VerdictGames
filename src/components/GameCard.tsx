@@ -171,7 +171,7 @@ export default function GameCard({
             hasRealScore(game) ? scoreGlowBorder(game.score) : "hover:shadow-[0_0_20px_-8px_rgba(168,85,247,0.12)]"
           )}
         >
-          <div className="relative aspect-[3/4] overflow-hidden">
+          <div className="relative catalogue-poster-frame overflow-hidden">
             {game.coverImage ? (
               <BlurImage
                 key={game.coverImage}
@@ -248,7 +248,7 @@ export default function GameCard({
           hasRealScore(game) ? scoreGlowBorder(game.score) : "hover:shadow-[0_0_20px_-8px_rgba(168,85,247,0.1)]"
         )}
       >
-        <div className="relative aspect-[3/4] overflow-hidden">
+        <div className="relative catalogue-poster-frame overflow-hidden">
           {game.coverImage ? (
             <BlurImage
               key={game.coverImage}
@@ -305,7 +305,7 @@ export default function GameCard({
         </div>
 
         <div className="p-3 sm:p-3.5 space-y-1.5">
-          <h3 className="break-words text-sm font-semibold leading-5 text-foreground line-clamp-2 group-hover:text-accent transition-colors">
+          <h3 className="catalogue-card-title break-words text-sm font-semibold leading-5 text-foreground line-clamp-2 group-hover:text-accent transition-colors">
             {game.title}
           </h3>
 

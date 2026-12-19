@@ -19,7 +19,7 @@ import {
 } from "@/lib/services/homepage";
 import { HOME_DESCRIPTION, HOME_TITLE, serializeJsonLd, SITE_NAME, SITE_URL } from "@/lib/seo";
 
-const CARD_WIDTH = "shrink-0 w-44 sm:w-52 md:w-56 lg:w-60 h-full";
+const CARD_WIDTH = "shrink-0 w-44 sm:w-52 md:w-56 lg:w-60";
 export const revalidate = 300;
 // Catalogue data is cached independently in the service layer. Render the
 // shell at request time so a transient database outage cannot block a deploy.
@@ -111,7 +111,7 @@ export default async function HomePage() {
                 {hasTrendingGames && <HorizontalScroll>
                   {trendingGames.map((game) => (
                     <div key={game.id} className={CARD_WIDTH}>
-                      <GameCard game={toHomepageCard(game,true)} priority={false} />
+                      <GameCard game={toHomepageCard(game,true)} priority={false} className="h-full" />
                     </div>
                   ))}
                 </HorizontalScroll>}
@@ -152,7 +152,7 @@ export default async function HomePage() {
                 <HorizontalScroll>
                   {topRatedGames.map((game) => (
                     <div key={game.id} className={CARD_WIDTH}>
-                      <GameCard game={toHomepageCard(game)} priority={false} />
+                      <GameCard game={toHomepageCard(game)} priority={false} className="h-full" />
                     </div>
                   ))}
                 </HorizontalScroll>

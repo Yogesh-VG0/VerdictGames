@@ -13,7 +13,7 @@ import GameCard from "@/components/GameCard";
 import GXDealCard from "@/components/GXDealCard";
 import SectionHeader from "@/components/SectionHeader";
 import SortDropdown from "@/components/ui/SortDropdown";
-import { GameGridSkeleton } from "@/components/ui/Skeleton";
+import { DiscoveryResultsSkeleton } from "@/components/DiscoveryLoading";
 import { OrientedCardImage } from "@/components/CatalogueCardArtwork";
 import { PLATFORM_FILTER_OPTIONS, platformFilterIcon } from "@/components/ui/PlatformIcon";
 import { searchGames, getGXDeals, getGXFreeToPlay, getGXTopGames } from "@/lib/api";
@@ -863,7 +863,7 @@ function SearchClientPageContent({
               transition={{ duration: 0.2 }}
               className="space-y-4"
             >
-              <GameGridSkeleton columns={5} rows={2} />
+              <DiscoveryResultsSkeleton compact={compact} />
             </motion.div>
           ) : games.length > 0 ? (
             <motion.div
