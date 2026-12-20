@@ -494,6 +494,7 @@ jobs:
       needs.resolve.outputs.job == 'refresh-upcoming-snapshot' && needs.resolve.outputs.slot != '' &&
       needs.run.outputs.claimed_slot == 'true' && needs.run.outputs.persisted_job_step == 'success'
     uses: ./.github/workflows/prepare-protected-pair.yml
+    secrets: inherit
     with:
       feed_slot: ${{ needs.resolve.outputs.slot }}
 
