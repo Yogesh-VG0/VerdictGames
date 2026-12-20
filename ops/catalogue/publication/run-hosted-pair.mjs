@@ -19,6 +19,8 @@ import {regenerateHostedPair} from './hosted-pair-regeneration.mjs';
 import {sealPair,openPair} from './paired-artifact.mjs';
 import {readApplicationModules} from './read-application-modules.mjs';
 import {detachedRender,readPageInputs} from './hosted-page-inputs.mjs';
+import {buildPageLanes,coverageWindows} from './build-page-lanes.mjs';
+import {privateParts} from './private-parts.mjs';
 import {pairedRuntimeReceipts} from './paired-runtime-receipts.mjs';
 import {prepareQueryLanes,compileQueryLane} from './prepare-query-lanes.mjs';
 import {pathToFileURL} from 'node:url';
@@ -57,7 +59,7 @@ async function prepare(env){
   const [a,b]=await Promise.all(['successor','recovery'].map(shell));
   const pages=Number(a.SHELL_LAST_EXPIRES);
   check(a.APP_BUILD===b.APP_BUILD&&a.SHELL_LAST_EXPIRES===b.SHELL_LAST_EXPIRES&&pages>Date.now()+hour+300000);
-  if(env.GITHUB_EVENT_NAME==='schedule'&&pages>Date.now()+5*hour)return {outcome:'not-due',pages};
+  if(env.GITHUB_EVENT_NAME==='schedule'&&pages>Date.now()+6*hour)return {outcome:'not-due',pages};
   phase='read lease';
   const accounting=createPublicationD1({accountId,databaseId:visibilityDatabaseId,readToken,
     writeToken:env.CATALOGUE_PUBLISHER_D1_WRITE_TOKEN.trim()});
@@ -139,10 +141,17 @@ async function prepare(env){
     phase='page source receipts';
     const feeds=await readPageInputs({project:config.sourceProjectRef,publishableKey:env.CATALOGUE_FEED_PUBLISHABLE_KEY,stage:value=>{phase=value},catalogue,esbuildModule:env.ESBUILD_MODULE});
     phase='isolated page rendering';
-    const issued=Math.ceil((Date.now()+60000)/180000)*180000;
-    const windows=[issued,issued+180000].map(issued=>({issued,expires:issued+300000}));
-    const rendered=detachedRender({modules:application,buildId:a.APP_BUILD,draft:projection,
-      release:draft.draft.release,candidate:draft.draft.candidate,ref:config.sourceProjectRef,windows,...feeds});
+    const full=env.GITHUB_EVENT_NAME==='schedule'||env.PREPARE_COMPLETE==='true';
+    const current=Date.now();
+    const first=Math.ceil((current+60000)/180000)*180000;
+    const windows=full?coverageWindows({now:current,pages,expiresAt,upcoming:feeds.saved.fetched_at,
+      calendar:feeds.gxSnapshot.fetched_at}):[first,first+180000].map(issued=>({issued,expires:issued+300000}));
+    const issued=windows[0].issued,batches=[];
+    for(let i=0;i<windows.length;i+=12){
+      batches.push(detachedRender({modules:application,buildId:a.APP_BUILD,draft:projection,
+        release:draft.draft.release,candidate:draft.draft.candidate,ref:config.sourceProjectRef,
+        windows:windows.slice(i,i+12),...feeds}));
+    }
     phase='paired query module checks';
     const {build}=await import(pathToFileURL(env.ESBUILD_MODULE).href);
     const sources=runtime.map(({manifest})=>({generation:manifest.generation,build:a.APP_BUILD,
@@ -154,16 +163,31 @@ async function prepare(env){
         check(digest(projection)===prior.source.projectionSha256);
         return sources;
       }});
+    phase='paired shell packaging';
+    const packs=await buildPageLanes({rendered:batches,release:draft.draft.release,lanes,runtime,ranks:feeds.ranks,build});
+    const store=privateParts(env.RUNNER_TEMP,env.CATALOGUE_PAIR_STORAGE_KEY,draft.draft.release.generation);
+    const rendered={pin:digest(batches.map(b=>b.pin)),windows:windows.length,
+      applicationPages:batches[0].applicationPages,cataloguePages:batches[0].cataloguePages,
+      issued,expires:windows.at(-1).expires,full,assets:store.assets(packs)};
     const services=[];
+    phase='private service packaging';
     for(const [index,lane] of lanes.entries()){
       const parts=await compileQueryLane(lane,build,runtime[index].pin);
-      services.push({lease:lane.plan.pin,roles:Object.fromEntries(Object.entries(parts).map(
+      const shell=packs[index];
+      const release={...draft.draft.release,generation:lane.plan.source.generation};
+      const {account,origin}=applicationServices({application,buildId:a.APP_BUILD,release,pin:runtime[index].pin,
+        project:config.sourceProjectRef,publishableKey:env.CATALOGUE_FEED_PUBLISHABLE_KEY,esbuildModule:env.ESBUILD_MODULE});
+      const bundleParts={account:store.worker(index+'-account',account),origin:store.worker(index+'-origin',origin),
+        shell:store.worker(index+'-shell',shell)};
+      for(const [name,part] of Object.entries(parts))bundleParts[name]=store.worker(index+'-'+name.toLowerCase(),part);
+      services.push({lease:lane.plan.pin,bundleParts,roles:Object.fromEntries(Object.entries(parts).map(
         ([role,part])=>[role,{pin:part.bundleHash,compressedBytes:part.compressedBytes}]))});
     }
-    const result={...draft,modules,probes,rendered,runtime,services,gxPin:feeds.gxPin,upcomingPin:digest(feeds.saved)};
+    const result={...draft,modules,probes,rendered,runtime,services,parts:store.receipts(),gxPin:feeds.gxPin,upcomingPin:digest(feeds.saved)};
     phase='final source and route readback';
     await routes();
     assert.deepEqual(await fence(),binding);
+    check(!full||pages>Date.now()+65*60000&&rendered.expires>pages+hour);
     const sealed=sealPair(result,env.CATALOGUE_PAIR_STORAGE_KEY),resultPin=digest(result);
     openPair(sealed,env.CATALOGUE_PAIR_STORAGE_KEY,resultPin);
     writeFileSync(join(env.RUNNER_TEMP,'paired-draft.bin'),sealed,{flag:'wx',mode:0o600});
@@ -174,7 +198,7 @@ async function prepare(env){
       panels:result.draft.release.gameApi.length,
       applicationBuild:a.APP_BUILD,applicationModules:application.length,
       rendered:{pin:rendered.pin,application:rendered.applicationPages,catalogue:rendered.cataloguePages,
-        windows:rendered.windows,upcoming:feeds.saved.fetched_at,calendar:feeds.gxSnapshot.fetched_at},
+        windows:rendered.windows,full,expires:rendered.expires,partCount:result.parts.length,upcoming:feeds.saved.fetched_at,calendar:feeds.gxSnapshot.fetched_at},
       servicePins:services.map(s=>s.lease),queryBoundaryPins:probes.map(p=>digest(p)),modulePins:Object.fromEntries(Object.entries(modules).map(([name,module])=>[name,module.contentSha256])),
       reads:budget.usage()};
   }finally{
