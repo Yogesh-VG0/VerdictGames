@@ -5,6 +5,11 @@ import { isReviewedIgdbMismatch, reviewedIgdbMetadata } from './reviewed-igdb-id
 // Reviewed against the publisher and exact Steam edition. Apply only to the
 // recorded legacy values so later editorial or source corrections take precedence.
 const legacyDescriptions = {
+  '267525e0-fe5c-44bf-91c4-c43e4f65ac51': {
+    slug: 'palworld', steam: 1623730, startsWith: 'Palworld is an upcoming action-adventure, survival, and monster-taming game',
+    description: 'In Palworld, you explore an open world and catch creatures called Pals. They can fight alongside you, tend crops and help build your base. You can play alone or with friends.',
+    source: 'https://store.steampowered.com/app/1623730/Palworld/',
+  },
   '1c43ab96-9e09-494d-86d8-50376b90d906': {
     slug: 'valheim', steam: 892970, startsWith: 'Valheim is an upcoming survival and sandbox video game',
     description: 'Valheim is a survival and exploration game from Iron Gate Studio. Explore a procedurally generated Norse world, build settlements, and take on its bosses solo or with friends.',
