@@ -1,3 +1,4 @@
+import {applicationServices} from './application-services.mjs';
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
 import {readFileSync,appendFileSync,writeFileSync} from 'node:fs';
