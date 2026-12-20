@@ -28,7 +28,8 @@ export function privateRequest(env,now=Date.now()){
   const {from,until,head,run,review,receipt,plan}=request;
   check(Number.isSafeInteger(from)&&Number.isSafeInteger(until)&&from<=now&&now<until&&
     until-from<=3600000&&head===env.GITHUB_SHA&&/^[0-9a-f]{40}$/.test(head)&&
-    Number.isSafeInteger(run)&&run>0&&receipt.rendered.full===true&&receipt.pages>until+300000&&
+    Number.isSafeInteger(run)&&run>0&&receipt.rendered.full===true&&
+    (receipt.closedPages===true?receipt.pages<=from&&receipt.rendered.expires>until+300000:receipt.pages>until+300000)&&
     receipt.rendered.expires>receipt.pages+3600000&&review.slots.length===2&&
     review.slots.every(slot=>/^[a-f0-9]{12}$/.test(slot))&&
     [plan,review.reviewPin,review.versionsPin,receipt.artifactSha256].every(x=>pin.test(x)));

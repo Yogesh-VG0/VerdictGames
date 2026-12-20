@@ -24,6 +24,8 @@ export function rolloutAuthority({env,mode,verified,prior,receipt,privatePlan,no
     verified.result.rendered.full===true&&receipt.rendered.full===true&&
     digest(prior)===candidate.recoveryPredecessor&&digest(verified.result)===receipt.resultPin&&
     /^[a-f0-9]{64}$/.test(privatePlan));
+  if(candidate.closedPages===true)check(raw&&receipt.closedPages===true&&
+    verified.result.rendered.expires>now+65*60000&&candidate.predecessorPages<=now);
   let until;
   if(raw){
     check(env.GITHUB_ACTOR_ID==='175027490'&&env.GITHUB_WORKFLOW==='Prepare protected paired renewal'&&

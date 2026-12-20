@@ -152,10 +152,44 @@ export async function inspectExpiredGatewayPair(config,fallback,active,expired,t
   await inspectBindings(fallback,token,null,send,true,config.cloudflareRouting.workers.GATEWAY.version,0,expired);
 }
 
+// Only a signed recovery of a closed page lease may use this proof.
+// It is never a serving result. In particular a provider 429 is not proof.
+export async function verifyPageGapIngress(config,token,active,pages,send=fetch){
+  requireMatch(Number.isSafeInteger(pages)&&pages>0&&pages<=Date.now()&&
+    active.expiresAt>Date.now()+300000&&active.generation===config.cloudflareRouting.signedOrigin);
+  const {routingVersion,canonical}=await inspectPublicRoute(config,token,active,send);
+  requireMatch(canonical.status===503&&!canonical.headers.has('set-cookie')&&
+    !canonical.headers.has('location')&&!canonical.headers.has('x-verdict-generation')&&
+    canonical.headers.get('cdn-cache-control')==='no-store'&&
+    canonical.headers.get('cache-control')?.split(',').map(s=>s.trim()).includes('no-store'));
+  return {routingVersion,origin:'https://verdict.games',pagesClosed:true};
+}
+
+async function inspectClosedPagePair(config,fallback,active,pair,through,token,send){
+  requireMatch(pair.live===true&&valid(version,pair.version)&&Number.isSafeInteger(through)&&
+    Date.now()<through&&through+300000<active.expiresAt&&pair.admission===active.expiresAt&&
+    Number.isSafeInteger(pair.pages)&&pair.pages>0&&pair.pages<=Date.now()&&
+    config.cloudflareRouting.signedOrigin!==fallback.cloudflareRouting.signedOrigin);
+  // through=0 selects the existing expired-shell inspection. The independent
+  // admission and signed catalogue must still cover the recovery window.
+  await inspectBindings(config,token,active,send,true,undefined,0,pair);
+  await inspectBindings(fallback,token,null,send,true,config.cloudflareRouting.workers.GATEWAY.version,0,pair);
+  await verifyPageGapIngress(config,token,active,pair.pages,send);
+  for(const path of ['/sitemap.xml','/game/valheim']){
+    const r=await send('https://www.verdict.games'+path,{method:'HEAD',redirect:'manual',cache:'no-store',
+      signal:AbortSignal.timeout(6000)});
+    requireMatch(r.status===200&&!r.headers.has('set-cookie')&&!r.headers.has('location')&&
+      r.headers.get('x-verdict-generation')===active.generation&&
+      r.headers.get('x-verdict-catalogue-until')===String(active.expiresAt));
+  }
+  requireMatch(Date.now()<through);
+}
+
 // Validate both existing slots and their exact admission lease while the
 // incumbent is still serving. A closed ingress is never a live proof.
 export async function inspectLiveGatewayPair(config,fallback,active,pair,through,token,send=fetch){
   requireIsolatedGatewayVersions([config,fallback]);
+  if(pair?.closedPages===true)return inspectClosedPagePair(config,fallback,active,pair,through,token,send);
   requireMatch(pair?.live===true && valid(version,pair.version) &&
     Number.isSafeInteger(through) && Date.now()<through && Number.isSafeInteger(pair.pages) &&
     through+300000<pair.pages && pair.pages<=active.expiresAt && pair.admission===active.expiresAt &&

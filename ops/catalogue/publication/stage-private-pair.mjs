@@ -105,7 +105,9 @@ export async function stagePrivatePair({archive,root,input,approval,observe,guar
   check(prior.size===12&&jobs.length===12&&new Set(jobs.map(j=>j.config.name)).size===12);
   const receipts=[];
   let validUntil=Math.min(...input.isolated.map(group=>group.validUntil));
-  const inWindow=()=>check(now<=clock()&&clock()<approval.until&&clock()<archive.pages-3600000);
+  const deadline=archive.receipt.closedPages===true?
+    Math.min(verified.result.draft.candidate.active.expiresAt,verified.result.rendered.expires):archive.pages;
+  const inWindow=()=>check(now<=clock()&&clock()<approval.until&&clock()<deadline-3600000);
   const fresh=()=>{inWindow();check(clock()<validUntil);};
   const refresh=async()=>{
     inWindow();

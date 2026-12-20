@@ -10,17 +10,17 @@ const hour=3600000;
 
 // Never substitute a later observation time for the provider timestamp.
 // Select only complete intervals and require useful overlap and extension.
-export function coverageWindows({now,pages,expiresAt,upcoming,calendar}){
+export function coverageWindows({now,pages,expiresAt,upcoming,calendar,closedPages=false}){
   const a=Date.parse(upcoming),b=Date.parse(calendar);
   assert.ok([now,pages,expiresAt,a,b].every(Number.isSafeInteger)&&
-    a<=now&&b<=now&&pages>now+65*60000&&expiresAt>pages);
+    a<=now&&b<=now&&(closedPages===true?pages>0&&pages<=now:pages>now+65*60000)&&expiresAt>pages);
   const month=new Date(b);
   const boundary=Date.UTC(month.getUTCFullYear(),month.getUTCMonth()+1,1);
   const end=Math.min(expiresAt,Math.min(a,b)+12*hour,boundary);
   const start=Math.ceil((now+60000)/period)*period;
   const windows=[];
   for(let issued=start;issued+lease<end;issued+=period)windows.push({issued,expires:issued+lease});
-  assert.ok(windows.length>1&&windows.length<=480&&windows.at(-1).expires>pages+hour,
+  assert.ok(windows.length>1&&windows.length<=480&&windows.at(-1).expires>(closedPages?now+2*hour:pages+hour),
     'No qualifying extension from current provider evidence');
   return windows;
 }

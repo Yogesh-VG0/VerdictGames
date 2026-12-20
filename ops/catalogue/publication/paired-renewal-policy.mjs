@@ -35,7 +35,7 @@ export function renewalPolicy(env,mode){
 export function checkFrozenRenewal({policy:p,verified,prior,now}){
   const {draft:{candidate:c},runtime,rendered}=verified.result;
   const {active,successor,servingRollback:r}=c;
-  check(verified.sample===false&&rendered.full===true&&rendered.issued<=now&&
+  check(!Object.hasOwn(c,'closedPages')&&verified.sample===false&&rendered.full===true&&rendered.issued<=now&&
     rendered.expires>c.predecessorPages+hour&&c.predecessorPages>now+65*60000&&
     c.predecessorPages<=now+8*hour&&rendered.expires<=successor.expiresAt&&
     successor.expiresAt<=now+24*hour&&c.recoveryPredecessor===digest(prior)&&
