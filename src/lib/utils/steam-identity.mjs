@@ -19,6 +19,11 @@ const sharedSteamListings = new Map([
   // Metro's Enhanced Edition has its own Steam library app (1449560).
   // The YoRHa offer on app 524220 does not have an edition-specific observation.
   ['metro-exodus-enhanced-edition', 412020], ['nierautomata-game-of-the-yorha-edition', 524220],
+  // Steam lists the 2018 PC port, the Nonary Games collection and the HD
+  // remaster respectively. These rows are distinct historical releases.
+  ['chrono-trigger-hd', 613830],
+  ['999-nine-hours-nine-persons-nine-doors', 477740],
+  ['shin-megami-tensei-iii-nocturne', 1413480],
   // Shadowkeep has a separate DLC store listing (1090200). App 1085660 measures the base game.
   ['destiny-2-shadowkeep', 1085660],
   // These Steam listings identify a different release from the named legacy row.
@@ -35,6 +40,7 @@ export function isLegacySharedSteamListing(slug, appId) {
 }
 
 const wrongSteamBlends = new Set([
+  'chrono-trigger-hd', '999-nine-hours-nine-persons-nine-doors', 'shin-megami-tensei-iii-nocturne',
   'control', 'destiny-2-shadowkeep', 'ghost-of-tsushima', 'halo-combat-evolved', 'marvels-spider-man',
 ]);
 

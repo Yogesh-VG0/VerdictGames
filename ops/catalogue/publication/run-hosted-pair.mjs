@@ -179,7 +179,7 @@ async function prepare(env){
     const current=Date.now();
     const first=Math.ceil((current+60000)/180000)*180000;
     const windows=full?coverageWindows({now:current,closedPages,pages,expiresAt,upcoming:feeds.saved.fetched_at,
-      calendar:feeds.gxSnapshot.fetched_at}):[first,first+180000].map(issued=>({issued,expires:issued+300000}));
+      calendar:feeds.gxSnapshot.fetched_at,next:feeds.gxSnapshot.next}):[first,first+180000].map(issued=>({issued,expires:issued+300000}));
     const issued=windows[0].issued,batches=[];
     for(let i=0;i<windows.length;i+=12){
       batches.push(detachedRender({modules:application,buildId:a.APP_BUILD,draft:projection,

@@ -36,8 +36,12 @@ export async function reviewCoverage(tx) {
         min(fetched_at) AS oldest, max(fetched_at) AS newest,
         bool_and(fetched_at IS NOT NULL AND steam_app_id IS NOT NULL) AS complete
       FROM public.steam_reviews GROUP BY game_id
-    ), inventory AS (
-      SELECT id,steam_app_id,concat(slug, ':', steam_app_id) <> ALL(${legacySharedSteamKeys}::text[]) AS eligible
+    ), excluded AS MATERIALIZED (
+      SELECT g.id FROM unnest(${legacySharedSteamKeys}::text[]) AS legacy(key)
+      JOIN public.games g ON g.slug=split_part(legacy.key, ':', 1)
+        AND g.steam_app_id=split_part(legacy.key, ':', 2)::integer
+    ), inventory AS MATERIALIZED (
+      SELECT id,steam_app_id,id NOT IN (SELECT id FROM excluded) AS eligible
       FROM public.games WHERE steam_app_id>0
     ), owners AS (
       SELECT *,count(*) FILTER (WHERE eligible) OVER (PARTITION BY steam_app_id) AS n

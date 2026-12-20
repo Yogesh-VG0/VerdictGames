@@ -29,6 +29,7 @@ export async function checkGameRouteHealth({ now = Date.now(), fetcher = fetch }
       if (response.status !== 200 || !response.headers.get('content-type')?.includes('text/html')) {
         await response.body?.cancel();
         results.push({ slug, status: response.status, passed: false });
+        if (response.status === 429) break;
         continue;
       }
       const html = await response.text();
@@ -76,11 +77,26 @@ function signedReviewState(html, detail) {
     Number(scoped[2].replaceAll(',', '')) === summary.total ? 'current' : 'mismatch';
 }
 
+export function observationBudget() {
+  let remaining = 64;
+  return request => {
+    if (new URL(request.url()).origin !== origin || !['GET', 'HEAD'].includes(request.method()) ||
+        ['image', 'media', 'font'].includes(request.resourceType())) return false;
+    if (!remaining) return false;
+    remaining--;
+    return true;
+  };
+}
+
 async function readBrowserObservation(slug, generation, observedAt, modulePath) {
   const { chromium } = await import(pathToFileURL(modulePath).href);
   const browser = await chromium.launch({ channel: 'chrome', headless: true });
   try {
-    const page = await browser.newPage();
+    const page = await browser.newPage({ serviceWorkers: 'block' });
+    // Only the hydrated player observation is checked here. Full artwork and
+    // font checks belong in the isolated visual suite.
+    const allow = observationBudget();
+    await page.route('**/*', route => allow(route.request()) ? route.continue() : route.abort());
     const response = await page.goto(`${origin}/game/${slug}`, { waitUntil: 'domcontentloaded', timeout: 12_000 });
     if (response?.status() !== 200 || (await response.headerValue('x-verdict-generation')) !== generation) return null;
     const result = await page.waitForFunction(reference => {
@@ -121,6 +137,9 @@ function selectActivityProbes(items, now) {
 export async function checkPublicCatalogueHealth({ now = Date.now(), fetcher = fetch, browserObservation, expectedGeneration } = {}) {
   const startedAt = performance.now();
   const pages = await checkGameRouteHealth({ now, fetcher });
+  if (pages.some(page => page.status === 429)) {
+    return { pages, signed: false, activitySamples: [], failure: 'rate-limited' };
+  }
   const sitemap = await fetcher(`${origin}/sitemap-catalogue.xml`, {
     method: 'HEAD', redirect: 'manual', signal: AbortSignal.timeout(8_000),
   });

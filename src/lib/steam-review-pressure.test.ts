@@ -42,6 +42,7 @@ function fixture(conflict:string) {
     const text=parts.join('?').trim();
     if (text.startsWith('SELECT g.id,') || text.startsWith('SELECT id, slug, steam_app_id')) return [game];
     if (text.startsWith('SELECT game_id,source_game_id')) return [{game_id:'owner',source_game_id:'777'}];
+    if (text.startsWith('SELECT steam_app_id, count')) return [{steam_app_id:777,n:conflict==='known-shared'?2:1}];
     if (text.startsWith('SELECT id,slug')) {
       expect(text).toContain('FOR SHARE');
       if(conflict==='remapped')return [];
@@ -70,6 +71,15 @@ describe.each([true,false])('Steam identity guard hosted=%s',hosted=>{
     expect(fetchReviews).toHaveBeenCalledOnce();
     expect(writes).toEqual([]);
   });
+  it('separates empty observations from stored excerpts',async()=>{
+    fetchReviews.mockResolvedValueOnce({reviews:[],query_summary:{total_reviews:0}});
+    const {sql,writes}=fixture('none');
+    const stats=await refreshReviewBatch(sql,{hosted,pauseMs:0});
+    expect(stats).toMatchObject({scanned:1,refreshed:0,writtenReviews:0,emptyResponses:1});
+    expect(stats).not.toHaveProperty('lastRefresh');
+    expect(writes).toHaveLength(1);
+    expect(writes[0]).toContain('steam_review_refresh_state');
+  });
   it('allows a single exact owner and matching claim',async()=>{
     const {sql,writes}=fixture('none');
     expect(await refreshReviewBatch(sql,{hosted,pauseMs:0})).toMatchObject({refreshed:1,writtenReviews:1});
@@ -89,4 +99,12 @@ describe.each([true,false])('Steam identity guard hosted=%s',hosted=>{
       expect(writes[0]).toContain('steam_review_refresh_state');
     } finally {warning.mockRestore();}
   });
+});
+
+it('does not spend the hosted probe on a known shared listing',async()=>{
+  fetchReviews.mockReset();
+  const {sql,writes}=fixture('known-shared');
+  expect(await refreshReviewBatch(sql,{hosted:true,pauseMs:0})).toMatchObject({scanned:0,refreshed:0});
+  expect(fetchReviews).not.toHaveBeenCalled();
+  expect(writes).toEqual([]);
 });

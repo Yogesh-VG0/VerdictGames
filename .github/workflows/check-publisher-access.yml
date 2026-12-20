@@ -1,0 +1,26 @@
+name: Check scoped publisher access
+on:
+  workflow_dispatch:
+    inputs:
+      slots:
+        required: true
+        type: string
+        description: Reviewed comma-separated private slot IDs
+permissions:
+  contents: read
+jobs:
+  readback:
+    if: github.repository == 'Yogesh-VG0/VerdictGames' && github.ref == 'refs/heads/main' && github.actor_id == '175027490' && github.run_attempt == '1'
+    environment: catalogue-publication
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Read deployment metadata with the scoped publisher credential
+        env:
+          SLOTS: ${{ inputs.slots }}
+          CONFIG: ${{ secrets.CATALOGUE_PUBLISHER_CONFIG }}
+          WORKER_TOKEN: ${{ secrets.CATALOGUE_PUBLISHER_WORKER_WRITE_TOKEN }}
+        run: node ops/catalogue/publication/check-publisher-access.mjs
