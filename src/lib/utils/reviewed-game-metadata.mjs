@@ -106,7 +106,10 @@ const missingOffers = new Map([
  * @returns {{developer?: string, description?: string, cover_image?: string, header_image?: string, is_free?: boolean, release_status?: string, monetization?: 'Paid'|'Free'|'Unknown', platforms?: string[], release_date?: string, steam_app_id?: null, steam_url?: string | null, reviewed_full_release_month?: string, reviewed_identity_release_date?: string, igdb_id?: null, igdb_url?: null, igdb_rating?: null, igdb_summary?: null, screenshots?: string[], critic_score?: number | null, critic_source_count?: number, confidence?: number, score?: number, verdict_score?: number}}
  */
 export function reviewedGameMetadata(row) {
+  const studio = reviewedStoreDevelopers.find(([id, slug, app, previous]) =>
+    row.id === id && row.slug === slug && row.steam_app_id === app && row.developer === previous);
   const patch = { ...reviewedFields(row), ...storeReleasePatch(row) };
+  if (studio) patch.developer = studio[4];
   const offer = missingOffers.get(row.id);
   if (offer && offer[0] === row.slug && offer[1] === row.steam_app_id &&
       row.monetization === 'Free' && row.is_free === false) patch.monetization = 'Unknown';
@@ -126,12 +129,14 @@ export const reviewedStoreDevelopers = [
   ["c0e2524e-712a-4455-bbfe-21fb58ef9423", "borderlands-3", 397540, "2K", "Gearbox Software"],
   ["cc6b1610-b935-4587-8d84-f3e26a58ab55", "rogue-trooper-redux", 529490, "Rebellion", "TickTock Games"],
   ["cd5349ce-cb87-48f7-95d3-9c394877735e", "arcas-path-vr", 842120, "Rebellion", "Dream Reality Interactive"],
+  ["24136d6b-a927-4e8e-8e83-4b0edcf3c217", "farming-simulator-19", 787860, "Focus Home Interactive", "GIANTS Software"],
+  ["2f50ce73-b911-4be8-89dd-024ea1fc22f0", "sparklite", 943140, "Playdigious", "Red Blue Games"],
+  ["4e19f8dc-d1ad-4e04-a6f5-d1b542315a22", "infernium", 789950, "Undercoders", "Carlos Coronado"],
+  ["6faaecd7-42ba-4cfb-a680-804a10e79d43", "evoland-2", 359310, "Plug In Digital", "Shiro Games"],
+  ["f8e1fc4f-29f3-45dd-8036-2947f4e11f54", "mother-russia-bleeds", 361300, "Devolver Digital", "Le Cartel Studio"],
 ];
 
 function reviewedFields(row) {
-  const studio = reviewedStoreDevelopers.find(([id, slug, app, previous]) =>
-    row.id === id && row.slug === slug && row.steam_app_id === app && row.developer === previous);
-  if (studio) return { developer: studio[4] };
   if (row.monetization === 'Free' && row.is_free === false && reviewedDelistedOffers.some(
     offer => offer.id === row.id && offer.slug === row.slug && offer.app === row.steam_app_id
   )) return { ...reviewedIgdbMetadata(row), monetization: 'Unknown' };

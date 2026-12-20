@@ -13,3 +13,11 @@ test('verified storefront studios require the exact edition and unchanged old na
   assert.equal(reviewedStoreDevelopers.find(r=>r[1]==='going-medieval')[4],'Foxy Voxel');
   assert.ok(!reviewedStoreDevelopers.some(r=>r[1]==='destiny-2-shadowkeep'));
 });
+
+test('storefront attribution keeps other reviewed fields and rejects unrelated editions',()=>{
+  const row={id:'f8e1fc4f-29f3-45dd-8036-2947f4e11f54',slug:'mother-russia-bleeds',
+    steam_app_id:361300,developer:'Devolver Digital'};
+  assert.deepEqual(reviewedGameMetadata(row),{developer:'Le Cartel Studio'});
+  assert.deepEqual(reviewedGameMetadata({...row,steam_app_id:361301}),{});
+  assert.equal(new Set(reviewedStoreDevelopers.map(([id])=>id)).size,reviewedStoreDevelopers.length);
+});
