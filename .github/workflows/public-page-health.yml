@@ -11,12 +11,13 @@ on:
 
 permissions:
   contents: read
+  actions: read
 
 jobs:
   verify:
     if: github.repository == 'Yogesh-VG0/VerdictGames' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
-    timeout-minutes: 2
+    timeout-minutes: 5
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -28,3 +29,8 @@ jobs:
         env:
           EXPECTED_APPLICATION_BUILD: ${{ inputs.expected_build }}
         run: node scripts/check-public-pages-health.mjs
+      - name: Correlate accepted rotations with independent public samples
+        if: github.event_name == 'schedule' && !cancelled()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/observe-renewal-history.mjs

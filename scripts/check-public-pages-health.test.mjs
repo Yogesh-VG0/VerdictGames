@@ -13,7 +13,8 @@ function sample(overrides = {}, expectedBuild) {
     send: async (input, options) => {
       const { pathname } = new URL(input);
       assert.equal(options.redirect, 'manual');
-      return new Response(null, { headers: {
+      return new Response(pathname === '/' ? ['one','two','three'].map(slug => '<a href="/game/'+slug+'">Game</a>').join('') : null, { headers: {
+        'content-type': 'text/html',
         'x-verdict-pages-until': valid,
         'x-verdict-catalogue-until': valid,
         'x-verdict-generation': generation,
@@ -75,4 +76,17 @@ test('a closed homepage still checks the signed catalogue and all page routes', 
   });
   assert.deepEqual(calls, ['/', '/search', '/explore', '/calendar', '/sitemap.xml', '/game/valheim']);
   assert.ok(result.failures.includes('/game/valheim'));
+});
+
+test('empty and repeated links cannot generate public acceptance evidence',async()=>{
+  for (const html of ['<main>Loading</main>', '<a href="/game/a">A</a>'.repeat(5),
+    '<script><a href="/game/a"><a href="/game/b"><a href="/game/c"></script>']) {
+    const result=await inspectPublicPages({clock:()=>now,send:async()=>new Response(html,{headers:{
+      'content-type':'text/html','x-verdict-pages-until':valid,'x-verdict-catalogue-until':valid,
+      'x-verdict-application-build':generation,'x-verdict-generation':generation}})});
+    assert.deepEqual(result.failures,['homepage lacks populated game links']);
+    assert.equal(result.receipt,null);
+  }
+  const good=await sample({'/':{'x-verdict-application-build':generation}});
+  assert.equal(good.receipt.games,3);
 });

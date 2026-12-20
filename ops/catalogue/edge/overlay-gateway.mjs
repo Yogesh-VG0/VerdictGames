@@ -22,6 +22,14 @@ export function overlayGateway(pin,{receipt,manifest}){
       !receipt.inventory.some(([path])=>path.startsWith('/_next/static/'))))
     throw Error('Invalid signed client inventory');
   const router=applicationRouter(pin,signedOnly?undefined:manifest);
+  // Only fingerprinted client bytes from the two authenticated inventories
+  // may be reused by the requesting browser. Keep shared caches disabled.
+  const clients=new Map();
+  for(const [path,size,sha] of [...receipt.inventory,...manifest.entries]){
+    if(/^\/(?:catalogue-runtime\/)?_next\/static\/(?:chunks\/[\w-]{8,}\.js|css\/[\w-]{8,}\.css|(?:media|_vinext_fonts\/[\w-]+)\/[\w.-]{8,}\.woff2)$/.test(path)&&
+       Number.isSafeInteger(size)&&size>0&&size<=1048576&&/^[a-f0-9]{64}$/.test(sha))
+      clients.set(path,{size,sha});
+  }
   let expected,inspected=false;
   return {async fetch(req,env,ctx){
     try{
@@ -43,6 +51,26 @@ export function overlayGateway(pin,{receipt,manifest}){
       if(!valid())return unavailable();
       const response=await router.fetch(req,Object.create(env,{APP_RUNTIME_PIN:{value:receipt.overlay}}),ctx);
       if(!valid()){await response.body?.cancel();return unavailable()}
+      const file=clients.get(path)??(path.startsWith('/catalogue-runtime/_next/static/')&&
+        clients.get(path.slice('/catalogue-runtime'.length)));
+      if(file&&req.method==='GET'&&response.status===200&&new URL(req.url).pathname===path&&
+         !new URL(req.url).search&&
+         !['cookie','authorization','proxy-authorization','range','next-action','x-http-method-override',
+           'x-verdict-publication-projection'].some(k=>req.headers.has(k))&&
+         !['set-cookie','content-encoding','content-range'].some(k=>response.headers.has(k))){
+        const type=response.headers.get('content-type')?.split(';')[0].trim().toLowerCase();
+        if(path.endsWith('.js')?['text/javascript','application/javascript'].includes(type):
+           path.endsWith('.css')?type==='text/css':type==='font/woff2'){
+          const bytes=await readAssetBytes(response,file.size);
+          if(!bytes||await hash(bytes)!==file.sha||!valid())return unavailable();
+          const headers=new Headers(response.headers);
+          const seconds=Math.max(0,Math.min(3600,Math.floor((receipt.expires-Date.now())/1000)-1));
+          headers.set('Cache-Control','private, max-age='+seconds+', must-revalidate');
+          for(const key of ['CDN-Cache-Control','Cloudflare-CDN-Cache-Control','Vercel-CDN-Cache-Control'])
+            headers.set(key,'no-store');
+          return new Response(bytes,{headers});
+        }
+      }
       if(path==='/' && response.status===200 && req.method==='GET'){
         const out=new Response(response.body,response);
         out.headers.set('X-Verdict-Runtime-Until',String(receipt.expires));

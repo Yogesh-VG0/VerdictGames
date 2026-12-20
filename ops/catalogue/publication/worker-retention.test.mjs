@@ -351,7 +351,8 @@ test('unattended rotation requires owner policy, independent enable digest and p
   const mode={full:true,leadHours:6};
   assert.deepEqual(renewalPolicy(env,mode),policy);
   for(const change of [{CATALOGUE_PAIR_POLICY_ENABLED:''},{GITHUB_RUN_ATTEMPT:'2'},{GITHUB_SHA:'f'.repeat(40)},
-    {CATALOGUE_PAIR_PRIVATE_ONCE:pin},{CATALOGUE_GATEWAY_ONCE:'busy'},{GITHUB_EVENT_NAME:'workflow_dispatch'}])
+    {CATALOGUE_PAIR_PRIVATE_ONCE:pin},{CATALOGUE_PAIR_PUBLIC_ONCE:pin},{PAIR_PUBLIC_REQUEST:'busy'},
+    {RECOVER_CLOSED_PAGES:'true'},{CATALOGUE_GATEWAY_ONCE:'busy'},{GITHUB_EVENT_NAME:'workflow_dispatch'}])
     assert.throws(()=>renewalPolicy({...env,...change},mode));
   assert.throws(()=>renewalPolicy(env,{...mode,full:false}));
 });

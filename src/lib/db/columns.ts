@@ -38,5 +38,10 @@ export const GAME_CARD_COLUMNS = [
  */
 export const GAME_CARD_COLUMNS_WITH_DESC = GAME_CARD_COLUMNS + ",description";
 
+// Reviewed edition corrections require both identities. Keep the base
+// prepared-query projection stable for consumers with a fixed field order.
+export const REVIEWED_CARD_COLUMNS = GAME_CARD_COLUMNS + ",rawg_id,igdb_id";
+export const REVIEWED_CARD_COLUMNS_WITH_DESC = GAME_CARD_COLUMNS_WITH_DESC + ",rawg_id,igdb_id";
+
 /** Never select auth_id or role for a public profile response or shared cache. */
 export const PUBLIC_PROFILE_COLUMNS = "id,username,display_name,avatar_url,bio,favorite_genres,joined_at,updated_at";

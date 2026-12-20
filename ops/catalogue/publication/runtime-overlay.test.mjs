@@ -59,3 +59,31 @@ test('fully signed clients forward through the pinned origin without duplicate c
   await assert.rejects(prepareRuntimeOverlay(input,new Map()),/No isolated/);
   await assert.rejects(prepareRuntimeOverlay(input,new Map([[path,Buffer.from('changed')]])),/changed/);
 });
+
+test('only exact anonymous client bytes receive a browser lease bounded by the signed expiry',async()=>{
+  const {overlayGateway}=await import('../edge/overlay-gateway.mjs');
+  const sha=b=>createHash('sha256').update(b).digest('hex');
+  const path='/_next/static/chunks/12345678.js',bytes=Buffer.from('export default 1;');
+  const input={build:sha('app'),generation:sha('generation'),staticPin:sha('static'),
+    inventory:[[path,bytes.length,sha(bytes)]],expires:Date.now()+60000};
+  const overlay=await prepareRuntimeOverlay(input,new Map([[path,bytes]]));
+  const pin=sha('release');
+  const gateway=overlayGateway(pin,overlay);
+  const get=(suffix='',headers={},extra={},body=bytes)=>gateway.fetch(new Request('https://www.verdict.games'+path+suffix,
+    {headers:{'cf-connecting-ip':'192.0.2.1',...headers}}),{
+    RELEASE_PIN:pin,PUBLIC_CATALOGUE_GENERATION:input.generation,APP_RUNTIME_PIN:overlay.pin,
+    APP_RUNTIME_BYTES:{fetch:req=>new Response(overlay.assets.get(new URL(req.url).pathname.slice(1)))},
+    ORIGIN:{fetch:()=>new Response(body,{headers:{'x-verdict-binding-pin':'ORIGIN:'+pin,
+      'content-type':'text/javascript; charset=utf-8','cache-control':'private, no-store',...extra}})}
+  });
+  const ok=await get();
+  assert.equal(await ok.text(),bytes.toString());
+  assert.match(ok.headers.get('cache-control'),/^private, max-age=[1-5]\d, must-revalidate$/);
+  assert.equal(ok.headers.get('cdn-cache-control'),'no-store');
+  for(const args of [['?v=1'],['',{cookie:'a=b'}],['',{authorization:'test'}],['',{range:'bytes=0-1'}],
+    ['',{}, {'set-cookie':'a=b'}],['',{}, {'content-type':'text/html'}],['',{}, {'content-encoding':'gzip'}]]){
+    assert.doesNotMatch((await get(...args)).headers.get('cache-control')??'',/max-age=/);
+  }
+  for(const body of ['export default 2;','short','longer than expected!'])
+    assert.equal((await get('',{},{},body)).status,503);
+});

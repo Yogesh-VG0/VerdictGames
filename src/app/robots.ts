@@ -15,7 +15,9 @@ export default function robots(): MetadataRoute.Robots {
         disallow: ["/api/", "/admin/"],
       },
     ],
-    sitemap: `${SITE_URL}/sitemap.xml`,
+    // Signed catalogue snapshots cannot include mutable lists and profiles.
+    // Their public-only route checks visibility on each request.
+    sitemap: [`${SITE_URL}/sitemap.xml`, `${SITE_URL}/sitemap-community.xml`],
   };
 }
 
