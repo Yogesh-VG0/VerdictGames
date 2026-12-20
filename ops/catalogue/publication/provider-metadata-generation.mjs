@@ -1,3 +1,4 @@
+import { steamMetadataSlot } from './hosted-provider-regeneration.mjs';
 import {validRoutingVersion} from './cloudflare-routing.mjs';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
@@ -109,7 +110,7 @@ async function reviewedPresentation(db, sql, target, denied, signedPatch) {
 
 // The four protected preparation slots fall at 01, 07, 13 and 19 UTC.
 // Rotate by the six-hour slot, matching the provider evidence collector.
-export const steamMetadataSlot = now => Math.floor(now / 21600000) % 2 === 0;
+export { steamMetadataSlot };
 
 export async function findProviderMetadata({ db, sql, active, state, now, steamEnabled = false, steamPairs = false, releaseCorrections = false, portraitSlug, presentationSlug }) {
   if (presentationSlug) {

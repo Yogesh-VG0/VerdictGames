@@ -9,6 +9,7 @@ import { hasConflictingIgdbIdentity } from '../../../src/lib/utils/reviewed-game
 import { publishHostedModeFacets } from './hosted-mode-facets.mjs';
 
 const hour = 3_600_000;
+export const steamMetadataSlot = time => Math.floor(time / (6 * hour)) % 2 === 0;
 const freshness = 7 * 24 * hour;
 const uuid = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
 const sourceFields = `id,slug,detail->>'rawg_id' AS rawg_id,detail->>'igdb_id' AS igdb_id,detail->>'steam_app_id' AS steam_app_id,detail->>'cover_image' AS cover_image`;
@@ -233,8 +234,12 @@ export async function refreshHostedProviders({ db, quota, hold, readFence, env, 
     inventory = [...missing.map(row => ({ ...row, igdb_id: null })),
       ...inventory.filter(row => !reserved.has(row.id))];
   }
-  if (provisioned && env.CATALOGUE_HOSTED_METADATA_UPDATES === 'true' && env.CATALOGUE_HOSTED_STEAM_AGGREGATES === 'true' && slot % 2 === 0) {
-    const summary = await pendingRouteSummary(db, deny, start, slot);
+  // Hourly shard IDs are odd at both routine Steam publication times.
+  // Keep the existing even-hour rotation and reuse the one Steam read at 01/13 UTC.
+  const routineSteam = ratingCoverage && new Date(rotationTime).getUTCHours() % 6 === 1 && steamMetadataSlot(rotationTime);
+  if (provisioned && env.CATALOGUE_HOSTED_METADATA_UPDATES === 'true' &&
+      env.CATALOGUE_HOSTED_STEAM_AGGREGATES === 'true' && (routineSteam || slot % 2 === 0)) {
+    const summary = await pendingRouteSummary(db, deny, start, routineSteam ? Math.floor(rotationTime / (6 * hour)) : slot);
     const portrait = !summary && (await db.prepare(`SELECT ${sourceFields},1 AS needs_portrait FROM game
       WHERE detail->>'steam_app_id' IS NOT NULL AND coalesce(detail->>'is_featured_manual',0)=0
         AND (coalesce(detail->>'cover_image','')='' OR detail->>'cover_image' LIKE '%/header.jpg%'
