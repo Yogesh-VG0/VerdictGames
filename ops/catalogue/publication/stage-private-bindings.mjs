@@ -107,3 +107,44 @@ if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href){
   writeFileSync(output,JSON.stringify(plan),{flag:'wx',mode:0o600});
   console.log(JSON.stringify({outcome:'review-only',pin:plan.planPin,remaining:plan.allocation.remaining}));
 }
+
+// Rebuild the reviewed graph from authenticated parts. Never allow an artifact
+// to provide a Wrangler config, route, build command, account or script name.
+export function releasePairConfigs({result,lanes:parts}){
+  const pair={};
+  for(const [i,lane] of ['successor','recovery'].entries()){
+    const {manifest:{generation},receipt:{build:applicationBuild},runtimePin,pin}=result.runtime[i];
+    check([generation,applicationBuild,runtimePin,pin].every(x=>sha.test(x)));
+    const name=role=>role==='signed'?'verdictgames-offline-scoped-preview':
+      role==='gateway'?'verdictgames-held-9a158de8-gateway':'verdictgames-r'+pin.slice(0,12)+'-'+role;
+    const stage={generation,pin,applicationBuild,runtimePin,account:name('account')};
+    const configs={};
+    const privateOnly={workers_dev:false,preview_urls:false};
+    const compat={compatibility_date:'2026-11-30',compatibility_flags:['nodejs_compat']};
+    const account={find_additional_modules:true,...privateOnly,...compat};
+    for(const role of roles){
+      const vars=role==='gateway'?{RELEASE_PIN:pin,PUBLIC_CATALOGUE_GENERATION:generation,APP_RUNTIME_PIN:runtimePin}:
+        structuredClone(parts[i][role].bindings);
+      check(vars.RELEASE_PIN===pin&&vars.PUBLIC_CATALOGUE_GENERATION===generation&&
+        Object.entries(vars).every(([key,v])=>/^[A-Z][A-Z0-9_]+$/.test(key)&&typeof v==='string'));
+      const config={name:name(role),main:'entry.mjs',no_bundle:true,
+        ...(role==='account'?account:{...compat,...privateOnly}),observability:{enabled:false},vars};
+      if(role==='account'){
+        config.rules=[{type:'ESModule',globs:['private-fallback.mjs','app/**/*.js','app/**/*.mjs'],fallthrough:true}];
+      }else{
+        config.services=Object.entries(edges[role]).map(([binding,target])=>({binding,service:name(target)}));
+      }
+      if(['gateway','shell'].includes(role)){
+        config.assets={binding:role==='gateway'?'APP_RUNTIME_BYTES':'SHELL_BYTES',directory:'./bytes',
+          run_worker_first:true,html_handling:'none'};
+      }
+      if(['owner','search','explore','shell'].includes(role)){
+        config.durable_objects={bindings:[{name:'READ_ADMISSION',script_name:'verdictgames-shared-catalogue-admission',
+          class_name:'CatalogueReadAdmission'}]};
+      }
+      configs[role]=config;
+    }
+    pair[lane]={stage,configs};
+  }
+  return pair;
+}
