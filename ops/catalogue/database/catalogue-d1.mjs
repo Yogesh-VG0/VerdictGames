@@ -35,16 +35,24 @@ const pageLimit = 24;
 export function* catalogueRows(games, previousRanks = [], discoveryEvidence, charts) {
   if (charts && !discoveryEvidence) throw new Error('Charts require discovery facets');
   const postings = charts && chartPostings(games, charts);
-  const ordered = [...games].sort(gameOrder);
-  const ranks = catalogueRankKeys(previousRanks, ordered.map(game => game.id));
+  // A rejected critic association changes the displayed score. Use that
+  // same score for discovery ordering while preserving the original detail.
+  const ordered = games.map(game => {
+    const reviewed = discoveryEvidence ? reviewedGameMetadata(game) : null;
+    const rating = reviewed?.verdict_score === undefined ? game : {
+      id: game.id, verdict_score: reviewed.verdict_score, score: reviewed.score, confidence: reviewed.confidence,
+    };
+    return { game, reviewed, rating };
+  }).sort((a, b) => gameOrder(a.rating, b.rating));
+  const ranks = catalogueRankKeys(previousRanks, ordered.map(entry => entry.game.id));
   const discoveryWitnesses = new Set();
-  for (const [index, game] of ordered.entries()) {
+  for (const [index, { game, reviewed, rating }] of ordered.entries()) {
     const rank = ranks[index];
-    const { id, slug, title, cover_image, verdict_score, confidence, score, genres, platforms,
+    const { verdict_score, confidence, score } = rating;
+    const { id, slug, title, cover_image, genres, platforms,
       developer, publisher, release_date, release_status, monetization, explore_primary_safe } = game;
     const searchable = [title, developer, publisher].map(normalize);
     const browse = explore_primary_safe !== false && Boolean(cover_image);
-    const reviewed = discoveryEvidence ? reviewedGameMetadata(game) : null;
     const effectiveDate = reviewed?.reviewed_identity_release_date ?? reviewed?.release_date ?? release_date;
     const price = reviewed?.monetization ?? monetization;
     const facets = {

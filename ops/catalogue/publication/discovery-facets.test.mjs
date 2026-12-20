@@ -43,3 +43,20 @@ test('qualified discovery facets use the existing index and preserve catalogue o
   const [legacy] = catalogueRows(games.slice(0, 1));
   assert.ok(legacy.facets.every(([kind]) => kind !== 'mode' && kind !== 'min-reviews'));
 });
+
+test('a reviewed critic mismatch affects discovery rank and score without changing source detail or legacy rows', () => {
+  const park = { ...makeGame(1), id:'990f7c7b-9169-4d34-b146-2655e175125d', slug:'the-park',
+    steam_app_id:402020, rawg_id:2487, igdb_id:1262, critic_score:74,
+    score_source:'steam', community_score:68, steam_total_count:4000, verdict_score:71, score:71 };
+  const other = { ...makeGame(2), verdict_score:70, score:70 };
+  const rows = [...catalogueRows([park,other], [[park.id,1],[other.id,2]], new Map())];
+  assert.deepEqual(rows.map(row=>row.game[0]), [other.id,park.id]);
+  assert.equal(JSON.parse(rows[1].game[7]).verdict_score,68);
+  assert.deepEqual(JSON.parse(rows[1].game[8]),park);
+  assert.equal(park.verdict_score,71);
+  for (const [candidate, evidence] of [[park,undefined],[{...park,igdb_id:9999},new Map()]]) {
+    const [first] = catalogueRows([candidate,other], [], evidence);
+    assert.equal(first.game[0],park.id);
+    assert.equal(JSON.parse(first.game[7]).verdict_score,71);
+  }
+});
