@@ -71,6 +71,25 @@ try {
   assert.ifError(list.error); lists.push(list.data.id);
   assert.ifError((await admin.from('list_items').insert(ids.slice(0, 4).map((game_id, position) => ({ list_id: list.data.id, game_id, position })))).error);
   browser = await chromium.launch({ channel: 'chrome', headless: true });
+  if (phase === 'after' && !supplemental) {
+    const page = await browser.newPage({ viewport: { width: 390, height: 844 } });
+    try {
+      await page.route('**/*', route => {
+        const type = route.request().resourceType();
+        if (type === 'script') return route.abort();
+        if (type === 'image') return route.fulfill({ contentType: 'image/svg+xml',
+          body: '<svg xmlns="http://www.w3.org/2000/svg" width="40" height="20"><rect width="40" height="20" fill="blue"/></svg>' });
+        return route.continue();
+      });
+      await page.goto(base + '/', { waitUntil: 'domcontentloaded' });
+      await page.waitForFunction(() => {
+        const image = document.querySelector('[aria-roledescription="carousel"] img');
+        return image?.naturalWidth && image.classList.contains('opacity-0') && getComputedStyle(image).opacity === '1';
+      }, undefined, { timeout: 10000 });
+    } finally {
+      await page.close();
+    }
+  }
   const metrics = [];
   for (const theme of ['dark', 'light']) for (const [width, height] of (supplemental ? [] : [[390, 844], [768, 1024], [1440, 1000]])) {
     const context = await browser.newContext({ viewport: { width, height }, extraHTTPHeaders: { 'x-forwarded-for': `127.5.${theme === 'dark' ? 1 : 2}.${width % 250}` } });

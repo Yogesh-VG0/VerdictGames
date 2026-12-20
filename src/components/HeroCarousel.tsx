@@ -272,6 +272,9 @@ export default function HeroCarousel({ games, interval = 7000 }: { games: Spotli
                 className={cn(frame.heroArtworkMobileFocalPoint ? artworkPositions[frame.heroArtworkMobileFocalPoint] : 'object-center',
                   !initialFrame && 'motion-safe:transition-opacity motion-safe:duration-200')}
               />
+              {initialFrame && position === 0 && (
+                <script dangerouslySetInnerHTML={{ __html: firstFrameReveal }} />
+              )}
             </div>
           ))}
           <div aria-hidden="true" className="pointer-events-none absolute inset-0 hidden bg-[linear-gradient(90deg,rgba(17,14,22,0.98)_0%,rgba(17,14,22,0.90)_31%,rgba(17,14,22,0.36)_60%,transparent_83%),linear-gradient(0deg,rgba(17,14,22,0.98)_0%,rgba(17,14,22,0.22)_25%,transparent_52%)] lg:block" />
@@ -364,3 +367,18 @@ export default function HeroCarousel({ games, interval = 7000 }: { games: Spotli
     </section>
   );
 }
+
+// The first image can finish before the application scripts arrive. Reveal the
+// decoded pixels without changing the markup React expects during hydration.
+const firstFrameReveal = `(() => {
+  const image = document.currentScript?.parentElement?.querySelector("img");
+  if (!image) return;
+  const reveal = async () => {
+    try { await image.decode(); } catch { return; }
+    if (image.isConnected && image.classList.contains("opacity-0")) {
+      image.animate([{ opacity: 1 }, { opacity: 1 }], { duration: 0, fill: "forwards" });
+    }
+  };
+  if (image.complete) reveal();
+  else image.addEventListener("load", reveal, { once: true });
+})();`;
