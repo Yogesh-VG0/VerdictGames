@@ -245,3 +245,79 @@ test('expired receipt is evidence only, restricted to a new static projection of
     await assert.rejects(verifyServingBridgePin(p));
   }
 });
+
+import {refreshedBridgeRollback} from './refreshed-bridge-rollback.mjs';
+function repeatFixture(t){
+  const {pin,db}=fixture(t);
+  const {key,cloud,bridge}=pin;
+  const releases=JSON.parse(pin.queue.body);
+  const {denied,source}=releases;
+  const prior=releases.plan.manifest;
+  const documents=prior.bridgeDocuments;
+  delete documents.servingSourceWithdrawal.priorSettlement;
+  Object.assign(documents.servingSourceWithdrawal,{before:'4',sourceXid:'5',sealedControlsSha256:hash(45)});
+  documents.artifacts.d1=hash(55);
+  prior.expiresAt=documents.expiresAt=900;
+  const frozen=(n,generation)=>{
+    const config=route(n,generation);
+    config.cloudflareRouting.freezeControls=source.controlsSha256;
+    config.cloudflareRouting.workers.PRIVATE_APPLICATION={name:'verdictgames-app-'+n,version:uuid(n+7),etag:hash(n+7)};
+    return config;
+  };
+  const old=frozen(10,hash(prior));
+  const active={...releases.successor,workerVersion:uuid(1),expiresAt:900,generation:hash(prior),routingVersion:cloudflareRouteIdentity(old)};
+  source.projectionSha256=documents.sourceDigest;
+  const issue=(active,prev,expiresAt,from,id,predecessor)=>{
+    const manifest={...prev,expiresAt,artifacts:{...prev.artifacts,static:hash(id)},
+      frozenDocumentsSha256:hash(id+100),servingStaticCheckpointSha256:hash(id+200)};
+    const generation=hash(manifest);
+    const successor={...active,assetSha256:manifest.artifacts.static,generation,expiresAt,
+      projectionSha256:manifest.sourceDigest,workerVersion:uuid(id),workerContentEtag:hash(id+20)};
+    const candidate={kind:'generation',from,until:from+1000,source,denied,active,successor,canaries:{runtime:true},
+      recoveryPredecessor:predecessor,plan:{manifest,generation,manifestSha256:generation,expectedActive:active.generation}};
+    const previousBridge=prev===documents?prior:prev;
+    candidate.servingRollback={previousBridge,...refreshedBridgeRollback(previousBridge,candidate),
+      ...(prev===documents?{}:{tableGeneration:active.generation})};
+    Object.assign(candidate.servingRollback.release,{workerVersion:uuid(id+1),workerContentEtag:hash(id+21)});
+    return candidate;
+  };
+  const candidate=issue(active,documents,80000,1000,2,hash(571));
+  const {successor,servingRollback:{release}}=candidate;
+  const config=frozen(20,successor.generation),recovery=frozen(30,release.generation);
+  const routingVersion=cloudflareRouteIdentity(config);
+  const id=hash(candidate),body=JSON.stringify(candidate),signature=publicationSignature(body,key);
+  Object.assign(bridge,{incumbent:old.cloudflareRouting,recovery:recovery.cloudflareRouting,candidateSha256:id,
+    routePin:hash(buildCloudflareTransition({candidate,id},{active:old,successor:config,recovery}))});
+  db.prepare('UPDATE hosted_publication_candidate SET candidate_sha256=?,body=?,signature=?').run(id,body,signature);
+  db.prepare('UPDATE hosted_publication_transition_event SET candidate_sha256=?').run(id);
+  db.prepare('UPDATE hosted_publication_transition SET candidate_sha256=?,receipt=?').run(id,
+    JSON.stringify({outcome:'reconciled',generation:successor.generation,workerVersion:uuid(2),routingVersion}));
+  cloud.readLedger=()=>({epoch:4,generation:successor.generation,manifestSha256:successor.generation,pending:0});
+  const read=cloud.readVersion;
+  cloud.readVersion=worker=>{
+    const lane=worker===uuid(2)?successor:release;
+    const result=read(worker);
+    result.resources.script.etag=lane.workerContentEtag;
+    for(const binding of result.resources.bindings){
+      if(binding.name==='PUBLIC_CATALOGUE_GENERATION')binding.text=lane.generation;
+      if(binding.name==='PUBLICATION_ASSET_SHA256')binding.text=lane.assetSha256;
+    }
+    return result;
+  };
+  cloud.readLatestVersion=()=>uuid(4);
+  return {...pin,config,mode:'sign-and-queue',clock:()=>82000,expiredPair:{admission:80000},
+    queue:{...pin.queue,body,signature,candidate_sha256:id},
+    serving:issue({...successor,routingVersion},candidate.plan.manifest,100000,81500,4,id)};
+}
+
+test('repeat restore requires an acknowledged frozen pair, live marker identity and unchanged source',async t=>{
+  const pin=repeatFixture(t);
+  assert.equal((await verifyServingBridgePin(pin)).candidateSha256,pin.bridge.candidateSha256);
+  for(const edit of [p=>p.serving.servingRollback.tableGeneration=hash(6),p=>p.serving.recoveryPredecessor=hash(77),
+    p=>p.serving.plan.manifest.artifacts.d1=hash(8),p=>p.bridge.routePin=hash(11),p=>p.cloud.readLatestVersion=()=>uuid(3),
+    p=>p.cloud.readVersion=()=>null,p=>p.serving.active.routingVersion='cf_'+hash(49),p=>p.bridge.deploymentId=uuid(9)]){
+    const changed=repeatFixture(t);
+    edit(changed);
+    await assert.rejects(verifyServingBridgePin(changed));
+  }
+});

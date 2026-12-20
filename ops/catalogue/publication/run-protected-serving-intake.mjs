@@ -11,7 +11,7 @@ import { assertReplacement } from "./sealed-handoff.mjs";
 import { readServingCatalogueCompletion } from "./prepare-serving-catalogue.mjs";
 import { migrationDigest } from "./reconcile-current-data.mjs";
 import { createScopedRenewalCloudflare } from "./renew-scoped-publication.mjs";
-import { servingProjectionBinding, servingCutoverBinding, verifyServingSourceReconciliation } from "./serving-catalogue-cutover.mjs";
+import { readServingCutoverState, servingProjectionBinding, servingCutoverBinding, verifyServingSourceReconciliation } from "./serving-catalogue-cutover.mjs";
 import { verifyFullCatalogueStageReceipt } from "./stage-full-catalogue.mjs";
 import { expiredSteamUploadPredecessor, verifySteamPublicationIncumbent } from "./steam-score-publication.mjs";
 import { inspectExpiredGatewayPair, inspectStagedGateway } from './cloudflare-routing.mjs';
@@ -152,6 +152,12 @@ async function main(env) {
       const proof = await verifyServingBridgePin({ mode, expiredPair, bridge: acceptedBridge, queue, key, config,
         serving: candidate, control, cloud });
       assert.equal(latest, proof.latestUpload);
+      const prior=openHostedPublication(queue,key).candidate;
+      if(prior.servingRollback?.previousBridge){
+        const {stage,plan}=servingProjectionBinding(prior);
+        const generation=prior.servingRollback.tableGeneration??prior.successor.generation;
+        assert.equal(await readServingCutoverState(catalogue,{generation,stage,plan}),'active');
+      }
       if(expiredPair && !restore){
         await inspectExpiredGatewayPair(config,fallback,active,expiredPair,readToken);
         assert.ok(Date.now()<until);
