@@ -1,0 +1,22 @@
+import {isFreshSlot,matchesSlot,parseUtcMinute} from '../../maintenance-cron/slots.mjs';
+import assert from 'node:assert/strict';
+
+export function preparationMode(env,event,now=Date.now()){
+  assert.ok(env.GITHUB_REPOSITORY==='Yogesh-VG0/VerdictGames'&&env.GITHUB_REF==='refs/heads/main'&&
+    env.GITHUB_RUN_ATTEMPT==='1');
+  if(env.GITHUB_EVENT_NAME==='schedule'){
+    assert.ok(!env.PAIR_FEED_SLOT);
+    return {full:true,leadHours:6};
+  }
+  assert.equal(env.GITHUB_EVENT_NAME,'workflow_dispatch');
+  if(!env.PAIR_FEED_SLOT){
+    assert.equal(env.GITHUB_ACTOR_ID,'175027490');
+    return {full:env.PREPARE_COMPLETE==='true'};
+  }
+  const slot=env.PAIR_FEED_SLOT;
+  assert.ok(env.GITHUB_ACTOR_ID==='363931734'&&env.GITHUB_ACTOR_ID===env.CATALOGUE_EXTERNAL_CRON_ACTOR_ID&&
+    env.GITHUB_TRIGGERING_ACTOR===env.GITHUB_ACTOR&&env.GITHUB_ACTOR&&
+    event.inputs?.mode==='external_cron'&&event.inputs.scheduled_slot_utc===slot&&
+    isFreshSlot(slot,now)&&matchesSlot('53 2,8,14,20 * * *',parseUtcMinute(slot)));
+  return {full:true,leadHours:8,slot:parseUtcMinute(slot)};
+}
