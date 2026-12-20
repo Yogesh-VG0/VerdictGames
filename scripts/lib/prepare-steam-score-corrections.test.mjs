@@ -70,3 +70,20 @@ test('resumes the exact cohort and leaves a provider-deferred row pending withou
   assert.deepEqual(requests, [1234, 1234, 2345, 2345, 2345]);
   await assert.rejects(resumeSteamScorePreparation(rows.toReversed(), saved, opts), /differs from the exact source cohort/);
 });
+
+test('aligned local counters can be stale without authorizing a queue write', async () => {
+  const {auditAlignedSteamCounts,verifyPreparedSteamCorrection} = await import('./prepare-steam-score-corrections.mjs');
+  const aligned = {...row,steam_total_count:row.review_count,source_revision:'v1'};
+  const inspect = async (source,votes) => (await auditAlignedSteamCounts([source], {
+    clock:()=>now, readIdentity:async()=>identity, readReviews:async()=>({query_summary:votes})
+  }))[0];
+  const stale=await inspect(aligned,summary);
+  assert.equal(stale.status,'counts-stale');
+  assert.equal(stale.proposed.review_count,200);
+  assert.throws(()=>verifyPreparedSteamCorrection(aligned,stale,now));
+  const current={total_positive:100,total_negative:20,total_reviews:120};
+  assert.equal((await inspect(aligned,current)).status,'counts-current');
+  assert.equal((await inspect({...aligned,steam_positive_count:99},current)).status,'counts-stale');
+  assert.equal((await inspect({...aligned,app_owner_count:2},current)).status,'identity-conflicted');
+  await assert.rejects(inspect(row,current),/matching local/);
+});
