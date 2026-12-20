@@ -17,6 +17,7 @@ import {migrationDigest as digest} from './reconcile-current-data.mjs';
 import {offlineRanking} from './offline-ranking.mjs';
 import {regenerateHostedPair} from './hosted-pair-regeneration.mjs';
 import {sealPair,openPair} from './paired-artifact.mjs';
+import {buildPairModules} from './build-pair-modules.mjs';
 
 const check=value=>assert.ok(value,'Protected continuation verification failed');
 const hash=value=>createHash('sha256').update(value).digest('hex');
@@ -110,8 +111,11 @@ async function prepare(env){
       '06e30a21d8942aae696295286e377b32995dd3b08a877d551f027ab416e32c7f')).precomputeRelatedRankings;
     const now=Date.now(),expiresAt=Math.floor((now+24*hour)/60000)*60000;
     phase='reconstruct frozen assets';
-    const result=regenerateHostedPair({prior,receipt,hashes:proof.checkpoint.hashes,stage,seal,projection,
+    const draft=regenerateHostedPair({prior,receipt,hashes:proof.checkpoint.hashes,stage,seal,projection,
       seed:env.CATALOGUE_PAIR_INVENTORY,rank,now,expiresAt,predecessorPages:pages});
+    phase='compile private Worker modules';
+    const modules=await buildPairModules(draft,env.ESBUILD_MODULE);
+    const result={...draft,modules};
     phase='final source and route readback';
     await routes();
     assert.deepEqual(await fence(),binding);
@@ -122,7 +126,9 @@ async function prepare(env){
     return {outcome:'prepared-only',predecessor:active.generation,pages,expiresAt,
       generation:result.draft.release.generation,recovery:result.draft.candidate.servingRollback.release.generation,
       resultPin,artifactSha256:hash(sealed),documents:result.draft.release.documents.length,
-      panels:result.draft.release.gameApi.length,reads:budget.usage()};
+      panels:result.draft.release.gameApi.length,
+      modulePins:Object.fromEntries(Object.entries(modules).map(([name,module])=>[name,module.contentSha256])),
+      reads:budget.usage()};
   }finally{
     key.fill(0);
     await Promise.all([budget.close(),sql?.end({timeout:2})]);
