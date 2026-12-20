@@ -25,7 +25,11 @@ export function verifyPrivateRelease({directory,key,receipt,expectedBuild,predec
     rendered.expires<=release.expiresAt&&rendered.expires===receipt.rendered.expires&&
     receipt.rendered.full===rendered.full&&receipt.rendered.windows===rendered.windows&&
     rendered.windows>=2&&rendered.windows<=480&&rendered.expires===rendered.issued+(rendered.windows-1)*180000+300000);
-  check(sample===true||rendered.full===true&&pages>now+65*60000&&rendered.expires>pages+3600000);
+  check(receipt.closedPages===candidate.closedPages);
+  if(Object.hasOwn(candidate,'closedPages')){
+    check(candidate.closedPages===true&&!sample&&rendered.full===true&&pages>0&&pages<=now&&
+      rendered.issued>pages&&rendered.expires>now+65*60000&&candidate.active.expiresAt>now+65*60000);
+  }else check(sample===true||rendered.full===true&&pages>now+65*60000&&rendered.expires>pages+3600000);
   check(parts.length===receipt.rendered.partCount&&parts.length<=128&&
     parts.reduce((sum,x)=>sum+x.size,0)<=64*1024*1024);
   const used=new Set();

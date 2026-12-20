@@ -90,11 +90,16 @@ async function prepare(env){
     }
     const [a,b]=await Promise.all(['successor','recovery'].map(shell));
     const pages=Number(a.SHELL_LAST_EXPIRES);
-    check(a.APP_BUILD===b.APP_BUILD&&a.SHELL_LAST_EXPIRES===b.SHELL_LAST_EXPIRES&&pages>Date.now()+hour+300000);
+    const closedPages=env.RECOVER_CLOSED_PAGES==='true';
+    if(closedPages)check(!mode.leadHours&&env.GITHUB_EVENT_NAME==='workflow_dispatch'&&
+      env.GITHUB_ACTOR_ID==='175027490'&&!env.CATALOGUE_PAIR_POLICY_ENABLED&&
+      (mode.full||env.PRIVATE_PAIR_REQUEST||env.PAIR_PUBLIC_REQUEST)&&!env.PAIR_REUSE_REVIEW);
+    check(a.APP_BUILD===b.APP_BUILD&&a.SHELL_LAST_EXPIRES===b.SHELL_LAST_EXPIRES&&
+      (closedPages?pages>0&&pages<=Date.now()&&prior.successor.expiresAt>Date.now()+hour+300000:pages>Date.now()+hour+300000));
     if(mode.leadHours&&pages>Date.now()+mode.leadHours*hour)return {outcome:'not-due',pages};
     phase='live route and admission';
     const version=await cloudFor('verdictgames-shared-catalogue-admission').readDeployment();
-    const expiredPair={live:true,pages,admission:prior.successor.expiresAt,version};
+    const expiredPair={live:true,...(closedPages&&{closedPages}),pages,admission:prior.successor.expiresAt,version};
     const bridge={kind:'acknowledged-withdrawal-v1',candidateSha256:opened.id,routePin,
       applicationBuild:held.applicationBuild,incumbent:held.cloudflareRouting,recovery:staged.recovery,
       acceptedShells:staged.acceptedShells,acceptedOrigins:staged.acceptedOrigins};
@@ -148,7 +153,7 @@ async function prepare(env){
     const now=Date.now(),expiresAt=Math.floor((now+24*hour)/60000)*60000;
     phase='reconstruct frozen assets';
     const draft=regenerateHostedPair({prior,receipt,hashes:proof.checkpoint.hashes,stage,seal,projection,
-      seed:env.CATALOGUE_PAIR_INVENTORY,rank,now,expiresAt,predecessorPages:pages});
+      seed:env.CATALOGUE_PAIR_INVENTORY,rank,now,expiresAt,closedPages,predecessorPages:pages});
     phase='compile private Worker modules';
     const modules=await buildPairModules(draft,env.ESBUILD_MODULE);
     phase='deployed application build';
@@ -173,7 +178,7 @@ async function prepare(env){
     if(mode.slot)check(Date.parse(feeds.saved.fetched_at)>=mode.slot);
     const current=Date.now();
     const first=Math.ceil((current+60000)/180000)*180000;
-    const windows=full?coverageWindows({now:current,pages,expiresAt,upcoming:feeds.saved.fetched_at,
+    const windows=full?coverageWindows({now:current,closedPages,pages,expiresAt,upcoming:feeds.saved.fetched_at,
       calendar:feeds.gxSnapshot.fetched_at}):[first,first+180000].map(issued=>({issued,expires:issued+300000}));
     const issued=windows[0].issued,batches=[];
     for(let i=0;i<windows.length;i+=12){
@@ -234,12 +239,13 @@ async function prepare(env){
     phase='final source and route readback';
     await routes();
     assert.deepEqual(await fence(),binding);
-    check(!full||pages>Date.now()+65*60000&&rendered.expires>pages+hour);
+    check(!full||(closedPages?rendered.expires>Date.now()+65*60000&&prior.successor.expiresAt>Date.now()+65*60000:
+      pages>Date.now()+65*60000&&rendered.expires>pages+hour));
     const sealed=sealPair(result,env.CATALOGUE_PAIR_STORAGE_KEY),resultPin=digest(result);
     openPair(sealed,env.CATALOGUE_PAIR_STORAGE_KEY,resultPin);
     writeFileSync(join(env.RUNNER_TEMP,'paired-draft.bin'),sealed,{flag:'wx',mode:0o600});
 
-    const publicationReceipt={outcome:'prepared-only',predecessor:active.generation,pages,expiresAt,
+    const publicationReceipt={outcome:'prepared-only',...(closedPages&&{closedPages}),predecessor:active.generation,pages,expiresAt,
       generation:result.draft.release.generation,recovery:result.draft.candidate.servingRollback.release.generation,
       resultPin,artifactSha256:hash(sealed),documents:result.draft.release.documents.length,
       panels:result.draft.release.gameApi.length,

@@ -21,6 +21,10 @@ on:
         type: string
         default: ''
         description: Optional read-only retirement review JSON
+      closed_pages:
+        description: Owner-only recovery after both page leases close with the certificate still valid
+        type: boolean
+        default: false
       complete:
         type: boolean
         default: false
@@ -111,6 +115,7 @@ jobs:
           PAIR_REUSE_REVIEW: ${{ inputs.reuse_review }}
           PAIR_FEED_SLOT: ${{ inputs.feed_slot }}
           CATALOGUE_EXTERNAL_CRON_ACTOR_ID: ${{ vars.CATALOGUE_EXTERNAL_CRON_ACTOR_ID }}
+          RECOVER_CLOSED_PAGES: ${{ inputs.closed_pages }}
           PREPARE_COMPLETE: ${{ inputs.complete }}
           CATALOGUE_SCOPED_PUBLICATION_HOLD: ${{ vars.CATALOGUE_SCOPED_PUBLICATION_HOLD }}
           CATALOGUE_PUBLISHER_ENABLED: ${{ vars.CATALOGUE_PUBLISHER_ENABLED }}

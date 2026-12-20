@@ -6,7 +6,7 @@ import {recoveryDispatch,runForwardDispatch} from './forward-dispatch.mjs';
 import { heldDispatch, checkHeldBody } from './held-dispatch.mjs';
 import { buildGatewayApproval, switchWithdrawalGateway } from './cloudflare-gateway-switch.mjs';
 import { attachHeldRoutes, withdrawalRoute } from "./cloudflare-transition.mjs";
-import { verifyClosedPredecessor, cloudflareRouteIdentity, verifyHeldWithdrawalIngress, inspectStagedGateway } from "./cloudflare-routing.mjs";
+import { verifyPageGapIngress, verifyClosedPredecessor, cloudflareRouteIdentity, verifyHeldWithdrawalIngress, inspectStagedGateway } from "./cloudflare-routing.mjs";
 import assert from "node:assert/strict";
 import { eligibleHandoff, replacementId } from './sealed-handoff.mjs';
 import { sealRecoverySlot, assertSealRecovery } from "./seal-recovery.mjs";
@@ -63,6 +63,8 @@ let phase = "hosted identity";
 function publicationRoute(config, opened, env, release, token, held=false) {
   const route=withdrawalRoute(config,opened,env.CATALOGUE_WITHDRAWAL_ROUTING_SHA256,release,Date.now());
   if (!route) return verifyPublicationRouting(config,token,release);
+  if(route.phase==='active' && opened.candidate.closedPages===true)
+    return verifyPageGapIngress(route.config,token,route.pins,opened.candidate.predecessorPages);
   if(route.phase==='active' && opened.candidate.predecessorPages) return verifyPublicationRouting(route.config,token,route.pins);
   if(route.phase==='active' && opened.candidate.servingRollback?.previousBridge)
     return verifyClosedPredecessor(route.config,token,route.pins);
