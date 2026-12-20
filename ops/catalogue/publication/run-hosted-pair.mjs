@@ -174,13 +174,17 @@ async function prepare(env){
     const services=[];
     phase='private service packaging';
     for(const [index,lane] of lanes.entries()){
+      phase='query build '+index;
       const parts=await compileQueryLane(lane,build,runtime[index].pin);
       const shell=packs[index];
       const release={...draft.draft.release,generation:lane.plan.source.generation};
-      const {account,origin}=applicationServices({application,buildId:a.APP_BUILD,release,pin:runtime[index].pin,
+      phase='account modules '+index;
+      const {account,origin}=applicationServices({stage:n=>{phase='isolated public origin '+index+' step '+n},application,buildId:a.APP_BUILD,release,pin:runtime[index].pin,
         project:config.sourceProjectRef,publishableKey:env.CATALOGUE_FEED_PUBLISHABLE_KEY,esbuildModule:env.ESBUILD_MODULE});
+      phase='seal application and page Workers '+index;
       const bundleParts={account:store.worker(index+'-account',account),origin:store.worker(index+'-origin',origin),
         shell:store.worker(index+'-shell',shell)};
+      phase='seal query Workers '+index;
       for(const [name,part] of Object.entries(parts))bundleParts[name]=store.worker(index+'-'+name.toLowerCase(),part);
       services.push({lease:lane.plan.pin,bundleParts,roles:Object.fromEntries(Object.entries(parts).map(
         ([role,part])=>[role,{pin:part.bundleHash,compressedBytes:part.compressedBytes}]))});
