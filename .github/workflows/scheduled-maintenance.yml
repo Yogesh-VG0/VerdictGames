@@ -483,6 +483,9 @@ jobs:
         run: node scripts/refresh-sitemap.mjs
 
   prepare-refreshed-pair:
+    permissions:
+      contents: read
+      actions: read
     needs: [resolve, run]
     if: >-
       github.event_name == 'workflow_dispatch' && github.event.inputs.mode == 'external_cron' &&
