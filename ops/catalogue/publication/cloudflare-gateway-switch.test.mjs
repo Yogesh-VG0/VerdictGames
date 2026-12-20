@@ -111,7 +111,7 @@ function fixture(t) {
     return reply({id:w.version,resources:{script:{etag:w.etag},bindings,script_runtime:{
       assets:{raw_run_worker_first:true,serve_directly:false}}}});
   };
-  const args={config,opened,approval,approvalPin:hash(approval),routePin,control,send,readToken,writeToken,clock:()=>state.now,
+  const args={config,opened,approval,approvalPin:hash(approval),routePin,control,send,readToken,writeToken,clock:()=>state.now,wait:async()=>{},
     hold:({batchSha256})=>({batchSha256,rows:1,deadline:60000}),cloud:{readDeployment:()=>uuid(2),
       readLedger:()=>({generation,manifestSha256:generation,epoch:6,pending:0})}};
   return {state,args,run:()=>switchWithdrawalGateway(args)};
@@ -168,4 +168,30 @@ test('concurrent dispatchers cannot both consume the same promotion proof',async
   const results=await Promise.allSettled([run(),run()]);
   assert.equal(results.filter(r=>r.status==='fulfilled').length,1);
   assert.equal(state.posts,1);
+});
+
+test('allow propagation once and recheck the approval and deployment before public probes',async t=>{
+  for(const fault of ['deadline','changed deployment','pending withdrawal','none']){
+    const {args,state,run}=fixture(t);
+    let waits=0;
+    args.wait=async ms=>{
+      assert.equal(state.posts,1);
+      assert.equal(ms,10000);
+      waits++;
+      state.now+=ms;
+      if(fault==='deadline')state.now=args.approval.until;
+      if(fault==='changed deployment')state.deployments[0].id=uuid(92);
+      if(fault==='pending withdrawal'){
+        const ledger=args.cloud.readLedger();
+        args.cloud.readLedger=()=>({...ledger,pending:1});
+      }
+    };
+    if(fault==='none'){
+      await run();
+      delete args.writeToken;
+      assert.equal((await run()).reconciled,true);
+    }else await assert.rejects(run);
+    assert.equal(waits,1);
+    assert.equal(state.posts,1);
+  }
 });
