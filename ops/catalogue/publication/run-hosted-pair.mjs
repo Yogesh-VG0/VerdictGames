@@ -20,6 +20,7 @@ import {sealPair,openPair} from './paired-artifact.mjs';
 import {readApplicationModules} from './read-application-modules.mjs';
 import {detachedRender,readPageInputs} from './hosted-page-inputs.mjs';
 import {buildPageLanes,coverageWindows} from './build-page-lanes.mjs';
+import {verifyPrivateRelease} from './verify-private-release.mjs';
 import {privateParts} from './private-parts.mjs';
 import {pairedRuntimeReceipts} from './paired-runtime-receipts.mjs';
 import {prepareQueryLanes,compileQueryLane} from './prepare-query-lanes.mjs';
@@ -191,8 +192,8 @@ async function prepare(env){
     const sealed=sealPair(result,env.CATALOGUE_PAIR_STORAGE_KEY),resultPin=digest(result);
     openPair(sealed,env.CATALOGUE_PAIR_STORAGE_KEY,resultPin);
     writeFileSync(join(env.RUNNER_TEMP,'paired-draft.bin'),sealed,{flag:'wx',mode:0o600});
-    appendFileSync(env.GITHUB_OUTPUT,'prepared=true\n');
-    return {outcome:'prepared-only',predecessor:active.generation,pages,expiresAt,
+
+    const publicationReceipt={outcome:'prepared-only',predecessor:active.generation,pages,expiresAt,
       generation:result.draft.release.generation,recovery:result.draft.candidate.servingRollback.release.generation,
       resultPin,artifactSha256:hash(sealed),documents:result.draft.release.documents.length,
       panels:result.draft.release.gameApi.length,
@@ -201,6 +202,11 @@ async function prepare(env){
         windows:rendered.windows,full,expires:rendered.expires,partCount:result.parts.length,upcoming:feeds.saved.fetched_at,calendar:feeds.gxSnapshot.fetched_at},
       servicePins:services.map(s=>s.lease),queryBoundaryPins:probes.map(p=>digest(p)),modulePins:Object.fromEntries(Object.entries(modules).map(([name,module])=>[name,module.contentSha256])),
       reads:budget.usage()};
+    phase='sealed release readback';
+    verifyPrivateRelease({directory:env.RUNNER_TEMP,key:env.CATALOGUE_PAIR_STORAGE_KEY,receipt:publicationReceipt,
+      expectedBuild:a.APP_BUILD,predecessor:active.generation,pages,sample:!full});
+    appendFileSync(env.GITHUB_OUTPUT,'prepared=true\n');
+    return publicationReceipt;
   }finally{
     key.fill(0);
     await Promise.all([budget.close(),sql?.end({timeout:2})]);

@@ -18,9 +18,9 @@ export function applicationServices({application,buildId,release,pin,project,pub
   const modules=[
     {type:'ESModule',path:'entry.mjs',contents:privateApplicationEntry(pin,generation,'./app/index.mjs').replace('"./app/index.mjs"',"'./app/index.mjs'")+'\n'},
     {type:'ESModule',path:'private-fallback.mjs',contents:readFileSync(new URL('../edge/private-fallback.mjs',import.meta.url),'utf8')},
-    ...application.map(module=>({...module,path:'app/'+module.path})),
+    ...application.map(partModule=>({...partModule,path:'app/'+partModule.path})),
   ];
-  for(const module of modules)verifyPublicBytes(module.contents);
+  for(const partModule of modules)verifyPublicBytes(partModule.contents);
   const result=spawnSync(process.execPath,[fileURLToPath(new URL('../renderer/origin.mjs',import.meta.url))],{
     input:JSON.stringify({release,pin,esbuildModule}),timeout:60000,maxBuffer:12*1024*1024,
     env:{PATH:process.env.PATH,TZ:'UTC',NEXT_PUBLIC_SUPABASE_URL:'https://'+project+'.supabase.co',
