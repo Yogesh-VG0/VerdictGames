@@ -72,6 +72,8 @@ export async function refreshReviewBatch(sql, { limit = 50, pauseMs = 1000, host
         AND rival.id<>g.id AND concat(rival.slug, ':', rival.steam_app_id) <> ALL(${legacySharedSteamKeys}::text[]))
       AND EXISTS (SELECT FROM public.game_sources s2 WHERE s2.source_name='steam'
         AND s2.source_game_id=g.steam_app_id::text AND s2.game_id=g.id)
+      AND NOT EXISTS (SELECT FROM public.game_sources other WHERE other.source_name='steam'
+        AND other.source_game_id=g.steam_app_id::text AND other.game_id IS DISTINCT FROM g.id)
     ORDER BY s.last_success_at ASC NULLS FIRST, g.trending DESC, g.review_count DESC
     LIMIT ${cap}
   `;
@@ -95,18 +97,18 @@ export async function refreshReviewBatch(sql, { limit = 50, pauseMs = 1000, host
 
     const claims=await tx`SELECT game_id,source_game_id FROM public.game_sources
       WHERE source_name='steam' AND source_game_id=ANY(${eligible.map(game=>String(game.steam_app_id))}::text[])`;
-    const owners = window ? await tx`SELECT steam_app_id, count(*)::int AS n FROM public.games
+    const owners = await tx`SELECT steam_app_id, count(*)::int AS n FROM public.games
       WHERE steam_app_id=ANY(${eligible.map(game=>game.steam_app_id)}::integer[])
         AND concat(slug, ':', steam_app_id) <> ALL(${legacySharedSteamKeys}::text[])
-      GROUP BY steam_app_id` : [];
+      GROUP BY steam_app_id`;
     return reviewOrder(eligible, waiting).filter(game => {
       const matching = claims.filter(row=>row.source_game_id===String(game.steam_app_id));
       return !isLegacySharedSteamListing(game.slug,game.steam_app_id) &&
         matching.length===1 && matching[0].game_id===game.id &&
-        (!window || owners.some(owner=>owner.steam_app_id===game.steam_app_id && owner.n===1));
+        owners.some(owner=>owner.steam_app_id===game.steam_app_id && owner.n===1);
     }).slice(0, window?.cap ?? 1);
   }) : await select(sql);
-  const stats = { scanned: 0, refreshed: 0, deferred: 0, failed: 0, deletedReviews: 0, writtenReviews: 0, failureReasons: {} };
+  const stats = { scanned: 0, refreshed: 0, emptyResponses: 0, deferred: 0, failed: 0, deletedReviews: 0, writtenReviews: 0, failureReasons: {} };
   if (window) Object.assign(stats, { shard: window.shard, selected: games.length });
   for (const game of games) {
     // Reserve time for the ten-second fetch timeout, transaction and receipt.
@@ -153,17 +155,20 @@ export async function refreshReviewBatch(sql, { limit = 50, pauseMs = 1000, host
               failures=steam_review_refresh_state.failures+1`;
           return null;
         }
-        const removed = await tx`DELETE FROM public.steam_reviews
-          WHERE game_id = ${game.id} AND recommendation_id <> ALL(${reviews.map(review => review.recommendation_id)}::text[])`;
+        const removed = reviews.length ? await tx`DELETE FROM public.steam_reviews
+          WHERE game_id = ${game.id} AND recommendation_id <> ALL(${reviews.map(review => review.recommendation_id)}::text[])` : null;
         const retained = reviews.length ? await tx`INSERT INTO public.steam_reviews ${tx(reviews, 'game_id', 'recommendation_id', ...REVIEW_COLUMNS)}
           ON CONFLICT (game_id, recommendation_id) DO UPDATE
           SET (${tx(REVIEW_COLUMNS)}) = (${tx(REVIEW_COLUMNS.map(column => `excluded.${column}`))})` : null;
         await tx`INSERT INTO public.steam_review_refresh_state (game_id, attempted_at, next_attempt_at, last_success_at, failures)
-          VALUES (${game.id}, now(), now() + interval '72 hours', now(), 0)
-          ON CONFLICT (game_id) DO UPDATE SET attempted_at = now(), next_attempt_at = now() + interval '72 hours', last_success_at = now(), failures = 0`;
-        return { deleted: removed.count, written: retained?.count ?? 0 };
+          VALUES (${game.id}, now(), now() + interval '72 hours', CASE WHEN ${!!reviews.length} THEN now() END, 0)
+          ON CONFLICT (game_id) DO UPDATE SET attempted_at = now(), next_attempt_at = now() + interval '72 hours', last_success_at = coalesce(excluded.last_success_at, steam_review_refresh_state.last_success_at), failures = 0`;
+        return { deleted: removed?.count ?? 0, written: retained?.count ?? 0 };
       });
       if (!persisted) stats.deferred++;
+      // An empty provider result advances the retry marker only. Do not
+      // report a new cache entry or a publication candidate.
+      else if (!persisted.written) stats.emptyResponses++;
       else {
         stats.deletedReviews += persisted.deleted;
         stats.writtenReviews += persisted.written;
@@ -208,7 +213,7 @@ async function main() {
     const stats = await refreshReviewBatch(sql, { limit: Math.max(1, Math.min(25, requestedLimit)), hosted });
     const error = stats.failed ? `${stats.failed} Steam refreshes failed; remaining work deferred` : null;
     await finishRun(sql, run.id, { rows_scanned: stats.scanned, rows_updated: stats.refreshed, error_message: error,
-      outcome: hosted && !error && !stats.refreshed ? 'deferred' : undefined, metadata: stats, strict: hosted });
+      outcome: !error && !stats.refreshed && (hosted || stats.emptyResponses > 0) ? 'deferred' : undefined, metadata: stats, strict: hosted });
     console.log(JSON.stringify(stats));
     if (error) process.exitCode = 1;
   } catch (error) {
