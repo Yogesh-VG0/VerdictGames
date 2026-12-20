@@ -357,3 +357,13 @@ test('live signing needs a separate unexpired lease, exact table, source and sig
     await assert.rejects(verifyServingBridgePin(input));
   }
 });
+
+test('live read-only qualification precedes both uploads and demands the incumbent latest',async t=>{
+  const pin=repeatFixture(t,true);
+  pin.mode='verify-pin';
+  delete pin.serving.successor.workerVersion;
+  delete pin.serving.servingRollback.release.workerVersion;
+  await assert.rejects(verifyServingBridgePin(pin));
+  pin.cloud.readLatestVersion=()=>uuid(2);
+  assert.equal((await verifyServingBridgePin(pin)).candidateSha256,pin.bridge.candidateSha256);
+});

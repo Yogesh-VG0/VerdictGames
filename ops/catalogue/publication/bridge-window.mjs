@@ -13,7 +13,7 @@ export function bridgeWindow(candidate) {
 }
 
 export function liveWindow(candidate, pair, now) {
-  return pair?.live === true && pair.pages === candidate.predecessorPages &&
+  return pair?.live === true && Number.isSafeInteger(pair.pages) && Object.hasOwn(candidate,"predecessorPages") && pair.pages === candidate.predecessorPages &&
     pair.admission === candidate.active.expiresAt && bridgeWindow(candidate) &&
     candidate.from <= now && now < candidate.until;
 }

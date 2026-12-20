@@ -54,7 +54,7 @@ export async function verifyServingBridgePin({mode, expiredPair, bridge, queue, 
   const {candidate}=openHostedPublication(queue,key);
   const repeat=!!candidate.servingRollback?.previousBridge;
   if(repeat)check(expiredPair && !bridge.forward && servingCutoverBinding(candidate) &&
-    (!restore || serving.servingRollback?.tableGeneration===(candidate.servingRollback.tableGeneration??candidate.successor.generation)));
+    (!(restore || expiredPair.live) || serving.servingRollback?.tableGeneration===(candidate.servingRollback.tableGeneration??candidate.successor.generation)));
   const nested=repeat?candidate.plan:withdrawalDocumentPlan(candidate);
   const {active,successor,plan,denied}=serving;
   if(expiredPair){
@@ -62,13 +62,13 @@ export async function verifyServingBridgePin({mode, expiredPair, bridge, queue, 
     const expected={...nested.manifest,expiresAt:m.expiresAt,
       servingStaticCheckpointSha256:m.servingStaticCheckpointSha256,
       frozenDocumentsSha256:m.frozenDocumentsSha256,artifacts:{...nested.manifest.artifacts,static:m.artifacts.static}};
-    if(restore)check(serving.recoveryPredecessor===bridge.candidateSha256 &&
+    if(restore || expiredPair.live)check(serving.recoveryPredecessor===bridge.candidateSha256 &&
       isDeepStrictEqual(serving.servingRollback?.previousBridge,candidate.plan.manifest) &&
       isDeepStrictEqual(serving.canaries,candidate.canaries) &&
       isDeepStrictEqual(serving.source,{...candidate.source,projectionSha256:nested.manifest.sourceDigest}) &&
-      uuid(successor.workerVersion) && uuid(serving.servingRollback.release.workerVersion));
-    check(!bridge.forward && (restore || !serving.servingRollback) && active.expiresAt===expiredPair.admission &&
-      (expiredPair.live ? repeat && restore && liveWindow(serving,expiredPair,clock()) : active.expiresAt<=clock()) && Number.isSafeInteger(m.expiresAt) && m.expiresAt>clock() &&
+      (!restore || (uuid(successor.workerVersion) && uuid(serving.servingRollback.release.workerVersion))));
+    check(!bridge.forward && (restore || expiredPair.live || !serving.servingRollback) && active.expiresAt===expiredPair.admission &&
+      (expiredPair.live ? repeat && liveWindow(serving,expiredPair,clock()) : active.expiresAt<=clock()) && Number.isSafeInteger(m.expiresAt) && m.expiresAt>clock() &&
       isDeepStrictEqual(m,expected) && migrationDigest(m)===plan.generation &&
       plan.manifestSha256===plan.generation && plan.expectedActive===active.generation &&
       successor.generation===plan.generation && successor.expiresAt===m.expiresAt &&

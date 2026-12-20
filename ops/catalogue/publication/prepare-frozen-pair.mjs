@@ -50,7 +50,8 @@ export async function prepareFrozenPair(inputs) {
   const candidate={kind:'generation',active,successor:{...pins,generation,expiresAt},plan,
     denied:prior.denied,canaries:prior.canaries,source:prior.source,recoveryPredecessor:digest(prior)};
   candidate.servingRollback={previousBridge,tableGeneration:binding.generation,...refreshedBridgeRollback(previousBridge,candidate)};
-  const from=Math.max(now,active.expiresAt);
+  if (inputs.predecessorPages!==undefined) candidate.predecessorPages=inputs.predecessorPages;
+  const from=inputs.predecessorPages===undefined ? Math.max(now,active.expiresAt) : now;
   assert.deepEqual(servingCutoverBinding({...candidate,from,until:from+3600000},{requireStagedRollback:false}),binding);
   return {candidate,release,frozenDocuments};
 }

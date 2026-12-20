@@ -30,7 +30,7 @@ async function main(env) {
     Buffer.byteLength(pairRaw) <= 45_000 && sha256(raw) === env.SERVING_INTAKE_SHA256);
   const { body, completion, successorModuleSha256, rollbackModuleSha256, expiredSteamPairSha256,
     expiredCandidate, acceptedBridge, expiredPair: historical, livePair } = JSON.parse(raw);
-  assert.ok(!historical?.live && (livePair===undefined || (historical===undefined && livePair?.live===true && mode==="sign-and-queue")));
+  assert.ok(!historical?.live && (livePair===undefined || (historical===undefined && livePair?.live===true)));
   const expiredPair=livePair??historical;
   const bridgePin = acceptedBridge !== undefined;
   const restore = mode === "sign-and-queue" && !!expiredPair;
@@ -63,7 +63,7 @@ async function main(env) {
   let sql;
   try {
     const final = mode === "sign-and-queue";
-    const binding = expiredPair && !restore ? servingProjectionBinding(candidate) : servingCutoverBinding(candidate, { requireStagedRollback: final });
+    const binding = historical && !restore ? servingProjectionBinding(candidate) : servingCutoverBinding(candidate, { requireStagedRollback: final });
     assert.ok(binding && candidate.plan.manifest.servingSourceWithdrawal);
     const envelope = final ? { body, signature: publicationSignature(body, key) } : null;
     const opened = final ? openHostedPublication(envelope, key) : null;
@@ -104,7 +104,7 @@ async function main(env) {
       fallback=resolved.recovery;
       if(!expiredPair) await inspectStagedGateway(fallback,config,readToken);
     }
-    if(expiredPair) assert.ok(fallback && (restore ? servingRollback?.previousBridge &&
+    if(expiredPair) assert.ok(fallback && (restore || livePair ? servingRollback?.previousBridge &&
       candidate.recoveryPredecessor===acceptedBridge.candidateSha256 && until-from<=3600000 &&
       from<=Date.now() && (livePair ? liveWindow(candidate,livePair,Date.now()) : active.expiresAt<=from) : !final && !servingRollback));
     const vercel = await readRoutingCredential(config, env);
@@ -165,7 +165,7 @@ async function main(env) {
       if(expiredPair && !restore){
         await (livePair ? inspectLiveGatewayPair(config,fallback,active,livePair,until,readToken) : inspectExpiredGatewayPair(config,fallback,active,expiredPair,readToken));
         assert.ok(Date.now()<until);
-        console.log(JSON.stringify({outcome:"expired-baseline-only",intakeSha256:env.SERVING_INTAKE_SHA256,
+        console.log(JSON.stringify({outcome:livePair?"live-baseline-only":"expired-baseline-only",intakeSha256:env.SERVING_INTAKE_SHA256,
           generation:successor.generation,stage:binding.stage,plan:binding.plan,predecessor:proof.candidateSha256}));
         return;
       }

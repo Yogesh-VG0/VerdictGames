@@ -144,7 +144,7 @@ export async function verifyHeldWithdrawalIngress(config,token,release,build,sen
 // promotion receipt. Both deployments must match the reviewed expired clocks.
 export async function inspectExpiredGatewayPair(config,fallback,active,expired,token,send=fetch){
   requireIsolatedGatewayVersions([config,fallback]);
-  requireMatch(config.cloudflareRouting.signedOrigin!==fallback.cloudflareRouting.signedOrigin &&
+  requireMatch(!expired?.live && config.cloudflareRouting.signedOrigin!==fallback.cloudflareRouting.signedOrigin &&
     Number.isSafeInteger(expired?.pages) && expired.pages<=active.expiresAt &&
     expired.admission===active.expiresAt && active.expiresAt<=Date.now() &&
     valid(version,expired.version));

@@ -392,3 +392,39 @@ test('paired expiry inspection cannot issue live routing proof or accept clock d
   for(const patch of [{pages:1700000000001},{admission:1700000600001},{version:'21111111-1111-4111-8111-111111111111'}])
     await assert.rejects(check(patch));
 });
+test('live pair requires exact shell, admission and serving ingress',async()=>{
+  const {inspectLiveGatewayPair}=await import('./cloudflare-routing.mjs');
+  const now=Date.now();
+  async function check(patch={},down=false){
+    const first=fixture(),next=fixture();
+    const expired={version:'11111111-1111-4111-8111-111111111111',live:true,pages:now+460000,admission:now+600000};
+    for(const [i,{config,state}] of [first,next].entries()){
+      config.cloudflareRouting.signedOrigin=state.signed=(i?'b':'d').repeat(64);
+      config.cloudflareRouting.runtimePin=state.runtime='e'.repeat(64);
+      state.authority={ADMISSION_PAIR_EXPIRES:String(expired.admission)};
+      state.change=(role,bindings)=>{
+        if(role!=='SHELL')return;
+        bindings.find(b=>b.name==='SHELL_FIRST_ISSUED').text=String(expired.pages-480000);
+        bindings.find(b=>b.name==='SHELL_LAST_EXPIRES').text=String(expired.pages);
+      };
+    }
+    for(const [role,w] of Object.entries(next.config.cloudflareRouting.workers)){
+      w.version=w.version.replace(/^0/,'1');
+      if(role!=='GATEWAY')w.name+='-next';
+    }
+    first.state.incumbent=next.state.incumbent=first.config.cloudflareRouting.workers.GATEWAY.version;
+    let sweeps=0;
+    const send=(input,init)=>{
+      const current=sweeps<2||sweeps>=4?first:next;
+      if(new URL(input).pathname.endsWith('/domains'))sweeps++;
+      return current.send(input,init);
+    };
+    const active={routingVersion:cloudflareRouteIdentity(first.config),generation:first.state.signed,expiresAt:expired.admission};
+    first.state.down=down;
+    return inspectLiveGatewayPair(first.config,next.config,active,{...expired,...patch},now+60000,token,send);
+  }
+  assert.equal(await check(),undefined);
+  await assert.rejects(check({},true));
+  for(const patch of [{live:false},{pages:now+459999},{admission:now+600001},{version:'21111111-1111-4111-8111-111111111111'}])
+    await assert.rejects(check(patch));
+});
