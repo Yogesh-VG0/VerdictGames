@@ -182,3 +182,27 @@ test('keeps the leader and rotates two additional activity probes without hiding
   assert.equal(catalogueHealthAccepted(next), false);
   assert.equal(new Set(selected).size, 3);
 });
+
+test('rate-limited game probe fails the health run without browser or feed fanout', async () => {
+  let calls = 0;
+  const result = await checkPublicCatalogueHealth({ now, fetcher: async () => {
+    calls++;
+    return new Response(null, { status: 429 });
+  } });
+  assert.equal(calls, 1);
+  assert.equal(result.failure, 'rate-limited');
+  assert.equal(catalogueHealthAccepted(result), false);
+});
+
+test('player browser only fetches a bounded number of same-origin observation resources', async () => {
+  const { observationBudget } = await import('./check-game-route-health.mjs');
+  const allow = observationBudget();
+  const request = (kind, method = 'GET', host = 'www.verdict.games') => ({
+    resourceType: () => kind, method: () => method, url: () => 'https://' + host + '/resource',
+  });
+  for (const kind of ['image', 'media', 'font']) assert.equal(allow(request(kind)), false);
+  assert.equal(allow(request('script', 'GET', 'other.invalid')), false);
+  assert.equal(allow(request('fetch', 'POST')), false);
+  for (let i = 0; i < 64; i++) assert.equal(allow(request('script')), true);
+  assert.equal(allow(request('fetch')), false);
+});
