@@ -17,6 +17,7 @@ import {migrationDigest as digest} from './reconcile-current-data.mjs';
 import {offlineRanking} from './offline-ranking.mjs';
 import {regenerateHostedPair} from './hosted-pair-regeneration.mjs';
 import {sealPair,openPair} from './paired-artifact.mjs';
+import {readApplicationModules} from './read-application-modules.mjs';
 import {preparePairQueries} from './prepare-pair-queries.mjs';
 import {buildPairModules} from './build-pair-modules.mjs';
 
@@ -116,6 +117,11 @@ async function prepare(env){
       seed:env.CATALOGUE_PAIR_INVENTORY,rank,now,expiresAt,predecessorPages:pages});
     phase='compile private Worker modules';
     const modules=await buildPairModules(draft,env.ESBUILD_MODULE);
+    phase='deployed application build';
+    const worker=staged.successor.workers.PRIVATE_APPLICATION;
+    check(a.APP_BUILD===held.applicationBuild);
+    const application=await readApplicationModules({accountId,worker,build:a.APP_BUILD,token:readToken,
+      client:cloudFor(worker.name)});
     phase='query and owner projections';
     const encoded=[1,2,3].map(i=>env['CATALOGUE_GENRE_INDEX_'+i]).join('');
     const compile=await preparePairQueries({draft:draft.draft,projection,encoded,esbuildModule:env.ESBUILD_MODULE});
@@ -135,6 +141,7 @@ async function prepare(env){
       generation:result.draft.release.generation,recovery:result.draft.candidate.servingRollback.release.generation,
       resultPin,artifactSha256:hash(sealed),documents:result.draft.release.documents.length,
       panels:result.draft.release.gameApi.length,
+      applicationBuild:a.APP_BUILD,applicationModules:application.length,
       queryBoundaryPins:probes.map(p=>digest(p)),modulePins:Object.fromEntries(Object.entries(modules).map(([name,module])=>[name,module.contentSha256])),
       reads:budget.usage()};
   }finally{
