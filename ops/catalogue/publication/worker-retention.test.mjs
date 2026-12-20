@@ -235,3 +235,35 @@ test('sealed pair supplies plain bindings only and preserves the private admissi
   lanes[1].origin.bindings.RELEASE_PIN='9'.repeat(64);
   assert.throws(make);
 });
+
+test('isolation refresh accepts only this operation’s verified version changes',async()=>{
+  const {renewIsolation,stagePrivatePair}=await import('./stage-private-pair.mjs');
+  const f=stageFixture();
+  const evidence=structuredClone(f);
+  const service=evidence.incoming.services.find(s=>s.name.includes(f.retirement.slots[0]));
+  service.version='11111111-1111-4111-8111-111111111111';
+  const receipt={name:service.name,version:service.version};
+  assert.throws(()=>renewIsolation(f,evidence,[],121));
+  assert.equal(renewIsolation(f,evidence,[receipt],121),300100);
+  assert.throws(()=>renewIsolation(f,evidence,[receipt,receipt],121));
+  assert.throws(()=>renewIsolation(f,evidence,[receipt],300100));
+  evidence.queue.pending=true;
+  assert.throws(()=>renewIsolation(f,evidence,[receipt],121));
+  let wrote=false;
+  await assert.rejects(stagePrivatePair({archive:{sample:true},deploy:()=>{wrote=true;}}),/Unverified private/);
+  assert.equal(wrote,false);
+});
+
+test('private deployment readback rejects changed script, extra credentials and preview links',async()=>{
+  const {verifyPrivateBindings}=await import('./stage-private-pair.mjs');
+  const id='11111111-1111-4111-8111-111111111111';
+  const input={config:{name:'verdictgames-r111111111111-search',vars:{PIN:'a'}},role:'search',after:true,
+    subdomain:{enabled:false,previews_enabled:false},settings:{observability:{enabled:false}},
+    deployment:{versions:[{percentage:100,version_id:id}]},expected:id,
+    version:{id,resources:{script:{etag:'1'.repeat(64)},bindings:[{type:'plain_text',name:'PIN',text:'a'}]}}};
+  assert.equal(verifyPrivateBindings(input).version,id);
+  for(const patch of [{expected:'2'.repeat(36)},{subdomain:{enabled:false,previews_enabled:true}},
+      {settings:{logpush:true}},{role:'gateway'}])assert.throws(()=>verifyPrivateBindings({...input,...patch}));
+  input.version.resources.bindings.push({type:'secret_text',name:'EXTRA'});
+  assert.throws(()=>verifyPrivateBindings(input));
+});
