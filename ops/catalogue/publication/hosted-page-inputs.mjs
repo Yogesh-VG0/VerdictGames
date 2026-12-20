@@ -108,9 +108,12 @@ export async function readPageInputs({ project, publishableKey, catalogue, esbui
   }
   const raw = Buffer.concat(chunks),
     fetched_at = new Date().toISOString();
-  const payload = filterGXCalendarEntriesByMonth(
-    JSON.parse(raw).data.sectionType[0].games,
-    fetched_at.slice(0, 7),
-  );
-  return { saved, ranks, gxSnapshot: { payload, fetched_at, snapshot_version: 2 }, gxPin: sha(raw) };
+  const games = JSON.parse(raw).data.sectionType[0].games;
+  const payload = filterGXCalendarEntriesByMonth(games, fetched_at.slice(0, 7));
+  const date = new Date(fetched_at);
+  const boundary = Date.UTC(date.getUTCFullYear(), date.getUTCMonth() + 1, 1);
+  const next = boundary < date.getTime() + 43200000
+    ? filterGXCalendarEntriesByMonth(games, new Date(boundary).toISOString().slice(0, 7))
+    : [];
+  return { saved, ranks, gxSnapshot: { payload, next, fetched_at, snapshot_version: 2 }, gxPin: sha(raw) };
 }

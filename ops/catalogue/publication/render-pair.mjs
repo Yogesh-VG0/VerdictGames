@@ -24,7 +24,8 @@ export async function renderPair(
   const db = 'https://' + ref + '.supabase.co',
     key = 'sb_publishable_offlineOnly01234567890123456789012345';
   const gxFetchedAt = gxSnapshot.fetched_at,
-    gxMonth = gxFetchedAt.slice(0, 7);
+    fetchedMonth = gxFetchedAt.slice(0, 7);
+  let gxMonth = fetchedMonth, selected = gxSnapshot.payload;
   assert(
     gxSnapshot.snapshot_version === 2 &&
       gxSnapshot.payload.length > 0 &&
@@ -76,7 +77,8 @@ export async function renderPair(
         assert.equal(u.searchParams.get('month_key'), 'eq.' + gxMonth);
         assert.equal(u.searchParams.get('select'), 'payload,fetched_at,snapshot_version');
         gxReads++;
-        return Response.json(request.headers.get('accept')?.includes('object') ? gxSnapshot : [gxSnapshot]);
+        const page = { payload: selected, fetched_at: gxFetchedAt, snapshot_version: 2 };
+        return Response.json(request.headers.get('accept')?.includes('object') ? page : [page]);
       }
       if (u.origin === db && u.pathname.includes('gx_')) return new Response(null, { status: 503 });
       if (
@@ -319,7 +321,16 @@ export async function renderPair(
     );
     assert(issued >= shell.manifest.issued && expires <= Math.min(release.expiresAt, shell.manifest.expires));
     assert(expires < Math.min(Date.parse(saved.fetched_at), Date.parse(gxFetchedAt)) + 43200000);
-    assert.equal(new Date(expires).toISOString().slice(0, 7), gxMonth);
+    // The paired shell selects the new window at midnight UTC. Both
+    // months must come from the same response with its real fetch time.
+    gxMonth = new Date(issued).toISOString().slice(0, 7);
+    selected = gxMonth === fetchedMonth ? gxSnapshot.payload : gxSnapshot.next;
+    assert(Array.isArray(selected) && selected.length > 0);
+    assert(selected.every((game) => game.releaseDate.slice(0, 7) === gxMonth));
+    if (new Date(expires).toISOString().slice(0, 7) !== gxMonth) {
+      const nextMonth = new Date(expires).toISOString().slice(0, 7);
+      assert(gxSnapshot.next?.length && gxSnapshot.next.every((g) => g.releaseDate.slice(0, 7) === nextMonth));
+    }
     events.length = 0;
     gxReads = 0;
     gxFallbacks = 0;
