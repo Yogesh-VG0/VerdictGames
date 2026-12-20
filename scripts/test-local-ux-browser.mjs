@@ -152,6 +152,16 @@ try {
           assert.deepEqual(observations, [now.getTime(), Date.parse(compared.players_updated_at)],
             'Compare preserves each Steam observation timestamp even when one is older');
           assert.equal(await players.getByText('Players Now', { exact: true }).count(), 0);
+          await page.getByRole('button', { name: 'Swap games' }).click();
+          await page.waitForURL(url => url.searchParams.get('g1') === compared.slug && url.searchParams.get('g2') === 'ux-fixture-hades');
+          await page.reload({ waitUntil: 'domcontentloaded' });
+          await page.getByRole('region', { name: 'Verdict for Hades', exact: true }).waitFor();
+          assert.equal(await page.getByRole('combobox', { name: 'Search first game...' }).inputValue(), compared.title);
+          await page.getByRole('button', { name: 'Remove first game' }).click();
+          await page.waitForURL(url => !url.searchParams.has('g1') && url.searchParams.get('g2') === 'ux-fixture-hades');
+          await page.getByRole('region', { name: 'Selected comparison game' }).waitFor();
+          await page.getByRole('button', { name: 'Remove second game' }).click();
+          await page.waitForURL(base + '/compare');
         }
         if (name === 'game' && width === 390) {
           const breadcrumb = page.getByRole('navigation', { name: 'Breadcrumb' });

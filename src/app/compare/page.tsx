@@ -18,7 +18,7 @@ import SafeImage from "@/components/ui/SafeImage";
 import { OrientedCardImage } from "@/components/CatalogueCardArtwork";
 import { Skeleton } from "@/components/ui/Skeleton";
 import type { Game } from "@/lib/types";
-import { Swords, Gamepad2 } from "lucide-react";
+import { ArrowLeftRight, Swords, Gamepad2, X } from "lucide-react";
 import GradientText from "@/components/ui/GradientText";
 import SteamObservationTime from "@/components/SteamObservationTime";
 
@@ -163,8 +163,15 @@ function GameSearchInput({ value, selectedTitle, onSelect, placeholder, inputId,
         }}
         placeholder={placeholder}
         aria-label={placeholder}
-        className="w-full h-11 px-4 text-sm rounded-xl bg-surface border border-border text-foreground placeholder:text-tertiary focus:outline-none focus:border-accent/50 focus:ring-1 focus:ring-accent/20 transition-all"
+        className={cn("w-full h-11 px-4 text-sm rounded-xl bg-surface border border-border text-foreground placeholder:text-tertiary focus:outline-none focus:border-accent/50 focus:ring-1 focus:ring-accent/20 transition-all", value && "pr-12")}
       />
+      {value && (
+        <button type="button" aria-label={inputName === 'firstGame' ? 'Remove first game' : 'Remove second game'}
+          onClick={() => onSelect('')}
+          className="absolute right-0 top-0 grid size-11 place-items-center rounded-xl text-secondary hover:text-foreground focus-visible:ring-2 focus-visible:ring-accent">
+          <X aria-hidden="true" className="size-4" />
+        </button>
+      )}
       {open && query.length >= 2 && (!settled || isFetching) && <p role="status" className="mt-2 text-xs text-secondary">Searching games…</p>}
       {open && settled && isError && <p role="alert" className="mt-2 text-sm text-secondary">Search could not be loaded. <button onClick={() => refetch()} className="underline">Try again</button></p>}
       {open && settled && !isFetching && !isError && debouncedQuery.length >= 2 && results && !suggestions.length && <p role="status" className="mt-2 text-sm text-secondary">No matching games. Try another title.</p>}
@@ -246,13 +253,15 @@ function CompareContent() {
     staleTime: 300000,
   });
 
-  function handleSelect(side: 1 | 2, slug: string) {
-    const next1 = side === 1 ? slug : slug1;
-    const next2 = side === 2 ? slug : slug2;
+  function updateComparison(next1: string, next2: string) {
     const params = new URLSearchParams();
     if (next1) params.set('g1', next1);
     if (next2) params.set('g2', next2);
-    router.replace(`/compare?${params}`, { scroll: false });
+    router.replace(params.size ? `/compare?${params}` : '/compare', { scroll: false });
+  }
+
+  function handleSelect(side: 1 | 2, slug: string) {
+    updateComparison(side === 1 ? slug : slug1, side === 2 ? slug : slug2);
   }
 
   const game1 = data?.game1;
@@ -283,6 +292,13 @@ function CompareContent() {
           <GameSearchInput key={`second-${g2}`} value={g2} selectedTitle={game2?.title ?? (slug2 ? single.data?.title : undefined)} onSelect={(s) => handleSelect(2, s)} placeholder="Search second game..." inputId="compare-second-game" inputName="secondGame" />
         </div>
       </FadeInSection>
+
+      {slug1 && slug2 && slug1 !== slug2 && (
+        <button type="button" onClick={() => updateComparison(slug2, slug1)}
+          className="mx-auto flex min-h-11 items-center gap-2 rounded-xl border border-border bg-surface px-4 text-sm font-medium hover:border-accent focus-visible:ring-2 focus-visible:ring-accent">
+          <ArrowLeftRight aria-hidden="true" className="size-4" /> Swap games
+        </button>
+      )}
 
       {/* Comparison */}
       {Boolean(slug1 || slug2) && !(slug1 && slug2) && <section aria-label="Selected comparison game" className="rounded-2xl border border-border bg-surface p-6 space-y-4">
