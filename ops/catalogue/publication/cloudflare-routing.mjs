@@ -144,12 +144,27 @@ export async function verifyHeldWithdrawalIngress(config,token,release,build,sen
 // promotion receipt. Both deployments must match the reviewed expired clocks.
 export async function inspectExpiredGatewayPair(config,fallback,active,expired,token,send=fetch){
   requireIsolatedGatewayVersions([config,fallback]);
-  requireMatch(config.cloudflareRouting.signedOrigin!==fallback.cloudflareRouting.signedOrigin &&
+  requireMatch(!expired?.live && config.cloudflareRouting.signedOrigin!==fallback.cloudflareRouting.signedOrigin &&
     Number.isSafeInteger(expired?.pages) && expired.pages<=active.expiresAt &&
     expired.admission===active.expiresAt && active.expiresAt<=Date.now() &&
     valid(version,expired.version));
   await inspectBindings(config,token,active,send,true,undefined,0,expired);
   await inspectBindings(fallback,token,null,send,true,config.cloudflareRouting.workers.GATEWAY.version,0,expired);
+}
+
+// Validate both existing slots and their exact admission lease while the
+// incumbent is still serving. A closed ingress is never a live proof.
+export async function inspectLiveGatewayPair(config,fallback,active,pair,through,token,send=fetch){
+  requireIsolatedGatewayVersions([config,fallback]);
+  requireMatch(pair?.live===true && valid(version,pair.version) &&
+    Number.isSafeInteger(through) && Date.now()<through && Number.isSafeInteger(pair.pages) &&
+    through+300000<pair.pages && pair.pages<=active.expiresAt && pair.admission===active.expiresAt &&
+    config.cloudflareRouting.signedOrigin!==fallback.cloudflareRouting.signedOrigin);
+  const lease={version:pair.version,pages:pair.pages,admission:pair.admission,through};
+  await inspectBindings(config,token,active,send,true,undefined,through,lease);
+  await inspectBindings(fallback,token,null,send,true,config.cloudflareRouting.workers.GATEWAY.version,through,lease);
+  await verifyCloudflareRouting(config,token,active,send);
+  requireMatch(Date.now()<through);
 }
 
 async function inspectBindings(config,token,release,send,publicTraffic,incumbentGateway,through=0,expired){
@@ -255,7 +270,7 @@ async function inspectBindings(config,token,release,send,publicTraffic,incumbent
         const first=time('SHELL_FIRST_ISSUED'),last=time('SHELL_LAST_EXPIRES');
         requireMatch(Number.isSafeInteger(through)&&through>=0&&first<=Date.now()&&
           last<=authority.expires&&last-first>=480000&&(last-first-300000)%180000===0);
-        authority.checkLease=()=>requireMatch(expired ? last===expired.pages && last<=Date.now() :
+        authority.checkLease=()=>requireMatch(expired ? last===expired.pages && (through ? Math.max(Date.now(),through)<last : last<=Date.now()) :
           Date.now()>=first&&Math.max(Date.now(),through)<last);
         authority.checkLease();
         const assets=bindings.filter(b=>b.type==='assets');

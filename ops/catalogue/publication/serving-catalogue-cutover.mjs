@@ -1,3 +1,4 @@
+import { bridgeWindow } from './bridge-window.mjs';
 import assert from "node:assert/strict";
 import { refreshedBridgeRollback } from "./refreshed-bridge-rollback.mjs";
 import { migrationDigest } from "./reconcile-current-data.mjs";
@@ -125,7 +126,7 @@ export function servingCutoverBinding(candidate, { requireStagedRollback = true 
   // Require the entire prior manifest to reproduce the acknowledged generation.
   // Neither changing just a date nor substituting an arbitrary package is valid.
   if (servingRollback?.previousBridge !== undefined) {
-    assert.ok(manifest.servingSourceWithdrawal && active.expiresAt <= candidate.from &&
+    assert.ok(manifest.servingSourceWithdrawal && bridgeWindow(candidate) &&
       (repeat || manifest.artifacts.static !== active.assetSha256) && digest.test(manifest.frozenDocumentsSha256 ?? ""));
     const expected = refreshedBridgeRollback(servingRollback.previousBridge, candidate);
     assert.deepEqual(rollback, expected.manifest);

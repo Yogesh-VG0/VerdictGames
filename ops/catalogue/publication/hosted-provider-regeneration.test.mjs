@@ -216,4 +216,11 @@ test('signed health repairs use one mapped summary, skip denied and pending evid
   sqlite.exec("DELETE FROM catalogue_provider_evidence");
   put(933110, { steam_review_summary: { observedAt: at - 1000 } });
   assert.equal(await check(), null);
+  const later=at+7*86400000;
+  assert.equal((await pendingRouteSummary(db,new Set(),later,0)).id,target);
+});
+
+test('scheduled metadata preparation alternates Steam and RAWG',async()=>{
+  const {steamMetadataSlot}=await import('./provider-metadata-generation.mjs');
+  assert.deepEqual([1,7,13,19].map(h=>steamMetadataSlot(Date.UTC(2026,11,20,h,13))),[true,false,true,false]);
 });

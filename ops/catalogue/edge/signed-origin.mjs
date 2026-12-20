@@ -63,7 +63,7 @@ export function signedOrigin({generation,expires,origin,runtime,gameApi=[]},app,
       // Do not forward credentials, untrusted routing headers, projection
       // switches, cache validators or fallback query parameters to the signer.
       const r=await env.SIGNED_CATALOGUE.fetch(new Request(origin+resource,{
-        method,redirect:'manual',cache:'no-store',signal:AbortSignal.timeout(6000)}));
+        method,headers:{'x-verdict-request-generation':generation},redirect:'manual',cache:'no-store',signal:AbortSignal.timeout(6000)}));
       if(r.status===200&&fresh()&&!r.headers.has('set-cookie')&&
         r.headers.get('x-verdict-generation')===generation&&
         (!panel||(r.headers.get('x-verdict-canonical-slug')===path.split('/')[3]&&

@@ -53,7 +53,16 @@ test('prior attempts rotate behind missing observations and held failures are no
 });
 
 test('coverage treats missing and stale excerpts separately from successful runs',async()=>{
-  const result=await reviewCoverage(async()=>[{total:5314,cached:2934,fresh45:25,week:12}]);
+  const result=await reviewCoverage(async(parts,legacy)=>{
+    const query=parts.join('?');
+    assert.ok(legacy.includes('counter-strike-global-offensive:730'));
+    assert.match(query,/count\(\*\) FILTER \(WHERE eligible\) OVER \(PARTITION BY steam_app_id\)/);
+    assert.match(query,/GROUP BY source_game_id HAVING count\(\*\)=1/);
+    assert.match(query,/CASE WHEN g.eligible AND g.n=1 AND m.owner IS NOT NULL/);
+    assert.match(query,/attempted_at>now\(\)/);
+    return [{total:5314,cached:2934,fresh45:25,week:12,unverified:77}];
+  });
+  assert.equal(result.unverified,77);
   assert.equal(result.backlog,5289);
   assert.equal(result.missingOrInconsistent,2380);
   assert.equal(result.belowPace,true);

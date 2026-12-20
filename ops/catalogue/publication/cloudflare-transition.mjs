@@ -1,3 +1,4 @@
+import { bridgeWindow } from './bridge-window.mjs';
 import { servingCutoverBinding } from './serving-catalogue-cutover.mjs';
 import { isMissedWithdrawal } from "./missed-withdrawal.mjs";
 import assert from "node:assert/strict";
@@ -26,7 +27,7 @@ export function buildCloudflareTransition({candidate, id}, configs) {
       configs.active.cloudflareRouting.freezeControls===controls &&
       configs.successor.cloudflareRouting.freezeControls===controls &&
       configs.recovery.cloudflareRouting.freezeControls===controls &&
-      successor.sourceControlsSha256===controls && active.expiresAt<=from && from<until &&
+      successor.sourceControlsSha256===controls && bridgeWindow(candidate) && from<until &&
       until<successor.expiresAt && successor.expiresAt===recovery.expiresAt &&
       sha(candidate.recoveryPredecessor) && candidate.denied.length===7);
   }else{

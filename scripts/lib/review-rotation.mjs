@@ -1,3 +1,4 @@
+import { legacySharedSteamKeys } from '../../src/lib/utils/steam-identity.mjs';
 import { hourlyPlayersCron, isFreshSlot, matchesSlot, parseUtcMinute } from '../../ops/maintenance-cron/slots.mjs';
 
 // 127 is coprime with 22 hourly slots per day. A missed hour therefore
@@ -35,20 +36,33 @@ export async function reviewCoverage(tx) {
         min(fetched_at) AS oldest, max(fetched_at) AS newest,
         bool_and(fetched_at IS NOT NULL AND steam_app_id IS NOT NULL) AS complete
       FROM public.steam_reviews GROUP BY game_id
+    ), inventory AS (
+      SELECT id,steam_app_id,concat(slug, ':', steam_app_id) <> ALL(${legacySharedSteamKeys}::text[]) AS eligible
+      FROM public.games WHERE steam_app_id>0
+    ), owners AS (
+      SELECT *,count(*) FILTER (WHERE eligible) OVER (PARTITION BY steam_app_id) AS n
+      FROM inventory
+    ), claims AS (
+      SELECT source_game_id,min(game_id::text) AS owner
+      FROM public.game_sources WHERE source_name='steam'
+      GROUP BY source_game_id HAVING count(*)=1
     ), observations AS (
       SELECT s.failures, s.attempted_at,
-        CASE WHEN c.complete AND c.lo=g.steam_app_id AND c.hi=g.steam_app_id AND c.newest<=now()
+        g.eligible AND g.n=1 AND m.owner IS NOT NULL AS verified,
+        CASE WHEN g.eligible AND g.n=1 AND m.owner IS NOT NULL
+          AND c.complete AND c.lo=g.steam_app_id AND c.hi=g.steam_app_id AND c.newest<=now()
           THEN c.oldest END AS observed
-      FROM public.games g LEFT JOIN cached c ON c.game_id=g.id
+      FROM owners g LEFT JOIN cached c ON c.game_id=g.id
+      LEFT JOIN claims m ON m.source_game_id=g.steam_app_id::text AND m.owner=g.id::text
       LEFT JOIN public.steam_review_refresh_state s ON s.game_id=g.id
-      WHERE g.steam_app_id>0
     )
     SELECT count(*)::int AS total, count(observed)::int AS cached,
+      count(*) FILTER (WHERE NOT verified)::int AS unverified,
       count(*) FILTER (WHERE observed>=now()-interval '72 hours')::int AS fresh72,
       count(*) FILTER (WHERE observed>=now()-interval '45 days')::int AS fresh45,
       count(*) FILTER (WHERE observed>=now()-interval '7 days')::int AS week,
       count(*) FILTER (WHERE failures>0)::int AS failed,
-      count(*) FILTER (WHERE attempted_at IS NULL OR attempted_at<now()-interval '45 days')::int AS unattended,
+      count(*) FILTER (WHERE attempted_at IS NULL OR attempted_at>now() OR attempted_at<now()-interval '45 days')::int AS unattended,
       ceil(extract(epoch FROM now()-min(observed))/3600)::int AS oldest_hours
     FROM observations`;
   return { ...row, backlog: row.total-row.fresh45, missingOrInconsistent: row.total-row.cached,

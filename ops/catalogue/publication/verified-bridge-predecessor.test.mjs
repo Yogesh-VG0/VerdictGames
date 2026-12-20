@@ -249,7 +249,7 @@ test('expired receipt is evidence only, restricted to a new static projection of
 import {refreshedBridgeRollback} from './refreshed-bridge-rollback.mjs';
 const fixtureHashes=id=>({'sitemap.xml':hash(id)});
 const fixtureDocuments=id=>({kind:'frozen-documents-v1',projectionDigest:hash(id+100)});
-function repeatFixture(t){
+function repeatFixture(t,early=false){
   const {pin,db}=fixture(t);
   const {key,cloud,bridge}=pin;
   const releases=JSON.parse(pin.queue.body);
@@ -270,7 +270,7 @@ function repeatFixture(t){
   const active={...releases.successor,workerVersion:uuid(1),expiresAt:900,generation:hash(prior),routingVersion:cloudflareRouteIdentity(old)};
   source.projectionSha256=documents.sourceDigest;
   const issue=(active,prev,expiresAt,from,id,predecessor)=>{
-    const manifest={...prev,expiresAt,artifacts:{...prev.artifacts,static:hash(fixtureHashes(id))},
+    const manifest={...prev,expiresAt,artifacts:{...prev.artifacts,static:hash(fixtureHashes(early?2:id))},
       frozenDocumentsSha256:hash(fixtureDocuments(id)),servingStaticCheckpointSha256:hash(id+200)};
     const generation=hash(manifest);
     const successor={...active,assetSha256:manifest.artifacts.static,generation,expiresAt,
@@ -283,7 +283,7 @@ function repeatFixture(t){
     Object.assign(candidate.servingRollback.release,{workerVersion:uuid(id+1),workerContentEtag:hash(id+21)});
     return candidate;
   };
-  const candidate=issue(active,documents,80000,1000,2,hash(571));
+  const candidate=issue(active,documents,early?800000:80000,1000,2,hash(571));
   const {successor,servingRollback:{release}}=candidate;
   const config=frozen(20,successor.generation),recovery=frozen(30,release.generation);
   const routingVersion=cloudflareRouteIdentity(config);
@@ -301,15 +301,16 @@ function repeatFixture(t){
     const result=read(worker);
     result.resources.script.etag=lane.workerContentEtag;
     for(const binding of result.resources.bindings){
+      if(binding.name==='PUBLICATION_EXPIRES_AT')binding.text=String(lane.expiresAt);
       if(binding.name==='PUBLIC_CATALOGUE_GENERATION')binding.text=lane.generation;
       if(binding.name==='PUBLICATION_ASSET_SHA256')binding.text=lane.assetSha256;
     }
     return result;
   };
   cloud.readLatestVersion=()=>uuid(4);
-  return {...pin,config,mode:'sign-and-queue',clock:()=>82000,expiredPair:{admission:80000},
+  return {...pin,config,mode:'sign-and-queue',clock:()=>early?81501:82000,expiredPair:early?{admission:800000,pages:750000,live:true}:{admission:80000},
     queue:{...pin.queue,body,signature,candidate_sha256:id},
-    serving:issue({...successor,routingVersion},candidate.plan.manifest,100000,81500,4,id)};
+    serving:{...issue({...successor,routingVersion},candidate.plan.manifest,early?1000000:100000,81500,4,id),...(early?{predecessorPages:750000}:{})}};
 }
 
 test('repeat restore requires an acknowledged frozen pair, live marker identity and unchanged source',async t=>{
@@ -342,4 +343,27 @@ test('offline regeneration refuses missing acknowledgement, mismatched inputs an
     change(modified);
     assert.throws(()=>requireFrozenInputs(modified));
   }
+});
+
+test('live signing needs a separate unexpired lease, exact table, source and signed window',async t=>{
+  const pin=repeatFixture(t,true);
+  assert.equal((await verifyServingBridgePin(pin)).candidateSha256,pin.bridge.candidateSha256);
+  for(const change of [p=>p.clock=()=>82500,p=>p.clock=()=>81499,p=>p.expiredPair.live=false,
+    p=>p.expiredPair.pages--,p=>p.serving.servingRollback.tableGeneration=hash(7),
+    p=>p.serving.source.complete=false,p=>p.serving.successor.epoch++,
+    p=>p.serving.until=450000,p=>p.cloud.readLatestVersion=()=>uuid(3)]){
+    const input=repeatFixture(t,true);
+    change(input);
+    await assert.rejects(verifyServingBridgePin(input));
+  }
+});
+
+test('live read-only qualification precedes both uploads and demands the incumbent latest',async t=>{
+  const pin=repeatFixture(t,true);
+  pin.mode='verify-pin';
+  delete pin.serving.successor.workerVersion;
+  delete pin.serving.servingRollback.release.workerVersion;
+  await assert.rejects(verifyServingBridgePin(pin));
+  pin.cloud.readLatestVersion=()=>uuid(2);
+  assert.equal((await verifyServingBridgePin(pin)).candidateSha256,pin.bridge.candidateSha256);
 });

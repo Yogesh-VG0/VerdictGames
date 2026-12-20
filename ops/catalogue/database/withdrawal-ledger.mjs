@@ -107,13 +107,43 @@ export function createWithdrawalLedger(db) {
   };
 }
 
+// Only compiled successor bundles know this exact pair. During a managed
+// handoff the incumbent remains authoritative until gateway propagation.
+// The signed queue, live claim, promotion proof and epoch must all agree.
+export async function permitsHandoff(db, generation, pair, now = Date.now()) {
+  if (!pair || !digest.test(generation) || generation !== pair.next || !digest.test(pair.previous) ||
+      generation === pair.previous || !Number.isSafeInteger(pair.pages) || now >= pair.pages) return false;
+  const row = await db.prepare(`SELECT 1 AS permitted FROM visibility_epoch s
+    JOIN visibility_certificate c ON c.generation=s.active_generation AND c.epoch=s.epoch
+    JOIN hosted_publication_candidate q ON q.slot=1
+    JOIN hosted_publication_transition h ON h.predecessor=q.body->>'$.active.workerVersion'
+      AND h.target=q.body->>'$.successor.workerVersion' AND h.candidate_sha256=q.candidate_sha256
+    JOIN hosted_publication_transition_event e ON e.predecessor=h.predecessor AND e.claim_utc=h.claim_utc
+      AND e.candidate_sha256=h.candidate_sha256 AND e.target=h.target AND e.event='promotion-intent'
+    WHERE s.slot=1 AND c.generation=? AND c.manifest_sha256=c.generation
+      AND q.body->>'$.active.generation'=c.generation AND q.body->>'$.successor.generation'=?
+      AND q.body->>'$.successor.epoch'=s.epoch AND q.body->>'$.predecessorPages'=?
+      AND q.body->>'$.from'<=? AND q.body->>'$.until'>? AND h.accepted_utc IS NULL
+      AND length(e.proof->>'$.gatewayApproval')=64
+      AND NOT EXISTS (SELECT 1 FROM visibility_command WHERE source_revision IS NULL)
+      AND NOT EXISTS (SELECT 1 FROM source_mutation_barrier WHERE outcome IS NULL)
+      AND EXISTS (SELECT 1 FROM hosted_publication_transition_event a WHERE a.predecessor=h.predecessor
+        AND a.claim_utc=h.claim_utc AND a.candidate_sha256=h.candidate_sha256 AND a.target=h.target AND a.event='activation-intent')
+      AND NOT EXISTS (SELECT 1 FROM hosted_publication_transition_event a WHERE a.predecessor=h.predecessor
+        AND a.claim_utc=h.claim_utc AND a.event IN ('rollback-intent','recovered'))`)
+    .bind(pair.previous,generation,pair.pages,now,now).first();
+  return row?.permitted === 1;
+}
+
 export async function visibilityPermitsServing(db, generation, sha256) {
   if (!db || !digest.test(generation ?? '') || !digest.test(sha256 ?? '')) return false;
   try {
     const row = await db.prepare(`SELECT 1 AS permitted FROM visibility_epoch AS state
       JOIN visibility_certificate AS cert ON cert.generation = state.active_generation AND cert.epoch = state.epoch
       WHERE state.slot = 1 AND cert.generation = ? AND cert.manifest_sha256 = ?`).bind(generation, sha256).first();
-    return row?.permitted === 1;
+    if (row?.permitted === 1) return true;
+    if (typeof VG_SIGNED_HANDOFF === 'undefined' || generation !== sha256) return false;
+    return await permitsHandoff(db,generation,VG_SIGNED_HANDOFF);
   } catch {
     return false;
   }

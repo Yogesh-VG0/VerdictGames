@@ -107,13 +107,17 @@ async function reviewedPresentation(db, sql, target, denied, signedPatch) {
       ...(milestone && { releaseCorrections: true, previousYear: milestone.previous.slice(0, 4) }), ...(studio && { studio }) } };
 }
 
+// The four protected preparation slots fall at 01, 07, 13 and 19 UTC.
+// Rotate by the six-hour slot, matching the provider evidence collector.
+export const steamMetadataSlot = now => Math.floor(now / 21600000) % 2 === 0;
+
 export async function findProviderMetadata({ db, sql, active, state, now, steamEnabled = false, steamPairs = false, releaseCorrections = false, portraitSlug, presentationSlug }) {
   if (presentationSlug) {
     const reviewed = await reviewedPresentation(db, sql, presentationSlug, state.denied);
     return reviewed && { record: reviewed.record,
       refresh: { kind: 'reviewed-presentation', baseGeneration: active.generation, observedAt: now, ...reviewed.proof } };
   }
-  if (steamEnabled && (portraitSlug || Math.floor(now / 3_600_000) % 2 === 0)) {
+  if (steamEnabled && (portraitSlug || steamMetadataSlot(now))) {
     const steam = await db.prepare(`SELECT g.id,g.slug,g.detail,e.provider_id AS providerId,e.observed_at AS observedAt,e.fields
       FROM catalogue_provider_evidence e JOIN game g ON g.id=e.game_id
       WHERE e.provider='steam' AND e.observed_at>? AND e.observed_at<=?

@@ -30,25 +30,31 @@ try {
     await tx`SET LOCAL transaction_timeout='4500ms'`;
     const rows = await tx`
     SELECT job_name, max(finished_at) FILTER (WHERE status = 'success') AS last_success,
+      max(finished_at) FILTER (WHERE status = 'success' AND (rows_created>0 OR rows_updated>0)) AS last_change,
+      sum(coalesce(rows_created,0)::bigint+coalesce(rows_updated,0))
+        FILTER (WHERE status='success' AND finished_at>=now()-interval '24 hours') AS changes_day,
       max(finished_at) FILTER (WHERE status IN ('error', 'deferred')) AS last_problem
     FROM public.scheduler_runs
     WHERE job_name = ANY(${Object.keys(expectations)}::text[]) AND started_at >= now() - interval '10 days'
+      AND finished_at BETWEEN started_at AND now()
     GROUP BY job_name
     `;
     return { rows, coverage:await measureEnrichment(tx), reviews:await reviewCoverage(tx) };
   });
-  const summary = ['| Worker | Last success (UTC) | Last failure or deferral (UTC) |', '| --- | --- | --- |'];
+  const summary = ['Successful job receipts cover the last ten days. Reported row changes may include repeat updates. Publication requires a separate receipt.', '',
+    '| Worker | Last success (UTC) | Last success reporting changes (UTC) | Rows reported changed in 24h | Last failure or deferral (UTC) |',
+    '| --- | --- | --- | --- | --- |'];
   const stale = [];
   for (const [job, hours] of Object.entries(expectations)) {
     const row = rows.find(item => item.job_name === job);
     const last = row?.last_success;
     if (!last || Date.now() - new Date(last).getTime() > hours * 3_600_000) stale.push(job);
-    summary.push(`| ${job} | ${last?.toISOString() ?? 'Unavailable'} | ${row?.last_problem?.toISOString() ?? '-'} |`);
+    summary.push(`| ${job} | ${last?.toISOString() ?? 'Unavailable'} | ${row?.last_change?.toISOString() ?? '-'} | ${row?.changes_day ?? 0} | ${row?.last_problem?.toISOString() ?? '-'} |`);
   }
   console.log(JSON.stringify({steamReviewCache:reviews}));
   summary.push('', '### Steam review excerpts across all positive Steam mappings',
     '', `${reviews.fresh72}/${reviews.total} within 72 hours, ${reviews.fresh45} within 45 days. Oldest confirmed cache ${reviews.oldest_hours ?? 'unknown'} hours.`,
-    '', `${reviews.week} within seven days, ${reviews.unattended} without an attempt in 45 days, ${reviews.failed} with failures, ${reviews.missingOrInconsistent} missing or inconsistent.`);
+    '', `${reviews.week} within seven days, ${reviews.unattended} without an attempt in 45 days, ${reviews.failed} with failures, ${reviews.missingOrInconsistent} missing or inconsistent. ${reviews.unverified} mappings lack a unique active owner and matching source claim.`);
   if (reviews.belowPace || reviews.unattended > 0) {
     console.warn('::warning title=Steam excerpt backlog::Check rotation throughput, eligibility, quarantines and provider failures.');
   }

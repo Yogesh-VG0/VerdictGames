@@ -59,6 +59,7 @@ let phase = "hosted identity";
 function publicationRoute(config, opened, env, release, token, held=false) {
   const route=withdrawalRoute(config,opened,env.CATALOGUE_WITHDRAWAL_ROUTING_SHA256,release,Date.now());
   if (!route) return verifyPublicationRouting(config,token,release);
+  if(route.phase==='active' && opened.candidate.predecessorPages) return verifyPublicationRouting(route.config,token,route.pins);
   if(route.phase==='active' && opened.candidate.servingRollback?.previousBridge)
     return verifyClosedPredecessor(route.config,token,route.pins);
   if (held && route.phase==='active')
@@ -1024,7 +1025,7 @@ async function run(env, allowPreparation = true, readBudget, admissionSample) {
     async function requireServingFence({ rollback = false } = {}) {
       const [worker, state] = await Promise.all([cloud.readDeployment(), cloud.readLedger(), routing(active)]);
       assert.ok((worker === successor.workerVersion || rollback && worker === candidate.servingRollback.release.workerVersion) &&
-        matchesServingSuspension(state, candidate), 'Serving cutover lost its suspended certificate or staged Worker fence');
+        (candidate.predecessorPages ? matchesPublicationPredecessor(state,candidate) : matchesServingSuspension(state, candidate)), 'Serving cutover lost its suspended certificate or staged Worker fence');
     }
     const evidence = {
       async reserveServing(value) {
@@ -1037,6 +1038,14 @@ async function run(env, allowPreparation = true, readBudget, admissionSample) {
             verifyStaticCheckpointIntake(control, successor.assetSha256, checkpointKey, value.plan.manifest.servingStaticCheckpointSha256)]);
         } finally { checkpointKey.fill(0); }
         return reserveServingCutover(binding, hold);
+      },
+      async switchLiveGateway(value) {
+        assert.ok(value===candidate && gateway && value.predecessorPages && Date.now()<value.until);
+        await requireServingFence();
+        await activateGateway(successor);
+        await routing(successor);
+        const [live,fence]=await Promise.all([cloud.readDeployment(),cloud.readLedger()]);
+        assert.ok(live===successor.workerVersion && matchesPublicationPredecessor(fence,value) && Date.now()<value.until);
       },
       async suspendServing(value) {
         await suspendServingCertificate(control, value);

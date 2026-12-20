@@ -1,3 +1,4 @@
+import { liveWindow } from './bridge-window.mjs';
 import assert from 'node:assert/strict';
 import { isDeepStrictEqual } from 'node:util';
 import { cloudflareRouteIdentity } from './cloudflare-routing.mjs';
@@ -25,7 +26,8 @@ export function acceptedBridgeRoutes({mode,expiredPair,base,held,staged,routePin
   check((mode==='verify-pin'||(mode==='sign-and-queue'&&expiredPair)) && bridge?.kind==='acknowledged-withdrawal-v1' && !bridge.forward &&
     bridge.routePin===routePin && bridge.candidateSha256===opened.id && opened.id===claim?.candidate_sha256 &&
     at<=accepted && accepted<=now && accepted<successor.expiresAt && accepted<recovery.expiresAt &&
-    (expiredPair ? now>=successor.expiresAt && now>=recovery.expiresAt &&
+    (expiredPair?.live ? !!servingRollback?.previousBridge && expiredPair.admission===successor.expiresAt &&
+      now<expiredPair.pages && expiredPair.pages<=Math.min(successor.expiresAt,recovery.expiresAt) : expiredPair ? now>=successor.expiresAt && now>=recovery.expiresAt &&
       expiredPair.admission===successor.expiresAt : now<successor.expiresAt && now<recovery.expiresAt) &&
     bridge.applicationBuild===held.applicationBuild && isDeepStrictEqual(bridge.incumbent,held.cloudflareRouting) &&
     isDeepStrictEqual(bridge.recovery,staged.recovery) && isDeepStrictEqual(bridge.acceptedShells,staged.acceptedShells) && isDeepStrictEqual(bridge.acceptedOrigins,staged.acceptedOrigins));
@@ -52,7 +54,7 @@ export async function verifyServingBridgePin({mode, expiredPair, bridge, queue, 
   const {candidate}=openHostedPublication(queue,key);
   const repeat=!!candidate.servingRollback?.previousBridge;
   if(repeat)check(expiredPair && !bridge.forward && servingCutoverBinding(candidate) &&
-    (!restore || serving.servingRollback?.tableGeneration===(candidate.servingRollback.tableGeneration??candidate.successor.generation)));
+    (!(restore || expiredPair.live) || serving.servingRollback?.tableGeneration===(candidate.servingRollback.tableGeneration??candidate.successor.generation)));
   const nested=repeat?candidate.plan:withdrawalDocumentPlan(candidate);
   const {active,successor,plan,denied}=serving;
   if(expiredPair){
@@ -60,13 +62,13 @@ export async function verifyServingBridgePin({mode, expiredPair, bridge, queue, 
     const expected={...nested.manifest,expiresAt:m.expiresAt,
       servingStaticCheckpointSha256:m.servingStaticCheckpointSha256,
       frozenDocumentsSha256:m.frozenDocumentsSha256,artifacts:{...nested.manifest.artifacts,static:m.artifacts.static}};
-    if(restore)check(serving.recoveryPredecessor===bridge.candidateSha256 &&
+    if(restore || expiredPair.live)check(serving.recoveryPredecessor===bridge.candidateSha256 &&
       isDeepStrictEqual(serving.servingRollback?.previousBridge,candidate.plan.manifest) &&
       isDeepStrictEqual(serving.canaries,candidate.canaries) &&
       isDeepStrictEqual(serving.source,{...candidate.source,projectionSha256:nested.manifest.sourceDigest}) &&
-      uuid(successor.workerVersion) && uuid(serving.servingRollback.release.workerVersion));
-    check(!bridge.forward && (restore || !serving.servingRollback) && active.expiresAt===expiredPair.admission &&
-      active.expiresAt<=clock() && Number.isSafeInteger(m.expiresAt) && m.expiresAt>clock() &&
+      (!restore || (uuid(successor.workerVersion) && uuid(serving.servingRollback.release.workerVersion))));
+    check(!bridge.forward && (restore || expiredPair.live || !serving.servingRollback) && active.expiresAt===expiredPair.admission &&
+      (expiredPair.live ? repeat && liveWindow(serving,expiredPair,clock()) : active.expiresAt<=clock()) && Number.isSafeInteger(m.expiresAt) && m.expiresAt>clock() &&
       isDeepStrictEqual(m,expected) && migrationDigest(m)===plan.generation &&
       plan.manifestSha256===plan.generation && plan.expectedActive===active.generation &&
       successor.generation===plan.generation && successor.expiresAt===m.expiresAt &&
@@ -93,7 +95,7 @@ export async function verifyServingBridgePin({mode, expiredPair, bridge, queue, 
       recovery:bridge.recovery,...(bridge.acceptedShells?{acceptedShells:bridge.acceptedShells}:{}),
       ...(bridge.acceptedOrigins?{acceptedOrigins:bridge.acceptedOrigins}:{})}};
   return inspectPredecessor({control,cloud,key,config,bridgeConfig,active,clock,forward,
-    routePin:bridge.routePin,candidateSha256:bridge.candidateSha256,deploymentId:bridge.deploymentId},!!expiredPair,restore?successor.workerVersion:undefined);
+    routePin:bridge.routePin,candidateSha256:bridge.candidateSha256,deploymentId:bridge.deploymentId,live:expiredPair?.live===true},!!expiredPair,restore?successor.workerVersion:undefined);
 }
 
 // Read-only pre-upload qualification. The queue and prior deployment ID must
@@ -104,7 +106,7 @@ export function verifyBridgePredecessor(input){
 }
 
 async function inspectPredecessor({control, cloud, key, config, bridgeConfig,
-  routePin, candidateSha256, deploymentId, active, forward, clock=Date.now},historical,uploaded) {
+  routePin, candidateSha256, deploymentId, active, forward, live:overlap=false, clock=Date.now},historical,uploaded) {
   const recovered=forward!==undefined;
   if(recovered)check(forward?.approvalPin && isDeepStrictEqual(forward.successor,bridgeConfig.cloudflareWithdrawal.successor));
   const snapshot = async () => {
@@ -178,7 +180,7 @@ async function inspectPredecessor({control, cloud, key, config, bridgeConfig,
     m.incumbentWithdrawal.visibleIdentitySha256===m.visibleIdentitySha256 &&
     m.incumbentWithdrawal.projectionDigest===m.sourceDigest);
   check(claim>=c.from && claim<c.until && accepted>=claim && accepted<=clock() && accepted<successor.expiresAt &&
-    (historical ? !recovered && clock()>=successor.expiresAt && clock()>=recovery.expiresAt : clock()<successor.expiresAt) &&
+    (overlap ? historical && repeat && !recovered && clock()<Math.min(successor.expiresAt,recovery.expiresAt) : historical ? !recovered && clock()>=successor.expiresAt && clock()>=recovery.expiresAt : clock()<successor.expiresAt) &&
     ['accepted','reconciled'].includes(receipt.outcome) && receipt.generation===successor.generation &&
     receipt.workerVersion===successor.workerVersion && (uploaded ? historical && latest===uploaded && recovery.workerVersion!==uploaded : (repeat ? successor : recovery)?.workerVersion===latest) &&
     deployed.version===successor.workerVersion && deployed.createdAt>=claim && deployed.createdAt<=accepted &&
@@ -224,6 +226,6 @@ async function inspectPredecessor({control, cloud, key, config, bridgeConfig,
   await Promise.all([verifyWithdrawalSettlement(control,c),verifySteamPublicationIncumbent(cloud,control,active),
     verifyStagedWorker(cloud,active,config,clock),verifyStagedWorker(cloud,recovered?successor:recovery,config,clock)]);
   const [after,ledger]=await Promise.all([snapshot(),cloud.readLedger()]);
-  check(isDeepStrictEqual(before,after) && matchesCertificate(ledger,live) && (historical ? clock()>=successor.expiresAt : clock()<successor.expiresAt));
+  check(isDeepStrictEqual(before,after) && matchesCertificate(ledger,live) && (historical && !overlap ? clock()>=successor.expiresAt : clock()<successor.expiresAt));
   return {candidateSha256:opened.id, deploymentId, latestUpload:latest, generation:active.generation};
 }
