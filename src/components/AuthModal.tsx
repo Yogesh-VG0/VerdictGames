@@ -663,7 +663,7 @@ function AuthModalContent({ isOpen, onClose, defaultTab = "login", message }: Au
                   view === "login" ? "Log In" : view === "signup" ? "Create Account" : "Send Recovery Code"
                 )}
               </button>
-              {view === 'signup' && <Link href="/auth/confirm" onClick={onClose} className="block text-center text-sm font-medium text-accent">Already received a code? Verify your email</Link>}
+              {view === 'signup' && <Link prefetch={false} href="/auth/confirm" onClick={onClose} className="block text-center text-sm font-medium text-accent">Already received a code? Verify your email</Link>}
             </form>
             )}
           </motion.div>

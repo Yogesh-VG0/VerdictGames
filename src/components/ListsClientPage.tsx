@@ -201,10 +201,10 @@ export default function ListsPage({ initialData }: { initialData?: ListSummaries
               : 'Explore games by genre or platform while you wait for new collections.'}
           </p>
           <div className="flex flex-col sm:flex-row justify-center gap-3 pt-2">
-            <Link href="/search?sort=top-rated" className="px-4 py-2 text-sm font-medium text-accent border border-accent/30 rounded-xl hover:bg-accent/10 transition-colors">
+            <Link prefetch={false} href="/search?sort=top-rated" className="px-4 py-2 text-sm font-medium text-accent border border-accent/30 rounded-xl hover:bg-accent/10 transition-colors">
               Browse Top Rated
             </Link>
-            <Link href="/search?sort=trending" className="px-4 py-2 text-sm font-medium text-accent-foreground bg-accent rounded-xl hover:bg-accent-hover transition-colors">
+            <Link prefetch={false} href="/search?sort=trending" className="px-4 py-2 text-sm font-medium text-accent-foreground bg-accent rounded-xl hover:bg-accent-hover transition-colors">
               Explore Trending
             </Link>
           </div>
