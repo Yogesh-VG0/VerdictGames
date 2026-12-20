@@ -632,7 +632,7 @@ export default function GameDetailClientPage({
         {/* Breadcrumbs + Share */}
         <div className="flex items-center justify-between mb-6">
           <nav aria-label="Breadcrumb" className="flex items-center gap-1.5 text-xs text-tertiary overflow-hidden">
-            <Link href="/" className="flex items-center gap-1 hover:text-foreground transition-colors shrink-0">
+            <Link prefetch={false} href="/" className="flex items-center gap-1 hover:text-foreground transition-colors shrink-0">
               <Home aria-hidden="true" className="w-3.5 h-3.5" />
               <span className="sr-only sm:not-sr-only">Home</span>
             </Link>
@@ -833,7 +833,7 @@ export default function GameDetailClientPage({
                       </h3>
                       <p className="text-sm text-secondary leading-relaxed">{notice.body}</p>
                       {notice.ctaHref && notice.ctaLabel && (
-                        <Link
+                        <Link prefetch={false}
                           href={notice.ctaHref}
                           className="inline-flex items-center gap-1.5 text-sm font-medium text-accent hover:text-accent/80 transition-colors"
                         >

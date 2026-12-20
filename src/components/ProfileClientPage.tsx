@@ -232,7 +232,7 @@ export default function ProfileClientPage({ username, initialUser }: Props) {
               {user.displayName}
             </h1>
             {isOwnProfile ? (
-              <Link
+              <Link prefetch={false}
                 href="/settings"
                 className="px-3 py-1 rounded-lg text-xs font-medium bg-surface-2 border border-border text-secondary hover:text-foreground hover:border-border-hover transition-all"
               >

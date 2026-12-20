@@ -67,7 +67,7 @@ export default function EmailConfirmation() {
         <button type="submit" disabled={!ready} className="h-11 w-full rounded-2xl bg-action px-4 text-sm font-semibold text-action-foreground disabled:opacity-50">Enter confirmation code</button>
         <p className="text-xs leading-5 text-secondary">Use the code once, in the browser where you want to sign in. Returning to this page does not confirm an account by itself.</p>
       </form>}
-      <Link href="/" className="mt-6 inline-block text-sm font-medium text-accent">Continue to Verdict.games</Link>
+      <Link prefetch={false} href="/" className="mt-6 inline-block text-sm font-medium text-accent">Continue to Verdict.games</Link>
     </section>
   </div>;
 }

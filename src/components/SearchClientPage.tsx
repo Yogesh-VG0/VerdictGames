@@ -550,7 +550,7 @@ function SearchClientPageContent({
           className="mb-0"
         />
         {browseTab === "games" && sort === "upcoming" && (
-          <Link href="/explore?type=best-of-year" className="mt-2 inline-flex text-sm font-medium text-accent underline underline-offset-4">
+          <Link prefetch={false} href="/explore?type=best-of-year" className="mt-2 inline-flex text-sm font-medium text-accent underline underline-offset-4">
             Rank upcoming games by RAWG interest
           </Link>
         )}
@@ -1380,13 +1380,13 @@ function SearchClientPageContent({
                       >
                         <div className="flex flex-col group rounded-2xl border border-border bg-surface overflow-hidden card-shimmer hover:border-pixel-green/30 hover:shadow-lg transition-all duration-300">
                           {gameHref ? (
-                            <Link href={gameHref} className="block">
+                            <Link prefetch={false} href={gameHref} className="block">
                               {artwork}
                             </Link>
                           ) : artwork}
                           <div className="p-3 flex-1 flex flex-col gap-1.5">
                             {gameHref ? (
-                              <Link href={gameHref}>
+                              <Link prefetch={false} href={gameHref}>
                                 <h3 className="text-sm font-semibold text-foreground leading-tight line-clamp-1 group-hover:text-pixel-green transition-colors">
                                   {game.title}
                                 </h3>
@@ -1500,13 +1500,13 @@ function SearchClientPageContent({
                       >
                         <div className="flex flex-col group rounded-2xl border border-border bg-surface overflow-hidden card-shimmer hover:border-accent/30 hover:shadow-lg transition-all duration-300">
                           {gameHref ? (
-                            <Link href={gameHref} className="block">
+                            <Link prefetch={false} href={gameHref} className="block">
                               {artwork}
                             </Link>
                           ) : artwork}
                           <div className="p-3 flex-1 flex flex-col gap-1.5">
                             {gameHref ? (
-                              <Link href={gameHref}>
+                              <Link prefetch={false} href={gameHref}>
                                 <h3 className="text-sm font-semibold text-foreground leading-tight line-clamp-1 group-hover:text-accent transition-colors">
                                   {game.title}
                                 </h3>

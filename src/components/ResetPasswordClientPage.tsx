@@ -120,7 +120,7 @@ export default function ResetPasswordClientPage({ initialError }: ResetPasswordC
             </div>
           </div>
           <div className="mt-6 flex flex-wrap items-center gap-3 text-sm text-secondary">
-            <Link href="/" className="inline-flex items-center gap-2 font-medium text-foreground transition-colors hover:text-accent">
+            <Link prefetch={false} href="/" className="inline-flex items-center gap-2 font-medium text-foreground transition-colors hover:text-accent">
               <ArrowLeft className="h-4 w-4" />
               Back to verdict.games
             </Link>
