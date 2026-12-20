@@ -92,6 +92,13 @@ function makeGameRow(overrides: Partial<GameRow> = {}): GameRow {
 }
 
 describe("homepage hero auto candidates", () => {
+  it('limits the short hero introduction to the reviewed released game', () => {
+    const description = 'The original description for a different edition.';
+    const game = mapGameRow(makeGameRow({ slug: 'clair-obscur-expedition-33', steam_app_id: 1903340, description }));
+    expect(getHeroSummary({ ...game, isProvisional: false })).toContain('Paintress');
+    expect(getHeroSummary({ ...game, steamAppId: 1 })).toBe(description);
+    expect(getHeroSummary({ ...game, isProvisional: true })).toBe(description);
+  });
   it('never uses a generic quality verdict to describe an unreleased spotlight',()=>{
     const game=mapGameRow(makeGameRow({release_date:'2099-12-31',description:'',verdict_summary:'This game is worth playing.'}));
     expect(getHeroSummary(game)).toBe('Explore the announced platforms, trailers and release details.');

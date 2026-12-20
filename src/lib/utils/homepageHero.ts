@@ -25,6 +25,14 @@ export function getHeroReason(game: SpotlightGame) {
 
 const HERO_ACTIVITY_WINDOW_MS = 72 * 60 * 60 * 1000;
 const reviewedSummaries = new Map([
+  ['clair-obscur-expedition-33', { appId: 1903340, text: 'Join Expedition 33 on a mission to stop the Paintress before she erases another generation.' }],
+  ['baldurs-gate-iii', { appId: 1086940, text: 'Gather a party and find a way to remove the mind flayer parasites before they take over.' }],
+  ['dredge', { appId: 1562430, text: 'Pilot a fishing boat between islands, upgrade your gear and face what lurks below the waves.' }],
+  ['abiotic-factor', { appId: 427410, text: 'Survive a paranormal outbreak in an underground lab, alone or with up to five fellow scientists.' }],
+  ['split-fiction', { appId: 2001120, text: 'Team up as Mio and Zoe, two writers trapped inside the worlds of their own stories.' }],
+  ['kingdom-come-deliverance-ii', { appId: 1771300, text: 'Ride into battle as Henry of Skalitz and seek revenge in a kingdom torn apart by war.' }],
+  ['vampire-survivors', { appId: 1794680, text: 'Dodge swarms of monsters and spend the gold you collect on upgrades for your next run.' }],
+  ['satisfactory', { appId: 526870, text: 'Harvest resources on an alien planet and build a sprawling network of automated factories.' }],
   ['enshrouded', { appId: 1203620, text: 'Explore the fog-covered realm of Embervale, build a base, and battle the creatures of the Shroud alone or with friends.' }],
   ['valheim', { appId: 892970, text: 'Settle a procedurally generated Norse wilderness, sail between biomes, and take on its bosses solo or with friends.' }],
   ['counter-strike-2', { appId: 730, text: 'Competitive team shooters meet round-by-round tactics in Valve’s current Counter-Strike release.' }],

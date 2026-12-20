@@ -1,6 +1,11 @@
 import type { ImageLoaderProps } from 'next/image';
 
+// Keep the reviewed app, artwork hash and timestamp. SafeImage retries the
+// original 2x source if Steam does not publish a smaller sibling.
+const steamCapsule = /^https:\/\/shared\.akamai\.steamstatic\.com\/store_item_assets\/steam\/apps\/[1-9]\d*\/[a-f0-9]{40}\/library_capsule_2x\.jpg(?:\?t=\d+)?$/;
+
 export function supportsProviderImageLoader(src: string): boolean {
+  if (steamCapsule.test(src)) return true;
   try {
     const url = new URL(src);
     if (url.protocol === 'https:' && url.hostname === 'media.rawg.io') {
@@ -14,6 +19,10 @@ export function supportsProviderImageLoader(src: string): boolean {
 // Resize on the existing image provider's CDN instead of spending Vercel
 // function CPU on thousands of catalog image transformations.
 export function providerImageLoader({ src, width }: ImageLoaderProps): string {
+  if (steamCapsule.test(src)) {
+    // Next rounds the requested width up to the next configured breakpoint.
+    return width <= 384 ? src.replace('/library_capsule_2x.jpg', '/library_capsule.jpg') : src;
+  }
   if (!supportsProviderImageLoader(src)) return src;
   const url = new URL(src);
   if (url.hostname === 'media.rawg.io') {
