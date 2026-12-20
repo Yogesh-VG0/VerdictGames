@@ -137,3 +137,82 @@ export function planWorkerReuse({inventory,staged,pins,isolated=[],retirement}){
   return {inventoryPin:capacity.inventoryPin,additional,remaining:capacity.free-additional,jobs,
     retiredVersions:reviewed?.groups.flatMap(g=>g.retireGatewayVersions)??[]};
 }
+
+// A retired gateway version remains in provider history. The version is
+// explicitly named in the approval and must never be selected for rollback.
+// Require an independent account sweep and accepted queue before any reuse.
+export function isolatedWorkerGroups({inventory,staged,retirement,incoming,zones,queue,now=Date.now()}){
+  const slots=retirement.groups.map(g=>g.slot);
+  const review=reviewWorkerRetirement({inventory,staged,slots});
+  assert.deepEqual(retirement,review);
+  const targets=new Set(review.groups.flatMap(g=>g.services));
+  const fresh=t=>Number.isSafeInteger(t)&&t<=now&&now-t<300000;
+  check(Number.isSafeInteger(now)&&fresh(incoming.at)&&fresh(zones.at)&&fresh(queue.at)&&
+    Number.isSafeInteger(zones.zones)&&zones.zones>=1&&
+    [zones.routed,incoming.domainTargets].every(list=>Array.isArray(list)&&list.every(x=>!targets.has(x))));
+  check(queue.live===inventory.live&&queue.accepted===true&&queue.pending===false&&
+    queue.generation===staged.successor.signedOrigin&&sha.test(queue.generation)&&
+    queue.standby===staged.recovery.signedOrigin&&sha.test(queue.standby)&&queue.standby!==queue.generation);
+  const expected=inventory.ids.filter(id=>id!==inventory.gateway).sort();
+  assert.deepEqual(incoming.services.map(s=>s.name).sort(),expected);
+  for(const worker of incoming.services){
+    const own=review.groups.find(g=>g.services.includes(worker.name));
+    if(own)check(worker.enabled===false&&worker.previews===false&&uuid.test(worker.version));
+    check(Array.isArray(worker.refs)&&worker.refs.every(target=>own?.services.includes(target)));
+  }
+  return review.groups.map(({slot,services})=>({
+    slot,inventoryPin:review.inventoryPin,privateOnly:true,externalReferences:0,pending:false,
+    versions:services.map(name=>incoming.services.find(s=>s.name===name).version),
+    validUntil:Math.min(incoming.at,zones.at,queue.at)+300000
+  }));
+}
+
+// Read only the service names that point into selected slots. Settings can
+// contain sensitive configuration and must never appear in the evidence.
+export async function inspectWorkerIsolation({read,inventory,staged,slots,readQueue,clock=Date.now}){
+  const {accountId,gateway}=inventory;
+  const retirement=reviewWorkerRetirement({inventory,staged,slots});
+  const targets=new Set(retirement.groups.flatMap(g=>g.services));
+  const root='/accounts/'+accountId+'/workers';
+  const get=async path=>{
+    const response=await read(path,{method:'GET',redirect:'error'});
+    check(response.success===true&&response.result);
+    if(Array.isArray(response.result)&&response.result_info)
+      check(response.result_info.total_count===response.result.length);
+    return response.result;
+  };
+  const at=clock();
+  const services=[];
+  const queue=await readQueue();
+  const ids=inventory.ids.filter(name=>name!==gateway);
+  check(ids.every(name=>/^verdict-?games-[a-z0-9-]+$/.test(name)));
+  for(const name of ids){
+    const script=root+'/scripts/'+name;
+    const settings=await get(script+'/settings');
+    check(Array.isArray(settings.bindings));
+    const refs=settings.bindings.filter(b=>b.type==='service'&&targets.has(b.service)).map(b=>b.service);
+    const row={name,refs};
+    if(targets.has(name)){
+      const sub=await get(script+'/subdomain');
+      const deployment=(await get(script+'/deployments')).deployments[0];
+      check(deployment.versions.length===1&&deployment.versions[0].percentage===100);
+      Object.assign(row,{enabled:sub.enabled,previews:sub.previews_enabled,version:deployment.versions[0].version_id});
+    }
+    services.push(row);
+  }
+  const domains=await get(root+'/domains');
+  const allZones=await get('/zones?account.id='+accountId+'&per_page=50');
+  const routed=[];
+  for(const zone of allZones){
+    check(/^[a-f0-9]{32}$/.test(zone.id)&&zone.account?.id===accountId);
+    const routes=await get('/zones/'+zone.id+'/workers/routes');
+    for(const route of routes)if(targets.has(route.script))routed.push(route.script);
+  }
+  const incoming={at,services,domainTargets:domains.filter(d=>targets.has(d.service)).map(d=>d.service)};
+  const zones={at,zones:allZones.length,routed};
+  assert.deepEqual(await workerInventory({read,accountId,gateway}),inventory);
+  const confirmed=await readQueue();
+  assert.deepEqual({...confirmed,at:queue.at},queue);
+  const isolated=isolatedWorkerGroups({inventory,staged,retirement,incoming,zones,queue,now:clock()});
+  return {isolated,incoming,zones,queue,retirement:{slots,reviewPin:retirement.reviewPin}};
+}

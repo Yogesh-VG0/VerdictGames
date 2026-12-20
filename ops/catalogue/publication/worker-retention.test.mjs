@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {workerInventory,workerCapacity,planWorkerReuse,reviewWorkerRetirement} from './worker-retention.mjs';
+import {workerInventory,workerCapacity,planWorkerReuse,reviewWorkerRetirement,isolatedWorkerGroups} from './worker-retention.mjs';
 
 function fixture(count=87){
   const slots=['a','b','c','d'].map(ch=>ch.repeat(12));
@@ -93,7 +93,14 @@ function stageFixture(){
   const slots=['c','d'].map(x=>x.repeat(12));
   const review=reviewWorkerRetirement({...f,slots});
   f.retirement={slots,reviewPin:review.reviewPin};
-  f.isolated=slots.map(slot=>({slot,inventoryPin:review.inventoryPin,privateOnly:true,externalReferences:0,pending:false}));
+  f.staged.successor.signedOrigin='a'.repeat(64);
+  f.staged.recovery.signedOrigin='b'.repeat(64);
+  f.incoming={at:100,domainTargets:[],services:f.inventory.ids.slice(1).map(name=>({
+    name,refs:[],version:f.inventory.live,enabled:false,previews:false
+  }))};
+  f.zones={at:100,zones:1,routed:[]};
+  f.queue={at:100,accepted:true,pending:false,live:f.inventory.live,generation:f.staged.successor.signedOrigin,standby:f.staged.recovery.signedOrigin};
+  f.isolated=isolatedWorkerGroups({...f,retirement:review,now:120});
   f.pair={};
   for(const [lane,pin] of Object.entries(f.pins)){
     const name=r=>'verdictgames-r'+pin.slice(0,12)+'-'+r;
@@ -128,8 +135,69 @@ test('protected binding replacement updates both complete private graphs without
     }
   }
   assert.deepEqual(f.pair,original);
+  assert.throws(()=>approvedStagingConfigs({...f,queue:undefined},approval,120));
+  assert.throws(()=>approvedStagingConfigs({...f,zones:{...f.zones,routed:[jobs[0].config.name]}},approval,120));
   assert.throws(()=>approvedStagingConfigs(f,approval,200));
   assert.throws(()=>approvedStagingConfigs(f,{...approval,pin:'bad'},120));
   f.pair.successor.configs.origin.services[1].service=f.pair.recovery.configs.account.name;
   assert.throws(()=>planStagingBindings(f));
+});
+
+test('retired slots require every live dependency, all zone routes and the accepted queue', async()=>{
+  const {isolatedWorkerGroups}=await import('./worker-retention.mjs');
+  const {inventory,staged}=fixture(99);
+  staged.successor.signedOrigin='a'.repeat(64);
+  staged.recovery.signedOrigin='b'.repeat(64);
+  const retirement=reviewWorkerRetirement({inventory,staged,slots:['c'.repeat(12),'d'.repeat(12)]});
+  const now=500000;
+  const incoming={at:now,domainTargets:[],services:inventory.ids.slice(1).map(name=>({
+    name,refs:[],version:inventory.live,enabled:false,previews:false
+  }))};
+  const zones={at:now,zones:1,routed:[]};
+  const queue={at:now,accepted:true,pending:false,live:inventory.live,generation:staged.successor.signedOrigin,standby:staged.recovery.signedOrigin};
+  const input={inventory,staged,retirement,incoming,zones,queue,now};
+  const target=retirement.groups[0].services[0];
+  const targetWorker=x=>x.incoming.services.find(s=>s.name===target);
+  assert.equal(isolatedWorkerGroups(input).length,2);
+  for(const change of [x=>x.incoming.services.pop(),x=>x.incoming.services[0].refs.push(target),
+    x=>x.zones.routed.push(target),x=>x.incoming.domainTargets.push(target),
+    x=>targetWorker(x).previews=true,x=>targetWorker(x).enabled=true,x=>x.now+=300000,
+    x=>x.queue.accepted=false,x=>x.queue.pending=true,x=>x.queue.live=inventory.retained[1],
+    x=>x.retirement.groups[0].retireGatewayVersions.pop()]){
+    const x=structuredClone(input);change(x);
+    assert.throws(()=>isolatedWorkerGroups(x));
+  }
+});
+
+test('account isolation suppresses private settings and refuses partial evidence or a concurrent claim',async()=>{
+  const {inspectWorkerIsolation}=await import('./worker-retention.mjs');
+  const {inventory:v,staged}=fixture(25);
+  v.ids.sort();
+  for(const item of v.versions)item.services.sort();
+  staged.successor.signedOrigin='a'.repeat(64);
+  staged.recovery.signedOrigin='b'.repeat(64);
+  const slots=['c','d'].map(x=>x.repeat(12));
+  let mode,reads;
+  const read=async(path,opts)=>{
+    assert.equal(opts.method,'GET');
+    assert.equal(opts.redirect,'error');
+    const ok=result=>({success:true,result});
+    if(path.endsWith('/scripts'))return ok(v.ids.map(id=>({id})));
+    if(path.endsWith('/settings'))return ok({bindings:[{name:'private',type:'plain_text',text:'NEVER_SERIALIZE'}]});
+    if(path.endsWith('/subdomain'))return ok({enabled:false,previews_enabled:mode==='preview'});
+    if(path.endsWith('/domains'))return ok([]);
+    if(path.startsWith('/zones?'))return {...ok([{id:'e'.repeat(32),account:{id:v.accountId}}]),result_info:{total_count:mode==='partial'?2:1}};
+    if(path.endsWith('/routes'))return ok(mode==='route'?[{script:'verdictgames-r'+slots[0]+'-account'}]:[]);
+    if(path.endsWith('/deployments'))return ok({deployments:[{versions:[{percentage:100,version_id:v.live}]}]});
+    if(path.endsWith('per_page=100'))return {...ok({items:v.versions}),result_info:{total_count:v.versions.length}};
+    const version=v.versions.find(x=>path.endsWith(x.id));
+    return ok({id:version.id,resources:{bindings:version.services.map(service=>({type:'service',service}))}});
+  };
+  const readQueue=async()=>({at:10,accepted:true,pending:mode==='claim'&&++reads>1,live:v.live,
+    generation:staged.successor.signedOrigin,standby:staged.recovery.signedOrigin});
+  const run=()=>inspectWorkerIsolation({read,readQueue,inventory:v,staged,slots,clock:()=>20});
+  const result=await run();
+  assert.equal(result.isolated.length,2);
+  assert.ok(!JSON.stringify(result).includes('NEVER_SERIALIZE'));
+  for(mode of ['partial','preview','route','claim']){reads=0;await assert.rejects(run());}
 });

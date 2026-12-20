@@ -3,7 +3,7 @@ import {createHash} from 'node:crypto';
 import {readFileSync,writeFileSync} from 'node:fs';
 import {join} from 'node:path';
 import {pathToFileURL} from 'node:url';
-import {planWorkerReuse} from './worker-retention.mjs';
+import {planWorkerReuse,isolatedWorkerGroups,reviewWorkerRetirement} from './worker-retention.mjs';
 
 const sha=/^[a-f0-9]{64}$/;
 const hash=value=>createHash('sha256').update(JSON.stringify(value)).digest('hex');
@@ -68,7 +68,12 @@ export function planStagingBindings({pair,inventory,staged,isolated,retirement})
         before:hash(cfg),after:hash({...cfg,...patch}),patch});
     }
   }
-  const plan={allocation,jobs};
+  const priorVersions=allocation.jobs.filter(j=>j.reuse).map(job=>{
+    const group=isolated.find(i=>job.service.startsWith('verdictgames-r'+i.slot+'-'));
+    const index=['account','origin','owner','search','explore','shell'].indexOf(job.role);
+    return group?.versions?.[index];
+  });
+  const plan={allocation,jobs,priorVersions};
   return {...plan,planPin:hash(plan)};
 }
 
@@ -76,6 +81,13 @@ export function planStagingBindings({pair,inventory,staged,isolated,retirement})
 // reviewed pin from its protected dispatch. No deployment is attempted here.
 export function approvedStagingConfigs(input,approval,now=Date.now()){
   const plan=planStagingBindings(input);
+  if(plan.priorVersions.length){
+    check(input.retirement && input.incoming && input.zones && input.queue);
+    const retirement=reviewWorkerRetirement({...input,slots:input.retirement.slots});
+    const isolated=isolatedWorkerGroups({...input,retirement,now});
+    assert.deepEqual(input.isolated,isolated);
+    check(plan.priorVersions.length===12);
+  }
   check(approval?.pin===plan.planPin&&approval.inventoryPin===plan.allocation.inventoryPin&&
     Number.isSafeInteger(approval.from)&&Number.isSafeInteger(approval.until)&&
     approval.from<=now&&now<approval.until&&approval.until-approval.from<=3600000);
