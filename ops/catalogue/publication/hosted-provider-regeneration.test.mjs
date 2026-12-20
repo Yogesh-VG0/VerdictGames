@@ -224,3 +224,33 @@ test('scheduled metadata preparation alternates Steam and RAWG',async()=>{
   const {steamMetadataSlot}=await import('./provider-metadata-generation.mjs');
   assert.deepEqual([1,7,13,19].map(h=>steamMetadataSlot(Date.UTC(2026,11,20,h,13))),[true,false,true,false]);
 });
+
+test('hourly collection rotates reviewed summaries on owned Steam slots even after delayed execution', async t => {
+  const sqlite = new DatabaseSync(':memory:');
+  t.after(() => sqlite.close());
+  sqlite.exec('CREATE TABLE game(id TEXT PRIMARY KEY, slug TEXT, detail TEXT); CREATE TABLE catalogue_provider_slot(slot INTEGER); CREATE TABLE catalogue_provider_evidence(game_id TEXT,provider TEXT,provider_id INTEGER,observed_at INTEGER,fields TEXT)');
+  const db = { prepare: sql => ({ bind: (...args) => ({
+    first: () => sqlite.prepare(sql).get(...args),
+    all: () => ({ results: sqlite.prepare(sql).all(...args) }),
+  }) }) };
+  for (const [key, slug, app] of [
+    ['7ccd3c11-2d98-482d-a313-09827119f2fc', 'age-of-empires-iii-definitive-edition', 933110],
+    ['05035f3c-cc92-4579-8f47-359340dcb86e', 'marvel-rivals', 2767030],
+    ['a47c3af5-61d1-4416-af66-376c528f61e3', 'stardew-valley', 413150],
+  ]) sqlite.prepare('INSERT INTO game VALUES (?,?,?)').run(key, slug, JSON.stringify({ steam_app_id: app }));
+  const selected = [];
+  for (const h of [1, 7, 13, 19, 25]) {
+    const slotTime = Date.UTC(2026, 11, 20, h, 13);
+    await refreshHostedProviders({ db, slotTime, ratingCoverage: true, apply: false,
+      clock: () => slotTime + 3600000, readFence: () => ({ denied: [] }),
+      quota: () => ({ scope: 'account', plan: 'free' }),
+      env: { CATALOGUE_HOSTED_METADATA_UPDATES: 'true', CATALOGUE_HOSTED_STEAM_AGGREGATES: 'true' },
+      collect: cohort => {
+        selected.push(cohort.filter(row => row.needs_summary).map(row => row.steam_app_id));
+        return { rawg: [], igdb: [], steam: [] };
+      },
+    });
+  }
+  assert.deepEqual(selected.map(row => row.length), [1, 0, 1, 0, 1]);
+  assert.deepEqual(selected.flat().sort(), [2767030, 413150, 933110]);
+});
