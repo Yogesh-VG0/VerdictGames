@@ -30,3 +30,22 @@ test('a failed homepage does not hide a broken signed document',async()=>{
   }});
   assert.equal(failures.length,2);
 });
+
+test('the independent expiry probe runs on native and authorized external hourly slots',async()=>{
+  const {readFileSync}=await import('node:fs');
+  const yaml=readFileSync(new URL('../../../.github/workflows/scheduled-maintenance.yml',import.meta.url),'utf8');
+  const job=yaml.split('  public-expiry:')[1].split('  igdb-evidence:')[0];
+  for(const check of ["github.event_name == 'schedule'","github.event.inputs.mode == 'external_cron'",
+    "github.actor_id == vars.CATALOGUE_EXTERNAL_CRON_ACTOR_ID","':13:'","':17:'","node scripts/public-expiry.mjs"])
+    assert.ok(job.includes(check),check);
+  assert.doesNotMatch(job,/needs:|secrets\.|PUBLISHER_ENABLED/);
+});
+
+test('only validated live deadlines enter the scheduler log',async()=>{
+  const observations=[];
+  const failures=await checkPublicExpiry({clock:()=>before,observe:(...args)=>observations.push(args),
+    send:async()=>new Response(null,{headers:{'content-type':'text/html',
+      'x-verdict-pages-until':String(deadline),'x-verdict-runtime-until':'::warning::invalid'}})});
+  assert.equal(failures.length,2);
+  assert.deepEqual(observations,[['pages',new Date(deadline).toISOString(),180*60000]]);
+});
