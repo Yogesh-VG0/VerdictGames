@@ -56,6 +56,10 @@ test('coverage treats missing and stale excerpts separately from successful runs
   const result=await reviewCoverage(async(parts,legacy)=>{
     const query=parts.join('?');
     assert.ok(legacy.includes('counter-strike-global-offensive:730'));
+    assert.ok(legacy.every(key=>/^[a-z0-9-]+:[1-9][0-9]*$/.test(key)));
+    assert.match(query,/g.slug=split_part\(legacy.key, ':', 1\)/);
+    assert.match(query,/g.steam_app_id=split_part\(legacy.key, ':', 2\)::integer/);
+    assert.match(query,/id NOT IN \(SELECT id FROM excluded\) AS eligible/);
     assert.match(query,/count\(\*\) FILTER \(WHERE eligible\) OVER \(PARTITION BY steam_app_id\)/);
     assert.match(query,/GROUP BY source_game_id HAVING count\(\*\)=1/);
     assert.match(query,/CASE WHEN g.eligible AND g.n=1 AND m.owner IS NOT NULL/);

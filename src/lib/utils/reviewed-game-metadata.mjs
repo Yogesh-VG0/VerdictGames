@@ -113,7 +113,25 @@ export function reviewedGameMetadata(row) {
   return patch;
 }
 
+// Verified on 2026-12-20 against the exact Steam app's English appdetails.
+// Match the old developer too, so subsequent source edits take precedence.
+export const reviewedStoreDevelopers = [
+  ["06406996-7257-4a05-906d-396b4013231d", "yakuza-4-remastered", 1105500, "SEGA", "RGG Studio"],
+  ["105bb390-2ca5-4c42-9bc4-2eaa4f9d5da3", "townscaper", 1291340, "Raw Fury", "Oskar Stålberg"],
+  ["1dd9ef7e-3348-42f6-abcb-cacee60e2684", "going-medieval", 1029780, "Eipix Entertainment", "Foxy Voxel"],
+  ["4ab94dde-c838-465f-b69d-bae5eb1efd65", "football-manager-touch-2018", 624120, "SEGA", "Sports Interactive"],
+  ["6aa272b3-b377-42c5-b688-785fdd28db07", "shadow-tactics-blades-of-the-shogun", 418240, "Daedalic Entertainment", "Mimimi Games"],
+  ["7664e192-1638-4824-8558-1b9374d93073", "downwell", 360740, "Devolver Digital", "Moppin"],
+  ["9cf62fa1-c462-460f-b8f4-4ba4bb482528", "kingdom-new-lands", 496300, "Raw Fury", "Noio"],
+  ["c0e2524e-712a-4455-bbfe-21fb58ef9423", "borderlands-3", 397540, "2K", "Gearbox Software"],
+  ["cc6b1610-b935-4587-8d84-f3e26a58ab55", "rogue-trooper-redux", 529490, "Rebellion", "TickTock Games"],
+  ["cd5349ce-cb87-48f7-95d3-9c394877735e", "arcas-path-vr", 842120, "Rebellion", "Dream Reality Interactive"],
+];
+
 function reviewedFields(row) {
+  const studio = reviewedStoreDevelopers.find(([id, slug, app, previous]) =>
+    row.id === id && row.slug === slug && row.steam_app_id === app && row.developer === previous);
+  if (studio) return { developer: studio[4] };
   if (row.monetization === 'Free' && row.is_free === false && reviewedDelistedOffers.some(
     offer => offer.id === row.id && offer.slug === row.slug && offer.app === row.steam_app_id
   )) return { ...reviewedIgdbMetadata(row), monetization: 'Unknown' };
