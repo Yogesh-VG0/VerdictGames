@@ -19,6 +19,9 @@ import {regenerateHostedPair} from './hosted-pair-regeneration.mjs';
 import {sealPair,openPair} from './paired-artifact.mjs';
 import {readApplicationModules} from './read-application-modules.mjs';
 import {detachedRender,readPageInputs} from './hosted-page-inputs.mjs';
+import {pairedRuntimeReceipts} from './paired-runtime-receipts.mjs';
+import {prepareQueryLanes,compileQueryLane} from './prepare-query-lanes.mjs';
+import {pathToFileURL} from 'node:url';
 import {preparePairQueries} from './prepare-pair-queries.mjs';
 import {buildPairModules} from './build-pair-modules.mjs';
 
@@ -130,14 +133,34 @@ async function prepare(env){
     const last=Math.floor((expiresAt-300000)/180000)*180000;
     const probes=[];
     for(const issued of [start,last])probes.push((await compile(issued)).receipt);
+    phase='client runtime readback';
+    const runtime=pairedRuntimeReceipts({encoded:env.CATALOGUE_CLIENT_INDEX,build:a.APP_BUILD,
+      hashes:proof.checkpoint.hashes,prior,staged,draft:draft.draft});
     phase='page source receipts';
-    const feeds=await readPageInputs({sql,catalogue,esbuildModule:env.ESBUILD_MODULE});
+    const feeds=await readPageInputs({project:config.sourceProjectRef,publishableKey:env.CATALOGUE_FEED_PUBLISHABLE_KEY,stage:value=>{phase=value},catalogue,esbuildModule:env.ESBUILD_MODULE});
     phase='isolated page rendering';
     const issued=Math.ceil((Date.now()+60000)/180000)*180000;
     const windows=[issued,issued+180000].map(issued=>({issued,expires:issued+300000}));
     const rendered=detachedRender({modules:application,buildId:a.APP_BUILD,draft:projection,
       release:draft.draft.release,candidate:draft.draft.candidate,ref:config.sourceProjectRef,windows,...feeds});
-    const result={...draft,modules,probes,rendered,gxPin:feeds.gxPin,upcomingPin:digest(feeds.saved)};
+    phase='paired query module checks';
+    const {build}=await import(pathToFileURL(env.ESBUILD_MODULE).href);
+    const sources=runtime.map(({manifest})=>({generation:manifest.generation,build:a.APP_BUILD,
+      revision:probes[0].revision,epoch:probes[0].epoch,ordersPin:probes[0].ordersPin,
+      count:projection.games.length,certificateExpires:expiresAt,ordersExpire:expiresAt,ownerCards:true}));
+    const lanes=await prepareQueryLanes({sources,compile,start:issued,count:windows.length,
+      readVerifiedSources:async()=>{
+        assert.deepEqual(await claim(),initial);
+        check(digest(projection)===prior.source.projectionSha256);
+        return sources;
+      }});
+    const services=[];
+    for(const [index,lane] of lanes.entries()){
+      const parts=await compileQueryLane(lane,build,runtime[index].pin);
+      services.push({lease:lane.plan.pin,roles:Object.fromEntries(Object.entries(parts).map(
+        ([role,part])=>[role,{pin:part.bundleHash,compressedBytes:part.compressedBytes}]))});
+    }
+    const result={...draft,modules,probes,rendered,runtime,services,gxPin:feeds.gxPin,upcomingPin:digest(feeds.saved)};
     phase='final source and route readback';
     await routes();
     assert.deepEqual(await fence(),binding);
@@ -152,7 +175,7 @@ async function prepare(env){
       applicationBuild:a.APP_BUILD,applicationModules:application.length,
       rendered:{pin:rendered.pin,application:rendered.applicationPages,catalogue:rendered.cataloguePages,
         windows:rendered.windows,upcoming:feeds.saved.fetched_at,calendar:feeds.gxSnapshot.fetched_at},
-      queryBoundaryPins:probes.map(p=>digest(p)),modulePins:Object.fromEntries(Object.entries(modules).map(([name,module])=>[name,module.contentSha256])),
+      servicePins:services.map(s=>s.lease),queryBoundaryPins:probes.map(p=>digest(p)),modulePins:Object.fromEntries(Object.entries(modules).map(([name,module])=>[name,module.contentSha256])),
       reads:budget.usage()};
   }finally{
     key.fill(0);
