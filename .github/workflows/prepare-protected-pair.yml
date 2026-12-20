@@ -1,0 +1,58 @@
+name: Prepare protected paired renewal
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: verdictgames-catalogue-publication-publisher
+  cancel-in-progress: false
+
+jobs:
+  prepare:
+    if: github.repository == 'Yogesh-VG0/VerdictGames' && github.ref == 'refs/heads/main' && github.actor_id == '175027490' && github.run_attempt == '1'
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    environment: catalogue-publication
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version: 24
+      - name: Install dependencies and unpack the reviewed renderer
+        run: |
+          npm ci --ignore-scripts
+          npm install --no-save --ignore-scripts --package-lock=false esbuild@0.28.2
+          mkdir renderer
+          git archive 5902472f58407a746dc1e2c45e970366679ece00 src tsconfig.json | tar -x -C renderer
+        # The renderer source is pinned separately from the publication code.
+      - name: Prepare both lanes from hosted evidence
+        id: prepare
+        env:
+          CATALOGUE_SCOPED_PUBLICATION_HOLD: ${{ vars.CATALOGUE_SCOPED_PUBLICATION_HOLD }}
+          CATALOGUE_PUBLISHER_ENABLED: ${{ vars.CATALOGUE_PUBLISHER_ENABLED }}
+          CATALOGUE_WITHDRAWAL_ROUTING_SHA256: ${{ vars.CATALOGUE_WITHDRAWAL_ROUTING_SHA256 }}
+          CATALOGUE_PUBLISHER_CONFIG: ${{ secrets.CATALOGUE_PUBLISHER_CONFIG }}
+          CATALOGUE_PRIVATE_ROUTE: ${{ secrets.CATALOGUE_PRIVATE_ROUTE }}
+          CATALOGUE_STAGED_ROUTES: ${{ secrets.CATALOGUE_STAGED_ROUTES }}
+          CATALOGUE_PUBLISHER_CF_READ_TOKEN: ${{ secrets.CATALOGUE_PUBLISHER_CF_READ_TOKEN }}
+          CATALOGUE_PUBLISHER_D1_WRITE_TOKEN: ${{ secrets.CATALOGUE_PUBLISHER_D1_WRITE_TOKEN }}
+          CATALOGUE_PUBLISHER_SOURCE_URL: ${{ secrets.CATALOGUE_PUBLISHER_SOURCE_URL }}
+          CATALOGUE_PUBLISHER_SOURCE_CA: ${{ secrets.CATALOGUE_PUBLISHER_SOURCE_CA }}
+          CATALOGUE_PUBLISHER_SIGNING_KEY: ${{ secrets.CATALOGUE_PUBLISHER_SIGNING_KEY }}
+          CATALOGUE_PAIR_INVENTORY: ${{ secrets.CATALOGUE_PAIR_INVENTORY }}
+          CATALOGUE_PAIR_STORAGE_KEY: ${{ secrets.CATALOGUE_PAIR_STORAGE_KEY }}
+        run: |
+          export ESBUILD_MODULE="$GITHUB_WORKSPACE/node_modules/esbuild/lib/main.js"
+          node --max-old-space-size=4600 ops/catalogue/publication/run-hosted-pair.mjs
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: steps.prepare.outputs.prepared == 'true'
+        with:
+          name: protected-paired-draft
+          path: ${{ runner.temp }}/paired-draft.bin
+          retention-days: 1
+          if-no-files-found: error

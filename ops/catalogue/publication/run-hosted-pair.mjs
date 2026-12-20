@@ -1,0 +1,133 @@
+import assert from 'node:assert/strict';
+import {createHash} from 'node:crypto';
+import {appendFileSync,writeFileSync} from 'node:fs';
+import {join} from 'node:path';
+import {openAdministrativeReadBudget} from './administrative-read-budget.mjs';
+import {createPublicationD1,openPublicationSource,readPublicationQuota,verifyPublicationSource} from './hosted-publication-adapters.mjs';
+import {createScopedRenewalCloudflare} from './renew-scoped-publication.mjs';
+import {openHostedPublication} from './hosted-publication.mjs';
+import {observeRenewal} from './observe-renewal.mjs';
+import {verifyStaticCheckpointIntake} from './hosted-static-provider.mjs';
+import {verifyServingCutoverReceipt} from './serving-catalogue-cutover.mjs';
+import {readServingCatalogueCompletion} from './prepare-serving-catalogue.mjs';
+import {verifyFullCatalogueStageReceipt,readFullCatalogueStage} from './stage-full-catalogue.mjs';
+import {acceptedBridgeRoutes} from './verified-bridge-predecessor.mjs';
+import {inspectLiveGatewayPair,cloudflareRouteIdentity} from './cloudflare-routing.mjs';
+import {migrationDigest as digest} from './reconcile-current-data.mjs';
+import {offlineRanking} from './offline-ranking.mjs';
+import {regenerateHostedPair} from './hosted-pair-regeneration.mjs';
+import {sealPair,openPair} from './paired-artifact.mjs';
+
+const check=value=>assert.ok(value,'Protected continuation verification failed');
+const hash=value=>createHash('sha256').update(value).digest('hex');
+const hour=3600000;
+let phase='configuration';
+
+async function prepare(env){
+  check(env.GITHUB_REPOSITORY==='Yogesh-VG0/VerdictGames'&&env.GITHUB_REF==='refs/heads/main'&&
+    (env.GITHUB_EVENT_NAME==='schedule'||env.GITHUB_EVENT_NAME==='workflow_dispatch'&&env.GITHUB_ACTOR_ID==='175027490')&&
+    env.CATALOGUE_SCOPED_PUBLICATION_HOLD==='true'&&env.CATALOGUE_PUBLISHER_ENABLED==='false'&&
+    hash(env.CATALOGUE_PAIR_INVENTORY)==='f1abb41f0cd8f09eee91ce3710c289d5bcb0d9997eee2a8a9186bcf0bf9fe63a');
+  const config=JSON.parse(env.CATALOGUE_PUBLISHER_CONFIG),held=JSON.parse(env.CATALOGUE_PRIVATE_ROUTE);
+  const staged=JSON.parse(env.CATALOGUE_STAGED_ROUTES),routePin=env.CATALOGUE_WITHDRAWAL_ROUTING_SHA256;
+  const {accountId,workerName,visibilityDatabaseId,catalogueDatabaseId}=config;
+  const readToken=env.CATALOGUE_PUBLISHER_CF_READ_TOKEN.trim();
+  check(workerName==='verdictgames-offline-scoped-preview'&&catalogueDatabaseId!==visibilityDatabaseId);
+  const cloudFor=(workerName,readBudget)=>createScopedRenewalCloudflare({accountId,workerName,visibilityDatabaseId,
+    workerReadToken:readToken,ledgerReadToken:readToken,readBudget});
+  phase='paired clocks';
+  async function shell(lane){
+    const {name,version,etag}=staged[lane].workers.SHELL;
+    const client=cloudFor(name);
+    check(/^verdictgames-r[0-9a-f]{12}-shell$/.test(name)&&await client.readDeployment()===version);
+    const {resources}=await client.readVersion(version);
+    check(resources.script.etag===etag);
+    const vars=Object.fromEntries(resources.bindings.filter(b=>b.type==='plain_text').map(b=>[b.name,b.text]));
+    check(vars.RELEASE_PIN===staged[lane].pin&&vars.PUBLIC_CATALOGUE_GENERATION===staged[lane].signedOrigin&&
+      /^\d{13}$/.test(vars.SHELL_LAST_EXPIRES)&&Number(vars.SHELL_FIRST_ISSUED)<=Date.now());
+    return vars;
+  }
+  const [a,b]=await Promise.all(['successor','recovery'].map(shell));
+  const pages=Number(a.SHELL_LAST_EXPIRES);
+  check(a.APP_BUILD===b.APP_BUILD&&a.SHELL_LAST_EXPIRES===b.SHELL_LAST_EXPIRES&&pages>Date.now()+hour+300000);
+  if(env.GITHUB_EVENT_NAME==='schedule'&&pages>Date.now()+5*hour)return {outcome:'not-due',pages};
+  phase='read lease';
+  const accounting=createPublicationD1({accountId,databaseId:visibilityDatabaseId,readToken,
+    writeToken:env.CATALOGUE_PUBLISHER_D1_WRITE_TOKEN.trim()});
+  const budget=await openAdministrativeReadBudget({control:accounting,limit:32000,
+    readUsage:()=>readPublicationQuota({...config,analyticsToken:readToken,billingToken:readToken})});
+  const key=Buffer.from(env.CATALOGUE_PUBLISHER_SIGNING_KEY,'base64');
+  let sql;
+  try{
+    const db=databaseId=>createPublicationD1({accountId,databaseId,readToken,readBudget:budget,defaultReadRows:64});
+    const control=db(visibilityDatabaseId),catalogue=db(catalogueDatabaseId),cloud=cloudFor(workerName,budget);
+    phase='signed journal';
+    const claim=()=>control.prepare(`SELECT q.body,q.signature,q.candidate_sha256,h.claim_utc,h.accepted_utc,h.receipt,
+      (SELECT json_group_array(game_id) FROM (SELECT game_id FROM visibility_denied_games LIMIT 8)) AS denied
+      FROM hosted_publication_candidate q JOIN hosted_publication_transition h
+        ON h.predecessor=q.body->>'$.active.workerVersion' AND h.candidate_sha256=q.candidate_sha256
+        AND h.target=q.body->>'$.successor.workerVersion' WHERE q.slot=1 AND h.accepted_utc IS NOT NULL
+        AND NOT EXISTS (SELECT 1 FROM hosted_publication_transition WHERE predecessor=h.target)
+        AND NOT EXISTS (SELECT 1 FROM hosted_publication_transition_event WHERE predecessor=h.target)`,64).bind().first();
+    const initial=await claim();
+    const opened=openHostedPublication(initial,key),prior=opened.candidate;
+    check(prior.source.projectRef===config.sourceProjectRef&&prior.servingRollback?.tableGeneration&&
+      digest(JSON.parse(initial.denied).sort())===digest([...prior.denied].sort()));
+    phase='live route and admission';
+    const version=await cloudFor('verdictgames-shared-catalogue-admission').readDeployment();
+    const expiredPair={live:true,pages,admission:prior.successor.expiresAt,version};
+    const bridge={kind:'acknowledged-withdrawal-v1',candidateSha256:opened.id,routePin,
+      applicationBuild:held.applicationBuild,incumbent:held.cloudflareRouting,recovery:staged.recovery,
+      acceptedShells:staged.acceptedShells,acceptedOrigins:staged.acceptedOrigins};
+    const {live,recovery}=acceptedBridgeRoutes({mode:'verify-pin',expiredPair,base:config,held,staged,routePin,
+      bridge,opened,claim:initial});
+    const active={...prior.successor,routingVersion:cloudflareRouteIdentity(live)};
+    const routes=()=>inspectLiveGatewayPair(live,recovery,active,expiredPair,Date.now()+hour,readToken);
+    await routes();
+    phase='source and serving marker';
+    sql=await openPublicationSource(config,env);
+    async function fence(){
+      assert.deepEqual(await claim(),initial);
+      const status=await observeRenewal(opened,cloud,control,config);
+      check(status.journal==='accepted'&&status.deployed==='successor'&&status.latestIsLive&&
+        status.certificateMatches&&status.pinnedBindingsVerified&&status.rollbackBindingsVerified&&
+        !status.pendingVisibility&&!status.expired);
+      await verifyPublicationSource(prior,sql,control);
+      return verifyServingCutoverReceipt(catalogue,control,prior);
+    }
+    const binding=await fence();
+    phase='signed static checkpoint';
+    const proof=await verifyStaticCheckpointIntake(control,active.assetSha256,key,prior.plan.manifest.servingStaticCheckpointSha256);
+    check(proof.accepted);
+    const receipt={...JSON.parse(initial.receipt),routingVersion:active.routingVersion,
+      acceptedGeneration:active.generation,staticCheckpoint:'static-provider-checkpoint-accepted'};
+    phase='sealed projection';
+    const stage=await verifyFullCatalogueStageReceipt(catalogue,prior.plan.manifest,prior.source);
+    const seal=await readServingCatalogueCompletion(catalogue,binding.stage,binding.plan);
+    const projection=await readFullCatalogueStage(catalogue,stage);
+    phase='offline renderer';
+    const rank=(await offlineRanking('renderer',env.ESBUILD_MODULE,true,
+      '06e30a21d8942aae696295286e377b32995dd3b08a877d551f027ab416e32c7f')).precomputeRelatedRankings;
+    const now=Date.now(),expiresAt=Math.floor((now+24*hour)/60000)*60000;
+    phase='reconstruct frozen assets';
+    const result=regenerateHostedPair({prior,receipt,hashes:proof.checkpoint.hashes,stage,seal,projection,
+      seed:env.CATALOGUE_PAIR_INVENTORY,rank,now,expiresAt,predecessorPages:pages});
+    phase='final source and route readback';
+    await routes();
+    assert.deepEqual(await fence(),binding);
+    const sealed=sealPair(result,env.CATALOGUE_PAIR_STORAGE_KEY),resultPin=digest(result);
+    openPair(sealed,env.CATALOGUE_PAIR_STORAGE_KEY,resultPin);
+    writeFileSync(join(env.RUNNER_TEMP,'paired-draft.bin'),sealed,{flag:'wx',mode:0o600});
+    appendFileSync(env.GITHUB_OUTPUT,'prepared=true\n');
+    return {outcome:'prepared-only',predecessor:active.generation,pages,expiresAt,
+      generation:result.draft.release.generation,recovery:result.draft.candidate.servingRollback.release.generation,
+      resultPin,artifactSha256:hash(sealed),documents:result.draft.release.documents.length,
+      panels:result.draft.release.gameApi.length,reads:budget.usage()};
+  }finally{
+    key.fill(0);
+    await Promise.all([budget.close(),sql?.end({timeout:2})]);
+  }
+}
+
+try{console.log(JSON.stringify(await prepare(process.env)))}
+catch{console.error('Protected paired preparation stopped at '+phase);process.exitCode=1}
