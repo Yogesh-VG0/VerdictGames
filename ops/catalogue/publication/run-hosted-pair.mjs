@@ -137,7 +137,7 @@ async function prepare(env){
     const runtime=pairedRuntimeReceipts({encoded:env.CATALOGUE_CLIENT_INDEX,build:a.APP_BUILD,
       hashes:proof.checkpoint.hashes,prior,staged,draft:draft.draft});
     phase='page source receipts';
-    const feeds=await readPageInputs({sql,catalogue,esbuildModule:env.ESBUILD_MODULE});
+    const feeds=await readPageInputs({project:config.sourceProjectRef,publishableKey:env.CATALOGUE_FEED_PUBLISHABLE_KEY,stage:value=>{phase=value},catalogue,esbuildModule:env.ESBUILD_MODULE});
     phase='isolated page rendering';
     const issued=Math.ceil((Date.now()+60000)/180000)*180000;
     const windows=[issued,issued+180000].map(issued=>({issued,expires:issued+300000}));

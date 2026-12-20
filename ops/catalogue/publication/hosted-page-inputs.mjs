@@ -61,14 +61,16 @@ export function detachedRender(input) {
   };
 }
 
-export async function readPageInputs({ sql, catalogue, esbuildModule }) {
-  const saved = await sql.begin('read only', async (tx) => {
-    await tx.unsafe("SET LOCAL lock_timeout='250ms'; SET LOCAL statement_timeout='1500ms'").simple();
-    const rows = await tx`SELECT fetched_at,payload FROM public.gx_cache
-      WHERE feed_key='discovery:rawg:upcoming:v1' LIMIT 2`;
-    assert.equal(rows.length, 1);
-    return { payload: rows[0].payload, fetched_at: new Date(rows[0].fetched_at).toISOString() };
-  });
+export async function readPageInputs({ project, publishableKey, catalogue, esbuildModule, stage }) {
+  assert.match(project,/^[a-z]{20}$/);
+  assert.ok(/^sb_publishable_[a-zA-Z0-9_-]+$/.test(publishableKey));
+  const url='https://'+project+'.supabase.co/rest/v1/gx_cache?feed_key=eq.discovery%3Arawg%3Aupcoming%3Av1&select=fetched_at,payload&limit=2';
+  const feed=await fetch(url,{headers:{apikey:publishableKey},redirect:'error',signal:AbortSignal.timeout(15000)});
+  assert.equal(feed.status,200);
+  const rows=await feed.json();
+  assert.equal(rows.length,1);
+  const saved={payload:rows[0].payload,fetched_at:new Date(rows[0].fetched_at).toISOString()};
+  stage('verified chart');
   const { results } = await catalogue
     .prepare(
       "SELECT rank,game_id FROM facet WHERE kind='chart' AND key='verdict-250' ORDER BY rank LIMIT 251",
@@ -80,6 +82,7 @@ export async function readPageInputs({ sql, catalogue, esbuildModule }) {
   assert.ok(
     sha(JSON.stringify(ranks)) === 'd5cd37ea7f90a4e01c15bb6d51e9f2c380d3a8cafbea93862fdec967ae2c66c9',
   );
+  stage('calendar snapshot');
   const { build } = await import(pathToFileURL(esbuildModule).href);
   const bundle = await build({
     entryPoints: ['src/lib/utils/gx-calendar.ts'],
