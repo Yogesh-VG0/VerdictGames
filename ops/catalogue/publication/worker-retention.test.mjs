@@ -86,3 +86,50 @@ test('a retirement review covers every obsolete gateway reference and cannot sel
   f.inventory.versions[2].services.push(f.inventory.versions[3].services[0]);
   assert.throws(()=>planWorkerReuse(f));
 });
+
+import {planStagingBindings,approvedStagingConfigs} from './stage-private-bindings.mjs';
+function stageFixture(){
+  const f=fixture(100);
+  const slots=['c','d'].map(x=>x.repeat(12));
+  const review=reviewWorkerRetirement({...f,slots});
+  f.retirement={slots,reviewPin:review.reviewPin};
+  f.isolated=slots.map(slot=>({slot,inventoryPin:review.inventoryPin,privateOnly:true,externalReferences:0,pending:false}));
+  f.pair={};
+  for(const [lane,pin] of Object.entries(f.pins)){
+    const name=r=>'verdictgames-r'+pin.slice(0,12)+'-'+r;
+    const stage={generation:pin,applicationBuild:'7'.repeat(64),pin};
+    const configs={};
+    for(const role of ['account','origin','owner','shell','explore','search','gateway']){
+      const services=role==='account'?[]:role==='gateway'?['shell','owner','search','explore','origin'].map(r=>[r.toUpperCase(),name(r)]):
+        role==='origin'?[['SIGNED_CATALOGUE','verdictgames-offline-scoped-preview'],['PRIVATE_APPLICATION',name('account')]]:
+          [['APP',name('origin')],...(role==='shell'?[['OWNER',name('owner')]]:[])];
+      configs[role]={name:role==='gateway'?f.inventory.gateway:name(role),workers_dev:false,preview_urls:false,
+        vars:{RELEASE_PIN:pin,PUBLIC_CATALOGUE_GENERATION:pin},observability:{enabled:false},
+        services:services.map(([binding,service])=>({binding,service}))};
+    }
+    f.pair[lane]={stage,configs};
+  }
+  return f;
+}
+
+test('protected binding replacement updates both complete private graphs without changing originals',()=>{
+  const f=stageFixture();
+  const original=structuredClone(f.pair);
+  const plan=planStagingBindings(f);
+  const approval={pin:plan.planPin,inventoryPin:plan.allocation.inventoryPin,from:100,until:200};
+  const jobs=approvedStagingConfigs(f,approval,120);
+  assert.equal(jobs.length,14);
+  assert.equal(jobs.filter(j=>j.action==='upload-version-only').length,2);
+  for(const lane of ['recovery','successor']){
+    const group=jobs.filter(j=>j.lane===lane);
+    const names=new Set(group.map(j=>j.config.name));
+    for(const {config} of group)for(const {service} of config.services){
+      assert.ok(names.has(service)||service==='verdictgames-offline-scoped-preview');
+    }
+  }
+  assert.deepEqual(f.pair,original);
+  assert.throws(()=>approvedStagingConfigs(f,approval,200));
+  assert.throws(()=>approvedStagingConfigs(f,{...approval,pin:'bad'},120));
+  f.pair.successor.configs.origin.services[1].service=f.pair.recovery.configs.account.name;
+  assert.throws(()=>planStagingBindings(f));
+});
