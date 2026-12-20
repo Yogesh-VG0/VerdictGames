@@ -3,6 +3,11 @@ on:
   schedule:
     - cron: '37 2,5,8,11,14,17,20,23 * * *'
   workflow_dispatch:
+    inputs:
+      complete:
+        type: boolean
+        default: false
+        description: Require a complete extension from fresh provider receipts
 
 permissions:
   contents: read
@@ -15,7 +20,7 @@ jobs:
   prepare:
     if: github.repository == 'Yogesh-VG0/VerdictGames' && github.ref == 'refs/heads/main' && github.run_attempt == '1' && (github.event_name == 'schedule' || github.actor_id == '175027490')
     runs-on: ubuntu-latest
-    timeout-minutes: 12
+    timeout-minutes: 85
     environment: catalogue-publication
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
@@ -36,6 +41,7 @@ jobs:
       - name: Prepare both lanes from hosted evidence
         id: prepare
         env:
+          PREPARE_COMPLETE: ${{ inputs.complete }}
           CATALOGUE_SCOPED_PUBLICATION_HOLD: ${{ vars.CATALOGUE_SCOPED_PUBLICATION_HOLD }}
           CATALOGUE_PUBLISHER_ENABLED: ${{ vars.CATALOGUE_PUBLISHER_ENABLED }}
           CATALOGUE_WITHDRAWAL_ROUTING_SHA256: ${{ vars.CATALOGUE_WITHDRAWAL_ROUTING_SHA256 }}
@@ -61,6 +67,6 @@ jobs:
         if: steps.prepare.outputs.prepared == 'true'
         with:
           name: protected-paired-draft
-          path: ${{ runner.temp }}/paired-draft.bin
+          path: ${{ runner.temp }}/paired-*.bin
           retention-days: 1
           if-no-files-found: error
