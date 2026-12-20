@@ -1,3 +1,5 @@
+import {checkFrozenRenewal,nextRetirement,renewalPolicy} from './paired-renewal-policy.mjs';
+import {workerInventory} from './worker-retention.mjs';
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
 import {execFileSync} from 'node:child_process';
@@ -46,18 +48,28 @@ export function wranglerPrivateDeploy({accountId,token,runner,cli}){
   };
 }
 
-export async function restageHostedPair({env,staged,accountId,active,pages,readQueue,routes,quota,progress}){
-  const request=privateRequest(env);
-  const {receipt,review}=request;
-  const archive={directory:join(env.RUNNER_TEMP,'verified-input'),key:env.CATALOGUE_PAIR_STORAGE_KEY,
+export async function restageHostedPair({env,staged,accountId,active,pages,readQueue,routes,quota,progress,routine}){
+  const validate=()=>routine?renewalPolicy(env,routine.mode):privateRequest(env);
+  const grant=validate();
+  const receipt=routine?.receipt??grant.receipt;
+  const archive={directory:routine?env.RUNNER_TEMP:join(env.RUNNER_TEMP,'verified-input'),key:env.CATALOGUE_PAIR_STORAGE_KEY,
     receipt,expectedBuild:JSON.parse(env.CATALOGUE_PRIVATE_ROUTE).applicationBuild,
     predecessor:active.generation,pages};
   const verified=verifyPrivateRelease(archive);
   assert.deepEqual(verified.result.draft.candidate.active,active);
   const read=readIsolationApi(accountId,env.CATALOGUE_PUBLISHER_CF_READ_TOKEN.trim(),progress);
+  let request=grant;
+  if(routine){
+    const from=Date.now();
+    checkFrozenRenewal({policy:grant,verified,prior:routine.prior,now:from});
+    const inventory=await workerInventory({read,accountId,gateway});
+    const review=await nextRetirement({policy:grant,inventory,staged,read,now:from});
+    request={review,from,until:from+3600000};
+  }
+  const {review}=request;
   const {input,plan}=await reviewPairReuse({verified,read,staged,accountId,readQueue,approval:review});
-  check(plan.planPin===request.plan);
-  const approval={artifact:receipt.artifactSha256,pin:request.plan,inventoryPin:plan.allocation.inventoryPin,
+  if(!routine)check(plan.planPin===request.plan);
+  const approval={artifact:receipt.artifactSha256,pin:plan.planPin,inventoryPin:plan.allocation.inventoryPin,
     from:request.from,until:request.until};
   const runner=join(env.RUNNER_TEMP,'private-pair');
   mkdirSync(runner,{mode:0o700});
@@ -78,7 +90,7 @@ export async function restageHostedPair({env,staged,accountId,active,pages,readQ
     return {settings,subdomain,deployment:dep,version};
   };
   const guard=async({receipts})=>{
-    privateRequest(env);
+    validate();
     const current=await deployment(gateway);
     check(current.versions.length===1&&current.versions[0].percentage===100&&current.versions[0].version_id===input.inventory.live);
     const queue=await readQueue();
@@ -91,5 +103,5 @@ export async function restageHostedPair({env,staged,accountId,active,pages,readQ
   };
   const rescan=()=>inspectWorkerIsolation({read,inventory:input.inventory,staged,slots:review.slots,readQueue});
   const receipts=await stagePrivatePair({archive,root:runner,input,approval,observe,guard,deploy,record,rescan});
-  return {outcome:'private-only',artifact:approval.artifact,plan:approval.pin,receipts};
+  return {outcome:'private-only',artifact:approval.artifact,plan:approval.pin,slots:review.slots,receipts};
 }

@@ -9,6 +9,10 @@ on:
         required: true
   workflow_dispatch:
     inputs:
+      public_request:
+        type: string
+        default: ''
+        description: Separately approved public continuation and private readback digest
       private_request:
         type: string
         default: ''
@@ -65,15 +69,45 @@ jobs:
           gh run view "$run" --json conclusion,headBranch,headSha,event,attempt > "$RUNNER_TEMP/source.json"
           jq -e --arg head "$GITHUB_SHA" '.conclusion=="success" and .headBranch=="main" and .headSha==$head and .attempt==1 and (.event=="workflow_dispatch" or .event=="schedule")' "$RUNNER_TEMP/source.json"
           gh run download "$run" -n protected-paired-draft -D "$RUNNER_TEMP/verified-input"
+      - name: Retrieve the approved public input and private deployment receipts
+        if: inputs.public_request != ''
+        env:
+          PAIR_PUBLIC_REQUEST: ${{ inputs.public_request }}
+          PRIVATE_PAIR_REQUEST: ${{ inputs.private_request }}
+          PAIR_REUSE_REVIEW: ${{ inputs.reuse_review }}
+          CATALOGUE_PAIR_PUBLIC_ONCE: ${{ vars.CATALOGUE_PAIR_PUBLIC_ONCE }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          node --input-type=module -e "import {publicRequest} from './ops/catalogue/publication/publish-verified-pair.mjs';const r=publicRequest(process.env);console.log(r.run,r.stagingRun)" > "$RUNNER_TEMP/inputs"
+          read -r source stage < "$RUNNER_TEMP/inputs"
+          for run in "$source" "$stage"; do
+            gh run view "$run" --json conclusion,headBranch,headSha,event,attempt > "$RUNNER_TEMP/source.json"
+            jq -e --arg head "$GITHUB_SHA" '.conclusion=="success" and .headBranch=="main" and .headSha==$head and .attempt==1 and (.event=="workflow_dispatch" or .event=="schedule")' "$RUNNER_TEMP/source.json"
+          done
+          gh run download "$source" -n protected-paired-draft -D "$RUNNER_TEMP/verified-input"
+          gh run download "$stage" -n private-pair-readback -D "$RUNNER_TEMP/checked-stage"
       - name: Install pinned private transport
-        if: inputs.private_request != ''
+        if: inputs.private_request != '' || inputs.public_request != '' || vars.CATALOGUE_PAIR_POLICY_ENABLED != ''
         run: npm ci --prefix ops/catalogue/staging --ignore-scripts --no-audit --no-fund
-      - name: Prepare or privately restage both lanes
+      - name: Verify the paired package and perform only the authorized operation
         id: prepare
         env:
           PRIVATE_PAIR_REQUEST: ${{ inputs.private_request }}
           CATALOGUE_PAIR_PRIVATE_ONCE: ${{ vars.CATALOGUE_PAIR_PRIVATE_ONCE }}
-          CATALOGUE_PUBLISHER_WORKER_WRITE_TOKEN: ${{ inputs.private_request != '' && secrets.CATALOGUE_PUBLISHER_WORKER_WRITE_TOKEN || '' }}
+          PAIR_PUBLIC_REQUEST: ${{ inputs.public_request }}
+          CATALOGUE_PAIR_PUBLIC_ONCE: ${{ vars.CATALOGUE_PAIR_PUBLIC_ONCE }}
+          CATALOGUE_PAIR_POLICY_ENABLED: ${{ vars.CATALOGUE_PAIR_POLICY_ENABLED }}
+          CATALOGUE_PAIR_POLICY: ${{ vars.CATALOGUE_PAIR_POLICY_ENABLED != '' && secrets.CATALOGUE_PAIR_POLICY || '' }}
+          CATALOGUE_HOSTED_BROWSE_ENABLED: ${{ vars.CATALOGUE_HOSTED_BROWSE_ENABLED }}
+          CATALOGUE_HOSTED_EXTRA_BROWSE_ENABLED: ${{ vars.CATALOGUE_HOSTED_EXTRA_BROWSE_ENABLED }}
+          CATALOGUE_BROWSE_ORDER_KEY: ${{ (inputs.public_request != '' || vars.CATALOGUE_PAIR_POLICY_ENABLED != '') && vars.CATALOGUE_HOSTED_EXTRA_BROWSE_ENABLED == 'true' && secrets.CATALOGUE_BROWSE_ORDER_KEY || '' }}
+          CATALOGUE_HOSTED_PROVIDER_ENABLED: ${{ vars.CATALOGUE_HOSTED_PROVIDER_ENABLED }}
+          CATALOGUE_RUNTIME_ADDRESSES: ${{ secrets.CATALOGUE_RUNTIME_ADDRESSES }}
+          CATALOGUE_HELD_BRIDGE: ${{ vars.CATALOGUE_HELD_BRIDGE }}
+          CATALOGUE_GATEWAY_ONCE: ${{ vars.CATALOGUE_GATEWAY_ONCE }}
+          CATALOGUE_FROZEN_RESTORE_ONCE: ${{ vars.CATALOGUE_FROZEN_RESTORE_ONCE }}
+          CATALOGUE_REVIEWED_STEAM_CORRECTION_ENABLED: ${{ vars.CATALOGUE_REVIEWED_STEAM_CORRECTION_ENABLED }}
+          CATALOGUE_PUBLISHER_WORKER_WRITE_TOKEN: ${{ (inputs.private_request != '' || inputs.public_request != '' || vars.CATALOGUE_PAIR_POLICY_ENABLED != '') && secrets.CATALOGUE_PUBLISHER_WORKER_WRITE_TOKEN || '' }}
           PAIR_REUSE_REVIEW: ${{ inputs.reuse_review }}
           PAIR_FEED_SLOT: ${{ inputs.feed_slot }}
           CATALOGUE_EXTERNAL_CRON_ACTOR_ID: ${{ vars.CATALOGUE_EXTERNAL_CRON_ACTOR_ID }}
@@ -108,10 +142,19 @@ jobs:
           if-no-files-found: error
 
       - name: Retain private staging intents and readbacks
-        if: always() && inputs.private_request != ''
+        if: always() && (inputs.private_request != '' || vars.CATALOGUE_PAIR_POLICY_ENABLED != '')
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: private-pair-readback
           path: ${{ runner.temp }}/private-pair/receipts.jsonl
+          retention-days: 1
+          if-no-files-found: ignore
+
+      - name: Retain public version and acceptance evidence
+        if: always() && (inputs.public_request != '' || vars.CATALOGUE_PAIR_POLICY_ENABLED != '')
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: paired-public-readback
+          path: ${{ runner.temp }}/paired-public.jsonl
           retention-days: 1
           if-no-files-found: ignore
