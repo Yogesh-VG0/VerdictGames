@@ -11,6 +11,17 @@ describe('provider-side responsive images', () => {
     expect(providerImageLoader({ src: resized, width: 1920 })).toBe('https://media.rawg.io/media/resize/1280/-/games/734/art.jpg');
     expect(supportsProviderImageLoader(image.replace('media.rawg.io', 'media.rawg.io.example.com'))).toBe(false);
   });
+  it('uses the small Steam poster for cards without changing the app, artwork hash or timestamp', () => {
+    const poster = 'https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/4084710/442a7a88ce56547b328c32a66b24f511f166f01e/library_capsule_2x.jpg?t=1796401127';
+    expect(supportsProviderImageLoader(poster)).toBe(true);
+    expect(providerImageLoader({ src: poster, width: 384 })).toBe(poster.replace('_2x.jpg', '.jpg'));
+    expect(providerImageLoader({ src: poster, width: 640 })).toBe(poster);
+    for (const source of [poster.replace('steamstatic.com', 'steamstatic.com.invalid'),
+      poster.replace('capsule_2x', 'hero'), poster + '&signature=abc', poster.replace('442a', '')]) {
+      expect(supportsProviderImageLoader(source)).toBe(false);
+      expect(providerImageLoader({ src: source, width: 256 })).toBe(source);
+    }
+  });
   const src = 'https://images.igdb.com/igdb/image/upload/t_cover_big_2x/co82c5.jpg';
   it('serves smaller WebP covers while retaining retina resolution', () => {
     expect(providerImageLoader({ src, width: 256 })).toContain('/t_cover_big/co82c5.webp');
