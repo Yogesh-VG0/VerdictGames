@@ -7,10 +7,12 @@ export async function checkPublicExpiry({send=fetch,clock=Date.now,observe=()=>{
   for(const [path,guards] of checks){
     try{
       const response=await send('https://www.verdict.games'+path,{
+        headers:{'User-Agent':'VerdictGames-Expiry/1.0'},
         redirect:'manual',cache:'no-store',signal:AbortSignal.timeout(10000)});
       await response.body?.cancel();
       if(response.status!==200 || !response.headers.get('content-type')?.includes('text/html')){
         failures.push(path+' HTTP '+response.status+' or invalid content type');
+        if(response.status===429) break;
         continue;
       }
       for(const guard of guards){

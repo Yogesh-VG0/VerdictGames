@@ -3,6 +3,16 @@ import test from 'node:test';
 import {checkPublicExpiry} from '../../../scripts/public-expiry.mjs';
 const before=Date.parse('2026-12-19T23:50:00Z');
 const deadline=before+180*60000;
+test('quota rejection stops the hourly probe before the second request',async()=>{
+  let calls=0;
+  const failures=await checkPublicExpiry({send:async(url,options)=>{
+    calls++;
+    assert.equal(options.headers['User-Agent'],'VerdictGames-Expiry/1.0');
+    return new Response(null,{status:429});
+  }});
+  assert.equal(calls,1);
+  assert.match(failures[0],/429/);
+});
 function probe(now,overrides={}){
   return checkPublicExpiry({clock:()=>now,send:async (url,options)=>{
     assert.equal(options.redirect,'manual');
