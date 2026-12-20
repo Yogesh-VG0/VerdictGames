@@ -27,7 +27,8 @@ export function acceptedBridgeRoutes({mode,expiredPair,base,held,staged,routePin
     bridge.routePin===routePin && bridge.candidateSha256===opened.id && opened.id===claim?.candidate_sha256 &&
     at<=accepted && accepted<=now && accepted<successor.expiresAt && accepted<recovery.expiresAt &&
     (expiredPair?.live ? !!servingRollback?.previousBridge && expiredPair.admission===successor.expiresAt &&
-      now<expiredPair.pages && expiredPair.pages<=Math.min(successor.expiresAt,recovery.expiresAt) : expiredPair ? now>=successor.expiresAt && now>=recovery.expiresAt &&
+      (expiredPair.closedPages===true ? expiredPair.pages<=now && now<Math.min(successor.expiresAt,recovery.expiresAt) :
+       now<expiredPair.pages) && expiredPair.pages<=Math.min(successor.expiresAt,recovery.expiresAt) : expiredPair ? now>=successor.expiresAt && now>=recovery.expiresAt &&
       expiredPair.admission===successor.expiresAt : now<successor.expiresAt && now<recovery.expiresAt) &&
     bridge.applicationBuild===held.applicationBuild && isDeepStrictEqual(bridge.incumbent,held.cloudflareRouting) &&
     isDeepStrictEqual(bridge.recovery,staged.recovery) && isDeepStrictEqual(bridge.acceptedShells,staged.acceptedShells) && isDeepStrictEqual(bridge.acceptedOrigins,staged.acceptedOrigins));

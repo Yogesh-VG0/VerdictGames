@@ -27,7 +27,7 @@ export function readSeed(encoded){
 
 // This path only admits a byte-identical static checkpoint. The original
 // manifest must reconstruct exactly before a new deadline is considered.
-export function regenerateHostedPair({prior,receipt,hashes,stage,seal,projection,seed,rank,now,expiresAt,predecessorPages}){
+export function regenerateHostedPair({prior,receipt,hashes,stage,seal,projection,seed,rank,now,expiresAt,predecessorPages,closedPages}){
   const {successor:active,plan:{manifest:before},source}=prior;
   const {origin,aliases,runtime,sitemaps,deniedIdentitiesSha256,aliasOwners,staticRouteIdentitySha256,kind}=readSeed(seed);
   check(digest(projection)===source.projectionSha256&&seal.projectionDigest===source.projectionSha256&&
@@ -53,7 +53,7 @@ export function regenerateHostedPair({prior,receipt,hashes,stage,seal,projection
   const release={origin,generation,expiresAt,documents,aliases,runtime,sitemaps,gameApi};
   const previous={frozenDocuments:previousFrozen,release:{...release,generation:active.generation,
     expiresAt:active.expiresAt,gameApi:gameApi.map(([route,p])=>[route,{...p,expiresAt:active.expiresAt}])}};
-  const draft=assembleFrozenPair({prior,receipt,previous,hashes,now,expiresAt,predecessorPages},
+  const draft=assembleFrozenPair({prior,receipt,previous,hashes,now,expiresAt,predecessorPages,closedPages},
     {plan,release,frozenDocuments});
   return {draft,handoff:liveBundlePins(draft,previous.release,predecessorPages)};
 }

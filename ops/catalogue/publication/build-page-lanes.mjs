@@ -16,10 +16,10 @@ export function hasNextCalendar(boundary,next){
 
 // Never substitute a later observation time for the provider timestamp.
 // Select only complete intervals and require useful overlap and extension.
-export function coverageWindows({now,pages,expiresAt,upcoming,calendar,next=[]}){
+export function coverageWindows({now,pages,expiresAt,upcoming,calendar,next=[],closedPages=false}){
   const a=Date.parse(upcoming),b=Date.parse(calendar);
   assert.ok([now,pages,expiresAt,a,b].every(Number.isSafeInteger)&&
-    a<=now&&b<=now&&pages>now+65*60000&&expiresAt>pages);
+    a<=now&&b<=now&&(closedPages===true?pages>0&&pages<=now:pages>now+65*60000)&&expiresAt>pages);
   const month=new Date(b);
   const boundary=Date.UTC(month.getUTCFullYear(),month.getUTCMonth()+1,1);
   const rollover=hasNextCalendar(boundary,next);
@@ -29,7 +29,7 @@ export function coverageWindows({now,pages,expiresAt,upcoming,calendar,next=[]})
   for(let issued=start;issued+lease<end;issued+=period)windows.push({issued,expires:issued+lease});
   // A crossing interval must be superseded by the midnight window.
   if(windows.at(-1)?.issued<boundary&&windows.at(-1).expires>=boundary)windows.pop();
-  assert.ok(windows.length>1&&windows.length<=480&&windows.at(-1).expires>pages+hour,
+  assert.ok(windows.length>1&&windows.length<=480&&windows.at(-1).expires>(closedPages?now+2*hour:pages+hour),
     'No qualifying extension from current provider evidence');
   return windows;
 }

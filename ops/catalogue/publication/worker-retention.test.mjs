@@ -269,7 +269,7 @@ test('private deployment readback rejects changed script, extra credentials and 
 });
 
 test('one-use private dispatch binds the exact owner, lifetime, build head and full archive',async()=>{
-  const {privateRequest,wranglerPrivateDeploy}=await import('./restage-hosted-pair.mjs');
+  const {privateRequest}=await import('./restage-hosted-pair.mjs');
   const {createHash}=await import('node:crypto');
   const pin='3'.repeat(64);
   const base={from:100,until:10000,run:999,head:'a'.repeat(40),plan:pin,
@@ -289,8 +289,9 @@ test('one-use private dispatch binds the exact owner, lifetime, build head and f
     {CATALOGUE_SCOPED_PUBLICATION_HOLD:'false'}])assert.throws(()=>privateRequest({...env(base),...patch},120));
   for(const patch of [{from:121},{until:120},{until:3600101},{run:'--help'},
     {receipt:{...base.receipt,rendered:{full:false}}}])assert.throws(()=>privateRequest(env({...base,...patch}),120));
-  const transport=wranglerPrivateDeploy({});
-  assert.throws(()=>transport({name:'verdictgames-held-9a158de8-gateway'}),/Invalid private/);
+  const {privateVersionDeploy}=await import('./private-version-upload.mjs');
+  const transport=privateVersionDeploy({});
+  await assert.rejects(()=>transport({name:'verdictgames-held-9a158de8-gateway'}),/Invalid private/);
 });
 
 test('inventory follows retained gateway history past 100 versions and rejects truncation',async()=>{
