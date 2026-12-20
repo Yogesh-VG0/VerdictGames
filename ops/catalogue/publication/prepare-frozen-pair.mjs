@@ -63,6 +63,7 @@ export function assembleFrozenPair(inputs,{plan,release,frozenDocuments}){
     denied:prior.denied,canaries:prior.canaries,source:prior.source,recoveryPredecessor:digest(prior)};
   candidate.servingRollback={previousBridge,tableGeneration:binding.generation,...refreshedBridgeRollback(previousBridge,candidate)};
   if (inputs.predecessorPages!==undefined) candidate.predecessorPages=inputs.predecessorPages;
+  if(inputs.closedPages===true)candidate.closedPages=true;
   const from=inputs.predecessorPages===undefined ? Math.max(now,active.expiresAt) : now;
   assert.deepEqual(servingCutoverBinding({...candidate,from,until:from+3600000},{requireStagedRollback:false}),binding);
   return {candidate,release,frozenDocuments};

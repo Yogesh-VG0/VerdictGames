@@ -395,9 +395,9 @@ test('paired expiry inspection cannot issue live routing proof or accept clock d
 test('live pair requires exact shell, admission and serving ingress',async()=>{
   const {inspectLiveGatewayPair}=await import('./cloudflare-routing.mjs');
   const now=Date.now();
-  async function check(patch={},down=false){
+  async function check(patch={},down=false,gapStatus=0,badPin=false){
     const first=fixture(),next=fixture();
-    const expired={version:'11111111-1111-4111-8111-111111111111',live:true,pages:now+460000,admission:now+600000};
+    const expired={version:'11111111-1111-4111-8111-111111111111',live:true,...(gapStatus&&{closedPages:true}),pages:gapStatus?now-1000:now+460000,admission:now+600000};
     for(const [i,{config,state}] of [first,next].entries()){
       config.cloudflareRouting.signedOrigin=state.signed=(i?'b':'d').repeat(64);
       config.cloudflareRouting.runtimePin=state.runtime='e'.repeat(64);
@@ -415,6 +415,13 @@ test('live pair requires exact shell, admission and serving ingress',async()=>{
     first.state.incumbent=next.state.incumbent=first.config.cloudflareRouting.workers.GATEWAY.version;
     let sweeps=0;
     const send=(input,init)=>{
+      const url=new URL(input);
+      if(gapStatus&&url.host==='www.verdict.games'){
+        if(url.pathname==='/')return new Response(null,{status:gapStatus,headers:{
+          'cache-control':'private, no-store','cdn-cache-control':'no-store'}});
+        return new Response(null,{status:200,headers:{'x-verdict-generation':badPin?'x':first.state.signed,
+          'x-verdict-catalogue-until':String(expired.admission)}});
+      }
       const current=sweeps<2||sweeps>=4?first:next;
       if(new URL(input).pathname.endsWith('/domains'))sweeps++;
       return current.send(input,init);
@@ -423,6 +430,12 @@ test('live pair requires exact shell, admission and serving ingress',async()=>{
     first.state.down=down;
     return inspectLiveGatewayPair(first.config,next.config,active,{...expired,...patch},now+60000,token,send);
   }
+  assert.equal(await check({},false,503),undefined);
+  for(const status of [429,200,403,502])await assert.rejects(check({},false,status));
+  await assert.rejects(check({},false,503,true));
+  await assert.rejects(check({closedPages:true}));
+  await assert.rejects(check({closedPages:false},false,503));
+  await assert.rejects(check({pages:now-1100},false,503));
   assert.equal(await check(),undefined);
   await assert.rejects(check({},true));
   for(const patch of [{live:false},{pages:now+459999},{admission:now+600001},{version:'21111111-1111-4111-8111-111111111111'}])

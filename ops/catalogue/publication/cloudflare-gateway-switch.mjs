@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { isDeepStrictEqual } from 'node:util';
 import { migrationDigest } from './reconcile-current-data.mjs';
 import { withdrawalRoute } from './cloudflare-transition.mjs';
-import { verifyClosedPredecessor, verifyHeldWithdrawalIngress, verifyCloudflareRouting, inspectStagedGateway } from './cloudflare-routing.mjs';
+import { verifyPageGapIngress, verifyClosedPredecessor, verifyHeldWithdrawalIngress, verifyCloudflareRouting, inspectStagedGateway } from './cloudflare-routing.mjs';
 
 const uuid = value => typeof value === 'string' && /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(value);
 const check = ok => assert.ok(ok, 'Gateway approval, publication fence or deployment history differs');
@@ -90,7 +90,9 @@ export async function switchWithdrawalGateway({opened,config,routePin,approval,a
     check(uuid(reconcileDeployment)&&initial.proof===proof);
   } else if(initial.proof===null){
     check(typeof writeToken==='string'&&/^[A-Za-z0-9_-]{20,}$/.test(writeToken));
-    if(opened.candidate.predecessorPages) await verifyCloudflareRouting(prior.config,readToken,prior.pins,send);
+    if(opened.candidate.closedPages===true)
+      await verifyPageGapIngress(prior.config,readToken,prior.pins,opened.candidate.predecessorPages,send);
+    else if(opened.candidate.predecessorPages) await verifyCloudflareRouting(prior.config,readToken,prior.pins,send);
     else if(opened.candidate.servingRollback?.previousBridge)
       await verifyClosedPredecessor(prior.config,readToken,prior.pins,send);
     else await verifyHeldWithdrawalIngress(prior.config,readToken,prior.pins,prior.config.applicationBuild,send);
