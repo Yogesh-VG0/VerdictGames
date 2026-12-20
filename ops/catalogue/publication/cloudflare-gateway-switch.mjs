@@ -37,9 +37,11 @@ const fence = `FROM hosted_publication_transition h
 // use the protected publisher's exclusive writer and deploy one gateway once.
 // A second invocation may reconcile a lost response but cannot redeliver it.
 export async function switchWithdrawalGateway({opened,config,routePin,approval,approvalPin,
-  control,hold,cloud,readToken,writeToken,reconcileDeployment,send=fetch,clock=Date.now}) {
+  control,hold,cloud,readToken,writeToken,reconcileDeployment,send=fetch,clock=Date.now,
+  wait=ms=>new Promise(resolve=>setTimeout(resolve,ms))}) {
   const {active,successor} = opened.candidate;
   const {priorDeploymentId,from,until} = approval;
+  const settleMs=10000;
   const verify = () => {
     const now = clock();
     check(now >= from && now < until && migrationDigest(approval) === approvalPin &&
@@ -103,7 +105,7 @@ export async function switchWithdrawalGateway({opened,config,routePin,approval,a
     check(result?.proof===proof);
     const confirmed=await state();
     check(confirmed.proof===proof && confirmed.claim_utc===initial.claim_utc && incumbent((await history())[0]) &&
-      clock()+8000<Math.min(permit.deadline,until));
+      clock()+8000<permit.deadline && clock()+8000+settleMs<until);
     verify();
     const resultId=(await request({strategy:'percentage',versions:[{version_id:approval.next,percentage:100}],
       annotations:{'workers/message':message}})).id;
@@ -115,6 +117,17 @@ export async function switchWithdrawalGateway({opened,config,routePin,approval,a
     incumbent(previous)&&isVersion(live,approval.next)&&live.id!==previous.id&&
     live.annotations?.['workers/message']===message&&(!deployment||deployment===live.id)&&
     Date.parse(live.created_on)>=from&&Date.parse(live.created_on)<until);
+  // The provider can acknowledge a new deployment while the previous
+  // gateway is still serving. Allow propagation before the first public
+  // probe. Never retry a write or accept a failed verification.
+  if(deployment){
+    check(clock()+settleMs<until);
+    await wait(settleMs);
+    verify();
+    const settled=await state();
+    check(settled.proof===proof && settled.claim_utc===initial.claim_utc &&
+      isDeepStrictEqual((await history())[0],live));
+  }
   const route=await verifyCloudflareRouting(next.config,readToken,next.pins,send);
   const final=await state();
   check(final.proof===proof&&final.claim_utc===initial.claim_utc&&isDeepStrictEqual((await history())[0],live));
