@@ -247,6 +247,8 @@ test('expired receipt is evidence only, restricted to a new static projection of
 });
 
 import {refreshedBridgeRollback} from './refreshed-bridge-rollback.mjs';
+const fixtureHashes=id=>({'sitemap.xml':hash(id)});
+const fixtureDocuments=id=>({kind:'frozen-documents-v1',projectionDigest:hash(id+100)});
 function repeatFixture(t){
   const {pin,db}=fixture(t);
   const {key,cloud,bridge}=pin;
@@ -268,8 +270,8 @@ function repeatFixture(t){
   const active={...releases.successor,workerVersion:uuid(1),expiresAt:900,generation:hash(prior),routingVersion:cloudflareRouteIdentity(old)};
   source.projectionSha256=documents.sourceDigest;
   const issue=(active,prev,expiresAt,from,id,predecessor)=>{
-    const manifest={...prev,expiresAt,artifacts:{...prev.artifacts,static:hash(id)},
-      frozenDocumentsSha256:hash(id+100),servingStaticCheckpointSha256:hash(id+200)};
+    const manifest={...prev,expiresAt,artifacts:{...prev.artifacts,static:hash(fixtureHashes(id))},
+      frozenDocumentsSha256:hash(fixtureDocuments(id)),servingStaticCheckpointSha256:hash(id+200)};
     const generation=hash(manifest);
     const successor={...active,assetSha256:manifest.artifacts.static,generation,expiresAt,
       projectionSha256:manifest.sourceDigest,workerVersion:uuid(id),workerContentEtag:hash(id+20)};
@@ -319,5 +321,25 @@ test('repeat restore requires an acknowledged frozen pair, live marker identity 
     const changed=repeatFixture(t);
     edit(changed);
     await assert.rejects(verifyServingBridgePin(changed));
+  }
+});
+
+test('offline regeneration refuses missing acknowledgement, mismatched inputs and invalid time horizons',async t=>{
+  const {requireFrozenInputs}=await import('./prepare-frozen-pair.mjs');
+  const pin=repeatFixture(t);
+  const prior=JSON.parse(pin.queue.body);
+  const {generation,expiresAt,workerVersion}=prior.successor;
+  const receipt={outcome:'reconciled',generation,workerVersion,acceptedGeneration:generation,
+    routingVersion:pin.serving.active.routingVersion,staticCheckpoint:'static-provider-checkpoint-accepted'};
+  const previous={release:{generation,expiresAt},frozenDocuments:fixtureDocuments(2)};
+  const args={receipt,prior,previous,hashes:fixtureHashes(2),now:60000,expiresAt:86400000};
+  assert.equal(requireFrozenInputs(args).generation,generation);
+  for(const change of [a=>a.receipt.outcome='staged',a=>a.receipt.workerVersion=uuid(10),
+    a=>a.receipt.acceptedGeneration=hash(2),a=>delete a.receipt.staticCheckpoint,
+    a=>a.previous.release.generation=hash(10),a=>a.previous.frozenDocuments.kind='other',
+    a=>a.hashes={},a=>a.expiresAt=a.now+86400001,a=>a.expiresAt=expiresAt+3600000]){
+    const modified=structuredClone(args);
+    change(modified);
+    assert.throws(()=>requireFrozenInputs(modified));
   }
 });
