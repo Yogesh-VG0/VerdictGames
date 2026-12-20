@@ -108,13 +108,25 @@ export function servingCutoverBinding(candidate, { requireStagedRollback = true 
   const { manifest } = candidate.plan;
   const { active, successor, servingRollback } = candidate;
   const { release, manifest: rollback } = servingRollback ?? {};
+  const prior = servingRollback?.previousBridge;
+  const repeat = prior?.fullCatalogueStage !== undefined;
+  const markerGeneration = servingRollback?.tableGeneration;
+  // A repeated restoration certifies the same active tables. The signer
+  // checks the marker against the previous accepted, signed queue entry.
+  if (repeat) {
+    assert.ok(digest.test(markerGeneration ?? "") && candidate.recoveryPredecessor &&
+      digest.test(candidate.recoveryPredecessor) && prior.fullCatalogueStage === binding.stage &&
+      prior.servingPlanSha256 === binding.plan && prior.artifacts.d1 === manifest.artifacts.d1 &&
+      migrationDigest(prior) === active.generation && active.generation !== successor.generation &&
+      prior.expiresAt === active.expiresAt && successor.expiresAt > active.expiresAt);
+  } else assert.equal(markerGeneration, undefined);
   let rollbackAssets = active.assetSha256;
   // A sealed withdrawal may have expired before the serving table swap.
   // Require the entire prior manifest to reproduce the acknowledged generation.
   // Neither changing just a date nor substituting an arbitrary package is valid.
   if (servingRollback?.previousBridge !== undefined) {
     assert.ok(manifest.servingSourceWithdrawal && active.expiresAt <= candidate.from &&
-      manifest.artifacts.static !== active.assetSha256 && digest.test(manifest.frozenDocumentsSha256 ?? ""));
+      (repeat || manifest.artifacts.static !== active.assetSha256) && digest.test(manifest.frozenDocumentsSha256 ?? ""));
     const expected = refreshedBridgeRollback(servingRollback.previousBridge, candidate);
     assert.deepEqual(rollback, expected.manifest);
     const pins = { ...release };
@@ -136,7 +148,11 @@ export function servingCutoverBinding(candidate, { requireStagedRollback = true 
     Number.isSafeInteger(release.expiresAt) && release.expiresAt === rollback.expiresAt && release.expiresAt > candidate.until &&
     rollback.tombstonesSha256 === manifest.tombstonesSha256,
   "Serving cutover requires a distinct signed rollback certificate and staged Worker");
-  return binding;
+  return repeat ? { ...binding, generation: markerGeneration } : binding;
+}
+
+export function servingInitialState(candidate) {
+  return candidate.servingRollback?.tableGeneration ? "active" : "staged";
 }
 
 const suspension = candidate => "serving-cutover:" + candidate.successor.generation;
@@ -208,6 +224,7 @@ export async function verifyServingCutoverReceipt(db, control, candidate) {
   const withdrawal = manifest.servingSourceWithdrawal;
   if (withdrawal) {
     const state = await readServingCutoverState(db, binding);
+    if (candidate.servingRollback.tableGeneration) assert.equal(state, "active");
     const table = state === "active" ? "game" : "next_catalogue_game";
     const ids = withdrawal.gameIds.map(() => "?").join(",");
     const exposed = await db.prepare(`SELECT id FROM ${table} WHERE id IN (${ids}) LIMIT 1`,
