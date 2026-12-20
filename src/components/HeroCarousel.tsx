@@ -93,6 +93,29 @@ export default function HeroCarousel({ games, interval = 7000 }: { games: Spotli
   const rotating = playing && (!hovered || resumeUnderPointer) && !hidden && !reducedMotion && !scrubbing && games.length > 1;
   const index = games.length ? ((page % games.length) + games.length) % games.length : 0;
   const game = games[index];
+  const artwork = useRef<HTMLDivElement>(null);
+  const [preparedFor, setPreparedFor] = useState<number>();
+  const prepareNext = rotating && desktop && games.length > 1;
+
+  useEffect(() => {
+    if (!prepareNext || (navigator as Navigator & { connection?: { saveData?: boolean } }).connection?.saveData) return;
+    // Wait for settled navigation and the current frame before spending bandwidth.
+    let cancelled = false;
+    const timeout = window.setTimeout(async () => {
+      const current = artwork.current?.querySelector('img');
+      if (!current) return;
+      try {
+        await current.decode();
+        if (!cancelled && current.isConnected) setPreparedFor(page);
+      } catch {
+        // A failed or replaced image must never block navigation.
+      }
+    }, Math.min(1500, interval / 3));
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timeout);
+    };
+  }, [prepareNext, page, interval, game?.headerImage]);
 
   useEffect(() => {
     if (scrubbing) return;
@@ -181,6 +204,8 @@ export default function HeroCarousel({ games, interval = 7000 }: { games: Spotli
   const summary = getHeroSummary(game);
   const release = releaseLabel(game);
   const initialFrame = page === 0;
+  const next = games[(index + 1) % games.length];
+  const frames = prepareNext && preparedFor === page && next?.headerImage ? [game, next] : [game];
 
   return (
     <section
@@ -232,18 +257,23 @@ export default function HeroCarousel({ games, interval = 7000 }: { games: Spotli
       >
         <div className={cn("relative aspect-[2.35/1] overflow-hidden bg-[#15101d] sm:aspect-[2.7/1] lg:absolute lg:inset-0 lg:aspect-auto",
           !reducedMotion && games.length > 1 && "cursor-pointer")}>
-          <div key={game.id} className="absolute inset-0">
-            <HeroImage
-              src={game.headerImage ?? ""}
-              alt=""
-              alternate={game.heroArtworkFallback}
-              sizes="(min-width: 1400px) 1350px, (min-width: 640px) calc(100vw - 50px), calc(100vw - 26px)"
-              eager={initialFrame}
-              revealAfterDecode
-              className={cn(game.heroArtworkMobileFocalPoint ? artworkPositions[game.heroArtworkMobileFocalPoint] : 'object-center',
-                !initialFrame && 'motion-safe:transition-opacity motion-safe:duration-200')}
-            />
-          </div>
+          {frames.map((frame, position) => (
+            <div key={frame.id} ref={position === 0 ? artwork : undefined} aria-hidden="true"
+              className={cn("absolute inset-0", position !== 0 && "pointer-events-none opacity-0",
+                !initialFrame && "motion-safe:transition-opacity motion-safe:duration-200")}>
+              <HeroImage
+                src={frame.headerImage ?? ""}
+                alt=""
+                alternate={frame.heroArtworkFallback}
+                sizes="(min-width: 1400px) 1350px, (min-width: 640px) calc(100vw - 50px), calc(100vw - 26px)"
+                eager={initialFrame && position === 0}
+                background={position !== 0}
+                revealAfterDecode
+                className={cn(frame.heroArtworkMobileFocalPoint ? artworkPositions[frame.heroArtworkMobileFocalPoint] : 'object-center',
+                  !initialFrame && 'motion-safe:transition-opacity motion-safe:duration-200')}
+              />
+            </div>
+          ))}
           <div aria-hidden="true" className="pointer-events-none absolute inset-0 hidden bg-[linear-gradient(90deg,rgba(17,14,22,0.98)_0%,rgba(17,14,22,0.90)_31%,rgba(17,14,22,0.36)_60%,transparent_83%),linear-gradient(0deg,rgba(17,14,22,0.98)_0%,rgba(17,14,22,0.22)_25%,transparent_52%)] lg:block" />
         </div>
         <div className="relative flex h-[18.5rem] min-w-0 flex-col justify-center border-t border-border px-5 py-4 sm:h-[20rem] sm:px-8 lg:h-auto lg:max-w-[min(48%,34rem)] lg:border-0 lg:px-10 lg:py-6 xl:px-12">
