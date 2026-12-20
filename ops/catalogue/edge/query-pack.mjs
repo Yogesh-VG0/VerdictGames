@@ -1,3 +1,4 @@
+import {parseDiscoveryBrowse} from './discovery-browse.mjs';
 import { shellWindow } from './read-admission.mjs';
 import {slugify} from '../../../src/lib/utils/slug-format.mjs';
 // Linked into the private, version-pinned Worker at build time. No client
@@ -112,7 +113,31 @@ export function queryBytes(pack,state,rank,rankPrepared) {
 }
 
 
-const allowed=['q','platform','genre','year','monetization','page','sort'];
+
+async function rankedBytes(pack,state) {
+  const {order,masks}=pack.ranked;
+  const {filters,page,rank}=state;
+  const token=async (n,offset)=>{
+    const scope=JSON.stringify([pack.generation,filters,n,offset]);
+    const bytes=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(scope));
+    return Array.from(new Uint8Array(bytes),b=>b.toString(16).padStart(2,'0')).join('');
+  };
+  if(page>1 && (rank>=order.length || state.generation!==await token(page,rank)))throw Error('Changed Browse scope');
+  const groups=filters.map(([kind,...keys])=>keys.map(key=>atob(masks[kind+'='+key]??'')));
+  const items=[];
+  let through,more=false;
+  for(let i=rank;i<order.length;i++){
+    if(!groups.every(options=>options.some(bits=>bits.charCodeAt(i>>3)&(1<<(i&7)))))continue;
+    if(items.length===25){more=true;break}
+    items.push(cardBytes(pack,order[i]));
+    through=i+1;
+  }
+  const data={page,pageSize:25,total:items.length,totalIsExact:false,hasMore:more,
+    ...(more&&{nextCursor:await token(page+1,through)+'.'+through})};
+  return '{"success":true,"data":{'+JSON.stringify(data).slice(1,-1)+',"items":['+items.join(',')+']}}';
+}
+
+const allowed=['mode','minReviews','after','q','platform','genre','year','monetization','page','sort'];
 function parse(url,normalize) {
   const p=url.searchParams;
   const search=url.pathname==='/api/search';
@@ -127,6 +152,10 @@ function parse(url,normalize) {
   }
   if(['Android','iOS'].includes(p.get('platform')))return null;
   const state=normalize(p);
+  if(state?.sort==='catalogue-rank' && !state.discoveryError && state.page===page){
+    return parseDiscoveryBrowse(new URLSearchParams({...Object.fromEntries(p),sort:'catalogue-rank'}));
+  }
+  if(['mode','minReviews','after'].some(k=>p.has(k)))return null;
   if(!state || state.sort!=='relevance'||state.page!==page || page>100 || state.discoveryError)return null;
   const facets=[];
   for(const k of ['platform','genre','year','monetization']) {
@@ -159,7 +188,7 @@ export function preparedQueries({pack,pin,normalize,rank,rankPrepared,fallback,c
     try {
       const window=shellWindow(clock());
       if(!window||!fresh()||env.SHELL_GROUP_VISIBILITY!=='1')return denied();
-      const body=queryBytes(pack,state,rank,rankPrepared);
+      const body=state.kind==='discovery' ? await rankedBytes(pack,state) : queryBytes(pack,state,rank,rankPrepared);
       if(body===null) return fallback.fetch(request,env);
       if(await env.READ_ADMISSION.getByName('catalogue-r4-projection').confirmShell(pack.generation,window.start)!==true
           || !fresh() || clock()>=window.deadline) return denied();
