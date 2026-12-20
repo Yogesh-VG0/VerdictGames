@@ -367,3 +367,33 @@ test('live read-only qualification precedes both uploads and demands the incumbe
   pin.cloud.readLatestVersion=()=>uuid(2);
   assert.equal((await verifyServingBridgePin(pin)).candidateSha256,pin.bridge.candidateSha256);
 });
+
+test('encrypted route continuation is bound to one accepted live pair and cannot authorize another',async t=>{
+  const {sealAcceptedRoutes,readAcceptedRoutes}=await import('./accepted-pair-routes.mjs');
+  const {serving:candidate}=repeatFixture(t,true);
+  const {active,successor,servingRollback,source}=candidate;
+  const frozen=(n,generation)=>{
+    const config=route(n,generation);
+    config.cloudflareRouting.freezeControls=source.controlsSha256;
+    config.cloudflareRouting.workers.PRIVATE_APPLICATION={name:'verdictgames-app-'+n,version:uuid(n+7),etag:hash(n+7)};
+    return config;
+  };
+  const held=frozen(20,active.generation);
+  const next=frozen(40,successor.generation),fallback=frozen(50,servingRollback.release.generation);
+  const staged={successor:next.cloudflareRouting,recovery:fallback.cloudflareRouting};
+  const opened={candidate,id:hash(candidate)};
+  const routePin=hash(buildCloudflareTransition(opened,{active:held,successor:next,recovery:fallback}));
+  const receipt={outcome:'accepted',workerVersion:successor.workerVersion,generation:successor.generation,
+    routingVersion:cloudflareRouteIdentity(next)};
+  const key=Buffer.alloc(32,8).toString('base64');
+  const pairedRoutes=sealAcceptedRoutes({opened,held,staged,routePin,receipt,key});
+  const claim={candidate_sha256:opened.id,claim_utc:new Date(81500).toISOString(),accepted_utc:new Date(81700).toISOString(),
+    receipt:JSON.stringify({...receipt,pairedRoutes})};
+  const args={opened,claim,key,base:held};
+  assert.deepEqual(readAcceptedRoutes(args),{held,staged,routePin});
+  assert.throws(()=>readAcceptedRoutes({...args,key:Buffer.alloc(32,9).toString('base64')}));
+  assert.throws(()=>readAcceptedRoutes({...args,claim:{...claim,candidate_sha256:hash(8)}}));
+  assert.throws(()=>readAcceptedRoutes({...args,base:{...held,accountId:'other'}}));
+  claim.receipt=JSON.stringify({...receipt,pairedRoutes,routingVersion:active.routingVersion});
+  assert.throws(()=>readAcceptedRoutes(args));
+});

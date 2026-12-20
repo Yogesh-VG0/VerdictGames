@@ -1,1 +1,1 @@
-{"name":"verdictgames-private-staging","private":true,"dependencies":{"wrangler":"4.176.0"}}
+{"name":"verdictgames-private-staging","private":true,"dependencies":{"hash-wasm":"4.12.0","wrangler":"4.176.0"}}

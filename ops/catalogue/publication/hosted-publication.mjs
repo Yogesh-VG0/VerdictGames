@@ -342,7 +342,7 @@ async function promoteOnce(cloud, version, kind) {
   assert.equal(await cloud.readDeployment(), version, "Cloudflare has not made the exact successor live");
 }
 
-export async function runHostedPublication({ candidate, id, envelope, control, catalogue, ledger, hold, cloud, evidence,
+export async function runHostedPublication({ candidate, id, envelope, pairedRoutes, control, catalogue, ledger, hold, cloud, evidence,
   recoverOnly = false, reconcileUntil, stage = () => {}, clock = Date.now }) {
   const { active, successor, kind, from, until, plan } = candidate;
   assert.equal(id, migrationDigest(candidate), "Publication candidate changed");
@@ -402,7 +402,7 @@ export async function runHostedPublication({ candidate, id, envelope, control, c
     assert.ok(budget?.batchSha256 === budgetKey && budget.rows === 1, "Publication acknowledgement is outside its budget");
     checkReconciliation();
     stage('reconcile durable acknowledgement');
-    await journal.accept(previous, target, id, existing.claim_utc, receipt, budget);
+    await journal.accept(previous, target, id, existing.claim_utc, pairedRoutes ? {...receipt,pairedRoutes} : receipt, budget);
     return receipt;
   }
   if (existing && !existing.recovered) {
@@ -527,6 +527,6 @@ export async function runHostedPublication({ candidate, id, envelope, control, c
     ...(routePin && {routingVersion:routePin}),
     ...(reviewedPresentation && { reviewedPresentation }) };
   stage('acknowledge accepted publication');
-  await journal.accept(previous, target, id, permit.claimAt, receipt, permit);
+  await journal.accept(previous, target, id, permit.claimAt, pairedRoutes ? {...receipt,pairedRoutes} : receipt, permit);
   return receipt;
 }
