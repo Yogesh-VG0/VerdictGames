@@ -17,6 +17,7 @@ import {migrationDigest as digest} from './reconcile-current-data.mjs';
 import {offlineRanking} from './offline-ranking.mjs';
 import {regenerateHostedPair} from './hosted-pair-regeneration.mjs';
 import {sealPair,openPair} from './paired-artifact.mjs';
+import {preparePairQueries} from './prepare-pair-queries.mjs';
 import {buildPairModules} from './build-pair-modules.mjs';
 
 const check=value=>assert.ok(value,'Protected continuation verification failed');
@@ -115,7 +116,14 @@ async function prepare(env){
       seed:env.CATALOGUE_PAIR_INVENTORY,rank,now,expiresAt,predecessorPages:pages});
     phase='compile private Worker modules';
     const modules=await buildPairModules(draft,env.ESBUILD_MODULE);
-    const result={...draft,modules};
+    phase='query and owner projections';
+    const encoded=[1,2,3].map(i=>env['CATALOGUE_GENRE_INDEX_'+i]).join('');
+    const compile=await preparePairQueries({draft:draft.draft,projection,encoded,esbuildModule:env.ESBUILD_MODULE});
+    const start=Math.ceil(now/180000)*180000;
+    const last=Math.floor((expiresAt-300000)/180000)*180000;
+    const probes=[];
+    for(const issued of [start,last])probes.push((await compile(issued)).receipt);
+    const result={...draft,modules,probes};
     phase='final source and route readback';
     await routes();
     assert.deepEqual(await fence(),binding);
@@ -127,7 +135,7 @@ async function prepare(env){
       generation:result.draft.release.generation,recovery:result.draft.candidate.servingRollback.release.generation,
       resultPin,artifactSha256:hash(sealed),documents:result.draft.release.documents.length,
       panels:result.draft.release.gameApi.length,
-      modulePins:Object.fromEntries(Object.entries(modules).map(([name,module])=>[name,module.contentSha256])),
+      queryBoundaryPins:probes.map(p=>digest(p)),modulePins:Object.fromEntries(Object.entries(modules).map(([name,module])=>[name,module.contentSha256])),
       reads:budget.usage()};
   }finally{
     key.fill(0);
