@@ -1,3 +1,4 @@
+import {reviewPairReuse,readIsolationApi} from './review-pair-reuse.mjs';
 import {applicationServices} from './application-services.mjs';
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
@@ -209,8 +210,22 @@ async function prepare(env){
       servicePins:services.map(s=>s.lease),queryBoundaryPins:probes.map(p=>digest(p)),modulePins:Object.fromEntries(Object.entries(modules).map(([name,module])=>[name,module.contentSha256])),
       reads:budget.usage()};
     phase='sealed release readback';
-    verifyPrivateRelease({directory:env.RUNNER_TEMP,key:env.CATALOGUE_PAIR_STORAGE_KEY,receipt:publicationReceipt,
+    const verified=verifyPrivateRelease({directory:env.RUNNER_TEMP,key:env.CATALOGUE_PAIR_STORAGE_KEY,receipt:publicationReceipt,
       expectedBuild:a.APP_BUILD,predecessor:active.generation,pages,sample:!full});
+    if(env.PAIR_REUSE_REVIEW){
+      phase='private group review';
+      const approval=JSON.parse(env.PAIR_REUSE_REVIEW);
+      const read=readIsolationApi(accountId,readToken,label=>{phase='private review '+label});
+      const readQueue=async()=>{
+        phase='accepted queue review';
+        assert.deepEqual(await fence(),binding);
+        return {at:Date.now(),accepted:true,pending:false,live:staged.successor.workers.GATEWAY.version,
+          generation:prior.successor.generation,standby:prior.servingRollback.release.generation};
+      };
+      const {report}=await reviewPairReuse({verified,accountId,read,staged,readQueue,approval});
+      publicationReceipt.reuseReview=report;
+      publicationReceipt.reads=budget.usage();
+    }
     appendFileSync(env.GITHUB_OUTPUT,'prepared=true\n');
     return publicationReceipt;
   }finally{

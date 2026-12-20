@@ -201,3 +201,37 @@ test('account isolation suppresses private settings and refuses partial evidence
   assert.ok(!JSON.stringify(result).includes('NEVER_SERIALIZE'));
   for(mode of ['partial','preview','route','claim']){reads=0;await assert.rejects(run());}
 });
+
+test('sealed pair supplies plain bindings only and preserves the private admission graph', async()=>{
+  const {releasePairConfigs}=await import('./stage-private-bindings.mjs');
+  const f=stageFixture();
+  const runtime=[],lanes=[];
+  for(const {stage,configs} of Object.values(f.pair)){
+    runtime.push({manifest:{generation:stage.generation},receipt:{build:stage.applicationBuild},
+      runtimePin:'1'.repeat(64),pin:stage.pin});
+    lanes.push(Object.fromEntries(Object.entries(configs).map(([role,c])=>
+      [role,{bindings:c.vars,name:'other',workers_dev:true,routes:['*'],build:{command:'unexpected'}}])));
+  }
+  const make=()=>releasePairConfigs({result:{runtime},lanes});
+  const pair=make();
+  f.inventory.gateway='verdictgames-held-9a158de8-gateway';
+  f.inventory.ids[0]=f.inventory.gateway;
+  for(const lane of Object.values(f.staged))lane.workers.GATEWAY.name=f.inventory.gateway;
+  const review=reviewWorkerRetirement({...f,slots:f.retirement.slots});
+  f.retirement.reviewPin=review.reviewPin;
+  f.isolated=isolatedWorkerGroups({...f,retirement:review,now:120});
+  const plan=planStagingBindings({...f,pair});
+  assert.equal(plan.allocation.additional,0);
+  for(const {configs} of Object.values(pair)){
+    for(const cfg of Object.values(configs)){
+      assert.equal(cfg.workers_dev,false);
+      assert.equal(cfg.preview_urls,false);
+      assert.ok(!cfg.routes&&!cfg.build&&cfg.name!=='other');
+    }
+    assert.equal(configs.shell.assets.binding,'SHELL_BYTES');
+    assert.equal(configs.gateway.assets.binding,'APP_RUNTIME_BYTES');
+    assert.equal(configs.owner.durable_objects.bindings[0].script_name,'verdictgames-shared-catalogue-admission');
+  }
+  lanes[1].origin.bindings.RELEASE_PIN='9'.repeat(64);
+  assert.throws(make);
+});

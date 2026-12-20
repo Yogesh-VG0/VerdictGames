@@ -9,6 +9,10 @@ on:
         required: true
   workflow_dispatch:
     inputs:
+      reuse_review:
+        type: string
+        default: ''
+        description: Optional read-only retirement review JSON
       complete:
         type: boolean
         default: false
@@ -46,6 +50,7 @@ jobs:
       - name: Prepare both lanes from hosted evidence
         id: prepare
         env:
+          PAIR_REUSE_REVIEW: ${{ inputs.reuse_review }}
           PAIR_FEED_SLOT: ${{ inputs.feed_slot }}
           CATALOGUE_EXTERNAL_CRON_ACTOR_ID: ${{ vars.CATALOGUE_EXTERNAL_CRON_ACTOR_ID }}
           PREPARE_COMPLETE: ${{ inputs.complete }}
