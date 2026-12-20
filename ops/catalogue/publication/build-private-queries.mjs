@@ -24,7 +24,10 @@ export function buildPrivateQueries({source,issued,expires,games,orders,discover
     if(input.is_adult===true || input.publicEligible!==true)throw Error('Unverified game');
     const row=Object.fromEntries(fields.map(key=>[key,input[key]]));
     const visible=rankCatalogueCohort([row],{query:'eligible',sort:'relevance'},false,issued).length>0;
-    return {row,card:visible?projectBrowseCard(row,'relevance',issued):null,
+    // Keep provider evidence for reviewed edition corrections in the mapper.
+    // The search ranking tuple and the public response omit these identifiers.
+    const cardRow={...row,rawg_id:input.rawg_id,igdb_id:input.igdb_id};
+    return {row,card:visible?projectBrowseCard(cardRow,'relevance',issued):null,
       publicEligible:true,facets:searchFacets(input)};
   }).sort((a,b)=>searchOrder(a.row,b.row));
   const explore=orders.map(order=>{

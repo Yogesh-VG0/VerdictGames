@@ -1,6 +1,7 @@
 import { reviewedDelistedOffers, reviewedExpiredFreeIds, reviewedPaidIds, reviewedPlatformGames }
   from '../../../src/lib/utils/reviewed-game-metadata.mjs';
 import { movedReleases } from '../../../src/lib/utils/store-release-history.mjs';
+import { reviewedIgdbMetadata } from '../../../src/lib/utils/reviewed-igdb-identity.mjs';
 import { SEARCH_GENRE_OPTIONS } from '../../../src/lib/utils/search-genres.mjs';
 
 const families = new Map([
@@ -30,7 +31,7 @@ export function searchFacets(row) {
   const moved = movedReleases.find(item=>item.id===row.id && item.slug===row.slug &&
     item.app===row.steam_app_id && item.rawg===row.rawg_id && item.previous===row.release_date &&
     (row.release_status==null || ['early_access','early-access','released'].includes(row.release_status)));
-  const day = moved?.full ?? row.release_date;
+  const day = reviewedIgdbMetadata(row).reviewed_identity_release_date ?? moved?.full ?? row.release_date;
   if (day) facets.push('year='+day.slice(0,4));
   let price = row.monetization;
   if (price==='Free') {
