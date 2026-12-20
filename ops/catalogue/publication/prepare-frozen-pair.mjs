@@ -34,7 +34,7 @@ export function requireFrozenInputs({prior,receipt,previous,hashes,now,expiresAt
 
 export async function prepareFrozenPair(inputs) {
   const {prior,receipt,previous,hashes,source,directory,rank,now,expiresAt}=inputs;
-  const binding=requireFrozenInputs(inputs);
+  requireFrozenInputs(inputs);
   const active={...prior.successor,routingVersion:receipt.routingVersion};
   const panel=regeneratePackedPanels({projection:source.projection,receipt:previous.frozenDocuments.seal,
     rank,previous:previous.release,hashes,now,expiresAt});
@@ -46,6 +46,18 @@ export async function prepareFrozenPair(inputs) {
   const release=await bindCurrentPublicDocuments(plan,directory,{...source,frozenDocuments},
     {epoch:active.epoch,pending:0,denied:prior.denied},hashes,now);
   assert.equal(digest(release.gameApi),digest(panel.gameApi));
+  return assembleFrozenPair({prior,receipt,previous,hashes,now,expiresAt,predecessorPages:inputs.predecessorPages},
+    {plan,release,frozenDocuments});
+}
+
+export function assembleFrozenPair(inputs,{plan,release,frozenDocuments}){
+  const {prior,receipt,now,expiresAt}=inputs;
+  const binding=requireFrozenInputs(inputs);
+  const active={...prior.successor,routingVersion:receipt.routingVersion};
+  const previousBridge=prior.plan.manifest;
+  const {generation}=plan;
+  assert.ok(digest(frozenDocuments)===plan.manifest.frozenDocumentsSha256&&
+    release.generation===generation&&release.expiresAt===expiresAt);
   const {workerVersion,workerContentEtag,...pins}=active;
   const candidate={kind:'generation',active,successor:{...pins,generation,expiresAt},plan,
     denied:prior.denied,canaries:prior.canaries,source:prior.source,recoveryPredecessor:digest(prior)};
