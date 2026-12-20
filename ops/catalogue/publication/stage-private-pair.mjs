@@ -23,6 +23,11 @@ export function verifyPrivateBindings({config,role,settings,subdomain,deployment
     !settings.observability?.enabled&&!settings.logpush&&!settings.tail_consumers?.length&&
     deployment.versions.length===1&&deployment.versions[0].percentage===100&&
     deployment.versions[0].version_id===expected&&uuid.test(expected)&&version.id===expected);
+  return verifyPrivateVersion({config,role,version,expected,after});
+}
+
+export function verifyPrivateVersion({config,role,version,expected,after}){
+  check(Object.hasOwn(keys,role)&&version.id===expected&&uuid.test(expected));
   const {bindings,script}=version.resources;
   check(/^[a-f0-9]{64}$/.test(script.etag)&&new Set(bindings.map(b=>b.name)).size===bindings.length);
   const secretNames=bindings.filter(b=>b.type==='secret_text').map(b=>b.name).sort();
@@ -113,13 +118,14 @@ export async function stagePrivatePair({archive,root,input,approval,observe,guar
     const old=prior.get(config.name);
     check(uuid.test(old)&&Object.hasOwn(keys,role));
     const dir=join(root,config.name);
-    materialize(dir,job,verified.lanes[lane==='successor'?0:1][role],verified.files);
-    verifyPrivateBindings({...await observe(config.name),config,role,expected:old});
+    const worker=verified.lanes[lane==='successor'?0:1][role];
+    materialize(dir,job,worker,verified.files);
+    const {secretNames}=verifyPrivateBindings({...await observe(config.name),config,role,expected:old});
     await guard({receipts:structuredClone(receipts),name:config.name,old});
     fresh();
     await record({phase:'intent',name:config.name,old,plan:approval.pin});
     fresh();
-    const expected=await deploy({dir,name:config.name});
+    const expected=await deploy({name:config.name,config,role,worker,files:verified.files,old,secretNames,fresh});
     check(uuid.test(expected)&&expected!==old);
     const saved=verifyPrivateBindings({...await observe(config.name),config,role,expected,after:true});
     await record({phase:'verified',lane,role,...saved});

@@ -2,7 +2,8 @@ import {checkFrozenRenewal,nextRetirement,renewalPolicy} from './paired-renewal-
 import {workerInventory} from './worker-retention.mjs';
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
-import {execFileSync} from 'node:child_process';
+import {privateVersionDeploy} from './private-version-upload.mjs';
+import {pathToFileURL} from 'node:url';
 import {appendFileSync,mkdirSync} from 'node:fs';
 import {join,resolve} from 'node:path';
 import {inspectWorkerIsolation} from './worker-retention.mjs';
@@ -34,20 +35,6 @@ export function privateRequest(env,now=Date.now()){
   return request;
 }
 
-export function wranglerPrivateDeploy({accountId,token,runner,cli}){
-  return ({name,dir})=>{
-    check(/^verdictgames-r[a-f0-9]{12}-(account|origin|owner|search|explore|shell)$/.test(name));
-    check(resolve(dir)===join(runner,name)&&/^[a-f0-9]{32}$/.test(accountId)&&token);
-    const stdout=execFileSync(process.execPath,[cli,'deploy','--config',join(dir,'wrangler.json')],{
-      cwd:dir,stdio:['ignore','pipe','pipe'],encoding:'utf8',timeout:150000,
-      env:{PATH:process.env.PATH,HOME:runner,TMPDIR:runner,CI:'true',NO_COLOR:'1',WRANGLER_SEND_METRICS:'false',
-        CLOUDFLARE_ACCOUNT_ID:accountId,CLOUDFLARE_API_TOKEN:token}});
-    const versions=[...stdout.matchAll(/Current Version ID: ([a-f0-9-]{36})/g)];
-    check(versions.length===1&&stdout.includes('Uploaded '+name));
-    return versions[0][1];
-  };
-}
-
 export async function restageHostedPair({env,staged,accountId,active,pages,readQueue,routes,quota,progress,routine}){
   const validate=()=>routine?renewalPolicy(env,routine.mode):privateRequest(env);
   const grant=validate();
@@ -74,13 +61,14 @@ export async function restageHostedPair({env,staged,accountId,active,pages,readQ
   const runner=join(env.RUNNER_TEMP,'private-pair');
   mkdirSync(runner,{mode:0o700});
   const record=row=>appendFileSync(join(runner,'receipts.jsonl'),JSON.stringify(row)+'\n',{mode:0o600});
-  const deploy=wranglerPrivateDeploy({accountId,runner,token:env.CATALOGUE_PUBLISHER_WORKER_WRITE_TOKEN.trim(),
-    cli:resolve('ops/catalogue/staging/node_modules/wrangler/bin/wrangler.js')});
   const get=async suffix=>{
     const response=await read('/accounts/'+accountId+'/workers/scripts/'+suffix,{method:'GET',redirect:'error'});
     check(response.success);
     return response.result;
   };
+  const {createBLAKE3}=await import(pathToFileURL(resolve('ops/catalogue/staging/node_modules/hash-wasm/dist/index.umd.js'))).then(x=>x.default);
+  const deploy=privateVersionDeploy({accountId,get,token:env.CATALOGUE_PUBLISHER_WORKER_WRITE_TOKEN.trim(),
+    allowed:new Set(plan.allocation.jobs.map(j=>j.service)),hasher:await createBLAKE3(),progress});
   const deployment=async name=>(await get(name+'/deployments')).deployments[0];
   const observe=async name=>{
     const dep=await deployment(name);
