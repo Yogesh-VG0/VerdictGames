@@ -49,3 +49,30 @@ test('rejects HTTP 200 from the older application when a release expects a new b
     assert.deepEqual(result.failures, ['homepage does not identify the expected application build']);
   }
 });
+
+test('limits 429 outages to one attributable request and never reports success', async () => {
+  const calls = [];
+  const result = await inspectPublicPages({
+    clock: () => now,
+    send: async (url, options) => {
+      calls.push([url, options.headers['User-Agent']]);
+      return new Response(null, { status: 429 });
+    },
+  });
+  assert.deepEqual(calls, [['https://www.verdict.games/', 'VerdictGames-PublicHealth/1.0']]);
+  assert.match(result.failures.join(), /429/);
+  assert.match(result.summary, /not checked/);
+});
+
+test('a closed homepage still checks the signed catalogue and all page routes', async () => {
+  const calls = [];
+  const result = await inspectPublicPages({
+    clock: () => now,
+    send: async url => {
+      calls.push(new URL(url).pathname);
+      return new Response(null, { status: 503 });
+    },
+  });
+  assert.deepEqual(calls, ['/', '/search', '/explore', '/calendar', '/sitemap.xml', '/game/valheim']);
+  assert.ok(result.failures.includes('/game/valheim'));
+});

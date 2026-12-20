@@ -12,10 +12,11 @@ const buildDigest = /^[a-f0-9]{64}$/;
 
 export async function inspectPublicPages({ send = fetch, clock = Date.now, expectedBuild = '' } = {}) {
   if (expectedBuild && !buildDigest.test(expectedBuild)) throw Error('Expected a SHA-256 application build digest');
-  const results = await Promise.all(routes.map(async path => {
+  async function probe(path) {
     try {
       const response = await send(canonical + path, {
         method: path === '/' ? 'GET' : 'HEAD',
+        headers: { 'User-Agent': 'VerdictGames-PublicHealth/1.0' },
         redirect: 'manual',
         cache: 'no-store',
         signal: AbortSignal.timeout(10_000),
@@ -29,7 +30,23 @@ export async function inspectPublicPages({ send = fetch, clock = Date.now, expec
     } catch {
       return { path, status: 'unreachable', pages: null, catalogue: null, generation: null };
     }
-  }));
+  }
+
+  // A rate-limited gateway cannot yield a green run. Avoid five more calls
+  // while still reporting an outage and retrying on the next scheduled run.
+  const home = await probe('/');
+  if (home.status === 429) {
+    return {
+      failures: ['homepage HTTP 429, remaining probes skipped'],
+      summary: [
+        '## Public page availability',
+        '',
+        `Observed ${new Date(clock()).toISOString()}. Homepage HTTP 429. Check account usage and rate limits.`,
+        'Other public routes and deadlines were not checked.',
+      ].join('\n'),
+    };
+  }
+  const results = [home, ...await Promise.all(routes.slice(1).map(probe))];
 
   const { pages: expiry, build } = results[0];
   const signed = results.filter(result => signedRoutes.has(result.path));
