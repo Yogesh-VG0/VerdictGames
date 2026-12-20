@@ -130,7 +130,7 @@ try {
       const igdbOnly = independentDiscovery && process.env.DISCOVERY_PROVIDER === 'igdb';
       const scheduledAt = Date.parse(process.env.AUTOMATIC_SLOT);
       const turn = Math.floor((Number.isFinite(scheduledAt) ? scheduledAt : Date.now()) / 21_600_000);
-      let proposal;
+      let proposal, snapshotReceipt;
       const count = igdbOnly ? 0 : await refreshDiscoverySnapshot(sql, stageDiscovery ? async snapshot => {
         try {
           let supplemental = [];
@@ -148,7 +148,7 @@ try {
         } catch {
           console.warn('::warning title=Catalogue discovery deferred::The prior candidate review remains in place.');
         }
-      } : undefined);
+      } : undefined, receipt => { snapshotReceipt = receipt; });
       let qualifiedIdentity;
       let identityQualification;
       const identityAttempts = [];
@@ -233,6 +233,7 @@ try {
           outcome: 'deferred', error_message: 'RAWG unavailable and no independent storefront identity qualified',
         }),
         metadata: { snapshot_rows: count, snapshot_outcome: igdbOnly ? 'rawg-deferred' : 'published',
+          ...(snapshotReceipt && { snapshot_receipt: snapshotReceipt }),
           community_rankings: rankings, ...(stageDiscovery && {
           proposal_status: proposal ? 'persisted' : 'deferred', proposed_games: proposal?.candidates.length ?? 0,
             ...(proposal && { discovery_proposal: proposal, supplemental_proposals: proposal.candidates.filter(row => row.supplemental).length }),
@@ -240,6 +241,7 @@ try {
             ...(identityAttempts.length && { identity_attempt: identityAttempts[0], identity_attempts: identityAttempts }),
           ...(qualifiedIdentity && { qualified_identity: qualifiedIdentity }),
         }) }, strict: true });
+      if (snapshotReceipt) console.log(JSON.stringify({ outcome: 'upcoming-cache-verified', ...snapshotReceipt }));
     } else if (mode === 'deep' && process.env.DISCOVERY_PROVIDER === 'igdb') {
       const fallback = await discoverIgdbDirect(sql, { limit: 8 });
       await finishRun(sql, run.id, {

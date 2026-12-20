@@ -32,7 +32,28 @@ export function discoveryCandidateWindow(upcoming, supplemental, slot, priorityS
   return { rows, windowIndex, windowCount, qualificationTurn: Math.floor(slot / windowCount) };
 }
 
-export async function refreshDiscoverySnapshot(sql, onSnapshot) {
+// An upsert alone does not show which payload subsequent readers will see.
+// Read back the committed row separately, without logging provider content.
+export async function upcomingReceipt(sql, result, written) {
+  if (!result?.complete || !isUpcomingSnapshot(result) || !/^\d{13}$/.test(written)) {
+    throw new Error('Invalid upcoming snapshot write receipt');
+  }
+  const rows = await sql`SELECT floor(extract(epoch from fetched_at)*1000)::bigint::text as observed,
+    encode(sha256(convert_to(payload::text,'UTF8')),'hex') as digest,
+    jsonb_array_length(payload->'results') as rows
+    FROM public.gx_cache WHERE feed_key='discovery:rawg:upcoming:v1'
+      AND payload=${sql.json(result)}::jsonb
+      AND fetched_at BETWEEN statement_timestamp() - interval '5 minutes' AND statement_timestamp()`;
+  const row = rows[0];
+  if (rows.length !== 1 || row.observed !== written || row.rows !== result.results.length ||
+      !/^[a-f0-9]{64}$/.test(row.digest)) {
+    throw new Error('Upcoming snapshot readback failed');
+  }
+  return { fetchedAt: new Date(Number(written)).toISOString(), rows: row.rows, payloadSha256: row.digest,
+    sourceExpiresAt: new Date(Number(written) + 12 * 3600000).toISOString() };
+}
+
+export async function refreshDiscoverySnapshot(sql, onSnapshot, onReceipt) {
   const now = new Date();
   const end = new Date(now); end.setUTCFullYear(end.getUTCFullYear() + 3);
   const start = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - 1, 1));
@@ -41,9 +62,12 @@ export async function refreshDiscoverySnapshot(sql, onSnapshot) {
   if (!result.complete) throw new Error('Upcoming snapshot exceeds read budget');
   if (!isUpcomingSnapshot(result)) throw new Error('Invalid upcoming snapshot; previous value preserved');
   // Store the validated public feed used by Upcoming.
-  await sql`INSERT INTO public.gx_cache(feed_key,payload,fetched_at,updated_at)
+  const [saved] = await sql`INSERT INTO public.gx_cache(feed_key,payload,fetched_at,updated_at)
     VALUES ('discovery:rawg:upcoming:v1',${sql.json(result)},now(),now())
-    ON CONFLICT(feed_key) DO UPDATE SET payload=excluded.payload,fetched_at=excluded.fetched_at,updated_at=excluded.updated_at`;
+    ON CONFLICT(feed_key) DO UPDATE SET payload=excluded.payload,fetched_at=excluded.fetched_at,updated_at=excluded.updated_at
+    RETURNING floor(extract(epoch from fetched_at)*1000)::bigint::text as observed`;
+  const receipt = await upcomingReceipt(sql, result, saved?.observed);
+  if (onReceipt) await onReceipt(receipt);
   if (onSnapshot) await onSnapshot(result);
   return result.results.length;
 }

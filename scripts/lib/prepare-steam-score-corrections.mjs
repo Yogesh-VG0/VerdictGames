@@ -75,8 +75,18 @@ async function readSteamIdentity(appId, fetcher = fetch) {
   return item?.success === true ? item.data : null;
 }
 
-export async function prepareSteamScoreCorrections(rows, { readIdentity = readSteamIdentity,
-  readReviews = appId => fetchSteamReviews(appId, { languages: ['all'], limit: 1 }), clock = Date.now } = {}) {
+export async function prepareSteamScoreCorrections(rows, options) {
+  return inspectSteamCounts(rows, options, false);
+}
+
+// Local agreement does not prove freshness. Keep a separate, read-only
+// result type that cannot be consumed as an approved correction.
+export async function auditAlignedSteamCounts(rows, options) {
+  return inspectSteamCounts(rows, options, true);
+}
+
+async function inspectSteamCounts(rows, { readIdentity = readSteamIdentity,
+  readReviews = appId => fetchSteamReviews(appId, { languages: ['all'], limit: 1 }), clock = Date.now } = {}, audit) {
   assert.ok(Array.isArray(rows) && rows.length >= 1 && rows.length <= batchLimit &&
     new Set(rows.map(row => row.id)).size === rows.length, 'Supply one to twelve distinct authoritative games');
   const results = [];
@@ -85,7 +95,8 @@ export async function prepareSteamScoreCorrections(rows, { readIdentity = readSt
     assert.ok(uuid.test(id ?? '') && slug.test(canonicalSlug ?? '') &&
       row.is_adult === false &&
       validSteamReviewCounts(row.steam_positive_count, Math.min(row.steam_total_count, row.review_count)) &&
-      row.steam_total_count !== row.review_count, 'Source row does not belong to the Steam discrepancy queue');
+      (row.steam_total_count === row.review_count) === audit,
+      audit ? 'Expected matching local Steam counts' : 'Source row does not belong to the Steam discrepancy queue');
     const target = { id, canonicalSlug, appId };
     if (!Number.isSafeInteger(appId) || appId < 1 || isLegacySharedSteamListing(canonicalSlug, appId) ||
         rows.some(other => other !== row && other.steam_app_id === appId) ||
@@ -127,8 +138,10 @@ export async function prepareSteamScoreCorrections(rows, { readIdentity = readSt
       continue;
     }
     const observedAt = clock();
+    const status = audit ? (row.steam_total_count === total && row.steam_positive_count === positive
+      ? 'counts-current' : 'counts-stale') : 'prepared';
     results.push({
-      ...target, status: 'prepared', sourceRowSha256: migrationDigest(row),
+      ...target, status, sourceRowSha256: migrationDigest(row),
       observation: { provider: 'steam', positive, negative: summary.total_negative, total, observedAt: new Date(observedAt).toISOString(), formula,
         provenance: { languages: 'all', purchaseType: 1,
           identitySha256: migrationDigest({ appId, title: official.name, developers: official.developers }),

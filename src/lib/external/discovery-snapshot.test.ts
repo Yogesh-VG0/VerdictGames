@@ -13,7 +13,14 @@ describe('existing discovery worker public snapshot maintenance',()=>{
  it('writes one complete compact upcoming snapshot after reading the final provider page',async()=>{
   const sql=database();state.read.mockResolvedValueOnce({count:46,results:Array.from({length:40},(_,i)=>game(i+1))})
     .mockResolvedValueOnce({count:46,results:Array.from({length:6},(_,i)=>game(i+41))});
-  expect(await refreshDiscoverySnapshot(sql)).toBe(46);expect(sql).toHaveBeenCalledTimes(1);
+  const observed='1797756879865',receipt=vi.fn();
+  sql.mockResolvedValueOnce([{observed}]).mockResolvedValueOnce([{observed,rows:46,digest:'b'.repeat(64)}]);
+  expect(await refreshDiscoverySnapshot(sql,undefined,receipt)).toBe(46);
+  expect(sql).toHaveBeenCalledTimes(2);
+  expect(sql.mock.calls[0][0].join(' ')).toMatch(/INSERT INTO public.gx_cache/);
+  expect(sql.mock.calls[1][0].join(' ')).toMatch(/SELECT .*floor/);
+  expect(sql.mock.calls[1][1]).toEqual(sql.mock.calls[0][1]);
+  expect(receipt).toHaveBeenCalledWith(expect.objectContaining({rows:46,payloadSha256:'b'.repeat(64)}));
   expect(state.read).toHaveBeenCalledWith('/games',expect.objectContaining({params:expect.objectContaining({page:2,page_size:40})}));
   const payload=sql.mock.calls[0][1];expect(payload.complete).toBe(true);expect(payload.results).toHaveLength(46);expect(JSON.stringify(payload)).not.toContain('discard me');
  });
