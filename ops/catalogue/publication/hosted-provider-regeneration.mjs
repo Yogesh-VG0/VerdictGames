@@ -154,14 +154,14 @@ const reviewedRoutes = [
 ];
 
 export async function pendingRouteSummary(db, deny, start, slot) {
-  const since = Date.parse('2026-12-14T05:53:49Z');
-  if (start <= since) return null;
+  const since = start - 7 * 24 * hour;
+  if (!Number.isSafeInteger(since) || since <= 0) return null;
   for (let offset = 0; offset < reviewedRoutes.length; offset++) {
     const [id, slug, app] = reviewedRoutes[(Math.floor(slot / 2) + offset) % reviewedRoutes.length];
     if (deny.has(id)) continue;
     const row = await db.prepare(`SELECT id,slug,detail->>'steam_app_id' AS steam_app_id FROM game
       WHERE id=? AND slug=? AND detail->>'steam_app_id'=? AND coalesce(detail->>'is_adult',0)=0
-      AND coalesce(detail->'steam_review_summary'->>'observedAt',0)<?
+      AND coalesce(detail->'steam_review_summary'->>'observedAt',0)<=?
       AND NOT EXISTS (SELECT 1 FROM catalogue_provider_evidence WHERE game_id=? AND provider='steam'
         AND provider_id=? AND observed_at>? AND fields->>'steam_review_summary' IS NOT NULL)`, 16)
       .bind(id, slug, app, since, id, app, start - 24 * hour).first();
