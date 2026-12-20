@@ -1,0 +1,88 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {workerInventory,workerCapacity,planWorkerReuse,reviewWorkerRetirement} from './worker-retention.mjs';
+
+function fixture(count=87){
+  const slots=['a','b','c','d'].map(ch=>ch.repeat(12));
+  const gateway='verdictgames-held-test-gateway';
+  const ids=[gateway,...slots.flatMap(slot=>['account','origin','shell','owner','search','explore']
+    .map(role=>'verdictgames-r'+slot+'-'+role))];
+  while(ids.length<count)ids.push('other-'+ids.length);
+  const versions=slots.map((slot,i)=>({id:'00000000-0000-4000-8000-00000000000'+i,
+    services:ids.filter(x=>x.includes(slot)&&!x.endsWith('-account'))}));
+  const staged={};
+  for(const [i,lane] of ['successor','recovery'].entries()){
+    const workers={GATEWAY:{name:gateway,version:versions[i].id}};
+    for(const name of ids.filter(x=>x.includes(slots[i]))){
+      const role=name.split('-').at(-1);
+      workers[role==='account'?'PRIVATE_APPLICATION':role.toUpperCase()]={name};
+    }
+    staged[lane]={workers};
+  }
+  return {inventory:{ids,versions,retained:versions.map(x=>x.id),gateway,live:versions[0].id,accountId:'1'.repeat(32)},
+    staged,pins:{successor:'e'.repeat(64),recovery:'f'.repeat(64)}};
+}
+
+test('account capacity counts unrelated scripts and retains indirect account dependencies',()=>{
+  const f=fixture();
+  const report=workerCapacity(f.inventory,f.staged);
+  assert.equal(report.freshPairs,1);
+  assert.deepEqual(report.unreferenced,[]);
+  const plan=planWorkerReuse(f);
+  assert.equal(plan.remaining,1);
+  assert.equal(plan.jobs.length,12);
+  assert.ok(plan.jobs.every(job=>!job.reuse));
+  assert.throws(()=>planWorkerReuse(fixture(89)));
+  f.pins.successor='c'.repeat(64);
+  assert.throws(()=>planWorkerReuse(f));
+});
+
+test('recycling complete isolated groups requires matching inventory and no retained gateway references',()=>{
+  const f=fixture(100);
+  f.inventory.versions.length=f.inventory.retained.length=2;
+  const {inventoryPin,unreferenced}=workerCapacity(f.inventory,f.staged);
+  f.isolated=unreferenced.map(slot=>({slot,inventoryPin,privateOnly:true,externalReferences:0,pending:false}));
+  assert.equal(planWorkerReuse(f).additional,0);
+  for(const patch of [{privateOnly:false},{externalReferences:1},{pending:true},{inventoryPin:'other'}]){
+    const edited=structuredClone(f);
+    Object.assign(edited.isolated[0],patch);
+    assert.throws(()=>planWorkerReuse(edited));
+  }
+  f.inventory.ids.push('new-script');
+  assert.throws(()=>planWorkerReuse(f));
+});
+
+test('inventory refuses partial gateway history and changes during inspection',async()=>{
+  const {inventory:v}=fixture();
+  let scans=0;
+  const read=async(path,opts)=>{
+    assert.equal(opts.method,'GET');
+    if(path.endsWith('/scripts'))return {success:true,result:v.ids.map(id=>({id}))};
+    if(path.endsWith('/deployments'))return {success:true,result:{deployments:[{versions:[{percentage:100,version_id:v.live}]}]}};
+    if(path.endsWith('per_page=100'))return {success:true,result:{items:v.versions},result_info:{total_count:v.versions.length+(++scans>2?1:0)}};
+    const version=v.versions.find(x=>path.endsWith(x.id));
+    return {success:true,result:{id:version.id,resources:{bindings:version.services.map(service=>({type:'service',service}))}}};
+  };
+  const first=await workerInventory({...v,read});
+  assert.equal(first.ids.length,87);
+  scans=1;
+  await assert.rejects(workerInventory({...v,read}));
+  await assert.rejects(workerInventory({...v,read}));
+});
+
+test('a retirement review covers every obsolete gateway reference and cannot select the current pair',()=>{
+  const f=fixture(100);
+  const slots=['c','d'].map(c=>c.repeat(12));
+  const review=reviewWorkerRetirement({...f,slots});
+  f.retirement={slots,reviewPin:review.reviewPin};
+  assert.throws(()=>planWorkerReuse(f));
+  f.isolated=slots.map(slot=>({slot,inventoryPin:review.inventoryPin,privateOnly:true,externalReferences:0,pending:false}));
+  const plan=planWorkerReuse(f);
+  assert.deepEqual(plan.retiredVersions,f.inventory.retained.slice(2));
+  assert.equal(plan.additional,0);
+  for(const protectedSlot of ['a','b']){
+    assert.throws(()=>reviewWorkerRetirement({...f,slots:[protectedSlot.repeat(12),slots[0]]}));
+  }
+  f.inventory.versions[2].services.push(f.inventory.versions[3].services[0]);
+  assert.throws(()=>planWorkerReuse(f));
+});
