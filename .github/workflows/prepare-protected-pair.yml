@@ -29,6 +29,7 @@ jobs:
         run: |
           npm ci --ignore-scripts
           npm install --no-save --ignore-scripts --package-lock=false esbuild@0.28.2
+          npm ci --prefix ops/catalogue/renderer --ignore-scripts --no-audit --no-fund
           mkdir renderer
           git archive 5902472f58407a746dc1e2c45e970366679ece00 src tsconfig.json | tar -x -C renderer
         # The renderer source is pinned separately from the publication code.
