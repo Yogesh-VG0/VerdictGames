@@ -27,7 +27,7 @@ async function prepare(env){
   check(env.GITHUB_REPOSITORY==='Yogesh-VG0/VerdictGames'&&env.GITHUB_REF==='refs/heads/main'&&
     (env.GITHUB_EVENT_NAME==='schedule'||env.GITHUB_EVENT_NAME==='workflow_dispatch'&&env.GITHUB_ACTOR_ID==='175027490')&&
     env.CATALOGUE_SCOPED_PUBLICATION_HOLD==='true'&&env.CATALOGUE_PUBLISHER_ENABLED==='false'&&
-    hash(env.CATALOGUE_PAIR_INVENTORY)==='f1abb41f0cd8f09eee91ce3710c289d5bcb0d9997eee2a8a9186bcf0bf9fe63a');
+    hash(env.CATALOGUE_PAIR_INVENTORY)==='f1abb41f0cd8f09eee91ec3710c289d5bcb0d9997eee2a8a9186bcf0bf9fe63a');
   const config=JSON.parse(env.CATALOGUE_PUBLISHER_CONFIG),held=JSON.parse(env.CATALOGUE_PRIVATE_ROUTE);
   const staged=JSON.parse(env.CATALOGUE_STAGED_ROUTES),routePin=env.CATALOGUE_WITHDRAWAL_ROUTING_SHA256;
   const {accountId,workerName,visibilityDatabaseId,catalogueDatabaseId}=config;
