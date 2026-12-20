@@ -1,3 +1,4 @@
+import {setImmediate as yieldIO} from 'node:timers/promises';
 import {publishReviewedArchive,publishVerifiedPair} from './publish-verified-pair.mjs';
 import {readAcceptedRoutes} from './accepted-pair-routes.mjs';
 import {restageHostedPair} from './restage-hosted-pair.mjs';
@@ -179,6 +180,10 @@ async function prepare(env){
       batches.push(detachedRender({modules:application,buildId:a.APP_BUILD,draft:projection,
         release:draft.draft.release,candidate:draft.draft.candidate,ref:config.sourceProjectRef,
         windows:windows.slice(i,i+12),...feeds}));
+      // Detached batches block the host event loop. Let pending socket
+      // closures and timers run before the next batch and journal read.
+      await yieldIO();
+      if(i%60===0)console.log('Rendered page intervals',Math.min(i+12,windows.length),windows.length);
     }
     phase='paired query module checks';
     const {build}=await import(pathToFileURL(env.ESBUILD_MODULE).href);
@@ -186,13 +191,18 @@ async function prepare(env){
       revision:probes[0].revision,epoch:probes[0].epoch,ordersPin:probes[0].ordersPin,
       count:projection.games.length,certificateExpires:expiresAt,ordersExpire:expiresAt,ownerCards:true}));
     const lanes=await prepareQueryLanes({sources,start:issued,count:windows.length,
-      compile:window=>{
+      compile:async window=>{
+        await yieldIO();
         phase='paired query interval '+((window-issued)/180000);
         return compile(window);
       },
       readVerifiedSources:async()=>{
-        phase='paired query journal readback';
-        assert.deepEqual(await claim(),initial);
+        await yieldIO();
+        phase='paired query journal request';
+        const observed=await claim();
+        phase='paired query journal equality';
+        assert.deepEqual(observed,initial);
+        phase='paired query projection digest';
         check(digest(projection)===prior.source.projectionSha256);
         return sources;
       }});
@@ -264,4 +274,12 @@ async function prepare(env){
 }
 
 try{console.log(JSON.stringify(await prepare(process.env)))}
-catch{console.error('Protected paired preparation stopped at '+phase);process.exitCode=1}
+catch(error){
+  // Report only fixed categories. Never include credentials, responses or assertion arguments.
+  const code=error?.cause?.code;
+  const reason=['UND_ERR_SOCKET','ECONNRESET','ETIMEDOUT','EPIPE','UND_ERR_CONNECT_TIMEOUT'].includes(code)
+    ?code:error?.name==='TimeoutError'?'timeout':error?.name==='D1ReadBudgetError'?'read budget':
+    error instanceof assert.AssertionError?'validation':'operation';
+  console.error('Protected paired preparation stopped at '+phase+' ('+reason+')');
+  process.exitCode=1;
+}
