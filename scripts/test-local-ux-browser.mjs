@@ -82,6 +82,9 @@ try {
         return route.continue();
       });
       await page.goto(base + '/', { waitUntil: 'domcontentloaded' });
+      const logos = await page.locator('a[aria-label="Verdict.games home"] img').evaluateAll(images =>
+        images.map(image => new URL(image.src).pathname));
+      assert.ok(logos.length && logos.every(path => path === '/icon-192.png'));
       await page.waitForFunction(() => {
         const image = document.querySelector('[aria-roledescription="carousel"] img');
         return image?.naturalWidth && image.classList.contains('opacity-0') && getComputedStyle(image).opacity === '1';
