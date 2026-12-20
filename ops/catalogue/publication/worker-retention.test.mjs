@@ -267,3 +267,28 @@ test('private deployment readback rejects changed script, extra credentials and 
   input.version.resources.bindings.push({type:'secret_text',name:'EXTRA'});
   assert.throws(()=>verifyPrivateBindings(input));
 });
+
+test('one-use private dispatch binds the exact owner, lifetime, build head and full archive',async()=>{
+  const {privateRequest,wranglerPrivateDeploy}=await import('./restage-hosted-pair.mjs');
+  const {createHash}=await import('node:crypto');
+  const pin='3'.repeat(64);
+  const base={from:100,until:10000,run:999,head:'a'.repeat(40),plan:pin,
+    receipt:{artifactSha256:pin,rendered:{full:true,expires:10000000},pages:5000000},
+    review:{slots:['b'.repeat(12),'c'.repeat(12)],reviewPin:pin,versionsPin:pin}};
+  const env=request=>{
+    const raw=JSON.stringify(request);
+    return {GITHUB_EVENT_NAME:'workflow_dispatch',GITHUB_ACTOR_ID:'175027490',GITHUB_TRIGGERING_ACTOR:'owner',
+      GITHUB_ACTOR:'owner',GITHUB_RUN_ATTEMPT:'1',GITHUB_REPOSITORY:'Yogesh-VG0/VerdictGames',
+      GITHUB_REF:'refs/heads/main',GITHUB_SHA:base.head,CATALOGUE_PUBLISHER_ENABLED:'false',
+      CATALOGUE_SCOPED_PUBLICATION_HOLD:'true',PRIVATE_PAIR_REQUEST:raw,
+      CATALOGUE_PAIR_PRIVATE_ONCE:createHash('sha256').update(raw).digest('hex')};
+  };
+  assert.deepEqual(privateRequest(env(base),120),base);
+  for(const patch of [{GITHUB_ACTOR_ID:'363931734'},{GITHUB_RUN_ATTEMPT:'2'},{GITHUB_EVENT_NAME:'schedule'},
+    {CATALOGUE_PAIR_PRIVATE_ONCE:''},{GITHUB_SHA:'b'.repeat(40)},{PAIR_FEED_SLOT:'unexpected'},
+    {CATALOGUE_SCOPED_PUBLICATION_HOLD:'false'}])assert.throws(()=>privateRequest({...env(base),...patch},120));
+  for(const patch of [{from:121},{until:120},{until:3600101},{run:'--help'},
+    {receipt:{...base.receipt,rendered:{full:false}}}])assert.throws(()=>privateRequest(env({...base,...patch}),120));
+  const transport=wranglerPrivateDeploy({});
+  assert.throws(()=>transport({name:'verdictgames-held-9a158de8-gateway'}),/Invalid private/);
+});

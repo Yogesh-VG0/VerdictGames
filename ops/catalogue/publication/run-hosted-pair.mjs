@@ -1,3 +1,4 @@
+import {restageHostedPair} from './restage-hosted-pair.mjs';
 import {reviewPairReuse,readIsolationApi} from './review-pair-reuse.mjs';
 import {applicationServices} from './application-services.mjs';
 import assert from 'node:assert/strict';
@@ -108,6 +109,18 @@ async function prepare(env){
       return verifyServingCutoverReceipt(catalogue,control,prior);
     }
     const binding=await fence();
+    const readQueue=async()=>{
+      phase='accepted queue review';
+      assert.deepEqual(await fence(),binding);
+      return {at:Date.now(),accepted:true,pending:false,live:staged.successor.workers.GATEWAY.version,
+        generation:prior.successor.generation,standby:prior.servingRollback.release.generation};
+    };
+    if(env.PRIVATE_PAIR_REQUEST){
+      phase='private staging';
+      return await restageHostedPair({env,staged,accountId,active,pages,readQueue,routes,
+        quota:()=>readPublicationQuota({...config,analyticsToken:readToken,billingToken:readToken}),
+        progress:label=>{phase='staging '+label}});
+    }
     phase='signed static checkpoint';
     const proof=await verifyStaticCheckpointIntake(control,active.assetSha256,key,prior.plan.manifest.servingStaticCheckpointSha256);
     check(proof.accepted);
@@ -216,12 +229,6 @@ async function prepare(env){
       phase='private group review';
       const approval=JSON.parse(env.PAIR_REUSE_REVIEW);
       const read=readIsolationApi(accountId,readToken,label=>{phase='private review '+label});
-      const readQueue=async()=>{
-        phase='accepted queue review';
-        assert.deepEqual(await fence(),binding);
-        return {at:Date.now(),accepted:true,pending:false,live:staged.successor.workers.GATEWAY.version,
-          generation:prior.successor.generation,standby:prior.servingRollback.release.generation};
-      };
       const {report}=await reviewPairReuse({verified,accountId,read,staged,readQueue,approval});
       publicationReceipt.reuseReview=report;
       publicationReceipt.reads=budget.usage();
