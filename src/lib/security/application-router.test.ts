@@ -42,6 +42,21 @@ it('passes every API namespace and stops unknown reads without invoking the app'
   expect(calls).toHaveLength(count);
 });
 
+it('ends missing export tree reads without a cache-key redirect or a service call',async()=>{
+  const {send,calls}=fixture();
+  for(const method of ['GET','HEAD']){
+    const result=await send('/__next._tree.txt?_rsc=stale',{rsc:'1','next-router-prefetch':'1'},method);
+    expect(result.status).toBe(404);
+    expect(result.headers.has('location')).toBe(false);
+    expect(result.headers.get('cache-control')).toContain('no-store');
+    expect(await result.text()).toBe('');
+  }
+  expect(calls).toEqual([]);
+  await send('/__next._tree.txt',{},'POST');
+  await send('/_next/static/chunks/abcdefgh.js');
+  expect(calls).toHaveLength(2);
+});
+
 it('denies only credential-free session reads after rate admission',async()=>{
   const {send,calls}=fixture(current,'192.0.2.67');
   for(const method of ['GET','HEAD']){
