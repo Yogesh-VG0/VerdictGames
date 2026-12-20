@@ -275,7 +275,8 @@ export default function NavbarTop() {
         <div className="flex items-center justify-between px-4 h-14">
           <Link href="/" aria-label="Verdict.games home" prefetch={false} className="flex min-w-0 items-center gap-1 min-[360px]:gap-2.5 group">
             <SafeImage
-              src="/VERDICT_LOGO_main.png"
+              src="/icon-192.png"
+              unoptimized
               alt="Verdict Games"
               width={44}
               height={44}
@@ -492,7 +493,8 @@ export default function NavbarTop() {
           {/* Logo */}
           <Link href="/" aria-label="Verdict.games home" prefetch={false} className="shrink-0 flex items-center gap-3 pl-3 group">
             <SafeImage
-              src="/VERDICT_LOGO_main.png"
+              src="/icon-192.png"
+              unoptimized
               alt="Verdict Games"
               width={48}
               height={48}
