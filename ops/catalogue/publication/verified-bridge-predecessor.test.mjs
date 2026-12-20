@@ -397,3 +397,21 @@ test('encrypted route continuation is bound to one accepted live pair and cannot
   claim.receipt=JSON.stringify({...receipt,pairedRoutes,routingVersion:active.routingVersion});
   assert.throws(()=>readAcceptedRoutes(args));
 });
+
+test('a closed page lease needs a fresh matching signed intent under the still-active certificate',async t=>{
+  const recovered=()=>{
+    const pin=repeatFixture(t,true);
+    Object.assign(pin.serving,{closedPages:true,predecessorPages:81000});
+    Object.assign(pin.expiredPair,{closedPages:true,pages:81000});
+    return pin;
+  };
+  const pin=recovered();
+  assert.equal((await verifyServingBridgePin(pin)).candidateSha256,pin.bridge.candidateSha256);
+  for(const change of [p=>delete p.serving.closedPages,p=>delete p.expiredPair.closedPages,
+    p=>p.expiredPair.pages--,p=>p.serving.predecessorPages++,p=>p.serving.successor.epoch++,
+    p=>p.serving.until=p.serving.active.expiresAt,p=>p.clock=()=>p.serving.active.expiresAt]){
+    const changed=recovered();
+    change(changed);
+    await assert.rejects(verifyServingBridgePin(changed));
+  }
+});
