@@ -28,6 +28,21 @@ export function panelPayload(api, payload) {
   return item.data;
 }
 
+// The predecessor may share this asset binding only with a byte-identical
+// inventory. Its own visibility and shorter clocks still apply independently.
+export function createHandoffDocuments(release, previous, clock = Date.now) {
+  const next = createCurrentPublicDocuments(release,clock);
+  const old = createCurrentPublicDocuments({...release,...previous},clock);
+  return { async fetch(request,env) {
+    if (env.PUBLIC_CATALOGUE_GENERATION !== release.generation) return unavailable();
+    const wanted=request.headers.get('x-verdict-request-generation');
+    if (wanted===release.generation) return next.fetch(request,env);
+    if (wanted!==null && wanted!==previous.generation) return unavailable();
+    if (wanted===null && clock()>=previous.expiresAt) return next.fetch(request,env);
+    return old.fetch(request,{...env,PUBLIC_CATALOGUE_GENERATION:previous.generation});
+  }};
+}
+
 export function createCurrentPublicDocuments(release, clock = Date.now) {
   const documents = new Map(release.documents);
   const runtime = new Set([...(release.runtime ?? []), ...(release.sitemaps ?? [])]);

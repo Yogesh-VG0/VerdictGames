@@ -1,3 +1,4 @@
+import { bridgeWindow } from './bridge-window.mjs';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 
@@ -45,7 +46,7 @@ export function checkHeldBody(env, body, now = Date.now()) {
   const c = JSON.parse(body);
   if(c.servingRollback?.previousBridge){
     check(p.mode==='apply' && !p.forward && c.from<=p.from && p.until<=c.until &&
-      sha(c.recoveryPredecessor) && c.active.expiresAt<=c.from && c.denied.length===7 &&
+      sha(c.recoveryPredecessor) && bridgeWindow(c) && c.denied.length===7 &&
       c.plan.manifest.servingSourceWithdrawal && c.plan.manifest.fullCatalogueStage &&
       !c.withdrawal && !c.replacement && !c.scopedWithdrawalRecovery);
     return;

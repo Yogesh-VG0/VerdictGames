@@ -263,7 +263,7 @@ async function recoverClaim({ claim, candidate, envelope, journal, cloud, contro
       assert.ok(clock() < Math.min(recoveryUntil, budget.deadline), 'Withdrawal recovery window expired');
       await activatePlannedCatalogue(ledger, candidate.plan, clock());
       assert.ok(matchesCertificate(await cloud.readLedger(), successor), 'Recovered withdrawal certificate did not verify');
-      if (serving) await evidence.archiveServingSuspension(candidate, successor);
+      if (serving && !candidate.predecessorPages) await evidence.archiveServingSuspension(candidate, successor);
       const routingVersion = await evidence.verifyLiveSuccessor(successor);
       assert.ok(routingVersion, 'Recovered successor failed public acceptance');
       const receipt = { outcome: candidate.withdrawal ? 'withdrawal-activation-recovered' : 'reconciled', generation: successor.generation,
@@ -391,7 +391,7 @@ export async function runHostedPublication({ candidate, id, envelope, control, c
     stage('reconcile public acceptance');
     await verifyPublicationSourceSettlement(control, candidate);
     await evidence.verifyAcceptedSource(candidate);
-    if (serving) await evidence.archiveServingSuspension(candidate, successor);
+    if (serving && !candidate.predecessorPages) await evidence.archiveServingSuspension(candidate, successor);
     const routingVersion = await evidence.verifyLiveSuccessor(successor);
     assert.ok(routingVersion, "The live successor failed acceptance");
     const reviewedPresentation = reviewedPresentationReceipt(candidate);
@@ -469,8 +469,10 @@ export async function runHostedPublication({ candidate, id, envelope, control, c
       await verifyPublicationSourceSettlement(control, candidate);
       assert.ok(clock() < Math.min(until, permit.deadline), "Activation window expired after Worker promotion");
       if (serving) {
-        stage('suspend incumbent serving certificate');
-        await evidence.suspendServing(candidate);
+        if (!candidate.predecessorPages) {
+          stage('suspend incumbent serving certificate');
+          await evidence.suspendServing(candidate);
+        }
         stage('swap verified serving tables');
         await evidence.activateServing(candidate, servingPermit);
         await evidence.verifyServingForActivation(candidate);
@@ -482,6 +484,12 @@ export async function runHostedPublication({ candidate, id, envelope, control, c
       stage('activate visibility certificate');
       await journal.intent(previous, permit, 'activation-intent');
       activationStarted = true;
+      if (candidate.predecessorPages) {
+        assert.ok(serving && candidate.servingRollback.tableGeneration);
+        await evidence.switchLiveGateway(candidate);
+        await verifyPublicationSourceSettlement(control,candidate);
+        assert.ok(clock()<Math.min(until, permit.deadline));
+      }
       await activatePlannedCatalogue(ledger, plan, clock());
     } catch (error) {
       const [deployed, fence] = await Promise.all([cloud.readDeployment(), cloud.readLedger()]);
@@ -505,7 +513,7 @@ export async function runHostedPublication({ candidate, id, envelope, control, c
     }
     stage('read activated certificate');
     assert.ok(matchesCertificate(await cloud.readLedger(), successor), "New certificate did not verify");
-    if (serving) await evidence.archiveServingSuspension(candidate, successor);
+    if (serving && !candidate.predecessorPages) await evidence.archiveServingSuspension(candidate, successor);
     stage('verify public propagation');
     assert.equal(await evidence.verifyProduction(successor), true, "New generation failed production acceptance");
   }

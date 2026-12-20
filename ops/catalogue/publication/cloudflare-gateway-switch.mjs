@@ -61,8 +61,9 @@ export async function switchWithdrawalGateway({opened,config,routePin,approval,a
       stmt(`SELECT h.claim_utc,(SELECT e.proof FROM hosted_publication_transition_event e
         WHERE e.predecessor=h.predecessor AND e.claim_utc=h.claim_utc AND e.event='promotion-intent') AS proof
         ${fence}`,...ids).first()]);
-    check(worker===successor.workerVersion && ledger.generation===successor.generation &&
-      ledger.manifestSha256===successor.generation && ledger.pending===0 && ledger.epoch===successor.epoch &&
+    const required=opened.candidate.predecessorPages && !reconcileDeployment ? active : successor;
+    check(worker===successor.workerVersion && ledger.generation===required.generation &&
+      ledger.manifestSha256===required.generation && ledger.pending===0 && ledger.epoch===successor.epoch &&
       row && Date.parse(row.claim_utc)>=opened.candidate.from && Date.parse(row.claim_utc)<=clock());
     return row;
   }
@@ -89,7 +90,8 @@ export async function switchWithdrawalGateway({opened,config,routePin,approval,a
     check(uuid(reconcileDeployment)&&initial.proof===proof);
   } else if(initial.proof===null){
     check(typeof writeToken==='string'&&/^[A-Za-z0-9_-]{20,}$/.test(writeToken));
-    if(opened.candidate.servingRollback?.previousBridge)
+    if(opened.candidate.predecessorPages) await verifyCloudflareRouting(prior.config,readToken,prior.pins,send);
+    else if(opened.candidate.servingRollback?.previousBridge)
       await verifyClosedPredecessor(prior.config,readToken,prior.pins,send);
     else await verifyHeldWithdrawalIngress(prior.config,readToken,prior.pins,prior.config.applicationBuild,send);
     await inspectStagedGateway(next.config,prior.config,readToken,send,until);

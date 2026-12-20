@@ -14,7 +14,8 @@ import { createScopedRenewalCloudflare } from "./renew-scoped-publication.mjs";
 import { readServingCutoverState, servingProjectionBinding, servingCutoverBinding, verifyServingSourceReconciliation } from "./serving-catalogue-cutover.mjs";
 import { verifyFullCatalogueStageReceipt } from "./stage-full-catalogue.mjs";
 import { expiredSteamUploadPredecessor, verifySteamPublicationIncumbent } from "./steam-score-publication.mjs";
-import { inspectExpiredGatewayPair, inspectStagedGateway } from './cloudflare-routing.mjs';
+import { liveWindow } from "./bridge-window.mjs";
+import { inspectLiveGatewayPair, inspectExpiredGatewayPair, inspectStagedGateway } from './cloudflare-routing.mjs';
 import { acceptedBridgeRoutes, verifyServingBridgePin } from "./verified-bridge-predecessor.mjs";
 
 const sha256 = value => createHash("sha256").update(value).digest("hex");
@@ -28,7 +29,9 @@ async function main(env) {
   assert.ok(["verify-pin", "sign-and-queue"].includes(mode) && Buffer.byteLength(raw) <= 45_000 &&
     Buffer.byteLength(pairRaw) <= 45_000 && sha256(raw) === env.SERVING_INTAKE_SHA256);
   const { body, completion, successorModuleSha256, rollbackModuleSha256, expiredSteamPairSha256,
-    expiredCandidate, acceptedBridge, expiredPair } = JSON.parse(raw);
+    expiredCandidate, acceptedBridge, expiredPair: historical, livePair } = JSON.parse(raw);
+  assert.ok(!historical?.live && (livePair===undefined || (historical===undefined && livePair?.live===true && mode==="sign-and-queue")));
+  const expiredPair=livePair??historical;
   const bridgePin = acceptedBridge !== undefined;
   const restore = mode === "sign-and-queue" && !!expiredPair;
   if(restore){
@@ -50,6 +53,7 @@ async function main(env) {
   } else assert.equal(sha256(pairRaw), expiredSteamPairSha256);
   const candidate = JSON.parse(body);
   const { active, successor, from, until, servingRollback } = candidate;
+  assert.equal(Object.hasOwn(candidate,"predecessorPages"),!!livePair);
   let config = JSON.parse(env.CATALOGUE_PUBLISHER_CONFIG);
   assert.ok(config.workerName === "verdictgames-offline-scoped-preview" && candidate.source.projectRef === config.sourceProjectRef &&
     Number.isSafeInteger(from) && Number.isSafeInteger(until) && until > Date.now() && until > from &&
@@ -102,12 +106,12 @@ async function main(env) {
     }
     if(expiredPair) assert.ok(fallback && (restore ? servingRollback?.previousBridge &&
       candidate.recoveryPredecessor===acceptedBridge.candidateSha256 && until-from<=3600000 &&
-      from<=Date.now() && active.expiresAt<=from : !final && !servingRollback));
+      from<=Date.now() && (livePair ? liveWindow(candidate,livePair,Date.now()) : active.expiresAt<=from) : !final && !servingRollback));
     const vercel = await readRoutingCredential(config, env);
     sql = await openPublicationSource(config, env);
     const [latest, , , , stage, queue] = await Promise.all([
       cloud.readLatestVersion(), verifySteamPublicationIncumbent(cloud, control, active),
-      expiredPair ? inspectExpiredGatewayPair(config,fallback,active,expiredPair,readToken)
+      expiredPair ? (livePair ? inspectLiveGatewayPair(config,fallback,active,livePair,until,readToken) : inspectExpiredGatewayPair(config,fallback,active,expiredPair,readToken))
         : verifyPublicationRouting(config, vercel, active), verifyPublicationSource(candidate, sql, control),
       verifyFullCatalogueStageReceipt(catalogue, candidate.plan.manifest, candidate.source),
       control.prepare(`SELECT q.signature,q.body,q.candidate_sha256,
@@ -159,7 +163,7 @@ async function main(env) {
         assert.equal(await readServingCutoverState(catalogue,{generation,stage,plan}),'active');
       }
       if(expiredPair && !restore){
-        await inspectExpiredGatewayPair(config,fallback,active,expiredPair,readToken);
+        await (livePair ? inspectLiveGatewayPair(config,fallback,active,livePair,until,readToken) : inspectExpiredGatewayPair(config,fallback,active,expiredPair,readToken));
         assert.ok(Date.now()<until);
         console.log(JSON.stringify({outcome:"expired-baseline-only",intakeSha256:env.SERVING_INTAKE_SHA256,
           generation:successor.generation,stage:binding.stage,plan:binding.plan,predecessor:proof.candidateSha256}));
@@ -188,7 +192,7 @@ async function main(env) {
     }));
     assert.equal(await cloud.readLatestVersion(), successor.workerVersion);
     if(restore){
-      await inspectExpiredGatewayPair(config,fallback,active,expiredPair,readToken);
+      await (livePair ? inspectLiveGatewayPair(config,fallback,active,livePair,until,readToken) : inspectExpiredGatewayPair(config,fallback,active,expiredPair,readToken));
       assert.ok(Date.now()<JSON.parse(env.CATALOGUE_FROZEN_RESTORE_ONCE).until && Date.now()<until);
     }
     await enqueueHostedPublication({ envelope, ...opened, control, cloud, config, expectedPrevious: queue.signature,
