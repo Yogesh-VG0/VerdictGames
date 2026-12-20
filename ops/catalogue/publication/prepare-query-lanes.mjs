@@ -11,22 +11,33 @@ export async function prepareQueryLanes({sources,compile,readVerifiedSources,sta
   const [live,recovery]=sources;
   assert.notEqual(live.generation,recovery.generation);
   assert.deepEqual({...live,generation:recovery.generation},recovery);
-  const current=new Map();
+  // Each observation already verifies both generations. Share the same
+  // preflight and final observations so a slow second network read cannot
+  // leave a single builder retaining every interval while the other waits.
+  const checks=[];
+  const reads=[0,0];
+  let current;
+  let stopped=false;
   const packets=[];
   const inputs=structuredClone(sources);
   const plans=await Promise.all(inputs.map((source,index)=>prepareFrozenWindows({
     source,start,count,readVerifiedSource:async()=>{
-      const observed=await readVerifiedSources();
+      const step=reads[index]++;
+      assert.ok(step<2);
+      const observed=await (checks[step]??=readVerifiedSources());
       assert.deepEqual(observed,inputs);
       return observed[index];
     },
     async compile({issued,expires}){
-      if(!current.has(issued))current.set(issued,{result:compile(issued),readers:new Set()});
-      const shared=current.get(issued);
-      assert.ok(!shared.readers.has(index));
-      shared.readers.add(index);
-      if(shared.readers.size===2)current.delete(issued);
-      const {parts,owner,receipt}=await shared.result;
+      assert.ok(!stopped);
+      current??={issued,first:index,...Promise.withResolvers()};
+      const shared=current;
+      assert.equal(issued,shared.issued);
+      if(shared.first!==index){
+        current=undefined;
+        shared.resolve(Promise.resolve().then(()=>compile(issued)));
+      }
+      const {parts,owner,receipt}=await shared.promise;
       assert.equal(issued,receipt.issued);
       assert.equal(expires,receipt.expires);
       const values=[parts.search.value,parts.genre.value,owner].map(value=>({...value,generation:source.generation}));
@@ -35,8 +46,12 @@ export async function prepareQueryLanes({sources,compile,readVerifiedSources,sta
       if(issued===start)packets[index]={SEARCH,EXPLORE,OWNER};
       return {...receipt,SEARCH,EXPLORE,OWNER};
     }
-  })));
-  assert.equal(current.size,0);
+  }))).catch(error=>{
+    stopped=true;
+    current?.reject(error);
+    throw error;
+  });
+  assert.equal(current,undefined);
   return plans.map((plan,index)=>{
     const packet=packets[index];
     for(const [role,value] of Object.entries(packet))frozenRoleProof(plan,role,value);
