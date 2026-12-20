@@ -3,7 +3,9 @@ import { acceptsProof } from "./catalogue-proof.mjs";
 import { bindPreparedCatalogue } from "./prepared-catalogue-binding.mjs";
 import { preparedCatalogueKey } from "./prepared-catalogue-key.mjs";
 
-const allowed = new Set(["q", "genre", "platform", "year", "monetization", "sort", "page", "after"]);
+import { chartFields } from "../../../src/lib/utils/chart-filters.mjs";
+
+const allowed = new Set([...chartFields, "minReviews", "mode", "q", "genre", "platform", "year", "monetization", "sort", "page", "after"]);
 const digest = /^[a-f0-9]{64}$/;
 const headers = { "Cache-Control": "private, no-store", "X-Robots-Tag": "noindex, nofollow" };
 const failure = (status, message) => Response.json({ success: false, error: message }, {
@@ -24,7 +26,8 @@ export function createHybridCatalogueWorker(pack, clock = Date.now, loadDynamic)
       return failure(404, "Resource not found");
     }
     const keys = [...url.searchParams.keys()];
-    if (url.pathname.length + url.search.length > 768 || keys.length !== new Set(keys).size ||
+    const company = url.searchParams.has("developer") || url.searchParams.has("publisher");
+    if (url.pathname.length + url.search.length > (company ? 3072 : 768) || keys.length !== new Set(keys).size ||
         keys.some(key => !allowed.has(key))) return failure(400, "Invalid catalogue query");
     const expected = request.headers.get("X-Verdict-Catalogue-Generation");
     if (!digest.test(expected ?? "") || expected !== pack.generation || env.BROWSE_GENERATION !== expected) {
@@ -35,6 +38,9 @@ export function createHybridCatalogueWorker(pack, clock = Date.now, loadDynamic)
         env.READ_ADMISSION_GENERATION !== expected || !env.READ_ADMISSION || !env.VISIBILITY ||
         !env.CATALOGUE_BURST || !env.CATALOGUE_CLIENT_BURST) return failure(503, "Catalogue unavailable");
     const state = parseSearchPageState(url.searchParams).games;
+    if (state.discoveryError || (url.searchParams.has("sort") && url.searchParams.get("sort") !== state.sort)) {
+      return failure(400, "Invalid catalogue query");
+    }
     const key = preparedCatalogueKey(state);
     const after = url.searchParams.get("after");
     const defaultEntry = prepared.get(key);

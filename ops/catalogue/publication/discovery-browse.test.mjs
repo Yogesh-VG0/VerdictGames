@@ -89,6 +89,20 @@ test('public Browse Worker honors combined facet scope, sparse cursor pages and 
   }
   assert.equal(statements, 0);
 
+  // The only matching PC game falls outside the first sparse candidate window.
+  const pc = 'sort=catalogue-rank&platform=PC&minReviews=100&mode=co-op';
+  const matches = [];
+  let pcQuery = pc;
+  for (let page = 1; page <= 4; page++) {
+    const response = await call(pcQuery);
+    assert.equal(response.status, 200);
+    const { data } = await response.json();
+    matches.push(...data.items.map(item => item.slug));
+    if (!data.nextCursor) break;
+    pcQuery = pc + '&page=' + (page + 1) + '&after=' + data.nextCursor;
+  }
+  assert.deepEqual(matches, ['game-70']);
+
   const longName = encodeURIComponent('\u6e38'.repeat(120));
   assert.equal((await call('sort=highest-rated&developer='+longName+'&publisher='+longName)).status,200);
   assert.equal((await call('sort=highest-rated&developer='+longName+'X')).status,400);
