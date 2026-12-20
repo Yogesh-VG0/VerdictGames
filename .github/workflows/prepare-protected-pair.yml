@@ -9,6 +9,10 @@ on:
         required: true
   workflow_dispatch:
     inputs:
+      private_request:
+        type: string
+        default: ''
+        description: One-use private staging request pinned to a verified full artifact
       reuse_review:
         type: string
         default: ''
@@ -20,6 +24,7 @@ on:
 
 permissions:
   contents: read
+  actions: read
 
 concurrency:
   group: verdictgames-catalogue-publication-publisher
@@ -47,9 +52,28 @@ jobs:
           mkdir renderer
           git archive 5902472f58407a746dc1e2c45e970366679ece00 src tsconfig.json | tar -x -C renderer
         # The renderer source is pinned separately from the publication code.
-      - name: Prepare both lanes from hosted evidence
+      - name: Retrieve the independently reviewed complete artifact
+        if: inputs.private_request != ''
+        env:
+          PRIVATE_PAIR_REQUEST: ${{ inputs.private_request }}
+          CATALOGUE_PAIR_PRIVATE_ONCE: ${{ vars.CATALOGUE_PAIR_PRIVATE_ONCE }}
+          CATALOGUE_SCOPED_PUBLICATION_HOLD: ${{ vars.CATALOGUE_SCOPED_PUBLICATION_HOLD }}
+          CATALOGUE_PUBLISHER_ENABLED: ${{ vars.CATALOGUE_PUBLISHER_ENABLED }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          run=$(node --input-type=module -e "import {privateRequest} from './ops/catalogue/publication/restage-hosted-pair.mjs';console.log(privateRequest(process.env).run)")
+          gh run view "$run" --json conclusion,headBranch,headSha,event,attempt > "$RUNNER_TEMP/source.json"
+          jq -e --arg head "$GITHUB_SHA" '.conclusion=="success" and .headBranch=="main" and .headSha==$head and .attempt==1 and (.event=="workflow_dispatch" or .event=="schedule")' "$RUNNER_TEMP/source.json"
+          gh run download "$run" -n protected-paired-draft -D "$RUNNER_TEMP/verified-input"
+      - name: Install pinned private transport
+        if: inputs.private_request != ''
+        run: npm ci --prefix ops/catalogue/staging --ignore-scripts --no-audit --no-fund
+      - name: Prepare or privately restage both lanes
         id: prepare
         env:
+          PRIVATE_PAIR_REQUEST: ${{ inputs.private_request }}
+          CATALOGUE_PAIR_PRIVATE_ONCE: ${{ vars.CATALOGUE_PAIR_PRIVATE_ONCE }}
+          CATALOGUE_PUBLISHER_WORKER_WRITE_TOKEN: ${{ inputs.private_request != '' && secrets.CATALOGUE_PUBLISHER_WORKER_WRITE_TOKEN || '' }}
           PAIR_REUSE_REVIEW: ${{ inputs.reuse_review }}
           PAIR_FEED_SLOT: ${{ inputs.feed_slot }}
           CATALOGUE_EXTERNAL_CRON_ACTOR_ID: ${{ vars.CATALOGUE_EXTERNAL_CRON_ACTOR_ID }}
@@ -82,3 +106,12 @@ jobs:
           path: ${{ runner.temp }}/paired-*.bin
           retention-days: 1
           if-no-files-found: error
+
+      - name: Retain private staging intents and readbacks
+        if: always() && inputs.private_request != ''
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: private-pair-readback
+          path: ${{ runner.temp }}/private-pair/receipts.jsonl
+          retention-days: 1
+          if-no-files-found: ignore
