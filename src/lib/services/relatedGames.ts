@@ -1,5 +1,5 @@
 import { unstable_cache } from "next/cache";
-import { GAME_CARD_COLUMNS_WITH_DESC } from "@/lib/db/columns";
+import { REVIEWED_CARD_COLUMNS_WITH_DESC } from "@/lib/db/columns";
 import { mapGameRowAt } from "@/lib/db/mappers";
 import { normalizePlatforms } from "@/lib/utils/platform";
 import { getPublicSupabase, hasPublicSupabaseEnv } from "@/lib/supabase/public";
@@ -20,7 +20,7 @@ import { isRelatedGameplayTag, relatedDeveloperFor } from "@/lib/utils/related-g
 export const RELATED_GAMES_REVALIDATE_SECONDS = 300;
 export const RELATED_GAMES_API_CACHE_CONTROL = `s-maxage=${RELATED_GAMES_REVALIDATE_SECONDS}, stale-while-revalidate=300`;
 
-const SELECT_COLUMNS = `${GAME_CARD_COLUMNS_WITH_DESC},franchise`;
+const SELECT_COLUMNS = `${REVIEWED_CARD_COLUMNS_WITH_DESC},franchise`;
 const LOW_SIGNAL_TAGS = new Set([
   "singleplayer",
   "multiplayer",

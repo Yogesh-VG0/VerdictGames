@@ -9,7 +9,7 @@ import { jsonPrivateOk as jsonOk, jsonError, jsonBadRequest } from "@/lib/api/re
 import { getCurrentUser } from "@/lib/supabase/auth";
 import { getServerSupabase } from "@/lib/supabase/server";
 import { mapUserGameRow } from "@/lib/db/mappers";
-import { GAME_CARD_COLUMNS } from "@/lib/db/columns";
+import { REVIEWED_CARD_COLUMNS } from "@/lib/db/columns";
 import type { GameRow, UserGameRow } from "@/lib/supabase/types";
 import { buildLibraryPatch } from "@/lib/utils/libraryPatch";
 export const maxDuration = 30;
@@ -25,7 +25,7 @@ export async function GET(request: NextRequest) {
     const supabase = getServerSupabase();
     let query = supabase
       .from("user_games")
-      .select(`*, game:games!inner(${GAME_CARD_COLUMNS})`)
+      .select(`*, game:games!inner(${REVIEWED_CARD_COLUMNS})`)
       .eq("user_id", user.profileId)
       .order("updated_at", { ascending: false });
 

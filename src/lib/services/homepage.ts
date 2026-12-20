@@ -34,7 +34,7 @@ import { readHomepageReleaseRanking } from '@/lib/services/community-ranking';
 import {hasEarlyAccessSignal,hasUnreleasedStatus,hasKnownFullRelease,hasUnavailableStatus} from '@/lib/utils/release-status';
 import { isPrimaryDiscoveryGame } from '@/lib/utils/discovery';
 import { mapGameRow } from "@/lib/db/mappers";
-import { GAME_CARD_COLUMNS_WITH_DESC } from "@/lib/db/columns";
+import { GAME_CARD_COLUMNS_WITH_DESC, REVIEWED_CARD_COLUMNS_WITH_DESC } from "@/lib/db/columns";
 import { admitCataloguePayload, coalesceCatalogueRead, IncompleteCatalogueRead, readCachedCatalogue } from '@/lib/db/cached-catalogue';
 import { measureHomepagePhase, startHomepagePhase } from '@/lib/services/homepage-timing';
 import { boundedHomepageRead, currentHomepageSignal } from '@/lib/services/homepage-budget';
@@ -417,7 +417,7 @@ function isHomepageHeroBackfillCandidate(row: GameRow): boolean {
    RULE:     NEVER derived from trending. Only from is_featured_manual + auto pool.
    ═══════════════════════════════════════════════════ */
 
-const HERO_GAME_COLUMNS = GAME_CARD_COLUMNS_WITH_DESC + ',rawg_id,igdb_id';
+const HERO_GAME_COLUMNS = REVIEWED_CARD_COLUMNS_WITH_DESC;
 const HERO_CANDIDATE_COLUMNS = HERO_GAME_COLUMNS + ',is_adult,franchise';
 
 function renderableHeroCard(row: GameRow): Game | undefined {
@@ -655,7 +655,7 @@ export async function fetchHomepageTrendingCandidates(establishedIds?: readonly 
   const today = new Date(now).toISOString().slice(0, 10);
   const oldestObservation = new Date(now - PLAYER_MOMENTUM_LOOKBACK_MS).toISOString();
   const latestObservation = new Date(now).toISOString();
-  const base = () => supabase.from("games").select(GAME_CARD_COLUMNS_WITH_DESC)
+  const base = () => supabase.from("games").select(REVIEWED_CARD_COLUMNS_WITH_DESC)
     .lte("release_date", today).not("cover_image", "is", null).neq("cover_image", "");
 
   const activity = await measureHomepagePhase('database', () => base()
@@ -899,7 +899,7 @@ export async function fetchTopRated(limit = 10): Promise<Game[]> {
 
   const { data, error } = await measureHomepagePhase('database', () => supabase
     .from("games")
-    .select(GAME_CARD_COLUMNS_WITH_DESC)
+    .select(REVIEWED_CARD_COLUMNS_WITH_DESC)
     .not("cover_image", "is", null)
     .neq("cover_image", "")
     .order("verdict_score", { ascending: false, nullsFirst: false })
@@ -1174,7 +1174,7 @@ export async function fetchHomepageRecommendations(limit = 20, candidateIds?: re
   const byId = new Map<string, GameRow>();
   for (let offset = 0; offset < ids.length; offset += 105) {
     const page = ids.slice(offset, offset + 105);
-    const { data, error } = await measureHomepagePhase('database', () => recommendationCandidates(today, GAME_CARD_COLUMNS_WITH_DESC + ',franchise,hltb_main')
+    const { data, error } = await measureHomepagePhase('database', () => recommendationCandidates(today, REVIEWED_CARD_COLUMNS_WITH_DESC + ',franchise,hltb_main')
       .in('id', page).limit(page.length)) as { data: GameRow[] | null; error: unknown };
     if (error) throw error;
     for (const row of data ?? []) byId.set(row.id, row);
