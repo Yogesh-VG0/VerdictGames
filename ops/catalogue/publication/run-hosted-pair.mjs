@@ -1,3 +1,4 @@
+import {publishReviewedArchive,publishVerifiedPair} from './publish-verified-pair.mjs';
 import {readAcceptedRoutes} from './accepted-pair-routes.mjs';
 import {restageHostedPair} from './restage-hosted-pair.mjs';
 import {reviewPairReuse,readIsolationApi} from './review-pair-reuse.mjs';
@@ -119,6 +120,12 @@ async function prepare(env){
       return {at:Date.now(),accepted:true,pending:false,live:staged.successor.workers.GATEWAY.version,
         generation:prior.successor.generation,standby:prior.servingRollback.release.generation};
     };
+    const progress=label=>{phase=label};
+    const quota=()=>readPublicationQuota({...config,analyticsToken:readToken,billingToken:readToken});
+    const previousRoutes={CATALOGUE_PRIVATE_ROUTE:JSON.stringify(held),CATALOGUE_STAGED_ROUTES:JSON.stringify(staged),
+      CATALOGUE_WITHDRAWAL_ROUTING_SHA256:routePin};
+    const options={env,mode,prior,live,bridge,expiredPair,previousRoutes,cloud,control,config,key,sql,quota,claim,initial,progress};
+    if(env.PAIR_PUBLIC_REQUEST)return await publishReviewedArchive(options);
     if(env.PRIVATE_PAIR_REQUEST){
       phase='private staging';
       return await restageHostedPair({env,staged,accountId,active,pages,readQueue,routes,
@@ -238,6 +245,12 @@ async function prepare(env){
       publicationReceipt.reads=budget.usage();
     }
     appendFileSync(env.GITHUB_OUTPUT,'prepared=true\n');
+    if(mode.leadHours&&env.CATALOGUE_PAIR_POLICY_ENABLED){
+      const privateResult=await restageHostedPair({env,staged,accountId,active,pages,readQueue,routes,quota,progress,
+        routine:{receipt:publicationReceipt,prior,mode}});
+      return await publishVerifiedPair({...options,verified,receipt:publicationReceipt,privatePlan:privateResult.plan,
+        receipts:privateResult.receipts,slots:privateResult.slots});
+    }
     return publicationReceipt;
   }finally{
     key.fill(0);

@@ -1,3 +1,4 @@
+import {hasPairAuthority} from './paired-rollout-authority.mjs';
 import { bridgeWindow } from './bridge-window.mjs';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
@@ -10,12 +11,12 @@ export function heldDispatch(env, now = Date.now()) {
   if (!['queue-scoped-withdrawal', 'apply'].includes(mode) ||
       (env.CATALOGUE_PUBLISHER_ENABLED === 'true' && env.CATALOGUE_SCOPED_PUBLICATION_HOLD !== 'true')) return;
   // Separate automated jobs already require their own exact slot and stage proofs.
-  if (env.GITHUB_WORKFLOW === 'Scheduled maintenance' && mode === 'apply' &&
+  if (!hasPairAuthority(env) && env.GITHUB_WORKFLOW === 'Scheduled maintenance' && mode === 'apply' &&
       env.GITHUB_ACTOR_ID === env.CATALOGUE_EXTERNAL_CRON_ACTOR_ID && !env.CATALOGUE_HELD_BRIDGE) return;
   check(env.CATALOGUE_PUBLISHER_ENABLED === 'false' && env.CATALOGUE_SCOPED_PUBLICATION_HOLD === 'true' &&
     env.GITHUB_REPOSITORY === 'Yogesh-VG0/VerdictGames' && env.GITHUB_REF === 'refs/heads/main' &&
-    env.GITHUB_WORKFLOW === 'Catalogue publication' && env.GITHUB_EVENT_NAME === 'workflow_dispatch' &&
-    env.GITHUB_ACTOR_ID === '175027490' && env.GITHUB_TRIGGERING_ACTOR === env.GITHUB_ACTOR &&
+    (hasPairAuthority(env) || env.GITHUB_WORKFLOW === 'Catalogue publication' && env.GITHUB_EVENT_NAME === 'workflow_dispatch' &&
+    env.GITHUB_ACTOR_ID === '175027490' && env.GITHUB_TRIGGERING_ACTOR === env.GITHUB_ACTOR) &&
     env.GITHUB_RUN_ATTEMPT === '1' && !env.CATALOGUE_PUBLISHER_PRESENTATION_SLUG &&
     !env.CATALOGUE_PUBLISHER_PORTRAIT_SLUG && !env.CATALOGUE_SERVING_ACTIVATION_PLAN &&
     env.CATALOGUE_HELD_BRIDGE?.length < 512);

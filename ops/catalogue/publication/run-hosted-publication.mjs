@@ -1,3 +1,5 @@
+import {hasPairAuthority} from './paired-rollout-authority.mjs';
+import {pathToFileURL as entryURL} from 'node:url';
 import {sealAcceptedRoutes} from './accepted-pair-routes.mjs';
 import {cloudflareRouteIdentity as routeIdentityForSeal} from './cloudflare-routing.mjs';
 import {recoveryDispatch,runForwardDispatch} from './forward-dispatch.mjs';
@@ -125,7 +127,7 @@ async function prunePlayerSource(config, env, replay, through, point) {
   } finally { await sql.end({ timeout: 1 }); }
 }
 
-async function run(env, allowPreparation = true, readBudget, admissionSample) {
+export async function run(env, allowPreparation = true, readBudget, admissionSample) {
   const mode = env.CATALOGUE_PUBLISHER_MODE;
   const providerGeneration = mode === "verify-provider-generation" || mode === "publish-provider-generation";
   assert.ok(["verify", "verify-config", "verify-staged", "verify-provider-evidence", "verify-renewal-intent", "verify-renewal-readiness", "apply", "collect-players",
@@ -548,7 +550,7 @@ async function run(env, allowPreparation = true, readBudget, admissionSample) {
       if (sql) await sql.end({ timeout: 2 });
     }
   }
-  const hostedSchedule = mode === 'apply' &&
+  const hostedSchedule = !hasPairAuthority(env) && mode === 'apply' &&
     env.GITHUB_WORKFLOW === 'Scheduled maintenance' && env.GITHUB_ACTOR_ID === env.CATALOGUE_EXTERNAL_CRON_ACTOR_ID;
   const servingActivationPlan = env.CATALOGUE_SERVING_ACTIVATION_PLAN;
   if (servingActivationPlan) {
@@ -903,8 +905,8 @@ async function run(env, allowPreparation = true, readBudget, admissionSample) {
     // through renewal, a routine schedule or a read-only verification.
     let gateway, reconcileUntil;
     if (handoff && mode === 'apply' && env.CATALOGUE_GATEWAY_ONCE) {
-      assert.ok(!hostedSchedule && env.GITHUB_ACTOR_ID === '175027490' &&
-        env.GITHUB_EVENT_NAME === 'workflow_dispatch' && env.GITHUB_RUN_ATTEMPT === '1' &&
+      assert.ok(!hostedSchedule && (hasPairAuthority(env) || env.GITHUB_ACTOR_ID === '175027490' &&
+        env.GITHUB_EVENT_NAME === 'workflow_dispatch') && env.GITHUB_RUN_ATTEMPT === '1' &&
         env.GITHUB_REF === 'refs/heads/main' && env.CATALOGUE_GATEWAY_ONCE.length < 512,
       'Gateway activation requires the protected owner dispatch');
       if(recoveryDispatch(env)){
@@ -1665,7 +1667,7 @@ async function run(env, allowPreparation = true, readBudget, admissionSample) {
   }
 }
 
-try {
+if(process.argv[1]&&import.meta.url===entryURL(process.argv[1]).href)try {
   const result = await run(process.env, !process.env.CATALOGUE_SERVING_ACTIVATION_PLAN);
   report(result);
   if (["renewal-candidate-prepared", "static-provider-candidate-prepared", 'discovery-candidate-prepared',

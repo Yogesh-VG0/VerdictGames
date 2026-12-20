@@ -1,3 +1,4 @@
+import {pathToFileURL as entryURL} from 'node:url';
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { openAdministrativeReadBudget } from "./administrative-read-budget.mjs";
@@ -22,7 +23,7 @@ const sha256 = value => createHash("sha256").update(value).digest("hex");
 const sha = /^[a-f0-9]{64}$/;
 let phase = "exact intake identity";
 
-async function main(env) {
+export async function main(env) {
   const mode = env.SERVING_INTAKE_MODE;
   const raw = env.SERVING_INTAKE ?? "";
   const pairRaw = env.SERVING_EXPIRED_STEAM_PAIR ?? "";
@@ -205,7 +206,7 @@ async function main(env) {
   }
 }
 
-try {
+if(process.argv[1]&&import.meta.url===entryURL(process.argv[1]).href)try {
   await main(process.env);
 } catch (error) {
   const diagnostic = /^(?:Cloudflare subscriptions|D1 analytics|D1) returned HTTP \d+$/.test(error.message)
