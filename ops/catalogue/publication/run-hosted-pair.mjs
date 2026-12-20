@@ -185,8 +185,13 @@ async function prepare(env){
     const sources=runtime.map(({manifest})=>({generation:manifest.generation,build:a.APP_BUILD,
       revision:probes[0].revision,epoch:probes[0].epoch,ordersPin:probes[0].ordersPin,
       count:projection.games.length,certificateExpires:expiresAt,ordersExpire:expiresAt,ownerCards:true}));
-    const lanes=await prepareQueryLanes({sources,compile,start:issued,count:windows.length,
+    const lanes=await prepareQueryLanes({sources,start:issued,count:windows.length,
+      compile:window=>{
+        phase='paired query interval '+((window-issued)/180000);
+        return compile(window);
+      },
       readVerifiedSources:async()=>{
+        phase='paired query journal readback';
         assert.deepEqual(await claim(),initial);
         check(digest(projection)===prior.source.projectionSha256);
         return sources;

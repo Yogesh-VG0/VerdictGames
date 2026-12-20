@@ -44,3 +44,26 @@ test('rejects a recovery-only pin mismatch and source changes during compilation
     return changed.compile(issued);
   }}));
 });
+
+test('a failed reader stops both builders without speculative later intervals',async()=>{
+  const input=fixture();
+  await assert.rejects(prepareQueryLanes({...input,compile:async issued=>{
+    const result=await input.compile(issued);
+    result.receipt.pins[1][0]=hash('bad');
+    return result;
+  }}));
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.deepEqual(input.calls,[input.start]);
+});
+
+test('both lanes share one complete source observation at each boundary',async()=>{
+  const input=fixture();
+  let reads=0;
+  await prepareQueryLanes({...input,readVerifiedSources:async()=>{
+    await new Promise(resolve=>setImmediate(resolve));
+    reads++;
+    return structuredClone(input.sources);
+  }});
+  assert.equal(reads,2);
+  assert.equal(input.calls.length,3);
+});
