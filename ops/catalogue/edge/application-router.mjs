@@ -89,6 +89,11 @@ export function applicationRouter(pin,runtime){
     }
     const path=url.pathname;
     const read=request.method==='GET'||request.method==='HEAD';
+    // Static catalogue links can request Next's export-only root tree.
+    // There is no tree resource on the application origin. Passing this to
+    // Next first redirects the RSC cache key and then returns the same 404.
+    if(read && path==='/__next._tree.txt')
+      return new Response(null,{status:404,headers:denialHeaders});
     // The signed origin only knows canonical developer hubs. Preserve the
     // reviewed Next redirect before routing to the document inventory.
     if(read && (path==='/developers/iron-gate-studio'||path==='/developers/iron-gate-studio/')){
