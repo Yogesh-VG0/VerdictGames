@@ -292,3 +292,65 @@ test('one-use private dispatch binds the exact owner, lifetime, build head and f
   const transport=wranglerPrivateDeploy({});
   assert.throws(()=>transport({name:'verdictgames-held-9a158de8-gateway'}),/Invalid private/);
 });
+
+test('inventory follows retained gateway history past 100 versions and rejects truncation',async()=>{
+  const {inventory:v}=fixture(25);
+  const versions=Array.from({length:101},(_,i)=>({...v.versions[i%4],id:'00000000-0000-4000-8000-'+String(i).padStart(12,'0')}));
+  let changed=false;
+  const read=async path=>{
+    const ok=result=>({success:true,result});
+    if(path.endsWith('/scripts'))return ok(v.ids.map(id=>({id})));
+    if(path.endsWith('/deployments'))return ok({deployments:[{versions:[{percentage:100,version_id:v.live}]}]});
+    if(path.endsWith('per_page=100')){
+      const page=path.includes('page=2&')?2:1;
+      return {...ok({items:versions.slice((page-1)*100,page*100)}),result_info:{total_count:101+(changed&&page===2?1:0),page}};
+    }
+    const v1=versions.find(x=>path.endsWith(x.id));
+    return ok({id:v1.id,resources:{bindings:v1.services.map(service=>({type:'service',service}))}});
+  };
+  assert.equal((await workerInventory({...v,read})).versions.length,101);
+  changed=true;
+  await assert.rejects(workerInventory({...v,read}));
+});
+
+test('rotation pins the account and refuses active or unexpired resources',async()=>{
+  const {nextRetirement}=await import('./paired-renewal-policy.mjs');
+  const {migrationDigest}=await import('./reconcile-current-data.mjs');
+  const {inventory,staged}=stageFixture();
+  const policy={names:migrationDigest(inventory.ids),ring:[['a','b'],['c','d'],['e','f']].map(pair=>pair.map(s=>s.repeat(12)))};
+  let expiry=1700000000000;
+  const read=async path=>{
+    assert.match(path,/verdictgames-r(?:c{12}|d{12})-/);
+    if(path.endsWith('/deployments'))return {success:true,result:{deployments:[{versions:[{version_id:inventory.live,percentage:100}]}]}};
+    return {success:true,result:{id:inventory.live,resources:{bindings:[
+      {name:'SHELL_LAST_EXPIRES',type:'plain_text',text:String(expiry)},
+      {name:'PUBLIC_CATALOGUE_GENERATION',type:'plain_text',text:'e'.repeat(64)}]}}};
+  };
+  const run=()=>nextRetirement({inventory,staged,policy,read,now:1700000000001});
+  assert.deepEqual((await run()).slots,policy.ring[1]);
+  expiry++;
+  await assert.rejects(run());
+  expiry--;
+  inventory.ids.push('unexpected');
+  await assert.rejects(run());
+});
+
+test('unattended rotation requires owner policy, independent enable digest and pinned code',async()=>{
+  const {renewalPolicy}=await import('./paired-renewal-policy.mjs');
+  const {createHash}=await import('node:crypto');
+  const pin='7'.repeat(64);
+  const policy={kind:'frozen-pair-rotation-v1',head:'a'.repeat(40),application:pin,static:pin,source:pin,controls:pin,
+    table:pin,denied:pin,names:pin,epoch:4,ring:[['a','b'],['c','d'],['e','f']].map(pair=>pair.map(s=>s.repeat(12)))};
+  const raw=JSON.stringify(policy);
+  const env={GITHUB_ACTIONS:'true',GITHUB_ACTOR:'runner',GITHUB_TRIGGERING_ACTOR:'runner',GITHUB_RUN_ATTEMPT:'1',
+    GITHUB_REPOSITORY:'Yogesh-VG0/VerdictGames',GITHUB_REF:'refs/heads/main',GITHUB_SHA:policy.head,
+    CATALOGUE_SCOPED_PUBLICATION_HOLD:'true',CATALOGUE_PUBLISHER_ENABLED:'false',
+    GITHUB_WORKFLOW:'Prepare protected paired renewal',GITHUB_EVENT_NAME:'schedule',
+    CATALOGUE_PAIR_POLICY:raw,CATALOGUE_PAIR_POLICY_ENABLED:createHash('sha256').update(raw).digest('hex')};
+  const mode={full:true,leadHours:6};
+  assert.deepEqual(renewalPolicy(env,mode),policy);
+  for(const change of [{CATALOGUE_PAIR_POLICY_ENABLED:''},{GITHUB_RUN_ATTEMPT:'2'},{GITHUB_SHA:'f'.repeat(40)},
+    {CATALOGUE_PAIR_PRIVATE_ONCE:pin},{CATALOGUE_GATEWAY_ONCE:'busy'},{GITHUB_EVENT_NAME:'workflow_dispatch'}])
+    assert.throws(()=>renewalPolicy({...env,...change},mode));
+  assert.throws(()=>renewalPolicy(env,{...mode,full:false}));
+});
