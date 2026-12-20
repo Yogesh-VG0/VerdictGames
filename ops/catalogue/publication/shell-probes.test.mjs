@@ -166,3 +166,63 @@ test('paired rollback must match an exact unexpired pin and recheck visibility u
   assert.equal(held(),96);
   assert.equal(state.calls,3);
 });
+
+const previous='c'.repeat(64);
+const recovery='b'.repeat(64);
+const overlap={
+  PUBLIC_CATALOGUE_GENERATION:generation,READ_ADMISSION_GENERATION:generation,
+  ADMISSION_RECOVERY_GENERATION:recovery,ADMISSION_PAIR_EXPIRES:'1797652800000',
+  ADMISSION_PREVIOUS_GENERATION:previous,ADMISSION_PREVIOUS_EXPIRES:'1797649200000',
+  SHELL_GROUP_VISIBILITY:'1',SHELL_METERED_PROBES:'1'
+};
+
+test('only a distinct previous pin can overlap and it closes at its own exclusive deadline',async()=>{
+  const {admissionGeneration}=await import('../edge/shell-probes.mjs');
+  const until=Number(overlap.ADMISSION_PREVIOUS_EXPIRES);
+  assert.ok(admissionGeneration(overlap,previous,until-1));
+  assert.equal(admissionGeneration(overlap,previous,until),false);
+  for(const pin of [generation,recovery])assert.ok(admissionGeneration(overlap,pin,until));
+  for(const patch of [{ADMISSION_PREVIOUS_GENERATION:generation},{ADMISSION_PREVIOUS_GENERATION:recovery},
+    {ADMISSION_PREVIOUS_GENERATION:undefined},{ADMISSION_PREVIOUS_EXPIRES:undefined},
+    {ADMISSION_PREVIOUS_EXPIRES:until},{ADMISSION_PREVIOUS_EXPIRES:'1'},
+    {ADMISSION_PREVIOUS_EXPIRES:overlap.ADMISSION_PAIR_EXPIRES},
+    {ADMISSION_PREVIOUS_EXPIRES:'9999999999999'},{ADMISSION_PAIR_EXPIRES:undefined,ADMISSION_RECOVERY_GENERATION:undefined}]){
+    for(const pin of [generation,recovery,previous])assert.equal(admissionGeneration({...overlap,...patch},pin,until-1),false);
+  }
+});
+
+test('concurrent previous, live and recovery RPCs isolate visibility batches and debit one durable meter',async t=>{
+  const {registerHooks}=await import('node:module');
+  const hooks=registerHooks({resolve(specifier,context,next){
+    if(specifier!=='cloudflare:workers')return next(specifier,context);
+    return {shortCircuit:true,url:'data:text/javascript,export class DurableObject {constructor(ctx,env){this.ctx=ctx;this.env=env}}'};
+  }});
+  t.after(()=>hooks.deregister());
+  const {CatalogueReadAdmission}=await import('../edge/shell-admission.mjs');
+  const {now,sql,held}=fixture(t);
+  const calls=[];
+  let active=previous;
+  let pause;
+  const visibility={prepare:()=>({bind:(pin,certificate)=>({async all(){
+    calls.push([pin,certificate]);
+    if(pause){pause.started.resolve();await pause.release.promise}
+    return {success:true,results:pin===active&&certificate===pin?[{permitted:1}]:[],meta:{rows_read:2}};
+  }})})};
+  const admission=new CatalogueReadAdmission({id:{name:'catalogue-r4-projection'},storage:{sql}},
+    {...overlap,VISIBILITY:visibility});
+  const probe=pin=>admission.confirmShell(pin,now);
+  assert.deepEqual(await Promise.all([previous,generation,previous,recovery,generation].map(probe)),
+    [true,false,true,false,false]);
+  assert.deepEqual(calls.map(([pin])=>pin).sort(),[previous,generation,recovery].sort());
+  assert.equal(held(),96);
+  active=generation;
+  assert.deepEqual(await Promise.all([previous,generation,recovery].map(probe)),[false,true,false]);
+  assert.equal(held(),160);
+  active=previous;
+  pause={started:Promise.withResolvers(),release:Promise.withResolvers()};
+  const pending=probe(previous);
+  await pause.started.promise;
+  Date.now.mock.mockImplementation(()=>Number(overlap.ADMISSION_PREVIOUS_EXPIRES));
+  pause.release.resolve();
+  assert.equal(await pending,false);
+});
