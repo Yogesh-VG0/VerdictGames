@@ -8,6 +8,7 @@ import { migrationDigest } from './reconcile-current-data.mjs';
 import { verifySteamPublicationIncumbent } from './steam-score-publication.mjs';
 import { withdrawalDocumentPlan } from './withdrawal-documents.mjs';
 
+import {servingCutoverBinding} from './serving-catalogue-cutover.mjs';
 import {forwardActivationPlan} from './forward-approval.mjs';
 
 const check = ok => assert.ok(ok, 'Post-withdrawal serving predecessor is unverified or changed');
@@ -16,7 +17,9 @@ const uuid = s => typeof s === 'string' && /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f
 // Only reconstruct the binding of an accepted handoff for a read-only pin
 // check. The original claim time never supplies authority for a new action.
 export function acceptedBridgeRoutes({mode,expiredPair,base,held,staged,routePin,bridge,opened,claim,clock=Date.now}){
-  const {successor,scopedWithdrawalRecovery:recovery}=opened.candidate;
+  const {successor,servingRollback}=opened.candidate;
+  const recovery=servingRollback?.previousBridge?servingRollback.release:opened.candidate.scopedWithdrawalRecovery;
+  if(servingRollback)check(expiredPair && !bridge.forward && servingCutoverBinding(opened.candidate));
   const at=Date.parse(claim?.claim_utc), accepted=Date.parse(claim?.accepted_utc);
   const now=clock();
   check((mode==='verify-pin'||(mode==='sign-and-queue'&&expiredPair)) && bridge?.kind==='acknowledged-withdrawal-v1' && !bridge.forward &&
@@ -47,7 +50,10 @@ export async function verifyServingBridgePin({mode, expiredPair, bridge, queue, 
   check((mode==='verify-pin'||restore) && bridge?.kind==='acknowledged-withdrawal-v1' &&
     queue?.candidate_sha256===bridge.candidateSha256 && !!queue.accepted && !config.cloudflareWithdrawal);
   const {candidate}=openHostedPublication(queue,key);
-  const nested=withdrawalDocumentPlan(candidate);
+  const repeat=!!candidate.servingRollback?.previousBridge;
+  if(repeat)check(expiredPair && !bridge.forward && servingCutoverBinding(candidate) &&
+    (!restore || serving.servingRollback?.tableGeneration===(candidate.servingRollback.tableGeneration??candidate.successor.generation)));
+  const nested=repeat?candidate.plan:withdrawalDocumentPlan(candidate);
   const {active,successor,plan,denied}=serving;
   if(expiredPair){
     const m=plan.manifest;
@@ -68,8 +74,8 @@ export async function verifyServingBridgePin({mode, expiredPair, bridge, queue, 
       successor.projectionSha256===m.sourceDigest && successor.sourceControlsSha256===active.sourceControlsSha256 &&
       successor.routingVersion===active.routingVersion && successor.epoch===m.epoch &&
       isDeepStrictEqual([...denied].sort(),[...candidate.denied].sort()) &&
-      candidate.scopedWithdrawalRecovery.generation===migrationDigest({...candidate.plan.manifest,
-        withdrawalRecoveryOf:candidate.successor.generation}));
+      (repeat || candidate.scopedWithdrawalRecovery.generation===migrationDigest({...candidate.plan.manifest,
+        withdrawalRecoveryOf:candidate.successor.generation})));
   }else check(isDeepStrictEqual(plan.manifest,nested.manifest) &&
     plan.manifestSha256===nested.generation && plan.generation===nested.generation &&
     plan.expectedActive===active.generation && successor.generation===nested.generation &&
@@ -143,12 +149,22 @@ async function inspectPredecessor({control, cloud, key, config, bridgeConfig,
   const [deployed,previous]=recovered ? history.slice(1) : history;
   const opened=openHostedPublication(row,key);
   const {candidate:c}=opened;
-  const {active:old,successor,scopedWithdrawalRecovery:recovery,plan,denied}=c;
+  const {active:old,successor,plan,denied}=c;
+  const repeat=!!c.servingRollback?.previousBridge;
+  const recovery=repeat?c.servingRollback.release:c.scopedWithdrawalRecovery;
   const m=plan?.manifest;
   const receipt=JSON.parse(row.receipt);
   const claim=Date.parse(row.claim_utc), accepted=Date.parse(row.accepted_utc);
-  check(c.kind==='generation' && !c.replacement && c.withdrawal?.targets?.length===1 &&
-    denied.length===7 && isDeepStrictEqual([...denied].sort(),JSON.parse(row.denied).sort()) &&
+  check(opened.id===candidateSha256 && c.kind==='generation' && !c.replacement &&
+    denied.length===7 && isDeepStrictEqual([...denied].sort(),JSON.parse(row.denied).sort()));
+  if(repeat){
+    check(historical && !recovered && servingCutoverBinding(c) && !c.scopedWithdrawalRecovery &&
+      m.tombstonesSha256===migrationDigest([...denied].sort()) &&
+      m.sourceDigest===successor.projectionSha256 && c.source.projectionSha256===m.sourceDigest &&
+      m.artifacts.static===successor.assetSha256 && m.artifacts.sitemap===successor.sitemapSha256 &&
+      m.expiresAt===successor.expiresAt && m.epoch===successor.epoch &&
+      successor.generation===plan.generation && plan.generation===plan.manifestSha256);
+  }else check(c.withdrawal?.targets?.length===1 &&
     m?.incumbentWithdrawal?.baseGeneration===old.generation &&
     !m.fullCatalogueStage && !m.dirtySource && plan.expectedActive===old.generation &&
     plan.generation===successor.generation && plan.manifestSha256===successor.generation &&
@@ -160,11 +176,11 @@ async function inspectPredecessor({control, cloud, key, config, bridgeConfig,
     m.incumbentWithdrawal.deniedSha256===m.tombstonesSha256 &&
     m.incumbentWithdrawal.targetsSha256===migrationDigest(c.withdrawal.targets) &&
     m.incumbentWithdrawal.visibleIdentitySha256===m.visibleIdentitySha256 &&
-    m.incumbentWithdrawal.projectionDigest===m.sourceDigest &&
-    claim>=c.from && claim<c.until && accepted>=claim && accepted<=clock() && accepted<successor.expiresAt &&
+    m.incumbentWithdrawal.projectionDigest===m.sourceDigest);
+  check(claim>=c.from && claim<c.until && accepted>=claim && accepted<=clock() && accepted<successor.expiresAt &&
     (historical ? !recovered && clock()>=successor.expiresAt && clock()>=recovery.expiresAt : clock()<successor.expiresAt) &&
     ['accepted','reconciled'].includes(receipt.outcome) && receipt.generation===successor.generation &&
-    receipt.workerVersion===successor.workerVersion && (uploaded ? historical && latest===uploaded && recovery.workerVersion!==uploaded : recovery?.workerVersion===latest) &&
+    receipt.workerVersion===successor.workerVersion && (uploaded ? historical && latest===uploaded && recovery.workerVersion!==uploaded : (repeat ? successor : recovery)?.workerVersion===latest) &&
     deployed.version===successor.workerVersion && deployed.createdAt>=claim && deployed.createdAt<=accepted &&
     deployed.operation==='Promote the certified catalogue generation' &&
     previous?.version===old.workerVersion && previous.createdAt<claim && previous.id!==deployed.id);

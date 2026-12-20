@@ -21,7 +21,8 @@ export function createVercelCataloguePreview(env: NodeJS.ProcessEnv, send = fetc
         !timingSafeEqual(Buffer.from(caller), Buffer.from(supplied.slice(7)))) return error(404);
     const url = new URL(request.url);
     const fields = [...url.searchParams.keys()];
-    if (url.search.length > 768 || fields.length !== new Set(fields).size ||
+    const company = fields.includes("developer") || fields.includes("publisher");
+    if (url.search.length > (company ? 2816 : 768) || fields.length !== new Set(fields).size ||
         fields.some(key => !keys.has(key))) return error(400);
     const { games } = parseSearchPageState(url.searchParams);
     if (games.discoveryError ||

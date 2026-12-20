@@ -79,8 +79,11 @@ jobs:
   public-expiry:
     if: >-
       github.repository == 'Yogesh-VG0/VerdictGames' && github.ref == 'refs/heads/main' &&
-      github.event_name == 'schedule' &&
-      (github.event.schedule == '13 1-11,13-23 * * *' || github.event.schedule == '17 0,12 * * *')
+      ((github.event_name == 'schedule' &&
+        (github.event.schedule == '13 1-11,13-23 * * *' || github.event.schedule == '17 0,12 * * *')) ||
+       (github.event_name == 'workflow_dispatch' && github.event.inputs.mode == 'external_cron' &&
+        github.actor_id == vars.CATALOGUE_EXTERNAL_CRON_ACTOR_ID &&
+        (contains(github.event.inputs.scheduled_slot_utc, ':13:') || contains(github.event.inputs.scheduled_slot_utc, ':17:'))))
     runs-on: ubuntu-latest
     timeout-minutes: 2
     permissions:

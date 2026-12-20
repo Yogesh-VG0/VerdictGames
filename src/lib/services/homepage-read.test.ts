@@ -67,6 +67,10 @@ describe('homepage trending read failures',()=>{
    expect(result).toHaveLength(6);expect(result[0]).toMatchObject({id:'launch',score:77,verdictScore:77,verdictLabel:'WORTH IT',isProvisional:false});
    expect(result[0].headerImage).toContain('/ar6i4p.jpg');
    expect(result[0].description).toContain('Vice City');
+   const carousel = renderToStaticMarkup(createElement(HeroCarousel, { games: result }));
+   expect(carousel.match(/<img [^>]*fetchPriority="high"/gi)).toHaveLength(1);
+   expect(carousel).toMatch(/<link [^>]*rel="preload"[^>]*as="image"[^>]*ar6i4p/);
+   expect(carousel).not.toContain('/scene.webp');
    const launchMarkup = renderToStaticMarkup(createElement(HeroCarousel, { games: [result[0]] }));
    expect(launchMarkup).toContain('Recent Release');
    expect(launchMarkup).toContain('Limited rating evidence');

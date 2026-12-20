@@ -18,6 +18,7 @@ type HeroImageProps = {
   alt: string;
   priority?: boolean;
   eager?: boolean;
+  background?: boolean;
   revealAfterDecode?: boolean;
   alternate?: string;
   className?: string;
@@ -32,6 +33,7 @@ function HeroImageContent({
   alt,
   priority = false,
   eager = false,
+  background = false,
   revealAfterDecode = false,
   alternate,
   className,
@@ -67,7 +69,7 @@ function HeroImageContent({
       sizes={sizes}
       preload={priority && !eager && !revealAfterDecode && !useAlternate}
       loading={eager || revealAfterDecode ? "eager" : undefined}
-      fetchPriority={eager ? "high" : undefined}
+      fetchPriority={background ? "low" : eager ? "high" : undefined}
       loader={cloudinary ? cloudinaryHeroImageLoader
         : activeSrc.startsWith('https://images.igdb.com/') && isProviderHeroArtwork(activeSrc) ? igdbHeroImageLoader : undefined}
       unoptimized={cloudinary ? false : undefined}

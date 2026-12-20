@@ -54,3 +54,26 @@ test('cutover rejects missing staging, changed predecessor and mismatched rollba
   candidate.servingRollback.previousBridge.artifacts.d1=digest(99);
   assert.throws(inspect);
 });
+
+test('repeat recovery owns the original active tables and rejects a different projection',()=>{
+  const {candidate:c}=fixture();
+  const previous={...c.plan.manifest,artifacts:{...c.plan.manifest.artifacts,d1:digest(11)}};
+  c.active={...c.successor,generation:digest(previous)};
+  c.from=2100;
+  c.until=2500;
+  c.recoveryPredecessor=digest(42);
+  const manifest={...previous,expiresAt:3000};
+  const generation=digest(manifest);
+  c.plan={manifest,generation,manifestSha256:generation,expectedActive:c.active.generation};
+  c.successor={...c.active,generation,expiresAt:3000};
+  c.servingRollback={previousBridge:previous,tableGeneration:c.active.generation,...refreshedBridgeRollback(previous,c)};
+  const read=()=>servingCutoverBinding(c,{requireStagedRollback:false});
+  assert.deepEqual(read(),{generation:c.active.generation,stage:previous.fullCatalogueStage,plan:previous.servingPlanSha256});
+  assert.throws(()=>servingCutoverBinding(c));
+  delete c.servingRollback.tableGeneration;
+  assert.throws(read);
+  c.servingRollback.tableGeneration=c.active.generation;
+  c.plan.manifest.artifacts={...previous.artifacts,d1:digest(12)};
+  c.plan.generation=c.plan.manifestSha256=c.successor.generation=digest(c.plan.manifest);
+  assert.throws(read);
+});

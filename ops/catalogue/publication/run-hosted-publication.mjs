@@ -39,7 +39,7 @@ import { applyMetadataReceipt, metadataEntries, metadataRolloverWindow, revalida
 import { hourlyPlayersCron, isFreshSlot, isRoutinePublicationSlot, matchesSlot, parseUtcMinute } from '../../maintenance-cron/slots.mjs';
 import { fullCatalogueStageSchema, installFullCatalogueStage, planFullCatalogueStage,
   readFullCatalogueStage } from "./stage-full-catalogue.mjs";
-import { archiveServingSuspension, matchesServingSuspension, readServingCutoverState, reserveServingCutover,
+import { servingInitialState, archiveServingSuspension, matchesServingSuspension, readServingCutoverState, reserveServingCutover,
   servingCutoverBinding, suspendServingCertificate, switchServingCutover, verifyServingCutoverReceipt } from "./serving-catalogue-cutover.mjs";
 import { installServingCatalogueStage, maxServingBatchesPerSlot, prepareServingCatalogue, validateServingChartDay,
   readServingCatalogueCompletion, runServingCatalogueStaging, sealServingCatalogueCompletion,
@@ -1029,7 +1029,7 @@ async function run(env, allowPreparation = true, readBudget, admissionSample) {
     const evidence = {
       async reserveServing(value) {
         const binding = await verifyServingCutoverReceipt(catalogue, control, value);
-        assert.equal(await readServingCutoverState(catalogue, binding), 'staged', 'Serving cutover must begin with the incumbent tables');
+        assert.equal(await readServingCutoverState(catalogue, binding), servingInitialState(value), 'Serving cutover must begin with the incumbent tables');
         assert.equal(env.CATALOGUE_HOSTED_BROWSE_ENABLED, 'true', 'The serving cutover needs protected Browse publication');
         const checkpointKey = Buffer.from(env.CATALOGUE_PUBLISHER_SIGNING_KEY ?? '', 'base64');
         try {
@@ -1048,6 +1048,10 @@ async function run(env, allowPreparation = true, readBudget, admissionSample) {
       async activateServing(value, permit) {
         const binding = await verifyServingCutoverReceipt(catalogue, control, value);
         assert.ok(Date.now() < value.until, 'Signed serving cutover window expired');
+        if (value.servingRollback.tableGeneration) {
+          assert.equal(await readServingCutoverState(catalogue, binding), 'active');
+          return requireServingFence();
+        }
         const bounded = { ...permit, deadline: Math.min(permit.deadline, value.until) };
         return switchServingCutover(catalogue, binding, 'activate', bounded, { async admit() {
           await requireServingFence();
@@ -1071,6 +1075,11 @@ async function run(env, allowPreparation = true, readBudget, admissionSample) {
       },
       async rollbackServing(value, initialPermit) {
         const binding = servingCutoverBinding(value);
+        if (value.servingRollback.tableGeneration) {
+          await verifyServingCutoverReceipt(catalogue, control, value);
+          assert.equal(await readServingCutoverState(catalogue, binding), 'active');
+          return requireServingFence({ rollback: true });
+        }
         if (await readServingCutoverState(catalogue, binding) === 'rolled-back') return;
         const permit = initialPermit ?? await reserveServingCutover(binding, hold, { recovery: true });
         assert.ok(permit, 'Serving rollback needs fresh D1 write admission');
@@ -1085,7 +1094,7 @@ async function run(env, allowPreparation = true, readBudget, admissionSample) {
       },
       async verifyServingRestored(value, reversed = false) {
         const binding = servingCutoverBinding(value);
-        assert.equal(await readServingCutoverState(catalogue, binding), reversed ? 'rolled-back' : 'staged',
+        assert.equal(await readServingCutoverState(catalogue, binding), reversed && !value.servingRollback.tableGeneration ? 'rolled-back' : servingInitialState(value),
           'The incumbent serving tables were not restored');
       },
       async read() {
@@ -1168,7 +1177,7 @@ async function run(env, allowPreparation = true, readBudget, admissionSample) {
         if (serving) {
           const binding = await verifyServingCutoverReceipt(catalogue, control, candidate);
           const state = await readServingCutoverState(catalogue, binding);
-          assert.ok(!beforeClaim || state === 'staged', 'The serving stage has already moved');
+          assert.ok(!beforeClaim || state === servingInitialState(candidate), 'The serving stage has already moved');
           return;
         }
         const row = await catalogue.prepare("SELECT receipt FROM dirty_publication_receipt WHERE slot=?").bind(1).first();
