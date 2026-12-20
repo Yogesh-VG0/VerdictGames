@@ -13,7 +13,8 @@ function sample(overrides = {}, expectedBuild) {
     send: async (input, options) => {
       const { pathname } = new URL(input);
       assert.equal(options.redirect, 'manual');
-      return new Response(null, { headers: {
+      return new Response(pathname === '/' ? ['one','two','three'].map(slug => '<a href="/game/'+slug+'">Game</a>').join('') : null, { headers: {
+        'content-type': 'text/html',
         'x-verdict-pages-until': valid,
         'x-verdict-catalogue-until': valid,
         'x-verdict-generation': generation,

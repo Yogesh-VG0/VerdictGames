@@ -25,8 +25,21 @@ export async function inspectPublicPages({ send = fetch, clock = Date.now, expec
       const catalogue = deadline(response.headers.get('x-verdict-catalogue-until'));
       const generation = response.headers.get('x-verdict-generation');
       const build = response.headers.get('x-verdict-application-build');
-      await response.body?.cancel();
-      return { path, status: response.status, pages, catalogue, generation, build };
+      let games = 0;
+      if (path === '/' && response.status === 200 && response.headers.get('content-type')?.startsWith('text/html')) {
+        const reader = response.body?.getReader();
+        const decoder = new TextDecoder();
+        let html = '';
+        try {
+          while (reader && html.length < 1500000) {
+            const { done, value } = await reader.read();
+            if (done) break;
+            html += decoder.decode(value, { stream: true });
+          }
+          games = new Set(Array.from(html.replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, '').matchAll(/<a\b[^>]*?\shref="\/game\/([a-z0-9-]+)"/gi), match => match[1])).size;
+        } finally { await reader?.cancel(); }
+      } else await response.body?.cancel();
+      return { path, status: response.status, pages, catalogue, generation, build, games };
     } catch {
       return { path, status: 'unreachable', pages: null, catalogue: null, generation: null };
     }
@@ -55,6 +68,7 @@ export async function inspectPublicPages({ send = fetch, clock = Date.now, expec
   const observedAt = clock();
   const iso = value => value === null ? 'unavailable' : new Date(value).toISOString();
   const failures = results.filter(result => result.status !== 200).map(result => result.path);
+  if (home.status === 200 && !(home.games >= 3)) failures.push('homepage lacks populated game links');
   if (expiry === null || expiry - observedAt < minimumCoverageMs) failures.push('homepage coverage under 90 minutes');
   if (signedExpiry === null || signedExpiry - observedAt < minimumCertificateCoverageMs)
     failures.push('signed catalogue coverage under 150 minutes or unavailable');
@@ -75,12 +89,15 @@ export async function inspectPublicPages({ send = fetch, clock = Date.now, expec
     '| --- | --- |',
     ...results.map(({ path, status }) => `| ${path} | ${status} |`),
   ].join('\n');
-  return { summary, failures };
+  const receipt = !failures.length && buildDigest.test(build ?? '') ?
+    { at: observedAt, generation: signed[0].generation, pages: expiry, catalogue: signedExpiry, build, games: home.games } : null;
+  return { summary, failures, receipt };
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  const { summary, failures } = await inspectPublicPages({ expectedBuild: process.env.EXPECTED_APPLICATION_BUILD });
+  const { summary, failures, receipt } = await inspectPublicPages({ expectedBuild: process.env.EXPECTED_APPLICATION_BUILD });
   console.log(summary);
+  if (receipt) console.log('Verified public observation ' + JSON.stringify(receipt));
   if (process.env.GITHUB_STEP_SUMMARY) appendFileSync(process.env.GITHUB_STEP_SUMMARY, summary + '\n');
   if (failures.length > 0) {
     console.error(`::error title=Verdict Games availability requires attention::${failures.join(', ')}`);

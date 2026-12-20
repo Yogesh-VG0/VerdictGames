@@ -177,7 +177,11 @@ export async function publishVerifiedPair({env,mode,verified,receipt,privatePlan
     one(await current(gateway))===approval.next&&await cloud.readDeployment()===candidate.successor.workerVersion);
   const accepted=await claim();
   check(accepted.candidate_sha256===approval.candidate&&JSON.parse(accepted.receipt).pairedRoutes);
-  record({phase:'accepted',candidate:approval.candidate,routePin});
+  record({phase:'accepted',candidate:approval.candidate,routePin,
+    operation:env.PAIR_PUBLIC_REQUEST?'operator':'scheduled',head:env.GITHUB_SHA,run:env.GITHUB_RUN_ID,
+    at:Date.now(),predecessor:candidate.active.generation,previousPages:candidate.predecessorPages,
+    generation:candidate.successor.generation,recovery:candidate.servingRollback.release.generation,
+    build:receipt.applicationBuild,pages:receipt.rendered.expires,catalogue:candidate.successor.expiresAt});
   return {outcome:'verified-pair-published',generation:candidate.successor.generation,recovery:candidate.servingRollback.release.generation,
     routePin,pages:receipt.rendered.expires};
 }
