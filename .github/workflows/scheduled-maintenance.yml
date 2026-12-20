@@ -482,6 +482,18 @@ jobs:
           SCHEDULER_DB_CONNECT_TIMEOUT_SECONDS: "5"
         run: node scripts/refresh-sitemap.mjs
 
+  prepare-refreshed-pair:
+    needs: [resolve, run]
+    if: >-
+      github.event_name == 'workflow_dispatch' && github.event.inputs.mode == 'external_cron' &&
+      github.actor_id == vars.CATALOGUE_EXTERNAL_CRON_ACTOR_ID && github.run_attempt == '1' &&
+      vars.CATALOGUE_SCOPED_PUBLICATION_HOLD == 'true' && vars.CATALOGUE_PUBLISHER_ENABLED == 'false' &&
+      needs.resolve.outputs.job == 'refresh-upcoming-snapshot' && needs.resolve.outputs.slot != '' &&
+      needs.run.outputs.claimed_slot == 'true' && needs.run.outputs.persisted_job_step == 'success'
+    uses: ./.github/workflows/prepare-protected-pair.yml
+    with:
+      feed_slot: ${{ needs.resolve.outputs.slot }}
+
   catalogue-player-collection:
     needs: [resolve, run]
     if: >-

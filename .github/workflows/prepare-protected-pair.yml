@@ -2,6 +2,11 @@ name: Prepare protected paired renewal
 on:
   schedule:
     - cron: '37 2,5,8,11,14,17,20,23 * * *'
+  workflow_call:
+    inputs:
+      feed_slot:
+        type: string
+        required: true
   workflow_dispatch:
     inputs:
       complete:
@@ -18,7 +23,7 @@ concurrency:
 
 jobs:
   prepare:
-    if: github.repository == 'Yogesh-VG0/VerdictGames' && github.ref == 'refs/heads/main' && github.run_attempt == '1' && (github.event_name == 'schedule' || github.actor_id == '175027490')
+    if: github.repository == 'Yogesh-VG0/VerdictGames' && github.ref == 'refs/heads/main' && github.run_attempt == '1' && (github.event_name == 'schedule' || github.actor_id == '175027490' || (inputs.feed_slot != '' && github.actor_id == vars.CATALOGUE_EXTERNAL_CRON_ACTOR_ID))
     runs-on: ubuntu-latest
     timeout-minutes: 85
     environment: catalogue-publication
@@ -41,6 +46,8 @@ jobs:
       - name: Prepare both lanes from hosted evidence
         id: prepare
         env:
+          PAIR_FEED_SLOT: ${{ inputs.feed_slot }}
+          CATALOGUE_EXTERNAL_CRON_ACTOR_ID: ${{ vars.CATALOGUE_EXTERNAL_CRON_ACTOR_ID }}
           PREPARE_COMPLETE: ${{ inputs.complete }}
           CATALOGUE_SCOPED_PUBLICATION_HOLD: ${{ vars.CATALOGUE_SCOPED_PUBLICATION_HOLD }}
           CATALOGUE_PUBLISHER_ENABLED: ${{ vars.CATALOGUE_PUBLISHER_ENABLED }}

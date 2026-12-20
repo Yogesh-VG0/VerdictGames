@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
-import {appendFileSync,writeFileSync} from 'node:fs';
+import {readFileSync,appendFileSync,writeFileSync} from 'node:fs';
 import {join} from 'node:path';
 import {openAdministrativeReadBudget} from './administrative-read-budget.mjs';
 import {createPublicationD1,openPublicationSource,readPublicationQuota,verifyPublicationSource} from './hosted-publication-adapters.mjs';
@@ -21,6 +21,7 @@ import {readApplicationModules} from './read-application-modules.mjs';
 import {detachedRender,readPageInputs} from './hosted-page-inputs.mjs';
 import {buildPageLanes,coverageWindows} from './build-page-lanes.mjs';
 import {verifyPrivateRelease} from './verify-private-release.mjs';
+import {preparationMode} from './preparation-mode.mjs';
 import {privateParts} from './private-parts.mjs';
 import {pairedRuntimeReceipts} from './paired-runtime-receipts.mjs';
 import {prepareQueryLanes,compileQueryLane} from './prepare-query-lanes.mjs';
@@ -34,9 +35,8 @@ const hour=3600000;
 let phase='configuration';
 
 async function prepare(env){
-  check(env.GITHUB_REPOSITORY==='Yogesh-VG0/VerdictGames'&&env.GITHUB_REF==='refs/heads/main'&&
-    (env.GITHUB_EVENT_NAME==='schedule'||env.GITHUB_EVENT_NAME==='workflow_dispatch'&&env.GITHUB_ACTOR_ID==='175027490')&&
-    env.CATALOGUE_SCOPED_PUBLICATION_HOLD==='true'&&env.CATALOGUE_PUBLISHER_ENABLED==='false'&&
+  const mode=preparationMode(env,JSON.parse(readFileSync(env.GITHUB_EVENT_PATH,'utf8')));
+  check(env.CATALOGUE_SCOPED_PUBLICATION_HOLD==='true'&&env.CATALOGUE_PUBLISHER_ENABLED==='false'&&
     hash(env.CATALOGUE_PAIR_INVENTORY)==='f1abb41f0cd8f09eee91ec3710c289d5bcb0d9997eee2a8a9186bcf0bf9fe63a');
   const config=JSON.parse(env.CATALOGUE_PUBLISHER_CONFIG),held=JSON.parse(env.CATALOGUE_PRIVATE_ROUTE);
   const staged=JSON.parse(env.CATALOGUE_STAGED_ROUTES),routePin=env.CATALOGUE_WITHDRAWAL_ROUTING_SHA256;
@@ -60,7 +60,7 @@ async function prepare(env){
   const [a,b]=await Promise.all(['successor','recovery'].map(shell));
   const pages=Number(a.SHELL_LAST_EXPIRES);
   check(a.APP_BUILD===b.APP_BUILD&&a.SHELL_LAST_EXPIRES===b.SHELL_LAST_EXPIRES&&pages>Date.now()+hour+300000);
-  if(env.GITHUB_EVENT_NAME==='schedule'&&pages>Date.now()+6*hour)return {outcome:'not-due',pages};
+  if(mode.leadHours&&pages>Date.now()+mode.leadHours*hour)return {outcome:'not-due',pages};
   phase='read lease';
   const accounting=createPublicationD1({accountId,databaseId:visibilityDatabaseId,readToken,
     writeToken:env.CATALOGUE_PUBLISHER_D1_WRITE_TOKEN.trim()});
@@ -142,7 +142,8 @@ async function prepare(env){
     phase='page source receipts';
     const feeds=await readPageInputs({project:config.sourceProjectRef,publishableKey:env.CATALOGUE_FEED_PUBLISHABLE_KEY,stage:value=>{phase=value},catalogue,esbuildModule:env.ESBUILD_MODULE});
     phase='isolated page rendering';
-    const full=env.GITHUB_EVENT_NAME==='schedule'||env.PREPARE_COMPLETE==='true';
+    const {full}=mode;
+    if(mode.slot)check(Date.parse(feeds.saved.fetched_at)>=mode.slot);
     const current=Date.now();
     const first=Math.ceil((current+60000)/180000)*180000;
     const windows=full?coverageWindows({now:current,pages,expiresAt,upcoming:feeds.saved.fetched_at,
