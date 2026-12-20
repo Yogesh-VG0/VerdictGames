@@ -28,14 +28,14 @@ export async function collectRotationEvidence(rows,read){
   return evidence;
 }
 
-// Reserve at least four full supplemental reads for the oldest rotating
-// rows. Priority entries otherwise monopolize the two extra RAWG calls.
+// Reserve the oldest rotating rows before priority games. Use up to seven
+// supplemental pairs only when fully covered by the existing slot budget.
 // Unmapped rows already require full lookups. Leave two attempts for retries.
 export function supplementalCohort(priority, rotating, budget, evidence) {
   const selected = new Set();
   const rows = [...priority, ...rotating];
   const missing = rows.filter(g => g.unmapped).length;
-  const slots = Math.max(0, Math.min(5, Math.floor((budget.rawg - rows.length - 3 * missing - 2) / 2)));
+  const slots = Math.max(0, Math.min(7, Math.floor((budget.rawg - rows.length - 3 * missing - 2) / 2)));
   const age = g => {
     const t = new Date(g.last_enriched_at ?? NaN).getTime();
     return Number.isFinite(t) && t <= Date.now() ? t : 0;
@@ -52,7 +52,9 @@ export function supplementalCohort(priority, rotating, budget, evidence) {
     const rest = candidates.slice(oldest);
     const ordered = [...candidates.slice(0,oldest), ...rest.filter(needsGallery),
       ...rest.filter(row => !needsGallery(row))];
-    for (const game of ordered.slice(0,group === rotating ? 4 : 1)) {
+    const limit = group === rotating
+      ? Math.max(4, slots - Number(priority.some(g => !g.unmapped))) : 1;
+    for (const game of ordered.slice(0,limit)) {
       if (selected.size < slots) selected.add(game.id);
     }
   }
@@ -102,4 +104,15 @@ export async function finishRefresh(sql, id, lease, succeeded, days, compact, ch
       if(!recorded)throw Error('Missing compact refresh checkpoint');
     }
   });
+}
+
+// Reject partial provider failures even in the smaller non-rotation job.
+// A zero-review observation is distinct from a missing summary. A zero
+// cannot replace a previously populated Steam pool during metadata refresh.
+export function completeRefreshEvidence({rawg, mappedId, igdb, appId, reviews, previousTotal}) {
+  if (!rawg?.name?.trim() || !rawg.slug || (mappedId > 0 && igdb?.id !== mappedId)) return false;
+  if (!appId) return true;
+  const {total_positive:positive, total_negative:negative, total_reviews:total} = reviews ?? {};
+  return [positive,negative,total].every(n => Number.isSafeInteger(n) && n >= 0 && n <= 2147483647) &&
+    positive + negative === total && (total > 0 || !(previousTotal > 0));
 }
