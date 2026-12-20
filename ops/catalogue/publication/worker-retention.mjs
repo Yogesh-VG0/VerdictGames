@@ -28,7 +28,17 @@ export async function workerInventory({read,gateway,accountId}){
       ids.includes(gateway)&&new Set(ids).size===ids.length);
     const current=deployments.result.deployments[0].versions;
     const retained=versions.result.items.map(x=>x.id);
-    check(retained.length===versions.result_info.total_count&&new Set(retained).size===retained.length&&
+    const total=versions.result_info.total_count;
+    // Continued reuse adds versions without adding names. Follow complete
+    // pages even once the retained history exceeds the first 100 results.
+    check(Number.isSafeInteger(total)&&total>0&&total<=400);
+    for(let page=2;retained.length<total;page++){
+      check(retained.length===(page-1)*100);
+      const more=await get('/'+gateway+'/versions?page='+page+'&per_page=100');
+      check(more.result_info.total_count===total&&more.result_info.page===page&&more.result.items.length>0);
+      retained.push(...more.result.items.map(x=>x.id));
+    }
+    check(retained.length===total&&new Set(retained).size===retained.length&&
       retained.every(id=>uuid.test(id))&&current.length===1&&current[0].percentage===100&&
       retained.includes(current[0].version_id));
     return {ids,retained,live:current[0].version_id};
