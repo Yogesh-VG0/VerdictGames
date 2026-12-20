@@ -217,6 +217,7 @@ jobs:
           CATALOGUE_PUBLISHER_CONFIG: ${{ secrets.CATALOGUE_PUBLISHER_CONFIG }}
           CATALOGUE_PUBLICATION_PROJECTION_ORIGIN: ${{ vars.CATALOGUE_PUBLICATION_PROJECTION_ORIGIN }}
           CATALOGUE_PUBLICATION_PROJECTION_PROOF: ${{ inputs.player_slot == '' && (github.event.inputs.mode == 'apply' || github.event.inputs.mode == 'external_cron') && secrets.CATALOGUE_PUBLICATION_PROJECTION_PROOF || '' }}
+          CATALOGUE_PAIR_STORAGE_KEY: ${{ github.workflow == 'Catalogue publication' && inputs.mode == 'apply' && vars.CATALOGUE_GATEWAY_ONCE != '' && secrets.CATALOGUE_PAIR_STORAGE_KEY || '' }}
           CATALOGUE_PUBLISHER_SIGNING_KEY: ${{ secrets.CATALOGUE_PUBLISHER_SIGNING_KEY }}
           CATALOGUE_PUBLISHER_CF_READ_TOKEN: ${{ secrets.CATALOGUE_PUBLISHER_CF_READ_TOKEN }}
           CATALOGUE_PUBLISHER_D1_ACCOUNTING_TOKEN: ${{ secrets.CATALOGUE_PUBLISHER_D1_WRITE_TOKEN }}

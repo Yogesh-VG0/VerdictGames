@@ -1,3 +1,4 @@
+import {readAcceptedRoutes} from './accepted-pair-routes.mjs';
 import {restageHostedPair} from './restage-hosted-pair.mjs';
 import {reviewPairReuse,readIsolationApi} from './review-pair-reuse.mjs';
 import {applicationServices} from './application-services.mjs';
@@ -41,29 +42,12 @@ async function prepare(env){
   const mode=preparationMode(env,JSON.parse(readFileSync(env.GITHUB_EVENT_PATH,'utf8')));
   check(env.CATALOGUE_SCOPED_PUBLICATION_HOLD==='true'&&env.CATALOGUE_PUBLISHER_ENABLED==='false'&&
     hash(env.CATALOGUE_PAIR_INVENTORY)==='f1abb41f0cd8f09eee91ec3710c289d5bcb0d9997eee2a8a9186bcf0bf9fe63a');
-  const config=JSON.parse(env.CATALOGUE_PUBLISHER_CONFIG),held=JSON.parse(env.CATALOGUE_PRIVATE_ROUTE);
-  const staged=JSON.parse(env.CATALOGUE_STAGED_ROUTES),routePin=env.CATALOGUE_WITHDRAWAL_ROUTING_SHA256;
+  const config=JSON.parse(env.CATALOGUE_PUBLISHER_CONFIG);
   const {accountId,workerName,visibilityDatabaseId,catalogueDatabaseId}=config;
   const readToken=env.CATALOGUE_PUBLISHER_CF_READ_TOKEN.trim();
   check(workerName==='verdictgames-offline-scoped-preview'&&catalogueDatabaseId!==visibilityDatabaseId);
   const cloudFor=(workerName,readBudget)=>createScopedRenewalCloudflare({accountId,workerName,visibilityDatabaseId,
     workerReadToken:readToken,ledgerReadToken:readToken,readBudget});
-  phase='paired clocks';
-  async function shell(lane){
-    const {name,version,etag}=staged[lane].workers.SHELL;
-    const client=cloudFor(name);
-    check(/^verdictgames-r[0-9a-f]{12}-shell$/.test(name)&&await client.readDeployment()===version);
-    const {resources}=await client.readVersion(version);
-    check(resources.script.etag===etag);
-    const vars=Object.fromEntries(resources.bindings.filter(b=>b.type==='plain_text').map(b=>[b.name,b.text]));
-    check(vars.RELEASE_PIN===staged[lane].pin&&vars.PUBLIC_CATALOGUE_GENERATION===staged[lane].signedOrigin&&
-      /^\d{13}$/.test(vars.SHELL_LAST_EXPIRES)&&Number(vars.SHELL_FIRST_ISSUED)<=Date.now());
-    return vars;
-  }
-  const [a,b]=await Promise.all(['successor','recovery'].map(shell));
-  const pages=Number(a.SHELL_LAST_EXPIRES);
-  check(a.APP_BUILD===b.APP_BUILD&&a.SHELL_LAST_EXPIRES===b.SHELL_LAST_EXPIRES&&pages>Date.now()+hour+300000);
-  if(mode.leadHours&&pages>Date.now()+mode.leadHours*hour)return {outcome:'not-due',pages};
   phase='read lease';
   const accounting=createPublicationD1({accountId,databaseId:visibilityDatabaseId,readToken,
     writeToken:env.CATALOGUE_PUBLISHER_D1_WRITE_TOKEN.trim()});
@@ -86,6 +70,26 @@ async function prepare(env){
     const opened=openHostedPublication(initial,key),prior=opened.candidate;
     check(prior.source.projectRef===config.sourceProjectRef&&prior.servingRollback?.tableGeneration&&
       digest(JSON.parse(initial.denied).sort())===digest([...prior.denied].sort()));
+    const {held,staged,routePin}=Object.hasOwn(JSON.parse(initial.receipt),'pairedRoutes')?
+      readAcceptedRoutes({opened,claim:initial,key:env.CATALOGUE_PAIR_STORAGE_KEY,base:config}):
+      {held:JSON.parse(env.CATALOGUE_PRIVATE_ROUTE),staged:JSON.parse(env.CATALOGUE_STAGED_ROUTES),
+        routePin:env.CATALOGUE_WITHDRAWAL_ROUTING_SHA256};
+    phase='paired clocks';
+    async function shell(lane){
+      const {name,version,etag}=staged[lane].workers.SHELL;
+      const client=cloudFor(name);
+      check(/^verdictgames-r[0-9a-f]{12}-shell$/.test(name)&&await client.readDeployment()===version);
+      const {resources}=await client.readVersion(version);
+      check(resources.script.etag===etag);
+      const vars=Object.fromEntries(resources.bindings.filter(b=>b.type==='plain_text').map(b=>[b.name,b.text]));
+      check(vars.RELEASE_PIN===staged[lane].pin&&vars.PUBLIC_CATALOGUE_GENERATION===staged[lane].signedOrigin&&
+        /^\d{13}$/.test(vars.SHELL_LAST_EXPIRES)&&Number(vars.SHELL_FIRST_ISSUED)<=Date.now());
+      return vars;
+    }
+    const [a,b]=await Promise.all(['successor','recovery'].map(shell));
+    const pages=Number(a.SHELL_LAST_EXPIRES);
+    check(a.APP_BUILD===b.APP_BUILD&&a.SHELL_LAST_EXPIRES===b.SHELL_LAST_EXPIRES&&pages>Date.now()+hour+300000);
+    if(mode.leadHours&&pages>Date.now()+mode.leadHours*hour)return {outcome:'not-due',pages};
     phase='live route and admission';
     const version=await cloudFor('verdictgames-shared-catalogue-admission').readDeployment();
     const expiredPair={live:true,pages,admission:prior.successor.expiresAt,version};

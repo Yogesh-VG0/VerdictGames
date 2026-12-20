@@ -1,3 +1,5 @@
+import {sealAcceptedRoutes} from './accepted-pair-routes.mjs';
+import {cloudflareRouteIdentity as routeIdentityForSeal} from './cloudflare-routing.mjs';
 import {recoveryDispatch,runForwardDispatch} from './forward-dispatch.mjs';
 import { heldDispatch, checkHeldBody } from './held-dispatch.mjs';
 import { buildGatewayApproval, switchWithdrawalGateway } from './cloudflare-gateway-switch.mjs';
@@ -1406,7 +1408,17 @@ async function run(env, allowPreparation = true, readBudget, admissionSample) {
       "The accepted catalogue or withdrawal fence changed before preparation");
       return routingVersion;
     }
-    const transition = { candidate, id, envelope: queued, control, catalogue, ledger, hold, cloud, evidence,
+    // Validate and seal before any traffic switch. Only the atomic
+    // acknowledgement writes this encrypted continuation to the journal.
+    let pairedRoutes;
+    if(restored && candidate.predecessorPages && handoff && mode==='apply' && env.CATALOGUE_PAIR_STORAGE_KEY){
+      const held=unpackConfig(env.CATALOGUE_PRIVATE_ROUTE);
+      const staged=unpackConfig(env.CATALOGUE_STAGED_ROUTES);
+      pairedRoutes=sealAcceptedRoutes({opened:{candidate,id},held,staged,routePin:env.CATALOGUE_WITHDRAWAL_ROUTING_SHA256,
+        key:env.CATALOGUE_PAIR_STORAGE_KEY,receipt:{outcome:'accepted',generation:successor.generation,
+          workerVersion:successor.workerVersion,routingVersion:routeIdentityForSeal({...held,cloudflareRouting:staged.successor})}});
+    }
+    const transition = { candidate, id, pairedRoutes, envelope: queued, control, catalogue, ledger, hold, cloud, evidence,
       stage: name => { phase = name; } };
     async function executeTransition(options = {}) {
       checkHeldBody(env, queued.body);

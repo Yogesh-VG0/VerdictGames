@@ -43,8 +43,8 @@ export async function stageRetainedCatalogue({verified,control,key,config,cloud,
       trustedLatest:latest,servingRollback:true,deadline,send});
     check(result.uploaded===0&&result.transferredBytes===0);
     latest=result.successor;
-    const module=await readUploadedModule(config,latest.workerVersion,readToken,send);
-    check(sha(module)===bundleSha256);
+    const uploadedBytes=await readUploadedModule(config,latest.workerVersion,readToken,send);
+    check(sha(uploadedBytes)===bundleSha256);
     await record({role,phase:'verified',version:latest.workerVersion,bundleSha256});
     receipts[role]=latest;
   }
