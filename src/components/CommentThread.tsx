@@ -52,7 +52,7 @@ function CommentNode({
     <div className={cn("space-y-2", depth > 0 && "ml-6 pl-3 border-l border-white/[0.06]")}>
       <div className="space-y-1">
         <div className="flex items-center gap-2 text-xs">
-          <Link
+          <Link prefetch={false}
             href={`/profile/${comment.username}`}
             className="font-medium text-foreground hover:text-accent transition-colors"
           >

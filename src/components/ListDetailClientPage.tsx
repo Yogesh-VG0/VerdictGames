@@ -63,7 +63,7 @@ export default function ListDetailClientPage({ slug, initialList, privateOwner }
     <div className="max-w-[1400px] mx-auto px-4 py-6 space-y-6 overflow-x-hidden">
       {/* Header */}
       <div className="space-y-3">
-        <Link
+        <Link prefetch={false}
           href="/lists"
           className="text-xs text-accent hover:text-accent-hover transition-colors"
         >
@@ -85,7 +85,7 @@ export default function ListDetailClientPage({ slug, initialList, privateOwner }
                 {list.isSystemManaged ? (
                   <span className="font-medium">{curator}</span>
                 ) : (
-                  <Link
+                  <Link prefetch={false}
                     href={`/profile/${encodeURIComponent(curator)}`}
                     className="text-accent hover:text-accent-hover font-medium focus-visible:underline"
                   >

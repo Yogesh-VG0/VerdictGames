@@ -13,14 +13,14 @@ export default function NotFound() {
         The page you&apos;re looking for isn&apos;t here, or it may have moved somewhere else on verdict.games.
       </p>
       <div className="mt-8 flex flex-wrap items-center justify-center gap-3">
-        <Link
+        <Link prefetch={false}
           href="/"
           className="inline-flex items-center gap-2 rounded-xl bg-accent px-4 py-2.5 text-sm font-medium text-accent-foreground transition-colors hover:bg-accent-hover"
         >
           <Home className="h-4 w-4" />
           Back to home
         </Link>
-        <Link
+        <Link prefetch={false}
           href="/search"
           className="inline-flex items-center gap-2 rounded-xl border border-border bg-surface px-4 py-2.5 text-sm font-medium text-foreground transition-colors hover:border-accent/30 hover:text-accent"
         >

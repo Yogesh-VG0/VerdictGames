@@ -194,7 +194,7 @@ export default function ReviewsPage() {
             <div className="grid grid-cols-1 gap-4">
               {editorialQuery.data.reviews.map((review) => (
                 <div key={review.id}>
-                  <Link
+                  <Link prefetch={false}
                     href={`/game/${review.games.slug}`}
                     className="block rounded-xl border border-accent/20 bg-gradient-to-br from-accent/5 to-transparent p-5 hover:border-accent/40 transition-all group"
                   >
@@ -377,7 +377,7 @@ export default function ReviewsPage() {
                   <div className="rounded-xl border border-border bg-surface-2 p-4">
                     <div className="flex items-center gap-4">
                       {steamReviewsQuery.data.coverImage && (
-                        <Link href={`/game/${steamGameSlug}`} className="relative w-16 h-20 rounded-lg overflow-hidden shrink-0 group">
+                        <Link prefetch={false} href={`/game/${steamGameSlug}`} className="relative w-16 h-20 rounded-lg overflow-hidden shrink-0 group">
                           <SafeImage
                             src={steamReviewsQuery.data.coverImage}
                             alt={steamReviewsQuery.data.gameTitle ?? "Game"}
@@ -388,7 +388,7 @@ export default function ReviewsPage() {
                         </Link>
                       )}
                       <div className="flex-1 min-w-0">
-                        <Link
+                        <Link prefetch={false}
                           href={`/game/${steamGameSlug}`}
                           className="text-sm font-semibold text-foreground hover:text-accent transition-colors truncate block"
                         >
@@ -399,7 +399,7 @@ export default function ReviewsPage() {
                           {steamReviewsQuery.data.total != null && ` · ${steamReviewsQuery.data.total.toLocaleString()} in the Steam snapshot`}
                         </p>
                         <div className="flex items-center gap-3 mt-2">
-                          <Link
+                          <Link prefetch={false}
                             href={`/game/${steamGameSlug}`}
                             className="text-[10px] text-accent hover:text-accent-hover font-medium"
                           >
@@ -572,13 +572,13 @@ export default function ReviewsPage() {
                 Our community reviews section is brand new. Your review could be the first one others read when deciding what to play next.
               </p>
               <div className="flex flex-col sm:flex-row justify-center gap-3 pt-2">
-                <Link
+                <Link prefetch={false}
                   href="/search?sort=trending"
                   className="inline-flex items-center justify-center gap-2 px-6 py-3 text-sm font-semibold text-accent-foreground bg-accent rounded-xl hover:bg-action-hover transition-colors"
                 >
                   Review a Trending Game
                 </Link>
-                <Link
+                <Link prefetch={false}
                   href="/search?sort=top-rated"
                   className="inline-flex items-center justify-center gap-2 px-6 py-3 text-sm font-medium text-accent border border-accent/30 rounded-xl hover:bg-accent/10 transition-colors"
                 >
@@ -599,7 +599,7 @@ export default function ReviewsPage() {
                 </p>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   {topGames.map((game) => (
-                    <Link
+                    <Link prefetch={false}
                       key={game.slug}
                       href={`/game/${game.slug}`}
                       className="group flex items-center gap-3 rounded-xl border border-border bg-surface p-3 hover:border-accent/30 hover:bg-surface-2 transition-all"

@@ -23,7 +23,7 @@ function GXPageNavMarkup({ isLinkActive }: { isLinkActive: (href: string) => boo
       {NAV_LINKS.map(({ href, label, icon: Icon }) => {
         const active = isLinkActive(href);
         return (
-          <Link
+          <Link prefetch={false}
             key={href}
             href={href}
             aria-current={active ? "page" : undefined}
