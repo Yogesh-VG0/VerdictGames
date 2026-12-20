@@ -40,3 +40,18 @@ test('sealed files deduplicate between lanes and bind content, generation, role 
   writeFileSync(join(dir,'paired-part-'+item.hash+'.bin'),bytes);
   assert.throws(()=>readPart(dir,key,generation,item));
 });
+
+test('UTC year rollover requires a populated matching next month from the same feed',()=>{
+  const now=Date.parse('2026-12-31T21:00:00Z'),h=3600000;
+  const calendar=new Date(now).toISOString();
+  const args={now,pages:now+2*h,expiresAt:now+24*h,upcoming:calendar,calendar};
+  const next=[{releaseDate:'2027-01-04'}];
+  for(const invalid of [[],[null],[...next,{releaseDate:'2026-12-31'}]]){
+    assert.throws(()=>coverageWindows({...args,next:invalid}));
+  }
+  const series=coverageWindows({...args,next});
+  const midnight=now+3*h;
+  const i=series.findIndex(w=>w.issued===midnight);
+  assert.ok(i>0&&series[i-1].expires>midnight&&series.at(-1).expires<now+12*h);
+  assert.throws(()=>coverageWindows({...args,next,expiresAt:midnight+150000}));
+});
