@@ -18,6 +18,7 @@ import {offlineRanking} from './offline-ranking.mjs';
 import {regenerateHostedPair} from './hosted-pair-regeneration.mjs';
 import {sealPair,openPair} from './paired-artifact.mjs';
 import {readApplicationModules} from './read-application-modules.mjs';
+import {detachedRender,readPageInputs} from './hosted-page-inputs.mjs';
 import {preparePairQueries} from './prepare-pair-queries.mjs';
 import {buildPairModules} from './build-pair-modules.mjs';
 
@@ -129,7 +130,14 @@ async function prepare(env){
     const last=Math.floor((expiresAt-300000)/180000)*180000;
     const probes=[];
     for(const issued of [start,last])probes.push((await compile(issued)).receipt);
-    const result={...draft,modules,probes};
+    phase='page source receipts';
+    const feeds=await readPageInputs({sql,catalogue,esbuildModule:env.ESBUILD_MODULE});
+    phase='isolated page rendering';
+    const issued=Math.ceil((Date.now()+60000)/180000)*180000;
+    const windows=[issued,issued+180000].map(issued=>({issued,expires:issued+300000}));
+    const rendered=detachedRender({modules:application,buildId:a.APP_BUILD,draft:projection,
+      release:draft.draft.release,candidate:draft.draft.candidate,ref:config.sourceProjectRef,windows,...feeds});
+    const result={...draft,modules,probes,rendered,gxPin:feeds.gxPin,upcomingPin:digest(feeds.saved)};
     phase='final source and route readback';
     await routes();
     assert.deepEqual(await fence(),binding);
@@ -142,6 +150,8 @@ async function prepare(env){
       resultPin,artifactSha256:hash(sealed),documents:result.draft.release.documents.length,
       panels:result.draft.release.gameApi.length,
       applicationBuild:a.APP_BUILD,applicationModules:application.length,
+      rendered:{pin:rendered.pin,application:rendered.applicationPages,catalogue:rendered.cataloguePages,
+        windows:rendered.windows,upcoming:feeds.saved.fetched_at,calendar:feeds.gxSnapshot.fetched_at},
       queryBoundaryPins:probes.map(p=>digest(p)),modulePins:Object.fromEntries(Object.entries(modules).map(([name,module])=>[name,module.contentSha256])),
       reads:budget.usage()};
   }finally{
