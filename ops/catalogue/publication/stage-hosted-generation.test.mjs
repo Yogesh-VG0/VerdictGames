@@ -178,3 +178,44 @@ test("only immutable buckets have a longer timeout and respect the outer deadlin
     assert.deepEqual(seen.splice(0), [20000,90000,20000].map(ms => Math.min(ms,limit)));
   }
 });
+
+test('settles only read replicas after a single immutable upload', async t => {
+  const { options, requests } = fixture(t);
+  const { readVersion, readLatestVersion } = options.cloud;
+  let missing = true, stale = true;
+  const waits = [];
+  options.settle = async ms => waits.push(ms);
+  options.cloud.readVersion = async id => {
+    if (id === successor && missing) {
+      missing = false;
+      throw Error('Cloudflare renewal request returned HTTP 404');
+    }
+    return readVersion(id);
+  };
+  options.cloud.readLatestVersion = async () => {
+    const actual = await readLatestVersion();
+    if (actual === successor && stale) { stale = false; return original; }
+    return actual;
+  };
+  assert.equal((await stageHostedGeneration(options)).successor.workerVersion, successor);
+  assert.deepEqual(waits, [750, 1500, 1000]);
+  assert.equal(requests.length, 3);
+});
+
+test('quota, drift, and persistent stale readback never repeat the upload', async t => {
+  for (const reason of ['quota', 'drift', 'stale']) {
+    const { options, requests } = fixture(t);
+    const { readLatestVersion } = options.cloud;
+    let waits = 0;
+    options.settle = async () => { waits++; };
+    options.cloud.readLatestVersion = async () => {
+      const actual = await readLatestVersion();
+      if (actual !== successor) return actual;
+      if (reason === 'quota') throw Error('Cloudflare renewal request returned HTTP 429');
+      return reason === 'drift' ? recovery : original;
+    };
+    await assert.rejects(stageHostedGeneration(options), /HTTP 429|moved/);
+    assert.equal(requests.length, 3);
+    assert.equal(waits, reason === 'stale' ? 4 : 1);
+  }
+});

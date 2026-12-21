@@ -144,7 +144,7 @@ export async function publishVerifiedPair({env,mode,verified,receipt,privatePlan
   const overlap=await stageOverlappingAdmission({verified,baseline:expiredPair.version,read,post,guard,record});
   progress('retained asset pair');
   const versions=await stageRetainedCatalogue({verified,control,key,config,cloud,writeToken,readToken,
-    deadline:until-300000,guard,record});
+    deadline:until-300000,guard,record,progress});
   candidate.successor=versions.successor;
   candidate.servingRollback.release=versions.recovery;
   const {held,routePin,approval}=assembleActivation({candidate,live,staged,applicationBuild:receipt.applicationBuild,deployment:dep.id});

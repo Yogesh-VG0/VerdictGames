@@ -139,7 +139,7 @@ jobs:
           export ESBUILD_MODULE="$GITHUB_WORKSPACE/node_modules/esbuild/lib/main.js"
           node --max-old-space-size=4600 ops/catalogue/publication/run-hosted-pair.mjs
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
-        if: steps.prepare.outputs.prepared == 'true'
+        if: always() && steps.prepare.outputs.prepared == 'true'
         with:
           name: protected-paired-draft
           path: ${{ runner.temp }}/paired-*.bin

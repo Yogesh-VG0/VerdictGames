@@ -22,7 +22,7 @@ export function pairedModule(verified,role){
 // Only byte-identical assets can be retained. If Cloudflare requests even one
 // document, stop before a version upload. No fallback to a local asset tree.
 export async function stageRetainedCatalogue({verified,control,key,config,cloud,writeToken,readToken,deadline,
-  guard,record,send=fetch}){
+  guard,record,send=fetch,progress=()=>{}}){
   const {candidate}=verified.result.draft;
   const {active,successor,servingRollback}=candidate;
   const {checkpoint,accepted}=await verifyStaticCheckpointIntake(control,active.assetSha256,key,
@@ -36,13 +36,16 @@ export async function stageRetainedCatalogue({verified,control,key,config,cloud,
     const bundle=pairedModule(verified,role);
     const bundleSha256=sha(bundle);
     check(release.generation===digest(role==='recovery'?servingRollback.manifest:candidate.plan.manifest));
+    progress(role+' upload guard');
     await guard(role);
     await record({role,phase:'intent',bundleSha256});
+    progress(role+' retention session and upload');
     const result=await stageHostedGeneration({config,cloud,writeToken,active,release,
       retainedPackage,hashes:checkpoint.hashes,bundle,bundleSha256,expectedLatest:latest.workerVersion,
-      trustedLatest:latest,servingRollback:true,deadline,send});
+      trustedLatest:latest,servingRollback:true,deadline,send,progress:label=>progress(role+' '+label)});
     check(result.uploaded===0&&result.transferredBytes===0);
     latest=result.successor;
+    progress(role+' module digest');
     const uploadedBytes=await readUploadedModule(config,latest.workerVersion,readToken,send);
     check(sha(uploadedBytes)===bundleSha256);
     await record({role,phase:'verified',version:latest.workerVersion,bundleSha256});
