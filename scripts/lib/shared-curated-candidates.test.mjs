@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { chooseRegularCuratedPlacements, readCuratedAppearanceCounts, updateCuratedShortlists } from './shared-curated-candidates.mjs';
+import { chooseRegularCuratedPlacements, readCuratedAppearanceCounts, refreshSharedCuratedCandidates, updateCuratedShortlists } from './shared-curated-candidates.mjs';
 
 const key = n => '00000000-0000-0000-0000-' + String(n).padStart(12, '0');
 const now = Date.parse('2026-12-08T10:00Z');
@@ -10,6 +10,29 @@ const candidate = (n, fields = {}) => ({
   id: key(n), slug: 'test-game-' + n, title: 'Game ' + n, description: 'A standalone story adventure.',
   cover_image: 'https://example.com/cover.jpg', genres: ['Adventure'], tags: ['Open World', 'Co-op'],
   release_date: '2025-01-01', release_status: 'released', score: 90, review_count: 420, confidence: 0.8, ...fields,
+});
+
+test('public reads stay bounded and a failed batch cannot advance the checkpoint', async () => {
+  for (const size of [384, 129, 0, -1]) {
+    let writes = 0, reads = 0, offset = 0;
+    const read = async (fn, anon) => {
+      if (!anon) return [{ payload: { cursor: key(10) } }];
+      reads++;
+      return fn((parts, columns, cursor, limit) => {
+        if (!parts.raw) return parts;
+        assert.equal(cursor, key(10 + offset));
+        assert.equal(limit, 96);
+        if (size < 0 && offset) throw new Error('timeout');
+        const count = size < 0 ? limit : Math.min(size - offset, limit);
+        return Array.from({ length: count }, () => candidate(10 + ++offset));
+      });
+    };
+    const result = refreshSharedCuratedCandidates(read, async () => { writes++; }, [openWorld]);
+    if (size < 0) await assert.rejects(result, /timeout/);
+    else assert.equal((await result).cursor, key(size === 384 ? 394 : 0));
+    assert.equal(writes, size < 0 ? 0 : 1);
+    assert.equal(reads, 1);
+  }
 });
 
 test('one public UUID pass updates every list and revisits changed eligibility', () => {

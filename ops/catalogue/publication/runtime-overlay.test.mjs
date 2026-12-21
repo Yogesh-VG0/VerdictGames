@@ -87,3 +87,39 @@ test('only exact anonymous client bytes receive a browser lease bounded by the s
   for(const body of ['export default 2;','short','longer than expected!'])
     assert.equal((await get('',{},{},body)).status,503);
 });
+
+test('leases authenticated Next chunks without granting encoded aliases or unversioned pages',async()=>{
+  const {overlayGateway}=await import('../edge/overlay-gateway.mjs');
+  const sha=b=>createHash('sha256').update(b).digest('hex');
+  const bytes=Buffer.from('export default 2;'),pin=sha('release');
+  const prefix='/_next/static/chunks/';
+  const nested=prefix+'app/game/[slug]/page-0123456789abcdef.js';
+  const lazy=prefix+'901.3b4d78a2b02582a5.js';
+  const plain=prefix+'app/layout.js';
+  const files=new Map([nested,lazy,plain].map(path=>[path,bytes]));
+  const input={build:sha('app'),generation:sha('generation'),staticPin:sha('static'),
+    inventory:[...files.keys()].map(path=>[path,bytes.length,sha(bytes)]),expires:Date.now()+60000};
+  const overlay=await prepareRuntimeOverlay(input,files);
+  const gateway=overlayGateway(pin,overlay);
+  let calls=0;
+  const get=(path,headers={},body=bytes)=>gateway.fetch(new Request('https://www.verdict.games/catalogue-runtime'+path,
+    {headers:{'cf-connecting-ip':'192.0.2.1',...headers}}),{
+    RELEASE_PIN:pin,PUBLIC_CATALOGUE_GENERATION:input.generation,APP_RUNTIME_PIN:overlay.pin,
+    APP_RUNTIME_BYTES:{fetch:req=>new Response(overlay.assets.get(new URL(req.url).pathname.slice(1)))},
+    ORIGIN:{fetch:()=>{
+      calls++;
+      return new Response(body,{headers:{'x-verdict-binding-pin':'ORIGIN:'+pin,
+        'content-type':'text/javascript','cache-control':'private, no-store'}});
+    }},
+  });
+  for(const path of [nested,nested.replace('[slug]','%5Bslug%5D'),lazy]){
+    const result=await get(path);
+    assert.match(result.headers.get('cache-control'),/^private, max-age=/);
+    assert.equal(result.headers.get('cdn-cache-control'),'no-store');
+    assert.equal(await result.text(),bytes.toString());
+  }
+  for(const args of [[plain],[nested.replace('game','g%61me')],[lazy+'?x=1'],[nested,{cookie:'a=b'}]])
+    assert.match((await get(...args)).headers.get('cache-control'),/no-store/);
+  assert.equal((await get(nested,{},'export default 3;')).status,503);
+  assert.equal(calls,8);
+});

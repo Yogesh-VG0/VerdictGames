@@ -38,8 +38,23 @@ export async function refreshSharedCuratedCandidates(read, write, slugs) {
   const [stored] = await read(tx => tx`SELECT payload FROM public.gx_cache WHERE feed_key=${feedKey} LIMIT 1`);
   const checkpoint = stored?.payload;
   assert.ok(!checkpoint || uuid.test(checkpoint.cursor), 'Invalid shared curation cursor');
-  const rows = await read(tx => tx`SELECT ${tx(EDITORIAL_GAME_COLUMNS.split(','))}, current_players, is_adult
-    FROM public.games WHERE id > ${checkpoint?.cursor ?? firstCursor}::uuid ORDER BY id LIMIT ${pageSize}`, true);
+  // Keep the 384-game rotation and existing transaction limit. Bound each
+  // statement separately and never persist a partially read page.
+  const rows = await read(async tx => {
+    const collected = [];
+    let cursor = checkpoint?.cursor ?? firstCursor;
+    while (collected.length < pageSize) {
+      const limit = Math.min(96, pageSize - collected.length);
+      const batch = await tx`SELECT ${tx(EDITORIAL_GAME_COLUMNS.split(','))}, current_players, is_adult
+        FROM public.games WHERE id > ${cursor}::uuid ORDER BY id LIMIT ${limit}`;
+      assert.ok(batch.length <= limit);
+      collected.push(...batch);
+      if (batch.length < limit) break;
+      cursor = batch.at(-1).id;
+      assert.ok(uuid.test(cursor));
+    }
+    return collected;
+  }, true);
   const next = updateCuratedShortlists(slugs, checkpoint, rows, Date.now());
   await write(tx => tx`INSERT INTO public.gx_cache(feed_key,payload,fetched_at,updated_at)
     VALUES (${feedKey},${tx.json(next)},now(),now())

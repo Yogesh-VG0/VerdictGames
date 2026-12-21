@@ -908,7 +908,12 @@ export async function run(env, allowPreparation = true, readBudget, admissionSam
     let gateway, reconcileUntil, resumeCertificate=false;
     async function pendingIngress(){
       const route=withdrawalRoute(config,opened,env.CATALOGUE_WITHDRAWAL_ROUTING_SHA256,successor,Date.now());
-      return verifyPairIngress(route.config,readToken,route.pins,config.cloudflareWithdrawal.applicationBuild,candidate,Date.now());
+      const ingress=await verifyPairIngress(route.config,readToken,route.pins,config.cloudflareWithdrawal.applicationBuild,candidate,Date.now());
+      if(route.config.cloudflareRouting.clientAssets){
+        assert.ok(hasPairAuthority(env));
+        await env.verifyDirect(route.config.cloudflareRouting.clientAssets);
+      }
+      return ingress;
     }
     if (handoff && mode === 'apply' && env.CATALOGUE_GATEWAY_ONCE) {
       assert.ok(!hostedSchedule && (hasPairAuthority(env) || env.GITHUB_ACTOR_ID === '175027490' &&
@@ -968,6 +973,7 @@ export async function run(env, allowPreparation = true, readBudget, admissionSam
       // The rollback carries the incumbent bytes under its own certificate.
       const rollback = serving && release.generation === candidate.servingRollback.release.generation;
       let canaries = rollback ? { ...candidate.canaries, changedDocuments: undefined } : candidate.canaries;
+      let runtimeHashes;
       if (candidate.servingRollback?.previousBridge && release.generation === successor.generation) {
         // A replacement frozen catalogue can regenerate documents from the predecessor.
         // Use the complete inventory bound by the signed replacement, including the
@@ -982,10 +988,11 @@ export async function run(env, allowPreparation = true, readBudget, admissionSam
             return [path, digest];
           }));
           canaries = { ...canaries, changedDocuments };
+          if (routeConfig.cloudflareRouting?.clientAssets) runtimeHashes = checkpoint.hashes;
         } finally { checkpointKey.fill(0); }
       }
       const result = await check(publicationCanaries(routeConfig, before, canaries, fetch,
-        { maxChangedDocuments: steamIndexes?.ids.length ?? 3 }));
+        { runtimeHashes, maxChangedDocuments: steamIndexes?.ids.length ?? 3 }));
       assert.deepEqual(await routing(release,held), before, "Production routing changed during publication canaries");
       return result;
     }

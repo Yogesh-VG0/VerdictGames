@@ -467,3 +467,51 @@ test('live paired ingress proves the journal successor while closed recovery req
   await assert.rejects(probe(candidate,{},200,'other'));
   await assert.rejects(probe(candidate,{},200,build,200));
 });
+
+test('direct canaries bind immutable aliases to signed bytes and keep HTML generation scoped',async()=>{
+  const {createHash}=await import('node:crypto');
+  const {migrationDigest}=await import('./reconcile-current-data.mjs');
+  const {verifiedFrozenControls}=await import('./cloudflare-routing.mjs');
+  const sha=bytes=>createHash('sha256').update(bytes).digest('hex');
+  const {config}=fixture(),route=config.cloudflareRouting,generation='1'.repeat(64);
+  route.workers.PRIVATE_APPLICATION={...route.workers.OWNER,name:'verdictgames-private'};
+  Object.assign(route,{runtimePin:'2'.repeat(64),signedOrigin:generation,freezeControls:'3'.repeat(64),clientAssets:'4'.repeat(64)});
+  config[verifiedFrozenControls]=route.freezeControls;
+  const asset='_next/static/chunks/app/game/[slug]/page.js';
+  const signed={[asset]:sha('bundle')};
+  const url='/catalogue-runtime/'+asset.replace('[slug]','%5Bslug%5D');
+  let gets=0;
+  async function check({path=url,body='bundle',extra={},htmlGeneration=generation,hashes=signed,pin=migrationDigest(signed)}={}){
+    const html='<script src="'+path+'"></script>';
+    const routing={origin:'https://verdict.games',routingVersion:cloudflareRouteIdentity(config)};
+    return publicationCanaries(config,routing,{visible:['/game/a','/developers/a'],denied:['/game/b'],
+      changedDocuments:{'/game/a':sha(html)},runtime:true},async (target,init)=>{
+      const u=new URL(target);
+      if(u.pathname.startsWith('/catalogue-runtime/')){
+        assert.equal(u.pathname,url);
+        if(init.method==='HEAD')return new Response(null,{status:200});
+        gets++;
+        assert.equal(init.redirect,'error');
+        assert.equal(init.credentials,'omit');
+        return new Response(body,{headers:{'x-verdict-asset':'direct-v1','content-type':'text/javascript',
+          'cache-control':'private, max-age=3600, must-revalidate','referrer-policy':'no-referrer',
+          'x-content-type-options':'nosniff',...extra}});
+      }
+      const edge=u.origin===config.workerOrigin;
+      return new Response(init.method==='GET'?html:null,{status:edge?404:200,headers:{
+        'cache-control':'no-store','content-type':'text/html',...edge?{'cdn-cache-control':'no-store'}:
+          {'x-verdict-generation':htmlGeneration}}});
+    },{runtimeHashes:hashes}).checkVisible({generation,assetSha256:pin});
+  }
+  assert.equal(await check(),true);
+  assert.equal(await check({body:'tamper'}),false);
+  assert.equal(await check({body:'x'.repeat(1048577)}),false);
+  for(const extra of [{'set-cookie':'x=y'},{'x-verdict-asset':''},{'content-type':'text/html'}])
+    await assert.rejects(check({extra}));
+  const observed=gets;
+  for(const input of [{hashes:null},{hashes:{}},{pin:'0'.repeat(64)},{path:url.replace('page','other')},
+    {path:url.replace('page','%70age')},{htmlGeneration:'9'.repeat(64)}])assert.equal(await check(input),false);
+  delete route.clientAssets;
+  assert.equal(await check(),false);
+  assert.equal(gets,observed);
+});

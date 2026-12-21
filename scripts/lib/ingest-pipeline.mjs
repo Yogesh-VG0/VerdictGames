@@ -16,7 +16,7 @@ import { recordMaintenanceAttempt } from './maintenance-due.mjs';
 import { observedSteamPlayers } from './steam-player-batch.mjs';
 import { withVerifiedEditorialModes } from '../../src/lib/utils/editorial-eligibility.mjs';
 import { admittedRotation } from './maintenance-provider-budget.mjs';
-import { collectRotationEvidence, finishRefresh, preserveCompactFields, supplementalCohort, supplementalEvidence } from './rotation-budget.mjs';
+import { completeRefreshEvidence, collectRotationEvidence, finishRefresh, preserveCompactFields, supplementalCohort, supplementalEvidence } from './rotation-budget.mjs';
 import { refreshAdmission, interleaveRefresh, rotationDueAt } from './enrichment-capacity.mjs';
 import { DEFAULT_ATTEMPTS, rawgFetchJson } from "./rawg-client.mjs";
 import { isInfrastructureDbError } from "./scheduler-logger.mjs";
@@ -503,11 +503,10 @@ export async function ingestGameDirect(sql, query, options = {}) {
     ? null : confirmedIgdb(existing, fullGame, steamAppId, candidateIgdbData);
 
   // ── Process Steam ──
-  if (rotation && ((mappedId > 0 && igdbData?.id !== mappedId) ||
-      (steamAppId && (!steamDet || !steamRev ||
-        !(validSteamReviewCounts(steamRev.total_positive, steamRev.total_reviews) ||
-          (steamRev.total_positive===0 && steamRev.total_reviews===0)))) ||
-      !fullGame.name?.trim() || !fullGame.slug)) {
+  if ((rotation || options.lease) && !completeRefreshEvidence({
+    rawg:fullGame, mappedId, igdb:igdbData, appId:steamAppId, reviews:steamRev,
+    previousTotal:existing?.steam_total_count,
+  })) {
     return {success:false,message:'Required provider evidence incomplete'};
   }
   const sScore = steamRev && validSteamReviewCounts(steamRev.total_positive, steamRev.total_reviews)
@@ -888,7 +887,7 @@ export async function reEnrichBatch(sql, { limit = 10 } = {}) {
 
   // Record only aggregate ages for rows already selected. Do not issue a
   // second catalogue scan or count missing observations as fresh.
-  const coverage = { ...(admittedRotation ? { deferFull:0, deferIgdb:0 } : {}), compactSuccess:0, supplementalSuccess:0, batchedIgdb:rotationEvidence?.size ?? 0, priority: priority.length, rotating: rotating.length,
+  const coverage = { ...(admittedRotation ? { deferFull:0, deferIgdb:0 } : {}), compactSuccess:0, fullSuccess:0, supplementalSuccess:0, batchedIgdb:rotationEvidence?.size ?? 0, priority: priority.length, rotating: rotating.length,
     missing: 0, oldestHours: null, exceptions: 0, deferred: 0, locked: 0 };
   let ok = 0, fail = 0;
   let budgetDeferred=0;
@@ -928,7 +927,7 @@ export async function reEnrichBatch(sql, { limit = 10 } = {}) {
       succeeded = r.success;
       compactWritten = r.compact === true;
       observedFields = r.evidence;
-      if (succeeded) coverage[r.compact ? 'compactSuccess' : 'supplementalSuccess']++;
+
       if (r.success) { ok++; log.push(`OK ${game.title}`); } else { coverage.deferred++; fail++; log.push(`FAIL ${game.title} — ${r.message}`); }
     } catch (e) {
       if (isInfrastructureDbError(e)) throw e;
@@ -938,6 +937,13 @@ export async function reEnrichBatch(sql, { limit = 10 } = {}) {
     finally {
       const days = admittedRotation && game.dueDays===45 ? 42 : game.dueDays;
       await finishRefresh(sql,game.id,now,succeeded,days,compactWritten,recordMaintenanceAttempt,observedFields);
+    }
+    if (succeeded) {
+      if (compactWritten) coverage.compactSuccess++;
+      else {
+        coverage.fullSuccess++;
+        coverage.supplementalSuccess++; // compatibility with previous scheduler receipts
+      }
     }
     await new Promise(r => setTimeout(r, 500)); // rate limit
   }

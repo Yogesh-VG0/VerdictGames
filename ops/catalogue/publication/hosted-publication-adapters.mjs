@@ -1,4 +1,5 @@
 import {cloudflareRouteIdentity, verifiedFrozenControls, verifyCloudflareRouting} from './cloudflare-routing.mjs';
+import { checkRuntimeReferences } from './verified-client-assets.mjs';
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { setTimeout as delay } from "node:timers/promises";
@@ -75,7 +76,7 @@ export function createPublicationD1({ accountId, databaseId, readToken, writeTok
 export class IdleDayProbeError extends Error {}
 
 export async function readPublicationQuota({ accountId, analyticsToken, billingToken, workersFreeProductId, otherSubscriptionIds,
-  idleDayProbe,
+  idleDayProbe, waitForRollover,
   send = fetch, clock = Date.now }) {
   assert.ok(/^[a-f0-9]{32}$/.test(accountId ?? "") && Array.isArray(otherSubscriptionIds) &&
     otherSubscriptionIds.every(id => typeof id === "string" && /^[a-z0-9_]+$/.test(id) && !/worker|pages|durable|\bd1\b/i.test(id)),
@@ -99,12 +100,21 @@ export async function readPublicationQuota({ accountId, analyticsToken, billingT
   // An idle UTC day can have no analytics bucket at all. This is never
   // evidence of unused quota. Only a scheduled stage may issue one fixed
   // constant projection to seed telemetry. The next slot must recheck everything.
-  if (idleDayProbe && plan === 'free' && !analytics.value.errors?.length &&
+  if ((idleDayProbe || waitForRollover) && plan === 'free' && !analytics.value.errors?.length &&
       Array.isArray(accounts) && accounts.length === 1 &&
       Array.isArray(accounts[0].daily) && accounts[0].daily.length === 0 &&
       Number.isFinite(Date.parse(analytics.date)) && Math.abs(clock()-Date.parse(analytics.date)) < 60_000 &&
       new Date(Date.parse(analytics.date)).toISOString().slice(0,10) === utcDay &&
       new Date(clock()).toISOString().slice(0,10) === utcDay) {
+    // During rollover, allow analytics to catch up before any reservation.
+    // Re-read both billing and usage once. Never interpret absence as zero.
+    if (waitForRollover && !idleDayProbe && clock() - Date.parse(utcDay+'T00:00:00Z') < 600_000) {
+      await waitForRollover(90_000);
+      assert.equal(new Date(clock()).toISOString().slice(0,10), utcDay);
+      return readPublicationQuota({accountId, analyticsToken, billingToken, workersFreeProductId,
+        otherSubscriptionIds, send, clock});
+    }
+    assert.ok(idleDayProbe, 'Complete Workers Free quota readback is unavailable');
     const db = createPublicationD1({ accountId, databaseId: idleDayProbe.databaseId,
       readToken: idleDayProbe.readToken, send });
     const result = await db.prepare("SELECT 1 AS probe FROM visibility_epoch LIMIT 1", 1).bind().all();
@@ -399,7 +409,7 @@ async function checkChangedDocument(response, release, expected, runtime = false
   return assets.length > 0 && assets.length <= 96 ? assets : null;
 }
 
-export function publicationCanaries(config, routing, canaries, send = fetch, { maxChangedDocuments = 3, reportDenialFailure = console.warn } = {}) {
+export function publicationCanaries(config, routing, canaries, send = fetch, { runtimeHashes, maxChangedDocuments = 3, reportDenialFailure = console.warn } = {}) {
   const cloudflare = Object.hasOwn(config, 'cloudflareRouting');
   if (cloudflare) assert.ok(routing.routingVersion === cloudflareRouteIdentity(config) && routing.origin === 'https://verdict.games',
     'Cloudflare canary identity mismatch');
@@ -491,6 +501,12 @@ export function publicationCanaries(config, routing, canaries, send = fetch, { m
       for (const reference of references) assets.add(reference);
     }
     const paths = [...assets];
+    // Only an isolated, verified direct route can serve immutable runtime
+    // aliases without generation headers. HTML still needs its generation.
+    if (paths.length && route?.clientAssets) {
+      if (!isolated || !runtimeHashes || migrationDigest(runtimeHashes) !== release.assetSha256) return false;
+      return checkRuntimeReferences(paths, runtimeHashes, send);
+    }
     for (let start = 0; start < paths.length; start += 6) {
       const results = await Promise.all(paths.slice(start, start + 6).map(path => read('canonical', path)));
       if (results.some(item => item.status !== 200 || item.headers.get('x-verdict-generation') !== release.generation)) return false;

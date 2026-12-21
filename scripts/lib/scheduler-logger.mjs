@@ -247,7 +247,10 @@ export async function finishRun(sql, runId, {
   outcome = null,
   strict = false,
 } = {}) {
-  if (!runId) return;
+  if (!runId) {
+    if (strict) throw Error('Required scheduler run ID is missing');
+    return;
+  }
 
   if (outcome !== null && !['success', 'error', 'deferred'].includes(outcome)) throw new Error('Invalid scheduler outcome');
   const budget = readMaintenanceBudget();
@@ -257,7 +260,7 @@ export async function finishRun(sql, runId, {
   const resolvedError = error_message ?? (exhausted ? 'Provider request budget exhausted; retry at the next scheduled window' : null);
   try {
     const metadataClause = budget ? { ...metadata, ...budget } : metadata ?? null;
-    await retryInfrastructureDbOperation(`Finish scheduler run ${runId}`, () => sql`
+    const receipt = await retryInfrastructureDbOperation(`Finish scheduler run ${runId}`, () => sql`
         UPDATE scheduler_runs SET
           finished_at = now(),
           status = ${status},
@@ -268,8 +271,9 @@ export async function finishRun(sql, runId, {
           rows_skipped = ${rows_skipped},
           error_message = ${resolvedError},
           metadata = COALESCE(${metadataClause}::jsonb, metadata)
-        WHERE id = ${runId}
+        WHERE id = ${runId} AND status = 'running' AND finished_at IS NULL
       `);
+    if (strict && receipt.count !== 1) throw Error('No open scheduler receipt was finalized');
   } catch (err) {
     if (strict || isInfrastructureDbError(err)) throw err;
     console.warn(`⚠ scheduler_runs finish logging failed: ${getErrorMessage(err)}`);
