@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { reviewWindow, reviewOrder, reviewCoverage } from './review-rotation.mjs';
+import { reviewWindow, reviewOrder, reviewCoverage, inspectReviewCoverage } from './review-rotation.mjs';
 
 const env = { PRIMARY_JOB: 'refresh-player-counts', CATALOGUE_BOUNDED_STEAM_REVIEWS: 'true',
   STEAM_REVIEW_ROTATION: 'v1', STEAM_REVIEW_CLAIMED: 'true', CATALOGUE_SCOPED_PUBLICATION_HOLD: 'false',
@@ -70,4 +70,17 @@ test('coverage treats missing and stale excerpts separately from successful runs
   assert.equal(result.backlog,5289);
   assert.equal(result.missingOrInconsistent,2380);
   assert.equal(result.belowPace,true);
+});
+
+test('cancelled review observations are unavailable, never empty or successful', async () => {
+  const cancelled = Object.assign(new Error('cancelled'), {code:'57014'});
+  const tx = {savepoint: async fn => {
+    assert.equal(fn, reviewCoverage);
+    throw cancelled;
+  }};
+  assert.equal(await inspectReviewCoverage(tx), null);
+  const denied = Object.assign(new Error('denied'), {code:'42501'});
+  await assert.rejects(inspectReviewCoverage({savepoint: async () => { throw denied; }}), denied);
+  const complete = {total:0, fresh45:0};
+  assert.equal(await inspectReviewCoverage({savepoint: async () => complete}), complete);
 });

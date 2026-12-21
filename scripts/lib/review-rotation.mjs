@@ -72,3 +72,14 @@ export async function reviewCoverage(tx) {
   return { ...row, backlog: row.total-row.fresh45, missingOrInconsistent: row.total-row.cached,
     belowPace: row.week < Math.ceil(row.total * 7 / 45) };
 }
+
+// Keep the completed job and enrichment observations when this independent
+// check is cancelled. The caller must fail monitoring on missing evidence.
+export async function inspectReviewCoverage(tx) {
+  try {
+    return await tx.savepoint(reviewCoverage);
+  } catch (error) {
+    if (error?.code !== '57014') throw error;
+    return null;
+  }
+}

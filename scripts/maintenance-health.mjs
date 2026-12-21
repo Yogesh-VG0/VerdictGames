@@ -1,4 +1,4 @@
-import { reviewCoverage } from './lib/review-rotation.mjs';
+import { inspectReviewCoverage } from './lib/review-rotation.mjs';
 import { measureEnrichment } from './lib/enrichment-capacity.mjs';
 import { appendFileSync } from 'node:fs';
 import { connectDb, closeDb } from './lib/db-connect.mjs';
@@ -39,7 +39,7 @@ try {
       AND finished_at BETWEEN started_at AND now()
     GROUP BY job_name
     `;
-    return { rows, coverage:await measureEnrichment(tx), reviews:await reviewCoverage(tx) };
+    return { rows, coverage:await measureEnrichment(tx), reviews:await inspectReviewCoverage(tx) };
   });
   const summary = ['Successful job receipts cover the last ten days. Reported row changes may include repeat updates. Publication requires a separate receipt.', '',
     '| Worker | Last success (UTC) | Last success reporting changes (UTC) | Rows reported changed in 24h | Last failure or deferral (UTC) |',
@@ -51,12 +51,19 @@ try {
     if (!last || Date.now() - new Date(last).getTime() > hours * 3_600_000) stale.push(job);
     summary.push(`| ${job} | ${last?.toISOString() ?? 'Unavailable'} | ${row?.last_change?.toISOString() ?? '-'} | ${row?.changes_day ?? 0} | ${row?.last_problem?.toISOString() ?? '-'} |`);
   }
-  console.log(JSON.stringify({steamReviewCache:reviews}));
-  summary.push('', '### Steam review excerpts across all positive Steam mappings',
-    '', `${reviews.fresh72}/${reviews.total} within 72 hours, ${reviews.fresh45} within 45 days. Oldest confirmed cache ${reviews.oldest_hours ?? 'unknown'} hours.`,
-    '', `${reviews.week} within seven days, ${reviews.unattended} without an attempt in 45 days, ${reviews.failed} with failures, ${reviews.missingOrInconsistent} missing or inconsistent. ${reviews.unverified} mappings lack a unique active owner and matching source claim.`);
-  if (reviews.belowPace || reviews.unattended > 0) {
-    console.warn('::warning title=Steam excerpt backlog::Check rotation throughput, eligibility, quarantines and provider failures.');
+  if (reviews === null) {
+    const message = 'Steam review coverage was cancelled (57014). No cache age or completeness established.';
+    summary.push('', '### Steam review excerpts', '', message);
+    console.error('::error title=Steam review coverage unavailable::' + message);
+    process.exitCode = 1;
+  } else {
+    console.log(JSON.stringify({steamReviewCache:reviews}));
+    summary.push('', '### Steam review excerpts across all positive Steam mappings',
+      '', `${reviews.fresh72}/${reviews.total} within 72 hours, ${reviews.fresh45} within 45 days. Oldest confirmed cache ${reviews.oldest_hours ?? 'unknown'} hours.`,
+      '', `${reviews.week} within seven days, ${reviews.unattended} without an attempt in 45 days, ${reviews.failed} with failures, ${reviews.missingOrInconsistent} missing or inconsistent. ${reviews.unverified} mappings lack a unique active owner and matching source claim.`);
+    if (reviews.belowPace || reviews.unattended > 0) {
+      console.warn('::warning title=Steam excerpt backlog::Check rotation throughput, eligibility, quarantines and provider failures.');
+    }
   }
   const held=process.env.CATALOGUE_SCOPED_PUBLICATION_HOLD==='true';
   console.log(JSON.stringify({fullEnrichment:coverage,publicationHeld:held}));
