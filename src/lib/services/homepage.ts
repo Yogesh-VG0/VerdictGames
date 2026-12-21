@@ -1488,7 +1488,11 @@ export async function loadHomepageMostAnticipatedWithStatus() {
   if (process.env.NEXT_PUBLIC_SUPABASE_URL) {
     try {
       // Next retains the last successful cache value during stale revalidation.
-      const snapshot = await boundedHomepageRead(3500, getCachedHomepageMostAnticipated);
+      // The isolated build may run outside the database region. Keep each
+      // database call bounded and allow the full sequence only at build time.
+      const buildingPreview = process.env.VERCEL_ENV === 'preview' &&
+        process.env.VERDICT_VISIBILITY_TRIAL === '1' && process.env.NEXT_PHASE === 'phase-production-build';
+      const snapshot = await boundedHomepageRead(buildingPreview ? 9000 : 3500, getCachedHomepageMostAnticipated);
       if (isValidAnticipationSnapshot(snapshot.fetchedAt)) {
         const today = new Date(Date.now()).toISOString().slice(0, 10);
         return {

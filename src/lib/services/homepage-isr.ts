@@ -10,6 +10,10 @@ export function requireCompleteHome(
   if (result.degraded || anticipated.degraded || !anticipated.data.length ||
       new Set(hero.map(game => game.id)).size < 13 ||
       [trending, newReleases, recommendations, topRated].some(rail => !rail.length)) {
-    throw new Error('Incomplete homepage snapshot');
+    throw new Error('Incomplete homepage snapshot ' + JSON.stringify({
+      degraded:result.degraded, hero:hero.length, trending:trending.length,
+      latest:newReleases.length, picks:recommendations.length, top:topRated.length,
+      anticipated:anticipated.data.length, feedDegraded:anticipated.degraded,
+    }));
   }
 }
