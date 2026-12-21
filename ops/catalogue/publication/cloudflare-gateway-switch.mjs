@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { isDeepStrictEqual } from 'node:util';
 import { migrationDigest } from './reconcile-current-data.mjs';
 import { withdrawalRoute } from './cloudflare-transition.mjs';
-import { verifyPageGapIngress, verifyClosedPredecessor, verifyHeldWithdrawalIngress, verifyCloudflareRouting, inspectStagedGateway } from './cloudflare-routing.mjs';
+import { verifyPageGapIngress, verifyClosedPredecessor, verifyHeldWithdrawalIngress, verifyPairIngress, verifyCloudflareRouting, inspectStagedGateway } from './cloudflare-routing.mjs';
 
 const uuid = value => typeof value === 'string' && /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(value);
 const check = ok => assert.ok(ok, 'Gateway approval, publication fence or deployment history differs');
@@ -135,7 +135,7 @@ export async function switchWithdrawalGateway({opened,config,routePin,approval,a
       isDeepStrictEqual((await history())[0],live));
   }
   const route=beforeCertificate
-    ? await verifyHeldWithdrawalIngress(next.config,readToken,next.pins,config.cloudflareWithdrawal.applicationBuild,send)
+    ? await verifyPairIngress(next.config,readToken,next.pins,config.cloudflareWithdrawal.applicationBuild,opened.candidate,clock(),send)
     : await verifyCloudflareRouting(next.config,readToken,next.pins,send);
   const final=await state();
   check(final.proof===proof&&final.claim_utc===initial.claim_utc&&isDeepStrictEqual((await history())[0],live));

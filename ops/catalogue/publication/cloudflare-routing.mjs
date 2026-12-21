@@ -126,18 +126,36 @@ export async function verifyCloudflareRouting(config,token,release,send=fetch){
 
 // This negative proof is usable only before a settled withdrawal is activated.
 // It cannot be returned by the serving verifier or acknowledge a deployment.
-export async function verifyHeldWithdrawalIngress(config,token,release,build,send=fetch){
+export function verifyHeldWithdrawalIngress(config,token,release,build,send=fetch){
+  return verifyTransitionIngress(config,token,release,build,send,false);
+}
+
+// During an unexpired signed handoff the journal and predecessor certificate
+// admit the exact successor. A closed shell is a failure in this case.
+export async function verifyPairIngress(config,token,release,build,candidate,now,send=fetch){
+  requireMatch(Number.isSafeInteger(candidate.predecessorPages) && Number.isSafeInteger(now) &&
+    candidate.successor.generation===release.generation && candidate.from<=now && now<candidate.until);
+  const closed=candidate.closedPages===true;
+  requireMatch(closed ? candidate.predecessorPages<=now :
+    !Object.hasOwn(candidate,'closedPages') && now<candidate.predecessorPages);
+  return verifyTransitionIngress(config,token,release,build,send,!closed);
+}
+
+async function verifyTransitionIngress(config,token,release,build,send,live){
   requireMatch(valid(sha,build)&&valid(sha,config.cloudflareRouting.runtimePin)&&
     release?.generation===config.cloudflareRouting.signedOrigin);
   const {routingVersion,canonical}=await inspectPublicRoute(config,token,release,send);
   const safe=r=>!r.headers.has('set-cookie')&&!r.headers.has('location')&&
     /(?:^|,)\s*no-store\s*(?:,|$)/i.test(r.headers.get('cache-control')??'');
-  requireMatch(canonical.status===503&&safe(canonical)&&!canonical.headers.has('x-verdict-generation'));
+  requireMatch(safe(canonical));
+  if(live)requireMatch(canonical.status===200 && canonical.headers.get('content-type')?.startsWith('text/html') &&
+    canonical.headers.get('x-verdict-generation')===release.generation);
+  else requireMatch(canonical.status===503&&!canonical.headers.has('x-verdict-generation'));
   const about=await send('https://www.verdict.games/about',{method:'HEAD',headers:{Accept:'text/html'},
     redirect:'manual',cache:'no-store',signal:AbortSignal.timeout(6000)});
   requireMatch(about.status===200&&safe(about)&&about.headers.get('x-verdict-build')===build&&
     about.headers.get('content-type')?.startsWith('text/html'));
-  return {routingVersion,origin:'https://verdict.games',withdrawalHeld:true};
+  return {routingVersion,origin:'https://verdict.games',...(live?{handoff:true}:{withdrawalHeld:true})};
 }
 
 // Historical evidence only. Never return a routing credential, usable lease or
