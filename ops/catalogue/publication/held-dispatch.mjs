@@ -29,6 +29,10 @@ export function heldDispatch(env, now = Date.now()) {
   if (mode === 'apply') {
     check(env.CATALOGUE_GATEWAY_ONCE?.length < 512);
     const gateway = JSON.parse(env.CATALOGUE_GATEWAY_ONCE);
+    if(Object.hasOwn(p,'resumeCertificate') || Object.hasOwn(gateway,'resumeCertificate')){
+      check(!hasPairAuthority(env) && p.resumeCertificate===true && gateway.resumeCertificate===true &&
+        typeof p.reconcileDeployment==='string' && p.reconcileDeployment===gateway.reconcileDeployment);
+    }
     if (Object.hasOwn(p,'reconcileDeployment') || Object.hasOwn(gateway,'reconcileDeployment')) {
       check(!Object.hasOwn(p,'forward') && !Object.hasOwn(gateway,'kind') &&
         typeof p.reconcileDeployment === 'string' &&
@@ -45,6 +49,7 @@ export function checkHeldBody(env, body, now = Date.now()) {
   if (!p) return;
   check(typeof body === 'string' && createHash('sha256').update(body).digest('hex') === p.body);
   const c = JSON.parse(body);
+  if(p.resumeCertificate)check(c.predecessorPages && c.servingRollback?.previousBridge && c.servingRollback.tableGeneration);
   if(c.servingRollback?.previousBridge){
     check(p.mode==='apply' && !p.forward && c.from<=p.from && p.until<=c.until &&
       sha(c.recoveryPredecessor) && bridgeWindow(c) && c.denied.length===7 &&

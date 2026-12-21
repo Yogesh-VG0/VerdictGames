@@ -343,7 +343,7 @@ async function promoteOnce(cloud, version, kind) {
 }
 
 export async function runHostedPublication({ candidate, id, envelope, pairedRoutes, control, catalogue, ledger, hold, cloud, evidence,
-  recoverOnly = false, reconcileUntil, stage = () => {}, clock = Date.now }) {
+  recoverOnly = false, reconcileUntil, resumeCertificate = false, stage = () => {}, clock = Date.now }) {
   const { active, successor, kind, from, until, plan } = candidate;
   assert.equal(id, migrationDigest(candidate), "Publication candidate changed");
   validateWithdrawal(candidate);
@@ -352,6 +352,11 @@ export async function runHostedPublication({ candidate, id, envelope, pairedRout
   const previous = active.workerVersion;
   const target = successor.workerVersion;
   const reconciling = reconcileUntil !== undefined;
+  if (resumeCertificate) assert.ok(reconciling && recoverOnly && pairedRoutes && serving &&
+    candidate.servingRollback.previousBridge && candidate.servingRollback.tableGeneration &&
+    candidate.predecessorPages && candidate.kind === 'generation' && !candidate.withdrawal &&
+    !candidate.replacement && !steamSourceTransition(candidate) && active.epoch === successor.epoch &&
+    active.projectionSha256 === successor.projectionSha256 && active.assetSha256 === successor.assetSha256);
   const checkReconciliation = () => {
     if (reconciling) assert.ok(recoverOnly && (candidate.withdrawal || serving && candidate.servingRollback?.previousBridge) && Number.isSafeInteger(reconcileUntil) &&
       reconcileUntil <= until && clock() < reconcileUntil, 'Invalid or expired reconciliation window');
@@ -371,7 +376,37 @@ export async function runHostedPublication({ candidate, id, envelope, pairedRout
   if (existing && !existing.recovered) assert.ok(existing.target === target && existing.candidate_sha256 === id,
     "Another publication owns the incumbent version");
   stage('read live publication state');
-  const [live, current] = await Promise.all([cloud.readDeployment(), cloud.readLedger()]);
+  const live = await cloud.readDeployment();
+  let current = await cloud.readLedger();
+  if (resumeCertificate) {
+    // The Worker and gateway are already promoted. Only the exact managed
+    // claim may consume its single activation retry. Never resend a deployment.
+    const claimed = Date.parse(existing?.claim_utc);
+    assert.ok(existing?.managed && existing.intent && existing.activation_intent &&
+      !existing.activation_retried && !existing.accepted_utc && !existing.rollback_intent && !existing.recovered &&
+      live === target && matchesPublicationPredecessor(current,candidate) && claimed >= from &&
+      clock() - claimed >= 2 * minute && clock() < active.expiresAt);
+    stage('verify promoted pair before certificate recovery');
+    const history = await cloud.readDeploymentHistory();
+    const [next,prior] = history;
+    assert.ok(next.version === target && next.operation === generationPromotion &&
+      prior.version === previous && prior.id !== next.id && prior.createdAt < claimed &&
+      next.createdAt >= claimed && next.createdAt <= clock());
+    await verifyPublicationSourceSettlement(control,candidate);
+    await evidence.verifyPendingPair(candidate);
+    await verifyPublicationSourceSettlement(control,candidate);
+    assert.equal(migrationDigest(await cloud.readDeploymentHistory()),migrationDigest(history));
+    assert.ok(matchesPublicationPredecessor(await cloud.readLedger(),candidate));
+    checkReconciliation();
+    const permit = await journal.reserveWithdrawalActivation(previous,existing);
+    await journal.retryWithdrawalActivation(previous,existing,permit);
+    checkReconciliation();
+    assert.ok(clock()<Math.min(active.expiresAt,permit.deadline));
+    stage('resume verified pair certificate');
+    await activatePlannedCatalogue(ledger,plan,clock());
+    current = await cloud.readLedger();
+    assert.equal(await cloud.readDeployment(),target);
+  }
   if (reconciling) assert.ok(existing?.managed && existing.intent && existing.activation_intent &&
     !existing.accepted_utc && !existing.rollback_intent && !existing.recovered &&
     live === target && matchesCertificate(current, successor),

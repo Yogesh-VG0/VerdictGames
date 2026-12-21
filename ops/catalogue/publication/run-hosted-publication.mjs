@@ -905,7 +905,11 @@ export async function run(env, allowPreparation = true, readBudget, admissionSam
     const handoff = transitionRouting && !rebound;
     // Consume only a separately pinned owner dispatch. Never arm a switch
     // through renewal, a routine schedule or a read-only verification.
-    let gateway, reconcileUntil;
+    let gateway, reconcileUntil, resumeCertificate=false;
+    async function pendingIngress(){
+      const route=withdrawalRoute(config,opened,env.CATALOGUE_WITHDRAWAL_ROUTING_SHA256,successor,Date.now());
+      return verifyHeldWithdrawalIngress(route.config,readToken,route.pins,config.cloudflareWithdrawal.applicationBuild);
+    }
     if (handoff && mode === 'apply' && env.CATALOGUE_GATEWAY_ONCE) {
       assert.ok(!hostedSchedule && (hasPairAuthority(env) || env.GITHUB_ACTOR_ID === '175027490' &&
         env.GITHUB_EVENT_NAME === 'workflow_dispatch') && env.GITHUB_RUN_ATTEMPT === '1' &&
@@ -929,7 +933,13 @@ export async function run(env, allowPreparation = true, readBudget, admissionSam
       if (reconciling) {
         assert.equal(heldDispatch(env)?.reconcileDeployment, reconcileDeployment);
         reconcileUntil = until;
-        await publicationRoute(config, opened, env, successor, vercelToken);
+        const guard=JSON.parse(env.CATALOGUE_GATEWAY_ONCE);
+        if(Object.hasOwn(guard,'resumeCertificate')){
+          assert.ok(guard.resumeCertificate===true && heldDispatch(env)?.resumeCertificate===true &&
+            restored && candidate.predecessorPages && !hasPairAuthority(env) && env.CATALOGUE_PAIR_STORAGE_KEY);
+          resumeCertificate=true;
+          await pendingIngress();
+        }else await publicationRoute(config, opened, env, successor, vercelToken);
       }
       const incumbent=withdrawalRoute(config,opened,routePin,reconciling ? successor : candidate.active,Date.now());
       const standby = restored ? candidate.servingRollback.release : candidate.scopedWithdrawalRecovery;
@@ -940,7 +950,7 @@ export async function run(env, allowPreparation = true, readBudget, admissionSam
       }
       assert.ok(Date.now()<until,'Activation window closed during routing readback');
       gateway = () => switchWithdrawalGateway({ opened, config, routePin, approval, approvalPin: pin,
-        control, hold, cloud, readToken, reconcileDeployment,
+        control, hold, cloud, readToken, reconcileDeployment, resumeCertificate,
         writeToken: reconciling ? undefined : env.CATALOGUE_PUBLISHER_WORKER_WRITE_TOKEN?.trim() });
     }
     async function activateGateway(release) {
@@ -1034,6 +1044,17 @@ export async function run(env, allowPreparation = true, readBudget, admissionSam
         (candidate.predecessorPages ? matchesPublicationPredecessor(state,candidate) : matchesServingSuspension(state, candidate)), 'Serving cutover lost its suspended certificate or staged Worker fence');
     }
     const evidence = {
+      async verifyPendingPair(value){
+        assert.ok(resumeCertificate && value===candidate && gateway && serving && !steamIndexes);
+        const [source,state]=await Promise.all([verifyPublicationSource(value,sql,control),ledger.publicationState(),
+          verifyStagedWorker(cloud,successor,config),verifyStagedWorker(cloud,value.servingRollback.release,config)]);
+        assert.ok(source.controlsSha256===successor.sourceControlsSha256 &&
+          source.projectionSha256===successor.projectionSha256 && state.epoch===successor.epoch && state.pending===0);
+        assert.deepEqual([...state.denied].sort(),[...value.denied].sort());
+        await this.verifyAcceptedSource(value);
+        await activateGateway(successor);
+        assert.ok(Date.now()-source.checkedAt>=0 && Date.now()-source.checkedAt<=sourceMaxMs);
+      },
       async reserveServing(value) {
         const binding = await verifyServingCutoverReceipt(catalogue, control, value);
         assert.equal(await readServingCutoverState(catalogue, binding), servingInitialState(value), 'Serving cutover must begin with the incumbent tables');
@@ -1049,7 +1070,7 @@ export async function run(env, allowPreparation = true, readBudget, admissionSam
         assert.ok(value===candidate && gateway && value.predecessorPages && Date.now()<value.until);
         await requireServingFence();
         await activateGateway(successor);
-        await routing(successor);
+        await pendingIngress();
         const [live,fence]=await Promise.all([cloud.readDeployment(),cloud.readLedger()]);
         assert.ok(live===successor.workerVersion && matchesPublicationPredecessor(fence,value) && Date.now()<value.until);
       },
@@ -1444,7 +1465,7 @@ export async function run(env, allowPreparation = true, readBudget, admissionSam
       const unaccepted = await control.prepare(`SELECT 1 AS pending FROM hosted_publication_transition
         WHERE predecessor=? AND accepted_utc IS NULL AND EXISTS (${outstanding})`).bind(active.workerVersion, active.workerVersion).first();
       if (reconcileUntil !== undefined) assert.ok(unaccepted, 'Expected outstanding publication claim');
-      if (unaccepted) return await executeTransition({ recoverOnly: true, reconcileUntil });
+      if (unaccepted) return await executeTransition({ recoverOnly: true, reconcileUntil, resumeCertificate });
       if (events && kind === 'generation' && candidate.plan.manifest.providerMetadata && Date.now() >= candidate.until) {
         recoveredMetadata = Boolean(await control.prepare(`SELECT 1 FROM hosted_publication_transition
           WHERE predecessor=? AND target=? AND accepted_utc IS NULL AND NOT EXISTS (${outstanding})`)
