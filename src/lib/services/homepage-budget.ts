@@ -28,3 +28,8 @@ export async function boundedHomepageRead<T>(ms: number, read: () => Promise<T>)
     signal.removeEventListener('abort', rejectOnAbort);
   }
 }
+
+export function buildingPreview() {
+  return process.env.VERCEL_ENV === 'preview' && process.env.VERDICT_VISIBILITY_TRIAL === '1'
+    && process.env.VERDICT_HOME_PRERENDER === '1';
+}

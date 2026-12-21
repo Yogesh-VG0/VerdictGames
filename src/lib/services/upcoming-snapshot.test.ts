@@ -8,7 +8,7 @@ vi.mock('@/lib/supabase/server', () => ({ getServerSupabase: () => ({ from: () =
   query.maybeSingle = async () => ({ data: state.stored, error: null });
   return query;
 } }) }));
-import { readCalendarUpcomingSnapshot, readUpcomingSnapshot } from './upcoming-snapshot';
+import { readPublishedOnly, readCalendarUpcomingSnapshot, readUpcomingSnapshot } from './upcoming-snapshot';
 const results = [{ id: 391403, name:'Path of Exile 2', slug:'path-of-exile-2', tba:false, released:'2026-12-11', added:537, ratings_count:67, rating:3.55, genres:[],tags:[],platforms:[] }];
 describe('durable upcoming snapshot', () => {
   beforeEach(() => {
@@ -16,6 +16,16 @@ describe('durable upcoming snapshot', () => {
     state.stored = null; state.live.mockReset();
   });
   afterEach(() => vi.unstubAllEnvs());
+  it('keeps Home on complete scheduled snapshots without live fallback', async () => {
+    await expect(readPublishedOnly()).rejects.toThrow();
+    for (const hours of [-1, 9, 13]) {
+      const fetched_at = new Date(Date.now() - hours * 3600000).toISOString();
+      state.stored = { payload: {results, complete:true, count:results.length}, fetched_at };
+      if (hours === 9) expect((await readPublishedOnly()).fetchedAt).toBe(fetched_at);
+      else await expect(readPublishedOnly()).rejects.toThrow();
+    }
+    expect(state.live).not.toHaveBeenCalled();
+  });
   it('serves a fresh snapshot without contacting RAWG', async () => {
     state.stored = { payload: { results, complete: true, count:results.length }, fetched_at: new Date().toISOString() };
     expect((await readUpcomingSnapshot()).results).toEqual(results);

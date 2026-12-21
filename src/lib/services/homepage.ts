@@ -37,7 +37,7 @@ import { mapGameRow } from "@/lib/db/mappers";
 import { GAME_CARD_COLUMNS_WITH_DESC, REVIEWED_CARD_COLUMNS_WITH_DESC } from "@/lib/db/columns";
 import { admitCataloguePayload, coalesceCatalogueRead, IncompleteCatalogueRead, readCachedCatalogue } from '@/lib/db/cached-catalogue';
 import { measureHomepagePhase, startHomepagePhase } from '@/lib/services/homepage-timing';
-import { boundedHomepageRead, currentHomepageSignal } from '@/lib/services/homepage-budget';
+import { boundedHomepageRead, buildingPreview, currentHomepageSignal } from '@/lib/services/homepage-budget';
 import { isFutureDate } from "@/lib/utils";
 import {
   filterQualityGames,
@@ -1447,7 +1447,7 @@ const getCachedHomepageMostAnticipated = unstable_cache(
     const { loadExplore } = await import('@/lib/services/explore');
     // Keep a short reserve from the same loaded snapshot for windows that
     // expire between cache refreshes. No additional provider request.
-    const data = await loadExplore('best-of-year', 1, HOMEPAGE_MOST_ANTICIPATED_TARGET + 5, undefined, undefined, 'want-to-play', '', undefined, { snapshotOnly: true });
+    const data = await loadExplore('best-of-year', 1, HOMEPAGE_MOST_ANTICIPATED_TARGET + 5, undefined, undefined, 'want-to-play', '', undefined, { snapshotOnly: true, publishedOnly: true });
     signal?.throwIfAborted();
     if (data.source !== 'rawg' || data.degraded || !isValidAnticipationSnapshot(data.fetchedAt)) {
       throw new Error('Discovery snapshot temporarily unavailable');
@@ -1485,11 +1485,6 @@ export async function loadHomepageDataWithStatus(): Promise<{ data: HomepageData
 
 export async function loadHomepageMostAnticipated(): Promise<HomepageAnticipatedGame[]> {
   return (await loadHomepageMostAnticipatedWithStatus()).data;
-}
-
-function buildingPreview() {
-  return process.env.VERCEL_ENV === 'preview' && process.env.VERDICT_VISIBILITY_TRIAL === '1'
-    && process.env.VERDICT_HOME_PRERENDER === '1';
 }
 
 export async function loadHomepageMostAnticipatedWithStatus() {
