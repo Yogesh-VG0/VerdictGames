@@ -32,6 +32,19 @@ function fixture() {
   return {opened,configs,pin};
 }
 
+test("page gap carries only the pinned predecessor deadline through route verification",()=>{
+  const {opened,configs} = fixture();
+  opened.candidate.closedPages=true;
+  opened.id=migrationDigest(opened.candidate);
+  const pin=migrationDigest(buildCloudflareTransition(opened,configs));
+  const route=phase=>verifyCloudflareTransition(opened,configs,pin,phase,1000);
+  assert.equal(route('active').expiresAt,5000);
+  for(const phase of ['successor','recovery'])assert.equal(route(phase).expiresAt,undefined);
+  opened.candidate.active.expiresAt++;
+  opened.id=migrationDigest(opened.candidate);
+  assert.throws(()=>route('active'));
+});
+
 test("detached routing pins bind all releases without modifying signed manifest or predecessor",()=>{
   const {opened,configs,pin} = fixture();
   const before = structuredClone(opened);

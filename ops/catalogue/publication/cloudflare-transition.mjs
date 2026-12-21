@@ -84,6 +84,13 @@ export function verifyCloudflareTransition(opened, configs, ownerSha256, phase, 
   requireMatch(phases.includes(phase) && sha(ownerSha256) && migrationDigest(proof) === ownerSha256 &&
     Number.isSafeInteger(now) && proof.from <= now && now < proof.until);
   const {generation, routingVersion} = proof.routes[phase];
+  // Page-gap verification also needs the still-live certificate deadline.
+  // The reviewed release digest above binds this value to the predecessor.
+  if (phase === 'active' && opened.candidate.closedPages === true) {
+    const {expiresAt} = opened.candidate.active;
+    requireMatch(Number.isSafeInteger(expiresAt) && expiresAt > now);
+    return {generation, routingVersion, expiresAt};
+  }
   return {generation, routingVersion};
 }
 
