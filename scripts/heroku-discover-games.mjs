@@ -32,6 +32,7 @@ try {
   // .env not found; use process environment variables.
 }
 
+import { ingestDiscoveryCandidate } from "./lib/discovery-candidate.mjs";
 import { startRun, finishRun, acquireLock, releaseLock, checkMinInterval, isInfrastructureDbError } from './lib/scheduler-logger.mjs';
 import { connectDb, closeDb } from './lib/db-connect.mjs';
 import { ingestGameDirect, discoverIgdbDirect } from './lib/ingest-pipeline.mjs';
@@ -102,9 +103,8 @@ if (!shouldRun) { console.log("⏭ Skipping — last run too recent"); await clo
 
 const locked = await acquireLock(sql, INGEST_LOCK);
 if (!locked) { console.log("🔒 Another game ingest run is active"); await closeDb(sql, 'discover-games'); process.exit(0); }
-run = await startRun(sql, JOB_NAME, { mode });
-
 try {
+  run = await startRun(sql, JOB_NAME, { mode }, {strict:true});
   const now = new Date();
   const currentYear = now.getFullYear();
   const lastMonth    = formatDateRange(30, 0);
@@ -291,8 +291,8 @@ try {
 
   await withConcurrency(gamesToIngest, CONCURRENCY, async (game) => {
     try {
-      const result = await ingestGameDirect(sql, game.name, { expectedSlug: game.slug });
-      if (result.alreadyExisted) {
+      const result = await ingestDiscoveryCandidate(sql, game, ingestGameDirect);
+      if (result.success && result.alreadyExisted) {
         existedCount++;
       } else if (result.success) {
         newCount++;
@@ -335,10 +335,11 @@ try {
   }
 
   await finishRun(sql, run.id, {
+    strict: true,
     rows_scanned: allGames.length,
     rows_created: newCount,
     rows_skipped: existedCount,
-    metadata: { elapsed, failed: failedCount, deep: DEEP, queries: fetches.length },
+    metadata: { github_run_id:process.env.GITHUB_RUN_ID||null, selected:gamesToIngest.length, elapsed, failed: failedCount, deep: DEEP, queries: fetches.length },
   });
 } catch (err) {
   console.error(`❌ Discovery failed:`, err.message);

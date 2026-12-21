@@ -80,7 +80,7 @@ test('oldest rotating rows receive full supplemental calls even under constant p
   const selected=supplementalCohort(rows.slice(0,4),rows.slice(4),{rawg:140});
   assert.deepEqual([...selected],[121,120,119,118]);
   assert.equal(124+3*2+2*selected.size+2,140);
-  assert.deepEqual([...supplementalCohort(rows.slice(0,4),rows.slice(4,122),{rawg:140})],[121,120,119,118,3]);
+  assert.deepEqual([...supplementalCohort(rows.slice(0,4),rows.slice(4,122),{rawg:140})],[121,120,119,118,117,116,3]);
 });
 
 test('compact observations fill only verified empty media and store fields',()=>{
@@ -103,5 +103,31 @@ test('scarce supplemental calls target missing galleries while protecting oldest
   const games=rows.map(({id})=>[id,{id,screenshots:id>8?[]:[{image_id:'ok'}]}]);
   for(const sequence of [games,[...games].reverse()]){
     assert.deepEqual([...supplementalCohort([],rows,{rawg:20},new Map(sequence))],[1,2,9,10]);
+  }
+});
+
+import {completeRefreshEvidence} from './rotation-budget.mjs';
+
+test('bounded and rotating full passes require consistent mapped provider evidence',()=>{
+  const valid={rawg:{name:'Game',slug:'game'},mappedId:12,igdb:{id:12},appId:500,
+    reviews:{total_positive:8,total_negative:2,total_reviews:10},previousTotal:9};
+  assert.equal(completeRefreshEvidence(valid),true);
+  for (const change of [{rawg:{}},{igdb:null},{igdb:{id:13}},{reviews:null},
+    {reviews:{total_positive:8,total_reviews:10}},{reviews:{...valid.reviews,total_negative:1}},
+    {reviews:{total_positive:0,total_negative:0,total_reviews:0}}])
+    assert.equal(completeRefreshEvidence({...valid,...change}),false);
+  assert.equal(completeRefreshEvidence({...valid,previousTotal:0,
+    reviews:{total_positive:0,total_negative:0,total_reviews:0}}),true);
+  assert.equal(completeRefreshEvidence({rawg:valid.rawg}),true);
+});
+
+test('extra full reads stay inside the slot even when identities are unmapped',()=>{
+  const rows=Array.from({length:124},(_,id)=>({id,last_enriched_at:new Date(10000-id)}));
+  for (let missing=0; missing<=4; missing++){
+    const items=rows.map(row=>({...row,unmapped:row.id<missing}));
+    const selected=supplementalCohort(items.slice(0,4),items.slice(4),{rawg:140});
+    assert.ok(items.length + missing*3 + selected.size*2 + 2 <= 140);
+    assert.equal(selected.size,Math.floor((140-items.length-missing*3-2)/2));
+    assert.ok(selected.has(123));
   }
 });
