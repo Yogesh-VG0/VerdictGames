@@ -1162,8 +1162,11 @@ const readDiscoveryRecommendationIds = unstable_cache(async (today: string) => w
 }), ['homepage-recommendation-discovery-membership-v1'], { revalidate: 15 * 60 });
 
 async function readRecommendationIds(today: string) {
-  const primary = await measureHomepagePhase('database', () => readPrimaryRecommendationIds(today));
-  const discovery = await measureHomepagePhase('database', () => readDiscoveryRecommendationIds(today)).catch(() => []);
+  // Independent membership reads share the existing three-slot limiter.
+  const [primary, discovery] = await Promise.all([
+    measureHomepagePhase('database', () => readPrimaryRecommendationIds(today)),
+    measureHomepagePhase('database', () => readDiscoveryRecommendationIds(today)).catch(() => []),
+  ]);
   return [...new Set([...primary, ...discovery])];
 }
 
@@ -1484,15 +1487,18 @@ export async function loadHomepageMostAnticipated(): Promise<HomepageAnticipated
   return (await loadHomepageMostAnticipatedWithStatus()).data;
 }
 
+function buildingPreview() {
+  return process.env.VERCEL_ENV === 'preview' && process.env.VERDICT_VISIBILITY_TRIAL === '1'
+    && process.env.VERDICT_HOME_PRERENDER === '1';
+}
+
 export async function loadHomepageMostAnticipatedWithStatus() {
   if (process.env.NEXT_PUBLIC_SUPABASE_URL) {
     try {
       // Next retains the last successful cache value during stale revalidation.
       // The isolated build may run outside the database region. Keep each
       // database call bounded and allow the full sequence only at build time.
-      const buildingPreview = process.env.VERCEL_ENV === 'preview' &&
-        process.env.VERDICT_VISIBILITY_TRIAL === '1' && process.env.NEXT_PHASE === 'phase-production-build';
-      const snapshot = await boundedHomepageRead(buildingPreview ? 9000 : 3500, getCachedHomepageMostAnticipated);
+      const snapshot = await boundedHomepageRead(buildingPreview() ? 9000 : 3500, getCachedHomepageMostAnticipated);
       if (isValidAnticipationSnapshot(snapshot.fetchedAt)) {
         const today = new Date(Date.now()).toISOString().slice(0, 10);
         return {
@@ -1567,7 +1573,7 @@ export async function fetchHomepageData(): Promise<HomepageData> {
     measureHomepagePhase('rail_trending', () => boundedHomepageRead(7500, cachedTrending)),
     measureHomepagePhase('rail_new_releases', () => boundedHomepageRead(7500, cachedNewReleases)),
     measureHomepagePhase('rail_top_rated', () => boundedHomepageRead(9000, cachedTopRated)),
-    measureHomepagePhase('rail_recommendations', () => boundedHomepageRead(9000, cachedRecommendations)),
+    measureHomepagePhase('rail_recommendations', () => boundedHomepageRead(buildingPreview() ? 18000 : 9000, cachedRecommendations)),
   ]);
 
   const finishSelection = startHomepagePhase('candidate_selection');
