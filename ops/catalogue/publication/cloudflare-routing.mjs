@@ -137,22 +137,34 @@ export function verifyHeldWithdrawalIngress(config,token,release,build,send=fetc
 
 // During an unexpired signed handoff the journal and predecessor certificate
 // admit the exact successor. A closed shell is a failure in this case.
-export async function verifyPairIngress(config,token,release,build,candidate,now,send=fetch){
+export async function verifyPairIngress(config,token,release,build,candidate,now,send=fetch,wait=ms=>new Promise(resolve=>setTimeout(resolve,ms))){
   requireMatch(Number.isSafeInteger(candidate.predecessorPages) && Number.isSafeInteger(now) &&
     candidate.successor.generation===release.generation && candidate.from<=now && now<candidate.until);
   const closed=candidate.closedPages===true;
   requireMatch(closed ? candidate.predecessorPages<=now :
     !Object.hasOwn(candidate,'closedPages') && now<candidate.predecessorPages);
-  return verifyTransitionIngress(config,token,release,build,send,!closed);
+  const previous=candidate.active?.generation;
+  const retry=!closed && valid(sha,previous) && previous!==release.generation &&
+    Math.min(candidate.until,candidate.predecessorPages)>now+30000;
+  return verifyTransitionIngress(config,token,release,build,send,!closed,retry?{previous,wait}:null);
 }
 
-async function verifyTransitionIngress(config,token,release,build,send,live){
+async function verifyTransitionIngress(config,token,release,build,send,live,retry){
   requireMatch(valid(sha,build)&&valid(sha,config.cloudflareRouting.runtimePin)&&
     release?.generation===config.cloudflareRouting.signedOrigin);
-  const {routingVersion,canonical}=await inspectPublicRoute(config,token,release,send);
+  let {routingVersion,canonical}=await inspectPublicRoute(config,token,release,send);
   const safe=r=>!r.headers.has('set-cookie')&&!r.headers.has('location')&&
     /(?:^|,)\s*no-store\s*(?:,|$)/i.test(r.headers.get('cache-control')??'');
   requireMatch(safe(canonical));
+  // A remote edge can still be serving the signed predecessor after the
+  // deployment readback. Repeat only the read and never accept that response.
+  if(retry && canonical.status===200 && canonical.headers.get('content-type')?.startsWith('text/html') &&
+      canonical.headers.get('x-verdict-generation')===retry.previous){
+    await retry.wait(5000);
+    const next=await inspectPublicRoute(config,token,release,send);
+    requireMatch(next.routingVersion===routingVersion && safe(next.canonical));
+    canonical=next.canonical;
+  }
   if(live)requireMatch(canonical.status===200 && canonical.headers.get('content-type')?.startsWith('text/html') &&
     canonical.headers.get('x-verdict-generation')===release.generation);
   else requireMatch(canonical.status===503&&!canonical.headers.has('x-verdict-generation'));

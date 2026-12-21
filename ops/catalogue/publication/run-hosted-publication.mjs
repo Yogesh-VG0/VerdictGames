@@ -1,4 +1,5 @@
 import {hasPairAuthority} from './paired-rollout-authority.mjs';
+import {verifyRetainedDelivery} from './retained-delivery.mjs';
 import {pathToFileURL as entryURL} from 'node:url';
 import {sealAcceptedRoutes} from './accepted-pair-routes.mjs';
 import {cloudflareRouteIdentity as routeIdentityForSeal} from './cloudflare-routing.mjs';
@@ -910,8 +911,12 @@ export async function run(env, allowPreparation = true, readBudget, admissionSam
       const route=withdrawalRoute(config,opened,env.CATALOGUE_WITHDRAWAL_ROUTING_SHA256,successor,Date.now());
       const ingress=await verifyPairIngress(route.config,readToken,route.pins,config.cloudflareWithdrawal.applicationBuild,candidate,Date.now());
       if(route.config.cloudflareRouting.clientAssets){
-        assert.ok(hasPairAuthority(env));
-        await env.verifyDirect(route.config.cloudflareRouting.clientAssets);
+        const pin=route.config.cloudflareRouting.clientAssets;
+        if(hasPairAuthority(env)) await env.verifyDirect(pin);
+        else {
+          assert.ok(resumeCertificate && config.cloudflareRouting.clientAssets===pin);
+          await verifyRetainedDelivery(config.cloudflareWithdrawal.applicationBuild,pin);
+        }
       }
       return ingress;
     }
