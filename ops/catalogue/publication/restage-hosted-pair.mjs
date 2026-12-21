@@ -1,3 +1,4 @@
+import {directDelivery} from './verified-client-assets.mjs';
 import {checkFrozenRenewal,nextRetirement,renewalPolicy} from './paired-renewal-policy.mjs';
 import {workerInventory} from './worker-retention.mjs';
 import assert from 'node:assert/strict';
@@ -50,6 +51,11 @@ export async function restageHostedPair({env,staged,accountId,active,pages,readQ
   if(routine){
     const from=Date.now();
     checkFrozenRenewal({policy:grant,verified,prior:routine.prior,now:from});
+    assert.equal(grant.clientAssets,staged.successor.clientAssets);
+    assert.equal(grant.clientAssets,staged.recovery.clientAssets);
+    if(grant.clientAssets!==undefined){
+      for(const lane of verified.result.runtime)directDelivery(lane,env.CATALOGUE_CLIENT_ADDRESSES,grant.clientAssets);
+    }
     const inventory=await workerInventory({read,accountId,gateway});
     const review=await nextRetirement({policy:grant,inventory,staged,read,now:from});
     request={review,from,until:from+3600000};

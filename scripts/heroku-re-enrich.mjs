@@ -57,10 +57,11 @@ if (!shouldRun) { await closeDb(sql, 're-enrich'); process.exit(0); }
 
 const locked = await acquireLock(sql, 're-enrich');
 if (!locked) { await closeDb(sql, 're-enrich'); process.exit(0); }
-const run = await startRun(sql, 're-enrich', { limit: LIMIT });
+let run;
 
 let rotation = null;
 try {
+  run = await startRun(sql, 're-enrich', { limit: LIMIT }, {strict:true});
   const data = await reEnrichBatch(sql, { limit: LIMIT });
 
   if (data.log?.length > 0) {
@@ -94,15 +95,16 @@ try {
   console.log(`\n⏱ Time: ${elapsed}s`);
 
   await finishRun(sql, run.id, {
+    strict:true,
     rows_scanned: data.total,
     outcome: rotation?.deferred || data.budgetDeferred ? 'deferred' : null,
     rows_updated: data.refreshed,
-    metadata: { rotation, budgetDeferred:data.budgetDeferred, elapsed, failed: data.failed, limit: LIMIT, selectedMetadataCoverage: data.coverage, catalogueBeforeRefresh: data.catalogue },
+    metadata: { github_run_id:process.env.GITHUB_RUN_ID||null, rotation, budgetDeferred:data.budgetDeferred, elapsed, failed: data.failed, limit: LIMIT, selectedMetadataCoverage: data.coverage, catalogueBeforeRefresh: data.catalogue },
   });
 } catch (err) {
   console.error(`❌ Re-enrichment failed:`, err.message);
   try {
-    await finishRun(sql, run.id, { error_message: err.message, metadata: { rotation } });
+    if (run) await finishRun(sql, run.id, { error_message: err.message, metadata: { rotation } });
   } catch (logError) {
     console.error(`❌ Could not record re-enrichment failure: ${logError.message}`);
   }

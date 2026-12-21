@@ -55,7 +55,8 @@ async function prepare(env){
   const accounting=createPublicationD1({accountId,databaseId:visibilityDatabaseId,readToken,
     writeToken:env.CATALOGUE_PUBLISHER_D1_WRITE_TOKEN.trim()});
   const budget=await openAdministrativeReadBudget({control:accounting,limit:32000,
-    readUsage:()=>readPublicationQuota({...config,analyticsToken:readToken,billingToken:readToken})});
+    readUsage:()=>readPublicationQuota({...config,analyticsToken:readToken,billingToken:readToken,
+      waitForRollover:ms=>new Promise(resolve=>setTimeout(resolve,ms))})});
   const key=Buffer.from(env.CATALOGUE_PUBLISHER_SIGNING_KEY,'base64');
   let sql;
   try{

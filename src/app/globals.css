@@ -127,6 +127,13 @@ html {
   overflow-x: clip;
 }
 
+/* Keep tab focus clear of fixed navigation and the device safe area. */
+@media (width < 48rem) {
+  html {
+    scroll-padding-block: 4rem calc(4.5rem + env(safe-area-inset-bottom, 0px));
+  }
+}
+
 body {
   overflow-x: clip;
   background: var(--vg-bg);

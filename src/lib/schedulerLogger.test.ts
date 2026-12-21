@@ -34,9 +34,16 @@ describe("isInfrastructureDbError", () => {
 
 describe('maintenance outcome logging', () => {
   it('records deferral separately from successful maintenance', async () => {
-    const sql = vi.fn().mockResolvedValue([]);
+    const sql = vi.fn().mockResolvedValue({ count: 1 });
     await finishRun(sql, 'local-run', { outcome: 'deferred', error_message: 'Provider down', strict: true });
     expect(sql.mock.calls[0][1]).toBe('deferred');
+  });
+  it('requires an open receipt and never replaces a terminal outcome after an ambiguous response', async () => {
+    const sql = vi.fn().mockResolvedValue({ count: 0 });
+    await expect(finishRun(sql, null, { strict: true })).rejects.toThrow('ID is missing');
+    expect(sql).not.toHaveBeenCalled();
+    await expect(finishRun(sql, 'run', { strict: true })).rejects.toThrow('No open scheduler receipt');
+    expect(sql.mock.calls[0][0].join('?')).toContain("AND status = 'running' AND finished_at IS NULL");
   });
   it('does not silently pass when required deferral logging fails', async () => {
     const failure = Object.assign(new Error('permission denied'), { code: '42501' });

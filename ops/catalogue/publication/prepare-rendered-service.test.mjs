@@ -92,6 +92,24 @@ test('paired shell switches on the query interval and stops on revocation, wrong
   assert.equal(await status(-1),503);
   for(const ms of [0,179999,180000,300001,479999])assert.equal(await status(ms),200);
   assert.equal(await status(480000),503);
+  const separate=pairedShell(args.application.manifest,sequence,digest(sequence),plan.pin,source.certificateExpires);
+  let forwarded=0;
+  const get=(path,opts={},headers={})=>separate.fetch(new Request('https://www.verdict.games'+path,
+    {headers:{accept:'text/html',...headers}}),{...env,APP:{fetch(){forwarded++;return new Response('bad')}},...opts});
+  for(const path of ['/about','/terms','/privacy']){
+    const result=await get(path);
+    assert.equal(result.status,200);
+    assert.equal(result.headers.get('cache-control'),'private, no-store');
+  }
+  for(const path of ['/','/calendar','/search','/auth/confirm','/about?test','/compare','/deals','/settings'])
+    assert.equal((await get(path)).status,503);
+  for(const key of ['APP_BUILD','APP_SHELL_MANIFEST','PUBLIC_SHELL_MANIFEST','FROZEN_LEASE_PIN','READ_ADMISSION_GENERATION'])
+    assert.equal((await get('/about',{[key]:'f'.repeat(64)})).status,503);
+  for(const key of ['cookie','authorization','next-action'])
+    assert.equal((await get('/about',{},{[key]:'test'})).status,503);
+  assert.equal(forwarded,0);
+  t.mock.timers.setTime(source.certificateExpires);
+  assert.equal((await get('/about')).status,503);
   assert.equal(await status(301000,{FROZEN_LEASE_PIN:'e'.repeat(64)}),503);
   allowed=false;
   assert.equal(await status(301000),503);

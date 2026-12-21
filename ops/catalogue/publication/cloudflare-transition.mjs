@@ -162,8 +162,13 @@ export function attachHeldRoutes(base,held,staged) {
   const isolated=Object.hasOwn(staged.successor?.workers??{},'PRIVATE_APPLICATION');
   const restored=isolated && sha(routes[0].freezeControls);
   if(restored)requireMatch(routes.every(route=>route.freezeControls===routes[0].freezeControls));
+  requireMatch(staged.successor.clientAssets===staged.recovery.clientAssets);
   for(const [index,route] of routes.entries()) {
-    requireMatch(keys(route,(restored||index>0)&&isolated&&sha(route.freezeControls)?'freezeControls,pin,runtimePin,signedOrigin,workers,zoneId':'pin,runtimePin,signedOrigin,workers,zoneId') &&
+    const frozen=(restored||index>0)&&isolated&&sha(route.freezeControls);
+    const direct=Object.hasOwn(route,'clientAssets');
+    if(direct)requireMatch(restored&&frozen&&sha(route.clientAssets));
+    const fields=(direct?'clientAssets,':'')+(frozen?'freezeControls,':'')+'pin,runtimePin,signedOrigin,workers,zoneId';
+    requireMatch(keys(route,fields) &&
       keys(route.workers,(restored||index>0)&&isolated?'EXPLORE,GATEWAY,ORIGIN,OWNER,PRIVATE_APPLICATION,SEARCH,SHELL':'EXPLORE,GATEWAY,ORIGIN,OWNER,SEARCH,SHELL') &&
       Object.values(route.workers).every(worker=>keys(worker,'etag,name,version')));
   }
