@@ -13,7 +13,10 @@ test('database reservations fence a Vercel read without a signed application lea
     }
     let reads=0;
     const key='b'.repeat(64);
-    const env={VERDICT_VISIBILITY_ACCESS:key,VISIBILITY:{prepare(query) {
+    const env={VERDICT_VISIBILITY_ACCESS:key,VISIBILITY:{withSession(mode) {
+      assert.equal(mode,'first-primary');
+      return this;
+    },prepare(query) {
       reads++;
       return {first:()=>db.prepare(query).get()};
     }}};

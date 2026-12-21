@@ -24,7 +24,7 @@ export async function catalogueAdmission(pathname: string, env: NodeJS.ProcessEn
   });
   const endpoint = env.VERDICT_VISIBILITY_ENDPOINT ?? '';
   const key = env.VERDICT_VISIBILITY_ACCESS ?? '';
-  if (!/^https:\/\/verdictgames-[a-z0-9-]+\.yogeshvadivel456\.workers\.dev\/internal\/visibility$/.test(endpoint)
+  if (endpoint !== 'https://verdictgames-withdrawal-ledger-rehearsal.yogeshvadivel456.workers.dev/internal/visibility'
       || !/^[a-f0-9]{64}$/.test(key)) return closed();
   try {
     const nonce = randomUUID();

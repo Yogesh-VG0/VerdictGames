@@ -6,7 +6,7 @@ import { NextRequest } from 'next/server';
 
 const env = {
   NODE_ENV: 'production' as const, VERCEL_ENV:'production',
-  VERDICT_VISIBILITY_ENDPOINT:'https://verdictgames-fixture.yogeshvadivel456.workers.dev/internal/visibility',
+  VERDICT_VISIBILITY_ENDPOINT:'https://verdictgames-withdrawal-ledger-rehearsal.yogeshvadivel456.workers.dev/internal/visibility',
   VERDICT_VISIBILITY_ACCESS:'a'.repeat(64),
 };
 const expected = '3ff64dd26d28c7feaf9fdca238c067f79858da9a2ade44ff323e39e13942b04d';
@@ -43,7 +43,7 @@ test('security decisions do not depend on the age of a metadata snapshot',async(
 test('rejects missing configuration, outages and untrusted endpoints, keeps auth and policy reachable',async()=>{
   const send=vi.fn(async()=>{throw Error('offline');});
   for(const pathname of ['/api/auth/me','/privacy','/about']) expect(await catalogueAdmission(pathname,env,send)).toBeNull();
-  for(const url of ['', 'https://example.com/internal/visibility']){
+  for(const url of ['', 'https://example.com/internal/visibility', env.VERDICT_VISIBILITY_ENDPOINT.replace('withdrawal-ledger-rehearsal','source-mutation')]){
     expect((await catalogueAdmission('/',{...env,VERDICT_VISIBILITY_ENDPOINT:url},send))?.status).toBe(503);
   }
   expect((await catalogueAdmission('/', { NODE_ENV:'production', VERCEL:'1' }, send))?.status).toBe(503);
