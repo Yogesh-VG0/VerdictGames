@@ -136,6 +136,30 @@ await Promise.all(
           assert.ok(await day.evaluate(el => el === document.activeElement));
         }
       });
+      await check('Calendar platform keyboard visibility', async () => {
+        const viewport = p.viewportSize();
+        const options = main.getByRole('group', { name: 'Filter calendar by platform' }).getByRole('button');
+        try {
+          await p.setViewportSize({ width: 320, height: 780 });
+          const count = await options.count();
+          assert.ok(count > 1);
+          await options.first().focus();
+          for (const direction of [1, -1]) {
+            for (let step = 1; step < count; step++) {
+              await p.keyboard.press(direction === 1 ? 'Tab' : 'Shift+Tab');
+              const option = options.nth(direction === 1 ? step : count - 1 - step);
+              const visible = await option.evaluate(el => {
+                const button = el.getBoundingClientRect();
+                const rail = el.closest('[role="group"]').getBoundingClientRect();
+                return el === document.activeElement && button.left >= rail.left - 1 && button.right <= rail.right + 1;
+              });
+              assert.ok(visible, 'Keyboard focus clipped on ' + await option.innerText());
+            }
+          }
+        } finally {
+          await p.setViewportSize(viewport);
+        }
+      });
       const current = new Date().toISOString().slice(0,7);
       const months = await main.locator('button[data-active]').all();
       assert.equal(months.length,12);
