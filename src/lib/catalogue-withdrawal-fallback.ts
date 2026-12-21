@@ -17,20 +17,29 @@ const withdrawnPaths = new Set([
   'fbf1524bd1ecbfc5ba01ead13efbfa9e7a45aa9e0124cfdfeb32c41ba01ac12d',
 ]);
 
-export function withdrawnCatalogueFallback(pathname: string) {
+// API detail and panel routes share the page's settled identity. Never
+// match private account, library or administrative endpoints here.
+export function catalogueIdentityPath(pathname: string) {
   let path = pathname.toLowerCase();
+  if (path.startsWith('/api/games/')) path = '/game/' + path.slice('/api/games/'.length);
+  if (path.startsWith('/api/developers/')) path = path.slice('/api'.length);
   if (!path.startsWith('/game/') && !path.startsWith('/developers/')) return null;
   // Resolve the framework's single decoded route segment before comparing
   // the fallback digest. Reject ambiguous segment boundaries and bad escapes.
-  if (/%2f/i.test(path)) return denied();
+  if (/%2f/i.test(path)) return false;
   try {
     path = decodeURIComponent(path).toLowerCase().replace(/\/+$/, '');
   } catch {
-    return denied();
+    return false;
   }
-  if (/[\\%?#]/.test(path) || Array.from(path).some(c => c.charCodeAt(0) < 32) || path.includes('//')) return denied();
-  if (!withdrawnPaths.has(createHash('sha256').update(path).digest('hex'))) return null;
+  if (/[\\%?#]/.test(path) || Array.from(path).some(c => c.charCodeAt(0) < 32) || path.includes('//')) return false;
+  return path.split('/', 3).join('/');
+}
 
+export function withdrawnCatalogueFallback(pathname: string) {
+  const path = catalogueIdentityPath(pathname);
+  if (path === null) return null;
+  if (path !== false && !withdrawnPaths.has(createHash('sha256').update(path).digest('hex'))) return null;
   return denied();
 }
 
