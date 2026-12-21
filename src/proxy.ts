@@ -43,9 +43,10 @@ export async function proxy(request: NextRequest) {
     }
   }
 
-  // Only rate-limit API routes
+  // HTML, RSC and metadata can be served from cache without reaching a
+  // handler. Admission still runs here even though burst limits do not.
   if (!pathname.startsWith("/api/") && pathname !== '/search') {
-    return NextResponse.next();
+    return (await catalogueAdmission(pathname, process.env)) ?? NextResponse.next();
   }
 
   const method = request.method;

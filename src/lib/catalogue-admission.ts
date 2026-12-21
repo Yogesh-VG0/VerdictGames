@@ -10,7 +10,10 @@ const independent = new Set([
 ]);
 
 export async function catalogueAdmission(pathname: string, env: NodeJS.ProcessEnv, send = fetch) {
-  if (env.VERCEL_ENV !== 'production' && env.VERDICT_VISIBILITY_TRIAL !== '1') return null;
+  // A hosted deployment with missing environment classification must not
+  // silently fall through to the local development behavior.
+  if (env.VERCEL_ENV !== 'production' && env.VERDICT_VISIBILITY_TRIAL !== '1' &&
+      !(env.VERCEL === '1' && !env.VERCEL_ENV)) return null;
   if (independent.has(pathname)) return null;
   const closed = () => new Response('Catalogue verification unavailable', {
     status: 503,

@@ -1,7 +1,8 @@
 import { expect, test, vi } from 'vitest';
 import { catalogueAdmission } from './catalogue-admission';
 import { unstable_doesMiddlewareMatch } from 'next/experimental/testing/server';
-import { config } from '../proxy';
+import { config, proxy } from '../proxy';
+import { NextRequest } from 'next/server';
 
 const env = {
   NODE_ENV: 'production' as const, VERCEL_ENV:'production',
@@ -45,6 +46,53 @@ test('rejects missing configuration, outages and untrusted endpoints, keeps auth
   for(const url of ['', 'https://example.com/internal/visibility']){
     expect((await catalogueAdmission('/',{...env,VERDICT_VISIBILITY_ENDPOINT:url},send))?.status).toBe(503);
   }
+  expect((await catalogueAdmission('/', { NODE_ENV:'production', VERCEL:'1' }, send))?.status).toBe(503);
   expect(send).not.toHaveBeenCalled();
   expect((await catalogueAdmission('/calendar',env,send))?.status).toBe(503);
+});
+
+test('the proxy enforces admission before passing HTML, RSC, metadata and APIs to Next caches', async () => {
+  const send = vi.fn(async (_url: string | URL | Request, init?: RequestInit) => {
+    const challenge = new Headers(init?.headers).get('x-visibility-challenge')!;
+    return new Response(null, { status: 204, headers: {
+      'X-Visibility-Challenge': challenge, 'X-Visibility-Epoch': '5',
+      'X-Visibility-Exclusions': expected, 'Cache-Control': 'private, no-store',
+    } });
+  });
+  try {
+    for (const [k,v] of Object.entries(env)) if (k !== 'NODE_ENV') vi.stubEnv(k,v);
+    vi.stubGlobal('fetch',send);
+    const paths = ['/', '/game/demo', '/game/demo?_rsc=1', '/developers/demo', '/game/demo.rsc',
+      '/api/games/demo/reviews', '/search', '/explore', '/lists/a', '/sitemap.xml', '/sitemap-community.xml'];
+    for (const path of paths) {
+      const req = new NextRequest('https://www.verdict.games' + path, {
+        method: path === '/game/demo' ? 'HEAD' : 'GET',
+        headers: path.includes('_rsc=') ? { RSC: '1' } : {},
+      });
+      const response = await proxy(req);
+      expect(response.status, path).toBe(503);
+      expect(response.headers.has('x-middleware-next')).toBe(false);
+      for (const key of ['cache-control', 'cdn-cache-control', 'vercel-cdn-cache-control']) {
+        expect(response.headers.get(key)).toContain('no-store');
+      }
+    }
+    expect(send).toHaveBeenCalledTimes(paths.length);
+    for (const path of ['/about', '/api/auth/me', '/privacy']) {
+      const r = await proxy(new NextRequest('https://www.verdict.games' + path));
+      expect(r.headers.get('x-middleware-next')).toBe('1');
+    }
+    expect(send).toHaveBeenCalledTimes(paths.length);
+    send.mockImplementationOnce(async (_url, init) => new Response(null, {
+      status: 204, headers: {
+        'X-Visibility-Challenge': new Headers(init?.headers).get('X-Visibility-Challenge')!,
+        'X-Visibility-Epoch': '4', 'X-Visibility-Exclusions': expected, 'Cache-Control': 'private, no-store',
+      },
+    }));
+    const approved = await proxy(new NextRequest('https://www.verdict.games/'));
+    expect(approved.headers.get('x-middleware-next')).toBe('1');
+    expect(send).toHaveBeenCalledTimes(paths.length + 1);
+  } finally {
+    vi.unstubAllGlobals();
+    vi.unstubAllEnvs();
+  }
 });
