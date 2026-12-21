@@ -35,10 +35,24 @@ export function observedRollover(samples, midnight) {
     samples.some(s => valid(s) && s.at >= midnight && s.at < midnight + hour);
 }
 
+export function selectedObservations(runs,cycles,midnight) {
+  const finished = runs.filter(r => r.conclusion === 'success' && r.run_attempt === 1 && r.head_branch === 'main')
+    .map(r => ({...r,at:Date.parse(r.run_started_at)})).sort((a,b) => a.at-b.at);
+  return [...new Set([finished.filter(r=>r.at<midnight && r.at>=midnight-hour).at(-1),
+    finished.find(r=>r.at>=midnight && r.at<midnight+hour),
+    ...cycles.map((c,i)=>finished.find(r=>r.at>c.at && r.at<Math.min(c.pages,cycles[i+1]?.at??Infinity)))].filter(Boolean))];
+}
+
 function observe(now) {
   const gh = (...args) => execFileSync('gh', args, {encoding:'utf8', stdio:['ignore','pipe','pipe'], timeout:15000});
   const api = path => JSON.parse(gh('api', 'repos/Yogesh-VG0/VerdictGames/actions/' + path));
   const runs = api('workflows/public-page-health.yml/runs?branch=main&event=schedule&per_page=100').workflow_runs;
+  const actor = process.env.EXTERNAL_CRON_ACTOR_ID;
+  if (/^[1-9]\d+$/.test(actor??'')) {
+    const slots = api('workflows/scheduled-maintenance.yml/runs?branch=main&event=workflow_dispatch&per_page=100').workflow_runs;
+    // A completed maintenance job alone is never proof of public delivery.
+    for(const r of slots) if(String(r.actor.id)===actor && /:(13|17):/.test(r.created_at)) runs.push({...r,hourly:true});
+  }
   const midnight = Math.floor(now/day)*day;
   const artifacts = api('artifacts?name=paired-public-readback&per_page=3').artifacts;
   const cycles = [];
@@ -52,15 +66,19 @@ function observe(now) {
     if (row.head !== run.head_sha || row.run !== String(run.id) || row.operation !== 'scheduled') break;
     cycles.unshift(row);
   }
-  const finished = runs.filter(r => r.conclusion && r.run_attempt === 1)
-    .map(r => ({...r,at:Date.parse(r.run_started_at)})).sort((a,b) => a.at-b.at);
-  const selected = new Set([finished.filter(r=>r.at<midnight).at(-1),finished.find(r=>r.at>=midnight),
-    ...cycles.map(c=>finished.find(r=>r.at>c.at && r.at<c.pages))]);
   const samples = [];
-  for (const r of selected) {
-    if (r?.conclusion !== 'success') continue;
-    const match = gh('run','view',String(r.id),'--log').match(/Verified public observation (\{[^\r\n]+\})/);
-    if (match) samples.push({...JSON.parse(match[1]),run:r.id});
+  for (const r of selectedObservations(runs,cycles,midnight)) {
+    const args = ['run','view',String(r.id),'--log'];
+    if(r.hourly){
+      const job=api('runs/'+r.id+'/jobs?per_page=100').jobs.find(j=>j.name==='public-expiry' && j.conclusion==='success');
+      if(!job) continue;
+      args.push('--job',String(job.id));
+    }
+    const match = gh(...args).match(/Verified public observation (\{[^\r\n]+\})/);
+    if (match) {
+      const sample=JSON.parse(match[1]);
+      if(sample.at>=r.at && sample.at<=Date.parse(r.updated_at)+1000) samples.push({...sample,run:r.id});
+    }
   }
   return {threeScheduled:renewalEvidence(cycles,samples),sampledUtcRollover:observedRollover(samples,midnight),
     acceptedRuns:cycles.map(c=>c.run),publicRuns:samples.map(s=>s.run)};
@@ -69,7 +87,7 @@ function observe(now) {
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const now = Date.now();
   // Share the existing health schedule. No extra requests to the website.
-  if (now % day >= hour && now % day < 1.5*hour) {
+  if (now % day >= hour) {
     try {
       const result = observe(now);
       console.log(JSON.stringify(result));

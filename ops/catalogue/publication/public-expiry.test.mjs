@@ -59,3 +59,23 @@ test('only validated live deadlines enter the scheduler log',async()=>{
   assert.equal(failures.length,2);
   assert.deepEqual(observations,[['pages',new Date(deadline).toISOString(),180*60000]]);
 });
+test('independent hourly samples bind populated home and signed identity without a third request',async()=>{
+  for(const populated of [true,false]){
+    const receipts=[];
+    let calls=0;
+    const failures=await checkPublicExpiry({clock:()=>before,receipt:sample=>receipts.push(sample),send:async url=>{
+      calls++;
+      const html=['one','two','three'].map(id=>'<a href="/game/'+id+'">link</a>').join('');
+      return url.endsWith('/')?new Response(populated?html:'<script>'+html+'</script>',{headers:{
+        'content-type':'text/html','x-verdict-pages-until':String(deadline),'x-verdict-runtime-until':String(deadline),
+        'x-verdict-application-build':'b'.repeat(64)
+      }}):new Response('game',{headers:{'content-type':'text/html','x-verdict-catalogue-until':String(deadline),
+        'x-verdict-generation':'a'.repeat(64)}});
+    }});
+    assert.equal(calls,2);
+    assert.equal(failures.length,populated?0:1);
+    assert.equal(receipts.length,populated?1:0);
+    if(populated) assert.deepEqual(receipts[0],{games:3,at:before,pages:deadline,catalogue:deadline,runtime:deadline,
+      build:'b'.repeat(64),generation:'a'.repeat(64)});
+  }
+});
