@@ -899,7 +899,7 @@ export async function reEnrichBatch(sql, { limit = 10 } = {}) {
 
   // Record only aggregate ages for rows already selected. Do not issue a
   // second catalogue scan or count missing observations as fresh.
-  const coverage = { ...(admittedRotation ? { deferFull:0, deferIgdb:0 } : {}), compactSuccess:0, fullSuccess:0, rawgGalleryRequestsAvoided:0, supplementalSuccess:0, batchedIgdb:rotationEvidence?.size ?? 0, priority: priority.length, rotating: rotating.length,
+  const coverage = { ...(admittedRotation ? { deferFull:0, deferIgdb:0, rawgGalleryRequestsAvoided:0 } : {}), compactSuccess:0, fullSuccess:0, supplementalSuccess:0, batchedIgdb:rotationEvidence?.size ?? 0, priority: priority.length, rotating: rotating.length,
     missing: 0, oldestHours: null, exceptions: 0, deferred: 0, locked: 0 };
   let ok = 0, fail = 0;
   let budgetDeferred=0;
