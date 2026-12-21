@@ -51,3 +51,22 @@ test('asset buckets must refer to known files exactly once and return a completi
   assert.equal(await attempt([]),'a.b.c');
   assert.equal(writes,1);
 });
+
+test('only the exact previous private version may briefly remain visible after a confirmed write',async()=>{
+  const {readPrivateDeployment}=await import('./restage-hosted-pair.mjs');
+  const state=(version_id,percentage=100)=>({versions:[{version_id,percentage}]});
+  const transition={old:'old',expected:'next',fresh(){}};
+  let reads=0;
+  const pauses=[];
+  const result=await readPrivateDeployment(async()=>state(++reads===3?'next':'old'),transition,async ms=>pauses.push(ms));
+  assert.deepEqual(result,state('next'));
+  assert.deepEqual(pauses,[500,1000]);
+  for(const bad of [state('other'),state('old',98),{versions:[]},{versions:[...state('old').versions,...state('next').versions]}]){
+    await assert.rejects(readPrivateDeployment(async()=>bad,transition,async()=>assert.fail('no retry')));
+  }
+  reads=0;
+  await assert.rejects(readPrivateDeployment(async()=>{reads++;return state('old')},transition,async()=>{}),/deadline/);
+  assert.equal(reads,6);
+  await assert.rejects(readPrivateDeployment(async()=>{throw Error('403')},transition,async()=>assert.fail('no retry')),/403/);
+  await assert.rejects(readPrivateDeployment(async()=>assert.fail('expired'),{...transition,fresh(){throw Error('expired isolation')}}),/expired isolation/);
+});

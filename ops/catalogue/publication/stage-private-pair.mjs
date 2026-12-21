@@ -129,7 +129,7 @@ export async function stagePrivatePair({archive,root,input,approval,observe,guar
     fresh();
     const expected=await deploy({name:config.name,config,role,worker,files:verified.files,old,secretNames,fresh});
     check(uuid.test(expected)&&expected!==old);
-    const saved=verifyPrivateBindings({...await observe(config.name),config,role,expected,after:true});
+    const saved=verifyPrivateBindings({...await observe(config.name,{old,expected,fresh}),config,role,expected,after:true});
     await record({phase:'verified',lane,role,...saved});
     receipts.push({lane,role,...saved});
   }

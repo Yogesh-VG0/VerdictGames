@@ -2,6 +2,7 @@ import {directDelivery} from './verified-client-assets.mjs';
 import {checkFrozenRenewal,nextRetirement,renewalPolicy} from './paired-renewal-policy.mjs';
 import {workerInventory} from './worker-retention.mjs';
 import assert from 'node:assert/strict';
+import {setTimeout as delay} from 'node:timers/promises';
 import {createHash} from 'node:crypto';
 import {privateVersionDeploy} from './private-version-upload.mjs';
 import {pathToFileURL} from 'node:url';
@@ -35,6 +36,24 @@ export function privateRequest(env,now=Date.now()){
     review.slots.every(slot=>/^[a-f0-9]{12}$/.test(slot))&&
     [plan,review.reviewPin,review.versionsPin,receipt.artifactSha256].every(x=>pin.test(x)));
   return request;
+}
+
+// A successful deployment can briefly read back its exact predecessor.
+// Only retry GETs. Any third version, split, read failure or expiry stops the job.
+export async function readPrivateDeployment(read,transition,pause=delay){
+  if(!transition)return read();
+  const {old,expected,fresh}=transition;
+  check(old!==expected);
+  for(const ms of [0,500,1000,2000,4000,8000]){
+    if(ms)await pause(ms);
+    fresh();
+    const dep=await read();
+    fresh();
+    check(dep.versions.length===1&&dep.versions[0].percentage===100);
+    if(dep.versions[0].version_id===expected)return dep;
+    check(dep.versions[0].version_id===old);
+  }
+  throw Error('Private deployment readback deadline exceeded');
 }
 
 export async function restageHostedPair({env,staged,accountId,active,pages,readQueue,routes,quota,progress,routine}){
@@ -77,8 +96,8 @@ export async function restageHostedPair({env,staged,accountId,active,pages,readQ
   const deploy=privateVersionDeploy({accountId,get,token:env.CATALOGUE_PUBLISHER_WORKER_WRITE_TOKEN.trim(),
     allowed:new Set(plan.allocation.jobs.map(j=>j.service)),hasher:await createBLAKE3(),progress});
   const deployment=async name=>(await get(name+'/deployments')).deployments[0];
-  const observe=async name=>{
-    const dep=await deployment(name);
+  const observe=async (name,transition)=>{
+    const dep=await readPrivateDeployment(()=>deployment(name),transition);
     const versionId=dep.versions[0].version_id;
     check(/^[0-9a-f-]{36}$/.test(versionId));
     const [settings,subdomain,version]=await Promise.all(['settings','subdomain','versions/'+versionId].map(s=>get(name+'/'+s)));
