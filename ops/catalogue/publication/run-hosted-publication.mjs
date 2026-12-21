@@ -6,7 +6,7 @@ import {recoveryDispatch,runForwardDispatch} from './forward-dispatch.mjs';
 import { heldDispatch, checkHeldBody } from './held-dispatch.mjs';
 import { buildGatewayApproval, switchWithdrawalGateway } from './cloudflare-gateway-switch.mjs';
 import { attachHeldRoutes, withdrawalRoute } from "./cloudflare-transition.mjs";
-import { verifyPageGapIngress, verifyClosedPredecessor, cloudflareRouteIdentity, verifyHeldWithdrawalIngress, inspectStagedGateway } from "./cloudflare-routing.mjs";
+import { verifyPageGapIngress, verifyClosedPredecessor, cloudflareRouteIdentity, verifyHeldWithdrawalIngress, verifyPairIngress, inspectStagedGateway } from "./cloudflare-routing.mjs";
 import assert from "node:assert/strict";
 import { eligibleHandoff, replacementId } from './sealed-handoff.mjs';
 import { sealRecoverySlot, assertSealRecovery } from "./seal-recovery.mjs";
@@ -908,7 +908,7 @@ export async function run(env, allowPreparation = true, readBudget, admissionSam
     let gateway, reconcileUntil, resumeCertificate=false;
     async function pendingIngress(){
       const route=withdrawalRoute(config,opened,env.CATALOGUE_WITHDRAWAL_ROUTING_SHA256,successor,Date.now());
-      return verifyHeldWithdrawalIngress(route.config,readToken,route.pins,config.cloudflareWithdrawal.applicationBuild);
+      return verifyPairIngress(route.config,readToken,route.pins,config.cloudflareWithdrawal.applicationBuild,candidate,Date.now());
     }
     if (handoff && mode === 'apply' && env.CATALOGUE_GATEWAY_ONCE) {
       assert.ok(!hostedSchedule && (hasPairAuthority(env) || env.GITHUB_ACTOR_ID === '175027490' &&

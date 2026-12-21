@@ -1,3 +1,4 @@
+import {inactiveVersion} from './inactive-upload.mjs';
 import { liveWindow } from './bridge-window.mjs';
 import assert from 'node:assert/strict';
 import { isDeepStrictEqual } from 'node:util';
@@ -47,8 +48,9 @@ export function acceptedBridgeRoutes({mode,expiredPair,base,held,staged,routePin
 // A post-bridge pin must come from the owner-digested private intake. Only
 // route manifests may cross this boundary, never accounts or credentials.
 // Verification alone cannot displace the acknowledged bridge in the queue.
-export async function verifyServingBridgePin({mode, expiredPair, bridge, queue, key, config, serving,
+export async function verifyServingBridgePin({cursor,mode, expiredPair, bridge, queue, key, config, serving,
   control, cloud, clock=Date.now}) {
+  if(cursor)check(mode==='verify-pin'&&expiredPair?.live===true);
   const restore=mode==='sign-and-queue' && !!expiredPair;
   check((mode==='verify-pin'||restore) && bridge?.kind==='acknowledged-withdrawal-v1' &&
     queue?.candidate_sha256===bridge.candidateSha256 && !!queue.accepted && !config.cloudflareWithdrawal);
@@ -96,7 +98,8 @@ export async function verifyServingBridgePin({mode, expiredPair, bridge, queue, 
       recovery:bridge.recovery,...(bridge.acceptedShells?{acceptedShells:bridge.acceptedShells}:{}),
       ...(bridge.acceptedOrigins?{acceptedOrigins:bridge.acceptedOrigins}:{})}};
   return inspectPredecessor({control,cloud,key,config,bridgeConfig,active,clock,forward,
-    routePin:bridge.routePin,candidateSha256:bridge.candidateSha256,deploymentId:bridge.deploymentId,live:expiredPair?.live===true},!!expiredPair,restore?successor.workerVersion:undefined);
+    routePin:bridge.routePin,candidateSha256:bridge.candidateSha256,deploymentId:bridge.deploymentId,live:expiredPair?.live===true},!!expiredPair,restore?successor.workerVersion:
+      cursor?inactiveVersion(cursor,active,queue.candidate_sha256).workerVersion:undefined);
 }
 
 // Read-only pre-upload qualification. The queue and prior deployment ID must

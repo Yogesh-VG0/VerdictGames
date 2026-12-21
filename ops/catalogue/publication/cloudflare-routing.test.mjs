@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {verifyHeldWithdrawalIngress,verifyPrivateBindings,verifyPrivateStagedBindings,cloudflareRouteIdentity,validRoutingVersion} from './cloudflare-routing.mjs';
+import {verifyPairIngress,verifyHeldWithdrawalIngress,verifyPrivateBindings,verifyPrivateStagedBindings,cloudflareRouteIdentity,validRoutingVersion} from './cloudflare-routing.mjs';
 import {publicationCanaries,verifyPublicationRouting,readRoutingCredential} from './hosted-publication-adapters.mjs';
 
 const token='test_'.repeat(8);
@@ -440,4 +440,30 @@ test('live pair requires exact shell, admission and serving ingress',async()=>{
   await assert.rejects(check({},true));
   for(const patch of [{live:false},{pages:now+459999},{admission:now+600001},{version:'21111111-1111-4111-8111-111111111111'}])
     await assert.rejects(check(patch));
+});
+
+test('live paired ingress proves the journal successor while closed recovery requires denial',async()=>{
+  const {config,send,state}=fixture();
+  config.cloudflareRouting.signedOrigin=state.signed='d'.repeat(64);
+  config.cloudflareRouting.runtimePin=state.runtime='e'.repeat(64);
+  const release={generation:state.signed,routingVersion:cloudflareRouteIdentity(config)};
+  const build='b'.repeat(64);
+  const candidate={successor:release,from:100,until:200,predecessorPages:300};
+  const expired={...candidate,closedPages:true,predecessorPages:90};
+  const probe=(pair,headers={},status=200,about=build,now=150)=>verifyPairIngress(config,token,release,build,pair,now,async(url,init)=>{
+    if(!url.startsWith('https://www.verdict.games/'))return send(url,init);
+    assert.equal(init.method,'HEAD');
+    const base={'content-type':'text/html; charset=utf-8','cache-control':'private, no-store'};
+    if(url.endsWith('/about'))return new Response(null,{headers:{...base,'x-verdict-build':about}});
+    return new Response(null,{status,headers:{...base,...(status===200&&{'x-verdict-generation':state.signed}),...headers}});
+  });
+  assert.equal((await probe(candidate)).handoff,true);
+  assert.equal((await probe(expired,{},503)).withdrawalHeld,true);
+  for(const h of [{'set-cookie':'a=b'},{location:'/'},{'cache-control':'public'},{'x-verdict-generation':'a'.repeat(64)},
+      {'x-verdict-generation':''},{'content-type':'application/json'}])await assert.rejects(probe(candidate,h));
+  for(const p of [expired,{...candidate,closedPages:true},{...candidate,predecessorPages:150},
+      {...candidate,successor:{generation:'f'.repeat(64)}}])await assert.rejects(probe(p));
+  await assert.rejects(probe(candidate,{},503));
+  await assert.rejects(probe(candidate,{},200,'other'));
+  await assert.rejects(probe(candidate,{},200,build,200));
 });

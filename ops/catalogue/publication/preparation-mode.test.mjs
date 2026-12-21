@@ -23,3 +23,13 @@ test('manual preparation defaults to sampling and schedule uses full mode',()=>{
   assert.deepEqual(preparationMode({...manual,PREPARE_COMPLETE:'true'},{}),{full:true});
   assert.deepEqual(preparationMode({...manual,GITHUB_EVENT_NAME:'schedule'},{}),{full:true,leadHours:6});
 });
+test('the single inactive-upload callback preserves its actual player slot and actor',()=>{
+  const slot='2026-12-21T10:13:00.000Z',at=Date.parse(slot);
+  const invoke=(s,t,patch={})=>preparationMode({...env,PAIR_FEED_SLOT:s,...patch},
+    {inputs:{mode:'external_cron',scheduled_slot_utc:s}},t);
+  assert.deepEqual(invoke(slot,at),{full:true,leadHours:8,slot:at,continuation:true});
+  assert.throws(()=>invoke(slot,at,{GITHUB_RUN_ATTEMPT:'2'}));
+  assert.throws(()=>invoke(slot,at,{GITHUB_ACTOR_ID:'175027490'}));
+  assert.throws(()=>invoke(slot,at+1800001));
+  for(const t of [at-3600000,at+3600000,at+86400000])assert.throws(()=>invoke(new Date(t).toISOString(),t));
+});

@@ -491,7 +491,9 @@ jobs:
       github.event_name == 'workflow_dispatch' && github.event.inputs.mode == 'external_cron' &&
       github.actor_id == vars.CATALOGUE_EXTERNAL_CRON_ACTOR_ID && github.run_attempt == '1' &&
       vars.CATALOGUE_SCOPED_PUBLICATION_HOLD == 'true' && vars.CATALOGUE_PUBLISHER_ENABLED == 'false' &&
-      needs.resolve.outputs.job == 'refresh-upcoming-snapshot' && needs.resolve.outputs.slot != '' &&
+      ((needs.resolve.outputs.job == 'refresh-upcoming-snapshot' && needs.resolve.outputs.slot != '') ||
+       (needs.resolve.outputs.job == 'refresh-player-counts' && needs.resolve.outputs.slot == '2026-12-21T10:13:00.000Z' &&
+        vars.CATALOGUE_PAIR_POLICY_ENABLED != '')) &&
       needs.run.outputs.claimed_slot == 'true' && needs.run.outputs.persisted_job_step == 'success'
     uses: ./.github/workflows/prepare-protected-pair.yml
     secrets: inherit

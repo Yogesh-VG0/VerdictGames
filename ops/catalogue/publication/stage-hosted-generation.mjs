@@ -1,3 +1,4 @@
+import { setTimeout as pause } from 'node:timers/promises';
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { readFileSync, realpathSync, statSync } from "node:fs";
@@ -69,7 +70,7 @@ async function providerResult(response, expected) {
 /** Uploads an immutable version, leaving deployment and source activation to the signed publisher. */
 export async function stageHostedGeneration({ config, cloud, writeToken, wranglerSession, active, release, directory, hashes, bundle,
   bundleSha256, retainedPackage, expectedLatest = active.workerVersion, replacement, trustedLatest, stagedFrom, servingRollback = false,
-  deadline, send = fetch, clock = Date.now }) {
+  deadline, send = fetch, clock = Date.now, settle = pause, progress = () => {} }) {
   const { accountId, workerName } = config;
   // Wrangler OAuth sessions have a different wire format from scoped API
   // tokens. Never infer OAuth from punctuation or fall back between credentials.
@@ -176,11 +177,34 @@ export async function stageHostedGeneration({ config, cloud, writeToken, wrangle
   const uploaded = await providerResult(await post(script + "/versions?bindings_inherit=strict", writeToken, form), [200, 201]);
   assert.ok(uuid.test(uploaded.id) && uploaded.id !== active.workerVersion && uploaded.id !== deployedVersion,
     "Provider did not return a new Worker version");
-  const exact = await cloud.readVersion(uploaded.id);
+  // The version POST is non-repeatable. Give the read replicas time to
+  // converge. Only a missing new id or the exact old latest id can settle.
+  const readAfterUpload = async read => {
+    for (const delay of [750, 1500, 3000]) {
+      assert.ok(clock() + delay < deadline, 'No staging time left for readback');
+      await settle(delay);
+      assert.ok(clock() < deadline && await deploymentMatches(), 'Deployment changed during readback');
+      try { return await read(); }
+      catch (error) {
+        if (error.message !== 'Cloudflare renewal request returned HTTP 404' || delay === 3000) throw error;
+      }
+    }
+  };
+  progress('immutable version');
+  const exact = await readAfterUpload(() => cloud.readVersion(uploaded.id));
   const successor = { ...release, workerVersion: uploaded.id, workerContentEtag: exact.resources?.script?.etag };
   assert.match(successor.workerContentEtag ?? "", sha);
+  progress('immutable bindings');
   await verifyStagedWorker(cloud, successor, config, clock);
-  assert.ok(await deploymentMatches() && await cloud.readLatestVersion() === uploaded.id,
+  progress('latest version');
+  let observed = await cloud.readLatestVersion();
+  for (const delay of [1000, 2000, 4000]) {
+    if (observed !== expectedLatest) break;
+    assert.ok(clock() + delay < deadline && await deploymentMatches(), 'Staging fence changed');
+    await settle(delay);
+    observed = await cloud.readLatestVersion();
+  }
+  assert.ok(clock() < deadline && await deploymentMatches() && observed === uploaded.id,
     "Cloudflare upload or deployment moved while verifying the staged version");
   return { successor, files: Object.keys(manifest).length, uploaded: requested.length, transferredBytes };
 }

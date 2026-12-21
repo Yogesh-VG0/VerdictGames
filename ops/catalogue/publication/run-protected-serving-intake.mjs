@@ -23,7 +23,7 @@ const sha256 = value => createHash("sha256").update(value).digest("hex");
 const sha = /^[a-f0-9]{64}$/;
 let phase = "exact intake identity";
 
-export async function main(env) {
+export async function main(env,cursor) {
   const mode = env.SERVING_INTAKE_MODE;
   const raw = env.SERVING_INTAKE ?? "";
   const pairRaw = env.SERVING_EXPIRED_STEAM_PAIR ?? "";
@@ -154,7 +154,7 @@ export async function main(env) {
     if (bridgePin) {
       phase = "acknowledged withdrawal bridge and current deployment";
       assert.equal(checkpoint.checkpoint.hashes["sitemap.xml"], successor.sitemapSha256);
-      const proof = await verifyServingBridgePin({ mode, expiredPair, bridge: acceptedBridge, queue, key, config,
+      const proof = await verifyServingBridgePin({ cursor, mode, expiredPair, bridge: acceptedBridge, queue, key, config,
         serving: candidate, control, cloud });
       assert.equal(latest, proof.latestUpload);
       const prior=openHostedPublication(queue,key).candidate;

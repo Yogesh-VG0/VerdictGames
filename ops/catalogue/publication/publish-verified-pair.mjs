@@ -3,6 +3,7 @@ import {resolve} from 'node:path';
 import {pathToFileURL} from 'node:url';
 import {readFileSync,appendFileSync} from 'node:fs';
 import {join} from 'node:path';
+import {inactiveVersion} from './inactive-upload.mjs';
 import {stageOverlappingAdmission,stageRetainedCatalogue,stageGatewayVersion,runtimeUpload} from './paired-version-transport.mjs';
 import {releasePairConfigs} from './stage-private-bindings.mjs';
 import {verifyPrivateBindings} from './stage-private-pair.mjs';
@@ -66,7 +67,7 @@ export function assembleActivation({candidate,live,staged,applicationBuild,deplo
   return {held,staged,routePin,approval};
 }
 
-export async function publishVerifiedPair({env,mode,verified,receipt,privatePlan,receipts,slots,prior,live,
+export async function publishVerifiedPair({env,mode,cursor,verified,receipt,privatePlan,receipts,slots,prior,live,
   bridge,expiredPair,previousRoutes,cloud,control,config,key,sql,quota,claim,initial,progress}){
   const {window,authorize}=rolloutAuthority({env,mode,verified,prior,receipt,privatePlan});
   const {until}=window;
@@ -119,7 +120,8 @@ export async function publishVerifiedPair({env,mode,verified,receipt,privatePlan
   };
   progress('protected serving predecessor');
   await guard();
-  await intake(input(false));
+  const uploadBase=cursor?inactiveVersion(cursor,candidate.active,bridge.candidateSha256):candidate.active;
+  await intake(input(false),cursor);
   const {build}=await import(pathToFileURL(env.ESBUILD_MODULE));
   const {createBLAKE3}=await import(pathToFileURL(resolve('ops/catalogue/staging/node_modules/hash-wasm/dist/index.umd.js'))).then(x=>x.default);
   const hasher=await createBLAKE3();
@@ -143,8 +145,8 @@ export async function publishVerifiedPair({env,mode,verified,receipt,privatePlan
   progress('overlapping admission version');
   const overlap=await stageOverlappingAdmission({verified,baseline:expiredPair.version,read,post,guard,record});
   progress('retained asset pair');
-  const versions=await stageRetainedCatalogue({verified,control,key,config,cloud,writeToken,readToken,
-    deadline:until-300000,guard,record});
+  const versions=await stageRetainedCatalogue({verified,uploadBase,control,key,config,cloud,writeToken,readToken,
+    deadline:until-300000,guard,record,progress});
   candidate.successor=versions.successor;
   candidate.servingRollback.release=versions.recovery;
   const {held,routePin,approval}=assembleActivation({candidate,live,staged,applicationBuild:receipt.applicationBuild,deployment:dep.id});
