@@ -72,6 +72,8 @@ export interface SteamAppDetails {
       score: number;
       url: string;
     };
+    achievements?: { total: number };
+    fullgame?: { appid: string };
     categories?: { id: number; description: string }[];
     genres?: { id: string; description: string }[];
     screenshots?: { id: number; path_thumbnail: string; path_full: string }[];
@@ -430,13 +432,29 @@ export async function getSteamAchievements(appId: number): Promise<SteamAchievem
   return (await getSteamAchievementPage(appId)).achievements;
 }
 
+export class MissingAchievementSchema extends Error {}
+
+// A missing schema alone is ambiguous. Only an independent, matching store
+// record can establish that no standalone achievement list is advertised.
+export async function standaloneAchievementNotice(appId: number) {
+  const game = await getSteamAppDetails(appId, true);
+  if (!game || game.achievements !== undefined) return null;
+  if (game.type === 'dlc' && /^[1-9]\d*$/.test(game.fullgame?.appid ?? '') && Number(game.fullgame?.appid) !== appId)
+    return 'Steam lists this as DLC. Separate achievement data is unavailable.';
+  if (game.type === 'game' && Array.isArray(game.categories) && game.categories.length &&
+      game.categories.every(c => Number.isSafeInteger(c?.id) && c.id > 0 && c.id !== 22 &&
+        typeof c.description === 'string' && c.description.trim() && !/achievement/i.test(c.description)))
+    return 'The Steam store does not list achievements for this game.';
+  return null;
+}
+
 export async function getSteamAchievementPage(appId: number, limit = Infinity) {
   const [schema, percentages] = await Promise.all([
     getSteamAchievementSchema(appId),
     getSteamGlobalAchievements(appId),
   ]);
 
-  if (!schema) throw new Error("Steam achievement schema unavailable");
+  if (!schema) throw new MissingAchievementSchema("Steam achievement schema unavailable");
 
   // Ordering and total still span every visible achievement. Only parse
   // icon URLs and construct full rows for the requested prefix.

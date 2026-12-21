@@ -7,7 +7,7 @@
 
 import { NextRequest } from "next/server";
 import { jsonOk, jsonNotFound, jsonUnavailable } from "@/lib/api/response";
-import { getSteamAchievementPage } from "@/lib/external/steam";
+import { getSteamAchievementPage, MissingAchievementSchema, standaloneAchievementNotice } from "@/lib/external/steam";
 import { hasPublicSupabaseEnv } from "@/lib/supabase/public";
 import { loadPublicSteamGame } from "@/lib/services/public-steam-game";
 
@@ -25,7 +25,7 @@ export async function GET(
     const game = await loadPublicSteamGame(slug);
     if (!game) return jsonNotFound("Game");
     if (!game.steam_app_id) {
-      return jsonOk({ title: game.title, achievements: [], total: 0, message: "No Steam App ID." });
+      return jsonOk({ title: game.title, achievements: [], total: null, message: "No Steam App ID." });
     }
 
     // Parse limit from query
@@ -33,7 +33,17 @@ export async function GET(
     const count = Number(searchParams.get("limit") ?? 20);
     const limit = Number.isSafeInteger(count) ? Math.max(1, Math.min(count, 100)) : 20;
 
-    const { total, achievements } = await getSteamAchievementPage(game.steam_app_id, limit);
+    const appId = game.steam_app_id;
+    let page;
+    try {
+      page = await getSteamAchievementPage(appId, limit);
+    } catch (error) {
+      if (!(error instanceof MissingAchievementSchema)) throw error;
+      const message = await standaloneAchievementNotice(appId);
+      if (!message) throw error;
+      return jsonOk({ title: game.title, steamAppId: appId, achievements: [], total: null, message });
+    }
+    const { total, achievements } = page;
     return jsonOk({
       title: game.title,
       steamAppId: game.steam_app_id,
