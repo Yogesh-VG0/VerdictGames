@@ -86,7 +86,7 @@ export async function prepareRenderedService({build,pin,...inputs}){
     timing.SHELL_FIRST_ISSUED=String(sequence[0].manifest.issued);
     timing.SHELL_LAST_EXPIRES=String(sequence.at(-1).manifest.expires);
     manifestPin=sha(JSON.stringify(sequence));
-    expression='pairedShell('+[application.manifest,sequence,manifestPin,plan.pin].map(v=>JSON.stringify(v)).join(',')+')';
+    expression='pairedShell('+[application.manifest,sequence,manifestPin,plan.pin,frozen.certificateExpires].map(v=>JSON.stringify(v)).join(',')+')';
   }
   const contents=[
     "import {pairedShell} from './ops/catalogue/edge/paired-shell.mjs';",
