@@ -474,10 +474,9 @@ export default function CalendarClientPage({ initialMonth, initialMonthData, tod
                       </motion.span>
                     </button>
 
-                    <AnimatePresence initial={false}>
+                    <div id={`calendar-day-${date}`} hidden={isCollapsed}>
                       {!isCollapsed && (
                         <motion.div
-                          id={`calendar-day-${date}`}
                           initial={false}
                           animate={undefined}
                           exit={undefined}
@@ -604,7 +603,7 @@ export default function CalendarClientPage({ initialMonth, initialMonthData, tod
                           </div>
                         </motion.div>
                       )}
-                    </AnimatePresence>
+                    </div>
                   </div>
                 </FadeInSection>
               );

@@ -11,7 +11,7 @@ async function readRows(tx, table, { cursor, ids } = {}) {
   const filter = ids ? tx`AND id IN ${tx(ids)}` : cursor ? tx`AND id > ${cursor}::uuid` : tx``;
   await tx`SET LOCAL ROLE anon`;
   const rows = await (table === 'games' ? tx`
-    SELECT id, slug, title, developer, nullif(cover_image, '') IS NOT NULL AS has_art,
+    SELECT id, slug, title, developer, steam_app_id, nullif(cover_image, '') IS NOT NULL AS has_art,
       genres, tags, coalesce(description COLLATE "C" ~* ${explicitContentPostgresPattern}, false) AS unsafe_description
     FROM public.games WHERE true ${filter} ORDER BY id LIMIT ${SITEMAP_PAGE_SIZE}`
     : table === 'lists' ? tx`SELECT id, slug FROM public.lists WHERE is_public ${filter} ORDER BY id LIMIT ${SITEMAP_PAGE_SIZE}`

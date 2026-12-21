@@ -1,5 +1,6 @@
 import { unstable_cache } from "next/cache";
 import { cache } from "react";
+import { withdrawnCatalogueFallback } from "@/lib/catalogue-withdrawal-fallback";
 import { boundedHomepageRead, currentHomepageSignal, homepageSignal } from "@/lib/services/homepage-budget";
 import { RelatedDependencyError, relatedDatabaseError } from "@/lib/services/related-errors";
 import { createRelatedReadCoalescer } from "@/lib/services/related-read";
@@ -442,6 +443,10 @@ export function getGameDetailRawgIdFromHeaders(
   return parseGameDetailRawgId(requestHeaders?.get(GAME_DETAIL_RAWG_ID_HEADER) ?? null);
 }
 
+// Check after cache retrieval as a RAWG id or redirect can resolve to a
+// different identity from the public request path.
+const withdrawnGame = (slug: string) => withdrawnCatalogueFallback('/game/' + slug) !== null;
+
 async function loadGameDetailUncached(args: {
   slug: string;
   rawgId?: number | null;
@@ -456,6 +461,7 @@ async function loadGameDetailUncached(args: {
   const missing = { status: "not-found" as const, requestedSlug, blockedRequestedSlug, redirectSlug };
   const restricted = { ...missing, status: "restricted" as const };
   if (!VALID_SLUG_PATTERN.test(requestedSlug)) return missing;
+  if (withdrawnGame(requestedSlug) || (redirectSlug && withdrawnGame(redirectSlug))) return restricted;
   if (blockedRequestedSlug && !redirectSlug) return restricted;
   if (args.publication && (redirectSlug || rawgId != null)) return missing;
 
@@ -463,7 +469,7 @@ async function loadGameDetailUncached(args: {
     const record = await getCachedGameRecord({ rawgId });
 
     if (record) {
-      if (!isPublicSafeGame(record)) return restricted;
+      if (withdrawnGame(record.slug) || !isPublicSafeGame(record)) return restricted;
       const projection = await projectGameRecord(record, args.includePublishedFields, args.publication);
       const { game } = projection;
       return {
@@ -492,7 +498,7 @@ async function loadGameDetailUncached(args: {
 
   const record = await getCachedGameRecord({ slug: lookupSlug });
 
-  if (record && !isPublicSafeGame(record)) return restricted;
+  if (record && (withdrawnGame(record.slug) || !isPublicSafeGame(record))) return restricted;
   if (args.publication && record?.slug !== requestedSlug) return missing;
   if (!record) {
     // Catalogue-only installations have no preview provider. A configured
@@ -503,6 +509,7 @@ async function loadGameDetailUncached(args: {
       : await getCachedRawgPreviewRecordBySlug(lookupSlug);
 
     if (previewRecord) {
+      if (withdrawnGame(previewRecord.canonicalSlug)) return restricted;
       return {
         status: "ok",
         game: previewRecord.game,
@@ -592,5 +599,7 @@ const readCachedRelatedTarget = unstable_cache(
 export function loadRelatedGameTarget(slug: string): Promise<RelatedGameTarget | null> {
   const canonical = Object.hasOwn(GAME_DETAIL_SLUG_REDIRECTS, slug) ? GAME_DETAIL_SLUG_REDIRECTS[slug] : undefined;
   if (!VALID_SLUG_PATTERN.test(slug) || (GAME_DETAIL_BLOCKED_SLUGS.has(slug) && !canonical)) return Promise.resolve(null);
-  return readCachedRelatedTarget(canonical ?? slug);
+  if (withdrawnGame(slug) || (canonical && withdrawnGame(canonical))) return Promise.resolve(null);
+  return readCachedRelatedTarget(canonical ?? slug).then(target =>
+    target && !withdrawnGame(target.slug) ? target : null);
 }

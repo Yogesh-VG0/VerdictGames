@@ -32,5 +32,6 @@ jobs:
       - name: Correlate accepted rotations with independent public samples
         if: github.event_name == 'schedule' && !cancelled()
         env:
+          EXTERNAL_CRON_ACTOR_ID: ${{ vars.CATALOGUE_EXTERNAL_CRON_ACTOR_ID }}
           GH_TOKEN: ${{ github.token }}
         run: node scripts/observe-renewal-history.mjs

@@ -325,7 +325,7 @@ export interface SteamAchievementItem {
 export interface SteamAchievementsData {
   title: string;
   steamAppId?: number;
-  total: number;
+  total: number | null;
   achievements: SteamAchievementItem[];
   message?: string;
 }

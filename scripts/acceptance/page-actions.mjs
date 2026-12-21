@@ -121,6 +121,21 @@ await Promise.all(
       for (const name of ['Steam Player Reviews', 'Verdict Reviews'])
         await check(name, () => press(button(name)));
       await go('/calendar');
+      await check('Calendar day keyboard disclosure', async () => {
+        const day = main.locator('button[aria-controls^="calendar-day-"]').first();
+        await day.focus();
+        const id = await day.getAttribute('aria-controls');
+        const panel = main.locator(`[id="${id}"]`);
+        await panel.waitFor({ state: 'visible' });
+        for (const [key, expanded] of [['Enter', false], ['Space', true]]) {
+          await p.keyboard.press(key);
+          await panel.waitFor({ state: expanded ? 'visible' : 'hidden' });
+          assert.equal(await panel.count(), 1, 'The controlled region must remain in the DOM');
+          assert.equal(await day.getAttribute('aria-controls'), id);
+          assert.equal(await day.getAttribute('aria-expanded'), String(expanded));
+          assert.ok(await day.evaluate(el => el === document.activeElement));
+        }
+      });
       const current = new Date().toISOString().slice(0,7);
       const months = await main.locator('button[data-active]').all();
       assert.equal(months.length,12);

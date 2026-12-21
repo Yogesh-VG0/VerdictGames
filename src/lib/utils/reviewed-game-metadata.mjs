@@ -118,6 +118,7 @@ export function reviewedGameMetadata(row) {
 
 // Verified on 2026-12-20 against the exact Steam app's English appdetails.
 // Match the old developer too, so subsequent source edits take precedence.
+/** @type {Array<[string, string, number, string, string]>} */
 export const reviewedStoreDevelopers = [
   ["06406996-7257-4a05-906d-396b4013231d", "yakuza-4-remastered", 1105500, "SEGA", "RGG Studio"],
   ["105bb390-2ca5-4c42-9bc4-2eaa4f9d5da3", "townscaper", 1291340, "Raw Fury", "Oskar Stålberg"],

@@ -1,3 +1,5 @@
+import { appendFileSync } from 'node:fs';
+import { upcomingRunMetadata, verifiedUpcomingSlot } from './lib/upcoming-slot.mjs';
 import { connectDb, closeDb } from './lib/db-connect.mjs';
 import { acquireLock, releaseLock, startRun, finishRun, isInfrastructureDbError } from './lib/scheduler-logger.mjs';
 import { refreshCommunitySnapshots, refreshDiscoverySnapshot, prepareCatalogueDiscovery } from './lib/discovery-snapshot.mjs';
@@ -117,12 +119,13 @@ async function supplementalDiscovery(slot) {
   return ((await rawgPage(params)).results ?? []).slice(0, 24).filter(row => row.ratings_count >= 10);
 }
 
+const source = mode === 'upcoming' ? upcomingRunMetadata(process.env) : {};
 let locked = false;
 let run;
 try {
   locked = await acquireLock(sql, lock);
   if (locked) {
-    run = await startRun(sql, job);
+    run = await startRun(sql, job, source, { strict: true });
     if (mode === 'upcoming') {
       const stageDiscovery = process.env.CATALOGUE_HOSTED_DISCOVERY_CANDIDATES === 'true';
       const independentDiscovery = stageDiscovery && process.env.CATALOGUE_HOSTED_DISCOVERY_ENRICH_ENABLED === 'true' &&
@@ -232,7 +235,7 @@ try {
         rows_updated: Number(!igdbOnly) + published.length, ...(igdbOnly && !qualifiedIdentity && {
           outcome: 'deferred', error_message: 'RAWG unavailable and no independent storefront identity qualified',
         }),
-        metadata: { snapshot_rows: count, snapshot_outcome: igdbOnly ? 'rawg-deferred' : 'published',
+        metadata: { ...source, snapshot_rows: count, snapshot_outcome: igdbOnly ? 'rawg-deferred' : 'cache-verified',
           ...(snapshotReceipt && { snapshot_receipt: snapshotReceipt }),
           community_rankings: rankings, ...(stageDiscovery && {
           proposal_status: proposal ? 'persisted' : 'deferred', proposed_games: proposal?.candidates.length ?? 0,
@@ -241,7 +244,14 @@ try {
             ...(identityAttempts.length && { identity_attempt: identityAttempts[0], identity_attempts: identityAttempts }),
           ...(qualifiedIdentity && { qualified_identity: qualifiedIdentity }),
         }) }, strict: true });
-      if (snapshotReceipt) console.log(JSON.stringify({ outcome: 'upcoming-cache-verified', ...snapshotReceipt }));
+      if (snapshotReceipt) {
+        console.log(JSON.stringify({ outcome: 'upcoming-cache-verified', ...snapshotReceipt }));
+        if (source.nominal_slot && process.env.GITHUB_OUTPUT) {
+          const slot = await verifiedUpcomingSlot(sql, run.id, source, snapshotReceipt);
+          if (slot) appendFileSync(process.env.GITHUB_OUTPUT, 'verified_upcoming_slot=' + slot + '\n');
+          else console.warn('::warning::Upcoming cache stored but the scheduler receipt is deferred.');
+        }
+      }
     } else if (mode === 'deep' && process.env.DISCOVERY_PROVIDER === 'igdb') {
       const fallback = await discoverIgdbDirect(sql, { limit: 8 });
       await finishRun(sql, run.id, {
@@ -263,7 +273,7 @@ try {
     }
   }
 } catch (error) {
-  if (run) await finishRun(sql, run.id, { error_message: String(error.message).replace(/https?:\/\/\S+/g, '[url]') });
+  if (run) await finishRun(sql, run.id, { metadata: source, error_message: String(error.message).replace(/https?:\/\/\S+/g, '[url]') });
   console.error('Catalogue maintenance failed:', error.name);
   process.exitCode = 1;
 } finally {

@@ -10,6 +10,20 @@ const deadline = value => /^\d{13}$/.test(value ?? '') ? Number(value) : null;
 
 const buildDigest = /^[a-f0-9]{64}$/;
 
+export async function countGameLinks(response) {
+  const reader = response.body?.getReader();
+  const decoder = new TextDecoder();
+  let html = '';
+  try {
+    while (reader && html.length < 1500000) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      html += decoder.decode(value, { stream: true });
+    }
+    return new Set(Array.from(html.replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, '').matchAll(/<a\b[^>]*?\shref="\/game\/([a-z0-9-]+)"/gi), match => match[1])).size;
+  } finally { await reader?.cancel(); }
+}
+
 export async function inspectPublicPages({ send = fetch, clock = Date.now, expectedBuild = '' } = {}) {
   if (expectedBuild && !buildDigest.test(expectedBuild)) throw Error('Expected a SHA-256 application build digest');
   async function probe(path) {
@@ -27,17 +41,7 @@ export async function inspectPublicPages({ send = fetch, clock = Date.now, expec
       const build = response.headers.get('x-verdict-application-build');
       let games = 0;
       if (path === '/' && response.status === 200 && response.headers.get('content-type')?.startsWith('text/html')) {
-        const reader = response.body?.getReader();
-        const decoder = new TextDecoder();
-        let html = '';
-        try {
-          while (reader && html.length < 1500000) {
-            const { done, value } = await reader.read();
-            if (done) break;
-            html += decoder.decode(value, { stream: true });
-          }
-          games = new Set(Array.from(html.replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, '').matchAll(/<a\b[^>]*?\shref="\/game\/([a-z0-9-]+)"/gi), match => match[1])).size;
-        } finally { await reader?.cancel(); }
+        games = await countGameLinks(response);
       } else await response.body?.cancel();
       return { path, status: response.status, pages, catalogue, generation, build, games };
     } catch {

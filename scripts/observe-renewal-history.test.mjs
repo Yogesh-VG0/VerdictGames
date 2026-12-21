@@ -27,3 +27,12 @@ test('rollover needs populated unexpired observations on both sides of midnight 
   assert.equal(observedRollover([...samples,after],midnight),true);
   assert.equal(observedRollover([...samples,{...after,pages:midnight}],midnight),false);
 });
+test('selects only first attempts on main within the UTC and generation windows',async()=>{
+  const {selectedObservations}=await import('./observe-renewal-history.mjs');
+  const run=(id,at,patch={})=>({id,conclusion:'success',head_branch:'main',run_attempt:1,run_started_at:new Date(at).toISOString(),...patch});
+  const runs=[run(1,midnight-hour/2),run(2,midnight+hour/2),
+    run(3,midnight-1,{head_branch:'preview'}),run(4,midnight+1,{run_attempt:2}),
+    run(5,midnight+2,{conclusion:'failure'}),run(6,midnight+2*hour)];
+  assert.deepEqual(selectedObservations(runs,cycles,midnight).map(r=>r.id),[1,2]);
+  assert.deepEqual(selectedObservations(runs.slice(2),[],midnight),[]);
+});

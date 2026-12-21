@@ -52,3 +52,25 @@ it("ranks the complete visible schema before materializing the requested prefix"
   expect(page.achievements[0]).toMatchObject({name:"common", percent:77, icongray:""});
   expect(page.achievements[0].icon).toContain("/community_assets/images/apps/123/");
 });
+
+it("requires independent listing evidence before reporting no separate achievement data", async () => {
+  const { standaloneAchievementNotice } = await import("./steam");
+  const store = vi.fn();
+  vi.stubGlobal("fetch", store);
+  const listing = (data: object) => store.mockResolvedValueOnce(Response.json({
+    "321": { success: true, data: { steam_appid: 321, type: "game", ...data } },
+  }));
+  listing({ categories: [{id: 1, description: "Single-player"}] });
+  expect(await standaloneAchievementNotice(321)).toMatch(/does not list/);
+  listing({ type: "dlc", fullgame: { appid: "100" } });
+  expect(await standaloneAchievementNotice(321)).toMatch(/DLC/);
+  for (const data of [{}, {categories: []}, {categories: [{id: 22, description: "Steam Achievements"}]},
+    {type: "dlc", fullgame: {appid: "321"}}, {type: "dlc", fullgame: {appid: "100"}, achievements: {total: 12}}]) {
+    listing(data);
+    expect(await standaloneAchievementNotice(321)).toBeNull();
+  }
+  listing({steam_appid: 999});
+  await expect(standaloneAchievementNotice(321)).rejects.toThrow("invalid app record");
+  store.mockResolvedValueOnce(new Response(null, {status: 503}));
+  await expect(standaloneAchievementNotice(321)).rejects.toThrow("HTTP 503");
+});

@@ -3,6 +3,7 @@ import { unstable_cache } from "next/cache";
 import { SITE_URL } from "@/lib/seo";
 import { collectSitemapRows } from "@/lib/seo/sitemap";
 import { isPublicSafeGame } from "@/lib/utils/publicSafety";
+import { reviewedGameMetadata } from '@/lib/utils/reviewed-game-metadata.mjs';
 import { slugify } from '@/lib/utils/slugify';
 import { GAME_DETAIL_SLUG_REDIRECTS } from '@/lib/services/game-detail';
 
@@ -42,7 +43,7 @@ export async function loadCommunitySitemap() {
       return data ?? [];
     }),
   ]);
-  const listPages: MetadataRoute.Sitemap = lists.map(list => ({
+  const listPages: MetadataRoute.Sitemap = lists.filter(list => /^[a-zA-Z0-9_-]{1,150}$/.test(list.slug)).map(list => ({
     url: `${SITE_URL}/lists/${list.slug}`, changeFrequency: 'weekly', priority: 0.7,
   }));
   const profilePages: MetadataRoute.Sitemap = profiles.filter(profile => /^[a-zA-Z0-9_-]{1,50}$/.test(profile.username))
@@ -58,18 +59,16 @@ const getCachedDynamicSitemapPages = unstable_cache(
 
     const supabase = getPublicSupabase();
 
-    const [games, { listPages, profilePages }] = await Promise.all([
-      collectSitemapRows(async (after, size) => {
-        let query = supabase.from('games')
-          .select('id, slug, title, developer, cover_image, score, tags, genres, description')
-          .order('id', { ascending: true }).limit(size);
-        if (after) query = query.gt('id', after);
-        const { data, error } = await query.abortSignal(AbortSignal.timeout(10000));
-        if (error) throw error;
-        return data ?? [];
-      }, 1000),
-      loadCommunitySitemap(),
-    ]);
+    // Community URLs must reflect privacy changes immediately in their own no-store feed.
+    const games = await collectSitemapRows(async (after, size) => {
+      let query = supabase.from('games')
+        .select('id, slug, title, developer, steam_app_id, cover_image, score, tags, genres, description')
+        .order('id', { ascending: true }).limit(size);
+      if (after) query = query.gt('id', after);
+      const { data, error } = await query.abortSignal(AbortSignal.timeout(10000));
+      if (error) throw error;
+      return data ?? [];
+    }, 1000);
 
     const publicGames = games.filter(game =>
       /^[a-z0-9-]{1,100}$/i.test(game.slug) && game.title && isPublicSafeGame(game)
@@ -84,16 +83,16 @@ const getCachedDynamicSitemapPages = unstable_cache(
     const developers = new Set<string>();
     for (const game of publicGames) {
       if (!game.cover_image) continue;
-      const slug = slugify(game.developer ?? '');
+      const slug = slugify(reviewedGameMetadata(game).developer ?? game.developer ?? '');
       if (!/^[a-z0-9_-]{1,150}$/.test(slug)) continue;
       developers.add(slug);
     }
     const developerPages: MetadataRoute.Sitemap = [...developers].map(slug => ({
       url: `${SITE_URL}/developers/${slug}`, changeFrequency: 'weekly', priority: 0.6,
     }));
-    return [...gamePages, ...listPages, ...developerPages, ...profilePages];
+    return [...gamePages, ...developerPages];
   }),
-  ["sitemap-pages-v6"],
+  ["sitemap-catalogue-v8"],
   { revalidate: SITEMAP_REVALIDATE_SECONDS }
 );
 
@@ -120,7 +119,7 @@ export async function loadSitemap(): Promise<MetadataRoute.Sitemap> {
 
   if (process.env.SITEMAP_SNAPSHOT_ENABLED === 'true') {
     const paths = await readPublishedSnapshot();
-    return [...staticPages, ...paths.map(path => ({ url: SITE_URL + path }))];
+    return [...staticPages, ...paths.filter(path => path.startsWith("/game/") || path.startsWith("/developers/")).map(path => ({ url: SITE_URL + path }))];
   }
 
   // Dynamic game pages

@@ -30,12 +30,20 @@ export function reviewOrder(games, states) {
 // Measure actual cached payload ages across all positive mappings. A
 // successful empty provider response does not establish fresh excerpts.
 export async function reviewCoverage(tx) {
-  const [row] = await tx`
+  // Read the two disjoint halves of the coverage index under separate
+  // statement budgets, using one repeatable-read snapshot. Never combine
+  // observations from different clocks or commit a partial denominator.
+  const keys = ['total','cached','unverified','fresh72','fresh45','week','failed','unattended'];
+  const row = { ...Object.fromEntries(keys.map(key => [key, 0])), oldest_hours: null };
+  for (const first of [0, 8]) {
+    const lower = first + '0000000-0000-0000-0000-000000000000';
+    const upper = (first+7).toString(16) + 'fffffff-ffff-ffff-ffff-ffffffffffff';
+    const [part] = await tx`
     WITH cached AS (
       SELECT game_id, min(steam_app_id) AS lo, max(steam_app_id) AS hi,
         min(fetched_at) AS oldest, max(fetched_at) AS newest,
         bool_and(fetched_at IS NOT NULL AND steam_app_id IS NOT NULL) AS complete
-      FROM public.steam_reviews GROUP BY game_id
+      FROM public.steam_reviews WHERE game_id BETWEEN ${lower}::uuid AND ${upper}::uuid GROUP BY game_id
     ), excluded AS MATERIALIZED (
       SELECT g.id FROM unnest(${legacySharedSteamKeys}::text[]) AS legacy(key)
       JOIN public.games g ON g.slug=split_part(legacy.key, ':', 1)
@@ -43,7 +51,7 @@ export async function reviewCoverage(tx) {
     ), inventory AS MATERIALIZED (
       SELECT id,steam_app_id,id NOT IN (SELECT id FROM excluded) AS eligible
       FROM public.games WHERE steam_app_id>0
-    ), owners AS (
+    ), owners AS MATERIALIZED (
       SELECT *,count(*) FILTER (WHERE eligible) OVER (PARTITION BY steam_app_id) AS n
       FROM inventory
     ), claims AS (
@@ -59,6 +67,8 @@ export async function reviewCoverage(tx) {
       FROM owners g LEFT JOIN cached c ON c.game_id=g.id
       LEFT JOIN claims m ON m.source_game_id=g.steam_app_id::text AND m.owner=g.id::text
       LEFT JOIN public.steam_review_refresh_state s ON s.game_id=g.id
+      -- A shared Steam ID may have owners on opposite sides of the split.
+      WHERE g.id BETWEEN ${lower}::uuid AND ${upper}::uuid
     )
     SELECT count(*)::int AS total, count(observed)::int AS cached,
       count(*) FILTER (WHERE NOT verified)::int AS unverified,
@@ -69,6 +79,20 @@ export async function reviewCoverage(tx) {
       count(*) FILTER (WHERE attempted_at IS NULL OR attempted_at>now() OR attempted_at<now()-interval '45 days')::int AS unattended,
       ceil(extract(epoch FROM now()-min(observed))/3600)::int AS oldest_hours
     FROM observations`;
+    for (const key of keys) row[key] += part[key];
+    if (part.oldest_hours != null) row.oldest_hours = Math.max(row.oldest_hours ?? 0, part.oldest_hours);
+  }
   return { ...row, backlog: row.total-row.fresh45, missingOrInconsistent: row.total-row.cached,
     belowPace: row.week < Math.ceil(row.total * 7 / 45) };
+}
+
+// Keep the completed job and enrichment observations when this independent
+// check is cancelled. The caller must fail monitoring on missing evidence.
+export async function inspectReviewCoverage(tx) {
+  try {
+    return await tx.savepoint(reviewCoverage);
+  } catch (error) {
+    if (error?.code !== '57014') throw error;
+    return null;
+  }
 }
