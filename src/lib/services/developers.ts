@@ -11,7 +11,7 @@ import { isPublicSafeGame } from '@/lib/utils/publicSafety';
 import { coalesceCatalogueRead } from '@/lib/db/cached-catalogue';
 import { createRelatedReadCoalescer } from './related-read';
 import { developerDirectoryKey, developerDirectoryMaxAge, isDeveloperDirectory } from './developer-directory-snapshot.mjs';
-import { reviewedGameMetadata, valheimDeveloper } from '@/lib/utils/reviewed-game-metadata.mjs';
+import { reviewedGameMetadata, reviewedStoreDevelopers, valheimDeveloper } from '@/lib/utils/reviewed-game-metadata.mjs';
 
 export const DEVELOPER_PAGE_REVALIDATE_SECONDS = 3600;
 
@@ -63,10 +63,22 @@ const cachedDeveloperHub = unstable_cache(async (slug: string, names: string[]):
     if (error) throw error;
     return (data ?? []) as unknown as GameRow[];
   });
+  // A corrected studio may not exist in the raw directory yet. Look up
+  // only the reviewed IDs, never all games published by the previous name.
+  const ids = reviewedStoreDevelopers.filter(entry => slugify(entry[4]) === slug).map(entry => entry[0]);
+  if (ids.length) {
+    const { data, error } = await getPublicSupabase().from('games').select(developerCardColumns)
+      .in('id', ids).abortSignal(AbortSignal.timeout(PUBLIC_DATABASE_READ_TIMEOUT_MS));
+    if (error) throw error;
+    for (const row of (data ?? []) as unknown as GameRow[]) {
+      if (ids.includes(row.id) && !rows.some(existing => existing.id === row.id) &&
+          slugify(reviewedGameMetadata(row).developer ?? '') === slug) rows.push(row);
+    }
+  }
   const games = rows.filter(row => {
     if (!row.cover_image || !isPublicSafeGame(row)) return false;
     const credit = reviewedGameMetadata(row).developer;
-    if (credit) return slugify(credit) === slug || slug === valheimDeveloper.legacySlug;
+    if (credit) return slugify(credit) === slug || (row.id === valheimDeveloper.id && slug === valheimDeveloper.legacySlug);
     return slug !== valheimDeveloper.slug || row.developer !== valheimDeveloper.oldName;
   }).map(row => {
     const game = mapGameRow(row);
@@ -80,7 +92,7 @@ const cachedDeveloperHub = unstable_cache(async (slug: string, names: string[]):
     ? valheimDeveloper.name : names[0];
   return { name, slug, gameCount: games.length,
     averageScore: Math.round(games.reduce((sum, game) => sum + game.score, 0) / games.length), games };
-}, ['developer-hub-v5'], { revalidate: DEVELOPER_PAGE_REVALIDATE_SECONDS });
+}, ['developer-hub-v6'], { revalidate: DEVELOPER_PAGE_REVALIDATE_SECONDS });
 
 const coalesceDeveloperHub = createRelatedReadCoalescer<DeveloperHub | null>();
 
@@ -100,6 +112,8 @@ export const loadDeveloperHub = cache(async (slug: string): Promise<DeveloperHub
     names = Object.hasOwn(directory, slug) ? directory[slug] : undefined;
   }
   if (slug === valheimDeveloper.slug) names = [...new Set([valheimDeveloper.name, ...names ?? [], valheimDeveloper.oldName])];
+  const reviewed = reviewedStoreDevelopers.find(entry => slugify(entry[4]) === slug);
+  if (reviewed) names = [...new Set([reviewed[4], ...names ?? []])];
   if (!names) return null;
   const aliases = names;
   return coalesceDeveloperHub(JSON.stringify([slug, aliases]), () => cachedDeveloperHub(slug, aliases));

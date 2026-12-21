@@ -3,7 +3,7 @@ import { slugify } from '@/lib/utils/slugify';
 import { buildDeveloperDirectory } from './developer-directory-snapshot.mjs';
 
 const fakes = vi.hoisted(() => ({
-  directory: vi.fn(), hub: vi.fn(),
+  directory: vi.fn(), hub: vi.fn(), rows: vi.fn(),
 }));
 vi.mock('next/cache', () => ({ unstable_cache: (fn: () => unknown) => fn }));
 vi.mock('@/lib/supabase/server', () => ({
@@ -19,14 +19,15 @@ vi.mock('@/lib/supabase/public', () => ({
   getPublicSupabase: () => ({
     from: (table: string) => {
       if (table !== 'games') throw new Error('Unexpected hub table');
+      let filter = "";
       const query = {
         select: (columns: string) => {
           if (columns === 'developer') throw new Error('Cold directory traversal is disabled in this mode');
           return query;
         },
-        in: (_column: string, names: string[]) => { fakes.hub(names); return query; },
+        in: (_column: string, names: string[]) => { filter = _column; fakes.hub(names); return query; },
         order: () => query, limit: () => query,
-        abortSignal: async () => ({ data: [safe, { ...safe, id: 'unsafe', description: 'Hentai game.' }], error: null }),
+        abortSignal: async () => ({ data: fakes.rows(filter) ?? [safe, { ...safe, id: 'unsafe', description: 'Hentai game.' }], error: null }),
       };
       return query;
     },
@@ -45,6 +46,7 @@ const directory = (instant: number) => buildDeveloperDirectory([
 
 afterEach(() => {
   vi.unstubAllEnvs();
+  fakes.rows.mockReset();
   vi.clearAllMocks();
 });
 
@@ -70,4 +72,18 @@ it('does not use inherited object properties as developer names', async () => {
   fakes.directory.mockResolvedValue({ data: { payload: directory(Date.now()) } });
   expect(await loadDeveloperHub('constructor')).toBeNull();
   expect(fakes.hub).not.toHaveBeenCalled();
+});
+
+it('finds a reviewed developer absent from the directory and rejects stale identity matches', async () => {
+  vi.stubEnv('DEVELOPER_DIRECTORY_SNAPSHOT_ENABLED', 'true');
+  fakes.directory.mockResolvedValue({ data: { payload: directory(Date.now()) } });
+  const game = { ...safe, id: '1dd9ef7e-3348-42f6-abcb-cacee60e2684', slug: 'going-medieval',
+    steam_app_id: 1029780, developer: 'Eipix Entertainment' };
+  fakes.rows.mockImplementation(filter => filter === 'id' ? [game] : []);
+  const hub = await loadDeveloperHub('foxy-voxel');
+  expect(hub?.name).toBe('Foxy Voxel');
+  expect(hub?.games.map(g => g.slug)).toEqual(['going-medieval']);
+  expect(fakes.hub).toHaveBeenCalledWith([game.id]);
+  game.steam_app_id = 100;
+  expect(await loadDeveloperHub('foxy-voxel')).toBeNull();
 });

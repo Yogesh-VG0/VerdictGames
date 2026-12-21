@@ -3,6 +3,7 @@ import { unstable_cache } from "next/cache";
 import { SITE_URL } from "@/lib/seo";
 import { collectSitemapRows } from "@/lib/seo/sitemap";
 import { isPublicSafeGame } from "@/lib/utils/publicSafety";
+import { reviewedGameMetadata } from '@/lib/utils/reviewed-game-metadata.mjs';
 import { slugify } from '@/lib/utils/slugify';
 import { GAME_DETAIL_SLUG_REDIRECTS } from '@/lib/services/game-detail';
 
@@ -61,7 +62,7 @@ const getCachedDynamicSitemapPages = unstable_cache(
     // Community URLs must reflect privacy changes immediately in their own no-store feed.
     const games = await collectSitemapRows(async (after, size) => {
       let query = supabase.from('games')
-        .select('id, slug, title, developer, cover_image, score, tags, genres, description')
+        .select('id, slug, title, developer, steam_app_id, cover_image, score, tags, genres, description')
         .order('id', { ascending: true }).limit(size);
       if (after) query = query.gt('id', after);
       const { data, error } = await query.abortSignal(AbortSignal.timeout(10000));
@@ -82,7 +83,7 @@ const getCachedDynamicSitemapPages = unstable_cache(
     const developers = new Set<string>();
     for (const game of publicGames) {
       if (!game.cover_image) continue;
-      const slug = slugify(game.developer ?? '');
+      const slug = slugify(reviewedGameMetadata(game).developer ?? game.developer ?? '');
       if (!/^[a-z0-9_-]{1,150}$/.test(slug)) continue;
       developers.add(slug);
     }
@@ -91,7 +92,7 @@ const getCachedDynamicSitemapPages = unstable_cache(
     }));
     return [...gamePages, ...developerPages];
   }),
-  ["sitemap-catalogue-v7"],
+  ["sitemap-catalogue-v8"],
   { revalidate: SITEMAP_REVALIDATE_SECONDS }
 );
 
