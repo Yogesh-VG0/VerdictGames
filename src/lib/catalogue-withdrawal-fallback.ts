@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 
 // Exact game and developer paths for the settled incumbent withdrawal.
 const withdrawnPaths = new Set([
+  'adf949b01b1b79c3a59909ac99fd432a365427e011962af1633ee5842f2ae773',
   '04bad07bc3883fa984283c93ed6009d5ff69416d14d2173cc72e7f4b1a9060fa',
   '05adaa755012c434dc98558a1abd3b5f7be92e65699679c2c5501224fa9152dd',
   '06ed0cbd75d3c97c4984073fbd4794bcbf95d74abc824e38c874fed36344d339',
@@ -17,10 +18,23 @@ const withdrawnPaths = new Set([
 ]);
 
 export function withdrawnCatalogueFallback(pathname: string) {
-  const path = pathname.endsWith('/') ? pathname.slice(0, -1) : pathname;
+  let path = pathname.toLowerCase();
   if (!path.startsWith('/game/') && !path.startsWith('/developers/')) return null;
+  // Resolve the framework's single decoded route segment before comparing
+  // the fallback digest. Reject ambiguous segment boundaries and bad escapes.
+  if (/%2f/i.test(path)) return denied();
+  try {
+    path = decodeURIComponent(path).toLowerCase().replace(/\/+$/, '');
+  } catch {
+    return denied();
+  }
+  if (/[\\%?#]/.test(path) || Array.from(path).some(c => c.charCodeAt(0) < 32) || path.includes('//')) return denied();
   if (!withdrawnPaths.has(createHash('sha256').update(path).digest('hex'))) return null;
 
+  return denied();
+}
+
+function denied() {
   return new Response(null, {
     status: 404,
     headers: {
