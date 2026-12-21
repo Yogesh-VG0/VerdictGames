@@ -12,6 +12,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { isMutation, isTrustedMutationOrigin, rateLimitBucket } from "@/lib/security/request";
 import { createHmac } from 'node:crypto';
+import { catalogueAdmission } from '@/lib/catalogue-admission';
 import { withdrawnCatalogueFallback } from '@/lib/catalogue-withdrawal-fallback';
 import { getServerSupabase } from '@/lib/supabase/server';
 import { previewEdgeGX } from '@/lib/services/preview-edge-gx';
@@ -96,6 +97,9 @@ export async function proxy(request: NextRequest) {
     );
   }
 
+  const closed = await catalogueAdmission(pathname, process.env);
+  if (closed) return closed;
+
   if (pathname.startsWith("/api/gx/")) {
     const offloaded = await previewEdgeGX(request, process.env);
     if (offloaded) return offloaded;
@@ -111,5 +115,5 @@ export async function proxy(request: NextRequest) {
 }
 
 export const config = {
-  matcher: ["/api/:path*", "/search", "/game/:path*", "/developers/:path*"],
+  matcher: ["/((?!_next/static/|_next/image$|favicon[.]ico$).*)"],
 };
