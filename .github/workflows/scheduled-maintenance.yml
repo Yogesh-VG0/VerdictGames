@@ -231,7 +231,12 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 60
     outputs:
-      persisted_job_step: ${{ steps.maintenance_job.outcome }}
+      # A lock miss, IGDB-only run or deferred budget can exit zero without a new feed.
+      persisted_job_step: >-
+        ${{ needs.resolve.outputs.job == 'refresh-upcoming-snapshot' &&
+            steps.maintenance_job.outcome == 'success' &&
+            (needs.resolve.outputs.slot == '' || steps.maintenance_job.outputs.verified_upcoming_slot != needs.resolve.outputs.slot) &&
+            'unverified' || steps.maintenance_job.outcome }}
       claimed_slot: ${{ steps.slot.outputs.claimed }}
       player_writer: ${{ steps.player_owner.outputs.writer }}
     steps:
