@@ -37,9 +37,11 @@ const fence = `FROM hosted_publication_transition h
 // use the protected publisher's exclusive writer and deploy one gateway once.
 // A second invocation may reconcile a lost response but cannot redeliver it.
 export async function switchWithdrawalGateway({opened,config,routePin,approval,approvalPin,
-  control,hold,cloud,readToken,writeToken,reconcileDeployment,send=fetch,clock=Date.now,
+  control,hold,cloud,readToken,writeToken,reconcileDeployment,resumeCertificate=false,send=fetch,clock=Date.now,
   wait=ms=>new Promise(resolve=>setTimeout(resolve,ms))}) {
   const {active,successor} = opened.candidate;
+  if(resumeCertificate)check(opened.candidate.predecessorPages && uuid(reconcileDeployment) && !writeToken);
+  const beforeCertificate=opened.candidate.predecessorPages && (!reconcileDeployment || resumeCertificate);
   const {priorDeploymentId,from,until} = approval;
   const settleMs=10000;
   const verify = () => {
@@ -61,7 +63,7 @@ export async function switchWithdrawalGateway({opened,config,routePin,approval,a
       stmt(`SELECT h.claim_utc,(SELECT e.proof FROM hosted_publication_transition_event e
         WHERE e.predecessor=h.predecessor AND e.claim_utc=h.claim_utc AND e.event='promotion-intent') AS proof
         ${fence}`,...ids).first()]);
-    const required=opened.candidate.predecessorPages && !reconcileDeployment ? active : successor;
+    const required=beforeCertificate ? active : successor;
     check(worker===successor.workerVersion && ledger.generation===required.generation &&
       ledger.manifestSha256===required.generation && ledger.pending===0 && ledger.epoch===successor.epoch &&
       row && Date.parse(row.claim_utc)>=opened.candidate.from && Date.parse(row.claim_utc)<=clock());
@@ -132,7 +134,9 @@ export async function switchWithdrawalGateway({opened,config,routePin,approval,a
     check(settled.proof===proof && settled.claim_utc===initial.claim_utc &&
       isDeepStrictEqual((await history())[0],live));
   }
-  const route=await verifyCloudflareRouting(next.config,readToken,next.pins,send);
+  const route=beforeCertificate
+    ? await verifyHeldWithdrawalIngress(next.config,readToken,next.pins,config.cloudflareWithdrawal.applicationBuild,send)
+    : await verifyCloudflareRouting(next.config,readToken,next.pins,send);
   const final=await state();
   check(final.proof===proof&&final.claim_utc===initial.claim_utc&&isDeepStrictEqual((await history())[0],live));
   verify();

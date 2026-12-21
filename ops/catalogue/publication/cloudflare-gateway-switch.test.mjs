@@ -117,6 +117,15 @@ function fixture(t) {
   return {state,args,run:()=>switchWithdrawalGateway(args)};
 }
 
+test('pending certificate proof cannot send a gateway write or use an ordinary withdrawal',async t=>{
+  const {args,state,run}=fixture(t);
+  args.resumeCertificate=true;
+  await assert.rejects(run());
+  args.reconcileDeployment=uuid(91);
+  delete args.writeToken;
+  await assert.rejects(run());
+  assert.equal(state.posts,0);
+});
 test('single gateway deployment requires exact predecessor and independent readback',async t=>{
   const {run,state}=fixture(t);
   assert.equal((await run()).reconciled,false);

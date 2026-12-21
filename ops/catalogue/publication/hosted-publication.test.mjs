@@ -1067,6 +1067,14 @@ test("serving cutover never reopens the old certificate after the tables could h
   assert.equal((await fx.run()).outcome, 'serving-cutover-rolled-back');
 });
 
+test("ordinary serving claims cannot request paired certificate recovery", async t => {
+  const fx=fixture(t,"generation",false,false,true);
+  const args={recoverOnly:true,resumeCertificate:true,pairedRoutes:{},reconcileUntil:fx.candidate.until};
+  await assert.rejects(fx.run(args));
+  assert.equal(fx.live.sends,0);
+  assert.equal(fx.live.stateChanges,0);
+});
+
 test("serving recovery completes the exact successor after an ambiguous certificate attempt", async t => {
   const fx = fixture(t, "generation", false, false, true);
   fx.live.unknownActivationResponse = true;
