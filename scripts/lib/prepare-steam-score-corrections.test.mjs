@@ -87,3 +87,20 @@ test('aligned local counters can be stale without authorizing a queue write', as
   assert.equal((await inspect({...aligned,app_owner_count:2},current)).status,'identity-conflicted');
   await assert.rejects(inspect(row,current),/matching local/);
 });
+
+test('reviewed Steam company suffixes bind one game, title, AppID and exact pair of studio names', async () => {
+  const game = { ...row, slug: 'monster-hunter-wilds', title: 'Monster Hunter Wilds',
+    developer: 'Capcom', steam_app_id: 2246340 };
+  const listing = { ...identity, steam_appid: game.steam_app_id, name: game.title, developers: ['CAPCOM Co., Ltd.'] };
+  assert.equal((await read(game, listing))[0].status, 'prepared');
+  for (const [local, remote] of [
+    [{ slug: 'monster-hunter' }, {}],
+    [{ steam_app_id: 123 }, { steam_appid: 123 }],
+    [{ developer: 'Capcom UK' }, {}],
+    [{ app_owner_count: 2 }, {}],
+    [{}, { name: 'Monster Hunter Wilds Deluxe' }],
+    [{}, { developers: ['CAPCOM Co., Ltd.', 'Other'] }],
+    [{}, { developers: ['Capcom Games LLC'] }],
+    [{}, { type: 'dlc' }],
+  ]) assert.equal((await read({ ...game, ...local }, { ...listing, ...remote }))[0].status, 'identity-conflicted');
+});
