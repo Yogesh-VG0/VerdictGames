@@ -6,7 +6,7 @@ export const maxDuration = 60;
 
 export async function GET() {
   // Do not query the live catalog during next build. Successful XML is cached
-  // at the CDN for an hour; stale copies remain usable during backend errors.
+  // only in legacy catalogue mode. Certified responses always bypass the CDN cache.
   await connection();
   try {
     const pages = await loadSitemap();

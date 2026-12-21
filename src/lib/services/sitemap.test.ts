@@ -1,6 +1,18 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 const { from } = vi.hoisted(() => ({ from: vi.fn() }));
+vi.mock('@/lib/supabase/server', () => ({
+  getServerSupabase: () => ({
+    rpc: () => ({
+      abortSignal: async () => ({
+        data: {
+          version: 2, complete: true, count: 4, sitemapRevision: '1', withdrawalRevision: '1',
+          paths: ['/game/public', '/developers/studio', '/lists/changed', '/profile/removed'],
+        },
+      }),
+    }),
+  }),
+}));
 vi.mock('next/cache', () => ({ unstable_cache: (read: unknown) => read }));
 vi.mock('@/lib/supabase/public', () => ({ getPublicSupabase: () => ({ from }) }));
 vi.mock('@/lib/services/game-detail', () => ({ GAME_DETAIL_SLUG_REDIRECTS: {} }));
@@ -10,6 +22,15 @@ describe('cold sitemap reads', () => {
   afterEach(() => {
     vi.unstubAllEnvs();
     from.mockReset();
+  });
+
+  it('keeps community paths out of the catalogue even for older certified snapshots', async () => {
+    vi.stubEnv('SITEMAP_SNAPSHOT_ENABLED', 'true');
+    const urls = (await loadSitemap()).map(page => new URL(page.url).pathname);
+    expect(urls).toContain('/game/public');
+    expect(urls).toContain('/developers/studio');
+    expect(urls.filter(path => /^\/(profile|lists)\//.test(path))).toEqual([]);
+    expect(from).not.toHaveBeenCalled();
   });
 
   it('coalesces concurrent catalogue scans and retries after a failed scan', async () => {
@@ -28,11 +49,11 @@ describe('cold sitemap reads', () => {
     });
     const failed = await Promise.allSettled([loadSitemap(), loadSitemap(), loadSitemap()]);
     expect(failed.every(result => result.status === 'rejected')).toBe(true);
-    expect(from.mock.calls.map(([table]) => table)).toEqual(['games', 'lists', 'profiles']);
+    expect(from.mock.calls.map(([table]) => table)).toEqual(['games']);
     rejectGames = false;
     const a = await Promise.all([loadSitemap(), loadSitemap(), loadSitemap()]);
     expect(a[0].length).toBeGreaterThan(0);
     expect(a).toEqual([a[0], a[0], a[0]]);
-    expect(from).toHaveBeenCalledTimes(6);
+    expect(from).toHaveBeenCalledTimes(2);
   });
 });
