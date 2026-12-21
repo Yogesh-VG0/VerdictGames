@@ -1168,3 +1168,26 @@ test("expired serving handoff cannot overwrite a changed or removed queue during
     else await assert.rejects(enqueue(), /queue changed/);
   }
 });
+
+test('paired rollover waits once only for valid empty telemetry and rechecks billing', async () => {
+  for (const mode of ['filled','empty','billing','partial','late','old']) {
+    let now=Date.parse('2026-12-21T00:01:30Z')+(mode==='late'?600000:0);
+    let calls=0, waits=0;
+    const send=async url=>{
+      if(url.endsWith('/subscriptions')){
+        calls++;
+        return Response.json({success:true,result:mode==='billing'&&waits?[{state:'Paid',price:5,rate_plan:{id:'workers-paid'}}]:[]});
+      }
+      assert.ok(url.endsWith('/graphql'));
+      const daily=waits&&mode!=='empty'?[{dimensions:{date:'2026-12-21'},sum:{rowsRead:22,rowsWritten:0}}]:[];
+      return Response.json({errors:mode==='partial'?[{}]:[],data:{viewer:{accounts:[{daily}]}}},
+        {headers:{date:new Date(now-(mode==='old'?90000:0)).toUTCString()}});
+    };
+    const pending=readPublicationQuota({accountId:'a'.repeat(32),analyticsToken:'analytics',billingToken:'billing',
+      otherSubscriptionIds:[],send,clock:()=>now,waitForRollover:async ms=>{assert.equal(ms,90000);waits++;now+=ms;}});
+    if(mode==='filled')assert.equal((await pending).rowsRead,22);
+    else await assert.rejects(pending);
+    assert.equal(waits,['partial','late','old'].includes(mode)?0:1);
+    assert.equal(calls,1+waits);
+  }
+});
