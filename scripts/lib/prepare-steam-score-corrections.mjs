@@ -16,6 +16,25 @@ const formula = 'verdict-v2-steam-wilson-half-up';
 export const steamCorrectionEvidenceLifetime = 2 * day;
 const normalize = value => typeof value === 'string' ? value.normalize('NFKD').toLowerCase().replace(/[^a-z0-9]/g, '') : '';
 
+// Steam appdetails, US English, checked December 20, 2026. Only the
+// listed game and exact storefront name may resolve a legal suffix.
+// Keep the original developer on the game and in the source digest.
+const reviewedCompanyNames = [
+  ["chaos-reborn", 319050, "Snapshot Games", "Snapshot Games Inc."],
+  ["blaster-master-zero-3", 1588380, "Inti Creates", "INTI CREATES CO., LTD."],
+  ["ride-2", 477770, "Milestone", "Milestone S.r.l."],
+  ["shadows-of-the-damned-hella-remastered", 2535440, "Grasshopper Manufacture", "GRASSHOPPER MANUFACTURE INC."],
+  ["brick-force", 335330, "Exe Games", "Exe Games Inc."],
+  ["trover-saves-the-universe", 1051200, "Squanch Games", "Squanch Games, Inc."],
+  ["brothers-a-tale-of-two-sons-remake", 2153350, "Avantgarden", "Avantgarden SRL"],
+  ["warborn", 918950, "Raredrop Games", "Raredrop Games Ltd"],
+  ["ninja-gaiden-2-black", 3287520, "KOEI TECMO GAMES CO", "KOEI TECMO GAMES CO., LTD."],
+  ["capcom-fighting-collection-2", 2400430, "Capcom", "CAPCOM Co., Ltd."],
+  ["monster-hunter-wilds", 2246340, "Capcom", "CAPCOM Co., Ltd."],
+  ["swords-and-magic-path-of-conquest", 4254300, "ShadowMoon Wolf Game Tech", "ShadowMoon Wolf Game Tech Ltd"],
+  ["megaton-musashi-w-wired", 2450450, "level5", "LEVEL5 Inc."],
+];
+
 function matchesSteamIdentity(row, official) {
   if (official.steam_appid !== row.steam_app_id || official.type !== 'game' || !Array.isArray(official.developers)) {
     return false;
@@ -25,6 +44,9 @@ function matchesSteamIdentity(row, official) {
   const title = normalize(row.title);
   const developer = normalize(row.developer);
   if (name === title && developers.includes(developer)) return true;
+  if (typeof official.name === 'string' && row.title.toLowerCase() === official.name.toLowerCase() && official.developers.length === 1 &&
+      reviewedCompanyNames.some(([slug, app, stored, studio]) => row.slug === slug &&
+        row.steam_app_id === app && row.developer === stored && official.developers[0] === studio)) return true;
   // Steam's AppID 3540 storefront includes a trademark and PopCap's legal suffix.
   return row.slug === 'peggle-nights' && row.steam_app_id === 3540 &&
     title === 'pegglenights' && developer === 'popcapgames' &&
