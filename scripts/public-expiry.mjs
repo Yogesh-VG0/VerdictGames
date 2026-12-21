@@ -34,9 +34,12 @@ export async function checkPublicExpiry({send=fetch,clock=Date.now,observe=()=>{
     }catch{failures.push(path+' read failed')}
   }
   if(receipt && !failures.length){
-    if(![sample.build,sample.generation].every(x=>/^[a-f0-9]{64}$/.test(x??'')) ||
-       !(sample.games>=3) || sample.pages>sample.catalogue) failures.push('populated release identity unavailable');
-    else receipt({...sample,at:clock()});
+    for(const field of ['build','generation']){
+      if(!/^[a-f0-9]{64}$/.test(sample[field]??'')) failures.push(field+' digest missing or invalid');
+    }
+    if(!(sample.games>=3)) failures.push('homepage has fewer than three distinct game links');
+    if(sample.pages>sample.catalogue) failures.push('page validity exceeds catalogue validity');
+    if(!failures.length) receipt({...sample,at:clock()});
   }
   return failures;
 }
