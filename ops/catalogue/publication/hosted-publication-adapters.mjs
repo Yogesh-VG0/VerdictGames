@@ -75,7 +75,7 @@ export function createPublicationD1({ accountId, databaseId, readToken, writeTok
 export class IdleDayProbeError extends Error {}
 
 export async function readPublicationQuota({ accountId, analyticsToken, billingToken, workersFreeProductId, otherSubscriptionIds,
-  idleDayProbe,
+  idleDayProbe, waitForRollover,
   send = fetch, clock = Date.now }) {
   assert.ok(/^[a-f0-9]{32}$/.test(accountId ?? "") && Array.isArray(otherSubscriptionIds) &&
     otherSubscriptionIds.every(id => typeof id === "string" && /^[a-z0-9_]+$/.test(id) && !/worker|pages|durable|\bd1\b/i.test(id)),
@@ -99,12 +99,21 @@ export async function readPublicationQuota({ accountId, analyticsToken, billingT
   // An idle UTC day can have no analytics bucket at all. This is never
   // evidence of unused quota. Only a scheduled stage may issue one fixed
   // constant projection to seed telemetry. The next slot must recheck everything.
-  if (idleDayProbe && plan === 'free' && !analytics.value.errors?.length &&
+  if ((idleDayProbe || waitForRollover) && plan === 'free' && !analytics.value.errors?.length &&
       Array.isArray(accounts) && accounts.length === 1 &&
       Array.isArray(accounts[0].daily) && accounts[0].daily.length === 0 &&
       Number.isFinite(Date.parse(analytics.date)) && Math.abs(clock()-Date.parse(analytics.date)) < 60_000 &&
       new Date(Date.parse(analytics.date)).toISOString().slice(0,10) === utcDay &&
       new Date(clock()).toISOString().slice(0,10) === utcDay) {
+    // During rollover, allow analytics to catch up before any reservation.
+    // Re-read both billing and usage once. Never interpret absence as zero.
+    if (waitForRollover && !idleDayProbe && clock() - Date.parse(utcDay+'T00:00:00Z') < 600_000) {
+      await waitForRollover(90_000);
+      assert.equal(new Date(clock()).toISOString().slice(0,10), utcDay);
+      return readPublicationQuota({accountId, analyticsToken, billingToken, workersFreeProductId,
+        otherSubscriptionIds, send, clock});
+    }
+    assert.ok(idleDayProbe, 'Complete Workers Free quota readback is unavailable');
     const db = createPublicationD1({ accountId, databaseId: idleDayProbe.databaseId,
       readToken: idleDayProbe.readToken, send });
     const result = await db.prepare("SELECT 1 AS probe FROM visibility_epoch LIMIT 1", 1).bind().all();
