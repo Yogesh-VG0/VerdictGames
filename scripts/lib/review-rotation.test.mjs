@@ -65,6 +65,8 @@ test('coverage treats missing and stale excerpts separately from successful runs
     assert.match(query,/id NOT IN \(SELECT id FROM excluded\) AS eligible/);
     assert.match(query,/count\(\*\) FILTER \(WHERE eligible\) OVER \(PARTITION BY steam_app_id\)/);
     assert.match(query,/GROUP BY source_game_id HAVING count\(\*\)=1/);
+    assert.match(query,/claims AS MATERIALIZED/);
+    assert.match(query,/observations AS MATERIALIZED/);
     assert.match(query,/CASE WHEN g.eligible AND g.n=1 AND m.owner IS NOT NULL/);
     assert.match(query,/attempted_at>now\(\)/);
     assert.match(query,/game_id BETWEEN \?::uuid AND \?::uuid/);
