@@ -635,8 +635,13 @@ function SearchClientPageContent({
                   const target = event.currentTarget.nextElementSibling ?? event.currentTarget.previousElementSibling;
                   filter.clear();
                   resetGamePage();
-                  if (target instanceof HTMLButtonElement) target.focus();
-                  else document.getElementById('search-games-query')?.focus({preventScroll:true});
+                  if (target instanceof HTMLButtonElement) {
+                    target.focus();
+                  } else {
+                    const query = document.getElementById('search-games-query');
+                    if (query?.getClientRects().length) query.focus({ preventScroll: true });
+                    else document.getElementById('search-sort')?.focus();
+                  }
                 }}>
                 <span className="break-all">{filter.value}</span><span aria-hidden="true">×</span>
               </button>

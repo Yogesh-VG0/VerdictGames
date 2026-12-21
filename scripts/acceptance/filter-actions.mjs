@@ -47,6 +47,21 @@ for (const engine of ['chromium', 'firefox', 'webkit']) {
       zoom: '200% text',
       overflow: await p.evaluate(() => Math.max(0, document.documentElement.scrollWidth - innerWidth)),
     });
+    for (const width of [768, 1099, 1100, 1440]) {
+      await p.setViewportSize({ width, height: 900 });
+      await p.goto(base + '/search?platform=PC');
+      await group.waitFor();
+      assert.equal(await chips.count(), 1);
+      await chips.first().focus();
+      await p.keyboard.press('Enter');
+      await p.waitForURL(url => !url.searchParams.has('platform'));
+      await group.waitFor({ state: 'detached' });
+      const focused = await p.evaluate(() => document.activeElement.id);
+      const queryVisible = await p.locator('#search-games-query').isVisible();
+      assert.equal(focused, queryVisible ? 'search-games-query' : 'search-sort');
+      assert.ok(await p.locator('#' + focused).isVisible());
+      results.push({ engine, width, focused });
+    }
   } finally {
     await browser.close();
   }
