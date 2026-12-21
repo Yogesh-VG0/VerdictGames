@@ -26,7 +26,7 @@ export function rolloutAuthority({env,mode,verified,prior,receipt,privatePlan,no
     /^[a-f0-9]{64}$/.test(privatePlan));
   if(candidate.closedPages===true)check(raw&&receipt.closedPages===true&&
     verified.result.rendered.expires>now+65*60000&&candidate.predecessorPages<=now);
-  let until;
+  let until,direct;
   if(raw){
     check(env.GITHUB_ACTOR_ID==='175027490'&&env.GITHUB_WORKFLOW==='Prepare protected paired renewal'&&
       env.GITHUB_EVENT_NAME==='workflow_dispatch'&&rawDigest(raw)===env.CATALOGUE_PAIR_PUBLIC_ONCE);
@@ -35,17 +35,20 @@ export function rolloutAuthority({env,mode,verified,prior,receipt,privatePlan,no
       Number.isSafeInteger(request.until)&&request.until-request.from<=3600000&&
       request.plan===privatePlan&&digest(request.receipt)===digest(receipt)&&
       Number.isSafeInteger(request.run)&&Number.isSafeInteger(request.stagingRun));
+    direct=request.clientAssets;
     until=request.until;
   }else{
     check(!env.CATALOGUE_PAIR_PUBLIC_ONCE);
     const policy=renewalPolicy(env,mode);
     checkFrozenRenewal({policy,verified,prior,now});
+    direct=policy.clientAssets;
     until=now+3600000;
   }
   const window={from:now,until};
   check(now+10*60000<until&&bridgeWindow({...candidate,...window}));
   let consumed=false;
-  return {window,
+  if(direct!==undefined)check(typeof direct==='string'&&/^[a-f0-9]{64}$/.test(direct));
+  return {window,direct,
     authorize(target){
       check(!consumed);
       const {CATALOGUE_HELD_BRIDGE:held,CATALOGUE_SCOPED_WITHDRAWAL_BODY:body}=target;

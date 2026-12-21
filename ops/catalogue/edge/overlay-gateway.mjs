@@ -13,7 +13,7 @@ const nextChunk=/^chunks\/(?:\d+\.[a-f0-9]{16}|(?:app|next)\/(?:[\w-]+\/|\[slug\
 
 // The receipt covers the signed catalogue inventory and the independent
 // client manifest. The version compiler supplies both, never the request.
-export function overlayGateway(pin,{receipt,manifest}){
+export function overlayGateway(pin,{receipt,manifest,direct}){
   const raw=new TextEncoder().encode(JSON.stringify(receipt));
   const privatePaths=new Set(manifest.entries.map(([, ,sha])=>'/'+sha));
   if(receipt.kind!=='paired-client-v1'||manifest.generation!==receipt.generation||
@@ -39,16 +39,20 @@ export function overlayGateway(pin,{receipt,manifest}){
       const valid=()=>env.RELEASE_PIN===pin&&env.PUBLIC_CATALOGUE_GENERATION===receipt.generation&&
         env.APP_RUNTIME_PIN===expected&&Date.now()<receipt.expires;
       expected??=await hash(raw);
+      if(direct && (env.APP_CLIENT_ASSETS!==direct || !/^[a-f0-9]{64}$/.test(direct)))return unavailable();
       if(!valid()||!env.APP_RUNTIME_BYTES)return unavailable();
       const path=decodeURIComponent(new URL(req.url).pathname);
       if(path.includes(expected)||privatePaths.has(path)||path.startsWith('/__runtime/'))return unavailable();
       if(!inspected){
-        const r=await env.APP_RUNTIME_BYTES.fetch(new Request('https://private.invalid/'+expected,
-          {redirect:'manual',signal:AbortSignal.timeout(2500)}));
-        const bytes=await readAssetBytes(r,raw.length);
-        if(!bytes||await hash(bytes)!==expected||
-           await hash(new TextEncoder().encode(JSON.stringify(manifest)))!==receipt.overlay)
-          return unavailable();
+        // The direct release embeds the receipt in the pinned module. Nothing
+        // except public client files is uploaded to that assets namespace.
+        if(!direct){
+          const r=await env.APP_RUNTIME_BYTES.fetch(new Request('https://private.invalid/'+expected,
+            {redirect:'manual',signal:AbortSignal.timeout(2500)}));
+          const bytes=await readAssetBytes(r,raw.length);
+          if(!bytes||await hash(bytes)!==expected)return unavailable();
+        }
+        if(await hash(new TextEncoder().encode(JSON.stringify(manifest)))!==receipt.overlay)return unavailable();
         inspected=true;
       }
       if(!valid())return unavailable();

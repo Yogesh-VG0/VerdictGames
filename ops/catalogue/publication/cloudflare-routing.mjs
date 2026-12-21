@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import {directSettings} from './verified-client-assets.mjs';
 import {createHash} from 'node:crypto';
 
 // A JSON deployment config cannot set this capability. Only the verified
@@ -41,6 +42,10 @@ export function cloudflareRouteIdentity({accountId,cloudflareRouting:route}){
   if(Object.hasOwn(route,'freezeControls')){
     requireMatch(selected!==roles&&valid(sha,route.freezeControls)&&valid(sha,route.signedOrigin));
     identity.push(['FROZEN_SOURCE_ONLY',route.freezeControls]);
+  }
+  if(Object.hasOwn(route,'clientAssets')){
+    requireMatch(valid(sha,route.clientAssets)&&valid(sha,route.freezeControls)&&selected!==roles);
+    identity.push(['DIRECT_CLIENT',route.clientAssets]);
   }
   return 'cf_'+createHash('sha256').update(JSON.stringify(identity)).digest('hex');
 }
@@ -332,9 +337,12 @@ async function inspectBindings(config,token,release,send,publicTraffic,incumbent
     if(role==='ORIGIN'&&signedOrigin)requireMatch(text('PUBLIC_CATALOGUE_GENERATION',signedOrigin));
     if(role==='GATEWAY'){
       const assets=bindings.filter(b=>b.type==='assets');
+      const direct=config.cloudflareRouting.clientAssets;
+      const settings=v.resources.script_runtime?.assets;
       if(runtimePin)requireMatch(text('APP_RUNTIME_PIN',runtimePin)&&text('PUBLIC_CATALOGUE_GENERATION',signedOrigin)&&
         assets.length===1&&assets[0].name==='APP_RUNTIME_BYTES'&&
-        v.resources.script_runtime?.assets?.raw_run_worker_first===true&&v.resources.script_runtime.assets.serve_directly===false);
+        (direct ? valid(sha,direct)&&text('APP_CLIENT_ASSETS',direct)&&directSettings(settings) :
+          !bindings.some(b=>b.name==='APP_CLIENT_ASSETS')&&settings?.raw_run_worker_first===true&&settings.serve_directly===false));
       else requireMatch(!assets.length);
     }
     const services=bindings.filter(b=>b.type==='service');

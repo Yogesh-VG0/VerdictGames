@@ -1,3 +1,4 @@
+import {clientAssetRouting,directSettings} from './verified-client-assets.mjs';
 import {createHash} from 'node:crypto';
 import assert from 'node:assert/strict';
 import {gunzipSync} from 'node:zlib';
@@ -143,21 +144,24 @@ export async function runtimeUpload({runtime,addresses,hasher,session,bucket}){
   return result.jwt;
 }
 
-export async function stageGatewayVersion({config,runtime,bytes,jwt,baseline,read,post,guard,record}){
+export async function stageGatewayVersion({config,runtime,bytes,jwt,direct,baseline,read,post,guard,record}){
   check(config.name===gateway&&config.vars.RELEASE_PIN===runtime.pin&&
     config.vars.PUBLIC_CATALOGUE_GENERATION===runtime.manifest.generation&&config.vars.APP_RUNTIME_PIN===runtime.runtimePin&&
     config.workers_dev===false&&config.preview_urls===false&&config.services.length===5);
+  if(direct!==undefined)assert.match(direct,/^[a-f0-9]{64}$/);
+  check(!Object.hasOwn(config.vars,'APP_CLIENT_ASSETS'));
   const bindings=[
+    ...(direct?[{type:'plain_text',name:'APP_CLIENT_ASSETS',text:direct}]:[]),
     ...Object.entries(config.vars).map(([name,text])=>({type:'plain_text',name,text})),
     ...config.services.map(({binding,service})=>({type:'service',name:binding,service})),
     {type:'assets',name:'APP_RUNTIME_BYTES'}];
   const compatibility={date:config.compatibility_date,flags:config.compatibility_flags};
-  const assets={jwt,config:{html_handling:'none',run_worker_first:true}};
+  const assets={jwt,config:direct?clientAssetRouting:{html_handling:'none',run_worker_first:true}};
   const version=await uploadInactiveVersion({name:gateway,bytes,bindings,compatibility,assets,post,read,baseline,guard,record});
   const current=version.resources.bindings;
   check(current.length===bindings.length&&bindings.every(b=>current.some(c=>Object.entries(b).every(([k,v])=>c[k]===v))));
   const settings=version.resources.script_runtime.assets;
-  check(settings.raw_run_worker_first===true&&settings.serve_directly===false&&settings.html_handling==='none');
+  check(direct?directSettings(settings):settings.raw_run_worker_first===true&&settings.serve_directly===false&&settings.html_handling==='none');
   const receipt={name:gateway,version:version.id,etag:version.resources.script.etag,baseline,pin:runtime.pin};
   await record({phase:'verified',...receipt});
   return receipt;

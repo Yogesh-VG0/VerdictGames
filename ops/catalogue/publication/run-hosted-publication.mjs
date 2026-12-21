@@ -908,7 +908,12 @@ export async function run(env, allowPreparation = true, readBudget, admissionSam
     let gateway, reconcileUntil, resumeCertificate=false;
     async function pendingIngress(){
       const route=withdrawalRoute(config,opened,env.CATALOGUE_WITHDRAWAL_ROUTING_SHA256,successor,Date.now());
-      return verifyHeldWithdrawalIngress(route.config,readToken,route.pins,config.cloudflareWithdrawal.applicationBuild);
+      const ingress=await verifyHeldWithdrawalIngress(route.config,readToken,route.pins,config.cloudflareWithdrawal.applicationBuild);
+      if(route.config.cloudflareRouting.clientAssets){
+        assert.ok(hasPairAuthority(env));
+        await env.verifyDirect(route.config.cloudflareRouting.clientAssets);
+      }
+      return ingress;
     }
     if (handoff && mode === 'apply' && env.CATALOGUE_GATEWAY_ONCE) {
       assert.ok(!hostedSchedule && (hasPairAuthority(env) || env.GITHUB_ACTOR_ID === '175027490' &&

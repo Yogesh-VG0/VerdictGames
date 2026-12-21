@@ -1,3 +1,5 @@
+import {directDelivery,directSession,checkDelivery} from './verified-client-assets.mjs';
+import {readAssetBytes} from '../edge/asset-bytes.mjs';
 import assert from 'node:assert/strict';
 import {resolve} from 'node:path';
 import {pathToFileURL} from 'node:url';
@@ -68,7 +70,7 @@ export function assembleActivation({candidate,live,staged,applicationBuild,deplo
 
 export async function publishVerifiedPair({env,mode,verified,receipt,privatePlan,receipts,slots,prior,live,
   bridge,expiredPair,previousRoutes,cloud,control,config,key,sql,quota,claim,initial,progress}){
-  const {window,authorize}=rolloutAuthority({env,mode,verified,prior,receipt,privatePlan});
+  const {window,authorize,direct}=rolloutAuthority({env,mode,verified,prior,receipt,privatePlan});
   const {until}=window;
   check(env.CATALOGUE_HOSTED_BROWSE_ENABLED==='true'&&
     (env.CATALOGUE_HOSTED_EXTRA_BROWSE_ENABLED!=='true'||env.CATALOGUE_BROWSE_ORDER_KEY)&&
@@ -124,21 +126,41 @@ export async function publishVerifiedPair({env,mode,verified,receipt,privatePlan
   const {createBLAKE3}=await import(pathToFileURL(resolve('ops/catalogue/staging/node_modules/hash-wasm/dist/index.umd.js'))).then(x=>x.default);
   const hasher=await createBLAKE3();
   const staged={};
+  const previous=live.cloudflareRouting.clientAssets;
+  // An existing delivery policy cannot be dropped or changed silently.
+  check(!previous||previous===direct);
+  check(!direct||previous===direct||env.PAIR_PUBLIC_REQUEST);
+  const deliveries=direct&&runtime.map(r=>directDelivery(r,env.CATALOGUE_CLIENT_ADDRESSES,direct));
+  let staticToken;
+  if(deliveries){
+    assert.deepEqual(deliveries[0],deliveries[1]);
+    const seed=!previous&&env.PAIR_PUBLIC_REQUEST?async(path,size)=>{
+      time();
+      const url=new URL(path,'https://www.verdict.games');
+      check(url.origin==='https://www.verdict.games'&&url.pathname===path);
+      const response=await fetch(url,{headers:{'Accept-Encoding':'identity'},redirect:'error',credentials:'omit',signal:AbortSignal.timeout(8000)});
+      return readAssetBytes(response,size);
+    }:undefined;
+    staticToken=await directSession({delivery:deliveries[0],seed,hasher,guard,
+      session:manifest=>post(gateway+'/assets-upload-session',json({manifest})),
+      bucket:(token,form)=>request('assets/upload?base64=true',form,token)});
+  }
   for(const [i,lane] of ['successor','recovery'].entries()){
     progress('inactive gateway '+lane);
     const {manifest,receipt:client,pin,runtimePin}=runtime[i];
     const contents='import {overlayGateway} from "./ops/catalogue/edge/overlay-gateway.mjs";export default overlayGateway('+
-      json(pin)+','+json({receipt:client,manifest})+');';
+      json(pin)+','+json({receipt:client,manifest,direct})+');';
     const bytes=(await build({stdin:{contents,resolveDir:process.cwd()},format:'esm',bundle:true,minify:true,
       write:false,external:['cloudflare:workers','node:*']})).outputFiles[0].contents;
     await guard();
-    const jwt=await runtimeUpload({runtime:runtime[i],addresses:env.CATALOGUE_RUNTIME_ADDRESSES,hasher,
+    const jwt=direct&&i===0?staticToken:await (direct?directSession:runtimeUpload)({
+      ...(direct?{delivery:deliveries[i],guard}:{runtime:runtime[i],addresses:env.CATALOGUE_RUNTIME_ADDRESSES}),hasher,
       session:manifest=>post(gateway+'/assets-upload-session',json({manifest})),
       bucket:(token,form)=>request('assets/upload?base64=true',form,token)});
     const saved=await stageGatewayVersion({config:pair[lane].configs.gateway,runtime:runtime[i],
-      bytes,jwt,baseline,read,post,guard,record});
+      bytes,jwt,direct,baseline,read,post,guard,record});
     workers[lane].GATEWAY=identity(saved);
-    staged[lane]={...live.cloudflareRouting,pin,runtimePin,signedOrigin:manifest.generation,workers:workers[lane]};
+    staged[lane]={...live.cloudflareRouting,...(direct&&{clientAssets:direct}),pin,runtimePin,signedOrigin:manifest.generation,workers:workers[lane]};
   }
   progress('overlapping admission version');
   const overlap=await stageOverlappingAdmission({verified,baseline:expiredPair.version,read,post,guard,record});
@@ -149,7 +171,11 @@ export async function publishVerifiedPair({env,mode,verified,receipt,privatePlan
   candidate.servingRollback.release=versions.recovery;
   const {held,routePin,approval}=assembleActivation({candidate,live,staged,applicationBuild:receipt.applicationBuild,deployment:dep.id});
   const body=json(candidate),bodySha=rawDigest(body);
-  const activation=authorize({...env,CATALOGUE_PUBLISHER_MODE:'apply',CATALOGUE_PUBLISHER_STAGED_RELEASE:bodySha,
+  let directCount=0;
+  const activation=authorize({...env,...(direct&&{verifyDirect:async pin=>{
+    check(pin===direct);
+    directCount=await checkDelivery(deliveries[0],false);
+  }}),CATALOGUE_PUBLISHER_MODE:'apply',CATALOGUE_PUBLISHER_STAGED_RELEASE:bodySha,
     CATALOGUE_SCOPED_WITHDRAWAL_BODY:body,CATALOGUE_PRIVATE_ROUTE:json(held),CATALOGUE_STAGED_ROUTES:json(staged),
     CATALOGUE_WITHDRAWAL_ROUTING_SHA256:routePin,
     CATALOGUE_HELD_BRIDGE:json({mode:'apply',head:env.GITHUB_SHA,body:bodySha,route:routePin,...window}),
@@ -177,6 +203,11 @@ export async function publishVerifiedPair({env,mode,verified,receipt,privatePlan
     one(await current(gateway))===approval.next&&await cloud.readDeployment()===candidate.successor.workerVersion);
   const accepted=await claim();
   check(accepted.candidate_sha256===approval.candidate&&JSON.parse(accepted.receipt).pairedRoutes);
+  if(direct){
+    check(directCount===4);
+    const count=previous?directCount:await checkDelivery(deliveries[0],true);
+    record({phase:'direct',pin:direct,count});
+  }
   record({phase:'accepted',candidate:approval.candidate,routePin,
     operation:env.PAIR_PUBLIC_REQUEST?'operator':'scheduled',head:env.GITHUB_SHA,run:env.GITHUB_RUN_ID,
     at:Date.now(),predecessor:candidate.active.generation,previousPages:candidate.predecessorPages,
