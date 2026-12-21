@@ -24,7 +24,7 @@ if (process.env.CATALOGUE_MOBILE_CRON_ENABLED === 'true') {
 }
 const sql = connectDb('maintenance-health');
 try {
-  const { rows, coverage, reviews } = await sql.begin('read only', async tx => {
+  const { rows, coverage, reviews } = await sql.begin('isolation level repeatable read read only', async tx => {
     await tx`SET LOCAL lock_timeout='250ms'`;
     await tx`SET LOCAL statement_timeout='1200ms'`;
     await tx`SET LOCAL transaction_timeout='4500ms'`;

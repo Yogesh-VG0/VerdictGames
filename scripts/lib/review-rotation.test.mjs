@@ -53,7 +53,10 @@ test('prior attempts rotate behind missing observations and held failures are no
 });
 
 test('coverage treats missing and stale excerpts separately from successful runs',async()=>{
-  const result=await reviewCoverage(async(parts,legacy)=>{
+  const seen=[];
+  const result=await reviewCoverage(async(parts,lower,upper,legacy,start,end)=>{
+    assert.deepEqual([lower,upper],[start,end]);
+    seen.push([lower,upper]);
     const query=parts.join('?');
     assert.ok(legacy.includes('counter-strike-global-offensive:730'));
     assert.ok(legacy.every(key=>/^[a-z0-9-]+:[1-9][0-9]*$/.test(key)));
@@ -64,8 +67,21 @@ test('coverage treats missing and stale excerpts separately from successful runs
     assert.match(query,/GROUP BY source_game_id HAVING count\(\*\)=1/);
     assert.match(query,/CASE WHEN g.eligible AND g.n=1 AND m.owner IS NOT NULL/);
     assert.match(query,/attempted_at>now\(\)/);
-    return [{total:5314,cached:2934,fresh45:25,week:12,unverified:77}];
+    assert.match(query,/game_id BETWEEN \?::uuid AND \?::uuid/);
+    assert.ok(query.indexOf('owners AS MATERIALIZED') < query.indexOf('WHERE g.id BETWEEN'));
+    const counts = seen.length===1
+      ? {total:2657,cached:1484,fresh45:11,week:6,unverified:34,oldest_hours:419}
+      : {total:2657,cached:1450,fresh45:14,week:6,unverified:43,oldest_hours:81};
+    return [{...counts,fresh72:2,failed:3,unattended:7}];
   });
+  assert.deepEqual(seen,[
+    ['00000000-0000-0000-0000-000000000000','7fffffff-ffff-ffff-ffff-ffffffffffff'],
+    ['80000000-0000-0000-0000-000000000000','ffffffff-ffff-ffff-ffff-ffffffffffff'],
+  ]);
+  assert.equal(result.oldest_hours,419);
+  assert.equal(result.failed,6);
+  assert.equal(result.fresh72,4);
+  assert.equal(result.unattended,14);
   assert.equal(result.unverified,77);
   assert.equal(result.backlog,5289);
   assert.equal(result.missingOrInconsistent,2380);
@@ -83,4 +99,14 @@ test('cancelled review observations are unavailable, never empty or successful',
   await assert.rejects(inspectReviewCoverage({savepoint: async () => { throw denied; }}), denied);
   const complete = {total:0, fresh45:0};
   assert.equal(await inspectReviewCoverage({savepoint: async () => complete}), complete);
+});
+
+test('a cancelled second half invalidates the complete observation', async () => {
+  let calls = 0;
+  const tx = {savepoint: fn => fn(async () => {
+    if (++calls === 2) throw Object.assign(new Error('cancelled'), {code:'57014'});
+    return [{total:1,cached:0,unverified:1,fresh72:0,fresh45:0,week:0,failed:0,unattended:1,oldest_hours:null}];
+  })};
+  assert.equal(await inspectReviewCoverage(tx), null);
+  assert.equal(calls, 2);
 });
