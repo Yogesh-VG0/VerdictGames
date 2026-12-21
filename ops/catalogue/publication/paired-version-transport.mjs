@@ -21,7 +21,7 @@ export function pairedModule(verified,role){
 
 // Only byte-identical assets can be retained. If Cloudflare requests even one
 // document, stop before a version upload. No fallback to a local asset tree.
-export async function stageRetainedCatalogue({verified,control,key,config,cloud,writeToken,readToken,deadline,
+export async function stageRetainedCatalogue({verified,uploadBase,control,key,config,cloud,writeToken,readToken,deadline,
   guard,record,send=fetch,progress=()=>{}}){
   const {candidate}=verified.result.draft;
   const {active,successor,servingRollback}=candidate;
@@ -30,7 +30,7 @@ export async function stageRetainedCatalogue({verified,control,key,config,cloud,
   check(accepted&&digest(checkpoint.hashes)===active.assetSha256);
   const retainedPackage={manifest:checkpoint.manifest,byHash:new Map(),bytesFor:()=>{throw Error('Transfer refused')}};
   const receipts={};
-  let latest=active;
+  let latest=uploadBase??active;
   for(const role of ['recovery','successor']){
     const release=role==='recovery'?servingRollback.release:successor;
     const bundle=pairedModule(verified,role);

@@ -1,3 +1,4 @@
+import {verifyInactiveCursor,inactiveVersion} from './inactive-upload.mjs';
 import {setImmediate as yieldIO} from 'node:timers/promises';
 import {publishReviewedArchive,publishVerifiedPair} from './publish-verified-pair.mjs';
 import {readAcceptedRoutes} from './accepted-pair-routes.mjs';
@@ -110,10 +111,16 @@ async function prepare(env){
     await routes();
     phase='source and serving marker';
     sql=await openPublicationSource(config,env);
+    let cursor;
     async function fence(){
       assert.deepEqual(await claim(),initial);
       const status=await observeRenewal(opened,cloud,control,config);
-      check(status.journal==='accepted'&&status.deployed==='successor'&&status.latestIsLive&&
+      if(!status.latestIsLive){
+        assert.ok(mode.continuation && !closedPages);
+        cursor??=await verifyInactiveCursor({env,mode,opened,cloud,config});
+        assert.equal(await cloud.readLatestVersion(),inactiveVersion(cursor,active,opened.id).workerVersion);
+      }else assert.ok(!cursor&&!mode.continuation);
+      check(status.journal==='accepted'&&status.deployed==='successor'&&
         status.certificateMatches&&status.pinnedBindingsVerified&&status.rollbackBindingsVerified&&
         !status.pendingVisibility&&!status.expired);
       await verifyPublicationSource(prior,sql,control);
@@ -130,7 +137,7 @@ async function prepare(env){
     const quota=()=>readPublicationQuota({...config,analyticsToken:readToken,billingToken:readToken});
     const previousRoutes={CATALOGUE_PRIVATE_ROUTE:JSON.stringify(held),CATALOGUE_STAGED_ROUTES:JSON.stringify(staged),
       CATALOGUE_WITHDRAWAL_ROUTING_SHA256:routePin};
-    const options={env,mode,prior,live,bridge,expiredPair,previousRoutes,cloud,control,config,key,sql,quota,claim,initial,progress};
+    const options={env,mode,cursor,prior,live,bridge,expiredPair,previousRoutes,cloud,control,config,key,sql,quota,claim,initial,progress};
     if(env.PAIR_PUBLIC_REQUEST)return await publishReviewedArchive(options);
     if(env.PRIVATE_PAIR_REQUEST){
       phase='private staging';
@@ -175,7 +182,10 @@ async function prepare(env){
     const feeds=await readPageInputs({project:config.sourceProjectRef,publishableKey:env.CATALOGUE_FEED_PUBLISHABLE_KEY,stage:value=>{phase=value},catalogue,esbuildModule:env.ESBUILD_MODULE});
     phase='isolated page rendering';
     const {full}=mode;
-    if(mode.slot)check(Date.parse(feeds.saved.fetched_at)>=mode.slot);
+    if(mode.continuation){
+      check(cursor && feeds.saved.fetched_at==='2026-12-21T08:55:05.418Z' &&
+        digest(feeds.saved.payload)==='73e8145d7d469ccf6fcd4ab5bb39d0c88dc6da5c3f6eaf6058b6b6fa76f417f9');
+    }else if(mode.slot)check(Date.parse(feeds.saved.fetched_at)>=mode.slot);
     const current=Date.now();
     const first=Math.ceil((current+60000)/180000)*180000;
     const windows=full?coverageWindows({now:current,closedPages,pages,expiresAt,upcoming:feeds.saved.fetched_at,
