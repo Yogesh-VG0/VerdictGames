@@ -47,6 +47,7 @@ test('rejects missing configuration, outages and untrusted endpoints, keeps auth
     expect((await catalogueAdmission('/',{...env,VERDICT_VISIBILITY_ENDPOINT:url},send))?.status).toBe(503);
   }
   expect((await catalogueAdmission('/', { NODE_ENV:'production', VERCEL:'1' }, send))?.status).toBe(503);
+  expect((await catalogueAdmission('/', { NODE_ENV:'production', VERCEL_ENV:'preview' }, send))?.status).toBe(503);
   expect(send).not.toHaveBeenCalled();
   expect((await catalogueAdmission('/calendar',env,send))?.status).toBe(503);
 });
