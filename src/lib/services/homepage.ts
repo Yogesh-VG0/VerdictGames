@@ -1566,14 +1566,17 @@ function isReservedHomepageTopRatedGame(game: Game): boolean {
 }
 
 export async function fetchHomepageData(): Promise<HomepageData> {
+  // Cold build readers may queue behind two other database rounds. The
+  // per-call and runtime deadlines remain independent of this build budget.
+  const coldBuild = buildingPreview();
   // Rail cache lookups can overlap. The queue above caps database refreshes
   // even when stale lookups start background work together.
   const [heroResult, trendingPrimaryResult, newReleasesResult, topRatedResult, recsResult] = await Promise.allSettled([
-    measureHomepagePhase('rail_hero', () => boundedHomepageRead(9000, readCurrentHomepageHero)),
-    measureHomepagePhase('rail_trending', () => boundedHomepageRead(7500, cachedTrending)),
-    measureHomepagePhase('rail_new_releases', () => boundedHomepageRead(7500, cachedNewReleases)),
-    measureHomepagePhase('rail_top_rated', () => boundedHomepageRead(9000, cachedTopRated)),
-    measureHomepagePhase('rail_recommendations', () => boundedHomepageRead(buildingPreview() ? 18000 : 9000, cachedRecommendations)),
+    measureHomepagePhase('rail_hero', () => boundedHomepageRead(coldBuild ? 18000 : 9000, readCurrentHomepageHero)),
+    measureHomepagePhase('rail_trending', () => boundedHomepageRead(coldBuild ? 18000 : 7500, cachedTrending)),
+    measureHomepagePhase('rail_new_releases', () => boundedHomepageRead(coldBuild ? 18000 : 7500, cachedNewReleases)),
+    measureHomepagePhase('rail_top_rated', () => boundedHomepageRead(coldBuild ? 18000 : 9000, cachedTopRated)),
+    measureHomepagePhase('rail_recommendations', () => boundedHomepageRead(coldBuild ? 18000 : 9000, cachedRecommendations)),
   ]);
 
   const finishSelection = startHomepagePhase('candidate_selection');
