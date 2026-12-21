@@ -1,3 +1,4 @@
+import {selectLandscapeArtwork} from '../../src/lib/utils/artwork-policy.mjs';
 import {isFreshSlot} from '../../ops/maintenance-cron/slots.mjs';
 
 // The existing durable slot claim and shared maintenance lock are mandatory.
@@ -69,6 +70,24 @@ export function supplementalEvidence(igdb, steam, appId) {
     shots.slice(0,6).every(item=>typeof item?.image_id==='string' && /^[a-zA-Z0-9_-]{1,100}$/.test(item.image_id));
   const listing = Number.isSafeInteger(appId) && appId>0 && steam?.steam_appid===appId && steam.type==='game';
   return { galleryId:gallery ? igdb.id : null, listingId:listing ? appId : null };
+}
+
+// Called only after the catalogue identity and provider observations pass.
+// Six distinct usable IGDB screenshots fill the rendered gallery. Every one
+// also outranks the RAWG screenshot fallback for the landscape header.
+function fullRotationGallery(confirmed, mappedId) {
+  if (!Number.isSafeInteger(mappedId) || mappedId<=0 ||
+      supplementalEvidence(confirmed, null, null).galleryId!==mappedId) return false;
+  const shots=confirmed.screenshots.slice(0,6);
+  return shots.length===6 && new Set(shots.map(shot=>shot.image_id)).size===6 &&
+    shots.every(shot=>Boolean(selectLandscapeArtwork({
+      igdb:{cover:confirmed.cover, screenshots:[shot]},
+    })));
+}
+
+export async function rotationGallery(confirmed, mappedId, readRawg) {
+  if (fullRotationGallery(confirmed, mappedId)) return {screenshots:[], reusedGallery:true};
+  return {screenshots:await readRawg(), reusedGallery:false};
 }
 
 // A compact pass is an observation of core metadata only. Never let it
