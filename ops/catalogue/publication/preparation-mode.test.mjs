@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {preparationMode} from './preparation-mode.mjs';
+import {preparationMode,verifyFallbackFeed} from './preparation-mode.mjs';
 const slot='2026-12-20T14:53:00.000Z',now=Date.parse(slot)+120000;
 const env={GITHUB_REPOSITORY:'Yogesh-VG0/VerdictGames',GITHUB_REF:'refs/heads/main',GITHUB_RUN_ATTEMPT:'1',
   GITHUB_EVENT_NAME:'workflow_dispatch',GITHUB_ACTOR_ID:'363931734',CATALOGUE_EXTERNAL_CRON_ACTOR_ID:'363931734',
@@ -31,5 +31,25 @@ test('the single inactive-upload callback preserves its actual player slot and a
   assert.throws(()=>invoke(slot,at,{GITHUB_RUN_ATTEMPT:'2'}));
   assert.throws(()=>invoke(slot,at,{GITHUB_ACTOR_ID:'175027490'}));
   assert.throws(()=>invoke(slot,at+1800001));
-  for(const t of [at-3600000,at+3600000,at+86400000])assert.throws(()=>invoke(new Date(t).toISOString(),t));
+  const nextDay=at+86400000;
+  assert.equal(invoke(new Date(nextDay).toISOString(),nextDay).continuation,undefined);
+  for(const t of [at-3600000,at+3600000])assert.throws(()=>invoke(new Date(t).toISOString(),t));
+});
+
+test('expiry fallback binds the actual claimed slot and that interval’s complete provider feed',()=>{
+  for(const hour of ['04','10','16','22']){
+    const slot='2026-12-22T'+hour+':13:00.000Z',at=Date.parse(slot);
+    const invoke=(patch={})=>preparationMode({...env,PAIR_FEED_SLOT:slot,...patch},
+      {inputs:{mode:'external_cron',scheduled_slot_utc:slot}},at+60000);
+    const mode=invoke();
+    assert.deepEqual(mode,{full:true,leadHours:6,slot:at,feedSlot:at-80*60000});
+    const saved={fetched_at:new Date(mode.feedSlot+90000).toISOString(),payload:{complete:true,results:[{}]}};
+    verifyFallbackFeed(mode,saved);
+    for(const t of [mode.feedSlot-1,mode.feedSlot+1800000,mode.slot])
+      assert.throws(()=>verifyFallbackFeed(mode,{...saved,fetched_at:new Date(t).toISOString()}));
+    for(const payload of [{complete:true,results:[]},{complete:false,results:[{}]}])
+      assert.throws(()=>verifyFallbackFeed(mode,{...saved,payload}));
+    for(const patch of [{GITHUB_RUN_ATTEMPT:'2'},{GITHUB_ACTOR_ID:'175027490'},{GITHUB_TRIGGERING_ACTOR:'user'}])
+      assert.throws(()=>invoke(patch));
+  }
 });

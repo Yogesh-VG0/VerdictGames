@@ -19,6 +19,19 @@ export function preparationMode(env,event,now=Date.now()){
     event.inputs?.mode==='external_cron'&&event.inputs.scheduled_slot_utc===slot&&
     isFreshSlot(slot,now));
   if(slot==='2026-12-21T10:13:00.000Z')return {full:true,leadHours:8,slot:parseUtcMinute(slot),continuation:true};
+  // Only the first designated fallback after each provider slot. Keep the
+  // actual event slot distinct from the provider timestamp being validated.
+  const at=parseUtcMinute(slot);
+  if(matchesSlot('13 4,10,16,22 * * *',at))
+    return {full:true,leadHours:6,slot:at,feedSlot:at-80*60000};
   assert.ok(matchesSlot('53 2,8,14,20 * * *',parseUtcMinute(slot)));
   return {full:true,leadHours:8,slot:parseUtcMinute(slot)};
+}
+
+export function verifyFallbackFeed(mode,saved) {
+  const start=mode.slot-80*60000;
+  const fetched=Date.parse(saved.fetched_at);
+  assert.ok(mode.feedSlot===start && matchesSlot('53 2,8,14,20 * * *',start) &&
+    fetched>=start && fetched<start+30*60000 && saved.payload?.complete===true &&
+    Array.isArray(saved.payload.results) && saved.payload.results.length>0);
 }

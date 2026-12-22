@@ -77,6 +77,8 @@ permissions:
 
 jobs:
   public-expiry:
+    outputs:
+      renewal_due: ${{ steps.sample.outputs.renewal_due }}
     if: >-
       github.repository == 'Yogesh-VG0/VerdictGames' && github.ref == 'refs/heads/main' &&
       ((github.event_name == 'schedule' &&
@@ -93,7 +95,8 @@ jobs:
         with:
           persist-credentials: false
           sparse-checkout: scripts
-      - run: node scripts/public-expiry.mjs
+      - id: sample
+        run: node scripts/public-expiry.mjs
 
   igdb-evidence:
     if: >-
@@ -493,7 +496,7 @@ jobs:
     permissions:
       contents: read
       actions: read
-    needs: [resolve, run]
+    needs: [resolve, run, public-expiry]
     if: >-
       !cancelled() && needs.resolve.result == 'success' &&
       (needs.run.result == 'success' ||
@@ -503,7 +506,10 @@ jobs:
       github.actor_id == vars.CATALOGUE_EXTERNAL_CRON_ACTOR_ID && github.run_attempt == '1' &&
       vars.CATALOGUE_SCOPED_PUBLICATION_HOLD == 'true' && vars.CATALOGUE_PUBLISHER_ENABLED == 'false' &&
       ((needs.resolve.outputs.job == 'refresh-upcoming-snapshot' && needs.resolve.outputs.slot != '') ||
-       (needs.resolve.outputs.job == 'refresh-player-counts' && needs.resolve.outputs.slot == '2026-12-21T10:13:00.000Z' &&
+       (needs.resolve.outputs.job == 'refresh-player-counts' && needs.public-expiry.result == 'success' &&
+        needs.public-expiry.outputs.renewal_due == 'true' &&
+        (endsWith(needs.resolve.outputs.slot, 'T04:13:00.000Z') || endsWith(needs.resolve.outputs.slot, 'T10:13:00.000Z') ||
+         endsWith(needs.resolve.outputs.slot, 'T16:13:00.000Z') || endsWith(needs.resolve.outputs.slot, 'T22:13:00.000Z')) &&
         vars.CATALOGUE_PAIR_POLICY_ENABLED != '')) &&
       needs.run.outputs.claimed_slot == 'true' && needs.run.outputs.persisted_job_step == 'success'
     uses: ./.github/workflows/prepare-protected-pair.yml
