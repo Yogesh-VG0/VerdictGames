@@ -37,7 +37,7 @@ import { mapGameRow } from "@/lib/db/mappers";
 import { GAME_CARD_COLUMNS_WITH_DESC, REVIEWED_CARD_COLUMNS_WITH_DESC } from "@/lib/db/columns";
 import { admitCataloguePayload, coalesceCatalogueRead, IncompleteCatalogueRead, readCachedCatalogue } from '@/lib/db/cached-catalogue';
 import { measureHomepagePhase, startHomepagePhase } from '@/lib/services/homepage-timing';
-import { boundedHomepageRead, currentHomepageSignal } from '@/lib/services/homepage-budget';
+import { boundedHomepageRead, renderingCachedHome, currentHomepageSignal } from '@/lib/services/homepage-budget';
 import { isFutureDate } from "@/lib/utils";
 import {
   filterQualityGames,
@@ -1162,8 +1162,11 @@ const readDiscoveryRecommendationIds = unstable_cache(async (today: string) => w
 }), ['homepage-recommendation-discovery-membership-v1'], { revalidate: 15 * 60 });
 
 async function readRecommendationIds(today: string) {
-  const primary = await measureHomepagePhase('database', () => readPrimaryRecommendationIds(today));
-  const discovery = await measureHomepagePhase('database', () => readDiscoveryRecommendationIds(today)).catch(() => []);
+  // Independent membership reads share the existing three-slot limiter.
+  const [primary, discovery] = await Promise.all([
+    measureHomepagePhase('database', () => readPrimaryRecommendationIds(today)),
+    measureHomepagePhase('database', () => readDiscoveryRecommendationIds(today)).catch(() => []),
+  ]);
   return [...new Set([...primary, ...discovery])];
 }
 
@@ -1444,7 +1447,7 @@ const getCachedHomepageMostAnticipated = unstable_cache(
     const { loadExplore } = await import('@/lib/services/explore');
     // Keep a short reserve from the same loaded snapshot for windows that
     // expire between cache refreshes. No additional provider request.
-    const data = await loadExplore('best-of-year', 1, HOMEPAGE_MOST_ANTICIPATED_TARGET + 5, undefined, undefined, 'want-to-play', '', undefined, { snapshotOnly: true });
+    const data = await loadExplore('best-of-year', 1, HOMEPAGE_MOST_ANTICIPATED_TARGET + 5, undefined, undefined, 'want-to-play', '', undefined, { snapshotOnly: true, publishedOnly: true });
     signal?.throwIfAborted();
     if (data.source !== 'rawg' || data.degraded || !isValidAnticipationSnapshot(data.fetchedAt)) {
       throw new Error('Discovery snapshot temporarily unavailable');
@@ -1488,7 +1491,9 @@ export async function loadHomepageMostAnticipatedWithStatus() {
   if (process.env.NEXT_PUBLIC_SUPABASE_URL) {
     try {
       // Next retains the last successful cache value during stale revalidation.
-      const snapshot = await boundedHomepageRead(3500, getCachedHomepageMostAnticipated);
+      // The isolated build may run outside the database region. Keep each
+      // database call bounded and allow the full sequence only at build time.
+      const snapshot = await boundedHomepageRead(renderingCachedHome() ? 9000 : 3500, getCachedHomepageMostAnticipated);
       if (isValidAnticipationSnapshot(snapshot.fetchedAt)) {
         const today = new Date(Date.now()).toISOString().slice(0, 10);
         return {
@@ -1556,14 +1561,17 @@ function isReservedHomepageTopRatedGame(game: Game): boolean {
 }
 
 export async function fetchHomepageData(): Promise<HomepageData> {
+  // Initial and background page renders may queue behind two other database rounds. The
+  // interactive API deadlines remain independent of the page render.
+  const pageRender = renderingCachedHome();
   // Rail cache lookups can overlap. The queue above caps database refreshes
   // even when stale lookups start background work together.
   const [heroResult, trendingPrimaryResult, newReleasesResult, topRatedResult, recsResult] = await Promise.allSettled([
-    measureHomepagePhase('rail_hero', () => boundedHomepageRead(9000, readCurrentHomepageHero)),
-    measureHomepagePhase('rail_trending', () => boundedHomepageRead(7500, cachedTrending)),
-    measureHomepagePhase('rail_new_releases', () => boundedHomepageRead(7500, cachedNewReleases)),
-    measureHomepagePhase('rail_top_rated', () => boundedHomepageRead(9000, cachedTopRated)),
-    measureHomepagePhase('rail_recommendations', () => boundedHomepageRead(9000, cachedRecommendations)),
+    measureHomepagePhase('rail_hero', () => boundedHomepageRead(pageRender ? 18000 : 9000, readCurrentHomepageHero)),
+    measureHomepagePhase('rail_trending', () => boundedHomepageRead(pageRender ? 18000 : 7500, cachedTrending)),
+    measureHomepagePhase('rail_new_releases', () => boundedHomepageRead(pageRender ? 18000 : 7500, cachedNewReleases)),
+    measureHomepagePhase('rail_top_rated', () => boundedHomepageRead(pageRender ? 18000 : 9000, cachedTopRated)),
+    measureHomepagePhase('rail_recommendations', () => boundedHomepageRead(pageRender ? 18000 : 9000, cachedRecommendations)),
   ]);
 
   const finishSelection = startHomepagePhase('candidate_selection');

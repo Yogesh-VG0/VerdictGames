@@ -283,7 +283,7 @@ export default function ExplorePage({ initialData, initialKey = '' }: { initialD
         />
       )}
 
-      {query.data && !isPending && <details className="text-xs text-secondary"><summary className="cursor-pointer py-2">How these games are ranked</summary><p className="max-w-3xl leading-relaxed">{query.data.definition}</p>{query.data.fetchedAt && <p className="mt-2">Updated {new Date(query.data.fetchedAt).toLocaleDateString()}</p>}</details>}
+      {query.data && !isPending && <details className="text-xs text-secondary"><summary className="cursor-pointer py-2">How these games are ranked</summary><p className="max-w-3xl leading-relaxed">{query.data.definition}</p>{query.data.fetchedAt && <p className="mt-2">Updated <time dateTime={query.data.fetchedAt}>{new Date(query.data.fetchedAt).toISOString().slice(0, 10)} UTC</time></p>}</details>}
 
       </div>
       </div>

@@ -400,6 +400,11 @@ export default function CalendarClientPage({ initialMonth, initialMonthData, tod
               key={platformOption.value}
               type="button"
               aria-pressed={platformOption.value === selectedPlatform}
+              onFocus={event => {
+                if (event.currentTarget.matches(':focus-visible')) {
+                  event.currentTarget.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'instant' });
+                }
+              }}
               onClick={() => changeFilters(platformOption.value, future)}
               className={`shrink-0 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium transition-all ${
                 platformOption.value === selectedPlatform

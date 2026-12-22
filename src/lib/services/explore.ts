@@ -3,13 +3,13 @@ import { movedReleases, reconcileStoreRelease } from '../utils/store-release-his
 import { unstable_cache } from 'next/cache';
 import { getPublicSupabase } from '@/lib/supabase/public';
 import { isPublicSafeGame, isPublicSafeRawgGame } from '@/lib/utils/publicSafety';
-import { readUpcomingSnapshot as readUpcoming, readCalendarUpcomingSnapshot } from '@/lib/services/upcoming-snapshot';
+import { readUpcomingSnapshot as readUpcoming, readPublishedOnly, readCalendarUpcomingSnapshot } from '@/lib/services/upcoming-snapshot';
 import { selectCatalogueArtwork } from '@/lib/utils/artwork';
 import { matchReviewedCatalogueRelease } from './reviewed-catalogue-releases';
 import { reviewedUpcomingArtwork } from '@/lib/utils/reviewed-upcoming-artwork';
 import { EXPLORE_GENRES } from '@/lib/utils/explore-filters';
 import { normalizeTitle } from '@/lib/utils/slugify';
-import { boundedHomepageRead, homepageSignal } from '@/lib/services/homepage-budget';
+import { boundedHomepageRead, renderingCachedHome, homepageSignal } from '@/lib/services/homepage-budget';
 import { isPrimaryDiscoveryGame } from '@/lib/utils/discovery';
 import { dedupePublicCanonicalRows } from '@/lib/utils/publicCanonical';
 import { confidenceWeightedScore } from '@/lib/utils/quality';
@@ -36,7 +36,7 @@ const readUpcomingMatches = unstable_cache(async (ids:number[], includeReviewedN
   const matched = includeReviewedNintendo
     ? query.or(`rawg_id.in.(${ids.join(',')}),and(slug.eq.${reviewed.slug},igdb_id.eq.${reviewed.igdbId})`)
     : query.in('rawg_id',ids);
-  const {data,error} = await matched.abortSignal(homepageSignal(AbortSignal.timeout(1800)));
+  const {data,error} = await matched.abortSignal(homepageSignal(AbortSignal.timeout(renderingCachedHome() ? 4500 : 1800)));
   if (error) throw error;
   return (data || []).map(reconcileStoreRelease);
 }, ['upcoming-public-matches-v4'], {revalidate:300,tags:['public-explore']});
@@ -107,7 +107,7 @@ export function sortExploreItems(items: RawgListGameItem[], sort: ExploreSort, t
 }
 
 export type ExplorePhase = 'snapshot' | 'matches' | 'catalogue_query' | 'legacy_pool';
-export async function loadExplore(type: RawgListType, page = 1, pageSize = 20, year = new Date().getUTCFullYear() - 1, genre = 'action', sort: ExploreSort = 'default', platform = '', onTiming?: (phase: ExplorePhase, milliseconds: number) => void, options?: { snapshotOnly?: boolean; releaseMonth?: string; calendar?: boolean }): Promise<RawgListResponse> {
+export async function loadExplore(type: RawgListType, page = 1, pageSize = 20, year = new Date().getUTCFullYear() - 1, genre = 'action', sort: ExploreSort = 'default', platform = '', onTiming?: (phase: ExplorePhase, milliseconds: number) => void, options?: { snapshotOnly?: boolean; publishedOnly?: boolean; releaseMonth?: string; calendar?: boolean }): Promise<RawgListResponse> {
   if (!options?.snapshotOnly && !options?.calendar &&
       process.env.VERCEL_ENV === "preview" && process.env.VERDICT_PREVIEW_EDGE_GX === "1") {
     const params = new URLSearchParams({ type, page: String(page), pageSize: String(pageSize),
@@ -159,7 +159,7 @@ export async function loadExplore(type: RawgListType, page = 1, pageSize = 20, y
   let fetchedAt = new Date().toISOString();
   if (type === 'best-of-year') {
     try {
-      const response = await measure('snapshot', options?.calendar ? readCalendarUpcomingSnapshot : readUpcoming);
+      const response = await measure('snapshot', options?.publishedOnly ? readPublishedOnly : options?.calendar ? readCalendarUpcomingSnapshot : readUpcoming);
       const seen = new Set<number>();
       const matching = response.results.filter(item => {
         const reviewed = getReviewedReleaseTiming(item.id, item.released);

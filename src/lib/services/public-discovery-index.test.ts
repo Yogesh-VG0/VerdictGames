@@ -1,0 +1,57 @@
+import { expect, it } from 'vitest';
+import { buildDiscoveryIndex, selectDiscoveryPage } from './public-discovery-index.mjs';
+
+const games = Array.from({length:60}, (_,i) => ({
+  id:'a0000000-0000-4000-8000-'+String(i).padStart(12,'0'), slug:'game-'+i, title:'Game '+i,
+  publisher:i%2?'Publisher':'Other', developer:'Studio', release_date:'2022-10-01', release_status:'released',
+  score:90, verdict_score:99-i/2, confidence:80, is_provisional:false, explore_primary_safe:true,
+  genres:['Action'], tags:['Strategy'], platforms:['PlayStation 4'], monetization:'Paid', cover_image:'/cover.webp',
+  review_count:900+i*10, igdb_id:3000+i,
+}));
+const evidence = new Map(games.map((g,i)=>[g.id,{source:'igdb',slug:g.slug,providerId:g.igdb_id+(i===11?1:0),modes:['co-op']}]));
+const day='2026-12-22';
+const build = (rows=games)=>buildDiscoveryIndex(rows,evidence,day);
+const index=JSON.parse(JSON.stringify(build()));
+const select=(query:string, snapshot=index)=>selectDiscoveryPage(snapshot,new URLSearchParams(query));
+
+it('intersects exact provider mode evidence, genre tags, price, year, company and platform families',()=>{
+  const result=select('sort=most-reviewed&mode=co-op&fromYear=2021&toYear=2023&developer=Studio&publisher=Publisher&minScore=90&minReviews=1000&genre=Strategy&monetization=Paid&platform=PlayStation+5');
+  expect(result.items).toEqual([17,15,13].map(i=>({id:games[i].id,slug:games[i].slug})));
+  expect(result).toMatchObject({hasMore:false,total:3,totalIsExact:false,page:1,pageSize:25});
+  expect(select('sort=hidden-gems&year=2022').total).toBe(10);
+  expect(select('sort=highest-rated&genre=Action&year=2021').total).toBe(0);
+  expect(select('sort=catalogue-rank&minReviews=1000').items[0].slug).toBe('game-10');
+});
+
+it('supports all pages without duplicate or missing identities in either order',()=>{
+  for(const sort of ['highest-rated','most-reviewed','catalogue-rank&minReviews=100']){
+    const query='sort='+sort;
+    const a=select(query);
+    const b=select(query+'&page=2&after='+a.nextCursor);
+    const c=select(query+'&page=3&after='+b.nextCursor);
+    const slugs=games.map(g=>g.slug);
+    expect([...a.items,...b.items,...c.items].map(g=>g.slug)).toEqual(sort==='most-reviewed'?slugs.reverse():slugs);
+    expect(c.hasMore).toBe(false);
+    expect(c.nextCursor).toBeUndefined();
+  }
+});
+
+it('rejects cursors after a change in query, offset, snapshot or rank space',()=>{
+  const query='sort=highest-rated';
+  const cursor=select(query).nextCursor;
+  const next=query+'&page=2&after='+cursor;
+  expect(()=>select(next+'&minScore=85')).toThrow('cursor');
+  expect(()=>select(next.replace('page=2','page=3'))).toThrow('cursor');
+  expect(()=>select(next.replace('.25','.26'))).toThrow('cursor');
+  expect(()=>select(next,build(games.slice(0,-1)))).toThrow('cursor');
+  expect(()=>select(query+'&page=2&after='+'a'.repeat(64)+'.25')).toThrow('cursor');
+});
+
+it('rejects invalid input, duplicate identities and unsupported mode evidence',()=>{
+  expect(()=>select('sort=catalogue-rank&mode=multiplayer')).toThrow('facet');
+  expect(()=>select('sort=highest-rated&sort=most-reviewed')).toThrow('query');
+  expect(()=>select('sort=highest-rated&owner=unknown')).toThrow('query');
+  expect(()=>select('sort=highest-rated&minScore=0')).toThrow('query');
+  expect(()=>select('sort=verdict-250')).toThrow('query');
+  expect(()=>build([{...games[0],slug:games[1].slug},...games.slice(1)])).toThrow('identity');
+});

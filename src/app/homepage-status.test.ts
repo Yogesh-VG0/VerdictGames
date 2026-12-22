@@ -2,6 +2,11 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { renderToStaticMarkup } from 'react-dom/server';
 import HomePage from './page';
 
+// Direct component calls have no Next request context. Exercise the real
+// opt-in decision and replace only the request-scoped framework hook.
+const connection = vi.hoisted(() => vi.fn(async () => {}));
+vi.mock('next/server', () => ({ connection }));
+
 const reads = vi.hoisted(() => ({
   core: vi.fn(),
   anticipated: vi.fn(),
@@ -60,4 +65,18 @@ describe('homepage degradation scope', () => {
     reads.anticipated.mockResolvedValue({ data: [], degraded: false });
     expect(renderToStaticMarkup(await HomePage())).toContain(notice);
   });
+});
+
+it('requires a complete snapshot without request APIs during verified regeneration', async () => {
+  vi.stubEnv('VERCEL_ENV', 'preview');
+  vi.stubEnv('VERDICT_VERIFIED_HOME', '1');
+  connection.mockClear();
+  try {
+    reads.core.mockResolvedValue({ data: core, degraded: true });
+    reads.anticipated.mockResolvedValue({ data: [], degraded: true });
+    await expect(HomePage()).rejects.toThrow('Incomplete homepage snapshot');
+    expect(connection).not.toHaveBeenCalled();
+  } finally {
+    vi.unstubAllEnvs();
+  }
 });

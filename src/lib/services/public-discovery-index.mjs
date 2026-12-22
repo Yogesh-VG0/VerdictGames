@@ -1,0 +1,70 @@
+import { createHash } from 'node:crypto';
+import { catalogueRows } from '../../../ops/catalogue/database/catalogue-d1.mjs';
+import { parseDiscoveryBrowse } from '../../../ops/catalogue/edge/discovery-browse.mjs';
+import { chartFields, companyKey } from '../utils/chart-filters.mjs';
+
+const digest = value => createHash('sha256').update(JSON.stringify(value)).digest('hex');
+const keys = new Set(['sort','platform','year','genre','monetization','minReviews','mode','page','after','q',...chartFields]);
+const pageSize = 25;
+
+// Only consume a complete public snapshot after visibility and source verification.
+// Keep the cache serializable and omit descriptions, provider data and artwork.
+export function buildDiscoveryIndex(games, evidence, day) {
+  if (!games.length || !(evidence instanceof Map)) throw new Error('Missing discovery snapshot');
+  const witnesses = new Set();
+  const slugs = new Set();
+  const rows = [];
+  const hash = createHash('sha256').update(JSON.stringify(['public-discovery-v1',day]));
+  for (const { game, facets } of catalogueRows(games, [], evidence, { day })) {
+    const [id,slug,,,,publisher,,card,source,fields] = game;
+    if (!/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(id) ||
+        !/^[a-z0-9-]{1,100}$/.test(slug) || slugs.has(slug)) throw new Error('Invalid discovery identity');
+    slugs.add(slug);
+    hash.update(JSON.stringify([source,facets]));
+    const postings = [];
+    for (const [kind,key,rank] of facets) {
+      if (kind === 'discovery-ready') witnesses.add(key);
+      else if (kind === 'chart' && !key.startsWith('verdict-250')) postings.push([kind,key,rank]);
+      else if (['platform','genre','monetization','min-reviews','mode','year'].includes(kind)) postings.push([kind,key]);
+    }
+    rows.push({id,slug,publisher,year:JSON.parse(fields).year[0] ?? '',score:JSON.parse(card).verdict_score,postings});
+  }
+  return { revision:hash.digest('hex'), witnesses:[...witnesses], rows };
+}
+
+export function selectDiscoveryPage(index, params) {
+  const req = parseDiscoveryBrowse(params);
+  if (!req || req.chart === 'verdict-250' ||
+      [...params.keys()].some(key => !keys.has(key) || params.getAll(key).length !== 1))
+    throw new Error('Invalid discovery query');
+  const {chart,mode,floor,filters,advanced,page} = req;
+  for (const witness of [chart && chart+'-v2',mode && mode+'-v1',floor && 'review-counts-v1']) {
+    if (witness && !index.witnesses.includes(witness)) throw new Error('Unverified discovery facet');
+  }
+
+  // D1 cursors refer to a different rank space. Only advance by one complete
+  // local page within this exact snapshot, query, and continuation position.
+  const cursor = offset => digest(['discovery-offset-v1',index.revision,filters,advanced,offset])+'.'+offset;
+  const offset = (page-1)*pageSize;
+  if (page > 1 && params.get('after') !== cursor(offset)) throw new Error('Stale discovery cursor');
+  const matches = [];
+  for (const row of index.rows) {
+    if (advanced.fromYear && (!row.year || row.year < advanced.fromYear) ||
+        advanced.toYear && (!row.year || row.year > advanced.toYear) ||
+        advanced.minScore && !(row.score >= Number(advanced.minScore)) ||
+        advanced.developer && advanced.publisher && row.publisher !== companyKey(advanced.publisher)) continue;
+    let position;
+    const matched = filters.every(([kind,...keys]) => {
+      const posting = row.postings.find(([k,v]) => kind === k && keys.includes(v));
+      if (posting && kind === 'chart') position = posting[2];
+      return Boolean(posting);
+    });
+    if (matched) matches.push({ id:row.id, slug:row.slug, position });
+  }
+  if (chart) matches.sort((a,b) => a.position-b.position);
+  if (offset && offset >= matches.length) throw new Error('Invalid discovery offset');
+  const items = matches.slice(offset,offset+pageSize).map(({id,slug}) => ({id,slug}));
+  const hasMore = matches.length > offset+pageSize;
+  return { items, page, pageSize, total:items.length, totalIsExact:false, hasMore,
+    ...(hasMore && {nextCursor:cursor(offset+pageSize)}) };
+}

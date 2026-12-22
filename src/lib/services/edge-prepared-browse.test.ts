@@ -224,3 +224,19 @@ describe("the staged server-only Browse scope", () => {
     expect(await readLatestPlayerActivity({ ...game, playersUpdatedAt: undefined })).toBeNull();
   });
 });
+
+it('the Vercel renderer cannot inherit a stale prepared catalogue or player route',async()=>{
+  const {usesIndexedCatalogue}=await import('./edge-prepared-browse');
+  try {
+    vi.stubEnv('VERCEL_ENV','production');
+    vi.stubEnv('VERDICT_VERIFIED_HOME','1');
+    vi.stubEnv('VERDICT_EDGE_BROWSE_ENABLED','true');
+    vi.stubEnv('VERDICT_EDGE_PLAYER_ACTIVITY_ENABLED','true');
+    vi.stubEnv('VERDICT_EDGE_INDEXED_LOOKUPS_ENABLED','true');
+    vi.stubEnv('VERDICT_EDGE_BROWSE_ORIGIN','https://browse.account.workers.dev');
+    expect(usesIndexedCatalogue()).toBe(false);
+    expect(usesEdgePreparedBrowse(state)).toBe(false);
+    expect(usesEdgePreparedBrowse({...state,query:'hades'})).toBe(false);
+    expect(await readLatestPlayerActivity({...data.items[0],steamAppId:1145360,playersUpdatedAt:undefined})).toBeNull();
+  } finally {vi.unstubAllEnvs();}
+});
