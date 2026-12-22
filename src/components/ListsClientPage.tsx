@@ -202,7 +202,7 @@ export default function ListsPage({ initialData }: { initialData?: ListSummaries
           </p>
           <div className="flex flex-col sm:flex-row justify-center gap-3 pt-2">
             <Link prefetch={false} href="/search?sort=top-rated" className="px-4 py-2 text-sm font-medium text-accent border border-accent/30 rounded-xl hover:bg-accent/10 transition-colors">
-              Browse Top Rated
+              Browse Verdict Picks
             </Link>
             <Link prefetch={false} href="/search?sort=trending" className="px-4 py-2 text-sm font-medium text-accent-foreground bg-accent rounded-xl hover:bg-accent-hover transition-colors">
               Explore Trending

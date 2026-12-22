@@ -21,6 +21,33 @@ import { calendarDestination, calendarFilters, getCalendarStatus, matchesCalenda
 import type { CalendarGame, CalendarMonthResponse, Platform } from "@/lib/types";
 import { ArrowUpRight, CalendarDays, Gamepad2, CalendarX } from "lucide-react";
 
+// Keep one frame across dates. A failed wide asset can fall back to the
+// same game's portrait cover without cropping its title or stretching it.
+function CalendarArtwork({ game }: { game: CalendarGame }) {
+  const [failed, setFailed] = useState(false);
+  const header = game.headerImage;
+  const cover = game.coverImage;
+  const primary = artworkKind(header) === "cover" && artworkKind(cover) === "artwork" ? cover : header || cover;
+  const alternate = primary === header ? cover : header;
+  const image = failed ? alternate : primary;
+  return (
+    <div className="relative aspect-video w-24 shrink-0 overflow-hidden rounded-lg bg-surface-2 sm:w-36 lg:w-44"
+      onErrorCapture={event => {
+        if (!failed && alternate && alternate !== primary && event.target instanceof HTMLImageElement) setFailed(true);
+      }}>
+      {image ? (
+        <OrientedCardImage key={image} layout="landscape" image={image} alt=""
+          sizes="(max-width: 639px) 96px, (max-width: 1023px) 144px, 176px"
+          fallbackClassName="bg-surface-2" />
+      ) : (
+        <div className="flex h-full w-full items-center justify-center text-tertiary">
+          <Gamepad2 aria-hidden="true" className="h-5 w-5" />
+        </div>
+      )}
+    </div>
+  );
+}
+
 interface CalendarClientPageProps {
   range?: ReleaseRange;
   initialMonth: string;
@@ -515,22 +542,7 @@ export default function CalendarClientPage({ initialMonth, initialMonthData, tod
 
                               const rowContent = (
                                 <>
-                                  <div className="relative aspect-video w-24 shrink-0 overflow-hidden rounded-lg bg-surface-2 sm:w-36 lg:w-44">
-                                    {game.headerImage || game.coverImage ? (
-                                      <OrientedCardImage layout="landscape"
-                                        image={game.headerImage || game.coverImage}
-                                        alternate={game.headerImage && game.coverImage && game.coverImage !== game.headerImage &&
-                                          artworkKind(game.coverImage) === artworkKind(game.headerImage) ? game.coverImage : undefined}
-                                        alt=""
-                                        sizes="(max-width: 639px) 96px, (max-width: 1023px) 144px, 176px"
-                                        fallbackClassName="bg-surface-2"
-                                      />
-                                    ) : (
-                                      <div className="w-full h-full flex items-center justify-center text-tertiary">
-                                        <Gamepad2 className="w-5 h-5" />
-                                      </div>
-                                    )}
-                                  </div>
+                                  <CalendarArtwork key={JSON.stringify([game.headerImage, game.coverImage])} game={game} />
 
                                   <div className="flex-1 min-w-0 space-y-1.5">
                                     <div className="flex items-center gap-1.5 min-w-0">
