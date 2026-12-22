@@ -70,3 +70,19 @@ test('scheduled receipts require full committed evidence and unique slot, digest
   for(const invalid of [{...row,rows_updated:0},{...row,metadata:null},{...row,started_at:new Date('2026-12-22T08:00Z')}])
     assert.equal(inspectFullSlots([invalid]).invalid,1);
 });
+
+test('Steam receipts distinguish idle, stalled, duplicated and prepared evidence', async () => {
+  const {inspectSteamCollection: inspect} = await import('./catalogue-receipts.mjs');
+  const c = {prepared:0, scanned:0, identityConflicted:0, insufficientEvidence:0, sourceChanged:0, unavailable:0, leaseLost:0};
+  const row = {rows_scanned:0,rows_updated:0,metadata:{nominal_slot:'2026-12-22T19:13:00.000Z',collection:c,progress:[]}};
+  assert.equal(inspect([row]).stalled,false);
+  row.metadata.progress.push({status:'queued',count:3});
+  assert.equal(inspect([row]).stalled,true);
+  c.prepared=c.scanned=2;
+  assert.equal(inspect([row]).invalid,true);
+  row.rows_scanned=row.rows_updated=2;
+  assert.deepEqual(inspect([row]),{slots:1,scanned:2,prepared:2,stalled:false});
+  assert.equal(inspect([row,row]).invalid,true);
+  row.metadata.nominal_slot='2026-12-22T20:13:00.000Z';
+  assert.equal(inspect([row]).invalid,true);
+});

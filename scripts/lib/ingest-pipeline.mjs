@@ -27,7 +27,7 @@ import { hasConflictingIgdbIdentity } from '../../src/lib/utils/reviewed-game-me
 import { isLegacySharedSteamListing } from '../../src/lib/utils/steam-identity.mjs';
 import { isReviewedSoftware } from '../../src/lib/utils/public-safety.mjs';
 import { refreshIgdbCatalogue } from './igdb-fallback.mjs';
-import {bindRotationLease} from './vercel-rotation-source.mjs';
+import {bindRotationLease, ownedRotationCandidate} from './vercel-rotation-source.mjs';
 import { runCatalogueWrite } from './guarded-catalogue-write.mjs';
 import { hltbPlaytimeFields, selectHltbPlaytime } from "../../src/lib/external/hltb-playtime.mjs";
 import { computeProviderVerdict, getVerdictLabel, validSteamReviewCounts } from '../../src/lib/utils/scoring.ts';
@@ -827,6 +827,7 @@ export async function ingestGameDirect(sql, query, options = {}) {
 export async function reEnrichBatch(sql, { limit = 10, excluded = [] } = {}) {
   const batchLimit = Math.min(Math.max(1, limit), admittedRotation?.games ?? 50);
   const deadline = Date.now()+35*60000;
+  const ownerCheck = ownedRotationCandidate(sql, excluded.length > 0);
   // Fail before contacting providers or claiming games on an older schema.
   if (admittedRotation) await sql`SELECT compact_at,gallery_at,gallery_igdb_id,listing_at,listing_app_id FROM public.maintenance_item_due_state LIMIT 0`;
   const lockCutoff = new Date(Date.now() - 10 * 60000).toISOString();
@@ -835,7 +836,7 @@ export async function reEnrichBatch(sql, { limit = 10, excluded = [] } = {}) {
   // games are locked or backing off. Timestamps alone do not qualify growth.
   const snapshot = await sql`
     WITH candidates AS MATERIALIZED (
-      SELECT g.id, g.title, g.igdb_id, g.last_enriched_at, (g.rawg_id IS NULL OR g.rawg_id<=0) AS unmapped, g.players_updated_at, g.current_players,
+      SELECT g.id, g.title, g.igdb_id, g.rawg_id, g.last_enriched_at, (g.rawg_id IS NULL OR g.rawg_id<=0) AS unmapped, g.players_updated_at, g.current_players,
         g.steam_app_id, g.is_adult, g.is_refreshing, g.refresh_started_at, s.next_attempt_at, s.failures,
         greatest(CASE WHEN g.last_enriched_at<=now() THEN g.last_enriched_at END,
           CASE WHEN (to_jsonb(s)->>'compact_at')::timestamptz<=now()
@@ -868,6 +869,7 @@ export async function reEnrichBatch(sql, { limit = 10, excluded = [] } = {}) {
     SELECT picked.*, summary.catalogue FROM summary LEFT JOIN (
       SELECT g.id, g.title, g.igdb_id, g.last_enriched_at, g.unmapped FROM candidates g WHERE urgent AND g.id <> ALL(${excluded}::uuid[])
       AND (NOT ${!!excluded.length} OR (g.is_adult IS FALSE AND NOT g.unmapped AND g.igdb_id>0))
+      ${ownerCheck}
       AND CASE WHEN g.failures > 0 THEN g.next_attempt_at
         ELSE LEAST(g.next_attempt_at, COALESCE(g.core_at + interval '1 day', '-infinity')) END <= now()
       AND (g.is_refreshing IS DISTINCT FROM true OR g.refresh_started_at < ${lockCutoff} OR g.refresh_started_at IS NULL)
@@ -889,6 +891,7 @@ export async function reEnrichBatch(sql, { limit = 10, excluded = [] } = {}) {
       LEFT JOIN public.maintenance_item_due_state s ON s.game_id=g.id AND s.job='re-enrich'
       WHERE g.id <> ALL(${priority.map(game => game.id).concat(excluded)}::uuid[])
         AND (NOT ${!!excluded.length} OR (g.is_adult IS FALSE AND g.rawg_id>0 AND g.igdb_id>0))
+        ${ownerCheck}
         AND (NOT ${!!admittedRotation} OR g.last_enriched_at IS NULL OR g.last_enriched_at>now()
           OR g.last_enriched_at<=now()-interval '42 days')
         AND (g.is_refreshing IS DISTINCT FROM true OR g.refresh_started_at < ${lockCutoff} OR g.refresh_started_at IS NULL)

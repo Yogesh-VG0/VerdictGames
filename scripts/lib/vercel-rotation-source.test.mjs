@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
 import {readFileSync} from 'node:fs';
-import {assertRotationGuards,bindRotationLease} from './vercel-rotation-source.mjs';
+import {assertRotationGuards,bindRotationLease,ownedRotationCandidate} from './vercel-rotation-source.mjs';
 
 function definitions(action) {
   const sql=readFileSync(new URL('../../ops/catalogue/publication/'+action+'-vercel-rotation.sql',import.meta.url),'utf8').replaceAll('\r\n','\n');
@@ -32,4 +32,17 @@ test('no transaction settings on missing deployment approval or bad exclusion di
   await bindRotationLease(tx,'a',null,{});
   await assert.rejects(bindRotationLease(tx,'a',new Date().toISOString(),{VERDICT_VERCEL_HOME_CHUNK:'wrong.js'}));
   assert.equal(calls,0);
+});
+
+test('inspect exact provider claims before spending Vercel refresh quota',()=>{
+  const query=parts=>parts.join('');
+  assert.equal(ownedRotationCandidate(query,false),'');
+  const active=ownedRotationCandidate(query,true);
+  for (const source of ['rawg','igdb','steam']) {
+    assert.ok(active.includes(source+'.game_id=g.id'));
+    assert.ok(active.includes(source+".source_name='"+source+"'"));
+    assert.ok(active.includes(source+'.source_game_id=g.'+(source==='steam'?'steam_app':source)+'_id::text'));
+  }
+  assert.ok(active.includes('g.steam_app_id IS NULL OR'));
+  assert.ok(active.includes('NOT EXISTS (SELECT 1 FROM catalogue_mutation.scoped_withdrawal'));
 });

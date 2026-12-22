@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { migrationDigest } from '../../ops/catalogue/publication/reconcile-current-data.mjs';
 import { withCatalogueReservation } from './guarded-catalogue-write.mjs';
-import { prepareSteamScoreCorrections, steamCorrectionEvidenceLifetime, verifyPreparedSteamCorrection } from './prepare-steam-score-corrections.mjs';
+import { reviewedRetryIds, prepareSteamScoreCorrections, steamCorrectionEvidenceLifetime, verifyPreparedSteamCorrection } from './prepare-steam-score-corrections.mjs';
 
 const seedPageSize = 128;
 const batchLimit = 4;
@@ -72,12 +72,17 @@ async function leaseCorrection(sql, token, canariesOnly) {
         SELECT game_id FROM catalogue_score_maintenance.queue q
         WHERE ((status IN ('queued','unavailable') AND next_attempt_at<=statement_timestamp())
           OR (status='prepared' AND expires_at<=statement_timestamp())
-          ${canariesOnly ? tx`OR (status='source-changed' AND next_attempt_at<=statement_timestamp())
+          OR (status='identity-conflicted' AND attempts=1 AND next_attempt_at<=statement_timestamp()
+              AND game_id=ANY(${reviewedRetryIds}::uuid[]) AND EXISTS (
+                SELECT 1 FROM public.games g JOIN public.game_sources s ON s.game_id=g.id
+                WHERE g.id=q.game_id AND s.source_name='steam' AND s.source_game_id=g.steam_app_id::text))
+          OR (status='source-changed' AND next_attempt_at<=statement_timestamp())
             OR (status='prepared' AND EXISTS (SELECT 1 FROM public.games g WHERE g.id=q.game_id
-              AND g.updated_at::text IS DISTINCT FROM q.observation->>'sourceRevision'))` : tx``})
+              AND g.updated_at::text IS DISTINCT FROM q.observation->>'sourceRevision')))
         ${canariesOnly ? tx`AND game_id=ANY(${reviewedCanaries}::uuid[])` : tx``}
+          AND NOT EXISTS (SELECT 1 FROM catalogue_mutation.scoped_withdrawal w WHERE w.game_id=q.game_id)
           AND (lease_until IS NULL OR lease_until<=statement_timestamp())
-        ORDER BY CASE status WHEN 'queued' THEN 0 WHEN 'unavailable' THEN 1 ELSE 2 END, next_attempt_at, game_id
+        ORDER BY CASE status WHEN 'identity-conflicted' THEN -1 WHEN 'queued' THEN 0 WHEN 'unavailable' THEN 1 ELSE 2 END, next_attempt_at, game_id
         LIMIT 1 FOR UPDATE SKIP LOCKED
       )
       RETURNING game_id`;

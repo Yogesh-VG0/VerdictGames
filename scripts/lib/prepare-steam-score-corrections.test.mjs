@@ -143,3 +143,13 @@ test('preserves exact collection and co-developer credits without treating publi
       assert.equal((await read(game,{...listing,...change}))[0].status,'identity-conflicted');
   }
 });
+test('reviewed renamed PC listing requires the exact owner, title and edition', async () => {
+  const source = {...row, id:'01eec4e0-f16c-4e0c-bc84-0d98702d1a0a', slug:'fall-guys-ultimate-knockout',
+    title:'Fall Guys: Ultimate Knockout', developer:'Mediatonic', steam_app_id:1097150};
+  const store = {...identity, steam_appid:1097150, name:'Fall Guys', developers:['Mediatonic']};
+  assert.equal((await read(source, store))[0].status, 'prepared');
+  for (const change of [{app_owner_count:2}, {slug:'fall-guys'}, {developer:'Other'}, {title:'Fall Guys'}])
+    assert.equal((await read({...source,...change}, store))[0].status, 'identity-conflicted');
+  for (const change of [{name:'Fall Guys VR'}, {developers:['Other']}, {steam_appid:1097151}])
+    assert.equal((await read(source, {...store,...change}))[0].status, 'identity-conflicted');
+});
