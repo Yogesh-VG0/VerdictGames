@@ -66,7 +66,10 @@ export async function runCatalogueWrite(sql, operation, write, { transaction = t
   try {
     return await direct((ids, inputs) => { scope = { ids, inputs }; });
   } catch (error) {
-    if (error?.code !== "VG001" || !scope) throw error;
+    // A Vercel rotation cannot use the detached bridge to reserve a
+    // withdrawal. Preserve the PostgreSQL rollback and defer the entire row.
+    if (process.env.VERDICT_VERCEL_HOME_CHUNK || process.env.CATALOGUE_VERCEL_ROTATION ||
+        error?.code !== "VG001" || !scope) throw error;
   }
 
   return withCatalogueReservation(operation, scope.ids, scope.inputs, async (intent, outcome) => {

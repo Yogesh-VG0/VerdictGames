@@ -1,3 +1,4 @@
+import {rotationPublisher} from '../../ops/maintenance-cron/vercel-rotation.mjs';
 import {isFreshSlot,matchesSlot,parsePlan,parseUtcMinute,slots} from '../../ops/maintenance-cron/slots.mjs';
 
 // Per claimed slot, excluding the two-attempt availability check in its
@@ -34,7 +35,7 @@ export function rawgSlotLimit(env,job,now=Date.now()) {
      !schedules.some(cron=>slots[cron][0]===job&&matchesSlot(cron,time)) ||
      env.CATALOGUE_UPCOMING_CRON_ENABLED!=='true'||env.CATALOGUE_FOLLOWUP_CRON_ENABLED!=='true'||
      env.CATALOGUE_HOSTED_COMMUNITY_RANKINGS!=='true'||env.CATALOGUE_SOURCE_MUTATION_GUARD!=='1'||
-     env.CATALOGUE_SCOPED_PUBLICATION_HOLD!=='false'||env.CATALOGUE_PUBLISHER_ENABLED!=='true')
+     env.CATALOGUE_SCOPED_PUBLICATION_HOLD!=='false'||!rotationPublisher(env))
     throw Error('Missing or inconsistent full rotation RAWG allocation or slot ownership');
   return caps[job];
 }
