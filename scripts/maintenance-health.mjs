@@ -1,4 +1,4 @@
-import {inspectFullSlots} from './lib/catalogue-receipts.mjs';
+import {inspectFullSlots,inspectSteamCollection} from './lib/catalogue-receipts.mjs';
 import {vercelRotation} from '../ops/maintenance-cron/vercel-rotation.mjs';
 import { inspectReviewCoverage } from './lib/review-rotation.mjs';
 import { measureEnrichment } from './lib/enrichment-capacity.mjs';
@@ -6,6 +6,8 @@ import { appendFileSync } from 'node:fs';
 import { connectDb, closeDb } from './lib/db-connect.mjs';
 
 const expectations = { 'refresh-trending': 18 };
+const collector = 'steam-score-correction-collect';
+if (process.env.CATALOGUE_BOUNDED_STEAM_SCORE_CORRECTIONS === 'true') expectations[collector] = 12;
 // Vercel qualification is owned by the existing snapshot job. A successful
 // snapshot is not evidence of an inserted identity or a public release.
 const activeRotation=vercelRotation(process.env);
@@ -30,7 +32,7 @@ if (process.env.CATALOGUE_MOBILE_CRON_ENABLED === 'true') {
 }
 const sql = connectDb('maintenance-health');
 try {
-  const { rows, coverage, reviews, fullSlots } = await sql.begin('isolation level repeatable read read only', async tx => {
+  const { rows, coverage, reviews, fullSlots, collection } = await sql.begin('isolation level repeatable read read only', async tx => {
     await tx`SET LOCAL lock_timeout='250ms'`;
     await tx`SET LOCAL statement_timeout='1200ms'`;
     await tx`SET LOCAL transaction_timeout='4500ms'`;
@@ -52,7 +54,12 @@ try {
         AND started_at>=now()-interval '25 hours' AND finished_at BETWEEN started_at AND now()
         AND finished_at>=now()-interval '24 hours'
       ORDER BY started_at LIMIT 4`) : null;
-    return { rows, fullSlots, coverage:await measureEnrichment(tx), reviews:await inspectReviewCoverage(tx) };
+    const collection = expectations[collector] ? inspectSteamCollection(await tx`
+      SELECT rows_scanned::int, rows_updated::int, metadata
+      FROM public.scheduler_runs WHERE job_name=${collector} AND status='success'
+        AND started_at>=now()-interval '24 hours' AND finished_at BETWEEN started_at AND now()
+      ORDER BY started_at DESC LIMIT 6`) : null;
+    return { rows, fullSlots, collection, coverage:await measureEnrichment(tx), reviews:await inspectReviewCoverage(tx) };
   });
   const summary = ['Successful job receipts cover the last ten days. Reported row changes may include repeat updates. Publication requires a separate receipt.', '',
     '| Worker | Last success (UTC) | Last success reporting changes (UTC) | Rows reported changed in 24h | Last failure or deferral (UTC) |',
@@ -70,6 +77,13 @@ try {
     const last = row?.last_success;
     if (!last || Date.now() - new Date(last).getTime() > hours * 3_600_000) stale.push(job);
     summary.push(`| ${job} | ${last?.toISOString() ?? 'Unavailable'} | ${row?.last_change?.toISOString() ?? '-'} | ${row?.changes_day ?? 0} | ${row?.last_problem?.toISOString() ?? '-'} |`);
+  }
+  if (collection) {
+    if (collection.invalid || !collection.slots) stale.push('missing or invalid Steam correction evidence');
+    else {
+      summary.push('', `Steam evidence in 24 hours across ${collection.slots} slots. Checked ${collection.scanned}, prepared ${collection.prepared}. No publication credit.`);
+      if (collection.stalled) stale.push('Steam correction work pending without new evidence in 24 hours');
+    }
   }
   if (fullSlots) {
     summary.push('', 'Full enrichment in successful hosted slots over 24 hours',

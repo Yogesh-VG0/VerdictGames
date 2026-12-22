@@ -72,3 +72,25 @@ export function inspectFullSlots(rows) {
   }
   return {slots: slotsSeen.size, verified, rotating, invalid};
 }
+// Collection spends at most eight requests across four games per six-hour slot.
+// A successful queue write is evidence preparation only.
+export function inspectSteamCollection(rows) {
+  const seen = new Set();
+  let scanned = 0, prepared = 0, waiting = false;
+  for (const row of rows) {
+    const {nominal_slot:slot, collection:c, progress} = row.metadata ?? {};
+    const outcomes = ['prepared','identityConflicted','insufficientEvidence','sourceChanged','unavailable','leaseLost'];
+    const time = parseUtcMinute(slot);
+    if (!Number.isSafeInteger(time) || !matchesSlot('13 1,7,13,19 * * *',time) || seen.has(slot) ||
+        !Array.isArray(progress) || !Number.isInteger(c?.scanned) || c.scanned > 4 ||
+        outcomes.some(k => !Number.isInteger(c[k]) || c[k] < 0) ||
+        outcomes.reduce((n,k)=>n+c[k],0) !== c.scanned ||
+        c.scanned !== row.rows_scanned || c.prepared !== row.rows_updated)
+      return {invalid:true};
+    seen.add(slot);
+    scanned += c.scanned;
+    prepared += c.prepared;
+    waiting ||= progress.some(p=>p.status==='queued' && p.count>0);
+  }
+  return {slots:seen.size, scanned, prepared, stalled: !prepared && (waiting || scanned>0)};
+}
