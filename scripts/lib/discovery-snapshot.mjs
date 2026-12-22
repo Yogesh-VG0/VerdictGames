@@ -96,7 +96,7 @@ export async function refreshDiscoverySnapshot(sql, onSnapshot, onReceipt) {
 
 /** Prepare discovery evidence for the service-only scheduler receipt. Canonical
  * identity, alias ownership and visibility must be checked before publication. */
-export async function prepareCatalogueDiscovery(sql, snapshot, supplemental = [], { slot, prioritySlug, independent = false } = {}) {
+export async function prepareCatalogueDiscovery(sql, snapshot, supplemental = [], { slot, prioritySlug, independent } = {}) {
   if (!isUpcomingSnapshot(snapshot) || !snapshot.complete || snapshot.count !== snapshot.results.length) {
     throw new Error('Discovery candidates require a complete source snapshot');
   }
