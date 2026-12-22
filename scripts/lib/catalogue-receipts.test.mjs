@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {maintenanceSource, verifyFullWrites, discoveryOutcome} from './catalogue-receipts.mjs';
+import {maintenanceSource, verifyFullWrites, discoveryOutcome, inspectFullSlots} from './catalogue-receipts.mjs';
 
 test('scheduler source requires a correctly claimed slot for that job',()=>{
   const env={AUTOMATIC_SLOT:'2026-12-22T06:47:00.000Z',CATALOGUE_ROTATION_CLAIMED:'true',
@@ -51,4 +51,22 @@ test('partial discovery and failed provider lists cannot report a complete sweep
   assert.equal(discoveryOutcome(2,1,1,0,1),'deferred');
   assert.equal(discoveryOutcome(2,0,0,2,0),'error');
   assert.throws(()=>discoveryOutcome(2,1,0,0,0));
+});
+
+test('scheduled receipts require full committed evidence and unique slot, digest and run',()=>{
+  const row={started_at:new Date('2026-12-22T06:49Z'), rows_updated:2,metadata:{
+    nominal_slot:'2026-12-22T06:47:00.000Z',github_run_id:'123',fullOnly:true,
+    selectedMetadataCoverage:coverage,fullReadback:{verified:2,rotating:1,digest:'a'.repeat(64)}
+  }};
+  const other={...row,started_at:new Date('2026-12-22T13:50Z'),metadata:{...row.metadata,
+    nominal_slot:'2026-12-22T13:47:00.000Z',github_run_id:'456',
+    fullReadback:{...row.metadata.fullReadback,digest:'b'.repeat(64)}}};
+  assert.deepEqual(inspectFullSlots([row,other]),{slots:2,verified:4,rotating:2,invalid:0});
+  for(const change of [{fullOnly:false},{fullReadback:null},{nominal_slot:row.metadata.nominal_slot},
+    {github_run_id:'123'},{fullReadback:row.metadata.fullReadback},
+    {selectedMetadataCoverage:{...coverage,compactSuccess:1}},{nominal_slot:'2026-12-22T13:48:00.000Z'}]){
+    assert.equal(inspectFullSlots([row,{...other,metadata:{...other.metadata,...change}}]).invalid,1);
+  }
+  for(const invalid of [{...row,rows_updated:0},{...row,metadata:null},{...row,started_at:new Date('2026-12-22T08:00Z')}])
+    assert.equal(inspectFullSlots([invalid]).invalid,1);
 });

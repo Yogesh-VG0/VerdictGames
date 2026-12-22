@@ -34,3 +34,18 @@ it('preserves the selected company query and order across bounded server pages',
   expect(studioPage(studios, { q: 'unmatched' }).entries).toEqual([]);
   expect(studioPage(studios, { q: ['a', 'b'], page: '-1' }).page).toBe(1);
 });
+it('retains the reviewed studio spellings and aliases without normalizing unrelated punctuation', () => {
+  const names = ['ArenaNet®', 'ArenaNet', '5pb.', '5pb', 'Poppy Works', 'POPPY WORKS.', 'Other', 'Other®', 'Unknown'];
+  const rows = names.map((developer, index) => ({ ...game, id: String(index), slug: 'game-' + index, developer }));
+  const entries = buildStudioDirectory(rows);
+  expect(entries.map(({ slug, name, count }) => [slug, name, count])).toEqual([
+    ['arenanet', 'ArenaNet', 2], ['5pb', '5pb.', 2], ['poppy-works', 'Poppy Works', 2],
+  ]);
+  for (const q of names.slice(0, 6)) {
+    expect(studioPage(entries, { q }).total).toBe(1);
+    expect(studioPage(buildStudioDirectory(rows.slice().reverse()), { q }).entries[0].name)
+      .toBe(studioPage(entries, { q }).entries[0].name);
+  }
+  expect(buildStudioDirectory([...rows, { ...game, developer: 'Arena.Net' }]).some(row => row.slug === 'arenanet')).toBe(false);
+  expect(rows.map(row => row.developer)).toEqual(names);
+});

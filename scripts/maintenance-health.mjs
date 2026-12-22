@@ -1,3 +1,4 @@
+import {inspectFullSlots} from './lib/catalogue-receipts.mjs';
 import {vercelRotation} from '../ops/maintenance-cron/vercel-rotation.mjs';
 import { inspectReviewCoverage } from './lib/review-rotation.mjs';
 import { measureEnrichment } from './lib/enrichment-capacity.mjs';
@@ -29,7 +30,7 @@ if (process.env.CATALOGUE_MOBILE_CRON_ENABLED === 'true') {
 }
 const sql = connectDb('maintenance-health');
 try {
-  const { rows, coverage, reviews } = await sql.begin('isolation level repeatable read read only', async tx => {
+  const { rows, coverage, reviews, fullSlots } = await sql.begin('isolation level repeatable read read only', async tx => {
     await tx`SET LOCAL lock_timeout='250ms'`;
     await tx`SET LOCAL statement_timeout='1200ms'`;
     await tx`SET LOCAL transaction_timeout='4500ms'`;
@@ -44,13 +45,21 @@ try {
       AND finished_at BETWEEN started_at AND now()
     GROUP BY job_name
     `;
-    return { rows, coverage:await measureEnrichment(tx), reviews:await inspectReviewCoverage(tx) };
+    const fullSlots = activeRotation ? inspectFullSlots(await tx`
+      SELECT started_at, rows_updated::int AS rows_updated, metadata
+      FROM public.scheduler_runs
+      WHERE job_name='re-enrich' AND status='success'
+        AND started_at>=now()-interval '25 hours' AND finished_at BETWEEN started_at AND now()
+        AND finished_at>=now()-interval '24 hours'
+      ORDER BY started_at LIMIT 4`) : null;
+    return { rows, fullSlots, coverage:await measureEnrichment(tx), reviews:await inspectReviewCoverage(tx) };
   });
   const summary = ['Successful job receipts cover the last ten days. Reported row changes may include repeat updates. Publication requires a separate receipt.', '',
     '| Worker | Last success (UTC) | Last success reporting changes (UTC) | Rows reported changed in 24h | Last failure or deferral (UTC) |',
     '| --- | --- | --- | --- | --- |'];
   const stale = [];
   if (activeRotation) {
+    if (fullSlots.invalid || fullSlots.slots === 0) stale.push('missing or invalid full enrichment receipts');
     const rotation=rows.find(row=>row.job_name==='re-enrich');
     if (!rotation?.last_change || Date.now()-new Date(rotation.last_change).getTime()>86_400_000)
       stale.push('no scheduled enrichment changes in 24 hours');
@@ -61,6 +70,10 @@ try {
     const last = row?.last_success;
     if (!last || Date.now() - new Date(last).getTime() > hours * 3_600_000) stale.push(job);
     summary.push(`| ${job} | ${last?.toISOString() ?? 'Unavailable'} | ${row?.last_change?.toISOString() ?? '-'} | ${row?.changes_day ?? 0} | ${row?.last_problem?.toISOString() ?? '-'} |`);
+  }
+  if (fullSlots) {
+    summary.push('', 'Full enrichment in successful hosted slots over 24 hours',
+      `${fullSlots.slots} validated slots, ${fullSlots.verified} full writes, ${fullSlots.rotating} rotating writes and ${fullSlots.invalid} invalid receipts. Repeat games count only once in catalogue coverage below.`, '');
   }
   if (reviews === null) {
     const message = 'Steam review coverage was cancelled (57014). No cache age or completeness established.';
@@ -95,7 +108,9 @@ try {
   }
   if (coverage.below_pace) {
     console.warn('::warning title=Full enrichment below required pace::Review provider capacity and rotation. Publication hold active = '+held);
-    if (!held && process.env.CATALOGUE_ROTATION_CAPACITY==='full-v2' && coverage.full_day_deficit>0)
+    if (held && process.env.CATALOGUE_INDEPENDENT_HEALTH==='true' && coverage.full_day_deficit>0)
+      stale.push('publication hold with full enrichment below both daily and weekly targets');
+    else if (!held && process.env.CATALOGUE_ROTATION_CAPACITY==='full-v2' && coverage.full_day_deficit>0)
       stale.push('full enrichment below both daily and weekly targets');
     else if (!held && coverage.week===0) stale.push('full enrichment stalled for seven days');
   }

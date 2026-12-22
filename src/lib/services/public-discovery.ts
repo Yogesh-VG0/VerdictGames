@@ -68,7 +68,7 @@ const snapshot = unstable_cache(async (denied:string[]) => prepareDiscoverySnaps
   const {data,error,count} = await query.abortSignal(signal);
   if (error) throw error;
   return {data:data as unknown as Source[],count};
-}), ['discovery-public-v2',visibilityExclusions], {revalidate:86400,tags:['discovery-index']});
+}), ['discovery-public-v3',visibilityExclusions], {revalidate:86400,tags:['discovery-index']});
 
 let current: {packed:string; index: ReturnType<typeof buildDiscoveryIndex> & { studios?: StudioEntry[] }} | undefined;
 let inflight: Promise<string> | undefined;

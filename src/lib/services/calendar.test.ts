@@ -20,10 +20,39 @@ describe('calendar snapshot fallback', () => {
   beforeEach(() => {
     state.upcoming.mockReset();
     const query: Record<string, unknown> = {};
-    for (const method of ['select', 'not', 'neq', 'gte', 'lte', 'order', 'limit']) query[method] = () => query;
+    for (const method of ['select', 'not', 'neq', 'or', 'gte', 'lte', 'order', 'limit']) query[method] = () => query;
     query.abortSignal = () => Promise.resolve({ data: [], error: null });
     state.catalogue.mockReturnValue(query);
     state.gx.mockResolvedValue({ items: [], source: 'snapshot', fetchedAt: new Date().toISOString() });
+  });
+
+  it('retains verified full launches and Early Access without manufacturing detail pages', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date('2026-12-23T00:00:00Z'));
+    try {
+      const launch = (rawgId: number, name: string, day: string) => ({
+        ...item(name, 'day', day), rawgId, released: day, earlyAccess: true, platforms: ['PC'],
+      });
+      state.upcoming.mockResolvedValue({ source: 'rawg', fetchedAt: new Date().toISOString(), items: [
+        launch(1021074, 'Always With You: Meow & Mystery', '2026-12-08'),
+        launch(1020759, 'Elements Destiny', '2026-12-08'),
+        launch(1020689, 'HavenCraft', '2026-12-09'),
+        launch(1021323, 'Drillbot Delver', '2026-12-09'),
+        launch(1021323, 'Other Edition', '2026-12-09'),
+      ] });
+      const { items } = await loadCalendarMonth('2026-12');
+      expect(items).toHaveLength(5);
+      expect(items.every(row => row.calendarHasDetailPage === false)).toBe(true);
+      for (const title of ['Always With You: Meow & Mystery', 'Elements Destiny', 'Drillbot Delver']) {
+        expect(items.find(game => game.title === title)).toMatchObject({ calendarEntryTag: 'Full release', releaseStatus: 'released' });
+      }
+      expect(items.find(game => game.title === 'HavenCraft')).toMatchObject({
+        releaseStatus: 'early-access', calendarEntryTag: 'Early Access launch', developer: 'Dionic Software',
+      });
+      expect(items.find(game => game.title === 'Other Edition')?.releaseStatus).not.toBe('released');
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('uses a fresh partial snapshot and only assigns confirmed days or months to December', async () => {
