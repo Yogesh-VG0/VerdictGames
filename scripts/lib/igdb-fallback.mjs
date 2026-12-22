@@ -11,14 +11,21 @@ export async function readIgdbDiscovery(query) {
   return games;
 }
 
-export async function readIgdbStorefrontCohort(query, now) {
-  const second = Math.floor(now / 1000);
-  if (!Number.isSafeInteger(second) || second <= 0) throw new Error('Invalid IGDB discovery time');
-  const first = second - 14 * 86400;
-  const last = second + 45 * 86400;
-  const games = await query('games', `fields ${fields}; where game_type = 0 & cover != null &
-    first_release_date > ${first} & first_release_date < ${last} & websites != null;
-    sort first_release_date asc; limit 40;`);
+// Two scheduled storefront opportunities a day. Use one bounded query per
+// opportunity and alternate the direction on each sweep of the UTC windows.
+const windows = [[-6,-1],[1,8],[-13,-6],[8,22],[-21,-13],[22,46],[-29,-21]];
+export async function readIgdbStorefrontCohort(query, now, turn = Math.floor(now / 21600000)) {
+  if (!Number.isSafeInteger(now) || now <= 0 || !Number.isSafeInteger(turn) || turn < 0)
+    throw new Error('Invalid IGDB discovery time');
+  const sweep = Math.floor(turn / 4);
+  const recent = turn % 4 === 1;
+  const [from,to] = recent ? [-1,1] : windows[sweep % windows.length];
+  const day = Math.floor(now / 86400000);
+  const direction = recent || Math.floor(sweep / windows.length) % 2 ? 'asc' : 'desc';
+  const games = await query('games', `fields ${fields},external_games.uid,external_games.external_game_source.name;
+    where game_type = 0 & cover != null & first_release_date >= ${(day+from)*86400}
+    & first_release_date < ${(day+to)*86400} & websites != null;
+    sort first_release_date ${direction}; limit 40;`);
   if (!Array.isArray(games) || games.length > 40) throw new Error('Independent storefront discovery returned invalid evidence');
   return games;
 }

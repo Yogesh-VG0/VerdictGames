@@ -90,6 +90,10 @@ test('an independent IGDB and Steam identity requires the same edition, companie
     },
   });
   const proof = await qualify(igdb, storefront);
+  const external = uid => ({uid,external_game_source:{name:'Steam'}});
+  assert.ok(await qualify({...igdb,external_games:[external('2')]},storefront));
+  assert.equal(await qualify({...igdb,external_games:[external('2'),external('4')]},storefront),null);
+  assert.equal(reasons.pop(),'igdb-identity');
   assert.ok(proof, reasons.join(', '));
   assert.equal(proof.state, 'qualified-private-proposal');
   assert.equal(proof.record.rawg_id, null);
@@ -388,4 +392,25 @@ test("successful independent IGDB and console slots cannot starve alternate RAWG
     return [windowIndex, qualificationTurn];
   });
   assert.deepEqual(windows, [[0, 0], [1, 0], [0, 1], [1, 1]]);
+});
+
+test('daily recent games and rotating UTC windows cover 30 past and 45 upcoming days with one request per slot',async()=>{
+  const {readIgdbStorefrontCohort}=await import('./igdb-fallback.mjs');
+  const now=Date.parse('2027-01-01T23:30:00Z');
+  const midnight=Date.parse('2027-01-01T00:00:00Z')/1000;
+  const days=new Set();
+  let calls=0;
+  for(let turn=1;turn<28;turn+=2){
+    await readIgdbStorefrontCohort(async(endpoint,body)=>{
+      calls++;
+      assert.equal(endpoint,'games');
+      assert.match(body,/limit 40;/);
+      const [,first,last]=body.match(/first_release_date >= (\d+)\s+& first_release_date < (\d+)/);
+      if(turn%4===1) assert.deepEqual([+first,+last],[midnight-86400,midnight+86400]);
+      for(let t=+first;t<+last;t+=86400) days.add((t-midnight)/86400);
+      return [];
+    },now,turn);
+  }
+  assert.equal(calls,14);
+  assert.deepEqual([...days].sort((a,b)=>a-b),Array.from({length:75},(_,i)=>i-29));
 });
