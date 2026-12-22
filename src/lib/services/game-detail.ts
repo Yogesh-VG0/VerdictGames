@@ -1,3 +1,4 @@
+import { purchaserSummary } from "./steam-purchaser-summary";
 import { unstable_cache } from "next/cache";
 import { cache } from "react";
 import { withdrawnCatalogueFallback } from "@/lib/catalogue-withdrawal-fallback";
@@ -344,6 +345,8 @@ async function projectGameRecord(row: GameRow, includePublishedFields: boolean, 
   const needsReleaseEvidence = !hasKnownFullRelease(row) && (hasUnreleasedStatus(row) || row.release_status === 'early_access'
     || Boolean(reviewedTiming && hasEarlyAccessSignal(row))
     || Boolean(row.release_date && row.release_date > today));
+  const steam = !publication && process.env.VERCEL_ENV
+    ? purchaserSummary(row) : undefined;
   const refreshableFields = canRefreshPublishedGameFields(row);
   const optionalMobile = normalizePlatforms(row.platforms).some(platform => platform === "Android" || platform === "iOS");
   const started = performance.now();
@@ -360,6 +363,13 @@ async function projectGameRecord(row: GameRow, includePublishedFields: boolean, 
   ]) : [row, [], undefined, undefined] as const;
   const evidence = reviewedTiming ?? releaseEvidence?.(identity, row.release_date);
   const game = withVerifiedMobileStoreUrls(mapGameRow(projectedRow), mobileListings);
+  const observed = await steam;
+  if (observed && game.steamAppId === observed.appId && game.id === row.id && game.slug === row.slug &&
+      (!game.steamReviewSummary || observed.observedAt > game.steamReviewSummary.observedAt)) {
+    game.steamReviewSummary = observed;
+    game.steamReviewCount = observed.total;
+    game.steamRatingLabel = observed.label;
+  }
   if (needsReleaseEvidence) game.releaseTiming = resolveReleaseTiming(row.release_date, {
     upcoming: true,
     tba: row.release_status === 'tba' || hasEarlyAccessSignal(row) && Boolean(row.release_date && row.release_date <= today),
