@@ -4,7 +4,7 @@ import { SEARCH_GENRE_OPTIONS } from "@/lib/utils/search-genres.mjs";
 export { SEARCH_GENRE_OPTIONS };
 
 export type SearchBrowseTab = "games" | "deals" | "free";
-export const TOP_RATED_DESCRIPTION = "This selection balances Verdict scores and review evidence with release age, critic coverage and recent player activity.";
+export const TOP_RATED_DESCRIPTION = "An automatic selection using confidence-adjusted scores, review volume, release age, critic coverage and recent player activity. Eligibility thresholds vary by release age.";
 export const MINIMUM_REVIEW_COUNTS = ['100', '1000', '10000'] as const;
 export const DISCOVERY_MODES = [
   { key: 'co-op', label: 'Co-op' },

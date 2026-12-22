@@ -7,6 +7,7 @@ import Link from "next/link";
 import { useQuery } from "@tanstack/react-query";
 import { motion, AnimatePresence } from "framer-motion";
 import { Calendar, ChevronLeft, ChevronRight, Clock, ExternalLink, Flame, Gamepad2, Gift, RotateCcw, Search as SearchIcon, Sparkles, Tag, Trophy } from "lucide-react";
+import StudioPicker from "@/components/StudioPicker";
 import FilterChips from "@/components/ui/FilterChips";
 import GameGrid from "@/components/GameGrid";
 import GameCard from "@/components/GameCard";
@@ -183,6 +184,11 @@ function SearchClientPageContent({
     return Array.from({ length: latest - 1970 + 1 }, (_, index) => String(latest - index));
   }, [filterYear]);
   const [browseTab, setBrowseTab] = useState<SearchBrowseTab>(initialState.browseTab);
+  const filterTrigger = useRef<HTMLButtonElement>(null);
+  function closeFilters() {
+    setFiltersOpen(false);
+    filterTrigger.current?.focus();
+  }
   const [filtersOpen, setFiltersOpen] = useState(false);
   const initialList = useSyncExternalStore(subscribeToLayout, readListPreference, () => false);
   const [chosenList, setChosenList] = useState<boolean>();
@@ -626,8 +632,13 @@ function SearchClientPageContent({
 
       {browseTab === "games" && (
       <div className="discovery-layout">
-      <aside aria-label="Game filters" className="discovery-sidebar">
-        <button type="button" aria-controls="search-filter-controls" aria-expanded={filtersOpen} onClick={() => setFiltersOpen(!filtersOpen)}
+      <aside aria-label="Game filters" className="discovery-sidebar" onKeyDown={event => {
+        if (filtersOpen && event.key === 'Escape' && !event.defaultPrevented && filterTrigger.current?.offsetWidth) {
+          event.preventDefault();
+          closeFilters();
+        }
+      }}>
+        <button ref={filterTrigger} type="button" aria-controls="search-filter-controls" aria-expanded={filtersOpen} onClick={() => setFiltersOpen(!filtersOpen)}
           className="md:hidden w-full text-left rounded-xl border border-border px-4 py-3 text-sm font-medium text-foreground">
           Filters and sorting{activeFilterCount ? ` (${activeFilterCount} active)` : ''}
         </button>
@@ -835,9 +846,32 @@ function SearchClientPageContent({
         </p>}
         {(activeGameFilters || discoveryError) && <button type="button" className={RESET_FILTERS_BUTTON_CLASS}
           onClick={clearGameFilters}>Clear search and filters</button>}
+        {filtersOpen && <button type="button" onClick={closeFilters}
+          className="min-h-11 w-full rounded-xl bg-accent text-sm font-medium text-accent-foreground md:hidden">
+          Show results
+        </button>}
         </div>
       </aside>
       <div className="min-w-0 space-y-5">
+      {process.env.NEXT_PUBLIC_VERDICT_CHARTS === '1' && chartFor(sort) && !!games.length && !isFetching && !searchErrorMessage && (
+        <StudioPicker key={searchApiPath} games={games} select={(role, name) => {
+          setAdvanced({ ...advanced, [role]: name });
+          resetGamePage();
+          setFiltersOpen(false);
+          const trigger = filterTrigger.current;
+          if (trigger?.offsetWidth) trigger.focus();
+          else document.getElementById("search-sort")?.focus({ preventScroll: true });
+        }} />
+      )}
+      {process.env.NEXT_PUBLIC_VERDICT_CHARTS === '1' && (sort === 'top-rated' || sort === 'highest-rated') && (
+        <nav aria-label="Compare rankings" className="flex flex-wrap items-center gap-2 text-sm text-secondary">
+          {sort === 'top-rated' ? "Prefer numerical scores?" : "Looking for activity and review context?"}
+          <Link prefetch={false} href={sort === 'top-rated' ? '/search?sort=highest-rated' : '/search?sort=top-rated'}
+            className="inline-flex min-h-11 items-center font-medium text-accent hover:underline">
+            {sort === 'top-rated' ? 'Highest Verdict score' : 'Verdict Picks'}
+          </Link>
+        </nav>
+      )}
       {sort === "trending" && (
         <div className="space-y-2">
           <div className="flex flex-wrap items-center gap-2" role="group" aria-label="Player activity">
