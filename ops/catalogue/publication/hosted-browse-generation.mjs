@@ -44,7 +44,7 @@ async function loadBrowseRanker() {
   finally { hooks.deregister(); }
 }
 
-async function readCatalogue(db, denied, deadline, clock, useProviderRatings) {
+async function readCatalogue(db, denied, deadline, clock, useProviderRatings, stage) {
   const count = () => db.prepare('SELECT count(*) AS total FROM game').bind().first();
   const size = (await count())?.total;
   assert.ok(Number.isSafeInteger(size) && size > 0 && size <= sourceMax, 'Browse source inventory is outside the approved cohort');
@@ -55,10 +55,12 @@ async function readCatalogue(db, denied, deadline, clock, useProviderRatings) {
   let seen = 0;
   while (seen < size) {
     assert.ok(clock() < deadline, 'Browse generation source read expired');
+    stage('catalogue detail page ' + (1 + Math.floor(seen / sourcePageSize)));
     const { results } = await db.prepare('SELECT id,slug,detail FROM game WHERE id>? ORDER BY id LIMIT ?', sourcePageSize + 4).bind(last, sourcePageSize).all();
     assert.ok(results.length && results.length <= Math.min(sourcePageSize, size - seen), 'Browse source inventory changed');
     const ratingsById = new Map();
     if (useProviderRatings) {
+      stage('provider evidence page ' + (1 + Math.floor(seen / sourcePageSize)));
       const sample = await db.prepare(`SELECT game_id,provider,provider_id,observed_at,fields FROM catalogue_provider_evidence
         WHERE game_id>=? AND game_id<=? ORDER BY game_id,provider LIMIT ?`, results.length * 2 + 8).bind(results[0].id, results.at(-1).id, results.length * 2 + 1).all();
       assert.ok(sample.results.length <= results.length * 2, 'Provider evidence is outside its scoped cohort');
@@ -178,7 +180,7 @@ async function metered(db, hold, digest, statements, clock, writes = statements.
   return result;
 }
 
-export async function publishHostedBrowse({ db, readFence, quota, hold, apply, clock = Date.now, rank, providerRatings = false, readOrder }) {
+export async function publishHostedBrowse({ db, readFence, quota, hold, apply, clock = Date.now, rank, providerRatings = false, readOrder, stage = () => {} }) {
   const start = clock();
   const observed = Math.floor(start / bucketMs) * bucketMs;
   const deadline = start + 180_000;
@@ -188,15 +190,40 @@ export async function publishHostedBrowse({ db, readFence, quota, hold, apply, c
   assert.ok(usage?.plan === 'free' && usage.scope === 'account', 'Browse account quota unavailable');
   const available = await db.prepare("SELECT name FROM sqlite_master WHERE name IN ('browse_release','browse_release_page')").bind().all();
   const provisioned = available.results.length === 2;
-  const current = provisioned ? await db.prepare('SELECT generation,certificate,observed_at,expires_at,modes FROM browse_release WHERE slot=1').bind().first() : null;
+  const pointer = () => db.prepare('SELECT generation,certificate,observed_at,expires_at,modes FROM browse_release WHERE slot=1', 1).bind().first();
+  const current = provisioned ? await pointer() : null;
   const currentModes = current && JSON.parse(current.modes);
-  const currentBucket = current?.certificate === fence.generation && current.observed_at >= observed && current.expires_at > start;
+  assert.ok(!current || current.observed_at <= observed, 'Future Browse release');
+  const currentBucket = current?.certificate === fence.generation && current.observed_at === observed && current.expires_at > start;
+  const staged = generation => db.prepare('SELECT mode,page,body FROM browse_release_page WHERE generation=? ORDER BY mode,page LIMIT 141', 145)
+    .bind(generation).all();
+
+  // A prior job may have committed the pointer and lost its response. Reuse
+  // only after verifying the exact original digest between fresh fence and
+  // pointer reads. A failed read or ambiguous write ends the current attempt.
+  async function confirmCurrent() {
+    stage('committed page verification');
+    const { generation, expires_at: expiresAt } = current;
+    assert.ok(sha.test(generation) && expiresAt === observed + leaseMs &&
+      currentModes.relevance?.total && currentModes['recently-added']?.total, 'Invalid committed Browse release');
+    const order = Object.keys(currentModes);
+    const pages = (await staged(generation)).results;
+    assert.ok(pages.length > 0 && pages.length <= 140);
+    pages.sort((a,b) => order.indexOf(a.mode) - order.indexOf(b.mode) || a.page - b.page);
+    assert.equal(migrationDigest({ fence, observed, expiresAt, metadata: currentModes, pages }),
+      generation, 'Committed Browse pages differ from the release');
+    assert.deepEqual(await pointer(), current, 'Browse pointer changed during verification');
+    assert.deepEqual(await readFence(), fence, 'Browse visibility moved during verification');
+    assert.ok(clock() < deadline && clock() < expiresAt, 'Browse verification expired');
+  }
   if (apply && currentBucket && (!readOrder || qualifiedSorts.every(sort => currentModes[sort]?.qualified === true))) {
+    await confirmCurrent();
     return { outcome: 'browse-generation-current', generation: current.generation, expiresAt: current.expires_at };
   }
 
   const useProviderRatings = providerRatings && await db.prepare("SELECT 1 AS available FROM sqlite_master WHERE name='catalogue_provider_evidence'").bind().first();
-  const { games, publishedFields } = await readCatalogue(db, fence.denied, deadline, clock, useProviderRatings);
+  const { games, publishedFields } = await readCatalogue(db, fence.denied, deadline, clock, useProviderRatings, stage);
+  stage('rank and qualify orders');
   const build = rank ?? await loadBrowseRanker();
   const modes = build(games, observed);
   const { modes: qualified, deferred } = readOrder ? await readQualifiedModes(games, readOrder, clock) : { modes: [], deferred: {} };
@@ -204,6 +231,7 @@ export async function publishHostedBrowse({ db, readFence, quota, hold, apply, c
   assert.ok(apply || !extraDeferred, `Hosted Browse source was stale or inconsistent: ${JSON.stringify(deferred)}`);
   if (apply && currentBucket && (qualified.every(({ sort }) => currentModes[sort]?.qualified === true) ||
       Object.keys(deferred).some(sort => currentModes[sort]?.qualified === true))) {
+    await confirmCurrent();
     return { outcome: 'browse-extra-deferred', generation: current.generation, expiresAt: current.expires_at, extraDeferred: deferred };
   }
   const { metadata, pages } = planPages(
@@ -220,25 +248,38 @@ export async function publishHostedBrowse({ db, readFence, quota, hold, apply, c
   const execute = (key, statements, writes) => metered(db, hold, migrationDigest({ browse: generation, key }), statements, clock, writes);
   // D1 meters schema rows separately from the resulting table's data rows.
   if (!provisioned) await execute('schema', schema.map(sql => db.prepare(sql).bind()), 8);
-  const staged = () => db.prepare('SELECT mode,page,body FROM browse_release_page WHERE generation=? ORDER BY mode,page').bind(generation).all();
-  const indexed = new Map((await staged()).results.map(row => [`${row.mode}:${row.page}`, row.body]));
-  const missing = pages.filter(row => !indexed.has(`${row.mode}:${row.page}`));
+  stage('read staged pages');
+  // A prior batch may have committed before its response was lost. Validate
+  // every surviving byte before reserving or writing any more of this cohort.
+  const pageKey = row => JSON.stringify([row.mode, row.page]);
+  const pending = new Map(pages.map(row => [pageKey(row), row.body]));
+  assert.equal(pending.size, pages.length, 'Duplicate planned Browse page');
+  for (const row of (await staged(generation)).results) {
+    const key = pageKey(row);
+    assert.ok(pending.has(key) && pending.get(key) === row.body, 'Conflicting staged Browse page');
+    pending.delete(key);
+  }
+  const missing = pages.filter(row => pending.has(pageKey(row)));
   for (let offset = 0; offset < missing.length; offset += 8) {
     assert.ok(clock() < deadline, 'Browse generation staging deadline expired');
+    stage('write page batch ' + (1 + offset / 8));
     const batch = missing.slice(offset, offset + 8);
     await execute(batch.map(row => [row.mode, row.page]), batch.map(({ mode, page, body }) => db.prepare(`INSERT INTO browse_release_page
       (generation,mode,page,body) VALUES (?,?,?,?) ON CONFLICT DO NOTHING`).bind(generation, mode, page, body)));
   }
+  stage('verify staged pages');
   const compare = (a, b) => a.mode.localeCompare(b.mode) || a.page - b.page;
-  assert.deepEqual((await staged()).results.sort(compare), [...pages].sort(compare), 'Staged Browse generation differs from the verified pages');
+  assert.deepEqual((await staged(generation)).results.sort(compare), [...pages].sort(compare), 'Staged Browse generation differs from the verified pages');
   assert.deepEqual(await readFence(), fence, 'Browse visibility moved before activation');
   assert.ok(clock() < deadline && clock() < expiresAt, 'Browse generation activation expired');
+  stage('activate release pointer');
   const [activated] = await execute('activate', [db.prepare(`INSERT INTO browse_release(slot,generation,certificate,observed_at,expires_at,modes)
     SELECT 1,?,?,?,?,? WHERE (SELECT generation FROM browse_release WHERE slot=1) IS ?
     ON CONFLICT(slot) DO UPDATE SET generation=excluded.generation,certificate=excluded.certificate,
       observed_at=excluded.observed_at,expires_at=excluded.expires_at,modes=excluded.modes
     RETURNING generation`).bind(generation, fence.generation, observed, expiresAt, JSON.stringify(metadata), current?.generation ?? null)]);
   assert.equal(activated.results[0]?.generation, generation, 'The active Browse generation changed concurrently');
+  stage('verify active visibility');
   assert.deepEqual(await readFence(), fence, 'Browse visibility moved after activation');
   // Keep the active cohort and its previous rollback cohort. These pages are
   // derived artifacts, and the bounded cleanup uses the same account budget.
