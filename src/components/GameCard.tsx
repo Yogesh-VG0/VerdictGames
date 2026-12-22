@@ -266,41 +266,43 @@ export default function GameCard({
 
           <div className="absolute inset-0 bg-gradient-to-t from-black/80 via-black/20 to-transparent opacity-60 group-hover:opacity-80 transition-opacity duration-300" />
 
-          {hasRealScore(game) && (
-            <div
-              className={cn(
-                "absolute top-2.5 right-2.5 rounded-xl px-2 py-1 flex items-center gap-1",
-                "hero-score-palette bg-[#050509] border border-white/15 text-base font-bold tabular-nums",
-                scoreColor(game.score),
-                "transition-colors duration-150"
-              )}
-              title={ratingTitle}
-            >
-              {game.score}
-              <span className="text-[10px] text-white/80 font-medium uppercase">{ratingLabel}</span>
-            </div>
-          )}
-          {isUnreleased(game) && (
-            <div className="absolute top-2.5 right-2.5 rounded-xl px-2 py-1 bg-accent/70 backdrop-blur-md border border-white/10 text-[10px] font-bold text-white">
-              {game.verdictLabel === 'CANCELLED' ? 'Cancelled' : game.releaseStatus === 'early-access' ? 'Early Access' : game.releaseDateTba ? 'Date TBA' : 'Coming Soon'}
-            </div>
-          )}
-          {!isUnreleased(game) && game.verdictLabel === "JUST RELEASED" && (
-            <div className="absolute top-2.5 right-2.5 rounded-xl px-2 py-1 bg-pixel-cyan/70 backdrop-blur-md border border-white/10 text-[10px] font-bold text-white">
-              Just Released
-            </div>
-          )}
+          <div className="absolute inset-x-2.5 top-2.5 flex flex-row-reverse flex-wrap items-start gap-1">
+            {hasRealScore(game) && (
+              <div
+                className={cn(
+                  "rounded-xl px-2 py-1 flex items-center gap-1",
+                  "hero-score-palette bg-[#050509] border border-white/15 text-base font-bold tabular-nums",
+                  scoreColor(game.score),
+                  "transition-colors duration-150"
+                )}
+                title={ratingTitle}
+              >
+                {game.score}
+                <span className="text-[10px] text-white/80 font-medium uppercase">{ratingLabel}</span>
+              </div>
+            )}
+            {isUnreleased(game) && (
+              <div className="rounded-xl px-2 py-1 bg-accent/70 backdrop-blur-md border border-white/10 text-[10px] font-bold text-white">
+                {game.verdictLabel === 'CANCELLED' ? 'Cancelled' : game.releaseStatus === 'early-access' ? 'Early Access' : game.releaseDateTba ? 'Date TBA' : 'Coming Soon'}
+              </div>
+            )}
+            {!isUnreleased(game) && game.verdictLabel === "JUST RELEASED" && (
+              <div className="rounded-xl px-2 py-1 bg-pixel-cyan/70 backdrop-blur-md border border-white/10 text-[10px] font-bold text-white">
+                Just Released
+              </div>
+            )}
+
+            {yearFromGame(game) && (
+              <div className="mr-auto">
+                <span className="text-[10px] text-white/70 bg-black/50 backdrop-blur-md px-2 py-0.5 rounded-lg font-medium border border-white/5">
+                  {yearFromGame(game)}
+                </span>
+              </div>
+            )}
+          </div>
 
           <PlatformMarks platforms={game.platforms}
             className="platform-on-art absolute bottom-2.5 left-2.5 rounded-md bg-black/80 px-1.5 py-1 text-white" />
-
-          {yearFromGame(game) && (
-            <div className="absolute top-2.5 left-2.5">
-              <span className="text-[10px] text-white/70 bg-black/50 backdrop-blur-md px-2 py-0.5 rounded-lg font-medium border border-white/5">
-                {yearFromGame(game)}
-              </span>
-            </div>
-          )}
 
         </div>
 

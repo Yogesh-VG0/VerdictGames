@@ -131,3 +131,34 @@ test('extra full reads stay inside the slot even when identities are unmapped',(
     assert.ok(selected.has(123));
   }
 });
+
+import {rotationGallery} from './rotation-budget.mjs';
+import {selectLandscapeArtwork} from '../../src/lib/utils/artwork-policy.mjs';
+
+test('a full verified gallery supplies all six slots and wins over RAWG screenshot fallback',async()=>{
+  const screenshots=Array.from({length:6},(_,i)=>({image_id:'sc'+i,width:1920,height:1080}));
+  const game={id:772,screenshots};
+  const rawgScreenshots=['https://media.rawg.io/media/screenshots/abc/123.jpg'];
+  const result=await rotationGallery(game,772,()=>assert.fail('unnecessary RAWG call'));
+  assert.deepEqual(result,{screenshots:[],reusedGallery:true});
+  const selected=selectLandscapeArtwork({igdb:game,rawgScreenshots});
+  assert.ok(selected.includes('images.igdb.com'));
+  assert.equal(selectLandscapeArtwork({igdb:game}),selected);
+  assert.equal(supplementalEvidence(game,null,null).galleryId,772);
+});
+
+test('a partial, mismatched or unsuitable gallery requires exactly one fallback and propagates failure',async()=>{
+  const shots=Array.from({length:6},(_,i)=>({image_id:'sc'+i,width:1280,height:720}));
+  const exact={id:772,screenshots:shots};
+  for (const candidate of [null,{}, {...exact,id:771},{...exact,cover:{image_id:'sc0'}},
+    {...exact,screenshots:shots.slice(0,5)},...[
+      {image_id:'../invalid'},{image_id:'sc1'},{height:0},{width:120},{width:undefined},{animated:true},
+    ].map(change=>({...exact,screenshots:[{...shots[0],...change},...shots.slice(1)]}))]) {
+    let calls=0;
+    const response=[{image:'https://media.rawg.io/media/screenshots/abc/123.jpg'}];
+    const result=await rotationGallery(candidate,772,async()=>{ calls++; return response; });
+    assert.equal(calls,1);
+    assert.deepEqual(result,{screenshots:response,reusedGallery:false});
+  }
+  await assert.rejects(rotationGallery(null,772,async()=>{throw Error('RAWG unavailable');}),/RAWG unavailable/);
+});

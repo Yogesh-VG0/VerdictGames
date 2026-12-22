@@ -1,3 +1,4 @@
+import {buildingPreview, homepageSignal} from './homepage-budget';
 import { getServerSupabase } from '@/lib/supabase/server';
 import { getRawgUpcoming, type RawgListItem } from '@/lib/external/rawg';
 import { isUpcomingSnapshot } from '@/lib/external/rawg-snapshot.mjs';
@@ -15,7 +16,7 @@ async function readPublishedUpcomingSnapshot() {
   if (process.env.SUPABASE_SERVICE_ROLE_KEY && process.env.NEXT_PUBLIC_SUPABASE_URL) {
     try {
       const { data, error } = await getServerSupabase().from('gx_cache').select('payload,fetched_at')
-        .eq('feed_key', UPCOMING_SNAPSHOT_KEY).abortSignal(AbortSignal.timeout(1500)).maybeSingle();
+        .eq('feed_key', UPCOMING_SNAPSHOT_KEY).abortSignal(homepageSignal(AbortSignal.timeout(buildingPreview() ? 4500 : 1500))).maybeSingle();
       if (!error && data && isUpcomingSnapshot(data.payload) && Number.isFinite(Date.parse(data.fetched_at))) {
         stored = { results: data.payload.results, fetchedAt: data.fetched_at, complete: data.payload.complete === true && data.payload.count === data.payload.results.length };
         if (stored.complete) return stored;
@@ -30,6 +31,14 @@ const readCachedPublishedUpcomingSnapshot = unstable_cache(async () => {
   if (!stored?.complete) throw new Error('Published upcoming snapshot unavailable');
   return stored;
 }, ['published-upcoming-v1'], { revalidate: 300, tags: ['public-explore'] });
+
+// Home must never turn a missing scheduled feed into a live provider request.
+export async function readPublishedOnly() {
+  const stored = await readCachedPublishedUpcomingSnapshot();
+  const age = Date.now() - Date.parse(stored.fetchedAt);
+  if (!(age >= 0 && age <= SNAPSHOT_MAX_AGE_MS)) throw new Error('Published upcoming snapshot expired');
+  return stored;
+}
 
 // Calendar needs the already published snapshot even when optional identity
 // enrichment or a live RAWG refresh cannot finish within its response budget.

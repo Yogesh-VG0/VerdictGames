@@ -12,6 +12,20 @@ for (const engine of ['chromium', 'firefox', 'webkit']) {
     await p.route('**/*', (route) =>
       new URL(route.request().url()).origin === base ? route.continue() : route.abort(),
     );
+    await p.goto(base + '/search');
+    const posters = p.locator('main .catalogue-poster-frame');
+    await posters.first().waitFor();
+    await p.evaluate(() => document.fonts.ready);
+    const badges = await posters.evaluateAll(frames => frames.flatMap(frame => {
+      const score = frame.querySelector('.hero-score-palette');
+      const year = [...frame.querySelectorAll('span')].find(el => /^\d{4}$/.test(el.textContent.trim()));
+      if (!score || !year) return [];
+      const a = score.getBoundingClientRect();
+      const b = year.getBoundingClientRect();
+      return [a.left >= b.right || b.top >= a.bottom || a.top >= b.bottom || b.left >= a.right];
+    }));
+    assert.ok(badges.length > 0 && badges.every(Boolean), 'Browse score and year must not overlap');
+    results.push({ engine, width: 320, badges: badges.length });
     await p.goto(base + '/search?platform=PC&genre=Action&year=2020&monetization=Paid', {
       waitUntil: 'domcontentloaded',
     });
