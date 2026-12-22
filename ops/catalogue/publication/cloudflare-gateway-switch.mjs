@@ -45,7 +45,7 @@ export async function switchWithdrawalGateway({opened,config,routePin,approval,a
   const beforeCertificate=opened.candidate.predecessorPages && (!reconcileDeployment || resumeCertificate);
   const {priorDeploymentId,from,until} = approval;
   const grant=certificateGrant(opened.candidate,clock());
-  if(grant)check(resumeCertificate && !writeToken && grant.deployment===reconcileDeployment &&
+  if(grant)check(resumeCertificate===!grant.acknowledgeOnly && !writeToken && grant.deployment===reconcileDeployment &&
     grant.route===routePin && grant.original===approvalPin);
   const settleMs=10000;
   const verify = () => {
@@ -138,7 +138,7 @@ export async function switchWithdrawalGateway({opened,config,routePin,approval,a
     check(settled.proof===proof && settled.claim_utc===initial.claim_utc &&
       isDeepStrictEqual((await history())[0],live));
   }
-  const route=grant
+  const route=grant && !grant.acknowledgeOnly
     ? await verifyHeldWithdrawalIngress(next.config,readToken,next.pins,config.cloudflareWithdrawal.applicationBuild,send)
     : beforeCertificate
     ? await verifyPairIngress(next.config,readToken,next.pins,config.cloudflareWithdrawal.applicationBuild,opened.candidate,clock(),send)

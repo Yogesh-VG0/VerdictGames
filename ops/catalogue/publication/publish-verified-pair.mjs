@@ -16,7 +16,7 @@ import {buildCloudflareTransition,attachHeldRoutes} from './cloudflare-transitio
 import {buildGatewayApproval} from './cloudflare-gateway-switch.mjs';
 import {openHostedPublication} from './hosted-publication.mjs';
 import {main as intake} from './run-protected-serving-intake.mjs';
-import {run as publish} from './run-hosted-publication.mjs';
+import {run as publish,publicationPhase} from './run-hosted-publication.mjs';
 import {verifyPublicationSource} from './hosted-publication-adapters.mjs';
 
 const gateway='verdictgames-held-9a158de8-gateway';
@@ -200,7 +200,10 @@ export async function publishVerifiedPair({env,mode,cursor,verified,receipt,priv
   check(adm.id===promoted.id&&one(adm)===overlap.version);
   record({phase:'admission',version:overlap.version,deployment:adm.id});
   progress('guarded public activation');
-  const result=await publish(activation,false);
+  const result=await publish(activation,false).catch(error=>{
+    progress('guarded public activation / '+publicationPhase());
+    throw error;
+  });
   check(['accepted','reconciled'].includes(result.outcome)&&result.acceptedGeneration===candidate.successor.generation&&
     one(await current(gateway))===approval.next&&await cloud.readDeployment()===candidate.successor.workerVersion);
   const accepted=await claim();

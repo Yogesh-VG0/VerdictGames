@@ -123,3 +123,18 @@ test('only metered staging reads use the longer timeout and uncertain operations
   }
   assert.equal(sql.prepare('SELECT COUNT(*) AS n FROM publication_write_hold WHERE held_rows>=100').get().n,3);
 });
+
+test('only the bounded metered Browse detail page gets more time without retrying', async t=>{
+  const sql='SELECT id,slug,detail FROM game WHERE id>? ORDER BY id LIMIT ?';
+  const durations=[];
+  t.mock.method(AbortSignal,'timeout',ms=>{durations.push(ms);return new AbortController().signal;});
+  const db=createPublicationD1({accountId:'a'.repeat(32),databaseId:'11111111-1111-4111-8111-111111111111',
+    readToken:'test',readBudget:{book:n=>{assert.ok(n>0);return ()=>assert.fail('uncertain');}},
+    send:async()=>{throw new DOMException('timeout','TimeoutError');}});
+  for(const [page,rows] of [[128,132],[129,132],[128,133]]) {
+    await assert.rejects(db.prepare(sql,rows).bind('',page).all(),{name:'TimeoutError'});
+  }
+  const page=db.prepare(sql,132).bind('',128);
+  await assert.rejects(db.batch([page,page]),{name:'TimeoutError'});
+  assert.deepEqual(durations,[25000,8000,8000,8000]);
+});
