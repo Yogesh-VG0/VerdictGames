@@ -56,6 +56,7 @@ export async function measureEnrichment(tx) {
         count(*) FILTER (WHERE covered_at>=now()-interval '45 days')::int AS field_fresh,
         count(*) FILTER (WHERE covered_at IS NULL)::int AS field_unknown,
         floor(extract(epoch FROM (now()-min(covered_at)))/3600)::int AS field_oldest_hours,
+        count(*) FILTER (WHERE last_enriched_at > now()-interval '24 hours' AND last_enriched_at<=now())::int AS full_day,
         count(*) FILTER (WHERE last_enriched_at BETWEEN now()-interval '7 days' AND now())::int AS week,
         count(*) FILTER (WHERE last_enriched_at BETWEEN now()-interval '45 days' AND now())::int AS fresh,
         count(*) FILTER (WHERE last_enriched_at IS NULL OR last_enriched_at>now())::int AS unknown,
@@ -84,7 +85,7 @@ export async function measureEnrichment(tx) {
 
 export function enrichmentReport(row) {
   const { total, week, fresh, unknown, ancient, oldest_hours } = row;
-  if (![total,week,fresh,unknown,ancient].every(n => Number.isSafeInteger(n) && n>=0)
+  if (row.full_day>week || ![total,row.full_day,week,fresh,unknown,ancient].every(n => Number.isSafeInteger(n) && n>=0)
     || !total || week>fresh || fresh+unknown+ancient>total
     || (total===unknown ? oldest_hours!==null : !Number.isSafeInteger(oldest_hours) || oldest_hours<0))
     throw Error('Invalid catalogue enrichment coverage');
@@ -95,6 +96,7 @@ export function enrichmentReport(row) {
     throw Error('Invalid field coverage');
   return { ...row, field_backlog:total-field_fresh,
     field_week_deficit:Math.max(0,Math.ceil(total*7/45)-field_week),
+    full_day_deficit:Math.max(0,Math.ceil(total/45)-row.full_day),
     backlog:total-fresh, required_per_day:Math.ceil(total/45),
     distinct_week_floor:Math.ceil(total*7/45),
     below_pace:week*45<total*7 && fresh<total };

@@ -71,6 +71,7 @@ try {
     '', `${coverage.fresh}/${coverage.total} current within 45 days. ${coverage.backlog} overdue or unknown, ${coverage.unknown} missing or future dated, ${coverage.ancient} older than 90 days.`,
     '', `Compact only job observations: ${coverage.compact_week} games in seven days, ${coverage.compact_fresh} in 45 days. Core coverage from either pass: ${coverage.core_fresh}/${coverage.total} distinct games in 45 days. Compact passes never advance full coverage.`,
     '', `IGDB screenshot evidence within 45 days: ${coverage.gallery_fresh}/${coverage.gallery_scope} mapped, oldest ${coverage.gallery_oldest_hours ?? 'unknown'} h. Steam listing evidence: ${coverage.listing_fresh}/${coverage.listing_scope} mapped, oldest ${coverage.listing_oldest_hours ?? 'unknown'} h. Unknown data or changed identities do not count as verified.`,
+    '', `Distinct games with a full enrichment timestamp in the last 24 hours: ${coverage.full_day}. Target: ${coverage.required_per_day}. Shortfall: ${coverage.full_day_deficit}. Includes all writers. Scheduled readbacks and publication are verified separately.`,
     '', `Oldest known age ${coverage.oldest_hours ?? 'unavailable'} hours. Distinct rows in seven days ${coverage.week}. Minimum steady pace ${coverage.distinct_week_floor} per week before priority repeats.`);
   summary.push('', '### Games with current core and applicable supplementary evidence',
     '', `${coverage.field_fresh}/${coverage.total} within 45 days. Backlog ${coverage.field_backlog}, including ${coverage.field_unknown} unknown. Oldest complete evidence ${coverage.field_oldest_hours ?? 'unknown'} h.`,
@@ -83,7 +84,9 @@ try {
   }
   if (coverage.below_pace) {
     console.warn('::warning title=Full enrichment below required pace::Review provider capacity and rotation. Publication hold active = '+held);
-    if (!held && coverage.week===0) stale.push('full enrichment stalled for seven days');
+    if (!held && process.env.CATALOGUE_ROTATION_CAPACITY==='full-v2' && coverage.full_day_deficit>0)
+      stale.push('full enrichment below both daily and weekly targets');
+    else if (!held && coverage.week===0) stale.push('full enrichment stalled for seven days');
   }
   if (process.env.GITHUB_STEP_SUMMARY) appendFileSync(process.env.GITHUB_STEP_SUMMARY, summary.join('\n') + '\n');
   if (stale.length) {
