@@ -9,7 +9,7 @@ import { matchReviewedCatalogueRelease } from './reviewed-catalogue-releases';
 import { reviewedUpcomingArtwork } from '@/lib/utils/reviewed-upcoming-artwork';
 import { defaultExploreSort, EXPLORE_GENRES } from '@/lib/utils/explore-filters';
 import { normalizeTitle } from '@/lib/utils/slugify';
-import { boundedHomepageRead, renderingCachedHome, homepageSignal } from '@/lib/services/homepage-budget';
+import { boundedHomepageRead, renderingCachedHome, homepageSignal, currentHomepageSignal } from '@/lib/services/homepage-budget';
 import { isPrimaryDiscoveryGame } from '@/lib/utils/discovery';
 import { dedupePublicCanonicalRows } from '@/lib/utils/publicCanonical';
 import { confidenceWeightedScore } from '@/lib/utils/quality';
@@ -180,12 +180,21 @@ export async function loadExplore(type: RawgListType, page = 1, pageSize = 20, y
         return isPublicSafeRawgGame(item) && (item.tba || !item.released || item.released > today ||
           reviewedFuture || calendarDate) && !seen.has(item.id) && Boolean(seen.add(item.id));
       });
-      const upcoming = options?.calendar ? matching.slice(0, 100) : matching;
+      // Batch identity lookups without discarding later candidates before
+      // eligibility, edition reconciliation, sorting and pagination.
+      const upcoming = matching;
       let matchesUnavailable = false;
       const ids = upcoming.map(item => item.id).filter(id => Number.isSafeInteger(id) && id > 0);
       const includeReviewedNintendo = upcoming.some(matchReviewedNintendoPreview);
       const matches = await measure('matches', () => options?.calendar
-        ? boundedHomepageRead(900, () => readUpcomingMatches(ids, includeReviewedNintendo))
+        ? boundedHomepageRead(900, async () => {
+            const rows: Awaited<ReturnType<typeof readUpcomingMatches>> = [];
+            for (let offset = 0; offset < ids.length; offset += 100) {
+              currentHomepageSignal()?.throwIfAborted();
+              rows.push(...await readUpcomingMatches(ids.slice(offset, offset + 100), includeReviewedNintendo && offset === 0));
+            }
+            return rows;
+          })
         : readUpcomingMatches(ids, includeReviewedNintendo)).catch(() => {matchesUnavailable=true;return [];});
       const byId = new Map((matches || []).map(item => [item.rawg_id, item]));
       const reviewed = metroidRavenousRelease;
@@ -212,7 +221,7 @@ export async function loadExplore(type: RawgListType, page = 1, pageSize = 20, y
         && /^[a-z0-9-]{1,100}$/i.test(byId.get(item.id)?.slug || item.slug)
         && (!platform || upcomingPlatforms(item).some(name => name === platform || platform === 'Xbox Series X|S' && name === 'Xbox Series S/X')));
       const identity = (item: typeof safeUpcoming[number]) => ({ title: item.name, igdbId: byId.get(item.id)?.igdb_id });
-      const evidence = await readReleaseTimings(eligibleUpcoming.map(identity));
+      const evidence = await readReleaseTimings(safeUpcoming.map(identity), options?.calendar, () => { if (options?.calendar) matchesUnavailable = true; });
       const releaseTimings = new Map(safeUpcoming.map(item => {
         const confirmed = getReviewedReleaseTiming(item.id, item.released, evidence(identity(item), item.released));
         const recentCalendarDate = options?.calendar && item.released && item.released <= today;
@@ -284,7 +293,7 @@ export async function loadExplore(type: RawgListType, page = 1, pageSize = 20, y
           screenshots:[],clip:null};
       });
       return {items:mapped,count:distinct.length,page,pageSize,hasNext:page*pageSize<distinct.length,source:'rawg',
-        fetchedAt:response.fetchedAt,degraded:matchesUnavailable || upcoming.length < matching.length || !response.complete || Date.now()-Date.parse(response.fetchedAt)>43200_000,
+        fetchedAt:response.fetchedAt,degraded:matchesUnavailable || !response.complete || Date.now()-Date.parse(response.fetchedAt)>43200_000,
         ...(matchesUnavailable ? {notice:'Some catalogue details are temporarily unavailable. Showing upcoming provider records.'} : {}),
         definition:sort === 'want-to-play'
           ? 'Games in the upcoming RAWG selection with a positive want-to-play count. Higher counts rank first, then more library additions. Early Access games may be awaiting full release.'

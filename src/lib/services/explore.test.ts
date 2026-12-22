@@ -88,6 +88,41 @@ describe('Explore catalogue regressions', () => {
     state.upcoming.mockResolvedValue({ count: 1, results: [{ ...preview, id: 2, slug: 'metroid-ravenous-special-edition' }] });
     expect((await loadExplore('best-of-year', 1, 20, 2026, 'action', 'default', 'Nintendo Switch 2')).items).toEqual([]);
   });
+  it('checks the whole Calendar cohort before selecting a page', async () => {
+    const results=Array.from({length:143},(_,i)=>({
+      id:70000+i, name:'Studio Quest '+i, slug:'studio-quest-'+i, released:'2099-01-15',
+      tba:false, rating:0, ratings_count:0, tags:[], genres:[], platforms:[], added:i,
+    }));
+    state.rows=[];
+    state.upcoming.mockResolvedValue({count:results.length,results});
+    const read=(page:number)=>loadExplore('best-of-year',page,100,2099,'action','oldest','',undefined,
+      {snapshotOnly:true,calendar:true,releaseMonth:'2099-01'});
+    const first=await read(1);
+    const second=await read(2);
+    expect(first.count).toBe(143);
+    expect(second.hasNext).toBe(false);
+    expect(second.degraded).toBe(false);
+    expect(new Set([...first.items,...second.items].map(g=>g.rawgId)).size).toBe(143);
+  });
+  it('retains past dates supported by IGDB beyond the first hundred names and drops collector bundles',async()=>{
+    vi.stubEnv('TWITCH_CLIENT_ID','fixture');
+    vi.stubEnv('TWITCH_CLIENT_SECRET','fixture');
+    const released='2020-11-12';
+    const results=Array.from({length:144},(_,i)=>({
+      id:80000+i,name:i===0?"Game: Collector's Bundle":'Quest '+i,slug:'quest-'+i,released,
+      tba:false,rating:0,ratings_count:0,tags:[],genres:[],platforms:[],added:i,
+    }));
+    state.rows=[];
+    state.dates.mockImplementation(async (names:string[])=>names.map(name=>({
+      name,id:Number(name.split(' ')[1]),release_dates:[{date:Date.parse(released+'T00:00:00Z')/1000,date_format:{format:'YYYYMMMMDD'}}],
+    })));
+    state.upcoming.mockResolvedValue({count:144,results});
+    const page=await loadExplore('best-of-year',1,200,2020,'action','oldest','',undefined,
+      {snapshotOnly:true,calendar:true,releaseMonth:'2020-11'});
+    expect(page.items).toHaveLength(143);
+    expect(page.items.some(game=>game.rawgId===80000)).toBe(false);
+    expect(page.items.some(game=>game.name==='Quest 99')).toBe(true);
+  });
   it('shows the reviewed Catalyst year and omits its obsolete provider date from the calendar', async () => {
     vi.stubEnv('TWITCH_CLIENT_ID', 'fixture');
     vi.stubEnv('TWITCH_CLIENT_SECRET', 'fixture');

@@ -40,6 +40,7 @@ const SUPPLEMENTAL_TITLE_PATTERNS = [
   // A demo remains searchable by its own title. Do not rank the demo as
   // evidence that the full game has launched.
   DEMO_SUFFIX,
+  /\bcollector['?]s bundle$/i,
   /\bseason pass\b/i,
   /\bexpansion pass\b/i,
   /\bsoundtrack\b/i,

@@ -8,7 +8,7 @@ export const revalidate = 300; // ISR: revalidate every 5 minutes
 
 import { NextRequest, NextResponse } from "next/server";
 import { jsonBadRequest, jsonError } from "@/lib/api/response";
-import { loadCalendarMonth, normalizeCalendarLimit, CALENDAR_API_CACHE_CONTROL, CALENDAR_REVALIDATE_SECONDS } from "@/lib/services/calendar";
+import { CALENDAR_DEFAULT_LIMIT, loadCalendarMonth, normalizeCalendarLimit, CALENDAR_API_CACHE_CONTROL, CALENDAR_REVALIDATE_SECONDS } from "@/lib/services/calendar";
 import { parseCalendarPageState } from "@/lib/utils/gx-calendar";
 
 if (CALENDAR_REVALIDATE_SECONDS !== revalidate) {
@@ -17,7 +17,7 @@ if (CALENDAR_REVALIDATE_SECONDS !== revalidate) {
 
 export async function GET(request: NextRequest) {
   const state = parseCalendarPageState(request.nextUrl.searchParams);
-  const rawLimit = Number.parseInt(request.nextUrl.searchParams.get("limit") ?? "50", 10);
+  const rawLimit = Number.parseInt(request.nextUrl.searchParams.get("limit") ?? String(CALENDAR_DEFAULT_LIMIT), 10);
   const limit = normalizeCalendarLimit(rawLimit);
 
   if (state.hadInvalidMonth) {
