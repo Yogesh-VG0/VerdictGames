@@ -390,7 +390,7 @@ export default function CalendarClientPage({ initialMonth, initialMonthData, tod
             </Link>
           ))}
         </nav>
-        {span ? <p className="mt-2 text-xs text-secondary">{formatCalendarMetaDate(span.first)} ? {formatCalendarMetaDate(span.last)} UTC ? Includes provisional and platform launches</p> : <div
+        {span ? <p className="mt-2 text-xs text-secondary">{formatCalendarMetaDate(span.first)} to {formatCalendarMetaDate(span.last)} UTC &middot; Includes provisional and platform launches</p> : <div
           ref={monthNavRef}
           className="flex gap-1.5 overflow-x-auto py-1.5 scrollbar-hide cursor-grab"
           onPointerDown={handlePointerDown}
