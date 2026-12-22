@@ -90,3 +90,8 @@ test('empty and repeated links cannot generate public acceptance evidence',async
   const good=await sample({'/':{'x-verdict-application-build':generation}});
   assert.equal(good.receipt.games,3);
 });
+
+test('a different home generation cannot substantiate the signed release',async()=>{
+  const result=await sample({'/':{'x-verdict-generation':'b'.repeat(64)}});
+  assert.ok(result.failures.includes('homepage and sitemap disagree on generation'));
+});
