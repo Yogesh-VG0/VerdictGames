@@ -1,10 +1,15 @@
+import {vercelRotation} from '../ops/maintenance-cron/vercel-rotation.mjs';
 import { inspectReviewCoverage } from './lib/review-rotation.mjs';
 import { measureEnrichment } from './lib/enrichment-capacity.mjs';
 import { appendFileSync } from 'node:fs';
 import { connectDb, closeDb } from './lib/db-connect.mjs';
 
 const expectations = { 'refresh-trending': 18 };
-if (process.env.CATALOGUE_SCOPED_PUBLICATION_HOLD !== 'true') Object.assign(expectations, {
+// Vercel qualification is owned by the existing snapshot job. A successful
+// snapshot is not evidence of an inserted identity or a public release.
+const activeRotation=vercelRotation(process.env);
+if (activeRotation) Object.assign(expectations, {'re-enrich': 24, 'refresh-upcoming-snapshot':12});
+else if (process.env.CATALOGUE_SCOPED_PUBLICATION_HOLD !== 'true') Object.assign(expectations, {
   're-enrich': 36,
   'discover-games': 36,
   'discover-steam-popular': 36,
@@ -45,6 +50,12 @@ try {
     '| Worker | Last success (UTC) | Last success reporting changes (UTC) | Rows reported changed in 24h | Last failure or deferral (UTC) |',
     '| --- | --- | --- | --- | --- |'];
   const stale = [];
+  if (activeRotation) {
+    const rotation=rows.find(row=>row.job_name==='re-enrich');
+    if (!rotation?.last_change || Date.now()-new Date(rotation.last_change).getTime()>86_400_000)
+      stale.push('no scheduled enrichment changes in 24 hours');
+    summary.push('| Discovery intake | Owned by refresh-upcoming-snapshot | New identity writes remain gated | - | - |');
+  }
   for (const [job, hours] of Object.entries(expectations)) {
     const row = rows.find(item => item.job_name === job);
     const last = row?.last_success;

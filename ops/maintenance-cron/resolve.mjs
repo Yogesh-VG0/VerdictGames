@@ -1,4 +1,4 @@
-import { vercelRotation } from './vercel-rotation.mjs';
+import { vercelRotation, nativeRotationPlan } from './vercel-rotation.mjs';
 import { appendFileSync, readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { externalOwns, hourlyPlayersCron, matchesSlot, maxSlotAgeMs, parsePlan, parseUtcMinute, recoveryPlayerSlots, slots } from "./slots.mjs";
@@ -78,7 +78,10 @@ export async function resolveMaintenance(env, event, now = Date.now(), lookupRun
     const candidates = cron === hourlyPlayersCron && !handoff
       ? recoveryPlayerSlots(env.CATALOGUE_RECOVERY_PLAYER_ROTATION_WINDOW)
         .filter(candidate => now >= candidate && now - candidate <= maxSlotAgeMs) : [];
-    if (handoff) {
+    const nativeRefresh=slots[cron]?.[0]==='re-enrich' && vercelRotation(env);
+    if (nativeRefresh && !handoff && !nativeRotationPlan(plan))
+      return {reason:'Unknown enrichment schedule ownership.'};
+    if (handoff || nativeRefresh) {
       const createdAt = await lookupRunTime(env);
       if (!(now - createdAt >= 0 && now - createdAt <= maxSlotAgeMs)) {
         return { reason: "Scheduled delivery is outside the handoff window." };

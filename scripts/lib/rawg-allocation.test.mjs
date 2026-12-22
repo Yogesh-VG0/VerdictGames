@@ -117,3 +117,20 @@ test('refuses a missing exclusion binding and propagates guarded rollback withou
     }),e=>e===error);
   } finally {process.env=previous;}
 });
+
+test('Vercel production plan derives native enrichment slots and refuses late or ambiguous ownership',async()=>{
+  const schedules=['13 1-11,13-23 * * *','17 0,12 * * *','53 2,8,14,20 * * *'];
+  const e={...live,GITHUB_EVENT_NAME:'schedule',GITHUB_RUN_ATTEMPT:'1',CATALOGUE_CRON_ENABLED:'true',
+    CATALOGUE_EXTERNAL_CRON_PLAN:JSON.stringify({...plan,schedules})};
+  for(const hour of [6,13]){
+    const slot=new Date(Date.UTC(2026,11,23,hour,47)).toISOString();
+    const at=Date.parse(slot);
+    const event={schedule:'47 '+hour+' * * *'};
+    const run=(changes={},delay=60000)=>resolveMaintenance({...e,...changes},event,at+delay,async()=>at);
+    assert.deepEqual(await run(),{job:'re-enrich',slot});
+    assert.ok((await run({},31*60000)).reason);
+    assert.ok((await run({CATALOGUE_EXTERNAL_CRON_PLAN:JSON.stringify({...plan,schedules:schedules.slice(1)})})).reason);
+    assert.equal(rotationBudget({...e,AUTOMATIC_SLOT:slot},at).games,124);
+    assert.throws(()=>rotationBudget({...e,AUTOMATIC_SLOT:slot,GITHUB_EVENT_NAME:'workflow_dispatch'},at));
+  }
+});
