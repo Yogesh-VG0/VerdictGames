@@ -96,7 +96,14 @@ jobs:
           persist-credentials: false
           sparse-checkout: scripts
       - id: sample
+        if: vars.VERDICT_VERCEL_HOME_CHUNK == ''
         run: node scripts/public-expiry.mjs
+      - name: Verify public Vercel delivery
+        if: vars.VERDICT_VERCEL_HOME_CHUNK != ''
+        env:
+          VERDICT_VERCEL_HOME_CHUNK: ${{ vars.VERDICT_VERCEL_HOME_CHUNK }}
+          CATALOGUE_PAIR_POLICY_ENABLED: ${{ vars.CATALOGUE_PAIR_POLICY_ENABLED }}
+        run: node scripts/observe-vercel.mjs
 
   igdb-evidence:
     if: >-
@@ -513,6 +520,7 @@ jobs:
       actions: read
     needs: [resolve, run, public-expiry]
     if: >-
+      vars.VERDICT_VERCEL_HOME_CHUNK == '' &&
       !cancelled() && needs.resolve.result == 'success' &&
       (needs.run.result == 'success' ||
        (needs.run.result == 'failure' && needs.run.outputs.companion_result == 'failure' &&

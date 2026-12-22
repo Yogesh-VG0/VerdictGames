@@ -25,12 +25,20 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
+      - name: Verify Vercel delivery, regeneration age and anonymous denial
+        if: vars.VERDICT_VERCEL_HOME_CHUNK != ''
+        env:
+          VERDICT_VERCEL_HOME_CHUNK: ${{ vars.VERDICT_VERCEL_HOME_CHUNK }}
+          CATALOGUE_PAIR_POLICY_ENABLED: ${{ vars.CATALOGUE_PAIR_POLICY_ENABLED }}
+          EXPECTED_APPLICATION_BUILD: ${{ inputs.expected_build }}
+        run: node scripts/observe-vercel.mjs
       - name: Verify public routes and prepared-page deadline
+        if: vars.VERDICT_VERCEL_HOME_CHUNK == ''
         env:
           EXPECTED_APPLICATION_BUILD: ${{ inputs.expected_build }}
         run: node scripts/check-public-pages-health.mjs
       - name: Correlate accepted rotations with independent public samples
-        if: github.event_name == 'schedule' && !cancelled()
+        if: vars.VERDICT_VERCEL_HOME_CHUNK == '' && github.event_name == 'schedule' && !cancelled()
         env:
           EXTERNAL_CRON_ACTOR_ID: ${{ vars.CATALOGUE_EXTERNAL_CRON_ACTOR_ID }}
           GH_TOKEN: ${{ github.token }}
