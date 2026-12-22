@@ -15,12 +15,12 @@ export async function measureEnrichment(tx) {
     WHERE a.attrelid='public.maintenance_item_due_state'::regclass AND NOT a.attisdropped`;
   if (![0,5].includes(schema?.present) || schema.compatible!==schema.present)
     throw Error('Incomplete compact observation schema');
-  // One repeatable-read snapshot, four disjoint ranges of the covering
+  // One repeatable-read snapshot, eight disjoint ranges of the covering
   // index. Ownership must be checked globally, including outside this range.
   const row = {};
-  for (const first of [0, 4, 8, 12]) {
+  for (const first of [0, 2, 4, 6, 8, 10, 12, 14]) {
     const lower = first.toString(16) + '0000000-0000-0000-0000-000000000000';
-    const upper = (first+3).toString(16) + 'fffffff-ffff-ffff-ffff-ffffffffffff';
+    const upper = (first+1).toString(16) + 'fffffff-ffff-ffff-ffff-ffffffffffff';
     const observations = schema.present===5 ? tx`
         SELECT g.last_enriched_at, g.igdb_id, g.steam_app_id,
           CASE WHEN g.igdb_id>0 AND s.gallery_at IS NOT NULL AND s.gallery_igdb_id=g.igdb_id

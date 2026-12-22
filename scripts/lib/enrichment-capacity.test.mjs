@@ -19,8 +19,8 @@ test('health measures the whole catalogue before and after the compact migration
     const report=await measureEnrichment((parts,fragment,lower,upper)=>{
       if (parts[0].includes('pg_catalog.pg_attribute')) return [{present,compatible:present}];
       if (!fragment) return parts[0];
-      assert.equal(lower[0], (aggregates*4).toString(16));
-      assert.equal(upper[0], (aggregates*4+3).toString(16));
+      assert.equal(lower[0], (aggregates*2).toString(16));
+      assert.equal(upper[0], (aggregates*2+1).toString(16));
       aggregates++;
       const query=parts[0]+fragment+parts.slice(1).join("?");
       assert.match(query,/FROM public.games/);
@@ -37,8 +37,8 @@ test('health measures the whole catalogue before and after the compact migration
       }
       return [{field_week:0,field_fresh:0,field_unknown:100,field_oldest_hours:null,total:100,week:0,fresh:0,unknown:100,ancient:0,oldest_hours:null}];
     });
-    assert.equal(aggregates,4);
-    assert.equal(report.backlog,400);
+    assert.equal(aggregates,8);
+    assert.equal(report.backlog,800);
     assert.equal(report.below_pace,true);
   }
   for (const schema of [{present:4,compatible:4},{present:5,compatible:4}])
@@ -90,13 +90,13 @@ test('coverage combines oldest ages across disjoint ranges and propagates cancel
   const tx = (parts, fragment) => {
     if (parts[0].includes('pg_catalog.pg_attribute')) return [{present:5,compatible:5}];
     if (!fragment) return parts[0];
-    const age = [null,120,42,null][i++];
+    const age = [null,120,42,null,12,16,28,32][i++];
     const unknown = Number(age === null);
     return [{total:1,field_week:0,field_fresh:0,field_unknown:unknown,field_oldest_hours:age,
       week:0,fresh:0,unknown,ancient:0,oldest_hours:age,listing_oldest_hours:null}];
   };
   const result = await measureEnrichment(tx);
-  assert.equal(result.total,4);
+  assert.equal(result.total,8);
   assert.equal(result.unknown,2);
   assert.equal(result.oldest_hours,120);
   assert.equal(result.field_oldest_hours,120);
