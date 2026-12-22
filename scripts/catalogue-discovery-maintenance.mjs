@@ -9,7 +9,7 @@ import { rawgFetchJson } from './lib/rawg-client.mjs';
 import { selectEssentialDiscoveryGames } from './lib/essential-discovery.mjs';
 import { isPublicRawgContentAllowed } from '../src/lib/utils/public-safety.mjs';
 import { slugify } from '../src/lib/utils/slug-format.mjs';
-import { hasOptionalMaintenanceFetchCapacity } from './lib/maintenance-provider-budget.mjs';
+import { hasOptionalMaintenanceFetchCapacity, sharedRawgLimit } from './lib/maintenance-provider-budget.mjs';
 import { pickIgdbStorefrontCandidate, pickNewIdentityCandidate, prepareHostedDiscoveryIdentity, prepareIgdbStorefrontIdentity,
   pickNintendoCandidate, prepareNintendoDiscoveryIdentity, readRecentDiscoveryCandidate } from './lib/qualified-discovery-identity.mjs';
 
@@ -38,7 +38,7 @@ async function discoverPopular(cursor) {
   const known = new Set(existing.map(row => Number(row.steam_app_id)));
   const missing = ids.filter(id => !known.has(id));
   const start = Math.max(0, missing.indexOf(cursor) + 1) % (missing.length || 1);
-  const selected = [...missing.slice(start), ...missing.slice(0, start)].slice(0, 3);
+  const selected = [...missing.slice(start), ...missing.slice(0, start)].slice(0, sharedRawgLimit ? 1 : 3);
   let created = 0;
   let failed = 0;
   for (const appId of selected) {
@@ -66,7 +66,7 @@ async function discoverDeep(cursor) {
   if (!Array.isArray(data.results)) throw new Error('Deep discovery response is incomplete');
   const eligible = data.results.slice(0, 40).filter(row =>
     row.slug && row.name && row.ratings_count >= 10 && isPublicRawgContentAllowed(row));
-  const selected = (await selectEssentialDiscoveryGames(sql, eligible)).slice(0, 4);
+  const selected = (await selectEssentialDiscoveryGames(sql, eligible)).slice(0, sharedRawgLimit ? 2 : 4);
   let created = 0;
   let failed = 0;
   for (const game of selected) {
@@ -75,7 +75,7 @@ async function discoverDeep(cursor) {
     else if (!result.alreadyExisted) created++;
   }
   // Revisit a partially processed page so the cap does not drop its remaining games.
-  const next = selected.length === 4 && created > 0 && !failed ? page : data.next && page < 100 ? page + 1 : 1;
+  const next = selected.length === (sharedRawgLimit ? 2 : 4) && created > 0 && !failed ? page : data.next && page < 100 ? page + 1 : 1;
   return { scanned: data.results.length, attempted: selected.length, created, failed, cursor: next };
 }
 

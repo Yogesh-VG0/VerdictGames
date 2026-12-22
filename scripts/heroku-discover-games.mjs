@@ -36,6 +36,7 @@ import { ingestDiscoveryCandidate } from "./lib/discovery-candidate.mjs";
 import { startRun, finishRun, acquireLock, releaseLock, checkMinInterval, isInfrastructureDbError } from './lib/scheduler-logger.mjs';
 import { connectDb, closeDb } from './lib/db-connect.mjs';
 import { ingestGameDirect, discoverIgdbDirect } from './lib/ingest-pipeline.mjs';
+import {sharedRawgLimit} from './lib/maintenance-provider-budget.mjs';
 import {maintenanceSource, discoveryOutcome} from './lib/catalogue-receipts.mjs';
 import { rawgFetchJson } from './lib/rawg-client.mjs';
 import { refreshDiscoverySnapshot, refreshCommunitySnapshots } from './lib/discovery-snapshot.mjs';
@@ -282,7 +283,7 @@ try {
 
   const filtered = rawGames.length - allGames.length;
   console.log(`  After quality filtering: ${allGames.length} games (${filtered} filtered out)\n`);
-  const gamesToIngest = ESSENTIAL ? await selectEssentialDiscoveryGames(sql, allGames) : allGames;
+  const gamesToIngest = ESSENTIAL ? await selectEssentialDiscoveryGames(sql, allGames, sharedRawgLimit ? 1 : undefined) : allGames;
   console.log(`  Selected for ingestion: ${gamesToIngest.length}`);
 
   // ── Step 2: Ingest each game via local pipeline (direct DB) ──

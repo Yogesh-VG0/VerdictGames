@@ -122,6 +122,7 @@ export async function rawgFetchJson(
         const startedAt = Date.now();
         try {
           response = await fetch(url, {
+            ...(process.env.CATALOGUE_ROTATION_CAPACITY==='full-v2' && { redirect:'error' }),
             headers: {
               Accept: "application/json",
               "User-Agent": "VerdictGames-Scheduler/1.0",

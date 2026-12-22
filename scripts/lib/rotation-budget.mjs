@@ -1,4 +1,5 @@
 import {selectLandscapeArtwork} from '../../src/lib/utils/artwork-policy.mjs';
+import {rawgSlotLimit} from './rawg-allocation.mjs';
 import {isFreshSlot} from '../../ops/maintenance-cron/slots.mjs';
 
 // The existing durable slot claim and shared maintenance lock are mandatory.
@@ -10,11 +11,10 @@ export function rotationBudget(env,now=Date.now()){
     env.CATALOGUE_ROTATION_CLAIMED!=='true'||env.CATALOGUE_SOURCE_MUTATION_GUARD!=='1'||
     env.CATALOGUE_FOLLOWUP_CRON_ENABLED!=='true'||env.CATALOGUE_SCOPED_PUBLICATION_HOLD!=='false'||
     env.CATALOGUE_PUBLISHER_ENABLED!=='true'||!isFreshSlot(slot,now)||!/T(06|13):47:00\.000Z$/.test(slot))return null;
-  // Two claimed slots per UTC day. The separate reservation excludes all
-  // discovery, upcoming, manual and application traffic. Never borrow from it.
+  // The rotation share is fixed within the combined allocation.
   if (env.CATALOGUE_ROTATION_CAPACITY === 'full-v2') {
     if (env.CATALOGUE_ROTATION_RAWG_RESERVED !== '15500') return null;
-    return {games:124,rawg:250,steam:260,igdb:100,other:100,fullOnly:true};
+    return {games:124,rawg:rawgSlotLimit(env,'re-enrich',now),steam:260,igdb:100,other:100,fullOnly:true};
   }
   return {games:124,rawg:140,steam:260,igdb:100,other:100};
 }

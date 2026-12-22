@@ -195,3 +195,20 @@ The protected publication jobs reserve administrative reads before scanning D1. 
 Use the protected workflow for production catalogue scans. Rehearse new SQL against the isolated restore and inspect representative plans before changing a statement or allowing a larger scope. D1 meters examined rows. A final result limit does not bound reads performed by joins, filters or sorts. In production use a bounded key range or constrain the table scanned before joining. The statement envelope limits a batch before submission and checks provider metadata before admitting additional work. The transport cannot undo reads already executed by D1. Avoid improvised scans through the account-wide dashboard, CLI or MCP credentials.
 
 The existing approval, source settlement, certificate, rollback and freshness checks still govern source mutations and publication. A budget deferral leaves the protected intent and checkpoints available for the following owned slot. No paid plan or additional hosted resource is required.
+
+### Joint RAWG reservation for full enrichment
+
+The optional full-v2 schedule is **unqualified and off** until actual account-wide capacity and all writer safeguards are verified. The private publication hold continues to apply. This allocation covers scheduled maintenance only. It cannot prove that application, publisher, manual, staging and other consumers fit. Reconcile their usage including retries and current-month spending before enabling. If they need more than the remaining 344 requests in a 20,000-request month, keep this mode off.
+
+| Job | Maximum slots per 31 days | Worker attempts per slot | Availability attempts per slot |
+| --- | ---: | ---: | ---: |
+| Full enrichment | 62 | 250 | 2 |
+| Upcoming | 124 | 20 | 2 |
+| Standard discovery | 31 | 18 | 2 |
+| Popular discovery | 31 | 12 | 2 |
+| Deep discovery | 5 | 22 | 2 |
+| Backfill | 5 | 24 | 2 |
+
+This reserves 19,140 worker attempts and 516 probe attempts. The existing 15,500 enrichment share is included in the 19,656 total. The guard checks both CATALOGUE_ROTATION_RAWG_RESERVED and CATALOGUE_RAWG_SHARED_ALLOCATION against those exact values, plus durable ownership of all seven schedule entries. Reconcile both providers' plans and the existing slot and source gates before any activation. The guard does not assign, enable or create schedules. A missing claim or inconsistent allocation stops before the RAWG probe. Non-RAWG jobs are unaffected.
+
+At 245 games, Upcoming needs seven 40-row requests, or fourteen attempts at two per page. One supplemental list and two two-request identities fit in the remaining six. Larger feeds must still pass the complete-feed checks. The full-refresh simulation yields 192 rotating successes per day when one gallery in five needs fallback and one row in twelve fails. With fallback on one in three, it yields only 180. Neither establishes sustained coverage. Check committed full readbacks, unique 45-day coverage and actual fallback rates before reporting the 186-per-day requirement met.
