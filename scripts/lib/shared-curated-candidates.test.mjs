@@ -21,7 +21,7 @@ test('public reads stay bounded and a failed batch cannot advance the checkpoint
       return fn((parts, columns, cursor, limit) => {
         if (!parts.raw) return parts;
         assert.equal(cursor, key(10 + offset));
-        assert.equal(limit, 96);
+        assert.equal(limit, 48);
         if (size < 0 && offset) throw new Error('timeout');
         const count = size < 0 ? limit : Math.min(size - offset, limit);
         return Array.from({ length: count }, () => candidate(10 + ++offset));
