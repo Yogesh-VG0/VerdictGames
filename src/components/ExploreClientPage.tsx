@@ -1,5 +1,6 @@
 "use client";
 
+import Link from 'next/link';
 import { preferredScrollBehavior } from '@/lib/utils/motion';
 import { useOptimistic, useState, useTransition } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
@@ -180,6 +181,17 @@ export default function ExplorePage({ initialData, initialKey = '' }: { initialD
         })}
       </div>
 
+      {activeTab === 'recent' && (
+        <nav aria-label="Launch calendar" className="flex flex-wrap items-center gap-2 text-sm">
+          <span className="text-secondary">Calendar launches</span>
+          {([['This week','week'],['Last 30 days','last30']] as const).map(([label,range])=>(
+            <Link key={range} prefetch={false} href={'/calendar?range='+range}
+              className="inline-flex min-h-10 items-center rounded-xl border border-border bg-surface px-3 font-medium text-foreground hover:text-accent">
+              {label}
+            </Link>
+          ))}
+        </nav>
+      )}
       <div className="discovery-layout">
       <DiscoverySidebar label="Explore filters" summary={[platform, activeTab === "genre" ? EXPLORE_GENRES[selectedGenre] : "", exploreSortOptions(activeTab).find(option => option.value === sort)?.label].filter(Boolean).join(" · ")}>
       {/* Genre selector (only for genre tab) */}

@@ -102,6 +102,9 @@ export async function loadSitemap(): Promise<MetadataRoute.Sitemap> {
   const staticPages: MetadataRoute.Sitemap = [
     { url: `${SITE_URL}`, changeFrequency: "daily", priority: 1.0 },
     { url: `${SITE_URL}/explore`, changeFrequency: "daily", priority: 0.9 },
+    ...['all-time','all-time&sort=rating','recent'].map(query => ({
+      url: SITE_URL+'/explore?type='+query, changeFrequency: 'daily' as const, priority: 0.7,
+    })),
     { url: `${SITE_URL}/search`, changeFrequency: "daily", priority: 0.8 },
     ...['trending', 'top-rated', 'newest', 'upcoming', 'recently-added'].map(sort => ({
       url: `${SITE_URL}/search?sort=${sort}`, changeFrequency: 'daily' as const, priority: 0.7,
