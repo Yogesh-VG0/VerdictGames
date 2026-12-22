@@ -44,7 +44,7 @@ export async function refreshSharedCuratedCandidates(read, write, slugs) {
     const collected = [];
     let cursor = checkpoint?.cursor ?? firstCursor;
     while (collected.length < pageSize) {
-      const limit = Math.min(96, pageSize - collected.length);
+      const limit = Math.min(48, pageSize - collected.length);
       const batch = await tx`SELECT ${tx(EDITORIAL_GAME_COLUMNS.split(','))}, current_players, is_adult
         FROM public.games WHERE id > ${cursor}::uuid ORDER BY id LIMIT ${limit}`;
       assert.ok(batch.length <= limit);

@@ -237,6 +237,7 @@ jobs:
             steps.maintenance_job.outcome == 'success' &&
             (needs.resolve.outputs.slot == '' || steps.maintenance_job.outputs.verified_upcoming_slot != needs.resolve.outputs.slot) &&
             'unverified' || steps.maintenance_job.outcome }}
+      companion_result: ${{ steps.companion.outcome }}
       claimed_slot: ${{ steps.slot.outputs.claimed }}
       player_writer: ${{ steps.player_owner.outputs.writer }}
     steps:
@@ -434,6 +435,7 @@ jobs:
           esac
 
       - name: Run due bounded companion maintenance
+        id: companion
         if: >-
           steps.maintenance_job.outcome == 'success' && steps.slot.outputs.claimed == 'true' &&
           github.event.inputs.mode == 'external_cron' && github.actor_id == vars.CATALOGUE_EXTERNAL_CRON_ACTOR_ID &&
@@ -493,6 +495,10 @@ jobs:
       actions: read
     needs: [resolve, run]
     if: >-
+      !cancelled() && needs.resolve.result == 'success' &&
+      (needs.run.result == 'success' ||
+       (needs.run.result == 'failure' && needs.run.outputs.companion_result == 'failure' &&
+        needs.resolve.outputs.job == 'refresh-upcoming-snapshot')) &&
       github.event_name == 'workflow_dispatch' && github.event.inputs.mode == 'external_cron' &&
       github.actor_id == vars.CATALOGUE_EXTERNAL_CRON_ACTOR_ID && github.run_attempt == '1' &&
       vars.CATALOGUE_SCOPED_PUBLICATION_HOLD == 'true' && vars.CATALOGUE_PUBLISHER_ENABLED == 'false' &&
