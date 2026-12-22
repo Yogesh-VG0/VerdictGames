@@ -31,3 +31,8 @@ it('does not infer a full launch from a passed milestone or a scheduled date', (
   expect(getCalendarStatus({ ...game, releaseStatus: 'early-access',
     calendarOriginalReleaseDate: '2024-01-01' }, '2026-07-01').label).toBe('Coming Soon');
 });
+
+it('keeps unmatched provider dates unconfirmed after midnight', () => {
+  expect(getCalendarStatus({releaseDate:'2026-12-02', calendarHasDetailPage:false, score:0}, '2026-12-22').label).toBe('Unconfirmed');
+  expect(getCalendarStatus({releaseDate:'2026-12-02', calendarHasDetailPage:true, releaseStatus:'released', score:0}, '2026-12-22').label).toBe('Released');
+});

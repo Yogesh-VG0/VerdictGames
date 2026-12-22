@@ -8,6 +8,7 @@ import { motion, AnimatePresence } from "framer-motion";
 import CatalogueCardDestination from "@/components/CatalogueCardDestination";
 import FadeInSection from "@/components/FadeInSection";
 import SectionHeader from "@/components/SectionHeader";
+import { artworkKind } from "@/lib/utils/artwork";
 import { OrientedCardImage } from "@/components/CatalogueCardArtwork";
 import PlatformIcon, {
   PlatformMarks,
@@ -15,7 +16,7 @@ import PlatformIcon, {
   getFilterPlatforms,
 } from "@/components/ui/PlatformIcon";
 import { getCalendarGames } from "@/lib/api";
-import { buildCalendarMonthOptions, getLocalCalendarDay } from "@/lib/utils/gx-calendar";
+import { buildCalendarMonthOptions, getCalendarDay } from "@/lib/utils/gx-calendar";
 import { calendarDestination, calendarFilters, getCalendarStatus, matchesCalendarEntry } from "@/lib/utils/calendar-filters";
 import type { CalendarGame, CalendarMonthResponse, Platform } from "@/lib/types";
 import { ArrowUpRight, CalendarDays, Gamepad2, CalendarX } from "lucide-react";
@@ -200,8 +201,8 @@ export default function CalendarClientPage({ initialMonth, initialMonthData, tod
     const update = () => {
       window.clearTimeout(timer);
       const now = new Date();
-      setToday(getLocalCalendarDay(now));
-      const midnight = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1);
+      setToday(getCalendarDay(now));
+      const midnight = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() + 1));
       timer = window.setTimeout(update, midnight.getTime() - now.getTime());
     };
     update();
@@ -438,7 +439,7 @@ export default function CalendarClientPage({ initialMonth, initialMonthData, tod
            {range!=='last30' && <label className="inline-flex min-h-10 cursor-pointer items-center gap-2">
             <input type="checkbox" checked={future} className="size-4 accent-accent"
               onChange={e => changeFilters(selectedPlatform, e.target.checked)} />
-            Today onward
+            Today onward (UTC)
           </label>}
           {(future || selectedPlatform !== 'All') && <button type="button" onClick={() => changeFilters('All', false)}
             className="min-h-10 text-accent underline underline-offset-4">Clear filters</button>}
@@ -518,6 +519,8 @@ export default function CalendarClientPage({ initialMonth, initialMonthData, tod
                                     {game.headerImage || game.coverImage ? (
                                       <OrientedCardImage layout="landscape"
                                         image={game.headerImage || game.coverImage}
+                                        alternate={game.headerImage && game.coverImage && game.coverImage !== game.headerImage &&
+                                          artworkKind(game.coverImage) === artworkKind(game.headerImage) ? game.coverImage : undefined}
                                         alt=""
                                         sizes="(max-width: 639px) 96px, (max-width: 1023px) 144px, 176px"
                                         fallbackClassName="bg-surface-2"

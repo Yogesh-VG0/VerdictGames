@@ -14,6 +14,27 @@ import { loadExplore, sortExploreItems } from './explore';
 import type { RawgListGameItem } from '@/lib/api';
 
 describe('Explore catalogue regressions', () => {
+  it('reconciles reviewed full launches before the recent UTC window, platform filter and pagination', async () => {
+    vi.spyOn(Date,'now').mockReturnValue(Date.parse('2026-12-22T23:59:59Z'));
+    const base = { release_status:'released', review_count:0, platforms:['PC'], tags:[], genres:[], description:'' };
+    const row = (slug:string, day:string, status='released') => ({...base, title:slug, slug, id:slug, release_date:day, release_status:status});
+    state.compact = {count:0,rows:[]};
+    state.rows = [
+      { ...base, id:'298478cc-4a3e-4892-9ff6-aeeae15dbfd7', slug:'path-of-exile-2', title:'Path of Exile 2',
+        steam_app_id:2694490, rawg_id:391403, release_date:'2024-12-06', release_status:'early_access', tags:['Early Access'] },
+      row('first','2026-11-23'), row('older','2026-11-22'), row('today','2026-12-22'), row('tomorrow','2026-12-23'),
+      row('preview','2026-12-05','early_access'), row('late','2026-12-05','unreleased'),
+      row('Game Demo','2026-12-06'), {...row('restricted','2026-12-04'),is_adult:true},
+      {...row('other','2026-12-10'),platforms:['Linux']},
+    ];
+    try {
+      const pages = await Promise.all([1,2].map(page => loadExplore('recent', page, 2, 2026, '', 'default', 'PC')));
+      expect(pages[0]).toMatchObject({count:3, hasNext:true});
+      expect(pages[1].hasNext).toBe(false);
+      expect(pages.flatMap(p=>p.items.map(i=>i.slug))).toEqual(['today','path-of-exile-2','first']);
+      expect(pages[0].items[1]).toMatchObject({released:'2026-12-11',earlyAccess:false});
+    } finally { vi.restoreAllMocks(); }
+  });
   it('ranks direct intent separately from additions before pagination and excludes missing counts', async () => {
     const counts = [0, undefined, 4, 17, 4, -2, 2.5, 31];
     state.upcoming.mockResolvedValue({count:counts.length, results:counts.map((toplay, index) => ({

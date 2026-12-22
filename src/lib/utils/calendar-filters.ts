@@ -31,7 +31,7 @@ export function matchesCalendarEntry(game: Pick<CalendarGame,'releaseDate'|'cale
   return !platforms.length || platforms.some(platform => available.includes(platform));
 }
 
-export function getCalendarStatus(game: Pick<CalendarGame, "releaseDate" | "calendarOriginalReleaseDate" | "calendarEntryTag" | "releaseStatus" | "score">, today: string): { label: string; className: string } {
+export function getCalendarStatus(game: Pick<CalendarGame, "releaseDate" | "calendarHasDetailPage" | "calendarOriginalReleaseDate" | "calendarEntryTag" | "releaseStatus" | "score">, today: string): { label: string; className: string } {
   if (!game.releaseDate) {
     return { label: "TBA", className: "text-tertiary bg-surface-2" };
   }
@@ -51,6 +51,11 @@ export function getCalendarStatus(game: Pick<CalendarGame, "releaseDate" | "cale
     return { label: "Coming Soon", className: "text-accent bg-accent/10" };
   }
 
+  // Calendar snapshots include provider targets that may have slipped. Do
+  // not convert an unmatched report into a confirmed release at midnight.
+  if (game.calendarHasDetailPage === false && game.releaseStatus !== 'released') {
+    return { label: "Unconfirmed", className: "text-tertiary bg-surface-2" };
+  }
   if ((!originalDay || originalDay === entryDay) &&
       ["upcoming", "announced", "tba"].includes(game.releaseStatus ?? "")) {
     return { label: "Unconfirmed", className: "text-tertiary bg-surface-2" };

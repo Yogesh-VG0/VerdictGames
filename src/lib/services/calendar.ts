@@ -23,7 +23,7 @@ export const CALENDAR_REVALIDATE_SECONDS = 300;
 export const CALENDAR_API_CACHE_CONTROL = `s-maxage=${CALENDAR_REVALIDATE_SECONDS}, stale-while-revalidate=3600`;
 export const CALENDAR_DEFAULT_LIMIT = 50;
 export const CALENDAR_MAX_LIMIT = 200;
-const CALENDAR_MONTH_CACHE_NAMESPACE = "calendar-month-v15";
+const CALENDAR_MONTH_CACHE_NAMESPACE = "calendar-month-v16";
 
 export function normalizeCalendarLimit(limit?: number): number {
   return Number.isFinite(limit) && Number(limit) > 0
@@ -103,11 +103,11 @@ async function fetchCalendarMonth(month: string, limit: number): Promise<Calenda
   const query = (moved.length ? base.or(`and(release_date.gte.${start},release_date.lte.${end}),id.in.(${moved.join(',')})`)
     : base.gte("release_date", start).lte("release_date", end))
     .order("release_date", { ascending: true })
-    .limit(limit * 2)
+    .limit(CALENDAR_MAX_LIMIT * 2)
     .abortSignal(AbortSignal.timeout(4000));
   const dbQuery = Promise.resolve(query).then((result) => result as { data: GameRow[] | null; error: unknown });
   const current = new Date();
-  const previous = new Date(current.getFullYear(), current.getMonth() - 1, 1);
+  const previous = new Date(Date.UTC(current.getUTCFullYear(), current.getUTCMonth() - 1, 1));
   const useProviderSnapshot = month >= getCalendarMonthKey(previous);
 
   const [dbResult, gxResult, upcoming] = await Promise.all([
@@ -151,7 +151,7 @@ async function fetchCalendarMonth(month: string, limit: number): Promise<Calenda
           const date = timing.precision === 'day' ? timing.value : game.released;
           if (match.releaseDate.slice(0, 10) !== date && match.releaseTiming?.precision === 'day') continue;
           match.releaseTiming = timing;
-          if (game.landscapeImage && (!match.headerImage || match.headerImage === match.coverImage)) {
+          if (game.landscapeImage && game.catalogueId && game.catalogueId === match.id && (!match.headerImage || match.headerImage === match.coverImage)) {
             match.headerImage = game.landscapeImage;
           }
           if (game.earlyAccessLaunch) match.calendarEntryTag = 'Early Access launch';
@@ -179,7 +179,7 @@ async function fetchCalendarMonth(month: string, limit: number): Promise<Calenda
     }
   }
   const unavailable = [
-    ...(error ? ['catalogue'] : []),
+    ...(error || (data?.length ?? 0) >= CALENDAR_MAX_LIMIT * 2 ? ['catalogue'] : []),
     ...(context.incomplete ? ['catalogue calendar matches'] : []),
     ...(gxCalendar.source === 'empty' && !gxCalendar.feedAvailable ? ['GX calendar'] : []),
     ...(useProviderSnapshot && (!usableUpcoming || upcoming?.degraded || upcoming?.hasNext) ? ['upcoming snapshot'] : []),
