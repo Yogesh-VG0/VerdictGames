@@ -304,6 +304,8 @@ function igdbStorefrontIdentity(game, now) {
   const slug = slugify(metadata.title);
   const stores = new Set((game?.websites ?? []).map(site => steamIdentity(site?.url)).filter(positiveId));
   const [appId] = stores;
+  if (game.external_games != null && (!Array.isArray(game.external_games) ||
+      game.external_games.some(row => row?.external_game_source?.name === 'Steam' && row.uid !== String(appId)))) return null;
   if (!positiveId(metadata.igdb_id) || !slugPattern.test(slug) || metadata.title.length > 160 ||
       !['upcoming', 'released'].includes(metadata.release_status) || !metadata.release_date || !metadata.platforms.includes('PC') ||
       !developerSlug(metadata.developer) || !metadata.publisher || !igdbDiscoveryHero.test(metadata.header_image) || !metadata.cover_image ||
