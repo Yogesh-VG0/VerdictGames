@@ -15,3 +15,11 @@ export function rotationPublisher(env) {
   if (env.VERDICT_VERCEL_HOME_CHUNK || env.CATALOGUE_VERCEL_ROTATION) return vercelRotation(env);
   return env.CATALOGUE_PUBLISHER_ENABLED === 'true';
 }
+
+// Only the three existing external owners are present on the Vercel cutover.
+// The two enrichment schedules belong to GitHub and still need a durable claim.
+export function nativeRotationPlan(plan) {
+  return plan?.end===Infinity && plan.schedules.length===3 &&
+    ['13 1-11,13-23 * * *','17 0,12 * * *','53 2,8,14,20 * * *']
+      .every(cron=>plan.schedules.includes(cron));
+}

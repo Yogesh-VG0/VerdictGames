@@ -12,6 +12,28 @@ const upcomingWindowSize = 95;
 const supplementalWindowSize = 24;
 const proposalLimit = 12;
 
+// Reuse the already validated feed. A title that launched between two
+// snapshots still gets a chance to pass identity review, even with no ratings.
+export function discoveryReleaseWindow(results, timestamp) {
+  const day = new Date(timestamp).toISOString().slice(0, 10);
+  const start = new Date(timestamp - 29 * 86400000).toISOString().slice(0, 10);
+  const upcoming = results.filter(row => row.tba || !row.released || row.released >= day);
+  const recent = results.filter(row => !row.tba && row.released >= start && row.released < day);
+  const rows = [];
+  for (let i = 0; i < Math.max(upcoming.length, recent.length); i++) {
+    if (upcoming[i]) rows.push(upcoming[i]);
+    if (recent[i]) rows.push(recent[i]);
+  }
+  return rows;
+}
+
+// In the independent provider schedule, odd turns prefer IGDB and every
+// fourth turn can serve Nintendo. The dedicated RAWG turn must traverse
+// every window even when all other providers succeed and consume their slots.
+export function discoveryReviewTurn(turn, independent) {
+  return independent && turn % 4 === 2 ? Math.floor(turn / 4) : turn;
+}
+
 export function discoveryCandidateWindow(upcoming, supplemental, slot, prioritySlug) {
   const eligible = rows => rows.filter(row => /^[a-z0-9-]{1,100}$/.test(row.slug) && isPublicRawgContentAllowed(row));
   const supplementalRows = eligible(supplemental.slice(0, supplementalWindowSize)).map(row => ({ ...row, supplemental: true }));
@@ -74,16 +96,15 @@ export async function refreshDiscoverySnapshot(sql, onSnapshot, onReceipt) {
 
 /** Prepare discovery evidence for the service-only scheduler receipt. Canonical
  * identity, alias ownership and visibility must be checked before publication. */
-export async function prepareCatalogueDiscovery(sql, snapshot, supplemental = [], { slot, prioritySlug } = {}) {
+export async function prepareCatalogueDiscovery(sql, snapshot, supplemental = [], { slot, prioritySlug, independent } = {}) {
   if (!isUpcomingSnapshot(snapshot) || !snapshot.complete || snapshot.count !== snapshot.results.length) {
     throw new Error('Discovery candidates require a complete source snapshot');
   }
   const scheduledAt = Date.parse(slot);
   const timestamp = Number.isFinite(scheduledAt) ? scheduledAt : Date.now();
   const turn = Math.floor(timestamp / (6 * 60 * 60_000));
-  const day = new Date(timestamp).toISOString().slice(0, 10);
-  const upcoming = snapshot.results.filter(row => row.tba || !row.released || row.released >= day);
-  const { rows, windowIndex, windowCount, qualificationTurn } = discoveryCandidateWindow(upcoming, supplemental, turn, prioritySlug);
+  const releases = discoveryReleaseWindow(snapshot.results, timestamp);
+  const { rows, windowIndex, windowCount, qualificationTurn } = discoveryCandidateWindow(releases, supplemental, discoveryReviewTurn(turn, independent), prioritySlug);
   return sql.begin('read only', async tx => {
     await tx`SET LOCAL lock_timeout='250ms'`;
     await tx`SET LOCAL statement_timeout='1500ms'`;

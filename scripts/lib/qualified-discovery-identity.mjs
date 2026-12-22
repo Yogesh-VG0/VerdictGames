@@ -19,9 +19,25 @@ const discoverySlotMs = 6 * 60 * 60_000;
 // store URL. A conflicting provider mapping still takes precedence as a veto.
 const reviewedSteam = new Map([["1018059:rayman-legends-retold", 4084710]]);
 
+function inEarlyAccess(steam) {
+  return Array.isArray(steam.genres) && steam.genres.some(genre =>
+    String(genre?.id) === '70' || genre?.description === 'Early Access');
+}
+
+async function searchSteam(title) {
+  const url = new URL("/api/storesearch/", steamOrigin);
+  url.search = new URLSearchParams({ term: title, cc: "us", l: "english" });
+  const response = await fetch(url, { redirect: "manual", signal: AbortSignal.timeout(4500) });
+  if (!response.ok) {
+    await response.body?.cancel();
+    throw new Error(`Steam title search unavailable (HTTP ${response.status})`);
+  }
+  return response.json();
+}
+
 async function readSteam(appId, exactStorefront = false) {
   const url = new URL("/api/appdetails", steamOrigin);
-  const filters = "basic,developers,release_date,content_descriptors" + (exactStorefront ? ",publishers,platforms" : "");
+  const filters = "basic,developers,release_date,content_descriptors,genres" + (exactStorefront ? ",publishers,platforms" : "");
   url.search = new URLSearchParams({ appids: String(appId), filters, cc: "us", l: "english" });
   const response = await fetch(url, { redirect: "manual", signal: AbortSignal.timeout(6500) });
   if (!response.ok) {
@@ -58,6 +74,7 @@ async function readRawgIdentity(readRawg, path) {
 export async function prepareHostedDiscoveryIdentity(sql, candidate, {
   readRawg = path => rawgFetchJson(path, { timeoutMs: 6500, attempts: 1 }),
   readStore = readSteam, hasCapacity = hasOptionalMaintenanceFetchCapacity,
+  searchStore = readStore === readSteam ? searchSteam : null,
   readPortrait = readStore === readSteam ? readQualifiedSteamPortrait : async () => null,
   onDeferred = () => {},
 } = {}) {
@@ -76,13 +93,37 @@ export async function prepareHostedDiscoveryIdentity(sql, candidate, {
   const reviewed = reviewedSteam.get(`${providerId}:${candidate.slug}`);
   if (steamIds.size > 1 || linkedSteam && reviewed && linkedSteam !== reviewed) return defer('conflicting-steam-link');
   const chartReferral = positiveId(candidate.expectedSteamId) ? candidate.expectedSteamId : undefined;
-  const steamId = linkedSteam ?? reviewed ?? chartReferral;
+  // Resolve a missing store link only for dated PC releases. Never search
+  // around an ambiguous listing, omitted result page or conflicting referral.
+  let steamId = linkedSteam ?? reviewed ?? chartReferral;
+  const searched = !steamId && searchStore && candidate.expectedSteamId === undefined &&
+    Array.isArray(stores?.results) && !stores.next && !stores.results.some(row => row?.store_id === 1) &&
+    !rawg.tba && !candidate.tba && candidate.releaseDate === rawg.released &&
+    /^\d{4}-\d{2}-\d{2}$/.test(rawg.released) && Date.parse(rawg.released) <= Date.now() &&
+    rawg.name.length <= 160 && labels(rawg.developers).length &&
+    labels(rawg.platforms, row => row?.platform).includes("PC");
+  if (searched) {
+    if (!hasCapacity(steamOrigin, 2)) return defer('provider-budget');
+    const result = await searchStore(rawg.name);
+    if (!Array.isArray(result?.items) || result.total !== result.items.length) return defer('incomplete-steam-search');
+    const matches = result.items.filter(item => typeof item?.name === 'string' && slugify(item.name) === candidate.slug);
+    if (matches.length !== 1 || !positiveId(matches[0].id)) return defer('unresolved-steam-search');
+    steamId = matches[0].id;
+  }
   if (!steamId) return defer('missing-steam-link');
   if (candidate.expectedSteamId !== undefined && candidate.expectedSteamId !== steamId) return defer('conflicting-steam-link');
-  const steam = await readStore(steamId);
+  const steam = await readStore(steamId, Boolean(searched));
   if (steam?.steam_appid !== steamId || steam.type !== "game" || slugify(steam.name ?? "") !== candidate.slug ||
       hasSteamAdultOnlyDescriptor(steam, steamId)) return defer('steam-identity');
-  // A Steam chart supplies an independently observed AppID. When RAWG omits a
+  if (inEarlyAccess(steam)) return defer('steam-early-access');
+  if (searched && (steam.release_date?.coming_soon !== false ||
+      !/^[A-Za-z]{3} \d{1,2}, \d{4}$/.test(steam.release_date.date) ||
+      !Number.isFinite(Date.parse(steam.release_date.date + ' UTC')) ||
+      !['windows', 'linux', 'mac'].some(platform => steam.platforms?.[platform] === true) ||
+      !Array.isArray(steam.genres) || !steam.genres.length)) {
+    return defer('unconfirmed-steam-launch');
+  }
+  // A Steam chart or search supplies an independent AppID. When RAWG omits a
   // store link, require the same title and developer on the exact Steam app.
   if (!linkedSteam && !reviewed) {
     const steamDevelopers = new Set(labels(steam.developers, name => ({ name })).map(slugify).filter(Boolean));
@@ -284,6 +325,7 @@ export async function prepareIgdbStorefrontIdentity(sql, game, {
   if (steam?.steam_appid !== appId || steam.type !== 'game' || steam.platforms?.windows !== true ||
       slugify(steam.name ?? '') !== slug || !Array.isArray(steam.content_descriptors?.ids) ||
       hasSteamAdultOnlyDescriptor(steam, appId)) return defer('steam-identity');
+  if (inEarlyAccess(steam)) return defer('steam-early-access');
   if (!labels(steam.developers, name => ({ name })).some(name => slugify(name) === slugify(metadata.developer)) ||
       !labels(steam.publishers, name => ({ name })).some(name => slugify(name) === slugify(metadata.publisher))) {
     return defer('company-evidence');

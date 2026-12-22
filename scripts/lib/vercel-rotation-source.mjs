@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { observeVercel } from '../observe-vercel.mjs';
 import { vercelRotation } from '../../ops/maintenance-cron/vercel-rotation.mjs';
-import { assertCatalogueMaintenanceTriggers } from './guarded-catalogue-write.mjs';
+
 
 // Pinned independently of deployment credentials. A withdrawal epoch change
 // requires reviewing the excluded cohort before another maintenance run.
@@ -17,11 +17,44 @@ export async function checkRotationSource(sql, rotation, env=process.env) {
 
   const triggers=await sql.begin('read only',async tx=>{
     await tx`SET LOCAL statement_timeout='1200ms'`;
-    return tx`SELECT tgname,tgenabled FROM pg_catalog.pg_trigger
+    return tx`SELECT tgname,tgenabled,current_user AS actor,session_user AS login,
+      catalogue_mutation.software_freeze_valid() AS frozen,
+      (SELECT encode(sha256(convert_to(replace(prosrc,chr(13)||chr(10),chr(10)),'UTF8')),'hex')
+        FROM pg_proc WHERE oid='catalogue_mutation.reject_scoped_publication_mutation()'::regprocedure) AS guard
+      FROM pg_catalog.pg_trigger
       WHERE tgrelid='public.games'::regclass AND NOT tgisinternal`;
   });
-  assertCatalogueMaintenanceTriggers(triggers,['refresh_explore_inputs','set_games_updated_at','zzz_refresh_explore_classification']);
+  assertRotationGuards(triggers);
   const observation=await observeVercel({chunk:env.VERDICT_VERCEL_HOME_CHUNK,policy:env.CATALOGUE_PAIR_POLICY_ENABLED});
   console.log('Verified enrichment origin '+JSON.stringify(observation));
   return ids;
+}
+
+const expected = {
+  A:['scoped_publication_games_membership','scoped_publication_games_update'],
+  O:['claim_game_provider_ids','refresh_explore_inputs','set_games_updated_at','steam_player_mirror_receipt','zzz_refresh_explore_classification'],
+  D:['catalogue_capture_change','catalogue_capture_game_update','dirty_projected_games_membership','dirty_projected_games_update','dirty_truncate_games'],
+};
+
+export function assertRotationGuards(rows) {
+  const required = new Set(Object.entries(expected).flatMap(([mode,names])=>names.map(name=>mode+':'+name)));
+  for(const row of rows) {
+    if(!required.delete(row.tgenabled+':'+row.tgname) || row.frozen!==true ||
+       row.actor!=='postgres' || row.login!=='postgres' ||
+       row.guard!=='184444b73dee62f6e88f6bde9aa85464d9cb1b21188d75a1fa94f81daca493e7')
+      throw Error('Unexpected Vercel rotation guard');
+  }
+  if(required.size) throw Error('Missing Vercel rotation guard');
+}
+
+// Only call from a transaction. Postgres resets all three settings at commit or rollback.
+export async function bindRotationLease(tx,id,lease,env=process.env) {
+  if (!env.VERDICT_VERCEL_HOME_CHUNK && !env.CATALOGUE_VERCEL_ROTATION) return;
+  const ids=(env.VERDICT_DISCOVERY_EXCLUSIONS ?? '').split(',').sort();
+  const exclusions=JSON.stringify(ids);
+  if (!vercelRotation(env) || !id || !Number.isFinite(Date.parse(lease)) || ids.includes(id) ||
+      createHash('sha256').update(exclusions).digest('hex')!==excludedDigest)
+    throw Error('Invalid Vercel refresh scope');
+  await tx`SELECT set_config('verdict.rotation_game',${id},true),
+    set_config('verdict.rotation_lease',${lease},true), set_config('verdict.exclusions',${exclusions},true)`;
 }

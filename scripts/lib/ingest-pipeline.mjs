@@ -27,6 +27,7 @@ import { hasConflictingIgdbIdentity } from '../../src/lib/utils/reviewed-game-me
 import { isLegacySharedSteamListing } from '../../src/lib/utils/steam-identity.mjs';
 import { isReviewedSoftware } from '../../src/lib/utils/public-safety.mjs';
 import { refreshIgdbCatalogue } from './igdb-fallback.mjs';
+import {bindRotationLease} from './vercel-rotation-source.mjs';
 import { runCatalogueWrite } from './guarded-catalogue-write.mjs';
 import { hltbPlaytimeFields, selectHltbPlaytime } from "../../src/lib/external/hltb-playtime.mjs";
 import { computeProviderVerdict, getVerdictLabel, validSteamReviewCounts } from '../../src/lib/utils/scoring.ts';
@@ -685,7 +686,10 @@ export async function ingestGameDirect(sql, query, options = {}) {
   if (steamAppId) mappings.push(['steam', String(steamAppId), 'https://store.steampowered.com/app/' + steamAppId]);
   if (artworkIgdb && ie?.igdbId) mappings.push(['igdb', String(ie.igdbId), ie.igdbUrl]);
   async function bindSources(tx, owner) {
-    await tx`INSERT INTO public.game_sources (game_id, source_name, source_game_id, source_url)
+    // Even ON CONFLICT DO NOTHING fires the statement-level membership fence.
+    // Read existing mappings without attempting to acquire ownership on Vercel.
+    if (!process.env.VERDICT_VERCEL_HOME_CHUNK && !process.env.CATALOGUE_VERCEL_ROTATION)
+      await tx`INSERT INTO public.game_sources (game_id, source_name, source_game_id, source_url)
       VALUES ${tx(mappings.map(row => [owner, ...row]))}
       ON CONFLICT (source_name, source_game_id) DO NOTHING`;
     const [owned] = await tx`SELECT COUNT(*)::int AS total FROM public.game_sources
@@ -772,6 +776,7 @@ export async function ingestGameDirect(sql, query, options = {}) {
     const updateHeader = header && header !== existing.header_image;
     if (updateHeader || Object.keys(upd).length > 0) {
       const affected = await runCatalogueWrite(sql, "provider-ingest", async (tx, register) => {
+        await bindRotationLease(tx,existing.id,options.lease);
         register([existing.id], [cur?.write_revision, upd, updateHeader, existing.header_image, mappings]);
         // Bind through text so postgres.js preserves fractional microseconds.
         const revision = tx` AND rawg_id IS NOT DISTINCT FROM ${existing.rawg_id}
@@ -831,7 +836,7 @@ export async function reEnrichBatch(sql, { limit = 10, excluded = [] } = {}) {
   const snapshot = await sql`
     WITH candidates AS MATERIALIZED (
       SELECT g.id, g.title, g.igdb_id, g.last_enriched_at, (g.rawg_id IS NULL OR g.rawg_id<=0) AS unmapped, g.players_updated_at, g.current_players,
-        g.steam_app_id, g.is_refreshing, g.refresh_started_at, s.next_attempt_at, s.failures,
+        g.steam_app_id, g.is_adult, g.is_refreshing, g.refresh_started_at, s.next_attempt_at, s.failures,
         greatest(CASE WHEN g.last_enriched_at<=now() THEN g.last_enriched_at END,
           CASE WHEN (to_jsonb(s)->>'compact_at')::timestamptz<=now()
             THEN (to_jsonb(s)->>'compact_at')::timestamptz END) AS core_at,
@@ -862,6 +867,7 @@ export async function reEnrichBatch(sql, { limit = 10, excluded = [] } = {}) {
     )
     SELECT picked.*, summary.catalogue FROM summary LEFT JOIN (
       SELECT g.id, g.title, g.igdb_id, g.last_enriched_at, g.unmapped FROM candidates g WHERE urgent AND g.id <> ALL(${excluded}::uuid[])
+      AND (NOT ${!!excluded.length} OR (g.is_adult IS FALSE AND NOT g.unmapped AND g.igdb_id>0))
       AND CASE WHEN g.failures > 0 THEN g.next_attempt_at
         ELSE LEAST(g.next_attempt_at, COALESCE(g.core_at + interval '1 day', '-infinity')) END <= now()
       AND (g.is_refreshing IS DISTINCT FROM true OR g.refresh_started_at < ${lockCutoff} OR g.refresh_started_at IS NULL)
@@ -882,6 +888,7 @@ export async function reEnrichBatch(sql, { limit = 10, excluded = [] } = {}) {
       LEFT JOIN public.game_sources m ON m.game_id=g.id AND m.source_name='igdb' AND m.source_game_id=g.igdb_id::text
       LEFT JOIN public.maintenance_item_due_state s ON s.game_id=g.id AND s.job='re-enrich'
       WHERE g.id <> ALL(${priority.map(game => game.id).concat(excluded)}::uuid[])
+        AND (NOT ${!!excluded.length} OR (g.is_adult IS FALSE AND g.rawg_id>0 AND g.igdb_id>0))
         AND (NOT ${!!admittedRotation} OR g.last_enriched_at IS NULL OR g.last_enriched_at>now()
           OR g.last_enriched_at<=now()-interval '42 days')
         AND (g.is_refreshing IS DISTINCT FROM true OR g.refresh_started_at < ${lockCutoff} OR g.refresh_started_at IS NULL)
@@ -926,9 +933,15 @@ export async function reEnrichBatch(sql, { limit = 10, excluded = [] } = {}) {
     else coverage.oldestHours = Math.max(coverage.oldestHours ?? 0, Math.floor((Date.now() - observed) / 3600000));
     const now = new Date().toISOString();
     // Acquire lock
-    try { const [lk] = await sql`UPDATE games SET is_refreshing = true, refresh_started_at = ${now}
+    try {
+      const acquire = tx => tx`UPDATE games SET is_refreshing = true, refresh_started_at = ${now}
       WHERE id = ${game.id}
         AND (is_refreshing = false OR is_refreshing IS NULL OR refresh_started_at < ${lockCutoff} OR refresh_started_at IS NULL) RETURNING id`;
+      const [lk] = process.env.VERDICT_VERCEL_HOME_CHUNK || process.env.CATALOGUE_VERCEL_ROTATION
+        ? await sql.begin(async tx => {
+          await bindRotationLease(tx,game.id,now);
+          return acquire(tx);
+        }) : await acquire(sql);
       if (!lk) { coverage.locked++; log.push(`SKIP ${game.title} — locked`); continue; }
     } catch (error) {
       if (isInfrastructureDbError(error)) throw error;

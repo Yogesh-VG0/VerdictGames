@@ -40,7 +40,7 @@ concurrency:
 
 jobs:
   prepare:
-    if: github.repository == 'Yogesh-VG0/VerdictGames' && github.ref == 'refs/heads/main' && github.run_attempt == '1' && (github.event_name == 'schedule' || github.actor_id == '175027490' || (inputs.feed_slot != '' && github.actor_id == vars.CATALOGUE_EXTERNAL_CRON_ACTOR_ID))
+    if: github.repository == 'Yogesh-VG0/VerdictGames' && github.ref == 'refs/heads/main' && github.run_attempt == '1' && (github.event_name != 'schedule' || vars.VERDICT_VERCEL_HOME_CHUNK == '' || vars.CATALOGUE_PAIR_POLICY_ENABLED != '') && (github.event_name == 'schedule' || github.actor_id == '175027490' || (inputs.feed_slot != '' && github.actor_id == vars.CATALOGUE_EXTERNAL_CRON_ACTOR_ID))
     runs-on: ubuntu-latest
     timeout-minutes: 85
     environment: catalogue-publication

@@ -1,0 +1,35 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {createHash} from 'node:crypto';
+import {readFileSync} from 'node:fs';
+import {assertRotationGuards,bindRotationLease} from './vercel-rotation-source.mjs';
+
+function definitions(action) {
+  const sql=readFileSync(new URL('../../ops/catalogue/publication/'+action+'-vercel-rotation.sql',import.meta.url),'utf8').replaceAll('\r\n','\n');
+  const digest=part=>createHash('sha256').update(sql.split('$'+part+'$')[1]).digest('hex');
+  assert.ok(sql.includes(digest('guard')));
+  return {guard:digest('guard'),verifier:digest('check'),sql};
+}
+
+test('rotation requires the exact withdrawal verifier, trigger set, login and enabled states',()=>{
+  const install=definitions('install'),restore=definitions('restore');
+  assert.ok(restore.sql.includes(install.verifier));
+  assert.ok(install.sql.includes(restore.verifier));
+  const rows=['scoped_publication_games_membership','scoped_publication_games_update',
+    'claim_game_provider_ids','refresh_explore_inputs','set_games_updated_at','steam_player_mirror_receipt','zzz_refresh_explore_classification',
+    'catalogue_capture_change','catalogue_capture_game_update','dirty_projected_games_membership','dirty_projected_games_update','dirty_truncate_games']
+    .map((tgname,i)=>({tgname,tgenabled:i<2?'A':i<7?'O':'D',actor:'postgres',login:'postgres',frozen:true,guard:install.guard}));
+  assertRotationGuards(rows);
+  for(const patch of [{tgname:'other'},{guard:restore.guard},{actor:'authenticated'},{login:'authenticator'},{frozen:false},{tgenabled:'O'}])
+    assert.throws(()=>assertRotationGuards([{...rows[0],...patch},...rows.slice(1)]));
+  assert.throws(()=>assertRotationGuards(rows.slice(1)));
+  assert.throws(()=>assertRotationGuards([...rows,rows[0]]));
+});
+
+test('no transaction settings on missing deployment approval or bad exclusion digest',async()=>{
+  let calls=0;
+  const tx=()=>{calls++};
+  await bindRotationLease(tx,'a',null,{});
+  await assert.rejects(bindRotationLease(tx,'a',new Date().toISOString(),{VERDICT_VERCEL_HOME_CHUNK:'wrong.js'}));
+  assert.equal(calls,0);
+});

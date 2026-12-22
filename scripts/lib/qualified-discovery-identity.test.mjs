@@ -5,7 +5,7 @@ import { pickIgdbStorefrontCandidate, pickNewIdentityCandidate, prepareHostedDis
 import { getProvider, providerBudgets } from "./maintenance-provider-budget.mjs";
 import { RawgRequestError } from "./rawg-client.mjs";
 import { isPublicContentAllowed, isPublicRawgContentAllowed } from "../../src/lib/utils/public-safety.mjs";
-import { discoveryCandidateWindow, prepareCatalogueDiscovery } from "./discovery-snapshot.mjs";
+import { discoveryCandidateWindow, discoveryReleaseWindow, discoveryReviewTurn, prepareCatalogueDiscovery } from "./discovery-snapshot.mjs";
 
 const candidate = { slug: "fixture-new-game", title: "Fixture New Game", providerId: 1, releaseDate: "2026-12-03" };
 const record = { slug: candidate.slug, title: candidate.title, rawg_id: 1, steam_app_id: 2,
@@ -346,4 +346,46 @@ test("the reviewed Rayman edition fills an absent Steam link and rejects conflic
     } : rawg, readStore: () => assert.fail("Conflicting editions must be deferred"),
   });
   assert.equal(conflict, null);
+});
+test("missing Steam links require unique search, matching studio and full PC launch evidence", async () => {
+  const released = { ...candidate, releaseDate: "2024-12-03" };
+  const game = { ...steam, developers: ["Fixture Studio"], platforms: { windows: true },
+    release_date: { coming_soon: false, date: "Dec 3, 2024" }, content_descriptors: { ids: [] },
+    genres: [{ id: "25", description: "Adventure" }] };
+  const hit = { id: 2, name: released.title };
+  const options = {
+    hasCapacity: () => true,
+    readRawg: async path => path.endsWith("/stores") ? { results: [] } : {
+      ...rawg, platforms: [{ platform: { name: "PC" } }], name: released.title, released: released.releaseDate,
+      developers: [{ name: "Fixture Studio" }], background_image: "https://media.rawg.io/media/games/fixture.jpg",
+    },
+    searchStore: async () => ({ total: 1, items: [hit] }),
+    readStore: async (id, extended) => { assert.equal(id, 2); assert.equal(extended, true); return game; },
+  };
+  const qualify = overrides => prepareHostedDiscoveryIdentity(readOnly(false), released, { ...options, ...overrides });
+  assert.equal((await qualify({})).state, "qualified-private-proposal");
+  for (const patch of [
+    { type: "dlc" }, { steam_appid: 4 }, { developers: ["Other"] }, { genres: [{ id: "70" }] },
+    { platforms: {} }, { release_date: { date: "Dec 2, 2024", coming_soon: false } },
+    { release_date: { date: "Dec 3, 2024", coming_soon: true } }, { genres: undefined },
+  ]) assert.equal(await qualify({ readStore: async () => ({ ...game, ...patch }) }), null);
+  for (const items of [[hit], [hit, { ...hit, id: 3 }]]) {
+    assert.equal(await qualify({ searchStore: async () => ({ total: 2, items }), readStore: assert.fail }), null);
+  }
+  assert.equal(await qualify({ hasCapacity: (origin, n) => !origin.includes("steam") || n < 2, searchStore: assert.fail }), null);
+});
+test("review includes unrated recent releases through UTC rollover without dropping future or TBA rows", () => {
+  const releases = ["2026-12-03", "2026-12-04", "2026-12-31", "2027-01-02", "2027-02-03", null]
+    .map((released, id) => ({ released, id, ratings_count: 0, tba: !released }));
+  assert.deepEqual(discoveryReleaseWindow(releases, Date.parse("2027-01-02T23:59:59Z")).map(x => x.id), [3, 1, 4, 2, 5]);
+});
+test("successful independent IGDB and console slots cannot starve alternate RAWG windows", () => {
+  const games = Array.from({ length: 160 }, (_, index) => upcomingGame(index + 1));
+  const windows = Array.from({ length: 4 }, (_, day) => {
+    const turn = 4 * day + 2;
+    assert.equal(discoveryReviewTurn(turn, false), turn);
+    const { windowIndex, qualificationTurn } = discoveryCandidateWindow(games, [], discoveryReviewTurn(turn, true));
+    return [windowIndex, qualificationTurn];
+  });
+  assert.deepEqual(windows, [[0, 0], [1, 0], [0, 1], [1, 1]]);
 });
