@@ -515,3 +515,26 @@ test('direct canaries bind immutable aliases to signed bytes and keep HTML gener
   assert.equal(await check(),false);
   assert.equal(gets,observed);
 });
+
+test('only an exact predecessor may trigger one extra ingress read and only the successor passes',async()=>{
+  for(const [first,last,calls,ok] of [['a','d',2,true],['a','a',2,false],['f','d',1,false],['','d',1,false]]){
+    const {config,send,state}=fixture();
+    config.cloudflareRouting.signedOrigin=state.signed='d'.repeat(64);
+    config.cloudflareRouting.runtimePin=state.runtime='e'.repeat(64);
+    const release={generation:state.signed,routingVersion:cloudflareRouteIdentity(config)};
+    const build='b'.repeat(64);
+    const candidate={active:{generation:'a'.repeat(64)},successor:release,from:100,until:60000,predecessorPages:90000};
+    let reads=0,waits=0;
+    const verification=verifyPairIngress(config,token,release,build,candidate,150,async(url,init)=>{
+      if(!url.startsWith('https://www.verdict.games/'))return send(url,init);
+      assert.equal(init.method,'HEAD');
+      const base={'content-type':'text/html','cache-control':'private, no-store'};
+      if(url.endsWith('/about'))return new Response(null,{headers:{...base,'x-verdict-build':build}});
+      return new Response(null,{headers:{...base,'x-verdict-generation':(reads++?last:first).repeat(64)}});
+    },async ms=>{assert.equal(ms,5000);waits++});
+    if(ok)assert.equal((await verification).handoff,true);
+    else await assert.rejects(verification);
+    assert.equal(reads,calls);
+    assert.equal(waits,calls-1);
+  }
+});
