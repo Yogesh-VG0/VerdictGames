@@ -58,3 +58,17 @@ export async function bindRotationLease(tx,id,lease,env=process.env) {
   await tx`SELECT set_config('verdict.rotation_game',${id},true),
     set_config('verdict.rotation_lease',${lease},true), set_config('verdict.exclusions',${exclusions},true)`;
 }
+
+// The Vercel writer cannot insert mappings. Reject missing claims before
+// spending provider quota or taking a lease. The commit still rechecks them.
+export function ownedRotationCandidate(sql, enabled) {
+  if (!enabled) return sql``;
+  return sql`AND EXISTS (SELECT 1 FROM public.game_sources rawg
+      WHERE rawg.game_id=g.id AND rawg.source_name='rawg' AND rawg.source_game_id=g.rawg_id::text)
+    AND EXISTS (SELECT 1 FROM public.game_sources igdb
+      WHERE igdb.game_id=g.id AND igdb.source_name='igdb' AND igdb.source_game_id=g.igdb_id::text)
+    AND (g.steam_app_id IS NULL OR (g.steam_app_id>0 AND EXISTS (
+      SELECT 1 FROM public.game_sources steam WHERE steam.game_id=g.id
+        AND steam.source_name='steam' AND steam.source_game_id=g.steam_app_id::text)))
+    AND NOT EXISTS (SELECT 1 FROM catalogue_mutation.scoped_withdrawal w WHERE w.game_id=g.id)`;
+}
