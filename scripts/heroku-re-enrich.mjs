@@ -105,7 +105,7 @@ try {
     error_message: outcome === 'error' ? message : null,
     rows_skipped: data.coverage.locked,
     rows_updated: data.refreshed,
-    metadata: { github_run_id:process.env.GITHUB_RUN_ID||null, rotation, budgetDeferred:data.budgetDeferred, elapsed, failed: data.failed, limit: LIMIT, selectedMetadataCoverage: data.coverage, catalogueBeforeRefresh: data.catalogue },
+    metadata: { ...(admittedRotation?.fullOnly ? { fullOnly:true, providerBudget:readMaintenanceBudget() } : {}), github_run_id:process.env.GITHUB_RUN_ID||null, rotation, budgetDeferred:data.budgetDeferred, elapsed, failed: data.failed, limit: LIMIT, selectedMetadataCoverage: data.coverage, catalogueBeforeRefresh: data.catalogue },
   });
   // Finalize once before signalling a failed step. Never overwrite partial counts.
   if (outcome === 'error') process.exitCode = 1;

@@ -162,3 +162,28 @@ test('a partial, mismatched or unsuitable gallery requires exactly one fallback 
   }
   await assert.rejects(rotationGallery(null,772,async()=>{throw Error('RAWG unavailable');}),/RAWG unavailable/);
 });
+
+test('full-only slots require a separate monthly reservation and retain the provider guard', async () => {
+  const {refreshAdmission} = await import('./enrichment-capacity.mjs');
+  const config={...env,CATALOGUE_ROTATION_CAPACITY:'full-v2',CATALOGUE_ROTATION_RAWG_RESERVED:'15500'};
+  const now=Date.parse(config.AUTOMATIC_SLOT);
+  for(const key of Object.keys(config)) assert.equal(rotationBudget({...config,[key]:''},now),null,key);
+  assert.equal(rotationBudget({...config,CATALOGUE_SCOPED_PUBLICATION_HOLD:'true'},now),null);
+  const plan=rotationBudget(config,now);
+  assert.equal(plan.rawg*31*2,15500);
+  const rows=Array.from({length:plan.games},(_,id)=>({id,unmapped:id===5}));
+  const cohort=supplementalCohort(rows.slice(0,4),rows.slice(4),plan);
+  assert.equal(cohort.size,plan.games);
+  // Exercise the real pre-lease guard with two calls per verified gallery,
+  // one fallback every five games and one identity lookup. No hosted claims.
+  let attempts=0, rotating=0;
+  for(const row of rows){
+    const decision=refreshAdmission({rotationEvidence:new Map(),attempts:3,compact:!cohort.has(row.id)},
+      (url,count)=>!url.includes('rawg')||attempts+count<=plan.rawg);
+    if(decision!=='run') continue;
+    attempts+=2+Number(row.id%5===0)+Number(row.unmapped);
+    if(row.id>=4 && row.id%12!==0) rotating++;
+  }
+  assert.ok(attempts<=plan.rawg);
+  assert.ok(rotating*2>=Math.ceil(8360/45));
+});
