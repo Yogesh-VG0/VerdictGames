@@ -167,6 +167,10 @@ export async function loadExplore(type: RawgListType, page = 1, pageSize = 20, y
       const response = await measure('snapshot', options?.publishedOnly ? readPublishedOnly : options?.calendar ? readCalendarUpcomingSnapshot : readUpcoming);
       const seen = new Set<number>();
       const matching = response.results.filter(item => {
+        // RAWG's exclude_additions feed can still contain a known expansion.
+        // Steam identifies this exact edition as DLC for Cronos: The New Dawn.
+        // https://store.steampowered.com/app/4768180/
+        if (item.id === 1018110 && item.slug === 'cronos-lazarus') return false;
         const reviewed = getReviewedReleaseTiming(item.id, item.released);
         if (options?.calendar && options.releaseMonth &&
             releaseTimingMonth(reviewed ?? resolveReleaseTiming(item.released, { tba: item.tba })) !== options.releaseMonth) return false;
@@ -248,7 +252,7 @@ export async function loadExplore(type: RawgListType, page = 1, pageSize = 20, y
         const local=byId.get(item.id);
         const releaseTiming = releaseTimings.get(item.id)!;
         const storefront = getReviewedStoreLaunch(item.id, item.released, local?.steam_app_id);
-        const earlyAccessLaunch = storefront?.earlyAccess === true && storefront.date > today;
+        const earlyAccessLaunch = storefront?.earlyAccess === true && (Boolean(options?.calendar) || storefront.date > today);
         const reviewed = reviewedUpcomingArtwork(item.id, item.name);
         const artwork = selectCatalogueArtwork(local, item.background_image);
         if (reviewed?.landscape && (!local?.header_image || !local.is_featured_manual &&
@@ -270,7 +274,7 @@ export async function loadExplore(type: RawgListType, page = 1, pageSize = 20, y
           rating:item.rating,ratingsCount:item.ratings_count,metacritic:item.metacritic,metricSource:'rawg',
           earlyAccessLaunch,
           earlyAccess:!earlyAccessLaunch && (hasEarlyAccessSignal(local ?? { tags: (item.tags || []).map(tag => tag.name) }) ||
-            Boolean(item.released && item.released < today && releaseTiming.precision === 'day' &&
+            Boolean(!storefront && item.released && item.released < today && releaseTiming.precision === 'day' &&
               getReviewedReleaseTiming(item.id, item.released)?.precision === 'day')),
           releaseTiming,releaseWindow:releaseTiming.precision === 'day' || releaseTiming.precision === 'tba' ? undefined : formatReleaseTiming(releaseTiming),
           added:count(item.added),

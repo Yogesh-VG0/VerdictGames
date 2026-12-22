@@ -23,6 +23,10 @@ const entries = new Map<number, { title: string; source: string; developer?: str
     source: 'https://store.steampowered.com/app/4025380/They_Come_in_Fives/',
     portrait: 'https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/4025380/35770f7527b14b17f1cd3b1ebc777e02ea76b31f/library_capsule_2x.jpg?t=1777815802',
   }],
+  [1021323, {
+    title: 'Drillbot Delver', developer: 'Tonik Games',
+    source: 'https://store.steampowered.com/app/5116070/',
+  }],
   [1021074, {
     title: 'Always With You: Meow & Mystery', developer: 'Snowyowl Studio', publisher: 'Antelus Games',
     source: 'https://store.steampowered.com/app/3437190/Always_With_You_Meow__Mystery/',

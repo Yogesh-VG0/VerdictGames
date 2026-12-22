@@ -161,12 +161,25 @@ async function fetchCalendarMonth(month: string, limit: number): Promise<Calenda
       }
       if (releaseTimingMonth(timing) !== month) continue;
       const nintendo = matchReviewedNintendoPreview({ id: game.rawgId, slug: game.slug, name: game.name, released: game.released });
-      const official = nintendo?.url ?? reviewedUpcomingArtwork(game.rawgId, game.name)?.source ?? null;
+      const reviewed = reviewedUpcomingArtwork(game.rawgId, game.name);
+      const official = nintendo?.url ?? reviewed?.source ?? null;
+      // An exact storefront milestone is useful even after the release date.
+      // This does not create a game, a score, or an internal detail link.
+      const launch = getReviewedStoreLaunch(game.rawgId, game.released);
+      const verifiedLaunch = !game.catalogueId && launch && timing.precision === 'day' &&
+        timing.value === launch.date && launch.date <= today &&
+        reviewed?.source.startsWith(`https://store.steampowered.com/app/${launch.steam}/`);
       const entry = gxCalendarToGame({ title: game.name, slug: game.slug, cover: game.image,
         releaseDate: timing.precision === 'day' ? timing.value : game.released ?? '', originalReleaseDate: null, hotGame: false,
         url: official, ctaLabel: official ? 'Official page' : null, tagLabel: game.earlyAccessLaunch ? 'Early Access launch' : game.earlyAccess ? 'Full release pending' : null, tagColor: null,
         genres: game.genres, platforms: game.platforms });
       items.push({ ...entry, headerImage: game.landscapeImage ?? entry.headerImage, rawgId: game.rawgId, scoreSource: 'rawg', calendarHasDetailPage: Boolean(game.catalogueId),
+        ...(verifiedLaunch && {
+          developer: reviewed?.developer ?? entry.developer,
+          publisher: reviewed?.publisher ?? entry.publisher,
+          releaseStatus: launch.earlyAccess ? 'early-access' : 'released',
+          calendarEntryTag: launch.earlyAccess ? 'Early Access launch' : 'Full release',
+        }),
         releaseTiming: timing });
     }
   }

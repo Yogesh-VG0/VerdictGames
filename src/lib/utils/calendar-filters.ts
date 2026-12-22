@@ -40,7 +40,8 @@ export function getCalendarStatus(game: Pick<CalendarGame, "releaseDate" | "cale
   // The event badge already explains the milestone. A scheduled date passing
   // is not evidence that an Early Access title has graduated.
   const event = game.calendarEntryTag?.trim().toLowerCase();
-  if (event === "full release pending" || event === "early access launch") {
+  if (event === "full release pending" || event === "early access launch" ||
+      (event === "full release" && game.releaseStatus === "released")) {
     return { label: "", className: "" };
   }
   const originalDay = game.calendarOriginalReleaseDate?.slice(0, 10);

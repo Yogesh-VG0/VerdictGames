@@ -10,6 +10,7 @@ const announcedFullReleases = new Map([
 ]);
 const steamFullReleases = new Map([[2694490, 391403], [1154030, 469645]]);
 const storefrontLaunches = new Map([
+  [1021323, { steam: 5116070, date: '2026-12-09' }], // https://store.steampowered.com/app/5116070/
   [1021074, { steam: 3437190, date: '2026-12-08' }], // https://store.steampowered.com/app/3437190/
   [1020759, { steam: 1635500, date: '2026-12-08' }], // https://store.steampowered.com/app/1635500/
   [1020689, { steam: 2481240, date: '2026-12-09', earlyAccess: true }], // https://store.steampowered.com/app/2481240/
