@@ -23,3 +23,12 @@ it('rejects mismatched identities before access and tolerates a provider outage'
   expect(read).not.toHaveBeenCalled();
   expect(await purchaserSummary(row,read)).toBeUndefined();
 });
+it('accepts a reviewed PC edition even when its purchaser count decreased',async()=>{
+  const fallGuys={id:'01eec4e0-f16c-4e0c-bc84-0d98702d1a0a',slug:'fall-guys-ultimate-knockout',steam_app_id:1097150};
+  const summary=await collectPurchaserSummary(1097150,respond());
+  const get=vi.fn(async()=>summary);
+  expect(await purchaserSummary(fallGuys,get)).toMatchObject({appId:1097150,total:7});
+  for(const change of [{id:row.id},{slug:row.slug},{steam_app_id:933110}])
+    expect(await purchaserSummary({...fallGuys,...change},get)).toBeUndefined();
+  expect(get).toHaveBeenCalledTimes(1);
+});
