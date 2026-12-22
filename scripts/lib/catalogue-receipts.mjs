@@ -1,5 +1,5 @@
 import {createHash} from 'node:crypto';
-import {matchesSlot, parseUtcMinute, slots} from '../../ops/maintenance-cron/slots.mjs';
+import {matchesSlot, parseUtcMinute, slots, maxSlotAgeMs} from '../../ops/maintenance-cron/slots.mjs';
 
 export function maintenanceSource(env, job) {
   const {AUTOMATIC_SLOT:slot,GITHUB_RUN_ID:run}=env;
@@ -39,4 +39,36 @@ export function discoveryOutcome(selected,created,existing,failed,failedLists) {
   if (failed && failed===selected) return 'error';
   if (failed || failedLists) return 'deferred';
   return 'success';
+}
+
+// Audit only completed native slots. Distinct current games come from games,
+// not the sum of run counts (one game can be refreshed in multiple slots).
+export function inspectFullSlots(rows) {
+  const slotsSeen = new Set(), runs = new Set(), digests = new Set();
+  let verified = 0, rotating = 0, invalid = 0;
+  for (const {metadata:m, started_at:start, rows_updated:updates} of rows) {
+    const proof = m?.fullReadback, counters = m?.selectedMetadataCoverage;
+    const slot = m?.nominal_slot, time = parseUtcMinute(slot);
+    const run = m?.github_run_id;
+    if (!Number.isFinite(time) || !Object.entries(slots).some(([cron,[name]]) =>
+          name === 're-enrich' && matchesSlot(cron,time)) ||
+        !(start instanceof Date && start >= time && start <= time + maxSlotAgeMs) ||
+        typeof run !== 'string' || !/^[1-9]\d{0,19}$/.test(run) ||
+        m?.fullOnly !== true || !Number.isSafeInteger(proof?.verified) ||
+        proof.verified < 1 || proof.verified > 124 || proof.verified !== updates ||
+        counters?.compactSuccess !== 0 || counters.fullSuccess !== proof.verified ||
+        !Number.isSafeInteger(proof.rotating) || proof.rotating < 0 || proof.rotating > updates ||
+        counters.fullRotationSuccess !== proof.rotating ||
+        typeof proof.digest !== 'string' || !/^[a-f0-9]{64}$/.test(proof.digest) ||
+        slotsSeen.has(slot) || runs.has(run) || digests.has(proof.digest)) {
+      invalid++;
+      continue;
+    }
+    slotsSeen.add(slot);
+    runs.add(run);
+    digests.add(proof.digest);
+    verified += proof.verified;
+    rotating += proof.rotating;
+  }
+  return {slots: slotsSeen.size, verified, rotating, invalid};
 }
