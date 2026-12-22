@@ -130,27 +130,50 @@ export async function refreshCommunitySnapshots(sql, dueOnly = false) {
   const last = new Map(saved.map(row => [row.feed_key, Date.parse(row.fetched_at)]));
   const now = Date.now();
   const results=[];
+  // A 20-call shared slot can have only seven requests left after Upcoming.
+  // Prefer the oldest overdue cohort so a busy slot cannot starve prior years.
+  const due = ([type,y]) => {
+    const at=last.get(rankingKey(type,y));
+    return Number.isFinite(at) && at<=now ? at+(y===0 || y===year ? 4 : 24)*3600000 : 0;
+  };
+  if (dueOnly) definitions.sort((a,b)=>due(a)-due(b));
   for(const [type,releaseYear] of definitions) {
     const key = rankingKey(type, releaseYear);
-    if (dueOnly) {
-      const age = now - last.get(key);
-      if (age >= 0 && age < (releaseYear === 0 || releaseYear === year ? 4 : 24) * 3_600_000) continue;
-      if (!hasOptionalMaintenanceFetchCapacity(rankingEndpoint, rankingWorstCaseAttempts)) break;
+    if (dueOnly && due([type,releaseYear])>now) continue;
+    const attempts=!dueOnly || hasOptionalMaintenanceFetchCapacity(rankingEndpoint, rankingWorstCaseAttempts) ? 2 : 1;
+    const cohort={type,year:releaseYear};
+    if (attempts===1 && !hasOptionalMaintenanceFetchCapacity(rankingEndpoint,7)) {
+      results.push({...cohort,ok:false,reason:'provider-budget'});
+      continue;
     }
+    let payload;
     try {
-      const payload=await collectRawgPages(page=>rawgFetchJson(`/games/lists/${type==='all-time'?'popular':'greatest'}`,{
-        timeoutMs:8000,attempts:2,params:{discover:true,page,page_size:40,...(releaseYear?{year:releaseYear,ordering:'-added'}:{})},
+      payload=await collectRawgPages(page=>rawgFetchJson(`/games/lists/${type==='all-time'?'popular':'greatest'}`,{
+        timeoutMs:8000,attempts,params:{discover:true,page,page_size:40,...(releaseYear?{year:releaseYear,ordering:'-added'}:{})},
       }),250);
-      if(!payload.complete || !isUpcomingSnapshot(payload))throw new Error('Invalid community snapshot');
-      await sql`INSERT INTO public.gx_cache(feed_key,payload,fetched_at,updated_at)
-        VALUES (${key},${sql.json(payload)},now(),now()) ON CONFLICT(feed_key)
-        DO UPDATE SET payload=excluded.payload,fetched_at=excluded.fetched_at,updated_at=excluded.updated_at`;
-      results.push({type,year:releaseYear,rows:payload.results.length,ok:true});
-    } catch(error) {
-      // Infrastructure faults must reach the existing maintenance failure path.
-      if(error?.code && /^[0-9A-Z]{5}$/.test(error.code))throw error;
-      results.push({type,year:releaseYear,ok:false});
+      // Count the original provider cohort here. Visibility and platform
+      // filters are applied later and can legitimately yield fewer results.
+      if(!payload.complete || !isUpcomingSnapshot(payload) || payload.count!==payload.results.length ||
+          (type==='all-time' && payload.count!==250)) throw new Error('Invalid community snapshot');
+    } catch {
+      results.push({...cohort,ok:false,reason:'provider-incomplete'});
+      continue;
     }
+    // Never classify database faults as provider deferrals. The receipt must
+    // match the committed cache row, including the full ordered provider body.
+    const [written]=await sql`INSERT INTO public.gx_cache(feed_key,payload,fetched_at,updated_at)
+      VALUES (${key},${sql.json(payload)},now(),now()) ON CONFLICT(feed_key)
+      DO UPDATE SET payload=excluded.payload,fetched_at=excluded.fetched_at,updated_at=excluded.updated_at
+      RETURNING floor(extract(epoch from fetched_at)*1000)::bigint::text AS observed`;
+    const rows=await sql`SELECT floor(extract(epoch from fetched_at)*1000)::bigint::text AS observed,
+      encode(sha256(convert_to(payload::text,'UTF8')),'hex') AS digest,
+      jsonb_array_length(payload->'results') AS rows
+      FROM public.gx_cache WHERE feed_key=${key} AND payload=${sql.json(payload)}::jsonb
+      AND fetched_at BETWEEN statement_timestamp()-interval '5 minutes' AND statement_timestamp()`;
+    const row=rows[0];
+    if (!/^\d{13}$/.test(written?.observed) || rows.length!==1 || row.observed!==written.observed ||
+        row.rows!==payload.count || !/^[a-f0-9]{64}$/.test(row.digest)) throw Error('Community snapshot readback failed');
+    results.push({...cohort,rows:row.rows,ok:true,fetchedAt:new Date(Number(row.observed)).toISOString(),payloadSha256:row.digest});
   }
   return results;
 }
