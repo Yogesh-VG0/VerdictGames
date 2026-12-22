@@ -38,6 +38,8 @@ import { reEnrichBatch, queryIgdbDirect } from './lib/ingest-pipeline.mjs';
 
 import { admittedRotation, readMaintenanceBudget } from './lib/maintenance-provider-budget.mjs';
 import { enrichmentOutcome } from './lib/enrichment-outcome.mjs';
+import {maintenanceSource, verifyFullWrites} from './lib/catalogue-receipts.mjs';
+const source=maintenanceSource(process.env,'re-enrich');
 const LIMIT = admittedRotation ? admittedRotation.games : process.argv.includes("--limit")
   ? parseInt(process.argv[process.argv.indexOf("--limit") + 1])
   : 20;
@@ -66,9 +68,10 @@ let run;
 
 let rotation = null;
 try {
-  run = await startRun(sql, 're-enrich', { limit: LIMIT }, {strict:true});
+  run = await startRun(sql, 're-enrich', { limit: LIMIT, ...source }, {strict:true});
   const data = await reEnrichBatch(sql, { limit: LIMIT });
 
+  const fullReadback=admittedRotation?.fullOnly ? await verifyFullWrites(sql,data.fullWrites,data.coverage) : null;
   if (data.log?.length > 0) {
     console.log(`\n📋 Details:`);
     for (const entry of data.log) {
@@ -105,14 +108,14 @@ try {
     error_message: outcome === 'error' ? message : null,
     rows_skipped: data.coverage.locked,
     rows_updated: data.refreshed,
-    metadata: { ...(admittedRotation?.fullOnly ? { fullOnly:true, providerBudget:readMaintenanceBudget() } : {}), github_run_id:process.env.GITHUB_RUN_ID||null, rotation, budgetDeferred:data.budgetDeferred, elapsed, failed: data.failed, limit: LIMIT, selectedMetadataCoverage: data.coverage, catalogueBeforeRefresh: data.catalogue },
+    metadata: { ...(admittedRotation?.fullOnly ? { fullOnly:true, fullReadback, providerBudget:readMaintenanceBudget() } : {}), ...source, rotation, budgetDeferred:data.budgetDeferred, elapsed, failed: data.failed, limit: LIMIT, selectedMetadataCoverage: data.coverage, catalogueBeforeRefresh: data.catalogue },
   });
   // Finalize once before signalling a failed step. Never overwrite partial counts.
   if (outcome === 'error') process.exitCode = 1;
 } catch (err) {
   console.error(`❌ Re-enrichment failed:`, err.message);
   try {
-    if (run) await finishRun(sql, run.id, { error_message: err.message, metadata: { rotation } });
+    if (run) await finishRun(sql, run.id, { error_message: err.message, metadata: { ...source, rotation } });
   } catch (logError) {
     console.error(`❌ Could not record re-enrichment failure: ${logError.message}`);
   }

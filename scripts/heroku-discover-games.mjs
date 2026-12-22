@@ -36,6 +36,7 @@ import { ingestDiscoveryCandidate } from "./lib/discovery-candidate.mjs";
 import { startRun, finishRun, acquireLock, releaseLock, checkMinInterval, isInfrastructureDbError } from './lib/scheduler-logger.mjs';
 import { connectDb, closeDb } from './lib/db-connect.mjs';
 import { ingestGameDirect, discoverIgdbDirect } from './lib/ingest-pipeline.mjs';
+import {maintenanceSource, discoveryOutcome} from './lib/catalogue-receipts.mjs';
 import { rawgFetchJson } from './lib/rawg-client.mjs';
 import { refreshDiscoverySnapshot, refreshCommunitySnapshots } from './lib/discovery-snapshot.mjs';
 import { selectEssentialDiscoveryGames } from './lib/essential-discovery.mjs';
@@ -43,6 +44,7 @@ import { selectEssentialDiscoveryGames } from './lib/essential-discovery.mjs';
 const RAWG_KEY     = process.env.RAWG_API_KEY;
 const DEEP         = process.argv.includes("--deep");
 const ESSENTIAL    = !DEEP && process.argv.includes("--essential");
+const source=maintenanceSource(process.env,'discover-standard');
 const JOB_NAME     = DEEP ? "discover-games-deep" : "discover-games";
 const CONCURRENCY  = Math.max(1, Math.min(5, parseInt(process.env.SCHEDULER_INGEST_CONCURRENCY ?? "2") || 2));
 const DELAY_MS     = 300;
@@ -59,7 +61,8 @@ async function rawgFetch(endpoint, params = {}, limit = 40) {
   const json = await rawgFetchJson(`/${endpoint}`, {
     params: { page_size: limit, ...params },
   });
-  return json.results ?? [];
+  if (!Array.isArray(json?.results)) throw Error('Missing RAWG discovery list');
+  return json.results;
 }
 
 function formatDateRange(daysBack, daysForward) {
@@ -104,7 +107,7 @@ if (!shouldRun) { console.log("⏭ Skipping — last run too recent"); await clo
 const locked = await acquireLock(sql, INGEST_LOCK);
 if (!locked) { console.log("🔒 Another game ingest run is active"); await closeDb(sql, 'discover-games'); process.exit(0); }
 try {
-  run = await startRun(sql, JOB_NAME, { mode }, {strict:true});
+  run = await startRun(sql, JOB_NAME, { ...source, mode }, {strict:true});
   const now = new Date();
   const currentYear = now.getFullYear();
   const lastMonth    = formatDateRange(30, 0);
@@ -137,7 +140,7 @@ try {
     console.log('RAWG unavailable; independent IGDB essential-metadata progress:',fallback);
     await finishRun(sql,run.id,{outcome:'deferred',rows_scanned:fallback.scanned,rows_created:fallback.created,rows_updated:fallback.updated,
       rows_skipped:fallback.skipped,error_message:'RAWG discovery unavailable; IGDB fallback completed',
-      metadata:{...fallback,github_run_id:process.env.GITHUB_RUN_ID||null},strict:true});
+      metadata:{...fallback,...source},strict:true});
     // Preserve repeated-provider-outage alerts despite useful IGDB progress.
     const recent=await sql`SELECT status FROM scheduler_runs WHERE job_name=${JOB_NAME} ORDER BY started_at DESC LIMIT 3`;
     const repeated=recent.length===3&&recent.every(row=>row.status==='deferred');
@@ -312,11 +315,10 @@ try {
 
   const elapsed = ((Date.now() - start) / 1000).toFixed(1);
 
-  if (gamesToIngest.length > 0 && newCount + existedCount === 0 && failedCount > 0) {
-    throw new Error(`All ${failedCount} discovered game ingestions failed`);
-  }
-
-  console.log(`\n✅ Discovery complete:`);
+  const outcome=discoveryOutcome(gamesToIngest.length,newCount,existedCount,failedCount,failedFetches);
+  const diagnostic='Discovery '+outcome+' with '+failedCount+' failed candidates and '+failedFetches+' failed lists';
+  if (outcome!=='success') console.warn('::warning::'+diagnostic);
+  console.log(diagnostic);
   console.log(`   Discovered: ${allGames.length}`);
   console.log(`   New ingested: ${newCount}`);
   console.log(`   Already existed: ${existedCount}`);
@@ -336,16 +338,18 @@ try {
 
   await finishRun(sql, run.id, {
     strict: true,
+    outcome, error_message:outcome==='success' ? null : diagnostic,
     rows_scanned: allGames.length,
     rows_created: newCount,
     rows_skipped: existedCount,
-    metadata: { github_run_id:process.env.GITHUB_RUN_ID||null, selected:gamesToIngest.length, elapsed, failed: failedCount, deep: DEEP, queries: fetches.length },
+    metadata: { ...source, failedFetches, selected:gamesToIngest.length, elapsed, failed: failedCount, deep: DEEP, queries: fetches.length },
   });
+  if (outcome==='error') process.exitCode=1;
 } catch (err) {
   console.error(`❌ Discovery failed:`, err.message);
   if (run) {
     try {
-      await finishRun(sql, run.id, { error_message: err.message });
+      await finishRun(sql, run.id, { error_message: err.message, metadata:source });
     } catch (logError) {
       console.error(`❌ Could not record discovery failure: ${logError.message}`);
     }

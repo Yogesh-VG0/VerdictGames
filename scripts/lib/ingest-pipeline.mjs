@@ -804,7 +804,7 @@ export async function ingestGameDirect(sql, query, options = {}) {
 
   if (!gameId) return { success: false, gameId: null, slug, title: fullGame.name, rawgId: fullGame.id, message: "DB insert failed.", alreadyExisted: false };
 
-  return { success: true, compact:!!compact, reusedGallery, evidence:rotation ? evidence : null, gameId, slug, title: fullGame.name, rawgId: fullGame.id, message: existing ? `"${fullGame.name}" refreshed.` : `"${fullGame.name}" ingested.`, alreadyExisted: !!existing };
+  return { success: true, fullObservedAt:compact ? null : now, compact:!!compact, reusedGallery, evidence:rotation ? evidence : null, gameId, slug, title: fullGame.name, rawgId: fullGame.id, message: existing ? `"${fullGame.name}" refreshed.` : `"${fullGame.name}" ingested.`, alreadyExisted: !!existing };
 }
 
 // ══════════════════════════════════════════════════
@@ -902,6 +902,7 @@ export async function reEnrichBatch(sql, { limit = 10 } = {}) {
   const coverage = { ...(admittedRotation ? { deferFull:0, deferIgdb:0, rawgGalleryRequestsAvoided:0 } : {}), compactSuccess:0, fullSuccess:0, ...(admittedRotation?.fullOnly ? { fullRotationSuccess:0 } : {}), supplementalSuccess:0, batchedIgdb:rotationEvidence?.size ?? 0, priority: priority.length, rotating: rotating.length,
     missing: 0, oldestHours: null, exceptions: 0, deferred: 0, locked: 0 };
   let ok = 0, fail = 0;
+  const fullWrites=[];
   let budgetDeferred=0;
   for (const game of all) {
     const compact = Boolean(extras && !extras.has(game.id) && !game.unmapped);
@@ -936,6 +937,11 @@ export async function reEnrichBatch(sql, { limit = 10 } = {}) {
     let succeeded = false, compactWritten = false, observedFields, reusedGallery;
     try {
       const r = await ingestGameDirect(sql, game.title, { forceRefresh: true, expectedGameId: game.id, lease:now, rotationEvidence, queuedIgdbId:game.igdb_id, rotating:compact });
+      if (admittedRotation?.fullOnly && r.success) {
+        if (r.gameId!==game.id || !r.alreadyExisted || r.compact || !r.fullObservedAt)
+          throw Error('Full refresh identity did not match the lease');
+        fullWrites.push({id:r.gameId,at:r.fullObservedAt,rotation:game.dueDays===45});
+      }
       succeeded = r.success;
       compactWritten = r.compact === true;
       observedFields = r.evidence;
@@ -963,5 +969,5 @@ export async function reEnrichBatch(sql, { limit = 10 } = {}) {
     await new Promise(r => setTimeout(r, 500)); // rate limit
   }
   coverage.exceptions = fail - coverage.deferred;
-  return { refreshed: ok, failed: fail, coverage, catalogue, budgetDeferred, total: all.length-budgetDeferred, fastPathCount: priority.length, staleCount: rotating.length, log };
+  return { refreshed: ok, failed: fail, fullWrites, coverage, catalogue, budgetDeferred, total: all.length-budgetDeferred, fastPathCount: priority.length, staleCount: rotating.length, log };
 }
