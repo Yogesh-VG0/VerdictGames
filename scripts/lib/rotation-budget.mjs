@@ -1,3 +1,4 @@
+import {bindRotationLease} from './vercel-rotation-source.mjs';
 import {rotationPublisher} from '../../ops/maintenance-cron/vercel-rotation.mjs';
 import {selectLandscapeArtwork} from '../../src/lib/utils/artwork-policy.mjs';
 import {rawgSlotLimit} from './rawg-allocation.mjs';
@@ -118,6 +119,7 @@ export function preserveCompactFields(patch, observed={}, current={}) {
 // resuming after another owner took over cannot release or reschedule it.
 export async function finishRefresh(sql, id, lease, succeeded, days, compact, checkpoint, evidence) {
   return sql.begin(async tx=>{
+    await bindRotationLease(tx,id,lease);
     const [owned]=await tx`UPDATE public.games SET is_refreshing=false,refresh_started_at=NULL
       WHERE id=${id} AND is_refreshing IS TRUE AND refresh_started_at=${lease}::timestamptz RETURNING id`;
     if(!owned)throw Error('Refresh lease changed before checkpoint');
