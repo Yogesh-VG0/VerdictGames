@@ -79,15 +79,15 @@ function readCalendarParam(source: CalendarParamSource, key: string): string | u
 
 function calendarMonthKeyToDate(month: string): Date {
   const [year, mon] = month.split("-").map((value) => Number.parseInt(value, 10));
-  return new Date(year, mon - 1, 1);
+  return new Date(Date.UTC(year, mon - 1, 1));
 }
 
 export function getCalendarMonthKey(date = new Date()): string {
-  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}`;
+  return `${date.getUTCFullYear()}-${String(date.getUTCMonth() + 1).padStart(2, "0")}`;
 }
 
-export function getLocalCalendarDay(date = new Date()): string {
-  return `${getCalendarMonthKey(date)}-${String(date.getDate()).padStart(2, "0")}`;
+export function getCalendarDay(date = new Date()): string {
+  return `${getCalendarMonthKey(date)}-${String(date.getUTCDate()).padStart(2, "0")}`;
 }
 
 export function isValidCalendarMonthKey(month: string): boolean {
@@ -137,26 +137,26 @@ export function isPastCalendarMonth(month: string, date = new Date()): boolean {
 
 export function getCalendarMonthLabel(month: string): string {
   const date = calendarMonthKeyToDate(month);
-  return `${MONTHS[date.getMonth()]} ${date.getFullYear()}`;
+  return `${MONTHS[date.getUTCMonth()]} ${date.getUTCFullYear()}`;
 }
 
 export function buildCalendarMonthOptions(selectedMonth: string, date = new Date()): { key: string; label: string; shortLabel: string }[] {
-  const defaultStartDate = new Date(date.getFullYear(), date.getMonth() - 3, 1);
-  const defaultEndDate = new Date(defaultStartDate.getFullYear(), defaultStartDate.getMonth() + 11, 1);
+  const defaultStartDate = new Date(Date.UTC(date.getUTCFullYear(), date.getUTCMonth() - 3, 1));
+  const defaultEndDate = new Date(Date.UTC(defaultStartDate.getUTCFullYear(), defaultStartDate.getUTCMonth() + 11, 1));
   const defaultStartKey = getCalendarMonthKey(defaultStartDate);
   const defaultEndKey = getCalendarMonthKey(defaultEndDate);
   const selectedDate = calendarMonthKeyToDate(selectedMonth);
   const startDate = selectedMonth >= defaultStartKey && selectedMonth <= defaultEndKey
     ? defaultStartDate
-    : new Date(selectedDate.getFullYear(), selectedDate.getMonth() - 3, 1);
+    : new Date(Date.UTC(selectedDate.getUTCFullYear(), selectedDate.getUTCMonth() - 3, 1));
 
   return Array.from({ length: 12 }, (_, index) => {
-    const optionDate = new Date(startDate.getFullYear(), startDate.getMonth() + index, 1);
+    const optionDate = new Date(Date.UTC(startDate.getUTCFullYear(), startDate.getUTCMonth() + index, 1));
     const key = getCalendarMonthKey(optionDate);
     return {
       key,
       label: getCalendarMonthLabel(key),
-      shortLabel: `${MONTHS[optionDate.getMonth()].slice(0, 3)} '${String(optionDate.getFullYear()).slice(2)}`,
+      shortLabel: `${MONTHS[optionDate.getUTCMonth()].slice(0, 3)} '${String(optionDate.getUTCFullYear()).slice(2)}`,
     };
   });
 }

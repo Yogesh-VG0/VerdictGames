@@ -50,11 +50,32 @@ describe('existing discovery worker public snapshot maintenance',()=>{
    sourceFetchedAt:'2026-12-03T14:53:00Z',candidates:[{providerId:3,slug:'game-3'}]});
   await expect(prepareCatalogueDiscovery(sql,{...snapshot,complete:false})).rejects.toThrow('complete source snapshot');
  });
- it('bounds ranking snapshots to one All-Time key and the current three release years',async()=>{
-  const sql=database();state.read.mockResolvedValue({count:1,results:[game(1)]});
-  const result=await refreshCommunitySnapshots(sql);expect(result).toHaveLength(4);expect(sql).toHaveBeenCalledTimes(4);
-  const year=new Date().getUTCFullYear();expect(sql.mock.calls.map(call=>call[1])).toEqual([
-   'discovery:rawg:all-time:0:v1',...Array.from({length:3},(_,index)=>`discovery:rawg:popular-in-year:${year-index}:v1`)]);
+ const receipt={observed:'1797756879865',digest:'b'.repeat(64)};
+ const allTime=(page:number)=>({count:250,results:Array.from({length:page===7?10:40},(_,i)=>game(i+1+40*(page-1)))});
+ function rankingDb(saved:unknown[]=[]) {
+  return Object.assign(vi.fn((query:unknown,...args:unknown[])=>{
+   if(!Array.isArray(query)||!('raw' in query))return query;
+   if(String(query[0]).includes('SELECT feed_key'))return Promise.resolve(saved);
+   const payload=args[1] as {count:number};
+   return Promise.resolve([{...receipt,rows:payload.count}]);
+  }),{json:(value:unknown)=>value});
+ }
+ it('verifies committed All-Time and three release years without storing provider URLs in receipts',async()=>{
+  const sql=rankingDb();
+  state.read.mockImplementation((path,options)=>path.endsWith('/popular')?allTime(options.params.page):{count:1,results:[game(1)]});
+  const result=await refreshCommunitySnapshots(sql);
+  expect(result.map(r=>'rows' in r ? r.rows : null)).toEqual([250,1,1,1]);
+  expect(result.every(r=>r.ok && 'payloadSha256' in r && r.payloadSha256===receipt.digest)).toBe(true);
+  const year=new Date().getUTCFullYear();
+  expect(sql.mock.calls.map(call=>call[1])).toEqual([
+   'discovery:rawg:all-time:0:v1',...Array.from({length:3},(_,index)=>`discovery:rawg:popular-in-year:${year-index}:v1`)].flatMap(key=>[key,key]));
+ });
+ it('rejects short all-time snapshots and a missing post-commit readback',async()=>{
+  const sql=database();
+  state.read.mockResolvedValue({count:1,results:[game(1)]});
+  sql.mockResolvedValueOnce([receipt]).mockResolvedValueOnce([]);
+  await expect(refreshCommunitySnapshots(sql)).rejects.toThrow('readback failed');
+  expect(sql.mock.calls[0][1]).toContain('popular-in-year');
  });
  it('preserves old ranking snapshots during a provider outage and propagates database errors',async()=>{
   const sql=database();state.read.mockRejectedValue(new Error('offline'));
@@ -62,15 +83,15 @@ describe('existing discovery worker public snapshot maintenance',()=>{
   state.read.mockResolvedValue({count:1,results:[game(1)]});sql.mockRejectedValue({code:'42501'});
   await expect(refreshCommunitySnapshots(sql)).rejects.toMatchObject({code:'42501'});
  });
- it('retains a fresh all-time ranking and leaves later snapshots alone when the existing provider allowance is used',async()=>{
-  const sql=Object.assign(vi.fn((query: unknown[]) => Array.isArray(query) && 'raw' in query
-    ? Promise.resolve(String(query[0]).includes('SELECT') ? [{feed_key:'discovery:rawg:all-time:0:v1',fetched_at:new Date()}] : []) : query),
-  {json:(value:unknown)=>value});
-  state.capacity.mockReturnValueOnce(true).mockReturnValue(false);
-  state.read.mockResolvedValue({count:1,results:[game(1)]});
+ it('retains a fresh ranking, spends at most seven remaining calls and reports deferred keys',async()=>{
+  const year=new Date().getUTCFullYear();
+  const sql=rankingDb([{feed_key:`discovery:rawg:popular-in-year:${year}:v1`,fetched_at:new Date()}]);
+  state.capacity.mockImplementation((_,calls)=>state.read.mock.calls.length+calls<=7);
+  state.read.mockImplementation((_,options)=>allTime(options.params.page));
   const ranked=await refreshCommunitySnapshots(sql,true);
-  expect(ranked).toEqual([{type:'popular-in-year',year:new Date().getUTCFullYear(),rows:1,ok:true}]);
-  expect(state.capacity).toHaveBeenCalledWith(expect.stringContaining('api.rawg.io'),14);
-  expect(state.read).toHaveBeenCalledTimes(1);
+  expect(ranked).toMatchObject([{type:'all-time',year:0,rows:250,ok:true},
+   {year:year-1,reason:'provider-budget',ok:false},{year:year-2,reason:'provider-budget',ok:false}]);
+  expect(state.read).toHaveBeenCalledTimes(7);
+  expect(state.read.mock.calls.every(([,options])=>options.attempts===1)).toBe(true);
  });
 });

@@ -231,6 +231,10 @@ try {
       }
       const rankings = !igdbOnly && process.env.CATALOGUE_HOSTED_COMMUNITY_RANKINGS === 'true' ? await refreshCommunitySnapshots(sql, true) : [];
       const published = rankings.filter(result => result.ok);
+      if (rankings.length) console.log(JSON.stringify({communityRankings: rankings}));
+      if (rankings.some(result => !result.ok)) {
+        console.warn('::warning title=Community rankings deferred::Check cohort receipts. Previous snapshots have been retained.');
+      }
       await finishRun(sql, run.id, { rows_scanned: count + published.reduce((sum, result) => sum + result.rows, 0),
         rows_updated: Number(!igdbOnly) + published.length, ...(igdbOnly && !qualifiedIdentity && {
           outcome: 'deferred', error_message: 'RAWG unavailable and no independent storefront identity qualified',

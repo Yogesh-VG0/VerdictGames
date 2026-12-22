@@ -1,3 +1,4 @@
+import {releaseRange,loadReleaseWindow} from '@/lib/utils/release-window';
 import type { Metadata } from "next";
 import { calendarFilters } from "@/lib/utils/calendar-filters";
 import CalendarClientPage from "@/components/CalendarClientPage";
@@ -16,6 +17,11 @@ interface CalendarPageProps {
 export async function generateMetadata({ searchParams }: CalendarPageProps): Promise<Metadata> {
   const resolvedSearchParams = searchParams ? await searchParams : undefined;
   const state = parseCalendarPageState(resolvedSearchParams);
+  const range = releaseRange(resolvedSearchParams?.range);
+  if (range) return {
+    title: range === 'week' ? 'Game launches this week' : 'Game launches in the last 30 days',
+    robots: {index:false,follow:true}, alternates:{canonical:'/calendar'},
+  };
   const canonicalPath = buildCalendarPagePath(state);
   const pageUrl = `${SITE_URL}${canonicalPath}`;
   const { title, description } = getCalendarSeoCopy(state.month);
@@ -23,6 +29,8 @@ export async function generateMetadata({ searchParams }: CalendarPageProps): Pro
   return {
     title,
     description,
+    robots: resolvedSearchParams?.platform || resolvedSearchParams?.from || state.hadInvalidMonth
+      ? {index:false,follow:true} : undefined,
     keywords: ["game release calendar", "upcoming games", "game launch dates", "new game releases"],
     alternates: { canonical: canonicalPath },
     ...buildSocialMetadata({
@@ -36,10 +44,12 @@ export async function generateMetadata({ searchParams }: CalendarPageProps): Pro
 export default async function CalendarPage({ searchParams }: CalendarPageProps) {
   const resolvedSearchParams = searchParams ? await searchParams : undefined;
   const state = parseCalendarPageState(resolvedSearchParams);
-  const initialMonthData = await loadCalendarMonth(state.month).catch(() => ({
+  const now = new Date();
+  const range = releaseRange(resolvedSearchParams?.range);
+  const initialMonthData = range ? await loadReleaseWindow(range,now,month=>loadCalendarMonth(month,200)) : await loadCalendarMonth(state.month).catch(() => ({
     month: state.month, items: [], gxSource: "empty" as const, gxCount: 0, dbCount: 0, unavailable: true,
   }));
-  const today = new Date().toISOString().slice(0, 10);
+  const today = now.toISOString().slice(0, 10);
   const currentMonth = getCalendarMonthKey();
 
   const params = new URLSearchParams();
@@ -48,6 +58,6 @@ export default async function CalendarPage({ searchParams }: CalendarPageProps) 
     if (typeof value === 'string') params.set(key, value);
   }
   const { platform, future } = calendarFilters(params);
-  return <CalendarClientPage initialMonth={state.month} initialPlatform={platform} initialFuture={future}
+  return <CalendarClientPage range={range} initialMonth={range ? currentMonth : state.month} initialPlatform={platform} initialFuture={range==='last30' ? false : future}
     initialMonthData={initialMonthData} today={today} currentMonth={currentMonth} />;
 }

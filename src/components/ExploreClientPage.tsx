@@ -1,5 +1,6 @@
 "use client";
 
+import Link from 'next/link';
 import { preferredScrollBehavior } from '@/lib/utils/motion';
 import { useOptimistic, useState, useTransition } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
@@ -105,7 +106,15 @@ export default function ExplorePage({ initialData, initialKey = '' }: { initialD
       router.push(`/explore${next.size ? `?${next}` : ''}`, { scroll: false });
     });
   }
+  function resetFilters() {
+    const reset = new URLSearchParams({ type: activeTab }).toString();
+    startTransition(() => {
+      setOptimisticSearch(reset);
+      router.push('/explore?' + reset, { scroll: false });
+    });
+  }
   const queryKey = exploreFilterKey(filters);
+  const wantsRawg = (activeTab === 'all-time' || activeTab === 'popular-in-year') && sort === 'default';
 
   const PAGE_SIZE = filters.pageSize;
   
@@ -172,6 +181,17 @@ export default function ExplorePage({ initialData, initialKey = '' }: { initialD
         })}
       </div>
 
+      {activeTab === 'recent' && (
+        <nav aria-label="Launch calendar" className="flex flex-wrap items-center gap-2 text-sm">
+          <span className="text-secondary">Calendar launches</span>
+          {([['This week','week'],['Last 30 days','last30']] as const).map(([label,range])=>(
+            <Link key={range} prefetch={false} href={'/calendar?range='+range}
+              className="inline-flex min-h-10 items-center rounded-xl border border-border bg-surface px-3 font-medium text-foreground hover:text-accent">
+              {label}
+            </Link>
+          ))}
+        </nav>
+      )}
       <div className="discovery-layout">
       <DiscoverySidebar label="Explore filters" summary={[platform, activeTab === "genre" ? EXPLORE_GENRES[selectedGenre] : "", exploreSortOptions(activeTab).find(option => option.value === sort)?.label].filter(Boolean).join(" · ")}>
       {/* Genre selector (only for genre tab) */}
@@ -215,17 +235,17 @@ export default function ExplorePage({ initialData, initialKey = '' }: { initialD
             options={EXPLORE_PAGE_SIZES.map(size => ({ value: String(size), label: String(size) }))}
             onChange={value => updateFilters({ pageSize: Number(value) === EXPLORE_PAGE_SIZE ? '' : value })} />
         </div>
-        {params.size > 0 && <button className="h-11 px-3 text-sm text-accent underline" onClick={() => startTransition(() => { setOptimisticSearch(''); router.push('/explore', { scroll: false }); })}>Reset filters</button>}
+        {params.size > 0 && <button className="h-11 px-3 text-sm text-accent underline" onClick={resetFilters}>Reset filters</button>}
       </div>
       </DiscoverySidebar>
       <div className="min-w-0 space-y-5">
       <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between sm:gap-4">
         <div className="min-w-0">
-          <h2 className="text-lg font-bold text-foreground">{activeTab === 'popular-in-year' ? `Best of ${year}` : activeTab === 'all-time' && query.data ? (query.data.source === 'rawg' ? 'RAWG community ranking' : 'Verdict Top 250') : activeTabInfo?.label}</h2>
+          <h2 className="text-lg font-bold text-foreground">{activeTab === 'popular-in-year' ? `Best of ${year}` : activeTab === 'all-time' ? (wantsRawg ? 'RAWG community ranking' : 'Verdict Top 250') : activeTabInfo?.label}</h2>
           <p className="max-w-3xl text-sm text-secondary leading-relaxed">{activeTab === 'popular-in-year'
             ? `${yearContext}. Releases from ${year}.`
             : sort === 'want-to-play' ? 'Ranked by RAWG users who marked a game as want to play. Only games with a reported positive count appear.'
-            : activeTab === 'all-time' && query.data?.source === 'catalogue' ? 'Global positions · At least 100 reviews' : activeTabInfo?.desc}</p>
+            : activeTab === 'all-time' && !wantsRawg ? 'Global positions · At least 100 reviews' : activeTabInfo?.desc}</p>
         </div>
         {query.data && !isPending && (
           <div className="flex shrink-0 items-center justify-between gap-3"><span className="whitespace-nowrap text-xs text-secondary">
@@ -241,7 +261,7 @@ export default function ExplorePage({ initialData, initialKey = '' }: { initialD
           </div></div>
         )}
       </div>
-      {(query.data?.notice || query.data?.degraded) && !isPending && <p role="status" className="text-sm text-secondary">{query.data.notice || (query.data.source === 'rawg' ? 'Showing saved RAWG rankings while we check for updates.' : activeTab === 'best-of-year' ? 'Showing saved upcoming games. Community counts are temporarily unavailable.' : 'RAWG rankings are temporarily unavailable. Showing Verdict rankings instead.')}</p>}
+      {(query.data?.notice || query.data?.degraded) && !isPending && <p role="status" className="text-sm text-secondary">{query.data.notice || (query.data.source === 'rawg' ? 'Showing saved RAWG rankings while we check for updates.' : activeTab === 'best-of-year' ? 'Showing saved upcoming games. Community counts are temporarily unavailable.' : 'Some catalogue data is temporarily unavailable.')}</p>}
 
       {(isPending || query.isLoading) && <p role="status" className="flex items-center gap-2 text-sm text-secondary"><span className="h-2 w-2 rounded-full bg-accent motion-safe:animate-pulse" aria-hidden="true" />Updating games…</p>}
       {/* Feedback belongs beside the results being replaced, not in a distant toast. */}
@@ -250,7 +270,9 @@ export default function ExplorePage({ initialData, initialKey = '' }: { initialD
           <>{Array.from({ length: PAGE_SIZE }).map((_, i) => <CatalogueCardSkeleton key={i} compact={compact} />)}</>
         ) : query.isError ? (
           <div className="col-span-full py-12 text-center space-y-3" role="alert">
-            {sort === 'want-to-play' ? <><p>Want-to-play counts are temporarily unavailable.</p>
+            {wantsRawg ? <><p>RAWG community ranking is temporarily unavailable.</p>
+              <button onClick={() => updateFilters({sort:'rating'})} className="mr-4 text-accent underline">View Verdict ranking</button></>
+              : sort === 'want-to-play' ? <><p>Want-to-play counts are temporarily unavailable.</p>
               <button onClick={() => updateFilters({sort:'default'})} className="mr-4 text-accent underline">Show upcoming games</button></>
               : <p>The game catalogue is temporarily unavailable.</p>}
             <button onClick={() => query.refetch()} className="text-accent underline">Try again</button>

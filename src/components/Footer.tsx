@@ -23,6 +23,7 @@ export default function Footer() {
                 <li><Link href="/search?sort=trending" prefetch={false} className="hover:text-accent transition-colors">Trending</Link></li>
                 <li><Link href="/search?sort=newest" prefetch={false} className="hover:text-accent transition-colors">New Releases</Link></li>
                 <li><Link href="/search?sort=top-rated" prefetch={false} className="hover:text-accent transition-colors">Verdict Picks</Link></li>
+                <li><Link href="/explore?type=all-time" prefetch={false} className="hover:text-accent transition-colors">All-Time Top 250</Link></li>
                 <li><Link href={SHARED_NAV_DESTINATIONS.deals} prefetch={false} className="hover:text-accent transition-colors">{SHARED_NAV_LABELS.deals}</Link></li>
                 <li><Link href={SHARED_NAV_DESTINATIONS.freeToPlay} prefetch={false} className="hover:text-accent transition-colors">{SHARED_NAV_LABELS.freeToPlay}</Link></li>
                 <li><Link href="/calendar" prefetch={false} className="hover:text-accent transition-colors">Upcoming</Link></li>
@@ -47,8 +48,8 @@ export default function Footer() {
                 <li><Link href="/search?platform=Nintendo+Switch" prefetch={false} className="hover:text-accent transition-colors">Nintendo Switch family</Link></li>
                 <li><Link href="/search?platform=Nintendo+Switch+2" prefetch={false} className="hover:text-accent transition-colors">Nintendo Switch 2</Link></li>
                 <li><Link href="/search?platform=Android" prefetch={false} className="hover:text-accent transition-colors">Android</Link></li>
-                <li><Link href="/explore?type=all-time&sort=rating&platform=PlayStation+5" prefetch={false} className="hover:text-accent transition-colors">PlayStation 5 in the Top 250</Link></li>
-                <li><Link href="/explore?type=all-time&sort=rating&platform=Xbox+Series+X%7CS" prefetch={false} className="hover:text-accent transition-colors">Xbox Series X|S in the Top 250</Link></li>
+                <li><Link href="/explore?type=all-time&platform=PlayStation+5" prefetch={false} className="hover:text-accent transition-colors">PlayStation 5 in the Top 250</Link></li>
+                <li><Link href="/explore?type=all-time&platform=Xbox+Series+X%7CS" prefetch={false} className="hover:text-accent transition-colors">Xbox Series X|S in the Top 250</Link></li>
               </ul>
             </div>
           </div>

@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 const state = vi.hoisted(() => ({ rows: [] as Record<string, unknown>[], compact: null as Record<string,unknown>|null, upcoming: vi.fn(), dates: vi.fn(), portraits: vi.fn().mockResolvedValue([]) }));
 vi.mock('next/cache', () => ({ unstable_cache: (fn: unknown) => fn }));
-vi.mock('@/lib/external/rawg', () => ({ getRawgUpcoming: state.upcoming }));
+vi.mock('@/lib/external/rawg', () => ({ getRawgUpcoming: state.upcoming, getRawgCommunityRanking: async () => { throw new Error('RAWG offline'); } }));
 vi.mock('@/lib/external/igdb', () => ({ getIgdbPortraits: state.portraits, getIgdbReleaseDates: state.dates }));
 vi.mock('@/lib/services/explore-query', () => ({ readCataloguePage: async () => state.compact }));
 vi.mock('@/lib/supabase/public', () => ({ getPublicSupabase: () => {
@@ -14,6 +14,27 @@ import { loadExplore, sortExploreItems } from './explore';
 import type { RawgListGameItem } from '@/lib/api';
 
 describe('Explore catalogue regressions', () => {
+  it('reconciles reviewed full launches before the recent UTC window, platform filter and pagination', async () => {
+    vi.spyOn(Date,'now').mockReturnValue(Date.parse('2026-12-22T23:59:59Z'));
+    const base = { release_status:'released', review_count:0, platforms:['PC'], tags:[], genres:[], description:'' };
+    const row = (slug:string, day:string, status='released') => ({...base, title:slug, slug, id:slug, release_date:day, release_status:status});
+    state.compact = {count:0,rows:[]};
+    state.rows = [
+      { ...base, id:'298478cc-4a3e-4892-9ff6-aeeae15dbfd7', slug:'path-of-exile-2', title:'Path of Exile 2',
+        steam_app_id:2694490, rawg_id:391403, release_date:'2024-12-06', release_status:'early_access', tags:['Early Access'] },
+      row('first','2026-11-23'), row('older','2026-11-22'), row('today','2026-12-22'), row('tomorrow','2026-12-23'),
+      row('preview','2026-12-05','early_access'), row('late','2026-12-05','unreleased'),
+      row('Game Demo','2026-12-06'), {...row('restricted','2026-12-04'),is_adult:true},
+      {...row('other','2026-12-10'),platforms:['Linux']},
+    ];
+    try {
+      const pages = await Promise.all([1,2].map(page => loadExplore('recent', page, 2, 2026, '', 'default', 'PC')));
+      expect(pages[0]).toMatchObject({count:3, hasNext:true});
+      expect(pages[1].hasNext).toBe(false);
+      expect(pages.flatMap(p=>p.items.map(i=>i.slug))).toEqual(['today','path-of-exile-2','first']);
+      expect(pages[0].items[1]).toMatchObject({released:'2026-12-11',earlyAccess:false});
+    } finally { vi.restoreAllMocks(); }
+  });
   it('ranks direct intent separately from additions before pagination and excludes missing counts', async () => {
     const counts = [0, undefined, 4, 17, 4, -2, 2.5, 31];
     state.upcoming.mockResolvedValue({count:counts.length, results:counts.map((toplay, index) => ({
@@ -169,8 +190,13 @@ describe('Explore catalogue regressions', () => {
     state.rows = Array.from({ length: 40 }, (_, i) => ({ id: String(i), slug: `game-${i}`, title: `Game ${String(39-i).padStart(2,'0')}`, score: 60+i, review_count:10000, release_date:'2025-01-01', platforms: i%2 ? ['PC'] : ['PlayStation 5'], tags:[], genres:[] }));
     const first = await loadExplore('popular-in-year', 1, 5, 2025, 'action', 'name-asc');
     expect(first.items.map(i => i.name)).toEqual(['Game 00','Game 01','Game 02','Game 03','Game 04']);
-    const ranked = await loadExplore('all-time', 1, 5, 2025, 'action', 'default', 'PC');
+    const ranked = await loadExplore('all-time', 1, 5, 2025, 'action', 'rating', 'PC');
     expect(ranked.items.map(i => i.rank)).toEqual([1,3,5,7,9]);
+  });
+  it('never substitutes Verdict when RAWG ranking is unavailable', async () => {
+    vi.stubEnv('NEXT_PUBLIC_VERDICT_CHARTS','1');
+    await expect(loadExplore('all-time')).rejects.toThrow('RAWG offline');
+    await expect(loadExplore('popular-in-year', 1, 20, 2025, 'action', 'default')).rejects.toThrow('RAWG offline');
   });
   it('uses deterministic slug tie breaks', () => {
     const items = [{ name:'Same', slug:'b' }, { name:'Same', slug:'a' }] as RawgListGameItem[];

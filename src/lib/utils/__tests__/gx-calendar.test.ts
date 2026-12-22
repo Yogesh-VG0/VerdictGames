@@ -178,3 +178,13 @@ it('does not invent a signed game URL for a provider-only slug', () => {
     expect(game.calendarUrl).toBe(entry.url);
   }
 });
+
+it('keeps UTC days, selected months and navigation aligned across the year boundary', async () => {
+  const {getCalendarDay, getCalendarMonthKey, buildCalendarMonthOptions} = await import('../gx-calendar');
+  const evening = new Date('2027-01-01T01:00:00+05:30');
+  expect(getCalendarDay(evening)).toBe('2026-12-31');
+  expect(getCalendarMonthKey(evening)).toBe('2026-12');
+  const midnight = new Date('2026-12-31T16:00:00-08:00');
+  expect(getCalendarDay(midnight)).toBe('2027-01-01');
+  expect(buildCalendarMonthOptions('2027-01', midnight)[3]).toMatchObject({key:'2027-01', label:'January 2027'});
+});

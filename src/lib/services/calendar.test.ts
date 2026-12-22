@@ -37,6 +37,18 @@ describe('calendar snapshot fallback', () => {
     expect(result.items[1].releaseTiming).toEqual({ precision: 'month', value: month });
   });
 
+  it('filters before the requested output limit without losing later eligible titles', async () => {
+    const query = state.catalogue();
+    query.limit = vi.fn().mockReturnValue(query);
+    query.abortSignal = () => Promise.resolve({ data: ['cancelled','delisted','released'].map((release_status,i) => ({
+      id:String(i), title:'Event '+i, slug:'event-'+i, release_status, release_date:'2099-12-12', platforms:[], tags:[], genres:[],
+    })), error:null });
+    state.upcoming.mockResolvedValue({source:'rawg',fetchedAt:new Date().toISOString(),items:[]});
+    const result = await loadCalendarMonth(month,1);
+    expect(query.limit).toHaveBeenCalledWith(400);
+    expect(result.items.map(i=>i.title)).toEqual(['Event 2']);
+  });
+
   it('keeps an expired snapshot out and reports missing coverage', async () => {
     state.upcoming.mockResolvedValue({ source: 'rawg', degraded: true,
       fetchedAt: new Date(Date.now() - 13 * 60 * 60 * 1000).toISOString(),
