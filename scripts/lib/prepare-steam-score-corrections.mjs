@@ -6,6 +6,7 @@ import { setTimeout as pause } from 'node:timers/promises';
 import { migrationDigest } from '../../ops/catalogue/publication/reconcile-current-data.mjs';
 import { fetchSteamReviews } from '../../src/lib/external/steam-reviews-api.mjs';
 import { computeProviderVerdict, getVerdictLabel, validSteamReviewCounts } from '../../src/lib/utils/scoring.ts';
+import { reviewedStoreDevelopers } from '../../src/lib/utils/reviewed-game-metadata.mjs';
 import { isLegacySharedSteamListing } from '../../src/lib/utils/steam-identity.mjs';
 
 const uuid = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
@@ -44,6 +45,12 @@ function matchesSteamIdentity(row, official) {
   const title = normalize(row.title);
   const developer = normalize(row.developer);
   if (name === title && developers.includes(developer)) return true;
+  // A reviewed publisher-to-studio correction must still agree with the
+  // current listing. Preserve the original row in the source digest.
+  if (official.name === row.title && official.developers.length === 1 &&
+      reviewedStoreDevelopers.some(([id, slug, app, legacy, studio]) =>
+        row.id === id && row.slug === slug && row.steam_app_id === app &&
+        row.developer === legacy && official.developers[0] === studio)) return true;
   if (typeof official.name === 'string' && row.title.toLowerCase() === official.name.toLowerCase() && official.developers.length === 1 &&
       reviewedCompanyNames.some(([slug, app, stored, studio]) => row.slug === slug &&
         row.steam_app_id === app && row.developer === stored && official.developers[0] === studio)) return true;

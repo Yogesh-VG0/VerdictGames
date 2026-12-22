@@ -104,3 +104,15 @@ test('reviewed Steam company suffixes bind one game, title, AppID and exact pair
     [{}, { type: 'dlc' }],
   ]) assert.equal((await read({ ...game, ...local }, { ...listing, ...remote }))[0].status, 'identity-conflicted');
 });
+
+test('reviewed store developer corrections require the exact edition, source and current studio', async () => {
+  const game = {...row, id:'1dd9ef7e-3348-42f6-abcb-cacee60e2684', slug:'going-medieval',
+    steam_app_id:1029780, title:'Going Medieval', developer:'Eipix Entertainment'};
+  const listing = {...identity,steam_appid:1029780,name:game.title,developers:['Foxy Voxel']};
+  assert.equal((await read(game,listing))[0].status,'prepared');
+  for (const change of [{id:row.id},{slug:row.slug},{developer:'Other'},{app_owner_count:2}])
+    assert.equal((await read({...game,...change},listing))[0].status,'identity-conflicted');
+  for (const change of [{type:'dlc'},{name:'Going Medieval Deluxe'},{steam_appid:1234},
+      {developers:['Other']},{developers:['Foxy Voxel','Other']}])
+    assert.equal((await read(game,{...listing,...change}))[0].status,'identity-conflicted');
+});
