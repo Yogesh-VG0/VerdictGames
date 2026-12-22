@@ -87,3 +87,38 @@ it('finds a reviewed developer absent from the directory and rejects stale ident
   game.steam_app_id = 100;
   expect(await loadDeveloperHub('foxy-voxel')).toBeNull();
 });
+
+it('resolves reviewed missing and publisher credits through the protected ID lookup', async () => {
+  vi.stubEnv('DEVELOPER_DIRECTORY_SNAPSHOT_ENABLED', 'true');
+  fakes.directory.mockResolvedValue({ data: { payload: directory(Date.now()) } });
+  for (const [id, slug, steam_app_id, developer, hub, studio] of [
+    ['3e00072a-771b-441a-9c0a-9da5eb895986','the-incredible-adventures-of-van-helsing-ii',272470,'','neocoregames','NeocoreGames'],
+    ['967e2499-952d-4445-aa38-63d39b1f1613','overcooked',448510,'Team17 Digital','ghost-town-games-ltd','Ghost Town Games Ltd.'],
+  ] as const) {
+    const game = {...safe, id, slug, steam_app_id, developer};
+    fakes.rows.mockImplementation(filter => filter === 'id' ? [game] : []);
+    const result = await loadDeveloperHub(hub);
+    expect(result?.name).toBe(studio);
+    expect(result?.games.map(row=>row.slug)).toEqual([slug]);
+  }
+});
+
+it('finds co-developer hubs without admitting a different edition, unsafe content or changed credit', async () => {
+  vi.stubEnv('DEVELOPER_DIRECTORY_SNAPSHOT_ENABLED', 'true');
+  fakes.directory.mockResolvedValue({ data: { payload: directory(Date.now()) } });
+  for (const [id, slug, steam_app_id, developer, hub, name] of [
+    ['2aa4e805-67c2-4328-9adc-1af78c2e337e','ball-x-pit',2062430,'Kenny Sun','kenny-sun-and-friends','Kenny Sun and Friends'],
+    ['4e101686-0892-4775-97f1-5b1608bf5ab7','monster-loves-you',226740,'Radial Games','dejobaan-games','Dejobaan Games'],
+    ['7f1a292a-7c7f-4293-9727-5cabd8cd770a','castlevania-anniversary-collection',1018010,'Konami Digital Entertainment','m2','M2'],
+  ] as const) {
+    const game = {...safe, id, slug, steam_app_id, developer};
+    fakes.rows.mockImplementation(filter => filter === 'id' ? [game] : []);
+    const result = await loadDeveloperHub(hub);
+    expect(result?.name).toBe(name);
+    expect(result?.games.map(row=>row.slug)).toEqual([slug]);
+    for (const change of [{steam_app_id:1},{developer:'Changed'},{description:'Hentai game.'},{cover_image:null}]) {
+      fakes.rows.mockImplementation(filter => filter === 'id' ? [{...game,...change}] : []);
+      expect(await loadDeveloperHub(hub)).toBeNull();
+    }
+  }
+});

@@ -162,3 +162,39 @@ test('a partial, mismatched or unsuitable gallery requires exactly one fallback 
   }
   await assert.rejects(rotationGallery(null,772,async()=>{throw Error('RAWG unavailable');}),/RAWG unavailable/);
 });
+
+test('full-only slots require a separate monthly reservation and retain the provider guard', async () => {
+  const {refreshAdmission} = await import('./enrichment-capacity.mjs');
+  const {rawgAllocation}=await import('./rawg-allocation.mjs');
+  const config={...env,CATALOGUE_ROTATION_CAPACITY:'full-v2',CATALOGUE_ROTATION_RAWG_RESERVED:'15500',
+    CATALOGUE_RAWG_SHARED_ALLOCATION:'19656',CATALOGUE_UPCOMING_CRON_ENABLED:'true',
+    CATALOGUE_HOSTED_COMMUNITY_RANKINGS:'true',CATALOGUE_EXTERNAL_CRON_PLAN:JSON.stringify({
+      from:'2026-12-01T00:00:00.000Z',schedules:rawgAllocation().schedules})};
+  const now=Date.parse(config.AUTOMATIC_SLOT);
+  for(const key of Object.keys(env)) assert.equal(rotationBudget({...config,[key]:''},now),null,key);
+  assert.equal(rotationBudget({...config,CATALOGUE_SCOPED_PUBLICATION_HOLD:'true'},now),null);
+  const plan=rotationBudget(config,now);
+  assert.equal(plan.rawg*31*2,15500);
+  const rows=Array.from({length:plan.games},(_,id)=>({id,unmapped:id===5}));
+  const cohort=supplementalCohort(rows.slice(0,4),rows.slice(4),plan);
+  assert.equal(cohort.size,plan.games);
+  // Preserve every provider reservation, including the last incomplete tail.
+  // Simulate a failure every twelfth row, one identity lookup per slot and
+  // varying gallery availability. This is not a hosted throughput receipt.
+  function pace(fallbackEvery) {
+    let attempts=0, rotating=0;
+    for(const row of rows){
+      const decision=refreshAdmission({rotationEvidence:new Map(),attempts:3,compact:!cohort.has(row.id)},
+        (url,count)=>!url.includes('rawg')||attempts+count<=plan.rawg);
+      if(decision!=='run') continue;
+      attempts+=2+Number(row.id%fallbackEvery===0)+Number(row.unmapped);
+      if(row.id>=4 && row.id%12!==0) rotating++;
+    }
+    assert.ok(attempts<=plan.rawg);
+    return rotating*2;
+  }
+  assert.equal(pace(5),192);
+  assert.ok(pace(5)>=Math.ceil(8360/45));
+  assert.equal(pace(3),180);
+  assert.ok(pace(3)<Math.ceil(8360/45));
+});

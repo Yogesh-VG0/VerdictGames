@@ -27,3 +27,12 @@ test('leases, omissions, upstream failures and budget exhaustion remain distinct
   assert.equal(enrichmentOutcome(receipt(),{deferred:2}),'deferred');
   assert.equal(enrichmentOutcome(receipt(),null,{budget_exhausted:['rawg']}),'deferred');
 });
+
+test('full rotation excludes priority repeats and cannot count compact writes',()=>{
+  const full={fullSuccess:3,compactSuccess:0,fullRotationSuccess:2};
+  assert.equal(enrichmentOutcome(receipt({},full)),'success');
+  for (const fullRotationSuccess of [-1,0,1,3,NaN]) {
+    assert.throws(()=>enrichmentOutcome(receipt({},{...full,fullRotationSuccess})),/Inconsistent/);
+  }
+  assert.throws(()=>enrichmentOutcome(receipt({},{fullRotationSuccess:1})),/Inconsistent/);
+});

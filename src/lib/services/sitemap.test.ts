@@ -33,6 +33,24 @@ describe('cold sitemap reads', () => {
     expect(from).not.toHaveBeenCalled();
   });
 
+  it('includes both credited studios on the direct sitemap for the exact safe game', async () => {
+    vi.stubEnv('NEXT_PUBLIC_SUPABASE_URL', 'https://fixture.invalid');
+    vi.stubEnv('NEXT_PUBLIC_SUPABASE_ANON_KEY', 'fixture');
+    vi.stubEnv('SITEMAP_SNAPSHOT_ENABLED', 'false');
+    const game = { id:'4e101686-0892-4775-97f1-5b1608bf5ab7', slug:'monster-loves-you',
+      title:'Monster Loves You!', steam_app_id:226740, developer:'Radial Games', cover_image:'https://example.com/game.jpg' };
+    const query = {
+      select: () => query, order: () => query, limit: () => query,
+      abortSignal: async () => ({ data:[game], error:null }),
+    };
+    from.mockReturnValue(query);
+    const paths = (await loadSitemap()).map(page => new URL(page.url).pathname);
+    expect(paths).toContain('/developers/radial-games');
+    expect(paths).toContain('/developers/dejobaan-games');
+    game.steam_app_id = 1;
+    expect((await loadSitemap()).map(page => new URL(page.url).pathname)).not.toContain('/developers/dejobaan-games');
+  });
+
   it('coalesces concurrent catalogue scans and retries after a failed scan', async () => {
     vi.stubEnv('NEXT_PUBLIC_SUPABASE_URL', 'https://fixture.invalid');
     vi.stubEnv('NEXT_PUBLIC_SUPABASE_ANON_KEY', 'fixture');
