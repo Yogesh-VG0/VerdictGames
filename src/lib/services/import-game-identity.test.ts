@@ -81,13 +81,14 @@ it("rejects disagreement between RAWG store details and listing links", async ()
 
 
 it("reserves rotation capacity and reports selected ages without fetching locked games", async () => {
-  const sql = vi.fn().mockResolvedValueOnce([{id:'a', title:'Priority', last_enriched_at:null}])
+  const sql = vi.fn().mockReturnValueOnce('') // empty ownership fragment outside Vercel rotation
+    .mockResolvedValueOnce([{id:'a', title:'Priority', last_enriched_at:null}])
     .mockReturnValueOnce('rotation_due_at') // nested SQL fragment
     .mockResolvedValueOnce([{id:'b', title:'Archive', last_enriched_at:new Date(Date.now()-72*3600000)}])
     .mockResolvedValue([]);
   const batch = await reEnrichBatch(sql as never,{limit:2});
-  expect(sql.mock.calls[0].at(-1)).toBe(1);
-  expect(sql.mock.calls[2].at(-1)).toBe(1);
+  expect(sql.mock.calls[1].at(-1)).toBe(1);
+  expect(sql.mock.calls[3].at(-1)).toBe(1);
   expect(batch.coverage).toEqual({compactSuccess:0, fullSuccess:0, supplementalSuccess:0, batchedIgdb:0, priority:1, rotating:1, locked:2, missing:1, oldestHours:72, deferred:0, exceptions:0});
   expect(batch.refreshed).toBe(0);
 });

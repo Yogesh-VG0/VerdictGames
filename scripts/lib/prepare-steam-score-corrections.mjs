@@ -38,7 +38,22 @@ const reviewedCompanyNames = [
 
 // The store lists the publisher for this collection and two companies for
 // Monster Loves You! Keep the catalogue's specific studio and co-creator hubs.
+// US Steam appdetails and matching sole game_sources owner, 2026-12-23.
+// These exceptions qualify a review denominator only. Console credits,
+// release dates and the catalogue title are not replaced by Steam PC data.
+const reviewedAppCredits = [
+  ["00d22195-eb2e-4449-b3ab-9d5a5f15304b", "assassins-creed-origins", 582160, "Assassin's Creed Origins", "Ubisoft", ["Ubisoft Montreal"], "Assassin's Creed® Origins"],
+  ["01eec4e0-f16c-4e0c-bc84-0d98702d1a0a", "fall-guys-ultimate-knockout", 1097150, "Fall Guys: Ultimate Knockout", "Mediatonic", ["Mediatonic"], "Fall Guys"],
+  ["00f3ba70-4ae5-4794-9c4b-b19ac9efe08f", "lost-planet-extreme-condition", 6510, "Lost Planet: Extreme Condition", "Capcom", ["CAPCOM Co., Ltd."], "Lost Planet™: Extreme Condition"],
+  ["01fef245-3fbc-4c32-a9e7-dbeaf7feb6f4", "middle-earth-shadow-of-mordor", 241930, "Middle-earth: Shadow of Mordor", "Feral Interactive", ["Monolith Productions"], "Middle-earth™: Shadow of Mordor™"],
+  ["01d9f3ae-1628-4a88-9b63-5f9d0d9586bc", "skate", 3354750, "skate.", "Electronic Arts Vancouver", ["Full Circle"], "skate."],
+  ["0219a164-63eb-4192-b733-577840df3f35", "sky-force-anniversary", 355050, "Sky Force Anniversary", "Crunching Koalas", ["Infinite Dreams"], "Sky Force Anniversary"],
+  ["0464b8b4-304b-4534-80e2-b2c40d535d54", "star-wars-jedi-knight-jedi-academy", 6020, "Star Wars Jedi Knight: Jedi Academy", "Aspyr Media", ["Raven Software"], "STAR WARS™ Jedi Knight - Jedi Academy™"],
+  ["0072d618-6610-491f-9a75-85ee9ee6c174", "the-coma-recut", 600090, "The Coma: Recut", "Digerati Distribution", ["Dvora Studio Co., Ltd."], "The Coma: Recut"],
+];
+export const reviewedRetryIds = Object.freeze(reviewedAppCredits.map(([id])=>id));
 const reviewedCredits = [
+  ...reviewedAppCredits,
   ['4e101686-0892-4775-97f1-5b1608bf5ab7','monster-loves-you',226740,'Monster Loves You!',
     'Radial Games',['Radial Games Corp','Dejobaan Games, LLC']],
   ['7f1a292a-7c7f-4293-9727-5cabd8cd770a','castlevania-anniversary-collection',1018010,
@@ -55,8 +70,8 @@ function matchesSteamIdentity(row, official) {
   const developer = normalize(row.developer);
   const reviewed = reviewedCredits.find(([id]) => id === row.id);
   if (reviewed) {
-    const [,slug,app,edition,legacy,credits] = reviewed;
-    return row.slug === slug && row.steam_app_id === app && row.title === edition && official.name === edition &&
+    const [,slug,app,edition,legacy,credits,storeName=edition] = reviewed;
+    return row.slug === slug && row.steam_app_id === app && row.title === edition && official.name === storeName &&
       row.developer === legacy && official.developers.length === credits.length &&
       credits.every((credit,i) => official.developers[i] === credit);
   }
