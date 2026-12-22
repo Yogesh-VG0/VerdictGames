@@ -551,7 +551,10 @@ const readScopedBrowsePool = unstable_cache(
 
 export async function readRankedCards(platform: string, page: number, size: number) {
   const { readVerdictRanks } = await import('./edge-prepared-browse');
-  const { total, expiresAt, items } = await readVerdictRanks(platform, page, size);
+  const { verifiedVercelHome } = await import('./homepage-isr');
+  const { total, expiresAt, items } = verifiedVercelHome() && process.env.VERDICT_SUPABASE_RANKS === '1'
+    ? await (await import('./public-verdict-ranks')).publicVerdictRanks(platform, page, size)
+    : await readVerdictRanks(platform, page, size);
   const scope = { ...DEFAULT_SEARCH_GAMES_STATE, sort: 'highest-rated' as const };
   const byId = new Map<string, Game>();
   for (let i = 0; i < items.length; i += 20) {
