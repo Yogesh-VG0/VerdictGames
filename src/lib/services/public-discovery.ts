@@ -9,7 +9,9 @@ import { checkedExclusions, rankColumns } from './public-verdict-ranks';
 import { visibilityExclusions } from '../catalogue-admission';
 
 const columns = rankColumns + ',confidence,score,monetization,is_free';
-const limit = 500;
+// The production Data API admits 1,000 rows. Keep keyset pagination serial
+// and verify every page before replacing the shared last-good index.
+const limit = 1000;
 
 type Source = Parameters<typeof isPublicContentAllowed>[0] & {
   id:string; slug:string; developer:string|null; publisher:string|null; cover_image?:string|null;
