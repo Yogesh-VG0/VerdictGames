@@ -9,7 +9,8 @@ import { motion, AnimatePresence } from "framer-motion";
 import { getRawgList, type RawgListGameItem, type RawgListType, type RawgListResponse } from "@/lib/api";
 import DiscoverySidebar from "@/components/DiscoverySidebar";
 import SortDropdown from '@/components/ui/SortDropdown';
-import { PlatformMarks } from "@/components/ui/PlatformIcon";
+import { calendarDestination } from "@/lib/utils/calendar-filters";
+import { PLATFORM_FILTER_OPTIONS, PlatformMarks } from "@/components/ui/PlatformIcon";
 import RawgInterest from "@/components/RawgInterest";
 import CatalogueCardArtwork, { CatalogueCardSkeleton } from "@/components/CatalogueCardArtwork";
 import { catalogueGameHref, upcomingGameHref } from "@/lib/utils/artwork";
@@ -21,7 +22,7 @@ import { cn } from "@/lib/utils";
 import { formatReleaseTiming } from '@/lib/utils/release-timing';
 
 const TABS = [
-  { id: "best-of-year" as RawgListType, label: "Most Anticipated", icon: Flame, desc: "Upcoming releases and Early Access games awaiting 1.0, ranked by RAWG library additions by default." },
+  { id: "best-of-year" as RawgListType, label: "Most Anticipated", icon: Flame, desc: "Upcoming releases and Early Access games awaiting full release." },
   { id: "popular-in-year" as RawgListType, label: 'Best by Year', icon: Trophy, desc: 'Top released games from the selected year' },
   { id: "all-time" as RawgListType, label: "All-Time Top 250", icon: Star, desc: "Community favourites through the years" },
   { id: "recent" as RawgListType, label: "New Releases", icon: Clock, desc: "Released in the last 30 days" },
@@ -141,6 +142,8 @@ export default function ExplorePage({ initialData, initialKey = '' }: { initialD
 
   const yearContext = year === currentYear ? 'Year in progress'
     : year === currentYear - 1 ? 'Last completed year' : 'Completed year';
+  const calendarPlatform = PLATFORM_FILTER_OPTIONS.find(option =>
+    option.value === platform || option.family?.some(value => value === platform));
   const activeTabInfo = TABS.find((t) => t.id === activeTab);
 
   return (
@@ -183,9 +186,9 @@ export default function ExplorePage({ initialData, initialKey = '' }: { initialD
 
       {activeTab === 'recent' && (
         <nav aria-label="Launch calendar" className="flex flex-wrap items-center gap-2 text-sm">
-          <span className="text-secondary">Calendar launches</span>
+          <span className="text-secondary">Calendar launches{calendarPlatform ? ' · ' + calendarPlatform.label : ''}</span>
           {([['This week','week'],['Last 30 days','last30']] as const).map(([label,range])=>(
-            <Link key={range} prefetch={false} href={'/calendar?range='+range}
+            <Link key={range} prefetch={false} href={calendarDestination('', calendarPlatform?.value ?? 'All', false, range)}
               className="inline-flex min-h-10 items-center rounded-xl border border-border bg-surface px-3 font-medium text-foreground hover:text-accent">
               {label}
             </Link>
@@ -237,6 +240,20 @@ export default function ExplorePage({ initialData, initialKey = '' }: { initialD
         </div>
         {params.size > 0 && <button className="h-11 px-3 text-sm text-accent underline" onClick={resetFilters}>Reset filters</button>}
       </div>
+      <nav aria-label="More discovery" className="grid grid-cols-2 gap-1 text-sm lg:grid-cols-1">
+        {[
+          ['Upcoming by date', '/search?sort=upcoming'],
+          ['Steam player growth', '/search?sort=trending'],
+          ['Recent Steam players', '/search?sort=trending&activity=popular'],
+          ...(process.env.NEXT_PUBLIC_VERDICT_CHARTS === '1'
+            ? [['Studios & publishers', '/search?sort=most-reviewed#studios']] : []),
+        ].map(([label, href]) => (
+          <Link key={href} href={href} prefetch={false}
+            className="inline-flex min-h-11 items-center rounded-lg px-2 text-secondary hover:bg-surface-2 hover:text-accent motion-safe:transition-colors">
+            {label}
+          </Link>
+        ))}
+      </nav>
       </DiscoverySidebar>
       <div className="min-w-0 space-y-5">
       <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between sm:gap-4">
@@ -244,6 +261,8 @@ export default function ExplorePage({ initialData, initialKey = '' }: { initialD
           <h2 className="text-lg font-bold text-foreground">{activeTab === 'popular-in-year' ? `Best of ${year}` : activeTab === 'all-time' ? (wantsRawg ? 'RAWG community ranking' : 'Verdict Top 250') : activeTabInfo?.label}</h2>
           <p className="max-w-3xl text-sm text-secondary leading-relaxed">{activeTab === 'popular-in-year'
             ? `${yearContext}. Releases from ${year}.`
+            : activeTab === 'recent' && sort === 'popular' ? 'Released in the last 30 days, ordered by review volume.'
+            : activeTab === 'best-of-year' && sort === 'default' ? 'RAWG library additions for upcoming games and Early Access titles awaiting full release.'
             : sort === 'want-to-play' ? 'Ranked by RAWG users who marked a game as want to play. Only games with a reported positive count appear.'
             : activeTab === 'all-time' && !wantsRawg ? 'Global positions · At least 100 reviews' : activeTabInfo?.desc}</p>
         </div>
@@ -261,6 +280,19 @@ export default function ExplorePage({ initialData, initialKey = '' }: { initialD
           </div></div>
         )}
       </div>
+      {(activeTab === 'recent' || activeTab === 'best-of-year') && (
+        <div role="group" aria-label="Discovery order" className="flex flex-wrap gap-2">
+          {exploreSortOptions(activeTab).filter(option => option.value === 'default' ||
+            option.value === (activeTab === 'recent' ? 'popular' : 'want-to-play')).map(option => (
+            <button key={option.value} type="button" aria-pressed={sort === option.value}
+              onClick={() => { if (sort !== option.value) updateFilters({ sort: option.value }); }}
+              className="min-h-11 rounded-xl border border-border px-3 text-sm font-medium text-secondary hover:text-foreground aria-pressed:border-accent/50 aria-pressed:bg-accent/10 aria-pressed:text-accent motion-safe:transition-colors">
+              {option.value === 'popular' ? 'Most reviewed' : option.value === 'want-to-play' ? 'RAWG want to play'
+                : activeTab === 'recent' ? 'Newest first' : 'RAWG library additions'}
+            </button>
+          ))}
+        </div>
+      )}
       {(query.data?.notice || query.data?.degraded) && !isPending && <p role="status" className="text-sm text-secondary">{query.data.notice || (query.data.source === 'rawg' ? 'Showing saved RAWG rankings while we check for updates.' : activeTab === 'best-of-year' ? 'Showing saved upcoming games. Community counts are temporarily unavailable.' : 'Some catalogue data is temporarily unavailable.')}</p>}
 
       {(isPending || query.isLoading) && <p role="status" className="flex items-center gap-2 text-sm text-secondary"><span className="h-2 w-2 rounded-full bg-accent motion-safe:animate-pulse" aria-hidden="true" />Updating games…</p>}

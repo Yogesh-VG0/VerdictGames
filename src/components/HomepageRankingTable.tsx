@@ -44,7 +44,7 @@ export default function HomepageRankingTable({ games }: { games: RankingGame[] }
       <p role="status" className="mb-2 text-xs text-secondary">{ranked.length} of {games.length} games in this collection. Rank shows the original homepage position.</p>
       {ranked.length > 0 && (
         <table className="w-full table-fixed border-collapse text-sm tabular-nums">
-          <caption className="sr-only">Top Rated homepage collection</caption>
+          <caption className="sr-only">Highest Verdict score homepage collection</caption>
           <thead className="text-xs text-secondary">
             <tr>
               <th scope="col" className="w-10 py-2 pr-2 text-left">Rank</th>
