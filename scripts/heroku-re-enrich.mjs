@@ -38,6 +38,7 @@ import { reEnrichBatch, queryIgdbDirect } from './lib/ingest-pipeline.mjs';
 
 import { admittedRotation, readMaintenanceBudget } from './lib/maintenance-provider-budget.mjs';
 import { enrichmentOutcome } from './lib/enrichment-outcome.mjs';
+import {checkRotationSource} from './lib/vercel-rotation-source.mjs';
 import {maintenanceSource, verifyFullWrites} from './lib/catalogue-receipts.mjs';
 const source=maintenanceSource(process.env,'re-enrich');
 const LIMIT = admittedRotation ? admittedRotation.games : process.argv.includes("--limit")
@@ -69,7 +70,8 @@ let run;
 let rotation = null;
 try {
   run = await startRun(sql, 're-enrich', { limit: LIMIT, ...source }, {strict:true});
-  const data = await reEnrichBatch(sql, { limit: LIMIT });
+  const excluded=await checkRotationSource(sql, admittedRotation);
+  const data = await reEnrichBatch(sql, { limit: LIMIT, excluded });
 
   const fullReadback=admittedRotation?.fullOnly ? await verifyFullWrites(sql,data.fullWrites,data.coverage) : null;
   if (data.log?.length > 0) {

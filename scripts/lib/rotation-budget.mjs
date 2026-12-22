@@ -1,3 +1,4 @@
+import {rotationPublisher} from '../../ops/maintenance-cron/vercel-rotation.mjs';
 import {selectLandscapeArtwork} from '../../src/lib/utils/artwork-policy.mjs';
 import {rawgSlotLimit} from './rawg-allocation.mjs';
 import {isFreshSlot} from '../../ops/maintenance-cron/slots.mjs';
@@ -10,7 +11,7 @@ export function rotationBudget(env,now=Date.now()){
   if(env.CATALOGUE_BUDGET_JOB!=='re-enrich'||!['v1','full-v2'].includes(env.CATALOGUE_ROTATION_CAPACITY)||
     env.CATALOGUE_ROTATION_CLAIMED!=='true'||env.CATALOGUE_SOURCE_MUTATION_GUARD!=='1'||
     env.CATALOGUE_FOLLOWUP_CRON_ENABLED!=='true'||env.CATALOGUE_SCOPED_PUBLICATION_HOLD!=='false'||
-    env.CATALOGUE_PUBLISHER_ENABLED!=='true'||!isFreshSlot(slot,now)||!/T(06|13):47:00\.000Z$/.test(slot))return null;
+    !rotationPublisher(env)||!isFreshSlot(slot,now)||!/T(06|13):47:00\.000Z$/.test(slot))return null;
   // The rotation share is fixed within the combined allocation.
   if (env.CATALOGUE_ROTATION_CAPACITY === 'full-v2') {
     if (env.CATALOGUE_ROTATION_RAWG_RESERVED !== '15500') return null;

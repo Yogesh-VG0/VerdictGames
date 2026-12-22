@@ -385,6 +385,9 @@ export async function ingestGameDirect(sql, query, options = {}) {
       SELECT 1 FROM public.games sibling WHERE sibling.igdb_id=g.igdb_id AND sibling.id<>g.id
     ) ELSE false END AS unique_igdb
     FROM public.games g WHERE g.id = ${expectedGameId}` : [];
+  if (process.env.VERDICT_VERCEL_HOME_CHUNK && options.lease && (!expectedGameId || !target ||
+      !fullRotation || !admittedRotation?.fullOnly))
+    throw Error('Vercel rotation requires an existing leased identity');
   if (expectedGameId && !target) return { success: false, message: "Expected catalogue game is missing" };
   if (options.rotationEvidence instanceof Map && Object.hasOwn(options,'queuedIgdbId') &&
       (Number(target?.igdb_id)!==Number(options.queuedIgdbId) ||
@@ -816,7 +819,7 @@ export async function ingestGameDirect(sql, query, options = {}) {
  * @param {object} [options]
  * @param {number} [options.limit] - max games per run (default 10, max 50)
  */
-export async function reEnrichBatch(sql, { limit = 10 } = {}) {
+export async function reEnrichBatch(sql, { limit = 10, excluded = [] } = {}) {
   const batchLimit = Math.min(Math.max(1, limit), admittedRotation?.games ?? 50);
   const deadline = Date.now()+35*60000;
   // Fail before contacting providers or claiming games on an older schema.
@@ -858,7 +861,7 @@ export async function reEnrichBatch(sql, { limit = 10 } = {}) {
       FROM cohorts
     )
     SELECT picked.*, summary.catalogue FROM summary LEFT JOIN (
-      SELECT g.id, g.title, g.igdb_id, g.last_enriched_at, g.unmapped FROM candidates g WHERE urgent
+      SELECT g.id, g.title, g.igdb_id, g.last_enriched_at, g.unmapped FROM candidates g WHERE urgent AND g.id <> ALL(${excluded}::uuid[])
       AND CASE WHEN g.failures > 0 THEN g.next_attempt_at
         ELSE LEAST(g.next_attempt_at, COALESCE(g.core_at + interval '1 day', '-infinity')) END <= now()
       AND (g.is_refreshing IS DISTINCT FROM true OR g.refresh_started_at < ${lockCutoff} OR g.refresh_started_at IS NULL)
@@ -878,7 +881,7 @@ export async function reEnrichBatch(sql, { limit = 10 } = {}) {
       FROM public.games g
       LEFT JOIN public.game_sources m ON m.game_id=g.id AND m.source_name='igdb' AND m.source_game_id=g.igdb_id::text
       LEFT JOIN public.maintenance_item_due_state s ON s.game_id=g.id AND s.job='re-enrich'
-      WHERE g.id <> ALL(${priority.map(game => game.id)}::uuid[])
+      WHERE g.id <> ALL(${priority.map(game => game.id).concat(excluded)}::uuid[])
         AND (NOT ${!!admittedRotation} OR g.last_enriched_at IS NULL OR g.last_enriched_at>now()
           OR g.last_enriched_at<=now()-interval '42 days')
         AND (g.is_refreshing IS DISTINCT FROM true OR g.refresh_started_at < ${lockCutoff} OR g.refresh_started_at IS NULL)

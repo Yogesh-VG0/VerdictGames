@@ -1,3 +1,4 @@
+import { vercelRotation } from './vercel-rotation.mjs';
 import { appendFileSync, readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { externalOwns, hourlyPlayersCron, matchesSlot, maxSlotAgeMs, parsePlan, parseUtcMinute, recoveryPlayerSlots, slots } from "./slots.mjs";
@@ -8,7 +9,12 @@ const publicationCompatibleJobs = new Set([
 ]);
 const requiredRepo = "Yogesh-VG0/VerdictGames";
 
-function publicationAllows(env, job) {
+function publicationAllows(env, job, automatic=false) {
+  if (env.VERDICT_VERCEL_HOME_CHUNK || env.CATALOGUE_VERCEL_ROTATION) {
+    // Releasing the Vercel enrichment hold must not enable other source
+    // writers. Keep staging identity proposals in the existing snapshot job.
+    return publicationCompatibleJobs.has(job) || (automatic && job === 're-enrich' && vercelRotation(env));
+  }
   return env.CATALOGUE_SCOPED_PUBLICATION_HOLD !== "true" || publicationCompatibleJobs.has(job);
 }
 
@@ -26,6 +32,10 @@ export async function resolveMaintenance(env, event, now = Date.now(), lookupRun
         env.GITHUB_TRIGGERING_ACTOR !== env.GITHUB_ACTOR || event.inputs?.scheduled_slot_utc ||
         !allowedJobs.has(event.inputs?.job)) {
       return { reason: "Manual dispatch is restricted to an authorized operator and a known job." };
+    }
+    if ((env.VERDICT_VERCEL_HOME_CHUNK || env.CATALOGUE_VERCEL_ROTATION) &&
+        !publicationAllows(env, event.inputs.job)) {
+      return { reason: "This manual source writer is not configured for Vercel." };
     }
     if (event.inputs.curated_list) {
       return event.inputs.job === "seed-curated-lists" && env.CATALOGUE_BOUNDED_CURATION === "true" &&
@@ -97,7 +107,7 @@ export async function resolveMaintenance(env, event, now = Date.now(), lookupRun
   if (!cron || !Object.hasOwn(slots, cron)) return { reason: "Automatic source or slot is not approved." };
   const [job, gate] = slots[cron];
   if (gate && env[gate] !== "true") return { reason: `Automatic ${job} is disabled.` };
-  if (!publicationAllows(env, job)) {
+  if (!publicationAllows(env, job, true)) {
     return { reason: "This job requires the controlled catalogue publication window." };
   }
   return { job, slot: slot === undefined ? undefined : new Date(slot).toISOString(),

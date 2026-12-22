@@ -77,3 +77,43 @@ test('actual scheduled fetch wrapper enforces the lower limit even on failed cal
   assert.match(r.stdout,/"budgetExhausted":\["rawg"\]/);
   assert.equal(r.stderr,'');
 });
+import { rotationBudget } from './rotation-budget.mjs';
+import { runCatalogueWrite } from './guarded-catalogue-write.mjs';
+import { checkRotationSource } from './vercel-rotation-source.mjs';
+import { resolveMaintenance } from '../../ops/maintenance-cron/resolve.mjs';
+
+const sha='1'.repeat(40);
+const chunk='0123456789.js';
+const live={...env,GITHUB_SHA:sha,GITHUB_REF:'refs/heads/main',GITHUB_REPOSITORY:'Yogesh-VG0/VerdictGames',
+  CATALOGUE_BUDGET_JOB:'re-enrich',AUTOMATIC_SLOT:'2026-12-22T06:47:00.000Z',
+  VERDICT_VERCEL_HOME_CHUNK:chunk,CATALOGUE_VERCEL_ROTATION:sha+':'+chunk,CATALOGUE_PUBLISHER_ENABLED:'false'};
+test('Vercel rotation requires the new origin binding, source guard, no hold and no concurrent publisher',()=>{
+  const at=Date.parse(live.AUTOMATIC_SLOT);
+  assert.equal(rotationBudget(live,at).games,124);
+  for(const changes of [{GITHUB_SHA:'2'.repeat(40)}, {CATALOGUE_PAIR_POLICY_ENABLED:'on'},
+    {CATALOGUE_SOURCE_MUTATION_GUARD:''},{CATALOGUE_SCOPED_PUBLICATION_HOLD:'true'},
+    {CATALOGUE_PUBLISHER_ENABLED:'true'},{VERDICT_VERCEL_HOME_CHUNK:''},
+    {CATALOGUE_ROTATION_CLAIMED:''},{CATALOGUE_VERCEL_ROTATION:''}])
+    assert.equal(rotationBudget({...live,...changes},at),null);
+});
+test('a Vercel rotation binds external ownership and never authorizes unrelated writers',async()=>{
+  const e={...live,GITHUB_ACTOR_ID:'9',CATALOGUE_EXTERNAL_CRON_ACTOR_ID:'9',GITHUB_RUN_ATTEMPT:'1',
+    CATALOGUE_CRON_ENABLED:'true',GITHUB_EVENT_NAME:'workflow_dispatch',GITHUB_ACTOR:'scheduler',GITHUB_TRIGGERING_ACTOR:'scheduler'};
+  const run=(slot,changes={})=>resolveMaintenance({...e,...changes},{inputs:{mode:'external_cron',scheduled_slot_utc:slot}},Date.parse(slot));
+  assert.deepEqual(await run(live.AUTOMATIC_SLOT),{job:'re-enrich',slot:live.AUTOMATIC_SLOT});
+  assert.ok((await run('2026-12-22T03:37:00.000Z')).reason);
+  assert.ok((await run(live.AUTOMATIC_SLOT,{CATALOGUE_SCOPED_PUBLICATION_HOLD:'true'})).reason);
+  assert.ok((await run(live.AUTOMATIC_SLOT,{CATALOGUE_VERCEL_ROTATION:''})).reason);
+});
+test('refuses a missing exclusion binding and propagates guarded rollback without requesting a bridge',async()=>{
+  await assert.rejects(checkRotationSource(null,{fullOnly:true},live),/admission failed/);
+  const previous=process.env;
+  try {
+    process.env={...previous,...live};
+    const error=Object.assign(Error('guard'),{code:'VG001'});
+    await assert.rejects(runCatalogueWrite({begin:callback=>callback({})},'provider-ingest',async(_,register)=>{
+      register(['11111111-1111-1111-1111-111111111111'],['proof']);
+      throw error;
+    }),e=>e===error);
+  } finally {process.env=previous;}
+});
