@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import {certificateGrant} from './certificate-recovery.mjs';
 import { isDeepStrictEqual } from 'node:util';
 import { migrationDigest } from './reconcile-current-data.mjs';
 import { withdrawalRoute } from './cloudflare-transition.mjs';
@@ -43,14 +44,17 @@ export async function switchWithdrawalGateway({opened,config,routePin,approval,a
   if(resumeCertificate)check(opened.candidate.predecessorPages && uuid(reconcileDeployment) && !writeToken);
   const beforeCertificate=opened.candidate.predecessorPages && (!reconcileDeployment || resumeCertificate);
   const {priorDeploymentId,from,until} = approval;
+  const grant=certificateGrant(opened.candidate,clock());
+  if(grant)check(resumeCertificate && !writeToken && grant.deployment===reconcileDeployment &&
+    grant.route===routePin && grant.original===approvalPin);
   const settleMs=10000;
   const verify = () => {
     const now = clock();
-    check(now >= from && now < until && migrationDigest(approval) === approvalPin &&
+    check(now >= from && (grant ? certificateGrant(opened.candidate,now)?.until===grant.until : now < until) && migrationDigest(approval) === approvalPin &&
       isDeepStrictEqual(approval,buildGatewayApproval(opened,config,routePin,priorDeploymentId,from,until)));
   };
   verify();
-  const prior = withdrawalRoute(config,opened,routePin,active,clock());
+  const prior = grant ? null : withdrawalRoute(config,opened,routePin,active,clock());
   const next = withdrawalRoute(config,opened,routePin,successor,clock());
   const url = 'https://api.cloudflare.com/client/v4/accounts/'+config.accountId+'/workers/scripts/'+approval.gateway+'/deployments';
   const message = 'Verdict Games gateway '+approvalPin;
@@ -134,7 +138,9 @@ export async function switchWithdrawalGateway({opened,config,routePin,approval,a
     check(settled.proof===proof && settled.claim_utc===initial.claim_utc &&
       isDeepStrictEqual((await history())[0],live));
   }
-  const route=beforeCertificate
+  const route=grant
+    ? await verifyHeldWithdrawalIngress(next.config,readToken,next.pins,config.cloudflareWithdrawal.applicationBuild,send)
+    : beforeCertificate
     ? await verifyPairIngress(next.config,readToken,next.pins,config.cloudflareWithdrawal.applicationBuild,opened.candidate,clock(),send)
     : await verifyCloudflareRouting(next.config,readToken,next.pins,send);
   const final=await state();

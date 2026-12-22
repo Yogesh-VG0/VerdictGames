@@ -2,6 +2,7 @@ import { bridgeWindow } from './bridge-window.mjs';
 import { servingCutoverBinding } from './serving-catalogue-cutover.mjs';
 import { isMissedWithdrawal } from "./missed-withdrawal.mjs";
 import assert from "node:assert/strict";
+import {certificateGrant} from './certificate-recovery.mjs';
 import { verifiedFrozenControls, cloudflareRouteIdentity, requireIsolatedGatewayVersions } from "./cloudflare-routing.mjs";
 import { migrationDigest } from "./reconcile-current-data.mjs";
 
@@ -82,7 +83,8 @@ export function buildCloudflareTransition({candidate, id}, configs) {
 export function verifyCloudflareTransition(opened, configs, ownerSha256, phase, now) {
   const proof = buildCloudflareTransition(opened, configs);
   requireMatch(phases.includes(phase) && sha(ownerSha256) && migrationDigest(proof) === ownerSha256 &&
-    Number.isSafeInteger(now) && proof.from <= now && now < proof.until);
+    Number.isSafeInteger(now) && proof.from <= now && (now < proof.until ||
+      (phase!=='active' && certificateGrant(opened.candidate,now)?.route===ownerSha256)));
   const {generation, routingVersion} = proof.routes[phase];
   // Page-gap verification also needs the still-live certificate deadline.
   // The reviewed release digest above binds this value to the predecessor.

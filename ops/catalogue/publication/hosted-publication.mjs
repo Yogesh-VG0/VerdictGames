@@ -1,4 +1,5 @@
 import {validRoutingVersion} from './cloudflare-routing.mjs';
+import {certificateGrant} from './certificate-recovery.mjs';
 import assert from "node:assert/strict";
 import { createHash, createHmac, timingSafeEqual } from "node:crypto";
 import { distributeDirtyBatch, verifyDirtyDistribution } from "./distribute-dirty-catalogue.mjs";
@@ -359,7 +360,8 @@ export async function runHostedPublication({ candidate, id, envelope, pairedRout
     active.projectionSha256 === successor.projectionSha256 && active.assetSha256 === successor.assetSha256);
   const checkReconciliation = () => {
     if (reconciling) assert.ok(recoverOnly && (candidate.withdrawal || serving && candidate.servingRollback?.previousBridge) && Number.isSafeInteger(reconcileUntil) &&
-      reconcileUntil <= until && clock() < reconcileUntil, 'Invalid or expired reconciliation window');
+      (reconcileUntil <= until || (resumeCertificate && certificateGrant(candidate,clock())?.until===reconcileUntil)) &&
+      clock() < reconcileUntil, 'Invalid or expired reconciliation window');
   };
   checkReconciliation();
   if (!await publicationEventsAvailable(control)) {

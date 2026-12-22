@@ -1,5 +1,6 @@
 import {hasPairAuthority} from './paired-rollout-authority.mjs';
 import {verifyRetainedDelivery} from './retained-delivery.mjs';
+import {bindCertificateGrant,certificateGrant} from './certificate-recovery.mjs';
 import {pathToFileURL as entryURL} from 'node:url';
 import {sealAcceptedRoutes} from './accepted-pair-routes.mjs';
 import {cloudflareRouteIdentity as routeIdentityForSeal} from './cloudflare-routing.mjs';
@@ -909,7 +910,9 @@ export async function run(env, allowPreparation = true, readBudget, admissionSam
     let gateway, reconcileUntil, resumeCertificate=false;
     async function pendingIngress(){
       const route=withdrawalRoute(config,opened,env.CATALOGUE_WITHDRAWAL_ROUTING_SHA256,successor,Date.now());
-      const ingress=await verifyPairIngress(route.config,readToken,route.pins,config.cloudflareWithdrawal.applicationBuild,candidate,Date.now());
+      const ingress=certificateGrant(candidate,Date.now())
+        ? await verifyHeldWithdrawalIngress(route.config,readToken,route.pins,config.cloudflareWithdrawal.applicationBuild)
+        : await verifyPairIngress(route.config,readToken,route.pins,config.cloudflareWithdrawal.applicationBuild,candidate,Date.now());
       if(route.config.cloudflareRouting.clientAssets){
         const pin=route.config.cloudflareRouting.clientAssets;
         if(hasPairAuthority(env)) await env.verifyDirect(pin);
@@ -934,7 +937,13 @@ export async function run(env, allowPreparation = true, readBudget, admissionSam
       assert.ok(!config.cloudflareWithdrawal?.acceptedShells && !config.cloudflareWithdrawal?.acceptedOrigins, 'Renewed pages require an already accepted handoff');
       const { priorDeploymentId, from, until, pin, reconcileDeployment } = JSON.parse(env.CATALOGUE_GATEWAY_ONCE);
       const routePin = env.CATALOGUE_WITHDRAWAL_ROUTING_SHA256;
-      const approval = buildGatewayApproval(opened, config, routePin, priorDeploymentId, from, until);
+      const certificateOnly=until>candidate.until;
+      if(certificateOnly){
+        assert.ok(!hasPairAuthority(env) && reconcileDeployment && restored && candidate.predecessorPages);
+        bindCertificateGrant(opened,heldDispatch(env),JSON.parse(env.CATALOGUE_GATEWAY_ONCE),Date.now());
+      }
+      const approval = buildGatewayApproval(opened, config, routePin, priorDeploymentId,
+        certificateOnly?candidate.from:from,certificateOnly?candidate.until:until);
       assert.ok(migrationDigest(approval) === pin && from <= Date.now() && Date.now() < until,
         'Gateway approval differs from the signed deployment or window');
       // Before reserving a transition or moving the catalogue, ensure
@@ -1318,9 +1327,10 @@ export async function run(env, allowPreparation = true, readBudget, admissionSam
             throw error;
           }
         }
+        const deadline=certificateGrant(candidate,Date.now())?.until??candidate.until;
         const accepted = mode === 'apply' && kind === 'generation' && publishProvider && release.generation === successor.generation &&
-            Date.now() < candidate.until
-          ? await waitForPublicationReadback({ read, deadline: candidate.until, async ownsRelease() {
+            Date.now() < deadline
+          ? await waitForPublicationReadback({ read, deadline, async ownsRelease() {
             const [deployed, state] = await Promise.all([cloud.readDeployment(), cloud.readLedger()]);
             return deployed === release.workerVersion && matches(state);
           } }) : await read() === 'accepted';

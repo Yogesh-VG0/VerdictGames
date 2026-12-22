@@ -1,4 +1,5 @@
 import {hasPairAuthority} from './paired-rollout-authority.mjs';
+import {checkCertificateGrant} from './certificate-recovery.mjs';
 import { bridgeWindow } from './bridge-window.mjs';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
@@ -51,7 +52,8 @@ export function checkHeldBody(env, body, now = Date.now()) {
   const c = JSON.parse(body);
   if(p.resumeCertificate)check(c.predecessorPages && c.servingRollback?.previousBridge && c.servingRollback.tableGeneration);
   if(c.servingRollback?.previousBridge){
-    check(p.mode==='apply' && !p.forward && c.from<=p.from && p.until<=c.until &&
+    if(p.until>c.until)checkCertificateGrant(c,p,JSON.parse(env.CATALOGUE_GATEWAY_ONCE),now);
+    check(p.mode==='apply' && !p.forward && c.from<=p.from &&
       sha(c.recoveryPredecessor) && bridgeWindow(c) && c.denied.length===7 &&
       c.plan.manifest.servingSourceWithdrawal && c.plan.manifest.fullCatalogueStage &&
       !c.withdrawal && !c.replacement && !c.scopedWithdrawalRecovery);
