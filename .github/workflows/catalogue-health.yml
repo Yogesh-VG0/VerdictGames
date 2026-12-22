@@ -34,6 +34,11 @@ jobs:
           SUPABASE_DB_URL: ${{ secrets.SUPABASE_DB_URL }}
           SCHEDULER_DB_MAX_CONNECTIONS: '1'
           SCHEDULER_DB_CONNECT_TIMEOUT_SECONDS: '5'
+          VERDICT_VERCEL_HOME_CHUNK: ${{ vars.VERDICT_VERCEL_HOME_CHUNK }}
+          CATALOGUE_PAIR_POLICY_ENABLED: ${{ vars.CATALOGUE_PAIR_POLICY_ENABLED }}
+          CATALOGUE_VERCEL_ROTATION: ${{ vars.CATALOGUE_VERCEL_ROTATION }}
+          CATALOGUE_SOURCE_MUTATION_GUARD: ${{ vars.CATALOGUE_SOURCE_MUTATION_GUARD }}
+          CATALOGUE_PUBLISHER_ENABLED: ${{ vars.CATALOGUE_PUBLISHER_ENABLED }}
           CATALOGUE_ROTATION_CAPACITY: ${{ vars.CATALOGUE_ROTATION_CAPACITY }}
           CATALOGUE_SCOPED_PUBLICATION_HOLD: ${{ vars.CATALOGUE_SCOPED_PUBLICATION_HOLD }}
           CATALOGUE_PLAYER_CRON_ENABLED: ${{ vars.CATALOGUE_PLAYER_CRON_ENABLED }}
@@ -45,9 +50,11 @@ jobs:
       - name: Install pinned browser driver
         if: ${{ !cancelled() && (steps.receipts.outcome == 'success' || steps.receipts.outcome == 'failure') }}
         run: npm install --ignore-scripts --no-save --package-lock=false --prefix "$RUNNER_TEMP/catalogue-health" playwright@1.65.1
-      - name: Check public signed routes, player observations and review evidence
+      - name: Check public catalogue routes, player observations and review evidence
         if: ${{ !cancelled() && (steps.receipts.outcome == 'success' || steps.receipts.outcome == 'failure') }}
         env:
+          VERDICT_VERCEL_HOME_CHUNK: ${{ vars.VERDICT_VERCEL_HOME_CHUNK }}
+          CATALOGUE_PAIR_POLICY_ENABLED: ${{ vars.CATALOGUE_PAIR_POLICY_ENABLED }}
           PLAYWRIGHT_MODULE_PATH: ${{ runner.temp }}/catalogue-health/node_modules/playwright/index.mjs
         run: node scripts/check-game-route-health.mjs
       - name: Check hosted news and deals freshness

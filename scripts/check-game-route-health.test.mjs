@@ -206,3 +206,41 @@ test('player browser only fetches a bounded number of same-origin observation re
   for (let i = 0; i < 64; i++) assert.equal(allow(request('script')), true);
   assert.equal(allow(request('fetch')), false);
 });
+
+test('pinned Vercel checks require provider, sitemap, player and review evidence with no legacy fallback', async () => {
+  const vercelChunk = 'abcdefgh.js';
+  const home = '<script src="/_next/static/immutable/chunks/abcdefgh.js"></script>' +
+    Array.from({length: 30}, (_, i) => '<a href="/game/g' + i + '">Game</a>').join('') + '</html>';
+  const validMap = '<urlset><url><loc>https://www.verdict.games/game/palworld</loc></url></urlset>';
+  const probe = ({ xml = validMap, mixed = false, ...fixture } = {}) => checkPublicCatalogueHealth({
+    now, vercelChunk, fetcher: async (url, options) => {
+      const path = new URL(url).pathname;
+      const headers = { 'x-vercel-id': 'test', 'content-type': 'text/html' };
+      if (path === '/') return new Response(home, { headers: { ...headers, age: '10', 'x-vercel-cache': 'HIT' } });
+      if (path === '/game/palworld') return new Response('<title>Palworld</title></html>', { headers });
+      if (path === '/api/auth/me') return Response.json({ success: false }, {
+        status: 401, headers: { ...headers, 'cache-control': 'private, no-store' } });
+      if (path === '/sitemap.xml') {
+        assert.equal(options.method, 'GET');
+        return new Response(xml, { headers: { ...headers, 'content-type': 'application/xml' } });
+      }
+      const response = await publicFixture(fixture)(url, options);
+      response.headers.set('x-vercel-id', 'test');
+      if (!mixed) response.headers.delete('x-verdict-generation');
+      return response;
+    },
+  });
+  const result = await probe();
+  assert.equal(result.signed, false);
+  assert.equal(result.vercel.chunk, vercelChunk);
+  assert.equal(result.activity.vercelHtml, 'current');
+  assert.equal(result.activity.signedHtml, undefined);
+  assert.equal(catalogueHealthAccepted({ ...result, signed: true }), false);
+  assert.equal(catalogueHealthAccepted(result), true);
+  for (const invalid of [{ mixed: true }, { xml: '<urlset></urlset>' }, { signedTotal: '3,000' }, { signedCount: '990' }]) {
+    assert.equal(catalogueHealthAccepted(await probe(invalid)), false);
+  }
+  for (const conflict of [{ pairPolicy: 'true' }, { expectedGeneration: activeGeneration }]) {
+    await assert.rejects(checkPublicCatalogueHealth({ vercelChunk, ...conflict, fetcher: assert.fail }), /Invalid origin pin/);
+  }
+});
