@@ -1,5 +1,6 @@
 // Independent of publication ownership and the private write freeze.
 // Only fixed anonymous URLs. Do not log remote text or follow redirects.
+import {appendFileSync} from 'node:fs';
 import {pathToFileURL} from 'node:url';
 import {countGameLinks} from './check-public-pages-health.mjs';
 export async function checkPublicExpiry({send=fetch,clock=Date.now,observe=()=>{},receipt}={}) {
@@ -42,6 +43,9 @@ export async function checkPublicExpiry({send=fetch,clock=Date.now,observe=()=>{
 }
 if(process.argv[1] && import.meta.url===pathToFileURL(process.argv[1]).href){
   const failures=await checkPublicExpiry({receipt(sample){
+    // Reuse the independent sample. Never add another hourly probe.
+    if (process.env.GITHUB_OUTPUT && sample.pages - sample.at <= 6*3600000)
+      appendFileSync(process.env.GITHUB_OUTPUT, 'renewal_due=true\n');
     console.log('Verified public observation '+JSON.stringify(sample));
   },observe(guard,deadline,remaining){
     const level=remaining<=6*3600000?'::warning::':'';

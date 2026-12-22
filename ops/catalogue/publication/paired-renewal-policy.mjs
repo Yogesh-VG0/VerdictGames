@@ -22,7 +22,9 @@ export function renewalPolicy(env,mode){
     !env.CATALOGUE_GATEWAY_ONCE&&!env.CATALOGUE_HELD_BRIDGE&&!env.CATALOGUE_FROZEN_RESTORE_ONCE&&
     env.CATALOGUE_REVIEWED_STEAM_CORRECTION_ENABLED!=='true'&&mode.full===true&&
     (env.GITHUB_WORKFLOW==='Scheduled maintenance'&&env.GITHUB_EVENT_NAME==='workflow_dispatch'&&
-      env.GITHUB_ACTOR_ID==='363931734'&&mode.leadHours===8&&Number.isSafeInteger(mode.slot)||
+      env.GITHUB_ACTOR_ID==='363931734'&&Number.isSafeInteger(mode.slot)&&
+      (mode.leadHours===8&&!mode.feedSlot ||
+       mode.leadHours===6&&mode.feedSlot===mode.slot-80*60000&&!mode.continuation)||
      env.GITHUB_WORKFLOW==='Prepare protected paired renewal'&&env.GITHUB_EVENT_NAME==='schedule'&&mode.leadHours===6));
   const p=JSON.parse(raw);
   check(p.kind==='frozen-pair-rotation-v1'&&p.head===env.GITHUB_SHA&&/^[a-f0-9]{40}$/.test(p.head)&&

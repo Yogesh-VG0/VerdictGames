@@ -28,7 +28,7 @@ import {readApplicationModules} from './read-application-modules.mjs';
 import {detachedRender,readPageInputs} from './hosted-page-inputs.mjs';
 import {buildPageLanes,coverageWindows} from './build-page-lanes.mjs';
 import {verifyPrivateRelease} from './verify-private-release.mjs';
-import {preparationMode} from './preparation-mode.mjs';
+import {preparationMode,verifyFallbackFeed} from './preparation-mode.mjs';
 import {privateParts} from './private-parts.mjs';
 import {pairedRuntimeReceipts} from './paired-runtime-receipts.mjs';
 import {prepareQueryLanes,compileQueryLane} from './prepare-query-lanes.mjs';
@@ -186,7 +186,8 @@ async function prepare(env){
     if(mode.continuation){
       check(cursor && feeds.saved.fetched_at==='2026-12-21T08:55:05.418Z' &&
         digest(feeds.saved.payload)==='73e8145d7d469ccf6fcd4ab5bb39d0c88dc6da5c3f6eaf6058b6b6fa76f417f9');
-    }else if(mode.slot)check(Date.parse(feeds.saved.fetched_at)>=mode.slot);
+    }else if(mode.feedSlot)verifyFallbackFeed(mode,feeds.saved);
+    else if(mode.slot)check(Date.parse(feeds.saved.fetched_at)>=mode.slot);
     const current=Date.now();
     const first=Math.ceil((current+60000)/180000)*180000;
     const windows=full?coverageWindows({now:current,closedPages,pages,expiresAt,upcoming:feeds.saved.fetched_at,
