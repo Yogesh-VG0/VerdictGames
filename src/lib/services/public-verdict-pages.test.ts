@@ -2,6 +2,8 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { correctedScoreIds } from '@/lib/utils/reviewed-igdb-identity.mjs';
 import { readRankedCards } from './search';
 
+vi.mock('../catalogue-admission', () => ({visibilityExclusions:'09a20379f73f8e1307ff0e32c9bde430d2147a92fd94d64e454a4b8ce759dc40'}));
+const excluded=Array.from({length:7},(_,i)=>'a0000000-0000-4000-a000-'+String(300+i).padStart(12,'0'));
 const rows = Array.from({length:260}, (_,i) => ({
   id: 'a0000000-0000-4000-a000-' + String(i).padStart(12,'0'),
   slug:'game-' + i, title:'Game ' + i, release_status:'released', release_date:'2021-10-01',
@@ -35,6 +37,7 @@ vi.mock('@/lib/supabase/public', () => ({
 }));
 
 beforeEach(()=>{
+  vi.stubEnv('VERDICT_DISCOVERY_EXCLUSIONS',excluded.join(','));
   vi.stubEnv('VERCEL_ENV','preview');
   vi.stubEnv('VERDICT_VERIFIED_HOME','1');
   vi.stubEnv('VERDICT_SUPABASE_RANKS','1');
@@ -69,4 +72,20 @@ it('rejects a multi-batch response that outlives its hydration deadline',async()
   vi.useFakeTimers({toFake:['Date']});
   state.lag=6100;
   await expect(readRankedCards('',1,40)).rejects.toThrow('Ranking changed');
+});
+
+it('rejects a changed binding before reading any ranked cards',async()=>{
+  vi.stubEnv('VERDICT_DISCOVERY_EXCLUSIONS','');
+  await expect(readRankedCards('',1,20)).rejects.toThrow('visibility');
+  expect(state.batches).toEqual([]);
+});
+
+it('rejects a denied identity even if the upstream filter returns it below the cutoff',async()=>{
+  const last=rows.at(-1)!;
+  const id=last.id;
+  try {
+    last.id=excluded[0];
+    await expect(readRankedCards('',1,20)).rejects.toThrow('visibility drift');
+    expect(state.batches).toEqual([]);
+  } finally { last.id=id; }
 });

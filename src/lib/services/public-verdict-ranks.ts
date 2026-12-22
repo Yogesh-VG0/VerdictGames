@@ -1,7 +1,17 @@
+import { createHash } from 'node:crypto';
+import { visibilityExclusions } from '../catalogue-admission';
 import { unstable_cache } from 'next/cache';
 import { getPublicSupabase } from '@/lib/supabase/public';
 import { correctedScoreIds } from '@/lib/utils/reviewed-igdb-identity.mjs';
 import { chartPostings } from '../../../ops/catalogue/database/discovery-charts.mjs';
+
+export function checkedExclusions(raw:string) {
+  const ids = raw.split(',').sort();
+  if (new Set(ids).size !== 7 || ids.length !== 7 ||
+      createHash('sha256').update(JSON.stringify(ids)).digest('hex') !== visibilityExclusions)
+    throw new Error('Discovery visibility binding changed');
+  return ids;
+}
 
 // Read one global prefix, regardless of platform or page. Every unreviewed
 // row after it is below the cutoff in the exact order used by chartPostings.
@@ -44,10 +54,11 @@ export function rankPrefix(prefix: Candidate[], corrections: Candidate[], day:st
   return ranks;
 }
 
-const ranking = unstable_cache(async (day:string) => {
+const ranking = unstable_cache(async (day:string, denied:string[]) => {
   const db = getPublicSupabase();
   const signal = AbortSignal.timeout(6000);
-  const query = () => db.from('games').select(rankColumns).filter('explore_primary_safe','eq',true).gte('review_count',100);
+  const query = () => db.from('games').select(rankColumns).filter('explore_primary_safe','eq',true).gte('review_count',100)
+    .not('id','in','('+denied.join(',')+')');
   // Read disjoint cohorts concurrently. The five reviewed corrections
   // may move above the ordinary score cutoff in either direction.
   const [prefix, extra] = await Promise.all([
@@ -60,13 +71,17 @@ const ranking = unstable_cache(async (day:string) => {
   if (prefix.error) throw prefix.error;
   if (extra.error) throw extra.error;
   const candidates = prefix.data as unknown as Candidate[];
-  return rankPrefix(candidates, extra.data as unknown as Candidate[], day);
-}, ['public-verdict-ranks-v1'], { revalidate:300, tags:['public-search'] });
+  const corrections = extra.data as unknown as Candidate[];
+  if ([...candidates,...corrections].some(row => denied.includes(row.id)))
+    throw new Error('Ranking visibility drift');
+  return rankPrefix(candidates, corrections, day);
+}, ['public-verdict-ranks-v2', visibilityExclusions], { revalidate:300, tags:['public-search'] });
 
 export async function publicVerdictRanks(platform:string, page:number, size:number) {
   if (!Number.isInteger(size) || size < 1 || size > 40 || !Number.isSafeInteger(page) || page < 1)
     throw new Error('Invalid ranking window');
-  const global = await ranking(new Date().toISOString().slice(0,10));
+  const denied = checkedExclusions(process.env.VERDICT_DISCOVERY_EXCLUSIONS ?? '');
+  const global = await ranking(new Date().toISOString().slice(0,10), denied);
   const scoped = platform ? global.filter(row => row.platforms.includes(platform)) : global;
   // No page lease. This bounds only the current request's hydration of
   // public cards. The proxy independently verifies visibility on each visit.

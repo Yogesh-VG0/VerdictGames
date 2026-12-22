@@ -1,23 +1,14 @@
-import { createHash } from 'node:crypto';
 import { gzipSync, gunzipSync } from 'node:zlib';
 import { unstable_cache } from 'next/cache';
 import { buildSearchApiPath, searchGamesStateToFilters, type SearchGamesState } from '@/lib/search';
 import { getPublicSupabase } from '@/lib/supabase/public';
 import { isPublicContentAllowed } from '@/lib/utils/public-safety.mjs';
 import { buildDiscoveryIndex, selectDiscoveryPage } from './public-discovery-index.mjs';
-import { rankColumns } from './public-verdict-ranks';
+import { checkedExclusions, rankColumns } from './public-verdict-ranks';
 import { visibilityExclusions } from '../catalogue-admission';
 
 const columns = rankColumns + ',confidence,score,monetization,is_free';
 const limit = 500;
-
-export function checkedExclusions(raw:string) {
-  const ids = raw.split(',').sort();
-  if (new Set(ids).size !== 7 || ids.length !== 7 ||
-      createHash('sha256').update(JSON.stringify(ids)).digest('hex') !== visibilityExclusions)
-    throw new Error('Discovery visibility binding changed');
-  return ids;
-}
 
 type Source = Parameters<typeof isPublicContentAllowed>[0] & {
   id:string; slug:string; developer:string|null; publisher:string|null;
