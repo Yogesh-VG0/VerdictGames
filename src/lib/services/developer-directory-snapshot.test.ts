@@ -102,3 +102,23 @@ it('resolves reviewed missing and publisher credits through the protected ID loo
     expect(result?.games.map(row=>row.slug)).toEqual([slug]);
   }
 });
+
+it('finds co-developer hubs without admitting a different edition, unsafe content or changed credit', async () => {
+  vi.stubEnv('DEVELOPER_DIRECTORY_SNAPSHOT_ENABLED', 'true');
+  fakes.directory.mockResolvedValue({ data: { payload: directory(Date.now()) } });
+  for (const [id, slug, steam_app_id, developer, hub, name] of [
+    ['2aa4e805-67c2-4328-9adc-1af78c2e337e','ball-x-pit',2062430,'Kenny Sun','kenny-sun-and-friends','Kenny Sun and Friends'],
+    ['4e101686-0892-4775-97f1-5b1608bf5ab7','monster-loves-you',226740,'Radial Games','dejobaan-games','Dejobaan Games'],
+    ['7f1a292a-7c7f-4293-9727-5cabd8cd770a','castlevania-anniversary-collection',1018010,'Konami Digital Entertainment','m2','M2'],
+  ] as const) {
+    const game = {...safe, id, slug, steam_app_id, developer};
+    fakes.rows.mockImplementation(filter => filter === 'id' ? [game] : []);
+    const result = await loadDeveloperHub(hub);
+    expect(result?.name).toBe(name);
+    expect(result?.games.map(row=>row.slug)).toEqual([slug]);
+    for (const change of [{steam_app_id:1},{developer:'Changed'},{description:'Hentai game.'},{cover_image:null}]) {
+      fakes.rows.mockImplementation(filter => filter === 'id' ? [{...game,...change}] : []);
+      expect(await loadDeveloperHub(hub)).toBeNull();
+    }
+  }
+});

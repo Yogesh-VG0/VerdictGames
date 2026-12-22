@@ -3,7 +3,7 @@ import { unstable_cache } from "next/cache";
 import { SITE_URL } from "@/lib/seo";
 import { collectSitemapRows } from "@/lib/seo/sitemap";
 import { isPublicSafeGame } from "@/lib/utils/publicSafety";
-import { reviewedGameMetadata } from '@/lib/utils/reviewed-game-metadata.mjs';
+import { developerHubCredits } from '@/lib/utils/reviewed-game-metadata.mjs';
 import { slugify } from '@/lib/utils/slugify';
 import { GAME_DETAIL_SLUG_REDIRECTS } from '@/lib/services/game-detail';
 
@@ -83,9 +83,10 @@ const getCachedDynamicSitemapPages = unstable_cache(
     const developers = new Set<string>();
     for (const game of publicGames) {
       if (!game.cover_image) continue;
-      const slug = slugify(reviewedGameMetadata(game).developer ?? game.developer ?? '');
-      if (!/^[a-z0-9_-]{1,150}$/.test(slug)) continue;
-      developers.add(slug);
+      for (const name of developerHubCredits(game)) {
+        const slug = slugify(name);
+        if (/^[a-z0-9_-]{1,150}$/.test(slug)) developers.add(slug);
+      }
     }
     const developerPages: MetadataRoute.Sitemap = [...developers].map(slug => ({
       url: `${SITE_URL}/developers/${slug}`, changeFrequency: 'weekly', priority: 0.6,

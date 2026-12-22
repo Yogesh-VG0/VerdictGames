@@ -120,6 +120,8 @@ export function reviewedGameMetadata(row) {
 // Match the old developer too, so subsequent source edits take precedence.
 /** @type {Array<[string, string, number, string, string]>} */
 export const reviewedStoreDevelopers = [
+  // Steam 2062430 and Devolver's October 15, 2025 launch announcement.
+  ["2aa4e805-67c2-4328-9adc-1af78c2e337e", "ball-x-pit", 2062430, "Kenny Sun", "Kenny Sun and Friends"],
   ["06406996-7257-4a05-906d-396b4013231d", "yakuza-4-remastered", 1105500, "SEGA", "RGG Studio"],
   ["105bb390-2ca5-4c42-9bc4-2eaa4f9d5da3", "townscaper", 1291340, "Raw Fury", "Oskar Stålberg"],
   ["1dd9ef7e-3348-42f6-abcb-cacee60e2684", "going-medieval", 1029780, "Eipix Entertainment", "Foxy Voxel"],
@@ -226,4 +228,25 @@ function reviewedFields(row) {
     ...(typeof row.description === 'string' && row.description.startsWith(correction.startsWith) && { description: correction.description }),
     ...(row.id === valheimDeveloper.id && row.developer === valheimDeveloper.oldName && { developer: valheimDeveloper.name }),
   };
+}
+
+// Co-developers belong in hubs and sitemaps. They never override the primary
+// credit or independently authorize a Steam review or score correction.
+/** @type {typeof reviewedStoreDevelopers} */
+const coDevelopers = [
+  // https://store.steampowered.com/app/226740/ and https://mly2.radialgames.com/
+  ["4e101686-0892-4775-97f1-5b1608bf5ab7", "monster-loves-you", 226740, "Radial Games", "Dejobaan Games"],
+  // Konami confirms M2 developed the adaptation https://www.konami.com/games/us/en/topics/1254/
+  ["7f1a292a-7c7f-4293-9727-5cabd8cd770a", "castlevania-anniversary-collection", 1018010, "Konami Digital Entertainment", "M2"],
+];
+export const reviewedHubMemberships = [...reviewedStoreDevelopers, ...coDevelopers];
+
+/** @param {Parameters<typeof reviewedGameMetadata>[0]} row */
+export function developerHubCredits(row) {
+  const primary = reviewedGameMetadata(row).developer ?? row.developer;
+  const names = primary ? [primary] : [];
+  for (const [id, slug, app, legacy, name] of coDevelopers) {
+    if (row.id === id && row.slug === slug && row.steam_app_id === app && row.developer === legacy) names.push(name);
+  }
+  return names;
 }
