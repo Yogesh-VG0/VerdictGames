@@ -12,10 +12,14 @@ export function calendarFilters(params: URLSearchParams) {
   return { month: parseCalendarPageState(params).month, platform, future: params.get('from') === 'today' } as const;
 }
 
-export function calendarDestination(month: string, platform: Platform | 'All', future: boolean) {
+export function calendarDestination(month: string, platform: Platform | 'All', future: boolean, range?: 'week' | 'last30') {
   const path = buildCalendarPagePath(month);
   const params = new URLSearchParams(path.split('?')[1]);
   const key = Object.entries(keys).find(([, name]) => name === platform)?.[0];
+  if (range) {
+    params.delete('month');
+    params.set('range',range);
+  }
   if (key) params.set('platform', key);
   if (future) params.set('from', 'today');
   return params.size ? '/calendar?' + params : '/calendar';
