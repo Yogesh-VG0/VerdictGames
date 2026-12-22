@@ -1,3 +1,4 @@
+import { studioDisplayName } from '@/lib/utils/studio-display.mjs';
 import { cache } from 'react';
 import { unstable_cache } from 'next/cache';
 import type { DeveloperHub } from '@/lib/api';
@@ -89,10 +90,10 @@ const cachedDeveloperHub = unstable_cache(async (slug: string, names: string[]):
   }).sort((a, b) => b.releaseDate.localeCompare(a.releaseDate));
   if (!games.length) return null;
   const name = slug === valheimDeveloper.legacySlug && games.length === 1 && games[0].id === valheimDeveloper.id
-    ? valheimDeveloper.name : names[0];
+    ? valheimDeveloper.name : studioDisplayName(names[0]);
   return { name, slug, gameCount: games.length,
     averageScore: Math.round(games.reduce((sum, game) => sum + game.score, 0) / games.length), games };
-}, ['developer-hub-v7'], { revalidate: DEVELOPER_PAGE_REVALIDATE_SECONDS });
+}, ['developer-hub-v8'], { revalidate: DEVELOPER_PAGE_REVALIDATE_SECONDS });
 
 const coalesceDeveloperHub = createRelatedReadCoalescer<DeveloperHub | null>();
 

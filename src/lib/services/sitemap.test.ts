@@ -6,8 +6,8 @@ vi.mock('@/lib/supabase/server', () => ({
     rpc: () => ({
       abortSignal: async () => ({
         data: {
-          version: 2, complete: true, count: 4, sitemapRevision: '1', withdrawalRevision: '1',
-          paths: ['/game/public', '/developers/studio', '/lists/changed', '/profile/removed'],
+          version: 2, complete: true, count: 5, sitemapRevision: '1', withdrawalRevision: '1',
+          paths: ['/game/public', '/developers/studio', '/developers/unknown', '/lists/changed', '/profile/removed'],
         },
       }),
     }),
@@ -29,6 +29,7 @@ describe('cold sitemap reads', () => {
     const urls = (await loadSitemap()).map(page => new URL(page.url).pathname);
     expect(urls).toContain('/game/public');
     expect(urls).toContain('/developers/studio');
+    expect(urls).not.toContain('/developers/unknown');
     expect(urls.filter(path => /^\/(profile|lists)\//.test(path))).toEqual([]);
     expect(from).not.toHaveBeenCalled();
   });
@@ -49,6 +50,24 @@ describe('cold sitemap reads', () => {
     expect(paths).toContain('/developers/dejobaan-games');
     game.steam_app_id = 1;
     expect((await loadSitemap()).map(page => new URL(page.url).pathname)).not.toContain('/developers/dejobaan-games');
+  });
+
+  it('matches directory membership while retaining games without a known or unambiguous developer', async () => {
+    vi.stubEnv('NEXT_PUBLIC_SUPABASE_URL', 'https://fixture.invalid');
+    vi.stubEnv('NEXT_PUBLIC_SUPABASE_ANON_KEY', 'fixture');
+    vi.stubEnv('SITEMAP_SNAPSHOT_ENABLED', 'false');
+    const rows = ['Unknown', 'ArenaNet®', 'ArenaNet', '5pb.', '5pb', 'POPPY WORKS.', 'Poppy Works', 'Other', 'Other.']
+      .map((developer, i) => ({ developer, id: String(i), title: 'Game ' + i, slug: 'game-' + i, cover_image: '/art' }));
+    const query = {
+      select: () => query, order: () => query, limit: () => query,
+      abortSignal: async () => ({ data: rows, error: null }),
+    };
+    from.mockReturnValue(query);
+    const paths = (await loadSitemap()).map(page => new URL(page.url).pathname);
+    expect(paths.filter(path => path.startsWith('/developers/'))).toEqual([
+      '/developers/arenanet', '/developers/5pb', '/developers/poppy-works',
+    ]);
+    expect(paths.filter(path => path.startsWith('/game/'))).toHaveLength(rows.length);
   });
 
   it('coalesces concurrent catalogue scans and retries after a failed scan', async () => {

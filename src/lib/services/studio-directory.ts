@@ -1,3 +1,4 @@
+import { listedStudioName, matchesStudioName, studioDisplayName } from '@/lib/utils/studio-display.mjs';
 import { slugify } from '@/lib/utils/slugify';
 import { developerHubCredits } from '@/lib/utils/reviewed-game-metadata.mjs';
 import { GAME_DETAIL_SLUG_REDIRECTS } from '@/lib/utils/game-slug-redirects.mjs';
@@ -26,11 +27,9 @@ export function buildStudioDirectory(rows: StudioSource[]) {
     const credited = new Set<string>();
     const { id, slug: gameSlug, steam_app_id, developer } = row;
     for (const credit of developerHubCredits({ id, slug: gameSlug, steam_app_id, developer })) {
-      const name = credit.trim();
+      const name = studioDisplayName(credit);
+      if (!listedStudioName(name)) continue;
       const slug = slugify(name);
-      if (!/^[a-z0-9_-]{1,150}$/.test(slug) || !/[a-z0-9]/.test(slug) ||
-          /^(unknown|n-a|na|tba|none|unknown-developer)$/.test(slug) ||
-          name.length > 120 || /[\p{Cc}]/u.test(name)) continue;
       const existing = studios.get(slug);
       if (existing && existing.name.toLowerCase() !== name.toLowerCase()) collisions.add(slug);
       if (credited.has(slug)) continue;
@@ -52,7 +51,7 @@ export function studioPage(studios: StudioEntry[], params: Record<string, string
   const q = typeof params.q === 'string' ? params.q.trim().slice(0, 120) : '';
   const sort = params.sort === 'name' ? 'name' : 'count';
   const query = q.normalize('NFC').toLowerCase();
-  const matches = studios.filter(({ name }) => name.normalize('NFC').toLowerCase().includes(query));
+  const matches = studios.filter(({ name }) => matchesStudioName(name, query));
   const collator = new Intl.Collator('en', { numeric: true, sensitivity: 'base' });
   matches.sort((a, b) => (sort === 'count' ? b.count - a.count : 0) ||
     collator.compare(a.name, b.name) || a.slug.localeCompare(b.slug, 'en'));

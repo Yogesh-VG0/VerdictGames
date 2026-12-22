@@ -1,3 +1,4 @@
+import { listedStudioName } from '../utils/studio-display.mjs';
 import { reviewedGameMetadata } from '../utils/reviewed-game-metadata.mjs';
 import { GAME_DETAIL_SLUG_REDIRECTS } from '../utils/game-slug-redirects.mjs';
 import { isPublicContentAllowed } from '../utils/public-safety.mjs';
@@ -24,8 +25,8 @@ export function sitemapRowPaths(table, row) {
   if (!row.title || !slugPattern.test(row.slug || '') || Object.hasOwn(GAME_DETAIL_SLUG_REDIRECTS, row.slug)
     || row.unsafe_description || !isPublicContentAllowed(row)) return [];
   const paths = ['/game/' + row.slug];
-  const developer = slugify(reviewedGameMetadata(row).developer ?? row.developer ?? '');
-  if (row.has_art && developerPattern.test(developer)) paths.push('/developers/' + developer);
+  const developer = (reviewedGameMetadata(row).developer ?? row.developer ?? '').trim();
+  if (row.has_art && listedStudioName(developer)) paths.push('/developers/' + slugify(developer));
   return paths;
 }
 

@@ -3,8 +3,8 @@ import { unstable_cache } from "next/cache";
 import { SITE_URL } from "@/lib/seo";
 import { collectSitemapRows } from "@/lib/seo/sitemap";
 import { isPublicSafeGame } from "@/lib/utils/publicSafety";
-import { developerHubCredits } from '@/lib/utils/reviewed-game-metadata.mjs';
-import { slugify } from '@/lib/utils/slugify';
+import { buildStudioDirectory } from './studio-directory';
+import { listedStudioSlug } from '@/lib/utils/studio-display.mjs';
 import { GAME_DETAIL_SLUG_REDIRECTS } from '@/lib/services/game-detail';
 
 import { getServerSupabase } from "@/lib/supabase/server";
@@ -80,20 +80,12 @@ const getCachedDynamicSitemapPages = unstable_cache(
       priority: game.score >= 80 ? 0.9 : game.score >= 50 ? 0.8 : 0.7,
     }));
 
-    const developers = new Set<string>();
-    for (const game of publicGames) {
-      if (!game.cover_image) continue;
-      for (const name of developerHubCredits(game)) {
-        const slug = slugify(name);
-        if (/^[a-z0-9_-]{1,150}$/.test(slug)) developers.add(slug);
-      }
-    }
-    const developerPages: MetadataRoute.Sitemap = [...developers].map(slug => ({
+    const developerPages: MetadataRoute.Sitemap = buildStudioDirectory(publicGames).map(({ slug }) => ({
       url: `${SITE_URL}/developers/${slug}`, changeFrequency: 'weekly', priority: 0.6,
     }));
     return [...gamePages, ...developerPages];
   }),
-  ["sitemap-catalogue-v8"],
+  ["sitemap-catalogue-v9"],
   { revalidate: SITEMAP_REVALIDATE_SECONDS }
 );
 
@@ -124,7 +116,8 @@ export async function loadSitemap(): Promise<MetadataRoute.Sitemap> {
 
   if (process.env.SITEMAP_SNAPSHOT_ENABLED === 'true') {
     const paths = await readPublishedSnapshot();
-    return [...staticPages, ...paths.filter(path => path.startsWith("/game/") || path.startsWith("/developers/")).map(path => ({ url: SITE_URL + path }))];
+    return [...staticPages, ...paths.filter(path => path.startsWith("/game/") ||
+      (path.startsWith("/developers/") && listedStudioSlug(path.slice("/developers/".length)))).map(path => ({ url: SITE_URL + path }))];
   }
 
   // Dynamic game pages
