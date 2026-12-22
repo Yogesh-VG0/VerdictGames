@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import { connection } from "next/server";
+import { withCachedHomeRender } from "@/lib/services/homepage-budget";
 import { requireCompleteHome, verifiedVercelHome } from "@/lib/services/homepage-isr";
 import { CalendarDays, Flame, Scale, Trophy } from "lucide-react";
 import HeroCarousel from "@/components/HeroCarousel";
@@ -51,14 +52,14 @@ export default async function HomePage() {
   // Proxy admission runs before every Vercel cache hit, including stale HTML.
   const regenerate = verifiedVercelHome();
   if (!regenerate) await connection();
-  const [homepageResult, anticipatedResult, chart] = await Promise.all([
+  const [homepageResult, anticipatedResult, chart] = await withCachedHomeRender(() => Promise.all([
     loadHomepageDataWithStatus(),
     loadHomepageMostAnticipatedWithStatus(),
     process.env.NEXT_PUBLIC_VERDICT_CHARTS === '1'
       ? import('@/lib/services/search').then(({readAuthoritativePreparedBrowse}) =>
           readAuthoritativePreparedBrowse({...DEFAULT_SEARCH_GAMES_STATE, sort:'highest-rated'}))
       : null,
-  ]);
+  ]));
   const { data: homepage } = homepageResult;
   if (regenerate) requireCompleteHome(homepageResult, anticipatedResult);
   const mostAnticipatedGames = anticipatedResult.data;

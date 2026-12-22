@@ -1,4 +1,4 @@
-import {buildingPreview, homepageSignal} from './homepage-budget';
+import {renderingCachedHome, homepageSignal} from './homepage-budget';
 import { getServerSupabase } from '@/lib/supabase/server';
 import { getRawgUpcoming, type RawgListItem } from '@/lib/external/rawg';
 import { isUpcomingSnapshot } from '@/lib/external/rawg-snapshot.mjs';
@@ -16,7 +16,7 @@ async function readPublishedUpcomingSnapshot() {
   if (process.env.SUPABASE_SERVICE_ROLE_KEY && process.env.NEXT_PUBLIC_SUPABASE_URL) {
     try {
       const { data, error } = await getServerSupabase().from('gx_cache').select('payload,fetched_at')
-        .eq('feed_key', UPCOMING_SNAPSHOT_KEY).abortSignal(homepageSignal(AbortSignal.timeout(buildingPreview() ? 4500 : 1500))).maybeSingle();
+        .eq('feed_key', UPCOMING_SNAPSHOT_KEY).abortSignal(homepageSignal(AbortSignal.timeout(renderingCachedHome() ? 4500 : 1500))).maybeSingle();
       if (!error && data && isUpcomingSnapshot(data.payload) && Number.isFinite(Date.parse(data.fetched_at))) {
         stored = { results: data.payload.results, fetchedAt: data.fetched_at, complete: data.payload.complete === true && data.payload.count === data.payload.results.length };
         if (stored.complete) return stored;

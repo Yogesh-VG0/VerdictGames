@@ -37,7 +37,7 @@ import { mapGameRow } from "@/lib/db/mappers";
 import { GAME_CARD_COLUMNS_WITH_DESC, REVIEWED_CARD_COLUMNS_WITH_DESC } from "@/lib/db/columns";
 import { admitCataloguePayload, coalesceCatalogueRead, IncompleteCatalogueRead, readCachedCatalogue } from '@/lib/db/cached-catalogue';
 import { measureHomepagePhase, startHomepagePhase } from '@/lib/services/homepage-timing';
-import { boundedHomepageRead, buildingPreview, currentHomepageSignal } from '@/lib/services/homepage-budget';
+import { boundedHomepageRead, renderingCachedHome, currentHomepageSignal } from '@/lib/services/homepage-budget';
 import { isFutureDate } from "@/lib/utils";
 import {
   filterQualityGames,
@@ -1493,7 +1493,7 @@ export async function loadHomepageMostAnticipatedWithStatus() {
       // Next retains the last successful cache value during stale revalidation.
       // The isolated build may run outside the database region. Keep each
       // database call bounded and allow the full sequence only at build time.
-      const snapshot = await boundedHomepageRead(buildingPreview() ? 9000 : 3500, getCachedHomepageMostAnticipated);
+      const snapshot = await boundedHomepageRead(renderingCachedHome() ? 9000 : 3500, getCachedHomepageMostAnticipated);
       if (isValidAnticipationSnapshot(snapshot.fetchedAt)) {
         const today = new Date(Date.now()).toISOString().slice(0, 10);
         return {
@@ -1561,17 +1561,17 @@ function isReservedHomepageTopRatedGame(game: Game): boolean {
 }
 
 export async function fetchHomepageData(): Promise<HomepageData> {
-  // Cold build readers may queue behind two other database rounds. The
-  // per-call and runtime deadlines remain independent of this build budget.
-  const coldBuild = buildingPreview();
+  // Initial and background page renders may queue behind two other database rounds. The
+  // interactive API deadlines remain independent of the page render.
+  const pageRender = renderingCachedHome();
   // Rail cache lookups can overlap. The queue above caps database refreshes
   // even when stale lookups start background work together.
   const [heroResult, trendingPrimaryResult, newReleasesResult, topRatedResult, recsResult] = await Promise.allSettled([
-    measureHomepagePhase('rail_hero', () => boundedHomepageRead(coldBuild ? 18000 : 9000, readCurrentHomepageHero)),
-    measureHomepagePhase('rail_trending', () => boundedHomepageRead(coldBuild ? 18000 : 7500, cachedTrending)),
-    measureHomepagePhase('rail_new_releases', () => boundedHomepageRead(coldBuild ? 18000 : 7500, cachedNewReleases)),
-    measureHomepagePhase('rail_top_rated', () => boundedHomepageRead(coldBuild ? 18000 : 9000, cachedTopRated)),
-    measureHomepagePhase('rail_recommendations', () => boundedHomepageRead(coldBuild ? 18000 : 9000, cachedRecommendations)),
+    measureHomepagePhase('rail_hero', () => boundedHomepageRead(pageRender ? 18000 : 9000, readCurrentHomepageHero)),
+    measureHomepagePhase('rail_trending', () => boundedHomepageRead(pageRender ? 18000 : 7500, cachedTrending)),
+    measureHomepagePhase('rail_new_releases', () => boundedHomepageRead(pageRender ? 18000 : 7500, cachedNewReleases)),
+    measureHomepagePhase('rail_top_rated', () => boundedHomepageRead(pageRender ? 18000 : 9000, cachedTopRated)),
+    measureHomepagePhase('rail_recommendations', () => boundedHomepageRead(pageRender ? 18000 : 9000, cachedRecommendations)),
   ]);
 
   const finishSelection = startHomepagePhase('candidate_selection');

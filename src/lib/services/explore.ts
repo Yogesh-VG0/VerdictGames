@@ -9,7 +9,7 @@ import { matchReviewedCatalogueRelease } from './reviewed-catalogue-releases';
 import { reviewedUpcomingArtwork } from '@/lib/utils/reviewed-upcoming-artwork';
 import { EXPLORE_GENRES } from '@/lib/utils/explore-filters';
 import { normalizeTitle } from '@/lib/utils/slugify';
-import { boundedHomepageRead, buildingPreview, homepageSignal } from '@/lib/services/homepage-budget';
+import { boundedHomepageRead, renderingCachedHome, homepageSignal } from '@/lib/services/homepage-budget';
 import { isPrimaryDiscoveryGame } from '@/lib/utils/discovery';
 import { dedupePublicCanonicalRows } from '@/lib/utils/publicCanonical';
 import { confidenceWeightedScore } from '@/lib/utils/quality';
@@ -36,7 +36,7 @@ const readUpcomingMatches = unstable_cache(async (ids:number[], includeReviewedN
   const matched = includeReviewedNintendo
     ? query.or(`rawg_id.in.(${ids.join(',')}),and(slug.eq.${reviewed.slug},igdb_id.eq.${reviewed.igdbId})`)
     : query.in('rawg_id',ids);
-  const {data,error} = await matched.abortSignal(homepageSignal(AbortSignal.timeout(buildingPreview() ? 4500 : 1800)));
+  const {data,error} = await matched.abortSignal(homepageSignal(AbortSignal.timeout(renderingCachedHome() ? 4500 : 1800)));
   if (error) throw error;
   return (data || []).map(reconcileStoreRelease);
 }, ['upcoming-public-matches-v4'], {revalidate:300,tags:['public-explore']});

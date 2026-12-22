@@ -30,6 +30,14 @@ export async function boundedHomepageRead<T>(ms: number, read: () => Promise<T>)
   }
 }
 
-export function buildingPreview() {
-  return verifiedVercelHome() && process.env.VERDICT_HOME_PRERENDER === '1';
+// Only the guarded page render may use background regeneration deadlines.
+// API requests running concurrently retain their interactive limits.
+const cacheRender = new AsyncLocalStorage<boolean>();
+
+export function withCachedHomeRender<T>(read: () => Promise<T>): Promise<T> {
+  return verifiedVercelHome() ? cacheRender.run(true, read) : read();
+}
+
+export function renderingCachedHome() {
+  return cacheRender.getStore() === true;
 }
