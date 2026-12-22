@@ -15,54 +15,70 @@ export async function measureEnrichment(tx) {
     WHERE a.attrelid='public.maintenance_item_due_state'::regclass AND NOT a.attisdropped`;
   if (![0,5].includes(schema?.present) || schema.compatible!==schema.present)
     throw Error('Incomplete compact observation schema');
-  const observations = schema.present===5 ? tx`
-      SELECT g.last_enriched_at, g.igdb_id, g.steam_app_id,
-        CASE WHEN g.igdb_id>0 AND count(*) OVER (PARTITION BY g.igdb_id)=1
-          AND s.gallery_igdb_id=g.igdb_id THEN s.gallery_at END AS gallery,
-        CASE WHEN g.steam_app_id>0 AND count(*) OVER (PARTITION BY g.steam_app_id)=1
-          AND s.listing_app_id=g.steam_app_id THEN s.listing_at END AS listing,
-        s.compact_at AS compact
-      FROM public.games g LEFT JOIN public.maintenance_item_due_state s ON s.game_id=g.id AND s.job='re-enrich'`
-    : tx`
-      SELECT g.last_enriched_at, g.igdb_id, g.steam_app_id,
-        NULL::timestamptz AS gallery, NULL::timestamptz AS listing, NULL::timestamptz AS compact
-      FROM public.games g`;
-  const [row] = await tx`
-    WITH observations AS MATERIALIZED (
-      ${observations}
-    ), combined AS (
-      SELECT *, greatest(CASE WHEN compact<=now() THEN compact END,
-        CASE WHEN last_enriched_at<=now() THEN last_enriched_at END) AS core
-      FROM observations
-    ), coverage AS (
-      -- LEAST ignores NULL in PostgreSQL. Explicitly reject missing applicable fields.
-      -- The due-state PK (job,game_id) ensures exactly one row per game.
-      SELECT *, CASE WHEN core IS NOT NULL
-          AND (coalesce(igdb_id,0)<=0 OR gallery<=now())
-          AND (coalesce(steam_app_id,0)<=0 OR listing<=now())
-        THEN least(core,gallery,listing) END AS covered_at
-      FROM combined
-    )
-    SELECT count(*)::int AS total,
-      count(*) FILTER (WHERE covered_at>=now()-interval '7 days')::int AS field_week,
-      count(*) FILTER (WHERE covered_at>=now()-interval '45 days')::int AS field_fresh,
-      count(*) FILTER (WHERE covered_at IS NULL)::int AS field_unknown,
-      floor(extract(epoch FROM (now()-min(covered_at)))/3600)::int AS field_oldest_hours,
-      count(*) FILTER (WHERE last_enriched_at BETWEEN now()-interval '7 days' AND now())::int AS week,
-      count(*) FILTER (WHERE last_enriched_at BETWEEN now()-interval '45 days' AND now())::int AS fresh,
-      count(*) FILTER (WHERE last_enriched_at IS NULL OR last_enriched_at>now())::int AS unknown,
-      count(*) FILTER (WHERE last_enriched_at < now()-interval '90 days')::int AS ancient,
-      floor(extract(epoch FROM (now()-min(last_enriched_at) FILTER (WHERE last_enriched_at<=now())))/3600)::int AS oldest_hours,
-      count(*) FILTER (WHERE igdb_id>0)::int AS gallery_scope,
-      count(*) FILTER (WHERE steam_app_id>0)::int AS listing_scope,
-      count(*) FILTER (WHERE gallery BETWEEN now()-interval '45 days' AND now())::int AS gallery_fresh,
-      count(*) FILTER (WHERE listing BETWEEN now()-interval '45 days' AND now())::int AS listing_fresh,
-      floor(extract(epoch FROM (now()-min(gallery) FILTER (WHERE gallery<=now())))/3600)::int AS gallery_oldest_hours,
-      floor(extract(epoch FROM (now()-min(listing) FILTER (WHERE listing<=now())))/3600)::int AS listing_oldest_hours,
-      count(*) FILTER (WHERE compact BETWEEN now()-interval '7 days' AND now())::int AS compact_week,
-      count(*) FILTER (WHERE compact BETWEEN now()-interval '45 days' AND now())::int AS compact_fresh,
-      count(*) FILTER (WHERE core>=now()-interval '45 days')::int AS core_fresh
-    FROM coverage`;
+  // One repeatable-read snapshot, eight disjoint ranges of the covering
+  // index. Ownership must be checked globally, including outside this range.
+  const row = {};
+  for (const first of [0, 2, 4, 6, 8, 10, 12, 14]) {
+    const lower = first.toString(16) + '0000000-0000-0000-0000-000000000000';
+    const upper = (first+1).toString(16) + 'fffffff-ffff-ffff-ffff-ffffffffffff';
+    const observations = schema.present===5 ? tx`
+        SELECT g.last_enriched_at, g.igdb_id, g.steam_app_id,
+          CASE WHEN g.igdb_id>0 AND s.gallery_at IS NOT NULL AND s.gallery_igdb_id=g.igdb_id
+            THEN CASE WHEN NOT EXISTS (SELECT 1 FROM public.games other
+              WHERE other.igdb_id=g.igdb_id AND other.id<>g.id) THEN s.gallery_at END END AS gallery,
+          CASE WHEN g.steam_app_id>0 AND s.listing_at IS NOT NULL AND s.listing_app_id=g.steam_app_id
+            THEN CASE WHEN NOT EXISTS (SELECT 1 FROM public.games other
+              WHERE other.steam_app_id=g.steam_app_id AND other.id<>g.id) THEN s.listing_at END END AS listing,
+          s.compact_at AS compact
+        FROM public.games g LEFT JOIN public.maintenance_item_due_state s ON s.game_id=g.id AND s.job='re-enrich'`
+      : tx`
+        SELECT g.last_enriched_at, g.igdb_id, g.steam_app_id,
+          NULL::timestamptz AS gallery, NULL::timestamptz AS listing, NULL::timestamptz AS compact
+        FROM public.games g`;
+    const [part] = await tx`
+      WITH observations AS MATERIALIZED (
+        ${observations} WHERE g.id BETWEEN ${lower}::uuid AND ${upper}::uuid
+      ), combined AS (
+        SELECT *, greatest(CASE WHEN compact<=now() THEN compact END,
+          CASE WHEN last_enriched_at<=now() THEN last_enriched_at END) AS core
+        FROM observations
+      ), coverage AS (
+        -- LEAST ignores NULL in PostgreSQL. Explicitly reject missing applicable fields.
+        -- The due-state PK (job,game_id) ensures exactly one row per game.
+        SELECT *, CASE WHEN core IS NOT NULL
+            AND (coalesce(igdb_id,0)<=0 OR gallery<=now())
+            AND (coalesce(steam_app_id,0)<=0 OR listing<=now())
+          THEN least(core,gallery,listing) END AS covered_at
+        FROM combined
+      )
+      SELECT count(*)::int AS total,
+        count(*) FILTER (WHERE covered_at>=now()-interval '7 days')::int AS field_week,
+        count(*) FILTER (WHERE covered_at>=now()-interval '45 days')::int AS field_fresh,
+        count(*) FILTER (WHERE covered_at IS NULL)::int AS field_unknown,
+        floor(extract(epoch FROM (now()-min(covered_at)))/3600)::int AS field_oldest_hours,
+        count(*) FILTER (WHERE last_enriched_at BETWEEN now()-interval '7 days' AND now())::int AS week,
+        count(*) FILTER (WHERE last_enriched_at BETWEEN now()-interval '45 days' AND now())::int AS fresh,
+        count(*) FILTER (WHERE last_enriched_at IS NULL OR last_enriched_at>now())::int AS unknown,
+        count(*) FILTER (WHERE last_enriched_at < now()-interval '90 days')::int AS ancient,
+        floor(extract(epoch FROM (now()-min(last_enriched_at) FILTER (WHERE last_enriched_at<=now())))/3600)::int AS oldest_hours,
+        count(*) FILTER (WHERE igdb_id>0)::int AS gallery_scope,
+        count(*) FILTER (WHERE steam_app_id>0)::int AS listing_scope,
+        count(*) FILTER (WHERE gallery BETWEEN now()-interval '45 days' AND now())::int AS gallery_fresh,
+        count(*) FILTER (WHERE listing BETWEEN now()-interval '45 days' AND now())::int AS listing_fresh,
+        floor(extract(epoch FROM (now()-min(gallery) FILTER (WHERE gallery<=now())))/3600)::int AS gallery_oldest_hours,
+        floor(extract(epoch FROM (now()-min(listing) FILTER (WHERE listing<=now())))/3600)::int AS listing_oldest_hours,
+        count(*) FILTER (WHERE compact BETWEEN now()-interval '7 days' AND now())::int AS compact_week,
+        count(*) FILTER (WHERE compact BETWEEN now()-interval '45 days' AND now())::int AS compact_fresh,
+        count(*) FILTER (WHERE core>=now()-interval '45 days')::int AS core_fresh
+      FROM coverage`;
+    for (const [key,value] of Object.entries(part)) {
+      if (key.endsWith('oldest_hours')) {
+        row[key] = value === null ? row[key] ?? null : Math.max(row[key] ?? 0, value);
+      } else {
+        row[key] = (row[key] ?? 0) + value;
+      }
+    }
+  }
   return enrichmentReport(row);
 }
 
