@@ -414,3 +414,21 @@ test('daily recent games and rotating UTC windows cover 30 past and 45 upcoming 
   assert.equal(calls,14);
   assert.deepEqual([...days].sort((a,b)=>a-b),Array.from({length:75},(_,i)=>i-29));
 });
+
+test('soundtrack bundles cannot consume a new or retained discovery slot', async()=>{
+  const now=Date.now();
+  const bundles=[{...candidate,slug:'always-with-you-game-and-ost'},
+    {...candidate,slug:'havencraft-game-and-soundtrack'},
+    {...candidate,title:'Fixture Game + Original Soundtrack'}];
+  const music={...candidate,slug:'the-soundtrack-game',title:'The Soundtrack Game'};
+  const proposal={state:'awaiting-identity-review',sourceFetchedAt:new Date(now).toISOString(),candidates:[...bundles,music]};
+  assert.equal(pickNewIdentityCandidate(proposal,bundles[0].slug,now),music);
+  assert.equal(discoveryCandidateWindow(bundles,[],0).rows.length,0);
+  for(const entry of bundles){
+    let reason;
+    assert.equal(await prepareHostedDiscoveryIdentity(null,entry,{
+      hasCapacity:()=>assert.fail('unnecessary provider budget'),onDeferred:r=>reason=r
+    }),null);
+    assert.equal(reason,'soundtrack-bundle');
+  }
+});

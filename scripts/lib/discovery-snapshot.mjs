@@ -2,7 +2,7 @@ import { rawgFetchJson } from './rawg-client.mjs';
 import { isUpcomingSnapshot } from '../../src/lib/external/rawg-snapshot.mjs';
 import { collectRawgPages } from '../../src/lib/external/rawg-discovery.mjs';
 import { hasOptionalMaintenanceFetchCapacity } from './maintenance-provider-budget.mjs';
-import { selectEssentialDiscoveryGames } from './essential-discovery.mjs';
+import { isSoundtrackBundle, selectEssentialDiscoveryGames } from './essential-discovery.mjs';
 import { isPublicRawgContentAllowed } from '../../src/lib/utils/public-safety.mjs';
 
 const rankingEndpoint = 'https://api.rawg.io/api/games/lists/popular';
@@ -35,8 +35,9 @@ export function discoveryReviewTurn(turn, independent) {
 }
 
 export function discoveryCandidateWindow(upcoming, supplemental, slot, prioritySlug) {
-  const eligible = rows => rows.filter(row => /^[a-z0-9-]{1,100}$/.test(row.slug) && isPublicRawgContentAllowed(row));
-  const supplementalRows = eligible(supplemental.slice(0, supplementalWindowSize)).map(row => ({ ...row, supplemental: true }));
+  const eligible = rows => rows.filter(row => /^[a-z0-9-]{1,100}$/.test(row.slug) &&
+    !isSoundtrackBundle(row) && isPublicRawgContentAllowed(row));
+  const supplementalRows = eligible(supplemental).slice(0, supplementalWindowSize).map(row => ({ ...row, supplemental: true }));
   // A Steam-chart referral carries an independent AppID requirement. Keep
   // that evidence when the same identity also appears in Upcoming.
   const referredIds = new Set(supplementalRows.map(row => row.id));
