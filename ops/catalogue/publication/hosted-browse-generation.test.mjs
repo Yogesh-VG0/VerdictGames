@@ -99,3 +99,57 @@ test('reads the canonical protected Browse adapter without following redirects o
   const cached = createBrowseOrderReader(key, async () => Response.json({ success: true }));
   await assert.rejects(cached('top-rated'), /source did not verify/);
 });
+
+test('lost Browse activation stops once and next invocation verifies committed bytes without writes', async t => {
+  const storage = new DatabaseSync(':memory:');
+  t.after(() => storage.close());
+  storage.exec('CREATE TABLE game (id TEXT PRIMARY KEY, slug TEXT, detail TEXT)');
+  const item = { id: '3d1931b3-14bf-4c68-8c77-207b819bc4b2', slug: 'hades' };
+  storage.prepare('INSERT INTO game VALUES (?,?,?)').run(item.id, item.slug, JSON.stringify(item));
+  const fence = { generation: 'a'.repeat(64), epoch: 4, denied: [] };
+  let stage, writes = 0, activations = 0, sourcePages = 0, lost = true;
+  const db = {
+    prepare(sql) {
+      return { bind(...values) {
+        const all = async () => {
+          if (sql.startsWith('SELECT id,slug,detail')) sourcePages++;
+          const results = storage.prepare(sql).all(...values).map(row => ({...row}));
+          if (sql.startsWith('INSERT INTO browse_release(')) {
+            activations++;
+            if (lost) throw new DOMException('Lost activation response', 'TimeoutError');
+          }
+          return { results, meta: { rows_written: 1 } };
+        };
+        return { all, first: async () => (await all()).results[0] ?? null };
+      } };
+    },
+    async batch(statements) {
+      writes++;
+      return Promise.all(statements.map(s => s.all()));
+    },
+  };
+  const options = { db, apply: true, clock: () => Date.UTC(2026,11,22,3), stage: label => { stage = label; },
+    readFence: async () => fence, quota: async () => ({ plan:'free', scope:'account' }),
+    hold: async ({ batchSha256, writes }) => ({ batchSha256, rows:writes, deadline:Date.UTC(2026,11,22,4) }),
+    rank: games => ['relevance','recently-added','upcoming'].map(sort => ({ sort, identities: games, exact:true })),
+    readOrder: async sort => ({sort, ids:[item.id], totalIsExact:true, observedAt:Date.UTC(2026,11,22,3)}) };
+  await assert.rejects(publishHostedBrowse(options), { name:'TimeoutError' });
+  assert.equal(stage,'activate release pointer');
+  assert.equal(activations,1);
+  const before = writes;
+  lost = false;
+  const committed = storage.prepare('SELECT generation FROM browse_release').get();
+  const resumed = await publishHostedBrowse({...options, readOrder: () => assert.fail('re-read qualified orders')});
+  assert.equal(resumed.generation,committed.generation);
+  assert.equal(resumed.outcome,'browse-generation-current');
+  assert.equal(stage,'committed page verification');
+  let reads = 0;
+  await assert.rejects(publishHostedBrowse({...options,readFence: async () => ++reads === 1 ? fence :
+    {...fence, denied:[item.id]}}), /visibility moved/);
+  await assert.rejects(publishHostedBrowse({...options,readFence: async () => ({...fence,epoch:5})}), /Committed Browse pages/);
+  storage.exec("UPDATE browse_release_page SET body='{}' WHERE mode='newest'");
+  await assert.rejects(publishHostedBrowse(options), /Committed Browse pages/);
+  assert.equal(sourcePages,1);
+  assert.equal(activations,1);
+  assert.equal(writes,before);
+});
