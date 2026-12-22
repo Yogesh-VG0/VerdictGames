@@ -5,7 +5,7 @@ import { chartPostings } from '../../../ops/catalogue/database/discovery-charts.
 
 // Read one global prefix, regardless of platform or page. Every unreviewed
 // row after it is below the cutoff in the exact order used by chartPostings.
-const columns = [
+export const rankColumns = [
   'id','slug','title','description','tags','genres','is_adult','cover_image','platforms',
   'explore_primary_safe','explore_early_access','is_provisional','is_featured_manual',
   'verdict_score','verdict_label','review_count','release_status','release_date',
@@ -47,7 +47,7 @@ export function rankPrefix(prefix: Candidate[], corrections: Candidate[], day:st
 const ranking = unstable_cache(async (day:string) => {
   const db = getPublicSupabase();
   const signal = AbortSignal.timeout(6000);
-  const query = () => db.from('games').select(columns).filter('explore_primary_safe','eq',true).gte('review_count',100);
+  const query = () => db.from('games').select(rankColumns).filter('explore_primary_safe','eq',true).gte('review_count',100);
   // Read disjoint cohorts concurrently. The five reviewed corrections
   // may move above the ordinary score cutoff in either direction.
   const [prefix, extra] = await Promise.all([

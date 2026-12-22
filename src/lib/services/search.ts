@@ -644,7 +644,11 @@ async function readRankedBrowsePage(state: SearchGamesState, pool: RankedBrowseP
 }
 
 export async function readAuthoritativePreparedBrowse(state: SearchGamesState): Promise<PaginatedResponse<Game> | null> {
-  const edge = await measureBrowsePhase('browse_edge', () => readEdgePreparedBrowse(state));
+  const independent = hasDiscoveryScope(state) && process.env.VERDICT_SUPABASE_DISCOVERY === '1' &&
+    (await import('./homepage-isr')).verifiedVercelHome();
+  const edge: Awaited<ReturnType<typeof readEdgePreparedBrowse>> = independent
+    ? await (await import('./public-discovery')).publicDiscoveryPage(state)
+    : await measureBrowsePhase('browse_edge', () => readEdgePreparedBrowse(state));
   if (!edge) return null;
   const { expiresAt, items, ...pagination } = edge;
   const ids = items.map(({ id }) => id).sort();
@@ -655,7 +659,7 @@ export async function readAuthoritativePreparedBrowse(state: SearchGamesState): 
     const cards = !ids.length ? [] : await measureBrowsePhase('browse_cards', () => published.size
       ? readBrowseCards(ids, projection, scope, published) : readSharedBrowseCards(ids, projection, scope));
     const byId = new Map(cards.map(game => [game.id, game]));
-    if (!usesEdgePreparedBrowse(state) || Date.now() >= expiresAt || cards.length !== ids.length ||
+    if ((!independent && !usesEdgePreparedBrowse(state)) || Date.now() >= expiresAt || cards.length !== ids.length ||
         !items.every(({ id, slug }) => byId.get(id)?.slug === slug) ||
         (state.minReviews && cards.some(game => game.reviewCount < Number(state.minReviews)))) return null;
     const ordered = items.map(({ id }) => byId.get(id)!);
