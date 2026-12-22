@@ -5,7 +5,7 @@ import { pickIgdbStorefrontCandidate, pickNewIdentityCandidate, prepareHostedDis
 import { getProvider, providerBudgets } from "./maintenance-provider-budget.mjs";
 import { RawgRequestError } from "./rawg-client.mjs";
 import { isPublicContentAllowed, isPublicRawgContentAllowed } from "../../src/lib/utils/public-safety.mjs";
-import { discoveryCandidateWindow, discoveryReleaseWindow, prepareCatalogueDiscovery } from "./discovery-snapshot.mjs";
+import { discoveryCandidateWindow, discoveryReleaseWindow, discoveryReviewTurn, prepareCatalogueDiscovery } from "./discovery-snapshot.mjs";
 
 const candidate = { slug: "fixture-new-game", title: "Fixture New Game", providerId: 1, releaseDate: "2026-12-03" };
 const record = { slug: candidate.slug, title: candidate.title, rawg_id: 1, steam_app_id: 2,
@@ -378,4 +378,14 @@ test("review includes unrated recent releases through UTC rollover without dropp
   const releases = ["2026-12-03", "2026-12-04", "2026-12-31", "2027-01-02", "2027-02-03", null]
     .map((released, id) => ({ released, id, ratings_count: 0, tba: !released }));
   assert.deepEqual(discoveryReleaseWindow(releases, Date.parse("2027-01-02T23:59:59Z")).map(x => x.id), [3, 1, 4, 2, 5]);
+});
+test("successful independent IGDB and console slots cannot starve alternate RAWG windows", () => {
+  const games = Array.from({ length: 160 }, (_, index) => upcomingGame(index + 1));
+  const windows = Array.from({ length: 4 }, (_, day) => {
+    const turn = 4 * day + 2;
+    assert.equal(discoveryReviewTurn(turn, false), turn);
+    const { windowIndex, qualificationTurn } = discoveryCandidateWindow(games, [], discoveryReviewTurn(turn, true));
+    return [windowIndex, qualificationTurn];
+  });
+  assert.deepEqual(windows, [[0, 0], [1, 0], [0, 1], [1, 1]]);
 });

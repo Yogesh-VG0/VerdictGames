@@ -27,6 +27,13 @@ export function discoveryReleaseWindow(results, timestamp) {
   return rows;
 }
 
+// In the independent provider schedule, odd turns prefer IGDB and every
+// fourth turn can serve Nintendo. The dedicated RAWG turn must traverse
+// every window even when all other providers succeed and consume their slots.
+export function discoveryReviewTurn(turn, independent) {
+  return independent && turn % 4 === 2 ? Math.floor(turn / 4) : turn;
+}
+
 export function discoveryCandidateWindow(upcoming, supplemental, slot, prioritySlug) {
   const eligible = rows => rows.filter(row => /^[a-z0-9-]{1,100}$/.test(row.slug) && isPublicRawgContentAllowed(row));
   const supplementalRows = eligible(supplemental.slice(0, supplementalWindowSize)).map(row => ({ ...row, supplemental: true }));
@@ -89,7 +96,7 @@ export async function refreshDiscoverySnapshot(sql, onSnapshot, onReceipt) {
 
 /** Prepare discovery evidence for the service-only scheduler receipt. Canonical
  * identity, alias ownership and visibility must be checked before publication. */
-export async function prepareCatalogueDiscovery(sql, snapshot, supplemental = [], { slot, prioritySlug } = {}) {
+export async function prepareCatalogueDiscovery(sql, snapshot, supplemental = [], { slot, prioritySlug, independent = false } = {}) {
   if (!isUpcomingSnapshot(snapshot) || !snapshot.complete || snapshot.count !== snapshot.results.length) {
     throw new Error('Discovery candidates require a complete source snapshot');
   }
@@ -97,7 +104,7 @@ export async function prepareCatalogueDiscovery(sql, snapshot, supplemental = []
   const timestamp = Number.isFinite(scheduledAt) ? scheduledAt : Date.now();
   const turn = Math.floor(timestamp / (6 * 60 * 60_000));
   const releases = discoveryReleaseWindow(snapshot.results, timestamp);
-  const { rows, windowIndex, windowCount, qualificationTurn } = discoveryCandidateWindow(releases, supplemental, turn, prioritySlug);
+  const { rows, windowIndex, windowCount, qualificationTurn } = discoveryCandidateWindow(releases, supplemental, discoveryReviewTurn(turn, independent), prioritySlug);
   return sql.begin('read only', async tx => {
     await tx`SET LOCAL lock_timeout='250ms'`;
     await tx`SET LOCAL statement_timeout='1500ms'`;

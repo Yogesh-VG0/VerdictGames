@@ -145,7 +145,7 @@ try {
             }
           }
           proposal = await prepareCatalogueDiscovery(sql, snapshot, supplemental, {
-            slot: process.env.AUTOMATIC_SLOT,
+            slot: process.env.AUTOMATIC_SLOT, independent: independentDiscovery,
             prioritySlug: process.env.CATALOGUE_DISCOVERY_PRIORITY_SLUG,
           });
         } catch {
@@ -212,7 +212,10 @@ try {
         identityQualification = first ? 'deferred' : 'no-current-candidate';
         for (const candidate of [first, next]) {
           if (!candidate) break;
-          const attempt = { slug: candidate.slug, providerId: candidate.providerId, lane: candidate.supplemental ? 'supplemental' : 'upcoming' };
+          const today = new Date(Number.isFinite(scheduledAt) ? scheduledAt : Date.now()).toISOString().slice(0, 10);
+          const recent = !candidate.tba && candidate.releaseDate && candidate.releaseDate < today;
+          const attempt = { slug: candidate.slug, providerId: candidate.providerId,
+            lane: candidate.supplemental ? 'supplemental' : recent ? 'recent' : 'upcoming' };
           identityAttempts.push(attempt);
           let checked;
           try {
