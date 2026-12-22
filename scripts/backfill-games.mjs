@@ -28,6 +28,7 @@ import { readFileSync, writeFileSync, existsSync } from "fs";
 import { startRun, finishRun, acquireLock, releaseLock, checkMinInterval, isInfrastructureDbError } from './lib/scheduler-logger.mjs';
 import { connectDb, closeDb } from './lib/db-connect.mjs';
 import { ingestGameDirect } from './lib/ingest-pipeline.mjs';
+import {sharedRawgLimit} from './lib/maintenance-provider-budget.mjs';
 import { rawgFetchJson } from './lib/rawg-client.mjs';
 
 // ── Load .env for local dev ──
@@ -55,7 +56,7 @@ const args = Object.fromEntries(
 
 const YEAR_FROM    = parseInt(args["year-from"]   ?? "2022");
 const YEAR_TO      = parseInt(args["year-to"]     ?? String(new Date().getFullYear()));
-const LIMIT        = Math.max(1, Math.min(60, parseInt(args["limit"] ?? "60") || 6));
+const LIMIT        = Math.max(1, Math.min(sharedRawgLimit ? 2 : 60, parseInt(args["limit"] ?? "60") || 6));
 const MAX_PAGES    = Math.max(1, Math.min(10, parseInt(args["pages"] ?? "4") || 2));
 const CONCURRENCY  = Math.max(1, Math.min(5, parseInt(args["concurrency"] ?? process.env.SCHEDULER_INGEST_CONCURRENCY ?? "2") || 2));
 const DELAY_MS     = parseInt(args["delay-ms"]     ?? "500");

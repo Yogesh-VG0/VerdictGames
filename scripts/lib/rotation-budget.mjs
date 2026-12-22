@@ -1,3 +1,5 @@
+import {selectLandscapeArtwork} from '../../src/lib/utils/artwork-policy.mjs';
+import {rawgSlotLimit} from './rawg-allocation.mjs';
 import {isFreshSlot} from '../../ops/maintenance-cron/slots.mjs';
 
 // The existing durable slot claim and shared maintenance lock are mandatory.
@@ -5,10 +7,15 @@ import {isFreshSlot} from '../../ops/maintenance-cron/slots.mjs';
 // reserved provider and publication headroom, not a grant to bypass either.
 export function rotationBudget(env,now=Date.now()){
   const slot=env.AUTOMATIC_SLOT;
-  if(env.CATALOGUE_BUDGET_JOB!=='re-enrich'||env.CATALOGUE_ROTATION_CAPACITY!=='v1'||
+  if(env.CATALOGUE_BUDGET_JOB!=='re-enrich'||!['v1','full-v2'].includes(env.CATALOGUE_ROTATION_CAPACITY)||
     env.CATALOGUE_ROTATION_CLAIMED!=='true'||env.CATALOGUE_SOURCE_MUTATION_GUARD!=='1'||
     env.CATALOGUE_FOLLOWUP_CRON_ENABLED!=='true'||env.CATALOGUE_SCOPED_PUBLICATION_HOLD!=='false'||
     env.CATALOGUE_PUBLISHER_ENABLED!=='true'||!isFreshSlot(slot,now)||!/T(06|13):47:00\.000Z$/.test(slot))return null;
+  // The rotation share is fixed within the combined allocation.
+  if (env.CATALOGUE_ROTATION_CAPACITY === 'full-v2') {
+    if (env.CATALOGUE_ROTATION_RAWG_RESERVED !== '15500') return null;
+    return {games:124,rawg:rawgSlotLimit(env,'re-enrich',now),steam:260,igdb:100,other:100,fullOnly:true};
+  }
   return {games:124,rawg:140,steam:260,igdb:100,other:100};
 }
 
@@ -34,6 +41,9 @@ export async function collectRotationEvidence(rows,read){
 export function supplementalCohort(priority, rotating, budget, evidence) {
   const selected = new Set();
   const rows = [...priority, ...rotating];
+  // Admission still reserves every provider retry before acquiring a lease.
+  // A short budget leaves the tail due instead of marking it compact-fresh.
+  if (budget.fullOnly) return new Set(rows.map(row => row.id));
   const missing = rows.filter(g => g.unmapped).length;
   const slots = Math.max(0, Math.min(7, Math.floor((budget.rawg - rows.length - 3 * missing - 2) / 2)));
   const age = g => {
@@ -69,6 +79,24 @@ export function supplementalEvidence(igdb, steam, appId) {
     shots.slice(0,6).every(item=>typeof item?.image_id==='string' && /^[a-zA-Z0-9_-]{1,100}$/.test(item.image_id));
   const listing = Number.isSafeInteger(appId) && appId>0 && steam?.steam_appid===appId && steam.type==='game';
   return { galleryId:gallery ? igdb.id : null, listingId:listing ? appId : null };
+}
+
+// Called only after the catalogue identity and provider observations pass.
+// Six distinct usable IGDB screenshots fill the rendered gallery. Every one
+// also outranks the RAWG screenshot fallback for the landscape header.
+function fullRotationGallery(confirmed, mappedId) {
+  if (!Number.isSafeInteger(mappedId) || mappedId<=0 ||
+      supplementalEvidence(confirmed, null, null).galleryId!==mappedId) return false;
+  const shots=confirmed.screenshots.slice(0,6);
+  return shots.length===6 && new Set(shots.map(shot=>shot.image_id)).size===6 &&
+    shots.every(shot=>Boolean(selectLandscapeArtwork({
+      igdb:{cover:confirmed.cover, screenshots:[shot]},
+    })));
+}
+
+export async function rotationGallery(confirmed, mappedId, readRawg) {
+  if (fullRotationGallery(confirmed, mappedId)) return {screenshots:[], reusedGallery:true};
+  return {screenshots:await readRawg(), reusedGallery:false};
 }
 
 // A compact pass is an observation of core metadata only. Never let it

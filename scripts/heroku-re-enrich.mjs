@@ -36,7 +36,10 @@ import { connectDb, closeDb } from './lib/db-connect.mjs';
 import { rotateMetadata } from './lib/metadata-rotation.mjs';
 import { reEnrichBatch, queryIgdbDirect } from './lib/ingest-pipeline.mjs';
 
-import { admittedRotation } from './lib/maintenance-provider-budget.mjs';
+import { admittedRotation, readMaintenanceBudget } from './lib/maintenance-provider-budget.mjs';
+import { enrichmentOutcome } from './lib/enrichment-outcome.mjs';
+import {maintenanceSource, verifyFullWrites} from './lib/catalogue-receipts.mjs';
+const source=maintenanceSource(process.env,'re-enrich');
 const LIMIT = admittedRotation ? admittedRotation.games : process.argv.includes("--limit")
   ? parseInt(process.argv[process.argv.indexOf("--limit") + 1])
   : 20;
@@ -56,14 +59,19 @@ const shouldRun = await checkMinInterval(sql, 're-enrich', MIN_INTERVAL_HOURS);
 if (!shouldRun) { await closeDb(sql, 're-enrich'); process.exit(0); }
 
 const locked = await acquireLock(sql, 're-enrich');
-if (!locked) { await closeDb(sql, 're-enrich'); process.exit(0); }
+if (!locked) {
+  console.warn('::warning::Enrichment lock busy. No refresh receipt created.');
+  await closeDb(sql, 're-enrich');
+  process.exit(0);
+}
 let run;
 
 let rotation = null;
 try {
-  run = await startRun(sql, 're-enrich', { limit: LIMIT }, {strict:true});
+  run = await startRun(sql, 're-enrich', { limit: LIMIT, ...source }, {strict:true});
   const data = await reEnrichBatch(sql, { limit: LIMIT });
 
+  const fullReadback=admittedRotation?.fullOnly ? await verifyFullWrites(sql,data.fullWrites,data.coverage) : null;
   if (data.log?.length > 0) {
     console.log(`\n📋 Details:`);
     for (const entry of data.log) {
@@ -79,13 +87,12 @@ try {
     }
     rotation = await rotateMetadata(sql, queryIgdbDirect, { repair: mode === 'repair' });
     console.log(JSON.stringify({ rotation }));
-    if (rotation.unavailable) throw Error('Metadata provider unavailable or response invalid');
-  }
-  if (data.total > 0 && data.failed === data.total) {
-    throw new Error(`All ${data.total} re-enrichments failed`);
   }
 
-  console.log(`\n✅ Re-enrichment complete:`);
+  const outcome = enrichmentOutcome(data, rotation, readMaintenanceBudget());
+  const message = rotation?.unavailable ? 'Metadata provider unavailable or response invalid' :
+    `Enrichment ${outcome}, ${data.failed} failed, ${data.coverage.locked} locked, ${data.budgetDeferred} budget deferrals`;
+  console.log(outcome === 'success' ? message : (outcome === 'error' ? '::error::' : '::warning::') + message);
   console.log(`   Refreshed: ${data.refreshed}`);
   console.log(`   Failed: ${data.failed}`);
   console.log(`   Total processed: ${data.total}`);
@@ -97,14 +104,18 @@ try {
   await finishRun(sql, run.id, {
     strict:true,
     rows_scanned: data.total,
-    outcome: rotation?.deferred || data.budgetDeferred ? 'deferred' : null,
+    outcome,
+    error_message: outcome === 'error' ? message : null,
+    rows_skipped: data.coverage.locked,
     rows_updated: data.refreshed,
-    metadata: { github_run_id:process.env.GITHUB_RUN_ID||null, rotation, budgetDeferred:data.budgetDeferred, elapsed, failed: data.failed, limit: LIMIT, selectedMetadataCoverage: data.coverage, catalogueBeforeRefresh: data.catalogue },
+    metadata: { ...(admittedRotation?.fullOnly ? { fullOnly:true, fullReadback, providerBudget:readMaintenanceBudget() } : {}), ...source, rotation, budgetDeferred:data.budgetDeferred, elapsed, failed: data.failed, limit: LIMIT, selectedMetadataCoverage: data.coverage, catalogueBeforeRefresh: data.catalogue },
   });
+  // Finalize once before signalling a failed step. Never overwrite partial counts.
+  if (outcome === 'error') process.exitCode = 1;
 } catch (err) {
   console.error(`❌ Re-enrichment failed:`, err.message);
   try {
-    if (run) await finishRun(sql, run.id, { error_message: err.message, metadata: { rotation } });
+    if (run) await finishRun(sql, run.id, { error_message: err.message, metadata: { ...source, rotation } });
   } catch (logError) {
     console.error(`❌ Could not record re-enrichment failure: ${logError.message}`);
   }

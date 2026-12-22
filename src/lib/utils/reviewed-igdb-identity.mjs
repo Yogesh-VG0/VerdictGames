@@ -77,6 +77,9 @@ function igdbImageId(value) {
   return typeof value === 'string' ? value.match(/^https:\/\/images\.igdb\.com\/igdb\/image\/upload\/t_[a-z0-9_]+\/([a-z0-9]+)\.(?:jpg|png|webp)$/i)?.[1] : undefined;
 }
 
+// These identities can enter a chart even when the persisted score falls below its cutoff.
+export const correctedScoreIds = reviewed.filter(game => game.incorrectCritic != null).map(game => game.id);
+
 function correctRating(row) {
   const steamCount = row.steam_total_count;
   const steamCommunity = row.score_source === 'steam' && Number.isSafeInteger(steamCount) &&

@@ -1,0 +1,34 @@
+-- Run only in an empty disposable PostgreSQL database with psql -X -v ON_ERROR_STOP=1.
+CREATE ROLE anon;
+CREATE ROLE authenticated;
+CREATE ROLE service_role BYPASSRLS;
+CREATE TABLE public.games(id integer PRIMARY KEY, steam_app_id integer, visible boolean);
+CREATE TABLE public.steam_reviews(game_id integer, steam_app_id integer);
+CREATE TABLE public.ingest_runs(metadata text);
+INSERT INTO public.games VALUES (1,11,true),(2,22,false),(3,0,true);
+INSERT INTO public.steam_reviews VALUES (1,11),(1,44),(2,22),(3,0),(4,55);
+INSERT INTO public.ingest_runs VALUES ('private');
+ALTER TABLE public.games ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.steam_reviews ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.ingest_runs ENABLE ROW LEVEL SECURITY;
+GRANT SELECT ON public.games, public.steam_reviews, public.ingest_runs TO anon, authenticated, service_role;
+CREATE POLICY visible ON public.games FOR SELECT USING (visible);
+CREATE POLICY all_reviews ON public.steam_reviews FOR SELECT USING (true);
+CREATE POLICY all_runs ON public.ingest_runs FOR SELECT USING (true);
+\ir ../../supabase/migrations/20261221172400_restrict_linked_reads.sql
+SET ROLE anon;
+SELECT 1 / ((count(*) = 1 AND min(game_id) = 1 AND min(steam_app_id) = 11)::int) FROM public.steam_reviews;
+SELECT 1 / ((count(*) = 0)::int) FROM public.ingest_runs;
+RESET ROLE;
+SET ROLE authenticated;
+SELECT 1 / ((count(*) = 1 AND min(game_id) = 1 AND min(steam_app_id) = 11)::int) FROM public.steam_reviews;
+SELECT 1 / ((count(*) = 0)::int) FROM public.ingest_runs;
+RESET ROLE;
+UPDATE public.games SET visible = false WHERE id = 1;
+SET ROLE anon;
+SELECT 1 / ((count(*) = 0)::int) FROM public.steam_reviews;
+RESET ROLE;
+SET ROLE service_role;
+SELECT 1 / ((count(*) = 5)::int) FROM public.steam_reviews;
+SELECT 1 / ((count(*) = 1)::int) FROM public.ingest_runs;
+RESET ROLE;

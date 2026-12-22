@@ -3,8 +3,14 @@ import test from 'node:test';
 import { refreshAdmission, admitsFullRefresh, enrichmentReport, interleaveRefresh, measureEnrichment } from './enrichment-capacity.mjs';
 
 test('a small successful batch does not qualify a full refresh cycle', () => {
-  const sample = { total:8360, field_week:0, field_fresh:50, field_unknown:10, field_oldest_hours:6000, week:77, fresh:77, unknown:6, ancient:8050, oldest_hours:6900 };
-  assert.deepEqual(enrichmentReport(sample), { ...sample, field_backlog:8310, field_week_deficit:1301, backlog:8283, required_per_day:186,
+  const sample = { total:8360, full_day:0, field_week:0, field_fresh:50, field_unknown:10, field_oldest_hours:6000, week:77, fresh:77, unknown:6, ancient:8050, oldest_hours:6900 };
+  for (const full_day of [undefined,-1,1.1,78]) assert.throws(()=>enrichmentReport({...sample,full_day}));
+  for (const full_day of [185,186,200]) {
+    const report=enrichmentReport({...sample,full_day,week:200,fresh:200});
+    assert.equal(report.full_day_deficit,Math.max(0,186-full_day));
+    assert.equal(report.below_pace,true);
+  }
+  assert.deepEqual(enrichmentReport(sample), { ...sample, full_day_deficit:186, field_backlog:8310, field_week_deficit:1301, backlog:8283, required_per_day:186,
     distinct_week_floor:1301, below_pace:true });
   assert.equal(enrichmentReport({ ...sample, week:1301, fresh:1301, ancient:0 }).below_pace,false);
   assert.equal(enrichmentReport({ ...sample, week:0, fresh:8360, unknown:0, ancient:0 }).below_pace,false);
@@ -16,27 +22,30 @@ test('a small successful batch does not qualify a full refresh cycle', () => {
 test('health measures the whole catalogue before and after the compact migration', async()=>{
   for (const present of [0,5]) {
     let aggregates=0;
-    const report=await measureEnrichment((parts,fragment)=>{
+    const report=await measureEnrichment((parts,fragment,lower,upper)=>{
       if (parts[0].includes('pg_catalog.pg_attribute')) return [{present,compatible:present}];
       if (!fragment) return parts[0];
+      assert.equal(lower[0], (aggregates*2).toString(16));
+      assert.equal(upper[0], (aggregates*2+1).toString(16));
       aggregates++;
-      const query=parts.join(fragment);
+      const query=parts[0]+fragment+parts.slice(1).join("?");
       assert.match(query,/FROM public.games/);
+      assert.ok(query.includes("last_enriched_at > now()-interval '24 hours' AND last_enriched_at<=now())::int AS full_day"));
       assert.match(query,/last_enriched_at>now/);
       assert.doesNotMatch(query,/to_jsonb/);
       assert.match(query,/least\(core,gallery,listing\)/);
       if (present===5) {
-        assert.match(query,/PARTITION BY g.igdb_id\)=1/);
-        assert.match(query,/PARTITION BY g.steam_app_id\)=1/);
+        assert.match(query,/other.igdb_id=g.igdb_id AND other.id<>g.id/);
+        assert.match(query,/other.steam_app_id=g.steam_app_id AND other.id<>g.id/);
         assert.match(query,/s.listing_app_id=g.steam_app_id/);
       } else {
         assert.doesNotMatch(query,/maintenance_item_due_state|PARTITION BY/);
         assert.match(query,/NULL::timestamptz AS compact/);
       }
-      return [{field_week:0,field_fresh:0,field_unknown:100,field_oldest_hours:null,total:100,week:0,fresh:0,unknown:100,ancient:0,oldest_hours:null}];
+      return [{field_week:0,field_fresh:0,field_unknown:100,field_oldest_hours:null,total:100,full_day:0,week:0,fresh:0,unknown:100,ancient:0,oldest_hours:null}];
     });
-    assert.equal(aggregates,1);
-    assert.equal(report.backlog,100);
+    assert.equal(aggregates,8);
+    assert.equal(report.backlog,800);
     assert.equal(report.below_pace,true);
   }
   for (const schema of [{present:4,compatible:4},{present:5,compatible:4}])
@@ -59,7 +68,7 @@ test('allow provider retries without exhausting the remaining budget',()=>{
 });
 
 test('field evidence is distinct from full passes and impossible counts fail closed',()=>{
-  const row={total:45,week:0,fresh:0,unknown:45,ancient:0,oldest_hours:null,
+  const row={total:45,full_day:0,week:0,fresh:0,unknown:45,ancient:0,oldest_hours:null,
     field_week:6,field_fresh:30,field_unknown:4,field_oldest_hours:1296};
   const result=enrichmentReport(row);
   assert.equal(result.field_backlog,15);
@@ -81,4 +90,27 @@ test('rotation defers only the constrained provider work and keeps the shared li
   assert.equal(refreshAdmission(exact,host=>!host.includes('steam')),'stop');
   assert.equal(refreshAdmission(exact,host=>!host.includes('rawg')),'stop');
   assert.equal(refreshAdmission({...exact,rotationEvidence:null},capped),'stop');
+});
+
+test('coverage combines oldest ages across disjoint ranges and propagates cancellations', async () => {
+  let i = 0;
+  const tx = (parts, fragment) => {
+    if (parts[0].includes('pg_catalog.pg_attribute')) return [{present:5,compatible:5}];
+    if (!fragment) return parts[0];
+    const age = [null,120,42,null,12,16,28,32][i++];
+    const unknown = Number(age === null);
+    return [{total:1,field_week:0,field_fresh:0,field_unknown:unknown,field_oldest_hours:age,
+      full_day:0,week:0,fresh:0,unknown,ancient:0,oldest_hours:age,listing_oldest_hours:null}];
+  };
+  const result = await measureEnrichment(tx);
+  assert.equal(result.total,8);
+  assert.equal(result.unknown,2);
+  assert.equal(result.oldest_hours,120);
+  assert.equal(result.field_oldest_hours,120);
+  assert.equal(result.listing_oldest_hours,null);
+  i=0;
+  await assert.rejects(measureEnrichment((...args)=>{
+    if(i===2) throw new Error('57014');
+    return tx(...args);
+  }), /57014/);
 });

@@ -54,11 +54,13 @@ export async function reviewCoverage(tx) {
     ), owners AS MATERIALIZED (
       SELECT *,count(*) FILTER (WHERE eligible) OVER (PARTITION BY steam_app_id) AS n
       FROM inventory
-    ), claims AS (
+    ), claims AS MATERIALIZED (
       SELECT source_game_id,min(game_id::text) AS owner
       FROM public.game_sources WHERE source_name='steam'
       GROUP BY source_game_id HAVING count(*)=1
-    ), observations AS (
+    -- Evaluate identity and payload eligibility once per game, shared
+    -- by the age buckets and the oldest-observation aggregate.
+    ), observations AS MATERIALIZED (
       SELECT s.failures, s.attempted_at,
         g.eligible AND g.n=1 AND m.owner IS NOT NULL AS verified,
         CASE WHEN g.eligible AND g.n=1 AND m.owner IS NOT NULL

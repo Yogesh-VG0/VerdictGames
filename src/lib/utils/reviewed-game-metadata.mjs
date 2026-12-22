@@ -120,6 +120,8 @@ export function reviewedGameMetadata(row) {
 // Match the old developer too, so subsequent source edits take precedence.
 /** @type {Array<[string, string, number, string, string]>} */
 export const reviewedStoreDevelopers = [
+  // Steam 2062430 and Devolver's October 15, 2025 launch announcement.
+  ["2aa4e805-67c2-4328-9adc-1af78c2e337e", "ball-x-pit", 2062430, "Kenny Sun", "Kenny Sun and Friends"],
   ["06406996-7257-4a05-906d-396b4013231d", "yakuza-4-remastered", 1105500, "SEGA", "RGG Studio"],
   ["105bb390-2ca5-4c42-9bc4-2eaa4f9d5da3", "townscaper", 1291340, "Raw Fury", "Oskar Stålberg"],
   ["1dd9ef7e-3348-42f6-abcb-cacee60e2684", "going-medieval", 1029780, "Eipix Entertainment", "Foxy Voxel"],
@@ -135,6 +137,15 @@ export const reviewedStoreDevelopers = [
   ["4e19f8dc-d1ad-4e04-a6f5-d1b542315a22", "infernium", 789950, "Undercoders", "Carlos Coronado"],
   ["6faaecd7-42ba-4cfb-a680-804a10e79d43", "evoland-2", 359310, "Plug In Digital", "Shiro Games"],
   ["f8e1fc4f-29f3-45dd-8036-2947f4e11f54", "mother-russia-bleeds", 361300, "Devolver Digital", "Le Cartel Studio"],
+  // Steam storefront and stored single-owner edition checked 2026-12-22.
+  ["0072d618-6610-491f-9a75-85ee9ee6c174", "the-coma-recut", 600090, "Digerati Distribution", "Dvora Studio Co., Ltd."],
+  ["09f86b9e-2146-4556-a3ff-1a9af0a928fb", "contra-operation-galuga", 2235020, "WayForward Technologies", "WayForward"],
+  ["3e00072a-771b-441a-9c0a-9da5eb895986", "the-incredible-adventures-of-van-helsing-ii", 272470, "", "NeocoreGames"],
+  ["3e9edd8d-a5ed-421b-bbb7-24a047e2d3dd", "momodora-reverie-under-the-moonlight", 428550, "ACTIVE GAMING MEDIA", "Bombservice"],
+  ["7f1e6ccc-37bf-4155-a3ca-29991266c8da", "sword-art-online-fatal-bullet", 626690, "BANDAI NAMCO Entertainment America", "Dimps Corporation"],
+  ["849c948b-a85d-42c3-8ad3-0c46da3a3304", "tales-of-arise", 740130, "Bandai Namco Entertainment", "Bandai Namco Studios Inc."],
+  ["8e937853-d3cb-40d7-a9a8-39c3950499d3", "silt", 1325890, "Spiral Circus", "Spiral Circus Games"],
+  ["967e2499-952d-4445-aa38-63d39b1f1613", "overcooked", 448510, "Team17 Digital", "Ghost Town Games Ltd."],
 ];
 
 function reviewedFields(row) {
@@ -217,4 +228,25 @@ function reviewedFields(row) {
     ...(typeof row.description === 'string' && row.description.startsWith(correction.startsWith) && { description: correction.description }),
     ...(row.id === valheimDeveloper.id && row.developer === valheimDeveloper.oldName && { developer: valheimDeveloper.name }),
   };
+}
+
+// Co-developers belong in hubs and sitemaps. They never override the primary
+// credit or independently authorize a Steam review or score correction.
+/** @type {typeof reviewedStoreDevelopers} */
+const coDevelopers = [
+  // https://store.steampowered.com/app/226740/ and https://mly2.radialgames.com/
+  ["4e101686-0892-4775-97f1-5b1608bf5ab7", "monster-loves-you", 226740, "Radial Games", "Dejobaan Games"],
+  // Konami confirms M2 developed the adaptation https://www.konami.com/games/us/en/topics/1254/
+  ["7f1a292a-7c7f-4293-9727-5cabd8cd770a", "castlevania-anniversary-collection", 1018010, "Konami Digital Entertainment", "M2"],
+];
+export const reviewedHubMemberships = [...reviewedStoreDevelopers, ...coDevelopers];
+
+/** @param {Parameters<typeof reviewedGameMetadata>[0]} row */
+export function developerHubCredits(row) {
+  const primary = reviewedGameMetadata(row).developer ?? row.developer;
+  const names = primary ? [primary] : [];
+  for (const [id, slug, app, legacy, name] of coDevelopers) {
+    if (row.id === id && row.slug === slug && row.steam_app_id === app && row.developer === legacy) names.push(name);
+  }
+  return names;
 }

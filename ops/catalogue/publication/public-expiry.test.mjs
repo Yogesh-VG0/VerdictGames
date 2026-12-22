@@ -68,14 +68,34 @@ test('independent hourly samples bind populated home and signed identity without
       const html=['one','two','three'].map(id=>'<a href="/game/'+id+'">link</a>').join('');
       return url.endsWith('/')?new Response(populated?html:'<script>'+html+'</script>',{headers:{
         'content-type':'text/html','x-verdict-pages-until':String(deadline),'x-verdict-runtime-until':String(deadline),
-        'x-verdict-application-build':'b'.repeat(64)
+        'x-verdict-application-build':'b'.repeat(64),'x-verdict-generation':'a'.repeat(64)
       }}):new Response('game',{headers:{'content-type':'text/html','x-verdict-catalogue-until':String(deadline),
         'x-verdict-generation':'a'.repeat(64)}});
     }});
     assert.equal(calls,2);
     assert.equal(failures.length,populated?0:1);
+    if(!populated) assert.match(failures[0],/distinct game links/);
     assert.equal(receipts.length,populated?1:0);
     if(populated) assert.deepEqual(receipts[0],{games:3,at:before,pages:deadline,catalogue:deadline,runtime:deadline,
       build:'b'.repeat(64),generation:'a'.repeat(64)});
   }
+});
+test('separate failed identity checks without logging response content or retrying',async()=>{
+  const failures=await checkPublicExpiry({clock:()=>before,receipt:()=>assert.fail('invalid sample'),
+    send:async()=>new Response('<a href="/game/demo">private</a>',{headers:{
+      'content-type':'text/html','x-verdict-pages-until':String(deadline+1000),
+      'x-verdict-runtime-until':String(deadline+1000),'x-verdict-catalogue-until':String(deadline),
+      'x-verdict-application-build':'private','x-verdict-generation':'::warning::invalid'
+    }})});
+  assert.deepEqual(failures,['build digest missing or invalid','generation digest missing or invalid',
+    'homepage has fewer than three distinct game links','page validity exceeds catalogue validity']);
+});
+
+test('does not credit a mixed-generation observation during a handoff',async()=>{
+  const failures=await checkPublicExpiry({clock:()=>before,receipt:()=>assert.fail('mixed delivery'),
+    send:async url=>new Response('<a href="/game/a"><a href="/game/b"><a href="/game/c">',{headers:{
+      'content-type':'text/html','x-verdict-pages-until':String(deadline),'x-verdict-runtime-until':String(deadline),
+      'x-verdict-catalogue-until':String(deadline),'x-verdict-application-build':'b'.repeat(64),
+      'x-verdict-generation':(url.endsWith('/')?'a':'b').repeat(64)}})});
+  assert.deepEqual(failures,['homepage and game generation missing or inconsistent']);
 });

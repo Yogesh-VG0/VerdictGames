@@ -1,4 +1,5 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
+import { verifiedVercelHome } from './homepage-isr';
 
 const budget = new AsyncLocalStorage<AbortSignal>();
 
@@ -27,4 +28,16 @@ export async function boundedHomepageRead<T>(ms: number, read: () => Promise<T>)
   } finally {
     signal.removeEventListener('abort', rejectOnAbort);
   }
+}
+
+// Only the guarded page render may use background regeneration deadlines.
+// API requests running concurrently retain their interactive limits.
+const cacheRender = new AsyncLocalStorage<boolean>();
+
+export function withCachedHomeRender<T>(read: () => Promise<T>): Promise<T> {
+  return verifiedVercelHome() ? cacheRender.run(true, read) : read();
+}
+
+export function renderingCachedHome() {
+  return cacheRender.getStore() === true;
 }

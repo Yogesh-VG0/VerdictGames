@@ -1024,6 +1024,7 @@ export async function run(env, allowPreparation = true, readBudget, admissionSam
     function publishCurrentBrowse() {
       phase = "certified Browse refresh";
       return publishHostedBrowse({ db: catalogue, readFence: readGenerationFence, quota, hold, apply: true,
+        stage: label => { phase = 'certified Browse / ' + label; },
         providerRatings: env.CATALOGUE_HOSTED_PROVIDER_ENABLED === 'true',
         readOrder: env.CATALOGUE_HOSTED_EXTRA_BROWSE_ENABLED === 'true'
           ? sort => createBrowseOrderReader(env.CATALOGUE_BROWSE_ORDER_KEY)(sort) : undefined });

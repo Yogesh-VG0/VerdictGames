@@ -131,3 +131,70 @@ test('extra full reads stay inside the slot even when identities are unmapped',(
     assert.ok(selected.has(123));
   }
 });
+
+import {rotationGallery} from './rotation-budget.mjs';
+import {selectLandscapeArtwork} from '../../src/lib/utils/artwork-policy.mjs';
+
+test('a full verified gallery supplies all six slots and wins over RAWG screenshot fallback',async()=>{
+  const screenshots=Array.from({length:6},(_,i)=>({image_id:'sc'+i,width:1920,height:1080}));
+  const game={id:772,screenshots};
+  const rawgScreenshots=['https://media.rawg.io/media/screenshots/abc/123.jpg'];
+  const result=await rotationGallery(game,772,()=>assert.fail('unnecessary RAWG call'));
+  assert.deepEqual(result,{screenshots:[],reusedGallery:true});
+  const selected=selectLandscapeArtwork({igdb:game,rawgScreenshots});
+  assert.ok(selected.includes('images.igdb.com'));
+  assert.equal(selectLandscapeArtwork({igdb:game}),selected);
+  assert.equal(supplementalEvidence(game,null,null).galleryId,772);
+});
+
+test('a partial, mismatched or unsuitable gallery requires exactly one fallback and propagates failure',async()=>{
+  const shots=Array.from({length:6},(_,i)=>({image_id:'sc'+i,width:1280,height:720}));
+  const exact={id:772,screenshots:shots};
+  for (const candidate of [null,{}, {...exact,id:771},{...exact,cover:{image_id:'sc0'}},
+    {...exact,screenshots:shots.slice(0,5)},...[
+      {image_id:'../invalid'},{image_id:'sc1'},{height:0},{width:120},{width:undefined},{animated:true},
+    ].map(change=>({...exact,screenshots:[{...shots[0],...change},...shots.slice(1)]}))]) {
+    let calls=0;
+    const response=[{image:'https://media.rawg.io/media/screenshots/abc/123.jpg'}];
+    const result=await rotationGallery(candidate,772,async()=>{ calls++; return response; });
+    assert.equal(calls,1);
+    assert.deepEqual(result,{screenshots:response,reusedGallery:false});
+  }
+  await assert.rejects(rotationGallery(null,772,async()=>{throw Error('RAWG unavailable');}),/RAWG unavailable/);
+});
+
+test('full-only slots require a separate monthly reservation and retain the provider guard', async () => {
+  const {refreshAdmission} = await import('./enrichment-capacity.mjs');
+  const {rawgAllocation}=await import('./rawg-allocation.mjs');
+  const config={...env,CATALOGUE_ROTATION_CAPACITY:'full-v2',CATALOGUE_ROTATION_RAWG_RESERVED:'15500',
+    CATALOGUE_RAWG_SHARED_ALLOCATION:'19656',CATALOGUE_UPCOMING_CRON_ENABLED:'true',
+    CATALOGUE_HOSTED_COMMUNITY_RANKINGS:'true',CATALOGUE_EXTERNAL_CRON_PLAN:JSON.stringify({
+      from:'2026-12-01T00:00:00.000Z',schedules:rawgAllocation().schedules})};
+  const now=Date.parse(config.AUTOMATIC_SLOT);
+  for(const key of Object.keys(env)) assert.equal(rotationBudget({...config,[key]:''},now),null,key);
+  assert.equal(rotationBudget({...config,CATALOGUE_SCOPED_PUBLICATION_HOLD:'true'},now),null);
+  const plan=rotationBudget(config,now);
+  assert.equal(plan.rawg*31*2,15500);
+  const rows=Array.from({length:plan.games},(_,id)=>({id,unmapped:id===5}));
+  const cohort=supplementalCohort(rows.slice(0,4),rows.slice(4),plan);
+  assert.equal(cohort.size,plan.games);
+  // Preserve every provider reservation, including the last incomplete tail.
+  // Simulate a failure every twelfth row, one identity lookup per slot and
+  // varying gallery availability. This is not a hosted throughput receipt.
+  function pace(fallbackEvery) {
+    let attempts=0, rotating=0;
+    for(const row of rows){
+      const decision=refreshAdmission({rotationEvidence:new Map(),attempts:3,compact:!cohort.has(row.id)},
+        (url,count)=>!url.includes('rawg')||attempts+count<=plan.rawg);
+      if(decision!=='run') continue;
+      attempts+=2+Number(row.id%fallbackEvery===0)+Number(row.unmapped);
+      if(row.id>=4 && row.id%12!==0) rotating++;
+    }
+    assert.ok(attempts<=plan.rawg);
+    return rotating*2;
+  }
+  assert.equal(pace(5),192);
+  assert.ok(pace(5)>=Math.ceil(8360/45));
+  assert.equal(pace(3),180);
+  assert.ok(pace(3)<Math.ceil(8360/45));
+});

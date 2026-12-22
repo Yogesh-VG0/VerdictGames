@@ -27,9 +27,14 @@ export function getProvider(input) {
 }
 
 const job = process.env.CATALOGUE_BUDGET_JOB;
+import {rawgSlotLimit} from './rawg-allocation.mjs';
 import { rotationBudget } from './rotation-budget.mjs';
 export const admittedRotation = rotationBudget(process.env);
-const budget = admittedRotation ?? (job && providerBudgets[job]);
+// Never fall through to a larger legacy discovery budget if the joint
+// reservation, slot or ownership proof is missing.
+export const sharedRawgLimit = rawgSlotLimit(process.env,job);
+const ordinary = job && providerBudgets[job];
+const budget = admittedRotation ?? (sharedRawgLimit ? {...ordinary, rawg:sharedRawgLimit} : ordinary);
 const counts = {};
 const blocked = new Set();
 
@@ -44,7 +49,7 @@ export function hasOptionalMaintenanceFetchCapacity(input, attempts = 1) {
 }
 
 export function readMaintenanceBudget() {
-  return job && providerBudgets[job] ? { provider_attempts: { ...counts }, budget_exhausted: [...blocked] } : null;
+  return job && providerBudgets[job] ? { ...(sharedRawgLimit && {rawg_slot_limit:sharedRawgLimit}), provider_attempts: { ...counts }, budget_exhausted: [...blocked] } : null;
 }
 
 if (budget) {
@@ -57,7 +62,7 @@ if (budget) {
       throw new Error(`Maintenance request budget reached for ${provider}`);
     }
     counts[provider] = count + 1;
-    return baseFetch(input, init);
+    return baseFetch(input, sharedRawgLimit && provider==='rawg' ? {...init,redirect:'error'} : init);
   };
   process.on('exit', () => {
     const summary = JSON.stringify({ job, fetchAttempts: counts, budgetExhausted: [...blocked] });

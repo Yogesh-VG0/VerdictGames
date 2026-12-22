@@ -104,3 +104,42 @@ test('reviewed Steam company suffixes bind one game, title, AppID and exact pair
     [{}, { type: 'dlc' }],
   ]) assert.equal((await read({ ...game, ...local }, { ...listing, ...remote }))[0].status, 'identity-conflicted');
 });
+
+test('reviewed store developer corrections require the exact edition, source and current studio', async () => {
+  const game = {...row, id:'1dd9ef7e-3348-42f6-abcb-cacee60e2684', slug:'going-medieval',
+    steam_app_id:1029780, title:'Going Medieval', developer:'Eipix Entertainment'};
+  const listing = {...identity,steam_appid:1029780,name:game.title,developers:['Foxy Voxel']};
+  assert.equal((await read(game,listing))[0].status,'prepared');
+  for (const change of [{id:row.id},{slug:row.slug},{developer:'Other'},{app_owner_count:2}])
+    assert.equal((await read({...game,...change},listing))[0].status,'identity-conflicted');
+  for (const change of [{type:'dlc'},{name:'Going Medieval Deluxe'},{steam_appid:1234},
+      {developers:['Other']},{developers:['Foxy Voxel','Other']}])
+    assert.equal((await read(game,{...listing,...change}))[0].status,'identity-conflicted');
+});
+
+test('studio review tolerates storefront capitalization only and refuses a missing source developer',async()=>{
+  const game={...row,id:'849c948b-a85d-42c3-8ad3-0c46da3a3304',slug:'tales-of-arise',steam_app_id:740130,
+    title:'Tales of Arise',developer:'Bandai Namco Entertainment'};
+  const store={...identity,steam_appid:740130,name:'Tales of ARISE',developers:['Bandai Namco Studios Inc.']};
+  assert.equal((await read(game,store))[0].status,'prepared');
+  for (const name of ['Tales of ARISE Deluxe','Tales of ARISE!'])
+    assert.equal((await read(game,{...store,name}))[0].status,'identity-conflicted');
+  assert.equal((await read({...game,developer:''},store))[0].status,'identity-conflicted');
+});
+
+test('preserves exact collection and co-developer credits without treating publishers as global aliases',async()=>{
+  for (const [id,slug,app,title,developer,credits] of [
+    ['4e101686-0892-4775-97f1-5b1608bf5ab7','monster-loves-you',226740,'Monster Loves You!',
+      'Radial Games',['Radial Games Corp','Dejobaan Games, LLC']],
+    ['7f1a292a-7c7f-4293-9727-5cabd8cd770a','castlevania-anniversary-collection',1018010,
+      'Castlevania Anniversary Collection','Konami Digital Entertainment',['KONAMI']],
+  ]) {
+    const game={...row,id,slug,title,developer,steam_app_id:app};
+    const listing={...identity,steam_appid:app,name:title,developers:credits};
+    assert.equal((await read(game,listing))[0].status,'prepared');
+    for (const change of [{id:row.id},{slug:'other'},{developer:'Other'},{app_owner_count:2}])
+      assert.equal((await read({...game,...change},listing))[0].status,'identity-conflicted');
+    for (const change of [{type:'dlc'},{name:title+' II'},{developers:credits.slice(1)},{developers:[...credits,'Other']}])
+      assert.equal((await read(game,{...listing,...change}))[0].status,'identity-conflicted');
+  }
+});

@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 
+import {rawgSlotLimit} from './lib/rawg-allocation.mjs';
 import { appendFileSync } from "node:fs";
 import { isRetryableRawgError, rawgFetchJson } from "./lib/rawg-client.mjs";
 
@@ -30,6 +31,7 @@ if (!rawgOnlyJobs.has(job)) {
   process.exit(0);
 }
 
+rawgSlotLimit(process.env,job);
 try {
   await rawgFetchJson("/games", {
     params: { page_size: 1 },
@@ -72,7 +74,8 @@ try {
   const jobName = job === 'discover-standard' ? 'discover-games' : job === 'discover-deep' ? 'discover-games-deep' : job;
   const sql = connectDb(jobName);
   try {
-    const metadata = { outcome: 'deferred', provider: 'rawg', github_run_id: process.env.GITHUB_RUN_ID ?? null };
+    const metadata = { outcome: 'deferred', provider: 'rawg', github_run_id: process.env.GITHUB_RUN_ID ?? null,
+      ...(process.env.CATALOGUE_ROTATION_CLAIMED==='true' && {nominal_slot:process.env.AUTOMATIC_SLOT}) };
     const run = await startRun(sql, jobName, metadata, { strict: true });
     await finishRun(sql, run.id, { outcome: 'deferred', strict: true,
       error_message: `Deferred: ${message}`, metadata });

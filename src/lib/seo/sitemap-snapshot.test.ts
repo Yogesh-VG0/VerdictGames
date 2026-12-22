@@ -33,3 +33,12 @@ describe('published sitemap eligibility', () => {
     ]) expect(isCompleteSitemapSnapshot(sample)).toBe(false);
   });
 });
+
+it('keeps persisted sitemap members within the two-path limit for co-developed games', () => {
+  const game = { id:'4e101686-0892-4775-97f1-5b1608bf5ab7', slug:'monster-loves-you',
+    title:'Monster Loves You!', steam_app_id:226740, developer:'Radial Games', has_art:true };
+  expect(sitemapRowPaths('games', game)).toEqual(['/game/monster-loves-you','/developers/radial-games']);
+  expect(sitemapRowPaths('games', {...game, steam_app_id:1})).toEqual(['/game/monster-loves-you','/developers/radial-games']);
+  expect(sitemapRowPaths('games', {...game, has_art:false})).toEqual(['/game/monster-loves-you']);
+  expect(sitemapRowPaths('games', {...game, unsafe_description:true})).toEqual([]);
+});

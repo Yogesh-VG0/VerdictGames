@@ -6,6 +6,7 @@ import { setTimeout as pause } from 'node:timers/promises';
 import { migrationDigest } from '../../ops/catalogue/publication/reconcile-current-data.mjs';
 import { fetchSteamReviews } from '../../src/lib/external/steam-reviews-api.mjs';
 import { computeProviderVerdict, getVerdictLabel, validSteamReviewCounts } from '../../src/lib/utils/scoring.ts';
+import { reviewedStoreDevelopers } from '../../src/lib/utils/reviewed-game-metadata.mjs';
 import { isLegacySharedSteamListing } from '../../src/lib/utils/steam-identity.mjs';
 
 const uuid = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
@@ -35,6 +36,15 @@ const reviewedCompanyNames = [
   ["megaton-musashi-w-wired", 2450450, "level5", "LEVEL5 Inc."],
 ];
 
+// The store lists the publisher for this collection and two companies for
+// Monster Loves You! Keep the catalogue's specific studio and co-creator hubs.
+const reviewedCredits = [
+  ['4e101686-0892-4775-97f1-5b1608bf5ab7','monster-loves-you',226740,'Monster Loves You!',
+    'Radial Games',['Radial Games Corp','Dejobaan Games, LLC']],
+  ['7f1a292a-7c7f-4293-9727-5cabd8cd770a','castlevania-anniversary-collection',1018010,
+    'Castlevania Anniversary Collection','Konami Digital Entertainment',['KONAMI']],
+];
+
 function matchesSteamIdentity(row, official) {
   if (official.steam_appid !== row.steam_app_id || official.type !== 'game' || !Array.isArray(official.developers)) {
     return false;
@@ -43,7 +53,21 @@ function matchesSteamIdentity(row, official) {
   const developers = official.developers.map(normalize);
   const title = normalize(row.title);
   const developer = normalize(row.developer);
+  const reviewed = reviewedCredits.find(([id]) => id === row.id);
+  if (reviewed) {
+    const [,slug,app,edition,legacy,credits] = reviewed;
+    return row.slug === slug && row.steam_app_id === app && row.title === edition && official.name === edition &&
+      row.developer === legacy && official.developers.length === credits.length &&
+      credits.every((credit,i) => official.developers[i] === credit);
+  }
   if (name === title && developers.includes(developer)) return true;
+  // A reviewed publisher-to-studio correction must still agree with the
+  // current listing. Preserve the original row in the source digest.
+  if (typeof official.name === 'string' && row.title.toLowerCase() === official.name.toLowerCase() &&
+      official.developers.length === 1 &&
+      reviewedStoreDevelopers.some(([id, slug, app, legacy, studio]) =>
+        row.id === id && row.slug === slug && row.steam_app_id === app &&
+        row.developer === legacy && official.developers[0] === studio)) return true;
   if (typeof official.name === 'string' && row.title.toLowerCase() === official.name.toLowerCase() && official.developers.length === 1 &&
       reviewedCompanyNames.some(([slug, app, stored, studio]) => row.slug === slug &&
         row.steam_app_id === app && row.developer === stored && official.developers[0] === studio)) return true;
