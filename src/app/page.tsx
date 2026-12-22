@@ -1,6 +1,6 @@
 import type { Metadata } from "next";
 import { connection } from "next/server";
-import { requireCompleteHome } from "@/lib/services/homepage-isr";
+import { requireCompleteHome, verifiedVercelHome } from "@/lib/services/homepage-isr";
 import { CalendarDays, Flame, Scale, Trophy } from "lucide-react";
 import HeroCarousel from "@/components/HeroCarousel";
 import FadeInSection from "@/components/FadeInSection";
@@ -48,10 +48,9 @@ const websiteJsonLd = serializeJsonLd({
 });
 
 export default async function HomePage() {
-  // Only the protected preview with pre-cache withdrawal admission can
-  // evaluate ISR. Other deployments keep the request-time renderer.
-  const trial = process.env.VERCEL_ENV === "preview" && process.env.VERDICT_VISIBILITY_TRIAL === "1";
-  if (!trial) await connection();
+  // Proxy admission runs before every Vercel cache hit, including stale HTML.
+  const regenerate = verifiedVercelHome();
+  if (!regenerate) await connection();
   const [homepageResult, anticipatedResult, chart] = await Promise.all([
     loadHomepageDataWithStatus(),
     loadHomepageMostAnticipatedWithStatus(),
@@ -61,7 +60,7 @@ export default async function HomePage() {
       : null,
   ]);
   const { data: homepage } = homepageResult;
-  if (trial) requireCompleteHome(homepageResult, anticipatedResult);
+  if (regenerate) requireCompleteHome(homepageResult, anticipatedResult);
   const mostAnticipatedGames = anticipatedResult.data;
   const degraded = homepageResult.degraded;
   const featured = homepage.hero;

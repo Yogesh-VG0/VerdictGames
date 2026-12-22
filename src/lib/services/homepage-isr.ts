@@ -1,5 +1,10 @@
 import type { HomepageData } from './homepage';
 
+export function verifiedVercelHome(env = process.env) {
+  return (env.VERCEL_ENV === 'preview' || env.VERCEL_ENV === 'production') &&
+    env.VERDICT_VERIFIED_HOME === '1';
+}
+
 // Throw on regeneration failure so Next retains the last complete render.
 // A first build without a usable snapshot must never become promotable.
 export function requireCompleteHome(

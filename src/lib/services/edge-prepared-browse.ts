@@ -2,6 +2,7 @@ import { DISCOVERY_CURSOR, discoveryScopeError, hasDiscoveryScope, type SearchGa
 import type { Game, PaginatedResponse } from "@/lib/types";
 import type { GameRow } from "@/lib/supabase/types";
 import { timingSafeEqual } from 'node:crypto';
+import { verifiedVercelHome } from './homepage-isr';
 import { createVerdictRankingClient, createHybridCatalogueClient, createHybridCompareClient, createHybridPlayerClient, createHybridPublicationClient } from "./hybrid-catalogue-client";
 import { steamReviewSummaryForApp } from '@/lib/external/steam-review-summary.mjs';
 import { isLegacySharedSteamListing } from '@/lib/utils/steam-identity.mjs';
@@ -152,7 +153,7 @@ export async function readPublishedGameIgdb<T extends RatingSource & Pick<GameRo
 }
 
 export function usesIndexedCatalogue() {
-  return process.env.VERDICT_EDGE_INDEXED_LOOKUPS_ENABLED === 'true';
+  return !verifiedVercelHome() && process.env.VERDICT_EDGE_INDEXED_LOOKUPS_ENABLED === 'true';
 }
 
 export function canRefreshPublishedIgdb(row: RatingSource) {
@@ -160,6 +161,7 @@ export function canRefreshPublishedIgdb(row: RatingSource) {
 }
 
 function configuration() {
+  if (verifiedVercelHome()) return null;
   const origin = process.env.VERDICT_EDGE_BROWSE_ORIGIN ?? '';
   const key = process.env.VERDICT_EDGE_BROWSE_KEY ?? '';
   return /^https:\/\/[a-z0-9-]+\.[a-z0-9-]+\.workers\.dev$/.test(origin) ? { origin, key } : null;
@@ -218,6 +220,7 @@ export async function readPreparedComparison(g1: string, g2: string, publication
 }
 
 export function usesEdgePreparedBrowse(state: SearchGamesState) {
+  if (verifiedVercelHome()) return false;
   if (hasDiscoveryScope(state)) return !state.discoveryError && !discoveryScopeError(state) && usesIndexedCatalogue();
   // Price labels and eligibility must come from the same authoritative read.
   // Legacy contentless FTS postings may retain a superseded price token.

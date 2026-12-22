@@ -97,3 +97,10 @@ test('the proxy enforces admission before passing HTML, RSC, metadata and APIs t
     vi.unstubAllEnvs();
   }
 });
+
+test('only exact public brand files bypass the visibility lookup',()=>{
+  for(const url of ['/icon-32.png','/icon-192.png','/icon-512.png','/icon-maskable-512.png','/VERDICT_LOGO_main.png','/og-default.png'])
+    expect(unstable_doesMiddlewareMatch({config,url}),url).toBe(false);
+  for(const url of ['/icon-32.png/private','/og-default.png.json','/game/icon-32.png','/api/icon-192.png','/sitemap.xml'])
+    expect(unstable_doesMiddlewareMatch({config,url}),url).toBe(true);
+});

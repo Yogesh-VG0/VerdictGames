@@ -1,4 +1,5 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
+import { verifiedVercelHome } from './homepage-isr';
 
 const budget = new AsyncLocalStorage<AbortSignal>();
 
@@ -30,6 +31,5 @@ export async function boundedHomepageRead<T>(ms: number, read: () => Promise<T>)
 }
 
 export function buildingPreview() {
-  return process.env.VERCEL_ENV === 'preview' && process.env.VERDICT_VISIBILITY_TRIAL === '1'
-    && process.env.VERDICT_HOME_PRERENDER === '1';
+  return verifiedVercelHome() && process.env.VERDICT_HOME_PRERENDER === '1';
 }

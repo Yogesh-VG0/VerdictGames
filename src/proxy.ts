@@ -116,5 +116,5 @@ export async function proxy(request: NextRequest) {
 }
 
 export const config = {
-  matcher: ["/((?!_next/static/|_next/image$|favicon[.]ico$).*)"],
+  matcher: ["/((?!_next/static/|_next/image$|favicon[.]ico$|icon-32[.]png$|icon-192[.]png$|icon-512[.]png$|icon-maskable-512[.]png$|VERDICT_LOGO_main[.]png$|og-default[.]png$).*)"],
 };
