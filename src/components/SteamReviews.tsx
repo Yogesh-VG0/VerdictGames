@@ -174,13 +174,12 @@ export default function SteamReviews({ slug, className, initialData }: SteamRevi
 
   return (
     <div className={cn("space-y-3", className)}>
-      <div className="flex items-center justify-between mb-1">
+      <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 mb-1">
         <div className="flex items-center gap-2">
           <svg className="w-4 h-4 text-pixel-cyan" viewBox="0 0 24 24" fill="currentColor">
             <path d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm-2 15l-5-5 1.41-1.41L10 14.17l7.59-7.59L19 8l-9 9z"/>
           </svg>
           <h3 className="text-lg font-bold text-foreground">Steam Player Reviews</h3>
-          <span className="text-xs text-tertiary">({data.total} total)</span>
         </div>
         {steamUrl && (
           <a
@@ -194,6 +193,8 @@ export default function SteamReviews({ slug, className, initialData }: SteamRevi
         )}
       </div>
 
+      {/* The excerpt cache has a different observation time from the purchaser summary. */}
+      <p className="text-xs text-secondary">Selected English-language reviews from Steam</p>
       {/* Always render REVIEWS_PER_PAGE slots to prevent container height changes */}
       <div className="space-y-3">
         {Array.from({ length: REVIEWS_PER_PAGE }).map((_, i) => {
