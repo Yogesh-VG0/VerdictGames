@@ -36,3 +36,18 @@ test('selects only first attempts on main within the UTC and generation windows'
   assert.deepEqual(selectedObservations(runs,cycles,midnight).map(r=>r.id),[1,2]);
   assert.deepEqual(selectedObservations(runs.slice(2),[],midnight),[]);
 });
+
+test('routine publication requires the scheduled workflow or the exact external scheduler',async()=>{
+  const {routineRun}=await import('./observe-renewal-history.mjs');
+  const base={conclusion:'success',head_branch:'main',run_attempt:1,event:'workflow_dispatch',
+    path:'.github/workflows/scheduled-maintenance.yml',actor:{id:123},triggering_actor:{id:123}};
+  assert.equal(routineRun(base,'123'),true);
+  const prepare={...base,path:'.github/workflows/prepare-protected-pair.yml'};
+  assert.equal(routineRun({...prepare,event:'schedule'}),true);
+  assert.equal(routineRun(prepare,'123'),false);
+  assert.equal(routineRun(base),false);
+  for(const patch of [{actor:{id:42}},{triggering_actor:{id:42}},{event:'push'},{run_attempt:2},
+    {head_branch:'preview'},{path:'other'},{conclusion:'failure'}]){
+    assert.equal(routineRun({...base,...patch},'123'),false);
+  }
+});

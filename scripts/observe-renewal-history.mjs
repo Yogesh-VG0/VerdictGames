@@ -43,23 +43,37 @@ export function selectedObservations(runs,cycles,midnight) {
     ...cycles.map((c,i)=>finished.find(r=>r.at>c.at && r.at<Math.min(c.pages,cycles[i+1]?.at??Infinity)))].filter(Boolean))];
 }
 
-function observe(now) {
+// Check the workflow event as well as the journal label. A manual dispatch
+// cannot supply evidence of a routine cycle, even if its artifact says so.
+export function routineRun(run, actor) {
+  if (run.conclusion !== 'success' || run.head_branch !== 'main' || run.run_attempt !== 1) return false;
+  const maintenance = run.path === '.github/workflows/scheduled-maintenance.yml';
+  if (run.event === 'schedule') return maintenance || run.path === '.github/workflows/prepare-protected-pair.yml';
+  return maintenance && run.event === 'workflow_dispatch' && /^[1-9]\d+$/.test(actor ?? '') &&
+    String(run.actor?.id) === actor && String(run.triggering_actor?.id) === actor;
+}
+
+export function observe(now) {
   const gh = (...args) => execFileSync('gh', args, {encoding:'utf8', stdio:['ignore','pipe','pipe'], timeout:15000});
   const api = path => JSON.parse(gh('api', 'repos/Yogesh-VG0/VerdictGames/actions/' + path));
-  const runs = api('workflows/public-page-health.yml/runs?branch=main&event=schedule&per_page=100').workflow_runs;
+  // A full page of workflow objects exceeds execFileSync's 1 MiB limit.
+  // Keep the whole sample window, projecting before stdout reaches Node.
+  const history = (workflow,event) => JSON.parse(gh('api',
+    'repos/Yogesh-VG0/VerdictGames/actions/workflows/'+workflow+'.yml/runs?branch=main&event='+event+'&per_page=100',
+    '--jq','[.workflow_runs[] | {id,conclusion,run_attempt,head_branch,run_started_at,updated_at,created_at,actor_id:.actor.id}]'));
+  const runs = history('public-page-health','schedule');
   const actor = process.env.EXTERNAL_CRON_ACTOR_ID;
   if (/^[1-9]\d+$/.test(actor??'')) {
-    const slots = api('workflows/scheduled-maintenance.yml/runs?branch=main&event=workflow_dispatch&per_page=100').workflow_runs;
+    const slots = history('scheduled-maintenance','workflow_dispatch');
     // A completed maintenance job alone is never proof of public delivery.
-    for(const r of slots) if(String(r.actor.id)===actor && /:(13|17):/.test(r.created_at)) runs.push({...r,hourly:true});
+    for(const r of slots) if(String(r.actor_id)===actor && /:(13|17):/.test(r.created_at)) runs.push({...r,hourly:true});
   }
   const midnight = Math.floor(now/day)*day;
   const artifacts = api('artifacts?name=paired-public-readback&per_page=3').artifacts;
   const cycles = [];
   for (const item of artifacts) {
     const run = api('runs/' + item.workflow_run.id);
-    if (item.expired || item.size_in_bytes > 100000 || run.conclusion !== 'success' || run.head_branch !== 'main' ||
-        run.run_attempt !== 1 || !['.github/workflows/prepare-protected-pair.yml','.github/workflows/scheduled-maintenance.yml'].includes(run.path)) break;
+    if (item.expired || item.size_in_bytes > 100000 || !routineRun(run,actor)) break;
     const root = mkdtempSync(join(tmpdir(),'renewal-'));
     gh('run','download',String(run.id),'-n','paired-public-readback','-D',root);
     const row = JSON.parse(readFileSync(join(root,'paired-public.jsonl'),'utf8').trim().split('\n').at(-1));
