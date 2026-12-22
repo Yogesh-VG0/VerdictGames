@@ -126,3 +126,20 @@ test('studio review tolerates storefront capitalization only and refuses a missi
     assert.equal((await read(game,{...store,name}))[0].status,'identity-conflicted');
   assert.equal((await read({...game,developer:''},store))[0].status,'identity-conflicted');
 });
+
+test('preserves exact collection and co-developer credits without treating publishers as global aliases',async()=>{
+  for (const [id,slug,app,title,developer,credits] of [
+    ['4e101686-0892-4775-97f1-5b1608bf5ab7','monster-loves-you',226740,'Monster Loves You!',
+      'Radial Games',['Radial Games Corp','Dejobaan Games, LLC']],
+    ['7f1a292a-7c7f-4293-9727-5cabd8cd770a','castlevania-anniversary-collection',1018010,
+      'Castlevania Anniversary Collection','Konami Digital Entertainment',['KONAMI']],
+  ]) {
+    const game={...row,id,slug,title,developer,steam_app_id:app};
+    const listing={...identity,steam_appid:app,name:title,developers:credits};
+    assert.equal((await read(game,listing))[0].status,'prepared');
+    for (const change of [{id:row.id},{slug:'other'},{developer:'Other'},{app_owner_count:2}])
+      assert.equal((await read({...game,...change},listing))[0].status,'identity-conflicted');
+    for (const change of [{type:'dlc'},{name:title+' II'},{developers:credits.slice(1)},{developers:[...credits,'Other']}])
+      assert.equal((await read(game,{...listing,...change}))[0].status,'identity-conflicted');
+  }
+});
