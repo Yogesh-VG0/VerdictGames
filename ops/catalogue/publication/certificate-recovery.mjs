@@ -31,7 +31,7 @@ export function checkCertificateGrant(c,p,g,now){
       g.pin,p.head,p.body,p.from,p.until]);
     assert.ok(verify(null,Buffer.from(message),{key:publicKey,format:'der',type:'spki'},
       Buffer.from(g.certificateGrant,'base64')));
-    return;
+    return id;
   }
   assert.ok(p.mode==='apply' && p.resumeCertificate===true && g.resumeCertificate===true &&
     p.reconcileDeployment===deployment && g.reconcileDeployment===deployment &&
@@ -45,12 +45,13 @@ export function checkCertificateGrant(c,p,g,now){
     deployment,original,p.head,p.body,p.from,p.until]);
   assert.ok(verify(null,Buffer.from(message),{key:publicKey,format:'der',type:'spki'},
     Buffer.from(g.certificateGrant,'base64')));
+  return candidateId;
 }
 
 // Only called with the authenticated queue after the protected owner checks.
 export function bindCertificateGrant(opened,p,g,now){
-  assert.equal(opened.id,candidateId);
-  checkCertificateGrant(opened.candidate,p,g,now);
+  // Both paths verify the body digest and signature against their own fixed pin.
+  assert.equal(opened.id,checkCertificateGrant(opened.candidate,p,g,now));
   permits.set(opened.candidate,{from:p.from,until:p.until,deployment:p.reconcileDeployment,
     original:g.pin,route:p.route,acknowledgeOnly:p.acknowledgeOnly===true,id:opened.id});
 }
