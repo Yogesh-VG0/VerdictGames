@@ -104,6 +104,25 @@ describe('Explore catalogue regressions', () => {
     expect(second.degraded).toBe(false);
     expect(new Set([...first.items,...second.items].map(g=>g.rawgId)).size).toBe(143);
   });
+  it('retains past dates supported by IGDB beyond the first hundred names and drops collector bundles',async()=>{
+    vi.stubEnv('TWITCH_CLIENT_ID','fixture');
+    vi.stubEnv('TWITCH_CLIENT_SECRET','fixture');
+    const released='2020-11-12';
+    const results=Array.from({length:144},(_,i)=>({
+      id:80000+i,name:i===0?"Game: Collector's Bundle":'Quest '+i,slug:'quest-'+i,released,
+      tba:false,rating:0,ratings_count:0,tags:[],genres:[],platforms:[],added:i,
+    }));
+    state.rows=[];
+    state.dates.mockImplementation(async (names:string[])=>names.map(name=>({
+      name,id:Number(name.split(' ')[1]),release_dates:[{date:Date.parse(released+'T00:00:00Z')/1000,date_format:{format:'YYYYMMMMDD'}}],
+    })));
+    state.upcoming.mockResolvedValue({count:144,results});
+    const page=await loadExplore('best-of-year',1,200,2020,'action','oldest','',undefined,
+      {snapshotOnly:true,calendar:true,releaseMonth:'2020-11'});
+    expect(page.items).toHaveLength(143);
+    expect(page.items.some(game=>game.rawgId===80000)).toBe(false);
+    expect(page.items.some(game=>game.name==='Quest 99')).toBe(true);
+  });
   it('shows the reviewed Catalyst year and omits its obsolete provider date from the calendar', async () => {
     vi.stubEnv('TWITCH_CLIENT_ID', 'fixture');
     vi.stubEnv('TWITCH_CLIENT_SECRET', 'fixture');

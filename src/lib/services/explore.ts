@@ -221,7 +221,7 @@ export async function loadExplore(type: RawgListType, page = 1, pageSize = 20, y
         && /^[a-z0-9-]{1,100}$/i.test(byId.get(item.id)?.slug || item.slug)
         && (!platform || upcomingPlatforms(item).some(name => name === platform || platform === 'Xbox Series X|S' && name === 'Xbox Series S/X')));
       const identity = (item: typeof safeUpcoming[number]) => ({ title: item.name, igdbId: byId.get(item.id)?.igdb_id });
-      const evidence = await readReleaseTimings(eligibleUpcoming.map(identity));
+      const evidence = await readReleaseTimings(safeUpcoming.map(identity), options?.calendar, () => { if (options?.calendar) matchesUnavailable = true; });
       const releaseTimings = new Map(safeUpcoming.map(item => {
         const confirmed = getReviewedReleaseTiming(item.id, item.released, evidence(identity(item), item.released));
         const recentCalendarDate = options?.calendar && item.released && item.released <= today;
