@@ -82,11 +82,22 @@ jobs:
           CATALOGUE_PAIR_PUBLIC_ONCE: ${{ vars.CATALOGUE_PAIR_PUBLIC_ONCE }}
           GH_TOKEN: ${{ github.token }}
         run: |
-          node --input-type=module -e "import {publicRequest} from './ops/catalogue/publication/publish-verified-pair.mjs';const r=publicRequest(process.env);console.log(r.run,r.stagingRun)" > "$RUNNER_TEMP/inputs"
-          read -r source stage < "$RUNNER_TEMP/inputs"
+          node --input-type=module -e "import {publicRequest} from './ops/catalogue/publication/publish-verified-pair.mjs';const r=publicRequest(process.env);console.log(r.run,r.stagingRun,r.sourceHead??r.head)" > "$RUNNER_TEMP/inputs"
+          read -r source stage source_head < "$RUNNER_TEMP/inputs"
+          # A separately approved operator request may keep an exact staged
+          # pair across one publisher-only fix. Never reuse an older app tree.
+          if [[ "$source_head" != "$GITHUB_SHA" ]]; then
+            test "$(git show -s --format=%P HEAD)" = "$source_head"
+            git diff --exit-code "$source_head" HEAD -- . \
+              ':(exclude).github/workflows/prepare-protected-pair.yml' \
+              ':(exclude)ops/catalogue/publication/run-hosted-pair.mjs' \
+              ':(exclude)ops/catalogue/publication/publish-verified-pair.mjs' \
+              ':(exclude)ops/catalogue/publication/verify-private-release.mjs' \
+              ':(exclude)ops/catalogue/publication/paired-rollout-authority.test.mjs'
+          fi
           for run in "$source" "$stage"; do
             gh run view "$run" --json conclusion,headBranch,headSha,event,attempt > "$RUNNER_TEMP/source.json"
-            jq -e --arg head "$GITHUB_SHA" '.conclusion=="success" and .headBranch=="main" and .headSha==$head and .attempt==1 and (.event=="workflow_dispatch" or .event=="schedule")' "$RUNNER_TEMP/source.json"
+            jq -e --arg head "$source_head" '.conclusion=="success" and .headBranch=="main" and .headSha==$head and .attempt==1 and (.event=="workflow_dispatch" or .event=="schedule")' "$RUNNER_TEMP/source.json"
           done
           gh run download "$source" -n protected-paired-draft -D "$RUNNER_TEMP/verified-input"
           gh run download "$stage" -n private-pair-readback -D "$RUNNER_TEMP/checked-stage"

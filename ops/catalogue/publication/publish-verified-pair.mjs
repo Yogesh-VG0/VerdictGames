@@ -233,6 +233,12 @@ export function publicRequest(env,now=Date.now()){
   check(request.head===env.GITHUB_SHA&&request.from<=now&&now<request.until&&request.until-request.from<=3600000&&
     request.receipt.rendered.full===true&&Number.isSafeInteger(request.run)&&request.run>0&&
     Number.isSafeInteger(request.stagingRun)&&request.stagingRun>0&&request.stagingRun!==request.run);
+  if (Object.hasOwn(request,'sourceHead')) {
+    check(/^[a-f0-9]{40}$/.test(request.sourceHead) && request.sourceHead!==request.head &&
+      Number.isSafeInteger(request.from) && Number.isSafeInteger(request.until) &&
+      request.receipt.closedPages===undefined && /^[a-f0-9]{64}$/.test(request.readback) &&
+      request.plan===request.receipt.reuseReview?.planPin && /^[a-f0-9]{64}$/.test(request.plan));
+  }
   return request;
 }
 
@@ -246,6 +252,6 @@ export async function publishReviewedArchive(options){
   check(records.length===24&&records.every((row,i)=>i%2?
     row.phase==='verified'&&row.name===records[i-1].name:row.phase==='intent'&&row.plan===privatePlan));
   const verified=verifyPrivateRelease({directory:join(env.RUNNER_TEMP,'verified-input'),key:env.CATALOGUE_PAIR_STORAGE_KEY,
-    receipt,expectedBuild:options.bridge.applicationBuild,predecessor:live.cloudflareRouting.signedOrigin,pages:expiredPair.pages});
+    receipt,expectedBuild:options.bridge.applicationBuild,predecessor:live.cloudflareRouting.signedOrigin,pages:expiredPair.pages,publicUntil:request.until});
   return publishVerifiedPair({...options,verified,receipt,privatePlan,receipts:records.filter((_,i)=>i%2),slots});
 }

@@ -54,3 +54,28 @@ test('public authority is process-local and constrains the exact candidate excep
   assert.equal(hasPairAuthority({...authorized}),false);
   assert.throws(()=>heldDispatch({...authorized}));
 });
+
+test('public handoff reserves the entire remaining authorization plus five minutes', async()=>{
+  const {requireLiveCoverage}=await import('./verify-private-release.mjs');
+  const now=Date.now(), end=now+1800000;
+  assert.equal(requireLiveCoverage(end+300001,now,end),end);
+  assert.throws(()=>requireLiveCoverage(end+300000,now,end));
+  assert.throws(()=>requireLiveCoverage(end+300001,now));
+  assert.throws(()=>requireLiveCoverage(now+3900000,now));
+  assert.equal(requireLiveCoverage(now+3900001,now),now+3600000);
+  for(const until of [NaN,null,now-1,now+600000,now+3600001,String(end)])
+    assert.throws(()=>requireLiveCoverage(now+7200000,now,until));
+});
+
+test('a separate, exact owner pin binds a retained source and readback',()=>{
+  const {env}=fixture(), req=JSON.parse(env.PAIR_PUBLIC_REQUEST);
+  const pin=body=>({...env,PAIR_PUBLIC_REQUEST:JSON.stringify(body),CATALOGUE_PAIR_PUBLIC_ONCE:rawDigest(JSON.stringify(body))});
+  req.sourceHead='c'.repeat(40);
+  req.readback='d'.repeat(64);
+  req.receipt.reuseReview={planPin:req.plan};
+  assert.equal(publicRequest(pin(req)).sourceHead,req.sourceHead);
+  assert.throws(()=>publicRequest({...pin(req),PAIR_PUBLIC_REQUEST:JSON.stringify({...req,run:999})}));
+  for(const patch of [{sourceHead:'main'},{sourceHead:req.head},{plan:'e'.repeat(64)},{readback:''},
+    {receipt:{...req.receipt,closedPages:true}}])
+    assert.throws(()=>publicRequest(pin({...req,...patch})));
+});

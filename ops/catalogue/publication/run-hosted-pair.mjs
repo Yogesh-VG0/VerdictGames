@@ -1,6 +1,6 @@
 import {verifyInactiveCursor,inactiveVersion} from './inactive-upload.mjs';
 import {setImmediate as yieldIO} from 'node:timers/promises';
-import {publishReviewedArchive,publishVerifiedPair} from './publish-verified-pair.mjs';
+import {publicRequest,publishReviewedArchive,publishVerifiedPair} from './publish-verified-pair.mjs';
 import {readAcceptedRoutes} from './accepted-pair-routes.mjs';
 import {restageHostedPair} from './restage-hosted-pair.mjs';
 import {reviewPairReuse,readIsolationApi} from './review-pair-reuse.mjs';
@@ -27,7 +27,7 @@ import {sealPair,openPair} from './paired-artifact.mjs';
 import {readApplicationModules} from './read-application-modules.mjs';
 import {detachedRender,readPageInputs} from './hosted-page-inputs.mjs';
 import {buildPageLanes,coverageWindows} from './build-page-lanes.mjs';
-import {verifyPrivateRelease} from './verify-private-release.mjs';
+import {requireLiveCoverage,verifyPrivateRelease} from './verify-private-release.mjs';
 import {preparationMode,verifyFallbackFeed} from './preparation-mode.mjs';
 import {privateParts} from './private-parts.mjs';
 import {pairedRuntimeReceipts} from './paired-runtime-receipts.mjs';
@@ -96,8 +96,10 @@ async function prepare(env){
     if(closedPages)check(!mode.leadHours&&env.GITHUB_EVENT_NAME==='workflow_dispatch'&&
       env.GITHUB_ACTOR_ID==='175027490'&&!env.CATALOGUE_PAIR_POLICY_ENABLED&&
       (mode.full||env.PRIVATE_PAIR_REQUEST||env.PAIR_PUBLIC_REQUEST)&&!env.PAIR_REUSE_REVIEW);
-    check(a.APP_BUILD===b.APP_BUILD&&a.SHELL_LAST_EXPIRES===b.SHELL_LAST_EXPIRES&&
-      (closedPages?pages>0&&pages<=Date.now()&&prior.successor.expiresAt>Date.now()+hour+300000:pages>Date.now()+hour+300000));
+    check(a.APP_BUILD===b.APP_BUILD&&a.SHELL_LAST_EXPIRES===b.SHELL_LAST_EXPIRES);
+    const publicUntil=env.PAIR_PUBLIC_REQUEST&&!closedPages?publicRequest(env).until:undefined;
+    if(closedPages)check(pages>0&&pages<=Date.now()&&prior.successor.expiresAt>Date.now()+hour+300000);
+    else requireLiveCoverage(pages,Date.now(),publicUntil);
     if(mode.leadHours&&pages>Date.now()+mode.leadHours*hour)return {outcome:'not-due',pages};
     phase='live route and admission';
     const version=await cloudFor('verdictgames-shared-catalogue-admission').readDeployment();
@@ -108,7 +110,7 @@ async function prepare(env){
     const {live,recovery}=acceptedBridgeRoutes({mode:'verify-pin',expiredPair,base:config,held,staged,routePin,
       bridge,opened,claim:initial});
     const active={...prior.successor,routingVersion:cloudflareRouteIdentity(live)};
-    const routes=()=>inspectLiveGatewayPair(live,recovery,active,expiredPair,Date.now()+hour,readToken);
+    const routes=()=>inspectLiveGatewayPair(live,recovery,active,expiredPair,publicUntil??(Date.now()+hour),readToken);
     await routes();
     phase='source and serving marker';
     sql=await openPublicationSource(config,env);

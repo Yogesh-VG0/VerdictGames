@@ -11,7 +11,15 @@ import {verifyPublicBytes} from './public-build-credentials.mjs';
 const sha=bytes=>createHash('sha256').update(bytes).digest('hex');
 const check=value=>assert.ok(value,'Unverified private release artifact');
 
-export function verifyPrivateRelease({directory,key,receipt,expectedBuild,predecessor,pages,now=Date.now(),sample=false}){
+// Ordinary preparation and private staging must reserve the full hour.
+// An already staged public handoff has a fixed, independently authorized end.
+export function requireLiveCoverage(pages, now, until = now + 3600000){
+  check(Number.isSafeInteger(pages) && Number.isSafeInteger(until) &&
+    now + 600000 < until && until <= now + 3600000 && until + 300000 < pages);
+  return until;
+}
+
+export function verifyPrivateRelease({directory,key,receipt,expectedBuild,predecessor,pages,now=Date.now(),sample=false,publicUntil}){
   const bytes=readFileSync(join(directory,'paired-draft.bin'));
   check(receipt.outcome==='prepared-only'&&sha(bytes)===receipt.artifactSha256&&
     receipt.applicationBuild===expectedBuild&&receipt.predecessor===predecessor&&receipt.pages===pages);
@@ -29,7 +37,10 @@ export function verifyPrivateRelease({directory,key,receipt,expectedBuild,predec
   if(Object.hasOwn(candidate,'closedPages')){
     check(candidate.closedPages===true&&!sample&&rendered.full===true&&pages>0&&pages<=now&&
       rendered.issued>pages&&rendered.expires>now+65*60000&&candidate.active.expiresAt>now+65*60000);
-  }else check(sample===true||rendered.full===true&&pages>now+65*60000&&rendered.expires>pages+3600000);
+  }else if(sample!==true){
+    requireLiveCoverage(pages,now,publicUntil);
+    check(rendered.full===true&&rendered.expires>pages+3600000);
+  }
   check(parts.length===receipt.rendered.partCount&&parts.length<=128&&
     parts.reduce((sum,x)=>sum+x.size,0)<=64*1024*1024);
   const used=new Set();
