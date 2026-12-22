@@ -187,7 +187,7 @@ try {
           if (!hasOptionalMaintenanceFetchCapacity('https://api.igdb.com', 2) ||
               !hasOptionalMaintenanceFetchCapacity('https://store.steampowered.com', 1)) attempt.reason = 'provider-budget';
           else {
-            const cohort = await readIgdbStorefrontCohort(queryIgdbDirect, Date.now());
+            const cohort = await readIgdbStorefrontCohort(queryIgdbDirect, Date.now(), turn);
             const candidate = await pickIgdbStorefrontCandidate(sql, cohort, turn);
             if (candidate) {
               attempt.providerId = candidate.id;
