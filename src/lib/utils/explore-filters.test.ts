@@ -92,3 +92,12 @@ describe('Stored artwork and provider links', () => {
     expect(catalogueGameHref({ slug: 'game', rawgId: 123, catalogueId: 'db-id' })).toBe('/game/game');
   });
 });
+
+it('uses the reviewed Steam poster only for the exact non-editorial catalogue edition', () => {
+  const header = 'https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/4084710/header.jpg';
+  const game = { id:'009d6bbd-314b-8be3-8ae4-cbe7dff68cf8', slug:'rayman-legends-retold',
+    is_featured_manual:false, steam_app_id:4084710, cover_image:header, header_image:header };
+  expect(selectCatalogueArtwork(game).image).toContain('library_capsule_2x.jpg');
+  for (const patch of [{is_featured_manual:true},{is_featured_manual:undefined},{slug:'other'},{steam_app_id:1}])
+    expect(selectCatalogueArtwork({...game,...patch}).image).not.toEqual(expect.stringContaining('library_capsule_2x.jpg'));
+});

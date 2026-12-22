@@ -246,7 +246,7 @@ export default function ExplorePage({ initialData, initialKey = '' }: { initialD
           ['Steam player growth', '/search?sort=trending'],
           ['Recent Steam players', '/search?sort=trending&activity=popular'],
           ...(process.env.NEXT_PUBLIC_VERDICT_CHARTS === '1'
-            ? [['Studios & publishers', '/search?sort=most-reviewed#studios']] : []),
+            ? [['Game developers', '/developers'], ['Chart credits', '/search?sort=most-reviewed#studios']] : []),
         ].map(([label, href]) => (
           <Link key={href} href={href} prefetch={false}
             className="inline-flex min-h-11 items-center rounded-lg px-2 text-secondary hover:bg-surface-2 hover:text-accent motion-safe:transition-colors">

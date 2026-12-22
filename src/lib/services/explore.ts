@@ -26,7 +26,7 @@ import type { GameRow } from '@/lib/supabase/types';
 import type { Game } from '@/lib/types';
 import type { RawgListResponse, RawgListType, RawgListGameItem, ExploreSort } from '@/lib/api';
 
-const columns = 'id,is_adult,rawg_id,slug,title,release_date,release_status,cover_image,header_image,steam_app_id,score,verdict_score,confidence,review_count,current_players,platforms,genres,tags,description,franchise,developer,publisher,created_at';
+const columns = 'id,is_featured_manual,is_adult,rawg_id,slug,title,release_date,release_status,cover_image,header_image,steam_app_id,score,verdict_score,confidence,review_count,current_players,platforms,genres,tags,description,franchise,developer,publisher,created_at';
 
 const readUpcomingMatches = unstable_cache(async (ids:number[], includeReviewedNintendo: boolean) => {
   if (!ids.length) return [];
@@ -73,7 +73,7 @@ const fetchCatalogueChunk = async (type: RawgListType, year: number, genre: stri
       && (!['all-time','popular-in-year','recent'].includes(type) || !hasEarlyAccessSignal(row) && !hasUnreleasedStatus(row)))
       .map((row: GameRow) => ({ ...row, description: '' })), fetchedAt: new Date().toISOString() };
 };
-const readRecentChunk = unstable_cache(fetchCatalogueChunk, ['explore-recent-v1'], { revalidate: 300, tags: ['public-explore'] });
+const readRecentChunk = unstable_cache(fetchCatalogueChunk, ['explore-recent-v2'], { revalidate: 300, tags: ['public-explore'] });
 const readCatalogueChunk = unstable_cache(fetchCatalogueChunk, ['explore-catalogue-chunk-v6'], { revalidate: 21600 });
 
 async function readCataloguePool(type: RawgListType, year: number, genre: string, day: string) {

@@ -63,6 +63,9 @@ export default function DeveloperClientPage({ slug, initialHub }: Props) {
 
   return (
     <div className="max-w-6xl mx-auto px-4 py-8 space-y-8 page-enter">
+      {process.env.NEXT_PUBLIC_VERDICT_CHARTS === '1' && (
+        <Link href="/developers" prefetch={false} className="inline-flex min-h-11 items-center text-sm font-medium text-accent hover:underline">All game developers</Link>
+      )}
       {/* Hero */}
       <FadeInSection>
         <motion.div

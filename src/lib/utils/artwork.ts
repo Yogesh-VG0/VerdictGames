@@ -38,6 +38,8 @@ export function matchPortrait(game: { name: string; slug: string; released: stri
 
 
 type ArtworkFields = {
+  id?: string;
+  slug?: string;
   cover_image?: string | null;
   header_image?: string | null;
   steam_app_id?: number | null;
@@ -66,7 +68,9 @@ function matchesStoredSteamApp(value: string | null | undefined, appId: number |
 
 export function portraitArtwork(row: ArtworkFields | undefined, providerBackground?: string | null) {
   const imageCandidates = [row?.cover_image, row?.header_image].filter(value => matchesStoredSteamApp(value, row?.steam_app_id));
-  const portrait = imageCandidates.find(isPortraitArtwork);
+  const reviewed = row?.id && row.slug && row.is_featured_manual === false
+    ? reviewedCataloguePortrait({ ...row, id: row.id, slug: row.slug }) : undefined;
+  const portrait = imageCandidates.find(isPortraitArtwork) ?? reviewed;
   const image = portrait || imageCandidates[0] || providerBackground || null;
   const imageKind: 'cover' | 'artwork' = portrait || isPortraitArtwork(image) || image === row?.cover_image && !artworkKind(image)
     ? 'cover' : 'artwork';

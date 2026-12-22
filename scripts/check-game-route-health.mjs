@@ -1,3 +1,4 @@
+import { observeVercel } from './observe-vercel.mjs';
 import { pathToFileURL } from 'node:url';
 
 const origin = 'https://www.verdict.games';
@@ -99,6 +100,8 @@ async function readBrowserObservation(slug, generation, observedAt, modulePath) 
     await page.route('**/*', route => allow(route.request()) ? route.continue() : route.abort());
     const response = await page.goto(`${origin}/game/${slug}`, { waitUntil: 'domcontentloaded', timeout: 12_000 });
     if (response?.status() !== 200 || (await response.headerValue('x-verdict-generation')) !== generation) return null;
+    if (generation === null && (!await response.headerValue('x-vercel-id') ||
+        await response.headerValue('set-cookie') !== null)) return null;
     const result = await page.waitForFunction(reference => {
       for (const time of document.querySelectorAll('main time[datetime]')) {
         const row = time.parentElement?.previousElementSibling;
@@ -134,19 +137,46 @@ function selectActivityProbes(items, now) {
     (_, index) => remaining[(start + index) % remaining.length])];
 }
 
-export async function checkPublicCatalogueHealth({ now = Date.now(), fetcher = fetch, browserObservation, expectedGeneration } = {}) {
+// The configured Vercel pin is an explicit choice. A missing generation alone
+// must never move a signed check or a publication canary into this mode.
+export async function checkPublicCatalogueHealth({ now = Date.now(), fetcher = fetch, browserObservation, expectedGeneration,
+  vercelChunk, pairPolicy } = {}) {
+  const vercel = vercelChunk ? await observeVercel({ chunk: vercelChunk, policy: pairPolicy,
+    expectedBuild: expectedGeneration, send: fetcher }) : null;
+  if (vercel) {
+    const send = fetcher;
+    fetcher = async (url, init) => {
+      const response = await send(url, init);
+      const h = response.headers;
+      if (!h.get('x-vercel-id') || h.has('x-verdict-generation') || h.has('set-cookie')) {
+        await response.body?.cancel();
+        throw Error('Unexpected catalogue delivery');
+      }
+      return response;
+    };
+  }
   const startedAt = performance.now();
   const pages = await checkGameRouteHealth({ now, fetcher });
   if (pages.some(page => page.status === 429)) {
     return { pages, signed: false, activitySamples: [], failure: 'rate-limited' };
   }
-  const sitemap = await fetcher(`${origin}/sitemap-catalogue.xml`, {
-    method: 'HEAD', redirect: 'manual', signal: AbortSignal.timeout(8_000),
+  const sitemap = await fetcher(origin + (vercel ? '/sitemap.xml' : '/sitemap-catalogue.xml'), {
+    method: vercel ? 'GET' : 'HEAD', redirect: 'manual', signal: AbortSignal.timeout(vercel ? 20_000 : 8_000),
+    ...(vercel && { headers: { 'accept-encoding': 'gzip, br' } }),
   });
   const generation = sitemap.headers.get('x-verdict-generation');
-  const signed = sitemap.status === 200 && sitemap.headers.get('content-type')?.includes('xml') &&
+  const validMap = sitemap.status === 200 && sitemap.headers.get('content-type')?.includes('xml');
+  const signed = !vercel && validMap &&
     generationHash.test(generation ?? '') && (expectedGeneration === undefined || generation === expectedGeneration) &&
     pages.every(page => page.passed && page.generation === generation);
+
+  if (vercel) {
+    const xml = await sitemap.text();
+    if (!validMap || !xml.trimEnd().endsWith('</urlset>') ||
+        !xml.includes(`<loc>${origin}/game/palworld</loc>`) || pages.some(page => !page.passed)) {
+      return { pages, signed: false, activitySamples: [], failure: 'invalid-vercel-catalogue' };
+    }
+  }
 
   const read = async path => {
     const response = await fetcher(origin + path, { redirect: 'manual', signal: AbortSignal.timeout(8_000) });
@@ -200,7 +230,7 @@ export async function checkPublicCatalogueHealth({ now = Date.now(), fetcher = f
     const rendered = ssrObservation && activityState(reference, { ...reference, ...ssrObservation }, checkedAt);
     let hydrated = 'not-run';
     // Legacy overdue HTML remains an alert even when the browser can hydrate it.
-    if (signed && activityPage && !ssrObservation && browserObservation &&
+    if ((signed || vercel) && activityPage && !ssrObservation && browserObservation &&
         (dynamic === 'current' || dynamic === 'propagating')) {
       try {
         const actual = await browserObservation(observed.slug, generation, reference.playersUpdatedAt);
@@ -218,7 +248,7 @@ export async function checkPublicCatalogueHealth({ now = Date.now(), fetcher = f
         hydrated = 'unavailable';
       }
     }
-    sample.push({ slug: observed.slug, state: dynamic, signedHtml: rendered || 'missing', browser: hydrated,
+    sample.push({ slug: observed.slug, state: dynamic, [vercel ? 'vercelHtml' : 'signedHtml']: rendered || 'missing', browser: hydrated,
       rankedObservedAt: observed.playersUpdatedAt ?? null, detailObservedAt: detail?.playersUpdatedAt ?? null });
   }
   const [reviewPage, reviewReference] = await Promise.all([
@@ -226,26 +256,28 @@ export async function checkPublicCatalogueHealth({ now = Date.now(), fetcher = f
   ]);
   const signedScore = reviewPage.match(/<title>[^<]*\b(\d{1,3})\/100 Verdict\b[^<]*<\/title>/i);
   const verdict = reviewReference?.verdictScore ?? reviewReference?.score;
-  return { pages, generation, signed: Boolean(signed),
+  return { pages, generation, signed: Boolean(signed), ...(vercel && { vercel }),
     activity: sample[0] ?? { state: 'no-eligible-observation' }, activitySamples: sample,
     review: { slug: reviewCanary, state: signedReviewState(reviewPage, reviewReference),
       verdict: !signedScore || !Number.isInteger(verdict) ? 'missing' :
         Number(signedScore[1]) === verdict ? 'current' : 'mismatch' } };
 }
 
-export function catalogueHealthAccepted({ signed, activitySamples, review }) {
+export function catalogueHealthAccepted({ signed, activitySamples, review, vercel }) {
   const inWindow = state => ['current', 'propagating'].includes(state);
-  return signed && activitySamples.length > 0 && activitySamples.every(sample =>
-    inWindow(sample.state) && (inWindow(sample.signedHtml) ||
-      (sample.signedHtml === 'missing' && sample.browser === 'current'))) &&
-    review?.state === 'current' && review.verdict === 'current';
+  const delivery = vercel ? !signed && vercel.detail && vercel.denied && vercel.games >= 30 : signed;
+  return Boolean(delivery && activitySamples.length > 0 && activitySamples.every(sample => {
+    const html = vercel ? sample.vercelHtml : sample.signedHtml;
+    return inWindow(sample.state) && (inWindow(html) || (html === 'missing' && sample.browser === 'current'));
+  }) && review?.state === 'current' && review.verdict === 'current');
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const modulePath = process.env.PLAYWRIGHT_MODULE_PATH;
   const browserObservation = modulePath && ((slug, generation, observedAt) =>
     readBrowserObservation(slug, generation, observedAt, modulePath));
-  const results = await checkPublicCatalogueHealth({ browserObservation, expectedGeneration: process.env.EXPECTED_CATALOGUE_GENERATION });
+  const results = await checkPublicCatalogueHealth({ browserObservation, expectedGeneration: process.env.EXPECTED_CATALOGUE_GENERATION,
+    vercelChunk: process.env.VERDICT_VERCEL_HOME_CHUNK, pairPolicy: process.env.CATALOGUE_PAIR_POLICY_ENABLED });
   console.log(JSON.stringify(results));
   if (!catalogueHealthAccepted(results)) process.exitCode = 1;
 }
