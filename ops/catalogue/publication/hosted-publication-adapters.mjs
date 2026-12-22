@@ -45,8 +45,14 @@ export function createPublicationD1({ accountId, databaseId, readToken, writeTok
     // Archive payload pages may be slow across regions. Allow more time on
     // metered, read-only staging requests. Never replay a timed-out request
     // or release its unresolved reservation. Write deadlines are unchanged.
-    const archive = stagingReads && readBudget && !writing && statements.length === 1 &&
-      statements[0].maxRowsRead !== undefined;
+    // Browse reads full game details in bounded pages after activation.
+    // Give these metered pages the archive allowance within the same 180s
+    // Browse budget. No write, batch or unmetered read gets extra time.
+    const page = statements[0];
+    const browse = page.sql === 'SELECT id,slug,detail FROM game WHERE id>? ORDER BY id LIMIT ?' &&
+      page.maxRowsRead === 132 && page.params?.[1] === 128;
+    const archive = (stagingReads || browse) && readBudget && !writing && statements.length === 1 &&
+      page.maxRowsRead !== undefined;
     const { value } = await providerJson(send, url, token,
       requests.length === 1 ? requests[0] : { batch: requests }, "D1", archive ? 25_000 : 8_000);
     assert.ok(value.success === true && value.result?.length === statements.length &&

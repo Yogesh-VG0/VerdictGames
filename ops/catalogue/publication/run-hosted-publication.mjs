@@ -61,6 +61,8 @@ import { accountReadStop, D1ReadBudgetError, openAdministrativeReadBudget, steam
 const workerName = "verdictgames-offline-scoped-preview";
 const sourceMaxMs = 5 * 60_000;
 let phase = "hosted identity";
+// Report only fixed labels, never provider errors, URLs or queued data.
+export function publicationPhase() { return phase; }
 
 function publicationRoute(config, opened, env, release, token, held=false) {
   const route=withdrawalRoute(config,opened,env.CATALOGUE_WITHDRAWAL_ROUTING_SHA256,release,Date.now());
@@ -958,7 +960,16 @@ export async function run(env, allowPreparation = true, readBudget, admissionSam
             restored && candidate.predecessorPages && !hasPairAuthority(env) && env.CATALOGUE_PAIR_STORAGE_KEY);
           resumeCertificate=true;
           await pendingIngress();
-        }else await publicationRoute(config, opened, env, successor, vercelToken);
+        }else {
+          if (certificateOnly) {
+            assert.ok(certificateGrant(candidate,Date.now())?.acknowledgeOnly && env.CATALOGUE_PAIR_STORAGE_KEY);
+            const route=withdrawalRoute(config,opened,routePin,successor,Date.now());
+            const pin=route.config.cloudflareRouting.clientAssets;
+            assert.ok(pin && config.cloudflareRouting.clientAssets===pin);
+            await verifyRetainedDelivery(config.cloudflareWithdrawal.applicationBuild,pin);
+          }
+          await publicationRoute(config, opened, env, successor, vercelToken);
+        }
       }
       const incumbent=withdrawalRoute(config,opened,routePin,reconciling ? successor : candidate.active,Date.now());
       const standby = restored ? candidate.servingRollback.release : candidate.scopedWithdrawalRecovery;
@@ -1011,6 +1022,7 @@ export async function run(env, allowPreparation = true, readBudget, admissionSam
       return result;
     }
     function publishCurrentBrowse() {
+      phase = "certified Browse refresh";
       return publishHostedBrowse({ db: catalogue, readFence: readGenerationFence, quota, hold, apply: true,
         providerRatings: env.CATALOGUE_HOSTED_PROVIDER_ENABLED === 'true',
         readOrder: env.CATALOGUE_HOSTED_EXTRA_BROWSE_ENABLED === 'true'
@@ -1339,6 +1351,7 @@ export async function run(env, allowPreparation = true, readBudget, admissionSam
         if (accepted && publishProvider && serving && release.generation === successor.generation) {
           const browse = await publishCurrentBrowse();
           if (!browse.generation) return false;
+          phase = "post-Browse publication checks";
         }
         if (accepted && publishProvider && protectedProjection && await protectedProjection(metadataPair ? 3 : 2) !== true) return false;
         if (accepted && publishProvider && kind === "generation" && candidate.plan.manifest.providerRefresh) {

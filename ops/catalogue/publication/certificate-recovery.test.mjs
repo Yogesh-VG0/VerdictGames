@@ -21,3 +21,19 @@ test('a dispatch cannot grant itself a fresh certificate window',()=>{
     assert.equal(certificateGrant(c,now),null);
   }
 });
+
+test('live acknowledgement cannot request certificate activation or self-authorize',()=>{
+  const now=Date.parse('2026-12-22T06:00:00Z');
+  const candidate={until:now-60000,successor:{expiresAt:now+3600000}};
+  const p={mode:'apply',head:'a'.repeat(40),body:'a'.repeat(64),acknowledgeOnly:true,
+    reconcileDeployment:'b60c4fe7-055d-4660-830e-79ef5e79cb19',
+    route:'2c2ef68d4a5e2d6bfa76cbf5669ab8277c2712a8efb2fbca224715b395b61650',
+    from:now,until:now+300000};
+  const g={...p,pin:'2247f41f21a9d286443121389e8891e6df254a2e46e9c819aed73440f4e17e5a',
+    certificateGrant:Buffer.alloc(64).toString('base64')};
+  const opened={candidate,id:migrationDigest(candidate)};
+  for(const grant of [g,{...g,resumeCertificate:true},{...g,acknowledgeOnly:false}]){
+    assert.throws(()=>bindCertificateGrant(opened,p,grant,now));
+    assert.equal(certificateGrant(candidate,now),null);
+  }
+});

@@ -360,7 +360,11 @@ export async function runHostedPublication({ candidate, id, envelope, pairedRout
     active.projectionSha256 === successor.projectionSha256 && active.assetSha256 === successor.assetSha256);
   const checkReconciliation = () => {
     if (reconciling) assert.ok(recoverOnly && (candidate.withdrawal || serving && candidate.servingRollback?.previousBridge) && Number.isSafeInteger(reconcileUntil) &&
-      (reconcileUntil <= until || (resumeCertificate && certificateGrant(candidate,clock())?.until===reconcileUntil)) &&
+      (reconcileUntil <= until || (() => {
+        const grant = certificateGrant(candidate,clock());
+        return grant?.until === reconcileUntil && grant.acknowledgeOnly === !resumeCertificate &&
+          pairedRoutes && serving && candidate.servingRollback.previousBridge && candidate.predecessorPages;
+      })()) &&
       clock() < reconcileUntil, 'Invalid or expired reconciliation window');
   };
   checkReconciliation();
