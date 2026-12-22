@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 const state = vi.hoisted(() => ({ rows: [] as Record<string, unknown>[], compact: null as Record<string,unknown>|null, upcoming: vi.fn(), dates: vi.fn(), portraits: vi.fn().mockResolvedValue([]) }));
 vi.mock('next/cache', () => ({ unstable_cache: (fn: unknown) => fn }));
-vi.mock('@/lib/external/rawg', () => ({ getRawgUpcoming: state.upcoming }));
+vi.mock('@/lib/external/rawg', () => ({ getRawgUpcoming: state.upcoming, getRawgCommunityRanking: async () => { throw new Error('RAWG offline'); } }));
 vi.mock('@/lib/external/igdb', () => ({ getIgdbPortraits: state.portraits, getIgdbReleaseDates: state.dates }));
 vi.mock('@/lib/services/explore-query', () => ({ readCataloguePage: async () => state.compact }));
 vi.mock('@/lib/supabase/public', () => ({ getPublicSupabase: () => {
@@ -169,8 +169,13 @@ describe('Explore catalogue regressions', () => {
     state.rows = Array.from({ length: 40 }, (_, i) => ({ id: String(i), slug: `game-${i}`, title: `Game ${String(39-i).padStart(2,'0')}`, score: 60+i, review_count:10000, release_date:'2025-01-01', platforms: i%2 ? ['PC'] : ['PlayStation 5'], tags:[], genres:[] }));
     const first = await loadExplore('popular-in-year', 1, 5, 2025, 'action', 'name-asc');
     expect(first.items.map(i => i.name)).toEqual(['Game 00','Game 01','Game 02','Game 03','Game 04']);
-    const ranked = await loadExplore('all-time', 1, 5, 2025, 'action', 'default', 'PC');
+    const ranked = await loadExplore('all-time', 1, 5, 2025, 'action', 'rating', 'PC');
     expect(ranked.items.map(i => i.rank)).toEqual([1,3,5,7,9]);
+  });
+  it('never substitutes Verdict when RAWG ranking is unavailable', async () => {
+    vi.stubEnv('NEXT_PUBLIC_VERDICT_CHARTS','1');
+    await expect(loadExplore('all-time')).rejects.toThrow('RAWG offline');
+    await expect(loadExplore('popular-in-year', 1, 20, 2025, 'action', 'default')).rejects.toThrow('RAWG offline');
   });
   it('uses deterministic slug tie breaks', () => {
     const items = [{ name:'Same', slug:'b' }, { name:'Same', slug:'a' }] as RawgListGameItem[];

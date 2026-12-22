@@ -26,7 +26,7 @@ export function exploreSortOptions(type: RawgListType): ReadonlyArray<{ label: s
   switch (type) {
     case 'best-of-year': return [{ label: 'Community interest', value: 'default' },
       { label: 'Want to play', value: 'want-to-play' }, ...alphabetical, newest, oldest];
-    case 'all-time': return [{ label: 'RAWG community ranking', value: 'default' }, verdict];
+    case 'all-time': return [{ label: 'RAWG community ranking', value: 'default' }, { ...verdict, label: 'Verdict Top 250' }];
     case 'popular-in-year': return [{ label: 'RAWG community ranking', value: 'default' }, verdict, reviews, ...alphabetical, newest, oldest, added];
     case 'recent': return [{ label: 'Release newest', value: 'default' }, verdict, reviews, ...alphabetical, oldest, added];
     case 'genre': return [{ label: 'Popularity by reviews', value: 'default' }, verdict, ...alphabetical, newest, oldest, added];
@@ -35,7 +35,7 @@ export function exploreSortOptions(type: RawgListType): ReadonlyArray<{ label: s
 
 export function defaultExploreSort(type: RawgListType): ExploreSort {
   if (type === 'popular-in-year') return 'popular';
-  return type === 'all-time' && process.env.NEXT_PUBLIC_VERDICT_CHARTS === '1' ? 'rating' : 'default';
+  return 'default';
 }
 
 export function normalizeExploreSort(type: RawgListType, value: string): ExploreSort | null {

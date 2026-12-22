@@ -11,10 +11,11 @@ export async function readStoredCommunityRanking(type:'all-time'|'popular-in-yea
       const {data,error}=await getServerSupabase().from('gx_cache').select('payload,fetched_at')
         .eq('feed_key',`discovery:rawg:${type}:${year}:v1`).abortSignal(AbortSignal.timeout(1500)).maybeSingle();
       if(!error && data && isUpcomingSnapshot(data.payload) && data.payload.complete===true
-        && data.payload.count===data.payload.results.length && data.payload.results.length<=250 && Number.isFinite(Date.parse(data.fetched_at))) {
+        && data.payload.count===data.payload.results.length && data.payload.results.length<=250 && new Set(data.payload.results.map(row=>row.id)).size===data.payload.results.length
+        && Date.parse(data.fetched_at)<=Date.now()) {
         stored={results:data.payload.results,fetchedAt:data.fetched_at};
       }
-    } catch { /* Live provider or clearly labelled Verdict fallback. */ }
+    } catch { /* Try RAWG directly if the durable cache cannot be read. */ }
   }
   return stored;
 }
@@ -28,7 +29,7 @@ async function read(type:'all-time'|'popular-in-year',year:number) {
   } catch(error) {if(stored)return stored;throw error;}
 }
 export const readHomepageReleaseRanking=unstable_cache(async()=>await readStoredCommunityRanking('popular-in-year',new Date().getUTCFullYear()) || null,['homepage-release-ranking-v1'],{revalidate:300,tags:['public-explore']});
-const cached=unstable_cache(read,['rawg-community-ranking-v1'],{revalidate:21600,tags:['public-explore']});
+const cached=unstable_cache(read,['rawg-community-ranking-v2'],{revalidate:21600,tags:['public-explore']});
 export function readCommunityRanking(type:'all-time'|'popular-in-year',year:number) {
   const normalizedYear=type==='all-time'?0:year;
   if(type==='popular-in-year' && (!Number.isInteger(year) || year<1970 || year>new Date().getUTCFullYear()+1))throw new Error('Invalid ranking year');

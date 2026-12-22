@@ -549,6 +549,11 @@ function SearchClientPageContent({
           headingTag="h1"
           className="mb-0"
         />
+        {browseTab === "games" && sort !== "upcoming" && (
+          <Link prefetch={false} href="/explore?type=all-time" className="mt-2 inline-flex text-sm font-medium text-accent underline underline-offset-4">
+            All-Time Top 250 by RAWG
+          </Link>
+        )}
         {browseTab === "games" && sort === "upcoming" && (
           <Link prefetch={false} href="/explore?type=best-of-year" className="mt-2 inline-flex text-sm font-medium text-accent underline underline-offset-4">
             Rank upcoming games by RAWG interest

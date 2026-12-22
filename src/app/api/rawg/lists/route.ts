@@ -31,6 +31,7 @@ export async function GET(request: NextRequest) {
       : 'public, s-maxage=3600, stale-while-revalidate=86400' }));
   } catch (error) {
     console.warn('[Explore] Catalogue read failed', { code: error && typeof error === 'object' && 'code' in error ? error.code : error instanceof Error ? error.name : 'unknown' });
-    return timed(jsonError('The game catalogue is temporarily unavailable. Please retry shortly.', 503));
+    const ranking = (type === 'all-time' || type === 'popular-in-year') && sort === 'default';
+    return timed(jsonError(ranking ? 'RAWG community ranking is temporarily unavailable.' : 'The game catalogue is temporarily unavailable. Please retry shortly.', 503));
   }
 }

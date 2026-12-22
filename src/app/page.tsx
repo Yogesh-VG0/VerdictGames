@@ -147,7 +147,8 @@ export default async function HomePage() {
             <div className="max-w-[1400px] mx-auto px-4 relative">
               <FadeInSection>
                 <SectionHeader
-                  title={ranked ? "Highest Rated" : "Verdict Picks"}
+                  title={ranked ? "Highest Verdict score" : "Verdict Picks"}
+                  subtitle={ranked ? "Released games with at least 100 reviews. Higher review counts break score ties." : "Standout games selected for quality, activity and release recency."}
                   href={ranked ? "/search?sort=highest-rated" : "/search?sort=top-rated"}
                   linkLabel="View all"
                   icon={<Trophy className="w-5 h-5" />}

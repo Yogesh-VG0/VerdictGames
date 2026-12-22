@@ -15,6 +15,19 @@ describe('Explore public filters', () => {
     expect(read({type:'popular-in-year',sort:'default'}).sort).toBe('default');
     expect(read({type:'popular-in-year',sort:'invalid'}).sort).toBe('popular');
   });
+  it('defaults to RAWG on all-time platform and pagination routes even with Verdict charts enabled',()=>{
+    const previous=process.env.NEXT_PUBLIC_VERDICT_CHARTS;
+    try {
+      process.env.NEXT_PUBLIC_VERDICT_CHARTS='1';
+      const route={type:'all-time',page:'3',platform:'PlayStation 5'};
+      expect(read(route)).toMatchObject({...route,page:3,sort:'default'});
+      expect(read({...route,sort:'rating'}).sort).toBe('rating');
+      expect(read({type:'popular-in-year',year:'2021'}).sort).toBe('popular');
+    } finally {
+      if(previous===undefined)delete process.env.NEXT_PUBLIC_VERDICT_CHARTS;
+      else process.env.NEXT_PUBLIC_VERDICT_CHARTS=previous;
+    }
+  });
   it('bounds page density and separates server and client result keys', () => {
     expect(read({pageSize:'40'}).pageSize).toBe(40);
     for (const value of ['0','1000','-1','40.9','40e0']) expect(read({pageSize:value}).pageSize).toBe(20);

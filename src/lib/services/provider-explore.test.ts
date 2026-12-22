@@ -13,6 +13,22 @@ describe('RAWG default ranking and public boundaries',()=>{
     const result=await loadProviderRanking('all-time',0,1,20,'','2026-11-18');
     expect(result.items.map(row=>row.rawgId)).toEqual(Array.from({length:20},(_,i)=>i+1));expect(result.items[0]).toMatchObject({rank:1,metricSource:'rawg',ratingsCount:200});
   });
+  it.each([20,40])('keeps all 250 original positions across %i-card pages and platforms',async size=>{
+    for(const platform of ['','PC','PlayStation 5']){
+      const positions:number[]=[];
+      let page=1;
+      while(page<=13){
+        const result=await loadProviderRanking('all-time',0,page++,size,platform,'2026-11-18');
+        expect(result.source).toBe('rawg');
+        for(const item of result.items) {
+          expect(item.rank).toBe(item.rawgId);
+          positions.push(item.rank!);
+        }
+        if(!result.hasNext)break;
+      }
+      expect(positions).toEqual(Array.from({length:250},(_,i)=>i+1).filter(id=>!platform || id%2===(platform==='PC'?1:0)));
+    }
+  });
   it.each([1,2,6,7])('keeps absolute ranks and no duplicate rows on platform page %i',async page=>{
     const result=await loadProviderRanking('all-time',0,page,20,'PlayStation 5','2026-11-18');
     expect(result.count).toBe(125);expect(result.items.map(row=>row.rank)).toEqual(Array.from({length:Math.min(20,Math.max(0,125-(page-1)*20))},(_,i)=>((page-1)*20+i+1)*2));
