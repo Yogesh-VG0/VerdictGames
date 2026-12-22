@@ -16,18 +16,20 @@ test('a small successful batch does not qualify a full refresh cycle', () => {
 test('health measures the whole catalogue before and after the compact migration', async()=>{
   for (const present of [0,5]) {
     let aggregates=0;
-    const report=await measureEnrichment((parts,fragment)=>{
+    const report=await measureEnrichment((parts,fragment,lower,upper)=>{
       if (parts[0].includes('pg_catalog.pg_attribute')) return [{present,compatible:present}];
       if (!fragment) return parts[0];
+      assert.equal(lower[0], (aggregates*4).toString(16));
+      assert.equal(upper[0], (aggregates*4+3).toString(16));
       aggregates++;
-      const query=parts.join(fragment);
+      const query=parts[0]+fragment+parts.slice(1).join("?");
       assert.match(query,/FROM public.games/);
       assert.match(query,/last_enriched_at>now/);
       assert.doesNotMatch(query,/to_jsonb/);
       assert.match(query,/least\(core,gallery,listing\)/);
       if (present===5) {
-        assert.match(query,/PARTITION BY g.igdb_id\)=1/);
-        assert.match(query,/PARTITION BY g.steam_app_id\)=1/);
+        assert.match(query,/other.igdb_id=g.igdb_id AND other.id<>g.id/);
+        assert.match(query,/other.steam_app_id=g.steam_app_id AND other.id<>g.id/);
         assert.match(query,/s.listing_app_id=g.steam_app_id/);
       } else {
         assert.doesNotMatch(query,/maintenance_item_due_state|PARTITION BY/);
@@ -35,8 +37,8 @@ test('health measures the whole catalogue before and after the compact migration
       }
       return [{field_week:0,field_fresh:0,field_unknown:100,field_oldest_hours:null,total:100,week:0,fresh:0,unknown:100,ancient:0,oldest_hours:null}];
     });
-    assert.equal(aggregates,1);
-    assert.equal(report.backlog,100);
+    assert.equal(aggregates,4);
+    assert.equal(report.backlog,400);
     assert.equal(report.below_pace,true);
   }
   for (const schema of [{present:4,compatible:4},{present:5,compatible:4}])
@@ -81,4 +83,27 @@ test('rotation defers only the constrained provider work and keeps the shared li
   assert.equal(refreshAdmission(exact,host=>!host.includes('steam')),'stop');
   assert.equal(refreshAdmission(exact,host=>!host.includes('rawg')),'stop');
   assert.equal(refreshAdmission({...exact,rotationEvidence:null},capped),'stop');
+});
+
+test('coverage combines oldest ages across disjoint ranges and propagates cancellations', async () => {
+  let i = 0;
+  const tx = (parts, fragment) => {
+    if (parts[0].includes('pg_catalog.pg_attribute')) return [{present:5,compatible:5}];
+    if (!fragment) return parts[0];
+    const age = [null,120,42,null][i++];
+    const unknown = Number(age === null);
+    return [{total:1,field_week:0,field_fresh:0,field_unknown:unknown,field_oldest_hours:age,
+      week:0,fresh:0,unknown,ancient:0,oldest_hours:age,listing_oldest_hours:null}];
+  };
+  const result = await measureEnrichment(tx);
+  assert.equal(result.total,4);
+  assert.equal(result.unknown,2);
+  assert.equal(result.oldest_hours,120);
+  assert.equal(result.field_oldest_hours,120);
+  assert.equal(result.listing_oldest_hours,null);
+  i=0;
+  await assert.rejects(measureEnrichment((...args)=>{
+    if(i===2) throw new Error('57014');
+    return tx(...args);
+  }), /57014/);
 });
