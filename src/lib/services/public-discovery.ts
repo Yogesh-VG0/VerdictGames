@@ -1,3 +1,4 @@
+import { buildStudioDirectory, type StudioEntry } from './studio-directory';
 import { gzipSync, gunzipSync } from 'node:zlib';
 import { unstable_cache } from 'next/cache';
 import { buildSearchApiPath, searchGamesStateToFilters, type SearchGamesState } from '@/lib/search';
@@ -11,7 +12,7 @@ const columns = rankColumns + ',confidence,score,monetization,is_free';
 const limit = 500;
 
 type Source = Parameters<typeof isPublicContentAllowed>[0] & {
-  id:string; slug:string; developer:string|null; publisher:string|null;
+  id:string; slug:string; developer:string|null; publisher:string|null; cover_image?:string|null;
   platforms:string[]|null; genres:string[]|null;
 };
 
@@ -42,9 +43,20 @@ export async function prepareDiscoverySnapshot(denied:string[], read:(
   const index = buildDiscoveryIndex(permitted,new Map(),day);
   for (const key of ['highest-rated-v2','most-reviewed-v2','hidden-gems-v2','co-op-v1','multiplayer-v1','review-counts-v1'])
     if (!index.witnesses.includes(key)) throw new Error('Incomplete discovery evidence');
-  const packed = gzipSync(JSON.stringify(index)).toString('base64');
-  if (packed.length > 1500000) throw new Error('Discovery snapshot exceeds cache budget');
-  return packed;
+  // A directory must never push the existing chart cache past its limit.
+  const studios = buildStudioDirectory(permitted);
+  const extended = packSnapshot({ ...index, studios });
+  if (extended) return extended;
+  const original = packSnapshot(index);
+  if (!original) throw new Error('Discovery snapshot exceeds cache budget');
+  return original;
+}
+
+function packSnapshot(index: object) {
+  const bytes = Buffer.from(JSON.stringify(index));
+  if (bytes.length > 16000000) return null;
+  const packed = gzipSync(bytes).toString('base64');
+  return packed.length <= 1500000 ? packed : null;
 }
 
 // One anonymous snapshot shared across filter combinations. Failed refreshes
@@ -56,11 +68,11 @@ const snapshot = unstable_cache(async (denied:string[]) => prepareDiscoverySnaps
   const {data,error,count} = await query.abortSignal(signal);
   if (error) throw error;
   return {data:data as unknown as Source[],count};
-}), ['discovery-public-v1',visibilityExclusions], {revalidate:86400,tags:['discovery-index']});
+}), ['discovery-public-v2',visibilityExclusions], {revalidate:86400,tags:['discovery-index']});
 
-let current: {packed:string; index: ReturnType<typeof buildDiscoveryIndex>} | undefined;
+let current: {packed:string; index: ReturnType<typeof buildDiscoveryIndex> & { studios?: StudioEntry[] }} | undefined;
 let inflight: Promise<string> | undefined;
-export async function publicDiscoveryPage(state:SearchGamesState) {
+async function readIndex() {
   const denied = checkedExclusions(process.env.VERDICT_DISCOVERY_EXCLUSIONS ?? '');
   inflight ??= snapshot(denied).finally(()=>{inflight=undefined;});
   const packed = await inflight;
@@ -68,6 +80,17 @@ export async function publicDiscoveryPage(state:SearchGamesState) {
     const index = JSON.parse(gunzipSync(Buffer.from(packed,'base64'),{maxOutputLength:16000000}).toString('utf8'));
     current = {packed,index};
   }
+  return current.index;
+}
+
+export async function publicStudioDirectory() {
+  const { studios } = await readIndex();
+  if (!studios?.length) throw new Error('Verified studio directory unavailable');
+  return studios;
+}
+
+export async function publicDiscoveryPage(state:SearchGamesState) {
+  const index = await readIndex();
   const params = new URL(buildSearchApiPath(searchGamesStateToFilters(state)),'https://www.verdict.games').searchParams;
-  return {...selectDiscoveryPage(current.index,params),expiresAt:Date.now()+12000};
+  return {...selectDiscoveryPage(index,params),expiresAt:Date.now()+12000};
 }

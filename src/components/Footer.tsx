@@ -26,6 +26,9 @@ export default function Footer() {
                 <li><Link href="/explore?type=all-time" prefetch={false} className="hover:text-accent transition-colors">All-Time Top 250</Link></li>
                 <li><Link href={SHARED_NAV_DESTINATIONS.deals} prefetch={false} className="hover:text-accent transition-colors">{SHARED_NAV_LABELS.deals}</Link></li>
                 <li><Link href={SHARED_NAV_DESTINATIONS.freeToPlay} prefetch={false} className="hover:text-accent transition-colors">{SHARED_NAV_LABELS.freeToPlay}</Link></li>
+                {process.env.NEXT_PUBLIC_VERDICT_CHARTS === '1' && (
+                  <li><Link href="/developers" prefetch={false} className="hover:text-accent transition-colors">Game developers</Link></li>
+                )}
                 <li><Link href="/calendar" prefetch={false} className="hover:text-accent transition-colors">Upcoming</Link></li>
               </ul>
             </div>
