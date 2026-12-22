@@ -1,5 +1,6 @@
 import { expect, it } from 'vitest';
-import { checkedExclusions, prepareDiscoverySnapshot } from './public-discovery';
+import { checkedExclusions } from './public-verdict-ranks';
+import { prepareDiscoverySnapshot } from './public-discovery';
 
 it('refuses a missing, changed or duplicated exclusion set', () => {
   expect(() => checkedExclusions('')).toThrow('visibility');
