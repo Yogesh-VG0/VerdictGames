@@ -54,7 +54,10 @@ export function rankPrefix(prefix: Candidate[], corrections: Candidate[], day:st
   return ranks;
 }
 
-const ranking = unstable_cache(async (day:string, denied:string[]) => {
+// Keep the last complete ranking eligible for ISR across UTC midnight.
+// Evaluate release dates against the current day on each regeneration.
+const ranking = unstable_cache(async (denied:string[]) => {
+  const day = new Date().toISOString().slice(0,10);
   const db = getPublicSupabase();
   const signal = AbortSignal.timeout(6000);
   const query = () => db.from('games').select(rankColumns).filter('explore_primary_safe','eq',true).gte('review_count',100)
@@ -81,7 +84,7 @@ export async function publicVerdictRanks(platform:string, page:number, size:numb
   if (!Number.isInteger(size) || size < 1 || size > 40 || !Number.isSafeInteger(page) || page < 1)
     throw new Error('Invalid ranking window');
   const denied = checkedExclusions(process.env.VERDICT_DISCOVERY_EXCLUSIONS ?? '');
-  const global = await ranking(new Date().toISOString().slice(0,10), denied);
+  const global = await ranking(denied);
   const scoped = platform ? global.filter(row => row.platforms.includes(platform)) : global;
   // No page lease. This bounds only the current request's hydration of
   // public cards. The proxy independently verifies visibility on each visit.

@@ -14,7 +14,16 @@ const rows = Array.from({length:260}, (_,i) => ({
 const state = vi.hoisted(() => ({
   change: {} as Record<string,unknown>, batches:[] as number[], failure:false, lag:0,
 }));
-vi.mock('next/cache', () => ({ unstable_cache: (read: unknown) => read }));
+const rankKeys=vi.hoisted(()=>[] as string[]);
+vi.mock('next/cache', () => ({
+  unstable_cache: (read:(...args:unknown[])=>unknown, keys:string[]=[]) => {
+    if (!keys.includes('public-verdict-ranks-v2')) return read;
+    return (...args:unknown[]) => {
+      rankKeys.push(JSON.stringify(args));
+      return read(...args);
+    };
+  },
+}));
 vi.mock('@/lib/supabase/public', () => ({
   getPublicSupabase: () => ({ from: (table:string) => {
     expect(table).toBe('games');
@@ -88,4 +97,21 @@ it('rejects a denied identity even if the upstream filter returns it below the c
     await expect(readRankedCards('',1,20)).rejects.toThrow('visibility drift');
     expect(state.batches).toEqual([]);
   } finally { last.id=id; }
+});
+
+it('retains the verified cache key across midnight and applies the new date on regeneration',async()=>{
+  vi.useFakeTimers({toFake:['Date']});
+  rankKeys.length=0;
+  const game=rows[0];
+  const original=game.release_date;
+  try {
+    game.release_date='2026-12-23';
+    vi.setSystemTime(new Date('2026-12-22T23:59:59Z'));
+    const before=await readRankedCards('',1,20);
+    vi.setSystemTime(new Date('2026-12-23T00:00:01Z'));
+    const after=await readRankedCards('',1,20);
+    expect(rankKeys).toEqual([JSON.stringify([excluded]),JSON.stringify([excluded])]);
+    expect(before.games[0].slug).toBe('game-1');
+    expect(after.games[0].slug).toBe('game-0');
+  } finally { game.release_date=original; }
 });
