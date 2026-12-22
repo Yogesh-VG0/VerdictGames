@@ -249,8 +249,17 @@ export async function publishHostedBrowse({ db, readFence, quota, hold, apply, c
   // D1 meters schema rows separately from the resulting table's data rows.
   if (!provisioned) await execute('schema', schema.map(sql => db.prepare(sql).bind()), 8);
   stage('read staged pages');
-  const indexed = new Map((await staged(generation)).results.map(row => [`${row.mode}:${row.page}`, row.body]));
-  const missing = pages.filter(row => !indexed.has(`${row.mode}:${row.page}`));
+  // A prior batch may have committed before its response was lost. Validate
+  // every surviving byte before reserving or writing any more of this cohort.
+  const pageKey = row => JSON.stringify([row.mode, row.page]);
+  const pending = new Map(pages.map(row => [pageKey(row), row.body]));
+  assert.equal(pending.size, pages.length, 'Duplicate planned Browse page');
+  for (const row of (await staged(generation)).results) {
+    const key = pageKey(row);
+    assert.ok(pending.has(key) && pending.get(key) === row.body, 'Conflicting staged Browse page');
+    pending.delete(key);
+  }
+  const missing = pages.filter(row => pending.has(pageKey(row)));
   for (let offset = 0; offset < missing.length; offset += 8) {
     assert.ok(clock() < deadline, 'Browse generation staging deadline expired');
     stage('write page batch ' + (1 + offset / 8));
