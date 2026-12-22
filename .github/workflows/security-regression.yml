@@ -30,6 +30,11 @@ jobs:
           google-chrome --version
       - name: Start local test services without printing credentials
         run: |
+          # Use ports below the runner's outbound ephemeral range. Docker
+          # otherwise races image downloads for ports 54322 and 54324.
+          sed -i -E 's/^(port|shadow_port) = 5432([0-9])$/\1 = 2432\2/' supabase/config.toml
+          grep -qx 'port = 24322' supabase/config.toml
+          grep -qx 'port = 24324' supabase/config.toml
           supabase start --exclude studio,postgres-meta,realtime,imgproxy,edge-runtime,logflare,vector,supavisor > /dev/null
       - name: Replay migrations and drill a synthetic backup restore
         run: node scripts/test-migration-replay.mjs

@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { isSoundtrackBundle } from "./essential-discovery.mjs";
 import { RawgRequestError, rawgFetchJson } from "./rawg-client.mjs";
 import { hasOptionalMaintenanceFetchCapacity } from "./maintenance-provider-budget.mjs";
 import { hasSteamAdultOnlyDescriptor, isPublicContentAllowed, isPublicRawgContentAllowed } from "../../src/lib/utils/public-safety.mjs";
@@ -81,6 +82,7 @@ export async function prepareHostedDiscoveryIdentity(sql, candidate, {
   const defer = reason => { onDeferred(reason); return null; };
   const providerId = candidate.providerId;
   if (!positiveId(providerId)) return defer('invalid-provider-id');
+  if (isSoundtrackBundle(candidate)) return defer('soundtrack-bundle');
   if (!hasCapacity(rawgOrigin, 2) || !hasCapacity(steamOrigin, 1)) return defer('provider-budget');
   const [rawg, stores] = await Promise.all([
     readRawgIdentity(readRawg, `/games/${providerId}`), readRawgIdentity(readRawg, `/games/${providerId}/stores`),
@@ -400,7 +402,7 @@ export function pickNewIdentityCandidate(proposal, prioritySlug, now = Date.now(
 }
 
 function validCandidate(candidate) {
-  return typeof candidate?.slug === "string" && slugPattern.test(candidate.slug) && typeof candidate.title === "string" &&
+  return !isSoundtrackBundle(candidate) && typeof candidate?.slug === "string" && slugPattern.test(candidate.slug) && typeof candidate.title === "string" &&
     candidate.title.length > 0 && candidate.title.length <= 160 && positiveId(candidate.providerId);
 }
 
