@@ -116,3 +116,13 @@ test('reviewed store developer corrections require the exact edition, source and
       {developers:['Other']},{developers:['Foxy Voxel','Other']}])
     assert.equal((await read(game,{...listing,...change}))[0].status,'identity-conflicted');
 });
+
+test('studio review tolerates storefront capitalization only and refuses a missing source developer',async()=>{
+  const game={...row,id:'849c948b-a85d-42c3-8ad3-0c46da3a3304',slug:'tales-of-arise',steam_app_id:740130,
+    title:'Tales of Arise',developer:'Bandai Namco Entertainment'};
+  const store={...identity,steam_appid:740130,name:'Tales of ARISE',developers:['Bandai Namco Studios Inc.']};
+  assert.equal((await read(game,store))[0].status,'prepared');
+  for (const name of ['Tales of ARISE Deluxe','Tales of ARISE!'])
+    assert.equal((await read(game,{...store,name}))[0].status,'identity-conflicted');
+  assert.equal((await read({...game,developer:''},store))[0].status,'identity-conflicted');
+});

@@ -47,7 +47,8 @@ function matchesSteamIdentity(row, official) {
   if (name === title && developers.includes(developer)) return true;
   // A reviewed publisher-to-studio correction must still agree with the
   // current listing. Preserve the original row in the source digest.
-  if (official.name === row.title && official.developers.length === 1 &&
+  if (typeof official.name === 'string' && row.title.toLowerCase() === official.name.toLowerCase() &&
+      official.developers.length === 1 &&
       reviewedStoreDevelopers.some(([id, slug, app, legacy, studio]) =>
         row.id === id && row.slug === slug && row.steam_app_id === app &&
         row.developer === legacy && official.developers[0] === studio)) return true;

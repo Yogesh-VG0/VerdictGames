@@ -87,3 +87,18 @@ it('finds a reviewed developer absent from the directory and rejects stale ident
   game.steam_app_id = 100;
   expect(await loadDeveloperHub('foxy-voxel')).toBeNull();
 });
+
+it('resolves reviewed missing and publisher credits through the protected ID lookup', async () => {
+  vi.stubEnv('DEVELOPER_DIRECTORY_SNAPSHOT_ENABLED', 'true');
+  fakes.directory.mockResolvedValue({ data: { payload: directory(Date.now()) } });
+  for (const [id, slug, steam_app_id, developer, hub, studio] of [
+    ['3e00072a-771b-441a-9c0a-9da5eb895986','the-incredible-adventures-of-van-helsing-ii',272470,'','neocoregames','NeocoreGames'],
+    ['967e2499-952d-4445-aa38-63d39b1f1613','overcooked',448510,'Team17 Digital','ghost-town-games-ltd','Ghost Town Games Ltd.'],
+  ] as const) {
+    const game = {...safe, id, slug, steam_app_id, developer};
+    fakes.rows.mockImplementation(filter => filter === 'id' ? [game] : []);
+    const result = await loadDeveloperHub(hub);
+    expect(result?.name).toBe(studio);
+    expect(result?.games.map(row=>row.slug)).toEqual([slug]);
+  }
+});

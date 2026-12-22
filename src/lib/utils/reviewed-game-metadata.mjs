@@ -135,6 +135,15 @@ export const reviewedStoreDevelopers = [
   ["4e19f8dc-d1ad-4e04-a6f5-d1b542315a22", "infernium", 789950, "Undercoders", "Carlos Coronado"],
   ["6faaecd7-42ba-4cfb-a680-804a10e79d43", "evoland-2", 359310, "Plug In Digital", "Shiro Games"],
   ["f8e1fc4f-29f3-45dd-8036-2947f4e11f54", "mother-russia-bleeds", 361300, "Devolver Digital", "Le Cartel Studio"],
+  // Steam storefront and stored single-owner edition checked 2026-12-22.
+  ["0072d618-6610-491f-9a75-85ee9ee6c174", "the-coma-recut", 600090, "Digerati Distribution", "Dvora Studio Co., Ltd."],
+  ["09f86b9e-2146-4556-a3ff-1a9af0a928fb", "contra-operation-galuga", 2235020, "WayForward Technologies", "WayForward"],
+  ["3e00072a-771b-441a-9c0a-9da5eb895986", "the-incredible-adventures-of-van-helsing-ii", 272470, "", "NeocoreGames"],
+  ["3e9edd8d-a5ed-421b-bbb7-24a047e2d3dd", "momodora-reverie-under-the-moonlight", 428550, "ACTIVE GAMING MEDIA", "Bombservice"],
+  ["7f1e6ccc-37bf-4155-a3ca-29991266c8da", "sword-art-online-fatal-bullet", 626690, "BANDAI NAMCO Entertainment America", "Dimps Corporation"],
+  ["849c948b-a85d-42c3-8ad3-0c46da3a3304", "tales-of-arise", 740130, "Bandai Namco Entertainment", "Bandai Namco Studios Inc."],
+  ["8e937853-d3cb-40d7-a9a8-39c3950499d3", "silt", 1325890, "Spiral Circus", "Spiral Circus Games"],
+  ["967e2499-952d-4445-aa38-63d39b1f1613", "overcooked", 448510, "Team17 Digital", "Ghost Town Games Ltd."],
 ];
 
 function reviewedFields(row) {
