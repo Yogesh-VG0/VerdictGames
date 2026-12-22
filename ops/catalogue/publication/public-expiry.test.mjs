@@ -68,7 +68,7 @@ test('independent hourly samples bind populated home and signed identity without
       const html=['one','two','three'].map(id=>'<a href="/game/'+id+'">link</a>').join('');
       return url.endsWith('/')?new Response(populated?html:'<script>'+html+'</script>',{headers:{
         'content-type':'text/html','x-verdict-pages-until':String(deadline),'x-verdict-runtime-until':String(deadline),
-        'x-verdict-application-build':'b'.repeat(64)
+        'x-verdict-application-build':'b'.repeat(64),'x-verdict-generation':'a'.repeat(64)
       }}):new Response('game',{headers:{'content-type':'text/html','x-verdict-catalogue-until':String(deadline),
         'x-verdict-generation':'a'.repeat(64)}});
     }});
@@ -78,4 +78,13 @@ test('independent hourly samples bind populated home and signed identity without
     if(populated) assert.deepEqual(receipts[0],{games:3,at:before,pages:deadline,catalogue:deadline,runtime:deadline,
       build:'b'.repeat(64),generation:'a'.repeat(64)});
   }
+});
+
+test('does not credit a mixed-generation observation during a handoff',async()=>{
+  const failures=await checkPublicExpiry({clock:()=>before,receipt:()=>assert.fail('mixed delivery'),
+    send:async url=>new Response('<a href="/game/a"><a href="/game/b"><a href="/game/c">',{headers:{
+      'content-type':'text/html','x-verdict-pages-until':String(deadline),'x-verdict-runtime-until':String(deadline),
+      'x-verdict-catalogue-until':String(deadline),'x-verdict-application-build':'b'.repeat(64),
+      'x-verdict-generation':(url.endsWith('/')?'a':'b').repeat(64)}})});
+  assert.deepEqual(failures,['homepage and game generation missing or inconsistent']);
 });

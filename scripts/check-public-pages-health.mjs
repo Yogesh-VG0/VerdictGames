@@ -80,6 +80,8 @@ export async function inspectPublicPages({ send = fetch, clock = Date.now, expec
         result.generation !== signed[0].generation || result.catalogue !== signed[0].catalogue))
     failures.push('signed game and sitemap disagree on generation or certificate expiry');
 
+  if (home.status === 200 && signed[0]?.generation && home.generation !== signed[0].generation)
+    failures.push('homepage and sitemap disagree on generation');
   if (expectedBuild && build !== expectedBuild) failures.push('homepage does not identify the expected application build');
 
   const summary = [

@@ -7,12 +7,14 @@ export async function checkPublicExpiry({send=fetch,clock=Date.now,observe=()=>{
   const checks=[['/',['pages','runtime']],['/game/valheim',['catalogue']]];
   const failures=[];
   const sample={};
+  let homeGeneration;
   for(const [path,guards] of checks){
     try{
       const response=await send('https://www.verdict.games'+path,{
         headers:{'User-Agent':'VerdictGames-Expiry/1.0'},
         redirect:'manual',cache:'no-store',signal:AbortSignal.timeout(10000)});
       if(receipt && path==='/' && response.status===200) {
+        homeGeneration=response.headers.get('x-verdict-generation');
         sample.build=response.headers.get('x-verdict-application-build');
         sample.games=await countGameLinks(response);
       }else await response.body?.cancel();
@@ -35,9 +37,12 @@ export async function checkPublicExpiry({send=fetch,clock=Date.now,observe=()=>{
     }catch{failures.push(path+' read failed')}
   }
   if(receipt && !failures.length){
-    if(![sample.build,sample.generation].every(x=>/^[a-f0-9]{64}$/.test(x??'')) ||
-       !(sample.games>=3) || sample.pages>sample.catalogue) failures.push('populated release identity unavailable');
-    else receipt({...sample,at:clock()});
+    if(!/^[a-f0-9]{64}$/.test(sample.build??'')) failures.push('homepage build unavailable');
+    if(!/^[a-f0-9]{64}$/.test(sample.generation??'') || homeGeneration!==sample.generation)
+      failures.push('homepage and game generation missing or inconsistent');
+    if(!(sample.games>=3)) failures.push('homepage lacks populated game links');
+    if(sample.pages>sample.catalogue) failures.push('page coverage exceeds catalogue');
+    if(!failures.length) receipt({...sample,at:clock()});
   }
   return failures;
 }
