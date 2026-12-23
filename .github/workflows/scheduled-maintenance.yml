@@ -584,7 +584,8 @@ jobs:
   catalogue-serving-stage:
     needs: [resolve, run, catalogue-publication]
     if: >-
-      always() && !cancelled() && vars.CATALOGUE_AUTOMATIC_SERVING_STAGE != '' &&
+      always() && !cancelled() && vars.VERDICT_VERCEL_HOME_CHUNK == '' &&
+      vars.CATALOGUE_AUTOMATIC_SERVING_STAGE != '' &&
       !startsWith(needs.resolve.outputs.slot, format('{0}T', vars.CATALOGUE_STAGE_EXHAUSTED_UTC_DAY)) &&
       vars.CATALOGUE_REVIEWED_STEAM_CORRECTION_ENABLED != 'true' && github.event.inputs.mode == 'external_cron' &&
       github.actor_id == vars.CATALOGUE_EXTERNAL_CRON_ACTOR_ID &&

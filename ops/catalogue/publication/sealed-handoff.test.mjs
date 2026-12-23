@@ -5,6 +5,8 @@ import { eligibleHandoff, replacementId, expiredId, approvedSlot, assertReplacem
 
 test('the first approved slot can hand off a sealed stage despite a skipped general publisher', () => {
   const yaml = readFileSync(new URL('../../../.github/workflows/scheduled-maintenance.yml', import.meta.url),'utf8');
+  const stage = yaml.split('  catalogue-serving-stage:')[1].split('    uses:')[0];
+  assert.match(stage, /vars\.VERDICT_VERCEL_HOME_CHUNK == '' &&\s+vars\.CATALOGUE_AUTOMATIC_SERVING_STAGE != ''/);
   const job = yaml.split('  catalogue-serving-activation:')[1].split('    uses:')[0];
   for (const check of ['always() && !cancelled()', 'github.run_attempt == 1',
     "needs.catalogue-serving-stage.result == 'success'", "needs.catalogue-serving-stage.outputs.serving_plan != ''",
