@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { reviewWindow, reviewOrder, reviewCoverage, inspectReviewCoverage } from './review-rotation.mjs';
+import { reviewWindow, reviewOrder, reviewCoverage, inspectReviewSnapshot } from './review-rotation.mjs';
 
 const env = { PRIMARY_JOB: 'refresh-player-counts', CATALOGUE_BOUNDED_STEAM_REVIEWS: 'true',
   STEAM_REVIEW_ROTATION: 'v1', STEAM_REVIEW_CLAIMED: 'true', CATALOGUE_SCOPED_PUBLICATION_HOLD: 'false',
@@ -103,25 +103,26 @@ test('coverage treats missing and stale excerpts separately from successful runs
 
 test('cancelled review observations are unavailable, never empty or successful', async () => {
   const cancelled = Object.assign(new Error('cancelled'), {code:'57014'});
-  const tx = {savepoint: async fn => {
-    assert.equal(fn, reviewCoverage);
+  const tx = {begin: async (_, fn) => {
+    assert.equal(typeof fn, "function");
     throw cancelled;
   }};
-  assert.equal(await inspectReviewCoverage(tx), null);
+  assert.equal(await inspectReviewSnapshot(tx), null);
   const denied = Object.assign(new Error('denied'), {code:'42501'});
-  await assert.rejects(inspectReviewCoverage({savepoint: async () => { throw denied; }}), denied);
+  await assert.rejects(inspectReviewSnapshot({begin: async () => { throw denied; }}), denied);
   const complete = {total:0, fresh45:0};
-  assert.equal(await inspectReviewCoverage({savepoint: async () => complete}), complete);
+  assert.equal(await inspectReviewSnapshot({begin: async () => complete}), complete);
 });
 
 test('a cancelled second half invalidates the complete observation', async () => {
   let calls = 0;
-  const tx = {savepoint: fn => fn(async () => {
+  const tx = {begin: (_,fn) => fn(async strings => {
+    if (strings[0].includes("set_config")) return [];
     if (++calls === 1) return [{total:1,failed:0,unattended:1,rejected:[]}];
     if (calls === 3) throw Object.assign(new Error('cancelled'), {code:'57014'});
     return [{total:1,cached:0,unverified:1,fresh72:0,fresh45:0,week:0,failed:0,unattended:1,oldest_hours:null}];
   })};
-  assert.equal(await inspectReviewCoverage(tx), null);
+  assert.equal(await inspectReviewSnapshot(tx), null);
   assert.equal(calls, 3);
 });
 
@@ -163,4 +164,26 @@ test('PostgreSQL coverage rejects shared owners across partitions, missing claim
   assert.deepEqual(row, {total:6,unverified:3,failed:1,unattended:5,cached:2,
     fresh72:1,fresh45:2,week:1,oldest_hours:744,backlog:4,missingOrInconsistent:4,belowPace:false});
   await db.exec('ROLLBACK');
+});
+
+test('review deadline preserves the separate job receipt and never retries', async () => {
+  for (const code of ['25P04','57014','42501']) {
+    let calls=0;
+    const failure=Object.assign(new Error('deadline or denial'),{code});
+    const pending=inspectReviewSnapshot({begin:async (mode,read)=>{
+      assert.equal(mode,'isolation level repeatable read read only');
+      ++calls;
+      let queries=0;
+      return read(async strings=>{
+        if (++queries===1) {
+          assert.match(strings[0],/250ms.*1200ms.*4500ms/s);
+          return [];
+        }
+        throw failure;
+      });
+    }});
+    if (code==='42501') await assert.rejects(pending,failure);
+    else assert.equal(await pending,null);
+    assert.equal(calls,1);
+  }
 });
