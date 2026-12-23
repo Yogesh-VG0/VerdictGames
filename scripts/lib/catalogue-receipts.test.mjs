@@ -63,7 +63,12 @@ test('scheduled receipts require full committed evidence and unique slot, digest
     fullReadback:{...row.metadata.fullReadback,digest:'b'.repeat(64)}}};
   const good = {...row,status:'success'};
   const partial = {...other,status:'deferred'};
-  assert.deepEqual(inspectEnrichmentWindow([partial,good]),{slots:1,verified:2,rotating:1,invalid:0,deferredSlots:1,deferredWrites:2});
+  assert.deepEqual(inspectEnrichmentWindow([partial,good]),{slots:1,verified:2,rotating:1,invalid:0,deferredSlots:1,deferredWrites:2,errorSlots:0,errorWrites:0});
+  const errored = {...partial,status:'error'};
+  assert.equal(inspectEnrichmentWindow([errored]).errorWrites,2);
+  assert.equal(inspectEnrichmentWindow([errored]).slots,0);
+  assert.equal(inspectEnrichmentWindow([errored,partial]).errorWrites,0);
+  assert.equal(inspectEnrichmentWindow([{...errored,metadata:null}]).invalid,1);
   assert.equal(inspectEnrichmentWindow([partial]).slots,0);
   assert.equal(inspectEnrichmentWindow([partial,{...partial,status:'success'}]).invalid,1);
   assert.equal(inspectEnrichmentWindow([{...partial,rows_updated:3}]).deferredWrites,0);

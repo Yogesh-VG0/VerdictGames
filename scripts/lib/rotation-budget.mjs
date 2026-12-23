@@ -37,6 +37,25 @@ export async function collectRotationEvidence(rows,read){
   return evidence;
 }
 
+// Never let absent base-game evidence monopolize the entire oldest-first
+// queue. Keep the first half untouched for durable retries. For the rest,
+// take confirmed IDs in due order before filling any gaps with older misses.
+// A skipped row stays due. No extra lease, checkpoint or freshness credit.
+export function selectRotationWindow(rows, slots, evidence) {
+  if (!Number.isSafeInteger(slots) || slots < 0 || slots > 124 || !(evidence instanceof Map))
+    throw Error('Invalid rotation window');
+  const oldest = Math.ceil(slots / 2);
+  const picked = rows.slice(0, oldest);
+  const missing = [];
+  for (const row of rows.slice(oldest)) {
+    if (picked.length >= slots) break;
+    const id = Number(row.igdb_id);
+    if (Number.isSafeInteger(id) && id > 0 && evidence.get(id)?.id === id) picked.push(row);
+    else missing.push(row);
+  }
+  return picked.concat(missing.slice(0, slots - picked.length));
+}
+
 // Reserve the oldest rotating rows before priority games. Use up to seven
 // supplemental pairs only when fully covered by the existing slot budget.
 // Unmapped rows already require full lookups. Leave two attempts for retries.
