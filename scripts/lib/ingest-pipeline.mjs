@@ -27,6 +27,7 @@ import { hasConflictingIgdbIdentity } from '../../src/lib/utils/reviewed-game-me
 import { isLegacySharedSteamListing } from '../../src/lib/utils/steam-identity.mjs';
 import { isReviewedSoftware } from '../../src/lib/utils/public-safety.mjs';
 import { refreshIgdbCatalogue } from './igdb-fallback.mjs';
+import {steamRefreshPriority} from './steam-refresh-priority.mjs';
 import {bindRotationLease, ownedRotationCandidate} from './vercel-rotation-source.mjs';
 import { runCatalogueWrite } from './guarded-catalogue-write.mjs';
 import { hltbPlaytimeFields, selectHltbPlaytime } from "../../src/lib/external/hltb-playtime.mjs";
@@ -847,7 +848,8 @@ export async function ingestGameDirect(sql, query, options = {}) {
 
   if (!gameId) return { success: false, gameId: null, slug, title: fullGame.name, rawgId: fullGame.id, message: "DB insert failed.", alreadyExisted: false };
 
-  return { success: true, fullObservedAt:compact ? null : now, compact:!!compact, reusedGallery, evidence:rotation ? evidence : null, gameId, slug, title: fullGame.name, rawgId: fullGame.id, message: existing ? `"${fullGame.name}" refreshed.` : `"${fullGame.name}" ingested.`, alreadyExisted: !!existing };
+  const steamProof = vercelRefresh && sTot > 0 ? {app:steamAppId, positive:sPos, total:sTot} : null;
+  return { success: true, steamProof, fullObservedAt:compact ? null : now, compact:!!compact, reusedGallery, evidence:rotation ? evidence : null, gameId, slug, title: fullGame.name, rawgId: fullGame.id, message: existing ? `"${fullGame.name}" refreshed.` : `"${fullGame.name}" ingested.`, alreadyExisted: !!existing };
 }
 
 // ══════════════════════════════════════════════════
@@ -911,7 +913,7 @@ export async function reEnrichBatch(sql, { limit = 10, excluded = [] } = {}) {
     ORDER BY COALESCE(g.core_at, '-infinity'), g.id
     LIMIT ${priorityLimit}
     ) picked ON true`;
-  const priority = snapshot.filter(game => game.id);
+  const priority = await steamRefreshPriority(sql, snapshot.filter(game => game.id), { excluded, batchLimit, rotation: admittedRotation });
   const catalogue = snapshot[0]?.catalogue ?? null;
   // Keep at least half of deep rotation in strict oldest-due order.
   // Prefer games without a verified IGDB mapping for the remaining slots.
@@ -994,7 +996,7 @@ export async function reEnrichBatch(sql, { limit = 10, excluded = [] } = {}) {
       if (admittedRotation?.fullOnly && r.success) {
         if (r.gameId!==game.id || !r.alreadyExisted || r.compact || !r.fullObservedAt)
           throw Error('Full refresh identity did not match the lease');
-        fullWrites.push({id:r.gameId,at:r.fullObservedAt,rotation:game.dueDays===45});
+        fullWrites.push({id:r.gameId,steam:r.steamProof,at:r.fullObservedAt,rotation:game.dueDays===45});
       }
       succeeded = r.success;
       compactWritten = r.compact === true;
