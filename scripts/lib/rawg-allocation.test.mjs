@@ -4,7 +4,8 @@ import {spawnSync} from 'node:child_process';
 import {readFileSync} from 'node:fs';
 import {rawgAllocation,rawgSlotLimit} from './rawg-allocation.mjs';
 import {collectRawgPages} from '../../src/lib/external/rawg-discovery.mjs';
-import {slots} from '../../ops/maintenance-cron/slots.mjs';
+import {slots,workflowCron} from '../../ops/maintenance-cron/slots.mjs';
+import {dispatchScheduled} from '../../ops/maintenance-cron/worker.mjs';
 import {providerBudgets} from './maintenance-provider-budget.mjs';
 
 const {schedules}=rawgAllocation();
@@ -84,14 +85,17 @@ import { resolveMaintenance } from '../../ops/maintenance-cron/resolve.mjs';
 
 const sha='1'.repeat(40);
 const chunk='0123456789.js';
+const owners=['13 1-11,13-23 * * *','17 0,12 * * *','53 2,8,14,20 * * *'];
+const external=[...owners,'47 6 * * *','47 13 * * *'];
 const live={...env,GITHUB_SHA:sha,GITHUB_REF:'refs/heads/main',GITHUB_REPOSITORY:'Yogesh-VG0/VerdictGames',
-  CATALOGUE_BUDGET_JOB:'re-enrich',AUTOMATIC_SLOT:'2026-12-22T06:47:00.000Z',
+  GITHUB_EVENT_NAME:'workflow_dispatch',CATALOGUE_EXTERNAL_CRON_PLAN:JSON.stringify({...plan,schedules:external}),
+  CATALOGUE_BUDGET_JOB:'re-enrich',AUTOMATIC_SLOT:'2026-12-22T06:47:00.000Z',CATALOGUE_SCOPED_PUBLICATION_HOLD:'true',
   VERDICT_VERCEL_HOME_CHUNK:chunk,CATALOGUE_VERCEL_ROTATION:sha+':'+chunk,CATALOGUE_PUBLISHER_ENABLED:'false'};
-test('Vercel rotation requires the new origin binding, source guard, no hold and no concurrent publisher',()=>{
+test('Vercel rotation requires the new origin binding, source guard, retained hold and no concurrent publisher',()=>{
   const at=Date.parse(live.AUTOMATIC_SLOT);
   assert.equal(rotationBudget(live,at).games,124);
   for(const changes of [{GITHUB_SHA:'2'.repeat(40)}, {CATALOGUE_PAIR_POLICY_ENABLED:'on'},
-    {CATALOGUE_SOURCE_MUTATION_GUARD:''},{CATALOGUE_SCOPED_PUBLICATION_HOLD:'true'},
+    {CATALOGUE_SOURCE_MUTATION_GUARD:''},{CATALOGUE_SCOPED_PUBLICATION_HOLD:'false'},{CATALOGUE_SCOPED_PUBLICATION_HOLD:''},
     {CATALOGUE_PUBLISHER_ENABLED:'true'},{VERDICT_VERCEL_HOME_CHUNK:''},
     {CATALOGUE_ROTATION_CLAIMED:''},{CATALOGUE_VERCEL_ROTATION:''}])
     assert.equal(rotationBudget({...live,...changes},at),null);
@@ -102,8 +106,55 @@ test('a Vercel rotation binds external ownership and never authorizes unrelated 
   const run=(slot,changes={})=>resolveMaintenance({...e,...changes},{inputs:{mode:'external_cron',scheduled_slot_utc:slot}},Date.parse(slot));
   assert.deepEqual(await run(live.AUTOMATIC_SLOT),{job:'re-enrich',slot:live.AUTOMATIC_SLOT});
   assert.ok((await run('2026-12-22T03:37:00.000Z')).reason);
-  assert.ok((await run(live.AUTOMATIC_SLOT,{CATALOGUE_SCOPED_PUBLICATION_HOLD:'true'})).reason);
+  assert.ok((await run(live.AUTOMATIC_SLOT,{CATALOGUE_SCOPED_PUBLICATION_HOLD:'false'})).reason);
   assert.ok((await run(live.AUTOMATIC_SLOT,{CATALOGUE_VERCEL_ROTATION:''})).reason);
+});
+test('handoff keeps feed and players, transfers both slots together and never opens extra follow-up writers',async()=>{
+  const e={...live,GITHUB_ACTOR_ID:'9',CATALOGUE_EXTERNAL_CRON_ACTOR_ID:'9',GITHUB_RUN_ATTEMPT:'1',
+    CATALOGUE_CRON_ENABLED:'true',GITHUB_ACTOR:'scheduler',GITHUB_TRIGGERING_ACTOR:'scheduler'};
+  const native={...e,GITHUB_EVENT_NAME:'schedule'};
+  const old=JSON.stringify({...plan,schedules:owners});
+  assert.equal(rawgSlotLimit({...e,AUTOMATIC_SLOT:env.AUTOMATIC_SLOT},job,now),20);
+  assert.equal(rawgSlotLimit({...e,GITHUB_SHA:'2'.repeat(40),AUTOMATIC_SLOT:env.AUTOMATIC_SLOT},job,now),20);
+  assert.ok((await resolveMaintenance(native,{schedule:'23 6,18 * * *'},now)).reason);
+  for(const hour of [6,13]) {
+    const at=Date.UTC(2026,11,23,hour,47);
+    const slot=new Date(at).toISOString();
+    let event;
+    await dispatchScheduled({cron:workflowCron,scheduledTime:at,noRetry(){}},
+      {...e,ENABLE_EXTERNAL_CRON:'true',GITHUB_ACTIONS_DISPATCH_TOKEN:'test'},
+      {now:()=>at,send:async (_,options)=>{event=JSON.parse(options.body);return new Response(null,{status:204});}});
+    assert.deepEqual(await resolveMaintenance(e,event,at),{job:'re-enrich',slot});
+    assert.equal(rotationBudget({...e,AUTOMATIC_SLOT:slot},at).games,124);
+    assert.ok((await resolveMaintenance(native,{schedule:'47 '+hour+' * * *'},at,async()=>at)).reason);
+    assert.throws(()=>rotationBudget({...native,AUTOMATIC_SLOT:slot},at));
+    for(const value of [old,JSON.stringify(plan),JSON.stringify({...plan,schedules:[...owners,'47 '+hour+' * * *']}),
+      JSON.stringify({...plan,schedules:[...external,'37 3 * * *']})]) {
+      const wrong={...e,CATALOGUE_EXTERNAL_CRON_PLAN:value,AUTOMATIC_SLOT:slot};
+      assert.ok((await resolveMaintenance(wrong,event,at)).reason);
+      assert.throws(()=>rotationBudget(wrong,at));
+    }
+  }
+});
+test('head drift closes the writer but leaves already owned player and bounded feed slots intact',async()=>{
+  const schedules=['13 1-11,13-23 * * *','17 0,12 * * *','53 2,8,14,20 * * *'];
+  const e={...live,GITHUB_SHA:'2'.repeat(40),GITHUB_ACTOR_ID:'9',CATALOGUE_EXTERNAL_CRON_ACTOR_ID:'9',
+    GITHUB_RUN_ATTEMPT:'1',CATALOGUE_CRON_ENABLED:'true',CATALOGUE_PLAYER_CRON_ENABLED:'true',
+    GITHUB_EVENT_NAME:'workflow_dispatch',GITHUB_ACTOR:'scheduler',GITHUB_TRIGGERING_ACTOR:'scheduler',
+    CATALOGUE_EXTERNAL_CRON_PLAN:JSON.stringify({...plan,schedules})};
+  for(const [slot,expected] of [[env.AUTOMATIC_SLOT,job],['2026-12-22T02:13:00.000Z','refresh-player-counts']]){
+    const at=Date.parse(slot);
+    const result=await resolveMaintenance(e,{inputs:{mode:'external_cron',scheduled_slot_utc:slot}},at);
+    assert.deepEqual(result,{job:expected,slot});
+    assert.equal(rawgSlotLimit({...e,AUTOMATIC_SLOT:slot},expected,at),expected===job?20:null);
+  }
+  const snapshot={...e,AUTOMATIC_SLOT:env.AUTOMATIC_SLOT};
+  for(const change of [{CATALOGUE_ROTATION_CLAIMED:''},{CATALOGUE_RAWG_SHARED_ALLOCATION:''},
+    {CATALOGUE_PAIR_POLICY_ENABLED:'on'},{CATALOGUE_SCOPED_PUBLICATION_HOLD:'false'}])
+    assert.throws(()=>rawgSlotLimit({...snapshot,...change},job,now));
+  const at=Date.parse(e.AUTOMATIC_SLOT);
+  assert.equal(rotationBudget({...e,GITHUB_EVENT_NAME:'schedule'},at),null);
+  assert.throws(()=>rawgSlotLimit({...e,GITHUB_EVENT_NAME:'schedule'},'re-enrich',at));
 });
 test('refuses a missing exclusion binding and propagates guarded rollback without requesting a bridge',async()=>{
   await assert.rejects(checkRotationSource(null,{fullOnly:true},live),/admission failed/);

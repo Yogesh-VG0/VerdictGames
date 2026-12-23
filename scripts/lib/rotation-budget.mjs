@@ -11,7 +11,7 @@ export function rotationBudget(env,now=Date.now()){
   const slot=env.AUTOMATIC_SLOT;
   if(env.CATALOGUE_BUDGET_JOB!=='re-enrich'||!['v1','full-v2'].includes(env.CATALOGUE_ROTATION_CAPACITY)||
     env.CATALOGUE_ROTATION_CLAIMED!=='true'||env.CATALOGUE_SOURCE_MUTATION_GUARD!=='1'||
-    env.CATALOGUE_FOLLOWUP_CRON_ENABLED!=='true'||env.CATALOGUE_SCOPED_PUBLICATION_HOLD!=='false'||
+    env.CATALOGUE_FOLLOWUP_CRON_ENABLED!=='true'||
     !rotationPublisher(env)||!isFreshSlot(slot,now)||!/T(06|13):47:00\.000Z$/.test(slot))return null;
   // The rotation share is fixed within the combined allocation.
   if (env.CATALOGUE_ROTATION_CAPACITY === 'full-v2') {
@@ -133,6 +133,13 @@ export async function finishRefresh(sql, id, lease, succeeded, days, compact, ch
         listing_app_id=coalesce(${evidence?.listingId ?? null}::bigint,listing_app_id)
         WHERE game_id=${id} AND job='re-enrich' RETURNING game_id`;
       if(!recorded)throw Error('Missing compact refresh checkpoint');
+    }
+    if(succeeded && (process.env.VERDICT_VERCEL_HOME_CHUNK || process.env.CATALOGUE_VERCEL_ROTATION)) {
+      const [sealed]=await tx`UPDATE catalogue_mutation.rotation_undo j SET due_after=to_jsonb(d)
+        FROM public.maintenance_item_due_state d
+        WHERE j.game_id=${id} AND j.lease=${lease}::timestamptz AND j.due_after IS NULL
+          AND d.game_id=j.game_id AND d.job='re-enrich' RETURNING j.game_id`;
+      if(!sealed)throw Error('Enrichment recovery checkpoint mismatch');
     }
   });
 }

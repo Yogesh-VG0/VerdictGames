@@ -3,6 +3,9 @@
 DO $$ BEGIN IF current_database() NOT LIKE 'rotation_fixture%' THEN RAISE EXCEPTION 'Disposable database only'; END IF; END $$;
 \ir install-vercel-rotation.sql
 BEGIN;
+CREATE TABLE IF NOT EXISTS public.maintenance_item_due_state(job text,game_id uuid,next_attempt_at timestamptz,failures int,
+  compact_at timestamptz,gallery_at timestamptz,gallery_igdb_id bigint,listing_at timestamptz,listing_app_id bigint);
+SELECT pg_get_functiondef('catalogue_mutation.reject_scoped_publication_mutation()'::regprocedure) original_guard \gset
 DO $test$
 DECLARE
   game uuid := '00000000-0000-4000-8000-000000000031';
@@ -43,8 +46,27 @@ BEGIN
       RAISE EXCEPTION 'Guard accepted %',query;
     EXCEPTION WHEN SQLSTATE '55000' THEN NULL; END;
   END LOOP;
+  INSERT INTO public.maintenance_item_due_state(job,game_id,failures,next_attempt_at) VALUES('re-enrich',game,1,now());
   UPDATE games SET score='78',last_enriched_at=now()::text WHERE id=game;
+  BEGIN
+    UPDATE games SET score='79',last_enriched_at=(now()+interval '1 second')::text WHERE id=game;
+    RAISE EXCEPTION 'Duplicate journal write accepted';
+  EXCEPTION WHEN unique_violation THEN NULL; END;
+  IF (SELECT score::text FROM public.games WHERE id=game) IS DISTINCT FROM '78' THEN RAISE EXCEPTION 'Journal failed open'; END IF;
+  UPDATE public.maintenance_item_due_state SET failures=0 WHERE game_id=game AND job='re-enrich';
+  UPDATE catalogue_mutation.rotation_undo j SET due_after=to_jsonb(d)
+    FROM public.maintenance_item_due_state d WHERE d.job='re-enrich' AND d.game_id=j.game_id;
   UPDATE games SET is_refreshing='false',refresh_started_at=NULL WHERE id=game;
+  PERFORM set_config('verdict.undo_game',game::text,true),set_config('verdict.undo_lease',now()::text,true);
+  IF (SELECT applied->>'score' FROM catalogue_mutation.rotation_undo WHERE game_id=game) IS DISTINCT FROM '78'
+    THEN RAISE EXCEPTION 'Missing journal'; END IF;
 END $test$;
+:original_guard;
+\ir undo-vercel-refresh.sql
+DO $$ BEGIN
+ IF NOT EXISTS (SELECT FROM catalogue_mutation.rotation_undo WHERE reverted_at IS NOT NULL) THEN
+   RAISE EXCEPTION 'Undo was not recorded';
+ END IF;
+END $$;
 ROLLBACK;
 \ir restore-vercel-rotation.sql
