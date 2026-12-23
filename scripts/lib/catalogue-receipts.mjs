@@ -76,7 +76,7 @@ export function discoveryOutcome(selected,created,existing,failed,failedLists) {
   return 'success';
 }
 
-// Audit only completed native slots. Distinct current games come from games,
+// The active Vercel writer requires a rollback receipt for every full update. Distinct current games come from games,
 // not the sum of run counts (one game can be refreshed in multiple slots).
 export function inspectFullSlots(rows) {
   const slotsSeen = new Set(), runs = new Set(), digests = new Set();
@@ -91,7 +91,8 @@ export function inspectFullSlots(rows) {
         typeof run !== 'string' || !/^[1-9]\d{0,19}$/.test(run) ||
         m?.fullOnly !== true || !Number.isSafeInteger(proof?.verified) ||
         proof.verified < 1 || proof.verified > 124 || proof.verified !== updates ||
-        (proof.journalVerified!==undefined && proof.journalVerified!==proof.verified) ||
+        proof.journalVerified!==proof.verified ||
+        !Number.isSafeInteger(proof.steamVerified) || proof.steamVerified<0 || proof.steamVerified>updates ||
         counters?.compactSuccess !== 0 || counters.fullSuccess !== proof.verified ||
         !Number.isSafeInteger(proof.rotating) || proof.rotating < 0 || proof.rotating > updates ||
         counters.fullRotationSuccess !== proof.rotating ||
