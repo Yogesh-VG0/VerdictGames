@@ -14,9 +14,18 @@ export async function readIgdbDiscovery(query) {
 // Two scheduled storefront opportunities a day. Use one bounded query per
 // opportunity and alternate the direction on each sweep of the UTC windows.
 const windows = [[-6,-1],[1,8],[-13,-6],[8,22],[-21,-13],[22,46],[-29,-21]];
-export async function readIgdbStorefrontCohort(query, now, turn = Math.floor(now / 21600000)) {
+export async function readIgdbStorefrontCohort(query, now, turn = Math.floor(now / 21600000), ids = null) {
   if (!Number.isSafeInteger(now) || now <= 0 || !Number.isSafeInteger(turn) || turn < 0)
     throw new Error('Invalid IGDB discovery time');
+  if (ids !== null) {
+    if (!Array.isArray(ids) || ids.length !== 8 || new Set(ids).size !== 8 || ids.some(id => !Number.isSafeInteger(id) || id < 1))
+      throw new Error('Invalid Calendar review cohort');
+    const games = await query('games', `fields ${fields},external_games.uid,external_games.external_game_source.name;
+      where game_type = 0 & cover != null & websites != null & id = (${ids.join(',')}); limit 8;`);
+    if (!Array.isArray(games) || new Set(games.map(g => g?.id)).size !== games.length || games.some(g => !ids.includes(g?.id)))
+      throw new Error('Invalid Calendar review response');
+    return games;
+  }
   const sweep = Math.floor(turn / 4);
   const recent = turn % 4 === 1;
   const [from,to] = recent ? [-1,1] : windows[sweep % windows.length];

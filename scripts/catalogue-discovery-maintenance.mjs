@@ -10,7 +10,7 @@ import { selectEssentialDiscoveryGames } from './lib/essential-discovery.mjs';
 import { isPublicRawgContentAllowed } from '../src/lib/utils/public-safety.mjs';
 import { slugify } from '../src/lib/utils/slug-format.mjs';
 import { hasOptionalMaintenanceFetchCapacity, sharedRawgLimit } from './lib/maintenance-provider-budget.mjs';
-import { pickIgdbStorefrontCandidate, pickNewIdentityCandidate, prepareHostedDiscoveryIdentity, prepareIgdbStorefrontIdentity,
+import { calendarReviewSlot, pickIgdbStorefrontCandidate, pickNewIdentityCandidate, prepareHostedDiscoveryIdentity, prepareIgdbStorefrontIdentity,
   pickNintendoCandidate, prepareNintendoDiscoveryIdentity, readRecentDiscoveryCandidate } from './lib/qualified-discovery-identity.mjs';
 
 const mode = process.argv[2];
@@ -187,8 +187,11 @@ try {
           if (!hasOptionalMaintenanceFetchCapacity('https://api.igdb.com', 2) ||
               !hasOptionalMaintenanceFetchCapacity('https://store.steampowered.com', 1)) attempt.reason = 'provider-budget';
           else {
-            const cohort = await readIgdbStorefrontCohort(queryIgdbDirect, Date.now(), turn);
-            const candidate = await pickIgdbStorefrontCandidate(sql, cohort, turn);
+            const now = Date.now();
+            const review = calendarReviewSlot(scheduledAt, now);
+            if (review) attempt.calendarReviewDay = review.day;
+            const cohort = await readIgdbStorefrontCohort(queryIgdbDirect, now, turn, review?.ids);
+            const candidate = await pickIgdbStorefrontCandidate(sql, cohort, turn, new Date(now), review);
             if (candidate) {
               attempt.providerId = candidate.id;
               attempt.slug = slugify(candidate.name);
