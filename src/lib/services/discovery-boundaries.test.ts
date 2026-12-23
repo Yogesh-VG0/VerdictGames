@@ -2,7 +2,7 @@ import {beforeEach,describe,expect,it,vi} from 'vitest';
 const state=vi.hoisted(()=>({search:vi.fn(),detail:vi.fn(),row:null as unknown}));
 vi.mock('next/cache',()=>({unstable_cache:(fn:unknown)=>fn}));
 vi.mock('react',()=>({cache:(fn:unknown)=>fn}));
-vi.mock('@/lib/external/rawg',()=>({searchRawg:state.search,getRawgGame:state.detail,getRawgScreenshots:async()=>[],getRawgStoreLinks:async()=>[],mapRawgPlatforms:()=>[]}));
+vi.mock('@/lib/external/rawg',()=>({searchRawg:state.search,getRawgGame:state.detail,getRawgScreenshots:async()=>[],getRawgStoreLinks:async()=>[],mapRawgPlatforms:()=>[],extractSteamAppId:()=>null,extractPlayStoreUrl:()=>null}));
 vi.mock('@/lib/supabase/public',async importOriginal=>({...await importOriginal<typeof import('@/lib/supabase/public')>(),hasPublicSupabaseEnv:()=>true,getPublicSupabase:()=>({from:()=>{
  const query:Record<string,unknown>={};for(const method of ['select','or','gte','gt','lte','not','neq','order','range','abortSignal','contains','eq'])query[method]=()=>query;
  query.maybeSingle=async()=>({data:state.row,error:null});query.then=(resolve:(value:unknown)=>unknown)=>Promise.resolve({data:[],error:null}).then(resolve);return query;
@@ -19,6 +19,26 @@ describe('consistent discovery content and release boundaries',()=>{
   const result=await loadSearchResults({query:'new title',platform:'All',genre:'',year:'',monetization:'All',sort:'relevance',page:1});
   expect(result.items.map(row=>row.title)).toEqual(['Grand Theft Auto VI']);
   expect(result.items[0]).toMatchObject({score:0,isPreview:true,isProvisional:true,verdictLabel:'COMING SOON',scoreSource:'rawg'});
+ });
+ it('keeps provider previews unscored and separates remakes even with identical titles',async()=>{
+  vi.stubEnv('RAWG_API_KEY','fixture');
+  try {
+   const remake={...provider(1019942,'The Legend of Zelda: Ocarina of Time'),slug:'the-legend-of-zelda-ocarina-of-time-2',
+    released:'2026-11-05',rating:4.79,ratings_count:21,metacritic:96,description_raw:'A new adventure.'};
+   const original={...remake,id:42,slug:'the-legend-of-zelda-ocarina-of-time',released:'1998-11-21'};
+   state.search.mockResolvedValue({results:[original,remake]});
+   state.detail.mockResolvedValue(remake);
+   vi.useFakeTimers({toFake:['Date']});
+   vi.setSystemTime(new Date('2026-12-23T15:00Z'));
+   const expected={score:0,verdictLabel:'NOT YET RATED',isPreview:true,isProvisional:false,
+     scoreSource:'rawg',rawgRating:4.79,rawgMetacritic:96,reviewCount:21,platforms:['Nintendo Switch 2']};
+   const result=await loadSearchResults({query:'ocarina',platform:'All',genre:'',year:'',monetization:'All',sort:'relevance',page:1});
+   expect(result.items.map(row=>row.rawgId)).toEqual([42,1019942]);
+   expect(result.items[1]).toMatchObject(expected);
+   expect(await loadGameDetail({slug:remake.slug})).toMatchObject({status:'ok',game:expected});
+   state.detail.mockResolvedValue(original);
+   expect((await loadGameDetail({slug:remake.slug,rawgId:remake.id})).status).toBe('not-found');
+  } finally {vi.unstubAllEnvs();vi.useRealTimers();}
  });
  it('rejects an explicit provider detail before fetching screenshots and store links',async()=>{
   state.search.mockResolvedValue({results:[provider(2,'Hentai Clicker')]});state.detail.mockResolvedValue({...provider(2,'Hentai Clicker'),description_raw:''});

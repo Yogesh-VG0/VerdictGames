@@ -1,3 +1,4 @@
+import { editionPlatforms } from '../../src/lib/utils/reviewed-nintendo-release.mjs';
 import { admissionFailure, confirmedIgdb, catalogueRelease, preserveRefreshEvidence } from '../../src/lib/external/catalogue-observation.mjs';
 import { steamListingIds, steamOffer } from "../../src/lib/external/steam-listing.mjs";
 /**
@@ -27,6 +28,7 @@ import { hasConflictingIgdbIdentity } from '../../src/lib/utils/reviewed-game-me
 import { isLegacySharedSteamListing } from '../../src/lib/utils/steam-identity.mjs';
 import { isReviewedSoftware } from '../../src/lib/utils/public-safety.mjs';
 import { refreshIgdbCatalogue } from './igdb-fallback.mjs';
+import { catalogueCredits, catalogueDrawbacks } from '../../src/lib/external/catalogue-credits.mjs';
 import {steamRefreshPriority} from './steam-refresh-priority.mjs';
 import {bindRotationLease, ownedRotationCandidate} from './vercel-rotation-source.mjs';
 import { runCatalogueWrite } from './guarded-catalogue-write.mjs';
@@ -344,16 +346,6 @@ function genPros(game, sr, igdb, players) {
   return pros.slice(0, 4);
 }
 
-function genCons(game, sr, igdb) {
-  const cons = [], tags = (game.tags ?? []).map(t => t.name.toLowerCase());
-  if (sr) { const pct = Math.round((sr.total_positive / sr.total_reviews) * 100); if (pct < 70) cons.push(`Mixed Steam reception (${pct}% positive)`); }
-  // Historical RAWG tags cannot establish a game's current release state.
-  if (tags.includes("microtransactions") || tags.includes("in-app purchases")) cons.push("Contains microtransactions");
-  if (game.rating < 3.5 && (game.ratings_count ?? 0) > 100) cons.push("Below-average player reception");
-  if (!cons.length) { if (!game.metacritic && !igdb?.aggregated_rating) cons.push("Limited professional critic coverage"); }
-  return cons.slice(0, 3);
-}
-
 const BLOCKED = new Set(["grand-theft-aito-vi"]);
 
 // A leased Vercel refresh can replace provider observations only. Keep
@@ -607,11 +599,10 @@ export async function ingestGameDirect(sql, query, options = {}) {
     ? await rotationGallery(igdbData, mappedId, () => getRawgScreenshots(best.id))
     : { screenshots: initialScreenshots, reusedGallery: false };
   const ssUrls = screenshots.map(s => s.image);
-  const platforms = mapPlatforms(fullGame.platforms);
+  const platforms = editionPlatforms(fullGame, mapPlatforms(fullGame.platforms));
   const genres = (fullGame.genres ?? []).map(g => g.name);
   const tags = withVerifiedEditorialModes((fullGame.tags ?? []).slice(0, 12).map(t => t.name), igdbData?.game_modes);
-  const dev = fullGame.developers?.[0]?.name ?? "";
-  const pub = fullGame.publishers?.[0]?.name ?? "";
+  const { developer: dev, publisher: pub } = catalogueCredits(fullGame, linkedSteamId, steamDet, igdbData);
   // ══════════════════════════════════════════════════
   // COVER IMAGE SELECTION — NEW PRIORITY ORDER:
   //   1. IGDB cover (most reliable, high-quality)
@@ -684,7 +675,7 @@ export async function ingestGameDirect(sql, query, options = {}) {
     screenshots: finalSS, platforms, genres, tags, developer: dev, publisher: pub,
     ...verifiedRelease, description: buildDesc(fullGame, igdbData, wikiData),
     score: finalScore, verdict_label: vl, verdict_summary: genSummary(fullGame.name, finalScore),
-    pros: genPros(fullGame, steamRev, igdbData, curPlayers), cons: genCons(fullGame, steamRev, igdbData),
+    pros: genPros(fullGame, steamRev, igdbData, curPlayers), cons: catalogueDrawbacks(fullGame, igdbData),
     monetization, performance_notes: "", monetization_notes: "",
     steam_url: steamAppId ? `https://store.steampowered.com/app/${steamAppId}` : null,
     play_store_url: playStoreUrl, review_count: revCount,

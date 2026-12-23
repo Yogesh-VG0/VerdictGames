@@ -54,7 +54,7 @@ type SearchParamSource =
 const VALID_BROWSE_TABS = new Set<SearchBrowseTab>(["games", "deals", "free"]);
 export const CHART_SORTS = [
   { value: 'highest-rated', label: 'Highest Verdict score', description: 'Released games with at least 100 reviews, ordered by Verdict score and then review count.' },
-  { value: 'most-reviewed', label: 'Most reviewed', description: 'Released games with at least 100 reviews, ordered by the review count used for scoring.' },
+  { value: 'most-reviewed', label: 'Most reviewed', description: 'Released games with at least 100 reviews, ordered by the review count used for scoring. Historical listings of reassigned Steam apps are excluded.' },
   { value: 'hidden-gems', label: 'Hidden gems', description: 'Released games scoring at least 80 with 100 to 999 reviews, ordered by Verdict score.' },
 ] as const;
 export const chartFor = (sort: SortOption) => CHART_SORTS.find(chart => chart.value === sort);

@@ -1,5 +1,7 @@
 "use client";
 
+import { rawgRatingEvidence } from "@/lib/utils/preview-evidence";
+
 import Link from 'next/link';
 import { preferredScrollBehavior } from '@/lib/utils/motion';
 import { useOptimistic, useState, useTransition } from 'react';
@@ -38,6 +40,8 @@ function formatNumber(n: number): string {
 }
 
 function GameCard({ game, rank, compact, recent, priority = false, showRating = true }: { recent: boolean; game: RawgListGameItem; rank?: number; compact: boolean; priority?: boolean; showRating?: boolean }) {
+  const evidence = showRating && game.metricSource === 'rawg'
+    ? rawgRatingEvidence(game.rating, game.ratingsCount) : null;
   const destination = showRating ? catalogueGameHref(game) : upcomingGameHref(game);
   const timing = (game.releaseTiming ? `${game.earlyAccessLaunch ? 'Early Access starts · ' : game.earlyAccess && game.releaseTiming.precision !== 'tba' ? 'Full release · ' : ''}${formatReleaseTiming(game.releaseTiming)}`
               : game.tba ? 'TBA' : game.releaseWindow ?? (recent ? formatReleaseTiming(resolveReleaseTiming(game.released)) : game.released?.slice(0, 4))) || 'TBA';
@@ -78,7 +82,11 @@ function GameCard({ game, rank, compact, recent, priority = false, showRating = 
           "sm:col-start-3 sm:row-start-1 sm:row-span-3 sm:flex-col-reverse sm:items-end sm:justify-center sm:tabular-nums")}>
           {game.metricSource === 'catalogue' && game.ratingsCount > 0 && <span title="Catalogue review count">{formatNumber(game.ratingsCount)} reviews</span>}
           {compact && score !== null && <span className="font-bold text-accent sm:text-lg" title="Verdict Score">{score} / 100</span>}
-          {showRating && game.metricSource === 'rawg' && game.ratingsCount > 0 && <><span className="whitespace-nowrap font-semibold text-accent" title="RAWG community rating">{game.rating.toFixed(2)} / 5</span><span className="whitespace-nowrap">{formatNumber(game.ratingsCount)} ratings</span></>}
+          {evidence && <>
+            <span className="whitespace-nowrap font-semibold text-accent">RAWG {evidence.rating} / 5</span>
+            <span className="whitespace-nowrap">{formatNumber(evidence.count)} {evidence.count === 1 ? 'rating' : 'ratings'}</span>
+            {evidence.limited && <span className="text-xs font-medium text-secondary">Limited evidence</span>}
+          </>}
         </div>
         <PlatformMarks platforms={game.platforms} limit={4} className={cn("text-secondary", compact ? "sm:col-start-2 sm:row-start-1 sm:row-span-3" : "mt-auto")} />
       </div>
@@ -245,6 +253,8 @@ export default function ExplorePage({ initialData, initialKey = '' }: { initialD
       </div>
       <nav aria-label="More discovery" className="grid grid-cols-2 gap-1 text-sm lg:grid-cols-1">
         {[
+          [`Best of ${currentYear} so far`, `/explore?type=popular-in-year&year=${currentYear}`],
+          [`Best of ${currentYear - 1}`, `/explore?type=popular-in-year&year=${currentYear - 1}`],
           ['Upcoming by date', '/search?sort=upcoming'],
           ['Steam player growth', '/search?sort=trending'],
           ['Recent Steam players', '/search?sort=trending&activity=popular'],
@@ -261,7 +271,7 @@ export default function ExplorePage({ initialData, initialKey = '' }: { initialD
       <div className="min-w-0 space-y-5">
       <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between sm:gap-4">
         <div className="min-w-0">
-          <h2 className="text-lg font-bold text-foreground">{activeTab === 'popular-in-year' ? `Best of ${year}` : activeTab === 'all-time' ? (wantsRawg ? 'RAWG community ranking' : 'Verdict Top 250') : activeTabInfo?.label}</h2>
+          <h2 className="text-lg font-bold text-foreground">{activeTab === 'popular-in-year' ? `Best of ${year}${year===currentYear?' so far':''}` : activeTab === 'all-time' ? (wantsRawg ? 'RAWG community ranking' : 'Verdict Top 250') : activeTabInfo?.label}</h2>
           <p className="max-w-3xl text-sm text-secondary leading-relaxed">{activeTab === 'popular-in-year'
             ? `${yearContext}. Releases from ${year}.`
             : activeTab === 'recent' && sort === 'popular' ? 'Released in the last 30 days, ordered by review volume.'

@@ -147,7 +147,10 @@ test('PostgreSQL verifies sealed Vercel journal and rejects checkpoint, identity
   await pg.exec(`
     CREATE SCHEMA catalogue_mutation;
     CREATE TABLE games(id uuid PRIMARY KEY,slug text,rawg_id int,igdb_id int,steam_app_id int,steam_positive_count int,
-      steam_total_count int,review_count int,is_refreshing boolean,refresh_started_at timestamptz,last_enriched_at timestamptz);
+      steam_total_count int,review_count int,is_refreshing boolean,refresh_started_at timestamptz,last_enriched_at timestamptz,
+      release_date date,release_status text,is_provisional boolean,is_adult boolean,developer text,publisher text,
+      tags text[],platforms text[],genres text[],cover_image text,header_image text,current_players int,players_updated_at timestamptz,
+      score_source text,manual_score int,verdict_score int,confidence float,igdb_rating float,rawg_metacritic int);
     CREATE TABLE maintenance_item_due_state(game_id uuid,job text,failures int,PRIMARY KEY(game_id,job));
     CREATE TABLE catalogue_mutation.rotation_undo(game_id uuid,lease timestamptz,prior jsonb,applied jsonb,identity_keys jsonb,
       due_after jsonb,reverted_at timestamptz,PRIMARY KEY(game_id,lease));
@@ -168,7 +171,9 @@ test('PostgreSQL verifies sealed Vercel journal and rejects checkpoint, identity
   }};
   const row={id:'aaaaaaaa-0000-0000-0000-000000000000',lease:'2020-02-29T00:00:00Z',prior:null,rotation:true,at:'2020-03-01T00:00:00Z'};
   const check=()=>verifyFullWrites(database,[row],{...coverage,fullSuccess:1},{CATALOGUE_VERCEL_ROTATION:'pin'});
-  assert.equal((await check()).journalVerified,1);
+  const receipt=await check();
+  assert.equal(receipt.journalVerified,1);
+  assert.equal(receipt.batchReview['missing-developer'],1);
   for(const statement of ["UPDATE games SET slug='changed'","UPDATE games SET is_refreshing=true",
       "UPDATE catalogue_mutation.rotation_undo SET lease='2020-02-28'",
       "UPDATE catalogue_mutation.rotation_undo SET reverted_at=now()",

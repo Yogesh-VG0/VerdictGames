@@ -14,7 +14,7 @@ export function toHomepageCard(game: Game, activity = false): GameCardData {
   return { id, slug, title, coverImage, platforms, genres, releaseDate, releaseDateTba, score,
     verdictLabel, verdictSummary, confidence, scoreSource, isPreview, rawgId, isProvisional,
     releaseStatus, releaseTiming, trendingReason: activity ? trendingReason : undefined,
-    ...(activity && ['Past Momentum', 'Popular Now', 'Trending Up'].includes(trendingReason ?? '') ? { playersUpdatedAt, currentPlayers: game.currentPlayers } : {}),
+    ...(activity && ['Past Momentum', 'Popular Now', 'Trending Up'].includes(trendingReason ?? '') ? { playersUpdatedAt, currentPlayers: game.currentPlayers, momentum: game.momentum } : {}),
   };
 }
 

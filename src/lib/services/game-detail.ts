@@ -1,3 +1,5 @@
+import { editionPlatforms, reviewedNintendoEdition } from '@/lib/utils/reviewed-nintendo-release.mjs';
+import { previewVerdict } from '@/lib/utils/preview-evidence';
 import { purchaserSummary } from "./steam-purchaser-summary";
 import { unstable_cache } from "next/cache";
 import { cache } from "react";
@@ -115,26 +117,14 @@ function withVerifiedMobileStoreUrls(game: Game, mobileListings: readonly Mobile
   return nextGame;
 }
 
-function normalizePreviewIdentity(value: string): string {
-  return value
-    .toLowerCase()
-    .replace(/-/g, " ")
-    .replace(/[^a-z0-9\s]/g, " ")
-    .replace(/\s+/g, " ")
-    .trim();
-}
-
 function humanizePreviewSlug(slug: string): string {
   return slug.replace(/-/g, " ").replace(/\s+/g, " ").trim();
 }
 
 function pickRawgPreviewCandidate(requestedSlug: string, results: RawgSearchResult[]): RawgSearchResult | null {
-  const normalizedRequestedSlug = requestedSlug.trim().toLowerCase();
-  const requestedTitleKey = normalizePreviewIdentity(humanizePreviewSlug(requestedSlug));
-
-  return results.find((result) => result.slug.trim().toLowerCase() === normalizedRequestedSlug)
-    ?? results.find((result) => normalizePreviewIdentity(result.name) === requestedTitleKey)
-    ?? null;
+  // A title match cannot establish an edition. Reject ambiguous aliases.
+  const matches = results.filter(result => result.slug === requestedSlug);
+  return matches.length === 1 ? matches[0] : null;
 }
 
 function mapRawgPreviewGame(args: {
@@ -154,16 +144,7 @@ function mapRawgPreviewGame(args: {
   const isEarlyAccess = detail.id === 1008106 && steamAppId === 1154030 && evidence?.precision === 'day' && evidence.value > today;
   const isUpcoming = Boolean(isEarlyAccess || detail.tba && !storefront || releaseDate && releaseDate > today);
   const releaseTiming = resolveReleaseTiming(releaseDate, { upcoming: isUpcoming, tba: detail.tba && !storefront, evidence });
-  const score = isUpcoming
-    ? 0
-    : detail.metacritic ?? Math.round((detail.rating ?? 0) * 20);
-  const verdictLabel: Game["verdictLabel"] = isUpcoming
-    ? "COMING SOON"
-    : score >= 80
-      ? "MUST PLAY"
-      : score >= 65
-        ? "WORTH IT"
-        : "MIXED";
+  const edition = reviewedNintendoEdition(detail);
   const screenshotsList = screenshots.length > 0
     ? screenshots.map((item) => item.image).filter(Boolean)
     : (Array.isArray(detail.short_screenshots) ? detail.short_screenshots : []).flatMap(item => typeof item?.image === 'string' ? [item.image] : []);
@@ -179,7 +160,7 @@ function mapRawgPreviewGame(args: {
     coverImage: artwork?.portrait ?? detail.background_image ?? detail.background_image_additional ?? screenshotsList[0] ?? "",
     headerImage: artwork?.landscape ?? detail.background_image_additional ?? detail.background_image ?? screenshotsList[0] ?? "",
     screenshots: screenshotsList,
-    platforms: mapRawgPlatforms(Array.isArray(detail.platforms) ? detail.platforms.filter(item => typeof item?.platform?.name === 'string') : []) as Game["platforms"],
+    platforms: editionPlatforms(detail, mapRawgPlatforms(Array.isArray(detail.platforms) ? detail.platforms.filter(item => typeof item?.platform?.name === 'string') : [])) as Game["platforms"],
     genres: genres.length ? genres : artwork?.genres ?? [],
     tags: names(detail.tags).slice(0, 8),
     developer: names(detail.developers).join(", ") || artwork?.developer || "",
@@ -188,8 +169,7 @@ function mapRawgPreviewGame(args: {
     releaseTiming,
     releaseDateTba: releaseTiming.precision === 'tba',
     description: detail.description_raw ?? "",
-    score,
-    verdictLabel,
+    ...previewVerdict(isUpcoming),
     verdictSummary: isUpcoming
       ? releaseTiming.precision === 'tba' ? `A release date for ${detail.name} is still to be announced.`
         : `${storefront?.earlyAccess ? 'Early Access starts' : 'Release window:'} ${formatReleaseTiming(releaseTiming)}.`
@@ -204,14 +184,11 @@ function mapRawgPreviewGame(args: {
     steamAppId,
     reviewCount: detail.ratings_count ?? 0,
     rawgId: detail.id,
-    isPreview: true,
-    previewSource: "rawg",
-    websiteUrl: detail.website ?? undefined,
+    websiteUrl: edition?.url ?? detail.website ?? undefined,
     redditUrl: detail.reddit_url ?? undefined,
     metacriticUrl: detail.metacritic_url ?? undefined,
     rawgMetacritic: detail.metacritic ?? undefined,
     rawgRating: detail.rating ?? undefined,
-    scoreSource: "rawg",
     enrichmentSources: ["rawg"],
     isProvisional: isUpcoming,
     releaseStatus: isEarlyAccess || storefront?.earlyAccess && !isUpcoming ? "early-access" : isUpcoming ? "upcoming" : undefined,
@@ -225,6 +202,7 @@ async function fetchRawgPreviewDetail(identity: number | string): Promise<RawgGa
       || typeof detail.name !== "string" || !Number.isSafeInteger(detail.id)) {
       throw new Error("Invalid RAWG game details");
     }
+    if (typeof identity === 'number' ? detail.id !== identity : detail.slug !== identity) return null;
     if (!isPublicSafeRawgGame(detail) || !isPublicSafeGame({title:detail.name,description:detail.description_raw})) {
       return null;
     }
@@ -256,7 +234,7 @@ async function projectRawgPreview(detail: RawgGameDetail | null): Promise<Previe
 async function getCachedRawgPreviewRecordByRawgId(rawgId: number): Promise<PreviewGameRecord | null> {
   return unstable_cache(
     async () => projectRawgPreview(await boundedHomepageRead(4500, () => fetchRawgPreviewDetail(rawgId))),
-    ["game-detail-preview-v7", `rawg:${rawgId}`],
+    ["game-detail-preview-v8", `rawg:${rawgId}`],
     { revalidate: 3600 }
   )();
 }
@@ -269,13 +247,15 @@ async function fetchRawgPreviewDetailBySlug(slug: string): Promise<RawgGameDetai
 
   const searchResults = await searchRawg(query, 1, 5);
   const candidate = pickRawgPreviewCandidate(slug, searchResults.results);
-  return candidate ? fetchRawgPreviewDetail(candidate.id) : null;
+  if (!candidate) return null;
+  const matched = await fetchRawgPreviewDetail(candidate.id);
+  return matched?.slug === slug ? matched : null;
 }
 
 async function getCachedRawgPreviewRecordBySlug(slug: string): Promise<PreviewGameRecord | null> {
   return unstable_cache(
     async () => projectRawgPreview(await boundedHomepageRead(4500, () => fetchRawgPreviewDetailBySlug(slug))),
-    ["game-detail-preview-v7", `slug:${slug}`],
+    ["game-detail-preview-v8", `slug:${slug}`],
     { revalidate: 3600 }
   )();
 }
@@ -515,7 +495,7 @@ async function loadGameDetailUncached(args: {
     // provider's timeout or failure must still propagate as unavailable.
     if (!process.env.RAWG_API_KEY) return missing;
     const previewRecord = rawgId != null
-      ? (await getCachedRawgPreviewRecordByRawgId(rawgId)) ?? await getCachedRawgPreviewRecordBySlug(lookupSlug)
+      ? await getCachedRawgPreviewRecordByRawgId(rawgId)
       : await getCachedRawgPreviewRecordBySlug(lookupSlug);
 
     if (previewRecord) {

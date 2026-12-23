@@ -1,3 +1,6 @@
+import { existingEdition } from '@/lib/utils/provider-edition';
+import { editionPlatforms } from '@/lib/utils/reviewed-nintendo-release.mjs';
+import { isPublicSafeRawgGame } from '@/lib/utils/publicSafety';
 import { NextRequest } from "next/server";
 import { jsonOk, jsonError, jsonUnavailable } from "@/lib/api/response";
 import { requireAdmin } from "@/lib/admin";
@@ -44,27 +47,23 @@ export async function POST(
 
     const { data: game } = await supabase
       .from("games")
-      .select("title, slug, release_date")
+      .select("title, slug, release_date, rawg_id, igdb_id, updated_at, developer, publisher")
       .eq("id", id)
       .maybeSingle();
 
     if (!game) return jsonError("Game not found", 404);
 
-    const typedGame = game as { title: string; slug: string; release_date: string | null };
-    const releaseYear = typedGame.release_date ? new Date(typedGame.release_date).getFullYear() : undefined;
+    const typedGame = game as Pick<GameRow, 'title'|'slug'|'release_date'|'rawg_id'|'igdb_id'|'updated_at'|'developer'|'publisher'>;
 
     // Source-specific enrichment: fetch data and apply to the game record
     if (source === "igdb") {
-      const { findIgdbMatch, extractIgdbEnrichment, isIgdbConfigured, getIgdbGame } = await import("@/lib/external/igdb");
+      const { extractIgdbEnrichment, isIgdbConfigured, getIgdbGame } = await import("@/lib/external/igdb");
       if (!isIgdbConfigured()) return jsonError("IGDB not configured (missing API keys)", 400);
 
-      const igdbMatch = await findIgdbMatch(typedGame.title, releaseYear);
-      if (!igdbMatch) return jsonOk({ success: false, message: "No IGDB match found", source: "igdb" });
-
-      // Do a full game fetch to get all expanded fields (screenshots, cover, etc.)
-      // Search results often don't include nested expansions properly
-      const fullGame = await getIgdbGame(igdbMatch.id);
-      const enrichment = extractIgdbEnrichment(fullGame ?? igdbMatch);
+      const igdbMatch = typedGame.igdb_id ? await getIgdbGame(typedGame.igdb_id) : null;
+      if (!igdbMatch || !existingEdition(typedGame,'igdb',igdbMatch))
+        return jsonError("Verify the IGDB identity and edition before refreshing.", 409);
+      const enrichment = extractIgdbEnrichment(igdbMatch);
 
       // Build update payload from IGDB data (only non-empty fields)
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -89,6 +88,8 @@ export async function POST(
         // Fetch old values for audit diff
         const { data: oldGame } = await supabase.from("games").select("*").eq("id", id).maybeSingle();
 
+        if (!oldGame || oldGame.updated_at !== typedGame.updated_at)
+          return jsonError("Game changed. Reload before refreshing.", 409);
         const write = await applyProviderUpdate(igdbUpdates, oldGame, `IGDB reingest: ${igdbMatch.name}`);
         if (write.error) return write.error;
 
@@ -137,14 +138,13 @@ export async function POST(
     }
 
     if (source === "rawg") {
-      const { searchRawg, getRawgGame, mapRawgPlatforms } = await import("@/lib/external/rawg");
-      const { findIgdbMatch, extractIgdbEnrichment, isIgdbConfigured, getIgdbGame } = await import("@/lib/external/igdb");
+      const { getRawgGame, mapRawgPlatforms } = await import("@/lib/external/rawg");
+      const { extractIgdbEnrichment, isIgdbConfigured, getIgdbGame } = await import("@/lib/external/igdb");
       
-      const results = await searchRawg(typedGame.title, 1, 3);
-      if (!results.results.length) return jsonOk({ success: false, message: "No RAWG match found", source: "rawg" });
-
-      const best = results.results[0];
-      const detail = await getRawgGame(best.id);
+      const detail = typedGame.rawg_id ? await getRawgGame(typedGame.rawg_id) : null;
+      if (!detail || !existingEdition(typedGame,'rawg',detail) || !isPublicSafeRawgGame(detail))
+        return jsonError("Verify the RAWG identity and edition before refreshing.", 409);
+      const best = detail;
 
       // ══════════════════════════════════════════════════
       // COVER IMAGE PRIORITY: IGDB first, then RAWG
@@ -156,10 +156,9 @@ export async function POST(
       // Try IGDB cover first (best quality)
       if (isIgdbConfigured()) {
         try {
-          const igdbMatch = await findIgdbMatch(typedGame.title, releaseYear);
-          if (igdbMatch) {
-            const fullIgdb = await getIgdbGame(igdbMatch.id);
-            const igdbEnrich = extractIgdbEnrichment(fullIgdb ?? igdbMatch);
+          const igdbMatch = typedGame.igdb_id ? await getIgdbGame(typedGame.igdb_id) : null;
+          if (igdbMatch && existingEdition(typedGame,'igdb',igdbMatch)) {
+            const igdbEnrich = extractIgdbEnrichment(igdbMatch);
             if (igdbEnrich.coverImageUrl) {
               coverImage = igdbEnrich.coverImageUrl;
               igdbCoverUsed = true;
@@ -182,15 +181,15 @@ export async function POST(
         rawgUpdates.cover_image = coverImage;
         rawgUpdates.media_source = igdbCoverUsed ? "igdb" : "rawg";
       }
-      if (best.platforms) rawgUpdates.platforms = mapRawgPlatforms(best.platforms);
+      const platforms = editionPlatforms(best, mapRawgPlatforms(best.platforms));
+      if (platforms.length) rawgUpdates.platforms = platforms;
       if (best.genres?.length) rawgUpdates.genres = best.genres.map((g: { name: string }) => g.name);
-      if (best.released) rawgUpdates.release_date = best.released;
+      // A store launch is not evidence for replacing the canonical release day.
       if (best.metacritic) rawgUpdates.rawg_metacritic = best.metacritic;
       if (detail?.description_raw) rawgUpdates.description = detail.description_raw.slice(0, 2000);
-      if (detail?.developers?.[0]?.name) rawgUpdates.developer = detail.developers[0].name;
-      if (detail?.publishers?.[0]?.name) rawgUpdates.publisher = detail.publishers[0].name;
+      // Keep role verification in the multi-provider ingestion pipeline.
       if (detail?.website) rawgUpdates.website_url = detail.website;
-      // Use short_screenshots from search result for header image and screenshots
+      // Use short_screenshots from the verified detail for header image and screenshots
       if (best.short_screenshots && best.short_screenshots.length > 1) {
         rawgUpdates.header_image = best.short_screenshots[1].image;
         rawgUpdates.screenshots = best.short_screenshots.slice(1, 7).map((s) => s.image);
@@ -202,6 +201,8 @@ export async function POST(
         // Fetch old values for audit diff
         const { data: oldGame } = await supabase.from("games").select("*").eq("id", id).maybeSingle();
 
+        if (!oldGame || oldGame.updated_at !== typedGame.updated_at)
+          return jsonError("Game changed. Reload before refreshing.", 409);
         const write = await applyProviderUpdate(rawgUpdates, oldGame, `RAWG reingest: ${best.name}`);
         if (write.error) return write.error;
 
@@ -237,7 +238,7 @@ export async function POST(
           coverImage: best.background_image,
           platforms: rawgUpdates.platforms,
           genres: rawgUpdates.genres,
-          releaseDate: best.released,
+          releaseDate: typedGame.release_date,
           metacritic: best.metacritic,
           description: rawgUpdates.description?.slice(0, 500) ?? "",
           developer: rawgUpdates.developer ?? "",

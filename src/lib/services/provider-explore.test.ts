@@ -53,6 +53,17 @@ describe('RAWG default ranking and public boundaries',()=>{
     expect(result.items.map(row=>row.ratingsCount)).toEqual([2,5,0]);
     if(type==='all-time')expect(result.items.map(row=>row.rank)).toEqual([1,2,3]);
   });
+  it('preserves RAWG rank and separates remakes without inheriting the original platform',async()=>{
+    const remake={...game(1019942),name:'The Legend of Zelda: Ocarina of Time',slug:'the-legend-of-zelda-ocarina-of-time-2',
+      released:'2026-11-05',rating:4.79,ratings_count:21,platforms:[{platform:{name:'Nintendo Switch'}}]};
+    const original={...remake,id:7,slug:'the-legend-of-zelda-ocarina-of-time',released:'1998-11-21',platforms:[{platform:{name:'Nintendo 64'}}]};
+    state.snapshot.mockResolvedValue({results:[remake,original,remake],fetchedAt:new Date().toISOString()});
+    const list=(platform:string)=>loadProviderRanking('all-time',0,1,20,platform,'2026-12-23');
+    expect((await list('')).items.map(row=>row.rawgId)).toEqual([1019942,7]);
+    expect((await list('Nintendo Switch 2')).items[0]).toMatchObject({rank:1,platforms:['Nintendo Switch 2'],ratingsCount:21,metricSource:'rawg'});
+    expect((await list('Nintendo Switch')).items).toEqual([]);
+    expect((await list('Nintendo 64')).items[0]).toMatchObject({rank:2,rawgId:7});
+  });
   it('keeps God of War 2018 on its canonical identity and selects its landscape art',async()=>{
     const background='https://media.rawg.io/media/games/4be/4be6a6ad0364751a96229c56bf69be59.jpg';
     state.snapshot.mockResolvedValue({results:[{...game(58175),name:'God of War (2018)',slug:'god-of-war-2',
