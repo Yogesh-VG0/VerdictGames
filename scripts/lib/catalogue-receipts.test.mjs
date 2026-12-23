@@ -56,7 +56,7 @@ test('partial discovery and failed provider lists cannot report a complete sweep
 test('scheduled receipts require full committed evidence and unique slot, digest and run',()=>{
   const row={started_at:new Date('2026-12-22T06:49Z'), rows_updated:2,metadata:{
     nominal_slot:'2026-12-22T06:47:00.000Z',github_run_id:'123',fullOnly:true,
-    selectedMetadataCoverage:coverage,fullReadback:{verified:2,rotating:1,digest:'a'.repeat(64)}
+    selectedMetadataCoverage:coverage,fullReadback:{verified:2,journalVerified:2,steamVerified:1,rotating:1,digest:'a'.repeat(64)}
   }};
   const other={...row,started_at:new Date('2026-12-22T13:50Z'),metadata:{...row.metadata,
     nominal_slot:'2026-12-22T13:47:00.000Z',github_run_id:'456',
@@ -64,7 +64,9 @@ test('scheduled receipts require full committed evidence and unique slot, digest
   assert.deepEqual(inspectFullSlots([row,other]),{slots:2,verified:4,rotating:2,invalid:0});
   for(const change of [{fullOnly:false},{fullReadback:null},{nominal_slot:row.metadata.nominal_slot},
     {github_run_id:'123'},{fullReadback:row.metadata.fullReadback},
+    {fullReadback:{...other.metadata.fullReadback,journalVerified:undefined}},
     {fullReadback:{...other.metadata.fullReadback,journalVerified:1}},
+    ...[undefined,-1,0.5,3].map(steamVerified=>({fullReadback:{...other.metadata.fullReadback,steamVerified}})),
     {selectedMetadataCoverage:{...coverage,compactSuccess:1}},{nominal_slot:'2026-12-22T13:48:00.000Z'}]){
     assert.equal(inspectFullSlots([row,{...other,metadata:{...other.metadata,...change}}]).invalid,1);
   }
