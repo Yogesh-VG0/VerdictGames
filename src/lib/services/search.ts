@@ -366,7 +366,11 @@ async function fetchSearchResults(state: SearchGamesState,poolOnly=false): Promi
   const requestedLimit = compactRelevancePool ? 300 : isRelevanceWithQuery ? 150
     : isRecentlyAdded ? 1000 : isTrendingSort ? 750
       : isTopRated || isNewest || isUpcoming ? 500 : 150;
-  const boundedCohort = requestedLimit > 200 && !compactRecentPool && !compactRelevancePool && !isUpcoming;
+  // RLS may prevent a substring search from using trigrams. Match only the
+  // ordered IDs in the covering index, then recheck the original predicates
+  // and visibility on the bounded card read.
+  const boundedCohort = isRelevanceWithQuery ||
+    (requestedLimit > 200 && !compactRecentPool && !compactRelevancePool && !isUpcoming);
   const createQuery = createSearchQueryFactory(state);
   const controller = new AbortController();
   const signal = AbortSignal.any([AbortSignal.timeout(10_000), controller.signal]);
@@ -400,6 +404,8 @@ async function fetchSearchResults(state: SearchGamesState,poolOnly=false): Promi
       data = boundedCohort
         ? await hydrateBrowseCohort(createQuery, (result.data ?? []).map(row => row.id), columns, signal)
         : result.data;
+      if (isRelevanceWithQuery && data?.length !== returnedCount)
+        throw new Error('Search cohort changed during hydration');
     }
     if (usesStoredClassification) {
       const unclassified=(data || []).filter(row=>{
