@@ -211,3 +211,14 @@ test('reserve cannot increase writes or displace the strict oldest half', () => 
   assert.throws(()=>selectRotationWindow(pool,125,evidence));
   assert.deepEqual(selectRotationWindow(pool,3,new Map([[4,{id:7}]])),pool.slice(0,3));
 });
+
+test('at most two active stale Steam rows advance within the existing verified reserve',()=>{
+  const rows = Array.from({length:12},(_,i)=>({igdb_id:i+1,steam_overdue:i>=8}));
+  const proof = new Map(rows.map(row=>[row.igdb_id,{id:row.igdb_id}]));
+  proof.delete(9);
+  const ids=()=>selectRotationWindow(rows,8,proof).map(row=>row.igdb_id);
+  assert.deepEqual(ids(),[1,2,3,4,10,11,5,6]);
+  proof.set(10,{id:12});
+  assert.deepEqual(ids(),[1,2,3,4,11,12,5,6]);
+  assert.deepEqual(selectRotationWindow(rows,8,new Map()),rows.slice(0,8));
+});

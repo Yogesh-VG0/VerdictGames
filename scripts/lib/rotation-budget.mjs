@@ -47,13 +47,18 @@ export function selectRotationWindow(rows, slots, evidence) {
   const oldest = Math.ceil(slots / 2);
   const picked = rows.slice(0, oldest);
   const missing = [];
+  // Two local counters can agree long after Steam has changed. Within the
+  // already screened reserve, use recent activity only to schedule a fresh
+  // observation. Never displace the oldest half or infer votes from players.
+  const matched = [];
+  const overdue = [];
   for (const row of rows.slice(oldest)) {
-    if (picked.length >= slots) break;
     const id = Number(row.igdb_id);
-    if (Number.isSafeInteger(id) && id > 0 && evidence.get(id)?.id === id) picked.push(row);
-    else missing.push(row);
+    if (!Number.isSafeInteger(id) || id <= 0 || evidence.get(id)?.id !== id) missing.push(row);
+    else if (row.steam_overdue === true && overdue.length < 2) overdue.push(row);
+    else matched.push(row);
   }
-  return picked.concat(missing.slice(0, slots - picked.length));
+  return [...picked,...overdue,...matched,...missing].slice(0,slots);
 }
 
 // Reserve the oldest rotating rows before priority games. Use up to seven
