@@ -996,7 +996,9 @@ export async function reEnrichBatch(sql, { limit = 10, excluded = [] } = {}) {
       if (admittedRotation?.fullOnly && r.success) {
         if (r.gameId!==game.id || !r.alreadyExisted || r.compact || !r.fullObservedAt)
           throw Error('Full refresh identity did not match the lease');
-        fullWrites.push({id:r.gameId,steam:r.steamProof,at:r.fullObservedAt,rotation:game.dueDays===45});
+        fullWrites.push({id:r.gameId,steam:r.steamProof,at:r.fullObservedAt,rotation:game.dueDays===45,
+          ...(process.env.VERDICT_VERCEL_HOME_CHUNK || process.env.CATALOGUE_VERCEL_ROTATION
+            ? {lease:now,prior:game.last_enriched_at===null ? null : new Date(game.last_enriched_at).toISOString()} : {})});
       }
       succeeded = r.success;
       compactWritten = r.compact === true;

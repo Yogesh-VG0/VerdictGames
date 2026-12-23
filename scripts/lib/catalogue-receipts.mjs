@@ -14,7 +14,11 @@ export function maintenanceSource(env, job) {
 
 // One bounded primary-key read AFTER the individual guarded commits. A count
 // alone cannot distinguish an old observation from this run's full writes.
-export async function verifyFullWrites(sql, rows, coverage) {
+export async function verifyFullWrites(sql, rows, coverage, env=process.env) {
+  const journal=Boolean(env.VERDICT_VERCEL_HOME_CHUNK || env.CATALOGUE_VERCEL_ROTATION);
+  if (journal && rows.some(r=>!Number.isFinite(Date.parse(r.lease)) || Date.parse(r.lease)>Date.parse(r.at) ||
+      (r.prior!==null && !Number.isFinite(Date.parse(r.prior)))))
+    throw Error('Missing Vercel lease or prior observation');
   const ids=new Set(rows.map(r=>r.id));
   if (rows.length>124 || ids.size!==rows.length || rows.length!==coverage.fullSuccess ||
       rows.filter(r=>r.rotation).length!==coverage.fullRotationSuccess || coverage.compactSuccess!==0 ||
@@ -23,12 +27,33 @@ export async function verifyFullWrites(sql, rows, coverage) {
   const saved=rows.length ? await sql.begin('read only',async tx=>{
     await tx`SET LOCAL lock_timeout='250ms'`;
     await tx`SET LOCAL statement_timeout='1200ms'`;
+    // Match the exact (game, lease) primary key, never the most recent
+    // journal entry. Check the live checkpoint in the same snapshot.
+    if (journal) return tx`
+      SELECT g.id,g.last_enriched_at,g.steam_app_id,g.steam_positive_count,g.steam_total_count,g.review_count,
+        (j.prior->>'last_enriched_at')::timestamptz AS prior
+      FROM unnest(${[...ids]}::uuid[],${rows.map(r=>r.lease)}::timestamptz[]) AS batch(id,lease)
+      JOIN public.games g ON g.id=batch.id
+      JOIN catalogue_mutation.rotation_undo j ON j.game_id=g.id AND j.lease=batch.lease
+      JOIN public.maintenance_item_due_state d ON d.game_id=g.id AND d.job='re-enrich'
+      WHERE g.is_refreshing IS FALSE AND g.refresh_started_at IS NULL
+        AND j.reverted_at IS NULL AND j.due_after=to_jsonb(d) AND d.failures=0
+        AND j.identity_keys=jsonb_build_array(g.slug,g.rawg_id,g.igdb_id,g.steam_app_id)
+        AND j.prior ? 'last_enriched_at' AND j.applied ? 'last_enriched_at'
+        AND (j.prior->>'last_enriched_at')::timestamptz IS DISTINCT FROM g.last_enriched_at
+        AND (j.applied->>'last_enriched_at')::timestamptz=g.last_enriched_at
+        AND g.last_enriched_at BETWEEN j.lease AND now()
+        AND NOT EXISTS (SELECT FROM catalogue_mutation.scoped_withdrawal w WHERE w.game_id=g.id)
+      LIMIT 125`;
     return tx`SELECT id, last_enriched_at, steam_app_id, steam_positive_count, steam_total_count, review_count FROM public.games WHERE id=ANY(${[...ids]}::uuid[]) AND last_enriched_at<=now() LIMIT 125`;
   }) : [];
   const byId=new Map(saved.map(r=>[r.id,r.last_enriched_at]));
   if (saved.length!==rows.length || rows.some(r=>!byId.get(r.id) || new Date(byId.get(r.id)).getTime()!==Date.parse(r.at)))
     throw Error('Full enrichment readback did not match committed games');
   const stored=new Map(saved.map(r=>[r.id,r]));
+  if (journal && rows.some(r=>r.prior===null ? stored.get(r.id).prior!==null :
+      stored.get(r.id).prior?.getTime()!==Date.parse(r.prior)))
+    throw Error('Full enrichment prior observation drift');
   const observed=rows.filter(r=>r.steam);
   for(const {id,steam} of observed) {
     const row=stored.get(id);
@@ -38,8 +63,8 @@ export async function verifyFullWrites(sql, rows, coverage) {
        row.steam_total_count!==steam.total || row.review_count!==steam.total)
       throw Error('Stored Steam counts did not match the provider observation');
   }
-  const proof=rows.map(r=>[r.id,r.at,r.rotation,...(r.steam?[r.steam.app,r.steam.positive,r.steam.total]:[])]).sort(([a],[b])=>a.localeCompare(b));
-  return {verified:rows.length,steamVerified:observed.length,rotating:coverage.fullRotationSuccess,
+  const proof=rows.map(r=>[r.id,r.at,r.rotation,...(journal?[r.lease,r.prior]:[]),...(r.steam?[r.steam.app,r.steam.positive,r.steam.total]:[])]).sort(([a],[b])=>a.localeCompare(b));
+  return {verified:rows.length,...(journal?{journalVerified:rows.length}:{}),steamVerified:observed.length,rotating:coverage.fullRotationSuccess,
     digest:createHash('sha256').update(JSON.stringify(proof)).digest('hex')};
 }
 
@@ -66,6 +91,7 @@ export function inspectFullSlots(rows) {
         typeof run !== 'string' || !/^[1-9]\d{0,19}$/.test(run) ||
         m?.fullOnly !== true || !Number.isSafeInteger(proof?.verified) ||
         proof.verified < 1 || proof.verified > 124 || proof.verified !== updates ||
+        (proof.journalVerified!==undefined && proof.journalVerified!==proof.verified) ||
         counters?.compactSuccess !== 0 || counters.fullSuccess !== proof.verified ||
         !Number.isSafeInteger(proof.rotating) || proof.rotating < 0 || proof.rotating > updates ||
         counters.fullRotationSuccess !== proof.rotating ||
