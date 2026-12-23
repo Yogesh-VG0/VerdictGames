@@ -90,13 +90,19 @@ export async function reviewCoverage(tx) {
     belowPace: row.week < Math.ceil(row.total * 7 / 45) };
 }
 
-// Keep the completed job and enrichment observations when this independent
-// check is cancelled. The caller must fail monitoring on missing evidence.
-export async function inspectReviewCoverage(tx) {
+// Review ownership and both halves of the cache need one consistent snapshot.
+// Do not spend that transaction's budget on unrelated job and catalogue reads.
+export async function inspectReviewSnapshot(sql) {
   try {
-    return await tx.savepoint(reviewCoverage);
+    return await sql.begin('isolation level repeatable read read only', async tx => {
+      await tx`SELECT set_config('lock_timeout','250ms',true),
+        set_config('statement_timeout','1200ms',true),
+        set_config('transaction_timeout','4500ms',true)`;
+      return reviewCoverage(tx);
+    });
   } catch (error) {
-    if (error?.code !== '57014') throw error;
+    // A transaction deadline closes the session, beyond savepoint recovery.
+    if (error?.code !== '57014' && error?.code !== '25P04') throw error;
     return null;
   }
 }

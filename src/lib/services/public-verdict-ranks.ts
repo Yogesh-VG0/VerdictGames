@@ -1,3 +1,4 @@
+import { PHASE_PRODUCTION_BUILD } from 'next/constants';
 import { createHash } from 'node:crypto';
 import { visibilityExclusions } from '../catalogue-admission';
 import { unstable_cache } from 'next/cache';
@@ -65,24 +66,44 @@ export function rankPrefix(prefix: Candidate[], corrections: Candidate[], day:st
   return rankCohort(prefix,corrections,day).ranks;
 }
 
+// A transient stall on one anonymous read must not replay the other read.
+// Never retry database errors, incomplete results, or runtime requests.
+export async function readRankPair<T extends {error: {message:string;code:string} | null}>(
+  homeOnly:boolean, reads: [(signal:AbortSignal)=>PromiseLike<T>,(signal:AbortSignal)=>PromiseLike<T>],
+) {
+  const signal = AbortSignal.timeout(6000);
+  const results: T[] = await Promise.all(reads.map(read => read(signal)));
+  // The public transport has a shorter deadline than the shared rank signal.
+  if (homeOnly && process.env.NEXT_PHASE === PHASE_PRODUCTION_BUILD) {
+    const index = results.findIndex(result => result.error);
+    if (index >= 0 && !results[1-index].error) {
+      const error = results[index].error;
+      if (error?.code === '' && error.message.startsWith('TimeoutError:')) {
+        console.warn('[Home] Retrying one timed out rank read', index === 0 ? 'prefix' : 'supplement');
+        results[index] = await reads[index](AbortSignal.timeout(3000));
+      }
+    }
+  }
+  return results;
+}
+
 // Keep the last complete ranking eligible for ISR across UTC midnight.
 // Evaluate release dates against the current day on each regeneration.
 const ranking = unstable_cache(async (denied:string[],homeOnly=false) => {
   const day = new Date().toISOString().slice(0,10);
   const db = getPublicSupabase();
-  const signal = AbortSignal.timeout(6000);
   const query = () => db.from('games').select(rankColumns).filter('explore_primary_safe','eq',true).gte('review_count',100)
     .not('id','in','('+denied.join(',')+')');
   // Match the database's DESC NULLS LAST index. The shorter Home window
   // must still prove a complete first page after eligibility filtering.
   // Read disjoint cohorts concurrently. The five reviewed corrections
   // may move above the ordinary score cutoff in either direction.
-  const [prefix, extra] = await Promise.all([
-    query().not('id','in','('+correctedScoreIds.join(',')+')')
+  const [prefix, extra] = await readRankPair(homeOnly, [
+    signal => query().not('id','in','('+correctedScoreIds.join(',')+')')
       .gt('verdict_score',0).lte('verdict_score',100)
       .order('verdict_score',{ascending:false,nullsFirst:false}).order('review_count',{ascending:false}).order('id')
       .limit(homeOnly ? 75 : 400).abortSignal(signal),
-    query().in('id',correctedScoreIds).abortSignal(signal),
+    signal => query().in('id',correctedScoreIds).abortSignal(signal),
   ]);
   if (prefix.error) throw prefix.error;
   if (extra.error) throw extra.error;

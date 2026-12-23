@@ -1,6 +1,6 @@
 import {inspectEnrichmentWindow,inspectSteamCollection} from './lib/catalogue-receipts.mjs';
 import {vercelRotation} from '../ops/maintenance-cron/vercel-rotation.mjs';
-import { inspectReviewCoverage } from './lib/review-rotation.mjs';
+import { inspectReviewSnapshot } from './lib/review-rotation.mjs';
 import { measureEnrichment } from './lib/enrichment-capacity.mjs';
 import { appendFileSync } from 'node:fs';
 import { connectDb, closeDb } from './lib/db-connect.mjs';
@@ -32,7 +32,7 @@ if (process.env.CATALOGUE_MOBILE_CRON_ENABLED === 'true') {
 }
 const sql = connectDb('maintenance-health');
 try {
-  const { rows, coverage, reviews, fullSlots, collection } = await sql.begin('isolation level repeatable read read only', async tx => {
+  const { rows, coverage, fullSlots, collection } = await sql.begin('isolation level repeatable read read only', async tx => {
     await tx`SET LOCAL lock_timeout='250ms'`;
     await tx`SET LOCAL statement_timeout='1200ms'`;
     await tx`SET LOCAL transaction_timeout='4500ms'`;
@@ -59,8 +59,9 @@ try {
       FROM public.scheduler_runs WHERE job_name=${collector} AND status='success'
         AND started_at>=now()-interval '24 hours' AND finished_at BETWEEN started_at AND now()
       ORDER BY started_at DESC LIMIT 6`) : null;
-    return { rows, fullSlots, collection, coverage:await measureEnrichment(tx), reviews:await inspectReviewCoverage(tx) };
+    return { rows, fullSlots, collection, coverage:await measureEnrichment(tx) };
   });
+  const reviews = await inspectReviewSnapshot(sql);
   const summary = ['Successful job receipts cover the last ten days. Reported row changes may include repeat updates. Publication requires a separate receipt.', '',
     '| Worker | Last success (UTC) | Last success reporting changes (UTC) | Rows reported changed in 24h | Last failure or deferral (UTC) |',
     '| --- | --- | --- | --- | --- |'];
@@ -92,7 +93,7 @@ try {
       `${fullSlots.slots} successful slots, ${fullSlots.verified} full writes, ${fullSlots.rotating} rotating writes and ${fullSlots.invalid} invalid receipts. Deferred slots contributed ${fullSlots.deferredWrites} additional verified writes in ${fullSlots.deferredSlots} slots and do not satisfy the success check. Failed slots contributed ${fullSlots.errorWrites} verified writes in ${fullSlots.errorSlots} slots and remain failures. Repeat games count only once in catalogue coverage below.`, '');
   }
   if (reviews === null) {
-    const message = 'Steam review coverage was cancelled (57014). No cache age or completeness established.';
+    const message = 'Steam review coverage did not complete within its statement or transaction deadline. No cache age or completeness established.';
     summary.push('', '### Steam review excerpts', '', message);
     console.error('::error title=Steam review coverage unavailable::' + message);
     process.exitCode = 1;
