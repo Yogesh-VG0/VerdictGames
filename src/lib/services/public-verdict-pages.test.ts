@@ -17,7 +17,7 @@ const state = vi.hoisted(() => ({
 const rankKeys=vi.hoisted(()=>[] as string[]);
 vi.mock('next/cache', () => ({
   unstable_cache: (read:(...args:unknown[])=>unknown, keys:string[]=[]) => {
-    if (!keys.includes('public-verdict-ranks-v2')) return read;
+    if (!keys.includes('public-verdict-ranks-v3')) return read;
     return (...args:unknown[]) => {
       rankKeys.push(JSON.stringify(args));
       return read(...args);

@@ -649,6 +649,23 @@ async function readRankedBrowsePage(state: SearchGamesState, pool: RankedBrowseP
   };
 }
 
+// Home needs a single rail, never the full filtered discovery index.
+// Keep the existing edge reader outside the verified Supabase deployment.
+export async function readHomepageScoreChart() {
+  const scope = { ...DEFAULT_SEARCH_GAMES_STATE, sort:'highest-rated' as const };
+  if (process.env.VERDICT_SUPABASE_DISCOVERY !== '1' || process.env.VERDICT_SUPABASE_RANKS !== '1' ||
+      !(await import('./homepage-isr')).verifiedVercelHome()) return readAuthoritativePreparedBrowse(scope);
+  const items = await (await import('./public-verdict-ranks')).homeScorePrefix();
+  const cards = await readSharedBrowseCards(items.map(item=>item.id).sort(),undefined,scope);
+  const byId = new Map(cards.map(game=>[game.id,game]));
+  if (cards.length!==items.length || items.some(item=>byId.get(item.id)?.slug!==item.slug))
+    throw new Error('Home score chart identity changed');
+  const ordered=items.map(item=>byId.get(item.id)!);
+  if (!matchesChartPage(scope.sort,'',ordered) || ordered.some(game=>!matchesChartFilters(game,scope)))
+    throw new Error('Home score chart no longer matches its verified order');
+  return {items:ordered};
+}
+
 export async function readAuthoritativePreparedBrowse(state: SearchGamesState): Promise<PaginatedResponse<Game> | null> {
   const independent = hasDiscoveryScope(state) && process.env.VERDICT_SUPABASE_DISCOVERY === '1' &&
     (await import('./homepage-isr')).verifiedVercelHome();

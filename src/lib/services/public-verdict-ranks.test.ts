@@ -1,5 +1,5 @@
 import { expect, it, vi } from 'vitest';
-import { rankPrefix } from './public-verdict-ranks';
+import { rankCohort, rankPrefix } from './public-verdict-ranks';
 vi.mock('next/cache', () => ({ unstable_cache: (read: unknown) => read }));
 const day = '2026-12-22';
 const games = Array.from({length:260}, (_,i) => ({
@@ -25,4 +25,22 @@ it('rejects truncated, duplicated, misordered and unreviewed supplemental identi
   expect(()=>rankPrefix([games[0],...games],[],day)).toThrow('Unstable');
   expect(()=>rankPrefix([...games].reverse(),[],day)).toThrow('Unstable');
   expect(()=>rankPrefix(games.slice(0,255),[games[259]],day)).toThrow('supplement');
+});
+
+it('keeps separate eligible editions in Home score order and excludes restricted or unproven releases',()=>{
+  const rows=games.map(row=>({...row}));
+  rows[1].steam_app_id=1;
+  Object.assign(rows[2],{is_adult:true});
+  Object.assign(rows[3],{is_provisional:true});
+  Object.assign(rows[4],{release_date:'2027-01-01'});
+  const {home,ranks}=rankCohort(rows,[],day);
+  expect(home.map(row=>row.id)).toEqual([rows[0],rows[1],...rows.slice(5,28)].map(row=>row.id));
+  expect(ranks[1].id).toBe(rows[5].id);
+});
+
+it('uses the same first page with a short Home prefix and refuses partial results',()=>{
+  const home=rankCohort(games.slice(0,75),[],day,true).home;
+  expect(home).toEqual(rankCohort(games,[],day).home);
+  expect(()=>rankCohort(games.slice(0,24),[],day,true)).toThrow('Incomplete Home');
+  expect(()=>rankPrefix(games.slice(0,75),[],day)).toThrow('Incomplete public ranking');
 });
