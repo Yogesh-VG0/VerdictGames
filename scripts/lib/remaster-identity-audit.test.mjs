@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {auditRemasterIdentity} from './remaster-identity-audit.mjs';
+import {auditRemasterIdentity,auditEditionIdentity} from './remaster-identity-audit.mjs';
 
 function fixture() {
   const title='Age of Empires III: Definitive Edition';
@@ -60,5 +60,26 @@ test('only independently confirmed Steam DLC for this exact client can coexist w
   assert.equal(auditRemasterIdentity({...x,relatedStores:[dlc]}).candidate,true);
   for(const patch of [{success:false},{type:'game'},{fullgame:{appid:'999',name:x.game.title}},{fullgame:null}]){
     assert.equal(auditRemasterIdentity({...x,relatedStores:[{...dlc,...patch}]}).candidate,false);
+  }
+});
+
+test('only a separately reviewed Steam game can qualify as a standalone edition',()=>{
+  for(const [type,label] of [[4,'standalone expansion'],[8,'remake'],[10,'expanded game'],[11,'port']]) {
+    const data=fixture();
+    data.igdb.game_type=type;
+    assert.equal(auditRemasterIdentity(data).candidate,false);
+    assert.equal(auditEditionIdentity(data,type).kind,label);
+    assert.equal(auditEditionIdentity(data,9).candidate,false);
+    assert.equal(auditEditionIdentity(data).candidate,false);
+    data.steam.type='dlc';
+    assert.equal(auditEditionIdentity(data,type).candidate,false);
+  }
+});
+
+test('DLC, add-ons, bundles, base games and unreviewed types cannot become independent edition claims',()=>{
+  for(const type of [0,1,2,3,5,6,7,12,13,14,99,null,'8']) {
+    const data=fixture();
+    data.igdb.game_type=type;
+    assert.equal(auditEditionIdentity(data,type).candidate,false);
   }
 });

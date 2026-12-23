@@ -100,6 +100,12 @@ export const PLATFORM_FILTER_OPTIONS: { label: string; value: Platform | "All"; 
   { label: "Linux", value: "Linux" },
 ];
 
+// A named generation takes precedence over an earlier, broader family.
+export function calendarPlatformOption(platform: string) {
+  return PLATFORM_FILTER_OPTIONS.find(option => option.value === platform)
+    ?? PLATFORM_FILTER_OPTIONS.find(option => option.family?.some(value => value === platform));
+}
+
 /** Get all platform values that a filter option covers (for family-grouped filters). */
 export function getFilterPlatforms(value: Platform | "All"): Platform[] {
   if (value === "All") return [];

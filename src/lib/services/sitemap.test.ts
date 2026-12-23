@@ -13,7 +13,8 @@ vi.mock('@/lib/supabase/server', () => ({
     }),
   }),
 }));
-vi.mock('next/cache', () => ({ unstable_cache: (read: unknown) => read }));
+const cache = vi.hoisted(() => vi.fn((read: unknown, _keys: string[]) => read));
+vi.mock('next/cache', () => ({ unstable_cache: cache }));
 vi.mock('@/lib/supabase/public', () => ({ getPublicSupabase: () => ({ from }) }));
 vi.mock('@/lib/services/game-detail', () => ({ GAME_DETAIL_SLUG_REDIRECTS: {} }));
 import { loadSitemap } from './sitemap';
@@ -22,6 +23,8 @@ describe('cold sitemap reads', () => {
   afterEach(() => {
     vi.unstubAllEnvs();
     from.mockReset();
+    cache.mockClear();
+    vi.useRealTimers();
   });
 
   it('keeps community paths out of the catalogue even for older certified snapshots', async () => {
@@ -32,6 +35,26 @@ describe('cold sitemap reads', () => {
     expect(urls).not.toContain('/developers/unknown');
     expect(urls.filter(path => /^\/(profile|lists)\//.test(path))).toEqual([]);
     expect(from).not.toHaveBeenCalled();
+  });
+
+  it('changes the catalogue key at the UTC boundary even on a quiet site', async () => {
+    vi.stubEnv('NEXT_PUBLIC_SUPABASE_URL', 'https://fixture.invalid');
+    vi.stubEnv('NEXT_PUBLIC_SUPABASE_ANON_KEY', 'fixture');
+    vi.stubEnv('SITEMAP_SNAPSHOT_ENABLED', 'false');
+    const query = {
+      select: () => query, order: () => query, limit: () => query,
+      abortSignal: async () => ({ data: [], error: null }),
+    };
+    from.mockReturnValue(query);
+    vi.useFakeTimers({ toFake: ['Date'] });
+    for (const time of ['00:00:00', '05:59:59', '06:00:00']) {
+      vi.setSystemTime(new Date('2026-12-23T' + time + 'Z'));
+      await loadSitemap();
+    }
+    const keys = cache.mock.calls.map(call => call[1]);
+    expect(keys).toHaveLength(3);
+    expect(keys[0]).toEqual(keys[1]);
+    expect(keys[2]).not.toEqual(keys[1]);
   });
 
   it('includes both credited studios on the direct sitemap for the exact safe game', async () => {
