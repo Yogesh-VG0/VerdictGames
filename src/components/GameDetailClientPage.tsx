@@ -1,5 +1,7 @@
 "use client";
 
+import { rawgRatingEvidence } from "@/lib/utils/preview-evidence";
+
 import { useState, useCallback, useRef, useEffect, useLayoutEffect, useSyncExternalStore } from "react";
 import Link from "next/link";
 import PCPriceCheck from '@/components/PCPriceCheck';
@@ -518,6 +520,8 @@ export default function GameDetailClientPage({
 
 
   const isPreviewGame = game.isPreview === true;
+  const previewRating = isPreviewGame && !game.isProvisional && game.previewSource === 'rawg'
+    ? rawgRatingEvidence(game.rawgRating, game.reviewCount) : null;
   const isProvisional = game.isProvisional || game.releaseStatus === "upcoming" || game.verdictLabel === "COMING SOON";
   const notices = getGameNotices(game);
   const developerName = game.developer?.trim() || null;
@@ -725,7 +729,7 @@ export default function GameDetailClientPage({
                     <div className="inline-flex items-center gap-2 px-4 py-2 rounded-full bg-accent/10 border border-accent/20">
                       <span className="w-2 h-2 rounded-full bg-accent" aria-hidden="true" />
                       <span className="text-sm font-bold text-accent uppercase tracking-wider">
-                        {game.verdictLabel === 'CANCELLED' ? 'Cancelled' : game.releaseStatus?.replace('_','-') === 'early-access' ? 'Available in Early Access' : game.verdictLabel === 'NOT YET RATED' ? 'Not yet rated' : isPreviewGame
+                        {game.verdictLabel === 'CANCELLED' ? 'Cancelled' : game.releaseStatus?.replace('_','-') === 'early-access' ? 'Available in Early Access' : !isPreviewGame && game.verdictLabel === 'NOT YET RATED' ? 'Not yet rated' : isPreviewGame
                           ? "Preview"
                           : game.releaseStatus === "tba"
                             ? "To Be Announced"
@@ -735,10 +739,17 @@ export default function GameDetailClientPage({
                       </span>
                     </div>
                     <p className="text-sm text-secondary max-w-md mx-auto leading-relaxed">
-                      {game.verdictLabel === 'CANCELLED' ? 'Development has been cancelled. Previous release estimates no longer apply.' : game.releaseStatus?.replace('_','-') === 'early-access' ? 'Playable now in Early Access. The full release is still pending; its date may change.' : game.verdictLabel === 'NOT YET RATED' ? 'There is not enough rating evidence for a Verdict yet.' : isPreviewGame
+                      {game.verdictLabel === 'CANCELLED' ? 'Development has been cancelled. Previous release estimates no longer apply.' : game.releaseStatus?.replace('_','-') === 'early-access' ? 'Playable now in Early Access. The full release is still pending; its date may change.' : !isPreviewGame && game.verdictLabel === 'NOT YET RATED' ? 'There is not enough rating evidence for a Verdict yet.' : isPreviewGame
                         ? `This page uses external metadata while verdict.games prepares full tracking, reviews, and richer coverage for ${game.title}.`
                         : "This game page is awaiting full data enrichment. Scores, reviews, and detailed information will be populated automatically when source data becomes available."}
                     </p>
+                    {previewRating && (
+                      <p className="text-sm text-secondary">
+                        RAWG community rating <strong className="text-foreground">{previewRating.rating} / 5</strong>
+                        {' · '}{previewRating.count.toLocaleString('en-US')} {previewRating.count === 1 ? 'rating' : 'ratings'}
+                        {previewRating.limited && ' · Limited evidence'}. No Verdict score yet.
+                      </p>
+                    )}
                     {(game.releaseDate || game.releaseTiming) && game.verdictLabel !== 'CANCELLED' && (
                       <p className="text-xs text-tertiary">
                         {game.releaseStatus === "early-access" ? "Full release: " : !isProvisional ? "Release date: " : "Expected release: "}
@@ -1299,7 +1310,7 @@ export default function GameDetailClientPage({
 
               {/* ── Live Stats ── */}
               <FadeInSection>
-                {(observedPlayerCount !== undefined || steamReviewCount > 0 || game.score > 0 || game.communityScore != null || game.criticScore != null) && (
+                {!isPreviewGame && (observedPlayerCount !== undefined || steamReviewCount > 0 || game.score > 0 || game.communityScore != null || game.criticScore != null) && (
                   <section className="rounded-2xl border border-border bg-surface p-5 space-y-4">
                     <h3 className="text-sm font-bold text-foreground uppercase tracking-wider section-title-line flex items-center gap-2">
                       <BarChart3 className="w-4 h-4 text-accent" /> Live Stats

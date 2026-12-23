@@ -1,6 +1,8 @@
 // Reviewed Steam milestones. Keep storefront days separate from worldwide
 // announcements, and do not infer launches from the passage of a target date.
 export const storeReleases = [
+  { id:'0cc4b64d-b705-4e87-92e5-e8dd03ba8e9b', slug:'7-days-to-die', app:251570, rawg:2255,
+    early:'2013-12-13', previous:'2013-12-13', full:'2024-07-25', observedAt:'2026-12-23T17:16:00Z' },
   { id:'48d8801b-5a27-4be3-abe5-18242f8501ef', slug:'dayz', app:221100, rawg:9811,
     early:'2013-12-16', previous:'2013-12-16', full:'2018-12-13',
     publisher:'https://dayz.com/article/general/dayz-1-0' },
@@ -38,7 +40,7 @@ export const storeReleases = [
     early:'2024-04-18', previous:'2026-10-30', target:'2027-03',
     announcement:'https://norestforthewicked.com/news/no-rest-for-the-wicked-1-0-delay-announcement' },
 ].map(entry => ({...entry, source:'https://store.steampowered.com/app/'+entry.app+'/',
-  observedAt:[221100,294100,594650,648800,1794680,588650].includes(entry.app) ? '2026-12-13T20:09:00Z' : '2026-12-13T19:13:00Z', platform:'Steam', status:entry.full?'released':'early_access',
+  observedAt:entry.observedAt ?? ([221100,294100,594650,648800,1794680,588650].includes(entry.app) ? '2026-12-13T20:09:00Z' : '2026-12-13T19:13:00Z'), platform:'Steam', status:entry.full?'released':'early_access',
   precision:entry.full || entry.target?.length===10 ? 'day' : entry.target ? 'month' : 'tba'}));
 
 export function storeReleasePatch(row) {

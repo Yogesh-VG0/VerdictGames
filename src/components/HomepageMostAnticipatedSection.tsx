@@ -27,7 +27,7 @@ export default function HomepageMostAnticipatedSection({ games }: HomepageMostAn
             href="/explore?type=best-of-year&sort=want-to-play"
             linkLabel="See all"
             icon={<Rocket className="w-5 h-5" />}
-            subtitle="Upcoming games and Early Access launches selected by RAWG want-to-play counts"
+            subtitle="RAWG want-to-play picks with up to three Early Access milestones mixed in. See all for the ranked list."
             gradient="linear-gradient(90deg, #06b6d4 0%, #3b82f6 25%, #8b5cf6 50%, #06b6d4 75%, #3b82f6 100%)"
           />
           <HorizontalScroll snap>

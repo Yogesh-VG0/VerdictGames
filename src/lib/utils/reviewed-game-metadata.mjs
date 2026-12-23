@@ -102,14 +102,26 @@ const missingOffers = new Map([
 ]);
 
 /**
- * @param {{id?: string, slug?: string, steam_app_id?: number | null, steam_url?: string | null, rawg_id?: number | null, igdb_id?: number | null, release_date?: string | null, description?: string | null, screenshots?: string[] | null, header_image?: string | null, is_featured_manual?: boolean | null, developer?: string | null, monetization?: string | null, is_free?: boolean | null}} row
- * @returns {{developer?: string, description?: string, cover_image?: string, header_image?: string, is_free?: boolean, release_status?: string, monetization?: 'Paid'|'Free'|'Unknown', platforms?: string[], release_date?: string, steam_app_id?: null, steam_url?: string | null, reviewed_full_release_month?: string, reviewed_identity_release_date?: string, igdb_id?: null, igdb_url?: null, igdb_rating?: null, igdb_summary?: null, screenshots?: string[], critic_score?: number | null, critic_source_count?: number, confidence?: number, score?: number, verdict_score?: number}}
+ * @param {{id?: string, slug?: string, steam_app_id?: number | null, steam_url?: string | null, rawg_id?: number | null, igdb_id?: number | null, release_date?: string | null, description?: string | null, screenshots?: string[] | null, header_image?: string | null, is_featured_manual?: boolean | null, developer?: string | null, publisher?: string | null, platforms?: string[] | null, monetization?: string | null, is_free?: boolean | null}} row
+ * @returns {{developer?: string, publisher?: string, description?: string, cover_image?: string, header_image?: string, is_free?: boolean, release_status?: string, monetization?: 'Paid'|'Free'|'Unknown', platforms?: string[], release_date?: string, steam_app_id?: null, steam_url?: string | null, reviewed_full_release_month?: string, reviewed_identity_release_date?: string, igdb_id?: null, igdb_url?: null, igdb_rating?: null, igdb_summary?: null, screenshots?: string[], critic_score?: number | null, critic_source_count?: number, confidence?: number, score?: number, verdict_score?: number}}
  */
 export function reviewedGameMetadata(row) {
   const studio = reviewedStoreDevelopers.find(([id, slug, app, previous]) =>
     row.id === id && row.slug === slug && row.steam_app_id === app && row.developer === previous);
   const patch = { ...reviewedFields(row), ...storeReleasePatch(row) };
   if (studio) patch.developer = studio[4];
+  // Storefront and IGDB 5574 distinguish the current PC credits from
+  // Telltale's 2016 console publishing credit. Preserve legacy platforms.
+  if (row.id === '0cc4b64d-b705-4e87-92e5-e8dd03ba8e9b' && row.slug === '7-days-to-die' &&
+      row.steam_app_id === 251570 && (row.rawg_id == null || row.rawg_id === 2255) &&
+      (row.igdb_id == null || row.igdb_id === 5574)) {
+    if (row.publisher === 'Telltale Games') patch.publisher = 'The Fun Pimps Entertainment LLC';
+    // https://store.playstation.com/en-us/concept/10008451/
+    // https://www.xbox.com/en-US/games/store/7-days-to-die/9P6DWL7R6NTL
+    if (Array.isArray(row.platforms)) {
+      patch.platforms = [...new Set([...row.platforms, 'PlayStation 5', 'Xbox Series X|S'])];
+    }
+  }
   const offer = missingOffers.get(row.id);
   if (offer && offer[0] === row.slug && offer[1] === row.steam_app_id &&
       row.monetization === 'Free' && row.is_free === false) patch.monetization = 'Unknown';
@@ -120,6 +132,8 @@ export function reviewedGameMetadata(row) {
 // Match the old developer too, so subsequent source edits take precedence.
 /** @type {Array<[string, string, number, string, string]>} */
 export const reviewedStoreDevelopers = [
+  // https://store.steampowered.com/app/251570/7_Days_to_Die/
+  ["0cc4b64d-b705-4e87-92e5-e8dd03ba8e9b", "7-days-to-die", 251570, "Telltale Games", "The Fun Pimps"],
   // Steam 2062430 and Devolver's October 15, 2025 launch announcement.
   ["2aa4e805-67c2-4328-9adc-1af78c2e337e", "ball-x-pit", 2062430, "Kenny Sun", "Kenny Sun and Friends"],
   ["06406996-7257-4a05-906d-396b4013231d", "yakuza-4-remastered", 1105500, "SEGA", "RGG Studio"],

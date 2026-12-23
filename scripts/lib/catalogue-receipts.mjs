@@ -1,3 +1,4 @@
+import {catalogueIssues} from './catalogue-integrity.mjs';
 import {createHash} from 'node:crypto';
 import {matchesSlot, parseUtcMinute, slots, maxSlotAgeMs} from '../../ops/maintenance-cron/slots.mjs';
 
@@ -31,6 +32,9 @@ export async function verifyFullWrites(sql, rows, coverage, env=process.env) {
     // journal entry. Check the live checkpoint in the same snapshot.
     if (journal) return tx`
       SELECT g.id,g.last_enriched_at,g.steam_app_id,g.steam_positive_count,g.steam_total_count,g.review_count,
+        g.slug,g.rawg_id,g.igdb_id,g.release_date::text,g.release_status,g.is_provisional,g.is_adult,
+        g.developer,g.publisher,g.tags,g.platforms,g.genres,g.cover_image,g.header_image,g.current_players,
+        g.players_updated_at,g.score_source,g.manual_score,g.verdict_score,g.confidence,g.igdb_rating,g.rawg_metacritic,
         (j.prior->>'last_enriched_at')::timestamptz AS prior
       FROM unnest(${[...ids]}::uuid[],${rows.map(r=>r.lease)}::timestamptz[]) AS batch(id,lease)
       JOIN public.games g ON g.id=batch.id
@@ -63,8 +67,12 @@ export async function verifyFullWrites(sql, rows, coverage, env=process.env) {
        row.steam_total_count!==steam.total || row.review_count!==steam.total)
       throw Error('Stored Steam counts did not match the provider observation');
   }
+  // Reuse the sealed batch snapshot. Counts concern only this cohort and
+  // flag review candidates, never a mandate to reassign provider ownership.
+  const review = journal ? catalogueIssues(saved,new Date().toISOString()) : {};
+  const batchReview = Object.fromEntries(Object.entries(review).map(([key,ids])=>[key,ids.length]));
   const proof=rows.map(r=>[r.id,r.at,r.rotation,...(journal?[r.lease,r.prior]:[]),...(r.steam?[r.steam.app,r.steam.positive,r.steam.total]:[])]).sort(([a],[b])=>a.localeCompare(b));
-  return {verified:rows.length,...(journal?{journalVerified:rows.length}:{}),steamVerified:observed.length,rotating:coverage.fullRotationSuccess,
+  return {verified:rows.length,...(journal?{journalVerified:rows.length,batchReview}:{}),steamVerified:observed.length,rotating:coverage.fullRotationSuccess,
     digest:createHash('sha256').update(JSON.stringify(proof)).digest('hex')};
 }
 

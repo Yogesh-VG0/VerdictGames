@@ -103,7 +103,7 @@ export default async function HomePage() {
                 <SectionHeader
                   title="Popular & Trending"
                   href="/search?sort=trending&activity=popular"
-                  linkLabel="View all"
+                  linkLabel="Most played"
                   icon={<Flame className="w-5 h-5" />}
                   subtitle={hasTrendingGames
                     ? `${trendingGames.length} games across player activity, growth and editorial picks`

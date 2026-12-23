@@ -157,9 +157,17 @@ test('owned deep rotation keeps exact oldest-due order without ranking windows o
       WHERE NOT ((title='4' AND p='steam') OR (title='5' AND p='rawg') OR (title='6' AND p='igdb'));
     INSERT INTO catalogue_mutation.scoped_withdrawal SELECT id FROM games WHERE title='3';
     INSERT INTO maintenance_item_due_state SELECT id,'re-enrich',now()+interval '1 day' FROM games WHERE title='11';
+    ALTER TABLE games ADD COLUMN score_source text DEFAULT 'steam',
+      ADD COLUMN steam_total_count int DEFAULT 100, ADD COLUMN review_count int DEFAULT 100,
+      ADD COLUMN steam_positive_count int DEFAULT 80, ADD COLUMN players_updated_at timestamptz DEFAULT now(),
+      ADD COLUMN current_players int DEFAULT 5;
     UPDATE games SET last_enriched_at=NULL WHERE title='14';
   `);
-  assert.deepEqual((await pg.query(scoped.text,scoped.values)).rows.map(r=>r.title),['14','10','12']);
+  const selected=(await pg.query(scoped.text,scoped.values)).rows;
+  assert.deepEqual(selected.map(r=>r.title),['14','10','12']);
+  assert.deepEqual(selected.filter(r=>r.steam_overdue).map(r=>r.title),['12']);
+  await pg.exec("UPDATE games SET players_updated_at=now()-interval '25 hours' WHERE title='12'");
+  assert.ok(!(await pg.query(scoped.text,scoped.values)).rows.some(r=>r.steam_overdue));
   assert.deepEqual((await pg.query(legacy.text,legacy.values)).rows.map(r=>r.title),['14','1','6']);
 });
 

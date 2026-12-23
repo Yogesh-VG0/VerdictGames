@@ -1,3 +1,5 @@
+import { editionPlatforms } from '@/lib/utils/reviewed-nintendo-release.mjs';
+import { previewVerdict } from '@/lib/utils/preview-evidence';
 import { getUpcomingMetadataScore, projectBrowseCard, projectReviewedRelease, rankCatalogueCohort } from "@/lib/services/catalogue-discovery-ranking";
 import { unstable_cache } from "next/cache";
 import { unstable_rethrow } from "next/navigation";
@@ -11,7 +13,7 @@ import type { GameRow } from "@/lib/supabase/types";
 import { isPrimaryDiscoveryGame } from "@/lib/utils/discovery";
 import { getPlayerGrowthEvidence } from "@/lib/utils/trending";
 import { isPublicSafeGame, isPublicSafeRawgGame } from "@/lib/utils/publicSafety";
-import { normalizeTitle, slugify } from "@/lib/utils/slugify";
+import { slugify } from "@/lib/utils/slugify";
 import { isFutureDate } from "@/lib/utils";
 import {searchGenrePredicate} from '@/lib/utils/searchGenre';
 import { hasUnavailableStatus } from "@/lib/utils/release-status";
@@ -448,12 +450,13 @@ async function fetchSearchResults(state: SearchGamesState,poolOnly=false): Promi
     try {
       const { searchRawg, mapRawgPlatforms } = await import("@/lib/external/rawg");
       const rawgResults = await measureBrowsePhase('browse_provider', () => searchRawg(q, 1, 5));
-      const existingSlugs = new Set(games.map((game) => normalizeTitle(game.title)));
+      const seenIds = new Set<number>();
+      const existingSlugs = new Set(games.map(game => game.slug));
 
       if (rawgResults.results.length > 0) {
         for (const rawgGame of rawgResults.results) {
           if (!isPublicSafeRawgGame(rawgGame) || !isPrimaryDiscoveryGame({title:rawgGame.name,description:''})) continue;
-          if (existingSlugs.has(normalizeTitle(rawgGame.name))) {
+          if (seenIds.has(rawgGame.id) || existingSlugs.has(rawgGame.slug)) {
             continue;
           }
 
@@ -466,20 +469,14 @@ async function fetchSearchResults(state: SearchGamesState,poolOnly=false): Promi
             coverImage: rawgGame.background_image ?? "",
             headerImage: rawgGame.background_image ?? "",
             screenshots: (rawgGame.short_screenshots ?? []).map((s) => s.image),
-            platforms: mapRawgPlatforms(rawgGame.platforms) as Platform[],
+            platforms: editionPlatforms(rawgGame, mapRawgPlatforms(rawgGame.platforms)) as Platform[],
             genres: (rawgGame.genres ?? []).map((g) => g.name),
             tags: (rawgGame.tags ?? []).slice(0, 6).map((t) => t.name),
             developer: "",
             publisher: "",
             releaseDate: rawgGame.released ?? "",
             description: "",
-            score: upcoming ? 0 : rawgGame.metacritic ?? Math.round((rawgGame.rating || 0) * 20),
-            verdictLabel: upcoming ? 'COMING SOON' :
-              rawgGame.metacritic && rawgGame.metacritic >= 80
-                ? "MUST PLAY"
-                : rawgGame.metacritic && rawgGame.metacritic >= 65
-                  ? "WORTH IT"
-                  : "MIXED",
+            ...previewVerdict(upcoming),
             verdictSummary: "",
             pros: [],
             cons: [],
@@ -489,11 +486,12 @@ async function fetchSearchResults(state: SearchGamesState,poolOnly=false): Promi
             reviewCount: rawgGame.ratings_count ?? 0,
             rawgRating: rawgGame.rating,
             rawgMetacritic: rawgGame.metacritic ?? undefined,
-            scoreSource:'rawg',isPreview:true,previewSource:'rawg',isProvisional:upcoming,
+            isProvisional:upcoming,
             releaseStatus:upcoming?'upcoming':undefined,
             subtitle: "",
           });
-          existingSlugs.add(normalizeTitle(rawgGame.name));
+          existingSlugs.add(rawgGame.slug);
+          seenIds.add(rawgGame.id);
         }
 
         total = games.length;

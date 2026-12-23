@@ -11,6 +11,8 @@ import SafeImage from "@/components/ui/SafeImage";
 import { OrientedCardImage } from "@/components/CatalogueCardArtwork";
 import { artworkKind, catalogueGameHref, upcomingGameHref } from "@/lib/utils/artwork";
 import CatalogueCardDestination from "@/components/CatalogueCardDestination";
+import { formatReleaseTiming } from '@/lib/utils/release-timing';
+import { growthCaption } from '@/lib/utils/growth-caption';
 import SteamObservationTime from "@/components/SteamObservationTime";
 
 type RenderedGameCard = Omit<GameCardData, "verdictSummary"> & Partial<Pick<GameCardData, "verdictSummary">>;
@@ -28,6 +30,7 @@ function yearFromGame(game: RenderedGameCard): string | null {
   if (game.releaseStatus === 'early-access' && /^\d{4}-\d{2}-\d{2}$/.test(game.releaseDate)) {
     return getStableYear(game.releaseDate);
   }
+  if (game.releaseTiming?.precision==='day') return formatReleaseTiming(game.releaseTiming);
   return game.releaseTiming ? game.releaseTiming.precision === 'tba' ? null : game.releaseTiming.value.slice(0, 4)
     : getStableYear(game.releaseDate);
 }
@@ -102,8 +105,22 @@ export default function GameCard({
   const ratingTitle = game.isPreview
     ? `${ratingLabel} rating: ${game.score}`
     : `Verdict score: ${game.score}. Provider ratings are separate; this score accounts for review confidence.`;
+  const status = game.verdictLabel === "CANCELLED" ? "Cancelled"
+    : game.releaseStatus === "early-access" ? "Early Access"
+    : isUnreleased(game) ? game.releaseDateTba ? "Date TBA" : "Upcoming"
+    : game.verdictLabel === "JUST RELEASED" ? "Just released" : null;
+  // Chromium excludes nested articles from a link's computed name. Give
+  // every variant a title-first name independent of artwork and hydration.
+  const rated = hasRealScore(game);
+  const label = [
+    game.title,
+    position != null && `Result ${position}`,
+    status,
+    status !== "Date TBA" && yearFromGame(game),
+    rated && `${ratingLabel} ${game.score} out of 100`,
+    rated && game.confidence != null && game.confidence < 0.3 && "Limited rating evidence",
+  ].filter(Boolean).join(", ");
   if (variant === "compact") {
-    const rated = hasRealScore(game);
     const confidence = rated && !game.isPreview ? verdictConfidencePercent(game) : undefined;
     const count = game.reviewCount;
     const measured = ['Trending Up', 'Popular Now', 'Past Momentum'].includes(game.trendingReason ?? '')
@@ -111,12 +128,8 @@ export default function GameCard({
       && Number.isFinite(Date.parse(game.playersUpdatedAt ?? ''));
     const established = game.trendingReason === 'Established Popularity'
       && Number.isSafeInteger(game.steamReviewCount) && (game.steamReviewCount ?? 0) > 0;
-    const status = game.verdictLabel === "CANCELLED" ? "Cancelled"
-      : game.releaseStatus === "early-access" ? "Early Access"
-      : isUnreleased(game) ? game.releaseDateTba ? "Date TBA" : "Upcoming"
-      : game.verdictLabel === "JUST RELEASED" ? "Just released" : null;
     return (
-      <CatalogueCardDestination href={href} prefetch={prefetch}
+      <CatalogueCardDestination href={href} label={label} prefetch={prefetch}
         className="group flex items-center gap-2 rounded-xl px-2 py-3 hover:bg-surface-2 focus-visible:outline-2 focus-visible:outline-accent sm:gap-4 sm:px-4 sm:py-2">
         {position != null && <span className="w-7 shrink-0 text-center text-xs tabular-nums text-secondary">
           <span className="sr-only">Result </span>{position}
@@ -156,7 +169,7 @@ export default function GameCard({
   }
   if (variant === "spotlight") {
     return (
-      <CatalogueCardDestination href={href} prefetch={prefetch} className={cn("block group rounded-2xl focus-visible:outline-2 focus-visible:outline-accent", className)}>
+      <CatalogueCardDestination href={href} label={label} prefetch={prefetch} className={cn("block group rounded-2xl focus-visible:outline-2 focus-visible:outline-accent", className)}>
         <article
           className={cn(
             "relative rounded-2xl border border-border bg-surface overflow-hidden signal-card h-full hover:border-border-hover",
@@ -168,7 +181,7 @@ export default function GameCard({
               <BlurImage
                 key={game.coverImage}
                 src={game.coverImage}
-                alt={game.title}
+                alt=""
                 sizes="(max-width: 640px) 88vw, (max-width: 1024px) 320px, 360px"
                 className="object-cover motion-safe:group-hover:scale-[1.03]"
                 priority={priority}
@@ -233,7 +246,7 @@ export default function GameCard({
   }
 
   return (
-    <CatalogueCardDestination href={href} prefetch={prefetch} className={cn("block group rounded-2xl focus-visible:outline-2 focus-visible:outline-accent", className)}>
+    <CatalogueCardDestination href={href} label={label} prefetch={prefetch} className={cn("block group rounded-2xl focus-visible:outline-2 focus-visible:outline-accent", className)}>
       <article
         className={cn(
           "relative rounded-2xl border border-border bg-surface overflow-hidden signal-card h-full hover:border-border-hover",
@@ -245,7 +258,7 @@ export default function GameCard({
             <BlurImage
               key={game.coverImage}
               src={game.coverImage}
-              alt={game.title}
+              alt=""
               sizes="(max-width: 640px) 44vw, (max-width: 768px) 208px, (max-width: 1024px) 224px, 240px"
               className="object-cover motion-safe:group-hover:scale-[1.03]"
               priority={priority}

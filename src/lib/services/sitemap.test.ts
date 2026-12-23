@@ -53,6 +53,8 @@ describe('cold sitemap reads', () => {
     }
     const keys = cache.mock.calls.map(call => call[1]);
     expect(keys).toHaveLength(3);
+    expect(cache).toHaveBeenCalledWith(expect.any(Function), expect.any(Array),
+      { revalidate: 21600, tags: ['public-explore'] });
     expect(keys[0]).toEqual(keys[1]);
     expect(keys[2]).not.toEqual(keys[1]);
   });
