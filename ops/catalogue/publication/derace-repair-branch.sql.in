@@ -1,0 +1,35 @@
+-- Reviewed branch for the existing AFTER ROW fail-closed publication guard.
+-- Only the operator transaction may select a direction. No provider claim is created.
+IF current_user='postgres' AND session_user='postgres' AND TG_RELID='public.games'::regclass
+   AND TG_OP='UPDATE' AND TG_LEVEL='ROW' AND TG_WHEN='AFTER'
+   AND current_setting('transaction_isolation')='serializable' THEN
+  IF OLD.id='4dcb3ff1-d97f-41fc-be61-df651cfce155' AND OLD.slug='derace'
+     AND OLD.rawg_id=1016233 AND OLD.steam_app_id=4362250
+     AND OLD.release_date='2026-03-03' AND OLD.developer='ManaWork'
+     AND OLD.is_refreshing IS FALSE AND OLD.is_adult IS FALSE
+     AND (to_jsonb(OLD)-ARRAY['igdb_id','updated_at'])=(to_jsonb(NEW)-ARRAY['igdb_id','updated_at'])
+     AND (SELECT encode(sha256(convert_to('['||string_agg('"'||game_id::text||'"',',' ORDER BY game_id)||']','UTF8')),'hex')
+          FROM catalogue_mutation.scoped_withdrawal)
+       ='3ff64dd26d28c7feaf9fdca238c067f79858da9a2ade44ff323e39e13942b04d'
+     AND NOT EXISTS (SELECT FROM catalogue_mutation.scoped_withdrawal WHERE game_id=OLD.id)
+     AND NOT EXISTS (SELECT FROM public.games WHERE id<>OLD.id AND
+       (rawg_id=1016233 OR steam_app_id=4362250 OR igdb_id=393602))
+     AND (SELECT count(*)=3 AND count(DISTINCT source_name)=3 AND bool_and(game_id IS NOT DISTINCT FROM OLD.id AND
+         (source_name,source_game_id) IN (('steam','4362250'),('igdb','393602'),('rawg','1016233')))
+       FROM public.game_sources WHERE (game_id=OLD.id AND source_name IN ('steam','igdb','rawg'))
+       OR (source_name,source_game_id) IN (('steam','4362250'),('igdb','393602'),('rawg','1016233'))) THEN
+    IF current_setting('verdict.derace_repair',true)='restore-claim'
+       AND OLD.igdb_id IS NULL AND NEW.igdb_id=393602 THEN
+      INSERT INTO catalogue_mutation.derace_receipt(game_id,prior,applied)
+        VALUES(OLD.id,to_jsonb(OLD),to_jsonb(NEW));
+      RETURN NULL;
+    ELSIF current_setting('verdict.derace_repair',true)='undo-claim'
+       AND OLD.igdb_id=393602 AND NEW.igdb_id IS NULL THEN
+      UPDATE catalogue_mutation.derace_receipt SET reverted_at=clock_timestamp()
+        WHERE game_id=OLD.id AND reverted_at IS NULL AND applied=to_jsonb(OLD)
+          AND prior-'updated_at'=to_jsonb(NEW)-'updated_at';
+      IF FOUND THEN RETURN NULL; END IF;
+    END IF;
+  END IF;
+END IF;
+
