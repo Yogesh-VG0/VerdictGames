@@ -432,3 +432,60 @@ test('soundtrack bundles cannot consume a new or retained discovery slot', async
     assert.equal(reason,'soundtrack-bundle');
   }
 });
+
+test('Calendar reviews expire and leave every rolling window to ordinary storefront discovery', async () => {
+  const { calendarReviewSlot } = await import('./qualified-discovery-identity.mjs');
+  const { readIgdbStorefrontCohort } = await import('./igdb-fallback.mjs');
+  const start = Date.parse('2026-12-23T08:53:00Z');
+  for (let day = 0; day < 8; day++) {
+    const now = start + day * 86400000;
+    const review = calendarReviewSlot(now, now);
+    assert.equal(review.day, day);
+    assert.equal(calendarReviewSlot(now, now + 21600000), null);
+    assert.equal(calendarReviewSlot(now + 43200000, now + 43200000), null);
+  }
+  assert.equal(calendarReviewSlot(start + 8 * 86400000, start + 8 * 86400000), null);
+  assert.equal(calendarReviewSlot(NaN, start), null);
+  const { ids } = calendarReviewSlot(start, start);
+  let calls = 0;
+  const read = games => readIgdbStorefrontCohort(async (endpoint, body) => {
+    calls++;
+    assert.equal(endpoint, 'games');
+    assert.ok(body.includes('id = (' + ids.join(',') + '); limit 8;'));
+    return games;
+  }, start, undefined, ids);
+  assert.deepEqual(await read([{ id: ids[0] }]), [{ id: ids[0] }]);
+  assert.equal(calls, 1);
+  await assert.rejects(read([{ id: 5 }]), /Invalid Calendar/);
+  await assert.rejects(read([{ id: ids[0] }, { id: ids[0] }]), /Invalid Calendar/);
+});
+
+test('Calendar review uses fresh matching Steam links, dates, titles and ownership', async () => {
+  const { calendarReviewSlot } = await import('./qualified-discovery-identity.mjs');
+  const slot = Date.parse('2026-12-23T08:53:00Z');
+  const fixture = (id, name, app, day) => {
+    const date = Date.parse(day + 'T00:00:00Z') / 1000;
+    return { id, name, slug: name.toLowerCase().replaceAll(' ', '-'), game_type: 0, summary: 'This is a dated storefront fixture.', first_release_date: date,
+      release_dates: [{ date, date_format: { format: 'YYYYMMDD' }, status: { name: 'Full Release' } }],
+      platforms: [{ name: 'PC (Microsoft Windows)' }], cover: { image_id: 'co123' },
+      screenshots: [{ image_id: 'sc123', width: 1920, height: 1080 }],
+      involved_companies: [{ developer: true, company: { name: 'Fixture Studio' } },
+        { publisher: true, company: { name: 'Fixture Publisher' } }],
+      websites: [{ url: 'https://store.steampowered.com/app/' + app + '/' }] };
+  };
+  const first = fixture(414347, 'Kaperfahrt', 4943150, '2026-12-01');
+  const second = fixture(419732, 'Void Skirmisher', 1600110, '2026-12-02');
+  const pick = (games, when = slot, owned = []) => pickIgdbStorefrontCandidate({
+    begin: async (mode, work) => {
+      assert.equal(mode, 'read only');
+      return work(async () => owned);
+    },
+  }, games, Math.floor(when / 21600000), new Date(when), calendarReviewSlot(when, when));
+  assert.equal(await pick([second, first]), first);
+  assert.equal(await pick([first, second], slot + 86400000), second);
+  assert.equal(await pick([first, second], slot, [{ provider: 'steam', identity: '4943150' }]), second);
+  assert.equal(await pick([{ ...first, websites: second.websites }]), null);
+  assert.equal(await pick([{ ...first, name: 'Other Edition' }]), null);
+  assert.equal(await pick([fixture(414347, 'Kaperfahrt', 4943150, '2026-12-02')]), null);
+  assert.equal(await pick([first, { ...second, websites: first.websites }]), null);
+});
