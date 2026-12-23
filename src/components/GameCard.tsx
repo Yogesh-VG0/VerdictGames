@@ -1,5 +1,6 @@
 "use client";
 
+import { hasRealScore } from '@/lib/utils/display-score';
 import { Gamepad2 } from "lucide-react";
 import type { GameCardData } from "@/lib/types";
 import { verdictConfidencePercent } from "@/lib/utils/scoring";
@@ -47,15 +48,6 @@ function TrendingEvidence({ game }: { game: RenderedGameCard }) {
       {Number.isFinite(observed) && <time dateTime={game.playersUpdatedAt}> · {momentumDateFormat.format(observed)}</time>}
     </span>
   );
-}
-
-function hasRealScore(game: RenderedGameCard): boolean {
-  if (game.verdictLabel === "CANCELLED" || game.verdictLabel === "NOT YET RATED") return false;
-  if (isUnreleased(game)) return false;
-  if (game.score === 0 && game.scoreSource === "gx") return false;
-  if (game.verdictLabel === "JUST RELEASED") return false;
-  if (game.verdictLabel === "COMING SOON") return false;
-  return game.score > 0;
 }
 
 function scoreGlowBorder(score: number): string {
