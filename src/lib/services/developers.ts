@@ -56,6 +56,20 @@ const loadDeveloperDirectory = unstable_cache(coalesceCatalogueRead(async () => 
   return namesBySlug;
 }), ['developer-directory-v2'], { revalidate: DEVELOPER_PAGE_REVALIDATE_SECONDS });
 
+// A newly published developer can be linked before the hourly alias scan.
+// Share a bounded miss lookup across all slugs. Only the ordinary public
+// directory uses it. A protected snapshot remains authoritative when enabled.
+const recentDevelopers = unstable_cache(coalesceCatalogueRead(async () => {
+  const now = Date.now();
+  const day = (offset: number) => new Date(now + offset * 86400000).toISOString().slice(0, 10);
+  const { data, error } = await getPublicSupabase().from('games').select('d:developer')
+    .gte('release_date', day(-45)).lte('release_date', day(30))
+    .order('release_date', { ascending: false }).order('id').limit(250)
+    .abortSignal(AbortSignal.timeout(2500));
+  if (error) throw error;
+  return [...new Set((data ?? []).flatMap(row => row.d?.trim() ? [row.d] : []))];
+}), ['developer-recent-v1'], { revalidate: 300, tags: ['public-explore'] });
+
 const cachedDeveloperHub = unstable_cache(async (slug: string, names: string[]): Promise<DeveloperHub | null> => {
   const rows = await collectSitemapRows(async (after, size) => {
     let query = getPublicSupabase().from('games').select(developerCardColumns)
@@ -116,7 +130,11 @@ export const loadDeveloperHub = cache(async (slug: string): Promise<DeveloperHub
   if (slug === valheimDeveloper.slug) names = [...new Set([valheimDeveloper.name, ...names ?? [], valheimDeveloper.oldName])];
   const reviewed = reviewedHubMemberships.find(entry => slugify(entry[4]) === slug);
   if (reviewed) names = [...new Set([reviewed[4], ...names ?? []])];
-  if (!names) return null;
+  if (!names && process.env.DEVELOPER_DIRECTORY_SNAPSHOT_ENABLED !== 'true') {
+    const recent = await recentDevelopers();
+    names = recent.filter(name => slugify(name) === slug);
+  }
+  if (!names?.length) return null;
   const aliases = names;
   return coalesceDeveloperHub(JSON.stringify([slug, aliases]), () => cachedDeveloperHub(slug, aliases));
 });

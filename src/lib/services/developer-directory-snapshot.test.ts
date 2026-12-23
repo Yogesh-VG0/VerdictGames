@@ -26,7 +26,8 @@ vi.mock('@/lib/supabase/public', () => ({
           return query;
         },
         in: (_column: string, names: string[]) => { filter = _column; fakes.hub(names); return query; },
-        order: () => query, limit: () => query,
+        not: () => query, neq: () => query, gte: () => query, lte: () => query,
+        order: (key: string) => { if (!filter) filter = key; return query; }, limit: () => query,
         abortSignal: async () => ({ data: fakes.rows(filter) ?? [safe, { ...safe, id: 'unsafe', description: 'Hentai game.' }], error: null }),
       };
       return query;
@@ -121,4 +122,23 @@ it('finds co-developer hubs without admitting a different edition, unsafe conten
       expect(await loadDeveloperHub(hub)).toBeNull();
     }
   }
+});
+
+it('resolves a just-published studio missing from the hourly alias directory', async () => {
+  vi.stubEnv('DEVELOPER_DIRECTORY_SNAPSHOT_ENABLED', 'false');
+  const game = { ...safe, developer: 'Fresh Studio' };
+  fakes.rows.mockImplementation(filter => filter === 'release_date' ? [{d:game.developer},{d:null}]
+    : filter === 'developer' && fakes.hub.mock.calls.length ? [game] : []);
+  const hub = await loadDeveloperHub('fresh-studio');
+  expect(hub?.games.map(row => row.slug)).toEqual(['game']);
+  expect(fakes.hub).toHaveBeenCalledWith(['Fresh Studio']);
+});
+
+it('never fabricates a studio or admits an unsafe game on a directory miss', async () => {
+  vi.stubEnv('DEVELOPER_DIRECTORY_SNAPSHOT_ENABLED', 'false');
+  fakes.rows.mockImplementation(filter => filter === 'release_date' ? [{d:'New Developer'}]
+    : fakes.hub.mock.calls.length ? [{...safe,developer:'New Developer',description:'Hentai game.'}] : []);
+  expect(await loadDeveloperHub('unrelated')).toBeNull();
+  expect(fakes.hub).not.toHaveBeenCalled();
+  expect(await loadDeveloperHub('new-developer')).toBeNull();
 });
