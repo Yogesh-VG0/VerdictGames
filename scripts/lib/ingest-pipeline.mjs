@@ -430,6 +430,10 @@ export async function ingestGameDirect(sql, query, options = {}) {
        (options.rotating && !(Number.isSafeInteger(Number(target?.rawg_id)) && Number(target.rawg_id)>0)))) {
     return {success:false,message:'Rotation identity changed before refresh'};
   }
+  // Reject missing batch evidence before spending a RAWG request.
+  if (vercelRefresh && (![target.rawg_id,target.igdb_id].every(id=>Number.isSafeInteger(Number(id)) && Number(id)>0) ||
+      options.rotationEvidence.get(Number(target.igdb_id))?.id !== Number(target.igdb_id)))
+    return {success:false,message:'Mapped provider identity unavailable'};
   const verifiedId = Number(target?.rawg_id ?? expectedRawgId);
   const rawgDetail = verifiedId > 0 && Number.isSafeInteger(verifiedId) ? await getRawgGame(verifiedId) : null;
   if (verifiedId > 0 && rawgDetail?.id !== verifiedId) {
@@ -503,7 +507,7 @@ export async function ingestGameDirect(sql, query, options = {}) {
   // checks independent of gallery completeness.
   const pendingGallery = Boolean(rotation && target.unique_igdb && rawgDetail && !compact && mappedId > 0);
   const [fullGame, initialScreenshots, storeLinks] = await Promise.all([
-    rawgDetail ?? getRawgGame(best.id), compact || pendingGallery ? [] : getRawgScreenshots(best.id), compact ? [] : getRawgStoreLinks(best.id, forceRefresh),
+    rawgDetail ?? getRawgGame(best.id), compact || pendingGallery || vercelRefresh ? [] : getRawgScreenshots(best.id), compact ? [] : getRawgStoreLinks(best.id, forceRefresh),
   ]);
 
   // ── 5. Enrich from multiple sources ──
@@ -597,7 +601,7 @@ export async function ingestGameDirect(sql, query, options = {}) {
   const vl = getVerdictLabel(finalScore, conf, isUpcoming, isJustRel);
 
   // ── Build record ──
-  const { screenshots, reusedGallery } = pendingGallery
+  const { screenshots, reusedGallery } = pendingGallery && !vercelRefresh
     ? await rotationGallery(igdbData, mappedId, () => getRawgScreenshots(best.id))
     : { screenshots: initialScreenshots, reusedGallery: false };
   const ssUrls = screenshots.map(s => s.image);
@@ -629,7 +633,7 @@ export async function ingestGameDirect(sql, query, options = {}) {
     coverDebug = "[cover] Using IGDB cover (priority 1)";
   }
   // Prefer a verified Steam portrait before the landscape fallback.
-  else if (steamAppId) {
+  else if (steamAppId && !vercelRefresh) {
     const steamResult = await validateAndGetSteamCover(steamAppId);
     listedSteamHero = steamResult?.libraryHeroUrl ?? null;
     if (steamResult?.coverUrl) {
@@ -655,11 +659,12 @@ export async function ingestGameDirect(sql, query, options = {}) {
     steam: steamDet, steamAppId: artworkSteamId, steamHeroUrl: listedSteamHero, existing: existing?.header_image, cover,
     reviewed: reviewedHeroArtwork({ slug: existing?.slug ?? slug, igdbId: existing?.igdb_id ?? artworkIgdb?.id, rawgId: artworkRawg?.id, steamAppId: artworkSteamId }),
   };
-  const steamHeroUrl = existing?.is_featured_manual || (finalScore >= 80 && ((curPlayers ?? 0) >= 2000 || (critN >= 2 && revCount >= 1000)))
-    ? await verifiedSteamLibraryHero(artwork) : null;
+  // The scoped writer cannot store artwork or advance the gallery cursor.
+  const wantsHero = existing?.is_featured_manual || (finalScore >= 80 && ((curPlayers ?? 0) >= 2000 || (critN >= 2 && revCount >= 1000)));
+  const steamHeroUrl = !vercelRefresh && wantsHero ? await verifiedSteamLibraryHero(artwork) : null;
   const artworkSources = { ...artwork, steamHeroUrl: steamHeroUrl || listedSteamHero };
   const selectedHeader = selectLandscapeArtwork(artworkSources);
-  const header = forceRefresh && existing
+  const header = !vercelRefresh && forceRefresh && existing
     ? await chooseEnrichedHeader({
       existing: existing.header_image,
       selected: selectedHeader,
@@ -934,11 +939,14 @@ export async function reEnrichBatch(sql, { limit = 10, excluded = [] } = {}) {
   const coverage = { ...(admittedRotation ? { deferFull:0, deferIgdb:0, rawgGalleryRequestsAvoided:0 } : {}), compactSuccess:0, fullSuccess:0, ...(admittedRotation?.fullOnly ? { fullRotationSuccess:0 } : {}), supplementalSuccess:0, batchedIgdb:rotationEvidence?.size ?? 0, priority: priority.length, rotating: rotating.length,
     missing: 0, oldestHours: null, exceptions: 0, deferred: 0, locked: 0 };
   let ok = 0, fail = 0;
+  const observationsOnly = Boolean(admittedRotation?.fullOnly &&
+    (process.env.VERDICT_VERCEL_HOME_CHUNK || process.env.CATALOGUE_VERCEL_ROTATION));
+  if (observationsOnly) coverage.protectedMediaSkipped = 0;
   const fullWrites=[];
   let budgetDeferred=0;
   for (const game of all) {
     const compact = Boolean(extras && !extras.has(game.id) && !game.unmapped);
-    const decision = refreshAdmission({compact, rotationEvidence, igdbId:game.igdb_id,
+    const decision = refreshAdmission({compact, observationsOnly, rotationEvidence, igdbId:game.igdb_id,
       attempts:DEFAULT_ATTEMPTS, expired:Boolean(admittedRotation && Date.now() >= deadline)});
     if (decision==='stop') {
       budgetDeferred=all.length-ok-fail-coverage.locked;
@@ -1003,6 +1011,7 @@ export async function reEnrichBatch(sql, { limit = 10, excluded = [] } = {}) {
         coverage.fullSuccess++;
         if (admittedRotation?.fullOnly && game.dueDays === 45) coverage.fullRotationSuccess++;
         if (reusedGallery) coverage.rawgGalleryRequestsAvoided++;
+        if (observationsOnly) coverage.protectedMediaSkipped++;
         coverage.supplementalSuccess++; // compatibility with previous scheduler receipts
       }
     }
