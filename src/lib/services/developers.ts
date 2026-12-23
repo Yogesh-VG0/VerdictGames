@@ -54,7 +54,7 @@ const loadDeveloperDirectory = unstable_cache(coalesceCatalogueRead(async () => 
     namesBySlug[slug].push(name);
   }
   return namesBySlug;
-}), ['developer-directory-v2'], { revalidate: DEVELOPER_PAGE_REVALIDATE_SECONDS });
+}), ['developer-directory-v2'], { revalidate: DEVELOPER_PAGE_REVALIDATE_SECONDS, tags: ['public-explore'] });
 
 // A newly published developer can be linked before the hourly alias scan.
 // Share a bounded miss lookup across all slugs. Only the ordinary public
@@ -108,7 +108,7 @@ const cachedDeveloperHub = unstable_cache(async (slug: string, names: string[]):
     ? valheimDeveloper.name : studioDisplayName(names[0]);
   return { name, slug, gameCount: games.length,
     averageScore: studioAverage(games), games };
-}, ['developer-hub-v9'], { revalidate: DEVELOPER_PAGE_REVALIDATE_SECONDS });
+}, ['developer-hub-v9'], { revalidate: DEVELOPER_PAGE_REVALIDATE_SECONDS, tags: ['public-explore'] });
 
 const coalesceDeveloperHub = createRelatedReadCoalescer<DeveloperHub | null>();
 

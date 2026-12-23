@@ -55,6 +55,8 @@ export async function loadCommunitySitemap() {
 // fetch fresh rows instead of letting a stale value populate another CDN window.
 const getCachedDynamicSitemapPages = coalesceCatalogueRead(() => {
   const windowId = Math.floor(Date.now() / (1000 * SITEMAP_REVALIDATE_SECONDS));
+  // Published games and studio links change together. Reuse the admission
+  // tag so an insertion need not wait for the next six-hour catalogue scan.
   return unstable_cache(async (): Promise<MetadataRoute.Sitemap> => {
     const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
     const key = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
@@ -87,7 +89,9 @@ const getCachedDynamicSitemapPages = coalesceCatalogueRead(() => {
       url: `${SITE_URL}/developers/${slug}`, changeFrequency: 'weekly', priority: 0.6,
     }));
     return [...gamePages, ...developerPages];
-  }, ["sitemap-catalogue-v10", String(windowId)], { revalidate: SITEMAP_REVALIDATE_SECONDS })();
+  }, ["sitemap-catalogue-v10", String(windowId)], {
+    revalidate: SITEMAP_REVALIDATE_SECONDS, tags: ['public-explore'],
+  })();
 });
 
 export async function loadSitemap(): Promise<MetadataRoute.Sitemap> {
