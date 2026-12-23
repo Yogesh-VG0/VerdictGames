@@ -109,6 +109,19 @@ export function inspectFullSlots(rows) {
   }
   return {slots: slotsSeen.size, verified, rotating, invalid};
 }
+// A deferred slot can commit valid rows. Keep its credit separate from
+// healthy runs and reject duplicates across the two populations.
+export function inspectEnrichmentWindow(rows) {
+  const successful = rows.filter(row => row.status === 'success');
+  const complete = inspectFullSlots(successful);
+  const pending = [...successful, ...rows.filter(row => row.status === 'deferred')];
+  const deferred = inspectFullSlots(pending);
+  const all = inspectFullSlots([...pending, ...rows.filter(row => row.status === 'error')]);
+  return {...complete, invalid:all.invalid,
+    deferredSlots:deferred.slots-complete.slots, deferredWrites:deferred.verified-complete.verified,
+    errorSlots:all.slots-deferred.slots, errorWrites:all.verified-deferred.verified};
+}
+
 // Collection spends at most eight requests across four games per six-hour slot.
 // A successful queue write is evidence preparation only.
 export function inspectSteamCollection(rows) {

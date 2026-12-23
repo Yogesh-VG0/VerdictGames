@@ -1,4 +1,4 @@
-import {inspectFullSlots,inspectSteamCollection} from './lib/catalogue-receipts.mjs';
+import {inspectEnrichmentWindow,inspectSteamCollection} from './lib/catalogue-receipts.mjs';
 import {vercelRotation} from '../ops/maintenance-cron/vercel-rotation.mjs';
 import { inspectReviewCoverage } from './lib/review-rotation.mjs';
 import { measureEnrichment } from './lib/enrichment-capacity.mjs';
@@ -47,10 +47,10 @@ try {
       AND finished_at BETWEEN started_at AND now()
     GROUP BY job_name
     `;
-    const fullSlots = activeRotation ? inspectFullSlots(await tx`
-      SELECT started_at, rows_updated::int AS rows_updated, metadata
+    const fullSlots = activeRotation ? inspectEnrichmentWindow(await tx`
+      SELECT status, started_at, rows_updated::int AS rows_updated, metadata
       FROM public.scheduler_runs
-      WHERE job_name='re-enrich' AND status='success'
+      WHERE job_name='re-enrich' AND status IN ('success','deferred','error')
         AND started_at>=now()-interval '25 hours' AND finished_at BETWEEN started_at AND now()
         AND finished_at>=now()-interval '24 hours'
       ORDER BY started_at LIMIT 4`) : null;
@@ -88,8 +88,8 @@ try {
     }
   }
   if (fullSlots) {
-    summary.push('', 'Full enrichment in successful hosted slots over 24 hours',
-      `${fullSlots.slots} validated slots, ${fullSlots.verified} full writes, ${fullSlots.rotating} rotating writes and ${fullSlots.invalid} invalid receipts. Repeat games count only once in catalogue coverage below.`, '');
+    summary.push('', 'Full enrichment receipts over 24 hours',
+      `${fullSlots.slots} successful slots, ${fullSlots.verified} full writes, ${fullSlots.rotating} rotating writes and ${fullSlots.invalid} invalid receipts. Deferred slots contributed ${fullSlots.deferredWrites} additional verified writes in ${fullSlots.deferredSlots} slots and do not satisfy the success check. Failed slots contributed ${fullSlots.errorWrites} verified writes in ${fullSlots.errorSlots} slots and remain failures. Repeat games count only once in catalogue coverage below.`, '');
   }
   if (reviews === null) {
     const message = 'Steam review coverage was cancelled (57014). No cache age or completeness established.';

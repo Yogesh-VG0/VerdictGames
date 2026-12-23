@@ -16,7 +16,7 @@ import { recordMaintenanceAttempt } from './maintenance-due.mjs';
 import { observedSteamPlayers } from './steam-player-batch.mjs';
 import { withVerifiedEditorialModes } from '../../src/lib/utils/editorial-eligibility.mjs';
 import { admittedRotation } from './maintenance-provider-budget.mjs';
-import { rotationGallery, completeRefreshEvidence, collectRotationEvidence, finishRefresh, preserveCompactFields, supplementalCohort, supplementalEvidence } from './rotation-budget.mjs';
+import { selectRotationWindow, rotationGallery, completeRefreshEvidence, collectRotationEvidence, finishRefresh, preserveCompactFields, supplementalCohort, supplementalEvidence } from './rotation-budget.mjs';
 import { refreshAdmission, interleaveRefresh, deepRotationCandidates } from './enrichment-capacity.mjs';
 import { DEFAULT_ATTEMPTS, rawgFetchJson } from "./rawg-client.mjs";
 import { isInfrastructureDbError } from "./scheduler-logger.mjs";
@@ -523,6 +523,8 @@ export async function ingestGameDirect(sql, query, options = {}) {
   if (existing?.steam_app_id && linkedSteamId && Number(existing.steam_app_id) !== Number(linkedSteamId)) {
     return { success: false, message: "Steam association conflicts with the stored identity" };
   }
+  if (vercelRefresh && linkedSteamId && !existing?.steam_app_id)
+    return { success: false, message: 'New Steam claim requires separate identity review' };
   const steamAppId = existing?.steam_app_id ?? linkedSteamId;
   if (isLegacySharedSteamListing(existing?.slug ?? slug, steamAppId ?? existing?.steam_app_id)) {
     return { success: false, message: 'Steam lists this app under another catalogue identity.' };
@@ -925,10 +927,14 @@ export async function reEnrichBatch(sql, { limit = 10, excluded = [] } = {}) {
   // Keep at least half of deep rotation in strict oldest-due order.
   // Prefer games without a verified IGDB mapping for the remaining slots.
   const slots = batchLimit - priority.length;
-  const rotating = await deepRotationCandidates(sql, { excluded, priority, slots, lockCutoff, admitted:admittedRotation });
-  const all = interleaveRefresh(priority, rotating);
-  const rotationEvidence = admittedRotation ? await collectRotationEvidence(all, ids =>
+  const observationsOnly = Boolean(admittedRotation?.fullOnly &&
+    (process.env.VERDICT_VERCEL_HOME_CHUNK || process.env.CATALOGUE_VERCEL_ROTATION));
+  const reserve = observationsOnly && excluded.length === 7 && batchLimit === 124 ? 50 : 0;
+  const pool = await deepRotationCandidates(sql, { excluded, priority, slots:slots+reserve, lockCutoff, admitted:admittedRotation });
+  const rotationEvidence = admittedRotation ? await collectRotationEvidence([...priority,...pool], ids =>
     igdbQ('games', `where id = (${ids.join(',')}) & game_type = 0; fields ${igdbDetailFields}; limit ${ids.length};`)) : null;
+  const rotating = reserve ? selectRotationWindow(pool, slots, rotationEvidence) : pool;
+  const all = interleaveRefresh(priority, rotating);
   // Prefer supplemental calls for rows missing batched artwork evidence.
   // Provider response order cannot affect selection.
   const extras = admittedRotation ? supplementalCohort(priority,rotating,admittedRotation,rotationEvidence) : null;
@@ -939,9 +945,12 @@ export async function reEnrichBatch(sql, { limit = 10, excluded = [] } = {}) {
   const coverage = { ...(admittedRotation ? { deferFull:0, deferIgdb:0, rawgGalleryRequestsAvoided:0 } : {}), compactSuccess:0, fullSuccess:0, ...(admittedRotation?.fullOnly ? { fullRotationSuccess:0 } : {}), supplementalSuccess:0, batchedIgdb:rotationEvidence?.size ?? 0, priority: priority.length, rotating: rotating.length,
     missing: 0, oldestHours: null, exceptions: 0, deferred: 0, locked: 0 };
   let ok = 0, fail = 0;
-  const observationsOnly = Boolean(admittedRotation?.fullOnly &&
-    (process.env.VERDICT_VERCEL_HOME_CHUNK || process.env.CATALOGUE_VERCEL_ROTATION));
-  if (observationsOnly) coverage.protectedMediaSkipped = 0;
+  if (observationsOnly) {
+    coverage.protectedMediaSkipped = 0;
+    coverage.screened = pool.length + priority.length;
+    coverage.reserveSelected = rotating.filter(row => !pool.slice(0,slots).includes(row)).length;
+    coverage.batchedIgdb = all.filter(row => rotationEvidence.has(Number(row.igdb_id))).length;
+  }
   const fullWrites=[];
   let budgetDeferred=0;
   for (const game of all) {

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {collectRotationEvidence,rotationBudget} from './rotation-budget.mjs';
+import {selectRotationWindow,collectRotationEvidence,rotationBudget} from './rotation-budget.mjs';
 
 const env={CATALOGUE_BUDGET_JOB:'re-enrich',CATALOGUE_ROTATION_CAPACITY:'v1',CATALOGUE_ROTATION_CLAIMED:'true',
   CATALOGUE_SOURCE_MUTATION_GUARD:'1',CATALOGUE_FOLLOWUP_CRON_ENABLED:'true',CATALOGUE_SCOPED_PUBLICATION_HOLD:'false',
@@ -197,4 +197,17 @@ test('full-only slots require a separate monthly reservation and retain the prov
   assert.ok(pace(5)>=Math.ceil(8360/45));
   assert.equal(pace(3),180);
   assert.ok(pace(3)<Math.ceil(8360/45));
+});
+
+test('reserve cannot increase writes or displace the strict oldest half', () => {
+  const pool=Array.from({length:170},(_,i)=>({id:i+1,igdb_id:i+1}));
+  const evidence=new Map(pool.filter(row=>row.id%3).reverse().map(row=>[row.id,row]));
+  const selected=selectRotationWindow(pool,120,evidence);
+  assert.deepEqual(selected.slice(0,60),pool.slice(0,60));
+  assert.deepEqual(selected.slice(60),pool.slice(60).filter(row=>row.id%3).slice(0,60));
+  assert.equal(new Set(selected).size,120);
+  assert.deepEqual(selectRotationWindow(pool,120,new Map()),pool.slice(0,120));
+  assert.deepEqual(selectRotationWindow(pool.slice(0,3),120,evidence),pool.slice(0,3));
+  assert.throws(()=>selectRotationWindow(pool,125,evidence));
+  assert.deepEqual(selectRotationWindow(pool,3,new Map([[4,{id:7}]])),pool.slice(0,3));
 });

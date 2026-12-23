@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {maintenanceSource, verifyFullWrites, discoveryOutcome, inspectFullSlots} from './catalogue-receipts.mjs';
+import {maintenanceSource, verifyFullWrites, discoveryOutcome, inspectFullSlots, inspectEnrichmentWindow} from './catalogue-receipts.mjs';
 
 test('scheduler source requires a correctly claimed slot for that job',()=>{
   const env={AUTOMATIC_SLOT:'2026-12-22T06:47:00.000Z',CATALOGUE_ROTATION_CLAIMED:'true',
@@ -61,6 +61,18 @@ test('scheduled receipts require full committed evidence and unique slot, digest
   const other={...row,started_at:new Date('2026-12-22T13:50Z'),metadata:{...row.metadata,
     nominal_slot:'2026-12-22T13:47:00.000Z',github_run_id:'456',
     fullReadback:{...row.metadata.fullReadback,digest:'b'.repeat(64)}}};
+  const good = {...row,status:'success'};
+  const partial = {...other,status:'deferred'};
+  assert.deepEqual(inspectEnrichmentWindow([partial,good]),{slots:1,verified:2,rotating:1,invalid:0,deferredSlots:1,deferredWrites:2,errorSlots:0,errorWrites:0});
+  const errored = {...partial,status:'error'};
+  assert.equal(inspectEnrichmentWindow([errored]).errorWrites,2);
+  assert.equal(inspectEnrichmentWindow([errored]).slots,0);
+  assert.equal(inspectEnrichmentWindow([errored,partial]).errorWrites,0);
+  assert.equal(inspectEnrichmentWindow([{...errored,metadata:null}]).invalid,1);
+  assert.equal(inspectEnrichmentWindow([partial]).slots,0);
+  assert.equal(inspectEnrichmentWindow([partial,{...partial,status:'success'}]).invalid,1);
+  assert.equal(inspectEnrichmentWindow([{...partial,rows_updated:3}]).deferredWrites,0);
+  assert.equal(inspectEnrichmentWindow([{...partial,status:'failed'}]).deferredWrites,0);
   assert.deepEqual(inspectFullSlots([row,other]),{slots:2,verified:4,rotating:2,invalid:0});
   for(const change of [{fullOnly:false},{fullReadback:null},{nominal_slot:row.metadata.nominal_slot},
     {github_run_id:'123'},{fullReadback:row.metadata.fullReadback},

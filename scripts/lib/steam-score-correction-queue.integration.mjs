@@ -14,6 +14,9 @@ let operator;
 try {
   await sql.unsafe(`
     CREATE ROLE anon; CREATE ROLE authenticated; CREATE ROLE service_role;
+    CREATE TABLE public.game_sources (game_id uuid,source_name text,source_game_id text);
+    CREATE SCHEMA catalogue_mutation;
+    CREATE TABLE catalogue_mutation.scoped_withdrawal(game_id uuid PRIMARY KEY);
     CREATE TABLE public.games (
       id uuid PRIMARY KEY, slug text, title text, developer text, steam_app_id integer,
       release_date date, release_status text, is_adult boolean, is_provisional boolean, manual_score real,
@@ -37,6 +40,16 @@ try {
   const [{ exposed }] = await sql`SELECT has_schema_privilege('anon','catalogue_score_maintenance','USAGE') AS exposed`;
   assert.equal(exposed, false);
 
+  // Re-enrichment can repair a seeded row while the queue is idle.
+  await sql`UPDATE public.games SET review_count=steam_total_count`;
+  const skipped = await collectSteamScoreCorrections(sql, {
+    hasCapacity:()=>true, prepare:async()=>assert.fail('Already aligned'),
+  });
+  assert.equal(skipped.scanned,0);
+  const [untouched] = await sql`SELECT count(*)::int n FROM catalogue_score_maintenance.queue
+    WHERE status='queued' AND attempts=0 AND lease_id IS NULL`;
+  assert.equal(untouched.n,5);
+  await sql`UPDATE public.games SET review_count=100`;
   const fetched = [];
   const allowed = async ([row]) => {
     fetched.push(row.steam_app_id);
@@ -92,12 +105,13 @@ try {
   await sql`DELETE FROM public.games WHERE id=${canary}::uuid`;
   const withdrawalInstall = process.env.VERDICT_WITHDRAWAL_INSTALL_SQL;
   if (withdrawalInstall) {
+    await sql.unsafe('DROP TABLE catalogue_mutation.scoped_withdrawal; DROP SCHEMA catalogue_mutation').simple();
     const ledger = readFileSync(new URL('../../ops/catalogue/transactions/guarded-source-mutations.sql', import.meta.url), 'utf8');
     await sql.begin(tx => tx.unsafe(ledger.slice(ledger.indexOf('CREATE ROLE'), ledger.indexOf('-- Keep names reserved'))).simple());
     await sql.unsafe(`
       CREATE ROLE catalogue_mutation_worker NOLOGIN;
       CREATE TABLE public.profiles (id uuid PRIMARY KEY, role text);
-      CREATE TABLE public.game_sources (game_id uuid);
+
       CREATE TABLE public.explore_inputs (id uuid);
       CREATE TABLE public.player_snapshots (game_id uuid);
       CREATE TABLE public.mobile_store_listings (game_id uuid);
