@@ -658,7 +658,7 @@ export interface DeveloperHub {
   name: string;
   slug: string;
   gameCount: number;
-  averageScore: number;
+  averageScore: number | null;
   games: GameCardData[];
 }
 

@@ -20,7 +20,7 @@ import { EXPLORE_GENRES, EXPLORE_MAX_PAGE, EXPLORE_PAGE_SIZE, EXPLORE_PAGE_SIZES
 import { Flame, Trophy, Clock, Star, Gamepad2, TrendingUp, LayoutGrid, List } from "lucide-react";
 import Pagination from "@/components/ui/Pagination";
 import { cn } from "@/lib/utils";
-import { formatReleaseTiming } from '@/lib/utils/release-timing';
+import { formatReleaseTiming, resolveReleaseTiming } from '@/lib/utils/release-timing';
 
 const TABS = [
   { id: "best-of-year" as RawgListType, label: "Most Anticipated", icon: Flame, desc: "Upcoming releases and Early Access games awaiting full release." },
@@ -37,10 +37,10 @@ function formatNumber(n: number): string {
   return String(n);
 }
 
-function GameCard({ game, rank, compact, priority = false, showRating = true }: { game: RawgListGameItem; rank?: number; compact: boolean; priority?: boolean; showRating?: boolean }) {
+function GameCard({ game, rank, compact, recent, priority = false, showRating = true }: { recent: boolean; game: RawgListGameItem; rank?: number; compact: boolean; priority?: boolean; showRating?: boolean }) {
   const destination = showRating ? catalogueGameHref(game) : upcomingGameHref(game);
   const timing = (game.releaseTiming ? `${game.earlyAccessLaunch ? 'Early Access starts · ' : game.earlyAccess && game.releaseTiming.precision !== 'tba' ? 'Full release · ' : ''}${formatReleaseTiming(game.releaseTiming)}`
-              : game.tba ? 'TBA' : game.releaseWindow ?? game.released?.slice(0, 4)) || 'TBA';
+              : game.tba ? 'TBA' : game.releaseWindow ?? (recent ? formatReleaseTiming(resolveReleaseTiming(game.released)) : game.released?.slice(0, 4))) || 'TBA';
   const score = game.metricSource === 'catalogue' && game.verdictScore
     ? Math.round(game.verdictScore) : null;
   const useAlternateCover = game.imageKind !== 'cover' && game.landscapeImageKind === 'cover' && Boolean(game.landscapeImage);
@@ -325,6 +325,7 @@ export default function ExplorePage({ initialData, initialKey = '' }: { initialD
               compact={compact}
               rank={activeTab === "all-time" ? game.rank : undefined}
               priority={i === 0}
+              recent={activeTab === 'recent'}
               showRating={activeTab !== 'best-of-year'}
             />
           ))

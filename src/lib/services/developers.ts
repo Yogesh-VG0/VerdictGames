@@ -1,3 +1,4 @@
+import { studioAverage } from '@/lib/utils/display-score';
 import { studioDisplayName } from '@/lib/utils/studio-display.mjs';
 import { cache } from 'react';
 import { unstable_cache } from 'next/cache';
@@ -92,8 +93,8 @@ const cachedDeveloperHub = unstable_cache(async (slug: string, names: string[]):
   const name = slug === valheimDeveloper.legacySlug && games.length === 1 && games[0].id === valheimDeveloper.id
     ? valheimDeveloper.name : studioDisplayName(names[0]);
   return { name, slug, gameCount: games.length,
-    averageScore: Math.round(games.reduce((sum, game) => sum + game.score, 0) / games.length), games };
-}, ['developer-hub-v8'], { revalidate: DEVELOPER_PAGE_REVALIDATE_SECONDS });
+    averageScore: studioAverage(games), games };
+}, ['developer-hub-v9'], { revalidate: DEVELOPER_PAGE_REVALIDATE_SECONDS });
 
 const coalesceDeveloperHub = createRelatedReadCoalescer<DeveloperHub | null>();
 
