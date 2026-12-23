@@ -4,7 +4,7 @@ import {readFileSync} from 'node:fs';
 import {createRequire} from 'node:module';
 import {createHash} from 'node:crypto';
 import {readDiscoveryReadiness} from './vercel-discovery-readiness.mjs';
-import {rehearseDiscovery} from './vercel-discovery-rehearsal.mjs';
+import {rehearseDiscovery,publishOneDiscovery,quarantineDiscovery} from './vercel-discovery-rehearsal.mjs';
 
 const require=createRequire(import.meta.url);
 const fixture=file=>readFileSync(new URL('../../ops/catalogue/publication/'+file,import.meta.url),'utf8').replaceAll('\r\n','\n');
@@ -59,9 +59,10 @@ function client(db) {
     await db.exec('BEGIN '+mode);
     try {
       const result=await callback(query);
-      assert.ok(mode.endsWith('read only'),'rehearsal attempted to commit');
+      assert.ok(mode.endsWith('read only') || query.canCommit,'rehearsal attempted to commit');
+      await db.exec('COMMIT');
       return result;
-    } finally { await db.exec('ROLLBACK'); }
+    } catch(e) { await db.exec('ROLLBACK'); throw e; }
   };
   return query;
 }
@@ -114,6 +115,13 @@ test('disposable PostgreSQL exercises both real operators, RLS, drift rejection 
     [run,{qualified_identity:proof}]);
   const expected=await readDiscoveryReadiness(sql,run);
   sql.batches.length=0;
+  await db.exec(fixture('../../../supabase/migrations/20261215121000_provider_claims.sql'));
+  await assert.rejects(rehearseDiscovery(sql,expected),/Provider claim trigger drift/);
+  assert.equal((await db.query('SELECT count(*)::int AS n FROM catalogue_mutation.discovery_release')).rows[0].n,0);
+  const migrationSql=fixture('../../../supabase/migrations/20261223042500_lock_existing_provider_claims.sql');
+  await db.exec(migrationSql);
+  await assert.rejects(db.exec(migrationSql),/Unexpected provider claim trigger/);
+  sql.batches.length=0;
   const result=await rehearseDiscovery(sql,expected);
   assert.equal(result.rolledBack,true);
   assert.equal(sql.batches.length,3);
@@ -135,10 +143,25 @@ test('disposable PostgreSQL exercises both real operators, RLS, drift rejection 
   assert.equal(sql.batches.length,3);
   await db.exec('DROP POLICY leaked_inputs ON public.explore_inputs');
   sql.batches.length=0;
+  const original=(await db.query("SELECT qual FROM pg_policies WHERE schemaname='public' AND tablename='games' AND policyname='scoped_public_catalogue_read'")).rows[0].qual;
   await db.exec('ALTER POLICY scoped_public_catalogue_read ON public.games USING (true)');
   await assert.rejects(rehearseDiscovery(sql,expected),/visibility mismatch/);
   assert.equal(sql.batches.length,2);
   assert.equal((await db.query('SELECT count(*)::int AS n FROM catalogue_mutation.discovery_release')).rows[0].n,0);
+  await db.exec(`ALTER POLICY scoped_public_catalogue_read ON public.games USING (${original})`);
+  {
+    sql.canCommit=true;
+    const reserve=async()=>true;
+    await assert.rejects(publishOneDiscovery(sql,expected,result,async()=>false),/reservation/);
+    await assert.rejects(publishOneDiscovery(sql,expected,{...result,rolledBack:false},reserve));
+    const saved=await publishOneDiscovery(sql,expected,result,reserve);
+    await assert.rejects(publishOneDiscovery(sql,expected,result,reserve));
+    await assert.rejects(quarantineDiscovery(sql,{...saved,snapshot:'0'.repeat(64)}),/snapshot drift/);
+    assert.equal((await db.query('SELECT count(*)::int n FROM catalogue_mutation.discovery_release WHERE published_at IS NOT NULL')).rows[0].n,1);
+    await quarantineDiscovery(sql,saved);
+    await assert.rejects(quarantineDiscovery(sql,saved),/snapshot drift/);
+    assert.equal((await db.query('SELECT count(*)::int n FROM catalogue_mutation.discovery_release WHERE published_at IS NULL')).rows[0].n,1);
+  }
   await db.exec('GRANT EXECUTE ON FUNCTION catalogue_mutation.accept_discovery_identity(uuid,uuid,text) TO anon');
   await assert.rejects(rehearseDiscovery(sql,expected),/Unqualified discovery operator/);
 });

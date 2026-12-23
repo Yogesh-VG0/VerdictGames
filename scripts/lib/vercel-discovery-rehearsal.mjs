@@ -11,6 +11,8 @@ const operators = {
   materialize_igdb_discovery_identity:body('upgrade-igdb-discovery-materializer.sql','publish'),
   accept_discovery_identity:body('install-discovery-materializer.sql','accept'),
 };
+const claimGuard=readFileSync(new URL('../../supabase/migrations/20261223042500_lock_existing_provider_claims.sql',import.meta.url),'utf8')
+  .replaceAll('\r\n','\n').split('$$')[1];
 const exploreGuard=readFileSync(new URL('../../supabase/migrations/20261116101802_maintain_live_explore_inputs.sql',import.meta.url),'utf8')
   .replaceAll('\r\n','\n').split('$guard$')[1];
 
@@ -48,6 +50,11 @@ async function preflight(tx,expected) {
         AND metadata->'qualified_identity'->>'state'='qualified-private-proposal'
     )
     SELECT id,finished_at,proof,now() AS clock,
+      (SELECT p.prosrc FROM pg_proc p JOIN pg_trigger t ON t.tgfoid=p.oid
+        WHERE p.oid='public.claim_game_provider_ids()'::regprocedure
+        AND t.tgrelid='public.games'::regclass AND t.tgname='claim_game_provider_ids'
+        AND t.tgenabled='O' AND t.tgdeferrable AND t.tginitdeferred
+        AND NOT p.prosecdef AND p.proconfig=ARRAY['search_path=""']) AS claim_guard,
       (SELECT p.prosrc FROM pg_proc p WHERE p.oid='public.explore_source_unrestricted()'::regprocedure
         AND NOT p.prosecdef AND p.provolatile='s' AND p.proconfig=ARRAY['search_path=""']) AS explore_guard,
       ARRAY(SELECT game_id FROM catalogue_mutation.scoped_withdrawal ORDER BY game_id) AS denied,
@@ -77,6 +84,7 @@ async function preflight(tx,expected) {
   const operator=migrationDigest({definition:op.definition,owner:op.rolname,restricted:op.prosecdef,
     settings:op.proconfig,grants:op.grants,operator:op.can_run,api:op.api});
   assert.ok(row,'Missing hosted discovery receipt');
+  assert.ok(row.claim_guard?.replaceAll('\r\n','\n')===claimGuard,'Provider claim trigger drift');
   assert.ok(row.explore_guard?.replaceAll('\r\n','\n')===exploreGuard,'Explore predicate drift');
   const {game,proposalDigest}=verifySteamDiscoveryReceipt(row,+row.clock);
   const actual={run:row.id,id:game.id,slug:game.slug,proposalDigest,operator};
@@ -118,10 +126,30 @@ function checkAccess(results,visible) {
 
 // Exactly three ordered PostgreSQL batches inside SERIALIZABLE. Neither
 // operator is sent until all checks in the previous batch pass.
-// No commit mode. External origin, maintenance and recovery checks remain required.
-export async function rehearseDiscovery(sql, expected) {
+// The rehearsal entry point always rolls back.
+export function rehearseDiscovery(sql, expected) {
+  return executeDiscovery(sql,expected,null);
+}
+
+// Owner connection only. The operator must separately verify origin, idle
+// maintenance, approval and recovery before reserving this one operation.
+export async function publishOneDiscovery(sql,expected,rehearsal,reserve) {
+  const {run,id,slug,proposalDigest,operator}=expected;
+  const generation=hash(JSON.stringify(['vercel-discovery-rehearsal-v1',run,id,slug,proposalDigest,operator]));
+  assert.deepEqual(rehearsal,{run,id,slug,proposalDigest,operator,generation,rolledBack:true,constraintsChecked:true});
+  assert.equal(await reserve({...rehearsal}),true,'Missing single-use reservation');
+  return executeDiscovery(sql,{run,id,slug,proposalDigest,operator},generation);
+}
+
+const fingerprint = `encode(sha256(convert_to(jsonb_build_array(to_jsonb(d),to_jsonb(g),
+  (SELECT jsonb_agg(to_jsonb(s) ORDER BY source_name,source_game_id)
+    FROM public.game_sources s WHERE s.game_id=g.id))::text,'UTF8')),'hex')`;
+
+async function executeDiscovery(sql, expected,approvedGeneration) {
   const {run,id,slug,proposalDigest,operator} = expected;
   const generation=hash(JSON.stringify(['vercel-discovery-rehearsal-v1',run,id,slug,proposalDigest,operator]));
+  const commit=approvedGeneration===generation;
+  let proof;
   const rollback = new Error('Discovery rehearsal complete');
   try {
     await sql.begin('isolation level serializable',async tx=>{
@@ -132,8 +160,9 @@ export async function rehearseDiscovery(sql, expected) {
       const derived=`EXISTS(SELECT FROM public.explore_inputs i JOIN public.games s ON i.id=s.id
         WHERE s.id=${gameId} AND (i.slug,i.title,i.steam_app_id,i.release_date,i.release_status,i.platforms,i.genres,i.tags)
           IS NOT DISTINCT FROM (s.slug,s.title,s.steam_app_id,s.release_date,s.release_status,s.platforms,s.genres,s.tags))`;
-      const [[staged],[saved],...pending]=await tx.unsafe(`
+      const [[staged],,[saved],...pending]=await tx.unsafe(`
         SELECT catalogue_mutation.materialize_igdb_discovery_identity(${args}) AS receipt;
+        SET CONSTRAINTS ALL IMMEDIATE;
         SELECT g.slug,title,rawg_id,igdb_id,steam_app_id,steam_url,release_status,release_date::text,
           developer,publisher,header_image,cover_image,description,genres,tags,platforms,is_free,is_provisional,verdict_label,monetization,
           EXISTS(SELECT FROM catalogue_mutation.slug_owner WHERE game_id=g.id AND slug=g.slug) AS owns_slug,
@@ -150,17 +179,21 @@ export async function rehearseDiscovery(sql, expected) {
       checkAccess(pending,false);
       const [[result],[accepted],...released]=await tx.unsafe(`
         SELECT catalogue_mutation.accept_discovery_identity(${args}) AS accepted;
-        SELECT published_at IS NOT NULL AS published,slug,generation,proposal_digest,
+        SELECT d.published_at IS NOT NULL AS published,d.slug,d.generation,d.proposal_digest,${fingerprint} AS snapshot,
           catalogue_mutation.software_freeze_valid() AS frozen,${derived} AS derived
-          FROM catalogue_mutation.discovery_release WHERE run_id=${runId} AND game_id=${gameId};
+          FROM catalogue_mutation.discovery_release d JOIN public.games g ON g.id=d.game_id WHERE d.run_id=${runId} AND d.game_id=${gameId};
         ${probes}`).simple();
       assert.equal(result.accepted,true);
       assert.ok(accepted?.published && accepted.frozen && accepted.derived && accepted.slug===slug && accepted.generation===generation &&
         accepted.proposal_digest===proposalDigest,'Accepted discovery receipt or guard drift');
       checkAccess(released,true);
-      throw rollback;
+      assert.match(accepted.snapshot,/^[a-f0-9]{64}$/);
+      if(!commit) throw rollback;
+      proof={run,id,slug,proposalDigest,operator,generation,snapshot:accepted.snapshot};
+
     });
-    throw Error('Expected transaction rollback was not observed');
+    assert.ok(commit && proof,'Expected transaction rollback was not observed');
+    return proof;
   } catch(error) {
     if(error!==rollback) throw error;
   }
@@ -170,5 +203,37 @@ export async function rehearseDiscovery(sql, expected) {
     OR EXISTS(SELECT FROM public.game_sources WHERE game_id=${id})
     OR EXISTS(SELECT FROM public.explore_inputs WHERE id=${id}) AS residue`;
   assert.equal(after.residue,false,'Discovery rollback not confirmed');
-  return {run,id,slug,proposalDigest,operator,generation,rolledBack:true};
+  return {run,id,slug,proposalDigest,operator,generation,rolledBack:true,constraintsChecked:true};
+}
+
+// Quarantine only the identical committed postimage. No deletes or changes
+// to ownership, receipts, accounts, mappings or existing withdrawals.
+export async function quarantineDiscovery(sql,proof) {
+  const {id,run,slug,proposalDigest,generation,snapshot}=proof;
+  const gameId=uuid(id);
+  uuid(run);
+  for(const pin of [generation,proposalDigest,snapshot]) assert.match(pin,/^[a-f0-9]{64}$/);
+  await sql.begin('isolation level serializable',async tx=>{
+    const [,,,[guard]]=await tx.unsafe(`
+      SET LOCAL lock_timeout='200ms'; SET LOCAL statement_timeout='1400ms';
+      SET LOCAL transaction_timeout='4500ms';
+      SELECT current_user='postgres' AND session_user='postgres'
+        AND current_setting('session_replication_role')='origin'
+        AND catalogue_mutation.software_freeze_valid()
+        AND pg_try_advisory_xact_lock(1464297291,41603) AS ready,
+        ARRAY(SELECT game_id FROM catalogue_mutation.scoped_withdrawal ORDER BY game_id) AS denied,
+        (SELECT encode(sha256(convert_to('['||string_agg('"'||game_id::text||'"',',' ORDER BY game_id)||']','UTF8')),'hex')
+          FROM catalogue_mutation.scoped_withdrawal) AS exclusions`).simple();
+    assert.ok(guard.ready && guard.exclusions==='3ff64dd26d28c7feaf9fdca238c067f79858da9a2ade44ff323e39e13942b04d');
+    const changed=await tx`UPDATE catalogue_mutation.discovery_release SET published_at=NULL
+      WHERE game_id=${id} AND run_id=${run} AND slug=${slug} AND proposal_digest=${proposalDigest}
+      AND generation=${generation} AND published_at IS NOT NULL
+      AND EXISTS (SELECT FROM catalogue_mutation.discovery_release d JOIN public.games g ON g.id=d.game_id
+        WHERE d.run_id=${run} AND encode(sha256(convert_to(jsonb_build_array(to_jsonb(d),to_jsonb(g),
+          (SELECT jsonb_agg(to_jsonb(s) ORDER BY source_name,source_game_id)
+           FROM public.game_sources s WHERE s.game_id=g.id))::text,'UTF8')),'hex')=${snapshot})
+      RETURNING game_id`;
+    assert.equal(changed.length,1,'Quarantine snapshot drift');
+    checkAccess(await tx.unsafe(accessQueries(gameId,guard.denied)).simple(),false);
+  });
 }
