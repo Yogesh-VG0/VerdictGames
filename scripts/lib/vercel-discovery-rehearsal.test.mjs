@@ -14,17 +14,26 @@ const withdrawn=Array.from({length:7},(_,i)=>'00000000-0000-4000-8000-0000000000
 
 test('a busy session rejects before either operator and never commits',async()=>{
   let rolledBack=false;
-  const tx=async parts=>{
-    assert.match(parts.join(''),/pg_try_advisory_xact_lock/);
-    return [{ready:false}];
-  };
-  tx.unsafe=()=>({simple:async()=>{}});
+  const tx={unsafe:text=>({simple:async()=>{
+    assert.match(text,/pg_try_advisory_xact_lock/);
+    assert.match(text,/transaction_timeout='4500ms'/);
+    assert.doesNotMatch(text,/SELECT catalogue_mutation\.(materialize|accept)/);
+    return [[],[],[],[],[{ready:false}],[],[]];
+  }})};
   await assert.rejects(rehearseDiscovery({begin:async(mode,callback)=>{
     assert.equal(mode,'isolation level serializable');
     try { await callback(tx); } catch(e) { rolledBack=true; throw e; }
     assert.fail('commit');
-  }},{run}),/lock or session unavailable/);
+  }},{run,id:run}),/lock or session unavailable/);
   assert.equal(rolledBack,true);
+});
+
+test('simple batches reject SQL fragments before sending any statements',async()=>{
+  const sql={begin:(_,callback)=>callback({unsafe:()=>assert.fail('unexpected query')})};
+  for(const value of ["';SELECT 1;--",run+'\n',run.slice(0,35)+"'",[run]]) {
+    await assert.rejects(rehearseDiscovery(sql,{run,id:value}),/Invalid discovery UUID/);
+    await assert.rejects(rehearseDiscovery(sql,{run:value,id:run}),/Invalid discovery UUID/);
+  }
 });
 
 // Optional offline integration with @electric-sql/pglite 0.3.14 on NODE_PATH.
@@ -37,7 +46,15 @@ function client(db) {
       rows[0].exclusions='3ff64dd26d28c7feaf9fdca238c067f79858da9a2ade44ff323e39e13942b04d';
     return rows;
   };
-  query.unsafe=text=>({simple:()=>db.exec(text)});
+  query.batches=[];
+  query.unsafe=text=>({simple:async()=>{
+    query.batches.push(text);
+    return (await db.exec(text)).map(({rows})=>{
+      if(rows[0]?.exclusions===digest(withdrawn))
+        rows[0].exclusions='3ff64dd26d28c7feaf9fdca238c067f79858da9a2ade44ff323e39e13942b04d';
+      return rows;
+    });
+  }});
   query.begin=async(mode,callback)=>{
     await db.exec('BEGIN '+mode);
     try {
@@ -81,11 +98,20 @@ test('disposable PostgreSQL exercises both real operators, RLS, drift rejection 
   await db.query("INSERT INTO public.scheduler_runs VALUES ($1,'refresh-upcoming-snapshot','success',now(),$2)",
     [run,{qualified_identity:proof}]);
   const expected=await readDiscoveryReadiness(sql,run);
+  sql.batches.length=0;
   const result=await rehearseDiscovery(sql,expected);
   assert.equal(result.rolledBack,true);
+  assert.equal(sql.batches.length,3);
+  assert.match(sql.batches[0],/pg_try_advisory_xact_lock/);
+  assert.match(sql.batches[1],/SELECT catalogue_mutation.materialize_igdb_discovery_identity/);
+  assert.match(sql.batches[2],/SELECT catalogue_mutation.accept_discovery_identity/);
+  sql.batches.length=0;
   await assert.rejects(rehearseDiscovery(sql,{...expected,operator:'a'.repeat(64)}),/pin drift/);
+  assert.equal(sql.batches.length,1);
+  sql.batches.length=0;
   await db.exec('ALTER POLICY scoped_public_catalogue_read ON public.games USING (true)');
   await assert.rejects(rehearseDiscovery(sql,expected),/visibility mismatch/);
+  assert.equal(sql.batches.length,2);
   assert.equal((await db.query('SELECT count(*)::int AS n FROM catalogue_mutation.discovery_release')).rows[0].n,0);
   await db.exec('GRANT EXECUTE ON FUNCTION catalogue_mutation.accept_discovery_identity(uuid,uuid,text) TO anon');
   await assert.rejects(rehearseDiscovery(sql,expected),/Unqualified discovery operator/);
