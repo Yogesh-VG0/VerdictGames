@@ -11,6 +11,7 @@ import DiscoverySidebar from "@/components/DiscoverySidebar";
 import SortDropdown from '@/components/ui/SortDropdown';
 import { calendarDestination } from "@/lib/utils/calendar-filters";
 import { PLATFORM_FILTER_OPTIONS, PlatformMarks } from "@/components/ui/PlatformIcon";
+import UpcomingPreview from "@/components/UpcomingPreview";
 import RawgInterest from "@/components/RawgInterest";
 import CatalogueCardArtwork, { CatalogueCardSkeleton } from "@/components/CatalogueCardArtwork";
 import { catalogueGameHref, upcomingGameHref } from "@/lib/utils/artwork";
@@ -37,6 +38,9 @@ function formatNumber(n: number): string {
 }
 
 function GameCard({ game, rank, compact, priority = false, showRating = true }: { game: RawgListGameItem; rank?: number; compact: boolean; priority?: boolean; showRating?: boolean }) {
+  const destination = showRating ? catalogueGameHref(game) : upcomingGameHref(game);
+  const timing = (game.releaseTiming ? `${game.earlyAccessLaunch ? 'Early Access starts · ' : game.earlyAccess && game.releaseTiming.precision !== 'tba' ? 'Full release · ' : ''}${formatReleaseTiming(game.releaseTiming)}`
+              : game.tba ? 'TBA' : game.releaseWindow ?? game.released?.slice(0, 4)) || 'TBA';
   const score = game.metricSource === 'catalogue' && game.verdictScore
     ? Math.round(game.verdictScore) : null;
   const useAlternateCover = game.imageKind !== 'cover' && game.landscapeImageKind === 'cover' && Boolean(game.landscapeImage);
@@ -46,9 +50,9 @@ function GameCard({ game, rank, compact, priority = false, showRating = true }: 
   return (
     <article className="signal-card relative flex flex-col overflow-hidden rounded-2xl border border-border bg-surface hover:border-border-hover">
     <CatalogueCardDestination
-      href={showRating ? catalogueGameHref(game) : upcomingGameHref(game)}
+      href={destination}
       prefetch={false}
-      className={cn("group flex flex-1 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent", compact ? "items-center" : "flex-col")}
+      className={cn("group relative flex flex-1 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent", compact ? "items-center" : "flex-col")}
     >
       <div className={cn("relative", compact && "w-24 shrink-0 sm:w-20")}>
         <CatalogueCardArtwork image={image ?? fallback ?? null} imageKind={imageKind}
@@ -65,8 +69,7 @@ function GameCard({ game, rank, compact, priority = false, showRating = true }: 
         <h3 className={cn("line-clamp-2 break-words text-sm font-semibold leading-5 text-foreground sm:text-base", !compact && "discovery-title")} title={game.name}>{game.name}</h3>
         <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs leading-4">
           <p className="font-medium tabular-nums text-secondary">
-            {game.releaseTiming ? `${game.earlyAccessLaunch ? 'Early Access starts · ' : game.earlyAccess && game.releaseTiming.precision !== 'tba' ? 'Full release · ' : ''}${formatReleaseTiming(game.releaseTiming)}`
-              : game.tba ? 'TBA' : game.releaseWindow ?? game.released?.slice(0, 4)}
+            {timing}
           </p>
           {game.earlyAccess && <span className="rounded-md bg-accent/10 px-1.5 py-0.5 font-medium text-accent">Early Access</span>}
         </div>
@@ -79,6 +82,7 @@ function GameCard({ game, rank, compact, priority = false, showRating = true }: 
         </div>
         <PlatformMarks platforms={game.platforms} limit={4} className={cn("text-secondary", compact ? "sm:col-start-2 sm:row-start-1 sm:row-span-3" : "mt-auto")} />
       </div>
+      {!destination && <UpcomingPreview game={game} timing={timing} />}
     </CatalogueCardDestination>
     {!showRating && <RawgInterest added={game.added} toplay={game.toplay} className="border-t border-border px-2.5" />}
     </article>
