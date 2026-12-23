@@ -162,3 +162,23 @@ test('owned deep rotation keeps exact oldest-due order without ranking windows o
   assert.deepEqual((await pg.query(scoped.text,scoped.values)).rows.map(r=>r.title),['14','10','12']);
   assert.deepEqual((await pg.query(legacy.text,legacy.values)).rows.map(r=>r.title),['14','1','6']);
 });
+
+test('mapped observation writer budgets both RAWG endpoints including retries', () => {
+  const request = { compact:false, observationsOnly:true, igdbId:31,
+    rotationEvidence:new Map([[31,{id:31}]]), attempts:3 };
+  const rawg = left => (host,n) => !host.includes('rawg') || n<=left;
+  assert.equal(refreshAdmission(request,rawg(6)),'run');
+  assert.equal(refreshAdmission(request,rawg(5)),'deferFull');
+  assert.equal(refreshAdmission({...request,observationsOnly:false},rawg(6)),'deferFull');
+  assert.equal(refreshAdmission({...request,igdbId:null},rawg(6)),'deferFull');
+  assert.equal(refreshAdmission({...request,expired:true},rawg(250)),'stop');
+  assert.equal(refreshAdmission(request,host=>!host.includes('steam')),'stop');
+  // Replay the morning slot's ten absent IGDB records. Keep all 124
+  // positions, without counting rejected identities or assuming success.
+  let left=250;
+  for (let i=0; i<124; i++) {
+    assert.equal(refreshAdmission(request,rawg(left)),'run');
+    if (i>=10) left-=2;
+  }
+  assert.equal(left,22);
+});

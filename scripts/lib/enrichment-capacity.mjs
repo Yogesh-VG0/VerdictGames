@@ -168,14 +168,19 @@ export function admitsFullRefresh(attempts, capacity=hasOptionalMaintenanceFetch
 
 // A full lookup may no longer fit while later exact-ID compact reads still do.
 // Never skip a provider guard unless this game already has its exact batch result.
-export function refreshAdmission({compact, rotationEvidence, igdbId, attempts, expired},
+export function refreshAdmission({compact, observationsOnly=false, rotationEvidence, igdbId, attempts, expired},
   capacity=hasOptionalMaintenanceFetchCapacity) {
   const rotating=rotationEvidence instanceof Map;
   if (!rotating) return admitsFullRefresh(attempts,capacity) ? 'run' : 'stop';
   if (expired || !Number.isSafeInteger(attempts) || attempts<1 ||
       !capacity('https://store.steampowered.com',4) ||
       !capacity('https://api.rawg.io',attempts)) return 'stop';
-  if (!compact && !admitsFullRefresh(attempts,capacity)) return 'deferFull';
+  // Mapped observation-only runs require RAWG detail and store links.
+  // Reserve all retries for both. Legacy paths still need four endpoints.
+  const mapped = Number.isSafeInteger(Number(igdbId)) && Number(igdbId)>0;
+  if (!compact && !(observationsOnly && mapped
+    ? capacity('https://api.rawg.io',2*attempts)
+    : admitsFullRefresh(attempts,capacity))) return 'deferFull';
   const id=Number(igdbId);
   if (!(Number.isSafeInteger(id) && id>0 && rotationEvidence.get(id)?.id===id) &&
       !capacity('https://api.igdb.com',30)) return 'deferIgdb';
