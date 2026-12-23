@@ -51,8 +51,11 @@ export async function loadCommunitySitemap() {
   return { listPages, profilePages };
 }
 
-const getCachedDynamicSitemapPages = unstable_cache(
-  coalesceCatalogueRead(async (): Promise<MetadataRoute.Sitemap> => {
+// Share a complete catalogue across edge locations. A new UTC window must
+// fetch fresh rows instead of letting a stale value populate another CDN window.
+const getCachedDynamicSitemapPages = coalesceCatalogueRead(() => {
+  const windowId = Math.floor(Date.now() / (1000 * SITEMAP_REVALIDATE_SECONDS));
+  return unstable_cache(async (): Promise<MetadataRoute.Sitemap> => {
     const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
     const key = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
     if (!url || !key) throw new Error('Sitemap database configuration is missing');
@@ -84,10 +87,8 @@ const getCachedDynamicSitemapPages = unstable_cache(
       url: `${SITE_URL}/developers/${slug}`, changeFrequency: 'weekly', priority: 0.6,
     }));
     return [...gamePages, ...developerPages];
-  }),
-  ["sitemap-catalogue-v9"],
-  { revalidate: SITEMAP_REVALIDATE_SECONDS }
-);
+  }, ["sitemap-catalogue-v10", String(windowId)], { revalidate: SITEMAP_REVALIDATE_SECONDS })();
+});
 
 export async function loadSitemap(): Promise<MetadataRoute.Sitemap> {
   // Static pages
