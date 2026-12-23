@@ -400,7 +400,7 @@ export default function CalendarClientPage({ initialMonth, initialMonthData, tod
           {([undefined, 'week', 'last30'] as const).map((period,i)=>(
             <Link prefetch={false} key={i} aria-current={range===period?'page':undefined}
               href={calendarDestination(currentMonth,selectedPlatform,period==='last30'?false:future,period)}
-              className={`inline-flex min-h-10 items-center rounded-xl px-3 font-medium ${range===period?'bg-accent/10 text-accent':'text-secondary hover:bg-surface hover:text-foreground'}`}>
+              className={`inline-flex min-h-10 items-center rounded-xl px-2 sm:px-3 font-medium ${range===period?'bg-accent/10 text-accent':'text-secondary hover:bg-surface hover:text-foreground'}`}>
               {['Monthly','This week','Last 30 days'][i]}
             </Link>
           ))}
@@ -410,7 +410,8 @@ export default function CalendarClientPage({ initialMonth, initialMonthData, tod
             onClick={()=>handleMonthChange(monthOptions[monthIndex-1].key)}
             className="size-11 shrink-0 rounded-xl border border-border text-xl disabled:opacity-30"><ChevronLeft aria-hidden="true" className="mx-auto size-5" /></button>
           <div ref={monthNavRef}
-          className="flex min-w-0 flex-1 gap-1.5 overflow-x-auto py-1.5 scrollbar-hide cursor-grab"
+          role="group" aria-label="Choose release month"
+          className="flex min-w-0 flex-1 snap-x snap-mandatory gap-1.5 overflow-x-auto py-1.5 scrollbar-hide cursor-grab"
           onPointerDown={handlePointerDown}
           onPointerMove={handlePointerMove}
           onPointerUp={handlePointerUp}
@@ -422,6 +423,8 @@ export default function CalendarClientPage({ initialMonth, initialMonthData, tod
             return (
               <button
                 key={monthOption.key}
+                type="button"
+                aria-label={monthOption.label}
                 data-active={monthOption.key === selectedMonth}
                 aria-pressed={monthOption.key === selectedMonth}
                 onFocus={event => event.currentTarget.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'instant' })}
@@ -435,7 +438,7 @@ export default function CalendarClientPage({ initialMonth, initialMonthData, tod
                   }
                   handleMonthChange(monthOption.key);
                 }}
-                className={`shrink-0 px-3 py-2 rounded-xl text-xs sm:text-sm font-medium transition-all relative ${
+                className={`shrink-0 snap-center basis-[calc((100%-0.75rem)/3)] min-[480px]:basis-[calc((100%-1.5rem)/5)] lg:basis-[calc((100%-2.25rem)/7)] min-h-10 px-0.5 py-2 rounded-xl text-xs md:text-sm font-medium transition-colors relative focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent ${
                   monthOption.key === selectedMonth
                     ? "bg-accent text-accent-foreground shadow-lg shadow-accent/20"
                     : isCurrent
@@ -443,8 +446,8 @@ export default function CalendarClientPage({ initialMonth, initialMonthData, tod
                       : "bg-surface border border-border text-secondary hover:text-foreground hover:border-border-hover"
                 }`}
               >
-                <span className="hidden sm:inline">{monthOption.label}</span>
-                <span className="sm:hidden">{monthOption.shortLabel}</span>
+                <span className="hidden md:inline">{monthOption.label}</span>
+                <span className="md:hidden">{monthOption.shortLabel}</span>
                 {isCurrent && monthOption.key !== selectedMonth && (
                   <span className="absolute top-0.5 right-0.5 w-1.5 h-1.5 rounded-full bg-accent ring-2 ring-background" />
                 )}
@@ -457,26 +460,21 @@ export default function CalendarClientPage({ initialMonth, initialMonthData, tod
             className="size-11 shrink-0 rounded-xl border border-border text-xl disabled:opacity-30"><ChevronRight aria-hidden="true" className="mx-auto size-5" /></button>
         </div>}
 
-        <div role="group" aria-label="Filter calendar by platform" className="flex gap-1.5 mt-3 overflow-x-auto scrollbar-hide">
+        <div role="group" aria-label="Filter calendar by platform" className="mt-1 flex flex-wrap gap-1 sm:gap-1.5">
           {PLATFORM_FILTER_OPTIONS.map((platformOption) => (
             <button
               key={platformOption.value}
               type="button"
               aria-pressed={platformOption.value === selectedPlatform}
-              onFocus={event => {
-                if (event.currentTarget.matches(':focus-visible')) {
-                  event.currentTarget.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'instant' });
-                }
-              }}
               onClick={() => changeFilters(platformOption.value, future)}
-              className={`shrink-0 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium transition-all ${
+              className={`inline-flex min-h-9 flex-auto items-center justify-center gap-1 rounded-lg px-2 py-1.5 text-xs font-medium transition-colors focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-accent ${
                 platformOption.value === selectedPlatform
                   ? "bg-accent/15 text-accent border border-accent/30"
                   : "bg-surface-2 text-tertiary border border-transparent hover:text-secondary hover:border-border"
               }`}
             >
               {platformOption.value !== "All" && (
-                <span aria-hidden="true" className="shrink-0 w-3.5 h-3.5 flex items-center justify-center">
+                <span aria-hidden="true" className="hidden size-3.5 shrink-0 items-center justify-center min-[360px]:flex">
                   <PlatformIcon platform={platformOption.value} size={14} />
                 </span>
               )}
