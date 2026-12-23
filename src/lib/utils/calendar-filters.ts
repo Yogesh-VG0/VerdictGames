@@ -9,7 +9,7 @@ const keys = {
 export function calendarFilters(params: URLSearchParams) {
   const value = params.get('platform') ?? '';
   const platform = Object.hasOwn(keys, value) ? keys[value as keyof typeof keys] : 'All';
-  return { month: parseCalendarPageState(params).month, platform, future: params.get('from') === 'today' } as const;
+  return { month: parseCalendarPageState(params).month, platform, future: params.get('range') !== 'last30' && params.get('from') === 'today' } as const;
 }
 
 export function calendarDestination(month: string, platform: Platform | 'All', future: boolean, range?: 'week' | 'last30') {
@@ -21,7 +21,7 @@ export function calendarDestination(month: string, platform: Platform | 'All', f
     params.set('range',range);
   }
   if (key) params.set('platform', key);
-  if (future) params.set('from', 'today');
+  if (future && range !== 'last30') params.set('from', 'today');
   return params.size ? '/calendar?' + params : '/calendar';
 }
 

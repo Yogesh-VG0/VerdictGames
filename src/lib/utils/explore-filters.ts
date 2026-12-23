@@ -66,3 +66,13 @@ export function parseExploreFilters(get: (key: string) => string | null, current
 export function exploreFilterKey({ type, page, pageSize, year, genre, sort, platform }: ReturnType<typeof parseExploreFilters>) {
   return [type, page, pageSize, type === 'popular-in-year' ? year : '', type === 'genre' ? genre : '', sort, platform].join('|');
 }
+
+// Only carry platform state to Browse destinations that support it.
+export function discoveryLink(href: string, platform: string) {
+  if (!href.startsWith('/search?') || !EXPLORE_PLATFORMS.has(platform)) return href;
+  const [path, hash] = href.split('#');
+  const query = new URLSearchParams(path.slice('/search?'.length));
+  if (query.get('sort') === 'most-reviewed' && ['iOS', 'Android'].includes(platform)) return href;
+  query.set('platform',platform);
+  return '/search?' + query.toString() + (hash ? '#' + hash : '');
+}

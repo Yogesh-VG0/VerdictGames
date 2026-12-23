@@ -10,13 +10,13 @@ import { getRawgList, type RawgListGameItem, type RawgListType, type RawgListRes
 import DiscoverySidebar from "@/components/DiscoverySidebar";
 import SortDropdown from '@/components/ui/SortDropdown';
 import { calendarDestination } from "@/lib/utils/calendar-filters";
-import { PLATFORM_FILTER_OPTIONS, PlatformMarks } from "@/components/ui/PlatformIcon";
+import { calendarPlatformOption, PlatformMarks } from "@/components/ui/PlatformIcon";
 import UpcomingPreview from "@/components/UpcomingPreview";
 import RawgInterest from "@/components/RawgInterest";
 import CatalogueCardArtwork, { CatalogueCardSkeleton } from "@/components/CatalogueCardArtwork";
 import { catalogueGameHref, upcomingGameHref } from "@/lib/utils/artwork";
 import CatalogueCardDestination from "@/components/CatalogueCardDestination";
-import { EXPLORE_GENRES, EXPLORE_MAX_PAGE, EXPLORE_PAGE_SIZE, EXPLORE_PAGE_SIZES, EXPLORE_PLATFORMS, exploreFilterKey, exploreSortOptions, parseExploreFilters } from "@/lib/utils/explore-filters";
+import { EXPLORE_GENRES, EXPLORE_MAX_PAGE, EXPLORE_PAGE_SIZE, EXPLORE_PAGE_SIZES, EXPLORE_PLATFORMS, discoveryLink, exploreFilterKey, exploreSortOptions, parseExploreFilters } from "@/lib/utils/explore-filters";
 import { Flame, Trophy, Clock, Star, Gamepad2, TrendingUp, LayoutGrid, List } from "lucide-react";
 import Pagination from "@/components/ui/Pagination";
 import { cn } from "@/lib/utils";
@@ -146,8 +146,7 @@ export default function ExplorePage({ initialData, initialKey = '' }: { initialD
 
   const yearContext = year === currentYear ? 'Year in progress'
     : year === currentYear - 1 ? 'Last completed year' : 'Completed year';
-  const calendarPlatform = PLATFORM_FILTER_OPTIONS.find(option =>
-    option.value === platform || option.family?.some(value => value === platform));
+  const calendarPlatform = calendarPlatformOption(platform);
   const activeTabInfo = TABS.find((t) => t.id === activeTab);
 
   return (
@@ -252,7 +251,7 @@ export default function ExplorePage({ initialData, initialKey = '' }: { initialD
           ...(process.env.NEXT_PUBLIC_VERDICT_CHARTS === '1'
             ? [['Game developers', '/developers'], ['Chart credits', '/search?sort=most-reviewed#studios']] : []),
         ].map(([label, href]) => (
-          <Link key={href} href={href} prefetch={false}
+          <Link key={href} href={discoveryLink(href,platform)} prefetch={false}
             className="inline-flex min-h-11 items-center rounded-lg px-2 text-secondary hover:bg-surface-2 hover:text-accent motion-safe:transition-colors">
             {label}
           </Link>

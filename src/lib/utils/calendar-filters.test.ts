@@ -36,3 +36,11 @@ it('keeps unmatched provider dates unconfirmed after midnight', () => {
   expect(getCalendarStatus({releaseDate:'2026-12-02', calendarHasDetailPage:false, score:0}, '2026-12-22').label).toBe('Unconfirmed');
   expect(getCalendarStatus({releaseDate:'2026-12-02', calendarHasDetailPage:true, releaseStatus:'released', score:0}, '2026-12-22').label).toBe('Released');
 });
+
+it('does not restore a hidden future-only filter when navigating back to the last 30 days', () => {
+  const params = new URLSearchParams('range=last30&from=today&platform=switch-2');
+  expect(calendarFilters(params)).toMatchObject({future:false, platform:'Nintendo Switch 2'});
+  expect(calendarDestination('', 'Nintendo Switch 2', true, 'last30')).toBe('/calendar?range=last30&platform=switch-2');
+  params.set('range', 'week');
+  expect(calendarFilters(params).future).toBe(true);
+});
