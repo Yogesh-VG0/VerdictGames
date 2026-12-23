@@ -86,3 +86,11 @@ test('Steam receipts distinguish idle, stalled, duplicated and prepared evidence
   row.metadata.nominal_slot='2026-12-22T20:13:00.000Z';
   assert.equal(inspect([row]).invalid,true);
 });
+
+test('provider proof requires committed Steam owner, positive count and both denominators',async()=>{
+  const inputs=rows.map(r=>r.id==='a'?{...r,steam:{app:12,positive:4,total:7}}:r);
+  const values=patch=>saved.map(r=>r.id==='a'?{...r,steam_app_id:12,steam_positive_count:4,steam_total_count:7,review_count:7,...patch}:r);
+  assert.equal((await verifyFullWrites(db(values({})),inputs,coverage)).steamVerified,1);
+  for(const key of ['steam_app_id','steam_positive_count','steam_total_count','review_count'])
+    await assert.rejects(verifyFullWrites(db(values({[key]:3})),inputs,coverage),/Steam counts/);
+});

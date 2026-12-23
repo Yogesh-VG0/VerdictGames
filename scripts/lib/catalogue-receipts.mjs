@@ -23,13 +23,23 @@ export async function verifyFullWrites(sql, rows, coverage) {
   const saved=rows.length ? await sql.begin('read only',async tx=>{
     await tx`SET LOCAL lock_timeout='250ms'`;
     await tx`SET LOCAL statement_timeout='1200ms'`;
-    return tx`SELECT id, last_enriched_at FROM public.games WHERE id=ANY(${[...ids]}::uuid[]) AND last_enriched_at<=now() LIMIT 125`;
+    return tx`SELECT id, last_enriched_at, steam_app_id, steam_positive_count, steam_total_count, review_count FROM public.games WHERE id=ANY(${[...ids]}::uuid[]) AND last_enriched_at<=now() LIMIT 125`;
   }) : [];
   const byId=new Map(saved.map(r=>[r.id,r.last_enriched_at]));
   if (saved.length!==rows.length || rows.some(r=>!byId.get(r.id) || new Date(byId.get(r.id)).getTime()!==Date.parse(r.at)))
     throw Error('Full enrichment readback did not match committed games');
-  const proof=rows.map(r=>[r.id,r.at,r.rotation]).sort(([a],[b])=>a.localeCompare(b));
-  return {verified:rows.length,rotating:coverage.fullRotationSuccess,
+  const stored=new Map(saved.map(r=>[r.id,r]));
+  const observed=rows.filter(r=>r.steam);
+  for(const {id,steam} of observed) {
+    const row=stored.get(id);
+    if(![steam.app,steam.positive,steam.total].every(Number.isSafeInteger) ||
+       steam.app<=0 || steam.positive<0 || steam.total<=0 || steam.positive>steam.total ||
+       row.steam_app_id!==steam.app || row.steam_positive_count!==steam.positive ||
+       row.steam_total_count!==steam.total || row.review_count!==steam.total)
+      throw Error('Stored Steam counts did not match the provider observation');
+  }
+  const proof=rows.map(r=>[r.id,r.at,r.rotation,...(r.steam?[r.steam.app,r.steam.positive,r.steam.total]:[])]).sort(([a],[b])=>a.localeCompare(b));
+  return {verified:rows.length,steamVerified:observed.length,rotating:coverage.fullRotationSuccess,
     digest:createHash('sha256').update(JSON.stringify(proof)).digest('hex')};
 }
 
