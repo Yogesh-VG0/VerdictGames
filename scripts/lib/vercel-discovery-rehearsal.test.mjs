@@ -79,6 +79,21 @@ test('disposable PostgreSQL exercises both real operators, RLS, drift rejection 
   const sql=client(db);
   const base=fixture('check-discovery-materializer.sql').split('\\ir install-discovery-materializer.sql')[0];
   await db.exec(base.slice(base.indexOf('CREATE ROLE')));
+  // Replace the ID-only fixture table with the actual source predicate,
+  // role grants, compact projection and synchronization trigger.
+  const migration=fixture('../../../supabase/migrations/20261116101802_maintain_live_explore_inputs.sql');
+  await db.exec(`DROP TRIGGER explore_fixture ON public.games;
+    DROP TABLE public.explore_inputs;
+    ALTER TABLE public.games ADD COLUMN review_count integer, ADD COLUMN current_players integer,
+      ADD COLUMN verdict_score integer, ADD COLUMN score integer, ADD COLUMN confidence numeric,
+      ADD COLUMN explore_title_key text, ADD COLUMN explore_year_suffix text,
+      ADD COLUMN explore_franchise_key text, ADD COLUMN explore_developer_key text,
+      ADD COLUMN explore_publisher_key text, ADD COLUMN explore_primary_safe boolean,
+      ADD COLUMN explore_early_access boolean;
+    ${migration.slice(migration.indexOf('CREATE FUNCTION public.explore_source_unrestricted'),
+      migration.indexOf('CREATE INDEX games_explore_unclassified_idx'))}
+    CREATE POLICY scoped_public_catalogue_read ON public.explore_inputs AS RESTRICTIVE FOR SELECT
+      TO anon,authenticated USING (id <> '00000000-0000-4000-8000-000000000050'::uuid);`);
   await db.exec(fixture('install-discovery-materializer.sql'));
   await db.exec(fixture('upgrade-igdb-discovery-materializer.sql'));
   await db.exec(`CREATE TABLE catalogue_mutation.scoped_withdrawal(game_id uuid PRIMARY KEY);
@@ -108,6 +123,17 @@ test('disposable PostgreSQL exercises both real operators, RLS, drift rejection 
   sql.batches.length=0;
   await assert.rejects(rehearseDiscovery(sql,{...expected,operator:'a'.repeat(64)}),/pin drift/);
   assert.equal(sql.batches.length,1);
+  await db.exec('ALTER FUNCTION public.explore_source_unrestricted() SECURITY DEFINER');
+  await assert.rejects(rehearseDiscovery(sql,expected),/Explore predicate drift/);
+  await db.exec('ALTER FUNCTION public.explore_source_unrestricted() SECURITY INVOKER');
+  await db.exec('ALTER TABLE public.games DISABLE TRIGGER refresh_explore_inputs');
+  await assert.rejects(rehearseDiscovery(sql,expected),/derived Explore row/);
+  await db.exec('ALTER TABLE public.games ENABLE TRIGGER refresh_explore_inputs');
+  sql.batches.length=0;
+  await db.exec('CREATE POLICY leaked_inputs ON public.explore_inputs FOR SELECT TO authenticated USING (true)');
+  await assert.rejects(rehearseDiscovery(sql,expected),/visibility mismatch for authenticated/);
+  assert.equal(sql.batches.length,3);
+  await db.exec('DROP POLICY leaked_inputs ON public.explore_inputs');
   sql.batches.length=0;
   await db.exec('ALTER POLICY scoped_public_catalogue_read ON public.games USING (true)');
   await assert.rejects(rehearseDiscovery(sql,expected),/visibility mismatch/);

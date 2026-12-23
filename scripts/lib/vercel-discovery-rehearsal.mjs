@@ -11,6 +11,8 @@ const operators = {
   materialize_igdb_discovery_identity:body('upgrade-igdb-discovery-materializer.sql','publish'),
   accept_discovery_identity:body('install-discovery-materializer.sql','accept'),
 };
+const exploreGuard=readFileSync(new URL('../../supabase/migrations/20261116101802_maintain_live_explore_inputs.sql',import.meta.url),'utf8')
+  .replaceAll('\r\n','\n').split('$guard$')[1];
 
 // The simple protocol takes no bind parameters. The only external SQL
 // literals are canonical UUIDs. All other strings stay inside PostgreSQL.
@@ -46,6 +48,8 @@ async function preflight(tx,expected) {
         AND metadata->'qualified_identity'->>'state'='qualified-private-proposal'
     )
     SELECT id,finished_at,proof,now() AS clock,
+      (SELECT p.prosrc FROM pg_proc p WHERE p.oid='public.explore_source_unrestricted()'::regprocedure
+        AND NOT p.prosecdef AND p.provolatile='s' AND p.proconfig=ARRAY['search_path=""']) AS explore_guard,
       ARRAY(SELECT game_id FROM catalogue_mutation.scoped_withdrawal ORDER BY game_id) AS denied,
       catalogue_mutation.software_freeze_valid() AS frozen,
       public.explore_public_content_allowed(
@@ -73,6 +77,7 @@ async function preflight(tx,expected) {
   const operator=migrationDigest({definition:op.definition,owner:op.rolname,restricted:op.prosecdef,
     settings:op.proconfig,grants:op.grants,operator:op.can_run,api:op.api});
   assert.ok(row,'Missing hosted discovery receipt');
+  assert.ok(row.explore_guard?.replaceAll('\r\n','\n')===exploreGuard,'Explore predicate drift');
   const {game,proposalDigest}=verifySteamDiscoveryReceipt(row,+row.clock);
   const actual={run:row.id,id:game.id,slug:game.slug,proposalDigest,operator};
   for(const key of Object.keys(actual)) assert.equal(actual[key],expected[key],'Discovery pin drift: '+key);
@@ -90,6 +95,7 @@ function accessQueries(id,denied) {
         'public.mobile_store_listings'::regclass]) AS relation) AS enforced,
       (SELECT count(*)::int FROM public.games WHERE id=${id}) AS games,
       (SELECT count(*)::int FROM public.game_sources WHERE game_id=${id}) AS sources,
+      public.explore_source_unrestricted() AS unrestricted,
       (SELECT count(*)::int FROM public.explore_inputs WHERE id=${id}) AS explore,
       EXISTS(SELECT FROM public.games WHERE id=ANY(${ids}))
       OR EXISTS(SELECT FROM public.game_sources WHERE game_id=ANY(${ids}))
@@ -103,7 +109,9 @@ function accessQueries(id,denied) {
 function checkAccess(results,visible) {
   const [,[anon],,,[authenticated]]=results;
   for(const [actor,read] of Object.entries({anon,authenticated})) {
-    assert.deepEqual({...read},{actor,enforced:true,games:+visible,sources:visible?2:0,explore:+visible,leaked:false},
+    // The compact table requires an unrestricted source. With RLS active
+    // and SERIALIZABLE isolation both public roles must use the source path.
+    assert.deepEqual({...read},{actor,enforced:true,games:+visible,sources:visible?2:0,unrestricted:false,explore:0,leaked:false},
       'Discovery visibility mismatch for '+actor);
   }
 }
@@ -121,6 +129,9 @@ export async function rehearseDiscovery(sql, expected) {
       const gameId=uuid(id), runId=uuid(run);
       const args=`${runId},${gameId},'${generation}'`;
       const probes=accessQueries(gameId,row.denied);
+      const derived=`EXISTS(SELECT FROM public.explore_inputs i JOIN public.games s ON i.id=s.id
+        WHERE s.id=${gameId} AND (i.slug,i.title,i.steam_app_id,i.release_date,i.release_status,i.platforms,i.genres,i.tags)
+          IS NOT DISTINCT FROM (s.slug,s.title,s.steam_app_id,s.release_date,s.release_status,s.platforms,s.genres,s.tags))`;
       const [[staged],[saved],...pending]=await tx.unsafe(`
         SELECT catalogue_mutation.materialize_igdb_discovery_identity(${args}) AS receipt;
         SELECT g.slug,title,rawg_id,igdb_id,steam_app_id,steam_url,release_status,release_date::text,
@@ -128,23 +139,23 @@ export async function rehearseDiscovery(sql, expected) {
           EXISTS(SELECT FROM catalogue_mutation.slug_owner WHERE game_id=g.id AND slug=g.slug) AS owns_slug,
           (SELECT jsonb_agg(jsonb_build_array(source_name,source_game_id) ORDER BY source_name)
             FROM public.game_sources WHERE game_id=g.id) AS mappings
-          FROM public.games g WHERE g.id=${gameId};
+          FROM public.games g WHERE g.id=${gameId} AND ${derived};
         ${probes}`).simple();
       const receipt=staged.receipt;
       assert.ok(receipt.run_id===run && receipt.game_id===id && receipt.slug===slug && receipt.generation===generation &&
         receipt.proposal_digest===proposalDigest && receipt.published_at===null,'Discovery receipt drift');
-      assert.ok(saved,'Missing staged game');
+      assert.ok(saved,'Missing staged game or mismatched derived Explore row');
       for(const [key,value] of Object.entries(saved)) assert.deepEqual(value,
         key==='owns_slug'?true:key==='mappings'?row.proof.mappings:game[key],'Staged field drift: '+key);
       checkAccess(pending,false);
       const [[result],[accepted],...released]=await tx.unsafe(`
         SELECT catalogue_mutation.accept_discovery_identity(${args}) AS accepted;
         SELECT published_at IS NOT NULL AS published,slug,generation,proposal_digest,
-          catalogue_mutation.software_freeze_valid() AS frozen
+          catalogue_mutation.software_freeze_valid() AS frozen,${derived} AS derived
           FROM catalogue_mutation.discovery_release WHERE run_id=${runId} AND game_id=${gameId};
         ${probes}`).simple();
       assert.equal(result.accepted,true);
-      assert.ok(accepted?.published && accepted.frozen && accepted.slug===slug && accepted.generation===generation &&
+      assert.ok(accepted?.published && accepted.frozen && accepted.derived && accepted.slug===slug && accepted.generation===generation &&
         accepted.proposal_digest===proposalDigest,'Accepted discovery receipt or guard drift');
       checkAccess(released,true);
       throw rollback;
