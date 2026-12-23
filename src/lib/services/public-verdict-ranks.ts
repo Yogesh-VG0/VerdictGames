@@ -73,7 +73,8 @@ export async function readRankPair<T extends {error: {message:string;code:string
 ) {
   const signal = AbortSignal.timeout(6000);
   const results: T[] = await Promise.all(reads.map(read => read(signal)));
-  if (homeOnly && process.env.NEXT_PHASE === PHASE_PRODUCTION_BUILD && signal.aborted) {
+  // The public transport has a shorter deadline than the shared rank signal.
+  if (homeOnly && process.env.NEXT_PHASE === PHASE_PRODUCTION_BUILD) {
     const index = results.findIndex(result => result.error);
     if (index >= 0 && !results[1-index].error) {
       const error = results[index].error;

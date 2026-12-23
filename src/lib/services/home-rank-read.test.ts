@@ -22,6 +22,13 @@ it('reuses the good response and reissues only the expired Home build read with 
   expect(read).toHaveBeenCalledTimes(2);
   expect(read.mock.calls[1][0].aborted).toBe(false);
 });
+it('handles a shorter public transport timeout before the shared signal expires',async()=>{
+  vi.stubEnv('NEXT_PHASE','phase-production-build');
+  const read = vi.fn().mockResolvedValueOnce(timeout).mockResolvedValueOnce(ok);
+  expect(await readRankPair(true,[read,async()=>ok])).toEqual([ok,ok]);
+  expect(read.mock.calls[0][0].aborted).toBe(false);
+  expect(read).toHaveBeenCalledTimes(2);
+});
 it('propagates the second timeout without a third attempt',async()=>{
   setup();
   const read = vi.fn().mockResolvedValue(timeout);
