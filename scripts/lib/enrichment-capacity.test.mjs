@@ -114,3 +114,51 @@ test('coverage combines oldest ages across disjoint ranges and propagates cancel
     return tx(...args);
   }), /57014/);
 });
+
+test('owned deep rotation keeps exact oldest-due order without ranking windows or extra IGDB lookup',async t=>{
+  const {deepRotationCandidates}=await import('./enrichment-capacity.mjs');
+  const sql=(parts,...args)=>({parts,args});
+  function build(query,values=[]) {
+    const text=query.parts.reduce((s,part,i)=>{
+      if(!i) return part;
+      const arg=query.args[i-1];
+      return s+(arg?.parts?build(arg,values).text:'$'+values.push(arg))+part;
+    },'');
+    return {text,values};
+  }
+  const id=i=>'00000000-0000-0000-0000-'+String(i).padStart(12,'0');
+  const options={priority:[{id:id(2)}],slots:3,lockCutoff:'2020-01-01',admitted:true};
+  const scoped=build(deepRotationCandidates(sql,{...options,excluded:[id(1)]}));
+  const legacy=build(deepRotationCandidates(sql,{...options,excluded:[]}));
+  assert.doesNotMatch(scoped.text,/row_number|game_sources m/);
+  assert.match(legacy.text,/PARTITION BY needs_rawg/);
+  for(const part of ['game_sources igdb','game_sources steam','game_sources rawg','scoped_withdrawal'])
+    assert.ok(scoped.text.includes(part));
+  const {createRequire}=await import('node:module');
+  let PGlite;
+  try { ({PGlite}=createRequire(import.meta.url)('@electric-sql/pglite')); }
+  catch(e) {
+    if(e.code!=='MODULE_NOT_FOUND') throw e;
+    t.skip('Optional disposable PostgreSQL fixture requires @electric-sql/pglite');
+    return;
+  }
+  const pg=new PGlite();
+  t.after(()=>pg.close());
+  await pg.exec(`
+    CREATE SCHEMA catalogue_mutation;
+    CREATE TABLE games(id uuid PRIMARY KEY,title text,rawg_id int,igdb_id int,steam_app_id int,is_adult boolean,
+      is_refreshing boolean,refresh_started_at timestamptz,last_enriched_at timestamptz);
+    CREATE TABLE maintenance_item_due_state(game_id uuid,job text,next_attempt_at timestamptz);
+    CREATE TABLE game_sources(game_id uuid,source_name text,source_game_id text);
+    CREATE TABLE catalogue_mutation.scoped_withdrawal(game_id uuid PRIMARY KEY);
+    INSERT INTO games SELECT lpad(i::text,32,'0')::uuid,i::text,i,i,NULLIF(i,10),i=7,i=8,now(),
+      CASE WHEN i=9 THEN now() ELSE '2020-01-01' END FROM generate_series(1,14) i;
+    INSERT INTO game_sources SELECT id,p,title FROM games CROSS JOIN unnest(ARRAY['steam','rawg','igdb']) p
+      WHERE NOT ((title='4' AND p='steam') OR (title='5' AND p='rawg') OR (title='6' AND p='igdb'));
+    INSERT INTO catalogue_mutation.scoped_withdrawal SELECT id FROM games WHERE title='3';
+    INSERT INTO maintenance_item_due_state SELECT id,'re-enrich',now()+interval '1 day' FROM games WHERE title='11';
+    UPDATE games SET last_enriched_at=NULL WHERE title='14';
+  `);
+  assert.deepEqual((await pg.query(scoped.text,scoped.values)).rows.map(r=>r.title),['14','10','12']);
+  assert.deepEqual((await pg.query(legacy.text,legacy.values)).rows.map(r=>r.title),['14','1','6']);
+});

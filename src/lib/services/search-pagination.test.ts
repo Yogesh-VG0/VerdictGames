@@ -31,6 +31,14 @@ vi.mock('@/lib/supabase/public',()=>({hasPublicSupabaseEnv:()=>true,getPublicSup
 import {loadSearchResults} from './search';
 describe('stable public Browse pagination and compact cohort cache',()=>{
  beforeEach(()=>{state.cache.clear();state.depth=0;state.wideReads=0;state.cardReads=0;state.ranges=[];state.columns=[];prepared.mockReset().mockResolvedValue(null);});
+ it('reads only ordered IDs before hydrating typed results in bounded batches',async()=>{
+  const result=await loadSearchResults({query:'Game',platform:'All',genre:'',year:'',monetization:'All',sort:'relevance',page:1});
+  expect(state.columns[0]).toBe('id');
+  expect(state.ranges).toEqual([[0,149]]);
+  expect(state.cardReads).toBe(2);
+  expect(result.items).toHaveLength(25);
+  expect(new Set(result.items.map(game=>game.id)).size).toBe(25);
+ });
  it('shares one ranked source cohort across four pages and transfers only page cards afterward',async()=>{
   const ids:string[]=[];
   for(let page=1;page<=4;page++) {

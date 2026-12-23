@@ -81,14 +81,20 @@ it("rejects disagreement between RAWG store details and listing links", async ()
 
 
 it("reserves rotation capacity and reports selected ages without fetching locked games", async () => {
-  const sql = vi.fn().mockReturnValueOnce('') // empty ownership fragment outside Vercel rotation
-    .mockResolvedValueOnce([{id:'a', title:'Priority', last_enriched_at:null}])
-    .mockReturnValueOnce('rotation_due_at') // nested SQL fragment
-    .mockResolvedValueOnce([{id:'b', title:'Archive', last_enriched_at:new Date(Date.now()-72*3600000)}])
-    .mockResolvedValue([]);
+  const limits: number[] = [];
+  const sql = vi.fn((parts: TemplateStringsArray, ...values: unknown[]) => {
+    const text = parts.join('?');
+    if (text.includes('WITH candidates AS MATERIALIZED')) {
+      limits.push(Number(values.at(-1)));
+      return [{id:'a', title:'Priority', last_enriched_at:null}];
+    }
+    if (text.includes('ORDER BY (needs_rawg')) limits.push(Number(values.at(-1)));
+    if (text.includes('WITH due AS')) return [{id:'b', title:'Archive', last_enriched_at:new Date(Date.now()-72*3600000)}];
+    if (text.includes('UPDATE games SET is_refreshing')) return [];
+    return text;
+  });
   const batch = await reEnrichBatch(sql as never,{limit:2});
-  expect(sql.mock.calls[1].at(-1)).toBe(1);
-  expect(sql.mock.calls[3].at(-1)).toBe(1);
+  expect(limits).toEqual([1,1]);
   expect(batch.coverage).toEqual({compactSuccess:0, fullSuccess:0, supplementalSuccess:0, batchedIgdb:0, priority:1, rotating:1, locked:2, missing:1, oldestHours:72, deferred:0, exceptions:0});
   expect(batch.refreshed).toBe(0);
 });

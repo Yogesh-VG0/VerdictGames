@@ -1,3 +1,4 @@
+import { ownedRotationCandidate } from './vercel-rotation-source.mjs';
 import { hasOptionalMaintenanceFetchCapacity } from './maintenance-provider-budget.mjs';
 
 // Use the same daily health snapshot during a publication hold. A suspended
@@ -110,6 +111,42 @@ export function rotationDueAt(sql, admitted) {
     CASE WHEN g.last_enriched_at<=now() THEN g.last_enriched_at +
       CASE WHEN ${!!admitted} THEN interval '42 days' ELSE interval '45 days' END END,
     '-infinity'::timestamptz)`;
+}
+
+// A scoped candidate already owns both RAWG and IGDB mappings. In that
+// cohort neither window can affect eligibility or order. Drop the duplicate
+// IGDB join and use the oldest-due top N directly. Keep the unscoped
+// mapping repair path unchanged.
+export function deepRotationCandidates(sql, { excluded, priority, slots, lockCutoff, admitted }) {
+  const scoped = excluded.length > 0;
+  const ownerCheck = ownedRotationCandidate(sql, scoped);
+  const mapping = scoped ? sql`` : sql`LEFT JOIN public.game_sources m
+      ON m.game_id=g.id AND m.source_name='igdb' AND m.source_game_id=g.igdb_id::text`;
+  const order = scoped ? sql`
+    SELECT id,title,igdb_id,last_enriched_at,unmapped FROM due
+    WHERE due_at<=now() ORDER BY due_at,id LIMIT ${slots}` : sql`
+    , ranked AS (
+      SELECT *, row_number() OVER (PARTITION BY needs_rawg ORDER BY due_at,id) AS n,
+        row_number() OVER (PARTITION BY unmapped ORDER BY due_at,id) AS by_mapping FROM due WHERE due_at<=now()
+    )
+    SELECT id,title,igdb_id,last_enriched_at,unmapped FROM (SELECT id,title,igdb_id,last_enriched_at,unmapped,due_at FROM ranked
+    WHERE NOT ${!!admitted} OR NOT unmapped OR by_mapping <= 2
+    ORDER BY (needs_rawg AND n<=${Math.floor(slots/2)}) DESC, due_at,id LIMIT ${slots}) picked ORDER BY due_at,id`;
+  return sql`
+    WITH due AS (
+      SELECT g.id,g.title,g.igdb_id,g.last_enriched_at, (g.rawg_id IS NULL OR g.rawg_id<=0) AS unmapped,
+        ${rotationDueAt(sql, admitted)} AS due_at,
+        ${scoped ? sql`false` : sql`(m.game_id IS NULL AND g.rawg_id > 0) IS TRUE`} AS needs_rawg
+      FROM public.games g
+      ${mapping}
+      LEFT JOIN public.maintenance_item_due_state s ON s.game_id=g.id AND s.job='re-enrich'
+      WHERE g.id <> ALL(${priority.map(game => game.id).concat(excluded)}::uuid[])
+        AND (NOT ${!!excluded.length} OR (g.is_adult IS FALSE AND g.rawg_id>0 AND g.igdb_id>0))
+        ${ownerCheck}
+        AND (NOT ${!!admitted} OR g.last_enriched_at IS NULL OR g.last_enriched_at>now()
+          OR g.last_enriched_at<=now()-interval '42 days')
+        AND (g.is_refreshing IS DISTINCT FROM true OR g.refresh_started_at < ${lockCutoff} OR g.refresh_started_at IS NULL)
+    ) ${order}`;
 }
 
 // One urgent record, then one rotating record, preserving each queue's order.

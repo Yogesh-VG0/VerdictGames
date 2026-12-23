@@ -17,7 +17,7 @@ import { observedSteamPlayers } from './steam-player-batch.mjs';
 import { withVerifiedEditorialModes } from '../../src/lib/utils/editorial-eligibility.mjs';
 import { admittedRotation } from './maintenance-provider-budget.mjs';
 import { rotationGallery, completeRefreshEvidence, collectRotationEvidence, finishRefresh, preserveCompactFields, supplementalCohort, supplementalEvidence } from './rotation-budget.mjs';
-import { refreshAdmission, interleaveRefresh, rotationDueAt } from './enrichment-capacity.mjs';
+import { refreshAdmission, interleaveRefresh, deepRotationCandidates } from './enrichment-capacity.mjs';
 import { DEFAULT_ATTEMPTS, rawgFetchJson } from "./rawg-client.mjs";
 import { isInfrastructureDbError } from "./scheduler-logger.mjs";
 import { fetchSteamReviews } from "../../src/lib/external/steam-reviews-api.mjs";
@@ -871,13 +871,15 @@ export async function reEnrichBatch(sql, { limit = 10, excluded = [] } = {}) {
   const priorityLimit = Math.min(Math.max(0, batchLimit - 1), 4);
   // Reuse the priority scan. Report target breaches even when all due
   // games are locked or backing off. Timestamps alone do not qualify growth.
+  // Rotation checked the compact columns above. Legacy callers may be
+  // running before the migration and retain the JSON lookup.
+  const compactAt = admittedRotation ? sql`s.compact_at` : sql`(to_jsonb(s)->>'compact_at')::timestamptz`;
   const snapshot = await sql`
     WITH candidates AS MATERIALIZED (
       SELECT g.id, g.title, g.igdb_id, g.rawg_id, g.last_enriched_at, (g.rawg_id IS NULL OR g.rawg_id<=0) AS unmapped, g.players_updated_at, g.current_players,
         g.steam_app_id, g.is_adult, g.is_refreshing, g.refresh_started_at, s.next_attempt_at, s.failures,
         greatest(CASE WHEN g.last_enriched_at<=now() THEN g.last_enriched_at END,
-          CASE WHEN (to_jsonb(s)->>'compact_at')::timestamptz<=now()
-            THEN (to_jsonb(s)->>'compact_at')::timestamptz END) AS core_at,
+          CASE WHEN ${compactAt}<=now() THEN ${compactAt} END) AS core_at,
         ((g.release_date BETWEEN current_date - 30 AND current_date + 30 OR g.trending IS TRUE
       OR (g.steam_app_id IS NOT NULL AND g.rawg_id IS NOT NULL AND
         (g.release_status IN ('early_access','early-access') OR (g.release_status IS NULL AND 'Early Access' = ANY(g.tags)))))) IS TRUE AS urgent
@@ -918,27 +920,7 @@ export async function reEnrichBatch(sql, { limit = 10, excluded = [] } = {}) {
   // Keep at least half of deep rotation in strict oldest-due order.
   // Prefer games without a verified IGDB mapping for the remaining slots.
   const slots = batchLimit - priority.length;
-  const rotating = await sql`
-    WITH due AS (
-      SELECT g.id,g.title,g.igdb_id,g.last_enriched_at, (g.rawg_id IS NULL OR g.rawg_id<=0) AS unmapped,
-        ${rotationDueAt(sql, admittedRotation)} AS due_at,
-        (m.game_id IS NULL AND g.rawg_id > 0) IS TRUE AS needs_rawg
-      FROM public.games g
-      LEFT JOIN public.game_sources m ON m.game_id=g.id AND m.source_name='igdb' AND m.source_game_id=g.igdb_id::text
-      LEFT JOIN public.maintenance_item_due_state s ON s.game_id=g.id AND s.job='re-enrich'
-      WHERE g.id <> ALL(${priority.map(game => game.id).concat(excluded)}::uuid[])
-        AND (NOT ${!!excluded.length} OR (g.is_adult IS FALSE AND g.rawg_id>0 AND g.igdb_id>0))
-        ${ownerCheck}
-        AND (NOT ${!!admittedRotation} OR g.last_enriched_at IS NULL OR g.last_enriched_at>now()
-          OR g.last_enriched_at<=now()-interval '42 days')
-        AND (g.is_refreshing IS DISTINCT FROM true OR g.refresh_started_at < ${lockCutoff} OR g.refresh_started_at IS NULL)
-    ), ranked AS (
-      SELECT *, row_number() OVER (PARTITION BY needs_rawg ORDER BY due_at,id) AS n,
-        row_number() OVER (PARTITION BY unmapped ORDER BY due_at,id) AS by_mapping FROM due WHERE due_at<=now()
-    )
-    SELECT id,title,igdb_id,last_enriched_at,unmapped FROM (SELECT id,title,igdb_id,last_enriched_at,unmapped,due_at FROM ranked
-    WHERE NOT ${!!admittedRotation} OR NOT unmapped OR by_mapping <= 2
-    ORDER BY (needs_rawg AND n<=${Math.floor(slots/2)}) DESC, due_at,id LIMIT ${slots}) picked ORDER BY due_at,id`;
+  const rotating = await deepRotationCandidates(sql, { excluded, priority, slots, lockCutoff, admitted:admittedRotation });
   const all = interleaveRefresh(priority, rotating);
   const rotationEvidence = admittedRotation ? await collectRotationEvidence(all, ids =>
     igdbQ('games', `where id = (${ids.join(',')}) & game_type = 0; fields ${igdbDetailFields}; limit ${ids.length};`)) : null;
@@ -996,7 +978,9 @@ export async function reEnrichBatch(sql, { limit = 10, excluded = [] } = {}) {
       if (admittedRotation?.fullOnly && r.success) {
         if (r.gameId!==game.id || !r.alreadyExisted || r.compact || !r.fullObservedAt)
           throw Error('Full refresh identity did not match the lease');
-        fullWrites.push({id:r.gameId,steam:r.steamProof,at:r.fullObservedAt,rotation:game.dueDays===45});
+        fullWrites.push({id:r.gameId,steam:r.steamProof,at:r.fullObservedAt,rotation:game.dueDays===45,
+          ...(process.env.VERDICT_VERCEL_HOME_CHUNK || process.env.CATALOGUE_VERCEL_ROTATION
+            ? {lease:now,prior:game.last_enriched_at===null ? null : new Date(game.last_enriched_at).toISOString()} : {})});
       }
       succeeded = r.success;
       compactWritten = r.compact === true;
