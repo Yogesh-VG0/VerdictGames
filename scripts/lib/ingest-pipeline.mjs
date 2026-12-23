@@ -355,6 +355,39 @@ function genCons(game, sr, igdb) {
 
 const BLOCKED = new Set(["grand-theft-aito-vi"]);
 
+// A leased Vercel refresh can replace provider observations only. Keep
+// release status/date, editorial content, identities and artwork together
+// for separately reviewed changes, even when an existing field is empty.
+const ROTATION_OBSERVATIONS = new Set([
+  'platforms', 'score', 'verdict_label', 'review_count', 'steam_positive_count',
+  'steam_total_count', 'community_score', 'critic_score', 'critic_source_count',
+  'confidence', 'verdict_score', 'user_score', 'steam_rating_label', 'score_source',
+  'price_current', 'price_currency', 'is_free', 'monetization',
+  'igdb_rating', 'igdb_summary', 'wikipedia_url', 'wikipedia_excerpt',
+  'metacritic_url', 'website_url', 'reddit_url', 'rawg_metacritic', 'rawg_rating',
+  'hltb_main', 'hltb_extras', 'hltb_completionist', 'hltb_last_fetched',
+  'last_enriched_at', 'enrichment_sources',
+]);
+
+export function vercelObservationPatch(patch, existing, evidence) {
+  for (const key of ['rawg_id', 'igdb_id', 'steam_app_id']) {
+    if (patch[key] !== existing[key] || (key !== 'steam_app_id' && !(existing[key] > 0)))
+      throw Error('Vercel provider identity changed during refresh');
+  }
+  if (!Number.isFinite(Date.parse(patch.last_enriched_at)) ||
+      !Array.isArray(patch.enrichment_sources) ||
+      !['rawg','igdb'].every(source => patch.enrichment_sources.includes(source)) ||
+      !Object.hasOwn(patch, 'verdict_score'))
+    throw Error('Incomplete Vercel provider observations');
+  // An observed gallery is not a stored gallery. Avoid advancing the
+  // supplemental cursor when the protected screenshots were preserved.
+  return {
+    upd: Object.fromEntries(Object.entries(patch).filter(([key]) => ROTATION_OBSERVATIONS.has(key))),
+    evidence: { galleryId:null, listingId:existing.steam_app_id === evidence.listingId ? evidence.listingId : null },
+    updateHeader:false,
+  };
+}
+
 // ══════════════════════════════════════════════════
 // Main Ingest Function (Direct DB)
 // ══════════════════════════════════════════════════
@@ -386,7 +419,8 @@ export async function ingestGameDirect(sql, query, options = {}) {
       SELECT 1 FROM public.games sibling WHERE sibling.igdb_id=g.igdb_id AND sibling.id<>g.id
     ) ELSE false END AS unique_igdb
     FROM public.games g WHERE g.id = ${expectedGameId}` : [];
-  if (process.env.VERDICT_VERCEL_HOME_CHUNK && options.lease && (!expectedGameId || !target ||
+  const vercelRefresh = Boolean(process.env.VERDICT_VERCEL_HOME_CHUNK || process.env.CATALOGUE_VERCEL_ROTATION);
+  if (vercelRefresh && (!options.lease || !expectedGameId || !target ||
       !fullRotation || !admittedRotation?.fullOnly))
     throw Error('Vercel rotation requires an existing leased identity');
   if (expectedGameId && !target) return { success: false, message: "Expected catalogue game is missing" };
@@ -632,7 +666,7 @@ export async function ingestGameDirect(sql, query, options = {}) {
       cover, reviewed: artwork.reviewed, protectExisting: existing.is_featured_manual,
     })
     : selectedHeader;
-  const evidence = supplementalEvidence(igdbData, steamDet, steamAppId);
+  let evidence = supplementalEvidence(igdbData, steamDet, steamAppId);
   const finalSS = evidence.galleryId ? igdbSS : ssUrls;
   const monetization = !offer ? "Unknown" : isFree ? "Free" : "Paid";
   const now = new Date().toISOString();
@@ -718,7 +752,7 @@ export async function ingestGameDirect(sql, query, options = {}) {
       "monetization","developer","publisher","media_source","steam_url"])}, updated_at::text AS write_revision
       FROM games WHERE id = ${existing.id}`;
 
-    const upd = {};
+    let upd = {};
     for (const [key, val] of Object.entries(rec)) {
       if (ALWAYS_PRESERVE.has(key)) continue;
       if (EDITORIAL_FIELDS.has(key) && cur) {
@@ -773,7 +807,8 @@ export async function ingestGameDirect(sql, query, options = {}) {
 
     preserveRefreshEvidence(upd, existing);
     if (compact) preserveCompactFields(upd, evidence, cur);
-    const updateHeader = header && header !== existing.header_image;
+    let updateHeader = header && header !== existing.header_image;
+    if (vercelRefresh) ({ upd, evidence, updateHeader } = vercelObservationPatch(upd, existing, evidence));
     if (updateHeader || Object.keys(upd).length > 0) {
       const affected = await runCatalogueWrite(sql, "provider-ingest", async (tx, register) => {
         await bindRotationLease(tx,existing.id,options.lease);

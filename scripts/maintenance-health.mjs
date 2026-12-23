@@ -65,6 +65,8 @@ try {
     '| Worker | Last success (UTC) | Last success reporting changes (UTC) | Rows reported changed in 24h | Last failure or deferral (UTC) |',
     '| --- | --- | --- | --- | --- |'];
   const stale = [];
+  if (process.env.CATALOGUE_VERCEL_ROTATION && !activeRotation)
+    stale.push('Vercel enrichment pin or admission conditions changed');
   if (activeRotation) {
     if (fullSlots.invalid || fullSlots.slots === 0) stale.push('missing or invalid full enrichment receipts');
     const rotation=rows.find(row=>row.job_name==='re-enrich');
@@ -104,7 +106,7 @@ try {
     }
   }
   const held=process.env.CATALOGUE_SCOPED_PUBLICATION_HOLD==='true';
-  console.log(JSON.stringify({fullEnrichment:coverage,publicationHeld:held}));
+  console.log(JSON.stringify({fullEnrichment:coverage,publicationHeld:held,activeRotation}));
   summary.push('', '### Full enrichment across the catalogue',
     '', `${coverage.fresh}/${coverage.total} current within 45 days. ${coverage.backlog} overdue or unknown, ${coverage.unknown} missing or future dated, ${coverage.ancient} older than 90 days.`,
     '', `Compact only job observations: ${coverage.compact_week} games in seven days, ${coverage.compact_fresh} in 45 days. Core coverage from either pass: ${coverage.core_fresh}/${coverage.total} distinct games in 45 days. Compact passes never advance full coverage.`,
@@ -122,9 +124,9 @@ try {
   }
   if (coverage.below_pace) {
     console.warn('::warning title=Full enrichment below required pace::Review provider capacity and rotation. Publication hold active = '+held);
-    if (held && process.env.CATALOGUE_INDEPENDENT_HEALTH==='true' && coverage.full_day_deficit>0)
+    if (held && !activeRotation && process.env.CATALOGUE_INDEPENDENT_HEALTH==='true' && coverage.full_day_deficit>0)
       stale.push('publication hold with full enrichment below both daily and weekly targets');
-    else if (!held && process.env.CATALOGUE_ROTATION_CAPACITY==='full-v2' && coverage.full_day_deficit>0)
+    else if ((!held || activeRotation) && process.env.CATALOGUE_ROTATION_CAPACITY==='full-v2' && coverage.full_day_deficit>0)
       stale.push('full enrichment below both daily and weekly targets');
     else if (!held && coverage.week===0) stale.push('full enrichment stalled for seven days');
   }

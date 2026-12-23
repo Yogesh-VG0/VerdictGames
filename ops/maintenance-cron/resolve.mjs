@@ -1,4 +1,4 @@
-import { vercelRotation, nativeRotationPlan } from './vercel-rotation.mjs';
+import { vercelRotation, nativeRotationPlan, externalRotationPlan } from './vercel-rotation.mjs';
 import { appendFileSync, readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { externalOwns, hourlyPlayersCron, matchesSlot, maxSlotAgeMs, parsePlan, parseUtcMinute, recoveryPlayerSlots, slots } from "./slots.mjs";
@@ -11,7 +11,7 @@ const requiredRepo = "Yogesh-VG0/VerdictGames";
 
 function publicationAllows(env, job, automatic=false) {
   if (env.VERDICT_VERCEL_HOME_CHUNK || env.CATALOGUE_VERCEL_ROTATION) {
-    // Releasing the Vercel enrichment hold must not enable other source
+    // Admitting Vercel enrichment must not enable other source
     // writers. Keep staging identity proposals in the existing snapshot job.
     return publicationCompatibleJobs.has(job) || (automatic && job === 're-enrich' && vercelRotation(env));
   }
@@ -110,6 +110,15 @@ export async function resolveMaintenance(env, event, now = Date.now(), lookupRun
   if (!cron || !Object.hasOwn(slots, cron)) return { reason: "Automatic source or slot is not approved." };
   const [job, gate] = slots[cron];
   if (gate && env[gate] !== "true") return { reason: `Automatic ${job} is disabled.` };
+  if (env.VERDICT_VERCEL_HOME_CHUNK || env.CATALOGUE_VERCEL_ROTATION) {
+    // The shared follow-up switch also enables extra Trending jobs. Do
+    // not silently add those writes when enabling the second rotation.
+    if (gate === 'CATALOGUE_FOLLOWUP_CRON_ENABLED' && job !== 're-enrich')
+      return { reason: 'This follow-up slot is outside the Vercel rotation.' };
+    if (job === 're-enrich' && (!(dispatch ? externalRotationPlan(plan) : nativeRotationPlan(plan)) ||
+        slot === undefined || slot < plan.start))
+      return { reason: 'Unqualified Vercel enrichment owner.' };
+  }
   if (!publicationAllows(env, job, true)) {
     return { reason: "This job requires the controlled catalogue publication window." };
   }
