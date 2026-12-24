@@ -18,9 +18,9 @@ test('rotation requires the exact withdrawal verifier, trigger set, login and en
   const rows=['scoped_publication_games_membership','scoped_publication_games_update',
     'claim_game_provider_ids','refresh_explore_inputs','set_games_updated_at','steam_player_mirror_receipt','zzz_refresh_explore_classification',
     'catalogue_capture_change','catalogue_capture_game_update','dirty_projected_games_membership','dirty_projected_games_update','dirty_truncate_games']
-    .map((tgname,i)=>({tgname,tgenabled:i<2?'A':i<7?'O':'D',actor:'postgres',login:'postgres',frozen:true,guard:install.guard}));
+    .map((tgname,i)=>({tgname,tgenabled:i<2?'A':i<7?'O':'D',actor:'postgres',login:'postgres',frozen:true,exclusions_match:true,guard:install.guard}));
   assertRotationGuards(rows);
-  for(const patch of [{tgname:'other'},{guard:restore.guard},{actor:'authenticated'},{login:'authenticator'},{frozen:false},{tgenabled:'O'}])
+  for(const patch of [{tgname:'other'},{guard:restore.guard},{actor:'authenticated'},{login:'authenticator'},{frozen:false},{tgenabled:'O'},{exclusions_match:null},{exclusions_match:false},{exclusions_match:undefined}])
     assert.throws(()=>assertRotationGuards([{...rows[0],...patch},...rows.slice(1)]));
   assert.throws(()=>assertRotationGuards(rows.slice(1)));
   assert.throws(()=>assertRotationGuards([...rows,rows[0]]));

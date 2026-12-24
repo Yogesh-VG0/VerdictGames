@@ -64,6 +64,23 @@ test('only an independently corroborated exact stored gallery gets observation c
     return result.evidence.galleryId;
   };
   assert.equal(check(),2);
+  assert.equal(check({igdb:{...igdb,name:'Signal™'}}),2);
+  assert.equal(check({rawg:{...rawg,name:'信号'},igdb:{...igdb,name:'信号®'}}),2);
+  assert.equal(check({rawg:{...rawg,name:'Café'},igdb:{...igdb,name:'Cafe\u0301'}}),2);
+  const companyEvidence = {
+    rawg:{...rawg,released:'2026-01-02',developers:[{name:'制作'}],publishers:[{name:'出版'}]},
+    igdb:{...igdb,name:'Signal™',websites:[],first_release_date:Date.UTC(2026,0,2)/1000,
+      involved_companies:[{developer:true,company:{name:'制作'}},{publisher:true,company:{name:'出版'}}]},
+  };
+  assert.equal(check(companyEvidence),2);
+  assert.equal(check({igdb:{...igdb,websites:[...igdb.websites,...igdb.websites]}}),2);
+  assert.equal(check({igdb:{...igdb,websites:[...igdb.websites,{url:'https://store.steampowered.com/app/33/'}]}}),null);
+  assert.equal(check({...companyEvidence,rawg:{...companyEvidence.rawg,developers:[{name:'会社'}]}}),null);
+  assert.equal(check({...companyEvidence,rawg:{...companyEvidence.rawg,released:'2015-01-02'}}),null);
+  for(const [a,b] of [['信号','信号改'],['信号 2','異形 2'],['Signal™','SignalTM'],
+    ['Signal','Signal+'],['Signal','Signal™ Remastered'],['™','®'],['Signal','Sign\u0430l'],['Signal','Sig™nal']]) {
+    assert.equal(check({rawg:{...rawg,name:a},igdb:{...igdb,name:b}}),null);
+  }
   assert.equal(check({},identity),null);
   for (const change of [
     {stored:null},{stored:stored.slice(0,5)},{stored:[...stored].reverse()},

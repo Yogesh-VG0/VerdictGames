@@ -75,16 +75,38 @@ export function matchedIgdbArtwork(game, { igdbId, steamAppId, title, releaseDat
   if (igdbId != null) return game.id === igdbId ? game : null;
   const key = titleKey(title);
   if (!key || titleKey(game.name) !== key) return null;
+  return corroborateArtwork(game, {steamAppId, releaseDate, developer, publisher, requireCompanies}, titleKey);
+}
+
+// Keep edition words, punctuation and non-Latin characters. Compatibility
+// normalization turns the trademark symbol into the literal letters "TM".
+function galleryKey(value) {
+  if (typeof value !== 'string') return '';
+  const key = value.normalize('NFC').toLowerCase().replace(/[™®](?=\s|$)/gu, '').replace(/\s+/gu, ' ').trim();
+  return /[\p{L}\p{N}]/u.test(key) ? key : '';
+}
+
+export function matchedStoredGallery(game, rawg, steamAppId) {
+  const key = galleryKey(rawg?.name);
+  if (!Number.isSafeInteger(game?.id) || game.id <= 0 || !key || galleryKey(game.name) !== key) return null;
+  return corroborateArtwork(game, {
+    steamAppId, releaseDate: rawg.released, requireCompanies: true, requireUniqueSteam: true,
+    developer: galleryKey(rawg.developers?.[0]?.name), publisher: galleryKey(rawg.publishers?.[0]?.name),
+  }, galleryKey);
+}
+
+function corroborateArtwork(game, {steamAppId, releaseDate, developer, publisher, requireCompanies, requireUniqueSteam}, companyKey) {
   const steamLinks = (Array.isArray(game.websites) ? game.websites : []).flatMap(site => {
     const url = imageUrl(site?.url);
     const id = url?.hostname === 'store.steampowered.com' && url.pathname.match(/^\/app\/(\d+)(?:\/|$)/)?.[1];
     return id ? [Number(id)] : [];
   });
+  if (requireUniqueSteam && new Set(steamLinks).size > 1) return null;
   if (steamAppId && steamLinks.length) return steamLinks.includes(steamAppId) ? game : null;
   if (requireCompanies) {
     const companies = Array.isArray(game.involved_companies) ? game.involved_companies : [];
-    if (!developer || !publisher || !companies.some(entry => entry.developer && titleKey(entry.company?.name) === titleKey(developer))
-      || !companies.some(entry => entry.publisher && titleKey(entry.company?.name) === titleKey(publisher))) return null;
+    if (!developer || !publisher || !companies.some(entry => entry.developer && companyKey(entry.company?.name) === companyKey(developer))
+      || !companies.some(entry => entry.publisher && companyKey(entry.company?.name) === companyKey(publisher))) return null;
   }
   const referenceYear = Number(releaseDate?.slice(0, 4));
   const candidateYear = new Date(game.first_release_date * 1000).getUTCFullYear();

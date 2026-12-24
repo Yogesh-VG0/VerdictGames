@@ -19,6 +19,8 @@ export async function checkRotationSource(sql, rotation, env=process.env) {
     await tx`SET LOCAL statement_timeout='1200ms'`;
     return tx`SELECT tgname,tgenabled,current_user AS actor,session_user AS login,
       catalogue_mutation.software_freeze_valid() AS frozen,
+      (SELECT jsonb_agg(w.game_id ORDER BY w.game_id) FROM catalogue_mutation.scoped_withdrawal w)
+        = ${JSON.stringify(ids)}::jsonb AS exclusions_match,
       (SELECT encode(sha256(convert_to(replace(prosrc,chr(13)||chr(10),chr(10)),'UTF8')),'hex')
         FROM pg_proc WHERE oid='catalogue_mutation.reject_scoped_publication_mutation()'::regprocedure) AS guard
       FROM pg_catalog.pg_trigger
@@ -39,7 +41,7 @@ const expected = {
 export function assertRotationGuards(rows) {
   const required = new Set(Object.entries(expected).flatMap(([mode,names])=>names.map(name=>mode+':'+name)));
   for(const row of rows) {
-    if(!required.delete(row.tgenabled+':'+row.tgname) || row.frozen!==true ||
+    if(!required.delete(row.tgenabled+':'+row.tgname) || row.frozen!==true || row.exclusions_match!==true ||
        row.actor!=='postgres' || row.login!=='postgres' ||
        row.guard!=='ed245efe97734f3fab7fa0e60418582d5fbce91b000030c2bb22d84d19993a4b')
       throw Error('Unexpected Vercel rotation guard');
