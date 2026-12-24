@@ -23,7 +23,7 @@ export function rotationBudget(env,now=Date.now()){
 
 // A missed or malformed batch must not count as a successful observation.
 // Only accept exact, unique, requested IDs. Missing IDs stay unobserved.
-export async function collectRotationEvidence(rows,read){
+export async function collectRotationEvidence(rows,read,rejected=new Map()){
   const ids=[...new Set(rows.map(row=>Number(row.igdb_id)).filter(id=>Number.isSafeInteger(id)&&id>0))];
   const evidence=new Map();
   for(let i=0;i<ids.length;i+=25){
@@ -32,9 +32,28 @@ export async function collectRotationEvidence(rows,read){
     if(!Array.isArray(games)||games.length>part.length||new Set(games.map(g=>g?.id)).size!==games.length||
         games.some(g=>!part.includes(g?.id)||typeof g.name!=='string'||!g.name.trim()))
       throw Error('Invalid IGDB metadata cohort');
-    for(const game of games)evidence.set(game.id,game);
+    // Query the same bounded IDs once. A filtered query hid the difference
+    // between a stale ID and an existing edition outside the writer's scope.
+    const returned=new Map(games.map(g=>[g.id,g]));
+    for(const id of part){
+      const game=returned.get(id);
+      const type=game?.game_type;
+      if(!game) rejected.set(id,'absent');
+      else if(!Number.isSafeInteger(type)||type<0) rejected.set(id,'unknown');
+      else if(type!==0) rejected.set(id,'nonbase');
+      else evidence.set(id,game);
+    }
   }
   return evidence;
+}
+
+export function rotationRejectionCounts(rows,rejected){
+  const counts={absent:0,unknown:0,nonbase:0};
+  for(const row of rows){
+    const reason=rejected.get(Number(row.igdb_id));
+    if(reason) counts[reason]++;
+  }
+  return counts;
 }
 
 // Never let absent base-game evidence monopolize the entire oldest-first

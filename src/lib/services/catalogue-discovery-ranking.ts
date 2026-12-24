@@ -307,7 +307,9 @@ export function rankCatalogueCohort(data: GameRow[], state: Pick<SearchGamesStat
         return false;
       }
       const daysSinceRelease = (todayMs - releaseMs) / 86400000;
-      if (daysSinceRelease > justReleasedDays) {
+      // A review floor is appropriate for broad recommendations. Applying it
+      // to text lookup hides released games and triggers unrelated previews.
+      if (!isRelevanceWithQuery && daysSinceRelease > justReleasedDays) {
         return false;
       }
     }

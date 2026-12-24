@@ -141,7 +141,12 @@ export function preserveRefreshEvidence(patch, previous) {
       !patch.release_status && !patch.tags?.some(tag => /^early[ _-]access$/i.test(tag))) delete patch.tags;
   // Never replace a measured review pool with a provider fallback. Treat
   // score components and the public verdict as one observation.
-  if (previous.steam_total_count > 0 && !(patch.steam_total_count > 0)) {
+  if ((Object.hasOwn(patch, 'score_source') && patch.score_source == null) ||
+      (previous.steam_total_count > 0 && !(patch.steam_total_count > 0))) {
+    // A partial metadata update cannot earn a full refresh or replace the
+    // provider inputs underpinning the last measured verdict.
+    for (const key of ['last_enriched_at','enrichment_sources','igdb_rating','rawg_metacritic','rawg_rating'])
+      delete patch[key];
     for (const key of ['steam_total_count','steam_positive_count','steam_rating_label','user_score',
       'score','verdict_score','verdict_summary','verdict_label','review_count','confidence','is_provisional',
       'community_score','critic_score','critic_source_count','score_source','pros','cons']) delete patch[key];

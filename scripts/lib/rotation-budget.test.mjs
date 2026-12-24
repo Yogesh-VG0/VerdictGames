@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {selectRotationWindow,collectRotationEvidence,rotationBudget} from './rotation-budget.mjs';
+import {selectRotationWindow,collectRotationEvidence,rotationBudget,rotationRejectionCounts} from './rotation-budget.mjs';
 
 const env={CATALOGUE_BUDGET_JOB:'re-enrich',CATALOGUE_ROTATION_CAPACITY:'v1',CATALOGUE_ROTATION_CLAIMED:'true',
   CATALOGUE_SOURCE_MUTATION_GUARD:'1',CATALOGUE_FOLLOWUP_CRON_ENABLED:'true',CATALOGUE_SCOPED_PUBLICATION_HOLD:'false',
@@ -29,7 +29,7 @@ test('IGDB rotation joins by requested identity with bounded batches and no gues
   const calls=[];
   const evidence=await collectRotationEvidence([...games,games[0],{}, {igdb_id:null}],async ids=>{
     calls.push(ids.length);
-    return ids.filter(id=>id!==8).reverse().map(id=>({id,name:'Title '+id}));
+    return ids.filter(id=>id!==8).reverse().map(id=>({id,name:'Title '+id,game_type:0}));
   });
   assert.deepEqual(calls,[25,25,25,25,24]);
   assert.equal(evidence.size,123);
@@ -39,6 +39,26 @@ test('IGDB rotation joins by requested identity with bounded batches and no gues
   for(const bad of [null,[{...row,id:500}],[row,row],[null],[{id:1}]]){
     await assert.rejects(collectRotationEvidence(games,async()=>bad),/Invalid IGDB/);
   }
+});
+
+test('only explicit IGDB base records enter the writer and rejection counts follow selected rows',async()=>{
+  const games=Array.from({length:174},(_,i)=>({igdb_id:i+1}));
+  const rejected=new Map();
+  const types={1:9,3:'0',4:null,5:-1,6:false,7:undefined,61:8,62:1};
+  let calls=0;
+  const evidence=await collectRotationEvidence(games,async ids=>{
+    calls++;
+    return ids.filter(id=>id!==2).map(id=>({id,name:'Game '+id,
+      game_type:Object.hasOwn(types,id)?types[id]:0}));
+  },rejected);
+  assert.equal(calls,7);
+  assert.equal(evidence.size,165);
+  for(const id of rejected.keys())assert.equal(evidence.has(id),false);
+  const selected=selectRotationWindow(games,120,evidence);
+  assert.deepEqual(selected.slice(0,60),games.slice(0,60));
+  assert.equal(selected.length,120);
+  assert.deepEqual(rotationRejectionCounts(selected,rejected),{nonbase:1,absent:1,unknown:5});
+  assert.deepEqual(rotationRejectionCounts(games,rejected),{nonbase:3,absent:1,unknown:5});
 });
 
 import {finishRefresh,preserveCompactFields} from './rotation-budget.mjs';

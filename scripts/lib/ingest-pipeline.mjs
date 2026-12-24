@@ -17,7 +17,7 @@ import { recordMaintenanceAttempt } from './maintenance-due.mjs';
 import { observedSteamPlayers } from './steam-player-batch.mjs';
 import { withVerifiedEditorialModes } from '../../src/lib/utils/editorial-eligibility.mjs';
 import { admittedRotation } from './maintenance-provider-budget.mjs';
-import { selectRotationWindow, rotationGallery, completeRefreshEvidence, collectRotationEvidence, finishRefresh, preserveCompactFields, supplementalCohort, supplementalEvidence } from './rotation-budget.mjs';
+import { selectRotationWindow, rotationGallery, completeRefreshEvidence, collectRotationEvidence, rotationRejectionCounts, finishRefresh, preserveCompactFields, supplementalCohort, supplementalEvidence } from './rotation-budget.mjs';
 import { refreshAdmission, interleaveRefresh, deepRotationCandidates } from './enrichment-capacity.mjs';
 import { DEFAULT_ATTEMPTS, rawgFetchJson } from "./rawg-client.mjs";
 import { isInfrastructureDbError } from "./scheduler-logger.mjs";
@@ -33,7 +33,7 @@ import {steamRefreshPriority} from './steam-refresh-priority.mjs';
 import {bindRotationLease, ownedRotationCandidate} from './vercel-rotation-source.mjs';
 import { runCatalogueWrite } from './guarded-catalogue-write.mjs';
 import { hltbPlaytimeFields, selectHltbPlaytime } from "../../src/lib/external/hltb-playtime.mjs";
-import { computeProviderVerdict, getVerdictLabel, validSteamReviewCounts } from '../../src/lib/utils/scoring.ts';
+import { computeProviderVerdict, getVerdictLabel, normalizedScore, validSteamReviewCounts } from '../../src/lib/utils/scoring.ts';
 
 // ══════════════════════════════════════════════════
 // Configuration
@@ -362,6 +362,15 @@ const ROTATION_OBSERVATIONS = new Set([
   'last_enriched_at', 'enrichment_sources',
 ]);
 
+// Use validated samples from computeProviderVerdict. A zero-vote response
+// can verify identity without providing any evidence for a score.
+export function observedScoreSource(verdict, igdbRating, metacritic) {
+  if (verdict.steamTotalCount > 0) return 'steam';
+  if (normalizedScore(igdbRating) > 0) return 'igdb';
+  if (normalizedScore(metacritic) > 0) return 'metacritic';
+  return verdict.communityScore != null ? 'rawg' : null;
+}
+
 export function vercelObservationPatch(patch, existing, evidence) {
   for (const key of ['rawg_id', 'igdb_id', 'steam_app_id']) {
     if (patch[key] !== existing[key] || (key !== 'steam_app_id' && !(existing[key] > 0)))
@@ -370,6 +379,7 @@ export function vercelObservationPatch(patch, existing, evidence) {
   if (!Number.isFinite(Date.parse(patch.last_enriched_at)) ||
       !Array.isArray(patch.enrichment_sources) ||
       !['rawg','igdb'].every(source => patch.enrichment_sources.includes(source)) ||
+      !['steam','igdb','metacritic','rawg'].includes(patch.score_source) ||
       !Object.hasOwn(patch, 'verdict_score'))
     throw Error('Incomplete Vercel provider observations');
   // An observed gallery is not a stored gallery. Avoid advancing the
@@ -425,7 +435,7 @@ export async function ingestGameDirect(sql, query, options = {}) {
   // Reject missing batch evidence before spending a RAWG request.
   if (vercelRefresh && (![target.rawg_id,target.igdb_id].every(id=>Number.isSafeInteger(Number(id)) && Number(id)>0) ||
       options.rotationEvidence.get(Number(target.igdb_id))?.id !== Number(target.igdb_id)))
-    return {success:false,message:'Mapped provider identity unavailable'};
+    return {success:false,message:'Mapped provider identity unavailable: '+(options.rotationRejected?.get(Number(target.igdb_id)) ?? 'invalid mapping')};
   const verifiedId = Number(target?.rawg_id ?? expectedRawgId);
   const rawgDetail = verifiedId > 0 && Number.isSafeInteger(verifiedId) ? await getRawgGame(verifiedId) : null;
   if (verifiedId > 0 && rawgDetail?.id !== verifiedId) {
@@ -576,15 +586,17 @@ export async function ingestGameDirect(sql, query, options = {}) {
   if (wikiData) { wikiExcerpt = wikiData.excerpt; wikiUrl = wikiData.url; sources.push("wikipedia"); }
 
   // ── Compute scores ──
-  const { communityScore: commScore, criticScore: critScore, criticSourceCount: critN,
-    reviewCount: revCount, confidence: conf, verdictScore: finalScore,
-    steamPositiveCount: sPos, steamTotalCount: sTot } = computeProviderVerdict({
+  const verdict = computeProviderVerdict({
     steamPositiveCount: steamRev?.total_positive ?? null, steamTotalCount: steamRev?.total_reviews ?? null,
     rawgRating: fullGame.rating ?? null, rawgCount: fullGame.ratings_count ?? null,
     igdbRating: ie?.igdbRating ?? null, metacritic: fullGame.metacritic ?? null,
   });
-  const scoreSrc = sTot ? "steam" : ie?.igdbRating ? "igdb"
-    : fullGame.metacritic ? "metacritic" : commScore != null ? "rawg" : null;
+  const scoreSrc = observedScoreSource(verdict, ie?.igdbRating, fullGame.metacritic);
+  if (!scoreSrc) return { success:false, gameId:null, slug:null, alreadyExisted:Boolean(existing),
+    message:'No measured score source. Deferred pending provider evidence.' };
+  const { communityScore: commScore, criticScore: critScore, criticSourceCount: critN,
+    reviewCount: revCount, confidence: conf, verdictScore: finalScore,
+    steamPositiveCount: sPos, steamTotalCount: sTot } = verdict;
   const artworkSteamId = existing?.steam_app_id != null && existing.steam_app_id !== steamAppId ? null : steamAppId;
   const artworkIgdb = igdbData;
   const { fields: verifiedRelease, observed, knownFull: knownFullRelease } =
@@ -922,8 +934,9 @@ export async function reEnrichBatch(sql, { limit = 10, excluded = [] } = {}) {
     (process.env.VERDICT_VERCEL_HOME_CHUNK || process.env.CATALOGUE_VERCEL_ROTATION));
   const reserve = observationsOnly && excluded.length === 7 && batchLimit === 124 ? 50 : 0;
   const pool = await deepRotationCandidates(sql, { excluded, priority, slots:slots+reserve, lockCutoff, admitted:admittedRotation });
+  const rotationRejected = new Map();
   const rotationEvidence = admittedRotation ? await collectRotationEvidence([...priority,...pool], ids =>
-    igdbQ('games', `where id = (${ids.join(',')}) & game_type = 0; fields ${igdbDetailFields}; limit ${ids.length};`)) : null;
+    igdbQ('games', `where id = (${ids.join(',')}); fields game_type,${igdbDetailFields}; limit ${ids.length};`),rotationRejected) : null;
   const rotating = reserve ? selectRotationWindow(pool, slots, rotationEvidence) : pool;
   const all = interleaveRefresh(priority, rotating);
   // Prefer supplemental calls for rows missing batched artwork evidence.
@@ -941,6 +954,7 @@ export async function reEnrichBatch(sql, { limit = 10, excluded = [] } = {}) {
     coverage.screened = pool.length + priority.length;
     coverage.reserveSelected = rotating.filter(row => !pool.slice(0,slots).includes(row)).length;
     coverage.batchedIgdb = all.filter(row => rotationEvidence.has(Number(row.igdb_id))).length;
+    coverage.igdbRejected = rotationRejectionCounts(all,rotationRejected);
   }
   const fullWrites=[];
   let budgetDeferred=0;
@@ -982,7 +996,7 @@ export async function reEnrichBatch(sql, { limit = 10, excluded = [] } = {}) {
 
     let succeeded = false, compactWritten = false, observedFields, reusedGallery;
     try {
-      const r = await ingestGameDirect(sql, game.title, { forceRefresh: true, expectedGameId: game.id, lease:now, rotationEvidence, queuedIgdbId:game.igdb_id, rotating:compact });
+      const r = await ingestGameDirect(sql, game.title, { forceRefresh: true, expectedGameId: game.id, lease:now, rotationEvidence, rotationRejected, queuedIgdbId:game.igdb_id, rotating:compact });
       if (admittedRotation?.fullOnly && r.success) {
         if (r.gameId!==game.id || !r.alreadyExisted || r.compact || !r.fullObservedAt)
           throw Error('Full refresh identity did not match the lease');
