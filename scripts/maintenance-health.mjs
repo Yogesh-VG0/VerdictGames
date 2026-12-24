@@ -1,7 +1,7 @@
 import {inspectEnrichmentWindow,inspectSteamCollection,inspectStorefrontReceipts} from './lib/catalogue-receipts.mjs';
 import {vercelRotation} from '../ops/maintenance-cron/vercel-rotation.mjs';
 import { inspectReviewSnapshot } from './lib/review-rotation.mjs';
-import { measureEnrichment } from './lib/enrichment-capacity.mjs';
+import { inspectCoverageSnapshot } from './lib/enrichment-capacity.mjs';
 import { appendFileSync } from 'node:fs';
 import { connectDb, closeDb } from './lib/db-connect.mjs';
 
@@ -32,7 +32,7 @@ if (process.env.CATALOGUE_MOBILE_CRON_ENABLED === 'true') {
 }
 const sql = connectDb('maintenance-health');
 try {
-  const { rows, coverage, fullSlots, collection } = await sql.begin('isolation level repeatable read read only', async tx => {
+  const { rows, fullSlots, collection } = await sql.begin('isolation level repeatable read read only', async tx => {
     await tx`SET LOCAL lock_timeout='250ms'`;
     await tx`SET LOCAL statement_timeout='1200ms'`;
     await tx`SET LOCAL transaction_timeout='4500ms'`;
@@ -59,7 +59,7 @@ try {
       FROM public.scheduler_runs WHERE job_name=${collector} AND status='success'
         AND started_at>=now()-interval '24 hours' AND finished_at BETWEEN started_at AND now()
       ORDER BY started_at DESC LIMIT 6`) : null;
-    return { rows, fullSlots, collection, coverage:await measureEnrichment(tx) };
+    return { rows, fullSlots, collection };
   });
   const reviews = await inspectReviewSnapshot(sql);
   const summary = ['Successful job receipts cover the last ten days. Reported row changes may include repeat updates. Publication requires a separate receipt.', '',
@@ -134,30 +134,36 @@ try {
       console.warn('::warning title=Steam excerpt backlog::Check rotation throughput, eligibility, quarantines and provider failures.');
     }
   }
-  const held=process.env.CATALOGUE_SCOPED_PUBLICATION_HOLD==='true';
-  console.log(JSON.stringify({fullEnrichment:coverage,publicationHeld:held,activeRotation}));
-  summary.push('', '### Full enrichment across the catalogue',
-    '', `${coverage.fresh}/${coverage.total} current within 45 days. ${coverage.backlog} overdue or unknown, ${coverage.unknown} missing or future dated, ${coverage.ancient} older than 90 days.`,
-    '', `Compact only job observations: ${coverage.compact_week} games in seven days, ${coverage.compact_fresh} in 45 days. Core coverage from either pass: ${coverage.core_fresh}/${coverage.total} distinct games in 45 days. Compact passes never advance full coverage.`,
-    '', `IGDB screenshot evidence within 45 days: ${coverage.gallery_fresh}/${coverage.gallery_scope} mapped, oldest ${coverage.gallery_oldest_hours ?? 'unknown'} h. Steam listing evidence: ${coverage.listing_fresh}/${coverage.listing_scope} mapped, oldest ${coverage.listing_oldest_hours ?? 'unknown'} h. Unknown data or changed identities do not count as verified.`,
-    '', `Distinct games with a full enrichment timestamp in the last 24 hours: ${coverage.full_day}. Target: ${coverage.required_per_day}. Shortfall: ${coverage.full_day_deficit}. Includes all writers. Scheduled readbacks and publication are verified separately.`,
-    '', `Oldest known age ${coverage.oldest_hours ?? 'unavailable'} hours. Distinct rows in seven days ${coverage.week}. Minimum steady pace ${coverage.distinct_week_floor} per week before priority repeats.`);
-  summary.push('', '### Games with current core and applicable supplementary evidence',
-    '', `${coverage.field_fresh}/${coverage.total} within 45 days. Backlog ${coverage.field_backlog}, including ${coverage.field_unknown} unknown. Oldest complete evidence ${coverage.field_oldest_hours ?? 'unknown'} h.`,
-    '', `${coverage.field_week} distinct games covered in seven days against a steady-state target of ${coverage.distinct_week_floor}. Minimum daily pace ${coverage.required_per_day}. These counts exclude shared or mismatched provider observations.`);
-  if (coverage.field_week_deficit > 0 && coverage.field_backlog > 0) {
-    console.warn(`::warning title=Field coverage below required pace::Short by ${coverage.field_week_deficit} distinct games over seven days. Backlog ${coverage.field_backlog}. Publication hold active = ${held}.`);
-  }
-  if (coverage.gallery_fresh < coverage.gallery_scope || coverage.listing_fresh < coverage.listing_scope) {
-    console.warn('::warning title=Supplemental evidence incomplete::Review missing IGDB galleries and Steam listing coverage.');
-  }
-  if (coverage.below_pace) {
-    console.warn('::warning title=Full enrichment below required pace::Review provider capacity and rotation. Publication hold active = '+held);
-    if (held && !activeRotation && process.env.CATALOGUE_INDEPENDENT_HEALTH==='true' && coverage.full_day_deficit>0)
-      stale.push('publication hold with full enrichment below both daily and weekly targets');
-    else if ((!held || activeRotation) && process.env.CATALOGUE_ROTATION_CAPACITY==='full-v2' && coverage.full_day_deficit>0)
-      stale.push('full enrichment below both daily and weekly targets');
-    else if (!held && coverage.week===0) stale.push('full enrichment stalled for seven days');
+  const coverage = await inspectCoverageSnapshot(sql);
+  if (!coverage) {
+    summary.push('', 'Full enrichment coverage unavailable. The snapshot exceeded its deadline. No partial counts accepted.');
+    stale.push('full enrichment coverage unavailable');
+  } else {
+    const held=process.env.CATALOGUE_SCOPED_PUBLICATION_HOLD==='true';
+    console.log(JSON.stringify({fullEnrichment:coverage,publicationHeld:held,activeRotation}));
+    summary.push('', '### Full enrichment across the catalogue',
+      '', `${coverage.fresh}/${coverage.total} current within 45 days. ${coverage.backlog} overdue or unknown, ${coverage.unknown} missing or future dated, ${coverage.ancient} older than 90 days.`,
+      '', `Compact only job observations: ${coverage.compact_week} games in seven days, ${coverage.compact_fresh} in 45 days. Core coverage from either pass: ${coverage.core_fresh}/${coverage.total} distinct games in 45 days. Compact passes never advance full coverage.`,
+      '', `IGDB screenshot evidence within 45 days: ${coverage.gallery_fresh}/${coverage.gallery_scope} mapped, oldest ${coverage.gallery_oldest_hours ?? 'unknown'} h. Steam listing evidence: ${coverage.listing_fresh}/${coverage.listing_scope} mapped, oldest ${coverage.listing_oldest_hours ?? 'unknown'} h. Unknown data or changed identities do not count as verified.`,
+      '', `Distinct games with a full enrichment timestamp in the last 24 hours: ${coverage.full_day}. Target: ${coverage.required_per_day}. Shortfall: ${coverage.full_day_deficit}. Includes all writers. Scheduled readbacks and publication are verified separately.`,
+      '', `Oldest known age ${coverage.oldest_hours ?? 'unavailable'} hours. Distinct rows in seven days ${coverage.week}. Minimum steady pace ${coverage.distinct_week_floor} per week before priority repeats.`);
+    summary.push('', '### Games with current core and applicable supplementary evidence',
+      '', `${coverage.field_fresh}/${coverage.total} within 45 days. Backlog ${coverage.field_backlog}, including ${coverage.field_unknown} unknown. Oldest complete evidence ${coverage.field_oldest_hours ?? 'unknown'} h.`,
+      '', `${coverage.field_week} distinct games covered in seven days against a steady-state target of ${coverage.distinct_week_floor}. Minimum daily pace ${coverage.required_per_day}. These counts exclude shared or mismatched provider observations.`);
+    if (coverage.field_week_deficit > 0 && coverage.field_backlog > 0) {
+      console.warn(`::warning title=Field coverage below required pace::Short by ${coverage.field_week_deficit} distinct games over seven days. Backlog ${coverage.field_backlog}. Publication hold active = ${held}.`);
+    }
+    if (coverage.gallery_fresh < coverage.gallery_scope || coverage.listing_fresh < coverage.listing_scope) {
+      console.warn('::warning title=Supplemental evidence incomplete::Review missing IGDB galleries and Steam listing coverage.');
+    }
+    if (coverage.below_pace) {
+      console.warn('::warning title=Full enrichment below required pace::Review provider capacity and rotation. Publication hold active = '+held);
+      if (held && !activeRotation && process.env.CATALOGUE_INDEPENDENT_HEALTH==='true' && coverage.full_day_deficit>0)
+        stale.push('publication hold with full enrichment below both daily and weekly targets');
+      else if ((!held || activeRotation) && process.env.CATALOGUE_ROTATION_CAPACITY==='full-v2' && coverage.full_day_deficit>0)
+        stale.push('full enrichment below both daily and weekly targets');
+      else if (!held && coverage.week===0) stale.push('full enrichment stalled for seven days');
+    }
   }
   if (process.env.GITHUB_STEP_SUMMARY) appendFileSync(process.env.GITHUB_STEP_SUMMARY, summary.join('\n') + '\n');
   if (stale.length) {
