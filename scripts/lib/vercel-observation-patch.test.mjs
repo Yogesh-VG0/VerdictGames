@@ -50,6 +50,33 @@ test('Vercel updates only measured fields and never credits protected gallery or
   assert.deepEqual(evidence,{galleryId:2, listingId:3});
 });
 
+test('only an independently corroborated exact stored gallery gets observation credit without a media write',()=>{
+  const owner = {...identity,unique_igdb:true};
+  const rawg = {id:1,name:'Signal'};
+  const screenshots = Array.from({length:6},(_,i)=>({image_id:'sc'+i,width:1920,height:1080}));
+  const igdb = {id:2,name:'Signal',game_type:0,screenshots,websites:[{url:'https://store.steampowered.com/app/3/'}]};
+  const stored = screenshots.map(s=>'https://images.igdb.com/igdb/image/upload/t_screenshot_big/'+s.image_id+'.jpg');
+  const check = (change={},game=owner) => {
+    const result=vercelObservationPatch({...identity,...observation,screenshots:stored},game,evidence,
+      {rawg,igdb,stored,...change});
+    assert.equal(result.updateHeader,false);
+    assert.deepEqual(result.upd,observation);
+    return result.evidence.galleryId;
+  };
+  assert.equal(check(),2);
+  assert.equal(check({},identity),null);
+  for (const change of [
+    {stored:null},{stored:stored.slice(0,5)},{stored:[...stored].reverse()},
+    {stored:[...stored.slice(0,5),'https://example.org/sc5.jpg']},
+    {rawg:{...rawg,id:4}},{rawg:{...rawg,name:'Signal Remastered'}},
+    {igdb:{...igdb,id:4}},{igdb:{...igdb,game_type:9}},
+    {igdb:{...igdb,websites:[]}},{igdb:{...igdb,websites:[{url:'https://store.steampowered.com/app/33/'}]}},
+    {igdb:{...igdb,screenshots:screenshots.slice(0,5)}},
+    {igdb:{...igdb,screenshots:[...screenshots.slice(0,5),screenshots[0]]}},
+    {igdb:{...igdb,screenshots:[...screenshots.slice(0,5),{...screenshots[5],width:320}]}},
+  ]) assert.equal(check(change),null);
+});
+
 test('a changed provider, missing observation or newly linked Steam app cannot earn refresh credit',()=>{
   const patch = {...identity,...observation};
   for (const change of [{rawg_id:8},{igdb_id:8},{steam_app_id:8},{last_enriched_at:null},

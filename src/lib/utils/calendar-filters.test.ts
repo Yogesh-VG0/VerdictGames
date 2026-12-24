@@ -1,5 +1,5 @@
 import { it, expect } from 'vitest';
-import { calendarDestination, calendarFilters, getCalendarStatus, matchesCalendarEntry } from './calendar-filters';
+import { calendarView, calendarDestination, calendarFilters, getCalendarStatus, matchesCalendarEntry } from './calendar-filters';
 import { PLATFORM_FILTER_OPTIONS } from '@/components/ui/PlatformIcon';
 
 it('round trips every calendar filter and month without turning a family into an exact generation', () => {
@@ -43,4 +43,18 @@ it('does not restore a hidden future-only filter when navigating back to the las
   expect(calendarDestination('', 'Nintendo Switch 2', true, 'last30')).toBe('/calendar?range=last30&platform=switch-2');
   params.set('range', 'week');
   expect(calendarFilters(params).future).toBe(true);
+});
+
+it('preserves evidence filters through month, range and platform navigation', () => {
+  for (const view of ['All','Confirmed','Scheduled','Unconfirmed'] as const) {
+    for (const range of [undefined,'week','last30'] as const) {
+      const path = calendarDestination('2026-12','Nintendo Switch 2',true,range,view);
+      const query = new URL(path,'https://example.test').searchParams;
+      expect(calendarView(query.get('status'))).toBe(view);
+      expect(query.has('status')).toBe(view !== 'All');
+      expect(calendarFilters(query)).toMatchObject({platform:'Nintendo Switch 2',future:range !== 'last30'});
+    }
+  }
+  expect(calendarView(['confirmed','scheduled'])).toBe('All');
+  expect(calendarView('__proto__')).toBe('All');
 });

@@ -129,7 +129,7 @@ export function supplementalEvidence(igdb, steam, appId) {
 // Called only after the catalogue identity and provider observations pass.
 // Six distinct usable IGDB screenshots fill the rendered gallery. Every one
 // also outranks the RAWG screenshot fallback for the landscape header.
-function fullRotationGallery(confirmed, mappedId) {
+export function fullRotationGallery(confirmed, mappedId) {
   if (!Number.isSafeInteger(mappedId) || mappedId<=0 ||
       supplementalEvidence(confirmed, null, null).galleryId!==mappedId) return false;
   const shots=confirmed.screenshots.slice(0,6);

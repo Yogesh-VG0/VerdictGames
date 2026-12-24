@@ -1,8 +1,38 @@
 import { expect, it } from 'vitest';
 import { calendarPlatformOption } from '@/components/ui/PlatformIcon';
-import { discoveryLink, EXPLORE_PLATFORMS } from './explore-filters';
+import { discoveryGroups, discoveryLink, EXPLORE_PLATFORMS, parseExploreFilters } from './explore-filters';
 import { calendarDestination } from './calendar-filters';
-import { parseSearchPageState } from '@/lib/search';
+import { discoveryScopeError, parseSearchPageState } from '@/lib/search';
+
+it('rolls annual links forward and keeps supported platform and order without leaking paging', () => {
+  for (const platform of EXPLORE_PLATFORMS) {
+    for (const sort of ['default', 'rating', 'popular']) {
+      const query = new URLSearchParams({type:'popular-in-year',platform,pageSize:'40',year:'2026',sort,page:'3'});
+      const filters = parseExploreFilters(key => query.get(key), 2027);
+      const groups = discoveryGroups(filters, 2027, true);
+      expect(groups[0].links.map(link => [link.label, link.active])).toEqual([['Best of 2027 so far',false],['Best of 2026',true]]);
+      for (const [index, link] of groups[0].links.entries()) {
+        const params = new URL(link.href, 'https://example.test').searchParams;
+        expect(parseExploreFilters(key => params.get(key), 2027)).toMatchObject({
+          type:'popular-in-year', platform, sort, pageSize:40, year:2027-index, page:1,
+        });
+      }
+      for (const {href} of groups.flatMap(group => group.links).filter(link => link.href.startsWith('/search?'))) {
+        const parsed = new URL(href, 'https://example.test');
+        const state = parseSearchPageState(parsed.searchParams);
+        expect(discoveryScopeError(state.games)).toBeUndefined();
+      }
+    }
+  }
+});
+
+it('never transfers RAWG All-Time order onto annual review rankings or exposes disabled charts', () => {
+  const filters = parseExploreFilters(key => key === 'type' ? 'all-time' : null, 2026);
+  const groups = discoveryGroups(filters, 2026, false);
+  const params = new URL(groups[0].links[1].href, 'https://example.test').searchParams;
+  expect(parseExploreFilters(key => params.get(key), 2026)).toMatchObject({type:'popular-in-year',sort:'popular',year:2025});
+  expect(groups.flatMap(group => group.links).some(link => /highest-rated|hidden-gems|developers|#studios/.test(link.href))).toBe(false);
+});
 
 it('keeps Switch 2 exact and uses families only for generations with no dedicated Calendar option', () => {
   for (const value of EXPLORE_PLATFORMS) {
