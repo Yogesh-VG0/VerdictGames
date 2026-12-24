@@ -1,6 +1,19 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {maintenanceSource, verifyFullWrites, discoveryOutcome, inspectFullSlots, inspectEnrichmentWindow} from './catalogue-receipts.mjs';
+import {maintenanceSource, verifyFullWrites, discoveryOutcome, inspectFullSlots, inspectEnrichmentWindow, inspectStorefrontReceipts} from './catalogue-receipts.mjs';
+
+test('only separately confirmed, visible and unique scheduled releases count',()=>{
+  const a = 'a'.repeat(64), b = 'b'.repeat(64);
+  const first = {slot:'2026-12-24T08:53:00.000Z', reservation:a, confirmation:a, generation:a, game_id:'a', visible:true};
+  const second = {slot:'2026-12-24T20:53:00.000Z', reservation:b, confirmation:b, generation:b, game_id:'b', visible:true};
+  assert.deepEqual(inspectStorefrontReceipts([]),{confirmed:0,invalid:0});
+  assert.deepEqual(inspectStorefrontReceipts([first,second]),{confirmed:2,invalid:0});
+  for (const change of [{confirmation:null},{generation:null},{reservation:b},{visible:false},
+    {slot:'2026-12-24T02:53:00.000Z'},{slot:second.slot},{game_id:'b'},
+    {reservation:b,confirmation:b,generation:b}]) {
+    assert.deepEqual(inspectStorefrontReceipts([second,{...first,...change}]),{confirmed:1,invalid:1});
+  }
+});
 
 test('scheduler source requires a correctly claimed slot for that job',()=>{
   const env={AUTOMATIC_SLOT:'2026-12-22T06:47:00.000Z',CATALOGUE_ROTATION_CLAIMED:'true',
