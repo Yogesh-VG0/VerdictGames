@@ -1,15 +1,38 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { ingestGameDirect, vercelObservationPatch } from './ingest-pipeline.mjs';
+import { ingestGameDirect, observedScoreSource, vercelObservationPatch } from './ingest-pipeline.mjs';
+import { computeProviderVerdict } from '../../src/lib/utils/scoring.ts';
+import { preserveRefreshEvidence } from '../../src/lib/external/catalogue-observation.mjs';
 
 const identity = {rawg_id:1, igdb_id:2, steam_app_id:3};
 const observation = {
   last_enriched_at:'2026-12-22T00:00:00Z', enrichment_sources:['rawg','igdb','steam'],
-  verdict_score:81, score:81, review_count:100, steam_positive_count:80, steam_total_count:100,
+  verdict_score:81, score:81, score_source:'steam', review_count:100, steam_positive_count:80, steam_total_count:100,
   rawg_rating:4, igdb_rating:85, platforms:['PC'],
 };
 const evidence = {galleryId:2, listingId:3};
+
+test('unrated 2XKO observations defer without a synthetic source, database write or freshness credit',()=>{
+  const game = {rawg_id:1015740, igdb_id:126460, steam_app_id:null};
+  const inputs = {steamTotalCount:null, steamPositiveCount:null, rawgRating:0, rawgCount:0,
+    igdbRating:null, metacritic:null};
+  const source = (changes={}) => {
+    const data = {...inputs,...changes};
+    return observedScoreSource(computeProviderVerdict(data), data.igdbRating, data.metacritic);
+  };
+  assert.equal(source(),null);
+  assert.equal(source({igdbRating:108,metacritic:-5}),null);
+  assert.equal(source({rawgRating:4, rawgCount:80}), 'rawg');
+  assert.equal(source({igdbRating:0, metacritic:71}), 'metacritic');
+  assert.equal(source({igdbRating:83}), 'igdb');
+  assert.equal(source({steamTotalCount:15,steamPositiveCount:0}), 'steam');
+  const partial = {...game,last_enriched_at:observation.last_enriched_at,enrichment_sources:['rawg','igdb'],
+    score:0, verdict_score:0, review_count:0, score_source:source(), rawg_rating:0, platforms:['PC']};
+  assert.throws(()=>vercelObservationPatch(partial,game,evidence), /Incomplete/);
+  preserveRefreshEvidence(partial, {...game,score_source:'rawg',score:60});
+  assert.deepEqual(partial,{...game, platforms:['PC']});
+});
 
 test('Vercel updates only measured fields and never credits protected gallery or header changes',()=>{
   const sql = readFileSync(new URL('../../ops/catalogue/publication/install-vercel-rotation.sql',import.meta.url),'utf8');
