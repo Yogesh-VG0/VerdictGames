@@ -12,8 +12,8 @@ import { OrientedCardImage } from "@/components/CatalogueCardArtwork";
 import { artworkKind, catalogueGameHref, upcomingGameHref } from "@/lib/utils/artwork";
 import CatalogueCardDestination from "@/components/CatalogueCardDestination";
 import { formatReleaseTiming } from '@/lib/utils/release-timing';
-import { growthCaption } from '@/lib/utils/growth-caption';
-import SteamObservationTime from "@/components/SteamObservationTime";
+import { growthEvidence } from '@/lib/utils/growth-caption';
+import CardActivity from "./CardActivity";
 
 type RenderedGameCard = Omit<GameCardData, "verdictSummary"> & Partial<Pick<GameCardData, "verdictSummary">>;
 
@@ -39,7 +39,13 @@ function isUnreleased(game: RenderedGameCard): boolean {
   return game.isProvisional || game.verdictLabel === "COMING SOON";
 }
 
-const compactPlayers = new Intl.NumberFormat("en", { notation: "compact", maximumFractionDigits: 1 });
+// The activity button must never be nested in the game's link. Stretch the
+// linked title over these cards while leaving the evidence control above it.
+function CardFrame({ measured, ...props }: React.ComponentProps<typeof CatalogueCardDestination> & { measured: boolean }) {
+  return measured ? <div className={cn("relative", props.className)}>{props.children}</div>
+    : <CatalogueCardDestination {...props} />;
+}
+
 const momentumDateFormat = new Intl.DateTimeFormat("en", { month: "short", day: "numeric", timeZone: "UTC" });
 
 function TrendingEvidence({ game }: { game: RenderedGameCard }) {
@@ -115,33 +121,28 @@ export default function GameCard({
   const measured = ['Trending Up', 'Popular Now', 'Past Momentum'].includes(game.trendingReason ?? '')
       && Number.isSafeInteger(game.currentPlayers) && (game.currentPlayers ?? 0) > 0
       && Number.isFinite(Date.parse(game.playersUpdatedAt ?? ''));
-  const growth = measured ? growthCaption(game) : null;
-  const signal = measured && (
-    <>
-      <span className="block">{game.trendingReason}</span>
-      {growth && <span className="block font-medium text-foreground">{growth}</span>}
-      <span className="block text-[11px] leading-4">Observed <SteamObservationTime observedAt={game.playersUpdatedAt} /></span>
-    </>
-  );
+  const growth = measured ? growthEvidence(game) : null;
+  const signal = measured && <CardActivity title={game.title} count={game.currentPlayers!}
+    observedAt={game.playersUpdatedAt!} historical={game.trendingReason === 'Past Momentum'} growth={growth} />;
   const label = [
     game.title,
-    measured && `${game.currentPlayers?.toLocaleString('en-US')} Steam players`,
-    measured && game.trendingReason,
-    growth,
-    measured && `Observed ${new Date(game.playersUpdatedAt!).toUTCString()}`,
     position != null && `Result ${position}`,
     status,
     status !== "Date TBA" && yearFromGame(game),
     rated && `${ratingLabel} ${game.score} out of 100`,
     rated && game.confidence != null && game.confidence < 0.3 && "Limited rating evidence",
   ].filter(Boolean).join(", ");
+  const title = measured ? <CatalogueCardDestination href={href} label={label} prefetch={prefetch}
+    className="after:absolute after:inset-0 after:z-10 after:rounded-xl focus-visible:after:outline-2 focus-visible:after:-outline-offset-2 focus-visible:after:outline-accent">
+    {game.title}
+  </CatalogueCardDestination> : game.title;
   if (variant === "compact") {
     const confidence = rated && !game.isPreview ? verdictConfidencePercent(game) : undefined;
     const count = game.reviewCount;
     const established = game.trendingReason === 'Established Popularity'
       && Number.isSafeInteger(game.steamReviewCount) && (game.steamReviewCount ?? 0) > 0;
     return (
-      <CatalogueCardDestination href={href} label={label} prefetch={prefetch}
+      <CardFrame measured={measured} href={href} label={label} prefetch={prefetch}
         className="group flex items-center gap-2 rounded-xl px-2 py-3 hover:bg-surface-2 focus-visible:outline-2 focus-visible:outline-accent sm:gap-4 sm:px-4 sm:py-2">
         {position != null && <span className="w-7 shrink-0 text-center text-xs tabular-nums text-secondary">
           <span className="sr-only">Result </span>{position}
@@ -151,7 +152,7 @@ export default function GameCard({
             : <Gamepad2 aria-hidden className="size-5 text-secondary" />}
         </div>
         <span className="grid min-w-0 flex-1 items-center gap-1 text-xs text-secondary md:grid-cols-[minmax(0,1fr)_12rem_9rem] md:gap-x-4">
-          <span className="block text-sm font-semibold text-foreground [overflow-wrap:anywhere] group-hover:underline sm:text-base">{game.title}</span>
+          <span className="block text-sm font-semibold text-foreground [overflow-wrap:anywhere] group-hover:underline sm:text-base">{title}</span>
           <span className="flex flex-wrap items-center gap-2 md:col-start-1 md:row-start-2">
             {status && <span>{status}</span>}
             {status !== "Date TBA" && yearFromGame(game)}
@@ -165,18 +166,15 @@ export default function GameCard({
               {confidence != null && (game.confidence ?? 0) < 0.3 && " · Limited evidence"}
             </span>
           )}
-          {game.trendingReason && <span className="grid min-w-0 gap-1 tabular-nums md:col-start-3 md:row-span-2 md:row-start-1">
-            {measured ? <>
-              <span className="font-semibold text-foreground">{game.currentPlayers?.toLocaleString('en-US')} Steam players</span>
-              {signal}
-            </> : established ? <span>{game.steamReviewCount?.toLocaleString('en-US')} Steam reviews</span>
+          {game.trendingReason && <span className="@container/activity grid min-w-0 gap-1 tabular-nums md:col-start-3 md:row-span-2 md:row-start-1">
+            {measured ? signal : established ? <span>{game.steamReviewCount?.toLocaleString('en-US')} Steam reviews</span>
               : <span className="w-fit">{game.trendingReason}</span>}
           </span>}
         </span>
         <span className="w-14 shrink-0 text-center text-xs text-secondary sm:w-20">
           {rated ? <><span className="block text-xl font-bold tabular-nums text-foreground">{game.score}</span>{ratingLabel}</> : "Unrated"}
         </span>
-      </CatalogueCardDestination>
+      </CardFrame>
     );
   }
   if (variant === "spotlight") {
@@ -258,7 +256,7 @@ export default function GameCard({
   }
 
   return (
-    <CatalogueCardDestination href={href} label={label} prefetch={prefetch} className={cn("block group rounded-2xl focus-visible:outline-2 focus-visible:outline-accent", className)}>
+    <CardFrame measured={measured} href={href} label={label} prefetch={prefetch} className={cn("block group rounded-2xl focus-visible:outline-2 focus-visible:outline-accent", className)}>
       <article
         className={cn(
           "relative rounded-2xl border border-border bg-surface overflow-hidden signal-card h-full hover:border-border-hover",
@@ -323,19 +321,14 @@ export default function GameCard({
 
         </div>
 
-        <div className="p-3 sm:p-3.5 space-y-1.5">
+        <div className={cn("p-3 sm:p-3.5 space-y-1.5", measured && "@container/activity")}>
           <h3 className="catalogue-card-title break-words text-sm font-semibold leading-5 text-foreground line-clamp-2 group-hover:text-accent transition-colors">
-            {game.title}
+            {title}
           </h3>
 
           {game.verdictLabel === 'NOT YET RATED' && <VerdictBadge label={game.verdictLabel} size="sm" />}
           {hasRealScore(game) && game.confidence != null && game.confidence < 0.3 && <p className="text-xs text-secondary">Limited rating evidence</p>}
-          {measured ? (
-            <div className="text-xs leading-4 text-secondary tabular-nums">
-              <p className="font-medium text-foreground">{compactPlayers.format(game.currentPlayers!)} Steam players</p>
-              {signal}
-            </div>
-          ) : <div className="flex flex-wrap items-center gap-1 text-xs text-secondary font-medium min-h-[16px]">
+          {measured ? signal : <div className="flex flex-wrap items-center gap-1 text-xs text-secondary font-medium min-h-[16px]">
             {game.releaseStatus === 'early-access' && !isUnreleased(game) ? <span className="font-semibold text-accent">Early Access</span> : game.genres.length > 0 ? game.genres.slice(0, 2).map((g, i) => (
               <span key={g}>
                 {i > 0 && <span className="mx-0.5 opacity-40">&middot;</span>}
@@ -345,6 +338,6 @@ export default function GameCard({
           </div>}
         </div>
       </article>
-    </CatalogueCardDestination>
+    </CardFrame>
   );
 }

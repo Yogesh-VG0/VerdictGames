@@ -1,3 +1,4 @@
+import { visibleExploreSorts } from '@/lib/utils/explore-filters';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 const state = vi.hoisted(() => ({ rows: [] as Record<string, unknown>[], compact: null as Record<string,unknown>|null, upcoming: vi.fn(), dates: vi.fn(), portraits: vi.fn().mockResolvedValue([]) }));
 vi.mock('next/cache', () => ({ unstable_cache: (fn: unknown) => fn }));
@@ -49,6 +50,18 @@ describe('Explore catalogue regressions', () => {
     expect((await read(2)).items.map(x=>x.rawgId)).toEqual([8002,8004]);
     expect((await read(1,'PC')).items.map(x=>x.rawgId)).toEqual([8003,8002]);
     expect((await loadExplore('best-of-year')).items[0].rawgId).toBe(8000);
+  });
+  it('distinguishes interest values even when the order agrees and hides unavailable or identical signals', async () => {
+    for (const [factor, show] of [[0, false], [1, false], [2, true]] as const) {
+      state.upcoming.mockResolvedValue({count:2, results:[10,5].map(added => ({
+        id:8100+added, name:'Preview '+added, slug:'preview-'+added, released:'2099-04-01',
+        background_image:'poster.jpg', tags:[], genres:[], tba:false, rating:0, ratings_count:0,
+        platforms:[], added, added_by_status:{toplay:factor ? added / factor : 0},
+      }))});
+      const list = await loadExplore('best-of-year',1,1);
+      expect(list.interestMetrics?.additions).toBe(true);
+      expect(visibleExploreSorts('best-of-year', list).some(option => option.value === 'want-to-play')).toBe(show);
+    }
   });
   it('does not substitute review volume when direct interest is unavailable', async () => {
     state.upcoming.mockRejectedValue(new Error('provider offline'));

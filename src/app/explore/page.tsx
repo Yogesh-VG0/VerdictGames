@@ -31,6 +31,10 @@ export default async function ExplorePage({ searchParams }: { searchParams: Prom
     return <DeferredResults view="genre"/>;
   const filters = parseExploreFilters(key => typeof params[key] === 'string' ? params[key] : null);
   const { type, page, year, genre, sort, platform } = filters;
+  // Let the annual selector stream independently of the chart on a cold discovery index.
+  const years = type === 'popular-in-year'
+    ? import('@/lib/services/public-discovery').then(({catalogueYears}) => catalogueYears('annual', platform || 'All')).catch(() => [])
+    : undefined;
   const initialData = await loadExplore(type, page, filters.pageSize, year, genre, sort, platform).catch(() => undefined);
-  return <ExploreClientPage initialData={initialData} initialKey={exploreFilterKey(filters)} />;
+  return <ExploreClientPage years={years} initialData={initialData} initialKey={exploreFilterKey(filters)} />;
 }

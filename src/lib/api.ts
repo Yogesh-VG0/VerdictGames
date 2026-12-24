@@ -809,6 +809,7 @@ export interface RawgListGameItem {
 }
 
 export interface RawgListResponse {
+  interestMetrics?: { additions: boolean; wantToPlay: boolean; distinct: boolean };
   notice?: string;
   source?: 'rawg' | 'catalogue';
   fetchedAt?: string;

@@ -87,5 +87,11 @@ export async function loadUpcomingSearch(state:SearchGamesState,localRead:Promis
       ? 'Upcoming discovery is temporarily unavailable. Showing saved catalogue games.'
       : 'Some upcoming details are temporarily unavailable. Showing the games we could load.');
   const pageSize=25,start=(state.page-1)*pageSize;
-  return {items:cards.slice(start,start+pageSize),total:cards.length,page:state.page,pageSize,hasMore:start+pageSize<cards.length,totalIsExact:complete,...(notice?{notice}:{})};
+  const upcomingYears = [...new Set(providerCards.flatMap(game=>{
+    const timing=game.releaseTiming;
+    return timing && timing.precision!=='tba' && timing.value && /^\d{4}/.test(timing.value) &&
+      isPublicSafeGame(game) && isPrimaryDiscoveryGame(game) && matches(game,{...state,year:''})
+      ? [Number(timing.value.slice(0,4))] : [];
+  }))];
+  return {upcomingYears,items:cards.slice(start,start+pageSize),total:cards.length,page:state.page,pageSize,hasMore:start+pageSize<cards.length,totalIsExact:complete,...(notice?{notice}:{})};
 }

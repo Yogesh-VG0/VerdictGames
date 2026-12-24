@@ -46,5 +46,5 @@ function ActiveResults({view}:{view:View}) {
   }, [view,url]);
   if (view==='owned') return <OwnedResults slug={url.pathname.split('/').pop()!}/>;
   if (view==='genre') return <ExploreClientPage/>;
-  return <SearchClientPage filterYear={new Date().getUTCFullYear()} initialState={parseSearchPageState(url.searchParams)} initialGamesData={null}/>;
+  return <SearchClientPage initialState={parseSearchPageState(url.searchParams)} initialGamesData={null}/>;
 }

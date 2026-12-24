@@ -9,19 +9,19 @@ it('hydrates Search years from the prepared render even after epoch startup or a
   try {
     vi.setSystemTime(0);
     const { default: SearchClientPage } = await import('./SearchClientPage');
-    const render = (filterYear: number) => {
+    const render = (all: number[]) => {
       const page = createElement(SearchClientPage, {
-        initialState: parseSearchPageState({}), initialGamesData: null, filterYear,
+        initialState: parseSearchPageState({}), initialGamesData: null, yearOptions:{all,released:all,upcoming:[]},
       });
       const html = renderToStaticMarkup(createElement(QueryClientProvider, { client: new QueryClient() }, page));
       return Array.from(html.matchAll(/<option value="(\d{4})">\1<\/option>/g), match => Number(match[1]));
     };
     vi.setSystemTime(new Date('2026-12-31T23:59:59Z'));
-    const years = render(2026);
-    expect(years).toEqual(Array.from({ length: 62 }, (_, i) => 2031 - i));
+    const years = render([2026, 2024, 1998]);
+    expect(years).toEqual([2026, 2024, 1998]);
     vi.setSystemTime(new Date('2027-01-01T00:00:01Z'));
-    expect(render(2026)).toEqual(years);
-    expect(render(2027)[0]).toBe(2032);
+    expect(render([2026, 2024, 1998])).toEqual(years);
+    expect(render([2027,2024])[0]).toBe(2027);
   } finally {
     vi.useRealTimers();
   }

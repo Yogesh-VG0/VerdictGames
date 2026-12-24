@@ -288,6 +288,7 @@ export interface SearchFilters extends ChartFilters {
 }
 
 export interface PaginatedResponse<T> {
+  upcomingYears?: number[];
   notice?: string;
   nextCursor?: string;
   items: T[];

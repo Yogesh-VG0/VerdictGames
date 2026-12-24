@@ -1,3 +1,5 @@
+import { hasEarlyAccessSignal, hasKnownFullRelease, hasUnavailableStatus, hasUnreleasedStatus } from '../utils/release-status';
+import { reconcileStoreRelease } from '../utils/store-release-history.mjs';
 import { buildStudioDirectory, type StudioEntry } from './studio-directory';
 import { gzipSync, gunzipSync } from 'node:zlib';
 import { unstable_cache } from 'next/cache';
@@ -14,6 +16,8 @@ const columns = rankColumns + ',confidence,score,monetization,is_free';
 const limit = 1000;
 
 type Source = Parameters<typeof isPublicContentAllowed>[0] & {
+  release_date?:string|null; release_status?:string|null; review_count?:number|null;
+  explore_primary_safe?:boolean|null; is_provisional?:boolean|null;
   id:string; slug:string; developer:string|null; publisher:string|null; cover_image?:string|null;
   platforms:string[]|null; genres:string[]|null;
 };
@@ -42,7 +46,8 @@ export async function prepareDiscoverySnapshot(denied:string[], read:(
     ...row, developer:row.developer ?? '', publisher:row.publisher ?? '',
     platforms:row.platforms ?? [], genres:row.genres ?? [],
   }));
-  const index = buildDiscoveryIndex(permitted,new Map(),day);
+  const base = buildDiscoveryIndex(permitted,new Map(),day);
+  const index = { ...base, ...browseFacets(permitted,base.rows,day) };
   for (const key of ['highest-rated-v2','most-reviewed-v2','hidden-gems-v2','co-op-v1','multiplayer-v1','review-counts-v1'])
     if (!index.witnesses.includes(key)) throw new Error('Incomplete discovery evidence');
   // A directory must never push the existing chart cache past its limit.
@@ -70,9 +75,9 @@ const snapshot = unstable_cache(async (denied:string[]) => prepareDiscoverySnaps
   const {data,error,count} = await query.abortSignal(signal);
   if (error) throw error;
   return {data:data as unknown as Source[],count};
-}), ['discovery-public-v4',visibilityExclusions], {revalidate:86400,tags:['discovery-index']});
+}), ['discovery-public-v5',visibilityExclusions], {revalidate:86400,tags:['discovery-index']});
 
-let current: {packed:string; index: ReturnType<typeof buildDiscoveryIndex> & { studios?: StudioEntry[] }} | undefined;
+let current: {packed:string; index: ReturnType<typeof buildDiscoveryIndex> & ReturnType<typeof browseFacets> & { studios?: StudioEntry[] }} | undefined;
 let inflight: Promise<string> | undefined;
 async function readIndex() {
   const denied = checkedExclusions(process.env.VERDICT_DISCOVERY_EXCLUSIONS ?? '');
@@ -95,4 +100,61 @@ export async function publicDiscoveryPage(state:SearchGamesState) {
   const index = await readIndex();
   const params = new URL(buildSearchApiPath(searchGamesStateToFilters(state)),'https://www.verdict.games').searchParams;
   return {...selectDiscoveryPage(index,params),expiresAt:Date.now()+12000};
+}
+
+
+type YearScope = 'released'|'upcoming'|'annual'|'all';
+type DirectoryRow = {id:string; postings:(string|number)[][]};
+
+// Store only offsets into the checked identity list and distinct years per platform.
+export function browseFacets(games:Source[], rows:DirectoryRow[], day:string) {
+  const byId = new Map(games.map(game => [game.id,game]));
+  const browse:number[] = [];
+  const years = new Map<string, Set<number>>();
+  const add = (key:string, year:number) => {
+    if (!years.has(key)) years.set(key,new Set());
+    years.get(key)!.add(year);
+  };
+  rows.forEach(({id},offset) => {
+    const source = byId.get(id)!;
+    const game = { ...reconcileStoreRelease(source), tags:Array.isArray(source.tags) ? source.tags.filter((tag):tag is string=>typeof tag==='string') : [] };
+    if (game.explore_primary_safe === false || hasUnavailableStatus(game)) return;
+    browse.push(offset);
+    const date = game.release_date;
+    if (!date || !/^\d{4}-\d{2}-\d{2}$/.test(date) || !Number.isFinite(Date.parse(date)) ||
+        new Date(date).toISOString().slice(0,10)!==date) return;
+    const future = date > day;
+    if (future ? hasKnownFullRelease(game) : hasUnreleasedStatus(game) || hasEarlyAccessSignal(game) || game.is_provisional) return;
+    const year = Number(date.slice(0,4));
+    for (const platform of ['All',...(game.platforms ?? [])]) {
+      const key = platform === 'Xbox Series S/X' ? 'Xbox Series X|S' : platform;
+      add('all:'+key,year);
+      add((future?'upcoming:':'released:')+key,year);
+      if (!future && (game.review_count ?? 0)>=100) add('annual:'+key,year);
+    }
+  });
+  browse.sort((a,b) => (byId.get(rows[b].id)?.review_count ?? 0) - (byId.get(rows[a].id)?.review_count ?? 0) || a-b);
+  return {browse, years:Object.fromEntries([...years].map(([key,set])=>[key,[...set].sort((a,b)=>b-a)])) as Record<string,number[]>};
+}
+
+export async function catalogueYears(scope:YearScope='all',platform='All'):Promise<number[]> {
+  return (await readIndex()).years[scope+':'+(platform || 'All')] ?? [];
+}
+
+export async function catalogueBrowseIds(state:SearchGamesState) {
+  const {browse,rows} = await readIndex();
+  const families:Record<string,string[]> = {
+    'PlayStation 5':['PlayStation 4','PlayStation 5'],
+    'Xbox Series X|S':['Xbox One','Xbox Series X|S','Xbox Series S/X'],
+    'Nintendo Switch':['Nintendo Switch','Nintendo Switch 2'],
+  };
+  const platforms = (families[state.platform] ?? [state.platform]).map(value=>value.toLowerCase());
+  return browse.filter(offset=>{
+    const {postings} = rows[offset] as DirectoryRow;
+    const matches = (kind:string, values:string[])=>postings.some(([k,v])=>k===kind && values.includes(String(v)));
+    return (state.platform==='All' || matches('platform',platforms)) &&
+      (!state.genre || matches('genre',[state.genre.toLowerCase()])) &&
+      (!state.year || matches('year',[state.year])) &&
+      (state.monetization==='All' || matches('monetization',[state.monetization.toLowerCase()]));
+  }).map(offset=>rows[offset].id as string);
 }
