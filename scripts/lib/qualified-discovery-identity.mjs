@@ -368,9 +368,10 @@ export function calendarReviewSlot(scheduledAt, now) {
   return { ids: [...calendarReview.keys()], day };
 }
 
-export async function pickIgdbStorefrontCandidate(sql, games, turn, now = new Date(), review = null) {
+export async function pickIgdbStorefrontCandidate(sql, games, turn, now = new Date(), review = null, retry = null) {
   const eligible = new Map();
   for (const game of games) {
+    if (eligible.has(game.id)) return null;
     const identity = igdbStorefrontIdentity(game, now);
     if (identity) eligible.set(game.id, { game, ...identity });
   }
@@ -408,6 +409,14 @@ export async function pickIgdbStorefrontCandidate(sql, games, turn, now = new Da
       return expected && appId === expected[0] && slug === expected[1] &&
         metadata.release_date === expected[2] && metadata.release_status === 'released';
     })?.game ?? null;
+  }
+  if (retry) {
+    const exact = pending.find(row => String(row.game.id)===retry.igdb && String(row.appId)===retry.steam &&
+      row.slug===retry.slug && row.metadata.release_status==='released');
+    if (exact) return exact.game;
+    // Never feed a changed or newly claimed hint through the normal fallback.
+    const rest=pending.filter(row=>String(row.game.id)!==retry.igdb && String(row.appId)!==retry.steam && row.slug!==retry.slug);
+    return rest[Math.floor(turn / 2) % rest.length]?.game ?? null;
   }
   return pending[Math.floor(turn / 2) % pending.length]?.game ?? null;
 }

@@ -14,7 +14,44 @@ export async function readIgdbDiscovery(query) {
 // Two scheduled storefront opportunities a day. Use one bounded query per
 // opportunity and alternate the direction on each sweep of the UTC windows.
 const windows = [[-6,-1],[1,8],[-13,-6],[8,22],[-21,-13],[22,46],[-29,-21]];
-export async function readIgdbStorefrontCohort(query, now, turn = Math.floor(now / 21600000), ids = null) {
+// Recover a missed release only on an upcoming-only sweep. Read identifiers
+// from completed runs, never re-use their metadata or publication authority.
+export async function missedStorefrontRelease(sql,turn) {
+  const day=Math.floor(turn/4);
+  if (!Number.isSafeInteger(turn) || turn<0 || turn%4!==3 || windows[day%windows.length][0]<=0) return null;
+  const rows=await sql.begin('read only',async tx=>{
+    await tx`SET LOCAL statement_timeout='1200ms'`;
+    await tx`SET LOCAL lock_timeout='200ms'`;
+    return tx`WITH recent AS MATERIALIZED (
+      SELECT metadata#>'{qualified_identity,record}' AS item
+      FROM public.scheduler_runs
+      WHERE job_name='refresh-upcoming-snapshot' AND status='success'
+        AND finished_at BETWEEN now()-interval '30 days' AND now()
+        AND metadata#>>'{identity_attempt,lane}'='igdb-storefront'
+        AND metadata#>>'{qualified_identity,state}'='qualified-private-proposal'
+        AND NOT (metadata ? 'storefront_reservation')
+      ORDER BY started_at DESC LIMIT 32
+    )
+    SELECT DISTINCT item->>'igdb_id' AS igdb, item->>'steam_app_id' AS steam, item->>'slug' AS slug
+    FROM recent WHERE item->>'release_status'='released'
+      AND NOT EXISTS (SELECT FROM public.games g WHERE g.slug=item->>'slug')
+      AND NOT EXISTS (SELECT FROM catalogue_mutation.slug_owner o WHERE o.slug=item->>'slug')
+      AND NOT EXISTS (SELECT FROM public.game_sources s WHERE
+        (s.source_name='igdb' AND s.source_game_id=item->>'igdb_id') OR
+        (s.source_name='steam' AND s.source_game_id=item->>'steam_app_id'))
+    ORDER BY igdb,steam,slug`;
+  });
+  const valid=rows.filter(r=>[r.igdb,r.steam].every(id=>/^[1-9]\d{0,9}$/.test(id) && Number(id)<=2147483647)
+    && /^[a-z0-9-]{1,100}$/.test(r.slug) && !rows.some(x=>x!==r && (x.igdb===r.igdb || x.steam===r.steam || x.slug===r.slug)));
+  // Advance once per eligible sweep. Indexing by calendar day alone would
+  // starve four out of seven candidates in a stable seven-item backlog.
+  const cycle=Math.floor(day/windows.length);
+  const index=cycle*windows.filter(([from])=>from>0).length+
+    windows.slice(0,day%windows.length).filter(([from])=>from>0).length;
+  return valid.length ? valid[index%valid.length] : null;
+}
+
+export async function readIgdbStorefrontCohort(query, now, turn = Math.floor(now / 21600000), ids = null, retry = null) {
   if (!Number.isSafeInteger(now) || now <= 0 || !Number.isSafeInteger(turn) || turn < 0)
     throw new Error('Invalid IGDB discovery time');
   if (ids !== null) {
@@ -30,10 +67,12 @@ export async function readIgdbStorefrontCohort(query, now, turn = Math.floor(now
   const recent = turn % 4 === 1;
   const [from,to] = recent ? [-1,1] : windows[sweep % windows.length];
   const day = Math.floor(now / 86400000);
-  const direction = recent || Math.floor(sweep / windows.length) % 2 ? 'asc' : 'desc';
+  const direction = retry || recent || Math.floor(sweep / windows.length) % 2 ? 'asc' : 'desc';
+  if (retry && (from<=0 || turn%4!==3 || !/^[1-9]\d{0,9}$/.test(retry.igdb) || Number(retry.igdb)>2147483647))
+    throw Error('Invalid storefront retry');
+  const range = `first_release_date >= ${(day+from)*86400} & first_release_date < ${(day+to)*86400}`;
   const games = await query('games', `fields ${fields},external_games.uid,external_games.external_game_source.name;
-    where game_type = 0 & cover != null & first_release_date >= ${(day+from)*86400}
-    & first_release_date < ${(day+to)*86400} & websites != null;
+    where game_type = 0 & cover != null & ${retry ? `((${range}) | id = ${retry.igdb})` : range} & websites != null;
     sort first_release_date ${direction}; limit 40;`);
   if (!Array.isArray(games) || games.length > 40) throw new Error('Independent storefront discovery returned invalid evidence');
   return games;
