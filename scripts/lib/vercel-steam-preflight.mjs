@@ -15,7 +15,11 @@ export async function readVercelSteamPreflight(sql, ids, env = process.env) {
       assert.equal(mode, 'read only');
       return sql.begin('isolation level repeatable read read only', async tx => {
         const plan = await read(tx);
+        // The configured digest alone cannot detect a withdrawal elsewhere in
+        // the live catalogue. Check the entire ledger in the same snapshot.
         const owners = await tx`SELECT g.id, s.game_id AS steam_owner,
+            (SELECT jsonb_agg(w.game_id ORDER BY w.game_id)
+               FROM catalogue_mutation.scoped_withdrawal w) AS live_exclusions,
             EXISTS (SELECT FROM catalogue_mutation.scoped_withdrawal w WHERE w.game_id=g.id) AS withdrawn,
             g.is_refreshing, g.is_adult
           FROM public.games g
@@ -26,6 +30,7 @@ export async function readVercelSteamPreflight(sql, ids, env = process.env) {
         assert.equal(owners.length, plan.length, 'Incomplete Steam claims or changed exclusions');
         for (const { game_id, source, observation } of plan) {
           const owner = owners.find(row => row.id === game_id);
+          assert.deepEqual(owner?.live_exclusions, excluded, 'Live Steam exclusion scope changed');
           assert.ok(source.id === game_id && owner?.steam_owner === game_id &&
             owner.withdrawn === false && owner.is_refreshing === false && owner.is_adult === false &&
             observation.sourceRevision === source.source_revision &&
