@@ -112,8 +112,23 @@ export default function GameCard({
   // Chromium excludes nested articles from a link's computed name. Give
   // every variant a title-first name independent of artwork and hydration.
   const rated = hasRealScore(game);
+  const measured = ['Trending Up', 'Popular Now', 'Past Momentum'].includes(game.trendingReason ?? '')
+      && Number.isSafeInteger(game.currentPlayers) && (game.currentPlayers ?? 0) > 0
+      && Number.isFinite(Date.parse(game.playersUpdatedAt ?? ''));
+  const growth = measured ? growthCaption(game) : null;
+  const signal = measured && (
+    <>
+      <span className="block">{game.trendingReason}</span>
+      {growth && <span className="block font-medium text-foreground">{growth}</span>}
+      <span className="block text-[11px] leading-4">Observed <SteamObservationTime observedAt={game.playersUpdatedAt} /></span>
+    </>
+  );
   const label = [
     game.title,
+    measured && `${game.currentPlayers?.toLocaleString('en-US')} Steam players`,
+    measured && game.trendingReason,
+    growth,
+    measured && `Observed ${new Date(game.playersUpdatedAt!).toUTCString()}`,
     position != null && `Result ${position}`,
     status,
     status !== "Date TBA" && yearFromGame(game),
@@ -123,9 +138,6 @@ export default function GameCard({
   if (variant === "compact") {
     const confidence = rated && !game.isPreview ? verdictConfidencePercent(game) : undefined;
     const count = game.reviewCount;
-    const measured = ['Trending Up', 'Popular Now', 'Past Momentum'].includes(game.trendingReason ?? '')
-      && Number.isSafeInteger(game.currentPlayers) && (game.currentPlayers ?? 0) > 0
-      && Number.isFinite(Date.parse(game.playersUpdatedAt ?? ''));
     const established = game.trendingReason === 'Established Popularity'
       && Number.isSafeInteger(game.steamReviewCount) && (game.steamReviewCount ?? 0) > 0;
     return (
@@ -156,7 +168,7 @@ export default function GameCard({
           {game.trendingReason && <span className="grid min-w-0 gap-1 tabular-nums md:col-start-3 md:row-span-2 md:row-start-1">
             {measured ? <>
               <span className="font-semibold text-foreground">{game.currentPlayers?.toLocaleString('en-US')} Steam players</span>
-              <span>{game.trendingReason}<span className="sr-only"> · Observed <SteamObservationTime observedAt={game.playersUpdatedAt} /></span></span>
+              {signal}
             </> : established ? <span>{game.steamReviewCount?.toLocaleString('en-US')} Steam reviews</span>
               : <span className="w-fit">{game.trendingReason}</span>}
           </span>}
@@ -318,11 +330,10 @@ export default function GameCard({
 
           {game.verdictLabel === 'NOT YET RATED' && <VerdictBadge label={game.verdictLabel} size="sm" />}
           {hasRealScore(game) && game.confidence != null && game.confidence < 0.3 && <p className="text-xs text-secondary">Limited rating evidence</p>}
-          {['Popular Now', 'Trending Up', 'Past Momentum'].includes(game.trendingReason ?? '') &&
-            (game.currentPlayers ?? 0) > 0 && Number.isFinite(Date.parse(game.playersUpdatedAt ?? '')) ? (
+          {measured ? (
             <div className="text-xs leading-4 text-secondary tabular-nums">
               <p className="font-medium text-foreground">{compactPlayers.format(game.currentPlayers!)} Steam players</p>
-              <span>{game.trendingReason}<span className="sr-only"> · Observed <SteamObservationTime observedAt={game.playersUpdatedAt} /></span></span>
+              {signal}
             </div>
           ) : <div className="flex flex-wrap items-center gap-1 text-xs text-secondary font-medium min-h-[16px]">
             {game.releaseStatus === 'early-access' && !isUnreleased(game) ? <span className="font-semibold text-accent">Early Access</span> : game.genres.length > 0 ? game.genres.slice(0, 2).map((g, i) => (

@@ -13,7 +13,7 @@ export const DISCOVERY_MODES = [
 export const DISCOVERY_CURSOR = /^[a-f0-9]{64}\.[1-9]\d{0,15}$/;
 export const ACTIVITY_MODES = [
   { key: 'popular', label: 'Popular Now', description: 'Steam player counts observed in the past 24 hours.' },
-  { key: 'rising', label: 'Trending Up', description: 'Qualifying Steam player growth observed in the past 24 hours.' },
+  { key: 'rising', label: 'Trending Up', description: 'Steam player growth observed in the past 24 hours. The estimated baseline uses the closest available count 21–27 hours before each observation.' },
   { key: 'past', label: 'Past Momentum', description: 'Earlier qualifying Steam player growth observed within seven days.' },
   { key: 'established', label: 'Established Popularity', description: 'Games with substantial Steam review history.' },
   { key: 'editorial', label: "Editor's Pick", description: 'Editorial selections.' },

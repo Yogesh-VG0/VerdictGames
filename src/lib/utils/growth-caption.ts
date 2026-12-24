@@ -5,7 +5,7 @@ export function growthCaption({trendingReason, momentum, currentPlayers}:Observa
       !Number.isFinite(momentum) || momentum<=0 || !currentPlayers || !Number.isSafeInteger(currentPlayers)) return null;
   const previous = Math.round((currentPlayers+1)*Math.exp(-momentum)-1);
   if (previous<1 || previous>=currentPlayers) return null;
-  const percent = Math.round(100*(currentPlayers/previous-1));
+  const percent = Math.round(1000*(currentPlayers/previous-1))/10;
   if (percent<1) return null;
-  return '≈+'+percent.toLocaleString('en-US')+'% from ~'+previous.toLocaleString('en-US')+' players';
+  return '≈+'+percent.toLocaleString('en-US')+'% from ~'+previous.toLocaleString('en-US', { maximumSignificantDigits: 4 })+' players';
 }
