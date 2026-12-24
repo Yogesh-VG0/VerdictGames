@@ -151,6 +151,18 @@ export function inspectEnrichmentWindow(rows) {
     errorSlots:all.slots-deferred.slots, errorWrites:all.verified-deferred.verified};
 }
 
+// A failed or deferred slot can commit some games without satisfying the
+// successful-slot SLA. Only count writes that passed the journal checks.
+export function enrichmentAlerts(window) {
+  const alerts = [];
+  if (window.invalid) alerts.push('invalid full enrichment receipts');
+  if (!window.slots) alerts.push('no successful full enrichment slot in 24 hours');
+  if (window.errorSlots) alerts.push('failed full enrichment slot in 24 hours');
+  if (window.verified + window.deferredWrites + window.errorWrites === 0)
+    alerts.push('no verified scheduled enrichment writes in 24 hours');
+  return alerts;
+}
+
 // Collection spends at most eight requests across four games per six-hour slot.
 // A successful queue write is evidence preparation only.
 export function inspectSteamCollection(rows) {

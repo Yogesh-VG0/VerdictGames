@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {maintenanceSource, verifyFullWrites, discoveryOutcome, inspectFullSlots, inspectEnrichmentWindow, inspectStorefrontReceipts} from './catalogue-receipts.mjs';
+import {maintenanceSource, verifyFullWrites, discoveryOutcome, inspectFullSlots, inspectEnrichmentWindow, inspectStorefrontReceipts, enrichmentAlerts} from './catalogue-receipts.mjs';
 
 test('only separately confirmed, visible and unique scheduled releases count',()=>{
   const a = 'a'.repeat(64), b = 'b'.repeat(64);
@@ -78,6 +78,17 @@ test('scheduled receipts require full committed evidence and unique slot, digest
   const partial = {...other,status:'deferred'};
   assert.deepEqual(inspectEnrichmentWindow([partial,good]),{slots:1,verified:2,rotating:1,invalid:0,deferredSlots:1,deferredWrites:2,errorSlots:0,errorWrites:0});
   const errored = {...partial,status:'error'};
+  const alerts = (...rows) => enrichmentAlerts(inspectEnrichmentWindow(rows));
+  const noSuccess = 'no successful full enrichment slot in 24 hours';
+  const failed = 'failed full enrichment slot in 24 hours';
+  const noWrites = 'no verified scheduled enrichment writes in 24 hours';
+  assert.deepEqual(alerts(),[noSuccess,noWrites]);
+  assert.deepEqual(alerts(good),[]);
+  assert.deepEqual(alerts(good,partial),[]);
+  assert.deepEqual(alerts(partial),[noSuccess]);
+  assert.deepEqual(alerts(good,errored),[failed]);
+  assert.deepEqual(alerts({...good,status:'error'},errored),[noSuccess,failed]);
+  assert.deepEqual(alerts({...errored,metadata:null}),['invalid full enrichment receipts',noSuccess,noWrites]);
   assert.equal(inspectEnrichmentWindow([errored]).errorWrites,2);
   assert.equal(inspectEnrichmentWindow([errored]).slots,0);
   assert.equal(inspectEnrichmentWindow([errored,partial]).errorWrites,0);
