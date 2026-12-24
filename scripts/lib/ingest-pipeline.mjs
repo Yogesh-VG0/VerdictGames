@@ -23,7 +23,7 @@ import { DEFAULT_ATTEMPTS, rawgFetchJson } from "./rawg-client.mjs";
 import { isInfrastructureDbError } from "./scheduler-logger.mjs";
 import { fetchSteamReviews } from "../../src/lib/external/steam-reviews-api.mjs";
 import { chooseEnrichedHeader } from './artwork-quality.mjs';
-import { preferExistingCover, reviewedHeroArtwork, selectLandscapeArtwork, steamLibraryHeroAsset, verifiedSteamLibraryHero } from '../../src/lib/utils/artwork-policy.mjs';
+import { matchedStoredGallery, preferExistingCover, reviewedHeroArtwork, selectLandscapeArtwork, steamLibraryHeroAsset, verifiedSteamLibraryHero } from '../../src/lib/utils/artwork-policy.mjs';
 import { hasConflictingIgdbIdentity } from '../../src/lib/utils/reviewed-game-metadata.mjs';
 import { isLegacySharedSteamListing } from '../../src/lib/utils/steam-identity.mjs';
 import { isReviewedSoftware } from '../../src/lib/utils/public-safety.mjs';
@@ -377,7 +377,7 @@ function verifiedStoredGallery(existing, evidence, { rawg, igdb, stored } = {}) 
   if (existing.unique_igdb !== true || !Array.isArray(stored) || stored.length !== 6 ||
       rawg?.id !== existing.rawg_id || igdb?.game_type !== 0 ||
       evidence.galleryId !== existing.igdb_id || !fullRotationGallery(igdb, existing.igdb_id) ||
-      !confirmedIgdb(null, rawg, existing.steam_app_id, igdb)) return null;
+      !matchedStoredGallery(igdb, rawg, existing.steam_app_id)) return null;
   return igdb.screenshots.slice(0,6).every((shot,index) =>
     stored[index] === igdbImg(shot.image_id, 'screenshot_big')) ? igdb.id : null;
 }

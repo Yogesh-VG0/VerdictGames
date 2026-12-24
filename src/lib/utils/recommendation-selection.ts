@@ -13,6 +13,12 @@ export function recommendationVariantBase(title: string): string | undefined {
   return base === title ? undefined : getDiscoveryCanonicalTitle(base);
 }
 
+export function withoutShownEditions<T extends Identity>(rows: T[], shown: Identity[]): T[] {
+  const key = (game: Identity) => recommendationVariantBase(game.title) || getDiscoveryCanonicalTitle(game.title);
+  const seen = new Set(shown.map(key).filter(Boolean));
+  return rows.filter(game => !seen.has(key(game)));
+}
+
 export function removeRecommendationVariants<T extends Identity>(rows: T[]): T[] {
   const baseTitles = new Set(rows.filter(row => !recommendationVariantBase(row.title)).map(row => getDiscoveryCanonicalTitle(row.title)));
   const variants = new Set<string>();

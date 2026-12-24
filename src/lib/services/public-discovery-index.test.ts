@@ -33,6 +33,8 @@ it('supports all pages without duplicate or missing identities in either order',
     expect([...a.items,...b.items,...c.items].map(g=>g.slug)).toEqual(sort==='most-reviewed'?slugs.reverse():slugs);
     expect(c.hasMore).toBe(false);
     expect(c.nextCursor).toBeUndefined();
+    expect(c.previousCursor).toBe(a.nextCursor);
+    expect(select(query+'&page=2&after='+c.previousCursor).items).toEqual(b.items);
   }
 });
 

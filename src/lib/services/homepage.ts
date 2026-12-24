@@ -1,6 +1,7 @@
 import { movedReleases } from '../utils/store-release-history.mjs';
 import { createHomepageSlots } from '@/lib/services/homepage-slots';
 import { withdrawnCatalogueFallback } from '@/lib/catalogue-withdrawal-fallback';
+import { isLegacySharedSteamListing } from '@/lib/utils/steam-identity.mjs';
 import { PLAYER_ACTIVITY_FRESH_MS, getFreshPlayerSignals, hasBrowseTrendingSignal, isPremiumTrendingCandidate } from '@/lib/utils/trending';
 import { homepageReleaseWindow, selectHomepageNewReleases } from '@/lib/services/homepage-releases';
 import { matchReviewedCatalogueRelease, matchReviewedPendingCatalogueRelease } from './reviewed-catalogue-releases';
@@ -51,13 +52,13 @@ import {
 import { isPublicSafeGame } from "@/lib/utils/publicSafety";
 import { hasUsableCardImage } from "@/lib/utils/mediaReadiness";
 import { dedupePublicCanonicalRows } from "@/lib/utils/publicCanonical";
-import { diversifyRecommendations, removeRecommendationVariants } from '@/lib/utils/recommendation-selection';
+import { diversifyRecommendations, removeRecommendationVariants, withoutShownEditions } from '@/lib/utils/recommendation-selection';
 import type { ReleaseTiming } from '@/lib/utils/release-timing';
 import { getHomepageHeroScore, hasRecentHeroActivity, hasWideHeroArtwork, isHomepageHeroAutoCandidate, selectHeroDiscoveryCandidates } from "@/lib/utils/homepageHero";
 import { isPremiumHeroArtwork, reviewedHeroArtwork } from '@/lib/utils/artwork-policy.mjs';
 import {
   ESTABLISHED_STEAM_REVIEWS, PLAYER_MOMENTUM_LOOKBACK_MS, PLAYER_POPULARITY_MINIMUM,
-  selectPublicPopularity,
+  homeActivityPreview,
 } from "@/lib/services/homepage-popularity";
 import type { GameRow } from "@/lib/supabase/types";
 import type { Game, GXDeal } from "@/lib/types";
@@ -118,8 +119,8 @@ function getHomepageQueryFetchLimit(limit: number, multiplier = 4): number {
 }
 
 export function isHomepageTrendingEligible(row: GameRow): boolean {
-  const currentPlayers = getFreshPlayerSignals(row).players;
-  const momentum = getFreshPlayerSignals(row).momentum;
+  const currentPlayers = homepageActivity(row).players;
+  const momentum = homepageActivity(row).momentum;
   const ageDays = getHomepageReleaseAgeDays(row.release_date);
   const hasSharedTrendingSignal = hasBrowseTrendingSignal(row);
 
@@ -189,11 +190,16 @@ function applyGenreDiversity(rows: GameRow[], limit: number, maxPerGenre: number
   return picks;
 }
 
+function homepageActivity(row: GameRow) {
+  if (!row.steam_app_id || isLegacySharedSteamListing(row.slug, row.steam_app_id)) return { players: 0, momentum: 0 };
+  return getFreshPlayerSignals(row);
+}
+
 export function getHomepageTopRatedScore(row: GameRow): number {
   const qualityScore = confidenceWeightedScore(row);
   const evidenceReviewCount = getEvidenceReviewCount(row);
   const criticSources = getCriticSourceCount(row);
-  const currentPlayers = getFreshPlayerSignals(row).players;
+  const currentPlayers = homepageActivity(row).players;
   const reviewScore = Math.min(14, Math.log10(evidenceReviewCount + 1) * 3.1);
   const activityScore = Math.min(16, Math.log10(currentPlayers + 1) * 4);
   const ageDays = getHomepageReleaseAgeDays(row.release_date);
@@ -207,36 +213,14 @@ export function getHomepageTopRatedScore(row: GameRow): number {
           ? 2
           : 0;
   const criticBonus = criticSources >= 2 ? 4 : criticSources === 1 ? 1.5 : 0;
-  const livePresenceBonus = currentPlayers >= 15000
-    ? 14
-    : currentPlayers >= 7000
-      ? 10
-      : currentPlayers >= 2500
-        ? 6
-        : currentPlayers >= 1000
-          ? 3
-          : 0;
-  const lowPresencePenalty = ageDays > 365 && currentPlayers < 500
-    ? 22
-    : ageDays > 180 && currentPlayers < 750
-      ? 14
-      : ageDays > 90 && currentPlayers < 1000
-        ? 8
-        : 0;
-  const scaleBonus = evidenceReviewCount >= 100000
-    ? 8
-    : evidenceReviewCount >= 50000
-      ? 6
-      : evidenceReviewCount >= 10000
-        ? 3
-        : 0;
-
-  return qualityScore + reviewScore + activityScore + recencyScore + criticBonus + scaleBonus + livePresenceBonus - lowPresencePenalty;
+  // Each signal contributes once. Missing or stale Steam observations confer
+  // no bonus and must not penalize games without Steam coverage.
+  return qualityScore + reviewScore + activityScore + recencyScore + criticBonus;
 }
 
 function getHomepageTopRatedEvidenceTier(row: GameRow): number {
   const evidenceReviewCount = getEvidenceReviewCount(row);
-  const currentPlayers = getFreshPlayerSignals(row).players;
+  const currentPlayers = homepageActivity(row).players;
 
   if (
     evidenceReviewCount >= 50000
@@ -261,7 +245,7 @@ function getHomepageTopRatedEvidenceTier(row: GameRow): number {
 
 export function isHomepageTopRatedEligible(row: GameRow): boolean {
   const evidenceReviewCount = getEvidenceReviewCount(row);
-  const currentPlayers = getFreshPlayerSignals(row).players;
+  const currentPlayers = homepageActivity(row).players;
   const ageDays = getHomepageReleaseAgeDays(row.release_date);
 
   if (ageDays <= 120 && currentPlayers < 450 && evidenceReviewCount < 50000) {
@@ -338,7 +322,7 @@ function preferHomepageTopRatedPool(rows: GameRow[], desiredCount: number): Game
 
 export function isHomepageTopRatedEvergreenBackfillCandidate(row: GameRow): boolean {
   const evidenceReviewCount = getEvidenceReviewCount(row);
-  const currentPlayers = getFreshPlayerSignals(row).players;
+  const currentPlayers = homepageActivity(row).players;
   const verdictScore = row.verdict_score ?? row.score ?? 0;
   const ageDays = getHomepageReleaseAgeDays(row.release_date);
 
@@ -367,8 +351,8 @@ export function isHomepageTopRatedEvergreenBackfillCandidate(row: GameRow): bool
 
 function isHomepageHeroBackfillCandidate(row: GameRow): boolean {
   const evidenceReviewCount = getEvidenceReviewCount(row);
-  const currentPlayers = getFreshPlayerSignals(row).players;
-  const momentum = getFreshPlayerSignals(row).momentum;
+  const currentPlayers = homepageActivity(row).players;
+  const momentum = homepageActivity(row).momentum;
   const verdictScore = row.verdict_score ?? row.score ?? 0;
   const ageDays = getHomepageReleaseAgeDays(row.release_date);
 
@@ -707,7 +691,7 @@ export async function fetchHomepageTrendingCandidates(establishedIds?: readonly 
 export function getHomepageRecommendationScore(row: GameRow): number {
   const qualityScore = confidenceWeightedScore(row);
   const evidenceReviewCount = getEvidenceReviewCount(row);
-  const currentPlayers = getFreshPlayerSignals(row).players;
+  const currentPlayers = homepageActivity(row).players;
   const ageDays = getHomepageReleaseAgeDays(row.release_date);
   const recencyBonus = ageDays <= 180
     ? 12
@@ -732,18 +716,12 @@ export function getHomepageRecommendationScore(row: GameRow): number {
       : evidenceReviewCount >= 10000
         ? 3
         : 0;
-  const lowPresencePenalty = ageDays > 365 && currentPlayers < 500
-    ? 14
-    : ageDays > 180 && currentPlayers < 750
-      ? 8
-      : 0;
-
-  return qualityScore + recencyBonus + activityBonus + scaleBonus - lowPresencePenalty;
+  return qualityScore + recencyBonus + activityBonus + scaleBonus;
 }
 
 export function isHomepageRecommendationEligible(row: GameRow): boolean {
   const evidenceReviewCount = getEvidenceReviewCount(row);
-  const currentPlayers = getFreshPlayerSignals(row).players;
+  const currentPlayers = homepageActivity(row).players;
   const ageDays = getHomepageReleaseAgeDays(row.release_date);
 
   if (ageDays > 365 && currentPlayers < 1000 && evidenceReviewCount < 25000) {
@@ -781,7 +759,7 @@ export function isHomepageRecommendationEligible(row: GameRow): boolean {
 
 export function isHomepageRecommendationDistinctCandidate(row: GameRow): boolean {
   const evidenceReviewCount = getEvidenceReviewCount(row);
-  const currentPlayers = getFreshPlayerSignals(row).players;
+  const currentPlayers = homepageActivity(row).players;
   const verdictScore = row.verdict_score ?? row.score ?? 0;
   const ageDays = getHomepageReleaseAgeDays(row.release_date);
 
@@ -814,7 +792,7 @@ export function isHomepageRecommendationDistinctCandidate(row: GameRow): boolean
 
 export function isHomepageRecommendationBackfillCandidate(row: GameRow): boolean {
   const evidenceReviewCount = getEvidenceReviewCount(row);
-  const currentPlayers = getFreshPlayerSignals(row).players;
+  const currentPlayers = homepageActivity(row).players;
   const verdictScore = row.verdict_score ?? row.score ?? 0;
   const ageDays = getHomepageReleaseAgeDays(row.release_date);
 
@@ -1106,16 +1084,10 @@ export async function fetchHomepageTopRated(limit = 20, candidateIds?: readonly 
     [...primaryPool, ...evergreenBackfill], filtered, primaryPool.length + evergreenBackfill.length + filtered.length,
   ));
   filtered.sort((a, b) => {
-    const homepageEligibleDiff = Number(isHomepageTopRatedEligible(b)) - Number(isHomepageTopRatedEligible(a));
-    if (homepageEligibleDiff !== 0) return homepageEligibleDiff;
-    const tierDiff = getHomepageTopRatedEvidenceTier(b) - getHomepageTopRatedEvidenceTier(a);
-    if (tierDiff !== 0) return tierDiff;
-    return getHomepageTopRatedScore(b) - getHomepageTopRatedScore(a);
+    return getHomepageTopRatedScore(b) - getHomepageTopRatedScore(a) || a.id.localeCompare(b.id);
   });
 
-  // Genre diversity: one per genre first, then fill
   const diversified = prioritizeById(applyGenreDiversity(filtered, limit, 2), filtered, limit);
-
   return diversified.map(mapGameRow);
 }
 
@@ -1123,9 +1095,9 @@ export async function fetchHomepageTopRated(limit = 20, candidateIds?: readonly 
    Recommendations (anonymous) — CONTRACT
    ─────────────────────────────────────────────────
    Purpose:  Safe, broad, high-quality discovery (logged-out)
-   Requires: cover_image, review_count>=50, confidence>=0.4, score>=75
+   Requires: cover_image, review_count>=75, confidence>=0.4, score>=75
    Excludes: is_provisional, COMING SOON
-   Diversity: Max 1 per primary genre (enforced)
+   Diversity: spread eras, genres, franchises, audience sizes and play times
    ═══════════════════════════════════════════════════ */
 
 function recommendationCandidates(today: string, columns: string, minimumReviews = 75) {
@@ -1185,6 +1157,7 @@ export async function fetchHomepageRecommendations(limit = 20, candidateIds?: re
   const released = dedupePublicCanonicalRows(ids.flatMap(id => byId.get(id) ?? []).filter(row =>
     isSurfaceReady(row, "homepageRail") && isPublicSafeGame(row) && hasUsableCardImage(row)
     && !row.is_provisional && row.verdict_label !== "COMING SOON" && !hasUnreleasedStatus(row)
+    && !matchReviewedPendingCatalogueRelease(row)
   ));
   const quality = filterQualityGames(released, {
     section: "recommendations",
@@ -1199,7 +1172,8 @@ export async function fetchHomepageRecommendations(limit = 20, candidateIds?: re
   // Keep some proven games beyond the most heavily reviewed group for the
   // final diversity pass. Signed-in recommendation reads have their own pool.
   const varied = quality.filter(row => (row.verdict_score ?? row.score) < 92 && (row.review_count ?? 0) <= 35_000);
-  return removeRecommendationVariants(prioritizeById(varied.slice(0, Math.ceil(limit / 4)), quality, limit)).map(mapGameRow);
+  const chosen = new Set(prioritizeById(varied.slice(0, Math.ceil(limit / 4)), quality, limit).map(row => row.id));
+  return removeRecommendationVariants(quality.filter(row => chosen.has(row.id))).map(mapGameRow);
 }
 
 /* ═══════════════════════════════════════════════════
@@ -1402,7 +1376,7 @@ const cachedTrending = async () => {
 };
 export const readSharedActivityCandidates = cachedTrending;
 const cachedNewReleases = cacheHomepageRail('homepage-new-v7', 'refresh_new_releases', () => fetchNewReleases(HOMEPAGE_SECTION_FETCH_TARGET));
-const cachedTopRatedRows = cacheHomepageRail('homepage-top-v6', 'refresh_top_rated',
+const cachedTopRatedRows = cacheHomepageRail('homepage-top-v7', 'refresh_top_rated',
   (ids?: readonly string[]) => fetchHomepageTopRated(HOMEPAGE_SECTION_FETCH_TARGET, ids));
 const cachedTopRated = async () => {
   const today = new Date().toISOString().slice(0, 10);
@@ -1411,7 +1385,7 @@ const cachedTopRated = async () => {
     readTopRatedMembership(monthsAgoISO(HOMEPAGE_TOP_RATED_MONTHS), today, limit)).catch(() => undefined);
   return cachedTopRatedRows(ids);
 };
-const cachedRecommendationRows = cacheHomepageRail('homepage-recommendations-v8', 'refresh_recommendations',
+const cachedRecommendationRows = cacheHomepageRail('homepage-recommendations-v9', 'refresh_recommendations',
   (ids: readonly string[]) => fetchHomepageRecommendations(HOMEPAGE_SECTION_FETCH_TARGET, ids));
 const cachedRecommendations = async () => {
   const today = new Date().toISOString().slice(0, 10);
@@ -1529,37 +1503,6 @@ function resolveHomepageSection<T>(result: PromiseSettledResult<T>, label: strin
   return fallback;
 }
 
-function isReservedHomepageTopRatedGame(game: Game): boolean {
-  const reviewCount = game.reviewCount ?? 0;
-  const currentPlayers = game.currentPlayers ?? 0;
-  const ageDays = getHomepageReleaseAgeDays(game.releaseDate);
-  const hasStrongCriticEvidence = (game.igdbRating ?? 0) >= 88 || (game.rawgMetacritic ?? 0) >= 88;
-
-  if (reviewCount >= 300000) {
-    return currentPlayers >= 500 || ageDays <= 60;
-  }
-
-  if (reviewCount >= 100000) {
-    return currentPlayers >= (ageDays > 365 ? 1000 : ageDays > 120 ? 650 : 400)
-      || ageDays <= 45;
-  }
-
-  if (reviewCount >= 50000) {
-    return currentPlayers >= (ageDays > 365 ? 1400 : ageDays > 120 ? 850 : 500);
-  }
-
-  if (hasStrongCriticEvidence) {
-    return currentPlayers >= 2000
-      || (ageDays <= 90 && reviewCount >= 15000 && currentPlayers >= 650)
-      || (ageDays <= 45 && reviewCount >= 4000 && currentPlayers >= 250);
-  }
-
-  return (reviewCount >= 10000 && currentPlayers >= 750)
-    || (reviewCount >= 5000 && currentPlayers >= 1200)
-    || (ageDays <= 60 && reviewCount >= 5000 && currentPlayers >= 500)
-    || (reviewCount >= 2500 && currentPlayers >= 1800);
-}
-
 export async function fetchHomepageData(): Promise<HomepageData> {
   // Initial and background page renders may queue behind two other database rounds. The
   // interactive API deadlines remain independent of the page render.
@@ -1579,7 +1522,7 @@ export async function fetchHomepageData(): Promise<HomepageData> {
     ? heroResult.reason.data as Game[]
     : resolveHomepageSection(heroResult, "hero rail", [] as Game[])).filter(game => game.headerImage);
   const trendingRaw = resolveHomepageSection(trendingPrimaryResult, "trending rail", [] as GameRow[]);
-  const { picks: popularity } = selectPublicPopularity(trendingRaw, trendingRaw.length, Date.now());
+  const popularity = homeActivityPreview(trendingRaw, HOMEPAGE_RAIL_TARGET, Date.now());
   const topRatedRaw = resolveHomepageSection(topRatedResult, "top rated rail", [] as Game[]);
   const newReleasesRaw = resolveHomepageSection(newReleasesResult, "new releases rail", [] as Game[]);
   const recsRaw = resolveHomepageSection(recsResult, "recommendations rail", [] as Game[]);
@@ -1595,28 +1538,23 @@ export async function fetchHomepageData(): Promise<HomepageData> {
 
   // Claim in display priority. Protect the bounded popularity pool from reuse by Top Rated.
   const hero = rotateHomepageOpening(claim(heroRaw, HOMEPAGE_HERO_TARGET, "hero"));
-  // The activity preview follows Browse order even when a qualifying game
-  // also has a separate reason to appear in the hero.
+  // The combined preview preserves both Browse leaders, including hero overlaps.
   const trending = trendingCandidates.slice(0, HOMEPAGE_RAIL_TARGET);
   claim(trending, HOMEPAGE_RAIL_TARGET, "trending");
-  const topRatedClaimed = claim(topRatedRaw, HOMEPAGE_RAIL_TARGET, "topRated");
-  const topRatedPremium = topRatedClaimed.filter(isReservedHomepageTopRatedGame);
-  const topRated = (topRatedPremium.length >= HOMEPAGE_PRIORITY_FLOOR
-    ? prioritizeById(topRatedPremium, topRatedClaimed, HOMEPAGE_RAIL_TARGET)
-    : topRatedClaimed).map(game => ({ ...game, trendingReason: "Top Rated" }));
+  const topRated = claim(topRatedRaw, HOMEPAGE_RAIL_TARGET, "topRated");
   const newReleases = claim(newReleaseCandidates, HOMEPAGE_RAIL_TARGET, "newReleases")
     .sort((a, b) => b.releaseDate.localeCompare(a.releaseDate));
-  const exclusiveRecommendations = recsRaw.filter(game => !wasClaimed(game));
-  const recommendationRanks = new Map(recsRaw.map((game, index) => [game.id, -index / 8]));
+  const exclusiveRecommendations = withoutShownEditions(
+    recsRaw.filter(game => !wasClaimed(game)), [...hero, ...trending, ...topRated, ...newReleases],
+  );
+  const recommendationRanks = new Map(exclusiveRecommendations.map((game, index) => [game.id, -index / 8]));
   const rankedRecommendations = diversifyRecommendations(exclusiveRecommendations, exclusiveRecommendations.length,
     game => recommendationRanks.get(game.id)!, game => Number(game.releaseDate.slice(0, 4)), game => [
       `audience:${game.reviewCount >= 35_000 ? 'large' : game.reviewCount >= 5_000 ? 'medium' : 'small'}`,
+      ...(game.genres[0] ? [`primary:${game.genres[0].toLowerCase()}`] : []),
       ...(game.hltbMain ? [`length:${game.hltbMain <= 8 ? 'short' : game.hltbMain <= 25 ? 'medium' : 'long'}`] : []),
     ]);
-  const discoveryPicks = rankedRecommendations.filter(game => (game.verdictScore ?? game.score) < 92 && game.reviewCount <= 35_000).slice(0, 4);
-  const recommendationOrder = rankedRecommendations.filter(game => !discoveryPicks.includes(game));
-  discoveryPicks.forEach((game, index) => recommendationOrder.splice(index * 4 + 2, 0, game));
-  const recommendations = claim([...recommendationOrder, ...recsRaw], HOMEPAGE_RAIL_TARGET, "recommendations");
+  const recommendations = claim(rankedRecommendations, HOMEPAGE_RAIL_TARGET, "recommendations");
 
   finishSelection();
   return admitCataloguePayload({ hero, trending, topRated, newReleases, deals: [], recommendations }, sectionResults);

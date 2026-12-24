@@ -292,12 +292,18 @@ export async function loadExplore(type: RawgListType, page = 1, pageSize = 20, y
           genres:item.genres?.length ? item.genres.map(g=>g.name) : local?.genres?.length ? local.genres : reviewed?.genres ?? [],
           screenshots:[],clip:null};
       });
-      return {items:mapped,count:distinct.length,page,pageSize,hasNext:page*pageSize<distinct.length,source:'rawg',
+      // Measure availability over the same platform and identity cohort before pagination.
+      const interestMetrics = {
+        additions: representatives.some(item => count(item.added) > 0),
+        wantToPlay: representatives.some(item => wants(item) > 0),
+        distinct: representatives.some(item => wants(item) !== count(item.added)),
+      };
+      return {interestMetrics,items:mapped,count:distinct.length,page,pageSize,hasNext:page*pageSize<distinct.length,source:'rawg',
         fetchedAt:response.fetchedAt,degraded:matchesUnavailable || !response.complete || Date.now()-Date.parse(response.fetchedAt)>43200_000,
         ...(matchesUnavailable ? {notice:'Some catalogue details are temporarily unavailable. Showing upcoming provider records.'} : {}),
         definition:sort === 'want-to-play'
           ? 'Games in the upcoming RAWG selection with a positive want-to-play count. Higher counts rank first, then more library additions. Early Access games may be awaiting full release.'
-          : 'Upcoming games and Early Access releases in the RAWG selection. Community interest ranks by library additions. Want-to-play counts are shown separately. Dates can change.'};
+          : 'Upcoming games and Early Access releases in the RAWG selection. Library additions count all reported library statuses. Want-to-play counts are shown separately. Dates can change.'};
 
     } catch (error) {
       if(options?.snapshotOnly || sort === 'want-to-play' || error && typeof error === 'object' && 'code' in error) throw error;

@@ -17,7 +17,7 @@ const [prepared] = await prepareSteamScoreCorrections([source], {
   readReviews: async () => ({query_summary: {total_positive: 160, total_negative: 40, total_reviews: 200}}),
 });
 const observation = {...prepared, sourceRevision: source.source_revision};
-const owner = {id, steam_owner: id, withdrawn: false, is_refreshing: false, is_adult: false};
+const owner = {id, steam_owner: id, live_exclusions: excluded, withdrawn: false, is_refreshing: false, is_adult: false};
 
 function fixture({claims = [owner], queue = [{game_id: id, observation}], row = source} = {}) {
   return { async begin(mode, callback) {
@@ -33,6 +33,7 @@ function fixture({claims = [owner], queue = [{game_id: id, observation}], row = 
       if (query.includes('public.game_sources')) {
         assert.match(query, /s.source_name='steam' AND s.source_game_id=g.steam_app_id::text/);
         assert.match(query, /scoped_withdrawal w WHERE w.game_id=g.id/);
+        assert.match(query, /jsonb_agg\(w.game_id ORDER BY w.game_id\)/);
         assert.deepEqual(args, [[id], JSON.stringify(excluded)]);
         return claims;
       }
@@ -52,6 +53,13 @@ test('rejects withdrawn, refreshing, absent, mismatched and ambiguous owners', a
   for (const claims of [[], [owner, owner], ...[{steam_owner: excluded[0]}, {withdrawn: true},
     {is_refreshing: true}, {is_adult: null}].map(change => [{...owner, ...change}])]) {
     await assert.rejects(readVercelSteamPreflight(fixture({claims}), [id], env), /claims|unowned/);
+  }
+});
+
+test('refuses missing, additional or substituted live withdrawals even for an unrelated game', async () => {
+  for (const live_exclusions of [null, excluded.slice(1), [...excluded, id], [...excluded.slice(1), id.slice(0,-1)+'9']]) {
+    await assert.rejects(readVercelSteamPreflight(fixture({claims:[{...owner, live_exclusions}]}), [id], env),
+      /Live Steam exclusion scope changed/);
   }
 });
 

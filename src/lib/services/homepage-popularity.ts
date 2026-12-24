@@ -74,6 +74,26 @@ function classify(row: GameRow, now: number, today: string, stableOnly: boolean)
   return evidence.length ? evidence : "evidence";
 }
 
+// Alternate the two Browse leaders without mixing percentages and player counts
+// into one invented score. Keep both ordered lists intact for dedicated charts.
+export function homeActivityPreview(rows: GameRow[], limit: number, now: number) {
+  const { picks } = selectPublicPopularity(rows, rows.length, now);
+  const rising = picks.filter(item => item.reason === "Trending Up");
+  const played = selectPublicPopularity(rows, limit, now, { activity: "Popular Now" }).picks;
+  const selected = new Map<string, typeof picks[number]>();
+  for (let i = 0; i < Math.max(rising.length, played.length) && selected.size < limit; i++) {
+    for (const item of [played[i], rising[i]]) {
+      if (item && !selected.has(item.row.id) && selected.size < limit) selected.set(item.row.id, item);
+    }
+  }
+  // If one title qualifies for both, the first slot it earned determines its label.
+  for (const item of picks) {
+    if (selected.size >= limit) break;
+    if (!selected.has(item.row.id)) selected.set(item.row.id, item);
+  }
+  return [...selected.values()];
+}
+
 export function selectPublicPopularity(rows: GameRow[], limit: number, now: number, { stableOnly = false, activity }: {
   stableOnly?: boolean;
   activity?: Reason;

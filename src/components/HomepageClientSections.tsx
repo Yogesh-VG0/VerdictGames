@@ -77,8 +77,8 @@ export default function HomepageClientSections({
     enabled: discoverTab === "free",
   });
 
-  const showingPersonalized = !!sessionId && personalized.data?.personalized === true;
-  const recommendedGames = personalized.data?.games.length ? personalized.data.games : initialRecommendations;
+  const showingPersonalized = !!sessionId && personalized.data?.personalized === true && personalized.data.games.length > 0;
+  const recommendedGames = sessionId && personalized.data?.games.length ? personalized.data.games : initialRecommendations;
   const recommendedLoading = !!sessionId ? personalized.isPending : loading;
 
   return (
@@ -247,9 +247,9 @@ export default function HomepageClientSections({
             {recommendedGames.length > 0 ? (
               <>
                 <SectionHeader
-                  title={showingPersonalized ? "Recommended For You" : recommendedLoading ? "Discover Games" : "You Might Enjoy"}
+                  title={showingPersonalized ? "Recommended For You" : recommendedLoading ? "Discover Games" : "Discover More"}
                   icon={<Gem className="w-5 h-5" />}
-                  subtitle={showingPersonalized ? "Inspired by genres in your library" : personalized.isError && sessionId ? "Showing curated picks while library recommendations are unavailable" : "Curated picks across diverse genres"}
+                  subtitle={showingPersonalized ? "Inspired by genres in your library" : personalized.isError && sessionId ? "Showing curated picks while library recommendations are unavailable" : "A mix of genres, eras and audiences beyond the games above"}
                   gradient="linear-gradient(90deg, #a855f7 0%, #6366f1 25%, #ec4899 50%, #a855f7 75%, #6366f1 100%)"
                 />
                 <HorizontalScroll>

@@ -279,7 +279,7 @@ export function normalizeSearchGamesState(input: ChartFilters & {
     ...(input.minReviews !== undefined && { minReviews: input.minReviews }),
     ...(input.mode !== undefined && { mode: input.mode }),
     ...(input.after !== undefined && { after: input.after }),
-    page: normalizePage(input.page, sort === 'catalogue-rank' || chartFor(sort) ? 10_000 : 100),
+    page: normalizePage(input.page, sort === 'catalogue-rank' || chartFor(sort) ? 10_000 : sort === 'relevance' && !input.query ? 480 : 100),
   };
 }
 
@@ -448,7 +448,7 @@ export function getSearchSeoCopy(state: SearchPageState): { title: string; descr
     case "trending": {
       const mode = ACTIVITY_MODES.find(entry => entry.key === (state.games.activity ?? 'rising'))!;
       return {
-        title: `${mode.label}${pageSuffix}`,
+        title: `${mode.key==='popular' ? 'Most Played' : mode.label}${pageSuffix}`,
         description: mode.description,
       };
     }

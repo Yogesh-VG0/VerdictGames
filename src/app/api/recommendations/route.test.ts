@@ -43,6 +43,13 @@ describe('private homepage recommendations', () => {
     expect(data.games.at(-1).slug).toBe('shown');
   });
 
+  it('uses at most one reprise when most candidates are already shown', async () => {
+    const response = await GET(new NextRequest('http://127.0.0.1/api/recommendations?context=homepage&limit=20&exclude=shown,owned,indie'));
+    const { data } = await response.json();
+    expect(data.games).toHaveLength(2);
+    expect(data.games[0].slug).toBe('action');
+  });
+
   it('prefers matching genres, keeps a diverse fallback and excludes the library', async () => {
     state.library = [{ game_id: 'owned', game: { genres: ['Indie'] } }];
     const { data } = await (await request()).json();

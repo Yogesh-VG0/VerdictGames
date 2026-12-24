@@ -110,3 +110,16 @@ describe('homepage discovery cache admission', () => {
     expect(state.cached).toBeUndefined();
   });
 });
+
+it('uses only current, owned Steam activity for Picks and anonymous recommendations', async () => {
+  const { getHomepageTopRatedScore, getHomepageRecommendationScore } = await import('./homepage');
+  const row = { slug: 'fixture', steam_app_id: 730, release_date: '2019-01-01', score: 82, confidence: 0.8,
+    review_count: 5000, current_players: 30000, players_updated_at: new Date().toISOString() } as import('@/lib/supabase/types').GameRow;
+  for (const score of [getHomepageTopRatedScore, getHomepageRecommendationScore]) {
+    const baseline = score({ ...row, current_players: 0 });
+    expect(score(row)).toBeGreaterThan(baseline);
+    expect(score({ ...row, players_updated_at: '2020-01-01' })).toBe(baseline);
+    expect(score({ ...row, steam_app_id: null })).toBe(baseline);
+    expect(score({ ...row, slug: 'counter-strike-global-offensive' })).toBe(baseline);
+  }
+});

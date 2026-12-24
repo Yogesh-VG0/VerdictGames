@@ -4,10 +4,9 @@ import { rawgRatingEvidence } from "@/lib/utils/preview-evidence";
 
 import Link from 'next/link';
 import { preferredScrollBehavior } from '@/lib/utils/motion';
-import { useOptimistic, useState, useTransition } from 'react';
+import { Suspense, use, useEffect, useRef, useOptimistic, useState, useTransition, useSyncExternalStore } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { useQuery } from "@tanstack/react-query";
-import { motion, AnimatePresence } from "framer-motion";
 import { getRawgList, type RawgListGameItem, type RawgListType, type RawgListResponse } from "@/lib/api";
 import DiscoverySidebar from "@/components/DiscoverySidebar";
 import SortDropdown from '@/components/ui/SortDropdown';
@@ -18,8 +17,8 @@ import RawgInterest from "@/components/RawgInterest";
 import CatalogueCardArtwork, { CatalogueCardSkeleton } from "@/components/CatalogueCardArtwork";
 import { catalogueGameHref, upcomingGameHref } from "@/lib/utils/artwork";
 import CatalogueCardDestination from "@/components/CatalogueCardDestination";
-import { EXPLORE_GENRES, EXPLORE_MAX_PAGE, EXPLORE_PAGE_SIZE, EXPLORE_PAGE_SIZES, EXPLORE_PLATFORMS, discoveryGroups, exploreFilterKey, exploreSortOptions, parseExploreFilters } from "@/lib/utils/explore-filters";
-import { Flame, Trophy, Clock, Star, Gamepad2, TrendingUp, LayoutGrid, List } from "lucide-react";
+import { EXPLORE_GENRES, EXPLORE_MAX_PAGE, EXPLORE_PAGE_SIZE, EXPLORE_PAGE_SIZES, EXPLORE_PLATFORMS, discoveryGroups, exploreFilterKey, visibleExploreSorts, parseExploreFilters } from "@/lib/utils/explore-filters";
+import { Flame, Trophy, Clock, Star, Gamepad2, TrendingUp, LayoutGrid, List, Compass, ChevronDown, ChartColumn, SlidersHorizontal } from "lucide-react";
 import Pagination from "@/components/ui/Pagination";
 import { cn } from "@/lib/utils";
 import { formatReleaseTiming, resolveReleaseTiming } from '@/lib/utils/release-timing';
@@ -39,7 +38,7 @@ function formatNumber(n: number): string {
   return String(n);
 }
 
-function GameCard({ game, rank, compact, recent, priority = false, showRating = true }: { recent: boolean; game: RawgListGameItem; rank?: number; compact: boolean; priority?: boolean; showRating?: boolean }) {
+function GameCard({ game, rank, compact, recent, interest, priority = false, showRating = true }: { interest?: "toplay" | "added"; recent: boolean; game: RawgListGameItem; rank?: number; compact: boolean; priority?: boolean; showRating?: boolean }) {
   const evidence = showRating && game.metricSource === 'rawg'
     ? rawgRatingEvidence(game.rating, game.ratingsCount) : null;
   const destination = showRating ? catalogueGameHref(game) : upcomingGameHref(game);
@@ -92,14 +91,52 @@ function GameCard({ game, rank, compact, recent, priority = false, showRating = 
       </div>
       {!destination && <UpcomingPreview game={game} timing={timing} />}
     </CatalogueCardDestination>
-    {!showRating && <RawgInterest added={game.added} toplay={game.toplay} className="border-t border-border px-2.5" />}
+    {!showRating && <RawgInterest primary={interest} added={game.added} toplay={game.toplay} className="border-t border-border px-2.5" />}
     </article>
   );
 }
 
 
-export default function ExplorePage({ initialData, initialKey = '' }: { initialData?: RawgListResponse; initialKey?: string }) {
-  const [compact, setCompact] = useState(false);
+function readLayout() {
+  try { return sessionStorage.getItem('verdict.browse.layout') === 'list'; }
+  catch { return false; }
+}
+function subscribeLayout(refresh: () => void) {
+  window.addEventListener('pageshow', refresh);
+  return () => window.removeEventListener('pageshow', refresh);
+}
+
+function YearSelector({ years, year, currentYear, onChange }: {
+  years: Promise<number[]>; year: number; currentYear: number; onChange: (value: string) => void;
+}) {
+  const available = use(years);
+  const decades = new Map<number, number[]>();
+  for (const value of available) {
+    const decade = value - value % 10;
+    if (!decades.has(decade)) decades.set(decade, []);
+    decades.get(decade)!.push(value);
+  }
+  const option = (value: number) => <option key={value} value={value}>{value}{value === currentYear ? ' so far' : ''}</option>;
+  return <select id="explore-year" className="vg-select text-sm font-medium" value={available.includes(year) ? year : ''}
+    disabled={!available.length} onChange={event => onChange(event.target.value)}>
+    {!available.includes(year) && <option value="" disabled>{available.length ? 'Choose a year' : 'Years unavailable'}</option>}
+    {available.length < 15 ? available.map(option) : [...decades].map(([decade, values]) =>
+      <optgroup key={decade} label={decade + 's'}>{values.map(option)}</optgroup>)}
+  </select>;
+}
+
+export default function ExplorePage({ initialData, initialKey = '', years }: {
+  initialData?: RawgListResponse; initialKey?: string; years?: Promise<number[]>;
+}) {
+  const [more, setMore] = useState(false);
+  const initialLayout = useSyncExternalStore(subscribeLayout, readLayout, () => false);
+  const [layout, setLayout] = useState<boolean>();
+  const compact = layout ?? initialLayout;
+  function setCompact(list: boolean) {
+    setLayout(list);
+    try { sessionStorage.setItem('verdict.browse.layout', list ? 'list' : 'grid'); }
+    catch { /* Layout remains available for the current visit. */ }
+  }
   const router = useRouter();
   const routeParams = useSearchParams();
   const [isPending, startTransition] = useTransition();
@@ -131,7 +168,7 @@ export default function ExplorePage({ initialData, initialKey = '' }: { initialD
 
   const PAGE_SIZE = filters.pageSize;
   
-  const query = useQuery({
+  const result = useQuery({
     queryKey: ["rawg-list", queryKey],
     queryFn: () => getRawgList(activeTab, {
       page,
@@ -147,8 +184,24 @@ export default function ExplorePage({ initialData, initialKey = '' }: { initialD
     enabled: !isPending && !(queryKey === initialKey && initialData),
   });
 
+  // Router responses may be newer than an existing client cache entry for the same sort.
+  const data = queryKey === initialKey && initialData ? initialData : result.data;
+  const sorts = visibleExploreSorts(activeTab, data);
+  const selectedSort = sorts.find(option => option.value === sort);
+  const offset = (page - 1) * PAGE_SIZE;
+  const tabs = useRef<HTMLElement>(null);
+  useEffect(() => {
+    const nav = tabs.current;
+    const active = nav?.querySelector<HTMLButtonElement>('[aria-pressed="true"]');
+    if (!nav || !active || nav.scrollWidth <= nav.clientWidth) return;
+    const left = active.getBoundingClientRect().left - nav.getBoundingClientRect().left;
+    if (left < 0 || left + active.offsetWidth > nav.clientWidth) {
+      nav.scrollLeft += left - (nav.clientWidth - active.offsetWidth) / 2;
+    }
+  }, [activeTab]);
   const handleTabChange = (tab: RawgListType) => {
     if (tab === activeTab) return;
+    setMore(false);
     updateFilters({ type: tab, sort: '', genre: '', year: '' });
   };
 
@@ -162,16 +215,11 @@ export default function ExplorePage({ initialData, initialKey = '' }: { initialD
       {/* Header */}
       <div>
         <h1 className="text-2xl sm:text-3xl font-bold text-foreground flex items-center gap-3">
-          <TrendingUp className="w-7 h-7 text-pink-500" />
+          <Compass className="size-7 text-pink-500" aria-hidden="true" />
           <span className="bg-gradient-to-r from-pink-500 via-rose-400 to-amber-400 bg-clip-text text-transparent">Explore Games</span>
         </h1>
-        <p className="hidden text-sm text-secondary mt-1 sm:block">
-          Discover the most popular, anticipated, and highest-rated games.
-        </p>
       </div>
-
-      {/* Tab navigation */}
-      <div className="grid grid-cols-2 sm:flex sm:flex-wrap gap-2 pb-1">
+      <nav ref={tabs} aria-label="Explore collections" className="flex gap-1 overflow-x-auto rounded-2xl border border-border bg-surface p-1 [scrollbar-width:thin]">
         {TABS.map((tab) => {
           const Icon = tab.icon;
           const isActive = activeTab === tab.id;
@@ -182,18 +230,18 @@ export default function ExplorePage({ initialData, initialKey = '' }: { initialD
               onFocus={event => event.currentTarget.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'instant' })}
               onClick={() => handleTabChange(tab.id)}
               className={cn(
-                "flex min-h-11 items-center justify-center gap-2 px-1 sm:px-4 py-2 rounded-xl text-xs sm:text-sm font-medium transition-all last:col-span-2",
+                "flex min-h-11 flex-auto shrink-0 items-center justify-center gap-2 px-3 sm:px-4 rounded-xl text-sm font-medium motion-safe:transition-colors focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent",
                 isActive
-                  ? "bg-accent text-accent-foreground shadow-lg shadow-accent/20"
-                  : "bg-surface border border-border text-secondary hover:text-foreground hover:border-border-hover"
+                  ? "bg-accent text-accent-foreground"
+                  : "text-secondary hover:bg-surface-2 hover:text-foreground"
               )}
             >
-              <Icon className="hidden sm:block w-4 h-4" aria-hidden="true" />
-              {tab.id === 'popular-in-year' ? `Best of ${year}` : tab.label}
+              <Icon className="size-4" aria-hidden="true" />
+              {tab.label}
             </button>
           );
         })}
-      </div>
+      </nav>
 
       {activeTab === 'recent' && (
         <nav aria-label="Launch calendar" className="flex flex-wrap items-center gap-2 text-sm">
@@ -207,42 +255,27 @@ export default function ExplorePage({ initialData, initialKey = '' }: { initialD
         </nav>
       )}
       <div className="discovery-layout">
-      <DiscoverySidebar label="Explore filters" summary={[platform, activeTab === "genre" ? EXPLORE_GENRES[selectedGenre] : "", exploreSortOptions(activeTab).find(option => option.value === sort)?.label].filter(Boolean).join(" · ")}>
-      {/* Genre selector (only for genre tab) */}
-      <AnimatePresence mode="wait">
-        {activeTab === "genre" && (
-          <motion.div
-            initial={false}
-            animate={undefined}
-            exit={undefined}
-            className="overflow-hidden"
-          >
-            <div className="flex gap-2 overflow-x-auto lg:flex-wrap scrollbar-hide pb-1 -mx-4 px-4 sm:mx-0 sm:px-0">
-              {GENRES.map((g) => (
-                <button
-                  key={g.slug}
-                  aria-pressed={selectedGenre === g.slug}
-                  onClick={() => updateFilters({ genre: g.slug })}
-                  className={cn(
-                    "px-3 py-1.5 rounded-lg text-xs font-medium whitespace-nowrap transition-all",
-                    selectedGenre === g.slug
-                      ? "bg-accent/20 text-accent border border-accent/30"
-                      : "bg-surface-2 text-secondary hover:text-foreground border border-transparent"
-                  )}
-                >
-                  {g.label}
-                </button>
-              ))}
-            </div>
-          </motion.div>
-        )}
-      </AnimatePresence>
-
-      {/* Section header */}
+      <div className="min-w-0 space-y-2 lg:sticky lg:top-20 lg:max-h-[calc(100dvh-6rem)] lg:space-y-5 lg:overflow-y-auto lg:[scrollbar-width:thin] lg:[&_.discovery-sidebar]:static!">
+      <DiscoverySidebar label="Explore filters" summary={[platform, activeTab === "genre" ? EXPLORE_GENRES[selectedGenre] : "", activeTab === 'popular-in-year' ? year : '', selectedSort?.label].filter(Boolean).join(" · ")}>
+      <h2 className="hidden items-center gap-2 font-semibold lg:flex"><SlidersHorizontal size={16} aria-hidden="true" />Filters</h2>
       <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-1">
-        {activeTab === 'popular-in-year' && <div className="grid gap-2"><label htmlFor="explore-year" className="text-xs text-secondary">Release year</label><SortDropdown id="explore-year" selected={String(year)} onChange={value => updateFilters({ year: value })} options={Array.from({ length: currentYear - 1970 + 1 }, (_, index) => ({ label: String(currentYear - index), value: String(currentYear - index) }))} /></div>}
+        {activeTab === 'genre' && <div className="grid gap-2">
+          <label htmlFor="explore-genre" className="text-xs text-secondary">Genre</label>
+          <SortDropdown id="explore-genre" selected={selectedGenre} onChange={genre => updateFilters({ genre })}
+            options={GENRES.map(({ slug, label }) => ({ value: slug, label }))} />
+        </div>}
+        {activeTab === 'popular-in-year' && <div className="grid gap-2">
+          <label htmlFor="explore-year" className="text-xs text-secondary">Release year</label>
+          <Suspense fallback={<span role="status" className="text-sm text-secondary">Loading years...</span>}>
+            {years && <YearSelector years={years} year={year} currentYear={currentYear} onChange={year => updateFilters({ year })} />}
+          </Suspense>
+        </div>}
         <div className="grid gap-2"><label htmlFor="explore-platform" className="text-xs text-secondary">Platform</label><SortDropdown id="explore-platform" selected={platform} onChange={value => updateFilters({ platform: value })} options={['', ...EXPLORE_PLATFORMS].map(value => ({ label: value || 'All platforms', value }))} /></div>
-        <div className="grid gap-2"><label htmlFor="explore-sort" className="text-xs text-secondary">Sort</label><SortDropdown id="explore-sort" selected={sort} onChange={value => updateFilters({ sort: value })} options={[...exploreSortOptions(activeTab)]} /></div>
+        {activeTab !== 'all-time' && <div className="grid gap-2">
+          <label htmlFor="explore-sort" className="text-xs text-secondary">Sort</label>
+          <SortDropdown id="explore-sort" selected={selectedSort ? sort : ''} onChange={value => updateFilters({ sort: value })}
+            options={selectedSort ? [...sorts] : [{ value: '', label: 'Choose order' }, ...sorts]} />
+        </div>}
         <div className="grid gap-2">
           <label htmlFor="explore-size" className="text-xs text-secondary">Per page</label>
           <SortDropdown id="explore-size" selected={String(PAGE_SIZE)}
@@ -251,22 +284,26 @@ export default function ExplorePage({ initialData, initialKey = '' }: { initialD
         </div>
         {params.size > 0 && <button className="h-11 px-3 text-sm text-accent underline" onClick={resetFilters}>Reset filters</button>}
       </div>
-      <nav aria-label="More discovery" className="grid gap-3 text-sm sm:grid-cols-2 lg:grid-cols-1">
-        {discoveryGroups(filters, currentYear, process.env.NEXT_PUBLIC_VERDICT_CHARTS === '1').map(group => (
-          <div key={group.title} className="border-t border-border pt-3">
-            <h2 className="mb-1 px-2 text-xs font-semibold uppercase tracking-wide text-secondary">{group.title}</h2>
-            <div className="grid grid-cols-2 gap-1 sm:grid-cols-1">
-              {group.links.map(({ label, href, active }) => (
-                <Link key={href} href={href} prefetch={false} aria-current={active ? 'page' : undefined}
-                  className="inline-flex min-h-11 items-center rounded-lg px-2 text-secondary hover:bg-surface-2 hover:text-accent aria-[current=page]:bg-accent/10 aria-[current=page]:font-semibold aria-[current=page]:text-accent focus-visible:outline-2 focus-visible:outline-accent motion-safe:transition-colors">
-                  {label}
-                </Link>
-              ))}
-            </div>
-          </div>
-        ))}
-      </nav>
       </DiscoverySidebar>
+      <button type="button" aria-expanded={more} aria-controls="explore-more" onClick={() => setMore(!more)}
+        className="flex min-h-11 w-full items-center gap-2 rounded-xl border border-border bg-surface px-3 text-sm lg:hidden">
+        <Compass size={16} aria-hidden="true" />More discovery<ChevronDown size={16} aria-hidden="true" className={cn('ml-auto', more && 'rotate-180')} />
+      </button>
+      <nav id="explore-more" aria-label="More discovery" className={cn('gap-4 rounded-xl bg-surface p-3 text-sm sm:grid-cols-3 lg:grid lg:grid-cols-1 lg:bg-transparent lg:p-0', more ? 'grid' : 'hidden')}>
+        {discoveryGroups(filters, process.env.NEXT_PUBLIC_VERDICT_CHARTS === '1').map(group => {
+          const Icon = group.title === 'Charts' ? ChartColumn : group.title === 'Steam activity' ? TrendingUp : Compass;
+          return <div key={group.title}>
+            <h2 className="mb-1 flex items-center gap-2 px-3 font-semibold"><Icon size={16} className="text-accent" aria-hidden="true" />{group.title}</h2>
+            {group.links.map(({ label, href }) => (
+              <Link key={href} href={href} prefetch={false}
+                className="flex min-h-11 items-center rounded-lg pl-9 pr-2 text-secondary hover:bg-surface-2 hover:text-accent focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent motion-safe:transition-colors">
+                {label}
+              </Link>
+            ))}
+          </div>;
+        })}
+      </nav>
+      </div>
       <div className="min-w-0 space-y-5">
       <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between sm:gap-4">
         <div className="min-w-0">
@@ -274,13 +311,13 @@ export default function ExplorePage({ initialData, initialKey = '' }: { initialD
           <p className="max-w-3xl text-sm text-secondary leading-relaxed">{activeTab === 'popular-in-year'
             ? `${yearContext}. Releases from ${year}.`
             : activeTab === 'recent' && sort === 'popular' ? 'Released in the last 30 days, ordered by review volume.'
-            : activeTab === 'best-of-year' && sort === 'default' ? 'RAWG library additions for upcoming games and Early Access titles awaiting full release.'
-            : sort === 'want-to-play' ? 'Ranked by RAWG users who marked a game as want to play. Only games with a reported positive count appear.'
+            : activeTab === 'best-of-year' && sort === 'default' && data?.interestMetrics?.additions ? 'RAWG library additions for upcoming games and Early Access titles awaiting full release.'
+            : sort === 'want-to-play' ? 'RAWG users who marked each game as "Want to play". Only positive counts appear.'
             : activeTab === 'all-time' && !wantsRawg ? 'Global positions · At least 100 reviews' : activeTabInfo?.desc}</p>
         </div>
-        {query.data && !isPending && (
+        {data && !isPending && (
           <div className="flex shrink-0 items-center justify-between gap-3"><span className="whitespace-nowrap text-xs text-secondary">
-            {query.data.count.toLocaleString('en-US')} {query.data.count === 1 ? 'game' : 'games'}
+            {data.items.length > 0 && data.count > PAGE_SIZE && String(offset + 1) + '–' + (offset + data.items.length) + ' of '}{data.count.toLocaleString('en-US')} {data.count === 1 ? 'game' : 'games'}
           </span>
           <div role="group" aria-label="Results layout" className="flex rounded-xl border border-border">
             {([['Poster grid', LayoutGrid], ['Compact list', List]] as const).map(([label, Icon], i) =>
@@ -292,42 +329,40 @@ export default function ExplorePage({ initialData, initialKey = '' }: { initialD
           </div></div>
         )}
       </div>
-      {(activeTab === 'recent' || activeTab === 'best-of-year' || activeTab === 'all-time') && (
+      {activeTab === 'all-time' && (
         <div role="group" aria-label="Discovery order" className="flex flex-wrap gap-2">
-          {exploreSortOptions(activeTab).filter(option => activeTab === 'all-time' || option.value === 'default' ||
-            option.value === (activeTab === 'recent' ? 'popular' : 'want-to-play')).map(option => (
+          {sorts.map(option => (
             <button key={option.value} type="button" aria-pressed={sort === option.value}
               onClick={() => { if (sort !== option.value) updateFilters({ sort: option.value }); }}
               className="min-h-11 rounded-xl border border-border px-3 text-sm font-medium text-secondary hover:text-foreground aria-pressed:border-accent/50 aria-pressed:bg-accent/10 aria-pressed:text-accent motion-safe:transition-colors">
-              {activeTab === 'all-time' ? option.label : option.value === 'popular' ? 'Most reviewed' : option.value === 'want-to-play' ? 'RAWG want to play'
-                : activeTab === 'recent' ? 'Newest first' : 'RAWG library additions'}
+              {option.label}
             </button>
           ))}
         </div>
       )}
-      {(query.data?.notice || query.data?.degraded) && !isPending && <p role="status" className="text-sm text-secondary">{query.data.notice || (query.data.source === 'rawg' ? 'Showing saved RAWG rankings while we check for updates.' : activeTab === 'best-of-year' ? 'Showing saved upcoming games. Community counts are temporarily unavailable.' : 'Some catalogue data is temporarily unavailable.')}</p>}
+      {(data?.notice || data?.degraded) && !isPending && <p role="status" className="text-sm text-secondary">{data.notice || (data.source === 'rawg' ? 'Showing saved RAWG rankings while we check for updates.' : activeTab === 'best-of-year' ? 'Showing saved upcoming games. Community counts are temporarily unavailable.' : 'Some catalogue data is temporarily unavailable.')}</p>}
 
-      {(isPending || query.isLoading) && <p role="status" className="flex items-center gap-2 text-sm text-secondary"><span className="h-2 w-2 rounded-full bg-accent motion-safe:animate-pulse" aria-hidden="true" />Updating games…</p>}
+      {(isPending || result.isLoading) && <p role="status" className="flex items-center gap-2 text-sm text-secondary"><span className="h-2 w-2 rounded-full bg-accent motion-safe:animate-pulse" aria-hidden="true" />Updating games…</p>}
       {/* Feedback belongs beside the results being replaced, not in a distant toast. */}
-      <div aria-busy={isPending || query.isLoading} className={cn("grid gap-3 sm:gap-4", compact ? "grid-cols-1" : "discovery-grid grid-cols-2")}>
-        {isPending || query.isLoading ? (
+      <div aria-busy={isPending || result.isLoading} className={cn("grid gap-3 sm:gap-4", compact ? "grid-cols-1" : "discovery-grid grid-cols-2")}>
+        {isPending || result.isLoading ? (
           <>{Array.from({ length: PAGE_SIZE }).map((_, i) => <CatalogueCardSkeleton key={i} compact={compact} />)}</>
-        ) : query.isError ? (
+        ) : result.isError && !data ? (
           <div className="col-span-full py-12 text-center space-y-3" role="alert">
             {wantsRawg ? <><p>RAWG community ranking is temporarily unavailable.</p>
               <button onClick={() => updateFilters({sort:'rating'})} className="mr-4 text-accent underline">View Verdict ranking</button></>
               : sort === 'want-to-play' ? <><p>Want-to-play counts are temporarily unavailable.</p>
               <button onClick={() => updateFilters({sort:'default'})} className="mr-4 text-accent underline">Show upcoming games</button></>
               : <p>The game catalogue is temporarily unavailable.</p>}
-            <button onClick={() => query.refetch()} className="text-accent underline">Try again</button>
+            <button onClick={() => result.refetch()} className="text-accent underline">Try again</button>
           </div>
-        ) : query.data?.items.length === 0 ? (
+        ) : data?.items.length === 0 ? (
           <div className="col-span-full py-16 text-center">
             <Gamepad2 className="w-12 h-12 text-tertiary mx-auto mb-3" />
-            <p className="text-secondary">{page > 1 && query.data.count > 0 ? "You have reached the end of these results." : query.data.degraded ? "Results are unavailable for these filters right now." : "No games match these filters."}</p>
+            <p className="text-secondary">{page > 1 && data.count > 0 ? "You have reached the end of these results." : data.degraded ? "Results are unavailable for these filters right now." : "No games match these filters."}</p>
           </div>
         ) : (
-          query.data?.items.map((game, i) => (
+          data?.items.map((game, i) => (
             <GameCard
               key={game.slug}
               game={game}
@@ -335,6 +370,7 @@ export default function ExplorePage({ initialData, initialKey = '' }: { initialD
               rank={activeTab === "all-time" ? game.rank : undefined}
               priority={i === 0}
               recent={activeTab === 'recent'}
+              interest={sort === 'want-to-play' ? 'toplay' : sort === 'default' ? 'added' : undefined}
               showRating={activeTab !== 'best-of-year'}
             />
           ))
@@ -342,15 +378,15 @@ export default function ExplorePage({ initialData, initialKey = '' }: { initialD
       </div>
 
       {/* Pagination — Keep the page cap aligned with the API */}
-      {query.data && !isPending && query.data.count > 0 && (
+      {data && !isPending && data.count > 0 && (
         <Pagination
           currentPage={page}
-          totalPages={Math.min(Math.ceil(query.data.count / query.data.pageSize), EXPLORE_MAX_PAGE)}
+          totalPages={Math.min(Math.ceil(data.count / data.pageSize), EXPLORE_MAX_PAGE)}
           onPageChange={(p) => { updateFilters({ page: p }); window.scrollTo({ top: 0, behavior: preferredScrollBehavior() }); }}
         />
       )}
 
-      {query.data && !isPending && <details className="text-xs text-secondary"><summary className="cursor-pointer py-2">How these games are ranked</summary><p className="max-w-3xl leading-relaxed">{query.data.definition}</p>{query.data.fetchedAt && <p className="mt-2">Updated <time dateTime={query.data.fetchedAt}>{new Date(query.data.fetchedAt).toISOString().slice(0, 10)} UTC</time></p>}</details>}
+      {data && !isPending && <details className="text-xs text-secondary"><summary className="cursor-pointer py-2">How these games are ranked</summary><p className="max-w-3xl leading-relaxed">{data.definition}</p>{data.fetchedAt && <p className="mt-2">Updated <time dateTime={data.fetchedAt}>{new Date(data.fetchedAt).toISOString().slice(0, 10)} UTC</time></p>}</details>}
 
       </div>
       </div>
