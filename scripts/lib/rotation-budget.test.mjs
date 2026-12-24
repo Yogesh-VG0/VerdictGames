@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {collectRotationEvidence,rotationBudget} from './rotation-budget.mjs';
+import {selectRotationWindow,collectRotationEvidence,rotationBudget,rotationRejectionCounts} from './rotation-budget.mjs';
 
 const env={CATALOGUE_BUDGET_JOB:'re-enrich',CATALOGUE_ROTATION_CAPACITY:'v1',CATALOGUE_ROTATION_CLAIMED:'true',
   CATALOGUE_SOURCE_MUTATION_GUARD:'1',CATALOGUE_FOLLOWUP_CRON_ENABLED:'true',CATALOGUE_SCOPED_PUBLICATION_HOLD:'false',
@@ -29,7 +29,7 @@ test('IGDB rotation joins by requested identity with bounded batches and no gues
   const calls=[];
   const evidence=await collectRotationEvidence([...games,games[0],{}, {igdb_id:null}],async ids=>{
     calls.push(ids.length);
-    return ids.filter(id=>id!==8).reverse().map(id=>({id,name:'Title '+id}));
+    return ids.filter(id=>id!==8).reverse().map(id=>({id,name:'Title '+id,game_type:0}));
   });
   assert.deepEqual(calls,[25,25,25,25,24]);
   assert.equal(evidence.size,123);
@@ -39,6 +39,26 @@ test('IGDB rotation joins by requested identity with bounded batches and no gues
   for(const bad of [null,[{...row,id:500}],[row,row],[null],[{id:1}]]){
     await assert.rejects(collectRotationEvidence(games,async()=>bad),/Invalid IGDB/);
   }
+});
+
+test('only explicit IGDB base records enter the writer and rejection counts follow selected rows',async()=>{
+  const games=Array.from({length:174},(_,i)=>({igdb_id:i+1}));
+  const rejected=new Map();
+  const types={1:9,3:'0',4:null,5:-1,6:false,7:undefined,61:8,62:1};
+  let calls=0;
+  const evidence=await collectRotationEvidence(games,async ids=>{
+    calls++;
+    return ids.filter(id=>id!==2).map(id=>({id,name:'Game '+id,
+      game_type:Object.hasOwn(types,id)?types[id]:0}));
+  },rejected);
+  assert.equal(calls,7);
+  assert.equal(evidence.size,165);
+  for(const id of rejected.keys())assert.equal(evidence.has(id),false);
+  const selected=selectRotationWindow(games,120,evidence);
+  assert.deepEqual(selected.slice(0,60),games.slice(0,60));
+  assert.equal(selected.length,120);
+  assert.deepEqual(rotationRejectionCounts(selected,rejected),{nonbase:1,absent:1,unknown:5});
+  assert.deepEqual(rotationRejectionCounts(games,rejected),{nonbase:3,absent:1,unknown:5});
 });
 
 import {finishRefresh,preserveCompactFields} from './rotation-budget.mjs';
@@ -197,4 +217,28 @@ test('full-only slots require a separate monthly reservation and retain the prov
   assert.ok(pace(5)>=Math.ceil(8360/45));
   assert.equal(pace(3),180);
   assert.ok(pace(3)<Math.ceil(8360/45));
+});
+
+test('reserve cannot increase writes or displace the strict oldest half', () => {
+  const pool=Array.from({length:170},(_,i)=>({id:i+1,igdb_id:i+1}));
+  const evidence=new Map(pool.filter(row=>row.id%3).reverse().map(row=>[row.id,row]));
+  const selected=selectRotationWindow(pool,120,evidence);
+  assert.deepEqual(selected.slice(0,60),pool.slice(0,60));
+  assert.deepEqual(selected.slice(60),pool.slice(60).filter(row=>row.id%3).slice(0,60));
+  assert.equal(new Set(selected).size,120);
+  assert.deepEqual(selectRotationWindow(pool,120,new Map()),pool.slice(0,120));
+  assert.deepEqual(selectRotationWindow(pool.slice(0,3),120,evidence),pool.slice(0,3));
+  assert.throws(()=>selectRotationWindow(pool,125,evidence));
+  assert.deepEqual(selectRotationWindow(pool,3,new Map([[4,{id:7}]])),pool.slice(0,3));
+});
+
+test('at most two active stale Steam rows advance within the existing verified reserve',()=>{
+  const rows = Array.from({length:12},(_,i)=>({igdb_id:i+1,steam_overdue:i>=8}));
+  const proof = new Map(rows.map(row=>[row.igdb_id,{id:row.igdb_id}]));
+  proof.delete(9);
+  const ids=()=>selectRotationWindow(rows,8,proof).map(row=>row.igdb_id);
+  assert.deepEqual(ids(),[1,2,3,4,10,11,5,6]);
+  proof.set(10,{id:12});
+  assert.deepEqual(ids(),[1,2,3,4,11,12,5,6]);
+  assert.deepEqual(selectRotationWindow(rows,8,new Map()),rows.slice(0,8));
 });

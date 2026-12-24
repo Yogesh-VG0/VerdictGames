@@ -1,13 +1,15 @@
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it, vi } from 'vitest';
 import { createElement, type ReactNode } from 'react';
+import GameCard from './GameCard';
 import CatalogueCardDestination from './CatalogueCardDestination';
 
 const auth = vi.hoisted(() => ({ signedIn: false }));
 vi.mock('@/hooks/useAuth', () => ({ useAuthUser: () => auth.signedIn ? { id: 'member' } : null }));
 
 vi.mock('next/link', () => ({
-  default: ({ href, children }: { href: string; children: ReactNode }) => createElement('a', { href, 'data-next-link': true }, children),
+  default: ({ href, children, 'aria-label': label }: { href: string; children: ReactNode; 'aria-label'?: string }) =>
+    createElement('a', { href, 'data-next-link': true, 'aria-label': label }, children),
 }));
 
 const render = (href: string, caption: string) => renderToStaticMarkup(CatalogueCardDestination({ href, children: caption }));
@@ -34,5 +36,38 @@ describe('Catalogue card navigation', () => {
     } finally {
       auth.signedIn = false;
     }
+  });
+});
+
+describe('Game card link names', () => {
+  const game = {
+    id: 'game', title: 'Example & Co', slug: 'example', coverImage: '', genres: [],
+    platforms: [], score: 82, verdictLabel: 'WORTH IT' as const, releaseDate: '2025-10-22',
+  };
+  it.each(['default', 'compact', 'spotlight'] as const)('names the single %s link without relying on article text', variant => {
+    for (const signedIn of [false, true]) {
+      auth.signedIn = signedIn;
+      try {
+        const html = renderToStaticMarkup(createElement(GameCard, {game, variant}));
+        expect(html.match(/<a /g)).toHaveLength(1);
+        expect(html).toMatch(/<a [^>]*aria-label="Example &amp; Co, 2025, Verdict 82 out of 100"/);
+      } finally {
+        auth.signedIn = false;
+      }
+    }
+  });
+
+  it('distinguishes a release with no confirmed date from a scored result', () => {
+    const html = renderToStaticMarkup(createElement(GameCard, {
+      game: {...game, isProvisional: true, releaseDateTba: true}, variant: 'compact', position: 4,
+    }));
+    expect(html).toContain('aria-label="Example &amp; Co, Result 4, Date TBA"');
+  });
+
+  it('keeps the new-tab warning for an explicitly named official page', () => {
+    const html = renderToStaticMarkup(CatalogueCardDestination({
+      href: 'https://www.nintendo.com/', label: 'Example', children: 'Example',
+    }));
+    expect(html).toContain('aria-label="Example. Open official page in a new tab"');
   });
 });

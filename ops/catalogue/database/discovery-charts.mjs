@@ -1,6 +1,6 @@
 import { companyKey } from '../../../src/lib/utils/chart-filters.mjs';
 import { catalogueRankKeys } from './catalogue-rank-keys.mjs';
-import { hasLegacyWrongSteamBlend } from '../../../src/lib/utils/steam-identity.mjs';
+import { hasLegacyWrongSteamBlend, isLegacySharedSteamListing } from '../../../src/lib/utils/steam-identity.mjs';
 import { reviewedGameMetadata, hasConflictingIgdbIdentity } from '../../../src/lib/utils/reviewed-game-metadata.mjs';
 import { isPublicContentAllowed } from '../../../src/lib/utils/public-safety.mjs';
 
@@ -57,7 +57,9 @@ export function chartPostings(games, { day, previous = [] }) {
     b.verdict_score - a.verdict_score || b.review_count - a.review_count || a.id.localeCompare(b.id);
   const charts = {
     'highest-rated': [...eligible].sort(score),
-    'most-reviewed': [...eligible].sort((a, b) => b.review_count - a.review_count || score(a, b)),
+    // Preserve the original detail page and its historical observation. Do
+    // not rank an obsolete listing alongside the current app's review pool.
+    'most-reviewed': eligible.filter(g=>!isLegacySharedSteamListing(g.slug,g.steam_app_id)).sort((a, b) => b.review_count - a.review_count || score(a, b)),
     'hidden-gems': eligible.filter((g) => g.review_count < 1000 && g.verdict_score >= 80).sort(score),
   };
   const postings = new Map();

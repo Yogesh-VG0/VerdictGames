@@ -398,6 +398,7 @@ jobs:
           CATALOGUE_HOSTED_DISCOVERY_IGDB_STOREFRONT: ${{ vars.CATALOGUE_HOSTED_DISCOVERY_IGDB_STOREFRONT }}
           CATALOGUE_HOSTED_DISCOVERY_CONSOLE_STOREFRONT: ${{ vars.CATALOGUE_HOSTED_DISCOVERY_CONSOLE_STOREFRONT }}
           CATALOGUE_HOSTED_DISCOVERY_ROTATION: ${{ vars.CATALOGUE_HOSTED_DISCOVERY_ROTATION }}
+          VERDICT_STOREFRONT_ADMISSION: ${{ needs.resolve.outputs.job == 'refresh-upcoming-snapshot' && steps.slot.outputs.claimed == 'true' && vars.VERDICT_STOREFRONT_ADMISSION || '' }}
           CATALOGUE_DISCOVERY_PRIORITY_SLUG: ${{ vars.CATALOGUE_DISCOVERY_PRIORITY_SLUG }}
           VERDICT_VERCEL_HOME_CHUNK: ${{ vars.VERDICT_VERCEL_HOME_CHUNK }}
           CATALOGUE_VERCEL_ROTATION: ${{ vars.CATALOGUE_VERCEL_ROTATION }}
@@ -584,7 +585,8 @@ jobs:
   catalogue-serving-stage:
     needs: [resolve, run, catalogue-publication]
     if: >-
-      always() && !cancelled() && vars.CATALOGUE_AUTOMATIC_SERVING_STAGE != '' &&
+      always() && !cancelled() && vars.VERDICT_VERCEL_HOME_CHUNK == '' &&
+      vars.CATALOGUE_AUTOMATIC_SERVING_STAGE != '' &&
       !startsWith(needs.resolve.outputs.slot, format('{0}T', vars.CATALOGUE_STAGE_EXHAUSTED_UTC_DAY)) &&
       vars.CATALOGUE_REVIEWED_STEAM_CORRECTION_ENABLED != 'true' && github.event.inputs.mode == 'external_cron' &&
       github.actor_id == vars.CATALOGUE_EXTERNAL_CRON_ACTOR_ID &&

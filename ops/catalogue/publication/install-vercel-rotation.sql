@@ -1,4 +1,4 @@
--- Owner transaction only. No roles, grants, rows or trigger modes change.
+-- Owner transaction only. Journal contains only changes to public game fields and refresh checkpoints.
 BEGIN;
 SET LOCAL lock_timeout='200ms';
 SET LOCAL statement_timeout='1800ms';
@@ -12,6 +12,21 @@ BEGIN
    RAISE EXCEPTION 'Unexpected publication guards';
  END IF;
 END $verify$;
+CREATE TABLE catalogue_mutation.rotation_undo (
+  game_id uuid NOT NULL, lease timestamptz NOT NULL,
+  identity_keys jsonb NOT NULL, prior jsonb NOT NULL, applied jsonb NOT NULL,
+  due_before jsonb, due_after jsonb, reverted_at timestamptz,
+  PRIMARY KEY(game_id,lease)
+);
+ALTER TABLE catalogue_mutation.rotation_undo ENABLE ROW LEVEL SECURITY;
+REVOKE ALL ON catalogue_mutation.rotation_undo FROM PUBLIC;
+DO $acl$
+DECLARE r text;
+BEGIN
+  FOR r IN SELECT rolname FROM pg_roles WHERE rolname IN ('anon','authenticated','service_role') LOOP
+    EXECUTE format('REVOKE ALL ON catalogue_mutation.rotation_undo FROM %I',r);
+  END LOOP;
+END $acl$;
 CREATE OR REPLACE FUNCTION catalogue_mutation.reject_scoped_publication_mutation() RETURNS trigger
 LANGUAGE plpgsql SET search_path='pg_catalog' AS $guard$
 BEGIN
@@ -33,6 +48,22 @@ BEGIN
          AND OLD.refresh_started_at::timestamptz BETWEEN now()-interval '10 minutes' AND now()+interval '30 seconds'
          AND NEW.last_enriched_at::timestamptz BETWEEN OLD.refresh_started_at::timestamptz AND now()+interval '30 seconds'
          AND NEW.last_enriched_at IS DISTINCT FROM OLD.last_enriched_at
+         AND (to_jsonb(OLD)-ARRAY['updated_at','platforms', 'score', 'verdict_label', 'review_count', 'steam_positive_count',
+  'steam_total_count', 'community_score', 'critic_score', 'critic_source_count',
+  'confidence', 'verdict_score', 'user_score', 'steam_rating_label', 'score_source',
+  'price_current', 'price_currency', 'is_free', 'monetization',
+  'igdb_rating', 'igdb_summary', 'wikipedia_url', 'wikipedia_excerpt',
+  'metacritic_url', 'website_url', 'reddit_url', 'rawg_metacritic', 'rawg_rating',
+  'hltb_main', 'hltb_extras', 'hltb_completionist', 'hltb_last_fetched',
+  'last_enriched_at', 'enrichment_sources'])
+           = (to_jsonb(NEW)-ARRAY['updated_at','platforms', 'score', 'verdict_label', 'review_count', 'steam_positive_count',
+  'steam_total_count', 'community_score', 'critic_score', 'critic_source_count',
+  'confidence', 'verdict_score', 'user_score', 'steam_rating_label', 'score_source',
+  'price_current', 'price_currency', 'is_free', 'monetization',
+  'igdb_rating', 'igdb_summary', 'wikipedia_url', 'wikipedia_excerpt',
+  'metacritic_url', 'website_url', 'reddit_url', 'rawg_metacritic', 'rawg_rating',
+  'hltb_main', 'hltb_extras', 'hltb_completionist', 'hltb_last_fetched',
+  'last_enriched_at', 'enrichment_sources'])
          AND OLD.rawg_id>0 AND OLD.igdb_id>0
          AND (OLD.id,OLD.slug,OLD.rawg_id,OLD.igdb_id,OLD.steam_app_id,OLD.is_refreshing,OLD.refresh_started_at,
               OLD.title,OLD.subtitle,OLD.description,OLD.genres,OLD.tags,OLD.developer,OLD.publisher,OLD.release_status,
@@ -44,6 +75,16 @@ BEGIN
               NEW.is_provisional,NEW.cover_image,NEW.header_image,NEW.screenshots,NEW.trailer_url,NEW.trailer_thumbnail,
               NEW.explore_primary_safe,NEW.created_at,NEW.manual_score,NEW.is_featured_manual,NEW.is_trending_manual)
          AND NOT EXISTS (SELECT FROM catalogue_mutation.scoped_withdrawal WHERE game_id=OLD.id) THEN
+        IF pg_total_relation_size('catalogue_mutation.rotation_undo') > 33554432 THEN
+          RAISE EXCEPTION 'Enrichment journal requires capacity review';
+        END IF;
+        INSERT INTO catalogue_mutation.rotation_undo(game_id,lease,identity_keys,prior,applied,due_before)
+        SELECT OLD.id,OLD.refresh_started_at::timestamptz,
+          jsonb_build_array(OLD.slug,OLD.rawg_id,OLD.igdb_id,OLD.steam_app_id),
+          jsonb_object_agg(x.key,x.value),jsonb_object_agg(x.key,y.value),
+          (SELECT to_jsonb(d) FROM public.maintenance_item_due_state d WHERE d.job='re-enrich' AND d.game_id=OLD.id)
+        FROM jsonb_each(to_jsonb(OLD)) x JOIN jsonb_each(to_jsonb(NEW)) y USING(key)
+        WHERE x.key<>'updated_at' AND x.value IS DISTINCT FROM y.value;
         RETURN NULL;
       END IF;
     END IF;
@@ -78,7 +119,7 @@ LANGUAGE sql STABLE SET search_path='' AS $check$
   SELECT EXISTS (
     SELECT FROM pg_catalog.pg_proc WHERE oid='catalogue_mutation.reject_scoped_publication_mutation()'::regprocedure
     AND pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to(pg_catalog.replace(prosrc,E'\r\n',E'\n'),'UTF8')),'hex')
-      ='184444b73dee62f6e88f6bde9aa85464d9cb1b21188d75a1fa94f81daca493e7'
+      ='ed245efe97734f3fab7fa0e60418582d5fbce91b000030c2bb22d84d19993a4b'
   ) AND (SELECT count(*)=5 FROM pg_catalog.pg_trigger t
     JOIN (VALUES
       ('public.games'::regclass,'scoped_publication_games_membership',46),

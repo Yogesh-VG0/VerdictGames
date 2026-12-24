@@ -90,6 +90,10 @@ test('an independent IGDB and Steam identity requires the same edition, companie
     },
   });
   const proof = await qualify(igdb, storefront);
+  const external = uid => ({uid,external_game_source:{name:'Steam'}});
+  assert.ok(await qualify({...igdb,external_games:[external('2')]},storefront));
+  assert.equal(await qualify({...igdb,external_games:[external('2'),external('4')]},storefront),null);
+  assert.equal(reasons.pop(),'igdb-identity');
   assert.ok(proof, reasons.join(', '));
   assert.equal(proof.state, 'qualified-private-proposal');
   assert.equal(proof.record.rawg_id, null);
@@ -388,4 +392,100 @@ test("successful independent IGDB and console slots cannot starve alternate RAWG
     return [windowIndex, qualificationTurn];
   });
   assert.deepEqual(windows, [[0, 0], [1, 0], [0, 1], [1, 1]]);
+});
+
+test('daily recent games and rotating UTC windows cover 30 past and 45 upcoming days with one request per slot',async()=>{
+  const {readIgdbStorefrontCohort}=await import('./igdb-fallback.mjs');
+  const now=Date.parse('2027-01-01T23:30:00Z');
+  const midnight=Date.parse('2027-01-01T00:00:00Z')/1000;
+  const days=new Set();
+  let calls=0;
+  for(let turn=1;turn<28;turn+=2){
+    await readIgdbStorefrontCohort(async(endpoint,body)=>{
+      calls++;
+      assert.equal(endpoint,'games');
+      assert.match(body,/limit 40;/);
+      const [,first,last]=body.match(/first_release_date >= (\d+)\s+& first_release_date < (\d+)/);
+      if(turn%4===1) assert.deepEqual([+first,+last],[midnight-86400,midnight+86400]);
+      for(let t=+first;t<+last;t+=86400) days.add((t-midnight)/86400);
+      return [];
+    },now,turn);
+  }
+  assert.equal(calls,14);
+  assert.deepEqual([...days].sort((a,b)=>a-b),Array.from({length:75},(_,i)=>i-29));
+});
+
+test('soundtrack bundles cannot consume a new or retained discovery slot', async()=>{
+  const now=Date.now();
+  const bundles=[{...candidate,slug:'always-with-you-game-and-ost'},
+    {...candidate,slug:'havencraft-game-and-soundtrack'},
+    {...candidate,title:'Fixture Game + Original Soundtrack'}];
+  const music={...candidate,slug:'the-soundtrack-game',title:'The Soundtrack Game'};
+  const proposal={state:'awaiting-identity-review',sourceFetchedAt:new Date(now).toISOString(),candidates:[...bundles,music]};
+  assert.equal(pickNewIdentityCandidate(proposal,bundles[0].slug,now),music);
+  assert.equal(discoveryCandidateWindow(bundles,[],0).rows.length,0);
+  for(const entry of bundles){
+    let reason;
+    assert.equal(await prepareHostedDiscoveryIdentity(null,entry,{
+      hasCapacity:()=>assert.fail('unnecessary provider budget'),onDeferred:r=>reason=r
+    }),null);
+    assert.equal(reason,'soundtrack-bundle');
+  }
+});
+
+test('Calendar reviews expire and leave every rolling window to ordinary storefront discovery', async () => {
+  const { calendarReviewSlot } = await import('./qualified-discovery-identity.mjs');
+  const { readIgdbStorefrontCohort } = await import('./igdb-fallback.mjs');
+  const start = Date.parse('2026-12-23T08:53:00Z');
+  for (let day = 0; day < 8; day++) {
+    const now = start + day * 86400000;
+    const review = calendarReviewSlot(now, now);
+    assert.equal(review.day, day);
+    assert.equal(calendarReviewSlot(now, now + 21600000), null);
+    assert.equal(calendarReviewSlot(now + 43200000, now + 43200000), null);
+  }
+  assert.equal(calendarReviewSlot(start + 8 * 86400000, start + 8 * 86400000), null);
+  assert.equal(calendarReviewSlot(NaN, start), null);
+  const { ids } = calendarReviewSlot(start, start);
+  let calls = 0;
+  const read = games => readIgdbStorefrontCohort(async (endpoint, body) => {
+    calls++;
+    assert.equal(endpoint, 'games');
+    assert.ok(body.includes('id = (' + ids.join(',') + '); limit 8;'));
+    return games;
+  }, start, undefined, ids);
+  assert.deepEqual(await read([{ id: ids[0] }]), [{ id: ids[0] }]);
+  assert.equal(calls, 1);
+  await assert.rejects(read([{ id: 5 }]), /Invalid Calendar/);
+  await assert.rejects(read([{ id: ids[0] }, { id: ids[0] }]), /Invalid Calendar/);
+});
+
+test('Calendar review uses fresh matching Steam links, dates, titles and ownership', async () => {
+  const { calendarReviewSlot } = await import('./qualified-discovery-identity.mjs');
+  const slot = Date.parse('2026-12-23T08:53:00Z');
+  const fixture = (id, name, app, day) => {
+    const date = Date.parse(day + 'T00:00:00Z') / 1000;
+    return { id, name, slug: name.toLowerCase().replaceAll(' ', '-'), game_type: 0, summary: 'This is a dated storefront fixture.', first_release_date: date,
+      release_dates: [{ date, date_format: { format: 'YYYYMMDD' }, status: { name: 'Full Release' } }],
+      platforms: [{ name: 'PC (Microsoft Windows)' }], cover: { image_id: 'co123' },
+      screenshots: [{ image_id: 'sc123', width: 1920, height: 1080 }],
+      involved_companies: [{ developer: true, company: { name: 'Fixture Studio' } },
+        { publisher: true, company: { name: 'Fixture Publisher' } }],
+      websites: [{ url: 'https://store.steampowered.com/app/' + app + '/' }] };
+  };
+  const first = fixture(414347, 'Kaperfahrt', 4943150, '2026-12-01');
+  const second = fixture(419732, 'Void Skirmisher', 1600110, '2026-12-02');
+  const pick = (games, when = slot, owned = []) => pickIgdbStorefrontCandidate({
+    begin: async (mode, work) => {
+      assert.equal(mode, 'read only');
+      return work(async () => owned);
+    },
+  }, games, Math.floor(when / 21600000), new Date(when), calendarReviewSlot(when, when));
+  assert.equal(await pick([second, first]), first);
+  assert.equal(await pick([first, second], slot + 86400000), second);
+  assert.equal(await pick([first, second], slot, [{ provider: 'steam', identity: '4943150' }]), second);
+  assert.equal(await pick([{ ...first, websites: second.websites }]), null);
+  assert.equal(await pick([{ ...first, name: 'Other Edition' }]), null);
+  assert.equal(await pick([fixture(414347, 'Kaperfahrt', 4943150, '2026-12-02')]), null);
+  assert.equal(await pick([first, { ...second, websites: first.websites }]), null);
 });

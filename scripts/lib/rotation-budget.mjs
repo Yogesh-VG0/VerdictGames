@@ -11,7 +11,7 @@ export function rotationBudget(env,now=Date.now()){
   const slot=env.AUTOMATIC_SLOT;
   if(env.CATALOGUE_BUDGET_JOB!=='re-enrich'||!['v1','full-v2'].includes(env.CATALOGUE_ROTATION_CAPACITY)||
     env.CATALOGUE_ROTATION_CLAIMED!=='true'||env.CATALOGUE_SOURCE_MUTATION_GUARD!=='1'||
-    env.CATALOGUE_FOLLOWUP_CRON_ENABLED!=='true'||env.CATALOGUE_SCOPED_PUBLICATION_HOLD!=='false'||
+    env.CATALOGUE_FOLLOWUP_CRON_ENABLED!=='true'||
     !rotationPublisher(env)||!isFreshSlot(slot,now)||!/T(06|13):47:00\.000Z$/.test(slot))return null;
   // The rotation share is fixed within the combined allocation.
   if (env.CATALOGUE_ROTATION_CAPACITY === 'full-v2') {
@@ -23,7 +23,7 @@ export function rotationBudget(env,now=Date.now()){
 
 // A missed or malformed batch must not count as a successful observation.
 // Only accept exact, unique, requested IDs. Missing IDs stay unobserved.
-export async function collectRotationEvidence(rows,read){
+export async function collectRotationEvidence(rows,read,rejected=new Map()){
   const ids=[...new Set(rows.map(row=>Number(row.igdb_id)).filter(id=>Number.isSafeInteger(id)&&id>0))];
   const evidence=new Map();
   for(let i=0;i<ids.length;i+=25){
@@ -32,9 +32,52 @@ export async function collectRotationEvidence(rows,read){
     if(!Array.isArray(games)||games.length>part.length||new Set(games.map(g=>g?.id)).size!==games.length||
         games.some(g=>!part.includes(g?.id)||typeof g.name!=='string'||!g.name.trim()))
       throw Error('Invalid IGDB metadata cohort');
-    for(const game of games)evidence.set(game.id,game);
+    // Query the same bounded IDs once. A filtered query hid the difference
+    // between a stale ID and an existing edition outside the writer's scope.
+    const returned=new Map(games.map(g=>[g.id,g]));
+    for(const id of part){
+      const game=returned.get(id);
+      const type=game?.game_type;
+      if(!game) rejected.set(id,'absent');
+      else if(!Number.isSafeInteger(type)||type<0) rejected.set(id,'unknown');
+      else if(type!==0) rejected.set(id,'nonbase');
+      else evidence.set(id,game);
+    }
   }
   return evidence;
+}
+
+export function rotationRejectionCounts(rows,rejected){
+  const counts={absent:0,unknown:0,nonbase:0};
+  for(const row of rows){
+    const reason=rejected.get(Number(row.igdb_id));
+    if(reason) counts[reason]++;
+  }
+  return counts;
+}
+
+// Never let absent base-game evidence monopolize the entire oldest-first
+// queue. Keep the first half untouched for durable retries. For the rest,
+// take confirmed IDs in due order before filling any gaps with older misses.
+// A skipped row stays due. No extra lease, checkpoint or freshness credit.
+export function selectRotationWindow(rows, slots, evidence) {
+  if (!Number.isSafeInteger(slots) || slots < 0 || slots > 124 || !(evidence instanceof Map))
+    throw Error('Invalid rotation window');
+  const oldest = Math.ceil(slots / 2);
+  const picked = rows.slice(0, oldest);
+  const missing = [];
+  // Two local counters can agree long after Steam has changed. Within the
+  // already screened reserve, use recent activity only to schedule a fresh
+  // observation. Never displace the oldest half or infer votes from players.
+  const matched = [];
+  const overdue = [];
+  for (const row of rows.slice(oldest)) {
+    const id = Number(row.igdb_id);
+    if (!Number.isSafeInteger(id) || id <= 0 || evidence.get(id)?.id !== id) missing.push(row);
+    else if (row.steam_overdue === true && overdue.length < 2) overdue.push(row);
+    else matched.push(row);
+  }
+  return [...picked,...overdue,...matched,...missing].slice(0,slots);
 }
 
 // Reserve the oldest rotating rows before priority games. Use up to seven
@@ -86,7 +129,7 @@ export function supplementalEvidence(igdb, steam, appId) {
 // Called only after the catalogue identity and provider observations pass.
 // Six distinct usable IGDB screenshots fill the rendered gallery. Every one
 // also outranks the RAWG screenshot fallback for the landscape header.
-function fullRotationGallery(confirmed, mappedId) {
+export function fullRotationGallery(confirmed, mappedId) {
   if (!Number.isSafeInteger(mappedId) || mappedId<=0 ||
       supplementalEvidence(confirmed, null, null).galleryId!==mappedId) return false;
   const shots=confirmed.screenshots.slice(0,6);
@@ -133,6 +176,13 @@ export async function finishRefresh(sql, id, lease, succeeded, days, compact, ch
         listing_app_id=coalesce(${evidence?.listingId ?? null}::bigint,listing_app_id)
         WHERE game_id=${id} AND job='re-enrich' RETURNING game_id`;
       if(!recorded)throw Error('Missing compact refresh checkpoint');
+    }
+    if(succeeded && (process.env.VERDICT_VERCEL_HOME_CHUNK || process.env.CATALOGUE_VERCEL_ROTATION)) {
+      const [sealed]=await tx`UPDATE catalogue_mutation.rotation_undo j SET due_after=to_jsonb(d)
+        FROM public.maintenance_item_due_state d
+        WHERE j.game_id=${id} AND j.lease=${lease}::timestamptz AND j.due_after IS NULL
+          AND d.game_id=j.game_id AND d.job='re-enrich' RETURNING j.game_id`;
+      if(!sealed)throw Error('Enrichment recovery checkpoint mismatch');
     }
   });
 }

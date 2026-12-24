@@ -1,3 +1,4 @@
+import {catalogueIssues} from './catalogue-integrity.mjs';
 import {createHash} from 'node:crypto';
 import {matchesSlot, parseUtcMinute, slots, maxSlotAgeMs} from '../../ops/maintenance-cron/slots.mjs';
 
@@ -14,7 +15,11 @@ export function maintenanceSource(env, job) {
 
 // One bounded primary-key read AFTER the individual guarded commits. A count
 // alone cannot distinguish an old observation from this run's full writes.
-export async function verifyFullWrites(sql, rows, coverage) {
+export async function verifyFullWrites(sql, rows, coverage, env=process.env) {
+  const journal=Boolean(env.VERDICT_VERCEL_HOME_CHUNK || env.CATALOGUE_VERCEL_ROTATION);
+  if (journal && rows.some(r=>!Number.isFinite(Date.parse(r.lease)) || Date.parse(r.lease)>Date.parse(r.at) ||
+      (r.prior!==null && !Number.isFinite(Date.parse(r.prior)))))
+    throw Error('Missing Vercel lease or prior observation');
   const ids=new Set(rows.map(r=>r.id));
   if (rows.length>124 || ids.size!==rows.length || rows.length!==coverage.fullSuccess ||
       rows.filter(r=>r.rotation).length!==coverage.fullRotationSuccess || coverage.compactSuccess!==0 ||
@@ -23,14 +28,73 @@ export async function verifyFullWrites(sql, rows, coverage) {
   const saved=rows.length ? await sql.begin('read only',async tx=>{
     await tx`SET LOCAL lock_timeout='250ms'`;
     await tx`SET LOCAL statement_timeout='1200ms'`;
-    return tx`SELECT id, last_enriched_at FROM public.games WHERE id=ANY(${[...ids]}::uuid[]) AND last_enriched_at<=now() LIMIT 125`;
+    // Match the exact (game, lease) primary key, never the most recent
+    // journal entry. Check the live checkpoint in the same snapshot.
+    if (journal) return tx`
+      SELECT g.id,g.last_enriched_at,g.steam_app_id,g.steam_positive_count,g.steam_total_count,g.review_count,
+        g.slug,g.rawg_id,g.igdb_id,g.release_date::text,g.release_status,g.is_provisional,g.is_adult,
+        g.developer,g.publisher,g.tags,g.platforms,g.genres,g.cover_image,g.header_image,g.current_players,
+        g.players_updated_at,g.score_source,g.manual_score,g.verdict_score,g.confidence,g.igdb_rating,g.rawg_metacritic,
+        (j.prior->>'last_enriched_at')::timestamptz AS prior
+      FROM unnest(${[...ids]}::uuid[],${rows.map(r=>r.lease)}::timestamptz[]) AS batch(id,lease)
+      JOIN public.games g ON g.id=batch.id
+      JOIN catalogue_mutation.rotation_undo j ON j.game_id=g.id AND j.lease=batch.lease
+      JOIN public.maintenance_item_due_state d ON d.game_id=g.id AND d.job='re-enrich'
+      WHERE g.is_refreshing IS FALSE AND g.refresh_started_at IS NULL
+        AND j.reverted_at IS NULL AND j.due_after=to_jsonb(d) AND d.failures=0
+        AND j.identity_keys=jsonb_build_array(g.slug,g.rawg_id,g.igdb_id,g.steam_app_id)
+        AND j.prior ? 'last_enriched_at' AND j.applied ? 'last_enriched_at'
+        AND (j.prior->>'last_enriched_at')::timestamptz IS DISTINCT FROM g.last_enriched_at
+        AND (j.applied->>'last_enriched_at')::timestamptz=g.last_enriched_at
+        AND g.last_enriched_at BETWEEN j.lease AND now()
+        AND NOT EXISTS (SELECT FROM catalogue_mutation.scoped_withdrawal w WHERE w.game_id=g.id)
+      LIMIT 125`;
+    return tx`SELECT id, last_enriched_at, steam_app_id, steam_positive_count, steam_total_count, review_count FROM public.games WHERE id=ANY(${[...ids]}::uuid[]) AND last_enriched_at<=now() LIMIT 125`;
   }) : [];
   const byId=new Map(saved.map(r=>[r.id,r.last_enriched_at]));
   if (saved.length!==rows.length || rows.some(r=>!byId.get(r.id) || new Date(byId.get(r.id)).getTime()!==Date.parse(r.at)))
     throw Error('Full enrichment readback did not match committed games');
-  const proof=rows.map(r=>[r.id,r.at,r.rotation]).sort(([a],[b])=>a.localeCompare(b));
-  return {verified:rows.length,rotating:coverage.fullRotationSuccess,
+  const stored=new Map(saved.map(r=>[r.id,r]));
+  if (journal && rows.some(r=>r.prior===null ? stored.get(r.id).prior!==null :
+      stored.get(r.id).prior?.getTime()!==Date.parse(r.prior)))
+    throw Error('Full enrichment prior observation drift');
+  const observed=rows.filter(r=>r.steam);
+  for(const {id,steam} of observed) {
+    const row=stored.get(id);
+    if(![steam.app,steam.positive,steam.total].every(Number.isSafeInteger) ||
+       steam.app<=0 || steam.positive<0 || steam.total<=0 || steam.positive>steam.total ||
+       row.steam_app_id!==steam.app || row.steam_positive_count!==steam.positive ||
+       row.steam_total_count!==steam.total || row.review_count!==steam.total)
+      throw Error('Stored Steam counts did not match the provider observation');
+  }
+  // Reuse the sealed batch snapshot. Counts concern only this cohort and
+  // flag review candidates, never a mandate to reassign provider ownership.
+  const review = journal ? catalogueIssues(saved,new Date().toISOString()) : {};
+  const batchReview = Object.fromEntries(Object.entries(review).map(([key,ids])=>[key,ids.length]));
+  const proof=rows.map(r=>[r.id,r.at,r.rotation,...(journal?[r.lease,r.prior]:[]),...(r.steam?[r.steam.app,r.steam.positive,r.steam.total]:[])]).sort(([a],[b])=>a.localeCompare(b));
+  return {verified:rows.length,...(journal?{journalVerified:rows.length,batchReview}:{}),steamVerified:observed.length,rotating:coverage.fullRotationSuccess,
     digest:createHash('sha256').update(JSON.stringify(proof)).digest('hex')};
+}
+
+// A feed success precedes the insertion transaction. Require the separate
+// acknowledgement and the same published identity, even if the job is green.
+export function inspectStorefrontReceipts(rows) {
+  const slots = new Set(), games = new Set(), generations = new Set();
+  let invalid = 0;
+  for (const row of rows) {
+    const {slot, reservation, confirmation, generation, game_id:game} = row;
+    if (!Number.isFinite(parseUtcMinute(slot)) || !/T(08|20):53:00\.000Z$/.test(slot) ||
+        !/^[0-9a-f]{64}$/.test(reservation) || confirmation !== reservation ||
+        generation !== reservation || !game || row.visible !== true ||
+        slots.has(slot) || games.has(game) || generations.has(generation)) {
+      invalid++;
+      continue;
+    }
+    slots.add(slot);
+    games.add(game);
+    generations.add(generation);
+  }
+  return {confirmed:games.size, invalid};
 }
 
 export function discoveryOutcome(selected,created,existing,failed,failedLists) {
@@ -41,7 +105,7 @@ export function discoveryOutcome(selected,created,existing,failed,failedLists) {
   return 'success';
 }
 
-// Audit only completed native slots. Distinct current games come from games,
+// The active Vercel writer requires a rollback receipt for every full update. Distinct current games come from games,
 // not the sum of run counts (one game can be refreshed in multiple slots).
 export function inspectFullSlots(rows) {
   const slotsSeen = new Set(), runs = new Set(), digests = new Set();
@@ -56,6 +120,8 @@ export function inspectFullSlots(rows) {
         typeof run !== 'string' || !/^[1-9]\d{0,19}$/.test(run) ||
         m?.fullOnly !== true || !Number.isSafeInteger(proof?.verified) ||
         proof.verified < 1 || proof.verified > 124 || proof.verified !== updates ||
+        proof.journalVerified!==proof.verified ||
+        !Number.isSafeInteger(proof.steamVerified) || proof.steamVerified<0 || proof.steamVerified>updates ||
         counters?.compactSuccess !== 0 || counters.fullSuccess !== proof.verified ||
         !Number.isSafeInteger(proof.rotating) || proof.rotating < 0 || proof.rotating > updates ||
         counters.fullRotationSuccess !== proof.rotating ||
@@ -72,6 +138,31 @@ export function inspectFullSlots(rows) {
   }
   return {slots: slotsSeen.size, verified, rotating, invalid};
 }
+// A deferred slot can commit valid rows. Keep its credit separate from
+// healthy runs and reject duplicates across the two populations.
+export function inspectEnrichmentWindow(rows) {
+  const successful = rows.filter(row => row.status === 'success');
+  const complete = inspectFullSlots(successful);
+  const pending = [...successful, ...rows.filter(row => row.status === 'deferred')];
+  const deferred = inspectFullSlots(pending);
+  const all = inspectFullSlots([...pending, ...rows.filter(row => row.status === 'error')]);
+  return {...complete, invalid:all.invalid,
+    deferredSlots:deferred.slots-complete.slots, deferredWrites:deferred.verified-complete.verified,
+    errorSlots:all.slots-deferred.slots, errorWrites:all.verified-deferred.verified};
+}
+
+// A failed or deferred slot can commit some games without satisfying the
+// successful-slot SLA. Only count writes that passed the journal checks.
+export function enrichmentAlerts(window) {
+  const alerts = [];
+  if (window.invalid) alerts.push('invalid full enrichment receipts');
+  if (!window.slots) alerts.push('no successful full enrichment slot in 24 hours');
+  if (window.errorSlots) alerts.push('failed full enrichment slot in 24 hours');
+  if (window.verified + window.deferredWrites + window.errorWrites === 0)
+    alerts.push('no verified scheduled enrichment writes in 24 hours');
+  return alerts;
+}
+
 // Collection spends at most eight requests across four games per six-hour slot.
 // A successful queue write is evidence preparation only.
 export function inspectSteamCollection(rows) {

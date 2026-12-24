@@ -1,3 +1,4 @@
+import { ownedRotationCandidate } from './vercel-rotation-source.mjs';
 import { hasOptionalMaintenanceFetchCapacity } from './maintenance-provider-budget.mjs';
 
 // Use the same daily health snapshot during a publication hold. A suspended
@@ -18,7 +19,9 @@ export async function measureEnrichment(tx) {
   // One repeatable-read snapshot, eight disjoint ranges of the covering
   // index. Ownership must be checked globally, including outside this range.
   const row = {};
-  for (const first of [0, 2, 4, 6, 8, 10, 12, 14]) {
+  // Pipeline the disjoint reads on the one reserved transaction connection.
+  // PostgreSQL still executes each statement serially under its own deadline.
+  const parts = await Promise.all([0, 2, 4, 6, 8, 10, 12, 14].map(async first => {
     const lower = first.toString(16) + '0000000-0000-0000-0000-000000000000';
     const upper = (first+1).toString(16) + 'fffffff-ffff-ffff-ffff-ffffffffffff';
     const observations = schema.present===5 ? tx`
@@ -72,6 +75,9 @@ export async function measureEnrichment(tx) {
         count(*) FILTER (WHERE compact BETWEEN now()-interval '45 days' AND now())::int AS compact_fresh,
         count(*) FILTER (WHERE core>=now()-interval '45 days')::int AS core_fresh
       FROM coverage`;
+    return part;
+  }));
+  for (const part of parts) {
     for (const [key,value] of Object.entries(part)) {
       if (key.endsWith('oldest_hours')) {
         row[key] = value === null ? row[key] ?? null : Math.max(row[key] ?? 0, value);
@@ -81,6 +87,20 @@ export async function measureEnrichment(tx) {
     }
   }
   return enrichmentReport(row);
+}
+
+export async function inspectCoverageSnapshot(sql) {
+  try {
+    return await sql.begin('isolation level repeatable read read only', async tx => {
+      await tx`SELECT set_config('lock_timeout','250ms',true),
+        set_config('statement_timeout','1200ms',true),
+        set_config('transaction_timeout','4500ms',true)`;
+      return measureEnrichment(tx);
+    });
+  } catch (error) {
+    if (!['57014','25P04'].includes(error?.code)) throw error;
+    return null;
+  }
 }
 
 export function enrichmentReport(row) {
@@ -104,12 +124,62 @@ export function enrichmentReport(row) {
 
 // Games without a checkpoint must enter rotation before the coverage
 // deadline. An impossible future observation is unknown, never a reason
-// to postpone collection. A durable retry or compact checkpoint wins.
-export function rotationDueAt(sql, admitted) {
-  return sql`coalesce(s.next_attempt_at,
+// to postpone collection. A durable retry or future checkpoint wins.
+export function rotationDueAt(sql, admitted, scoped = false) {
+  // In full-only rotation an elapsed successful checkpoint may represent a
+  // compact pass. Rank these games by the last full observation, not the
+  // compact deadline. Keep failed attempts in retry order so repeatedly
+  // rejected identities cannot monopolize the oldest part of each batch.
+  const checkpoint = scoped && admitted?.fullOnly === true
+    ? sql`CASE WHEN s.failures = 0 AND s.next_attempt_at <= now()
+        THEN NULL ELSE s.next_attempt_at END`
+    : sql`s.next_attempt_at`;
+  return sql`coalesce(${checkpoint},
     CASE WHEN g.last_enriched_at<=now() THEN g.last_enriched_at +
       CASE WHEN ${!!admitted} THEN interval '42 days' ELSE interval '45 days' END END,
     '-infinity'::timestamptz)`;
+}
+
+// A scoped candidate already owns both RAWG and IGDB mappings. In that
+// cohort neither window can affect eligibility or order. Drop the duplicate
+// IGDB join and use the oldest-due top N directly. Keep the unscoped
+// mapping repair path unchanged.
+export function deepRotationCandidates(sql, { excluded, priority, slots, lockCutoff, admitted }) {
+  const scoped = excluded.length > 0;
+  const ownerCheck = ownedRotationCandidate(sql, scoped);
+  const mapping = scoped ? sql`` : sql`LEFT JOIN public.game_sources m
+      ON m.game_id=g.id AND m.source_name='igdb' AND m.source_game_id=g.igdb_id::text`;
+  const order = scoped ? sql`
+    SELECT id,title,igdb_id,last_enriched_at,unmapped,steam_overdue FROM due
+    WHERE due_at<=now() ORDER BY due_at,id LIMIT ${slots}` : sql`
+    , ranked AS (
+      SELECT *, row_number() OVER (PARTITION BY needs_rawg ORDER BY due_at,id) AS n,
+        row_number() OVER (PARTITION BY unmapped ORDER BY due_at,id) AS by_mapping FROM due WHERE due_at<=now()
+    )
+    SELECT id,title,igdb_id,last_enriched_at,unmapped FROM (SELECT id,title,igdb_id,last_enriched_at,unmapped,due_at FROM ranked
+    WHERE NOT ${!!admitted} OR NOT unmapped OR by_mapping <= 2
+    ORDER BY (needs_rawg AND n<=${Math.floor(slots/2)}) DESC, due_at,id LIMIT ${slots}) picked ORDER BY due_at,id`;
+  return sql`
+    WITH due AS (
+      SELECT g.id,g.title,g.igdb_id,g.last_enriched_at, (g.rawg_id IS NULL OR g.rawg_id<=0) AS unmapped,
+        ${rotationDueAt(sql, admitted, scoped)} AS due_at,
+        ${scoped ? sql`(g.steam_app_id>0 AND g.score_source='steam'
+          AND g.steam_total_count=g.review_count AND g.review_count>0
+          AND g.steam_positive_count BETWEEN 0 AND g.steam_total_count
+          AND g.last_enriched_at<now()-interval '45 days'
+          AND g.players_updated_at BETWEEN now()-interval '24 hours' AND now()
+          AND g.current_players>0) IS TRUE` : sql`false`} AS steam_overdue,
+        ${scoped ? sql`false` : sql`(m.game_id IS NULL AND g.rawg_id > 0) IS TRUE`} AS needs_rawg
+      FROM public.games g
+      ${mapping}
+      LEFT JOIN public.maintenance_item_due_state s ON s.game_id=g.id AND s.job='re-enrich'
+      WHERE g.id <> ALL(${priority.map(game => game.id).concat(excluded)}::uuid[])
+        AND (NOT ${!!excluded.length} OR (g.is_adult IS FALSE AND g.rawg_id>0 AND g.igdb_id>0))
+        ${ownerCheck}
+        AND (NOT ${!!admitted} OR g.last_enriched_at IS NULL OR g.last_enriched_at>now()
+          OR g.last_enriched_at<=now()-interval '42 days')
+        AND (g.is_refreshing IS DISTINCT FROM true OR g.refresh_started_at < ${lockCutoff} OR g.refresh_started_at IS NULL)
+    ) ${order}`;
 }
 
 // One urgent record, then one rotating record, preserving each queue's order.
@@ -131,14 +201,19 @@ export function admitsFullRefresh(attempts, capacity=hasOptionalMaintenanceFetch
 
 // A full lookup may no longer fit while later exact-ID compact reads still do.
 // Never skip a provider guard unless this game already has its exact batch result.
-export function refreshAdmission({compact, rotationEvidence, igdbId, attempts, expired},
+export function refreshAdmission({compact, observationsOnly=false, rotationEvidence, igdbId, attempts, expired},
   capacity=hasOptionalMaintenanceFetchCapacity) {
   const rotating=rotationEvidence instanceof Map;
   if (!rotating) return admitsFullRefresh(attempts,capacity) ? 'run' : 'stop';
   if (expired || !Number.isSafeInteger(attempts) || attempts<1 ||
       !capacity('https://store.steampowered.com',4) ||
       !capacity('https://api.rawg.io',attempts)) return 'stop';
-  if (!compact && !admitsFullRefresh(attempts,capacity)) return 'deferFull';
+  // Mapped observation-only runs require RAWG detail and store links.
+  // Reserve all retries for both. Legacy paths still need four endpoints.
+  const mapped = Number.isSafeInteger(Number(igdbId)) && Number(igdbId)>0;
+  if (!compact && !(observationsOnly && mapped
+    ? capacity('https://api.rawg.io',2*attempts)
+    : admitsFullRefresh(attempts,capacity))) return 'deferFull';
   const id=Number(igdbId);
   if (!(Number.isSafeInteger(id) && id>0 && rotationEvidence.get(id)?.id===id) &&
       !capacity('https://api.igdb.com',30)) return 'deferIgdb';

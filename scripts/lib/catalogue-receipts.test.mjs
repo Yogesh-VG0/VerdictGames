@@ -1,6 +1,19 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {maintenanceSource, verifyFullWrites, discoveryOutcome, inspectFullSlots} from './catalogue-receipts.mjs';
+import {maintenanceSource, verifyFullWrites, discoveryOutcome, inspectFullSlots, inspectEnrichmentWindow, inspectStorefrontReceipts, enrichmentAlerts} from './catalogue-receipts.mjs';
+
+test('only separately confirmed, visible and unique scheduled releases count',()=>{
+  const a = 'a'.repeat(64), b = 'b'.repeat(64);
+  const first = {slot:'2026-12-24T08:53:00.000Z', reservation:a, confirmation:a, generation:a, game_id:'a', visible:true};
+  const second = {slot:'2026-12-24T20:53:00.000Z', reservation:b, confirmation:b, generation:b, game_id:'b', visible:true};
+  assert.deepEqual(inspectStorefrontReceipts([]),{confirmed:0,invalid:0});
+  assert.deepEqual(inspectStorefrontReceipts([first,second]),{confirmed:2,invalid:0});
+  for (const change of [{confirmation:null},{generation:null},{reservation:b},{visible:false},
+    {slot:'2026-12-24T02:53:00.000Z'},{slot:second.slot},{game_id:'b'},
+    {reservation:b,confirmation:b,generation:b}]) {
+    assert.deepEqual(inspectStorefrontReceipts([second,{...first,...change}]),{confirmed:1,invalid:1});
+  }
+});
 
 test('scheduler source requires a correctly claimed slot for that job',()=>{
   const env={AUTOMATIC_SLOT:'2026-12-22T06:47:00.000Z',CATALOGUE_ROTATION_CLAIMED:'true',
@@ -56,14 +69,40 @@ test('partial discovery and failed provider lists cannot report a complete sweep
 test('scheduled receipts require full committed evidence and unique slot, digest and run',()=>{
   const row={started_at:new Date('2026-12-22T06:49Z'), rows_updated:2,metadata:{
     nominal_slot:'2026-12-22T06:47:00.000Z',github_run_id:'123',fullOnly:true,
-    selectedMetadataCoverage:coverage,fullReadback:{verified:2,rotating:1,digest:'a'.repeat(64)}
+    selectedMetadataCoverage:coverage,fullReadback:{verified:2,journalVerified:2,steamVerified:1,rotating:1,digest:'a'.repeat(64)}
   }};
   const other={...row,started_at:new Date('2026-12-22T13:50Z'),metadata:{...row.metadata,
     nominal_slot:'2026-12-22T13:47:00.000Z',github_run_id:'456',
     fullReadback:{...row.metadata.fullReadback,digest:'b'.repeat(64)}}};
+  const good = {...row,status:'success'};
+  const partial = {...other,status:'deferred'};
+  assert.deepEqual(inspectEnrichmentWindow([partial,good]),{slots:1,verified:2,rotating:1,invalid:0,deferredSlots:1,deferredWrites:2,errorSlots:0,errorWrites:0});
+  const errored = {...partial,status:'error'};
+  const alerts = (...rows) => enrichmentAlerts(inspectEnrichmentWindow(rows));
+  const noSuccess = 'no successful full enrichment slot in 24 hours';
+  const failed = 'failed full enrichment slot in 24 hours';
+  const noWrites = 'no verified scheduled enrichment writes in 24 hours';
+  assert.deepEqual(alerts(),[noSuccess,noWrites]);
+  assert.deepEqual(alerts(good),[]);
+  assert.deepEqual(alerts(good,partial),[]);
+  assert.deepEqual(alerts(partial),[noSuccess]);
+  assert.deepEqual(alerts(good,errored),[failed]);
+  assert.deepEqual(alerts({...good,status:'error'},errored),[noSuccess,failed]);
+  assert.deepEqual(alerts({...errored,metadata:null}),['invalid full enrichment receipts',noSuccess,noWrites]);
+  assert.equal(inspectEnrichmentWindow([errored]).errorWrites,2);
+  assert.equal(inspectEnrichmentWindow([errored]).slots,0);
+  assert.equal(inspectEnrichmentWindow([errored,partial]).errorWrites,0);
+  assert.equal(inspectEnrichmentWindow([{...errored,metadata:null}]).invalid,1);
+  assert.equal(inspectEnrichmentWindow([partial]).slots,0);
+  assert.equal(inspectEnrichmentWindow([partial,{...partial,status:'success'}]).invalid,1);
+  assert.equal(inspectEnrichmentWindow([{...partial,rows_updated:3}]).deferredWrites,0);
+  assert.equal(inspectEnrichmentWindow([{...partial,status:'failed'}]).deferredWrites,0);
   assert.deepEqual(inspectFullSlots([row,other]),{slots:2,verified:4,rotating:2,invalid:0});
   for(const change of [{fullOnly:false},{fullReadback:null},{nominal_slot:row.metadata.nominal_slot},
     {github_run_id:'123'},{fullReadback:row.metadata.fullReadback},
+    {fullReadback:{...other.metadata.fullReadback,journalVerified:undefined}},
+    {fullReadback:{...other.metadata.fullReadback,journalVerified:1}},
+    ...[undefined,-1,0.5,3].map(steamVerified=>({fullReadback:{...other.metadata.fullReadback,steamVerified}})),
     {selectedMetadataCoverage:{...coverage,compactSuccess:1}},{nominal_slot:'2026-12-22T13:48:00.000Z'}]){
     assert.equal(inspectFullSlots([row,{...other,metadata:{...other.metadata,...change}}]).invalid,1);
   }
@@ -85,4 +124,88 @@ test('Steam receipts distinguish idle, stalled, duplicated and prepared evidence
   assert.equal(inspect([row,row]).invalid,true);
   row.metadata.nominal_slot='2026-12-22T20:13:00.000Z';
   assert.equal(inspect([row]).invalid,true);
+});
+
+test('provider proof requires committed Steam owner, positive count and both denominators',async()=>{
+  const inputs=rows.map(r=>r.id==='a'?{...r,steam:{app:12,positive:4,total:7}}:r);
+  const values=patch=>saved.map(r=>r.id==='a'?{...r,steam_app_id:12,steam_positive_count:4,steam_total_count:7,review_count:7,...patch}:r);
+  assert.equal((await verifyFullWrites(db(values({})),inputs,coverage)).steamVerified,1);
+  for(const key of ['steam_app_id','steam_positive_count','steam_total_count','review_count'])
+    await assert.rejects(verifyFullWrites(db(values({[key]:3})),inputs,coverage),/Steam counts/);
+});
+
+test('Vercel readback pins leases, prior timestamps and checkpoints in the single bounded read',async()=>{
+  const env={VERDICT_VERCEL_HOME_CHUNK:'app.js'};
+  const inputs=rows.map((r,i)=>({...r,lease:'2026-12-22T06:49:00.000Z',prior:i?null:'2026-10-03T00:00:00.000Z'}));
+  const values=saved.map((row,i)=>({...row,prior:i?null:new Date(inputs[i].prior)}));
+  const database=list=>({begin:(mode,fn)=>{
+    assert.equal(mode,'read only');
+    return fn((parts,ids,leases)=>{
+      if (parts[0].startsWith('SET LOCAL')) return;
+      assert.deepEqual(ids,['a','b']);
+      assert.deepEqual(leases,inputs.map(r=>r.lease));
+      for(const check of ['j.lease=batch.lease','j.due_after=to_jsonb(d)','j.reverted_at IS NULL',
+        'j.identity_keys=jsonb_build_array','g.refresh_started_at IS NULL','j.applied','j.prior','scoped_withdrawal'])
+        assert.ok(parts.join('').includes(check),check);
+      return list;
+    });
+  }});
+  const result=await verifyFullWrites(database(values),inputs,coverage,env);
+  assert.equal(result.journalVerified,2);
+  await assert.rejects(verifyFullWrites(database(values.slice(1)),inputs,coverage,env),/committed games/);
+  await assert.rejects(verifyFullWrites(database(values),rows,coverage,env),/lease/);
+  await assert.rejects(verifyFullWrites(database(values),inputs.map(r=>({...r,prior:null})),coverage,env),/prior observation/);
+});
+
+test('PostgreSQL verifies sealed Vercel journal and rejects checkpoint, identity and ownership drift',async t=>{
+  const {createRequire}=await import('node:module');
+  let PGlite;
+  try { ({PGlite}=createRequire(import.meta.url)('@electric-sql/pglite')); }
+  catch(e) {
+    if(e.code!=='MODULE_NOT_FOUND') throw e;
+    t.skip('Optional disposable PostgreSQL fixture requires @electric-sql/pglite');
+    return;
+  }
+  const pg=new PGlite();
+  t.after(()=>pg.close());
+  await pg.exec(`
+    CREATE SCHEMA catalogue_mutation;
+    CREATE TABLE games(id uuid PRIMARY KEY,slug text,rawg_id int,igdb_id int,steam_app_id int,steam_positive_count int,
+      steam_total_count int,review_count int,is_refreshing boolean,refresh_started_at timestamptz,last_enriched_at timestamptz,
+      release_date date,release_status text,is_provisional boolean,is_adult boolean,developer text,publisher text,
+      tags text[],platforms text[],genres text[],cover_image text,header_image text,current_players int,players_updated_at timestamptz,
+      score_source text,manual_score int,verdict_score int,confidence float,igdb_rating float,rawg_metacritic int);
+    CREATE TABLE maintenance_item_due_state(game_id uuid,job text,failures int,PRIMARY KEY(game_id,job));
+    CREATE TABLE catalogue_mutation.rotation_undo(game_id uuid,lease timestamptz,prior jsonb,applied jsonb,identity_keys jsonb,
+      due_after jsonb,reverted_at timestamptz,PRIMARY KEY(game_id,lease));
+    CREATE TABLE catalogue_mutation.scoped_withdrawal(game_id uuid PRIMARY KEY);
+    INSERT INTO games VALUES ('aaaaaaaa-0000-0000-0000-000000000000','a',1,2,NULL,NULL,NULL,NULL,false,NULL,'2020-03-01');
+    INSERT INTO maintenance_item_due_state SELECT id,'re-enrich',0 FROM games;
+    INSERT INTO catalogue_mutation.rotation_undo SELECT id,'2020-02-29','{"last_enriched_at":null}',
+      jsonb_build_object('last_enriched_at',last_enriched_at),jsonb_build_array(slug,1,2,NULL),to_jsonb(d),NULL
+      FROM games g JOIN maintenance_item_due_state d ON d.game_id=g.id;
+  `);
+  let mutation;
+  const database={begin:async(mode,fn)=>{
+    await pg.exec(mutation ? 'BEGIN; '+mutation : 'BEGIN '+mode);
+    try { return await fn(async(parts,...args)=>{
+      const query=parts.reduce((s,p,i)=>s+(i?'$'+i:'')+p,'');
+      return (await pg.query(query,args)).rows;
+    }); } finally { await pg.exec('ROLLBACK'); }
+  }};
+  const row={id:'aaaaaaaa-0000-0000-0000-000000000000',lease:'2020-02-29T00:00:00Z',prior:null,rotation:true,at:'2020-03-01T00:00:00Z'};
+  const check=()=>verifyFullWrites(database,[row],{...coverage,fullSuccess:1},{CATALOGUE_VERCEL_ROTATION:'pin'});
+  const receipt=await check();
+  assert.equal(receipt.journalVerified,1);
+  assert.equal(receipt.batchReview['missing-developer'],1);
+  for(const statement of ["UPDATE games SET slug='changed'","UPDATE games SET is_refreshing=true",
+      "UPDATE catalogue_mutation.rotation_undo SET lease='2020-02-28'",
+      "UPDATE catalogue_mutation.rotation_undo SET reverted_at=now()",
+      "UPDATE catalogue_mutation.rotation_undo SET prior='{}'",
+      "UPDATE catalogue_mutation.rotation_undo SET applied='{}'",
+      "UPDATE catalogue_mutation.rotation_undo SET due_after='{}'",
+      "INSERT INTO catalogue_mutation.scoped_withdrawal SELECT id FROM games"]) {
+    mutation=statement;
+    await assert.rejects(check(),/committed games/);
+  }
 });

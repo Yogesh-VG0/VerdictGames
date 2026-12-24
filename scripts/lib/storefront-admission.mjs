@@ -1,0 +1,102 @@
+import assert from 'node:assert/strict';
+import {isFreshSlot} from '../../ops/maintenance-cron/slots.mjs';
+import {observeVercel} from '../observe-vercel.mjs';
+import {assertRotationGuards} from './vercel-rotation-source.mjs';
+import {readDiscoveryReadiness} from './vercel-discovery-readiness.mjs';
+import {confirmDiscovery,publishOneDiscovery,quarantineDiscovery,rehearseDiscovery} from './vercel-discovery-rehearsal.mjs';
+
+const operator='10f15f968af22bb2131bd7d1c166a7c5a86e1e6a4e2065077c055376f1cd37fc';
+
+// The scheduler has already verified the persisted feed and its own slot.
+// No manual dispatch, backfill, failed feed or provider-only preview is eligible.
+export function eligibleAdmission(env,slot,proof,attempt,now=Date.now()) {
+  if(!env.VERDICT_STOREFRONT_ADMISSION || !slot || !proof ||
+     !/^\d{4}-\d\d-\d\dT(08|20):53:00\.000Z$/.test(slot) ||
+     !proof.record || attempt?.lane!=='igdb-storefront' || attempt.providerId!==proof.record?.igdb_id ||
+     attempt.slug!==proof.record.slug || proof.record.release_status!=='released') return false;
+  const {GITHUB_SHA:sha,VERDICT_VERCEL_HOME_CHUNK:chunk}=env;
+  assert.ok(env.VERDICT_STOREFRONT_ADMISSION==='igdb-steam-v1:'+operator &&
+    env.GITHUB_REPOSITORY==='Yogesh-VG0/VerdictGames' && env.GITHUB_REF==='refs/heads/main' &&
+    env.CATALOGUE_ROTATION_CLAIMED==='true' && env.GITHUB_RUN_ATTEMPT==='1' && env.GITHUB_ACTIONS==='true' && env.AUTOMATIC_SLOT===slot &&
+    env.CATALOGUE_SCOPED_PUBLICATION_HOLD==='true' && !env.CATALOGUE_PAIR_POLICY_ENABLED &&
+    /^[a-f0-9]{40}$/.test(sha) && /^[a-zA-Z0-9_-]{8,80}\.js$/.test(chunk) &&
+    env.CATALOGUE_VERCEL_ROTATION===sha+':'+chunk && isFreshSlot(slot,now) &&
+    proof.state==='qualified-private-proposal' && proof.record.rawg_id===null &&
+    Date.parse(proof.observedAt)>=Date.parse(slot) && Date.parse(proof.observedAt)<=now,
+    'Storefront admission pins or evidence changed');
+  return true;
+}
+
+export async function reserveAdmission(sql,run,source,proof,generation) {
+  return sql.begin('isolation level serializable',async tx=>{
+    await tx.unsafe("SET LOCAL lock_timeout='200ms';SET LOCAL statement_timeout='1400ms';SET LOCAL transaction_timeout='4500ms'").simple();
+    const result=await tx`UPDATE public.scheduler_runs r SET metadata=jsonb_set(metadata,
+      '{storefront_reservation}',to_jsonb(${generation}::text),true)
+      WHERE r.id=${run} AND r.status='success' AND r.job_name='refresh-upcoming-snapshot'
+        AND r.metadata->>'nominal_slot'=${source.nominal_slot}
+        AND r.metadata->>'github_run_id'=${source.github_run_id}
+        AND r.metadata->'qualified_identity'=${tx.json(proof)}::jsonb
+        AND NOT (r.metadata ? 'storefront_reservation')
+        AND NOT EXISTS(SELECT FROM public.scheduler_runs s WHERE s.job_name=r.job_name
+          AND s.metadata->>'nominal_slot'=${source.nominal_slot} AND s.id<>r.id)
+        AND NOT EXISTS(SELECT FROM public.scheduler_runs s WHERE s.job_name=r.job_name
+          AND s.metadata ? 'storefront_reservation'
+          AND s.metadata->>'storefront_confirmation' IS DISTINCT FROM s.metadata->>'storefront_reservation')
+        AND NOT EXISTS(SELECT FROM public.scheduler_runs WHERE status='running' AND finished_at IS NULL
+          AND started_at>now()-interval '3 hours')
+        AND NOT EXISTS(SELECT FROM catalogue_mutation.discovery_release WHERE published_at IS NULL OR run_id=r.id)
+        AND pg_try_advisory_xact_lock(1464297291,41603)
+      RETURNING id`;
+    return result.length===1;
+  });
+}
+
+export async function acknowledgeAdmission(sql,saved) {
+  const committed=await sql.begin('isolation level serializable',async tx=>{
+    await tx.unsafe("SET LOCAL lock_timeout='200ms';SET LOCAL statement_timeout='1400ms';SET LOCAL transaction_timeout='4500ms'").simple();
+    return tx`UPDATE public.scheduler_runs r SET metadata=jsonb_set(metadata,
+      '{storefront_confirmation}',to_jsonb(${saved.generation}::text),true)
+      WHERE r.id=${saved.run} AND r.status='success' AND r.job_name='refresh-upcoming-snapshot'
+        AND r.metadata->>'storefront_reservation'=${saved.generation}
+        AND NOT (r.metadata ? 'storefront_confirmation')
+        AND EXISTS(SELECT FROM catalogue_mutation.discovery_release d
+          WHERE d.run_id=r.id AND d.game_id=${saved.id} AND d.published_at IS NOT NULL
+          AND d.generation=${saved.generation} AND d.proposal_digest=${saved.proposalDigest})
+      RETURNING id`;
+  });
+  assert.equal(committed.length,1,'Discovery acknowledgement drift');
+}
+
+export async function admitStorefront(sql,run,source,proof,attempt,env=process.env) {
+  const slot=source.nominal_slot;
+  if(!eligibleAdmission(env,slot,proof,attempt)) return;
+  assert.equal(source.github_run_id,env.GITHUB_RUN_ID);
+  const expected=await readDiscoveryReadiness(sql,run);
+  assert.equal(expected.operator,operator);
+  assert.equal(expected.slug,proof.record.slug);
+  const rows=await sql`SELECT tgname,tgenabled,current_user AS actor,session_user AS login,
+    catalogue_mutation.software_freeze_valid() AS frozen,
+    (SELECT encode(sha256(convert_to(replace(prosrc,chr(13)||chr(10),chr(10)),'UTF8')),'hex')
+      FROM pg_proc WHERE oid='catalogue_mutation.reject_scoped_publication_mutation()'::regprocedure) AS guard
+    FROM pg_catalog.pg_trigger WHERE tgrelid='public.games'::regclass AND NOT tgisinternal`;
+  assertRotationGuards(rows);
+  const [pressure]=await sql`SELECT pg_database_size(current_database())<500000000 AND
+    NOT EXISTS(SELECT FROM pg_locks WHERE relation IN ('public.games'::regclass,'public.game_sources'::regclass)
+      AND mode<>'AccessShareLock') AND NOT EXISTS(SELECT FROM public.scheduler_runs
+      WHERE status='running' AND finished_at IS NULL AND started_at>now()-interval '3 hours') AS safe`;
+  assert.ok(pressure.safe,'Discovery write pressure');
+  await observeVercel({chunk:env.VERDICT_VERCEL_HOME_CHUNK});
+  const trial=await rehearseDiscovery(sql,expected);
+  const saved=await publishOneDiscovery(sql,expected,trial,async({generation})=>{
+    assert.ok(isFreshSlot(slot),'Discovery slot expired');
+    return reserveAdmission(sql,run,source,proof,generation);
+  });
+  try {
+    await confirmDiscovery(sql,saved);
+  } catch(error) {
+    await quarantineDiscovery(sql,saved);
+    throw error;
+  }
+  await acknowledgeAdmission(sql,saved);
+  console.log(JSON.stringify({outcome:'confirmed-storefront-admission',slot,run,game:saved.id,generation:saved.generation}));
+}

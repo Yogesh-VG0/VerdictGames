@@ -84,17 +84,19 @@ export default function DeveloperClientPage({ slug, initialHub }: Props) {
               <div className="flex flex-wrap items-center gap-4 text-sm text-secondary">
                 <span>{hub.gameCount} game{hub.gameCount !== 1 ? "s" : ""} on Verdict</span>
                 <span>·</span>
-                <span className="flex items-center gap-1.5">
-                  Avg Score:{" "}
-                  <span className={cn("font-bold", scoreColor(hub.averageScore))}>
-                    {Math.round(hub.averageScore)}
+                {hub.averageScore != null && hub.averageScore > 0 ? (
+                  <span className="flex items-center gap-1.5">
+                    Avg Score <span className={cn("font-bold", scoreColor(hub.averageScore))}>{Math.round(hub.averageScore)}</span>
+                    <span className="sr-only">out of 100 across rated games</span>
                   </span>
-                </span>
+                ) : <span>No rated games yet</span>}
               </div>
             </div>
-            <div className="shrink-0">
-              <ScoreRing score={Math.round(hub.averageScore)} size={72} strokeWidth={4} />
-            </div>
+            {hub.averageScore != null && hub.averageScore > 0 && (
+              <div className="shrink-0">
+                <ScoreRing score={Math.round(hub.averageScore)} size={72} strokeWidth={4} />
+              </div>
+            )}
           </div>
         </motion.div>
       </FadeInSection>

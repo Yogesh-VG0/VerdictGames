@@ -81,6 +81,12 @@ async function leaseCorrection(sql, token, canariesOnly) {
               AND g.updated_at::text IS DISTINCT FROM q.observation->>'sourceRevision')))
         ${canariesOnly ? tx`AND game_id=ANY(${reviewedCanaries}::uuid[])` : tx``}
           AND NOT EXISTS (SELECT 1 FROM catalogue_mutation.scoped_withdrawal w WHERE w.game_id=q.game_id)
+          -- An independent full refresh can resolve this discrepancy before
+          -- collection. Keep its audit row intact and automatically eligible
+          -- if the counters diverge again. Do not consume one of four leases.
+          AND NOT EXISTS (SELECT 1 FROM public.games aligned WHERE aligned.id=q.game_id
+            AND aligned.steam_total_count>0 AND aligned.review_count=aligned.steam_total_count
+            AND aligned.steam_positive_count BETWEEN 0 AND aligned.steam_total_count)
           AND (lease_until IS NULL OR lease_until<=statement_timestamp())
         ORDER BY CASE status WHEN 'identity-conflicted' THEN -1 WHEN 'queued' THEN 0 WHEN 'unavailable' THEN 1 ELSE 2 END, next_attempt_at, game_id
         LIMIT 1 FOR UPDATE SKIP LOCKED

@@ -1,0 +1,61 @@
+﻿import { describe, expect, it } from 'vitest';
+import { mapGameRowAt } from '../db/mappers';
+import type { GameRow } from '../supabase/types';
+import { catalogueCredits, catalogueDrawbacks } from '../external/catalogue-credits.mjs';
+import { developerHubCredits, reviewedGameMetadata } from './reviewed-game-metadata.mjs';
+import { getGameNotices } from './gameNotices';
+
+const row = {
+  id: '0cc4b64d-b705-4e87-92e5-e8dd03ba8e9b', slug: '7-days-to-die', title: '7 Days to Die',
+  rawg_id:2255, steam_app_id:251570, igdb_id:5574, release_date:'2013-12-13', release_status:null,
+  developer:'Telltale Games', publisher:'Telltale Games', platforms:['Xbox One','PlayStation 4','PC','macOS','Linux'],
+  score:69, verdict_score:69, verdict_label:'MIXED', review_count:396482, steam_total_count:397334,
+  igdb_rating:36, critic_score:36, community_score:87, tags:['Early Access','RPG'], genres:['RPG'],
+  cons:['Below-average player reception','Mixed Steam reception (50% positive)','Written review'],
+};
+const now = Date.parse('2026-12-23T12:00Z');
+
+describe('store evidence and role safety',()=>{
+  it('keeps distinct original and full milestones, studio, editions and score inputs',()=>{
+    const game=mapGameRowAt(row as unknown as GameRow,now);
+    expect(game).toMatchObject({
+      developer:'The Fun Pimps',publisher:'The Fun Pimps Entertainment LLC',
+      originalEarlyAccessDay:'2013-12-13',releaseDate:'2024-07-25',releaseStatus:'released',
+      criticScore:36,communityScore:87,reviewCount:396482,score:69,
+      cons:['Written review'],tags:['RPG'],
+    });
+    expect(game.platforms).toEqual(expect.arrayContaining([...row.platforms,'PlayStation 5','Xbox Series X|S']));
+    expect(developerHubCredits(row)).toEqual(['The Fun Pimps']);
+    expect(getGameNotices(game)[0]?.body).toContain('2016');
+  });
+  it('does not reassign other editions, unrelated apps or newer editorial credits',()=>{
+    for(const delta of [{id:'different'}, {slug:'other'}, {steam_app_id:1}])
+      expect(reviewedGameMetadata({...row,...delta})).toEqual({});
+    const amended=reviewedGameMetadata({...row,developer:'New Studio',publisher:'New Publisher'});
+    expect(amended.developer).toBeUndefined();
+    expect(amended.publisher).toBeUndefined();
+  });
+  it('prefers matching verified roles over the first RAWG label and leaves conflicts open',()=>{
+    const rawg={name:'Game',developers:[{name:'Distribution'}],publishers:[{name:'Distribution'}]};
+    const steam={name:'Game',steam_appid:42,type:'game',developers:['Studio'],publishers:['Distribution']};
+    const igdb={involved_companies:[
+      {company:{name:'Studio'},developer:true,publisher:false},
+      {company:{name:'Distribution'},developer:false,publisher:true},
+    ]};
+    expect(catalogueCredits(rawg,42,steam,igdb)).toEqual({developer:'Studio',publisher:'Distribution'});
+    expect(catalogueCredits(rawg,42,steam,null).developer).toBe('');
+    expect(catalogueCredits(rawg,41,steam,igdb).developer).toBe('Distribution');
+    expect(catalogueCredits(rawg,42,{...steam,name:'Game Remastered'},igdb).developer).toBe('Distribution');
+    expect(catalogueCredits(rawg,42,{...steam,developers:['Distribution']},igdb).developer).toBe('Distribution');
+  });
+  it('does not convert an isolated source rating into generic player criticism',()=>{
+    expect(catalogueDrawbacks({rating:3.36,ratings_count:1000},{aggregated_rating:36})).toEqual([]);
+    expect(catalogueDrawbacks({tags:[{name:'In-App Purchases'}]},null)).toEqual(['Contains microtransactions']);
+  });
+  it('documents app-wide review history without presenting the two totals as additive',()=>{
+    const cs2=getGameNotices({slug:'counter-strike-2',steamAppId:730});
+    expect(cs2[0].body).toContain('September 27, 2023');
+    expect(getGameNotices({slug:'counter-strike-global-offensive',steamAppId:730})[0].body).toContain('overlap');
+    expect(getGameNotices({slug:'other',steamAppId:730})).toEqual([]);
+  });
+});

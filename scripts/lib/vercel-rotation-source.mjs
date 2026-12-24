@@ -41,7 +41,7 @@ export function assertRotationGuards(rows) {
   for(const row of rows) {
     if(!required.delete(row.tgenabled+':'+row.tgname) || row.frozen!==true ||
        row.actor!=='postgres' || row.login!=='postgres' ||
-       row.guard!=='184444b73dee62f6e88f6bde9aa85464d9cb1b21188d75a1fa94f81daca493e7')
+       row.guard!=='ed245efe97734f3fab7fa0e60418582d5fbce91b000030c2bb22d84d19993a4b')
       throw Error('Unexpected Vercel rotation guard');
   }
   if(required.size) throw Error('Missing Vercel rotation guard');

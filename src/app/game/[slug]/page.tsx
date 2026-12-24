@@ -110,7 +110,7 @@ export default async function GameDetailPage({ params }: GameDetailPageProps) {
   delete initialGame.featured;
   delete initialGame.wikipediaExcerpt;
   delete initialGame.rawgMetacritic;
-  delete initialGame.rawgRating;
+  if (!game.isPreview) delete initialGame.rawgRating;
   delete initialGame.verdictScore;
   delete initialGame.franchise;
   delete initialGame.rawgId;

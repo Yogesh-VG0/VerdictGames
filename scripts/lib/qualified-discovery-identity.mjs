@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { isSoundtrackBundle } from "./essential-discovery.mjs";
 import { RawgRequestError, rawgFetchJson } from "./rawg-client.mjs";
 import { hasOptionalMaintenanceFetchCapacity } from "./maintenance-provider-budget.mjs";
 import { hasSteamAdultOnlyDescriptor, isPublicContentAllowed, isPublicRawgContentAllowed } from "../../src/lib/utils/public-safety.mjs";
@@ -81,6 +82,7 @@ export async function prepareHostedDiscoveryIdentity(sql, candidate, {
   const defer = reason => { onDeferred(reason); return null; };
   const providerId = candidate.providerId;
   if (!positiveId(providerId)) return defer('invalid-provider-id');
+  if (isSoundtrackBundle(candidate)) return defer('soundtrack-bundle');
   if (!hasCapacity(rawgOrigin, 2) || !hasCapacity(steamOrigin, 1)) return defer('provider-budget');
   const [rawg, stores] = await Promise.all([
     readRawgIdentity(readRawg, `/games/${providerId}`), readRawgIdentity(readRawg, `/games/${providerId}/stores`),
@@ -304,6 +306,8 @@ function igdbStorefrontIdentity(game, now) {
   const slug = slugify(metadata.title);
   const stores = new Set((game?.websites ?? []).map(site => steamIdentity(site?.url)).filter(positiveId));
   const [appId] = stores;
+  if (game.external_games != null && (!Array.isArray(game.external_games) ||
+      game.external_games.some(row => row?.external_game_source?.name === 'Steam' && row.uid !== String(appId)))) return null;
   if (!positiveId(metadata.igdb_id) || !slugPattern.test(slug) || metadata.title.length > 160 ||
       !['upcoming', 'released'].includes(metadata.release_status) || !metadata.release_date || !metadata.platforms.includes('PC') ||
       !developerSlug(metadata.developer) || !metadata.publisher || !igdbDiscoveryHero.test(metadata.header_image) || !metadata.cover_image ||
@@ -345,7 +349,26 @@ export async function prepareIgdbStorefrontIdentity(sql, game, {
   return (await sealUnclaimedIdentity(sql, record, mappings)) ?? defer('source-identity-or-ownership');
 }
 
-export async function pickIgdbStorefrontCandidate(sql, games, turn, now = new Date()) {
+// These pairs are lookup hints only. Never reuse a local proposal or its freshness.
+// Reserve one of the two daily slots for eight days, keeping the rolling sweep intact.
+const calendarReview = new Map([
+  [414347, [4943150, 'kaperfahrt', '2026-12-01']],
+  [419732, [1600110, 'void-skirmisher', '2026-12-02']],
+  [329383, [3465440, 'citadrill', '2026-12-03']],
+  [380373, [4050260, 'kings-haven', '2026-12-04']],
+  [289433, [2716830, 'dont-fret', '2026-12-08']],
+  [399414, [4150720, 'drunken-goddess-reflux', '2026-12-08']],
+  [431376, [4247170, 'we-need-more-nails', '2026-12-09']],
+  [436558, [5711280, 'vampire-party', '2026-12-18']],
+]);
+export function calendarReviewSlot(scheduledAt, now) {
+  const turn = Math.floor(scheduledAt / 21600000);
+  const day = Math.floor((scheduledAt - Date.parse('2026-12-23T00:00:00Z')) / 86400000);
+  if (day < 0 || day >= calendarReview.size || turn % 4 !== 1 || Math.floor(now / 21600000) !== turn) return null;
+  return { ids: [...calendarReview.keys()], day };
+}
+
+export async function pickIgdbStorefrontCandidate(sql, games, turn, now = new Date(), review = null) {
   const eligible = new Map();
   for (const game of games) {
     const identity = igdbStorefrontIdentity(game, now);
@@ -377,6 +400,15 @@ export async function pickIgdbStorefrontCandidate(sql, games, turn, now = new Da
   const claimed = new Set(known.map(row => row.provider + ':' + row.identity));
   const pending = cohort.filter(row => !duplicates.has(row.appId) && !claimed.has('igdb:' + row.game.id) && !claimed.has('steam:' + row.appId) &&
     !claimed.has('slug:' + row.slug)).sort((a, b) => a.game.id - b.game.id);
+  if (review) {
+    const rotated = review.ids.slice(review.day).concat(review.ids.slice(0, review.day));
+    pending.sort((a, b) => rotated.indexOf(a.game.id) - rotated.indexOf(b.game.id));
+    return pending.find(({ game, appId, slug, metadata }) => {
+      const expected = calendarReview.get(game.id);
+      return expected && appId === expected[0] && slug === expected[1] &&
+        metadata.release_date === expected[2] && metadata.release_status === 'released';
+    })?.game ?? null;
+  }
   return pending[Math.floor(turn / 2) % pending.length]?.game ?? null;
 }
 
@@ -398,7 +430,7 @@ export function pickNewIdentityCandidate(proposal, prioritySlug, now = Date.now(
 }
 
 function validCandidate(candidate) {
-  return typeof candidate?.slug === "string" && slugPattern.test(candidate.slug) && typeof candidate.title === "string" &&
+  return !isSoundtrackBundle(candidate) && typeof candidate?.slug === "string" && slugPattern.test(candidate.slug) && typeof candidate.title === "string" &&
     candidate.title.length > 0 && candidate.title.length <= 160 && positiveId(candidate.providerId);
 }
 

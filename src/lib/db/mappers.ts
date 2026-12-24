@@ -45,6 +45,7 @@ const GENERATED_TAG_CLAIMS = new Set([
   'Compelling narrative and story', 'Rich open world to explore',
   'Engaging multiplayer/co-op experience', 'Outstanding soundtrack',
   'Standout indie gem', 'Unique gameplay concept',
+  'Below-average player reception',
   'Steep difficulty curve may not appeal to casual players',
   'Can require significant grinding', 'No significant drawbacks reported',
 ]);
@@ -259,7 +260,8 @@ export function mapGameRowAt(input: GameRow, observedNow: number): Game {
     pros: sanitizePros(row.pros),
     // Suppress the exact legacy auto-generated assertion until stored repair.
     // Editorial/user prose and actual release metadata are preserved.
-    cons: row.cons.filter(con => con !== "Still in Early Access — content may be incomplete" && !GENERATED_TAG_CLAIMS.has(con)),
+    cons: row.cons.filter(con => con !== "Still in Early Access — content may be incomplete" && !GENERATED_TAG_CLAIMS.has(con)
+      && !/^Mixed Steam reception \(\d+% positive\)$/.test(con.trim())),
     monetization: row.monetization as MonetizationType,
     performanceNotes: row.performance_notes ?? "",
     monetizationNotes: row.monetization_notes ?? "",

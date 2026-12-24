@@ -1,3 +1,5 @@
+import { editionPlatforms } from '@/lib/utils/reviewed-nintendo-release.mjs';
+import { previewVerdict } from '@/lib/utils/preview-evidence';
 import { getUpcomingMetadataScore, projectBrowseCard, projectReviewedRelease, rankCatalogueCohort } from "@/lib/services/catalogue-discovery-ranking";
 import { unstable_cache } from "next/cache";
 import { unstable_rethrow } from "next/navigation";
@@ -11,7 +13,7 @@ import type { GameRow } from "@/lib/supabase/types";
 import { isPrimaryDiscoveryGame } from "@/lib/utils/discovery";
 import { getPlayerGrowthEvidence } from "@/lib/utils/trending";
 import { isPublicSafeGame, isPublicSafeRawgGame } from "@/lib/utils/publicSafety";
-import { normalizeTitle, slugify } from "@/lib/utils/slugify";
+import { slugify } from "@/lib/utils/slugify";
 import { isFutureDate } from "@/lib/utils";
 import {searchGenrePredicate} from '@/lib/utils/searchGenre';
 import { hasUnavailableStatus } from "@/lib/utils/release-status";
@@ -28,7 +30,7 @@ export { getBrowseTopRatedScore, isBrowseTopRatedEligible } from "@/lib/services
 export const SEARCH_REVALIDATE_SECONDS = 300;
 export const SEARCH_API_CACHE_CONTROL = `s-maxage=${SEARCH_REVALIDATE_SECONDS}, stale-while-revalidate=300`;
 export const SEARCH_PAGE_SIZE = 25;
-const SEARCH_RESULTS_CACHE_NAMESPACE = "search-results-v18";
+const SEARCH_RESULTS_CACHE_NAMESPACE = "search-results-v19";
 const BOUNDED_BROWSE_NOTICE = "Results are from a bounded catalogue selection. Use filters to narrow the search.";
 const TRENDING_NOTICE = "Trending Up uses player growth observed in the last 24 hours. Past Momentum uses older observations, up to seven days. Games without qualifying growth are excluded.";
 // Ranking and eligibility need evidence and safety metadata, not display copy,
@@ -366,7 +368,11 @@ async function fetchSearchResults(state: SearchGamesState,poolOnly=false): Promi
   const requestedLimit = compactRelevancePool ? 300 : isRelevanceWithQuery ? 150
     : isRecentlyAdded ? 1000 : isTrendingSort ? 750
       : isTopRated || isNewest || isUpcoming ? 500 : 150;
-  const boundedCohort = requestedLimit > 200 && !compactRecentPool && !compactRelevancePool && !isUpcoming;
+  // RLS may prevent a substring search from using trigrams. Match only the
+  // ordered IDs in the covering index, then recheck the original predicates
+  // and visibility on the bounded card read.
+  const boundedCohort = isRelevanceWithQuery ||
+    (requestedLimit > 200 && !compactRecentPool && !compactRelevancePool && !isUpcoming);
   const createQuery = createSearchQueryFactory(state);
   const controller = new AbortController();
   const signal = AbortSignal.any([AbortSignal.timeout(10_000), controller.signal]);
@@ -400,6 +406,8 @@ async function fetchSearchResults(state: SearchGamesState,poolOnly=false): Promi
       data = boundedCohort
         ? await hydrateBrowseCohort(createQuery, (result.data ?? []).map(row => row.id), columns, signal)
         : result.data;
+      if (isRelevanceWithQuery && data?.length !== returnedCount)
+        throw new Error('Search cohort changed during hydration');
     }
     if (usesStoredClassification) {
       const unclassified=(data || []).filter(row=>{
@@ -442,12 +450,13 @@ async function fetchSearchResults(state: SearchGamesState,poolOnly=false): Promi
     try {
       const { searchRawg, mapRawgPlatforms } = await import("@/lib/external/rawg");
       const rawgResults = await measureBrowsePhase('browse_provider', () => searchRawg(q, 1, 5));
-      const existingSlugs = new Set(games.map((game) => normalizeTitle(game.title)));
+      const seenIds = new Set<number>();
+      const existingSlugs = new Set(games.map(game => game.slug));
 
       if (rawgResults.results.length > 0) {
         for (const rawgGame of rawgResults.results) {
           if (!isPublicSafeRawgGame(rawgGame) || !isPrimaryDiscoveryGame({title:rawgGame.name,description:''})) continue;
-          if (existingSlugs.has(normalizeTitle(rawgGame.name))) {
+          if (seenIds.has(rawgGame.id) || existingSlugs.has(rawgGame.slug)) {
             continue;
           }
 
@@ -460,20 +469,14 @@ async function fetchSearchResults(state: SearchGamesState,poolOnly=false): Promi
             coverImage: rawgGame.background_image ?? "",
             headerImage: rawgGame.background_image ?? "",
             screenshots: (rawgGame.short_screenshots ?? []).map((s) => s.image),
-            platforms: mapRawgPlatforms(rawgGame.platforms) as Platform[],
+            platforms: editionPlatforms(rawgGame, mapRawgPlatforms(rawgGame.platforms)) as Platform[],
             genres: (rawgGame.genres ?? []).map((g) => g.name),
             tags: (rawgGame.tags ?? []).slice(0, 6).map((t) => t.name),
             developer: "",
             publisher: "",
             releaseDate: rawgGame.released ?? "",
             description: "",
-            score: upcoming ? 0 : rawgGame.metacritic ?? Math.round((rawgGame.rating || 0) * 20),
-            verdictLabel: upcoming ? 'COMING SOON' :
-              rawgGame.metacritic && rawgGame.metacritic >= 80
-                ? "MUST PLAY"
-                : rawgGame.metacritic && rawgGame.metacritic >= 65
-                  ? "WORTH IT"
-                  : "MIXED",
+            ...previewVerdict(upcoming),
             verdictSummary: "",
             pros: [],
             cons: [],
@@ -483,11 +486,12 @@ async function fetchSearchResults(state: SearchGamesState,poolOnly=false): Promi
             reviewCount: rawgGame.ratings_count ?? 0,
             rawgRating: rawgGame.rating,
             rawgMetacritic: rawgGame.metacritic ?? undefined,
-            scoreSource:'rawg',isPreview:true,previewSource:'rawg',isProvisional:upcoming,
+            isProvisional:upcoming,
             releaseStatus:upcoming?'upcoming':undefined,
             subtitle: "",
           });
-          existingSlugs.add(normalizeTitle(rawgGame.name));
+          existingSlugs.add(rawgGame.slug);
+          seenIds.add(rawgGame.id);
         }
 
         total = games.length;
@@ -641,6 +645,23 @@ async function readRankedBrowsePage(state: SearchGamesState, pool: RankedBrowseP
     hasMore: page * SEARCH_PAGE_SIZE < pool.ids.length, totalIsExact,
     ...browseNotice(sort, totalIsExact),
   };
+}
+
+// Home needs a single rail, never the full filtered discovery index.
+// Keep the existing edge reader outside the verified Supabase deployment.
+export async function readHomepageScoreChart() {
+  const scope = { ...DEFAULT_SEARCH_GAMES_STATE, sort:'highest-rated' as const };
+  if (process.env.VERDICT_SUPABASE_DISCOVERY !== '1' || process.env.VERDICT_SUPABASE_RANKS !== '1' ||
+      !(await import('./homepage-isr')).verifiedVercelHome()) return readAuthoritativePreparedBrowse(scope);
+  const items = await (await import('./public-verdict-ranks')).homeScorePrefix();
+  const cards = await readSharedBrowseCards(items.map(item=>item.id).sort(),undefined,scope);
+  const byId = new Map(cards.map(game=>[game.id,game]));
+  if (cards.length!==items.length || items.some(item=>byId.get(item.id)?.slug!==item.slug))
+    throw new Error('Home score chart identity changed');
+  const ordered=items.map(item=>byId.get(item.id)!);
+  if (!matchesChartPage(scope.sort,'',ordered) || ordered.some(game=>!matchesChartFilters(game,scope)))
+    throw new Error('Home score chart no longer matches its verified order');
+  return {items:ordered};
 }
 
 export async function readAuthoritativePreparedBrowse(state: SearchGamesState): Promise<PaginatedResponse<Game> | null> {

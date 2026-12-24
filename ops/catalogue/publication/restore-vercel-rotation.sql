@@ -8,7 +8,7 @@ BEGIN
  IF NOT catalogue_mutation.software_freeze_valid() OR
    (SELECT encode(sha256(convert_to(replace(prosrc,chr(13)||chr(10),chr(10)),'UTF8')),'hex')
     FROM pg_proc WHERE oid='catalogue_mutation.software_freeze_valid()'::regprocedure)
-   IS DISTINCT FROM 'a39dad3647c7758fd9f71fdeab1956d4d3980751cf5faaa0094d6aeedaf8b5c4' THEN
+   IS DISTINCT FROM 'b66b4d4d63c82d449adc33c5a958ff51c48408b6c5bbb0bbf117216d3cf5fd74' THEN
    RAISE EXCEPTION 'Unexpected publication guards';
  END IF;
 END $verify$;

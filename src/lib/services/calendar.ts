@@ -1,3 +1,4 @@
+import { reconcileCalendarEvents } from '../utils/calendar-events';
 import { movedReleases } from '../utils/store-release-history.mjs';
 import { unstable_cache } from "next/cache";
 import { GAME_CARD_COLUMNS_WITH_DESC } from "@/lib/db/columns";
@@ -23,7 +24,7 @@ export const CALENDAR_REVALIDATE_SECONDS = 300;
 export const CALENDAR_API_CACHE_CONTROL = `s-maxage=${CALENDAR_REVALIDATE_SECONDS}, stale-while-revalidate=3600`;
 export const CALENDAR_DEFAULT_LIMIT = 200;
 export const CALENDAR_MAX_LIMIT = 200;
-const CALENDAR_MONTH_CACHE_NAMESPACE = "calendar-month-v17";
+const CALENDAR_MONTH_CACHE_NAMESPACE = "calendar-month-v18";
 
 export function normalizeCalendarLimit(limit?: number): number {
   return Number.isFinite(limit) && Number(limit) > 0
@@ -199,7 +200,7 @@ async function fetchCalendarMonth(month: string, limit: number): Promise<Calenda
   ];
   const dataForMonth: CalendarMonthResponse = {
     month,
-    items: items.filter(game => game.releaseTiming && releaseTimingMonth(game.releaseTiming) === month)
+    items: reconcileCalendarEvents(items,today).filter(game => game.releaseTiming && releaseTimingMonth(game.releaseTiming) === month)
       .sort((a, b) => (a.releaseDate || '9999').localeCompare(b.releaseDate || '9999') || a.title.localeCompare(b.title)).slice(0, limit),
     gxSource: gxCalendar.source,
     gxCount: gxCalendar.items.length,
@@ -229,7 +230,7 @@ export async function loadCalendarMonth(month: string, limit = CALENDAR_DEFAULT_
     return await unstable_cache(
       () => fetchCalendarMonth(month, normalizedLimit),
       [CALENDAR_MONTH_CACHE_NAMESPACE, month, String(normalizedLimit)],
-      { revalidate: CALENDAR_REVALIDATE_SECONDS }
+      { revalidate: CALENDAR_REVALIDATE_SECONDS, tags: ['public-explore'] }
     )();
   } catch (error) {
     if (error instanceof IncompleteCatalogueRead) return error.data as CalendarMonthResponse;

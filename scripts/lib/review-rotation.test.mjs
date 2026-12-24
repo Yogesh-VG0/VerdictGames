@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { reviewWindow, reviewOrder, reviewCoverage, inspectReviewCoverage } from './review-rotation.mjs';
+import { reviewWindow, reviewOrder, reviewCoverage, inspectReviewSnapshot } from './review-rotation.mjs';
 
 const env = { PRIMARY_JOB: 'refresh-player-counts', CATALOGUE_BOUNDED_STEAM_REVIEWS: 'true',
   STEAM_REVIEW_ROTATION: 'v1', STEAM_REVIEW_CLAIMED: 'true', CATALOGUE_SCOPED_PUBLICATION_HOLD: 'false',
@@ -54,28 +54,39 @@ test('prior attempts rotate behind missing observations and held failures are no
 
 test('coverage treats missing and stale excerpts separately from successful runs',async()=>{
   const seen=[];
-  const result=await reviewCoverage(async(parts,lower,upper,legacy,start,end)=>{
-    assert.deepEqual([lower,upper],[start,end]);
-    seen.push([lower,upper]);
+  const rejected=Array.from({length:77},(_,i)=>String(i));
+  let reads=0;
+  const result=await reviewCoverage(async(parts,lower,upper,excluded)=>{
     const query=parts.join('?');
-    assert.ok(legacy.includes('counter-strike-global-offensive:730'));
-    assert.ok(legacy.every(key=>/^[a-z0-9-]+:[1-9][0-9]*$/.test(key)));
-    assert.match(query,/g.slug=split_part\(legacy.key, ':', 1\)/);
-    assert.match(query,/g.steam_app_id=split_part\(legacy.key, ':', 2\)::integer/);
-    assert.match(query,/id NOT IN \(SELECT id FROM excluded\) AS eligible/);
-    assert.match(query,/count\(\*\) FILTER \(WHERE eligible\) OVER \(PARTITION BY steam_app_id\)/);
-    assert.match(query,/GROUP BY source_game_id HAVING count\(\*\)=1/);
-    assert.match(query,/claims AS MATERIALIZED/);
-    assert.match(query,/observations AS MATERIALIZED/);
-    assert.match(query,/CASE WHEN g.eligible AND g.n=1 AND m.owner IS NOT NULL/);
-    assert.match(query,/attempted_at>now\(\)/);
+    if (++reads===1) {
+      const legacy=lower;
+      assert.ok(legacy.includes('counter-strike-global-offensive:730'));
+      assert.ok(legacy.every(key=>/^[a-z0-9-]+:[1-9][0-9]*$/.test(key)));
+      assert.match(query,/g.slug=split_part\(legacy.key, ':', 1\)/);
+      assert.match(query,/g.steam_app_id=split_part\(legacy.key, ':', 2\)::integer/);
+      assert.match(query,/id NOT IN \(SELECT id FROM excluded\) AS eligible/);
+      assert.match(query,/count\(\*\) FILTER \(WHERE eligible\) OVER \(PARTITION BY steam_app_id\)/);
+      assert.match(query,/GROUP BY source_game_id HAVING count\(\*\)=1/);
+      assert.match(query,/claims AS MATERIALIZED/);
+      assert.match(query,/NOT g.eligible OR g.n<>1 OR m.owner IS NULL/);
+      assert.match(query,/attempted_at>now\(\)/);
+      assert.doesNotMatch(query,/BETWEEN|steam_reviews/);
+      return [{total:5314,failed:6,unattended:14,rejected}];
+    }
+    seen.push([lower,upper]);
+    assert.equal(excluded,rejected);
     assert.match(query,/game_id BETWEEN \?::uuid AND \?::uuid/);
-    assert.ok(query.indexOf('owners AS MATERIALIZED') < query.indexOf('WHERE g.id BETWEEN'));
+    assert.match(query,/g.id NOT IN \(SELECT unnest\(\?::uuid\[\]\)\)/);
+    assert.match(query,/c.complete AND c.lo=g.steam_app_id AND c.hi=g.steam_app_id AND c.newest<=now\(\)/);
+    assert.doesNotMatch(query,/game_sources|steam_review_refresh_state|owners/);
     const counts = seen.length===1
-      ? {total:2657,cached:1484,fresh45:11,week:6,unverified:34,oldest_hours:419}
-      : {total:2657,cached:1450,fresh45:14,week:6,unverified:43,oldest_hours:81};
-    return [{...counts,fresh72:2,failed:3,unattended:7}];
+      ? {cached:1484,fresh45:11,week:6,oldest_hours:419}
+      : {cached:1450,fresh45:14,week:6,oldest_hours:81};
+    return [{...counts,fresh72:2}];
   });
+  assert.equal(reads,3);
+  assert.equal(result.total,5314);
+  assert.equal('rejected' in result,false);
   assert.deepEqual(seen,[
     ['00000000-0000-0000-0000-000000000000','7fffffff-ffff-ffff-ffff-ffffffffffff'],
     ['80000000-0000-0000-0000-000000000000','ffffffff-ffff-ffff-ffff-ffffffffffff'],
@@ -92,23 +103,87 @@ test('coverage treats missing and stale excerpts separately from successful runs
 
 test('cancelled review observations are unavailable, never empty or successful', async () => {
   const cancelled = Object.assign(new Error('cancelled'), {code:'57014'});
-  const tx = {savepoint: async fn => {
-    assert.equal(fn, reviewCoverage);
+  const tx = {begin: async (_, fn) => {
+    assert.equal(typeof fn, "function");
     throw cancelled;
   }};
-  assert.equal(await inspectReviewCoverage(tx), null);
+  assert.equal(await inspectReviewSnapshot(tx), null);
   const denied = Object.assign(new Error('denied'), {code:'42501'});
-  await assert.rejects(inspectReviewCoverage({savepoint: async () => { throw denied; }}), denied);
+  await assert.rejects(inspectReviewSnapshot({begin: async () => { throw denied; }}), denied);
   const complete = {total:0, fresh45:0};
-  assert.equal(await inspectReviewCoverage({savepoint: async () => complete}), complete);
+  assert.equal(await inspectReviewSnapshot({begin: async () => complete}), complete);
 });
 
 test('a cancelled second half invalidates the complete observation', async () => {
   let calls = 0;
-  const tx = {savepoint: fn => fn(async () => {
-    if (++calls === 2) throw Object.assign(new Error('cancelled'), {code:'57014'});
+  const tx = {begin: (_,fn) => fn(async strings => {
+    if (strings[0].includes("set_config")) return [];
+    if (++calls === 1) return [{total:1,failed:0,unattended:1,rejected:[]}];
+    if (calls === 3) throw Object.assign(new Error('cancelled'), {code:'57014'});
     return [{total:1,cached:0,unverified:1,fresh72:0,fresh45:0,week:0,failed:0,unattended:1,oldest_hours:null}];
   })};
-  assert.equal(await inspectReviewCoverage(tx), null);
-  assert.equal(calls, 2);
+  assert.equal(await inspectReviewSnapshot(tx), null);
+  assert.equal(calls, 3);
+});
+
+test('a cache count exceeding verified owners cannot be reported as coverage',async()=>{
+  let calls=0;
+  await assert.rejects(reviewCoverage(async()=>++calls===1
+    ? [{total:2,failed:0,unattended:0,rejected:['one']}]
+    : [{cached:1,fresh72:0,fresh45:0,week:0,oldest_hours:1200}]),/Inconsistent Steam/);
+});
+
+test('PostgreSQL coverage rejects shared owners across partitions, missing claims and future excerpts', async t => {
+  const {createRequire} = await import('node:module');
+  let PGlite;
+  try { ({PGlite} = createRequire(import.meta.url)('@electric-sql/pglite')); }
+  catch (e) {
+    if (e.code !== 'MODULE_NOT_FOUND') throw e;
+    t.skip('Optional disposable PostgreSQL fixture requires @electric-sql/pglite');
+    return;
+  }
+  const db = new PGlite();
+  t.after(() => db.close());
+  await db.exec(`
+    CREATE TABLE games(id uuid PRIMARY KEY, steam_app_id integer, slug text);
+    CREATE TABLE game_sources(game_id uuid, source_name text, source_game_id text);
+    CREATE TABLE steam_review_refresh_state(game_id uuid, failures integer, attempted_at timestamptz);
+    CREATE TABLE steam_reviews(game_id uuid, steam_app_id integer, fetched_at timestamptz);
+    INSERT INTO games SELECT (to_hex(i)||repeat('0',31))::uuid, CASE WHEN i=9 THEN 1 ELSE i END, 'test-'||i
+      FROM unnest(ARRAY[1,2,3,9,10,11]) i;
+    INSERT INTO game_sources SELECT id,'steam',steam_app_id::text FROM games WHERE slug NOT IN ('test-9','test-3');
+    INSERT INTO steam_reviews SELECT id,steam_app_id,now()+CASE steam_app_id WHEN 10 THEN interval '1 hour'
+      WHEN 11 THEN interval '-30 days -23 hours -30 minutes' ELSE interval '-2 hours' END FROM games;
+    INSERT INTO steam_review_refresh_state SELECT id,1,now() FROM games WHERE slug='test-3';
+  `);
+  await db.exec('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');
+  const row = await reviewCoverage(async (parts,...values) => {
+    const query = parts.reduce((s,part,i) => s+(i?'$'+i:'')+part,'');
+    return (await db.query(query,values)).rows;
+  });
+  assert.deepEqual(row, {total:6,unverified:3,failed:1,unattended:5,cached:2,
+    fresh72:1,fresh45:2,week:1,oldest_hours:744,backlog:4,missingOrInconsistent:4,belowPace:false});
+  await db.exec('ROLLBACK');
+});
+
+test('review deadline preserves the separate job receipt and never retries', async () => {
+  for (const code of ['25P04','57014','42501']) {
+    let calls=0;
+    const failure=Object.assign(new Error('deadline or denial'),{code});
+    const pending=inspectReviewSnapshot({begin:async (mode,read)=>{
+      assert.equal(mode,'isolation level repeatable read read only');
+      ++calls;
+      let queries=0;
+      return read(async strings=>{
+        if (++queries===1) {
+          assert.match(strings[0],/250ms.*1200ms.*4500ms/s);
+          return [];
+        }
+        throw failure;
+      });
+    }});
+    if (code==='42501') await assert.rejects(pending,failure);
+    else assert.equal(await pending,null);
+    assert.equal(calls,1);
+  }
 });

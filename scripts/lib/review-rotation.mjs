@@ -30,21 +30,12 @@ export function reviewOrder(games, states) {
 // Measure actual cached payload ages across all positive mappings. A
 // successful empty provider response does not establish fresh excerpts.
 export async function reviewCoverage(tx) {
-  // Read the two disjoint halves of the coverage index under separate
-  // statement budgets, using one repeatable-read snapshot. Never combine
-  // observations from different clocks or commit a partial denominator.
-  const keys = ['total','cached','unverified','fresh72','fresh45','week','failed','unattended'];
-  const row = { ...Object.fromEntries(keys.map(key => [key, 0])), oldest_hours: null };
-  for (const first of [0, 8]) {
-    const lower = first + '0000000-0000-0000-0000-000000000000';
-    const upper = (first+7).toString(16) + 'fffffff-ffff-ffff-ffff-ffffffffffff';
-    const [part] = await tx`
-    WITH cached AS (
-      SELECT game_id, min(steam_app_id) AS lo, max(steam_app_id) AS hi,
-        min(fetched_at) AS oldest, max(fetched_at) AS newest,
-        bool_and(fetched_at IS NOT NULL AND steam_app_id IS NOT NULL) AS complete
-      FROM public.steam_reviews WHERE game_id BETWEEN ${lower}::uuid AND ${upper}::uuid GROUP BY game_id
-    ), excluded AS MATERIALIZED (
+  // A Steam ID can have owners on opposite sides of the UUID split.
+  // Compute global ownership, attempts and the denominator just once in
+  // the caller's repeatable-read transaction. Only rejected IDs travel
+  // between statements. Never return them in a health receipt.
+  const [{total,rejected,failed,unattended}] = await tx`
+    WITH excluded AS MATERIALIZED (
       SELECT g.id FROM unnest(${legacySharedSteamKeys}::text[]) AS legacy(key)
       JOIN public.games g ON g.slug=split_part(legacy.key, ':', 1)
         AND g.steam_app_id=split_part(legacy.key, ':', 2)::integer
@@ -58,43 +49,60 @@ export async function reviewCoverage(tx) {
       SELECT source_game_id,min(game_id::text) AS owner
       FROM public.game_sources WHERE source_name='steam'
       GROUP BY source_game_id HAVING count(*)=1
-    -- Evaluate identity and payload eligibility once per game, shared
-    -- by the age buckets and the oldest-observation aggregate.
-    ), observations AS MATERIALIZED (
-      SELECT s.failures, s.attempted_at,
-        g.eligible AND g.n=1 AND m.owner IS NOT NULL AS verified,
-        CASE WHEN g.eligible AND g.n=1 AND m.owner IS NOT NULL
-          AND c.complete AND c.lo=g.steam_app_id AND c.hi=g.steam_app_id AND c.newest<=now()
-          THEN c.oldest END AS observed
-      FROM owners g LEFT JOIN cached c ON c.game_id=g.id
-      LEFT JOIN claims m ON m.source_game_id=g.steam_app_id::text AND m.owner=g.id::text
-      LEFT JOIN public.steam_review_refresh_state s ON s.game_id=g.id
-      -- A shared Steam ID may have owners on opposite sides of the split.
-      WHERE g.id BETWEEN ${lower}::uuid AND ${upper}::uuid
     )
-    SELECT count(*)::int AS total, count(observed)::int AS cached,
-      count(*) FILTER (WHERE NOT verified)::int AS unverified,
+    SELECT count(*)::int AS total,
+      coalesce(array_agg(g.id) FILTER (WHERE NOT g.eligible OR g.n<>1 OR m.owner IS NULL),'{}'::uuid[]) AS rejected,
+      count(*) FILTER (WHERE failures>0)::int AS failed,
+      count(*) FILTER (WHERE attempted_at IS NULL OR attempted_at>now() OR attempted_at<now()-interval '45 days')::int AS unattended
+      FROM owners g
+      LEFT JOIN claims m ON m.source_game_id=g.steam_app_id::text AND m.owner=g.id::text
+      LEFT JOIN public.steam_review_refresh_state s ON s.game_id=g.id`;
+  if (!Array.isArray(rejected) || rejected.length>total) throw Error('Invalid Steam ownership observation');
+  const keys = ['cached','fresh72','fresh45','week'];
+  const row = { total, unverified:rejected.length, failed, unattended,
+    ...Object.fromEntries(keys.map(key => [key, 0])), oldest_hours: null };
+  for (const first of [0, 8]) {
+    const lower = first + '0000000-0000-0000-0000-000000000000';
+    const upper = (first+7).toString(16) + 'fffffff-ffff-ffff-ffff-ffffffffffff';
+    const [part] = await tx`
+    WITH cached AS (
+      SELECT game_id, min(steam_app_id) AS lo, max(steam_app_id) AS hi,
+        min(fetched_at) AS oldest, max(fetched_at) AS newest,
+        bool_and(fetched_at IS NOT NULL AND steam_app_id IS NOT NULL) AS complete
+      FROM public.steam_reviews WHERE game_id BETWEEN ${lower}::uuid AND ${upper}::uuid GROUP BY game_id
+    ), observations AS (
+      SELECT c.oldest AS observed
+      FROM cached c JOIN public.games g ON g.id=c.game_id
+      WHERE g.steam_app_id>0 AND g.id NOT IN (SELECT unnest(${rejected}::uuid[]))
+        AND c.complete AND c.lo=g.steam_app_id AND c.hi=g.steam_app_id AND c.newest<=now()
+    )
+    SELECT count(observed)::int AS cached,
       count(*) FILTER (WHERE observed>=now()-interval '72 hours')::int AS fresh72,
       count(*) FILTER (WHERE observed>=now()-interval '45 days')::int AS fresh45,
       count(*) FILTER (WHERE observed>=now()-interval '7 days')::int AS week,
-      count(*) FILTER (WHERE failures>0)::int AS failed,
-      count(*) FILTER (WHERE attempted_at IS NULL OR attempted_at>now() OR attempted_at<now()-interval '45 days')::int AS unattended,
       ceil(extract(epoch FROM now()-min(observed))/3600)::int AS oldest_hours
     FROM observations`;
     for (const key of keys) row[key] += part[key];
     if (part.oldest_hours != null) row.oldest_hours = Math.max(row.oldest_hours ?? 0, part.oldest_hours);
   }
+  if (row.cached>total-row.unverified) throw Error('Inconsistent Steam coverage observation');
   return { ...row, backlog: row.total-row.fresh45, missingOrInconsistent: row.total-row.cached,
     belowPace: row.week < Math.ceil(row.total * 7 / 45) };
 }
 
-// Keep the completed job and enrichment observations when this independent
-// check is cancelled. The caller must fail monitoring on missing evidence.
-export async function inspectReviewCoverage(tx) {
+// Review ownership and both halves of the cache need one consistent snapshot.
+// Do not spend that transaction's budget on unrelated job and catalogue reads.
+export async function inspectReviewSnapshot(sql) {
   try {
-    return await tx.savepoint(reviewCoverage);
+    return await sql.begin('isolation level repeatable read read only', async tx => {
+      await tx`SELECT set_config('lock_timeout','250ms',true),
+        set_config('statement_timeout','1200ms',true),
+        set_config('transaction_timeout','4500ms',true)`;
+      return reviewCoverage(tx);
+    });
   } catch (error) {
-    if (error?.code !== '57014') throw error;
+    // A transaction deadline closes the session, beyond savepoint recovery.
+    if (error?.code !== '57014' && error?.code !== '25P04') throw error;
     return null;
   }
 }

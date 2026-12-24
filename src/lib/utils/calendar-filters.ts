@@ -6,13 +6,24 @@ const keys = {
   'switch-2': 'Nintendo Switch 2', android: 'Android', ios: 'iOS', mac: 'macOS', linux: 'Linux',
 } as const satisfies Record<string, Platform>;
 
+export type CalendarView = 'All' | 'Confirmed' | 'Scheduled' | 'Unconfirmed';
+
+export function calendarView(value: unknown): CalendarView {
+  switch (value) {
+    case 'confirmed': return 'Confirmed';
+    case 'scheduled': return 'Scheduled';
+    case 'unconfirmed': return 'Unconfirmed';
+    default: return 'All';
+  }
+}
+
 export function calendarFilters(params: URLSearchParams) {
   const value = params.get('platform') ?? '';
   const platform = Object.hasOwn(keys, value) ? keys[value as keyof typeof keys] : 'All';
-  return { month: parseCalendarPageState(params).month, platform, future: params.get('from') === 'today' } as const;
+  return { month: parseCalendarPageState(params).month, platform, future: params.get('range') !== 'last30' && params.get('from') === 'today' } as const;
 }
 
-export function calendarDestination(month: string, platform: Platform | 'All', future: boolean, range?: 'week' | 'last30') {
+export function calendarDestination(month: string, platform: Platform | 'All', future: boolean, range?: 'week' | 'last30', view: CalendarView = 'All') {
   const path = buildCalendarPagePath(month);
   const params = new URLSearchParams(path.split('?')[1]);
   const key = Object.entries(keys).find(([, name]) => name === platform)?.[0];
@@ -21,7 +32,8 @@ export function calendarDestination(month: string, platform: Platform | 'All', f
     params.set('range',range);
   }
   if (key) params.set('platform', key);
-  if (future) params.set('from', 'today');
+  if (future && range !== 'last30') params.set('from', 'today');
+  if (view !== 'All') params.set('status', view.toLowerCase());
   return params.size ? '/calendar?' + params : '/calendar';
 }
 

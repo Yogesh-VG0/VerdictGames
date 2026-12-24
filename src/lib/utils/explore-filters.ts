@@ -66,3 +66,53 @@ export function parseExploreFilters(get: (key: string) => string | null, current
 export function exploreFilterKey({ type, page, pageSize, year, genre, sort, platform }: ReturnType<typeof parseExploreFilters>) {
   return [type, page, pageSize, type === 'popular-in-year' ? year : '', type === 'genre' ? genre : '', sort, platform].join('|');
 }
+
+// Keep the selected family or exact platform when crossing discovery modes.
+export function discoveryLink(href: string, platform: string) {
+  if (!EXPLORE_PLATFORMS.has(platform)) return href;
+  if (href.startsWith('/explore?')) {
+    const query = new URLSearchParams(href.slice('/explore?'.length));
+    query.set('platform',platform);
+    return '/explore?' + query.toString();
+  }
+  if (!href.startsWith('/search?')) return href;
+  const [path, hash] = href.split('#');
+  const query = new URLSearchParams(path.slice('/search?'.length));
+  if (query.get('sort') === 'most-reviewed' && ['iOS', 'Android'].includes(platform)) return href;
+  query.set('platform',platform);
+  return '/search?' + query.toString() + (hash ? '#' + hash : '');
+}
+
+export function discoveryGroups(filters: ReturnType<typeof parseExploreFilters>, currentYear: number, charts: boolean) {
+  const { platform, pageSize, type, year, sort } = filters;
+  const link = (label: string, href: string, active = false) => ({
+    label, href: discoveryLink(href, platform), active,
+  });
+  const annual = (value: number) => {
+    const params = new URLSearchParams({ type: 'popular-in-year', year: String(value) });
+    if (pageSize !== EXPLORE_PAGE_SIZE) params.set('pageSize', String(pageSize));
+    if (type === 'popular-in-year' && sort !== 'popular') params.set('sort', sort);
+    return link(`Best of ${value}${value === currentYear ? ' so far' : ''}`, '/explore?' + params,
+      type === 'popular-in-year' && value === year);
+  };
+  const chartScope = platform !== 'Android' && platform !== 'iOS';
+  return [
+    { title: 'By year', links: [annual(currentYear), annual(currentYear - 1)] },
+    { title: 'Discover', links: [
+      link('Upcoming by date', '/search?sort=upcoming'),
+      link('Verdict Picks', '/search?sort=top-rated'),
+      ...(charts && chartScope ? [
+        link('Highest Verdict score', '/search?sort=highest-rated'),
+        link('Hidden gems', '/search?sort=hidden-gems'),
+      ] : []),
+    ] },
+    { title: 'Steam activity', links: [
+      link('Steam player growth', '/search?sort=trending'),
+      link('Recent Steam players', '/search?sort=trending&activity=popular'),
+    ] },
+    ...(charts ? [{ title: 'Studios', links: [
+      link('Game developers', '/developers'),
+      link(chartScope ? 'Chart credits' : 'Chart credits · All platforms', '/search?sort=most-reviewed#studios'),
+    ] }] : []),
+  ];
+}

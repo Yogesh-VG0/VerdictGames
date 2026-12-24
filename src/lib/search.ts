@@ -13,7 +13,7 @@ export const DISCOVERY_MODES = [
 export const DISCOVERY_CURSOR = /^[a-f0-9]{64}\.[1-9]\d{0,15}$/;
 export const ACTIVITY_MODES = [
   { key: 'popular', label: 'Popular Now', description: 'Steam player counts observed in the past 24 hours.' },
-  { key: 'rising', label: 'Trending Up', description: 'Qualifying Steam player growth observed in the past 24 hours.' },
+  { key: 'rising', label: 'Trending Up', description: 'Steam player growth observed in the past 24 hours. The estimated baseline uses the closest available count 21–27 hours before each observation.' },
   { key: 'past', label: 'Past Momentum', description: 'Earlier qualifying Steam player growth observed within seven days.' },
   { key: 'established', label: 'Established Popularity', description: 'Games with substantial Steam review history.' },
   { key: 'editorial', label: "Editor's Pick", description: 'Editorial selections.' },
@@ -54,7 +54,7 @@ type SearchParamSource =
 const VALID_BROWSE_TABS = new Set<SearchBrowseTab>(["games", "deals", "free"]);
 export const CHART_SORTS = [
   { value: 'highest-rated', label: 'Highest Verdict score', description: 'Released games with at least 100 reviews, ordered by Verdict score and then review count.' },
-  { value: 'most-reviewed', label: 'Most reviewed', description: 'Released games with at least 100 reviews, ordered by the review count used for scoring.' },
+  { value: 'most-reviewed', label: 'Most reviewed', description: 'Released games with at least 100 reviews, ordered by the review count used for scoring. Historical listings of reassigned Steam apps are excluded.' },
   { value: 'hidden-gems', label: 'Hidden gems', description: 'Released games scoring at least 80 with 100 to 999 reviews, ordered by Verdict score.' },
 ] as const;
 export const chartFor = (sort: SortOption) => CHART_SORTS.find(chart => chart.value === sort);

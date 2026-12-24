@@ -10,7 +10,7 @@ import { selectEssentialDiscoveryGames } from './lib/essential-discovery.mjs';
 import { isPublicRawgContentAllowed } from '../src/lib/utils/public-safety.mjs';
 import { slugify } from '../src/lib/utils/slug-format.mjs';
 import { hasOptionalMaintenanceFetchCapacity, sharedRawgLimit } from './lib/maintenance-provider-budget.mjs';
-import { pickIgdbStorefrontCandidate, pickNewIdentityCandidate, prepareHostedDiscoveryIdentity, prepareIgdbStorefrontIdentity,
+import { calendarReviewSlot, pickIgdbStorefrontCandidate, pickNewIdentityCandidate, prepareHostedDiscoveryIdentity, prepareIgdbStorefrontIdentity,
   pickNintendoCandidate, prepareNintendoDiscoveryIdentity, readRecentDiscoveryCandidate } from './lib/qualified-discovery-identity.mjs';
 
 const mode = process.argv[2];
@@ -187,8 +187,11 @@ try {
           if (!hasOptionalMaintenanceFetchCapacity('https://api.igdb.com', 2) ||
               !hasOptionalMaintenanceFetchCapacity('https://store.steampowered.com', 1)) attempt.reason = 'provider-budget';
           else {
-            const cohort = await readIgdbStorefrontCohort(queryIgdbDirect, Date.now());
-            const candidate = await pickIgdbStorefrontCandidate(sql, cohort, turn);
+            const now = Date.now();
+            const review = calendarReviewSlot(scheduledAt, now);
+            if (review) attempt.calendarReviewDay = review.day;
+            const cohort = await readIgdbStorefrontCohort(queryIgdbDirect, now, turn, review?.ids);
+            const candidate = await pickIgdbStorefrontCandidate(sql, cohort, turn, new Date(now), review);
             if (candidate) {
               attempt.providerId = candidate.id;
               attempt.slug = slugify(candidate.name);
@@ -255,7 +258,20 @@ try {
         console.log(JSON.stringify({ outcome: 'upcoming-cache-verified', ...snapshotReceipt }));
         if (source.nominal_slot && process.env.GITHUB_OUTPUT) {
           const slot = await verifiedUpcomingSlot(sql, run.id, source, snapshotReceipt);
-          if (slot) appendFileSync(process.env.GITHUB_OUTPUT, 'verified_upcoming_slot=' + slot + '\n');
+          if (slot) {
+            appendFileSync(process.env.GITHUB_OUTPUT, 'verified_upcoming_slot=' + slot + '\n');
+            if (qualifiedIdentity && process.env.VERDICT_STOREFRONT_ADMISSION) {
+              // Feed persistence has already succeeded. Never rewrite that receipt on a
+              // later admission failure, or permit an ambiguous commit to be replayed.
+              try {
+                const {admitStorefront}=await import('./lib/storefront-admission.mjs');
+                await admitStorefront(sql,run.id,source,qualifiedIdentity,identityAttempts[0]);
+              } catch {
+                console.error('::error title=Discovery admission stopped::Reconcile the stored reservation and publication receipt before any retry.');
+                process.exitCode=1;
+              }
+            }
+          }
           else console.warn('::warning::Upcoming cache stored but the scheduler receipt is deferred.');
         }
       }

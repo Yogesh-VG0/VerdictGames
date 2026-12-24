@@ -59,9 +59,15 @@ async function sweep(engine) {
         await p.waitForFunction(
           (s) =>
             document.querySelector('#explore-platform')?.value === s &&
-            document.querySelector('#explore-sort')?.value === 'rating',
+            document.querySelector('#explore-sort')?.value === 'default',
           platform,
         );
+        const order = p.getByRole('group', { name: 'Discovery order' });
+        await order.getByRole('button', { name: 'RAWG community ranking', pressed: true }).waitFor();
+        await order.getByRole('button', { name: 'Verdict Top 250' }).click();
+        await at('sort', 'rating');
+        assert.equal(await p.inputValue('#explore-platform'), platform);
+        await order.getByRole('button', { name: 'Verdict Top 250', pressed: true }).waitFor();
         await p.locator('main a[href^="/game/"]').first().waitFor();
         return p.locator('main a[href^="/game/"]').count();
       });
@@ -72,8 +78,12 @@ async function sweep(engine) {
       const year = p.locator('#explore-year');
       const now = new Date().getUTCFullYear();
       assert.equal(await year.inputValue(), String(now - 1));
-      await year.selectOption(String(now));
+      assert.equal(await p.inputValue('#explore-sort'), 'popular');
+      const years = p.getByRole('navigation', { name: 'More discovery' });
+      await years.getByRole('link', { name: `Best of ${now} so far` }).click();
       await at('year', String(now));
+      await at('platform', 'Xbox Series X|S');
+      assert.equal(await year.inputValue(), String(now));
       await p.reload();
       await p.waitForFunction(
         (y) =>

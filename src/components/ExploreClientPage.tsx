@@ -1,5 +1,7 @@
 "use client";
 
+import { rawgRatingEvidence } from "@/lib/utils/preview-evidence";
+
 import Link from 'next/link';
 import { preferredScrollBehavior } from '@/lib/utils/motion';
 import { useOptimistic, useState, useTransition } from 'react';
@@ -10,16 +12,17 @@ import { getRawgList, type RawgListGameItem, type RawgListType, type RawgListRes
 import DiscoverySidebar from "@/components/DiscoverySidebar";
 import SortDropdown from '@/components/ui/SortDropdown';
 import { calendarDestination } from "@/lib/utils/calendar-filters";
-import { PLATFORM_FILTER_OPTIONS, PlatformMarks } from "@/components/ui/PlatformIcon";
+import { calendarPlatformOption, PlatformMarks } from "@/components/ui/PlatformIcon";
+import UpcomingPreview from "@/components/UpcomingPreview";
 import RawgInterest from "@/components/RawgInterest";
 import CatalogueCardArtwork, { CatalogueCardSkeleton } from "@/components/CatalogueCardArtwork";
 import { catalogueGameHref, upcomingGameHref } from "@/lib/utils/artwork";
 import CatalogueCardDestination from "@/components/CatalogueCardDestination";
-import { EXPLORE_GENRES, EXPLORE_MAX_PAGE, EXPLORE_PAGE_SIZE, EXPLORE_PAGE_SIZES, EXPLORE_PLATFORMS, exploreFilterKey, exploreSortOptions, parseExploreFilters } from "@/lib/utils/explore-filters";
+import { EXPLORE_GENRES, EXPLORE_MAX_PAGE, EXPLORE_PAGE_SIZE, EXPLORE_PAGE_SIZES, EXPLORE_PLATFORMS, discoveryGroups, exploreFilterKey, exploreSortOptions, parseExploreFilters } from "@/lib/utils/explore-filters";
 import { Flame, Trophy, Clock, Star, Gamepad2, TrendingUp, LayoutGrid, List } from "lucide-react";
 import Pagination from "@/components/ui/Pagination";
 import { cn } from "@/lib/utils";
-import { formatReleaseTiming } from '@/lib/utils/release-timing';
+import { formatReleaseTiming, resolveReleaseTiming } from '@/lib/utils/release-timing';
 
 const TABS = [
   { id: "best-of-year" as RawgListType, label: "Most Anticipated", icon: Flame, desc: "Upcoming releases and Early Access games awaiting full release." },
@@ -36,7 +39,12 @@ function formatNumber(n: number): string {
   return String(n);
 }
 
-function GameCard({ game, rank, compact, priority = false, showRating = true }: { game: RawgListGameItem; rank?: number; compact: boolean; priority?: boolean; showRating?: boolean }) {
+function GameCard({ game, rank, compact, recent, priority = false, showRating = true }: { recent: boolean; game: RawgListGameItem; rank?: number; compact: boolean; priority?: boolean; showRating?: boolean }) {
+  const evidence = showRating && game.metricSource === 'rawg'
+    ? rawgRatingEvidence(game.rating, game.ratingsCount) : null;
+  const destination = showRating ? catalogueGameHref(game) : upcomingGameHref(game);
+  const timing = (game.releaseTiming ? `${game.earlyAccessLaunch ? 'Early Access starts · ' : game.earlyAccess && game.releaseTiming.precision !== 'tba' ? 'Full release · ' : ''}${formatReleaseTiming(game.releaseTiming)}`
+              : game.tba ? 'TBA' : game.releaseWindow ?? (recent ? formatReleaseTiming(resolveReleaseTiming(game.released)) : game.released?.slice(0, 4))) || 'TBA';
   const score = game.metricSource === 'catalogue' && game.verdictScore
     ? Math.round(game.verdictScore) : null;
   const useAlternateCover = game.imageKind !== 'cover' && game.landscapeImageKind === 'cover' && Boolean(game.landscapeImage);
@@ -46,9 +54,9 @@ function GameCard({ game, rank, compact, priority = false, showRating = true }: 
   return (
     <article className="signal-card relative flex flex-col overflow-hidden rounded-2xl border border-border bg-surface hover:border-border-hover">
     <CatalogueCardDestination
-      href={showRating ? catalogueGameHref(game) : upcomingGameHref(game)}
+      href={destination}
       prefetch={false}
-      className={cn("group flex flex-1 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent", compact ? "items-center" : "flex-col")}
+      className={cn("group relative flex flex-1 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent", compact ? "items-center" : "flex-col")}
     >
       <div className={cn("relative", compact && "w-24 shrink-0 sm:w-20")}>
         <CatalogueCardArtwork image={image ?? fallback ?? null} imageKind={imageKind}
@@ -65,8 +73,7 @@ function GameCard({ game, rank, compact, priority = false, showRating = true }: 
         <h3 className={cn("line-clamp-2 break-words text-sm font-semibold leading-5 text-foreground sm:text-base", !compact && "discovery-title")} title={game.name}>{game.name}</h3>
         <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs leading-4">
           <p className="font-medium tabular-nums text-secondary">
-            {game.releaseTiming ? `${game.earlyAccessLaunch ? 'Early Access starts · ' : game.earlyAccess && game.releaseTiming.precision !== 'tba' ? 'Full release · ' : ''}${formatReleaseTiming(game.releaseTiming)}`
-              : game.tba ? 'TBA' : game.releaseWindow ?? game.released?.slice(0, 4)}
+            {timing}
           </p>
           {game.earlyAccess && <span className="rounded-md bg-accent/10 px-1.5 py-0.5 font-medium text-accent">Early Access</span>}
         </div>
@@ -75,10 +82,15 @@ function GameCard({ game, rank, compact, priority = false, showRating = true }: 
           "sm:col-start-3 sm:row-start-1 sm:row-span-3 sm:flex-col-reverse sm:items-end sm:justify-center sm:tabular-nums")}>
           {game.metricSource === 'catalogue' && game.ratingsCount > 0 && <span title="Catalogue review count">{formatNumber(game.ratingsCount)} reviews</span>}
           {compact && score !== null && <span className="font-bold text-accent sm:text-lg" title="Verdict Score">{score} / 100</span>}
-          {showRating && game.metricSource === 'rawg' && game.ratingsCount > 0 && <><span className="whitespace-nowrap font-semibold text-accent" title="RAWG community rating">{game.rating.toFixed(2)} / 5</span><span className="whitespace-nowrap">{formatNumber(game.ratingsCount)} ratings</span></>}
+          {evidence && <>
+            <span className="whitespace-nowrap font-semibold text-accent">RAWG {evidence.rating} / 5</span>
+            <span className="whitespace-nowrap">{formatNumber(evidence.count)} {evidence.count === 1 ? 'rating' : 'ratings'}</span>
+            {evidence.limited && <span className="text-xs font-medium text-secondary">Limited evidence</span>}
+          </>}
         </div>
         <PlatformMarks platforms={game.platforms} limit={4} className={cn("text-secondary", compact ? "sm:col-start-2 sm:row-start-1 sm:row-span-3" : "mt-auto")} />
       </div>
+      {!destination && <UpcomingPreview game={game} timing={timing} />}
     </CatalogueCardDestination>
     {!showRating && <RawgInterest added={game.added} toplay={game.toplay} className="border-t border-border px-2.5" />}
     </article>
@@ -142,8 +154,7 @@ export default function ExplorePage({ initialData, initialKey = '' }: { initialD
 
   const yearContext = year === currentYear ? 'Year in progress'
     : year === currentYear - 1 ? 'Last completed year' : 'Completed year';
-  const calendarPlatform = PLATFORM_FILTER_OPTIONS.find(option =>
-    option.value === platform || option.family?.some(value => value === platform));
+  const calendarPlatform = calendarPlatformOption(platform);
   const activeTabInfo = TABS.find((t) => t.id === activeTab);
 
   return (
@@ -240,25 +251,26 @@ export default function ExplorePage({ initialData, initialKey = '' }: { initialD
         </div>
         {params.size > 0 && <button className="h-11 px-3 text-sm text-accent underline" onClick={resetFilters}>Reset filters</button>}
       </div>
-      <nav aria-label="More discovery" className="grid grid-cols-2 gap-1 text-sm lg:grid-cols-1">
-        {[
-          ['Upcoming by date', '/search?sort=upcoming'],
-          ['Steam player growth', '/search?sort=trending'],
-          ['Recent Steam players', '/search?sort=trending&activity=popular'],
-          ...(process.env.NEXT_PUBLIC_VERDICT_CHARTS === '1'
-            ? [['Game developers', '/developers'], ['Chart credits', '/search?sort=most-reviewed#studios']] : []),
-        ].map(([label, href]) => (
-          <Link key={href} href={href} prefetch={false}
-            className="inline-flex min-h-11 items-center rounded-lg px-2 text-secondary hover:bg-surface-2 hover:text-accent motion-safe:transition-colors">
-            {label}
-          </Link>
+      <nav aria-label="More discovery" className="grid gap-3 text-sm sm:grid-cols-2 lg:grid-cols-1">
+        {discoveryGroups(filters, currentYear, process.env.NEXT_PUBLIC_VERDICT_CHARTS === '1').map(group => (
+          <div key={group.title} className="border-t border-border pt-3">
+            <h2 className="mb-1 px-2 text-xs font-semibold uppercase tracking-wide text-secondary">{group.title}</h2>
+            <div className="grid grid-cols-2 gap-1 sm:grid-cols-1">
+              {group.links.map(({ label, href, active }) => (
+                <Link key={href} href={href} prefetch={false} aria-current={active ? 'page' : undefined}
+                  className="inline-flex min-h-11 items-center rounded-lg px-2 text-secondary hover:bg-surface-2 hover:text-accent aria-[current=page]:bg-accent/10 aria-[current=page]:font-semibold aria-[current=page]:text-accent focus-visible:outline-2 focus-visible:outline-accent motion-safe:transition-colors">
+                  {label}
+                </Link>
+              ))}
+            </div>
+          </div>
         ))}
       </nav>
       </DiscoverySidebar>
       <div className="min-w-0 space-y-5">
       <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between sm:gap-4">
         <div className="min-w-0">
-          <h2 className="text-lg font-bold text-foreground">{activeTab === 'popular-in-year' ? `Best of ${year}` : activeTab === 'all-time' ? (wantsRawg ? 'RAWG community ranking' : 'Verdict Top 250') : activeTabInfo?.label}</h2>
+          <h2 className="text-lg font-bold text-foreground">{activeTab === 'popular-in-year' ? `Best of ${year}${year===currentYear?' so far':''}` : activeTab === 'all-time' ? (wantsRawg ? 'RAWG community ranking' : 'Verdict Top 250') : activeTabInfo?.label}</h2>
           <p className="max-w-3xl text-sm text-secondary leading-relaxed">{activeTab === 'popular-in-year'
             ? `${yearContext}. Releases from ${year}.`
             : activeTab === 'recent' && sort === 'popular' ? 'Released in the last 30 days, ordered by review volume.'
@@ -280,14 +292,14 @@ export default function ExplorePage({ initialData, initialKey = '' }: { initialD
           </div></div>
         )}
       </div>
-      {(activeTab === 'recent' || activeTab === 'best-of-year') && (
+      {(activeTab === 'recent' || activeTab === 'best-of-year' || activeTab === 'all-time') && (
         <div role="group" aria-label="Discovery order" className="flex flex-wrap gap-2">
-          {exploreSortOptions(activeTab).filter(option => option.value === 'default' ||
+          {exploreSortOptions(activeTab).filter(option => activeTab === 'all-time' || option.value === 'default' ||
             option.value === (activeTab === 'recent' ? 'popular' : 'want-to-play')).map(option => (
             <button key={option.value} type="button" aria-pressed={sort === option.value}
               onClick={() => { if (sort !== option.value) updateFilters({ sort: option.value }); }}
               className="min-h-11 rounded-xl border border-border px-3 text-sm font-medium text-secondary hover:text-foreground aria-pressed:border-accent/50 aria-pressed:bg-accent/10 aria-pressed:text-accent motion-safe:transition-colors">
-              {option.value === 'popular' ? 'Most reviewed' : option.value === 'want-to-play' ? 'RAWG want to play'
+              {activeTab === 'all-time' ? option.label : option.value === 'popular' ? 'Most reviewed' : option.value === 'want-to-play' ? 'RAWG want to play'
                 : activeTab === 'recent' ? 'Newest first' : 'RAWG library additions'}
             </button>
           ))}
@@ -322,6 +334,7 @@ export default function ExplorePage({ initialData, initialKey = '' }: { initialD
               compact={compact}
               rank={activeTab === "all-time" ? game.rank : undefined}
               priority={i === 0}
+              recent={activeTab === 'recent'}
               showRating={activeTab !== 'best-of-year'}
             />
           ))

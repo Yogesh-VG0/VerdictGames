@@ -13,7 +13,6 @@ import SectionHeader from "@/components/SectionHeader";
 import HomepageClientSections from "@/components/HomepageClientSections";
 import HomepageNewsSection from "@/components/HomepageNewsSection";
 import GradientText from "@/components/ui/GradientText";
-import { DEFAULT_SEARCH_GAMES_STATE } from "@/lib/search";
 import { getHomepagePopularityForDisplay } from "@/lib/services/homepage-popularity";
 import {
   HOMEPAGE_REVALIDATE_SECONDS,
@@ -56,8 +55,7 @@ export default async function HomePage() {
     loadHomepageDataWithStatus(),
     loadHomepageMostAnticipatedWithStatus(),
     process.env.NEXT_PUBLIC_VERDICT_CHARTS === '1'
-      ? import('@/lib/services/search').then(({readAuthoritativePreparedBrowse}) =>
-          readAuthoritativePreparedBrowse({...DEFAULT_SEARCH_GAMES_STATE, sort:'highest-rated'}))
+      ? import('@/lib/services/search').then(({readHomepageScoreChart}) => readHomepageScoreChart())
       : null,
   ]));
   const { data: homepage } = homepageResult;
@@ -105,7 +103,7 @@ export default async function HomePage() {
                 <SectionHeader
                   title="Popular & Trending"
                   href="/search?sort=trending&activity=popular"
-                  linkLabel="View all"
+                  linkLabel="Most played"
                   icon={<Flame className="w-5 h-5" />}
                   subtitle={hasTrendingGames
                     ? `${trendingGames.length} games across player activity, growth and editorial picks`

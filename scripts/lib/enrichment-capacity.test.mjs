@@ -1,6 +1,28 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { refreshAdmission, admitsFullRefresh, enrichmentReport, interleaveRefresh, measureEnrichment } from './enrichment-capacity.mjs';
+import { refreshAdmission, admitsFullRefresh, enrichmentReport, interleaveRefresh, measureEnrichment, inspectCoverageSnapshot } from './enrichment-capacity.mjs';
+
+test('coverage deadlines discard every range without discarding independent receipts', async () => {
+  for (const code of ['25P04','57014','42501']) {
+    let queued=0;
+    const sql={begin:async (mode,run)=>{
+      assert.equal(mode,'isolation level repeatable read read only');
+      return run((parts,fragment)=>{
+        if (parts[0].includes('set_config')) {
+          assert.match(parts[0], /4500ms/);
+          return [];
+        }
+        if (parts[0].includes('pg_catalog.pg_attribute')) return [{present:5,compatible:5}];
+        if (!fragment) return parts[0];
+        queued++;
+        return Promise.reject(Object.assign(new Error('rejected range'),{code}));
+      });
+    }};
+    if(code==='42501') await assert.rejects(inspectCoverageSnapshot(sql),{code});
+    else assert.equal(await inspectCoverageSnapshot(sql),null);
+    assert.equal(queued,8);
+  }
+});
 
 test('a small successful batch does not qualify a full refresh cycle', () => {
   const sample = { total:8360, full_day:0, field_week:0, field_fresh:50, field_unknown:10, field_oldest_hours:6000, week:77, fresh:77, unknown:6, ancient:8050, oldest_hours:6900 };
@@ -113,4 +135,100 @@ test('coverage combines oldest ages across disjoint ranges and propagates cancel
     if(i===2) throw new Error('57014');
     return tx(...args);
   }), /57014/);
+});
+
+test('owned deep rotation keeps exact oldest-due order without ranking windows or extra IGDB lookup',async t=>{
+  const {deepRotationCandidates}=await import('./enrichment-capacity.mjs');
+  const sql=(parts,...args)=>({parts,args});
+  function build(query,values=[]) {
+    const text=query.parts.reduce((s,part,i)=>{
+      if(!i) return part;
+      const arg=query.args[i-1];
+      return s+(arg?.parts?build(arg,values).text:'$'+values.push(arg))+part;
+    },'');
+    return {text,values};
+  }
+  const id=i=>'00000000-0000-0000-0000-'+String(i).padStart(12,'0');
+  const options={priority:[{id:id(2)}],slots:3,lockCutoff:'2020-01-01',admitted:true};
+  const scoped=build(deepRotationCandidates(sql,{...options,excluded:[id(1)]}));
+  const legacy=build(deepRotationCandidates(sql,{...options,excluded:[]}));
+  assert.doesNotMatch(scoped.text,/row_number|game_sources m/);
+  assert.match(legacy.text,/PARTITION BY needs_rawg/);
+  for(const part of ['game_sources igdb','game_sources steam','game_sources rawg','scoped_withdrawal'])
+    assert.ok(scoped.text.includes(part));
+  const {createRequire}=await import('node:module');
+  let PGlite;
+  try { ({PGlite}=createRequire(import.meta.url)('@electric-sql/pglite')); }
+  catch(e) {
+    if(e.code!=='MODULE_NOT_FOUND') throw e;
+    t.skip('Optional disposable PostgreSQL fixture requires @electric-sql/pglite');
+    return;
+  }
+  const pg=new PGlite();
+  t.after(()=>pg.close());
+  await pg.exec(`
+    CREATE SCHEMA catalogue_mutation;
+    CREATE TABLE games(id uuid PRIMARY KEY,title text,rawg_id int,igdb_id int,steam_app_id int,is_adult boolean,
+      is_refreshing boolean,refresh_started_at timestamptz,last_enriched_at timestamptz);
+    CREATE TABLE maintenance_item_due_state(game_id uuid,job text,next_attempt_at timestamptz);
+    CREATE TABLE game_sources(game_id uuid,source_name text,source_game_id text);
+    CREATE TABLE catalogue_mutation.scoped_withdrawal(game_id uuid PRIMARY KEY);
+    INSERT INTO games SELECT lpad(i::text,32,'0')::uuid,i::text,i,i,NULLIF(i,10),i=7,i=8,now(),
+      CASE WHEN i=9 THEN now() ELSE '2020-01-01' END FROM generate_series(1,14) i;
+    INSERT INTO game_sources SELECT id,p,title FROM games CROSS JOIN unnest(ARRAY['steam','rawg','igdb']) p
+      WHERE NOT ((title='4' AND p='steam') OR (title='5' AND p='rawg') OR (title='6' AND p='igdb'));
+    INSERT INTO catalogue_mutation.scoped_withdrawal SELECT id FROM games WHERE title='3';
+    INSERT INTO maintenance_item_due_state SELECT id,'re-enrich',now()+interval '1 day' FROM games WHERE title='11';
+    ALTER TABLE games ADD COLUMN score_source text DEFAULT 'steam',
+      ADD COLUMN steam_total_count int DEFAULT 100, ADD COLUMN review_count int DEFAULT 100,
+      ADD COLUMN steam_positive_count int DEFAULT 80, ADD COLUMN players_updated_at timestamptz DEFAULT now(),
+      ADD COLUMN current_players int DEFAULT 5;
+    UPDATE games SET last_enriched_at=NULL WHERE title='14';
+  `);
+  const selected=(await pg.query(scoped.text,scoped.values)).rows;
+  assert.deepEqual(selected.map(r=>r.title),['14','10','12']);
+  assert.deepEqual(selected.filter(r=>r.steam_overdue).map(r=>r.title),['12']);
+  await pg.exec("UPDATE games SET players_updated_at=now()-interval '25 hours' WHERE title='12'");
+  assert.ok(!(await pg.query(scoped.text,scoped.values)).rows.some(r=>r.steam_overdue));
+  assert.deepEqual((await pg.query(legacy.text,legacy.values)).rows.map(r=>r.title),['14','1','6']);
+
+  // An elapsed compact checkpoint can be newer than thousands of full
+  // deadlines. Keep future backoff, failed retries and legacy order intact.
+  const full = build(deepRotationCandidates(sql,{...options,admitted:{fullOnly:true},excluded:[id(1)]}));
+  const titles=async query=>(await pg.query(query.text,query.values)).rows.map(row=>row.title);
+  await pg.exec(`
+    ALTER TABLE maintenance_item_due_state ADD COLUMN failures integer NOT NULL DEFAULT 0;
+    UPDATE games SET last_enriched_at='2018-01-01' WHERE title IN ('11','13');
+    INSERT INTO maintenance_item_due_state SELECT id,'re-enrich',now()-interval '1 hour',0
+      FROM games WHERE title='13';
+  `);
+  assert.deepEqual(await titles(full),['14','13','10']);
+  assert.deepEqual(await titles(scoped),['14','10','12']);
+  await pg.exec("UPDATE maintenance_item_due_state SET failures=1");
+  assert.deepEqual(await titles(full),['14','10','12']);
+  await pg.exec("UPDATE games SET last_enriched_at=now() WHERE title IN ('10','12','14')");
+  assert.deepEqual(await titles(full),['13']);
+  await pg.exec("UPDATE maintenance_item_due_state SET next_attempt_at=now()+interval '1 day'");
+  assert.deepEqual(await titles(full),[]);
+
+});
+
+test('mapped observation writer budgets both RAWG endpoints including retries', () => {
+  const request = { compact:false, observationsOnly:true, igdbId:31,
+    rotationEvidence:new Map([[31,{id:31}]]), attempts:3 };
+  const rawg = left => (host,n) => !host.includes('rawg') || n<=left;
+  assert.equal(refreshAdmission(request,rawg(6)),'run');
+  assert.equal(refreshAdmission(request,rawg(5)),'deferFull');
+  assert.equal(refreshAdmission({...request,observationsOnly:false},rawg(6)),'deferFull');
+  assert.equal(refreshAdmission({...request,igdbId:null},rawg(6)),'deferFull');
+  assert.equal(refreshAdmission({...request,expired:true},rawg(250)),'stop');
+  assert.equal(refreshAdmission(request,host=>!host.includes('steam')),'stop');
+  // Replay the morning slot's ten absent IGDB records. Keep all 124
+  // positions, without counting rejected identities or assuming success.
+  let left=250;
+  for (let i=0; i<124; i++) {
+    assert.equal(refreshAdmission(request,rawg(left)),'run');
+    if (i>=10) left-=2;
+  }
+  assert.equal(left,22);
 });

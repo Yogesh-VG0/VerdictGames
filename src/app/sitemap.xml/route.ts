@@ -15,7 +15,7 @@ export async function GET() {
         'Content-Type': 'application/xml; charset=utf-8',
         'Cache-Control': process.env.SITEMAP_SNAPSHOT_ENABLED === 'true'
           ? 'no-store'
-          : 'public, max-age=0, s-maxage=21600, stale-while-revalidate=86400, stale-if-error=86400',
+          : 'public, max-age=0, s-maxage=1800, stale-while-revalidate=1800, stale-if-error=86400',
       },
     });
   } catch (error) {

@@ -1,4 +1,4 @@
-import {rotationPublisher,nativeRotationPlan,vercelRotation} from '../../ops/maintenance-cron/vercel-rotation.mjs';
+import {rotationPublisher,nativeRotationPlan,externalRotationPlan,heldVercelFeed} from '../../ops/maintenance-cron/vercel-rotation.mjs';
 import {isFreshSlot,matchesSlot,parsePlan,parseUtcMinute,slots} from '../../ops/maintenance-cron/slots.mjs';
 
 // Per claimed slot, excluding the two-attempt availability check in its
@@ -28,16 +28,21 @@ export function rawgSlotLimit(env,job,now=Date.now()) {
   const {total,schedules}=rawgAllocation();
   const plan=parsePlan(env.CATALOGUE_EXTERNAL_CRON_PLAN);
   const time=parseUtcMinute(env.AUTOMATIC_SLOT);
-  const native=vercelRotation(env) && nativeRotationPlan(plan) &&
-    (job==='refresh-upcoming-snapshot' || (job==='re-enrich' && env.GITHUB_EVENT_NAME==='schedule'));
+  const feed=job==='refresh-upcoming-snapshot' && heldVercelFeed(env);
+  const ownership=env.VERDICT_VERCEL_HOME_CHUNK
+    ? (nativeRotationPlan(plan) && env.GITHUB_EVENT_NAME===(feed?'workflow_dispatch':'schedule')) ||
+      (externalRotationPlan(plan) && env.GITHUB_EVENT_NAME==='workflow_dispatch')
+    : schedules.every(cron=>plan?.schedules.includes(cron));
+  const publisher=rotationPublisher(env) &&
+    (!env.VERDICT_VERCEL_HOME_CHUNK || job==='re-enrich');
   if(total!==19656 || env.CATALOGUE_RAWG_SHARED_ALLOCATION!==String(total) ||
      env.CATALOGUE_ROTATION_RAWG_RESERVED!=='15500' || env.CATALOGUE_ROTATION_CLAIMED!=='true' ||
      !isFreshSlot(env.AUTOMATIC_SLOT,now) || !plan || plan.start>time || plan.end!==Infinity ||
-     (!native && !schedules.every(cron=>plan.schedules.includes(cron))) ||
+     !ownership ||
      !schedules.some(cron=>slots[cron][0]===job&&matchesSlot(cron,time)) ||
      env.CATALOGUE_UPCOMING_CRON_ENABLED!=='true'||env.CATALOGUE_FOLLOWUP_CRON_ENABLED!=='true'||
      env.CATALOGUE_HOSTED_COMMUNITY_RANKINGS!=='true'||env.CATALOGUE_SOURCE_MUTATION_GUARD!=='1'||
-     env.CATALOGUE_SCOPED_PUBLICATION_HOLD!=='false'||!rotationPublisher(env))
+     (!feed && !publisher))
     throw Error('Missing or inconsistent full rotation RAWG allocation or slot ownership');
   return caps[job];
 }

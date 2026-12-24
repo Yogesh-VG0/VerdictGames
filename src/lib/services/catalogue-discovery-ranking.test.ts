@@ -87,3 +87,16 @@ describe("catalogue ranking clock", () => {
     expect(getCatalogueUpcomingTiming(tba, new Date(observedNow))).toEqual({ precision: "tba" });
   });
 });
+
+it('keeps released titles searchable when the 14-day zero-review discovery window elapses', () => {
+  const row = game({ title: 'Hidden Streets', slug: 'hidden-streets', release_date: '2026-12-09',
+    steam_total_count: 0, review_count: 0, verdict_score: 0, score: 0, confidence: 0 });
+  const state = { query: 'Hidden Streets', sort: 'relevance' } as const;
+  for (const instant of ['2026-12-23T23:59:59Z', '2026-12-24T00:00:00Z', '2027-01-01T00:00:00Z']) {
+    expect(rankCatalogueCohort([row], state, false, Date.parse(instant))).toEqual([row]);
+  }
+  const now=Date.parse('2026-12-24T00:00:00Z');
+  expect(rankCatalogueCohort([row], {...state,query:''}, false, now)).toEqual([]);
+  expect(rankCatalogueCohort([row], {...state,sort:'top-rated'}, false, now)).toEqual([]);
+  expect(rankCatalogueCohort([{...row, is_provisional:true}], state, false, now)).toEqual([]);
+});

@@ -12,12 +12,28 @@ const COUNTER_STRIKE_2_SLUG = "/game/counter-strike-2";
 const LEGACY_CSGO_APP_ID = 4465480;
 
 export function getGameNotices(game: Pick<Game, "slug" | "steamAppId">): GameNotice[] {
+  // https://store.steampowered.com/app/730/CounterStrike_2/
+  if (game.slug === 'counter-strike-2' && game.steamAppId === 730) return [{
+    id: 'shared-steam-reviews',
+    title: 'Steam review history',
+    body: 'Steam app 730 includes reviews for both versions. Reviews before September 27, 2023 refer to Counter-Strike: Global Offensive.',
+    ctaHref: '/game/counter-strike-global-offensive',
+    ctaLabel: 'View the legacy game',
+  }];
+
+  // https://blog.playstation.com/archive/2016/05/23/survival-adventure-7-days-to-die-hits-ps4-on-1st-july
+  if (game.slug === '7-days-to-die' && game.steamAppId === 251570) return [{
+    id: 'console-editions',
+    title: 'Console editions and ratings',
+    body: 'Telltale published the original console edition in 2016. The PS5 and Xbox Series editions followed in 2024. IGDB reports a combined critic rating without a platform breakdown. It measures critic reviews separately from player feedback.',
+  }];
+
   if (game.steamAppId === LEGACY_CSGO_APP_ID || game.slug === "counter-strike-global-offensive") {
     return [
       {
         id: "legacy-csgo",
         title: "Legacy Counter-Strike listing",
-        body: "This page preserves the Counter-Strike: Global Offensive catalogue entry. Steam app 730 now reports Counter-Strike 2 activity.",
+        body: "This page preserves the Counter-Strike: Global Offensive catalogue entry. Its historical scoring count may overlap with Counter-Strike 2. Steam app 730 now reports Counter-Strike 2 activity.",
         ctaHref: COUNTER_STRIKE_2_SLUG,
         ctaLabel: "View Counter-Strike 2",
       },

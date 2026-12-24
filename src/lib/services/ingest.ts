@@ -1,3 +1,5 @@
+import { catalogueCredits, catalogueDrawbacks } from '../external/catalogue-credits.mjs';
+import { editionPlatforms } from '@/lib/utils/reviewed-nintendo-release.mjs';
 import { admissionFailure, confirmedIgdb, catalogueRelease, preserveRefreshEvidence } from '../external/catalogue-observation.mjs';
 import { steamListingIds, steamOffer } from "@/lib/external/steam-listing.mjs";
 /**
@@ -180,11 +182,11 @@ export async function ingestGame(options: IngestOptions): Promise<IngestResult> 
   // ── Step 2: Check if game already exists ──
   const { data: existing, error: lookupError } = await supabase
     .from("games")
-    .select("id, slug, updated_at, cover_image, header_image, media_source, release_status, release_date, tags, steam_total_count, igdb_id, rawg_id, steam_app_id, is_featured_manual")
+    .select("id, slug, updated_at, developer, publisher, cover_image, header_image, media_source, release_status, release_date, tags, steam_total_count, igdb_id, rawg_id, steam_app_id, is_featured_manual")
     .or(`slug.eq.${slug},rawg_id.eq.${bestMatch.id}`)
     .maybeSingle()
     .overrideTypes<{
-      id: string; slug: string; updated_at: string; cover_image: string; header_image: string | null;
+      id: string; slug: string; updated_at: string; developer: string | null; publisher: string | null; cover_image: string; header_image: string | null;
       media_source: string | null; release_status: string | null; release_date: string | null; tags: string[] | null; steam_total_count: number | null; igdb_id: number | null;
       rawg_id: number | null; steam_app_id: number | null; is_featured_manual: boolean;
     } | null, { merge: false }>();
@@ -340,11 +342,13 @@ export async function ingestGame(options: IngestOptions): Promise<IngestResult> 
 
   // ── Step 11: Build game record ──
   const screenshotUrls = screenshots.map((s) => s.image);
-  const platforms = mapRawgPlatforms(fullGame.platforms);
+  const platforms = editionPlatforms(fullGame, mapRawgPlatforms(fullGame.platforms));
   const genres = (fullGame.genres ?? []).map((g) => g.name);
   const tags = withVerifiedEditorialModes((fullGame.tags ?? []).slice(0, 12).map((t) => t.name), igdbData?.game_modes);
-  const developer = fullGame.developers?.[0]?.name ?? "";
-  const publisher = fullGame.publishers?.[0]?.name ?? "";
+  const credits = catalogueCredits(fullGame, linkedId, steamAppData, igdbData);
+  // Credit corrections to an established identity require separate review.
+  const developer = existing?.developer?.trim() || credits.developer;
+  const publisher = existing?.publisher?.trim() || credits.publisher;
 
   // ══════════════════════════════════════════════════
   // COVER IMAGE SELECTION — NEW PRIORITY ORDER:
@@ -421,7 +425,7 @@ export async function ingestGame(options: IngestOptions): Promise<IngestResult> 
     verdict_label: verdictLabel,
     verdict_summary: generateVerdictSummary(fullGame.name, score),
     pros: generateSmartPros(fullGame, steamReviewData, igdbData),
-    cons: generateSmartCons(fullGame, steamReviewData, igdbData),
+    cons: catalogueDrawbacks(fullGame, igdbData),
     performance_notes: "",
     monetization_notes: "",
     steam_url: steamAppId ? steamStoreUrl(steamAppId) : null,
@@ -911,32 +915,4 @@ async function verifyMobileListings(
       console.warn("[ingest] iOS verification failed:", (err as Error).message);
     }
   }
-}
-
-function generateSmartCons(
-  game: RawgGameDetail,
-  steamReview: { total_positive: number; total_reviews: number; review_score_desc: string } | null,
-  igdb: import("../external/igdb").IgdbGame | null,
-): string[] {
-  const cons: string[] = [];
-  const tags = (game.tags ?? []).map(t => t.name.toLowerCase());
-
-  if (steamReview) {
-    const pct = Math.round((steamReview.total_positive / steamReview.total_reviews) * 100);
-    if (pct < 70) cons.push(`Mixed Steam reception (${pct}% positive)`);
-  }
-
-  // RAWG tags are historical/community labels, not current release-state evidence.
-  if (tags.includes("microtransactions") || tags.includes("in-app purchases")) cons.push("Contains microtransactions");
-
-  if (game.rating < 3.5 && game.ratings_count > 100) {
-    cons.push("Below-average player reception");
-  }
-
-  if (cons.length === 0) {
-    if (!game.metacritic && !(igdb?.aggregated_rating)) {
-      cons.push("Limited professional critic coverage");
-    }
-  }
-  return cons.slice(0, 3);
 }
