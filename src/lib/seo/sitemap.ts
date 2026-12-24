@@ -8,7 +8,18 @@ export async function collectSitemapRows<T extends { id: string }>(
   const result: T[] = [];
   let after: string | undefined;
   for (;;) {
-    const page = await fetchPage(after, pageSize);
+    let page: T[];
+    try {
+      page = await fetchPage(after, pageSize);
+    } catch (error) {
+      // Only the large public catalogue uses 1,000 rows. Keep the successful
+      // prefix and shrink the rest of this scan once on a statement timeout.
+      if (pageSize !== 1000 || !error || typeof error !== 'object' ||
+          !('code' in error) || error.code !== '57014' ||
+          !('message' in error) || !/statement timeout/i.test(String(error.message))) throw error;
+      pageSize = 500;
+      continue;
+    }
     // Fail rather than loop indefinitely or silently omit rows if a provider
     // stops respecting the stable, ascending primary-key cursor.
     let previous = after;
