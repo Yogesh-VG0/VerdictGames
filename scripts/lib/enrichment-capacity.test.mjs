@@ -1,6 +1,28 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { refreshAdmission, admitsFullRefresh, enrichmentReport, interleaveRefresh, measureEnrichment } from './enrichment-capacity.mjs';
+import { refreshAdmission, admitsFullRefresh, enrichmentReport, interleaveRefresh, measureEnrichment, inspectCoverageSnapshot } from './enrichment-capacity.mjs';
+
+test('coverage deadlines discard every range without discarding independent receipts', async () => {
+  for (const code of ['25P04','57014','42501']) {
+    let queued=0;
+    const sql={begin:async (mode,run)=>{
+      assert.equal(mode,'isolation level repeatable read read only');
+      return run((parts,fragment)=>{
+        if (parts[0].includes('set_config')) {
+          assert.match(parts[0], /4500ms/);
+          return [];
+        }
+        if (parts[0].includes('pg_catalog.pg_attribute')) return [{present:5,compatible:5}];
+        if (!fragment) return parts[0];
+        queued++;
+        return Promise.reject(Object.assign(new Error('rejected range'),{code}));
+      });
+    }};
+    if(code==='42501') await assert.rejects(inspectCoverageSnapshot(sql),{code});
+    else assert.equal(await inspectCoverageSnapshot(sql),null);
+    assert.equal(queued,8);
+  }
+});
 
 test('a small successful batch does not qualify a full refresh cycle', () => {
   const sample = { total:8360, full_day:0, field_week:0, field_fresh:50, field_unknown:10, field_oldest_hours:6000, week:77, fresh:77, unknown:6, ancient:8050, oldest_hours:6900 };

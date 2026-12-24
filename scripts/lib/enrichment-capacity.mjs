@@ -19,7 +19,9 @@ export async function measureEnrichment(tx) {
   // One repeatable-read snapshot, eight disjoint ranges of the covering
   // index. Ownership must be checked globally, including outside this range.
   const row = {};
-  for (const first of [0, 2, 4, 6, 8, 10, 12, 14]) {
+  // Pipeline the disjoint reads on the one reserved transaction connection.
+  // PostgreSQL still executes each statement serially under its own deadline.
+  const parts = await Promise.all([0, 2, 4, 6, 8, 10, 12, 14].map(async first => {
     const lower = first.toString(16) + '0000000-0000-0000-0000-000000000000';
     const upper = (first+1).toString(16) + 'fffffff-ffff-ffff-ffff-ffffffffffff';
     const observations = schema.present===5 ? tx`
@@ -73,6 +75,9 @@ export async function measureEnrichment(tx) {
         count(*) FILTER (WHERE compact BETWEEN now()-interval '45 days' AND now())::int AS compact_fresh,
         count(*) FILTER (WHERE core>=now()-interval '45 days')::int AS core_fresh
       FROM coverage`;
+    return part;
+  }));
+  for (const part of parts) {
     for (const [key,value] of Object.entries(part)) {
       if (key.endsWith('oldest_hours')) {
         row[key] = value === null ? row[key] ?? null : Math.max(row[key] ?? 0, value);
@@ -82,6 +87,20 @@ export async function measureEnrichment(tx) {
     }
   }
   return enrichmentReport(row);
+}
+
+export async function inspectCoverageSnapshot(sql) {
+  try {
+    return await sql.begin('isolation level repeatable read read only', async tx => {
+      await tx`SELECT set_config('lock_timeout','250ms',true),
+        set_config('statement_timeout','1200ms',true),
+        set_config('transaction_timeout','4500ms',true)`;
+      return measureEnrichment(tx);
+    });
+  } catch (error) {
+    if (!['57014','25P04'].includes(error?.code)) throw error;
+    return null;
+  }
 }
 
 export function enrichmentReport(row) {
