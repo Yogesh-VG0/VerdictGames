@@ -32,3 +32,23 @@ describe('sitemap XML', () => {
     expect(xml).toContain('xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"');
   });
 });
+
+it('resumes a timed out catalogue batch once without dropping a full half-page',async()=>{
+  const ids = Array.from({length:1501},(_,index)=>({id:String(index+1).padStart(5,'0')}));
+  const calls:Array<[number,number]> = [];
+  const timeout = {code:'57014',message:'canceling statement due to statement timeout'};
+  const result = await collectSitemapRows(async(after,size)=>{
+    const offset = Number(after ?? 0);
+    calls.push([offset,size]);
+    if (offset===1000 && size===1000) throw timeout;
+    return ids.slice(offset,offset+size);
+  },1000);
+  expect(calls).toEqual([[0,1000],[1000,1000],[1000,500],[1500,500]]);
+  expect(result).toEqual(ids);
+  let count=0;
+  await expect(collectSitemapRows(async()=>{count++;throw timeout;},1000)).rejects.toBe(timeout);
+  expect(count).toBe(2);
+  const stopped = {code:'57014',message:'canceling statement due to user request'};
+  await expect(collectSitemapRows(async()=>{count++;throw stopped;},1000)).rejects.toBe(stopped);
+  expect(count).toBe(3);
+});
