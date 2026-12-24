@@ -1,4 +1,4 @@
-import {inspectEnrichmentWindow,inspectSteamCollection} from './lib/catalogue-receipts.mjs';
+import {inspectEnrichmentWindow,inspectSteamCollection,inspectStorefrontReceipts} from './lib/catalogue-receipts.mjs';
 import {vercelRotation} from '../ops/maintenance-cron/vercel-rotation.mjs';
 import { inspectReviewSnapshot } from './lib/review-rotation.mjs';
 import { measureEnrichment } from './lib/enrichment-capacity.mjs';
@@ -73,7 +73,35 @@ try {
     const rotation=rows.find(row=>row.job_name==='re-enrich');
     if (!rotation?.last_change || Date.now()-new Date(rotation.last_change).getTime()>86_400_000)
       stale.push('no scheduled enrichment changes in 24 hours');
-    summary.push('| Discovery intake | Owned by refresh-upcoming-snapshot | New identity writes remain gated | - | - |');
+    try {
+      const intake = await sql.begin('read only', async tx => {
+        await tx`SET LOCAL statement_timeout='1200ms'`;
+        await tx`SET LOCAL lock_timeout='200ms'`;
+        return inspectStorefrontReceipts(await tx`
+          SELECT r.metadata->>'nominal_slot' AS slot,
+            r.metadata->>'storefront_reservation' AS reservation,
+            r.metadata->>'storefront_confirmation' AS confirmation,
+            d.generation, d.game_id, d.published_at,
+            r.status='success' AND r.finished_at BETWEEN r.started_at AND now()
+              AND d.published_at BETWEEN r.finished_at AND now()
+              AND d.slug=r.metadata#>>'{qualified_identity,record,slug}'
+              AND g.slug=d.slug AND g.id IS NOT NULL AND w.game_id IS NULL AS visible
+          FROM public.scheduler_runs r
+          LEFT JOIN catalogue_mutation.discovery_release d ON d.run_id=r.id
+          LEFT JOIN public.games g ON g.id=d.game_id
+          LEFT JOIN catalogue_mutation.scoped_withdrawal w ON w.game_id=d.game_id
+          WHERE r.job_name='refresh-upcoming-snapshot'
+            AND (r.metadata ? 'storefront_reservation' OR r.metadata ? 'storefront_confirmation')
+            AND (d.published_at IS NULL OR d.published_at>=now()-interval '24 hours'
+              OR r.metadata->>'storefront_reservation' IS DISTINCT FROM r.metadata->>'storefront_confirmation')
+          LIMIT 5`);
+      });
+      summary.push(`| Scheduled storefront insertions | Matched publication and confirmation | Distinct games | ${intake.confirmed} | ${intake.invalid} unresolved |`);
+      if (intake.invalid) stale.push('unresolved storefront publication receipts');
+    } catch {
+      summary.push('| Scheduled storefront insertions | Readback unavailable | - | - | - |');
+      stale.push('storefront publication readback unavailable');
+    }
   }
   for (const [job, hours] of Object.entries(expectations)) {
     const row = rows.find(item => item.job_name === job);

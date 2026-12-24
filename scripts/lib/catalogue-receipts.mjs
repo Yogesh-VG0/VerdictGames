@@ -76,6 +76,27 @@ export async function verifyFullWrites(sql, rows, coverage, env=process.env) {
     digest:createHash('sha256').update(JSON.stringify(proof)).digest('hex')};
 }
 
+// A feed success precedes the insertion transaction. Require the separate
+// acknowledgement and the same published identity, even if the job is green.
+export function inspectStorefrontReceipts(rows) {
+  const slots = new Set(), games = new Set(), generations = new Set();
+  let invalid = 0;
+  for (const row of rows) {
+    const {slot, reservation, confirmation, generation, game_id:game} = row;
+    if (!Number.isFinite(parseUtcMinute(slot)) || !/T(08|20):53:00\.000Z$/.test(slot) ||
+        !/^[0-9a-f]{64}$/.test(reservation) || confirmation !== reservation ||
+        generation !== reservation || !game || row.visible !== true ||
+        slots.has(slot) || games.has(game) || generations.has(generation)) {
+      invalid++;
+      continue;
+    }
+    slots.add(slot);
+    games.add(game);
+    generations.add(generation);
+  }
+  return {confirmed:games.size, invalid};
+}
+
 export function discoveryOutcome(selected,created,existing,failed,failedLists) {
   if (![selected,created,existing,failed,failedLists].every(n=>Number.isSafeInteger(n)&&n>=0) ||
       selected!==created+existing+failed) throw Error('Invalid discovery counters');
