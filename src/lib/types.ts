@@ -291,6 +291,7 @@ export interface PaginatedResponse<T> {
   upcomingYears?: number[];
   notice?: string;
   nextCursor?: string;
+  previousCursor?: string;
   items: T[];
   total: number;
   page: number;

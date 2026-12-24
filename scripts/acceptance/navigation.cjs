@@ -110,7 +110,7 @@ async function sweep(engine) {
     await check('/search', 'genre and pagination persist', async () => {
       await p.selectOption('#search-genre-filter', 'Action');
       await at('genre', 'Action');
-      await button('Next').click();
+      await p.getByRole('navigation', { name: 'Pagination' }).getByRole('button', { name: 'Next page' }).click();
       await at('page', '2');
       await p.reload();
       assert.equal(await p.inputValue('#search-genre-filter'), 'Action');

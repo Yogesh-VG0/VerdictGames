@@ -505,7 +505,8 @@ function SearchClientPageContent({
     { name: 'Game mode', value: DISCOVERY_MODES.find(item => item.key === mode)?.label, clear: () => changeDiscoveryFilter('mode', '') },
   ].filter(filter => filter.value);
   const activeFilterCount = activeFilters.length;
-  const previousDiscoveryPage = previousDiscoveryPages.get(searchApiPath);
+  const previousDiscoveryPage = data?.previousCursor && !searchErrorMessage
+    ? { page: page-1, after: data.previousCursor } : previousDiscoveryPages.get(searchApiPath);
   const nextCursor = discovery && !searchErrorMessage ? data?.nextCursor : undefined;
   const discoveryPagination = discovery && (page > 1 || nextCursor) && (
     <nav aria-label="Filtered game pages" className="flex flex-wrap items-center justify-center gap-2 pt-8">
