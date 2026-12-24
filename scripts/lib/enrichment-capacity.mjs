@@ -105,9 +105,17 @@ export function enrichmentReport(row) {
 
 // Games without a checkpoint must enter rotation before the coverage
 // deadline. An impossible future observation is unknown, never a reason
-// to postpone collection. A durable retry or compact checkpoint wins.
-export function rotationDueAt(sql, admitted) {
-  return sql`coalesce(s.next_attempt_at,
+// to postpone collection. A durable retry or future checkpoint wins.
+export function rotationDueAt(sql, admitted, scoped = false) {
+  // In full-only rotation an elapsed successful checkpoint may represent a
+  // compact pass. Rank these games by the last full observation, not the
+  // compact deadline. Keep failed attempts in retry order so repeatedly
+  // rejected identities cannot monopolize the oldest part of each batch.
+  const checkpoint = scoped && admitted?.fullOnly === true
+    ? sql`CASE WHEN s.failures = 0 AND s.next_attempt_at <= now()
+        THEN NULL ELSE s.next_attempt_at END`
+    : sql`s.next_attempt_at`;
+  return sql`coalesce(${checkpoint},
     CASE WHEN g.last_enriched_at<=now() THEN g.last_enriched_at +
       CASE WHEN ${!!admitted} THEN interval '42 days' ELSE interval '45 days' END END,
     '-infinity'::timestamptz)`;
@@ -135,7 +143,7 @@ export function deepRotationCandidates(sql, { excluded, priority, slots, lockCut
   return sql`
     WITH due AS (
       SELECT g.id,g.title,g.igdb_id,g.last_enriched_at, (g.rawg_id IS NULL OR g.rawg_id<=0) AS unmapped,
-        ${rotationDueAt(sql, admitted)} AS due_at,
+        ${rotationDueAt(sql, admitted, scoped)} AS due_at,
         ${scoped ? sql`(g.steam_app_id>0 AND g.score_source='steam'
           AND g.steam_total_count=g.review_count AND g.review_count>0
           AND g.steam_positive_count BETWEEN 0 AND g.steam_total_count

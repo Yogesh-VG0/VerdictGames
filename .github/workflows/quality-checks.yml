@@ -28,7 +28,7 @@ jobs:
       - run: npm ci --ignore-scripts
       - run: npm test
       - run: node --test scripts/lib/android-parser.test.mjs scripts/lib/catalogue-receipts.test.mjs scripts/lib/catalogue-integrity.test.mjs scripts/lib/prepare-steam-score-corrections.test.mjs
-      - run: node --test scripts/lib/steam-player-batch.test.mjs scripts/lib/maintenance-pressure.test.mjs scripts/lib/qualified-discovery-identity.test.mjs scripts/lib/upcoming-receipt.test.mjs
+      - run: node --test scripts/lib/steam-player-batch.test.mjs scripts/lib/maintenance-pressure.test.mjs scripts/lib/qualified-discovery-identity.test.mjs scripts/lib/vercel-discovery-rehearsal.test.mjs scripts/lib/storefront-admission.test.mjs scripts/lib/upcoming-receipt.test.mjs
       - run: node --test ops/catalogue/publication/*.test.mjs ops/catalogue/edge/scoped-expiry-fallback.test.mjs
       - run: node --test ops/maintenance-cron/scheduler.test.mjs scripts/lib/rawg-allocation.test.mjs scripts/lib/vercel-rotation-source.test.mjs scripts/lib/rotation-budget.test.mjs
       - run: node --test scripts/check-game-route-health.test.mjs scripts/check-gx-feed-health.test.mjs scripts/check-public-pages-health.test.mjs scripts/observe-vercel.test.mjs scripts/prepare-vercel-edge-preview.test.mjs

@@ -169,6 +169,26 @@ test('owned deep rotation keeps exact oldest-due order without ranking windows o
   await pg.exec("UPDATE games SET players_updated_at=now()-interval '25 hours' WHERE title='12'");
   assert.ok(!(await pg.query(scoped.text,scoped.values)).rows.some(r=>r.steam_overdue));
   assert.deepEqual((await pg.query(legacy.text,legacy.values)).rows.map(r=>r.title),['14','1','6']);
+
+  // An elapsed compact checkpoint can be newer than thousands of full
+  // deadlines. Keep future backoff, failed retries and legacy order intact.
+  const full = build(deepRotationCandidates(sql,{...options,admitted:{fullOnly:true},excluded:[id(1)]}));
+  const titles=async query=>(await pg.query(query.text,query.values)).rows.map(row=>row.title);
+  await pg.exec(`
+    ALTER TABLE maintenance_item_due_state ADD COLUMN failures integer NOT NULL DEFAULT 0;
+    UPDATE games SET last_enriched_at='2018-01-01' WHERE title IN ('11','13');
+    INSERT INTO maintenance_item_due_state SELECT id,'re-enrich',now()-interval '1 hour',0
+      FROM games WHERE title='13';
+  `);
+  assert.deepEqual(await titles(full),['14','13','10']);
+  assert.deepEqual(await titles(scoped),['14','10','12']);
+  await pg.exec("UPDATE maintenance_item_due_state SET failures=1");
+  assert.deepEqual(await titles(full),['14','10','12']);
+  await pg.exec("UPDATE games SET last_enriched_at=now() WHERE title IN ('10','12','14')");
+  assert.deepEqual(await titles(full),['13']);
+  await pg.exec("UPDATE maintenance_item_due_state SET next_attempt_at=now()+interval '1 day'");
+  assert.deepEqual(await titles(full),[]);
+
 });
 
 test('mapped observation writer budgets both RAWG endpoints including retries', () => {

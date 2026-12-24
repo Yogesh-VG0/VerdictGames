@@ -237,3 +237,29 @@ export async function quarantineDiscovery(sql,proof) {
     checkAccess(await tx.unsafe(accessQueries(gameId,guard.denied)).simple(),false);
   });
 }
+
+// A separate snapshot verifies the committed receipt and both API roles.
+// A failed read is never a reason to repeat the write.
+export async function confirmDiscovery(sql,proof) {
+  const {id,run,slug,proposalDigest,generation,snapshot}=proof;
+  const gameId=uuid(id),runId=uuid(run);
+  return sql.begin('isolation level repeatable read read only',async tx=>{
+    const [,,,[row]]=await tx.unsafe(`
+      SET LOCAL lock_timeout='200ms'; SET LOCAL statement_timeout='1400ms';
+      SET LOCAL transaction_timeout='4500ms';
+      SELECT d.slug,d.generation,d.proposal_digest,${fingerprint} AS snapshot,
+        catalogue_mutation.software_freeze_valid() AS frozen,
+        ARRAY(SELECT game_id FROM catalogue_mutation.scoped_withdrawal ORDER BY game_id) AS denied,
+        (SELECT encode(sha256(convert_to('['||string_agg('"'||game_id::text||'"',',' ORDER BY game_id)||']','UTF8')),'hex')
+          FROM catalogue_mutation.scoped_withdrawal) AS exclusions
+      FROM catalogue_mutation.discovery_release d JOIN public.games g ON g.id=d.game_id
+      WHERE d.game_id=${gameId} AND d.run_id=${runId} AND d.published_at IS NOT NULL
+        AND EXISTS(SELECT FROM public.explore_inputs i WHERE i.id=g.id AND i.slug=g.slug);`).simple();
+    assert.ok(row?.frozen && row.slug===slug && row.generation===generation &&
+      row.proposal_digest===proposalDigest && row.snapshot===snapshot && row.denied.length===7 &&
+      row.exclusions==='3ff64dd26d28c7feaf9fdca238c067f79858da9a2ade44ff323e39e13942b04d',
+      'Discovery stored evidence mismatch');
+    checkAccess(await tx.unsafe(accessQueries(gameId,row.denied)).simple(),true);
+    return true;
+  });
+}
