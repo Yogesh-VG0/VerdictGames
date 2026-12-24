@@ -29,6 +29,9 @@ jobs:
           echo "$RUNNER_TEMP/security-tools/node_modules/.bin" >> "$GITHUB_PATH"
           google-chrome --version
       - name: Start local test services without printing credentials
+        env:
+          # Use the CLI's original upstream image names for this isolated stack.
+          SUPABASE_INTERNAL_IMAGE_REGISTRY: docker.io
         run: |
           # Use ports below the runner's outbound ephemeral range. Docker
           # otherwise races image downloads for ports 54322 and 54324.
