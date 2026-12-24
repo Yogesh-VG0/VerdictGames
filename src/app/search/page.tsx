@@ -54,12 +54,19 @@ export default async function SearchPage({ searchParams }: SearchPageProps) {
   if (process.env.VERDICT_CF_PREPARE === '1' && resolvedSearchParams?.__vg_prepare === 'search')
     return <DeferredResults view="search"/>;
   if (hasDiscoveryScope(state.games)) await connection();
+  const years = state.browseTab==='games' && process.env.VERDICT_SUPABASE_DISCOVERY==='1' &&
+    (await import('@/lib/services/homepage-isr')).verifiedVercelHome()
+    ? boundedHomepageRead(8000,async()=>{
+        const { catalogueYears } = await import('@/lib/services/public-discovery');
+        const [all,released,upcoming] = await Promise.all([catalogueYears(),catalogueYears('released'),catalogueYears('upcoming')]);
+        return {all,released,upcoming};
+      }).catch(()=>undefined) : undefined;
   const initialGamesData = state.browseTab === "games" && !state.games.discoveryError && hasPublicSupabaseEnv()
     ? await withBrowseTimings("page", () => boundedHomepageRead(8500, () => loadSearchResults(state.games))).catch(() => null)
     : null;
   return (
     <SearchClientPage
-      filterYear={new Date().getUTCFullYear()}
+      yearOptions={await years}
       key={buildSearchPagePath(state)}
       initialState={state}
       initialGamesData={initialGamesData}

@@ -2,6 +2,7 @@ import {createElement} from 'react';
 import {renderToStaticMarkup} from 'react-dom/server';
 import {expect,it} from 'vitest';
 import GameCard from './GameCard';
+import {observationAge} from './CardActivity';
 import type {GameCardData} from '@/lib/types';
 
 const game = {
@@ -16,9 +17,25 @@ for (const variant of ['default','compact'] as const) {
     const html=render({});
     expect(html).toContain('>≈+5.5% from ~672,600 players</span>');
     expect(html).toContain('Dec 24, 2026, 12:18 PM UTC');
-    expect(html).toMatch(/aria-label="Player sample, 709,648 Steam players, Trending Up, ≈\+5.5%/);
+    expect(html).toContain('aria-label="Steam activity for Player sample, Player growth, 709,648 players, +5.5%"');
+    expect(html).toContain('709.6K');
+    expect(html).toMatch(/<\/a>.*<button .*popovertarget=/i);
+    expect(html).toContain('role="dialog" popover="auto"');
+    expect(html).toContain('21–27 hours earlier');
+    expect(html.split('role="dialog"')[0]).not.toMatch(/672,600|Dec 24|Trending Up/);
+    expect(render({trendingReason:'Past Momentum'})).toContain('Historical observation.');
+    expect(render({trendingReason:'Past Momentum'})).toContain('>Past</span>');
     expect(render({trendingReason:'Popular Now'})).not.toContain('from ~');
     expect(render({playersUpdatedAt:undefined})).not.toContain('from ~');
     expect(render({momentum:0})).not.toContain('from ~');
   });
 }
+
+it('never describes an expired or future count as a current observation',()=>{
+  const time=Date.parse(game.playersUpdatedAt);
+  expect(observationAge(time,0)).toBeNull();
+  expect(observationAge(time,time-1)).toEqual({stale:true,ageLabel:'Time unverified'});
+  expect(observationAge(time,time+7200000)).toEqual({stale:false,ageLabel:'Updated 2h ago'});
+  expect(observationAge(time,time+86400000)?.stale).toBe(false);
+  expect(observationAge(time,time+86400001)).toEqual({stale:true,ageLabel:'Updated 1d ago'});
+});

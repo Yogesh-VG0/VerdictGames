@@ -1,37 +1,33 @@
 import { expect, it } from 'vitest';
 import { calendarPlatformOption } from '@/components/ui/PlatformIcon';
-import { discoveryGroups, discoveryLink, EXPLORE_PLATFORMS, parseExploreFilters } from './explore-filters';
+import { discoveryGroups, discoveryLink, exploreFilterKey, EXPLORE_PLATFORMS, parseExploreFilters } from './explore-filters';
 import { calendarDestination } from './calendar-filters';
 import { discoveryScopeError, parseSearchPageState } from '@/lib/search';
 
-it('rolls annual links forward and keeps supported platform and order without leaking paging', () => {
+it('keeps discovery links scoped without duplicating the annual selector or credits', () => {
   for (const platform of EXPLORE_PLATFORMS) {
-    for (const sort of ['default', 'rating', 'popular']) {
-      const query = new URLSearchParams({type:'popular-in-year',platform,pageSize:'40',year:'2026',sort,page:'3'});
-      const filters = parseExploreFilters(key => query.get(key), 2027);
-      const groups = discoveryGroups(filters, 2027, true);
-      expect(groups[0].links.map(link => [link.label, link.active])).toEqual([['Best of 2027 so far',false],['Best of 2026',true]]);
-      for (const [index, link] of groups[0].links.entries()) {
-        const params = new URL(link.href, 'https://example.test').searchParams;
-        expect(parseExploreFilters(key => params.get(key), 2027)).toMatchObject({
-          type:'popular-in-year', platform, sort, pageSize:40, year:2027-index, page:1,
-        });
-      }
-      for (const {href} of groups.flatMap(group => group.links).filter(link => link.href.startsWith('/search?'))) {
-        const parsed = new URL(href, 'https://example.test');
-        const state = parseSearchPageState(parsed.searchParams);
-        expect(discoveryScopeError(state.games)).toBeUndefined();
-      }
+    const filters = parseExploreFilters(key => key === 'platform' ? platform : null);
+    const links = discoveryGroups(filters, true).flatMap(group => group.links);
+    expect(links.some(link => /popular-in-year|#studios/.test(link.href))).toBe(false);
+    for (const {href} of links.filter(link => link.href.startsWith('/search?'))) {
+      const state = parseSearchPageState(new URL(href, 'https://example.test').searchParams);
+      expect(discoveryScopeError(state.games)).toBeUndefined();
+      expect(state.games.platform).toBe(platform);
     }
+    expect(links.find(link => link.label === 'Most Played')?.href).toContain('activity=popular');
+    expect(discoveryGroups(filters, false).flatMap(group => group.links)
+      .some(link => /highest-rated|hidden-gems|developers/.test(link.href))).toBe(false);
   }
 });
 
-it('never transfers RAWG All-Time order onto annual review rankings or exposes disabled charts', () => {
-  const filters = parseExploreFilters(key => key === 'type' ? 'all-time' : null, 2026);
-  const groups = discoveryGroups(filters, 2026, false);
-  const params = new URL(groups[0].links[1].href, 'https://example.test').searchParams;
-  expect(parseExploreFilters(key => params.get(key), 2026)).toMatchObject({type:'popular-in-year',sort:'popular',year:2025});
-  expect(groups.flatMap(group => group.links).some(link => /highest-rated|hidden-gems|developers|#studios/.test(link.href))).toBe(false);
+it('keeps distinct metric, platform and page keys and annual defaults', () => {
+  const params = new URLSearchParams('type=best-of-year&platform=PC&page=2&sort=want-to-play');
+  const current = parseExploreFilters(key => params.get(key));
+  expect(current.sort).toBe('want-to-play');
+  const keys = [current, {...current, sort:'default' as const}, {...current, page:1}, {...current, platform:''}].map(exploreFilterKey);
+  expect(new Set(keys).size).toBe(4);
+  expect(parseExploreFilters(key => key === 'type' ? 'popular-in-year' : null, 2027))
+    .toMatchObject({year:2026,sort:'popular'});
 });
 
 it('keeps Switch 2 exact and uses families only for generations with no dedicated Calendar option', () => {

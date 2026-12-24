@@ -115,6 +115,48 @@ test('an independent IGDB and Steam identity requires the same edition, companie
   } };
   assert.equal(await pickIgdbStorefrontCandidate(known, [{ ...igdb, id: 1, screenshots: [] }, alternate, igdb], 3, created), igdb);
   assert.equal(await pickIgdbStorefrontCandidate(known, [alternate, igdb, { ...igdb, id: 125 }], 3, created), null);
+  const retry = {igdb:'123',steam:'2',slug:candidate.slug};
+  const after = new Date('2026-12-05T00:00:00Z');
+  const reconsider = (games,hint=retry,at=after) => pickIgdbStorefrontCandidate(known,games,7,at,null,hint);
+  assert.equal(await reconsider([igdb]),igdb);
+  assert.equal(await reconsider([igdb],retry,created),null);
+  assert.equal(await reconsider([igdb,igdb]),null);
+  assert.equal(await reconsider([alternate],{igdb:'124',steam:'6',slug:alternate.slug}),null);
+  for(const patch of [{igdb:'321'},{steam:'22'},{slug:'other-edition'}])
+    assert.equal(await reconsider([igdb],{...retry,...patch}),null);
+});
+
+test('missed releases only supply lookup IDs on future-only sweeps without a second request',async()=>{
+  const {readIgdbStorefrontCohort,missedStorefrontRelease}=await import('./igdb-fallback.mjs');
+  const hint={igdb:'123',steam:'2',slug:candidate.slug};
+  const database=rows=>({begin:async(mode,fn)=>{
+    assert.equal(mode,'read only');
+    return fn(async ([query])=>{
+      if(query.startsWith('SET LOCAL'))return [];
+      assert.match(query,/NOT .*storefront_reservation/);
+      assert.match(query,/slug_owner/);
+      assert.match(query,/public.game_sources/);
+      return rows;
+    });
+  }});
+  for(const turn of [0,1,2,3,4,5,6,11,19,27]) assert.equal(await missedStorefrontRelease(null,turn),null);
+  assert.equal(await missedStorefrontRelease(database([hint]),7),hint);
+  const backlog=Array.from({length:7},(_,i)=>({igdb:String(i+1),steam:String(100+i),slug:'fixture-'+i}));
+  const visited=[];
+  for(const turn of [7,15,23,35,43,51,63])visited.push(await missedStorefrontRelease(database(backlog),turn));
+  assert.deepEqual(visited,backlog);
+  for(const key of Object.keys(hint))assert.equal(await missedStorefrontRelease(database([hint,{...hint,[key]:'9'}]),7),null);
+  const now=Date.parse('2026-12-25T20:53:00Z');
+  let calls=0;
+  await readIgdbStorefrontCohort(async(endpoint,query)=>{
+    calls++;
+    assert.equal(endpoint,'games');
+    assert.match(query,/\| id = 123\) & websites != null/);
+    assert.match(query,/sort first_release_date asc; limit 40;/);
+    return [];
+  },now,7,null,hint);
+  assert.equal(calls,1);
+  await assert.rejects(readIgdbStorefrontCohort(assert.fail,now,7,null,{igdb:'123 | id = 4'}),/Invalid storefront retry/);
 });
 
 test("qualification reads current canonical, alias and provider ownership before producing a private proof", async () => {

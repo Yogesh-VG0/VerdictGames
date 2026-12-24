@@ -63,8 +63,11 @@ export default function Pagination({
           <ChevronLeft className="w-4 h-4" />
         </button>
 
+        <button aria-current="page" aria-expanded={showGoTo} className="min-[420px]:hidden px-2 py-2 text-sm tabular-nums" onClick={()=>setShowGoTo(value=>!value)}>
+          Page {currentPage} of {totalPages}
+        </button>
         {/* Page numbers */}
-        <div className="flex items-center gap-1">
+        <div className="hidden min-[420px]:flex items-center gap-1">
           {pages.map((p, i) =>
             p === "..." ? (
               <button

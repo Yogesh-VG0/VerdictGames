@@ -1,8 +1,9 @@
 import type { Metadata } from "next";
+import Link from "next/link";
 import { connection } from "next/server";
 import { withCachedHomeRender } from "@/lib/services/homepage-budget";
 import { requireCompleteHome, verifiedVercelHome } from "@/lib/services/homepage-isr";
-import { CalendarDays, Flame, Scale, Trophy } from "lucide-react";
+import { CalendarDays, ChevronRight, Flame, Scale, Trophy } from "lucide-react";
 import HeroCarousel from "@/components/HeroCarousel";
 import FadeInSection from "@/components/FadeInSection";
 import GameCard from "@/components/GameCard";
@@ -47,16 +48,35 @@ const websiteJsonLd = serializeJsonLd({
   description: HOME_DESCRIPTION,
 });
 
+function RailHeading({ title, subtitle, gradient, icon, links }: {
+  title: string;
+  subtitle: string;
+  gradient: string;
+  icon: React.ReactNode;
+  links: [string, string][];
+}) {
+  return (
+    <div className="mb-4 flex flex-wrap items-center justify-between gap-x-5 gap-y-1 sm:mb-8">
+      <SectionHeader {...{ title, subtitle, gradient, icon }} className="mb-0 sm:mb-0" />
+      <nav aria-label={title} className="flex flex-wrap items-center gap-x-4">
+        {links.map(([label, href]) => (
+          <Link key={href} href={href} prefetch={false}
+            className="inline-flex min-h-11 items-center gap-1 text-xs font-semibold text-accent hover:text-accent-hover focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent">
+            {label}<ChevronRight size={14} aria-hidden="true" />
+          </Link>
+        ))}
+      </nav>
+    </div>
+  );
+}
+
 export default async function HomePage() {
   // Proxy admission runs before every Vercel cache hit, including stale HTML.
   const regenerate = verifiedVercelHome();
   if (!regenerate) await connection();
-  const [homepageResult, anticipatedResult, chart] = await withCachedHomeRender(() => Promise.all([
+  const [homepageResult, anticipatedResult] = await withCachedHomeRender(() => Promise.all([
     loadHomepageDataWithStatus(),
     loadHomepageMostAnticipatedWithStatus(),
-    process.env.NEXT_PUBLIC_VERDICT_CHARTS === '1'
-      ? import('@/lib/services/search').then(({readHomepageScoreChart}) => readHomepageScoreChart())
-      : null,
   ]));
   const { data: homepage } = homepageResult;
   if (regenerate) requireCompleteHome(homepageResult, anticipatedResult);
@@ -66,10 +86,9 @@ export default async function HomePage() {
   const { items: trendingGames } = getHomepagePopularityForDisplay(homepage.trending);
   const hasTrendingGames = trendingGames.length > 0;
   const hasMostAnticipatedGames = mostAnticipatedGames.length > 0;
-  const ranked = Boolean(chart?.items.length);
-  const selection = chart?.items.length ? chart.items : [...homepage.topRated]
-    .sort((a,b) => b.score - a.score || b.reviewCount - a.reviewCount || a.id.localeCompare(b.id));
-  const topRatedGames = selection.filter(game => game.coverImage).slice(0, 20);
+  // Keep the evidence-weighted rail order. The numerical chart is a separate collection.
+  const topRatedGames = homepage.topRated.filter(game => game.coverImage).slice(0, 20);
+  const anticipatedSlugs = new Set(mostAnticipatedGames.map(game => game.slug));
   const hasTopRatedGames = topRatedGames.length > 0;
 
   return (
@@ -100,13 +119,15 @@ export default async function HomePage() {
             <div className="absolute inset-0 mesh-gradient opacity-50 pointer-events-none" />
             <div className="max-w-[1400px] mx-auto px-4 relative">
               <FadeInSection>
-                <SectionHeader
+                <RailHeading
                   title="Popular & Trending"
-                  href="/search?sort=trending&activity=popular"
-                  linkLabel="Most played"
+                  links={[
+                    ["Most played", "/search?sort=trending&activity=popular"],
+                    ["Trending up", "/search?sort=trending"],
+                  ]}
                   icon={<Flame className="w-5 h-5" />}
                   subtitle={hasTrendingGames
-                    ? `${trendingGames.length} games across player activity, growth and editorial picks`
+                    ? "Steam activity, daily growth and established favorites."
                     : "No games currently have enough activity or popularity evidence for this collection."}
                   gradient="linear-gradient(90deg, #f97316 0%, #ef4444 25%, #f97316 50%, #eab308 75%, #f97316 100%)"
                 />
@@ -144,11 +165,13 @@ export default async function HomePage() {
             <div className="absolute inset-0 mesh-gradient opacity-30 pointer-events-none" />
             <div className="max-w-[1400px] mx-auto px-4 relative">
               <FadeInSection>
-                <SectionHeader
-                  title={ranked ? "Highest Verdict score" : "Verdict Picks"}
-                  subtitle={ranked ? "Released games with at least 100 reviews. Higher review counts break score ties." : "Standout games selected for quality, activity and release recency."}
-                  href={ranked ? "/search?sort=highest-rated" : "/search?sort=top-rated"}
-                  linkLabel="View all"
+                <RailHeading
+                  title="Verdict Picks"
+                  subtitle="Highly rated games across genres, balancing review evidence, recency and activity."
+                  links={[
+                    ["More picks", "/search?sort=top-rated"],
+                    ["Highest score", "/search?sort=highest-rated"],
+                  ]}
                   icon={<Trophy className="w-5 h-5" />}
                   gradient="linear-gradient(90deg, #facc15 0%, #f97316 25%, #eab308 50%, #22c55e 75%, #facc15 100%)"
                 />
@@ -174,7 +197,7 @@ export default async function HomePage() {
           ...[...featured, ...trendingGames, ...topRatedGames, ...homepage.newReleases].map(game => game.slug),
           ...mostAnticipatedGames.map(game => game.slug),
         ])].join(",")}
-        initialRecommendations={homepage.recommendations.map(game => toHomepageCard(game))}
+        initialRecommendations={homepage.recommendations.filter(game => !anticipatedSlugs.has(game.slug)).map(game => toHomepageCard(game))}
         initialNewReleases={homepage.newReleases.map(game => toHomepageCard(game))}
       />
 

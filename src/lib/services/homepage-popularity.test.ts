@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { GameRow } from "@/lib/supabase/types";
-import { selectPublicPopularity } from "./homepage-popularity";
+import { homeActivityPreview, selectPublicPopularity } from "./homepage-popularity";
 
 const now = Date.parse("2026-11-26T12:00:00Z");
 const observed = (hoursAgo: number) => new Date(now - hoursAgo * 3_600_000).toISOString();
@@ -16,6 +16,19 @@ function row(id: number, values: Partial<GameRow> = {}): GameRow {
 }
 
 describe("homepage popularity evidence", () => {
+  it("preserves both chart leaders without double-counting games or treating old observations as live", () => {
+    const candidates = [
+      row(1, { current_players: 5000, players_updated_at: observed(3), momentum: Math.log(1.2) }),
+      row(2, { current_players: 1000, players_updated_at: observed(3), momentum: Math.log(1.6) }),
+      row(3, { current_players: 8000, players_updated_at: observed(169), momentum: Math.log(1.8) }),
+      row(4, { current_players: 2000, players_updated_at: observed(3) }),
+    ];
+    expect(homeActivityPreview(candidates, 5, now).map(item => [item.row.id, item.reason])).toEqual([
+      ["1", "Popular Now"], ["2", "Trending Up"], ["4", "Popular Now"],
+    ]);
+    expect(homeActivityPreview(candidates, 1, now)).toHaveLength(1);
+  });
+
   it("distinguishes growth, activity, dated momentum, long-term evidence and editorial picks", () => {
     const rows = [
       row(4, { steam_total_count: 100_000, players_updated_at: observed(169), current_players: 5000, momentum: 0.2 }),

@@ -706,6 +706,18 @@ export async function loadSearchResults(state: SearchGamesState): Promise<Pagina
     if (!results) throw new Error('Indexed Browse filters are temporarily unavailable.');
     return results;
   }
+  if (state.sort==='relevance' && !state.query && !['Android','iOS'].includes(state.platform) &&
+      process.env.VERDICT_SUPABASE_DISCOVERY==='1' && (await import('./homepage-isr')).verifiedVercelHome()) {
+    try {
+      const ids = await (await import('./public-discovery')).catalogueBrowseIds(state);
+      return await readRankedBrowsePage(state,{ids,totalIsExact:true});
+    } catch (error) {
+      unstable_rethrow(error);
+      if (state.page > 1) throw error;
+      const fallback = await fetchSearchResults(state);
+      return {...fallback,totalIsExact:false,notice:'Showing a limited selection while the catalogue reloads.'};
+    }
+  }
   const expandedQuery = expandGameSearchAlias(state.query);
   if (expandedQuery !== state.query) state = { ...state, query: expandedQuery };
   if (state.sort === 'trending') return measureBrowsePhase('browse_activity', () => readPublicActivitySelection(state));

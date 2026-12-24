@@ -58,8 +58,7 @@ async function sweep(engine) {
         await at('platform', platform);
         await p.waitForFunction(
           (s) =>
-            document.querySelector('#explore-platform')?.value === s &&
-            document.querySelector('#explore-sort')?.value === 'default',
+            document.querySelector('#explore-platform')?.value === s,
           platform,
         );
         const order = p.getByRole('group', { name: 'Discovery order' });
@@ -73,14 +72,16 @@ async function sweep(engine) {
       });
     }
     await check('/explore', 'year and history', async () => {
-      await p.getByRole('button', { name: /^Best of \d{4}$/ }).click();
+      await p.getByRole('button', { name: 'Best by Year' }).click();
       await at('type', 'popular-in-year');
       const year = p.locator('#explore-year');
       const now = new Date().getUTCFullYear();
       assert.equal(await year.inputValue(), String(now - 1));
       assert.equal(await p.inputValue('#explore-sort'), 'popular');
-      const years = p.getByRole('navigation', { name: 'More discovery' });
-      await years.getByRole('link', { name: `Best of ${now} so far` }).click();
+      const available = await year.locator('option:enabled').evaluateAll(nodes => nodes.map(node => Number(node.value)));
+      assert.ok(available.every(value => value <= now));
+      assert.ok(available.includes(now));
+      await year.selectOption(String(now));
       await at('year', String(now));
       await at('platform', 'Xbox Series X|S');
       assert.equal(await year.inputValue(), String(now));
@@ -109,7 +110,7 @@ async function sweep(engine) {
     await check('/search', 'genre and pagination persist', async () => {
       await p.selectOption('#search-genre-filter', 'Action');
       await at('genre', 'Action');
-      await button('Next').click();
+      await p.getByRole('navigation', { name: 'Pagination' }).getByRole('button', { name: 'Next page' }).click();
       await at('page', '2');
       await p.reload();
       assert.equal(await p.inputValue('#search-genre-filter'), 'Action');

@@ -4,7 +4,7 @@ import { connectDb, closeDb } from './lib/db-connect.mjs';
 import { acquireLock, releaseLock, startRun, finishRun, isInfrastructureDbError } from './lib/scheduler-logger.mjs';
 import { refreshCommunitySnapshots, refreshDiscoverySnapshot, prepareCatalogueDiscovery } from './lib/discovery-snapshot.mjs';
 import { discoverIgdbDirect, ingestGameDirect, queryIgdbDirect } from './lib/ingest-pipeline.mjs';
-import { readIgdbStorefrontCohort, readNintendoDiscoveryCohort } from './lib/igdb-fallback.mjs';
+import { missedStorefrontRelease, readIgdbStorefrontCohort, readNintendoDiscoveryCohort } from './lib/igdb-fallback.mjs';
 import { rawgFetchJson } from './lib/rawg-client.mjs';
 import { selectEssentialDiscoveryGames } from './lib/essential-discovery.mjs';
 import { isPublicRawgContentAllowed } from '../src/lib/utils/public-safety.mjs';
@@ -190,8 +190,10 @@ try {
             const now = Date.now();
             const review = calendarReviewSlot(scheduledAt, now);
             if (review) attempt.calendarReviewDay = review.day;
-            const cohort = await readIgdbStorefrontCohort(queryIgdbDirect, now, turn, review?.ids);
-            const candidate = await pickIgdbStorefrontCandidate(sql, cohort, turn, new Date(now), review);
+            const retry = process.env.VERDICT_STOREFRONT_ADMISSION && Number.isFinite(scheduledAt) && !review
+              ? await missedStorefrontRelease(sql, turn) : null;
+            const cohort = await readIgdbStorefrontCohort(queryIgdbDirect, now, turn, review?.ids, retry);
+            const candidate = await pickIgdbStorefrontCandidate(sql, cohort, turn, new Date(now), review, retry);
             if (candidate) {
               attempt.providerId = candidate.id;
               attempt.slug = slugify(candidate.name);

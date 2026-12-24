@@ -1,7 +1,7 @@
 /**
  * GET /api/recommendations — Personalized game recommendations
  *
- * For authenticated users: based on library genres/statuses
+ * For authenticated users: based on library genres
  * For anonymous: content-based diverse picks
  */
 
@@ -12,6 +12,7 @@ import { NextRequest } from "next/server";
 import { boundedHomepageRead } from "@/lib/services/homepage-budget";
 import { jsonError, jsonPrivateOk as jsonOk, jsonUnavailable } from "@/lib/api/response";
 import { getHomepageRecommendationScore, isHomepageRecommendationEligible } from "@/lib/services/homepage";
+import { matchReviewedPendingCatalogueRelease } from "@/lib/services/reviewed-catalogue-releases";
 import { mapGameRow } from "@/lib/db/mappers";
 import { GAME_CARD_COLUMNS_WITH_DESC } from "@/lib/db/columns";
 import { isQualityGame } from "@/lib/utils/quality";
@@ -119,13 +120,14 @@ async function loadRecommendations(request: NextRequest) {
       .select(GAME_CARD_COLUMNS_WITH_DESC + ",franchise")
       .not("release_date", "is", null)
       .lte("release_date", today)           // exclude unreleased/future games
-      .gte("score", 70)
-      .gte("review_count", 50)              // minimum review threshold — no tiny-sample games
-      .gte("confidence", 0.25)
+      .gte("score", 75)
+      .gte("review_count", 75)              // minimum review threshold — no tiny-sample games
+      .gte("confidence", 0.4)
       .not("cover_image", "is", null)       // must have a cover image
       .neq("cover_image", "")
       .order("verdict_score", { ascending: false, nullsFirst: false })
       .order("score", { ascending: false })
+      .order("id")
       .limit(fetchLimit);
 
     // If user has preferred genres, filter by them
@@ -144,7 +146,7 @@ async function loadRecommendations(request: NextRequest) {
       // Exclude provisional / coming soon
       if ((r as GameRow & { is_provisional?: boolean }).is_provisional) return false;
       if (r.verdict_label === "COMING SOON") return false;
-      if (hasUnreleasedStatus(r)) return false;
+      if (hasUnreleasedStatus(r) || matchReviewedPendingCatalogueRelease(r)) return false;
       return isQualityGame(r, "recommendations");
     });
 
@@ -187,7 +189,8 @@ async function loadRecommendations(request: NextRequest) {
     const select = (candidates: GameRow[], count: number) =>
       diversifyRecommendations(candidates, count, row => scores.get(row.id)!, row => Number(row.release_date?.slice(0, 4)));
     const picks = select(rows.filter(row => !shown.has(row.slug)), limit);
-    if (picks.length < limit) picks.push(...select(rows.filter(row => shown.has(row.slug)), limit - picks.length));
+    // A narrow genre match can justify a single reprise, never a whole repeated rail.
+    if (picks.length && picks.length < limit) picks.push(...select(rows.filter(row => shown.has(row.slug)), 1));
 
     const relevant = picks.filter(matchesLibrary).length;
     return respond(picks.map(mapGameRow), relevant > 0 && relevant >= Math.ceil(picks.length / 3));
