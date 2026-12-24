@@ -1,4 +1,4 @@
-import {inspectEnrichmentWindow,inspectSteamCollection,inspectStorefrontReceipts} from './lib/catalogue-receipts.mjs';
+import {enrichmentAlerts,inspectEnrichmentWindow,inspectSteamCollection,inspectStorefrontReceipts} from './lib/catalogue-receipts.mjs';
 import {vercelRotation} from '../ops/maintenance-cron/vercel-rotation.mjs';
 import { inspectReviewSnapshot } from './lib/review-rotation.mjs';
 import { inspectCoverageSnapshot } from './lib/enrichment-capacity.mjs';
@@ -69,10 +69,7 @@ try {
   if (process.env.CATALOGUE_VERCEL_ROTATION && !activeRotation)
     stale.push('Vercel enrichment pin or admission conditions changed');
   if (activeRotation) {
-    if (fullSlots.invalid || fullSlots.slots === 0) stale.push('missing or invalid full enrichment receipts');
-    const rotation=rows.find(row=>row.job_name==='re-enrich');
-    if (!rotation?.last_change || Date.now()-new Date(rotation.last_change).getTime()>86_400_000)
-      stale.push('no scheduled enrichment changes in 24 hours');
+    stale.push(...enrichmentAlerts(fullSlots));
     try {
       const intake = await sql.begin('read only', async tx => {
         await tx`SET LOCAL statement_timeout='1200ms'`;
