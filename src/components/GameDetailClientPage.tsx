@@ -1,6 +1,7 @@
 "use client";
 
 import { rawgRatingEvidence } from "@/lib/utils/preview-evidence";
+import { reconcileDetailObservations } from "@/lib/services/game-detail-observations";
 
 import { useState, useCallback, useRef, useEffect, useLayoutEffect, useSyncExternalStore } from "react";
 import Link from "next/link";
@@ -213,7 +214,11 @@ export default function GameDetailClientPage({
 
   const { data: game, isLoading, isRefetchError, refetch: refetchGame } = useQuery({
     queryKey: ["game", slug, rawgId ?? null],
-    queryFn: ({ signal }) => refreshGameDetail(initialGame, undefined, signal),
+    queryFn: async ({ signal, client, queryKey }) => {
+      const incoming = await refreshGameDetail(initialGame, undefined, signal);
+      return reconcileDetailObservations(client.getQueryData<Game | null>(queryKey), incoming);
+    },
+    select: snapshot => reconcileDetailObservations(initialGame, snapshot),
     initialData: initialGame,
     initialDataUpdatedAt: refreshInitialGame ? 0 : undefined,
     refetchOnMount: query => {

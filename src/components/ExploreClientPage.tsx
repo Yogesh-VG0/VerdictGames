@@ -18,7 +18,7 @@ import RawgInterest from "@/components/RawgInterest";
 import CatalogueCardArtwork, { CatalogueCardSkeleton } from "@/components/CatalogueCardArtwork";
 import { catalogueGameHref, upcomingGameHref } from "@/lib/utils/artwork";
 import CatalogueCardDestination from "@/components/CatalogueCardDestination";
-import { EXPLORE_GENRES, EXPLORE_MAX_PAGE, EXPLORE_PAGE_SIZE, EXPLORE_PAGE_SIZES, EXPLORE_PLATFORMS, discoveryLink, exploreFilterKey, exploreSortOptions, parseExploreFilters } from "@/lib/utils/explore-filters";
+import { EXPLORE_GENRES, EXPLORE_MAX_PAGE, EXPLORE_PAGE_SIZE, EXPLORE_PAGE_SIZES, EXPLORE_PLATFORMS, discoveryGroups, exploreFilterKey, exploreSortOptions, parseExploreFilters } from "@/lib/utils/explore-filters";
 import { Flame, Trophy, Clock, Star, Gamepad2, TrendingUp, LayoutGrid, List } from "lucide-react";
 import Pagination from "@/components/ui/Pagination";
 import { cn } from "@/lib/utils";
@@ -251,20 +251,19 @@ export default function ExplorePage({ initialData, initialKey = '' }: { initialD
         </div>
         {params.size > 0 && <button className="h-11 px-3 text-sm text-accent underline" onClick={resetFilters}>Reset filters</button>}
       </div>
-      <nav aria-label="More discovery" className="grid grid-cols-2 gap-1 text-sm lg:grid-cols-1">
-        {[
-          [`Best of ${currentYear} so far`, `/explore?type=popular-in-year&year=${currentYear}`],
-          [`Best of ${currentYear - 1}`, `/explore?type=popular-in-year&year=${currentYear - 1}`],
-          ['Upcoming by date', '/search?sort=upcoming'],
-          ['Steam player growth', '/search?sort=trending'],
-          ['Recent Steam players', '/search?sort=trending&activity=popular'],
-          ...(process.env.NEXT_PUBLIC_VERDICT_CHARTS === '1'
-            ? [['Game developers', '/developers'], ['Chart credits', '/search?sort=most-reviewed#studios']] : []),
-        ].map(([label, href]) => (
-          <Link key={href} href={discoveryLink(href,platform)} prefetch={false}
-            className="inline-flex min-h-11 items-center rounded-lg px-2 text-secondary hover:bg-surface-2 hover:text-accent motion-safe:transition-colors">
-            {label}
-          </Link>
+      <nav aria-label="More discovery" className="grid gap-3 text-sm sm:grid-cols-2 lg:grid-cols-1">
+        {discoveryGroups(filters, currentYear, process.env.NEXT_PUBLIC_VERDICT_CHARTS === '1').map(group => (
+          <div key={group.title} className="border-t border-border pt-3">
+            <h2 className="mb-1 px-2 text-xs font-semibold uppercase tracking-wide text-secondary">{group.title}</h2>
+            <div className="grid grid-cols-2 gap-1 sm:grid-cols-1">
+              {group.links.map(({ label, href, active }) => (
+                <Link key={href} href={href} prefetch={false} aria-current={active ? 'page' : undefined}
+                  className="inline-flex min-h-11 items-center rounded-lg px-2 text-secondary hover:bg-surface-2 hover:text-accent aria-[current=page]:bg-accent/10 aria-[current=page]:font-semibold aria-[current=page]:text-accent focus-visible:outline-2 focus-visible:outline-accent motion-safe:transition-colors">
+                  {label}
+                </Link>
+              ))}
+            </div>
+          </div>
         ))}
       </nav>
       </DiscoverySidebar>
@@ -293,14 +292,14 @@ export default function ExplorePage({ initialData, initialKey = '' }: { initialD
           </div></div>
         )}
       </div>
-      {(activeTab === 'recent' || activeTab === 'best-of-year') && (
+      {(activeTab === 'recent' || activeTab === 'best-of-year' || activeTab === 'all-time') && (
         <div role="group" aria-label="Discovery order" className="flex flex-wrap gap-2">
-          {exploreSortOptions(activeTab).filter(option => option.value === 'default' ||
+          {exploreSortOptions(activeTab).filter(option => activeTab === 'all-time' || option.value === 'default' ||
             option.value === (activeTab === 'recent' ? 'popular' : 'want-to-play')).map(option => (
             <button key={option.value} type="button" aria-pressed={sort === option.value}
               onClick={() => { if (sort !== option.value) updateFilters({ sort: option.value }); }}
               className="min-h-11 rounded-xl border border-border px-3 text-sm font-medium text-secondary hover:text-foreground aria-pressed:border-accent/50 aria-pressed:bg-accent/10 aria-pressed:text-accent motion-safe:transition-colors">
-              {option.value === 'popular' ? 'Most reviewed' : option.value === 'want-to-play' ? 'RAWG want to play'
+              {activeTab === 'all-time' ? option.label : option.value === 'popular' ? 'Most reviewed' : option.value === 'want-to-play' ? 'RAWG want to play'
                 : activeTab === 'recent' ? 'Newest first' : 'RAWG library additions'}
             </button>
           ))}

@@ -17,7 +17,7 @@ import PlatformIcon, {
 } from "@/components/ui/PlatformIcon";
 import { getCalendarGames } from "@/lib/api";
 import { buildCalendarMonthOptions, getCalendarDay } from "@/lib/utils/gx-calendar";
-import { calendarDestination, calendarFilters, getCalendarStatus, matchesCalendarEntry } from "@/lib/utils/calendar-filters";
+import { type CalendarView, calendarView, calendarDestination, calendarFilters, getCalendarStatus, matchesCalendarEntry } from "@/lib/utils/calendar-filters";
 import type { CalendarGame, CalendarMonthResponse, Platform } from "@/lib/types";
 import { ChevronLeft, ChevronRight, ArrowUpRight, CalendarDays, Gamepad2, CalendarX } from "lucide-react";
 
@@ -53,6 +53,7 @@ interface CalendarClientPageProps {
   initialMonth: string;
   initialPlatform?: Platform | "All";
   initialFuture?: boolean;
+  initialView?: CalendarView;
   initialMonthData: CalendarMonthResponse;
   today: string;
   currentMonth: string;
@@ -191,13 +192,14 @@ function getCalendarExternalLabel(game: CalendarGame): string {
 }
 
 export default function CalendarClientPage({ initialMonth, initialMonthData, today: initialToday, currentMonth,
-  range, initialPlatform = 'All', initialFuture = false }: CalendarClientPageProps) {
+  range, initialView = 'All', initialPlatform = 'All', initialFuture = false }: CalendarClientPageProps) {
   const span = range && releaseWindow(range, new Date(initialToday));
   const [today, setToday] = useState(initialToday);
   const [selectedMonth, setSelectedMonth] = useState(initialMonth);
   const [monthData, setMonthData] = useState(initialMonthData);
   const [isMonthLoading, setIsMonthLoading] = useState(false);
   const [selectedPlatform, setSelectedPlatform] = useState<Platform | "All">(initialPlatform);
+  const [view, setView] = useState<CalendarView>(initialView);
   const [future, setFuture] = useState(initialFuture);
   const [collapsedDays, setCollapsedDays] = useState<Set<string>>(new Set());
   const monthNavRef = useRef<HTMLDivElement>(null);
@@ -213,6 +215,7 @@ export default function CalendarClientPage({ initialMonth, initialMonthData, tod
     setServerSnapshot(initialMonthData);
     setSelectedPlatform(initialPlatform);
     setFuture(initialFuture);
+    setView(initialView);
     setSelectedMonth(initialMonth);
     setMonthData(initialMonthData);
     setIsMonthLoading(false);
@@ -287,7 +290,6 @@ export default function CalendarClientPage({ initialMonth, initialMonthData, tod
     }
   }, [selectedMonth]);
 
-  const [view,setView] = useState<'All'|'Confirmed'|'Unconfirmed'|'Scheduled'>('All');
   const byPlatform = useMemo(() => {
     const familyPlatforms = getFilterPlatforms(selectedPlatform);
     return monthData.items.filter(game => matchesCalendarEntry(game, familyPlatforms, future ? today : undefined));
@@ -354,22 +356,25 @@ export default function CalendarClientPage({ initialMonth, initialMonthData, tod
     setSelectedMonth(month);
     setCollapsedDays(new Set());
     setIsMonthLoading(true);
-    window.history.pushState(null, "", calendarDestination(month, selectedPlatform, future));
+    window.history.pushState(null, "", calendarDestination(month, selectedPlatform, future, undefined, view));
     void loadMonth(month);
-  }, [loadMonth, selectedMonth, selectedPlatform, future]);
+  }, [loadMonth, selectedMonth, selectedPlatform, future, view]);
 
-  function changeFilters(platform: Platform | 'All', upcoming: boolean) {
-    if (selectedPlatform === platform && future === upcoming) return;
+  function changeFilters(platform: Platform | 'All', upcoming: boolean, nextView = view) {
+    if (selectedPlatform === platform && future === upcoming && view === nextView) return;
+    setView(nextView);
     setSelectedPlatform(platform);
     setFuture(upcoming);
     setCollapsedDays(new Set());
-    window.history.pushState(null, '', calendarDestination(selectedMonth, platform, upcoming, range));
+    window.history.pushState(null, '', calendarDestination(selectedMonth, platform, upcoming, range, nextView));
   }
 
   useEffect(() => {
     const restore = () => {
       if (window.location.pathname !== '/calendar') return;
-      const state = calendarFilters(new URLSearchParams(window.location.search));
+      const params = new URLSearchParams(window.location.search);
+      const state = calendarFilters(params);
+      setView(calendarView(params.get("status")));
       setSelectedPlatform(state.platform);
       setFuture(state.future);
       setCollapsedDays(new Set());
@@ -399,7 +404,7 @@ export default function CalendarClientPage({ initialMonth, initialMonthData, tod
         <nav aria-label="Calendar period" className="flex flex-wrap items-center gap-1 text-sm">
           {([undefined, 'week', 'last30'] as const).map((period,i)=>(
             <Link prefetch={false} key={i} aria-current={range===period?'page':undefined}
-              href={calendarDestination(currentMonth,selectedPlatform,period==='last30'?false:future,period)}
+              href={calendarDestination(currentMonth,selectedPlatform,period==='last30'?false:future,period,view)}
               className={`inline-flex min-h-10 items-center rounded-xl px-2 sm:px-3 font-medium ${range===period?'bg-accent/10 text-accent':'text-secondary hover:bg-surface hover:text-foreground'}`}>
               {['Monthly','This week','Last 30 days'][i]}
             </Link>
@@ -491,13 +496,13 @@ export default function CalendarClientPage({ initialMonth, initialMonthData, tod
           <label className="inline-flex gap-2 items-center">
             <span className="sr-only">Filter by release evidence</span>
             <select className="min-h-10 rounded-lg border border-border bg-surface px-2 text-foreground"
-              value={view} onChange={e=>{setView(e.target.value as typeof view);setCollapsedDays(new Set());}}>
+              value={view} onChange={e=>changeFilters(selectedPlatform, future, calendarView(e.target.value.toLowerCase()))}>
               <option value="All">All events ({byPlatform.length})</option>
               {(['Confirmed','Scheduled','Unconfirmed'] as const).map(key =>
                 <option key={key} value={key}>{key} ({groups[key].length})</option>)}
             </select>
           </label>
-          {(view!=='All' || future || selectedPlatform !== 'All') && <button type="button" onClick={() => {setView('All');changeFilters('All', false)}}
+          {(view!=='All' || future || selectedPlatform !== 'All') && <button type="button" onClick={() => changeFilters('All', false, 'All')}
             className="min-h-10 text-accent underline underline-offset-4">Clear filters</button>}
           <span role="status" className="ml-auto tabular-nums">
             {isMonthLoading ? "Loading…" : `${games.length} release${games.length !== 1 ? "s" : ""}`}
@@ -677,7 +682,7 @@ export default function CalendarClientPage({ initialMonth, initialMonthData, tod
             className={`text-center py-16 space-y-4 transition-opacity ${isMonthLoading ? "opacity-60" : ""}`}
           >
             <CalendarX className="w-10 h-10 text-accent mx-auto" />
-            <p className="text-foreground font-semibold text-lg">{monthData.unavailable ? "Release calendar is temporarily unavailable" : future || selectedPlatform !== 'All' ? 'No releases match these filters' : "No releases found for this period"}</p>
+            <p className="text-foreground font-semibold text-lg">{monthData.unavailable ? "Release calendar is temporarily unavailable" : view !== 'All' || future || selectedPlatform !== 'All' ? 'No releases match these filters' : "No releases found for this period"}</p>
             <p className="text-secondary text-sm max-w-md mx-auto">
               Try selecting a different month, or browse games that are already available.
             </p>

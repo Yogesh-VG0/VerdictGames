@@ -17,7 +17,7 @@ import { recordMaintenanceAttempt } from './maintenance-due.mjs';
 import { observedSteamPlayers } from './steam-player-batch.mjs';
 import { withVerifiedEditorialModes } from '../../src/lib/utils/editorial-eligibility.mjs';
 import { admittedRotation } from './maintenance-provider-budget.mjs';
-import { selectRotationWindow, rotationGallery, completeRefreshEvidence, collectRotationEvidence, rotationRejectionCounts, finishRefresh, preserveCompactFields, supplementalCohort, supplementalEvidence } from './rotation-budget.mjs';
+import { selectRotationWindow, rotationGallery, fullRotationGallery, completeRefreshEvidence, collectRotationEvidence, rotationRejectionCounts, finishRefresh, preserveCompactFields, supplementalCohort, supplementalEvidence } from './rotation-budget.mjs';
 import { refreshAdmission, interleaveRefresh, deepRotationCandidates } from './enrichment-capacity.mjs';
 import { DEFAULT_ATTEMPTS, rawgFetchJson } from "./rawg-client.mjs";
 import { isInfrastructureDbError } from "./scheduler-logger.mjs";
@@ -371,7 +371,18 @@ export function observedScoreSource(verdict, igdbRating, metacritic) {
   return verdict.communityScore != null ? 'rawg' : null;
 }
 
-export function vercelObservationPatch(patch, existing, evidence) {
+// The normal ownership check can accept a stored ID alone. For a protected
+// gallery, also corroborate the edition independently of that stored ID.
+function verifiedStoredGallery(existing, evidence, { rawg, igdb, stored } = {}) {
+  if (existing.unique_igdb !== true || !Array.isArray(stored) || stored.length !== 6 ||
+      rawg?.id !== existing.rawg_id || igdb?.game_type !== 0 ||
+      evidence.galleryId !== existing.igdb_id || !fullRotationGallery(igdb, existing.igdb_id) ||
+      !confirmedIgdb(null, rawg, existing.steam_app_id, igdb)) return null;
+  return igdb.screenshots.slice(0,6).every((shot,index) =>
+    stored[index] === igdbImg(shot.image_id, 'screenshot_big')) ? igdb.id : null;
+}
+
+export function vercelObservationPatch(patch, existing, evidence, gallery) {
   for (const key of ['rawg_id', 'igdb_id', 'steam_app_id']) {
     if (patch[key] !== existing[key] || (key !== 'steam_app_id' && !(existing[key] > 0)))
       throw Error('Vercel provider identity changed during refresh');
@@ -382,11 +393,12 @@ export function vercelObservationPatch(patch, existing, evidence) {
       !['steam','igdb','metacritic','rawg'].includes(patch.score_source) ||
       !Object.hasOwn(patch, 'verdict_score'))
     throw Error('Incomplete Vercel provider observations');
-  // An observed gallery is not a stored gallery. Avoid advancing the
-  // supplemental cursor when the protected screenshots were preserved.
+  // This verifies the already stored sequence only. A different or partial
+  // gallery remains due, and screenshots never enter the update payload.
   return {
     upd: Object.fromEntries(Object.entries(patch).filter(([key]) => ROTATION_OBSERVATIONS.has(key))),
-    evidence: { galleryId:null, listingId:existing.steam_app_id === evidence.listingId ? evidence.listingId : null },
+    evidence: { galleryId:verifiedStoredGallery(existing, evidence, gallery),
+      listingId:existing.steam_app_id === evidence.listingId ? evidence.listingId : null },
     updateHeader:false,
   };
 }
@@ -819,7 +831,8 @@ export async function ingestGameDirect(sql, query, options = {}) {
     preserveRefreshEvidence(upd, existing);
     if (compact) preserveCompactFields(upd, evidence, cur);
     let updateHeader = header && header !== existing.header_image;
-    if (vercelRefresh) ({ upd, evidence, updateHeader } = vercelObservationPatch(upd, existing, evidence));
+    if (vercelRefresh) ({ upd, evidence, updateHeader } = vercelObservationPatch(upd, existing, evidence,
+      { rawg:fullGame, igdb:igdbData, stored:cur?.screenshots }));
     if (updateHeader || Object.keys(upd).length > 0) {
       const affected = await runCatalogueWrite(sql, "provider-ingest", async (tx, register) => {
         await bindRotationLease(tx,existing.id,options.lease);
