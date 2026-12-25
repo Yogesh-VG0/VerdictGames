@@ -446,13 +446,9 @@ function resolveGXCalendarTag(gx: GXCalendarGame): { label: string; color: strin
     return { label: "HOT", color: "#f10808" };
   }
 
-  const originalDay = gx.originalReleaseDate?.slice(0, 10) ?? null;
-  const entryDay = gx.releaseDate?.slice(0, 10) ?? null;
-  if (!originalDay || !entryDay || originalDay >= entryDay) {
-    return inferCalendarTagFromPlatforms(gx.platforms);
-  }
-
-  return inferCalendarTagFromPlatforms(gx.platforms) ?? { label: "PLATFORM LAUNCH", color: "#4d4dff" };
+  // A second date alone does not establish a platform launch. It can
+  // also identify a content update, delayed target or seasonal event.
+  return inferCalendarTagFromPlatforms(gx.platforms);
 }
 
 function buildCalendarEntryId(item: {

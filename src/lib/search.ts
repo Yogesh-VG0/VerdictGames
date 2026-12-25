@@ -5,7 +5,7 @@ import { SEARCH_GENRE_OPTIONS } from "@/lib/utils/search-genres.mjs";
 export { SEARCH_GENRE_OPTIONS };
 
 export type SearchBrowseTab = "games" | "deals" | "free";
-export const TOP_RATED_DESCRIPTION = "An automatic selection using confidence-adjusted scores, review volume, release age, critic coverage and recent player activity. Eligibility thresholds vary by release age.";
+export const TOP_RATED_DESCRIPTION = "Confidence-weighted picks based on reviews, critic coverage, release age and player activity.";
 export const MINIMUM_REVIEW_COUNTS = ['100', '1000', '10000'] as const;
 export const DISCOVERY_MODES = [
   { key: 'co-op', label: 'Co-op' },
@@ -54,7 +54,7 @@ type SearchParamSource =
 
 const VALID_BROWSE_TABS = new Set<SearchBrowseTab>(["games", "deals", "free"]);
 export const CHART_SORTS = [
-  { value: 'highest-rated', label: 'Highest Verdict score', description: 'Released games with at least 100 reviews, ordered by Verdict score and then review count.' },
+  { value: 'highest-rated', label: 'Highest Rated', description: 'Released games with at least 100 reviews, ordered by Verdict score and then review count.' },
   { value: 'most-reviewed', label: 'Most reviewed', description: 'Released games with at least 100 reviews, ordered by the review count used for scoring. Historical listings of reassigned Steam apps are excluded.' },
   { value: 'hidden-gems', label: 'Hidden gems', description: 'Released games scoring at least 80 with 100 to 999 reviews, ordered by Verdict score.' },
 ] as const;

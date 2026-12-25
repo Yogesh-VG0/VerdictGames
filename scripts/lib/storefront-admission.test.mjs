@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import {eligibleAdmission} from './storefront-admission.mjs';
+import {eligibleAdmission,admitStorefront,checkAdmissionPressure} from './storefront-admission.mjs';
 const slot='2026-12-24T08:53:00.000Z';
 const now=Date.parse(slot)+20000;
 const sha='c'.repeat(40),chunk='220yihr713_el.js';
@@ -19,4 +19,34 @@ test('only current, verified storefront releases in claimed slots qualify',()=>{
   for(const field of Object.keys(env)) assert.throws(()=>eligibleAdmission({...env,[field]:'wrong'},slot,proof,lane,now));
   assert.throws(()=>eligibleAdmission(env,slot,proof,lane,now+86400000));
   assert.throws(()=>eligibleAdmission(env,slot,{...proof,observedAt:'2026-12-23'},lane,now));
+});
+
+test('unresolved reservations stop before the rehearsal and pressure checks remain bounded',async()=>{
+  const db=row=>({begin:async(mode,fn)=>{
+    assert.equal(mode,'read only');
+    const tx=async parts=>{
+      assert.match(parts[0],/storefront_confirmation.*IS DISTINCT FROM.*storefront_reservation/);
+      assert.match(parts[0],/pg_locks/);
+      return [row];
+    };
+    tx.unsafe=sql=>({simple:async()=>assert.match(sql,/200ms.*1400ms.*4500ms/)});
+    return fn(tx);
+  }});
+  for(const resolved of [false,undefined,null])
+    await assert.rejects(checkAdmissionPressure(db({safe:true,resolved})),/Unresolved/);
+  await assert.rejects(checkAdmissionPressure(db({safe:false,resolved:true})),/pressure/);
+  await checkAdmissionPressure(db({safe:true,resolved:true}));
+});
+
+test('the scheduled failure log distinguishes pre-write timeouts without exposing input',async t=>{
+  const lines=[];
+  t.mock.method(console,'error',line=>lines.push(line));
+  t.mock.method(Date,'now',()=>now);
+  const fail=Object.assign(new Error('private data'),{code:'57014'});
+  const db={begin:async()=>{throw fail}};
+  const source={nominal_slot:slot,github_run_id:'123'};
+  await assert.rejects(admitStorefront(db,'run',source,proof,lane,{...env,GITHUB_RUN_ID:'123'}),fail);
+  assert.deepEqual(lines.map(line=>JSON.parse(line)),[
+    {outcome:'storefront-admission-stopped',stage:'identity',code:'57014'}
+  ]);
 });

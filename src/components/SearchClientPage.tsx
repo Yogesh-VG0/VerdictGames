@@ -711,7 +711,7 @@ function SearchClientPageContent({
               id="search-sort"
               name="sort"
               options={[
-                { label: "Relevance", value: "relevance" as SortOption },
+                { label: query.trim() ? "Relevance" : "Catalogue order", value: "relevance" as SortOption },
                 { label: "Newest Released", value: "newest" as SortOption },
                 { label: "Upcoming", value: "upcoming" as SortOption },
                 { label: "Recently Added", value: "recently-added" as SortOption },
@@ -908,7 +908,7 @@ function SearchClientPageContent({
           {sort === 'top-rated' ? "Prefer numerical scores?" : "Looking for activity and review context?"}
           <Link prefetch={false} href={sort === 'top-rated' ? '/search?sort=highest-rated' : '/search?sort=top-rated'}
             className="inline-flex min-h-11 items-center font-medium text-accent hover:underline">
-            {sort === 'top-rated' ? 'Highest Verdict score' : 'Verdict Picks'}
+            {sort === 'top-rated' ? 'Highest Rated' : 'Verdict Picks'}
           </Link>
         </nav>
       )}

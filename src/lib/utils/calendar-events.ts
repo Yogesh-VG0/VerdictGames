@@ -1,14 +1,30 @@
 ﻿import type { CalendarGame, Platform } from '@/lib/types';
 
 type Launch = {
-  rawg: number; title: string; slug: string; day: string; platforms: Platform[];
+  title: string; slug: string; day: string; platforms: Platform[];
   kind: 'Full release' | 'Remaster' | 'Platform launch'; source: string;
   original?: string;
-};
+} & ({ rawg: number } | { gxId: string; artwork: string });
 
 // These sources establish individual platform events, never catalogue ownership.
 // A port cannot move the first launch or inherit a different platform's score.
 const launches: Launch[] = [
+  // Store receipts checked on 2026-12-25. A demo release does not date the full game.
+  { rawg: 1021321, title: 'Rule of Iron: Dark Age', slug: 'rule-of-iron-dark-age', day: '2026-12-08',
+    kind: 'Full release', platforms: ['PC'], source: 'https://store.steampowered.com/app/4010050/' },
+  { rawg: 1021126, title: 'Theatre of War: Rearmed', slug: 'theatre-of-war-rearmed', day: '2026-12-09',
+    kind: 'Full release', platforms: ['PC'], source: 'https://store.steampowered.com/app/2097940/' },
+  { rawg: 1021383, title: 'Sink My Heart', slug: 'sink-my-heart', day: '2026-12-10',
+    kind: 'Full release', platforms: ['PC','Linux'], source: 'https://store.steampowered.com/app/5611890/' },
+  // Global launch per 4Divinity. Steam US displays the previous local day.
+  { rawg: 1018409, title: 'Guns of Eschaton', slug: 'guns-of-eschaton', day: '2026-12-08',
+    kind: 'Full release', platforms: ['PC','PlayStation 5','Xbox Series X|S'],
+    source: 'https://www.gamespress.com/Guns-of-Eschaton-is-Out-Now-on-PC-PlayStation-5-and-Xbox-Series-XS' },
+  // GX-only event. Bind the exact feed fingerprint to the poncle launch
+  // verified against Steam and IGDB 436558. No new catalogue claim.
+  { gxId: 'gx-cal:vampire-party:2026-12-18:all:none', title: 'Vampire Party', slug: 'vampire-party',
+    artwork: 'https://proxy.gxcorner.games/resizer/assets/vampire_party_cover_e384daa21d.jpg',
+    day: '2026-12-18', kind: 'Full release', platforms: ['PC'], source: 'https://store.steampowered.com/app/5711280/' },
   // Steam US app details and matching IGDB PC launch records, checked 2026-12-23.
   { rawg: 1021315, title: "Void Skirmisher", slug: 'void-skirmisher', day: '2026-12-02',
     kind: 'Full release', platforms: ['PC'], source: 'https://store.steampowered.com/app/1600110/' },
@@ -36,26 +52,37 @@ const launches: Launch[] = [
 ];
 
 export function reconcileCalendarEvents(items: CalendarGame[], today: string): CalendarGame[] {
-  const output = [...items];
+  // Exclude only the observed seasonal event. Console/PC and mobile were already
+  // available in September. Keep the game's original and future platform dates.
+  // https://funplus.com/aniimo-is-available-now/  https://aniimo.com/newslist/detail/100137
+  // https://www.aniimo.com/th/newslist/detail/100386
+  const output = items.filter(row => !(row.steamAppId === 4126040 && row.slug === 'aniimo' &&
+    row.id === 'gx-cal:aniimo:2026-12-18:xbox.android.windows.ios.playstation:none' &&
+    row.calendarOriginalReleaseDate?.slice(0,10) === '2026-09-16' &&
+    row.releaseDate?.slice(0,10) === '2026-12-18' && row.calendarUrl === 'https://aniimo.onelink.me/jOqe/ww6x87c0'));
   for (const launch of launches) {
     if (today < launch.day) continue;
-    const identity = (row: CalendarGame) => row.rawgId === launch.rawg &&
+    const identity = (row: CalendarGame) => ('rawg' in launch
+      ? row.rawgId === launch.rawg
+      : row.id === launch.gxId && row.coverImage === launch.artwork && row.scoreSource === 'gx' && !row.rawgId) &&
       row.slug === launch.slug && row.title === launch.title;
     const candidates = output.filter(row => identity(row) && row.releaseTiming?.precision === 'day'
       && row.releaseTiming.value === (launch.original ?? launch.day) &&
-      row.releaseDate === (launch.original ?? launch.day));
+      row.releaseDate?.slice(0,10) === (launch.original ?? launch.day));
     const [base] = candidates;
     if (candidates.length !== 1 || base.calendarHasDetailPage !== false || base.score > 0 ||
         base.releaseStatus === 'early-access' || base.calendarEntryTag === 'Full release pending') continue;
-    if (base.steamAppId && launch.source.startsWith('https://store.steampowered.com/') &&
-        !launch.source.startsWith('https://store.steampowered.com/app/' + base.steamAppId + '/')) continue;
+    const steam = launch.source.match(/^https:\/\/store\.steampowered\.com\/app\/(\d+)\//)?.[1];
+    if (base.steamAppId && String(base.steamAppId) !== steam) continue;
+    if (steam && base.calendarUrl?.startsWith('https://store.steampowered.com/app/') &&
+        !base.calendarUrl.startsWith('https://store.steampowered.com/app/' + steam + '/')) continue;
     if (base.releaseStatus === 'delayed' || base.calendarEntryTag === 'Early Access launch') continue;
-    if (launch.original && output.some(row => identity(row) && row.releaseDate === launch.day)) continue;
+    if (launch.original && output.some(row => identity(row) && row.releaseDate?.slice(0,10) === launch.day)) continue;
     const event: CalendarGame = {
       ...base, releaseStatus:'released', releaseDate:launch.day,
       releaseTiming:{precision:'day', value:launch.day},
       calendarEntryTag:launch.kind, calendarUrl:launch.source, calendarCtaLabel:'Launch source',
-      calendarEntryPlatforms:launch.platforms, calendarEntryPlatformNames:launch.platforms,
+      platforms:launch.platforms, calendarEntryPlatforms:launch.platforms, calendarEntryPlatformNames:launch.platforms,
       ...(launch.original ? { id:base.id+'-'+launch.day, calendarOriginalReleaseDate:launch.original } : {}),
     };
     if (launch.original) output.push(event);

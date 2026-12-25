@@ -1,4 +1,4 @@
-import {enrichmentAlerts,inspectEnrichmentWindow,inspectSteamCollection,inspectStorefrontReceipts} from './lib/catalogue-receipts.mjs';
+import {reserveYield,enrichmentAlerts,inspectEnrichmentWindow,inspectSteamCollection,inspectStorefrontReceipts} from './lib/catalogue-receipts.mjs';
 import {vercelRotation} from '../ops/maintenance-cron/vercel-rotation.mjs';
 import { inspectReviewSnapshot } from './lib/review-rotation.mjs';
 import { inspectCoverageSnapshot } from './lib/enrichment-capacity.mjs';
@@ -47,13 +47,14 @@ try {
       AND finished_at BETWEEN started_at AND now()
     GROUP BY job_name
     `;
-    const fullSlots = activeRotation ? inspectEnrichmentWindow(await tx`
+    const receipts = activeRotation ? await tx`
       SELECT status, started_at, rows_updated::int AS rows_updated, metadata
       FROM public.scheduler_runs
       WHERE job_name='re-enrich' AND status IN ('success','deferred','error')
         AND started_at>=now()-interval '25 hours' AND finished_at BETWEEN started_at AND now()
         AND finished_at>=now()-interval '24 hours'
-      ORDER BY started_at LIMIT 4`) : null;
+      ORDER BY started_at LIMIT 4` : [];
+    const fullSlots = activeRotation ? {...inspectEnrichmentWindow(receipts), reserve:reserveYield(receipts)} : null;
     const collection = expectations[collector] ? inspectSteamCollection(await tx`
       SELECT rows_scanned::int, rows_updated::int, metadata
       FROM public.scheduler_runs WHERE job_name=${collector} AND status='success'
@@ -88,7 +89,12 @@ try {
           LEFT JOIN public.games g ON g.id=d.game_id
           LEFT JOIN catalogue_mutation.scoped_withdrawal w ON w.game_id=d.game_id
           WHERE r.job_name='refresh-upcoming-snapshot'
-            AND (r.metadata ? 'storefront_reservation' OR r.metadata ? 'storefront_confirmation')
+            AND (r.metadata ? 'storefront_reservation' OR r.metadata ? 'storefront_confirmation'
+              OR (r.finished_at BETWEEN now()-interval '24 hours' AND now()-interval '20 minutes'
+                AND r.metadata->>'nominal_slot' ~ 'T(08|20):53:00[.]000Z$'
+                AND r.metadata#>>'{identity_attempt,lane}'='igdb-storefront'
+                AND r.metadata#>>'{qualified_identity,state}'='qualified-private-proposal'
+                AND r.metadata#>>'{qualified_identity,record,release_status}'='released'))
             AND (d.published_at IS NULL OR d.published_at>=now()-interval '24 hours'
               OR r.metadata->>'storefront_reservation' IS DISTINCT FROM r.metadata->>'storefront_confirmation')
           LIMIT 5`);
@@ -114,6 +120,13 @@ try {
     }
   }
   if (fullSlots) {
+    const reserve = fullSlots.reserve;
+    if (!reserve) stale.push('unverifiable enrichment reserve yield');
+    else if (reserve.measured) {
+      summary.push('', 'Reserve yield over 24 hours',
+        `${reserve.written} journal-verified full writes from ${reserve.selected} reserve selections across ${reserve.measured} measured slots. Included in full writes below.`);
+      console.log(JSON.stringify({reserveYield:reserve}));
+    }
     summary.push('', 'Full enrichment receipts over 24 hours',
       `${fullSlots.slots} successful slots, ${fullSlots.verified} full writes, ${fullSlots.rotating} rotating writes and ${fullSlots.invalid} invalid receipts. Deferred slots contributed ${fullSlots.deferredWrites} additional verified writes in ${fullSlots.deferredSlots} slots and do not satisfy the success check. Failed slots contributed ${fullSlots.errorWrites} verified writes in ${fullSlots.errorSlots} slots and remain failures. Repeat games count only once in catalogue coverage below.`, '');
   }

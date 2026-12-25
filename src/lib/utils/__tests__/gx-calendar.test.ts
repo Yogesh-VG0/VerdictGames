@@ -194,3 +194,9 @@ it('keeps UTC days, selected months and navigation aligned across the year bound
   expect(getCalendarDay(midnight)).toBe('2027-01-01');
   expect(buildCalendarMonthOptions('2027-01', midnight)[3]).toMatchObject({key:'2027-01', label:'January 2027'});
 });
+
+it('does not infer a new platform from a later feed day alone', () => {
+  const entry = createGXCalendarGame({releaseDate:'2026-05-20',platforms:['PC','iOS']});
+  expect(gxCalendarToGame(entry).calendarEntryTag).toBeNull();
+  expect(gxCalendarToGame({...entry,tagLabel:'Platform launch'}).calendarEntryTag).toBe('Platform launch');
+});

@@ -79,17 +79,20 @@ test('coverage treats missing and stale excerpts separately from successful runs
     assert.match(query,/g.id NOT IN \(SELECT unnest\(\?::uuid\[\]\)\)/);
     assert.match(query,/c.complete AND c.lo=g.steam_app_id AND c.hi=g.steam_app_id AND c.newest<=now\(\)/);
     assert.doesNotMatch(query,/game_sources|steam_review_refresh_state|owners/);
+    if (seen.length>2) return [{cached:0,fresh45:0,fresh72:0,week:0,oldest_hours:null}];
     const counts = seen.length===1
       ? {cached:1484,fresh45:11,week:6,oldest_hours:419}
       : {cached:1450,fresh45:14,week:6,oldest_hours:81};
     return [{...counts,fresh72:2}];
   });
-  assert.equal(reads,3);
+  assert.equal(reads,5);
   assert.equal(result.total,5314);
   assert.equal('rejected' in result,false);
   assert.deepEqual(seen,[
-    ['00000000-0000-0000-0000-000000000000','7fffffff-ffff-ffff-ffff-ffffffffffff'],
-    ['80000000-0000-0000-0000-000000000000','ffffffff-ffff-ffff-ffff-ffffffffffff'],
+    ['00000000-0000-0000-0000-000000000000','3fffffff-ffff-ffff-ffff-ffffffffffff'],
+    ['40000000-0000-0000-0000-000000000000','7fffffff-ffff-ffff-ffff-ffffffffffff'],
+    ['80000000-0000-0000-0000-000000000000','bfffffff-ffff-ffff-ffff-ffffffffffff'],
+    ['c0000000-0000-0000-0000-000000000000','ffffffff-ffff-ffff-ffff-ffffffffffff'],
   ]);
   assert.equal(result.oldest_hours,419);
   assert.equal(result.failed,6);
