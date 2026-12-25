@@ -53,11 +53,6 @@ export const reviewedDelistedOffers = [
   { id:'f7ced1ff-869f-4a62-ba89-e89e36287c1d', slug:'warface-ice-breaker', app:291480 },
 ];
 
-// https://tobyfox.itch.io/deltarune and https://rawg.io/games/deltarune
-const demo = {
-  id: 'eb9802ad-b53e-4a0b-8cff-c811ab200fe5', slug: 'deltarune-itch', rawg: 667350,
-  description: 'The free demo of DELTARUNE, Toby Fox’s parallel story to UNDERTALE. It contains Chapters 1 and 2. The full game is a separate paid release.',
-};
 
 // Evidence is the exact base-game listing in the US Steam store. Mobile
 // records were checked against Supercell's exact Google Play packages.
@@ -142,7 +137,6 @@ export const reviewedPlatformGames = [
 // exact Steam app name the 2026 release Mixtape. The slug stays addressable.
 // https://store.steampowered.com/app/2582320/Mixtape/
 export const reviewedTitles = [
-  { id: 'eb9802ad-b53e-4a0b-8cff-c811ab200fe5', slug: 'deltarune-itch', app: 1671210, previous: 'Deltarune (itch)', title: 'DELTARUNE Demo (Chapters 1 & 2)' },
   { id: '655d25a2-fcb9-4c1d-bbef-52eed279f41f', slug: 'mixtape-2025', app: 2582320, previous: 'Mixtape (2025)', title: 'Mixtape' },
 ];
 
@@ -187,15 +181,6 @@ export function reviewedGameMetadata(row) {
     if (Array.isArray(row.platforms)) {
       patch.platforms = [...new Set([...row.platforms, 'PlayStation 5', 'Xbox Series X|S'])];
     }
-  }
-  if (row.id === demo.id && row.slug === demo.slug && row.rawg_id === demo.rawg) {
-    // RAWG 667350 is the free itch.io demo. Steam 1671210 is the paid game
-    // from June 4, 2025 and Steam 1690940 is its demo. The legacy app claim
-    // fence removes the paid game's reviews, players and price from this row.
-    Object.assign(patch, { is_free: true, monetization: 'Free', price_current: null, price_lowest: null, price_deal_url: null });
-    if (row.developer === '8-4') patch.developer = 'Toby Fox';
-    if (row.publisher === '8-4') patch.publisher = 'Toby Fox';
-    if (row.description?.startsWith('Here to download the game?')) patch.description = demo.description;
   }
   const offer = missingOffers.get(row.id);
   if (offer && offer[0] === row.slug && offer[1] === row.steam_app_id &&
