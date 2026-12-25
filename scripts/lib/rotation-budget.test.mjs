@@ -242,3 +242,19 @@ test('at most two active stale Steam rows advance within the existing verified r
   assert.deepEqual(ids(),[1,2,3,4,11,12,5,6]);
   assert.deepEqual(selectRotationWindow(rows,8,new Map()),rows.slice(0,8));
 });
+
+test('verified non-base observations free places without expanding the due window', () => {
+  const pool=Array.from({length:170},(_,i)=>({igdb_id:i+1}));
+  const rejected=new Map(pool.slice(0,25).map(row=>[row.igdb_id,'nonbase']));
+  rejected.set(26,'absent');
+  const evidence=new Map(pool.slice(26).map(row=>[row.igdb_id,{id:row.igdb_id}]));
+  const selected=selectRotationWindow(pool,120,evidence,rejected);
+  assert.deepEqual(selected,pool.slice(25,145));
+  assert.equal(new Set(selected).size,120);
+  assert.deepEqual(selectRotationWindow(pool,120,new Map(),rejected),pool.slice(0,120));
+  assert.deepEqual(selectRotationWindow(pool.slice(0,120),120,evidence,rejected),pool.slice(0,120));
+  // Returning to eligible status restores the oldest position.
+  rejected.delete(1);
+  evidence.set(1,{id:1});
+  assert.equal(selectRotationWindow(pool,120,evidence,rejected)[0],pool[0]);
+});

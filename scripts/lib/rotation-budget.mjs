@@ -60,7 +60,7 @@ export function rotationRejectionCounts(rows,rejected){
 // queue. Keep the first half untouched for durable retries. For the rest,
 // take confirmed IDs in due order before filling any gaps with older misses.
 // A skipped row stays due. No extra lease, checkpoint or freshness credit.
-export function selectRotationWindow(rows, slots, evidence) {
+export function selectRotationWindow(rows, slots, evidence, rejected = new Map()) {
   if (!Number.isSafeInteger(slots) || slots < 0 || slots > 124 || !(evidence instanceof Map))
     throw Error('Invalid rotation window');
   const oldest = Math.ceil(slots / 2);
@@ -77,7 +77,24 @@ export function selectRotationWindow(rows, slots, evidence) {
     else if (row.steam_overdue === true && overdue.length < 2) overdue.push(row);
     else matched.push(row);
   }
-  return [...picked,...overdue,...matched,...missing].slice(0,slots);
+  const selected = [...picked,...overdue,...matched,...missing].slice(0,slots);
+  // All candidates were screened this slot, including the oldest half.
+  // Replace only confirmed non-base misses with already verified reserves.
+  // Unknown and absent IDs retain retry rights. No new lease or provider call.
+  if (!rejected.size || rows.length <= slots) return selected;
+  const chosen = new Set(selected);
+  const spare = rows.filter(row => {
+    const id = Number(row.igdb_id);
+    return !chosen.has(row) && Number.isSafeInteger(id) && id > 0 &&
+      !rejected.has(id) && evidence.get(id)?.id === id;
+  });
+  const replacements = [];
+  const retained = selected.filter(row => {
+    if (rejected.get(Number(row.igdb_id)) !== 'nonbase' || replacements.length >= spare.length) return true;
+    replacements.push(spare[replacements.length]);
+    return false;
+  });
+  return retained.concat(replacements);
 }
 
 // Reserve the oldest rotating rows before priority games. Use up to seven

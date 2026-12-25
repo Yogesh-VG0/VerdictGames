@@ -950,7 +950,7 @@ export async function reEnrichBatch(sql, { limit = 10, excluded = [] } = {}) {
   const rotationRejected = new Map();
   const rotationEvidence = admittedRotation ? await collectRotationEvidence([...priority,...pool], ids =>
     igdbQ('games', `where id = (${ids.join(',')}); fields game_type,${igdbDetailFields}; limit ${ids.length};`),rotationRejected) : null;
-  const rotating = reserve ? selectRotationWindow(pool, slots, rotationEvidence) : pool;
+  const rotating = reserve ? selectRotationWindow(pool, slots, rotationEvidence, rotationRejected) : pool;
   const all = interleaveRefresh(priority, rotating);
   // Prefer supplemental calls for rows missing batched artwork evidence.
   // Provider response order cannot affect selection.
@@ -967,6 +967,7 @@ export async function reEnrichBatch(sql, { limit = 10, excluded = [] } = {}) {
     coverage.screened = pool.length + priority.length;
     coverage.reserveSelected = rotating.filter(row => !pool.slice(0,slots).includes(row)).length;
     coverage.batchedIgdb = all.filter(row => rotationEvidence.has(Number(row.igdb_id))).length;
+    coverage.screenedIgdbRejected = rotationRejectionCounts([...priority,...pool],rotationRejected);
     coverage.igdbRejected = rotationRejectionCounts(all,rotationRejected);
   }
   const fullWrites=[];
