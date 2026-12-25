@@ -26,6 +26,8 @@ const sharedSteamListings = new Map([
   ['shin-megami-tensei-iii-nocturne', 1413480],
   // Shadowkeep has a separate DLC store listing (1090200). App 1085660 measures the base game.
   ['destiny-2-shadowkeep', 1085660],
+  // RAWG 667350 is the free itch.io demo. The app is the paid 2025 game.
+  ['deltarune-itch', 1671210],
   // These Steam listings identify a different release from the named legacy row.
   ['halo-combat-evolved', 1064221], ['marvels-spider-man', 1817070],
   ['ghost-of-tsushima', 2215430], ['control', 870780],
@@ -41,7 +43,7 @@ export function isLegacySharedSteamListing(slug, appId) {
 
 const wrongSteamBlends = new Set([
   'chrono-trigger-hd', '999-nine-hours-nine-persons-nine-doors', 'shin-megami-tensei-iii-nocturne',
-  'control', 'destiny-2-shadowkeep', 'ghost-of-tsushima', 'halo-combat-evolved', 'marvels-spider-man',
+  'control', 'deltarune-itch', 'destiny-2-shadowkeep', 'ghost-of-tsushima', 'halo-combat-evolved', 'marvels-spider-man',
 ]);
 
 export function hasLegacyWrongSteamBlend(row) {

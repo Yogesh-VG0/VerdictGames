@@ -38,6 +38,14 @@ const aliases = [
   {id:'15e3380c-dc18-4241-8250-e513ec1252db',slug:'cities-skylines-2',app:949230,target:'cities-skylines-ii',title:'Cities: Skylines II'},
   {id:'837a23e6-df29-4183-b5d0-eab2a535d5be',slug:'remnant-ii',app:1282100,target:'remnant-2',title:'Remnant 2'},
   {id:'61283e4f-e5e5-4019-887d-6ef4201e80a2',slug:'code-vein-2',app:2362060,target:'code-vein-ii',title:'Code Vein II'},
+  // Second provider entries for one release, checked against the exact app on
+  // 2026-12-25. Dates or edition words differ, so the automatic rule skips them.
+  {id:'29e8388a-1664-42e2-b81a-cd0bbcffce73',slug:'cairn-2025',app:1588550,target:'cairn',title:"Cairn"},
+  {id:'db1b4af3-b50f-40dd-afd6-23fd0f63518b',slug:'enshrouded-2024',app:1203620,target:'enshrouded',title:"Enshrouded"},
+  {id:'9f968c08-0718-4717-915a-ed59851f103f',slug:'ash-of-gods',app:691690,target:'ash-of-gods-redemption',title:"Ash of Gods: Redemption"},
+  {id:'a0a85264-948d-4930-adf9-ab44ac5f4656',slug:'warhammer-40000-space-marine-ii',app:2183900,target:'warhammer-40000-space-marine-2',title:"Warhammer 40,000: Space Marine 2"},
+  {id:'d466a192-2f88-4bf2-b512-8a5140975b52',slug:'the-elder-scrolls-online-tamriel-unlimited',app:306130,target:'the-elder-scrolls-online',title:"The Elder Scrolls Online"},
+  {id:'772c8c70-a53a-4cd3-ad83-ed4f16323069',slug:'shin-megami-tensei-v-vengeance-digital-deluxe-edition',app:1875830,target:'shin-megami-tensei-v-vengeance',title:"Shin Megami Tensei V: Vengeance"},
 ];
 
 export function reviewedSpelling(row) {
