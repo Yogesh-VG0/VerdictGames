@@ -1,0 +1,12 @@
+// Feeds name themselves inconsistently ("Ign: news", "Latest Articles Feed").
+// Name the outlet from the article's own domain when we know it.
+const outlets: Record<string, string> = {
+  'dualshockers.com': 'DualShockers', 'engadget.com': 'Engadget', 'gamesradar.com': 'GamesRadar+', 'ign.com': 'IGN',
+};
+
+export function newsPublisher(name: string, href: string): string {
+  let host: string;
+  try { host = new URL(href).hostname; } catch { return name; }
+  // Regional editions use subdomains, for example adria.ign.com.
+  return outlets[Object.keys(outlets).find(domain => host === domain || host.endsWith('.' + domain)) ?? ''] ?? name;
+}

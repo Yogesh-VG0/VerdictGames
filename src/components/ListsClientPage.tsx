@@ -8,7 +8,6 @@ import { getCuratedListSummaries } from "@/lib/api";
 import type { ListSummaries } from '@/lib/services/lists';
 import Pagination from '@/components/ui/Pagination';
 import { useAuth } from "@/hooks/useAuth";
-import PixelBadge from "@/components/ui/PixelBadge";
 import SafeImage from "@/components/ui/SafeImage";
 import { OrientedCardImage } from "@/components/CatalogueCardArtwork";
 import { Skeleton } from "@/components/ui/Skeleton";
@@ -160,9 +159,9 @@ export default function ListsPage({ initialData }: { initialData?: ListSummaries
                   })()}
                   <div className="absolute inset-0 bg-gradient-to-t from-black/70 to-transparent pointer-events-none" />
                   <div className="absolute bottom-2 left-2">
-                    <PixelBadge variant="accent" size="sm">
+                    <span className="rounded-lg bg-black/75 px-2 py-1 text-[11px] font-medium text-white">
                       {list.gameCount} {list.gameCount === 1 ? "game" : "games"}
-                    </PixelBadge>
+                    </span>
                   </div>
                   <span className="absolute right-2 top-2 rounded-lg bg-black/75 px-2 py-1 text-[10px] font-medium text-white">{list.isPublic === false ? 'Private' : list.isSystemManaged ? 'Editorial' : 'Community'}</span>
                 </div>
@@ -173,14 +172,9 @@ export default function ListsPage({ initialData }: { initialData?: ListSummaries
                   {list.description?.trim() && (
                     <p className="text-xs text-secondary line-clamp-2">{list.description}</p>
                   )}
-                  {(list.curatedBy?.trim() || list.tags.length > 0) && (
-                    <div className="flex flex-wrap items-center gap-2 text-xs text-tertiary">
-                      {list.curatedBy?.trim() && <span className="min-w-0 break-words">by {list.curatedBy}</span>}
-                      {list.curatedBy?.trim() && list.tags.length > 0 && <span aria-hidden="true">&middot;</span>}
-                      {list.tags.slice(0, 2).map((tag) => (
-                        <span key={tag} className="min-w-0 break-words uppercase tracking-wider">{tag}</span>
-                      ))}
-                    </div>
+                  {/* The badge on the artwork already names editorial collections. */}
+                  {!list.isSystemManaged && list.curatedBy?.trim() && (
+                    <p className="break-words text-xs text-tertiary">by {list.curatedBy}</p>
                   )}
                 </div>
               </Link>

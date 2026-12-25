@@ -346,7 +346,7 @@ export default function FreeToPlayPage() {
 
       {/* Attribution */}
       <p className="text-center text-[10px] text-tertiary pt-4">
-        Game data powered by <a href="https://gxcorner.games" target="_blank" rel="noopener noreferrer" className="text-accent hover:underline">GX Corner</a>
+        Game data powered by <a href="https://gxcorner.games" target="_blank" rel="noopener noreferrer" className="text-accent underline underline-offset-2">GX Corner</a>
       </p>
     </div>
   );

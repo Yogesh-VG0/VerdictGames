@@ -46,7 +46,7 @@ export default function GXDealCard({ deal, priority = false }: GXDealCardProps) 
       <div className="absolute inset-0 bg-gradient-to-t from-black/80 via-black/20 to-transparent opacity-60 group-hover:opacity-80 transition-opacity duration-300" />
 
       {discount > 0 && (
-        <div className="absolute top-2.5 right-2.5 rounded-xl px-2.5 py-1 bg-pixel-green/90 text-black text-xs font-bold backdrop-blur-md border border-white/10">
+        <div className="absolute top-2.5 right-2.5 rounded-xl px-2.5 py-1 bg-[#4ade80] text-black text-xs font-bold border border-white/10">
           {deal.advertisedDiscount ? 'Listed ' : ''}−{discount}%
         </div>
       )}
@@ -82,7 +82,7 @@ export default function GXDealCard({ deal, priority = false }: GXDealCardProps) 
             href={cardHref}
             target="_blank"
             rel="noopener noreferrer"
-            className="min-h-[2.5em] text-sm font-semibold text-foreground leading-tight line-clamp-2 group-hover:text-accent transition-colors"
+            className="py-1 -my-1 text-sm font-semibold text-foreground leading-tight line-clamp-2 group-hover:text-accent transition-colors"
           >
             {deal.title}
           </a>
@@ -90,12 +90,12 @@ export default function GXDealCard({ deal, priority = false }: GXDealCardProps) 
           <Link
             href={cardHref}
             prefetch={false}
-            className="min-h-[2.5em] text-sm font-semibold text-foreground leading-tight line-clamp-2 group-hover:text-accent transition-colors"
+            className="py-1 -my-1 text-sm font-semibold text-foreground leading-tight line-clamp-2 group-hover:text-accent transition-colors"
           >
             {deal.title}
           </Link>
         ) : (
-          <div className="min-h-[2.5em] text-sm font-semibold text-foreground leading-tight line-clamp-2 group-hover:text-accent transition-colors">
+          <div className="py-1 -my-1 text-sm font-semibold text-foreground leading-tight line-clamp-2 group-hover:text-accent transition-colors">
             {deal.title}
           </div>
         )}

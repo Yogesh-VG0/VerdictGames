@@ -90,9 +90,9 @@ export default function HomepageClientSections({
             <SectionHeader
               title="New & Noteworthy"
               href={discoverTab === "deals" ? "/search?tab=deals" : discoverTab === "free" ? "/search?tab=free" : "/search?sort=newest"}
-              linkLabel={discoverTab === "deals" ? "See all deals" : discoverTab === "free" ? "See all free games" : "Browse by release date"}
+              linkLabel={discoverTab === "deals" ? "See all deals" : discoverTab === "free" ? "See all free games" : "All releases"}
               icon={<Gamepad2 className="w-5 h-5" />}
-              subtitle={discoverTab === 'new' ? 'Picks from the last 90 days. Browse all releases by date.' : undefined}
+              subtitle={discoverTab === 'new' ? 'Picks from the last 90 days' : undefined}
               gradient="linear-gradient(90deg, #06b6d4 0%, #3b82f6 25%, #8b5cf6 50%, #3b82f6 75%, #06b6d4 100%)"
             />
             <div className="flex items-center gap-1.5 sm:gap-2.5 mb-5 overflow-x-auto no-scrollbar pb-1">
