@@ -21,6 +21,9 @@ describe('gaming feed relevance',()=>{
  });
  it.each([
   '8 Best Anime Where Friendship is Built Through Small, Everyday Moments',
+  'Harry Potter and the Philosopher’s Stone Review: Episodes 1 & 2',
+  'Marvel Showrunner Wants to Give Death Note the Prestige TV Treatment',
+  '6 board games like The Traitors for the ultimate cloak-and-dagger deception',
   'Avengers: Doomsday in ScreenX will have things you will not see elsewhere',
   'Dragon Ball Animators Responsible for Leaks Facing Consequences',
   'Blade Runner 2099 release schedule: When is episode 1 on Prime Video?',
@@ -38,6 +41,7 @@ describe('gaming feed relevance',()=>{
   "Eiichiro Oda Reveals Scopper Gaban's Supreme Grade Axe In One Piece Volume 116 SBS",
  ])('rejects unrelated entertainment: %s',title=>expect(isRelevantGamingHeadline(title)).toBe(false));
  it.each([
+  'The best gaming TVs for PS5 this winter', 'Life is Strange Review: Episode 3 is the game at its best',
   'GTA 6 release day live coverage', 'Nintendo Black Friday Sale Launches Early',
   'Dragon Ball game adds a new playable character',
   'Silent Hill movie adaptation of the video game gets a trailer',

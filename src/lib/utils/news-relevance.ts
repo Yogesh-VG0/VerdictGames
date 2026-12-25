@@ -6,16 +6,16 @@ export function isRelevantGamingHeadline(title: string, href = ''): boolean {
   const dailyPuzzle = /\b(?:wordle|quordle|strands|nyt connections|mini crossword|daily crossword|daily puzzle|spelling bee|minute cryptic)\b/i;
   const answerGuide = /\b(?:hints?|answers?|solutions?|spoilers?|today'?s|daily)\b/i;
   if (dailyPuzzle.test(title) && answerGuide.test(title)) return false;
-  const entertainment = /\b(anime|manga|screenx|screen tests?|live[ -]action|box office|cinema|films?|movies?|tv (?:shows?|series)|television|animators|casting|recast(?:ing)?|cast as|cast to play|actors?|avengers[ :]+doomsday|prime video|netflix series|hbo max)\b/i;
+  const entertainment = /\b(anime|manga|screenx|screen tests?|live[ -]action|box office|cinema|films?|movies?|tv(?! (?:mode|app|os))|television|showrunners?|season \d+ (?:finale|premiere)|animators|casting|recast(?:ing)?|cast as|cast to play|actors?|avengers[ :]+doomsday|prime video|netflix series|hbo max)\b/i;
   const gaming = /\b(video[ -]?games?|games?|gaming|gameplay|gamers?|playstation|xbox|nintendo|steam|dlc|esports?|rpg|controller|console)\b/i;
-  const schedule = /\b(?:release schedule|when (?:is|does)|where to watch|streaming on)\b.*\b(?:episode|season)\b|\bepisode\s+\d+\b.*\b(?:release date|release schedule|streaming)\b/i;
+  const schedule = /\b(?:release schedule|when (?:is|does)|where to watch|streaming on)\b.*\b(?:episode|season)\b|\bepisode\s+\d+\b.*\b(?:release date|release schedule|streaming)\b|\breview:\s*(?:season \d+,?\s*)?episodes\s+\d+/i;
   const gameConnection = /\b(video[ -]?games?|game adaptation|gameplay|playable|crossover|dlc|game developer|game studio)\b/i;
   const merchandise = /\b(funko(?: pop)?|collectible (?:toy|figure|statue)|scale (?:figure|statue)|action figure|holiday ornament|plush(?:ie| toy)?|merch(?:andise)?|t[ -]?shirts?)\b/i;
   // A franchise or console name alone does not make a shopping story news
   // about a game. Actual in-game items may use the same merchandise terms.
   if (merchandise.test(title) && !/\b(in.game|playable|dlc|in-game store)\b/i.test(title)) return false;
   const physicalCards = /\b(?:tcg|promo card|trading cards?|booster (?:pack|box)|collector booster|local game store|mtg at your lgs|magic: the gathering|kamigawa)\b/i;
-  const tabletop = /\b(?:tabletop|board game|dungeons\s*(?:&|and)\s*dragons)\b/i;
+  const tabletop = /\b(?:tabletop|board games?|dungeons\s*(?:&|and)\s*dragons)\b/i;
   const videoGameContext = /\b(?:video[ -]?game|playable|steam|dlc|game studio|digital client|pok[eé]mon tcg (?:pocket|live)|baldur['’]?s gate)\b/i;
   if ((physicalCards.test(title) || tabletop.test(title)) && !videoGameContext.test(title)) return false;
   if (/\b(?:manga volume|one piece volume\s+\d+|volume\s+\d+\s+sbs)\b/i.test(title) && !gameConnection.test(title)) return false;
