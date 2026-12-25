@@ -212,8 +212,8 @@ test('pinned Vercel checks require provider, sitemap, player and review evidence
   const home = '<script src="/_next/static/immutable/chunks/abcdefgh.js"></script>' +
     Array.from({length: 30}, (_, i) => '<a href="/game/g' + i + '">Game</a>').join('') + '</html>';
   const validMap = '<urlset><url><loc>https://www.verdict.games/game/palworld</loc></url></urlset>';
-  const probe = ({ xml = validMap, mixed = false, ...fixture } = {}) => checkPublicCatalogueHealth({
-    now, vercelChunk, fetcher: async (url, options) => {
+  const probe = ({ xml = validMap, mixed = false, browserObservation, ...fixture } = {}) => checkPublicCatalogueHealth({
+    now, vercelChunk, browserObservation, fetcher: async (url, options) => {
       const path = new URL(url).pathname;
       const headers = { 'x-vercel-id': 'test', 'content-type': 'text/html' };
       if (path === '/') return new Response(home, { headers: { ...headers, age: '10', 'x-vercel-cache': 'HIT' } });
@@ -237,6 +237,16 @@ test('pinned Vercel checks require provider, sitemap, player and review evidence
   assert.equal(result.activity.signedHtml, undefined);
   assert.equal(catalogueHealthAccepted({ ...result, signed: true }), false);
   assert.equal(catalogueHealthAccepted(result), true);
+  // The hourly page may lag one regeneration. Only a current hydrated reading
+  // clears it. A missing, older or unavailable browser reading stays an alert.
+  const older = { signedAt: '2026-12-08T10:40:00Z' };
+  const lagging = await probe({ ...older, browserObservation: async () => ranked });
+  assert.deepEqual([lagging.activity.vercelHtml, lagging.activity.browser], ['overdue', 'current']);
+  assert.equal(catalogueHealthAccepted(lagging), true);
+  for (const browserObservation of [undefined, async () => null, async () => { throw Error('closed'); },
+    async () => ({ ...ranked, playersUpdatedAt: older.signedAt }), async () => ({ ...ranked, currentPlayers: 1 })]) {
+    assert.equal(catalogueHealthAccepted(await probe({ ...older, browserObservation })), false);
+  }
   for (const invalid of [{ mixed: true }, { xml: '<urlset></urlset>' }, { signedTotal: '3,000' }, { signedCount: '990' }]) {
     assert.equal(catalogueHealthAccepted(await probe(invalid)), false);
   }

@@ -229,8 +229,10 @@ export async function checkPublicCatalogueHealth({ now = Date.now(), fetcher = f
     const reference = dynamic === 'current' ? detail : observed;
     const rendered = ssrObservation && activityState(reference, { ...reference, ...ssrObservation }, checkedAt);
     let hydrated = 'not-run';
-    // Legacy overdue HTML remains an alert even when the browser can hydrate it.
-    if ((signed || vercel) && activityPage && !ssrObservation && browserObservation &&
+    // Signed pages are published with their observation, so overdue HTML stays
+    // an alert there. Vercel serves the previous hourly page once while it
+    // regenerates. Accept that only after a browser shows the current reading.
+    if ((signed || vercel) && activityPage && (!ssrObservation || vercel && rendered === 'overdue') && browserObservation &&
         (dynamic === 'current' || dynamic === 'propagating')) {
       try {
         const actual = await browserObservation(observed.slug, generation, reference.playersUpdatedAt);
@@ -268,7 +270,7 @@ export function catalogueHealthAccepted({ signed, activitySamples, review, verce
   const delivery = vercel ? !signed && vercel.detail && vercel.denied && vercel.games >= 30 : signed;
   return Boolean(delivery && activitySamples.length > 0 && activitySamples.every(sample => {
     const html = vercel ? sample.vercelHtml : sample.signedHtml;
-    return inWindow(sample.state) && (inWindow(html) || (html === 'missing' && sample.browser === 'current'));
+    return inWindow(sample.state) && (inWindow(html) || ((html === 'missing' || vercel && html === 'overdue') && sample.browser === 'current'));
   }) && review?.state === 'current' && review.verdict === 'current');
 }
 

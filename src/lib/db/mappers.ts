@@ -47,6 +47,8 @@ const GENERATED_TAG_CLAIMS = new Set([
   'Engaging multiplayer/co-op experience', 'Outstanding soundtrack',
   'Standout indie gem', 'Unique gameplay concept',
   'Below-average player reception',
+  // Source coverage is shown with the ratings. It is not a drawback of the game.
+  'Limited professional critic coverage',
   'Steep difficulty curve may not appeal to casual players',
   'Can require significant grinding', 'No significant drawbacks reported',
 ]);

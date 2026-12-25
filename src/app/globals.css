@@ -512,7 +512,6 @@ button, a, summary { -webkit-tap-highlight-color: transparent; }
 /* Animated underline for section headers */
 .section-title-line {
   position: relative;
-  display: inline-block;
 }
 .section-title-line::after {
   content: "";

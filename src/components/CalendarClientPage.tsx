@@ -19,7 +19,7 @@ import { getCalendarGames } from "@/lib/api";
 import { buildCalendarMonthOptions, getCalendarDay } from "@/lib/utils/gx-calendar";
 import { type CalendarView, calendarView, calendarDestination, calendarFilters, getCalendarStatus, matchesCalendarEntry } from "@/lib/utils/calendar-filters";
 import type { CalendarGame, CalendarMonthResponse, Platform } from "@/lib/types";
-import { ChevronLeft, ChevronRight, ArrowUpRight, CalendarDays, Gamepad2, CalendarX } from "lucide-react";
+import { ChevronDown, ChevronLeft, ChevronRight, ArrowUpRight, CalendarDays, Gamepad2, CalendarX } from "lucide-react";
 
 // Keep one frame across dates. A failed wide asset can fall back to the
 // same game's portrait cover without cropping its title or stretching it.
@@ -31,13 +31,13 @@ function CalendarArtwork({ game }: { game: CalendarGame }) {
   const alternate = primary === header ? cover : header;
   const image = failed ? alternate : primary;
   return (
-    <div className="relative aspect-video w-24 shrink-0 overflow-hidden rounded-lg bg-surface-2 sm:w-36 lg:w-44"
+    <div className="relative aspect-video w-24 shrink-0 overflow-hidden rounded-lg bg-surface-2 sm:w-36"
       onErrorCapture={event => {
         if (!failed && alternate && alternate !== primary && event.target instanceof HTMLImageElement) setFailed(true);
       }}>
       {image ? (
         <OrientedCardImage key={image} layout="landscape" image={image} alt=""
-          sizes="(max-width: 639px) 96px, (max-width: 1023px) 144px, 176px"
+          sizes="(max-width: 639px) 96px, 144px"
           fallbackClassName="bg-surface-2" />
       ) : (
         <div className="flex h-full w-full items-center justify-center text-tertiary">
@@ -569,23 +569,25 @@ export default function CalendarClientPage({ initialMonth, initialMonthData, tod
 
               return (
                 <FadeInSection key={date}>
-                  <div className="rounded-2xl border border-border bg-surface overflow-hidden">
+                  <div className="rounded-2xl border border-border bg-surface overflow-hidden lg:grid lg:grid-cols-[13rem_minmax(0,1fr)]">
                     <button
                       onClick={() => toggleDay(date)}
                       aria-expanded={!isCollapsed}
                       aria-controls={`calendar-day-${date}`}
-                      className="w-full flex items-center gap-3 px-4 py-3 hover:bg-surface-2 transition-colors text-left"
+                      className={`w-full flex items-center gap-3 px-4 py-3 hover:bg-surface-2 transition-colors text-left focus-visible:-outline-offset-2 ${isCollapsed ? "lg:col-span-2" : "lg:items-start lg:border-r lg:border-border/50 lg:py-5"}`}
                     >
-                      <div className={`w-2 h-2 rounded-full shrink-0 ${isToday ? "bg-accent" : "bg-tertiary"}`} />
-                      <h3 className="text-sm font-bold text-foreground flex-1">
+                      <div className={`w-2 h-2 rounded-full shrink-0 ${isCollapsed ? "" : "lg:mt-1.5"} ${isToday ? "bg-accent" : "bg-tertiary"}`} />
+                      <span className="flex min-w-0 flex-1 items-center gap-3 lg:flex-col lg:items-start lg:gap-1">
+                      <h3 className="text-sm font-bold text-foreground text-balance flex-1 lg:flex-none">
                         {formatted}
                         {isToday && <span className="ml-2 text-[10px] text-accent font-medium uppercase">Today</span>}
                       </h3>
                       <span className="text-xs text-tertiary tabular-nums">
                         {dayGames.length} game{dayGames.length !== 1 ? "s" : ""}
                       </span>
-                      <motion.span animate={{ rotate: isCollapsed ? -90 : 0 }} className="text-tertiary text-sm">
-                        ▼
+                      </span>
+                      <motion.span animate={{ rotate: isCollapsed ? -90 : 0 }} className="text-tertiary">
+                        <ChevronDown aria-hidden="true" className="size-4" />
                       </motion.span>
                     </button>
 
@@ -598,7 +600,7 @@ export default function CalendarClientPage({ initialMonth, initialMonthData, tod
                           transition={{ duration: 0.2 }}
                           className="overflow-hidden"
                         >
-                          <div className="divide-y divide-border/50">
+                          <div className={`divide-y divide-border/50 ${dayGames.length > 1 ? "lg:grid lg:grid-cols-2 lg:divide-y-0" : ""}`}>
                             {dayGames.map((game) => {
                               const status = getCalendarStatus(game, today);
                               const contextBadge = getCalendarContextBadge(game, status.label);

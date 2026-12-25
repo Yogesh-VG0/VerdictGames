@@ -35,13 +35,18 @@ export async function collectPurchaserSummary(appId:number, send:typeof fetch=fe
 // last good observation. Never expose evidence older than two refresh periods.
 const read = unstable_cache((id:number)=>collectPurchaserSummary(id),
   ['steam-purchasers-all-v1'],{revalidate:43200});
-export async function purchaserSummary(row:Identity, get=read) {
+export async function purchaserSummary(row:Identity, get=read, refresh=collectPurchaserSummary) {
   const id=row.steam_app_id;
   const owner=id && reviewed.get(id);
   if (!id || !owner || owner[0]!==row.id || owner[1]!==row.slug) return;
   try {
     const summary=steamReviewSummaryForApp(await get(id),id);
-    if (summary && Date.now()-summary.observedAt<=86400000) return summary;
+    if (!summary) return;
+    if (Date.now()-summary.observedAt<=86400000) return summary;
+    // A quiet page can outlive the cached evidence. The cache then returns the
+    // expired value once while it refreshes, and that omission would be stored
+    // with the page for an hour. Make one bounded read instead.
+    return steamReviewSummaryForApp(await refresh(id),id) ?? undefined;
   } catch {
     // An unavailable provider must not close the game page.
   }

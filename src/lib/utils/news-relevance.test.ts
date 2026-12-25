@@ -1,6 +1,14 @@
 import {describe,it,expect} from 'vitest';
-import {isRelevantGamingHeadline, selectGamingNews} from './news-relevance';
+import {isEnglishSiteNews, isRelevantGamingHeadline, selectGamingNews} from './news-relevance';
 describe('gaming feed relevance',()=>{
+ it('keeps studio posts and Latin headlines, and skips regional outlets in another script',()=>{
+  expect(isEnglishSiteNews({title:'Epic Games удалила Palworld из своего магазина',feedname:'PlayGround.ru'})).toBe(false);
+  expect(isEnglishSiteNews({title:'パルワールドの最新情報',feedname:'outlet'})).toBe(false);
+  expect(isEnglishSiteNews({title:'v1.1.1: Bug fixes',feedname:'PC Gamer'})).toBe(true);
+  expect(isEnglishSiteNews({title:'Pokémon Légendes arrives',feedname:'PC Gamer'})).toBe(true);
+  expect(isEnglishSiteNews({title:'1.0.30',feedname:'outlet'})).toBe(false);
+  expect(isEnglishSiteNews({title:'大型アップデート',feedname:'steam_community_announcements'})).toBe(true);
+ });
  it.each([
   '8 Best Anime Where Friendship is Built Through Small, Everyday Moments',
   'Avengers: Doomsday in ScreenX will have things you will not see elsewhere',
