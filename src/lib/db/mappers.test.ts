@@ -133,6 +133,16 @@ it('limits the exact YoRHa edition to the announced platforms and keeps the shar
 });
 
 /** Minimal valid GameRow factory for testing */
+it('preserves the saved alias identity without recycling the owner Steam count or rating',()=>{
+  const game = mapGameRow(makeGameRow({id:'9ebd98b8-90e7-4ed5-8cc4-dc7a67267bf6', slug:'helldivers-ii',
+    title:'Helldivers II', steam_app_id:553850, review_count:1120695, score_source:'steam',
+    steam_total_count:1120695, verdict_score:77, release_date:'2024-02-08', release_status:'released'}));
+  expect(game.slug).toBe('helldivers-ii');
+  expect(game.score).toBe(0);
+  expect(game.steamReviewCount).toBeUndefined();
+  expect(game.reviewCount).toBe(0);
+});
+
 function makeGameRow(overrides: Partial<GameRow> = {}): GameRow {
   return {
     id: "test-id",

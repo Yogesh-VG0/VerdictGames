@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import { cn } from "@/lib/utils";
 import { ChevronLeft, ChevronRight, ChevronsLeft, ChevronsRight } from "lucide-react";
 
@@ -8,7 +8,25 @@ interface PaginationProps {
   currentPage: number;
   totalPages: number;
   onPageChange: (page: number) => void;
+  pageHref?: (page: number) => string;
   className?: string;
+}
+
+// Keep native links for crawlers, open-in-new-tab and copying while retaining
+// client-side filters, view preferences and scroll on ordinary navigation.
+export function PageLink({ children, href, label, rel, onNavigate, className, current = false, disabled = false }: {
+  children: ReactNode; href?: string; label?: string; rel?: 'prev' | 'next';
+  onNavigate: () => void; className: string; current?: boolean; disabled?: boolean;
+}) {
+  if (href && !disabled && !current) {
+    return <a href={href} rel={rel} aria-label={label} className={className} onClick={event => {
+      if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return;
+      event.preventDefault();
+      onNavigate();
+    }}>{children}</a>;
+  }
+  return <button type="button" disabled={disabled} aria-label={label} aria-current={current ? 'page' : undefined}
+    className={className} onClick={onNavigate}>{children}</button>;
 }
 
 /**
@@ -19,6 +37,7 @@ export default function Pagination({
   currentPage,
   totalPages,
   onPageChange,
+  pageHref,
   className,
 }: PaginationProps) {
   const [goToValue, setGoToValue] = useState("");
@@ -29,8 +48,8 @@ export default function Pagination({
   const pages = buildPageNumbers(currentPage, totalPages);
 
   const handleGoTo = () => {
-    const num = parseInt(goToValue, 10);
-    if (!isNaN(num) && num >= 1 && num <= totalPages) {
+    const num = Number(goToValue);
+    if (Number.isInteger(num) && num >= 1 && num <= totalPages) {
       onPageChange(num);
       setGoToValue("");
       setShowGoTo(false);
@@ -44,78 +63,83 @@ export default function Pagination({
         className="flex items-center gap-1 sm:gap-1.5"
       >
         {/* First page */}
-        <button
-          onClick={() => onPageChange(1)}
+        <PageLink
+          href={currentPage <= 1 ? undefined : pageHref?.(1)}
+          onNavigate={() => onPageChange(1)}
           disabled={currentPage <= 1}
-          aria-label="First page"
+          label="First page"
           className={cn(navBtnClass, "hidden sm:flex")}
         >
           <ChevronsLeft className="w-4 h-4" />
-        </button>
+        </PageLink>
 
         {/* Previous */}
-        <button
-          onClick={() => onPageChange(currentPage - 1)}
+        <PageLink rel="prev"
+          href={currentPage <= 1 ? undefined : pageHref?.(currentPage - 1)}
+          onNavigate={() => onPageChange(currentPage - 1)}
           disabled={currentPage <= 1}
-          aria-label="Previous page"
+          label="Previous page"
           className={navBtnClass}
         >
           <ChevronLeft className="w-4 h-4" />
-        </button>
+        </PageLink>
 
-        <button aria-current="page" aria-expanded={showGoTo} className="min-[420px]:hidden px-2 py-2 text-sm tabular-nums" onClick={()=>setShowGoTo(value=>!value)}>
+        <button aria-current="page" aria-expanded={showGoTo} className="min-[560px]:hidden px-2 py-2 text-sm tabular-nums" onClick={()=>setShowGoTo(value=>!value)}>
           Page {currentPage} of {totalPages}
         </button>
         {/* Page numbers */}
-        <div className="hidden min-[420px]:flex items-center gap-1">
+        <div className="hidden min-[560px]:flex items-center gap-1">
           {pages.map((p, i) =>
             p === "..." ? (
               <button
                 key={`ellipsis-${i}`}
                 onClick={() => setShowGoTo((v) => !v)}
-                className="w-8 h-8 flex items-center justify-center text-xs text-tertiary hover:text-secondary transition-colors cursor-pointer"
+                className="w-10 h-10 flex items-center justify-center text-xs text-tertiary hover:text-secondary transition-colors cursor-pointer"
                 aria-label="Go to page"
                 title="Click to jump to a page"
               >
                 &hellip;
               </button>
             ) : (
-              <button
+              <PageLink
                 key={p}
-                onClick={() => onPageChange(p as number)}
-                aria-current={p === currentPage ? "page" : undefined}
+                href={pageHref?.(p)}
+                onNavigate={() => onPageChange(p)}
+                current={p === currentPage}
                 className={cn(
-                  "min-w-[2rem] h-8 px-1.5 rounded-lg text-xs font-medium tabular-nums transition-all",
+                  "inline-flex items-center justify-center min-w-10 h-10 px-1.5 rounded-lg text-xs font-medium tabular-nums transition-all",
                   p === currentPage
                     ? "bg-accent text-accent-foreground shadow-sm shadow-accent/20"
                     : "text-secondary hover:text-foreground hover:bg-surface-2"
                 )}
               >
                 {p}
-              </button>
+              </PageLink>
             )
           )}
         </div>
 
         {/* Next */}
-        <button
-          onClick={() => onPageChange(currentPage + 1)}
+        <PageLink rel="next"
+          href={currentPage >= totalPages ? undefined : pageHref?.(currentPage + 1)}
+          onNavigate={() => onPageChange(currentPage + 1)}
           disabled={currentPage >= totalPages}
-          aria-label="Next page"
+          label="Next page"
           className={navBtnClass}
         >
           <ChevronRight className="w-4 h-4" />
-        </button>
+        </PageLink>
 
         {/* Last page */}
-        <button
-          onClick={() => onPageChange(totalPages)}
+        <PageLink
+          href={currentPage >= totalPages ? undefined : pageHref?.(totalPages)}
+          onNavigate={() => onPageChange(totalPages)}
           disabled={currentPage >= totalPages}
-          aria-label="Last page"
+          label="Last page"
           className={cn(navBtnClass, "hidden sm:flex")}
         >
           <ChevronsRight className="w-4 h-4" />
-        </button>
+        </PageLink>
       </nav>
 
       {/* Go-to-page input */}
@@ -152,7 +176,7 @@ export default function Pagination({
 }
 
 const navBtnClass =
-  "w-8 h-8 flex items-center justify-center rounded-lg text-secondary hover:text-foreground hover:bg-surface-2 disabled:opacity-30 disabled:cursor-not-allowed transition-all";
+  "w-10 h-10 flex items-center justify-center rounded-lg text-secondary hover:text-foreground hover:bg-surface-2 disabled:opacity-30 disabled:cursor-not-allowed transition-all";
 
 /**
  * Builds an array of page numbers (and "..." ellipsis markers) to display.

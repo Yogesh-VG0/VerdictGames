@@ -1,3 +1,4 @@
+import { reviewedSpelling } from '../utils/catalogue-spelling.mjs';
 import { getFreshPlayerSignals } from '@/lib/utils/trending';
 /**
  * VERDICT.GAMES — DB ↔ Frontend Model Mappers
@@ -134,8 +135,9 @@ export function mapGameRowAt(input: GameRow, observedNow: number): Game {
     pros: strings(input.pros), cons: strings(input.cons), release_status: reviewed.release_status ?? (typeof input.release_status === "string" ? input.release_status : null) };
   // A historical comparison link never proves a current sale or an edition match.
   const legacyQuote = Boolean(row.price_deal_url?.includes('cheapshark.com/'));
-  const sharedLegacy = isLegacySharedSteamListing(input.slug, input.steam_app_id);
-  const unverifiedSteamBlend = hasLegacyWrongSteamBlend(input);
+  const alias = reviewedSpelling(input);
+  const sharedLegacy = Boolean(alias) || isLegacySharedSteamListing(input.slug, input.steam_app_id);
+  const unverifiedSteamBlend = Boolean(alias) || hasLegacyWrongSteamBlend(input);
   const flagProvisional = (row as GameRow & { is_provisional?: boolean }).is_provisional ?? false;
   const releaseStatus = row.release_status?.toLowerCase().replace(/_/g,'-') || undefined;
   const originalEarlyAccessDay = reviewedOriginalEarlyAccessDay(row.slug, row.steam_app_id, row.release_date, row.id);

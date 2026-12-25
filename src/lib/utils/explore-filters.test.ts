@@ -1,5 +1,5 @@
 import { compareUpcomingTiming } from './release-timing';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import type { RawgListType } from '@/lib/api';
 import { catalogueGameHref, selectCatalogueArtwork } from './artwork';
 import { EXPLORE_GENRES, EXPLORE_MAX_PAGE, EXPLORE_PLATFORMS, exploreFilterKey, exploreSortOptions, parseExploreFilters } from './explore-filters';
@@ -100,4 +100,22 @@ it('uses the reviewed Steam poster only for the exact non-editorial catalogue ed
   expect(selectCatalogueArtwork(game).image).toContain('library_capsule_2x.jpg');
   for (const patch of [{is_featured_manual:true},{is_featured_manual:undefined},{slug:'other'},{steam_app_id:1}])
     expect(selectCatalogueArtwork({...game,...patch}).image).not.toEqual(expect.stringContaining('library_capsule_2x.jpg'));
+});
+
+
+it('rotates the completed-year chart at UTC midnight while preserving explicit history', () => {
+  vi.useFakeTimers({ toFake: ['Date'] });
+  try {
+    const annual = (year?: string) => parseExploreFilters(key => key === 'type' ? 'popular-in-year' : key === 'year' ? year ?? null : null);
+    vi.setSystemTime(new Date('2026-12-31T23:59:59.999Z'));
+    const before = annual();
+    expect(before).toMatchObject({ year: 2025, sort: 'popular' });
+    vi.setSystemTime(new Date('2027-01-01T00:00:00.000Z'));
+    expect(annual()).toMatchObject({ year: 2026, sort: 'popular' });
+    expect(annual('2025')).toEqual(before);
+    expect(annual('2027').year).toBe(2027);
+    expect(exploreFilterKey(annual())).not.toBe(exploreFilterKey(before));
+  } finally {
+    vi.useRealTimers();
+  }
 });

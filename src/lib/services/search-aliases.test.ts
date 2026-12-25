@@ -18,6 +18,9 @@ describe('catalogue identity aliases', () => {
   });
 
   it.each([['GTA', 'Grand Theft Auto'], ['gta 5', 'Grand Theft Auto V'], ['GTA IV', 'Grand Theft Auto IV'],
+    ['PUBG','PlayerUnknown'], ['PUBG: Battlegrounds','PlayerUnknown'], ['cs:go','Global Offensive'],
+    ['Helldivers II','HELLDIVERS 2'], ['Cities: Skylines 2','Cities: Skylines II'], ['Code Vein 2','Code Vein II'],
+    ['Remnant II','Remnant 2'], ['Remnant II Ultimate','Remnant II Ultimate'],
     ['CS2', 'Counter Strike 2'], ['cs 2', 'Counter Strike 2'], ['gta-like', 'gta-like'],
     ['Nier Automata', 'NieR:Automata'], ['NieR:Automata', 'NieR:Automata'],
     ['NieR: Automata', 'NieR:Automata'],

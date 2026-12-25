@@ -26,3 +26,40 @@ it('hydrates Search years from the prepared render even after epoch startup or a
     vi.useRealTimers();
   }
 });
+
+
+it.each([
+  ['top-rated', '', 'Verdict Picks'], ['highest-rated', '', 'Highest Rated'], ['hidden-gems', '', 'Hidden Gems'],
+  ['most-reviewed', '', 'Most Reviewed'], ['trending', 'popular', 'Most Played'], ['trending', '', 'Trending Up'],
+  ['upcoming', '', 'Upcoming by date'],
+])('keeps Explore navigation and one active destination for %s %s', async (sort, activity, label) => {
+  vi.stubEnv('NEXT_PUBLIC_VERDICT_CHARTS', '1');
+  try {
+    const { default: SearchClientPage } = await import('./SearchClientPage');
+    const initialState = parseSearchPageState({ sort, platform: 'PC', genre: 'Action', ...(activity && { activity }) });
+    const page = createElement(SearchClientPage, { explore: true, initialState, initialGamesData: null });
+    const html = renderToStaticMarkup(createElement(QueryClientProvider, { client: new QueryClient() }, page));
+    expect(html).toContain('aria-label="Explore collections"');
+    expect(html).toContain('aria-label="Game filters"');
+    expect(html).not.toContain('aria-label="Browse collections"');
+    expect(html).not.toContain('href="/search?sort=');
+    expect(html).toContain('href="/explore?type=popular-in-year&amp;platform=PC"');
+    expect(html).toContain('href="/explore?platform=PC&amp;genre=Action&amp;sort=trending&amp;activity=popular"');
+    const selected = Array.from(html.matchAll(/<a [^>]*aria-current="page"[^>]*>([^<]+)<\/a>/g), match => match[1]);
+    expect(selected).toEqual([label]);
+  } finally {
+    vi.unstubAllEnvs();
+  }
+});
+
+
+it('renders crawlable previous and next links that preserve the platform and chart', async () => {
+  const { default: Pagination } = await import('./ui/Pagination');
+  const html = renderToStaticMarkup(createElement(Pagination, {
+    currentPage: 162, totalPages: 325, onPageChange: () => {},
+    pageHref: page => '/explore?sort=top-rated&platform=PC&page=' + page,
+  }));
+  expect(html).toContain('href="/explore?sort=top-rated&amp;platform=PC&amp;page=161" rel="prev"');
+  expect(html).toContain('href="/explore?sort=top-rated&amp;platform=PC&amp;page=163" rel="next"');
+  expect((html.match(/<a /g) ?? []).length).toBeLessThan(10);
+});

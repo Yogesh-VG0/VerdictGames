@@ -50,7 +50,7 @@ export default function HomepageClientSections({
   initialNewReleases,
   shownGameSlugs,
 }: HomepageClientSectionsProps) {
-  const { sessionId, loading } = useAuth();
+  const { sessionId } = useAuth();
   const [discoverTab, setDiscoverTab] = useState<DiscoverTab>("new");
 
   const personalized = useQuery({
@@ -79,7 +79,6 @@ export default function HomepageClientSections({
 
   const showingPersonalized = !!sessionId && personalized.data?.personalized === true && personalized.data.games.length > 0;
   const recommendedGames = sessionId && personalized.data?.games.length ? personalized.data.games : initialRecommendations;
-  const recommendedLoading = !!sessionId ? personalized.isPending : loading;
 
   return (
     <>
@@ -89,7 +88,7 @@ export default function HomepageClientSections({
         <div className="max-w-[1400px] mx-auto px-4 relative">
           <FadeInSection>
             <SectionHeader
-              title="Discover"
+              title="New & Noteworthy"
               href={discoverTab === "deals" ? "/search?tab=deals" : discoverTab === "free" ? "/search?tab=free" : "/search?sort=newest"}
               linkLabel={discoverTab === "deals" ? "See all deals" : discoverTab === "free" ? "See all free games" : "Browse by release date"}
               icon={<Gamepad2 className="w-5 h-5" />}
@@ -247,9 +246,9 @@ export default function HomepageClientSections({
             {recommendedGames.length > 0 ? (
               <>
                 <SectionHeader
-                  title={showingPersonalized ? "Recommended For You" : recommendedLoading ? "Discover Games" : "Discover More"}
+                  title={showingPersonalized ? "Recommended For You" : "Worth Playing"}
                   icon={<Gem className="w-5 h-5" />}
-                  subtitle={showingPersonalized ? "Inspired by genres in your library" : personalized.isError && sessionId ? "Showing curated picks while library recommendations are unavailable" : "A mix of genres, eras and audiences beyond the games above"}
+                  subtitle={showingPersonalized ? "Inspired by genres in your library" : personalized.isError && sessionId ? "Showing curated picks while library recommendations are unavailable" : "More picks across genres and eras"}
                   gradient="linear-gradient(90deg, #a855f7 0%, #6366f1 25%, #ec4899 50%, #a855f7 75%, #6366f1 100%)"
                 />
                 <HorizontalScroll>

@@ -1,3 +1,4 @@
+import { searchSpelling } from './utils/catalogue-spelling.mjs';
 import { chartFields, chartFilters, validChartFilters } from "@/lib/utils/chart-filters.mjs";
 import type { ChartFilters, MonetizationType, Platform, SearchFilters, SortOption } from "@/lib/types";
 import { SEARCH_GENRE_OPTIONS } from "@/lib/utils/search-genres.mjs";
@@ -161,6 +162,10 @@ function sanitizeSearchQuery(query: string | null | undefined): string {
 export function expandGameSearchAlias(query: string): string {
   if (/^nier(?:\s*:\s*|\s+)automata$/i.test(query.trim())) return 'NieR:Automata';
   const compact = query.trim().toLowerCase().replace(/[\s:-]+/g, '');
+  if (compact === 'pubg' || compact === 'pubgbattlegrounds') return 'PlayerUnknown';
+  if (compact === 'csgo') return 'Global Offensive';
+  const spelling = searchSpelling(query);
+  if (spelling) return spelling;
   if (compact === 'cs2') return 'Counter Strike 2';
   const gta = /^(?:gta)([3456]|iii|iv|v|vi|sanandreas|vicecity)?$/.exec(compact);
   if (!gta) return query;

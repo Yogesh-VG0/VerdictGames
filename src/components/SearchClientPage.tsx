@@ -2,8 +2,10 @@
 
 import { dealSortOptions, orderDeals, type DealsSortMode } from "@/lib/utils/deal-order";
 import { preferredScrollBehavior } from '@/lib/utils/motion';
-import { useState, useEffect, useCallback, useMemo, useRef, useSyncExternalStore } from "react";
-import Pagination from "./ui/Pagination";
+import { ExploreHeader, ExploreMore } from './ExploreNavigation';
+import { isExploreChart } from '@/lib/utils/explore-filters';
+import { Suspense, use, useState, useEffect, useCallback, useMemo, useRef, useSyncExternalStore } from "react";
+import Pagination, { PageLink } from "./ui/Pagination";
 import Link from "next/link";
 import { useQuery } from "@tanstack/react-query";
 import { motion, AnimatePresence } from "framer-motion";
@@ -121,15 +123,38 @@ function getSearchPageHeader(browseTab: SearchBrowseTab, freeSubTab: FreeSubTab,
     default:
       return {
         title: "Browse Games",
-        subtitle: "Search, filter, and sort games across all platforms.",
+        subtitle: "Search the catalogue or explore games by review count.",
         gradient: "linear-gradient(90deg, #6366f1 0%, #8b5cf6 25%, #a78bfa 50%, #8b5cf6 75%, #6366f1 100%)",
         icon: <SearchIcon className="w-6 h-6 text-accent" />,
       };
   }
 }
 
+type YearOptions = {all:number[]; released:number[]; upcoming:number[]};
+
+function YearChoices({ options, scope, selected, extra = [], grouped = false, ...props }: {
+  options: SearchClientPageProps['yearOptions']; scope: keyof YearOptions; selected?: string; extra?: number[]; grouped?: boolean;
+} & React.SelectHTMLAttributes<HTMLSelectElement>) {
+  const available = options && 'then' in options ? use(options) : options;
+  const years = [...new Set([...(available?.[scope] ?? []), ...extra])].sort((a,b)=>b-a).map(String);
+  const option = (value:string) => <option key={value} value={value}>{value}</option>;
+  return <select {...props}>
+    <option value="">{grouped ? 'All Years' : 'Any year'}</option>
+    {selected && !years.includes(selected) && <option value={selected}>{selected} (selected)</option>}
+    {grouped ? [...new Set(years.map(value=>value.slice(0,3)))].map(decade => (
+      <optgroup key={decade} label={decade+'0s'}>{years.filter(value=>value.startsWith(decade)).map(option)}</optgroup>
+    )) : years.map(option)}
+  </select>;
+}
+
+function pagePath(state: SearchPageState, explore: boolean) {
+  const path = buildSearchPagePath(state);
+  return explore ? path.replace(/^\/search/, '/explore') : path;
+}
+
 interface SearchClientPageProps {
-  yearOptions?: {all:number[]; released:number[]; upcoming:number[]};
+  explore?: boolean;
+  yearOptions?: YearOptions | Promise<YearOptions | undefined>;
   initialState: SearchPageState;
   initialGamesData: PaginatedResponse<Game> | null;
   initialDealsData?: GXDeal[] | null;
@@ -142,6 +167,7 @@ function getSearchClientPageStateKey(initialState: SearchPageState): string {
 }
 
 export default function SearchClientPage({
+  explore = false,
   yearOptions,
   initialState,
   initialGamesData,
@@ -152,6 +178,7 @@ export default function SearchClientPage({
   return (
     <SearchClientPageContent
       key={getSearchClientPageStateKey(initialState)}
+      explore={explore}
       yearOptions={yearOptions}
       initialState={initialState}
       initialGamesData={initialGamesData}
@@ -172,6 +199,7 @@ function subscribeToLayout(refresh: () => void) {
 }
 
 function SearchClientPageContent({
+  explore = false,
   yearOptions,
   initialState,
   initialGamesData,
@@ -264,8 +292,8 @@ function SearchClientPageContent({
     [initialState.games]
   );
   const normalizedPagePath = useMemo(
-    () => buildSearchPagePath({ browseTab, games: normalizedGamesState }),
-    [browseTab, normalizedGamesState]
+    () => pagePath({ browseTab, games: normalizedGamesState }, explore),
+    [browseTab, normalizedGamesState, explore]
   );
   const shouldUseInitialGamesData = browseTab === "games" && searchApiPath === initialSearchApiPath;
 
@@ -279,9 +307,6 @@ function SearchClientPageContent({
     retry: false,
   });
 
-  const allYears = [...new Set([...(yearOptions?.[scope] ?? []),
-    ...(scope==='upcoming' ? data?.upcomingYears ?? [] : [])])].sort((a,b)=>b-a).map(String);
-  const decades = [...new Set(allYears.map(value=>value.slice(0,3)))];
   const results = discoveryError || (discovery && isError) ? [] : data?.items ?? [];
   const games = sort === 'trending' ? results : results.map(game => game.trendingReason ? { ...game, trendingReason: undefined } : game);
   const totalCount = data?.total ?? 0;
@@ -419,11 +444,12 @@ function SearchClientPageContent({
 
   useEffect(() => {
     const restore = () => {
-      if (window.location.pathname !== '/search') return;
+      if (window.location.pathname !== (explore ? '/explore' : '/search')) return;
+      if (explore && !isExploreChart(Object.fromEntries(new URLSearchParams(window.location.search)))) return;
       const state = parseSearchPageState(new URLSearchParams(window.location.search));
       const games = state.games;
-      const path = buildSearchPagePath(state);
-      if (!games.discoveryError && `/search${window.location.search}` !== path) window.history.replaceState(window.history.state, "", path);
+      const path = pagePath(state, explore);
+      if (!games.discoveryError && `${window.location.pathname}${window.location.search}` !== path) window.history.replaceState(window.history.state, "", path);
       setBrowseTab(state.browseTab);
       setQuery(games.query);
       setDebouncedQuery(games.query);
@@ -455,7 +481,7 @@ function SearchClientPageContent({
       window.removeEventListener('popstate', restore);
       window.removeEventListener(SITE_SEARCH_EVENT, submitSiteSearch);
     };
-  }, [resetGamePage]);
+  }, [resetGamePage, explore]);
 
   const isInitialLoad = browseTab === "games" && !data && (isLoading || isFetching);
   const isResultsRefreshing = browseTab === "games" && !!data && isFetching;
@@ -464,9 +490,19 @@ function SearchClientPageContent({
       ? error.message
       : "Failed to load search results."
     : null);
-  const activeGameFilters = Boolean(debouncedQuery || platform !== 'All' || genre || year || monetization !== 'All' || discovery);
+  const activeGameFilters = Boolean(debouncedQuery || platform !== 'All' || genre || year || monetization !== 'All' ||
+    minReviews || mode || chartFields.some(key => advanced[key]) || (!explore && discovery));
   const activeActivity = ACTIVITY_MODES.find(mode => mode.key === activity);
   const pageHeader = useMemo(() => getSearchPageHeader(browseTab, freeSubTab, sort, activity), [browseTab, freeSubTab, sort, activity]);
+  function scopedHref(href:string) {
+    if (!href.startsWith('/explore?')) return href;
+    const params = new URLSearchParams(href.split('?')[1]);
+    const target = parseSearchPageState(params).games;
+    const scoped = chartFor(target.sort) && chartFor(sort) ? { ...normalizedGamesState, page: 1, after: undefined } : {
+      ...target, genre, monetization, year: (target.sort === 'upcoming') === (sort === 'upcoming') ? year : '',
+    };
+    return pagePath({ browseTab: 'games', games: { ...scoped, sort: target.sort, activity: target.activity } }, true);
+  }
   const clearGameFilters = () => {
     setQuery('');
     setDebouncedQuery('');
@@ -477,7 +513,7 @@ function SearchClientPageContent({
     setMonetization('All');
     setMinReviews(undefined);
     setMode(undefined);
-    if (sort === 'catalogue-rank' || chartFor(sort)) setSort('relevance');
+    if (!explore && (sort === 'catalogue-rank' || chartFor(sort))) setSort('relevance');
     resetGamePage();
   };
   const changeDiscoveryFilter = (key: 'reviews' | 'mode', value: string) => {
@@ -486,6 +522,8 @@ function SearchClientPageContent({
     if (!chartFor(sort)) setSort(value || remaining ? 'catalogue-rank' : 'relevance');
     resetGamePage();
   };
+  const gamePageHref = (page: number, after?: string) =>
+    pagePath({ browseTab, games: { ...normalizedGamesState, page, after } }, explore);
   const moveDiscoveryPage = (nextPage: number, cursor?: string) => {
     setPage(nextPage);
     setAfter(cursor);
@@ -510,18 +548,20 @@ function SearchClientPageContent({
   const nextCursor = discovery && !searchErrorMessage ? data?.nextCursor : undefined;
   const discoveryPagination = discovery && (page > 1 || nextCursor) && (
     <nav aria-label="Filtered game pages" className="flex flex-wrap items-center justify-center gap-2 pt-8">
-      {page > 1 && <button type="button" className={RESET_FILTERS_BUTTON_CLASS} onClick={() => moveDiscoveryPage(1)}>{page===2?'Previous':'First page'}</button>}
-      {page > 2 && previousDiscoveryPage && <button type="button" className={RESET_FILTERS_BUTTON_CLASS}
-        onClick={() => moveDiscoveryPage(previousDiscoveryPage.page, previousDiscoveryPage.after)}>Previous</button>}
+      {page > 1 && <PageLink className={RESET_FILTERS_BUTTON_CLASS} href={gamePageHref(1)} rel={page===2 ? 'prev' : undefined}
+        onNavigate={() => moveDiscoveryPage(1)}>{page===2?'Previous':'First page'}</PageLink>}
+      {page > 2 && previousDiscoveryPage && <PageLink className={RESET_FILTERS_BUTTON_CLASS}
+        href={gamePageHref(previousDiscoveryPage.page, previousDiscoveryPage.after)} rel="prev"
+        onNavigate={() => moveDiscoveryPage(previousDiscoveryPage.page, previousDiscoveryPage.after)}>Previous</PageLink>}
       <span aria-current="page" className="text-sm tabular-nums">Page {page}</span>
-      {nextCursor && <button type="button" className={RESET_FILTERS_BUTTON_CLASS} onClick={() => {
+      {nextCursor && <PageLink className={RESET_FILTERS_BUTTON_CLASS} rel="next" href={gamePageHref(page + 1, nextCursor)} onNavigate={() => {
         const nextPath = buildSearchApiPath({ ...filters, page: page + 1, after: nextCursor });
         setPreviousDiscoveryPages(previous => {
           const retained = previous.size < 100 ? new Map(previous) : new Map<string, { page: number; after?: string }>();
           return retained.set(nextPath, { page, after });
         });
         moveDiscoveryPage(page + 1, nextCursor);
-      }}>Next</button>}
+      }}>Next</PageLink>}
     </nav>
   );
 
@@ -543,7 +583,9 @@ function SearchClientPageContent({
   }, []);
 
   return (
-    <div className="max-w-[1400px] mx-auto px-4 py-8 sm:py-10 space-y-6 overflow-x-clip page-enter">
+    <div className={cn("max-w-[1400px] mx-auto px-4 overflow-x-clip page-enter",
+      explore ? "sm:px-6 py-4 sm:py-8 space-y-4 sm:space-y-6" : "py-8 sm:py-10 space-y-6")}>
+      {explore ? <ExploreHeader platform={platform} /> : <>
       <motion.div
         initial={false}
         animate={{ opacity: 1, y: 0 }}
@@ -587,7 +629,8 @@ function SearchClientPageContent({
         ))}
       </div>
 
-      {browseTab === "games" && (
+      </>}
+      {!explore && browseTab === "games" && (
       <div className="sticky z-40 bg-background/80 backdrop-blur-xl py-3 -mx-4 px-4 border-b border-border min-[1100px]:hidden" style={{ top: "var(--navbar-height, 56px)" }}>
         <div className="relative">
           <svg
@@ -625,6 +668,8 @@ function SearchClientPageContent({
 
       {browseTab === "games" && (
       <div className="discovery-layout">
+      <div className={explore ? "min-w-0 space-y-2 lg:sticky lg:top-20 lg:max-h-[calc(100dvh-6rem)] lg:space-y-5 lg:overflow-y-auto lg:[scrollbar-width:thin] lg:[&_.discovery-sidebar]:static! lg:[&_.discovery-sidebar]:max-h-none!" : "contents"}>
+      {explore && <ExploreMore platform={platform} sort={sort} activity={activity} activeHref={normalizedPagePath} scopedHref={scopedHref} />}
       <aside aria-label="Game filters" className="discovery-sidebar" onKeyDown={event => {
         if (filtersOpen && event.key === 'Escape' && !event.defaultPrevented && filterTrigger.current?.offsetWidth) {
           event.preventDefault();
@@ -633,7 +678,7 @@ function SearchClientPageContent({
       }}>
         <button ref={filterTrigger} type="button" aria-controls="search-filter-controls" aria-expanded={filtersOpen} onClick={() => setFiltersOpen(!filtersOpen)}
           className="md:hidden w-full text-left rounded-xl border border-border px-4 py-3 text-sm font-medium text-foreground">
-          Filters and sorting{activeFilterCount ? ` (${activeFilterCount} active)` : ''}
+          {explore ? 'Filters' : 'Filters and sorting'}{activeFilterCount ? ` (${activeFilterCount} active)` : ''}
         </button>
         {activeFilterCount > 0 && (
           <div role="group" aria-label="Active filters" className="my-3 flex flex-wrap items-center gap-2">
@@ -649,7 +694,7 @@ function SearchClientPageContent({
                   } else {
                     const query = document.getElementById('search-games-query');
                     if (query?.getClientRects().length) query.focus({ preventScroll: true });
-                    else document.getElementById('search-sort')?.focus();
+                    else document.getElementById(explore ? 'search-genre-filter' : 'search-sort')?.focus();
                   }
                 }}>
                 <span className="break-all">{filter.value}</span><span aria-hidden="true">×</span>
@@ -658,7 +703,7 @@ function SearchClientPageContent({
           </div>
         )}
         <div id="search-filter-controls" className={cn('space-y-4', filtersOpen ? 'block pt-4 md:pt-0' : 'hidden md:block')}>
-          <div className="space-y-2 ">
+          {!explore && <div className="space-y-2 ">
             <label htmlFor="search-sort" className="block text-xs uppercase tracking-wider text-secondary font-medium">
               Sort
             </label>
@@ -687,7 +732,7 @@ function SearchClientPageContent({
                 resetGamePage();
               }}
             />
-          </div>
+          </div>}
         <div className="space-y-2">
           <label className="text-[10px] uppercase tracking-wider text-tertiary font-medium block">
             Platform
@@ -695,7 +740,7 @@ function SearchClientPageContent({
           <div className="overflow-x-auto scrollbar-hide -mx-4 px-4 sm:mx-0 sm:px-0">
             <FilterChips
               label="Platform"
-              options={PLATFORM_FILTER_OPTIONS.map((option) => option.value)}
+              options={PLATFORM_FILTER_OPTIONS.filter(option => !chartFor(sort) || !['Android','iOS'].includes(option.value)).map(option => option.value)}
               selected={platform}
               onChange={(value) => {
                 setPlatform(value);
@@ -752,7 +797,8 @@ function SearchClientPageContent({
             <label htmlFor="search-year-filter" className="block text-xs uppercase tracking-wider text-secondary font-medium">
               Year
             </label>
-            <select
+            <Suspense fallback={<select id="search-year-filter" className="vg-select text-sm" disabled><option>{year || 'Loading years?'}</option></select>}>
+            <YearChoices options={yearOptions} scope={scope} selected={year} grouped extra={scope==='upcoming'?data?.upcomingYears:undefined}
               id="search-year-filter"
               name="year"
               value={year}
@@ -762,17 +808,11 @@ function SearchClientPageContent({
                 resetGamePage();
               }}
               className="vg-select text-sm"
-            >
-              <option value="">All Years</option>
-              {year && !allYears.includes(year) && <option value={year}>{year} (selected)</option>}
-              {decades.map(decade => (
-                <optgroup key={decade} label={decade+'0s'}>
-                  {allYears.filter(value=>value.startsWith(decade)).map(value=><option key={value} value={value}>{value}</option>)}
-                </optgroup>
-              ))}
-            </select>
+            />
+            </Suspense>
           </div>
 
+          {(!explore || chartFor(sort)) && <>
           <div className="space-y-2">
             <label htmlFor="search-review-count" className="block text-xs uppercase tracking-wider text-secondary font-medium">
               Minimum reviews
@@ -794,6 +834,7 @@ function SearchClientPageContent({
               {DISCOVERY_MODES.map(({ key, label }) => <option key={key} value={key}>{label}</option>)}
             </select>
           </div>
+          </>}
 
         </div>
         {chartFor(sort) && process.env.NEXT_PUBLIC_VERDICT_CHARTS === '1' && (
@@ -826,10 +867,10 @@ function SearchClientPageContent({
                 </> : key === 'minScore' ?
                   <input className="vg-select w-full" id={'chart-' + key} name={key} defaultValue={advanced[key]}
                     type="number" min="1" max="100" placeholder="Any score" /> :
-                  <select className="vg-select w-full" id={'chart-' + key} name={key} defaultValue={advanced[key] ?? ''}>
-                    <option value="">Any year</option>
-                    {allYears.map(value => <option key={value}>{value}</option>)}
-                  </select>}
+                  <Suspense fallback={<select className="vg-select w-full" id={'chart-' + key} disabled><option>{advanced[key] || 'Loading years?'}</option></select>}>
+                    <YearChoices options={yearOptions} scope={scope} selected={advanced[key]} className="vg-select w-full"
+                      id={'chart-' + key} name={key} defaultValue={advanced[key] ?? ''} />
+                  </Suspense>}
               </div>)}
               <button type="submit" className={RESET_FILTERS_BUTTON_CLASS}>Apply chart filters</button>
             </form>
@@ -839,14 +880,19 @@ function SearchClientPageContent({
           Catalogue Rank orders games by Verdict score. Minimum reviews counts the sample used for scoring. Mode filters include editions with verified support. Coverage varies by game and platform.
         </p>}
         {(activeGameFilters || discoveryError) && <button type="button" className={RESET_FILTERS_BUTTON_CLASS}
-          onClick={clearGameFilters}>Clear search and filters</button>}
+          onClick={clearGameFilters}>{explore ? 'Clear filters' : 'Clear search and filters'}</button>}
         {filtersOpen && <button type="button" onClick={closeFilters}
           className="min-h-11 w-full rounded-xl bg-accent text-sm font-medium text-accent-foreground md:hidden">
           Show results
         </button>}
         </div>
       </aside>
+      </div>
       <div className="min-w-0 space-y-5">
+      {explore && <div>
+        <h2 className="text-lg font-bold text-foreground">{pageHeader.title}</h2>
+        <p className="max-w-3xl text-sm text-secondary leading-relaxed">{pageHeader.subtitle}</p>
+      </div>}
       {process.env.NEXT_PUBLIC_VERDICT_CHARTS === '1' && chartFor(sort) && !!games.length && !isFetching && !searchErrorMessage && (
         <StudioPicker key={searchApiPath} games={games} select={(role, name) => {
           setAdvanced({ ...advanced, [role]: name });
@@ -854,10 +900,10 @@ function SearchClientPageContent({
           setFiltersOpen(false);
           const trigger = filterTrigger.current;
           if (trigger?.offsetWidth) trigger.focus();
-          else document.getElementById("search-sort")?.focus({ preventScroll: true });
+          else document.getElementById(explore ? "search-genre-filter" : "search-sort")?.focus({ preventScroll: true });
         }} />
       )}
-      {process.env.NEXT_PUBLIC_VERDICT_CHARTS === '1' && (sort === 'top-rated' || sort === 'highest-rated') && (
+      {!explore && process.env.NEXT_PUBLIC_VERDICT_CHARTS === '1' && (sort === 'top-rated' || sort === 'highest-rated') && (
         <nav aria-label="Compare rankings" className="flex flex-wrap items-center gap-2 text-sm text-secondary">
           {sort === 'top-rated' ? "Prefer numerical scores?" : "Looking for activity and review context?"}
           <Link prefetch={false} href={sort === 'top-rated' ? '/search?sort=highest-rated' : '/search?sort=top-rated'}
@@ -961,7 +1007,7 @@ function SearchClientPageContent({
               </div>
 
               {discoveryPagination}
-              {!discovery && <Pagination currentPage={page} totalPages={totalPages}
+              {!discovery && <Pagination currentPage={page} totalPages={totalPages} pageHref={gamePageHref}
                 onPageChange={next => {
                   setPage(next);
                   window.scrollTo({ top: 0, behavior: preferredScrollBehavior() });
@@ -989,7 +1035,7 @@ function SearchClientPageContent({
                   <RotateCcw className="w-4 h-4" />
                   {isFetching ? "Retrying…" : "Retry"}
                 </button>}
-                {discoveryError && <button type="button" onClick={clearGameFilters} className={RESET_FILTERS_BUTTON_CLASS}>Clear search and filters</button>}
+                {discoveryError && <button type="button" onClick={clearGameFilters} className={RESET_FILTERS_BUTTON_CLASS}>{explore ? 'Clear filters' : 'Clear search and filters'}</button>}
                 {page > 1 && (
                   <button type="button" onClick={resetGamePage} className={RESET_FILTERS_BUTTON_CLASS}>Go to first page</button>
                 )}
@@ -1017,7 +1063,7 @@ function SearchClientPageContent({
               {!discovery && page > 1 && totalCount > 0 ? (
                 <button type="button" onClick={() => setPage(1)} className={RESET_FILTERS_BUTTON_CLASS}>Go to first page</button>
               ) : !discovery && activeGameFilters ? (
-                <button type="button" onClick={clearGameFilters} className={RESET_FILTERS_BUTTON_CLASS}>Clear search and filters</button>
+                <button type="button" onClick={clearGameFilters} className={RESET_FILTERS_BUTTON_CLASS}>{explore ? 'Clear filters' : 'Clear search and filters'}</button>
               ) : sort === 'trending' && activity !== 'popular' ? (
                 <button type="button" onClick={() => { setActivity('popular'); setPage(1); }} className={RESET_FILTERS_BUTTON_CLASS}>View Most Played</button>
               ) : null}

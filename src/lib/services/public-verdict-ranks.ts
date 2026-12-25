@@ -1,3 +1,5 @@
+import { isLegacySharedSteamListing } from '../utils/steam-identity.mjs';
+import { reviewedSpelling } from '../utils/catalogue-spelling.mjs';
 import { PHASE_PRODUCTION_BUILD } from 'next/constants';
 import { createHash } from 'node:crypto';
 import { visibilityExclusions } from '../catalogue-admission';
@@ -24,7 +26,7 @@ export const rankColumns = [
   'rawg_metacritic','critic_score','score_source','community_score','developer','publisher',
 ].join(',');
 
-type Candidate = { id:string; slug:string; verdict_score:number; review_count:number };
+type Candidate = { steam_app_id?:number|null; id:string; slug:string; verdict_score:number; review_count:number };
 type Rank = { id:string; slug:string; rank:number; platforms:string[] };
 
 export function rankCohort(prefix: Candidate[], corrections: Candidate[], day:string, homeOnly=false) {
@@ -44,7 +46,7 @@ export function rankCohort(prefix: Candidate[], corrections: Candidate[], day:st
   // Highest score keeps editions. Only Verdict 250 pools them.
   const highest: Array<{id:string;slug:string;position:number}> = [];
   const ranks: Rank[] = [];
-  for (const [id, entries] of chartPostings([...rows.values()], { day })) {
+  for (const [id, entries] of chartPostings([...rows.values()].filter(row => !reviewedSpelling(row) && !isLegacySharedSteamListing(row.slug,row.steam_app_id)), { day })) {
     const score = entries.find(([, key]:unknown[]) => key === 'highest-rated');
     if (score) highest.push({id,slug:rows.get(id)!.slug,position:score[2]});
     const entry = entries.find(([, key]:unknown[]) => key === 'verdict-250');
@@ -112,7 +114,7 @@ const ranking = unstable_cache(async (denied:string[],homeOnly=false) => {
   if ([...candidates,...corrections].some(row => denied.includes(row.id)))
     throw new Error('Ranking visibility drift');
   return rankCohort(candidates, corrections, day,homeOnly);
-}, ['public-verdict-ranks-v3', visibilityExclusions], { revalidate:300, tags:['public-search'] });
+}, ['public-verdict-ranks-v4', visibilityExclusions], { revalidate:300, tags:['public-search'] });
 
 export async function publicVerdictRanks(platform:string, page:number, size:number) {
   if (!Number.isInteger(size) || size < 1 || size > 40 || !Number.isSafeInteger(page) || page < 1)

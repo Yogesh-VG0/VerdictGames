@@ -1,7 +1,7 @@
 "use client";
 
 import Link from 'next/link';
-import { releaseWindow, type ReleaseRange } from '@/lib/utils/release-window';
+import { loadReleaseWindow, releaseWindow, type ReleaseRange } from '@/lib/utils/release-window';
 import { preferredScrollBehavior } from '@/lib/utils/motion';
 import { useState, useMemo, useRef, useEffect, useCallback } from "react";
 import { motion, AnimatePresence } from "framer-motion";
@@ -148,7 +148,11 @@ function getCalendarLaunchLabel(game: CalendarGame): string | null {
   return "Platform Launch";
 }
 
-function getCalendarContextBadge(game: CalendarGame): { label: string; color: string | null } | null {
+function getCalendarContextBadge(game: CalendarGame, status: string): { label: string; color: string | null } | null {
+  const tag = game.calendarEntryTag?.trim().toLowerCase();
+  if (tag === 'full release pending') return { label: 'Full release target', color: null };
+  if ((status === 'Released' && tag === 'full release') ||
+      (status === 'Early Access' && tag === 'early access launch')) return null;
   const launchLabel = getCalendarLaunchLabel(game);
   if (launchLabel) {
     return { label: launchLabel, color: game.calendarEntryTagColor ?? "#4d4dff" };
@@ -191,10 +195,12 @@ function getCalendarExternalLabel(game: CalendarGame): string {
   return rawLabel.toLowerCase() === "check" ? "Check Store" : rawLabel;
 }
 
-export default function CalendarClientPage({ initialMonth, initialMonthData, today: initialToday, currentMonth,
+export default function CalendarClientPage({ initialMonth, initialMonthData, today: initialToday,
   range, initialView = 'All', initialPlatform = 'All', initialFuture = false }: CalendarClientPageProps) {
-  const span = range && releaseWindow(range, new Date(initialToday));
+
   const [today, setToday] = useState(initialToday);
+  const span = range && releaseWindow(range, new Date(today));
+  const currentMonth = today.slice(0, 7);
   const [selectedMonth, setSelectedMonth] = useState(initialMonth);
   const [monthData, setMonthData] = useState(initialMonthData);
   const [isMonthLoading, setIsMonthLoading] = useState(false);
@@ -226,23 +232,6 @@ export default function CalendarClientPage({ initialMonth, initialMonthData, tod
     monthRequestId.current += 1;
     return () => monthRequest.current?.abort();
   }, [initialMonth, initialMonthData]);
-
-  useEffect(() => {
-    let timer: number;
-    const update = () => {
-      window.clearTimeout(timer);
-      const now = new Date();
-      setToday(getCalendarDay(now));
-      const midnight = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() + 1));
-      timer = window.setTimeout(update, midnight.getTime() - now.getTime());
-    };
-    update();
-    document.addEventListener("visibilitychange", update);
-    return () => {
-      window.clearTimeout(timer);
-      document.removeEventListener("visibilitychange", update);
-    };
-  }, []);
 
   const handlePointerDown = useCallback((e: React.PointerEvent) => {
     const element = monthNavRef.current;
@@ -300,10 +289,7 @@ export default function CalendarClientPage({ initialMonth, initialMonthData, tod
     const result: Record<'Confirmed'|'Unconfirmed'|'Scheduled', CalendarGame[]> =
       {Confirmed:[], Unconfirmed:[], Scheduled:[]};
     for (const game of byPlatform) {
-      if (game.releaseTiming?.precision !== 'day') result.Unconfirmed.push(game);
-      else if (game.releaseDate>today) result.Scheduled.push(game);
-      else if (game.releaseStatus==='released' || game.releaseStatus==='early-access') result.Confirmed.push(game);
-      else result.Unconfirmed.push(game);
+      result[getCalendarStatus(game, today).group].push(game);
     }
     return result;
   },[byPlatform,today]);
@@ -331,13 +317,14 @@ export default function CalendarClientPage({ initialMonth, initialMonthData, tod
     });
   }, []);
 
-  const loadMonth = useCallback(async (month: string) => {
+  const loadMonth = useCallback(async (month: string, rolling?: {range: ReleaseRange; day: string}) => {
     const requestId = ++monthRequestId.current;
     monthRequest.current?.abort();
     const controller = new AbortController();
     monthRequest.current = controller;
     setIsMonthLoading(true);
-    const data = await getCalendarGames(month, controller.signal);
+    const fetchMonth = (key: string) => getCalendarGames(key, controller.signal);
+    const data = rolling ? await loadReleaseWindow(rolling.range, new Date(rolling.day), fetchMonth) : await fetchMonth(month);
 
     if (monthRequestId.current !== requestId || controller.signal.aborted) {
       return;
@@ -346,6 +333,35 @@ export default function CalendarClientPage({ initialMonth, initialMonthData, tod
     setMonthData(data);
     setIsMonthLoading(false);
   }, []);
+
+  // Follow the live month only on the implicit URL. Explicit history and
+  // bookmarked months stay pinned, even if a tab slept through New Year.
+  useEffect(() => {
+    let timer: number;
+    const update = () => {
+      window.clearTimeout(timer);
+      const now = new Date();
+      const day = getCalendarDay(now);
+      if (day !== today) {
+        setToday(day);
+        const explicit = new URLSearchParams(window.location.search).has('month');
+        const next = range || !explicit ? day.slice(0, 7) : selectedMonth;
+        if (range || next !== selectedMonth || next === day.slice(0, 7)) {
+          setSelectedMonth(next);
+          setCollapsedDays(new Set());
+          void loadMonth(next, range ? {range, day} : undefined);
+        }
+      }
+      const midnight = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() + 1));
+      timer = window.setTimeout(update, midnight.getTime() - now.getTime());
+    };
+    timer = window.setTimeout(update, 0);
+    document.addEventListener("visibilitychange", update);
+    return () => {
+      window.clearTimeout(timer);
+      document.removeEventListener("visibilitychange", update);
+    };
+  }, [today, range, selectedMonth, loadMonth]);
 
   const handleMonthChange = useCallback((month: string) => {
     if (month === selectedMonth) {
@@ -356,9 +372,11 @@ export default function CalendarClientPage({ initialMonth, initialMonthData, tod
     setSelectedMonth(month);
     setCollapsedDays(new Set());
     setIsMonthLoading(true);
-    window.history.pushState(null, "", calendarDestination(month, selectedPlatform, future, undefined, view));
+    const onwards = future && month >= currentMonth;
+    setFuture(onwards);
+    window.history.pushState(null, "", calendarDestination(month, selectedPlatform, onwards, undefined, view));
     void loadMonth(month);
-  }, [loadMonth, selectedMonth, selectedPlatform, future, view]);
+  }, [loadMonth, selectedMonth, selectedPlatform, future, view, currentMonth]);
 
   function changeFilters(platform: Platform | 'All', upcoming: boolean, nextView = view) {
     if (selectedPlatform === platform && future === upcoming && view === nextView) return;
@@ -366,7 +384,12 @@ export default function CalendarClientPage({ initialMonth, initialMonthData, tod
     setSelectedPlatform(platform);
     setFuture(upcoming);
     setCollapsedDays(new Set());
-    window.history.pushState(null, '', calendarDestination(selectedMonth, platform, upcoming, range, nextView));
+    const month = upcoming && selectedMonth < currentMonth ? currentMonth : selectedMonth;
+    if (month !== selectedMonth) {
+      setSelectedMonth(month);
+      void loadMonth(month);
+    }
+    window.history.pushState(null, '', calendarDestination(month, platform, upcoming, range, nextView));
   }
 
   useEffect(() => {
@@ -409,6 +432,18 @@ export default function CalendarClientPage({ initialMonth, initialMonthData, tod
               {['Monthly','This week','Last 30 days'][i]}
             </Link>
           ))}
+          {!range && (selectedMonth !== currentMonth || !future) && (
+            <button type="button" className="ml-auto min-h-10 rounded-xl px-3 font-medium text-accent hover:bg-accent/10"
+              onClick={() => {
+                if (selectedMonth !== currentMonth) {
+                  setSelectedMonth(currentMonth);
+                  void loadMonth(currentMonth);
+                }
+                setCollapsedDays(new Set());
+                setFuture(true);
+                window.history.pushState(null, '', calendarDestination(currentMonth, selectedPlatform, true, undefined, view));
+              }}>Today</button>
+          )}
         </nav>
         {span ? <p className="mt-2 text-xs text-secondary">{formatCalendarMetaDate(span.first)} to {formatCalendarMetaDate(span.last)} UTC &middot; Includes provisional and platform launches</p> : <div className="flex items-center gap-1">
           <button type="button" aria-label="Previous month" disabled={monthIndex<=0}
@@ -499,7 +534,7 @@ export default function CalendarClientPage({ initialMonth, initialMonthData, tod
               value={view} onChange={e=>changeFilters(selectedPlatform, future, calendarView(e.target.value.toLowerCase()))}>
               <option value="All">All events ({byPlatform.length})</option>
               {(['Confirmed','Scheduled','Unconfirmed'] as const).map(key =>
-                <option key={key} value={key}>{key} ({groups[key].length})</option>)}
+                <option key={key} value={key}>{key === 'Scheduled' ? 'Upcoming' : key} ({groups[key].length})</option>)}
             </select>
           </label>
           {(view!=='All' || future || selectedPlatform !== 'All') && <button type="button" onClick={() => changeFilters('All', false, 'All')}
@@ -514,7 +549,7 @@ export default function CalendarClientPage({ initialMonth, initialMonthData, tod
         <p role="status" className="text-sm text-secondary">Some release sources are unavailable. Showing the dates we could load.</p>
       )}
       <AnimatePresence mode="wait">
-        {isMonthLoading && monthData.month !== selectedMonth ? (
+        {isMonthLoading ? (
           <p key="month-loading" role="status" className="py-16 text-center text-secondary">Loading releases…</p>
         ) : games.length > 0 ? (
           <motion.div
@@ -566,7 +601,7 @@ export default function CalendarClientPage({ initialMonth, initialMonthData, tod
                           <div className="divide-y divide-border/50">
                             {dayGames.map((game) => {
                               const status = getCalendarStatus(game, today);
-                              const contextBadge = getCalendarContextBadge(game);
+                              const contextBadge = getCalendarContextBadge(game, status.label);
                               const contextNote = getCalendarContextNote(game);
                               const primaryHref = game.calendarHasDetailPage && game.slug ? `/game/${game.slug}` : game.calendarUrl;
                               const primaryIsExternal = !game.calendarHasDetailPage && Boolean(game.calendarUrl);
@@ -618,7 +653,7 @@ export default function CalendarClientPage({ initialMonth, initialMonthData, tod
                                   </div>
 
                                   <div className="shrink-0 text-right">
-                                    {game.score > 0 && !game.isProvisional && game.verdictLabel !== "COMING SOON" &&
+                                    {status.group === "Confirmed" && game.score > 0 && !game.isProvisional && game.verdictLabel !== "COMING SOON" &&
                                       !(game.releaseDate && game.releaseDate.slice(0, 10) > today) ? (
                                       <div className="text-center">
                                         <p className={`text-lg font-bold tabular-nums ${
@@ -683,9 +718,12 @@ export default function CalendarClientPage({ initialMonth, initialMonthData, tod
           >
             <CalendarX className="w-10 h-10 text-accent mx-auto" />
             <p className="text-foreground font-semibold text-lg">{monthData.unavailable ? "Release calendar is temporarily unavailable" : view !== 'All' || future || selectedPlatform !== 'All' ? 'No releases match these filters' : "No releases found for this period"}</p>
-            <p className="text-secondary text-sm max-w-md mx-auto">
-              Try selecting a different month, or browse games that are already available.
-            </p>
+            {!range && monthIndex >= 0 && monthIndex + 1 < monthOptions.length && (
+              <button type="button" onClick={() => handleMonthChange(monthOptions[monthIndex + 1].key)}
+                className="min-h-11 rounded-xl px-4 text-sm font-medium text-accent hover:bg-accent/10">
+                See {monthOptions[monthIndex + 1].label} <ChevronRight aria-hidden="true" className="inline size-4" />
+              </button>
+            )}
           </motion.div>
         )}
       </AnimatePresence>

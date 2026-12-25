@@ -1,6 +1,6 @@
 import { expect, it } from 'vitest';
 import { calendarPlatformOption } from '@/components/ui/PlatformIcon';
-import { discoveryGroups, discoveryLink, exploreFilterKey, EXPLORE_PLATFORMS, parseExploreFilters } from './explore-filters';
+import { isExploreChart, discoveryGroups, discoveryLink, exploreFilterKey, EXPLORE_PLATFORMS, parseExploreFilters } from './explore-filters';
 import { calendarDestination } from './calendar-filters';
 import { discoveryScopeError, parseSearchPageState } from '@/lib/search';
 
@@ -9,11 +9,13 @@ it('keeps discovery links scoped without duplicating the annual selector or cred
     const filters = parseExploreFilters(key => key === 'platform' ? platform : null);
     const links = discoveryGroups(filters, true).flatMap(group => group.links);
     expect(links.some(link => /popular-in-year|#studios/.test(link.href))).toBe(false);
-    for (const {href} of links.filter(link => link.href.startsWith('/search?'))) {
+    for (const {href} of links.filter(link => link.href.startsWith('/explore?'))) {
+      expect(isExploreChart(Object.fromEntries(new URL(href, 'https://example.test').searchParams))).toBe(true);
       const state = parseSearchPageState(new URL(href, 'https://example.test').searchParams);
       expect(discoveryScopeError(state.games)).toBeUndefined();
       expect(state.games.platform).toBe(platform);
     }
+    expect(links.some(link => link.href.startsWith('/search'))).toBe(false);
     expect(links.find(link => link.label === 'Most Played')?.href).toContain('activity=popular');
     expect(discoveryGroups(filters, false).flatMap(group => group.links)
       .some(link => /highest-rated|hidden-gems|developers/.test(link.href))).toBe(false);

@@ -94,23 +94,30 @@ export function visibleExploreSorts(type: RawgListType, data?: RawgListResponse)
   });
 }
 
-export function discoveryGroups({ platform }: ReturnType<typeof parseExploreFilters>, charts: boolean) {
+export const EXPLORE_CHART_SORTS = ['top-rated', 'highest-rated', 'hidden-gems', 'most-reviewed', 'trending', 'upcoming'];
+export function isExploreChart(params: Record<string, string | string[] | undefined>) {
+  return params.type === undefined && params.tab === undefined &&
+    typeof params.sort === 'string' && EXPLORE_CHART_SORTS.includes(params.sort);
+}
+
+export function discoveryGroups({ platform }: { platform: string }, charts: boolean) {
   const link = (label: string, href: string) => ({ label, href: discoveryLink(href, platform) });
   const chartScope = platform !== 'Android' && platform !== 'iOS';
   return [
     { title: 'Charts', links: [
-      link('Verdict Picks', '/search?sort=top-rated'),
+      link('Verdict Picks', '/explore?sort=top-rated'),
       ...(charts && chartScope ? [
-        link('Highest Rated', '/search?sort=highest-rated'),
-        link('Hidden Gems', '/search?sort=hidden-gems'),
+        link('Highest Rated', '/explore?sort=highest-rated'),
+        link('Hidden Gems', '/explore?sort=hidden-gems'),
+        link('Most Reviewed', '/explore?sort=most-reviewed'),
       ] : []),
     ] },
     { title: 'Steam activity', links: [
-      link('Trending Up', '/search?sort=trending'),
-      link('Most Played', '/search?sort=trending&activity=popular'),
+      link('Trending Up', '/explore?sort=trending'),
+      link('Most Played', '/explore?sort=trending&activity=popular'),
     ] },
     { title: 'Discover', links: [
-      link('Upcoming by date', '/search?sort=upcoming'),
+      link('Upcoming by date', '/explore?sort=upcoming'),
       ...(charts ? [link('Game developers', '/developers')] : []),
     ] },
   ];

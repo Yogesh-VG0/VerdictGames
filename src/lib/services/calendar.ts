@@ -24,7 +24,7 @@ export const CALENDAR_REVALIDATE_SECONDS = 300;
 export const CALENDAR_API_CACHE_CONTROL = `s-maxage=${CALENDAR_REVALIDATE_SECONDS}, stale-while-revalidate=3600`;
 export const CALENDAR_DEFAULT_LIMIT = 200;
 export const CALENDAR_MAX_LIMIT = 200;
-const CALENDAR_MONTH_CACHE_NAMESPACE = "calendar-month-v18";
+const CALENDAR_MONTH_CACHE_NAMESPACE = "calendar-month-v19";
 
 export function normalizeCalendarLimit(limit?: number): number {
   return Number.isFinite(limit) && Number(limit) > 0
@@ -135,7 +135,7 @@ async function fetchCalendarMonth(month: string, limit: number): Promise<Calenda
   const items = mergeCalendarGames(dbGames, gxCalendar.items).filter(game => game.releaseDate?.slice(0, 7) === month);
   const today = new Date().toISOString().slice(0, 10);
   for (const game of items) {
-    if (!game.releaseTiming || game.releaseDate !== game.calendarOriginalReleaseDate) {
+    if (!game.releaseTiming) {
       game.releaseTiming = resolveReleaseTiming(game.releaseDate, { upcoming: game.releaseDate > today });
     }
   }
@@ -146,11 +146,17 @@ async function fetchCalendarMonth(month: string, limit: number): Promise<Calenda
       if (!isPublicSafeGame({ title: game.name, tags: game.tags, genres: game.genres })) continue;
       const timing = game.releaseTiming ?? resolveReleaseTiming(game.released, { upcoming: true, tba: game.tba });
       const titleKey = normalizeTitle(game.name);
-      const matches = items.filter(entry => entry.slug === game.slug || normalizeTitle(entry.title) === titleKey);
+      // Do not transfer a date or launch milestone across homonyms or editions.
+      const matches = items.filter(entry => {
+        if (entry.rawgId && game.rawgId && entry.rawgId !== game.rawgId) return false;
+        if (game.catalogueId && entry.calendarHasDetailPage && entry.id === game.catalogueId) return true;
+        return Boolean(entry.slug && entry.slug === game.slug && titleKey && normalizeTitle(entry.title) === titleKey);
+      });
       if (matches.length) {
         for (const match of matches) {
           const date = timing.precision === 'day' ? timing.value : game.released;
           if (match.releaseDate.slice(0, 10) !== date && match.releaseTiming?.precision === 'day') continue;
+          if (match.releaseStatus === 'released') continue;
           match.releaseTiming = timing;
           if (game.landscapeImage && game.catalogueId && game.catalogueId === match.id && (!match.headerImage || match.headerImage === match.coverImage)) {
             match.headerImage = game.landscapeImage;
