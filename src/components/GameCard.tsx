@@ -285,7 +285,7 @@ export default function GameCard({
             {hasRealScore(game) && (
               <div
                 className={cn(
-                  "rounded-xl px-2 py-1 flex items-center gap-1",
+                  "rounded-lg px-1.5 py-0.5 flex items-center gap-1",
                   "hero-score-palette bg-[#050509] border border-white/15 text-base font-bold tabular-nums",
                   scoreColor(game.score),
                   "transition-colors duration-150"
@@ -293,7 +293,7 @@ export default function GameCard({
                 title={ratingTitle}
               >
                 {game.score}
-                <span className="text-[10px] text-white/80 font-medium uppercase">{ratingLabel}</span>
+                {game.isPreview && <span className="text-[10px] text-white/80 font-medium uppercase">{ratingLabel}</span>}
               </div>
             )}
             {isUnreleased(game) && (
@@ -328,14 +328,9 @@ export default function GameCard({
 
           {game.verdictLabel === 'NOT YET RATED' && <VerdictBadge label={game.verdictLabel} size="sm" />}
           {hasRealScore(game) && game.confidence != null && game.confidence < 0.3 && <p className="text-xs text-secondary">Limited rating evidence</p>}
-          {measured ? signal : <div className="flex flex-wrap items-center gap-1 text-xs text-secondary font-medium min-h-[16px]">
-            {game.releaseStatus === 'early-access' && !isUnreleased(game) ? <span className="font-semibold text-accent">Early Access</span> : game.genres.length > 0 ? game.genres.slice(0, 2).map((g, i) => (
-              <span key={g}>
-                {i > 0 && <span className="mx-0.5 opacity-40">&middot;</span>}
-                {g}
-              </span>
-            )) : <span className="opacity-0">—</span>}
-          </div>}
+          {measured ? signal : <p className="truncate text-xs text-secondary font-medium">
+            {game.releaseStatus === 'early-access' && !isUnreleased(game) ? <span className="font-semibold text-accent">Early Access</span> : game.genres.length > 0 ? game.genres.slice(0, 2).join(' · ') : null}
+          </p>}
         </div>
       </article>
     </CardFrame>

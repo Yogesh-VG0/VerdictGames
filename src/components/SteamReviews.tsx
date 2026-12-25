@@ -4,7 +4,7 @@ import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { getSteamReviews, type SteamPlayerReview } from "@/lib/api";
 import { cn, formatDate } from "@/lib/utils";
-import { ChevronLeft, ChevronRight } from "lucide-react";
+import { ChevronLeft, ChevronRight, ThumbsDown, ThumbsUp } from "lucide-react";
 
 interface SteamReviewsProps {
   slug: string;
@@ -32,18 +32,18 @@ function ReviewCard({ review }: { review: SteamPlayerReview }) {
         <div className="flex items-center gap-2">
           <span className={cn(
             "text-lg",
-            review.votedUp ? "text-pixel-green" : "text-red-400"
+            review.votedUp ? "text-pixel-green" : "text-danger"
           )}>
-            {review.votedUp ? "👍" : "👎"}
+            {review.votedUp ? <ThumbsUp aria-hidden="true" className="size-4" /> : <ThumbsDown aria-hidden="true" className="size-4" />}
           </span>
           <span className={cn(
             "text-xs font-semibold uppercase tracking-wide",
-            review.votedUp ? "text-pixel-green" : "text-red-400"
+            review.votedUp ? "text-pixel-green" : "text-danger"
           )}>
             {review.votedUp ? "Recommended" : "Not Recommended"}
           </span>
         </div>
-        <span className="text-[10px] text-tertiary font-medium">
+        <span className="text-[11px] text-secondary font-medium">
           {formatPlaytime(review.playtimeAtReview)} at review
         </span>
       </div>
@@ -54,7 +54,7 @@ function ReviewCard({ review }: { review: SteamPlayerReview }) {
       </p>
 
       {/* Footer: helpful count */}
-      <div className="flex items-center gap-3 text-[10px] text-tertiary">
+      <div className="flex items-center gap-3 text-[11px] text-secondary">
         {review.votesUp > 0 && (
           <span>{review.votesUp} found helpful</span>
         )}
@@ -62,7 +62,7 @@ function ReviewCard({ review }: { review: SteamPlayerReview }) {
           <span>{formatDate(review.authoredAt)}</span>
         )}
         {review.steamPurchase && (
-          <span className="text-pixel-cyan/70">Steam Purchase</span>
+          <span className="text-pixel-cyan">Steam Purchase</span>
         )}
       </div>
     </div>
@@ -99,6 +99,8 @@ function NumberedPagination({
   return (
     <div className="flex items-center justify-center gap-1.5 pt-2">
       <button
+        type="button"
+        aria-label="Previous Steam reviews page"
         onClick={() => onPageChange(currentPage - 1)}
         disabled={currentPage === 1}
         className="p-1.5 rounded-lg border border-border text-secondary hover:text-foreground hover:bg-surface-2 transition-colors disabled:opacity-30 disabled:cursor-not-allowed"
@@ -111,6 +113,9 @@ function NumberedPagination({
         ) : (
           <button
             key={page}
+            type="button"
+            aria-label={`Steam reviews page ${page}`}
+            aria-current={page === currentPage ? 'page' : undefined}
             onClick={() => onPageChange(page)}
             className={cn(
               "min-w-[28px] h-7 rounded-lg text-[11px] font-medium transition-colors",
@@ -124,6 +129,8 @@ function NumberedPagination({
         )
       )}
       <button
+        type="button"
+        aria-label="Next Steam reviews page"
         onClick={() => onPageChange(currentPage + 1)}
         disabled={currentPage === totalPages}
         className="p-1.5 rounded-lg border border-border text-secondary hover:text-foreground hover:bg-surface-2 transition-colors disabled:opacity-30 disabled:cursor-not-allowed"
@@ -186,7 +193,7 @@ export default function SteamReviews({ slug, className, initialData }: SteamRevi
             href={steamUrl}
             target="_blank"
             rel="noopener noreferrer"
-            className="text-xs text-pixel-cyan hover:text-pixel-cyan/80 transition-colors font-medium"
+            className="inline-flex min-h-8 items-center text-xs text-pixel-cyan hover:text-pixel-cyan/80 transition-colors font-medium"
           >
             View on Steam →
           </a>

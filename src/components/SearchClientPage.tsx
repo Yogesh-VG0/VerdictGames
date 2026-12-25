@@ -9,7 +9,7 @@ import Pagination, { PageLink } from "./ui/Pagination";
 import Link from "next/link";
 import { useQuery } from "@tanstack/react-query";
 import { motion, AnimatePresence } from "framer-motion";
-import { Calendar, ChevronLeft, ChevronRight, Clock, ExternalLink, Flame, Gamepad2, Gift, RotateCcw, Search as SearchIcon, Sparkles, Tag, Trophy } from "lucide-react";
+import { Calendar, ChevronDown, ChevronLeft, ChevronRight, Clock, ExternalLink, Flame, Gamepad2, Gift, RotateCcw, Search as SearchIcon, SlidersHorizontal, Sparkles, Tag, Trophy } from "lucide-react";
 import StudioPicker from "@/components/StudioPicker";
 import FilterChips from "@/components/ui/FilterChips";
 import GameGrid from "@/components/GameGrid";
@@ -123,7 +123,7 @@ function getSearchPageHeader(browseTab: SearchBrowseTab, freeSubTab: FreeSubTab,
     default:
       return {
         title: "Browse Games",
-        subtitle: "Search the catalogue or explore games by review count.",
+        subtitle: "Search every game, or narrow by platform, genre and year.",
         gradient: "linear-gradient(90deg, #6366f1 0%, #8b5cf6 25%, #a78bfa 50%, #8b5cf6 75%, #6366f1 100%)",
         icon: <SearchIcon className="w-6 h-6 text-accent" />,
       };
@@ -677,8 +677,10 @@ function SearchClientPageContent({
         }
       }}>
         <button ref={filterTrigger} type="button" aria-controls="search-filter-controls" aria-expanded={filtersOpen} onClick={() => setFiltersOpen(!filtersOpen)}
-          className="md:hidden w-full text-left rounded-xl border border-border px-4 py-3 text-sm font-medium text-foreground">
+          className="md:hidden flex min-h-11 w-full items-center gap-2 text-left rounded-xl border border-border bg-surface px-3 text-sm font-medium text-foreground">
+          <SlidersHorizontal size={16} aria-hidden="true" />
           {explore ? 'Filters' : 'Filters and sorting'}{activeFilterCount ? ` (${activeFilterCount} active)` : ''}
+          <ChevronDown size={16} aria-hidden="true" className={cn('ml-auto motion-safe:transition-transform', filtersOpen && 'rotate-180')} />
         </button>
         {activeFilterCount > 0 && (
           <div role="group" aria-label="Active filters" className="my-3 flex flex-wrap items-center gap-2">
@@ -968,7 +970,7 @@ function SearchClientPageContent({
               <div className="mb-4 flex flex-wrap items-center gap-2">
                 <p className="text-xs text-secondary">
                   {discovery ? `${games.length} matching game${games.length === 1 ? '' : 's'}${data?.totalIsExact ? '' : ' on this page'}` :
-                    `Showing ${(page - 1) * (data?.pageSize ?? 25) + 1}–${Math.min(page * (data?.pageSize ?? 25), totalCount)} of ${totalCount} game${totalCount !== 1 ? 's' : ''}${data?.totalIsExact === false ? ' in this discovery selection' : ''}`}
+                    `Showing ${(page - 1) * (data?.pageSize ?? 25) + 1}–${Math.min(page * (data?.pageSize ?? 25), totalCount)} of ${totalCount.toLocaleString('en-US')} game${totalCount !== 1 ? 's' : ''}${data?.totalIsExact === false ? ' in this discovery selection' : ''}`}
                 </p>
                 {isResultsRefreshing && (
                   <div className="w-3.5 h-3.5 border-2 border-accent border-t-transparent rounded-full animate-spin" />
@@ -1226,7 +1228,7 @@ function SearchClientPageContent({
             </div>
           )}
           <p className="text-center text-[10px] text-tertiary pt-6">
-            Deal data powered by <a href="https://gxcorner.games" target="_blank" rel="noopener noreferrer" className="text-accent hover:underline">GX Corner</a>
+            Deal data powered by <a href="https://gxcorner.games" target="_blank" rel="noopener noreferrer" className="text-accent underline underline-offset-2">GX Corner</a>
           </p>
         </div>
       )}
@@ -1597,7 +1599,7 @@ function SearchClientPageContent({
           )}
 
           <p className="text-center text-[10px] text-tertiary pt-6">
-            Game data powered by <a href="https://gxcorner.games" target="_blank" rel="noopener noreferrer" className="text-accent hover:underline">GX Corner</a>
+            Game data powered by <a href="https://gxcorner.games" target="_blank" rel="noopener noreferrer" className="text-accent underline underline-offset-2">GX Corner</a>
           </p>
         </div>
       )}

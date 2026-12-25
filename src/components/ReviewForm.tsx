@@ -91,7 +91,7 @@ export default function ReviewForm({ gameId, gameSlug, onAuthRequired, onSuccess
           onClick={handleOpen}
           className="w-full py-3 rounded-xl border border-dashed border-accent/30 text-sm font-medium text-accent hover:bg-accent/5 hover:border-accent/50 transition-all"
         >
-          ✍️ Write a Review
+          Write a review
         </button>
       )}
 

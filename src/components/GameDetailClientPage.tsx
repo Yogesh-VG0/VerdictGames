@@ -34,7 +34,6 @@ import HeroImage from "@/components/ui/HeroImage";
 import SafeImage from "@/components/ui/SafeImage";
 import ScoreRing from "@/components/ui/ScoreRing";
 import VerdictBadge from "@/components/ui/VerdictBadge";
-import PixelBadge from "@/components/ui/PixelBadge";
 import PixelButton from "@/components/ui/PixelButton";
 import MediaCarousel from "@/components/MediaCarousel";
 import ReviewCard from "@/components/ReviewCard";
@@ -55,7 +54,7 @@ import { formatReleaseTiming, resolveReleaseTiming } from '@/lib/utils/release-t
 import { aWayOutDeveloper, valheimDeveloper } from '@/lib/utils/reviewed-game-metadata.mjs';
 import {
   Zap, Trophy, Newspaper, MessageSquare, Clock,
-  BarChart3, Target, ThumbsUp, ThumbsDown, Gamepad2,
+  BarChart3, Target, ThumbsUp, ThumbsDown, Gamepad2, Rocket,
   Smartphone, Tag, Globe, ChevronLeft, ChevronRight, Monitor, Share2, Home, Copy, Check,
   ArrowUpRight, Building2,
 } from "lucide-react";
@@ -97,8 +96,8 @@ function StatBar({ value, max, label, color }: { value: number; max: number; lab
 }
 
 function PanelRetry({ label, retry }: { label: string; retry: () => void }) {
-  return <button type="button" onClick={retry} className="text-left text-sm text-accent">
-    {label} temporarily unavailable. Try again
+  return <button type="button" onClick={retry} className="flex min-h-11 w-full flex-wrap items-center gap-x-2 text-left text-sm text-secondary">
+    {label} temporarily unavailable. <span className="font-medium text-accent underline underline-offset-4">Try again</span>
   </button>;
 }
 
@@ -547,7 +546,7 @@ export default function GameDetailClientPage({
   return (
     <div className="space-y-0">
       {isRefetchError && <div role="status" className="px-4 py-2">
-        <PanelRetry label="Updated game details" retry={() => void refetchGame()} />
+        <div className="mx-auto max-w-[1400px] px-4"><PanelRetry label="Updated game details" retry={() => void refetchGame()} /></div>
       </div>}
       {/* ═══════════════ HERO ═══════════════ */}
       <section className="relative">
@@ -560,7 +559,7 @@ export default function GameDetailClientPage({
             />
           ) : (
             <div className="w-full h-full bg-gradient-to-br from-accent/20 via-surface to-pixel-cyan/10 flex items-center justify-center">
-              <span className="text-7xl opacity-30">🎮</span>
+              <Gamepad2 aria-hidden="true" className="size-16 text-accent/30" />
             </div>
           )}
           {/* Multi-layer gradients — always dark so images stay vibrant */}
@@ -641,14 +640,14 @@ export default function GameDetailClientPage({
         {/* Breadcrumbs + Share */}
         <div className="flex items-center justify-between mb-6">
           <nav aria-label="Breadcrumb" className="flex items-center gap-1.5 text-xs text-tertiary overflow-hidden">
-            <Link prefetch={false} href="/" className="flex items-center gap-1 hover:text-foreground transition-colors shrink-0">
+            <Link prefetch={false} href="/" className="flex min-h-8 min-w-6 items-center gap-1 hover:text-foreground transition-colors shrink-0">
               <Home aria-hidden="true" className="w-3.5 h-3.5" />
               <span className="sr-only sm:not-sr-only">Home</span>
             </Link>
             <ChevronRight className="w-3 h-3 shrink-0" />
             {game.genres[0] && (
               <>
-                <Link href={`/search?genre=${encodeURIComponent(game.genres[0])}`} prefetch={false} className="hover:text-foreground transition-colors shrink-0">
+                <Link href={`/search?genre=${encodeURIComponent(game.genres[0])}`} prefetch={false} className="inline-flex min-h-8 items-center hover:text-foreground transition-colors shrink-0">
                   {game.genres[0]}
                 </Link>
                 <ChevronRight className="w-3 h-3 shrink-0" />
@@ -730,7 +729,7 @@ export default function GameDetailClientPage({
                   className="scroll-mt-24 rounded-2xl border border-accent/20 bg-surface overflow-hidden"
                 >
                   <div className="p-6 md:p-8 text-center space-y-4">
-                    <div className="text-4xl">🚀</div>
+                    {isProvisional && <Rocket aria-hidden="true" className="mx-auto size-8 text-accent" />}
                     <div className="inline-flex items-center gap-2 px-4 py-2 rounded-full bg-accent/10 border border-accent/20">
                       <span className="w-2 h-2 rounded-full bg-accent" aria-hidden="true" />
                       <span className="text-sm font-bold text-accent uppercase tracking-wider">
@@ -745,8 +744,8 @@ export default function GameDetailClientPage({
                     </div>
                     <p className="text-sm text-secondary max-w-md mx-auto leading-relaxed">
                       {game.verdictLabel === 'CANCELLED' ? 'Development has been cancelled. Previous release estimates no longer apply.' : game.releaseStatus?.replace('_','-') === 'early-access' ? 'Playable now in Early Access. The full release is still pending; its date may change.' : !isPreviewGame && game.verdictLabel === 'NOT YET RATED' ? 'There is not enough rating evidence for a Verdict yet.' : isPreviewGame
-                        ? `This page uses external metadata while verdict.games prepares full tracking, reviews, and richer coverage for ${game.title}.`
-                        : "This game page is awaiting full data enrichment. Scores, reviews, and detailed information will be populated automatically when source data becomes available."}
+                        ? "Details come from RAWG. This game doesn’t have a Verdict yet."
+                        : "There’s no Verdict yet. Scores and reviews appear once the game is out and has enough ratings."}
                     </p>
                     {previewRating && (
                       <p className="text-sm text-secondary">
@@ -1024,25 +1023,25 @@ export default function GameDetailClientPage({
             {/* ── Performance & System Requirements ── */}
             <FadeInSection>
               <section className="rounded-2xl border border-border bg-surface p-5 md:p-6 space-y-4">
-                <h3 className="text-sm font-bold text-foreground uppercase tracking-wider flex items-center gap-2">
-                  <Zap className="w-4 h-4 text-accent" /> Performance
+                <h3 className="text-sm font-bold text-foreground uppercase tracking-wider section-title-line flex items-center gap-2">
+                  {game.performanceNotes ? <><Zap className="w-4 h-4 text-accent" /> Performance</> : <><Monitor className="w-4 h-4 text-accent" /> System requirements</>}
                 </h3>
-                <p className="text-secondary text-sm leading-relaxed">
-                  {game.performanceNotes || "Verified performance information is not available yet. Check the publisher's requirements and platform-specific reviews."}
-                </p>
+                {game.performanceNotes && <p className="text-secondary text-sm leading-relaxed">{game.performanceNotes}</p>}
+                {/* A panel stays in place while Steam answers, so later sections do not jump. */}
+                {!game.performanceNotes && !sysReqData?.requirements?.pc && !hasSystemRequirementsError && (
+                  <p className="text-sm text-secondary">{game.steamAppId && (isSystemRequirementsLoading || !loadSecondary) ? 'Loading requirements…' : 'The store doesn’t list PC requirements for this game.'}</p>
+                )}
                 {/* System requirements from Steam API — side-by-side on desktop */}
                 {sysReqData?.requirements?.pc && (
-                  <div className="space-y-3 pt-2 border-t border-border">
-                    <p className="text-[11px] uppercase tracking-wider text-tertiary font-semibold flex items-center gap-1.5 pt-2">
-                      <Monitor className="w-3.5 h-3.5" /> System Requirements
-                    </p>
+                  <div className={cn("space-y-3", game.performanceNotes && "border-t border-border pt-4")}>
+                    {game.performanceNotes && <p className="text-xs font-semibold text-secondary">System requirements</p>}
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                       {sysReqData.requirements.pc.minimum && (
                         <div className="space-y-2">
-                          <p className="text-[10px] font-bold text-foreground uppercase tracking-wide">Minimum</p>
+                          <p className="text-xs font-semibold text-foreground">Minimum</p>
                           <div className="grid gap-1.5">
                             {Object.entries(sysReqData.requirements.pc.minimum).map(([key, val]) => (
-                              <div key={key} className="text-[11px]">
+                              <div key={key} className="text-xs">
                                 <span className="text-tertiary font-medium block">{key}</span>
                                 <span className="text-secondary">{val}</span>
                               </div>
@@ -1052,10 +1051,10 @@ export default function GameDetailClientPage({
                       )}
                       {sysReqData.requirements.pc.recommended && (
                         <div className="space-y-2">
-                          <p className="text-[10px] font-bold text-foreground uppercase tracking-wide">Recommended</p>
+                          <p className="text-xs font-semibold text-foreground">Recommended</p>
                           <div className="grid gap-1.5">
                             {Object.entries(sysReqData.requirements.pc.recommended).map(([key, val]) => (
-                              <div key={key} className="text-[11px]">
+                              <div key={key} className="text-xs">
                                 <span className="text-tertiary font-medium block">{key}</span>
                                 <span className="text-secondary">{val}</span>
                               </div>
@@ -1256,22 +1255,15 @@ export default function GameDetailClientPage({
                   </h3>
                   <dl className="space-y-3 text-sm">
                     <div className="flex items-start justify-between gap-4">
-                      <dt className="text-tertiary pt-1">Developer</dt>
+                      <dt className="text-tertiary">Developer</dt>
                       <dd className="text-right">
                         {developerName && developerHref ? (
                           <Link
                             href={developerHref}
                             prefetch={false}
-                            className="group inline-flex flex-col items-end gap-1 rounded-xl border border-accent/20 bg-accent/10 px-3 py-2 transition-all hover:border-accent/40 hover:bg-accent/15 hover:shadow-[0_0_20px_-12px_rgba(34,211,238,0.55)]"
+                            className="inline-flex min-h-6 items-center font-medium text-accent underline-offset-4 hover:underline"
                           >
-                            <span className="inline-flex items-center gap-1.5 text-foreground font-semibold">
-                              <Building2 aria-hidden="true" className="w-3.5 h-3.5 text-accent" />
-                              <span>{developerName}</span>
-                              <ArrowUpRight aria-hidden="true" className="w-3.5 h-3.5 text-accent transition-transform duration-200 group-hover:-translate-y-0.5 group-hover:translate-x-0.5" />
-                            </span>
-                            <span className="text-[10px] font-bold uppercase tracking-[0.14em] text-accent">
-                              Open developer page
-                            </span>
+                            {developerName}
                           </Link>
                         ) : developerName || "—"}
                       </dd>
@@ -1298,17 +1290,10 @@ export default function GameDetailClientPage({
                         <dd className="text-foreground font-medium text-right">{reviewedSteamModes}</dd>
                       </div>
                     )}
-                    <div className="flex justify-between">
-                      <dt className="text-tertiary">Monetization</dt>
-                      <dd>
-                        <PixelBadge
-                          variant={game.monetization === "Paid" ? "success" : game.monetization === "Free" ? "accent" : "warning"}
-                          size="sm"
-                        >
-                          {game.monetization}
-                        </PixelBadge>
-                      </dd>
-                    </div>
+                    {game.monetization !== "Unknown" && <div className="flex justify-between">
+                      <dt className="text-tertiary">Price</dt>
+                      <dd className="font-medium text-foreground">{game.monetization}</dd>
+                    </div>}
                   </dl>
                 </section>
               </FadeInSection>
@@ -1474,7 +1459,7 @@ export default function GameDetailClientPage({
                           href={game.steamUrl}
                           target="_blank"
                           rel="noopener noreferrer"
-                          className="block text-center text-xs text-accent hover:text-accent-hover font-medium transition-colors pt-1"
+                          className="flex min-h-8 items-center justify-center text-xs text-accent hover:text-accent-hover font-medium transition-colors"
                         >
                           View all reviews on Steam →
                         </a>
@@ -1548,7 +1533,7 @@ export default function GameDetailClientPage({
             {/* ── Steam Player Reviews ── */}
             {!isPreviewGame && (
               <FadeInSection>
-                <section className="rounded-2xl border border-border bg-surface p-5 md:p-6">
+                <section className="empty:hidden rounded-2xl border border-border bg-surface p-5 md:p-6">
                   {steamReviewSummary && (
                     <p className="mb-3 text-sm text-secondary">
                       {steamReviewSummary.label} on Steam · {steamReviewSummary.positive.toLocaleString()} positive

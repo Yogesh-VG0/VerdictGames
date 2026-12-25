@@ -9,7 +9,7 @@ import { deleteReview, voteOnReview } from "@/lib/api";
 import { useAuth } from "@/hooks/useAuth";
 import HeroImage from "@/components/ui/HeroImage";
 import PlatformIcon from "@/components/ui/PlatformIcon";
-import { ThumbsUp, ThumbsDown } from "lucide-react";
+import { Gamepad2, ThumbsUp, ThumbsDown } from "lucide-react";
 
 interface ReviewCardProps {
   review: Review;
@@ -141,7 +141,7 @@ function ReviewCardContent({
                 fallbackClassName="bg-surface-2"
               />
             ) : (
-              <div className="w-full h-full flex items-center justify-center text-xs text-tertiary">🎮</div>
+              <div className="w-full h-full flex items-center justify-center text-tertiary"><Gamepad2 aria-hidden="true" className="size-5" /></div>
             )}
           </Link>
         )}

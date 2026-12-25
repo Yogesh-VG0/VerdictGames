@@ -56,7 +56,7 @@ function RailHeading({ title, subtitle, gradient, icon, links }: {
   links: [string, string][];
 }) {
   return (
-    <div className="mb-4 flex flex-wrap items-center justify-between gap-x-5 gap-y-1 sm:mb-8">
+    <div className="mb-4 flex flex-wrap items-center justify-between gap-x-5 gap-y-1 sm:mb-6">
       <SectionHeader {...{ title, subtitle, gradient, icon }} className="mb-0 sm:mb-0" />
       <nav aria-label={title} className="flex flex-wrap items-center gap-x-4">
         {links.map(([label, href]) => (

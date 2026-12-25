@@ -3,6 +3,7 @@
 import { useState, useRef, useCallback, useEffect } from "react";
 import { useRouter } from "next/navigation";
 import { useAuth } from "@/hooks/useAuth";
+import AuthModal from "@/components/AuthModal";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { getUserProfile } from "@/lib/api";
 import GradientText from "@/components/ui/GradientText";
@@ -17,7 +18,8 @@ const GENRE_OPTIONS = [
 ];
 
 export default function SettingsPage() {
-  const { user, refreshUser } = useAuth();
+  const { user, hasSession, loading: authLoading, refreshUser } = useAuth();
+  const [authOpen, setAuthOpen] = useState(false);
   const router = useRouter();
   const queryClient = useQueryClient();
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -151,10 +153,24 @@ export default function SettingsPage() {
     }
   };
 
+  if (authLoading) return <p role="status" className="py-16 text-center text-secondary">Loading your settings…</p>;
+  if (!user && hasSession) return <div role="alert" className="px-4 py-16 text-center space-y-4">
+    <h1 className="text-2xl font-bold">Your settings are temporarily unavailable</h1>
+    <p className="text-sm text-secondary">Your session is active, but we couldn&apos;t load your profile. Please try again.</p>
+    <button type="button" onClick={() => window.location.reload()} className="rounded-xl bg-action text-action-foreground px-5 py-2.5">Try again</button>
+  </div>;
+
   if (!user) {
     return (
-      <div className="max-w-2xl mx-auto px-4 py-12 text-center">
-        <p className="text-secondary">Please sign in to edit your profile.</p>
+      <div className="min-h-[60vh] flex flex-col items-center justify-center text-center space-y-4 px-4">
+        <Settings aria-hidden="true" className="w-12 h-12 text-accent mx-auto" />
+        <h1 className="text-2xl font-bold text-foreground">Your settings</h1>
+        <p className="text-sm text-secondary max-w-md">Sign in to change your profile, avatar and favorite genres.</p>
+        <button type="button" onClick={() => setAuthOpen(true)}
+          className="px-6 py-2.5 rounded-xl bg-action text-action-foreground text-sm font-semibold hover:bg-action-hover transition-colors">
+          Sign in
+        </button>
+        <AuthModal isOpen={authOpen} onClose={() => setAuthOpen(false)} message="Sign in to edit your profile" />
       </div>
     );
   }
