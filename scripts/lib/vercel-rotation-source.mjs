@@ -15,21 +15,27 @@ export async function checkRotationSource(sql, rotation, env=process.env) {
       createHash('sha256').update(JSON.stringify(ids)).digest('hex')!==excludedDigest)
     throw Error('Vercel maintenance admission failed');
 
-  const triggers=await sql.begin('read only',async tx=>{
+  assertRotationGuards(await readRotationGuards(sql));
+  const observation=await observeVercel({chunk:env.VERDICT_VERCEL_HOME_CHUNK,policy:env.CATALOGUE_PAIR_POLICY_ENABLED});
+  console.log('Verified enrichment origin '+JSON.stringify(observation));
+  return ids;
+}
+
+// Both writers must verify the same live membership. Bind a scalar digest,
+// avoiding JSONB re-encoding of a pre-serialized array by postgres.js.
+export async function readRotationGuards(sql) {
+  return await sql.begin('read only',async tx=>{
     await tx`SET LOCAL statement_timeout='1200ms'`;
     return tx`SELECT tgname,tgenabled,current_user AS actor,session_user AS login,
       catalogue_mutation.software_freeze_valid() AS frozen,
-      (SELECT jsonb_agg(w.game_id ORDER BY w.game_id) FROM catalogue_mutation.scoped_withdrawal w)
-        = ${JSON.stringify(ids)}::jsonb AS exclusions_match,
+      (SELECT count(*)=7 AND encode(sha256(convert_to(
+         '[' || string_agg(to_json(w.game_id)::text, ',' ORDER BY w.game_id) || ']', 'UTF8')), 'hex')
+         = ${excludedDigest}::text FROM catalogue_mutation.scoped_withdrawal w) AS exclusions_match,
       (SELECT encode(sha256(convert_to(replace(prosrc,chr(13)||chr(10),chr(10)),'UTF8')),'hex')
         FROM pg_proc WHERE oid='catalogue_mutation.reject_scoped_publication_mutation()'::regprocedure) AS guard
       FROM pg_catalog.pg_trigger
       WHERE tgrelid='public.games'::regclass AND NOT tgisinternal`;
   });
-  assertRotationGuards(triggers);
-  const observation=await observeVercel({chunk:env.VERDICT_VERCEL_HOME_CHUNK,policy:env.CATALOGUE_PAIR_POLICY_ENABLED});
-  console.log('Verified enrichment origin '+JSON.stringify(observation));
-  return ids;
 }
 
 const expected = {

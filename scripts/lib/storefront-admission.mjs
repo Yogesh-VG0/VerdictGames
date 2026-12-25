@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import {isFreshSlot} from '../../ops/maintenance-cron/slots.mjs';
 import {observeVercel} from '../observe-vercel.mjs';
-import {assertRotationGuards} from './vercel-rotation-source.mjs';
+import {assertRotationGuards,readRotationGuards} from './vercel-rotation-source.mjs';
 import {readDiscoveryReadiness} from './vercel-discovery-readiness.mjs';
 import {confirmDiscovery,publishOneDiscovery,quarantineDiscovery,rehearseDiscovery} from './vercel-discovery-rehearsal.mjs';
 
@@ -74,12 +74,7 @@ export async function admitStorefront(sql,run,source,proof,attempt,env=process.e
   const expected=await readDiscoveryReadiness(sql,run);
   assert.equal(expected.operator,operator);
   assert.equal(expected.slug,proof.record.slug);
-  const rows=await sql`SELECT tgname,tgenabled,current_user AS actor,session_user AS login,
-    catalogue_mutation.software_freeze_valid() AS frozen,
-    (SELECT encode(sha256(convert_to(replace(prosrc,chr(13)||chr(10),chr(10)),'UTF8')),'hex')
-      FROM pg_proc WHERE oid='catalogue_mutation.reject_scoped_publication_mutation()'::regprocedure) AS guard
-    FROM pg_catalog.pg_trigger WHERE tgrelid='public.games'::regclass AND NOT tgisinternal`;
-  assertRotationGuards(rows);
+  assertRotationGuards(await readRotationGuards(sql));
   const [pressure]=await sql`SELECT pg_database_size(current_database())<500000000 AND
     NOT EXISTS(SELECT FROM pg_locks WHERE relation IN ('public.games'::regclass,'public.game_sources'::regclass)
       AND mode<>'AccessShareLock') AND NOT EXISTS(SELECT FROM public.scheduler_runs
