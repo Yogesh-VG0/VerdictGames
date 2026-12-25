@@ -188,10 +188,11 @@ try {
         if (name === 'game' && width === 390) {
           const breadcrumb = page.getByRole('navigation', { name: 'Breadcrumb' });
           assert.equal(await breadcrumb.getByRole('link', { name: 'Home', exact: true }).getAttribute('href'), '/');
+          // The heading and the Details panel each link the studio once.
           const developer = page.getByRole('link', { name: 'Supergiant Games', exact: true });
-          const hub = page.getByRole('link', { name: 'Supergiant Games Open developer page', exact: true });
-          assert.equal(await developer.getAttribute('href'), '/developers/supergiant-games');
-          assert.equal(await hub.getAttribute('href'), '/developers/supergiant-games');
+          assert.equal(await developer.count(), 2);
+          assert.equal(await page.locator('#game-details').getByRole('link', { name: 'Supergiant Games', exact: true }).count(), 1);
+          for (const link of await developer.all()) assert.equal(await link.getAttribute('href'), '/developers/supergiant-games');
           const trailer = page.getByRole('button', { name: 'Play Hades trailer', exact: true });
           await trailer.scrollIntoViewIfNeeded();
           await trailer.locator('img').first().waitFor();
