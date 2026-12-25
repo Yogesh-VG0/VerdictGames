@@ -149,13 +149,13 @@ describe('bounded Recently Added cohort',()=>{
     }finally{rows[0].explore_primary_safe=first;rows[1].explore_primary_safe=second;}
   });
   it('reapplies platform and release-year filters to every bounded read',async()=>{
-    const result=await loadSearchResults({...request,platform:'PC',year:'2023'});
+    const result=await loadSearchResults({...request,platform:'PC',year:'2012'});
     expect(result.items).toHaveLength(25);
     expect(state.calls).toHaveLength(2);
     for(const call of state.calls){
       expect(call.filters).toContainEqual(['contains','platforms',['PC']]);
-      expect(call.filters).toContainEqual(['gte','release_date','2023-01-01']);
-      expect(call.filters).toContainEqual(['lte','release_date','2023-12-31']);
+      expect(call.filters).toContainEqual(['gte','release_date','2012-01-01']);
+      expect(call.filters).toContainEqual(['lte','release_date','2012-12-31']);
       expect(call.filters).toContainEqual(['order','created_at',{ascending:false}]);
     }
   });

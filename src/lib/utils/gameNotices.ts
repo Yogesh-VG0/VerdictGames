@@ -21,6 +21,14 @@ export function getGameNotices(game: Pick<Game, "slug" | "steamAppId"> & Partial
     ctaHref: '/game/' + owner.target,
     ctaLabel: 'View ' + owner.title,
   }];
+  // https://tobyfox.itch.io/deltarune and https://store.steampowered.com/app/1671210/
+  if (game.slug === 'deltarune-itch') return [{
+    id: 'separate-full-game',
+    title: 'This is the free demo',
+    body: 'It covers Chapters 1 and 2. The full game is a separate paid release from June 2025. Its Steam reviews and player counts do not apply here.',
+    ctaHref: 'https://store.steampowered.com/app/1671210/',
+    ctaLabel: 'View the full game on Steam',
+  }];
   // https://store.steampowered.com/app/730/CounterStrike_2/
   if (game.slug === 'counter-strike-2' && game.steamAppId === 730) return [{
     id: 'shared-steam-reviews',

@@ -42,6 +42,39 @@ export const storeReleases = [
   { id:'ae07a960-39e8-4053-b38a-7c3a7a5b452b', slug:'no-rest-for-the-wicked', app:1371980, rawg:973539,
     early:'2024-04-18', previous:'2026-10-30', target:'2027-03',
     announcement:'https://norestforthewicked.com/news/no-rest-for-the-wicked-1-0-delay-announcement' },
+  // Exact Steam apps that left Early Access. RAWG kept the first playable day
+  // or no lifecycle status. The earlier day is not presented as verified.
+  { id:'f81cc77c-b33d-419d-892d-aa450d6c0333', slug:'battlerite', app:504370, rawg:10031, full:'2017-11-08', previous:'2016-09-20', observedAt:'2026-12-25T20:05:00Z' },
+  { id:'6bd682d9-170e-4657-9888-7868e455de34', slug:'brotato', app:1942280, rawg:857690, full:'2023-06-23', previous:'2022-09-27', observedAt:'2026-12-25T20:05:00Z' },
+  { id:'f8a3d606-ae89-4d4c-81c1-a0a986713edb', slug:'carx-drift-racing-online', app:635260, rawg:44215, full:'2017-11-17', previous:'2017-07-07', observedAt:'2026-12-25T20:05:00Z' },
+  { id:'7303cc6a-2096-4a39-a6d9-692472ceb9c3', slug:'clone-drone-in-the-danger-zone', app:597170, rawg:9959, full:'2021-07-27', previous:'2016-09-26', observedAt:'2026-12-25T20:05:00Z' },
+  { id:'9d689387-60af-4fdb-a230-6838da9474f5', slug:'deep-rock-galactic-survivor', app:2321470, rawg:973786, full:'2025-09-17', previous:'2024-02-14', observedAt:'2026-12-25T20:05:00Z' },
+  { id:'df3b3ea1-3d90-470f-8d40-9b6a231cffbf', slug:'golf-with-your-friends', app:431240, rawg:10436, full:'2020-05-19', previous:'2016-01-29', observedAt:'2026-12-25T20:05:00Z' },
+  { id:'7f897f40-f479-47f0-9d56-a7da492cb632', slug:'green-hell', app:815370, rawg:61152, full:'2019-09-05', previous:'2018-08-29', observedAt:'2026-12-25T20:05:00Z' },
+  { id:'c0c11934-d1e1-4db3-b1ee-72b8d7d07e6b', slug:'gunfire-reborn', app:1217060, rawg:449160, full:'2021-11-17', previous:'2020-05-22', observedAt:'2026-12-25T20:05:00Z' },
+  { id:'8773d44f-9d58-4305-b49a-f8554b5d8dec', slug:'oxygen-not-included', app:457140, rawg:9880, full:'2019-07-30', previous:'2017-05-18', observedAt:'2026-12-25T20:05:00Z' },
+  { id:'0cb2f186-caa0-492c-ae2d-1cd17980f92d', slug:'pavlov-vr', app:555160, rawg:10204, full:'2024-12-04', previous:'2017-02-27', observedAt:'2026-12-25T20:05:00Z' },
+  { id:'f58da21b-0501-4d3e-b426-b1db45354a51', slug:'space-engineers', app:244850, rawg:10028, full:'2019-02-28', previous:'2013-10-23', observedAt:'2026-12-25T20:05:00Z' },
+  { id:'d3ab2965-f637-4823-ad8a-5efd1e6e93ec', slug:'stranded-deep', app:313120, rawg:10868, full:'2022-08-10', previous:'2015-01-23', observedAt:'2026-12-25T20:05:00Z' },
+  { id:'d9816754-9aac-420c-b39b-d9a28205c3b6', slug:'the-planet-crafter', app:1284190, rawg:758571, full:'2024-04-10', previous:'2022-03-23', observedAt:'2026-12-25T20:05:00Z' },
+  { id:'818894d7-d141-4eb4-a0aa-02f261b92442', slug:'vampire-the-masquerade-bloodhunt', app:760160, rawg:662357, full:'2022-04-27', previous:'2021-09-07', observedAt:'2026-12-25T20:05:00Z' },
+  { id:'10ee93a8-cdef-42af-861d-eb832747a9c1', slug:'against-the-storm', app:1336490, rawg:494484, full:'2023-12-08', observedAt:'2026-12-25T20:05:00Z' },
+  { id:'b79932dd-c091-48b8-8dd7-f35d817fed94', slug:'beat-saber', app:620980, rawg:58325, full:'2019-05-21', observedAt:'2026-12-25T20:05:00Z' },
+  { id:'3fe5857e-e446-43bc-8f87-a661d6ccd839', slug:'blade-and-sorcery', app:629730, rawg:258363, full:'2024-06-17', observedAt:'2026-12-25T20:05:00Z' },
+  { id:'371f5f50-cc6a-4671-979c-0a50e7c132fd', slug:'dave-the-diver', app:1868140, rawg:871264, full:'2023-06-28', observedAt:'2026-12-25T20:05:00Z' },
+  { id:'d3454688-d9b9-489b-b8be-1894f155fbe2', slug:'ender-lilies-quietus-of-the-knights', app:1369630, rawg:537743, full:'2021-06-22', observedAt:'2026-12-25T20:05:00Z' },
+  { id:'e667ce6c-cb3c-44d3-b744-0ca9d6bff216', slug:'kenshi', app:233860, rawg:11587, full:'2018-12-06', observedAt:'2026-12-25T20:05:00Z' },
+  { id:'5de72f8e-bdbd-466f-af7c-4b67b71d0f4f', slug:'last-epoch', app:899770, rawg:301516, full:'2024-02-21', observedAt:'2026-12-25T20:05:00Z' },
+  { id:'a4522189-5cac-4903-90c3-f51b3152b78e', slug:'northgard', app:466560, rawg:11214, full:'2018-03-06', observedAt:'2026-12-25T20:05:00Z' },
+  { id:'b548d39b-30dc-4a50-b745-e90f1a3212d9', slug:'sanabi', app:1562700, rawg:710407, full:'2023-11-09', observedAt:'2026-12-25T20:05:00Z' },
+  { id:'dcc3da60-45e4-4f99-9e13-2ecb03e933e2', slug:'skul-the-hero-slayer', app:1147560, rawg:412477, full:'2021-01-21', observedAt:'2026-12-25T20:05:00Z' },
+  { id:'de6c400a-8f20-4f7f-bf09-5f4ea192698a', slug:'slime-rancher-2', app:1657630, rawg:618709, full:'2025-09-23', observedAt:'2026-12-25T20:05:00Z' },
+  { id:'83b0965a-28fc-4fb3-8492-f0dcc5ba31b6', slug:'subnautica-below-zero', app:848450, rawg:287342, full:'2021-05-14', observedAt:'2026-12-25T20:05:00Z' },
+  { id:'09ecad5d-51dd-41e8-9459-1e5025ef874f', slug:'v-rising', app:1604030, rawg:602224, full:'2024-05-08', observedAt:'2026-12-25T20:05:00Z' },
+  { id:'b99113f4-d769-42f7-97a1-f2266a8a0f6b', slug:'wolcen-lords-of-mayhem', app:424370, rawg:11484, full:'2020-02-13', observedAt:'2026-12-25T20:05:00Z' },
+  { id:'cbb91ccb-73bb-42d2-853b-c65ce80fd149', slug:'wreckfest', app:228380, rawg:42060, full:'2018-06-13', observedAt:'2026-12-25T20:05:00Z' },
+  // The row that owns this app has no release day.
+  { id:'7277cd30-8793-4b76-8378-c3d85de83710', slug:'warhammer-40000-space-marine-2', app:2183900, rawg:988673, full:'2024-09-09', undated:true, observedAt:'2026-12-25T20:05:00Z' },
 ].map(entry => ({...entry, source:'https://store.steampowered.com/app/'+entry.app+'/',
   observedAt:entry.observedAt ?? ([221100,294100,594650,648800,1794680,588650].includes(entry.app) ? '2026-12-13T20:09:00Z' : '2026-12-13T19:13:00Z'), platform:'Steam', status:entry.full?'released':'early_access',
   precision:entry.full || entry.target?.length===10 ? 'day' : entry.target ? 'month' : 'tba'}));
@@ -49,6 +82,7 @@ export const storeReleases = [
 export function storeReleasePatch(row) {
   const item = storeReleases.find(r => r.app === row.steam_app_id && r.id === row.id && r.slug === row.slug);
   if (!item || (row.rawg_id != null && item.rawg !== row.rawg_id) ||
+      !(item.undated && row.release_date === null) &&
       ![item.previous,item.full,item.early,item.target].some(day => day && day === row.release_date) ||
       !['','released','full release','early access'].includes(String(row.release_status ?? '').toLowerCase().replace(/[_-]/g,' '))) return {};
   if (!item.full) return !row.release_status ? {release_status:'early_access'} : {};

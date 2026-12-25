@@ -53,6 +53,12 @@ export const reviewedDelistedOffers = [
   { id:'f7ced1ff-869f-4a62-ba89-e89e36287c1d', slug:'warface-ice-breaker', app:291480 },
 ];
 
+// https://tobyfox.itch.io/deltarune and https://rawg.io/games/deltarune
+const demo = {
+  id: 'eb9802ad-b53e-4a0b-8cff-c811ab200fe5', slug: 'deltarune-itch', rawg: 667350,
+  description: 'The free demo of DELTARUNE, Toby Fox’s parallel story to UNDERTALE. It contains Chapters 1 and 2. The full game is a separate paid release.',
+};
+
 // Evidence is the exact base-game listing in the US Steam store. Mobile
 // records were checked against Supercell's exact Google Play packages.
 const reviewedPaidApps = new Map([
@@ -76,6 +82,39 @@ const reviewedFreeApps = new Map([
   ['clash-royale', [415, 15707, '770fddbf-d17a-40de-bec1-1ae7e68842f9']],
 ]);
 
+// Nintendo's US store sells these exact titles for Switch 2 (checked
+// 2026-12-25). RAWG reports only the Switch family. `only` means that the
+// store has no listing for the first Switch. Rows keep every other platform.
+const switch2 = 'Nintendo Switch 2';
+/** @param {string[]} platforms @param {boolean} only */
+const withSwitch2 = (platforms, only) => [...new Set([...platforms.filter(name => !only || name !== 'Nintendo Switch'), switch2])];
+/** @type {Array<[string, string, number | null, boolean, string[]]>} */
+const switch2Listings = [
+  ['2aa4e805-67c2-4328-9adc-1af78c2e337e', 'ball-x-pit', 2062430, false, ['macOS', 'PC', 'Nintendo Switch']],
+  ['57659fff-5b0d-4f9c-8fe7-c2de7b7f3dbb', 'daemon-x-machina-titanic-scion', 1342490, true, ['PlayStation 5', 'Nintendo Switch', 'PC', 'Xbox Series X|S']],
+  ['70fe6b3b-471c-4218-af73-0474975b8992', 'donkey-kong-bananza', null, true, ['Nintendo Switch']],
+  ['73692a78-0bc1-485a-b34b-d255ec65b1bd', 'dragon-quest-i-and-ii-hd-2d-remake', 2893570, false, ['PC', 'Nintendo Switch', 'Xbox Series X|S', 'PlayStation 5']],
+  ['6ed87ba1-108a-4e1c-8892-cd16473aaae2', 'dragon-quest-vii-reimagined', null, false, ['PC', 'PlayStation 5', 'Xbox Series X|S', 'Nintendo Switch']],
+  ['2d809399-ccc4-46eb-a289-b10b828d764c', 'goodnight-universe', 2416100, false, ['PC', 'Nintendo Switch']],
+  ['25aa0a6e-052d-4ce5-9e0c-97471f3cceee', 'herdling', 3047750, false, ['PC', 'PlayStation 5', 'Nintendo Switch']],
+  ['3d381eca-1426-47c6-b053-e79ea6489c14', 'hyrule-warriors-age-of-imprisonment', null, true, ['Nintendo Switch']],
+  ['21ccc84f-5d8a-416a-a26c-691e0c5736a2', 'kirby-air-riders', null, true, ['Nintendo Switch']],
+  ['50554934-f91c-4cd7-a3fa-1edf28397f9d', 'lego-batman-legacy-of-the-dark-knight', 2215200, true, ['Xbox Series X|S', 'Nintendo Switch', 'PC', 'PlayStation 5']],
+  ['75983726-2338-49e3-8c3b-67b344d62d02', 'little-nightmares-iii', 1392860, false, ['PC', 'PlayStation 5', 'Xbox Series X|S', 'PlayStation 4', 'Nintendo Switch', 'Xbox One']],
+  ['9882cf2a-9f61-4176-8545-590ee97a9821', 'mario-kart-world', null, true, ['Nintendo Switch']],
+  ['474ec336-0fe6-49c0-a6a4-acc3b8429b47', 'mario-tennis-fever', null, true, ['Nintendo Switch']],
+  ['7fe6b77c-e186-41d9-a735-415aa1c70981', 'marvel-cosmic-invasion', null, false, ['Linux', 'Nintendo Switch', 'Xbox Series X|S', 'PC', 'PlayStation 4', 'PlayStation 5']],
+  ['1b576b7c-5c59-4c73-baeb-43c309aeddd5', 'metroid-prime-4-beyond', null, false, ['Nintendo Switch']],
+  ['7d64587e-662c-4d1c-ac36-0e26a08e8d28', 'mio-memories-in-orbit', null, false, ['PlayStation 5', 'Xbox Series X|S', 'PlayStation 4', 'PC', 'Nintendo Switch', 'Xbox One']],
+  ['427b19c4-c814-4867-abd4-97038b6c24ba', 'pokemon-pokopia', null, true, ['Nintendo Switch']],
+  ['7924ab91-e991-4f5f-a124-b63a79220e17', 'raidou-remastered-the-mystery-of-the-soulless-army', 2288350, false, ['PC', 'Xbox Series X|S', 'PlayStation 4', 'PlayStation 5', 'Nintendo Switch']],
+  ['75766b67-0ff1-43d1-97bf-da5bc408e8de', 'reanimal', null, true, ['PlayStation 5', 'Xbox Series X|S', 'Nintendo Switch', 'PC']],
+  ['734e76cc-77d0-45bd-b923-31148b03482b', 'splatoon-raiders', null, true, ['Nintendo Switch']],
+  ['150aca45-747e-4dae-97b2-b2a0b2443ce1', 'the-adventures-of-elliot-the-millennium-tales', null, true, ['Xbox Series X|S', 'Nintendo Switch', 'PC', 'PlayStation 5']],
+  ['06f5d4ed-3f9b-4512-b3bb-b965b22e9d57', 'trails-in-the-sky-1st-chapter', 3375780, false, ['PC', 'Nintendo Switch', 'PlayStation 5']],
+  ['00eba623-9e8a-4860-8204-938bb933a534', 'yoshi-and-the-mysterious-book', null, true, ['Nintendo Switch']],
+];
+
 // Native and currently playable platforms from the exact publisher listings.
 // EA retired first-generation Switch support on August 4, 2026.
 export const reviewedPlatformGames = [
@@ -96,12 +135,14 @@ export const reviewedPlatformGames = [
   { id: '77e1324e-881f-4707-9606-f3c540a8b0e8', slug: 'clive-barkers-hellraiser-revival', app: null,
     previous: ['PlayStation 5', 'Nintendo Switch', 'Xbox Series X|S', 'PC'],
     platforms: ['PC', 'PlayStation 5', 'Xbox Series X|S', 'Nintendo Switch 2'] },
+  ...switch2Listings.map(([id, slug, app, only, previous]) => ({ id, slug, app, previous, only, platforms: withSwitch2(previous, only) })),
 ];
 
 // RAWG appends a year to separate same-name entries. The publisher and the
 // exact Steam app name the 2026 release Mixtape. The slug stays addressable.
 // https://store.steampowered.com/app/2582320/Mixtape/
 export const reviewedTitles = [
+  { id: 'eb9802ad-b53e-4a0b-8cff-c811ab200fe5', slug: 'deltarune-itch', app: 1671210, previous: 'Deltarune (itch)', title: 'DELTARUNE Demo (Chapters 1 & 2)' },
   { id: '655d25a2-fcb9-4c1d-bbef-52eed279f41f', slug: 'mixtape-2025', app: 2582320, previous: 'Mixtape (2025)', title: 'Mixtape' },
 ];
 
@@ -123,7 +164,7 @@ const missingOffers = new Map([
 
 /**
  * @param {{id?: string, slug?: string, title?: string | null, steam_app_id?: number | null, steam_url?: string | null, rawg_id?: number | null, igdb_id?: number | null, release_date?: string | null, description?: string | null, screenshots?: string[] | null, header_image?: string | null, is_featured_manual?: boolean | null, developer?: string | null, publisher?: string | null, platforms?: string[] | null, monetization?: string | null, is_free?: boolean | null}} row
- * @returns {{title?: string, developer?: string, publisher?: string, description?: string, cover_image?: string, header_image?: string, is_free?: boolean, release_status?: string, monetization?: 'Paid'|'Free'|'Unknown', platforms?: string[], release_date?: string, steam_app_id?: null, steam_url?: string | null, reviewed_full_release_month?: string, reviewed_identity_release_date?: string, igdb_id?: null, igdb_url?: null, igdb_rating?: null, igdb_summary?: null, screenshots?: string[], critic_score?: number | null, critic_source_count?: number, confidence?: number, score?: number, verdict_score?: number}}
+ * @returns {{title?: string, price_current?: null, price_lowest?: null, price_deal_url?: null, developer?: string, publisher?: string, description?: string, cover_image?: string, header_image?: string, is_free?: boolean, release_status?: string, monetization?: 'Paid'|'Free'|'Unknown', platforms?: string[], release_date?: string, steam_app_id?: null, steam_url?: string | null, reviewed_full_release_month?: string, reviewed_identity_release_date?: string, igdb_id?: null, igdb_url?: null, igdb_rating?: null, igdb_summary?: null, screenshots?: string[], critic_score?: number | null, critic_source_count?: number, confidence?: number, score?: number, verdict_score?: number}}
  */
 export function reviewedGameMetadata(row) {
   const studio = reviewedStoreDevelopers.find(([id, slug, app, previous]) =>
@@ -146,6 +187,15 @@ export function reviewedGameMetadata(row) {
     if (Array.isArray(row.platforms)) {
       patch.platforms = [...new Set([...row.platforms, 'PlayStation 5', 'Xbox Series X|S'])];
     }
+  }
+  if (row.id === demo.id && row.slug === demo.slug && row.rawg_id === demo.rawg) {
+    // RAWG 667350 is the free itch.io demo. Steam 1671210 is the paid game
+    // from June 4, 2025 and Steam 1690940 is its demo. The legacy app claim
+    // fence removes the paid game's reviews, players and price from this row.
+    Object.assign(patch, { is_free: true, monetization: 'Free', price_current: null, price_lowest: null, price_deal_url: null });
+    if (row.developer === '8-4') patch.developer = 'Toby Fox';
+    if (row.publisher === '8-4') patch.publisher = 'Toby Fox';
+    if (row.description?.startsWith('Here to download the game?')) patch.description = demo.description;
   }
   const offer = missingOffers.get(row.id);
   if (offer && offer[0] === row.slug && offer[1] === row.steam_app_id &&
@@ -184,6 +234,49 @@ export const reviewedStoreDevelopers = [
   ["7f1e6ccc-37bf-4155-a3ca-29991266c8da", "sword-art-online-fatal-bullet", 626690, "BANDAI NAMCO Entertainment America", "Dimps Corporation"],
   ["849c948b-a85d-42c3-8ad3-0c46da3a3304", "tales-of-arise", 740130, "Bandai Namco Entertainment", "Bandai Namco Studios Inc."],
   ["8e937853-d3cb-40d7-a9a8-39c3950499d3", "silt", 1325890, "Spiral Circus", "Spiral Circus Games"],
+  // Exact Steam apps checked 2026-12-25. RAWG listed a publisher, port studio
+  // or console partner first. Names match the existing studio hubs.
+  ["a02b42e1-fa23-45ee-9041-db231da5140f", "a-plague-tale-innocence", 752590, "Focus Home Interactive", "Asobo Studio"],
+  ["364cdb49-b0d3-4165-9aa0-eace58ad1937", "assetto-corsa", 244210, "505 Games", "Kunos Simulazioni"],
+  ["5fbb64cc-3417-4e55-845c-207b5415d161", "batman-arkham-city-game-of-the-year-edition", 200260, "Feral Interactive", "Rocksteady Studios"],
+  ["b3a30ed8-df67-4fa8-94e5-7aa8762a15f3", "batman-arkham-origins", 209000, "Warner Bros. Interactive", "WB Games Montreal"],
+  ["5ca39976-9230-431f-8e80-6d8766638529", "battlefield-1", 1238840, "Electronic Arts", "Electronic Arts DICE"],
+  ["fff33dde-36ca-4b52-a059-97c57132fbd0", "battlefield-4", 1238860, "Electronic Arts", "Electronic Arts DICE"],
+  ["04d03f3b-c95d-4077-a8ea-79853a2a323c", "battlefield-v", 1238810, "Electronic Arts", "Electronic Arts DICE"],
+  ["9f32075b-e79c-427f-83b7-147c24060557", "beamngdrive", 284160, "SureHit Studio", "BeamNG"],
+  ["ee27c13c-742d-49f0-8149-e95cb012f520", "borderlands", 8980, "2K", "Gearbox Software"],
+  ["215bc76e-f359-48ab-b175-01e86df86ed9", "borderlands-game-of-the-year", 8980, "Feral Interactive", "Gearbox Software"],
+  ["5dc8e5ba-cf06-4d71-b98e-cdb2f52592d2", "broforce", 274190, "Devolver Digital", "Free Lives"],
+  ["e71b587c-5e24-4275-aecd-09463ae9d181", "castlevania-lords-of-shadow-ultimate-edition", 234080, "Kojima Productions", "MercurySteam"],
+  ["2affa3f0-f8b9-4880-8ed7-f325bd8b0c16", "dead-cells", 588650, "Plug In Digital", "Motion Twin"],
+  ["4d1f5e81-5700-43c1-95c3-bc976769b355", "descent-1996", 273570, "Sora", "Parallax Software"],
+  ["89660a94-8e47-4010-a687-9fc7fde524d1", "deus-ex-human-revolution-directors-cut", 238010, "Feral Interactive", "Eidos Montreal"],
+  ["cea15f75-0d13-4af9-b35a-492559771429", "dishonored", 205100, "Bethesda Softworks", "Arkane Studios"],
+  ["1d154f6a-d70b-4459-a559-88acbd32f5de", "dishonored-2", 403640, "Bethesda Softworks", "Arkane Studios"],
+  ["1fadb54a-8752-4f67-b0f3-233ff1b0a5e5", "doom", 2280, "SEGA", "id Software"],
+  ["3bf18eb8-a833-4223-a5ef-7cd654db8ea7", "doom-2016", 379720, "Bethesda Softworks", "id Software"],
+  ["8e248a58-aad0-404b-b5df-6320c9d76f9c", "doom-eternal", 782330, "Bethesda Softworks", "id Software"],
+  ["6ec67d7f-6a65-4cb7-9747-83436232bf47", "ea-sports-fc-25", 2669320, "Electronic Arts", "EA Canada & EA Romania"],
+  ["ec346b73-8e42-4f41-a718-273aedda9a47", "guilty-gear-xrd-rev-2", 520440, "Aksys Games", "Arc System Works"],
+  ["5a5baf6e-a904-4175-93d6-57ff04107b64", "hotline-miami", 219150, "Devolver Digital", "Dennaton Games"],
+  ["def04530-d4b3-40e1-8c36-50891ee134ea", "hotline-miami-2-wrong-number", 274170, "Devolver Digital", "Dennaton Games"],
+  ["d3b3d6b0-b1ff-4c9a-83c6-67e45b74f4d6", "human-fall-flat", 477160, "505 Games", "No Brakes Games"],
+  ["46422212-5043-4a17-8ff3-dac99e926423", "kingdom-come-deliverance", 379430, "Deep Silver", "Warhorse Studios"],
+  ["bff5d478-59a0-4c42-a0cc-fcd82d320e5f", "metro-2033-redux", 286690, "Deep Silver", "4A Games"],
+  ["5bc9d7e8-3d28-444b-b8a1-736385e7661d", "middle-earth-shadow-of-war", 356190, "Warner Bros. Interactive", "Monolith Productions"],
+  ["e291bd17-7fc4-4ad2-a810-07a16da525fc", "mortal-kombat-x", 307780, "Warner Bros. Interactive", "NetherRealm Studios"],
+  ["a4522189-5cac-4903-90c3-f51b3152b78e", "northgard", 466560, "Plug In Digital", "Shiro Games"],
+  ["3d787c89-3608-45e2-b560-febd2181840a", "payday-2", 218620, "505 Games", "OVERKILL Software"],
+  ["b548d39b-30dc-4a50-b745-e90f1a3212d9", "sanabi", 1562700, "SANABI", "WONDER POTION"],
+  ["e417beb0-3aca-49f6-831d-919775149222", "shovel-knight", 250760, "8-4", "Yacht Club Games"],
+  ["4614d644-480a-4183-b3f4-406b8bcb164f", "slay-the-spire", 646570, "Humble Bundle", "Mega Crit"],
+  ["a47c3af5-61d1-4416-af66-376c528f61e3", "stardew-valley", 413150, "Chucklefish", "ConcernedApe"],
+  ["d3ab2965-f637-4823-ad8a-5efd1e6e93ec", "stranded-deep", 313120, "Telltale Games", "Beam Team Games"],
+  ["39e47df8-9255-4999-86ab-c0d18c1c60c0", "the-good-life2012", 293340, "White Owls", "immersionFX"],
+  ["6b2f42f7-65ab-40df-930f-754f49d14a99", "the-sims-4", 1222670, "Electronic Arts", "Maxis"],
+  ["36dce59a-285b-42e1-a5ab-edfbe3ce2f6e", "unturned", 304930, "505 Games", "Smartly Dressed Games"],
+  ["4aec24bd-d14e-47f5-a265-081cb493e460", "wolfenstein-the-new-order", 201810, "Bethesda Softworks", "MachineGames"],
+  ["cbb91ccb-73bb-42d2-853b-c65ce80fd149", "wreckfest", 228380, "Handy Games", "Bugbear"],
   // Steam app checked 2026-12-26. The store credits Gamepires in both roles.
   ["84b47c7c-6ef0-4afd-8e52-30f73259f080", "scum", 513710, "Croteam", "Gamepires"],
   ["967e2499-952d-4445-aa38-63d39b1f1613", "overcooked", 448510, "Team17 Digital", "Ghost Town Games Ltd."],
@@ -200,7 +293,8 @@ function reviewedFields(row) {
       row.developer === 'Electronic Arts') return { developer: aWayOutDeveloper.name };
   const platformEvidence = reviewedPlatformGames.find(game => row.id === game.id && row.slug === game.slug && row.steam_app_id === game.app);
   const sharedSteamListing = isLegacySharedSteamListing(row.slug, row.steam_app_id);
-  if (platformEvidence && !sharedSteamListing) return { platforms: platformEvidence.platforms };
+  if (platformEvidence && !sharedSteamListing) return { platforms: platformEvidence.only !== undefined && Array.isArray(row.platforms)
+    ? withSwitch2(row.platforms, platformEvidence.only) : platformEvidence.platforms };
   const expiredOffer = reviewedExpiredFreeOffers.get(row.slug);
   if (expiredOffer && row.steam_app_id === expiredOffer[0] && row.id === expiredOffer[1] &&
     (row.monetization === 'Free' || row.monetization === 'Paid')) return { is_free: false, monetization: 'Paid' };

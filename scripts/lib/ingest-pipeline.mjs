@@ -1,4 +1,5 @@
-import { editionPlatforms } from '../../src/lib/utils/reviewed-nintendo-release.mjs';
+import { editionPlatforms, switchEditions } from '../../src/lib/utils/reviewed-nintendo-release.mjs';
+import { canonicalProviderTitle } from '../../src/lib/utils/provider-title.mjs';
 import { admissionFailure, confirmedIgdb, catalogueRelease, preserveRefreshEvidence } from '../../src/lib/external/catalogue-observation.mjs';
 import { steamListingIds, steamOffer } from "../../src/lib/external/steam-listing.mjs";
 /**
@@ -180,6 +181,7 @@ function mapPlatforms(plats) {
     else if (s === "playstation4" || n.includes("playstation 4")) add("PlayStation 4");
     else if (s === "xbox-series-x" || n.includes("xbox series")) add("Xbox Series X|S");
     else if (s === "xbox-one" || n.includes("xbox one")) add("Xbox One");
+    else if (n.includes("switch 2") || s.includes("switch-2")) add("Nintendo Switch 2");
     else if (s === "nintendo-switch" || n.includes("nintendo switch")) add("Nintendo Switch");
     else if (s === "android") add("Android"); else if (s === "ios") add("iOS");
   } return m;
@@ -623,7 +625,7 @@ export async function ingestGameDirect(sql, query, options = {}) {
     ? await rotationGallery(igdbData, mappedId, () => getRawgScreenshots(best.id))
     : { screenshots: initialScreenshots, reusedGallery: false };
   const ssUrls = screenshots.map(s => s.image);
-  const platforms = editionPlatforms(fullGame, mapPlatforms(fullGame.platforms));
+  const platforms = switchEditions(editionPlatforms(fullGame, mapPlatforms(fullGame.platforms)), igdbData);
   const genres = (fullGame.genres ?? []).map(g => g.name);
   const tags = withVerifiedEditorialModes((fullGame.tags ?? []).slice(0, 12).map(t => t.name), igdbData?.game_modes);
   const { developer: dev, publisher: pub } = catalogueCredits(fullGame, linkedSteamId, steamDet, igdbData);
@@ -695,7 +697,7 @@ export async function ingestGameDirect(sql, query, options = {}) {
   const now = new Date().toISOString();
 
   const rec = {
-    slug, title: fullGame.name, subtitle: null, cover_image: cover, header_image: header,
+    slug, title: canonicalProviderTitle(fullGame.name, relDate, steamDet), subtitle: null, cover_image: cover, header_image: header,
     screenshots: finalSS, platforms, genres, tags, developer: dev, publisher: pub,
     ...verifiedRelease, description: buildDesc(fullGame, igdbData, wikiData),
     score: finalScore, verdict_label: vl, verdict_summary: genSummary(fullGame.name, finalScore),

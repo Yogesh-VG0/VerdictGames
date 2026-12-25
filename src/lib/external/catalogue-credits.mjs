@@ -1,3 +1,4 @@
+import { sameCompany } from '../utils/provider-title.mjs';
 // Use role-qualified evidence from the exact app and an already validated
 // IGDB identity. Do not turn store-publisher order into developer credit.
 const clean = value => typeof value === 'string' ? value.normalize('NFC').trim().replace(/\s+/g, ' ') : '';
@@ -17,6 +18,10 @@ export function catalogueCredits(rawg, linkedApp, steam, confirmedIgdb) {
     const agreed = store.filter(name=>credits.includes(key(name)));
     if (agreed.length===1 && (!primary || !credits.includes(key(primary)))) return agreed[0];
     if (!primary && store.length===1 && !credits.length) return store[0];
+    // The store names other studios and never this company, and IGDB does not
+    // support it either. Leave the role open rather than storing a guess.
+    if (role==='developer' && primary && store.length && !credits.includes(key(primary)) &&
+        ![...store,...names(steam.publishers)].some(name=>sameCompany(name,primary))) return '';
     // No consensus. If the store identifies RAWG's first developer only as
     // publisher, leave the role unresolved instead of assigning it by order.
     if (role==='developer' && primary && store.length &&
