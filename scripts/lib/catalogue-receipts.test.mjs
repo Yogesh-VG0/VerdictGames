@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {maintenanceSource, verifyFullWrites, discoveryOutcome, inspectFullSlots, inspectEnrichmentWindow, inspectStorefrontReceipts, enrichmentAlerts} from './catalogue-receipts.mjs';
+import {reserveYield,maintenanceSource, verifyFullWrites, discoveryOutcome, inspectFullSlots, inspectEnrichmentWindow, inspectStorefrontReceipts, enrichmentAlerts} from './catalogue-receipts.mjs';
 
 test('only separately confirmed, visible and unique scheduled releases count',()=>{
   const a = 'a'.repeat(64), b = 'b'.repeat(64);
@@ -74,6 +74,13 @@ test('scheduled receipts require full committed evidence and unique slot, digest
   const other={...row,started_at:new Date('2026-12-22T13:50Z'),metadata:{...row.metadata,
     nominal_slot:'2026-12-22T13:47:00.000Z',github_run_id:'456',
     fullReadback:{...row.metadata.fullReadback,digest:'b'.repeat(64)}}};
+  const reserveRow=(reserveFull,reserveSelected=2)=>({...row,metadata:{...row.metadata,
+    selectedMetadataCoverage:{...coverage,reserveSelected,reserveFull}}});
+  assert.deepEqual(reserveYield([row]),{measured:0,written:0,selected:0});
+  assert.deepEqual(reserveYield([reserveRow(1)]),{measured:1,written:1,selected:2});
+  for(const bad of [reserveRow(2),reserveRow(1,0),reserveRow(-1),reserveRow(0,51)])
+    assert.equal(reserveYield([bad]),null);
+  assert.equal(reserveYield([reserveRow(1),reserveRow(1)]),null);
   const good = {...row,status:'success'};
   const partial = {...other,status:'deferred'};
   assert.deepEqual(inspectEnrichmentWindow([partial,good]),{slots:1,verified:2,rotating:1,invalid:0,deferredSlots:1,deferredWrites:2,errorSlots:0,errorWrites:0});

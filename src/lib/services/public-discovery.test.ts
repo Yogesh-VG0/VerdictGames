@@ -1,6 +1,6 @@
 import { expect, it } from 'vitest';
 import { checkedExclusions } from './public-verdict-ranks';
-import { browseFacets, prepareDiscoverySnapshot } from './public-discovery';
+import { browseFacets, prepareDiscoverySnapshot, completeDiscoverySources } from './public-discovery';
 
 it('refuses a missing, changed or duplicated exclusion set', () => {
   expect(() => checkedExclusions('')).toThrow('visibility');
@@ -41,4 +41,57 @@ it('keeps all eligible pages and derives years from release evidence, including 
   expect(years['annual:PC']).toEqual([1999]);
   expect(years['upcoming:All']).toEqual([2028,2026]);
   expect(years['all:All']).toEqual([2028,2026,1999]);
+});
+
+
+const sample = (n:number)=>({
+  id:String(n).padStart(4,'0'),slug:'game-'+n,developer:null,publisher:null,
+  genres:[],platforms:[],title:'Game '+n,
+});
+
+it('recovers the first timeout at the same key and never retries the smaller page',async()=>{
+  const calls:[string,number][]=[];
+  const timeout={code:'57014',message:'canceling statement due to statement timeout'};
+  await expect(prepareDiscoverySnapshot([],async (after,signal,size)=>{
+    calls.push([after,size]);
+    if (!after && size===1000 || after) throw timeout;
+    return {data:Array.from({length:500},(_,i)=>sample(i+1)),count:501};
+  })).rejects.toBe(timeout);
+  expect(calls).toEqual([['',1000],['',500],['0500',500]]);
+  calls.length=0;
+  await expect(prepareDiscoverySnapshot([],async (after,signal,size)=>{
+    calls.push([after,size]);
+    if (!after) return {data:Array.from({length:1000},(_,i)=>sample(i+1)),count:1001};
+    throw timeout;
+  })).rejects.toBe(timeout);
+  expect(calls).toEqual([['',1000],['1000',1000],['1000',500]]);
+});
+
+it('preserves true classifier rows and reads all other identities in bounded serial batches',async()=>{
+  const rows=Array.from({length:256},(_,i)=>({...sample(i),
+    explore_primary_safe:i<3 ? true : i%2 ? false : null,
+  }));
+  const batches:number[]=[];
+  let active=false;
+  const full=await completeDiscoverySources(rows,new AbortController().signal,async ids=>{
+    expect(active).toBe(false);
+    active=true;
+    batches.push(ids.length);
+    await Promise.resolve();
+    active=false;
+    return ids.map(id=>({...rows[Number(id)],description:id==='0004'?'adult only':null}));
+  });
+  expect(batches).toEqual([128,125]);
+  expect(full.map(r=>r.id)).toEqual(rows.map(r=>r.id));
+  expect(full[0]).toBe(rows[0]);
+  expect(full[4].description).toBe('adult only');
+});
+
+it('fails closed on incomplete, substituted or unverified supplemental rows',async()=>{
+  const signal=new AbortController().signal;
+  const complete=(rows:ReturnType<typeof sample>[])=>completeDiscoverySources([sample(1)],signal,async()=>rows);
+  await expect(complete([])).rejects.toThrow('Incomplete');
+  await expect(complete([sample(1)])).rejects.toThrow('Invalid');
+  const drift=[{...sample(2),description:'Other game'}];
+  await expect(complete(drift)).rejects.toThrow('Invalid');
 });

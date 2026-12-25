@@ -962,10 +962,12 @@ export async function reEnrichBatch(sql, { limit = 10, excluded = [] } = {}) {
   const coverage = { ...(admittedRotation ? { deferFull:0, deferIgdb:0, rawgGalleryRequestsAvoided:0 } : {}), compactSuccess:0, fullSuccess:0, ...(admittedRotation?.fullOnly ? { fullRotationSuccess:0 } : {}), supplementalSuccess:0, batchedIgdb:rotationEvidence?.size ?? 0, priority: priority.length, rotating: rotating.length,
     missing: 0, oldestHours: null, exceptions: 0, deferred: 0, locked: 0 };
   let ok = 0, fail = 0;
+  const reserveIds = new Set(reserve ? pool.slice(slots).map(row => row.id) : []);
   if (observationsOnly) {
     coverage.protectedMediaSkipped = 0;
     coverage.screened = pool.length + priority.length;
-    coverage.reserveSelected = rotating.filter(row => !pool.slice(0,slots).includes(row)).length;
+    coverage.reserveSelected = rotating.filter(row => reserveIds.has(row.id)).length;
+    coverage.reserveFull = 0;
     coverage.batchedIgdb = all.filter(row => rotationEvidence.has(Number(row.igdb_id))).length;
     coverage.screenedIgdbRejected = rotationRejectionCounts([...priority,...pool],rotationRejected);
     coverage.igdbRejected = rotationRejectionCounts(all,rotationRejected);
@@ -1039,7 +1041,10 @@ export async function reEnrichBatch(sql, { limit = 10, excluded = [] } = {}) {
         coverage.fullSuccess++;
         if (admittedRotation?.fullOnly && game.dueDays === 45) coverage.fullRotationSuccess++;
         if (reusedGallery) coverage.rawgGalleryRequestsAvoided++;
-        if (observationsOnly) coverage.protectedMediaSkipped++;
+        if (observationsOnly) {
+          coverage.protectedMediaSkipped++;
+          if (reserveIds.has(game.id)) coverage.reserveFull++;
+        }
         coverage.supplementalSuccess++; // compatibility with previous scheduler receipts
       }
     }

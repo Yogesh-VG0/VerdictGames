@@ -13,6 +13,7 @@ import { checkedExclusions, rankColumns } from './public-verdict-ranks';
 import { visibilityExclusions } from '../catalogue-admission';
 
 const columns = rankColumns + ',confidence,score,monetization,is_free';
+const compactColumns = columns.split(',').filter(key => key !== 'description').join(',');
 // The production Data API admits 1,000 rows. Keep keyset pagination serial
 // and verify every page before replacing the shared last-good index.
 const limit = 1000;
@@ -24,31 +25,71 @@ type Source = Parameters<typeof isPublicContentAllowed>[0] & {
   platforms:string[]|null; genres:string[]|null;
 };
 
+// The existing before-write classifier checks description, title, tags and
+// genres. A false value can also mean an edition, so it cannot be treated as
+// an exclusion. Read those rows and any unclassified rows in full. Never
+// combine evidence from a later description with a different game's metadata.
+type FullRows = (ids:string[], signal:AbortSignal) => Promise<Source[]>;
+
+export async function completeDiscoverySources(games:Source[], signal:AbortSignal, readFull:FullRows) {
+  const missing = games.filter(game => game.explore_primary_safe !== true);
+  const complete = new Map<string,Source>();
+  // Keep the PostgREST URL below the proxy limit. Serial, two requests for
+  // the 253 exceptions in the December catalogue. The verified IDs already
+  // passed the withdrawal and ordering checks in the initial scan.
+  for (let i=0;i<missing.length;i+=128) {
+    signal.throwIfAborted();
+    const ids = missing.slice(i,i+128).map(row => row.id);
+    const rows = await readFull(ids,signal);
+    if (rows.length !== ids.length) throw new Error('Incomplete discovery classification');
+    rows.forEach((row,j) => {
+      if (row.id !== ids[j] || row.description !== null && typeof row.description !== 'string')
+        throw new Error('Invalid discovery classification');
+      complete.set(row.id,row);
+    });
+  }
+  return games.map(game => complete.get(game.id) ?? game);
+}
+
 export async function prepareDiscoverySnapshot(denied:string[], read:(
-  after:string, signal:AbortSignal
-) => Promise<{data:Source[];count:number|null}>, day = new Date().toISOString().slice(0,10)) {
+  after:string, signal:AbortSignal, size:number
+) => Promise<{data:Source[];count:number|null}>, day = new Date().toISOString().slice(0,10), readFull?: FullRows) {
   const signal = AbortSignal.timeout(45000);
   const games: Source[] = [];
   let total = 0;
+  let size = limit;
   do {
     signal.throwIfAborted();
-    const {data,count} = await read(games.at(-1)?.id ?? '',signal);
+    let result;
+    try {
+      result = await read(games.at(-1)?.id ?? '',signal,size);
+    } catch (error) {
+      // As in the sitemap collector, shrink once and resume at the last
+      // verified key. Never repeat a completed page or retry an abort.
+      if (size !== limit || signal.aborted || !error || typeof error !== 'object' ||
+          !('code' in error) || error.code !== '57014' ||
+          !('message' in error) || !/statement timeout/i.test(String(error.message))) throw error;
+      size = limit / 2;
+      continue;
+    }
+    const {data,count} = result;
     if (!games.length) {
       if (!count || !Number.isSafeInteger(count) || count > 12000) throw new Error('Invalid discovery coverage');
       total = count;
     }
-    if (data.length !== Math.min(limit,total-games.length)) throw new Error('Partial discovery page');
+    if (data.length !== Math.min(size,total-games.length)) throw new Error('Partial discovery page');
     for (const row of data) {
       if (denied.includes(row.id) || row.id <= (games.at(-1)?.id ?? '')) throw new Error('Discovery identity drift');
       games.push(row);
     }
-  } while (games.length < total);
-  const allowed = games.filter(isPublicContentAllowed);
+  } while (!total || games.length < total);
+  const sources = readFull ? await completeDiscoverySources(games,signal,readFull) : games;
+  const allowed = sources.filter(isPublicContentAllowed);
   const pending = unreviewedSpellings(allowed);
   if (pending.length) console.warn('[Discovery] Shared Steam titles awaiting ownership review',pending.length,pending.slice(0,10));
   const permitted = allowed.filter(row => !reviewedSpelling(row)).map(row => ({
     // Historical app counts must not create review floors, annual eligibility or popularity weight.
-    ...row, review_count: discoveryReviews(row),
+    ...row, description: undefined, review_count: discoveryReviews(row),
     developer:row.developer ?? '', publisher:row.publisher ?? '',
     platforms:row.platforms ?? [], genres:row.genres ?? [],
   }));
@@ -74,14 +115,19 @@ function packSnapshot(index: object) {
 
 // One anonymous snapshot shared across filter combinations. Failed refreshes
 // throw before the cached value changes. Admission still runs on every route.
-const snapshot = unstable_cache(async (denied:string[], utcDay:string) => prepareDiscoverySnapshot(denied,async (after,signal) => {
-  let query = getPublicSupabase().from('games').select(columns,after ? {} : {count:'exact'})
-    .not('id','in','('+denied.join(',')+')').order('id').limit(limit);
+const snapshot = unstable_cache(async (denied:string[], utcDay:string) => prepareDiscoverySnapshot(denied,async (after,signal,size) => {
+  let query = getPublicSupabase().from('games').select(compactColumns,after ? {} : {count:'exact'})
+    .not('id','in','('+denied.join(',')+')').order('id').limit(size);
   if (after) query = query.gt('id',after);
   const {data,error,count} = await query.abortSignal(signal);
   if (error) throw error;
   return {data:data as unknown as Source[],count};
-},utcDay), ['discovery-public-v6',visibilityExclusions], {revalidate:21600,tags:['discovery-index','public-explore']});
+},utcDay,async (ids,signal) => {
+  const {data,error} = await getPublicSupabase().from('games').select(columns)
+    .in('id',ids).not('id','in','('+denied.join(',')+')').order('id').limit(ids.length).abortSignal(signal);
+  if (error) throw error;
+  return data as unknown as Source[];
+}), ['discovery-public-v7',visibilityExclusions], {revalidate:21600,tags:['discovery-index','public-explore']});
 
 let current: {packed:string; index: ReturnType<typeof buildDiscoveryIndex> & ReturnType<typeof browseFacets> & { studios?: StudioEntry[] }} | undefined;
 let inflight: Promise<string> | undefined;

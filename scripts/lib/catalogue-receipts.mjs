@@ -185,3 +185,20 @@ export function inspectSteamCollection(rows) {
   }
   return {slots:seen.size, scanned, prepared, stalled: !prepared && (waiting || scanned>0)};
 }
+
+// Include partial runs only when the existing sealed proof checks out.
+// Older receipts predate reserveFull and cannot establish reserve yield.
+export function reserveYield(rows) {
+  let selected=0, written=0, measured=0;
+  if (inspectFullSlots(rows).invalid) return null;
+  for (const {metadata:{selectedMetadataCoverage:c}} of rows) {
+    if (c.reserveFull === undefined) continue;
+    if (![c.reserveFull,c.reserveSelected].every(n=>Number.isSafeInteger(n) && n>=0) ||
+        c.reserveSelected>50 || c.reserveFull>c.reserveSelected ||
+        c.reserveFull>c.fullRotationSuccess) return null;
+    selected+=c.reserveSelected;
+    written+=c.reserveFull;
+    measured++;
+  }
+  return {selected,written,measured};
+}

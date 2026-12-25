@@ -61,9 +61,10 @@ export async function reviewCoverage(tx) {
   const keys = ['cached','fresh72','fresh45','week'];
   const row = { total, unverified:rejected.length, failed, unattended,
     ...Object.fromEntries(keys.map(key => [key, 0])), oldest_hours: null };
-  for (const first of [0, 8]) {
-    const lower = first + '0000000-0000-0000-0000-000000000000';
-    const upper = (first+7).toString(16) + 'fffffff-ffff-ffff-ffff-ffffffffffff';
+  // Bound each aggregation without widening the transaction or retrying reads.
+  for (const first of [0, 4, 8, 12]) {
+    const lower = first.toString(16) + '0000000-0000-0000-0000-000000000000';
+    const upper = (first+3).toString(16) + 'fffffff-ffff-ffff-ffff-ffffffffffff';
     const [part] = await tx`
     WITH cached AS (
       SELECT game_id, min(steam_app_id) AS lo, max(steam_app_id) AS hi,
@@ -90,7 +91,7 @@ export async function reviewCoverage(tx) {
     belowPace: row.week < Math.ceil(row.total * 7 / 45) };
 }
 
-// Review ownership and both halves of the cache need one consistent snapshot.
+// Review ownership and all four ranges of the cache need one consistent snapshot.
 // Do not spend that transaction's budget on unrelated job and catalogue reads.
 export async function inspectReviewSnapshot(sql) {
   try {

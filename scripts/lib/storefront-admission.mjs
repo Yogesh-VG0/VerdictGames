@@ -67,31 +67,66 @@ export async function acknowledgeAdmission(sql,saved) {
   assert.equal(committed.length,1,'Discovery acknowledgement drift');
 }
 
-export async function admitStorefront(sql,run,source,proof,attempt,env=process.env) {
-  const slot=source.nominal_slot;
-  if(!eligibleAdmission(env,slot,proof,attempt)) return;
-  assert.equal(source.github_run_id,env.GITHUB_RUN_ID);
-  const expected=await readDiscoveryReadiness(sql,run);
-  assert.equal(expected.operator,operator);
-  assert.equal(expected.slug,proof.record.slug);
-  assertRotationGuards(await readRotationGuards(sql));
-  const [pressure]=await sql`SELECT pg_database_size(current_database())<500000000 AND
-    NOT EXISTS(SELECT FROM pg_locks WHERE relation IN ('public.games'::regclass,'public.game_sources'::regclass)
-      AND mode<>'AccessShareLock') AND NOT EXISTS(SELECT FROM public.scheduler_runs
-      WHERE status='running' AND finished_at IS NULL AND started_at>now()-interval '3 hours') AS safe`;
-  assert.ok(pressure.safe,'Discovery write pressure');
-  await observeVercel({chunk:env.VERDICT_VERCEL_HOME_CHUNK});
-  const trial=await rehearseDiscovery(sql,expected);
-  const saved=await publishOneDiscovery(sql,expected,trial,async({generation})=>{
-    assert.ok(isFreshSlot(slot),'Discovery slot expired');
-    return reserveAdmission(sql,run,source,proof,generation);
+// Check for a prior interrupted publication before the rollback rehearsal.
+// The serializable reservation repeats this check under the single-use lock.
+export async function checkAdmissionPressure(sql) {
+  const [pressure]=await sql.begin('read only',async tx=>{
+    await tx.unsafe("SET LOCAL lock_timeout='200ms';SET LOCAL statement_timeout='1400ms';SET LOCAL transaction_timeout='4500ms'").simple();
+    return tx`SELECT pg_database_size(current_database())<500000000 AND
+      NOT EXISTS(SELECT FROM pg_locks WHERE relation IN ('public.games'::regclass,'public.game_sources'::regclass)
+        AND mode<>'AccessShareLock') AND NOT EXISTS(SELECT FROM public.scheduler_runs
+        WHERE status='running' AND finished_at IS NULL AND started_at>now()-interval '3 hours') AS safe,
+      NOT EXISTS(SELECT FROM public.scheduler_runs WHERE job_name='refresh-upcoming-snapshot'
+        AND metadata ? 'storefront_reservation'
+        AND metadata->>'storefront_confirmation' IS DISTINCT FROM metadata->>'storefront_reservation')
+        AS resolved`;
   });
+  assert.ok(pressure.resolved===true,'Unresolved storefront reservation');
+  assert.ok(pressure.safe===true,'Discovery write pressure');
+}
+
+export async function admitStorefront(sql,run,source,proof,attempt,env=process.env) {
+  // A persisted feed can be followed by an admission failure. Only report the
+  // bounded stage and known timeout category, never SQL or provider payloads.
+  let stage='eligibility';
   try {
-    await confirmDiscovery(sql,saved);
-  } catch(error) {
-    await quarantineDiscovery(sql,saved);
+    const slot=source.nominal_slot;
+    if(!eligibleAdmission(env,slot,proof,attempt)) return;
+    assert.equal(source.github_run_id,env.GITHUB_RUN_ID);
+    stage='identity';
+    const expected=await readDiscoveryReadiness(sql,run);
+    assert.equal(expected.operator,operator);
+    assert.equal(expected.slug,proof.record.slug);
+    stage='withdrawal-guards';
+    assertRotationGuards(await readRotationGuards(sql));
+    stage='pressure-and-reservations';
+    await checkAdmissionPressure(sql);
+    stage='origin';
+    await observeVercel({chunk:env.VERDICT_VERCEL_HOME_CHUNK});
+    stage='rehearsal';
+    const trial=await rehearseDiscovery(sql,expected);
+    const saved=await publishOneDiscovery(sql,expected,trial,async({generation})=>{
+      stage='reservation';
+      assert.ok(isFreshSlot(slot),'Discovery slot expired');
+      const reserved=await reserveAdmission(sql,run,source,proof,generation);
+      if(reserved) stage='publication';
+      return reserved;
+    });
+    stage='readback';
+    try {
+      await confirmDiscovery(sql,saved);
+    } catch(error) {
+      stage='quarantine';
+      await quarantineDiscovery(sql,saved);
+      stage='readback-quarantined';
+      throw error;
+    }
+    stage='acknowledgement';
+    await acknowledgeAdmission(sql,saved);
+    console.log(JSON.stringify({outcome:'confirmed-storefront-admission',slot,run,game:saved.id,generation:saved.generation}));
+  } catch (error) {
+    const code=['57014','25P04','55P03','40001'].includes(error?.code) ? error.code : undefined;
+    console.error(JSON.stringify({outcome:'storefront-admission-stopped',stage,code}));
     throw error;
   }
-  await acknowledgeAdmission(sql,saved);
-  console.log(JSON.stringify({outcome:'confirmed-storefront-admission',slot,run,game:saved.id,generation:saved.generation}));
 }
