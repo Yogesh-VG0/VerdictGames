@@ -8,6 +8,7 @@
 import { NextRequest } from "next/server";
 import { jsonBadRequest, jsonOk, jsonNotFound, jsonUnavailable } from "@/lib/api/response";
 import { getSteamNews } from "@/lib/external/steam";
+import { isEnglishSiteNews } from "@/lib/utils/news-relevance";
 import type { GameRow } from "@/lib/supabase/types";
 import { isLegacySharedSteamListing } from "@/lib/utils/steam-identity.mjs";
 
@@ -40,7 +41,9 @@ export async function GET(
       return jsonOk({ title: game.title, news: [], message: "No Steam App ID — news not available." });
     }
 
-    const newsItems = await getSteamNews(game.steam_app_id, Math.min(count, 20), 600);
+    // Read one full page so filtered regional posts don't leave a short panel.
+    const newsItems = (await getSteamNews(game.steam_app_id, 20, 600))
+      .filter(isEnglishSiteNews).slice(0, count);
 
     const news = newsItems.map((item) => ({
       id: item.gid,

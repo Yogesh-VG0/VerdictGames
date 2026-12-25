@@ -26,6 +26,15 @@ export function isRelevantGamingHeadline(title: string, href = ''): boolean {
   return !/\b(screen tests?|casting|cast as|cast to play|live[ -]action)\b/i.test(title) && gaming.test(title);
 }
 
+// Steam mixes regional outlets into every game's feed. The site is English, so
+// skip headlines mostly written in another script. Studio posts always stay.
+export function isEnglishSiteNews(item: { title: string; feedname?: string }): boolean {
+  if (item.feedname === 'steam_community_announcements') return true;
+  const letters = item.title.match(/\p{L}/gu) ?? [];
+  const latin = item.title.match(/\p{Script=Latin}/gu) ?? [];
+  return letters.length > 0 && latin.length * 2 > letters.length;
+}
+
 type Headline = { title: string; url: string; publisherName: string; related?: { name: string }[] };
 
 function guideTopic(article: Headline): string | undefined {

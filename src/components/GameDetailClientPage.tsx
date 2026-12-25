@@ -702,7 +702,7 @@ export default function GameDetailClientPage({
           </div>
           </div>
         </div>
-        <nav aria-label="On this game page" className="flex flex-wrap gap-2">
+        <nav aria-label="On this game page" className="mb-5 flex flex-wrap gap-2 sm:mb-6">
           {[
             { id: 'game-verdict', label: 'Verdict' },
             { id: 'game-details', label: 'Details' },
@@ -793,8 +793,8 @@ export default function GameDetailClientPage({
                   {/* Rating breakdown */}
                   <div className="mt-5 pt-4 border-t border-border/50 space-y-3">
                     {(steamPositivePercent != null || game.igdbRating != null || game.rawgMetacritic != null) &&
-                      <ScoreChips game={game} variant="full" className="justify-center" />}
-                    <p className="text-xs text-secondary text-center">
+                      <ScoreChips game={game} variant="full" />}
+                    <p className="text-xs text-secondary">
                       <span className="block font-medium text-foreground">
                         {reviewConfidence != null ? `Review confidence ${reviewConfidence}%` : "Review confidence unavailable"}
                       </span>
@@ -807,8 +807,8 @@ export default function GameDetailClientPage({
                   </div>
                 </div>
 
-                {/* Pros & Cons */}
-                <div className="grid grid-cols-1 sm:grid-cols-2 divide-y sm:divide-y-0 sm:divide-x divide-white/[0.06]">
+                {/* Pros & Cons. Two empty columns say nothing about the game. */}
+                {(game.pros.length > 0 || game.cons.length > 0) && <div className="grid grid-cols-1 sm:grid-cols-2 divide-y sm:divide-y-0 sm:divide-x divide-white/[0.06]">
                   <div className="p-5 space-y-2.5">
                     <h4 className="text-xs font-bold text-success uppercase tracking-wider flex items-center gap-1.5">
                       <svg className="w-3.5 h-3.5" fill="currentColor" viewBox="0 0 20 20"><path fillRule="evenodd" d="M10 18a8 8 0 100-16 8 8 0 000 16zm3.707-9.293a1 1 0 00-1.414-1.414L9 10.586 7.707 9.293a1 1 0 00-1.414 1.414l2 2a1 1 0 001.414 0l4-4z" clipRule="evenodd" /></svg>
@@ -833,7 +833,7 @@ export default function GameDetailClientPage({
                     ))}
                     {game.cons.length === 0 && <p className="text-sm text-secondary">No specific drawbacks have been verified yet.</p>}
                   </div>
-                </div>
+                </div>}
               </motion.section>
               )}
             </FadeInSection>

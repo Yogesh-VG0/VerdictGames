@@ -90,6 +90,26 @@ export const reviewedPlatformGames = [
   { id: '0762ef80-12f5-4d10-b7ae-d5f4780d7f56', slug: 'nierautomata-game-of-the-yorha-edition', app: 524220,
     previous: ['PlayStation 4', 'Xbox Series X|S', 'Xbox One', 'Nintendo Switch', 'PC'],
     platforms: ['PlayStation 4', 'PC'] },
+  // Saber announced Switch 2, PS5, Xbox Series and PC for October 8, 2026.
+  // RAWG 1015542 reports only the Switch family. There is no first Switch SKU.
+  // https://www.nintendolife.com/games/nintendo-switch-2/clive-barkers-hellraiser-revival
+  { id: '77e1324e-881f-4707-9606-f3c540a8b0e8', slug: 'clive-barkers-hellraiser-revival', app: null,
+    previous: ['PlayStation 5', 'Nintendo Switch', 'Xbox Series X|S', 'PC'],
+    platforms: ['PC', 'PlayStation 5', 'Xbox Series X|S', 'Nintendo Switch 2'] },
+];
+
+// RAWG appends a year to separate same-name entries. The publisher and the
+// exact Steam app name the 2026 release Mixtape. The slug stays addressable.
+// https://store.steampowered.com/app/2582320/Mixtape/
+const reviewedTitles = [
+  { id: '655d25a2-fcb9-4c1d-bbef-52eed279f41f', slug: 'mixtape-2025', app: 2582320, previous: 'Mixtape (2025)', title: 'Mixtape' },
+];
+
+// Current store publisher for a changed credit. Match the recorded value so
+// that later source or editorial changes take precedence.
+// https://store.steampowered.com/app/513710/SCUM/
+const reviewedPublishers = [
+  { id: '84b47c7c-6ef0-4afd-8e52-30f73259f080', slug: 'scum', app: 513710, previous: 'Devolver Digital', publisher: 'Gamepires' },
 ];
 
 // The first listing was unlisted. The other Steam URLs redirected away
@@ -102,14 +122,19 @@ const missingOffers = new Map([
 ]);
 
 /**
- * @param {{id?: string, slug?: string, steam_app_id?: number | null, steam_url?: string | null, rawg_id?: number | null, igdb_id?: number | null, release_date?: string | null, description?: string | null, screenshots?: string[] | null, header_image?: string | null, is_featured_manual?: boolean | null, developer?: string | null, publisher?: string | null, platforms?: string[] | null, monetization?: string | null, is_free?: boolean | null}} row
- * @returns {{developer?: string, publisher?: string, description?: string, cover_image?: string, header_image?: string, is_free?: boolean, release_status?: string, monetization?: 'Paid'|'Free'|'Unknown', platforms?: string[], release_date?: string, steam_app_id?: null, steam_url?: string | null, reviewed_full_release_month?: string, reviewed_identity_release_date?: string, igdb_id?: null, igdb_url?: null, igdb_rating?: null, igdb_summary?: null, screenshots?: string[], critic_score?: number | null, critic_source_count?: number, confidence?: number, score?: number, verdict_score?: number}}
+ * @param {{id?: string, slug?: string, title?: string | null, steam_app_id?: number | null, steam_url?: string | null, rawg_id?: number | null, igdb_id?: number | null, release_date?: string | null, description?: string | null, screenshots?: string[] | null, header_image?: string | null, is_featured_manual?: boolean | null, developer?: string | null, publisher?: string | null, platforms?: string[] | null, monetization?: string | null, is_free?: boolean | null}} row
+ * @returns {{title?: string, developer?: string, publisher?: string, description?: string, cover_image?: string, header_image?: string, is_free?: boolean, release_status?: string, monetization?: 'Paid'|'Free'|'Unknown', platforms?: string[], release_date?: string, steam_app_id?: null, steam_url?: string | null, reviewed_full_release_month?: string, reviewed_identity_release_date?: string, igdb_id?: null, igdb_url?: null, igdb_rating?: null, igdb_summary?: null, screenshots?: string[], critic_score?: number | null, critic_source_count?: number, confidence?: number, score?: number, verdict_score?: number}}
  */
 export function reviewedGameMetadata(row) {
   const studio = reviewedStoreDevelopers.find(([id, slug, app, previous]) =>
     row.id === id && row.slug === slug && row.steam_app_id === app && row.developer === previous);
   const patch = { ...reviewedFields(row), ...storeReleasePatch(row) };
   if (studio) patch.developer = studio[4];
+  const exact = entry => entry.id === row.id && entry.slug === row.slug && entry.app === row.steam_app_id;
+  const renamed = reviewedTitles.find(entry => exact(entry) && entry.previous === row.title);
+  if (renamed) patch.title = renamed.title;
+  const published = reviewedPublishers.find(entry => exact(entry) && entry.previous === row.publisher);
+  if (published) patch.publisher = published.publisher;
   // Storefront and IGDB 5574 distinguish the current PC credits from
   // Telltale's 2016 console publishing credit. Preserve legacy platforms.
   if (row.id === '0cc4b64d-b705-4e87-92e5-e8dd03ba8e9b' && row.slug === '7-days-to-die' &&
@@ -159,6 +184,8 @@ export const reviewedStoreDevelopers = [
   ["7f1e6ccc-37bf-4155-a3ca-29991266c8da", "sword-art-online-fatal-bullet", 626690, "BANDAI NAMCO Entertainment America", "Dimps Corporation"],
   ["849c948b-a85d-42c3-8ad3-0c46da3a3304", "tales-of-arise", 740130, "Bandai Namco Entertainment", "Bandai Namco Studios Inc."],
   ["8e937853-d3cb-40d7-a9a8-39c3950499d3", "silt", 1325890, "Spiral Circus", "Spiral Circus Games"],
+  // Steam app checked 2026-12-26. The store credits Gamepires in both roles.
+  ["84b47c7c-6ef0-4afd-8e52-30f73259f080", "scum", 513710, "Croteam", "Gamepires"],
   ["967e2499-952d-4445-aa38-63d39b1f1613", "overcooked", 448510, "Team17 Digital", "Ghost Town Games Ltd."],
 ];
 

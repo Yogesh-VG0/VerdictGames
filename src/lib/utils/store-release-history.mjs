@@ -6,6 +6,9 @@ export const storeReleases = [
   { id:'48d8801b-5a27-4be3-abe5-18242f8501ef', slug:'dayz', app:221100, rawg:9811,
     early:'2013-12-16', previous:'2013-12-16', full:'2018-12-13',
     publisher:'https://dayz.com/article/general/dayz-1-0' },
+  // The stored August 1 day precedes the store's Early Access day.
+  { id:'84b47c7c-6ef0-4afd-8e52-30f73259f080', slug:'scum', app:513710, rawg:15268,
+    early:'2018-08-29', previous:'2018-08-01', full:'2025-06-17', observedAt:'2026-12-25T19:20:00Z' },
   { id:'8fbf1298-d436-45b8-8d36-25dfe12a6da9', slug:'rimworld', app:294100, rawg:12130,
     early:'2016-07-15', previous:'2016-07-15', full:'2018-10-17',
     publisher:'https://ludeon.com/blog/2016/06/steam-release-on-july-15/' },

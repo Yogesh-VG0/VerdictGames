@@ -13,8 +13,12 @@ it('uses a verified aggregate without storing individual review payloads',async(
   expect(JSON.parse(new URL(address).searchParams.get('input_json')!)).toMatchObject({appid:933110,languages:['all'],purchase_type:1,num_per_page:1});
   await expect(collectPurchaserSummary(933110,respond({...sample,total_negative:3}))).rejects.toThrow();
   expect(await purchaserSummary(row,async()=>summary)).toEqual(summary);
-  expect(await purchaserSummary(row,async()=>({...summary,observedAt:Date.now()-86401000}))).toBeUndefined();
-  expect(await purchaserSummary(row,async()=>({...summary,appId:1}))).toBeUndefined();
+  const expired=async()=>({...summary,observedAt:Date.now()-86401000});
+  expect(await purchaserSummary(row,expired,async()=>summary)).toEqual(summary);
+  expect(await purchaserSummary(row,expired,async()=>{throw Error('provider')})).toBeUndefined();
+  const refresh=vi.fn(async()=>summary);
+  expect(await purchaserSummary(row,async()=>({...summary,appId:1}),refresh)).toBeUndefined();
+  expect(refresh).not.toHaveBeenCalled();
 });
 it('rejects mismatched identities before access and tolerates a provider outage',async()=>{
   const read=vi.fn(async()=>{throw Error('timeout')});

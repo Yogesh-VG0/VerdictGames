@@ -52,6 +52,26 @@ describe('store evidence and role safety',()=>{
     expect(catalogueDrawbacks({rating:3.36,ratings_count:1000},{aggregated_rating:36})).toEqual([]);
     expect(catalogueDrawbacks({tags:[{name:'In-App Purchases'}]},null)).toEqual(['Contains microtransactions']);
   });
+  it('corrects SCUM credits and milestones, the Mixtape title and Hellraiser editions only for the exact records',()=>{
+    const scum={id:'84b47c7c-6ef0-4afd-8e52-30f73259f080',slug:'scum',title:'SCUM',rawg_id:15268,steam_app_id:513710,igdb_id:31712,
+      release_date:'2018-08-01',release_status:null,developer:'Croteam',publisher:'Devolver Digital',platforms:['PC'],
+      tags:['Early Access','Survival'],genres:['Action'],pros:[],cons:['Limited professional critic coverage'],score:74,verdict_score:74,
+      verdict_label:'WORTH IT',review_count:122943,steam_total_count:122943};
+    expect(mapGameRowAt(scum as unknown as GameRow,now)).toMatchObject({developer:'Gamepires',publisher:'Gamepires',
+      releaseDate:'2025-06-17',originalEarlyAccessDay:'2018-08-29',releaseStatus:'released',score:74,cons:[]});
+    expect(developerHubCredits(scum)).toEqual(['Gamepires']);
+    const mixtape={...scum,id:'655d25a2-fcb9-4c1d-bbef-52eed279f41f',slug:'mixtape-2025',title:'Mixtape (2025)',rawg_id:983374,
+      steam_app_id:2582320,release_date:'2026-05-07',developer:'Beethoven and Dinosaur',publisher:'Annapurna Interactive'};
+    expect(mapGameRowAt(mixtape as unknown as GameRow,now)).toMatchObject({title:'Mixtape',slug:'mixtape-2025',releaseDate:'2026-05-07'});
+    const revival={...scum,id:'77e1324e-881f-4707-9606-f3c540a8b0e8',slug:'clive-barkers-hellraiser-revival',title:'Hellraiser',
+      rawg_id:1015542,steam_app_id:null,release_date:'2026-10-08',platforms:['PlayStation 5','Nintendo Switch','Xbox Series X|S','PC']};
+    const {platforms}=mapGameRowAt(revival as unknown as GameRow,now);
+    expect(platforms).toContain('Nintendo Switch 2');
+    expect(platforms).not.toContain('Nintendo Switch');
+    for(const entry of [scum,mixtape,revival]) expect(reviewedGameMetadata({...entry,id:'other'})).toEqual({});
+    expect(reviewedGameMetadata({...mixtape,title:'Mixtape Deluxe'}).title).toBeUndefined();
+    expect(reviewedGameMetadata({...scum,publisher:'Jagex'}).publisher).toBeUndefined();
+  });
   it('documents app-wide review history without presenting the two totals as additive',()=>{
     const cs2=getGameNotices({slug:'counter-strike-2',steamAppId:730});
     expect(cs2[0].body).toContain('September 27, 2023');
