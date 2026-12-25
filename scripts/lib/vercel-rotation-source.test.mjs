@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
 import {readFileSync} from 'node:fs';
-import {assertRotationGuards,bindRotationLease,ownedRotationCandidate} from './vercel-rotation-source.mjs';
+import {readRotationGuards,assertRotationGuards,bindRotationLease,ownedRotationCandidate} from './vercel-rotation-source.mjs';
 
 function definitions(action) {
   const sql=readFileSync(new URL('../../ops/catalogue/publication/'+action+'-vercel-rotation.sql',import.meta.url),'utf8').replaceAll('\r\n','\n');
@@ -45,4 +45,17 @@ test('inspect exact provider claims before spending Vercel refresh quota',()=>{
   }
   assert.ok(active.includes('g.steam_app_id IS NULL OR'));
   assert.ok(active.includes('NOT EXISTS (SELECT 1 FROM catalogue_mutation.scoped_withdrawal'));
+});
+
+test('both writer paths bind a scalar withdrawal digest to the ordered live set',async()=>{
+  const queries=[];
+  await readRotationGuards({begin:async(mode,run)=>{
+    assert.equal(mode,'read only');
+    return run((strings,...args)=>queries.push([strings.join('?'),args]));
+  }});
+  const [query,params]=queries.at(-1);
+  assert.match(query,/count\(\*\)=7/);
+  assert.match(query,/ORDER BY w.game_id/);
+  assert.match(query,/AS exclusions_match/);
+  assert.deepEqual(params,['3ff64dd26d28c7feaf9fdca238c067f79858da9a2ade44ff323e39e13942b04d']);
 });
