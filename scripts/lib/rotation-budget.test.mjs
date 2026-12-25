@@ -258,3 +258,43 @@ test('verified non-base observations free places without expanding the due windo
   evidence.set(1,{id:1});
   assert.equal(selectRotationWindow(pool,120,evidence,rejected)[0],pool[0]);
 });
+
+test('replaced non-base rows leave the due window so the reserve does not refill with them',async()=>{
+  const {replacedRotationRows,deferReplacedRows}=await import('./rotation-budget.mjs');
+  const run=async checkpoint=>{
+    let queue=Array.from({length:6000},(_,i)=>({id:'g'+i,igdb_id:i+1,base:(i*7919)%100>=25}));
+    const yields=[];
+    for(let slot=0;slot<10;slot++) {
+      const pool=queue.slice(0,170);
+      const evidence=new Map(pool.filter(row=>row.base).map(row=>[row.igdb_id,{id:row.igdb_id}]));
+      const rejected=new Map(pool.filter(row=>!row.base).map(row=>[row.igdb_id,'nonbase']));
+      const picked=selectRotationWindow(pool,120,evidence,rejected);
+      yields.push(picked.filter(row=>row.base).length);
+      const gone=new Set(picked.map(row=>row.id));
+      if(checkpoint) {
+        const replaced=replacedRotationRows(pool,picked,rejected);
+        assert.ok(replaced.every(row=>!gone.has(row.id) && !row.base));
+        const sql={begin:fn=>fn(async()=>[])};
+        assert.equal(await deferReplacedRows(sql,replaced,async(tx,job,id,succeeded,days)=>{
+          assert.deepEqual([job,succeeded,days],['re-enrich',false,1]);
+          gone.add(id);
+        }),replaced.length);
+      }
+      queue=queue.filter(row=>!gone.has(row.id));
+    }
+    return yields;
+  };
+  assert.ok((await run(false)).slice(2).every(n=>n<93));
+  assert.ok((await run(true)).every(n=>n===120));
+});
+
+test('the checkpoint accepts only bounded, unique, confirmed non-base rows',async()=>{
+  const {replacedRotationRows,deferReplacedRows}=await import('./rotation-budget.mjs');
+  const rows=[1,2,3,4].map(n=>({id:'g'+n,igdb_id:n}));
+  const rejected=new Map([[1,'nonbase'],[2,'absent'],[3,'unknown'],[4,'nonbase']]);
+  assert.deepEqual(replacedRotationRows(rows,[rows[3]],rejected),[rows[0]]);
+  const closed={begin:()=>assert.fail('unexpected transaction')};
+  assert.equal(await deferReplacedRows(closed,[],assert.fail),0);
+  for(const bad of [[rows[0],rows[0]],[{}],Array.from({length:51},(_,i)=>({id:'x'+i}))])
+    await assert.rejects(deferReplacedRows(closed,bad,assert.fail),/Invalid replaced/);
+});

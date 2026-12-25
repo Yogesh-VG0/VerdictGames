@@ -1,7 +1,9 @@
-import {reserveYield,enrichmentAlerts,inspectEnrichmentWindow,inspectSteamCollection,inspectStorefrontReceipts} from './lib/catalogue-receipts.mjs';
+import {slotPace,unfinishedSlots,reserveYield,enrichmentAlerts,inspectEnrichmentWindow,inspectSteamCollection,inspectStorefrontReceipts} from './lib/catalogue-receipts.mjs';
 import {vercelRotation} from '../ops/maintenance-cron/vercel-rotation.mjs';
 import { inspectReviewSnapshot } from './lib/review-rotation.mjs';
 import { inspectCoverageSnapshot } from './lib/enrichment-capacity.mjs';
+import { essentialClaims, readClaimAudit } from '../ops/maintenance-cron/audit-slots.mjs';
+import { rotationReach } from './lib/enrichment-capacity.mjs';
 import { appendFileSync } from 'node:fs';
 import { connectDb, closeDb } from './lib/db-connect.mjs';
 
@@ -32,7 +34,7 @@ if (process.env.CATALOGUE_MOBILE_CRON_ENABLED === 'true') {
 }
 const sql = connectDb('maintenance-health');
 try {
-  const { rows, fullSlots, collection } = await sql.begin('isolation level repeatable read read only', async tx => {
+  const { rows, receipts, fullSlots, collection } = await sql.begin('isolation level repeatable read read only', async tx => {
     await tx`SET LOCAL lock_timeout='250ms'`;
     await tx`SET LOCAL statement_timeout='1200ms'`;
     await tx`SET LOCAL transaction_timeout='4500ms'`;
@@ -60,7 +62,7 @@ try {
       FROM public.scheduler_runs WHERE job_name=${collector} AND status='success'
         AND started_at>=now()-interval '24 hours' AND finished_at BETWEEN started_at AND now()
       ORDER BY started_at DESC LIMIT 6`) : null;
-    return { rows, fullSlots, collection };
+    return { rows, receipts, fullSlots, collection };
   });
   const reviews = await inspectReviewSnapshot(sql);
   const summary = ['Successful job receipts cover the last ten days. Reported row changes may include repeat updates. Publication requires a separate receipt.', '',
@@ -70,7 +72,6 @@ try {
   if (process.env.CATALOGUE_VERCEL_ROTATION && !activeRotation)
     stale.push('Vercel enrichment pin or admission conditions changed');
   if (activeRotation) {
-    stale.push(...enrichmentAlerts(fullSlots));
     try {
       const intake = await sql.begin('read only', async tx => {
         await tx`SET LOCAL statement_timeout='1200ms'`;
@@ -90,7 +91,7 @@ try {
           LEFT JOIN catalogue_mutation.scoped_withdrawal w ON w.game_id=d.game_id
           WHERE r.job_name='refresh-upcoming-snapshot'
             AND (r.metadata ? 'storefront_reservation' OR r.metadata ? 'storefront_confirmation'
-              OR (r.finished_at BETWEEN now()-interval '24 hours' AND now()-interval '20 minutes'
+              OR (r.finished_at BETWEEN now()-interval '30 hours' AND now()-interval '20 minutes'
                 AND r.metadata->>'nominal_slot' ~ 'T(08|20):53:00[.]000Z$'
                 AND r.metadata#>>'{identity_attempt,lane}'='igdb-storefront'
                 AND r.metadata#>>'{qualified_identity,state}'='qualified-private-proposal'
@@ -106,7 +107,27 @@ try {
       stale.push('storefront publication readback unavailable');
     }
   }
+  // GitHub can start this check five hours late. Use a window that still
+  // covers yesterday's 20:53 slot, and leave running jobs their full hour.
+  if (activeRotation) {
+    try {
+      const claims = await readClaimAudit(sql, essentialClaims(process.env));
+      const finished = await sql.begin('read only', async tx => {
+        await tx`SET LOCAL statement_timeout='1200ms'`;
+        await tx`SET LOCAL lock_timeout='200ms'`;
+        return tx`SELECT job_name, status, finished_at, metadata->>'nominal_slot' AS slot FROM public.scheduler_runs
+          WHERE job_name IN ('re-enrich','refresh-upcoming-snapshot') AND started_at>=now()-interval '31 hours'`;
+      });
+      const missing = unfinishedSlots(claims, finished);
+      summary.push(`| Hosted slot claims over 30h | ${claims.length} expected | One owner each | ${claims.length-missing.length} complete | ${missing.length} missing |`);
+      if (missing.length) stale.push('missing or unfinished scheduled slots (' + missing.slice(0,4).join(', ') + ')');
+    } catch {
+      stale.push('scheduled slot audit unavailable');
+    }
+  }
   for (const [job, hours] of Object.entries(expectations)) {
+    // Verified pace replaces the success label for enrichment below.
+    if (activeRotation && job === 're-enrich') continue;
     const row = rows.find(item => item.job_name === job);
     const last = row?.last_success;
     if (!last || Date.now() - new Date(last).getTime() > hours * 3_600_000) stale.push(job);
@@ -145,6 +166,16 @@ try {
     }
   }
   const coverage = await inspectCoverageSnapshot(sql);
+  if (activeRotation) stale.push(...enrichmentAlerts(fullSlots, coverage && slotPace(receipts, coverage.required_per_day)));
+  const reach = activeRotation ? await rotationReach(sql) : null;
+  if (activeRotation && !reach) console.warn('::warning title=Rotation eligibility unavailable::The population snapshot exceeded its deadline.');
+  if (reach) {
+    console.log(JSON.stringify({rotationReach:reach}));
+    summary.push('', '### Games the rotation can reach',
+      '', `${reach.eligible}/${reach.total} have the claims a refresh requires. ${reach.unmapped} lack a RAWG or IGDB ID, ${reach.unclaimed} lack a matching source claim and ${reach.unsafe} are adult or unclassified. These never refresh until their identity is resolved.`,
+      '', `${reach.waiting} overdue and waiting, ${reach.rejected} in retry after a rejected attempt. Oldest waiting ${reach.oldest_waiting_hours ?? 'none'} h.`);
+    if (reach.eligible < reach.total) console.warn(`::warning title=Games outside the rotation::${reach.total-reach.eligible} records need identity review before enrichment can reach them.`);
+  }
   if (!coverage) {
     summary.push('', 'Full enrichment coverage unavailable. The snapshot exceeded its deadline. No partial counts accepted.');
     stale.push('full enrichment coverage unavailable');

@@ -103,6 +103,43 @@ export async function inspectCoverageSnapshot(sql) {
   }
 }
 
+// Separate games waiting for a turn from records no turn can reach. Without
+// this split the permanently ineligible tail looks like missing throughput.
+export async function rotationReach(sql) {
+  try {
+    return await sql.begin('read only', async tx => {
+      await tx`SELECT set_config('lock_timeout','250ms',true),
+        set_config('statement_timeout','1200ms',true),set_config('transaction_timeout','4500ms',true)`;
+      const [row] = await tx`
+        WITH scope AS (
+          SELECT g.last_enriched_at AS at, coalesce(s.failures,0) AS failures,
+            g.is_adult IS DISTINCT FROM false AS unsafe,
+            coalesce(g.rawg_id,0)<=0 OR coalesce(g.igdb_id,0)<=0 AS unmapped,
+            r.game_id IS NULL OR i.game_id IS NULL OR (g.steam_app_id IS NOT NULL AND t.game_id IS NULL) AS unclaimed
+          FROM public.games g
+          LEFT JOIN public.game_sources r ON r.source_name='rawg' AND r.source_game_id=g.rawg_id::text AND r.game_id=g.id
+          LEFT JOIN public.game_sources i ON i.source_name='igdb' AND i.source_game_id=g.igdb_id::text AND i.game_id=g.id
+          LEFT JOIN public.game_sources t ON t.source_name='steam' AND t.source_game_id=g.steam_app_id::text AND t.game_id=g.id
+          LEFT JOIN public.maintenance_item_due_state s ON s.game_id=g.id AND s.job='re-enrich'
+        )
+        SELECT count(*)::int AS total, count(*) FILTER (WHERE unsafe)::int AS unsafe,
+          count(*) FILTER (WHERE NOT unsafe AND unmapped)::int AS unmapped,
+          count(*) FILTER (WHERE NOT unsafe AND NOT unmapped AND unclaimed)::int AS unclaimed,
+          count(*) FILTER (WHERE NOT (unsafe OR unmapped OR unclaimed))::int AS eligible,
+          count(*) FILTER (WHERE NOT (unsafe OR unmapped OR unclaimed) AND failures=0
+            AND (at IS NULL OR at<now()-interval '45 days'))::int AS waiting,
+          count(*) FILTER (WHERE NOT (unsafe OR unmapped OR unclaimed) AND failures>0)::int AS rejected,
+          floor(extract(epoch FROM now()-min(at) FILTER (WHERE NOT (unsafe OR unmapped OR unclaimed)
+            AND failures=0 AND at<now()-interval '45 days'))/3600)::int AS oldest_waiting_hours
+        FROM scope`;
+      return row;
+    });
+  } catch (error) {
+    if (!['57014','25P04'].includes(error?.code)) throw error;
+    return null;
+  }
+}
+
 export function enrichmentReport(row) {
   const { total, week, fresh, unknown, ancient, oldest_hours } = row;
   if (row.full_day>week || ![total,row.full_day,week,fresh,unknown,ancient].every(n => Number.isSafeInteger(n) && n>=0)

@@ -378,3 +378,21 @@ test("audits exact durable claims across the ownership boundaries without dispat
     /CATALOGUE_PLAYER_CRON_ENABLED/);
   assert.throws(() => expectedClaims({ encodedPlan: handover, flags, from, until, now }), /finite/);
 });
+
+test("independent health expects every essential slot once, regardless of its owner", async () => {
+  const { essentialClaims, reconcileClaims } = await import("./audit-slots.mjs");
+  const flags = { CATALOGUE_CRON_ENABLED: "true", CATALOGUE_FOLLOWUP_CRON_ENABLED: "true",
+    CATALOGUE_PLAYER_CRON_ENABLED: "true", CATALOGUE_UPCOMING_CRON_ENABLED: "true" };
+  // A check that GitHub starts five hours late still covers yesterday's 20:53.
+  const late = Date.parse("2026-12-25T20:58:00.000Z");
+  const expected = essentialClaims(flags, late);
+  assert.equal(new Set(expected.map(row => row.id)).size, expected.length);
+  assert.ok(expected.every(row => row.expired));
+  const of = job => expected.filter(row => row.job === job).map(row => row.slot.slice(8, 16));
+  assert.deepEqual(of("re-enrich"), ["25T06:47", "25T13:47"]);
+  assert.deepEqual(of("refresh-upcoming-snapshot"), ["24T20:53", "25T02:53", "25T08:53", "25T14:53"]);
+  assert.ok(reconcileClaims(expected, []).every(row => row.state === "missing-claim"));
+  assert.throws(() => essentialClaims({ ...flags, CATALOGUE_CRON_ENABLED: "false" }, late), /enabled cron flags/);
+  assert.equal(essentialClaims({ ...flags, CATALOGUE_PLAYER_CRON_ENABLED: "false" }, late)
+    .some(row => row.job === "refresh-player-counts"), false);
+});
