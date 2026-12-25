@@ -216,3 +216,34 @@ test('PostgreSQL verifies sealed Vercel journal and rejects checkpoint, identity
     await assert.rejects(check(),/committed games/);
   }
 });
+
+test('pace replaces the success label only with complete journal proof',async()=>{
+  const {slotPace,enrichmentAlerts:alerts,inspectEnrichmentWindow:inspect}=await import('./catalogue-receipts.mjs');
+  const slot=(status,n,hour='06',digest='a')=>({status,rows_updated:n,started_at:new Date('2026-12-22T'+hour+':48:00Z'),
+    metadata:{nominal_slot:'2026-12-22T'+hour+':47:00.000Z',github_run_id:'1'+hour,fullOnly:true,
+      fullReadback:{verified:n,journalVerified:n,steamVerified:0,rotating:n,digest:digest.repeat(64)},
+      selectedMetadataCoverage:{compactSuccess:0,fullSuccess:n,fullRotationSuccess:n}}});
+  const good=slot('deferred',95), low=slot('deferred',80,'13','b');
+  assert.deepEqual(slotPace([good,low],186),{paced:1,low:1});
+  assert.deepEqual(alerts(inspect([good]),slotPace([good],186)),[]);
+  assert.deepEqual(alerts(inspect([good,low]),slotPace([good,low],186)),['full enrichment slot below the required pace']);
+  assert.deepEqual(alerts(inspect([low]),slotPace([low],186)),
+    ['no full enrichment slot at the required pace in 24 hours','full enrichment slot below the required pace']);
+  // The target grows with the catalogue. Errors and broken journals never count.
+  assert.deepEqual(slotPace([good],191),{paced:0,low:1});
+  assert.deepEqual(slotPace([{...good,status:'error'}],186),{paced:0,low:0});
+  good.metadata.fullReadback.journalVerified=94;
+  assert.deepEqual(slotPace([good],186),{paced:0,low:0});
+  for(const target of [0,null,1.5]) assert.equal(slotPace([low],target),null);
+});
+
+test('a slot needs both its single claim and a finished receipt',async()=>{
+  const {unfinishedSlots}=await import('./catalogue-receipts.mjs');
+  const claim=(job,state='claimed')=>({job,slot:'2026-12-25T06:47:00.000Z',state});
+  const done={job_name:'re-enrich',slot:'2026-12-25T06:47:00.000Z',status:'error',finished_at:new Date()};
+  assert.deepEqual(unfinishedSlots([claim('re-enrich'),claim('refresh-player-counts')],[done]),[]);
+  for(const receipts of [[],[{...done,finished_at:null}],[{...done,status:'running'}],[{...done,slot:'2026-12-24T06:47:00.000Z'}]])
+    assert.deepEqual(unfinishedSlots([claim('re-enrich')],receipts),['re-enrich 12-25T06:47']);
+  for(const state of ['missing-claim','conflicting-claim'])
+    assert.equal(unfinishedSlots([claim('refresh-player-counts',state)],[done]).length,1);
+});

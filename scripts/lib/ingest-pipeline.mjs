@@ -17,7 +17,7 @@ import { recordMaintenanceAttempt } from './maintenance-due.mjs';
 import { observedSteamPlayers } from './steam-player-batch.mjs';
 import { withVerifiedEditorialModes } from '../../src/lib/utils/editorial-eligibility.mjs';
 import { admittedRotation } from './maintenance-provider-budget.mjs';
-import { selectRotationWindow, rotationGallery, fullRotationGallery, completeRefreshEvidence, collectRotationEvidence, rotationRejectionCounts, finishRefresh, preserveCompactFields, supplementalCohort, supplementalEvidence } from './rotation-budget.mjs';
+import { selectRotationWindow, replacedRotationRows, deferReplacedRows, rotationGallery, fullRotationGallery, completeRefreshEvidence, collectRotationEvidence, rotationRejectionCounts, finishRefresh, preserveCompactFields, supplementalCohort, supplementalEvidence } from './rotation-budget.mjs';
 import { refreshAdmission, interleaveRefresh, deepRotationCandidates } from './enrichment-capacity.mjs';
 import { DEFAULT_ATTEMPTS, rawgFetchJson } from "./rawg-client.mjs";
 import { isInfrastructureDbError } from "./scheduler-logger.mjs";
@@ -971,6 +971,14 @@ export async function reEnrichBatch(sql, { limit = 10, excluded = [] } = {}) {
     coverage.batchedIgdb = all.filter(row => rotationEvidence.has(Number(row.igdb_id))).length;
     coverage.screenedIgdbRejected = rotationRejectionCounts([...priority,...pool],rotationRejected);
     coverage.igdbRejected = rotationRejectionCounts(all,rotationRejected);
+    // Losing this bookkeeping only repeats the same screening next slot.
+    try {
+      coverage.nonbaseDeferred = await deferReplacedRows(sql, reserve ? replacedRotationRows(pool,rotating,rotationRejected) : [], recordMaintenanceAttempt);
+    } catch (error) {
+      if (!['55P03','57014','25P04'].includes(error?.code)) throw error;
+      coverage.nonbaseDeferred = 0;
+      log.push('Replaced identities stay due. Checkpoint timed out.');
+    }
   }
   const fullWrites=[];
   let budgetDeferred=0;
