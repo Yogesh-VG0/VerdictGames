@@ -30,7 +30,7 @@ export { getBrowseTopRatedScore, isBrowseTopRatedEligible } from "@/lib/services
 export const SEARCH_REVALIDATE_SECONDS = 300;
 export const SEARCH_API_CACHE_CONTROL = `s-maxage=${SEARCH_REVALIDATE_SECONDS}, stale-while-revalidate=300`;
 export const SEARCH_PAGE_SIZE = 25;
-const SEARCH_RESULTS_CACHE_NAMESPACE = "search-results-v19";
+const SEARCH_RESULTS_CACHE_NAMESPACE = "search-results-v20";
 const BOUNDED_BROWSE_NOTICE = "Results are from a bounded catalogue selection. Use filters to narrow the search.";
 const TRENDING_NOTICE = "Trending Up uses player growth observed in the last 24 hours. Past Momentum uses older observations, up to seven days. Games without qualifying growth are excluded.";
 // Ranking and eligibility need evidence and safety metadata, not display copy,
@@ -528,7 +528,7 @@ function readSharedBrowsePool(scope: SearchGamesState, window?: number): Promise
 const readRankedBrowsePool = unstable_cache(async (sort: SearchGamesState['sort'], window?: number) => {
   if (!['relevance','newest','upcoming','recently-added','top-rated','trending'].includes(sort)) throw new Error('Invalid public browse sort');
   return readSharedBrowsePool({ query: '', platform: 'All', genre: '', year: '', monetization: 'All', sort, page: 1 }, window);
-}, ['public-browse-ranked-ids-v16'], { revalidate: SEARCH_REVALIDATE_SECONDS, tags: ['public-search'] });
+}, ['public-browse-ranked-ids-v17'], { revalidate: SEARCH_REVALIDATE_SECONDS, tags: ['public-search'] });
 
 export async function readPublicationBrowseOrder(sort: 'newest' | 'top-rated') {
   const fresh = (time?: number) => time !== undefined && time <= Date.now() && Date.now() - time <= 15 * 60_000;
@@ -549,7 +549,7 @@ function browseFreshnessWindow(sort: SearchGamesState['sort']): number | undefin
 
 const readScopedBrowsePool = unstable_cache(
   readSharedBrowsePool,
-  ['scoped-browse-ranked-ids-v1'],
+  ['scoped-browse-ranked-ids-v2'],
   { revalidate: SEARCH_REVALIDATE_SECONDS, tags: ['public-search'] },
 );
 
@@ -621,7 +621,7 @@ function readSharedBrowseCards(ids: string[], projection?: 'newest' | 'trending'
   return read;
 }
 
-const readCachedBrowseCards = unstable_cache(readSharedBrowseCards, ['public-browse-cards-v4'], {
+const readCachedBrowseCards = unstable_cache(readSharedBrowseCards, ['public-browse-cards-v5'], {
   revalidate: SEARCH_REVALIDATE_SECONDS, tags: ['public-search'],
 });
 

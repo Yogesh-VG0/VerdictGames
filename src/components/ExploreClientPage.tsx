@@ -4,7 +4,7 @@ import { rawgRatingEvidence } from "@/lib/utils/preview-evidence";
 
 import Link from 'next/link';
 import { preferredScrollBehavior } from '@/lib/utils/motion';
-import { Suspense, use, useEffect, useRef, useOptimistic, useState, useTransition, useSyncExternalStore } from 'react';
+import { Suspense, use, useEffect, useOptimistic, useState, useTransition, useSyncExternalStore } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { useQuery } from "@tanstack/react-query";
 import { getRawgList, type RawgListGameItem, type RawgListType, type RawgListResponse } from "@/lib/api";
@@ -17,19 +17,12 @@ import RawgInterest from "@/components/RawgInterest";
 import CatalogueCardArtwork, { CatalogueCardSkeleton } from "@/components/CatalogueCardArtwork";
 import { catalogueGameHref, upcomingGameHref } from "@/lib/utils/artwork";
 import CatalogueCardDestination from "@/components/CatalogueCardDestination";
-import { EXPLORE_GENRES, EXPLORE_MAX_PAGE, EXPLORE_PAGE_SIZE, EXPLORE_PAGE_SIZES, EXPLORE_PLATFORMS, discoveryGroups, exploreFilterKey, visibleExploreSorts, parseExploreFilters } from "@/lib/utils/explore-filters";
-import { Flame, Trophy, Clock, Star, Gamepad2, TrendingUp, LayoutGrid, List, Compass, ChevronDown, ChartColumn, SlidersHorizontal } from "lucide-react";
+import { EXPLORE_GENRES, EXPLORE_MAX_PAGE, EXPLORE_PAGE_SIZE, EXPLORE_PAGE_SIZES, EXPLORE_PLATFORMS, exploreFilterKey, visibleExploreSorts, parseExploreFilters } from "@/lib/utils/explore-filters";
+import { ExploreHeader, ExploreMore, TABS } from './ExploreNavigation';
+import { Gamepad2, LayoutGrid, List, SlidersHorizontal } from "lucide-react";
 import Pagination from "@/components/ui/Pagination";
 import { cn } from "@/lib/utils";
 import { formatReleaseTiming, resolveReleaseTiming } from '@/lib/utils/release-timing';
-
-const TABS = [
-  { id: "best-of-year" as RawgListType, label: "Most Anticipated", icon: Flame, desc: "Upcoming releases and Early Access games awaiting full release." },
-  { id: "popular-in-year" as RawgListType, label: 'Best by Year', icon: Trophy, desc: 'Top released games from the selected year' },
-  { id: "all-time" as RawgListType, label: "All-Time Top 250", icon: Star, desc: "Community favourites through the years" },
-  { id: "recent" as RawgListType, label: "New Releases", icon: Clock, desc: "Released in the last 30 days" },
-  { id: "genre" as RawgListType, label: "Browse by Genre", icon: Gamepad2, desc: "Explore games by genre" },
-] as const;
 
 const GENRES = Object.entries(EXPLORE_GENRES).map(([slug, label]) => ({ slug, label }));
 
@@ -128,7 +121,7 @@ function YearSelector({ years, year, currentYear, onChange }: {
 export default function ExplorePage({ initialData, initialKey = '', years }: {
   initialData?: RawgListResponse; initialKey?: string; years?: Promise<number[]>;
 }) {
-  const [more, setMore] = useState(false);
+
   const initialLayout = useSyncExternalStore(subscribeLayout, readLayout, () => false);
   const [layout, setLayout] = useState<boolean>();
   const compact = layout ?? initialLayout;
@@ -141,7 +134,23 @@ export default function ExplorePage({ initialData, initialKey = '', years }: {
   const routeParams = useSearchParams();
   const [isPending, startTransition] = useTransition();
   const [optimisticSearch, setOptimisticSearch] = useOptimistic(routeParams.toString());
-  const currentYear = new Date().getUTCFullYear();
+  const [currentYear, setCurrentYear] = useState(() => new Date().getUTCFullYear());
+  useEffect(() => {
+    function checkYear() {
+      const now = new Date().getUTCFullYear();
+      if (currentYear !== now) {
+        setCurrentYear(now);
+        router.refresh();
+      }
+    }
+    // Sleeping tabs resume on visibility change. Active tabs check without polling the API.
+    const timer = window.setInterval(checkYear, 60_000);
+    document.addEventListener('visibilitychange', checkYear);
+    return () => {
+      clearInterval(timer);
+      document.removeEventListener('visibilitychange', checkYear);
+    };
+  }, [currentYear, router]);
   const params = new URLSearchParams(optimisticSearch);
   const filters = parseExploreFilters(key => params.get(key), currentYear);
   const { type: activeTab, page, genre: selectedGenre, year, sort, platform } = filters;
@@ -189,19 +198,8 @@ export default function ExplorePage({ initialData, initialKey = '', years }: {
   const sorts = visibleExploreSorts(activeTab, data);
   const selectedSort = sorts.find(option => option.value === sort);
   const offset = (page - 1) * PAGE_SIZE;
-  const tabs = useRef<HTMLElement>(null);
-  useEffect(() => {
-    const nav = tabs.current;
-    const active = nav?.querySelector<HTMLButtonElement>('[aria-pressed="true"]');
-    if (!nav || !active || nav.scrollWidth <= nav.clientWidth) return;
-    const left = active.getBoundingClientRect().left - nav.getBoundingClientRect().left;
-    if (left < 0 || left + active.offsetWidth > nav.clientWidth) {
-      nav.scrollLeft += left - (nav.clientWidth - active.offsetWidth) / 2;
-    }
-  }, [activeTab]);
   const handleTabChange = (tab: RawgListType) => {
     if (tab === activeTab) return;
-    setMore(false);
     updateFilters({ type: tab, sort: '', genre: '', year: '' });
   };
 
@@ -212,37 +210,7 @@ export default function ExplorePage({ initialData, initialKey = '', years }: {
 
   return (
     <div className="max-w-[1400px] mx-auto px-4 sm:px-6 py-4 sm:py-8 space-y-4 sm:space-y-6 overflow-x-clip">
-      {/* Header */}
-      <div>
-        <h1 className="text-2xl sm:text-3xl font-bold text-foreground flex items-center gap-3">
-          <Compass className="size-7 text-pink-500" aria-hidden="true" />
-          <span className="bg-gradient-to-r from-pink-500 via-rose-400 to-amber-400 bg-clip-text text-transparent">Explore Games</span>
-        </h1>
-      </div>
-      <nav ref={tabs} aria-label="Explore collections" className="flex gap-1 overflow-x-auto rounded-2xl border border-border bg-surface p-1 [scrollbar-width:thin]">
-        {TABS.map((tab) => {
-          const Icon = tab.icon;
-          const isActive = activeTab === tab.id;
-          return (
-            <button
-              key={tab.id}
-              aria-pressed={isActive}
-              onFocus={event => event.currentTarget.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'instant' })}
-              onClick={() => handleTabChange(tab.id)}
-              className={cn(
-                "flex min-h-11 flex-auto shrink-0 items-center justify-center gap-2 px-3 sm:px-4 rounded-xl text-sm font-medium motion-safe:transition-colors focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent",
-                isActive
-                  ? "bg-accent text-accent-foreground"
-                  : "text-secondary hover:bg-surface-2 hover:text-foreground"
-              )}
-            >
-              <Icon className="size-4" aria-hidden="true" />
-              {tab.label}
-            </button>
-          );
-        })}
-      </nav>
-
+      <ExploreHeader activeTab={activeTab} platform={platform} onSelect={handleTabChange} />
       {activeTab === 'recent' && (
         <nav aria-label="Launch calendar" className="flex flex-wrap items-center gap-2 text-sm">
           <span className="text-secondary">Calendar launches{calendarPlatform ? ' · ' + calendarPlatform.label : ''}</span>
@@ -285,31 +253,14 @@ export default function ExplorePage({ initialData, initialKey = '', years }: {
         {params.size > 0 && <button className="h-11 px-3 text-sm text-accent underline" onClick={resetFilters}>Reset filters</button>}
       </div>
       </DiscoverySidebar>
-      <button type="button" aria-expanded={more} aria-controls="explore-more" onClick={() => setMore(!more)}
-        className="flex min-h-11 w-full items-center gap-2 rounded-xl border border-border bg-surface px-3 text-sm lg:hidden">
-        <Compass size={16} aria-hidden="true" />More discovery<ChevronDown size={16} aria-hidden="true" className={cn('ml-auto', more && 'rotate-180')} />
-      </button>
-      <nav id="explore-more" aria-label="More discovery" className={cn('gap-4 rounded-xl bg-surface p-3 text-sm sm:grid-cols-3 lg:grid lg:grid-cols-1 lg:bg-transparent lg:p-0', more ? 'grid' : 'hidden')}>
-        {discoveryGroups(filters, process.env.NEXT_PUBLIC_VERDICT_CHARTS === '1').map(group => {
-          const Icon = group.title === 'Charts' ? ChartColumn : group.title === 'Steam activity' ? TrendingUp : Compass;
-          return <div key={group.title}>
-            <h2 className="mb-1 flex items-center gap-2 px-3 font-semibold"><Icon size={16} className="text-accent" aria-hidden="true" />{group.title}</h2>
-            {group.links.map(({ label, href }) => (
-              <Link key={href} href={href} prefetch={false}
-                className="flex min-h-11 items-center rounded-lg pl-9 pr-2 text-secondary hover:bg-surface-2 hover:text-accent focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent motion-safe:transition-colors">
-                {label}
-              </Link>
-            ))}
-          </div>;
-        })}
-      </nav>
+      <ExploreMore key={activeTab} platform={platform} />
       </div>
       <div className="min-w-0 space-y-5">
       <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between sm:gap-4">
         <div className="min-w-0">
           <h2 className="text-lg font-bold text-foreground">{activeTab === 'popular-in-year' ? `Best of ${year}${year===currentYear?' so far':''}` : activeTab === 'all-time' ? (wantsRawg ? 'RAWG community ranking' : 'Verdict Top 250') : activeTabInfo?.label}</h2>
           <p className="max-w-3xl text-sm text-secondary leading-relaxed">{activeTab === 'popular-in-year'
-            ? `${yearContext}. Releases from ${year}.`
+            ? `${yearContext}. ${sort === 'popular' ? 'Ordered by review count, highest first.' : selectedSort?.label ?? ''}`
             : activeTab === 'recent' && sort === 'popular' ? 'Released in the last 30 days, ordered by review volume.'
             : activeTab === 'best-of-year' && sort === 'default' && data?.interestMetrics?.additions ? 'RAWG library additions for upcoming games and Early Access titles awaiting full release.'
             : sort === 'want-to-play' ? 'RAWG users who marked each game as "Want to play". Only positive counts appear.'
@@ -381,6 +332,11 @@ export default function ExplorePage({ initialData, initialKey = '', years }: {
       {data && !isPending && data.count > 0 && (
         <Pagination
           currentPage={page}
+          pageHref={next => {
+            const query = new URLSearchParams(params);
+            if (next > 1) query.set('page', String(next)); else query.delete('page');
+            return query.size ? '/explore?' + query : '/explore';
+          }}
           totalPages={Math.min(Math.ceil(data.count / data.pageSize), EXPLORE_MAX_PAGE)}
           onPageChange={(p) => { updateFilters({ page: p }); window.scrollTo({ top: 0, behavior: preferredScrollBehavior() }); }}
         />

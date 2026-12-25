@@ -25,3 +25,17 @@ it('requires exact edition, date, identity and affirmative launch evidence',()=>
   expect(reconcileCalendarEvents(entries,'2026-12-01')).toEqual(entries);
   expect(reconcileCalendarEvents(entries,'2026-12-23').map(x=>x.calendarEntryTag)).toEqual(['Remaster','Full release']);
 });
+
+it('links independently verified PC milestones without creating identities or assuming release from a date',()=>{
+  const first=raw(1021315,'Void Skirmisher','void-skirmisher','2026-12-02');
+  const last=raw(1021324,'We Need More Nails','we-need-more-nails','2026-12-09');
+  const result=reconcileCalendarEvents([first,last],'2026-12-23');
+  expect(result.map(x=>x.calendarUrl)).toEqual([
+    'https://store.steampowered.com/app/1600110/', 'https://store.steampowered.com/app/4247170/',
+  ]);
+  expect(result.every(x=>x.calendarHasDetailPage===false && x.score===0 && x.releaseStatus==='released')).toBe(true);
+  for (const change of [{steamAppId:7},{releaseStatus:'delayed'},{calendarEntryTag:'Early Access launch'}]) {
+    const conflicted=[{...first,...change}];
+    expect(reconcileCalendarEvents(conflicted,'2026-12-23')).toEqual(conflicted);
+  }
+});

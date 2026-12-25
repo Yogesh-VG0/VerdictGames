@@ -1,4 +1,5 @@
 import type { CalendarGame, Platform } from '@/lib/types';
+import { calendarDay } from './release-window';
 import { buildCalendarPagePath, parseCalendarPageState } from './gx-calendar';
 
 const keys = {
@@ -37,46 +38,34 @@ export function calendarDestination(month: string, platform: Platform | 'All', f
   return params.size ? '/calendar?' + params : '/calendar';
 }
 
-export function matchesCalendarEntry(game: Pick<CalendarGame,'releaseDate'|'calendarEntryPlatforms'|'platforms'>, platforms: Platform[], since?: string) {
-  if (since && game.releaseDate.slice(0,10) < since) return false;
+export function matchesCalendarEntry(game: Pick<CalendarGame,'releaseDate'|'releaseTiming'|'calendarEntryPlatforms'|'platforms'>, platforms: Platform[], since?: string) {
+  if (since && calendarDay(game) < since) return false;
   const available = game.calendarEntryPlatforms ?? game.platforms;
   return !platforms.length || platforms.some(platform => available.includes(platform));
 }
 
-export function getCalendarStatus(game: Pick<CalendarGame, "releaseDate" | "calendarHasDetailPage" | "calendarOriginalReleaseDate" | "calendarEntryTag" | "releaseStatus" | "score">, today: string): { label: string; className: string } {
-  if (!game.releaseDate) {
-    return { label: "TBA", className: "text-tertiary bg-surface-2" };
-  }
+type CalendarEvent = Pick<CalendarGame, 'releaseDate' | 'releaseTiming' | 'calendarHasDetailPage' |
+  'calendarOriginalReleaseDate' | 'calendarEntryTag' | 'releaseStatus' | 'score'>;
 
-  const entryDay = game.releaseDate.slice(0, 10);
-  // The event badge already explains the milestone. A scheduled date passing
-  // is not evidence that an Early Access title has graduated.
-  const event = game.calendarEntryTag?.trim().toLowerCase();
-  if (event === "full release pending" || event === "early access launch" ||
-      (event === "full release" && game.releaseStatus === "released")) {
-    return { label: "", className: "" };
+// Use the same evidence for the badge, filters and count. The base game's
+// release and scores cannot establish availability on a different platform.
+export function getCalendarStatus(game: CalendarEvent, today: string) {
+  const day = calendarDay(game);
+  const tag = game.calendarEntryTag?.trim().toLowerCase();
+  const unknown = { group: 'Unconfirmed', className: 'text-tertiary bg-surface-2' } as const;
+  if (game.releaseStatus === 'delayed') return { ...unknown, label: 'Delayed' };
+  if (!day) return { ...unknown, label: 'TBA' };
+  if (day > today) return { group: 'Scheduled', label: 'Upcoming', className: 'text-accent bg-accent/10' } as const;
+  if (tag === 'full release pending' ||
+      (tag === 'early access launch' && game.releaseStatus !== 'early-access') ||
+      (tag === 'full release' && game.releaseStatus !== 'released')) {
+    return { ...unknown, label: 'Unconfirmed' };
   }
-  const originalDay = game.calendarOriginalReleaseDate?.slice(0, 10);
-  if (game.releaseStatus === "early-access" && (!originalDay || originalDay === entryDay)) {
-    return { label: entryDay > today ? "Early Access launch" : "Early Access", className: "text-accent bg-accent/10" };
+  if (game.releaseStatus === 'early-access') {
+    return { group: 'Confirmed', label: 'Early Access', className: 'text-accent bg-accent/10' } as const;
   }
-  if (entryDay > today) {
-    return { label: "Coming Soon", className: "text-accent bg-accent/10" };
+  if (game.releaseStatus === 'released') {
+    return { group: 'Confirmed', label: 'Released', className: 'text-score-good bg-score-good/10' } as const;
   }
-
-  // Calendar snapshots include provider targets that may have slipped. Do
-  // not convert an unmatched report into a confirmed release at midnight.
-  if (game.calendarHasDetailPage === false && game.releaseStatus !== 'released') {
-    return { label: "Unconfirmed", className: "text-tertiary bg-surface-2" };
-  }
-  if ((!originalDay || originalDay === entryDay) &&
-      ["upcoming", "announced", "tba"].includes(game.releaseStatus ?? "")) {
-    return { label: "Unconfirmed", className: "text-tertiary bg-surface-2" };
-  }
-
-  if (game.score > 0) {
-    return { label: "", className: "" };
-  }
-
-  return { label: "Released", className: "text-score-good bg-score-good/10" };
+  return { ...unknown, label: 'Unconfirmed' };
 }

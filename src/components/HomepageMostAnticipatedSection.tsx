@@ -5,7 +5,6 @@ import SectionHeader from "@/components/SectionHeader";
 import CatalogueCardArtwork from "@/components/CatalogueCardArtwork";
 import { upcomingGameHref } from "@/lib/utils/artwork";
 import CatalogueCardDestination from "@/components/CatalogueCardDestination";
-import RawgInterest from "@/components/RawgInterest";
 import { PlatformMarks } from "@/components/ui/PlatformIcon";
 import { formatReleaseTiming, resolveReleaseTiming } from "@/lib/utils/release-timing";
 import type { HomepageAnticipatedGame } from "@/lib/services/homepage";
@@ -25,9 +24,9 @@ export default function HomepageMostAnticipatedSection({ games }: HomepageMostAn
             title="Most Anticipated"
             className="sm:mb-4"
             href="/explore?type=best-of-year&sort=want-to-play"
-            linkLabel="See all"
+            linkLabel="Full chart"
             icon={<Rocket className="w-5 h-5" />}
-            subtitle="RAWG want-to-play picks with up to three Early Access milestones mixed in. See all for the ranked list."
+            subtitle="Selected from RAWG’s want-to-play chart, including upcoming full releases."
             gradient="linear-gradient(90deg, #06b6d4 0%, #3b82f6 25%, #8b5cf6 50%, #06b6d4 75%, #3b82f6 100%)"
           />
           <HorizontalScroll snap>
@@ -39,8 +38,8 @@ export default function HomepageMostAnticipatedSection({ games }: HomepageMostAn
                   className="flex flex-1 flex-col focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent">
                   <CatalogueCardArtwork image={game.image} imageKind={game.imageKind} layout="landscape" sizes="(max-width: 639px) 240px, (max-width: 1023px) 256px, 272px" />
                   <div className="flex flex-1 flex-col gap-1.5 px-3 py-2.5">
-                    <h3 className="truncate text-sm font-bold leading-5 text-foreground" title={game.name}>{game.name}</h3>
-                    <div className="flex items-baseline justify-between gap-2 text-xs leading-4">
+                    <h3 className="line-clamp-2 text-sm font-bold leading-5 text-foreground" title={game.name}>{game.name}</h3>
+                    <div className="mt-auto flex flex-wrap items-baseline justify-between gap-x-2 gap-y-1 text-xs leading-4">
                       <p className="min-w-0 truncate text-secondary">{game.genres.slice(0, 2).join(" · ")}</p>
                       <p className="shrink-0 font-medium text-foreground">{game.releaseWindow ?? formatReleaseTiming(timing)}</p>
                     </div>
@@ -53,7 +52,6 @@ export default function HomepageMostAnticipatedSection({ games }: HomepageMostAn
                     )}
                   </div>
                 </CatalogueCardDestination>
-                <RawgInterest added={game.added} toplay={game.toplay} className="border-t border-border px-2.5" />
                 </article>
               );
             })}

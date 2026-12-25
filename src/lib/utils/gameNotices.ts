@@ -1,3 +1,4 @@
+import { reviewedSpelling } from '../utils/catalogue-spelling.mjs';
 import type { Game } from "@/lib/types";
 
 export interface GameNotice {
@@ -11,7 +12,15 @@ export interface GameNotice {
 const COUNTER_STRIKE_2_SLUG = "/game/counter-strike-2";
 const LEGACY_CSGO_APP_ID = 4465480;
 
-export function getGameNotices(game: Pick<Game, "slug" | "steamAppId">): GameNotice[] {
+export function getGameNotices(game: Pick<Game, "slug" | "steamAppId"> & Partial<Pick<Game,"id">>): GameNotice[] {
+  const owner = reviewedSpelling({id:game.id,slug:game.slug,steam_app_id:game.steamAppId});
+  if (owner) return [{
+    id: 'alternate-title',
+    title: 'Alternate title',
+    body: 'Your saved items and reviews stay here. The main listing has the current rating.',
+    ctaHref: '/game/' + owner.target,
+    ctaLabel: 'View ' + owner.title,
+  }];
   // https://store.steampowered.com/app/730/CounterStrike_2/
   if (game.slug === 'counter-strike-2' && game.steamAppId === 730) return [{
     id: 'shared-steam-reviews',

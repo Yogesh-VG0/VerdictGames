@@ -1,3 +1,4 @@
+import { reviewedSpelling } from '../utils/catalogue-spelling.mjs';
 import { rankCatalogueMatches } from "@/lib/services/catalogue-search-ranking";
 import { mapGameRowAt } from "@/lib/db/mappers";
 import type { Game, SortOption } from "@/lib/types";
@@ -262,7 +263,7 @@ export function rankCatalogueCohort(data: GameRow[], state: Pick<SearchGamesStat
 
   const dated = isNewest ? data.map(projectReviewedRelease) : data;
   let rows = dated.filter((row) => {
-    if (hasUnavailableStatus(row) || isReviewedSoftware(row)) return false;
+    if (reviewedSpelling(row) || hasUnavailableStatus(row) || isReviewedSoftware(row)) return false;
     const storedSafety=usesStoredClassification?(row as GameRow & {explore_primary_safe?:boolean|null}).explore_primary_safe:undefined;
     if (storedSafety===false || (storedSafety!==true && !isPublicSafeGame(row)) || !hasUsableCardImage(row)) {
       return false;

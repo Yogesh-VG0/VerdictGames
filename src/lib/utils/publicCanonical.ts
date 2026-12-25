@@ -1,3 +1,4 @@
+import { reviewedSpelling } from '../utils/catalogue-spelling.mjs';
 import type { GameRow } from "@/lib/supabase/types";
 import {
   getDiscoveryCanonicalTitle,
@@ -212,6 +213,13 @@ export function dedupePublicCanonicalRows<T extends PublicCanonicalRow>(
   rows: T[],
   { query = "", observedNow = Date.now() }: { query?: string; observedNow?: number } = {}
 ): T[] {
+  // Retain a saved alias when a personal list contains only that entry.
+  // Evidence takes precedence over whichever sibling has the higher score.
+  rows = rows.filter(row => {
+    const alias = reviewedSpelling(row);
+    return !alias || !rows.some(candidate => 'slug' in candidate && candidate.slug === alias.target &&
+      candidate.steam_app_id === alias.app);
+  });
   const preference = getPublicCanonicalPreference(query);
   const canonicalBuckets = new Map<string, T[]>();
 

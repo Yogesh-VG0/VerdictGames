@@ -1,12 +1,8 @@
 import DeferredResults from '@/components/DeferredResults';
 import type { Metadata } from "next";
-import { connection } from "next/server";
-import SearchClientPage from "@/components/SearchClientPage";
-import { buildSearchPagePath, getSearchRobotsRule, getSearchSeoCopy, hasDiscoveryScope, parseSearchPageState } from "@/lib/search";
-import { loadSearchResults, SEARCH_REVALIDATE_SECONDS } from "@/lib/services/search";
-import { boundedHomepageRead } from "@/lib/services/homepage-budget";
-import { withBrowseTimings } from "@/lib/services/homepage-timing";
-import { hasPublicSupabaseEnv } from "@/lib/supabase/public";
+import CatalogueResults from '@/components/CatalogueResults';
+import { buildSearchPagePath, getSearchRobotsRule, getSearchSeoCopy, parseSearchPageState } from "@/lib/search";
+import { SEARCH_REVALIDATE_SECONDS } from "@/lib/services/search";
 import { buildSocialMetadata, SITE_URL } from "@/lib/seo";
 
 export const revalidate = 300;
@@ -53,23 +49,5 @@ export default async function SearchPage({ searchParams }: SearchPageProps) {
   const state = parseSearchPageState(resolvedSearchParams);
   if (process.env.VERDICT_CF_PREPARE === '1' && resolvedSearchParams?.__vg_prepare === 'search')
     return <DeferredResults view="search"/>;
-  if (hasDiscoveryScope(state.games)) await connection();
-  const years = state.browseTab==='games' && process.env.VERDICT_SUPABASE_DISCOVERY==='1' &&
-    (await import('@/lib/services/homepage-isr')).verifiedVercelHome()
-    ? boundedHomepageRead(8000,async()=>{
-        const { catalogueYears } = await import('@/lib/services/public-discovery');
-        const [all,released,upcoming] = await Promise.all([catalogueYears(),catalogueYears('released'),catalogueYears('upcoming')]);
-        return {all,released,upcoming};
-      }).catch(()=>undefined) : undefined;
-  const initialGamesData = state.browseTab === "games" && !state.games.discoveryError && hasPublicSupabaseEnv()
-    ? await withBrowseTimings("page", () => boundedHomepageRead(8500, () => loadSearchResults(state.games))).catch(() => null)
-    : null;
-  return (
-    <SearchClientPage
-      yearOptions={await years}
-      key={buildSearchPagePath(state)}
-      initialState={state}
-      initialGamesData={initialGamesData}
-    />
-  );
+  return <CatalogueResults state={state} />;
 }

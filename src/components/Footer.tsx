@@ -1,3 +1,4 @@
+import FooterYear from "./FooterYear";
 import Link from "next/link";
 import FadeInSection from "@/components/FadeInSection";
 import { SHARED_NAV_DESTINATIONS, SHARED_NAV_LABELS } from "@/lib/shared-nav";
@@ -20,9 +21,9 @@ export default function Footer() {
             <div>
               <h2 className="text-xs font-semibold text-foreground uppercase tracking-wider mb-1 md:mb-3">Browse</h2>
               <ul className="text-sm text-secondary [&_a]:inline-flex [&_a]:min-h-9 [&_a]:items-center md:space-y-2 md:[&_a]:min-h-6">
-                <li><Link href="/search?sort=trending" prefetch={false} className="hover:text-accent transition-colors">Trending</Link></li>
+                <li><Link href="/explore?sort=trending" prefetch={false} className="hover:text-accent transition-colors">Trending Up</Link></li>
                 <li><Link href="/search?sort=newest" prefetch={false} className="hover:text-accent transition-colors">New Releases</Link></li>
-                <li><Link href="/search?sort=top-rated" prefetch={false} className="hover:text-accent transition-colors">Verdict Picks</Link></li>
+                <li><Link href="/explore?sort=top-rated" prefetch={false} className="hover:text-accent transition-colors">Verdict Picks</Link></li>
                 <li><Link href="/explore?type=all-time" prefetch={false} className="hover:text-accent transition-colors">All-Time Top 250</Link></li>
                 <li><Link href={SHARED_NAV_DESTINATIONS.deals} prefetch={false} className="hover:text-accent transition-colors">{SHARED_NAV_LABELS.deals}</Link></li>
                 <li><Link href={SHARED_NAV_DESTINATIONS.freeToPlay} prefetch={false} className="hover:text-accent transition-colors">{SHARED_NAV_LABELS.freeToPlay}</Link></li>
@@ -58,7 +59,7 @@ export default function Footer() {
           </div>
           <div className="mt-6 pt-5 border-t border-border flex flex-col sm:flex-row items-center justify-between gap-4">
             <p className="text-xs leading-relaxed text-secondary">
-              &copy; {new Date().getFullYear()} verdict.games &mdash; Data from <a href="https://rawg.io" className="underline hover:text-foreground">RAWG</a>, <a href="https://store.steampowered.com" className="underline hover:text-foreground">Steam</a>, <a href="https://www.igdb.com" className="underline hover:text-foreground">IGDB</a>, CheapShark, Wikipedia &amp; GX Corner.
+              &copy; <FooterYear initial={new Date().getUTCFullYear()} /> verdict.games &mdash; Data from <a href="https://rawg.io" className="underline hover:text-foreground">RAWG</a>, <a href="https://store.steampowered.com" className="underline hover:text-foreground">Steam</a>, <a href="https://www.igdb.com" className="underline hover:text-foreground">IGDB</a>, CheapShark, Wikipedia &amp; GX Corner.
               <span className="mt-3 block text-sm">
                 Made by <a href="https://yogeshv.me" className="font-medium text-secondary underline underline-offset-2 hover:text-foreground focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent">Yogesh Vadivel</a>
               </span>

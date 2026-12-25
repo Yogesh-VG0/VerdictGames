@@ -177,7 +177,8 @@ export function buildCalendarApiPath(month?: string): string {
   const state = parseCalendarPageState(month ? { month } : undefined);
   const params = new URLSearchParams();
 
-  if (!isCurrentCalendarMonth(state.month)) {
+  // Include explicit months in API cache keys through UTC rollover.
+  if (month) {
     params.set("month", state.month);
   }
 
@@ -516,13 +517,17 @@ function applyGXCalendarContext(baseGame: Game, gx: GXCalendarGame): CalendarGam
   const resolvedTag = resolveGXCalendarTag(gx);
   const originalDay = gx.originalReleaseDate?.slice(0, 10);
   const entryDay = gx.releaseDate.slice(0, 10);
-  const laterLaunch = originalDay && originalDay < entryDay;
+  const separateEvent = baseGame.releaseDate?.slice(0, 10) !== entryDay || Boolean(originalDay && originalDay < entryDay);
 
   return {
     ...baseGame,
     id: buildCalendarEntryId(gx),
     releaseDate: gx.releaseDate,
-    ...(laterLaunch && { releaseTiming: resolveReleaseTiming(entryDay) }),
+    // A new platform target inherits neither launch confirmation nor score.
+    ...(separateEvent && {
+      releaseStatus: undefined, score: 0, isProvisional: true,
+    }),
+    ...(separateEvent && { releaseTiming: resolveReleaseTiming(entryDay) }),
     platforms: calendarPlatforms.length > 0 ? calendarPlatforms : baseGame.platforms,
     calendarOriginalReleaseDate: gx.originalReleaseDate ?? baseGame.releaseDate ?? undefined,
     calendarEntryTag: resolvedTag?.label ?? null,
@@ -621,7 +626,12 @@ export function mergeCalendarGames(dbGames: Game[], gxGames: GXCalendarGame[]): 
   for (const gxGame of normalizedGXGames) {
     const match = dbByKey.get(getCalendarMatchKey(gxGame));
     if (match) {
-      matchedDbKeys.add(getCalendarMatchKey(match));
+      // Keep an independently confirmed original if the feed describes
+      // only a subsequent launch in the same month.
+      if (match.releaseDate?.slice(0, 10) === gxGame.releaseDate.slice(0, 10) ||
+          !['released', 'early-access'].includes(match.releaseStatus ?? '')) {
+        matchedDbKeys.add(getCalendarMatchKey(match));
+      }
       mergedGames.push(applyGXCalendarContext(match, gxGame));
       continue;
     }

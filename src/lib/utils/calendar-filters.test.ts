@@ -23,13 +23,13 @@ it('does not infer a full launch from a passed milestone or a scheduled date', (
   const game = { releaseDate: '2026-08-01', score: 0 };
   const today = '2026-08-02';
   for (const calendarEntryTag of ['Full release pending', 'Early Access launch']) {
-    expect(getCalendarStatus({ ...game, calendarEntryTag }, today).label).toBe('');
+    expect(getCalendarStatus({ ...game, calendarEntryTag }, today).label).toBe('Unconfirmed');
   }
   expect(getCalendarStatus({ ...game, releaseStatus: 'upcoming' }, today).label).toBe('Unconfirmed');
   expect(getCalendarStatus({ ...game, releaseStatus: 'released' }, today).label).toBe('Released');
   expect(getCalendarStatus({ ...game, releaseStatus: 'early-access' }, today).label).toBe('Early Access');
   expect(getCalendarStatus({ ...game, releaseStatus: 'early-access',
-    calendarOriginalReleaseDate: '2024-01-01' }, '2026-07-01').label).toBe('Coming Soon');
+    calendarOriginalReleaseDate: '2024-01-01' }, '2026-07-01').label).toBe('Upcoming');
 });
 
 it('keeps unmatched provider dates unconfirmed after midnight', () => {
@@ -57,4 +57,22 @@ it('preserves evidence filters through month, range and platform navigation', ()
   }
   expect(calendarView(['confirmed','scheduled'])).toBe('All');
   expect(calendarView('__proto__')).toBe('All');
+});
+
+it('keeps status and filter membership aligned at UTC midnight, regardless of stale scores', () => {
+  const target = { releaseDate:'2027-01-01T00:00:00Z', score:95, releaseStatus:'announced' };
+  expect(getCalendarStatus(target, '2026-12-31')).toMatchObject({label:'Upcoming', group:'Scheduled'});
+  expect(getCalendarStatus(target, '2027-01-01')).toMatchObject({label:'Unconfirmed', group:'Unconfirmed'});
+  expect(getCalendarStatus({...target,releaseStatus:'delayed'}, '2027-01-02')).toMatchObject({label:'Delayed', group:'Unconfirmed'});
+  expect(getCalendarStatus({...target,releaseStatus:'released'}, '2027-01-01')).toMatchObject({label:'Released', group:'Confirmed'});
+});
+
+it('filters Today onward by the precise evidence day and excludes placeholders', () => {
+  const target = { releaseDate:'2027-01-31', platforms:[], score:0 };
+  const month = { ...target, releaseTiming:{precision:'month' as const, value:'2027-01'} };
+  const day = { ...target, releaseTiming:{precision:'day' as const, value:'2027-01-01'} };
+  expect(matchesCalendarEntry(month, [], '2027-01-01')).toBe(false);
+  expect(matchesCalendarEntry(day, [], '2027-01-01')).toBe(true);
+  expect(matchesCalendarEntry(day, [], '2027-01-02')).toBe(false);
+  expect(getCalendarStatus(month,'2027-01-01')).toMatchObject({label:'TBA', group:'Unconfirmed'});
 });

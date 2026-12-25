@@ -1,3 +1,5 @@
+import { reviewedSpelling, unreviewedSpellings } from '../utils/catalogue-spelling.mjs';
+import { isLegacySharedSteamListing } from '../utils/steam-identity.mjs';
 import { hasEarlyAccessSignal, hasKnownFullRelease, hasUnavailableStatus, hasUnreleasedStatus } from '../utils/release-status';
 import { reconcileStoreRelease } from '../utils/store-release-history.mjs';
 import { buildStudioDirectory, type StudioEntry } from './studio-directory';
@@ -24,11 +26,10 @@ type Source = Parameters<typeof isPublicContentAllowed>[0] & {
 
 export async function prepareDiscoverySnapshot(denied:string[], read:(
   after:string, signal:AbortSignal
-) => Promise<{data:Source[];count:number|null}>) {
+) => Promise<{data:Source[];count:number|null}>, day = new Date().toISOString().slice(0,10)) {
   const signal = AbortSignal.timeout(45000);
   const games: Source[] = [];
   let total = 0;
-  const day = new Date().toISOString().slice(0,10);
   do {
     signal.throwIfAborted();
     const {data,count} = await read(games.at(-1)?.id ?? '',signal);
@@ -42,8 +43,13 @@ export async function prepareDiscoverySnapshot(denied:string[], read:(
       games.push(row);
     }
   } while (games.length < total);
-  const permitted = games.filter(isPublicContentAllowed).map(row => ({
-    ...row, developer:row.developer ?? '', publisher:row.publisher ?? '',
+  const allowed = games.filter(isPublicContentAllowed);
+  const pending = unreviewedSpellings(allowed);
+  if (pending.length) console.warn('[Discovery] Shared Steam titles awaiting ownership review',pending.length,pending.slice(0,10));
+  const permitted = allowed.filter(row => !reviewedSpelling(row)).map(row => ({
+    // Historical app counts must not create review floors, annual eligibility or popularity weight.
+    ...row, review_count: discoveryReviews(row),
+    developer:row.developer ?? '', publisher:row.publisher ?? '',
     platforms:row.platforms ?? [], genres:row.genres ?? [],
   }));
   const base = buildDiscoveryIndex(permitted,new Map(),day);
@@ -68,20 +74,20 @@ function packSnapshot(index: object) {
 
 // One anonymous snapshot shared across filter combinations. Failed refreshes
 // throw before the cached value changes. Admission still runs on every route.
-const snapshot = unstable_cache(async (denied:string[]) => prepareDiscoverySnapshot(denied,async (after,signal) => {
+const snapshot = unstable_cache(async (denied:string[], utcDay:string) => prepareDiscoverySnapshot(denied,async (after,signal) => {
   let query = getPublicSupabase().from('games').select(columns,after ? {} : {count:'exact'})
     .not('id','in','('+denied.join(',')+')').order('id').limit(limit);
   if (after) query = query.gt('id',after);
   const {data,error,count} = await query.abortSignal(signal);
   if (error) throw error;
   return {data:data as unknown as Source[],count};
-}), ['discovery-public-v5',visibilityExclusions], {revalidate:86400,tags:['discovery-index']});
+},utcDay), ['discovery-public-v6',visibilityExclusions], {revalidate:21600,tags:['discovery-index','public-explore']});
 
 let current: {packed:string; index: ReturnType<typeof buildDiscoveryIndex> & ReturnType<typeof browseFacets> & { studios?: StudioEntry[] }} | undefined;
 let inflight: Promise<string> | undefined;
 async function readIndex() {
   const denied = checkedExclusions(process.env.VERDICT_DISCOVERY_EXCLUSIONS ?? '');
-  inflight ??= snapshot(denied).finally(()=>{inflight=undefined;});
+  inflight ??= snapshot(denied,new Date().toISOString().slice(0,10)).finally(()=>{inflight=undefined;});
   const packed = await inflight;
   if (current?.packed !== packed) {
     const index = JSON.parse(gunzipSync(Buffer.from(packed,'base64'),{maxOutputLength:16000000}).toString('utf8'));
@@ -106,6 +112,10 @@ export async function publicDiscoveryPage(state:SearchGamesState) {
 type YearScope = 'released'|'upcoming'|'annual'|'all';
 type DirectoryRow = {id:string; postings:(string|number)[][]};
 
+function discoveryReviews(row: Source) {
+  return isLegacySharedSteamListing(row.slug,row.steam_app_id) ? 0 : row.review_count ?? 0;
+}
+
 // Store only offsets into the checked identity list and distinct years per platform.
 export function browseFacets(games:Source[], rows:DirectoryRow[], day:string) {
   const byId = new Map(games.map(game => [game.id,game]));
@@ -118,7 +128,7 @@ export function browseFacets(games:Source[], rows:DirectoryRow[], day:string) {
   rows.forEach(({id},offset) => {
     const source = byId.get(id)!;
     const game = { ...reconcileStoreRelease(source), tags:Array.isArray(source.tags) ? source.tags.filter((tag):tag is string=>typeof tag==='string') : [] };
-    if (game.explore_primary_safe === false || hasUnavailableStatus(game)) return;
+    if (reviewedSpelling(source) || game.explore_primary_safe === false || hasUnavailableStatus(game)) return;
     browse.push(offset);
     const date = game.release_date;
     if (!date || !/^\d{4}-\d{2}-\d{2}$/.test(date) || !Number.isFinite(Date.parse(date)) ||
@@ -130,10 +140,10 @@ export function browseFacets(games:Source[], rows:DirectoryRow[], day:string) {
       const key = platform === 'Xbox Series S/X' ? 'Xbox Series X|S' : platform;
       add('all:'+key,year);
       add((future?'upcoming:':'released:')+key,year);
-      if (!future && (game.review_count ?? 0)>=100) add('annual:'+key,year);
+      if (!future && discoveryReviews(source)>=100) add('annual:'+key,year);
     }
   });
-  browse.sort((a,b) => (byId.get(rows[b].id)?.review_count ?? 0) - (byId.get(rows[a].id)?.review_count ?? 0) || a-b);
+  browse.sort((a,b) => discoveryReviews(byId.get(rows[b].id)!) - discoveryReviews(byId.get(rows[a].id)!) || a-b);
   return {browse, years:Object.fromEntries([...years].map(([key,set])=>[key,[...set].sort((a,b)=>b-a)])) as Record<string,number[]>};
 }
 

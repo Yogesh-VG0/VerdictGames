@@ -124,7 +124,7 @@ try {
           assert.equal(await page.locator('main [aria-label="Discovery collections"],main [aria-label="Top rated by platform"]').count(), 0);
           const picks = page.locator('main section').filter({has:page.getByRole('heading',{name:'Verdict Picks'})});
           assert.ok(await picks.locator('a[href^="/game/"]').count());
-          assert.ok(await picks.locator('a[href="/search?sort=top-rated"]').count());
+          assert.ok(await picks.locator('a[href="/explore?sort=top-rated"]').count());
           const heading = page.locator('[data-slot="gradient-text"] > span').first();
           await heading.scrollIntoViewIfNeeded();
           await page.waitForTimeout(350);

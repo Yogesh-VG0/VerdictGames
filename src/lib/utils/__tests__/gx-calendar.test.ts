@@ -69,10 +69,14 @@ function createGXCalendarGame(overrides: Partial<GXCalendarGame> = {}): GXCalend
 
 it('groups a later platform launch on its event date instead of the original release day', () => {
   const source = createGame({ releaseTiming: { precision: 'day', value: '2026-04-16' }, releaseStatus: 'released' });
-  const [launch] = mergeCalendarGames([source], [createGXCalendarGame({
+  const [original, launch] = mergeCalendarGames([source], [createGXCalendarGame({
     releaseDate: '2026-04-29', originalReleaseDate: '2026-04-16', platforms: ['Nintendo Switch'],
   })]);
+  expect(original.releaseDate).toBe('2026-04-16');
+  expect(original.releaseStatus).toBe('released');
   expect(launch.calendarOriginalReleaseDate).toBe('2026-04-16');
+  expect(launch.releaseStatus).toBeUndefined();
+  expect(launch.score).toBe(0);
   expect(launch.releaseTiming).toEqual({ precision: 'day', value: '2026-04-29' });
 });
 
@@ -180,8 +184,10 @@ it('does not invent a signed game URL for a provider-only slug', () => {
 });
 
 it('keeps UTC days, selected months and navigation aligned across the year boundary', async () => {
-  const {getCalendarDay, getCalendarMonthKey, buildCalendarMonthOptions} = await import('../gx-calendar');
+  const {getCalendarDay, getCalendarMonthKey, buildCalendarMonthOptions, buildCalendarApiPath} = await import('../gx-calendar');
   const evening = new Date('2027-01-01T01:00:00+05:30');
+  const explicitMonth = getCalendarMonthKey();
+  expect(buildCalendarApiPath(explicitMonth)).toBe('/api/calendar?month=' + explicitMonth);
   expect(getCalendarDay(evening)).toBe('2026-12-31');
   expect(getCalendarMonthKey(evening)).toBe('2026-12');
   const midnight = new Date('2026-12-31T16:00:00-08:00');

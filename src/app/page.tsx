@@ -122,8 +122,8 @@ export default async function HomePage() {
                 <RailHeading
                   title="Popular & Trending"
                   links={[
-                    ["Most played", "/search?sort=trending&activity=popular"],
-                    ["Trending up", "/search?sort=trending"],
+                    ["Most played", "/explore?sort=trending&activity=popular"],
+                    ["Trending up", "/explore?sort=trending"],
                   ]}
                   icon={<Flame className="w-5 h-5" />}
                   subtitle={hasTrendingGames
@@ -169,8 +169,8 @@ export default async function HomePage() {
                   title="Verdict Picks"
                   subtitle="Highly rated games across genres, balancing review evidence, recency and activity."
                   links={[
-                    ["More picks", "/search?sort=top-rated"],
-                    ["Highest score", "/search?sort=highest-rated"],
+                    ["More picks", "/explore?sort=top-rated"],
+                    ["Highest Rated", "/explore?sort=highest-rated"],
                   ]}
                   icon={<Trophy className="w-5 h-5" />}
                   gradient="linear-gradient(90deg, #facc15 0%, #f97316 25%, #eab308 50%, #22c55e 75%, #facc15 100%)"
