@@ -101,14 +101,14 @@ export const reviewedPlatformGames = [
 // RAWG appends a year to separate same-name entries. The publisher and the
 // exact Steam app name the 2026 release Mixtape. The slug stays addressable.
 // https://store.steampowered.com/app/2582320/Mixtape/
-const reviewedTitles = [
+export const reviewedTitles = [
   { id: '655d25a2-fcb9-4c1d-bbef-52eed279f41f', slug: 'mixtape-2025', app: 2582320, previous: 'Mixtape (2025)', title: 'Mixtape' },
 ];
 
 // Current store publisher for a changed credit. Match the recorded value so
 // that later source or editorial changes take precedence.
 // https://store.steampowered.com/app/513710/SCUM/
-const reviewedPublishers = [
+export const reviewedPublishers = [
   { id: '84b47c7c-6ef0-4afd-8e52-30f73259f080', slug: 'scum', app: 513710, previous: 'Devolver Digital', publisher: 'Gamepires' },
 ];
 

@@ -23,11 +23,16 @@ import { applyPublishedIgdb, applyPublishedSteamCover, readEdgePreparedBrowse, u
   type PublishedBrowseIdentity } from './edge-prepared-browse';
 import { selectPublicPopularity } from './homepage-popularity';
 import { measureBrowsePhase } from './homepage-timing';
+import { evidenceRevision } from './evidence-revision';
 import { reviewedDelistedOffers, reviewedExpiredFreeIds, reviewedPaidIds, reviewedPlatformGames } from '@/lib/utils/reviewed-game-metadata.mjs';
 
 export { getBrowseTopRatedScore, isBrowseTopRatedEligible } from "@/lib/services/catalogue-discovery-ranking";
 
 export const SEARCH_REVALIDATE_SECONDS = 300;
+// Membership of these ranked lists follows daily imports. Card fields that
+// change more often are read separately, so avoid ranking the catalogue every
+// five minutes. Trending keeps its own five-minute window.
+const RANKED_POOL_REVALIDATE_SECONDS = 1800;
 export const SEARCH_API_CACHE_CONTROL = `s-maxage=${SEARCH_REVALIDATE_SECONDS}, stale-while-revalidate=300`;
 export const SEARCH_PAGE_SIZE = 25;
 const SEARCH_RESULTS_CACHE_NAMESPACE = "search-results-v20";
@@ -525,10 +530,18 @@ function readSharedBrowsePool(scope: SearchGamesState, window?: number): Promise
   pendingBrowsePools.set(key, read);
   return read;
 }
-const readRankedBrowsePool = unstable_cache(async (sort: SearchGamesState['sort'], window?: number) => {
+// Bind cached callbacks. Next adds their minified source to the key otherwise,
+// which gives the page and API route separate copies and drops both on deploy.
+const buildRankedBrowsePool = async (sort: SearchGamesState['sort'], window?: number) => {
   if (!['relevance','newest','upcoming','recently-added','top-rated','trending'].includes(sort)) throw new Error('Invalid public browse sort');
   return readSharedBrowsePool({ query: '', platform: 'All', genre: '', year: '', monetization: 'All', sort, page: 1 }, window);
-}, ['public-browse-ranked-ids-v17'], { revalidate: SEARCH_REVALIDATE_SECONDS, tags: ['public-search'] });
+};
+const readRankedPool = unstable_cache(buildRankedBrowsePool.bind(null), ['public-browse-ranked-ids-v18', evidenceRevision],
+  { revalidate: RANKED_POOL_REVALIDATE_SECONDS, tags: ['public-search'] });
+const readActivityPool = unstable_cache(buildRankedBrowsePool.bind(null), ['public-browse-activity-ids-v1', evidenceRevision],
+  { revalidate: SEARCH_REVALIDATE_SECONDS, tags: ['public-search'] });
+const readRankedBrowsePool = (sort: SearchGamesState['sort'], window?: number) =>
+  (sort === 'trending' ? readActivityPool : readRankedPool)(sort, window);
 
 export async function readPublicationBrowseOrder(sort: 'newest' | 'top-rated') {
   const fresh = (time?: number) => time !== undefined && time <= Date.now() && Date.now() - time <= 15 * 60_000;
@@ -548,9 +561,9 @@ function browseFreshnessWindow(sort: SearchGamesState['sort']): number | undefin
 }
 
 const readScopedBrowsePool = unstable_cache(
-  readSharedBrowsePool,
-  ['scoped-browse-ranked-ids-v2'],
-  { revalidate: SEARCH_REVALIDATE_SECONDS, tags: ['public-search'] },
+  readSharedBrowsePool.bind(null),
+  ['scoped-browse-ranked-ids-v3', evidenceRevision],
+  { revalidate: RANKED_POOL_REVALIDATE_SECONDS, tags: ['public-search'] },
 );
 
 export async function readRankedCards(platform: string, page: number, size: number) {
@@ -621,7 +634,7 @@ function readSharedBrowseCards(ids: string[], projection?: 'newest' | 'trending'
   return read;
 }
 
-const readCachedBrowseCards = unstable_cache(readSharedBrowseCards, ['public-browse-cards-v5'], {
+const readCachedBrowseCards = unstable_cache(readSharedBrowseCards.bind(null), ['public-browse-cards-v6', evidenceRevision], {
   revalidate: SEARCH_REVALIDATE_SECONDS, tags: ['public-search'],
 });
 
@@ -742,8 +755,8 @@ export async function loadSearchResults(state: SearchGamesState): Promise<Pagina
     }
     const cacheKey = JSON.stringify(searchGamesStateToFilters(state));
     return unstable_cache(
-      () => fetchSearchResults(state),
-      [SEARCH_RESULTS_CACHE_NAMESPACE, cacheKey],
+      (() => fetchSearchResults(state)).bind(null),
+      [SEARCH_RESULTS_CACHE_NAMESPACE, evidenceRevision, cacheKey],
       { revalidate: SEARCH_REVALIDATE_SECONDS }
     )();
   });

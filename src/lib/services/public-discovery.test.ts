@@ -1,6 +1,6 @@
-import { expect, it } from 'vitest';
+import { expect, it, vi } from 'vitest';
 import { checkedExclusions } from './public-verdict-ranks';
-import { browseFacets, prepareDiscoverySnapshot, completeDiscoverySources } from './public-discovery';
+import { browseFacets, prepareDiscoverySnapshot, completeDiscoverySources, readCurrentOrSaved } from './public-discovery';
 
 it('refuses a missing, changed or duplicated exclusion set', () => {
   expect(() => checkedExclusions('')).toThrow('visibility');
@@ -94,4 +94,22 @@ it('fails closed on incomplete, substituted or unverified supplemental rows',asy
   await expect(complete([sample(1)])).rejects.toThrow('Invalid');
   const drift=[{...sample(2),description:'Other game'}];
   await expect(complete(drift)).rejects.toThrow('Invalid');
+});
+
+it('uses the saved snapshot only while today is pending or failed, and still finishes today',async()=>{
+  const later=<T>(value:T,ms:number)=>new Promise<T>(resolve=>setTimeout(resolve,ms,value));
+  const saved=vi.fn(async()=>'yesterday');
+  const keep=vi.fn<(work:Promise<unknown>)=>void>();
+  expect(await readCurrentOrSaved(Promise.resolve('today'),saved,keep,20)).toBe('today');
+  expect(saved).not.toHaveBeenCalled();
+  const slow=later('today',60);
+  expect(await readCurrentOrSaved(slow,saved,keep,5)).toBe('yesterday');
+  expect(keep).toHaveBeenCalledTimes(1);
+  expect(await keep.mock.calls[0][0]).toBe('today');
+  expect(await readCurrentOrSaved(Promise.reject(new Error('57014')),saved,keep,20)).toBe('yesterday');
+  // Without a saved snapshot the build's own result, or its error, decides.
+  const missing=async()=>{throw new Error('No saved discovery snapshot');};
+  expect(await readCurrentOrSaved(later('today',20),missing,keep,5)).toBe('today');
+  await expect(readCurrentOrSaved(Promise.reject(new Error('57014')),missing,keep,5)).rejects.toThrow('57014');
+  expect(keep).toHaveBeenCalledTimes(2);
 });

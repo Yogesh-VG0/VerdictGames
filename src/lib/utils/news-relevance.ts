@@ -26,13 +26,42 @@ export function isRelevantGamingHeadline(title: string, href = ''): boolean {
   return !/\b(screen tests?|casting|cast as|cast to play|live[ -]action)\b/i.test(title) && gaming.test(title);
 }
 
-// Steam mixes regional outlets into every game's feed. The site is English, so
-// skip headlines mostly written in another script. Studio posts always stay.
-export function isEnglishSiteNews(item: { title: string; feedname?: string }): boolean {
+// Common function words that distinguish these languages from English. Words
+// shared with English (die, on, a, in, no) are left out.
+const languageWords: Record<string, Set<string>> = {
+  en: new Set('the and of to is are was were with for that this from you your has have will can its now after about when how why what out'.split(' ')),
+  de: new Set('der das und ist nicht ein eine mit für auf von zu den dem sich auch wird wurde nach bei oder jetzt mehr'.split(' ')),
+  fr: new Set('le la les des et est une dans pour sur avec qui que du au aux sont pas plus vous nous cette par'.split(' ')),
+  es: new Set('el los las una del que con para por su sus más pero está como ya sobre entre todos juego'.split(' ')),
+  pt: new Set('os uma do da dos das que com para por seu sua mais não está como já sobre jogo você'.split(' ')),
+  it: new Set('il lo gli una del della dei che con per sono più anche come nel alla questo gioco'.split(' ')),
+  pl: new Set('i w z na się nie jest do że to dla przez oraz gry gra już jak po'.split(' ')),
+  tr: new Set('ve bir bu için ile olarak çok yeni oyun daha olan gibi kadar'.split(' ')),
+};
+
+const plainText = (value: string) => value.replace(/<[^>]*>|https?:\/\/\S+|\[[^\]]*\]|&[a-z#0-9]+;/gi, ' ');
+
+/** Read the language from the article as well as its headline. A game title in
+ * either script proves nothing by itself, so unclear items are not accepted. */
+export function isEnglishText(title: string, body = ''): boolean {
+  const text = plainText(title + ' ' + body);
+  const letters = text.match(/\p{L}/gu)?.length ?? 0;
+  const latin = text.match(/\p{Script=Latin}/gu)?.length ?? 0;
+  if (!letters || latin * 5 < letters * 4) return false;
+  const words = text.toLowerCase().match(/\p{L}+/gu) ?? [];
+  const count = (language: string) => words.filter(word => languageWords[language].has(word)).length;
+  const english = count('en');
+  return english > 0 && Object.keys(languageWords).every(language => language === 'en' || count(language) < english);
+}
+
+type SteamNewsItem = { title: string; contents?: string; url?: string; feedname?: string };
+
+/** News for one game's page. The studio's own posts always stay. Outlets need
+ * an English article that is about games, not a storefront-wide sales list. */
+export function isGamePageNews(item: SteamNewsItem): boolean {
   if (item.feedname === 'steam_community_announcements') return true;
-  const letters = item.title.match(/\p{L}/gu) ?? [];
-  const latin = item.title.match(/\p{Script=Latin}/gu) ?? [];
-  return letters.length > 0 && latin.length * 2 > letters.length;
+  if (/\btop sellers for (?:the )?week\b/i.test(item.title)) return false;
+  return isEnglishText(item.title, item.contents) && isRelevantGamingHeadline(item.title, item.url);
 }
 
 type Headline = { title: string; url: string; publisherName: string; related?: { name: string }[] };

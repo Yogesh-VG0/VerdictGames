@@ -1,13 +1,23 @@
 import {describe,it,expect} from 'vitest';
-import {isEnglishSiteNews, isRelevantGamingHeadline, selectGamingNews} from './news-relevance';
+import {isEnglishText, isGamePageNews, isRelevantGamingHeadline, selectGamingNews} from './news-relevance';
 describe('gaming feed relevance',()=>{
- it('keeps studio posts and Latin headlines, and skips regional outlets in another script',()=>{
-  expect(isEnglishSiteNews({title:'Epic Games удалила Palworld из своего магазина',feedname:'PlayGround.ru'})).toBe(false);
-  expect(isEnglishSiteNews({title:'パルワールドの最新情報',feedname:'outlet'})).toBe(false);
-  expect(isEnglishSiteNews({title:'v1.1.1: Bug fixes',feedname:'PC Gamer'})).toBe(true);
-  expect(isEnglishSiteNews({title:'Pokémon Légendes arrives',feedname:'PC Gamer'})).toBe(true);
-  expect(isEnglishSiteNews({title:'1.0.30',feedname:'outlet'})).toBe(false);
-  expect(isEnglishSiteNews({title:'大型アップデート',feedname:'steam_community_announcements'})).toBe(true);
+ it('reads the article language instead of trusting the script or the headline',()=>{
+  const outlet=(title:string,contents:string)=>isGamePageNews({title,contents,feedname:'outlet'});
+  // An English product name can head an article in any language.
+  expect(outlet('Palworld: Side by Side','Крупное обновление Side by Side уже доступно в Steam.')).toBe(false);
+  expect(outlet('Palworld Update 1.1','Das neue Update für Palworld ist jetzt da und bringt eine Insel mit den Pals.')).toBe(false);
+  expect(outlet('Palworld 1.1','La mise à jour est disponible pour tous les joueurs avec une île et des Pals.')).toBe(false);
+  expect(outlet('Palworld 1.1','El juego recibe una isla con más Pals para los jugadores.')).toBe(false);
+  // Titles in another script inside an English report stay.
+  expect(outlet('東方Project fan game arrives on Steam','The game is out now and it has a demo that you can play.')).toBe(true);
+  expect(outlet('Pokémon Légendes arrives','The game was announced with a trailer and it is out in May.')).toBe(true);
+  expect(outlet('1.0.30','')).toBe(false);
+  expect(isEnglishText('Epic Games удалила Palworld')).toBe(false);
+ });
+ it('keeps studio posts and drops storefront lists and unrelated entertainment',()=>{
+  expect(isGamePageNews({title:'大型アップデート',contents:'',feedname:'steam_community_announcements'})).toBe(true);
+  expect(isGamePageNews({title:'Steam Global Top Sellers for week of 8 Sep — 15 September 2026',contents:'The top sellers for the week',feedname:'SteamDB'})).toBe(false);
+  expect(isGamePageNews({title:'Uniqlo Reveals New Pokemon T-Shirts For 2027',contents:'The shirts are out now and you can buy them',feedname:'outlet'})).toBe(false);
  });
  it.each([
   '8 Best Anime Where Friendship is Built Through Small, Everyday Moments',

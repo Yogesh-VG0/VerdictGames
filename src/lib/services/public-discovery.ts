@@ -11,6 +11,9 @@ import { isPublicContentAllowed } from '@/lib/utils/public-safety.mjs';
 import { buildDiscoveryIndex, selectDiscoveryPage } from './public-discovery-index.mjs';
 import { checkedExclusions, rankColumns } from './public-verdict-ranks';
 import { visibilityExclusions } from '../catalogue-admission';
+import { evidenceRevision } from './evidence-revision';
+import { AsyncLocalStorage } from 'node:async_hooks';
+import { after } from 'next/server';
 
 const columns = rankColumns + ',confidence,score,monetization,is_free';
 const compactColumns = columns.split(',').filter(key => key !== 'description').join(',');
@@ -115,7 +118,13 @@ function packSnapshot(index: object) {
 
 // One anonymous snapshot shared across filter combinations. Failed refreshes
 // throw before the cached value changes. Admission still runs on every route.
-const snapshot = unstable_cache(async (denied:string[], utcDay:string) => prepareDiscoverySnapshot(denied,async (after,signal,size) => {
+// Next adds the callback source to the key, and the page and route bundles
+// minify it differently. A bound callback has one native representation, so
+// both share this entry and it survives a deployment. The explicit key parts
+// identify the shape and the reviewed evidence.
+const snapshot = unstable_cache((async (denied:string[], utcDay:string) => {
+  if (savedOnly.getStore()) throw new Error('No saved discovery snapshot');
+  return prepareDiscoverySnapshot(denied,async (after,signal,size) => {
   let query = getPublicSupabase().from('games').select(compactColumns,after ? {} : {count:'exact'})
     .not('id','in','('+denied.join(',')+')').order('id').limit(size);
   if (after) query = query.gt('id',after);
@@ -127,14 +136,45 @@ const snapshot = unstable_cache(async (denied:string[], utcDay:string) => prepar
     .in('id',ids).not('id','in','('+denied.join(',')+')').order('id').limit(ids.length).abortSignal(signal);
   if (error) throw error;
   return data as unknown as Source[];
-}), ['discovery-public-v7',visibilityExclusions], {revalidate:21600,tags:['discovery-index','public-explore']});
+});
+}).bind(null), ['discovery-public-v8',visibilityExclusions,evidenceRevision], {revalidate:21600,tags:['discovery-index','public-explore']});
+
+const savedOnly = new AsyncLocalStorage<true>();
+const DISCOVERY_WAIT_MS = 1200;
+
+/** Prefer today's snapshot. When it is still being built or its refresh
+ * failed, use yesterday's complete one. Never start a build for a past day. */
+export async function readCurrentOrSaved<T>(today:Promise<T>, saved:()=>Promise<T>, keepAlive:(work:Promise<unknown>)=>void, wait = DISCOVERY_WAIT_MS):Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const settled = await Promise.race([
+    today.then(value => ({value}), () => 'failed' as const),
+    new Promise<'pending'>(resolve => { timer = setTimeout(resolve,wait,'pending'); }),
+  ]).finally(() => clearTimeout(timer));
+  if (typeof settled === 'object') return settled.value;
+  const previous = await saved().then(value => ({value}), () => undefined);
+  if (!previous) return today;
+  keepAlive(today.catch(() => undefined));
+  return previous.value;
+}
+
+function finishAfterResponse(work:Promise<unknown>) {
+  // Static generation and tests have no response to extend.
+  try { after(() => work); } catch { void work; }
+}
 
 let current: {packed:string; index: ReturnType<typeof buildDiscoveryIndex> & ReturnType<typeof browseFacets> & { studios?: StudioEntry[] }} | undefined;
-let inflight: Promise<string> | undefined;
+let inflight: {day:string; work:Promise<string>} | undefined;
 async function readIndex() {
   const denied = checkedExclusions(process.env.VERDICT_DISCOVERY_EXCLUSIONS ?? '');
-  inflight ??= snapshot(denied,new Date().toISOString().slice(0,10)).finally(()=>{inflight=undefined;});
-  const packed = await inflight;
+  const now = Date.now();
+  const day = new Date(now).toISOString().slice(0,10);
+  if (inflight?.day !== day) {
+    const entry = {day, work:snapshot(denied,day).finally(()=>{ if (inflight === entry) inflight=undefined; })};
+    inflight = entry;
+  }
+  const yesterday = new Date(now-86400000).toISOString().slice(0,10);
+  const packed = await readCurrentOrSaved(inflight.work,
+    () => savedOnly.run(true,() => snapshot(denied,yesterday)), finishAfterResponse);
   if (current?.packed !== packed) {
     const index = JSON.parse(gunzipSync(Buffer.from(packed,'base64'),{maxOutputLength:16000000}).toString('utf8'));
     current = {packed,index};
