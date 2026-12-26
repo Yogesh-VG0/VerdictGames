@@ -1,6 +1,10 @@
 import { withdrawnCatalogueFallback } from '@/lib/catalogue-withdrawal-fallback';
 import { studioAverage } from '@/lib/utils/display-score';
 import { studioDisplayName } from '@/lib/utils/studio-display.mjs';
+import { parseStudios, developerCardColumns } from './studio-contract.mjs';
+import { readFile } from 'node:fs/promises';
+import { PHASE_PRODUCTION_BUILD } from 'next/constants';
+import { visibilityExclusions } from '../catalogue-admission';
 import { cache } from 'react';
 import { compactPublicCache } from './compact-public-cache';
 import type { DeveloperHub } from '@/lib/api';
@@ -21,7 +25,7 @@ export const DEVELOPER_PAGE_REVALIDATE_SECONDS = 21600;
 const DEVELOPER_API_REVALIDATE_SECONDS = 3600;
 
 // Description is read for public-content filtering and never serialized.
-const developerCardColumns = 'id,slug,title,description,is_adult,developer,steam_app_id,rawg_id,igdb_id,cover_image,platforms,genres,tags,release_date,release_status,is_provisional,score,verdict_label,verdict_score,confidence,review_count,critic_score,igdb_rating,rawg_metacritic,steam_total_count,user_score,score_source';
+
 
 const PUBLIC_DATABASE_READ_TIMEOUT_MS = 10_000;
 
@@ -108,8 +112,36 @@ const recentDevelopers = compactPublicCache(coalesceCatalogueRead(async () => {
   return [...new Set((data ?? []).flatMap(row => row.d?.trim() ? [row.d] : []))];
 }).bind(null), ['developer-recent-v2'], { revalidate: 300, tags: ['public-explore'] });
 
+async function openStudios(fingerprint: string) {
+  if (!/^[a-f0-9]{64}$/.test(fingerprint)) throw Error('Invalid studio fingerprint');
+  const bytes = await readFile('.verdict-build/studios.json');
+  const { studios, rows } = parseStudios(bytes, fingerprint, visibilityExclusions) as {
+    studios: string[], rows: GameRow[]
+  };
+  if (studios.some(slug => withdrawnCatalogueFallback('/developers/' + slug)) ||
+      rows.some(row => withdrawnCatalogueFallback('/game/' + row.slug) || !isPublicSafeGame(row))) {
+    throw Error('Excluded studio input');
+  }
+  const names = new Set(rows.flatMap(r => r.developer ? [r.developer] : []));
+  const groups = groupDeveloperNames([...names].sort((a,b) => Buffer.compare(Buffer.from(a),Buffer.from(b))));
+  return { groups, rows, studios: new Set(studios) };
+}
+
+let opening: ReturnType<typeof openStudios> | undefined;
+function studioInput() {
+  const fp = process.env.VERDICT_BUILD_STUDIO_FINGERPRINT;
+  if (process.env.NEXT_PHASE !== PHASE_PRODUCTION_BUILD || fp === undefined) return undefined;
+  return opening ??= openStudios(fp);
+}
+
+export async function studioBuildParams() {
+  const source = await studioInput();
+  return source ? [...source.studios].map(slug => ({ slug })) : [];
+}
+
 const fetchDeveloperHub = async (slug: string, names: string[]): Promise<DeveloperHub | null> => {
-  const rows = await collectSitemapRows(async (after, size) => {
+  const source = await studioInput();
+  const rows = source ? source.rows.filter(row => row.developer && names.includes(row.developer)) : await collectSitemapRows(async (after, size) => {
     let query = getPublicSupabase().from('games').select(developerCardColumns)
       .in('developer', names).order('id', { ascending: true }).limit(size);
     if (after) query = query.gt('id', after);
@@ -121,7 +153,7 @@ const fetchDeveloperHub = async (slug: string, names: string[]): Promise<Develop
   // only the reviewed IDs, never all games published by the previous name.
   const ids = reviewedHubMemberships.filter(entry => slugify(entry[4]) === slug).map(entry => entry[0]);
   if (ids.length) {
-    const { data, error } = await getPublicSupabase().from('games').select(developerCardColumns)
+    const { data, error } = source ? { data: source.rows.filter(row => ids.includes(row.id)), error: null } : await getPublicSupabase().from('games').select(developerCardColumns)
       .in('id', ids).abortSignal(AbortSignal.timeout(PUBLIC_DATABASE_READ_TIMEOUT_MS));
     if (error) throw error;
     for (const row of (data ?? []) as unknown as GameRow[]) {
@@ -157,7 +189,11 @@ const coalesceDeveloperHub = createRelatedReadCoalescer<DeveloperHub | null>();
 export const loadDeveloperHub = cache(async (slug: string, documentRead = false): Promise<DeveloperHub | null> => {
   if (!/^[a-z0-9_-]{1,150}$/.test(slug) || withdrawnCatalogueFallback('/developers/' + slug)) return null;
   let names: string[] | undefined;
-  if (process.env.DEVELOPER_DIRECTORY_SNAPSHOT_ENABLED === 'true') {
+  const source = await studioInput();
+  if (source) {
+    if (!source.studios.has(slug)) throw Error('Unknown studio build path');
+    names = source.groups[slug];
+  } else if (process.env.DEVELOPER_DIRECTORY_SNAPSHOT_ENABLED === 'true') {
     const directory = await loadDeveloperDirectorySnapshot();
     if (Date.now() - directory.generatedAt >= developerDirectoryMaxAge) {
       throw new Error('Developer directory snapshot expired');
@@ -188,14 +224,16 @@ export const loadDeveloperHub = cache(async (slug: string, documentRead = false)
   if (slug === valheimDeveloper.slug) names = [...new Set([valheimDeveloper.name, ...names ?? [], valheimDeveloper.oldName])];
   const reviewed = reviewedHubMemberships.find(entry => slugify(entry[4]) === slug);
   if (reviewed) names = [...new Set([reviewed[4], ...names ?? []])];
-  if (!names && process.env.DEVELOPER_DIRECTORY_SNAPSHOT_ENABLED !== 'true') {
+  if (!source && !names && process.env.DEVELOPER_DIRECTORY_SNAPSHOT_ENABLED !== 'true') {
     const recent = await recentDevelopers();
     names = recent.filter(name => slugify(name) === slug);
   }
+  if (source && !names?.length) throw Error('Missing studio build membership');
   if (!names?.length) return null;
   const aliases = names;
-  const read = documentRead ? cachedDeveloperHub : apiDeveloperHub;
+  const read = source ? fetchDeveloperHub : documentRead ? cachedDeveloperHub : apiDeveloperHub;
   const hub = await coalesceDeveloperHub(JSON.stringify([slug, aliases, documentRead]), () => read(slug, aliases));
+  if (source && !hub) throw Error('Empty studio build membership');
   if (!hub) return null;
   // A public cache entry can survive a change to the settled withdrawal set.
   const games = hub.games.filter(card => !withdrawnCatalogueFallback('/game/' + card.slug));
