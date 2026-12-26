@@ -1,6 +1,6 @@
+import { compactPublicCache } from './compact-public-cache';
 import { sitemapWindow } from './catalogue-window';
 import type { MetadataRoute } from "next";
-import { unstable_cache } from "next/cache";
 import { SITE_URL } from "@/lib/seo";
 import { collectSitemapRows } from "@/lib/seo/sitemap";
 import { isPublicSafeGame } from "@/lib/utils/publicSafety";
@@ -59,7 +59,7 @@ export async function loadCommunitySitemap() {
 const readSitemapWindow = (windowId: number) => {
   // Published games and studio links change together. Reuse the admission
   // tag so an insertion need not wait for the next six-hour catalogue scan.
-  return unstable_cache((async (): Promise<MetadataRoute.Sitemap> => {
+  return compactPublicCache((async (): Promise<MetadataRoute.Sitemap> => {
     requireSavedSnapshot();
     const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
     const key = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;

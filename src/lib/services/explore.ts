@@ -1,6 +1,6 @@
+import { compactPublicCache } from './compact-public-cache';
 import { projectExploreRow, catalogueGenreDefinition } from './explore-projection';
 import { movedReleases, reconcileStoreRelease } from '../utils/store-release-history.mjs';
-import { unstable_cache } from 'next/cache';
 import { getPublicSupabase } from '@/lib/supabase/public';
 import { isPublicSafeGame, isPublicSafeRawgGame } from '@/lib/utils/publicSafety';
 import { readUpcomingSnapshot as readUpcoming, readPublishedOnly, readCalendarUpcomingSnapshot } from '@/lib/services/upcoming-snapshot';
@@ -28,7 +28,7 @@ import type { RawgListResponse, RawgListType, RawgListGameItem, ExploreSort } fr
 
 const columns = 'id,is_featured_manual,is_adult,rawg_id,slug,title,release_date,release_status,cover_image,header_image,steam_app_id,score,verdict_score,confidence,review_count,current_players,platforms,genres,tags,description,franchise,developer,publisher,created_at';
 
-const readUpcomingMatches = unstable_cache(async (ids:number[], includeReviewedNintendo: boolean) => {
+const readUpcomingMatches = compactPublicCache(async (ids:number[], includeReviewedNintendo: boolean) => {
   if (!ids.length) return [];
   const query = getPublicSupabase().from('games')
     .select('id,rawg_id,igdb_id,slug,title,description,cover_image,header_image,steam_app_id,is_featured_manual,tags,genres,platforms,release_status,release_date,monetization');
@@ -73,8 +73,8 @@ const fetchCatalogueChunk = async (type: RawgListType, year: number, genre: stri
       && (!['all-time','popular-in-year','recent'].includes(type) || !hasEarlyAccessSignal(row) && !hasUnreleasedStatus(row)))
       .map((row: GameRow) => ({ ...row, description: '' })), fetchedAt: new Date().toISOString() };
 };
-const readRecentChunk = unstable_cache(fetchCatalogueChunk, ['explore-recent-v2'], { revalidate: 300, tags: ['public-explore'] });
-const readCatalogueChunk = unstable_cache(fetchCatalogueChunk, ['explore-catalogue-chunk-v6'], { revalidate: 21600 });
+const readRecentChunk = compactPublicCache(fetchCatalogueChunk, ['explore-recent-v2'], { revalidate: 300, tags: ['public-explore'] });
+const readCatalogueChunk = compactPublicCache(fetchCatalogueChunk, ['explore-catalogue-chunk-v6'], { revalidate: 21600 });
 
 async function readCataloguePool(type: RawgListType, year: number, genre: string, day: string) {
   const rows: GameRow[] = [];

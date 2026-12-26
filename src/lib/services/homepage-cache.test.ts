@@ -116,6 +116,17 @@ describe('homepage rail cache using the installed Next.js implementation', () =>
       expect(coldReads).toBeGreaterThan(0);
       expect(state.peak).toBeLessThanOrEqual(3);
 
+      if (process.env.HOMEPAGE_REPLAY_REPORT === '1') {
+        const { decodePublic } = await import('./compact-public-cache');
+        for (const [key,entry] of entries) {
+          if (!key.includes('public-json-gz1')) continue;
+          const body=(entry.value as { data: { body:string } }).data.body;
+          const value=decodePublic(JSON.parse(body));
+          console.info(JSON.stringify({rail:key.split('}-')[1]?.split(',')[0],
+            expanded:Buffer.byteLength(JSON.stringify(value)),stored:Buffer.byteLength(body)}));
+        }
+      }
+
       // Recreate PR #13's outer wrapper around the same assembled rails. Next
       // ignores their existing entries on this cold outer fill.
       const nested = unstable_cache(fetchHomepageData, ['replay-pr13-outer']);
@@ -141,7 +152,7 @@ describe('homepage rail cache using the installed Next.js implementation', () =>
       expect(state.reads - beforeBurst).toBe(1);
 
       const heroKey = Array.from(entries.keys()).find(key => key.includes('homepage-hero-v16'))!;
-      expect(heroKey).toBe('function () { [native code] }-homepage-hero-v16-[]');
+      expect(heroKey).toBe('function () { [native code] }-homepage-hero-v16,public-json-gz1-[]');
       const today = new Date().toISOString().slice(0, 10);
       expect(entries.has(`function () { [native code] }-homepage-established-trending-ids-v2-["${today}"]`)).toBe(true);
       entries.delete(heroKey);
@@ -198,6 +209,21 @@ describe('homepage rail cache using the installed Next.js implementation', () =>
       expect(unavailable.headers.get('cache-control')).toContain('private, no-store');
       expect(unavailable.headers.get('cdn-cache-control')).toBe('private, no-store');
       expect(state.dealsReads).toBe(1);
+
+      // Simulate a non-persisting backend. Concurrent readers still share
+      // work, but subsequent requests consume the full source budget.
+      entries.clear();
+      const set=incrementalCache.set;
+      incrementalCache.set=async()=>{};
+      try {
+        const before=state.reads;
+        const visits=await Promise.all(Array.from({length:4},()=>request(loadHomepageDataWithStatus)));
+        expect(visits.every(v=>!v.degraded)).toBe(true);
+        expect(state.reads-before).toBe(coldReads);
+        expect(entries.size).toBe(0);
+        expect(await request(loadHomepageDataWithStatus)).toEqual(cold);
+        expect(state.reads-before).toBe(2*coldReads);
+      } finally { incrementalCache.set=set; }
 
       // All cold database work stalls. A shorter queued rail expires before
       // admission and active transports are cancelled without leaking slots.

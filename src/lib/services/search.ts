@@ -1,3 +1,4 @@
+import { compactPublicCache } from './compact-public-cache';
 import { editionPlatforms } from '@/lib/utils/reviewed-nintendo-release.mjs';
 import { previewVerdict } from '@/lib/utils/preview-evidence';
 import { getUpcomingMetadataScore, projectBrowseCard, projectReviewedRelease, rankCatalogueCohort } from "@/lib/services/catalogue-discovery-ranking";
@@ -634,7 +635,7 @@ function readSharedBrowseCards(ids: string[], projection?: 'newest' | 'trending'
   return read;
 }
 
-const readCachedBrowseCards = unstable_cache(readSharedBrowseCards.bind(null), ['public-browse-cards-v6', evidenceRevision], {
+const readCachedBrowseCards = compactPublicCache(readSharedBrowseCards.bind(null), ['public-browse-cards-v6', evidenceRevision], {
   revalidate: SEARCH_REVALIDATE_SECONDS, tags: ['public-search'],
 });
 
@@ -753,7 +754,7 @@ export async function loadSearchResults(state: SearchGamesState): Promise<Pagina
       return readRankedBrowsePage(state, await readScopedBrowsePool(scope, browseFreshnessWindow(state.sort)), scope);
     }
     const cacheKey = JSON.stringify(searchGamesStateToFilters(state));
-    return unstable_cache(
+    return compactPublicCache(
       (() => fetchSearchResults(state)).bind(null),
       [SEARCH_RESULTS_CACHE_NAMESPACE, evidenceRevision, cacheKey],
       { revalidate: SEARCH_REVALIDATE_SECONDS }

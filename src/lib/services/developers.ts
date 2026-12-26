@@ -1,7 +1,7 @@
 import { studioAverage } from '@/lib/utils/display-score';
 import { studioDisplayName } from '@/lib/utils/studio-display.mjs';
 import { cache } from 'react';
-import { unstable_cache } from 'next/cache';
+import { compactPublicCache } from './compact-public-cache';
 import type { DeveloperHub } from '@/lib/api';
 import { getPublicSupabase } from '@/lib/supabase/public';
 import { getServerSupabase } from '@/lib/supabase/server';
@@ -23,7 +23,7 @@ const developerCardColumns = 'id,slug,title,description,developer,steam_app_id,c
 
 const PUBLIC_DATABASE_READ_TIMEOUT_MS = 10_000;
 
-const loadDeveloperDirectorySnapshot = unstable_cache(coalesceCatalogueRead(async () => {
+const loadDeveloperDirectorySnapshot = compactPublicCache(coalesceCatalogueRead(async () => {
   const { data, error } = await getServerSupabase().from('gx_cache').select('payload')
     .eq('feed_key', developerDirectoryKey).abortSignal(AbortSignal.timeout(1500)).maybeSingle();
   const payload = data?.payload;
@@ -45,7 +45,7 @@ const readStudioNames = (pattern: string) => Promise.resolve(getPublicSupabase()
     return (data ?? []).flatMap(row => row.d ? [row.d] : []);
   }));
 
-const loadDeveloperDirectory = unstable_cache(coalesceCatalogueRead(async () => {
+const loadDeveloperDirectory = compactPublicCache(coalesceCatalogueRead(async () => {
   const db = getPublicSupabase();
   const names = new Set<string>();
   let after: string | undefined;
@@ -74,7 +74,7 @@ const loadDeveloperDirectory = unstable_cache(coalesceCatalogueRead(async () => 
 // A newly published developer can be linked before the hourly alias scan.
 // Share a bounded miss lookup across all slugs. Only the ordinary public
 // directory uses it. A protected snapshot remains authoritative when enabled.
-const recentDevelopers = unstable_cache(coalesceCatalogueRead(async () => {
+const recentDevelopers = compactPublicCache(coalesceCatalogueRead(async () => {
   const now = Date.now();
   const day = (offset: number) => new Date(now + offset * 86400000).toISOString().slice(0, 10);
   const { data, error } = await getPublicSupabase().from('games').select('d:developer')
@@ -85,7 +85,7 @@ const recentDevelopers = unstable_cache(coalesceCatalogueRead(async () => {
   return [...new Set((data ?? []).flatMap(row => row.d?.trim() ? [row.d] : []))];
 }).bind(null), ['developer-recent-v2'], { revalidate: 300, tags: ['public-explore'] });
 
-const cachedDeveloperHub = unstable_cache((async (slug: string, names: string[]): Promise<DeveloperHub | null> => {
+const cachedDeveloperHub = compactPublicCache((async (slug: string, names: string[]): Promise<DeveloperHub | null> => {
   const rows = await collectSitemapRows(async (after, size) => {
     let query = getPublicSupabase().from('games').select(developerCardColumns)
       .in('developer', names).order('id', { ascending: true }).limit(size);
