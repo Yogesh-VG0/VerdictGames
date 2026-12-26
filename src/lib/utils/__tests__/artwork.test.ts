@@ -60,3 +60,19 @@ it('replaces only the known Bannerlord deluxe mismatch on the exact base game', 
     expect(selectCatalogueArtwork({...row,...other}).image).not.toBe(expected);
   }
 });
+
+it('keeps the Siege Gold Edition cover off the base game without replacing new or manual artwork', () => {
+  const row = {
+    id:'5c0fedb7-5431-4d93-945b-bf5087f7e249', slug:'tom-clancys-rainbow-six-siege',
+    steam_app_id:359550, is_featured_manual:false,
+    header_image:'https://images.igdb.com/igdb/image/upload/t_screenshot_big/sc81d4.jpg',
+    cover_image:'https://images.igdb.com/igdb/image/upload/t_cover_big_2x/co1s53.jpg',
+  };
+  const image = 'https://cdn.akamai.steamstatic.com/steam/apps/359550/library_600x900_2x.jpg';
+  expect(reviewedCataloguePortrait(row)).toBe(image);
+  expect(selectCatalogueArtwork(row)).toMatchObject({image,imageKind:'cover',landscapeImage:row.header_image});
+  for (const change of [{id:'other'},{slug:'gold-edition'},{steam_app_id:2},{is_featured_manual:true},{cover_image:'new.jpg'}]) {
+    expect(reviewedCataloguePortrait({...row,...change})).toBeUndefined();
+    expect(selectCatalogueArtwork({...row,...change}).image).not.toBe(image);
+  }
+});

@@ -75,13 +75,21 @@ const acceptedPortraits = new Map([
     url: 'https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/4084710/442a7a88ce56547b328c32a66b24f511f166f01e/library_capsule_2x.jpg?t=1796401127' }],
 ]);
 
-// IGDB co5yqz is the Digital Deluxe Edition. Correct only this exact
-// base-game record until the stored asset changes. Never replace manual art.
+// Only replace the exact provider edition mismatch. A later change to
+// the source image or a manual selection takes precedence.
+const editionMismatches = new Map([
+  ['cc5b9d9a-ff11-463c-ae1b-91ec62df3b60',
+    { slug:'mount-and-blade-ii-bannerlord', appId:261550, editionCover:'co5yqz' }], // Digital Deluxe
+  ['5c0fedb7-5431-4d93-945b-bf5087f7e249',
+    { slug:'tom-clancys-rainbow-six-siege', appId:359550, editionCover:'co1s53' }], // Gold
+]);
+
 function correctedEditionCover(row?: ArtworkFields) {
-  if (row?.id === 'cc5b9d9a-ff11-463c-ae1b-91ec62df3b60' && row.slug === 'mount-and-blade-ii-bannerlord'
-    && row.steam_app_id === 261550 && !row.is_featured_manual
-    && row.cover_image === 'https://images.igdb.com/igdb/image/upload/t_cover_big_2x/co5yqz.jpg') {
-    return 'https://cdn.akamai.steamstatic.com/steam/apps/261550/library_600x900_2x.jpg';
+  if (!row?.id || row.is_featured_manual) return;
+  const match = editionMismatches.get(row.id);
+  if (match && row.slug === match.slug && row.steam_app_id === match.appId &&
+      row.cover_image === `https://images.igdb.com/igdb/image/upload/t_cover_big_2x/${match.editionCover}.jpg`) {
+    return `https://cdn.akamai.steamstatic.com/steam/apps/${match.appId}/library_600x900_2x.jpg`;
   }
 }
 
