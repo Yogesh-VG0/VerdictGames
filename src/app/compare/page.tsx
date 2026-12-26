@@ -1,6 +1,6 @@
 import Link from "next/link";
 import { unstable_rethrow } from "next/navigation";
-import { comparisonSlug, readComparison } from "./read-comparison";
+import { comparisonSlug, readComparison, readComparisonPoster } from "./read-comparison";
 import ComparisonPicker from "./ComparisonPicker";
 import { cn } from "@/lib/utils";
 import { displaySteamReviewEvidence, verdictConfidencePercent } from '@/lib/utils/scoring';
@@ -101,7 +101,7 @@ function price(game: Game) {
     .format(game.priceCurrent / 100);
 }
 
-function Poster({ game }: { game: Game }) {
+function Poster({ game }: { game: Pick<Game, "slug" | "title" | "coverImage"> }) {
   return (
     <Link href={`/game/${game.slug}`} prefetch={false} aria-label={`View ${game.title}`}
       className="group relative mx-auto block catalogue-poster-frame w-full max-w-28 overflow-hidden rounded-xl border border-border bg-surface-2 sm:max-w-36">
@@ -124,18 +124,19 @@ export default async function ComparePage({ searchParams }: { searchParams: Prom
   const g2 = duplicate ? "" : valid(params.g2);
   const invalid = (params.g1 != null && !g1) || (!duplicate && params.g2 != null && !g2);
   let result = null;
+  let single = null;
   let failed = false;
   if (g1 || g2) {
     try {
-      result = await readComparison(g1 || g2, g2 || g1);
+      if (g1 && g2) result = await readComparison(g1, g2);
+      else single = await readComparisonPoster(g1 || g2);
     } catch (error) {
       unstable_rethrow(error);
       failed = true;
     }
   }
-  const game1 = g1 && result?.games.game1;
-  const game2 = g2 && result?.games.game2;
-  const single = game1 || game2;
+  const game1 = result?.games.game1;
+  const game2 = result?.games.game2;
 
   return (
     <div className="mx-auto max-w-4xl space-y-4 px-4 py-4 sm:space-y-6 sm:py-7">
@@ -143,10 +144,10 @@ export default async function ComparePage({ searchParams }: { searchParams: Prom
         <Swords aria-hidden="true" className="size-6 text-sky-500" />
         <GradientText text="Compare games" gradient="linear-gradient(90deg, #0ea5e9 0%, #38bdf8 25%, #7dd3fc 50%, #38bdf8 75%, #0ea5e9 100%)" />
       </h1>
-      <ComparisonPicker g1={g1} g2={g2} first={game1 ? game1.title : undefined} second={game2 ? game2.title : undefined} failed={failed} />
+      <ComparisonPicker g1={g1} g2={g2} first={g1 ? (game1 ?? single)?.title : undefined} second={g2 ? (game2 ?? single)?.title : undefined} failed={failed} />
       {invalid && <p role="alert" className="text-center text-sm">Invalid comparison link. Search for the missing game.</p>}
       {duplicate && <p role="status" className="text-center text-sm">Both selections were the same. Choose a different second game.</p>}
-      {!failed && (g1 || g2) && !result && <p role="status" className="text-center text-sm">One or more games are unavailable. Remove a selection or search again.</p>}
+      {!failed && (g1 || g2) && !result && !single && <p role="status" className="text-center text-sm">One or more games are unavailable. Remove a selection or search again.</p>}
       {game1 && game2 ? <Evidence game1={game1} game2={game2} /> : single ? (
         <section aria-label="Selected comparison game" className="space-y-3 py-3 text-center">
           <Poster game={single} />
