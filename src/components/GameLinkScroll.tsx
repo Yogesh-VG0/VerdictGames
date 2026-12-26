@@ -39,15 +39,26 @@ export function restoreGameLinkScroll() {
       !Number.isFinite(saved.top) || saved.top < 0) return;
   const stop = new AbortController();
   const cancel = () => stop.abort();
+  let settled: number | undefined;
+  let focused = false;
   const restore = () => {
-    if (stop.signal.aborted || document.documentElement.scrollHeight - innerHeight < saved.top - 2) return;
+    if (stop.signal.aborted || document.querySelector('dialog.catalogue-history-check[open]') ||
+        document.documentElement.scrollHeight - innerHeight < saved.top - 2) return;
     const links = typeof saved.href === 'string' ? matchingLinks(saved.href) : [];
     const original = links[saved.linkIndex];
     const link = original?.getClientRects().length ? original : links.find(anchor => anchor.getClientRects().length);
-    if (link && document.activeElement === document.body) link.focus({ preventScroll: true });
+    if (!focused && link && document.activeElement === document.body) {
+      link.focus({ preventScroll: true });
+      focused = true;
+    }
     if (Math.abs(scrollY - saved.top) > 2) window.scrollTo({ top: saved.top, behavior: 'instant' });
-    cancel();
+    // Secondary panels settle after the first paint and can move Chrome's
+    // scroll anchor. Correct only until layout settles or the user interacts.
+    if (!saved.route.startsWith('/game/')) return cancel();
+    clearTimeout(settled);
+    settled = window.setTimeout(cancel, 400);
   };
+  window.addEventListener('verdict-history-verified', restore, { signal: stop.signal });
   const observer = typeof ResizeObserver === 'function' ? new ResizeObserver(restore) : undefined;
   observer?.observe(document.querySelector('main') ?? document.body);
   const frame = requestAnimationFrame(restore);
@@ -59,6 +70,7 @@ export function restoreGameLinkScroll() {
     observer?.disconnect();
     cancelAnimationFrame(frame);
     clearTimeout(timeout);
+    clearTimeout(settled);
   }, { once: true });
   return cancel;
 }
