@@ -1,4 +1,5 @@
-﻿import type { Metadata } from "next";
+﻿import { gameBuildParams } from '@/lib/services/game-build-input';
+import type { Metadata } from "next";
 import { notFound, redirect } from "next/navigation";
 import GameDetailClientPage from "@/components/GameDetailClientPage";
 import {
@@ -14,7 +15,7 @@ export const maxDuration = 30;
 
 // Generate on first visit, then serve cached HTML. Query strings do not change
 // the canonical game; RAWG ID resolution remains available through the API.
-export function generateStaticParams() { return []; }
+export function generateStaticParams() { return gameBuildParams(); }
 
 if (GAME_DOCUMENT_REVALIDATE_SECONDS !== revalidate) {
   throw new Error("Game detail page revalidate must stay aligned with the shared game detail loader contract.");

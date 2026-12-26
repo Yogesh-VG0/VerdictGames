@@ -42,12 +42,17 @@ export async function openDocuments(path, manifest, { revision, fingerprint }) {
   const meta = JSON.parse(manifest.toString('utf8'));
   if (meta.revision !== revision) throw Error('Visibility revision changed');
   const lookup = new Map(meta.index.map(([slug,...entry]) => [slug,entry]));
+  if (!lookup.size || lookup.size>10000 || lookup.size!==meta.index.length ||
+      [...lookup.keys()].some(slug => typeof slug !== 'string' || !/^[a-z0-9-]{1,100}$/.test(slug))) {
+    throw Error('Invalid build inventory');
+  }
   const handle = await open(path,'r');
   try {
     const stat = await handle.stat();
     const last = meta.index.at(-1);
     if (!stat.isFile() || stat.size !== last[2] + last[3]) throw Error('Incorrect snapshot size');
     return {
+      slugs: Object.freeze([...lookup.keys()]),
       close: () => handle.close(),
       async read(slug) {
         if (!lookup.has(slug)) throw Error('Unknown document');

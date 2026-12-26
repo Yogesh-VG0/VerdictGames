@@ -10,6 +10,12 @@ const productionConnectSrc = process.env.NEXT_PUBLIC_SUPABASE_URL
 const evalSource = process.env.NODE_ENV === 'development' ? " 'unsafe-eval'" : "";
 
 const nextConfig: NextConfig = {
+  outputFileTracingExcludes: {
+    '/*': ['./.verdict-build/**'],
+    'next-server': ['./.verdict-build/**'],
+  },
+  ...(process.env.VERDICT_BUILD_GAME_FINGERPRINT !== undefined
+    ? { experimental: { prefetchInlining: false } } : {}),
   async redirects() {
     return [{
       source: "/developers/iron-gate-studio",

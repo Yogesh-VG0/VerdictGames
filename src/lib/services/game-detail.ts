@@ -1,3 +1,4 @@
+import { gameBuildRecord } from './game-build-input';
 import { GAME_DETAIL_COLUMNS } from './document-contract';
 import { compactPublicCache } from './compact-public-cache';
 import { editionMarker } from '@/lib/utils/provider-title.mjs';
@@ -489,7 +490,10 @@ async function loadGameDetailUncached(args: {
     };
   }
 
-  const lookup = await getCachedGameRecord({ slug: lookupSlug }, !args.includePublishedFields && !args.publication);
+  const documentRead = !args.includePublishedFields && !args.publication;
+  const built = documentRead ? await gameBuildRecord(lookupSlug) : undefined;
+  const lookup: CatalogueLookup = built ? { record: built }
+    : await getCachedGameRecord({ slug: lookupSlug }, documentRead);
 
   let { record } = lookup;
   if (record && (withdrawnGame(record.slug) || !isPublicSafeGame(record))) return restricted;
