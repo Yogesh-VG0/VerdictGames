@@ -16,7 +16,8 @@ import PlatformIcon, {
   getFilterPlatforms,
 } from "@/components/ui/PlatformIcon";
 import { getCalendarGames } from "@/lib/api";
-import { buildCalendarMonthOptions, getCalendarDay } from "@/lib/utils/gx-calendar";
+import { observeUtcDay } from "@/lib/utils/utc-day";
+import { buildCalendarMonthOptions, getCalendarSeoCopy, isValidCalendarMonthKey } from "@/lib/utils/gx-calendar";
 import { type CalendarView, calendarView, calendarDestination, calendarFilters, getCalendarStatus, matchesCalendarEntry } from "@/lib/utils/calendar-filters";
 import type { CalendarGame, CalendarMonthResponse, Platform } from "@/lib/types";
 import { ChevronDown, ChevronLeft, ChevronRight, ArrowUpRight, CalendarDays, Gamepad2, CalendarX } from "lucide-react";
@@ -283,7 +284,7 @@ export default function CalendarClientPage({ initialMonth, initialMonthData, tod
     const observer = new ResizeObserver(() => center("instant"));
     observer.observe(rail);
     return () => observer.disconnect();
-  }, [selectedMonth]);
+  }, [selectedMonth, currentMonth, range]);
 
   const byPlatform = useMemo(() => {
     const familyPlatforms = getFilterPlatforms(selectedPlatform);
@@ -337,38 +338,32 @@ export default function CalendarClientPage({ initialMonth, initialMonthData, tod
       return;
     }
 
-    setMonthData(data);
+    setMonthData(data.month === month ? data : {
+      month, items: [], gxCount: 0, dbCount: 0, gxSource: 'empty', unavailable: true,
+    });
     setIsMonthLoading(false);
   }, []);
 
   // Follow the live month only on the implicit URL. Explicit history and
   // bookmarked months stay pinned, even if a tab slept through New Year.
+  useEffect(() => observeUtcDay(today, day => {
+    setToday(day);
+    const requested = new URLSearchParams(window.location.search).get("month") ?? "";
+    const pinned = !range && isValidCalendarMonthKey(requested);
+    const next = pinned ? requested : day.slice(0, 7);
+    // A future month can become current and a pinned current month can
+    // become historical. Both need their final release evidence refreshed.
+    if (range || next !== selectedMonth || next === day.slice(0, 7) || next === today.slice(0, 7)) {
+      setSelectedMonth(next);
+      setCollapsedDays(new Set());
+      void loadMonth(next, range ? {range, day} : undefined);
+    }
+  }), [today, range, selectedMonth, loadMonth]);
+
   useEffect(() => {
-    let timer: number;
-    const update = () => {
-      window.clearTimeout(timer);
-      const now = new Date();
-      const day = getCalendarDay(now);
-      if (day !== today) {
-        setToday(day);
-        const explicit = new URLSearchParams(window.location.search).has('month');
-        const next = range || !explicit ? day.slice(0, 7) : selectedMonth;
-        if (range || next !== selectedMonth || next === day.slice(0, 7)) {
-          setSelectedMonth(next);
-          setCollapsedDays(new Set());
-          void loadMonth(next, range ? {range, day} : undefined);
-        }
-      }
-      const midnight = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() + 1));
-      timer = window.setTimeout(update, midnight.getTime() - now.getTime());
-    };
-    timer = window.setTimeout(update, 0);
-    document.addEventListener("visibilitychange", update);
-    return () => {
-      window.clearTimeout(timer);
-      document.removeEventListener("visibilitychange", update);
-    };
-  }, [today, range, selectedMonth, loadMonth]);
+    // Month controls use native history so Next does not rerun metadata.
+    if (!range) document.title = getCalendarSeoCopy(selectedMonth).title + " | Verdict Games";
+  }, [range, selectedMonth]);
 
   const handleMonthChange = useCallback((month: string) => {
     if (month === selectedMonth) {
@@ -381,7 +376,7 @@ export default function CalendarClientPage({ initialMonth, initialMonthData, tod
     setIsMonthLoading(true);
     const onwards = future && month >= currentMonth;
     setFuture(onwards);
-    window.history.pushState(null, "", calendarDestination(month, selectedPlatform, onwards, undefined, view));
+    window.history.pushState(null, "", calendarDestination(month, selectedPlatform, onwards, undefined, view, true));
     void loadMonth(month);
   }, [loadMonth, selectedMonth, selectedPlatform, future, view, currentMonth]);
 
@@ -396,7 +391,8 @@ export default function CalendarClientPage({ initialMonth, initialMonthData, tod
       setSelectedMonth(month);
       void loadMonth(month);
     }
-    window.history.pushState(null, '', calendarDestination(month, platform, upcoming, range, nextView));
+    const pinned = new URLSearchParams(window.location.search).get('month') === month;
+    window.history.pushState(null, '', calendarDestination(month, platform, upcoming, range, nextView, pinned));
   }
 
   useEffect(() => {
@@ -553,8 +549,10 @@ export default function CalendarClientPage({ initialMonth, initialMonthData, tod
           </label>
           {(view!=='All' || future || selectedPlatform !== 'All') && <button type="button" onClick={() => changeFilters('All', false, 'All')}
             className="min-h-10 text-accent underline underline-offset-4">Clear filters</button>}
-          <span role="status" className="ml-auto tabular-nums max-sm:sr-only">
-            {isMonthLoading ? "Loading…" : `${games.length} release${games.length !== 1 ? "s" : ""}`}
+          <span role="status" className="ml-auto py-2 text-xs tabular-nums max-sm:basis-full">
+            {isMonthLoading ? "Loading…" : monthData.unavailable && !games.length ? "Release data unavailable" : view === "All"
+              ? `${groups.Confirmed.length} confirmed · ${groups.Scheduled.length} upcoming · ${groups.Unconfirmed.length} unconfirmed`
+              : `${games.length} release${games.length !== 1 ? "s" : ""}`}
           </span>
         </div>
       </div>

@@ -16,9 +16,11 @@ function subscribe(refresh: () => void) {
     timer = window.setTimeout(schedule, Math.max(1, Math.min(remaining, 2_000_000_000)));
   }
   schedule();
+  window.addEventListener('pageshow', schedule);
   document.addEventListener('visibilitychange', schedule);
   return () => {
     window.clearTimeout(timer);
+    window.removeEventListener('pageshow', schedule);
     document.removeEventListener('visibilitychange', schedule);
   };
 }

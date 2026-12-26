@@ -137,96 +137,74 @@ export default function ReviewsPage() {
       </div>
 
       {/* Source tabs */}
-      <div role="group" aria-label="Review sources" className="flex flex-wrap items-center gap-2">
-        <button
-          onClick={() => setSource("editorial")}
-          aria-pressed={source === 'editorial'}
-          className={cn(
-            "min-h-11 whitespace-nowrap px-2.5 sm:px-4 rounded-xl text-xs sm:text-sm font-medium transition-colors flex items-center gap-1.5",
-            source === "editorial"
-              ? "bg-action text-action-foreground border border-action"
-              : "bg-surface-2 text-secondary hover:text-foreground border border-border"
-          )}
-        >
-          <PenSquare className="w-3.5 h-3.5" />
-          Verdict Reviews
-        </button>
-        <button
-          onClick={() => setSource("community")}
-          aria-pressed={source === 'community'}
-          className={cn(
-            "min-h-11 whitespace-nowrap px-2.5 sm:px-4 rounded-xl text-xs sm:text-sm font-medium transition-colors",
-            source === "community"
-              ? "bg-action text-action-foreground border border-action"
-              : "bg-surface-2 text-secondary hover:text-foreground border border-border"
-          )}
-        >
-          Player Thoughts
-        </button>
-        <button
-          onClick={() => setSource("steam")}
-          aria-pressed={source === 'steam'}
-          className={cn(
-            "min-h-11 whitespace-nowrap px-2.5 sm:px-4 rounded-xl text-xs sm:text-sm font-medium transition-colors flex items-center",
-            source === "steam"
-              ? "bg-action text-action-foreground border border-action"
-              : "bg-surface-2 text-secondary hover:text-foreground border border-border"
-          )}
-        >
-          Steam Player Reviews
-        </button>
+      <div role="group" aria-label="Review sources" className="grid grid-cols-3 gap-1 sm:flex sm:gap-2">
+        {([
+          ["editorial", "Verdict", "Verdict Reviews"],
+          ["community", "Player", "Player Thoughts"],
+          ["steam", "Steam", "Steam Player Reviews"],
+        ] as const).map(([key, short, label]) => (
+          <button key={key} type="button" onClick={() => setSource(key)} aria-label={label} aria-pressed={source === key}
+            className={cn(
+              "min-h-11 rounded-xl border px-1 text-sm font-medium transition-colors sm:px-4",
+              source === key ? "bg-action text-action-foreground border-action"
+                : "bg-surface-2 text-secondary hover:text-foreground border-border"
+            )}>
+            <span className="sm:hidden">{short}</span>
+            <span className="hidden sm:inline">{label}</span>
+          </button>
+        ))}
       </div>
 
       {/* Editorial tab content */}
       {source === "editorial" && (
         <div className="space-y-4">
           <p className="text-xs text-tertiary">
-            In-depth reviews from Verdict.games editors. Our team plays and evaluates games to give you honest, detailed verdicts.
+            Game reviews by the Verdict Games editorial team.
           </p>
           {editorialQuery.isLoading && (
-            <div role="status" aria-label="Loading editorial reviews" aria-busy="true" className="grid grid-cols-1 gap-4">
+            <div role="status" aria-label="Loading editorial reviews" aria-busy="true" className="grid grid-cols-1 gap-4 lg:grid-cols-2">
               {Array.from({ length: 3 }).map((_, i) => (
                 <div key={i} className="rounded-xl border border-border bg-surface p-4 h-40 animate-pulse" />
               ))}
             </div>
           )}
           {!editorialQuery.isLoading && editorialQuery.data && editorialQuery.data.reviews.length > 0 && (
-            <div className="grid grid-cols-1 gap-4">
+            <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
               {editorialQuery.data.reviews.map((review) => (
                 <div key={review.id}>
                   <Link prefetch={false}
                     href={`/game/${review.games.slug}`}
-                    className="block rounded-xl border border-accent/20 bg-gradient-to-br from-accent/5 to-transparent p-5 hover:border-accent/40 transition-all group"
+                    className="group block h-full rounded-xl border border-border bg-surface p-3 transition-colors hover:border-accent/60 sm:p-5"
                   >
-                    <div className="flex gap-4">
+                    <div className="flex gap-3 sm:gap-4">
                       {/* Game Cover */}
-                      <div className="w-16 h-20 rounded-lg overflow-hidden bg-surface-2 shrink-0 relative">
+                      <div className="w-16 aspect-[2/3] self-start rounded-lg overflow-hidden bg-surface-2 shrink-0 relative">
                         {review.games.cover_image ? (
                           <SafeImage
                             src={review.games.cover_image}
-                            alt={review.games.title}
+                            alt=""
                             fill
                             className="object-cover"
                             sizes="64px"
                           />
                         ) : (
-                          <div className="w-full h-full flex items-center justify-center text-tertiary text-xs">?</div>
+                          <div className="grid size-full place-items-center text-tertiary"><MessageSquare className="size-5" aria-hidden="true" /></div>
                         )}
                       </div>
 
                       {/* Content */}
-                      <div className="flex-1 min-w-0 space-y-2">
-                        <div className="flex items-start justify-between gap-2">
-                          <div>
-                            <h3 className="font-semibold text-foreground group-hover:text-accent transition-colors line-clamp-1">
+                      <div className="flex-1 min-w-0 space-y-2 [overflow-wrap:anywhere]">
+                        <div className="flex flex-wrap items-start justify-between gap-2">
+                          <div className="min-w-0 break-words">
+                            <h3 className="font-semibold text-foreground group-hover:text-accent transition-colors line-clamp-2">
                               {review.games.title}
                             </h3>
                             <p className="text-xs text-tertiary">
-                              {review.games.developer} • {review.games.release_date?.split("-")[0]}
+                              {[review.games.developer, review.games.release_date?.split("-")[0]].filter(Boolean).join(" · ")}
                             </p>
                           </div>
                           {review.is_featured && (
-                            <span className="text-[10px] bg-yellow-500/20 text-yellow-400 px-2 py-0.5 rounded-full font-medium flex items-center gap-1 shrink-0">
+                            <span className="text-xs bg-amber-500/15 text-foreground px-2 py-0.5 rounded-full font-medium flex items-center gap-1 shrink-0">
                               <Star className="w-3 h-3" />
                               Featured
                             </span>
@@ -240,16 +218,16 @@ export default function ReviewsPage() {
 
                         {/* Content preview */}
                         <p className="text-sm text-secondary line-clamp-2">
-                          {review.content.slice(0, 200)}...
+                          {review.content.length > 200 ? review.content.slice(0, 200) + "…" : review.content}
                         </p>
 
                         {/* Meta */}
-                        <div className="flex items-center gap-3 text-[10px] text-tertiary">
-                          <span className="flex items-center gap-1">
+                        <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-secondary">
+                          <span className="flex min-w-0 items-center gap-1">
                             <PenSquare className="w-3 h-3 text-accent" />
                             {review.profiles.display_name || review.profiles.username}
                           </span>
-                          {review.playtime_hours && <span>{review.playtime_hours}h played</span>}
+                          {review.playtime_hours != null && <span>{review.playtime_hours}h played</span>}
                           {review.platform_played && <span>on {review.platform_played}</span>}
                           {review.published_at && (
                             <span>{formatDate(review.published_at)}</span>
@@ -269,7 +247,7 @@ export default function ReviewsPage() {
                 : "Editorial reviews are temporarily unavailable."}</p>
               <button type="button" className="min-h-11 font-medium text-foreground underline underline-offset-4"
                 disabled={editorialQuery.isFetching} onClick={() => void editorialQuery.refetch()}>
-                {editorialQuery.isFetching ? "Retrying?" : "Try again"}
+                {editorialQuery.isFetching ? "Retrying…" : "Try again"}
               </button>
             </div>
           )}
@@ -377,7 +355,7 @@ export default function ReviewsPage() {
                   <div className="rounded-xl border border-border bg-surface-2 p-4">
                     <div className="flex items-center gap-4">
                       {steamReviewsQuery.data.coverImage && (
-                        <Link prefetch={false} href={`/game/${steamGameSlug}`} className="relative w-16 h-20 rounded-lg overflow-hidden shrink-0 group">
+                        <Link prefetch={false} href={`/game/${steamGameSlug}`} className="relative w-16 aspect-[2/3] self-start rounded-lg overflow-hidden shrink-0 group">
                           <SafeImage
                             src={steamReviewsQuery.data.coverImage}
                             alt={steamReviewsQuery.data.gameTitle ?? "Game"}

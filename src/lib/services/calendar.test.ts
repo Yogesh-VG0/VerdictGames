@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-const state = vi.hoisted(() => ({ upcoming: vi.fn(), gx: vi.fn(), catalogue: vi.fn() }));
-vi.mock('next/cache', () => ({ unstable_cache: (fn: unknown) => fn }));
+const state = vi.hoisted(() => ({ upcoming: vi.fn(), gx: vi.fn(), catalogue: vi.fn(), cacheKeys: vi.fn() }));
+vi.mock('next/cache', () => ({ unstable_cache: (fn: unknown, keys: string[]) => { state.cacheKeys(keys); return fn; } }));
 vi.mock('@/lib/services/explore', () => ({ loadExplore: state.upcoming }));
 vi.mock('@/lib/external/gx-cache', () => ({ gxFetchCalendarMonthSnapshot: state.gx }));
 vi.mock('@/lib/supabase/public', () => ({
@@ -24,6 +24,21 @@ describe('calendar snapshot fallback', () => {
     query.abortSignal = () => Promise.resolve({ data: [], error: null });
     state.catalogue.mockReturnValue(query);
     state.gx.mockResolvedValue({ items: [], source: 'snapshot', fetchedAt: new Date().toISOString() });
+  });
+
+  it('separates warm month snapshots across a UTC date boundary', async () => {
+    vi.useFakeTimers({toFake: ['Date']});
+    try {
+      state.upcoming.mockResolvedValue({ source: 'rawg', items: [] });
+      vi.setSystemTime(new Date('2026-12-31T23:59:59Z'));
+      await loadCalendarMonth('2027-01');
+      const before = state.cacheKeys.mock.lastCall?.[0];
+      await loadCalendarMonth('2027-01');
+      expect(state.cacheKeys.mock.lastCall?.[0]).toEqual(before);
+      vi.setSystemTime(new Date('2027-01-01T00:00:00Z'));
+      await loadCalendarMonth('2027-01');
+      expect(state.cacheKeys.mock.lastCall?.[0]).not.toEqual(before);
+    } finally { vi.useRealTimers(); }
   });
 
   it('retains verified full launches and Early Access without manufacturing detail pages', async () => {

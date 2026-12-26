@@ -1,3 +1,4 @@
+import { utcDay, dailyCacheControl } from '@/lib/utils/utc-day';
 import { reconcileCalendarEvents } from '../utils/calendar-events';
 import { movedReleases } from '../utils/store-release-history.mjs';
 import { unstable_cache } from "next/cache";
@@ -21,7 +22,7 @@ import { matchReviewedNintendoPreview } from '@/lib/utils/reviewed-nintendo-rele
 import { previewEdgeGX } from '@/lib/services/preview-edge-gx';
 
 export const CALENDAR_REVALIDATE_SECONDS = 300;
-export const CALENDAR_API_CACHE_CONTROL = `s-maxage=${CALENDAR_REVALIDATE_SECONDS}, stale-while-revalidate=3600`;
+export const calendarApiCacheControl = (started: number) => dailyCacheControl(started, CALENDAR_REVALIDATE_SECONDS, 3600);
 export const CALENDAR_DEFAULT_LIMIT = 200;
 export const CALENDAR_MAX_LIMIT = 200;
 const CALENDAR_MONTH_CACHE_NAMESPACE = "calendar-month-v20";
@@ -88,7 +89,7 @@ async function fetchCalendarContextMatches(args: {
   return { rows: dedupeRowsById(rows), incomplete: results.some(result => result.status === "rejected" || Boolean(result.value.error)) };
 }
 
-async function fetchCalendarMonth(month: string, limit: number): Promise<CalendarMonthResponse> {
+async function fetchCalendarMonth(month: string, limit: number, today: string): Promise<CalendarMonthResponse> {
   if (!hasPublicSupabaseEnv()) {
     return createEmptyCalendarMonthResponse(month);
   }
@@ -133,7 +134,6 @@ async function fetchCalendarMonth(month: string, limit: number): Promise<Calenda
   const dbGames = Array.from(new Map([...dbMonthGames, ...dbContextGames].map((game) => [game.id, game])).values());
 
   const items = mergeCalendarGames(dbGames, gxCalendar.items).filter(game => game.releaseDate?.slice(0, 7) === month);
-  const today = new Date().toISOString().slice(0, 10);
   for (const game of items) {
     if (!game.releaseTiming) {
       game.releaseTiming = resolveReleaseTiming(game.releaseDate, { upcoming: game.releaseDate > today });
@@ -233,9 +233,10 @@ export async function loadCalendarMonth(month: string, limit = CALENDAR_DEFAULT_
     return { ...createEmptyCalendarMonthResponse(month), unavailable: true };
   }
   try {
+    const today = utcDay();
     return await unstable_cache(
-      () => fetchCalendarMonth(month, normalizedLimit),
-      [CALENDAR_MONTH_CACHE_NAMESPACE, month, String(normalizedLimit)],
+      () => fetchCalendarMonth(month, normalizedLimit, today),
+      [CALENDAR_MONTH_CACHE_NAMESPACE, month, String(normalizedLimit), today],
       { revalidate: CALENDAR_REVALIDATE_SECONDS, tags: ['public-explore'] }
     )();
   } catch (error) {
