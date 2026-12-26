@@ -115,3 +115,40 @@ test('pilot binds only reviewed UUIDs and cannot certify a complete catalogue',a
   item.is_adult=null;
   await assert.rejects(capturePublicPilot(tx,options),/public/);
 });
+
+test('two-studio pilot rejects alias drift, truncation and a games-only proof', async () => {
+  const {capturePublicPilot,checkPublicPilot}=await import('./public-document-pack.mjs');
+  const inventory=['knights-and-bikes','edenwound'].map((slug,i)=>({
+    ...sample,slug,id:'00000000-0000-4000-8000-00000000000'+(i+1),
+    developer:['Foam Sword','NoEye-Soft'][i],cover_image:'cover',
+  }));
+  const options={revision:visibilityExclusions,inventory,studios:['noeye-soft','foam-sword']};
+  const context={role:'anon',rls:true,ro:'on',isolation:'repeatable read',bounded:true,started:'1000'};
+  const signature='b'.repeat(64);
+  let candidates=inventory;
+  const tx={unsafe:async(sql,args)=>{
+    if (!args) return [context];
+    if (sql.includes('ILIKE')) {
+      assert.match(sql,/LIMIT 13$/);
+      assert.deepEqual(args,['%f%o%a%m%s%w%o%r%d%','%n%o%e%y%e%s%o%f%t%']);
+      return candidates;
+    }
+    if (sql.includes('string_agg')) return [{n:2,last:inventory[1].id,
+      digest:createHash('sha256').update(signature.repeat(2)).digest('hex')}];
+    return inventory.map(item=>({item,signature}));
+  }};
+  const {stamp,studio}=await capturePublicPilot(tx,options);
+  assert.deepEqual(JSON.parse(studio.data).studios,['foam-sword','noeye-soft']);
+  const gamesOnly=await capturePublicPilot(tx,{...options,studios:undefined});
+  context.started='1001';
+  await checkPublicPilot(tx,options,stamp);
+  await assert.rejects(checkPublicPilot(tx,options,gamesOnly.stamp),/changed/);
+  await assert.rejects(capturePublicPilot(tx,{...options,studios:['other']}),/scope/);
+  candidates=[...inventory,{id:'other',developer:'No.Eye Soft'}];
+  await assert.rejects(checkPublicPilot(tx,options,stamp),/membership/);
+  await assert.rejects(capturePublicPilot(tx,options),/membership/);
+  candidates=inventory.slice(1);
+  await assert.rejects(checkPublicPilot(tx,options,stamp),/Missing/);
+  candidates=Array(13).fill(inventory[0]);
+  await assert.rejects(checkPublicPilot(tx,options,stamp),/limit/);
+});
