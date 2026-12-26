@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { refreshAdmission, admitsFullRefresh, enrichmentReport, interleaveRefresh, measureEnrichment, inspectCoverageSnapshot, inspectRotationJournal, journalReport, rotationOutlook, rotationGrowthStress } from './enrichment-capacity.mjs';
+import { refreshAdmission, admitsFullRefresh, enrichmentReport, interleaveRefresh, measureEnrichment, inspectCoverageSnapshot, inspectRotationJournal, journalRunway, journalReport, rotationOutlook, rotationGrowthStress } from './enrichment-capacity.mjs';
 
 test('sealed refresh pace keeps the whole catalogue and rejects impossible counts', () => {
   const row = {total:8363, fresh:460, day:95, week:460, expiring_day:0, expiring_week:0, journal_bytes:835584, unsealed:0};
@@ -53,6 +53,8 @@ test('PostgreSQL only credits matching, current, sealed, unreverted and visible 
   }});
   assert.deepEqual([report.total,report.fresh,report.day,report.week,report.expiring_day,report.expiring_week,report.unsealed],
     [12,3,1,1,1,2,1]);
+  assert.equal(report.storage.entries,13);
+  assert.equal(report.storage.leases24h,9);
   assert.deepEqual(report.expiring.flatMap((n,i)=>n?[i+1]:[]),[1,6,45]);
 });
 
@@ -339,7 +341,7 @@ test('growth stress keeps blocked games in the denominator and budgets cross-day
 });
 
 test('journal count and proof use independent statement budgets on one snapshot and fail together', async () => {
-  const proof = {fresh:0,day:0,week:0,expiring_day:0,expiring_week:0,journal_bytes:20,unsealed:0,expiry_days:null};
+  const proof = {fresh:0,day:0,week:0,expiring_day:0,expiring_week:0,journal_bytes:20,storage:{entries:0,leases24h:0,unsealed:0},expiry_days:null};
   const run = (failure, row = proof) => {
     const calls = [];
     const result = inspectRotationJournal({ begin: async (mode, fn) => {
@@ -372,4 +374,18 @@ test('journal count and proof use independent statement budgets on one snapshot 
   const empty = await run(0).result;
   assert.equal(empty.unproven,8364);
   assert.deepEqual(empty.expiring,Array(45).fill(0));
+});
+
+test('storage forecast includes all leases without inflating freshness or assuming a purge', () => {
+  const r={journal_bytes:220000,journal_limit:10120000,unsealed:1,fresh:190,required_per_day:186};
+  const sample={entries:220,leases24h:198};
+  assert.deepEqual(journalRunway(r,sample),
+    {entries:220,leases24h:198,remaining:9900000,daily:220,perEntry:1000,days:45});
+  assert.equal(journalRunway({...r,journal_bytes:220001},sample).days,44);
+  assert.equal(journalRunway({...r,journal_limit:219999},sample).days,0);
+  assert.equal(journalRunway({...r,required_per_day:240},sample).daily,240);
+  assert.equal(journalRunway(r,{entries:300,leases24h:256}).daily,256);
+  assert.equal(journalRunway({...r,fresh:0,unsealed:0},{entries:0,leases24h:0}).days,null);
+  for (const fields of [{entries:190,leases24h:0},{leases24h:221},{entries:NaN},{leases24h:-1}])
+    assert.throws(()=>journalRunway(r,{...sample,...fields}),/Invalid journal storage/);
 });

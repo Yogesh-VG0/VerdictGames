@@ -127,8 +127,11 @@ export async function inspectRotationJournal(sql) {
           AND NOT EXISTS (SELECT FROM catalogue_mutation.scoped_withdrawal w WHERE w.game_id=g.id)
         GROUP BY g.id, g.last_enriched_at
       )
-      SELECT (SELECT count(*)::int FROM catalogue_mutation.rotation_undo
-          WHERE reverted_at IS NULL AND due_after IS NULL AND lease<now()-interval '1 hour') AS unsealed,
+      SELECT (SELECT jsonb_build_object(
+          'entries',count(*),
+          'leases24h',count(*) FILTER (WHERE lease>now()-interval '24 hours' AND lease<=now()),
+          'unsealed',count(*) FILTER (WHERE reverted_at IS NULL AND due_after IS NULL AND lease<now()-interval '1 hour'))
+          FROM catalogue_mutation.rotation_undo) AS storage,
         array_agg(greatest(1,ceil(extract(epoch FROM
           (observed + interval '1080 hours' - now())) / 86400)::int)) AS expiry_days,
         count(*)::int AS fresh,
@@ -138,7 +141,7 @@ export async function inspectRotationJournal(sql) {
         count(*) FILTER (WHERE observed<=now()-interval '38 days')::int AS expiring_week,
         pg_total_relation_size('catalogue_mutation.rotation_undo')::int AS journal_bytes
       FROM verified`;
-    const { expiry_days, ...counts } = row;
+    const { expiry_days, storage, ...counts } = row;
     const expiring = Array(45).fill(0);
     for (const day of expiry_days ?? []) {
       if (!Number.isInteger(day) || day < 1 || day > 45) throw Error('Invalid expiry day');
@@ -150,8 +153,24 @@ export async function inspectRotationJournal(sql) {
     // can dominate the proof query's statement budget on a cold database.
     // Never return partial coverage if either statement fails.
     const [{ total }] = await tx`SELECT count(id)::int AS total FROM public.games`;
-    return journalReport({ ...counts, total, expiring });
+    const report = journalReport({ ...counts, total, expiring, unsealed:storage?.unsealed });
+    return { ...report, storage:journalRunway(report, storage) };
   });
+}
+
+// Physical allocations include indexes, TOAST, pages awaiting reuse and
+// reverted leases. They are not evidence of distinct completed refreshes.
+// Stress one maintenance cycle at the larger of observed and target volume.
+export function journalRunway(report, { entries, leases24h }) {
+  const { journal_bytes:bytes, journal_limit:limit, unsealed, fresh, required_per_day:required } = report;
+  if (![entries, leases24h, bytes, limit, unsealed, fresh, required].every(n => Number.isSafeInteger(n) && n >= 0)
+      || entries < leases24h || entries < fresh + unsealed || !limit || !required || (entries && !bytes))
+    throw Error('Invalid journal storage inventory');
+  const remaining = Math.max(0, limit - bytes);
+  const daily = Math.max(220, required, leases24h);
+  const perEntry = entries ? Math.ceil(bytes / entries) : null;
+  const days = !remaining ? 0 : perEntry ? Math.floor(remaining / perEntry / daily) : null;
+  return { entries, leases24h, remaining, daily, perEntry, days };
 }
 
 export function journalReport(row) {

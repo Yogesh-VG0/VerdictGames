@@ -164,6 +164,11 @@ try {
     }
   }
   if (fullSlots) {
+    if (fullSlots.invalid) {
+      console.warn(JSON.stringify({ rejectedEnrichmentReceipts:fullSlots.rejected }));
+      summary.push('', 'Rejected enrichment receipts', '',
+        ...Object.entries(fullSlots.rejected).map(([reason, count]) => `- ${reason} (${count})`));
+    }
     const reserve = fullSlots.reserve;
     if (!reserve) stale.push('unverifiable enrichment reserve yield');
     else if (reserve.measured) {
@@ -202,8 +207,14 @@ try {
         '', `${journal.fresh}/${journal.total} distinct games in 45 days. ${journal.unproven} lack current proof. ${journal.expiring_day} expire within 24 hours and ${journal.expiring_week} within seven days.`,
         '', `${journal.day} in 24 hours against ${journal.required_per_day} required. Shortfall ${journal.daily_shortfall}. Seven-day count ${journal.week}. At that pace the remaining games would need ${journal.days_at_weekly_pace ?? 'an unknown number of'} days even ignoring expirations and eligibility limits.`,
         '', `Journal size ${journal.journal_bytes} of ${journal.journal_limit} bytes. ${journal.unsealed} unreverted entries still unsealed after an hour.`);
+      const storage = journal.storage;
+      summary.push('', `${storage.entries} journal entries including repeats and reversals. ${storage.leases24h} leases in 24 hours. ${storage.remaining} bytes of headroom.`,
+        storage.perEntry === null ? 'Insufficient history for a storage estimate.' :
+          `At ${storage.daily} leases per day and ${storage.perEntry} allocated bytes per entry, estimated headroom is ${storage.days} whole days. Row sizes and page reuse can vary.`);
       if (journal.unsealed) stale.push('unsealed refresh journal entries');
       if (journal.journal_bytes >= journal.journal_limit) stale.push('refresh journal capacity exhausted');
+      else if (storage.days !== null && storage.days < 45)
+        console.warn('::warning title=Refresh journal runway::Estimated headroom below one maintenance cycle. Review recovery and retention before the writer stops.');
       else if (journal.journal_bytes >= journal.journal_limit * 0.8)
         console.warn('::warning title=Refresh journal capacity::At least 80% used. Review retention and recovery before the writer reaches its limit.');
       if (journal.unproven && journal.daily_shortfall && journal.week * 45 < journal.total * 7)
