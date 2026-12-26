@@ -166,15 +166,34 @@ export function slotPace(rows, requiredPerDay) {
   return pace;
 }
 
-// Every essential claim needs one terminal worker receipt. A newer success
-// must not hide a missed or empty player refresh earlier in the audit window.
+// An intentionally disabled schedule has no claims to reconcile. Report the
+// reduced coverage separately so an empty interval cannot pass as healthy.
+export function rotationGateAlerts(env) {
+  if (env.CATALOGUE_INDEPENDENT_HEALTH !== 'true' || !env.VERDICT_VERCEL_HOME_CHUNK) return [];
+  const alerts = [];
+  if (!env.CATALOGUE_VERCEL_ROTATION) alerts.push('Vercel enrichment pin absent');
+  for (const gate of ['CATALOGUE_CRON_ENABLED', 'CATALOGUE_PLAYER_CRON_ENABLED',
+    'CATALOGUE_UPCOMING_CRON_ENABLED', 'CATALOGUE_FOLLOWUP_CRON_ENABLED']) {
+    if (env[gate] !== 'true') alerts.push(gate + ' disabled or missing');
+  }
+  return alerts;
+}
+
+// Every essential claim needs a unique, subsequent terminal worker receipt.
+// Newer successes must not hide an earlier missed, failed or empty slot.
 export function inspectSlotOutcomes(claims, receipts) {
   const missing = [], failed = [], empty = [];
-  for (const {job, slot, state} of claims) {
+  const runs = new Map();
+  for (const row of receipts) runs.set(row.run_id, (runs.get(row.run_id) || 0) + 1);
+  for (const {job, slot, state, claimedAt} of claims) {
     const key = job + ' ' + slot.slice(5,16);
     const matches = receipts.filter(row => row.job_name === job && row.slot === slot);
     const [row] = matches;
-    if (state !== 'claimed' || matches.length !== 1 || !row.finished_at ||
+    const nominal = parseUtcMinute(slot), claim = new Date(claimedAt).getTime();
+    const started = new Date(row?.started_at).getTime(), ended = new Date(row?.finished_at).getTime();
+    if (state !== 'claimed' || matches.length !== 1 ||
+        !(nominal <= claim && claim <= nominal + maxSlotAgeMs && claim <= started && started <= ended) ||
+        !/^[1-9]\d{0,19}$/.test(row.run_id) || runs.get(row.run_id) !== 1 ||
         !['success','deferred','error'].includes(row.status)) {
       missing.push(key);
     } else if (row.status === 'error') {

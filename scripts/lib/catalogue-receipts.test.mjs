@@ -239,17 +239,37 @@ test('pace replaces the success label only with complete journal proof',async()=
 
 test('a slot needs both its single claim and a finished receipt',async()=>{
   const {inspectSlotOutcomes}=await import('./catalogue-receipts.mjs');
-  const claim=(job,state='claimed')=>({job,slot:'2026-12-25T06:47:00.000Z',state});
-  const done={job_name:'re-enrich',slot:'2026-12-25T06:47:00.000Z',status:'error',finished_at:new Date()};
+  const claim=(job,state='claimed')=>({job,slot:'2026-12-25T06:47:00.000Z',state,claimedAt:new Date('2026-12-25T06:48:30Z')});
+  const done={job_name:'re-enrich',slot:'2026-12-25T06:47:00.000Z',status:'error',run_id:'123',
+    started_at:new Date('2026-12-25T06:48:33Z'),finished_at:new Date('2026-12-25T06:50:30Z')};
   assert.deepEqual(inspectSlotOutcomes([claim('re-enrich'),claim('refresh-player-counts')],[done]),
     {missing:['refresh-player-counts 12-25T06:47'],failed:['re-enrich 12-25T06:47'],empty:[]});
   for(const receipts of [[],[done,done],[{...done,finished_at:null}],[{...done,status:'running'}],[{...done,slot:'2026-12-24T06:47:00.000Z'}]])
     assert.deepEqual(inspectSlotOutcomes([claim('re-enrich')],receipts).missing,['re-enrich 12-25T06:47']);
   for(const state of ['missing-claim','conflicting-claim'])
     assert.equal(inspectSlotOutcomes([claim('refresh-player-counts',state)],[done]).missing.length,1);
+  for(const change of [{run_id:null},{run_id:'0'},{started_at:new Date('2026-12-25T06:48:29Z')},
+    {started_at:new Date('2026-12-25T06:50:31Z')}])
+    assert.equal(inspectSlotOutcomes([claim('re-enrich')],[{...done,...change}]).missing.length,1);
+  assert.equal(inspectSlotOutcomes([claim('re-enrich')],[done,{...done,slot:'2026-12-25T13:47:00.000Z'}]).missing.length,1);
+  for (const claimedAt of [undefined,new Date('2026-12-25T06:46:59Z'),new Date('2026-12-25T07:17:01Z')])
+    assert.equal(inspectSlotOutcomes([{...claim('re-enrich'),claimedAt}],[done]).missing.length,1);
   for(const job_name of ['refresh-player-counts','refresh-trending','refresh-upcoming-snapshot']) {
     const receipt = {...done,job_name,status:'success',rows_updated:0};
     assert.equal(inspectSlotOutcomes([claim(job_name)],[receipt]).empty.length,job_name==='refresh-upcoming-snapshot'?0:1);
     assert.deepEqual(inspectSlotOutcomes([claim(job_name)],[{...receipt,rows_updated:36}]),{missing:[],failed:[],empty:[]});
   }
+});
+
+test('independent health detects a missing pin or disabled essential schedule',async()=>{
+  const {rotationGateAlerts}=await import('./catalogue-receipts.mjs');
+  const gates=['CATALOGUE_CRON_ENABLED','CATALOGUE_PLAYER_CRON_ENABLED','CATALOGUE_UPCOMING_CRON_ENABLED','CATALOGUE_FOLLOWUP_CRON_ENABLED'];
+  const env={CATALOGUE_INDEPENDENT_HEALTH:'true',VERDICT_VERCEL_HOME_CHUNK:'example.js',CATALOGUE_VERCEL_ROTATION:'pin',
+    ...Object.fromEntries(gates.map(k=>[k,'true']))};
+  assert.deepEqual(rotationGateAlerts(env),[]);
+  for (const gate of gates) for (const value of ['false',undefined])
+    assert.deepEqual(rotationGateAlerts({...env,[gate]:value}),[gate+' disabled or missing']);
+  assert.deepEqual(rotationGateAlerts({...env,CATALOGUE_VERCEL_ROTATION:''}),['Vercel enrichment pin absent']);
+  assert.deepEqual(rotationGateAlerts({VERDICT_VERCEL_HOME_CHUNK:'example.js'}),[]);
+  assert.deepEqual(rotationGateAlerts({CATALOGUE_INDEPENDENT_HEALTH:'true'}),[]);
 });
