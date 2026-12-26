@@ -1,7 +1,7 @@
 import {slotPace,inspectSlotOutcomes,rotationGateAlerts,reserveYield,enrichmentAlerts,inspectEnrichmentWindow,inspectSteamCollection,inspectStorefrontReceipts} from './lib/catalogue-receipts.mjs';
 import {vercelRotation} from '../ops/maintenance-cron/vercel-rotation.mjs';
 import { inspectReviewSnapshot } from './lib/review-rotation.mjs';
-import { inspectCoverageSnapshot, inspectRotationJournal, rotationReach } from './lib/enrichment-capacity.mjs';
+import { inspectCoverageSnapshot, inspectRotationJournal, rotationReach, rotationOutlook } from './lib/enrichment-capacity.mjs';
 import { essentialClaims, readClaimAudit } from '../ops/maintenance-cron/audit-slots.mjs';
 import { appendFileSync } from 'node:fs';
 import { connectDb, closeDb } from './lib/db-connect.mjs';
@@ -201,6 +201,15 @@ try {
       '', `Missing RAWG only: ${reach.rawg_only}. Missing IGDB only: ${reach.igdb_only}. Missing both: ${reach.missing_both}. Of those missing RAWG only, ${reach.paired_without_rawg} have distinct claimed Steam and IGDB identifiers. Check these for RAWG links separately. Source observations do not count as full refreshes.`,
       '', `${reach.waiting} overdue and waiting, ${reach.rejected} in retry after a rejected attempt. Oldest waiting ${reach.oldest_waiting_hours ?? 'none'} h.`);
     if (reach.eligible < reach.total) console.warn(`::warning title=Games outside the rotation::${reach.total-reach.eligible} records need identity review before enrichment can reach them.`);
+  }
+  if (journal) {
+    const { horizon, blocked } = rotationOutlook(journal, reach);
+    summary.push('', '### Rolling coverage outlook', '',
+      'Assumes the last seven days of distinct full refreshes repeat without overlap and no admissions. Actual expirations included. These are upper bounds.',
+      ...[6, 29, 44].map(i => `- Day ${i+1}: at most ${horizon[i].ceiling}/${journal.total} fresh, at least ${horizon[i].gap} without proof.`),
+      '', blocked === null ? 'Matching eligibility unavailable. Projection ignores identity limits.'
+        : `${blocked} games cannot renew under current identity and visibility checks.`);
+    console.log(JSON.stringify({ day45: horizon[44], blocked }));
   }
   if (!coverage) {
     summary.push('', 'Full enrichment coverage unavailable. The snapshot exceeded its deadline. No partial counts accepted.');

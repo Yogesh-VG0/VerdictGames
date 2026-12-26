@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { refreshAdmission, admitsFullRefresh, enrichmentReport, interleaveRefresh, measureEnrichment, inspectCoverageSnapshot, inspectRotationJournal, journalReport } from './enrichment-capacity.mjs';
+import { refreshAdmission, admitsFullRefresh, enrichmentReport, interleaveRefresh, measureEnrichment, inspectCoverageSnapshot, inspectRotationJournal, journalReport, rotationOutlook } from './enrichment-capacity.mjs';
 
 test('sealed refresh pace keeps the whole catalogue and rejects impossible counts', () => {
   const row = {total:8363, fresh:460, day:95, week:460, expiring_day:0, expiring_week:0, journal_bytes:835584, unsealed:0};
@@ -53,6 +53,7 @@ test('PostgreSQL only credits matching, current, sealed, unreverted and visible 
   }});
   assert.deepEqual([report.total,report.fresh,report.day,report.week,report.expiring_day,report.expiring_week,report.unsealed],
     [12,3,1,1,1,2,1]);
+  assert.deepEqual(report.expiring.flatMap((n,i)=>n?[i+1]:[]),[1,6,45]);
 });
 
 test('coverage deadlines discard every range without discarding independent receipts', async () => {
@@ -303,4 +304,21 @@ test('mapped observation writer budgets both RAWG endpoints including retries', 
     if (i>=10) left-=2;
   }
   assert.equal(left,22);
+});
+
+test('45-day projection accounts for expiries, growth, unreachable games and snapshot drift', () => {
+  const row = {total:100,fresh:10,day:2,week:2,expiring_day:8,expiring_week:8,
+    journal_bytes:100,unsealed:0,expiring:[8,...Array(43).fill(0),2]};
+  const reach = {total:100,eligible:81};
+  const slow = rotationOutlook(row,reach);
+  assert.equal(slow.horizon[0].ceiling,2);
+  assert.equal(slow.horizon[44].ceiling,12);
+  const fast = rotationOutlook(row,reach,{weekly:70,growth:7});
+  assert.deepEqual(fast.horizon[44],{days:45,population:145,expires:2,ceiling:126,gap:19});
+  assert.equal(fast.required,4);
+  assert.equal(rotationOutlook(row,{...reach,total:101}).blocked,null);
+  assert.equal(rotationOutlook(row,null).blocked,null);
+  assert.equal(rotationOutlook(row,null).horizon[44].ceiling,12);
+  assert.throws(()=>rotationOutlook({...row,expiring:[]},reach));
+  assert.throws(()=>rotationOutlook(row,reach,{growth:-1}));
 });

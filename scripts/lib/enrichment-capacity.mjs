@@ -130,6 +130,8 @@ export async function inspectRotationJournal(sql) {
       SELECT (SELECT count(*)::int FROM public.games) AS total,
         (SELECT count(*)::int FROM catalogue_mutation.rotation_undo
           WHERE reverted_at IS NULL AND due_after IS NULL AND lease<now()-interval '1 hour') AS unsealed,
+        array_agg(greatest(1,ceil(extract(epoch FROM
+          (observed + interval '1080 hours' - now())) / 86400)::int)) AS expiry_days,
         count(*)::int AS fresh,
         count(*) FILTER (WHERE observed>now()-interval '24 hours')::int AS day,
         count(*) FILTER (WHERE observed>=now()-interval '7 days')::int AS week,
@@ -137,7 +139,13 @@ export async function inspectRotationJournal(sql) {
         count(*) FILTER (WHERE observed<=now()-interval '38 days')::int AS expiring_week,
         pg_total_relation_size('catalogue_mutation.rotation_undo')::int AS journal_bytes
       FROM verified`;
-    return journalReport(row);
+    const { expiry_days, ...counts } = row;
+    const expiring = Array(45).fill(0);
+    for (const day of expiry_days ?? []) {
+      if (!Number.isInteger(day) || day < 1 || day > 45) throw Error('Invalid expiry day');
+      expiring[day-1]++;
+    }
+    return journalReport({ ...counts, expiring });
   });
 }
 
@@ -158,6 +166,34 @@ export function journalReport(row) {
     days_at_weekly_pace: week ? Math.ceil((total - fresh) * 7 / week) : null,
     journal_limit: 32 * 1024 * 1024,
   };
+}
+
+// Optimistic envelope, never a completion promise. Existing observations
+// expire on their actual day. New distinct work can survive to day 45.
+// No credit for repeats, partial passes, or hypothetical identity fixes.
+export function rotationOutlook(journal, reach, { weekly = journal.week, growth = 0 } = {}) {
+  const { total, fresh, expiring } = journalReport(journal);
+  const eligible = reach?.total === total ? reach.eligible : null;
+  if (![eligible ?? total, weekly, growth].every(n => Number.isSafeInteger(n) && n >= 0)
+    || (eligible !== null && eligible > total) || !Array.isArray(expiring) || expiring.length !== 45
+    || expiring.some(n => !Number.isSafeInteger(n) || n < 0)
+    || expiring.reduce((a,b) => a+b,0) !== fresh
+    || expiring[0] !== journal.expiring_day
+    || expiring.slice(0,7).reduce((a,b) => a+b,0) !== journal.expiring_week)
+    throw Error('Invalid rotation forecast inputs');
+  let retained = fresh;
+  const horizon = expiring.map((expires, i) => {
+    retained -= expires;
+    const days = i + 1;
+    const additions = Math.ceil(days * growth / 7);
+    const population = total + additions;
+    // A now-blocked game may still carry earlier proof until it expires.
+    const ceiling = Math.min(population, retained + Math.min(
+      (eligible ?? total) + additions, Math.floor(days * weekly / 7)));
+    return { days, population, expires, ceiling, gap: population - ceiling };
+  });
+  const required = Math.ceil(horizon[44].population / 45);
+  return { required, blocked: eligible === null ? null : total - eligible, horizon };
 }
 
 // Separate games waiting for a turn from records no turn can reach. Without

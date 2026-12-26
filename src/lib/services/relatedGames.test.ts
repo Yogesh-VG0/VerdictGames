@@ -50,6 +50,7 @@ vi.mock("@/lib/supabase/public", () => ({
   }),
 }));
 
+import { decodePublic } from "./compact-public-cache";
 import * as mappers from "@/lib/db/mappers";
 import { getRelatedGamesForGame, precomputeRelatedGames, precomputeRelatedRankings } from "./relatedGames";
 import type { GameRow } from "@/lib/supabase/types";
@@ -142,6 +143,21 @@ describe("related-games candidate", () => {
     }
     expect(mocks.calls.filter(x => x === "candidate")).toHaveLength(7);
     expect([...mocks.cache.keys()].filter(key => key.includes("related-games-v9"))).toHaveLength(1);
+  });
+
+  it.each([11, 12])("retains the live fallback only when reachable with %i quality cards", async count => {
+    const quality = Array.from({ length: count }, (_, i) => row("quality-" + i, "Adventure " + i, true));
+    mocks.rows = [row("studio", "Studio Adventure", false), ...quality];
+    const result = await getRelatedGamesForGame(game, 100);
+    expect(result).toHaveLength(12);
+    expect(result.some(card => card.id === "studio")).toBe(count < 12);
+    expect(await getRelatedGamesForGame(game, 11)).toEqual(result.filter(card => card.id !== "studio").slice(0, 11));
+    const stored = decodePublic([...mocks.cache.values()][0] as Parameters<typeof decodePublic>[0]);
+    expect(stored).toMatchObject({
+      quality: expect.arrayContaining(quality.map(({ id }) => expect.objectContaining({ id }))),
+      all: count < 12 ? expect.arrayContaining([expect.objectContaining({ id: "studio" })]) : [],
+    });
+    expect(mocks.calls.filter(call => call === "candidate")).toHaveLength(7);
   });
 
   it("ranks a shared genre and gameplay signals above an unrelated game from the same developer", async () => {
