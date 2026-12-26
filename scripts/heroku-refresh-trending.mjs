@@ -16,7 +16,7 @@
 import { startRun, finishRun, acquireLock, releaseLock, checkMinInterval, isInfrastructureDbError } from './lib/scheduler-logger.mjs';
 import { connectDb, closeDb } from './lib/db-connect.mjs';
 import { groupSteamPlayerRows } from './lib/steam-player-groups.mjs';
-import { steamSnapshotMode, applySteamObservations, observedSteamPlayers, readLegacySteamPlayerBatch, readSteamPlayerBatch, withSteamObservationWriter } from './lib/steam-player-batch.mjs';
+import { steamSnapshotMode, applySteamObservations, readPlayerObservation, collectPlayerResults, readLegacySteamPlayerBatch, readSteamPlayerBatch, withSteamObservationWriter } from './lib/steam-player-batch.mjs';
 
 // Load .env for local development; hosted schedulers inject environment variables.
 try {
@@ -204,35 +204,21 @@ console.log(`  ${steamGroups.length} unique Steam player-count requests`);
 
 const now = new Date().toISOString();
 const pendingPlayerUpdates = [];
+const evidence = { ungroupedRows: steamGames.length - steamGroups.reduce((n,g) => n + g.rows.length, 0),
+  requests: 0, observed: 0, missingRows: 0, failures: {} };
+runEvidence.steam_player_outcomes = evidence;
 
 for (let i = 0; i < steamGroups.length; i += 10) {
   const batch = steamGroups.slice(i, i + 10);
-  const results = await Promise.allSettled(
-    batch.map(async (g) => {
-      // Steam Charts exposes a rollup peak, not a current count, so always use
-      // the live per-game endpoint for this field.
-      try {
-        const res = await fetch(`${STEAM_API}?appid=${g.appId}`, { signal: AbortSignal.timeout(8000) });
-        if (!res.ok) return null;
-        const data = await res.json();
-        const players = observedSteamPlayers(data);
-        if (players === null) return null;
-        return g.rows.map(row => ({ id: row.id, appId: g.appId, players }));
-      } catch { return null; }
-    })
-  );
-
-  const updates = results
-    .filter((r) => r.status === "fulfilled" && r.value)
-    .flatMap((r) => r.value);
-  if (updates.length > 0) {
-    pendingPlayerUpdates.push(...updates);
-  }
+  const results = await Promise.all(batch.map(g =>
+    readPlayerObservation(`${STEAM_API}?appid=${g.appId}`)));
+  pendingPlayerUpdates.push(...collectPlayerResults(batch, results, evidence));
 
   // Rate limit: 500ms between batches
   if (i + 10 < steamGroups.length) await new Promise((r) => setTimeout(r, 500));
 }
 
+evidence.observedRows = pendingPlayerUpdates.length;
 playerCursor = cursor;
 const snapshotMode = pendingPlayerUpdates.length ? await steamSnapshotMode(sql) : null;
 const applied = USE_BATCHED_OBSERVATIONS
@@ -240,6 +226,7 @@ const applied = USE_BATCHED_OBSERVATIONS
     tx => applySteamObservations(tx, pendingPlayerUpdates, now, snapshotMode))
   : null;
 const playerUpdates = applied === null ? await applyPlayerCountUpdates(pendingPlayerUpdates, now, snapshotMode) : applied.length;
+evidence.unappliedRows = pendingPlayerUpdates.length - playerUpdates;
 console.log(`  Updated ${playerUpdates} player counts`);
 if (steamGames.length > 0 && playerUpdates === 0) {
   throw new Error(`Steam current-player refresh failed for all ${steamGames.length} games`);

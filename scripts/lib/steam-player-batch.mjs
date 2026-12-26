@@ -20,6 +20,40 @@ export function observedSteamPlayers(payload) {
   return result === 1 && Number.isInteger(count) && count >= 0 && count <= 2_147_483_647 ? count : null;
 }
 
+// One attempt per distinct AppID. Only fixed categories reach the receipt.
+// A legitimate zero is an observation, unlike an unavailable player count.
+export async function readPlayerObservation(url, request = fetch) {
+  const signal = AbortSignal.timeout(8000);
+  try {
+    const res = await request(url, { signal });
+    if (!res.ok) return { reason: res.status === 429 ? 'rateLimited'
+      : res.status >= 500 ? 'upstream' : 'http' };
+    const players = observedSteamPlayers(await res.json());
+    return players === null ? { reason: 'invalidObservation' } : { players };
+  } catch (error) {
+    if (signal.aborted || error?.name === 'TimeoutError') return { reason: 'timeout' };
+    return { reason: error instanceof SyntaxError ? 'invalidJson' : 'transport' };
+  }
+}
+
+export function collectPlayerResults(batch, results, evidence) {
+  const updates = [];
+  for (const [index, result] of results.entries()) {
+    const group = batch[index];
+    evidence.requests++;
+    if (result.reason) {
+      evidence.failures[result.reason] = (evidence.failures[result.reason] ?? 0) + 1;
+      evidence.missingRows += group.rows.length;
+      continue;
+    }
+    evidence.observed++;
+    for (const row of group.rows) {
+      updates.push({ id: row.id, appId: group.appId, players: result.players });
+    }
+  }
+  return updates;
+}
+
 export function selectSteamPriority(rows, now = Date.now(), { hourly = false } = {}) {
   const eligible = [];
   const appIds = new Set();
