@@ -1,30 +1,22 @@
 "use client";
 
-import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
-import { motion, AnimatePresence } from "framer-motion";
-import { useState, useEffect, useMemo, Suspense } from "react";
+import { useQuery } from "@tanstack/react-query";
+import { useState, useRef, Suspense } from "react";
 import { useSearchParams } from "next/navigation";
-import { getLibrary, getLibraryStats, updateLibraryGame, removeFromLibrary } from "@/lib/api";
+import Link from "next/link";
+import { getLibrary, getLibraryStats, type LibraryEntry } from "@/lib/api";
 import { useAuth } from "@/hooks/useAuth";
 import AuthModal from "@/components/AuthModal";
 import GameCard from "@/components/GameCard";
-import FadeInSection from "@/components/FadeInSection";
-import SectionHeader from "@/components/SectionHeader";
-import { cn } from "@/lib/utils";
+import GradientText from "@/components/ui/GradientText";
+import { confirmRemoval, statuses, useLibraryChange } from "@/components/LibraryStatusSelector";
 import type { LibraryStatus, UserGame } from "@/lib/types";
-import {
-  BookOpen, Download, Gamepad2, CheckCircle2, Star, Pause, XCircle,
-} from "lucide-react";
-import type { ReactNode } from "react";
+import { BookOpen, Download, NotebookPen, Search, Trash2 } from "lucide-react";
+import LibraryLoading from "./LibraryLoading";
 
-const STATUS_TABS: { key: string; label: string; icon: ReactNode }[] = [
-  { key: "all", label: "All", icon: <BookOpen className="w-3.5 h-3.5" /> },
-  { key: "playing", label: "Playing", icon: <Gamepad2 className="w-3.5 h-3.5" /> },
-  { key: "completed", label: "Completed", icon: <CheckCircle2 className="w-3.5 h-3.5" /> },
-  { key: "wishlist", label: "Wishlist", icon: <Star className="w-3.5 h-3.5" /> },
-  { key: "paused", label: "Paused", icon: <Pause className="w-3.5 h-3.5" /> },
-  { key: "dropped", label: "Dropped", icon: <XCircle className="w-3.5 h-3.5" /> },
-];
+const gradient = "linear-gradient(90deg, #8b5cf6 0%, #a78bfa 25%, #c4b5fd 50%, #a78bfa 75%, #8b5cf6 100%)";
+const tabs = { all: "All", ...statuses };
+const action = "inline-flex min-h-11 items-center justify-center gap-2 rounded-xl bg-action px-4 text-sm font-semibold text-action-foreground hover:bg-action-hover";
 
 function downloadLibraryView(items: UserGame[], status: string) {
   const games = items.map(item => ({
@@ -52,255 +44,183 @@ function downloadLibraryView(items: UserGame[], status: string) {
   window.setTimeout(() => URL.revokeObjectURL(url), 1_000);
 }
 
-function LibraryContent() {
-  const { user, hasSession, loading: authLoading } = useAuth();
-  const searchParams = useSearchParams();
-  const [authOpen, setAuthOpen] = useState(false);
-  const [activeTab, setActiveTab] = useState("all");
-  const [titleFilter, setTitleFilter] = useState<{ owner: string; value: string }>();
-  const queryClient = useQueryClient();
 
-  // Read status from URL params (e.g. /library?status=wishlist from toast link)
-  useEffect(() => {
-    const urlStatus = searchParams.get("status") ?? "all";
-    // eslint-disable-next-line react-hooks/set-state-in-effect
-    setActiveTab(STATUS_TABS.some(t => t.key === urlStatus) ? urlStatus : "all");
-  }, [searchParams]);
-
+function LibraryContent({ account }: { account: string }) {
+  const params = useSearchParams();
+  const status = params.get("status");
+  const active = status && Object.hasOwn(tabs, status) ? status as keyof typeof tabs : "all";
+  const [title, setTitle] = useState("");
+  const [entry, setEntry] = useState<LibraryEntry>();
+  const dialog = useRef<HTMLDialogElement>(null);
+  const mutation = useLibraryChange(account);
   const library = useQuery({
-    queryKey: ["library", activeTab, user?.id ?? null],
-    queryFn: () => getLibrary(activeTab === "all" ? undefined : activeTab),
-    enabled: !!user,
+    queryKey: ["library", account, active],
+    queryFn: ({ signal }) => getLibrary(active === "all" ? undefined : active, account, signal),
+    retry: false,
   });
-
   const stats = useQuery({
-    queryKey: ["libraryStats", user?.id ?? null],
-    queryFn: getLibraryStats,
-    enabled: !!user,
+    queryKey: ["libraryStats", account],
+    queryFn: ({ signal }) => getLibraryStats(account, signal),
+    retry: false,
   });
-  const titleValue = titleFilter?.owner === user?.id ? titleFilter?.value ?? "" : "";
-  const titleQuery = titleValue.trim().toLocaleLowerCase();
-  const shownItems = useMemo(() => library.isSuccess
-    ? library.data.filter(item => !titleQuery || item.game?.title.toLocaleLowerCase().includes(titleQuery))
-    : [], [library.data, library.isSuccess, titleQuery]);
-  const changeTab = (status: string) => {
-    setActiveTab(status);
-    const current = new URL(window.location.href);
-    if (status === "all") current.searchParams.delete("status");
-    else current.searchParams.set("status", status);
-    window.history.replaceState(null, "", current);
-  };
+  const filter = title.trim().toLocaleLowerCase();
+  const shown = library.isSuccess ? library.data.filter(item => !filter || item.game?.title.toLocaleLowerCase().includes(filter)) : [];
+  const failed = "Change unconfirmed. Check your connection or reopen the game to see if it changed.";
 
-  const removeMutation = useMutation({
-    mutationFn: (gameId: string) => removeFromLibrary(gameId),
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ["library"] });
-      queryClient.invalidateQueries({ queryKey: ["libraryStats"] });
-    },
-  });
-
-  const statusMutation = useMutation({
-    mutationFn: ({ gameId, status }: { gameId: string; status: LibraryStatus }) =>
-      updateLibraryGame({ gameId, status }),
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ["library"] });
-      queryClient.invalidateQueries({ queryKey: ["libraryStats"] });
-    },
-  });
-
-  if (authLoading) return <p role="status" className="py-16 text-center text-secondary">Loading your library…</p>;
-  if (!user && hasSession) return <div role="alert" className="px-4 py-16 text-center space-y-4">
-    <h1 className="text-2xl font-bold">Your library is temporarily unavailable</h1>
-    <p className="text-sm text-secondary">Your session is active, but we couldn&apos;t load your profile. Please try again.</p>
-    <button type="button" onClick={() => window.location.reload()} className="rounded-xl bg-action text-action-foreground px-5 py-2.5">Try again</button>
-  </div>;
-
-  if (!user) {
-    return (
-      <div className="min-h-[60vh] flex flex-col items-center justify-center text-center space-y-4 px-4">
-        <BookOpen className="w-12 h-12 text-accent mx-auto" />
-        <h1 className="text-2xl font-bold text-foreground">Your Game Library</h1>
-        <p className="text-sm text-secondary max-w-md">
-          Track what you&apos;re playing, build your backlog, and never forget a great game.
-        </p>
-        <button
-          onClick={() => setAuthOpen(true)}
-          className="px-6 py-2.5 rounded-xl bg-action text-action-foreground text-sm font-semibold hover:bg-action-hover transition-colors"
-        >
-          Sign In to Get Started
-        </button>
-        <AuthModal isOpen={authOpen} onClose={() => setAuthOpen(false)} message="Sign in to start tracking your games" />
-      </div>
-    );
+  function changeTab(key: string) {
+    const url = new URL(window.location.href);
+    if (key === "all") url.searchParams.delete("status");
+    else url.searchParams.set("status", key);
+    window.history.pushState(null, "", url);
   }
 
   return (
-    <div className="max-w-6xl mx-auto px-4 py-8 space-y-8 page-enter">
-      {/* Header + Stats */}
-      <FadeInSection>
-        <div className="space-y-4">
-          <SectionHeader title="My Library" icon={<BookOpen className="w-5 h-5" />} gradient="linear-gradient(90deg, #8b5cf6 0%, #a78bfa 25%, #c4b5fd 50%, #a78bfa 75%, #8b5cf6 100%)" />
-
-          {stats.isError ? (
-            <p role="alert" className="text-sm text-secondary">
-              Library statistics are temporarily unavailable.{" "}
-              <button type="button" onClick={() => void stats.refetch()} className="text-accent underline">Try again</button>
-            </p>
-          ) : stats.data && (
-            <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-6 gap-3">
-              {([
-                { label: "Total", value: stats.data.total, color: "text-foreground" },
-                { label: "Playing", value: stats.data.playing, color: "text-accent" },
-                { label: "Completed", value: stats.data.completed, color: "text-score-great" },
-                { label: "Wishlist", value: stats.data.wishlist, color: "text-warning" },
-                { label: "Hours", value: Math.round(stats.data.totalHours), color: "text-score-good" },
-                { label: "Avg Rating", value: stats.data.averageRating || "—", color: "text-score-good" },
-              ]).map((stat) => (
-                <div
-                  key={stat.label}
-                  className="rounded-xl border border-border bg-surface p-3 text-center"
-                >
-                  <p className={cn("text-xl font-bold tabular-nums", stat.color)}>{stat.value}</p>
-                  <p className="text-[10px] text-tertiary uppercase tracking-wider">{stat.label}</p>
-                </div>
-              ))}
-            </div>
-          )}
-        </div>
-      </FadeInSection>
-
-      {/* Status tabs */}
-      <div className="flex flex-col gap-2 sm:flex-row sm:items-start sm:justify-between">
-        <div role="group" aria-label="Filter library by status" className="flex min-w-0 gap-1 overflow-x-auto pb-2 scrollbar-hide">
-          {STATUS_TABS.map((tab) => (
-            <button
-              key={tab.key}
-              type="button"
-              aria-pressed={activeTab === tab.key}
-              onClick={() => changeTab(tab.key)}
-              className={cn(
-                "flex items-center gap-1.5 px-4 py-2 rounded-xl text-sm font-medium whitespace-nowrap transition-all",
-                activeTab === tab.key
-                  ? "bg-action text-action-foreground"
-                  : "bg-surface-2 text-secondary hover:text-foreground hover:bg-elevated border border-border"
-              )}
-            >
-              <span aria-hidden="true">{tab.icon}</span>
-              <span>{tab.label}</span>
-            </button>
-          ))}
-        </div>
-      </div>
-
-      <div className="flex flex-wrap items-end gap-3">
-        <div className="w-full sm:w-64 space-y-2">
-          <label htmlFor="library-title" className="block text-sm font-medium text-secondary">Find a game in your library</label>
-          <input id="library-title" type="search" maxLength={120} value={titleValue}
-            onChange={event => setTitleFilter({ owner: user.id, value: event.target.value })}
-            className="min-h-10 w-full rounded-lg border border-control-border bg-surface px-3 text-sm text-foreground" />
-        </div>
-        {shownItems.length > 0 && (
-          <div>
-            <button type="button" onClick={() => downloadLibraryView(shownItems, activeTab)} aria-describedby="library-export-scope"
-              className="inline-flex min-h-10 w-fit items-center gap-2 rounded-xl border border-control-border px-3 text-sm font-medium text-secondary hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent">
-              <Download size={16} aria-hidden="true" />
-              Export shown games
-            </button>
-            <p id="library-export-scope" className="mt-1 text-xs text-secondary">Private JSON with personal ratings, playtime and notes for the games shown.</p>
-          </div>
+    <div className="mx-auto max-w-6xl space-y-3 px-4 py-4 sm:space-y-4 sm:py-8">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h1 className="flex items-center gap-2 text-2xl font-bold sm:text-3xl">
+          <BookOpen aria-hidden="true" className="size-6 text-accent" />
+          <GradientText text="My Library" gradient={gradient} />
+        </h1>
+        {stats.isError ? (
+          <p role="alert" className="text-sm text-secondary">Library statistics are temporarily unavailable. <button onClick={() => void stats.refetch()} className="min-h-8 text-accent underline">Try again</button></p>
+        ) : stats.data && (
+          <p className="text-sm tabular-nums text-secondary">{stats.data.totalHours} hours played · Average rating {stats.data.averageRating || "—"}</p>
         )}
       </div>
+      <div role="group" aria-label="Filter library by status" className="hidden flex-wrap gap-1 border-b border-border sm:flex">
+        {Object.entries(tabs).map(([key, label]) => (
+          <button type="button" key={key} aria-pressed={active === key} onClick={() => changeTab(key)}
+            className="flex min-h-11 items-center gap-1.5 border-b-2 border-transparent px-2 text-sm font-medium text-secondary hover:text-foreground aria-pressed:border-accent aria-pressed:text-accent sm:px-3">
+            {label}
+            {stats.isSuccess && stats.data && <span className="text-xs tabular-nums">{stats.data[key === "all" ? "total" : key as LibraryStatus]}</span>}
+          </button>
+        ))}
+      </div>
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <select aria-label="Filter library by status" value={active} onChange={event => changeTab(event.target.value)}
+          className="min-h-11 min-w-0 max-w-full rounded-xl border bg-surface px-2 text-sm sm:hidden">
+          {Object.entries(tabs).map(([key, label]) => (
+            <option key={key} value={key}>{label}{stats.isSuccess && stats.data ? ` (${stats.data[key === "all" ? "total" : key as LibraryStatus]})` : ""}</option>
+          ))}
+        </select>
+        <label className="relative min-w-[5rem] flex-1 sm:max-w-sm">
+          <span className="sr-only">Find a game in your library</span>
+          <Search className="absolute left-3 top-3.5 hidden size-4 text-secondary min-[360px]:block" aria-hidden="true" />
+          <input id="library-title" type="search" placeholder="Search" maxLength={120} value={title}
+            onChange={event => setTitle(event.target.value)}
+            className="min-h-11 w-full rounded-xl border border-control-border bg-surface px-2 text-base min-[360px]:pl-9 min-[360px]:pr-3 sm:text-sm" />
+        </label>
+        {shown.length > 0 && <details className="relative ml-auto" onKeyDown={event => {
+          if (event.key === "Escape") {
+            event.currentTarget.open = false;
+            event.currentTarget.querySelector("summary")?.focus();
+          }
+        }}>
+          <summary className="grid size-11 cursor-pointer list-none place-items-center rounded-xl border border-control-border text-secondary hover:text-foreground sm:w-auto sm:px-3">
+            <span className="flex items-center gap-2 text-sm"><Download size={16} aria-hidden="true" /><span className="sr-only sm:not-sr-only">Export</span></span>
+          </summary>
+          <div className="absolute right-0 top-full z-20 mt-1 w-[min(16rem,75vw)] rounded-xl border border-border bg-surface p-3 shadow-lg">
+            <button type="button" onClick={() => downloadLibraryView(shown, active)} aria-describedby="library-export-scope"
+              className="inline-flex min-h-11 items-center gap-2 text-sm font-medium text-foreground hover:underline">
+              <Download size={16} aria-hidden="true" /> Export shown games
+            </button>
+            <span id="library-export-scope" className="block text-xs text-secondary">Private JSON includes ratings, playtime and notes.</span>
+          </div>
+        </details>}
+      </div>
+      {mutation.isError && !entry && <p role="alert" className="text-sm text-danger">{failed}</p>}
+      {mutation.isPending && <p role="status" className="text-sm">Saving…</p>}
+      {mutation.isSuccess && <p role="status" className="text-sm text-secondary">
+        {"remove" in mutation.variables ? "Removed from library." : "notes" in mutation.variables ? "Notes saved." : `Saved to ${statuses[mutation.variables.status]}.`}
+      </p>}
 
-      {/* Library grid */}
-      <AnimatePresence mode="wait">
-        <motion.div
-          key={activeTab}
-          initial={false}
-          animate={{ opacity: 1, y: 0 }}
-          exit={undefined}
-          transition={{ duration: 0.2 }}
-        >
-          {library.isLoading ? (
-            <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-4">
-              {Array.from({ length: 8 }).map((_, i) => (
-                <div key={i} className="aspect-[3/4] rounded-2xl bg-surface animate-pulse" />
-              ))}
-            </div>
-          ) : library.isError ? (
-            <div role="alert" className="text-center py-16 space-y-3">
-              <p className="text-secondary font-medium">Your library could not be loaded.</p>
-              <button type="button" onClick={() => void library.refetch()} className="rounded-xl bg-action text-action-foreground px-5 py-2.5">Try again</button>
-            </div>
-          ) : shownItems.length > 0 ? (
-            <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-4">
-              {shownItems.map((item, index) => (
-                <div key={item.id} className="flex min-w-0 flex-col gap-2">
-                  {item.game && <GameCard game={item.game} priority={index < 4} />}
-
-                  <div className="mt-auto flex items-center gap-1.5">
-                    <select
-                      id={`library-status-${item.gameId}`}
-                      name="status"
-                      value={item.status}
-                      onChange={(e) => statusMutation.mutate({ gameId: item.gameId, status: e.target.value as LibraryStatus })}
-                      aria-label={`Update library status for ${item.game?.title ?? "game"}`}
-                      className="min-h-8 min-w-0 flex-1 cursor-pointer rounded-lg border border-border bg-surface px-1.5 text-xs font-medium text-foreground focus-visible:outline-2 focus-visible:outline-accent"
-                    >
-                      <option value="playing">Playing</option>
-                      <option value="completed">Completed</option>
-                      <option value="wishlist">Wishlist</option>
-                      <option value="paused">Paused</option>
-                      <option value="dropped">Dropped</option>
-                    </select>
-                    {item.personalRating !== undefined && (
-                      <span className="shrink-0 text-xs font-bold text-accent" aria-label={`Your rating: ${item.personalRating}`}>
-                        {item.personalRating}
-                      </span>
-                    )}
-                    <button
-                      type="button"
-                      onClick={() => removeMutation.mutate(item.gameId)}
-                      className="flex size-8 shrink-0 items-center justify-center rounded-lg border border-border bg-surface text-secondary transition-colors hover:text-danger focus-visible:outline-2 focus-visible:outline-accent"
-                      aria-label={`Remove ${item.game?.title ?? "game"} from library`}
-                      title="Remove from library"
-                    >
-                      ×
+      {library.isLoading ? <LibraryLoading /> : library.isError ? (
+        <div role="alert" className="space-y-3 py-12 text-center">
+          <p>Your library could not be loaded.</p>
+          <button type="button" onClick={() => void library.refetch()} className={action}>Try again</button>
+        </div>
+      ) : shown.length > 0 ? (
+        <div className="grid grid-cols-2 gap-x-3 gap-y-6 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5">
+          {shown.map((item, index) => {
+            const name = item.game?.title ?? "game";
+            return (
+              <div key={item.id} className="flex min-w-0 flex-col gap-2">
+                {item.game && <GameCard game={item.game} priority={index < 4} />}
+                <div className="mt-auto">
+                  <select id={`library-status-${item.gameId}`} name="status" value={item.status} disabled={mutation.isPending}
+                    onChange={event => mutation.mutate({ gameId: item.gameId, expectedUpdatedAt: item.updatedAt, status: event.target.value as LibraryStatus })}
+                    aria-label={`Update library status for ${name}`}
+                    className="min-h-11 w-full cursor-pointer rounded-lg border border-control-border bg-surface px-2 text-sm">
+                    {Object.entries(statuses).map(([key, label]) => <option key={key} value={key}>{label}</option>)}
+                  </select>
+                  <div className="flex flex-wrap items-center justify-between gap-1">
+                    <button type="button" aria-label={`Edit notes for ${name}`} disabled={mutation.isPending}
+                      className="inline-flex min-h-11 items-center gap-1 text-sm font-medium text-accent hover:underline"
+                      onClick={() => { mutation.reset(); setEntry(item); dialog.current?.showModal(); }}>
+                      <NotebookPen aria-hidden="true" className="size-4" /> Notes
+                    </button>
+                    {item.personalRating != null && <span className="text-xs font-bold"><span className="sr-only">Your rating </span>{item.personalRating}</span>}
+                    <button type="button" aria-label={`Remove ${name} from library`} disabled={mutation.isPending}
+                      className="grid size-11 place-items-center rounded-lg text-secondary hover:text-danger"
+                      onClick={() => { if (confirmRemoval(name)) mutation.mutate({ gameId: item.gameId, expectedUpdatedAt: item.updatedAt, remove: true }); }}>
+                      <Trash2 aria-hidden="true" className="size-4" />
                     </button>
                   </div>
                 </div>
-              ))}
-            </div>
-          ) : titleQuery && library.data?.length ? (
-            <p role="status" className="text-center py-10 text-secondary">No games match this title.</p>
-          ) : (
-            <div className="text-center py-16 space-y-3">
-              <Gamepad2 className="w-10 h-10 text-accent mx-auto" />
-              <p className="text-secondary font-medium">
-                {activeTab === "all" ? "Your library is empty" : `No ${activeTab} games yet`}
-              </p>
-              <p className="text-tertiary text-sm">
-                Browse games and add them to your library!
-              </p>
-            </div>
-          )}
-        </motion.div>
-      </AnimatePresence>
+              </div>
+            );
+          })}
+        </div>
+      ) : (
+        <div role="status" className="py-10 text-center">
+          <p className="mb-4 text-secondary">{filter ? "No games match this title." : active === "all" ? "Your library is empty" : `No games in ${tabs[active]} yet.`}</p>
+          {filter ? <button className={action} onClick={() => setTitle("")}>Clear search</button> :
+            <Link prefetch={false} className={action} href="/explore">Explore games</Link>}
+        </div>
+      )}
+
+      <dialog ref={dialog} aria-labelledby="notes-title" onClose={() => setEntry(undefined)}
+        className="m-auto max-h-[85dvh] w-[min(92vw,30rem)] rounded-2xl border border-border bg-surface p-5 text-foreground backdrop:bg-black/70">
+        {entry && <form className="space-y-4" onSubmit={event => {
+          event.preventDefault();
+          if (mutation.isPending) return;
+          const notes = String(new FormData(event.currentTarget).get("notes") ?? "");
+          mutation.mutate({ gameId: entry.gameId, expectedUpdatedAt: entry.updatedAt, notes }, { onSuccess: () => dialog.current?.close() });
+        }}>
+          <h2 id="notes-title" className="text-lg font-bold [overflow-wrap:anywhere]">{entry.game?.title}</h2>
+          <label className="block text-sm">Private notes
+            <textarea name="notes" rows={6} maxLength={5000} defaultValue={entry.notes} readOnly={mutation.isPending}
+              className="mt-2 w-full rounded-lg border border-control-border bg-surface-2 p-3 text-base" />
+          </label>
+          {mutation.isError && <p role="alert" className="text-sm text-danger">{failed}</p>}
+          <div className="flex flex-wrap justify-end gap-3">
+            <button type="button" className="min-h-11 px-2" onClick={() => dialog.current?.close()}>Cancel</button>
+            <button type="submit" disabled={mutation.isPending} className={action}>{mutation.isPending ? "Saving…" : "Save notes"}</button>
+          </div>
+        </form>}
+      </dialog>
     </div>
   );
 }
 
 export default function LibraryPage() {
-  return (
-    <Suspense fallback={
-      <div className="max-w-6xl mx-auto px-4 py-8">
-        <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-4">
-          {Array.from({ length: 8 }).map((_, i) => (
-            <div key={i} className="aspect-[3/4] rounded-2xl bg-surface animate-pulse" />
-          ))}
-        </div>
-      </div>
-    }>
-      <LibraryContent />
-    </Suspense>
+  const { user, hasSession, loading } = useAuth();
+  const [authOpen, setAuthOpen] = useState(false);
+  if (loading) return <LibraryLoading />;
+  if (!user && hasSession) return <div role="alert" className="space-y-4 px-4 py-16 text-center">
+    <h1 className="text-2xl font-bold">Your library is temporarily unavailable</h1>
+    <p className="text-sm text-secondary">Your session is active, but we couldn&apos;t load your profile.</p>
+    <button onClick={() => window.location.reload()} className={action}>Try again</button>
+  </div>;
+  if (!user) return (
+    <div className="mx-auto flex max-w-md flex-col items-center gap-4 px-6 py-16 text-center">
+      <BookOpen aria-hidden="true" className="size-10 text-accent" />
+      <h1 className="text-3xl font-bold"><GradientText text="Your Game Library" gradient={gradient} /></h1>
+      <p className="text-base leading-relaxed text-secondary">Save games to your wishlist, track what you’re playing and keep private notes.</p>
+      <button type="button" onClick={() => setAuthOpen(true)} className={action}>Sign In to Get Started</button>
+      <Link href="/explore" prefetch={false} className="inline-flex min-h-11 items-center text-sm font-medium text-accent hover:underline">Explore games</Link>
+      <AuthModal isOpen={authOpen} onClose={() => setAuthOpen(false)} message="Sign in to start tracking your games" />
+    </div>
   );
+  return <Suspense fallback={<LibraryLoading />}><LibraryContent key={user.id} account={user.id} /></Suspense>;
 }

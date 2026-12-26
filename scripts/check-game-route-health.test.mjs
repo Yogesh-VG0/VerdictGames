@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { catalogueHealthAccepted, checkGameRouteHealth, checkPublicCatalogueHealth } from './check-game-route-health.mjs';
+import { activityRecoveryWarning, catalogueHealthAccepted, checkGameRouteHealth, checkPublicCatalogueHealth } from './check-game-route-health.mjs';
 
 test('rotates three bounded public probes and catches error documents with HTTP 200', async () => {
   const requests = [];
@@ -237,15 +237,27 @@ test('pinned Vercel checks require provider, sitemap, player and review evidence
   assert.equal(result.activity.signedHtml, undefined);
   assert.equal(catalogueHealthAccepted({ ...result, signed: true }), false);
   assert.equal(catalogueHealthAccepted(result), true);
+  assert.equal(activityRecoveryWarning(result), null);
   // The hourly page may lag one regeneration. Only a current hydrated reading
   // clears it. A missing, older or unavailable browser reading stays an alert.
   const older = { signedAt: '2026-12-08T10:40:00Z' };
   const lagging = await probe({ ...older, browserObservation: async () => ranked });
   assert.deepEqual([lagging.activity.vercelHtml, lagging.activity.browser], ['overdue', 'current']);
   assert.equal(catalogueHealthAccepted(lagging), true);
+  assert.match(activityRecoveryWarning(lagging), /1 overdue and 0 missing/);
+  assert.equal(activityRecoveryWarning({...lagging, vercel:undefined}), null);
+  const mixed = {...lagging, activitySamples:[
+    lagging.activity, {...lagging.activity, vercelHtml:'missing', slug:'untrusted'},
+    {...lagging.activity, browser:'unavailable'}, {...lagging.activity, state:'identity-mismatch'},
+  ]};
+  assert.match(activityRecoveryWarning(mixed), /1 overdue and 1 missing/);
+  assert.doesNotMatch(activityRecoveryWarning(mixed), /untrusted/);
+  assert.equal(catalogueHealthAccepted(mixed), false);
   for (const browserObservation of [undefined, async () => null, async () => { throw Error('closed'); },
     async () => ({ ...ranked, playersUpdatedAt: older.signedAt }), async () => ({ ...ranked, currentPlayers: 1 })]) {
-    assert.equal(catalogueHealthAccepted(await probe({ ...older, browserObservation })), false);
+    const unresolved = await probe({ ...older, browserObservation });
+    assert.equal(catalogueHealthAccepted(unresolved), false);
+    assert.equal(activityRecoveryWarning(unresolved), null);
   }
   for (const invalid of [{ mixed: true }, { xml: '<urlset></urlset>' }, { signedTotal: '3,000' }, { signedCount: '990' }]) {
     assert.equal(catalogueHealthAccepted(await probe(invalid)), false);

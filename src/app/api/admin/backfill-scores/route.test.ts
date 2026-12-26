@@ -37,6 +37,10 @@ it("skips mixed and obsolete Steam observations and counts only revision-matched
   mocks.games = [
     { ...baseline, id: "mixed", review_count: 90 },
     { ...baseline, id: "legacy", slug: "lunistice", steam_app_id: 1327120 },
+    { ...baseline, id: "manual", manual_score: 90 },
+    { id: "absent", score_source: "rawg", review_count: 0 },
+    { id: "stale-source", score_source: "igdb", rawg_rating: 4, review_count: 30 },
+    { id: "unknown-sample", score_source: "igdb", igdb_rating: 80, review_count: 30 },
     { ...baseline, id: "concurrent" },
     { ...baseline, id: "current" },
   ];
@@ -45,7 +49,7 @@ it("skips mixed and obsolete Steam observations and counts only revision-matched
   }));
   const response = await POST(new Request("http://localhost/api/admin/backfill-scores?force=true"));
   const payload = await response.json();
-  expect(payload).toMatchObject({ updated: 1, skipped: 3, errors: [] });
+  expect(payload).toMatchObject({ updated: 1, skipped: 7, errors: [] });
   expect(mocks.update).toHaveBeenCalledTimes(2);
   expect(mocks.apply.mock.calls).toEqual([
     [[["id", "concurrent"], ["updated_at", baseline.updated_at]]],

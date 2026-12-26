@@ -166,13 +166,25 @@ export function slotPace(rows, requiredPerDay) {
   return pace;
 }
 
-// A claimed slot must leave a finished receipt. The claim alone is not work.
-export function unfinishedSlots(claims, receipts) {
-  const done = new Set(receipts.filter(row => row.finished_at && row.status !== 'running')
-    .map(row => row.job_name + '|' + row.slot));
-  return claims.filter(claim => claim.state !== 'claimed' ||
-    ['re-enrich','refresh-upcoming-snapshot'].includes(claim.job) && !done.has(claim.job + '|' + claim.slot))
-    .map(claim => claim.job + ' ' + claim.slot.slice(5,16));
+// Every essential claim needs one terminal worker receipt. A newer success
+// must not hide a missed or empty player refresh earlier in the audit window.
+export function inspectSlotOutcomes(claims, receipts) {
+  const missing = [], failed = [], empty = [];
+  for (const {job, slot, state} of claims) {
+    const key = job + ' ' + slot.slice(5,16);
+    const matches = receipts.filter(row => row.job_name === job && row.slot === slot);
+    const [row] = matches;
+    if (state !== 'claimed' || matches.length !== 1 || !row.finished_at ||
+        !['success','deferred','error'].includes(row.status)) {
+      missing.push(key);
+    } else if (row.status === 'error') {
+      failed.push(key);
+    } else if (['refresh-trending', 'refresh-player-counts'].includes(job) &&
+        !(Number.isSafeInteger(row.rows_updated) && row.rows_updated > 0)) {
+      empty.push(key);
+    }
+  }
+  return {missing, failed, empty};
 }
 
 // A failed or deferred slot can commit some games without satisfying the

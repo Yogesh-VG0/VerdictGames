@@ -6,7 +6,7 @@ import { ExternalLink } from "lucide-react";
 import { OrientedCardImage } from "@/components/CatalogueCardArtwork";
 import type { GXDeal } from "@/lib/types";
 import { cn } from "@/lib/utils";
-import { offerDiscount } from "@/lib/utils/deal-order";
+import { hasComparablePrice, offerDiscount } from "@/lib/utils/deal-order";
 
 interface GXDealCardProps {
   deal: GXDeal;
@@ -22,19 +22,19 @@ export default function GXDealCard({ deal, priority = false }: GXDealCardProps) 
   const isExternal = Boolean(cardHref && (!gameHref || isBundle));
 
   const currency = deal.currency;
-  const format = (price: number | null | undefined) => price != null && currency
+  const format = (price: number | null | undefined) => price != null && Number.isFinite(price) && price >= 0 && hasComparablePrice(deal) && currency
     ? new Intl.NumberFormat('en-US', { style: 'currency', currency, currencyDisplay: 'code' }).format(price) : null;
   const priceLabel = format(deal.price);
-  const originalPrice = format(deal.originalPrice);
+  const originalPrice = discount > 0 ? format(deal.originalPrice) : null;
 
   const imageContent = (
-    <div className="relative aspect-[3/4] overflow-hidden">
+    <div className="relative catalogue-poster-frame overflow-hidden">
       {deal.cover ? (
         <OrientedCardImage layout="portrait"
           image={deal.cover}
           alt={deal.title}
           sizes="(max-width: 640px) 50vw, (max-width: 1024px) 33vw, 20vw"
-          className="transition-transform duration-700 group-hover:scale-110"
+          className="transition-transform duration-200 motion-safe:group-hover:scale-[1.03]"
           priority={priority}
           fallbackClassName="bg-surface-2"
         />
@@ -51,7 +51,7 @@ export default function GXDealCard({ deal, priority = false }: GXDealCardProps) 
         </div>
       )}
 
-      {deal.badge && !deal.advertisedDiscount && (discount > 0 || deal.isPromotion) && (
+      {deal.badge && !deal.advertisedDiscount && !discount && deal.isPromotion && (
         <div className="absolute top-2.5 left-2.5">
           <span className="text-[10px] text-white/90 bg-accent/80 backdrop-blur-md px-2 py-0.5 rounded-lg font-bold border border-white/10 uppercase tracking-wider">
             {deal.badge}
@@ -66,7 +66,7 @@ export default function GXDealCard({ deal, priority = false }: GXDealCardProps) 
       whileHover={{ y: -4 }}
       whileTap={{ scale: 0.98 }}
       transition={{ duration: 0.3, ease: "easeOut" }}
-      className="flex flex-col group rounded-2xl border border-border bg-surface overflow-hidden card-shimmer hover:border-accent/30 hover:shadow-[0_0_30px_-8px_rgba(168,85,247,0.15)] transition-all duration-500"
+      className="flex h-full flex-col group rounded-2xl border border-border bg-surface overflow-hidden card-shimmer hover:border-accent/30 hover:shadow-[0_0_30px_-8px_rgba(168,85,247,0.15)] transition-all duration-500"
     >
       {cardHref && isExternal ? (
         <a href={cardHref} aria-label={`View offer for ${deal.title} (opens in a new tab)`} target="_blank" rel="noopener noreferrer" className="block">{imageContent}</a>
@@ -82,7 +82,7 @@ export default function GXDealCard({ deal, priority = false }: GXDealCardProps) 
             href={cardHref}
             target="_blank"
             rel="noopener noreferrer"
-            className="py-1 -my-1 text-sm font-semibold text-foreground leading-tight line-clamp-2 group-hover:text-accent transition-colors"
+            className="py-1 -my-1 text-sm font-semibold text-foreground leading-tight [overflow-wrap:anywhere] group-hover:text-accent transition-colors"
           >
             {deal.title}
           </a>
@@ -90,12 +90,12 @@ export default function GXDealCard({ deal, priority = false }: GXDealCardProps) 
           <Link
             href={cardHref}
             prefetch={false}
-            className="py-1 -my-1 text-sm font-semibold text-foreground leading-tight line-clamp-2 group-hover:text-accent transition-colors"
+            className="py-1 -my-1 text-sm font-semibold text-foreground leading-tight [overflow-wrap:anywhere] group-hover:text-accent transition-colors"
           >
             {deal.title}
           </Link>
         ) : (
-          <div className="py-1 -my-1 text-sm font-semibold text-foreground leading-tight line-clamp-2 group-hover:text-accent transition-colors">
+          <div className="py-1 -my-1 text-sm font-semibold text-foreground leading-tight [overflow-wrap:anywhere] group-hover:text-accent transition-colors">
             {deal.title}
           </div>
         )}
@@ -118,9 +118,9 @@ export default function GXDealCard({ deal, priority = false }: GXDealCardProps) 
             rel="noopener noreferrer"
             onClick={(e) => e.stopPropagation()}
             className={cn(
-              "mt-auto flex min-h-10 items-center justify-center gap-1.5 w-full px-1 py-2 rounded-xl text-xs font-bold transition-all duration-200",
+              "mt-auto flex min-h-11 items-center justify-center gap-1.5 w-full px-1 py-2 rounded-xl text-xs font-bold transition-all duration-200",
               "bg-pixel-green/15 text-pixel-green border border-pixel-green/20",
-              "hover:bg-pixel-green hover:text-black hover:border-pixel-green"
+              "hover:bg-action hover:text-action-foreground hover:border-pixel-green"
             )}
           >
             <ExternalLink aria-hidden="true" className="hidden sm:block w-3 h-3" />

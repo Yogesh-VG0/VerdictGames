@@ -137,6 +137,12 @@ try {
   const privatePage=await page.goto(`${base}/library/lists/private-refinement-${run}`);
   check(privatePage.status()===200&&privatePage.headers()['cache-control'].includes('private'),'private detail document is dynamic and private');
   await page.getByRole('heading',{name:'Private local refinement list',exact:true}).waitFor({timeout:15000});
+  const anonymousDocument = await fetch(`${base}/library/lists/private-refinement-${run}`);
+  const anonymousCache = anonymousDocument.headers.get('cache-control') ?? '';
+  const anonymousHtml = await anonymousDocument.text();
+  check(anonymousDocument.status === 404 && anonymousCache.includes('private') && anonymousCache.includes('no-store') &&
+    /<meta\b[^>]*name="robots"[^>]*content="[^"]*noindex/i.test(anonymousHtml) &&
+    !anonymousHtml.includes('Private local refinement list'), 'anonymous private-list document returns an uncached 404 without owner content');
   const anonymousDetail=await fetch(`${base}/api/lists/private-refinement-${run}?scope=mine`);
   check(anonymousDetail.status===401&&anonymousDetail.headers.get('cache-control').includes('no-store'),'anonymous owned-detail API requests remain private and unauthenticated');
   check((await fetch(`${base}/api/lists/private-refinement-${run}`)).status===404,'private collection never enters the public detail cache');
@@ -160,11 +166,9 @@ try {
   const otherDocument=await otherPage.goto(`${base}/library/lists/private-refinement-${run}`);
   const otherHtml=await otherDocument.text();
   const noindex=await otherPage.locator('meta[name="robots"]').evaluateAll(nodes=>nodes.some(node=>node.content.includes('noindex')));
-  // Next keeps HTTP200 if notFound occurs after its loading shell streams.
-  // Both delivery forms must contain no owner payload and forbid shared caching.
   const otherCache=otherDocument.headers()['cache-control'];
-  check([200,404].includes(otherDocument.status())&&otherCache.includes('private')&&otherCache.includes('no-store')&&noindex&&!otherHtml.includes('Private local refinement list')&&!await otherPage.getByRole('heading',{name:'Private local refinement list',exact:true}).count(),`second identity receives private noindex not-found HTML without owner content (HTTP${otherDocument.status()})`);
-  evidence.privateListBoundary={ownerDocumentStatus:privatePage.status(),otherDocumentStatus:otherDocument.status(),otherDocumentCache:otherCache,otherApiStatus:otherDetail.status,anonymousApiStatus:anonymousDetail.status,ownerContentAbsent:true};
+  check(otherDocument.status()===404&&otherCache.includes('private')&&otherCache.includes('no-store')&&noindex&&!otherHtml.includes('Private local refinement list')&&!await otherPage.getByRole('heading',{name:'Private local refinement list',exact:true}).count(),`second identity receives private noindex not-found HTML without owner content (HTTP${otherDocument.status()})`);
+  evidence.privateListBoundary={anonymousDocumentStatus:anonymousDocument.status,ownerDocumentStatus:privatePage.status(),otherDocumentStatus:otherDocument.status(),otherDocumentCache:otherCache,otherApiStatus:otherDetail.status,anonymousApiStatus:anonymousDetail.status,ownerContentAbsent:true};
   await otherContext.close();
   const expiredRecipient=other.data.user.email;
   const expiredRequest=await otherClient.auth.resetPasswordForEmail(expiredRecipient,{redirectTo:base+'/api/auth/callback?flow=recovery'});

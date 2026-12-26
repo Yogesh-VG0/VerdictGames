@@ -75,6 +75,31 @@ describe('synthetic catalogue lifecycle', () => {
     }
   });
 
+  it('keeps a stored Switch 2 correction without applying it to a pending row or another identity', () => {
+    const previous = {id:'70fe6b3b-471c-4218-af73-0474975b8992', slug:'donkey-kong-bananza',
+      steam_app_id:null, platforms:['Nintendo Switch 2']};
+    for (const platforms of [['Nintendo Switch'], ['Nintendo Switch', 'Nintendo Switch 2']]) {
+      const patch = { platforms };
+      preserveRefreshEvidence(patch, previous);
+      expect(patch).toEqual({});
+    }
+    for (const row of [{...previous, id:'other'}, {...previous, platforms:['Nintendo Switch']}]) {
+      const patch = {platforms:['Nintendo Switch']};
+      preserveRefreshEvidence(patch, row);
+      expect(patch.platforms).toEqual(['Nintendo Switch']);
+    }
+  });
+
+  it('retains previously recorded modes on a partial response without promoting unrelated tags', () => {
+    const previous = {tags:['Action', 'Co-op', 'Multiplayer', 'Singleplayer']};
+    const partial = {tags:['Indie', 'CoOp']};
+    preserveRefreshEvidence(partial, previous);
+    expect(partial.tags).toEqual(['Indie', 'CoOp', 'Multiplayer', 'Singleplayer']);
+    const refreshed = {tags:['Indie','Multiplayer']};
+    preserveRefreshEvidence(refreshed, previous, [{name:'Multiplayer'}]);
+    expect(refreshed.tags).toEqual(['Indie','Multiplayer']);
+  });
+
   it('keeps a partial refresh from resetting editorial metadata, player history or review evidence', () => {
     const patch = {score:70,confidence:0,steam_total_count:null,steam_positive_count:null,review_count:1,
       developer:'',publisher:'',cover_image:null,genres:[],tags:['Action'],platforms:[],momentum:0,current_players:0,

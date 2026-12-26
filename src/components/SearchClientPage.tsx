@@ -2,7 +2,7 @@
 
 import { dealSortOptions, orderDeals, type DealsSortMode } from "@/lib/utils/deal-order";
 import { preferredScrollBehavior } from '@/lib/utils/motion';
-import { ExploreHeader, ExploreMore } from './ExploreNavigation';
+import { ExploreHeader } from './ExploreNavigation';
 import DiscoverySidebar from './DiscoverySidebar';
 import LayoutToggle from './ui/LayoutToggle';
 import { isExploreChart } from '@/lib/utils/explore-filters';
@@ -233,6 +233,10 @@ function SearchClientPageContent({
   const [page, setPage] = useState(initialState.games.page);
   const [minReviews, setMinReviews] = useState(initialState.games.minReviews);
   const [mode, setMode] = useState(initialState.games.mode);
+  const applied = { platform, monetization, genre, year, minReviews, mode, advanced };
+  type Selection = typeof applied;
+  const [draft, setDraft] = useState<Selection | null>(null);
+  const selection = draft ?? applied;
   const [after, setAfter] = useState(initialState.games.after);
   const [invalidLink, setInvalidLink] = useState(initialState.games.discoveryError);
   const [previousDiscoveryPages, setPreviousDiscoveryPages] = useState(() => new Map<string, { page: number; after?: string }>());
@@ -446,6 +450,7 @@ function SearchClientPageContent({
       const games = state.games;
       const path = pagePath(state, explore);
       if (!games.discoveryError && `${window.location.pathname}${window.location.search}` !== path) window.history.replaceState(window.history.state, "", path);
+      setDraft(null);
       setBrowseTab(state.browseTab);
       setQuery(games.query);
       setDebouncedQuery(games.query);
@@ -467,6 +472,15 @@ function SearchClientPageContent({
       if (typeof value !== 'string') return;
       const { query: nextQuery } = normalizeSearchGamesState({ query: value });
       setBrowseTab('games');
+      setSort('relevance');
+      setAdvanced({});
+      setMode(undefined);
+      setMinReviews(undefined);
+      setPlatform('All');
+      setMonetization('All');
+      setGenre('');
+      setYear('');
+      setDraft(null);
       setQuery(nextQuery);
       setDebouncedQuery(nextQuery);
       resetGamePage();
@@ -518,6 +532,42 @@ function SearchClientPageContent({
     if (!chartFor(sort)) setSort(value || remaining ? 'catalogue-rank' : 'relevance');
     resetGamePage();
   };
+  function selectionSort(next: Selection) {
+    if (chartFor(sort)) return sort;
+    if (next.minReviews || next.mode) return 'catalogue-rank';
+    return sort === 'catalogue-rank' ? 'relevance' : sort;
+  }
+  function commitSelection(next: Selection) {
+    setPlatform(next.platform);
+    setMonetization(next.monetization);
+    setGenre(next.genre);
+    setYear(next.year);
+    setAdvanced(next.advanced);
+    setMinReviews(next.minReviews);
+    setMode(next.mode);
+    setSort(selectionSort(next));
+    resetGamePage();
+  }
+  function selectFilter(change: Partial<Selection>) {
+    const next = { ...selection, ...change };
+    if (draft) setDraft(next);
+    else commitSelection(next);
+  }
+  function chartInput(key: keyof ChartFilters) {
+    if (!draft) return { defaultValue: advanced[key] ?? '' };
+    return {
+      value: draft.advanced[key] ?? '',
+      onChange: (event: React.ChangeEvent<HTMLInputElement | HTMLSelectElement>) => {
+        const next = chartFilters({ ...draft.advanced, [key]: event.currentTarget.value || undefined });
+        selectFilter({ advanced: next, year: next.fromYear || next.toYear ? '' : draft.year });
+      },
+    };
+  }
+  const draftError = draft && discoveryScopeError({
+    ...draft.advanced, query: debouncedQuery, platform: draft.platform, genre: draft.genre, year: draft.year,
+    monetization: draft.monetization, sort: selectionSort(draft), activity, page: 1,
+    minReviews: draft.minReviews, mode: draft.mode,
+  });
   const gamePageHref = (page: number, after?: string) =>
     pagePath({ browseTab, games: { ...normalizedGamesState, page, after } }, explore);
   const moveDiscoveryPage = (nextPage: number, cursor?: string) => {
@@ -612,7 +662,13 @@ function SearchClientPageContent({
   return (
     <div className={cn("max-w-[1400px] mx-auto px-4 overflow-x-clip page-enter",
       "sm:px-6 py-2.5 sm:py-6 space-y-2.5 sm:space-y-4")}>
-      {explore ? <ExploreHeader title={pageHeader.title} count={totalLabel} platform={platform} sort={sort} activity={activity}
+      {explore ? <ExploreHeader title={pageHeader.title} count={totalLabel}
+        description={sort === 'highest-rated' ? 'Verdict score with at least 100 qualifying reviews.'
+          : sort === 'top-rated' ? 'High scores, review depth, activity and recency.'
+          : sort === 'most-reviewed' ? 'Ordered by qualifying review count.'
+          : sort === 'hidden-gems' ? 'Highly rated games with 100–999 qualifying reviews.'
+          : sort === 'upcoming' ? 'Upcoming launches in release order.' : undefined}
+        platform={platform} sort={sort} activity={activity}
         activeHref={normalizedPagePath} scopedHref={scopedHref} /> :
       <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1.5">
         <SectionHeader title={pageHeader.title} gradient={pageHeader.gradient} headingTag="h1" className="mb-0 sm:mb-0" />
@@ -646,7 +702,16 @@ function SearchClientPageContent({
             name="query"
             type="search"
             value={query}
-            onChange={(e) => setQuery(e.target.value)}
+            onChange={(e) => {
+              setQuery(e.target.value);
+              if (discovery && e.target.value.trim()) {
+                setMode(undefined);
+                setMinReviews(undefined);
+                setAdvanced({});
+                setSort('relevance');
+                resetGamePage();
+              }
+            }}
             placeholder="Games or studios"
             aria-label="Search games"
             className="w-full h-11 pl-10 pr-4 text-sm rounded-xl border border-border bg-surface-2 text-foreground placeholder:text-tertiary focus:outline-none focus:border-accent/50 focus:ring-1 focus:ring-accent/20 transition-all"
@@ -668,7 +733,12 @@ function SearchClientPageContent({
       {browseTab === "games" && (
       <div className="discovery-layout">
       <div className={explore ? "min-w-0 lg:sticky lg:top-20 lg:max-h-[calc(100dvh-6rem)] lg:space-y-5 lg:overflow-y-auto lg:[scrollbar-width:thin] lg:[&_.discovery-sidebar]:static! lg:[&_.discovery-sidebar]:max-h-none!" : "contents"}>
-            <DiscoverySidebar label="Game filters" count={activeFilterCount} onClear={clearGameFilters} results={totalLabel && 'Show ' + totalLabel}
+            <DiscoverySidebar label="Game filters" count={activeFilterCount} onClear={() => setDraft({ platform: 'All', monetization: 'All', genre: '', year: '', advanced: {}, minReviews: undefined, mode: undefined })}
+        draft={{ begin: () => setDraft(applied), cancel: () => setDraft(null), error: draftError || undefined,
+          apply: () => {
+            if (draft && (Object.keys(applied) as (keyof Selection)[]).some(key => applied[key] !== draft[key])) commitSelection(draft);
+            setDraft(null);
+          } }}
         chips={activeFilterCount > 0 && (
           <div role="group" aria-label="Active filters" className="flex gap-2 overflow-x-auto scrollbar-hide lg:flex-wrap">
             {activeFilters.map(filter => (
@@ -699,20 +769,19 @@ function SearchClientPageContent({
           {explore ? <span className="flex-1" /> : <div className="min-w-0 flex-1">
             <label htmlFor="search-sort-bar" className="sr-only">Sort</label>{sortControl('search-sort-bar', 'w-full min-w-0!')}
           </div>}
-          <LayoutToggle compact={compact} onChange={chooseLayout} className={explore ? undefined : 'max-[359px]:hidden'} />
+          <LayoutToggle compact={compact} onChange={chooseLayout} />
         </>}>
         <div className="space-y-2">
-          <label className="text-[10px] uppercase tracking-wider text-tertiary font-medium block">
+          <label className="text-sm text-foreground font-semibold block">
             Platform
           </label>
           <div className="overflow-x-auto scrollbar-hide -mx-4 px-4 sm:mx-0 sm:px-0">
             <FilterChips
               label="Platform"
               options={PLATFORM_FILTER_OPTIONS.filter(option => !chartFor(sort) || !['Android','iOS'].includes(option.value)).map(option => option.value)}
-              selected={platform}
+              selected={selection.platform}
               onChange={(value) => {
-                setPlatform(value);
-                resetGamePage();
+                selectFilter({ platform: value });
               }}
               labelFn={(value) => PLATFORM_FILTER_OPTIONS.find((option) => option.value === value)?.label ?? value}
               iconFn={(value) => platformFilterIcon(value)}
@@ -721,17 +790,16 @@ function SearchClientPageContent({
         </div>
 
         <div className="space-y-2">
-          <label className="text-[10px] uppercase tracking-wider text-tertiary font-medium block">
+          <label className="text-sm text-foreground font-semibold block">
             Price
           </label>
           <div className="overflow-x-auto scrollbar-hide -mx-4 px-4 sm:mx-0 sm:px-0">
             <FilterChips
               label="Price"
               options={MONETIZATION_OPTIONS as unknown as string[]}
-              selected={monetization}
+              selected={selection.monetization}
               onChange={(value) => {
-                setMonetization(value as MonetizationType | "All");
-                resetGamePage();
+                selectFilter({ monetization: value as MonetizationType | "All" });
               }}
             />
           </div>
@@ -739,16 +807,15 @@ function SearchClientPageContent({
 
         <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-1">
           <div className="space-y-2">
-            <label htmlFor="search-genre-filter" className="block text-xs uppercase tracking-wider text-secondary font-medium">
+            <label htmlFor="search-genre-filter" className="block text-sm text-foreground font-medium">
               Genre
             </label>
             <select
               id="search-genre-filter"
               name="genre"
-              value={genre}
+              value={selection.genre}
               onChange={(e) => {
-                setGenre(e.target.value);
-                resetGamePage();
+                selectFilter({ genre: e.target.value });
               }}
               className="vg-select text-sm"
             >
@@ -762,18 +829,17 @@ function SearchClientPageContent({
           </div>
 
           <div className="space-y-2">
-            <label htmlFor="search-year-filter" className="block text-xs uppercase tracking-wider text-secondary font-medium">
+            <label htmlFor="search-year-filter" className="block text-sm text-foreground font-medium">
               Year
             </label>
-            <Suspense fallback={<select id="search-year-filter" className="vg-select text-sm" disabled><option>{year || 'Loading years?'}</option></select>}>
-            <YearChoices options={yearOptions} scope={scope} selected={year} grouped extra={scope==='upcoming'?data?.upcomingYears:undefined}
+            <Suspense fallback={<select id="search-year-filter" className="vg-select text-sm" disabled><option>{selection.year || 'Loading years?'}</option></select>}>
+            <YearChoices options={yearOptions} scope={scope} selected={selection.year} grouped extra={scope==='upcoming'?data?.upcomingYears:undefined}
               id="search-year-filter"
               name="year"
-              value={year}
+              value={selection.year}
               onChange={(e) => {
-                if (e.target.value) setAdvanced(chartFilters({ ...advanced, fromYear: undefined, toYear: undefined }));
-                setYear(e.target.value);
-                resetGamePage();
+                selectFilter({ year: e.target.value, advanced: e.target.value
+                  ? chartFilters({ ...selection.advanced, fromYear: undefined, toYear: undefined }) : selection.advanced });
               }}
               className="vg-select text-sm"
             />
@@ -782,22 +848,22 @@ function SearchClientPageContent({
 
           {(!explore || chartFor(sort)) && <>
           <div className="space-y-2">
-            <label htmlFor="search-review-count" className="block text-xs uppercase tracking-wider text-secondary font-medium">
+            <label htmlFor="search-review-count" className="block text-sm text-foreground font-medium">
               Minimum reviews
             </label>
-            <select id="search-review-count" name="minReviews" value={minReviews ?? ''}
-              onChange={event => changeDiscoveryFilter('reviews', event.target.value)} className="vg-select text-sm">
+            <select id="search-review-count" name="minReviews" value={selection.minReviews ?? ''}
+              onChange={event => selectFilter({ minReviews: event.target.value || undefined })} className="vg-select text-sm">
               <option value="">Any review count</option>
               {MINIMUM_REVIEW_COUNTS.map(count => <option key={count} value={count}>{Number(count).toLocaleString('en-US')}+</option>)}
             </select>
           </div>
 
           <div className="space-y-2">
-            <label htmlFor="search-game-mode" className="block text-xs uppercase tracking-wider text-secondary font-medium">
+            <label htmlFor="search-game-mode" className="block text-sm text-foreground font-medium">
               Verified game mode
             </label>
-            <select id="search-game-mode" name="mode" value={mode ?? ''}
-              onChange={event => changeDiscoveryFilter('mode', event.target.value)} className="vg-select text-sm">
+            <select id="search-game-mode" name="mode" value={selection.mode ?? ''}
+              onChange={event => selectFilter({ mode: event.target.value || undefined })} className="vg-select text-sm">
               <option value="">Any game mode</option>
               {DISCOVERY_MODES.map(({ key, label }) => <option key={key} value={key}>{label}</option>)}
             </select>
@@ -811,10 +877,11 @@ function SearchClientPageContent({
             <p id="chart-filter-help" className="my-3 text-sm text-secondary">
               Use exact company names. Suggestions come from this page. A range includes both years and replaces the single year.
             </p>
-            <form key={JSON.stringify(advanced)} aria-label="Chart filters" aria-describedby="chart-filter-help"
+            <form key={draft ? "draft" : JSON.stringify(advanced)} aria-label="Chart filters" aria-describedby="chart-filter-help"
               className="grid gap-3 sm:grid-cols-2 lg:grid-cols-1 items-end"
               onSubmit={event => {
                 event.preventDefault();
+                if (draft) return;
                 const form = new FormData(event.currentTarget);
                 const next: ChartFilters = {};
                 for (const key of chartFields) {
@@ -829,18 +896,18 @@ function SearchClientPageContent({
                 <label className="block text-sm" htmlFor={'chart-' + key}>{chartLabels[key]}</label>
                 {key === 'developer' || key === 'publisher' ? <>
                   <input className="vg-select w-full" id={'chart-' + key} name={key} list={key + '-names'}
-                    maxLength={120} defaultValue={advanced[key]} placeholder="Any company" />
+                    maxLength={120} {...chartInput(key)} placeholder="Any company" />
                   <datalist id={key + '-names'}>{[...new Set(games.map(game => game[key]).filter(Boolean))].sort()
                     .map(name => <option key={name} value={name} />)}</datalist>
                 </> : key === 'minScore' ?
-                  <input className="vg-select w-full" id={'chart-' + key} name={key} defaultValue={advanced[key]}
+                  <input className="vg-select w-full" id={'chart-' + key} name={key} {...chartInput(key)}
                     type="number" min="1" max="100" placeholder="Any score" /> :
                   <Suspense fallback={<select className="vg-select w-full" id={'chart-' + key} disabled><option>{advanced[key] || 'Loading years?'}</option></select>}>
-                    <YearChoices options={yearOptions} scope={scope} selected={advanced[key]} className="vg-select w-full"
-                      id={'chart-' + key} name={key} defaultValue={advanced[key] ?? ''} />
+                    <YearChoices options={yearOptions} scope={scope} selected={selection.advanced[key]} className="vg-select w-full"
+                      id={'chart-' + key} name={key} {...chartInput(key)} />
                   </Suspense>}
               </div>)}
-              <button type="submit" className={RESET_FILTERS_BUTTON_CLASS}>Apply chart filters</button>
+              {!draft && <button type="submit" className={RESET_FILTERS_BUTTON_CLASS}>Apply chart filters</button>}
             </form>
           </details>
         )}
@@ -850,7 +917,6 @@ function SearchClientPageContent({
         {(activeGameFilters || discoveryError) && <button type="button" className={cn(RESET_FILTERS_BUTTON_CLASS, 'max-lg:hidden')}
           onClick={clearGameFilters}>{explore ? 'Clear filters' : 'Clear search and filters'}</button>}
       </DiscoverySidebar>
-      {explore && <ExploreMore platform={platform} sort={sort} activity={activity} activeHref={normalizedPagePath} scopedHref={scopedHref} />}
       </div>
       <div className="min-w-0 space-y-5">
       {process.env.NEXT_PUBLIC_VERDICT_CHARTS === '1' && chartFor(sort) && !!games.length && !isFetching && !searchErrorMessage && (
@@ -1145,7 +1211,7 @@ function SearchClientPageContent({
             <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 xl:grid-cols-5 gap-4">
               {Array.from({ length: 12 }).map((_, index) => (
                 <div key={index} className="rounded-2xl border border-border bg-surface overflow-hidden">
-                  <div className="aspect-[3/4] bg-surface-2 animate-pulse" />
+                  <div className="catalogue-poster-frame bg-surface-2 animate-pulse" />
                   <div className="p-3.5 space-y-2">
                     <div className="h-4 w-3/4 bg-surface-2 rounded animate-pulse" />
                     <div className="h-3 w-1/2 bg-surface-2 rounded animate-pulse" />
@@ -1328,7 +1394,7 @@ function SearchClientPageContent({
                 <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 xl:grid-cols-5 gap-4">
                   {Array.from({ length: 12 }).map((_, index) => (
                     <div key={index} className="rounded-2xl border border-border bg-surface overflow-hidden">
-                      <div className="aspect-[3/4] bg-surface-2 animate-pulse" />
+                      <div className="catalogue-poster-frame bg-surface-2 animate-pulse" />
                       <div className="p-3.5 space-y-2">
                         <div className="h-4 w-3/4 bg-surface-2 rounded animate-pulse" />
                         <div className="h-3 w-1/2 bg-surface-2 rounded animate-pulse" />
@@ -1341,13 +1407,13 @@ function SearchClientPageContent({
                   {filteredFreeGames.map((game, index) => {
                     const gameHref = game.gameSlug ? `/game/${game.gameSlug}` : null;
                     const artwork = (
-                      <div className="relative aspect-[3/4] overflow-hidden">
+                      <div className="relative catalogue-poster-frame overflow-hidden">
                         {game.cover ? (
                           <OrientedCardImage layout="portrait"
                             image={game.cover}
                             alt={game.title}
                             sizes="(max-width: 640px) 50vw, (max-width: 1024px) 33vw, 20vw"
-                            className="transition-transform duration-700 group-hover:scale-110"
+                            className="transition-transform duration-200 motion-safe:group-hover:scale-[1.03]"
                             priority={index < 5}
                             fallbackClassName="bg-surface-2"
                           />
@@ -1399,9 +1465,9 @@ function SearchClientPageContent({
                                 target="_blank"
                                 rel="noopener noreferrer"
                                 className={cn(
-                                  "mt-auto flex items-center justify-center gap-1.5 w-full px-3 py-2 rounded-xl text-xs font-bold transition-all duration-200",
+                                  "mt-auto flex min-h-11 items-center justify-center gap-1.5 w-full px-3 py-2 rounded-xl text-xs font-bold transition-all duration-200",
                                   "bg-pixel-green/15 text-pixel-green border border-pixel-green/20",
-                                  "hover:bg-pixel-green hover:text-black hover:border-pixel-green"
+                                  "hover:bg-action hover:text-action-foreground hover:border-pixel-green"
                                 )}
                               >
                                 <ExternalLink className="w-3 h-3" />
@@ -1436,7 +1502,7 @@ function SearchClientPageContent({
                 <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 xl:grid-cols-5 gap-4">
                   {Array.from({ length: 12 }).map((_, index) => (
                     <div key={index} className="rounded-2xl border border-border bg-surface overflow-hidden">
-                      <div className="aspect-[3/4] bg-surface-2 animate-pulse" />
+                      <div className="catalogue-poster-frame bg-surface-2 animate-pulse" />
                       <div className="p-3.5 space-y-2">
                         <div className="h-4 w-3/4 bg-surface-2 rounded animate-pulse" />
                         <div className="h-3 w-1/2 bg-surface-2 rounded animate-pulse" />
@@ -1449,13 +1515,13 @@ function SearchClientPageContent({
                   {filteredSubscriptionGames.map((game, index) => {
                     const gameHref = game.gameSlug ? `/game/${game.gameSlug}` : null;
                     const artwork = (
-                      <div className="relative aspect-[3/4] overflow-hidden">
+                      <div className="relative catalogue-poster-frame overflow-hidden">
                         {game.cover ? (
                           <OrientedCardImage layout="portrait"
                             image={game.cover}
                             alt={game.title}
                             sizes="(max-width: 640px) 50vw, (max-width: 1024px) 33vw, 20vw"
-                            className="transition-transform duration-700 group-hover:scale-110"
+                            className="transition-transform duration-200 motion-safe:group-hover:scale-[1.03]"
                             priority={index < 5}
                             fallbackClassName="bg-surface-2"
                           />
@@ -1519,7 +1585,7 @@ function SearchClientPageContent({
                                 target="_blank"
                                 rel="noopener noreferrer"
                                 className={cn(
-                                  "mt-auto flex items-center justify-center gap-1.5 w-full px-3 py-2 rounded-xl text-xs font-bold transition-all duration-200",
+                                  "mt-auto flex min-h-11 items-center justify-center gap-1.5 w-full px-3 py-2 rounded-xl text-xs font-bold transition-all duration-200",
                                   "bg-accent/15 text-accent border border-accent/20",
                                   "hover:bg-accent hover:text-white hover:border-accent"
                                 )}

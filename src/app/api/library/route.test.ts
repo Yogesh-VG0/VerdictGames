@@ -3,7 +3,7 @@ import {NextRequest} from 'next/server';
 const state=vi.hoisted(()=>({user:vi.fn(),from:vi.fn(),order:vi.fn()}));
 vi.mock('@/lib/supabase/auth',()=>({getCurrentUser:state.user}));
 vi.mock('@/lib/supabase/server',()=>({getServerSupabase:()=>({from:state.from})}));
-import {GET} from './route';
+import {GET,POST,DELETE} from './route';
 
 describe('private library read failure handling',()=>{
   beforeEach(()=>{
@@ -21,6 +21,13 @@ describe('private library read failure handling',()=>{
       expect(JSON.stringify(log.mock.calls)).not.toContain('DO_NOT_LOG_PRIVATE_DETAILS');
     }finally{log.mockRestore();}
   });
+  it.each([GET, POST, DELETE])('refuses stale tab reads and mutations before querying', async handle => {
+    state.user.mockResolvedValue({id:'other',profileId:'other-profile'});
+    const response = await handle(new NextRequest('https://example.test/api/library', {headers:{'x-verdict-account':'viewer'}}));
+    expect(response.status).toBe(401);
+    expect(response.headers.get('Cache-Control')).toContain('no-store');
+    expect(state.from).not.toHaveBeenCalled();
+  });
   it('retains a successful genuinely empty library',async()=>{
     state.order.mockResolvedValue({data:[],error:null});
     const response=await GET(new NextRequest('https://example.test/api/library'));
@@ -31,5 +38,28 @@ describe('private library read failure handling',()=>{
     state.user.mockResolvedValue(null);
     const response=await GET(new NextRequest('https://example.test/api/library'));
     expect(response.status).toBe(401);expect(state.from).not.toHaveBeenCalled();
+  });
+});
+
+describe('versioned library changes', () => {
+  it.each([POST, DELETE])('refuses a stale entry without recreating it', async handle => {
+    state.user.mockResolvedValue({ id: 'owner', profileId: 'owner-profile' });
+    const version = '2026-12-26T06:42:12.321654+00:00';
+    const gameId = '00000000-0000-4000-8000-000000000012';
+    const chain = {
+      update: vi.fn().mockReturnThis(), delete: vi.fn().mockReturnThis(), insert: vi.fn(),
+      eq: vi.fn().mockReturnThis(), select: vi.fn().mockReturnThis(),
+      maybeSingle: vi.fn().mockResolvedValue({ data: null, error: null }),
+    };
+    state.from.mockReturnValue(chain);
+    const response = await handle(new NextRequest('https://example.test/api/library', {
+      method: handle === POST ? 'POST' : 'DELETE',
+      headers: { 'x-verdict-account': 'owner' },
+      body: JSON.stringify({ guardedGameId: gameId, notes: 'draft', expectedUpdatedAt: version }),
+    }));
+    expect(response.status).toBe(409);
+    expect(response.headers.get('Cache-Control')).toContain('no-store');
+    expect(chain.eq.mock.calls).toEqual([['user_id', 'owner-profile'], ['game_id', gameId], ['updated_at', version]]);
+    expect(chain.insert).not.toHaveBeenCalled();
   });
 });

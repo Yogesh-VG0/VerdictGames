@@ -269,14 +269,20 @@ export default function CalendarClientPage({ initialMonth, initialMonthData, tod
   const monthOptions = useMemo(() => buildCalendarMonthOptions(selectedMonth, currentMonthDate), [currentMonthDate, selectedMonth]);
 
   useEffect(() => {
-    if (!monthNavRef.current) {
-      return;
-    }
-
-    const active = monthNavRef.current.querySelector("[data-active=true]");
-    if (active) {
-      active.scrollIntoView({ behavior: preferredScrollBehavior(), inline: "center", block: "nearest" });
-    }
+    const rail = monthNavRef.current;
+    if (!rail) return;
+    const center = (behavior: ScrollBehavior) => {
+      const active = rail.querySelector("[data-active=true]");
+      if (!active || !rail.clientWidth) return;
+      const box = active.getBoundingClientRect();
+      const left = rail.scrollLeft + box.left - rail.getBoundingClientRect().left
+        + (box.width - rail.clientWidth) / 2;
+      rail.scrollTo({ left, behavior });
+    };
+    center(preferredScrollBehavior());
+    const observer = new ResizeObserver(() => center("instant"));
+    observer.observe(rail);
+    return () => observer.disconnect();
   }, [selectedMonth]);
 
   const byPlatform = useMemo(() => {
@@ -324,7 +330,8 @@ export default function CalendarClientPage({ initialMonth, initialMonthData, tod
     monthRequest.current = controller;
     setIsMonthLoading(true);
     const fetchMonth = (key: string) => getCalendarGames(key, controller.signal);
-    const data = rolling ? await loadReleaseWindow(rolling.range, new Date(rolling.day), fetchMonth) : await fetchMonth(month);
+    const data = await (rolling ? loadReleaseWindow(rolling.range, new Date(rolling.day), fetchMonth) : fetchMonth(month))
+      .catch(() => ({ month, items: [], gxCount: 0, dbCount: 0, gxSource: 'empty' as const, unavailable: true }));
 
     if (monthRequestId.current !== requestId || controller.signal.aborted) {
       return;
@@ -411,7 +418,7 @@ export default function CalendarClientPage({ initialMonth, initialMonthData, tod
   }, [loadMonth, selectedMonth, range]);
 
   return (
-    <div className="max-w-[1080px] mx-auto px-4 py-5 sm:py-7 space-y-5 page-enter overflow-x-hidden">
+    <div className="max-w-[1080px] mx-auto px-4 py-3 sm:py-7 space-y-3 sm:space-y-5 page-enter overflow-x-hidden">
       <FadeInSection>
         <SectionHeader
           title="Release Calendar"
@@ -422,12 +429,12 @@ export default function CalendarClientPage({ initialMonth, initialMonthData, tod
         />
       </FadeInSection>
 
-      <div className="sm:sticky z-30 -mx-4 px-4 py-2 bg-background/80 backdrop-blur-xl border-b border-border" style={{ top: "var(--navbar-height, 56px)" }}>
+      <div className="lg:sticky z-30 -mx-4 px-4 py-2 bg-background/80 backdrop-blur-xl border-b border-border" style={{ top: "var(--navbar-height, 56px)" }}>
         <nav aria-label="Calendar period" className="flex flex-wrap items-center gap-1 text-sm">
           {([undefined, 'week', 'last30'] as const).map((period,i)=>(
             <Link prefetch={false} key={i} aria-current={range===period?'page':undefined}
               href={calendarDestination(currentMonth,selectedPlatform,period==='last30'?false:future,period,view)}
-              className={`inline-flex min-h-10 items-center rounded-xl px-2 sm:px-3 font-medium ${range===period?'bg-accent/10 text-accent':'text-secondary hover:bg-surface hover:text-foreground'}`}>
+              className={`inline-flex min-h-11 items-center rounded-xl px-2 sm:px-3 font-medium ${range===period?'bg-accent/10 text-accent':'text-secondary hover:bg-surface hover:text-foreground'}`}>
               {['Monthly','This week','Last 30 days'][i]}
             </Link>
           ))}
@@ -499,7 +506,7 @@ export default function CalendarClientPage({ initialMonth, initialMonthData, tod
             className="size-11 shrink-0 rounded-xl border border-border text-xl disabled:opacity-30"><ChevronRight aria-hidden="true" className="mx-auto size-5" /></button>
         </div>}
 
-        <div role="group" aria-label="Filter calendar by platform" className="mt-1 flex flex-wrap gap-1 sm:gap-1.5">
+        <div role="group" aria-label="Filter calendar by platform" className="mt-1 hidden flex-wrap gap-1 sm:grid sm:grid-cols-5 sm:gap-1.5 lg:flex">
           {PLATFORM_FILTER_OPTIONS.map((platformOption) => (
             <button
               key={platformOption.value}
@@ -521,15 +528,23 @@ export default function CalendarClientPage({ initialMonth, initialMonthData, tod
             </button>
           ))}
         </div>
-        <div className="mt-2 flex flex-wrap items-center gap-x-4 text-sm text-secondary">
-           {range!=='last30' && <label className="inline-flex min-h-10 cursor-pointer items-center gap-2">
-            <input type="checkbox" checked={future} className="size-4 accent-accent"
+        <div className="mt-1.5 flex flex-wrap items-center gap-x-2 text-sm text-secondary sm:mt-2 sm:gap-x-4">
+          {/* Eleven platforms take three rows on a phone, so they share one here. */}
+          <label className="min-w-0 flex-1 sm:hidden">
+            <span className="sr-only">Platform</span>
+            <select className="min-h-11 w-full rounded-lg border border-control-border bg-surface px-2 text-foreground" value={selectedPlatform}
+              onChange={event => changeFilters(event.target.value as Platform | "All", future)}>
+              {PLATFORM_FILTER_OPTIONS.map(option => <option key={option.value} value={option.value}>{option.value === "All" ? "All platforms" : option.label}</option>)}
+            </select>
+          </label>
+           {range!=='last30' && <label className="order-last inline-flex min-h-11 cursor-pointer items-center gap-2 max-sm:basis-full sm:order-none">
+            <input type="checkbox" checked={future} className="size-6 accent-accent"
               onChange={e => changeFilters(selectedPlatform, e.target.checked)} />
             Today onward (UTC)
           </label>}
-          <label className="inline-flex gap-2 items-center">
+          <label className="inline-flex flex-1 gap-2 items-center sm:flex-none">
             <span className="sr-only">Filter by release evidence</span>
-            <select className="min-h-10 rounded-lg border border-border bg-surface px-2 text-foreground"
+            <select className="min-h-11 w-full rounded-lg border border-control-border bg-surface px-2 text-foreground sm:min-h-10 sm:w-auto"
               value={view} onChange={e=>changeFilters(selectedPlatform, future, calendarView(e.target.value.toLowerCase()))}>
               <option value="All">All events ({byPlatform.length})</option>
               {(['Confirmed','Scheduled','Unconfirmed'] as const).map(key =>
@@ -538,7 +553,7 @@ export default function CalendarClientPage({ initialMonth, initialMonthData, tod
           </label>
           {(view!=='All' || future || selectedPlatform !== 'All') && <button type="button" onClick={() => changeFilters('All', false, 'All')}
             className="min-h-10 text-accent underline underline-offset-4">Clear filters</button>}
-          <span role="status" className="ml-auto tabular-nums">
+          <span role="status" className="ml-auto tabular-nums max-sm:sr-only">
             {isMonthLoading ? "Loading…" : `${games.length} release${games.length !== 1 ? "s" : ""}`}
           </span>
         </div>
@@ -568,12 +583,12 @@ export default function CalendarClientPage({ initialMonth, initialMonthData, tod
 
               return (
                 <FadeInSection key={date}>
-                  <div className="rounded-2xl border border-border bg-surface overflow-hidden lg:grid lg:grid-cols-[13rem_minmax(0,1fr)]">
+                  <div className="overflow-hidden rounded-2xl border border-border bg-surface lg:grid lg:grid-cols-[12rem_minmax(0,1fr)]">
                     <button
                       onClick={() => toggleDay(date)}
                       aria-expanded={!isCollapsed}
                       aria-controls={`calendar-day-${date}`}
-                      className={`w-full flex items-center gap-3 px-4 py-3 hover:bg-surface-2 transition-colors text-left focus-visible:-outline-offset-2 ${isCollapsed ? "lg:col-span-2" : "lg:items-start lg:border-r lg:border-border/50 lg:py-5"}`}
+                      className={`w-full flex items-center gap-3 bg-accent/5 px-4 py-3 hover:bg-accent/10 transition-colors text-left focus-visible:-outline-offset-2 ${isCollapsed ? "lg:col-span-2" : "lg:items-start lg:border-r lg:border-border/50 lg:py-5"}`}
                     >
                       <div className={`w-2 h-2 rounded-full shrink-0 ${isCollapsed ? "" : "lg:mt-1.5"} ${isToday ? "bg-accent" : "bg-tertiary"}`} />
                       <span className="flex min-w-0 flex-1 items-center gap-3 lg:flex-col lg:items-start lg:gap-1">
@@ -599,7 +614,7 @@ export default function CalendarClientPage({ initialMonth, initialMonthData, tod
                           transition={{ duration: 0.2 }}
                           className="overflow-hidden"
                         >
-                          <div className={`divide-y divide-border/50 ${dayGames.length > 1 ? "lg:grid lg:grid-cols-2 lg:divide-y-0" : ""}`}>
+                          <div className="divide-y divide-border">
                             {dayGames.map((game) => {
                               const status = getCalendarStatus(game, today);
                               const contextBadge = getCalendarContextBadge(game, status.label);
@@ -615,14 +630,13 @@ export default function CalendarClientPage({ initialMonth, initialMonthData, tod
                                   <CalendarArtwork key={JSON.stringify([game.headerImage, game.coverImage])} game={game} />
 
                                   <div className="flex-1 min-w-0 space-y-1.5">
-                                    <div className="flex items-center gap-1.5 min-w-0">
-                                      <h4 className={`line-clamp-2 text-sm font-semibold leading-snug text-foreground sm:text-base ${primaryHref ? "group-hover:text-accent transition-colors" : ""}`}>
+                                    <div className="flex flex-wrap items-center gap-1.5 min-w-0">
+                                      <h4 className={`[overflow-wrap:anywhere] text-base font-semibold leading-snug text-foreground sm:text-base ${primaryHref ? "group-hover:text-accent transition-colors" : ""}`}>
                                         {game.title}
                                       </h4>
                                       {primaryIsExternal && <ArrowUpRight className="w-3.5 h-3.5 text-tertiary shrink-0" />}
+                                      {status.label && <span className={`inline-flex text-xs font-medium px-2 py-1 rounded-lg ${status.className}`}>{status.label}</span>}
                                     </div>
-
-                                    {status.label && <span className={`inline-flex text-xs font-medium px-2 py-1 rounded-lg ${status.className}`}>{status.label}</span>}
                                     {(contextBadge || contextNote) && (
                                       <div className="flex items-center gap-2 flex-wrap">
                                         {contextBadge && (
@@ -719,6 +733,8 @@ export default function CalendarClientPage({ initialMonth, initialMonthData, tod
           >
             <CalendarX className="w-10 h-10 text-accent mx-auto" />
             <p className="text-foreground font-semibold text-lg">{monthData.unavailable ? "Release calendar is temporarily unavailable" : view !== 'All' || future || selectedPlatform !== 'All' ? 'No releases match these filters' : "No releases found for this period"}</p>
+            {monthData.unavailable && <button type="button" onClick={() => void loadMonth(selectedMonth, range ? { range, day: today } : undefined)}
+              className="min-h-11 rounded-xl bg-accent px-4 text-sm font-medium text-accent-foreground">Retry calendar</button>}
             {!range && monthIndex >= 0 && monthIndex + 1 < monthOptions.length && (
               <button type="button" onClick={() => handleMonthChange(monthOptions[monthIndex + 1].key)}
                 className="min-h-11 rounded-xl px-4 text-sm font-medium text-accent hover:bg-accent/10">

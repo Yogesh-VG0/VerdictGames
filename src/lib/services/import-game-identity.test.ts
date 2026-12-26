@@ -4,6 +4,39 @@ import { ingestGameDirect, reEnrichBatch } from "../../../scripts/lib/ingest-pip
 const provider = vi.hoisted(() => ({ rawg: vi.fn() }));
 vi.mock("../../../scripts/lib/rawg-client.mjs", () => ({ rawgFetchJson: provider.rawg, DEFAULT_ATTEMPTS: 3 }));
 
+it.each([
+  { label: "new unrated title", existing: [], ratings: {}, reason: "No measured score source" },
+  { label: "lost Steam observation", existing: [{id:"old", slug:"saga", rawg_id:21, steam_total_count:45}],
+    ratings: {rating:4, ratings_count:30}, reason: "No measured score source" },
+  { label: "manual score", existing: [{id:"old", slug:"saga", rawg_id:21, manual_score:90}],
+    ratings: {}, reason: "Manual score retained" },
+  { label: "new revision during provider requests", existing: [{id:"old", slug:"saga", rawg_id:21, input_revision:"earlier"}],
+    ratings: {rating:4, ratings_count:30}, reason: "Catalogue revision changed" },
+])("makes no game or source writes for $label", async ({ existing, ratings, reason }) => {
+  const game = {id:21, name:"Saga", slug:"saga", stores:[], ...ratings};
+  provider.rawg.mockImplementation(async (endpoint: string) =>
+    endpoint === "/games" ? {results:[game]} : endpoint === "/games/21" ? game : {results:[]});
+  const reads: string[] = [];
+  const sql = vi.fn((parts: TemplateStringsArray | string[]) => {
+    if (!("raw" in parts)) return parts;
+    const query = parts.join("?").trim();
+    reads.push(query);
+    if (query.includes("LIMIT 2")) return existing;
+    if (query.includes("AS write_revision")) return [{write_revision:"later"}];
+    return [];
+  });
+  vi.stubGlobal("fetch", vi.fn().mockResolvedValue({ok:false}));
+  try {
+    const result = await ingestGameDirect(sql as never, "Saga", {forceRefresh:true});
+    expect(result.success).toBe(false);
+    expect(result.message).toContain(reason);
+    expect(reads.length).toBeGreaterThan(0);
+    expect(reads.every(q => q.startsWith("SELECT"))).toBe(true);
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+
 it("rejects the resolved provider title before writing the game or its mappings", async () => {
   provider.rawg.mockImplementation(async (endpoint: string) => {
     if (endpoint === "/games") return { results: [{ id: 21, name: "Saga", slug: "saga" }] };

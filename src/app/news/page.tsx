@@ -4,11 +4,11 @@ import { selectGamingNews } from '@/lib/utils/news-relevance';
 import { useState, useMemo } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { motion } from "framer-motion";
-import { Newspaper, Filter, ArrowLeft } from "lucide-react";
+import { Newspaper } from "lucide-react";
 import { newsPublisher } from "@/components/newsPublisher";
-import Link from "next/link";
+
 import { getGXNewsSnapshot } from "@/lib/api";
-import { cn } from "@/lib/utils";
+
 import GradientText from "@/components/ui/GradientText";
 import HeroImage from "@/components/ui/HeroImage";
 import SafeImage from "@/components/ui/SafeImage";
@@ -39,7 +39,8 @@ export default function NewsPage() {
       };
     },
     staleTime: 5 * 60 * 1000,
-    refetchOnMount: "always",
+    retry: false,
+    refetchOnMount: true,
   });
   const articles = data?.articles;
 
@@ -62,15 +63,9 @@ export default function NewsPage() {
   const rest = filtered.slice(3);
 
   return (
-    <div className="max-w-[1400px] mx-auto px-4 py-6 sm:py-8 space-y-8 page-enter">
+    <div className="max-w-[1400px] mx-auto px-4 py-4 sm:py-6 space-y-4 page-enter">
       {/* Header */}
       <div className="space-y-1">
-        <div className="flex items-center gap-2 text-xs text-tertiary mb-3">
-          <Link prefetch={false} href="/" className="hover:text-foreground transition-colors flex min-h-8 items-center gap-1">
-            <ArrowLeft className="w-3.5 h-3.5" />
-            Home
-          </Link>
-        </div>
         <h1 className="text-2xl sm:text-3xl font-bold text-foreground flex items-center gap-3">
           <Newspaper className="w-7 h-7 text-accent" />
           <GradientText
@@ -93,51 +88,16 @@ export default function NewsPage() {
         )}
       </div>
 
-      {/* Publisher filter chips */}
-      {publishers.length > 1 && (
-        <div className="space-y-2">
-          <p id="news-source-label" className="text-[10px] uppercase tracking-wider text-tertiary font-medium flex items-center gap-1.5">
-            <Filter className="w-3 h-3" />
-            Source
-          </p>
-          <div role="group" aria-labelledby="news-source-label" className="flex gap-2 overflow-x-auto scrollbar-hide pb-1 -mx-4 px-4 sm:mx-0 sm:px-0">
-            <button
-              onClick={() => setSelectedPublisher("All")}
-              aria-pressed={selectedPublisher === "All"}
-              className={cn(
-                "px-3 py-1.5 rounded-lg text-xs font-medium whitespace-nowrap transition-all",
-                selectedPublisher === "All"
-                  ? "bg-accent/20 text-accent border border-accent/30"
-                  : "bg-surface-2 text-secondary hover:text-foreground border border-transparent"
-              )}
-            >
-              All Sources
-            </button>
-            {publishers.map((p) => (
-              <button
-                key={p}
-                onClick={() => setSelectedPublisher(p)}
-                aria-pressed={selectedPublisher === p}
-                className={cn(
-                  "px-3 py-1.5 rounded-lg text-xs font-medium whitespace-nowrap transition-all",
-                  selectedPublisher === p
-                    ? "bg-accent/20 text-accent border border-accent/30"
-                    : "bg-surface-2 text-secondary hover:text-foreground border border-transparent"
-                )}
-              >
-                {p}
-              </button>
-            ))}
-          </div>
-        </div>
-      )}
-
-      {/* Count */}
-      <div className="flex items-center justify-between">
-        <span className="text-xs text-tertiary">
-          {isLoading
-            ? "Loading news…"
-            : data ? `${filtered.length} article${filtered.length !== 1 ? "s" : ""}` : null}
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        {publishers.length > 1 && (
+          <select className="vg-select text-sm" aria-label="News source" value={selectedPublisher}
+            onChange={event => setSelectedPublisher(event.target.value)}>
+            <option value="All">All sources</option>
+            {publishers.map(name => <option key={name}>{name}</option>)}
+          </select>
+        )}
+        <span role="status" className="text-sm text-secondary">
+          {isLoading ? "Loading news…" : data ? filtered.length + (filtered.length === 1 ? " article" : " articles") : null}
         </span>
       </div>
 
@@ -193,9 +153,9 @@ export default function NewsPage() {
                 {article.image ? (
                   <HeroImage
                     src={article.image}
-                    alt={article.title}
+                    alt=""
                     sizes="(max-width: 768px) 100vw, 33vw"
-                    className="group-hover:scale-105 transition-transform duration-500"
+                    priority={idx === 0} className="motion-safe:group-hover:scale-[1.03] transition-transform duration-200"
                     fallbackClassName="bg-surface-2"
                   />
                 ) : (
@@ -205,7 +165,7 @@ export default function NewsPage() {
                 )}
               </div>
               <div className="p-4 space-y-2">
-                <h3 className="text-sm sm:text-base font-bold text-foreground line-clamp-2 group-hover:text-accent transition-colors leading-snug">
+                <h3 className="text-base sm:text-lg font-bold text-foreground [overflow-wrap:anywhere] group-hover:text-accent transition-colors leading-snug">
                   {article.title}
                 </h3>
                 <div className="flex items-center gap-2">

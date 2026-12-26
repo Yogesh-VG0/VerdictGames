@@ -1,9 +1,8 @@
-import {slotPace,unfinishedSlots,reserveYield,enrichmentAlerts,inspectEnrichmentWindow,inspectSteamCollection,inspectStorefrontReceipts} from './lib/catalogue-receipts.mjs';
+import {slotPace,inspectSlotOutcomes,reserveYield,enrichmentAlerts,inspectEnrichmentWindow,inspectSteamCollection,inspectStorefrontReceipts} from './lib/catalogue-receipts.mjs';
 import {vercelRotation} from '../ops/maintenance-cron/vercel-rotation.mjs';
 import { inspectReviewSnapshot } from './lib/review-rotation.mjs';
-import { inspectCoverageSnapshot } from './lib/enrichment-capacity.mjs';
+import { inspectCoverageSnapshot, inspectRotationJournal, rotationReach } from './lib/enrichment-capacity.mjs';
 import { essentialClaims, readClaimAudit } from '../ops/maintenance-cron/audit-slots.mjs';
-import { rotationReach } from './lib/enrichment-capacity.mjs';
 import { appendFileSync } from 'node:fs';
 import { connectDb, closeDb } from './lib/db-connect.mjs';
 
@@ -115,12 +114,17 @@ try {
       const finished = await sql.begin('read only', async tx => {
         await tx`SET LOCAL statement_timeout='1200ms'`;
         await tx`SET LOCAL lock_timeout='200ms'`;
-        return tx`SELECT job_name, status, finished_at, metadata->>'nominal_slot' AS slot FROM public.scheduler_runs
-          WHERE job_name IN ('re-enrich','refresh-upcoming-snapshot') AND started_at>=now()-interval '31 hours'`;
+        return tx`SELECT job_name, status, rows_updated::int,
+            CASE WHEN finished_at BETWEEN started_at AND now() THEN finished_at END AS finished_at,
+            metadata->>'nominal_slot' AS slot FROM public.scheduler_runs
+          WHERE job_name IN ('re-enrich','refresh-upcoming-snapshot','refresh-player-counts','refresh-trending')
+            AND started_at>=now()-interval '31 hours'`;
       });
-      const missing = unfinishedSlots(claims, finished);
-      summary.push(`| Hosted slot claims over 30h | ${claims.length} expected | One owner each | ${claims.length-missing.length} complete | ${missing.length} missing |`);
-      if (missing.length) stale.push('missing or unfinished scheduled slots (' + missing.slice(0,4).join(', ') + ')');
+      const {missing, failed, empty} = inspectSlotOutcomes(claims, finished);
+      summary.push(`| Hosted slots, 30h to 90m ago | ${claims.length} expected | ${missing.length} missing, incomplete or duplicated | ${failed.length} failed | ${empty.length} empty activity refreshes |`);
+      if (missing.length) stale.push('missing, duplicated or unfinished scheduled slots (' + missing.slice(0,4).join(', ') + ')');
+      if (failed.length) stale.push('failed scheduled slots (' + failed.slice(0,4).join(', ') + ')');
+      if (empty.length) stale.push('empty activity refreshes (' + empty.slice(0,4).join(', ') + ')');
     } catch {
       stale.push('scheduled slot audit unavailable');
     }
@@ -165,14 +169,35 @@ try {
       console.warn('::warning title=Steam excerpt backlog::Check rotation throughput, eligibility, quarantines and provider failures.');
     }
   }
+  let journal;
+  if (activeRotation) {
+    try {
+      journal = await inspectRotationJournal(sql);
+      console.log(JSON.stringify({rotationJournal:journal}));
+      summary.push('', '### Full refreshes with matching sealed journal evidence',
+        '', `${journal.fresh}/${journal.total} distinct games in 45 days. ${journal.unproven} lack current proof. ${journal.expiring_day} expire within 24 hours and ${journal.expiring_week} within seven days.`,
+        '', `${journal.day} in 24 hours against ${journal.required_per_day} required. Shortfall ${journal.daily_shortfall}. Seven-day count ${journal.week}. At that pace the remaining games would need ${journal.days_at_weekly_pace ?? 'an unknown number of'} days even ignoring expirations and eligibility limits.`,
+        '', `Journal size ${journal.journal_bytes} of ${journal.journal_limit} bytes. ${journal.unsealed} unreverted entries still unsealed after an hour.`);
+      if (journal.unsealed) stale.push('unsealed refresh journal entries');
+      if (journal.journal_bytes >= journal.journal_limit) stale.push('refresh journal capacity exhausted');
+      else if (journal.journal_bytes >= journal.journal_limit * 0.8)
+        console.warn('::warning title=Refresh journal capacity::At least 80% used. Review retention and recovery before the writer reaches its limit.');
+      if (journal.unproven && journal.daily_shortfall && journal.week * 45 < journal.total * 7)
+        stale.push('distinct journal-backed coverage below both daily and weekly targets');
+    } catch {
+      summary.push('', 'Sealed journal coverage unavailable. No credit inferred from timestamps or slot counts.');
+      stale.push('sealed journal coverage unavailable');
+    }
+  }
   const coverage = await inspectCoverageSnapshot(sql);
-  if (activeRotation) stale.push(...enrichmentAlerts(fullSlots, coverage && slotPace(receipts, coverage.required_per_day)));
+  const dailyTarget = journal?.required_per_day ?? coverage?.required_per_day;
+  if (activeRotation) stale.push(...enrichmentAlerts(fullSlots, dailyTarget && slotPace(receipts, dailyTarget)));
   const reach = activeRotation ? await rotationReach(sql) : null;
   if (activeRotation && !reach) console.warn('::warning title=Rotation eligibility unavailable::The population snapshot exceeded its deadline.');
   if (reach) {
     console.log(JSON.stringify({rotationReach:reach}));
     summary.push('', '### Games the rotation can reach',
-      '', `${reach.eligible}/${reach.total} have the claims a refresh requires. ${reach.unmapped} lack a RAWG or IGDB ID, ${reach.unclaimed} lack a matching source claim and ${reach.unsafe} are adult or unclassified. These never refresh until their identity is resolved.`,
+      '', `${reach.eligible}/${reach.total} have the claims a refresh requires. ${reach.unmapped} lack a RAWG or IGDB ID, ${reach.unclaimed} lack a valid source claim and ${reach.unsafe} are withdrawn, adult or unclassified.`,
       '', `${reach.waiting} overdue and waiting, ${reach.rejected} in retry after a rejected attempt. Oldest waiting ${reach.oldest_waiting_hours ?? 'none'} h.`);
     if (reach.eligible < reach.total) console.warn(`::warning title=Games outside the rotation::${reach.total-reach.eligible} records need identity review before enrichment can reach them.`);
   }
@@ -182,7 +207,7 @@ try {
   } else {
     const held=process.env.CATALOGUE_SCOPED_PUBLICATION_HOLD==='true';
     console.log(JSON.stringify({fullEnrichment:coverage,publicationHeld:held,activeRotation}));
-    summary.push('', '### Full enrichment across the catalogue',
+    summary.push('', '### Enrichment timestamps from all writers',
       '', `${coverage.fresh}/${coverage.total} current within 45 days. ${coverage.backlog} overdue or unknown, ${coverage.unknown} missing or future dated, ${coverage.ancient} older than 90 days.`,
       '', `Compact only job observations: ${coverage.compact_week} games in seven days, ${coverage.compact_fresh} in 45 days. Core coverage from either pass: ${coverage.core_fresh}/${coverage.total} distinct games in 45 days. Compact passes never advance full coverage.`,
       '', `IGDB screenshot evidence within 45 days: ${coverage.gallery_fresh}/${coverage.gallery_scope} mapped, oldest ${coverage.gallery_oldest_hours ?? 'unknown'} h. Steam listing evidence: ${coverage.listing_fresh}/${coverage.listing_scope} mapped, oldest ${coverage.listing_oldest_hours ?? 'unknown'} h. Unknown data or changed identities do not count as verified.`,

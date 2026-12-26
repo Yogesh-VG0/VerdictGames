@@ -1,6 +1,59 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { refreshAdmission, admitsFullRefresh, enrichmentReport, interleaveRefresh, measureEnrichment, inspectCoverageSnapshot } from './enrichment-capacity.mjs';
+import { refreshAdmission, admitsFullRefresh, enrichmentReport, interleaveRefresh, measureEnrichment, inspectCoverageSnapshot, inspectRotationJournal, journalReport } from './enrichment-capacity.mjs';
+
+test('sealed refresh pace keeps the whole catalogue and rejects impossible counts', () => {
+  const row = {total:8363, fresh:460, day:95, week:460, expiring_day:0, expiring_week:0, journal_bytes:835584, unsealed:0};
+  assert.deepEqual(journalReport(row), {...row, required_per_day:186, daily_shortfall:91,
+    unproven:7903, days_at_weekly_pace:121, journal_limit:33554432});
+  assert.equal(journalReport({...row,day:0,week:0}).days_at_weekly_pace,null);
+  for (const fields of [{total:0},{fresh:8364},{day:461},{week:0},{expiring_week:1},
+    {expiring_day:1},{journal_bytes:-1},{unsealed:null}])
+    assert.throws(()=>journalReport({...row,...fields}),/Invalid rotation/);
+});
+
+test('PostgreSQL only credits matching, current, sealed, unreverted and visible game observations', async t => {
+  const {createRequire} = await import('node:module');
+  let PGlite;
+  try { ({PGlite}=createRequire(import.meta.url)('@electric-sql/pglite')); }
+  catch (error) {
+    if (error.code!=='MODULE_NOT_FOUND') throw error;
+    t.skip('Optional disposable PostgreSQL fixture requires @electric-sql/pglite');
+    return;
+  }
+  const pg = new PGlite();
+  t.after(()=>pg.close());
+  await pg.exec(`
+    CREATE SCHEMA catalogue_mutation;
+    CREATE TABLE games (id int PRIMARY KEY, slug text, rawg_id int, igdb_id int, steam_app_id int, last_enriched_at timestamptz);
+    CREATE TABLE catalogue_mutation.scoped_withdrawal (game_id int PRIMARY KEY);
+    CREATE TABLE catalogue_mutation.rotation_undo (game_id int, lease timestamptz, identity_keys jsonb, prior jsonb,
+      applied jsonb, due_after jsonb, reverted_at timestamptz, PRIMARY KEY(game_id,lease));
+    INSERT INTO games SELECT id,'game-'||id,id,id,NULL,
+      now()-make_interval(hours=>CASE id WHEN 2 THEN 1060 WHEN 3 THEN 950 WHEN 4 THEN 1081 WHEN 5 THEN -1 ELSE 2 END)
+      FROM generate_series(1,12) id;
+    INSERT INTO catalogue_mutation.rotation_undo
+      SELECT id,last_enriched_at-interval '5 seconds',jsonb_build_array(slug,id,id,NULL),
+        '{"last_enriched_at":null}',jsonb_build_object('last_enriched_at',last_enriched_at),
+        jsonb_build_object('job','re-enrich','game_id',id,'failures',0),NULL FROM games;
+    INSERT INTO catalogue_mutation.rotation_undo SELECT game_id,lease-interval '1 second',
+      identity_keys,prior,applied,due_after,NULL FROM catalogue_mutation.rotation_undo WHERE game_id=1;
+    UPDATE catalogue_mutation.rotation_undo SET reverted_at=now() WHERE game_id=6;
+    UPDATE catalogue_mutation.rotation_undo SET due_after=NULL WHERE game_id=7;
+    UPDATE catalogue_mutation.rotation_undo SET due_after=due_after||'{"failures":1}' WHERE game_id=8;
+    UPDATE games SET slug='renamed' WHERE id=9;
+    INSERT INTO catalogue_mutation.scoped_withdrawal VALUES(10);
+    UPDATE games SET last_enriched_at=now() WHERE id=11;
+    UPDATE catalogue_mutation.rotation_undo SET prior=applied WHERE game_id=12;
+  `);
+  const report = await inspectRotationJournal({begin:async (mode,fn)=>{
+    await pg.exec('BEGIN '+mode);
+    try { return await fn(async parts=>(await pg.query(parts[0])).rows); }
+    finally { await pg.exec('ROLLBACK'); }
+  }});
+  assert.deepEqual([report.total,report.fresh,report.day,report.week,report.expiring_day,report.expiring_week,report.unsealed],
+    [12,3,1,1,1,2,1]);
+});
 
 test('coverage deadlines discard every range without discarding independent receipts', async () => {
   for (const code of ['25P04','57014','42501']) {

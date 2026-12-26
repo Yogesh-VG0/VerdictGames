@@ -47,7 +47,7 @@ export default function ListsPage({ initialData }: { initialData?: ListSummaries
     },
   });
 
-  const displayLists = data?.items;
+  const displayLists = tab === 'mine' && !user ? undefined : data?.items;
 
   return (
     <div className="max-w-[1400px] mx-auto px-4 py-6 space-y-6 overflow-x-hidden">
@@ -59,11 +59,8 @@ export default function ListsPage({ initialData }: { initialData?: ListSummaries
       >
         <h1 className="text-2xl font-bold text-foreground flex items-center gap-3">
           <BookOpen className="w-6 h-6 text-emerald-500" />
-          <GradientText text="Curated Lists" gradient="linear-gradient(90deg, #10b981 0%, #34d399 25%, #6ee7b7 50%, #34d399 75%, #10b981 100%)" />
+          <GradientText text="Game Lists" gradient="linear-gradient(90deg, #10b981 0%, #34d399 25%, #6ee7b7 50%, #34d399 75%, #10b981 100%)" />
         </h1>
-        <p className="text-sm text-secondary">
-          Discover collections from Verdict Games editors and players. Find your next game or build a list of your own.
-        </p>
       </motion.div>
 
       {/* Tabs */}
@@ -89,12 +86,12 @@ export default function ListsPage({ initialData }: { initialData?: ListSummaries
         </div>
       )}
 
-      {tab === 'all' && <div className="flex flex-wrap gap-2" aria-label="Collection type">{(['all','editorial','community'] as const).map(type => <button key={type} aria-pressed={collectionType === type} onClick={() => { setCollectionType(type); setPage(1); }} className={`rounded-xl border px-4 py-2 text-sm ${collectionType === type ? 'border-accent/40 bg-accent/10 text-accent' : 'border-border text-secondary'}`}>{type === 'all' ? 'All collections' : type === 'editorial' ? 'Editorial picks' : 'Community lists'}</button>)}</div>}
+      {tab === 'all' && <div className="flex flex-wrap gap-2" aria-label="Collection type">{(['all','editorial','community'] as const).map(type => <button key={type} aria-pressed={collectionType === type} onClick={() => { setCollectionType(type); setPage(1); }} className={`min-h-11 rounded-xl border px-4 text-sm ${collectionType === type ? 'border-accent/40 bg-accent/10 text-accent' : 'border-border text-secondary'}`}>{type === 'all' ? 'All' : type === 'editorial' ? 'Editorial' : 'Community'}</button>)}</div>}
       {isError ? <div role="alert" className="rounded-2xl border border-border bg-surface p-6"><p>Collections are temporarily unavailable.</p><button className="mt-3 text-accent underline" onClick={() => refetch()}>Try again</button></div> : isLoading ? (
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
           {Array.from({ length: 6 }).map((_, i) => (
             <div key={i} className="rounded-2xl border border-border overflow-hidden">
-              <Skeleton className="aspect-video w-full" />
+              <Skeleton className="aspect-[8/3] w-full" />
               <div className="p-4 space-y-2">
                 <Skeleton className="h-5 w-3/4" />
                 <Skeleton className="h-3 w-full" />
@@ -110,12 +107,12 @@ export default function ListsPage({ initialData }: { initialData?: ListSummaries
           variants={{ show: { transition: { staggerChildren: 0.07 } } }}
           className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4"
         >
-          {displayLists.map((list) => (
+          {displayLists.map((list, index) => (
             <motion.div key={list.id} variants={gridItem}>
               <Link
                 href={list.isPublic===false?`/library/lists/${list.slug}`:`/lists/${list.slug}`}
                 prefetch={false}
-                className="group rounded-2xl border border-border bg-surface overflow-hidden hover:border-border-hover hover:shadow-lg hover:shadow-accent/5 transition-all duration-300 block"
+                className="group h-full rounded-2xl border border-border bg-surface overflow-hidden hover:border-border-hover hover:shadow-lg hover:shadow-accent/5 transition-all duration-300 block"
               >
                 <div className="relative aspect-[8/3] overflow-hidden">
                   {(() => {
@@ -124,13 +121,13 @@ export default function ListsPage({ initialData }: { initialData?: ListSummaries
                       .slice(0, 4);
                     if (coverGames.length > 0) {
                       return (
-                        <div className="flex h-full w-full justify-center bg-surface-2">
+                        <div className="flex h-full w-full justify-center gap-0.5 bg-surface-2">
                           {coverGames.map((g) => (
                             <div key={g.id} className="relative h-full min-w-0 flex-1 overflow-hidden" style={{ maxWidth: '25%' }}>
                               <OrientedCardImage
                                 image={g.coverImage}
                                 layout="portrait"
-                                alt={g.title}
+                                alt="" priority={index === 0}
                                 sizes="(max-width: 640px) 25vw, (max-width: 1024px) 12vw, 9vw"
                                 className="object-cover transition-transform duration-200 motion-safe:group-hover:scale-[1.03]"
                                 fallbackClassName="flex items-center justify-center bg-surface-2"
@@ -157,22 +154,18 @@ export default function ListsPage({ initialData }: { initialData?: ListSummaries
                       );
                     }
                   })()}
-                  <div className="absolute inset-0 bg-gradient-to-t from-black/70 to-transparent pointer-events-none" />
-                  <div className="absolute bottom-2 left-2">
-                    <span className="rounded-lg bg-black/75 px-2 py-1 text-[11px] font-medium text-white">
-                      {list.gameCount} {list.gameCount === 1 ? "game" : "games"}
-                    </span>
-                  </div>
-                  <span className="absolute right-2 top-2 rounded-lg bg-black/75 px-2 py-1 text-[10px] font-medium text-white">{list.isPublic === false ? 'Private' : list.isSystemManaged ? 'Editorial' : 'Community'}</span>
                 </div>
                 <div className="p-4 space-y-1.5">
-                  <h3 className="text-sm font-semibold text-foreground group-hover:text-accent transition-colors line-clamp-1">
+                  <div className="flex items-center justify-between gap-2 text-xs font-medium">
+                    <span className="text-accent">{list.isPublic === false ? 'Private' : list.isSystemManaged ? 'Editorial' : 'Community'}</span>
+                    <span className="tabular-nums text-secondary">{list.gameCount} {list.gameCount === 1 ? "game" : "games"}</span>
+                  </div>
+                  <h2 className="text-lg font-bold leading-tight [overflow-wrap:anywhere] text-foreground group-hover:text-accent transition-colors">
                     {list.title}
-                  </h3>
+                  </h2>
                   {list.description?.trim() && (
-                    <p className="text-xs text-secondary line-clamp-2">{list.description}</p>
+                    <p className="text-sm text-secondary line-clamp-2">{list.description}</p>
                   )}
-                  {/* The badge on the artwork already names editorial collections. */}
                   {!list.isSystemManaged && list.curatedBy?.trim() && (
                     <p className="break-words text-xs text-tertiary">by {list.curatedBy}</p>
                   )}

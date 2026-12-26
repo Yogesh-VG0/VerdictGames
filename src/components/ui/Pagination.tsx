@@ -84,8 +84,8 @@ export default function Pagination({
           <ChevronLeft className="w-4 h-4" />
         </PageLink>
 
-        <button aria-current="page" aria-expanded={showGoTo} className="min-[560px]:hidden px-2 py-2 text-sm tabular-nums" onClick={()=>setShowGoTo(value=>!value)}>
-          Page {currentPage} of {totalPages}
+        <button aria-current="page" aria-expanded={showGoTo} className="min-[560px]:hidden min-h-11 rounded-lg bg-surface-2 px-3 py-2 text-sm tabular-nums" onClick={()=>setShowGoTo(value=>!value)}>
+          Page {currentPage} of {totalPages} <span aria-hidden="true">⌄</span>
         </button>
         {/* Page numbers */}
         <div className="hidden min-[560px]:flex items-center gap-1">
@@ -94,7 +94,7 @@ export default function Pagination({
               <button
                 key={`ellipsis-${i}`}
                 onClick={() => setShowGoTo((v) => !v)}
-                className="w-10 h-10 flex items-center justify-center text-xs text-tertiary hover:text-secondary transition-colors cursor-pointer"
+                className="w-11 h-11 flex items-center justify-center text-xs text-tertiary hover:text-secondary transition-colors cursor-pointer"
                 aria-label="Go to page"
                 title="Click to jump to a page"
               >
@@ -107,7 +107,7 @@ export default function Pagination({
                 onNavigate={() => onPageChange(p)}
                 current={p === currentPage}
                 className={cn(
-                  "inline-flex items-center justify-center min-w-10 h-10 px-1.5 rounded-lg text-xs font-medium tabular-nums transition-all",
+                  "inline-flex items-center justify-center min-w-11 h-11 px-1.5 rounded-lg text-xs font-medium tabular-nums transition-all",
                   p === currentPage
                     ? "bg-accent text-accent-foreground shadow-sm shadow-accent/20"
                     : "text-secondary hover:text-foreground hover:bg-surface-2"
@@ -152,20 +152,20 @@ export default function Pagination({
           <input
             id="pagination-go-to-page"
             name="page"
-            type="number"
+            type="number" required inputMode="numeric"
             min={1}
             max={totalPages}
             value={goToValue}
             onChange={(e) => setGoToValue(e.target.value)}
             placeholder={String(currentPage)}
             aria-label="Go to page"
-            className="w-20 h-7 px-2 text-xs text-center rounded-lg border border-border bg-surface-2 text-foreground placeholder:text-tertiary focus:outline-none focus:ring-1 focus:ring-accent/40 tabular-nums [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
+            className="w-20 h-11 px-2 text-base text-center rounded-lg border border-border bg-surface-2 text-foreground placeholder:text-tertiary focus:outline-none focus:ring-1 focus:ring-accent/40 tabular-nums [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
             autoFocus
           />
           <span className="text-xs text-tertiary">of {totalPages.toLocaleString()}</span>
           <button
             type="submit"
-            className="h-7 px-3 text-xs font-medium rounded-lg bg-accent text-accent-foreground hover:bg-accent-hover transition-colors"
+            className="h-11 px-4 text-sm font-medium rounded-lg bg-accent text-accent-foreground hover:bg-accent-hover transition-colors"
           >
             Go
           </button>
@@ -176,7 +176,7 @@ export default function Pagination({
 }
 
 const navBtnClass =
-  "w-10 h-10 flex items-center justify-center rounded-lg text-secondary hover:text-foreground hover:bg-surface-2 disabled:opacity-30 disabled:cursor-not-allowed transition-all";
+  "w-11 h-11 flex items-center justify-center rounded-lg text-secondary hover:text-foreground hover:bg-surface-2 disabled:opacity-30 disabled:cursor-not-allowed transition-all";
 
 /**
  * Builds an array of page numbers (and "..." ellipsis markers) to display.

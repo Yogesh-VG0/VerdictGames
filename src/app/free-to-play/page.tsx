@@ -20,13 +20,13 @@ type ActiveTab = "free" | "subscriptions";
 function FreeGameCard({ game, priority = false }: { game: GXFreeGame; priority?: boolean }) {
   const gameHref = game.gameSlug ? `/game/${game.gameSlug}` : null;
   const artwork = (
-    <div className="relative aspect-[3/4] overflow-hidden">
+    <div className="relative catalogue-poster-frame overflow-hidden">
       {game.cover ? (
         <OrientedCardImage layout="portrait"
           image={game.cover}
           alt={game.title}
           sizes="(max-width: 640px) 50vw, (max-width: 1024px) 33vw, 20vw"
-          className="transition-transform duration-700 group-hover:scale-110"
+          className="transition-transform duration-200 motion-safe:group-hover:scale-[1.03]"
           priority={priority}
           fallbackClassName="bg-surface-2"
         />
@@ -37,7 +37,7 @@ function FreeGameCard({ game, priority = false }: { game: GXFreeGame; priority?:
       )}
       <div className="absolute inset-0 bg-gradient-to-t from-black/80 via-black/20 to-transparent" />
       <div className="absolute top-2.5 left-2.5">
-        <span className="text-[10px] font-bold text-white bg-pixel-green/80 backdrop-blur-md px-2 py-0.5 rounded-lg border border-white/10">
+        <span className="text-xs font-bold text-white bg-black/80 backdrop-blur-md px-2 py-0.5 rounded-lg border border-white/10">
           FREE
         </span>
       </div>
@@ -54,12 +54,12 @@ function FreeGameCard({ game, priority = false }: { game: GXFreeGame; priority?:
       <div className="p-3 flex-1 flex flex-col gap-1.5">
         {gameHref ? (
           <Link prefetch={false} href={gameHref}>
-            <h3 className="min-h-[2.5em] text-sm font-semibold text-foreground leading-tight line-clamp-2 group-hover:text-pixel-green transition-colors">
+            <h3 className="min-h-[2.5em] text-sm font-semibold text-foreground leading-tight [overflow-wrap:anywhere] group-hover:text-pixel-green transition-colors">
               {game.title}
             </h3>
           </Link>
         ) : (
-          <h3 className="min-h-[2.5em] text-sm font-semibold text-foreground leading-tight line-clamp-2 group-hover:text-pixel-green transition-colors">
+          <h3 className="min-h-[2.5em] text-sm font-semibold text-foreground leading-tight [overflow-wrap:anywhere] group-hover:text-pixel-green transition-colors">
             {game.title}
           </h3>
         )}
@@ -72,9 +72,9 @@ function FreeGameCard({ game, priority = false }: { game: GXFreeGame; priority?:
             target="_blank"
             rel="noopener noreferrer"
             className={cn(
-              "mt-auto flex items-center justify-center gap-1.5 w-full px-3 py-2 rounded-xl text-xs font-bold transition-all duration-200",
+              "mt-auto flex min-h-11 items-center justify-center gap-1.5 w-full px-3 py-2 rounded-xl text-xs font-bold transition-all duration-200",
               "bg-pixel-green/15 text-pixel-green border border-pixel-green/20",
-              "hover:bg-pixel-green hover:text-black hover:border-pixel-green"
+              "hover:bg-action hover:text-action-foreground hover:border-pixel-green"
             )}
           >
             <ExternalLink className="w-3 h-3" />
@@ -89,13 +89,13 @@ function FreeGameCard({ game, priority = false }: { game: GXFreeGame; priority?:
 function SubscriptionGameCard({ game, priority = false }: { game: GXTopGame; priority?: boolean }) {
   const gameHref = game.gameSlug ? `/game/${game.gameSlug}` : null;
   const artwork = (
-    <div className="relative aspect-[3/4] overflow-hidden">
+    <div className="relative catalogue-poster-frame overflow-hidden">
       {game.cover ? (
         <OrientedCardImage layout="portrait"
           image={game.cover}
           alt={game.title}
           sizes="(max-width: 640px) 50vw, (max-width: 1024px) 33vw, 20vw"
-          className="transition-transform duration-700 group-hover:scale-110"
+          className="transition-transform duration-200 motion-safe:group-hover:scale-[1.03]"
           priority={priority}
           fallbackClassName="bg-surface-2"
         />
@@ -133,12 +133,12 @@ function SubscriptionGameCard({ game, priority = false }: { game: GXTopGame; pri
       <div className="p-3 flex-1 flex flex-col gap-1.5">
         {gameHref ? (
           <Link prefetch={false} href={gameHref}>
-            <h3 className="min-h-[2.5em] text-sm font-semibold text-foreground leading-tight line-clamp-2 group-hover:text-accent transition-colors">
+            <h3 className="min-h-[2.5em] text-sm font-semibold text-foreground leading-tight [overflow-wrap:anywhere] group-hover:text-accent transition-colors">
               {game.title}
             </h3>
           </Link>
         ) : (
-          <h3 className="min-h-[2.5em] text-sm font-semibold text-foreground leading-tight line-clamp-2 group-hover:text-accent transition-colors">
+          <h3 className="min-h-[2.5em] text-sm font-semibold text-foreground leading-tight [overflow-wrap:anywhere] group-hover:text-accent transition-colors">
             {game.title}
           </h3>
         )}
@@ -151,7 +151,7 @@ function SubscriptionGameCard({ game, priority = false }: { game: GXTopGame; pri
             target="_blank"
             rel="noopener noreferrer"
             className={cn(
-              "mt-auto flex items-center justify-center gap-1.5 w-full px-3 py-2 rounded-xl text-xs font-bold transition-all duration-200",
+              "mt-auto flex min-h-11 items-center justify-center gap-1.5 w-full px-3 py-2 rounded-xl text-xs font-bold transition-all duration-200",
               "bg-accent/15 text-accent border border-accent/20",
               "hover:bg-accent hover:text-white hover:border-accent"
             )}
@@ -169,6 +169,10 @@ export default function FreeToPlayPage() {
   const [activeTab, setActiveTab] = useState<ActiveTab>("free");
   const [selectedGenre, setSelectedGenre] = useState("All");
   const [selectedService, setSelectedService] = useState("All");
+
+  const current = { genre: selectedGenre, service: selectedService };
+  const [draft, setDraft] = useState<typeof current | null>(null);
+  const selection = draft ?? current;
 
   const { data: freeGames, isLoading: freeLoading, isError: freeError, refetch: retryFree } = useQuery({
     queryKey: ["gx-free-browse"],
@@ -233,7 +237,7 @@ export default function FreeToPlayPage() {
   };
 
   return (
-    <div className="max-w-[1400px] mx-auto px-4 sm:px-6 py-6 sm:py-8 space-y-6 overflow-x-clip page-enter">
+    <div className="max-w-[1400px] mx-auto px-4 sm:px-6 py-3 sm:py-6 space-y-4 overflow-x-clip page-enter">
       {/* Quick Nav */}
       <GXPageNav />
 
@@ -253,9 +257,9 @@ export default function FreeToPlayPage() {
       {/* Tabs */}
       <div className="flex gap-2.5 overflow-x-auto scrollbar-hide pb-1 -mx-4 px-4 sm:mx-0 sm:px-0">
         <button
-          onClick={() => handleTabChange("free")}
+          aria-pressed={activeTab === "free"} onClick={() => handleTabChange("free")}
           className={cn(
-            "flex items-center gap-2 px-4 py-2.5 rounded-xl text-sm font-medium whitespace-nowrap transition-all",
+            "flex min-h-11 items-center gap-2 px-3 py-2 rounded-xl text-sm font-medium transition-all",
             activeTab === "free"
               ? "bg-pixel-green/20 text-pixel-green border border-pixel-green/30 shadow-sm"
               : "bg-surface border border-border text-secondary hover:text-foreground hover:border-border-hover"
@@ -265,9 +269,9 @@ export default function FreeToPlayPage() {
           Free Games
         </button>
         <button
-          onClick={() => handleTabChange("subscriptions")}
+          aria-pressed={activeTab === "subscriptions"} onClick={() => handleTabChange("subscriptions")}
           className={cn(
-            "flex items-center gap-2 px-4 py-2.5 rounded-xl text-sm font-medium whitespace-nowrap transition-all",
+            "flex min-h-11 items-center gap-2 px-3 py-2 rounded-xl text-sm font-medium transition-all",
             activeTab === "subscriptions"
               ? "bg-accent/20 text-accent border border-accent/30 shadow-sm"
               : "bg-surface border border-border text-secondary hover:text-foreground hover:border-border-hover"
@@ -279,18 +283,29 @@ export default function FreeToPlayPage() {
       </div>
 
       <div className="discovery-layout">
-        <DiscoverySidebar label="Free game filters" summary={[selectedService, selectedGenre].filter(value => value !== "All").join(" · ") || "All genres"}>
+        <DiscoverySidebar label="Free game filters" count={Number(selectedService !== "All") + Number(selectedGenre !== "All")}
+          draft={{ begin: () => setDraft(current), cancel: () => setDraft(null), apply: () => {
+            if (!draft) return;
+            setSelectedService(draft.service);
+            setSelectedGenre(draft.genre);
+
+            setDraft(null);
+          } }}
+          onClear={() => setDraft({ genre: 'All', service: 'All' })}
+          summary={[selectedService, selectedGenre].filter(value => value !== "All").join(" · ") || "All genres"}>
           {activeTab === "subscriptions" && services.length > 1 && <div className="grid gap-2">
             <label htmlFor="free-to-play-service" className="text-sm text-secondary">Service</label>
-            <SortDropdown id="free-to-play-service" selected={selectedService} onChange={setSelectedService}
+            <SortDropdown id="free-to-play-service" selected={selection.service}
+              onChange={value => draft ? setDraft({ ...draft, service: value }) : setSelectedService(value)}
               options={[{ value: "All", label: "All Services" }, ...services.map(value => ({ label: value, value }))]} />
           </div>}
           {genres.length > 1 && <div className="grid gap-2">
             <label htmlFor="free-to-play-genre" className="text-sm text-secondary">Genre</label>
-            <SortDropdown id="free-to-play-genre" selected={selectedGenre} onChange={setSelectedGenre}
+            <SortDropdown id="free-to-play-genre" selected={selection.genre}
+              onChange={value => draft ? setDraft({ ...draft, genre: value }) : setSelectedGenre(value)}
               options={[{ value: "All", label: "All Genres" }, ...genres.map(value => ({ label: value, value }))]} />
           </div>}
-          {(selectedGenre !== "All" || selectedService !== "All") && <button className="min-h-11 text-sm text-accent underline"
+          {(selectedGenre !== "All" || selectedService !== "All") && <button className="hidden min-h-11 text-sm text-accent underline lg:block"
             onClick={() => { setSelectedGenre("All"); setSelectedService("All"); }}>Reset filters</button>}
         </DiscoverySidebar>
         <div className="min-w-0 space-y-4">
@@ -316,7 +331,7 @@ export default function FreeToPlayPage() {
           </button>
         </div>
       ) : (
-        <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 xl:grid-cols-5 gap-4">
+        <div className="discovery-grid grid grid-cols-2 gap-3 sm:gap-4">
           {activeTab === "free"
             ? filteredFree.map((game, i) => (
                 <motion.div

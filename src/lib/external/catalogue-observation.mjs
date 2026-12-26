@@ -4,6 +4,7 @@ import { igdbVerifiedReleaseFields } from './igdb-record.mjs';
 import { matchedIgdbArtwork } from '../utils/artwork-policy.mjs';
 import { storeReleasePatch } from '../utils/store-release-history.mjs';
 import { steamVerifiedFullRelease } from './steam-release-evidence.mjs';
+import { reviewedGameMetadata } from '../utils/reviewed-game-metadata.mjs';
 
 // Reuse only the exact app already returned by the bounded re-enrichment job.
 // A store port alone cannot replace the original worldwide release day.
@@ -124,7 +125,8 @@ export function protectIgdbMilestones(existing, record, source) {
   }
   return { release_date:record.release_date || existing.release_date, release_status:record.release_status || existing.release_status };
 }
-export function preserveRefreshEvidence(patch, previous) {
+/** @param {Array<{name:string}> | null} [observedModes] */
+export function preserveRefreshEvidence(patch, previous, observedModes) {
   delete patch.slug;
   delete patch.featured;
   delete patch.trending;
@@ -141,6 +143,31 @@ export function preserveRefreshEvidence(patch, previous) {
         (Array.isArray(value) && !value.length)) delete patch[key];
   }
   if (!patch.cover_image) delete patch.media_source;
+  // A partial platform response must not undo a reviewed edition correction.
+  // Only protect a value already stored. Applying a proposed correction is
+  // separate from a routine refresh and requires a matching before-image.
+  if (Array.isArray(previous.platforms) && Array.isArray(patch.platforms)) {
+    const reviewed = reviewedGameMetadata(previous).platforms;
+    if (reviewed?.length && reviewed.length === previous.platforms.length &&
+        reviewed.every(platform => previous.platforms.includes(platform))) {
+      const checked = reviewedGameMetadata({ ...previous, platforms:patch.platforms }).platforms;
+      if (reviewed.some(platform => !patch.platforms.includes(platform)) ||
+          !checked || patch.platforms.some(platform => !checked.includes(platform))) delete patch.platforms;
+    }
+  }
+  // Partial provider tags can replace the ordinary tags without erasing
+  // explicit modes observed on an earlier visit to the same edition.
+  if (!observedModes?.length && Array.isArray(patch.tags) && Array.isArray(previous.tags)) {
+    const modes = previous.tags.filter(tag => typeof tag === 'string' && /^(single[ _-]?player|multi[ _-]?player|co[ _-]?op)$/i.test(tag));
+    const key = tag => String(tag).toLowerCase().replace(/[ _-]/g, '');
+    const present = new Set(patch.tags.map(key));
+    for (const mode of modes) {
+      if (!present.has(key(mode))) {
+        patch.tags = [...patch.tags, mode];
+        present.add(key(mode));
+      }
+    }
+  }
   if (previous.tags?.some(tag => /^early[ _-]access$/i.test(tag)) && !previous.release_status &&
       !patch.release_status && !patch.tags?.some(tag => /^early[ _-]access$/i.test(tag))) delete patch.tags;
   // Never replace a measured review pool with a provider fallback. Treat

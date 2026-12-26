@@ -34,7 +34,8 @@ import {steamRefreshPriority} from './steam-refresh-priority.mjs';
 import {bindRotationLease, ownedRotationCandidate} from './vercel-rotation-source.mjs';
 import { runCatalogueWrite } from './guarded-catalogue-write.mjs';
 import { hltbPlaytimeFields, selectHltbPlaytime } from "../../src/lib/external/hltb-playtime.mjs";
-import { computeProviderVerdict, getVerdictLabel, normalizedScore, validSteamReviewCounts } from '../../src/lib/utils/scoring.ts';
+import { ingestionVerdict, getVerdictLabel, normalizedScore, validSteamReviewCounts } from '../../src/lib/utils/scoring.ts';
+export { observedScoreSource } from '../../src/lib/utils/scoring.ts';
 
 // ══════════════════════════════════════════════════
 // Configuration
@@ -343,8 +344,9 @@ function genPros(game, sr, igdb, players) {
     } else if (pct >= 75) pros.push(`${sr.review_score_desc} Steam reviews (${pct}% positive)`); }
   if (players > 5000) pros.push(`Active community with ${players.toLocaleString()} concurrent players`);
   else if (players > 500) pros.push(`Healthy player count of ${players.toLocaleString()} concurrent`);
-  if (igdb?.aggregated_rating >= 80) pros.push(`Critically acclaimed (${Math.round(igdb.aggregated_rating)}/100 critic average)`);
-  if (pros.length < 2 && game.rating >= 4) pros.push(`Highly rated by ${(game.ratings_count ?? 0).toLocaleString()} players`);
+  if (normalizedScore(igdb?.aggregated_rating) >= 80) pros.push(`Critically acclaimed (${Math.round(igdb.aggregated_rating)}/100 critic average)`);
+  if (pros.length < 2 && game.rating >= 4 && game.rating <= 5 && Number.isSafeInteger(game.ratings_count) && game.ratings_count > 0)
+    pros.push(`Rated ${game.rating}/5 from ${game.ratings_count.toLocaleString()} RAWG ratings`);
   return pros.slice(0, 4);
 }
 
@@ -363,15 +365,6 @@ const ROTATION_OBSERVATIONS = new Set([
   'hltb_main', 'hltb_extras', 'hltb_completionist', 'hltb_last_fetched',
   'last_enriched_at', 'enrichment_sources',
 ]);
-
-// Use validated samples from computeProviderVerdict. A zero-vote response
-// can verify identity without providing any evidence for a score.
-export function observedScoreSource(verdict, igdbRating, metacritic) {
-  if (verdict.steamTotalCount > 0) return 'steam';
-  if (normalizedScore(igdbRating) > 0) return 'igdb';
-  if (normalizedScore(metacritic) > 0) return 'metacritic';
-  return verdict.communityScore != null ? 'rawg' : null;
-}
 
 // The normal ownership check can accept a stored ID alone. For a protected
 // gallery, also corroborate the edition independently of that stored ID.
@@ -431,7 +424,7 @@ export async function ingestGameDirect(sql, query, options = {}) {
   };
   const fullRotation = Boolean(admittedRotation && options.rotationEvidence instanceof Map && !options.rotating);
   const [target] = expectedGameId ? await sql`SELECT id, slug, release_status, release_date::text, tags, steam_total_count, is_free, monetization, header_image, igdb_id,
-    rawg_id, steam_app_id, is_featured_manual,
+    rawg_id, steam_app_id, is_featured_manual, manual_score, platforms, updated_at::text AS input_revision,
     CASE WHEN ${fullRotation} AND g.igdb_id>0 THEN NOT EXISTS (
       SELECT 1 FROM public.games sibling WHERE sibling.igdb_id=g.igdb_id AND sibling.id<>g.id
     ) ELSE false END AS unique_igdb
@@ -497,7 +490,7 @@ export async function ingestGameDirect(sql, query, options = {}) {
       LIMIT 1`;
     if (conflict) return { success: false, message: "Provider identity already belongs to another game" };
   }
-  const matches = target ? [target] : await sql`SELECT id, slug, release_status, release_date::text, tags, steam_total_count, is_free, monetization, header_image, igdb_id, rawg_id, steam_app_id, is_featured_manual
+  const matches = target ? [target] : await sql`SELECT id, slug, release_status, release_date::text, tags, steam_total_count, is_free, monetization, header_image, igdb_id, rawg_id, steam_app_id, is_featured_manual, manual_score, platforms, updated_at::text AS input_revision
     FROM games WHERE slug = ${slug} OR rawg_id = ${best.id} LIMIT 2`;
   const [existing] = matches;
   if (matches.length > 1 || (existing?.rawg_id != null && Number(existing.rawg_id) !== best.id)) {
@@ -508,6 +501,8 @@ export async function ingestGameDirect(sql, query, options = {}) {
   }
   if (existing && !forceRefresh) return rejected(best, true) ??
     { success: true, gameId: existing.id, slug: existing.slug, title: best.name, rawgId: best.id, message: "Already exists.", alreadyExisted: true };
+
+  if (existing?.manual_score != null) return { success: false, message: 'Manual score retained. Automatic refresh deferred.' };
 
   // ── 4. Fetch full details ──
   const rotation = admittedRotation && options.rotationEvidence instanceof Map && target;
@@ -600,16 +595,14 @@ export async function ingestGameDirect(sql, query, options = {}) {
   if (wikiData) { wikiExcerpt = wikiData.excerpt; wikiUrl = wikiData.url; sources.push("wikipedia"); }
 
   // ── Compute scores ──
-  const verdict = computeProviderVerdict({
-    steamPositiveCount: steamRev?.total_positive ?? null, steamTotalCount: steamRev?.total_reviews ?? null,
+  const verdict = ingestionVerdict(steamRev, existing?.steam_total_count, {
     rawgRating: fullGame.rating ?? null, rawgCount: fullGame.ratings_count ?? null,
     igdbRating: ie?.igdbRating ?? null, metacritic: fullGame.metacritic ?? null,
   });
-  const scoreSrc = observedScoreSource(verdict, ie?.igdbRating, fullGame.metacritic);
-  if (!scoreSrc) return { success:false, gameId:null, slug:null, alreadyExisted:Boolean(existing),
+  if (!verdict) return { success:false, gameId:null, slug:null, alreadyExisted:Boolean(existing),
     message:'No measured score source. Deferred pending provider evidence.' };
   const { communityScore: commScore, criticScore: critScore, criticSourceCount: critN,
-    reviewCount: revCount, confidence: conf, verdictScore: finalScore,
+    reviewCount: revCount, confidence: conf, verdictScore: finalScore, scoreSource: scoreSrc,
     steamPositiveCount: sPos, steamTotalCount: sTot } = verdict;
   const artworkSteamId = existing?.steam_app_id != null && existing.steam_app_id !== steamAppId ? null : steamAppId;
   const artworkIgdb = igdbData;
@@ -777,6 +770,10 @@ export async function ingestGameDirect(sql, query, options = {}) {
       "monetization","developer","publisher","media_source","steam_url"])}, updated_at::text AS write_revision
       FROM games WHERE id = ${existing.id}`;
 
+    // Do not adopt a revision written during provider I/O. A newer score,
+    // manual credit or platform correction has priority over this observation.
+    if (!cur?.write_revision || cur.write_revision !== existing.input_revision)
+      return { success: false, message: 'Catalogue revision changed during provider refresh' };
     let upd = {};
     for (const [key, val] of Object.entries(rec)) {
       if (ALWAYS_PRESERVE.has(key)) continue;
@@ -830,7 +827,7 @@ export async function ingestGameDirect(sql, query, options = {}) {
     delete upd.peak_players_24h;
     if (cur?.cover_image && !Object.hasOwn(upd, 'cover_image')) upd.media_source = cur.media_source;
 
-    preserveRefreshEvidence(upd, existing);
+    preserveRefreshEvidence(upd, existing, igdbData?.game_modes);
     if (compact) preserveCompactFields(upd, evidence, cur);
     let updateHeader = header && header !== existing.header_image;
     if (vercelRefresh) ({ upd, evidence, updateHeader } = vercelObservationPatch(upd, existing, evidence,

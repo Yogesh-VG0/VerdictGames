@@ -9,7 +9,7 @@ export default function UpcomingPreview({ game, timing }: { game: RawgListGameIt
     <button type="button" aria-haspopup="dialog" aria-label={`Preview ${game.name}`}
       onClick={() => setOpen(true)}
       className="absolute inset-0 z-10 cursor-pointer rounded-2xl focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent">
-      <span className="absolute right-2 top-2 rounded-lg bg-black/80 px-2 py-1 text-xs font-semibold text-white">Preview</span>
+
     </button>
     {open && <dialog ref={node => { if (node && !node.open) node.showModal(); }}
       aria-label={game.name} onClose={() => setOpen(false)}

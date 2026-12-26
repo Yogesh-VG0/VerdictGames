@@ -492,40 +492,60 @@ export async function getUserReviews(username: string): Promise<Review[]> {
    LIBRARY QUERIES (Authenticated)
    ═══════════════════════════════════════════════════ */
 
+function libraryRequest(accountId?: string, signal?: AbortSignal): RequestInit {
+  return {
+    headers: accountId ? { "x-verdict-account": accountId } : undefined,
+    signal: boundedClientSignal(signal),
+    cache: "no-store",
+  };
+}
+
+export type LibraryEntry = UserGame & { updatedAt?: string };
+
 /** Get user's game library. */
-export async function getLibrary(status?: string): Promise<UserGame[]> {
+export async function getLibrary(status?: string, accountId?: string, signal?: AbortSignal): Promise<LibraryEntry[]> {
   const params = status ? `?status=${status}` : "";
-  return apiFetchOrThrow<UserGame[]>(`/api/library${params}`);
+  return apiFetchOrThrow<LibraryEntry[]>(`/api/library${params}`, libraryRequest(accountId, signal));
 }
 
 /** Add or update a game in library. */
 export async function updateLibraryGame(data: {
   gameId: string;
+  expectedUpdatedAt?: string;
   status?: LibraryStatus;
   personalRating?: number;
   hoursPlayed?: number;
   notes?: string;
   startedAt?: string;
   completedAt?: string;
-}): Promise<UserGame | null> {
-  return apiFetch<UserGame>("/api/library", {
+}, accountId: string): Promise<UserGame> {
+  // Older deployments require gameId and cannot check the account header or
+  // revision. A guarded write must fail closed if an open tab crosses rollback.
+  const { gameId, ...changes } = data;
+  const saved = await apiFetchOrThrow<UserGame>("/api/library", {
+    ...libraryRequest(accountId),
     method: "POST",
-    body: JSON.stringify(data),
+    body: JSON.stringify({ guardedGameId: gameId, ...changes }),
   });
+  if (saved.gameId !== data.gameId || (data.status && saved.status !== data.status) ||
+      (data.notes !== undefined && saved.notes !== data.notes)) throw new Error("Library change was not confirmed.");
+  return saved;
 }
 
 /** Remove a game from library. */
-export async function removeFromLibrary(gameId: string): Promise<boolean> {
-  const result = await apiFetch<{ removed: boolean }>("/api/library", {
+export async function removeFromLibrary(gameId: string, accountId: string, expectedUpdatedAt?: string): Promise<boolean> {
+  const result = await apiFetchOrThrow<{ removed: boolean }>("/api/library", {
+    ...libraryRequest(accountId),
     method: "DELETE",
-    body: JSON.stringify({ gameId }),
+    body: JSON.stringify({ guardedGameId: gameId, expectedUpdatedAt }),
   });
-  return result?.removed ?? false;
+  if (result.removed !== true) throw new Error("Library removal was not confirmed.");
+  return true;
 }
 
 /** Get library stats. */
-export async function getLibraryStats(): Promise<LibraryStats | null> {
-  return apiFetchOrThrow<LibraryStats>("/api/library/stats");
+export async function getLibraryStats(accountId?: string, signal?: AbortSignal): Promise<LibraryStats | null> {
+  return apiFetchOrThrow<LibraryStats>("/api/library/stats", libraryRequest(accountId, signal));
 }
 
 /* ═══════════════════════════════════════════════════

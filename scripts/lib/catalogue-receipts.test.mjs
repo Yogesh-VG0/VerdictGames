@@ -238,12 +238,18 @@ test('pace replaces the success label only with complete journal proof',async()=
 });
 
 test('a slot needs both its single claim and a finished receipt',async()=>{
-  const {unfinishedSlots}=await import('./catalogue-receipts.mjs');
+  const {inspectSlotOutcomes}=await import('./catalogue-receipts.mjs');
   const claim=(job,state='claimed')=>({job,slot:'2026-12-25T06:47:00.000Z',state});
   const done={job_name:'re-enrich',slot:'2026-12-25T06:47:00.000Z',status:'error',finished_at:new Date()};
-  assert.deepEqual(unfinishedSlots([claim('re-enrich'),claim('refresh-player-counts')],[done]),[]);
-  for(const receipts of [[],[{...done,finished_at:null}],[{...done,status:'running'}],[{...done,slot:'2026-12-24T06:47:00.000Z'}]])
-    assert.deepEqual(unfinishedSlots([claim('re-enrich')],receipts),['re-enrich 12-25T06:47']);
+  assert.deepEqual(inspectSlotOutcomes([claim('re-enrich'),claim('refresh-player-counts')],[done]),
+    {missing:['refresh-player-counts 12-25T06:47'],failed:['re-enrich 12-25T06:47'],empty:[]});
+  for(const receipts of [[],[done,done],[{...done,finished_at:null}],[{...done,status:'running'}],[{...done,slot:'2026-12-24T06:47:00.000Z'}]])
+    assert.deepEqual(inspectSlotOutcomes([claim('re-enrich')],receipts).missing,['re-enrich 12-25T06:47']);
   for(const state of ['missing-claim','conflicting-claim'])
-    assert.equal(unfinishedSlots([claim('refresh-player-counts',state)],[done]).length,1);
+    assert.equal(inspectSlotOutcomes([claim('refresh-player-counts',state)],[done]).missing.length,1);
+  for(const job_name of ['refresh-player-counts','refresh-trending','refresh-upcoming-snapshot']) {
+    const receipt = {...done,job_name,status:'success',rows_updated:0};
+    assert.equal(inspectSlotOutcomes([claim(job_name)],[receipt]).empty.length,job_name==='refresh-upcoming-snapshot'?0:1);
+    assert.deepEqual(inspectSlotOutcomes([claim(job_name)],[{...receipt,rows_updated:36}]),{missing:[],failed:[],empty:[]});
+  }
 });

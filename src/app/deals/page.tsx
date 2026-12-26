@@ -19,6 +19,10 @@ export default function DealsPage() {
   const [selectedStore, setSelectedStore] = useState("All");
   const [sortMode, setSortMode] = useState<SortMode>("discount");
 
+  const current = { genre: selectedGenre, store: selectedStore, sort: sortMode };
+  const [draft, setDraft] = useState<typeof current | null>(null);
+  const selection = draft ?? current;
+
   const { data: deals, isLoading, isError, refetch } = useQuery({
     queryKey: ["gx-deals-browse"],
     queryFn: ({ signal }) => getGXDeals(signal),
@@ -59,7 +63,7 @@ export default function DealsPage() {
   const activeListingSort = listingSorts.find(option => option.value === sortMode) ?? listingSorts[0];
 
   return (
-    <div className="max-w-[1400px] mx-auto px-4 sm:px-6 py-6 sm:py-8 space-y-6 overflow-x-clip page-enter">
+    <div className="max-w-[1400px] mx-auto px-4 sm:px-6 py-3 sm:py-6 space-y-4 overflow-x-clip page-enter">
       {/* Quick Nav */}
       <GXPageNav />
 
@@ -72,27 +76,39 @@ export default function DealsPage() {
           </span>
         </h1>
         <p className="text-sm text-secondary mt-1">
-          Store listings and published discounts from GX Corner. Confirm prices with the retailer.
+          US offers from GX Corner. Check final prices and availability at the store.
         </p>
       </div>
 
       <div className="discovery-layout">
-        <DiscoverySidebar label="Deal filters" summary={[selectedStore,selectedGenre].filter(value => value !== "All").join(" · ") || activeListingSort.label}>
+        <DiscoverySidebar label="Deal filters" count={Number(selectedStore !== "All") + Number(selectedGenre !== "All")}
+          draft={{ begin: () => setDraft(current), cancel: () => setDraft(null), apply: () => {
+            if (!draft) return;
+            setSelectedStore(draft.store);
+            setSelectedGenre(draft.genre);
+            setSortMode(draft.sort);
+            setDraft(null);
+          } }}
+          onClear={() => setDraft({ genre: 'All', store: 'All', sort: listingSorts[0].value })}
+          summary={[selectedStore,selectedGenre].filter(value => value !== "All").join(" · ") || activeListingSort.label}>
           <div className="grid gap-2">
             <label htmlFor="deals-page-sort" className="text-sm text-secondary">Sort deals</label>
-            <SortDropdown id="deals-page-sort" name="sort" selected={activeListingSort.value} onChange={setSortMode} options={listingSorts} />
+            <SortDropdown id="deals-page-sort" name="sort" selected={draft && listingSorts.some(option => option.value === draft.sort) ? draft.sort : activeListingSort.value}
+              onChange={value => draft ? setDraft({ ...draft, sort: value }) : setSortMode(value)} options={listingSorts} />
           </div>
           {stores.length > 1 && <div className="grid gap-2">
             <label htmlFor="deals-store" className="text-sm text-secondary">Store</label>
-            <SortDropdown id="deals-store" selected={selectedStore} onChange={setSelectedStore}
+            <SortDropdown id="deals-store" selected={selection.store}
+              onChange={value => draft ? setDraft({ ...draft, store: value }) : setSelectedStore(value)}
               options={[{ value: "All", label: "All Stores" }, ...stores.map(value => ({ label: value, value }))]} />
           </div>}
           {genres.length > 1 && <div className="grid gap-2">
             <label htmlFor="deals-genre" className="text-sm text-secondary">Genre</label>
-            <SortDropdown id="deals-genre" selected={selectedGenre} onChange={setSelectedGenre}
+            <SortDropdown id="deals-genre" selected={selection.genre}
+              onChange={value => draft ? setDraft({ ...draft, genre: value }) : setSelectedGenre(value)}
               options={[{ value: "All", label: "All Genres" }, ...genres.map(value => ({ label: value, value }))]} />
           </div>}
-          {(selectedGenre !== "All" || selectedStore !== "All") && <button className="min-h-11 text-sm text-accent underline"
+          {(selectedGenre !== "All" || selectedStore !== "All") && <button className="hidden min-h-11 text-sm text-accent underline lg:block"
             onClick={() => { setSelectedGenre("All"); setSelectedStore("All"); }}>Reset filters</button>}
         </DiscoverySidebar>
         <div className="min-w-0 space-y-4">
@@ -114,7 +130,7 @@ export default function DealsPage() {
           </button>
         </div>
       ) : (
-        <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 xl:grid-cols-5 gap-4">
+        <div className="discovery-grid grid grid-cols-2 gap-3 sm:gap-4">
           {filtered.map((deal, i) => (
             <motion.div
               key={deal.id}

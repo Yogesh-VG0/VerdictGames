@@ -22,24 +22,24 @@ export default async function DevelopersPage({ searchParams }: Props) {
   const params = await searchParams;
   const { q, sort, total, page, pages, entries, href } = studioPage(await publicStudioDirectory(), params);
   return (
-    <div className="mx-auto max-w-6xl space-y-6 px-4 py-6 sm:px-6 sm:py-10">
+    <div className="mx-auto max-w-6xl space-y-4 px-4 py-4 sm:px-6 sm:py-10">
       <header className="space-y-2">
         <Link href="/explore" prefetch={false} className="inline-block text-sm font-medium text-accent hover:underline">Explore games</Link>
-        <h1 className="text-3xl font-bold text-foreground sm:text-4xl">Game developers</h1>
+        <h1 className="text-2xl font-bold text-foreground sm:text-3xl">Game developers</h1>
         <p className="text-sm leading-relaxed text-secondary">
-          Discover studios by their credited games in our catalogue. Select a studio to see its games, platforms and scores.
+          Find a studio to explore its games, platforms and scores.
         </p>
       </header>
       <form key={JSON.stringify([q, sort])} role="search" action="/developers" method="get"
-        className="grid items-end gap-3 rounded-2xl border border-border bg-surface p-4 sm:grid-cols-[minmax(0,1fr)_auto_auto]">
-        <label className="grid min-w-0 gap-1 text-sm text-secondary">
+        className="grid grid-cols-[minmax(0,1fr)_auto] items-end gap-2 sm:grid-cols-[minmax(0,1fr)_auto_auto]">
+        <label className="col-span-full grid min-w-0 gap-1 text-sm text-secondary sm:col-span-1">
           Studio name
           <input type="search" name="q" defaultValue={q} maxLength={120} placeholder="Search developers"
             className="min-h-11 min-w-0 rounded-xl border border-control-border bg-background px-3 text-base text-foreground" />
         </label>
-        <label className="grid gap-1 text-sm text-secondary">
+        <label className="grid min-w-0 gap-1 text-sm text-secondary">
           Sort by
-          <select name="sort" defaultValue={sort} className="vg-select min-h-11 w-full text-foreground">
+          <select name="sort" defaultValue={sort} className="vg-select min-h-11 min-w-0 w-full text-foreground">
             <option value="count">Most credited games</option>
             <option value="name">Name A–Z</option>
           </select>
@@ -51,14 +51,14 @@ export default async function DevelopersPage({ searchParams }: Props) {
         {(q || sort === 'name' || page !== 1) && <Link href="/developers" prefetch={false} className="text-accent hover:underline">Reset search</Link>}
       </div>
       {entries.length ? (
-        <ul className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
+        <ul className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3">
           {entries.map(studio => (
             <li key={studio.slug} className="min-w-0">
               <Link href={'/developers/' + studio.slug} prefetch={false}
-                className="group flex h-full flex-col gap-2 rounded-2xl border border-border bg-surface p-4 hover:border-accent/50 focus-visible:outline-2 focus-visible:outline-accent motion-safe:transition-colors">
-                <span className="text-xs font-medium text-accent">{studio.count} {studio.count === 1 ? 'game' : 'games'}</span>
-                <h2 className="break-words font-semibold text-foreground group-hover:text-accent">{studio.name}</h2>
-                <p className="mt-auto truncate text-sm text-secondary">{studio.sample}</p>
+                className="group grid h-full grid-cols-[minmax(0,1fr)_auto] items-center gap-x-2 gap-y-1 rounded-xl border border-border bg-surface px-3 py-3 hover:border-accent/50 focus-visible:outline-2 focus-visible:outline-accent motion-safe:transition-colors">
+                <span className="col-start-2 row-start-1 text-xs font-medium tabular-nums text-accent">{studio.count} {studio.count === 1 ? 'game' : 'games'}</span>
+                <h2 className="col-start-1 row-start-1 break-words font-semibold text-foreground group-hover:text-accent">{studio.name}</h2>
+                <p className="col-span-full truncate text-sm text-secondary">{studio.sample}</p>
               </Link>
             </li>
           ))}

@@ -144,6 +144,8 @@ try {
     assert.equal(await titleFilter.inputValue(), '');
     await titleFilter.fill('Ownership Adventure');
     assert.equal(await page.getByText(/^Separate Backlog/).count(), 0);
+    await page.locator('main summary').filter({ hasText: 'Export' }).click();
+    await page.getByText('Private JSON includes ratings, playtime and notes.', { exact: true }).waitFor();
     const downloaded = page.waitForEvent('download');
     await page.getByRole('button', { name: 'Export shown games' }).click();
     const file = await downloaded;

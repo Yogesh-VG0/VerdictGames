@@ -45,7 +45,10 @@ it.each([
     expect(html).not.toContain('href="/search?sort=');
     expect(html).toContain('href="/explore?type=popular-in-year&amp;platform=PC"');
     expect(html).toContain('href="/explore?platform=PC&amp;genre=Action&amp;sort=trending&amp;activity=popular"');
-    const selected = Array.from(html.matchAll(/<a [^>]*aria-current="page"[^>]*>([^<]+)<\/a>/g), match => match[1]);
+    const selected = Array.from(html.matchAll(/<a [^>]*aria-current="page"[^>]*>(.*?)<\/a>/g),
+      match => match[1].replace(/<[^>]*>/g, ''));
+    expect(html.match(/aria-label="Explore collections"/g)).toHaveLength(1);
+    expect(html).toContain('href="/explore?type=genre&amp;genre=action&amp;platform=PC"');
     expect(selected).toEqual([label]);
   } finally {
     vi.unstubAllEnvs();

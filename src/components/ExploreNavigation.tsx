@@ -2,9 +2,10 @@
 
 import Link from 'next/link';
 import { useCallback, useState } from 'react';
-import { ChevronDown } from 'lucide-react';
+import GradientText from './ui/GradientText';
+import { ChevronDown, CalendarDays, CalendarRange, Heart, Trophy, Sparkles, Shapes, TrendingUp, Users, Building2, Gem, MessagesSquare, Star, Medal, Check } from 'lucide-react';
 import type { RawgListType } from '@/lib/api';
-import { discoveryGroups, discoveryLink } from '@/lib/utils/explore-filters';
+import { EXPLORE_GENRES, discoveryGroups, discoveryLink } from '@/lib/utils/explore-filters';
 import Sheet from '@/components/ui/Sheet';
 import { cn } from '@/lib/utils';
 
@@ -22,11 +23,13 @@ type Scope = {
 };
 
 function collectionGroups({ platform, activeTab, sort, activity, activeHref = '/explore', scopedHref = href => href }: Scope) {
+  const charts = process.env.NEXT_PUBLIC_VERDICT_CHARTS === '1';
+  const mobileStore = platform === 'Android' || platform === 'iOS';
   return [
     { title: 'Collections', links: TABS.map(tab => ({
-      label: tab.label, href: discoveryLink('/explore?type=' + tab.id, platform), active: activeTab === tab.id,
+      label: tab.label, href: activeTab === tab.id ? activeHref : discoveryLink('/explore?type=' + tab.id, platform), active: activeTab === tab.id,
     })) },
-    ...discoveryGroups({platform}, process.env.NEXT_PUBLIC_VERDICT_CHARTS === '1').map(group => ({
+    ...discoveryGroups({platform}, charts).map(group => ({
       title: group.title, links: group.links.map(({ label, href }) => {
         const target = new URLSearchParams(href.split('?')[1]);
         const active = !!sort && target.get('sort') === sort &&
@@ -34,49 +37,74 @@ function collectionGroups({ platform, activeTab, sort, activity, activeHref = '/
         return { label, href: active ? activeHref : scopedHref(href), active };
       }),
     })),
+    // These rankings have no mobile-store cohort. Make the scope change
+    // explicit and drop the incompatible filter only on these links.
+    ...(mobileStore && charts ? [{
+      title: 'More charts · All platforms',
+      links: discoveryGroups({ platform: '' }, true)
+        .flatMap(group => group.links)
+        .filter(link => ['highest-rated', 'hidden-gems', 'most-reviewed'].includes(
+          new URLSearchParams(link.href.split('?')[1]).get('sort') ?? ''))
+        .map(link => ({ ...link, active: false })),
+    }] : []),
   ];
 }
 
-function CollectionLinks({ onChoose, className, ...scope }: Scope & { onChoose?: () => void; className?: string }) {
-  return <nav aria-label="Explore collections" className={className}>
+const icons: Record<string, typeof Heart> = {
+  'Most Anticipated': Heart, 'Best by Year': CalendarDays, 'All-Time Top 250': Trophy,
+  'New Releases': Sparkles, 'By Genre': Shapes, 'Verdict Picks': Medal, 'Highest Rated': Star,
+  'Hidden Gems': Gem, 'Most Reviewed': MessagesSquare, 'Trending Up': TrendingUp,
+  'Most Played': Users, 'Upcoming by date': CalendarRange, 'Game developers': Building2,
+};
+
+function CollectionLinks({ onChoose, ...scope }: Scope & { onChoose: () => void }) {
+  return <nav aria-label="Explore collections" className="space-y-4">
     {collectionGroups(scope).map(group => <div key={group.title}>
-      <h2 className="mb-1 px-3 text-xs font-semibold text-secondary">{group.title}</h2>
-      <ul className={onChoose && 'grid grid-cols-2 gap-1'}>
-        {group.links.map(({ label, href, active }) => <li key={label}>
-          <Link href={href} prefetch={false} aria-current={active ? 'page' : undefined} onClick={onChoose}
-            className={cn("flex min-h-11 items-center rounded-lg px-3 text-sm focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent motion-safe:transition-colors lg:min-h-9",
-              active ? "bg-accent/15 font-semibold text-accent" : "text-foreground hover:bg-surface-2 lg:text-secondary lg:hover:text-foreground")}>
-            {label}
-          </Link>
-        </li>)}
+      <h3 className="mb-1 px-2 text-sm font-semibold text-secondary">{group.title}</h3>
+      <ul className="grid grid-cols-2 gap-1 max-[359px]:grid-cols-1">
+        {group.links.map(({ label, href, active }) => {
+          const Icon = icons[label] ?? Shapes;
+          return <li key={label}>
+            <Link href={href} prefetch={false} aria-current={active ? 'page' : undefined} onClick={onChoose}
+              className={cn("flex min-h-11 items-center gap-2 rounded-lg px-2 py-1 text-sm focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent motion-safe:transition-colors",
+                active ? "bg-accent/15 font-semibold text-accent" : "text-foreground hover:bg-surface-2")}>
+              <Icon size={17} aria-hidden="true" className="shrink-0 text-accent" />{label}
+              {active && <Check size={15} aria-hidden="true" className="ml-auto shrink-0" />}
+            </Link>
+          </li>;
+        })}
       </ul>
     </div>)}
+    <div>
+      <h3 className="mb-1 px-2 text-sm font-semibold text-secondary">Genres</h3>
+      <div className="grid grid-cols-3 gap-1 max-[359px]:grid-cols-2">
+        {Object.entries(EXPLORE_GENRES).map(([slug, name]) => <Link key={slug} prefetch={false}
+          className="flex min-h-11 items-center justify-center rounded-lg bg-surface-2 px-1 text-sm hover:text-accent"
+          href={discoveryLink('/explore?type=genre&genre=' + slug, scope.platform)} onClick={onChoose}>{name}</Link>)}
+      </div>
+    </div>
   </nav>;
 }
 
-/** The page heading names the collection. Below the desktop layout it also
- * opens the full list, so there is one place to switch. */
-export function ExploreHeader({ title, count, ...scope }: Scope & { title: string; count?: string }) {
+export function ExploreHeader({ title, count, description, ...scope }: Scope & { title: string; count?: string; description?: string }) {
   const [open, setOpen] = useState(false);
   const close = useCallback(() => setOpen(false), []);
-  const name = <span className="bg-gradient-to-r from-pink-500 via-rose-400 to-amber-400 bg-clip-text text-transparent">{title}</span>;
   return (
-    <div className="flex min-h-11 items-center justify-between gap-3">
-      <h1 className="min-w-0 text-balance text-2xl font-bold leading-tight sm:text-3xl">
-        <button type="button" aria-haspopup="dialog" aria-expanded={open} onClick={() => setOpen(true)}
-          className="-ml-1 flex min-h-11 items-center gap-1.5 rounded-xl px-1 text-left focus-visible:outline-2 focus-visible:outline-accent lg:hidden">
-          {name}<ChevronDown size={22} aria-hidden="true" className="shrink-0 text-rose-400" />
-        </button>
-        <span className="hidden lg:inline">{name}</span>
-      </h1>
-      {count && <span className="shrink-0 whitespace-nowrap text-xs tabular-nums text-secondary lg:hidden">{count}</span>}
-      <Sheet open={open} onClose={close} title="Explore">
-        <CollectionLinks {...scope} onChoose={close} className="space-y-5" />
+    <header>
+      <div className="flex items-center justify-between gap-2">
+        <h1 className="min-w-0 text-balance text-2xl font-bold leading-tight sm:text-3xl">
+          <button type="button" aria-haspopup="dialog" aria-expanded={open} onClick={() => setOpen(true)}
+            className="flex min-h-11 items-center gap-2 rounded-lg text-left focus-visible:outline-2 focus-visible:outline-accent">
+            <GradientText text={title} gradient="linear-gradient(90deg,#f472b6,#fb7185,#fbbf24,#f472b6)" />
+            <span className="grid size-7 shrink-0 place-items-center rounded-full bg-accent/10 text-accent"><ChevronDown size={19} aria-hidden="true" /></span>
+          </button>
+        </h1>
+        {count && <span className="shrink-0 text-xs tabular-nums text-secondary max-[359px]:sr-only lg:hidden">{count}</span>}
+      </div>
+      {description && <p className="max-w-prose text-sm text-secondary">{description}</p>}
+      <Sheet open={open} onClose={close} title="Explore" desktop>
+        <CollectionLinks {...scope} onChoose={close} />
       </Sheet>
-    </div>
+    </header>
   );
-}
-
-export function ExploreMore(scope: Scope) {
-  return <CollectionLinks {...scope} className="hidden space-y-4 lg:block" />;
 }

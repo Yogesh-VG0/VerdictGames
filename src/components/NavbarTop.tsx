@@ -6,7 +6,7 @@ import { useRouter, usePathname } from "next/navigation";
 import { motion, AnimatePresence, useReducedMotion } from "framer-motion";
 import {
   Home, Search, Flame, Sparkles, CalendarDays,
-  Star, List, User, BookOpen, Settings,
+  Star, List, User, BookOpen, Settings, Scale, Newspaper, Building2,
   ShieldCheck, LogOut, ChevronDown, X, Menu,
 } from "lucide-react";
 import ThemeToggle from "./ThemeToggle";
@@ -93,6 +93,12 @@ export default function NavbarTop() {
     { href: "/calendar", label: "Calendar", icon: <CalendarDays className="w-4 h-4" /> },
     { href: "/reviews", label: "Reviews", icon: <Star className="w-4 h-4" /> },
     { href: "/lists", label: "Lists", icon: <List className="w-4 h-4" /> },
+  ];
+
+  const menuLinks = [...navLinks,
+    { href: '/compare', label: 'Compare games', icon: <Scale size={17} /> },
+    { href: '/developers', label: 'Studios', icon: <Building2 size={17} /> },
+    { href: '/news', label: 'Gaming news', icon: <Newspaper size={17} /> },
   ];
 
   const isNavLinkActive = useCallback((href: string) => {
@@ -272,7 +278,7 @@ export default function NavbarTop() {
     <>
       {/* ── Mobile header ── */}
       <header className="sticky top-0 z-50 min-[1100px]:hidden bg-background/95 backdrop-blur-xl border-b border-border">
-        <div className="flex items-center justify-between px-4 h-14">
+        <div className="flex items-center justify-between px-2 min-[360px]:px-4 h-14">
           <Link href="/" aria-label="Verdict.games home" prefetch={false} className="flex min-w-0 items-center gap-1 min-[360px]:gap-2.5 group">
             <SafeImage
               src="/icon-192.png"
@@ -287,7 +293,7 @@ export default function NavbarTop() {
               Verdict<span className="text-accent">.games</span>
             </span>
           </Link>
-          <div className="flex shrink-0 items-center gap-2">
+          <div className="flex shrink-0 items-center gap-1 sm:gap-2">
             {!user && <button type="button" onClick={() => setAuthModalOpen(true)} className="hidden sm:block px-3 py-2 rounded-xl text-sm font-medium text-foreground border border-border">Sign In</button>}
             <motion.button
               ref={mobileSearchButtonRef}
@@ -298,7 +304,7 @@ export default function NavbarTop() {
                 if (browseSearch) browseSearch.focus();
                 else setMobileSearchOpen((open) => !open);
               }}
-              className="w-9 h-9 rounded-xl bg-surface-2 border border-border flex items-center justify-center text-secondary hover:text-foreground transition-colors"
+              className="w-11 h-11 rounded-xl bg-surface-2 border border-border flex items-center justify-center text-secondary hover:text-foreground transition-colors"
               aria-controls="mobile-search-panel"
               aria-expanded={mobileSearchOpen}
               aria-label={mobileSearchOpen ? "Close search" : "Open search"}
@@ -311,7 +317,7 @@ export default function NavbarTop() {
               type="button"
               whileTap={{ scale: 0.9 }}
               onClick={() => setSidebarOpen((open) => !open)}
-              className="w-9 h-9 rounded-xl bg-surface-2 border border-border flex items-center justify-center text-secondary hover:text-foreground transition-colors"
+              className="w-11 h-11 rounded-xl bg-surface-2 border border-border flex items-center justify-center text-secondary hover:text-foreground transition-colors"
               aria-controls="mobile-navigation-drawer"
               aria-expanded={sidebarOpen}
               aria-haspopup="dialog"
@@ -388,7 +394,7 @@ export default function NavbarTop() {
               className="fixed top-0 right-0 bottom-0 z-[61] w-72 bg-background border-l border-border overflow-y-auto min-[1100px]:hidden"
             >
               {/* Header */}
-              <div className="flex items-center justify-between px-4 h-14 border-b border-border">
+              <div className="flex items-center justify-between px-2 min-[360px]:px-4 h-14 border-b border-border">
                 <span id="mobile-navigation-title" className="font-bold text-foreground">Menu</span>
                 <button
                   ref={sidebarCloseButtonRef}
@@ -431,8 +437,7 @@ export default function NavbarTop() {
 
               {/* Navigation links */}
               <div className="py-2">
-                <p className="px-4 py-2 text-[10px] uppercase tracking-wider text-tertiary font-medium">Browse</p>
-                {navLinks.map((link) => {
+                {menuLinks.map((link) => {
                   const isActive = isNavLinkActive(link.href);
                   return (
                     <Link
@@ -442,7 +447,7 @@ export default function NavbarTop() {
                       onClick={() => setSidebarOpen(false)}
                       aria-current={isActive ? "page" : undefined}
                       className={cn(
-                        "flex items-center gap-3 px-4 py-2.5 text-sm transition-colors",
+                        "flex min-h-11 items-center gap-3 px-4 py-2.5 text-sm transition-colors",
                         isActive
                           ? "text-accent bg-accent/5 font-medium"
                           : "text-secondary hover:text-foreground hover:bg-surface-2"

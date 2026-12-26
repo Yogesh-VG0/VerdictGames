@@ -92,44 +92,30 @@ export default function ResetPasswordClientPage({ initialError }: ResetPasswordC
   }
 
   return (
-    <div className="mx-auto w-full max-w-6xl px-4 py-8 sm:px-6 sm:py-12 lg:py-16">
-      <div className="grid gap-6 lg:grid-cols-[1.08fr,0.92fr] lg:items-center">
-        <section className="rounded-[32px] border border-border bg-surface p-6 shadow-xl sm:p-8 lg:p-10">
+    <div className="mx-auto w-full max-w-5xl px-4 py-4 sm:px-6 sm:py-10 lg:py-16">
+      <div className="mx-auto grid max-w-lg gap-4 lg:max-w-none lg:grid-cols-[.9fr_1.1fr] lg:items-center lg:gap-12">
+        <section className="px-1 lg:py-6">
           <div className="inline-flex items-center gap-2 rounded-full border border-accent/20 bg-accent/10 px-3 py-1 text-[11px] font-semibold uppercase tracking-[0.22em] text-accent">
             <ShieldCheck className="h-3.5 w-3.5" />
             Secure account recovery
           </div>
-          <h1 className="mt-4 text-3xl font-bold tracking-tight text-foreground sm:text-4xl">
+          <h1 className="mt-2 text-2xl font-bold tracking-tight text-foreground sm:text-4xl">
             Reset your password
           </h1>
-          <p className="mt-3 max-w-2xl text-sm leading-6 text-secondary sm:text-base">
-            Choose a strong new password and get back to your profile fast. Recovery codes are short-lived, your password only changes after you confirm it, and you&apos;ll stay signed in once it&apos;s updated.
+          <p className="mt-2 max-w-2xl text-sm leading-6 text-secondary sm:text-base">
+            Use the code sent to your email to choose a new password. Request another code below if yours has expired.
           </p>
-          <div className="mt-6 grid gap-3 sm:grid-cols-3">
-            <div className="rounded-3xl border border-border bg-surface-2/70 p-4">
-              <p className="text-sm font-semibold text-foreground">Fast recovery</p>
-              <p className="mt-1 text-sm text-secondary">Read your email on any device, then enter its code here.</p>
-            </div>
-            <div className="rounded-3xl border border-border bg-surface-2/70 p-4">
-              <p className="text-sm font-semibold text-foreground">Safer passwords</p>
-              <p className="mt-1 text-sm text-secondary">We guide you toward a stronger password before you submit.</p>
-            </div>
-            <div className="rounded-3xl border border-border bg-surface-2/70 p-4">
-              <p className="text-sm font-semibold text-foreground">No dead ends</p>
-              <p className="mt-1 text-sm text-secondary">If a code expires, you can request another one right here.</p>
-            </div>
-          </div>
-          <div className="mt-6 flex flex-wrap items-center gap-3 text-sm text-secondary">
+          <div className="mt-2 flex flex-wrap items-center gap-2 text-sm text-secondary lg:mt-5">
             <Link prefetch={false} href="/" className="inline-flex items-center gap-2 font-medium text-foreground transition-colors hover:text-accent">
               <ArrowLeft className="h-4 w-4" />
               Back to verdict.games
             </Link>
             <span className="hidden h-1 w-1 rounded-full bg-border sm:block" />
-            <span>Need your original inbox? Check spam, promotions, or social folders too.</span>
+            <span className="hidden lg:inline">Missing the email? Check your spam folder.</span>
           </div>
         </section>
 
-        <section className={cn('rounded-[32px] border border-border bg-surface p-6 shadow-xl sm:p-8', (codeEmail || hasSession) && 'order-first lg:order-none')}>
+        <section className={cn('rounded-2xl border border-border bg-surface p-4 shadow-sm sm:p-7', (codeEmail || hasSession) && 'order-first lg:order-none')}>
           {loading ? (
             <div className="flex min-h-[360px] flex-col items-center justify-center gap-3 text-center">
               <Loader2 className="h-6 w-6 animate-spin text-accent" />
