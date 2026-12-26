@@ -3,9 +3,10 @@
 import { useState, type CSSProperties, type ReactNode, type SyntheticEvent } from "react";
 import Image, { type ImageProps } from "next/image";
 import { cn } from "@/lib/utils";
-import { providerImageLoader, supportsProviderImageLoader } from '@/lib/utils/image-loader';
+import { providerImageLoader, screenshotThumbnail, supportsProviderImageLoader } from '@/lib/utils/image-loader';
 
 type SafeImageProps = ImageProps & {
+  screenshotTab?: boolean;
   fallback?: ReactNode;
   fallbackClassName?: string;
 };
@@ -29,6 +30,7 @@ function SafeImageContent({
   fallback,
   fallbackClassName,
   nativeSrc,
+  screenshotTab,
   fill,
   width,
   height,
@@ -45,6 +47,7 @@ function SafeImageContent({
 }: SafeImageProps & { nativeSrc: string }) {
   const [useNativeFallback, setUseNativeFallback] = useState(false);
   const [nativeFailed, setNativeFailed] = useState(false);
+  const thumbnail = screenshotTab ? screenshotThumbnail(nativeSrc) : undefined;
   const providerSupported = supportsProviderImageLoader(nativeSrc);
   const resolvedUnoptimized = unoptimized ?? (/^https?:\/\//i.test(nativeSrc) && !providerSupported);
 
@@ -84,7 +87,7 @@ function SafeImageContent({
 
   return (
     <Image
-      src={src}
+      src={thumbnail ?? src}
       alt={alt}
       className={className}
       fill={fill}
@@ -94,8 +97,8 @@ function SafeImageContent({
       priority={priority}
       preload={preload}
       fetchPriority={fetchPriority ?? (priority ? "high" : undefined)}
-      loader={loader ?? (providerSupported ? providerImageLoader : undefined)}
-      unoptimized={resolvedUnoptimized}
+      loader={thumbnail ? undefined : loader ?? (providerSupported ? providerImageLoader : undefined)}
+      unoptimized={thumbnail ? true : resolvedUnoptimized}
       style={style}
       onLoad={onLoad}
       onError={(event) => {

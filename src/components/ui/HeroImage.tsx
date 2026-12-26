@@ -19,6 +19,7 @@ type HeroImageProps = {
   priority?: boolean;
   eager?: boolean;
   background?: boolean;
+  screenshotTab?: boolean;
   revealAfterDecode?: boolean;
   alternate?: string;
   className?: string;
@@ -35,6 +36,7 @@ function HeroImageContent({
   priority = false,
   eager = false,
   background = false,
+  screenshotTab,
   revealAfterDecode = false,
   alternate,
   className,
@@ -64,6 +66,7 @@ function HeroImageContent({
   return (
     <SafeImage
       src={activeSrc}
+      screenshotTab={screenshotTab}
       alt={alt}
       fill
       className={cn("object-cover", revealAfterDecode && decodedSrc !== activeSrc && "opacity-0", className)}
