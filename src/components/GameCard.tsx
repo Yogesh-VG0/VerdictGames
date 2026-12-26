@@ -284,7 +284,9 @@ export default function GameCard({
               key={game.coverImage}
               src={game.coverImage}
               alt=""
-              sizes="(max-width: 640px) 44vw, (max-width: 768px) 208px, (max-width: 1024px) 224px, 240px"
+              sizes={belowHero
+                ? "(min-width: 1024px) 240px, (min-width: 768px) 224px, (min-width: 640px) 208px, 176px"
+                : "(max-width: 640px) 44vw, (max-width: 768px) 208px, (max-width: 1024px) 224px, 240px"}
               className="motion-safe:group-hover:scale-[1.02]"
               priority={priority}
             />
