@@ -82,3 +82,13 @@ test('uses saved cross-list appearances and skips a repeated challenger in favor
   assert.ok(!result.ids.includes(key(14)));
   assert.ok(result.ids.includes(key(12)));
 });
+
+test('retires one overrepresented automatic pick only when a stronger candidate qualifies', () => {
+  const games = Array.from({length:12}, (_, i) => key(i + 1));
+  const counts = new Map([[key(3),5],[key(6),4],[key(8),3]]);
+  const auto = new Set([key(6),key(8),key(12)]);
+  const ranked = [...games.slice(0,6),key(13),...games.slice(6)];
+  const result = chooseRegularCuratedPlacements(games,ranked,auto,counts);
+  assert.deepEqual(result.ids,games.map(id => id===key(8) ? key(13) : id));
+  assert.deepEqual(chooseRegularCuratedPlacements(games,[...games,key(13)],auto,counts).ids,games);
+});

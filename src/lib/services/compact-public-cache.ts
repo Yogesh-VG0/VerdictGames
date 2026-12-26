@@ -8,10 +8,13 @@ const unit = 8192;
 const ceiling = 2 * 1024 * 1024;
 type Stored<T> = { json: T } | { gzip: string };
 
-export function encodePublic<T>(value: T): Stored<T> {
+export function encodePublic<T>(value: T, onOversize?: () => never): Stored<T> {
   const json = JSON.stringify(value);
   const bytes = Buffer.byteLength(json);
-  if (bytes > ceiling) throw Error('Public cache input exceeds size limit');
+  if (bytes > ceiling) {
+    onOversize?.();
+    throw Error('Public cache input exceeds size limit');
+  }
   if (bytes + 9 <= unit) return { json: value };
   const gzip = gzipSync(json, { level: 1 }).toString('base64');
   return gzip.length + 11 < bytes ? { gzip } : { json: value };
@@ -28,9 +31,24 @@ export function compactPublicCache<Args extends unknown[], T>(
   read: (...args: Args) => Promise<T>, keys: string[],
   options: { revalidate: number; tags?: string[] },
 ) {
-  const fill = async (...args: Args) => encodePublic(await read(...args));
+  // Skip persistence for oversized results without a second source request.
+  // Keep the bypass local to this wrapper so genuine errors still propagate.
+  class Oversize extends Error {
+    constructor(readonly value: T) { super('Oversized public response'); }
+  }
+  const fill = async (...args: Args) => {
+    const value = await read(...args);
+    return encodePublic(value, () => { throw new Oversize(value); });
+  };
   // Bound source prevents per-bundle minification from splitting the same
   // namespace between RSC and API callers. Never share with old raw entries.
   const cached = unstable_cache(fill.bind(null), [...keys,'public-json-gz1'], options);
-  return async (...args: Args) => decodePublic<T>(await cached(...args));
+  return async (...args: Args): Promise<T> => {
+    try {
+      return decodePublic<T>(await cached(...args));
+    } catch (error) {
+      if (error instanceof Oversize) return error.value;
+      throw error;
+    }
+  };
 }

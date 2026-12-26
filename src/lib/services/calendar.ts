@@ -4,7 +4,7 @@ import { utcDay, dailyCacheControl } from '@/lib/utils/utc-day';
 import { reconcileCalendarEvents } from '../utils/calendar-events';
 import { storeReleases } from '../utils/store-release-history.mjs';
 import { earlyAccessMilestone, reviewedCalendarEntries } from '../utils/reviewed-calendar';
-import { unstable_cache } from "next/cache";
+import { compactPublicCache } from './compact-public-cache';
 import { REVIEWED_CARD_COLUMNS_WITH_DESC } from "@/lib/db/columns";
 import { mapGameRow } from "@/lib/db/mappers";
 import { gxFetchCalendarMonthSnapshot } from "@/lib/external/gx-cache";
@@ -259,7 +259,7 @@ export async function loadCalendarMonth(month: string, limit = CALENDAR_DEFAULT_
   try {
     const today = utcDay();
     const key = [CALENDAR_MONTH_CACHE_NAMESPACE, month, today];
-    return project(await shareMonth(JSON.stringify(key), unstable_cache(
+    return project(await shareMonth(JSON.stringify(key), compactPublicCache(
       () => fetchCalendarMonth(month, today),
       key,
       { revalidate: CALENDAR_REVALIDATE_SECONDS, tags: ['public-explore'] }

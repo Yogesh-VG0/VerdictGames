@@ -1,4 +1,4 @@
-import { unstable_cache } from 'next/cache';
+import { compactPublicCache } from './compact-public-cache';
 import { getPublicSupabase } from '@/lib/supabase/public';
 import type { GameRow } from '@/lib/supabase/types';
 import type { ExploreSort, RawgListType } from '@/lib/api';
@@ -78,7 +78,7 @@ function readSharedPage(...args: Parameters<typeof query>): Promise<CataloguePag
 
 // Next includes the callback source in its key. The page and route builds
 // can minify it differently, so bind to use their shared native representation.
-const cached = unstable_cache(readSharedPage.bind(null),['public-explore-sql-v4'],{revalidate:300,tags:['public-explore']});
+const cached = compactPublicCache(readSharedPage.bind(null),['public-explore-sql-v4'],{revalidate:300,tags:['public-explore']});
 export async function readCataloguePage(type:RawgListType, year:number, genre:string, platform:string, sort:ExploreSort, page:number, pageSize:number, day:string):Promise<CataloguePage|null> {
   if (Date.now()<missingUntil) return null;
   try {

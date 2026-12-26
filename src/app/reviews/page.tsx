@@ -230,6 +230,9 @@ export default function ReviewsPage() {
                             <PenSquare className="w-3 h-3 text-accent" />
                             {review.profiles.display_name || review.profiles.username}
                           </span>
+                          {review.content.includes("AI-assisted editorial assessment") && (
+                            <span className="font-medium text-accent">AI-assisted</span>
+                          )}
                           {review.playtime_hours != null && <span>{review.playtime_hours}h played</span>}
                           {review.platform_played && <span>on {review.platform_played}</span>}
                           {review.published_at && (
@@ -260,7 +263,7 @@ export default function ReviewsPage() {
             <div className="rounded-xl border border-dashed border-border bg-surface-2 p-8 text-center space-y-2">
               <PenSquare className="w-8 h-8 text-tertiary mx-auto" />
               <p className="text-secondary text-sm font-medium">{page>1?'No reviews on this page':'No editorial reviews yet'}</p>
-              <p className="text-tertiary text-xs">Check back soon for in-depth game reviews from our editors.</p>
+              {page > 1 && <button className="min-h-11 px-3 text-accent" onClick={() => turnPage(1)}>Show latest reviews</button>}
             </div>
           )}
         </div>

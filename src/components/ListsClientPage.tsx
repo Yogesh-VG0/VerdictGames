@@ -168,8 +168,9 @@ export default function ListsPage({ initialData }: { initialData?: ListSummaries
                   <h2 className="text-lg font-bold leading-snug [overflow-wrap:anywhere] text-foreground group-hover:text-accent transition-colors">
                     {list.title}
                   </h2>
-                  {list.isSystemManaged && list.tags?.length > 0 && (
-                    <p className="truncate text-xs font-medium text-secondary">{list.tags.slice(0,3).join(' · ')}</p>
+                  {list.isSystemManaged && list.tags?.some(tag => tag.toLowerCase() !== "editorial") && (
+                    <p className="truncate text-xs font-medium text-secondary">{list.tags.filter(tag => tag.toLowerCase() !== "editorial").slice(0,3)
+                      .map(tag => tag.replaceAll("-", " ")).join(' · ')}</p>
                   )}
                   {list.description?.trim() && (
                     <p className="text-sm leading-relaxed text-secondary line-clamp-2">{list.description}</p>
@@ -186,11 +187,12 @@ export default function ListsPage({ initialData }: { initialData?: ListSummaries
         <div className="text-center py-16 space-y-4 rounded-2xl border border-border bg-surface">
           <ListPlus className="w-10 h-10 text-accent mx-auto" />
           <p role="status" className="text-foreground font-semibold text-lg">
-            {tab === 'mine' ? 'You have no lists yet' : collectionType === 'community' ? 'No public community lists yet'
+            {page > 1 ? 'No collections on this page' : tab === 'mine' ? 'You have no lists yet' : collectionType === 'community' ? 'No public community lists yet'
               : collectionType === 'editorial' ? 'No editorial picks yet' : 'No public lists yet'}
           </p>
           <p className="text-sm text-secondary max-w-md mx-auto">
-            {tab === 'mine' ? 'Your public and private lists will appear here.'
+            {page > 1 ? <button className="min-h-11 text-accent" onClick={() => setPage(1)}>Return to the first page</button>
+              : tab === 'mine' ? 'Your public and private lists will appear here.'
               : collectionType === 'community' ? 'Lists shared publicly by players will appear here.'
               : collectionType === 'editorial' ? 'Collections selected by our editors will appear here.'
               : 'Explore games by genre or platform while you wait for new collections.'}
