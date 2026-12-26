@@ -275,12 +275,23 @@ test('owned deep rotation keeps exact oldest-due order without ranking windows o
   `);
   assert.deepEqual(await titles(full),[]);
   const {rotationReach}=await import('./enrichment-capacity.mjs');
-  const reach=await rotationReach({begin:(mode,fn)=>pg.transaction(tx=>
+  const observe=()=> rotationReach({begin:(mode,fn)=>pg.transaction(tx=>
     fn(async parts=>(await tx.query(parts[0])).rows))});
+  const reach=await observe();
   assert.deepEqual([reach.total,reach.unsafe,reach.unmapped,reach.unclaimed,reach.shared,reach.eligible],
     [14,2,0,3,3,6]);
   await pg.exec("UPDATE games SET rawg_id=3,steam_app_id=NULL,igdb_id=3 WHERE title='3'");
   assert.deepEqual(await titles(full),['10','12','14']);
+  // Impossible timestamps are unknown. They cannot count as recent or
+  // inflate the age of the oldest genuinely dated overdue observation.
+  await pg.exec("UPDATE games SET last_enriched_at=now() WHERE title='10'");
+  const current=await observe();
+  await pg.exec("UPDATE games SET last_enriched_at=now()+interval '1 day' WHERE title='10'");
+  const future=await observe();
+  assert.equal(future.waiting,current.waiting+1);
+  assert.equal(future.oldest_waiting_hours,current.oldest_waiting_hours);
+  assert.equal(future.eligible,current.eligible);
+  await pg.exec("UPDATE games SET last_enriched_at='2020-01-01' WHERE title='10'");
   await pg.exec("UPDATE games SET rawg_id=NULL,steam_app_id=10 WHERE title='10'; UPDATE games SET igdb_id=NULL WHERE title IN ('11','12'); UPDATE games SET rawg_id=NULL WHERE title='11'");
   const split=await rotationReach({begin:(mode,fn)=>pg.transaction(tx=>
     fn(async parts=>(await tx.query(parts[0])).rows))});

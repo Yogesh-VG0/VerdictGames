@@ -286,7 +286,7 @@ export async function rotationReach(sql) {
           count(*) FILTER (WHERE NOT (unsafe OR unmapped OR unclaimed) AND shared)::int AS shared,
           count(*) FILTER (WHERE NOT (unsafe OR unmapped OR unclaimed OR shared))::int AS eligible,
           count(*) FILTER (WHERE NOT (unsafe OR unmapped OR unclaimed OR shared) AND failures=0
-            AND (at IS NULL OR at<now()-interval '45 days'))::int AS waiting,
+            AND (at IS NULL OR at>now() OR at<now()-interval '45 days'))::int AS waiting,
           count(*) FILTER (WHERE NOT (unsafe OR unmapped OR unclaimed OR shared) AND failures>0)::int AS rejected,
           floor(extract(epoch FROM now()-min(at) FILTER (WHERE NOT (unsafe OR unmapped OR unclaimed OR shared)
             AND failures=0 AND at<now()-interval '45 days'))/3600)::int AS oldest_waiting_hours

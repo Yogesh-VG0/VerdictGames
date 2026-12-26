@@ -54,9 +54,8 @@ test('prior attempts rotate behind missing observations and held failures are no
 
 test('coverage treats missing and stale excerpts separately from successful runs',async()=>{
   const seen=[];
-  const rejected=Array.from({length:77},(_,i)=>String(i));
   let reads=0;
-  const result=await reviewCoverage(async(parts,lower,upper,excluded)=>{
+  const result=await reviewCoverage(async(parts,lower)=>{
     const query=parts.join('?');
     if (++reads===1) {
       assert.match(query,/DECLARE steam_review_coverage NO SCROLL CURSOR WITHOUT HOLD/);
@@ -72,30 +71,26 @@ test('coverage treats missing and stale excerpts separately from successful runs
       assert.match(query,/NOT g.eligible OR g.n<>1 OR m.owner IS DISTINCT FROM g.id/);
       assert.match(query,/scoped_withdrawal w WHERE w.game_id=g.id/);
       assert.match(query,/attempted_at>now\(\)/);
-      assert.doesNotMatch(query,/BETWEEN|steam_reviews/);
+      assert.match(query,/checked AS MATERIALIZED/);
+      assert.match(query,/game_id BETWEEN r.lo AND r.hi/);
+      assert.match(query,/g.verified AND c.complete AND c.lo=g.steam_app_id AND c.hi=g.steam_app_id AND c.newest<=now\(\)/);
+      for (const match of query.matchAll(/'excerpts-\d', '([^']+)'::uuid, '([^']+)'::uuid/g)) {
+        seen.push(match.slice(1));
+      }
       return [];
     }
-    if (reads===2 || reads===3) {
-      assert.equal(query,'FETCH NEXT FROM steam_review_coverage');
-      // Aggregate order does not affect interpretation.
-      return reads===2 ? [{part:'ownership',total:5314,rejected}]
-        : [{part:'inventory',total:5314,failed:6,unattended:14}];
-    }
-    if (reads===4) {
+    if (reads===8) {
       assert.equal(query,'CLOSE steam_review_coverage');
       return [];
     }
-    seen.push([lower,upper]);
-    assert.equal(excluded,rejected);
-    assert.match(query,/game_id BETWEEN \?::uuid AND \?::uuid/);
-    assert.match(query,/g.id NOT IN \(SELECT unnest\(\?::uuid\[\]\)\)/);
-    assert.match(query,/c.complete AND c.lo=g.steam_app_id AND c.hi=g.steam_app_id AND c.newest<=now\(\)/);
-    assert.doesNotMatch(query,/game_sources|steam_review_refresh_state|owners/);
-    if (seen.length>2) return [{cached:0,fresh45:0,fresh72:0,week:0,oldest_hours:null}];
-    const counts = seen.length===1
+    assert.equal(query,'FETCH NEXT FROM steam_review_coverage');
+    if (reads===2) return [{part:'ownership',total:5314,unverified:77}];
+    if (reads===5) return [{part:'inventory',total:5314,failed:6,unattended:14}];
+    if (reads>=6) return [{part:'excerpts-'+(reads-3),cached:0,fresh45:0,fresh72:0,week:0,oldest_hours:null}];
+    const counts = reads===3
       ? {cached:1484,fresh45:11,week:6,oldest_hours:419}
       : {cached:1450,fresh45:14,week:6,oldest_hours:81};
-    return [{...counts,fresh72:2}];
+    return [{...counts,part:'excerpts-'+(reads-2),fresh72:2}];
   });
   assert.equal(reads,8);
   assert.equal(result.total,5314);
@@ -144,17 +139,25 @@ test('a cancelled second fetch invalidates the complete observation', async () =
 
 test('missing or contradictory aggregates and excess cache counts cannot be reported as coverage',async()=>{
   const inventory={part:'inventory',total:2,failed:0,unattended:0};
-  const ownership={part:'ownership',total:2,rejected:['one']};
-  for (const second of [undefined,inventory,{...ownership,total:3},{...ownership,rejected:null},
-    {...ownership,rejected:[null]},{...ownership,rejected:['one','one']},ownership]) {
+  const ownership={part:'ownership',total:2,unverified:1};
+  const sample={cached:1,fresh72:0,fresh45:0,week:0,oldest_hours:1200};
+  const empty={cached:0,fresh72:0,fresh45:0,week:0,oldest_hours:null};
+  for (const second of [undefined,inventory,{...ownership,total:3},{...ownership,unverified:null},
+    {...ownership,unverified:-1},{...ownership,unverified:3},ownership]) {
     let calls=0;
     await assert.rejects(reviewCoverage(async()=>{
       if (++calls===2) return [inventory];
       if (calls===3) return second ? [second] : [];
-      if (calls<=4) return [];
-      return [{cached:1,fresh72:0,fresh45:0,week:0,oldest_hours:1200}];
+      return [{part:'excerpts-'+(calls-3),...sample}];
     }),second===ownership ? /Inconsistent Steam/ : /Invalid Steam/);
-    assert.equal(calls,second===ownership ? 8 : 4);
+    assert.equal(calls,8);
+  }
+  for (const defect of [{part:'excerpts-2'},{week:2},{cached:NaN},{fresh72:1},
+    {oldest_hours:null},{oldest_hours:-1},{cached:0}]) {
+    const parts=[inventory,ownership,{part:'excerpts-1',...sample,...defect},
+      ...[2,3,4].map(i=>({part:'excerpts-'+i,...empty}))];
+    await assert.rejects(reviewCoverage(async ([sql])=>sql.startsWith('FETCH')?[parts.shift()]:[]),
+      /Invalid Steam excerpt/);
   }
 });
 
@@ -242,8 +245,8 @@ test('review deadline preserves the separate job receipt and never retries', asy
 });
 
 test('health diagnostics locate a deadline without logging IDs, raw errors or partial results', async () => {
-  for (const [index,stage] of ['begin','inventory-open','inventory','ownership','inventory-close',
-    'excerpts-1','excerpts-2','excerpts-3','excerpts-4','commit'].entries()) {
+  for (const [index,stage] of ['begin','inventory-open','fetch-1','fetch-2','fetch-3',
+    'fetch-4','fetch-5','fetch-6','inventory-close','commit'].entries()) {
     const observations = [];
     let calls = 0;
     const deadline = () => { throw Object.assign(new Error('sensitive details'), {code:'57014'}); };
@@ -251,8 +254,8 @@ test('health diagnostics locate a deadline without logging IDs, raw errors or pa
       await read(async () => {
         if (calls++ === index) deadline();
         if (calls === 3) return [{part:'inventory',total:1,failed:0,unattended:1}];
-        if (calls === 4) return [{part:'ownership',total:1,rejected:['private-id']}];
-        return [{cached:0,fresh72:0,fresh45:0,week:0,oldest_hours:null}];
+        if (calls === 4) return [{part:'ownership',total:1,unverified:1}];
+        return [{part:'excerpts-'+(calls-4),cached:0,fresh72:0,fresh45:0,week:0,oldest_hours:null}];
       });
       deadline();
     }};

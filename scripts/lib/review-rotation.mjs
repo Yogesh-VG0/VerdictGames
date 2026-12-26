@@ -51,61 +51,68 @@ export async function reviewCoverage(tx, phase = () => {}) {
       SELECT source_game_id,any_value(game_id) AS owner
       FROM public.game_sources WHERE source_name='steam'
       GROUP BY source_game_id HAVING count(*)=1
+    ), checked AS MATERIALIZED (
+      SELECT g.id,g.steam_app_id, NOT (NOT g.eligible OR g.n<>1 OR m.owner IS DISTINCT FROM g.id
+        OR EXISTS (SELECT FROM catalogue_mutation.scoped_withdrawal w WHERE w.game_id=g.id)) AS verified
+      FROM owners g LEFT JOIN claims m ON m.source_game_id=g.steam_app_id::text
     )
-    SELECT 'inventory' AS part, count(*)::int AS total, NULL::uuid[] AS rejected,
+    SELECT 'inventory' AS part, count(*)::int AS total,
       count(*) FILTER (WHERE failures>0)::int AS failed,
-      count(*) FILTER (WHERE attempted_at IS NULL OR attempted_at>now() OR attempted_at<now()-interval '45 days')::int AS unattended
+      count(*) FILTER (WHERE attempted_at IS NULL OR attempted_at>now() OR attempted_at<now()-interval '45 days')::int AS unattended,
+      NULL::int AS unverified, NULL::int AS cached, NULL::int AS fresh72,
+      NULL::int AS fresh45, NULL::int AS week, NULL::int AS oldest_hours
       FROM inventory g LEFT JOIN public.steam_review_refresh_state s ON s.game_id=g.id
     UNION ALL
-    SELECT 'ownership', count(*)::int,
-      coalesce(array_agg(g.id) FILTER (WHERE NOT g.eligible OR g.n<>1 OR m.owner IS DISTINCT FROM g.id
-        OR EXISTS (SELECT FROM catalogue_mutation.scoped_withdrawal w WHERE w.game_id=g.id)), '{}'::uuid[]),
-      NULL::int, NULL::int
-      FROM owners g
-      LEFT JOIN claims m ON m.source_game_id=g.steam_app_id::text`;
-  phase('inventory');
-  const [first] = await tx`FETCH NEXT FROM steam_review_coverage`;
-  phase('ownership');
-  const [second] = await tx`FETCH NEXT FROM steam_review_coverage`;
+    SELECT 'ownership', count(*)::int, NULL, NULL, count(*) FILTER (WHERE NOT verified)::int,
+      NULL, NULL, NULL, NULL, NULL FROM checked
+    UNION ALL
+    SELECT r.part, NULL, NULL, NULL, NULL, stats.*
+    FROM (VALUES
+      ('excerpts-1', '00000000-0000-0000-0000-000000000000'::uuid, '3fffffff-ffff-ffff-ffff-ffffffffffff'::uuid),
+      ('excerpts-2', '40000000-0000-0000-0000-000000000000'::uuid, '7fffffff-ffff-ffff-ffff-ffffffffffff'::uuid),
+      ('excerpts-3', '80000000-0000-0000-0000-000000000000'::uuid, 'bfffffff-ffff-ffff-ffff-ffffffffffff'::uuid),
+      ('excerpts-4', 'c0000000-0000-0000-0000-000000000000'::uuid, 'ffffffff-ffff-ffff-ffff-ffffffffffff'::uuid)
+    ) AS r(part,lo,hi)
+    CROSS JOIN LATERAL (
+      WITH cached AS (
+        SELECT game_id, min(steam_app_id) AS lo, max(steam_app_id) AS hi,
+          min(fetched_at) AS oldest, max(fetched_at) AS newest,
+          bool_and(fetched_at IS NOT NULL AND steam_app_id IS NOT NULL) AS complete
+        FROM public.steam_reviews WHERE game_id BETWEEN r.lo AND r.hi GROUP BY game_id
+      )
+      SELECT count(*)::int AS cached,
+        count(*) FILTER (WHERE c.oldest>=now()-interval '72 hours')::int AS fresh72,
+        count(*) FILTER (WHERE c.oldest>=now()-interval '45 days')::int AS fresh45,
+        count(*) FILTER (WHERE c.oldest>=now()-interval '7 days')::int AS week,
+        ceil(extract(epoch FROM now()-min(c.oldest))/3600)::int AS oldest_hours
+      FROM cached c JOIN checked g ON g.id=c.game_id
+      WHERE g.verified AND c.complete AND c.lo=g.steam_app_id AND c.hi=g.steam_app_id AND c.newest<=now()
+    ) stats`;
+  // FETCH order is diagnostic only. UNION ALL has no order guarantee.
+  const parts = new Map();
+  for (let i=1; i<=6; i++) {
+    phase('fetch-' + i);
+    const [part] = await tx`FETCH NEXT FROM steam_review_coverage`;
+    parts.set(part?.part, part);
+  }
   phase('inventory-close');
   await tx`CLOSE steam_review_coverage`;
-  // UNION ALL has no ordering contract. Validate both parts before using
-  // either. Withdrawn owners count as rivals but never earn cache credit.
-  const parts = [first, second];
-  const {total,failed,unattended} = parts.find(row => row?.part === 'inventory') ?? {};
-  const ownership = parts.find(row => row?.part === 'ownership');
-  const rejected = ownership?.rejected;
-  if (![total,failed,unattended].every(n => Number.isInteger(n) && n>=0 && n<=total) ||
-      ownership?.total !== total || !Array.isArray(rejected) || rejected.length>total ||
-      rejected.some(id => !id) || new Set(rejected).size !== rejected.length) {
-    throw Error('Invalid Steam ownership observation');
-  }
+  const {total,failed,unattended} = parts.get('inventory') ?? {};
+  const ownership = parts.get('ownership');
+  const unverified = ownership?.unverified;
+  if (![total,failed,unattended,unverified].every(n => Number.isInteger(n) && n>=0 && n<=total) ||
+      ownership?.total !== total) throw Error('Invalid Steam ownership observation');
   const keys = ['cached','fresh72','fresh45','week'];
-  const row = { total, unverified:rejected.length, failed, unattended,
+  const row = { total, unverified, failed, unattended,
     ...Object.fromEntries(keys.map(key => [key, 0])), oldest_hours: null };
-  // Bound each aggregation without widening the transaction or retrying reads.
-  for (const first of [0, 4, 8, 12]) {
-    phase("excerpts-" + (first / 4 + 1));
-    const lower = first.toString(16) + '0000000-0000-0000-0000-000000000000';
-    const upper = (first+3).toString(16) + 'fffffff-ffff-ffff-ffff-ffffffffffff';
-    const [part] = await tx`
-    WITH cached AS (
-      SELECT game_id, min(steam_app_id) AS lo, max(steam_app_id) AS hi,
-        min(fetched_at) AS oldest, max(fetched_at) AS newest,
-        bool_and(fetched_at IS NOT NULL AND steam_app_id IS NOT NULL) AS complete
-      FROM public.steam_reviews WHERE game_id BETWEEN ${lower}::uuid AND ${upper}::uuid GROUP BY game_id
-    ), observations AS (
-      SELECT c.oldest AS observed
-      FROM cached c JOIN public.games g ON g.id=c.game_id
-      WHERE g.steam_app_id>0 AND g.id NOT IN (SELECT unnest(${rejected}::uuid[]))
-        AND c.complete AND c.lo=g.steam_app_id AND c.hi=g.steam_app_id AND c.newest<=now()
-    )
-    SELECT count(observed)::int AS cached,
-      count(*) FILTER (WHERE observed>=now()-interval '72 hours')::int AS fresh72,
-      count(*) FILTER (WHERE observed>=now()-interval '45 days')::int AS fresh45,
-      count(*) FILTER (WHERE observed>=now()-interval '7 days')::int AS week,
-      ceil(extract(epoch FROM now()-min(observed))/3600)::int AS oldest_hours
-    FROM observations`;
+  for (let i=1; i<=4; i++) {
+    const part = parts.get('excerpts-' + i);
+    if (!part || !keys.every(key => Number.isInteger(part[key]) && part[key]>=0) ||
+        part.fresh72>part.week || part.week>part.fresh45 || part.fresh45>part.cached ||
+        (part.cached===0 ? part.oldest_hours!==null :
+          !Number.isInteger(part.oldest_hours) || part.oldest_hours<0)) {
+      throw Error('Invalid Steam excerpt observation');
+    }
     for (const key of keys) row[key] += part[key];
     if (part.oldest_hours != null) row.oldest_hours = Math.max(row.oldest_hours ?? 0, part.oldest_hours);
   }
