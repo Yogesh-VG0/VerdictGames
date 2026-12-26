@@ -1,3 +1,4 @@
+import { withdrawnCatalogueFallback } from '@/lib/catalogue-withdrawal-fallback';
 import { studioAverage } from '@/lib/utils/display-score';
 import { studioDisplayName } from '@/lib/utils/studio-display.mjs';
 import { cache } from 'react';
@@ -20,7 +21,7 @@ export const DEVELOPER_PAGE_REVALIDATE_SECONDS = 21600;
 const DEVELOPER_API_REVALIDATE_SECONDS = 3600;
 
 // Description is read for public-content filtering and never serialized.
-const developerCardColumns = 'id,slug,title,description,developer,steam_app_id,cover_image,platforms,genres,tags,release_date,release_status,is_provisional,score,verdict_label,verdict_score,confidence,review_count,critic_score,igdb_rating,rawg_metacritic,steam_total_count,user_score,score_source';
+const developerCardColumns = 'id,slug,title,description,is_adult,developer,steam_app_id,cover_image,platforms,genres,tags,release_date,release_status,is_provisional,score,verdict_label,verdict_score,confidence,review_count,critic_score,igdb_rating,rawg_metacritic,steam_total_count,user_score,score_source';
 
 const PUBLIC_DATABASE_READ_TIMEOUT_MS = 10_000;
 
@@ -126,14 +127,14 @@ const fetchDeveloperHub = async (slug: string, names: string[]): Promise<Develop
     averageScore: studioAverage(games), games };
 };
 const hubReader = (revalidate: number) => compactPublicCache(fetchDeveloperHub.bind(null),
-  ['developer-hub-v10', evidenceRevision], { revalidate, tags: ['public-explore'] });
+  ['developer-hub-v11', evidenceRevision], { revalidate, tags: ['public-explore'] });
 const cachedDeveloperHub = hubReader(DEVELOPER_PAGE_REVALIDATE_SECONDS);
 const apiDeveloperHub = hubReader(DEVELOPER_API_REVALIDATE_SECONDS);
 
 const coalesceDeveloperHub = createRelatedReadCoalescer<DeveloperHub | null>();
 
 export const loadDeveloperHub = cache(async (slug: string, documentRead = false): Promise<DeveloperHub | null> => {
-  if (!/^[a-z0-9_-]{1,150}$/.test(slug)) return null;
+  if (!/^[a-z0-9_-]{1,150}$/.test(slug) || withdrawnCatalogueFallback('/developers/' + slug)) return null;
   let names: string[] | undefined;
   if (process.env.DEVELOPER_DIRECTORY_SNAPSHOT_ENABLED === 'true') {
     const directory = await loadDeveloperDirectorySnapshot();
@@ -168,5 +169,11 @@ export const loadDeveloperHub = cache(async (slug: string, documentRead = false)
   if (!names?.length) return null;
   const aliases = names;
   const read = documentRead ? cachedDeveloperHub : apiDeveloperHub;
-  return coalesceDeveloperHub(JSON.stringify([slug, aliases, documentRead]), () => read(slug, aliases));
+  const hub = await coalesceDeveloperHub(JSON.stringify([slug, aliases, documentRead]), () => read(slug, aliases));
+  if (!hub) return null;
+  // A public cache entry can survive a change to the settled withdrawal set.
+  const games = hub.games.filter(card => !withdrawnCatalogueFallback('/game/' + card.slug));
+  if (!games.length) return null;
+  return games.length === hub.games.length ? hub :
+    { ...hub, games, gameCount: games.length, averageScore: studioAverage(games) };
 });

@@ -1,8 +1,11 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
-  cache: new Map<string, unknown>(), calls: [] as string[], fail: "", missing: false,
+  withdrawn: '', cache: new Map<string, unknown>(), calls: [] as string[], fail: "", missing: false,
   rows: [] as Array<Record<string, unknown>>,
+}));
+vi.mock("@/lib/catalogue-withdrawal-fallback", () => ({
+  withdrawnCatalogueFallback: (path: string) => path === mocks.withdrawn ? {} : null,
 }));
 vi.mock("next/cache", () => ({
   unstable_cache: (fn: (...args: unknown[]) => Promise<unknown>, keys: string[]) => async (...args: unknown[]) => {
@@ -20,7 +23,7 @@ vi.mock("@/lib/supabase/public", () => ({
       let matches: (row: Record<string, unknown>) => boolean = () => true;
       let limit = Infinity;
       const builder = {
-        select: () => builder, neq: (column: string, id: string) => {
+        select: (columns: string) => { expect(columns.split(",")).toContain("is_adult"); return builder; }, neq: (column: string, id: string) => {
           if (column === "id") mocks.calls.push("exclude:" + id);
           return builder;
         },
@@ -79,6 +82,7 @@ function row(id: string, label: string, quality: boolean, extra = {}) {
 }
 
 beforeEach(() => {
+  mocks.withdrawn = "";
   mocks.cache.clear();
   mocks.calls.length = 0;
   mocks.fail = "";
@@ -142,7 +146,7 @@ describe("related-games candidate", () => {
       expect(games.map(candidate => candidate.id), "limit " + limit).toEqual(pool.slice(0, limit));
     }
     expect(mocks.calls.filter(x => x === "candidate")).toHaveLength(7);
-    expect([...mocks.cache.keys()].filter(key => key.includes("related-games-v9"))).toHaveLength(1);
+    expect([...mocks.cache.keys()].filter(key => key.includes("related-games-v10"))).toHaveLength(1);
   });
 
   it.each([11, 12])("retains the live fallback only when reachable with %i quality cards", async count => {
@@ -203,7 +207,7 @@ describe("related-games candidate", () => {
       status: "rejected",
       reason: expect.objectContaining({ reason: "database-query-cancelled", selection: expect.stringMatching(/^(developer|genre)$/), elapsedMs: expect.any(Number) }),
     })));
-    expect([...mocks.cache.keys()].some(key => key.includes("related-games-v9"))).toBe(false);
+    expect([...mocks.cache.keys()].some(key => key.includes("related-games-v10"))).toBe(false);
     expect(mocks.calls.filter(x => x === "candidate")).toHaveLength(2);
     mocks.fail = "";
     await expect(getRelatedGamesForGame(game, 4)).resolves.toHaveLength(4);
@@ -221,7 +225,7 @@ describe("related-games candidate", () => {
     mocks.rows = mocks.rows.filter(row => row.id !== "q0");
     const updated = await getRelatedGamesForGame({ ...game, publisher: "New Publisher" }, 4);
     expect(updated.map(row => row.id)).not.toContain("q0");
-    expect([...mocks.cache.keys()].filter(key => key.includes("related-games-v9"))).toHaveLength(2);
+    expect([...mocks.cache.keys()].filter(key => key.includes("related-games-v10"))).toHaveLength(2);
     expect(mocks.calls.filter(x => x === "candidate")).toHaveLength(14);
   });
 
@@ -259,4 +263,16 @@ describe("related-games candidate", () => {
     expect(relatedFailureReason("candidate-lookup", relatedDatabaseError({ code: "PGRST000" }, clear))).toBe("database-unavailable");
     expect(relatedDatabaseError({}, clear, AbortSignal.abort(timeout))).toBe(timeout);
   });
+});
+
+it("filters flagged candidates and rechecks withdrawals on cached quality-only rankings", async () => {
+  mocks.rows = [row("restricted", "Restricted", true, { is_adult: true, verdict_score: 99 }),
+    ...Array.from({length: 12}, (_, i) => row("allowed-" + i, "Allowed " + i, true))];
+  const first = await getRelatedGamesForGame(game, 12);
+  expect(first).toHaveLength(12);
+  expect(first.some(card => card.id === "restricted")).toBe(false);
+  const reads = mocks.calls.length;
+  mocks.withdrawn = "/game/" + first[0].slug;
+  expect(await getRelatedGamesForGame(game, 12)).toEqual(first.slice(1));
+  expect(mocks.calls).toHaveLength(reads);
 });

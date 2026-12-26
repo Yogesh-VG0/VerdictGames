@@ -1,6 +1,10 @@
 import { createRequire } from 'node:module';
 import { describe, expect, it, vi } from 'vitest';
 
+const denied = vi.hoisted(() => new Set<string>());
+vi.mock('@/lib/catalogue-withdrawal-fallback', () => ({
+  withdrawnCatalogueFallback: (path: string) => denied.has(path) ? {} : null,
+}));
 const calls = vi.hoisted(() => ({ directory: [] as Array<string | undefined>, hub: 0 }));
 vi.mock('@/lib/supabase/public', () => ({ getPublicSupabase: () => ({ from: () => {
   let directory = false;
@@ -9,7 +13,7 @@ vi.mock('@/lib/supabase/public', () => ({ getPublicSupabase: () => ({ from: () =
   const query: Record<string, unknown> = {};
   for (const method of ['not', 'neq', 'order', 'limit', 'abortSignal']) query[method] = () => query;
   query.gt = (field: string, cursor: string) => { if (field === "developer") after = cursor; return query; };
-  query.select = (columns: string) => { directory = columns === 'd:developer'; return query; };
+  query.select = (columns: string) => { directory = columns === 'd:developer'; if (!directory) expect(columns.split(',')).toContain('is_adult'); return query; };
   query.in = (_column: string, values: string[]) => { names = values; return query; };
   query.then = (resolve: (value: unknown) => unknown) => {
     if (directory) {
@@ -18,7 +22,8 @@ vi.mock('@/lib/supabase/public', () => ({ getPublicSupabase: () => ({ from: () =
       return Promise.resolve({ data: names.map(d => ({ d })), error: null }).then(resolve);
     }
     calls.hub++;
-    return Promise.resolve({ data: names.map((name, index) => ({
+    return Promise.resolve({ data: [...names, 'Restricted'].map((name, index) => ({
+      is_adult: name === 'Restricted',
       id: String(index), slug: name, title: name, developer: name, genres: ['Action'], platforms: ['PC'], tags: [],
       cover_image: 'https://images.igdb.com/cover.jpg', release_date: '2024-01-01', score: 80, review_count: 100,
     })), error: null }).then(resolve);
@@ -54,6 +59,16 @@ describe('developer directory cache', () => {
     for (const property of ['description', 'pros', 'headerImage', 'currentPlayers', 'performanceNotes']) {
       expect(south?.games[0]).not.toHaveProperty(property);
     }
+    expect(await read('north-studio')).toEqual(north);
+    denied.add('/game/North Studio');
+    const reduced = await read('north-studio');
+    expect(reduced?.gameCount).toBe(1);
+    expect(reduced?.games[0].title).toBe('North-Studio');
+    denied.add('/game/North-Studio');
+    expect(await read('north-studio')).toBeNull();
+    denied.add('/developers/south-studio');
+    expect(await read('south-studio')).toBeNull();
+    denied.clear();
     expect(await read('north-studio')).toEqual(north);
     expect(await read('../invalid')).toBeNull();
     expect(calls).toEqual({ directory: [undefined, 'A Repeated Name'], hub: 2 });

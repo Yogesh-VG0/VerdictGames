@@ -1,3 +1,4 @@
+import { withdrawnCatalogueFallback } from '@/lib/catalogue-withdrawal-fallback';
 import { compactPublicCache } from './compact-public-cache';
 import { REVIEWED_CARD_COLUMNS_WITH_DESC } from "@/lib/db/columns";
 import { mapGameRowAt } from "@/lib/db/mappers";
@@ -20,7 +21,7 @@ import { isRelatedGameplayTag, relatedDeveloperFor } from "@/lib/utils/related-g
 export const RELATED_GAMES_REVALIDATE_SECONDS = 300;
 export const RELATED_GAMES_API_CACHE_CONTROL = `s-maxage=${RELATED_GAMES_REVALIDATE_SECONDS}, stale-while-revalidate=300`;
 
-const SELECT_COLUMNS = `${REVIEWED_CARD_COLUMNS_WITH_DESC},franchise`;
+const SELECT_COLUMNS = `${REVIEWED_CARD_COLUMNS_WITH_DESC},franchise,is_adult`;
 const LOW_SIGNAL_TAGS = new Set([
   "singleplayer",
   "multiplayer",
@@ -484,7 +485,7 @@ export function precomputeRelatedGames(rows: GameRow[], now: number) {
 const coalesceRelatedRankings = createRelatedReadCoalescer<RelatedRankings>();
 const readCachedRelatedRankings = compactPublicCache(
   (game: RelatedGameTarget) => coalesceRelatedRankings(JSON.stringify(game), () => fetchRelatedRankings(game)),
-  ["related-games-v9"],
+  ["related-games-v10"],
   { revalidate: RELATED_GAMES_REVALIDATE_SECONDS },
 );
 
@@ -493,5 +494,10 @@ export async function getRelatedGamesForGame(game: RelatedGameTarget, limit = 4)
   // Ranking inputs invalidate previously scored lists for the same identity
   // after the shorter tracked target refresh has observed their update.
   const rankings = await readCachedRelatedRankings(game);
-  return (rankings.quality.length >= safeLimit ? rankings.quality : rankings.all).slice(0, safeLimit);
+  // Recheck settled withdrawals even on cache hits. Preserve the ranked
+  // prefix when a full quality pool legitimately omitted its fallback.
+  const visible = (card: Game) => !withdrawnCatalogueFallback('/game/' + card.slug);
+  const quality = rankings.quality.filter(visible);
+  const pool = quality.length >= safeLimit || !rankings.all.length ? quality : rankings.all.filter(visible);
+  return pool.slice(0, safeLimit);
 }
