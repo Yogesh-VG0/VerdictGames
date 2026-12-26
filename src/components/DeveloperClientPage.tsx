@@ -61,8 +61,9 @@ export default function DeveloperClientPage({ slug, initialHub }: Props) {
     );
   }
 
+  const single = hub.games.length === 1;
   return (
-    <div className="max-w-6xl mx-auto px-4 py-3 space-y-4 sm:py-8 sm:space-y-6 page-enter">
+    <div className={`${single ? "max-w-[320px] sm:max-w-4xl" : "max-w-6xl"} mx-auto px-4 py-3 space-y-4 sm:py-8 sm:space-y-6 page-enter`}>
       {process.env.NEXT_PUBLIC_VERDICT_CHARTS === '1' && (
         <Link href="/developers" prefetch={false} className="inline-flex min-h-11 items-center text-sm font-medium text-accent hover:underline">All studios</Link>
       )}
@@ -75,9 +76,9 @@ export default function DeveloperClientPage({ slug, initialHub }: Props) {
         >
           <div className="min-w-0">
             <h1 className="text-2xl font-bold text-foreground [overflow-wrap:anywhere] sm:text-4xl">{hub.name}</h1>
-            <p className="mt-1 text-sm text-secondary">{hub.gameCount} game{hub.gameCount !== 1 ? "s" : ""}{!(hub.averageScore != null && hub.averageScore > 0) && " · No rated games yet"}</p>
+            <p className={single ? "sr-only sm:not-sr-only sm:mt-1 sm:text-sm sm:text-secondary" : "mt-1 text-sm text-secondary"}>{hub.gameCount} game{hub.gameCount !== 1 ? "s" : ""}{!(hub.averageScore != null && hub.averageScore > 0) && " · No rated games yet"}</p>
           </div>
-          {hub.averageScore != null && hub.averageScore > 0 && (
+          {!single && hub.averageScore != null && hub.averageScore > 0 && (
             <div className="flex shrink-0 items-center gap-2.5">
               <span className="text-right text-xs leading-tight text-secondary">Average<br />Verdict</span>
               <ScoreRing score={Math.round(hub.averageScore)} size={60} strokeWidth={4} />
@@ -86,22 +87,23 @@ export default function DeveloperClientPage({ slug, initialHub }: Props) {
         </motion.div>
       </FadeInSection>
 
-      {/* Games */}
-      <FadeInSection>
-        <h2 className="sr-only">Games by {hub.name}</h2>
-        <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-4">
-          {hub.games.map((game, i) => (
-            <motion.div
-              key={game.id}
-              initial={false}
-              animate={{ opacity: 1, y: 0 }}
-              transition={{ delay: i * 0.05, duration: 0.3 }}
-            >
-              <GameCard game={game} priority={i < 4} className="h-full" />
-            </motion.div>
-          ))}
-        </div>
-      </FadeInSection>
+      {single ? <GameCard game={hub.games[0]} variant="studio" priority /> : (
+        <FadeInSection>
+          <h2 className="sr-only">Games by {hub.name}</h2>
+          <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-4">
+            {hub.games.map((game, i) => (
+              <motion.div
+                key={game.id}
+                initial={false}
+                animate={{ opacity: 1, y: 0 }}
+                transition={{ delay: i * 0.05, duration: 0.3 }}
+              >
+                <GameCard game={game} priority={i < 4} className="h-full" />
+              </motion.div>
+            ))}
+          </div>
+        </FadeInSection>
+      )}
     </div>
   );
 }

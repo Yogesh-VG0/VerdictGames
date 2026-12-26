@@ -8,13 +8,14 @@ vi.mock('@/lib/catalogue-withdrawal-fallback', () => ({
 const calls = vi.hoisted(() => ({ directory: [] as Array<string | undefined>, hub: 0 }));
 vi.mock('@/lib/supabase/public', () => ({ getPublicSupabase: () => ({ from: () => {
   let directory = false;
+  let byId = false;
   let after: string | undefined;
   let names: string[] = [];
   const query: Record<string, unknown> = {};
   for (const method of ['not', 'neq', 'order', 'limit', 'abortSignal']) query[method] = () => query;
   query.gt = (field: string, cursor: string) => { if (field === "developer") after = cursor; return query; };
   query.select = (columns: string) => { directory = columns === 'd:developer'; if (!directory) expect(columns.split(',')).toEqual(expect.arrayContaining(['is_adult','steam_app_id','rawg_id','igdb_id'])); return query; };
-  query.in = (_column: string, values: string[]) => { names = values; return query; };
+  query.in = (column: string, values: string[]) => { byId = column === 'id'; names = values; return query; };
   query.then = (resolve: (value: unknown) => unknown) => {
     if (directory) {
       calls.directory.push(after);
@@ -22,6 +23,16 @@ vi.mock('@/lib/supabase/public', () => ({ getPublicSupabase: () => ({ from: () =
       return Promise.resolve({ data: names.map(d => ({ d })), error: null }).then(resolve);
     }
     calls.hub++;
+    if (byId) {
+      expect(names).toEqual(['da6747a1-9066-4368-bc54-12e7363b14a3']);
+      const game = {
+        id: names[0], slug: 'a-way-out', title: 'A Way Out', developer: 'Electronic Arts',
+        steam_app_id: 1222700, genres: ['Action'], platforms: ['PC'], tags: [],
+        cover_image: 'https://images.igdb.com/cover.jpg', release_date: '2018-03-23', score: 80, review_count: 100,
+      };
+      return Promise.resolve({ data: [game, { ...game, id: 'other', slug: 'unrelated' }], error: null }).then(resolve);
+    }
+    if (names.includes('Hazelight Studios')) return Promise.resolve({ data: [], error: null }).then(resolve);
     return Promise.resolve({ data: [...names, 'Restricted'].map((name, index) => ({
       is_adult: name === 'Restricted',
       id: String(index), slug: name, title: name, developer: name, genres: ['Action'], platforms: ['PC'], tags: [],
@@ -72,5 +83,10 @@ describe('developer directory cache', () => {
     expect(await read('north-studio')).toEqual(north);
     expect(await read('../invalid')).toBeNull();
     expect(calls).toEqual({ directory: [undefined, 'A Repeated Name'], hub: 2 });
+    // This studio has a reviewed sitemap destination but no stored name in the directory.
+    const corrected = await read('hazelight-studios');
+    expect(corrected?.name).toBe('Hazelight Studios');
+    expect(corrected?.games.map(game => game.slug)).toEqual(['a-way-out']);
+    expect(calls.hub).toBe(4);
   });
 });
