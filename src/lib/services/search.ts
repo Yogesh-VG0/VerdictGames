@@ -396,6 +396,13 @@ async function fetchSearchResults(state: SearchGamesState,poolOnly=false): Promi
       phase = 'hydrate';
       data = await hydrateBrowseCohort(createQuery, ids, columns, signal);
       if (data.length !== ids.length) throw new Error('Newest cohort changed during hydration');
+    } else if (isUpcoming && process.env.VERDICT_SUPABASE_DISCOVERY === '1' && (await import('./homepage-isr')).verifiedVercelHome()) {
+      const ids = await (await import('./public-discovery')).upcomingCandidateIds();
+      phase = 'hydrate';
+      // Each batch reapplies the original predicates, filters and visibility.
+      data = (await hydrateBrowseCohort(createQuery, ids, columns, signal))
+        .sort((a,b) => (a.release_date ?? '9999').localeCompare(b.release_date ?? '9999') || a.id.localeCompare(b.id)).slice(0, requestedLimit);
+      returnedCount = data.length;
     } else {
       const {query} = unfilteredNewest
         ? { query: getPublicSupabase().rpc('newest_browse_ids', {

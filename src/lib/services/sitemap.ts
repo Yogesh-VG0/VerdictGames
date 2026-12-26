@@ -10,6 +10,8 @@ import { GAME_DETAIL_SLUG_REDIRECTS } from '@/lib/services/game-detail';
 import { getServerSupabase } from "@/lib/supabase/server";
 import { getPublicSupabase } from "@/lib/supabase/public";
 import { coalesceCatalogueRead } from "@/lib/db/cached-catalogue";
+import { evidenceRevision } from './evidence-revision';
+import { finishAfterResponse, readCurrentOrSaved, readSavedOnly, requireSavedSnapshot, sharePending } from './saved-snapshot';
 import { isCompleteSitemapSnapshot } from "@/lib/seo/sitemap-snapshot.mjs";
 
 const readPublishedSnapshot = coalesceCatalogueRead(async () => {
@@ -53,11 +55,11 @@ export async function loadCommunitySitemap() {
 
 // Share a complete catalogue across edge locations. A new UTC window must
 // fetch fresh rows instead of letting a stale value populate another CDN window.
-const getCachedDynamicSitemapPages = coalesceCatalogueRead(() => {
-  const windowId = Math.floor(Date.now() / (1000 * SITEMAP_REVALIDATE_SECONDS));
+const readSitemapWindow = (windowId: number) => {
   // Published games and studio links change together. Reuse the admission
   // tag so an insertion need not wait for the next six-hour catalogue scan.
-  return unstable_cache(async (): Promise<MetadataRoute.Sitemap> => {
+  return unstable_cache((async (): Promise<MetadataRoute.Sitemap> => {
+    requireSavedSnapshot();
     const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
     const key = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
     if (!url || !key) throw new Error('Sitemap database configuration is missing');
@@ -89,10 +91,19 @@ const getCachedDynamicSitemapPages = coalesceCatalogueRead(() => {
       url: `${SITE_URL}/developers/${slug}`, changeFrequency: 'weekly', priority: 0.6,
     }));
     return [...gamePages, ...developerPages];
-  }, ["sitemap-catalogue-v10", String(windowId)], {
+  }).bind(null), ["sitemap-catalogue-v11", evidenceRevision, String(windowId)], {
     revalidate: SITEMAP_REVALIDATE_SECONDS, tags: ['public-explore'],
   })();
-});
+};
+
+// A crawler must not wait for the first scan of a window. Give the scan eight
+// seconds, then serve the previous complete window while it finishes.
+const shareSitemap = sharePending<MetadataRoute.Sitemap>();
+function getCachedDynamicSitemapPages() {
+  const windowId = Math.floor(Date.now() / (1000 * SITEMAP_REVALIDATE_SECONDS));
+  return readCurrentOrSaved(shareSitemap(String(windowId), () => readSitemapWindow(windowId)),
+    () => readSavedOnly(() => readSitemapWindow(windowId - 1)), finishAfterResponse, 8000);
+}
 
 export async function loadSitemap(): Promise<MetadataRoute.Sitemap> {
   // Static pages

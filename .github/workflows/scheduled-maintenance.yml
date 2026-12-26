@@ -528,6 +528,15 @@ jobs:
           SCHEDULER_DB_CONNECT_TIMEOUT_SECONDS: "5"
         run: node scripts/refresh-sitemap.mjs
 
+      - name: Refresh public pages before the next visitor
+        if: >-
+          steps.slot.outputs.claimed == 'true' &&
+          (needs.resolve.outputs.job == 'refresh-player-counts' || needs.resolve.outputs.job == 'refresh-upcoming-snapshot' ||
+           needs.resolve.outputs.job == 'refresh-trending')
+        continue-on-error: true
+        timeout-minutes: 2
+        run: node scripts/warm-public-pages.mjs
+
   prepare-refreshed-pair:
     permissions:
       contents: read

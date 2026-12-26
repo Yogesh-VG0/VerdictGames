@@ -1,6 +1,7 @@
 import { expect, it, vi } from 'vitest';
 import { checkedExclusions } from './public-verdict-ranks';
-import { browseFacets, prepareDiscoverySnapshot, completeDiscoverySources, readCurrentOrSaved } from './public-discovery';
+import { browseFacets, prepareDiscoverySnapshot, completeDiscoverySources } from './public-discovery';
+import { readCurrentOrSaved, readSavedOnly, requireSavedSnapshot, sharePending } from './saved-snapshot';
 
 it('refuses a missing, changed or duplicated exclusion set', () => {
   expect(() => checkedExclusions('')).toThrow('visibility');
@@ -112,4 +113,37 @@ it('uses the saved snapshot only while today is pending or failed, and still fin
   expect(await readCurrentOrSaved(later('today',20),missing,keep,5)).toBe('today');
   await expect(readCurrentOrSaved(Promise.reject(new Error('57014')),missing,keep,5)).rejects.toThrow('57014');
   expect(keep).toHaveBeenCalledTimes(2);
+});
+
+it('shares pending work only for identical exclusions, day and evidence, and forgets it afterwards',async()=>{
+  const share = sharePending<string>();
+  const start = vi.fn(async (value:string)=>{ await new Promise(resolve=>setTimeout(resolve,5)); return value; });
+  const key = (denied:string[],day:string,evidence:string)=>JSON.stringify([denied,day,evidence]);
+  const base = key(['a'],'2026-12-31','r1');
+  const [one,two,denied,day,evidence] = await Promise.all([
+    share(base,()=>start('one')), share(base,()=>start('unused')),
+    share(key(['a','b'],'2026-12-31','r1'),()=>start('denied')),
+    share(key(['a'],'2027-01-01','r1'),()=>start('day')),
+    share(key(['a'],'2026-12-31','r2'),()=>start('evidence')),
+  ]);
+  expect([one,two,denied,day,evidence]).toEqual(['one','one','denied','day','evidence']);
+  expect(await share(base,()=>start('fresh'))).toBe('fresh');
+  await expect(share(base,async()=>{throw new Error('57014');})).rejects.toThrow('57014');
+  expect(await share(base,()=>start('recovered'))).toBe('recovered');
+});
+
+it('never builds a past snapshot during a saved read',async()=>{
+  const build = vi.fn(async()=>{ requireSavedSnapshot(); await Promise.resolve(); return 'built'; });
+  await expect(readSavedOnly(build)).rejects.toThrow('No saved snapshot');
+  expect(await build()).toBe('built');
+});
+
+it('indexes the complete upcoming population across the new year',()=>{
+  const row=(id:string,extra:object)=>({id,slug:'game-'+id,developer:null,publisher:null,genres:[],platforms:['PC'],release_date:'2020-01-01',release_status:'released',...extra});
+  const games=[row('0',{}),row('1',{release_date:'2027-01-01',release_status:null}),row('2',{release_date:null,release_status:'tba'}),
+    row('3',{release_status:'early_access'}),row('4',{release_status:null,explore_early_access:true}),row('5',{slug:'paralives',release_status:null}),
+    row('6',{release_date:'2027-03-01',explore_primary_safe:false})];
+  const facets=(day:string)=>browseFacets(games as never,games.map(({id})=>({id,postings:[]})),day).upcoming.map(offset=>games[offset].id);
+  expect(facets('2026-12-31')).toEqual(['1','2','3','4','5']);
+  expect(facets('2027-01-01')).toEqual(['2','3','4','5']);
 });
