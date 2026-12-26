@@ -37,12 +37,17 @@ export function decodePublic<T>(entry: Stored<T>): T {
 export function compactPublicCache<Args extends unknown[], T>(
   read: (...args: Args) => Promise<T>, keys: string[],
   options: { revalidate: number; tags?: string[] },
+  sharePublicApiRead?: (key: string, read: () => Promise<T>) => Promise<T>,
 ) {
   // Every render must still visit Next for its own tags and freshness.
+  // Only opt in for a public API whose result has no request-specific data
+  // or per-render tags. Each cache namespace needs its own coalescer.
+  if (sharePublicApiRead && options.tags?.length) throw Error('Cannot share tagged API cache reads');
   // Share only concurrent source work within this public namespace. Never
   // retain a settled result, including a cached miss or a withdrawn record.
   const pending = new Map<string, Promise<T>>();
   const source = (args: Args) => {
+    if (sharePublicApiRead) return Promise.resolve().then(() => read(...args));
     const key = JSON.stringify(args);
     const active = pending.get(key);
     if (active) return active;
@@ -51,7 +56,7 @@ export function compactPublicCache<Args extends unknown[], T>(
     pending.set(key, work);
     return work;
   };
-  return async (...args: Args): Promise<T> => {
+  const lookup = async (...args: Args): Promise<T> => {
     // A rejected write may arrive after the query has already settled.
     // Remember that promise only for this invocation, including rejections.
     let attempt: Promise<T> | undefined;
@@ -72,5 +77,10 @@ export function compactPublicCache<Args extends unknown[], T>(
       // read. Fall back to the same guarded read, with no persistence retry.
       return source(args);
     }
+  };
+  if (!sharePublicApiRead) return lookup;
+  return (...args: Args): Promise<T> => {
+    const key = JSON.stringify(args);
+    return key.length > 16_384 ? lookup(...args) : sharePublicApiRead(key, () => lookup(...args));
   };
 }

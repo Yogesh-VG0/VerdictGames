@@ -138,3 +138,27 @@ it('bounds pending keys and releases them after a burst', async () => {
   await Promise.all([get('x'.repeat(17_000)), get('x'.repeat(17_000))]);
   expect(read).toHaveBeenCalledTimes(37);
 });
+
+it('shares a cold public API fill across separate request stores, including the persistence write', async () => {
+  const { workAsyncStorage } = createRequire(import.meta.url)('next/dist/server/app-render/work-async-storage.external');
+  const { createBudgetedPublicRead, boundedHomepageRead } = await import('./homepage-budget');
+  const read = vi.fn(async (key: string) => ({ slug: key }));
+  const get = compactPublicCache(read, ['api-related-test'], { revalidate: 300 },
+    createBudgetedPublicRead<{slug: string}>(32));
+  const stores = Array.from({ length: 12 }, () => ({
+    route: '/api/games/[slug]/related', incrementalCache: cache, pendingRevalidates: {},
+  }));
+  const results = await Promise.all(stores.map(store =>
+    workAsyncStorage.run(store, () => boundedHomepageRead(3500, () => get('portal-2')))));
+  await Promise.all(stores.flatMap(store => Object.values(store.pendingRevalidates)));
+  expect(results).toEqual(stores.map(() => ({ slug: 'portal-2' })));
+  expect(read).toHaveBeenCalledTimes(1);
+  expect(cache.set).toHaveBeenCalledTimes(1);
+  expect(cache.get).toHaveBeenCalledTimes(1);
+});
+
+it('rejects whole-lookup sharing when render tags must be attached independently', async () => {
+  const { createBudgetedPublicRead } = await import('./homepage-budget');
+  expect(() => compactPublicCache(async () => 'public', ['tagged'], { revalidate: 60, tags: ['home'] },
+    createBudgetedPublicRead<string>())).toThrow('Cannot share tagged');
+});

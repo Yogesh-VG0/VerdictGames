@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { jsonUnavailable, jsonNotFound } from "@/lib/api/response";
 import { boundedHomepageRead } from "@/lib/services/homepage-budget";
 import { loadRelatedGameTarget } from "@/lib/services/game-detail";
-import { RelatedDependencyError, relatedFailureReason, type RelatedStage } from "@/lib/services/related-errors";
+import { RELATED_TARGET_BUDGET_MS, RELATED_RANKING_BUDGET_MS, RelatedDependencyError, relatedFailureReason, type RelatedStage } from "@/lib/services/related-errors";
 import {
   getRelatedGamesForGame,
   RELATED_GAMES_API_CACHE_CONTROL,
@@ -26,14 +26,14 @@ export async function GET(
 
   let stage: RelatedStage = "game-resolution";
   try {
-    const target = await boundedHomepageRead(4500, () => loadRelatedGameTarget(slug));
+    const target = await boundedHomepageRead(RELATED_TARGET_BUDGET_MS, () => loadRelatedGameTarget(slug));
 
     if (!target) {
       return jsonNotFound("Game");
     }
 
     stage = "candidate-lookup";
-    const related = await boundedHomepageRead(3500, () => getRelatedGamesForGame(target, limit));
+    const related = await boundedHomepageRead(RELATED_RANKING_BUDGET_MS, () => getRelatedGamesForGame(target, limit));
 
     return NextResponse.json(
       { success: true, data: related },

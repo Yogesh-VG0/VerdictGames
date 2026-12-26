@@ -12,10 +12,9 @@ import { isPublicSafeGame } from "@/lib/utils/publicSafety";
 import { hasUnreleasedStatus } from "@/lib/utils/release-status";
 import { confidenceWeightedScore, isQualityGame } from "@/lib/utils/quality";
 import { normalizeTitle } from "@/lib/utils/slugify";
-import { currentHomepageSignal, homepageSignal } from "@/lib/services/homepage-budget";
+import { boundedHomepageRead, createBudgetedPublicRead, currentHomepageSignal, homepageSignal } from "@/lib/services/homepage-budget";
 import type { RelatedGameTarget } from "@/lib/services/game-detail";
-import { RelatedDependencyError, relatedDatabaseError, type RelatedCandidateSource } from "@/lib/services/related-errors";
-import { createRelatedReadCoalescer } from "@/lib/services/related-read";
+import { RELATED_RANKING_BUDGET_MS, RelatedDependencyError, relatedDatabaseError, type RelatedCandidateSource } from "@/lib/services/related-errors";
 import { isRelatedGameplayTag, relatedDeveloperFor } from "@/lib/utils/related-gameplay";
 
 export const RELATED_GAMES_REVALIDATE_SECONDS = 300;
@@ -240,7 +239,7 @@ async function fetchCandidateSelection(args: CandidateSelection): Promise<GameRo
   return data;
 }
 
-const coalesceCandidateSelection = createRelatedReadCoalescer<GameRow[]>();
+const coalesceCandidateSelection = createBudgetedPublicRead<GameRow[]>();
 
 function candidateSelections(game: RelatedGameTarget, today: string) {
   const targetGenres = uniqueStrings(game.genres).slice(0, 3);
@@ -482,11 +481,11 @@ export function precomputeRelatedGames(rows: GameRow[], now: number) {
     [id, (rankings.quality.length >= 4 ? rankings.quality : rankings.all).slice(0, 4).map(game => game.id)] as const);
 }
 
-const coalesceRelatedRankings = createRelatedReadCoalescer<RelatedRankings>();
 const readCachedRelatedRankings = compactPublicCache(
-  (game: RelatedGameTarget) => coalesceRelatedRankings(JSON.stringify(game), () => fetchRelatedRankings(game)),
+  (game: RelatedGameTarget) => boundedHomepageRead(RELATED_RANKING_BUDGET_MS, () => fetchRelatedRankings(game)),
   ["related-games-v10"],
   { revalidate: RELATED_GAMES_REVALIDATE_SECONDS },
+  createBudgetedPublicRead<RelatedRankings>(32),
 );
 
 export async function getRelatedGamesForGame(game: RelatedGameTarget, limit = 4): Promise<Game[]> {

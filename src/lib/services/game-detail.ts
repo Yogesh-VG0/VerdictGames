@@ -6,8 +6,8 @@ import { purchaserSummary } from "./steam-purchaser-summary";
 import { unstable_cache } from "next/cache";
 import { cache } from "react";
 import { withdrawnCatalogueFallback } from "@/lib/catalogue-withdrawal-fallback";
-import { boundedHomepageRead, currentHomepageSignal, homepageSignal } from "@/lib/services/homepage-budget";
-import { RelatedDependencyError, relatedDatabaseError } from "@/lib/services/related-errors";
+import { boundedHomepageRead, createBudgetedPublicRead, currentHomepageSignal, homepageSignal } from "@/lib/services/homepage-budget";
+import { RELATED_TARGET_BUDGET_MS, RelatedDependencyError, relatedDatabaseError } from "@/lib/services/related-errors";
 import { createRelatedReadCoalescer } from "@/lib/services/related-read";
 import { mapGameRow } from "@/lib/db/mappers";
 import { getReviewedReleaseTiming, readReleaseTimings } from '@/lib/services/release-timing';
@@ -586,17 +586,23 @@ async function fetchRelatedGameTarget(slug: string): Promise<RelatedGameTarget |
   }
 }
 
-const coalesceRelatedTarget = createRelatedReadCoalescer<RelatedGameTarget | null>();
+const shareTargetSource = createBudgetedPublicRead<RelatedGameTarget | null>();
+const coalesceRelatedTarget = (key: string, read: () => Promise<RelatedGameTarget | null>) =>
+  shareTargetSource(key, () => boundedHomepageRead(RELATED_TARGET_BUDGET_MS, read));
 const readCachedRelatedTarget = unstable_cache(
   (target: string) => coalesceRelatedTarget(target, () => fetchRelatedGameTarget(target)),
   ["related-target-v3"],
   { revalidate: 300 },
 );
 
+// The dynamic public panel is the sole consumer. Share the cache lookup
+// too, so simultaneous cold panel requests schedule one persistence write.
+const shareTargetLookup = createBudgetedPublicRead<RelatedGameTarget | null>();
 export function loadRelatedGameTarget(slug: string): Promise<RelatedGameTarget | null> {
   const canonical = Object.hasOwn(GAME_DETAIL_SLUG_REDIRECTS, slug) ? GAME_DETAIL_SLUG_REDIRECTS[slug] : undefined;
   if (!VALID_SLUG_PATTERN.test(slug) || (GAME_DETAIL_BLOCKED_SLUGS.has(slug) && !canonical)) return Promise.resolve(null);
   if (withdrawnGame(slug) || (canonical && withdrawnGame(canonical))) return Promise.resolve(null);
-  return readCachedRelatedTarget(canonical ?? slug).then(target =>
+  const key = canonical ?? slug;
+  return shareTargetLookup(key, () => readCachedRelatedTarget(key)).then(target =>
     target && !withdrawnGame(target.slug) ? target : null);
 }

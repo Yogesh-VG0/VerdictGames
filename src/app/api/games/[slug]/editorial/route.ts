@@ -1,9 +1,8 @@
 import { NextRequest } from "next/server";
 import { jsonOk, jsonUnavailable } from "@/lib/api/response";
 import { getPublicSupabase } from "@/lib/supabase/public";
-import { boundedHomepageRead, homepageSignal } from "@/lib/services/homepage-budget";
+import { createBudgetedPublicRead, boundedHomepageRead, homepageSignal } from "@/lib/services/homepage-budget";
 import { gameApiFailureReason } from "@/lib/services/game-api-errors";
-import { createRelatedReadCoalescer } from "@/lib/services/related-read";
 
 export const maxDuration = 10;
 
@@ -34,7 +33,7 @@ async function readPublishedEditorial(slug: string) {
   if (error) throw error;
   return reviews ?? [];
 }
-const coalesceEditorial = createRelatedReadCoalescer<Awaited<ReturnType<typeof readPublishedEditorial>>>();
+const coalesceEditorial = createBudgetedPublicRead<Awaited<ReturnType<typeof readPublishedEditorial>>>();
 
 export async function GET(
   _request: NextRequest,

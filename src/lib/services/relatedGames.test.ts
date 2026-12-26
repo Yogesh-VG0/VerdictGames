@@ -1,7 +1,8 @@
+import { boundedHomepageRead } from "./homepage-budget";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
-  withdrawn: '', cache: new Map<string, unknown>(), calls: [] as string[], fail: "", missing: false,
+  gate: null as Promise<void> | null, withdrawn: '', cache: new Map<string, unknown>(), calls: [] as string[], fail: "", missing: false,
   rows: [] as Array<Record<string, unknown>>,
 }));
 vi.mock("@/lib/catalogue-withdrawal-fallback", () => ({
@@ -39,7 +40,11 @@ vi.mock("@/lib/supabase/public", () => ({
           return builder;
         },
         limit: (count: number) => { limit = count; return builder; },
-        abortSignal: async () => {
+        abortSignal: async (signal: AbortSignal) => {
+          if (mocks.gate) {
+            await mocks.gate;
+            signal.throwIfAborted();
+          }
           mocks.calls.push("candidate");
           if (mocks.fail === "malformed") return { data: null, error: null };
           if (mocks.fail && mocks.calls.filter(x => x === "candidate").length === 2) {
@@ -82,6 +87,7 @@ function row(id: string, label: string, quality: boolean, extra = {}) {
 }
 
 beforeEach(() => {
+  mocks.gate = null;
   mocks.withdrawn = "";
   mocks.cache.clear();
   mocks.calls.length = 0;
@@ -275,4 +281,23 @@ it("filters flagged candidates and rechecks withdrawals on cached quality-only r
   mocks.withdrawn = "/game/" + first[0].slug;
   expect(await getRelatedGamesForGame(game, 12)).toEqual(first.slice(1));
   expect(mocks.calls).toHaveLength(reads);
+});
+
+it.each([false, true])("keeps a later ranking caller alive after the first expires (distinct target %s)", async distinct => {
+  let release!: () => void;
+  mocks.gate = new Promise<void>(resolve => { release = resolve; });
+  const first = boundedHomepageRead(40, () => getRelatedGamesForGame(game, 4));
+  const peer = distinct ? { ...game, id: "second", slug: "second" } : game;
+  const second = boundedHomepageRead(1500, () => getRelatedGamesForGame(peer, 4));
+  // Observe both promises before advancing the pending database response.
+  const observed = Promise.allSettled([first, second]);
+  try {
+    await expect(first).rejects.toMatchObject({ name: "TimeoutError" });
+  } finally {
+    release();
+  }
+  const [, result] = await observed;
+  expect(result.status).toBe("fulfilled");
+  if (result.status === "fulfilled") expect(result.value).toHaveLength(4);
+  expect(mocks.calls.filter(x => x === "candidate")).toHaveLength(7);
 });

@@ -1,6 +1,5 @@
 import { getPublicSupabase, hasPublicSupabaseEnv } from "@/lib/supabase/public";
-import { homepageSignal } from "./homepage-budget";
-import { createRelatedReadCoalescer } from "./related-read";
+import { createBudgetedPublicRead, homepageSignal } from "./homepage-budget";
 import { isLegacySharedSteamListing } from "@/lib/utils/steam-identity.mjs";
 import { isPublicSafeGame } from "@/lib/utils/publicSafety";
 
@@ -13,7 +12,7 @@ async function readSteamGame(slug: string) {
   return isLegacySharedSteamListing(slug, data.steam_app_id) ? { ...data, steam_app_id: null } : data;
 }
 
-const coalesceSteamGame = createRelatedReadCoalescer<Awaited<ReturnType<typeof readSteamGame>>>();
+const coalesceSteamGame = createBudgetedPublicRead<Awaited<ReturnType<typeof readSteamGame>>>();
 
 export function loadPublicSteamGame(slug: string) {
   if (!hasPublicSupabaseEnv()) throw new Error("Public game data is unavailable");
