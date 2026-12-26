@@ -27,9 +27,13 @@ export async function readCalendarSnapshot(month: string, now = Date.now()) {
 // state to released. Rebuild URLs from validated IDs and never copy scores.
 export function appendCalendarObservations(games: CalendarGame[], rows: CalendarObservation[]) {
   const existing = [...games];
+  const seen = new Set<string>();
   for (const row of rows) {
+    const key = [row.igdb, row.kind, row.date].join(':');
+    if (seen.has(key)) continue;
+    seen.add(key);
     const titleKey = normalizeTitle(row.title);
-    if (existing.some(game => row.slug === game.slug || row.steam === game.steamAppId ||
+    if (existing.some(game => row.slug === game.slug || (row.steam !== null && row.steam === game.steamAppId) ||
         titleKey && titleKey === normalizeTitle(game.title) ||
         row.steam && game.calendarUrl?.startsWith('https://store.steampowered.com/app/' + row.steam + '/'))) continue;
     const game = gxCalendarToGame({ title: row.title, slug: row.slug,

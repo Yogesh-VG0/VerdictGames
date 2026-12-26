@@ -45,11 +45,11 @@ it('treats IGDB observations as external and unconfirmed once the date arrives',
   const rows:CalendarGame[]=[];
   const observation={igdb:123,steam:null,title:'Sample',slug:'sample',date:today,kind:'full' as const,
     platforms:['Nintendo Switch 2'],shot:null,cover:'co1',seen:Date.now()};
-  appendCalendarObservations(rows,[observation]);
+  appendCalendarObservations(rows,[observation, observation]);
   expect(rows[0]).toMatchObject({calendarHasDetailPage:false,score:0,calendarUrl:'https://www.igdb.com/games/sample'});
   expect(getCalendarStatus(rows[0],today).group).toBe('Unconfirmed');
   expect(getCalendarStatus(rows[0],'2026-12-25').group).toBe('Scheduled');
-  appendCalendarObservations(rows,[observation]);
+  appendCalendarObservations(rows,[observation, observation]);
   expect(rows).toHaveLength(1);
 });
 

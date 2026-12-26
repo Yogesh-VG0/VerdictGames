@@ -97,3 +97,13 @@ describe('system collection eligibility', () => {
     expect(editorialExclusion('best-story-driven-adventures', game, today)).toBeNull();
   });
 });
+
+it('requires full year, review and critic evidence for the 2026 edition', () => {
+  const release = {...base,release_date:'2026-02-18'};
+  const check = (row: typeof base) => editorialExclusion('critics-and-players-2026',row,today);
+  expect(check(release)).toBeNull();
+  for(const row of [base,{...release,critic_score:79},{...release,review_count:99},
+    {...release,critic_source_count:0},{...release,release_status:'early access'}]) expect(check(row)).toBeTruthy();
+  expect(editorialExclusion('puzzle-adventures',base,today)).toBeTruthy();
+  expect(editorialExclusion('puzzle-adventures',{...base,genres:['Puzzle','Adventure']},today)).toBeNull();
+});

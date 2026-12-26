@@ -16,6 +16,7 @@ import { getCalendarMonthKey, gxCalendarToGame, mergeCalendarGames } from "@/lib
 import { loadExplore } from '@/lib/services/explore';
 import { boundedHomepageRead } from '@/lib/services/homepage-budget';
 import { normalizeTitle } from '@/lib/utils/slugify';
+import { withdrawnCatalogueFallback } from '@/lib/catalogue-withdrawal-fallback';
 import { isPublicSafeGame } from "@/lib/utils/publicSafety";
 import { IncompleteCatalogueRead } from "@/lib/db/cached-catalogue";
 import { releaseTimingMonth, resolveReleaseTiming } from '@/lib/utils/release-timing';
@@ -241,6 +242,13 @@ const shareMonth = sharePending<CalendarMonthResponse>(12);
 
 export async function loadCalendarMonth(month: string, limit = CALENDAR_DEFAULT_LIMIT): Promise<CalendarMonthResponse> {
   const normalizedLimit = normalizeCalendarLimit(limit);
+  // Apply after every cache and preview read, including external-only events
+  // and the partial-source fallback. Do not mutate a shared cached response.
+  const project = (data: CalendarMonthResponse) => ({
+    ...data,
+    items: data.items.filter(game => !game.slug ||
+      withdrawnCatalogueFallback('/game/' + game.slug) === null).slice(0, normalizedLimit),
+  });
   if (process.env.VERCEL_ENV === "preview" && process.env.VERDICT_PREVIEW_EDGE_GX === "1") {
     const params = new URLSearchParams({ month, limit: String(normalizedLimit) });
     const response = await previewEdgeGX(new Request(`https://preview.invalid/api/calendar?${params}`), process.env);
@@ -255,7 +263,6 @@ export async function loadCalendarMonth(month: string, limit = CALENDAR_DEFAULT_
   if (!hasPublicSupabaseEnv()) return { ...createEmptyCalendarMonthResponse(month), unavailable: true };
   // All limits share one bounded monthly payload. Slice after cache lookup,
   // including partial results, so varying an API limit cannot fan out reads.
-  const project = (data: CalendarMonthResponse) => ({ ...data, items: data.items.slice(0, normalizedLimit) });
   try {
     const today = utcDay();
     const key = [CALENDAR_MONTH_CACHE_NAMESPACE, month, today];
