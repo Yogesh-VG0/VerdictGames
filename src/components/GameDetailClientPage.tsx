@@ -663,7 +663,7 @@ export default function GameDetailClientPage({
             <span className="text-foreground font-medium truncate">{game.title}</span>
           </nav>
           <div className="flex items-center gap-2 shrink-0">
-          {!isPreviewGame && <Link href={`/compare?g1=${encodeURIComponent(game.slug)}`} prefetch={false} className="inline-flex min-h-11 items-center rounded-xl border border-border bg-surface px-3 text-sm font-medium text-foreground hover:bg-elevated transition-colors">Compare</Link>}
+          {!isPreviewGame && <Link rel="nofollow" href={`/compare?g1=${encodeURIComponent(game.slug)}`} prefetch={false} className="inline-flex min-h-11 items-center rounded-xl border border-border bg-surface px-3 text-sm font-medium text-foreground hover:bg-elevated transition-colors">Compare</Link>}
           <div className="relative" ref={shareRef}>
             <button
               onClick={() => { setCopyFailed(false); setShareOpen(!shareOpen); }}
