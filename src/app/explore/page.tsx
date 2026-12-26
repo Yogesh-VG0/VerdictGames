@@ -1,3 +1,4 @@
+import { utcDay } from '@/lib/utils/utc-day';
 import type { Metadata } from 'next';
 import { buildSocialMetadata, SITE_URL } from '@/lib/seo';
 import DeferredResults from '@/components/DeferredResults';
@@ -42,12 +43,13 @@ export default async function ExplorePage({ searchParams }: { searchParams: Prom
   if (process.env.VERDICT_CF_PREPARE === '1' && params.__vg_prepare === 'genre')
     return <DeferredResults view="genre"/>;
   if (isExploreChart(params)) return <CatalogueResults state={parseSearchPageState(params)} explore />;
-  const filters = parseExploreFilters(key => typeof params[key] === 'string' ? params[key] : null);
+  const initialDay = utcDay();
+  const filters = parseExploreFilters(key => typeof params[key] === 'string' ? params[key] : null, Number(initialDay.slice(0, 4)));
   const { type, page, year, genre, sort, platform } = filters;
   // Let the annual selector stream independently of the chart on a cold discovery index.
   const years = type === 'popular-in-year'
     ? import('@/lib/services/public-discovery').then(({catalogueYears}) => catalogueYears('annual', platform || 'All')).catch(() => [])
     : undefined;
   const initialData = await loadExplore(type, page, filters.pageSize, year, genre, sort, platform).catch(() => undefined);
-  return <ExploreClientPage years={years} initialData={initialData} initialKey={exploreFilterKey(filters)} />;
+  return <ExploreClientPage initialDay={initialDay} years={years} initialData={initialData} initialKey={exploreFilterKey(filters)} />;
 }

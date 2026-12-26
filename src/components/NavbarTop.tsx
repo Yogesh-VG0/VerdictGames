@@ -287,7 +287,8 @@ export default function NavbarTop() {
               width={44}
               height={44}
               className="h-8 w-8 shrink-0 min-[360px]:h-10 min-[360px]:w-10 rounded-lg drop-shadow-lg"
-              priority
+              loading="eager"
+              fetchPriority="low"
             />
             <span aria-hidden="true" className="truncate font-bold text-base min-[360px]:text-lg tracking-tight text-foreground">
               Verdict<span className="text-accent">.games</span>
@@ -504,7 +505,8 @@ export default function NavbarTop() {
               width={48}
               height={48}
               className="h-10 w-10 rounded-lg drop-shadow-lg"
-              priority
+              loading="eager"
+              fetchPriority="low"
             />
             <span aria-hidden="true" className="font-bold text-lg tracking-tight text-foreground">
               Verdict<span className="text-accent">.games</span>

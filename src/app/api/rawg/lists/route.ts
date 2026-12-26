@@ -1,3 +1,4 @@
+import { dailyCacheControl } from '@/lib/utils/utc-day';
 import { NextRequest } from 'next/server';
 import { jsonOk, jsonError } from '@/lib/api/response';
 import { loadExplore } from '@/lib/services/explore';
@@ -9,7 +10,8 @@ export async function GET(request: NextRequest) {
   const type = (sp.get('type') ?? 'best-of-year') as RawgListType;
   const page = Number(sp.get('page') ?? 1);
   const pageSize = Number(sp.get('pageSize') ?? EXPLORE_PAGE_SIZE);
-  const currentYear = new Date().getUTCFullYear();
+  const requestedAt = Date.now();
+  const currentYear = new Date(requestedAt).getUTCFullYear();
   const year = Number(sp.get('year') ?? currentYear - 1);
   const genre = sp.get('genre') ?? 'action';
   const sort = EXPLORE_TYPES.has(type) ? normalizeExploreSort(type, sp.get('sort') ?? defaultExploreSort(type)) : null;
@@ -26,9 +28,11 @@ export async function GET(request: NextRequest) {
     const data = await loadExplore(type, page, pageSize, year, genre, sort, platform, (phase, milliseconds) => {
       if (timings.length < 8 && /^[a-z_]{1,24}$/.test(phase) && Number.isFinite(milliseconds)) timings.push(`${phase};dur=${Math.max(0,Math.round(milliseconds))}`);
     });
-    return timed(jsonOk(data, 200, { cacheControl: type === 'all-time' && data.source === 'catalogue' ? 'private, no-store' : data.degraded
-      ? 'public, s-maxage=60, stale-while-revalidate=300'
-      : 'public, s-maxage=3600, stale-while-revalidate=86400' }));
+    const lifetime = data.degraded ? dailyCacheControl(requestedAt, 60, 300)
+      : dailyCacheControl(requestedAt, 3600, 86400);
+    const cacheControl = type === 'all-time' && data.source === 'catalogue'
+      ? 'private, no-store' : lifetime === 'no-store' ? lifetime : 'public, ' + lifetime;
+    return timed(jsonOk(data, 200, { cacheControl }));
   } catch (error) {
     console.warn('[Explore] Catalogue read failed', { code: error && typeof error === 'object' && 'code' in error ? error.code : error instanceof Error ? error.name : 'unknown' });
     const ranking = (type === 'all-time' || type === 'popular-in-year') && sort === 'default';

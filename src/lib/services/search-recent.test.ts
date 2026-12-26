@@ -219,6 +219,19 @@ describe('bounded Recently Added cohort',()=>{
     expect(state.calls.map(call=>call.ids?.length)).toEqual([25,25]);
   });
 
+  it('uses the same unlisted offer evidence for Free and Unknown on every Browse read',async()=>{
+    const id='4211a9ca-92c8-4d03-b236-b5578ef9e927';
+    await loadSearchResults({...request,monetization:'Free'});
+    expect(state.calls.length).toBeGreaterThan(0);
+    for (const call of state.calls) expect(call.filters).toContainEqual(['or',
+      `id.neq.${id},slug.neq.half-life-2-lost-coast,steam_app_id.is.null,steam_app_id.neq.340,is_free.not.is.false`]);
+    const before=state.calls.length;
+    await loadSearchResults({...request,monetization:'Unknown'});
+    expect(state.calls.length).toBeGreaterThan(before);
+    for (const call of state.calls.slice(before)) expect(call.filters).toContainEqual(['or',
+      expect.stringContaining(`and(id.eq.${id},slug.eq.half-life-2-lost-coast,steam_app_id.eq.340,monetization.eq.Free,is_free.is.false)`)]);
+  });
+
   it('shares a ranked filtered cohort across pages while hydrating only each page',async()=>{
     const filtered = {...request,platform:'PC',year:'2025',genre:'Action',monetization:'Paid'} as const;
     const first = await loadSearchResults(filtered);

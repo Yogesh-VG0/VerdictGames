@@ -24,10 +24,11 @@ export function calendarFilters(params: URLSearchParams) {
   return { month: parseCalendarPageState(params).month, platform, future: params.get('range') !== 'last30' && params.get('from') === 'today' } as const;
 }
 
-export function calendarDestination(month: string, platform: Platform | 'All', future: boolean, range?: 'week' | 'last30', view: CalendarView = 'All') {
+export function calendarDestination(month: string, platform: Platform | 'All', future: boolean, range?: 'week' | 'last30', view: CalendarView = 'All', pinMonth = false) {
   const path = buildCalendarPagePath(month);
   const params = new URLSearchParams(path.split('?')[1]);
   const key = Object.entries(keys).find(([, name]) => name === platform)?.[0];
+  if (pinMonth && month) params.set('month', month);
   if (range) {
     params.delete('month');
     params.set('range',range);

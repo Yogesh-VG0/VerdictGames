@@ -1,5 +1,6 @@
 "use client";
 
+import { observeUtcDay, utcDay } from '@/lib/utils/utc-day';
 import { rawgRatingEvidence } from "@/lib/utils/preview-evidence";
 
 import Link from 'next/link';
@@ -111,16 +112,16 @@ function YearSelector({ years, year, currentYear, onChange }: {
     decades.get(decade)!.push(value);
   }
   const option = (value: number) => <option key={value} value={value}>{value}{value === currentYear ? ' so far' : ''}</option>;
-  return <select id="explore-year" className="vg-select text-sm font-medium" value={available.includes(year) ? year : ''}
+  return <select id="explore-year" className="vg-select text-sm font-medium" value={year}
     disabled={!available.length} onChange={event => onChange(event.target.value)}>
-    {!available.includes(year) && <option value="" disabled>{available.length ? 'Choose a year' : 'Years unavailable'}</option>}
+    {!available.includes(year) && <option value={year} disabled>{year} · {available.length ? 'Selected' : 'Years unavailable'}</option>}
     {available.length < 15 ? available.map(option) : [...decades].map(([decade, values]) =>
       <optgroup key={decade} label={decade + 's'}>{values.map(option)}</optgroup>)}
   </select>;
 }
 
-export default function ExplorePage({ initialData, initialKey = '', years }: {
-  initialData?: RawgListResponse; initialKey?: string; years?: Promise<number[]>;
+export default function ExplorePage({ initialDay, initialData, initialKey = '', years }: {
+  initialDay?: string; initialData?: RawgListResponse; initialKey?: string; years?: Promise<number[]>;
 }) {
 
   const initialLayout = useSyncExternalStore(subscribeLayout, readLayout, () => false);
@@ -135,23 +136,13 @@ export default function ExplorePage({ initialData, initialKey = '', years }: {
   const routeParams = useSearchParams();
   const [isPending, startTransition] = useTransition();
   const [optimisticSearch, setOptimisticSearch] = useOptimistic(routeParams.toString());
-  const [currentYear, setCurrentYear] = useState(() => new Date().getUTCFullYear());
-  useEffect(() => {
-    function checkYear() {
-      const now = new Date().getUTCFullYear();
-      if (currentYear !== now) {
-        setCurrentYear(now);
-        router.refresh();
-      }
-    }
-    // Sleeping tabs resume on visibility change. Active tabs check without polling the API.
-    const timer = window.setInterval(checkYear, 60_000);
-    document.addEventListener('visibilitychange', checkYear);
-    return () => {
-      clearInterval(timer);
-      document.removeEventListener('visibilitychange', checkYear);
-    };
-  }, [currentYear, router]);
+  // Match server markup during hydration before checking a restored page.
+  const [day, setDay] = useState(() => initialDay ?? utcDay());
+  const currentYear = Number(day.slice(0, 4));
+  useEffect(() => observeUtcDay(day, next => {
+    setDay(next);
+    if (initialDay) startTransition(() => router.refresh());
+  }), [initialDay, day, router]);
   const params = new URLSearchParams(optimisticSearch);
   const filters = parseExploreFilters(key => params.get(key), currentYear);
   const { type: activeTab, page, genre: selectedGenre, year, sort, platform } = filters;
@@ -179,8 +170,9 @@ export default function ExplorePage({ initialData, initialKey = '', years }: {
 
   const PAGE_SIZE = filters.pageSize;
   
+  const currentData = queryKey === initialKey && initialDay === day ? initialData : undefined;
   const result = useQuery({
-    queryKey: ["rawg-list", queryKey],
+    queryKey: ["rawg-list", queryKey, day],
     queryFn: () => getRawgList(activeTab, {
       page,
       pageSize: PAGE_SIZE,
@@ -189,14 +181,14 @@ export default function ExplorePage({ initialData, initialKey = '', years }: {
       sort, platform,
     }),
     staleTime: 60 * 60_000,
-    initialData: queryKey === initialKey ? initialData : undefined,
+    initialData: currentData,
     retry: false,
     refetchOnWindowFocus: false,
-    enabled: !isPending && !(queryKey === initialKey && initialData),
+    enabled: !isPending && !currentData,
   });
 
   // Router responses may be newer than an existing client cache entry for the same sort.
-  const data = queryKey === initialKey && initialData ? initialData : result.data;
+  const data = currentData ?? result.data;
   const sorts = visibleExploreSorts(activeTab, data);
   const selectedSort = sorts.find(option => option.value === sort);
   const offset = (page - 1) * PAGE_SIZE;

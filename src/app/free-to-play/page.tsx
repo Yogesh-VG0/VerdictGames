@@ -6,7 +6,7 @@ import SortDropdown from "@/components/ui/SortDropdown";
 import { useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import Link from "next/link";
-import { motion } from "framer-motion";
+import { preconnect } from "react-dom";
 import { Gift, Gamepad2, Crown, ExternalLink } from "lucide-react";
 import { getGXFreeToPlay, getGXTopGames } from "@/lib/api";
 import type { GXFreeGame, GXTopGame } from "@/lib/types";
@@ -166,6 +166,7 @@ function SubscriptionGameCard({ game, priority = false }: { game: GXTopGame; pri
 }
 
 export default function FreeToPlayPage() {
+  preconnect("https://images.igdb.com");
   const [activeTab, setActiveTab] = useState<ActiveTab>("free");
   const [selectedGenre, setSelectedGenre] = useState("All");
   const [selectedService, setSelectedService] = useState("All");
@@ -334,24 +335,14 @@ export default function FreeToPlayPage() {
         <div className="discovery-grid grid grid-cols-2 gap-3 sm:gap-4">
           {activeTab === "free"
             ? filteredFree.map((game, i) => (
-                <motion.div
-                  key={game.id}
-                  initial={false}
-                  animate={{ opacity: 1, y: 0 }}
-                  transition={{ delay: Math.min(i * 0.03, 0.5), duration: 0.4 }}
-                >
-                  <FreeGameCard game={game} priority={i < 5} />
-                </motion.div>
+                <div key={game.id}>
+                  <FreeGameCard game={game} priority={i < 2} />
+                </div>
               ))
             : filteredSubs.map((game, i) => (
-                <motion.div
-                  key={game.id}
-                  initial={false}
-                  animate={{ opacity: 1, y: 0 }}
-                  transition={{ delay: Math.min(i * 0.03, 0.5), duration: 0.4 }}
-                >
-                  <SubscriptionGameCard game={game} priority={i < 5} />
-                </motion.div>
+                <div key={game.id}>
+                  <SubscriptionGameCard game={game} priority={i < 2} />
+                </div>
               ))}
         </div>
       )}

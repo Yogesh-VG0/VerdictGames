@@ -6,7 +6,7 @@ import SortDropdown from "@/components/ui/SortDropdown";
 import { dealSortOptions, orderDeals, type DealsSortMode as SortMode } from "@/lib/utils/deal-order";
 import { useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { motion } from "framer-motion";
+import { preconnect } from "react-dom";
 import { Tag } from "lucide-react";
 import { getGXDeals } from "@/lib/api";
 import GXDealCard from "@/components/GXDealCard";
@@ -15,6 +15,7 @@ import { GameGridSkeleton } from "@/components/ui/Skeleton";
 
 
 export default function DealsPage() {
+  preconnect("https://proxy.gxcorner.games");
   const [selectedGenre, setSelectedGenre] = useState("All");
   const [selectedStore, setSelectedStore] = useState("All");
   const [sortMode, setSortMode] = useState<SortMode>("discount");
@@ -132,14 +133,9 @@ export default function DealsPage() {
       ) : (
         <div className="discovery-grid grid grid-cols-2 gap-3 sm:gap-4">
           {filtered.map((deal, i) => (
-            <motion.div
-              key={deal.id}
-              initial={false}
-              animate={{ opacity: 1, y: 0 }}
-              transition={{ delay: Math.min(i * 0.03, 0.5), duration: 0.4 }}
-            >
-              <GXDealCard deal={deal} priority={i < 5} />
-            </motion.div>
+            <div key={deal.id}>
+              <GXDealCard deal={deal} priority={i < 2} />
+            </div>
           ))}
         </div>
       )}

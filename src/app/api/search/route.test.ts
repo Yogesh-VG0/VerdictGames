@@ -21,6 +21,25 @@ describe('public search cache boundary',()=>{
       expect(response.headers.get('vary')).toContain('Cookie');
     } finally {log.mockRestore();}
   });
+  it('shares only simultaneous identical public reads and keeps responses independent', async()=>{
+    mocks.load.mockResolvedValue({items:[],total:0});
+    const search = (page: number) => GET(new NextRequest('http://localhost/api/search?page=' + page));
+    const [a,b] = await Promise.all([search(1),search(1),search(2)]);
+    expect(mocks.load).toHaveBeenCalledTimes(2);
+    expect(a).not.toBe(b);
+    expect(await a.json()).toEqual(await b.json());
+    await search(1);
+    expect(mocks.load).toHaveBeenCalledTimes(3);
+  });
+  it('records the failure category without private search or database text', async()=>{
+    const log=vi.spyOn(console,'warn').mockImplementation(()=>{});
+    try {
+      mocks.load.mockRejectedValue({code:'57014',message:'private detail'});
+      await GET(new NextRequest('http://localhost/api/search?q=private-query'));
+      expect(log).toHaveBeenCalledWith('[API] Browse catalogue read failed', {reason:'query-cancelled',sort:'relevance'});
+      expect(JSON.stringify(log.mock.calls)).not.toContain('private');
+    } finally {log.mockRestore();}
+  });
   it('retains public caching for successful catalogue responses',async()=>{
     mocks.load.mockResolvedValue({items:[],total:0});
     const response=await GET(new NextRequest('http://localhost/api/search'));

@@ -1,4 +1,4 @@
-import {slotPace,inspectSlotOutcomes,reserveYield,enrichmentAlerts,inspectEnrichmentWindow,inspectSteamCollection,inspectStorefrontReceipts} from './lib/catalogue-receipts.mjs';
+import {slotPace,inspectSlotOutcomes,rotationGateAlerts,reserveYield,enrichmentAlerts,inspectEnrichmentWindow,inspectSteamCollection,inspectStorefrontReceipts} from './lib/catalogue-receipts.mjs';
 import {vercelRotation} from '../ops/maintenance-cron/vercel-rotation.mjs';
 import { inspectReviewSnapshot } from './lib/review-rotation.mjs';
 import { inspectCoverageSnapshot, inspectRotationJournal, rotationReach } from './lib/enrichment-capacity.mjs';
@@ -67,7 +67,7 @@ try {
   const summary = ['Successful job receipts cover the last ten days. Reported row changes may include repeat updates. Publication requires a separate receipt.', '',
     '| Worker | Last success (UTC) | Last success reporting changes (UTC) | Rows reported changed in 24h | Last failure or deferral (UTC) |',
     '| --- | --- | --- | --- | --- |'];
-  const stale = [];
+  const stale = rotationGateAlerts(process.env);
   if (process.env.CATALOGUE_VERCEL_ROTATION && !activeRotation)
     stale.push('Vercel enrichment pin or admission conditions changed');
   if (activeRotation) {
@@ -114,7 +114,7 @@ try {
       const finished = await sql.begin('read only', async tx => {
         await tx`SET LOCAL statement_timeout='1200ms'`;
         await tx`SET LOCAL lock_timeout='200ms'`;
-        return tx`SELECT job_name, status, rows_updated::int,
+        return tx`SELECT job_name, status, rows_updated::int, started_at, metadata->>'github_run_id' AS run_id,
             CASE WHEN finished_at BETWEEN started_at AND now() THEN finished_at END AS finished_at,
             metadata->>'nominal_slot' AS slot FROM public.scheduler_runs
           WHERE job_name IN ('re-enrich','refresh-upcoming-snapshot','refresh-player-counts','refresh-trending')

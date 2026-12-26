@@ -20,6 +20,7 @@ type RenderedGameCard = Omit<GameCardData, "verdictSummary"> & Partial<Pick<Game
 interface GameCardProps {
   game: RenderedGameCard & { reviewCount?: number; currentPlayers?: number; steamReviewCount?: number };
   priority?: boolean;
+  belowHero?: boolean;
   prefetch?: boolean;
   className?: string;
   variant?: "default" | "spotlight" | "compact";
@@ -76,8 +77,8 @@ function scoreGlowBorder(score: number): string {
   return "hover:shadow-[0_0_20px_-8px_rgba(248,113,113,0.15)]";
 }
 
-function BlurImage({ src, alt, sizes, priority, className }: {
-  src: string; alt: string; sizes?: string; priority?: boolean; className?: string;
+function BlurImage({ src, alt, sizes, priority, belowHero, className }: {
+  src: string; alt: string; sizes?: string; priority?: boolean; belowHero?: boolean; className?: string;
 }) {
   sizes ??= "(max-width: 640px) 44vw, (max-width: 768px) 208px, (max-width: 1024px) 224px, 240px";
   if (artworkKind(src) === 'artwork') return <OrientedCardImage image={src} alt={alt} layout="portrait" sizes={sizes} priority={priority} />;
@@ -94,6 +95,7 @@ function BlurImage({ src, alt, sizes, priority, className }: {
         fill
         sizes={sizes}
         priority={priority}
+        fetchPriority={belowHero && !priority ? "low" : undefined}
         quality={75}
         className={cn(
           "object-contain bg-surface-2 transition-transform duration-200",
@@ -109,6 +111,7 @@ function BlurImage({ src, alt, sizes, priority, className }: {
 export default function GameCard({
   game,
   priority = false,
+  belowHero = false,
   prefetch = false,
   className,
   variant = "default",
@@ -199,6 +202,7 @@ export default function GameCard({
           <div className="relative catalogue-poster-frame overflow-hidden">
             {game.coverImage ? (
               <BlurImage
+                belowHero={belowHero}
                 key={game.coverImage}
                 src={game.coverImage}
                 alt=""
@@ -276,6 +280,7 @@ export default function GameCard({
         <div className="relative catalogue-poster-frame overflow-hidden">
           {game.coverImage ? (
             <BlurImage
+              belowHero={belowHero}
               key={game.coverImage}
               src={game.coverImage}
               alt=""

@@ -231,7 +231,8 @@ async function fetchCandidateSelection(args: CandidateSelection): Promise<GameRo
   const { data, error } = await Promise.resolve(query.limit(args.limit + 1).abortSignal(homepageSignal(transport)))
     .catch(error => { throw relatedDatabaseError(error, transport, overall); }) as unknown as { data: GameRow[] | null; error: unknown };
   if (error) throw relatedDatabaseError(error, transport, overall);
-  return data ?? [];
+  if (!Array.isArray(data)) throw new RelatedDependencyError("database-unavailable");
+  return data;
 }
 
 const coalesceCandidateSelection = createRelatedReadCoalescer<GameRow[]>();
@@ -289,18 +290,52 @@ async function fetchCandidateRows(game: RelatedGameTarget, today: string): Promi
   if (!hasPublicSupabaseEnv()) throw new RelatedDependencyError("database-unavailable");
   const queries = candidateSelections(game, today);
   const groups: Array<{ source: RelatedCandidateSource; rows: GameRow[] }> = [];
-  for (let index = 0; index < queries.length; index += 2) {
-    currentHomepageSignal()?.throwIfAborted();
-    groups.push(...await Promise.all(queries.slice(index, index + 2).map(async selection => {
-      // Share only pending reads. A second settled cache would extend
-      // candidate staleness across new target rankings.
-      const rows = await coalesceCandidateSelection(JSON.stringify(selection), () => fetchCandidateSelection(selection));
-      // Read one extra row so removing the target leaves exactly the same
-      // ordered limit as the previous target-specific database query.
-      return { source: selection.source,
-        rows: (game.isPreview ? rows : rows.filter(row => row.id !== game.id)).slice(0, selection.limit) };
-    })));
+  const firstGenre = queries.find(q => q.source === "genre");
+  const fallback = queries.find(q => q.source === "fallback");
+  let cursor = 0;
+  let stopped = false;
+
+  // Keep two reads in flight without making a fast selection wait for the
+  // slowest member of its pair. Merge in selection order, never arrival order.
+  async function worker() {
+    while (!stopped && cursor < queries.length) {
+      const index = cursor++;
+      const selection = queries[index];
+      if (selection === fallback) continue;
+      const read = (query: CandidateSelection) =>
+        coalesceCandidateSelection(JSON.stringify(query), () => fetchCandidateSelection(query));
+      const take = (rows: GameRow[], limit: number) =>
+        (game.isPreview ? rows : rows.filter(row => row.id !== game.id)).slice(0, limit);
+      try {
+        // Observe same-turn peer failures before opening another transport.
+        if (index >= 2) {
+          await Promise.resolve();
+          if (stopped) return;
+        }
+        currentHomepageSignal()?.throwIfAborted();
+        if (selection === firstGenre && fallback) {
+          // Same predicate and order except for the release cutoff. A short
+          // read is exhaustive. For a full window, prove the released prefix
+          // is complete after self exclusion or ask Postgres for it exactly.
+          const rows = await read({ ...selection, limit: fallback.limit });
+          groups[index] = { source: selection.source, rows: take(rows, selection.limit) };
+          let released = take(rows.filter(row => row.release_date && row.release_date <= today), fallback.limit);
+          if (rows.length > fallback.limit && released.length < fallback.limit) {
+            if (stopped) return;
+            currentHomepageSignal()?.throwIfAborted();
+            released = take(await read(fallback), fallback.limit);
+          }
+          groups[queries.indexOf(fallback)] = { source: fallback.source, rows: released };
+        } else {
+          groups[index] = { source: selection.source, rows: take(await read(selection), selection.limit) };
+        }
+      } catch (error) {
+        stopped = true;
+        throw error;
+      }
+    }
   }
+  await Promise.all([worker(), worker()]);
   return mergeCandidateGroups(groups);
 }
 

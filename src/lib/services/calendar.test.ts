@@ -1,11 +1,11 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-const state = vi.hoisted(() => ({ upcoming: vi.fn(), gx: vi.fn(), catalogue: vi.fn() }));
-vi.mock('next/cache', () => ({ unstable_cache: (fn: unknown) => fn }));
+const state = vi.hoisted(() => ({ configured: vi.fn(), upcoming: vi.fn(), gx: vi.fn(), catalogue: vi.fn(), cacheKeys: vi.fn() }));
+vi.mock('next/cache', () => ({ unstable_cache: (fn: unknown, keys: string[]) => { state.cacheKeys(keys); return fn; } }));
 vi.mock('@/lib/services/explore', () => ({ loadExplore: state.upcoming }));
 vi.mock('@/lib/external/gx-cache', () => ({ gxFetchCalendarMonthSnapshot: state.gx }));
 vi.mock('@/lib/supabase/public', () => ({
-  hasPublicSupabaseEnv: () => true,
+  hasPublicSupabaseEnv: state.configured,
   getPublicSupabase: () => ({ from: state.catalogue }),
 }));
 import { loadCalendarMonth } from './calendar';
@@ -18,12 +18,48 @@ describe('calendar snapshot fallback', () => {
     genres: [], platforms: [],
   });
   beforeEach(() => {
+    state.configured.mockReturnValue(true);
     state.upcoming.mockReset();
     const query: Record<string, unknown> = {};
     for (const method of ['select', 'not', 'neq', 'or', 'gte', 'lte', 'order', 'limit']) query[method] = () => query;
     query.abortSignal = () => Promise.resolve({ data: [], error: null });
     state.catalogue.mockReturnValue(query);
     state.gx.mockResolvedValue({ items: [], source: 'snapshot', fetchedAt: new Date().toISOString() });
+  });
+
+  it('never caches missing configuration as an empty release month and retries on recovery', async () => {
+    state.configured.mockReturnValueOnce(false);
+    state.cacheKeys.mockClear();
+    expect(await loadCalendarMonth(month)).toMatchObject({ unavailable: true, items: [] });
+    expect(state.cacheKeys).not.toHaveBeenCalled();
+    state.upcoming.mockResolvedValue({ items: [], source: 'rawg' });
+    await loadCalendarMonth(month);
+    expect(state.cacheKeys).toHaveBeenCalledTimes(1);
+  });
+
+  it('shares a simultaneous cold month without retaining partial results', async () => {
+    state.upcoming.mockResolvedValue(null);
+    state.gx.mockClear();
+    const [a,b] = await Promise.all([loadCalendarMonth(month), loadCalendarMonth(month)]);
+    expect(a).toEqual(b);
+    expect(state.gx).toHaveBeenCalledTimes(1);
+    await loadCalendarMonth(month);
+    expect(state.gx).toHaveBeenCalledTimes(2);
+  });
+
+  it('separates warm month snapshots across a UTC date boundary', async () => {
+    vi.useFakeTimers({toFake: ['Date']});
+    try {
+      state.upcoming.mockResolvedValue({ source: 'rawg', items: [] });
+      vi.setSystemTime(new Date('2026-12-31T23:59:59Z'));
+      await loadCalendarMonth('2027-01');
+      const before = state.cacheKeys.mock.lastCall?.[0];
+      await loadCalendarMonth('2027-01');
+      expect(state.cacheKeys.mock.lastCall?.[0]).toEqual(before);
+      vi.setSystemTime(new Date('2027-01-01T00:00:00Z'));
+      await loadCalendarMonth('2027-01');
+      expect(state.cacheKeys.mock.lastCall?.[0]).not.toEqual(before);
+    } finally { vi.useRealTimers(); }
   });
 
   it('retains verified full launches and Early Access without manufacturing detail pages', async () => {

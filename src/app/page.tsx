@@ -131,7 +131,7 @@ export default async function HomePage() {
                 {hasTrendingGames && <HorizontalScroll>
                   {trendingGames.map((game) => (
                     <div key={game.id} className={CARD_WIDTH}>
-                      <GameCard game={toHomepageCard(game,true)} priority={false} className="h-full" />
+                      <GameCard belowHero game={toHomepageCard(game,true)} priority={false} className="h-full" />
                     </div>
                   ))}
                 </HorizontalScroll>}
@@ -168,7 +168,7 @@ export default async function HomePage() {
                 <HorizontalScroll>
                   {topRatedGames.map((game) => (
                     <div key={game.id} className={CARD_WIDTH}>
-                      <GameCard game={toHomepageCard(game)} priority={false} className="h-full" />
+                      <GameCard belowHero game={toHomepageCard(game)} priority={false} className="h-full" />
                     </div>
                   ))}
                 </HorizontalScroll>

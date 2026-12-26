@@ -34,11 +34,12 @@ export function finishAfterResponse(work:Promise<unknown>) {
 
 /** Share pending work only between callers with identical inputs. Settled
  * entries are removed, so this never becomes a second cache. */
-export function sharePending<T>() {
+export function sharePending<T>(capacity = Infinity) {
   const pending = new Map<string,Promise<T>>();
   return (key:string, start:()=>Promise<T>) => {
     const existing = pending.get(key);
     if (existing) return existing;
+    if (pending.size >= capacity) return start();
     const work = start().finally(() => { if (pending.get(key) === work) pending.delete(key); });
     pending.set(key,work);
     return work;
