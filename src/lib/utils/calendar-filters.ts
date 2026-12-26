@@ -8,6 +8,42 @@ const keys = {
 } as const satisfies Record<string, Platform>;
 
 export type CalendarView = 'All' | 'Confirmed' | 'Scheduled' | 'Unconfirmed';
+export const eventKinds = {
+  all: 'All event types', launch: 'Full release', early: 'Early Access',
+  port: 'Platform launch', remaster: 'Remaster', other: 'Other dates',
+} as const;
+export type EventKind = keyof typeof eventKinds;
+export type EventSelection = { notable: boolean; kind: EventKind };
+export function eventSelection(params: URLSearchParams): EventSelection {
+  const value = params.get('event') || '';
+  return { notable: params.get('show') === 'notable',
+    kind: Object.hasOwn(eventKinds, value) ? value as EventKind : 'all' };
+}
+
+export function eventKind(game: Pick<CalendarGame, 'calendarEntryTag' | 'releaseStatus' | 'calendarOriginalReleaseDate' | 'releaseDate'>): EventKind {
+  const tag = game.calendarEntryTag?.trim().toLowerCase();
+  if (tag === 'remaster') return 'remaster';
+  if (tag === 'platform launch') return 'port';
+  if (tag === 'early access launch') return 'early';
+  if (tag === 'full release' || tag === 'full release pending') return 'launch';
+  if (game.calendarOriginalReleaseDate && game.calendarOriginalReleaseDate.slice(0, 10) < game.releaseDate?.slice(0, 10)) {
+    return tag && /^(pc|windows|playstation|ps5|xbox|switch|switch 2|android|ios|mac|macos|linux|vr)$/.test(tag) ? 'port' : 'other';
+  }
+  if (game.releaseStatus === 'early-access') return 'early';
+  return game.releaseStatus === 'released' ? 'launch' : 'other';
+}
+
+// Explicit highlights and launches that reach multiple platform families.
+// Avoid ranking by review counts, which are usually missing before launch.
+export function isNotableRelease(game: CalendarGame) {
+  if (game.featured || game.trending || game.calendarIsHot) return true;
+  const families = new Set((game.calendarEntryPlatforms ?? game.platforms).map(platform => {
+    if (['PC', 'macOS', 'Linux'].includes(platform)) return 'desktop';
+    if (['Android', 'iOS'].includes(platform)) return 'mobile';
+    return platform.split(' ')[0];
+  }));
+  return families.size >= 2;
+}
 
 export function calendarView(value: unknown): CalendarView {
   switch (value) {
@@ -24,7 +60,7 @@ export function calendarFilters(params: URLSearchParams) {
   return { month: parseCalendarPageState(params).month, platform, future: params.get('range') !== 'last30' && params.get('from') === 'today' } as const;
 }
 
-export function calendarDestination(month: string, platform: Platform | 'All', future: boolean, range?: 'week' | 'last30', view: CalendarView = 'All', pinMonth = false) {
+export function calendarDestination(month: string, platform: Platform | 'All', future: boolean, range?: 'week' | 'last30', view: CalendarView = 'All', pinMonth = false, selection?: EventSelection) {
   const path = buildCalendarPagePath(month);
   const params = new URLSearchParams(path.split('?')[1]);
   const key = Object.entries(keys).find(([, name]) => name === platform)?.[0];
@@ -36,6 +72,8 @@ export function calendarDestination(month: string, platform: Platform | 'All', f
   if (key) params.set('platform', key);
   if (future && range !== 'last30') params.set('from', 'today');
   if (view !== 'All') params.set('status', view.toLowerCase());
+  if (selection?.notable) params.set('show', 'notable');
+  if (selection && selection.kind !== 'all') params.set('event', selection.kind);
   return params.size ? '/calendar?' + params : '/calendar';
 }
 
