@@ -197,7 +197,7 @@ try {
   if (reach) {
     console.log(JSON.stringify({rotationReach:reach}));
     summary.push('', '### Games the rotation can reach',
-      '', `${reach.eligible}/${reach.total} have the claims a refresh requires. ${reach.unmapped} lack a RAWG or IGDB ID, ${reach.unclaimed} lack a valid source claim and ${reach.unsafe} are withdrawn, adult or unclassified.`,
+      '', `${reach.eligible}/${reach.total} pass the identity checks for a refresh. ${reach.unmapped} lack a RAWG or IGDB ID, ${reach.unclaimed} lack a valid source claim, ${reach.shared} have claims but share a provider ID and ${reach.unsafe} are withdrawn, adult or unclassified.`,
       '', `${reach.waiting} overdue and waiting, ${reach.rejected} in retry after a rejected attempt. Oldest waiting ${reach.oldest_waiting_hours ?? 'none'} h.`);
     if (reach.eligible < reach.total) console.warn(`::warning title=Games outside the rotation::${reach.total-reach.eligible} records need identity review before enrichment can reach them.`);
   }

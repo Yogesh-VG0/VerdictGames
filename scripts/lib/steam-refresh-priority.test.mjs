@@ -29,7 +29,7 @@ function fixture(ids,nominations=[],discrepancies=[]) {
     for (const [name, field] of [['rawg','rawg_id'], ['igdb','igdb_id'], ['steam','steam_app_id']]) {
       assert.ok(ownership.includes(name+".game_id=g.id AND "+name+".source_name='"+name+"' AND "+
         name+".source_game_id=g."+field+"::text"));
-      assert.ok(query.includes('NOT EXISTS (SELECT FROM public.games o WHERE o.'+field+'=g.'+field+' AND o.id<>g.id)'));
+      assert.ok(ownership.includes('NOT EXISTS (SELECT FROM public.games o WHERE o.'+field+'=g.'+field+' AND o.id<>g.id)'));
     }
     assert.match(query, /ORDER BY q.expires_at, q.game_id LIMIT \?/);
     assert.ok(limit <= 4);
@@ -64,7 +64,7 @@ test('reviewed nominations pin ownership and expire without querying the databas
     if (!args.length) return parts[0];
     assert.deepEqual(args[0],options.excluded);
     assert.match(args[1],/scoped_withdrawal/);
-    const query=parts.join('?');
+    const query=parts.join('?')+args[1];
     for(const field of ['g.updated_at=a.revision','s.next_attempt_at<=statement_timestamp()',
       'a.positives,a.total,a.total','o.rawg_id=g.rawg_id','o.steam_app_id=g.steam_app_id','o.igdb_id=g.igdb_id'])
       assert.ok(query.includes(field));

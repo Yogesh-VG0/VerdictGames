@@ -264,6 +264,20 @@ test('owned deep rotation keeps exact oldest-due order without ranking windows o
   await pg.exec("UPDATE maintenance_item_due_state SET next_attempt_at=now()+interval '1 day'");
   assert.deepEqual(await titles(full),[]);
 
+  // A sibling can still collide while outside this queue. All three
+  // formerly claimed games must fail the same identity check as ingest.
+  await pg.exec(`
+    UPDATE games SET last_enriched_at='2020-01-01' WHERE title IN ('10','12','14');
+    UPDATE games SET rawg_id=10,steam_app_id=12,igdb_id=14 WHERE title='3';
+  `);
+  assert.deepEqual(await titles(full),[]);
+  const {rotationReach}=await import('./enrichment-capacity.mjs');
+  const reach=await rotationReach({begin:(mode,fn)=>pg.transaction(tx=>
+    fn(async parts=>(await tx.query(parts[0])).rows))});
+  assert.deepEqual([reach.total,reach.unsafe,reach.unmapped,reach.unclaimed,reach.shared,reach.eligible],
+    [14,2,0,3,3,6]);
+  await pg.exec("UPDATE games SET rawg_id=3,steam_app_id=NULL,igdb_id=3 WHERE title='3'");
+  assert.deepEqual(await titles(full),['10','12','14']);
 });
 
 test('mapped observation writer budgets both RAWG endpoints including retries', () => {

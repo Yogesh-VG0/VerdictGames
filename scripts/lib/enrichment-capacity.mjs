@@ -174,7 +174,11 @@ export async function rotationReach(sql) {
               SELECT FROM catalogue_mutation.scoped_withdrawal w WHERE w.game_id=g.id) AS unsafe,
             coalesce(g.rawg_id,0)<=0 OR coalesce(g.igdb_id,0)<=0 AS unmapped,
             r.game_id IS NULL OR i.game_id IS NULL OR
-              (g.steam_app_id IS NOT NULL AND (g.steam_app_id<=0 OR t.game_id IS NULL)) AS unclaimed
+              (g.steam_app_id IS NOT NULL AND (g.steam_app_id<=0 OR t.game_id IS NULL)) AS unclaimed,
+            (g.rawg_id IN (SELECT rawg_id FROM public.games GROUP BY rawg_id HAVING count(*)>1)
+              OR g.igdb_id IN (SELECT igdb_id FROM public.games GROUP BY igdb_id HAVING count(*)>1)
+              OR g.steam_app_id IN (SELECT steam_app_id FROM public.games GROUP BY steam_app_id HAVING count(*)>1)
+            ) IS TRUE AS shared
           FROM public.games g
           LEFT JOIN public.game_sources r ON r.source_name='rawg' AND r.source_game_id=g.rawg_id::text AND r.game_id=g.id
           LEFT JOIN public.game_sources i ON i.source_name='igdb' AND i.source_game_id=g.igdb_id::text AND i.game_id=g.id
@@ -184,11 +188,12 @@ export async function rotationReach(sql) {
         SELECT count(*)::int AS total, count(*) FILTER (WHERE unsafe)::int AS unsafe,
           count(*) FILTER (WHERE NOT unsafe AND unmapped)::int AS unmapped,
           count(*) FILTER (WHERE NOT unsafe AND NOT unmapped AND unclaimed)::int AS unclaimed,
-          count(*) FILTER (WHERE NOT (unsafe OR unmapped OR unclaimed))::int AS eligible,
-          count(*) FILTER (WHERE NOT (unsafe OR unmapped OR unclaimed) AND failures=0
+          count(*) FILTER (WHERE NOT (unsafe OR unmapped OR unclaimed) AND shared)::int AS shared,
+          count(*) FILTER (WHERE NOT (unsafe OR unmapped OR unclaimed OR shared))::int AS eligible,
+          count(*) FILTER (WHERE NOT (unsafe OR unmapped OR unclaimed OR shared) AND failures=0
             AND (at IS NULL OR at<now()-interval '45 days'))::int AS waiting,
-          count(*) FILTER (WHERE NOT (unsafe OR unmapped OR unclaimed) AND failures>0)::int AS rejected,
-          floor(extract(epoch FROM now()-min(at) FILTER (WHERE NOT (unsafe OR unmapped OR unclaimed)
+          count(*) FILTER (WHERE NOT (unsafe OR unmapped OR unclaimed OR shared) AND failures>0)::int AS rejected,
+          floor(extract(epoch FROM now()-min(at) FILTER (WHERE NOT (unsafe OR unmapped OR unclaimed OR shared)
             AND failures=0 AND at<now()-interval '45 days'))/3600)::int AS oldest_waiting_hours
         FROM scope`;
       return row;

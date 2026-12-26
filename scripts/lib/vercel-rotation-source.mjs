@@ -68,7 +68,9 @@ export async function bindRotationLease(tx,id,lease,env=process.env) {
 }
 
 // The Vercel writer cannot insert mappings. Reject missing claims before
-// spending provider quota or taking a lease. The commit still rechecks them.
+// spending provider quota or taking a lease. A game owning all three claims
+// still fails ingest if a sibling advertises one of its IDs. Keep the later
+// independent rechecks in case the catalogue changes during provider reads.
 export function ownedRotationCandidate(sql, enabled) {
   if (!enabled) return sql``;
   return sql`AND EXISTS (SELECT 1 FROM public.game_sources rawg
@@ -78,5 +80,8 @@ export function ownedRotationCandidate(sql, enabled) {
     AND (g.steam_app_id IS NULL OR (g.steam_app_id>0 AND EXISTS (
       SELECT 1 FROM public.game_sources steam WHERE steam.game_id=g.id
         AND steam.source_name='steam' AND steam.source_game_id=g.steam_app_id::text)))
-    AND NOT EXISTS (SELECT 1 FROM catalogue_mutation.scoped_withdrawal w WHERE w.game_id=g.id)`;
+    AND NOT EXISTS (SELECT 1 FROM catalogue_mutation.scoped_withdrawal w WHERE w.game_id=g.id)
+    AND NOT EXISTS (SELECT FROM public.games o WHERE o.steam_app_id=g.steam_app_id AND o.id<>g.id)
+    AND NOT EXISTS (SELECT FROM public.games o WHERE o.igdb_id=g.igdb_id AND o.id<>g.id)
+    AND NOT EXISTS (SELECT FROM public.games o WHERE o.rawg_id=g.rawg_id AND o.id<>g.id)`;
 }
