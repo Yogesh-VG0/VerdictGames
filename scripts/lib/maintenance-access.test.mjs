@@ -23,6 +23,8 @@ test('effective grants include inherited, PUBLIC and surviving column rights', a
     if(err.code!=='MODULE_NOT_FOUND') throw err;
     return t.skip('Optional disposable PostgreSQL fixture requires @electric-sql/pglite');
   }
+  // Negative control reproduces the old unguarded table-only operation.
+  const legacy='REVOKE INSERT,UPDATE,DELETE,TRUNCATE ON '+tables.join(',')+' FROM anon,authenticated;';
   const db=new PGlite();
   const check=()=>maintenanceAccess(async ([sql])=>(await db.query(sql)).rows);
   try {
@@ -49,7 +51,7 @@ test('effective grants include inherited, PUBLIC and surviving column rights', a
     assert.deepEqual(masked,{...initial,nonstandard_client_writes:1,other_table_paths:2,explicit_column_paths:1});
     // The owner-issued column right disappears too. A table-only inverse
     // restores effective counts but cannot reproduce that original ACL.
-    await db.exec('RESET ROLE; REVOKE GRANT OPTION FOR UPDATE ON public.gx_cache FROM anon;'+plan+' SET LOCAL ROLE scheduler;');
+    await db.exec('RESET ROLE; REVOKE GRANT OPTION FOR UPDATE ON public.gx_cache FROM anon;'+legacy+' SET LOCAL ROLE scheduler;');
     // PUBLIC DELETE counts once per client, plus inherited UPDATE for anon.
     assert.deepEqual(await check(),{...initial,client_grants:3,client_column_pairs:1,
       direct_client_writes:0,other_table_paths:2});
@@ -67,6 +69,21 @@ test('effective grants include inherited, PUBLIC and surviving column rights', a
     await db.exec('RESET ROLE; BEGIN; GRANT UPDATE ON public.gx_cache TO inherited; GRANT inherited TO anon WITH INHERIT FALSE; SET LOCAL ROLE scheduler;');
     assert.deepEqual(await check(),{...initial,other_table_paths:1});
     await db.exec('ROLLBACK; SET ROLE scheduler;');
+    for (const drift of [
+      'GRANT UPDATE(id) ON public.steam_reviews TO authenticated',
+      'GRANT UPDATE ON public.gx_cache TO anon WITH GRANT OPTION',
+      'GRANT DELETE ON public.ingest_runs TO PUBLIC',
+      'GRANT UPDATE ON public.gx_cache TO inherited; GRANT inherited TO anon WITH INHERIT FALSE',
+      'REVOKE UPDATE ON public.gx_cache FROM anon',
+      'REVOKE INSERT ON public.steam_reviews FROM service_role',
+      'ALTER TABLE public.gx_cache DISABLE ROW LEVEL SECURITY',
+      'SET LOCAL ROLE scheduler',
+    ]) {
+      await db.exec('RESET ROLE; BEGIN;'+drift+';');
+      await assert.rejects(db.exec(plan),/Unexpected|permission denied/);
+      await db.exec('ROLLBACK; SET ROLE scheduler;');
+      assert.deepEqual(await check(),initial);
+    }
     await db.exec('RESET ROLE; BEGIN;'+plan+' SET LOCAL ROLE scheduler;');
     assert.deepEqual(await check(),{...initial,client_grants:0,client_column_pairs:0,direct_client_writes:0});
     await db.exec('RESET ROLE; GRANT UPDATE ON public.gx_cache TO inherited; GRANT inherited TO anon; GRANT INSERT(id) ON public.game_sources TO authenticated; GRANT DELETE ON public.ingest_runs TO PUBLIC; SET LOCAL ROLE scheduler;');
