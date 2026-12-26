@@ -62,45 +62,33 @@ export default function DeveloperClientPage({ slug, initialHub }: Props) {
   }
 
   return (
-    <div className="max-w-6xl mx-auto px-4 py-8 space-y-8 page-enter">
+    <div className="max-w-6xl mx-auto px-4 py-3 space-y-4 sm:py-8 sm:space-y-6 page-enter">
       {process.env.NEXT_PUBLIC_VERDICT_CHARTS === '1' && (
-        <Link href="/developers" prefetch={false} className="inline-flex min-h-11 items-center text-sm font-medium text-accent hover:underline">All game developers</Link>
+        <Link href="/developers" prefetch={false} className="inline-flex min-h-11 items-center text-sm font-medium text-accent hover:underline">All studios</Link>
       )}
       {/* Hero */}
       <FadeInSection>
         <motion.div
           initial={false}
           animate={{ opacity: 1, y: 0 }}
-          className="rounded-2xl border border-white/[0.08] bg-surface p-6 md:p-8"
+          className="flex items-center justify-between gap-4"
         >
-          <div className="flex flex-col sm:flex-row items-start sm:items-center gap-6">
-            <div className="w-16 h-16 rounded-2xl bg-accent/10 border border-accent/20 flex items-center justify-center text-accent shrink-0">
-              <Building2 aria-hidden="true" className="size-7" />
-            </div>
-            <div className="flex-1 space-y-2">
-              <h1 className="text-2xl md:text-3xl font-bold text-foreground">
-                {hub.name}
-              </h1>
-              <div className="flex flex-wrap items-center gap-4 text-sm text-secondary">
-                <span>{hub.gameCount} game{hub.gameCount !== 1 ? "s" : ""} on Verdict</span>
-                {!(hub.averageScore != null && hub.averageScore > 0) && <><span aria-hidden="true">·</span><span>No rated games yet</span></>}
-              </div>
-            </div>
-            {hub.averageScore != null && hub.averageScore > 0 && (
-              <div className="flex shrink-0 items-center gap-3 sm:flex-col sm:gap-1">
-                <ScoreRing score={Math.round(hub.averageScore)} size={72} strokeWidth={4} />
-                <span className="text-xs text-secondary">Average Verdict</span>
-              </div>
-            )}
+          <div className="min-w-0">
+            <h1 className="text-2xl font-bold text-foreground [overflow-wrap:anywhere] sm:text-4xl">{hub.name}</h1>
+            <p className="mt-1 text-sm text-secondary">{hub.gameCount} game{hub.gameCount !== 1 ? "s" : ""}{!(hub.averageScore != null && hub.averageScore > 0) && " · No rated games yet"}</p>
           </div>
+          {hub.averageScore != null && hub.averageScore > 0 && (
+            <div className="flex shrink-0 items-center gap-2.5">
+              <span className="text-right text-xs leading-tight text-secondary">Average<br />Verdict</span>
+              <ScoreRing score={Math.round(hub.averageScore)} size={60} strokeWidth={4} />
+            </div>
+          )}
         </motion.div>
       </FadeInSection>
 
       {/* Games */}
       <FadeInSection>
-        <h2 className="text-sm font-bold text-foreground uppercase tracking-wider mb-4 section-title-line">
-          All Games by {hub.name}
-        </h2>
+        <h2 className="sr-only">Games by {hub.name}</h2>
         <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-4">
           {hub.games.map((game, i) => (
             <motion.div

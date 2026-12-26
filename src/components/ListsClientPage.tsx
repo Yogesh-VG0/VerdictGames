@@ -61,9 +61,6 @@ export default function ListsPage({ initialData }: { initialData?: ListSummaries
           <BookOpen className="w-6 h-6 text-emerald-500" />
           <GradientText text="Curated Lists" gradient="linear-gradient(90deg, #10b981 0%, #34d399 25%, #6ee7b7 50%, #34d399 75%, #10b981 100%)" />
         </h1>
-        <p className="text-sm text-secondary">
-          Discover collections from Verdict Games editors and players. Find your next game or build a list of your own.
-        </p>
       </motion.div>
 
       {/* Tabs */}
@@ -89,7 +86,7 @@ export default function ListsPage({ initialData }: { initialData?: ListSummaries
         </div>
       )}
 
-      {tab === 'all' && <div className="flex flex-wrap gap-2" aria-label="Collection type">{(['all','editorial','community'] as const).map(type => <button key={type} aria-pressed={collectionType === type} onClick={() => { setCollectionType(type); setPage(1); }} className={`rounded-xl border px-4 py-2 text-sm ${collectionType === type ? 'border-accent/40 bg-accent/10 text-accent' : 'border-border text-secondary'}`}>{type === 'all' ? 'All collections' : type === 'editorial' ? 'Editorial picks' : 'Community lists'}</button>)}</div>}
+      {tab === 'all' && <div className="flex flex-wrap gap-2" aria-label="Collection type">{(['all','editorial','community'] as const).map(type => <button key={type} aria-pressed={collectionType === type} onClick={() => { setCollectionType(type); setPage(1); }} className={`min-h-11 rounded-xl border px-4 text-sm ${collectionType === type ? 'border-accent/40 bg-accent/10 text-accent' : 'border-border text-secondary'}`}>{type === 'all' ? 'All' : type === 'editorial' ? 'Editorial' : 'Community'}</button>)}</div>}
       {isError ? <div role="alert" className="rounded-2xl border border-border bg-surface p-6"><p>Collections are temporarily unavailable.</p><button className="mt-3 text-accent underline" onClick={() => refetch()}>Try again</button></div> : isLoading ? (
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
           {Array.from({ length: 6 }).map((_, i) => (

@@ -272,16 +272,13 @@ function CompareContent() {
   const rightModes = game2 && formatReviewedSteamModes(game2);
 
   return (
-    <div className="max-w-4xl mx-auto px-4 py-8 space-y-8 page-enter">
+    <div className="max-w-4xl mx-auto px-4 py-4 space-y-4 sm:py-8 sm:space-y-8 page-enter">
       <FadeInSection>
         <div className="text-center space-y-2">
           <h1 className="text-2xl md:text-3xl font-bold text-foreground flex items-center justify-center gap-3">
             <Swords className="w-6 h-6 text-sky-500" />
-            <GradientText text="Game Comparison" gradient="linear-gradient(90deg, #0ea5e9 0%, #38bdf8 25%, #7dd3fc 50%, #38bdf8 75%, #0ea5e9 100%)" />
+            <GradientText text="Compare games" gradient="linear-gradient(90deg, #0ea5e9 0%, #38bdf8 25%, #7dd3fc 50%, #38bdf8 75%, #0ea5e9 100%)" />
           </h1>
-          <p className="text-sm text-secondary">
-            Compare two games side-by-side
-          </p>
         </div>
       </FadeInSection>
 
