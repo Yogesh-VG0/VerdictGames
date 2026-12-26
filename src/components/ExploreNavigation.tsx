@@ -23,11 +23,13 @@ type Scope = {
 };
 
 function collectionGroups({ platform, activeTab, sort, activity, activeHref = '/explore', scopedHref = href => href }: Scope) {
+  const charts = process.env.NEXT_PUBLIC_VERDICT_CHARTS === '1';
+  const mobileStore = platform === 'Android' || platform === 'iOS';
   return [
     { title: 'Collections', links: TABS.map(tab => ({
       label: tab.label, href: activeTab === tab.id ? activeHref : discoveryLink('/explore?type=' + tab.id, platform), active: activeTab === tab.id,
     })) },
-    ...discoveryGroups({platform}, process.env.NEXT_PUBLIC_VERDICT_CHARTS === '1').map(group => ({
+    ...discoveryGroups({platform}, charts).map(group => ({
       title: group.title, links: group.links.map(({ label, href }) => {
         const target = new URLSearchParams(href.split('?')[1]);
         const active = !!sort && target.get('sort') === sort &&
@@ -35,6 +37,16 @@ function collectionGroups({ platform, activeTab, sort, activity, activeHref = '/
         return { label, href: active ? activeHref : scopedHref(href), active };
       }),
     })),
+    // These rankings have no mobile-store cohort. Make the scope change
+    // explicit and drop the incompatible filter only on these links.
+    ...(mobileStore && charts ? [{
+      title: 'More charts · All platforms',
+      links: discoveryGroups({ platform: '' }, true)
+        .flatMap(group => group.links)
+        .filter(link => ['highest-rated', 'hidden-gems', 'most-reviewed'].includes(
+          new URLSearchParams(link.href.split('?')[1]).get('sort') ?? ''))
+        .map(link => ({ ...link, active: false })),
+    }] : []),
   ];
 }
 

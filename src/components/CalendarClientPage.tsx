@@ -269,14 +269,20 @@ export default function CalendarClientPage({ initialMonth, initialMonthData, tod
   const monthOptions = useMemo(() => buildCalendarMonthOptions(selectedMonth, currentMonthDate), [currentMonthDate, selectedMonth]);
 
   useEffect(() => {
-    if (!monthNavRef.current) {
-      return;
-    }
-
-    const active = monthNavRef.current.querySelector("[data-active=true]");
-    if (active) {
-      active.scrollIntoView({ behavior: preferredScrollBehavior(), inline: "center", block: "nearest" });
-    }
+    const rail = monthNavRef.current;
+    if (!rail) return;
+    const center = (behavior: ScrollBehavior) => {
+      const active = rail.querySelector("[data-active=true]");
+      if (!active || !rail.clientWidth) return;
+      const box = active.getBoundingClientRect();
+      const left = rail.scrollLeft + box.left - rail.getBoundingClientRect().left
+        + (box.width - rail.clientWidth) / 2;
+      rail.scrollTo({ left, behavior });
+    };
+    center(preferredScrollBehavior());
+    const observer = new ResizeObserver(() => center("instant"));
+    observer.observe(rail);
+    return () => observer.disconnect();
   }, [selectedMonth]);
 
   const byPlatform = useMemo(() => {
@@ -500,7 +506,7 @@ export default function CalendarClientPage({ initialMonth, initialMonthData, tod
             className="size-11 shrink-0 rounded-xl border border-border text-xl disabled:opacity-30"><ChevronRight aria-hidden="true" className="mx-auto size-5" /></button>
         </div>}
 
-        <div role="group" aria-label="Filter calendar by platform" className="mt-1 hidden flex-wrap gap-1 sm:flex sm:gap-1.5">
+        <div role="group" aria-label="Filter calendar by platform" className="mt-1 hidden flex-wrap gap-1 sm:grid sm:grid-cols-5 sm:gap-1.5 lg:flex">
           {PLATFORM_FILTER_OPTIONS.map((platformOption) => (
             <button
               key={platformOption.value}

@@ -12,7 +12,7 @@ import GradientText from "@/components/ui/GradientText";
 import { confirmRemoval, statuses, useLibraryChange } from "@/components/LibraryStatusSelector";
 import type { LibraryStatus, UserGame } from "@/lib/types";
 import { BookOpen, Download, NotebookPen, Search, Trash2 } from "lucide-react";
-import LibraryLoading from "./loading";
+import LibraryLoading from "./LibraryLoading";
 
 const gradient = "linear-gradient(90deg, #8b5cf6 0%, #a78bfa 25%, #c4b5fd 50%, #a78bfa 75%, #8b5cf6 100%)";
 const tabs = { all: "All", ...statuses };

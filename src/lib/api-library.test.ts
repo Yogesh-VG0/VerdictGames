@@ -33,7 +33,16 @@ describe('library mutations require confirmation', () => {
     await expect(updateLibraryGame(change, 'viewer')).resolves.toEqual(change);
     expect(send).toHaveBeenCalledExactlyOnceWith(expect.any(String), expect.objectContaining({
       method: 'POST', headers: expect.objectContaining({ 'x-verdict-account': 'viewer' }),
-      cache: 'no-store', body: JSON.stringify(change),
+      cache: 'no-store', body: JSON.stringify({ guardedGameId: change.gameId, notes: change.notes }),
+    }));
+  });
+
+  it('makes removals invalid on deployments without account checks', async () => {
+    const send = vi.fn(async () => Response.json({ success: true, data: { removed: true } }));
+    vi.stubGlobal('fetch', send);
+    await removeFromLibrary('example', 'viewer', 'version');
+    expect(send).toHaveBeenCalledWith(expect.any(String), expect.objectContaining({
+      method: 'DELETE', body: JSON.stringify({ guardedGameId: 'example', expectedUpdatedAt: 'version' }),
     }));
   });
 

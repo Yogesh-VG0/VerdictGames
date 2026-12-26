@@ -55,7 +55,7 @@ describe('versioned library changes', () => {
     const response = await handle(new NextRequest('https://example.test/api/library', {
       method: handle === POST ? 'POST' : 'DELETE',
       headers: { 'x-verdict-account': 'owner' },
-      body: JSON.stringify({ gameId, notes: 'draft', expectedUpdatedAt: version }),
+      body: JSON.stringify({ guardedGameId: gameId, notes: 'draft', expectedUpdatedAt: version }),
     }));
     expect(response.status).toBe(409);
     expect(response.headers.get('Cache-Control')).toContain('no-store');

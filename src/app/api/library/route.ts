@@ -71,7 +71,11 @@ export async function POST(request: NextRequest) {
 
   try {
     const body = await request.json();
-    const { gameId, expectedUpdatedAt } = body;
+    const { guardedGameId, expectedUpdatedAt } = body;
+    if (guardedGameId !== undefined && (!account || body.gameId !== undefined)) {
+      return jsonBadRequest("Guarded writes require an account and a single target");
+    }
+    const gameId = guardedGameId === undefined ? body.gameId : guardedGameId;
     if (expectedUpdatedAt !== undefined && !validVersion(expectedUpdatedAt)) return jsonBadRequest("Invalid library version");
     if (typeof gameId !== 'string' || !/^[a-f0-9-]{36}$/i.test(gameId)) return jsonBadRequest("Valid gameId is required");
     let patch;
@@ -113,7 +117,11 @@ export async function DELETE(request: NextRequest) {
 
   try {
     const body = await request.json();
-    const { gameId, expectedUpdatedAt } = body;
+    const { guardedGameId, expectedUpdatedAt } = body;
+    if (guardedGameId !== undefined && (!account || body.gameId !== undefined)) {
+      return jsonBadRequest("Guarded writes require an account and a single target");
+    }
+    const gameId = guardedGameId === undefined ? body.gameId : guardedGameId;
     if (expectedUpdatedAt !== undefined && !validVersion(expectedUpdatedAt)) return jsonBadRequest("Invalid library version");
     if (typeof gameId !== "string" || !/^[a-f0-9-]{36}$/i.test(gameId)) return jsonBadRequest("Valid gameId is required");
 
