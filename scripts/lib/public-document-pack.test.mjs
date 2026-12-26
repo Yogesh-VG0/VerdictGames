@@ -83,3 +83,35 @@ test('a fresh anonymous read must match every projected row including live-only 
   }
   await assert.rejects(checkPublicDocuments(tx(compact),options,undefined),/stamp/);
 });
+
+test('pilot binds only reviewed UUIDs and cannot certify a complete catalogue',async()=>{
+  const {capturePublicPilot,checkPublicPilot,checkPublicDocuments}=await import('./public-document-pack.mjs');
+  const item={...sample,id:'00000000-0000-4000-8000-000000000001'};
+  const options={revision:visibilityExclusions,inventory:[item]};
+  const context={role:'anon',rls:true,ro:'on',isolation:'repeatable read',bounded:true,started:'1000'};
+  const signature='b'.repeat(64);
+  let calls=0;
+  const tx={unsafe:async(sql,args)=>{
+    calls++;
+    if (!args) return [context];
+    assert.match(sql,/WHERE id IN [(][$]1::uuid[)] ORDER BY id LIMIT 12/);
+    assert.deepEqual(args,[item.id]);
+    if (sql.includes('string_agg')) return [{n:1,last:item.id,digest:createHash('sha256').update(signature).digest('hex')}];
+    return [{item,signature}];
+  }};
+  for (const inventory of [[],[sample],Array.from({length:13},(_,i)=>({...item,slug:'test-'+i}))]) {
+    await assert.rejects(capturePublicPilot(tx,{...options,inventory}),/inventory/);
+  }
+  assert.equal(calls,0);
+  const {stamp}=await capturePublicPilot(tx,options);
+  assert.equal(calls,2);
+  await assert.rejects(checkPublicPilot(tx,options,stamp),/newer/);
+  context.started='1001';
+  await checkPublicPilot(tx,options,stamp);
+  await assert.rejects(checkPublicPilot(tx,{...options,inventory:[{...item,slug:'other'}]},stamp),/changed/);
+  await assert.rejects(checkPublicDocuments({unsafe:async(sql,args)=>args ?
+    [{n:1,last:item.id,digest:createHash('sha256').update(signature).digest('hex')}] : [context]},options,stamp),/changed/);
+  await assert.rejects(capturePublicPilot(tx,{...options,inventory:[{...item,slug:'other'}]}),/changed/);
+  item.is_adult=null;
+  await assert.rejects(capturePublicPilot(tx,options),/public/);
+});

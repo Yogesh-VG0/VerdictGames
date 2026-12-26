@@ -57,7 +57,40 @@ export async function checkPublicDocuments(tx, options, stamp) {
   if (current.stamp.digest !== stamp.digest) throw Error('Public projection changed after capture');
 }
 
-async function publicSnapshot(tx, { inventory, revision }, mode, after = 0) {
+// Separate entry points keep a partial inventory from qualifying as a full snapshot.
+// Never fall back to an unfiltered query when the reviewed sample is invalid.
+function pilotScope({inventory, revision}) {
+  if (!Array.isArray(inventory) || !inventory.length || inventory.length > 12 ||
+      new Set(inventory.map(row => row.slug)).size !== inventory.length ||
+      inventory.some(({id,slug}) => typeof id !== 'string' ||
+        !/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/.test(id) ||
+        typeof slug !== 'string' || !/^[a-z0-9-]{1,100}$/.test(slug))) {
+    throw Error('Invalid pilot inventory');
+  }
+  return {revision, inventory:inventory.map(({id,slug}) => ({id,slug}))};
+}
+
+export async function capturePublicPilot(tx, options) {
+  const scope = pilotScope(options);
+  const {records, stamp} = await publicSnapshot(tx, scope, 'capture', 0, true);
+  const pack = packPublicGameDocuments({...scope, records});
+  if (pack.liveSlugs.length || records.some(row => row.is_adult !== false)) {
+    throw Error('Pilot requires stable public documents');
+  }
+  return {...pack, stamp};
+}
+
+export async function checkPublicPilot(tx, options, stamp) {
+  const scope = pilotScope(options);
+  if (!Number.isSafeInteger(stamp?.started) || stamp.started <= 0 ||
+      typeof stamp.digest !== 'string' || !/^[0-9a-f]{64}$/.test(stamp.digest)) {
+    throw Error('Invalid pilot stamp');
+  }
+  const current = await publicSnapshot(tx, scope, 'check', stamp.started, true);
+  if (current.stamp.digest !== stamp.digest) throw Error('Pilot projection changed after capture');
+}
+
+async function publicSnapshot(tx, { inventory, revision }, mode, after = 0, pilot = false) {
   if (revision !== visibilityExclusions || !Array.isArray(inventory) ||
       inventory.length === 0 || inventory.length > 10000) throw Error('Invalid inventory contract');
   const [context] = await tx.unsafe(`SELECT current_user AS role,
@@ -79,6 +112,11 @@ async function publicSnapshot(tx, { inventory, revision }, mode, after = 0) {
   if (expected.size !== inventory.length) throw Error('Duplicate inventory identity');
   const fields = GAME_DETAIL_COLUMNS.map(column => '"' + column + '"').join(',');
   const proof = createHash('sha256').update(revision).update(JSON.stringify([...expected]));
+  if (pilot) proof.update('bounded-pilot-v1');
+  const ids = pilot ? [...expected.keys()] : [];
+  const selection = pilot
+    ? 'WHERE id IN (' + ids.map((_,i) => '$' + (i+1) + '::uuid').join(',') + ') ORDER BY id LIMIT 12'
+    : null;
   const signature = "encode(sha256(convert_to(row_to_json(g)::text,'UTF8')),'hex')";
   const projection = mode === 'check'
     ? "count(*)::int AS n, max(g.id::text COLLATE \"C\") AS last, " +
@@ -90,8 +128,8 @@ async function publicSnapshot(tx, { inventory, revision }, mode, after = 0) {
   for (let page = 0; page <= Math.floor(inventory.length / size); page++) {
     const batch = await tx.unsafe(
       'SELECT ' + projection + ' FROM (SELECT ' + fields + ' FROM public.games ' +
-      (cursor ? 'WHERE id > $1::uuid ' : '') + 'ORDER BY id LIMIT 250) g',
-      cursor ? [cursor] : [],
+      (selection ?? ((cursor ? 'WHERE id > $1::uuid ' : '') + 'ORDER BY id LIMIT 250')) + ') g',
+      pilot ? ids : cursor ? [cursor] : [],
     );
     if (mode === 'check') {
       const { n, last, digest } = batch[0] ?? {};
