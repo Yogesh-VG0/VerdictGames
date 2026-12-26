@@ -31,7 +31,7 @@
 
 import { buildSeedHash, publishManagedList } from './lib/curated-publisher.mjs';
 import { nextRegularCuratedList, readCuratedCandidateWindow } from './lib/curated-candidate-window.mjs';
-import { chooseRegularCuratedPlacements, matchesReviewedEdition, readAutomaticCuratedPlacements, readCuratedAppearanceCounts,
+import { chooseRegularCuratedPlacements, matchesReviewedEdition, reviewedOrder, readAutomaticCuratedPlacements, readCuratedAppearanceCounts,
   refreshSharedCuratedCandidates } from './lib/shared-curated-candidates.mjs';
 import { ANNUAL_LIST_TARGET, annualReleaseTiming, compareEditorialGames, editorialAnticipation, editorialExclusion, EDITORIAL_GAME_COLUMNS, EDITORIAL_UPCOMING_SNAPSHOT_KEY, matchesEditorialAnticipation, selectEditorialIds } from "../src/lib/utils/editorial-eligibility.mjs";
 import { startRun, finishRun, acquireLock, releaseLock, isInfrastructureDbError } from './lib/scheduler-logger.mjs';
@@ -800,7 +800,9 @@ for (const blueprint of selectedBlueprints) {
   const selection = shared ? chooseRegularCuratedPlacements(retained, allIds,
     await readAutomaticCuratedPlacements(read, blueprint.slug),
     await readCuratedAppearanceCounts(read, allIds, Object.keys(shared.shortlists), blueprint.slug)) : null;
-  const constrainedIds = selection?.ids ?? selectEditorialIds([...retained, ...allIds], gameAppearanceCount, Math.max(12, retained.length));
+  const rankedIds = selection?.ids ?? selectEditorialIds([...retained, ...allIds], gameAppearanceCount, Math.max(12, retained.length));
+  const constrainedIds = extraCollections.includes(blueprint)
+    ? reviewedOrder(blueprint.slug, rankedIds, qualifiedById) : rankedIds;
   if ((extraCollections.includes(blueprint) || /^most-wanted-\d{4}$/.test(blueprint.slug)) && constrainedIds.length < ANNUAL_LIST_TARGET) {
     console.log('  Evidence does not support a complete edition; preserving existing placements');
     skipped++;

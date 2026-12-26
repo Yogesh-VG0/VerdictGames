@@ -42,6 +42,15 @@ const reviewedEditions = {
   ],
 };
 
+// Live score changes can reorder the exact same twelve games. Only order
+// the qualified selection, never fill a missing slot from a stored identity.
+export function reviewedOrder(slug, ids, qualified) {
+  if (!Object.hasOwn(reviewedEditions, slug)) return ids;
+  const positions = new Map(reviewedEditions[slug].map(([name], index) => [name, index]));
+  const position = id => positions.get(qualified.get(id)?.slug) ?? Infinity;
+  return [...ids].sort((a, b) => position(a) - position(b));
+}
+
 // Check freshly requalified rows, never the lossy cursor data. Preserve any
 // different existing membership even if its seed hash is otherwise valid.
 export function matchesReviewedEdition(slug, selected, savedIds) {

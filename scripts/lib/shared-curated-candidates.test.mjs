@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { chooseRegularCuratedPlacements, matchesReviewedEdition, readCuratedAppearanceCounts, refreshSharedCuratedCandidates, updateCuratedShortlists } from './shared-curated-candidates.mjs';
+import { chooseRegularCuratedPlacements, matchesReviewedEdition, reviewedOrder, readCuratedAppearanceCounts, refreshSharedCuratedCandidates, updateCuratedShortlists } from './shared-curated-candidates.mjs';
 import { compareEditorialGames } from '../../src/lib/utils/editorial-eligibility.mjs';
 
 const key = n => '00000000-0000-0000-0000-' + String(n).padStart(12, '0');
@@ -120,6 +120,11 @@ test('puzzle preferences survive the shortlist cutoff, and twelve substitutes ca
   const sorted = shortlist.map(row => hydrated.get(row.id)).sort((a, b) => compareEditorialGames(slug, a, b));
   const { ids } = chooseRegularCuratedPlacements([], sorted.map(row => row.id), new Set(), new Map());
   const selected = ids.map(id => hydrated.get(id));
+  const drift = [...ids];
+  [drift[3], drift[4]] = [drift[4], drift[3]];
+  assert.deepEqual(reviewedOrder(slug, drift, hydrated), ids);
+  drift[3] = others[0].id;
+  assert.equal(matchesReviewedEdition(slug, reviewedOrder(slug, drift, hydrated).map(id => hydrated.get(id)), []), false);
   assert.ok(matchesReviewedEdition(slug, selected, []));
   assert.ok(matchesReviewedEdition(slug, selected, ids));
   assert.equal(matchesReviewedEdition(slug, selected, [...ids].reverse()), false);
