@@ -105,6 +105,38 @@ try {
       await page.close();
     }
   }
+  // Hold every script until after the first tap. A normal Playwright
+  // navigation waits long enough to miss this server-rendered interaction.
+  if (phase === 'after' && !supplemental) {
+    const page = await browser.newPage({ viewport: { width: 390, height: 844 }, hasTouch: true, reducedMotion: 'reduce' });
+    const scripts = Promise.withResolvers();
+    try {
+      await page.route('**/*', async route => {
+        if (route.request().resourceType() === 'script') await scripts.promise;
+        return route.continue();
+      });
+      await page.goto(base + '/about', { waitUntil: 'commit' });
+      const you = page.getByRole('navigation', { name: 'Bottom navigation' }).getByRole('button', { name: 'You' });
+      const notice = page.getByText('Loading your account…', { exact: true });
+      await you.tap();
+      await notice.waitFor();
+      await page.keyboard.press('Escape');
+      await notice.waitFor({ state: 'hidden' });
+      await you.tap();
+      await notice.waitFor();
+      scripts.resolve();
+      const email = page.locator('#auth-email');
+      await email.waitFor();
+      assert.equal(await notice.isVisible(), false, 'The pending tap becomes one sign-in dialog');
+      await email.press('Escape');
+      await email.waitFor({ state: 'hidden' });
+      await you.tap();
+      await email.waitFor();
+    } finally {
+      scripts.resolve();
+      await page.close();
+    }
+  }
   const metrics = [];
   for (const theme of ['dark', 'light']) for (const [width, height] of (supplemental ? [] : [[390, 844], [768, 1024], [1440, 1000]])) {
     const context = await browser.newContext({ viewport: { width, height }, extraHTTPHeaders: { 'x-forwarded-for': `127.5.${theme === 'dark' ? 1 : 2}.${width % 250}` } });

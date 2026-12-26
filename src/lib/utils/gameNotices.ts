@@ -30,6 +30,13 @@ export function getGameNotices(game: Pick<Game, "slug" | "steamAppId"> & Partial
     ctaLabel: 'View the legacy game',
   }];
 
+  // https://blog.playstation.com/archive/2013/03/28/acclaimed-sandbox-adventure-terraria-coming-soon-to-ps-vita/
+  if (game.id === '3c3b1bf3-cb8b-49c2-a2e0-5f8d9aae73c2' && game.slug === 'terraria' && game.steamAppId === 105600) return [{
+    id: 'terraria-platform-credits',
+    title: 'PC and console credits',
+    body: 'Re-Logic developed and published Terraria on PC. Engine Software and 505 Games worked with Re-Logic on the PlayStation Vita version.',
+  }];
+
   // https://blog.playstation.com/archive/2016/05/23/survival-adventure-7-days-to-die-hits-ps4-on-1st-july
   if (game.slug === '7-days-to-die' && game.steamAppId === 251570) return [{
     id: 'console-editions',

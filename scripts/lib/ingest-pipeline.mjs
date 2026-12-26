@@ -412,14 +412,14 @@ export function vercelObservationPatch(patch, existing, evidence, gallery) {
  * @param {number} [options.expectedRawgId]
  * @param {string}  [options.expectedSlug] - hint for best-match selection
  * @param {(title: string) => string | null} [options.rejectResolvedTitle] - optional final identity check before enrichment or writes
- * @returns {Promise<{success:boolean, gameId:string|null, slug:string|null, title:string|null, rawgId:number|null, message:string, alreadyExisted:boolean}>}
+ * @returns {Promise<{success:boolean, deferCode?:string, gameId:string|null, slug:string|null, title:string|null, rawgId:number|null, message:string, alreadyExisted:boolean}>}
  */
 export async function ingestGameDirect(sql, query, options = {}) {
   const { forceRefresh = false, expectedSlug, expectedGameId, expectedSteamAppId, expectedRawgId,
     rejectResolvedTitle } = options;
   const rejected = (game, alreadyExisted) => {
     const reason = rejectResolvedTitle?.(game.name);
-    return reason ? { success: false, gameId: null, slug: null, title: game.name, rawgId: game.id,
+    return reason ? { success: false, deferCode: 'title-rejected', gameId: null, slug: null, title: game.name, rawgId: game.id,
       message: `Rejected matched title "${game.name}" (${reason})`, alreadyExisted } : null;
   };
   const fullRotation = Boolean(admittedRotation && options.rotationEvidence instanceof Map && !options.rotating);
@@ -433,25 +433,29 @@ export async function ingestGameDirect(sql, query, options = {}) {
   if (vercelRefresh && (!options.lease || !expectedGameId || !target ||
       !fullRotation || !admittedRotation?.fullOnly))
     throw Error('Vercel rotation requires an existing leased identity');
-  if (expectedGameId && !target) return { success: false, message: "Expected catalogue game is missing" };
+  if (expectedGameId && !target) return { success: false, deferCode: 'missing-target', message: "Expected catalogue game is missing" };
   if (options.rotationEvidence instanceof Map && Object.hasOwn(options,'queuedIgdbId') &&
       (Number(target?.igdb_id)!==Number(options.queuedIgdbId) ||
        (options.rotating && !(Number.isSafeInteger(Number(target?.rawg_id)) && Number(target.rawg_id)>0)))) {
-    return {success:false,message:'Rotation identity changed before refresh'};
+    return {success:false,deferCode:'identity-changed',message:'Rotation identity changed before refresh'};
   }
   // Reject missing batch evidence before spending a RAWG request.
   if (vercelRefresh && (![target.rawg_id,target.igdb_id].every(id=>Number.isSafeInteger(Number(id)) && Number(id)>0) ||
-      options.rotationEvidence.get(Number(target.igdb_id))?.id !== Number(target.igdb_id)))
-    return {success:false,message:'Mapped provider identity unavailable: '+(options.rotationRejected?.get(Number(target.igdb_id)) ?? 'invalid mapping')};
+      options.rotationEvidence.get(Number(target.igdb_id))?.id !== Number(target.igdb_id))) {
+    const rejection = options.rotationRejected?.get(Number(target.igdb_id));
+    const deferCode = rejection === 'absent' ? 'igdb-absent' : rejection === 'nonbase' ? 'igdb-nonbase'
+      : rejection === 'unknown' ? 'igdb-unknown-type' : 'invalid-mapping';
+    return {success:false,deferCode,message:'Mapped provider identity unavailable: '+(rejection ?? 'invalid mapping')};
+  }
   const verifiedId = Number(target?.rawg_id ?? expectedRawgId);
   const rawgDetail = verifiedId > 0 && Number.isSafeInteger(verifiedId) ? await getRawgGame(verifiedId) : null;
   if (verifiedId > 0 && rawgDetail?.id !== verifiedId) {
-    return { success: false, message: "RAWG detail did not match the stored identity" };
+    return { success: false, deferCode: 'rawg-mismatch', message: "RAWG detail did not match the stored identity" };
   }
 
   // ── 1. Search RAWG ──
   const search = rawgDetail ? { results: [rawgDetail] } : await searchRawg(query);
-  if (!search.results?.length) return { success: false, gameId: null, slug: null, title: null, rawgId: null, message: `No RAWG results for "${query}".`, alreadyExisted: false };
+  if (!search.results?.length) return { success: false, deferCode: 'rawg-absent', gameId: null, slug: null, title: null, rawgId: null, message: `No RAWG results for "${query}".`, alreadyExisted: false };
 
   // ── 2. Pick best match ──
   const norm = s => s.toLowerCase().replace(/[^a-z0-9]/g, "");
@@ -471,15 +475,15 @@ export async function ingestGameDirect(sql, query, options = {}) {
     return s;
   };
   const best = search.results.reduce((b, c) => sc(c) > sc(b) ? c : b, search.results[0]);
-  if (!rawgDetail && sc(best) < 30) return { success: false, gameId: null, slug: null, title: best?.name ?? null, rawgId: best?.id ?? null, message: `No confident match for "${query}".`, alreadyExisted: false };
+  if (!rawgDetail && sc(best) < 30) return { success: false, deferCode: 'rawg-uncertain', gameId: null, slug: null, title: best?.name ?? null, rawgId: best?.id ?? null, message: `No confident match for "${query}".`, alreadyExisted: false };
 
   const slug = slugify(best.name);
-  if (BLOCKED.has(slug) || isReviewedSoftware({ name: best.name, id: best.id, slug })) return { success: false, gameId: null, slug: null, title: best.name, rawgId: best.id, message: `"${slug}" is blocklisted.`, alreadyExisted: false };
+  if (BLOCKED.has(slug) || isReviewedSoftware({ name: best.name, id: best.id, slug })) return { success: false, deferCode: 'excluded-title', gameId: null, slug: null, title: best.name, rawgId: best.id, message: `"${slug}" is blocklisted.`, alreadyExisted: false };
 
   // ── 3. Check existence ──
   if (target) {
     if (!rawgDetail && (slug !== target.slug || norm(best.name) !== qn)) {
-      return { success: false, message: "Unmapped game requires an exact title and canonical slug" };
+      return { success: false, deferCode: 'unmapped-mismatch', message: "Unmapped game requires an exact title and canonical slug" };
     }
     const [conflict] = await sql`
       SELECT 1 FROM public.game_sources WHERE source_name = 'rawg'
@@ -488,21 +492,21 @@ export async function ingestGameDirect(sql, query, options = {}) {
       SELECT 1 FROM public.games WHERE id <> ${target.id} AND
         (rawg_id = ${best.id} OR igdb_id = ${target.igdb_id ?? null} OR steam_app_id = ${target.steam_app_id ?? null})
       LIMIT 1`;
-    if (conflict) return { success: false, message: "Provider identity already belongs to another game" };
+    if (conflict) return { success: false, deferCode: 'ownership-conflict', message: "Provider identity already belongs to another game" };
   }
   const matches = target ? [target] : await sql`SELECT id, slug, release_status, release_date::text, tags, steam_total_count, is_free, monetization, header_image, igdb_id, rawg_id, steam_app_id, is_featured_manual, manual_score, platforms, updated_at::text AS input_revision
     FROM games WHERE slug = ${slug} OR rawg_id = ${best.id} LIMIT 2`;
   const [existing] = matches;
   if (matches.length > 1 || (existing?.rawg_id != null && Number(existing.rawg_id) !== best.id)) {
-    return { success: false, message: "Catalogue slug and RAWG identity conflict" };
+    return { success: false, deferCode: 'rawg-mismatch', message: "Catalogue slug and RAWG identity conflict" };
   }
   if (existing && !forceRefresh && expectedSteamAppId && existing.steam_app_id !== expectedSteamAppId) {
-    return { success: false, message: "Existing catalogue entry does not confirm the expected Steam app" };
+    return { success: false, deferCode: 'steam-mismatch', message: "Existing catalogue entry does not confirm the expected Steam app" };
   }
   if (existing && !forceRefresh) return rejected(best, true) ??
     { success: true, gameId: existing.id, slug: existing.slug, title: best.name, rawgId: best.id, message: "Already exists.", alreadyExisted: true };
 
-  if (existing?.manual_score != null) return { success: false, message: 'Manual score retained. Automatic refresh deferred.' };
+  if (existing?.manual_score != null) return { success: false, deferCode: 'manual-score', message: 'Manual score retained. Automatic refresh deferred.' };
 
   // ── 4. Fetch full details ──
   const rotation = admittedRotation && options.rotationEvidence instanceof Map && target;
@@ -511,7 +515,7 @@ export async function ingestGameDirect(sql, query, options = {}) {
   // stored media and links. Priority and unlinked games use full lookups.
   const compact = rotation && rawgDetail && options.rotating;
   if (rotation && mappedId > 0 && !options.rotationEvidence.has(mappedId)) {
-    return {success:false,message:'Mapped IGDB identity unavailable'};
+    return {success:false,deferCode:'igdb-unavailable',message:'Mapped IGDB identity unavailable'};
   }
   // Do not spend the fallback request before we know whether the batched
   // gallery belongs to this edition. Keep store links and their identity
@@ -522,23 +526,23 @@ export async function ingestGameDirect(sql, query, options = {}) {
   ]);
 
   // ── 5. Enrich from multiple sources ──
-  if (fullGame?.id !== best.id) return { success: false, message: "RAWG detail identity mismatch" };
+  if (fullGame?.id !== best.id) return { success: false, deferCode: 'rawg-mismatch', message: "RAWG detail identity mismatch" };
   const rejectedIdentity = rejected(fullGame, Boolean(existing));
   if (rejectedIdentity) return rejectedIdentity;
   const steamIds = steamListingIds(fullGame.stores, storeLinks);
-  if (steamIds.size > 1) return { success: false, message: "Conflicting Steam store listings" };
+  if (steamIds.size > 1) return { success: false, deferCode: 'steam-multiple', message: "Conflicting Steam store listings" };
   const [linkedSteamId = null] = steamIds;
   if (expectedSteamAppId && Number(linkedSteamId) !== expectedSteamAppId) {
-    return { success: false, message: "RAWG did not confirm the expected Steam app" };
+    return { success: false, deferCode: 'steam-mismatch', message: "RAWG did not confirm the expected Steam app" };
   }
   if (existing?.steam_app_id && linkedSteamId && Number(existing.steam_app_id) !== Number(linkedSteamId)) {
-    return { success: false, message: "Steam association conflicts with the stored identity" };
+    return { success: false, deferCode: 'steam-mismatch', message: "Steam association conflicts with the stored identity" };
   }
   if (vercelRefresh && linkedSteamId && !existing?.steam_app_id)
-    return { success: false, message: 'New Steam claim requires separate identity review' };
+    return { success: false, deferCode: 'steam-claim-required', message: 'New Steam claim requires separate identity review' };
   const steamAppId = existing?.steam_app_id ?? linkedSteamId;
   if (isLegacySharedSteamListing(existing?.slug ?? slug, steamAppId ?? existing?.steam_app_id)) {
-    return { success: false, message: 'Steam lists this app under another catalogue identity.' };
+    return { success: false, deferCode: 'steam-shared', message: 'Steam lists this app under another catalogue identity.' };
   }
   // A newly linked app must not borrow another edition's reviews or activity.
   if (steamAppId && !existing?.steam_app_id) {
@@ -548,7 +552,7 @@ export async function ingestGameDirect(sql, query, options = {}) {
       SELECT 1 FROM public.game_sources WHERE source_name = 'steam' AND source_game_id = ${String(steamAppId)}
         AND game_id IS DISTINCT FROM ${existing?.id ?? null}::uuid
       LIMIT 1`;
-    if (owner) return { success: false, message: "Steam app already belongs to another catalogue identity" };
+    if (owner) return { success: false, deferCode: 'ownership-conflict', message: "Steam app already belongs to another catalogue identity" };
   }
   const playStoreUrl = extractPlayStoreUrl(fullGame.stores, storeLinks);
   const releaseYear = fullGame.released ? new Date(fullGame.released).getFullYear() : undefined;
@@ -563,7 +567,9 @@ export async function ingestGameDirect(sql, query, options = {}) {
     rotation ? null : fetchHLTB(fullGame.name).catch(() => null),
   ]);
   const rejection = admissionFailure(fullGame, steamAppId, steamDet);
-  if (rejection) return { success: false, gameId: null, slug: null, alreadyExisted: Boolean(existing), message: rejection };
+  if (rejection) return { success: false, deferCode: !steamDet && rejection === 'Steam did not confirm a standalone game with this AppID.'
+    ? 'steam-detail-unavailable' : 'admission-rejected',
+    gameId: null, slug: null, alreadyExisted: Boolean(existing), message: rejection };
   const igdbData = hasConflictingIgdbIdentity(steamAppId, candidateIgdbData?.id, fullGame.id)
     ? null : confirmedIgdb(existing, fullGame, steamAppId, candidateIgdbData);
 
@@ -572,7 +578,10 @@ export async function ingestGameDirect(sql, query, options = {}) {
     rawg:fullGame, mappedId, igdb:igdbData, appId:steamAppId, reviews:steamRev,
     previousTotal:existing?.steam_total_count,
   })) {
-    return {success:false,message:'Required provider evidence incomplete'};
+    const deferCode = !fullGame.name?.trim() || !fullGame.slug ? 'rawg-incomplete' :
+      mappedId > 0 && igdbData?.id !== mappedId ? 'igdb-unconfirmed' :
+      steamRev ? 'steam-counts-invalid' : 'steam-reviews-unavailable';
+    return {success:false,deferCode,message:'Required provider evidence incomplete'};
   }
   const sScore = steamRev && validSteamReviewCounts(steamRev.total_positive, steamRev.total_reviews)
     ? Math.round(steamRev.total_positive * 100 / steamRev.total_reviews) : null;
@@ -599,7 +608,7 @@ export async function ingestGameDirect(sql, query, options = {}) {
     rawgRating: fullGame.rating ?? null, rawgCount: fullGame.ratings_count ?? null,
     igdbRating: ie?.igdbRating ?? null, metacritic: fullGame.metacritic ?? null,
   });
-  if (!verdict) return { success:false, gameId:null, slug:null, alreadyExisted:Boolean(existing),
+  if (!verdict) return { success:false, deferCode:'no-measured-score', gameId:null, slug:null, alreadyExisted:Boolean(existing),
     message:'No measured score source. Deferred pending provider evidence.' };
   const { communityScore: commScore, criticScore: critScore, criticSourceCount: critN,
     reviewCount: revCount, confidence: conf, verdictScore: finalScore, scoreSource: scoreSrc,
@@ -731,7 +740,7 @@ export async function ingestGameDirect(sql, query, options = {}) {
         OR (source_name='igdb' AND source_game_id=${artworkIgdb ? String(artworkIgdb.id) : null})
         OR (source_name='steam' AND source_game_id=${steamAppId ? String(steamAppId) : null}))
     LIMIT 1`;
-  if (conflict) return { success:false, message:'Provider identity belongs to another catalogue entry' };
+  if (conflict) return { success:false, deferCode:'ownership-conflict', message:'Provider identity belongs to another catalogue entry' };
 
   // ── 6. Upsert game ──
   const mappings = [['rawg', String(fullGame.id), 'https://rawg.io/games/' + fullGame.slug]];
@@ -773,7 +782,7 @@ export async function ingestGameDirect(sql, query, options = {}) {
     // Do not adopt a revision written during provider I/O. A newer score,
     // manual credit or platform correction has priority over this observation.
     if (!cur?.write_revision || cur.write_revision !== existing.input_revision)
-      return { success: false, message: 'Catalogue revision changed during provider refresh' };
+      return { success: false, deferCode: 'revision-changed', message: 'Catalogue revision changed during provider refresh' };
     let upd = {};
     for (const [key, val] of Object.entries(rec)) {
       if (ALWAYS_PRESERVE.has(key)) continue;
@@ -865,10 +874,10 @@ export async function ingestGameDirect(sql, query, options = {}) {
       return created;
     });
     if (row) { gameId = row.id; }
-    else return { success: false, message: "Catalogue slug claimed during ingest. Recheck identity before retrying." };
+    else return { success: false, deferCode: 'slug-claimed', message: "Catalogue slug claimed during ingest. Recheck identity before retrying." };
   }
 
-  if (!gameId) return { success: false, gameId: null, slug, title: fullGame.name, rawgId: fullGame.id, message: "DB insert failed.", alreadyExisted: false };
+  if (!gameId) return { success: false, deferCode: 'insert-unconfirmed', gameId: null, slug, title: fullGame.name, rawgId: fullGame.id, message: "DB insert failed.", alreadyExisted: false };
 
   const steamProof = vercelRefresh && sTot > 0 ? {app:steamAppId, positive:sPos, total:sTot} : null;
   return { success: true, steamProof, fullObservedAt:compact ? null : now, compact:!!compact, reusedGallery, evidence:rotation ? evidence : null, gameId, slug, title: fullGame.name, rawgId: fullGame.id, message: existing ? `"${fullGame.name}" refreshed.` : `"${fullGame.name}" ingested.`, alreadyExisted: !!existing };
@@ -877,6 +886,23 @@ export async function ingestGameDirect(sql, query, options = {}) {
 // ══════════════════════════════════════════════════
 // Re-Enrich Batch (Direct DB)
 // ══════════════════════════════════════════════════
+// Store counts only. Never turn a title, query, provider message or arbitrary
+// return value into a persistent scheduler metadata key.
+const deferralCodes = new Set([
+  'title-rejected','missing-target','identity-changed','invalid-mapping',
+  'igdb-absent','igdb-nonbase','igdb-unknown-type','igdb-unavailable','igdb-unconfirmed',
+  'rawg-mismatch','rawg-absent','rawg-uncertain','rawg-incomplete','excluded-title',
+  'unmapped-mismatch','ownership-conflict','steam-mismatch','steam-multiple','steam-shared',
+  'steam-claim-required','steam-detail-unavailable','steam-counts-invalid','steam-reviews-unavailable',
+  'manual-score','admission-rejected','no-measured-score','revision-changed','slug-claimed','insert-unconfirmed',
+]);
+export function recordRefreshDeferral(coverage, code) {
+  const key = deferralCodes.has(code) ? code : 'other';
+  const counts = coverage.deferredReasons ??= {};
+  counts[key] = (counts[key] ?? 0) + 1;
+  coverage.deferred++;
+}
+
 /**
  * Find stale games and re-enrich them in batch.
  * @param {import('postgres').Sql} sql
@@ -1032,7 +1058,12 @@ export async function reEnrichBatch(sql, { limit = 10, excluded = [] } = {}) {
       observedFields = r.evidence;
       reusedGallery = r.reusedGallery;
 
-      if (r.success) { ok++; log.push(`OK ${game.title}`); } else { coverage.deferred++; fail++; log.push(`FAIL ${game.title} — ${r.message}`); }
+      if (r.success) { ok++; log.push(`OK ${game.title}`); }
+      else {
+        recordRefreshDeferral(coverage, r.deferCode);
+        fail++;
+        log.push(`FAIL ${game.title} — ${r.message}`);
+      }
     } catch (e) {
       if (isInfrastructureDbError(e)) throw e;
       fail++;

@@ -1,5 +1,6 @@
 import { gzipSync, gunzipSync } from 'node:zlib';
 import { unstable_cache } from 'next/cache';
+import { unstable_rethrow } from 'next/navigation';
 
 // Only JSON public reads with explicit, globally unique versioned namespaces.
 // The cache stores either ordinary JSON or one compressed envelope. There is
@@ -16,12 +17,18 @@ export function encodePublic<T>(value: T, onOversize?: () => never): Stored<T> {
     throw Error('Public cache input exceeds size limit');
   }
   if (bytes + 9 <= unit) return { json: value };
-  const gzip = gzipSync(json, { level: 1 }).toString('base64');
+  // Compress ordinary card batches more tightly. Keep multi-megabyte
+  // catalogue work on the fastest setting to bound synchronous CPU time.
+  const gzip = gzipSync(json, { level: bytes <= 256 * 1024 ? 6 : 1 }).toString('base64');
   return gzip.length + 11 < bytes ? { gzip } : { json: value };
 }
 
 export function decodePublic<T>(entry: Stored<T>): T {
-  if ('json' in entry) return entry.json;
+  if (!entry || typeof entry !== 'object' || Object.keys(entry).length !== 1)
+    throw Error('Invalid public cache envelope');
+  if ('json' in entry && entry.json !== undefined) return entry.json;
+  if (!('gzip' in entry) || typeof entry.gzip !== 'string' || entry.gzip.length > ceiling)
+    throw Error('Invalid compressed public cache value');
   return JSON.parse(gunzipSync(Buffer.from(entry.gzip,'base64'), {
     maxOutputLength: ceiling,
   }).toString('utf8')) as T;
@@ -31,24 +38,39 @@ export function compactPublicCache<Args extends unknown[], T>(
   read: (...args: Args) => Promise<T>, keys: string[],
   options: { revalidate: number; tags?: string[] },
 ) {
-  // Skip persistence for oversized results without a second source request.
-  // Keep the bypass local to this wrapper so genuine errors still propagate.
-  class Oversize extends Error {
-    constructor(readonly value: T) { super('Oversized public response'); }
-  }
-  const fill = async (...args: Args) => {
-    const value = await read(...args);
-    return encodePublic(value, () => { throw new Oversize(value); });
+  // Every render must still visit Next for its own tags and freshness.
+  // Share only concurrent source work within this public namespace. Never
+  // retain a settled result, including a cached miss or a withdrawn record.
+  const pending = new Map<string, Promise<T>>();
+  const source = (args: Args) => {
+    const key = JSON.stringify(args);
+    const active = pending.get(key);
+    if (active) return active;
+    if (pending.size >= 32 || key.length > 16_384) return Promise.resolve().then(() => read(...args));
+    const work = Promise.resolve().then(() => read(...args)).finally(() => pending.delete(key));
+    pending.set(key, work);
+    return work;
   };
-  // Bound source prevents per-bundle minification from splitting the same
-  // namespace between RSC and API callers. Never share with old raw entries.
-  const cached = unstable_cache(fill.bind(null), [...keys,'public-json-gz1'], options);
   return async (...args: Args): Promise<T> => {
+    // A rejected write may arrive after the query has already settled.
+    // Remember that promise only for this invocation, including rejections.
+    let attempt: Promise<T> | undefined;
+    const fill = async (...params: Args) => {
+      attempt ??= source(params);
+      return encodePublic(await attempt);
+    };
+    // Keep the existing bound source, explicit keys and argument vector.
+    // Next includes all three in its cross-deployment cache key.
+    const cached = unstable_cache(fill.bind(null), [...keys,'public-json-gz1'], options);
     try {
       return decodePublic<T>(await cached(...args));
     } catch (error) {
-      if (error instanceof Oversize) return error.value;
-      throw error;
+      unstable_rethrow(error);
+      if (attempt) return attempt;
+      if (error instanceof Error && (error.name === 'AbortError' || error.name === 'TimeoutError')) throw error;
+      // A failed lookup or corrupt stored envelope never started a source
+      // read. Fall back to the same guarded read, with no persistence retry.
+      return source(args);
     }
   };
 }

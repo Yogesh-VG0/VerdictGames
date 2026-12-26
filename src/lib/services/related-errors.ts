@@ -1,8 +1,10 @@
 export type RelatedStage = "game-resolution" | "candidate-lookup";
 type RelatedReason = "database-transport-timeout" | "database-query-cancelled" | "database-unavailable" | "provider-failure";
 
+export type RelatedCandidateSource = "franchise" | "developer" | "genre" | "tag" | "fallback";
+
 export class RelatedDependencyError extends Error {
-  constructor(readonly reason: RelatedReason) {
+  constructor(readonly reason: RelatedReason, readonly selection?: RelatedCandidateSource, readonly elapsedMs?: number) {
     super(reason);
   }
 }

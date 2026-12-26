@@ -670,16 +670,17 @@ function SearchClientPageContent({
           : sort === 'upcoming' ? 'Upcoming launches in release order.' : undefined}
         platform={platform} sort={sort} activity={activity}
         activeHref={normalizedPagePath} scopedHref={scopedHref} /> :
-      <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1.5">
+      <div className="flex flex-wrap items-center gap-x-7 gap-y-2">
         <SectionHeader title={pageHeader.title} gradient={pageHeader.gradient} headingTag="h1" className="mb-0 sm:mb-0" />
-        <div role="group" aria-label="Browse collections" className="flex rounded-xl border border-border bg-surface p-0.5">
+        <div role="group" aria-label="Browse collections" className="flex w-full items-center gap-1 rounded-xl border border-border bg-surface p-1 sm:w-auto">
           {([
-            { key: "games" as SearchBrowseTab, label: "Games" },
-            { key: "deals" as SearchBrowseTab, label: "Deals" },
-            { key: "free" as SearchBrowseTab, label: "Free" },
-          ]).map(({ key, label }) => (
+            { key: "games" as SearchBrowseTab, label: "Games", Icon: Gamepad2, tint: "text-accent" },
+            { key: "deals" as SearchBrowseTab, label: "Deals", Icon: Tag, tint: "text-orange-700 dark:text-orange-400" },
+            { key: "free" as SearchBrowseTab, label: "Free", Icon: Gift, tint: "text-emerald-700 dark:text-emerald-400" },
+          ]).map(({ key, label, Icon, tint }) => (
             <button key={key} type="button" onClick={() => setBrowseTab(key)} aria-pressed={browseTab === key}
-              className="min-h-10 rounded-[.6rem] px-3 text-sm font-medium text-secondary hover:text-foreground aria-pressed:bg-accent aria-pressed:text-accent-foreground focus-visible:outline-2 focus-visible:outline-accent sm:px-4">
+              className="inline-flex min-h-11 flex-1 items-center justify-center gap-1.5 rounded-lg px-1.5 text-sm font-semibold text-secondary motion-safe:transition-colors hover:bg-surface-2 hover:text-foreground aria-pressed:bg-accent aria-pressed:text-accent-foreground focus-visible:outline-2 focus-visible:outline-accent sm:flex-none sm:px-5">
+              <Icon size={17} aria-hidden="true" className={browseTab === key ? undefined : tint} />
               {label}
             </button>
           ))}

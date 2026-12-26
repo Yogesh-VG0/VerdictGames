@@ -156,7 +156,7 @@ describe("related-games candidate", () => {
     const attempts = await Promise.allSettled([getRelatedGamesForGame(game, 4), getRelatedGamesForGame(game, 5)]);
     expect(attempts).toEqual(Array.from({ length: 2 }, () => ({
       status: "rejected",
-      reason: expect.objectContaining({ reason: "database-query-cancelled" }),
+      reason: expect.objectContaining({ reason: "database-query-cancelled", selection: expect.stringMatching(/^(developer|genre)$/), elapsedMs: expect.any(Number) }),
     })));
     expect([...mocks.cache.keys()].some(key => key.includes("related-games-v9"))).toBe(false);
     expect(mocks.calls.filter(x => x === "candidate")).toHaveLength(2);

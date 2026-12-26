@@ -1,9 +1,13 @@
+'use client';
+
+// Keep the interactive footer in one shared chunk. Next still renders the links
+// in HTML, without serializing each link again in every page's Flight payload.
 import FooterYear from "./FooterYear";
 import Link from "next/link";
 import FadeInSection from "@/components/FadeInSection";
 import { SHARED_NAV_DESTINATIONS, SHARED_NAV_LABELS } from "@/lib/shared-nav";
 
-export default function Footer() {
+export default function Footer({ initialYear }: { initialYear: number }) {
   return (
     <footer className="border-t border-border bg-surface/50 pb-[calc(var(--bottom-nav-height,56px)+env(safe-area-inset-bottom))] md:pb-0">
       <div className="max-w-[1400px] mx-auto px-4 py-7 sm:py-12">
@@ -59,7 +63,7 @@ export default function Footer() {
           </div>
           <div className="mt-6 pt-5 border-t border-border flex flex-col sm:flex-row items-center justify-between gap-4">
             <p className="text-xs leading-relaxed text-secondary">
-              &copy; <FooterYear initial={new Date().getUTCFullYear()} /> verdict.games &mdash; Data from <a href="https://rawg.io" className="underline hover:text-foreground">RAWG</a>, <a href="https://store.steampowered.com" className="underline hover:text-foreground">Steam</a>, <a href="https://www.igdb.com" className="underline hover:text-foreground">IGDB</a>, CheapShark, Wikipedia &amp; GX Corner.
+              &copy; <FooterYear initial={initialYear} /> verdict.games &mdash; Data from <a href="https://rawg.io" className="underline hover:text-foreground">RAWG</a>, <a href="https://store.steampowered.com" className="underline hover:text-foreground">Steam</a>, <a href="https://www.igdb.com" className="underline hover:text-foreground">IGDB</a>, CheapShark, Wikipedia &amp; GX Corner.
               <span className="mt-3 block text-sm">
                 Made by <a href="https://yogeshv.me" className="font-medium text-secondary underline underline-offset-2 hover:text-foreground focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent">Yogesh Vadivel</a>
               </span>

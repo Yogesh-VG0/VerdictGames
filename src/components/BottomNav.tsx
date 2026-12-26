@@ -1,8 +1,8 @@
 "use client";
 
-import { Suspense, useState } from 'react';
+import { Suspense, useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
-import { usePathname } from 'next/navigation';
+import { usePathname, useRouter } from 'next/navigation';
 import { Home, Compass, LayoutGrid, Gamepad2, User } from 'lucide-react';
 import { useAuth } from '@/hooks/useAuth';
 import { cn } from '@/lib/utils';
@@ -18,8 +18,25 @@ const itemClass = 'relative flex min-h-12 flex-1 flex-col items-center justify-c
 
 function BottomNavContent() {
   const pathname = usePathname();
-  const { user } = useAuth();
+  const router = useRouter();
+  const { user, loading, hasSession } = useAuth();
+  const accountHref = user ? `/profile/${user.username}` : hasSession && !loading ? '/settings' : null;
+  const pending = useRef<HTMLDivElement>(null);
   const [authOpen, setAuthOpen] = useState(false);
+
+  // The native popover responds even before React attaches event handlers.
+  // A second tap, Escape or a tap outside cancels the pending request.
+  useEffect(() => {
+    const notice = pending.current;
+    if (loading || !notice?.hidePopover || !notice.matches(':popover-open')) return;
+    notice.hidePopover();
+    if (accountHref) router.push(accountHref);
+    else {
+      // Synchronise a pre-hydration activation from the native popover.
+      // eslint-disable-next-line react-hooks/set-state-in-effect
+      setAuthOpen(true);
+    }
+  }, [accountHref, loading, router]);
   return <>
     <nav aria-label="Bottom navigation" className="fixed bottom-0 inset-x-0 z-50 md:hidden border-t border-border bg-background/95 backdrop-blur-xl safe-area-bottom">
       <div className="flex h-16 items-center px-2">
@@ -30,15 +47,21 @@ function BottomNavContent() {
             <Icon aria-hidden="true" className="h-5 w-5" /><span>{label}</span>
           </Link>;
         })}
-        {user ? <Link href={`/profile/${user.username}`} prefetch={false}
-          aria-current={pathname === `/profile/${user.username}` ? 'page' : undefined}
-          className={cn(itemClass, pathname === `/profile/${user.username}` ? 'text-accent bg-accent/10' : 'text-secondary')}>
+        {accountHref ? <Link href={accountHref} prefetch={false}
+          aria-current={pathname === accountHref ? 'page' : undefined}
+          className={cn(itemClass, pathname === accountHref ? 'text-accent bg-accent/10' : 'text-secondary')}>
           <User aria-hidden="true" className="h-5 w-5" /><span>You</span>
-        </Link> : <button type="button" onClick={() => setAuthOpen(true)} aria-haspopup="dialog" className={cn(itemClass, 'text-secondary')}>
+        </Link> : <button type="button" popoverTarget={loading ? 'bottom-account-pending' : undefined}
+          onClick={event => { if (!loading || !event.currentTarget.popoverTargetElement) setAuthOpen(true); }}
+          aria-haspopup="dialog" className={cn(itemClass, 'text-secondary')}>
           <User aria-hidden="true" className="h-5 w-5" /><span>You</span>
         </button>}
       </div>
     </nav>
+    <div ref={pending} id="bottom-account-pending" popover="auto" role="status"
+      className="hidden [&:popover-open]:block fixed inset-auto right-3 bottom-[calc(5rem+env(safe-area-inset-bottom))] m-0 rounded-xl border border-border bg-surface px-4 py-3 text-sm font-medium text-foreground shadow-lg">
+      Loading your account…
+    </div>
     <AuthModal isOpen={authOpen} onClose={() => setAuthOpen(false)} message="Sign in to manage your profile and library." />
   </>;
 }

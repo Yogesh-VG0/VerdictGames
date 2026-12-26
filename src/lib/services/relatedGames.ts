@@ -13,7 +13,7 @@ import { confidenceWeightedScore, isQualityGame } from "@/lib/utils/quality";
 import { normalizeTitle } from "@/lib/utils/slugify";
 import { currentHomepageSignal, homepageSignal } from "@/lib/services/homepage-budget";
 import type { RelatedGameTarget } from "@/lib/services/game-detail";
-import { RelatedDependencyError, relatedDatabaseError } from "@/lib/services/related-errors";
+import { RelatedDependencyError, relatedDatabaseError, type RelatedCandidateSource } from "@/lib/services/related-errors";
 import { createRelatedReadCoalescer } from "@/lib/services/related-read";
 import { isRelatedGameplayTag, relatedDeveloperFor } from "@/lib/utils/related-gameplay";
 
@@ -44,7 +44,6 @@ const LOW_SIGNAL_TAGS = new Set([
 ]);
 const COOPERATIVE_TAGS = new Set(['coop', 'cooperative', 'onlinecoop', 'localcoop', 'splitscreencoop']);
 
-type RelatedCandidateSource = "franchise" | "developer" | "genre" | "tag" | "fallback";
 
 type RelatedCandidateBucket = {
   row: GameRow;
@@ -303,7 +302,16 @@ async function fetchCandidateRows(game: RelatedGameTarget, today: string): Promi
       const selection = queries[index];
       if (selection === fallback) continue;
       const read = (query: CandidateSelection) =>
-        coalesceCandidateSelection(JSON.stringify(query), () => fetchCandidateSelection(query));
+        coalesceCandidateSelection(JSON.stringify(query), async () => {
+          const started = performance.now();
+          try {
+            return await fetchCandidateSelection(query);
+          } catch (error) {
+            // Record only the predicate family, never tag values or provider text.
+            if (!(error instanceof RelatedDependencyError)) throw error;
+            throw new RelatedDependencyError(error.reason, query.source, Math.round(performance.now() - started));
+          }
+        });
       const take = (rows: GameRow[], limit: number) =>
         (game.isPreview ? rows : rows.filter(row => row.id !== game.id)).slice(0, limit);
       try {

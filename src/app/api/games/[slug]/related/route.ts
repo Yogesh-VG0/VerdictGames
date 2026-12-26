@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { jsonUnavailable, jsonNotFound } from "@/lib/api/response";
 import { boundedHomepageRead } from "@/lib/services/homepage-budget";
 import { loadRelatedGameTarget } from "@/lib/services/game-detail";
-import { relatedFailureReason, type RelatedStage } from "@/lib/services/related-errors";
+import { RelatedDependencyError, relatedFailureReason, type RelatedStage } from "@/lib/services/related-errors";
 import {
   getRelatedGamesForGame,
   RELATED_GAMES_API_CACHE_CONTROL,
@@ -46,7 +46,11 @@ export async function GET(
       }
     );
   } catch (err) {
-    console.error("[Related games] Request failed", { stage, reason: relatedFailureReason(stage, err) });
+    console.error("[Related games] Request failed", {
+      stage, reason: relatedFailureReason(stage, err),
+      ...(err instanceof RelatedDependencyError && err.selection
+        ? { selection: err.selection, elapsedMs: err.elapsedMs } : {}),
+    });
     return jsonUnavailable("Related games temporarily unavailable");
   }
 }
