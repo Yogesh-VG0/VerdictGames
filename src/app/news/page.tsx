@@ -1,9 +1,12 @@
 "use client";
 
 import { selectGamingNews } from '@/lib/utils/news-relevance';
-import { useState, useMemo } from "react";
+import { useState, useMemo, useRef, useEffect } from "react";
+import { preconnect } from "react-dom";
 import { useQuery } from "@tanstack/react-query";
-import { motion } from "framer-motion";
+import Pagination from "@/components/ui/Pagination";
+import { newsPage, newsHref } from "./news-page";
+import type { GXNewsItem } from "@/lib/types";
 import { Newspaper } from "lucide-react";
 import { newsPublisher } from "@/components/newsPublisher";
 
@@ -13,8 +16,95 @@ import GradientText from "@/components/ui/GradientText";
 import HeroImage from "@/components/ui/HeroImage";
 import SafeImage from "@/components/ui/SafeImage";
 
+// Native lazy-loading can fetch several screens of full-resolution originals.
+// Reserve the space from first paint and request compact artwork near the viewport.
+function NewsArtwork({ image, lead, featured }: { image: string; lead: boolean; featured: boolean }) {
+  const frame = useRef<HTMLDivElement>(null);
+  const [near, setNear] = useState(lead);
+  useEffect(() => {
+    const target = frame.current;
+    if (!target || near) return;
+    if (!window.IntersectionObserver) {
+      const task = requestAnimationFrame(() => setNear(true));
+      return () => cancelAnimationFrame(task);
+    }
+    const observer = new IntersectionObserver(entries => {
+      if (entries.some(entry => entry.isIntersecting)) {
+        setNear(true);
+        observer.disconnect();
+      }
+    }, { rootMargin: "160px 0px" });
+    observer.observe(target);
+    return () => observer.disconnect();
+  }, [near]);
+  return (
+    <div ref={frame} className={lead ? "relative aspect-video overflow-hidden bg-surface-2"
+      : "relative aspect-video w-24 shrink-0 overflow-hidden rounded-lg bg-surface-2 sm:w-28 " +
+        (featured ? "md:w-full md:rounded-none" : "")}>
+      {(lead || near) && <HeroImage src={image} alt="" eager={lead} background={!lead}
+        sizes={lead ? "(max-width: 767px) 100vw, 33vw" : featured ? "(max-width: 767px) 112px, 33vw" : "112px"}
+        className="motion-safe:group-hover:scale-[1.03] transition-transform duration-200"
+        fallback={<Newspaper className="size-6 text-secondary" aria-hidden="true" />} />}
+    </div>
+  );
+}
+
+function NewsCard({ article, index }: { article: GXNewsItem; index: number }) {
+  const lead = index === 0;
+  const featured = index < 3;
+  return (
+    <a href={article.url} target="_blank" rel="noopener noreferrer"
+      className={"group overflow-hidden rounded-xl border border-border bg-surface transition-colors hover:border-accent/60 " +
+        (lead ? "block" : "flex items-center gap-3 p-3 " + (featured ? "md:block md:p-0" : ""))}>
+      <NewsArtwork image={article.image} lead={lead} featured={featured} />
+      <div className={"min-w-0 flex-1 space-y-1 [overflow-wrap:anywhere] " +
+        (lead ? "p-4 space-y-2" : featured ? "md:p-4 md:space-y-2" : "")}>
+        <h2 className={"font-semibold leading-snug text-foreground group-hover:text-accent " +
+          (lead ? "text-base sm:text-lg" : "text-sm " + (featured ? "md:text-lg" : ""))}>
+          {article.title}
+        </h2>
+        <div className="flex items-center gap-2 text-xs text-secondary">
+          {lead && article.publisherFavicon && <SafeImage src={article.publisherFavicon} alt=""
+            width={14} height={14} className="rounded-sm" fetchPriority="low" />}
+          <span>{newsPublisher(article.publisherName, article.url)}</span>
+        </div>
+        {article.related && article.related.length > 0 && (
+          <div className="flex flex-wrap gap-1 pt-1">
+            {article.related.slice(0, featured ? 3 : 2).map(rel => (
+              <span key={rel.url} className="rounded-md bg-surface-2 px-2 py-0.5 text-xs text-secondary">
+                {newsPublisher(rel.name, rel.url)}
+              </span>
+            ))}
+          </div>
+        )}
+      </div>
+    </a>
+  );
+}
+
 export default function NewsPage() {
-  const [selectedPublisher, setSelectedPublisher] = useState("All");
+  preconnect("https://assets.news.gxcorner.games");
+  const heading = useRef<HTMLHeadingElement>(null);
+  const [search, setSearch] = useState(() => typeof window === "undefined" ? "" : window.location.search);
+  useEffect(() => {
+    const restore = () => setSearch(window.location.search);
+    window.addEventListener("popstate", restore);
+    window.addEventListener("pageshow", restore);
+    return () => {
+      window.removeEventListener("popstate", restore);
+      window.removeEventListener("pageshow", restore);
+    };
+  }, []);
+  function navigate(source: string, page: number, focus = false) {
+    const href = newsHref(source, page);
+    if (href === location.pathname + location.search) return;
+    window.history.pushState(null, "", href);
+    setSearch(window.location.search);
+    if (focus) {
+      heading.current?.focus({preventScroll:true});
+      window.scrollTo({top:0, behavior:"instant"});
+    }
+  }
 
   // The API routes provide a shared five-minute CDN cache.
   const { data, isLoading, isError, refetch } = useQuery({
@@ -42,44 +132,28 @@ export default function NewsPage() {
     retry: false,
     refetchOnMount: true,
   });
-  const articles = data?.articles;
-
-  // Extract unique publishers
-  const publishers = useMemo(() => {
-    if (!articles) return [];
-    const set = new Set<string>();
-    articles.forEach((a) => set.add(newsPublisher(a.publisherName, a.url)));
-    return Array.from(set).sort();
-  }, [articles]);
-
-  // Filter
-  const filtered = useMemo(() => {
-    if (!articles) return [];
-    if (selectedPublisher === "All") return articles;
-    return articles.filter((a) => newsPublisher(a.publisherName, a.url) === selectedPublisher);
-  }, [articles, selectedPublisher]);
-
-  const featured = filtered.slice(0, 3);
-  const rest = filtered.slice(3);
+  const { selected, publishers, items, page, pages, total, start } = useMemo(
+    () => newsPage(data?.articles ?? [], search), [data, search]
+  );
 
   return (
     <div className="max-w-[1400px] mx-auto px-4 py-4 sm:py-6 space-y-4 page-enter">
       {/* Header */}
       <div className="space-y-1">
-        <h1 className="text-2xl sm:text-3xl font-bold text-foreground flex items-center gap-3">
+        <h1 ref={heading} tabIndex={-1} className="text-2xl sm:text-3xl font-bold text-foreground flex items-center gap-3">
           <Newspaper className="w-7 h-7 text-accent" />
           <GradientText
             text="Gaming News"
             gradient="linear-gradient(90deg, #14b8a6 0%, #06b6d4 25%, #3b82f6 50%, #06b6d4 75%, #14b8a6 100%)"
           />
         </h1>
-        {data?.checkedAt != null && (
+        {data?.checkedAt != null ? (
           <p className="text-sm text-secondary">Feeds checked{' '}
             <time dateTime={new Date(data.checkedAt).toISOString()}>
               {new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' }).format(data.checkedAt)}
             </time>
           </p>
-        )}
+        ) : isLoading ? <div className="h-5" aria-hidden="true" /> : null}
         {data && (data.partial || data.saved) && (
           <p role="status" className="text-sm text-secondary">
             {data.partial ? 'Some news sources are temporarily unavailable. ' : ''}
@@ -88,183 +162,40 @@ export default function NewsPage() {
         )}
       </div>
 
-      <div className="flex flex-wrap items-center justify-between gap-2">
+      <div className="flex min-h-11 flex-wrap items-center justify-between gap-2">
         {publishers.length > 1 && (
-          <select className="vg-select text-sm" aria-label="News source" value={selectedPublisher}
-            onChange={event => setSelectedPublisher(event.target.value)}>
+          <select className="vg-select min-h-11 max-w-full text-sm" aria-label="News source" value={selected}
+            onChange={event => navigate(event.target.value, 1)}>
             <option value="All">All sources</option>
             {publishers.map(name => <option key={name}>{name}</option>)}
           </select>
         )}
         <span role="status" className="text-sm text-secondary">
-          {isLoading ? "Loading news…" : data ? filtered.length + (filtered.length === 1 ? " article" : " articles") : null}
+          {isLoading ? "Loading news…" : data ? (pages > 1 ? `${start + 1}–${start + items.length} of ` : "") + total + (total === 1 ? " article" : " articles") : null}
         </span>
       </div>
 
-      {/* Loading state */}
-      {isLoading && (
-        <div className="space-y-6">
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-            {Array.from({ length: 3 }).map((_, i) => (
-              <div
-                key={i}
-                className="rounded-2xl border border-border bg-surface overflow-hidden"
-              >
-                <div className="aspect-video bg-surface-2 animate-pulse" />
-                <div className="p-4 space-y-2">
-                  <div className="h-4 w-3/4 bg-surface-2 rounded animate-pulse" />
-                  <div className="h-3 w-1/2 bg-surface-2 rounded animate-pulse" />
-                </div>
-              </div>
-            ))}
-          </div>
-          <div className="space-y-3">
-            {Array.from({ length: 6 }).map((_, i) => (
-              <div
-                key={i}
-                className="flex items-center gap-3 rounded-xl border border-border bg-surface p-3"
-              >
-                <div className="w-24 h-16 bg-surface-2 rounded-lg animate-pulse shrink-0" />
-                <div className="flex-1 space-y-2">
-                  <div className="h-4 w-3/4 bg-surface-2 rounded animate-pulse" />
-                  <div className="h-3 w-1/3 bg-surface-2 rounded animate-pulse" />
-                </div>
-              </div>
-            ))}
-          </div>
-        </div>
-      )}
-
-      {/* Featured hero articles */}
-      {!isLoading && featured.length > 0 && (
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-          {featured.map((article, idx) => (
-            <motion.a
-              key={article.id}
-              href={article.url}
-              target="_blank"
-              rel="noopener noreferrer"
-              initial={false}
-              animate={{ opacity: 1, y: 0 }}
-              transition={{ duration: 0.5, delay: idx * 0.1 }}
-              className="group block rounded-2xl border border-border bg-surface overflow-hidden hover:border-accent/30 hover:shadow-lg transition-all"
-            >
-              <div className="relative aspect-video overflow-hidden">
-                {article.image ? (
-                  <HeroImage
-                    src={article.image}
-                    alt=""
-                    sizes="(max-width: 768px) 100vw, 33vw"
-                    priority={idx === 0} className="motion-safe:group-hover:scale-[1.03] transition-transform duration-200"
-                    fallbackClassName="bg-surface-2"
-                  />
-                ) : (
-                  <div className="w-full h-full bg-gradient-to-br from-accent/20 to-pixel-cyan/20 flex items-center justify-center">
-                    <Newspaper className="w-8 h-8 text-accent/60" />
-                  </div>
-                )}
-              </div>
-              <div className="p-4 space-y-2">
-                <h3 className="text-base sm:text-lg font-bold text-foreground [overflow-wrap:anywhere] group-hover:text-accent transition-colors leading-snug">
-                  {article.title}
-                </h3>
-                <div className="flex items-center gap-2">
-                  {article.publisherFavicon && (
-                    <SafeImage
-                      src={article.publisherFavicon}
-                      alt=""
-                      width={14}
-                      height={14}
-                      className="rounded-sm"
-                    />
-                  )}
-                  <span className="text-xs text-tertiary">
-                    {newsPublisher(article.publisherName, article.url)}
-                  </span>
-                </div>
-                {/* Related stories */}
-                {article.related && article.related.length > 0 && (
-                  <div className="flex flex-wrap gap-1.5 pt-1">
-                    {article.related.slice(0, 3).map((rel) => (
-                      <span
-                        key={rel.url}
-                        className="text-[9px] text-tertiary bg-surface-2 px-2 py-0.5 rounded-full border border-border"
-                      >
-                        {newsPublisher(rel.name, rel.url)}
-                      </span>
-                    ))}
-                  </div>
-                )}
-              </div>
-            </motion.a>
+      {isLoading ? (
+        <div className="grid grid-cols-1 gap-3 md:grid-cols-3" aria-hidden="true">
+          {Array.from({ length: 9 }, (_, index) => (
+            <div key={index} className={"rounded-xl border border-border bg-surface motion-safe:animate-pulse " +
+              (!index ? "overflow-hidden" : index < 3 ? "h-24 overflow-hidden md:h-auto" : "h-24 md:col-span-3")}>
+              {index < 3 && <div className="aspect-video bg-surface-2" />}
+              <div className="m-4 h-16 rounded-lg bg-surface-2" />
+            </div>
           ))}
         </div>
-      )}
-
-      {/* Rest of articles in compact list */}
-      {!isLoading && rest.length > 0 && (
-        <div className="space-y-2">
-          {rest.map((article, i) => (
-            <motion.a
-              key={article.id}
-              href={article.url}
-              target="_blank"
-              rel="noopener noreferrer"
-              initial={false}
-              animate={{ opacity: 1, x: 0 }}
-              transition={{ delay: Math.min(i * 0.03, 0.5), duration: 0.3 }}
-              className="group flex items-center gap-3 rounded-xl border border-border bg-surface p-3 hover:border-accent/30 hover:bg-surface-2 transition-all"
-            >
-              <div className="relative w-24 h-16 sm:w-28 sm:h-[72px] shrink-0 rounded-lg overflow-hidden">
-                {article.image ? (
-                  <HeroImage
-                    src={article.image}
-                    alt=""
-                    sizes="112px"
-                    className="group-hover:scale-105 transition-transform duration-300"
-                    fallbackClassName="bg-surface-2"
-                  />
-                ) : (
-                  <div className="w-full h-full bg-gradient-to-br from-accent/10 to-pixel-cyan/10 flex items-center justify-center">
-                    <Newspaper className="w-5 h-5 text-accent/60" />
-                  </div>
-                )}
-              </div>
-              <div className="flex-1 min-w-0 space-y-1">
-                <p className="text-sm font-medium text-foreground line-clamp-2 group-hover:text-accent transition-colors">
-                  {article.title}
-                </p>
-                <div className="flex items-center gap-1.5">
-                  {article.publisherFavicon && (
-                    <SafeImage
-                      src={article.publisherFavicon}
-                      alt=""
-                      width={12}
-                      height={12}
-                      className="rounded-sm"
-                    />
-                  )}
-                  <span className="text-[10px] text-tertiary">
-                    {newsPublisher(article.publisherName, article.url)}
-                  </span>
-                </div>
-                {/* Related stories pills */}
-                {article.related && article.related.length > 0 && (
-                  <div className="hidden sm:flex flex-wrap gap-1 pt-0.5">
-                    {article.related.slice(0, 2).map((rel) => (
-                      <span
-                        key={rel.url}
-                        className="text-[10px] text-tertiary bg-surface-2 px-1.5 py-0.5 rounded-full border border-border"
-                      >
-                        {newsPublisher(rel.name, rel.url)}
-                      </span>
-                    ))}
-                  </div>
-                )}
-              </div>
-            </motion.a>
-          ))}
-        </div>
+      ) : (
+        <>
+          {items.length > 0 && <div className="grid grid-cols-1 gap-3 md:grid-cols-3">
+            {items.slice(0, 3).map((article, index) => <NewsCard key={article.url} article={article} index={index} />)}
+          </div>}
+          {items.length > 3 && <div className="grid gap-3 lg:grid-cols-2">
+            {items.slice(3).map((article, i) => <NewsCard key={article.url} article={article} index={i + 3} />)}
+          </div>}
+          <Pagination currentPage={page} totalPages={pages} pageHref={next => newsHref(selected, next)}
+            onPageChange={next => navigate(selected, next, true)} />
+        </>
       )}
 
       {/* Empty state */}
@@ -276,13 +207,13 @@ export default function NewsPage() {
           </button>
         </div>
       )}
-      {!isLoading && data && filtered.length === 0 && (
+      {!isLoading && data && total === 0 && (
         <div className="py-16 text-center">
           <Newspaper className="w-12 h-12 text-tertiary mx-auto mb-3" />
           <p className="text-secondary">No articles found.</p>
-          {selectedPublisher !== "All" && (
+          {selected !== "All" && (
             <button
-              onClick={() => setSelectedPublisher("All")}
+              onClick={() => navigate("All", 1)}
               className="mt-3 text-xs text-accent hover:underline"
             >
               Clear filter
@@ -292,7 +223,7 @@ export default function NewsPage() {
       )}
 
       {/* Attribution */}
-      <p className="text-center text-[10px] text-tertiary pt-4">
+      <p className="text-center text-xs text-secondary pt-4">
         News data powered by{" "}
         <a
           href="https://gxcorner.games"
