@@ -4,7 +4,6 @@ import { useState } from "react";
 import { useCollectionLocation } from '@/hooks/useCollectionLocation';
 import Link from "next/link";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
-import { motion } from "framer-motion";
 import { getCuratedListSummaries } from "@/lib/api";
 import type { ListSummaries } from '@/lib/services/lists';
 import Pagination from '@/components/ui/Pagination';
@@ -15,10 +14,6 @@ import { Skeleton } from "@/components/ui/Skeleton";
 import { ListPlus, Loader2, BookOpen } from "lucide-react";
 import GradientText from "@/components/ui/GradientText";
 
-const gridItem = {
-  hidden: { opacity: 0, y: 20 },
-  show: { opacity: 1, y: 0, transition: { duration: 0.35, ease: "easeOut" as const } },
-};
 
 export default function ListsPage({ initialData }: { initialData?: ListSummaries }) {
   const { user } = useAuth();
@@ -56,17 +51,13 @@ export default function ListsPage({ initialData }: { initialData?: ListSummaries
 
   return (
     <div className="max-w-[1400px] mx-auto px-4 py-6 space-y-6 overflow-x-hidden">
-      <motion.div
-        initial={false}
-        animate={{ opacity: 1, y: 0 }}
-        transition={{ duration: 0.4 }}
-        className="space-y-1"
+      <div className="space-y-1"
       >
         <h1 className="text-2xl font-bold text-foreground flex items-center gap-3">
           <BookOpen className="w-6 h-6 text-emerald-500" />
           <GradientText text="Game Lists" gradient="linear-gradient(90deg, #10b981 0%, #34d399 25%, #6ee7b7 50%, #34d399 75%, #10b981 100%)" />
         </h1>
-      </motion.div>
+      </div>
 
       {/* Tabs */}
       {user && (
@@ -106,14 +97,10 @@ export default function ListsPage({ initialData }: { initialData?: ListSummaries
           ))}
         </div>
       ) : displayLists && displayLists.length > 0 ? (
-        <motion.div
-          initial={false}
-          animate="show"
-          variants={{ show: { transition: { staggerChildren: 0.07 } } }}
-          className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4"
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4"
         >
           {displayLists.map((list, index) => (
-            <motion.div key={list.id} variants={gridItem}>
+            <div key={list.id}>
               <Link
                 href={list.isPublic===false?`/library/lists/${list.slug}`:`/lists/${list.slug}`}
                 prefetch={false}
@@ -180,9 +167,9 @@ export default function ListsPage({ initialData }: { initialData?: ListSummaries
                   )}
                 </div>
               </Link>
-            </motion.div>
+            </div>
           ))}
-        </motion.div>
+        </div>
       ) : (
         <div className="text-center py-16 space-y-4 rounded-2xl border border-border bg-surface">
           <ListPlus className="w-10 h-10 text-accent mx-auto" />
