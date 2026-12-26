@@ -26,6 +26,16 @@ describe('calendar snapshot fallback', () => {
     state.gx.mockResolvedValue({ items: [], source: 'snapshot', fetchedAt: new Date().toISOString() });
   });
 
+  it('shares a simultaneous cold month without retaining partial results', async () => {
+    state.upcoming.mockResolvedValue(null);
+    state.gx.mockClear();
+    const [a,b] = await Promise.all([loadCalendarMonth(month), loadCalendarMonth(month)]);
+    expect(a).toEqual(b);
+    expect(state.gx).toHaveBeenCalledTimes(1);
+    await loadCalendarMonth(month);
+    expect(state.gx).toHaveBeenCalledTimes(2);
+  });
+
   it('separates warm month snapshots across a UTC date boundary', async () => {
     vi.useFakeTimers({toFake: ['Date']});
     try {

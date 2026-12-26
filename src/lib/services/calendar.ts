@@ -1,3 +1,4 @@
+import { sharePending } from './saved-snapshot';
 import { utcDay, dailyCacheControl } from '@/lib/utils/utc-day';
 import { reconcileCalendarEvents } from '../utils/calendar-events';
 import { movedReleases } from '../utils/store-release-history.mjs';
@@ -219,6 +220,8 @@ async function fetchCalendarMonth(month: string, limit: number, today: string): 
   return dataForMonth;
 }
 
+const shareMonth = sharePending<CalendarMonthResponse>(12);
+
 export async function loadCalendarMonth(month: string, limit = CALENDAR_DEFAULT_LIMIT): Promise<CalendarMonthResponse> {
   const normalizedLimit = normalizeCalendarLimit(limit);
   if (process.env.VERCEL_ENV === "preview" && process.env.VERDICT_PREVIEW_EDGE_GX === "1") {
@@ -234,11 +237,12 @@ export async function loadCalendarMonth(month: string, limit = CALENDAR_DEFAULT_
   }
   try {
     const today = utcDay();
-    return await unstable_cache(
+    const key = [CALENDAR_MONTH_CACHE_NAMESPACE, month, String(normalizedLimit), today];
+    return await shareMonth(JSON.stringify(key), unstable_cache(
       () => fetchCalendarMonth(month, normalizedLimit, today),
-      [CALENDAR_MONTH_CACHE_NAMESPACE, month, String(normalizedLimit), today],
+      key,
       { revalidate: CALENDAR_REVALIDATE_SECONDS, tags: ['public-explore'] }
-    )();
+    ));
   } catch (error) {
     if (error instanceof IncompleteCatalogueRead) return error.data as CalendarMonthResponse;
     throw error;

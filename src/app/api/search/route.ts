@@ -8,6 +8,20 @@ import { measureBrowsePhase, withBrowseTimings } from "@/lib/services/homepage-t
 import { hasPublicSupabaseEnv } from "@/lib/supabase/public";
 import { usesEdgePreparedBrowse } from "@/lib/services/edge-prepared-browse";
 
+import { sharePending } from "@/lib/services/saved-snapshot";
+
+// Public normalized filters only. Never share response objects or settled data.
+const readOnce = sharePending<Awaited<ReturnType<typeof loadSearchResults>>>(24);
+
+function failureKind(error: unknown) {
+  if (error instanceof Error && error.name === "TimeoutError") return "deadline";
+  const code = error && typeof error === "object" && "code" in error ? error.code : undefined;
+  if (code === "57014") return "query-cancelled";
+  if (code === "PGRST003") return "pool-timeout";
+  if (code === "PGRST000" || code === "PGRST001") return "connection";
+  return "catalogue";
+}
+
 export const revalidate = 300;
 export const maxDuration = 15;
 
@@ -27,7 +41,8 @@ async function readBrowse(request: NextRequest) {
   if (!hasPublicSupabaseEnv()) return jsonUnavailable("Browse results are temporarily unavailable.");
 
   try {
-    const data = await boundedHomepageRead(8500, () => loadSearchResults(state.games));
+    const data = await readOnce(JSON.stringify(state.games), () =>
+      boundedHomepageRead(8500, () => loadSearchResults(state.games)));
 
     return measureBrowsePhase("browse_serialization", () => NextResponse.json(
       { success: true, data },
@@ -41,7 +56,7 @@ async function readBrowse(request: NextRequest) {
     ));
   } catch (error) {
     unstable_rethrow(error);
-    console.warn("[API] Browse catalogue read failed");
+    console.warn("[API] Browse catalogue read failed", { reason: failureKind(error), sort: state.games.sort });
     return jsonUnavailable("Browse results are temporarily unavailable.");
   }
 }
