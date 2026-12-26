@@ -107,6 +107,20 @@ export function matchesEditorialAnticipation(game, anticipation) {
   return Boolean(signal && (game.releaseTiming && game.releaseTiming.precision !== 'tba' || day && signal.date === day));
 }
 
+// Both readers must see every IGDB claim for the selected games, even
+// those without dates. A second claim makes picking first or last unsafe.
+export function annualSourceEvidence(sources) {
+  const byGame = new Map();
+  for (const source of sources) {
+    const { game_id, source_game_id, provider_id, release_dates } = source;
+    const matches = Number.isSafeInteger(provider_id) && provider_id > 0 &&
+      source_game_id === String(provider_id);
+    byGame.set(game_id, matches && !byGame.has(game_id)
+      ? { id: provider_id, release_dates } : undefined);
+  }
+  return byGame;
+}
+
 export function annualReleaseTiming(row, source, rawDate) {
   if (!source || source.id !== row.igdb_id || !Array.isArray(source.release_dates)) return undefined;
   const date = rawDate || releaseDay(row.release_date);
