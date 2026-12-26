@@ -5,6 +5,7 @@ import { reconcileDetailObservations } from "@/lib/services/game-detail-observat
 
 import { useState, useCallback, useRef, useEffect, useLayoutEffect, useSyncExternalStore } from "react";
 import Link from "next/link";
+import EditorialBody from './EditorialBody';
 import PCPriceCheck from '@/components/PCPriceCheck';
 import { useQuery } from "@tanstack/react-query";
 import { motion } from "framer-motion";
@@ -854,9 +855,7 @@ export default function GameDetailClientPage({
                       )}
 
                       {/* Content */}
-                      <div className="text-secondary text-sm leading-relaxed whitespace-pre-wrap">
-                        {review.content}
-                      </div>
+                      <EditorialBody content={review.content} steamAppId={game.steamAppId} />
 
                       {/* Pros/Cons */}
                       {(review.pros.length > 0 || review.cons.length > 0) && (
