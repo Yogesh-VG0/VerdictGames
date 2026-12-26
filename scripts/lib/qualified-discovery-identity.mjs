@@ -54,10 +54,27 @@ function steamIdentity(url) {
   try {
     const link = new URL(url);
     const matches = link.pathname.match(/^\/app\/(\d+)(?:\/|$)/);
-    return link.origin === steamOrigin && matches ? Number(matches[1]) : null;
+    return link.origin === steamOrigin && !link.username && !link.password && matches ? Number(matches[1]) : null;
   } catch {
     return null;
   }
+}
+
+// A partial page or broken Steam link cannot establish absence. In
+// particular, never search around an unparseable or hidden second AppID.
+export function completeSteamLinks(page, rawgId) {
+  if (!Array.isArray(page?.results) || page.next != null || page.previous != null ||
+      (page.count !== undefined && page.count !== page.results.length)) return null;
+  const ids = new Set();
+  for (const row of page.results) {
+    if (!positiveId(row?.store_id) || (row.game_id != null && row.game_id !== rawgId)) return null;
+    const id = steamIdentity(row.url);
+    if (row.store_id === 1) {
+      if (!positiveId(id)) return null;
+      ids.add(id);
+    } else if (id != null) return null;
+  }
+  return ids;
 }
 
 const labels = (rows, unwrap = row => row) => (Array.isArray(rows) ? rows : []).map(unwrap)
@@ -89,8 +106,8 @@ export async function prepareHostedDiscoveryIdentity(sql, candidate, {
   ]);
   if (rawg?.id !== providerId || rawg.slug !== candidate.slug || typeof rawg.name !== "string" ||
       slugify(rawg.name) !== candidate.slug || !isPublicRawgContentAllowed(rawg)) return defer('rawg-identity');
-  const steamIds = new Set((Array.isArray(stores?.results) ? stores.results : []).filter(row => row.store_id === 1)
-    .map(row => steamIdentity(row.url)).filter(positiveId));
+  const steamIds = completeSteamLinks(stores, providerId);
+  if (!steamIds) return defer('incomplete-store-evidence');
   const [linkedSteam] = steamIds;
   const reviewed = reviewedSteam.get(`${providerId}:${candidate.slug}`);
   if (steamIds.size > 1 || linkedSteam && reviewed && linkedSteam !== reviewed) return defer('conflicting-steam-link');
