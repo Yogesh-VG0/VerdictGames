@@ -29,8 +29,8 @@ export default function DiscoverySidebar({ label, summary, count = 0, children, 
       <div className="flex items-center gap-2 lg:hidden">
         <button id="discovery-filters" type="button" aria-haspopup="dialog" aria-expanded={open} onClick={() => { draft?.begin(); setOpen(true); }}
           className="inline-flex min-h-11 min-w-0 shrink-0 items-center gap-2 rounded-xl border border-control-border bg-surface px-3 text-sm font-medium text-foreground focus-visible:outline-2 focus-visible:outline-accent">
-          <SlidersHorizontal size={16} aria-hidden="true" />Filters
-          {count > 0 && <span className="grid min-w-5 place-items-center rounded-full bg-accent px-1.5 text-xs font-bold leading-5 text-accent-foreground">{count}<span className="sr-only"> active</span></span>}
+          <SlidersHorizontal size={16} aria-hidden="true" className="max-[360px]:hidden" />Filters
+          {count > 0 && <span className="max-[360px]:sr-only grid min-w-5 place-items-center rounded-full bg-accent px-1.5 text-xs font-bold leading-5 text-accent-foreground">{count}<span className="sr-only"> active</span></span>}
         </button>
         {toolbar ?? (summary && <span className="ml-auto truncate text-xs text-secondary">{summary}</span>)}
       </div>

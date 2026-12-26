@@ -16,6 +16,18 @@ const { chromium } = await import(pathToFileURL(process.env.PLAYWRIGHT_MODULE_PA
 const admin = createClient(process.env.NEXT_PUBLIC_SUPABASE_URL, process.env.SUPABASE_SERVICE_ROLE_KEY);
 const sql = postgres(process.env.SUPABASE_DB_URL, { max: 1 });
 const ids = [], lists = [];
+// Page overflow alone misses text clipped inside native selects.
+async function assertPhoneSelectionFits(select, label) {
+  const fits = await select.evaluate((node, text) => {
+    const style = getComputedStyle(node);
+    const canvas = document.createElement('canvas').getContext('2d');
+    canvas.font = style.fontWeight + ' ' + style.fontSize + ' ' + style.fontFamily;
+    const arrow = style.appearance === 'none' ? 0 : 20;
+    return canvas.measureText(text).width + parseFloat(style.paddingLeft) + parseFloat(style.paddingRight) + arrow <= node.clientWidth;
+  }, label);
+  assert.ok(fits, `320px controls leave enough room to read “${label}” with active filters`);
+}
+
 const stubProviderWidgets = page => page.route(url => /^\/api\/games\/[^/]+\/(news|achievements|steam-reviews|editorial|system-requirements)$/.test(url.pathname), route => {
   const endpoint = new URL(route.request().url()).pathname.split('/').at(-1);
   const data = endpoint === 'achievements' ? { title: '', achievements: [], total: 0 } : endpoint === 'news' ? { title: '', news: [] }
@@ -165,6 +177,9 @@ try {
             await platform.getByRole('radio', { name: 'PC', exact: true }).click();
             await filterSheet.getByRole('button', { name: 'Apply filters' }).click();
             await page.waitForURL(url => url.searchParams.get('platform') === 'PC');
+            await page.setViewportSize({ width: 320, height });
+            await assertPhoneSelectionFits(page.locator('#search-sort-bar'), 'Catalogue order');
+            await page.setViewportSize({ width, height });
           }
         }
         if (name === 'compare') {
@@ -280,6 +295,14 @@ try {
           await month.focus();
           const rect = await month.boundingBox();
           assert.ok(rect && rect.x >= 0 && rect.x + rect.width <= width + 1, 'Final month is fully reachable');
+          if (width === 390) {
+            await page.setViewportSize({ width: 320, height });
+            const evidence = page.getByRole('combobox', { name: 'Filter by release evidence', exact: true });
+            await evidence.selectOption('Unconfirmed');
+            await page.getByRole('button', { name: 'Clear filters', exact: true }).waitFor();
+            await assertPhoneSelectionFits(evidence, 'Unconfirmed (0)');
+            await page.setViewportSize({ width, height });
+          }
         }
         if (width === 768 && name === 'home') {
           const menu = page.getByRole('button', { name: 'Open menu', exact: true });

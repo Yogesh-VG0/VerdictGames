@@ -156,11 +156,11 @@ export default function GameCard({
       && Number.isSafeInteger(game.steamReviewCount) && (game.steamReviewCount ?? 0) > 0;
     return (
       <CardFrame measured={measured} href={href} label={label} prefetch={prefetch}
-        className="group flex items-center gap-2 rounded-xl px-2 py-3 hover:bg-surface-2 focus-visible:outline-2 focus-visible:outline-accent sm:gap-4 sm:px-4 sm:py-2">
+        className="group flex items-center gap-2 max-[360px]:gap-1 rounded-xl px-2 py-3 hover:bg-surface-2 focus-visible:outline-2 focus-visible:outline-accent sm:gap-4 sm:px-4 sm:py-2">
         {position != null && <span className="w-7 shrink-0 text-center text-xs tabular-nums text-secondary">
           <span className="sr-only">Result </span>{position}
         </span>}
-        <div className="relative grid h-16 w-12 shrink-0 place-items-center overflow-hidden rounded-md bg-surface-2">
+        <div className="relative grid h-16 w-12 max-[360px]:h-14 max-[360px]:w-10 shrink-0 place-items-center overflow-hidden rounded-md bg-surface-2">
           {game.coverImage ? <BlurImage src={game.coverImage} alt="" sizes="48px" priority={priority} />
             : <Gamepad2 aria-hidden className="size-5 text-secondary" />}
         </div>
@@ -184,7 +184,7 @@ export default function GameCard({
               : <span className="w-fit">{game.trendingReason}</span>}
           </span>}
         </span>
-        <span className="w-14 shrink-0 text-center text-xs text-secondary sm:w-20">
+        <span className="w-14 max-[360px]:w-12 shrink-0 text-center text-xs text-secondary sm:w-20">
           {rated ? <><span className="block text-xl font-bold tabular-nums text-foreground">{game.score}</span>{ratingLabel}</> : "Unrated"}
         </span>
       </CardFrame>

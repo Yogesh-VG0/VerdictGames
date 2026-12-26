@@ -426,7 +426,7 @@ export default function CalendarClientPage({ initialMonth, initialMonthData, tod
       </FadeInSection>
 
       <div className="lg:sticky z-30 -mx-4 px-4 py-2 bg-background/80 backdrop-blur-xl border-b border-border" style={{ top: "var(--navbar-height, 56px)" }}>
-        <nav aria-label="Calendar period" className="flex flex-wrap items-center gap-1 text-sm">
+        <nav aria-label="Calendar period" className="flex flex-wrap items-center gap-1 text-sm max-[360px]:text-xs max-[360px]:[&>*]:px-1">
           {([undefined, 'week', 'last30'] as const).map((period,i)=>(
             <Link prefetch={false} key={i} aria-current={range===period?'page':undefined}
               href={calendarDestination(currentMonth,selectedPlatform,period==='last30'?false:future,period,view)}
@@ -533,12 +533,12 @@ export default function CalendarClientPage({ initialMonth, initialMonthData, tod
               {PLATFORM_FILTER_OPTIONS.map(option => <option key={option.value} value={option.value}>{option.value === "All" ? "All platforms" : option.label}</option>)}
             </select>
           </label>
-           {range!=='last30' && <label className="order-last inline-flex min-h-11 cursor-pointer items-center gap-2 max-sm:basis-full sm:order-none">
+           {range!=='last30' && <label className="order-last inline-flex min-h-11 cursor-pointer items-center gap-2 sm:order-none">
             <input type="checkbox" checked={future} className="size-6 accent-accent"
               onChange={e => changeFilters(selectedPlatform, e.target.checked)} />
             Today onward (UTC)
           </label>}
-          <label className="inline-flex flex-1 gap-2 items-center sm:flex-none">
+          <label className="inline-flex min-w-0 flex-1 gap-2 items-center max-sm:grow-[1.15] sm:flex-none">
             <span className="sr-only">Filter by release evidence</span>
             <select className="min-h-11 w-full rounded-lg border border-control-border bg-surface px-2 text-foreground sm:min-h-10 sm:w-auto"
               value={view} onChange={e=>changeFilters(selectedPlatform, future, calendarView(e.target.value.toLowerCase()))}>
@@ -548,7 +548,7 @@ export default function CalendarClientPage({ initialMonth, initialMonthData, tod
             </select>
           </label>
           {(view!=='All' || future || selectedPlatform !== 'All') && <button type="button" onClick={() => changeFilters('All', false, 'All')}
-            className="min-h-10 text-accent underline underline-offset-4">Clear filters</button>}
+            className="min-h-11 text-accent underline underline-offset-4 max-sm:order-last max-sm:ml-auto">Clear filters</button>}
           <span role="status" className="ml-auto py-2 text-xs tabular-nums max-sm:basis-full">
             {isMonthLoading ? "Loading…" : monthData.unavailable && !games.length ? "Release data unavailable" : view === "All"
               ? `${groups.Confirmed.length} confirmed · ${groups.Scheduled.length} upcoming · ${groups.Unconfirmed.length} unconfirmed`
