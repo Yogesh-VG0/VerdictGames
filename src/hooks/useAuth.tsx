@@ -139,6 +139,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [supabase] = useState(() => getSupabaseBrowser());
   const queryClient = useQueryClient();
   const profileRequest = useRef(0);
+  const passwordRetryAt = useRef(0);
   const pendingProfile = useRef<{ id: string; requestId: number; promise: Promise<void> } | null>(null);
   const activeAuthId = useRef<string | null>(null);
   const resolvedAuthId = useRef<string | null>(null);
@@ -240,7 +241,15 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const signInWithEmail = async (email: string, password: string) => {
     if (!supabase) return { error: "Auth not configured" };
+    // Supabase enforces the server rate limit. Avoid resubmitting during
+    // a provider refusal, without counting guesses or locking out an email.
+    const wait = () => ({ error: "Too many sign-in attempts. Please wait at least a minute before trying again." });
+    if (Date.now() < passwordRetryAt.current) return wait();
     const { error } = await supabase.auth.signInWithPassword({ email: normalizeEmail(email), password });
+    if (error?.status === 429 || error?.code === "over_request_rate_limit") {
+      passwordRetryAt.current = Date.now() + 60_000;
+      return wait();
+    }
     if (error) return { error: mapAuthError(error.message, "login") };
     return {};
   };

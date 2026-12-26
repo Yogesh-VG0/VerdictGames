@@ -21,3 +21,10 @@ describe('password policy for new credentials', () => {
     expect(getPasswordValidationError('a long\0password here')).toBeTruthy();
   });
 });
+
+it('rejects predictable service names and common stems with cosmetic suffixes', () => {
+  expect(getPasswordValidationError('Verdict.Games2026!')).toBeTruthy();
+  expect(getPasswordValidationError('P@ssw0rd!1234567')).toBeTruthy();
+  expect(getPasswordValidationError('Welcome to the glass lighthouse')).toBeNull();
+  expect(getPasswordValidationError('drift9%maple!fern')).toBeNull();
+});

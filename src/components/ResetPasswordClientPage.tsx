@@ -1,8 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useRouter } from "next/navigation";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { AlertCircle, ArrowLeft, CheckCircle2, Eye, EyeOff, Loader2, Lock, Mail, ShieldCheck } from "lucide-react";
 import { useAuth } from "@/hooks/useAuth";
 import { cn } from "@/lib/utils";
@@ -16,7 +15,7 @@ interface ResetPasswordClientPageProps {
 }
 
 export default function ResetPasswordClientPage({ initialError }: ResetPasswordClientPageProps) {
-  const router = useRouter();
+  const updating = useRef(false);
   const { hasSession, sessionEmail, loading, updatePassword, sendPasswordResetEmail } = useAuth();
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
@@ -52,20 +51,27 @@ export default function ResetPasswordClientPage({ initialError }: ResetPasswordC
       return;
     }
 
+    if (updating.current) return;
+    updating.current = true;
     setSubmitting(true);
-    const result = await updatePassword(password);
-    if (result.error) {
-      setError(result.error);
-    } else {
-      setSuccessMsg("Password updated. You're signed in and ready to continue.");
+    try {
+      const result = await updatePassword(password);
+      if (result.error) {
+        setError(result.error);
+        return;
+      }
       setPassword("");
       setConfirmPassword("");
-      window.setTimeout(() => {
-        router.push("/");
-        router.refresh();
-      }, 1400);
+      setSuccessMsg("Password updated. Returning home…");
+      // Drop the recovery URL from history and re-read the finished session.
+      // A concurrent router.refresh() can supersede a pending soft navigation.
+      window.location.replace("/");
+    } catch {
+      setError("Could not confirm the password update. Try signing in before requesting another code.");
+    } finally {
+      updating.current = false;
+      setSubmitting(false);
     }
-    setSubmitting(false);
   }
 
   async function handleSendAnotherLink(e: React.FormEvent) {
@@ -180,7 +186,7 @@ export default function ResetPasswordClientPage({ initialError }: ResetPasswordC
                         {showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
                       </button>
                     </div>
-                    <p role="status" className="px-1 pt-1 text-xs text-secondary">{password.length > 0 ? passwordError || 'Length requirement met. Choose a unique password.' : 'Use at least 15 characters. A unique passphrase works well.'}</p>
+                    <p role="status" className="px-1 pt-1 text-xs text-secondary">{password.length > 0 ? passwordError || 'Length requirement met. Choose a unique password.' : 'Use 15 or more characters. Try several unrelated words or a password manager. Numbers and symbols are welcome.'}</p>
                   </div>
 
                   <div className="space-y-1">
