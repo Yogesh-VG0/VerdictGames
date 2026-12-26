@@ -9,12 +9,20 @@ export function rollingWriteBudget({ meter, allowance, reserve, target, samples,
   if (!samples.length) return { meter, status: 'unmeasured' };
   const day = 86_400_000;
   let last = -Infinity;
+  let previousUnits;
+  let observedGrowth = 0;
   const points = samples.map(point => {
     const time = Date.parse(point.at);
     if (!Number.isFinite(time) || !/(Z|[+-]\d\d:\d\d)$/.test(point.at) || time <= last ||
         point.meter !== meter || !units(point.writeUnits)) throw Error('Invalid meter sample');
     last = time;
-    return { ...point, time };
+    // Disjoint positive increments cannot cancel each other when old
+    // units expire between observations. Simultaneous expiry and new writes
+    // can still hide consumption. Do not treat this as exact gross usage.
+    if (previousUnits !== undefined) observedGrowth += Math.max(0, point.writeUnits - previousUnits);
+    if (!Number.isSafeInteger(observedGrowth)) throw Error('Invalid cumulative growth');
+    previousUnits = point.writeUnits;
+    return { ...point, time, observedGrowth };
   });
   const current = points.at(-1);
   // Each bucket is a verified lower bound expiring by the end of a future
@@ -37,23 +45,32 @@ export function rollingWriteBudget({ meter, allowance, reserve, target, samples,
     if (!start || current.time-start.time > (hours+0.5)*day/24) return { hours, status: 'unmeasured' };
     const elapsedHours = (current.time-start.time)*24/day;
     const net = current.writeUnits-start.writeUnits;
-    return { hours, elapsedHours, net, minimumDailyWrites: Math.max(0,net)*24/elapsedHours };
+    const minimumWrites = current.observedGrowth - start.observedGrowth;
+    return { hours, elapsedHours, net, minimumWrites, minimumDailyWrites: minimumWrites*24/elapsedHours };
   });
   const dailyBudget = Math.max(0, Math.min(target, ceiling));
   // A burst is evidence of spending, not a daily consumption estimate. A
   // short sample can trip the alarm without qualifying a sustained window.
-  const recent = points.filter(p => current.time - p.time <= day / 24);
-  const burst = recent.length < 2 ? null :
-    current.writeUnits - Math.min(...recent.map(p => p.writeUnits));
+  // Only include intervals wholly inside each lookback. Never prorate
+  // a sparse meter interval that straddles its boundary.
+  const observedSince = hours => {
+    const first = points.find(p => current.time - p.time <= hours * day / 24);
+    return first === current ? null : current.observedGrowth - first.observedGrowth;
+  };
+  const burst = observedSince(1);
+  const spentWithinSixHours = observedSince(6);
+  const spentWithinDay = observedSince(24);
   const risk = [];
   if (remaining <= reserve) risk.push('reserve-reached');
   if (!dailyBudget) risk.push('no-daily-capacity');
   if (burst !== null && burst > 0 && burst >= dailyBudget) risk.push('day-spent-within-hour');
+  else if (spentWithinSixHours > 0 && spentWithinSixHours >= dailyBudget) risk.push('day-spent-within-six-hours');
   if (windows.some(w => w.minimumDailyWrites * 3 >= remaining - reserve && w.minimumDailyWrites > 0))
     risk.push('three-day-reserve-risk');
   const critical = risk.length > 0;
   if (dailyBudget < target) risk.push('target-unfunded');
   if (burst !== null && burst > 0 && burst * 4 >= dailyBudget) risk.push('quarter-day-burst');
+  if (spentWithinDay > dailyBudget) risk.push('observed-day-overrun');
   if (windows.some(w => w.minimumDailyWrites > dailyBudget)) risk.push('window-over-budget');
   const status = critical ? 'critical' : risk.length ? 'warning' :
     windows[1].net === undefined ? 'insufficient-history' : 'within-net-budget';
@@ -67,5 +84,5 @@ export function rollingWriteBudget({ meter, allowance, reserve, target, samples,
   // before the next expiry. This is capacity, never evidence of benefit.
   const capacityAtTarget = Math.max(0, Math.min(...forecast.map(f => f.aboveReserve)));
   return { meter, remaining, dailyBudget, sustainableCeiling: Math.max(0,ceiling), capacityAtTarget,
-    status, action, risk, burst, windows, forecast };
+    status, action, risk, burst, spentWithinSixHours, spentWithinDay, windows, forecast };
 }

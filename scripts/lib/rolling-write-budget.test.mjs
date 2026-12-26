@@ -25,7 +25,7 @@ test('missing Runtime billing cannot be filled by ISR or operation counts', () =
 });
 test('measure full windows only and keep net change distinct from gross writes', () => {
   const samples = [sample(0,900), sample(48,700), sample(66,300), sample(72,600)];
-  assert.deepEqual(budget({...config,samples}).windows.map(w => w.minimumDailyWrites),[1200,0,0]);
+  assert.deepEqual(budget({...config,samples}).windows.map(w => w.minimumDailyWrites),[1200,300,100]);
   assert.equal(budget({...config,samples:samples.slice(0,2)}).windows[1].status,'unmeasured');
 });
 
@@ -61,4 +61,28 @@ test('one-time capacity accounts for the tightest prefix before rollover', () =>
   assert.equal(after.capacityAtTarget,0);
   assert.equal(after.action,'hold-discretionary-deploys');
   assert.equal(after.dailyBudget,1000);
+});
+
+test('expiry cannot erase a prior burst or turn a partial interval into a daily rate', () => {
+  const samples = [sample(0,5000),sample(1,5800),sample(2,3700),sample(3,4400),sample(4.5,4000)];
+  const result = budget({...config,samples});
+  assert.equal(result.burst,null);
+  assert.equal(result.spentWithinSixHours,1500);
+  assert.equal(result.status,'critical');
+  assert.ok(result.windows.every(w => w.status === 'unmeasured'));
+  const full = budget({...config,samples:[...samples,sample(24,4100)]});
+  assert.equal(full.windows[1].net,-900);
+  assert.equal(full.windows[1].minimumWrites,1600);
+  assert.equal(full.spentWithinSixHours,null);
+  assert.equal(full.status,'warning');
+});
+
+test('partial intervals outside each lookback cannot trigger the corresponding alarm', () => {
+  const samples = [sample(0,0),sample(18,2000),sample(24,3700),sample(25.1,3800)];
+  const result = budget({...config,samples});
+  assert.equal(result.burst,null);
+  assert.equal(result.spentWithinSixHours,100);
+  assert.equal(result.spentWithinDay,1800);
+  assert.deepEqual(result.risk,['observed-day-overrun']);
+  assert.equal(result.windows[1].status,'unmeasured');
 });
