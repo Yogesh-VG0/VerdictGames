@@ -1,6 +1,6 @@
 import {slotPace,inspectSlotOutcomes,rotationGateAlerts,reserveYield,enrichmentAlerts,inspectEnrichmentWindow,inspectSteamCollection,inspectStorefrontReceipts} from './lib/catalogue-receipts.mjs';
 import {vercelRotation} from '../ops/maintenance-cron/vercel-rotation.mjs';
-import { maintenanceAccess } from './lib/maintenance-access.mjs';
+import { maintenanceAccess, maintenanceAccessDrift } from './lib/maintenance-access.mjs';
 import { inspectReviewSnapshot } from './lib/review-rotation.mjs';
 import { inspectCoverageSnapshot, inspectRotationJournal, rotationReach, rotationOutlook, rotationGrowthStress } from './lib/enrichment-capacity.mjs';
 import { essentialClaims, readClaimAudit } from '../ops/maintenance-cron/audit-slots.mjs';
@@ -43,7 +43,9 @@ try {
         await tx`SET LOCAL transaction_timeout='2000ms'`;
         return maintenanceAccess(tx);
       });
-      console.log(JSON.stringify({ maintenanceAccess: access }));
+      const drift = maintenanceAccessDrift(access);
+      console.log(JSON.stringify({ maintenanceAccess: access, accessDrift: drift }));
+      if (drift.length) console.warn('::warning title=Maintenance access baseline changed::Review before any permission change. Differences in ' + drift.join(', '));
     } catch {
       console.warn('::warning::Maintenance caller privileges could not be established.');
     }
