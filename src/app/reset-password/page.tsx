@@ -48,5 +48,5 @@ export default async function ResetPasswordPage({ searchParams }: ResetPasswordP
     redirect(`/api/auth/callback?${callbackParams.toString()}`);
   }
 
-  return <ResetPasswordClientPage initialError={getResetErrorMessage(resetError, resetErrorDescription)} />;
+  return <ResetPasswordClientPage verifyEmail={getSingleValue(resolvedSearchParams?.verify) === "1"} initialError={getResetErrorMessage(resetError, resetErrorDescription)} />;
 }

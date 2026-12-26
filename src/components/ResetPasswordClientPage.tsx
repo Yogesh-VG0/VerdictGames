@@ -5,6 +5,7 @@ import { useRef, useState } from "react";
 import { AlertCircle, ArrowLeft, CheckCircle2, Eye, EyeOff, Loader2, Lock, Mail, ShieldCheck } from "lucide-react";
 import { useAuth } from "@/hooks/useAuth";
 import { cn } from "@/lib/utils";
+import PasswordChecklist from './PasswordChecklist';
 import { getPasswordValidationError } from '@/lib/auth/password';
 import EmailCodeForm from './EmailCodeForm';
 
@@ -12,11 +13,14 @@ const inputCls = "w-full h-11 pl-10 pr-4 text-sm rounded-2xl bg-surface-2 border
 
 interface ResetPasswordClientPageProps {
   initialError?: string;
+  verifyEmail?: boolean;
 }
 
-export default function ResetPasswordClientPage({ initialError }: ResetPasswordClientPageProps) {
+export default function ResetPasswordClientPage({ initialError, verifyEmail = false }: ResetPasswordClientPageProps) {
   const updating = useRef(false);
   const { hasSession, sessionEmail, loading, updatePassword, sendPasswordResetEmail } = useAuth();
+  const [verifiedEmail, setVerifiedEmail] = useState('');
+  const canUpdate = hasSession && (!verifyEmail || Boolean(verifiedEmail && verifiedEmail === sessionEmail?.trim().toLowerCase()));
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
@@ -36,7 +40,7 @@ export default function ResetPasswordClientPage({ initialError }: ResetPasswordC
     setError("");
     setSuccessMsg("");
 
-    if (!hasSession) {
+    if (!canUpdate) {
       setError("This reset session is invalid or has expired. Request a fresh reset link below.");
       return;
     }
@@ -121,7 +125,7 @@ export default function ResetPasswordClientPage({ initialError }: ResetPasswordC
           </div>
         </section>
 
-        <section className={cn('rounded-2xl border border-border bg-surface p-4 shadow-sm sm:p-7', (codeEmail || hasSession) && 'order-first lg:order-none')}>
+        <section className={cn('rounded-2xl border border-border bg-surface p-4 shadow-sm sm:p-7', (codeEmail || canUpdate) && 'order-first lg:order-none')}>
           {loading ? (
             <div className="flex min-h-[360px] flex-col items-center justify-center gap-3 text-center">
               <Loader2 className="h-6 w-6 animate-spin text-accent" />
@@ -134,13 +138,13 @@ export default function ResetPasswordClientPage({ initialError }: ResetPasswordC
             <>
               <div className="mb-5">
                 <p className="text-[11px] font-semibold uppercase tracking-[0.22em] text-accent">
-                  {hasSession ? "Choose a new password" : codeEmail ? "Check your email" : "Account recovery"}
+                  {canUpdate ? "Choose a new password" : codeEmail ? "Check your email" : "Account recovery"}
                 </p>
                 <h2 className="mt-1 text-2xl font-bold text-foreground">
-                  {hasSession ? "Finish resetting your password" : codeEmail ? "Enter your recovery code" : initialError ? "Your link may have expired" : "Get a recovery code"}
+                  {canUpdate ? "Finish resetting your password" : codeEmail ? "Enter your recovery code" : initialError ? "Your link may have expired" : "Get a recovery code"}
                 </h2>
                 <p className="mt-2 text-sm text-secondary">
-                  {hasSession
+                  {canUpdate
                     ? `Set a new password${sessionEmail ? ` for ${sessionEmail}` : ""} to secure your account.`
                     : codeEmail ? "Verify the code before choosing a new password." : "Enter your email to receive a one-time recovery code."}
                 </p>
@@ -160,13 +164,13 @@ export default function ResetPasswordClientPage({ initialError }: ResetPasswordC
                 </div>
               )}
 
-              {hasSession ? (
+              {canUpdate ? (
                 <form onSubmit={handleUpdatePassword} className="space-y-3.5">
                   <div className="space-y-1">
                     <div className="relative">
                       <Lock className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-tertiary" />
                       <input
-                        id="reset-password"
+                        id="reset-password" aria-describedby="reset-requirements"
                         name="password"
                         type={showPassword ? "text" : "password"}
                         value={password}
@@ -180,13 +184,13 @@ export default function ResetPasswordClientPage({ initialError }: ResetPasswordC
                       <button
                         type="button"
                         onClick={() => setShowPassword((value) => !value)}
-                        className="absolute right-3 top-1/2 -translate-y-1/2 text-tertiary transition-colors hover:text-foreground"
+                        className="absolute right-0 top-1/2 grid size-11 -translate-y-1/2 place-items-center text-tertiary transition-colors hover:text-foreground"
                         aria-label={showPassword ? "Hide password" : "Show password"}
                       >
                         {showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
                       </button>
                     </div>
-                    <p role="status" className="px-1 pt-1 text-xs text-secondary">{password.length > 0 ? passwordError || 'Length requirement met. Choose a unique password.' : 'Use 15 or more characters. Try several unrelated words or a password manager. Numbers and symbols are welcome.'}</p>
+                    <PasswordChecklist id="reset-requirements" password={password} />
                   </div>
 
                   <div className="space-y-1">
@@ -207,7 +211,7 @@ export default function ResetPasswordClientPage({ initialError }: ResetPasswordC
                       <button
                         type="button"
                         onClick={() => setShowConfirmPassword((value) => !value)}
-                        className="absolute right-3 top-1/2 -translate-y-1/2 text-tertiary transition-colors hover:text-foreground"
+                        className="absolute right-0 top-1/2 grid size-11 -translate-y-1/2 place-items-center text-tertiary transition-colors hover:text-foreground"
                         aria-label={showConfirmPassword ? "Hide password confirmation" : "Show password confirmation"}
                       >
                         {showConfirmPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
@@ -237,14 +241,14 @@ export default function ResetPasswordClientPage({ initialError }: ResetPasswordC
                 </form>
               ) : codeEmail ? (
                 <EmailCodeForm key={codeEmail} email={codeEmail} purpose="recovery"
-                  onVerified={() => { setCodeEmail(''); setError(''); setSuccessMsg(''); }}
+                  onVerified={() => { setVerifiedEmail(codeEmail); setCodeEmail(''); setError(''); setSuccessMsg(''); }}
                   onBack={() => { setCodeEmail(''); setError(''); setSuccessMsg(''); }} />
               ) : (
                 <form onSubmit={handleSendAnotherLink} className="space-y-3.5">
                   <div className="relative">
                     <Mail className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-tertiary" />
                     <input
-                      id="reset-email"
+                      id="reset-email" aria-label="Email" readOnly={verifyEmail && Boolean(sessionEmail)}
                       name="email"
                       type="email"
                       value={email || sessionEmail || ""}
