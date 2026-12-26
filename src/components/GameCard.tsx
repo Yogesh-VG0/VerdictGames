@@ -280,7 +280,7 @@ export default function GameCard({
           <h3 title={game.title} className="catalogue-card-title break-words text-sm font-semibold leading-5 text-foreground group-hover:text-accent transition-colors">
             {title}
           </h3>
-          <p className="flex min-h-6 min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-xs font-medium text-secondary">
+          <p className="catalogue-card-facts flex min-h-6 min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-xs font-medium text-secondary">
             {game.isPreview && <span className="font-semibold text-accent">Preview</span>}
             {hasRealScore(game) && <span className={cn("score-stamp", scoreColor(game.score))} title={ratingTitle}>
               {game.score}{game.isPreview && <span className="text-xs font-medium"> {ratingLabel}</span>}</span>}
