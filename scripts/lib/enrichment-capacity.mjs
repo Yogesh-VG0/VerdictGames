@@ -196,6 +196,27 @@ export function rotationOutlook(journal, reach, { weekly = journal.week, growth 
   return { required, blocked: eligible === null ? null : total - eligible, horizon };
 }
 
+// Stress the two currently scheduled storefront admission opportunities.
+// A daily cohort is distinct within that day only. Reusing it across days
+// consumes capacity without extending coverage to another game.
+export function rotationGrowthStress(journal, reach) {
+  const growth = 14;
+  const weekly = rotationOutlook(journal, reach, { growth });
+  const daily = rotationOutlook(journal, reach, { growth, weekly: journal.day * 7 });
+  const population = weekly.horizon[44].population;
+  const margin = journal.day * 45 - population;
+  return {
+    admissionsPerDay: growth / 7,
+    population,
+    required: weekly.required,
+    weeklyPaceGap: weekly.horizon[44].gap,
+    dailyPaceGap: daily.horizon[44].gap,
+    identityFloor: weekly.blocked,
+    capacityShortfall: Math.max(0, -margin),
+    repeatAllowance: Math.max(0, margin),
+  };
+}
+
 // Separate games waiting for a turn from records no turn can reach. Without
 // this split the permanently ineligible tail looks like missing throughput.
 export async function rotationReach(sql) {

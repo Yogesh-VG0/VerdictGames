@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { refreshAdmission, admitsFullRefresh, enrichmentReport, interleaveRefresh, measureEnrichment, inspectCoverageSnapshot, inspectRotationJournal, journalReport, rotationOutlook } from './enrichment-capacity.mjs';
+import { refreshAdmission, admitsFullRefresh, enrichmentReport, interleaveRefresh, measureEnrichment, inspectCoverageSnapshot, inspectRotationJournal, journalReport, rotationOutlook, rotationGrowthStress } from './enrichment-capacity.mjs';
 
 test('sealed refresh pace keeps the whole catalogue and rejects impossible counts', () => {
   const row = {total:8363, fresh:460, day:95, week:460, expiring_day:0, expiring_week:0, journal_bytes:835584, unsealed:0};
@@ -321,4 +321,19 @@ test('45-day projection accounts for expiries, growth, unreachable games and sna
   assert.equal(rotationOutlook(row,null).horizon[44].ceiling,12);
   assert.throws(()=>rotationOutlook({...row,expiring:[]},reach));
   assert.throws(()=>rotationOutlook(row,reach,{growth:-1}));
+});
+
+test('growth stress keeps blocked games in the denominator and budgets cross-day repeats separately', () => {
+  const journal = {total:8364,fresh:676,day:216,week:676,expiring_day:0,expiring_week:0,
+    journal_bytes:100,unsealed:0,expiring:[...Array(43).fill(0),460,216]};
+  assert.deepEqual(rotationGrowthStress(journal,{total:8364,eligible:8200}),{
+    admissionsPerDay:2,population:8454,required:188,weeklyPaceGap:4109,dailyPaceGap:164,
+    identityFloor:164,capacityShortfall:0,repeatAllowance:1266,
+  });
+  const slow=rotationGrowthStress({...journal,day:186},{total:8363,eligible:8200});
+  assert.equal(slow.identityFloor,null);
+  assert.equal(slow.repeatAllowance,0);
+  assert.equal(slow.capacityShortfall,84);
+  assert.equal(slow.dailyPaceGap,84);
+  assert.equal(rotationGrowthStress({...journal,day:0},null).dailyPaceGap,8454);
 });

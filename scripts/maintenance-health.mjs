@@ -2,7 +2,7 @@ import {slotPace,inspectSlotOutcomes,rotationGateAlerts,reserveYield,enrichmentA
 import {vercelRotation} from '../ops/maintenance-cron/vercel-rotation.mjs';
 import { maintenanceAccess } from './lib/maintenance-access.mjs';
 import { inspectReviewSnapshot } from './lib/review-rotation.mjs';
-import { inspectCoverageSnapshot, inspectRotationJournal, rotationReach, rotationOutlook } from './lib/enrichment-capacity.mjs';
+import { inspectCoverageSnapshot, inspectRotationJournal, rotationReach, rotationOutlook, rotationGrowthStress } from './lib/enrichment-capacity.mjs';
 import { essentialClaims, readClaimAudit } from '../ops/maintenance-cron/audit-slots.mjs';
 import { appendFileSync } from 'node:fs';
 import { connectDb, closeDb } from './lib/db-connect.mjs';
@@ -231,7 +231,13 @@ try {
       ...[6, 29, 44].map(i => `- Day ${i+1}: at most ${horizon[i].ceiling}/${journal.total} fresh, at least ${horizon[i].gap} without proof.`),
       '', blocked === null ? 'Matching eligibility unavailable. Projection ignores identity limits.'
         : `${blocked} games cannot renew under current identity and visibility checks.`);
-    console.log(JSON.stringify({ day45: horizon[44], blocked }));
+    const stress = rotationGrowthStress(journal, reach);
+    summary.push('', '#### If both daily admission slots add a game',
+      '', `At day 45, ${stress.population} games would require ${stress.required} distinct complete refreshes per day. The weekly pace leaves at least ${stress.weeklyPaceGap} games without current proof. Repeating the latest daily volume leaves at least ${stress.dailyPaceGap} without proof.`,
+      '', stress.capacityShortfall
+        ? `Even with no overlap, the latest daily volume falls short by ${stress.capacityShortfall} completions across 45 days.`
+        : `At that daily volume at most ${stress.repeatAllowance} cross-day repeats fit in 45 days, assuming every identity can be refreshed. This is a capacity limit, not observed overlap.`);
+    console.log(JSON.stringify({ day45: horizon[44], blocked, stress }));
   }
   if (!coverage) {
     summary.push('', 'Full enrichment coverage unavailable. The snapshot exceeded its deadline. No partial counts accepted.');
