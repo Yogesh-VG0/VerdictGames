@@ -41,6 +41,6 @@ it('matches the provider character sets and never treats whitespace as a symbol'
   for (const invalid of ['a123!abcdefghijk','A123!ABCDEFGHIJK','Mixed letters only!', 'Pine 23 green moss', 'Pine9!']) {
     expect(getPasswordValidationError(invalid)).toBeTruthy();
   }
-  for (const symbol of '!?<>@#$%') expect(getPasswordValidationError('Twilight frost4'+symbol)).toBeNull();
+  for (const symbol of '!?<>@#$%:') expect(getPasswordValidationError('Twilight frost4'+symbol)).toBeNull();
   expect(getPasswordValidationError('A4!'+ 'a'.repeat(69))).toBeNull();
 });

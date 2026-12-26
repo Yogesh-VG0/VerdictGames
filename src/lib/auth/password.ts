@@ -1,6 +1,6 @@
 // New credentials only: never apply a new policy to existing-password login.
 export const PASSWORD_MIN_LENGTH = 15;
-const symbols = "!@#$%^&*()_+-=[]{};'\\\"|<>?,./`~";
+const symbols = "!@#$%^&*()_+-=[]{};':\\\"|<>?,./`~";
 export function passwordChecks(password: string) {
   const min = PASSWORD_MIN_LENGTH;
   return [
