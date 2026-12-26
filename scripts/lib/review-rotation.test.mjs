@@ -190,3 +190,27 @@ test('review deadline preserves the separate job receipt and never retries', asy
     assert.equal(calls,1);
   }
 });
+
+test('health diagnostics locate a deadline without logging IDs, raw errors or partial results', async () => {
+  for (const [index,stage] of ['begin','ownership','excerpts-1','excerpts-2','excerpts-3','excerpts-4','commit'].entries()) {
+    const observations = [];
+    let calls = 0;
+    const deadline = () => { throw Object.assign(new Error('sensitive details'), {code:'57014'}); };
+    const sql = {begin: async (_, read) => {
+      await read(async () => {
+        if (calls++ === index) deadline();
+        if (calls === 2) return [{total:1,failed:0,unattended:1,rejected:['private-id']}];
+        return [{cached:0,fresh72:0,fresh45:0,week:0,oldest_hours:null}];
+      });
+      deadline();
+    }};
+    assert.equal(await inspectReviewSnapshot(sql, event => observations.push(event)), null);
+    assert.equal(observations.length,1);
+    const [event]=observations;
+    assert.deepEqual(Object.keys(event).sort(),['code','elapsedMs','stage','stageMs']);
+    assert.equal(event.stage,stage);
+    assert.equal(event.code,'57014');
+    assert.ok(Number.isInteger(event.stageMs) && event.stageMs>=0 && event.elapsedMs>=event.stageMs);
+    assert.equal(calls,Math.min(index+1,6));
+  }
+});

@@ -63,7 +63,9 @@ try {
       ORDER BY started_at DESC LIMIT 6`) : null;
     return { rows, receipts, fullSlots, collection };
   });
-  const reviews = await inspectReviewSnapshot(sql);
+  const reviews = await inspectReviewSnapshot(sql, reviewDeadline => {
+    console.warn(JSON.stringify({ reviewDeadline }));
+  });
   const summary = ['Successful job receipts cover the last ten days. Reported row changes may include repeat updates. Publication requires a separate receipt.', '',
     '| Worker | Last success (UTC) | Last success reporting changes (UTC) | Rows reported changed in 24h | Last failure or deferral (UTC) |',
     '| --- | --- | --- | --- | --- |'];
@@ -169,8 +171,13 @@ try {
       console.warn('::warning title=Steam excerpt backlog::Check rotation throughput, eligibility, quarantines and provider failures.');
     }
   }
+  // The bounded player companion intentionally lacks the writer context.
+  // Read its sealed evidence independently, without inheriting any write gate.
+  const companion = process.env.PRIMARY_JOB === 'refresh-player-counts' &&
+    process.env.CATALOGUE_HOSTED_HEALTH_CHECK === 'true' &&
+    process.env.CATALOGUE_SCOPED_PUBLICATION_HOLD === 'true';
   let journal;
-  if (activeRotation) {
+  if (activeRotation || companion) {
     try {
       journal = await inspectRotationJournal(sql);
       console.log(JSON.stringify({rotationJournal:journal}));
@@ -216,7 +223,9 @@ try {
     stale.push('full enrichment coverage unavailable');
   } else {
     const held=process.env.CATALOGUE_SCOPED_PUBLICATION_HOLD==='true';
-    console.log(JSON.stringify({fullEnrichment:coverage,publicationHeld:held,activeRotation}));
+    console.log(JSON.stringify({timestampCoverage:coverage,publicationHeld:held,
+      activeRotation:companion && !activeRotation ? null : activeRotation,
+      verifiedComplete45:journal?.fresh ?? null}));
     summary.push('', '### Enrichment timestamps from all writers',
       '', `${coverage.fresh}/${coverage.total} current within 45 days. ${coverage.backlog} overdue or unknown, ${coverage.unknown} missing or future dated, ${coverage.ancient} older than 90 days.`,
       '', `Compact only job observations: ${coverage.compact_week} games in seven days, ${coverage.compact_fresh} in 45 days. Core coverage from either pass: ${coverage.core_fresh}/${coverage.total} distinct games in 45 days. Compact passes never advance full coverage.`,

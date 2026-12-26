@@ -29,7 +29,8 @@ export function reviewOrder(games, states) {
 
 // Measure actual cached payload ages across all positive mappings. A
 // successful empty provider response does not establish fresh excerpts.
-export async function reviewCoverage(tx) {
+export async function reviewCoverage(tx, phase = () => {}) {
+  phase("ownership");
   // A Steam ID can have owners on opposite sides of the UUID split.
   // Compute global ownership, attempts and the denominator just once in
   // the caller's repeatable-read transaction. Only rejected IDs travel
@@ -63,6 +64,7 @@ export async function reviewCoverage(tx) {
     ...Object.fromEntries(keys.map(key => [key, 0])), oldest_hours: null };
   // Bound each aggregation without widening the transaction or retrying reads.
   for (const first of [0, 4, 8, 12]) {
+    phase("excerpts-" + (first / 4 + 1));
     const lower = first.toString(16) + '0000000-0000-0000-0000-000000000000';
     const upper = (first+3).toString(16) + 'fffffff-ffff-ffff-ffff-ffffffffffff';
     const [part] = await tx`
@@ -93,17 +95,30 @@ export async function reviewCoverage(tx) {
 
 // Review ownership and all four ranges of the cache need one consistent snapshot.
 // Do not spend that transaction's budget on unrelated job and catalogue reads.
-export async function inspectReviewSnapshot(sql) {
+export async function inspectReviewSnapshot(sql, reportDeadline = () => {}) {
+  let stage = 'begin';
+  const started = performance.now();
+  let entered = started;
+  const phase = next => {
+    stage = next;
+    entered = performance.now();
+  };
   try {
     return await sql.begin('isolation level repeatable read read only', async tx => {
       await tx`SELECT set_config('lock_timeout','250ms',true),
         set_config('statement_timeout','1200ms',true),
         set_config('transaction_timeout','4500ms',true)`;
-      return reviewCoverage(tx);
+      const result = await reviewCoverage(tx, phase);
+      phase('commit');
+      return result;
     });
   } catch (error) {
     // A transaction deadline closes the session, beyond savepoint recovery.
     if (error?.code !== '57014' && error?.code !== '25P04') throw error;
+    // No provider or database messages, parameters, IDs or partial counts.
+    const now = performance.now();
+    reportDeadline({ stage, code: error.code, stageMs: Math.round(now - entered),
+      elapsedMs: Math.round(now - started) });
     return null;
   }
 }
