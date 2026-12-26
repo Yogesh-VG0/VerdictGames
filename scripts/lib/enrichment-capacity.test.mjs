@@ -337,3 +337,39 @@ test('growth stress keeps blocked games in the denominator and budgets cross-day
   assert.equal(slow.dailyPaceGap,84);
   assert.equal(rotationGrowthStress({...journal,day:0},null).dailyPaceGap,8454);
 });
+
+test('journal count and proof use independent statement budgets on one snapshot and fail together', async () => {
+  const proof = {fresh:0,day:0,week:0,expiring_day:0,expiring_week:0,journal_bytes:20,unsealed:0,expiry_days:null};
+  const run = (failure, row = proof) => {
+    const calls = [];
+    const result = inspectRotationJournal({ begin: async (mode, fn) => {
+      assert.equal(mode, 'isolation level repeatable read read only');
+      return fn(async ([query]) => {
+        calls.push(query);
+        if (calls.length === failure) throw Object.assign(new Error('statement timeout'), {code:'57014'});
+        if (calls.length === 1) {
+          assert.match(query, /1200ms/);
+          assert.match(query, /4500ms/);
+          return [];
+        }
+        if (calls.length === 2) {
+          assert.match(query, /WITH verified/);
+          assert.doesNotMatch(query, /AS total/);
+          return [row];
+        }
+        assert.match(query, /count\(id\)::int AS total FROM public.games/);
+        return [{total:8364}];
+      });
+    }});
+    return {result,calls};
+  };
+  for (const failure of [2,3]) {
+    const {result,calls} = run(failure);
+    await assert.rejects(result, {code:'57014'});
+    assert.equal(calls.length, failure);
+  }
+  await assert.rejects(run(0,{...proof,fresh:1}).result,/Incomplete journal/);
+  const empty = await run(0).result;
+  assert.equal(empty.unproven,8364);
+  assert.deepEqual(empty.expiring,Array(45).fill(0));
+});

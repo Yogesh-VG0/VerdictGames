@@ -127,8 +127,7 @@ export async function inspectRotationJournal(sql) {
           AND NOT EXISTS (SELECT FROM catalogue_mutation.scoped_withdrawal w WHERE w.game_id=g.id)
         GROUP BY g.id, g.last_enriched_at
       )
-      SELECT (SELECT count(*)::int FROM public.games) AS total,
-        (SELECT count(*)::int FROM catalogue_mutation.rotation_undo
+      SELECT (SELECT count(*)::int FROM catalogue_mutation.rotation_undo
           WHERE reverted_at IS NULL AND due_after IS NULL AND lease<now()-interval '1 hour') AS unsealed,
         array_agg(greatest(1,ceil(extract(epoch FROM
           (observed + interval '1080 hours' - now())) / 86400)::int)) AS expiry_days,
@@ -145,7 +144,13 @@ export async function inspectRotationJournal(sql) {
       if (!Number.isInteger(day) || day < 1 || day > 45) throw Error('Invalid expiry day');
       expiring[day-1]++;
     }
-    return journalReport({ ...counts, expiring });
+    if ((expiry_days ?? []).length !== counts.fresh)
+      throw Error('Incomplete journal expiry inventory');
+    // Keep the proof and full denominator on one snapshot. A catalogue count
+    // can dominate the proof query's statement budget on a cold database.
+    // Never return partial coverage if either statement fails.
+    const [{ total }] = await tx`SELECT count(id)::int AS total FROM public.games`;
+    return journalReport({ ...counts, total, expiring });
   });
 }
 
