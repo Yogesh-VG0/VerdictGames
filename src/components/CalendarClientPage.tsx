@@ -411,7 +411,7 @@ export default function CalendarClientPage({ initialMonth, initialMonthData, tod
   }, [loadMonth, selectedMonth, range]);
 
   return (
-    <div className="max-w-[1080px] mx-auto px-4 py-5 sm:py-7 space-y-5 page-enter overflow-x-hidden">
+    <div className="max-w-[1080px] mx-auto px-4 py-3 sm:py-7 space-y-3 sm:space-y-5 page-enter overflow-x-hidden">
       <FadeInSection>
         <SectionHeader
           title="Release Calendar"
@@ -499,7 +499,7 @@ export default function CalendarClientPage({ initialMonth, initialMonthData, tod
             className="size-11 shrink-0 rounded-xl border border-border text-xl disabled:opacity-30"><ChevronRight aria-hidden="true" className="mx-auto size-5" /></button>
         </div>}
 
-        <div role="group" aria-label="Filter calendar by platform" className="mt-1 flex flex-wrap gap-1 sm:gap-1.5">
+        <div role="group" aria-label="Filter calendar by platform" className="mt-1 hidden flex-wrap gap-1 sm:flex sm:gap-1.5">
           {PLATFORM_FILTER_OPTIONS.map((platformOption) => (
             <button
               key={platformOption.value}
@@ -521,15 +521,23 @@ export default function CalendarClientPage({ initialMonth, initialMonthData, tod
             </button>
           ))}
         </div>
-        <div className="mt-2 flex flex-wrap items-center gap-x-4 text-sm text-secondary">
-           {range!=='last30' && <label className="inline-flex min-h-10 cursor-pointer items-center gap-2">
+        <div className="mt-1.5 flex flex-wrap items-center gap-x-2 text-sm text-secondary sm:mt-2 sm:gap-x-4">
+          {/* Eleven platforms take three rows on a phone, so they share one here. */}
+          <label className="min-w-0 flex-1 sm:hidden">
+            <span className="sr-only">Platform</span>
+            <select className="min-h-11 w-full rounded-lg border border-control-border bg-surface px-2 text-foreground" value={selectedPlatform}
+              onChange={event => changeFilters(event.target.value as Platform | "All", future)}>
+              {PLATFORM_FILTER_OPTIONS.map(option => <option key={option.value} value={option.value}>{option.value === "All" ? "All platforms" : option.label}</option>)}
+            </select>
+          </label>
+           {range!=='last30' && <label className="hidden sm:inline-flex min-h-10 cursor-pointer items-center gap-2">
             <input type="checkbox" checked={future} className="size-4 accent-accent"
               onChange={e => changeFilters(selectedPlatform, e.target.checked)} />
             Today onward (UTC)
           </label>}
-          <label className="inline-flex gap-2 items-center">
+          <label className="inline-flex flex-1 gap-2 items-center sm:flex-none">
             <span className="sr-only">Filter by release evidence</span>
-            <select className="min-h-10 rounded-lg border border-border bg-surface px-2 text-foreground"
+            <select className="min-h-11 w-full rounded-lg border border-control-border bg-surface px-2 text-foreground sm:min-h-10 sm:w-auto"
               value={view} onChange={e=>changeFilters(selectedPlatform, future, calendarView(e.target.value.toLowerCase()))}>
               <option value="All">All events ({byPlatform.length})</option>
               {(['Confirmed','Scheduled','Unconfirmed'] as const).map(key =>
@@ -538,7 +546,7 @@ export default function CalendarClientPage({ initialMonth, initialMonthData, tod
           </label>
           {(view!=='All' || future || selectedPlatform !== 'All') && <button type="button" onClick={() => changeFilters('All', false, 'All')}
             className="min-h-10 text-accent underline underline-offset-4">Clear filters</button>}
-          <span role="status" className="ml-auto tabular-nums">
+          <span role="status" className="ml-auto tabular-nums max-sm:sr-only">
             {isMonthLoading ? "Loading…" : `${games.length} release${games.length !== 1 ? "s" : ""}`}
           </span>
         </div>

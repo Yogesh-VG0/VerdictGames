@@ -94,11 +94,11 @@ await Promise.all(
           assert.notEqual(await selected.getAttribute('id'), old);
         });
       await go('/lists');
-      for (const name of ['Community lists', 'Editorial picks', 'All collections'])
+      for (const name of ['Community', 'Editorial', 'All'])
         await check(name, async () => {
           await press(button(name));
           await main.locator('a[href^="/lists/"],p[role=status]').first().waitFor();
-          if (name === 'Community lists' && (await main.locator('p[role=status]').count()))
+          if (name === 'Community' && (await main.locator('p[role=status]').count()))
             assert.match(await main.innerText(), /No public community lists yet/);
         });
       await go('/reviews');
