@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import { useCollectionLocation } from '@/hooks/useCollectionLocation';
 import Link from "next/link";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { motion } from "framer-motion";
@@ -23,8 +24,12 @@ export default function ListsPage({ initialData }: { initialData?: ListSummaries
   const { user } = useAuth();
   const queryClient = useQueryClient();
   const [tab, setTab] = useState<"all" | "mine">("all");
-  const [page, setPage] = useState(1);
-  const [collectionType, setCollectionType] = useState<'all' | 'editorial' | 'community'>('all');
+  const { params, page:publicPage, navigate } = useCollectionLocation();
+  const [privatePage,setPrivatePage] = useState(1);
+  const kind=params.get('type');
+  const collectionType = tab==='all' && (kind==='community' || kind==='editorial') ? kind : 'all';
+  const page=tab==='mine' ? privatePage : publicPage;
+  const setPage=(page:number)=>tab==='mine' ? setPrivatePage(page) : navigate({page},true);
 
   const { data, isLoading, isError, refetch } = useQuery({
     queryKey: [tab === 'mine' ? 'privateLists' : 'lists', page, collectionType, tab === 'mine' ? user?.id : null],
@@ -72,7 +77,7 @@ export default function ListsPage({ initialData }: { initialData?: ListSummaries
           ].map((t) => (
             <button
               key={t.id}
-              onClick={() => { setTab(t.id); setPage(1); setCollectionType('all'); }}
+              onClick={() => { setTab(t.id); setPrivatePage(1); }}
               aria-pressed={tab === t.id}
               className={`px-4 py-2 rounded-xl text-sm font-medium transition-all ${
                 tab === t.id
@@ -86,12 +91,12 @@ export default function ListsPage({ initialData }: { initialData?: ListSummaries
         </div>
       )}
 
-      {tab === 'all' && <div className="flex flex-wrap gap-2" aria-label="Collection type">{(['all','editorial','community'] as const).map(type => <button key={type} aria-pressed={collectionType === type} onClick={() => { setCollectionType(type); setPage(1); }} className={`min-h-11 rounded-xl border px-4 text-sm ${collectionType === type ? 'border-accent/40 bg-accent/10 text-accent' : 'border-border text-secondary'}`}>{type === 'all' ? 'All' : type === 'editorial' ? 'Editorial' : 'Community'}</button>)}</div>}
+      {tab === 'all' && <div role="group" className="flex flex-wrap gap-2" aria-label="Collection type">{(['all','editorial','community'] as const).map(type => <button key={type} aria-pressed={collectionType === type} onClick={() => { navigate({type:type==='all'?null:type,page:1}); }} className={`min-h-11 rounded-xl border px-3 text-sm sm:px-4 ${collectionType === type ? 'border-accent/40 bg-accent/10 text-accent' : 'border-border text-secondary'}`}>{type === 'all' ? 'All' : type === 'editorial' ? 'Editorial' : 'Community'}</button>)}</div>}
       {isError ? <div role="alert" className="rounded-2xl border border-border bg-surface p-6"><p>Collections are temporarily unavailable.</p><button className="mt-3 text-accent underline" onClick={() => refetch()}>Try again</button></div> : isLoading ? (
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
           {Array.from({ length: 6 }).map((_, i) => (
             <div key={i} className="rounded-2xl border border-border overflow-hidden">
-              <Skeleton className="aspect-[8/3] w-full" />
+              <Skeleton className="aspect-[3/1] w-full" />
               <div className="p-4 space-y-2">
                 <Skeleton className="h-5 w-3/4" />
                 <Skeleton className="h-3 w-full" />
@@ -114,7 +119,7 @@ export default function ListsPage({ initialData }: { initialData?: ListSummaries
                 prefetch={false}
                 className="group h-full rounded-2xl border border-border bg-surface overflow-hidden hover:border-border-hover hover:shadow-lg hover:shadow-accent/5 transition-all duration-300 block"
               >
-                <div className="relative aspect-[8/3] overflow-hidden">
+                <div className="relative aspect-[3/1] overflow-hidden">
                   {(() => {
                     const coverGames = list.games
                       .filter((g) => g.coverImage)
@@ -123,7 +128,7 @@ export default function ListsPage({ initialData }: { initialData?: ListSummaries
                       return (
                         <div className="flex h-full w-full justify-center gap-0.5 bg-surface-2">
                           {coverGames.map((g) => (
-                            <div key={g.id} className="relative h-full min-w-0 flex-1 overflow-hidden" style={{ maxWidth: '25%' }}>
+                            <div key={g.id} className="relative h-full min-w-0 max-w-[33.33%] flex-1 overflow-hidden">
                               <OrientedCardImage
                                 image={g.coverImage}
                                 layout="portrait"
@@ -155,16 +160,19 @@ export default function ListsPage({ initialData }: { initialData?: ListSummaries
                     }
                   })()}
                 </div>
-                <div className="p-4 space-y-1.5">
+                <div className="p-4 space-y-2 sm:p-5">
                   <div className="flex items-center justify-between gap-2 text-xs font-medium">
                     <span className="text-accent">{list.isPublic === false ? 'Private' : list.isSystemManaged ? 'Editorial' : 'Community'}</span>
                     <span className="tabular-nums text-secondary">{list.gameCount} {list.gameCount === 1 ? "game" : "games"}</span>
                   </div>
-                  <h2 className="text-lg font-bold leading-tight [overflow-wrap:anywhere] text-foreground group-hover:text-accent transition-colors">
+                  <h2 className="text-lg font-bold leading-snug [overflow-wrap:anywhere] text-foreground group-hover:text-accent transition-colors">
                     {list.title}
                   </h2>
+                  {list.isSystemManaged && list.tags?.length > 0 && (
+                    <p className="truncate text-xs font-medium text-secondary">{list.tags.slice(0,3).join(' · ')}</p>
+                  )}
                   {list.description?.trim() && (
-                    <p className="text-sm text-secondary line-clamp-2">{list.description}</p>
+                    <p className="text-sm leading-relaxed text-secondary line-clamp-2">{list.description}</p>
                   )}
                   {!list.isSystemManaged && list.curatedBy?.trim() && (
                     <p className="break-words text-xs text-tertiary">by {list.curatedBy}</p>

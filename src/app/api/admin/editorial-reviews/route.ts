@@ -41,7 +41,7 @@ export async function GET(request: NextRequest) {
     });
   } catch (error) {
     console.error("[Admin Editorial Reviews] GET error:", error);
-    return jsonError(error instanceof Error ? error.message : "Failed to fetch editorial reviews", 500);
+    return jsonError("Failed to fetch editorial reviews", 500);
   }
 }
 
@@ -55,8 +55,13 @@ export async function POST(request: NextRequest) {
 
     const { game_id, title, content, score, verdict_label, pros, cons, playtime_hours, platform_played, version_reviewed, is_published, is_featured } = body;
 
-    if (!game_id || !content) {
+    if (typeof game_id !== "string" || !game_id.trim() || typeof content !== "string" || !content.trim()) {
       return jsonError("game_id and content are required", 400);
+    }
+
+    if ((is_published != null && typeof is_published !== "boolean") ||
+        (is_featured != null && typeof is_featured !== "boolean")) {
+      return jsonError("Publication flags must be boolean", 400);
     }
 
     const { data, error } = await supabase
@@ -80,11 +85,14 @@ export async function POST(request: NextRequest) {
       .select()
       .single();
 
+    if (error?.code === "23505") {
+      return jsonError("You already have a review for this game. Open it from Editorial Reviews.", 409);
+    }
     if (error) throw error;
 
     return jsonOk(data);
   } catch (error) {
     console.error("[Admin Editorial Reviews] POST error:", error);
-    return jsonError(error instanceof Error ? error.message : "Failed to create editorial review", 500);
+    return jsonError("Failed to create editorial review", 500);
   }
 }
