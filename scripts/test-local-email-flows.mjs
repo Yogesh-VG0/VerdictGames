@@ -20,8 +20,8 @@ const publicClient = () => createClient(api, process.env.NEXT_PUBLIC_SUPABASE_AN
 const { chromium } = await import(pathToFileURL(process.env.PLAYWRIGHT_MODULE_PATH).href);
 const output = 'output/playwright/email-flows'; mkdirSync(output, { recursive: true });
 const run = randomUUID().replaceAll('-', '').slice(0, 9);
-const password = `violet otters ${run} visit the moon`;
-const replacement = `copper foxes ${run} watch the stars`;
+const password = `Violet7! otters ${run} visit the moon`;
+const replacement = `Copper7! foxes ${run} watch the stars`;
 const emails = [], ids = [], contexts = [];
 const evidence = { target: 'loopback only', mode: process.env.NODE_ENV, result: 'running', checks: [], screenshots: [], hostedWrites: 0, cleaned: false };
 function check(value, label) { assert.ok(value, label); evidence.checks.push(label); console.log('PASS ' + label); }
@@ -168,7 +168,8 @@ try {
   await recovery.getByLabel('New password', { exact: true }).fill(replacement);
   await recovery.getByLabel('Confirm new password', { exact: true }).fill(replacement);
   await recovery.getByRole('button', { name: 'Update Password', exact: true }).click();
-  await recovery.getByText("Password updated. You're signed in and ready to continue.", { exact: true }).waitFor();
+  await recovery.waitForURL(url => url.origin === new URL(base).origin && url.pathname === '/' && !url.search && !url.hash);
+  check(true, 'completed recovery returns to the same-origin homepage without a recovery URL');
   check(updates === 1, 'password changes only after explicit update submission');
   check(!(await publicClient().auth.signInWithPassword({ email: a.email, password: replacement })).error, 'new password successfully logs in');
   check(Boolean((await publicClient().auth.signInWithPassword({ email: a.email, password })).error), 'old password no longer logs in');
