@@ -1,0 +1,77 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { createRequire } from 'node:module';
+import { pairedReviewEnabled, pairedReviewInputs } from './paired-review-slot.mjs';
+
+test('paired evidence is opt-in and uses only spare capacity on the protected slot',()=>{
+  const slot='2026-12-26T02:53:00.000Z',now=Date.parse(slot)+60000;
+  const env={VERDICT_PAIRED_MAPPING_REVIEW:'evidence-v1',CATALOGUE_BUDGET_JOB:'refresh-upcoming-snapshot',
+    GITHUB_REPOSITORY:'Yogesh-VG0/VerdictGames',GITHUB_REF:'refs/heads/main',GITHUB_RUN_ATTEMPT:'1',
+    GITHUB_ACTIONS:'true',GITHUB_EVENT_NAME:'workflow_dispatch',CATALOGUE_ROTATION_CLAIMED:'true',
+    CATALOGUE_SCOPED_PUBLICATION_HOLD:'true',GITHUB_SHA:'a'.repeat(40),VERDICT_VERCEL_HOME_CHUNK:'chunk.js',
+    CATALOGUE_VERCEL_ROTATION:'a'.repeat(40)+':chunk.js',AUTOMATIC_SLOT:slot};
+  const capacity=(origin,n)=>origin==='https://api.rawg.io' && n===3;
+  assert.equal(pairedReviewEnabled(env,slot,20,capacity,now),true);
+  const wrongSlot=slot.replace('02:53','02:13');
+  assert.equal(pairedReviewEnabled({...env,AUTOMATIC_SLOT:wrongSlot},wrongSlot,20,capacity,Date.parse(wrongSlot)),false);
+  for (const k of Object.keys(env))
+    assert.equal(pairedReviewEnabled({...env,[k]:''},slot,20,capacity,now),false,k);
+  assert.equal(pairedReviewEnabled(env,slot,null,capacity,now),false);
+  assert.equal(pairedReviewEnabled(env,slot,20,capacity,now+29*60000),false);
+  assert.equal(pairedReviewEnabled(env,slot,20,()=>false,now),false);
+});
+
+test('paired review binds publication, guards and stored claims under read-only SQL', async t=>{
+  let PGlite;
+  try { ({PGlite}=createRequire(import.meta.url)('@electric-sql/pglite')); }
+  catch(e) {
+    if(e.code!=='MODULE_NOT_FOUND') throw e;
+    return t.skip('Disposable PostgreSQL fixture requires @electric-sql/pglite');
+  }
+  const pg=new PGlite();
+  t.after(()=>pg.close());
+  await pg.exec(`
+    CREATE SCHEMA catalogue_mutation;
+    CREATE TABLE catalogue_mutation.discovery_release(game_id text,slug text,run_id text,generation text,published_at timestamptz);
+    CREATE TABLE catalogue_mutation.scoped_withdrawal(game_id text);
+    CREATE TABLE games(id text,title text,slug text,developer text,platforms text[],release_date date,
+      release_status text,updated_at timestamptz,created_at timestamptz,is_adult boolean,tags text[],
+      genres text[],description text,rawg_id int,igdb_id int,steam_app_id int,explore_primary_safe boolean);
+    CREATE TABLE scheduler_runs(id text,job_name text,status text,metadata jsonb,finished_at timestamptz);
+    CREATE TABLE game_sources(game_id text,source_name text,source_game_id text);
+    INSERT INTO games VALUES ('one','One','one','Studio','{PC}','2026-01-01','released',now(),now(),
+      false,'{}','{}','',NULL,1,2,true);
+    INSERT INTO game_sources VALUES ('one','steam','2'),('one','igdb','1');
+    INSERT INTO catalogue_mutation.discovery_release VALUES ('one','one','run','verified',now());
+    INSERT INTO scheduler_runs SELECT 'run','refresh-upcoming-snapshot','success',jsonb_build_object(
+      'qualified_identity',jsonb_build_object('record',to_jsonb(g),'state','qualified-private-proposal'),
+      'identity_attempt',jsonb_build_object('lane','igdb-storefront'),
+      'storefront_reservation','verified','storefront_confirmation','verified'),now() FROM games g;
+    INSERT INTO scheduler_runs VALUES ('earlier','refresh-upcoming-snapshot','success',
+      '{"paired_review":{"id":"one","status":"no-match"}}',now()-interval '1 day'),
+      ('later','refresh-upcoming-snapshot','success','{"paired_review":{"id":"one","status":"store-conflict"}}',now());
+  `);
+  const read=()=>pairedReviewInputs({begin:(mode,fn)=>pg.transaction(async tx=>{
+    assert.equal(mode,'read only');
+    await tx.exec('SET TRANSACTION READ ONLY');
+    return fn(async parts=>(await tx.query(parts[0])).rows);
+  })});
+  const {rows,receipts}=await read();
+  assert.equal(rows.length,1);
+  assert.equal(rows[0].claims.length,2);
+  assert.deepEqual(receipts,[{id:'one',status:'store-conflict'}]);
+  for (const query of [
+    "INSERT INTO catalogue_mutation.scoped_withdrawal VALUES ('one')",
+    "UPDATE games SET is_adult=true", "UPDATE games SET title='Changed'",
+    "UPDATE games SET explore_primary_safe=false", "UPDATE games SET rawg_id=42",
+    "INSERT INTO games(id,steam_app_id) VALUES ('sibling',2)",
+    "INSERT INTO game_sources VALUES ('rival','igdb','1')",
+    "UPDATE catalogue_mutation.discovery_release SET generation='other'",
+    "UPDATE scheduler_runs SET metadata=metadata-'storefront_confirmation'"]) {
+    await pg.exec('BEGIN; '+query);
+    try {
+      const input=await pairedReviewInputs({begin:(_mode,fn)=>fn(async parts=>(await pg.query(parts[0])).rows)});
+      assert.equal(input.rows.length,0,query);
+    } finally {await pg.exec('ROLLBACK');}
+  }
+});

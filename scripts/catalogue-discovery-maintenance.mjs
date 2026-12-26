@@ -243,11 +243,27 @@ try {
       if (rankings.some(result => !result.ok)) {
         console.warn('::warning title=Community rankings deferred::Check cohort receipts. Previous snapshots have been retained.');
       }
+      // Optional evidence only after the feed and rankings. Never delay an
+      // eligible admission or borrow requests from another job.
+      let pairedReview;
+      if (!igdbOnly && snapshotReceipt && source.nominal_slot &&
+          process.env.VERDICT_PAIRED_MAPPING_REVIEW === 'evidence-v1' &&
+          !(qualifiedIdentity && /T(08|20):53:/.test(source.nominal_slot))) {
+        try {
+          const {pairedReviewEnabled,reviewPublishedPair} = await import('./lib/paired-review-slot.mjs');
+          if (pairedReviewEnabled(process.env,source.nominal_slot,sharedRawgLimit,
+              hasOptionalMaintenanceFetchCapacity,Date.now())) {
+            pairedReview = await reviewPublishedPair(sql,rawgFetchJson);
+          }
+        } catch {
+          console.warn('::warning::Independent provider mapping review deferred. No claim proposed.');
+        }
+      }
       await finishRun(sql, run.id, { rows_scanned: count + published.reduce((sum, result) => sum + result.rows, 0),
         rows_updated: Number(!igdbOnly) + published.length, ...(igdbOnly && !qualifiedIdentity && {
           outcome: 'deferred', error_message: 'RAWG unavailable and no independent storefront identity qualified',
         }),
-        metadata: { ...source, snapshot_rows: count, snapshot_outcome: igdbOnly ? 'rawg-deferred' : 'cache-verified',
+        metadata: { ...source, ...(pairedReview && {paired_review:pairedReview}), snapshot_rows: count, snapshot_outcome: igdbOnly ? 'rawg-deferred' : 'cache-verified',
           ...(snapshotReceipt && { snapshot_receipt: snapshotReceipt }),
           community_rankings: rankings, ...(stageDiscovery && {
           proposal_status: proposal ? 'persisted' : 'deferred', proposed_games: proposal?.candidates.length ?? 0,

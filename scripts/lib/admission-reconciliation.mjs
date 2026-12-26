@@ -95,9 +95,9 @@ export async function reviewNextRawg({games,index,receipts,now,read,budget}) {
   const finish = (status, extra={}) => ({id:g.id,version,revision:g.updated_at,at:now,
     reads,status,fullRefresh:false,...extra});
   async function get(path) {
-    const receipt = {path};
+    const receipt = {endpoint:path.split('?')[0]};
     reads.push(receipt);
-    const data = await read(path,{attempts:1,timeoutMs:6500});
+    const data = await read(path,{attempts:1,timeoutMs:3500});
     receipt.sha256 = digest(data);
     return data;
   }
@@ -110,7 +110,7 @@ export async function reviewNextRawg({games,index,receipts,now,read,budget}) {
     const [hit] = page.results;
     if (!valid(hit?.id) || norm(hit.name) !== norm(g.title) || !isPublicRawgContentAllowed(hit))
       return finish('search-conflict');
-    if (index.rawgTaken(hit.id)) return finish('ownership-conflict');
+    if (await index.rawgTaken(hit.id)) return finish('ownership-conflict');
     const path = '/games/'+hit.id;
     const info = await get(path);
     if (info?.id !== hit.id || !isPublicRawgContentAllowed(info) || info.tba !== false ||

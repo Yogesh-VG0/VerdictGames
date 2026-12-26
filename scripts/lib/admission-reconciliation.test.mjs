@@ -20,6 +20,7 @@ async function review(data,overrides={}) {
   return reviewNextRawg({...setup(),read:async (path,options)=>{
     assert.equal(options.attempts,1);
     assert.ok(path.startsWith('/games'));
+    if (path.includes('?')) assert.match(path,/Small%20%26%20Brave/);
     return data.shift();
   },...overrides});
 }
@@ -30,7 +31,7 @@ test('only a complete single edition with a reverse Steam link reaches human rev
   assert.equal(result.rawgId,41);
   assert.equal(result.fullRefresh,false);
   assert.equal(result.reads.length,3);
-  assert.match(result.reads[0].path,/Small%20%26%20Brave/);
+  assert.equal(result.reads[0].endpoint,'/games');
   assert.ok(result.reads.every(r=>r.sha256.length===64));
   assert.equal(await review([],{budget:2}),null);
   assert.equal((await review([page()])).status,'no-match');
