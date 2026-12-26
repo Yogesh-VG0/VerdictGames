@@ -38,6 +38,7 @@ import { normalizePlatforms } from "@/lib/utils/platform";
 import { canRefreshPublishedGameFields, readLatestPlayerActivity, readPublishedGameFields, type PublicationProjection } from "@/lib/services/edge-prepared-browse";
 
 export const GAME_DETAIL_REVALIDATE_SECONDS = 3600;
+export const GAME_DOCUMENT_REVALIDATE_SECONDS = 21600;
 const GAME_DETAIL_MISS_REVALIDATE_SECONDS = 60;
 export const GAME_DETAIL_API_CACHE_CONTROL = `s-maxage=${GAME_DETAIL_REVALIDATE_SECONDS}, stale-while-revalidate=300`;
 export const GAME_DETAIL_RAWG_ID_HEADER = "x-verdict-game-rawg-id";
@@ -371,21 +372,24 @@ const coalesceGameRecord = createRelatedReadCoalescer<GameRow | null>();
 async function getCachedGameRecord(args: {
   slug?: string | null;
   rawgId?: number | null;
-}): Promise<GameRow | null> {
+}, documentRead = false): Promise<GameRow | null> {
   const key = [
     "game-detail-v6",
     args.slug ?? "slug:null",
     args.rawgId != null ? `rawg:${args.rawgId}` : "rawg:null",
   ];
 
-  return coalesceGameRecord(JSON.stringify(key), async () => {
+  // Reuse the same persisted identity across the API and the document.
+  // A pending long-window lookup must never satisfy a short-window caller.
+  const lifetime = documentRead ? GAME_DOCUMENT_REVALIDATE_SECONDS : GAME_DETAIL_REVALIDATE_SECONDS;
+  return coalesceGameRecord(JSON.stringify([key, lifetime]), async () => {
     let queriedSource = false;
     const fetchRecord = async () => {
       queriedSource = true;
       return fetchGameRecord(args);
     };
     const read = (revalidate: number) => compactPublicCache(fetchRecord, key, { revalidate })();
-    const record = await read(GAME_DETAIL_REVALIDATE_SECONDS);
+    const record = await read(lifetime);
     if (record || queriedSource) return record;
 
     // A signed discovery may become visible after a visitor cached its absence.
@@ -489,7 +493,7 @@ async function loadGameDetailUncached(args: {
     };
   }
 
-  const record = await getCachedGameRecord({ slug: lookupSlug });
+  const record = await getCachedGameRecord({ slug: lookupSlug }, !args.includePublishedFields && !args.publication);
 
   if (record && (withdrawnGame(record.slug) || !isPublicSafeGame(record))) return restricted;
   if (args.publication && record?.slug !== requestedSlug) return missing;

@@ -50,7 +50,8 @@ vi.mock("@/lib/supabase/public", () => ({
   }),
 }));
 
-import { getRelatedGamesForGame, precomputeRelatedGames } from "./relatedGames";
+import * as mappers from "@/lib/db/mappers";
+import { getRelatedGamesForGame, precomputeRelatedGames, precomputeRelatedRankings } from "./relatedGames";
 import type { GameRow } from "@/lib/supabase/types";
 import { RelatedDependencyError, relatedDatabaseError, relatedFailureReason } from "./related-errors";
 
@@ -103,6 +104,34 @@ describe("related-games candidate", () => {
     expect(mocks.calls).toHaveLength(0);
     expect(snapshot.get(game.id)).toEqual((await getRelatedGamesForGame(game)).map(row => row.id));
   });
+  it("maps a candidate once per snapshot while keeping each target's own ranking", () => {
+    const rows = [
+      row("a", "Survival Target", true, { tags: ["Survival", "Co-op"] }),
+      row("b", "Story Target", true, { tags: ["Story Rich"] }),
+      row("c", "Island", true, { tags: ["Survival", "Co-op"] }),
+      row("d", "Mystery", true, { tags: ["Story Rich"] }),
+    ] as unknown as GameRow[];
+    const targets = new Set(["a", "b"]);
+    const now = Date.parse("2026-12-26T12:00:00Z");
+    const map = vi.spyOn(mappers, "mapGameRowAt");
+    try {
+      const first = new Map(precomputeRelatedRankings(rows, now, targets));
+      expect(first.get("a")?.quality[0].id).toBe("c");
+      expect(first.get("b")?.quality[0].id).toBe("d");
+      expect(map).toHaveBeenCalledTimes(4);
+
+      rows[2].title = "Updated Island";
+      rows[2].tags = ["Story Rich"];
+      const second = new Map(precomputeRelatedRankings(rows, now + 86400000, targets));
+      expect(second.get("b")?.quality[0].title).toBe("Updated Island");
+      expect(first.get("a")?.quality[0].title).toBe("Island");
+      expect(map).toHaveBeenCalledTimes(8);
+      expect(mocks.calls).toHaveLength(0);
+    } finally {
+      map.mockRestore();
+    }
+  });
+
   it("preserves the limit-dependent pools for every supported limit and does one round of queries", async () => {
     const alwaysEligible = [...Array.from({ length: 8 }, (_, i) => "e" + i),
       ...Array.from({ length: 4 }, (_, i) => "q" + i)];

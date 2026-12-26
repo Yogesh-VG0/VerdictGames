@@ -130,6 +130,32 @@ describe('game-detail slug deadline with the installed SDK and Next cache', () =
     expect(attempts).toEqual([{ started: 0, ended: 4900, retry: null }]);
   });
 
+  it('shares one persisted row but checks API freshness before the quieter HTML window', async () => {
+    const { loadGameDetail, GAME_DOCUMENT_REVALIDATE_SECONDS } = await import('./game-detail');
+    const { revalidate } = await import('@/app/game/[slug]/page');
+    expect(revalidate).toBe(6 * 3600);
+    expect(revalidate).toBe(GAME_DOCUMENT_REVALIDATE_SECONDS);
+    const readPage = () => workAsyncStorage.run({ route: '/game/[slug]', incrementalCache },
+      () => loadGameDetail({ slug: 'hades', includePublishedFields: false }));
+    const attempts = useTransport({after: 10}, {after: 10}, {after: 10});
+    const first = readPage();
+    await vi.advanceTimersByTimeAsync(10);
+    expect((await first).status).toBe('ok');
+    await vi.advanceTimersByTimeAsync(3600_001);
+    expect((await readPage()).status).toBe('ok');
+    expect(attempts).toHaveLength(1);
+    const fresh = request();
+    await vi.advanceTimersByTimeAsync(20);
+    await (await fresh).revalidations;
+    expect(attempts).toHaveLength(2);
+    expect(entries.size).toBe(1);
+    await vi.advanceTimersByTimeAsync(21600_001);
+    const afterWindow = readPage();
+    await vi.advanceTimersByTimeAsync(20);
+    expect((await afterWindow).status).toBe('ok');
+    expect(attempts).toHaveLength(3);
+  });
+
   it('leaves the optional uncached projection to the API when rendering an ISR page', async () => {
     const { default: render, generateMetadata } = await import('@/app/game/[slug]/page');
     const provider = 'https://fixture.index.workers.dev';
