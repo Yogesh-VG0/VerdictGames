@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { identityIndex, reviewNextRawg } from './admission-reconciliation.mjs';
 import { createRequire } from 'node:module';
 import { pairedReviewEnabled, pairedReviewInputs } from './paired-review-slot.mjs';
 
@@ -60,6 +61,19 @@ test('paired review binds publication, guards and stored claims under read-only 
   assert.equal(rows.length,1);
   assert.equal(rows[0].claims.length,2);
   assert.deepEqual(receipts,[{id:'one',status:'store-conflict'}]);
+  const games=rows.map(row=>({...row,policyHold:false,withdrawn:false,baseConfirmed:true}));
+  const input={games,index:identityIndex(games,rows[0].claims),now:Date.now()+5000,
+    budget:3,read:async()=>({count:0,results:[],next:null,previous:null})};
+  await assert.rejects(reviewNextRawg({...input,receipts}),/Invalid review history/);
+  const receipt=await reviewNextRawg({...input,receipts:[]});
+  assert.equal(receipt.status,'no-match');
+  await pg.query("UPDATE scheduler_runs SET metadata=jsonb_build_object('paired_review',$1::jsonb) WHERE id='later'",
+    [JSON.stringify(receipt)]);
+  const saved=await read();
+  assert.deepEqual(saved.receipts,[receipt]);
+  assert.equal(await reviewNextRawg({...input,receipts:saved.receipts}),null);
+  const retry=await reviewNextRawg({...input,receipts:saved.receipts,now:input.now+14*86400000});
+  assert.equal(retry.version,receipt.version);
   for (const query of [
     "INSERT INTO catalogue_mutation.scoped_withdrawal VALUES ('one')",
     "UPDATE games SET is_adult=true", "UPDATE games SET title='Changed'",

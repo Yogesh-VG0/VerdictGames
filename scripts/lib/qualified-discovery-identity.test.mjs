@@ -172,7 +172,7 @@ test("qualification reads current canonical, alias and provider ownership before
   const chartMismatch = await prepareHostedDiscoveryIdentity(readOnly(false), { ...candidate, expectedSteamId: 3 }, {
     hasCapacity: () => true,
     readRawg: async path => path.endsWith("/stores") ? {
-      results: [{ store_id: 1, url: "https://store.steampowered.com/app/2/" }],
+      count: 1, next: null, previous: null, results: [{ store_id: 1, url: "https://store.steampowered.com/app/2/" }],
     } : { ...rawg, name: candidate.title },
     readStore: () => assert.fail("A different app must not replace the chart candidate"),
   });
@@ -212,7 +212,7 @@ test("an exact Steam-chart referral fills a missing RAWG link only with corrobor
   const holds = [];
   const options = {
     hasCapacity: () => true,
-    readRawg: async path => path.endsWith('/stores') ? { results: [] } : {
+    readRawg: async path => path.endsWith('/stores') ? { count: 0, next: null, previous: null, results: [] } : {
       ...rawg, name: candidate.title, released: candidate.releaseDate, developers: [{ name: 'Fixture Studio' }],
       background_image: 'https://media.rawg.io/media/games/fixture.jpg',
     },
@@ -320,7 +320,7 @@ test("the upcoming slot spends two RAWG requests and one Steam request on a priv
     readRawg: async path => {
       requested.push(path);
       return path.endsWith("/stores")
-        ? { results: [{ store_id: 1, url: "https://store.steampowered.com/app/2/Fixture_New_Game/" }] }
+        ? { count: 1, next: null, previous: null, results: [{ store_id: 1, url: "https://store.steampowered.com/app/2/Fixture_New_Game/" }] }
         : { ...rawg, name: candidate.title, released: candidate.releaseDate, developers: [{ name: "Fixture Studio" }],
           background_image: "https://media.rawg.io/media/games/fixture.jpg" };
     },
@@ -336,7 +336,7 @@ test("the upcoming slot spends two RAWG requests and one Steam request on a priv
   });
   const conflict = await prepareHostedDiscoveryIdentity(readOnly(false), candidate, {
     hasCapacity: () => true,
-    readRawg: async path => path.endsWith("/stores") ? { results: [2, 3].map(id => ({ store_id: 1,
+    readRawg: async path => path.endsWith("/stores") ? { count: 2, next: null, previous: null, results: [2, 3].map(id => ({ store_id: 1,
       url: `https://store.steampowered.com/app/${id}/` })) } : { ...rawg, name: candidate.title },
     readStore: () => assert.fail("An ambiguous Steam mapping may not be selected"),
   });
@@ -369,7 +369,7 @@ test("the reviewed Rayman edition fills an absent Steam link and rejects conflic
     developers: [{ name: "Fixture Studio" }] };
   const deps = {
     hasCapacity: () => true,
-    readRawg: async path => path.endsWith("/stores") ? { results: [] } : rawg,
+    readRawg: async path => path.endsWith("/stores") ? { count: 0, next: null, previous: null, results: [] } : rawg,
     readStore: async id => ({ steam_appid: id, type: "game", name: rayman.title,
       header_image: `https://shared.fastly.steamstatic.com/store_item_assets/steam/apps/${id}/header.jpg` }),
   };
@@ -383,12 +383,12 @@ test("the reviewed Rayman edition fills an absent Steam link and rejects conflic
   });
   assert.equal(foreignArtwork, null);
   const missingDeveloper = await prepareHostedDiscoveryIdentity(readOnly(false), rayman, {
-    ...deps, readRawg: async path => path.endsWith("/stores") ? { results: [] } : { ...rawg, developers: [] },
+    ...deps, readRawg: async path => path.endsWith("/stores") ? { count: 0, next: null, previous: null, results: [] } : { ...rawg, developers: [] },
   });
   assert.equal(missingDeveloper, null);
   const conflict = await prepareHostedDiscoveryIdentity(readOnly(false), rayman, {
     ...deps, readRawg: async path => path.endsWith("/stores") ? {
-      results: [{ store_id: 1, url: "https://store.steampowered.com/app/242550/" }],
+      count: 1, next: null, previous: null, results: [{ store_id: 1, url: "https://store.steampowered.com/app/242550/" }],
     } : rawg, readStore: () => assert.fail("Conflicting editions must be deferred"),
   });
   assert.equal(conflict, null);
@@ -401,7 +401,7 @@ test("missing Steam links require unique search, matching studio and full PC lau
   const hit = { id: 2, name: released.title };
   const options = {
     hasCapacity: () => true,
-    readRawg: async path => path.endsWith("/stores") ? { results: [] } : {
+    readRawg: async path => path.endsWith("/stores") ? { count: 0, next: null, previous: null, results: [] } : {
       ...rawg, platforms: [{ platform: { name: "PC" } }], name: released.title, released: released.releaseDate,
       developers: [{ name: "Fixture Studio" }], background_image: "https://media.rawg.io/media/games/fixture.jpg",
     },

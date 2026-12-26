@@ -44,6 +44,11 @@ test('only a complete single edition with a reverse Steam link reaches human rev
 });
 
 test('malformed or incomplete links never turn into absent evidence for admission',()=>{
+  for (const missing of ['count','next','previous']) {
+    const incomplete=page();
+    delete incomplete[missing];
+    assert.equal(completeSteamLinks(incomplete,41),null);
+  }
   for (const bad of [{...page(link),count:2},{...page(link),next:'more'},page(null),
     page({...link,game_id:42}),page({...link,store_id:2}),page(link,{...link,url:'invalid'}),
     ...['http://store.steampowered.com/app/21','https://x@store.steampowered.com/app/21',
@@ -87,5 +92,10 @@ test('source evidence binds the exact request, revision and counts with no full 
   assert.equal(result.last_enriched_at,undefined);
   for (const change of [{revision:'old'},{appId:1},{at:now+1},{at:now-3600001},{url:buildSteamReviewsUrl(21)},
     {payload:{reviews:[],query_summary:{...q,total_negative:3}}}]) assert.equal(verify(change),null);
-  assert.deepEqual(verify({source:'steam-players',payload:{result:1,player_count:0}}).fields,{current_players:0});
+  const player={source:'steam-players',payload:{result:1,player_count:0}};
+  const url='https://api.steampowered.com/ISteamUserStats/GetNumberOfCurrentPlayers/v1/?appid=21';
+  assert.equal(verify(player),null);
+  for (const bad of [url+'&appid=22',url+'0',url.replace('https://','https://user@')])
+    assert.equal(verify({...player,url:bad}),null);
+  assert.deepEqual(verify({...player,url}).fields,{current_players:0});
 });

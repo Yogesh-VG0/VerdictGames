@@ -63,8 +63,8 @@ function steamIdentity(url) {
 // A partial page or broken Steam link cannot establish absence. In
 // particular, never search around an unparseable or hidden second AppID.
 export function completeSteamLinks(page, rawgId) {
-  if (!Array.isArray(page?.results) || page.next != null || page.previous != null ||
-      (page.count !== undefined && page.count !== page.results.length)) return null;
+  if (!Array.isArray(page?.results) || page.next !== null || page.previous !== null ||
+      page.count !== page.results.length) return null;
   const ids = new Set();
   for (const row of page.results) {
     if (!positiveId(row?.store_id) || (row.game_id != null && row.game_id !== rawgId)) return null;

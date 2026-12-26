@@ -121,8 +121,7 @@ export async function reviewNextRawg({games,index,receipts,now,read,budget}) {
       return finish('edition-review');
     const stores = await get(path+'/stores');
     const ids = completeSteamLinks(stores,info.id);
-    if (!ids || stores.count !== stores.results.length ||
-        stores.next !== null || stores.previous !== null) return finish('incomplete-response');
+    if (!ids) return finish('incomplete-response');
     if (!ids.size) return finish('no-store-link');
     if (ids.size !== 1 || !ids.has(g.steam_app_id)) return finish('store-conflict');
     return finish('candidate-for-review',{rawgId:info.id,steamAppId:g.steam_app_id,igdbId:g.igdb_id});
@@ -142,6 +141,7 @@ export function sourceObservation(g,index,observation,now) {
   const {source,at,payload} = observation;
   let fields;
   if (source === 'steam-players' && observation.appId === g.steam_app_id &&
+      observation.url === 'https://api.steampowered.com/ISteamUserStats/GetNumberOfCurrentPlayers/v1/?appid='+g.steam_app_id &&
       payload?.result === 1 && Number.isSafeInteger(payload.player_count) && payload.player_count >= 0) {
     fields = {current_players:payload.player_count};
   } else if (source === 'steam-reviews' && observation.appId === g.steam_app_id &&
