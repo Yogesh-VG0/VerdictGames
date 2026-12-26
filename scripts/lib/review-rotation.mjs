@@ -30,12 +30,13 @@ export function reviewOrder(games, states) {
 // Measure actual cached payload ages across all positive mappings. A
 // successful empty provider response does not establish fresh excerpts.
 export async function reviewCoverage(tx, phase = () => {}) {
-  phase("ownership");
-  // A Steam ID can have owners on opposite sides of the UUID split.
-  // Compute global ownership, attempts and the denominator just once in
-  // the caller's repeatable-read transaction. Only rejected IDs travel
-  // between statements. Never return them in a health receipt.
-  const [{total,rejected,failed,unattended}] = await tx`
+  // A transaction-local cursor lets each FETCH run one aggregate under
+  // its own statement deadline. Keep the inventory server-side and scan
+  // games once, without exporting every owner or splitting rivals by UUID.
+  // Both reads and all excerpts still share one snapshot and deadline.
+  phase('inventory-open');
+  await tx`
+    DECLARE steam_review_coverage NO SCROLL CURSOR WITHOUT HOLD FOR
     WITH excluded AS MATERIALIZED (
       SELECT g.id FROM unnest(${legacySharedSteamKeys}::text[]) AS legacy(key)
       JOIN public.games g ON g.slug=split_part(legacy.key, ':', 1)
@@ -43,22 +44,42 @@ export async function reviewCoverage(tx, phase = () => {}) {
     ), inventory AS MATERIALIZED (
       SELECT id,steam_app_id,id NOT IN (SELECT id FROM excluded) AS eligible
       FROM public.games WHERE steam_app_id>0
-    ), owners AS MATERIALIZED (
+    ), owners AS (
       SELECT *,count(*) FILTER (WHERE eligible) OVER (PARTITION BY steam_app_id) AS n
       FROM inventory
-    ), claims AS MATERIALIZED (
-      SELECT source_game_id,min(game_id::text) AS owner
+    ), claims AS (
+      SELECT source_game_id,any_value(game_id) AS owner
       FROM public.game_sources WHERE source_name='steam'
       GROUP BY source_game_id HAVING count(*)=1
     )
-    SELECT count(*)::int AS total,
-      coalesce(array_agg(g.id) FILTER (WHERE NOT g.eligible OR g.n<>1 OR m.owner IS NULL),'{}'::uuid[]) AS rejected,
+    SELECT 'inventory' AS part, count(*)::int AS total, NULL::uuid[] AS rejected,
       count(*) FILTER (WHERE failures>0)::int AS failed,
       count(*) FILTER (WHERE attempted_at IS NULL OR attempted_at>now() OR attempted_at<now()-interval '45 days')::int AS unattended
+      FROM inventory g LEFT JOIN public.steam_review_refresh_state s ON s.game_id=g.id
+    UNION ALL
+    SELECT 'ownership', count(*)::int,
+      coalesce(array_agg(g.id) FILTER (WHERE NOT g.eligible OR g.n<>1 OR m.owner IS DISTINCT FROM g.id
+        OR EXISTS (SELECT FROM catalogue_mutation.scoped_withdrawal w WHERE w.game_id=g.id)), '{}'::uuid[]),
+      NULL::int, NULL::int
       FROM owners g
-      LEFT JOIN claims m ON m.source_game_id=g.steam_app_id::text AND m.owner=g.id::text
-      LEFT JOIN public.steam_review_refresh_state s ON s.game_id=g.id`;
-  if (!Array.isArray(rejected) || rejected.length>total) throw Error('Invalid Steam ownership observation');
+      LEFT JOIN claims m ON m.source_game_id=g.steam_app_id::text`;
+  phase('inventory');
+  const [first] = await tx`FETCH NEXT FROM steam_review_coverage`;
+  phase('ownership');
+  const [second] = await tx`FETCH NEXT FROM steam_review_coverage`;
+  phase('inventory-close');
+  await tx`CLOSE steam_review_coverage`;
+  // UNION ALL has no ordering contract. Validate both parts before using
+  // either. Withdrawn owners count as rivals but never earn cache credit.
+  const parts = [first, second];
+  const {total,failed,unattended} = parts.find(row => row?.part === 'inventory') ?? {};
+  const ownership = parts.find(row => row?.part === 'ownership');
+  const rejected = ownership?.rejected;
+  if (![total,failed,unattended].every(n => Number.isInteger(n) && n>=0 && n<=total) ||
+      ownership?.total !== total || !Array.isArray(rejected) || rejected.length>total ||
+      rejected.some(id => !id) || new Set(rejected).size !== rejected.length) {
+    throw Error('Invalid Steam ownership observation');
+  }
   const keys = ['cached','fresh72','fresh45','week'];
   const row = { total, unverified:rejected.length, failed, unattended,
     ...Object.fromEntries(keys.map(key => [key, 0])), oldest_hours: null };

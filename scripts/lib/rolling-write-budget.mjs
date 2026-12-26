@@ -39,5 +39,33 @@ export function rollingWriteBudget({ meter, allowance, reserve, target, samples,
     const net = current.writeUnits-start.writeUnits;
     return { hours, elapsedHours, net, minimumDailyWrites: Math.max(0,net)*24/elapsedHours };
   });
-  return { meter, remaining, dailyBudget: Math.max(0,Math.min(target,ceiling)), windows, forecast };
+  const dailyBudget = Math.max(0, Math.min(target, ceiling));
+  // A burst is evidence of spending, not a daily consumption estimate. A
+  // short sample can trip the alarm without qualifying a sustained window.
+  const recent = points.filter(p => current.time - p.time <= day / 24);
+  const burst = recent.length < 2 ? null :
+    current.writeUnits - Math.min(...recent.map(p => p.writeUnits));
+  const risk = [];
+  if (remaining <= reserve) risk.push('reserve-reached');
+  if (!dailyBudget) risk.push('no-daily-capacity');
+  if (burst !== null && burst > 0 && burst >= dailyBudget) risk.push('day-spent-within-hour');
+  if (windows.some(w => w.minimumDailyWrites * 3 >= remaining - reserve && w.minimumDailyWrites > 0))
+    risk.push('three-day-reserve-risk');
+  const critical = risk.length > 0;
+  if (dailyBudget < target) risk.push('target-unfunded');
+  if (burst !== null && burst > 0 && burst * 4 >= dailyBudget) risk.push('quarter-day-burst');
+  if (windows.some(w => w.minimumDailyWrites > dailyBudget)) risk.push('window-over-budget');
+  const status = critical ? 'critical' : risk.length ? 'warning' :
+    windows[1].net === undefined ? 'insufficient-history' : 'within-net-budget';
+  const action = {
+    critical: 'hold-discretionary-deploys',
+    warning: 'consolidate-and-reprice',
+    'insufficient-history': 'collect-passive-evidence',
+    'within-net-budget': 'monitor-expiry-and-gross-writes',
+  }[status];
+  // Cap one-time spending against every prefix, including the interval
+  // before the next expiry. This is capacity, never evidence of benefit.
+  const capacityAtTarget = Math.max(0, Math.min(...forecast.map(f => f.aboveReserve)));
+  return { meter, remaining, dailyBudget, sustainableCeiling: Math.max(0,ceiling), capacityAtTarget,
+    status, action, risk, burst, windows, forecast };
 }
