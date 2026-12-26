@@ -11,6 +11,9 @@ import { isPublicContentAllowed } from '@/lib/utils/public-safety.mjs';
 import { buildDiscoveryIndex, selectDiscoveryPage } from './public-discovery-index.mjs';
 import { checkedExclusions, rankColumns } from './public-verdict-ranks';
 import { visibilityExclusions } from '../catalogue-admission';
+import { evidenceRevision } from './evidence-revision';
+import { reviewedPendingCatalogueReleases } from './reviewed-catalogue-releases';
+import { finishAfterResponse, readCurrentOrSaved, readSavedOnly, requireSavedSnapshot, sharePending } from './saved-snapshot';
 
 const columns = rankColumns + ',confidence,score,monetization,is_free';
 const compactColumns = columns.split(',').filter(key => key !== 'description').join(',');
@@ -22,7 +25,7 @@ type Source = Parameters<typeof isPublicContentAllowed>[0] & {
   release_date?:string|null; release_status?:string|null; review_count?:number|null;
   explore_primary_safe?:boolean|null; is_provisional?:boolean|null;
   id:string; slug:string; developer:string|null; publisher:string|null; cover_image?:string|null;
-  platforms:string[]|null; genres:string[]|null;
+  explore_early_access?:boolean|null; platforms:string[]|null; genres:string[]|null;
 };
 
 // The existing before-write classifier checks description, title, tags and
@@ -115,7 +118,13 @@ function packSnapshot(index: object) {
 
 // One anonymous snapshot shared across filter combinations. Failed refreshes
 // throw before the cached value changes. Admission still runs on every route.
-const snapshot = unstable_cache(async (denied:string[], utcDay:string) => prepareDiscoverySnapshot(denied,async (after,signal,size) => {
+// Next adds the callback source to the key, and the page and route bundles
+// minify it differently. A bound callback has one native representation, so
+// both share this entry and it survives a deployment. The explicit key parts
+// identify the shape and the reviewed evidence.
+const snapshot = unstable_cache((async (denied:string[], utcDay:string) => {
+  requireSavedSnapshot();
+  return prepareDiscoverySnapshot(denied,async (after,signal,size) => {
   let query = getPublicSupabase().from('games').select(compactColumns,after ? {} : {count:'exact'})
     .not('id','in','('+denied.join(',')+')').order('id').limit(size);
   if (after) query = query.gt('id',after);
@@ -127,14 +136,20 @@ const snapshot = unstable_cache(async (denied:string[], utcDay:string) => prepar
     .in('id',ids).not('id','in','('+denied.join(',')+')').order('id').limit(ids.length).abortSignal(signal);
   if (error) throw error;
   return data as unknown as Source[];
-}), ['discovery-public-v7',visibilityExclusions], {revalidate:21600,tags:['discovery-index','public-explore']});
+});
+}).bind(null), ['discovery-public-v9',visibilityExclusions,evidenceRevision], {revalidate:21600,tags:['discovery-index','public-explore']});
 
 let current: {packed:string; index: ReturnType<typeof buildDiscoveryIndex> & ReturnType<typeof browseFacets> & { studios?: StudioEntry[] }} | undefined;
-let inflight: Promise<string> | undefined;
+const shareBuild = sharePending<string>();
 async function readIndex() {
   const denied = checkedExclusions(process.env.VERDICT_DISCOVERY_EXCLUSIONS ?? '');
-  inflight ??= snapshot(denied,new Date().toISOString().slice(0,10)).finally(()=>{inflight=undefined;});
-  const packed = await inflight;
+  const now = Date.now();
+  const day = new Date(now).toISOString().slice(0,10);
+  // Exclusions, day and reviewed evidence all decide membership.
+  const build = shareBuild(JSON.stringify([denied,day,evidenceRevision]),() => snapshot(denied,day));
+  const yesterday = new Date(now-86400000).toISOString().slice(0,10);
+  const packed = await readCurrentOrSaved(build,
+    () => readSavedOnly(() => snapshot(denied,yesterday)), finishAfterResponse);
   if (current?.packed !== packed) {
     const index = JSON.parse(gunzipSync(Buffer.from(packed,'base64'),{maxOutputLength:16000000}).toString('utf8'));
     current = {packed,index};
@@ -166,6 +181,7 @@ function discoveryReviews(row: Source) {
 export function browseFacets(games:Source[], rows:DirectoryRow[], day:string) {
   const byId = new Map(games.map(game => [game.id,game]));
   const browse:number[] = [];
+  const upcoming:number[] = [];
   const years = new Map<string, Set<number>>();
   const add = (key:string, year:number) => {
     if (!years.has(key)) years.set(key,new Set());
@@ -176,6 +192,9 @@ export function browseFacets(games:Source[], rows:DirectoryRow[], day:string) {
     const game = { ...reconcileStoreRelease(source), tags:Array.isArray(source.tags) ? source.tags.filter((tag):tag is string=>typeof tag==='string') : [] };
     if (reviewedSpelling(source) || game.explore_primary_safe === false || hasUnavailableStatus(game)) return;
     browse.push(offset);
+    // The same admission as the Upcoming query, evaluated once for the index.
+    if (game.release_date && game.release_date > day || hasUnreleasedStatus(game) || hasEarlyAccessSignal(game) ||
+        source.explore_early_access || reviewedPendingCatalogueReleases.some(entry => entry.slug === source.slug)) upcoming.push(offset);
     const date = game.release_date;
     if (!date || !/^\d{4}-\d{2}-\d{2}$/.test(date) || !Number.isFinite(Date.parse(date)) ||
         new Date(date).toISOString().slice(0,10)!==date) return;
@@ -190,11 +209,18 @@ export function browseFacets(games:Source[], rows:DirectoryRow[], day:string) {
     }
   });
   browse.sort((a,b) => discoveryReviews(byId.get(rows[b].id)!) - discoveryReviews(byId.get(rows[a].id)!) || a-b);
-  return {browse, years:Object.fromEntries([...years].map(([key,set])=>[key,[...set].sort((a,b)=>b-a)])) as Record<string,number[]>};
+  return {browse, upcoming, years:Object.fromEntries([...years].map(([key,set])=>[key,[...set].sort((a,b)=>b-a)])) as Record<string,number[]>};
 }
 
 export async function catalogueYears(scope:YearScope='all',platform='All'):Promise<number[]> {
   return (await readIndex()).years[scope+':'+(platform || 'All')] ?? [];
+}
+
+/** Exact candidates for the Upcoming list. The equivalent query mixes five
+ * alternatives, so PostgreSQL reads every game and exceeds the public limit. */
+export async function upcomingCandidateIds() {
+  const {upcoming,rows} = await readIndex();
+  return upcoming.map(offset => rows[offset].id as string);
 }
 
 export async function catalogueBrowseIds(state:SearchGamesState) {

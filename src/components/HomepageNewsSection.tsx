@@ -1,5 +1,6 @@
 "use client";
 
+import { newsPublisher } from "@/components/newsPublisher";
 import { selectGamingNews } from '@/lib/utils/news-relevance';
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
@@ -104,7 +105,7 @@ export default function HomepageNewsSection() {
                               className="rounded-sm"
                             />
                           )}
-                          <span className="text-xs text-tertiary">{article.publisherName}</span>
+                          <span className="text-xs text-tertiary">{newsPublisher(article.publisherName, article.url)}</span>
                         </div>
                       </div>
                     </a>
@@ -154,7 +155,7 @@ export default function HomepageNewsSection() {
                               className="rounded-sm"
                             />
                           )}
-                          <span className="text-[10px] text-tertiary">{article.publisherName}</span>
+                          <span className="text-[10px] text-tertiary">{newsPublisher(article.publisherName, article.url)}</span>
                         </div>
                       </div>
                     </motion.a>

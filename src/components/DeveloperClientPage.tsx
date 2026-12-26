@@ -4,11 +4,11 @@ import type { DeveloperHub } from "@/lib/api";
 import { useQuery } from "@tanstack/react-query";
 import { motion } from "framer-motion";
 import { getDeveloperHub } from "@/lib/api";
-import { scoreColor, cn } from "@/lib/utils";
 import GameCard from "@/components/GameCard";
 import FadeInSection from "@/components/FadeInSection";
 import ScoreRing from "@/components/ui/ScoreRing";
 import { Skeleton } from "@/components/ui/Skeleton";
+import { Building2 } from "lucide-react";
 import Link from "next/link";
 import PixelButton from "@/components/ui/PixelButton";
 
@@ -49,7 +49,7 @@ export default function DeveloperClientPage({ slug, initialHub }: Props) {
   if (!hub) {
     return (
       <div className="min-h-[60vh] flex flex-col items-center justify-center text-center space-y-4">
-        <div className="text-5xl">🏢</div>
+        <Building2 aria-hidden="true" className="size-12 text-accent" />
         <h2 className="text-xl font-bold text-foreground">Developer not found</h2>
         <p className="text-sm text-secondary">
           We don&apos;t have data for this developer yet.
@@ -74,8 +74,8 @@ export default function DeveloperClientPage({ slug, initialHub }: Props) {
           className="rounded-2xl border border-white/[0.08] bg-surface p-6 md:p-8"
         >
           <div className="flex flex-col sm:flex-row items-start sm:items-center gap-6">
-            <div className="w-16 h-16 rounded-2xl bg-accent/10 border border-accent/20 flex items-center justify-center text-3xl shrink-0">
-              🏢
+            <div className="w-16 h-16 rounded-2xl bg-accent/10 border border-accent/20 flex items-center justify-center text-accent shrink-0">
+              <Building2 aria-hidden="true" className="size-7" />
             </div>
             <div className="flex-1 space-y-2">
               <h1 className="text-2xl md:text-3xl font-bold text-foreground">
@@ -83,18 +83,13 @@ export default function DeveloperClientPage({ slug, initialHub }: Props) {
               </h1>
               <div className="flex flex-wrap items-center gap-4 text-sm text-secondary">
                 <span>{hub.gameCount} game{hub.gameCount !== 1 ? "s" : ""} on Verdict</span>
-                <span>·</span>
-                {hub.averageScore != null && hub.averageScore > 0 ? (
-                  <span className="flex items-center gap-1.5">
-                    Avg Score <span className={cn("font-bold", scoreColor(hub.averageScore))}>{Math.round(hub.averageScore)}</span>
-                    <span className="sr-only">out of 100 across rated games</span>
-                  </span>
-                ) : <span>No rated games yet</span>}
+                {!(hub.averageScore != null && hub.averageScore > 0) && <><span aria-hidden="true">·</span><span>No rated games yet</span></>}
               </div>
             </div>
             {hub.averageScore != null && hub.averageScore > 0 && (
-              <div className="shrink-0">
+              <div className="flex shrink-0 items-center gap-3 sm:flex-col sm:gap-1">
                 <ScoreRing score={Math.round(hub.averageScore)} size={72} strokeWidth={4} />
+                <span className="text-xs text-secondary">Average Verdict</span>
               </div>
             )}
           </div>
@@ -114,7 +109,7 @@ export default function DeveloperClientPage({ slug, initialHub }: Props) {
               animate={{ opacity: 1, y: 0 }}
               transition={{ delay: i * 0.05, duration: 0.3 }}
             >
-              <GameCard game={game} priority={i < 4} />
+              <GameCard game={game} priority={i < 4} className="h-full" />
             </motion.div>
           ))}
         </div>

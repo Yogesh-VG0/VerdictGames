@@ -6,16 +6,16 @@ export function isRelevantGamingHeadline(title: string, href = ''): boolean {
   const dailyPuzzle = /\b(?:wordle|quordle|strands|nyt connections|mini crossword|daily crossword|daily puzzle|spelling bee|minute cryptic)\b/i;
   const answerGuide = /\b(?:hints?|answers?|solutions?|spoilers?|today'?s|daily)\b/i;
   if (dailyPuzzle.test(title) && answerGuide.test(title)) return false;
-  const entertainment = /\b(anime|manga|screenx|screen tests?|live[ -]action|box office|cinema|films?|movies?|tv (?:shows?|series)|television|animators|casting|recast(?:ing)?|cast as|cast to play|actors?|avengers[ :]+doomsday|prime video|netflix series|hbo max)\b/i;
+  const entertainment = /\b(anime|manga|screenx|screen tests?|live[ -]action|box office|cinema|films?|movies?|tv(?! (?:mode|app|os))|television|showrunners?|season \d+ (?:finale|premiere)|animators|casting|recast(?:ing)?|cast as|cast to play|actors?|avengers[ :]+doomsday|prime video|netflix series|hbo max)\b/i;
   const gaming = /\b(video[ -]?games?|games?|gaming|gameplay|gamers?|playstation|xbox|nintendo|steam|dlc|esports?|rpg|controller|console)\b/i;
-  const schedule = /\b(?:release schedule|when (?:is|does)|where to watch|streaming on)\b.*\b(?:episode|season)\b|\bepisode\s+\d+\b.*\b(?:release date|release schedule|streaming)\b/i;
+  const schedule = /\b(?:release schedule|when (?:is|does)|where to watch|streaming on)\b.*\b(?:episode|season)\b|\bepisode\s+\d+\b.*\b(?:release date|release schedule|streaming)\b|\breview:\s*(?:season \d+,?\s*)?episodes\s+\d+/i;
   const gameConnection = /\b(video[ -]?games?|game adaptation|gameplay|playable|crossover|dlc|game developer|game studio)\b/i;
   const merchandise = /\b(funko(?: pop)?|collectible (?:toy|figure|statue)|scale (?:figure|statue)|action figure|holiday ornament|plush(?:ie| toy)?|merch(?:andise)?|t[ -]?shirts?)\b/i;
   // A franchise or console name alone does not make a shopping story news
   // about a game. Actual in-game items may use the same merchandise terms.
   if (merchandise.test(title) && !/\b(in.game|playable|dlc|in-game store)\b/i.test(title)) return false;
   const physicalCards = /\b(?:tcg|promo card|trading cards?|booster (?:pack|box)|collector booster|local game store|mtg at your lgs|magic: the gathering|kamigawa)\b/i;
-  const tabletop = /\b(?:tabletop|board game|dungeons\s*(?:&|and)\s*dragons)\b/i;
+  const tabletop = /\b(?:tabletop|board games?|dungeons\s*(?:&|and)\s*dragons)\b/i;
   const videoGameContext = /\b(?:video[ -]?game|playable|steam|dlc|game studio|digital client|pok[eé]mon tcg (?:pocket|live)|baldur['’]?s gate)\b/i;
   if ((physicalCards.test(title) || tabletop.test(title)) && !videoGameContext.test(title)) return false;
   if (/\b(?:manga volume|one piece volume\s+\d+|volume\s+\d+\s+sbs)\b/i.test(title) && !gameConnection.test(title)) return false;
@@ -26,13 +26,42 @@ export function isRelevantGamingHeadline(title: string, href = ''): boolean {
   return !/\b(screen tests?|casting|cast as|cast to play|live[ -]action)\b/i.test(title) && gaming.test(title);
 }
 
-// Steam mixes regional outlets into every game's feed. The site is English, so
-// skip headlines mostly written in another script. Studio posts always stay.
-export function isEnglishSiteNews(item: { title: string; feedname?: string }): boolean {
+// Common function words that distinguish these languages from English. Words
+// shared with English (die, on, a, in, no) are left out.
+const languageWords: Record<string, Set<string>> = {
+  en: new Set('the and of to is are was were with for that this from you your has have will can its now after about when how why what out'.split(' ')),
+  de: new Set('der das und ist nicht ein eine mit für auf von zu den dem sich auch wird wurde nach bei oder jetzt mehr'.split(' ')),
+  fr: new Set('le la les des et est une dans pour sur avec qui que du au aux sont pas plus vous nous cette par'.split(' ')),
+  es: new Set('el los las una del que con para por su sus más pero está como ya sobre entre todos juego'.split(' ')),
+  pt: new Set('os uma do da dos das que com para por seu sua mais não está como já sobre jogo você'.split(' ')),
+  it: new Set('il lo gli una del della dei che con per sono più anche come nel alla questo gioco'.split(' ')),
+  pl: new Set('i w z na się nie jest do że to dla przez oraz gry gra już jak po'.split(' ')),
+  tr: new Set('ve bir bu için ile olarak çok yeni oyun daha olan gibi kadar'.split(' ')),
+};
+
+const plainText = (value: string) => value.replace(/<[^>]*>|https?:\/\/\S+|\[[^\]]*\]|&[a-z#0-9]+;/gi, ' ');
+
+/** Read the language from the article as well as its headline. A game title in
+ * either script proves nothing by itself, so unclear items are not accepted. */
+export function isEnglishText(title: string, body = ''): boolean {
+  const text = plainText(title + ' ' + body);
+  const letters = text.match(/\p{L}/gu)?.length ?? 0;
+  const latin = text.match(/\p{Script=Latin}/gu)?.length ?? 0;
+  if (!letters || latin * 5 < letters * 4) return false;
+  const words = text.toLowerCase().match(/\p{L}+/gu) ?? [];
+  const count = (language: string) => words.filter(word => languageWords[language].has(word)).length;
+  const english = count('en');
+  return english > 0 && Object.keys(languageWords).every(language => language === 'en' || count(language) < english);
+}
+
+type SteamNewsItem = { title: string; contents?: string; url?: string; feedname?: string };
+
+/** News for one game's page. The studio's own posts always stay. Outlets need
+ * an English article that is about games, not a storefront-wide sales list. */
+export function isGamePageNews(item: SteamNewsItem): boolean {
   if (item.feedname === 'steam_community_announcements') return true;
-  const letters = item.title.match(/\p{L}/gu) ?? [];
-  const latin = item.title.match(/\p{Script=Latin}/gu) ?? [];
-  return letters.length > 0 && latin.length * 2 > letters.length;
+  if (/\btop sellers for (?:the )?week\b/i.test(item.title)) return false;
+  return isEnglishText(item.title, item.contents) && isRelevantGamingHeadline(item.title, item.url);
 }
 
 type Headline = { title: string; url: string; publisherName: string; related?: { name: string }[] };

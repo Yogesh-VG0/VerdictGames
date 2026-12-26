@@ -151,12 +151,38 @@ export function inspectEnrichmentWindow(rows) {
     errorSlots:all.slots-deferred.slots, errorWrites:all.verified-deferred.verified};
 }
 
+// One rejected identity makes a slot deferred, so a success label cannot show
+// whether the catalogue keeps pace. Two slots share the live daily target. A
+// slot counts only with complete journal proof of at least half that target.
+export function slotPace(rows, requiredPerDay) {
+  if (!Number.isSafeInteger(requiredPerDay) || requiredPerDay < 1) return null;
+  const pace = {paced:0, low:0};
+  for (const row of rows) {
+    if (!['success','deferred'].includes(row.status)) continue;
+    const {verified, invalid} = inspectFullSlots([row]);
+    if (invalid) continue;
+    pace[verified * 2 >= requiredPerDay ? 'paced' : 'low']++;
+  }
+  return pace;
+}
+
+// A claimed slot must leave a finished receipt. The claim alone is not work.
+export function unfinishedSlots(claims, receipts) {
+  const done = new Set(receipts.filter(row => row.finished_at && row.status !== 'running')
+    .map(row => row.job_name + '|' + row.slot));
+  return claims.filter(claim => claim.state !== 'claimed' ||
+    ['re-enrich','refresh-upcoming-snapshot'].includes(claim.job) && !done.has(claim.job + '|' + claim.slot))
+    .map(claim => claim.job + ' ' + claim.slot.slice(5,16));
+}
+
 // A failed or deferred slot can commit some games without satisfying the
 // successful-slot SLA. Only count writes that passed the journal checks.
-export function enrichmentAlerts(window) {
+export function enrichmentAlerts(window, pace = null) {
   const alerts = [];
   if (window.invalid) alerts.push('invalid full enrichment receipts');
-  if (!window.slots) alerts.push('no successful full enrichment slot in 24 hours');
+  if (pace ? !pace.paced : !window.slots) alerts.push(pace
+    ? 'no full enrichment slot at the required pace in 24 hours' : 'no successful full enrichment slot in 24 hours');
+  if (pace?.low) alerts.push('full enrichment slot below the required pace');
   if (window.errorSlots) alerts.push('failed full enrichment slot in 24 hours');
   if (window.verified + window.deferredWrites + window.errorWrites === 0)
     alerts.push('no verified scheduled enrichment writes in 24 hours');

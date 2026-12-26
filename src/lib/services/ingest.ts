@@ -1,5 +1,6 @@
 import { catalogueCredits, catalogueDrawbacks } from '../external/catalogue-credits.mjs';
-import { editionPlatforms } from '@/lib/utils/reviewed-nintendo-release.mjs';
+import { editionPlatforms, switchEditions } from '@/lib/utils/reviewed-nintendo-release.mjs';
+import { canonicalProviderTitle } from '@/lib/utils/provider-title.mjs';
 import { admissionFailure, confirmedIgdb, catalogueRelease, preserveRefreshEvidence } from '../external/catalogue-observation.mjs';
 import { steamListingIds, steamOffer } from "@/lib/external/steam-listing.mjs";
 /**
@@ -342,7 +343,7 @@ export async function ingestGame(options: IngestOptions): Promise<IngestResult> 
 
   // ── Step 11: Build game record ──
   const screenshotUrls = screenshots.map((s) => s.image);
-  const platforms = editionPlatforms(fullGame, mapRawgPlatforms(fullGame.platforms));
+  const platforms = switchEditions(editionPlatforms(fullGame, mapRawgPlatforms(fullGame.platforms)), igdbData);
   const genres = (fullGame.genres ?? []).map((g) => g.name);
   const tags = withVerifiedEditorialModes((fullGame.tags ?? []).slice(0, 12).map((t) => t.name), igdbData?.game_modes);
   const credits = catalogueCredits(fullGame, linkedId, steamAppData, igdbData);
@@ -409,7 +410,7 @@ export async function ingestGame(options: IngestOptions): Promise<IngestResult> 
 
   const gameRecord = {
     slug,
-    title: fullGame.name,
+    title: canonicalProviderTitle(fullGame.name, releaseDate, steamAppData),
     subtitle: null,
     cover_image: finalCover,
     header_image: finalHeader,

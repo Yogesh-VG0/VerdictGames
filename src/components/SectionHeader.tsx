@@ -28,7 +28,7 @@ export default function SectionHeader({
   const isPageHeading = headingTag === "h1";
 
   return (
-    <div className={cn("mb-4 sm:mb-8", className)}>
+    <div className={cn("mb-4 sm:mb-6", className)}>
       <div className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-2 gap-y-1 sm:flex sm:items-start sm:justify-between">
         <HeadingTag
           className={cn(
@@ -52,7 +52,7 @@ export default function SectionHeader({
             href={href}
             prefetch={false}
             aria-label={linkLabel === "View all" ? "View all " + title : undefined}
-            className="justify-self-end -my-2 min-h-11 sm:my-0 sm:min-h-0 sm:self-start text-xs text-accent hover:text-accent-hover font-semibold transition-colors flex items-center gap-1.5 shrink-0 whitespace-nowrap sm:pt-1"
+            className="justify-self-end -my-2 min-h-11 sm:my-0 sm:min-h-8 sm:self-start text-xs text-accent hover:text-accent-hover font-semibold transition-colors flex items-center gap-1.5 shrink-0 whitespace-nowrap"
           >
             {linkLabel}
             <svg aria-hidden="true" className="w-3.5 h-3.5" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M6 3l5 5-5 5" /></svg>

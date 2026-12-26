@@ -47,3 +47,13 @@ export function editionPlatforms(game, platforms) {
   const edition = reviewedNintendoEdition(game);
   return edition ? [edition.platform] : platforms;
 }
+
+// RAWG reports the Switch family. A confirmed IGDB record names the console.
+// Only call this after the IGDB identity matched. Omission never removes one.
+/** @param {string[]} platforms @param {{platforms?: Array<{name?: string}> | null} | null | undefined} igdb */
+export function switchEditions(platforms, igdb) {
+  const names = Array.isArray(igdb?.platforms) ? igdb.platforms.map(item => item?.name) : [];
+  if (!names.includes('Nintendo Switch 2')) return platforms;
+  const kept = names.includes('Nintendo Switch') ? platforms : platforms.filter(name => name !== 'Nintendo Switch');
+  return [...new Set([...kept, 'Nintendo Switch 2'])];
+}

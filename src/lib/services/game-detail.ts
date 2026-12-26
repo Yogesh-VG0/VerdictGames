@@ -1,3 +1,4 @@
+import { editionMarker } from '@/lib/utils/provider-title.mjs';
 import { editionPlatforms, reviewedNintendoEdition } from '@/lib/utils/reviewed-nintendo-release.mjs';
 import { previewVerdict } from '@/lib/utils/preview-evidence';
 import { purchaserSummary } from "./steam-purchaser-summary";
@@ -138,7 +139,8 @@ function mapRawgPreviewGame(args: {
   const today = new Date().toISOString().slice(0, 10);
   const stores = Array.isArray(detail.stores) ? detail.stores.filter(store => typeof store?.store?.name === "string"
     && (!store.url || typeof store.url === "string")) : [];
-  const steamAppId = extractSteamAppId(stores, storeLinks) ?? undefined;
+  // An itch.io or demo entry can link the commercial app. Keep them apart.
+  const steamAppId = editionMarker(detail.name) ? undefined : extractSteamAppId(stores, storeLinks) ?? undefined;
   const storefront = getReviewedStoreLaunch(detail.id, detail.released, steamAppId);
   const releaseDate = storefront?.date ?? detail.released ?? "";
   const isEarlyAccess = detail.id === 1008106 && steamAppId === 1154030 && evidence?.precision === 'day' && evidence.value > today;

@@ -12,6 +12,7 @@ import { slugify } from '@/lib/utils/slugify';
 import { isPublicSafeGame } from '@/lib/utils/publicSafety';
 import { coalesceCatalogueRead } from '@/lib/db/cached-catalogue';
 import { createRelatedReadCoalescer } from './related-read';
+import { evidenceRevision } from './evidence-revision';
 import { developerDirectoryKey, developerDirectoryMaxAge, isDeveloperDirectory } from './developer-directory-snapshot.mjs';
 import { developerHubCredits, reviewedGameMetadata, reviewedHubMemberships, valheimDeveloper } from '@/lib/utils/reviewed-game-metadata.mjs';
 
@@ -29,6 +30,20 @@ const loadDeveloperDirectorySnapshot = unstable_cache(coalesceCatalogueRead(asyn
   if (error || !isDeveloperDirectory(payload, slugify)) throw new Error('Developer directory snapshot unavailable');
   return payload as { generatedAt: number; groups: Record<string, string[]> };
 }), ['developer-alias-snapshot-v1'], { revalidate: 300 });
+
+// A cold directory reads every studio name. Resolve one plain ASCII slug
+// directly so its page does not wait for that. Filter by the exact slug, and
+// let the directory keep authority over accents, aliases and unknown names.
+export async function findStudioNames(slug: string, read: (pattern: string) => Promise<string[]>) {
+  if (!/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(slug)) return undefined;
+  const names = [...new Set(await read('%' + slug.replaceAll('-', '%') + '%'))].filter(name => slugify(name) === slug).sort();
+  return names.length ? names : undefined;
+}
+const readStudioNames = (pattern: string) => Promise.resolve(getPublicSupabase().from('games').select('d:developer')
+  .ilike('developer', pattern).limit(400).abortSignal(AbortSignal.timeout(2500)).then(({ data, error }) => {
+    if (error) throw error;
+    return (data ?? []).flatMap(row => row.d ? [row.d] : []);
+  }));
 
 const loadDeveloperDirectory = unstable_cache(coalesceCatalogueRead(async () => {
   const db = getPublicSupabase();
@@ -54,7 +69,7 @@ const loadDeveloperDirectory = unstable_cache(coalesceCatalogueRead(async () => 
     namesBySlug[slug].push(name);
   }
   return namesBySlug;
-}), ['developer-directory-v2'], { revalidate: DEVELOPER_PAGE_REVALIDATE_SECONDS, tags: ['public-explore'] });
+}).bind(null), ['developer-directory-v3'], { revalidate: DEVELOPER_PAGE_REVALIDATE_SECONDS, tags: ['public-explore'] });
 
 // A newly published developer can be linked before the hourly alias scan.
 // Share a bounded miss lookup across all slugs. Only the ordinary public
@@ -68,9 +83,9 @@ const recentDevelopers = unstable_cache(coalesceCatalogueRead(async () => {
     .abortSignal(AbortSignal.timeout(2500));
   if (error) throw error;
   return [...new Set((data ?? []).flatMap(row => row.d?.trim() ? [row.d] : []))];
-}), ['developer-recent-v1'], { revalidate: 300, tags: ['public-explore'] });
+}).bind(null), ['developer-recent-v2'], { revalidate: 300, tags: ['public-explore'] });
 
-const cachedDeveloperHub = unstable_cache(async (slug: string, names: string[]): Promise<DeveloperHub | null> => {
+const cachedDeveloperHub = unstable_cache((async (slug: string, names: string[]): Promise<DeveloperHub | null> => {
   const rows = await collectSitemapRows(async (after, size) => {
     let query = getPublicSupabase().from('games').select(developerCardColumns)
       .in('developer', names).order('id', { ascending: true }).limit(size);
@@ -108,7 +123,7 @@ const cachedDeveloperHub = unstable_cache(async (slug: string, names: string[]):
     ? valheimDeveloper.name : studioDisplayName(names[0]);
   return { name, slug, gameCount: games.length,
     averageScore: studioAverage(games), games };
-}, ['developer-hub-v9'], { revalidate: DEVELOPER_PAGE_REVALIDATE_SECONDS, tags: ['public-explore'] });
+}).bind(null), ['developer-hub-v10', evidenceRevision], { revalidate: DEVELOPER_PAGE_REVALIDATE_SECONDS, tags: ['public-explore'] });
 
 const coalesceDeveloperHub = createRelatedReadCoalescer<DeveloperHub | null>();
 
@@ -124,8 +139,19 @@ export const loadDeveloperHub = cache(async (slug: string): Promise<DeveloperHub
   } else {
     // Index every spelling once per shared directory refresh, retaining their
     // original order for the canonical name and membership query.
-    const directory = await loadDeveloperDirectory();
-    names = Object.hasOwn(directory, slug) ? directory[slug] : undefined;
+    const pending = loadDeveloperDirectory();
+    pending.catch(() => undefined);
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const quick = await Promise.race([pending, new Promise<undefined>(resolve => { timer = setTimeout(resolve, 600, undefined); })])
+      .catch(() => undefined).finally(() => clearTimeout(timer));
+    if (quick) names = Object.hasOwn(quick, slug) ? quick[slug] : undefined;
+    else {
+      names = await findStudioNames(slug, readStudioNames).catch(() => undefined);
+      if (!names) {
+        const directory = await pending;
+        names = Object.hasOwn(directory, slug) ? directory[slug] : undefined;
+      }
+    }
   }
   if (slug === valheimDeveloper.slug) names = [...new Set([valheimDeveloper.name, ...names ?? [], valheimDeveloper.oldName])];
   const reviewed = reviewedHubMemberships.find(entry => slugify(entry[4]) === slug);

@@ -1,7 +1,7 @@
 import { fileURLToPath } from "node:url";
 import { connectDb, closeDb } from "../../scripts/lib/db-connect.mjs";
 import { slotId } from "./claim.mjs";
-import { externalOwns, matchesSlot, maxSlotAgeMs, parsePlan, parseUtcMinute, slots } from "./slots.mjs";
+import { externalOwns, hourlyPlayersCron, matchesSlot, maxSlotAgeMs, parsePlan, parseUtcMinute, slots } from "./slots.mjs";
 
 export function expectedClaims({ encodedPlan, flags, from, until, now = Date.now() }) {
   const plan = parsePlan(encodedPlan);
@@ -29,6 +29,15 @@ export function expectedClaims({ encodedPlan, flags, from, until, now = Date.now
   }
   if (rows.length > 128) throw new Error("Shorten the claim audit interval");
   return rows;
+}
+
+// Slots the catalogue depends on, whichever scheduler owns them. Independent
+// health uses this without reading the ownership plan it is checking.
+export function essentialClaims(flags, now = Date.now()) {
+  const minute = value => new Date(Math.floor(value / 60_000) * 60_000).toISOString();
+  const from = minute(now - 30 * 3_600_000), until = minute(now - 90 * 60_000);
+  const schedules = [hourlyPlayersCron, "17 0,12 * * *", "53 2,8,14,20 * * *", "47 6 * * *", "47 13 * * *"];
+  return expectedClaims({ encodedPlan: JSON.stringify({ from, until, schedules }), flags, from, until, now });
 }
 
 export function reconcileClaims(expected, receipts) {

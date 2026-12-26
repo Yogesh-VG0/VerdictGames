@@ -348,7 +348,7 @@ function AuthModalContent({ isOpen, onClose, defaultTab = "login", message }: Au
             animate={{ opacity: 1, scale: 1, y: 0 }}
             exit={reducedMotion ? undefined : { opacity: 0, scale: 0.97, y: 8 }}
             transition={{ duration: reducedMotion ? 0 : 0.18, ease: [0.23, 1, 0.32, 1] }}
-            className="relative w-full max-w-lg max-h-[90vh] overflow-y-auto rounded-[28px] border border-border bg-surface p-5 shadow-2xl sm:p-6"
+            className="text-left relative w-full max-w-lg max-h-[90vh] overflow-y-auto rounded-[28px] border border-border bg-surface p-5 shadow-2xl sm:p-6"
             onClick={(e) => e.stopPropagation()}
           >
             {/* Close button */}

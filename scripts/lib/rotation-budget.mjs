@@ -97,6 +97,29 @@ export function selectRotationWindow(rows, slots, evidence, rejected = new Map()
   return retained.concat(replacements);
 }
 
+// Rows whose place went to a verified reserve. Left due, they would head every
+// later window and refill the reserve with the same misses within three slots.
+export function replacedRotationRows(rows, selected, rejected) {
+  const chosen = new Set(selected);
+  return rows.filter(row => !chosen.has(row) && rejected.get(Number(row.igdb_id)) === 'nonbase');
+}
+
+// Give a confirmed non-base row the retry date a leased attempt would record.
+// This never touches the game, its freshness, its lease or a provider budget.
+// Unknown and absent IDs keep their place. One bounded transaction.
+export async function deferReplacedRows(sql, rows, record) {
+  if (rows.length > 50 || new Set(rows.map(row => row.id)).size !== rows.length || rows.some(row => !row.id))
+    throw Error('Invalid replaced rotation rows');
+  if (!rows.length) return 0;
+  await sql.begin(async tx => {
+    await tx`SET LOCAL lock_timeout='200ms'`;
+    await tx`SET LOCAL statement_timeout='1200ms'`;
+    await tx`SET LOCAL transaction_timeout='4500ms'`;
+    for (const row of rows) await record(tx,'re-enrich',row.id,false,1);
+  });
+  return rows.length;
+}
+
 // Reserve the oldest rotating rows before priority games. Use up to seven
 // supplemental pairs only when fully covered by the existing slot budget.
 // Unmapped rows already require full lookups. Leave two attempts for retries.

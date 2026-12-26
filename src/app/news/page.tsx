@@ -5,6 +5,7 @@ import { useState, useMemo } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { motion } from "framer-motion";
 import { Newspaper, Filter, ArrowLeft } from "lucide-react";
+import { newsPublisher } from "@/components/newsPublisher";
 import Link from "next/link";
 import { getGXNewsSnapshot } from "@/lib/api";
 import { cn } from "@/lib/utils";
@@ -46,7 +47,7 @@ export default function NewsPage() {
   const publishers = useMemo(() => {
     if (!articles) return [];
     const set = new Set<string>();
-    articles.forEach((a) => set.add(a.publisherName));
+    articles.forEach((a) => set.add(newsPublisher(a.publisherName, a.url)));
     return Array.from(set).sort();
   }, [articles]);
 
@@ -54,7 +55,7 @@ export default function NewsPage() {
   const filtered = useMemo(() => {
     if (!articles) return [];
     if (selectedPublisher === "All") return articles;
-    return articles.filter((a) => a.publisherName === selectedPublisher);
+    return articles.filter((a) => newsPublisher(a.publisherName, a.url) === selectedPublisher);
   }, [articles, selectedPublisher]);
 
   const featured = filtered.slice(0, 3);
@@ -65,7 +66,7 @@ export default function NewsPage() {
       {/* Header */}
       <div className="space-y-1">
         <div className="flex items-center gap-2 text-xs text-tertiary mb-3">
-          <Link prefetch={false} href="/" className="hover:text-foreground transition-colors flex items-center gap-1">
+          <Link prefetch={false} href="/" className="hover:text-foreground transition-colors flex min-h-8 items-center gap-1">
             <ArrowLeft className="w-3.5 h-3.5" />
             Home
           </Link>
@@ -218,7 +219,7 @@ export default function NewsPage() {
                     />
                   )}
                   <span className="text-xs text-tertiary">
-                    {article.publisherName}
+                    {newsPublisher(article.publisherName, article.url)}
                   </span>
                 </div>
                 {/* Related stories */}
@@ -229,7 +230,7 @@ export default function NewsPage() {
                         key={rel.url}
                         className="text-[9px] text-tertiary bg-surface-2 px-2 py-0.5 rounded-full border border-border"
                       >
-                        {rel.name}
+                        {newsPublisher(rel.name, rel.url)}
                       </span>
                     ))}
                   </div>
@@ -284,7 +285,7 @@ export default function NewsPage() {
                     />
                   )}
                   <span className="text-[10px] text-tertiary">
-                    {article.publisherName}
+                    {newsPublisher(article.publisherName, article.url)}
                   </span>
                 </div>
                 {/* Related stories pills */}
@@ -295,7 +296,7 @@ export default function NewsPage() {
                         key={rel.url}
                         className="text-[10px] text-tertiary bg-surface-2 px-1.5 py-0.5 rounded-full border border-border"
                       >
-                        {rel.name}
+                        {newsPublisher(rel.name, rel.url)}
                       </span>
                     ))}
                   </div>
@@ -337,7 +338,7 @@ export default function NewsPage() {
           href="https://gxcorner.games"
           target="_blank"
           rel="noopener noreferrer"
-          className="text-accent hover:underline"
+          className="text-accent underline underline-offset-2"
         >
           GX Corner
         </a>
