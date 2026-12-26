@@ -86,3 +86,48 @@ test('partial intervals outside each lookback cannot trigger the corresponding a
   assert.deepEqual(result.risk,['observed-day-overrun']);
   assert.equal(result.windows[1].status,'unmeasured');
 });
+
+const coldFill = {
+  metric: 'isr-write-units', inventory: { game: 8000, developers: 3000 },
+  paths: [
+    { path: '/game/first', writeUnits: 5 }, { path: '/game/second', writeUnits: 6 },
+    { path: '/game/already-served', writeUnits: 0 }, { path: '/developers/example', writeUnits: 3 },
+  ],
+};
+
+test('reserves routine spending and prices both route families independently', () => {
+  const input = { ...config, target: 1000, coldFill };
+  const r = budget(input);
+  assert.equal(r.coldFill.modelledUnits, 53000);
+  assert.equal(r.coldFill.capacityAtTarget, 14156);
+  assert.equal(r.coldFill.shortfall, 38844);
+  assert.equal(r.coldFill.dailyPathsIfOnlyCatalogue, 214);
+  assert.equal(r.coldFill.additionalPathsAtSampleMix, 3033);
+  assert.equal(r.action, budget({...input, coldFill:undefined}).action);
+  assert.ok(!JSON.stringify(r).includes('/game/'));
+});
+
+test('early reserve pressure binds even if a large expiry follows', () => {
+  const r = budget({ ...config, samples: [sample(0,188499)], expiry: [100000], coldFill });
+  assert.equal(r.coldFill.capacityAtTarget,1);
+  assert.equal(r.coldFill.additionalPathsAtSampleMix,0);
+  assert.equal(r.coldFill.shortfall,52999);
+});
+
+test('rejects operation counts, runtime data, missing families, duplicates and unsafe arithmetic', () => {
+  for (const input of [
+    { ...coldFill, metric:'operations' }, { ...coldFill, paths:coldFill.paths.slice(0,3) },
+    { ...coldFill, paths:[...coldFill.paths, coldFill.paths[0]] },
+    { ...coldFill, paths:[...coldFill.paths, {path:'/game/a?sort=1', writeUnits:2}] },
+    { ...coldFill, paths:[...coldFill.paths, {path:'/game/a', count:2}] },
+    { ...coldFill, inventory:{game:2,developers:1} },
+    { ...coldFill, inventory:{game:Number.MAX_SAFE_INTEGER, developers:1} },
+  ]) assert.throws(() => budget({...config,coldFill:input}));
+  assert.throws(() => budget({...config,meter:'runtime', samples:[{...sample(0,10),meter:'runtime'}], coldFill}));
+});
+
+test('a sample within reserve still cannot grant a release or override a burst', () => {
+  const r=budget({...config, samples:[sample(0,100),sample(1,2100)],coldFill});
+  assert.equal(r.coldFill.exceedsCapacity,false);
+  assert.equal(r.action,'hold-discretionary-deploys');
+});

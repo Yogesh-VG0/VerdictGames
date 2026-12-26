@@ -1,6 +1,6 @@
 // Passive accounting only. Input is a single team's rolling totals in billed
 // write units. Never substitute request counts or combine provider products.
-export function rollingWriteBudget({ meter, allowance, reserve, target, samples, expiry = [] }) {
+export function rollingWriteBudget({ meter, allowance, reserve, target, samples, expiry = [], coldFill }) {
   const units = n => Number.isSafeInteger(n) && n >= 0;
   if (!['isr', 'runtime'].includes(meter) || ![allowance, reserve, target].every(units) ||
       !target || reserve >= allowance || !Array.isArray(samples) || !Array.isArray(expiry)) {
@@ -83,6 +83,55 @@ export function rollingWriteBudget({ meter, allowance, reserve, target, samples,
   // Cap one-time spending against every prefix, including the interval
   // before the next expiry. This is capacity, never evidence of benefit.
   const capacityAtTarget = Math.max(0, Math.min(...forecast.map(f => f.aboveReserve)));
-  return { meter, remaining, dailyBudget, sustainableCeiling: Math.max(0,ceiling), capacityAtTarget,
+  const stress = coldFill === undefined ? {} : {
+    coldFill: assessColdFill(meter, coldFill, capacityAtTarget, dailyBudget),
+  };
+  return { ...stress, meter, remaining, dailyBudget, sustainableCeiling: Math.max(0,ceiling), capacityAtTarget,
     status, action, risk, burst, spentWithinSixHours, spentWithinDay, windows, forecast };
+}
+
+// Stress-test a new deployment against all 30 daily reserve checkpoints.
+// Each row is one canonical catalogue route in one project write-unit view.
+// Multiple operations on the same path are already included in its units.
+// Treat an observed mix as a scenario, never as a bill or a release approval.
+function assessColdFill(meter, input, capacity, dailyBudget) {
+  if (meter !== 'isr' || input?.metric !== 'isr-write-units' || !Array.isArray(input.paths)) {
+    throw Error('Expected ISR path write units');
+  }
+  const seen = new Set();
+  const routes = { game: { observed: 0, written: 0, units: 0 }, developers: { observed: 0, written: 0, units: 0 } };
+  for (const row of input.paths) {
+    const path = row?.path;
+    const route = typeof path === 'string' && /^\/(game|developers)\/[a-z0-9-]{1,160}$/.exec(path)?.[1];
+    if (!route || seen.has(path) || !Number.isSafeInteger(row.writeUnits) || row.writeUnits < 0) {
+      throw Error('Invalid or duplicate catalogue path');
+    }
+    seen.add(path);
+    routes[route].observed++;
+    if (row.writeUnits) {
+      routes[route].written++;
+      routes[route].units += row.writeUnits;
+    }
+  }
+  let modelledUnits = 0;
+  for (const [route, stats] of Object.entries(routes)) {
+    const inventory = input.inventory?.[route];
+    if (!Number.isSafeInteger(inventory) || inventory < stats.observed || !stats.written ||
+        !Number.isSafeInteger(inventory * stats.units)) throw Error('Insufficient or invalid cold-fill evidence');
+    stats.inventory = inventory;
+    stats.modelledUnits = Math.ceil(inventory * stats.units / stats.written);
+    modelledUnits += stats.modelledUnits;
+  }
+  const written = routes.game.written + routes.developers.written;
+  const units = routes.game.units + routes.developers.units;
+  if (![capacity * written, dailyBudget * written, modelledUnits, units].every(Number.isSafeInteger)) {
+    throw Error('Unsafe cold-fill arithmetic');
+  }
+  return {
+    routes, modelledUnits, capacityAtTarget: capacity,
+    shortfall: Math.max(0, modelledUnits - capacity),
+    exceedsCapacity: modelledUnits > capacity,
+    additionalPathsAtSampleMix: Math.floor(capacity * written / units),
+    dailyPathsIfOnlyCatalogue: Math.floor(dailyBudget * written / units),
+  };
 }
