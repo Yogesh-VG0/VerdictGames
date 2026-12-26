@@ -17,6 +17,15 @@ afterEach(() => {
 });
 
 describe("public GX news data cache", () => {
+  it("shares cold reads and durable writes while keeping the two feeds independent", async () => {
+    mocks.feed.mockResolvedValue(articles);
+    mocks.popular.mockResolvedValue(articles);
+    await Promise.all([loadPublicGXNews("news_feed"), loadPublicGXNews("news_feed"), loadPublicGXNews("news_popular")]);
+    expect(mocks.feed).toHaveBeenCalledTimes(1);
+    expect(mocks.popular).toHaveBeenCalledTimes(1);
+    expect(mocks.write).toHaveBeenCalledTimes(2);
+  });
+
   it("uses a fresh key after an idle hour without changing a cached article timestamp", async () => {
     const clock = vi.spyOn(Date, "now").mockReturnValue(7_199_999);
     mocks.cachedValue.mockResolvedValue({ data: articles, fetchedAt: 7_100_000 });

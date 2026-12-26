@@ -1,13 +1,13 @@
 /**
  * VERDICT.GAMES — GX Corner API Client
  *
- * Wraps all 8 GX Corner public API feeds. No API key required.
- * All endpoints are CORS-enabled and return JSON directly.
- *
- * Server-only — called from /api/gx/* proxy routes.
+ * The existing eight integration paths request US English content.
+ * Their accessibility does not establish a public API agreement or quota.
+ * Keep requests server-side and use the existing shared snapshots.
  */
 
-import { homepageSignal } from "@/lib/services/homepage-budget";
+import { createGXTransport } from './gx-transport';
+import { publicNews } from '@/lib/utils/news-feed';
 
 const BASE = "https://proxy.gxcorner.games";
 const NEWS_BASE = "https://api.news.gxcorner.games";
@@ -159,16 +159,7 @@ export interface GXNewsArticle {
 
 /* ───────── Internal fetcher ───────── */
 
-async function gxFetch<T>(url: string, revalidateSeconds = 3600): Promise<T> {
-  const res = await fetch(url, {
-    ...(revalidateSeconds > 0
-      ? { next: { revalidate: revalidateSeconds } }
-      : { cache: "no-store" as const }),
-    signal: homepageSignal(AbortSignal.timeout(5000)),
-  });
-  if (!res.ok) throw new Error(`GX API ${res.status}: ${url}`);
-  return res.json();
-}
+const gxFetch = createGXTransport();
 
 /* ───────── Public API ───────── */
 
@@ -179,8 +170,8 @@ export async function getGXHighlights(): Promise<GXHighlight[]> {
       `${BASE}/desktop/highlights/us/en?version=desktop&${PARAMS}`
     );
     return data.data.sectionType[0].highlights;
-  } catch (err) {
-    console.warn("[GX] highlights fetch failed:", err);
+  } catch {
+    console.warn("[GX] highlights fetch failed");
     return [];
   }
 }
@@ -198,7 +189,7 @@ export async function getGXFreeToPlay(): Promise<GXGameListEntry[]> {
   const data = await gxFetch<{ data: { sectionType: [{ games: GXGameListEntry[] }] } }>(
     `${BASE}/new-content/corners/free-to-plays/${SECTION_IDS.freeToPlay}/us/en?version=desktop&${PARAMS}`, 0
   );
-  return data.data.sectionType[0].games.sort((a, b) => a.order - b.order);
+  return data.data.sectionType[0].games.slice().sort((a, b) => a.order - b.order);
 }
 
 /** API 5 — Top games (PS Plus, Game Pass, etc.) */
@@ -217,46 +208,29 @@ export async function getGXDeals(): Promise<GXDealEntry[]> {
   return data.data.sectionType[0].games;
 }
 
-/** API 7 — Most liked / most anticipated. Falls back to RAWG trending if GX fails. */
-export async function getGXTopLiked(): Promise<GXTopLikedGame[]> {
+// Earlier snapshots could substitute RAWG ratings for GX likes. Reject
+// those rows on durable reads as well as when accepting provider results.
+export function isGXTopLikedGame(game: GXTopLikedGame): boolean {
+  if (typeof game?.title !== "string" || !game.title.trim() || typeof game.slug !== "string" ||
+      !Array.isArray(game.genres) || !game.genres.every(genre => typeof genre?.name === "string") ||
+      !Number.isSafeInteger(game.likesCount) || game.likesCount < 0) return false;
   try {
-    const data = await gxFetch<{ data: { sectionType: [{ games: GXTopLikedGame[] }] } }>(
-      `${BASE}/new-content/corners/top-liked-games/${SECTION_IDS.topLiked}/us/en?${PARAMS}`
-    );
-    return data.data.sectionType[0].games;
-  } catch (err) {
-    console.warn("[GX] top liked fetch failed, trying RAWG fallback:", err);
-    return getTopLikedFallback();
-  }
+    const url = new URL(game.url);
+    return url.protocol === "https:" && !url.username && !url.password && !/(^|\.)rawg\.io$/i.test(url.hostname);
+  } catch { return false; }
 }
 
-async function getTopLikedFallback(): Promise<GXTopLikedGame[]> {
-  try {
-    const key = process.env.RAWG_API_KEY;
-    if (!key) return [];
-    const res = await fetch(
-      `https://api.rawg.io/api/games?key=${key}&ordering=-added&page_size=10&dates=${(() => {
-        const now = new Date();
-        const from = new Date(now); from.setDate(from.getDate() - 90);
-        return `${from.toISOString().slice(0, 10)},${now.toISOString().slice(0, 10)}`;
-      })()}`,
-      { signal: AbortSignal.timeout(10000) }
-    );
-    if (!res.ok) return [];
-    const json = await res.json();
-    return (json.results ?? []).map((g: { id: number; name: string; slug: string; background_image: string | null; released: string | null; genres: { name: string; key: string }[]; ratings_count: number }) => ({
-      id: String(g.id),
-      title: g.name,
-      slug: g.slug,
-      url: `https://rawg.io/games/${g.slug}`,
-      releaseDate: g.released,
-      imageSrc: g.background_image ?? "",
-      genres: (g.genres ?? []).map((ge) => ({ id: 0, name: ge.name, key: ge.key })),
-      likesCount: g.ratings_count ?? 0,
-    }));
-  } catch {
-    return [];
-  }
+export async function getGXTopLiked(): Promise<GXTopLikedGame[]> {
+  const data = await gxFetch<{ data: { sectionType: [{ games: GXTopLikedGame[] }] } }>(
+    `${BASE}/new-content/corners/top-liked-games/${SECTION_IDS.topLiked}/us/en?${PARAMS}`
+  );
+  return data.data.sectionType[0].games.filter(isGXTopLikedGame);
+}
+
+// Empty or malformed replacements must not overwrite the outage snapshot.
+function validNews(raw: GXNewsArticle[]) {
+  const accepted = new Set(publicNews(raw).map(article => article.id));
+  return raw.slice(0, 100).filter(article => accepted.has(article?.article_id));
 }
 
 /** API 8a — Popular / trending news */
@@ -272,7 +246,7 @@ export async function getGXPopularNews(): Promise<GXNewsArticle[]> {
   });
   const raw = await gxFetch<GXNewsArticle[]>(`${NEWS_BASE}/news/popular?${params}`, 0);
   // Let network failures reach the durable-cache wrapper used by the route.
-  return (raw ?? []).filter((a) => a.title && a.image && (a.display_url || a.real_url));
+  return validNews(raw);
 }
 
 /** API 8b — Full news feed */
@@ -288,5 +262,5 @@ export async function getGXNewsFeed(): Promise<GXNewsArticle[]> {
   });
   const data = await gxFetch<{ news: GXNewsArticle[] }>(`${NEWS_BASE}/news?${params}`, 0);
   // Let network failures reach the durable-cache wrapper used by the route.
-  return (data.news ?? []).filter((a) => a.title && a.image && (a.display_url || a.real_url));
+  return validNews(data.news);
 }

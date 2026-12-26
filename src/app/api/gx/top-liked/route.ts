@@ -1,5 +1,5 @@
 import { jsonOk, jsonUnavailable } from "@/lib/api/response";
-import { getGXTopLiked } from "@/lib/external/gxcorner";
+import { getGXTopLiked, isGXTopLikedGame } from "@/lib/external/gxcorner";
 import { gxFetchWithCache } from "@/lib/external/gx-cache";
 import {
   GX_FEEDS_API_CACHE_CONTROL,
@@ -16,13 +16,18 @@ if (GX_FEEDS_REVALIDATE_SECONDS !== revalidate) {
   throw new Error("GX top-liked API route revalidate must match the shared GX feeds contract.");
 }
 
+const acceptsLikes = (payload: unknown) => Array.isArray(payload) && payload.some(isGXTopLikedGame);
+
 export async function GET() {
   const { data: raw, source } = await gxFetchWithCache(
     "top_liked",
-    getGXTopLiked
+    getGXTopLiked,
+    undefined,
+    acceptsLikes
   );
-  if (source === "empty") return jsonUnavailable("Popular games feed is temporarily unavailable.");
-  const games: GXMostLiked[] = raw.map((g) => ({
+  const valid = Array.isArray(raw) ? raw.filter(isGXTopLikedGame) : [];
+  if (source === "empty" || !valid.length) return jsonUnavailable("Popular games feed is temporarily unavailable.");
+  const games: GXMostLiked[] = valid.map((g) => ({
     id: g.id,
     title: g.title,
     slug: g.slug,

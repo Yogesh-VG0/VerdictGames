@@ -8,6 +8,7 @@ export function isRelevantGamingHeadline(title: string, href = ''): boolean {
   if (dailyPuzzle.test(title) && answerGuide.test(title)) return false;
   const entertainment = /\b(anime|manga|screenx|screen tests?|live[ -]action|box office|cinema|films?|movies?|tv(?! (?:mode|app|os))|television|showrunners?|season \d+ (?:finale|premiere)|animators|casting|recast(?:ing)?|cast as|cast to play|actors?|avengers[ :]+doomsday|prime video|netflix series|hbo max)\b/i;
   const gaming = /\b(video[ -]?games?|games?|gaming|gameplay|gamers?|playstation|xbox|nintendo|steam|dlc|esports?|rpg|controller|console)\b/i;
+  if (/\btech(?:nology)?['’]s (?:biggest |top )?(?:winners|losers)\b/i.test(title) && !gaming.test(title)) return false;
   const schedule = /\b(?:release schedule|when (?:is|does)|where to watch|streaming on)\b.*\b(?:episode|season)\b|\bepisode\s+\d+\b.*\b(?:release date|release schedule|streaming)\b|\breview:\s*(?:season \d+,?\s*)?episodes\s+\d+/i;
   const gameConnection = /\b(video[ -]?games?|game adaptation|gameplay|playable|crossover|dlc|game developer|game studio)\b/i;
   const merchandise = /\b(funko(?: pop)?|collectible (?:toy|figure|statue)|scale (?:figure|statue)|action figure|holiday ornament|plush(?:ie| toy)?|merch(?:andise)?|t[ -]?shirts?)\b/i;
@@ -19,9 +20,15 @@ export function isRelevantGamingHeadline(title: string, href = ''): boolean {
   const videoGameContext = /\b(?:video[ -]?game|playable|steam|dlc|game studio|digital client|pok[eé]mon tcg (?:pocket|live)|baldur['’]?s gate)\b/i;
   if ((physicalCards.test(title) || tabletop.test(title)) && !videoGameContext.test(title)) return false;
   if (/\b(?:manga volume|one piece volume\s+\d+|volume\s+\d+\s+sbs)\b/i.test(title) && !gameConnection.test(title)) return false;
-  let entertainmentPath = false;
-  try { entertainmentPath = /\/(?:tv(?:-shows)?|movies?|film|television)\//i.test(new URL(href).pathname); } catch { /* Title evidence remains usable. */ }
+  let path = '';
+  try { path = new URL(href).pathname; } catch { /* Title evidence remains usable. */ }
+  if (/\/nyt-connections-(?:answers?|hints?|solutions?)\b/i.test(path)) return false;
+  if (/\/(?:magic-the-gathering|mtg)-/i.test(path) &&
+      !videoGameContext.test(title) && !/\b(?:arena|online|digital)\b/i.test(title)) return false;
+  const entertainmentPath = /\/(?:tv(?:-shows)?|movies?|film|television|entertainment)\/|-anime\/?$/i.test(path);
   if (schedule.test(title) || entertainmentPath) return gameConnection.test(title);
+  if (/\b(?:jujutsu kaisen|solo leveling|one piece|dragon ball|naruto)\b.*\branked\b/i.test(title) &&
+      !gaming.test(title) && !/\b(?:players?|playable|mods?|builds?|weapons?|tier list)\b/i.test(title)) return false;
   if (!entertainment.test(title)) return true;
   return !/\b(screen tests?|casting|cast as|cast to play|live[ -]action)\b/i.test(title) && gaming.test(title);
 }

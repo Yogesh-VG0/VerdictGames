@@ -1,6 +1,19 @@
 import {describe,it,expect} from 'vitest';
 import {isEnglishText, isGamePageNews, isRelevantGamingHeadline, selectGamingNews} from './news-relevance';
 describe('gaming feed relevance',()=>{
+ it('recognizes off-topic feed categories without losing digital games and adaptations',()=>{
+  for (const [title,path] of [
+   ['A fantasy series starts with the death of a character','entertainment/fantasy-shows/article'],
+   ['A studio apologizes after a release','studio-anime'],
+   ['How to solve today’s Connections','nyt-connections-answers-hints'],
+   ['Rare MTG cards are climbing in price','mtg-cards-to-buy'],
+   ['The year ahead','magic-the-gathering-most-anticipated'],
+   ['Jujutsu Kaisen: Sorcerer Duos Ranked','duos-ranked'],
+  ]) expect(isRelevantGamingHeadline(title,'https://example.org/'+path+'/')).toBe(false);
+  expect(isRelevantGamingHeadline('Game adaptation gets a trailer','https://example.org/entertainment/story')).toBe(true);
+  expect(isRelevantGamingHeadline('MTG Arena gets an update','https://example.org/mtg-arena-news')).toBe(true);
+  expect(isRelevantGamingHeadline('Dragon Ball playable characters ranked')).toBe(true);
+ });
  it('reads the article language instead of trusting the script or the headline',()=>{
   const outlet=(title:string,contents:string)=>isGamePageNews({title,contents,feedname:'outlet'});
   // An English product name can head an article in any language.
@@ -20,6 +33,7 @@ describe('gaming feed relevance',()=>{
   expect(isGamePageNews({title:'Uniqlo Reveals New Pokemon T-Shirts For 2027',contents:'The shirts are out now and you can buy them',feedname:'outlet'})).toBe(false);
  });
  it.each([
+  "Tech's biggest losers of 2026",
   '8 Best Anime Where Friendship is Built Through Small, Everyday Moments',
   'Harry Potter and the Philosopher’s Stone Review: Episodes 1 & 2',
   'Marvel Showrunner Wants to Give Death Note the Prestige TV Treatment',
@@ -41,6 +55,7 @@ describe('gaming feed relevance',()=>{
   "Eiichiro Oda Reveals Scopper Gaban's Supreme Grade Axe In One Piece Volume 116 SBS",
  ])('rejects unrelated entertainment: %s',title=>expect(isRelevantGamingHeadline(title)).toBe(false));
  it.each([
+  "Gaming tech’s biggest winners of 2026",
   'The best gaming TVs for PS5 this winter', 'Life is Strange Review: Episode 3 is the game at its best',
   'GTA 6 release day live coverage', 'Nintendo Black Friday Sale Launches Early',
   'Dragon Ball game adds a new playable character',

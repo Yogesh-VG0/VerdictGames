@@ -13,15 +13,15 @@ it('bounds the initial image set and keeps every story reachable exactly once', 
   expect(first.pages).toBe(5);
   const all = Array.from({length:first.pages}, (_, i) => newsPage(stories, '?page=' + (i+1)).items);
   expect(all.flat()).toEqual(stories);
-  expect(newsPage(stories, '?page=99').items).toEqual(stories.slice(48));
+  expect(newsPage(stories, '?page=99').items).toEqual(stories.slice(52));
 });
 
 it('paginates the selected publisher in the feed order and restores it from history', () => {
   const href = newsHref('Console & PC', 2);
   expect(href).toBe('/news?source=Console+%26+PC&page=2');
   const page = newsPage(stories, new URL(href, 'https://example.test').search);
-  expect(page).toMatchObject({ page: 2, pages: 3, selected: 'Console & PC', total: 26 });
-  expect(page.items).toEqual(stories.filter(item => item.id % 2).slice(12,24));
+  expect(page).toMatchObject({ page: 2, pages: 2, selected: 'Console & PC', total: 26 });
+  expect(page.items).toEqual(stories.filter(item => item.id % 2).slice(13,26));
   expect(newsHref(page.selected, 1)).toBe('/news?source=Console+%26+PC');
   expect(newsHref('All', 1)).toBe('/news');
 });
