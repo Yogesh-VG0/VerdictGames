@@ -155,7 +155,7 @@ function AuditEntryRow({ entry }: { entry: AuditEntry }) {
         </div>
         <div className="flex items-center gap-2 shrink-0">
           {entry.entity_type === "game" && (
-            <Link
+            <Link prefetch={false}
               href={`/admin/games/${entry.entity_id}`}
               onClick={(e) => e.stopPropagation()}
               className="text-[10px] text-accent hover:text-accent-hover"
@@ -234,7 +234,7 @@ export default function AdminDashboard() {
           { label: "Stored Community Reviews", value: stats.data?.totalReviews, icon: <FileText className="w-5 h-5" /> as ReactNode, color: "text-pixel-green", href: "/admin/reviews" },
           { label: "Registered Profiles", value: stats.data?.totalUsers, icon: <Users className="w-5 h-5" /> as ReactNode, color: "text-accent", href: "/admin/users" },
         ].map((stat) => (
-          <Link
+          <Link prefetch={false}
             key={stat.label}
             href={stat.href}
             className="rounded-2xl border border-border bg-surface p-4 sm:p-5 hover:border-border-hover hover:shadow-lg transition-all group"
@@ -264,7 +264,7 @@ export default function AdminDashboard() {
           <div className="space-y-3">
             <h2 className="text-lg font-bold text-foreground">Quick Actions</h2>
             <div className="space-y-3">
-              <Link
+              <Link prefetch={false}
                 href="/admin/games/new"
                 className="block rounded-2xl border border-accent/20 bg-accent/5 p-4 hover:border-accent/40 hover:bg-accent/10 transition-all group"
               >
@@ -280,7 +280,7 @@ export default function AdminDashboard() {
                 { href: "/admin/reviews", label: "Write Reviews", desc: "Create editorial reviews or moderate community reviews", icon: <FileText className="w-4 h-4 inline mr-1.5 opacity-60" /> as ReactNode },
                 { href: "/admin/users", label: "Manage Users", desc: "View profiles, review counts, library activity", icon: <Users className="w-4 h-4 inline mr-1.5 opacity-60" /> as ReactNode },
               ].map(q => (
-                <Link
+                <Link prefetch={false}
                   key={q.href}
                   href={q.href}
                   className="block rounded-2xl border border-border bg-surface p-4 hover:border-accent/30 transition-all group"
@@ -326,7 +326,7 @@ export default function AdminDashboard() {
                 <p className="text-secondary">In Scheduled Maintenance, select <code>seed-curated-lists</code> and a single <code>curated_list</code>. Review the result with <code>curated_preview</code> enabled before applying.</p>
                 <a className="text-accent underline" href="https://github.com/Yogesh-VG0/VerdictGames/actions/workflows/scheduled-maintenance.yml">Open Scheduled Maintenance</a>
               </div>}
-              <Link
+              <Link prefetch={false}
                 href="/admin/reviews"
                 className="block rounded-2xl border border-border bg-surface p-4 hover:border-accent/30 transition-all"
               >

@@ -114,7 +114,7 @@ export default function AdminUsersPage() {
                     <td className="px-4 py-3 text-center tabular-nums text-foreground">{u.listCount}</td>
                     <td className="px-4 py-3 text-center tabular-nums text-foreground">{u.libraryCount}</td>
                     <td className="px-4 py-3">
-                      <Link
+                      <Link prefetch={false}
                         href={`/profile/${u.username}`}
                         className="text-xs text-accent hover:text-accent-hover transition-colors"
                       >
@@ -161,7 +161,7 @@ export default function AdminUsersPage() {
                     <p className="text-[9px] text-tertiary uppercase">Joined</p>
                   </div>
                 </div>
-                <Link
+                <Link prefetch={false}
                   href={`/profile/${u.username}`}
                   className="block text-center text-xs text-accent hover:text-accent-hover py-1.5 border-t border-border mt-2 pt-2 transition-colors"
                 >

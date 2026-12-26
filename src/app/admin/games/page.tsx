@@ -114,7 +114,7 @@ export default function AdminGamesPage() {
             {games.data?.total ? `${games.data.total.toLocaleString()} games in database` : "Loading..."}
           </p>
         </div>
-        <Link
+        <Link prefetch={false}
           href="/admin/games/new"
           className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-accent text-accent-foreground text-sm font-medium hover:bg-accent-hover transition-colors"
         >
@@ -230,7 +230,7 @@ export default function AdminGamesPage() {
             ))
           ) : games.data?.games.length ? (
             games.data.games.map((game) => (
-              <Link
+              <Link prefetch={false}
                 key={game.id}
                 href={`/admin/games/${game.id}`}
                 className="flex items-center gap-3 p-4 hover:bg-white/[0.02] transition-colors active:bg-white/[0.04]"
@@ -361,7 +361,7 @@ export default function AdminGamesPage() {
                   </td>
                   <td className="px-4 py-3 text-right">
                     <div className="flex items-center justify-end gap-3">
-                      <Link
+                      <Link prefetch={false}
                         href={`/game/${game.slug}`}
                         target="_blank"
                         className="inline-flex items-center gap-1 text-xs text-secondary hover:text-foreground font-medium transition-colors"
@@ -369,7 +369,7 @@ export default function AdminGamesPage() {
                         View
                         <ExternalLink className="w-3 h-3" />
                       </Link>
-                      <Link
+                      <Link prefetch={false}
                         href={`/admin/games/${game.id}`}
                         className="text-xs text-accent hover:text-accent-hover font-medium transition-colors"
                       >

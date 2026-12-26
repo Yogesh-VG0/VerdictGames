@@ -115,7 +115,7 @@ export default function NewEditorialReviewPage() {
     return (
       <div className="space-y-6">
         <div>
-          <Link href="/admin/editorial" className="text-xs text-tertiary hover:text-accent transition-colors flex items-center gap-1">
+          <Link prefetch={false} href="/admin/editorial" className="text-xs text-tertiary hover:text-accent transition-colors flex items-center gap-1">
             <ArrowLeft className="w-3 h-3" />
             Back to Editorial Reviews
           </Link>

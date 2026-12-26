@@ -49,7 +49,7 @@ export default function AdminShell({ children }: { children: React.ReactNode }) 
         <div className="text-center space-y-4">
           <h1 className="text-2xl font-bold text-foreground">Access Denied</h1>
           <p className="text-secondary">You need admin privileges to access this page.</p>
-          <Link href="/" className="text-accent hover:text-accent-hover text-sm font-medium">
+          <Link prefetch={false} href="/" className="text-accent hover:text-accent-hover text-sm font-medium">
             Go Home
           </Link>
         </div>
@@ -70,7 +70,7 @@ export default function AdminShell({ children }: { children: React.ReactNode }) 
                   Logged in as {user?.username}
                 </p>
               </div>
-              <Link href="/" className="md:hidden text-xs text-tertiary hover:text-accent transition-colors">
+              <Link prefetch={false} href="/" className="md:hidden text-xs text-tertiary hover:text-accent transition-colors">
                 ← Site
               </Link>
             </div>
@@ -79,7 +79,7 @@ export default function AdminShell({ children }: { children: React.ReactNode }) 
                 const active = pathname === item.href ||
                   (item.href !== "/admin" && pathname.startsWith(item.href));
                 return (
-                  <Link
+                  <Link prefetch={false}
                     key={item.href}
                     href={item.href}
                     className={cn(
@@ -96,7 +96,7 @@ export default function AdminShell({ children }: { children: React.ReactNode }) 
               })}
             </nav>
             <div className="hidden md:block mt-4 pt-4 border-t border-border">
-              <Link href="/" className="text-xs text-tertiary hover:text-accent transition-colors">
+              <Link prefetch={false} href="/" className="text-xs text-tertiary hover:text-accent transition-colors">
                 ← Back to Site
               </Link>
             </div>

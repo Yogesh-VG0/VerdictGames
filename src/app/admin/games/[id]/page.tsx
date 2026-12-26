@@ -418,12 +418,12 @@ export default function AdminGameEditor({ params }: { params: Promise<{ id: stri
             </div>
           )}
           <div>
-            <Link href="/admin/games" className="text-xs text-tertiary hover:text-accent transition-colors">
+            <Link prefetch={false} href="/admin/games" className="text-xs text-tertiary hover:text-accent transition-colors">
               ← Back to Games
             </Link>
             <div className="flex items-center gap-2 mt-0.5">
               <h1 className="text-xl font-bold text-foreground">{game.data.title}</h1>
-              <Link
+              <Link prefetch={false}
                 href={`/game/${game.data.slug}`}
                 target="_blank"
                 className="inline-flex items-center gap-1 text-xs text-secondary hover:text-accent font-medium transition-colors"
