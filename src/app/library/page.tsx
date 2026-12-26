@@ -82,7 +82,7 @@ function LibraryContent({ account }: { account: string }) {
           <GradientText text="My Library" gradient={gradient} />
         </h1>
         {stats.isError ? (
-          <p role="alert" className="text-sm text-secondary">Statistics unavailable. <button onClick={() => void stats.refetch()} className="min-h-8 text-accent underline">Try again</button></p>
+          <p role="alert" className="text-sm text-secondary">Library statistics are temporarily unavailable. <button onClick={() => void stats.refetch()} className="min-h-8 text-accent underline">Try again</button></p>
         ) : stats.data && (
           <p className="text-sm tabular-nums text-secondary">{stats.data.totalHours} hours played · Average rating {stats.data.averageRating || "—"}</p>
         )}
