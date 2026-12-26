@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { GAME_DETAIL_COLUMNS, matchesPurchaserOwner } from '../../src/lib/services/document-contract.ts';
@@ -55,4 +56,30 @@ test('requires bounded anonymous RLS and a consistent read-only snapshot before 
   await assert.rejects(run(batch,[batch.at(-1)]),/changed/);
   await assert.rejects(run(batch,[{item:{id:'251',slug:'game-250'}}]),/changed/);
   await assert.rejects(run(batch.toReversed(),[]),/changed/);
+});
+
+test('a fresh anonymous read must match every projected row including live-only identities',async()=>{
+  const { capturePublicDocuments,checkPublicDocuments } = await import('./public-document-pack.mjs');
+  const context={role:'anon',rls:true,ro:'on',isolation:'repeatable read',bounded:true};
+  const options={revision:visibilityExclusions,inventory:[sample,live]};
+  context.started='1000';
+  const input=[{item:live,signature:'a'.repeat(64)},{item:sample,signature:'b'.repeat(64)}];
+  const tx = batch=>({unsafe:async (sql,args)=>{
+    if (!args) return [context];
+    assert.match(sql,/sha256.*row_to_json/);
+    return batch;
+  }});
+  const {stamp,liveSlugs}=await capturePublicDocuments(tx(input),options);
+  assert.deepEqual(liveSlugs,[live.slug]);
+  const digest=createHash('sha256').update(input.map(x=>x.signature).join('')).digest('hex');
+  const compact=[{n:2,last:sample.id,digest}];
+  await assert.rejects(checkPublicDocuments(tx(compact),options,stamp),/newer public snapshot/);
+  context.started='1001';
+  await checkPublicDocuments(tx(compact),options,stamp);
+  await assert.rejects(checkPublicDocuments(tx([{...compact[0],n:1}]),options,stamp),/Incomplete/);
+  for(const change of [{digest:'c'.repeat(64)},{digest:null},{digest:''},{last:'missing'},{n:251}]) {
+    await assert.rejects(checkPublicDocuments(tx([{...compact[0],...change}]),options,stamp),
+      /projection changed|snapshot batch/);
+  }
+  await assert.rejects(checkPublicDocuments(tx(compact),options,undefined),/stamp/);
 });

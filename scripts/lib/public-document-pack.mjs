@@ -1,5 +1,6 @@
 // Node 24 offline qualification. Caller supplies the complete independently
 // admitted inventory for this generation. No network or live fallback here.
+import { createHash } from 'node:crypto';
 import { GAME_DETAIL_COLUMNS, needsLivePurchaserPath } from '../../src/lib/services/document-contract.ts';
 import { withdrawnCatalogueFallback } from '../../src/lib/catalogue-withdrawal-fallback.ts';
 import { visibilityExclusions } from '../../src/lib/catalogue-admission.ts';
@@ -37,10 +38,30 @@ export function packPublicGameDocuments({ records, inventory, revision }) {
 
 // Pass an already scoped read-only transaction. This helper never switches
 // roles, opens a connection, persists a snapshot or reads credentials.
-export async function readPublicGameDocuments(tx, { inventory, revision }) {
+export async function readPublicGameDocuments(tx, options) {
+  return (await publicSnapshot(tx, options, 'read')).records;
+}
+
+// Offline rehearsal only. Capture the database's exact projected bytes before
+// driver JSON conversion. Compare in a NEW anonymous transaction after rendering.
+// This detects drift up to that snapshot. Serving still requires live admission.
+export async function capturePublicDocuments(tx, options) {
+  const {records, stamp} = await publicSnapshot(tx, options, 'capture');
+  return { ...packPublicGameDocuments({ ...options, records }), stamp };
+}
+
+export async function checkPublicDocuments(tx, options, stamp) {
+  if (!Number.isSafeInteger(stamp?.started) || stamp.started<=0 ||
+      typeof stamp.digest !== 'string' || !/^[0-9a-f]{64}$/.test(stamp.digest)) throw Error('Invalid public snapshot stamp');
+  const current = await publicSnapshot(tx, options, 'check', stamp.started);
+  if (current.stamp.digest !== stamp.digest) throw Error('Public projection changed after capture');
+}
+
+async function publicSnapshot(tx, { inventory, revision }, mode, after = 0) {
   if (revision !== visibilityExclusions || !Array.isArray(inventory) ||
       inventory.length === 0 || inventory.length > 10000) throw Error('Invalid inventory contract');
   const [context] = await tx.unsafe(`SELECT current_user AS role,
+    (extract(epoch FROM transaction_timestamp())*1000000)::bigint::text AS started,
     row_security_active('public.games') AS rls,
     current_setting('transaction_read_only') AS ro,
     current_setting('transaction_isolation') AS isolation,
@@ -50,30 +71,62 @@ export async function readPublicGameDocuments(tx, { inventory, revision }) {
       context.isolation !== 'repeatable read' || context.bounded !== true) {
     throw Error('Unqualified public snapshot transaction');
   }
+  const started = Number(context.started);
+  if (mode !== 'read' && (!Number.isSafeInteger(started) || started<=after)) {
+    throw Error('Required a newer public snapshot transaction');
+  }
   const expected = new Map(inventory.map(({id,slug}) => [id,slug]));
   if (expected.size !== inventory.length) throw Error('Duplicate inventory identity');
   const fields = GAME_DETAIL_COLUMNS.map(column => '"' + column + '"').join(',');
+  const proof = createHash('sha256').update(revision).update(JSON.stringify([...expected]));
+  const signature = "encode(sha256(convert_to(row_to_json(g)::text,'UTF8')),'hex')";
+  const projection = mode === 'check'
+    ? "count(*)::int AS n, max(g.id::text COLLATE \"C\") AS last, " +
+      "encode(sha256(convert_to(coalesce(string_agg(" + signature + ", '' ORDER BY g.id), ''),'UTF8')),'hex') AS digest"
+    : 'row_to_json(g) AS item' + (mode === 'capture' ? ', ' + signature + ' AS signature' : '');
   const records = [];
-  let cursor;
+  let cursor, checked = 0;
   const size = 250;
   for (let page = 0; page <= Math.floor(inventory.length / size); page++) {
     const batch = await tx.unsafe(
-      'SELECT row_to_json(g) AS item FROM (SELECT ' + fields + ' FROM public.games ' +
+      'SELECT ' + projection + ' FROM (SELECT ' + fields + ' FROM public.games ' +
       (cursor ? 'WHERE id > $1::uuid ' : '') + 'ORDER BY id LIMIT 250) g',
       cursor ? [cursor] : [],
     );
+    if (mode === 'check') {
+      const { n, last, digest } = batch[0] ?? {};
+      if (batch.length !== 1 || !Number.isInteger(n) || n<0 || n>size ||
+          typeof digest !== 'string' || !/^[0-9a-f]{64}$/.test(digest) ||
+          (n===0 ? last!==null : typeof last!=='string' || !expected.has(last) || (cursor && last<=cursor))) {
+        throw Error('Invalid public snapshot batch');
+      }
+      checked += n;
+      proof.update(digest);
+      if (n < size) {
+        if (checked !== inventory.length) throw Error('Incomplete public inventory');
+        return {stamp:{started,digest:proof.digest('hex')}};
+      }
+      cursor = last;
+      continue;
+    }
+    const pageHash = createHash('sha256');
     if (batch.length > size) throw Error('Oversized public batch');
-    for (const { item } of batch) {
+    for (const { item, signature } of batch) {
       if (!item || typeof item.id !== 'string' || typeof item.slug !== 'string' ||
           (cursor && item.id <= cursor) || expected.get(item.id) !== item.slug) {
         throw Error('Public inventory changed');
       }
+      if (mode !== 'read') {
+        if (typeof signature !== 'string' || !/^[0-9a-f]{64}$/.test(signature)) throw Error('Invalid projection signature');
+        pageHash.update(signature);
+      }
       cursor = item.id;
       records.push(item);
     }
+    proof.update(pageHash.digest('hex'));
     if (batch.length < size) {
       if (records.length !== inventory.length) throw Error('Incomplete public inventory');
-      return records;
+      return { records, stamp:{started,digest:proof.digest('hex')} };
     }
   }
   throw Error('Exceeded public inventory budget');
