@@ -42,10 +42,37 @@ export async function findStudioNames(slug: string, read: (pattern: string) => P
   return names.length ? names : undefined;
 }
 const readStudioNames = (pattern: string) => Promise.resolve(getPublicSupabase().from('games').select('d:developer')
-  .ilike('developer', pattern).limit(400).abortSignal(AbortSignal.timeout(2500)).then(({ data, error }) => {
+  .ilike('developer', pattern).limit(401).abortSignal(AbortSignal.timeout(2500)).then(({ data, error }) => {
     if (error) throw error;
+    // A truncated result could silently cache an incomplete studio for hours.
+    if (data && data.length > 400) return [];
     return (data ?? []).flatMap(row => row.d ? [row.d] : []);
   }));
+
+function groupDeveloperNames(names: Iterable<string>) {
+  const namesBySlug = Object.create(null) as Record<string, string[]>;
+  for (const name of names) {
+    const slug = slugify(name);
+    if (!(slug in namesBySlug)) namesBySlug[slug] = [];
+    namesBySlug[slug].push(name);
+  }
+  return namesBySlug;
+}
+
+// Opt in only after the invoker function has been independently qualified.
+// The array is one scalar result, not a PostgREST row page. Never sort again
+// in JS: the database collation determines the preferred spelling.
+const loadDistinctDirectory = compactPublicCache(async () => {
+  const { data, error } = await getPublicSupabase().rpc('studio_directory_names_v1')
+    .abortSignal(AbortSignal.timeout(PUBLIC_DATABASE_READ_TIMEOUT_MS));
+  if (error) throw error;
+  if (!Array.isArray(data) || data.length > 20_000 ||
+      !data.every(name => typeof name === 'string' && name.length > 0 && name.length <= 1_000) ||
+      new Set(data).size !== data.length) {
+    throw new Error('Invalid or incomplete studio directory');
+  }
+  return groupDeveloperNames(data);
+}, ['developer-distinct-v1'], { revalidate: DEVELOPER_PAGE_REVALIDATE_SECONDS, tags: ['public-explore'] });
 
 const loadDeveloperDirectory = compactPublicCache(coalesceCatalogueRead(async () => {
   const db = getPublicSupabase();
@@ -64,13 +91,7 @@ const loadDeveloperDirectory = compactPublicCache(coalesceCatalogueRead(async ()
     after = last;
   }
 
-  const namesBySlug = Object.create(null) as Record<string, string[]>;
-  for (const name of names) {
-    const slug = slugify(name);
-    if (!(slug in namesBySlug)) namesBySlug[slug] = [];
-    namesBySlug[slug].push(name);
-  }
-  return namesBySlug;
+  return groupDeveloperNames(names);
 }).bind(null), ['developer-directory-v3'], { revalidate: DEVELOPER_PAGE_REVALIDATE_SECONDS, tags: ['public-explore'] });
 
 // A newly published developer can be linked between alias scans.
@@ -142,6 +163,11 @@ export const loadDeveloperHub = cache(async (slug: string, documentRead = false)
       throw new Error('Developer directory snapshot expired');
     }
     names = Object.hasOwn(directory.groups, slug) ? directory.groups[slug] : undefined;
+  } else if (process.env.DEVELOPER_DISTINCT_RPC_ENABLED === 'true') {
+    // Avoid starting a second scan or returning a partial spelling match
+    // while a single authoritative read is pending.
+    const directory = await loadDistinctDirectory();
+    names = Object.hasOwn(directory, slug) ? directory[slug] : undefined;
   } else {
     // Index every spelling once per shared directory refresh, retaining their
     // original order for the canonical name and membership query.
