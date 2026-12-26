@@ -380,7 +380,11 @@ async function getCachedGameRecord(args: {
     let pending: Promise<GameRow | null> | undefined;
     const fetchRecord = () => pending ??= fetchGameRecord(args);
     const read = (revalidate: number) => compactPublicCache(fetchRecord, key, { revalidate })();
-    const record = await read(lifetime);
+    const cached = await read(lifetime);
+    // Next can return the previous value when a stale entry fails to
+    // refresh. If this render started a source read, use its outcome so
+    // ISR keeps the old document stale and retries after recovery.
+    const record = documentRead && pending ? await pending : cached;
     if (record) return { record };
 
     const checkMiss = () => read(GAME_DETAIL_MISS_REVALIDATE_SECONDS);

@@ -156,6 +156,25 @@ describe('game-detail slug deadline with the installed SDK and Next cache', () =
     expect(attempts).toHaveLength(3);
   });
 
+  it('does not certify an expired document for another six hours after a failed row refresh', async () => {
+    const { loadGameDetail } = await import('./game-detail');
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    const readPage = () => workAsyncStorage.run({ route: '/game/[slug]', incrementalCache },
+      () => loadGameDetail({ slug: 'hades', includePublishedFields: false }));
+    const attempts = useTransport({ after: 10 }, { after: 10, status: 400 }, { after: 10 });
+    const first = readPage();
+    await vi.advanceTimersByTimeAsync(10);
+    expect((await first).status).toBe('ok');
+    await vi.advanceTimersByTimeAsync(21600_001);
+    const failed = readPage().then(() => false, () => true);
+    await vi.advanceTimersByTimeAsync(20);
+    expect(await failed).toBe(true);
+    const recovered = readPage();
+    await vi.advanceTimersByTimeAsync(20);
+    expect((await recovered).status).toBe('ok');
+    expect(attempts).toHaveLength(3);
+  });
+
   it('leaves the optional uncached projection to the API when rendering an ISR page', async () => {
     const { default: render, generateMetadata } = await import('@/app/game/[slug]/page');
     const provider = 'https://fixture.index.workers.dev';
