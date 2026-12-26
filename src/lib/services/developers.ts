@@ -21,7 +21,7 @@ export const DEVELOPER_PAGE_REVALIDATE_SECONDS = 21600;
 const DEVELOPER_API_REVALIDATE_SECONDS = 3600;
 
 // Description is read for public-content filtering and never serialized.
-const developerCardColumns = 'id,slug,title,description,is_adult,developer,steam_app_id,cover_image,platforms,genres,tags,release_date,release_status,is_provisional,score,verdict_label,verdict_score,confidence,review_count,critic_score,igdb_rating,rawg_metacritic,steam_total_count,user_score,score_source';
+const developerCardColumns = 'id,slug,title,description,is_adult,developer,steam_app_id,rawg_id,igdb_id,cover_image,platforms,genres,tags,release_date,release_status,is_provisional,score,verdict_label,verdict_score,confidence,review_count,critic_score,igdb_rating,rawg_metacritic,steam_total_count,user_score,score_source';
 
 const PUBLIC_DATABASE_READ_TIMEOUT_MS = 10_000;
 

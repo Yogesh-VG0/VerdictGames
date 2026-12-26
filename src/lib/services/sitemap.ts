@@ -75,7 +75,7 @@ const readSitemapWindow = (windowId: number) => {
     // Community URLs must reflect privacy changes immediately in their own no-store feed.
     const games = await collectSitemapRows(async (after, size) => {
       let query = supabase.from('games')
-        .select('id, slug, title, is_adult, developer, rawg_id, steam_app_id, cover_image, score, tags, genres, description')
+        .select('id, slug, title, is_adult, developer, rawg_id, igdb_id, steam_app_id, cover_image, score, tags, genres, description')
         .order('id', { ascending: true }).limit(size);
       if (after) query = query.gt('id', after);
       const { data, error } = await query.abortSignal(AbortSignal.timeout(10000));

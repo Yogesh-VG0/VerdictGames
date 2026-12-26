@@ -78,6 +78,7 @@ describe('cold sitemap reads', () => {
       ['/developers/second', 0.6, 'weekly'], ['/developers/third', 0.6, 'weekly'],
     ]);
     expect(selected).toContain('rawg_id');
+    expect(selected).toContain('igdb_id');
     expect(cache.mock.calls[0][1]).toContain('fixture-revision');
   });
 

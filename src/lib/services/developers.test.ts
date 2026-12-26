@@ -13,7 +13,7 @@ vi.mock('@/lib/supabase/public', () => ({ getPublicSupabase: () => ({ from: () =
   const query: Record<string, unknown> = {};
   for (const method of ['not', 'neq', 'order', 'limit', 'abortSignal']) query[method] = () => query;
   query.gt = (field: string, cursor: string) => { if (field === "developer") after = cursor; return query; };
-  query.select = (columns: string) => { directory = columns === 'd:developer'; if (!directory) expect(columns.split(',')).toContain('is_adult'); return query; };
+  query.select = (columns: string) => { directory = columns === 'd:developer'; if (!directory) expect(columns.split(',')).toEqual(expect.arrayContaining(['is_adult','steam_app_id','rawg_id','igdb_id'])); return query; };
   query.in = (_column: string, values: string[]) => { names = values; return query; };
   query.then = (resolve: (value: unknown) => unknown) => {
     if (directory) {
