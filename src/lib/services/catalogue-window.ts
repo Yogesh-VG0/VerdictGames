@@ -1,10 +1,10 @@
 const sixHours = 6 * 60 * 60 * 1000;
 
-// The hosted admission slots start at 02:53, 08:53, 14:53 and 20:53 UTC.
-// Leave room for provider verification and publication. Keep four sitemap
-// scans a day and stagger them away from the larger Browse builds.
+// Only the 08:53 and 20:53 UTC feeds admit games. Wait out the full
+// 30-minute slot plus seven minutes for publication. Keep four sitemap
+// windows daily, staggered away from the larger Browse builds.
 export function sitemapWindow(now: number) {
-  return Math.floor((now - (3 * 60 + 10) * 60_000) / sixHours);
+  return Math.floor((now - (3 * 60 + 30) * 60_000) / sixHours);
 }
 
 // Discovery includes day-dependent facets, so rotate at midnight UTC and

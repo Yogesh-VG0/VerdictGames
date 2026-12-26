@@ -5,7 +5,8 @@ it('rotates the sitemap after each admission with four scans a day',()=>{
   const start = Date.parse('2026-12-31T00:00:00Z');
   for (const hour of [2,8,14,20]) {
     const slot = start + (hour*60+53)*60000;
-    const change = slot + 17*60000;
+    const change = slot + 37*60000;
+    expect(sitemapWindow(slot+30*60000)).toBe(sitemapWindow(slot));
     expect(sitemapWindow(change-1)).toBe(sitemapWindow(slot));
     expect(sitemapWindow(change)).toBe(sitemapWindow(slot)+1);
   }
