@@ -1,3 +1,4 @@
+import { discoveryWindows } from './catalogue-window';
 import { reviewedSpelling, unreviewedSpellings } from '../utils/catalogue-spelling.mjs';
 import { isLegacySharedSteamListing } from '../utils/steam-identity.mjs';
 import { hasEarlyAccessSignal, hasKnownFullRelease, hasUnavailableStatus, hasUnreleasedStatus } from '../utils/release-status';
@@ -122,7 +123,7 @@ function packSnapshot(index: object) {
 // minify it differently. A bound callback has one native representation, so
 // both share this entry and it survives a deployment. The explicit key parts
 // identify the shape and the reviewed evidence.
-const snapshot = unstable_cache((async (denied:string[], utcDay:string) => {
+const snapshot = unstable_cache((async (denied:string[], {day:utcDay}: ReturnType<typeof discoveryWindows>['current']) => {
   requireSavedSnapshot();
   return prepareDiscoverySnapshot(denied,async (after,signal,size) => {
   let query = getPublicSupabase().from('games').select(compactColumns,after ? {} : {count:'exact'})
@@ -137,19 +138,17 @@ const snapshot = unstable_cache((async (denied:string[], utcDay:string) => {
   if (error) throw error;
   return data as unknown as Source[];
 });
-}).bind(null), ['discovery-public-v9',visibilityExclusions,evidenceRevision], {revalidate:21600,tags:['discovery-index','public-explore']});
+}).bind(null), ['discovery-public-v10',visibilityExclusions,evidenceRevision], {revalidate:21600,tags:['discovery-index','public-explore']});
 
 let current: {packed:string; index: ReturnType<typeof buildDiscoveryIndex> & ReturnType<typeof browseFacets> & { studios?: StudioEntry[] }} | undefined;
 const shareBuild = sharePending<string>();
 async function readIndex() {
   const denied = checkedExclusions(process.env.VERDICT_DISCOVERY_EXCLUSIONS ?? '');
-  const now = Date.now();
-  const day = new Date(now).toISOString().slice(0,10);
-  // Exclusions, day and reviewed evidence all decide membership.
-  const build = shareBuild(JSON.stringify([denied,day,evidenceRevision]),() => snapshot(denied,day));
-  const yesterday = new Date(now-86400000).toISOString().slice(0,10);
+  const windows = discoveryWindows(Date.now());
+  const build = shareBuild(JSON.stringify([denied,windows.current.id,evidenceRevision]),
+    () => snapshot(denied,windows.current));
   const packed = await readCurrentOrSaved(build,
-    () => readSavedOnly(() => snapshot(denied,yesterday)), finishAfterResponse);
+    () => readSavedOnly(() => snapshot(denied,windows.previous)), finishAfterResponse);
   if (current?.packed !== packed) {
     const index = JSON.parse(gunzipSync(Buffer.from(packed,'base64'),{maxOutputLength:16000000}).toString('utf8'));
     current = {packed,index};

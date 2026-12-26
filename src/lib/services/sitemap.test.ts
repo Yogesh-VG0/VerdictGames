@@ -47,7 +47,7 @@ describe('cold sitemap reads', () => {
     };
     from.mockReturnValue(query);
     vi.useFakeTimers({ toFake: ['Date'] });
-    for (const time of ['00:00:00', '05:59:59', '06:00:00']) {
+    for (const time of ['03:10:00', '09:09:59', '09:10:00']) {
       vi.setSystemTime(new Date('2026-12-23T' + time + 'Z'));
       await loadSitemap();
     }

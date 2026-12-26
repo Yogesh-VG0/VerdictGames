@@ -1,3 +1,4 @@
+import { sitemapWindow } from './catalogue-window';
 import type { MetadataRoute } from "next";
 import { unstable_cache } from "next/cache";
 import { SITE_URL } from "@/lib/seo";
@@ -91,7 +92,7 @@ const readSitemapWindow = (windowId: number) => {
       url: `${SITE_URL}/developers/${slug}`, changeFrequency: 'weekly', priority: 0.6,
     }));
     return [...gamePages, ...developerPages];
-  }).bind(null), ["sitemap-catalogue-v11", evidenceRevision, String(windowId)], {
+  }).bind(null), ["sitemap-catalogue-v12", evidenceRevision, String(windowId)], {
     revalidate: SITEMAP_REVALIDATE_SECONDS, tags: ['public-explore'],
   })();
 };
@@ -100,7 +101,7 @@ const readSitemapWindow = (windowId: number) => {
 // seconds, then serve the previous complete window while it finishes.
 const shareSitemap = sharePending<MetadataRoute.Sitemap>();
 function getCachedDynamicSitemapPages() {
-  const windowId = Math.floor(Date.now() / (1000 * SITEMAP_REVALIDATE_SECONDS));
+  const windowId = sitemapWindow(Date.now());
   return readCurrentOrSaved(shareSitemap(String(windowId), () => readSitemapWindow(windowId)),
     () => readSavedOnly(() => readSitemapWindow(windowId - 1)), finishAfterResponse, 8000);
 }
