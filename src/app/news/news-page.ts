@@ -1,7 +1,7 @@
 import { newsPublisher } from '@/components/newsPublisher';
 import type { GXNewsItem } from '@/lib/types';
 
-export const NEWS_PAGE_SIZE = 12;
+export const NEWS_PAGE_SIZE = 13;
 
 export function newsPage(articles: GXNewsItem[], search: string) {
   const params = new URLSearchParams(search);

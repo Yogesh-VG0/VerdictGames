@@ -1,6 +1,7 @@
 "use client";
 
 import { useState, useRef, useCallback, useEffect } from "react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useAuth } from "@/hooks/useAuth";
 import AuthModal from "@/components/AuthModal";
@@ -336,6 +337,14 @@ export default function SettingsPage() {
           <span className="text-sm text-danger">{(saveMutation.error as Error).message}</span>
         )}
       </div>
+
+      <section className="space-y-2 rounded-2xl border border-border bg-surface p-5 sm:p-6">
+        <h2 className="font-semibold text-foreground">Password</h2>
+        <p className="text-sm text-secondary">Verify your email, then choose a new password. You’ll return Home after saving.</p>
+        <Link href="/reset-password?verify=1" prefetch={false} className="inline-flex min-h-11 items-center rounded-xl border border-border px-4 text-sm font-medium hover:bg-surface-2">
+          Set a new password
+        </Link>
+      </section>
 
       {/* Danger Zone */}
       <div className="rounded-2xl border border-danger/20 bg-danger/5 p-5 sm:p-6 space-y-3">

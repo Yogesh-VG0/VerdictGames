@@ -65,6 +65,10 @@ const contracts = {
     any('platformer', '2d platformer', '3d platformer', 'precision platformer', 'puzzle platformer', 'collectathon')],
   'best-roguelikes-roguelites': [78, 50, 0, (_genre, _tag, any) =>
     any('roguelike', 'roguelite', 'rogue like', 'rogue lite', 'roguevania', 'roguelike deckbuilder')],
+  'critics-and-players-2026': [80, 100, 0, (_genre, _tag, _any, row) =>
+    row.release_date.startsWith('2026-') && (row.critic_source_count ?? 0) >= 1 && (row.critic_score ?? 0) >= 80],
+  'puzzle-adventures': [80, 100, 0, (genre, tag, any) =>
+    (genre('puzzle') || tag('puzzle platformer')) && any('adventure', 'exploration', 'story rich')],
   'critically-acclaimed-2024': [80, 50, 0, (_genre, _tag, _any, row) =>
     row.release_date.startsWith('2024-') && (row.critic_source_count ?? 0) >= 1 && (row.critic_score ?? 0) >= 80],
   'best-multiplayer-experiences': [76, 50, 0, (_genre, _tag, any) => any(...multiplayer)],

@@ -95,7 +95,26 @@ const MIN_ALLTIME_REVIEWS = 50;   // for all-time lists (higher bar for classics
 // Confidence-weighted score SQL (inlined in ORDER BY):
 // (score::float * GREATEST(review_count, 0) + 75.0 * 200.0) / (GREATEST(review_count, 0) + 200.0) DESC
 
+// New collections use the existing, revalidated shared page. Keep them out
+// of all other paths, including direct seeding, until separately enabled.
+const extraCollections = hosted && !requested && !preview &&
+  process.env.VERDICT_EDITORIAL_COLLECTIONS === 'year-end-v1' ? [
+    {
+      slug: 'critics-and-players-2026',
+      title: '2026 releases with a second opinion',
+      description: 'Full releases in 2026 with both a Verdict and a critic score of 80 or more, backed by at least 100 scoring reviews. Includes games leaving Early Access.',
+      tags: ['editorial', '2026', 'critics'],
+    },
+    {
+      slug: 'puzzle-adventures',
+      title: 'Puzzle adventures worth getting lost in',
+      description: 'Explore strange places and piece together their stories. Each pick pairs puzzle mechanics with adventure, exploration or narrative.',
+      tags: ['editorial', 'puzzle', 'adventure'],
+    },
+  ] : [];
+
 const LIST_BLUEPRINTS = [
+  ...extraCollections,
   // ── 1. Best Recent Single-Player RPGs ──
   // FIX: Require explicit single-player tags, exclude multiplayer-focused games
   {
@@ -782,7 +801,7 @@ for (const blueprint of selectedBlueprints) {
     await readAutomaticCuratedPlacements(read, blueprint.slug),
     await readCuratedAppearanceCounts(read, allIds, Object.keys(shared.shortlists), blueprint.slug)) : null;
   const constrainedIds = selection?.ids ?? selectEditorialIds([...retained, ...allIds], gameAppearanceCount, Math.max(12, retained.length));
-  if (/^most-wanted-\d{4}$/.test(blueprint.slug) && constrainedIds.length < ANNUAL_LIST_TARGET) {
+  if ((extraCollections.includes(blueprint) || /^most-wanted-\d{4}$/.test(blueprint.slug)) && constrainedIds.length < ANNUAL_LIST_TARGET) {
     console.log('  Evidence does not support a complete edition; preserving existing placements');
     skipped++;
     continue;

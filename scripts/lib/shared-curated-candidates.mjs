@@ -89,11 +89,16 @@ export function chooseRegularCuratedPlacements(retained, ranked, automatic, appe
   const limit = Math.max(12, retained.length);
   const positions = new Map(ranked.map((id, index) => [id, index]));
   const position = id => positions.get(id) ?? Infinity;
-  const weakest = retained.filter(id => automatic.has(id)).reduce((worst, id) =>
-    worst === null || position(id) > position(worst) ? id : worst, null);
-  const challenger = ranked.find(id => !retained.includes(id) && (appearances.get(id) ?? 0) < 3);
-  const replace = retained.length >= limit && weakest && challenger &&
-    position(challenger) < position(weakest);
+  const otherLists = id => appearances.get(id) ?? 0;
+  const challenger = ranked.find(id => !retained.includes(id) && otherLists(id) < 3);
+  // Only displace an automatic pick that ranks below the challenger. Prefer
+  // retiring a frequent repeat over removing a unique pick from its only list.
+  const eligible = retained.filter(id => automatic.has(id) && challenger &&
+    position(challenger) < position(id));
+  const weakest = eligible.sort((a, b) =>
+    Number(otherLists(b) >= 3) - Number(otherLists(a) >= 3) ||
+    position(b) - position(a))[0];
+  const replace = retained.length >= limit && weakest && challenger;
   const candidates = replace ? retained.map(id => id === weakest ? challenger : id) : retained;
   const ids = [...candidates, ...selectEditorialIds(ranked.filter(id => !candidates.includes(id)), appearances, limit - candidates.length)];
   return { ids, automaticPlacementIds: ids.filter(id => automatic.has(id) || !retained.includes(id)) };

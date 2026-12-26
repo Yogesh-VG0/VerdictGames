@@ -93,7 +93,7 @@ export default function HomepageClientSections({
               linkLabel={discoverTab === "deals" ? "See all deals" : discoverTab === "free" ? "See all free games" : "All releases"}
               icon={<Gamepad2 className="w-5 h-5" />}
               subtitle={discoverTab === 'new' ? 'Picks from the last 90 days' : undefined}
-              gradient="linear-gradient(90deg, #06b6d4 0%, #3b82f6 25%, #8b5cf6 50%, #3b82f6 75%, #06b6d4 100%)"
+              gradient="var(--rail-releases)"
             />
             <div className="flex items-center gap-1.5 sm:gap-2.5 mb-5 overflow-x-auto no-scrollbar pb-1">
               {DISCOVER_TABS.map((tab) => (
@@ -118,10 +118,11 @@ export default function HomepageClientSections({
               <>
                 {initialNewReleases.length > 0 ? (
                   <HorizontalScroll>
-                    {initialNewReleases.filter((game) => game.coverImage).map((game) => (
+                    {initialNewReleases.map((game) => (
                       <GameCard
                         key={game.id}
                         game={game}
+                        belowHero
                         prefetch={false}
                         className={CARD_WIDTH}
                       />
@@ -142,7 +143,7 @@ export default function HomepageClientSections({
                     {deals.data.map((deal) => (
                       <div
                         key={deal.id}
-                        className={`${CARD_WIDTH} h-full`}
+                        className={CARD_WIDTH}
                       >
                         <GXDealCard deal={deal} />
                       </div>
@@ -163,17 +164,9 @@ export default function HomepageClientSections({
                     {gxFreeToPlay.data.slice(0, 20).map((game) => {
                       const gameHref = game.gameSlug ? `/game/${game.gameSlug}` : null;
                       const artwork = (
-                        <div className="relative aspect-[3/4] overflow-hidden">
-                          {game.cover && (
-                            <OrientedCardImage layout="portrait"
-                              image={game.cover}
-                              alt={game.title}
-                              sizes="(max-width: 640px) 50vw, 20vw"
-                              className="transition-transform duration-700 group-hover:scale-110"
-                              priority={false}
-                              fallbackClassName="bg-surface-2"
-                            />
-                          )}
+                        <div className="relative catalogue-poster-frame overflow-hidden">
+                          <OrientedCardImage layout="portrait" image={game.cover ?? null} alt={game.title}
+                            sizes="(max-width: 640px) 50vw, 20vw" belowHero />
                           <div className="absolute inset-0 bg-gradient-to-t from-black/80 via-black/20 to-transparent" />
                           <div className="absolute top-2.5 left-2.5">
                             <span className="text-[10px] font-bold text-white bg-pixel-green/80 backdrop-blur-md px-2 py-0.5 rounded-lg border border-white/10">
@@ -186,7 +179,7 @@ export default function HomepageClientSections({
                       return (
                         <div
                           key={game.id}
-                          className={`${CARD_WIDTH} h-full`}
+                          className={CARD_WIDTH}
                         >
                           <div className="flex flex-col h-full group rounded-2xl border border-border bg-surface overflow-hidden card-shimmer hover:border-pixel-green/30 transition-all duration-300">
                             {gameHref ? (
@@ -197,12 +190,12 @@ export default function HomepageClientSections({
                             <div className="p-3 flex-1 flex flex-col gap-1.5">
                               {gameHref ? (
                                 <Link href={gameHref} prefetch={false}>
-                                  <h3 className="text-sm font-semibold text-foreground leading-tight line-clamp-1 group-hover:text-pixel-green transition-colors">
+                                  <h3 className="catalogue-card-title text-sm font-semibold text-foreground leading-5 line-clamp-2 group-hover:text-pixel-green transition-colors">
                                     {game.title}
                                   </h3>
                                 </Link>
                               ) : (
-                                <h3 className="text-sm font-semibold text-foreground leading-tight line-clamp-1 group-hover:text-pixel-green transition-colors">
+                                <h3 className="catalogue-card-title text-sm font-semibold text-foreground leading-5 line-clamp-2 group-hover:text-pixel-green transition-colors">
                                   {game.title}
                                 </h3>
                               )}
@@ -249,16 +242,12 @@ export default function HomepageClientSections({
                   title={showingPersonalized ? "Recommended For You" : "Worth Playing"}
                   icon={<Gem className="w-5 h-5" />}
                   subtitle={showingPersonalized ? "Inspired by genres in your library" : personalized.isError && sessionId ? "Showing curated picks while library recommendations are unavailable" : "More picks across genres and eras"}
-                  gradient="linear-gradient(90deg, #a855f7 0%, #6366f1 25%, #ec4899 50%, #a855f7 75%, #6366f1 100%)"
+                  gradient="var(--rail-recommended)"
                 />
                 <HorizontalScroll>
-                  {recommendedGames.filter((game) => game.coverImage).map((game) => (
-                    <div key={game.id} className={`${CARD_WIDTH} h-full`}>
-                      <div
-                      >
-                        <GameCard game={{ ...game, trendingReason: undefined }} prefetch={false} />
-                      </div>
-                    </div>
+                  {recommendedGames.map((game) => (
+                    <GameCard key={game.id} className={CARD_WIDTH} belowHero
+                      game={{ ...game, trendingReason: undefined }} prefetch={false} />
                   ))}
                 </HorizontalScroll>
               </>

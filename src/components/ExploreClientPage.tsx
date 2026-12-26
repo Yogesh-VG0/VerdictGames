@@ -16,7 +16,7 @@ import { calendarPlatformOption, PlatformMarks } from "@/components/ui/PlatformI
 import UpcomingPreview from "@/components/UpcomingPreview";
 import RawgInterest from "@/components/RawgInterest";
 import CatalogueCardArtwork, { CatalogueCardSkeleton } from "@/components/CatalogueCardArtwork";
-import { catalogueGameHref, upcomingGameHref } from "@/lib/utils/artwork";
+import { catalogueGameHref, selectCardArtwork, upcomingGameHref } from "@/lib/utils/artwork";
 import CatalogueCardDestination from "@/components/CatalogueCardDestination";
 import { EXPLORE_GENRES, EXPLORE_MAX_PAGE, EXPLORE_PAGE_SIZE, EXPLORE_PAGE_SIZES, EXPLORE_PLATFORMS, exploreFilterKey, visibleExploreSorts, parseExploreFilters } from "@/lib/utils/explore-filters";
 import { ExploreHeader } from './ExploreNavigation';
@@ -33,7 +33,7 @@ function formatNumber(n: number): string {
   return String(n);
 }
 
-function GameCard({ game, rank, compact, recent, interest, priority = false, showRating = true }: { interest?: "toplay" | "added"; recent: boolean; game: RawgListGameItem; rank?: number; compact: boolean; priority?: boolean; showRating?: boolean }) {
+function GameCard({ game, rank, wide, compact, recent, interest, priority = false, showRating = true }: { interest?: "toplay" | "added"; recent: boolean; game: RawgListGameItem; rank?: number; wide: boolean; compact: boolean; priority?: boolean; showRating?: boolean }) {
   const evidence = showRating && game.metricSource === 'rawg'
     ? rawgRatingEvidence(game.rating, game.ratingsCount) : null;
   const destination = showRating ? catalogueGameHref(game) : upcomingGameHref(game);
@@ -41,10 +41,7 @@ function GameCard({ game, rank, compact, recent, interest, priority = false, sho
               : game.tba ? 'TBA' : game.releaseWindow ?? (recent ? formatReleaseTiming(resolveReleaseTiming(game.released)) : game.released?.slice(0, 4))) || 'TBA';
   const score = game.metricSource === 'catalogue' && game.verdictScore
     ? Math.round(game.verdictScore) : null;
-  const useAlternateCover = game.imageKind !== 'cover' && game.landscapeImageKind === 'cover' && Boolean(game.landscapeImage);
-  const image = useAlternateCover ? game.landscapeImage : game.image ?? game.landscapeImage;
-  const imageKind = useAlternateCover || !game.image ? game.landscapeImageKind : game.imageKind;
-  const fallback = useAlternateCover ? game.image : game.landscapeImage;
+  const artwork = selectCardArtwork(game, wide);
   return (
     <article className="signal-card relative flex flex-col overflow-hidden rounded-2xl border border-border bg-surface hover:border-border-hover">
     <CatalogueCardDestination
@@ -52,12 +49,10 @@ function GameCard({ game, rank, compact, recent, interest, priority = false, sho
       prefetch={false}
       className={cn("group relative flex flex-1 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent", compact ? "items-center" : "flex-col")}
     >
-      <div className={cn("relative", compact && "w-24 shrink-0 sm:w-20")}>
-        <CatalogueCardArtwork image={image ?? fallback ?? null} imageKind={imageKind}
-          alternate={image && fallback && fallback !== image ? fallback : undefined}
-          layout="portrait" priority={priority}
-          sizes={compact ? "112px" : "(max-width: 639px) 48vw, (max-width: 1023px) 33vw, (max-width: 1535px) 20vw, 280px"} />
-        {!destination && <span className="absolute right-2 top-2 rounded-md bg-black/85 px-2 py-1 text-xs font-medium text-white">Preview</span>}
+      <div className={cn("relative", compact && (wide ? "w-24 shrink-0 sm:w-36" : "w-20 shrink-0"))}>
+        <CatalogueCardArtwork {...artwork} layout={wide ? "landscape" : "portrait"} priority={priority}
+          sizes={compact ? "144px" : wide ? "(max-width: 639px) 48vw, (max-width: 1023px) 33vw, 336px" : "(max-width: 639px) 48vw, (max-width: 1023px) 33vw, (max-width: 1535px) 20vw, 280px"} />
+        {!destination && <span className="absolute bottom-1.5 right-1.5 rounded-md bg-black/85 px-1.5 py-0.5 text-xs font-medium text-white">Preview</span>}
         {rank != null && <span className="absolute top-2 left-2 rounded-lg border border-white/10 bg-black/75 px-2 py-1 text-xs font-bold text-white">#{rank}</span>}
       </div>
       <div className={cn("flex min-w-0 flex-1 flex-col gap-1.5 p-2.5 sm:p-3", compact &&
@@ -189,6 +184,9 @@ export default function ExplorePage({ initialDay, initialData, initialKey = '', 
 
   // Router responses may be newer than an existing client cache entry for the same sort.
   const data = currentData ?? result.data;
+  // Upcoming previews often ship with a single widescreen scene. Use one
+  // consistent landscape track for the collection, including during loading.
+  const wide = activeTab === 'best-of-year';
   const sorts = visibleExploreSorts(activeTab, data);
   const selectedSort = sorts.find(option => option.value === sort);
   const offset = (page - 1) * PAGE_SIZE;
@@ -266,9 +264,9 @@ export default function ExplorePage({ initialDay, initialData, initialKey = '', 
 
       {(isPending || result.isLoading) && <p role="status" className="flex items-center gap-2 text-sm text-secondary"><span className="h-2 w-2 rounded-full bg-accent motion-safe:animate-pulse" aria-hidden="true" />Updating games…</p>}
       {/* Feedback belongs beside the results being replaced, not in a distant toast. */}
-      <div aria-busy={isPending || result.isLoading} className={cn("grid gap-3 sm:gap-4", compact ? "grid-cols-1" : "discovery-grid grid-cols-2")}>
+      <div aria-busy={isPending || result.isLoading} className={cn("grid gap-3 sm:gap-4", compact ? "grid-cols-1" : wide ? "grid-cols-2 md:grid-cols-3 xl:grid-cols-4" : "discovery-grid grid-cols-2")}>
         {isPending || result.isLoading ? (
-          <>{Array.from({ length: PAGE_SIZE }).map((_, i) => <CatalogueCardSkeleton key={i} compact={compact} />)}</>
+          <>{Array.from({ length: PAGE_SIZE }).map((_, i) => <CatalogueCardSkeleton key={i} compact={compact} wide={wide} />)}</>
         ) : result.isError && !data ? (
           <div className="col-span-full py-12 text-center space-y-3" role="alert">
             {wantsRawg ? <><p>RAWG community ranking is temporarily unavailable.</p>
@@ -289,6 +287,7 @@ export default function ExplorePage({ initialDay, initialData, initialKey = '', 
               key={game.slug}
               game={game}
               compact={compact}
+              wide={wide}
               rank={activeTab === "all-time" ? game.rank : undefined}
               priority={i === 0}
               recent={activeTab === 'recent'}

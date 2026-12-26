@@ -1,7 +1,8 @@
+import { compactPublicCache } from './compact-public-cache';
 import { editionPlatforms } from '@/lib/utils/reviewed-nintendo-release.mjs';
 import { previewVerdict } from '@/lib/utils/preview-evidence';
 import { getUpcomingMetadataScore, projectBrowseCard, projectReviewedRelease, rankCatalogueCohort } from "@/lib/services/catalogue-discovery-ranking";
-import { unstable_cache } from "next/cache";
+
 import { unstable_rethrow } from "next/navigation";
 import { matchesChartFilters } from "@/lib/utils/chart-filters.mjs";
 import { DEFAULT_SEARCH_GAMES_STATE, ACTIVITY_MODES, chartFor, discoveryScopeError, expandGameSearchAlias, hasDiscoveryScope, matchesChartPage, searchGamesStateToFilters, type SearchGamesState } from "@/lib/search";
@@ -536,9 +537,9 @@ const buildRankedBrowsePool = async (sort: SearchGamesState['sort'], window?: nu
   if (!['relevance','newest','upcoming','recently-added','top-rated','trending'].includes(sort)) throw new Error('Invalid public browse sort');
   return readSharedBrowsePool({ query: '', platform: 'All', genre: '', year: '', monetization: 'All', sort, page: 1 }, window);
 };
-const readRankedPool = unstable_cache(buildRankedBrowsePool.bind(null), ['public-browse-ranked-ids-v18', evidenceRevision],
+const readRankedPool = compactPublicCache(buildRankedBrowsePool.bind(null), ['public-browse-ranked-ids-v18', evidenceRevision],
   { revalidate: RANKED_POOL_REVALIDATE_SECONDS, tags: ['public-search'] });
-const readActivityPool = unstable_cache(buildRankedBrowsePool.bind(null), ['public-browse-activity-ids-v1', evidenceRevision],
+const readActivityPool = compactPublicCache(buildRankedBrowsePool.bind(null), ['public-browse-activity-ids-v1', evidenceRevision],
   { revalidate: SEARCH_REVALIDATE_SECONDS, tags: ['public-search'] });
 const readRankedBrowsePool = (sort: SearchGamesState['sort'], window?: number) =>
   (sort === 'trending' ? readActivityPool : readRankedPool)(sort, window);
@@ -560,7 +561,7 @@ function browseFreshnessWindow(sort: SearchGamesState['sort']): number | undefin
   return sort === 'trending' ? Math.floor(Date.now() / (SEARCH_REVALIDATE_SECONDS * 1000)) : undefined;
 }
 
-const readScopedBrowsePool = unstable_cache(
+const readScopedBrowsePool = compactPublicCache(
   readSharedBrowsePool.bind(null),
   ['scoped-browse-ranked-ids-v3', evidenceRevision],
   { revalidate: RANKED_POOL_REVALIDATE_SECONDS, tags: ['public-search'] },
@@ -634,7 +635,7 @@ function readSharedBrowseCards(ids: string[], projection?: 'newest' | 'trending'
   return read;
 }
 
-const readCachedBrowseCards = unstable_cache(readSharedBrowseCards.bind(null), ['public-browse-cards-v6', evidenceRevision], {
+const readCachedBrowseCards = compactPublicCache(readSharedBrowseCards.bind(null), ['public-browse-cards-v6', evidenceRevision], {
   revalidate: SEARCH_REVALIDATE_SECONDS, tags: ['public-search'],
 });
 
@@ -753,7 +754,7 @@ export async function loadSearchResults(state: SearchGamesState): Promise<Pagina
       return readRankedBrowsePage(state, await readScopedBrowsePool(scope, browseFreshnessWindow(state.sort)), scope);
     }
     const cacheKey = JSON.stringify(searchGamesStateToFilters(state));
-    return unstable_cache(
+    return compactPublicCache(
       (() => fetchSearchResults(state)).bind(null),
       [SEARCH_RESULTS_CACHE_NAMESPACE, evidenceRevision, cacheKey],
       { revalidate: SEARCH_REVALIDATE_SECONDS }

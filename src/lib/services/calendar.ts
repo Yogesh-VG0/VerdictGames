@@ -1,9 +1,11 @@
 import { sharePending } from './saved-snapshot';
+import { readCalendarSnapshot, appendCalendarObservations } from './calendar-snapshot';
 import { utcDay, dailyCacheControl } from '@/lib/utils/utc-day';
 import { reconcileCalendarEvents } from '../utils/calendar-events';
-import { movedReleases } from '../utils/store-release-history.mjs';
-import { unstable_cache } from "next/cache";
-import { GAME_CARD_COLUMNS_WITH_DESC } from "@/lib/db/columns";
+import { storeReleases } from '../utils/store-release-history.mjs';
+import { earlyAccessMilestone, reviewedCalendarEntries } from '../utils/reviewed-calendar';
+import { compactPublicCache } from './compact-public-cache';
+import { REVIEWED_CARD_COLUMNS_WITH_DESC } from "@/lib/db/columns";
 import { mapGameRow } from "@/lib/db/mappers";
 import { gxFetchCalendarMonthSnapshot } from "@/lib/external/gx-cache";
 import { getGXCalendar } from "@/lib/external/gxcorner";
@@ -14,6 +16,7 @@ import { getCalendarMonthKey, gxCalendarToGame, mergeCalendarGames } from "@/lib
 import { loadExplore } from '@/lib/services/explore';
 import { boundedHomepageRead } from '@/lib/services/homepage-budget';
 import { normalizeTitle } from '@/lib/utils/slugify';
+import { withdrawnCatalogueFallback } from '@/lib/catalogue-withdrawal-fallback';
 import { isPublicSafeGame } from "@/lib/utils/publicSafety";
 import { IncompleteCatalogueRead } from "@/lib/db/cached-catalogue";
 import { releaseTimingMonth, resolveReleaseTiming } from '@/lib/utils/release-timing';
@@ -26,7 +29,7 @@ export const CALENDAR_REVALIDATE_SECONDS = 300;
 export const calendarApiCacheControl = (started: number) => dailyCacheControl(started, CALENDAR_REVALIDATE_SECONDS, 3600);
 export const CALENDAR_DEFAULT_LIMIT = 200;
 export const CALENDAR_MAX_LIMIT = 200;
-const CALENDAR_MONTH_CACHE_NAMESPACE = "calendar-month-v20";
+const CALENDAR_MONTH_CACHE_NAMESPACE = "calendar-month-v21";
 
 export function normalizeCalendarLimit(limit?: number): number {
   return Number.isFinite(limit) && Number(limit) > 0
@@ -63,7 +66,7 @@ async function fetchCalendarContextMatches(args: {
     queries.push(
       args.supabase
         .from("games")
-        .select(GAME_CARD_COLUMNS_WITH_DESC)
+        .select(REVIEWED_CARD_COLUMNS_WITH_DESC)
         .in("slug", args.slugs)
         .limit(Math.min(200, Math.max(args.slugs.length * 2, 25)))
         .abortSignal(AbortSignal.timeout(1800)) as unknown as Promise<{ data: GameRow[] | null; error: unknown }>
@@ -74,7 +77,7 @@ async function fetchCalendarContextMatches(args: {
     queries.push(
       args.supabase
         .from("games")
-        .select(GAME_CARD_COLUMNS_WITH_DESC)
+        .select(REVIEWED_CARD_COLUMNS_WITH_DESC)
         .in("title", args.titles)
         .limit(Math.min(200, Math.max(args.titles.length * 2, 25)))
         .abortSignal(AbortSignal.timeout(1800)) as unknown as Promise<{ data: GameRow[] | null; error: unknown }>
@@ -90,7 +93,7 @@ async function fetchCalendarContextMatches(args: {
   return { rows: dedupeRowsById(rows), incomplete: results.some(result => result.status === "rejected" || Boolean(result.value.error) || !Array.isArray(result.value.data)) };
 }
 
-async function fetchCalendarMonth(month: string, limit: number, today: string): Promise<CalendarMonthResponse> {
+async function fetchCalendarMonth(month: string, today: string): Promise<CalendarMonthResponse> {
 
   const supabase = getPublicSupabase();
   const [year, mon] = month.split("-");
@@ -98,8 +101,8 @@ async function fetchCalendarMonth(month: string, limit: number, today: string): 
   const lastDay = new Date(Date.UTC(Number.parseInt(year, 10), Number.parseInt(mon, 10), 0)).getUTCDate();
   const end = `${year}-${mon}-${String(lastDay).padStart(2, "0")}`;
 
-  const moved = movedReleases.filter(r => r.full?.startsWith(month)).map(r=>r.id);
-  const base = supabase.from("games").select(GAME_CARD_COLUMNS_WITH_DESC).not("release_date", "is", null);
+  const moved = storeReleases.filter(r => r.full?.startsWith(month) || r.early?.startsWith(month)).map(r=>r.id);
+  const base = supabase.from("games").select(REVIEWED_CARD_COLUMNS_WITH_DESC);
   const query = (moved.length ? base.or(`and(release_date.gte.${start},release_date.lte.${end}),id.in.(${moved.join(',')})`)
     : base.gte("release_date", start).lte("release_date", end))
     .order("release_date", { ascending: true })
@@ -110,10 +113,11 @@ async function fetchCalendarMonth(month: string, limit: number, today: string): 
   const previous = new Date(Date.UTC(current.getUTCFullYear(), current.getUTCMonth() - 1, 1));
   const useProviderSnapshot = month >= getCalendarMonthKey(previous);
 
-  const [dbResult, gxResult, upcoming] = await Promise.all([
+  const [dbResult, gxResult, upcoming, observations] = await Promise.all([
     dbQuery.catch(() => ({ data: null, error: new Error('Catalogue calendar unavailable') })),
     boundedHomepageRead(6500, () => gxFetchCalendarMonthSnapshot(month, getGXCalendar)).catch(() => null),
     useProviderSnapshot ? boundedHomepageRead(4200, () => loadExplore('best-of-year', 1, CALENDAR_MAX_LIMIT, undefined, undefined, 'oldest', '', undefined, { snapshotOnly: true, calendar: true, releaseMonth: month })).catch(() => null) : null,
+    readCalendarSnapshot(month).catch(() => null),
   ]);
   const { data, error } = dbResult;
   const gxCalendar = gxResult ?? { items: [], source: 'empty' as const, fetchedAt: undefined, feedAvailable: false };
@@ -125,13 +129,22 @@ async function fetchCalendarMonth(month: string, limit: number, today: string): 
   const gxTitles = Array.from(new Set(gxCalendar.items.map((item) => item.title).filter(Boolean)));
 
   const context = await fetchCalendarContextMatches({ supabase, slugs: gxSlugs, titles: gxTitles });
-  const contextRows = context.rows.filter(isPublicSafeGame);
+  const contextRows = context.rows.filter(row => isPublicSafeGame(row) &&
+    !["cancelled", "canceled", "delisted", "tba"].includes(row.release_status ?? ""));
 
   const dbMonthGames = monthRows.map(mapGameRow);
   const dbContextGames = contextRows.map(mapGameRow);
   const dbGames = Array.from(new Map([...dbMonthGames, ...dbContextGames].map((game) => [game.id, game])).values());
 
   const items = mergeCalendarGames(dbGames, gxCalendar.items).filter(game => game.releaseDate?.slice(0, 7) === month);
+  for (const [index, row] of monthRows.entries()) {
+    const milestone = earlyAccessMilestone(row, dbMonthGames[index], month, today);
+    if (!milestone) continue;
+    const existing = items.findIndex(game => game.steamAppId === milestone.steamAppId &&
+      game.releaseDate.slice(0, 10) === milestone.releaseDate);
+    if (existing < 0) items.push(milestone);
+    else if (items[existing].releaseStatus === 'early-access') items[existing] = milestone;
+  }
   for (const game of items) {
     if (!game.releaseTiming) {
       game.releaseTiming = resolveReleaseTiming(game.releaseDate, { upcoming: game.releaseDate > today });
@@ -147,7 +160,7 @@ async function fetchCalendarMonth(month: string, limit: number, today: string): 
       // Do not transfer a date or launch milestone across homonyms or editions.
       const matches = items.filter(entry => {
         if (entry.rawgId && game.rawgId && entry.rawgId !== game.rawgId) return false;
-        if (game.catalogueId && entry.calendarHasDetailPage && entry.id === game.catalogueId) return true;
+        if (game.catalogueId && entry.calendarHasDetailPage && !entry.id.startsWith('gx-cal:')) return entry.id === game.catalogueId;
         return Boolean(entry.slug && entry.slug === game.slug && titleKey && normalizeTitle(entry.title) === titleKey);
       });
       if (matches.length) {
@@ -199,13 +212,21 @@ async function fetchCalendarMonth(month: string, limit: number, today: string): 
   const unavailable = [
     ...(error || !Array.isArray(data) || (data?.length ?? 0) >= CALENDAR_MAX_LIMIT * 2 ? ['catalogue'] : []),
     ...(context.incomplete ? ['catalogue calendar matches'] : []),
+    ...(observations === null || observations?.capped ? ['IGDB release dates'] : []),
     ...(gxCalendar.source === 'empty' && !gxCalendar.feedAvailable ? ['GX calendar'] : []),
     ...(useProviderSnapshot && (!usableUpcoming || upcoming?.degraded || upcoming?.hasNext) ? ['upcoming snapshot'] : []),
   ];
+  const events = reviewedCalendarEntries(reconcileCalendarEvents(items, today), month, today)
+    .filter(game => game.releaseTiming && releaseTimingMonth(game.releaseTiming) === month);
+  if (observations) appendCalendarObservations(events, observations.rows);
+  events.sort((a, b) => (a.releaseDate || '9999').localeCompare(b.releaseDate || '9999') || a.title.localeCompare(b.title));
+  if (events.length > CALENDAR_MAX_LIMIT) unavailable.push('month limit');
   const dataForMonth: CalendarMonthResponse = {
     month,
-    items: reconcileCalendarEvents(items,today).filter(game => game.releaseTiming && releaseTimingMonth(game.releaseTiming) === month)
-      .sort((a, b) => (a.releaseDate || '9999').localeCompare(b.releaseDate || '9999') || a.title.localeCompare(b.title)).slice(0, limit),
+    // Match and evaluate safety before trimming detail-only strings.
+    items: events.slice(0, CALENDAR_MAX_LIMIT).map(game => ({
+      ...game, description: '', screenshots: [], pros: [], cons: [], verdictSummary: '', performanceNotes: '', monetizationNotes: '',
+    })),
     gxSource: gxCalendar.source,
     gxCount: gxCalendar.items.length,
     dbCount: dbMonthGames.length,
@@ -221,6 +242,13 @@ const shareMonth = sharePending<CalendarMonthResponse>(12);
 
 export async function loadCalendarMonth(month: string, limit = CALENDAR_DEFAULT_LIMIT): Promise<CalendarMonthResponse> {
   const normalizedLimit = normalizeCalendarLimit(limit);
+  // Apply after every cache and preview read, including external-only events
+  // and the partial-source fallback. Do not mutate a shared cached response.
+  const project = (data: CalendarMonthResponse) => ({
+    ...data,
+    items: data.items.filter(game => !game.slug ||
+      withdrawnCatalogueFallback('/game/' + game.slug) === null).slice(0, normalizedLimit),
+  });
   if (process.env.VERCEL_ENV === "preview" && process.env.VERDICT_PREVIEW_EDGE_GX === "1") {
     const params = new URLSearchParams({ month, limit: String(normalizedLimit) });
     const response = await previewEdgeGX(new Request(`https://preview.invalid/api/calendar?${params}`), process.env);
@@ -233,16 +261,18 @@ export async function loadCalendarMonth(month: string, limit = CALENDAR_DEFAULT_
     return { ...createEmptyCalendarMonthResponse(month), unavailable: true };
   }
   if (!hasPublicSupabaseEnv()) return { ...createEmptyCalendarMonthResponse(month), unavailable: true };
+  // All limits share one bounded monthly payload. Slice after cache lookup,
+  // including partial results, so varying an API limit cannot fan out reads.
   try {
     const today = utcDay();
-    const key = [CALENDAR_MONTH_CACHE_NAMESPACE, month, String(normalizedLimit), today];
-    return await shareMonth(JSON.stringify(key), unstable_cache(
-      () => fetchCalendarMonth(month, normalizedLimit, today),
+    const key = [CALENDAR_MONTH_CACHE_NAMESPACE, month, today];
+    return project(await shareMonth(JSON.stringify(key), compactPublicCache(
+      () => fetchCalendarMonth(month, today),
       key,
       { revalidate: CALENDAR_REVALIDATE_SECONDS, tags: ['public-explore'] }
-    ));
+    )));
   } catch (error) {
-    if (error instanceof IncompleteCatalogueRead) return error.data as CalendarMonthResponse;
+    if (error instanceof IncompleteCatalogueRead) return project(error.data as CalendarMonthResponse);
     throw error;
   }
 }

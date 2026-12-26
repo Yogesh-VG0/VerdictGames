@@ -4,6 +4,8 @@ import { preferExistingCover, reviewedHeroArtwork, selectLandscapeArtwork } from
 import { runCatalogueWrite } from './guarded-catalogue-write.mjs';
 const fields='id,name,slug,summary,storyline,first_release_date,release_dates.date,release_dates.date_format.format,release_dates.status.name,updated_at,url,game_type,game_status.status,cover.image_id,screenshots.image_id,screenshots.width,screenshots.height,artworks.image_id,artworks.width,artworks.height,artworks.alpha_channel,artworks.animated,artworks.image_type.name,genres.name,themes.name,platforms.name,websites.url,involved_companies.company.name,involved_companies.developer,involved_companies.publisher,aggregated_rating';
 const nintendoPlatformIds = { switch: 130, switch2: 508 };
+const discoveryFields = () => fields + (process.env.VERDICT_CALENDAR_EVENTS === 'igdb-v1'
+  ? ',release_dates.platform.name,release_dates.release_region.region' : '');
 export async function readIgdbDiscovery(query) {
   const start=Math.floor(Date.now()/1000),end=start+3*366*86400;
   const games=await query('games','fields '+fields+'; where game_type = 0 & cover != null & first_release_date > '+start+' & first_release_date < '+end+'; sort hypes desc; limit 40;');
@@ -57,7 +59,7 @@ export async function readIgdbStorefrontCohort(query, now, turn = Math.floor(now
   if (ids !== null) {
     if (!Array.isArray(ids) || ids.length !== 8 || new Set(ids).size !== 8 || ids.some(id => !Number.isSafeInteger(id) || id < 1))
       throw new Error('Invalid Calendar review cohort');
-    const games = await query('games', `fields ${fields},external_games.uid,external_games.external_game_source.name;
+    const games = await query('games', `fields ${discoveryFields()},external_games.uid,external_games.external_game_source.name;
       where game_type = 0 & cover != null & websites != null & id = (${ids.join(',')}); limit 8;`);
     if (!Array.isArray(games) || new Set(games.map(g => g?.id)).size !== games.length || games.some(g => !ids.includes(g?.id)))
       throw new Error('Invalid Calendar review response');
@@ -71,7 +73,7 @@ export async function readIgdbStorefrontCohort(query, now, turn = Math.floor(now
   if (retry && (from<=0 || turn%4!==3 || !/^[1-9]\d{0,9}$/.test(retry.igdb) || Number(retry.igdb)>2147483647))
     throw Error('Invalid storefront retry');
   const range = `first_release_date >= ${(day+from)*86400} & first_release_date < ${(day+to)*86400}`;
-  const games = await query('games', `fields ${fields},external_games.uid,external_games.external_game_source.name;
+  const games = await query('games', `fields ${discoveryFields()},external_games.uid,external_games.external_game_source.name;
     where game_type = 0 & cover != null & ${retry ? `((${range}) | id = ${retry.igdb})` : range} & websites != null;
     sort first_release_date ${direction}; limit 40;`);
   if (!Array.isArray(games) || games.length > 40) throw new Error('Independent storefront discovery returned invalid evidence');
@@ -88,7 +90,7 @@ export async function readNintendoDiscoveryCohort(query, now, rotation) {
   const scope = rotation % 2 === 0 ? 'slug = "metroid-ravenous"' :
     `platforms = (${nintendoPlatformIds.switch},${nintendoPlatformIds.switch2}) & websites != null & first_release_date > ${first} & first_release_date < ${last}`;
   const offset = rotation % 2 === 0 ? 0 : Math.floor(rotation / 2) % 4 * 40;
-  const result = await query('games', `fields ${fields}; where game_type = 0 & cover != null & ${scope};
+  const result = await query('games', `fields ${discoveryFields()}; where game_type = 0 & cover != null & ${scope};
     sort first_release_date asc; limit 40; offset ${offset};`);
   if (!Array.isArray(result) || result.length > 40) throw new Error('Invalid Nintendo discovery cohort');
   return result;

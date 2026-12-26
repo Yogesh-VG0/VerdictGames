@@ -1,4 +1,4 @@
-import { unstable_cache } from "next/cache";
+import { compactPublicCache } from './compact-public-cache';
 import { REVIEWED_CARD_COLUMNS_WITH_DESC } from "@/lib/db/columns";
 import { mapGameRowAt } from "@/lib/db/mappers";
 import { normalizePlatforms } from "@/lib/utils/platform";
@@ -449,7 +449,7 @@ export function precomputeRelatedGames(rows: GameRow[], now: number) {
 }
 
 const coalesceRelatedRankings = createRelatedReadCoalescer<RelatedRankings>();
-const readCachedRelatedRankings = unstable_cache(
+const readCachedRelatedRankings = compactPublicCache(
   (game: RelatedGameTarget) => coalesceRelatedRankings(JSON.stringify(game), () => fetchRelatedRankings(game)),
   ["related-games-v9"],
   { revalidate: RELATED_GAMES_REVALIDATE_SECONDS },

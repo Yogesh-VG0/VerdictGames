@@ -7,6 +7,8 @@
 
 "use client";
 
+import { passwordAttemptGate } from '@/lib/auth/password-attempt';
+
 import { createContext, useContext, useEffect, useState, useCallback, useRef, type ReactNode } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { createBrowserClient } from "@supabase/ssr";
@@ -90,8 +92,8 @@ function mapAuthError(message: string, action: AuthAction) {
     return "Check your inbox for a verification link. If you already have an account, sign in or reset your password.";
   }
 
-  if (normalizedMessage.includes("password should be at least")) {
-    return "Use a unique password with at least 15 characters.";
+  if (normalizedMessage.includes("password should be at least") || normalizedMessage.includes("password should contain")) {
+    return "Use at least 15 characters including uppercase, lowercase, a number and a symbol.";
   }
 
   if (normalizedMessage.includes("same password")) {
@@ -139,6 +141,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [supabase] = useState(() => getSupabaseBrowser());
   const queryClient = useQueryClient();
   const profileRequest = useRef(0);
+  const [attemptPassword] = useState(passwordAttemptGate);
   const pendingProfile = useRef<{ id: string; requestId: number; promise: Promise<void> } | null>(null);
   const activeAuthId = useRef<string | null>(null);
   const resolvedAuthId = useRef<string | null>(null);
@@ -240,7 +243,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const signInWithEmail = async (email: string, password: string) => {
     if (!supabase) return { error: "Auth not configured" };
-    const { error } = await supabase.auth.signInWithPassword({ email: normalizeEmail(email), password });
+    const error = await attemptPassword(() =>
+      supabase.auth.signInWithPassword({ email: normalizeEmail(email), password }));
+    if (error === 'pending') return { error: 'A sign-in request is already in progress.' };
+    if (error === 'throttled') return { error: 'Too many sign-in attempts. Please wait at least a minute before trying again.' };
     if (error) return { error: mapAuthError(error.message, "login") };
     return {};
   };

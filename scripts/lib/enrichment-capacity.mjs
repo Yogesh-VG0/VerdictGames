@@ -172,6 +172,10 @@ export async function rotationReach(sql) {
           SELECT g.last_enriched_at AS at, coalesce(s.failures,0) AS failures,
             g.is_adult IS DISTINCT FROM false OR EXISTS (
               SELECT FROM catalogue_mutation.scoped_withdrawal w WHERE w.game_id=g.id) AS unsafe,
+            coalesce(g.rawg_id,0)<=0 AS missing_rawg,
+            coalesce(g.igdb_id,0)<=0 AS missing_igdb,
+            g.rawg_id IS NULL AND g.igdb_id>0 AND g.steam_app_id>0 AND
+              i.game_id IS NOT NULL AND t.game_id IS NOT NULL AS paired,
             coalesce(g.rawg_id,0)<=0 OR coalesce(g.igdb_id,0)<=0 AS unmapped,
             r.game_id IS NULL OR i.game_id IS NULL OR
               (g.steam_app_id IS NOT NULL AND (g.steam_app_id<=0 OR t.game_id IS NULL)) AS unclaimed,
@@ -186,6 +190,10 @@ export async function rotationReach(sql) {
           LEFT JOIN public.maintenance_item_due_state s ON s.game_id=g.id AND s.job='re-enrich'
         )
         SELECT count(*)::int AS total, count(*) FILTER (WHERE unsafe)::int AS unsafe,
+          count(*) FILTER (WHERE NOT unsafe AND missing_rawg AND NOT missing_igdb)::int AS rawg_only,
+          count(*) FILTER (WHERE NOT unsafe AND missing_igdb AND NOT missing_rawg)::int AS igdb_only,
+          count(*) FILTER (WHERE NOT unsafe AND missing_rawg AND missing_igdb)::int AS missing_both,
+          count(*) FILTER (WHERE NOT unsafe AND paired AND NOT shared)::int AS paired_without_rawg,
           count(*) FILTER (WHERE NOT unsafe AND unmapped)::int AS unmapped,
           count(*) FILTER (WHERE NOT unsafe AND NOT unmapped AND unclaimed)::int AS unclaimed,
           count(*) FILTER (WHERE NOT (unsafe OR unmapped OR unclaimed) AND shared)::int AS shared,

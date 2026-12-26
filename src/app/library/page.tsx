@@ -145,7 +145,7 @@ function LibraryContent({ account }: { account: string }) {
             const name = item.game?.title ?? "game";
             return (
               <div key={item.id} className="flex min-w-0 flex-col gap-2">
-                {item.game && <GameCard game={item.game} priority={index < 4} />}
+                {item.game && <GameCard game={item.game} priority={index < 4} className="flex-1" />}
                 <div className="mt-auto">
                   <select id={`library-status-${item.gameId}`} name="status" value={item.status} disabled={mutation.isPending}
                     onChange={event => mutation.mutate({ gameId: item.gameId, expectedUpdatedAt: item.updatedAt, status: event.target.value as LibraryStatus })}

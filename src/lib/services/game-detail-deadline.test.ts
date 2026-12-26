@@ -117,7 +117,7 @@ describe('game-detail slug deadline with the installed SDK and Next cache', () =
     await vi.advanceTimersByTimeAsync(4900);
     const { response, revalidations } = await pending;
     await revalidations;
-    expect([...entries.keys()].some(key => key.endsWith('-game-detail-v6,hades,rawg:null-[]'))).toBe(true);
+    expect([...entries.keys()].some(key => key.endsWith('-game-detail-v6,hades,rawg:null,public-json-gz1-[]'))).toBe(true);
     const hit = await request('hades', 'fixture-session=ignored');
     expect(response.status).toBe(200);
     expect(hit.response.status).toBe(200);

@@ -2,6 +2,7 @@ import { unstable_cache } from "next/cache";
 import { gxFetchWithCache, writeGXFeedSnapshot } from "@/lib/external/gx-cache";
 import { getGXNewsFeed, getGXPopularNews } from "@/lib/external/gxcorner";
 import { boundedHomepageRead } from "@/lib/services/homepage-budget";
+import { sharePending } from "@/lib/services/saved-snapshot";
 
 const hour = 60 * 60 * 1000;
 const fetchers = { news_feed: getGXNewsFeed, news_popular: getGXPopularNews };
@@ -22,7 +23,7 @@ const cachedNews = unstable_cache(async (key: keyof typeof fetchers, cacheHour: 
   return { data, fetchedAt };
 }, ["verdict-games-public-gx-news-v2"], { revalidate: 60 * 60, tags: ["public-gx-news"] });
 
-export async function loadPublicGXNews(key: keyof typeof fetchers) {
+async function readNews(key: keyof typeof fetchers) {
   let skipRepeatFetch = false;
   try {
     const result = await boundedHomepageRead(4750, () => cachedNews(key, Math.floor(Date.now() / hour)));
@@ -31,10 +32,17 @@ export async function loadPublicGXNews(key: keyof typeof fetchers) {
       return { data: result.data, source: "data-cache" as const, fetchedAt: new Date(result.fetchedAt).toISOString() };
     }
   } catch (error) {
-    skipRepeatFetch = error instanceof NewsProviderUnavailable;
+    skipRepeatFetch = error instanceof NewsProviderUnavailable ||
+      (error instanceof Error && error.name === "TimeoutError");
   }
 
   // The previous durable cache remains the recovery path for stale or missing data.
   const fetcher = skipRepeatFetch ? async () => { throw new NewsProviderUnavailable(); } : fetchers[key];
   return gxFetchWithCache(key, fetcher, hour);
+}
+
+const pending = sharePending<Awaited<ReturnType<typeof readNews>>>(2);
+
+export function loadPublicGXNews(key: keyof typeof fetchers) {
+  return pending(key, () => readNews(key));
 }

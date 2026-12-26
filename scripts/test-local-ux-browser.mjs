@@ -16,6 +16,18 @@ const { chromium } = await import(pathToFileURL(process.env.PLAYWRIGHT_MODULE_PA
 const admin = createClient(process.env.NEXT_PUBLIC_SUPABASE_URL, process.env.SUPABASE_SERVICE_ROLE_KEY);
 const sql = postgres(process.env.SUPABASE_DB_URL, { max: 1 });
 const ids = [], lists = [];
+// Page overflow alone misses text clipped inside native selects.
+async function assertPhoneSelectionFits(select, label) {
+  const fits = await select.evaluate((node, text) => {
+    const style = getComputedStyle(node);
+    const canvas = document.createElement('canvas').getContext('2d');
+    canvas.font = style.fontWeight + ' ' + style.fontSize + ' ' + style.fontFamily;
+    const arrow = style.appearance === 'none' ? 0 : 20;
+    return canvas.measureText(text).width + parseFloat(style.paddingLeft) + parseFloat(style.paddingRight) + arrow <= node.clientWidth;
+  }, label);
+  assert.ok(fits, `320px controls leave enough room to read “${label}” with active filters`);
+}
+
 const stubProviderWidgets = page => page.route(url => /^\/api\/games\/[^/]+\/(news|achievements|steam-reviews|editorial|system-requirements)$/.test(url.pathname), route => {
   const endpoint = new URL(route.request().url()).pathname.split('/').at(-1);
   const data = endpoint === 'achievements' ? { title: '', achievements: [], total: 0 } : endpoint === 'news' ? { title: '', news: [] }
@@ -165,6 +177,9 @@ try {
             await platform.getByRole('radio', { name: 'PC', exact: true }).click();
             await filterSheet.getByRole('button', { name: 'Apply filters' }).click();
             await page.waitForURL(url => url.searchParams.get('platform') === 'PC');
+            await page.setViewportSize({ width: 320, height });
+            await assertPhoneSelectionFits(page.locator('#search-sort-bar'), 'Default');
+            await page.setViewportSize({ width, height });
           }
         }
         if (name === 'compare') {
@@ -261,7 +276,7 @@ try {
           assert.equal(await trigger.evaluate(node => node === document.activeElement), true, 'Auth restores trigger focus');
         }
         if (name === 'explore') {
-          const chooser = page.getByRole('heading', { level: 1 }).getByRole('button');
+          const chooser = page.getByRole('button', { name: 'Explore collections', exact: true });
           await chooser.click();
           const sheet = page.getByRole('dialog', { name: 'Explore' });
           await sheet.waitFor();
@@ -280,6 +295,14 @@ try {
           await month.focus();
           const rect = await month.boundingBox();
           assert.ok(rect && rect.x >= 0 && rect.x + rect.width <= width + 1, 'Final month is fully reachable');
+          if (width === 390) {
+            await page.setViewportSize({ width: 320, height });
+            const evidence = page.getByRole('combobox', { name: 'Filter by release evidence', exact: true });
+            await evidence.selectOption('Unconfirmed');
+            await page.getByRole('button', { name: 'Clear filters', exact: true }).waitFor();
+            await assertPhoneSelectionFits(evidence, 'Unconfirmed (0)');
+            await page.setViewportSize({ width, height });
+          }
         }
         if (width === 768 && name === 'home') {
           const menu = page.getByRole('button', { name: 'Open menu', exact: true });
@@ -446,11 +469,19 @@ try {
       const originalUrl = page.url();
       const gridLinks = await page.locator('main a:has(article)').evaluateAll(links => links.map(link => link.href));
       assert.ok(gridLinks.length > 0);
+      const posters = await page.locator('main .catalogue-poster-frame').evaluateAll(frames => frames.map(frame => {
+        const { width, height } = frame.getBoundingClientRect();
+        return { width, height, copies: frame.querySelectorAll('img').length };
+      }));
+      assert.ok(posters.length > 0 && posters.every(({ width, height, copies }) =>
+        width > 0 && Math.abs(height - width * 4 / 3) < 1 && copies <= 1), 'Browse uses a single 3:4 cover frame per game');
       await listButton.press('Enter');
       const rows = page.locator('ol[aria-label="Game results"]');
       await rows.waitFor();
       assert.ok(await gridButton.evaluate(button => document.activeElement === button), 'Mobile layout switch keeps focus and offers Grid after selecting List');
       assert.deepEqual(await rows.locator('a').evaluateAll(links => links.map(link => link.href)), gridLinks);
+      assert.equal(await rows.locator('.result-cover').count(), gridLinks.length);
+      assert.equal(await rows.locator('.result-score').count(), gridLinks.length);
       assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false);
       await gridButton.press('Space');
       await rows.waitFor({ state: 'detached' });

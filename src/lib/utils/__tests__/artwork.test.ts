@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { matchPortrait, reviewedCataloguePortrait, upcomingGameHref } from '../artwork';
+import { matchPortrait, reviewedCataloguePortrait, selectCardArtwork, selectCatalogueArtwork, upcomingGameHref } from '../artwork';
 describe('real-title artwork disambiguation', () => {
   const game = { name:'Exodus (Archetype Entertainment)',slug:'exodus-archetype-entertainment',released:'2027-04-07' };
   const correct = { name:'Exodus',slug:'exodus',year:2027,companies:['Archetype Entertainment'],aliases:[],image:'correct.jpg' };
@@ -26,4 +26,37 @@ it('uses the signed portrait on the exact legacy card while preserving other ide
   expect(reviewedCataloguePortrait({ ...game, steam_app_id: 207490 })).toBeUndefined();
   expect(reviewedCataloguePortrait({ ...game, is_featured_manual: true })).toBeUndefined();
   expect(reviewedCataloguePortrait({ ...game, cover_image: 'https://images.igdb.com/igdb/image/upload/t_cover_big_2x/cover.jpg' })).toBeUndefined();
+});
+
+describe('catalogue card orientation', () => {
+  const cover = 'https://images.igdb.com/igdb/image/upload/t_cover_big_2x/co4ha1.jpg';
+  const scene = 'https://media.rawg.io/media/games/845/84539f8f33fea2c753cca0ce3a6d168f.jpg';
+  it('chooses a wide scene for upcoming releases and the original poster for catalogue grids', () => {
+    const card = { image: cover, landscapeImage: scene };
+    expect(selectCardArtwork(card, true)).toEqual({ image: scene, imageKind: 'artwork', alternate: cover });
+    expect(selectCardArtwork(card, false)).toEqual({ image: cover, imageKind: 'cover', alternate: scene });
+    expect(selectCardArtwork({ image: scene, landscapeImage: cover }, false).image).toBe(cover);
+  });
+
+  it('keeps a single verified source and never retries it as its own alternate', () => {
+    expect(selectCardArtwork({ image: scene, landscapeImage: scene }, true).alternate).toBeUndefined();
+    expect(selectCardArtwork({ image: null, landscapeImage: scene }, false).image).toBe(scene);
+    expect(selectCardArtwork({ image: cover }, true).imageKind).toBe('cover');
+    expect(selectCardArtwork({ image: null }, false).image).toBeNull();
+  });
+});
+
+it('replaces only the known Bannerlord deluxe mismatch on the exact base game', () => {
+  const row = {
+    id: 'cc5b9d9a-ff11-463c-ae1b-91ec62df3b60', slug: 'mount-and-blade-ii-bannerlord',
+    steam_app_id: 261550, is_featured_manual: false,
+    cover_image: 'https://images.igdb.com/igdb/image/upload/t_cover_big_2x/co5yqz.jpg',
+  };
+  const expected = 'https://cdn.akamai.steamstatic.com/steam/apps/261550/library_600x900_2x.jpg';
+  expect(reviewedCataloguePortrait(row)).toBe(expected);
+  expect(selectCatalogueArtwork(row).image).toBe(expected);
+  for (const other of [{id:'other'}, {slug:'deluxe'}, {steam_app_id:1}, {is_featured_manual:true}, {cover_image:'new.jpg'}]) {
+    expect(reviewedCataloguePortrait({...row,...other})).toBeUndefined();
+    expect(selectCatalogueArtwork({...row,...other}).image).not.toBe(expected);
+  }
 });

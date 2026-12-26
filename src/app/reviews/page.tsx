@@ -1,6 +1,8 @@
 "use client";
 
 import { useState, useEffect, useRef } from "react";
+import Pagination from '@/components/ui/Pagination';
+import { useCollectionLocation } from '@/hooks/useCollectionLocation';
 import Link from "next/link";
 import { useQuery } from "@tanstack/react-query";
 import { getGlobalReviews, getTopRated, getSteamReviews, searchGames, getAllEditorialReviews } from "@/lib/api";
@@ -58,9 +60,12 @@ function SteamReviewCard({ review }: { review: SteamPlayerReview }) {
 
 export default function ReviewsPage() {
   const { user } = useAuth();
-  const [source, setSource] = useState<"editorial" | "community" | "steam">("editorial");
-  const [sort, setSort] = useState<"newest" | "helpful">("newest");
-  const [platform, setPlatform] = useState<"All" | Platform>("All");
+  const { params, page, navigate } = useCollectionLocation();
+  const tab = params.get('source');
+  const source = tab === 'community' || tab === 'steam' ? tab : 'editorial';
+  const sort = params.get('sort') === 'helpful' ? 'helpful' : 'newest';
+  const platform: Platform | 'All' = PLATFORM_FILTER_OPTIONS.find(o=>o.value === params.get('platform'))?.value ?? 'All';
+  const turnPage = (page: number) => navigate({ page },true);
   const [steamGameQuery, setSteamGameQuery] = useState("");
   const steamSearch = useRef<HTMLInputElement>(null);
   const [steamGameSlug, setSteamGameSlug] = useState<string | null>(null);
@@ -94,10 +99,10 @@ export default function ReviewsPage() {
   }
 
   const { data, isLoading, isError } = useQuery({
-    queryKey: ["globalReviews", sort, platform, user?.id ?? null],
+    queryKey: ["globalReviews", sort, platform, user?.id ?? null, page],
     queryFn: () =>
       getGlobalReviews({
-        sort,
+        sort, page,
         platform: platform === "All" ? "All" : platform,
       }),
     enabled: source === "community",
@@ -118,8 +123,8 @@ export default function ReviewsPage() {
   });
 
   const editorialQuery = useQuery({
-    queryKey: ["allEditorialReviews"],
-    queryFn: () => getAllEditorialReviews(1),
+    queryKey: ["allEditorialReviews", page],
+    queryFn: () => getAllEditorialReviews(page),
     enabled: source === "editorial",
     staleTime: 60 * 60 * 1000,
   });
@@ -143,7 +148,7 @@ export default function ReviewsPage() {
           ["community", "Player", "Player Thoughts"],
           ["steam", "Steam", "Steam Player Reviews"],
         ] as const).map(([key, short, label]) => (
-          <button key={key} type="button" onClick={() => setSource(key)} aria-label={label} aria-pressed={source === key}
+          <button key={key} type="button" onClick={() => { if (key!==source) navigate({ source:key === 'editorial' ? null : key, page:1, sort:null, platform:null }); }} aria-label={label} aria-pressed={source === key}
             className={cn(
               "min-h-11 rounded-xl border px-1 text-sm font-medium transition-colors sm:px-4",
               source === key ? "bg-action text-action-foreground border-action"
@@ -158,9 +163,7 @@ export default function ReviewsPage() {
       {/* Editorial tab content */}
       {source === "editorial" && (
         <div className="space-y-4">
-          <p className="text-xs text-tertiary">
-            Game reviews by the Verdict Games editorial team.
-          </p>
+
           {editorialQuery.isLoading && (
             <div role="status" aria-label="Loading editorial reviews" aria-busy="true" className="grid grid-cols-1 gap-4 lg:grid-cols-2">
               {Array.from({ length: 3 }).map((_, i) => (
@@ -178,14 +181,14 @@ export default function ReviewsPage() {
                   >
                     <div className="flex gap-3 sm:gap-4">
                       {/* Game Cover */}
-                      <div className="w-16 aspect-[2/3] self-start rounded-lg overflow-hidden bg-surface-2 shrink-0 relative">
+                      <div className="w-16 sm:w-24 aspect-[3/4] self-start rounded-lg overflow-hidden bg-surface-2 shrink-0 relative">
                         {review.games.cover_image ? (
                           <SafeImage
                             src={review.games.cover_image}
                             alt=""
                             fill
                             className="object-cover"
-                            sizes="64px"
+                            sizes="(min-width: 640px) 96px, 64px"
                           />
                         ) : (
                           <div className="grid size-full place-items-center text-tertiary"><MessageSquare className="size-5" aria-hidden="true" /></div>
@@ -217,8 +220,8 @@ export default function ReviewsPage() {
                         )}
 
                         {/* Content preview */}
-                        <p className="text-sm text-secondary line-clamp-2">
-                          {review.content.length > 200 ? review.content.slice(0, 200) + "…" : review.content}
+                        <p className="text-sm leading-relaxed text-secondary line-clamp-3">
+                          {review.content}
                         </p>
 
                         {/* Meta */}
@@ -227,6 +230,9 @@ export default function ReviewsPage() {
                             <PenSquare className="w-3 h-3 text-accent" />
                             {review.profiles.display_name || review.profiles.username}
                           </span>
+                          {review.content.includes("AI-assisted editorial assessment") && (
+                            <span className="font-medium text-accent">AI-assisted</span>
+                          )}
                           {review.playtime_hours != null && <span>{review.playtime_hours}h played</span>}
                           {review.platform_played && <span>on {review.platform_played}</span>}
                           {review.published_at && (
@@ -240,6 +246,8 @@ export default function ReviewsPage() {
               ))}
             </div>
           )}
+          {editorialQuery.data && <Pagination currentPage={page}
+            totalPages={Math.ceil(editorialQuery.data.total/editorialQuery.data.pageSize)} onPageChange={turnPage} />}
           {editorialQuery.isError && (
             <div className="flex flex-wrap items-center gap-3 text-sm text-secondary">
               <p role="status">{editorialQuery.data?.reviews.length
@@ -254,8 +262,8 @@ export default function ReviewsPage() {
           {editorialQuery.isSuccess && editorialQuery.data.reviews.length === 0 && (
             <div className="rounded-xl border border-dashed border-border bg-surface-2 p-8 text-center space-y-2">
               <PenSquare className="w-8 h-8 text-tertiary mx-auto" />
-              <p className="text-secondary text-sm font-medium">No editorial reviews yet</p>
-              <p className="text-tertiary text-xs">Check back soon for in-depth game reviews from our editors.</p>
+              <p className="text-secondary text-sm font-medium">{page>1?'No reviews on this page':'No editorial reviews yet'}</p>
+              {page > 1 && <button className="min-h-11 px-3 text-accent" onClick={() => turnPage(1)}>Show latest reviews</button>}
             </div>
           )}
         </div>
@@ -265,7 +273,7 @@ export default function ReviewsPage() {
       {source === "steam" && (
         <div className="space-y-4">
           <p className="text-xs text-tertiary">
-            Browse official Steam player reviews. These are separate from Verdict.games player thoughts and sourced directly from Valve&apos;s Steam API.
+            Choose a game and edition to read English-language excerpts from Steam.
           </p>
           {/* Game search */}
           <form
@@ -361,7 +369,7 @@ export default function ReviewsPage() {
                             alt={steamReviewsQuery.data.gameTitle ?? "Game"}
                             fill
                             className="object-cover group-hover:scale-105 transition-transform"
-                            sizes="64px"
+                            sizes="(min-width: 640px) 96px, 64px"
                           />
                         </Link>
                       )}
@@ -427,7 +435,7 @@ export default function ReviewsPage() {
                           aria-label="Previous review page"
                           onClick={() => setSteamReviewPage((p) => Math.max(1, p - 1))}
                           disabled={steamReviewPage === 1}
-                          className="p-1.5 rounded-lg border border-border text-secondary hover:text-foreground hover:bg-surface-2 transition-colors disabled:opacity-30 disabled:cursor-not-allowed"
+                          className="grid size-11 place-items-center rounded-lg border border-border text-secondary hover:text-foreground hover:bg-surface-2 transition-colors disabled:opacity-30 disabled:cursor-not-allowed"
                         >
                           <ChevronLeft className="w-3.5 h-3.5" />
                         </button>
@@ -441,7 +449,7 @@ export default function ReviewsPage() {
                               aria-current={pg === steamReviewPage ? "page" : undefined}
                               onClick={() => setSteamReviewPage(pg)}
                               className={cn(
-                                "min-w-[28px] h-7 rounded-lg text-[11px] font-medium transition-colors",
+                                "min-w-10 h-11 rounded-lg text-sm font-medium transition-colors",
                                 pg === steamReviewPage
                                   ? "bg-action text-action-foreground"
                                   : "text-secondary hover:text-foreground hover:bg-surface-2 border border-border"
@@ -455,7 +463,7 @@ export default function ReviewsPage() {
                           aria-label="Next review page"
                           onClick={() => setSteamReviewPage((p) => Math.min(totalPages, p + 1))}
                           disabled={steamReviewPage === totalPages}
-                          className="p-1.5 rounded-lg border border-border text-secondary hover:text-foreground hover:bg-surface-2 transition-colors disabled:opacity-30 disabled:cursor-not-allowed"
+                          className="grid size-11 place-items-center rounded-lg border border-border text-secondary hover:text-foreground hover:bg-surface-2 transition-colors disabled:opacity-30 disabled:cursor-not-allowed"
                         >
                           <ChevronRight className="w-3.5 h-3.5" />
                         </button>
@@ -471,7 +479,7 @@ export default function ReviewsPage() {
               {!steamReviewsQuery.isLoading && steamReviewsQuery.data && steamReviewsQuery.data.reviews.length === 0 && (
                 <div className="text-center py-8 text-secondary text-sm">
                   {steamReviewsQuery.data.message === "No Steam App ID"
-                    ? "This game isn\'t available on Steam or wasn\'t found in our database."
+                    ? "No verified Steam listing for this edition."
                     : "No Steam reviews found for this game yet."}
                 </div>
               )}
@@ -500,7 +508,7 @@ export default function ReviewsPage() {
             <FilterChips
               options={PLATFORM_FILTER_OPTIONS.map((o) => o.value)}
               selected={platform}
-              onChange={setPlatform}
+              onChange={value=>navigate({ platform:value==='All'?null:value, page:1 })}
               labelFn={(v) => PLATFORM_FILTER_OPTIONS.find((o) => o.value === v)?.label ?? v}
               iconFn={(v) => platformFilterIcon(v)}
             />
@@ -519,7 +527,7 @@ export default function ReviewsPage() {
                 { label: "Most Helpful", value: "helpful" as const },
               ]}
               selected={sort}
-              onChange={setSort}
+              onChange={value=>navigate({ sort:value==='newest'?null:value, page:1 })}
             />
           </div>
         </div>
@@ -545,9 +553,9 @@ export default function ReviewsPage() {
             {/* Enhanced empty state */}
             <div className="text-center py-10 space-y-4 rounded-2xl border border-border bg-surface">
               <PenLine className="w-10 h-10 text-accent mx-auto" />
-              <h2 className="text-xl font-bold text-foreground">Be the First to Share Your Verdict</h2>
+              <h2 className="text-xl font-bold text-foreground">Share your verdict</h2>
               <p className="text-sm text-secondary max-w-lg mx-auto leading-relaxed">
-                Our community reviews section is brand new. Your review could be the first one others read when deciding what to play next.
+                {platform === 'All' ? 'Choose a game and share what stood out to you.' : 'There are no player reviews for this platform yet.'}
               </p>
               <div className="flex flex-col sm:flex-row justify-center gap-3 pt-2">
                 <Link prefetch={false}
@@ -603,6 +611,7 @@ export default function ReviewsPage() {
             )}
           </div>
         )}
+        {data && <Pagination currentPage={page} totalPages={Math.min(100,Math.ceil(data.total/data.pageSize))} onPageChange={turnPage} />}
       </div>
       </>
       )}

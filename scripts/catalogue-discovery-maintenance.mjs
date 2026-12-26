@@ -154,6 +154,7 @@ try {
       } : undefined, receipt => { snapshotReceipt = receipt; });
       let qualifiedIdentity;
       let identityQualification;
+      let calendarCohort;
       const identityAttempts = [];
       const consoleSlot = independentDiscovery && turn % 4 === 0 &&
         process.env.CATALOGUE_HOSTED_DISCOVERY_CONSOLE_STOREFRONT === 'true';
@@ -165,6 +166,7 @@ try {
           if (!hasOptionalMaintenanceFetchCapacity('https://api.igdb.com', 2)) attempt.reason = 'provider-budget';
           else {
             const cohort = await readNintendoDiscoveryCohort(queryIgdbDirect, Date.now(), Math.floor(turn / 4));
+            calendarCohort = { games: cohort, observed: Date.now() };
             const entry = await pickNintendoCandidate(sql, cohort, turn);
             if (entry) {
               attempt.slug = entry.slug;
@@ -193,6 +195,7 @@ try {
             const retry = process.env.VERDICT_STOREFRONT_ADMISSION && Number.isFinite(scheduledAt) && !review
               ? await missedStorefrontRelease(sql, turn) : null;
             const cohort = await readIgdbStorefrontCohort(queryIgdbDirect, now, turn, review?.ids, retry);
+            calendarCohort = { games: cohort, observed: Date.now() };
             const candidate = await pickIgdbStorefrontCandidate(sql, cohort, turn, new Date(now), review, retry);
             if (candidate) {
               attempt.providerId = candidate.id;
@@ -243,11 +246,27 @@ try {
       if (rankings.some(result => !result.ok)) {
         console.warn('::warning title=Community rankings deferred::Check cohort receipts. Previous snapshots have been retained.');
       }
+      // Optional evidence only after the feed and rankings. Never delay an
+      // eligible admission or borrow requests from another job.
+      let pairedReview;
+      if (!igdbOnly && snapshotReceipt && source.nominal_slot &&
+          process.env.VERDICT_PAIRED_MAPPING_REVIEW === 'evidence-v1' &&
+          !(qualifiedIdentity && /T(08|20):53:/.test(source.nominal_slot))) {
+        try {
+          const {pairedReviewEnabled,reviewPublishedPair} = await import('./lib/paired-review-slot.mjs');
+          if (pairedReviewEnabled(process.env,source.nominal_slot,sharedRawgLimit,
+              hasOptionalMaintenanceFetchCapacity,Date.now())) {
+            pairedReview = await reviewPublishedPair(sql,rawgFetchJson);
+          }
+        } catch {
+          console.warn('::warning::Independent provider mapping review deferred. No claim proposed.');
+        }
+      }
       await finishRun(sql, run.id, { rows_scanned: count + published.reduce((sum, result) => sum + result.rows, 0),
         rows_updated: Number(!igdbOnly) + published.length, ...(igdbOnly && !qualifiedIdentity && {
           outcome: 'deferred', error_message: 'RAWG unavailable and no independent storefront identity qualified',
         }),
-        metadata: { ...source, snapshot_rows: count, snapshot_outcome: igdbOnly ? 'rawg-deferred' : 'cache-verified',
+        metadata: { ...source, ...(pairedReview && {paired_review:pairedReview}), snapshot_rows: count, snapshot_outcome: igdbOnly ? 'rawg-deferred' : 'cache-verified',
           ...(snapshotReceipt && { snapshot_receipt: snapshotReceipt }),
           community_rankings: rankings, ...(stageDiscovery && {
           proposal_status: proposal ? 'persisted' : 'deferred', proposed_games: proposal?.candidates.length ?? 0,
@@ -271,6 +290,15 @@ try {
               } catch {
                 console.error('::error title=Discovery admission stopped::Reconcile the stored reservation and publication receipt before any retry.');
                 process.exitCode=1;
+              }
+            }
+            if (!process.exitCode && calendarCohort?.games.length && process.env.VERDICT_CALENDAR_EVENTS === 'igdb-v1') {
+              try {
+                const {publishCalendarSnapshot} = await import('./lib/calendar-snapshot.mjs');
+                const calendar = await publishCalendarSnapshot(sql, calendarCohort.games, calendarCohort.observed, slot);
+                if (calendar) console.log(JSON.stringify({ calendar }));
+              } catch {
+                console.warn('::warning title=Calendar snapshot deferred::Keeping the previous snapshot.');
               }
             }
           }

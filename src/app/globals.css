@@ -8,6 +8,12 @@
 /* ── Dark Mode (Default — OLED Black) ── */
 :root {
   --vg-bg: #000000;
+  --rail-trending: linear-gradient(90deg, #ff7373, #ff9954, #ffba72, #ff7373);
+  --rail-anticipated: linear-gradient(90deg, #ffc250, #ffad85, #fb8cac, #ffc250);
+  --rail-releases: linear-gradient(90deg, #54dfaa, #56ddda, #50cffb, #54dfaa);
+  --rail-picks: linear-gradient(90deg, #ba9cff, #958cff, #77b5ff, #ba9cff);
+  --rail-recommended: linear-gradient(90deg, #d493ff, #ef91ed, #ff8fba, #d493ff);
+  --rail-news: linear-gradient(90deg, #68ccff, #79aeff, #959dff, #68ccff);
   --vg-surface: #050507;
   --vg-surface-2: #0a0a0c;
   --vg-elevated: #111114;
@@ -860,13 +866,69 @@ html:has(dialog.sheet[open]) { overflow: hidden; scrollbar-gutter: stable; }
     grid-template-columns: repeat(auto-fill, minmax(max(11.5rem, calc((100% - 4rem) / 5)), 1fr));
   }
 }
-.catalogue-poster-frame { aspect-ratio: 2 / 3; }
-.catalogue-art-backdrop { opacity: 0.7; }
-.catalogue-poster-frame .catalogue-art-backdrop + img {
-  mask-image: linear-gradient(to bottom, transparent, black 10%, black 90%, transparent);
+.catalogue-poster-frame { aspect-ratio: 3 / 4; }
+
+/* Fit the actual results area, including when a sticky sidebar is present. */
+.game-list { container: games / inline-size; }
+.game-row {
+  display: grid;
+  grid-template-columns: 2.75rem minmax(0, 1fr) 3.25rem;
+  grid-template-areas:
+    "cover title score"
+    "cover release score"
+    "cover platforms score"
+    "cover evidence evidence";
+  align-items: center;
+  gap: .25rem .625rem;
+  padding: .875rem .625rem;
 }
-.catalogue-art-backdrop img { filter: blur(16px) saturate(0.85); transform: scale(1.18); }
-.catalogue-card-title, .discovery-title { overflow-wrap: anywhere; }
+.game-list[data-numbered=true] .game-row {
+  grid-template-columns: 1.5rem 2.75rem minmax(0, 1fr) 3.25rem;
+  grid-template-areas:
+    "rank cover title score"
+    "rank cover release score"
+    "rank cover platforms score"
+    "rank cover evidence evidence";
+}
+.game-row-heading, .result-empty { display: none; }
+.result-index { grid-area: rank; }
+.result-cover { grid-area: cover; align-self: start; width: 100%; }
+.result-title { grid-area: title; }
+.result-release { grid-area: release; }
+.result-platforms { grid-area: platforms; line-height: 0; }
+.result-evidence { grid-area: evidence; }
+.result-confidence::before { content: " · "; }
+.result-score { grid-area: score; }
+@container games (width < 22rem) {
+  .game-list[data-numbered=true] .game-row {
+    grid-template-columns: 2.5rem minmax(0, 1fr) 3rem;
+    grid-template-areas:
+      "cover title score"
+      "cover release score"
+      "rank platforms score"
+      "rank evidence evidence";
+  }
+  .result-index { align-self: start; }
+  .result-index::before { content: "#"; }
+}
+@container games (min-width: 42rem) {
+  .game-row, .game-list[data-numbered=true] .game-row {
+    grid-template-columns: 3rem minmax(0, 1fr) 6rem 6rem 7rem 4rem;
+    grid-template-areas: "cover title release platforms evidence score";
+    padding: .625rem .875rem;
+    column-gap: clamp(.5rem, 1.4cqw, 1.25rem);
+  }
+  .game-list[data-numbered=true] .game-row {
+    grid-template-columns: 2.25rem 3rem minmax(0, 1fr) 6rem 6rem 7rem 4rem;
+    grid-template-areas: "rank cover title release platforms evidence score";
+  }
+  .game-row-heading { display: grid; }
+  .result-cover { align-self: center; }
+  .result-evidence { text-align: right; }
+  .result-count { font-size: .875rem; }
+  .result-caption, .result-confidence::before { display: none; }
+  .result-confidence, .result-empty { display: block; }
+}
 .discovery-sidebar { min-width: 0; }
 .discovery-sidebar .vg-select { width: 100%; min-width: 0; }
 @media (min-width: 64rem) {
@@ -926,6 +988,8 @@ input.vg-select {
   font-variant-numeric: tabular-nums;
 }
 .catalogue-card-title, .discovery-title {
+  min-height: 2lh;
+  overflow-wrap: anywhere;
   font-size: clamp(.9375rem, 1.2vw, 1.0625rem);
   line-height: 1.25;
   letter-spacing: -.015em;

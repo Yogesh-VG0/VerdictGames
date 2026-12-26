@@ -7,9 +7,8 @@ import { verdictConfidencePercent } from "@/lib/utils/scoring";
 import { scoreColor, cn, sourceLabel, scoreGlowClass, getStableYear } from "@/lib/utils";
 import VerdictBadge from "@/components/ui/VerdictBadge";
 import { PlatformMarks } from "@/components/ui/PlatformIcon";
-import SafeImage from "@/components/ui/SafeImage";
 import { OrientedCardImage } from "@/components/CatalogueCardArtwork";
-import { artworkKind, catalogueGameHref, upcomingGameHref } from "@/lib/utils/artwork";
+import { catalogueGameHref, upcomingGameHref } from "@/lib/utils/artwork";
 import CatalogueCardDestination from "@/components/CatalogueCardDestination";
 import { formatReleaseTiming } from '@/lib/utils/release-timing';
 import { growthEvidence } from '@/lib/utils/growth-caption';
@@ -77,34 +76,16 @@ function scoreGlowBorder(score: number): string {
   return "hover:shadow-[0_0_20px_-8px_rgba(248,113,113,0.15)]";
 }
 
-function BlurImage({ src, alt, sizes, priority, belowHero, className }: {
-  src: string; alt: string; sizes?: string; priority?: boolean; belowHero?: boolean; className?: string;
-}) {
-  sizes ??= "(max-width: 640px) 44vw, (max-width: 768px) 208px, (max-width: 1024px) 224px, 240px";
-  if (artworkKind(src) === 'artwork') return <OrientedCardImage image={src} alt={alt} layout="portrait" sizes={sizes} priority={priority} />;
+export function GameListHeading({ numbered }: { numbered: boolean }) {
   return (
-    <>
-      <div
-        className="absolute inset-0 bg-gradient-to-br from-accent/20 via-surface-2 to-pixel-cyan/10 flex items-center justify-center"
-      >
-        <Gamepad2 className="w-7 h-7 text-accent/30" />
-      </div>
-      <SafeImage
-        src={src}
-        alt={alt}
-        fill
-        sizes={sizes}
-        priority={priority}
-        fetchPriority={belowHero && !priority ? "low" : undefined}
-        quality={75}
-        className={cn(
-          "object-contain bg-surface-2 transition-transform duration-200",
-          className
-        )}
-        fallback={<Gamepad2 className="w-7 h-7 text-accent/30" />}
-        fallbackClassName="flex items-center justify-center bg-surface-2"
-      />
-    </>
+    <div className="game-row game-row-heading bg-surface-2 text-xs font-semibold text-secondary" aria-hidden="true">
+      {numbered && <span className="text-center">#</span>}
+      <span className="col-span-2">Game</span>
+      <span>Release</span>
+      <span>Platforms</span>
+      <span className="text-right">Scoring reviews</span>
+      <span className="text-center">Score</span>
+    </div>
   );
 }
 
@@ -137,9 +118,17 @@ export default function GameCard({
   const growth = measured ? growthEvidence(game) : null;
   const signal = measured && <CardActivity title={game.title} count={game.currentPlayers!}
     observedAt={game.playersUpdatedAt!} historical={game.trendingReason === 'Past Momentum'} growth={growth} />;
+  const showEvidence = variant === "compact" && rated && !game.isPreview;
+  const confidence = showEvidence ? verdictConfidencePercent(game) : undefined;
+  const count = game.reviewCount;
+  const reviews = showEvidence && count != null && Number.isSafeInteger(count) && count > 0 ? count.toLocaleString('en-US') : null;
   const label = [
     game.title,
     position != null && `Result ${position}`,
+    game.isPreview && 'Preview',
+    variant === 'compact' && game.platforms.join(', '),
+    showEvidence && (reviews ? `${reviews} scoring review${count === 1 ? '' : 's'}` : 'Review count unavailable'),
+    confidence != null && `${confidence}% confidence`,
     status,
     status !== "Date TBA" && yearFromGame(game),
     rated && `${ratingLabel} ${game.score} out of 100`,
@@ -150,42 +139,39 @@ export default function GameCard({
     {game.title}
   </CatalogueCardDestination> : game.title;
   if (variant === "compact") {
-    const confidence = rated && !game.isPreview ? verdictConfidencePercent(game) : undefined;
-    const count = game.reviewCount;
     const established = game.trendingReason === 'Established Popularity'
       && Number.isSafeInteger(game.steamReviewCount) && (game.steamReviewCount ?? 0) > 0;
+    const date = status !== "Date TBA" && yearFromGame(game);
     return (
       <CardFrame measured={measured} href={href} label={label} prefetch={prefetch}
-        className="group flex items-center gap-2 rounded-xl px-2 py-3 hover:bg-surface-2 focus-visible:outline-2 focus-visible:outline-accent sm:gap-4 sm:px-4 sm:py-2">
-        {position != null && <span className="w-7 shrink-0 text-center text-xs tabular-nums text-secondary">
-          <span className="sr-only">Result </span>{position}
-        </span>}
-        <div className="relative grid h-16 w-12 shrink-0 place-items-center overflow-hidden rounded-md bg-surface-2">
-          {game.coverImage ? <BlurImage src={game.coverImage} alt="" sizes="48px" priority={priority} />
-            : <Gamepad2 aria-hidden className="size-5 text-secondary" />}
+        className="group game-row text-xs tabular-nums text-secondary hover:bg-surface-2 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent">
+        {position != null && <span className="result-index text-center">{position}</span>}
+        <div className="result-cover catalogue-poster-frame relative overflow-hidden rounded-md bg-surface-2">
+          <OrientedCardImage image={game.coverImage} layout="portrait" sizes="48px" priority={priority} />
         </div>
-        <span className="grid min-w-0 flex-1 items-center gap-1 text-xs text-secondary md:grid-cols-[minmax(0,1fr)_12rem_9rem] md:gap-x-4">
+        <span className="result-title min-w-0">
           <span className="block text-sm font-semibold text-foreground [overflow-wrap:anywhere] group-hover:underline sm:text-base">{title}</span>
-          <span className="flex flex-wrap items-center gap-2 md:col-start-1 md:row-start-2">
-            {status && <span>{status}</span>}
-            {status !== "Date TBA" && yearFromGame(game)}
-            <PlatformMarks platforms={game.platforms} />
-          </span>
-          {rated && !game.isPreview && (
-            <span className="block tabular-nums md:col-start-2 md:row-span-2 md:row-start-1">
-              {count != null && Number.isSafeInteger(count) && count > 0
-                ? `${count.toLocaleString("en-US")} scoring review${count === 1 ? "" : "s"}` : "Review count unavailable"}
-              {confidence != null && ` · ${confidence}% confidence`}
-              {confidence != null && (game.confidence ?? 0) < 0.3 && " · Limited evidence"}
-            </span>
-          )}
-          {game.trendingReason && <span className="@container/activity grid min-w-0 gap-1 tabular-nums md:col-start-3 md:row-span-2 md:row-start-1">
+          {game.isPreview && <span className="text-accent">Preview</span>}
+          {game.trendingReason && <span className="@container/activity block">
             {measured ? signal : established ? <span>{game.steamReviewCount?.toLocaleString('en-US')} Steam reviews</span>
-              : <span className="w-fit">{game.trendingReason}</span>}
+              : game.trendingReason}
           </span>}
         </span>
-        <span className="w-14 shrink-0 text-center text-xs text-secondary sm:w-20">
-          {rated ? <><span className="block text-xl font-bold tabular-nums text-foreground">{game.score}</span>{ratingLabel}</> : "Unrated"}
+        <span className="result-release">{[status, date].filter(Boolean).join(' · ') || '—'}</span>
+        <span className="result-platforms"><PlatformMarks platforms={game.platforms} limit={4} /></span>
+        <span className="result-evidence">
+          {showEvidence ? <>
+            <span className="result-count font-semibold text-foreground">{reviews ?? 'Unavailable'}</span>
+            <span className="result-caption">{reviews ? count === 1 ? ' review' : ' reviews' : ' review count'}</span>
+            {confidence != null && <span className="result-confidence">{confidence}% confidence</span>}
+            {confidence != null && (game.confidence ?? 0) < 0.3 && <span> · Limited evidence</span>}
+          </> : <span className="result-empty">—</span>}
+        </span>
+        <span className="result-score text-center">
+          {rated ? <>
+            <span className={cn("score-stamp", scoreColor(game.score))} title={ratingTitle}>{game.score}</span>
+            {game.isPreview && <span className="block [overflow-wrap:anywhere]">{ratingLabel}</span>}
+          </> : "Unrated"}
         </span>
       </CardFrame>
     );
@@ -201,13 +187,9 @@ export default function GameCard({
         >
           <div className="relative catalogue-poster-frame overflow-hidden">
             {game.coverImage ? (
-              <BlurImage
-                belowHero={belowHero}
-                key={game.coverImage}
-                src={game.coverImage}
+              <OrientedCardImage layout="portrait" belowHero={belowHero} image={game.coverImage}
                 alt=""
                 sizes="(max-width: 640px) 88vw, (max-width: 1024px) 320px, 360px"
-                className="motion-safe:group-hover:scale-[1.02]"
                 priority={priority}
               />
             ) : (
@@ -279,13 +261,11 @@ export default function GameCard({
       >
         <div className="relative catalogue-poster-frame overflow-hidden">
           {game.coverImage ? (
-            <BlurImage
-              belowHero={belowHero}
-              key={game.coverImage}
-              src={game.coverImage}
+            <OrientedCardImage layout="portrait" belowHero={belowHero} image={game.coverImage}
               alt=""
-              sizes="(max-width: 640px) 44vw, (max-width: 768px) 208px, (max-width: 1024px) 224px, 240px"
-              className="motion-safe:group-hover:scale-[1.02]"
+              sizes={belowHero
+                ? "(min-width: 1024px) 240px, (min-width: 768px) 224px, (min-width: 640px) 208px, 176px"
+                : "(max-width: 640px) 44vw, (max-width: 768px) 208px, (max-width: 1024px) 224px, 240px"}
               priority={priority}
             />
           ) : (
@@ -297,10 +277,11 @@ export default function GameCard({
         </div>
 
         <div className={cn("flex flex-1 flex-col gap-1.5 p-2.5 sm:p-3", measured && "@container/activity")}>
-          <h3 className="catalogue-card-title break-words text-sm font-semibold leading-5 text-foreground group-hover:text-accent transition-colors">
+          <h3 title={game.title} className="catalogue-card-title break-words text-sm font-semibold leading-5 text-foreground group-hover:text-accent transition-colors">
             {title}
           </h3>
-          <p className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-xs font-medium text-secondary">
+          <p className="flex min-h-6 min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-xs font-medium text-secondary">
+            {game.isPreview && <span className="font-semibold text-accent">Preview</span>}
             {hasRealScore(game) && <span className={cn("score-stamp", scoreColor(game.score))} title={ratingTitle}>
               {game.score}{game.isPreview && <span className="text-xs font-medium"> {ratingLabel}</span>}</span>}
             <span className="min-w-0 [overflow-wrap:anywhere]">{cardFacts(game).join(' · ')}</span>

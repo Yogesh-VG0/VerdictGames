@@ -104,7 +104,7 @@ function price(game: Game) {
 function Poster({ game }: { game: Game }) {
   return (
     <Link href={`/game/${game.slug}`} prefetch={false} aria-label={`View ${game.title}`}
-      className="group relative mx-auto block aspect-[2/3] w-full max-w-28 overflow-hidden rounded-xl border border-border bg-surface-2 sm:max-w-36">
+      className="group relative mx-auto block catalogue-poster-frame w-full max-w-28 overflow-hidden rounded-xl border border-border bg-surface-2 sm:max-w-36">
       {game.coverImage ? (
         <OrientedCardImage image={game.coverImage} layout="portrait" priority sizes="(min-width: 640px) 144px, 112px" />
       ) : (

@@ -26,7 +26,7 @@ export default function HomepageMostAnticipatedSection({ games }: HomepageMostAn
             href="/explore?type=best-of-year&sort=want-to-play"
             linkLabel="Full chart"
             icon={<Rocket className="w-5 h-5" />}
-            gradient="linear-gradient(90deg, #06b6d4 0%, #3b82f6 25%, #8b5cf6 50%, #06b6d4 75%, #3b82f6 100%)"
+            gradient="var(--rail-anticipated)"
           />
           <HorizontalScroll snap>
             {games.map((game) => {
@@ -37,7 +37,7 @@ export default function HomepageMostAnticipatedSection({ games }: HomepageMostAn
                   className="flex flex-1 flex-col focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent">
                   <CatalogueCardArtwork image={game.image} imageKind={game.imageKind} layout="landscape" sizes="(max-width: 639px) 240px, (max-width: 1023px) 256px, 272px" />
                   <div className="flex flex-1 flex-col gap-1.5 px-3 py-2.5">
-                    <h3 className="line-clamp-2 text-sm font-bold leading-5 text-foreground" title={game.name}>{game.name}</h3>
+                    <h3 className="min-h-10 line-clamp-2 text-sm font-bold leading-5 text-foreground" title={game.name}>{game.name}</h3>
                     <div className="mt-auto flex flex-wrap items-baseline justify-between gap-x-2 gap-y-1 text-xs leading-4">
                       <p className="min-w-0 truncate text-secondary">{game.genres.slice(0, 2).join(" · ")}</p>
                       <p className="shrink-0 font-medium text-foreground">{game.releaseWindow ?? formatReleaseTiming(timing)}</p>

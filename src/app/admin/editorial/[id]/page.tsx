@@ -98,13 +98,13 @@ function EditorialReviewForm({
             </div>
           )}
           <div>
-            <Link href="/admin/editorial" className="text-xs text-tertiary hover:text-accent transition-colors flex items-center gap-1">
+            <Link prefetch={false} href="/admin/editorial" className="text-xs text-tertiary hover:text-accent transition-colors flex items-center gap-1">
               <ArrowLeft className="w-3 h-3" />
               Back to Editorial Reviews
             </Link>
             <div className="flex items-center gap-2 mt-0.5">
               <h1 className="text-xl font-bold text-foreground">{game.title}</h1>
-              <Link
+              <Link prefetch={false}
                 href={`/game/${game.slug}`}
                 target="_blank"
                 className="text-secondary hover:text-accent transition-colors"

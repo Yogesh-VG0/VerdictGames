@@ -6,7 +6,7 @@ const validId = n => Number.isSafeInteger(n) && n > 0 && n <= 2147483647;
 const chunkSize = 100;
 const maxRequests = 12;
 const gameFields = [
-  'name', 'slug', 'updated_at', 'first_release_date', 'game_type', 'parent_game',
+  'name', 'alternative_names.name', 'slug', 'updated_at', 'first_release_date', 'game_type', 'parent_game',
   'version_parent', 'platforms.name', 'cover.image_id', 'involved_companies.developer',
   'involved_companies.company.name', 'external_games.uid', 'external_games.external_game_source',
   'release_dates.date', 'release_dates.date_format.format', 'release_dates.platform',
@@ -74,7 +74,7 @@ export async function readIgdbIdentities(query, { steamIds, igdbIds, resolveStea
     const rows = await read('games','fields '+gameFields+'; where id = ('+scope.join(',')+
       '); limit '+scope.length+';', scope, scope.length);
     if (rows.some(row => !scope.includes(row.id) ||
-      ['platforms','involved_companies','release_dates','external_games'].some(field =>
+      ['alternative_names','platforms','involved_companies','release_dates','external_games'].some(field =>
         row[field] != null && (!Array.isArray(row[field]) || row[field].some(item => !item || typeof item !== 'object')))))
       throw Error('Mismatched IGDB game detail');
     games.push(...rows);
@@ -155,6 +155,9 @@ export function assessIgdbIdentity(game, evidence) {
     precisePcRelease: !!exactDay && !!detail.release_dates?.some(row => row.platform === 6 &&
       row.date_format?.format === 'YYYYMMDD' && utcDay(row.date) === exactDay)
   };
+  // Alias agreement is useful to an operator but cannot promote an edition.
+  result.aliasMatch = !checks.title && !!canonical(game.title) &&
+    !!detail.alternative_names?.some(row => canonical(row.name) === canonical(game.title));
   result.checks = checks;
   return end(Object.values(checks).every(Boolean) ? 'corroborated-for-review' : 'metadata-review');
 }

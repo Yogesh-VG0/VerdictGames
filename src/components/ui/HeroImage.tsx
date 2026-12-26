@@ -24,6 +24,7 @@ type HeroImageProps = {
   className?: string;
   sizes?: string;
   fit?: 'cover' | 'contain';
+  alternateFit?: 'cover' | 'contain';
   fallback?: ReactNode;
   fallbackClassName?: string;
 };
@@ -39,6 +40,7 @@ function HeroImageContent({
   className,
   sizes = "100vw",
   fit = 'cover',
+  alternateFit,
   fallback,
   fallbackClassName,
 }: HeroImageProps) {
@@ -65,7 +67,7 @@ function HeroImageContent({
       alt={alt}
       fill
       className={cn("object-cover", revealAfterDecode && decodedSrc !== activeSrc && "opacity-0", className)}
-      style={{ objectFit: fit }}
+      style={{ objectFit: useAlternate && alternateFit ? alternateFit : fit }}
       sizes={sizes}
       preload={priority && !eager && !revealAfterDecode && !useAlternate}
       loading={eager || revealAfterDecode ? "eager" : undefined}

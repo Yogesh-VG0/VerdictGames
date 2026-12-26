@@ -19,7 +19,7 @@ const output = 'output/playwright/refinement-auth'; mkdirSync(output, { recursiv
 const run = randomUUID().replaceAll('-','').slice(0,10);
 const username = `refine_${run}`;
 const email = `refine-${run}@example.test`;
-const password = `silver otters ${run} visit the moon`;
+const password = `Silver7! otters ${run} visit the moon`;
 const userIds = [], listIds = [], profileIds = [];
 const evidence = { checks: [], latencyMs: {}, mail: {} };
 function check(value, label) { assert.ok(value, label); evidence.checks.push(label); console.log(`PASS ${label}`); }
@@ -202,12 +202,13 @@ try {
   evidence.mail.recovery = 'received in local Mailpit';
   await page.getByLabel('Email verification code',{exact:true}).fill(emailCode(recovery));
   await page.getByRole('button',{name:'Verify code and continue',exact:true}).click();
-  await page.getByLabel('New password',{exact:true}).fill(`copper foxes ${run} watch the stars`);
-  await page.getByLabel('Confirm new password',{exact:true}).fill(`copper foxes ${run} watch the stars`);
+  await page.getByLabel('New password',{exact:true}).fill(`Copper7! foxes ${run} watch the stars`);
+  await page.getByLabel('Confirm new password',{exact:true}).fill(`Copper7! foxes ${run} watch the stars`);
   await page.getByRole('button',{name:'Update Password',exact:true}).click();
-  await page.getByText("Password updated. You're signed in and ready to continue.",{exact:true}).waitFor();
+  await page.waitForURL(url => url.origin === new URL(base).origin && url.pathname === '/' && !url.search && !url.hash);
+  check(true, 'completed recovery returns to the same-origin homepage without a recovery URL');
   check(true, 'recovery code verifies and a long passphrase updates successfully');
-  assert.ifError((await recoveryClient.auth.signInWithPassword({email,password:`copper foxes ${run} watch the stars`})).error);
+  assert.ifError((await recoveryClient.auth.signInWithPassword({email,password:`Copper7! foxes ${run} watch the stars`})).error);
   check(true, 'updated password signs in through Supabase Auth');
   check(pageErrors.length===0,'authentication browser flow has no JavaScript errors');
   evidence.usernameRequestsDuringSimulations=checks;

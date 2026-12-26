@@ -278,6 +278,11 @@ test('owned deep rotation keeps exact oldest-due order without ranking windows o
     [14,2,0,3,3,6]);
   await pg.exec("UPDATE games SET rawg_id=3,steam_app_id=NULL,igdb_id=3 WHERE title='3'");
   assert.deepEqual(await titles(full),['10','12','14']);
+  await pg.exec("UPDATE games SET rawg_id=NULL,steam_app_id=10 WHERE title='10'; UPDATE games SET igdb_id=NULL WHERE title IN ('11','12'); UPDATE games SET rawg_id=NULL WHERE title='11'");
+  const split=await rotationReach({begin:(mode,fn)=>pg.transaction(tx=>
+    fn(async parts=>(await tx.query(parts[0])).rows))});
+  assert.deepEqual([split.rawg_only,split.igdb_only,split.missing_both,split.paired_without_rawg],[1,1,1,1]);
+  assert.deepEqual(await titles(full),['14']);
 });
 
 test('mapped observation writer budgets both RAWG endpoints including retries', () => {

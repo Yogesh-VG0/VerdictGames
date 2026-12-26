@@ -39,3 +39,11 @@ it('never describes an expired or future count as a current observation',()=>{
   expect(observationAge(time,time+86400000)?.stale).toBe(false);
   expect(observationAge(time,time+86400001)).toEqual({stale:true,ageLabel:'Updated 1d ago'});
 });
+
+it('offers a 1x cover for the fixed-width Home rails while retaining high-density artwork',()=>{
+  const coverImage='https://images.igdb.com/igdb/image/upload/t_cover_big_2x/coaczd.jpg';
+  const html=renderToStaticMarkup(createElement(GameCard,{game:{...game,coverImage},belowHero:true}));
+  expect(html).toContain('t_cover_big/coaczd.webp 256w');
+  expect(html).toContain('t_cover_big_2x/coaczd.webp 384w');
+  expect(html).toContain('(min-width: 640px) 208px, 176px');
+});

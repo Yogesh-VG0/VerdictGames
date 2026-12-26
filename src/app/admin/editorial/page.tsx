@@ -125,7 +125,7 @@ export default function AdminEditorialPage() {
             {reviews.data?.total ? `${reviews.data.total} editorial review${reviews.data.total !== 1 ? "s" : ""}` : "Loading..."}
           </p>
         </div>
-        <Link
+        <Link prefetch={false}
           href="/admin/editorial/new"
           className="inline-flex items-center gap-2 px-4 py-2 rounded-xl text-sm font-medium bg-accent text-accent-foreground shadow-sm shadow-accent/20 hover:bg-accent-hover transition-all"
         >
@@ -153,7 +153,7 @@ export default function AdminEditorialPage() {
               >
                 <div className="flex items-start gap-4">
                   {/* Game Cover */}
-                  <Link href={`/game/${review.games.slug}`} className="shrink-0">
+                  <Link prefetch={false} href={`/game/${review.games.slug}`} className="shrink-0">
                     <div className="w-16 h-20 rounded-lg overflow-hidden bg-surface-2 relative">
                       {review.games.cover_image ? (
                         <SafeImage
@@ -175,7 +175,7 @@ export default function AdminEditorialPage() {
                   <div className="flex-1 min-w-0">
                     <div className="flex items-start justify-between gap-2">
                       <div>
-                        <Link
+                        <Link prefetch={false}
                           href={`/game/${review.games.slug}`}
                           className="text-sm font-semibold text-foreground hover:text-accent transition-colors line-clamp-1"
                         >
@@ -255,14 +255,14 @@ export default function AdminEditorialPage() {
                         <Star className="w-3 h-3" />
                         {review.is_featured ? "Unfeature" : "Feature"}
                       </button>
-                      <Link
+                      <Link prefetch={false}
                         href={`/admin/editorial/${review.id}`}
                         className="inline-flex items-center gap-1 px-2 py-1 rounded-lg text-[10px] font-medium bg-accent/10 text-accent hover:bg-accent/20 transition-all"
                       >
                         <Edit2 className="w-3 h-3" />
                         Edit
                       </Link>
-                      <Link
+                      <Link prefetch={false}
                         href={`/game/${review.games.slug}`}
                         target="_blank"
                         className="inline-flex items-center gap-1 px-2 py-1 rounded-lg text-[10px] font-medium bg-surface-2 text-secondary hover:text-foreground transition-all"

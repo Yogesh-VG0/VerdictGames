@@ -66,7 +66,7 @@ export default function NewEditorialReviewPage() {
   const [selectedGame, setSelectedGame] = useState<GameSearchResult | null>(null);
   const [saveMsg, setSaveMsg] = useState("");
 
-  const [form, setForm] = useState({
+  const emptyForm = {
     title: "",
     content: "",
     score: null as number | null,
@@ -76,7 +76,8 @@ export default function NewEditorialReviewPage() {
     version_reviewed: "",
     is_published: false,
     is_featured: false,
-  });
+  };
+  const [form, setForm] = useState(emptyForm);
 
   const [prosText, setProsText] = useState("");
   const [consText, setConsText] = useState("");
@@ -114,7 +115,7 @@ export default function NewEditorialReviewPage() {
     return (
       <div className="space-y-6">
         <div>
-          <Link href="/admin/editorial" className="text-xs text-tertiary hover:text-accent transition-colors flex items-center gap-1">
+          <Link prefetch={false} href="/admin/editorial" className="text-xs text-tertiary hover:text-accent transition-colors flex items-center gap-1">
             <ArrowLeft className="w-3 h-3" />
             Back to Editorial Reviews
           </Link>
@@ -190,7 +191,17 @@ export default function NewEditorialReviewPage() {
           )}
           <div>
             <button
-              onClick={() => setStep("select-game")}
+              disabled={createMutation.isPending}
+              onClick={() => {
+                const dirty = prosText || consText || JSON.stringify(form) !== JSON.stringify(emptyForm);
+                if (dirty && !window.confirm("Discard this review and select another game?")) return;
+                setForm(emptyForm);
+                setProsText("");
+                setConsText("");
+                setSaveMsg("");
+                setSelectedGame(null);
+                setStep("select-game");
+              }}
               className="text-xs text-tertiary hover:text-accent transition-colors flex items-center gap-1"
             >
               <ArrowLeft className="w-3 h-3" />
@@ -206,7 +217,7 @@ export default function NewEditorialReviewPage() {
           className="px-4 py-2 rounded-xl text-xs font-medium bg-accent text-accent-foreground shadow-sm shadow-accent/20 hover:bg-accent-hover transition-all disabled:opacity-50 flex items-center gap-1.5"
         >
           <Save className="w-4 h-4" />
-          {createMutation.isPending ? "Creating..." : "Create Review"}
+          {createMutation.isPending ? "Saving..." : form.is_published ? "Publish review" : "Save draft"}
         </button>
       </div>
 

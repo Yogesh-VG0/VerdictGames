@@ -15,7 +15,7 @@ import { Calendar, ChevronLeft, ChevronRight, Clock, ExternalLink, Flame, Gamepa
 import StudioPicker from "@/components/StudioPicker";
 import FilterChips from "@/components/ui/FilterChips";
 import GameGrid from "@/components/GameGrid";
-import GameCard from "@/components/GameCard";
+import GameCard, { GameListHeading } from "@/components/GameCard";
 import GXDealCard from "@/components/GXDealCard";
 import SectionHeader from "@/components/SectionHeader";
 import SortDropdown from "@/components/ui/SortDropdown";
@@ -76,7 +76,7 @@ function getSearchPageHeader(browseTab: SearchBrowseTab, freeSubTab: FreeSubTab,
       return {
         title: (mode.key==='popular' ? 'Most Played' : mode.label),
         subtitle: mode.description,
-        gradient: "linear-gradient(90deg, #f97316, #ef4444, #f97316)",
+        gradient: "var(--rail-trending)",
         icon: <Flame className="w-6 h-6 text-orange-500" />,
       };
     }
@@ -84,7 +84,7 @@ function getSearchPageHeader(browseTab: SearchBrowseTab, freeSubTab: FreeSubTab,
       return {
         title: "Verdict Picks",
         subtitle: TOP_RATED_DESCRIPTION,
-        gradient: "linear-gradient(90deg, #facc15, #f97316, #22c55e)",
+        gradient: "var(--rail-picks)",
         icon: <Trophy className="w-6 h-6 text-yellow-500" />,
       };
     case "highest-rated":
@@ -105,7 +105,7 @@ function getSearchPageHeader(browseTab: SearchBrowseTab, freeSubTab: FreeSubTab,
       return {
         title: "New Releases",
         subtitle: "The latest released games, sorted by release date.",
-        gradient: "linear-gradient(90deg, #06b6d4, #3b82f6, #8b5cf6)",
+        gradient: "var(--rail-releases)",
         icon: <Sparkles className="w-6 h-6 text-cyan-500" />,
       };
     case "upcoming":
@@ -619,7 +619,7 @@ function SearchClientPageContent({
               className={className}
               name="sort"
               options={[
-                { label: query.trim() ? "Relevance" : "Catalogue order", value: "relevance" as SortOption },
+                { label: query.trim() ? "Relevance" : "Default", value: "relevance" as SortOption },
                 { label: "Newest Released", value: "newest" as SortOption },
                 { label: "Upcoming", value: "upcoming" as SortOption },
                 { label: "Recently Added", value: "recently-added" as SortOption },
@@ -1007,18 +1007,24 @@ function SearchClientPageContent({
                       <summary className="w-fit cursor-pointer py-2 font-medium text-foreground focus-visible:outline-2 focus-visible:outline-accent">
                         How to read these results
                       </summary>
+                      {sort === "relevance" && !query.trim() && data?.totalIsExact === true && !["iOS", "Android"].includes(platform) && (
+                        <p className="mb-2">The full catalogue sorts by scoring review count, including games with no reviews. Most Reviewed is a separate chart for released games with at least 100 scoring reviews.</p>
+                      )}
                       <p>Scoring reviews show the community sample used for a Verdict. Confidence reflects sample size and source coverage. It does not predict how much you’ll like the game.</p>
                       {sort === "top-rated" && <p className="mt-2">Recent releases and active games can place above older games with higher scores. Ties use review evidence, player count, critic coverage, release date and then game ID.</p>}
                     </details>
-                    <ol aria-label="Game results" start={discovery ? undefined : (page - 1) * (data?.pageSize ?? 25) + 1}
-                      className="divide-y divide-border rounded-2xl border border-border bg-surface">
-                      {games.map((game, index) => (
-                        <li key={game.id}>
-                          <GameCard game={game} variant="compact"
-                            position={discovery ? undefined : (page - 1) * (data?.pageSize ?? 25) + index + 1} />
-                        </li>
-                      ))}
-                    </ol>
+                    <div className="game-list overflow-hidden rounded-2xl border border-border bg-surface" data-numbered={!discovery}>
+                      <GameListHeading numbered={!discovery} />
+                      <ol aria-label="Game results" start={discovery ? undefined : (page - 1) * (data?.pageSize ?? 25) + 1}
+                        className="divide-y divide-border">
+                        {games.map((game, index) => (
+                          <li key={game.id}>
+                            <GameCard game={game} variant="compact"
+                              position={discovery ? undefined : (page - 1) * (data?.pageSize ?? 25) + index + 1} />
+                          </li>
+                        ))}
+                      </ol>
+                    </div>
                   </>
                 ) : <GameGrid games={games} columns={5} className="discovery-grid motion-safe:transition-opacity duration-200" />}
               </div>

@@ -24,6 +24,27 @@ export function artworkKind(url?: string | null): 'cover' | 'artwork' | undefine
   return url && (isProviderHeroArtwork(url) || steamLandscape.test(url)) ? 'artwork' : undefined;
 }
 
+type CardArtwork = {
+  image: string | null;
+  imageKind?: 'cover' | 'artwork';
+  landscapeImage?: string | null;
+  landscapeImageKind?: 'cover' | 'artwork';
+};
+
+/** Both assets belong to the same catalogue/preview record. Never borrow
+ * a similarly named game's cover, including when retrying a failed download. */
+export function selectCardArtwork(game: CardArtwork, wide: boolean) {
+  const primary = { image: game.image, imageKind: artworkKind(game.image) ?? game.imageKind };
+  const secondary = { image: game.landscapeImage, imageKind: artworkKind(game.landscapeImage) ?? game.landscapeImageKind };
+  const requested = wide ? 'artwork' : 'cover';
+  const useSecondary = secondary.image && (!primary.image ||
+    (secondary.imageKind === requested && (wide || primary.imageKind !== requested)));
+  const active = useSecondary ? secondary : primary;
+  const other = useSecondary ? primary : secondary;
+  return { image: active.image || null, imageKind: active.imageKind,
+    alternate: other.image && active.image !== other.image ? other.image : undefined };
+}
+
 export interface PortraitCandidate { name: string; slug?: string; aliases: string[]; year?: number | null; companies?: string[]; image: string }
 export function matchPortrait(game: { name: string; slug: string; released: string | null }, candidates: PortraitCandidate[]): string | null {
   const key = artworkTitleKey(game.name);
@@ -54,7 +75,19 @@ const acceptedPortraits = new Map([
     url: 'https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/4084710/442a7a88ce56547b328c32a66b24f511f166f01e/library_capsule_2x.jpg?t=1796401127' }],
 ]);
 
+// IGDB co5yqz is the Digital Deluxe Edition. Correct only this exact
+// base-game record until the stored asset changes. Never replace manual art.
+function correctedEditionCover(row?: ArtworkFields) {
+  if (row?.id === 'cc5b9d9a-ff11-463c-ae1b-91ec62df3b60' && row.slug === 'mount-and-blade-ii-bannerlord'
+    && row.steam_app_id === 261550 && !row.is_featured_manual
+    && row.cover_image === 'https://images.igdb.com/igdb/image/upload/t_cover_big_2x/co5yqz.jpg') {
+    return 'https://cdn.akamai.steamstatic.com/steam/apps/261550/library_600x900_2x.jpg';
+  }
+}
+
 export function reviewedCataloguePortrait(row: ArtworkFields & { id: string; slug: string }) {
+  const correction = correctedEditionCover(row);
+  if (correction) return correction;
   const accepted = acceptedPortraits.get(row.id);
   if (accepted && accepted.slug === row.slug && accepted.appId === row.steam_app_id && !row.is_featured_manual
     && needsProviderPortrait(row.cover_image, accepted.appId)) return accepted.url;
@@ -67,7 +100,7 @@ function matchesStoredSteamApp(value: string | null | undefined, appId: number |
 }
 
 export function portraitArtwork(row: ArtworkFields | undefined, providerBackground?: string | null) {
-  const imageCandidates = [row?.cover_image, row?.header_image].filter(value => matchesStoredSteamApp(value, row?.steam_app_id));
+  const imageCandidates = [correctedEditionCover(row) ?? row?.cover_image, row?.header_image].filter(value => matchesStoredSteamApp(value, row?.steam_app_id));
   const reviewed = row?.id && row.slug && row.is_featured_manual === false
     ? reviewedCataloguePortrait({ ...row, id: row.id, slug: row.slug }) : undefined;
   const portrait = imageCandidates.find(isPortraitArtwork) ?? reviewed;
@@ -79,7 +112,7 @@ export function portraitArtwork(row: ArtworkFields | undefined, providerBackgrou
 
 export function selectCatalogueArtwork(row: ArtworkFields | undefined, providerBackground?: string | null) {
   const { image, imageKind } = portraitArtwork(row, providerBackground);
-  const cover = row?.cover_image;
+  const cover = correctedEditionCover(row) ?? row?.cover_image;
   const header = row?.header_image;
   // The catalogue match and RAWG record are already identity-bound by the caller.
   const landscapeHeader = header && matchesStoredSteamApp(header, row?.steam_app_id)

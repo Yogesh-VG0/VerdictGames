@@ -39,6 +39,7 @@ it.each([
     const initialState = parseSearchPageState({ sort, platform: 'PC', genre: 'Action', ...(activity && { activity }) });
     const page = createElement(SearchClientPage, { explore: true, initialState, initialGamesData: null });
     const html = renderToStaticMarkup(createElement(QueryClientProvider, { client: new QueryClient() }, page));
+    expect(html).toMatch(/<button[^>]*aria-haspopup="dialog"[^>]*>.*?Explore collections.*?<\/button>/);
     expect(html).toContain('aria-label="Explore collections"');
     expect(html).toContain('aria-label="Game filters"');
     expect(html).not.toContain('aria-label="Browse collections"');

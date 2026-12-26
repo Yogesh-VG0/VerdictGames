@@ -198,6 +198,7 @@ try {
     console.log(JSON.stringify({rotationReach:reach}));
     summary.push('', '### Games the rotation can reach',
       '', `${reach.eligible}/${reach.total} pass the identity checks for a refresh. ${reach.unmapped} lack a RAWG or IGDB ID, ${reach.unclaimed} lack a valid source claim, ${reach.shared} have claims but share a provider ID and ${reach.unsafe} are withdrawn, adult or unclassified.`,
+      '', `Missing RAWG only: ${reach.rawg_only}. Missing IGDB only: ${reach.igdb_only}. Missing both: ${reach.missing_both}. Of those missing RAWG only, ${reach.paired_without_rawg} have distinct claimed Steam and IGDB identifiers. Check these for RAWG links separately. Source observations do not count as full refreshes.`,
       '', `${reach.waiting} overdue and waiting, ${reach.rejected} in retry after a rejected attempt. Oldest waiting ${reach.oldest_waiting_hours ?? 'none'} h.`);
     if (reach.eligible < reach.total) console.warn(`::warning title=Games outside the rotation::${reach.total-reach.eligible} records need identity review before enrichment can reach them.`);
   }

@@ -49,7 +49,9 @@ describe('stable public Browse pagination and compact cohort cache',()=>{
   expect((await loadSearchResults({query:'',platform:'All',genre:'',year:'',monetization:'All',sort:'relevance',page:7})).items).toHaveLength(25);
   expect(state.wideReads).toBe(1);expect(state.cardReads).toBe(5);expect(state.ranges).toEqual([[0,299]]);
   const cached=await Promise.all([...state.cache.values()]);
-  const cohort=cached.find(value=>value && typeof value==='object' && 'ids' in value) as {ids:string[];totalIsExact:boolean};
+  const {decodePublic}=await import('./compact-public-cache');
+  const decoded=cached.map(value=>decodePublic(value as Parameters<typeof decodePublic>[0]));
+  const cohort=decoded.find(value=>value && typeof value==='object' && 'ids' in value) as {ids:string[];totalIsExact:boolean};
   expect(Object.keys(cohort).sort()).toEqual(['ids','totalIsExact']);
   expect(JSON.stringify(cohort)).not.toContain('description');expect(Buffer.byteLength(JSON.stringify(cohort))).toBeLessThan(40000);
   expect(state.columns[0].split(',')).not.toContain('verdict_summary');

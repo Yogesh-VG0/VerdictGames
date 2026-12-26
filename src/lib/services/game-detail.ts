@@ -1,3 +1,4 @@
+import { compactPublicCache } from './compact-public-cache';
 import { editionMarker } from '@/lib/utils/provider-title.mjs';
 import { editionPlatforms, reviewedNintendoEdition } from '@/lib/utils/reviewed-nintendo-release.mjs';
 import { previewVerdict } from '@/lib/utils/preview-evidence';
@@ -383,7 +384,7 @@ async function getCachedGameRecord(args: {
       queriedSource = true;
       return fetchGameRecord(args);
     };
-    const read = (revalidate: number) => unstable_cache(fetchRecord, key, { revalidate })();
+    const read = (revalidate: number) => compactPublicCache(fetchRecord, key, { revalidate })();
     const record = await read(GAME_DETAIL_REVALIDATE_SECONDS);
     if (record || queriedSource) return record;
 

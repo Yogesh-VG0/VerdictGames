@@ -1,3 +1,4 @@
+import { compactPublicCache } from './compact-public-cache';
 import { movedReleases } from '../utils/store-release-history.mjs';
 import { createHomepageSlots } from '@/lib/services/homepage-slots';
 import { withdrawnCatalogueFallback } from '@/lib/catalogue-withdrawal-fallback';
@@ -1291,15 +1292,19 @@ function cacheHomepageRail<T, Args extends unknown[]>(
   // Next includes the callback source in the key. Turbopack minifies the
   // page and route copies differently. Binding gives both the same native
   // callback representation, so the explicit versioned rail key identifies it.
-  return unstable_cache(refresh.bind(null), [key], { revalidate });
+  return key === 'homepage-established-trending-ids-v2'
+    ? unstable_cache(refresh.bind(null), [key], { revalidate })
+    : compactPublicCache(refresh, [key], { revalidate });
 }
 
 const cachedHero = cacheHomepageRail('homepage-hero-v16', 'refresh_hero', async () => {
   const games = await fetchHeroCandidates(HOMEPAGE_HERO_FETCH_TARGET);
   const available = createHomepageSlots().claim(games.filter(game => game.headerImage), HOMEPAGE_HERO_TARGET, 'hero');
   if (available.length < HOMEPAGE_HERO_TARGET) throw new IncompleteCatalogueRead(games, ['hero']);
-  return games;
-});
+  // The independent live lookup below supplies all display fields.
+  return games.map(({ id, slug, steamAppId, releaseDate, spotlightReason }) =>
+    ({ id, slug, steamAppId, releaseDate, spotlightReason }));
+}, 900);
 
 async function fetchCurrentHeroRows(ids: string[]) {
   const { data, error } = await withHomepageRailSlot(async () => getPublicSupabase().from('games')
@@ -1325,7 +1330,7 @@ function readHeroRows(ids: string[]) {
 // The rail cache proposes order and membership only. This indexed lookup
 // runs outside unstable_cache for both Home and the public homepage API.
 async function readCurrentHomepageHero() {
-  let candidates: Game[];
+  let candidates: Pick<Game,'id' | 'slug' | 'steamAppId' | 'releaseDate' | 'spotlightReason'>[];
   try {
     candidates = await cachedHero();
   } catch (error) {
@@ -1377,7 +1382,7 @@ const cachedTrending = async () => {
 export const readSharedActivityCandidates = cachedTrending;
 const cachedNewReleases = cacheHomepageRail('homepage-new-v7', 'refresh_new_releases', () => fetchNewReleases(HOMEPAGE_SECTION_FETCH_TARGET));
 const cachedTopRatedRows = cacheHomepageRail('homepage-top-v7', 'refresh_top_rated',
-  (ids?: readonly string[]) => fetchHomepageTopRated(HOMEPAGE_SECTION_FETCH_TARGET, ids));
+  (ids?: readonly string[]) => fetchHomepageTopRated(HOMEPAGE_SECTION_FETCH_TARGET, ids), 900);
 const cachedTopRated = async () => {
   const today = new Date().toISOString().slice(0, 10);
   const limit = Math.max(getHomepageQueryFetchLimit(HOMEPAGE_SECTION_FETCH_TARGET), HOMEPAGE_TOP_RATED_FETCH_TARGET);
@@ -1386,7 +1391,7 @@ const cachedTopRated = async () => {
   return cachedTopRatedRows(ids);
 };
 const cachedRecommendationRows = cacheHomepageRail('homepage-recommendations-v9', 'refresh_recommendations',
-  (ids: readonly string[]) => fetchHomepageRecommendations(HOMEPAGE_SECTION_FETCH_TARGET, ids));
+  (ids: readonly string[]) => fetchHomepageRecommendations(HOMEPAGE_SECTION_FETCH_TARGET, ids), 900);
 const cachedRecommendations = async () => {
   const today = new Date().toISOString().slice(0, 10);
   const ids = await measureHomepagePhase('database', () => readRecommendationIds(today));

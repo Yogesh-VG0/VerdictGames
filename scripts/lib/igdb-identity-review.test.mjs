@@ -97,3 +97,10 @@ test('reused apps, competing IDs, children, editions and imprecise dates stay in
     {first_release_date:0},{release_dates:[{...detail.release_dates[0],date_format:{format:'YYYY'}}]}])
     assert.equal(check(change),'metadata-review');
 });
+
+test('alias corroboration cannot override an edition name conflict',()=>{
+  const result=assessIgdbIdentity(game,{...saved,games:[{...detail,name:'Other',
+    alternative_names:[{name:game.title}]}]});
+  assert.equal(result.aliasMatch,true);
+  assert.equal(result.status,'metadata-review');
+});
