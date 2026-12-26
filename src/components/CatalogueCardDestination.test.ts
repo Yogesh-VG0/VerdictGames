@@ -50,7 +50,9 @@ describe('Game card link names', () => {
       try {
         const html = renderToStaticMarkup(createElement(GameCard, {game, variant}));
         expect(html.match(/<a /g)).toHaveLength(1);
-        expect(html).toMatch(/<a [^>]*aria-label="Example &amp; Co, 2025, Verdict 82 out of 100"/);
+        expect(html).toContain(variant === 'compact'
+          ? 'aria-label="Example &amp; Co, Review count unavailable, 2025, Verdict 82 out of 100"'
+          : 'aria-label="Example &amp; Co, 2025, Verdict 82 out of 100"');
       } finally {
         auth.signedIn = false;
       }
@@ -62,6 +64,23 @@ describe('Game card link names', () => {
       game: {...game, isProvisional: true, releaseDateTba: true}, variant: 'compact', position: 4,
     }));
     expect(html).toContain('aria-label="Example &amp; Co, Result 4, Date TBA"');
+  });
+
+  it('keeps full counts, confidence and supported platforms available to list readers', () => {
+    const html = renderToStaticMarkup(createElement(GameCard, {
+      game: {...game, platforms: ['PC'], reviewCount: 10008127, confidence: 0.8}, variant: 'compact',
+    }));
+    expect(html).toContain('Example &amp; Co, PC, 10,008,127 scoring reviews, 80% confidence, 2025, Verdict 82 out of 100');
+  });
+
+  it('keeps unverified previews separate from rated games in both layouts', () => {
+    for (const variant of ['default', 'compact'] as const) {
+      const html = renderToStaticMarkup(createElement(GameCard, {
+        game: {...game, isPreview: true, reviewCount: 120, confidence: 0.6}, variant,
+      }));
+      expect(html).toContain('>Preview</span>');
+      expect(html).not.toMatch(/scoring reviews|60% confidence|Verdict 82/);
+    }
   });
 
   it('keeps the new-tab warning for an explicitly named official page', () => {

@@ -126,7 +126,7 @@ export default async function HomePage() {
                   ]}
                   icon={<Flame className="w-5 h-5" />}
                   subtitle={hasTrendingGames ? undefined : "Player activity is unavailable right now."}
-                  gradient="linear-gradient(90deg, #f97316 0%, #ef4444 25%, #f97316 50%, #eab308 75%, #f97316 100%)"
+                  gradient="var(--rail-trending)"
                 />
                 {hasTrendingGames && <HorizontalScroll>
                   {trendingGames.map((game) => (
@@ -163,7 +163,7 @@ export default async function HomePage() {
                     ["Highest Rated", "/explore?sort=highest-rated"],
                   ]}
                   icon={<Trophy className="w-5 h-5" />}
-                  gradient="linear-gradient(90deg, #facc15 0%, #f97316 25%, #eab308 50%, #22c55e 75%, #facc15 100%)"
+                  gradient="var(--rail-picks)"
                 />
                 <HorizontalScroll>
                   {topRatedGames.map((game) => (

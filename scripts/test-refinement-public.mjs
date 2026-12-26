@@ -64,7 +64,7 @@ try {
   const context=await browser.newContext({viewport:{width:1440,height:1000}});
   const page=await context.newPage();
   await page.goto(`${base}/explore`);
-  await page.getByRole('heading',{level:1}).getByRole('button').click();
+  await page.getByRole('button', { name: 'Explore collections', exact: true }).click();
   await page.getByRole('navigation',{name:'Explore collections'}).getByRole('link',{name:'By Genre',exact:true}).click();
   await page.waitForURL(/type=genre/);
   await page.locator('#explore-genre').selectOption('adventure');

@@ -7,32 +7,33 @@ interface CatalogueCardArtworkProps {
   imageKind?: 'cover' | 'artwork';
   layout: 'portrait' | 'landscape';
   priority?: boolean;
+  belowHero?: boolean;
 }
 
-export function OrientedCardImage({ image, imageKind, layout, priority, alt = '', sizes, className, alternate, fallbackClassName }:
+export function OrientedCardImage({ image, imageKind, layout, priority, belowHero, alt = '', sizes, className, alternate, fallbackClassName }:
   CatalogueCardArtworkProps & { alt?: string; sizes: string; className?: string; alternate?: string; fallbackClassName?: string }) {
-  const portrait = layout === 'portrait';
-  const kind = imageKind ?? artworkKind(image);
-  // Preserve lettering near the edge when artwork and slot orientations differ.
-  const contained = portrait ? kind === 'artwork' : kind === 'cover';
+  // Prefer a matching asset. In a wide thumbnail, keep a lone poster intact.
+  // A landscape scene in a poster slot gets a single, centred focal crop.
+  const kind = artworkKind(image) ?? imageKind;
+  // Steam capsules are 2:3. Protect title lettering near their top edge
+  // when fitting the 3:4 grid. IGDB co2lbd has an encoded 10px matte on 264px.
+  const steamPoster = kind === 'cover' && image?.includes('/library_');
+  const insetPoster = /^https:\/\/images\.igdb\.com\/igdb\/image\/upload\/t_cover_big(?:_2x)?\/co2lbd\.(?:jpg|webp)$/.test(image ?? '');
+  const preservePoster = layout === 'landscape' && kind === 'cover';
   return (
-    <>
-      {contained && (
-        <div aria-hidden="true" className="catalogue-art-backdrop absolute inset-0 bg-surface-2">
-          <HeroImage src={image ?? ''} alt="" alternate={alternate} sizes={sizes} />
-        </div>
-      )}
-      <HeroImage
-        src={image ?? ''}
-        alt={alt}
-        alternate={alternate}
-        fallbackClassName={fallbackClassName}
-        priority={priority}
-        sizes={sizes}
-        fit={contained ? 'contain' : 'cover'}
-        className={cn(!contained && 'motion-safe:group-hover:scale-[1.03] motion-safe:transition-transform duration-200', className)}
-      />
-    </>
+    <HeroImage
+      src={image ?? ''}
+      alt={alt}
+      alternate={alternate}
+      fallbackClassName={fallbackClassName}
+      priority={priority}
+      background={belowHero && !priority}
+      sizes={sizes}
+      fit={preservePoster ? 'contain' : 'cover'}
+      alternateFit={layout === 'landscape' && artworkKind(alternate) === 'cover' ? 'contain' : 'cover'}
+      className={cn('bg-surface-2', layout === 'landscape' ? 'object-[60%_center]' : steamPoster ? 'object-[center_20%]' : 'object-center',
+        layout === 'portrait' && insetPoster && 'scale-[1.075]', className)}
+    />
   );
 }
 
@@ -45,10 +46,10 @@ export default function CatalogueCardArtwork(props: CatalogueCardArtworkProps & 
   );
 }
 
-export function CatalogueCardSkeleton({ compact = false }: { compact?: boolean }) {
+export function CatalogueCardSkeleton({ compact = false, wide = false }: { compact?: boolean; wide?: boolean }) {
   return (
     <div className={cn("overflow-hidden rounded-2xl border border-border bg-surface", compact && "flex items-center")} aria-hidden="true">
-      <div className={cn("catalogue-poster-frame shrink-0 bg-surface-2", compact ? "w-24 sm:w-20" : "border-b border-border")} />
+      <div className={cn("shrink-0 bg-surface-2", wide ? "aspect-video" : "catalogue-poster-frame", compact ? "w-20 sm:w-28" : "border-b border-border")} />
       <div className="grid flex-1 gap-2 p-2.5 sm:p-3">
         <div className={cn("w-4/5 rounded bg-surface-2", compact ? "h-5" : "h-10")} />
         <div className="h-4 w-2/3 rounded bg-surface-2" />

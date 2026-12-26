@@ -39,9 +39,9 @@ export default function GameGrid({
     <div className={cn("grid gap-4", colMap[columns], className)}>
       {games.map((game, i) => {
         const description = describe?.(game);
-        const card = <GameCard game={game} priority={prioritizeImages && i < columns} />;
+        const card = <GameCard game={game} className={description ? "flex-1" : undefined} priority={prioritizeImages && i < columns} />;
         return description ? (
-          <div key={game.id} className="min-w-0">
+          <div key={game.id} className="flex min-w-0 flex-col">
             {card}
             <p className="mt-2 text-xs text-secondary">{description}</p>
           </div>

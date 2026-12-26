@@ -3,7 +3,7 @@
 import Link from 'next/link';
 import { useCallback, useState } from 'react';
 import GradientText from './ui/GradientText';
-import { ChevronDown, CalendarDays, CalendarRange, Heart, Trophy, Sparkles, Shapes, TrendingUp, Users, Building2, Gem, MessagesSquare, Star, Medal, Check } from 'lucide-react';
+import { ChevronDown, LayoutGrid, CalendarDays, CalendarRange, Heart, Trophy, Sparkles, Shapes, TrendingUp, Users, Building2, Gem, MessagesSquare, Star, Medal, Check } from 'lucide-react';
 import type { RawgListType } from '@/lib/api';
 import { EXPLORE_GENRES, discoveryGroups, discoveryLink } from '@/lib/utils/explore-filters';
 import Sheet from '@/components/ui/Sheet';
@@ -89,19 +89,26 @@ function CollectionLinks({ onChoose, ...scope }: Scope & { onChoose: () => void 
 export function ExploreHeader({ title, count, description, ...scope }: Scope & { title: string; count?: string; description?: string }) {
   const [open, setOpen] = useState(false);
   const close = useCallback(() => setOpen(false), []);
+  const gradient = scope.activeTab === 'best-of-year' ? 'var(--rail-anticipated)'
+    : scope.activeTab === 'recent' ? 'var(--rail-releases)'
+    : scope.sort === 'trending' ? 'var(--rail-trending)' : 'var(--rail-picks)';
   return (
-    <header>
-      <div className="flex items-center justify-between gap-2">
-        <h1 className="min-w-0 text-balance text-2xl font-bold leading-tight sm:text-3xl">
-          <button type="button" aria-haspopup="dialog" aria-expanded={open} onClick={() => setOpen(true)}
-            className="flex min-h-11 items-center gap-2 rounded-lg text-left focus-visible:outline-2 focus-visible:outline-accent">
-            <GradientText text={title} gradient="linear-gradient(90deg,#f472b6,#fb7185,#fbbf24,#f472b6)" />
-            <span className="grid size-7 shrink-0 place-items-center rounded-full bg-accent/10 text-accent"><ChevronDown size={19} aria-hidden="true" /></span>
-          </button>
+    <header className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
+      <div className="min-w-0">
+        <h1 className="text-balance text-2xl font-bold leading-tight sm:text-3xl">
+          <GradientText text={title} gradient={gradient} />
         </h1>
+        {description && <p className="mt-1 max-w-prose text-sm text-secondary">{description}</p>}
+      </div>
+      <div className="flex grow items-center justify-between gap-2 sm:grow-0">
+        <button type="button" aria-haspopup="dialog" aria-expanded={open} onClick={() => setOpen(true)}
+          className="inline-flex min-h-11 items-center gap-2 rounded-xl border border-accent/50 bg-accent/10 px-3 text-sm font-semibold text-foreground motion-safe:transition-colors hover:bg-accent/20 focus-visible:outline-2 focus-visible:outline-accent">
+          <LayoutGrid size={17} className="text-accent" aria-hidden="true" />
+          Explore collections
+          <ChevronDown size={17} aria-hidden="true" />
+        </button>
         {count && <span className="shrink-0 text-xs tabular-nums text-secondary max-[359px]:sr-only lg:hidden">{count}</span>}
       </div>
-      {description && <p className="max-w-prose text-sm text-secondary">{description}</p>}
       <Sheet open={open} onClose={close} title="Explore" desktop>
         <CollectionLinks {...scope} onChoose={close} />
       </Sheet>

@@ -130,7 +130,8 @@ export default function MediaCarousel({
               alt={`${alt} screenshot ${activeIndex + 1}`}
               sizes="(min-width: 1024px) 720px, 100vw"
               priority={false}
-              className="w-full h-full object-cover"
+              fit="contain"
+              className="w-full h-full"
               fallbackClassName="bg-black/30"
             />
           </motion.div>

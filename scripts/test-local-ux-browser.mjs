@@ -178,7 +178,7 @@ try {
             await filterSheet.getByRole('button', { name: 'Apply filters' }).click();
             await page.waitForURL(url => url.searchParams.get('platform') === 'PC');
             await page.setViewportSize({ width: 320, height });
-            await assertPhoneSelectionFits(page.locator('#search-sort-bar'), 'Catalogue order');
+            await assertPhoneSelectionFits(page.locator('#search-sort-bar'), 'Default');
             await page.setViewportSize({ width, height });
           }
         }
@@ -276,7 +276,7 @@ try {
           assert.equal(await trigger.evaluate(node => node === document.activeElement), true, 'Auth restores trigger focus');
         }
         if (name === 'explore') {
-          const chooser = page.getByRole('heading', { level: 1 }).getByRole('button');
+          const chooser = page.getByRole('button', { name: 'Explore collections', exact: true });
           await chooser.click();
           const sheet = page.getByRole('dialog', { name: 'Explore' });
           await sheet.waitFor();
@@ -469,11 +469,19 @@ try {
       const originalUrl = page.url();
       const gridLinks = await page.locator('main a:has(article)').evaluateAll(links => links.map(link => link.href));
       assert.ok(gridLinks.length > 0);
+      const posters = await page.locator('main .catalogue-poster-frame').evaluateAll(frames => frames.map(frame => {
+        const { width, height } = frame.getBoundingClientRect();
+        return { width, height, copies: frame.querySelectorAll('img').length };
+      }));
+      assert.ok(posters.length > 0 && posters.every(({ width, height, copies }) =>
+        width > 0 && Math.abs(height - width * 4 / 3) < 1 && copies <= 1), 'Browse uses a single 3:4 cover frame per game');
       await listButton.press('Enter');
       const rows = page.locator('ol[aria-label="Game results"]');
       await rows.waitFor();
       assert.ok(await gridButton.evaluate(button => document.activeElement === button), 'Mobile layout switch keeps focus and offers Grid after selecting List');
       assert.deepEqual(await rows.locator('a').evaluateAll(links => links.map(link => link.href)), gridLinks);
+      assert.equal(await rows.locator('.result-cover').count(), gridLinks.length);
+      assert.equal(await rows.locator('.result-score').count(), gridLinks.length);
       assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false);
       await gridButton.press('Space');
       await rows.waitFor({ state: 'detached' });
