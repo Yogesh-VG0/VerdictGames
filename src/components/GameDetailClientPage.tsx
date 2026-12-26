@@ -1,5 +1,6 @@
 "use client";
 
+import { rememberGameLinkScroll, restoreGameLinkScroll } from "./GameLinkScroll";
 import { rawgRatingEvidence } from "@/lib/utils/preview-evidence";
 import { reconcileDetailObservations } from "@/lib/services/game-detail-observations";
 
@@ -165,6 +166,8 @@ export default function GameDetailClientPage({
   const loadSecondary = secondarySlug === slug;
 
   useLayoutEffect(() => {
+    const restore = restoreGameLinkScroll();
+    if (restore) return restore;
     if (window.location.hash || performance.getEntriesByType('navigation').some(entry => (entry as PerformanceNavigationTiming).type === 'back_forward')) return;
     window.scrollTo({ top: 0, left: 0, behavior: "auto" });
 
@@ -545,6 +548,7 @@ export default function GameDetailClientPage({
                 {developerName && developerHref ? (
                   <Link
                     href={developerHref}
+                    onClick={rememberGameLinkScroll}
                     prefetch={false}
                     className="group inline-flex items-center gap-2 rounded-full border border-white/30 bg-black/60 px-3 py-1.5 text-white transition-all hover:border-accent hover:bg-black/80 hover:shadow-[0_0_20px_-10px_rgba(34,211,238,0.65)]"
                   >
@@ -1195,6 +1199,7 @@ export default function GameDetailClientPage({
                         {developerName && developerHref ? (
                           <Link
                             href={developerHref}
+                            onClick={rememberGameLinkScroll}
                             prefetch={false}
                             className="inline-flex min-h-6 items-center font-medium text-accent underline-offset-4 hover:underline"
                           >
