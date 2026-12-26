@@ -513,7 +513,10 @@ try {
       await page.evaluate(() => document.fonts.ready);
       await page.waitForFunction(theme => document.documentElement.classList.contains('light') === (theme === 'light'), theme);
       await page.waitForTimeout(350);
-      await page.getByAltText('Clair Obscur: Expedition 33', { exact: true }).first().evaluate(image => image.decode());
+      const heroArt = page.locator('main section').filter({ has: page.getByRole('heading', { name: /Clair Obscur/, level: 1 }) }).last().locator('img').first();
+      await heroArt.evaluate(image => image.decode());
+      assert.equal(await heroArt.getAttribute('alt'), '', 'Decorative hero does not repeat the adjacent game title');
+      assert.ok(await heroArt.evaluate(image => image.naturalWidth > 1), 'Hero artwork decoded');
       await page.screenshot({ path: `${output}/clair-hero-${theme}-768.png` });
       console.log(`PASS ${theme}: explicit reduced motion, missing artwork/long title, slow search and outage recovery`);
       await context.close();
