@@ -28,9 +28,6 @@ export async function steamRefreshPriority(sql, priority, {excluded, batchLimit,
       AND g.steam_positive_count BETWEEN 0 AND LEAST(g.steam_total_count,g.review_count)
       AND (s.game_id IS NULL OR s.failures=0 OR s.next_attempt_at<=statement_timestamp())
       ${ownedRotationCandidate(sql, true)}
-      AND NOT EXISTS (SELECT FROM public.games o WHERE o.steam_app_id=g.steam_app_id AND o.id<>g.id)
-      AND NOT EXISTS (SELECT FROM public.games o WHERE o.igdb_id=g.igdb_id AND o.id<>g.id)
-      AND NOT EXISTS (SELECT FROM public.games o WHERE o.rawg_id=g.rawg_id AND o.id<>g.id)
     ORDER BY q.expires_at, q.game_id LIMIT ${limit}`;
   // The normal queue covers inconsistent denominators. Two reviewed Steam
   // observations found matching but stale counts. Never import their scores.
@@ -69,9 +66,6 @@ export async function reviewedSteamNominations(sql, excluded, now = Date.now()) 
       AND g.last_enriched_at<now()-interval '45 days'
       AND (s.game_id IS NULL OR s.next_attempt_at<=statement_timestamp())
       ${ownedRotationCandidate(sql,true)}
-      AND NOT EXISTS (SELECT FROM public.games o WHERE o.steam_app_id=g.steam_app_id AND o.id<>g.id)
-      AND NOT EXISTS (SELECT FROM public.games o WHERE o.igdb_id=g.igdb_id AND o.id<>g.id)
-      AND NOT EXISTS (SELECT FROM public.games o WHERE o.rawg_id=g.rawg_id AND o.id<>g.id)
     ORDER BY g.id LIMIT 2`;
 }
 
@@ -107,8 +101,5 @@ export async function overdueSteamDiscrepancies(sql,excluded,limit,now=Date.now(
       AND (s.game_id IS NULL OR s.next_attempt_at<=statement_timestamp())
       AND NOT EXISTS (SELECT FROM catalogue_score_maintenance.queue q WHERE q.game_id=g.id)
       ${ownedRotationCandidate(sql,true)}
-      AND NOT EXISTS (SELECT FROM public.games o WHERE o.steam_app_id=g.steam_app_id AND o.id<>g.id)
-      AND NOT EXISTS (SELECT FROM public.games o WHERE o.igdb_id=g.igdb_id AND o.id<>g.id)
-      AND NOT EXISTS (SELECT FROM public.games o WHERE o.rawg_id=g.rawg_id AND o.id<>g.id)
     ORDER BY g.last_enriched_at NULLS FIRST,g.id LIMIT ${limit}`;
 }

@@ -107,7 +107,7 @@ export function replacedRotationRows(rows, selected, rejected) {
 // Give a confirmed non-base row the retry date a leased attempt would record.
 // This never touches the game, its freshness, its lease or a provider budget.
 // Unknown and absent IDs keep their place. One bounded transaction.
-export async function deferReplacedRows(sql, rows, record) {
+export async function deferReplacedRows(sql, rows) {
   if (rows.length > 50 || new Set(rows.map(row => row.id)).size !== rows.length || rows.some(row => !row.id))
     throw Error('Invalid replaced rotation rows');
   if (!rows.length) return 0;
@@ -115,7 +115,18 @@ export async function deferReplacedRows(sql, rows, record) {
     await tx`SET LOCAL lock_timeout='200ms'`;
     await tx`SET LOCAL statement_timeout='1200ms'`;
     await tx`SET LOCAL transaction_timeout='4500ms'`;
-    for (const row of rows) await record(tx,'re-enrich',row.id,false,1);
+    // Match recordMaintenanceAttempt's failure backoff in one round trip.
+    // Lock in stable UUID order and roll back any incomplete batch.
+    const result = await tx`
+      INSERT INTO public.maintenance_item_due_state (job, game_id, next_attempt_at, failures)
+      SELECT 're-enrich', id, now() + interval '1 day', 1
+      FROM unnest(${rows.map(row => row.id)}::uuid[]) AS replaced(id)
+      ORDER BY id
+      ON CONFLICT (job, game_id) DO UPDATE SET
+        failures = LEAST(10, maintenance_item_due_state.failures + 1),
+        next_attempt_at = now() + LEAST(30, power(2, maintenance_item_due_state.failures)) * interval '1 day'
+    `;
+    if (result.count !== rows.length) throw Error('Incomplete non-base checkpoint');
   });
   return rows.length;
 }

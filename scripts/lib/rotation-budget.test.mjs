@@ -274,11 +274,12 @@ test('replaced non-base rows leave the due window so the reserve does not refill
       if(checkpoint) {
         const replaced=replacedRotationRows(pool,picked,rejected);
         assert.ok(replaced.every(row=>!gone.has(row.id) && !row.base));
-        const sql={begin:fn=>fn(async()=>[])};
-        assert.equal(await deferReplacedRows(sql,replaced,async(tx,job,id,succeeded,days)=>{
-          assert.deepEqual([job,succeeded,days],['re-enrich',false,1]);
-          gone.add(id);
-        }),replaced.length);
+        const sql={begin:fn=>fn(async(parts,ids)=>{
+          if (!ids) return [];
+          for (const id of ids) gone.add(id);
+          return {count:ids.length};
+        })};
+        assert.equal(await deferReplacedRows(sql,replaced),replaced.length);
       }
       queue=queue.filter(row=>!gone.has(row.id));
     }
@@ -294,7 +295,70 @@ test('the checkpoint accepts only bounded, unique, confirmed non-base rows',asyn
   const rejected=new Map([[1,'nonbase'],[2,'absent'],[3,'unknown'],[4,'nonbase']]);
   assert.deepEqual(replacedRotationRows(rows,[rows[3]],rejected),[rows[0]]);
   const closed={begin:()=>assert.fail('unexpected transaction')};
-  assert.equal(await deferReplacedRows(closed,[],assert.fail),0);
+  assert.equal(await deferReplacedRows(closed,[]),0);
   for(const bad of [[rows[0],rows[0]],[{}],Array.from({length:51},(_,i)=>({id:'x'+i}))])
-    await assert.rejects(deferReplacedRows(closed,bad,assert.fail),/Invalid replaced/);
+    await assert.rejects(deferReplacedRows(closed,bad),/Invalid replaced/);
+});
+
+test('47 displaced rows use one bounded checkpoint and partial writes fail inside the transaction',async()=>{
+  const {deferReplacedRows}=await import('./rotation-budget.mjs');
+  const rows=Array.from({length:47},(_,i)=>({id:'g'+i}));
+  const calls=[];
+  const sql=count=>({begin:run=>run(async(parts,ids)=>{
+    const statement=parts.join('?').trim();
+    calls.push(statement);
+    if (!ids) return [];
+    assert.deepEqual(ids,rows.map(row=>row.id));
+    assert.match(statement,/INSERT INTO public\.maintenance_item_due_state/);
+    assert.match(statement,/FROM unnest\(\?::uuid\[\]\)/);
+    assert.match(statement,/LEAST\(10, maintenance_item_due_state.failures \+ 1\)/);
+    assert.match(statement,/LEAST\(30, power\(2, maintenance_item_due_state.failures\)\)/);
+    assert.doesNotMatch(statement,/last_enriched_at|public\.games/);
+    return {count};
+  })});
+  assert.equal(await deferReplacedRows(sql(47),rows),47);
+  assert.deepEqual(calls.slice(0,3),["SET LOCAL lock_timeout='200ms'","SET LOCAL statement_timeout='1200ms'","SET LOCAL transaction_timeout='4500ms'"]);
+  assert.equal(calls.length,4);
+  await assert.rejects(deferReplacedRows(sql(46),rows),/Incomplete non-base checkpoint/);
+});
+
+test('PostgreSQL batch retry dates match individual attempts and incomplete batches roll back',async t=>{
+  const {createRequire}=await import('node:module');
+  let PGlite;
+  try { ({PGlite}=createRequire(import.meta.url)('@electric-sql/pglite')); }
+  catch (error) {
+    if (error.code!=='MODULE_NOT_FOUND') throw error;
+    t.skip('Optional isolated PostgreSQL fixture requires @electric-sql/pglite');
+    return;
+  }
+  const {deferReplacedRows}=await import('./rotation-budget.mjs');
+  const {recordMaintenanceAttempt}=await import('./maintenance-due.mjs');
+  const pg=new PGlite();
+  t.after(()=>pg.close());
+  await pg.exec(`CREATE TABLE maintenance_item_due_state(job text,game_id uuid,
+    next_attempt_at timestamptz,failures integer,PRIMARY KEY (job,game_id))`);
+  const rows=Array.from({length:47},(_,n)=>({id:String(n+1).padStart(32,'0')}));
+  const sql={begin:fn=>pg.transaction(tx=>fn(async(parts,...values)=>{
+    const text=parts.reduce((s,p,i)=>i?s+'$'+i+p:p,'');
+    const result=await tx.query(text,values);
+    return {count:result.affectedRows};
+  }))};
+  for (let i=0;i<12;i++) {
+    await sql.begin(async tx=>{
+      await recordMaintenanceAttempt(tx,'reference',rows[0].id,false,1);
+      assert.equal(await deferReplacedRows({begin:fn=>fn(tx)},rows),47);
+    });
+    const matched=await pg.query(`SELECT count(*)::int AS n FROM maintenance_item_due_state a
+      JOIN maintenance_item_due_state b USING (next_attempt_at,failures)
+      WHERE a.job='reference' AND b.job='re-enrich'`);
+    assert.equal(matched.rows[0].n,47);
+  }
+  await pg.exec(`UPDATE maintenance_item_due_state SET failures=2;
+    CREATE FUNCTION skip_one() RETURNS trigger LANGUAGE plpgsql AS $$
+      BEGIN IF NEW.game_id='00000000-0000-0000-0000-000000000001' THEN RETURN NULL; END IF;
+      RETURN NEW; END $$;
+    CREATE TRIGGER skip BEFORE UPDATE ON maintenance_item_due_state FOR EACH ROW EXECUTE FUNCTION skip_one()`);
+  await assert.rejects(deferReplacedRows(sql,rows),/Incomplete non-base checkpoint/);
+  const changed=await pg.query('SELECT 1 FROM maintenance_item_due_state WHERE failures<>2');
+  assert.equal(changed.rows.length,0);
 });

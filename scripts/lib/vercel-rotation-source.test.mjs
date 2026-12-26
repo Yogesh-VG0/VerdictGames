@@ -42,6 +42,8 @@ test('inspect exact provider claims before spending Vercel refresh quota',()=>{
     assert.ok(active.includes(source+'.game_id=g.id'));
     assert.ok(active.includes(source+".source_name='"+source+"'"));
     assert.ok(active.includes(source+'.source_game_id=g.'+(source==='steam'?'steam_app':source)+'_id::text'));
+    const field=source==='steam'?'steam_app_id':source+'_id';
+    assert.ok(active.includes('NOT EXISTS (SELECT FROM public.games o WHERE o.'+field+'=g.'+field+' AND o.id<>g.id)'));
   }
   assert.ok(active.includes('g.steam_app_id IS NULL OR'));
   assert.ok(active.includes('NOT EXISTS (SELECT 1 FROM catalogue_mutation.scoped_withdrawal'));

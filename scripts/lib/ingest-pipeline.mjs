@@ -972,7 +972,7 @@ export async function reEnrichBatch(sql, { limit = 10, excluded = [] } = {}) {
     coverage.igdbRejected = rotationRejectionCounts(all,rotationRejected);
     // Losing this bookkeeping only repeats the same screening next slot.
     try {
-      coverage.nonbaseDeferred = await deferReplacedRows(sql, reserve ? replacedRotationRows(pool,rotating,rotationRejected) : [], recordMaintenanceAttempt);
+      coverage.nonbaseDeferred = await deferReplacedRows(sql, reserve ? replacedRotationRows(pool,rotating,rotationRejected) : []);
     } catch (error) {
       if (!['55P03','57014','25P04'].includes(error?.code)) throw error;
       coverage.nonbaseDeferred = 0;
