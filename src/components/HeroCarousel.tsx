@@ -77,6 +77,9 @@ export default function HeroCarousel({ games, interval = 7000 }: { games: Spotli
   const [playback, setPlayback] = useState<'default' | 'playing' | 'paused'>('default');
   const [hovered, setHovered] = useState(false);
   const [resumeUnderPointer, setResumeUnderPointer] = useState(false);
+  // Pointer focus precedes click. Remember the requested action so a click on
+  // Pause cannot become Play when focus enters the carousel.
+  const pointerPlayback = useRef<boolean | null>(null);
   const playbackOutline = useRef<SVGRectElement>(null);
   const clock = useRef({ page: 0, interval, remaining: interval });
   const touch = useRef<{ x: number; y: number } | undefined>(undefined);
@@ -147,7 +150,7 @@ export default function HeroCarousel({ games, interval = 7000 }: { games: Spotli
   }, [page, interval, reducedMotion, rotating]);
 
   function moveBy(offset: number, pointerSelection = false) {
-    if (pointerSelection) setResumeUnderPointer(true);
+    if (pointerSelection) setPlayback('paused');
     setPage(value => value + offset);
   }
 
@@ -195,8 +198,10 @@ export default function HeroCarousel({ games, interval = 7000 }: { games: Spotli
   }
 
   function togglePlayback() {
-    setPlayback(playing ? 'paused' : 'playing');
-    setResumeUnderPointer(!playing);
+    const wasPlaying = pointerPlayback.current ?? playing;
+    pointerPlayback.current = null;
+    setPlayback(wasPlaying ? 'paused' : 'playing');
+    setResumeUnderPointer(!wasPlaying);
   }
 
   if (!game) return null;
@@ -218,7 +223,7 @@ export default function HeroCarousel({ games, interval = 7000 }: { games: Spotli
       onMouseEnter={() => setHovered(true)}
       onMouseLeave={() => { setHovered(false); setResumeUnderPointer(false); }}
       onFocus={event => {
-        if (event.target.matches(':focus-visible')) setPlayback('paused');
+        if (!event.currentTarget.contains(event.relatedTarget) || event.target.matches(':focus-visible')) setPlayback('paused');
       }}
       onKeyDown={event => {
         if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey || games.length < 2) return;
@@ -255,7 +260,7 @@ export default function HeroCarousel({ games, interval = 7000 }: { games: Spotli
           }
         }}
       >
-        <div className={cn("relative aspect-[2.35/1] overflow-hidden bg-[#15101d] sm:aspect-[2.7/1] lg:absolute lg:inset-0 lg:aspect-auto",
+        <div className={cn("relative aspect-[2/1] overflow-hidden bg-[#15101d] sm:aspect-[2.35/1] lg:absolute lg:inset-0 lg:aspect-auto",
           !reducedMotion && games.length > 1 && "cursor-pointer")}>
           {frames.map((frame, position) => (
             <div key={frame.id} ref={position === 0 ? artwork : undefined} aria-hidden="true"
@@ -279,7 +284,7 @@ export default function HeroCarousel({ games, interval = 7000 }: { games: Spotli
           ))}
           <div aria-hidden="true" className="pointer-events-none absolute inset-0 hidden bg-[linear-gradient(90deg,rgba(17,14,22,0.98)_0%,rgba(17,14,22,0.90)_31%,rgba(17,14,22,0.36)_60%,transparent_83%),linear-gradient(0deg,rgba(17,14,22,0.98)_0%,rgba(17,14,22,0.22)_25%,transparent_52%)] lg:block" />
         </div>
-        <div className="relative flex h-[15rem] min-w-0 flex-col justify-center border-t border-border px-4 py-3 sm:h-[20rem] sm:px-8 lg:h-auto lg:max-w-[min(48%,34rem)] lg:border-0 lg:px-10 lg:py-6 xl:px-12">
+        <div className="relative flex min-h-[15rem] min-w-0 flex-col justify-center border-t border-border px-4 py-3 sm:min-h-[17rem] sm:px-8 lg:min-h-0 lg:max-w-[min(48%,34rem)] lg:border-0 lg:px-10 lg:py-6 xl:px-12">
           <div key={game.id} className={cn("flex max-w-[34rem] flex-col items-start gap-2.5 sm:gap-3",
             !initialFrame && "motion-safe:animate-[hero-copy-in_220ms_ease-out]")}>
             <p className="flex w-full flex-wrap items-center gap-x-2.5 gap-y-1.5 text-xs">
@@ -312,11 +317,14 @@ export default function HeroCarousel({ games, interval = 7000 }: { games: Spotli
           </div>
         </div>
       </div>
-      {games.length > 1 && <div className="mt-1.5 flex items-center justify-between gap-2 sm:mt-2.5 sm:flex-col sm:items-stretch md:flex-row md:items-center md:gap-4 lg:absolute lg:inset-x-14 lg:bottom-5 lg:mt-0 lg:gap-6 xl:inset-x-[4.5rem]">
+      {games.length > 1 && <div className="mt-1 flex flex-col items-stretch justify-between gap-0 sm:mt-2.5 sm:gap-2 md:flex-row md:items-center md:gap-4 lg:absolute lg:inset-x-14 lg:bottom-5 lg:mt-0 lg:gap-6 xl:inset-x-[4.5rem]">
         <div className="flex shrink-0 items-center justify-end gap-1.5 sm:gap-2 lg:order-2">
-          <span className="mr-auto hidden text-xs font-medium sm:inline tabular-nums text-secondary lg:mr-1 lg:text-white/85" aria-hidden="true">{index + 1} / {games.length}</span>
+          <span className="mr-auto text-sm font-semibold sm:inline tabular-nums text-secondary lg:mr-1 lg:text-white/85" aria-hidden="true">{index + 1} / {games.length}</span>
           {!reducedMotion && <button type="button"
-            className={cn(buttonStyle, "relative gap-1.5 text-xs font-semibold sm:w-[5.75rem]")}
+            className={cn(buttonStyle, "relative gap-1.5 text-sm font-semibold w-[5.75rem]")}
+            onPointerDown={() => { pointerPlayback.current = playing; }}
+            onPointerCancel={() => { pointerPlayback.current = null; }}
+            onKeyDown={() => { pointerPlayback.current = null; }}
             onClick={togglePlayback}
             aria-label={playing ? 'Pause slideshow' : 'Play slideshow'}>
             <svg aria-hidden="true" viewBox="0 0 92 44" className="pointer-events-none absolute inset-0 hidden size-full overflow-visible text-accent sm:block lg:text-[#d9c4fa]">
@@ -324,13 +332,13 @@ export default function HeroCarousel({ games, interval = 7000 }: { games: Spotli
                 fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeDasharray="100" strokeDashoffset="100" />
             </svg>
             {playing ? <Pause size={15} aria-hidden="true" /> : <Play size={15} aria-hidden="true" />}
-            <span className="hidden sm:inline">{playing ? 'Pause' : 'Play'}</span>
+            <span className="inline">{playing ? 'Pause' : 'Play'}</span>
           </button>}
           <button type="button" className={buttonStyle} aria-label="Previous game" onClick={event => moveBy(-1, event.detail > 0)}><ChevronLeft size={19} /></button>
           <button type="button" className={buttonStyle} aria-label="Next game" onClick={event => moveBy(1, event.detail > 0)}><ChevronRight size={19} /></button>
         </div>
         <div role="group" style={{ gridTemplateColumns: `repeat(${games.length}, minmax(0, 1fr))` }}
-          className="relative order-first grid min-w-0 flex-1 touch-pan-y select-none max-[359px]:-mx-2.5 sm:gap-1.5 lg:max-w-[32rem] lg:gap-1"
+          className="relative order-first grid min-w-0 sm:flex-1 touch-pan-y select-none max-[359px]:-mx-2.5 sm:gap-1.5 lg:max-w-[32rem] lg:gap-1"
           onPointerDown={startScrub} onPointerMove={moveScrub} onPointerUp={finishScrub}
           onPointerCancel={finishScrub}
           onLostPointerCapture={event => {
@@ -346,7 +354,7 @@ export default function HeroCarousel({ games, interval = 7000 }: { games: Spotli
           }}
           aria-label="Select a featured game">
           {games.map((entry, position) => (
-            <button type="button" key={entry.id} data-slide-index={position} onClick={() => setPage(position)}
+            <button type="button" key={entry.id} data-slide-index={position} onClick={() => { setPlayback('paused'); setPage(position); }}
               aria-label={`Go to slide ${position + 1}: ${entry.title}`} aria-current={position === index ? 'true' : undefined} title={entry.title}
               className={cn('relative flex h-8 min-w-0 items-center justify-center overflow-hidden rounded-md px-0.5 focus-visible:outline-2 focus-visible:outline-accent sm:h-11 sm:px-0 lg:focus-visible:outline-white',
                 position === index && 'sm:ring-2 sm:ring-inset sm:ring-accent lg:ring-[#d9c4fa]')}>

@@ -50,3 +50,25 @@ it('marks neither admission fallback nor a remapped identity as certified', asyn
     expect((await response.json()).data.game1).toEqual(game1);
   }
 });
+
+it('renders a single identity through a self-pair and never substitutes a missing game', async () => {
+  queries.read.mockResolvedValue({ data: [game1], error: null });
+  const single = await GET(new NextRequest('https://www.verdict.games/api/compare?g1=first&g2=first'));
+  expect((await single.json()).data).toEqual({ game1, game2: game1 });
+  const missing = await GET(request());
+  expect(missing.status).toBe(404);
+  expect(missing.headers.get('cache-control')).toContain('no-store');
+});
+
+it('rejects invalid slugs before reading any rows', async () => {
+  const response = await GET(new NextRequest('https://www.verdict.games/api/compare?g1=bad%2Fslug&g2=second'));
+  expect(response.status).toBe(400);
+  expect(queries.read).not.toHaveBeenCalled();
+});
+
+it('distinguishes a failed comparison read from missing identities', async () => {
+  queries.read.mockResolvedValue({ data: null, error: new Error('unavailable') });
+  const response = await GET(request());
+  expect(response.status).toBe(503);
+  expect(response.headers.get('cache-control')).toContain('no-store');
+});

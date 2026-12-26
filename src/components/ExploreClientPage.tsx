@@ -18,7 +18,7 @@ import CatalogueCardArtwork, { CatalogueCardSkeleton } from "@/components/Catalo
 import { catalogueGameHref, upcomingGameHref } from "@/lib/utils/artwork";
 import CatalogueCardDestination from "@/components/CatalogueCardDestination";
 import { EXPLORE_GENRES, EXPLORE_MAX_PAGE, EXPLORE_PAGE_SIZE, EXPLORE_PAGE_SIZES, EXPLORE_PLATFORMS, exploreFilterKey, visibleExploreSorts, parseExploreFilters } from "@/lib/utils/explore-filters";
-import { ExploreHeader, ExploreMore } from './ExploreNavigation';
+import { ExploreHeader } from './ExploreNavigation';
 import { Gamepad2 } from "lucide-react";
 import LayoutToggle from "@/components/ui/LayoutToggle";
 import Pagination from "@/components/ui/Pagination";
@@ -56,13 +56,14 @@ function GameCard({ game, rank, compact, recent, interest, priority = false, sho
           alternate={image && fallback && fallback !== image ? fallback : undefined}
           layout="portrait" priority={priority}
           sizes={compact ? "112px" : "(max-width: 639px) 48vw, (max-width: 1023px) 33vw, (max-width: 1535px) 20vw, 280px"} />
+        {!destination && <span className="absolute right-2 top-2 rounded-md bg-black/85 px-2 py-1 text-xs font-medium text-white">Preview</span>}
         {rank != null && <span className="absolute top-2 left-2 rounded-lg border border-white/10 bg-black/75 px-2 py-1 text-xs font-bold text-white">#{rank}</span>}
       </div>
       <div className={cn("flex min-w-0 flex-1 flex-col gap-1.5 p-2.5 sm:p-3", compact &&
         "sm:grid sm:grid-cols-[minmax(0,1fr)_auto_8rem] sm:items-center sm:gap-x-5 sm:px-5")}>
-        <h3 className={cn("line-clamp-2 break-words text-sm font-semibold leading-5 text-foreground sm:text-base", !compact && "discovery-title")} title={game.name}>{game.name}</h3>
+        <h3 className={cn("[overflow-wrap:anywhere] text-sm font-semibold leading-5 text-foreground sm:text-base", !compact && "discovery-title")} title={game.name}>{game.name}</h3>
         <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs leading-4">
-          {!compact && score !== null && <span className={cn("text-sm font-bold tabular-nums", scoreColor(score))} title="Verdict Score">
+          {!compact && score !== null && <span className={cn("score-stamp", scoreColor(score))} title="Verdict Score">
             <span className="sr-only">Verdict Score </span>{score}<span className="sr-only"> out of 100</span></span>}
           <p className="font-medium tabular-nums text-secondary">
             {timing}
@@ -165,13 +166,14 @@ export default function ExplorePage({ initialData, initialKey = '', years }: {
       router.push(`/explore${next.size ? `?${next}` : ''}`, { scroll: false });
     });
   }
-  function resetFilters() {
-    const reset = new URLSearchParams({ type: activeTab }).toString();
-    startTransition(() => {
-      setOptimisticSearch(reset);
-      router.push('/explore?' + reset, { scroll: false });
-    });
+  // Only the desktop rail commits each choice immediately.
+  const [draft, setDraft] = useState<Record<string, string> | null>(null);
+  const pending = draft ? parseExploreFilters(key => draft[key] ?? params.get(key), currentYear) : filters;
+  function choose(changes: Record<string, string>) {
+    if (draft) setDraft({ ...draft, ...changes });
+    else updateFilters(changes);
   }
+  const defaults = { platform: '', genre: '', year: '', pageSize: '' };
   const queryKey = exploreFilterKey(filters);
   const wantsRawg = (activeTab === 'all-time' || activeTab === 'popular-in-year') && sort === 'default';
 
@@ -203,16 +205,32 @@ export default function ExplorePage({ initialData, initialKey = '', years }: {
     : activeTab === 'all-time' ? (wantsRawg ? 'All-Time Top 250' : 'Verdict Top 250')
     : activeTab === 'recent' ? 'New Releases' : activeTab === 'genre' ? EXPLORE_GENRES[selectedGenre] + ' Games' : 'Most Anticipated';
   const total = data && !isPending ? `${data.count.toLocaleString('en-US')} ${data.count === 1 ? 'game' : 'games'}` : undefined;
-  const filterCount = Number(Boolean(platform)) + Number(activeTab === 'genre' && params.has('genre')) + Number(activeTab === 'popular-in-year' && params.has('year'));
+  const filterCount = Number(Boolean(platform)) + Number(activeTab === 'genre' && params.has('genre')) + Number(activeTab === 'popular-in-year' && params.has('year')) + Number(PAGE_SIZE !== EXPLORE_PAGE_SIZE);
   const sortControl = (id: string, className?: string) => <SortDropdown id={id} className={className} selected={selectedSort ? sort : ''}
     onChange={value => updateFilters({ sort: value })} options={selectedSort ? [...sorts] : [{ value: '', label: 'Choose order' }, ...sorts]} />;
 
   return (
     <div className="max-w-[1400px] mx-auto px-4 sm:px-6 py-2.5 sm:py-6 space-y-2.5 sm:space-y-4 overflow-x-clip">
-      <ExploreHeader title={title} count={total} activeTab={activeTab} platform={platform} />
+      <ExploreHeader title={title} count={total}
+        description={activeTab === 'best-of-year' ? sort === 'want-to-play' ? 'RAWG members who want to play each game.' : sort === 'default' ? 'Upcoming games by RAWG library additions.' : 'Upcoming games and full releases from Early Access.'
+          : activeTab === 'recent' ? 'New launches from the last 30 UTC days.'
+          : activeTab === 'all-time' ? wantsRawg ? 'Original RAWG positions, including gaps.' : 'Ranked by Verdict, independent of RAWG positions.'
+          : sort === 'popular' || (activeTab === 'genre' && sort === 'default') ? 'Ordered by review count.' : undefined}
+        activeTab={activeTab} platform={platform} activeHref={params.size ? `/explore?${params}` : '/explore'} />
       <div className="discovery-layout">
       <div className="min-w-0 lg:sticky lg:top-20 lg:max-h-[calc(100dvh-6rem)] lg:space-y-5 lg:overflow-y-auto lg:[scrollbar-width:thin] lg:[&_.discovery-sidebar]:static!">
-      <DiscoverySidebar label="Explore filters" count={filterCount} onClear={resetFilters} results={total && 'Show ' + total}
+      <DiscoverySidebar label="Explore filters" count={filterCount} onClear={() => choose(defaults)}
+        draft={{ begin: () => setDraft({}), cancel: () => setDraft(null), apply: () => {
+          if (draft && Object.keys(draft).length) updateFilters(draft);
+          setDraft(null);
+        } }}
+        chips={filterCount > 0 && <div className="flex flex-wrap gap-2" role="group" aria-label="Active filters">
+          {Object.entries({ platform, genre: activeTab === 'genre' && params.has('genre') && EXPLORE_GENRES[selectedGenre],
+            year: activeTab === 'popular-in-year' && params.has('year') && year,
+            pageSize: PAGE_SIZE !== EXPLORE_PAGE_SIZE && PAGE_SIZE + ' per page' }).map(([key, value]) => value &&
+              <button key={key} type="button" aria-label={'Remove ' + value + ' filter'} onClick={() => updateFilters({ [key]: '' })}
+                className="min-h-10 rounded-lg bg-accent/10 px-3 text-sm font-medium text-accent">{value} ×</button>)}
+        </div>}
         desktopOnly={<>
           <h2 className="font-semibold">Filters</h2>
           <div className="grid gap-2"><label htmlFor="explore-sort" className="text-xs text-secondary">Sort</label>{sortControl('explore-sort')}</div>
@@ -220,31 +238,31 @@ export default function ExplorePage({ initialData, initialKey = '', years }: {
         toolbar={<>
           <label htmlFor="explore-sort-bar" className="sr-only">Sort</label>
           <div className="min-w-0 flex-1">{sortControl('explore-sort-bar', 'w-full min-w-0!')}</div>
-          <LayoutToggle compact={compact} onChange={setCompact} className="max-[359px]:hidden" />
+          <LayoutToggle compact={compact} onChange={setCompact} />
         </>}>
       <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-1">
         {activeTab === 'genre' && <div className="grid gap-2">
           <label htmlFor="explore-genre" className="text-xs text-secondary">Genre</label>
-          <SortDropdown id="explore-genre" selected={selectedGenre} onChange={genre => updateFilters({ genre })}
+          <SortDropdown id="explore-genre" selected={pending.genre} onChange={genre => choose({ genre })}
             options={GENRES.map(({ slug, label }) => ({ value: slug, label }))} />
         </div>}
         {activeTab === 'popular-in-year' && <div className="grid gap-2">
           <label htmlFor="explore-year" className="text-xs text-secondary">Release year</label>
           <Suspense fallback={<span role="status" className="text-sm text-secondary">Loading years...</span>}>
-            {years && <YearSelector years={years} year={year} currentYear={currentYear} onChange={year => updateFilters({ year })} />}
+            {years && <YearSelector years={years} year={pending.year} currentYear={currentYear} onChange={year => choose({ year })} />}
           </Suspense>
         </div>}
-        <div className="grid gap-2"><label htmlFor="explore-platform" className="text-xs text-secondary">Platform</label><SortDropdown id="explore-platform" selected={platform} onChange={value => updateFilters({ platform: value })} options={['', ...EXPLORE_PLATFORMS].map(value => ({ label: value || 'All platforms', value }))} /></div>
+        <div className="grid gap-2"><label htmlFor="explore-platform" className="text-xs text-secondary">Platform</label><SortDropdown id="explore-platform" selected={pending.platform} onChange={value => choose({ platform: value })} options={['', ...EXPLORE_PLATFORMS].map(value => ({ label: value || 'All platforms', value }))} /></div>
         <div className="grid gap-2">
           <label htmlFor="explore-size" className="text-xs text-secondary">Per page</label>
-          <SortDropdown id="explore-size" selected={String(PAGE_SIZE)}
+          <SortDropdown id="explore-size" selected={String(pending.pageSize)}
             options={EXPLORE_PAGE_SIZES.map(size => ({ value: String(size), label: String(size) }))}
-            onChange={value => updateFilters({ pageSize: Number(value) === EXPLORE_PAGE_SIZE ? '' : value })} />
+            onChange={value => choose({ pageSize: Number(value) === EXPLORE_PAGE_SIZE ? '' : value })} />
         </div>
-        {filterCount > 0 && <button type="button" className="hidden h-11 lg:block px-3 text-sm text-accent underline" onClick={resetFilters}>Reset filters</button>}
+        {filterCount > 0 && <button type="button" className="hidden h-11 lg:block px-3 text-sm text-accent underline" onClick={() => choose(defaults)}>Reset filters</button>}
       </div>
       </DiscoverySidebar>
-      <ExploreMore activeTab={activeTab} platform={platform} />
+
       </div>
       <div className="min-w-0 space-y-5">
       <div className="hidden items-center justify-between gap-4 lg:flex">

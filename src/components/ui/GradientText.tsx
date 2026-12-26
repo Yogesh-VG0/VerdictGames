@@ -1,3 +1,6 @@
+'use client';
+
+import { useEffect, useRef } from 'react';
 import type { ComponentProps, CSSProperties } from 'react';
 import { cn } from '@/lib/utils';
 
@@ -14,10 +17,20 @@ function GradientText({
   neon = false,
   ...props
 }: GradientTextProps) {
+  const heading = useRef<HTMLSpanElement>(null);
+  useEffect(() => {
+    const node = heading.current;
+    if (!node || typeof IntersectionObserver === 'undefined') return;
+    const observer = new IntersectionObserver(([entry]) => {
+      node.toggleAttribute('data-visible', entry.isIntersecting);
+    });
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, []);
   const style: CSSProperties = { backgroundImage: gradient };
 
   return (
-    <span {...props} className={cn('relative inline-block', className)} data-slot="gradient-text">
+    <span {...props} ref={heading} className={cn('relative inline-block', className)} data-slot="gradient-text">
       <span style={style} className="m-0 text-transparent bg-clip-text">
         {text}
       </span>

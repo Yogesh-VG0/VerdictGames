@@ -13,10 +13,8 @@ export function OrientedCardImage({ image, imageKind, layout, priority, alt = ''
   CatalogueCardArtworkProps & { alt?: string; sizes: string; className?: string; alternate?: string; fallbackClassName?: string }) {
   const portrait = layout === 'portrait';
   const kind = imageKind ?? artworkKind(image);
-  // A portrait tile reserves the same area for every game. Keep real covers
-  // when available and fill that area with a centered crop for wide-only art.
-  // Wide thumbnails still show a cover-only image intact.
-  const contained = !portrait && kind === 'cover';
+  // Preserve lettering near the edge when artwork and slot orientations differ.
+  const contained = portrait ? kind === 'artwork' : kind === 'cover';
   return (
     <>
       {contained && (

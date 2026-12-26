@@ -103,6 +103,63 @@ export async function inspectCoverageSnapshot(sql) {
   }
 }
 
+// A game timestamp alone cannot prove a scheduled refresh. Keep this snapshot
+// independent of both the slot receipts and the more expensive field audit.
+// A later retry may move the live due state, so inspect the sealed checkpoint.
+export async function inspectRotationJournal(sql) {
+  return sql.begin('isolation level repeatable read read only', async tx => {
+    await tx`SELECT set_config('lock_timeout','200ms',true),
+      set_config('statement_timeout','1200ms',true),set_config('transaction_timeout','4500ms',true)`;
+    const [row] = await tx`
+      WITH verified AS (
+        SELECT g.id, g.last_enriched_at AS observed
+        FROM catalogue_mutation.rotation_undo j
+        JOIN public.games g ON g.id=j.game_id
+        WHERE j.lease BETWEEN now()-interval '45 days 10 minutes' AND now()
+          AND j.reverted_at IS NULL AND j.due_after->>'job'='re-enrich'
+          AND j.due_after->>'game_id'=j.game_id::text AND j.due_after->>'failures'='0'
+          AND j.identity_keys=jsonb_build_array(g.slug,g.rawg_id,g.igdb_id,g.steam_app_id)
+          AND j.prior ? 'last_enriched_at'
+          AND (j.prior->>'last_enriched_at')::timestamptz IS DISTINCT FROM g.last_enriched_at
+          AND (j.applied->>'last_enriched_at')::timestamptz=g.last_enriched_at
+          AND g.last_enriched_at BETWEEN j.lease AND now()
+          AND g.last_enriched_at>=now()-interval '45 days'
+          AND NOT EXISTS (SELECT FROM catalogue_mutation.scoped_withdrawal w WHERE w.game_id=g.id)
+        GROUP BY g.id, g.last_enriched_at
+      )
+      SELECT (SELECT count(*)::int FROM public.games) AS total,
+        (SELECT count(*)::int FROM catalogue_mutation.rotation_undo
+          WHERE reverted_at IS NULL AND due_after IS NULL AND lease<now()-interval '1 hour') AS unsealed,
+        count(*)::int AS fresh,
+        count(*) FILTER (WHERE observed>now()-interval '24 hours')::int AS day,
+        count(*) FILTER (WHERE observed>=now()-interval '7 days')::int AS week,
+        count(*) FILTER (WHERE observed<=now()-interval '44 days')::int AS expiring_day,
+        count(*) FILTER (WHERE observed<=now()-interval '38 days')::int AS expiring_week,
+        pg_total_relation_size('catalogue_mutation.rotation_undo')::int AS journal_bytes
+      FROM verified`;
+    return journalReport(row);
+  });
+}
+
+export function journalReport(row) {
+  const {total, fresh, day, week, expiring_day, expiring_week, journal_bytes, unsealed} = row;
+  if (![total, fresh, day, week, expiring_day, expiring_week, journal_bytes, unsealed]
+      .every(n => Number.isSafeInteger(n) && n >= 0) ||
+      !total || day > week || week + expiring_week > fresh || fresh > total || expiring_day > expiring_week)
+    throw Error('Invalid rotation journal coverage');
+  const required = Math.ceil(total / 45);
+  return {
+    ...row,
+    required_per_day: required,
+    daily_shortfall: Math.max(0, required - day),
+    unproven: total - fresh,
+    // An optimistic lower bound at the observed pace. Existing games will
+    // age out, and repeats and unreachable identities can extend this.
+    days_at_weekly_pace: week ? Math.ceil((total - fresh) * 7 / week) : null,
+    journal_limit: 32 * 1024 * 1024,
+  };
+}
+
 // Separate games waiting for a turn from records no turn can reach. Without
 // this split the permanently ineligible tail looks like missing throughput.
 export async function rotationReach(sql) {
@@ -113,9 +170,11 @@ export async function rotationReach(sql) {
       const [row] = await tx`
         WITH scope AS (
           SELECT g.last_enriched_at AS at, coalesce(s.failures,0) AS failures,
-            g.is_adult IS DISTINCT FROM false AS unsafe,
+            g.is_adult IS DISTINCT FROM false OR EXISTS (
+              SELECT FROM catalogue_mutation.scoped_withdrawal w WHERE w.game_id=g.id) AS unsafe,
             coalesce(g.rawg_id,0)<=0 OR coalesce(g.igdb_id,0)<=0 AS unmapped,
-            r.game_id IS NULL OR i.game_id IS NULL OR (g.steam_app_id IS NOT NULL AND t.game_id IS NULL) AS unclaimed
+            r.game_id IS NULL OR i.game_id IS NULL OR
+              (g.steam_app_id IS NOT NULL AND (g.steam_app_id<=0 OR t.game_id IS NULL)) AS unclaimed
           FROM public.games g
           LEFT JOIN public.game_sources r ON r.source_name='rawg' AND r.source_game_id=g.rawg_id::text AND r.game_id=g.id
           LEFT JOIN public.game_sources i ON i.source_name='igdb' AND i.source_game_id=g.igdb_id::text AND i.game_id=g.id

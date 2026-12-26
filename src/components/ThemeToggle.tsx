@@ -14,7 +14,7 @@ export default function ThemeToggle() {
       tabIndex={0}
       whileTap={reducedMotion ? undefined : { scale: 0.9 }}
       onClick={toggle}
-      className="relative w-9 h-9 rounded-xl border border-border bg-surface-2 flex items-center justify-center text-secondary hover:text-foreground hover:border-border-hover transition-colors"
+      className="relative size-11 rounded-xl border border-border bg-surface-2 flex items-center justify-center text-secondary hover:text-foreground hover:border-border-hover transition-colors"
       aria-label={`Switch to ${theme === "dark" ? "light" : "dark"} mode`}
     >
       <AnimatePresence initial={false}>

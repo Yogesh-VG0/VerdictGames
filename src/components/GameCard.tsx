@@ -96,7 +96,7 @@ function BlurImage({ src, alt, sizes, priority, className }: {
         priority={priority}
         quality={75}
         className={cn(
-          "object-cover transition-transform duration-300",
+          "object-contain bg-surface-2 transition-transform duration-200",
           className
         )}
         fallback={<Gamepad2 className="w-7 h-7 text-accent/30" />}
@@ -203,7 +203,7 @@ export default function GameCard({
                 src={game.coverImage}
                 alt=""
                 sizes="(max-width: 640px) 88vw, (max-width: 1024px) 320px, 360px"
-                className="object-cover motion-safe:group-hover:scale-[1.03]"
+                className="motion-safe:group-hover:scale-[1.02]"
                 priority={priority}
               />
             ) : (
@@ -280,7 +280,7 @@ export default function GameCard({
               src={game.coverImage}
               alt=""
               sizes="(max-width: 640px) 44vw, (max-width: 768px) 208px, (max-width: 1024px) 224px, 240px"
-              className="object-cover motion-safe:group-hover:scale-[1.03]"
+              className="motion-safe:group-hover:scale-[1.02]"
               priority={priority}
             />
           ) : (
@@ -292,13 +292,13 @@ export default function GameCard({
         </div>
 
         <div className={cn("flex flex-1 flex-col gap-1.5 p-2.5 sm:p-3", measured && "@container/activity")}>
-          <h3 className="catalogue-card-title break-words text-sm font-semibold leading-5 text-foreground line-clamp-2 group-hover:text-accent transition-colors">
+          <h3 className="catalogue-card-title break-words text-sm font-semibold leading-5 text-foreground group-hover:text-accent transition-colors">
             {title}
           </h3>
-          <p className="flex min-w-0 items-baseline gap-1.5 text-xs font-medium text-secondary">
-            {hasRealScore(game) && <span className={cn("text-sm font-bold tabular-nums", scoreColor(game.score))} title={ratingTitle}>
+          <p className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-xs font-medium text-secondary">
+            {hasRealScore(game) && <span className={cn("score-stamp", scoreColor(game.score))} title={ratingTitle}>
               {game.score}{game.isPreview && <span className="text-xs font-medium"> {ratingLabel}</span>}</span>}
-            <span className="min-w-0 truncate">{cardFacts(game).join(' · ')}</span>
+            <span className="min-w-0 [overflow-wrap:anywhere]">{cardFacts(game).join(' · ')}</span>
           </p>
           {hasRealScore(game) && game.confidence != null && game.confidence < 0.3 && <p className="text-xs text-secondary">Limited evidence</p>}
           {measured && signal}

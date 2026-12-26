@@ -1,33 +1,60 @@
 # Production operations
 
-[Technical reference](../../DOCUMENTATION.md) · [Architecture](../architecture/flows.md) · [Cutover and recovery procedures](offline-catalogue-cutover.md)
+[Technical reference](../../DOCUMENTATION.md) · [Architecture](../architecture/flows.md) · [Historical cutover and recovery procedures](offline-catalogue-cutover.md)
 
 ## Serving and data ownership
 
-| Service | Production responsibility |
-| --- | --- |
-| Vercel Hobby | Canonical `www.verdict.games`, apex redirect, Next.js pages and APIs, session and account changes, and catalogue fallback. The publisher checks both aliases against one Ready deployment in the pinned project. |
-| Cloudflare Workers Free | Eligible anonymous game and developer pages, immutable Static Assets and the catalogue sitemap. A compact Worker supplies indexed Search, Compare identity and provider evidence, and qualified Browse snapshots. Vercel keeps the app routes and hydrates cards from authoritative inputs where required. |
-| Cloudflare D1 | Public catalogue and derived indexes, Browse and provider snapshots, and signed publication state. A separate D1 database enforces visibility. The completed historical player archive remains available. |
-| Supabase Free | Auth, Storage, profiles, libraries, ratings, reviews, editorial authority and the live Steam observation writer. The D1 player writer passed a bounded trial and is disabled. |
-| Cloudflare Cron and GitHub Actions | Cloudflare dispatches owned slots with a repository-scoped GitHub App installation. The protected workflow runs maintenance and publication on `main` with scoped provider credentials. |
+The current Vercel deployment serves Next.js pages, APIs and sitemaps. Supabase PostgreSQL holds catalogue and account data, alongside Auth and Storage. Cloudflare supplies DNS, independent withdrawal evidence and the external scheduler. The former signed Worker publication path is retired. Never use an expired signed generation as a fallback.
 
-The laptop and Windows Task Scheduler are outside the production dispatch and publication chain. Keep source restrictions in place while guarded publication uses them. Public assets, aliases, indexed responses, incumbent fallbacks and the sitemap must honor visibility decisions. Account responses stay private.
+Before a release, compare main, the serving deployment on both aliases, its Home asset and the writer pin. The pin binds one commit and chunk filename. An unmatched pin blocks enrichment and admission even if the Upcoming feed is healthy. Keep the publication hold, source controls, exclusion membership and independent checks intact. Wait for active leases and unresolved reservations to clear. Reconcile ambiguous writes by their original run and journal before further action. Deployment rollback requires a compatible retained build and writer configuration. It does not undo database changes.
 
 ## Hosted schedule
 
-UTC is authoritative. The Cloudflare trigger checks its ownership plan each tick. GitHub's native counterparts skip externally owned slots. The workflow verifies the scheduler identity, rejects reruns and slots older than 30 minutes, and claims eligible slots durably before writing.
+Cloudflare dispatches five UTC expressions to GitHub Actions. The deployed plan and repository variable must agree. The checked-in Wrangler configuration deliberately disables dispatch. Never deploy it over the live scheduler. The native resolver skips externally owned slots. Automatic writes require the trusted actor, a fresh first attempt and a single durable claim. Do not replay expired slots.
 
-| UTC slots | Job and persistence |
-| --- | --- |
-| 00:17 and 12:17 | Trending and Steam activity refresh in Supabase. |
-| Minute 13 during hours 01–11 and 13–23 | Steam player counts in Supabase. An accepted job can trigger bounded provider and Browse work, static publication, reconciliation or expiry-only renewal when eligible. |
-| 02:53, 08:53, 14:53 and 20:53 | Upcoming and community rankings refresh, bounded discovery and qualification, Browse and provider generation updates, and signed static publication and sitemap refresh when inputs qualify. |
-| 15:37 | The independent GitHub-native **Catalogue health** workflow checks durable maintenance receipts and three rotating production game routes. Native delivery can be delayed or missed. |
+| UTC | India | Work |
+| --- | --- | --- |
+| 00:17, 12:17 | 05:47, 17:47 | Trending and Steam activity |
+| Minute 13 in hours 01-11 and 13-23 | Minute 43 except 05 and 17 | Player observations |
+| 02:53, 14:53 | 08:23, 20:23 | Feed, rankings and qualification only |
+| 08:53, 20:53 | 14:23, 02:23 next day | Feed plus at most one exact, released PC base game when all admission checks pass |
+| 06:47 and 13:47 (two expressions) | 12:17, 19:17 | Full refresh of up to 124 existing games per slot. Preserve 120 overdue places and at most four priorities |
+| 15:37 | 21:07 | Independent native Catalogue health workflow |
+| Minutes 17 and 47 hourly | Minutes 47 and 17 hourly | Native public page checks. Compare actual deliveries with nominal times |
 
-Discovery rotates through current proposals and examines one candidate per slot. It qualifies exact provider identity, artwork, canonical slug ownership, source controls and withdrawal state. Existing-game updates use exact provider IDs and preserve editorial and user fields. Supported RAWG descriptions, header artwork and screenshots fill qualified gaps. IGDB ratings use a separate evidence path. Unsupported input defers automatically.
+Qualifying player and feed jobs can also run bounded review, score evidence, managed list and mobile verification tasks. Standalone discovery, missing Steam games, deep backfill, extra Trending, mobile sweeps and wholesale list refreshes remain gated. A separate weekly read-only IGDB evidence check shares the Saturday trigger. Keep privileged corrections, new identity claims and recovery operations outside routine rotation.
 
-Legacy whole-catalogue discovery, enrichment, mobile backfill and list sweeps remain fenced by the scoped publication hold. The separate bounded weekly IGDB evidence job is read-only. Keep native schedules available for a reviewed ownership rollback. Past slots stay closed. [Slot map](../../ops/maintenance-cron/slots.mjs) · [Maintenance workflow](../../.github/workflows/scheduled-maintenance.yml) · [Ownership handoff](../../ops/maintenance-cron/README.md)
+## Interpreting receipts
+
+- Match each nominal time to the claim, exact worker receipt, run ID, execution SHA, final status, provider usage and independent readback. A feed can persist ahead of failed admission. Check the reservation against the published identity, generation and confirmation, then public visibility.
+- Review sealed [journal coverage](../../scripts/lib/enrichment-capacity.mjs) separately from field completeness and timestamps. Count each game once only when its current identity and observation match an unreverted successful checkpoint and its identity has no recorded withdrawal. A partial slot can still have committed rows. Report incomplete measurements as unavailable. Include the entire catalogue in the denominator, even unreachable identities.
+- Aim for at least the catalogue size divided by 45 distinct games daily, rounded up. Compare the daily and weekly pace, imminent expirations, unsealed leases and journal capacity. The writer stops above 32 MiB. Any retention change requires a separately reviewed recovery plan. Do not prune rollback evidence to silence an alert.
+- A scheduled declaration does not prove dispatch or alert delivery. Check actual GitHub timestamps and receipts, particularly after delays or prolonged inactivity. The monthly keepalive workflow depends on a separately provisioned token. Never infer recovery or alert delivery from a passing route sample.
+
+[Slot map](../../ops/maintenance-cron/slots.mjs) · [Ownership gates](../../ops/maintenance-cron/resolve.mjs) · [Scheduled maintenance](../../.github/workflows/scheduled-maintenance.yml) · [Independent health](../../.github/workflows/catalogue-health.yml) · [RAWG reservation](#joint-rawg-reservation-for-full-enrichment)
+
+## Joint RAWG reservation for full enrichment
+
+The current full-v2 allocation reserves scheduled maintenance attempts. Keep the source hold active. The envelope includes dormant discovery lanes and does not enable them. For a 20,000-request month it leaves 344 requests beyond the full reservation. Verify account-wide usage, retries and all other consumers before relying on headroom.
+
+| Job | Maximum slots per 31 days | Worker attempts per slot | Availability attempts per slot |
+| --- | ---: | ---: | ---: |
+| Full enrichment | 62 | 250 | 2 |
+| Upcoming | 124 | 20 | 2 |
+| Standard discovery | 31 | 18 | 2 |
+| Popular discovery | 31 | 12 | 2 |
+| Deep discovery | 5 | 22 | 2 |
+| Backfill | 5 | 24 | 2 |
+
+This reserves 19,140 worker attempts and 516 probe attempts. The existing 15,500 enrichment share is included in the 19,656 total. The guard checks both CATALOGUE_ROTATION_RAWG_RESERVED and CATALOGUE_RAWG_SHARED_ALLOCATION against those exact values, plus the exact ownership plan appropriate to the serving mode. The current external plan covers five expressions. Reconcile both providers' plans and the existing slot and source gates before any activation. The guard does not assign, enable or create schedules. A missing claim or inconsistent allocation stops before the RAWG probe. Non-RAWG jobs are unaffected.
+
+At 245 games, Upcoming needs seven 40-row requests, or fourteen attempts at two per page. One supplemental list and two two-request identities fit in the remaining six. Larger feeds must still pass the complete-feed checks. The full-refresh simulation yields 192 rotating successes per day when one gallery in five needs fallback and one row in twelve fails. With fallback on one in three, it yields only 180. Neither establishes sustained coverage. Check committed full readbacks, unique 45-day coverage and actual fallback rates before reporting the 186-per-day requirement met.
+
+<details>
+<summary>Historical signed publication reference</summary>
+
+
+The following material records the previous architecture and procedures. Its activation, recovery, scheduling, permissions and release instructions are historical only. None authorizes changes to the current system.
 
 ### Workload coverage and remaining limits
 
@@ -196,19 +223,4 @@ Use the protected workflow for production catalogue scans. Rehearse new SQL agai
 
 The existing approval, source settlement, certificate, rollback and freshness checks still govern source mutations and publication. A budget deferral leaves the protected intent and checkpoints available for the following owned slot. No paid plan or additional hosted resource is required.
 
-### Joint RAWG reservation for full enrichment
-
-The optional full-v2 schedule is **unqualified and off** until actual account-wide capacity and all writer safeguards are verified. The private publication hold continues to apply. This allocation covers scheduled maintenance only. It cannot prove that application, publisher, manual, staging and other consumers fit. Reconcile their usage including retries and current-month spending before enabling. If they need more than the remaining 344 requests in a 20,000-request month, keep this mode off.
-
-| Job | Maximum slots per 31 days | Worker attempts per slot | Availability attempts per slot |
-| --- | ---: | ---: | ---: |
-| Full enrichment | 62 | 250 | 2 |
-| Upcoming | 124 | 20 | 2 |
-| Standard discovery | 31 | 18 | 2 |
-| Popular discovery | 31 | 12 | 2 |
-| Deep discovery | 5 | 22 | 2 |
-| Backfill | 5 | 24 | 2 |
-
-This reserves 19,140 worker attempts and 516 probe attempts. The existing 15,500 enrichment share is included in the 19,656 total. The guard checks both CATALOGUE_ROTATION_RAWG_RESERVED and CATALOGUE_RAWG_SHARED_ALLOCATION against those exact values, plus durable ownership of all seven schedule entries. Reconcile both providers' plans and the existing slot and source gates before any activation. The guard does not assign, enable or create schedules. A missing claim or inconsistent allocation stops before the RAWG probe. Non-RAWG jobs are unaffected.
-
-At 245 games, Upcoming needs seven 40-row requests, or fourteen attempts at two per page. One supplemental list and two two-request identities fit in the remaining six. Larger feeds must still pass the complete-feed checks. The full-refresh simulation yields 192 rotating successes per day when one gallery in five needs fallback and one row in twelve fails. With fallback on one in three, it yields only 180. Neither establishes sustained coverage. Check committed full readbacks, unique 45-day coverage and actual fallback rates before reporting the 186-per-day requirement met.
+</details>

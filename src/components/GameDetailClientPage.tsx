@@ -48,6 +48,7 @@ import CommentThread from "@/components/CommentThread";
 import AuthModal from "@/components/AuthModal";
 import { getGameNotices } from "@/lib/utils/gameNotices";
 import { useAuth } from "@/hooks/useAuth";
+import { validChartFilters } from "@/lib/utils/chart-filters.mjs";
 import { slugify } from "@/lib/utils/slugify";
 import { relatedDeveloperFor, sharedRelatedGameplay } from "@/lib/utils/related-gameplay";
 import { formatReleaseTiming, resolveReleaseTiming } from '@/lib/utils/release-timing';
@@ -154,6 +155,7 @@ export default function GameDetailClientPage({
   const [achievementsPage, setAchievementsPage] = useState(1);
   const [shareOpen, setShareOpen] = useState(false);
   const [copied, setCopied] = useState(false);
+  const [copyFailed, setCopyFailed] = useState(false);
   const shareRef = useRef<HTMLDivElement>(null);
   const relatedSection = useRef<HTMLDivElement>(null);
   const [relatedSlug, setRelatedSlug] = useState<string | null>(null);
@@ -161,7 +163,7 @@ export default function GameDetailClientPage({
   const loadSecondary = secondarySlug === slug;
 
   useLayoutEffect(() => {
-    if (performance.getEntriesByType('navigation').some(entry => (entry as PerformanceNavigationTiming).type === 'back_forward')) return;
+    if (window.location.hash || performance.getEntriesByType('navigation').some(entry => (entry as PerformanceNavigationTiming).type === 'back_forward')) return;
     window.scrollTo({ top: 0, left: 0, behavior: "auto" });
 
     const frameId = window.requestAnimationFrame(() => {
@@ -437,7 +439,7 @@ export default function GameDetailClientPage({
     return (
       <div className="space-y-0">
         <section className="relative">
-          <Skeleton className="w-full h-[17.5rem] md:h-[60vh] md:min-h-[320px] md:max-h-[600px] rounded-none" />
+          <Skeleton className="w-full h-[17.5rem] md:h-[clamp(20rem,48vh,32rem)] rounded-none" />
           <div className="absolute bottom-0 left-0 right-0">
             <div className="max-w-6xl mx-auto px-4 pb-4 md:pb-12 space-y-3">
               <div className="flex gap-2">
@@ -524,6 +526,8 @@ export default function GameDetailClientPage({
 
 
   const isPreviewGame = game.isPreview === true;
+  const hasRequirements = !!game.performanceNotes || (!isPreviewGame && !!game.steamAppId && game.platforms.includes("PC"));
+  const hasStores = !!(game.steamUrl || game.playStoreUrl || game.appStoreUrl || game.websiteUrl || (game.steamAppId && !isPreviewGame && !game.isFree));
   const previewRating = isPreviewGame && !game.isProvisional && game.previewSource === 'rawg'
     ? rawgRatingEvidence(game.rawgRating, game.reviewCount) : null;
   const isProvisional = game.isProvisional || game.releaseStatus === "upcoming" || game.verdictLabel === "COMING SOON";
@@ -549,12 +553,13 @@ export default function GameDetailClientPage({
         <div className="mx-auto max-w-[1400px] px-4"><PanelRetry label="Updated game details" retry={() => void refetchGame()} /></div>
       </div>}
       {/* ═══════════════ HERO ═══════════════ */}
-      <section className="relative">
-        <div className="relative h-[17.5rem] md:h-[60vh] md:min-h-[320px] md:max-h-[600px] overflow-hidden">
+      <section className="relative isolate flex min-h-[17.5rem] flex-col justify-end bg-slate-950 pt-16 md:min-h-[clamp(20rem,48vh,32rem)]">
+        <div className="absolute inset-0 -z-10 overflow-hidden">
           {game.headerImage ? (
             <HeroImage
               src={game.headerImage}
-              alt={game.title}
+              alt=""
+              alternate={game.heroArtworkFallback}
               priority
             />
           ) : (
@@ -569,8 +574,8 @@ export default function GameDetailClientPage({
         </div>
 
         {/* Hero content overlaid at bottom */}
-        <div className="absolute bottom-0 left-0 right-0">
-          <div className="max-w-6xl mx-auto px-4 pb-4 md:pb-12">
+        <div className="relative bg-gradient-to-t from-slate-950/85 via-slate-950/50 to-transparent pt-8">
+          <div className="mx-auto max-w-[1400px] px-4 pb-4 md:pb-8 [overflow-wrap:anywhere]">
             <motion.div
               initial={false}
               animate={{ opacity: 1, y: 0 }}
@@ -579,7 +584,7 @@ export default function GameDetailClientPage({
             >
               {/* Platform + Year */}
               <div className="flex flex-wrap gap-2 items-center">
-                <PlatformMarks platforms={game.platforms} limit={6} size={16} className="text-white md:hidden" />
+                <PlatformMarks platforms={game.platforms} limit={6} size={16} className="rounded-md bg-black/70 px-2 py-1.5 md:hidden [&_span]:!text-white" />
                 {game.platforms.map((p) => (
                   <span key={p} className="hidden md:inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-black/40 backdrop-blur-sm border border-white/15 text-xs font-medium text-white/90">
                     <PlatformIcon platform={p} size={14} />
@@ -590,7 +595,7 @@ export default function GameDetailClientPage({
                   <span className="rounded-lg bg-emerald-950 px-2.5 py-1 text-xs font-semibold text-emerald-100">Free to Play</span>
                 )}
                 {(game.releaseDate || game.releaseTiming?.precision !== 'tba' && game.releaseTiming) && (
-                  <span className="text-xs hero-overlay-text-muted font-medium ml-1">
+                  <span className="text-xs text-white font-medium rounded-md bg-black/60 px-2 py-1">
                     {game.originalEarlyAccessDay ? "Full release · " : ""}
                     {formatReleaseTiming(game.releaseTiming ?? resolveReleaseTiming(game.releaseDate))}
                   </span>
@@ -598,7 +603,7 @@ export default function GameDetailClientPage({
               </div>
 
               {/* Title */}
-              <h1 className="text-3xl md:text-5xl lg:text-6xl font-bold hero-overlay-text leading-[1.1] max-w-3xl drop-shadow-lg">
+              <h1 className="text-3xl sm:text-4xl md:text-5xl lg:text-6xl font-bold hero-overlay-text leading-[1.1] max-w-3xl drop-shadow-lg">
                 {game.title}
               </h1>
               {game.subtitle && (
@@ -611,11 +616,11 @@ export default function GameDetailClientPage({
                   <Link
                     href={developerHref}
                     prefetch={false}
-                    className="group inline-flex items-center gap-2 rounded-full border border-accent/35 bg-accent/12 px-3 py-1.5 text-white transition-all hover:border-accent hover:bg-accent/18 hover:shadow-[0_0_20px_-10px_rgba(34,211,238,0.65)]"
+                    className="group inline-flex items-center gap-2 rounded-full border border-white/30 bg-black/60 px-3 py-1.5 text-white transition-all hover:border-accent hover:bg-black/80 hover:shadow-[0_0_20px_-10px_rgba(34,211,238,0.65)]"
                   >
-                    <Building2 aria-hidden="true" className="w-3.5 h-3.5 text-accent" />
+                    <Building2 aria-hidden="true" className="w-3.5 h-3.5 text-white" />
                     <span className="font-semibold text-white">{developerName}</span>
-                    <ArrowUpRight aria-hidden="true" className="w-3.5 h-3.5 text-accent transition-transform duration-200 group-hover:-translate-y-0.5 group-hover:translate-x-0.5" />
+                    <ArrowUpRight aria-hidden="true" className="w-3.5 h-3.5 text-white transition-transform duration-200 group-hover:-translate-y-0.5 group-hover:translate-x-0.5" />
                   </Link>
                 ) : developerName ? (
                   <span className="bg-black/40 backdrop-blur-sm px-2.5 py-1 rounded-full border border-white/15">
@@ -635,13 +640,13 @@ export default function GameDetailClientPage({
       </section>
 
       {/* ═══════════════ MAIN CONTENT ═══════════════ */}
-      <div className="max-w-[1400px] mx-auto px-4 py-4 sm:py-8">
+      <div className="max-w-[1400px] mx-auto px-4 py-3 sm:py-5 [overflow-wrap:anywhere]">
         {/* Breadcrumbs + Share. Saving a game is the first action on a phone. */}
-        <div className="mb-3 flex items-center justify-between gap-2 sm:mb-6">
-          {!isPreviewGame && <div className="min-w-0 flex-1 sm:hidden">
-            <LibraryStatusSelector gameId={game.id} onAuthRequired={() => setAuthModalOpen(true)} />
+        <div className="mb-2 flex flex-wrap items-start justify-between gap-2">
+          {!isPreviewGame && <div className="min-w-[8.5rem] flex-1 sm:max-w-60">
+            <LibraryStatusSelector gameId={game.id} title={game.title} onAuthRequired={() => setAuthModalOpen(true)} />
           </div>}
-          <nav aria-label="Breadcrumb" className="hidden sm:flex items-center gap-1.5 text-xs text-tertiary overflow-hidden">
+          <nav aria-label="Breadcrumb" className="order-first hidden min-h-11 min-w-0 flex-1 items-center gap-1.5 overflow-hidden text-sm text-secondary md:flex">
             <Link prefetch={false} href="/" className="flex min-h-8 min-w-6 items-center gap-1 hover:text-foreground transition-colors shrink-0">
               <Home aria-hidden="true" className="w-3.5 h-3.5" />
               <span className="sr-only sm:not-sr-only">Home</span>
@@ -658,12 +663,13 @@ export default function GameDetailClientPage({
             <span className="text-foreground font-medium truncate">{game.title}</span>
           </nav>
           <div className="flex items-center gap-2 shrink-0">
-          <Link href={`/compare?g1=${encodeURIComponent(game.slug)}`} prefetch={false} className="inline-flex min-h-11 items-center rounded-xl border border-border bg-surface px-3 text-sm font-medium text-foreground hover:bg-elevated transition-colors sm:min-h-9 sm:text-xs">Compare</Link>
+          {!isPreviewGame && <Link href={`/compare?g1=${encodeURIComponent(game.slug)}`} prefetch={false} className="inline-flex min-h-11 items-center rounded-xl border border-border bg-surface px-3 text-sm font-medium text-foreground hover:bg-elevated transition-colors">Compare</Link>}
           <div className="relative" ref={shareRef}>
             <button
-              onClick={() => setShareOpen(!shareOpen)}
+              onClick={() => { setCopyFailed(false); setShareOpen(!shareOpen); }}
+              aria-expanded={shareOpen}
               aria-label="Share"
-              className="flex min-h-11 min-w-11 items-center justify-center gap-1.5 px-3 rounded-xl text-xs font-medium text-secondary hover:text-foreground border border-border hover:border-accent/30 bg-surface transition-all sm:min-h-9"
+              className="flex min-h-11 min-w-11 items-center justify-center gap-1.5 px-3 rounded-xl text-xs font-medium text-secondary hover:text-foreground border border-border hover:border-accent/30 bg-surface transition-colors"
             >
               <Share2 className="size-4 sm:size-3.5" />
               <span className="hidden sm:inline">Share</span>
@@ -671,15 +677,20 @@ export default function GameDetailClientPage({
             {shareOpen && (
               <div className="absolute right-0 top-full mt-2 w-56 rounded-xl bg-surface border border-border shadow-2xl z-50 overflow-hidden animate-scale-in">
                 <button
-                  onClick={() => {
-                    navigator.clipboard.writeText(window.location.href);
-                    setCopied(true);
-                    setTimeout(() => { setCopied(false); setShareOpen(false); }, 1500);
+                  onClick={async () => {
+                    try {
+                      await navigator.clipboard.writeText(window.location.href);
+                      setCopyFailed(false);
+                      setCopied(true);
+                      setTimeout(() => { setCopied(false); setShareOpen(false); }, 1500);
+                    } catch {
+                      setCopyFailed(true);
+                    }
                   }}
                   className="flex items-center gap-2.5 w-full px-4 py-3 text-sm text-secondary hover:text-foreground hover:bg-surface-2 transition-colors"
                 >
                   {copied ? <Check className="w-4 h-4 text-success" /> : <Copy className="w-4 h-4" />}
-                  {copied ? "Copied!" : "Copy link"}
+                  <span role="status">{copyFailed ? "Use your browser to copy the link" : copied ? "Copied!" : "Copy link"}</span>
                 </button>
                 <a
                   href={`https://twitter.com/intent/tweet?text=${encodeURIComponent(`Check out ${game.title} on verdict.games`)}&url=${encodeURIComponent(typeof window !== 'undefined' ? window.location.href : '')}`}
@@ -704,14 +715,17 @@ export default function GameDetailClientPage({
           </div>
           </div>
         </div>
-        <nav aria-label="On this game page" className="mb-3 flex gap-2 overflow-x-auto scrollbar-hide sm:mb-6 sm:flex-wrap">
+        <nav aria-label="On this game page" className="mb-4 flex flex-wrap items-center gap-x-4 border-b border-border sm:mb-6 sm:gap-x-6">
           {[
-            { id: 'game-verdict', label: 'Verdict' },
-            { id: 'game-details', label: 'Details' },
-            ...(game.screenshots.length || game.trailerUrl ? [{ id: 'game-media', label: 'Media' }] : []),
-            ...(!isPreviewGame ? [{ id: 'game-reviews', label: 'Player reviews' }] : []),
+            { id: "game-verdict", label: "Verdict" },
+            { id: "game-overview", label: "Overview" },
+            { id: "game-details", label: "Details" },
+            ...(game.screenshots.length || game.trailerUrl ? [{ id: "game-media", label: "Media" }] : []),
+            ...(hasStores ? [{ id: "game-stores", label: "Where to play" }] : []),
+            ...(hasRequirements ? [{ id: "game-requirements", label: "Requirements" }] : []),
+            ...(!isPreviewGame ? [{ id: "game-reviews", label: "Player reviews" }] : []),
           ].map(({ id, label }) => (
-            <a key={id} href={`#${id}`} className="inline-flex min-h-10 shrink-0 items-center rounded-full border border-control-border px-3 text-sm text-secondary hover:border-accent hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent">
+            <a key={id} href={`#${id}`} className="inline-flex min-h-11 items-center text-sm font-medium text-secondary hover:text-accent focus-visible:outline-2 focus-visible:outline-accent">
               {label}
             </a>
           ))}
@@ -719,7 +733,7 @@ export default function GameDetailClientPage({
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-8">
 
           {/* ─── MAIN CONTENT (ABOVE REVIEWS) ─── */}
-          <div className="order-1 lg:col-span-8 space-y-8">
+          <div className="order-1 min-w-0 space-y-6 lg:col-span-8">
 
             {/* ── Verdict Card / Provisional Banner ── */}
             <FadeInSection>
@@ -954,11 +968,11 @@ export default function GameDetailClientPage({
 
             {/* ── Overview / Description ── */}
             <FadeInSection>
-              <section className="rounded-2xl border border-border bg-surface p-5 md:p-6 space-y-4">
-                <h3 className="text-sm font-bold text-foreground uppercase tracking-wider section-title-line">
+              <section id="game-overview" className="scroll-mt-24 space-y-3 px-1">
+                <h3 className="text-xl font-bold">
                   Overview
                 </h3>
-                <p className="text-secondary text-sm leading-relaxed">{game.description?.trim() || "A verified description is not available yet."}</p>
+                <p className="max-w-[75ch] text-base leading-relaxed text-secondary">{game.description?.trim() || "A verified description is not available yet."}</p>
 
                 {/* Tags */}
                 {game.tags.length > 0 && (
@@ -966,7 +980,7 @@ export default function GameDetailClientPage({
                     {game.tags.map((tag) => (
                       <span
                         key={tag}
-                        className="text-[10px] text-tertiary bg-white/5 px-2.5 py-1 rounded-full border border-border hover:border-accent/30 hover:text-accent transition-colors cursor-default"
+                        className="rounded-md bg-surface-2 px-2 py-1 text-xs text-secondary"
                       >
                         {tag}
                       </span>
@@ -1024,8 +1038,8 @@ export default function GameDetailClientPage({
             </FadeInSection>
 
             {/* ── Performance & System Requirements ── */}
-            <FadeInSection>
-              <section className="rounded-2xl border border-border bg-surface p-5 md:p-6 space-y-4">
+            {hasRequirements && <FadeInSection>
+              <section id="game-requirements" className="scroll-mt-24 rounded-2xl border border-border bg-surface p-5 md:p-6 space-y-4">
                 <h3 className="text-sm font-bold text-foreground uppercase tracking-wider section-title-line flex items-center gap-2">
                   {game.performanceNotes ? <><Zap className="w-4 h-4 text-accent" /> Performance</> : <><Monitor className="w-4 h-4 text-accent" /> System requirements</>}
                 </h3>
@@ -1083,7 +1097,7 @@ export default function GameDetailClientPage({
                   </a>
                 )}
               </section>
-            </FadeInSection>
+            </FadeInSection>}
 
             {/* ── Steam Achievements (mobile only — desktop renders in sidebar) ── */}
             {achievementsQuery.isError && !achievementsData &&
@@ -1144,18 +1158,8 @@ export default function GameDetailClientPage({
           </div>
 
           {/* ─── RIGHT COLUMN (SIDEBAR) ─── */}
-          <div className="order-2 lg:col-span-4 lg:row-span-2 space-y-6">
-            <div className="lg:sticky space-y-6" style={{ top: "calc(var(--navbar-height, 56px) + 16px)" }}>
-
-              {/* ── Add to Library ── */}
-              {!isPreviewGame && (
-                <FadeInSection className="hidden sm:block">
-                  <LibraryStatusSelector
-                    gameId={game.id}
-                    onAuthRequired={() => setAuthModalOpen(true)}
-                  />
-                </FadeInSection>
-              )}
+          <div className="order-2 min-w-0 lg:col-span-4 lg:row-span-2 space-y-6">
+            <div className="space-y-6">
 
               {/* ── HLTB Data ── */}
               {(game.hltbMain || game.hltbExtras || game.hltbCompletionist) && (
@@ -1190,8 +1194,8 @@ export default function GameDetailClientPage({
 
               {/* ── Where to Play ── */}
               <FadeInSection>
-                {(game.steamUrl || game.playStoreUrl || game.appStoreUrl || game.websiteUrl || game.steamAppId) && (
-                  <section className="rounded-2xl border border-border bg-surface p-5 space-y-4">
+                {hasStores && (
+                  <section id="game-stores" className="scroll-mt-24 rounded-2xl border border-border bg-surface p-5 space-y-4">
                     <h3 className="text-sm font-bold text-foreground uppercase tracking-wider section-title-line">
                       Where to Play
                     </h3>
@@ -1273,16 +1277,23 @@ export default function GameDetailClientPage({
                     </div>
                     <div className="flex justify-between">
                       <dt className="text-tertiary">Publisher</dt>
-                      <dd className="text-foreground font-medium text-right">{game.publisher || "—"}</dd>
+                      <dd className="text-foreground font-medium text-right">{game.publisher && validChartFilters({ publisher: game.publisher }, undefined) ?
+                        <Link prefetch={false} href={`/search?sort=most-reviewed&publisher=${encodeURIComponent(game.publisher)}`}
+                          aria-label={`Games published by ${game.publisher}`} className="inline-flex min-h-6 text-accent hover:underline">{game.publisher}</Link>
+                        : game.publisher || "—"}</dd>
                     </div>
                     <div className="flex justify-between">
-                      <dt className="text-tertiary">{game.originalEarlyAccessDay || game.releaseStatus === "early-access" ? "Full release" : "Released"}</dt>
+                      <dt className="text-tertiary">{game.originalEarlyAccessDay || game.releaseStatus === "early-access" ? "Full release" : isProvisional ? "Expected release" : "Released"}</dt>
                       <dd className="text-foreground font-medium">{formatReleaseTiming(game.releaseTiming ?? resolveReleaseTiming(game.releaseDate))}</dd>
                     </div>
                     {game.originalEarlyAccessDay && <div className="flex justify-between">
                       <dt className="text-tertiary">Originally in Early Access</dt>
                       <dd className="text-foreground font-medium">{formatReleaseTiming(resolveReleaseTiming(game.originalEarlyAccessDay))}</dd>
                     </div>}
+                    <div className="flex justify-between gap-4">
+                      <dt className="text-tertiary">Platforms</dt>
+                      <dd className="text-right font-medium">{game.platforms.join(", ") || "—"}</dd>
+                    </div>
                     <div className="flex justify-between">
                       <dt className="text-tertiary">Genres</dt>
                       <dd className="text-foreground font-medium text-right max-w-[60%]">{game.genres.join(", ") || "—"}</dd>
@@ -1400,7 +1411,7 @@ export default function GameDetailClientPage({
           </div>
 
           {/* ─── MAIN CONTENT (REVIEWS & COMMENTS) ─── */}
-          <div id="game-reviews" className="order-3 scroll-mt-24 lg:col-span-8 space-y-8">
+          <div id="game-reviews" className="order-3 min-w-0 scroll-mt-24 lg:col-span-8 space-y-8">
 
             {/* ── Player Thoughts ── */}
             {!isPreviewGame && (

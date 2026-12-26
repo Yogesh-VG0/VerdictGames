@@ -64,6 +64,7 @@ try {
   const context=await browser.newContext({viewport:{width:1440,height:1000}});
   const page=await context.newPage();
   await page.goto(`${base}/explore`);
+  await page.getByRole('heading',{level:1}).getByRole('button').click();
   await page.getByRole('navigation',{name:'Explore collections'}).getByRole('link',{name:'By Genre',exact:true}).click();
   await page.waitForURL(/type=genre/);
   await page.locator('#explore-genre').selectOption('adventure');
@@ -76,10 +77,10 @@ try {
   await page.goto(`${base}/lists`);
   const heading=page.locator('[data-slot="gradient-text"] > span').first();
   await heading.scrollIntoViewIfNeeded();
-  assert.equal(await heading.evaluate(el=>el.getAnimations().length),0);
+  await page.waitForFunction(()=>document.querySelector('[data-slot="gradient-text"] > span')?.getAnimations()[0]?.effect.getTiming().duration===3000);
   assert.notEqual(await heading.evaluate(el=>getComputedStyle(el).backgroundImage),'none');
   await page.reload();
-  assert.equal(await heading.evaluate(el=>el.getAnimations().length),0);
-  evidence.interactions.push('Gradient headings stay static across navigation and refresh');
+  await page.waitForFunction(()=>document.querySelector('[data-slot="gradient-text"] > span')?.getAnimations()[0]?.effect.getTiming().duration===3000);
+  evidence.interactions.push('Gradient headings retain the three-second cycle across navigation and refresh');
   await context.close();
 } finally { await browser.close();writeFileSync(`${output}/results.json`,JSON.stringify(evidence,null,2)); }

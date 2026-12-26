@@ -2,7 +2,7 @@
 import { NextResponse } from "next/server";
 import { getServerSupabase } from "@/lib/supabase/server";
 import { requireAdmin } from "@/lib/admin";
-import { computeProviderVerdict, getVerdictLabel, validSteamReviewCounts } from "@/lib/utils/scoring";
+import { computeProviderVerdict, getVerdictLabel, observedScoreSource, validSteamReviewCounts } from "@/lib/utils/scoring";
 import { isLegacySharedSteamListing } from "@/lib/utils/steam-identity.mjs";
 
 export async function POST(request: Request) {
@@ -20,7 +20,7 @@ export async function POST(request: Request) {
   // Fetch a chunk of games — only unscored unless force=true
   let query = supabase
     .from("games")
-    .select("id, slug, title, steam_app_id, updated_at, score_source, review_count, igdb_rating, rawg_metacritic, rawg_rating, user_score, steam_positive_count, steam_total_count, release_date")
+    .select("id, slug, title, steam_app_id, updated_at, manual_score, score_source, review_count, igdb_rating, rawg_metacritic, rawg_rating, user_score, steam_positive_count, steam_total_count, release_date")
     .order("id")
     .limit(CHUNK);
 
@@ -68,7 +68,8 @@ export async function POST(request: Request) {
         game.score_source === "steam" && game.review_count === steamTotalCount &&
         validSteamReviewCounts(steamPositiveCount, steamTotalCount) &&
         !isLegacySharedSteamListing(game.slug, game.steam_app_id);
-      if ((steamProvenance || steamTotalCount != null || steamPositiveCount != null) && !coherentSteam) {
+      if (game.manual_score != null ||
+          ((steamProvenance || steamTotalCount != null || steamPositiveCount != null) && !coherentSteam)) {
         // A valid numeric pair can still span two separate provider observations.
         skipped++;
         continue;
@@ -78,6 +79,13 @@ export async function POST(request: Request) {
         rawgRating: game.rawg_rating, rawgCount: game.review_count,
         igdbRating: game.igdb_rating, metacritic: game.rawg_metacritic,
       });
+      // This endpoint cannot acquire new provider evidence. Even a forced
+      // recomputation must keep the source and denominator of the same sample.
+      const source = observedScoreSource(computed, game.igdb_rating, game.rawg_metacritic);
+      if (!source || source !== game.score_source || computed.reviewCount !== game.review_count) {
+        skipped++;
+        continue;
+      }
       const releaseDate = game.release_date ?? null;
       const elapsed = releaseDate ? Date.now() - Date.parse(releaseDate) : NaN;
       const newLabel = getVerdictLabel(computed.verdictScore, computed.confidence,

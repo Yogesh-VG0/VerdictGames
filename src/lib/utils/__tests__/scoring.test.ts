@@ -1,5 +1,27 @@
 import { describe, expect, it } from "vitest";
-import { computeConfidence, computeProviderVerdict, displaySteamReviewEvidence, effectiveEvidenceReviewCount, getVerdictLabel, resolveCommunityEvidenceSource, verdictConfidencePercent } from "../scoring";
+import { computeConfidence, computeProviderVerdict, displaySteamReviewEvidence, effectiveEvidenceReviewCount, getVerdictLabel, ingestionVerdict, resolveCommunityEvidenceSource, verdictConfidencePercent } from "../scoring";
+
+describe("measured provider writes", () => {
+  const empty = { rawgRating: null, rawgCount: null, igdbRating: null, metacritic: null };
+  const rawg = { ...empty, rawgRating: 4, rawgCount: 60 };
+  const zero = { total_positive: 0, total_negative: 0, total_reviews: 0 };
+  it("defers missing evidence on insert and never replaces a prior Steam pool with a fallback", () => {
+    expect(ingestionVerdict(null, undefined, empty)).toBeNull();
+    expect(ingestionVerdict(zero, null, empty)).toBeNull();
+    expect(ingestionVerdict(null, 35, rawg)).toBeNull();
+    expect(ingestionVerdict(zero, 35, rawg)).toBeNull();
+    expect(ingestionVerdict(zero, null, { ...rawg, igdbRating: 110, metacritic: -1 }))
+      .toMatchObject({ scoreSource: "rawg", reviewCount: 60, steamTotalCount: null });
+  });
+  it("requires all Steam counters from the same complete sample, including real zero positives", () => {
+    const summary = { total_positive: 0, total_negative: 8, total_reviews: 8 };
+    expect(ingestionVerdict(summary, 7, rawg))
+      .toMatchObject({ scoreSource: "steam", communityScore: 0, reviewCount: 8 });
+    for (const total_negative of [7, -1, 8.1, NaN, 2147483648]) {
+      expect(ingestionVerdict({ ...summary, total_negative }, undefined, rawg)).toBeNull();
+    }
+  });
+});
 
 describe("scoring evidence trust", () => {
   it("distinguishes low, missing and provisional confidence", () => {

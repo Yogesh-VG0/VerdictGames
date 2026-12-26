@@ -24,7 +24,7 @@ export function validSteamReviewCounts(positive: number | null, total: number | 
 }
 
 function validRawgEvidence(rating: number | null | undefined, count: number | null | undefined): boolean {
-  return rating != null && rating > 0 && rating <= 5 && isReviewCount(count);
+  return typeof rating === "number" && rating > 0 && rating <= 5 && isReviewCount(count);
 }
 
 export function normalizedScore(value: number | null | undefined): number | null {
@@ -267,7 +267,7 @@ export function rawgRatingToPositiveRatio(
   ratingsCount: number
 ): { positive: number; total: number } {
   // RAWG rating is 0-5. Map to approximate positive ratio:
-  // 4.5 → ~90% positive, 4.0 → ~80%, 3.5 → ~70%, 3.0 → ~60%
+  // 4.5 → 87.5% positive, 4.0 → 75%, 3.5 → 62.5%, 3.0 → 50%
   const ratio = Math.max(0, Math.min(1, (rating - 1) / 4)); // 1→0, 5→1
   const positive = Math.round(ratio * ratingsCount);
   return { positive, total: ratingsCount };
@@ -295,4 +295,43 @@ export function computeProviderVerdict({ steamPositiveCount, steamTotalCount, ra
     verdictScore: computeVerdictScore(communityScore, criticScore, confidence),
     steamPositiveCount: steam ? steamPositiveCount : null,
     steamTotalCount: steam ? steamTotalCount : null };
+}
+
+/** Attribute only a source that actually contributed to this verdict. */
+export function observedScoreSource(
+  verdict: ReturnType<typeof computeProviderVerdict>,
+  igdbRating: number | null | undefined,
+  metacritic: number | null | undefined,
+) {
+  if (!verdict.verdictScore) return null;
+  if (verdict.steamTotalCount != null) return "steam";
+  if (normalizedScore(igdbRating)) return "igdb";
+  if (normalizedScore(metacritic)) return "metacritic";
+  return verdict.communityScore != null ? "rawg" : null;
+}
+
+type SteamObservation = { total_positive: number; total_negative: number; total_reviews: number };
+
+/** Validate fresh three-counter summaries before any game or source write.
+ * A missing observation cannot replace a measured Steam pool with a fallback.
+ * Historical two-counter rows have their own restricted reconciliation path.
+ */
+export function ingestionVerdict(
+  reviews: SteamObservation | null,
+  previousTotal: number | null | undefined,
+  evidence: Omit<Parameters<typeof computeProviderVerdict>[0], "steamPositiveCount" | "steamTotalCount">,
+) {
+  if (reviews) {
+    const { total_positive: positive, total_negative: negative, total_reviews: total } = reviews;
+    if (![positive, negative, total].every(n => Number.isSafeInteger(n) && n >= 0 && n <= 2147483647) ||
+        positive + negative !== total) return null;
+  }
+  if ((previousTotal ?? 0) > 0 && !reviews?.total_reviews) return null;
+  const verdict = computeProviderVerdict({
+    ...evidence,
+    steamPositiveCount: reviews?.total_positive ?? null,
+    steamTotalCount: reviews?.total_reviews ?? null,
+  });
+  const scoreSource = observedScoreSource(verdict, evidence.igdbRating, evidence.metacritic);
+  return scoreSource ? { ...verdict, scoreSource } : null;
 }

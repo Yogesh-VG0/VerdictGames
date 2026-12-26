@@ -7,11 +7,13 @@ import { getAuthSupabase, getCurrentUser } from "@/lib/supabase/auth";
 import { collectLibraryStats, libraryColumns } from "@/lib/services/library-statistics.mjs";
 export const maxDuration = 30;
 
-export async function GET() {
+export async function GET(request: Request) {
   try {
     const supabase = await getAuthSupabase();
     const user = await getCurrentUser({ strict: true }, supabase);
     if (!user) return jsonError("Not authenticated", 401);
+    const account = request.headers.get("x-verdict-account");
+    if (account !== null && user.id !== account) return jsonError("Current account changed", 401);
 
     const stats = await collectLibraryStats(user.profileId, async (after: string | undefined, size: number) => {
       let query = supabase.from("user_games")

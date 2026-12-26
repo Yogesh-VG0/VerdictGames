@@ -130,8 +130,8 @@ try {
           await page.waitForTimeout(350);
           const position = await heading.evaluate(el => getComputedStyle(el).backgroundPositionX);
           await page.waitForTimeout(250);
-          assert.equal(await heading.evaluate(el => getComputedStyle(el).backgroundPositionX), position, 'Visible heading gradient stays static');
-          assert.equal(await heading.evaluate(el => el.getAnimations().length), 0, 'Heading launches no animations');
+          assert.notEqual(await heading.evaluate(el => getComputedStyle(el).backgroundPositionX), position, 'Visible headings animate');
+          assert.equal(await heading.evaluate(el => el.getAnimations()[0]?.effect.getTiming().duration), 3000, 'Signal heading cycle');
           const offscreen = () => [...document.querySelectorAll('[data-slot="gradient-text"] > span:first-child')]
             .filter(el => { const r = el.getBoundingClientRect(); return r.top > innerHeight + 150 || r.bottom < -150; })
             .map(el => ({ text: el.textContent, position: getComputedStyle(el).backgroundPositionX }));
@@ -160,6 +160,11 @@ try {
             await page.keyboard.press('Escape');
             await filterSheet.waitFor({ state: 'hidden' });
             assert.equal(await filterButton.evaluate(node => node === document.activeElement), true, 'Filter sheet restores focus');
+            assert.equal(new URL(page.url()).searchParams.has('platform'), false, 'Dismissal discards a draft');
+            await filterButton.click();
+            await platform.getByRole('radio', { name: 'PC', exact: true }).click();
+            await filterSheet.getByRole('button', { name: 'Apply filters' }).click();
+            await page.waitForURL(url => url.searchParams.get('platform') === 'PC');
           }
         }
         if (name === 'compare') {
@@ -181,7 +186,10 @@ try {
           assert.equal(await players.getByText('Players Now', { exact: true }).count(), 0);
           await page.getByRole('button', { name: 'Swap games' }).click();
           await page.waitForURL(url => url.searchParams.get('g1') === compared.slug && url.searchParams.get('g2') === 'ux-fixture-hades');
-          await page.reload({ waitUntil: 'domcontentloaded' });
+          const response = await page.reload({ waitUntil: 'domcontentloaded' });
+          const markup = await response.text();
+          assert.ok(markup.includes('Reviews used in scoring') && markup.includes('Last Steam player count'),
+            'Comparison evidence is included in the initial document');
           await page.getByRole('region', { name: 'Verdict for Hades', exact: true }).waitFor();
           assert.equal(await page.getByRole('combobox', { name: 'Search first game...' }).inputValue(), compared.title);
           await page.getByRole('button', { name: 'Remove first game' }).click();
@@ -195,6 +203,9 @@ try {
           const save = page.getByRole('button', { name: 'Add to Library', exact: true });
           const saveBox = await save.boundingBox();
           assert.ok(saveBox && saveBox.y < 480 && saveBox.height >= 44, 'Save action is on the first screen');
+          const sectionTargets = await page.getByRole('navigation', { name: 'On this game page' }).locator('a').evaluateAll(links =>
+            links.map(link => Boolean(document.getElementById(link.hash.slice(1)))));
+          assert.ok(sectionTargets.length >= 4 && sectionTargets.every(Boolean), 'Every game navigation link has a section');
           assert.match(await page.locator('main section').first().getByRole('link', { name: 'Action', exact: true }).getAttribute('href'), /genre=Action/);
           // The heading and the Details panel each link the studio once.
           const developer = page.getByRole('link', { name: 'Supergiant Games', exact: true });
@@ -250,24 +261,18 @@ try {
           assert.equal(await trigger.evaluate(node => node === document.activeElement), true, 'Auth restores trigger focus');
         }
         if (name === 'explore') {
-          // Phones and tablets switch collections from the heading. Desktop
-          // keeps the same list beside the results.
-          const collections = page.getByRole('navigation', { name: 'Explore collections' });
-          if (width < 1024) {
-            const chooser = page.getByRole('heading', { level: 1 }).getByRole('button');
-            await chooser.click();
-            const sheet = page.getByRole('dialog', { name: 'Explore' });
-            await sheet.waitFor();
-            await collections.getByRole('link', { name: 'By Genre', exact: true }).focus();
-            await page.keyboard.press('Escape');
-            await sheet.waitFor({ state: 'hidden' });
-            assert.equal(await chooser.evaluate(node => node === document.activeElement), true, 'Collection sheet restores focus');
-          } else {
-            const genre = collections.getByRole('link', { name: 'By Genre', exact: true });
-            await genre.focus();
-            const rect = await genre.boundingBox();
-            assert.ok(rect && rect.x >= 0 && rect.x + rect.width <= width + 1, 'Every Explore collection is reachable by keyboard');
-          }
+          const chooser = page.getByRole('heading', { level: 1 }).getByRole('button');
+          await chooser.click();
+          const sheet = page.getByRole('dialog', { name: 'Explore' });
+          await sheet.waitFor();
+          const collections = sheet.getByRole('navigation', { name: 'Explore collections' });
+          const genre = collections.getByRole('link', { name: 'By Genre', exact: true });
+          await genre.focus();
+          const rect = await genre.boundingBox();
+          assert.ok(rect && rect.x >= 0 && rect.x + rect.width <= width + 1, 'Every Explore collection is reachable by keyboard');
+          await page.keyboard.press('Escape');
+          await sheet.waitFor({ state: 'hidden' });
+          assert.equal(await chooser.evaluate(node => node === document.activeElement), true, 'Collection sheet restores focus');
         }
         if (name === 'calendar') {
           assert.equal(await page.getByText(/ROG:.*campaign|ProArt Masters Talks|ASUS OLED campaign/i).count(), 0, 'Calendar excludes known non-game advertising');
@@ -317,12 +322,11 @@ try {
         const previousPosition = await position();
         await next.click();
         assert.notEqual(await position(), previousPosition);
-        assert.equal(await pause.count(), 1, 'Next preserves running playback');
+        assert.equal(await play.count(), 1, 'Manual navigation pauses playback');
         await previous.click();
         assert.equal(await position(), previousPosition);
         await page.clock.runFor(7200);
-        assert.notEqual(await position(), previousPosition, 'Autoplay continues after Previous');
-        await pause.click();
+        assert.equal(await position(), previousPosition, 'Autoplay waits for explicit restart after Previous');
         await next.click();
         const paused = await position();
         await page.clock.runFor(7200);

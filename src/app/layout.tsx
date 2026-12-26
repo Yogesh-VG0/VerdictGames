@@ -86,7 +86,7 @@ export default function RootLayout({
         </a>
         <Providers>
           <NavbarTop />
-          <main id="main-content" tabIndex={-1} className="min-h-screen md:pb-0" style={{ paddingBottom: "var(--bottom-nav-height, 56px)" }}>{children}</main>
+          <main id="main-content" tabIndex={-1} className="min-h-screen pb-[calc(4rem+env(safe-area-inset-bottom))] md:pb-0">{children}</main>
           <Footer />
           <ScrollToTop />
           <BottomNav />

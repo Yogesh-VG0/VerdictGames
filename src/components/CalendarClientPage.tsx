@@ -324,7 +324,8 @@ export default function CalendarClientPage({ initialMonth, initialMonthData, tod
     monthRequest.current = controller;
     setIsMonthLoading(true);
     const fetchMonth = (key: string) => getCalendarGames(key, controller.signal);
-    const data = rolling ? await loadReleaseWindow(rolling.range, new Date(rolling.day), fetchMonth) : await fetchMonth(month);
+    const data = await (rolling ? loadReleaseWindow(rolling.range, new Date(rolling.day), fetchMonth) : fetchMonth(month))
+      .catch(() => ({ month, items: [], gxCount: 0, dbCount: 0, gxSource: 'empty' as const, unavailable: true }));
 
     if (monthRequestId.current !== requestId || controller.signal.aborted) {
       return;
@@ -422,12 +423,12 @@ export default function CalendarClientPage({ initialMonth, initialMonthData, tod
         />
       </FadeInSection>
 
-      <div className="sm:sticky z-30 -mx-4 px-4 py-2 bg-background/80 backdrop-blur-xl border-b border-border" style={{ top: "var(--navbar-height, 56px)" }}>
+      <div className="lg:sticky z-30 -mx-4 px-4 py-2 bg-background/80 backdrop-blur-xl border-b border-border" style={{ top: "var(--navbar-height, 56px)" }}>
         <nav aria-label="Calendar period" className="flex flex-wrap items-center gap-1 text-sm">
           {([undefined, 'week', 'last30'] as const).map((period,i)=>(
             <Link prefetch={false} key={i} aria-current={range===period?'page':undefined}
               href={calendarDestination(currentMonth,selectedPlatform,period==='last30'?false:future,period,view)}
-              className={`inline-flex min-h-10 items-center rounded-xl px-2 sm:px-3 font-medium ${range===period?'bg-accent/10 text-accent':'text-secondary hover:bg-surface hover:text-foreground'}`}>
+              className={`inline-flex min-h-11 items-center rounded-xl px-2 sm:px-3 font-medium ${range===period?'bg-accent/10 text-accent':'text-secondary hover:bg-surface hover:text-foreground'}`}>
               {['Monthly','This week','Last 30 days'][i]}
             </Link>
           ))}
@@ -530,8 +531,8 @@ export default function CalendarClientPage({ initialMonth, initialMonthData, tod
               {PLATFORM_FILTER_OPTIONS.map(option => <option key={option.value} value={option.value}>{option.value === "All" ? "All platforms" : option.label}</option>)}
             </select>
           </label>
-           {range!=='last30' && <label className="hidden sm:inline-flex min-h-10 cursor-pointer items-center gap-2">
-            <input type="checkbox" checked={future} className="size-4 accent-accent"
+           {range!=='last30' && <label className="order-last inline-flex min-h-11 cursor-pointer items-center gap-2 max-sm:basis-full sm:order-none">
+            <input type="checkbox" checked={future} className="size-6 accent-accent"
               onChange={e => changeFilters(selectedPlatform, e.target.checked)} />
             Today onward (UTC)
           </label>}
@@ -576,12 +577,12 @@ export default function CalendarClientPage({ initialMonth, initialMonthData, tod
 
               return (
                 <FadeInSection key={date}>
-                  <div className="rounded-2xl border border-border bg-surface overflow-hidden lg:grid lg:grid-cols-[13rem_minmax(0,1fr)]">
+                  <div className="overflow-hidden rounded-2xl border border-border bg-surface lg:grid lg:grid-cols-[12rem_minmax(0,1fr)]">
                     <button
                       onClick={() => toggleDay(date)}
                       aria-expanded={!isCollapsed}
                       aria-controls={`calendar-day-${date}`}
-                      className={`w-full flex items-center gap-3 px-4 py-3 hover:bg-surface-2 transition-colors text-left focus-visible:-outline-offset-2 ${isCollapsed ? "lg:col-span-2" : "lg:items-start lg:border-r lg:border-border/50 lg:py-5"}`}
+                      className={`w-full flex items-center gap-3 bg-accent/5 px-4 py-3 hover:bg-accent/10 transition-colors text-left focus-visible:-outline-offset-2 ${isCollapsed ? "lg:col-span-2" : "lg:items-start lg:border-r lg:border-border/50 lg:py-5"}`}
                     >
                       <div className={`w-2 h-2 rounded-full shrink-0 ${isCollapsed ? "" : "lg:mt-1.5"} ${isToday ? "bg-accent" : "bg-tertiary"}`} />
                       <span className="flex min-w-0 flex-1 items-center gap-3 lg:flex-col lg:items-start lg:gap-1">
@@ -607,7 +608,7 @@ export default function CalendarClientPage({ initialMonth, initialMonthData, tod
                           transition={{ duration: 0.2 }}
                           className="overflow-hidden"
                         >
-                          <div className={`divide-y divide-border/50 ${dayGames.length > 1 ? "lg:grid lg:grid-cols-2 lg:divide-y-0" : ""}`}>
+                          <div className="divide-y divide-border">
                             {dayGames.map((game) => {
                               const status = getCalendarStatus(game, today);
                               const contextBadge = getCalendarContextBadge(game, status.label);
@@ -623,14 +624,13 @@ export default function CalendarClientPage({ initialMonth, initialMonthData, tod
                                   <CalendarArtwork key={JSON.stringify([game.headerImage, game.coverImage])} game={game} />
 
                                   <div className="flex-1 min-w-0 space-y-1.5">
-                                    <div className="flex items-center gap-1.5 min-w-0">
-                                      <h4 className={`line-clamp-2 text-sm font-semibold leading-snug text-foreground sm:text-base ${primaryHref ? "group-hover:text-accent transition-colors" : ""}`}>
+                                    <div className="flex flex-wrap items-center gap-1.5 min-w-0">
+                                      <h4 className={`[overflow-wrap:anywhere] text-base font-semibold leading-snug text-foreground sm:text-base ${primaryHref ? "group-hover:text-accent transition-colors" : ""}`}>
                                         {game.title}
                                       </h4>
                                       {primaryIsExternal && <ArrowUpRight className="w-3.5 h-3.5 text-tertiary shrink-0" />}
+                                      {status.label && <span className={`inline-flex text-xs font-medium px-2 py-1 rounded-lg ${status.className}`}>{status.label}</span>}
                                     </div>
-
-                                    {status.label && <span className={`inline-flex text-xs font-medium px-2 py-1 rounded-lg ${status.className}`}>{status.label}</span>}
                                     {(contextBadge || contextNote) && (
                                       <div className="flex items-center gap-2 flex-wrap">
                                         {contextBadge && (
@@ -727,6 +727,8 @@ export default function CalendarClientPage({ initialMonth, initialMonthData, tod
           >
             <CalendarX className="w-10 h-10 text-accent mx-auto" />
             <p className="text-foreground font-semibold text-lg">{monthData.unavailable ? "Release calendar is temporarily unavailable" : view !== 'All' || future || selectedPlatform !== 'All' ? 'No releases match these filters' : "No releases found for this period"}</p>
+            {monthData.unavailable && <button type="button" onClick={() => void loadMonth(selectedMonth, range ? { range, day: today } : undefined)}
+              className="min-h-11 rounded-xl bg-accent px-4 text-sm font-medium text-accent-foreground">Retry calendar</button>}
             {!range && monthIndex >= 0 && monthIndex + 1 < monthOptions.length && (
               <button type="button" onClick={() => handleMonthChange(monthOptions[monthIndex + 1].key)}
                 className="min-h-11 rounded-xl px-4 text-sm font-medium text-accent hover:bg-accent/10">

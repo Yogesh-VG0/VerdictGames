@@ -51,7 +51,7 @@ import { findGameWikiSummary } from "../external/wikipedia";
 import { fetchHLTBData } from "../external/howlongtobeat";
 import { hltbPlaytimeFields } from "../external/hltb-playtime.mjs";
 import { slugify } from "../utils/slugify";
-import { computeProviderVerdict, getVerdictLabel, validSteamReviewCounts } from "../utils/scoring";
+import { ingestionVerdict, getVerdictLabel, normalizedScore, validSteamReviewCounts } from "../utils/scoring";
 
 /* ───────── Types ───────── */
 
@@ -183,13 +183,13 @@ export async function ingestGame(options: IngestOptions): Promise<IngestResult> 
   // ── Step 2: Check if game already exists ──
   const { data: existing, error: lookupError } = await supabase
     .from("games")
-    .select("id, slug, updated_at, developer, publisher, cover_image, header_image, media_source, release_status, release_date, tags, steam_total_count, igdb_id, rawg_id, steam_app_id, is_featured_manual")
+    .select("id, slug, updated_at, developer, publisher, cover_image, header_image, media_source, release_status, release_date, tags, platforms, steam_total_count, igdb_id, rawg_id, steam_app_id, is_featured_manual, manual_score")
     .or(`slug.eq.${slug},rawg_id.eq.${bestMatch.id}`)
     .maybeSingle()
     .overrideTypes<{
       id: string; slug: string; updated_at: string; developer: string | null; publisher: string | null; cover_image: string; header_image: string | null;
       media_source: string | null; release_status: string | null; release_date: string | null; tags: string[] | null; steam_total_count: number | null; igdb_id: number | null;
-      rawg_id: number | null; steam_app_id: number | null; is_featured_manual: boolean;
+      rawg_id: number | null; steam_app_id: number | null; is_featured_manual: boolean; manual_score: number | null; platforms: string[] | null;
     } | null, { merge: false }>();
 
   if (lookupError || (existing?.rawg_id != null && existing.rawg_id !== bestMatch.id)) {
@@ -203,6 +203,11 @@ export async function ingestGame(options: IngestOptions): Promise<IngestResult> 
       message: `Game "${bestMatch.name}" already exists in database.`,
       alreadyExisted: true,
     };
+  }
+
+  if (existing?.manual_score != null) {
+    return { success: false, gameId: null, slug: null, alreadyExisted: true,
+      message: "Manual score retained. Automatic refresh deferred." };
   }
 
   // ── Step 3: Fetch full details + screenshots + store links ──
@@ -320,16 +325,17 @@ export async function ingestGame(options: IngestOptions): Promise<IngestResult> 
   const rawgRating = fullGame.rating ?? null;
 
   // ── Step 10b: Compute v2 scoring signals ──
-  const { communityScore, criticScore, criticSourceCount, reviewCount, confidence, verdictScore: score,
-    steamPositiveCount, steamTotalCount } = computeProviderVerdict({
-    steamPositiveCount: steamReviewData?.total_positive ?? null,
-    steamTotalCount: steamReviewData?.total_reviews ?? null,
+  const verdict = ingestionVerdict(steamReviewData, existing?.steam_total_count, {
     rawgRating, rawgCount: fullGame.ratings_count ?? null,
     igdbRating: igdbEnrichment?.igdbRating ?? null, metacritic: rawgMetacritic,
   });
+  if (!verdict) {
+    return { success: false, gameId: null, slug: null, alreadyExisted: Boolean(existing),
+      message: "Score evidence missing or inconsistent. Deferred pending provider evidence." };
+  }
+  const { communityScore, criticScore, criticSourceCount, reviewCount, confidence, verdictScore: score,
+    steamPositiveCount, steamTotalCount, scoreSource } = verdict;
   const steamRatingLabel = steamTotalCount != null ? steamReviewData?.review_score_desc ?? null : null;
-  const scoreSource = steamTotalCount ? "steam" : igdbEnrichment?.igdbRating ? "igdb"
-    : rawgMetacritic ? "metacritic" : communityScore != null ? "rawg" : null;
 
   // Determine if upcoming or just released
   const { fields: verifiedRelease } = catalogueRelease(existing, fullGame, linkedId, steamAppData, igdbData);
@@ -487,7 +493,7 @@ export async function ingestGame(options: IngestOptions): Promise<IngestResult> 
     // Keep the canonical identity pinned. A rename has a separate guarded
     // command. The same revision protects manual artwork and metadata edits.
     const patch: Partial<typeof gameRecord> = { ...gameRecord };
-    preserveRefreshEvidence(patch, existing);
+    preserveRefreshEvidence(patch, existing, igdbData?.game_modes);
     if (!patch.header_image || patch.header_image === existing.header_image) delete patch.header_image;
     const { data, error } = await supabase.from("games").update(patch as Database["public"]["Tables"]["games"]["Update"])
       .eq("id", existing.id).eq("slug", existing.slug).eq("updated_at", existing.updated_at)
@@ -511,7 +517,7 @@ export async function ingestGame(options: IngestOptions): Promise<IngestResult> 
     gameId = existing.id;
   } else if (existing && forceRefresh) {
     const { header_image, ...metadata } = gameRecord;
-    preserveRefreshEvidence(metadata, existing);
+    preserveRefreshEvidence(metadata, existing, igdbData?.game_modes);
     // Update existing record
      
     const { error: updateError } = await (supabase
@@ -703,13 +709,14 @@ function generateSmartPros(
   }
 
   // IGDB rating
-  if (igdb?.aggregated_rating && igdb.aggregated_rating >= 80) {
+  if (igdb?.aggregated_rating && normalizedScore(igdb.aggregated_rating) && igdb.aggregated_rating >= 80) {
     pros.push(`Critically acclaimed (${Math.round(igdb.aggregated_rating)}/100 critic average)`);
   }
 
   // RAWG rating fallback
-  if (pros.length < 2 && game.rating >= 4) {
-    pros.push(`Highly rated by ${game.ratings_count.toLocaleString()} players`);
+  if (pros.length < 2 && game.rating >= 4 && game.rating <= 5 &&
+      Number.isSafeInteger(game.ratings_count) && game.ratings_count > 0) {
+    pros.push(`Rated ${game.rating}/5 from ${game.ratings_count.toLocaleString()} RAWG ratings`);
   }
 
   return pros.slice(0, 4);

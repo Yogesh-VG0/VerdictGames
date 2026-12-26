@@ -274,6 +274,19 @@ export function catalogueHealthAccepted({ signed, activitySamples, review, verce
   }) && review?.state === 'current' && review.verdict === 'current');
 }
 
+// Surface stale first-paint data even when hydration has recovered. Only use
+// counters in the workflow annotation, never text from provider responses.
+export function activityRecoveryWarning({ vercel, activitySamples }) {
+  if (!vercel) return null;
+  const recovered = activitySamples.filter(sample => sample.browser === 'current' &&
+    ['current', 'propagating'].includes(sample.state));
+  const overdue = recovered.filter(sample => sample.vercelHtml === 'overdue').length;
+  const missing = recovered.filter(sample => sample.vercelHtml === 'missing').length;
+  if (!overdue && !missing) return null;
+  return '::warning title=Player activity recovered after hydration::' +
+    `Browser confirmed current activity after ${overdue} overdue and ${missing} missing server readings. Check regeneration if this repeats.`;
+}
+
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const modulePath = process.env.PLAYWRIGHT_MODULE_PATH;
   const browserObservation = modulePath && ((slug, generation, observedAt) =>
@@ -281,5 +294,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   const results = await checkPublicCatalogueHealth({ browserObservation, expectedGeneration: process.env.EXPECTED_CATALOGUE_GENERATION,
     vercelChunk: process.env.VERDICT_VERCEL_HOME_CHUNK, pairPolicy: process.env.CATALOGUE_PAIR_POLICY_ENABLED });
   console.log(JSON.stringify(results));
+  const warning = activityRecoveryWarning(results);
+  if (warning) console.warn(warning);
   if (!catalogueHealthAccepted(results)) process.exitCode = 1;
 }

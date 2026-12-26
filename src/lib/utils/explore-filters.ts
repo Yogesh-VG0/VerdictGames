@@ -116,7 +116,7 @@ export function discoveryGroups({ platform }: { platform: string }, charts: bool
       link('Trending Up', '/explore?sort=trending'),
       link('Most Played', '/explore?sort=trending&activity=popular'),
     ] },
-    { title: 'Discover', links: [
+    { title: 'Releases and studios', links: [
       link('Upcoming by date', '/explore?sort=upcoming'),
       ...(charts ? [link('Game developers', '/developers')] : []),
     ] },
