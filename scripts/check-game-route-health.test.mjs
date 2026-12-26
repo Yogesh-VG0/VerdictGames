@@ -196,15 +196,21 @@ test('rate-limited game probe fails the health run without browser or feed fanou
 
 test('player browser only fetches a bounded number of same-origin observation resources', async () => {
   const { observationBudget } = await import('./check-game-route-health.mjs');
-  const allow = observationBudget();
-  const request = (kind, method = 'GET', host = 'www.verdict.games') => ({
-    resourceType: () => kind, method: () => method, url: () => 'https://' + host + '/resource',
+  const allow = observationBudget('example');
+  const request = (kind, path = '/_next/static/chunks/demo.js', method = 'GET', host = 'www.verdict.games') => ({
+    resourceType: () => kind, method: () => method, url: () => 'https://' + host + path,
   });
   for (const kind of ['image', 'media', 'font']) assert.equal(allow(request(kind)), false);
-  assert.equal(allow(request('script', 'GET', 'other.invalid')), false);
-  assert.equal(allow(request('fetch', 'POST')), false);
-  for (let i = 0; i < 64; i++) assert.equal(allow(request('script')), true);
-  assert.equal(allow(request('fetch')), false);
+  assert.equal(allow(request('script', undefined, 'GET', 'other.invalid')), false);
+  assert.equal(allow(request('fetch', '/api/games/example','POST')), false);
+  for (const path of ['/api/auth/me','/api/games/example/news','/api/games/other','/game/example?_rsc=hash']) {
+    assert.equal(allow(request('fetch',path)),false);
+  }
+  assert.equal(allow(request('document','/game/example')),true);
+  assert.equal(allow(request('fetch','/api/games/example?rawgId=123')),true);
+  assert.equal(allow(request('stylesheet','/_next/static/style.css')),true);
+  for (let i = 0; i < 61; i++) assert.equal(allow(request('script')), true);
+  assert.equal(allow(request('script')),false);
 });
 
 test('pinned Vercel checks require provider, sitemap, player and review evidence with no legacy fallback', async () => {

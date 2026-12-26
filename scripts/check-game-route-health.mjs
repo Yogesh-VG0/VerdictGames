@@ -78,11 +78,17 @@ function signedReviewState(html, detail) {
     Number(scoped[2].replaceAll(',', '')) === summary.total ? 'current' : 'mismatch';
 }
 
-export function observationBudget() {
+export function observationBudget(slug) {
+  if (!gameSlug.test(slug)) throw Error('Invalid observation slug');
   let remaining = 64;
   return request => {
-    if (new URL(request.url()).origin !== origin || !['GET', 'HEAD'].includes(request.method()) ||
-        ['image', 'media', 'font'].includes(request.resourceType())) return false;
+    const { origin: source, pathname } = new URL(request.url());
+    if (source !== origin || !['GET', 'HEAD'].includes(request.method())) return false;
+    const kind = request.resourceType();
+    const required = (kind === 'document' && pathname === '/game/' + slug) ||
+      (['script','stylesheet'].includes(kind) && pathname.startsWith('/_next/static/')) ||
+      (['fetch','xhr'].includes(kind) && pathname === '/api/games/' + slug);
+    if (!required) return false;
     if (!remaining) return false;
     remaining--;
     return true;
@@ -90,33 +96,67 @@ export function observationBudget() {
 }
 
 async function readBrowserObservation(slug, generation, observedAt, modulePath) {
-  const { chromium } = await import(pathToFileURL(modulePath).href);
-  const browser = await chromium.launch({ channel: 'chrome', headless: true });
+  let stage = 'driver';
+  let detail = 'not-requested';
+  let scriptFailed = false;
   try {
-    const page = await browser.newPage({ serviceWorkers: 'block' });
-    // Only the hydrated player observation is checked here. Full artwork and
-    // font checks belong in the isolated visual suite.
-    const allow = observationBudget();
-    await page.route('**/*', route => allow(route.request()) ? route.continue() : route.abort());
-    const response = await page.goto(`${origin}/game/${slug}`, { waitUntil: 'domcontentloaded', timeout: 12_000 });
-    if (response?.status() !== 200 || (await response.headerValue('x-verdict-generation')) !== generation) return null;
-    if (generation === null && (!await response.headerValue('x-vercel-id') ||
-        await response.headerValue('set-cookie') !== null)) return null;
-    const result = await page.waitForFunction(reference => {
-      for (const time of document.querySelectorAll('main time[datetime]')) {
-        const row = time.parentElement?.previousElementSibling;
-        if (!row) continue;
-        const [label, count] = Array.from(row.querySelectorAll(':scope > span'), span => span.textContent.trim());
-        if (!['Recent Players', 'Playing Now', 'Last Steam observation'].includes(label) ||
-            !/^[\d,]+$/.test(count ?? '') || !time.getClientRects().length ||
-            !(Date.parse(time.dateTime) >= reference)) continue;
-        return { currentPlayers: Number(count.replaceAll(',', '')), playersUpdatedAt: time.dateTime };
-      }
-      return null;
-    }, Date.parse(observedAt), { timeout: 12_000 });
-    return await result.jsonValue();
-  } finally {
-    await browser.close();
+    const { chromium } = await import(pathToFileURL(modulePath).href);
+    stage = 'launch';
+    const browser = await chromium.launch({ channel: 'chrome', headless: true });
+    try {
+      const page = await browser.newPage({ serviceWorkers: 'block' });
+      // Only the hydrated player observation is checked here. Full artwork and
+      // font checks belong in the isolated visual suite.
+      const allow = observationBudget(slug);
+      const api = '/api/games/' + slug;
+      page.on('request', req => {
+        if (req.url().split('?')[0] === origin + api) detail = 'pending';
+      });
+      page.on('response', res => {
+        if (res.url().split('?')[0] === origin + api) detail = 'http-' + res.status();
+        if (res.request().resourceType() === 'script' && res.status() >= 400) scriptFailed = true;
+      });
+      page.on('requestfailed', req => {
+        const url = new URL(req.url());
+        if (url.origin !== origin) return;
+        if (url.pathname === api) detail = 'transport';
+        if (req.resourceType() === 'script' && url.pathname.startsWith('/_next/static/')) scriptFailed = true;
+      });
+      stage = 'navigation';
+      await page.route('**/*', route => allow(route.request()) ? route.continue() : route.abort());
+      const response = await page.goto(`${origin}/game/${slug}`, { waitUntil: 'domcontentloaded', timeout: 12_000 });
+      if (response?.status() !== 200 || (await response.headerValue('x-verdict-generation')) !== generation) return null;
+      if (generation === null && (!await response.headerValue('x-vercel-id') ||
+          await response.headerValue('set-cookie') !== null)) return null;
+      stage = 'observation';
+      const result = await page.waitForFunction(reference => {
+        for (const time of document.querySelectorAll('main time[datetime]')) {
+          const row = time.parentElement?.previousElementSibling;
+          if (!row) continue;
+          const [label, count] = Array.from(row.querySelectorAll(':scope > span'), span => span.textContent.trim());
+          if (!['Recent Players', 'Playing Now', 'Last Steam observation'].includes(label) ||
+              !/^[\d,]+$/.test(count ?? '') || !time.getClientRects().length ||
+              !(Date.parse(time.dateTime) >= reference)) continue;
+          return { currentPlayers: Number(count.replaceAll(',', '')), playersUpdatedAt: time.dateTime };
+        }
+        return null;
+      }, Date.parse(observedAt), { timeout: 12_000 });
+      return await result.jsonValue();
+    } finally {
+      await browser.close();
+    }
+  } catch (error) {
+    // Only fixed stage labels and numeric status codes may leave the browser.
+    // Never include a request URL, page contents, headers or exception text.
+    const reason = error?.name === 'TimeoutError' ? 'timeout' : 'failed';
+    throw new ObservationFailure({stage, reason, detail, scriptFailed});
+  }
+}
+
+class ObservationFailure extends Error {
+  constructor(diagnostic) {
+    super('Browser observation unavailable');
+    this.diagnostic = diagnostic;
   }
 }
 
@@ -229,8 +269,9 @@ export async function checkPublicCatalogueHealth({ now = Date.now(), fetcher = f
     const reference = dynamic === 'current' ? detail : observed;
     const rendered = ssrObservation && activityState(reference, { ...reference, ...ssrObservation }, checkedAt);
     let hydrated = 'not-run';
+    let browserDiagnostic;
     // Signed pages are published with their observation, so overdue HTML stays
-    // an alert there. Vercel serves the previous hourly page once while it
+    // an alert there. Vercel serves the previous cached page once while it
     // regenerates. Accept that only after a browser shows the current reading.
     if ((signed || vercel) && activityPage && (!ssrObservation || vercel && rendered === 'overdue') && browserObservation &&
         (dynamic === 'current' || dynamic === 'propagating')) {
@@ -246,11 +287,12 @@ export async function checkPublicCatalogueHealth({ now = Date.now(), fetcher = f
               Date.parse(latest.playersUpdatedAt) !== Date.parse(actual.playersUpdatedAt) ||
               latest.currentPlayers !== actual.currentPlayers) hydrated = 'unconfirmed-observation';
         }
-      } catch {
+      } catch (error) {
+        if (error instanceof ObservationFailure) browserDiagnostic = error.diagnostic;
         hydrated = 'unavailable';
       }
     }
-    sample.push({ slug: observed.slug, state: dynamic, [vercel ? 'vercelHtml' : 'signedHtml']: rendered || 'missing', browser: hydrated,
+    sample.push({ slug: observed.slug, state: dynamic, [vercel ? 'vercelHtml' : 'signedHtml']: rendered || 'missing', browser: hydrated, ...(browserDiagnostic && {browserDiagnostic}),
       rankedObservedAt: observed.playersUpdatedAt ?? null, detailObservedAt: detail?.playersUpdatedAt ?? null });
   }
   const [reviewPage, reviewReference] = await Promise.all([
