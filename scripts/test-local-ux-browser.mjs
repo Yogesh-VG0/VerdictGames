@@ -329,10 +329,15 @@ try {
           assert.ok(rect && rect.x >= 0 && rect.x + rect.width <= width + 1, 'Final month is fully reachable');
           if (width === 390) {
             await page.setViewportSize({ width: 320, height });
+            const filters = page.getByRole('button', { name: 'Filters', exact: true });
+            assert.equal(await filters.getAttribute('aria-expanded'), 'false');
+            await filters.press('Enter');
+            assert.equal(await filters.getAttribute('aria-expanded'), 'true');
             const evidence = page.getByRole('combobox', { name: 'Filter by release evidence', exact: true });
             await evidence.selectOption('Unconfirmed');
             await page.getByRole('button', { name: 'Clear filters', exact: true }).waitFor();
-            await assertPhoneSelectionFits(evidence, 'Unconfirmed (0)');
+            assert.equal(await evidence.inputValue(), 'Unconfirmed');
+            await assertPhoneSelectionFits(evidence, 'Unconfirmed');
             await page.setViewportSize({ width, height });
           }
         }
