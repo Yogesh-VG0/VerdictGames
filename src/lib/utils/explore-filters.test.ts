@@ -57,7 +57,13 @@ describe('Explore public filters', () => {
     const quarter = { precision: 'quarter', value: '2027-Q2' } as const;
     const year = { precision: 'year', value: '2027' } as const;
     const unknown = { precision: 'tba' } as const;
-    expect(compareUpcomingTiming(quarter, day, false)).toBeLessThan(0);
+    // Exact days lead the wider period that contains them, in both directions.
+    const next = { precision: 'day', value: '2027-07-01' } as const;
+    expect(compareUpcomingTiming(day, quarter, false)).toBeLessThan(0);
+    expect(compareUpcomingTiming(quarter, next, false)).toBeLessThan(0);
+    expect(compareUpcomingTiming(quarter, year, false)).toBeLessThan(0);
+    expect(compareUpcomingTiming(day, quarter, true)).toBeLessThan(0);
+    expect(compareUpcomingTiming(next, quarter, true)).toBeLessThan(0);
     expect(compareUpcomingTiming(year, quarter, true)).toBeGreaterThan(0);
     expect(compareUpcomingTiming(unknown, day, true)).toBeGreaterThan(0);
     expect(compareUpcomingTiming(unknown, day, false)).toBeGreaterThan(0);

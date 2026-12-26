@@ -169,7 +169,7 @@ try {
       await page.getByText(identity.title, { exact: true }).waitFor();
     }
     await page.setViewportSize({ width: 390, height: 844 });
-    assert.deepEqual(await page.getByRole('navigation', { name: 'Bottom navigation' }).locator('span').allTextContents(), ['Home', 'Explore', 'Search', 'Library', 'You'], 'Signed-in destinations stay stable');
+    assert.deepEqual(await page.getByRole('navigation', { name: 'Bottom navigation' }).locator('span').allTextContents(), ['Home', 'Explore', 'Browse', 'Library', 'You'], 'Signed-in destinations stay stable');
     const you = page.getByRole('navigation', { name: 'Bottom navigation' }).getByRole('link', { name: 'You' });
     assert.ok((await you.getAttribute('href')).startsWith('/profile/'), 'You opens the authenticated profile');
     await page.screenshot({ path: `${output}/privacy-library-mobile-${index === 0 ? 'a' : 'b'}.png` });

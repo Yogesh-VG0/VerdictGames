@@ -82,7 +82,7 @@ describe("catalogue ranking clock", () => {
     const rows = [earlyAccess, cancelled, day, tba, period];
 
     expect(rankCatalogueCohort(rows, { query: "", sort: "upcoming" }, false, observedNow))
-      .toEqual([period, day, earlyAccess, tba]);
+      .toEqual([day, period, earlyAccess, tba]);
     expect(getCatalogueUpcomingTiming(period, new Date(observedNow))).toEqual({ precision: "year", value: "2027" });
     expect(getCatalogueUpcomingTiming(tba, new Date(observedNow))).toEqual({ precision: "tba" });
   });

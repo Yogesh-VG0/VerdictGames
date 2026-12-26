@@ -279,26 +279,28 @@ export default function HeroCarousel({ games, interval = 7000 }: { games: Spotli
           ))}
           <div aria-hidden="true" className="pointer-events-none absolute inset-0 hidden bg-[linear-gradient(90deg,rgba(17,14,22,0.98)_0%,rgba(17,14,22,0.90)_31%,rgba(17,14,22,0.36)_60%,transparent_83%),linear-gradient(0deg,rgba(17,14,22,0.98)_0%,rgba(17,14,22,0.22)_25%,transparent_52%)] lg:block" />
         </div>
-        <div className="relative flex h-[18.5rem] min-w-0 flex-col justify-center border-t border-border px-5 py-4 sm:h-[20rem] sm:px-8 lg:h-auto lg:max-w-[min(48%,34rem)] lg:border-0 lg:px-10 lg:py-6 xl:px-12">
+        <div className="relative flex h-[15rem] min-w-0 flex-col justify-center border-t border-border px-4 py-3 sm:h-[20rem] sm:px-8 lg:h-auto lg:max-w-[min(48%,34rem)] lg:border-0 lg:px-10 lg:py-6 xl:px-12">
           <div key={game.id} className={cn("flex max-w-[34rem] flex-col items-start gap-2.5 sm:gap-3",
             !initialFrame && "motion-safe:animate-[hero-copy-in_220ms_ease-out]")}>
-            <p className="flex flex-wrap items-center gap-x-2.5 gap-y-1.5 text-xs">
+            <p className="flex w-full flex-wrap items-center gap-x-2.5 gap-y-1.5 text-xs">
               <span className="rounded-full border border-accent/25 bg-accent/8 px-2.5 py-1 font-semibold text-accent lg:border-[#d9c4fa]/45 lg:bg-[#412864] lg:text-[#f1e5ff]">{getHeroReason(game)}</span>
               {release && <span className="font-medium text-secondary lg:text-white/85">{release}</span>}
+              <PlatformMarks platforms={game.platforms} size={15} className="ml-auto sm:hidden" />
             </p>
             <h1 className="line-clamp-2 break-words text-pretty text-[clamp(1.75rem,3.2vw,3.25rem)] font-bold leading-[1.04] tracking-[-0.04em] text-foreground lg:text-[clamp(2.5rem,4vw,3.5rem)] lg:text-white">{game.title}</h1>
-            {summary && <p className="line-clamp-3 max-w-[37ch] text-sm leading-relaxed text-secondary sm:text-base lg:text-white/85">{summary}</p>}
+            {summary && <p className="line-clamp-2 max-w-[37ch] text-sm sm:line-clamp-3 leading-relaxed text-secondary sm:text-base lg:text-white/85">{summary}</p>}
+            <div className="flex w-full items-center justify-between gap-3 sm:contents">
             <div className="hero-cinematic-evidence flex flex-wrap items-center gap-x-4 gap-y-2 text-secondary lg:text-white/90">
               {showVerdict && <div className="flex items-center gap-2" aria-label={`Verdict score ${game.score} out of 100`}>
                 <ScoreRing score={game.score} size={38} strokeWidth={2.5} />
                 <span className="grid gap-0.5 text-[10px] font-semibold">Verdict <VerdictBadge label={game.verdictLabel} size="sm" /></span>
               </div>}
               {!game.isProvisional && game.score > 0 && !showVerdict && <span className="text-xs">Limited rating evidence</span>}
-              <PlatformMarks platforms={game.platforms} size={17} className="sm:rounded-md sm:border sm:border-border sm:px-2 sm:py-1.5 lg:border-white/30 lg:[&_[role=img]]:text-white/90" />
+              <PlatformMarks platforms={game.platforms} size={17} className="max-sm:hidden sm:rounded-md sm:border sm:border-border sm:px-2 sm:py-1.5 lg:border-white/30 lg:[&_[role=img]]:text-white/90" />
             </div>
-            <div className="mt-1 flex flex-wrap items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2 sm:mt-1">
               <CatalogueCardDestination href={`/game/${game.slug}`}
-                className="inline-flex min-h-11 items-center gap-2.5 rounded-lg bg-[#7444bd] px-4 text-sm font-semibold text-white hover:bg-[#6236a5] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent lg:focus-visible:outline-white">
+                className="inline-flex min-h-11 items-center gap-2.5 whitespace-nowrap rounded-lg bg-[#7444bd] px-4 text-sm font-semibold text-white hover:bg-[#6236a5] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent lg:focus-visible:outline-white">
                 {showVerdict ? 'Read verdict' : 'View game'}<ArrowRight size={16} aria-hidden="true" />
               </CatalogueCardDestination>
               {game.trailerUrl && <a href={game.trailerUrl} target="_blank" rel="noopener noreferrer"
@@ -306,22 +308,23 @@ export default function HeroCarousel({ games, interval = 7000 }: { games: Spotli
                 <Play size={15} aria-hidden="true" /> Trailer
               </a>}
             </div>
+            </div>
           </div>
         </div>
       </div>
-      {games.length > 1 && <div className="mt-1 flex flex-col items-stretch justify-between gap-1 sm:mt-2.5 sm:gap-2 md:flex-row md:items-center md:gap-4 lg:absolute lg:inset-x-14 lg:bottom-5 lg:mt-0 lg:gap-6 xl:inset-x-[4.5rem]">
+      {games.length > 1 && <div className="mt-1.5 flex items-center justify-between gap-2 sm:mt-2.5 sm:flex-col sm:items-stretch md:flex-row md:items-center md:gap-4 lg:absolute lg:inset-x-14 lg:bottom-5 lg:mt-0 lg:gap-6 xl:inset-x-[4.5rem]">
         <div className="flex shrink-0 items-center justify-end gap-1.5 sm:gap-2 lg:order-2">
-          <span className="mr-auto text-xs font-medium tabular-nums text-secondary lg:mr-1 lg:text-white/85" aria-hidden="true">{index + 1} / {games.length}</span>
+          <span className="mr-auto hidden text-xs font-medium sm:inline tabular-nums text-secondary lg:mr-1 lg:text-white/85" aria-hidden="true">{index + 1} / {games.length}</span>
           {!reducedMotion && <button type="button"
-            className={cn(buttonStyle, "relative w-[5.75rem] gap-1.5 text-xs font-semibold")}
+            className={cn(buttonStyle, "relative gap-1.5 text-xs font-semibold sm:w-[5.75rem]")}
             onClick={togglePlayback}
             aria-label={playing ? 'Pause slideshow' : 'Play slideshow'}>
-            <svg aria-hidden="true" viewBox="0 0 92 44" className="pointer-events-none absolute inset-0 size-full overflow-visible text-accent lg:text-[#d9c4fa]">
+            <svg aria-hidden="true" viewBox="0 0 92 44" className="pointer-events-none absolute inset-0 hidden size-full overflow-visible text-accent sm:block lg:text-[#d9c4fa]">
               <rect ref={playbackOutline} x="1" y="1" width="90" height="42" rx="21" pathLength="100"
                 fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeDasharray="100" strokeDashoffset="100" />
             </svg>
             {playing ? <Pause size={15} aria-hidden="true" /> : <Play size={15} aria-hidden="true" />}
-            {playing ? 'Pause' : 'Play'}
+            <span className="hidden sm:inline">{playing ? 'Pause' : 'Play'}</span>
           </button>}
           <button type="button" className={buttonStyle} aria-label="Previous game" onClick={event => moveBy(-1, event.detail > 0)}><ChevronLeft size={19} /></button>
           <button type="button" className={buttonStyle} aria-label="Next game" onClick={event => moveBy(1, event.detail > 0)}><ChevronRight size={19} /></button>

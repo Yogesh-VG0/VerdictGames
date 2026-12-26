@@ -35,6 +35,16 @@ function yearFromGame(game: RenderedGameCard): string | null {
     : getStableYear(game.releaseDate);
 }
 
+/** One or two facts that help someone choose. Release state comes first. */
+function cardFacts(game: RenderedGameCard): string[] {
+  const year = yearFromGame(game);
+  if (game.verdictLabel === 'CANCELLED') return ['Cancelled'];
+  if (isUnreleased(game)) return [game.releaseStatus === 'early-access' ? 'Early Access' : game.releaseDateTba ? 'Date TBA' : year ? 'Coming ' + year : 'Coming soon'];
+  const state = game.releaseStatus === 'early-access' ? 'Early Access' : game.verdictLabel === 'JUST RELEASED' ? 'Just released'
+    : game.verdictLabel === 'NOT YET RATED' ? 'Not yet rated' : null;
+  return [state, year, state ? null : game.genres[0]].filter((fact): fact is string => Boolean(fact));
+}
+
 function isUnreleased(game: RenderedGameCard): boolean {
   return game.isProvisional || game.verdictLabel === "COMING SOON";
 }
@@ -259,7 +269,7 @@ export default function GameCard({
     <CardFrame measured={measured} href={href} label={label} prefetch={prefetch} className={cn("block group rounded-2xl focus-visible:outline-2 focus-visible:outline-accent", className)}>
       <article
         className={cn(
-          "relative rounded-2xl border border-border bg-surface overflow-hidden signal-card h-full hover:border-border-hover",
+          "relative flex flex-col rounded-2xl border border-border bg-surface overflow-hidden signal-card h-full hover:border-border-hover",
           hasRealScore(game) ? scoreGlowBorder(game.score) : "hover:shadow-[0_0_20px_-8px_rgba(168,85,247,0.1)]"
         )}
       >
@@ -279,58 +289,20 @@ export default function GameCard({
             </div>
           )}
 
-          <div className="absolute inset-0 bg-gradient-to-t from-black/80 via-black/20 to-transparent opacity-60 group-hover:opacity-80 transition-opacity duration-300" />
-
-          <div className="absolute inset-x-2.5 top-2.5 flex flex-row-reverse flex-wrap items-start gap-1">
-            {hasRealScore(game) && (
-              <div
-                className={cn(
-                  "rounded-lg px-1.5 py-0.5 flex items-center gap-1",
-                  "hero-score-palette bg-[#050509] border border-white/15 text-base font-bold tabular-nums",
-                  scoreColor(game.score),
-                  "transition-colors duration-150"
-                )}
-                title={ratingTitle}
-              >
-                {game.score}
-                {game.isPreview && <span className="text-[10px] text-white/80 font-medium uppercase">{ratingLabel}</span>}
-              </div>
-            )}
-            {isUnreleased(game) && (
-              <div className="rounded-xl px-2 py-1 bg-accent/70 backdrop-blur-md border border-white/10 text-[10px] font-bold text-white">
-                {game.verdictLabel === 'CANCELLED' ? 'Cancelled' : game.releaseStatus === 'early-access' ? 'Early Access' : game.releaseDateTba ? 'Date TBA' : 'Coming Soon'}
-              </div>
-            )}
-            {!isUnreleased(game) && game.verdictLabel === "JUST RELEASED" && (
-              <div className="rounded-xl px-2 py-1 bg-pixel-cyan/70 backdrop-blur-md border border-white/10 text-[10px] font-bold text-white">
-                Just Released
-              </div>
-            )}
-
-            {yearFromGame(game) && (
-              <div className="mr-auto">
-                <span className="text-[10px] text-white/70 bg-black/50 backdrop-blur-md px-2 py-0.5 rounded-lg font-medium border border-white/5">
-                  {yearFromGame(game)}
-                </span>
-              </div>
-            )}
-          </div>
-
-          <PlatformMarks platforms={game.platforms}
-            className="platform-on-art absolute bottom-2.5 left-2.5 rounded-md bg-black/80 px-1.5 py-1 text-white" />
-
         </div>
 
-        <div className={cn("p-3 sm:p-3.5 space-y-1.5", measured && "@container/activity")}>
+        <div className={cn("flex flex-1 flex-col gap-1.5 p-2.5 sm:p-3", measured && "@container/activity")}>
           <h3 className="catalogue-card-title break-words text-sm font-semibold leading-5 text-foreground line-clamp-2 group-hover:text-accent transition-colors">
             {title}
           </h3>
-
-          {game.verdictLabel === 'NOT YET RATED' && <VerdictBadge label={game.verdictLabel} size="sm" />}
-          {hasRealScore(game) && game.confidence != null && game.confidence < 0.3 && <p className="text-xs text-secondary">Limited rating evidence</p>}
-          {measured ? signal : <p className="truncate text-xs text-secondary font-medium">
-            {game.releaseStatus === 'early-access' && !isUnreleased(game) ? <span className="font-semibold text-accent">Early Access</span> : game.genres.length > 0 ? game.genres.slice(0, 2).join(' · ') : null}
-          </p>}
+          <p className="flex min-w-0 items-baseline gap-1.5 text-xs font-medium text-secondary">
+            {hasRealScore(game) && <span className={cn("text-sm font-bold tabular-nums", scoreColor(game.score))} title={ratingTitle}>
+              {game.score}{game.isPreview && <span className="text-xs font-medium"> {ratingLabel}</span>}</span>}
+            <span className="min-w-0 truncate">{cardFacts(game).join(' · ')}</span>
+          </p>
+          {hasRealScore(game) && game.confidence != null && game.confidence < 0.3 && <p className="text-xs text-secondary">Limited evidence</p>}
+          {measured && signal}
+          <PlatformMarks platforms={game.platforms} limit={4} className="mt-auto pt-0.5 text-secondary" />
         </div>
       </article>
     </CardFrame>

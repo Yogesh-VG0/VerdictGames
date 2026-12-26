@@ -83,7 +83,7 @@ export default function HomepageClientSections({
   return (
     <>
       {/* ── 4. Discover — tabbed ── */}
-      <section className="relative py-8 sm:py-10">
+      <section className="relative py-5 sm:py-8">
         <div className="absolute inset-0 mesh-gradient opacity-30 pointer-events-none" />
         <div className="max-w-[1400px] mx-auto px-4 relative">
           <FadeInSection>
@@ -240,7 +240,7 @@ export default function HomepageClientSections({
       </div>
 
       {/* ── 3. For You ── */}
-      <section className="py-8 sm:py-10">
+      <section className="py-5 sm:py-8">
         <div className="max-w-[1400px] mx-auto px-4">
           <FadeInSection>
             {recommendedGames.length > 0 ? (

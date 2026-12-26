@@ -36,8 +36,6 @@ const RANKED_POOL_REVALIDATE_SECONDS = 1800;
 export const SEARCH_API_CACHE_CONTROL = `s-maxage=${SEARCH_REVALIDATE_SECONDS}, stale-while-revalidate=300`;
 export const SEARCH_PAGE_SIZE = 25;
 const SEARCH_RESULTS_CACHE_NAMESPACE = "search-results-v20";
-const BOUNDED_BROWSE_NOTICE = "Filter to narrow this selection.";
-const TRENDING_NOTICE = "Trending Up uses player growth observed in the last 24 hours. Past Momentum uses older observations, up to seven days. Games without qualifying growth are excluded.";
 // Ranking and eligibility need evidence and safety metadata, not display copy,
 // prices or hero flags. Hydrate full card fields only for the visible page.
 const BROWSE_POOL_COLUMNS = GAME_CARD_COLUMNS_WITH_DESC.split(',').filter(column => ![
@@ -339,10 +337,6 @@ async function readNewestCohortIds(
 }
 
 interface RankedBrowsePool { ids:string[]; totalIsExact:boolean; cards?:Game[]; observedAt?:number }
-function browseNotice(sort: SearchGamesState['sort'], totalIsExact: boolean) {
-  const notes = [sort === 'trending' ? TRENDING_NOTICE : '', !totalIsExact ? BOUNDED_BROWSE_NOTICE : ''].filter(Boolean);
-  return notes.length ? { notice: notes.join(' ') } : {};
-}
 async function fetchSearchResults(state:SearchGamesState,poolOnly:true):Promise<RankedBrowsePool>;
 async function fetchSearchResults(state:SearchGamesState,poolOnly?:false):Promise<PaginatedResponse<Game>>;
 async function fetchSearchResults(state: SearchGamesState,poolOnly=false): Promise<PaginatedResponse<Game>|RankedBrowsePool> {
@@ -521,7 +515,6 @@ async function fetchSearchResults(state: SearchGamesState,poolOnly=false): Promi
     pageSize: SEARCH_PAGE_SIZE,
     hasMore: start + SEARCH_PAGE_SIZE < total,
     totalIsExact,
-    ...browseNotice(sort,totalIsExact),
   };
 }
 
@@ -663,7 +656,6 @@ async function readRankedBrowsePage(state: SearchGamesState, pool: RankedBrowseP
     items: ids.flatMap(id => games.has(id) ? [games.get(id)!] : []),
     total: pool.ids.length, page, pageSize: SEARCH_PAGE_SIZE,
     hasMore: page * SEARCH_PAGE_SIZE < pool.ids.length, totalIsExact,
-    ...browseNotice(sort, totalIsExact),
   };
 }
 

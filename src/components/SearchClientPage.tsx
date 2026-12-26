@@ -3,13 +3,15 @@
 import { dealSortOptions, orderDeals, type DealsSortMode } from "@/lib/utils/deal-order";
 import { preferredScrollBehavior } from '@/lib/utils/motion';
 import { ExploreHeader, ExploreMore } from './ExploreNavigation';
+import DiscoverySidebar from './DiscoverySidebar';
+import LayoutToggle from './ui/LayoutToggle';
 import { isExploreChart } from '@/lib/utils/explore-filters';
 import { Suspense, use, useState, useEffect, useCallback, useMemo, useRef, useSyncExternalStore } from "react";
 import Pagination, { PageLink } from "./ui/Pagination";
 import Link from "next/link";
 import { useQuery } from "@tanstack/react-query";
 import { motion, AnimatePresence } from "framer-motion";
-import { Calendar, ChevronDown, ChevronLeft, ChevronRight, Clock, ExternalLink, Flame, Gamepad2, Gift, RotateCcw, Search as SearchIcon, SlidersHorizontal, Sparkles, Tag, Trophy } from "lucide-react";
+import { Calendar, ChevronLeft, ChevronRight, Clock, ExternalLink, Flame, Gamepad2, Gift, RotateCcw, Search as SearchIcon, Sparkles, Tag, Trophy } from "lucide-react";
 import StudioPicker from "@/components/StudioPicker";
 import FilterChips from "@/components/ui/FilterChips";
 import GameGrid from "@/components/GameGrid";
@@ -122,7 +124,7 @@ function getSearchPageHeader(browseTab: SearchBrowseTab, freeSubTab: FreeSubTab,
       };
     default:
       return {
-        title: "Browse Games",
+        title: "Browse",
         subtitle: "Search every game, or narrow by platform, genre and year.",
         gradient: "linear-gradient(90deg, #6366f1 0%, #8b5cf6 25%, #a78bfa 50%, #8b5cf6 75%, #6366f1 100%)",
         icon: <SearchIcon className="w-6 h-6 text-accent" />,
@@ -208,12 +210,6 @@ function SearchClientPageContent({
   initialTopGamesData,
 }: SearchClientPageProps) {
   const [browseTab, setBrowseTab] = useState<SearchBrowseTab>(initialState.browseTab);
-  const filterTrigger = useRef<HTMLButtonElement>(null);
-  function closeFilters() {
-    setFiltersOpen(false);
-    filterTrigger.current?.focus();
-  }
-  const [filtersOpen, setFiltersOpen] = useState(false);
   const initialList = useSyncExternalStore(subscribeToLayout, readListPreference, () => false);
   const [chosenList, setChosenList] = useState<boolean>();
   const compact = chosenList ?? initialList;
@@ -565,152 +561,12 @@ function SearchClientPageContent({
     </nav>
   );
 
-  const resetDealsFilters = useCallback(() => {
-    setGxGenre("All");
-    setGxPlatform("All");
-    setGxStore("All");
-  }, []);
-
-  const resetFreeFilters = useCallback(() => {
-    setGxGenre("All");
-    setGxPlatform("All");
-  }, []);
-
-  const resetSubscriptionFilters = useCallback(() => {
-    setGxGenre("All");
-    setGxPlatform("All");
-    setGxService("All");
-  }, []);
-
-  return (
-    <div className={cn("max-w-[1400px] mx-auto px-4 overflow-x-clip page-enter",
-      explore ? "sm:px-6 py-4 sm:py-8 space-y-4 sm:space-y-6" : "py-8 sm:py-10 space-y-6")}>
-      {explore ? <ExploreHeader platform={platform} /> : <>
-      <motion.div
-        initial={false}
-        animate={{ opacity: 1, y: 0 }}
-        transition={{ duration: 0.4 }}
-        className="mb-0"
-      >
-        <SectionHeader
-          title={pageHeader.title}
-          icon={pageHeader.icon}
-          subtitle={pageHeader.subtitle}
-          gradient={pageHeader.gradient}
-          headingTag="h1"
-          className="mb-0"
-        />
-      </motion.div>
-
-      <div role="group" aria-label="Browse collections" className="flex w-fit max-w-full gap-1 rounded-2xl border border-border bg-surface p-1">
-        {([
-          { key: "games" as SearchBrowseTab, label: "Browse", icon: SearchIcon },
-          { key: "deals" as SearchBrowseTab, label: "Deals", icon: Tag },
-          { key: "free" as SearchBrowseTab, label: "Free to Play", icon: Gift },
-        ]).map(({ key, label, icon: Icon }) => (
-          <button
-            key={key}
-            onClick={() => setBrowseTab(key)}
-            aria-pressed={browseTab === key}
-            className={cn(
-              "flex items-center justify-center gap-2 px-2 min-[380px]:px-4 py-2.5 rounded-xl text-sm font-medium whitespace-nowrap transition-all border",
-              browseTab === key
-                ? key === "deals"
-                  ? "bg-pixel-green/15 text-pixel-green border-pixel-green/30 shadow-sm"
-                  : key === "free"
-                    ? "bg-pixel-cyan/15 text-pixel-cyan border-pixel-cyan/30 shadow-sm"
-                    : "bg-accent/15 text-accent border-accent/30 shadow-sm"
-                : "border-transparent text-secondary hover:text-foreground hover:bg-surface-2"
-            )}
-          >
-            <Icon aria-hidden="true" className="hidden min-[380px]:block w-4 h-4" />
-            {label}
-          </button>
-        ))}
-      </div>
-
-      </>}
-      {!explore && browseTab === "games" && (
-      <div className="sticky z-40 bg-background/80 backdrop-blur-xl py-3 -mx-4 px-4 border-b border-border min-[1100px]:hidden" style={{ top: "var(--navbar-height, 56px)" }}>
-        <div className="relative">
-          <svg
-            className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-tertiary"
-            fill="none"
-            viewBox="0 0 24 24"
-            strokeWidth={2}
-            stroke="currentColor"
-          >
-            <path strokeLinecap="round" strokeLinejoin="round" d="M21 21l-5.197-5.197m0 0A7.5 7.5 0 105.196 5.196a7.5 7.5 0 0010.607 10.607z" />
-          </svg>
-          <input
-            id="search-games-query"
-            name="query"
-            type="search"
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
-            placeholder="Search by title, genre, developer..."
-            aria-label="Search games"
-            className="w-full h-11 pl-10 pr-4 text-sm rounded-xl border border-border bg-surface-2 text-foreground placeholder:text-tertiary focus:outline-none focus:border-accent/50 focus:ring-1 focus:ring-accent/20 transition-all"
-            autoFocus={false}
-          />
-          {query !== debouncedQuery && (
-            <div className="absolute right-3 top-1/2 -translate-y-1/2">
-              <div className="flex gap-0.5">
-                <span className="w-1.5 h-1.5 bg-accent rounded-full animate-bounce" style={{ animationDelay: "0ms" }} />
-                <span className="w-1.5 h-1.5 bg-accent rounded-full animate-bounce" style={{ animationDelay: "150ms" }} />
-                <span className="w-1.5 h-1.5 bg-accent rounded-full animate-bounce" style={{ animationDelay: "300ms" }} />
-              </div>
-            </div>
-          )}
-        </div>
-      </div>
-      )}
-
-      {browseTab === "games" && (
-      <div className="discovery-layout">
-      <div className={explore ? "min-w-0 space-y-2 lg:sticky lg:top-20 lg:max-h-[calc(100dvh-6rem)] lg:space-y-5 lg:overflow-y-auto lg:[scrollbar-width:thin] lg:[&_.discovery-sidebar]:static! lg:[&_.discovery-sidebar]:max-h-none!" : "contents"}>
-      {explore && <ExploreMore platform={platform} sort={sort} activity={activity} activeHref={normalizedPagePath} scopedHref={scopedHref} />}
-      <aside aria-label="Game filters" className="discovery-sidebar" onKeyDown={event => {
-        if (filtersOpen && event.key === 'Escape' && !event.defaultPrevented && filterTrigger.current?.offsetWidth) {
-          event.preventDefault();
-          closeFilters();
-        }
-      }}>
-        <button ref={filterTrigger} type="button" aria-controls="search-filter-controls" aria-expanded={filtersOpen} onClick={() => setFiltersOpen(!filtersOpen)}
-          className="md:hidden flex min-h-11 w-full items-center gap-2 text-left rounded-xl border border-border bg-surface px-3 text-sm font-medium text-foreground">
-          <SlidersHorizontal size={16} aria-hidden="true" />
-          {explore ? 'Filters' : 'Filters and sorting'}{activeFilterCount ? ` (${activeFilterCount} active)` : ''}
-          <ChevronDown size={16} aria-hidden="true" className={cn('ml-auto motion-safe:transition-transform', filtersOpen && 'rotate-180')} />
-        </button>
-        {activeFilterCount > 0 && (
-          <div role="group" aria-label="Active filters" className="my-3 flex flex-wrap items-center gap-2">
-            {activeFilters.map(filter => (
-              <button key={filter.name} type="button" aria-label={`Remove ${filter.name.toLowerCase()} filter, ${filter.value}`}
-                className="inline-flex min-h-10 items-center gap-2 rounded-full border border-control-border bg-surface-2 px-3 text-sm text-foreground focus-visible:outline-2 focus-visible:outline-accent"
-                onClick={event => {
-                  const target = event.currentTarget.nextElementSibling ?? event.currentTarget.previousElementSibling;
-                  filter.clear();
-                  resetGamePage();
-                  if (target instanceof HTMLButtonElement) {
-                    target.focus();
-                  } else {
-                    const query = document.getElementById('search-games-query');
-                    if (query?.getClientRects().length) query.focus({ preventScroll: true });
-                    else document.getElementById(explore ? 'search-genre-filter' : 'search-sort')?.focus();
-                  }
-                }}>
-                <span className="break-all">{filter.value}</span><span aria-hidden="true">×</span>
-              </button>
-            ))}
-          </div>
-        )}
-        <div id="search-filter-controls" className={cn('space-y-4', filtersOpen ? 'block pt-4 md:pt-0' : 'hidden md:block')}>
-          {!explore && <div className="space-y-2 ">
-            <label htmlFor="search-sort" className="block text-xs uppercase tracking-wider text-secondary font-medium">
-              Sort
-            </label>
+  const totalLabel = data && !searchErrorMessage && (!discovery || data.totalIsExact)
+    ? `${totalCount.toLocaleString('en-US')} ${totalCount === 1 ? 'game' : 'games'}` : undefined;
+  const sortControl = (id: string, className?: string) => (
             <SortDropdown
-              id="search-sort"
+              id={id}
+              className={className}
               name="sort"
               options={[
                 { label: query.trim() ? "Relevance" : "Catalogue order", value: "relevance" as SortOption },
@@ -734,7 +590,117 @@ function SearchClientPageContent({
                 resetGamePage();
               }}
             />
+  );
+
+  const resetDealsFilters = useCallback(() => {
+    setGxGenre("All");
+    setGxPlatform("All");
+    setGxStore("All");
+  }, []);
+
+  const resetFreeFilters = useCallback(() => {
+    setGxGenre("All");
+    setGxPlatform("All");
+  }, []);
+
+  const resetSubscriptionFilters = useCallback(() => {
+    setGxGenre("All");
+    setGxPlatform("All");
+    setGxService("All");
+  }, []);
+
+  return (
+    <div className={cn("max-w-[1400px] mx-auto px-4 overflow-x-clip page-enter",
+      "sm:px-6 py-2.5 sm:py-6 space-y-2.5 sm:space-y-4")}>
+      {explore ? <ExploreHeader title={pageHeader.title} count={totalLabel} platform={platform} sort={sort} activity={activity}
+        activeHref={normalizedPagePath} scopedHref={scopedHref} /> :
+      <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1.5">
+        <SectionHeader title={pageHeader.title} gradient={pageHeader.gradient} headingTag="h1" className="mb-0 sm:mb-0" />
+        <div role="group" aria-label="Browse collections" className="flex rounded-xl border border-border bg-surface p-0.5">
+          {([
+            { key: "games" as SearchBrowseTab, label: "Games" },
+            { key: "deals" as SearchBrowseTab, label: "Deals" },
+            { key: "free" as SearchBrowseTab, label: "Free" },
+          ]).map(({ key, label }) => (
+            <button key={key} type="button" onClick={() => setBrowseTab(key)} aria-pressed={browseTab === key}
+              className="min-h-10 rounded-[.6rem] px-3 text-sm font-medium text-secondary hover:text-foreground aria-pressed:bg-accent aria-pressed:text-accent-foreground focus-visible:outline-2 focus-visible:outline-accent sm:px-4">
+              {label}
+            </button>
+          ))}
+        </div>
+      </div>}
+      {!explore && browseTab === "games" && (
+      <div className="min-[1100px]:hidden">
+        <div className="relative">
+          <svg
+            className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-tertiary"
+            fill="none"
+            viewBox="0 0 24 24"
+            strokeWidth={2}
+            stroke="currentColor"
+          >
+            <path strokeLinecap="round" strokeLinejoin="round" d="M21 21l-5.197-5.197m0 0A7.5 7.5 0 105.196 5.196a7.5 7.5 0 0010.607 10.607z" />
+          </svg>
+          <input
+            id="search-games-query"
+            name="query"
+            type="search"
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            placeholder="Games or studios"
+            aria-label="Search games"
+            className="w-full h-11 pl-10 pr-4 text-sm rounded-xl border border-border bg-surface-2 text-foreground placeholder:text-tertiary focus:outline-none focus:border-accent/50 focus:ring-1 focus:ring-accent/20 transition-all"
+            autoFocus={false}
+          />
+          {query !== debouncedQuery && (
+            <div className="absolute right-3 top-1/2 -translate-y-1/2">
+              <div className="flex gap-0.5">
+                <span className="w-1.5 h-1.5 bg-accent rounded-full animate-bounce" style={{ animationDelay: "0ms" }} />
+                <span className="w-1.5 h-1.5 bg-accent rounded-full animate-bounce" style={{ animationDelay: "150ms" }} />
+                <span className="w-1.5 h-1.5 bg-accent rounded-full animate-bounce" style={{ animationDelay: "300ms" }} />
+              </div>
+            </div>
+          )}
+        </div>
+      </div>
+      )}
+
+      {browseTab === "games" && (
+      <div className="discovery-layout">
+      <div className={explore ? "min-w-0 lg:sticky lg:top-20 lg:max-h-[calc(100dvh-6rem)] lg:space-y-5 lg:overflow-y-auto lg:[scrollbar-width:thin] lg:[&_.discovery-sidebar]:static! lg:[&_.discovery-sidebar]:max-h-none!" : "contents"}>
+            <DiscoverySidebar label="Game filters" count={activeFilterCount} onClear={clearGameFilters} results={totalLabel && 'Show ' + totalLabel}
+        chips={activeFilterCount > 0 && (
+          <div role="group" aria-label="Active filters" className="flex gap-2 overflow-x-auto scrollbar-hide lg:flex-wrap">
+            {activeFilters.map(filter => (
+              <button key={filter.name} type="button" aria-label={`Remove ${filter.name.toLowerCase()} filter, ${filter.value}`}
+                className="inline-flex min-h-10 shrink-0 items-center gap-2 rounded-full border border-control-border bg-surface-2 px-3 text-sm text-foreground focus-visible:outline-2 focus-visible:outline-accent"
+                onClick={event => {
+                  const target = event.currentTarget.nextElementSibling ?? event.currentTarget.previousElementSibling;
+                  filter.clear();
+                  resetGamePage();
+                  if (target instanceof HTMLButtonElement) {
+                    target.focus();
+                  } else {
+                    const query = document.getElementById('search-games-query');
+                    if (query?.getClientRects().length) query.focus({ preventScroll: true });
+                    else document.getElementById('discovery-filters')?.focus();
+                  }
+                }}>
+                <span className="lg:break-all">{filter.value}</span><span aria-hidden="true">×</span>
+              </button>
+            ))}
+          </div>
+        )}
+        desktopOnly={!explore && <div className="space-y-2">
+          <label htmlFor="search-sort" className="block text-xs font-medium text-secondary">Sort</label>
+          {sortControl('search-sort')}
+        </div>}
+        toolbar={<>
+          {explore ? <span className="flex-1" /> : <div className="min-w-0 flex-1">
+            <label htmlFor="search-sort-bar" className="sr-only">Sort</label>{sortControl('search-sort-bar', 'w-full min-w-0!')}
           </div>}
+          <LayoutToggle compact={compact} onChange={chooseLayout} className={explore ? undefined : 'max-[359px]:hidden'} />
+        </>}>
         <div className="space-y-2">
           <label className="text-[10px] uppercase tracking-wider text-tertiary font-medium block">
             Platform
@@ -881,26 +847,17 @@ function SearchClientPageContent({
         {discovery && !chartFor(sort) && <p className="text-sm text-secondary">
           Catalogue Rank orders games by Verdict score. Minimum reviews counts the sample used for scoring. Mode filters include editions with verified support. Coverage varies by game and platform.
         </p>}
-        {(activeGameFilters || discoveryError) && <button type="button" className={RESET_FILTERS_BUTTON_CLASS}
+        {(activeGameFilters || discoveryError) && <button type="button" className={cn(RESET_FILTERS_BUTTON_CLASS, 'max-lg:hidden')}
           onClick={clearGameFilters}>{explore ? 'Clear filters' : 'Clear search and filters'}</button>}
-        {filtersOpen && <button type="button" onClick={closeFilters}
-          className="min-h-11 w-full rounded-xl bg-accent text-sm font-medium text-accent-foreground md:hidden">
-          Show results
-        </button>}
-        </div>
-      </aside>
+      </DiscoverySidebar>
+      {explore && <ExploreMore platform={platform} sort={sort} activity={activity} activeHref={normalizedPagePath} scopedHref={scopedHref} />}
       </div>
       <div className="min-w-0 space-y-5">
-      {explore && <div>
-        <h2 className="text-lg font-bold text-foreground">{pageHeader.title}</h2>
-        <p className="max-w-3xl text-sm text-secondary leading-relaxed">{pageHeader.subtitle}</p>
-      </div>}
       {process.env.NEXT_PUBLIC_VERDICT_CHARTS === '1' && chartFor(sort) && !!games.length && !isFetching && !searchErrorMessage && (
         <StudioPicker key={searchApiPath} games={games} select={(role, name) => {
           setAdvanced({ ...advanced, [role]: name });
           resetGamePage();
-          setFiltersOpen(false);
-          const trigger = filterTrigger.current;
+          const trigger = document.getElementById('discovery-filters');
           if (trigger?.offsetWidth) trigger.focus();
           else document.getElementById(explore ? "search-genre-filter" : "search-sort")?.focus({ preventScroll: true });
         }} />
@@ -926,7 +883,7 @@ function SearchClientPageContent({
             </button>)}
           </div>
           <details className="text-xs leading-relaxed text-secondary">
-            <summary className="w-fit cursor-pointer rounded focus-visible:outline-2 focus-visible:outline-accent">How player activity is ranked</summary>
+            <summary className="w-fit cursor-pointer rounded focus-visible:outline-2 focus-visible:outline-accent">How this ranks</summary>
             <ul className="ml-4 mt-1 list-disc space-y-1">
               {ACTIVITY_MODES.filter(mode => mode.key !== 'editorial').map(mode =>
                 <li key={mode.key}><strong>{(mode.key==='popular' ? 'Most Played' : mode.label)}.</strong> {mode.description}</li>
@@ -967,23 +924,15 @@ function SearchClientPageContent({
                 </div>
               )}
               {data?.notice && <p role="status" className="mb-4 text-sm text-secondary">{data.notice}</p>}
-              <div className="mb-4 flex flex-wrap items-center gap-2">
-                <p className="text-xs text-secondary">
+              <div className={cn("mb-2 flex-wrap items-center gap-2 lg:mb-4 lg:flex", explore && totalLabel && !isResultsRefreshing ? "hidden" : "flex")}>
+                <p className="text-xs tabular-nums text-secondary">
                   {discovery ? `${games.length} matching game${games.length === 1 ? '' : 's'}${data?.totalIsExact ? '' : ' on this page'}` :
-                    `Showing ${(page - 1) * (data?.pageSize ?? 25) + 1}–${Math.min(page * (data?.pageSize ?? 25), totalCount)} of ${totalCount.toLocaleString('en-US')} game${totalCount !== 1 ? 's' : ''}${data?.totalIsExact === false ? ' in this discovery selection' : ''}`}
+                    `${(page - 1) * (data?.pageSize ?? 25) + 1}–${Math.min(page * (data?.pageSize ?? 25), totalCount)} of ${totalCount.toLocaleString('en-US')} game${totalCount !== 1 ? 's' : ''}${data?.totalIsExact === false ? ' in this selection' : ''}`}
                 </p>
                 {isResultsRefreshing && (
                   <div className="w-3.5 h-3.5 border-2 border-accent border-t-transparent rounded-full animate-spin" />
                 )}
-                <div role="group" aria-label="Results layout" className="ml-auto flex rounded-xl border border-control-border p-1">
-                  {["Grid", "List"].map(label => (
-                    <button key={label} type="button" aria-pressed={compact === (label === "List")}
-                      onClick={() => chooseLayout(label === "List")}
-                      className="min-h-10 rounded-lg px-4 text-sm font-medium text-secondary hover:text-foreground aria-pressed:bg-surface-2 aria-pressed:text-foreground focus-visible:outline-2 focus-visible:outline-accent">
-                      {label}
-                    </button>
-                  ))}
-                </div>
+                <LayoutToggle compact={compact} onChange={chooseLayout} className="ml-auto hidden lg:flex" />
               </div>
               <div className="relative min-h-[260px]">
                 {compact ? (
@@ -1014,6 +963,10 @@ function SearchClientPageContent({
                   setPage(next);
                   window.scrollTo({ top: 0, behavior: preferredScrollBehavior() });
                 }} />}
+              {sort !== 'trending' && (explore || chartFor(sort)) && <details className="mt-6 text-sm text-secondary">
+                <summary className="w-fit cursor-pointer py-2 font-medium focus-visible:outline-2 focus-visible:outline-accent">How this ranks</summary>
+                <p className="max-w-3xl leading-relaxed">{pageHeader.subtitle}</p>
+              </details>}
             </motion.div>
           ) : searchErrorMessage ? (
             <motion.div
@@ -1025,7 +978,6 @@ function SearchClientPageContent({
               transition={{ duration: 0.3 }}
               className="text-center py-16 space-y-4"
             >
-              <div className="text-5xl">⚠️</div>
               <p className="text-foreground font-semibold text-lg">
                 {discoveryError ? 'Adjust your Browse filters' : 'Browse results are temporarily unavailable'}
               </p>

@@ -44,7 +44,7 @@ try {
     const page=await context.newPage();
     for(const path of ['/explore','/lists','/search?q=Hades','/']) {
       await page.goto(`${base}${path}`,{waitUntil:'domcontentloaded',timeout:45000});
-      if(path.startsWith('/search') && width===390) await page.getByRole('button',{name:'Filters and sorting'}).click();
+      if(path.startsWith('/search') && width===390) await page.getByRole('button',{name:/^Filters/}).click();
       if(path==='/') await page.getByRole('heading',{name:'Most Anticipated',exact:true}).scrollIntoViewIfNeeded();
       await page.waitForTimeout(1500);
       const name=path==='/'?'home-anticipated':path.split('?')[0].slice(1);
@@ -64,8 +64,9 @@ try {
   const context=await browser.newContext({viewport:{width:1440,height:1000}});
   const page=await context.newPage();
   await page.goto(`${base}/explore`);
-  await page.getByRole('button',{name:'Browse by Genre',exact:true}).click();
-  await page.getByRole('button',{name:'Adventure',exact:true}).click();
+  await page.getByRole('navigation',{name:'Explore collections'}).getByRole('link',{name:'By Genre',exact:true}).click();
+  await page.waitForURL(/type=genre/);
+  await page.locator('#explore-genre').selectOption('adventure');
   await page.locator('#explore-sort').selectOption('name-desc');
   await page.waitForURL(/sort=name-desc/);
   await page.reload();

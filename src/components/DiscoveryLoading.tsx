@@ -12,21 +12,20 @@ export function DiscoveryResultsSkeleton({ compact = false, count = 10 }: { comp
 export function DiscoveryLoading({ route }: { route: "explore" | "browse" }) {
   const explore = route === "explore";
   return (
-    <div className="mx-auto max-w-[1400px] space-y-6 px-4 py-8 sm:py-10" aria-busy="true">
-      <header className="space-y-2">
-        <h1 className="text-2xl font-bold text-foreground sm:text-3xl">{explore ? "Explore Games" : "Browse Games"}</h1>
-        <p role="status" className="text-sm text-secondary">Loading games…</p>
+    <div className="mx-auto max-w-[1400px] space-y-2.5 px-4 py-2.5 sm:space-y-4 sm:px-6 sm:py-6" aria-busy="true">
+      <header className="flex min-h-11 items-center justify-between gap-4">
+        <h1 className="text-2xl font-bold text-foreground sm:text-3xl">{explore ? "Explore" : "Browse"}</h1>
+        <p role="status" className="text-xs text-secondary">Loading games…</p>
       </header>
-      {!explore && <div className="h-11 rounded-xl border border-border bg-surface" aria-hidden="true" />}
-      <div className="grid grid-cols-2 gap-2 sm:flex sm:flex-wrap" aria-hidden="true">
-        {Array.from({ length: explore ? 5 : 4 }, (_, index) => (
-          <div key={index} className="h-11 rounded-xl border border-border bg-surface sm:w-32" />
-        ))}
-      </div>
+      {!explore && <div className="h-11 rounded-xl border border-border bg-surface min-[1100px]:hidden" aria-hidden="true" />}
       <div className="discovery-layout">
-        <div className="discovery-sidebar rounded-xl border border-border bg-surface p-3 lg:p-4" aria-hidden="true">
-          <div className="h-5 w-20 rounded bg-surface-2" />
-          <div className="hidden gap-4 pt-4 lg:grid">
+        <div className="discovery-sidebar" aria-hidden="true">
+          <div className="flex gap-2 lg:hidden">
+            <div className="h-11 w-24 rounded-xl border border-border bg-surface" />
+            <div className="h-11 flex-1 rounded-xl border border-border bg-surface" />
+            <div className="h-11 w-20 rounded-xl border border-border bg-surface" />
+          </div>
+          <div className="hidden gap-4 lg:grid">
             {Array.from({ length: explore ? 3 : 6 }, (_, index) => (
               <div key={index} className="space-y-2">
                 <div className="h-3 w-16 rounded bg-surface-2" />
@@ -35,13 +34,7 @@ export function DiscoveryLoading({ route }: { route: "explore" | "browse" }) {
             ))}
           </div>
         </div>
-        <div className="min-w-0 space-y-4">
-          <div className="flex h-11 items-center justify-between" aria-hidden="true">
-            <div className="h-5 w-36 rounded bg-surface-2" />
-            <div className="h-10 w-20 rounded-xl border border-border bg-surface" />
-          </div>
-          <DiscoveryResultsSkeleton />
-        </div>
+        <div className="min-w-0"><DiscoveryResultsSkeleton /></div>
       </div>
     </div>
   );

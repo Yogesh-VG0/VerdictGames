@@ -3,9 +3,9 @@ import { Skeleton } from "@/components/ui/Skeleton";
 export default function GameLoading() {
   return (
     <div className="space-y-0">
-      {/* Hero — matches h-[50vh] md:h-[60vh] min-h-[320px] max-h-[600px] */}
+      {/* Hero — matches h-[17.5rem] md:h-[60vh] md:min-h-[320px] md:max-h-[600px] */}
       <section className="relative">
-        <Skeleton className="w-full h-[50vh] md:h-[60vh] min-h-[320px] max-h-[600px] rounded-none" />
+        <Skeleton className="w-full h-[17.5rem] md:h-[60vh] md:min-h-[320px] md:max-h-[600px] rounded-none" />
         {/* Overlay content at bottom */}
         <div className="absolute bottom-0 left-0 right-0">
           <div className="max-w-6xl mx-auto px-4 pb-8 md:pb-12 space-y-3">

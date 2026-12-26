@@ -827,6 +827,25 @@ input[type="range"]::-moz-range-thumb:hover {
 }
 
 /* Shared native selects retain the platform's keyboard and menu behavior. */
+.sheet {
+  width: 100%;
+  max-width: 40rem;
+  max-height: min(85dvh, 46rem);
+  margin: auto auto 0;
+  padding: 0 0 env(safe-area-inset-bottom, 0px);
+  border: 1px solid var(--vg-border);
+  border-bottom: 0;
+  border-radius: 1.25rem 1.25rem 0 0;
+  background: var(--vg-surface);
+  color: var(--vg-text);
+}
+.sheet[open] { display: flex; flex-direction: column; }
+.sheet::backdrop { background: rgb(0 0 0 / .6); }
+html:has(dialog.sheet[open]) { overflow: hidden; scrollbar-gutter: stable; }
+@media (prefers-reduced-motion: no-preference) {
+  .sheet { transition: transform 200ms ease-out; }
+  @starting-style { .sheet[open] { transform: translateY(2rem); } }
+}
 .discovery-layout {
   display: grid;
   gap: 1.25rem;

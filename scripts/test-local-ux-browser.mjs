@@ -149,12 +149,17 @@ try {
             assert.ok(ratio >= minimum, `${theme} search ${property}: ${ratio.toFixed(2)} contrast`);
           }
           if (width === 390) {
-            await page.getByRole('button', { name: 'Filters and sorting', exact: false }).click();
+            const filterButton = page.getByRole('button', { name: /^Filters/ });
+            await filterButton.click();
+            const filterSheet = page.getByRole('dialog', { name: 'Filters' });
+            await filterSheet.waitFor();
             const platform = page.getByRole('radiogroup', { name: 'Platform', exact: true });
             await platform.getByRole('radio', { checked: true }).focus();
             await page.keyboard.press('ArrowRight');
             assert.equal(await platform.getByRole('radio', { name: 'PC', exact: true }).getAttribute('aria-checked'), 'true');
-            await page.getByRole('button', { name: 'Filters and sorting', exact: false }).click();
+            await page.keyboard.press('Escape');
+            await filterSheet.waitFor({ state: 'hidden' });
+            assert.equal(await filterButton.evaluate(node => node === document.activeElement), true, 'Filter sheet restores focus');
           }
         }
         if (name === 'compare') {
@@ -186,8 +191,11 @@ try {
           await page.waitForURL(base + '/compare');
         }
         if (name === 'game' && width === 390) {
-          const breadcrumb = page.getByRole('navigation', { name: 'Breadcrumb' });
-          assert.equal(await breadcrumb.getByRole('link', { name: 'Home', exact: true }).getAttribute('href'), '/');
+          // Phones replace the breadcrumb with the save action and genre links.
+          const save = page.getByRole('button', { name: 'Add to Library', exact: true });
+          const saveBox = await save.boundingBox();
+          assert.ok(saveBox && saveBox.y < 480 && saveBox.height >= 44, 'Save action is on the first screen');
+          assert.match(await page.locator('main section').first().getByRole('link', { name: 'Action', exact: true }).getAttribute('href'), /genre=Action/);
           // The heading and the Details panel each link the studio once.
           const developer = page.getByRole('link', { name: 'Supergiant Games', exact: true });
           assert.equal(await developer.count(), 2);
@@ -242,10 +250,24 @@ try {
           assert.equal(await trigger.evaluate(node => node === document.activeElement), true, 'Auth restores trigger focus');
         }
         if (name === 'explore') {
-          const genre = page.getByRole('button', { name: 'Browse by Genre' });
-          await genre.focus();
-          const rect = await genre.boundingBox();
-          assert.ok(rect && rect.x >= 0 && rect.x + rect.width <= width + 1, 'Final Explore chip reachable by keyboard');
+          // Phones and tablets switch collections from the heading. Desktop
+          // keeps the same list beside the results.
+          const collections = page.getByRole('navigation', { name: 'Explore collections' });
+          if (width < 1024) {
+            const chooser = page.getByRole('heading', { level: 1 }).getByRole('button');
+            await chooser.click();
+            const sheet = page.getByRole('dialog', { name: 'Explore' });
+            await sheet.waitFor();
+            await collections.getByRole('link', { name: 'By Genre', exact: true }).focus();
+            await page.keyboard.press('Escape');
+            await sheet.waitFor({ state: 'hidden' });
+            assert.equal(await chooser.evaluate(node => node === document.activeElement), true, 'Collection sheet restores focus');
+          } else {
+            const genre = collections.getByRole('link', { name: 'By Genre', exact: true });
+            await genre.focus();
+            const rect = await genre.boundingBox();
+            assert.ok(rect && rect.x >= 0 && rect.x + rect.width <= width + 1, 'Every Explore collection is reachable by keyboard');
+          }
         }
         if (name === 'calendar') {
           assert.equal(await page.getByText(/ROG:.*campaign|ProArt Masters Talks|ASUS OLED campaign/i).count(), 0, 'Calendar excludes known non-game advertising');
@@ -262,7 +284,7 @@ try {
           assert.equal(await menu.evaluate(node => node === document.activeElement), true, 'Tablet drawer restores focus');
         }
         if (width === 390) {
-          assert.deepEqual(await page.getByRole('navigation', { name: 'Bottom navigation' }).locator('span').allTextContents(), ['Home', 'Explore', 'Search', 'Library', 'You']);
+          assert.deepEqual(await page.getByRole('navigation', { name: 'Bottom navigation' }).locator('span').allTextContents(), ['Home', 'Explore', 'Browse', 'Library', 'You']);
         }
       }
     }
@@ -401,7 +423,7 @@ try {
       await page.screenshot({ path: `${output}/missing-art-${theme}-390.png` });
       await page.goto(base + '/search?q=Hades', { waitUntil: 'load' });
       // The server-rendered input can be visible before React handles changes.
-      const filterToggle = page.getByRole('button', { name: 'Filters and sorting', expanded: false });
+      const filterToggle = page.getByRole('button', { name: /^Filters/, expanded: false });
       const platformFilters = page.getByRole('radiogroup', { name: 'Platform', exact: true });
       for (let attempt = 0; attempt < 4 && !(await platformFilters.isVisible()); attempt++) {
         await filterToggle.click();
@@ -410,7 +432,7 @@ try {
         });
       }
       await platformFilters.waitFor({ state: 'visible' });
-      await page.getByRole('button', { name: 'Filters and sorting', expanded: true }).click();
+      await page.getByRole('button', { name: 'Close filters', exact: true }).click();
       await platformFilters.waitFor({ state: 'hidden' });
 
       const layout = page.getByRole('group', { name: 'Results layout' });
