@@ -623,9 +623,10 @@ export default function GameDetailClientPage({
                   </span>
                 ) : null}
                 {game.genres.slice(0, 3).map((g, index) => (
-                  <span key={g} className={cn("bg-black/40 backdrop-blur-sm px-2.5 py-1 rounded-full border border-white/15", index > 1 && "hidden sm:inline")}>
+                  <Link key={g} href={`/search?genre=${encodeURIComponent(g)}`} prefetch={false}
+                    className={cn("inline-flex min-h-7 items-center rounded-full border border-white/15 bg-black/40 px-2.5 text-white/90 backdrop-blur-sm hover:border-accent hover:text-white focus-visible:outline-2 focus-visible:outline-white", index > 1 && "max-sm:hidden")}>
                     {g}
-                  </span>
+                  </Link>
                 ))}
               </div>
             </motion.div>

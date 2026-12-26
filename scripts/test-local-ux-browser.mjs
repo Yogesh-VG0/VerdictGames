@@ -191,8 +191,11 @@ try {
           await page.waitForURL(base + '/compare');
         }
         if (name === 'game' && width === 390) {
-          const breadcrumb = page.getByRole('navigation', { name: 'Breadcrumb' });
-          assert.equal(await breadcrumb.getByRole('link', { name: 'Home', exact: true }).getAttribute('href'), '/');
+          // Phones replace the breadcrumb with the save action and genre links.
+          const save = page.getByRole('button', { name: 'Add to Library', exact: true });
+          const saveBox = await save.boundingBox();
+          assert.ok(saveBox && saveBox.y < 480 && saveBox.height >= 44, 'Save action is on the first screen');
+          assert.match(await page.locator('main section').first().getByRole('link', { name: 'Action', exact: true }).getAttribute('href'), /genre=Action/);
           // The heading and the Details panel each link the studio once.
           const developer = page.getByRole('link', { name: 'Supergiant Games', exact: true });
           assert.equal(await developer.count(), 2);
