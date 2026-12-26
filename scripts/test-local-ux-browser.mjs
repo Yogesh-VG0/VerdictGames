@@ -449,11 +449,12 @@ try {
       await listButton.press('Enter');
       const rows = page.locator('ol[aria-label="Game results"]');
       await rows.waitFor();
-      assert.equal(await listButton.getAttribute('aria-pressed'), 'true');
+      assert.ok(await gridButton.evaluate(button => document.activeElement === button), 'Mobile layout switch keeps focus and offers Grid after selecting List');
       assert.deepEqual(await rows.locator('a').evaluateAll(links => links.map(link => link.href)), gridLinks);
       assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false);
       await gridButton.press('Space');
       await rows.waitFor({ state: 'detached' });
+      assert.ok(await listButton.evaluate(button => document.activeElement === button), 'Switch retains focus when returning to Grid');
       assert.equal(page.url(), originalUrl);
 
       const searchField = page.getByRole('searchbox', { name: 'Search games', exact: true });
