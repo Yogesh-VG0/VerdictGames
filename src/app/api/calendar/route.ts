@@ -40,8 +40,8 @@ export async function GET(request: NextRequest) {
         },
       }
     );
-  } catch (err) {
-    console.error("[API] /calendar error:", err);
+  } catch {
+    console.error("[API] Calendar read failed");
     return jsonError("Release calendar is temporarily unavailable", 503);
   }
 }

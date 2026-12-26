@@ -38,6 +38,7 @@ vi.mock("@/lib/supabase/public", () => ({
         limit: (count: number) => { limit = count; return builder; },
         abortSignal: async () => {
           mocks.calls.push("candidate");
+          if (mocks.fail === "malformed") return { data: null, error: null };
           if (mocks.fail && mocks.calls.filter(x => x === "candidate").length === 2) {
             return { data: null, error: { code: mocks.fail } };
           }
@@ -140,6 +141,14 @@ describe("related-games candidate", () => {
     const onlyGenre = { ...game, genres: ["Adventure"], tags: [], developer: "", franchise: undefined };
     expect((await getRelatedGamesForGame(onlyGenre)).some(candidate => candidate.id === "prefix-41")).toBe(true);
     expect(mocks.calls.filter(call => call === "candidate")).toHaveLength(2);
+  });
+
+  it("does not cache a malformed success as an empty ranking", async () => {
+    mocks.fail = "malformed";
+    await expect(getRelatedGamesForGame(game)).rejects.toMatchObject({ reason: "database-unavailable" });
+    expect(mocks.cache.size).toBe(0);
+    mocks.fail = "";
+    await expect(getRelatedGamesForGame(game, 4)).resolves.toHaveLength(4);
   });
 
   it("fails closed on a partially failed query group and does not cache it", async () => {

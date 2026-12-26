@@ -231,7 +231,8 @@ async function fetchCandidateSelection(args: CandidateSelection): Promise<GameRo
   const { data, error } = await Promise.resolve(query.limit(args.limit + 1).abortSignal(homepageSignal(transport)))
     .catch(error => { throw relatedDatabaseError(error, transport, overall); }) as unknown as { data: GameRow[] | null; error: unknown };
   if (error) throw relatedDatabaseError(error, transport, overall);
-  return data ?? [];
+  if (!Array.isArray(data)) throw new RelatedDependencyError("database-unavailable");
+  return data;
 }
 
 const coalesceCandidateSelection = createRelatedReadCoalescer<GameRow[]>();

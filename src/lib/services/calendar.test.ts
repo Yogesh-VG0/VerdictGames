@@ -1,11 +1,11 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-const state = vi.hoisted(() => ({ upcoming: vi.fn(), gx: vi.fn(), catalogue: vi.fn(), cacheKeys: vi.fn() }));
+const state = vi.hoisted(() => ({ configured: vi.fn(), upcoming: vi.fn(), gx: vi.fn(), catalogue: vi.fn(), cacheKeys: vi.fn() }));
 vi.mock('next/cache', () => ({ unstable_cache: (fn: unknown, keys: string[]) => { state.cacheKeys(keys); return fn; } }));
 vi.mock('@/lib/services/explore', () => ({ loadExplore: state.upcoming }));
 vi.mock('@/lib/external/gx-cache', () => ({ gxFetchCalendarMonthSnapshot: state.gx }));
 vi.mock('@/lib/supabase/public', () => ({
-  hasPublicSupabaseEnv: () => true,
+  hasPublicSupabaseEnv: state.configured,
   getPublicSupabase: () => ({ from: state.catalogue }),
 }));
 import { loadCalendarMonth } from './calendar';
@@ -18,12 +18,23 @@ describe('calendar snapshot fallback', () => {
     genres: [], platforms: [],
   });
   beforeEach(() => {
+    state.configured.mockReturnValue(true);
     state.upcoming.mockReset();
     const query: Record<string, unknown> = {};
     for (const method of ['select', 'not', 'neq', 'or', 'gte', 'lte', 'order', 'limit']) query[method] = () => query;
     query.abortSignal = () => Promise.resolve({ data: [], error: null });
     state.catalogue.mockReturnValue(query);
     state.gx.mockResolvedValue({ items: [], source: 'snapshot', fetchedAt: new Date().toISOString() });
+  });
+
+  it('never caches missing configuration as an empty release month and retries on recovery', async () => {
+    state.configured.mockReturnValueOnce(false);
+    state.cacheKeys.mockClear();
+    expect(await loadCalendarMonth(month)).toMatchObject({ unavailable: true, items: [] });
+    expect(state.cacheKeys).not.toHaveBeenCalled();
+    state.upcoming.mockResolvedValue({ items: [], source: 'rawg' });
+    await loadCalendarMonth(month);
+    expect(state.cacheKeys).toHaveBeenCalledTimes(1);
   });
 
   it('shares a simultaneous cold month without retaining partial results', async () => {

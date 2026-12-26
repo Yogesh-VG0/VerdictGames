@@ -87,13 +87,10 @@ async function fetchCalendarContextMatches(args: {
 
   const results = await Promise.allSettled(queries);
   const rows = results.flatMap(result => result.status === "fulfilled" && !result.value.error ? result.value.data ?? [] : []);
-  return { rows: dedupeRowsById(rows), incomplete: results.some(result => result.status === "rejected" || Boolean(result.value.error)) };
+  return { rows: dedupeRowsById(rows), incomplete: results.some(result => result.status === "rejected" || Boolean(result.value.error) || !Array.isArray(result.value.data)) };
 }
 
 async function fetchCalendarMonth(month: string, limit: number, today: string): Promise<CalendarMonthResponse> {
-  if (!hasPublicSupabaseEnv()) {
-    return createEmptyCalendarMonthResponse(month);
-  }
 
   const supabase = getPublicSupabase();
   const [year, mon] = month.split("-");
@@ -200,7 +197,7 @@ async function fetchCalendarMonth(month: string, limit: number, today: string): 
     }
   }
   const unavailable = [
-    ...(error || (data?.length ?? 0) >= CALENDAR_MAX_LIMIT * 2 ? ['catalogue'] : []),
+    ...(error || !Array.isArray(data) || (data?.length ?? 0) >= CALENDAR_MAX_LIMIT * 2 ? ['catalogue'] : []),
     ...(context.incomplete ? ['catalogue calendar matches'] : []),
     ...(gxCalendar.source === 'empty' && !gxCalendar.feedAvailable ? ['GX calendar'] : []),
     ...(useProviderSnapshot && (!usableUpcoming || upcoming?.degraded || upcoming?.hasNext) ? ['upcoming snapshot'] : []),
@@ -235,6 +232,7 @@ export async function loadCalendarMonth(month: string, limit = CALENDAR_DEFAULT_
     }
     return { ...createEmptyCalendarMonthResponse(month), unavailable: true };
   }
+  if (!hasPublicSupabaseEnv()) return { ...createEmptyCalendarMonthResponse(month), unavailable: true };
   try {
     const today = utcDay();
     const key = [CALENDAR_MONTH_CACHE_NAMESPACE, month, String(normalizedLimit), today];
