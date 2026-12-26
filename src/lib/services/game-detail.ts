@@ -367,12 +367,17 @@ async function projectGameRecord(row: GameRow, includePublishedFields: boolean, 
     refreshableFields: refreshableFields || optionalMobile || needsReleaseEvidence };
 }
 
-const coalesceGameRecord = createRelatedReadCoalescer<GameRow | null>();
+type CatalogueLookup = {
+  record: GameRow | null;
+  confirmDocumentMiss?: () => Promise<GameRow | null>;
+};
+
+const coalesceGameRecord = createRelatedReadCoalescer<CatalogueLookup>();
 
 async function getCachedGameRecord(args: {
   slug?: string | null;
   rawgId?: number | null;
-}, documentRead = false): Promise<GameRow | null> {
+}, documentRead = false): Promise<CatalogueLookup> {
   const key = [
     "game-detail-v6",
     args.slug ?? "slug:null",
@@ -383,18 +388,21 @@ async function getCachedGameRecord(args: {
   // A pending long-window lookup must never satisfy a short-window caller.
   const lifetime = documentRead ? GAME_DOCUMENT_REVALIDATE_SECONDS : GAME_DETAIL_REVALIDATE_SECONDS;
   return coalesceGameRecord(JSON.stringify([key, lifetime]), async () => {
-    let queriedSource = false;
-    const fetchRecord = async () => {
-      queriedSource = true;
-      return fetchGameRecord(args);
-    };
+    let pending: Promise<GameRow | null> | undefined;
+    const fetchRecord = () => pending ??= fetchGameRecord(args);
     const read = (revalidate: number) => compactPublicCache(fetchRecord, key, { revalidate })();
     const record = await read(lifetime);
-    if (record || queriedSource) return record;
+    if (record) return { record };
 
-    // A signed discovery may become visible after a visitor cached its absence.
-    // Reuse the same Next cache entry and shorten its stale check only on a miss.
-    return read(GAME_DETAIL_MISS_REVALIDATE_SECONDS);
+    const checkMiss = () => read(GAME_DETAIL_MISS_REVALIDATE_SECONDS);
+    // An older negative may now resolve to an admitted game. Check the same
+    // entry before consulting the preview provider, as on the API path.
+    if (!pending) return { record: await checkMiss() };
+
+    // A cold null used to give the first HTML 404 a six-hour lifetime.
+    // Defer the short window until a real preview has also been ruled out.
+    // Reuse the original source promise even if the cache drops its write.
+    return documentRead ? { record, confirmDocumentMiss: checkMiss } : { record };
   });
 }
 
@@ -463,7 +471,7 @@ async function loadGameDetailUncached(args: {
   if (args.publication && (redirectSlug || rawgId != null)) return missing;
 
   if (rawgId != null && !blockedRequestedSlug && !redirectSlug) {
-    const record = await getCachedGameRecord({ rawgId });
+    const { record } = await getCachedGameRecord({ rawgId });
 
     if (record) {
       if (withdrawnGame(record.slug) || !isPublicSafeGame(record)) return restricted;
@@ -493,15 +501,15 @@ async function loadGameDetailUncached(args: {
     };
   }
 
-  const record = await getCachedGameRecord({ slug: lookupSlug }, !args.includePublishedFields && !args.publication);
+  const lookup = await getCachedGameRecord({ slug: lookupSlug }, !args.includePublishedFields && !args.publication);
 
+  let { record } = lookup;
   if (record && (withdrawnGame(record.slug) || !isPublicSafeGame(record))) return restricted;
   if (args.publication && record?.slug !== requestedSlug) return missing;
   if (!record) {
     // Catalogue-only installations have no preview provider. A configured
     // provider's timeout or failure must still propagate as unavailable.
-    if (!process.env.RAWG_API_KEY) return missing;
-    const previewRecord = rawgId != null
+    const previewRecord = !process.env.RAWG_API_KEY ? null : rawgId != null
       ? await getCachedRawgPreviewRecordByRawgId(rawgId)
       : await getCachedRawgPreviewRecordBySlug(lookupSlug);
 
@@ -519,12 +527,9 @@ async function loadGameDetailUncached(args: {
       };
     }
 
-    return {
-      status: "not-found",
-      requestedSlug,
-      blockedRequestedSlug,
-      redirectSlug,
-    };
+    record = await lookup.confirmDocumentMiss?.() ?? null;
+    if (!record) return missing;
+    if (withdrawnGame(record.slug) || !isPublicSafeGame(record)) return restricted;
   }
 
   const projection = await projectGameRecord(record, args.includePublishedFields, args.publication);
