@@ -56,7 +56,6 @@ export default function HomepageNewsSection() {
             <SectionHeader
               title="Gaming News"
               icon={<Newspaper className="w-5 h-5" />}
-              subtitle="Stories from gaming publishers"
               gradient="linear-gradient(90deg, #14b8a6 0%, #06b6d4 25%, #3b82f6 50%, #06b6d4 75%, #14b8a6 100%)"
               href="/news"
               linkLabel="View all news"

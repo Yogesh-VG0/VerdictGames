@@ -7,7 +7,7 @@ import { preferredScrollBehavior } from '@/lib/utils/motion';
 import { Suspense, use, useEffect, useOptimistic, useState, useTransition, useSyncExternalStore } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { useQuery } from "@tanstack/react-query";
-import { getRawgList, type RawgListGameItem, type RawgListType, type RawgListResponse } from "@/lib/api";
+import { getRawgList, type RawgListGameItem, type RawgListResponse } from "@/lib/api";
 import DiscoverySidebar from "@/components/DiscoverySidebar";
 import SortDropdown from '@/components/ui/SortDropdown';
 import { calendarDestination } from "@/lib/utils/calendar-filters";
@@ -18,10 +18,11 @@ import CatalogueCardArtwork, { CatalogueCardSkeleton } from "@/components/Catalo
 import { catalogueGameHref, upcomingGameHref } from "@/lib/utils/artwork";
 import CatalogueCardDestination from "@/components/CatalogueCardDestination";
 import { EXPLORE_GENRES, EXPLORE_MAX_PAGE, EXPLORE_PAGE_SIZE, EXPLORE_PAGE_SIZES, EXPLORE_PLATFORMS, exploreFilterKey, visibleExploreSorts, parseExploreFilters } from "@/lib/utils/explore-filters";
-import { ExploreHeader, ExploreMore, TABS } from './ExploreNavigation';
-import { Gamepad2, LayoutGrid, List, SlidersHorizontal } from "lucide-react";
+import { ExploreHeader, ExploreMore } from './ExploreNavigation';
+import { Gamepad2 } from "lucide-react";
+import LayoutToggle from "@/components/ui/LayoutToggle";
 import Pagination from "@/components/ui/Pagination";
-import { cn } from "@/lib/utils";
+import { cn, scoreColor } from "@/lib/utils";
 import { formatReleaseTiming, resolveReleaseTiming } from '@/lib/utils/release-timing';
 
 const GENRES = Object.entries(EXPLORE_GENRES).map(([slug, label]) => ({ slug, label }));
@@ -55,15 +56,14 @@ function GameCard({ game, rank, compact, recent, interest, priority = false, sho
           alternate={image && fallback && fallback !== image ? fallback : undefined}
           layout="portrait" priority={priority}
           sizes={compact ? "112px" : "(max-width: 639px) 48vw, (max-width: 1023px) 33vw, (max-width: 1535px) 20vw, 280px"} />
-        {!compact && score !== null && <span className="absolute right-2 top-2 rounded-lg bg-black/85 px-2 py-1 text-sm font-bold tabular-nums text-white" title="Verdict Score">
-          <span className="sr-only">Verdict Score </span>{score}<span className="sr-only"> out of 100</span>
-        </span>}
         {rank != null && <span className="absolute top-2 left-2 rounded-lg border border-white/10 bg-black/75 px-2 py-1 text-xs font-bold text-white">#{rank}</span>}
       </div>
       <div className={cn("flex min-w-0 flex-1 flex-col gap-1.5 p-2.5 sm:p-3", compact &&
         "sm:grid sm:grid-cols-[minmax(0,1fr)_auto_8rem] sm:items-center sm:gap-x-5 sm:px-5")}>
         <h3 className={cn("line-clamp-2 break-words text-sm font-semibold leading-5 text-foreground sm:text-base", !compact && "discovery-title")} title={game.name}>{game.name}</h3>
         <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs leading-4">
+          {!compact && score !== null && <span className={cn("text-sm font-bold tabular-nums", scoreColor(score))} title="Verdict Score">
+            <span className="sr-only">Verdict Score </span>{score}<span className="sr-only"> out of 100</span></span>}
           <p className="font-medium tabular-nums text-secondary">
             {timing}
           </p>
@@ -198,34 +198,30 @@ export default function ExplorePage({ initialData, initialKey = '', years }: {
   const sorts = visibleExploreSorts(activeTab, data);
   const selectedSort = sorts.find(option => option.value === sort);
   const offset = (page - 1) * PAGE_SIZE;
-  const handleTabChange = (tab: RawgListType) => {
-    if (tab === activeTab) return;
-    updateFilters({ type: tab, sort: '', genre: '', year: '' });
-  };
-
-  const yearContext = year === currentYear ? 'Year in progress'
-    : year === currentYear - 1 ? 'Last completed year' : 'Completed year';
   const calendarPlatform = calendarPlatformOption(platform);
-  const activeTabInfo = TABS.find((t) => t.id === activeTab);
+  const title = activeTab === 'popular-in-year' ? `Best of ${year}${year === currentYear ? ' so far' : ''}`
+    : activeTab === 'all-time' ? (wantsRawg ? 'All-Time Top 250' : 'Verdict Top 250')
+    : activeTab === 'recent' ? 'New Releases' : activeTab === 'genre' ? EXPLORE_GENRES[selectedGenre] + ' Games' : 'Most Anticipated';
+  const total = data && !isPending ? `${data.count.toLocaleString('en-US')} ${data.count === 1 ? 'game' : 'games'}` : undefined;
+  const filterCount = Number(Boolean(platform)) + Number(activeTab === 'genre' && params.has('genre')) + Number(activeTab === 'popular-in-year' && params.has('year'));
+  const sortControl = (id: string, className?: string) => <SortDropdown id={id} className={className} selected={selectedSort ? sort : ''}
+    onChange={value => updateFilters({ sort: value })} options={selectedSort ? [...sorts] : [{ value: '', label: 'Choose order' }, ...sorts]} />;
 
   return (
-    <div className="max-w-[1400px] mx-auto px-4 sm:px-6 py-4 sm:py-8 space-y-4 sm:space-y-6 overflow-x-clip">
-      <ExploreHeader activeTab={activeTab} platform={platform} onSelect={handleTabChange} />
-      {activeTab === 'recent' && (
-        <nav aria-label="Launch calendar" className="flex flex-wrap items-center gap-2 text-sm">
-          <span className="text-secondary">Calendar launches{calendarPlatform ? ' · ' + calendarPlatform.label : ''}</span>
-          {([['This week','week'],['Last 30 days','last30']] as const).map(([label,range])=>(
-            <Link key={range} prefetch={false} href={calendarDestination('', calendarPlatform?.value ?? 'All', false, range)}
-              className="inline-flex min-h-10 items-center rounded-xl border border-border bg-surface px-3 font-medium text-foreground hover:text-accent">
-              {label}
-            </Link>
-          ))}
-        </nav>
-      )}
+    <div className="max-w-[1400px] mx-auto px-4 sm:px-6 py-2.5 sm:py-6 space-y-2.5 sm:space-y-4 overflow-x-clip">
+      <ExploreHeader title={title} count={total} activeTab={activeTab} platform={platform} />
       <div className="discovery-layout">
-      <div className="min-w-0 space-y-2 lg:sticky lg:top-20 lg:max-h-[calc(100dvh-6rem)] lg:space-y-5 lg:overflow-y-auto lg:[scrollbar-width:thin] lg:[&_.discovery-sidebar]:static!">
-      <DiscoverySidebar label="Explore filters" summary={[platform, activeTab === "genre" ? EXPLORE_GENRES[selectedGenre] : "", activeTab === 'popular-in-year' ? year : '', selectedSort?.label].filter(Boolean).join(" · ")}>
-      <h2 className="hidden items-center gap-2 font-semibold lg:flex"><SlidersHorizontal size={16} aria-hidden="true" />Filters</h2>
+      <div className="min-w-0 lg:sticky lg:top-20 lg:max-h-[calc(100dvh-6rem)] lg:space-y-5 lg:overflow-y-auto lg:[scrollbar-width:thin] lg:[&_.discovery-sidebar]:static!">
+      <DiscoverySidebar label="Explore filters" count={filterCount} onClear={resetFilters} results={total && 'Show ' + total}
+        desktopOnly={<>
+          <h2 className="font-semibold">Filters</h2>
+          <div className="grid gap-2"><label htmlFor="explore-sort" className="text-xs text-secondary">Sort</label>{sortControl('explore-sort')}</div>
+        </>}
+        toolbar={<>
+          <label htmlFor="explore-sort-bar" className="sr-only">Sort</label>
+          <div className="min-w-0 flex-1">{sortControl('explore-sort-bar', 'w-full min-w-0!')}</div>
+          <LayoutToggle compact={compact} onChange={setCompact} className="max-[359px]:hidden" />
+        </>}>
       <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-1">
         {activeTab === 'genre' && <div className="grid gap-2">
           <label htmlFor="explore-genre" className="text-xs text-secondary">Genre</label>
@@ -239,58 +235,23 @@ export default function ExplorePage({ initialData, initialKey = '', years }: {
           </Suspense>
         </div>}
         <div className="grid gap-2"><label htmlFor="explore-platform" className="text-xs text-secondary">Platform</label><SortDropdown id="explore-platform" selected={platform} onChange={value => updateFilters({ platform: value })} options={['', ...EXPLORE_PLATFORMS].map(value => ({ label: value || 'All platforms', value }))} /></div>
-        {activeTab !== 'all-time' && <div className="grid gap-2">
-          <label htmlFor="explore-sort" className="text-xs text-secondary">Sort</label>
-          <SortDropdown id="explore-sort" selected={selectedSort ? sort : ''} onChange={value => updateFilters({ sort: value })}
-            options={selectedSort ? [...sorts] : [{ value: '', label: 'Choose order' }, ...sorts]} />
-        </div>}
         <div className="grid gap-2">
           <label htmlFor="explore-size" className="text-xs text-secondary">Per page</label>
           <SortDropdown id="explore-size" selected={String(PAGE_SIZE)}
             options={EXPLORE_PAGE_SIZES.map(size => ({ value: String(size), label: String(size) }))}
             onChange={value => updateFilters({ pageSize: Number(value) === EXPLORE_PAGE_SIZE ? '' : value })} />
         </div>
-        {params.size > 0 && <button className="h-11 px-3 text-sm text-accent underline" onClick={resetFilters}>Reset filters</button>}
+        {filterCount > 0 && <button type="button" className="hidden h-11 lg:block px-3 text-sm text-accent underline" onClick={resetFilters}>Reset filters</button>}
       </div>
       </DiscoverySidebar>
-      <ExploreMore key={activeTab} platform={platform} />
+      <ExploreMore activeTab={activeTab} platform={platform} />
       </div>
       <div className="min-w-0 space-y-5">
-      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between sm:gap-4">
-        <div className="min-w-0">
-          <h2 className="text-lg font-bold text-foreground">{activeTab === 'popular-in-year' ? `Best of ${year}${year===currentYear?' so far':''}` : activeTab === 'all-time' ? (wantsRawg ? 'RAWG community ranking' : 'Verdict Top 250') : activeTabInfo?.label}</h2>
-          <p className="max-w-3xl text-sm text-secondary leading-relaxed">{activeTab === 'popular-in-year'
-            ? `${yearContext}. ${sort === 'popular' ? 'Ordered by review count, highest first.' : selectedSort?.label ?? ''}`
-            : activeTab === 'recent' && sort === 'popular' ? 'Released in the last 30 days, ordered by review volume.'
-            : activeTab === 'best-of-year' && sort === 'default' && data?.interestMetrics?.additions ? 'RAWG library additions for upcoming games and Early Access titles awaiting full release.'
-            : sort === 'want-to-play' ? 'RAWG users who marked each game as "Want to play". Only positive counts appear.'
-            : activeTab === 'all-time' && !wantsRawg ? 'Global positions · At least 100 reviews' : activeTabInfo?.desc}</p>
-        </div>
-        {data && !isPending && (
-          <div className="flex shrink-0 items-center justify-between gap-3"><span className="whitespace-nowrap text-xs text-secondary">
-            {data.items.length > 0 && data.count > PAGE_SIZE && String(offset + 1) + '–' + (offset + data.items.length) + ' of '}{data.count.toLocaleString('en-US')} {data.count === 1 ? 'game' : 'games'}
-          </span>
-          <div role="group" aria-label="Results layout" className="flex rounded-xl border border-border">
-            {([['Poster grid', LayoutGrid], ['Compact list', List]] as const).map(([label, Icon], i) =>
-              <button key={label} type="button" aria-label={label} title={label} aria-pressed={compact === Boolean(i)}
-                onClick={() => setCompact(Boolean(i))}
-                className="grid size-11 place-items-center rounded-xl text-secondary aria-pressed:bg-surface-2 aria-pressed:text-accent focus-visible:outline-2 focus-visible:outline-accent">
-                <Icon size={18} aria-hidden="true" />
-              </button>)}
-          </div></div>
-        )}
+      <div className="hidden items-center justify-between gap-4 lg:flex">
+        <p className="text-sm tabular-nums text-secondary">{data && !isPending && data.items.length > 0 && data.count > PAGE_SIZE
+          ? `${offset + 1}–${offset + data.items.length} of ${total}` : total}</p>
+        <LayoutToggle compact={compact} onChange={setCompact} />
       </div>
-      {activeTab === 'all-time' && (
-        <div role="group" aria-label="Discovery order" className="flex flex-wrap gap-2">
-          {sorts.map(option => (
-            <button key={option.value} type="button" aria-pressed={sort === option.value}
-              onClick={() => { if (sort !== option.value) updateFilters({ sort: option.value }); }}
-              className="min-h-11 rounded-xl border border-border px-3 text-sm font-medium text-secondary hover:text-foreground aria-pressed:border-accent/50 aria-pressed:bg-accent/10 aria-pressed:text-accent motion-safe:transition-colors">
-              {option.label}
-            </button>
-          ))}
-        </div>
-      )}
       {(data?.notice || data?.degraded) && !isPending && <p role="status" className="text-sm text-secondary">{data.notice || (data.source === 'rawg' ? 'Showing saved RAWG rankings while we check for updates.' : activeTab === 'best-of-year' ? 'Showing saved upcoming games. Community counts are temporarily unavailable.' : 'Some catalogue data is temporarily unavailable.')}</p>}
 
       {(isPending || result.isLoading) && <p role="status" className="flex items-center gap-2 text-sm text-secondary"><span className="h-2 w-2 rounded-full bg-accent motion-safe:animate-pulse" aria-hidden="true" />Updating games…</p>}
@@ -342,8 +303,19 @@ export default function ExplorePage({ initialData, initialKey = '', years }: {
         />
       )}
 
-      {data && !isPending && <details className="text-xs text-secondary"><summary className="cursor-pointer py-2">How these games are ranked</summary><p className="max-w-3xl leading-relaxed">{data.definition}</p>{data.fetchedAt && <p className="mt-2">Updated <time dateTime={data.fetchedAt}>{new Date(data.fetchedAt).toISOString().slice(0, 10)} UTC</time></p>}</details>}
+      {data && !isPending && <details className="text-xs text-secondary"><summary className="cursor-pointer py-2">How this ranks</summary><p className="max-w-3xl leading-relaxed">{data.definition}</p>{data.fetchedAt && <p className="mt-2">Updated <time dateTime={data.fetchedAt}>{new Date(data.fetchedAt).toISOString().slice(0, 10)} UTC</time></p>}</details>}
 
+      {activeTab === 'recent' && (
+        <nav aria-label="Launch calendar" className="flex flex-wrap items-center gap-2 text-sm">
+          <span className="text-secondary">In the calendar{calendarPlatform ? ' · ' + calendarPlatform.label : ''}</span>
+          {([['This week','week'],['Last 30 days','last30']] as const).map(([label,range])=>(
+            <Link key={range} prefetch={false} href={calendarDestination('', calendarPlatform?.value ?? 'All', false, range)}
+              className="inline-flex min-h-11 items-center rounded-xl border border-border bg-surface px-3 font-medium text-foreground hover:text-accent">
+              {label}
+            </Link>
+          ))}
+        </nav>
+      )}
       </div>
       </div>
       {/* Attribution */}

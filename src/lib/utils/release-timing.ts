@@ -86,12 +86,17 @@ export function selectIgdbTiming(entries: IgdbReleaseDate[], rawDate?: string | 
 // Chronological sorts compare the start of each supported release window.
 // Dates that are still unknown always follow entries with timing evidence.
 export function compareUpcomingTiming(left: ReleaseTiming, right: ReleaseTiming, newest: boolean): number {
+  // A month, quarter or year belongs after the exact days inside it, in either
+  // direction. "2027" must not lead a list whose next entry is January 15.
   const key = (timing: Exclude<ReleaseTiming, { precision: 'tba' }>) => {
     if (timing.precision === 'day') return timing.value;
-    if (timing.precision === 'month') return timing.value + '-01';
     const year = timing.value.slice(0, 4);
-    const month = timing.precision === 'quarter' ? (Number(timing.value.at(-1)) - 1) * 3 + 1 : 1;
-    return year + '-' + String(month).padStart(2, '0') + '-01';
+    const quarter = timing.precision === 'quarter' ? Number(timing.value.at(-1)) : 0;
+    const first = timing.precision === 'month' ? Number(timing.value.slice(5, 7)) : quarter ? quarter * 3 - 2 : 1;
+    const last = timing.precision === 'month' ? first : quarter ? quarter * 3 : 12;
+    // Beyond any real day, so wider periods follow narrower ones.
+    const span = timing.precision === 'month' ? 1 : quarter ? 2 : 3;
+    return `${year}-${String(newest ? first : last).padStart(2, '0')}-${newest ? '00' : '9' + span}`;
   };
   if (left.precision === 'tba') return right.precision === 'tba' ? 0 : 1;
   if (right.precision === 'tba') return -1;

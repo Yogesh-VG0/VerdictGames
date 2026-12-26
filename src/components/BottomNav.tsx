@@ -3,7 +3,7 @@
 import { Suspense, useState } from 'react';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
-import { Home, Compass, Search, Gamepad2, User } from 'lucide-react';
+import { Home, Compass, LayoutGrid, Gamepad2, User } from 'lucide-react';
 import { useAuth } from '@/hooks/useAuth';
 import { cn } from '@/lib/utils';
 import AuthModal from './AuthModal';
@@ -11,7 +11,7 @@ import AuthModal from './AuthModal';
 const destinations = [
   { href: '/', label: 'Home', icon: Home },
   { href: '/explore', label: 'Explore', icon: Compass },
-  { href: '/search', label: 'Search', icon: Search },
+  { href: '/search', label: 'Browse', icon: LayoutGrid },
   { href: '/library', label: 'Library', icon: Gamepad2 },
 ];
 const itemClass = 'relative flex min-h-12 flex-1 flex-col items-center justify-center gap-1 rounded-xl text-xs font-medium transition-colors';
