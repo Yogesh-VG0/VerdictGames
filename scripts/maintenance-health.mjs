@@ -1,5 +1,6 @@
 import {slotPace,inspectSlotOutcomes,rotationGateAlerts,reserveYield,enrichmentAlerts,inspectEnrichmentWindow,inspectSteamCollection,inspectStorefrontReceipts} from './lib/catalogue-receipts.mjs';
 import {vercelRotation} from '../ops/maintenance-cron/vercel-rotation.mjs';
+import { maintenanceAccess } from './lib/maintenance-access.mjs';
 import { inspectReviewSnapshot } from './lib/review-rotation.mjs';
 import { inspectCoverageSnapshot, inspectRotationJournal, rotationReach, rotationOutlook } from './lib/enrichment-capacity.mjs';
 import { essentialClaims, readClaimAudit } from '../ops/maintenance-cron/audit-slots.mjs';
@@ -33,6 +34,20 @@ if (process.env.CATALOGUE_MOBILE_CRON_ENABLED === 'true') {
 }
 const sql = connectDb('maintenance-health');
 try {
+  // A diagnostic must never abort the separate job receipt transaction.
+  if (process.env.CATALOGUE_INDEPENDENT_HEALTH === 'true') {
+    try {
+      const access = await sql.begin('read only', async tx => {
+        await tx`SET LOCAL lock_timeout='100ms'`;
+        await tx`SET LOCAL statement_timeout='900ms'`;
+        await tx`SET LOCAL transaction_timeout='2000ms'`;
+        return maintenanceAccess(tx);
+      });
+      console.log(JSON.stringify({ maintenanceAccess: access }));
+    } catch {
+      console.warn('::warning::Maintenance caller privileges could not be established.');
+    }
+  }
   const { rows, receipts, fullSlots, collection } = await sql.begin('isolation level repeatable read read only', async tx => {
     await tx`SET LOCAL lock_timeout='250ms'`;
     await tx`SET LOCAL statement_timeout='1200ms'`;
