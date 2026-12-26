@@ -16,7 +16,8 @@ import { evidenceRevision } from './evidence-revision';
 import { developerDirectoryKey, developerDirectoryMaxAge, isDeveloperDirectory } from './developer-directory-snapshot.mjs';
 import { developerHubCredits, reviewedGameMetadata, reviewedHubMemberships, valheimDeveloper } from '@/lib/utils/reviewed-game-metadata.mjs';
 
-export const DEVELOPER_PAGE_REVALIDATE_SECONDS = 3600;
+export const DEVELOPER_PAGE_REVALIDATE_SECONDS = 21600;
+const DEVELOPER_API_REVALIDATE_SECONDS = 3600;
 
 // Description is read for public-content filtering and never serialized.
 const developerCardColumns = 'id,slug,title,description,developer,steam_app_id,cover_image,platforms,genres,tags,release_date,release_status,is_provisional,score,verdict_label,verdict_score,confidence,review_count,critic_score,igdb_rating,rawg_metacritic,steam_total_count,user_score,score_source';
@@ -71,7 +72,7 @@ const loadDeveloperDirectory = compactPublicCache(coalesceCatalogueRead(async ()
   return namesBySlug;
 }).bind(null), ['developer-directory-v3'], { revalidate: DEVELOPER_PAGE_REVALIDATE_SECONDS, tags: ['public-explore'] });
 
-// A newly published developer can be linked before the hourly alias scan.
+// A newly published developer can be linked between alias scans.
 // Share a bounded miss lookup across all slugs. Only the ordinary public
 // directory uses it. A protected snapshot remains authoritative when enabled.
 const recentDevelopers = compactPublicCache(coalesceCatalogueRead(async () => {
@@ -85,7 +86,7 @@ const recentDevelopers = compactPublicCache(coalesceCatalogueRead(async () => {
   return [...new Set((data ?? []).flatMap(row => row.d?.trim() ? [row.d] : []))];
 }).bind(null), ['developer-recent-v2'], { revalidate: 300, tags: ['public-explore'] });
 
-const cachedDeveloperHub = compactPublicCache((async (slug: string, names: string[]): Promise<DeveloperHub | null> => {
+const fetchDeveloperHub = async (slug: string, names: string[]): Promise<DeveloperHub | null> => {
   const rows = await collectSitemapRows(async (after, size) => {
     let query = getPublicSupabase().from('games').select(developerCardColumns)
       .in('developer', names).order('id', { ascending: true }).limit(size);
@@ -123,11 +124,15 @@ const cachedDeveloperHub = compactPublicCache((async (slug: string, names: strin
     ? valheimDeveloper.name : studioDisplayName(names[0]);
   return { name, slug, gameCount: games.length,
     averageScore: studioAverage(games), games };
-}).bind(null), ['developer-hub-v10', evidenceRevision], { revalidate: DEVELOPER_PAGE_REVALIDATE_SECONDS, tags: ['public-explore'] });
+};
+const hubReader = (revalidate: number) => compactPublicCache(fetchDeveloperHub.bind(null),
+  ['developer-hub-v10', evidenceRevision], { revalidate, tags: ['public-explore'] });
+const cachedDeveloperHub = hubReader(DEVELOPER_PAGE_REVALIDATE_SECONDS);
+const apiDeveloperHub = hubReader(DEVELOPER_API_REVALIDATE_SECONDS);
 
 const coalesceDeveloperHub = createRelatedReadCoalescer<DeveloperHub | null>();
 
-export const loadDeveloperHub = cache(async (slug: string): Promise<DeveloperHub | null> => {
+export const loadDeveloperHub = cache(async (slug: string, documentRead = false): Promise<DeveloperHub | null> => {
   if (!/^[a-z0-9_-]{1,150}$/.test(slug)) return null;
   let names: string[] | undefined;
   if (process.env.DEVELOPER_DIRECTORY_SNAPSHOT_ENABLED === 'true') {
@@ -162,5 +167,6 @@ export const loadDeveloperHub = cache(async (slug: string): Promise<DeveloperHub
   }
   if (!names?.length) return null;
   const aliases = names;
-  return coalesceDeveloperHub(JSON.stringify([slug, aliases]), () => cachedDeveloperHub(slug, aliases));
+  const read = documentRead ? cachedDeveloperHub : apiDeveloperHub;
+  return coalesceDeveloperHub(JSON.stringify([slug, aliases, documentRead]), () => read(slug, aliases));
 });

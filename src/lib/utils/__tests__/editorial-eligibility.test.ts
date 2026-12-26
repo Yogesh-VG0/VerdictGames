@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { annualReleaseTiming, editorialExclusion, selectEditorialIds, withVerifiedEditorialModes } from '../editorial-eligibility.mjs';
+import { compareEditorialGames, annualReleaseTiming, editorialExclusion, selectEditorialIds, withVerifiedEditorialModes } from '../editorial-eligibility.mjs';
 
 const today = '2026-11-20';
 const base = {
@@ -104,6 +104,19 @@ it('requires full year, review and critic evidence for the 2026 edition', () => 
   expect(check(release)).toBeNull();
   for(const row of [base,{...release,critic_score:79},{...release,review_count:99},
     {...release,critic_source_count:0},{...release,release_status:'early access'}]) expect(check(row)).toBeTruthy();
+  for (const slug of ['half-life-2-episode-two', 'impostor-factory']) {
+    const candidate = {...base, slug, genres:['Puzzle','Adventure']};
+    expect(editorialExclusion('puzzle-adventures', candidate, today)).toBe('reviewed thematic mismatch');
+    expect(editorialExclusion('community-picks', candidate, today)).toBeNull();
+  }
   expect(editorialExclusion('puzzle-adventures',base,today)).toBeTruthy();
   expect(editorialExclusion('puzzle-adventures',{...base,genres:['Puzzle','Adventure']},today)).toBeNull();
+});
+
+it('prefers varied reviewed puzzles without overriding quality or changing unrelated lists', () => {
+  const pick = {...base, id:'a', slug:'cocoon', genres:['Adventure','Puzzle']};
+  const other = {...pick, id:'b', slug:'other', score:99};
+  expect(compareEditorialGames('puzzle-adventures', pick, other)).toBeLessThan(0);
+  expect(compareEditorialGames('community-picks', pick, other)).toBeGreaterThan(0);
+  expect(editorialExclusion('puzzle-adventures', {...pick, score:50}, today)).toBeTruthy();
 });

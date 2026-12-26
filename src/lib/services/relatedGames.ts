@@ -13,7 +13,7 @@ import { confidenceWeightedScore, isQualityGame } from "@/lib/utils/quality";
 import { normalizeTitle } from "@/lib/utils/slugify";
 import { currentHomepageSignal, homepageSignal } from "@/lib/services/homepage-budget";
 import type { RelatedGameTarget } from "@/lib/services/game-detail";
-import { RelatedDependencyError, relatedDatabaseError } from "@/lib/services/related-errors";
+import { RelatedDependencyError, relatedDatabaseError, type RelatedCandidateSource } from "@/lib/services/related-errors";
 import { createRelatedReadCoalescer } from "@/lib/services/related-read";
 import { isRelatedGameplayTag, relatedDeveloperFor } from "@/lib/utils/related-gameplay";
 
@@ -44,7 +44,6 @@ const LOW_SIGNAL_TAGS = new Set([
 ]);
 const COOPERATIVE_TAGS = new Set(['coop', 'cooperative', 'onlinecoop', 'localcoop', 'splitscreencoop']);
 
-type RelatedCandidateSource = "franchise" | "developer" | "genre" | "tag" | "fallback";
 
 type RelatedCandidateBucket = {
   row: GameRow;
@@ -146,18 +145,21 @@ function isEligibleCandidate(target: RelatedGameTarget, row: GameRow, today: str
   return true;
 }
 
-function scoreCandidate(target: RelatedGameTarget, candidate: RelatedCandidateBucket, signals: ReturnType<typeof targetSignals>): number {
-  const row = candidate.row;
-  const candidateGenres = signalKeys(row.genres ?? []);
-  const candidateTags = signalKeys(row.tags ?? []);
-  const coop = isCoopFocused(candidateTags);
-  // Only target tags are truncated. For the candidate we only need membership,
-  // never a complete sorted tag list. Match the genre/low-signal exclusions.
-  for (const key of signals.tags) {
-    if (candidateGenres.has(key) || LOW_SIGNAL_TAGS.has(key)) candidateTags.delete(key);
+function candidateSignals(row: GameRow) {
+  const genres = signalKeys(row.genres ?? []);
+  const tags = signalKeys(row.tags ?? []);
+  const coop = isCoopFocused(tags);
+  // Exclude all genre duplicates before reuse. No target-specific mutations.
+  for (const key of tags) {
+    if (genres.has(key) || LOW_SIGNAL_TAGS.has(key)) tags.delete(key);
   }
+  return { genres, tags, coop, platforms: signalKeys((row.platforms ?? []).map(String)) };
+}
+
+function scoreCandidate(target: RelatedGameTarget, candidate: RelatedCandidateBucket, signals: ReturnType<typeof targetSignals>,
+  { genres: candidateGenres, tags: candidateTags, coop, platforms: candidatePlatforms }: ReturnType<typeof candidateSignals>): number {
+  const row = candidate.row;
   const sharedTags = sharedKeys(signals.tags, candidateTags);
-  const candidatePlatforms = signalKeys((row.platforms ?? []).map(String));
 
   let score = 0;
 
@@ -303,7 +305,16 @@ async function fetchCandidateRows(game: RelatedGameTarget, today: string): Promi
       const selection = queries[index];
       if (selection === fallback) continue;
       const read = (query: CandidateSelection) =>
-        coalesceCandidateSelection(JSON.stringify(query), () => fetchCandidateSelection(query));
+        coalesceCandidateSelection(JSON.stringify(query), async () => {
+          const started = performance.now();
+          try {
+            return await fetchCandidateSelection(query);
+          } catch (error) {
+            // Record only the predicate family, never tag values or provider text.
+            if (!(error instanceof RelatedDependencyError)) throw error;
+            throw new RelatedDependencyError(error.reason, query.source, Math.round(performance.now() - started));
+          }
+        });
       const take = (rows: GameRow[], limit: number) =>
         (game.isPreview ? rows : rows.filter(row => row.id !== game.id)).slice(0, limit);
       try {
@@ -366,10 +377,24 @@ function mergeCandidateGroups(groups: Array<{ source: RelatedCandidateSource; ro
 
 type RelatedRankings = { all: Game[]; quality: Game[] };
 
-function rankCandidates(game: RelatedGameTarget, buckets: RelatedCandidateBucket[], now: number, today: string): RelatedRankings {
+// A snapshot has a single observation clock. Reuse row projections only inside
+// that build, never between requests, snapshots or rows with the same ID.
+function memoizeRow<T>(project: (row: GameRow) => T) {
+  const cache = new Map<GameRow, T>();
+  return (row: GameRow): T => {
+    const hit = cache.get(row);
+    if (hit !== undefined) return hit;
+    const value = project(row);
+    cache.set(row, value);
+    return value;
+  };
+}
+
+function rankCandidates(game: RelatedGameTarget, buckets: RelatedCandidateBucket[], now: number, today: string,
+  projectSignals = candidateSignals, projectCard = mapGameRowAt): RelatedRankings {
   const signals = targetSignals(game);
   const eligible = buckets.filter(candidate => isEligibleCandidate(game, candidate.row, today))
-    .map(candidate => ({ row: candidate.row, score: scoreCandidate(game, candidate, signals) }))
+    .map(candidate => ({ row: candidate.row, score: scoreCandidate(game, candidate, signals, projectSignals(candidate.row)) }))
     .sort((left, right) => {
       const scoreDiff = right.score - left.score;
       if (scoreDiff !== 0) return scoreDiff;
@@ -390,7 +415,7 @@ function rankCandidates(game: RelatedGameTarget, buckets: RelatedCandidateBucket
   for (const { row } of eligible) {
     const qualifies = isQualityGame(row, "generic");
     if (!qualifies && all.length >= 12) continue;
-    const card = mapGameRowAt(row, now);
+    const card = projectCard(row, now);
     if (all.length < 12) all.push(card);
     if (qualifies) quality.push(card);
     if (quality.length === 12) break;
@@ -404,7 +429,8 @@ async function fetchRelatedRankings(game: RelatedGameTarget): Promise<RelatedRan
   return rankCandidates(game, await fetchCandidateRows(game, today), now, today);
 }
 
-/** Build the same ranking pools used by the live route from a certified snapshot. */
+/** Build live-equivalent pools from a certified snapshot. Treat cards as read-only
+ * because overlapping pools in this result share mapped card objects. */
 export function precomputeRelatedRankings(rows: GameRow[], now: number, requested?: ReadonlySet<string>) {
   const today = new Date(now).toISOString().slice(0, 10);
   const desc = (a: number | null, b: number | null, missing: number) => (b ?? missing) - (a ?? missing);
@@ -428,6 +454,8 @@ export function precomputeRelatedRankings(rows: GameRow[], now: number, requeste
     for (const tag of new Set(row.tags ?? [])) append("tag:" + tag, row, 18);
   }
   const targets = requested ? rows.filter(row => requested.has(row.id)) : rows;
+  const projectSignals = memoizeRow(candidateSignals);
+  const projectCard = memoizeRow(row => mapGameRowAt(row, now));
   return targets.map(row => {
     const game: RelatedGameTarget = {
       id: row.id, slug: row.slug, title: row.title, genres: row.genres, tags: row.tags,
@@ -439,7 +467,7 @@ export function precomputeRelatedRankings(rows: GameRow[], now: number, requeste
       rows: (buckets.get(selection.source + ":" + (selection.exact?.value ?? selection.contains?.value)) ?? [])
         .filter(candidate => candidate.id !== game.id).slice(0, selection.limit),
     }));
-    return [row.id, rankCandidates(game, mergeCandidateGroups(groups), now, today)] as const;
+    return [row.id, rankCandidates(game, mergeCandidateGroups(groups), now, today, projectSignals, projectCard)] as const;
   });
 }
 

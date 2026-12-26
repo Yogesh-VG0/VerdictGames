@@ -625,12 +625,13 @@ async function readBrowseCards(ids: string[], projection?: 'newest' | 'trending'
 }
 
 const pendingBrowseCards = new Map<string, Promise<Game[]>>();
-function readSharedBrowseCards(ids: string[], projection?: 'newest' | 'trending' | 'upcoming', scope?: SearchGamesState): Promise<Game[]> {
-  const key = JSON.stringify([ids, projection, scope]);
+function readSharedBrowseCards(ids: string[], projection?: 'newest' | 'trending' | 'upcoming', scope?: SearchGamesState,
+  published?: Map<string, PublishedBrowseIdentity>): Promise<Game[]> {
+  const key = JSON.stringify([ids, projection, scope, published ? [...published] : null]);
   const pending = pendingBrowseCards.get(key);
   if (pending) return pending;
-  if (pendingBrowseCards.size >= 24) return readBrowseCards(ids, projection, scope);
-  const read = readBrowseCards(ids, projection, scope).finally(() => { pendingBrowseCards.delete(key); });
+  if (pendingBrowseCards.size >= 24 || key.length > 16384) return readBrowseCards(ids, projection, scope, published);
+  const read = readBrowseCards(ids, projection, scope, published).finally(() => { pendingBrowseCards.delete(key); });
   pendingBrowseCards.set(key, read);
   return read;
 }
@@ -683,22 +684,30 @@ export async function readAuthoritativePreparedBrowse(state: SearchGamesState): 
   const edge: Awaited<ReturnType<typeof readEdgePreparedBrowse>> = independent
     ? await (await import('./public-discovery')).publicDiscoveryPage(state)
     : await measureBrowsePhase('browse_edge', () => readEdgePreparedBrowse(state));
-  if (!edge) return null;
+  // Log only a fixed stage and known SQL cancellation signal. Never include
+  // query terms, identifiers, provider messages or the publication proof.
+  function refused(stage: 'index'|'policy'|'expired'|'count'|'identity'|'reviews'|'ranking'|'hydrate'|'cancelled') {
+    console.warn('[Search] prepared page unavailable', { stage, independent });
+    return null;
+  }
+  if (!edge) return independent ? refused('index') : null;
   const { expiresAt, items, ...pagination } = edge;
   const ids = items.map(({ id }) => id).sort();
   try {
     const projection = state.sort === 'newest' || state.sort === 'upcoming' ? state.sort : undefined;
     const published = new Map(items.filter(item => item.publishedIgdb || item.publishedCover).map(item => [item.id, item]));
     const scope = { ...state, page: 1 };
-    const cards = !ids.length ? [] : await measureBrowsePhase('browse_cards', () => published.size
-      ? readBrowseCards(ids, projection, scope, published) : readSharedBrowseCards(ids, projection, scope));
+    const cards = !ids.length ? [] : await measureBrowsePhase('browse_cards', () =>
+      readSharedBrowseCards(ids, projection, scope, published.size ? published : undefined));
     const byId = new Map(cards.map(game => [game.id, game]));
-    if ((!independent && !usesEdgePreparedBrowse(state)) || Date.now() >= expiresAt || cards.length !== ids.length ||
-        !items.every(({ id, slug }) => byId.get(id)?.slug === slug) ||
-        (state.minReviews && cards.some(game => game.reviewCount < Number(state.minReviews)))) return null;
+    if (!independent && !usesEdgePreparedBrowse(state)) return refused('policy');
+    if (Date.now() >= expiresAt) return refused('expired');
+    if (cards.length !== ids.length) return refused('count');
+    if (!items.every(({ id, slug }) => byId.get(id)?.slug === slug)) return refused('identity');
+    if (state.minReviews && cards.some(game => game.reviewCount < Number(state.minReviews))) return refused('reviews');
     const ordered = items.map(({ id }) => byId.get(id)!);
     if (chartFor(state.sort) && (!matchesChartPage(state.sort, state.year, ordered) ||
-      ordered.some(game => !matchesChartFilters(game, state)))) return null;
+      ordered.some(game => !matchesChartFilters(game, state)))) return refused('ranking');
     // A complete first window also exhausts the visibility-filtered scope.
     // Later cursors never imply a global count.
     if (chartFor(state.sort) && state.page === 1 && !pagination.hasMore)
@@ -708,7 +717,8 @@ export async function readAuthoritativePreparedBrowse(state: SearchGamesState): 
     // Preserve Next's dynamic-rendering signals and use the existing search on
     // provider timeouts or a changed public identity.
     unstable_rethrow(error);
-    return null;
+    return refused(error && typeof error === 'object' && 'code' in error && error.code === '57014'
+      ? 'cancelled' : 'hydrate');
   }
 }
 

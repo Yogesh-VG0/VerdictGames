@@ -16,6 +16,9 @@ const multiplayer = ['multiplayer', 'local multiplayer', 'online multiplayer', '
 const strategy = ['city builder', 'base building', 'colony sim', '4x', 'grand strategy', 'rts', 'real time strategy', 'turn based strategy', 'real time tactics', 'turn based tactics', 'wargame'];
 const minigameStrategy = ['deckbuilding', 'deck building', 'deckbuilder', 'deck builder', 'roguelike deckbuilder', 'card game', 'action roguelike'];
 const curatedThemeCorrections = {
+  // The store descriptions for 420 and 1182620 emphasize combat and
+  // interactive fiction respectively. Puzzle tags alone overstate their fit.
+  'puzzle-adventures': ['half-life-2-episode-two', 'impostor-factory'],
   'best-action-rpgs': ['vampire-survivors', 'clair-obscur-expedition-33', 'dredge'],
   'best-horror-games': ['dispatch'],
   'best-multiplayer-experiences': ['half-life-2'],
@@ -127,6 +130,14 @@ export function selectEditorialIds(rankedIds, appearances, limit = 12) {
   return [...lessRepeated, ...distinct.filter(id => !preferred.has(id))].slice(0, limit);
 }
 
+// Prefer a varied set of reviewed puzzle mechanics after the ordinary
+// quality and visibility gates. Keep the rest of the ranked pool as reserves.
+const puzzlePicks = new Set([
+  'portal-2', 'cube-escape-collection', 'inside', 'the-case-of-the-golden-idol',
+  'monument-valley', 'tangle-tower', 'the-room-4-old-sins', 'the-past-within',
+  'the-swapper', 'chants-of-sennaar', 'machinarium', 'cocoon',
+]);
+
 export function compareEditorialGames(slug, a, b, anticipation = new Map()) {
   const score = row => ((row.score ?? 0) * (row.review_count ?? 0) + 15_000) / ((row.review_count ?? 0) + 200);
   const players = (b.current_players ?? 0) - (a.current_players ?? 0);
@@ -135,6 +146,8 @@ export function compareEditorialGames(slug, a, b, anticipation = new Map()) {
   const stable = () => a.id.localeCompare(b.id);
   if (/^most-wanted-\d{4}$/.test(slug)) return (anticipation.get(b.rawg_id)?.interest ?? 0) - (anticipation.get(a.rawg_id)?.interest ?? 0)
       || releaseDay(a.release_date).localeCompare(releaseDay(b.release_date)) || stable();
+  if (slug === 'puzzle-adventures')
+    return Number(puzzlePicks.has(b.slug)) - Number(puzzlePicks.has(a.slug)) || quality || stable();
   if (slug === 'best-competitive-multiplayer') return players || quality || stable();
   if (slug === 'hidden-gems-since-2024' || slug === 'hidden-indie-gems') return quality || -reviews || stable();
   return quality || reviews || players || stable();

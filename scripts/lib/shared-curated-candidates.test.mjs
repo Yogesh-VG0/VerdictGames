@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { chooseRegularCuratedPlacements, readCuratedAppearanceCounts, refreshSharedCuratedCandidates, updateCuratedShortlists } from './shared-curated-candidates.mjs';
+import { chooseRegularCuratedPlacements, matchesReviewedEdition, reviewedOrder, readCuratedAppearanceCounts, refreshSharedCuratedCandidates, updateCuratedShortlists } from './shared-curated-candidates.mjs';
+import { compareEditorialGames } from '../../src/lib/utils/editorial-eligibility.mjs';
 
 const key = n => '00000000-0000-0000-0000-' + String(n).padStart(12, '0');
 const now = Date.parse('2026-12-08T10:00Z');
@@ -91,4 +92,48 @@ test('retires one overrepresented automatic pick only when a stronger candidate 
   const result = chooseRegularCuratedPlacements(games,ranked,auto,counts);
   assert.deepEqual(result.ids,games.map(id => id===key(8) ? key(13) : id));
   assert.deepEqual(chooseRegularCuratedPlacements(games,[...games,key(13)],auto,counts).ids,games);
+});
+
+test('puzzle preferences survive the shortlist cutoff, and twelve substitutes cannot publish', () => {
+  const slug = 'puzzle-adventures';
+  const reviewed = [
+    ['portal-2', 72, 620], ['cube-escape-collection', 133416, 1292940],
+    ['inside', 7342, 304430], ['the-case-of-the-golden-idol', 166722, 1677770],
+    ['monument-valley', 8900, 1927720], ['tangle-tower', 123775, 359510],
+    ['the-room-4-old-sins', 27725, 1361320], ['the-past-within', 147340, 1515210],
+    ['chants-of-sennaar', 198499, 1931770], ['machinarium', 2990, 40700],
+    ['cocoon', 204627, 1497440], ['the-swapper', 5892, 231160],
+  ].map(([name, igdb_id, steam_app_id], i) => candidate(385 + i, {
+    slug: name, score: 92 - i, genres: ['Puzzle', 'Adventure'], igdb_id, steam_app_id,
+  }));
+  const others = Array.from({ length: 384 }, (_, i) => candidate(i + 1,
+    { score: 100, genres: ['Puzzle', 'Adventure'] }));
+  const first = updateCuratedShortlists([slug, openWorld], null, others, now);
+  assert.equal(first.shortlists[slug].length, 24);
+  assert.ok(first.shortlists[openWorld].every(row => !Object.hasOwn(row, 'slug')));
+  assert.equal(matchesReviewedEdition(slug, others.slice(0, 12), []), false);
+  const next = updateCuratedShortlists([slug, openWorld], JSON.parse(JSON.stringify(first)), reviewed, now + 1);
+  const shortlist = next.shortlists[slug];
+  assert.equal(shortlist.length, 24);
+  assert.deepEqual(shortlist.slice(0, 12).map(row => row.slug), reviewed.map(row => row.slug));
+  const hydrated = new Map([...others, ...reviewed].map(row => [row.id, row]));
+  const sorted = shortlist.map(row => hydrated.get(row.id)).sort((a, b) => compareEditorialGames(slug, a, b));
+  const { ids } = chooseRegularCuratedPlacements([], sorted.map(row => row.id), new Set(), new Map());
+  const selected = ids.map(id => hydrated.get(id));
+  const drift = [...ids];
+  [drift[3], drift[4]] = [drift[4], drift[3]];
+  assert.deepEqual(reviewedOrder(slug, drift, hydrated), ids);
+  drift[3] = others[0].id;
+  assert.equal(matchesReviewedEdition(slug, reviewedOrder(slug, drift, hydrated).map(id => hydrated.get(id)), []), false);
+  assert.ok(matchesReviewedEdition(slug, selected, []));
+  assert.ok(matchesReviewedEdition(slug, selected, ids));
+  assert.equal(matchesReviewedEdition(slug, selected, [...ids].reverse()), false);
+  assert.equal(matchesReviewedEdition(slug, selected.slice(0, 11), []), false);
+  assert.equal(matchesReviewedEdition(slug, [...selected].reverse(), []), false);
+  assert.equal(matchesReviewedEdition('critics-and-players-2026', selected, []), false);
+  for (const change of [{ id: ids[1] }, { slug: 'renamed' }, { igdb_id: 42 }, { steam_app_id: 42 }]) {
+    assert.equal(matchesReviewedEdition(slug, [{ ...selected[0], ...change }, ...selected.slice(1)], []), false);
+  }
+  const stale = updateCuratedShortlists([slug], next, [{ ...reviewed[0], score: 45 }], now + 2);
+  assert.equal(stale.shortlists[slug].some(row => row.slug === 'portal-2'), false);
 });

@@ -88,7 +88,7 @@ export default function RootLayout({
         <Providers>
           <NavbarTop />
           <main id="main-content" tabIndex={-1} className="min-h-screen pb-[calc(4rem+env(safe-area-inset-bottom))] md:pb-0">{children}</main>
-          <Footer />
+          <Footer initialYear={new Date().getUTCFullYear()} />
           <ScrollToTop />
           <BottomNav />
         </Providers>

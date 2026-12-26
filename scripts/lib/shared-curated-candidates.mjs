@@ -8,6 +8,65 @@ const pageSize = 384;
 const shortlistSize = 24;
 const maximumAge = 21 * 86_400_000;
 
+// The optional year-end edition has a reviewed order and provider identities.
+// A partly scanned shortlist can contain twelve valid games well before all
+// twelve selections have been seen. Never fill those gaps with other games.
+const reviewedEditions = {
+  'critics-and-players-2026': [
+    ['lego-batman-legacy-of-the-dark-knight', 361855, 2215200],
+    ['resident-evil-9-requiem', 347668, 3764200],
+    ['pragmata', 134612, 3357650],
+    ['valheim', 104967, 892970],
+    ['mewgenics', 8042, 686060],
+    ['berry-bury-berry', 381578, 3370870],
+    ['mouse-pi-for-hire', 249324, 2416450],
+    ['cairn', 305017, 1588550],
+    ['007-first-light', 141114, 3768760],
+    ['enshrouded', 248643, 1203620],
+    ['marathon', 250630, 3065800],
+    ['tr-49', 378335, 3838370],
+  ],
+  'puzzle-adventures': [
+    ['portal-2', 72, 620],
+    ['cube-escape-collection', 133416, 1292940],
+    ['inside', 7342, 304430],
+    ['the-case-of-the-golden-idol', 166722, 1677770],
+    ['monument-valley', 8900, 1927720],
+    ['tangle-tower', 123775, 359510],
+    ['the-room-4-old-sins', 27725, 1361320],
+    ['the-past-within', 147340, 1515210],
+    ['chants-of-sennaar', 198499, 1931770],
+    ['machinarium', 2990, 40700],
+    ['cocoon', 204627, 1497440],
+    ['the-swapper', 5892, 231160],
+  ],
+};
+
+// Live score changes can reorder the exact same twelve games. Only order
+// the qualified selection, never fill a missing slot from a stored identity.
+export function reviewedOrder(slug, ids, qualified) {
+  if (!Object.hasOwn(reviewedEditions, slug)) return ids;
+  const positions = new Map(reviewedEditions[slug].map(([name], index) => [name, index]));
+  const position = id => positions.get(qualified.get(id)?.slug) ?? Infinity;
+  return [...ids].sort((a, b) => position(a) - position(b));
+}
+
+// Check freshly requalified rows, never the lossy cursor data. Preserve any
+// different existing membership even if its seed hash is otherwise valid.
+export function matchesReviewedEdition(slug, selected, savedIds) {
+  if (!Object.hasOwn(reviewedEditions, slug)) return false;
+  const expected = reviewedEditions[slug];
+  return selected.length === 12 && expected.length === selected.length &&
+    new Set(selected.map(row => row?.id)).size === selected.length &&
+    (!savedIds.length || (savedIds.length === selected.length &&
+      savedIds.every((id, index) => id === selected[index]?.id))) &&
+    expected.every(([name, igdb, steam], index) => {
+      const row = selected[index];
+      return row?.slug === name && uuid.test(row.id) &&
+        Number(row.igdb_id) === igdb && Number(row.steam_app_id) === steam;
+    });
+}
+
 export function updateCuratedShortlists(slugs, checkpoint, rows, now) {
   const { cursor = firstCursor, shortlists = {} } = checkpoint ?? {};
   assert.ok(uuid.test(cursor) && rows.length <= pageSize, 'Invalid shared curation checkpoint or page');
@@ -26,6 +85,8 @@ export function updateCuratedShortlists(slugs, checkpoint, rows, now) {
     const candidates = saved.filter(item => !revisited.has(item.id) && now >= item.observedAt && now - item.observedAt <= maximumAge);
     for (const row of rows) {
       if (!editorialExclusion(slug, row, day)) candidates.push({ id: row.id, score: row.score ?? 0,
+        // compareEditorialGames needs this before trimming to 24 candidates.
+        ...(slug === 'puzzle-adventures' && { slug: row.slug }),
         review_count: row.review_count ?? 0, current_players: row.current_players ?? 0, observedAt: now });
     }
     candidates.sort((a, b) => compareEditorialGames(slug, a, b));

@@ -2,7 +2,9 @@
 import { mapGameRowAt } from '../db/mappers';
 import type { GameRow } from '../supabase/types';
 import { catalogueCredits, catalogueDrawbacks } from '../external/catalogue-credits.mjs';
-import { developerHubCredits, reviewedGameMetadata } from './reviewed-game-metadata.mjs';
+import { developerHubCredits, reviewedGameMetadata, reviewedHubMemberships, reviewedStoreDevelopers } from './reviewed-game-metadata.mjs';
+import { sitemapRowPaths } from '../seo/sitemap-snapshot.mjs';
+import { buildStudioDirectory } from '../services/studio-directory';
 import { getGameNotices } from './gameNotices';
 
 const row = {
@@ -16,6 +18,28 @@ const row = {
 const now = Date.parse('2026-12-23T12:00Z');
 
 describe('store evidence and role safety',()=>{
+  it('keeps Terraria PC credits consistent across cards, studios and sitemap without changing score eligibility',()=>{
+    const terraria={id:'3c3b1bf3-cb8b-49c2-a2e0-5f8d9aae73c2',slug:'terraria',steam_app_id:105600,
+      developer:'Engine Software',publisher:'505 Games',title:'Terraria',igdb_id:1879,rawg_id:422,
+      platforms:['Xbox One','PlayStation 4','iOS','PC','macOS','Linux','Nintendo Switch','Android'],
+      release_date:'2011-05-16',cover_image:'cover',has_art:true};
+    expect(reviewedGameMetadata(terraria)).toEqual({developer:'Re-Logic',publisher:'Re-Logic'});
+    const game=mapGameRowAt({...row,...terraria} as unknown as GameRow,now);
+    expect(game).toMatchObject({developer:'Re-Logic',publisher:'Re-Logic',platforms:terraria.platforms,
+      releaseDate:'2011-05-16',score:69,reviewCount:row.review_count});
+    expect(getGameNotices(game)[0].body).toContain('PlayStation Vita');
+    expect(getGameNotices({...game,id:'different'})).toEqual([]);
+    expect(developerHubCredits(terraria)).toEqual(['Re-Logic']);
+    expect(reviewedHubMemberships.some(([id,,,,name])=>id===terraria.id && name==='Re-Logic')).toBe(true);
+    expect(reviewedStoreDevelopers.some(([id])=>id===terraria.id)).toBe(false);
+    expect(buildStudioDirectory([terraria])).toEqual([{name:'Re-Logic',slug:'re-logic',count:1,sample:'Terraria'}]);
+    expect(sitemapRowPaths('games',terraria)).toEqual(['/game/terraria','/developers/re-logic']);
+    for(const change of [{id:'other'},{slug:'other'},{steam_app_id:1},{igdb_id:2},{rawg_id:3},{title:'Terraria Deluxe'}])
+      expect(reviewedGameMetadata({...terraria,...change})).toEqual({});
+    expect(reviewedGameMetadata({...terraria,developer:'New team'})).toEqual({publisher:'Re-Logic'});
+    expect(reviewedGameMetadata({...terraria,publisher:'New label'})).toEqual({developer:'Re-Logic'});
+    expect(reviewedGameMetadata({...terraria,developer:'Re-Logic',publisher:'Re-Logic'})).toEqual({});
+  });
   it('keeps distinct original and full milestones, studio, editions and score inputs',()=>{
     const game=mapGameRowAt(row as unknown as GameRow,now);
     expect(game).toMatchObject({

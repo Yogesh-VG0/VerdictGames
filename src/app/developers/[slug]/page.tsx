@@ -3,14 +3,16 @@ import { notFound } from 'next/navigation';
 import DeveloperClientPage from '@/components/DeveloperClientPage';
 import { DEVELOPER_PAGE_REVALIDATE_SECONDS, loadDeveloperHub } from '@/lib/services/developers';
 import { SITE_URL, buildSocialMetadata } from '@/lib/seo';
-export const revalidate = 3600;
+// Only the public document uses the six-hour budget. API observation
+// freshness, negative lookups and visibility admission remain independent.
+export const revalidate = 21600;
 if (DEVELOPER_PAGE_REVALIDATE_SECONDS !== revalidate) throw new Error('Developer page and data cache intervals must agree.');
 export const maxDuration = 30;
 export function generateStaticParams() { return []; }
 type Props = { params: Promise<{ slug: string }> };
 export async function generateMetadata({ params }: Props): Promise<Metadata> {
   const { slug } = await params;
-  const hub = await loadDeveloperHub(slug);
+  const hub = await loadDeveloperHub(slug, true);
   if (!hub) return { title: 'Developer Not Found', robots: { index: false, follow: true } };
   const title = hub.name + ' | Developer Hub';
   const description = 'Browse ' + hub.gameCount + ' games by ' + hub.name + ', with verdict scores, reviews and platforms.';
@@ -19,7 +21,7 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
 }
 export default async function DeveloperPage({ params }: Props) {
   const { slug } = await params;
-  const hub = await loadDeveloperHub(slug);
+  const hub = await loadDeveloperHub(slug, true);
   if (!hub) notFound();
   const { name, gameCount, averageScore } = hub;
   const games = hub.games.map(game => {

@@ -146,10 +146,21 @@ export const reviewedTitles = [
   { id: '655d25a2-fcb9-4c1d-bbef-52eed279f41f', slug: 'mixtape-2025', app: 2582320, previous: 'Mixtape (2025)', title: 'Mixtape' },
 ];
 
+// Steam's PC credits differ from the console port credits. Keep this separate
+// from reviewedStoreDevelopers, which is also used to qualify score repairs.
+// https://store.steampowered.com/app/105600/Terraria/
+// https://505games.com/games/terraria/
+const terrariaPC = {
+  id: '3c3b1bf3-cb8b-49c2-a2e0-5f8d9aae73c2', slug: 'terraria', app: 105600,
+  rawg: 422, igdb: 1879, previous: '505 Games', publisher: 'Re-Logic',
+  previousStudio: 'Engine Software', developer: 'Re-Logic',
+};
+
 // Current store publisher for a changed credit. Match the recorded value so
 // that later source or editorial changes take precedence.
 // https://store.steampowered.com/app/513710/SCUM/
 export const reviewedPublishers = [
+  terrariaPC,
   { id: '84b47c7c-6ef0-4afd-8e52-30f73259f080', slug: 'scum', app: 513710, previous: 'Devolver Digital', publisher: 'Gamepires' },
 ];
 
@@ -165,8 +176,12 @@ export function reviewedGameMetadata(row) {
   const exact = entry => entry.id === row.id && entry.slug === row.slug && entry.app === row.steam_app_id;
   const renamed = reviewedTitles.find(entry => exact(entry) && entry.previous === row.title);
   if (renamed) patch.title = renamed.title;
-  const published = reviewedPublishers.find(entry => exact(entry) && entry.previous === row.publisher);
+  const published = reviewedPublishers.find(entry => exact(entry) && entry.previous === row.publisher &&
+    (entry !== terrariaPC || terrariaIdentity(row)));
   if (published) patch.publisher = published.publisher;
+  if (exact(terrariaPC) && row.developer === terrariaPC.previousStudio && terrariaIdentity(row)) {
+    patch.developer = terrariaPC.developer;
+  }
   // Storefront and IGDB 5574 distinguish the current PC credits from
   // Telltale's 2016 console publishing credit. Preserve legacy platforms.
   if (row.id === '0cc4b64d-b705-4e87-92e5-e8dd03ba8e9b' && row.slug === '7-days-to-die' &&
@@ -180,6 +195,14 @@ export function reviewedGameMetadata(row) {
     }
   }
   return patch;
+}
+
+// The studio directory has only the catalogue ID, slug and Steam app. Check
+// additional evidence whenever it is available on a richer projection.
+function terrariaIdentity(row) {
+  return (row.title == null || row.title === 'Terraria') &&
+    (row.rawg_id == null || row.rawg_id === terrariaPC.rawg) &&
+    (row.igdb_id == null || row.igdb_id === terrariaPC.igdb);
 }
 
 // Verified on 2026-12-20 against the exact Steam app's English appdetails.
@@ -353,7 +376,10 @@ const coDevelopers = [
   // Konami confirms M2 developed the adaptation https://www.konami.com/games/us/en/topics/1254/
   ["7f1a292a-7c7f-4293-9727-5cabd8cd770a", "castlevania-anniversary-collection", 1018010, "Konami Digital Entertainment", "M2"],
 ];
-export const reviewedHubMemberships = [...reviewedStoreDevelopers, ...coDevelopers];
+/** @type {typeof reviewedStoreDevelopers} */
+export const reviewedHubMemberships = [...reviewedStoreDevelopers, ...coDevelopers,
+  [terrariaPC.id, terrariaPC.slug, terrariaPC.app, terrariaPC.previousStudio, terrariaPC.developer],
+];
 
 /** @param {Parameters<typeof reviewedGameMetadata>[0]} row */
 export function developerHubCredits(row) {

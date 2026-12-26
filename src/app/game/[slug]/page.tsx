@@ -2,19 +2,21 @@
 import { notFound, redirect } from "next/navigation";
 import GameDetailClientPage from "@/components/GameDetailClientPage";
 import {
-  GAME_DETAIL_REVALIDATE_SECONDS,
+  GAME_DOCUMENT_REVALIDATE_SECONDS,
   loadGameDetail,
 } from "@/lib/services/game-detail";
 import { buildSocialMetadata, DEFAULT_OG_IMAGE, getGameDatePublished, serializeJsonLd, SITE_URL } from "@/lib/seo";
 
-export const revalidate = 3600;
+// Only the public document uses the six-hour budget. API observation
+// freshness, negative lookups and visibility admission remain independent.
+export const revalidate = 21600;
 export const maxDuration = 30;
 
 // Generate on first visit, then serve cached HTML. Query strings do not change
 // the canonical game; RAWG ID resolution remains available through the API.
 export function generateStaticParams() { return []; }
 
-if (GAME_DETAIL_REVALIDATE_SECONDS !== revalidate) {
+if (GAME_DOCUMENT_REVALIDATE_SECONDS !== revalidate) {
   throw new Error("Game detail page revalidate must stay aligned with the shared game detail loader contract.");
 }
 

@@ -78,7 +78,12 @@ describe('bounded Recently Added cohort',()=>{
     } }, { headers: { 'Cache-Control': 'private, no-store', 'X-Verdict-Catalogue-Generation': 'a'.repeat(64),
       'X-Verdict-Catalogue-Certificate': 'c'.repeat(64), 'X-Verdict-Catalogue-Expires': String(Date.now() + 60_000) } })));
     try {
-      const page = await readAuthoritativePreparedBrowse({ ...request, query: 'Game 0', sort: 'relevance' });
+      const lookup = () => readAuthoritativePreparedBrowse({ ...request, query: 'Game 0', sort: 'relevance' });
+      const [page, concurrent] = await Promise.all([lookup(), lookup()]);
+      expect(concurrent).toEqual(page);
+      expect(state.calls).toHaveLength(1);
+      await lookup();
+      expect(state.calls).toHaveLength(2);
       expect(page?.items).toEqual([expect.objectContaining({ id, slug: original.slug, coverImage: cover, verdictScore: 90 })]);
       expect(state.calls[0].columns.split(',')).toContain('last_enriched_at');
       expect(state.cache.size).toBe(0);

@@ -1,5 +1,24 @@
-import { expect, it, vi } from 'vitest';
-import { decodePublic, encodePublic, compactPublicCache } from './compact-public-cache';
+import { createRequire } from 'node:module';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+
+createRequire(import.meta.url)('next/dist/server/node-environment');
+const { decodePublic, encodePublic, compactPublicCache } = await import('./compact-public-cache');
+
+// Run the installed Next implementation outside an App render. Here it
+// awaits writes directly, so a failed write can reject after a good query.
+function backend() {
+  return {
+    generateSimpleCacheKey: vi.fn(async (key: string) => key),
+    get: vi.fn<() => Promise<unknown>>().mockResolvedValue(null),
+    set: vi.fn<() => Promise<void>>().mockResolvedValue(undefined),
+  };
+}
+let cache: ReturnType<typeof backend>;
+beforeEach(() => {
+  cache = backend();
+  vi.stubGlobal('__incrementalCache', cache);
+});
+afterEach(() => vi.unstubAllGlobals());
 
 it('preserves ordinary JSON values, including empty and null results',()=>{
   for (const value of [null,false,[],0,'', {gzip:'not an envelope'}]) {
@@ -17,8 +36,6 @@ it('bounds expansion, rejects damaged data and round-trips Unicode',()=>{
   expect(()=>encodePublic('a'.repeat(2*1024*1024))).toThrow();
 });
 
-vi.mock('next/cache', () => ({ unstable_cache: (read: unknown) => read }));
-
 it('delivers oversized public reads once without caching and propagates source failures',async()=>{
   const value = 'x'.repeat(2*1024*1024);
   const read = vi.fn().mockResolvedValueOnce(value).mockRejectedValueOnce(new Error('source'));
@@ -26,4 +43,98 @@ it('delivers oversized public reads once without caching and propagates source f
   expect(await cached()).toBe(value);
   await expect(cached()).rejects.toThrow('source');
   expect(read).toHaveBeenCalledTimes(2);
+  expect(cache.set).not.toHaveBeenCalled();
+});
+
+it('returns the resolved source once on write rejection and keeps tags and the existing key', async () => {
+  cache.set.mockRejectedValue(new Error('cache write unavailable'));
+  const read = vi.fn(async (slug: string): Promise<string | null> => slug);
+  const get = compactPublicCache(read, ['games-v1'], { revalidate: 300, tags: ['games'] });
+  expect(await get('demo')).toBe('demo');
+  expect(read).toHaveBeenCalledTimes(1);
+  expect(cache.generateSimpleCacheKey).toHaveBeenCalledWith(
+    'function () { [native code] }-games-v1,public-json-gz1-["demo"]');
+  expect(cache.set).toHaveBeenCalledWith(expect.any(String), expect.objectContaining({ revalidate: 300 }),
+    expect.objectContaining({ tags: ['games'] }));
+  read.mockResolvedValueOnce(null);
+  expect(await get('demo')).toBeNull();
+  expect(read).toHaveBeenCalledTimes(2);
+});
+
+it('shares a pending fallback across identical reads and forgets failed and successful requests', async () => {
+  cache.get.mockRejectedValue(new Error('cache unavailable'));
+  const failure = new Error('source unavailable');
+  const read = vi.fn(async (id: number) => id).mockRejectedValueOnce(failure);
+  const get = compactPublicCache(read, ['cards-v1'], { revalidate: 300 });
+  const failures = await Promise.allSettled([get(1), get(1)]);
+  expect(failures).toEqual(Array(2).fill({ status: 'rejected', reason: failure }));
+  expect(read).toHaveBeenCalledTimes(1);
+  expect(await Promise.all([get(1), get(1), get(2)])).toEqual([1, 1, 2]);
+  expect(read).toHaveBeenCalledTimes(3);
+  await get(1);
+  expect(read).toHaveBeenCalledTimes(4);
+  expect(cache.set).not.toHaveBeenCalled();
+});
+
+it('coalesces cold source work within one namespace without skipping independent render cache checks', async () => {
+  const a = vi.fn(async (id: number) => id);
+  const b = vi.fn(async (id: number) => -id);
+  const get = compactPublicCache(a, ['v1'], { revalidate: 60 });
+  const other = compactPublicCache(b, ['v2'], { revalidate: 60 });
+  expect(await Promise.all([get(8), get(8), other(8)])).toEqual([8, 8, -8]);
+  expect(a).toHaveBeenCalledTimes(1);
+  expect(b).toHaveBeenCalledTimes(1);
+  expect(cache.get).toHaveBeenCalledTimes(3);
+});
+
+it('uses a healthy hit and falls back on damaged JSON or a corrupt gzip envelope', async () => {
+  const hit = (body: string) => ({ value: { kind: 'FETCH', data: { body } } });
+  cache.get.mockResolvedValueOnce(hit('{"json":false}')).mockResolvedValueOnce(hit('{'))
+    .mockResolvedValueOnce(hit('{"gzip":"broken"}')).mockResolvedValueOnce(hit('{"json":null,"extra":1}'));
+  const read = vi.fn(async () => true);
+  const get = compactPublicCache(read, ['recovery'], { revalidate: 120 });
+  expect(await get()).toBe(false);
+  for (let i = 0; i < 3; i++) expect(await get()).toBe(true);
+  expect(read).toHaveBeenCalledTimes(3);
+  expect(cache.set).not.toHaveBeenCalled();
+});
+
+it('never starts a source read after cancellation or Next control flow', async () => {
+  const read = vi.fn(async () => 'unexpected');
+  const get = compactPublicCache(read, ['deadlines'], { revalidate: 60 });
+  for (const error of [new DOMException('cancelled', 'AbortError'),
+    new DOMException('expired', 'TimeoutError'), Object.assign(new Error(), { digest: 'NEXT_HTTP_ERROR_FALLBACK;404' })]) {
+    cache.get.mockRejectedValueOnce(error);
+    await expect(get()).rejects.toBe(error);
+  }
+  expect(read).not.toHaveBeenCalled();
+});
+
+it('keeps an App render usable when Next schedules a deferred persistence failure', async () => {
+  const { workAsyncStorage } = createRequire(import.meta.url)('next/dist/server/app-render/work-async-storage.external');
+  const error = new Error('write rejected');
+  cache.set.mockRejectedValue(error);
+  const read = vi.fn(async () => ({ title: 'Public fixture' }));
+  const get = compactPublicCache(read, ['app-render'], { revalidate: 60 });
+  const store = { route: '/public', incrementalCache: cache, pendingRevalidates: {} };
+  const result = await workAsyncStorage.run(store, get);
+  // App Router owns these promises after the render. Observe them here as
+  // the framework would, without patching its request store in the helper.
+  const writes = await Promise.allSettled(Object.values(store.pendingRevalidates));
+  expect(writes).toEqual([{ status: 'rejected', reason: error }]);
+  expect(result).toEqual({ title: 'Public fixture' });
+  expect(read).toHaveBeenCalledTimes(1);
+});
+
+it('bounds pending keys and releases them after a burst', async () => {
+  const read = vi.fn(async (key: string) => key);
+  const get = compactPublicCache(read, ['bounded'], { revalidate: 300 });
+  const keys = Array.from({ length: 33 }, (_, index) => String(index));
+  const burst = [...keys, '0', '32'];
+  expect(await Promise.all(burst.map(key => get(key)))).toEqual(burst);
+  expect(read).toHaveBeenCalledTimes(34);
+  await Promise.all([get('32'), get('32')]);
+  expect(read).toHaveBeenCalledTimes(35);
+  await Promise.all([get('x'.repeat(17_000)), get('x'.repeat(17_000))]);
+  expect(read).toHaveBeenCalledTimes(37);
 });

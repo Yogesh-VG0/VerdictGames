@@ -93,7 +93,7 @@ export function ExploreHeader({ title, count, description, ...scope }: Scope & {
     : scope.activeTab === 'recent' ? 'var(--rail-releases)'
     : scope.sort === 'trending' ? 'var(--rail-trending)' : 'var(--rail-picks)';
   return (
-    <header className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
+    <header className="flex flex-wrap items-center gap-x-7 gap-y-3">
       <div className="min-w-0">
         <h1 className="text-balance text-2xl font-bold leading-tight sm:text-3xl">
           <GradientText text={title} gradient={gradient} />
@@ -102,9 +102,9 @@ export function ExploreHeader({ title, count, description, ...scope }: Scope & {
       </div>
       <div className="flex grow items-center justify-between gap-2 sm:grow-0">
         <button type="button" aria-haspopup="dialog" aria-expanded={open} onClick={() => setOpen(true)}
-          className="inline-flex min-h-11 items-center gap-2 rounded-xl border border-accent/50 bg-accent/10 px-3 text-sm font-semibold text-foreground motion-safe:transition-colors hover:bg-accent/20 focus-visible:outline-2 focus-visible:outline-accent">
-          <LayoutGrid size={17} className="text-accent" aria-hidden="true" />
-          Explore collections
+          className="inline-flex min-h-11 items-center gap-2 rounded-xl border border-accent/60 bg-accent/10 px-4 text-sm font-semibold text-foreground motion-safe:transition-colors hover:bg-accent/20 aria-expanded:bg-accent/20 focus-visible:outline-2 focus-visible:outline-accent">
+          <LayoutGrid size={18} className="text-accent" aria-hidden="true" />
+          <GradientText text="Explore collections" gradient="var(--rail-picks)" />
           <ChevronDown size={17} aria-hidden="true" />
         </button>
         {count && <span className="shrink-0 text-xs tabular-nums text-secondary max-[359px]:sr-only lg:hidden">{count}</span>}

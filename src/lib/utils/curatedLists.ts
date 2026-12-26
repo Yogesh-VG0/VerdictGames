@@ -43,8 +43,23 @@ export function isUpcomingCuratedListGame(row: GameRow): boolean {
   );
 }
 
+// These verified base products describe later optional additions. Remove
+// only that clause from the classification input. Keep the original row
+// for public safety checks, display, scoring, and every other surface.
+export function curatedClassificationRow(row: GameRow): GameRow {
+  if (!row.description) return row;
+  const clause = row.slug === 'sonic-racing-crossworlds' && row.steam_app_id === 2486820 && row.rawg_id === 1004514
+    ? /guest characters from other franchises appear via downloadable content\./i
+    : row.slug === 'f1-25' && row.steam_app_id === 3059520 && row.rawg_id === 1004192
+      ? /2026 season set to be released as post-launch downloadable content\./i
+      : null;
+  if (!clause || !clause.test(row.description)) return row;
+  return { ...row, description: row.description.replace(clause, '') };
+}
+
 export function passesCuratedListSelection(list: CuratedListDescriptor, row: GameRow, releaseTiming?: ReleaseTiming): boolean {
-  if (list.is_system_managed && (editorialExclusion(list.slug, releaseTiming ? { ...row, releaseTiming } : row) || !isPrimaryDiscoveryGame(row))) return false;
+  const classified = list.is_system_managed ? curatedClassificationRow(row) : row;
+  if (list.is_system_managed && (editorialExclusion(list.slug, releaseTiming ? { ...row, releaseTiming } : row) || !isPrimaryDiscoveryGame(classified))) return false;
   if (isUpcomingSystemManagedList(list)) {
     return isUpcomingCuratedListGame(row)
       && isPrimaryDiscoveryGame(row)
@@ -52,5 +67,5 @@ export function passesCuratedListSelection(list: CuratedListDescriptor, row: Gam
   }
 
   return isSurfaceReady(row, "curatedList")
-    && (!list.is_system_managed || isQualityGame(row, "curatedList"));
+    && (!list.is_system_managed || isQualityGame(classified, "curatedList"));
 }

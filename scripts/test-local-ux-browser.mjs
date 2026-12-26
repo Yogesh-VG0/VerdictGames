@@ -105,6 +105,38 @@ try {
       await page.close();
     }
   }
+  // Hold every script until after the first tap. A normal Playwright
+  // navigation waits long enough to miss this server-rendered interaction.
+  if (phase === 'after' && !supplemental) {
+    const page = await browser.newPage({ viewport: { width: 390, height: 844 }, hasTouch: true, reducedMotion: 'reduce' });
+    const scripts = Promise.withResolvers();
+    try {
+      await page.route('**/*', async route => {
+        if (route.request().resourceType() === 'script') await scripts.promise;
+        return route.continue();
+      });
+      await page.goto(base + '/about', { waitUntil: 'commit' });
+      const you = page.getByRole('navigation', { name: 'Bottom navigation' }).getByRole('button', { name: 'You' });
+      const notice = page.getByText('Loading your account…', { exact: true });
+      await you.tap();
+      await notice.waitFor();
+      await page.keyboard.press('Escape');
+      await notice.waitFor({ state: 'hidden' });
+      await you.tap();
+      await notice.waitFor();
+      scripts.resolve();
+      const email = page.locator('#auth-email');
+      await email.waitFor();
+      assert.equal(await notice.isVisible(), false, 'The pending tap becomes one sign-in dialog');
+      await email.press('Escape');
+      await email.waitFor({ state: 'hidden' });
+      await you.tap();
+      await email.waitFor();
+    } finally {
+      scripts.resolve();
+      await page.close();
+    }
+  }
   const metrics = [];
   for (const theme of ['dark', 'light']) for (const [width, height] of (supplemental ? [] : [[390, 844], [768, 1024], [1440, 1000]])) {
     const context = await browser.newContext({ viewport: { width, height }, extraHTTPHeaders: { 'x-forwarded-for': `127.5.${theme === 'dark' ? 1 : 2}.${width % 250}` } });
@@ -297,10 +329,15 @@ try {
           assert.ok(rect && rect.x >= 0 && rect.x + rect.width <= width + 1, 'Final month is fully reachable');
           if (width === 390) {
             await page.setViewportSize({ width: 320, height });
+            const filters = page.getByRole('button', { name: 'Filters', exact: true });
+            assert.equal(await filters.getAttribute('aria-expanded'), 'false');
+            await filters.press('Enter');
+            assert.equal(await filters.getAttribute('aria-expanded'), 'true');
             const evidence = page.getByRole('combobox', { name: 'Filter by release evidence', exact: true });
             await evidence.selectOption('Unconfirmed');
             await page.getByRole('button', { name: 'Clear filters', exact: true }).waitFor();
-            await assertPhoneSelectionFits(evidence, 'Unconfirmed (0)');
+            assert.equal(await evidence.inputValue(), 'Unconfirmed');
+            await assertPhoneSelectionFits(evidence, 'Unconfirmed');
             await page.setViewportSize({ width, height });
           }
         }

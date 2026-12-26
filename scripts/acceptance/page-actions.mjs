@@ -141,20 +141,22 @@ await Promise.all(
         const options = main.getByRole('group', { name: 'Filter calendar by platform' }).getByRole('button');
         try {
           await p.setViewportSize({ width: 320, height: 780 });
-          const count = await options.count();
-          assert.ok(count > 1);
+          const select = main.getByRole('combobox', { name: 'Platform', exact:true });
+          await select.focus();
+          assert.ok(await select.evaluate(el => el === document.activeElement && el.getBoundingClientRect().right <= innerWidth));
+          assert.equal(await select.locator('option').count(), await main.locator('[aria-label="Filter calendar by platform"] button').count());
+          await select.press('Tab');
+          const filters = main.getByRole('button', {name: /^Filters/});
+          assert.ok(await filters.evaluate(el => el === document.activeElement));
+          await filters.press('Enter');
+          await main.getByRole('combobox', { name:'Event type' }).waitFor({state:'visible'});
+          await filters.press('Space');
+          await p.setViewportSize({ width: 1280, height: 780 });
+          assert.ok(await options.count() > 1);
           await options.first().focus();
-          for (const direction of [1, -1]) {
-            for (let step = 1; step < count; step++) {
-              await p.keyboard.press(direction === 1 ? 'Tab' : 'Shift+Tab');
-              const option = options.nth(direction === 1 ? step : count - 1 - step);
-              const visible = await option.evaluate(el => {
-                const button = el.getBoundingClientRect();
-                const rail = el.closest('[role="group"]').getBoundingClientRect();
-                return el === document.activeElement && button.left >= rail.left - 1 && button.right <= rail.right + 1;
-              });
-              assert.ok(visible, 'Keyboard focus clipped on ' + await option.innerText());
-            }
+          for (const option of (await options.all()).slice(1)) {
+            await p.keyboard.press('Tab');
+            assert.ok(await option.evaluate(el => el === document.activeElement && el.getBoundingClientRect().right <= innerWidth));
           }
         } finally {
           await p.setViewportSize(viewport);

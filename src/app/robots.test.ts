@@ -1,4 +1,4 @@
-import { expect, it } from 'vitest';
+import { afterEach, expect, it, vi } from 'vitest';
 import robots from './robots';
 
 it('advertises the signed and public community sitemaps without duplicating the catalogue alias', () => {
@@ -12,12 +12,18 @@ it('advertises the signed and public community sitemaps without duplicating the 
   })));
 });
 
-it('targets search crawlers only for query variants, keeping canonical discovery and retrieval', () => {
+afterEach(() => { vi.useRealTimers(); });
+
+it.each([
+  ['2027-01-20T18:29:59Z', ['/game/', '/developers/']],
+  ['2027-01-20T18:30:00Z', []],
+])('scopes temporary indexing guidance and automatically expires it at %s', (instant, temporary) => {
+  vi.useFakeTimers({now: Date.parse(instant)});
   const rules = robots().rules;
   if (!Array.isArray(rules)) throw Error('Missing rules');
   expect(rules[2]).toEqual({
     userAgent:['PerplexityBot','ExaSearchBot'],
     allow:['/','/compare?g1=*&g2='],
-    disallow:['/api/','/admin/','/compare?g1=','/search?q=','/search?*&q='],
+    disallow:['/api/','/admin/','/compare?g1=','/search?q=','/search?*&q=',...temporary],
   });
 });
