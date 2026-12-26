@@ -1,0 +1,7 @@
+{
+  "name": "verdict-maintenance-fixtures",
+  "private": true,
+  "dependencies": {
+    "@electric-sql/pglite": "0.3.14"
+  }
+}
