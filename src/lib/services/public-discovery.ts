@@ -1,4 +1,5 @@
 import { discoveryWindows } from './catalogue-window';
+import { catalogueProjection } from './catalogue-projection';
 import { reviewedSpelling, unreviewedSpellings } from '../utils/catalogue-spelling.mjs';
 import { isLegacySharedSteamListing } from '../utils/steam-identity.mjs';
 import { hasEarlyAccessSignal, hasKnownFullRelease, hasUnavailableStatus, hasUnreleasedStatus } from '../utils/release-status';
@@ -17,7 +18,8 @@ import { reviewedPendingCatalogueReleases } from './reviewed-catalogue-releases'
 import { finishAfterResponse, readCurrentOrSaved, readSavedOnly, requireSavedSnapshot, sharePending } from './saved-snapshot';
 
 const columns = rankColumns + ',confidence,score,monetization,is_free';
-const compactColumns = columns.split(',').filter(key => key !== 'description').join(',');
+const compact = catalogueProjection(columns.split(',').filter(key => key !== 'description').join(','));
+const classified = catalogueProjection(columns);
 // The production Data API admits 1,000 rows. Keep keyset pagination serial
 // and verify every page before replacing the shared last-good index.
 const limit = 1000;
@@ -126,17 +128,17 @@ function packSnapshot(index: object) {
 const snapshot = unstable_cache((async (denied:string[], {day:utcDay}: ReturnType<typeof discoveryWindows>['current']) => {
   requireSavedSnapshot();
   return prepareDiscoverySnapshot(denied,async (after,signal,size) => {
-  let query = getPublicSupabase().from('games').select(compactColumns,after ? {} : {count:'exact'})
+  let query = getPublicSupabase().from('games').select(compact.select,after ? {} : {count:'exact'})
     .not('id','in','('+denied.join(',')+')').order('id').limit(size);
   if (after) query = query.gt('id',after);
   const {data,error,count} = await query.abortSignal(signal);
   if (error) throw error;
-  return {data:data as unknown as Source[],count};
+  return {data:compact.decode<Source>(data),count};
 },utcDay,async (ids,signal) => {
-  const {data,error} = await getPublicSupabase().from('games').select(columns)
+  const {data,error} = await getPublicSupabase().from('games').select(classified.select)
     .in('id',ids).not('id','in','('+denied.join(',')+')').order('id').limit(ids.length).abortSignal(signal);
   if (error) throw error;
-  return data as unknown as Source[];
+  return classified.decode<Source>(data);
 });
 }).bind(null), ['discovery-public-v10',visibilityExclusions,evidenceRevision], {revalidate:21600,tags:['discovery-index','public-explore']});
 
