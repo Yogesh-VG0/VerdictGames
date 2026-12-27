@@ -7,6 +7,7 @@ import { GET as readStats } from './stats/route';
 import { GET as readUsers } from './users/route';
 
 const fixture = vi.hoisted(() => ({
+  authFailure: '',
   role: null as string | null,
   readError: '',
   rows: [] as Record<string, unknown>[],
@@ -14,7 +15,18 @@ const fixture = vi.hoisted(() => ({
 }));
 
 vi.mock('@/lib/supabase/auth', () => ({
-  getCurrentUser: async () => fixture.role ? { role: fixture.role } : null,
+  MissingProfileError: class extends Error {},
+  getCurrentUser: async (options?: { strict?: boolean }) => {
+    if (fixture.authFailure) {
+      if (!options?.strict) return null;
+      if (fixture.authFailure === 'missing') {
+        const { MissingProfileError } = await import('@/lib/supabase/auth');
+        throw new MissingProfileError();
+      }
+      throw new Error('sensitive upstream detail');
+    }
+    return fixture.role ? { role: fixture.role } : null;
+  },
 }));
 vi.mock('@/lib/supabase/server', () => ({
   getServerSupabase: () => ({ from: fixture.from }),
@@ -22,6 +34,7 @@ vi.mock('@/lib/supabase/server', () => ({
 
 describe('admin dashboard reads', () => {
   beforeEach(() => {
+    fixture.authFailure = '';
     fixture.role = 'admin';
     fixture.readError = '';
     fixture.rows = [];
@@ -62,6 +75,21 @@ describe('admin dashboard reads', () => {
         expect(response.headers.get('cache-control')).toContain('private, no-store');
         expect(response.headers.get('vary')).toBe('Cookie');
       }
+      expect(fixture.from).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each([['missing', 403], ['outage', 503]] as const)(
+    'keeps %s role lookup private and stops before any dashboard query',
+    async (failure, status) => {
+      fixture.authFailure = failure;
+      const response = await readStats();
+      expect(response.status).toBe(status);
+      expect(response.headers.get('retry-after')).toBe(status === 503 ? '30' : null);
+      expect(response.headers.get('cache-control')).toContain('private, no-store');
+      expect(response.headers.get('cdn-cache-control')).toBe('private, no-store');
+      expect(response.headers.get('vercel-cdn-cache-control')).toBe('private, no-store');
+      expect(await response.text()).not.toContain('sensitive upstream detail');
       expect(fixture.from).not.toHaveBeenCalled();
     },
   );
