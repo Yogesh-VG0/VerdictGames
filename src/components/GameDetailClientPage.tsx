@@ -708,7 +708,7 @@ export default function GameDetailClientPage({
           </div>
           </div>
         </div>
-        <nav aria-label="On this game page" className="mb-4 flex flex-wrap items-center gap-x-3 border-b border-border sm:mb-6 sm:gap-x-6">
+        <nav aria-label="On this game page" className="mb-4 border-b border-border max-md:text-balance sm:mb-6 md:flex md:flex-wrap md:items-center md:gap-x-6">
           {[
             { id: "game-verdict", label: "Verdict" },
             { id: "game-overview", label: "Overview" },
@@ -718,7 +718,7 @@ export default function GameDetailClientPage({
             ...(hasRequirements ? [{ id: "game-requirements", label: "Requirements" }] : []),
             ...(!isPreviewGame ? [{ id: "game-reviews", label: "Player reviews", short: "Reviews" }] : []),
           ].map(({ id, label, ...option }) => (
-            <a key={id} href={`#${id}`} className="inline-flex min-h-11 items-center text-sm font-medium text-secondary hover:text-accent focus-visible:outline-2 focus-visible:outline-accent">
+            <a key={id} href={`#${id}`} className="inline-flex min-h-11 items-center max-md:me-4 max-md:last:me-0 text-sm font-medium text-secondary hover:text-accent focus-visible:outline-2 focus-visible:outline-accent">
               {"short" in option ? (
                 <>
                   <span className="sm:hidden">{option.short}</span>
