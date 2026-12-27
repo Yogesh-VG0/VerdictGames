@@ -227,6 +227,12 @@ export default function GameDetailClientPage({
     refetchOnMount: query => {
       const snapshot = query.state.data;
       if (!snapshot?.steamAppId || (deferredActivity && !snapshot.playersUpdatedAt)) return true;
+      // A successful detail read may legitimately have no player sample.
+      // Keep the initial lookup and error retries, then use the normal
+      // 60-second stale window on Back. Never treat absence as zero players.
+      if (!snapshot.playersUpdatedAt && query.state.status === "success" &&
+          query.state.dataUpdateCount > 0 && snapshot.id === initialGame.id &&
+          snapshot.slug === slug && snapshot.steamAppId === initialGame.steamAppId) return true;
       const age = Date.now() - Date.parse(snapshot.playersUpdatedAt ?? '');
       return Number.isFinite(age) && age >= 0 && age < LIVE_PLAYER_FRESHNESS_MS ? true : 'always';
     },
