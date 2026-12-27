@@ -7,25 +7,29 @@ import { usePathname, useSearchParams } from 'next/navigation';
 export default function NavigationProgress() {
   const pathname = usePathname();
   const search = useSearchParams().toString();
-  const current = pathname + (search ? `?${search}` : '');
-  const [target, setTarget] = useState<string | null>(null);
-  const pending = target !== null && target !== current;
+  // Dispose of the completed navigation and its timer on any route commit,
+  // including canonical redirects. A later filter change must not revive it.
+  return <PageProgress key={pathname + '?' + search} />;
+}
+
+function PageProgress() {
+  const [pending, setPending] = useState(false);
 
   useEffect(() => {
     let timer: ReturnType<typeof setTimeout>;
     const onClick = (event: MouseEvent) => {
       if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
-      const anchor = (event.target as Element)?.closest('a');
-      if (!anchor || anchor.download || (anchor.target && anchor.target !== '_self')) return;
+      const anchor = event.target instanceof Element ? event.target.closest('a[href]') : null;
+      if (!(anchor instanceof HTMLAnchorElement) || anchor.hasAttribute('download') || (anchor.target && anchor.target !== '_self')) return;
       const url = new URL(anchor.href, location.href);
       const next = url.pathname + url.search;
       if (url.origin !== location.origin || next === location.pathname + location.search) return;
-      setTarget(next);
+      setPending(true);
       clearTimeout(timer);
-      timer = setTimeout(() => setTarget(null), 20000);
+      timer = setTimeout(() => setPending(false), 20000);
     };
     document.addEventListener('click', onClick, true);
-    const clear = () => setTarget(null);
+    const clear = () => { clearTimeout(timer); setPending(false); };
     window.addEventListener('pageshow', clear);
     window.addEventListener('popstate', clear);
     return () => { document.removeEventListener('click', onClick, true); window.removeEventListener('pageshow', clear); window.removeEventListener('popstate', clear); clearTimeout(timer); };
