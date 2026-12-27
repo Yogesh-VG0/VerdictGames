@@ -1,3 +1,5 @@
+import { completeDiscoverySources } from './complete-discovery-sources';
+export { completeDiscoverySources } from './complete-discovery-sources';
 import { discoveryWindows } from './catalogue-window';
 import { catalogueProjection } from './catalogue-projection';
 import { reviewedSpelling, unreviewedSpellings } from '../utils/catalogue-spelling.mjs';
@@ -31,31 +33,7 @@ type Source = Parameters<typeof isPublicContentAllowed>[0] & {
   explore_early_access?:boolean|null; platforms:string[]|null; genres:string[]|null;
 };
 
-// The existing before-write classifier checks description, title, tags and
-// genres. A false value can also mean an edition, so it cannot be treated as
-// an exclusion. Read those rows and any unclassified rows in full. Never
-// combine evidence from a later description with a different game's metadata.
 type FullRows = (ids:string[], signal:AbortSignal) => Promise<Source[]>;
-
-export async function completeDiscoverySources(games:Source[], signal:AbortSignal, readFull:FullRows) {
-  const missing = games.filter(game => game.explore_primary_safe !== true);
-  const complete = new Map<string,Source>();
-  // Keep the PostgREST URL below the proxy limit. Serial, two requests for
-  // the 253 exceptions in the December catalogue. The verified IDs already
-  // passed the withdrawal and ordering checks in the initial scan.
-  for (let i=0;i<missing.length;i+=128) {
-    signal.throwIfAborted();
-    const ids = missing.slice(i,i+128).map(row => row.id);
-    const rows = await readFull(ids,signal);
-    if (rows.length !== ids.length) throw new Error('Incomplete discovery classification');
-    rows.forEach((row,j) => {
-      if (row.id !== ids[j] || row.description !== null && typeof row.description !== 'string')
-        throw new Error('Invalid discovery classification');
-      complete.set(row.id,row);
-    });
-  }
-  return games.map(game => complete.get(game.id) ?? game);
-}
 
 export async function prepareDiscoverySnapshot(denied:string[], read:(
   after:string, signal:AbortSignal, size:number

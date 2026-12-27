@@ -17,6 +17,10 @@ const withdrawnPaths = new Set([
   'fbf1524bd1ecbfc5ba01ead13efbfa9e7a45aa9e0124cfdfeb32c41ba01ac12d',
 ]);
 
+// A previous sitemap window may survive deployment. Reuse it only under
+// the identical settled withdrawal set, including developer paths.
+export const withdrawalRevision = createHash('sha256').update([...withdrawnPaths].sort().join(',')).digest('hex');
+
 // API detail and panel routes share the page's settled identity. Never
 // match private account, library or administrative endpoints here.
 export function catalogueIdentityPath(pathname: string) {

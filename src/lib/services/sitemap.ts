@@ -1,3 +1,7 @@
+import { catalogueProjection } from './catalogue-projection';
+import type { GameRow } from '@/lib/supabase/types';
+import { completeDiscoverySources } from './complete-discovery-sources';
+import { withdrawalRevision, withdrawnCatalogueFallback } from '@/lib/catalogue-withdrawal-fallback';
 import { compactPublicCache } from './compact-public-cache';
 import { sitemapWindow } from './catalogue-window';
 import type { MetadataRoute } from "next";
@@ -6,7 +10,7 @@ import { collectSitemapRows } from "@/lib/seo/sitemap";
 import { isPublicSafeGame } from "@/lib/utils/publicSafety";
 import { buildStudioDirectory } from './studio-directory';
 import { listedStudioSlug } from '@/lib/utils/studio-display.mjs';
-import { GAME_DETAIL_SLUG_REDIRECTS } from '@/lib/services/game-detail';
+import { GAME_DETAIL_SLUG_REDIRECTS } from '@/lib/utils/game-slug-redirects.mjs';
 
 import { getServerSupabase } from "@/lib/supabase/server";
 import { getPublicSupabase } from "@/lib/supabase/public";
@@ -23,6 +27,11 @@ const readPublishedSnapshot = coalesceCatalogueRead(async () => {
   return (data as { paths: string[] }).paths;
 });
 
+const sitemapFields = 'id,slug,title,is_adult,developer,rawg_id,igdb_id,steam_app_id,cover_image,score,tags,genres,explore_primary_safe';
+type SitemapRow = Pick<GameRow, 'id' | 'slug' | 'title' | 'is_adult' | 'developer' | 'rawg_id' | 'igdb_id' |
+  'steam_app_id' | 'cover_image' | 'score' | 'tags' | 'genres'> & { explore_primary_safe: boolean | null };
+const summary = catalogueProjection(sitemapFields);
+const full = catalogueProjection(sitemapFields + ',description');
 const SITEMAP_REVALIDATE_SECONDS = 21600;
 
 export async function loadCommunitySitemap() {
@@ -54,12 +63,16 @@ export async function loadCommunitySitemap() {
   return { listPages, profilePages };
 }
 
+// Keep repeated origin, route, frequency and studio priority out of the
+// persistent value. Expand only when serializing the current response.
+type CatalogueLinks = { games: [slug: string, priority: number][]; studios: string[] };
+
 // Share a complete catalogue across edge locations. A new UTC window must
 // fetch fresh rows instead of letting a stale value populate another CDN window.
 const readSitemapWindow = (windowId: number) => {
   // Published games and studio links change together. Reuse the admission
   // tag so an insertion need not wait for the next six-hour catalogue scan.
-  return compactPublicCache((async (): Promise<MetadataRoute.Sitemap> => {
+  return compactPublicCache((async (): Promise<CatalogueLinks> => {
     requireSavedSnapshot();
     const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
     const key = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
@@ -68,38 +81,45 @@ const readSitemapWindow = (windowId: number) => {
     const supabase = getPublicSupabase();
 
     // Community URLs must reflect privacy changes immediately in their own no-store feed.
-    const games = await collectSitemapRows(async (after, size) => {
+    const compact = await collectSitemapRows(async (after, size) => {
       let query = supabase.from('games')
-        .select('id, slug, title, developer, steam_app_id, cover_image, score, tags, genres, description')
+        .select(summary.select)
         .order('id', { ascending: true }).limit(size);
       if (after) query = query.gt('id', after);
       const { data, error } = await query.abortSignal(AbortSignal.timeout(10000));
       if (error) throw error;
-      return data ?? [];
+      return summary.decode<SitemapRow>(data);
     }, 1000);
+
+    // The database checks descriptions on every relevant write. Only an
+    // explicit safe classification lets us omit that text. Fetch all fields
+    // together for exceptions so metadata cannot cross between snapshots.
+    const games = await completeDiscoverySources(compact, AbortSignal.timeout(10000), async (ids, signal) => {
+      const { data, error } = await supabase.from('games')
+        .select(full.select)
+        .in('id', ids).order('id').limit(ids.length).abortSignal(signal);
+      if (error) throw error;
+      return full.decode<SitemapRow & Pick<GameRow, 'description'>>(data);
+    });
 
     const publicGames = games.filter(game =>
       /^[a-z0-9-]{1,100}$/i.test(game.slug) && game.title && isPublicSafeGame(game)
       && !Object.hasOwn(GAME_DETAIL_SLUG_REDIRECTS, game.slug)
+      && !withdrawnCatalogueFallback("/game/" + game.slug)
     );
-    const gamePages: MetadataRoute.Sitemap = publicGames.map((game) => ({
-      url: `${SITE_URL}/game/${game.slug}`,
-      changeFrequency: "weekly" as const,
-      priority: game.score >= 80 ? 0.9 : game.score >= 50 ? 0.8 : 0.7,
-    }));
-
-    const developerPages: MetadataRoute.Sitemap = buildStudioDirectory(publicGames).map(({ slug }) => ({
-      url: `${SITE_URL}/developers/${slug}`, changeFrequency: 'weekly', priority: 0.6,
-    }));
-    return [...gamePages, ...developerPages];
-  }).bind(null), ["sitemap-catalogue-v12", evidenceRevision, String(windowId)], {
+    return {
+      games: publicGames.map(game => [game.slug, game.score >= 80 ? 0.9 : game.score >= 50 ? 0.8 : 0.7]),
+      studios: buildStudioDirectory(publicGames).map(({ slug }) => slug)
+        .filter(slug => !withdrawnCatalogueFallback('/developers/' + slug)),
+    };
+  }).bind(null), ["sitemap-catalogue-v14", evidenceRevision, withdrawalRevision, String(windowId)], {
     revalidate: SITEMAP_REVALIDATE_SECONDS, tags: ['public-explore'],
   })();
 };
 
 // A crawler must not wait for the first scan of a window. Give the scan eight
 // seconds, then serve the previous complete window while it finishes.
-const shareSitemap = sharePending<MetadataRoute.Sitemap>();
+const shareSitemap = sharePending<CatalogueLinks>();
 function getCachedDynamicSitemapPages() {
   const windowId = sitemapWindow(Date.now());
   return readCurrentOrSaved(shareSitemap(String(windowId), () => readSitemapWindow(windowId)),
@@ -133,12 +153,24 @@ export async function loadSitemap(): Promise<MetadataRoute.Sitemap> {
 
   if (process.env.SITEMAP_SNAPSHOT_ENABLED === 'true') {
     const paths = await readPublishedSnapshot();
-    return [...staticPages, ...paths.filter(path => path.startsWith("/game/") ||
-      (path.startsWith("/developers/") && listedStudioSlug(path.slice("/developers/".length)))).map(path => ({ url: SITE_URL + path }))];
+    const catalogue = paths.filter(path => {
+      if (withdrawnCatalogueFallback(path)) return false;
+      if (path.startsWith('/game/')) return true;
+      return path.startsWith('/developers/') && listedStudioSlug(path.slice('/developers/'.length));
+    });
+    return [...staticPages, ...catalogue.map(path => ({ url: SITE_URL + path }))];
   }
 
   // Dynamic game pages
   // Never return a partial catalog when a batch fails.
-  const dynamicPages = await getCachedDynamicSitemapPages();
-  return [...staticPages, ...dynamicPages];
+  const { games, studios } = await getCachedDynamicSitemapPages();
+  return [
+    ...staticPages,
+    ...games.map(([slug, priority]) => ({
+      url: SITE_URL + '/game/' + slug, changeFrequency: 'weekly' as const, priority,
+    })),
+    ...studios.map(slug => ({
+      url: SITE_URL + '/developers/' + slug, changeFrequency: 'weekly' as const, priority: 0.6,
+    })),
+  ];
 }
