@@ -640,7 +640,7 @@ export async function fetchHomepageTrendingCandidates(establishedIds?: readonly 
   const today = new Date(now).toISOString().slice(0, 10);
   const oldestObservation = new Date(now - PLAYER_MOMENTUM_LOOKBACK_MS).toISOString();
   const latestObservation = new Date(now).toISOString();
-  const base = () => supabase.from("games").select(REVIEWED_CARD_COLUMNS_WITH_DESC)
+  const base = () => supabase.from("games").select(REVIEWED_CARD_COLUMNS_WITH_DESC + ',is_adult')
     .lte("release_date", today).not("cover_image", "is", null).neq("cover_image", "");
 
   const activity = await measureHomepagePhase('database', () => base()
@@ -1371,7 +1371,7 @@ async function readCurrentHomepageHero() {
 }
 const readEstablishedTrendingIds = cacheHomepageRail('homepage-established-trending-ids-v2', 'refresh_trending',
   fetchEstablishedTrendingIds, 4 * 60 * 60);
-const cachedTrendingRows = cacheHomepageRail('homepage-trending-v6', 'refresh_trending',
+const cachedTrendingRows = cacheHomepageRail('homepage-trending-v7', 'refresh_trending',
   (ids: readonly string[]) => fetchHomepageTrendingCandidates(ids));
 const cachedTrending = async () => {
   // Keep the four-hour ID cache outside the five-minute data-cache callback.

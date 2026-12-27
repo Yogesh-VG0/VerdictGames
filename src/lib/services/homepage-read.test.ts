@@ -3,7 +3,7 @@ import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import HeroCarousel from '@/components/HeroCarousel';
 import { createHomepageSlots } from './homepage-slots';
-const state=vi.hoisted(()=>({responses:[] as unknown[],discovery:[] as unknown[], cacheSteps:[] as string[]}));
+const state=vi.hoisted(()=>({responses:[] as unknown[],discovery:[] as unknown[], cacheSteps:[] as string[], selects:[] as string[]}));
 vi.mock('@/lib/services/upcoming-snapshot',()=>({readCachedUpcomingSnapshot:async()=>({results:state.discovery})}));
 vi.mock('@/lib/services/community-ranking',()=>({readHomepageReleaseRanking:async()=>null}));
 vi.mock('next/cache',()=>({unstable_cache:(read:(...args:unknown[])=>unknown, keys:string[]) =>
@@ -11,6 +11,7 @@ vi.mock('next/cache',()=>({unstable_cache:(read:(...args:unknown[])=>unknown, ke
 vi.mock('@/lib/supabase/public',()=>({getPublicSupabase:()=>({from:()=>{
   const chain:Record<string,unknown>={};
   for(const key of ['select','eq','not','neq','gte','lte','lt','gt','order','limit','in','or','abortSignal'])chain[key]=()=>chain;
+  chain.select=(columns:string)=>{state.selects.push(columns);return chain;};
   chain.then=(resolve:(value:unknown)=>unknown,reject:(error:unknown)=>unknown)=>Promise.resolve(state.responses.shift()).then(resolve,reject);
   return chain;
 }})}));
@@ -169,7 +170,9 @@ describe('homepage trending read failures',()=>{
   state.responses=[{data:[{id:established.id}],error:null},{data:[fresh],error:null},
     {data:[{id:'popular'}],error:null},{data:[established],error:null},{data:[editorial],error:null}];
   await expect(readSharedActivityCandidates()).resolves.toEqual([fresh,{id:'popular'},established,editorial]);
-  expect(state.cacheSteps).toEqual(['homepage-established-trending-ids-v2','homepage-trending-v6']);
+  expect(state.cacheSteps).toEqual(['homepage-established-trending-ids-v2','homepage-trending-v7']);
+  for (const columns of state.selects.slice(-4))
+    expect(columns.split(',')).toEqual(expect.arrayContaining(['is_adult','description','tags','genres']));
  });
  it('keeps the primary recommendation pool on discovery failure and ranks only fresh member rows',async()=>{
   state.responses=[{data:[{id:'cached'}],error:null},{data:null,error:{code:'57014'}},
