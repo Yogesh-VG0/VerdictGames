@@ -163,6 +163,18 @@ describe("related-games candidate", () => {
     expect(mocks.calls.filter(call => call === "candidate")).toHaveLength(7);
   });
 
+  it("uses player capacity for scoring without a separate lookup when genre is known", async () => {
+    const target = { ...game, genres: ["Adventure"], tags: ["2 players"], developer: "", franchise: undefined };
+    mocks.rows = [
+      row("a", "Other Adventure", true),
+      row("b", "Shared Capacity", true, { tags: ["2 players"] }),
+      row("c", "Unrelated Racer", true, { genres: ["Racing"], tags: ["2 players"] }),
+    ];
+    expect((await getRelatedGamesForGame(target)).map(x => x.id)).toEqual(["b", "a"]);
+    expect(mocks.calls.filter(x => x === "candidate")).toHaveLength(1);
+    expect((await getRelatedGamesForGame({ ...target, genres: [] })).map(x => x.id)).toContain("c");
+  });
+
   it("uses the exact released query when a full genre prefix is not sufficient", async () => {
     mocks.rows = Array.from({ length: 43 }, (_, i) => row("prefix-" + i, "Title " + i, true, {
       release_date: i < 41 ? "2099-01-01" : "2020-01-01",
