@@ -326,11 +326,13 @@ export async function loadExplore(type: RawgListType, page = 1, pageSize = 20, y
       // The incumbent's database timeout must not trigger a second dynamic
       // ranking. A separately certified Browse projection can show matches
       // with explicit alternate ordering while the ranking is unavailable.
-      const { readAuthoritativePreparedBrowse } = await import('./search');
-      const saved = await readAuthoritativePreparedBrowse({
-        query: '', genre: genreName, platform: (platform || 'All') as import('@/lib/types').Platform | 'All',
-        year: '', monetization: 'All', sort: 'relevance', page,
-      });
+      const verified = (await import('./homepage-isr')).verifiedVercelHome();
+      const saved = verified
+        ? await (await import('./saved-genre')).savedGenrePage(genreName, platform, page, pageSize)
+        : await (await import('./search')).readAuthoritativePreparedBrowse({
+            query: '', genre: genreName, platform: (platform || 'All') as import('@/lib/types').Platform | 'All',
+            year: '', monetization: 'All', sort: 'relevance', page,
+          });
       if (!saved?.items.length) throw error;
       const visible: RawgListGameItem[] = saved.items.map(game => ({
         catalogueId: game.id, rawgId: game.rawgId ?? 0, slug: game.slug, name: game.title,
@@ -342,7 +344,8 @@ export async function loadExplore(type: RawgListType, page = 1, pageSize = 20, y
       }));
       return { count: saved.total, page, pageSize: saved.pageSize, hasNext: saved.hasMore, items: visible,
         source: 'catalogue', degraded: true, definition: 'Verified genre matches in Browse relevance order.',
-        notice: 'Genre rankings are temporarily unavailable. Showing catalogue matches in Browse order.' };
+        notice: verified ? 'Genre rankings are temporarily unavailable. Showing genre and tag matches in Browse order.'
+          : 'Genre rankings are temporarily unavailable. Showing catalogue matches in Browse order.' };
     }
     if (compact) {
       const visible=compact.rows.map(row=>projectExploreRow(row,now));

@@ -129,6 +129,23 @@ async function readIndex() {
     () => snapshot(denied,windows.current));
   const packed = await readCurrentOrSaved(build,
     () => readSavedOnly(() => snapshot(denied,windows.previous)), finishAfterResponse);
+  return decodeIndex(packed);
+}
+
+// Never join a full index build or start one after a ranking timeout. The
+// saved-only guard runs inside each cached builder, including on a cold miss.
+export async function savedBrowseIndex() {
+  const denied = checkedExclusions(process.env.VERDICT_DISCOVERY_EXCLUSIONS ?? '');
+  const windows = discoveryWindows(Date.now());
+  const packed = await readSavedOnly(() => snapshot(denied,windows.current)).catch(async error => {
+    const { unstable_rethrow } = await import('next/navigation');
+    unstable_rethrow(error);
+    return readSavedOnly(() => snapshot(denied,windows.previous));
+  });
+  return decodeIndex(packed);
+}
+
+function decodeIndex(packed: string) {
   if (current?.packed !== packed) {
     const index = JSON.parse(gunzipSync(Buffer.from(packed,'base64'),{maxOutputLength:16000000}).toString('utf8'));
     current = {packed,index};
