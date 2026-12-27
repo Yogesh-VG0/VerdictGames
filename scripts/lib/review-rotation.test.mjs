@@ -56,7 +56,7 @@ test('coverage treats missing and stale excerpts separately from successful runs
   const seen=[];
   const rejected=Array.from({length:77},(_,i)=>String(i));
   let reads=0;
-  const result=await reviewCoverage(async(parts,lower,upper,excluded)=>{
+  const result=await reviewCoverage(async(parts,lower,upper,reviewLower,reviewUpper,excluded)=>{
     const query=parts.join('?');
     if (++reads===1) {
       const legacy=lower;
@@ -74,6 +74,10 @@ test('coverage treats missing and stale excerpts separately from successful runs
       return [{total:5314,failed:6,unattended:14,rejected}];
     }
     seen.push([lower,upper]);
+    assert.deepEqual([reviewLower,reviewUpper],[lower,upper]);
+    assert.match(query,/inventory AS MATERIALIZED/);
+    assert.match(query,/WHERE id BETWEEN \?::uuid AND \?::uuid AND steam_app_id>0/);
+    assert.match(query,/JOIN inventory g ON g.id=c.game_id/);
     assert.equal(excluded,rejected);
     assert.match(query,/game_id BETWEEN \?::uuid AND \?::uuid/);
     assert.match(query,/g.id NOT IN \(SELECT unnest\(\?::uuid\[\]\)\)/);
@@ -158,14 +162,22 @@ test('PostgreSQL coverage rejects shared owners across partitions, missing claim
     INSERT INTO steam_reviews SELECT id,steam_app_id,now()+CASE steam_app_id WHEN 10 THEN interval '1 hour'
       WHEN 11 THEN interval '-30 days -23 hours -30 minutes' ELSE interval '-2 hours' END FROM games;
     INSERT INTO steam_review_refresh_state SELECT id,1,now() FROM games WHERE slug='test-3';
+    INSERT INTO games VALUES
+      ('3fffffff-ffff-ffff-ffff-ffffffffffff',41,'edge-left'),
+      ('40000000-0000-0000-0000-000000000000',42,'edge-right'),
+      ('ffffffff-ffff-ffff-ffff-ffffffffffff',43,'edge-last');
+    INSERT INTO game_sources SELECT id,'steam',steam_app_id::text FROM games WHERE slug LIKE 'edge-%';
+    INSERT INTO steam_reviews SELECT id,steam_app_id,now()-interval '1 hour' FROM games WHERE slug LIKE 'edge-%';
+    INSERT INTO steam_reviews SELECT id,999,now() FROM games WHERE slug='edge-right';
+    INSERT INTO steam_reviews SELECT id,steam_app_id,NULL FROM games WHERE slug='edge-last';
   `);
   await db.exec('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');
   const row = await reviewCoverage(async (parts,...values) => {
     const query = parts.reduce((s,part,i) => s+(i?'$'+i:'')+part,'');
     return (await db.query(query,values)).rows;
   });
-  assert.deepEqual(row, {total:6,unverified:3,failed:1,unattended:5,cached:2,
-    fresh72:1,fresh45:2,week:1,oldest_hours:744,backlog:4,missingOrInconsistent:4,belowPace:false});
+  assert.deepEqual(row, {total:9,unverified:3,failed:1,unattended:8,cached:3,
+    fresh72:2,fresh45:3,week:2,oldest_hours:744,backlog:6,missingOrInconsistent:6,belowPace:false});
   await db.exec('ROLLBACK');
 });
 
