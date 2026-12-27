@@ -33,6 +33,9 @@ import { formatDate, scoreColor, cn, scoreGlowClass, formatTimeAgo } from "@/lib
 import { displaySteamReviewEvidence, verdictConfidencePercent } from '@/lib/utils/scoring';
 import { formatReviewedSteamModes } from '@/lib/utils/reviewed-discovery-modes.mjs';
 import PlatformIcon, { PlatformMarks } from "@/components/ui/PlatformIcon";
+import { isProviderHeroArtwork } from "@/lib/utils/artwork-policy.mjs";
+import { igdbHeroImageLoader } from "@/lib/utils/image-loader";
+import { artworkKind } from "@/lib/utils/artwork";
 import HeroImage from "@/components/ui/HeroImage";
 import SafeImage from "@/components/ui/SafeImage";
 import ScoreRing from "@/components/ui/ScoreRing";
@@ -83,6 +86,54 @@ interface GameDetailClientPageProps {
 const SteamReviews = dynamic(() => import('@/components/SteamReviews'));
 
 /** Visual stat bar component */
+// Use the same record's portrait only after its landscape sources fail.
+// The frame stays fixed even when no artwork can be retrieved.
+function DetailHeroFallback({ poster }: { poster?: string }) {
+  const mark = <Gamepad2 aria-hidden="true" className="absolute right-[12%] top-[16%] size-20 text-violet-200/35 md:size-36" />;
+  return (
+    <div aria-hidden="true" className="absolute inset-0 bg-[radial-gradient(ellipse_at_76%_22%,#564189,transparent_58%),linear-gradient(120deg,#0b1227,#172946)]">
+      {poster ? (
+        <div className="absolute right-[8%] top-[6%] h-[56%] max-h-40 aspect-[3/4] md:right-[10%] md:h-[78%] md:max-h-80">
+          <SafeImage src={poster} alt="" fill sizes="(min-width: 768px) 324px, 120px"
+            className="rounded-lg object-contain drop-shadow-xl" fallback={mark} />
+        </div>
+      ) : mark}
+    </div>
+  );
+}
+
+// The two IGDB image sizes share one original. A failed server-rendered
+// image can finish before hydration. Check it at mount without rewriting src.
+function DetailScene({ scene, alternate, poster }: { scene?: string; alternate?: string; poster?: string }) {
+  const [source, setSource] = useState<"responsive" | "original" | "missing">("responsive");
+  const inspect = useCallback((image: HTMLImageElement | null) => {
+    if (image?.complete && !image.naturalWidth) setSource("original");
+  }, []);
+  const fallback = <DetailHeroFallback poster={poster} />;
+  if (!scene) return fallback;
+  if (!scene.startsWith("https://images.igdb.com/") || !isProviderHeroArtwork(scene)) {
+    return <HeroImage src={scene} alt="" alternate={alternate} priority fallback={fallback} />;
+  }
+  const small = igdbHeroImageLoader({ src: scene, width: 720 });
+  const large = igdbHeroImageLoader({ src: scene, width: 1920 });
+  if (source === "missing") return fallback;
+  if (source === "original") {
+    if (alternate) return <HeroImage src={alternate} alt="" eager fallback={fallback} />;
+    if (scene === small || scene === large) return fallback;
+    return (
+      // eslint-disable-next-line @next/next/no-img-element
+      <img key="original" alt="" className="absolute inset-0 size-full object-cover"
+        src={scene} decoding="async" onError={() => setSource("missing")} />
+    );
+  }
+  return (
+    // eslint-disable-next-line @next/next/no-img-element
+    <img ref={inspect} alt="" className="absolute inset-0 size-full object-cover" fetchPriority="high"
+      decoding="async" sizes="100vw" srcSet={small === large ? undefined : small + " 1280w, " + large + " 1920w"}
+      src={large} onError={() => setSource("original")} />
+  );
+}
+
 function StatBar({ value, max, label, color }: { value: number; max: number; label: string; color: string }) {
   const pct = Math.min((value / max) * 100, 100);
   return (
@@ -472,6 +523,10 @@ export default function GameDetailClientPage({
 
 
   const isPreviewGame = game.isPreview === true;
+  const poster = [game.coverImage, game.headerImage, game.heroArtworkFallback]
+    .find(url => url && artworkKind(url) === "cover") ?? undefined;
+  const scenes = [game.headerImage, game.heroArtworkFallback]
+    .filter((url): url is string => !!url && artworkKind(url) !== "cover");
   const hasRequirements = !!game.performanceNotes || (steamApp !== null && game.platforms.includes("PC"));
   const hasStores = !!(game.steamUrl || game.playStoreUrl || game.appStoreUrl || game.websiteUrl || (game.steamAppId && !isPreviewGame && !game.isFree));
   const previewRating = isPreviewGame && !game.isProvisional && game.previewSource === 'rawg'
@@ -503,18 +558,7 @@ export default function GameDetailClientPage({
       {/* ═══════════════ HERO ═══════════════ */}
       <section className="relative isolate flex min-h-[17.5rem] flex-col justify-end bg-slate-950 pt-16 md:min-h-[clamp(20rem,48vh,32rem)]">
         <div className="absolute inset-0 -z-10 overflow-hidden">
-          {game.headerImage ? (
-            <HeroImage
-              src={game.headerImage}
-              alt=""
-              alternate={game.heroArtworkFallback}
-              priority
-            />
-          ) : (
-            <div className="w-full h-full bg-gradient-to-br from-accent/20 via-surface to-pixel-cyan/10 flex items-center justify-center">
-              <Gamepad2 aria-hidden="true" className="size-16 text-accent/30" />
-            </div>
-          )}
+          <DetailScene key={scenes[0]} scene={scenes[0]} alternate={scenes[1] !== scenes[0] ? scenes[1] : undefined} poster={poster} />
           {/* Multi-layer gradients — always dark so images stay vibrant */}
           <div className="absolute inset-0 hero-gradient-bottom" />
           <div className="absolute inset-0 hero-gradient-right" />
@@ -664,18 +708,23 @@ export default function GameDetailClientPage({
           </div>
           </div>
         </div>
-        <nav aria-label="On this game page" className="mb-4 flex flex-wrap items-center gap-x-4 border-b border-border sm:mb-6 sm:gap-x-6">
+        <nav aria-label="On this game page" className="mb-4 flex flex-wrap items-center gap-x-3 border-b border-border sm:mb-6 sm:gap-x-6">
           {[
             { id: "game-verdict", label: "Verdict" },
             { id: "game-overview", label: "Overview" },
             { id: "game-details", label: "Details" },
             ...(game.screenshots.length || game.trailerUrl ? [{ id: "game-media", label: "Media" }] : []),
-            ...(hasStores ? [{ id: "game-stores", label: "Where to play" }] : []),
+            ...(hasStores ? [{ id: "game-stores", label: "Where to play", short: "Stores" }] : []),
             ...(hasRequirements ? [{ id: "game-requirements", label: "Requirements" }] : []),
-            ...(!isPreviewGame ? [{ id: "game-reviews", label: "Player reviews" }] : []),
-          ].map(({ id, label }) => (
+            ...(!isPreviewGame ? [{ id: "game-reviews", label: "Player reviews", short: "Reviews" }] : []),
+          ].map(({ id, label, ...option }) => (
             <a key={id} href={`#${id}`} className="inline-flex min-h-11 items-center text-sm font-medium text-secondary hover:text-accent focus-visible:outline-2 focus-visible:outline-accent">
-              {label}
+              {"short" in option ? (
+                <>
+                  <span className="sm:hidden">{option.short}</span>
+                  <span className="hidden sm:inline">{label}</span>
+                </>
+              ) : label}
             </a>
           ))}
         </nav>
