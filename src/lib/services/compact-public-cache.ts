@@ -36,7 +36,7 @@ export function decodePublic<T>(entry: Stored<T>): T {
 
 export function compactPublicCache<Args extends unknown[], T>(
   read: (...args: Args) => Promise<T>, keys: string[],
-  options: { revalidate: number; tags?: string[] },
+  { awaitSourceRefresh, ...options }: { revalidate: number; tags?: string[]; awaitSourceRefresh?: boolean },
   sharePublicApiRead?: (key: string, read: () => Promise<T>) => Promise<T>,
 ) {
   // Every render must still visit Next for its own tags and freshness.
@@ -68,7 +68,12 @@ export function compactPublicCache<Args extends unknown[], T>(
     // Next includes all three in its cross-deployment cache key.
     const cached = unstable_cache(fill.bind(null), [...keys,'public-json-gz1'], options);
     try {
-      return decodePublic<T>(await cached(...args));
+      const entry = await cached(...args);
+      // Next can resolve a failed foreground refresh with its old envelope.
+      // An ISR render must not renew that old result for another full interval.
+      // Follow only the source promise already started by this lookup.
+      if (awaitSourceRefresh && attempt) return attempt;
+      return decodePublic<T>(entry);
     } catch (error) {
       unstable_rethrow(error);
       if (attempt) return attempt;

@@ -29,7 +29,17 @@ const DEVELOPER_API_REVALIDATE_SECONDS = 3600;
 
 const PUBLIC_DATABASE_READ_TIMEOUT_MS = 10_000;
 
-const loadDeveloperDirectorySnapshot = compactPublicCache(coalesceCatalogueRead(async () => {
+// Keep API stale-while-revalidate behavior. Both callers share the same
+// persisted key, and only the document must wait for a refresh it starts.
+function directoryReader<T>(
+  read: () => Promise<T>, keys: string[], options: { revalidate: number; tags?: string[] },
+) {
+  const api = compactPublicCache(read, keys, options);
+  const document = compactPublicCache(read, keys, { ...options, awaitSourceRefresh: true });
+  return (documentRead: boolean) => documentRead ? document() : api();
+}
+
+const loadDeveloperDirectorySnapshot = directoryReader(coalesceCatalogueRead(async () => {
   const { data, error } = await getServerSupabase().from('gx_cache').select('payload')
     .eq('feed_key', developerDirectoryKey).abortSignal(AbortSignal.timeout(1500)).maybeSingle();
   const payload = data?.payload;
@@ -66,7 +76,7 @@ function groupDeveloperNames(names: Iterable<string>) {
 // Opt in only after the invoker function has been independently qualified.
 // The array is one scalar result, not a PostgREST row page. Never sort again
 // in JS: the database collation determines the preferred spelling.
-const loadDistinctDirectory = compactPublicCache(async () => {
+const loadDistinctDirectory = directoryReader(async () => {
   const { data, error } = await getPublicSupabase().rpc('studio_directory_names_v1')
     .abortSignal(AbortSignal.timeout(PUBLIC_DATABASE_READ_TIMEOUT_MS));
   if (error) throw error;
@@ -78,7 +88,7 @@ const loadDistinctDirectory = compactPublicCache(async () => {
   return groupDeveloperNames(data);
 }, ['developer-distinct-v1'], { revalidate: DEVELOPER_PAGE_REVALIDATE_SECONDS, tags: ['public-explore'] });
 
-const loadDeveloperDirectory = compactPublicCache(coalesceCatalogueRead(async () => {
+const loadDeveloperDirectory = directoryReader(coalesceCatalogueRead(async () => {
   const db = getPublicSupabase();
   const names = new Set<string>();
   let after: string | undefined;
@@ -101,7 +111,7 @@ const loadDeveloperDirectory = compactPublicCache(coalesceCatalogueRead(async ()
 // A newly published developer can be linked between alias scans.
 // Share a bounded miss lookup across all slugs. Only the ordinary public
 // directory uses it. A protected snapshot remains authoritative when enabled.
-const recentDevelopers = compactPublicCache(coalesceCatalogueRead(async () => {
+const recentDevelopers = directoryReader(coalesceCatalogueRead(async () => {
   const now = Date.now();
   const day = (offset: number) => new Date(now + offset * 86400000).toISOString().slice(0, 10);
   const { data, error } = await getPublicSupabase().from('games').select('d:developer')
@@ -179,9 +189,9 @@ const fetchDeveloperHub = async (slug: string, names: string[]): Promise<Develop
   return { name, slug, gameCount: games.length,
     averageScore: studioAverage(games), games };
 };
-const hubReader = (revalidate: number) => compactPublicCache(fetchDeveloperHub.bind(null),
-  ['developer-hub-v11', evidenceRevision], { revalidate, tags: ['public-explore'] });
-const cachedDeveloperHub = hubReader(DEVELOPER_PAGE_REVALIDATE_SECONDS);
+const hubReader = (revalidate: number, awaitSourceRefresh = false) => compactPublicCache(fetchDeveloperHub.bind(null),
+  ['developer-hub-v11', evidenceRevision], { revalidate, awaitSourceRefresh, tags: ['public-explore'] });
+const cachedDeveloperHub = hubReader(DEVELOPER_PAGE_REVALIDATE_SECONDS, true);
 const apiDeveloperHub = hubReader(DEVELOPER_API_REVALIDATE_SECONDS);
 
 const coalesceDeveloperHub = createRelatedReadCoalescer<DeveloperHub | null>();
@@ -194,7 +204,7 @@ export const loadDeveloperHub = cache(async (slug: string, documentRead = false)
     if (!source.studios.has(slug)) throw Error('Unknown studio build path');
     names = source.groups[slug];
   } else if (process.env.DEVELOPER_DIRECTORY_SNAPSHOT_ENABLED === 'true') {
-    const directory = await loadDeveloperDirectorySnapshot();
+    const directory = await loadDeveloperDirectorySnapshot(documentRead);
     if (Date.now() - directory.generatedAt >= developerDirectoryMaxAge) {
       throw new Error('Developer directory snapshot expired');
     }
@@ -202,12 +212,12 @@ export const loadDeveloperHub = cache(async (slug: string, documentRead = false)
   } else if (process.env.DEVELOPER_DISTINCT_RPC_ENABLED === 'true') {
     // Avoid starting a second scan or returning a partial spelling match
     // while a single authoritative read is pending.
-    const directory = await loadDistinctDirectory();
+    const directory = await loadDistinctDirectory(documentRead);
     names = Object.hasOwn(directory, slug) ? directory[slug] : undefined;
   } else {
     // Index every spelling once per shared directory refresh, retaining their
     // original order for the canonical name and membership query.
-    const pending = loadDeveloperDirectory();
+    const pending = loadDeveloperDirectory(documentRead);
     pending.catch(() => undefined);
     let timer: ReturnType<typeof setTimeout> | undefined;
     const quick = await Promise.race([pending, new Promise<undefined>(resolve => { timer = setTimeout(resolve, 600, undefined); })])
@@ -225,7 +235,7 @@ export const loadDeveloperHub = cache(async (slug: string, documentRead = false)
   const reviewed = reviewedHubMemberships.find(entry => slugify(entry[4]) === slug);
   if (reviewed) names = [...new Set([reviewed[4], ...names ?? []])];
   if (!source && !names && process.env.DEVELOPER_DIRECTORY_SNAPSHOT_ENABLED !== 'true') {
-    const recent = await recentDevelopers();
+    const recent = await recentDevelopers(documentRead);
     names = recent.filter(name => slugify(name) === slug);
   }
   if (source && !names?.length) throw Error('Missing studio build membership');
