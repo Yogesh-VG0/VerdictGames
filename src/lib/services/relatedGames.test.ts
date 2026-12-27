@@ -189,6 +189,30 @@ describe("related-games candidate", () => {
     expect(mocks.calls.filter(call => call === "candidate")).toHaveLength(7);
   });
 
+  it("learns a bounded genre window without retaining candidates or relaxing the release cutoff", async () => {
+    const genres = ["Simulation"];
+    const target = { ...game, genres, tags: [], developer: "", franchise: undefined };
+    const set = (future: number) => {
+      mocks.rows = Array.from({ length: 60 }, (_, i) => row("sim-" + i, "Sim " + i, true, {
+        genres, release_date: i < future ? "2099-01-01" : "2020-01-01",
+      }));
+    };
+    const lookup = async (id: string, calls: number) => {
+      mocks.calls.length = 0;
+      const games = await getRelatedGamesForGame({ ...target, id });
+      expect(mocks.calls.filter(x => x === "candidate")).toHaveLength(calls);
+      expect(games.every(g => g.id !== id && g.releaseDate === "2020-01-01")).toBe(true);
+      expect(games).toHaveLength(4);
+    };
+    set(3);
+    await lookup("sim-4", 2);
+    await lookup("sim-5", 1);
+    set(45);
+    await lookup("sim-6", 2);
+    set(0);
+    await lookup("sim-7", 1);
+  });
+
   it("uses the exact released query when a full genre prefix is not sufficient", async () => {
     mocks.rows = Array.from({ length: 43 }, (_, i) => row("prefix-" + i, "Title " + i, true, {
       release_date: i < 41 ? "2099-01-01" : "2020-01-01",

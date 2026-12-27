@@ -290,6 +290,11 @@ function candidateSelections(game: RelatedGameTarget, today: string) {
   return queries;
 }
 
+// Only remember how many dated rows were missing from the leading pool.
+// Never reuse games or eligibility across reads. A stale hint can change
+// the query size by at most three rows, never its result or release cutoff.
+const genreSlack = new Map<string, number>();
+
 async function fetchCandidateRows(game: RelatedGameTarget, today: string): Promise<RelatedCandidateBucket[]> {
   if (!hasPublicSupabaseEnv()) throw new RelatedDependencyError("database-unavailable");
   const queries = candidateSelections(game, today);
@@ -326,14 +331,21 @@ async function fetchCandidateRows(game: RelatedGameTarget, today: string): Promi
           if (stopped) return;
         }
         currentHomepageSignal()?.throwIfAborted();
-        if (selection === firstGenre && fallback) {
+        if (selection === firstGenre && selection.contains && fallback) {
           // Same predicate and order except for the release cutoff. A short
           // read is exhaustive. For a full window, prove the released prefix
           // is complete after self exclusion or ask Postgres for it exactly.
-          const rows = await read({ ...selection, limit: fallback.limit });
+          const genre = selection.contains.value;
+          const window = fallback.limit + (genreSlack.get(genre) ?? 0);
+          const rows = await read({ ...selection, limit: window });
           groups[index] = { source: selection.source, rows: take(rows, selection.limit) };
-          let released = take(rows.filter(row => row.release_date && row.release_date <= today), fallback.limit);
-          if (rows.length > fallback.limit && released.length < fallback.limit) {
+          const dated = rows.filter(row => row.release_date && row.release_date <= today);
+          const extra = rows.length > fallback.limit ? rows.length - dated.length : 0;
+          if (!extra || extra > 3) genreSlack.delete(genre);
+          else if (genreSlack.size < 64 || genreSlack.has(genre)) genreSlack.set(genre, extra);
+
+          let released = take(dated, fallback.limit);
+          if (rows.length > window && released.length < fallback.limit) {
             if (stopped) return;
             currentHomepageSignal()?.throwIfAborted();
             released = take(await read(fallback), fallback.limit);
