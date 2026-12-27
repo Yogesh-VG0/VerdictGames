@@ -103,6 +103,14 @@ export default async function GameDetailPage({ params }: GameDetailPageProps) {
   // The public detail API keeps its existing shape. The SSR client receives
   // only what the page needs, without enrichment timestamps or feed badges.
   const initialGame = { ...game };
+  // The anonymous reviews panel reads the same identity after hydration.
+  // A changing Steam sample should not rewrite HTML, Flight and segments.
+  const deferredActivity = Boolean(!game.isPreview && game.steamAppId &&
+    game.currentPlayers != null && game.playersUpdatedAt);
+  if (deferredActivity) {
+    delete initialGame.currentPlayers;
+    delete initialGame.playersUpdatedAt;
+  }
   delete initialGame.lastEnrichedAt;
   delete initialGame.trendingReason;
   delete initialGame.momentum;
@@ -129,6 +137,7 @@ export default async function GameDetailPage({ params }: GameDetailPageProps) {
         slug={canonicalSlug}
         rawgId={game.rawgId ?? null}
         initialGame={initialGame}
+        deferredActivity={deferredActivity}
         refreshInitialGame={detail.refreshableFields}
         publishedDeveloperSlug={detail.publishedDeveloperSlug}
       />

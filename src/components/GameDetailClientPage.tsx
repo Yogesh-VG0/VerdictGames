@@ -2,7 +2,7 @@
 
 import { rememberGameLinkScroll, restoreGameLinkScroll } from "./GameLinkScroll";
 import { rawgRatingEvidence } from "@/lib/utils/preview-evidence";
-import { reconcileDetailObservations } from "@/lib/services/game-detail-observations";
+import { detailPlayerObservation, reconcileDetailObservations, type PlayerObservation as PanelObservation } from "@/lib/services/game-detail-observations";
 
 import { useState, useCallback, useRef, useEffect, useLayoutEffect, useSyncExternalStore } from "react";
 import Link from "next/link";
@@ -69,7 +69,8 @@ interface GameDetailClientPageProps {
   initialGame: Game;
   refreshInitialGame?: boolean;
   publishedDeveloperSlug?: string | null;
-  initialReviewsData?: PaginatedResponse<Review>;
+  initialReviewsData?: PaginatedResponse<Review> & { observation?: PanelObservation };
+  deferredActivity?: boolean;
   initialRelated?: Game[];
   initialNewsData?: SteamNewsData;
   initialAchievementsData?: SteamAchievementsData;
@@ -143,6 +144,7 @@ export default function GameDetailClientPage({
   rawgId = null,
   initialGame,
   refreshInitialGame = false,
+  deferredActivity = false,
   publishedDeveloperSlug,
   initialReviewsData,
   initialRelated,
@@ -229,7 +231,7 @@ export default function GameDetailClientPage({
     initialDataUpdatedAt: refreshInitialGame ? 0 : undefined,
     refetchOnMount: query => {
       const snapshot = query.state.data;
-      if (!snapshot?.steamAppId) return true;
+      if (!snapshot?.steamAppId || (deferredActivity && !snapshot.playersUpdatedAt)) return true;
       const age = Date.now() - Date.parse(snapshot.playersUpdatedAt ?? '');
       return Number.isFinite(age) && age >= 0 && age < LIVE_PLAYER_FRESHNESS_MS ? true : 'always';
     },
@@ -471,7 +473,9 @@ export default function GameDetailClientPage({
       ? aWayOutDeveloper.slug : developerName && slugify(developerName);
   const hubSlug = publishedDeveloperSlug === undefined ? developerSlug : publishedDeveloperSlug;
   const developerHref = hubSlug ? `/developers/${encodeURIComponent(hubSlug)}` : null;
-  const observedPlayerCount = Number.isFinite(Date.parse(game.playersUpdatedAt ?? '')) ? game.currentPlayers : undefined;
+  const observation = detailPlayerObservation(game, publicReviews.data?.observation);
+  const observedPlayerCount = observation?.currentPlayers;
+  const missingObservation = deferredActivity && observedPlayerCount === undefined;
   const steamReviewSummary = game.steamReviewSummary;
   const reviewConfidence = verdictConfidencePercent(game);
   const reviewedSteamModes = formatReviewedSteamModes(game);
@@ -1247,7 +1251,7 @@ export default function GameDetailClientPage({
 
               {/* ── Live Stats ── */}
               <FadeInSection>
-                {!isPreviewGame && (observedPlayerCount !== undefined || steamReviewCount > 0 || game.score > 0 || game.communityScore != null || game.criticScore != null) && (
+                {!isPreviewGame && (missingObservation || observedPlayerCount !== undefined || steamReviewCount > 0 || game.score > 0 || game.communityScore != null || game.criticScore != null) && (
                   <section className="rounded-2xl border border-border bg-surface p-5 space-y-4">
                     <h3 className="text-sm font-bold text-foreground uppercase tracking-wider section-title-line flex items-center gap-2">
                       <BarChart3 className="w-4 h-4 text-accent" /> Live Stats
@@ -1280,8 +1284,19 @@ export default function GameDetailClientPage({
                     </div>
 
                     {/* Player counts */}
+                    {missingObservation && (
+                      <div className="min-h-16 border-t border-border/50 pt-3 text-xs text-secondary" role="status">
+                        {publicReviews.isPending || publicReviews.isFetching ? 'Loading Steam activity…'
+                          : publicReviews.isError ? (
+                            <button type="button" className="min-h-11 text-accent underline underline-offset-4"
+                              onClick={() => void publicReviews.refetch()}>
+                              Steam activity unavailable. Try again
+                            </button>
+                          ) : 'No verified Steam activity available'}
+                      </div>
+                    )}
                     {observedPlayerCount !== undefined && (
-                      <PlayerObservation count={observedPlayerCount} observedAt={game.playersUpdatedAt} />
+                      <PlayerObservation count={observedPlayerCount} observedAt={observation?.playersUpdatedAt} />
                     )}
                     {steamReviewCount > 0 && (
                       <div className="flex items-baseline justify-between text-sm">

@@ -1,10 +1,24 @@
 import type { Game } from '@/lib/types';
 import { steamReviewSummaryForApp } from '@/lib/external/steam-review-summary.mjs';
 
-function playerTime(game: Game, now: number) {
+export type PlayerObservation = Pick<Game, 'id' | 'slug' | 'steamAppId' | 'currentPlayers' | 'playersUpdatedAt'>;
+
+function playerTime(game: PlayerObservation, now: number) {
   const time = Date.parse(game.playersUpdatedAt ?? '');
   return time > 0 && time <= now && Number.isSafeInteger(game.currentPlayers) &&
     game.currentPlayers! >= 0 && game.currentPlayers! <= 2_147_483_647 ? time : 0;
+}
+
+// The public review panel already resolves a game. Reuse its observation
+// only for the same listing. Never replace a fresher API observation.
+export function detailPlayerObservation(
+  game: Game, panel?: PlayerObservation, now = Date.now(),
+): PlayerObservation | undefined {
+  if (game.isPreview || !game.steamAppId || game.steamAppId < 1) return undefined;
+  const current = playerTime(game, now);
+  if (panel && panel.id === game.id && panel.slug === game.slug &&
+      panel.steamAppId === game.steamAppId && playerTime(panel, now) > current) return panel;
+  return current ? game : undefined;
 }
 
 // HTML, React Query and the API have independent cache lifetimes. Compare
