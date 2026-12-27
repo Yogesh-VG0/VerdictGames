@@ -1,3 +1,4 @@
+import { toBrowseCard } from "@/lib/ui/homepage-props";
 import { connection } from "next/server";
 import SearchClientPage from "@/components/SearchClientPage";
 import { buildSearchPagePath, hasDiscoveryScope, type SearchPageState } from "@/lib/search";
@@ -26,7 +27,10 @@ export default async function CatalogueResults({ state, explore = false }: {
       yearOptions={years}
       key={buildSearchPagePath(state)}
       initialState={state}
-      initialGamesData={initialGamesData}
+      initialGamesData={initialGamesData && {
+        ...initialGamesData,
+        items: initialGamesData.items.map(game => toBrowseCard(game, state.games.sort === "trending")),
+      }}
     />
   );
 }

@@ -1,15 +1,15 @@
 "use client";
 
-import { Game } from "@/lib/types";
+import type { RailCard } from "@/lib/ui/homepage-props";
 import { Fragment } from "react";
 import GameCard from "./GameCard";
 import { cn } from "@/lib/utils";
 
-interface GameGridProps {
-  games: Game[];
+interface GameGridProps<T extends RailCard> {
+  games: T[];
   columns?: 2 | 3 | 4 | 5;
   className?: string;
-  describe?: (game: Game) => string | undefined;
+  describe?: (game: T) => string | undefined;
   prioritizeImages?: boolean;
 }
 
@@ -20,13 +20,13 @@ const colMap = {
   5: "grid-cols-2 sm:grid-cols-3 md:grid-cols-4 xl:grid-cols-5",
 };
 
-export default function GameGrid({
+export default function GameGrid<T extends RailCard>({
   games,
   columns = 4,
   className,
   describe,
   prioritizeImages = true,
-}: GameGridProps) {
+}: GameGridProps<T>) {
   if (games.length === 0) {
     return (
       <div className="text-center py-12">

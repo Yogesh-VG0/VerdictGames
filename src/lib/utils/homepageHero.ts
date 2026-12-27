@@ -48,6 +48,7 @@ export function hasRecentHeroActivity(row: Pick<GameRow, 'players_updated_at'>, 
 }
 
 export function getHeroSummary(game:SpotlightGame):string | undefined {
+  if ("summary" in game) return game.summary ?? undefined;
   const reviewed = reviewedSummaries.get(game.slug);
   if (reviewed && reviewed.appId === game.steamAppId && !game.isProvisional) return reviewed.text;
   const description=game.description?.trim();
