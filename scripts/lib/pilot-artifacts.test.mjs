@@ -1,11 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from 'node:fs';
+import { cpSync, mkdtempSync, mkdirSync, writeFileSync, rmSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { tmpdir } from 'node:os';
 import { packDocuments } from './document-pack.mjs';
 import { visibilityExclusions } from '../../src/lib/catalogue-admission.ts';
-import { checkedPilotAssets, inspectPilot } from './pilot-artifacts.mjs';
+import { checkedPilotAssets, incrementalPilot, inspectPilot } from './pilot-artifacts.mjs';
 
 test('pilot receipts bind source, visibility, HTML, Flight, segment bytes and traces', t => {
   const root = mkdtempSync(join(tmpdir(), 'pilot-'));
@@ -79,6 +79,35 @@ test('pilot receipts bind source, visibility, HTML, Flight, segment bytes and tr
     put(name,restore);
   }
   assert.deepEqual(inspect(),before);
+  put('BUILD_ID',scope.head);
+  const copy = mkdtempSync(join(tmpdir(), 'prior-'));
+  t.after(() => rmSync(copy,{recursive:true,force:true}));
+  cpSync(root,copy,{recursive:true});
+  const prior = {root:copy,scope,digest:inspect().digest};
+  const later = {...scope,stamp:{...scope.stamp,started:2000000}};
+  const candidate = () => ({root,scope:later,digest:inspectPilot(root,later).digest});
+  assert.equal(incrementalPilot(prior,candidate(),2000).changedBytes,0);
+  assert.throws(() => incrementalPilot(prior,prior,2000));
+  assert.throws(() => incrementalPilot(prior,candidate(),1999));
+  assert.throws(() => incrementalPilot(prior,candidate(),21602000));
+  const unchanged = candidate();
+  const file = 'server/app/game/game-0.rsc';
+  put(file,inventory[0].id+'changed');
+  assert.throws(() => incrementalPilot(prior,unchanged,2000));
+  const delta = incrementalPilot(prior,candidate(),2000);
+  assert.equal(delta.changed.length,1);
+  assert.equal(delta.changedBytes,body.length+7);
+  assert.deepEqual(delta.retired,['/'+first.sha+'.bin']);
+  assert.ok(!delta.assets.has(delta.retired[0]));
+  assert.equal(delta.assets.size,13);
+  put(file,inventory[0].id);
+  assert.equal(incrementalPilot(prior,candidate(),2000).changed.length,0);
+  put('BUILD_ID','other');
+  assert.throws(() => incrementalPilot(prior,candidate(),2000));
+  put('BUILD_ID',scope.head);
+  put('static/test.js','drift');
+  assert.throws(() => incrementalPilot(prior,candidate(),2000));
+  put('static/test.js','public');
   put('server/route-cache/APP_PAGE/old.html','stale');
   assert.throws(inspect);
   rmSync(join(root,'server/route-cache'),{recursive:true});

@@ -21,9 +21,46 @@ export function inspectPilot(root, scope) {
 export function checkedPilotAssets(root, scope, expectedDigest) {
   const assets = new Map();
   const index = {};
-  const receipt = inspect(root, scope, { assets, index });
+  const output = { assets, index };
+  const receipt = inspect(root, scope, output);
   requirePilot(receipt.digest === expectedDigest && assets.size <= 20000);
-  return { assets, index, capturedAt: Math.floor(scope.stamp.started / 1000) };
+  return { assets, index, buildId: output.buildId, capturedAt: Math.floor(scope.stamp.started / 1000) };
+}
+
+// Offline only. Reinspect both source trees against their independent receipts.
+// The result always carries a complete new inventory. Retired packs are absent
+// from it, even when the previous snapshot is retained for a rollback rehearsal.
+export function incrementalPilot(previous, next, now = Date.now()) {
+  function checked({ root, scope, digest }) {
+    return checkedPilotAssets(root, scope, digest);
+  }
+  const prior = checked(previous);
+  const candidate = checked(next);
+  const { assets, index, capturedAt } = candidate;
+  requirePilot(previous.scope.head === next.scope.head &&
+    sorted(previous.scope.inventory.map(row => row.slug + '/' + row.id)) ===
+      sorted(next.scope.inventory.map(row => row.slug + '/' + row.id)) &&
+    prior.buildId === previous.scope.head && candidate.buildId === next.scope.head &&
+    Number.isSafeInteger(now) && capturedAt > prior.capturedAt &&
+    capturedAt <= now && now - capturedAt < 21600000 &&
+    sorted(Object.keys(index)) === sorted(Object.keys(prior.index)));
+  const staticPaths = map => sorted([...map.keys()].filter(key => key.startsWith('/_next/')));
+  requirePilot(staticPaths(prior.assets) === staticPaths(assets));
+  const changed = [];
+  let changedBytes = 0;
+  for (const [key, bytes] of assets) {
+    const original = prior.assets.get(key);
+    if (original) {
+      requirePilot(original.equals(bytes));
+      assets.set(key, original);
+    } else {
+      requirePilot(!key.startsWith('/_next/'));
+      changed.push(key);
+      changedBytes += bytes.length;
+    }
+  }
+  const retired = [...prior.assets.keys()].filter(key => !assets.has(key));
+  return { ...candidate, changed, changedBytes, retired };
 }
 
 function inspect(root, { head, inventory, revision, studios = [], stamp, fingerprint, manifest, data, studioFingerprint }, output) {
@@ -80,7 +117,8 @@ function inspect(root, { head, inventory, revision, studios = [], stamp, fingerp
     }
     return bytes;
   }
-  read('BUILD_ID');
+  const buildId = read('BUILD_ID').toString('utf8');
+  if (output) output.buildId = buildId;
   const {routes} = JSON.parse(read('prerender-manifest.json'));
   requirePilot(sorted(Object.keys(routes).filter(path => /^\/(game|developers)\//.test(path))) === sorted(expected));
   for (const path of expected.sort()) {

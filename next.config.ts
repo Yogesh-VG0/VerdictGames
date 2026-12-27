@@ -9,7 +9,17 @@ const productionConnectSrc = process.env.NEXT_PUBLIC_SUPABASE_URL
   : "";
 const evalSource = process.env.NODE_ENV === 'development' ? " 'unsafe-eval'" : "";
 
+// Rebuild public fixtures from the same code without rotating every chunk.
+// Hosted builds retain Next's own deployment and version-skew handling.
+const pilotHead = process.env.VERDICT_OFFLINE_PILOT_HEAD;
+if (pilotHead !== undefined && (
+  process.env.VERCEL || process.env.NODE_ENV !== 'production' ||
+  !/^[a-f0-9]{40}$/.test(pilotHead) ||
+  !/^[a-f0-9]{64}$/.test(process.env.VERDICT_BUILD_GAME_FINGERPRINT ?? '')
+)) throw Error('Invalid offline catalogue build');
+
 const nextConfig: NextConfig = {
+  ...(pilotHead ? { generateBuildId: async () => pilotHead } : {}),
   outputFileTracingExcludes: {
     '/*': ['./.verdict-build/**'],
     'next-server': ['./.verdict-build/**'],
