@@ -65,10 +65,12 @@ test('coverage treats missing and stale excerpts separately from successful runs
       assert.match(query,/g.slug=split_part\(legacy.key, ':', 1\)/);
       assert.match(query,/g.steam_app_id=split_part\(legacy.key, ':', 2\)::integer/);
       assert.match(query,/id NOT IN \(SELECT id FROM excluded\) AS eligible/);
-      assert.match(query,/count\(\*\) FILTER \(WHERE eligible\) OVER \(PARTITION BY steam_app_id\)/);
-      assert.match(query,/GROUP BY source_game_id HAVING count\(\*\)=1/);
-      assert.match(query,/claims AS MATERIALIZED/);
-      assert.match(query,/NOT g.eligible OR g.n<>1 OR m.owner IS NULL/);
+      assert.match(query,/count\(\*\) FILTER \(WHERE g.eligible\) OVER \(PARTITION BY g.steam_app_id\)/);
+      assert.match(query,/LEFT JOIN public.game_sources m\s+ON m.source_name='steam' AND m.source_game_id=g.steam_app_id::text/);
+      assert.match(query,/row_number\(\) OVER \(PARTITION BY g.steam_app_id,g.id\)/);
+      assert.match(query,/WHERE g.ordinal=1/);
+      assert.match(query,/NOT g.eligible OR g.n<>1 OR g.owner IS DISTINCT FROM g.id/);
+      assert.doesNotMatch(query,/min\(game_id::text\)|claims AS MATERIALIZED/);
       assert.match(query,/attempted_at>now\(\)/);
       assert.doesNotMatch(query,/BETWEEN|steam_reviews/);
       return [{total:5314,failed:6,unattended:14,rejected}];
@@ -179,6 +181,21 @@ test('PostgreSQL coverage rejects shared owners across partitions, missing claim
   assert.deepEqual(row, {total:9,unverified:3,failed:1,unattended:8,cached:3,
     fresh72:2,fresh45:3,week:2,oldest_hours:744,backlog:6,missingOrInconsistent:6,belowPace:false});
   await db.exec('ROLLBACK');
+  await db.exec(`
+    INSERT INTO game_sources SELECT id,'steam','2' FROM games WHERE slug='test-3';
+    INSERT INTO game_sources SELECT id,'steam','42' FROM games WHERE slug='edge-right';
+    INSERT INTO game_sources SELECT id,'other','43' FROM games WHERE slug='edge-right';
+    UPDATE game_sources SET game_id=NULL WHERE source_game_id='41';
+  `);
+  const duplicate = await reviewCoverage(async (parts,...values) => {
+    const query = parts.reduce((s,part,i) => s+(i?'$'+i:'')+part,'');
+    return (await db.query(query,values)).rows;
+  });
+  assert.equal(duplicate.total,row.total);
+  assert.equal(duplicate.unverified,row.unverified+3);
+  assert.equal(duplicate.unattended,row.unattended);
+  assert.equal(duplicate.failed,row.failed);
+
 });
 
 test('review deadline preserves the separate job receipt and never retries', async () => {
