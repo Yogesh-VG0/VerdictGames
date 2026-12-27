@@ -55,6 +55,8 @@ test('PostgreSQL only credits matching, current, sealed, unreverted and visible 
     [12,3,1,1,1,2,1]);
   assert.equal(report.storage.entries,13);
   assert.equal(report.storage.leases24h,9);
+  assert.deepEqual(report.weeklyLeases,{total:9,distinct:8,repeated:1});
+  assert.equal(report.week,1);
   assert.deepEqual(report.expiring.flatMap((n,i)=>n?[i+1]:[]),[1,6,45]);
 });
 
@@ -376,7 +378,8 @@ test('growth stress keeps blocked games in the denominator and budgets cross-day
 });
 
 test('journal count and proof use independent statement budgets on one snapshot and fail together', async () => {
-  const proof = {fresh:0,day:0,week:0,expiring_day:0,expiring_week:0,journal_bytes:20,storage:{entries:0,leases24h:0,unsealed:0},expiry_days:null};
+  const proof = {fresh:0,day:0,week:0,expiring_day:0,expiring_week:0,journal_bytes:20,
+    storage:{entries:0,leases24h:0,leases7d:0,games7d:0,unsealed:0},expiry_days:null};
   const run = (failure, row = proof) => {
     const calls = [];
     const result = inspectRotationJournal({ begin: async (mode, fn) => {
@@ -408,6 +411,9 @@ test('journal count and proof use independent statement budgets on one snapshot 
   await assert.rejects(run(0,{...proof,fresh:1}).result,/Incomplete journal/);
   const empty = await run(0).result;
   assert.equal(empty.unproven,8364);
+  assert.deepEqual(empty.weeklyLeases,{total:0,distinct:0,repeated:0});
+  for(const fields of [{games7d:1},{leases7d:1},{games7d:null},{leases7d:-1},{entries:1,leases24h:1}])
+    await assert.rejects(run(0,{...proof,storage:{...proof.storage,...fields}}).result,/Invalid weekly lease/);
   assert.deepEqual(empty.expiring,Array(45).fill(0));
 });
 

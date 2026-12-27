@@ -208,6 +208,8 @@ try {
         '', `${journal.day} in 24 hours against ${journal.required_per_day} required. Shortfall ${journal.daily_shortfall}. Seven-day count ${journal.week}. At that pace the remaining games would need ${journal.days_at_weekly_pace ?? 'an unknown number of'} days even ignoring expirations and eligibility limits.`,
         '', `Journal size ${journal.journal_bytes} of ${journal.journal_limit} bytes. ${journal.unsealed} unreverted entries still unsealed after an hour.`);
       const storage = journal.storage;
+      const leases = journal.weeklyLeases;
+      summary.push('', `Seven days of journal activity recorded ${leases.total} leases for ${leases.distinct} games, including ${leases.repeated} repeat leases. These counts include reversals and incomplete attempts.`);
       summary.push('', `${storage.entries} journal entries including repeats and reversals. ${storage.leases24h} leases in 24 hours. ${storage.remaining} bytes of headroom.`,
         storage.perEntry === null ? 'Insufficient history for a storage estimate.' :
           `At ${storage.daily} leases per day and ${storage.perEntry} allocated bytes per entry, estimated headroom is ${storage.days} whole days. Row sizes and page reuse can vary.`);

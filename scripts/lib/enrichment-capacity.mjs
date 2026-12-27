@@ -130,6 +130,8 @@ export async function inspectRotationJournal(sql) {
       SELECT (SELECT jsonb_build_object(
           'entries',count(*),
           'leases24h',count(*) FILTER (WHERE lease>now()-interval '24 hours' AND lease<=now()),
+          'leases7d',count(*) FILTER (WHERE lease>now()-interval '7 days' AND lease<=now()),
+          'games7d',count(DISTINCT game_id) FILTER (WHERE lease>now()-interval '7 days' AND lease<=now()),
           'unsealed',count(*) FILTER (WHERE reverted_at IS NULL AND due_after IS NULL AND lease<now()-interval '1 hour'))
           FROM catalogue_mutation.rotation_undo) AS storage,
         array_agg(greatest(1,ceil(extract(epoch FROM
@@ -154,7 +156,14 @@ export async function inspectRotationJournal(sql) {
     // Never return partial coverage if either statement fails.
     const [{ total }] = await tx`SELECT count(id)::int AS total FROM public.games`;
     const report = journalReport({ ...counts, total, expiring, unsealed:storage?.unsealed });
-    return { ...report, storage:journalRunway(report, storage) };
+    // Count work by lease time, including reversals and incomplete attempts.
+    // Only the verified observation query above can establish freshness.
+    const {leases7d, games7d} = storage;
+    if (![leases7d,games7d].every(n=>Number.isSafeInteger(n) && n>=0) ||
+        leases7d>storage.entries || leases7d<storage.leases24h || games7d>leases7d ||
+        (leases7d>0 && games7d===0)) throw Error('Invalid weekly lease inventory');
+    const weeklyLeases={total:leases7d,distinct:games7d,repeated:leases7d-games7d};
+    return { ...report, weeklyLeases, storage:journalRunway(report, storage) };
   });
 }
 
