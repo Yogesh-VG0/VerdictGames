@@ -263,6 +263,7 @@ try {
         }
       }
       await finishRun(sql, run.id, { rows_scanned: count + published.reduce((sum, result) => sum + result.rows, 0),
+        publicRefresh: snapshotReceipt && !igdbOnly ? 'refresh-upcoming-snapshot' : undefined,
         rows_updated: Number(!igdbOnly) + published.length, ...(igdbOnly && !qualifiedIdentity && {
           outcome: 'deferred', error_message: 'RAWG unavailable and no independent storefront identity qualified',
         }),

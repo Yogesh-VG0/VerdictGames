@@ -252,6 +252,7 @@ if (PLAYERS_ONLY) {
   await finishRun(sql, run.id, {
     rows_scanned: steamGames.length,
     rows_updated: playerUpdates,
+    publicRefresh: JOB_NAME,
     metadata: runMetadata,
   });
 } else {
@@ -401,6 +402,7 @@ console.log(`\n📈 Trending: ${tc} | Time: ${elapsed}s`);
 await finishRun(sql, run.id, {
   rows_scanned: steamGames.length,
   rows_updated: playerUpdates + Number(flags.count ?? 0),
+  publicRefresh: JOB_NAME,
   metadata: { ...runMetadata, player_updates: playerUpdates, trending_flag_changes: Number(flags.count ?? 0), trending: Number(tc), elapsed },
 });
 }

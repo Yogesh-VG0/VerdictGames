@@ -1,17 +1,14 @@
-// Public pages refresh after a visit. On a quiet day that leaves the first
-// visitor with an old copy, so the hourly job makes the visit instead.
-// Read-only and anonymous. A failure here is reported by page health.
+// Keep the first visit after a successful refresh bounded to affected surfaces.
 import { pathToFileURL } from 'node:url';
 
 const origin = 'https://www.verdict.games';
-export const warmPaths = ['/', '/search', '/explore', '/explore?sort=upcoming', '/calendar', '/api/calendar', '/sitemap.xml'];
+const upcomingPaths = ['/', '/explore?sort=upcoming', '/calendar', '/sitemap.xml'];
 
-export async function warmPublicPages(send = fetch, job = 'refresh-trending') {
+export async function warmPublicPages(send = fetch, job, completed) {
   const results = [];
-  // A player sample only changes the public home rail. Never turn an
-  // unknown scheduler input into an unbounded URL or a full refresh.
-  const paths = job === 'refresh-player-counts' ? ['/']
-    : ['refresh-upcoming-snapshot', 'refresh-trending'].includes(job) ? warmPaths : [];
+  if (!job || job !== completed) return results;
+  const paths = job === 'refresh-upcoming-snapshot' ? upcomingPaths
+    : ['refresh-player-counts', 'refresh-trending'].includes(job) ? ['/'] : [];
   for (const path of paths) {
     const started = performance.now();
     try {
@@ -28,7 +25,7 @@ export async function warmPublicPages(send = fetch, job = 'refresh-trending') {
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  const results = await warmPublicPages(fetch, process.env.PUBLIC_REFRESH_JOB ?? '');
+  const results = await warmPublicPages(fetch, process.env.PUBLIC_REFRESH_JOB, process.env.VERDICT_COMPLETED_REFRESH);
   console.log(JSON.stringify(results));
   if (results.some(row => row.status !== 200)) console.log('::warning title=Page refresh incomplete::Some public pages did not refresh.');
 }

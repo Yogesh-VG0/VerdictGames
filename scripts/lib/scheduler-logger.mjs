@@ -1,3 +1,5 @@
+import { appendFileSync } from 'node:fs';
+
 /**
  * Scheduler observability + anti-overlap helper.
  * Records job runs to the scheduler_runs table for monitoring.
@@ -235,7 +237,7 @@ export async function startRun(sql, jobName, metadata = {}, { strict = false } =
  * @param {string|null} runId
  * @param {{rows_scanned?: number, rows_created?: number, rows_updated?: number,
  * rows_skipped?: number, error_message?: string|null, metadata?: Record<string, unknown>|null,
- * outcome?: 'success'|'error'|'deferred'|null, strict?: boolean}} options
+ * outcome?: 'success'|'error'|'deferred'|null, publicRefresh?: string, strict?: boolean}} options
  */
 export async function finishRun(sql, runId, {
   rows_scanned = 0,
@@ -245,6 +247,7 @@ export async function finishRun(sql, runId, {
   error_message = null,
   metadata = null,
   outcome = null,
+  publicRefresh,
   strict = false,
 } = {}) {
   if (!runId) {
@@ -274,6 +277,18 @@ export async function finishRun(sql, runId, {
         WHERE id = ${runId} AND status = 'running' AND finished_at IS NULL
       `);
     if (strict && receipt.count !== 1) throw Error('No open scheduler receipt was finalized');
+    // The optional warmer runs in a later step of this same Actions job.
+    // A claimed slot alone does not prove a refresh ran or changed data.
+    if (publicRefresh && process.env.GITHUB_ENV && receipt?.count === 1 &&
+        status === 'success' && rows_updated > 0 &&
+        ['refresh-player-counts', 'refresh-trending', 'refresh-upcoming-snapshot'].includes(publicRefresh)) {
+      try {
+        appendFileSync(process.env.GITHUB_ENV, `VERDICT_COMPLETED_REFRESH=${publicRefresh}\n`);
+      } catch {
+        // The database receipt is already final. Do not retry a successful write.
+        console.warn('::warning::Public page warmup skipped. Could not pass the refresh receipt.');
+      }
+    }
   } catch (err) {
     if (strict || isInfrastructureDbError(err)) throw err;
     console.warn(`⚠ scheduler_runs finish logging failed: ${getErrorMessage(err)}`);
