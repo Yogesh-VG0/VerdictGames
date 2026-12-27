@@ -172,3 +172,38 @@ test('raw reads produce the same build input across player updates but preserve 
     assert.throws(()=>pack([{...first,...change}]),/Projection mismatch/);
   }
 });
+
+test('one full capture supplies studio cards and game pages with a shared drift check', async () => {
+  const { capturePublicDocuments, checkPublicDocuments } = await import('./public-document-pack.mjs');
+  const options = {revision:visibilityExclusions, inventory:[sample,live], studios:['studio']};
+  const context = {role:'anon',rls:true,ro:'on',isolation:'repeatable read',bounded:true,started:'1000'};
+  const input = [live,sample].map((item,i)=>({
+    item:{...item,developer:'Studio'}, signature:String(i).repeat(64),
+  }));
+  let reads = 0;
+  const digest = createHash('sha256').update(input.map(x=>x.signature).join('')).digest('hex');
+  const tx = {unsafe:async (sql,args)=>{
+    if (!args) return [context];
+    reads++;
+    return sql.includes('string_agg') ? [{n:2,last:sample.id,digest}] : input;
+  }};
+  const pending = capturePublicDocuments(tx,options);
+  options.studios[0]='other';
+  const {studio,stamp,liveSlugs}=await pending;
+  assert.equal(reads,1);
+  assert.deepEqual(liveSlugs,[live.slug]);
+  const result=JSON.parse(studio.data);
+  assert.deepEqual(result.studios,['studio']);
+  assert.deepEqual(result.rows.map(row=>row.slug).sort(),[sample.slug,live.slug].sort());
+  assert.ok(result.rows.every(row=>!Object.hasOwn(row,'has_player_sample')));
+  context.started='1001';
+  await checkPublicDocuments(tx,{...options,studios:['studio']},stamp);
+  assert.equal(reads,2);
+  for (const studios of [undefined,['other'],['studio','new']]) {
+    await assert.rejects(checkPublicDocuments(tx,{...options,studios},stamp),/projection changed/);
+  }
+  for (const studios of [[],['duplicate','duplicate'],['../bad']]) {
+    await assert.rejects(capturePublicDocuments(tx,{...options,studios}),/studio build scope/);
+  }
+  assert.equal(reads,5);
+});

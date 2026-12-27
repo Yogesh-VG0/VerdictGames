@@ -66,15 +66,32 @@ export async function readPublicGameDocuments(tx, options) {
 // Offline rehearsal only. Capture the database's exact projected bytes before
 // driver JSON conversion. Compare in a NEW anonymous transaction after rendering.
 // This detects drift up to that snapshot. Serving still requires live admission.
+// Studio cards are a strict subset of the same anonymous projection.
+// Freeze the independently reviewed route inventory before the first await.
+// Both passes must use the same ordered list, even if the rows are unchanged.
+function documentScope({ inventory, revision, studios }) {
+  if (studios !== undefined && (!Array.isArray(studios) || !studios.length || studios.length > 10000 ||
+      new Set(studios).size !== studios.length || studios.some(slug =>
+        typeof slug !== 'string' || !/^[a-z0-9_-]{1,150}$/.test(slug) ||
+        withdrawnCatalogueFallback('/developers/' + slug)))) {
+    throw Error('Invalid studio build scope');
+  }
+  return { inventory: inventory?.map(({id, slug}) => ({id, slug})), revision, studios: studios?.slice() };
+}
+
 export async function capturePublicDocuments(tx, options) {
-  const {records, stamp} = await publicSnapshot(tx, options, 'capture');
-  return { ...packPublicGameDocuments({ ...options, records }), stamp };
+  const scope = documentScope(options);
+  const {records, stamp} = await publicSnapshot(tx, scope, 'capture');
+  const pack = packPublicGameDocuments({ ...scope, records });
+  if (!scope.studios) return { ...pack, stamp };
+  // Include cards for live purchaser paths, but never prebuild their game pages.
+  return { ...pack, stamp, studio: packStudios({ ...scope, records }) };
 }
 
 export async function checkPublicDocuments(tx, options, stamp) {
   if (!Number.isSafeInteger(stamp?.started) || stamp.started<=0 ||
       typeof stamp.digest !== 'string' || !/^[0-9a-f]{64}$/.test(stamp.digest)) throw Error('Invalid public snapshot stamp');
-  const current = await publicSnapshot(tx, options, 'check', stamp.started);
+  const current = await publicSnapshot(tx, documentScope(options), 'check', stamp.started);
   if (current.stamp.digest !== stamp.digest) throw Error('Public projection changed after capture');
 }
 
@@ -191,6 +208,7 @@ async function publicSnapshot(tx, { inventory, revision, studios }, mode, after 
     proof.update('bounded-pilot-v1');
     if (studios) proof.update(JSON.stringify(studios));
   }
+  if (!pilot && studios) proof.update('full-studios-v1').update(JSON.stringify(studios));
   const ids = pilot ? [...expected.keys()] : [];
   const selection = pilot
     ? 'WHERE id IN (' + ids.map((_,i) => '$' + (i+1) + '::uuid').join(',') + ') ORDER BY id LIMIT 12'

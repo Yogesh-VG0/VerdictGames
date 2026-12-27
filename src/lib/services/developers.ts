@@ -1,6 +1,7 @@
 import { withdrawnCatalogueFallback } from '@/lib/catalogue-withdrawal-fallback';
 import { studioAverage } from '@/lib/utils/display-score';
 import { studioDisplayName } from '@/lib/utils/studio-display.mjs';
+import { studioBuildIndex } from './studio-build-index';
 import { parseStudios, developerCardColumns } from './studio-contract.mjs';
 import { readFile } from 'node:fs/promises';
 import { PHASE_PRODUCTION_BUILD } from 'next/constants';
@@ -132,9 +133,9 @@ async function openStudios(fingerprint: string) {
       rows.some(row => withdrawnCatalogueFallback('/game/' + row.slug) || !isPublicSafeGame(row))) {
     throw Error('Excluded studio input');
   }
-  const names = new Set(rows.flatMap(r => r.developer ? [r.developer] : []));
-  const groups = groupDeveloperNames([...names].sort((a,b) => Buffer.compare(Buffer.from(a),Buffer.from(b))));
-  return { groups, rows, studios: new Set(studios) };
+  const index = studioBuildIndex(rows);
+  const groups = groupDeveloperNames(index.names.sort((a,b) => Buffer.compare(Buffer.from(a),Buffer.from(b))));
+  return { groups, index, studios: new Set(studios) };
 }
 
 let opening: ReturnType<typeof openStudios> | undefined;
@@ -151,7 +152,7 @@ export async function studioBuildParams() {
 
 const fetchDeveloperHub = async (slug: string, names: string[]): Promise<DeveloperHub | null> => {
   const source = await studioInput();
-  const rows = source ? source.rows.filter(row => row.developer && names.includes(row.developer)) : await collectSitemapRows(async (after, size) => {
+  const rows = source ? source.index.members(names) : await collectSitemapRows(async (after, size) => {
     let query = getPublicSupabase().from('games').select(developerCardColumns)
       .in('developer', names).order('id', { ascending: true }).limit(size);
     if (after) query = query.gt('id', after);
@@ -163,7 +164,7 @@ const fetchDeveloperHub = async (slug: string, names: string[]): Promise<Develop
   // only the reviewed IDs, never all games published by the previous name.
   const ids = reviewedHubMemberships.filter(entry => slugify(entry[4]) === slug).map(entry => entry[0]);
   if (ids.length) {
-    const { data, error } = source ? { data: source.rows.filter(row => ids.includes(row.id)), error: null } : await getPublicSupabase().from('games').select(developerCardColumns)
+    const { data, error } = source ? { data: source.index.credits(ids), error: null } : await getPublicSupabase().from('games').select(developerCardColumns)
       .in('id', ids).abortSignal(AbortSignal.timeout(PUBLIC_DATABASE_READ_TIMEOUT_MS));
     if (error) throw error;
     for (const row of (data ?? []) as unknown as GameRow[]) {
