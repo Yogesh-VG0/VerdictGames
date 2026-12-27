@@ -63,10 +63,7 @@ function AuthModalContent({ isOpen, onClose, defaultTab = "login", message }: Au
   const [resendSeconds, setResendSeconds] = useState(0);
   const submitting = useRef(false);
   const resendPending = useRef(false);
-  const { user, sessionEmail, prepareAuth, signInWithEmail, signUpWithEmail, signInWithOAuth, sendPasswordResetEmail, resendConfirmationEmail } = useAuth();
-  useEffect(() => {
-    if (isOpen) prepareAuth();
-  }, [isOpen, prepareAuth]);
+  const { user, sessionEmail, signInWithEmail, signUpWithEmail, signInWithOAuth, sendPasswordResetEmail, resendConfirmationEmail } = useAuth();
   const [oauthLoading, setOauthLoading] = useState<"google" | "discord" | null>(null);
   const modalRef = useRef<HTMLDivElement>(null);
   const previousFocusRef = useRef<HTMLElement | null>(null);

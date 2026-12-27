@@ -11,7 +11,7 @@ import { passwordAttemptGate } from '@/lib/auth/password-attempt';
 
 import { createContext, useContext, useEffect, useState, useCallback, useRef, type ReactNode } from "react";
 import { useQueryClient } from "@tanstack/react-query";
-import { watchGuestSession } from '@/lib/auth/session-bootstrap';
+import { createBrowserClient } from "@supabase/ssr";
 import type { AuthUser } from "@/lib/types";
 import type { Database } from "@/lib/supabase/types";
 import { loadOwnProfile } from '@/lib/auth/own-profile';
@@ -27,7 +27,6 @@ interface AuthContextType {
   isPasswordRecovery: boolean;
   sessionEmail: string | null;
   loading: boolean;
-  prepareAuth: () => void;
   signInWithEmail: (email: string, password: string) => Promise<{ error?: string }>;
   signUpWithEmail: (email: string, password: string, username: string, options?: { nextPath?: string }) => Promise<{ error?: string }>;
   signInWithOAuth: (provider: "google" | "discord", options?: { nextPath?: string }) => Promise<{ error?: string }>;
@@ -45,15 +44,12 @@ const AuthContext = createContext<AuthContextType | null>(null);
 
 type AuthAction = "login" | "signup" | "oauth" | "password_reset" | "password_update" | "resend_confirmation";
 
-async function getSupabaseBrowser() {
+function getSupabaseBrowser() {
   const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
   const key = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
   if (!url || !key) return null;
-  const { createBrowserClient } = await import('@supabase/ssr');
   return createBrowserClient<Database>(url, key);
 }
-
-const unavailable = "Account services are unavailable. Check your connection and try again.";
 
 function normalizeEmail(email: string) {
   return email.trim().toLowerCase();
@@ -142,10 +138,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [sessionEmail, setSessionEmail] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [profileLoading, setProfileLoading] = useState(false);
-  const client = useRef<ReturnType<typeof getSupabaseBrowser> | null>(null);
-  const unsubscribe = useRef<(() => void) | null>(null);
-  const mounted = useRef(true);
-  const stopWatching = useRef<(() => void) | undefined>(undefined);
+  const [supabase] = useState(() => getSupabaseBrowser());
   const queryClient = useQueryClient();
   const profileRequest = useRef(0);
   const [attemptPassword] = useState(passwordAttemptGate);
@@ -194,7 +187,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     return promise;
   }, []);
 
-  const bindSession = useCallback((supabase: NonNullable<Awaited<ReturnType<typeof getSupabaseBrowser>>>) => {
+  useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    if (!supabase) { setLoading(false); return; }
+
     // Use getSession() for instant local check (reads from storage, no network call).
     // Then await fetchProfile before clearing loading so user is populated first.
     let active = true;
@@ -243,50 +239,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     });
 
     return () => {active = false;subscription.unsubscribe();};
-  }, [fetchProfile, activateIdentity]);
-
-  const loadClient = useCallback(async () => {
-    try {
-      const sdk = await (client.current ??= getSupabaseBrowser());
-      if (!mounted.current) return null;
-      if (sdk) {
-        unsubscribe.current ??= bindSession(sdk);
-        stopWatching.current?.();
-        stopWatching.current = undefined;
-      } else setLoading(false);
-      return sdk;
-    } catch {
-      // Allow a later interaction to retry a failed chunk load.
-      client.current = null;
-      if (mounted.current) setLoading(false);
-      return null;
-    }
-  }, [bindSession]);
-
-  useEffect(() => {
-    mounted.current = true;
-    const endpoint = process.env.NEXT_PUBLIC_SUPABASE_URL;
-    if (client.current) {
-      void loadClient();
-    } else if (endpoint && process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY) {
-      stopWatching.current = watchGuestSession(endpoint, () => { void loadClient(); });
-    }
-    // An anonymous visit has no SDK request to wait for.
-    if (!client.current) setLoading(false);
-    return () => {
-      mounted.current = false;
-      stopWatching.current?.();
-      stopWatching.current = undefined;
-      unsubscribe.current?.();
-      unsubscribe.current = null;
-    };
-  }, [loadClient]);
-
-  const prepareAuth = useCallback(() => { void loadClient(); }, [loadClient]);
+  }, [supabase, fetchProfile, activateIdentity]);
 
   const signInWithEmail = async (email: string, password: string) => {
-    const supabase = await loadClient();
-    if (!supabase) return { error: unavailable };
+    if (!supabase) return { error: "Auth not configured" };
     const error = await attemptPassword(() =>
       supabase.auth.signInWithPassword({ email: normalizeEmail(email), password }));
     if (error === 'pending') return { error: 'A sign-in request is already in progress.' };
@@ -296,8 +252,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   };
 
   const signUpWithEmail = async (email: string, password: string, username: string, options?: { nextPath?: string }) => {
-    const supabase = await loadClient();
-    if (!supabase) return { error: unavailable };
+    if (!supabase) return { error: "Auth not configured" };
     const validationError = getPasswordValidationError(password) || getUsernameValidationError(username);
     if (validationError) return { error: validationError };
     const emailRedirectTo = buildAuthCallbackRedirect(options?.nextPath);
@@ -314,8 +269,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   };
 
   const signInWithOAuth = async (provider: "google" | "discord", options?: { nextPath?: string }) => {
-    const supabase = await loadClient();
-    if (!supabase) return { error: unavailable };
+    if (!supabase) return { error: "Auth not configured" };
     const redirectTo = buildAuthCallbackRedirect(options?.nextPath);
     const { error } = await supabase.auth.signInWithOAuth({
       provider,
@@ -328,8 +282,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   };
 
   const sendPasswordResetEmail = async (email: string) => {
-    const supabase = await loadClient();
-    if (!supabase) return { error: unavailable };
+    if (!supabase) return { error: "Auth not configured" };
     const redirectTo = buildPasswordResetRedirect();
     const { error } = await supabase.auth.resetPasswordForEmail(normalizeEmail(email), redirectTo ? { redirectTo } : undefined);
     if (error) return { error: mapAuthError(error.message, "password_reset") };
@@ -337,8 +290,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   };
 
   const resendConfirmationEmail = async (email: string, options?: { nextPath?: string }) => {
-    const supabase = await loadClient();
-    if (!supabase) return { error: unavailable };
+    if (!supabase) return { error: "Auth not configured" };
     const emailRedirectTo = buildAuthCallbackRedirect(options?.nextPath);
     const { error } = await supabase.auth.resend({
       type: "signup",
@@ -352,8 +304,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   };
 
   const updatePassword = async (password: string) => {
-    const supabase = await loadClient();
-    if (!supabase) return { error: unavailable };
+    if (!supabase) return { error: "Auth not configured" };
     const validationError = getPasswordValidationError(password);
     if (validationError) return { error: validationError };
     const { error } = await supabase.auth.updateUser({ password });
@@ -363,8 +314,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   };
 
   const verifyEmailCode = async (email: string, code: string, purpose: EmailCodePurpose) => {
-    const supabase = await loadClient();
-    if (!supabase) return { error: unavailable };
+    if (!supabase) return { error: 'Auth not configured' };
     if (!isEmailCode(code)) return { error: 'Enter the complete numeric code from your email.' };
     const { data, error } = await supabase.auth.verifyOtp({
       email: normalizeEmail(email), token: normalizeEmailCode(code), type: purpose,
@@ -376,8 +326,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   };
 
   const verifyConfirmationLink = async (tokenHash: string) => {
-    const supabase = await loadClient();
-    if (!supabase) return { error: unavailable };
+    if (!supabase) return { error: 'Auth not configured' };
     // Only email confirmation is accepted here; never trust a type/redirect
     // supplied by the link. The provider owns expiry and single-use checks.
     const { data, error } = await supabase.auth.verifyOtp({ token_hash: tokenHash, type: 'email' });
@@ -387,7 +336,6 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   };
 
   const signOut = async () => {
-    const supabase = await loadClient();
     if (!supabase) return false;
     // SIGNED_OUT owns cache and identity cleanup. A rejected global logout
     // can leave the session intact, and a late result must never clear a newer one.
@@ -414,7 +362,6 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         isPasswordRecovery,
         sessionEmail,
         loading: loading || (!user && profileLoading),
-        prepareAuth,
         signInWithEmail,
         signUpWithEmail,
         signInWithOAuth,
