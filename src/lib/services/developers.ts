@@ -48,21 +48,56 @@ const loadDeveloperDirectorySnapshot = directoryReader(coalesceCatalogueRead(asy
   return payload as { generatedAt: number; groups: Record<string, string[]> };
 }), ['developer-alias-snapshot-v1'], { revalidate: 300 });
 
-// A cold directory reads every studio name. Resolve one plain ASCII slug
-// directly so its page does not wait for that. Filter by the exact slug, and
-// let the directory keep authority over accents, aliases and unknown names.
+// The slugger can drop punctuation within a word, expand & to a whole
+// 'and' token and lowercase non-ASCII letters to i or k. Only use required
+// ASCII characters as a coarse filter. Exact slug equality remains mandatory.
 export async function findStudioNames(slug: string, read: (pattern: string) => Promise<string[]>) {
-  if (!/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(slug)) return undefined;
-  const names = [...new Set(await read('%' + slug.replaceAll('-', '%') + '%'))].filter(name => slugify(name) === slug).sort();
+  if (slug.length > 150 || !/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(slug)) return undefined;
+  const letters = slug.split('-').filter(word => word !== 'and').join('').replace(/[ik]/g, '');
+  // Short subsequences overmatch hundreds of names. For at most eight
+  // characters use a bounded, generated PostgreSQL expression. Slug input
+  // cannot supply regex syntax. Exact matches may contain ignored punctuation.
+  let pattern = '%' + [...letters.slice(0, 12)].join('%') + '%';
+  if (letters.length <= 6 && slug.length <= 8 && !slug.split('-').includes('and')) {
+    const sequence = [...slug.replaceAll('-', '')].map(c =>
+      c === 'i' ? '[iIİ]' : c === 'k' ? '[kKK]' : '[' + c + c.toUpperCase() + ']');
+    pattern = '^[^a-zA-Z0-9_]*' + sequence.join('[^a-zA-Z0-9_]*') + '[^a-zA-Z0-9_]*$';
+  } else if (!letters) return undefined;
+  const candidates = await read(pattern);
+  if (candidates.length > 400) return undefined;
+  const names = [...new Set(candidates)].filter(name => slugify(name) === slug)
+    .sort((a, b) => Buffer.compare(Buffer.from(a), Buffer.from(b)));
   return names.length ? names : undefined;
 }
-const readStudioNames = (pattern: string) => Promise.resolve(getPublicSupabase().from('games').select('d:developer')
-  .ilike('developer', pattern).limit(401).abortSignal(AbortSignal.timeout(2500)).then(({ data, error }) => {
+const readStudioNames = (pattern: string, signal: AbortSignal) => Promise.resolve(getPublicSupabase().from('games').select('d:developer')
+  .filter('developer', pattern.startsWith('^') ? 'match' : 'ilike', pattern).limit(401).abortSignal(AbortSignal.any([signal, AbortSignal.timeout(2500)])).then(({ data, error }) => {
     if (error) throw error;
     // A truncated result could silently cache an incomplete studio for hours.
     if (data && data.length > 400) return [];
     return (data ?? []).flatMap(row => row.d ? [row.d] : []);
   }));
+
+// A slow optional lookup must never hold up a completed directory. Only
+// cancel the private fallback, since other requests can share the directory.
+export async function resolveStudioNames(
+  slug: string, directory: Promise<Record<string, string[]>>,
+  read: (pattern: string, signal: AbortSignal) => Promise<string[]>,
+) {
+  const primary = directory.then(groups => Object.hasOwn(groups, slug) ? groups[slug] : undefined);
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const fallback = new AbortController();
+  try {
+    const delay = new Promise<void>(resolve => { timer = setTimeout(resolve, 600); });
+    const start = primary.then(() => false, () => true);
+    if (!await Promise.race([start, delay.then(() => true)])) return await primary;
+    const alternate = findStudioNames(slug, pattern => read(pattern, fallback.signal))
+      .catch(() => undefined).then(names => names ?? primary);
+    return await Promise.race([primary.catch(() => alternate), alternate]);
+  } finally {
+    clearTimeout(timer);
+    fallback.abort();
+  }
+}
 
 function groupDeveloperNames(names: Iterable<string>) {
   const namesBySlug = Object.create(null) as Record<string, string[]>;
@@ -218,19 +253,7 @@ export const loadDeveloperHub = cache(async (slug: string, documentRead = false)
   } else {
     // Index every spelling once per shared directory refresh, retaining their
     // original order for the canonical name and membership query.
-    const pending = loadDeveloperDirectory(documentRead);
-    pending.catch(() => undefined);
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    const quick = await Promise.race([pending, new Promise<undefined>(resolve => { timer = setTimeout(resolve, 600, undefined); })])
-      .catch(() => undefined).finally(() => clearTimeout(timer));
-    if (quick) names = Object.hasOwn(quick, slug) ? quick[slug] : undefined;
-    else {
-      names = await findStudioNames(slug, readStudioNames).catch(() => undefined);
-      if (!names) {
-        const directory = await pending;
-        names = Object.hasOwn(directory, slug) ? directory[slug] : undefined;
-      }
-    }
+    names = await resolveStudioNames(slug, loadDeveloperDirectory(documentRead), readStudioNames);
   }
   if (slug === valheimDeveloper.slug) names = [...new Set([valheimDeveloper.name, ...names ?? [], valheimDeveloper.oldName])];
   const reviewed = reviewedHubMemberships.find(entry => slugify(entry[4]) === slug);

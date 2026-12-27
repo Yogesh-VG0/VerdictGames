@@ -30,7 +30,12 @@ vi.mock('@/lib/supabase/public', () => ({
           return query;
         },
         in: (_column: string, names: string[]) => { filter = _column; fakes.hub(names); return query; },
-        ilike: () => { filter = 'pattern'; return query; },
+        filter: (column: string, operator: string, pattern: string) => {
+          expect(column).toBe('developer');
+          expect(operator).toBe(pattern.startsWith('^') ? 'match' : 'ilike');
+          filter = 'pattern';
+          return query;
+        },
         not: () => query, neq: () => query, gte: () => query, lte: () => query,
         order: (key: string) => { if (!filter) filter = key; return query; }, limit: () => query,
         abortSignal: async () => ({ data: (await fakes.rows(filter)) ?? [safe, { ...safe, id: 'unsafe', description: 'Hentai game.' }], error: null }),
