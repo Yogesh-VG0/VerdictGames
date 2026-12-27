@@ -73,6 +73,7 @@ describe('homepage rail cache using the installed Next.js implementation', () =>
     const fixture = JSON.parse(readFileSync(new URL('../../../scripts/fixtures/public-games.json', import.meta.url), 'utf8'));
     state.rows = Array.from({ length: 16 }, (_, index) => ({
       ...fixture[index % fixture.length],
+      updated_at: '2026-12-01T00:00:00Z',
       id: String(index),
       title: `Fixture Game ${index}`,
       steam_app_id: 10_000 + index,
@@ -151,13 +152,48 @@ describe('homepage rail cache using the installed Next.js implementation', () =>
       expect(burst).toEqual(Array.from({ length: 8 }, () => cold));
       expect(state.reads - beforeBurst).toBe(1);
 
+      // Expire only the small membership queries. The live hero validation
+      // must still run, but unchanged candidates should skip all card reads.
+      const expireMemberships = () => {
+        const keys = [...entries.keys()].filter(key =>
+          key.includes('membership-v2') || key.includes('homepage-evergreen-revision-v1'));
+        expect(keys).toHaveLength(4);
+        for (const key of keys) entries.delete(key);
+      };
+      const countVersions = (rail: string) => [...entries.keys()].filter(key => key.includes(rail)).length;
+      expect(countVersions('homepage-top-v8')).toBe(1);
+      expect(countVersions('homepage-recommendations-v10')).toBe(1);
+      expireMemberships();
+      const beforeRefresh = state.reads;
+      expect(await request(loadHomepageDataWithStatus)).toEqual(cold);
+      expect(state.reads - beforeRefresh).toBe(5);
+
+      const original = state.rows;
+      state.rows = original.map((row, i) => i ? row : { ...row, updated_at: '2026-12-02T00:00:00Z' });
+      expireMemberships();
+      const beforeChange = state.reads;
+      await request(loadHomepageDataWithStatus);
+      expect(state.reads - beforeChange).toBeGreaterThan(5);
+      expect(countVersions('homepage-top-v8')).toBe(2);
+      expect(countVersions('homepage-recommendations-v10')).toBe(2);
+
+      state.rows = original.map((row, i) => i ? row : { ...row, updated_at: null });
+      expireMemberships();
+      await request(loadHomepageDataWithStatus);
+      expect(countVersions('homepage-top-v7')).toBe(1);
+      expect(countVersions('homepage-recommendations-v9')).toBe(1);
+      state.rows = original;
+      expireMemberships();
+      expect(await request(loadHomepageDataWithStatus)).toEqual(cold);
+      const beforeHero = state.reads;
+
       const heroKey = Array.from(entries.keys()).find(key => key.includes('homepage-hero-v16'))!;
       expect(heroKey).toBe('function () { [native code] }-homepage-hero-v16,public-json-gz1-[]');
       const today = new Date().toISOString().slice(0, 10);
       expect(entries.has(`function () { [native code] }-homepage-established-trending-ids-v2-["${today}"]`)).toBe(true);
       entries.delete(heroKey);
       expect(await request(loadHomepageDataWithStatus)).toEqual(cold);
-      const heroOnlyReads = state.reads - beforeBurst - 1;
+      const heroOnlyReads = state.reads - beforeHero;
       expect(heroOnlyReads).toBeGreaterThan(0);
       expect(heroOnlyReads).toBeLessThan(coldReads);
 

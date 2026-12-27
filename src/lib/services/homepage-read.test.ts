@@ -176,6 +176,6 @@ describe('homepage trending read failures',()=>{
     {data:[{id:'different'}],error:null}];
   await expect(fetchHomepageRecommendations()).resolves.toEqual([]);
   expect(state.responses).toHaveLength(0);
-  expect(state.cacheSteps).toEqual(['homepage-recommendation-primary-membership-v1','homepage-recommendation-discovery-membership-v1']);
+  expect(state.cacheSteps).toEqual(['homepage-recommendation-primary-membership-v2','homepage-recommendation-discovery-membership-v2']);
  });
 });
