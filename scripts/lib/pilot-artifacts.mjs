@@ -11,7 +11,22 @@ function requirePilot(condition) {
 const hash = bytes => createHash('sha256').update(bytes).digest('hex');
 const sorted = values => JSON.stringify([...values].sort());
 
-export function inspectPilot(root, { head, inventory, revision, studios = [], stamp, fingerprint, manifest, data, studioFingerprint }) {
+export function inspectPilot(root, scope) {
+  return inspect(root, scope);
+}
+
+// Build exactly the assets that were inspected, with no second filesystem read.
+// The receipt is retained outside the public asset directory. No staging on
+// disk or network is performed here. Expiry comes from the source snapshot.
+export function checkedPilotAssets(root, scope, expectedDigest) {
+  const assets = new Map();
+  const index = {};
+  const receipt = inspect(root, scope, { assets, index });
+  requirePilot(receipt.digest === expectedDigest && assets.size <= 20000);
+  return { assets, index, capturedAt: Math.floor(scope.stamp.started / 1000) };
+}
+
+function inspect(root, { head, inventory, revision, studios = [], stamp, fingerprint, manifest, data, studioFingerprint }, output) {
   requirePilot(Buffer.isBuffer(manifest) && Buffer.isBuffer(data) && hash(manifest) === fingerprint);
   const dataDigest = hash(data);
   requirePilot(revision === visibilityExclusions && /^[a-f0-9]{40}$/.test(head) &&
@@ -85,7 +100,17 @@ export function inspectPilot(root, { head, inventory, revision, studios = [], st
     const prefix = '/' + collection;
     const segments = ['/_tree','/_head','/_index',prefix,prefix + '/$d$slug',prefix + '/$d$slug/__PAGE__'];
     requirePilot(meta.headers['x-nextjs-prerender'] === '1' && sorted(meta.segmentPaths) === sorted(segments));
-    for (const segment of segments) read(base + '.segments' + segment + '.segment.rsc', true);
+    const bodies = [html,flight,...segments.map(segment =>
+      read(base + '.segments' + segment + '.segment.rsc', true))];
+    const offsets = [0];
+    for (const body of bodies) offsets.push(offsets.at(-1)+body.length);
+    requirePilot(offsets.at(-1)<=2097152);
+    if (output) {
+      const bytes = Buffer.concat(bodies);
+      const sha = hash(bytes);
+      output.assets.set('/' + sha + '.bin',bytes);
+      output.index[path] = {sha,length:bytes.length,parts:['html','flight',...segments],offsets};
+    }
   }
   let traces = 0;
   function trace(name) {
@@ -103,11 +128,12 @@ export function inspectPilot(root, { head, inventory, revision, studios = [], st
       requirePilot(!entry.isSymbolicLink() && entry.name !== '.verdict-build');
       const name = dir + '/' + entry.name;
       if (entry.isDirectory()) walk(name);
-      else if (name.endsWith('.nft.json')) {
+      else if (dir.startsWith('static')) {
+        requirePilot(/^static\/(?:[a-zA-Z0-9_-]+\/)*[a-zA-Z0-9_-][a-zA-Z0-9_.-]*\.(?:js|css|woff2|ico|png)$/.test(name));
+        const bytes = read(name);
+        output?.assets.set('/_next/' + name,bytes);
+      } else if (name.endsWith('.nft.json')) {
         trace(name);
-      } else if (dir.startsWith('static')) {
-        requirePilot(!/^(?:games|studios)\.(?:json|bin)$/.test(entry.name));
-        inspectBytes(readFileSync(join(root,name)));
       } else if (/^server\/app\/(game|developers)\/.*\.(html|rsc|meta)$/.test(name)) {
         requirePilot(Object.hasOwn(files,name));
       }

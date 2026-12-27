@@ -5,7 +5,7 @@ import { join, dirname } from 'node:path';
 import { tmpdir } from 'node:os';
 import { packDocuments } from './document-pack.mjs';
 import { visibilityExclusions } from '../../src/lib/catalogue-admission.ts';
-import { inspectPilot } from './pilot-artifacts.mjs';
+import { checkedPilotAssets, inspectPilot } from './pilot-artifacts.mjs';
 
 test('pilot receipts bind source, visibility, HTML, Flight, segment bytes and traces', t => {
   const root = mkdtempSync(join(tmpdir(), 'pilot-'));
@@ -44,6 +44,22 @@ test('pilot receipts bind source, visibility, HTML, Flight, segment bytes and tr
   assert.throws(() => inspectPilot(root,{...scope,data:Buffer.concat([scope.data,Buffer.of(0)])}));
   assert.throws(() => inspectPilot(root,{...scope,inventory:inventory.slice().reverse()}));
   assert.equal(before.blocks8KiB,96);
+  const packed = checkedPilotAssets(root,scope,before.digest);
+  assert.equal(packed.assets.size,13);
+  assert.equal(packed.assets.get('/_next/static/test.js').toString(),'public');
+  const first = packed.index['/game/game-0'];
+  const body = packed.assets.get('/'+first.sha+'.bin');
+  assert.equal(first.offsets.length,9);
+  assert.equal(first.offsets[8],body.length);
+  assert.equal(body.subarray(first.offsets[1],first.offsets[2]).toString(),inventory[0].id);
+  put('static/test.js','other build');
+  assert.throws(() => checkedPilotAssets(root,scope,before.digest));
+  put('static/test.js','public');
+  for (const name of ['static/game.bin','static/private.nft.json','static/test.js.map']) {
+    put(name,'unexpected');
+    assert.throws(inspect);
+    rmSync(join(root,name));
+  }
   assert.deepEqual(inspect(),before);
   assert.throws(() => inspectPilot(root,{...scope,inventory:inventory.slice(1)}));
   assert.throws(() => inspectPilot(root,{...scope,revision:'x'}));
