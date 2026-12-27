@@ -296,24 +296,26 @@ test('the checkpoint accepts only bounded, unique, confirmed non-base rows',asyn
   assert.deepEqual(replacedRotationRows(rows,[rows[3]],rejected),[rows[0]]);
   const closed={begin:()=>assert.fail('unexpected transaction')};
   assert.equal(await deferReplacedRows(closed,[]),0);
-  for(const bad of [[rows[0],rows[0]],[{}],Array.from({length:51},(_,i)=>({id:'x'+i}))])
+  for(const bad of [[rows[0],rows[0]],[{}],[{id:'g1'}],[{id:'g1',igdb_id:-1}],
+    [{id:'g1',igdb_id:1},{id:'g2',igdb_id:1}],Array.from({length:51},(_,i)=>({id:'x'+i,igdb_id:i+1}))])
     await assert.rejects(deferReplacedRows(closed,bad),/Invalid replaced/);
 });
 
 test('47 displaced rows use one bounded checkpoint and partial writes fail inside the transaction',async()=>{
   const {deferReplacedRows}=await import('./rotation-budget.mjs');
-  const rows=Array.from({length:47},(_,i)=>({id:'g'+i}));
+  const rows=Array.from({length:47},(_,i)=>({id:'g'+i,igdb_id:i+1}));
   const calls=[];
-  const sql=count=>({begin:run=>run(async(parts,ids)=>{
+  const sql=count=>({begin:run=>run(async(parts,ids,igdb)=>{
     const statement=parts.join('?').trim();
     calls.push(statement);
     if (!ids) return [];
     assert.deepEqual(ids,rows.map(row=>row.id));
     assert.match(statement,/INSERT INTO public\.maintenance_item_due_state/);
-    assert.match(statement,/FROM unnest\(\?::uuid\[\]\)/);
+    assert.deepEqual(igdb,rows.map(row=>row.igdb_id));
+    assert.match(statement,/FROM unnest\(\?::uuid\[\], \?::bigint\[\]\)/);
     assert.match(statement,/LEAST\(10, maintenance_item_due_state.failures \+ 1\)/);
     assert.match(statement,/LEAST\(30, power\(2, maintenance_item_due_state.failures\)\)/);
-    assert.doesNotMatch(statement,/last_enriched_at|public\.games/);
+    assert.doesNotMatch(statement,/UPDATE public\.games|FOR UPDATE|FOR SHARE/);
     return {count};
   })});
   assert.equal(await deferReplacedRows(sql(47),rows),47);
@@ -337,13 +339,32 @@ test('PostgreSQL batch retry dates match individual attempts and incomplete batc
   t.after(()=>pg.close());
   await pg.exec(`CREATE TABLE maintenance_item_due_state(job text,game_id uuid,
     next_attempt_at timestamptz,failures integer,PRIMARY KEY (job,game_id))`);
-  const rows=Array.from({length:47},(_,n)=>({id:String(n+1).padStart(32,'0')}));
+  const rows=Array.from({length:47},(_,n)=>({id:String(n+1).padStart(32,'0'),igdb_id:n+1}));
+  await pg.exec(`CREATE SCHEMA catalogue_mutation;
+    CREATE TABLE catalogue_mutation.scoped_withdrawal(game_id uuid PRIMARY KEY);
+    CREATE TABLE games(id uuid PRIMARY KEY,igdb_id bigint,is_refreshing boolean DEFAULT false,
+      is_adult boolean DEFAULT false,last_enriched_at timestamptz);
+    INSERT INTO games(id,igdb_id) SELECT lpad(n::text,32,'0')::uuid,n FROM generate_series(1,47) n`);
   const sql={begin:fn=>pg.transaction(tx=>fn(async(parts,...values)=>{
     const text=parts.reduce((s,p,i)=>i?s+'$'+i+p:p,'');
     const result=await tx.query(text,values);
     return {count:result.affectedRows};
   }))};
+  for (const [drift,reset] of [
+    ['UPDATE games SET igdb_id=100 WHERE igdb_id=1','UPDATE games SET igdb_id=1 WHERE igdb_id=100'],
+    ['UPDATE games SET is_refreshing=true WHERE igdb_id=1','UPDATE games SET is_refreshing=false'],
+    ['UPDATE games SET is_adult=true WHERE igdb_id=1','UPDATE games SET is_adult=false'],
+    ['UPDATE games SET last_enriched_at=now() WHERE igdb_id=1','UPDATE games SET last_enriched_at=null'],
+    ['INSERT INTO catalogue_mutation.scoped_withdrawal SELECT id FROM games WHERE igdb_id=1',
+      'DELETE FROM catalogue_mutation.scoped_withdrawal'],
+  ]) {
+    await pg.exec(drift);
+    await assert.rejects(deferReplacedRows(sql,rows),/Incomplete non-base checkpoint/);
+    assert.equal((await pg.query('SELECT * FROM maintenance_item_due_state')).rows.length,0);
+    await pg.exec(reset);
+  }
   for (let i=0;i<12;i++) {
+    await pg.exec("UPDATE maintenance_item_due_state SET next_attempt_at=now()-interval '1 minute'");
     await sql.begin(async tx=>{
       await recordMaintenanceAttempt(tx,'reference',rows[0].id,false,1);
       assert.equal(await deferReplacedRows({begin:fn=>fn(tx)},rows),47);
@@ -352,8 +373,9 @@ test('PostgreSQL batch retry dates match individual attempts and incomplete batc
       JOIN maintenance_item_due_state b USING (next_attempt_at,failures)
       WHERE a.job='reference' AND b.job='re-enrich'`);
     assert.equal(matched.rows[0].n,47);
+    await assert.rejects(deferReplacedRows(sql,rows),/Incomplete non-base checkpoint/);
   }
-  await pg.exec(`UPDATE maintenance_item_due_state SET failures=2;
+  await pg.exec(`UPDATE maintenance_item_due_state SET failures=2,next_attempt_at=now()-interval '1 minute';
     CREATE FUNCTION skip_one() RETURNS trigger LANGUAGE plpgsql AS $$
       BEGIN IF NEW.game_id='00000000-0000-0000-0000-000000000001' THEN RETURN NULL; END IF;
       RETURN NEW; END $$;

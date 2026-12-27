@@ -1009,9 +1009,11 @@ export async function reEnrichBatch(sql, { limit = 10, excluded = [] } = {}) {
     try {
       coverage.nonbaseDeferred = await deferReplacedRows(sql, reserve ? replacedRotationRows(first,rotating,rotationRejected).slice(0,50) : []);
     } catch (error) {
-      if (!['55P03','57014','25P04'].includes(error?.code)) throw error;
+      const incomplete = error?.code === 'ROTATION_CHECKPOINT_INCOMPLETE';
+      if (!incomplete && !['55P03','57014','25P04'].includes(error?.code)) throw error;
       coverage.nonbaseDeferred = 0;
-      log.push('Replaced identities stay due. Checkpoint timed out.');
+      coverage.nonbaseCheckpoint = incomplete ? 'incomplete' : 'timeout';
+      log.push(incomplete ? 'Incomplete replacement checkpoint rolled back.' : 'Replacement checkpoint timed out.');
     }
   }
   const fullWrites=[];

@@ -145,7 +145,9 @@ export function replacedRotationRows(rows, selected, rejected) {
 // This never touches the game, its freshness, its lease or a provider budget.
 // Unknown and absent IDs keep their place. One bounded transaction.
 export async function deferReplacedRows(sql, rows) {
-  if (rows.length > 50 || new Set(rows.map(row => row.id)).size !== rows.length || rows.some(row => !row.id))
+  const igdb = rows.map(row => Number(row.igdb_id));
+  if (rows.length > 50 || new Set(rows.map(row => row.id)).size !== rows.length || rows.some(row => !row.id) ||
+      new Set(igdb).size !== rows.length || igdb.some(id => !Number.isSafeInteger(id) || id <= 0))
     throw Error('Invalid replaced rotation rows');
   if (!rows.length) return 0;
   await sql.begin(async tx => {
@@ -153,17 +155,25 @@ export async function deferReplacedRows(sql, rows) {
     await tx`SET LOCAL statement_timeout='1200ms'`;
     await tx`SET LOCAL transaction_timeout='4500ms'`;
     // Match recordMaintenanceAttempt's failure backoff in one round trip.
-    // Lock in stable UUID order and roll back any incomplete batch.
+    // Screening happened before the network round trip. Recheck the pair
+    // without locking games or withdrawals. Never replace a newer cooldown.
     const result = await tx`
       INSERT INTO public.maintenance_item_due_state (job, game_id, next_attempt_at, failures)
-      SELECT 're-enrich', id, now() + interval '1 day', 1
-      FROM unnest(${rows.map(row => row.id)}::uuid[]) AS replaced(id)
-      ORDER BY id
+      SELECT 're-enrich', g.id, now() + interval '1 day', 1
+      FROM unnest(${rows.map(row => row.id)}::uuid[], ${igdb}::bigint[]) AS replaced(id,igdb_id)
+      JOIN public.games g ON g.id=replaced.id AND g.igdb_id=replaced.igdb_id
+      WHERE g.is_adult IS FALSE AND g.is_refreshing IS NOT TRUE
+        AND (g.last_enriched_at IS NULL OR g.last_enriched_at>now()
+          OR g.last_enriched_at<=now()-interval '42 days')
+        AND NOT EXISTS (SELECT FROM catalogue_mutation.scoped_withdrawal w WHERE w.game_id=g.id)
+      ORDER BY g.id
       ON CONFLICT (job, game_id) DO UPDATE SET
         failures = LEAST(10, maintenance_item_due_state.failures + 1),
         next_attempt_at = now() + LEAST(30, power(2, maintenance_item_due_state.failures)) * interval '1 day'
+      WHERE maintenance_item_due_state.next_attempt_at IS NULL OR maintenance_item_due_state.next_attempt_at <= now()
     `;
-    if (result.count !== rows.length) throw Error('Incomplete non-base checkpoint');
+    if (result.count !== rows.length)
+      throw Object.assign(Error('Incomplete non-base checkpoint'), {code:'ROTATION_CHECKPOINT_INCOMPLETE'});
   });
   return rows.length;
 }
