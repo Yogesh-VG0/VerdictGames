@@ -29,6 +29,28 @@ describe('durable RAWG ranking reads and bounded source cache keys',()=>{
   expect(state.keys).toEqual(['discovery:rawg:popular-in-year:2026:v1','discovery:rawg:popular-in-year:2027:v1']);
   expect(state.live).not.toHaveBeenCalled();
  });
+ it('shares overlapping Home and Explore reads of the same year without sharing their projections',async()=>{
+  const day='2026-12-30';
+  state.stored={payload:{results,complete:true,count:1},fetched_at:new Date().toISOString()};
+  const [hero,...charts]=await Promise.all([
+   readHomepageReleaseRanking(day),...Array.from({length:12},()=>readCommunityRanking('popular-in-year',2026)),
+  ] as const);
+  expect(hero?.results).toEqual([]);
+  expect(charts.every(chart=>chart.results.length===1)).toBe(true);
+  expect(state.keys).toEqual(['discovery:rawg:popular-in-year:2026:v1']);
+  expect(state.live).not.toHaveBeenCalled();
+ });
+ it('joins concurrent provider misses by cohort and releases failed reads for retry',async()=>{
+  state.live.mockRejectedValue(new Error('provider unavailable'));
+  const calls=Array.from({length:12},(_,i)=>readCommunityRanking('all-time',2000+i));
+  calls.push(readCommunityRanking('popular-in-year',2025),readCommunityRanking('popular-in-year',2026));
+  const failed=await Promise.allSettled(calls);
+  expect(failed.every(x=>x.status==='rejected')).toBe(true);
+  expect(state.live).toHaveBeenCalledTimes(3);
+  state.live.mockResolvedValue({complete:true,count:1,results});
+  expect((await readCommunityRanking('all-time',0)).results).toEqual(results);
+  expect(state.live).toHaveBeenCalledTimes(4);
+ });
  it('uses a fresh verified complete snapshot without contacting RAWG',async()=>{
   const fetched_at=new Date().toISOString();state.stored={payload:{results,complete:true,count:1},fetched_at};
   expect(await readCommunityRanking('all-time',2025)).toEqual({results,fetchedAt:fetched_at});expect(state.live).not.toHaveBeenCalled();

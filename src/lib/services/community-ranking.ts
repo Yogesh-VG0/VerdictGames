@@ -1,10 +1,11 @@
 import { eligibleHeroDiscoveryItems } from '@/lib/utils/homepageHero';
+import { createRelatedReadCoalescer } from './related-read';
 import { unstable_cache } from 'next/cache';
 import { getRawgCommunityRanking } from '@/lib/external/rawg';
 import { getServerSupabase } from '@/lib/supabase/server';
 import { isUpcomingSnapshot } from '@/lib/external/rawg-snapshot.mjs';
 
-export async function readStoredCommunityRanking(type:'all-time'|'popular-in-year',year:number) {
+async function loadStoredCommunityRanking(type:'all-time'|'popular-in-year',year:number) {
   // Same existing service-only durable cache; public requests never write it.
   let stored;
   if(process.env.SUPABASE_SERVICE_ROLE_KEY && process.env.NEXT_PUBLIC_SUPABASE_URL) {
@@ -20,6 +21,13 @@ export async function readStoredCommunityRanking(type:'all-time'|'popular-in-yea
   }
   return stored;
 }
+// Share only the pending public snapshot. Home uses the saved copy only,
+// even when Explore is fetching a newer cohort from the provider.
+const pendingSnapshot = createRelatedReadCoalescer<Awaited<ReturnType<typeof loadStoredCommunityRanking>>>();
+export function readStoredCommunityRanking(type: 'all-time' | 'popular-in-year', year: number) {
+  return pendingSnapshot(`${type}:${year}`, () => loadStoredCommunityRanking(type, year));
+}
+
 async function read(type:'all-time'|'popular-in-year',year:number) {
   const stored=await readStoredCommunityRanking(type,year);
   if(stored && Date.now()-Date.parse(stored.fetchedAt)<21600_000)return stored;
@@ -40,7 +48,10 @@ export const readHomepageReleaseRanking = unstable_cache(async (day: string) => 
     results: eligibleHeroDiscoveryItems(stored.results, day),
   };
 }, ['homepage-release-ranking-v2'], { revalidate: 300, tags: ['public-explore'] });
-const cached=unstable_cache(read,['rawg-community-ranking-v2'],{revalidate:21600,tags:['public-explore']});
+// Run inside the cache loader so stale background refreshes also join.
+const pendingRanking = createRelatedReadCoalescer<Awaited<ReturnType<typeof read>>>();
+const cached=unstable_cache((type: 'all-time' | 'popular-in-year', year: number) =>
+  pendingRanking(`${type}:${year}`, () => read(type, year)),['rawg-community-ranking-v2'],{revalidate:21600,tags:['public-explore']});
 export function readCommunityRanking(type:'all-time'|'popular-in-year',year:number) {
   const normalizedYear=type==='all-time'?0:year;
   if(type==='popular-in-year' && (!Number.isInteger(year) || year<1970 || year>new Date().getUTCFullYear()+1))throw new Error('Invalid ranking year');
