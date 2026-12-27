@@ -56,6 +56,13 @@ export function offlineCataloguePilot(input, capturedAt) {
         (request.method !== 'HEAD' || !/^[0-9a-f-]{36}$/.test(history))
       )
         return deny(400);
+      // A fresh approval for another build must not uncover a saved page.
+      // The generation commits to the original capture time and route index.
+      if (
+        history !== null &&
+        h.get('x-verdict-pilot-generation') !== generation
+      )
+        return deny(503);
       const flight = h.get('rsc') === '1';
       if (h.has('rsc') && !flight) return deny(400);
       const segment = h.get('next-router-segment-prefetch');
@@ -137,6 +144,7 @@ export function offlineCataloguePilot(input, capturedAt) {
               'CDN-Cache-Control': 'no-store',
               'X-Verdict-History': history,
               'X-Verdict-Revision': catalogueRevision,
+              'X-Verdict-Pilot-Generation': generation,
             },
           });
         const start = route.offsets[index],
@@ -154,6 +162,9 @@ export function offlineCataloguePilot(input, capturedAt) {
               'Content-Type': flight
                 ? 'text/x-component'
                 : 'text/html; charset=utf-8',
+              // The browser can read its own navigation timing entry.
+              // Preserve the audited document bytes and avoid a second read.
+              ...(!flight && { 'Server-Timing': `verdict-pilot;desc="${generation}"` }),
               'Cache-Control': 'private, no-store',
               'CDN-Cache-Control': 'no-store',
               Vary: 'RSC, Next-Router-State-Tree, Next-Router-Prefetch, Next-Router-Segment-Prefetch, Next-Url',

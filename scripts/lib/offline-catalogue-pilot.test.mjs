@@ -66,17 +66,43 @@ test('fresh authorization for every body, including a repeated conditional reque
   }
   assert.deepEqual(calls, Array(4).fill(['asset', 'decision']).flat());
 });
-test('history checks require a new decision without retrieving an asset', async () => {
+test('history checks require a matching document and a new decision without retrieving an asset', async () => {
   const { env, send, calls } = setup();
   const token = randomUUID(),
-    h = { 'x-verdict-history': token };
+    h = { 'x-verdict-history': token, 'x-verdict-pilot-generation': env.GENERATION };
   const res = await send(h, 'HEAD');
   assert.equal(res.status, 204);
   assert.equal(res.headers.get('x-verdict-history'), token);
   assert.equal(res.headers.get('x-verdict-revision'), catalogueRevision);
+  assert.equal(res.headers.get('x-verdict-pilot-generation'), env.GENERATION);
   assert.deepEqual(calls, ['decision']);
   env.GATE.fetch = async () => new Response(null, { status: 503 });
   assert.equal((await send(h, 'HEAD')).status, 503);
+});
+test('a later capture with identical routes and revision cannot approve history from the previous generation', async () => {
+  const now = Date.now();
+  const a = setup(now - 2000);
+  const b = setup(now - 1000);
+  const html = await a.send();
+  assert.equal(html.headers.get('server-timing'), `verdict-pilot;desc="${a.env.GENERATION}"`);
+  assert.equal(await html.text(), 'document');
+  assert.equal((await a.send({rsc:'1'})).headers.has('server-timing'), false);
+  assert.notEqual(a.env.GENERATION, b.env.GENERATION);
+  for (const generation of [undefined, a.env.GENERATION, 'malformed']) {
+    const res = await b.send({
+      'x-verdict-history': randomUUID(),
+      ...(generation && {'x-verdict-pilot-generation':generation}),
+    }, 'HEAD');
+    assert.equal(res.status, 503);
+    assert.equal(res.headers.has('x-verdict-history'), false);
+    assert.equal(res.headers.has('x-verdict-pilot-generation'), false);
+    assert.equal(res.headers.get('cache-control'), 'private, no-store');
+  }
+  assert.deepEqual(b.calls, []);
+  assert.equal((await b.send({
+    'x-verdict-history': randomUUID(), 'x-verdict-pilot-generation': b.env.GENERATION,
+  }, 'HEAD')).status, 204);
+  assert.deepEqual(b.calls, ['decision']);
 });
 test('closed on withdrawal during asset retrieval, expiry, wrong path or wrong generation', async () => {
   for (const key of [

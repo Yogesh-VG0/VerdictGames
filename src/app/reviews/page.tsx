@@ -282,6 +282,12 @@ export default function ReviewsPage() {
           {/* Game search */}
           <form
             className="grid grid-cols-[minmax(0,1fr)_auto] gap-2"
+            onMouseDown={(e) => {
+              // WebKit blurs the input to <main> before a button click, including
+              // the synthesized mouse event after a tap. Keep the matches mounted
+              // until click without intercepting touch scrolling or keyboard focus.
+              if (e.button === 0 && e.target instanceof Element && e.target.closest("button")) e.preventDefault();
+            }}
             onBlur={(e) => { if (!e.currentTarget.contains(e.relatedTarget)) { setShowSuggestions(false); setResolveEdition(false); } }}
             onKeyDown={(e) => {
               if (e.key !== "Escape" || !showSuggestions) return;
@@ -294,7 +300,11 @@ export default function ReviewsPage() {
               const query = steamGameQuery.trim().toLowerCase();
               const matches = suggestions.filter(game => game.title.toLowerCase() === query || game.slug === query);
               if (matches.length === 1) selectSteamGame(matches[0]);
-              else { setShowSuggestions(true); setResolveEdition(true); }
+              else {
+                steamSearch.current?.focus();
+                setShowSuggestions(true);
+                setResolveEdition(true);
+              }
             }}
           >
             <div className="relative flex-1">

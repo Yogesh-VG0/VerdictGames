@@ -209,7 +209,15 @@ test('player browser only fetches a bounded number of same-origin observation re
   assert.equal(allow(request('document','/game/example')),true);
   assert.equal(allow(request('fetch','/api/games/example?rawgId=123')),true);
   assert.equal(allow(request('stylesheet','/_next/static/style.css')),true);
-  for (let i = 0; i < 61; i++) assert.equal(allow(request('script')), true);
+  const panel = '/api/games/example/reviews?sort=helpful&public=1';
+  for (const path of ['/api/games/example/reviews', panel.split('&')[0], panel + '&public=0',
+    panel.replace('example', 'other'), panel.replace('helpful', 'newest')]) {
+    assert.equal(allow(request('fetch', path)), false);
+  }
+  assert.equal(allow(request('fetch', panel, 'POST')), false);
+  assert.equal(allow(request('fetch', panel, 'HEAD')), false);
+  assert.equal(allow(request('fetch', panel)), true);
+  for (let i = 0; i < 60; i++) assert.equal(allow(request('script')), true);
   assert.equal(allow(request('script')),false);
 });
 
@@ -252,6 +260,12 @@ test('pinned Vercel checks require provider, sitemap, player and review evidence
   assert.equal(catalogueHealthAccepted(lagging), true);
   assert.match(activityRecoveryWarning(lagging), /1 overdue and 0 missing/);
   assert.equal(activityRecoveryWarning({...lagging, vercel:undefined}), null);
+  const deferred = {...lagging, activitySamples:[{...lagging.activity, vercelHtml:'deferred'}]};
+  assert.equal(activityRecoveryWarning(deferred), null);
+  assert.equal(catalogueHealthAccepted(deferred), true);
+  assert.equal(catalogueHealthAccepted({...deferred, activitySamples:[
+    {...deferred.activitySamples[0], browser:'missing'},
+  ]}), false);
   const mixed = {...lagging, activitySamples:[
     lagging.activity, {...lagging.activity, vercelHtml:'missing', slug:'untrusted'},
     {...lagging.activity, browser:'unavailable'}, {...lagging.activity, state:'identity-mismatch'},

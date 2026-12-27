@@ -78,16 +78,19 @@ function signedReviewState(html, detail) {
     Number(scoped[2].replaceAll(',', '')) === summary.total ? 'current' : 'mismatch';
 }
 
+const publicPanel = slug => '/api/games/' + slug + '/reviews?sort=helpful&public=1';
+
 export function observationBudget(slug) {
   if (!gameSlug.test(slug)) throw Error('Invalid observation slug');
   let remaining = 64;
   return request => {
-    const { origin: source, pathname } = new URL(request.url());
+    const { origin: source, pathname, search } = new URL(request.url());
     if (source !== origin || !['GET', 'HEAD'].includes(request.method())) return false;
     const kind = request.resourceType();
     const required = (kind === 'document' && pathname === '/game/' + slug) ||
       (['script','stylesheet'].includes(kind) && pathname.startsWith('/_next/static/')) ||
-      (['fetch','xhr'].includes(kind) && pathname === '/api/games/' + slug);
+      (['fetch','xhr'].includes(kind) && (pathname === '/api/games/' + slug ||
+        (request.method() === 'GET' && pathname + search === publicPanel(slug))));
     if (!required) return false;
     if (!remaining) return false;
     remaining--;
@@ -98,6 +101,7 @@ export function observationBudget(slug) {
 async function readBrowserObservation(slug, generation, observedAt, modulePath) {
   let stage = 'driver';
   let detail = 'not-requested';
+  let panel = 'not-requested';
   let scriptFailed = false;
   try {
     const { chromium } = await import(pathToFileURL(modulePath).href);
@@ -110,15 +114,18 @@ async function readBrowserObservation(slug, generation, observedAt, modulePath) 
       const allow = observationBudget(slug);
       const api = '/api/games/' + slug;
       page.on('request', req => {
+        if (req.url() === origin + publicPanel(slug)) panel = 'pending';
         if (req.url().split('?')[0] === origin + api) detail = 'pending';
       });
       page.on('response', res => {
+        if (res.url() === origin + publicPanel(slug)) panel = 'http-' + res.status();
         if (res.url().split('?')[0] === origin + api) detail = 'http-' + res.status();
         if (res.request().resourceType() === 'script' && res.status() >= 400) scriptFailed = true;
       });
       page.on('requestfailed', req => {
         const url = new URL(req.url());
         if (url.origin !== origin) return;
+        if (req.url() === origin + publicPanel(slug)) panel = 'transport';
         if (url.pathname === api) detail = 'transport';
         if (req.resourceType() === 'script' && url.pathname.startsWith('/_next/static/')) scriptFailed = true;
       });
@@ -149,7 +156,7 @@ async function readBrowserObservation(slug, generation, observedAt, modulePath) 
     // Only fixed stage labels and numeric status codes may leave the browser.
     // Never include a request URL, page contents, headers or exception text.
     const reason = error?.name === 'TimeoutError' ? 'timeout' : 'failed';
-    throw new ObservationFailure({stage, reason, detail, scriptFailed});
+    throw new ObservationFailure({stage, reason, detail, panel, scriptFailed});
   }
 }
 
@@ -292,7 +299,8 @@ export async function checkPublicCatalogueHealth({ now = Date.now(), fetcher = f
         hydrated = 'unavailable';
       }
     }
-    sample.push({ slug: observed.slug, state: dynamic, [vercel ? 'vercelHtml' : 'signedHtml']: rendered || 'missing', browser: hydrated, ...(browserDiagnostic && {browserDiagnostic}),
+    sample.push({ slug: observed.slug, state: dynamic, [vercel ? 'vercelHtml' : 'signedHtml']: rendered ||
+      (vercel && activityPage.includes('data-steam-activity="deferred"') ? 'deferred' : 'missing'), browser: hydrated, ...(browserDiagnostic && {browserDiagnostic}),
       rankedObservedAt: observed.playersUpdatedAt ?? null, detailObservedAt: detail?.playersUpdatedAt ?? null });
   }
   const [reviewPage, reviewReference] = await Promise.all([
@@ -312,7 +320,7 @@ export function catalogueHealthAccepted({ signed, activitySamples, review, verce
   const delivery = vercel ? !signed && vercel.detail && vercel.denied && vercel.games >= 30 : signed;
   return Boolean(delivery && activitySamples.length > 0 && activitySamples.every(sample => {
     const html = vercel ? sample.vercelHtml : sample.signedHtml;
-    return inWindow(sample.state) && (inWindow(html) || ((html === 'missing' || vercel && html === 'overdue') && sample.browser === 'current'));
+    return inWindow(sample.state) && (inWindow(html) || ((html === 'missing' || vercel && (html === 'overdue' || html === 'deferred')) && sample.browser === 'current'));
   }) && review?.state === 'current' && review.verdict === 'current');
 }
 

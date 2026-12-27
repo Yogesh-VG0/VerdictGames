@@ -220,7 +220,7 @@ export default function GameDetailClientPage({
     };
   }, [shareOpen]);
 
-  const { data: game, isLoading, isRefetchError, refetch: refetchGame } = useQuery({
+  const { data: game, isLoading, isFetching: fetchingDetail, isRefetchError, refetch: refetchGame } = useQuery({
     queryKey: ["game", slug, rawgId ?? null],
     queryFn: async ({ signal, client, queryKey }) => {
       const incoming = await refreshGameDetail(initialGame, undefined, signal);
@@ -1285,14 +1285,16 @@ export default function GameDetailClientPage({
 
                     {/* Player counts */}
                     {missingObservation && (
-                      <div className="min-h-16 border-t border-border/50 pt-3 text-xs text-secondary" role="status">
-                        {publicReviews.isPending || publicReviews.isFetching ? 'Loading Steam activity…'
-                          : publicReviews.isError ? (
-                            <button type="button" className="min-h-11 text-accent underline underline-offset-4"
-                              onClick={() => void publicReviews.refetch()}>
-                              Steam activity unavailable. Try again
-                            </button>
-                          ) : 'No verified Steam activity available'}
+                      <div data-steam-activity="deferred" className="min-h-16 border-t border-border/50 pt-3 text-xs text-secondary" role="status">
+                        {publicReviews.isPending || publicReviews.isFetching || fetchingDetail ? 'Loading Steam activity…' : (
+                          <button type="button" className="min-h-11 text-accent underline underline-offset-4"
+                            onClick={() => {
+                              if (publicReviews.isError) void publicReviews.refetch({ cancelRefetch: false });
+                              else void refetchGame({ cancelRefetch: false });
+                            }}>
+                            Steam activity unavailable. Try again
+                          </button>
+                        )}
                       </div>
                     )}
                     {observedPlayerCount !== undefined && (

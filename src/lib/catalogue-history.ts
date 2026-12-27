@@ -1,8 +1,19 @@
 import { catalogueRevision } from './catalogue-revision.mjs';
 
+// Capture the original navigation once, never the generation of a later
+// destination. Only the offline pilot marks its approved HTML responses.
+function pilotGeneration() {
+  const navigation = performance.getEntriesByType('navigation')[0] as PerformanceNavigationTiming | undefined;
+  const markers = navigation?.serverTiming?.filter(entry => entry.name === 'verdict-pilot');
+  if (!markers?.length) return null;
+  return markers.length === 1 && /^[a-f0-9]{64}$/.test(markers[0].description)
+    ? markers[0].description : undefined;
+}
+
 // Stop a restored page from painting cached results before the current
 // withdrawal revision is known. No history writes or scroll changes.
 export function guardCatalogueHistory() {
+  const generation = pilotGeneration();
   const dialog = document.createElement('dialog');
   dialog.className = 'catalogue-history-check';
   dialog.setAttribute('aria-label', 'Catalogue availability');
@@ -47,14 +58,19 @@ export function guardCatalogueHistory() {
     active = controller;
     const timer = window.setTimeout(() => controller.abort(), 3500);
     try {
+      if (generation === undefined) throw Error('Invalid pilot generation');
       const challenge = crypto.randomUUID();
       const response = await fetch(location.origin + path, {
         method: 'HEAD', credentials: 'omit', referrerPolicy: 'no-referrer', cache: 'no-store', redirect: 'error',
-        signal: controller.signal, headers: { 'X-Verdict-History': challenge },
+        signal: controller.signal, headers: {
+          'X-Verdict-History': challenge,
+          ...(generation && { 'X-Verdict-Pilot-Generation': generation }),
+        },
       });
       if (controller !== active) return;
       if (!controller.signal.aborted && response.status === 204 &&
           response.headers.get('x-verdict-history') === challenge &&
+          response.headers.get('x-verdict-pilot-generation') === generation &&
           response.headers.get('x-verdict-revision') === catalogueRevision &&
           response.headers.get('cache-control')?.includes('no-store')) {
         reveal();
