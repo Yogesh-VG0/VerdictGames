@@ -8,6 +8,9 @@
  * and user_vote_value for the current authenticated user.
  */
 
+import { reviewedSpelling } from '@/lib/utils/catalogue-spelling.mjs';
+import { isLegacySharedSteamListing } from '@/lib/utils/steam-identity.mjs';
+import type { PlayerObservation } from '@/lib/services/game-detail-observations';
 import { NextRequest } from "next/server";
 import { jsonUnavailable, jsonPrivateOk as jsonOk, jsonNotFound } from "@/lib/api/response";
 import { boundedHomepageRead, homepageSignal } from "@/lib/services/homepage-budget";
@@ -47,12 +50,14 @@ async function readReviews(request: NextRequest, params: Promise<{ slug: string 
 
     const supabase = includeUserVotes ? await getAuthSupabase() : getPublicSupabase();
 
-    const gameLookup = supabase
-      .from("games")
-      .select("id")
-      .eq("slug", slug)
-      .abortSignal(homepageSignal(AbortSignal.timeout(2200)))
-      .maybeSingle();
+    const games = supabase.from("games");
+    const signal = homepageSignal(AbortSignal.timeout(2200));
+    const gameLookup = includeUserVotes
+      ? games.select("id").eq("slug", slug).abortSignal(signal).maybeSingle()
+          .then(({data, error}) => ({data: data && {id: data.id, activity: null}, error}))
+      : games.select("id,slug,steam_app_id,current_players,players_updated_at")
+          .eq("slug", slug).abortSignal(signal).maybeSingle()
+          .then(({data, error}) => ({data: data && {id: data.id, activity: data}, error}));
     const [{ data: gameData, error: gameError }, user] = await Promise.all([
       gameLookup,
       includeUserVotes ? getCurrentUser({ strict: true }, supabase) : null,
@@ -121,6 +126,18 @@ async function readReviews(request: NextRequest, params: Promise<{ slug: string 
       hasMore: start + PAGE_SIZE < (count ?? 0),
     };
 
+    const row = gameData.activity;
+    if (!includeUserVotes && row && row.slug === slug &&
+        row.steam_app_id && row.steam_app_id > 0 && !reviewedSpelling(row) &&
+        !isLegacySharedSteamListing(slug, row.steam_app_id) &&
+        row.current_players != null && Number.isSafeInteger(row.current_players) && row.current_players >= 0 &&
+        row.players_updated_at && Date.parse(row.players_updated_at) <= Date.now()) {
+      const observation: PlayerObservation = {
+        id: gameId, slug, steamAppId: row.steam_app_id,
+        currentPlayers: row.current_players, playersUpdatedAt: row.players_updated_at,
+      };
+      return jsonOk({ ...result, observation });
+    }
     return jsonOk(result);
   } catch (err) {
     console.error("[Community reviews] Request failed", { stage, reason: gameApiFailureReason(err) });
