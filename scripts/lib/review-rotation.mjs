@@ -66,15 +66,20 @@ export async function reviewCoverage(tx) {
     const lower = first.toString(16) + '0000000-0000-0000-0000-000000000000';
     const upper = (first+3).toString(16) + 'fffffff-ffff-ffff-ffff-ffffffffffff';
     const [part] = await tx`
-    WITH cached AS (
+    WITH inventory AS MATERIALIZED (
+      -- Read this UUID range once instead of looking up every reviewed game
+      -- separately. Shared-owner exclusions still cover the entire catalogue.
+      SELECT id, steam_app_id FROM public.games
+      WHERE id BETWEEN ${lower}::uuid AND ${upper}::uuid AND steam_app_id>0
+    ), cached AS (
       SELECT game_id, min(steam_app_id) AS lo, max(steam_app_id) AS hi,
         min(fetched_at) AS oldest, max(fetched_at) AS newest,
         bool_and(fetched_at IS NOT NULL AND steam_app_id IS NOT NULL) AS complete
       FROM public.steam_reviews WHERE game_id BETWEEN ${lower}::uuid AND ${upper}::uuid GROUP BY game_id
     ), observations AS (
       SELECT c.oldest AS observed
-      FROM cached c JOIN public.games g ON g.id=c.game_id
-      WHERE g.steam_app_id>0 AND g.id NOT IN (SELECT unnest(${rejected}::uuid[]))
+      FROM cached c JOIN inventory g ON g.id=c.game_id
+      WHERE g.id NOT IN (SELECT unnest(${rejected}::uuid[]))
         AND c.complete AND c.lo=g.steam_app_id AND c.hi=g.steam_app_id AND c.newest<=now()
     )
     SELECT count(observed)::int AS cached,
