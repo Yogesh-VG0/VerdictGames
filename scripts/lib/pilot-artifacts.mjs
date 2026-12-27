@@ -3,6 +3,7 @@
 import { createHash } from 'node:crypto';
 import { lstatSync, readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
+import { pilotWindowReceipt } from './offline-pilot-access.mjs';
 import { visibilityExclusions } from '../../src/lib/catalogue-admission.ts';
 
 function requirePilot(condition) {
@@ -25,6 +26,22 @@ export function checkedPilotAssets(root, scope, expectedDigest) {
   const receipt = inspect(root, scope, output);
   requirePilot(receipt.digest === expectedDigest && assets.size <= 20000);
   return { assets, index, buildId: output.buildId, capturedAt: Math.floor(scope.stamp.started / 1000) };
+}
+
+// Assemble the local Worker input from the exact bytes that passed inspection.
+// Supply the receipt to the separate ledger only after independent review.
+// Neither the scope nor the receipt is a public asset or an approval.
+export function checkedPilotWindow(root, scope, expectedDigest, audience, window) {
+  const { assets, index, capturedAt } = checkedPilotAssets(root, scope, expectedDigest);
+  const files = {};
+  for (const [path, bytes] of assets) {
+    if (!path.startsWith('/_next/static/')) continue;
+    requirePilot(bytes.length <= 2097152);
+    files[path] = { length: bytes.length, sha: hash(bytes) };
+  }
+  requirePilot(Object.keys(files).length > 0);
+  const input = { index, capturedAt, audience, files, window: structuredClone(window) };
+  return { assets, input, receipt: pilotWindowReceipt(input) };
 }
 
 // Offline only. Reinspect both source trees against their independent receipts.

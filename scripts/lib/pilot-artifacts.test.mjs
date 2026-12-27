@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { packDocuments } from './document-pack.mjs';
 import { visibilityExclusions } from '../../src/lib/catalogue-admission.ts';
 import { createHash } from 'node:crypto';
-import { offlineStaticRouting, checkedPilotAssets, incrementalPilot, inspectPilot } from './pilot-artifacts.mjs';
+import { checkedPilotWindow, offlineStaticRouting, checkedPilotAssets, incrementalPilot, inspectPilot } from './pilot-artifacts.mjs';
 
 test('pilot receipts bind source, visibility, HTML, Flight, segment bytes and traces', t => {
   const root = mkdtempSync(join(tmpdir(), 'pilot-'));
@@ -46,6 +46,14 @@ test('pilot receipts bind source, visibility, HTML, Flight, segment bytes and tr
   assert.throws(() => inspectPilot(root,{...scope,inventory:inventory.slice().reverse()}));
   assert.equal(before.blocks8KiB,96);
   const packed = checkedPilotAssets(root,scope,before.digest);
+  const window = { origin: 'https://verdictgames-catalogue-pilot.example.workers.dev',
+    startsAt: packed.capturedAt, endsAt: packed.capturedAt + 900000 };
+  const checked = checkedPilotWindow(root, scope, before.digest, '1'.repeat(64), window);
+  assert.deepEqual(checked.input.index, packed.index);
+  assert.deepEqual(checked.assets, packed.assets);
+  assert.deepEqual(checked.receipt.paths, Object.keys(packed.index));
+  assert.deepEqual(Object.keys(checked.input.files), ['/_next/static/test.js']);
+  assert.throws(() => checkedPilotWindow(root, scope, '2'.repeat(64), '1'.repeat(64), window));
   assert.equal(packed.assets.size,13);
   assert.equal(packed.assets.get('/_next/static/test.js').toString(),'public');
   const first = packed.index['/game/game-0'];

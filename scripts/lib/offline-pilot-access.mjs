@@ -1,6 +1,6 @@
+import { pilotInterval } from './pilot-window.mjs';
 import { createHash } from 'node:crypto';
-import { catalogueRevision } from '../../src/lib/catalogue-revision.mjs';
-import { offlineCataloguePilot } from './offline-catalogue-pilot.mjs';
+import { offlineCataloguePilot, pilotGeneration } from './offline-catalogue-pilot.mjs';
 
 const types = {
   js: 'text/javascript; charset=utf-8',
@@ -20,18 +20,47 @@ const deny = (status) => new Response(null, { status, headers: privateHeaders })
 // Local workerd proof only. Run Worker first for ALL paths, including chunks.
 // ctx.access is platform-supplied. Neither a cookie nor an assertion header
 // proves admission. Keep the existing catalogue and withdrawal gates intact.
-export function offlinePilotAccess({ index, capturedAt, audience, files }) {
-  if (!/^[a-f0-9]{64}$/.test(audience) || typeof audience !== 'string')
+// Local simulation of one restricted workers.dev endpoint. No wildcard,
+// version preview, user-selected host or public Verdict domain is accepted.
+// The ledger must receive an independently reviewed copy of this receipt.
+function accessScope({ index, capturedAt, audience, files, window }) {
+  if (typeof audience !== 'string' || !/^[a-f0-9]{64}$/.test(audience))
     throw Error('Missing pilot Access audience');
-  const generation = createHash('sha256').update(JSON.stringify([catalogueRevision, capturedAt, index])).digest('hex');
-  const catalogue = offlineCataloguePilot(index, capturedAt);
+  const paths = Object.keys(index);
+  if (window === undefined) return undefined;
+  const { origin } = window;
+  const { startsAt, endsAt } = pilotInterval(capturedAt, window);
+  if (typeof origin !== 'string' ||
+      !/^https:\/\/verdictgames-catalogue-pilot\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.workers\.dev$/.test(origin) ||
+      paths.length < 1 || paths.length > 14)
+    throw Error('Invalid pilot window');
+  return { origin, audience, startsAt, endsAt, files };
+}
+
+export function pilotWindowReceipt(input) {
+  const { index, capturedAt } = input;
+  const scope = accessScope(input);
+  if (!scope) throw Error('Missing pilot window');
+  return {
+    generation: pilotGeneration(index, capturedAt, scope),
+    paths: Object.keys(index), capturedAt, startsAt: scope.startsAt, endsAt: scope.endsAt,
+  };
+}
+
+export function offlinePilotAccess(input) {
+  const { index, capturedAt, audience, files } = input;
+  const scope = accessScope(input);
+  const generation = pilotGeneration(index, capturedAt, scope);
+  const origin = scope?.origin ?? 'https://pilot.invalid';
+  const { startsAt, endsAt } = pilotInterval(capturedAt, scope);
+  const catalogue = offlineCataloguePilot(index, capturedAt, scope);
   const assets = structuredClone(files);
-  const expired = () => Date.now() < capturedAt || Date.now() >= capturedAt + 21600000;
+  const expired = () => Date.now() < startsAt || Date.now() >= endsAt;
   return {
     async fetch(request, env, ctx) {
       if (ctx?.access?.aud !== audience) return deny(403);
       const url = new URL(request.url);
-      if (url.origin !== 'https://pilot.invalid' || !['GET', 'HEAD'].includes(request.method))
+      if (url.origin !== origin || !['GET', 'HEAD'].includes(request.method))
         return deny(404);
       const h = request.headers;
       const cookies = h.get('cookie');
@@ -44,7 +73,11 @@ export function offlinePilotAccess({ index, capturedAt, audience, files }) {
         for (const name of ['rsc', 'next-router-segment-prefetch', 'x-verdict-history', 'x-verdict-pilot-generation']) {
           if (h.has(name)) headers.set(name, h.get(name));
         }
-        return catalogue.fetch(new Request(url, { method: request.method, headers }), env);
+        // The internal handler accepts only its fixed, non-routable origin.
+        const res = await catalogue.fetch(new Request('https://pilot.invalid' + url.pathname, {
+          method: request.method, headers,
+        }), env);
+        return expired() ? deny(503) : res;
       }
       const path = url.pathname;
       if (!/^\/_next\/static\/(?:[\w-]+\/)*[\w-][\w.-]*\.(?:js|css|woff2|ico|png)$/.test(path) ||

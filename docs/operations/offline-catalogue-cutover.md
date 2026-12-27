@@ -1,5 +1,17 @@
 # Verdict Games offline catalogue cutover
 
+## Protected catalogue rehearsal
+
+Run the local checks with `node --test scripts/lib/offline-*.test.mjs scripts/lib/pilot-artifacts.test.mjs`. The current pilot is isolated. These checks do not authorize a deployment, ledger revision, traffic change or public release.
+
+1. Use a fresh, anonymous catalogue capture with independent readback. Inspect the exact build with [inspectPilot](../../scripts/lib/pilot-artifacts.mjs). Confirm the source timestamp, revision, twelve game identities, optional two studios, asset inventory, rollback version and build digest independently. A synthetic clock is valid only in an isolated fixture.
+2. Pass the separately verified digest and the verified Access audience into checkedPilotWindow. The window contains origin, startsAt and endsAt in Unix milliseconds for the two time fields. Use only the exact verdictgames-catalogue-pilot workers.dev hostname on the intended account. The initial test is capped at fifteen minutes within the six-hour source lifetime. Include the specific interval, generation, paths, ledger change, traffic caps and rollback in the approval request.
+3. Keep the returned receipt outside the assets. The independent ledger takes its reviewed copy at build time. The serving Worker takes the inspected input, immutable asset bytes and expected generation. The ledger secret and D1 binding stay on the ledger. Never derive an approval from incoming request headers. The scoped generation covers the origin, audience, interval, static file inventory, route packs and source time.
+4. Before any hosted test verify Access and [Worker-first routing](https://developers.cloudflare.com/workers/static-assets/binding/) for every path, including static chunks and direct packs. Disable alternate previews. Verify the [platform Access context](https://developers.cloudflare.com/workers/configuration/cloudflare-access/) on the assigned hostname. A local simulation cannot establish those settings. No browser cookie is sufficient proof.
+5. Stop on missing denials, unapproved inventory, headroom loss, expiry or ledger errors. Allow no stale fallback when withdrawal status is unknown. The short deadline stops serving but does not remove infrastructure or stop incoming requests. A supervised rollback must disable the pilot, restore the exact pre-test ledger version if changed and recheck the original bindings and visibility responses independently.
+
+
+
 For current services, scheduler ownership, renewal and production acceptance, see [Production operations](production.md). The scoped release observations below describe the 2 December cutover checkpoint.
 
 The original offline baseline was `d3bd2b1`. The 2 December scoped release used a verified writer freeze and the existing complete D1 archive. Vercel and Supabase retain Auth, private transactions and public routes outside the release scope. [Current production status](../../DOCUMENTATION.md#production-status)

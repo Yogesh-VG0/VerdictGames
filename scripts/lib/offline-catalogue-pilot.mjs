@@ -1,5 +1,6 @@
 // Local proof only. No external fetch, DNS or remote publication.
 // Each pack contains eight exact, unmodified Next response bodies.
+import { pilotInterval } from './pilot-window.mjs';
 import { createHash } from 'node:crypto';
 const digest = (bytes) => createHash('sha256').update(bytes).digest('hex');
 import { catalogueRevision } from '../../src/lib/catalogue-revision.mjs';
@@ -12,13 +13,16 @@ const deny = (status) =>
       'CDN-Cache-Control': 'no-store',
     },
   });
-export function offlineCataloguePilot(input, capturedAt) {
+export function pilotGeneration(index, capturedAt, scope) {
+  const parts = [catalogueRevision, capturedAt, index];
+  if (scope !== undefined) parts.push(scope);
+  return digest(JSON.stringify(parts));
+}
+
+export function offlineCataloguePilot(input, capturedAt, scope) {
   const INDEX = structuredClone(input);
-  const generation = digest(
-    JSON.stringify([catalogueRevision, capturedAt, INDEX]),
-  );
-  const deadline = capturedAt + 21600000;
-  if (!Number.isSafeInteger(capturedAt)) throw Error('Invalid snapshot time');
+  const generation = pilotGeneration(INDEX, capturedAt, scope);
+  const { startsAt, endsAt: deadline } = pilotInterval(capturedAt, scope);
   return {
     async fetch(request, env) {
       const url = new URL(request.url);
@@ -38,7 +42,7 @@ export function offlineCataloguePilot(input, capturedAt) {
         return deny(404);
       if (
         env.GENERATION !== generation ||
-        Date.now() < capturedAt ||
+        Date.now() < startsAt ||
         Date.now() >= deadline
       )
         return deny(503);

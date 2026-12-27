@@ -8,7 +8,7 @@ import {
 } from '../../src/lib/catalogue-revision.mjs';
 import { offlinePublicationGate } from './offline-catalogue-gate.mjs';
 
-function fixture() {
+function fixture(window = {}) {
   const generation = randomBytes(32).toString('hex');
   const capturedAt = Date.now() - 500;
   const path = '/game/fixture';
@@ -16,6 +16,7 @@ function fixture() {
     generation,
     capturedAt,
     paths: [path],
+    ...window,
   });
   const token = randomBytes(32).toString('hex');
   const log = [];
@@ -124,4 +125,21 @@ test('refuse expired authority, unsettled commands, revision drift and unavailab
   assert.equal((await check()).status, 503);
   delete env.LEDGER;
   assert.equal((await check()).status, 503);
+});
+
+test('the ledger independently enforces both ends of the short approval', async t => {
+  const startsAt = Date.now() + 1000;
+  const endsAt = startsAt + 900000;
+  for (const window of [{startsAt}, {endsAt}, {startsAt, endsAt: endsAt + 1}, {startsAt, endsAt: startsAt}])
+    assert.throws(() => fixture(window));
+  const { check, log } = fixture({startsAt, endsAt});
+  const clock = t.mock.method(Date, 'now', () => startsAt - 1);
+  assert.equal((await check()).status, 503);
+  clock.mock.mockImplementation(() => startsAt);
+  const accepted = await check();
+  assert.equal(accepted.status, 204);
+  assert.equal(accepted.headers.get('x-fresh-until'), String(endsAt));
+  clock.mock.mockImplementation(() => endsAt);
+  assert.equal((await check()).status, 503);
+  assert.equal(log.length, 1);
 });

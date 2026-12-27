@@ -1,5 +1,6 @@
 // Offline service-binding adapter. The serving Worker cannot select the
 // publication or read the credential. There is no network fallback.
+import { pilotInterval } from './pilot-window.mjs';
 import { catalogueAdmission } from '../../src/lib/catalogue-admission.ts';
 import { catalogueRevision } from '../../src/lib/catalogue-revision.mjs';
 import { withdrawnCatalogueFallback } from '../../src/lib/catalogue-withdrawal-fallback.ts';
@@ -10,10 +11,12 @@ const closed = () =>
     headers: { 'cache-control': 'private, no-store' },
   });
 
-export function offlinePublicationGate({ generation, capturedAt, paths }) {
+export function offlinePublicationGate(publication) {
+  const { generation, capturedAt, paths } = publication;
+  const bounded = 'startsAt' in publication || 'endsAt' in publication;
+  const { startsAt, endsAt: deadline } = pilotInterval(capturedAt, bounded ? publication : undefined);
   if (
-    !/^[a-f0-9]{64}$/.test(generation) ||
-    !Number.isSafeInteger(capturedAt) ||
+    typeof generation !== 'string' || !/^[a-f0-9]{64}$/.test(generation) ||
     !Array.isArray(paths) ||
     paths.length < 1 ||
     paths.length > 14 ||
@@ -27,7 +30,6 @@ export function offlinePublicationGate({ generation, capturedAt, paths }) {
   )
     throw Error('Invalid pilot publication');
   const allowed = new Set(paths);
-  const deadline = capturedAt + 21600000;
   return {
     async fetch(request, env) {
       try {
@@ -45,7 +47,7 @@ export function offlinePublicationGate({ generation, capturedAt, paths }) {
           !allowed.has(path) ||
           h.get('x-generation') !== generation ||
           h.get('x-verdict-revision') !== catalogueRevision ||
-          Date.now() < capturedAt ||
+          Date.now() < startsAt ||
           Date.now() >= deadline ||
           !env.LEDGER
         )
@@ -74,7 +76,7 @@ export function offlinePublicationGate({ generation, capturedAt, paths }) {
               redirect: 'manual',
             }),
         );
-        if (denied !== null || Date.now() >= deadline) return closed();
+        if (denied !== null || Date.now() < startsAt || Date.now() >= deadline) return closed();
         return new Response(null, {
           status: 204,
           headers: {

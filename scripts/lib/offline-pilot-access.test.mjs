@@ -1,8 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { catalogueRevision } from '../../src/lib/catalogue-revision.mjs';
-import { offlinePilotAccess } from './offline-pilot-access.mjs';
+import { epoch, visibilityExclusions, catalogueRevision } from '../../src/lib/catalogue-revision.mjs';
+import { offlinePublicationGate } from './offline-catalogue-gate.mjs';
+import { pilotWindowReceipt, offlinePilotAccess } from './offline-pilot-access.mjs';
 
 const sha = value => createHash('sha256').update(value).digest('hex');
 const audience = '1'.repeat(64);
@@ -74,4 +75,121 @@ test('rejects expiry, clock skew, corrupt assets and upstream cookies', async ()
     assert.equal(res.status, 503);
     assert.equal(await res.text(), '');
   }
+});
+
+const origin = 'https://verdictgames-catalogue-pilot.example.workers.dev';
+function scoped() {
+  const { scope, env } = setup();
+  const startsAt = scope.capturedAt;
+  const window = { origin, startsAt, endsAt: startsAt + 900000 };
+  const input = { ...scope, index: { '/game/example': {} }, window };
+  const receipt = pilotWindowReceipt(input);
+  env.GENERATION = receipt.generation;
+  return { env, input, receipt };
+}
+
+test('a scoped rehearsal admits only the exact host and independently bound assets', async () => {
+  const { input, env, receipt } = scoped();
+  const worker = offlinePilotAccess(input);
+  let calls = 0;
+  env.ASSETS.fetch = url => {
+    assert.equal(url, origin + path);
+    calls++;
+    return new Response('body');
+  };
+  for (const other of ['https://pilot.invalid', 'https://www.verdict.games', origin + '.example.org',
+    origin.replace('//', '//preview-'), origin.replace('https:', 'http:'), origin + ':8443']) {
+    const req = new Request(other + path, { headers: { 'x-forwarded-host': new URL(origin).host } });
+    assert.equal((await worker.fetch(req, env, allowed)).status, 404);
+  }
+  const req = new Request(origin + path);
+  assert.equal((await worker.fetch(req, env, {})).status, 403);
+  for (const changes of [
+    { files: { [path]: { length: 4, sha: sha('else') } } },
+    { window: { ...input.window, endsAt: receipt.endsAt - 1 } },
+    { window: { ...input.window, origin: origin.replace('example', 'other') } },
+    { audience: '2'.repeat(64) },
+  ]) {
+    const altered = { ...input, ...changes };
+    assert.notEqual(pilotWindowReceipt(altered).generation, receipt.generation);
+    const test = offlinePilotAccess(altered);
+    const response = await test.fetch(new Request(altered.window.origin + path), env,
+      { access: { aud: altered.audience } });
+    assert.equal(response.status, 503);
+  }
+  assert.equal(calls, 0);
+  assert.equal(await (await worker.fetch(req, env, allowed)).text(), 'body');
+  assert.equal(calls, 1);
+});
+
+test('a short pilot cannot be extended or outlive the source, even during asset reads', async t => {
+  const { input, env, receipt } = scoped();
+  const { startsAt, endsAt } = receipt;
+  assert.throws(() => pilotWindowReceipt(setup().scope));
+  for (const change of [
+    { origin: 'https://www.verdict.games' }, { origin: origin + '/' }, { startsAt: startsAt - 1 },
+    { endsAt: endsAt + 1 }, { endsAt: startsAt }, { startsAt: startsAt + 21600000, endsAt: startsAt + 21600001 },
+  ]) assert.throws(() => pilotWindowReceipt({ ...input, window: { ...input.window, ...change } }));
+  const worker = offlinePilotAccess(input);
+  const clock = t.mock.method(Date, 'now', () => startsAt - 1);
+  let calls = 0;
+  env.ASSETS.fetch = () => {
+    calls++;
+    clock.mock.mockImplementation(() => endsAt);
+    return new Response('body');
+  };
+  const get = () => worker.fetch(new Request(origin + path), env, allowed);
+  assert.equal((await get()).status, 503);
+  assert.equal(calls, 0);
+  clock.mock.mockImplementation(() => startsAt);
+  const late = await get();
+  assert.equal(late.status, 503);
+  assert.equal(await late.text(), '');
+  assert.equal((await get()).status, 503);
+  assert.equal(calls, 1);
+});
+
+test('a reviewed window serves only after a fresh ledger check, including conditional reads', async t => {
+  const { input, env } = scoped();
+  const route = '/game/example';
+  const body = 'htmlflight';
+  input.index[route] = { length: body.length, sha: sha(body), parts: ['html', 'flight'], offsets: [0, 4, 10] };
+  const receipt = pilotWindowReceipt(input);
+  const worker = offlinePilotAccess(input);
+  const gate = offlinePublicationGate(receipt);
+  let calls = 0;
+  let unavailable = false;
+  const clock = t.mock.method(Date, 'now', () => receipt.startsAt);
+  const ledger = {
+    VERDICT_VISIBILITY_ACCESS: 'a'.repeat(64),
+    VERDICT_VISIBILITY_ENDPOINT:
+      'https://verdictgames-withdrawal-ledger-rehearsal.yogeshvadivel456.workers.dev/internal/visibility',
+    LEDGER: {
+      fetch(url, options) {
+        calls++;
+        if (unavailable) throw Error('offline');
+        const headers = new Headers(options.headers);
+        return new Response(null, { status: 204, headers: {
+          'cache-control': 'private, no-store',
+          'x-visibility-epoch': String(epoch),
+          'x-visibility-exclusions': visibilityExclusions,
+          'x-visibility-challenge': headers.get('x-visibility-challenge'),
+        } });
+      },
+    },
+  };
+  env.GENERATION = receipt.generation;
+  env.GATE = { fetch: (url, options) => gate.fetch(new Request(url, options), ledger) };
+  env.ASSETS.fetch = () => new Response(body);
+  const get = headers => worker.fetch(new Request(origin + route, { headers }), env, allowed);
+  assert.equal(await (await get({ cookie })).text(), 'html');
+  assert.equal(await (await get({ rsc: '1' })).text(), 'flight');
+  unavailable = true;
+  const denied = await get({ 'if-none-match': '*' });
+  assert.equal(denied.status, 503);
+  assert.equal(await denied.text(), '');
+  unavailable = false;
+  clock.mock.mockImplementation(() => receipt.endsAt);
+  assert.equal((await get()).status, 503);
+  assert.equal(calls, 3);
 });
