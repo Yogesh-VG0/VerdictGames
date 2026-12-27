@@ -16,7 +16,7 @@ import { evidenceRevision } from './evidence-revision';
 import { developerDirectoryKey, developerDirectoryMaxAge, isDeveloperDirectory } from './developer-directory-snapshot.mjs';
 import { developerHubCredits, reviewedGameMetadata, reviewedHubMemberships, valheimDeveloper } from '@/lib/utils/reviewed-game-metadata.mjs';
 
-export const DEVELOPER_PAGE_REVALIDATE_SECONDS = 21600;
+export const DEVELOPER_PAGE_REVALIDATE_SECONDS = 86400;
 const DEVELOPER_API_REVALIDATE_SECONDS = 3600;
 
 // Description is read for public-content filtering and never serialized.

@@ -38,7 +38,7 @@ import { normalizePlatforms } from "@/lib/utils/platform";
 import { canRefreshPublishedGameFields, readLatestPlayerActivity, readPublishedGameFields, type PublicationProjection } from "@/lib/services/edge-prepared-browse";
 
 export const GAME_DETAIL_REVALIDATE_SECONDS = 3600;
-export const GAME_DOCUMENT_REVALIDATE_SECONDS = 21600;
+export const GAME_DOCUMENT_REVALIDATE_SECONDS = 86400;
 const GAME_DETAIL_MISS_REVALIDATE_SECONDS = 60;
 export const GAME_DETAIL_API_CACHE_CONTROL = `s-maxage=${GAME_DETAIL_REVALIDATE_SECONDS}, stale-while-revalidate=300`;
 export const GAME_DETAIL_RAWG_ID_HEADER = "x-verdict-game-rawg-id";

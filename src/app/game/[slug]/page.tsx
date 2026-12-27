@@ -7,9 +7,9 @@ import {
 } from "@/lib/services/game-detail";
 import { buildSocialMetadata, DEFAULT_OG_IMAGE, getGameDatePublished, serializeJsonLd, SITE_URL } from "@/lib/seo";
 
-// Only the public document uses the six-hour budget. API observation
+// Only the public document uses the one-day budget. API observation
 // freshness, negative lookups and visibility admission remain independent.
-export const revalidate = 21600;
+export const revalidate = 86400;
 export const maxDuration = 30;
 
 // Generate on first visit, then serve cached HTML. Query strings do not change
