@@ -6,11 +6,29 @@ vi.mock('@/lib/supabase/server',()=>({getServerSupabase:()=>({from:()=>{
  const query:Record<string,unknown>={};query.select=()=>query;query.abortSignal=()=>query;
  query.eq=(_name:string,key:string)=>{state.keys.push(key);return query;};query.maybeSingle=async()=>({data:state.stored,error:null});return query;
 }})}));
-import {readCommunityRanking} from './community-ranking';
+import {selectHeroDiscoveryCandidates} from '@/lib/utils/homepageHero';
+import {readHomepageReleaseRanking,readCommunityRanking} from './community-ranking';
 const results=[{id:1,name:'A game',slug:'a-game',released:'2020-01-01',tba:false,rating:4,ratings_count:500,added:2000,tags:[],genres:[],platforms:[]}];
 describe('durable RAWG ranking reads and bounded source cache keys',()=>{
  beforeEach(()=>{state.stored=null;state.live.mockReset();state.keys=[];vi.stubEnv('SUPABASE_SERVICE_ROLE_KEY','synthetic');vi.stubEnv('NEXT_PUBLIC_SUPABASE_URL','http://127.0.0.1');});
  afterEach(()=>vi.unstubAllEnvs());
+ it('caches just the UTC hero window without truncating before cross-feed deduplication',async()=>{
+  const day='2026-12-30';
+  const cohort=Array.from({length:250},(_,i)=>({...results[0],id:i+1,slug:'game-'+i,
+   rating_top:5,added_by_status:{},metacritic:null,playtime:0,short_screenshots:null,clip:null,esrb_rating:null,
+   background_image:'https://media.rawg.io/game.jpg',added:500-i,
+   released:i<4?'2026-12-16':i===4?'2026-12-31':'2026-12-15'}));
+  const fetched_at=new Date().toISOString();
+  state.stored={payload:{results:cohort,complete:true,count:250},fetched_at};
+  const hero=await readHomepageReleaseRanking(day);
+  expect(hero).toEqual({fetchedAt:fetched_at,results:cohort.slice(0,4)});
+  const other=cohort.slice(0,2).map(item=>({...item,added:101}));
+  const picks=selectHeroDiscoveryCandidates([...other,...hero!.results],day);
+  expect(picks.map(x=>x.id)).toEqual([3,4]);
+  expect((await readHomepageReleaseRanking('2027-01-01'))?.results).toEqual([]);
+  expect(state.keys).toEqual(['discovery:rawg:popular-in-year:2026:v1','discovery:rawg:popular-in-year:2027:v1']);
+  expect(state.live).not.toHaveBeenCalled();
+ });
  it('uses a fresh verified complete snapshot without contacting RAWG',async()=>{
   const fetched_at=new Date().toISOString();state.stored={payload:{results,complete:true,count:1},fetched_at};
   expect(await readCommunityRanking('all-time',2025)).toEqual({results,fetchedAt:fetched_at});expect(state.live).not.toHaveBeenCalled();
