@@ -1,24 +1,13 @@
 ﻿import type { Metadata } from "next";
 import { notFound, redirect } from "next/navigation";
 import GameDetailClientPage from "@/components/GameDetailClientPage";
-import {
-  GAME_DOCUMENT_REVALIDATE_SECONDS,
-  loadGameDetail,
-} from "@/lib/services/game-detail";
+import { loadGameDetail } from "@/lib/services/game-detail";
 import { buildSocialMetadata, DEFAULT_OG_IMAGE, getGameDatePublished, serializeJsonLd, SITE_URL } from "@/lib/seo";
 
-// Only the public document uses the one-day budget. API observation
-// freshness, negative lookups and visibility admission remain independent.
-export const revalidate = 86400;
+// Most catalogue URLs are visited once. Render the public document on
+// request and reuse the loader's cached data across metadata and page reads.
+export const revalidate = 0;
 export const maxDuration = 30;
-
-// Generate on first visit, then serve cached HTML. Query strings do not change
-// the canonical game; RAWG ID resolution remains available through the API.
-export function generateStaticParams() { return []; }
-
-if (GAME_DOCUMENT_REVALIDATE_SECONDS !== revalidate) {
-  throw new Error("Game detail page revalidate must stay aligned with the shared game detail loader contract.");
-}
 
 interface GameDetailPageProps {
   params: Promise<{ slug: string }>;
@@ -26,7 +15,7 @@ interface GameDetailPageProps {
 
 export async function generateMetadata({ params }: GameDetailPageProps): Promise<Metadata> {
   const { slug } = await params;
-  // The live publication API issues a no-store request. Keep ISR metadata
+  // The live publication API issues a no-store request. Keep metadata
   // on the same cached record as the page.
   const detail = await loadGameDetail({ slug, includePublishedFields: false });
 

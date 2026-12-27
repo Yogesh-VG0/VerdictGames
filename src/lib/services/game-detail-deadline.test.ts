@@ -130,11 +130,11 @@ describe('game-detail slug deadline with the installed SDK and Next cache', () =
     expect(attempts).toEqual([{ started: 0, ended: 4900, retry: null }]);
   });
 
-  it('shares one persisted row but checks API freshness before the quieter HTML window', async () => {
+  it('renders on demand using a shared daily record with independent hourly API freshness', async () => {
     const { loadGameDetail, GAME_DOCUMENT_REVALIDATE_SECONDS } = await import('./game-detail');
     const { revalidate } = await import('@/app/game/[slug]/page');
-    expect(revalidate).toBe(24 * 3600);
-    expect(revalidate).toBe(GAME_DOCUMENT_REVALIDATE_SECONDS);
+    expect(revalidate).toBe(0);
+    expect(GAME_DOCUMENT_REVALIDATE_SECONDS).toBe(24 * 3600);
     const readPage = () => workAsyncStorage.run({ route: '/game/[slug]', incrementalCache },
       () => loadGameDetail({ slug: 'hades', includePublishedFields: false }));
     const attempts = useTransport({after: 10}, {after: 10}, {after: 10});
@@ -156,7 +156,7 @@ describe('game-detail slug deadline with the installed SDK and Next cache', () =
     expect(attempts).toHaveLength(3);
   });
 
-  it('leaves the optional uncached projection to the API when rendering an ISR page', async () => {
+  it('leaves the optional uncached projection to the API when rendering a game document', async () => {
     const { default: render, generateMetadata } = await import('@/app/game/[slug]/page');
     const provider = 'https://fixture.index.workers.dev';
     vi.stubEnv('VERDICT_EDGE_INDEXED_LOOKUPS_ENABLED', 'true');
