@@ -40,23 +40,26 @@ export async function reviewCoverage(tx) {
       JOIN public.games g ON g.slug=split_part(legacy.key, ':', 1)
         AND g.steam_app_id=split_part(legacy.key, ':', 2)::integer
     ), inventory AS MATERIALIZED (
-      SELECT id,steam_app_id,id NOT IN (SELECT id FROM excluded) AS eligible
-      FROM public.games WHERE steam_app_id>0
-    ), owners AS MATERIALIZED (
-      SELECT *,count(*) FILTER (WHERE eligible) OVER (PARTITION BY steam_app_id) AS n
-      FROM inventory
-    ), claims AS MATERIALIZED (
-      SELECT source_game_id,min(game_id::text) AS owner
-      FROM public.game_sources WHERE source_name='steam'
-      GROUP BY source_game_id HAVING count(*)=1
+      SELECT g.id,g.steam_app_id,g.id NOT IN (SELECT id FROM excluded) AS eligible,
+        s.failures,s.attempted_at
+      FROM public.games g LEFT JOIN public.steam_review_refresh_state s ON s.game_id=g.id
+      WHERE g.steam_app_id>0
+    ), owners AS (
+      -- Count eligible rows after joining claims. Multiple owners OR multiple
+      -- claims disqualify an app. Keep one row per game for the denominator,
+      -- even when a fixture or damaged source has duplicate claims.
+      SELECT g.id,g.eligible,g.failures,g.attempted_at,m.game_id AS owner,
+        count(*) FILTER (WHERE g.eligible) OVER (PARTITION BY g.steam_app_id) AS n,
+        row_number() OVER (PARTITION BY g.steam_app_id,g.id) AS ordinal
+      FROM inventory g LEFT JOIN public.game_sources m
+        ON m.source_name='steam' AND m.source_game_id=g.steam_app_id::text
     )
     SELECT count(*)::int AS total,
-      coalesce(array_agg(g.id) FILTER (WHERE NOT g.eligible OR g.n<>1 OR m.owner IS NULL),'{}'::uuid[]) AS rejected,
+      coalesce(array_agg(g.id) FILTER (WHERE NOT g.eligible OR g.n<>1 OR g.owner IS DISTINCT FROM g.id),'{}'::uuid[]) AS rejected,
       count(*) FILTER (WHERE failures>0)::int AS failed,
       count(*) FILTER (WHERE attempted_at IS NULL OR attempted_at>now() OR attempted_at<now()-interval '45 days')::int AS unattended
       FROM owners g
-      LEFT JOIN claims m ON m.source_game_id=g.steam_app_id::text AND m.owner=g.id::text
-      LEFT JOIN public.steam_review_refresh_state s ON s.game_id=g.id`;
+      WHERE g.ordinal=1`;
   if (!Array.isArray(rejected) || rejected.length>total) throw Error('Invalid Steam ownership observation');
   const keys = ['cached','fresh72','fresh45','week'];
   const row = { total, unverified:rejected.length, failed, unattended,
