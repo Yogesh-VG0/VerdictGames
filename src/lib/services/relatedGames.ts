@@ -269,6 +269,9 @@ function candidateSelections(game: RelatedGameTarget, today: string) {
   });
 
   targetTags.forEach((tag) => {
+    // Player capacity alone links unrelated genres and can force a long scan.
+    // Keep it in scoring and preserve tag discovery for games without genres.
+    if (targetGenres.length && /^\d+players?$/.test(normalizeSignal(tag))) return;
     queries.push({
       source: "tag",
       contains: { column: "tags", value: tag },
