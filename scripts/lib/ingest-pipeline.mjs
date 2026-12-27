@@ -17,8 +17,8 @@ import { steamListingIds, steamOffer } from "../../src/lib/external/steam-listin
 import { recordMaintenanceAttempt } from './maintenance-due.mjs';
 import { observedSteamPlayers } from './steam-player-batch.mjs';
 import { withVerifiedEditorialModes } from '../../src/lib/utils/editorial-eligibility.mjs';
-import { admittedRotation } from './maintenance-provider-budget.mjs';
-import { selectRotationWindow, replacedRotationRows, deferReplacedRows, rotationGallery, fullRotationGallery, completeRefreshEvidence, collectRotationEvidence, rotationRejectionCounts, finishRefresh, preserveCompactFields, supplementalCohort, supplementalEvidence } from './rotation-budget.mjs';
+import { admittedRotation, hasOptionalMaintenanceFetchCapacity } from './maintenance-provider-budget.mjs';
+import { extendRotationWindow, replacedRotationRows, deferReplacedRows, rotationGallery, fullRotationGallery, completeRefreshEvidence, collectRotationEvidence, rotationRejectionCounts, finishRefresh, preserveCompactFields, supplementalCohort, supplementalEvidence } from './rotation-budget.mjs';
 import { refreshAdmission, interleaveRefresh, deepRotationCandidates } from './enrichment-capacity.mjs';
 import { DEFAULT_ATTEMPTS, rawgFetchJson } from "./rawg-client.mjs";
 import { isInfrastructureDbError } from "./scheduler-logger.mjs";
@@ -31,7 +31,7 @@ import { isReviewedSoftware } from '../../src/lib/utils/public-safety.mjs';
 import { refreshIgdbCatalogue } from './igdb-fallback.mjs';
 import { catalogueCredits, catalogueDrawbacks } from '../../src/lib/external/catalogue-credits.mjs';
 import {steamRefreshPriority} from './steam-refresh-priority.mjs';
-import {bindRotationLease, ownedRotationCandidate} from './vercel-rotation-source.mjs';
+import {acquireRotationLease, bindRotationLease, ownedRotationCandidate} from './vercel-rotation-source.mjs';
 import { runCatalogueWrite } from './guarded-catalogue-write.mjs';
 import { hltbPlaytimeFields, selectHltbPlaytime } from "../../src/lib/external/hltb-playtime.mjs";
 import { ingestionVerdict, getVerdictLabel, normalizedScore, validSteamReviewCounts } from '../../src/lib/utils/scoring.ts';
@@ -954,7 +954,8 @@ export async function reEnrichBatch(sql, { limit = 10, excluded = [] } = {}) {
       FROM cohorts
     )
     SELECT picked.*, summary.catalogue FROM summary LEFT JOIN (
-      SELECT g.id, g.title, g.igdb_id, g.last_enriched_at, g.unmapped FROM candidates g WHERE urgent AND g.id <> ALL(${excluded}::uuid[])
+      SELECT g.id, g.title, g.igdb_id, g.rawg_id, g.steam_app_id, g.last_enriched_at, g.last_enriched_at::text AS queued_enriched_at,
+        g.unmapped FROM candidates g WHERE urgent AND g.id <> ALL(${excluded}::uuid[])
       AND (NOT ${!!excluded.length} OR (g.is_adult IS FALSE AND NOT g.unmapped AND g.igdb_id>0))
       ${ownerCheck}
       AND CASE WHEN g.failures > 0 THEN g.next_attempt_at
@@ -971,11 +972,16 @@ export async function reEnrichBatch(sql, { limit = 10, excluded = [] } = {}) {
   const observationsOnly = Boolean(admittedRotation?.fullOnly &&
     (process.env.VERDICT_VERCEL_HOME_CHUNK || process.env.CATALOGUE_VERCEL_ROTATION));
   const reserve = observationsOnly && excluded.length === 7 && batchLimit === 124 ? 50 : 0;
-  const pool = await deepRotationCandidates(sql, { excluded, priority, slots:slots+reserve, lockCutoff, admitted:admittedRotation });
+  const initial = slots + reserve;
+  const due = await deepRotationCandidates(sql, { excluded, priority, slots:initial+(reserve ? 25 : 0), lockCutoff, admitted:admittedRotation });
+  const first = due.slice(0,initial);
   const rotationRejected = new Map();
-  const rotationEvidence = admittedRotation ? await collectRotationEvidence([...priority,...pool], ids =>
-    igdbQ('games', `where id = (${ids.join(',')}); fields game_type,${igdbDetailFields}; limit ${ids.length};`),rotationRejected) : null;
-  const rotating = reserve ? selectRotationWindow(pool, slots, rotationEvidence, rotationRejected) : pool;
+  const readCohort = ids => igdbQ('games', `where id = (${ids.join(',')}); fields game_type,${igdbDetailFields}; limit ${ids.length};`);
+  const rotationEvidence = admittedRotation ? await collectRotationEvidence([...priority,...first], readCohort,rotationRejected) : null;
+  const window = reserve ? await extendRotationWindow(first,due.slice(initial),slots,rotationEvidence,rotationRejected,
+    readCohort, () => Date.now()+30000 < deadline && hasOptionalMaintenanceFetchCapacity('https://api.igdb.com',32)) : null;
+  const pool = window?.screened ?? first;
+  const rotating = window?.picked ?? first;
   const all = interleaveRefresh(priority, rotating);
   // Prefer supplemental calls for rows missing batched artwork evidence.
   // Provider response order cannot affect selection.
@@ -990,6 +996,10 @@ export async function reEnrichBatch(sql, { limit = 10, excluded = [] } = {}) {
   const reserveIds = new Set(reserve ? pool.slice(slots).map(row => row.id) : []);
   if (observationsOnly) {
     coverage.protectedMediaSkipped = 0;
+    if (window) {
+      coverage.extraScreen = window.outcome;
+      coverage.extraSelected = window.substituted ?? 0;
+    }
     coverage.screened = pool.length + priority.length;
     coverage.reserveSelected = rotating.filter(row => reserveIds.has(row.id)).length;
     coverage.reserveFull = 0;
@@ -998,11 +1008,13 @@ export async function reEnrichBatch(sql, { limit = 10, excluded = [] } = {}) {
     coverage.igdbRejected = rotationRejectionCounts(all,rotationRejected);
     // Losing this bookkeeping only repeats the same screening next slot.
     try {
-      coverage.nonbaseDeferred = await deferReplacedRows(sql, reserve ? replacedRotationRows(pool,rotating,rotationRejected) : []);
+      coverage.nonbaseDeferred = await deferReplacedRows(sql, reserve ? replacedRotationRows(first,rotating,rotationRejected).slice(0,50) : []);
     } catch (error) {
-      if (!['55P03','57014','25P04'].includes(error?.code)) throw error;
+      const incomplete = error?.code === 'ROTATION_CHECKPOINT_INCOMPLETE';
+      if (!incomplete && !['55P03','57014','25P04'].includes(error?.code)) throw error;
       coverage.nonbaseDeferred = 0;
-      log.push('Replaced identities stay due. Checkpoint timed out.');
+      coverage.nonbaseCheckpoint = incomplete ? 'incomplete' : 'timeout';
+      log.push(incomplete ? 'Incomplete replacement checkpoint rolled back.' : 'Replacement checkpoint timed out.');
     }
   }
   const fullWrites=[];
@@ -1033,9 +1045,9 @@ export async function reEnrichBatch(sql, { limit = 10, excluded = [] } = {}) {
       const [lk] = process.env.VERDICT_VERCEL_HOME_CHUNK || process.env.CATALOGUE_VERCEL_ROTATION
         ? await sql.begin(async tx => {
           await bindRotationLease(tx,game.id,now);
-          return acquire(tx);
+          return acquireRotationLease(tx,game,now,lockCutoff);
         }) : await acquire(sql);
-      if (!lk) { coverage.locked++; log.push(`SKIP ${game.title} — locked`); continue; }
+      if (!lk) { coverage.locked++; log.push(`SKIP ${game.title} — locked or no longer eligible`); continue; }
     } catch (error) {
       if (isInfrastructureDbError(error)) throw error;
       fail++;

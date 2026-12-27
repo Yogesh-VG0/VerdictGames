@@ -12,6 +12,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { isMutation, isTrustedMutationOrigin, rateLimitBucket } from "@/lib/security/request";
 import { createHmac } from 'node:crypto';
+import { catalogueRevision } from '@/lib/catalogue-revision.mjs';
 import { catalogueAdmission } from '@/lib/catalogue-admission';
 import { withdrawnCatalogueFallback } from '@/lib/catalogue-withdrawal-fallback';
 import { getServerSupabase } from '@/lib/supabase/server';
@@ -41,6 +42,20 @@ export async function proxy(request: NextRequest) {
     if (contentType && !['application/json', 'multipart/form-data'].includes(contentType)) {
       return NextResponse.json({ error: 'Unsupported content type' }, { status: 415 });
     }
+  }
+
+  // A history traversal can re-use client memory without issuing any RSC
+  // request. Recheck the exact destination without regenerating a document.
+  const challenge = request.headers.get('x-verdict-history');
+  if (request.method === 'HEAD' && challenge && /^[0-9a-f-]{36}$/.test(challenge)
+      && !pathname.startsWith('/api/') && !pathname.startsWith('/_next/')) {
+    const closed = await catalogueAdmission(pathname, process.env);
+    if (closed) return closed;
+    return new NextResponse(null, { status: 204, headers: {
+      'Cache-Control': 'private, no-store', 'CDN-Cache-Control': 'no-store',
+      'Vercel-CDN-Cache-Control': 'no-store', 'X-Verdict-History': challenge,
+      'X-Verdict-Revision': catalogueRevision,
+    } });
   }
 
   // HTML, RSC and metadata can be served from cache without reaching a

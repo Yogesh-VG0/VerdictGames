@@ -49,3 +49,14 @@ it('retains the reviewed studio spellings and aliases without normalizing unrela
   expect(buildStudioDirectory([...rows, { ...game, developer: 'Arena.Net' }]).some(row => row.slug === 'arenanet')).toBe(false);
   expect(rows.map(row => row.developer)).toEqual(names);
 });
+
+it('does not transfer Terraria to its PC studio when a provider identity conflicts', () => {
+  const row = {
+    ...game, id: '3c3b1bf3-cb8b-49c2-a2e0-5f8d9aae73c2', slug: 'terraria', title: 'Terraria',
+    developer: 'Engine Software', steam_app_id: 105600, rawg_id: 422, igdb_id: 1879,
+  };
+  expect(buildStudioDirectory([row]).map(x => x.name)).toEqual(['Re-Logic']);
+  for (const delta of [{rawg_id: 999}, {igdb_id: 999}, {steam_app_id: 999}, {title: 'Terraria Demo'}]) {
+    expect(buildStudioDirectory([{ ...row, ...delta }]).map(x => x.name)).toEqual(['Engine Software']);
+  }
+});

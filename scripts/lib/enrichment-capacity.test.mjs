@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { refreshAdmission, admitsFullRefresh, enrichmentReport, interleaveRefresh, measureEnrichment, inspectCoverageSnapshot, inspectRotationJournal, journalReport } from './enrichment-capacity.mjs';
+import { refreshAdmission, admitsFullRefresh, enrichmentReport, interleaveRefresh, measureEnrichment, inspectCoverageSnapshot, inspectRotationJournal, journalRunway, journalReport, rotationOutlook, rotationGrowthStress } from './enrichment-capacity.mjs';
 
 test('sealed refresh pace keeps the whole catalogue and rejects impossible counts', () => {
   const row = {total:8363, fresh:460, day:95, week:460, expiring_day:0, expiring_week:0, journal_bytes:835584, unsealed:0};
@@ -53,6 +53,11 @@ test('PostgreSQL only credits matching, current, sealed, unreverted and visible 
   }});
   assert.deepEqual([report.total,report.fresh,report.day,report.week,report.expiring_day,report.expiring_week,report.unsealed],
     [12,3,1,1,1,2,1]);
+  assert.equal(report.storage.entries,13);
+  assert.equal(report.storage.leases24h,9);
+  assert.deepEqual(report.weeklyLeases,{total:9,distinct:8,repeated:1});
+  assert.equal(report.week,1);
+  assert.deepEqual(report.expiring.flatMap((n,i)=>n?[i+1]:[]),[1,6,45]);
 });
 
 test('coverage deadlines discard every range without discarding independent receipts', async () => {
@@ -240,6 +245,31 @@ test('owned deep rotation keeps exact oldest-due order without ranking windows o
   `);
   const selected=(await pg.query(scoped.text,scoped.values)).rows;
   assert.deepEqual(selected.map(r=>r.title),['14','10','12']);
+  const {acquireRotationLease}=await import('./vercel-rotation-source.mjs');
+  const attempt=async row=>{
+    const q=build(acquireRotationLease(sql,row,'2026-12-27T10:00:00Z',options.lockCutoff));
+    return (await pg.query(q.text,q.values)).rows;
+  };
+  await pg.exec("ALTER TABLE maintenance_item_due_state ADD COLUMN failures integer NOT NULL DEFAULT 0");
+  for (const change of [
+    "UPDATE games SET last_enriched_at=now() WHERE title='10'",
+    "DELETE FROM game_sources WHERE source_name='igdb' AND source_game_id='10'",
+    "UPDATE games SET rawg_id=10 WHERE title='3'",
+    "UPDATE games SET is_adult=true WHERE title='10'",
+    "UPDATE games SET rawg_id=999 WHERE title='10'",
+    "UPDATE games SET steam_app_id=999 WHERE title='10'",
+    "UPDATE games SET igdb_id=999 WHERE title='10'",
+    "INSERT INTO catalogue_mutation.scoped_withdrawal SELECT id FROM games WHERE title='10'",
+    "INSERT INTO maintenance_item_due_state SELECT id,'re-enrich',now()+interval '1 hour',1 FROM games WHERE title='10'",
+    "UPDATE games SET is_refreshing=true,refresh_started_at=now() WHERE title='10'",
+  ]) {
+    await pg.exec('BEGIN; '+change);
+    assert.deepEqual(await attempt(selected[1]),[],change);
+    await pg.exec('ROLLBACK');
+  }
+  await pg.exec('BEGIN');
+  for(const row of selected) assert.deepEqual(await attempt(row),[{id:row.id}]);
+  await pg.exec('ROLLBACK');
   assert.deepEqual(selected.filter(r=>r.steam_overdue).map(r=>r.title),['12']);
   await pg.exec("UPDATE games SET players_updated_at=now()-interval '25 hours' WHERE title='12'");
   assert.ok(!(await pg.query(scoped.text,scoped.values)).rows.some(r=>r.steam_overdue));
@@ -250,7 +280,6 @@ test('owned deep rotation keeps exact oldest-due order without ranking windows o
   const full = build(deepRotationCandidates(sql,{...options,admitted:{fullOnly:true},excluded:[id(1)]}));
   const titles=async query=>(await pg.query(query.text,query.values)).rows.map(row=>row.title);
   await pg.exec(`
-    ALTER TABLE maintenance_item_due_state ADD COLUMN failures integer NOT NULL DEFAULT 0;
     UPDATE games SET last_enriched_at='2018-01-01' WHERE title IN ('11','13');
     INSERT INTO maintenance_item_due_state SELECT id,'re-enrich',now()-interval '1 hour',0
       FROM games WHERE title='13';
@@ -272,12 +301,23 @@ test('owned deep rotation keeps exact oldest-due order without ranking windows o
   `);
   assert.deepEqual(await titles(full),[]);
   const {rotationReach}=await import('./enrichment-capacity.mjs');
-  const reach=await rotationReach({begin:(mode,fn)=>pg.transaction(tx=>
+  const observe=()=> rotationReach({begin:(mode,fn)=>pg.transaction(tx=>
     fn(async parts=>(await tx.query(parts[0])).rows))});
+  const reach=await observe();
   assert.deepEqual([reach.total,reach.unsafe,reach.unmapped,reach.unclaimed,reach.shared,reach.eligible],
     [14,2,0,3,3,6]);
   await pg.exec("UPDATE games SET rawg_id=3,steam_app_id=NULL,igdb_id=3 WHERE title='3'");
   assert.deepEqual(await titles(full),['10','12','14']);
+  // Impossible timestamps are unknown. They cannot count as recent or
+  // inflate the age of the oldest genuinely dated overdue observation.
+  await pg.exec("UPDATE games SET last_enriched_at=now() WHERE title='10'");
+  const current=await observe();
+  await pg.exec("UPDATE games SET last_enriched_at=now()+interval '1 day' WHERE title='10'");
+  const future=await observe();
+  assert.equal(future.waiting,current.waiting+1);
+  assert.equal(future.oldest_waiting_hours,current.oldest_waiting_hours);
+  assert.equal(future.eligible,current.eligible);
+  await pg.exec("UPDATE games SET last_enriched_at='2020-01-01' WHERE title='10'");
   await pg.exec("UPDATE games SET rawg_id=NULL,steam_app_id=10 WHERE title='10'; UPDATE games SET igdb_id=NULL WHERE title IN ('11','12'); UPDATE games SET rawg_id=NULL WHERE title='11'");
   const split=await rotationReach({begin:(mode,fn)=>pg.transaction(tx=>
     fn(async parts=>(await tx.query(parts[0])).rows))});
@@ -303,4 +343,90 @@ test('mapped observation writer budgets both RAWG endpoints including retries', 
     if (i>=10) left-=2;
   }
   assert.equal(left,22);
+});
+
+test('45-day projection accounts for expiries, growth, unreachable games and snapshot drift', () => {
+  const row = {total:100,fresh:10,day:2,week:2,expiring_day:8,expiring_week:8,
+    journal_bytes:100,unsealed:0,expiring:[8,...Array(43).fill(0),2]};
+  const reach = {total:100,eligible:81};
+  const slow = rotationOutlook(row,reach);
+  assert.equal(slow.horizon[0].ceiling,2);
+  assert.equal(slow.horizon[44].ceiling,12);
+  const fast = rotationOutlook(row,reach,{weekly:70,growth:7});
+  assert.deepEqual(fast.horizon[44],{days:45,population:145,expires:2,ceiling:126,gap:19});
+  assert.equal(fast.required,4);
+  assert.equal(rotationOutlook(row,{...reach,total:101}).blocked,null);
+  assert.equal(rotationOutlook(row,null).blocked,null);
+  assert.equal(rotationOutlook(row,null).horizon[44].ceiling,12);
+  assert.throws(()=>rotationOutlook({...row,expiring:[]},reach));
+  assert.throws(()=>rotationOutlook(row,reach,{growth:-1}));
+});
+
+test('growth stress keeps blocked games in the denominator and budgets cross-day repeats separately', () => {
+  const journal = {total:8364,fresh:676,day:216,week:676,expiring_day:0,expiring_week:0,
+    journal_bytes:100,unsealed:0,expiring:[...Array(43).fill(0),460,216]};
+  assert.deepEqual(rotationGrowthStress(journal,{total:8364,eligible:8200}),{
+    admissionsPerDay:2,population:8454,required:188,weeklyPaceGap:4109,dailyPaceGap:164,
+    identityFloor:164,capacityShortfall:0,repeatAllowance:1266,
+  });
+  const slow=rotationGrowthStress({...journal,day:186},{total:8363,eligible:8200});
+  assert.equal(slow.identityFloor,null);
+  assert.equal(slow.repeatAllowance,0);
+  assert.equal(slow.capacityShortfall,84);
+  assert.equal(slow.dailyPaceGap,84);
+  assert.equal(rotationGrowthStress({...journal,day:0},null).dailyPaceGap,8454);
+});
+
+test('journal count and proof use independent statement budgets on one snapshot and fail together', async () => {
+  const proof = {fresh:0,day:0,week:0,expiring_day:0,expiring_week:0,journal_bytes:20,
+    storage:{entries:0,leases24h:0,leases7d:0,games7d:0,unsealed:0},expiry_days:null};
+  const run = (failure, row = proof) => {
+    const calls = [];
+    const result = inspectRotationJournal({ begin: async (mode, fn) => {
+      assert.equal(mode, 'isolation level repeatable read read only');
+      return fn(async ([query]) => {
+        calls.push(query);
+        if (calls.length === failure) throw Object.assign(new Error('statement timeout'), {code:'57014'});
+        if (calls.length === 1) {
+          assert.match(query, /1200ms/);
+          assert.match(query, /4500ms/);
+          return [];
+        }
+        if (calls.length === 2) {
+          assert.match(query, /WITH verified/);
+          assert.doesNotMatch(query, /AS total/);
+          return [row];
+        }
+        assert.match(query, /count\(id\)::int AS total FROM public.games/);
+        return [{total:8364}];
+      });
+    }});
+    return {result,calls};
+  };
+  for (const failure of [2,3]) {
+    const {result,calls} = run(failure);
+    await assert.rejects(result, {code:'57014'});
+    assert.equal(calls.length, failure);
+  }
+  await assert.rejects(run(0,{...proof,fresh:1}).result,/Incomplete journal/);
+  const empty = await run(0).result;
+  assert.equal(empty.unproven,8364);
+  assert.deepEqual(empty.weeklyLeases,{total:0,distinct:0,repeated:0});
+  for(const fields of [{games7d:1},{leases7d:1},{games7d:null},{leases7d:-1},{entries:1,leases24h:1}])
+    await assert.rejects(run(0,{...proof,storage:{...proof.storage,...fields}}).result,/Invalid weekly lease/);
+  assert.deepEqual(empty.expiring,Array(45).fill(0));
+});
+
+test('storage forecast includes all leases without inflating freshness or assuming a purge', () => {
+  const r={journal_bytes:220000,journal_limit:10120000,unsealed:1,fresh:190,required_per_day:186};
+  const sample={entries:220,leases24h:198};
+  assert.deepEqual(journalRunway(r,sample),
+    {entries:220,leases24h:198,remaining:9900000,daily:220,perEntry:1000,days:45});
+  assert.equal(journalRunway({...r,journal_bytes:220001},sample).days,44);
+  assert.equal(journalRunway({...r,journal_limit:219999},sample).days,0);
+  assert.equal(journalRunway({...r,required_per_day:240},sample).daily,240);
+  assert.equal(journalRunway(r,{entries:300,leases24h:256}).daily,256);
+  assert.equal(journalRunway({...r,fresh:0,unsealed:0},{entries:0,leases24h:0}).days,null);
+  for (const fields of [{entries:190,leases24h:0},{leases24h:221},{entries:NaN},{leases24h:-1}])
+    assert.throws(()=>journalRunway(r,{...sample,...fields}),/Invalid journal storage/);
 });

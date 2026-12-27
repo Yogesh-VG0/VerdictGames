@@ -29,6 +29,7 @@ export const valheimDeveloper = Object.freeze({
 export const aWayOutDeveloper = Object.freeze({
   id: 'da6747a1-9066-4368-bc54-12e7363b14a3', slug: 'hazelight',
   name: 'Hazelight Studios', catalogueName: 'Hazelight', app: 1222700,
+  gameSlug: 'a-way-out', previousStudio: 'Electronic Arts',
 });
 
 // Steam 566050 is a strategy collection while IGDB 370810 is a visual novel.
@@ -43,6 +44,17 @@ const unrelatedZeusGallery = new Set(['sczfz5', 'sczfz7', 'sczfz9', 'sczfza', 's
 const zeusGallery = ['1cb10ca7b48813ec8efbf7c505f9e10184392688', '5f57540d8fc246232b45fe234bbf2df3f52b6aa0',
   '334c3d900f8923dde9de3883b68d7e24fd3bde45', '11bc6a980dcf08e095b01c7fd30e8dd04375ade4']
   .map(image => 'https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/566050/ss_' + image + '.1920x1080.jpg?t=1626116105');
+
+// Steam removal notice checked 2026-12-27 at https://store.steampowered.com/app/1301210/
+// The separately distributed Private Server Edition does not restore this offer.
+export const removedSteamOffers = [
+  {id:'55ef4fdd-01c6-414f-bdd5-938417c60ccc', slug:'knockout-city', app:1301210},
+];
+
+export function removedFreeOffer(id, slug, app, monetization) {
+  return monetization === 'Free' && removedSteamOffers.some(item =>
+    item.id === id && item.slug === slug && item.app === app);
+}
 
 // Steam's exact /app/<id>/ pages carried a removal notice on 2026-12-14.
 // Quarantine conflicting Free claims only. Delisting does not establish a price.
@@ -166,12 +178,16 @@ export const reviewedPublishers = [
 
 /**
  * @param {{id?: string, slug?: string, title?: string | null, steam_app_id?: number | null, steam_url?: string | null, rawg_id?: number | null, igdb_id?: number | null, release_date?: string | null, description?: string | null, screenshots?: string[] | null, header_image?: string | null, is_featured_manual?: boolean | null, developer?: string | null, publisher?: string | null, platforms?: string[] | null, monetization?: string | null, is_free?: boolean | null}} row
- * @returns {{title?: string, price_current?: null, price_lowest?: null, price_deal_url?: null, developer?: string, publisher?: string, description?: string, cover_image?: string, header_image?: string, is_free?: boolean, release_status?: string, monetization?: 'Paid'|'Free'|'Unknown', platforms?: string[], release_date?: string, steam_app_id?: null, steam_url?: string | null, reviewed_full_release_month?: string, reviewed_identity_release_date?: string, igdb_id?: null, igdb_url?: null, igdb_rating?: null, igdb_summary?: null, screenshots?: string[], critic_score?: number | null, critic_source_count?: number, confidence?: number, score?: number, verdict_score?: number}}
+ * @returns {{title?: string, price_current?: null, price_lowest?: null, price_deal_url?: null, developer?: string, publisher?: string, description?: string, cover_image?: string, header_image?: string, is_free?: boolean, steamOfferRemoved?: boolean, release_status?: string, monetization?: 'Paid'|'Free'|'Unknown', platforms?: string[], release_date?: string, steam_app_id?: null, steam_url?: string | null, reviewed_full_release_month?: string, reviewed_identity_release_date?: string, igdb_id?: null, igdb_url?: null, igdb_rating?: null, igdb_summary?: null, screenshots?: string[], critic_score?: number | null, critic_source_count?: number, confidence?: number, score?: number, verdict_score?: number}}
  */
 export function reviewedGameMetadata(row) {
   const studio = reviewedStoreDevelopers.find(([id, slug, app, previous]) =>
     row.id === id && row.slug === slug && row.steam_app_id === app && row.developer === previous);
   const patch = { ...reviewedFields(row), ...storeReleasePatch(row) };
+  if (removedFreeOffer(row.id, row.slug, row.steam_app_id, row.monetization)) {
+    Object.assign(patch, {monetization:'Unknown', steamOfferRemoved:true, steam_url:null,
+      price_current:null, price_lowest:null, price_deal_url:null});
+  }
   if (studio) patch.developer = studio[4];
   const exact = entry => entry.id === row.id && entry.slug === row.slug && entry.app === row.steam_app_id;
   const renamed = reviewedTitles.find(entry => exact(entry) && entry.previous === row.title);
@@ -291,8 +307,8 @@ function reviewedFields(row) {
   const reviewedIgdb = reviewedIgdbMetadata(row);
   if (Object.keys(reviewedIgdb).length) return reviewedIgdb;
   // https://store.steampowered.com/app/1222700/A_Way_Out/?l=english
-  if (row.id === aWayOutDeveloper.id && row.slug === 'a-way-out' && row.steam_app_id === aWayOutDeveloper.app &&
-      row.developer === 'Electronic Arts') return { developer: aWayOutDeveloper.name };
+  if (row.id === aWayOutDeveloper.id && row.slug === aWayOutDeveloper.gameSlug && row.steam_app_id === aWayOutDeveloper.app &&
+      row.developer === aWayOutDeveloper.previousStudio) return { developer: aWayOutDeveloper.name };
   const platformEvidence = reviewedPlatformGames.find(game => row.id === game.id && row.slug === game.slug && row.steam_app_id === game.app);
   const sharedSteamListing = isLegacySharedSteamListing(row.slug, row.steam_app_id);
   if (platformEvidence && !sharedSteamListing) return { platforms: platformEvidence.only !== undefined && Array.isArray(row.platforms)
@@ -378,6 +394,7 @@ const coDevelopers = [
 ];
 /** @type {typeof reviewedStoreDevelopers} */
 export const reviewedHubMemberships = [...reviewedStoreDevelopers, ...coDevelopers,
+  [aWayOutDeveloper.id, aWayOutDeveloper.gameSlug, aWayOutDeveloper.app, aWayOutDeveloper.previousStudio, aWayOutDeveloper.name],
   [terrariaPC.id, terrariaPC.slug, terrariaPC.app, terrariaPC.previousStudio, terrariaPC.developer],
 ];
 

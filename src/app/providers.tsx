@@ -4,6 +4,7 @@ import { Suspense } from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { ThemeProvider } from "@/hooks/useTheme";
 import { AuthProvider, useAuth } from "@/hooks/useAuth";
+import { guardCatalogueHistory } from '@/lib/catalogue-history';
 import GameLinkScroll from '@/components/GameLinkScroll';
 import { ToastProvider } from "@/components/ui/Toast";
 import { useEffect, useLayoutEffect, useState } from "react";
@@ -86,6 +87,7 @@ function AuthFlowRedirector() {
 }
 
 export default function Providers({ children }: { children: React.ReactNode }) {
+  useLayoutEffect(guardCatalogueHistory, []);
   const [queryClient] = useState(
     () =>
       new QueryClient({

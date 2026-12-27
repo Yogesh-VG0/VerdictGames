@@ -44,7 +44,7 @@ describe('Game card link names', () => {
     id: 'game', title: 'Example & Co', slug: 'example', coverImage: '', genres: [],
     platforms: [], score: 82, verdictLabel: 'WORTH IT' as const, releaseDate: '2025-10-22',
   };
-  it.each(['default', 'compact', 'spotlight'] as const)('names the single %s link without relying on article text', variant => {
+  it.each(['default', 'compact', 'spotlight', 'studio'] as const)('names the single %s link without relying on article text', variant => {
     for (const signedIn of [false, true]) {
       auth.signedIn = signedIn;
       try {

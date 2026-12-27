@@ -1,3 +1,4 @@
+import { studioBuildParams } from '@/lib/services/developers';
 import type { Metadata } from 'next';
 import { notFound } from 'next/navigation';
 import DeveloperClientPage from '@/components/DeveloperClientPage';
@@ -8,7 +9,7 @@ import { SITE_URL, buildSocialMetadata } from '@/lib/seo';
 export const revalidate = 21600;
 if (DEVELOPER_PAGE_REVALIDATE_SECONDS !== revalidate) throw new Error('Developer page and data cache intervals must agree.');
 export const maxDuration = 30;
-export function generateStaticParams() { return []; }
+export function generateStaticParams() { return studioBuildParams(); }
 type Props = { params: Promise<{ slug: string }> };
 export async function generateMetadata({ params }: Props): Promise<Metadata> {
   const { slug } = await params;

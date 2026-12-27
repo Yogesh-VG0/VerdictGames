@@ -66,15 +66,19 @@ export function getHeroSummary(game:SpotlightGame):string | undefined {
   if(game.verdictLabel==='JUST RELEASED')return 'Just released. A Verdict will appear when enough review data is available.';
 }
 
-export function selectHeroDiscoveryCandidates(items:RawgListItem[],day:string) {
+export function eligibleHeroDiscoveryItems(items:RawgListItem[],day:string) {
   const midnight=Date.parse(`${day}T00:00:00Z`);const seen=new Set<number>();
-  const ranked = items.filter(item=>{
+  return items.filter(item=>{
     const release=Date.parse(`${item.released}T00:00:00Z`);
     if(!isPublicSafeRawgGame(item) || item.added<100 || !item.background_image
       || item.tba || item.released?.endsWith('-12-31')
       || !Number.isFinite(release) || release<midnight-14*86400000 || release>midnight+90*86400000 || seen.has(item.id))return false;
     seen.add(item.id);return true;
-  }).sort((a,b)=>b.added-a.added || a.slug.localeCompare(b.slug));
+  });
+}
+
+export function selectHeroDiscoveryCandidates(items:RawgListItem[],day:string) {
+  const ranked = eligibleHeroDiscoveryItems(items,day).sort((a,b)=>b.added-a.added || a.slug.localeCompare(b.slug));
   return [
     ...ranked.filter(item => item.released! <= day).slice(0, 2),
     ...ranked.filter(item => item.released! > day).slice(0, 2),

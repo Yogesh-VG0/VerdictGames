@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const state = vi.hoisted(() => ({ configured: vi.fn(), upcoming: vi.fn(), gx: vi.fn(), catalogue: vi.fn(), cacheKeys: vi.fn() }));
 vi.mock('next/cache', () => ({ unstable_cache: (fn: unknown, keys: string[]) => { state.cacheKeys(keys); return fn; } }));
@@ -8,6 +8,11 @@ vi.mock('@/lib/supabase/public', () => ({
   hasPublicSupabaseEnv: state.configured,
   getPublicSupabase: () => ({ from: state.catalogue }),
 }));
+vi.mock('@/lib/catalogue-withdrawal-fallback', () => ({
+  withdrawnCatalogueFallback: (path: string) => path === '/game/removed' ? {} : null,
+}));
+const preview = vi.hoisted(() => vi.fn());
+vi.mock('@/lib/services/preview-edge-gx', () => ({ previewEdgeGX: preview }));
 import { loadCalendarMonth } from './calendar';
 
 describe('calendar snapshot fallback', () => {
@@ -17,6 +22,16 @@ describe('calendar snapshot fallback', () => {
     released: '2099-12-31', releaseTiming: { precision, value }, image: 'https://example.com/poster.jpg',
     genres: [], platforms: [],
   });
+  afterEach(() => vi.unstubAllEnvs());
+
+  it('applies the final withdrawal check and limit to edge preview data too', async () => {
+    vi.stubEnv('VERCEL_ENV', 'preview');
+    vi.stubEnv('VERDICT_PREVIEW_EDGE_GX', '1');
+    const items = [{slug:'removed'}, {slug:'visible'}, {slug:'another'}];
+    preview.mockResolvedValueOnce(Response.json({success:true,data:{month,items}}));
+    expect((await loadCalendarMonth(month, 1)).items).toEqual([{slug:'visible'}]);
+  });
+
   beforeEach(() => {
     state.configured.mockReturnValue(true);
     state.upcoming.mockReset();

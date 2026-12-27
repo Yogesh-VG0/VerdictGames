@@ -49,6 +49,14 @@ export function heroThumbnailLoader(props: ImageLoaderProps): string {
   return url.href;
 }
 
+// IGDB's 284 x 160 fit preserves the full landscape image for the 80 x 48
+// screenshot tabs, including at 3x density. Do not transform signed URLs,
+// non-screenshot assets or other providers.
+export function screenshotThumbnail(src: string): string | undefined {
+  const match = /^https:\/\/images\.igdb\.com\/igdb\/image\/upload\/t_(?:720p|1080p|screenshot_(?:med|big|huge))\/(sc[a-z0-9]+|[a-z0-9]{20})\.(?:jpg|webp|png)$/.exec(src);
+  if (match && (match[1].startsWith('sc') || src.includes('/t_screenshot_'))) return 'https://images.igdb.com/igdb/image/upload/t_logo_med/' + match[1] + '.webp';
+}
+
 // Fit retains the original landscape composition for the CSS focal crop.
 export function igdbHeroImageLoader({ src, width }: ImageLoaderProps): string {
   const url = new URL(src);

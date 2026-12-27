@@ -1,18 +1,26 @@
 /**
  * VERDICT.GAMES — Admin Access Control
  *
- * Hardcoded admin email list + server-side guard for admin API routes.
+ * Require a verified session and the current private profile role.
  */
 
-import { getCurrentUser } from "./supabase/auth";
-import { jsonError } from "./api/response";
+import { getCurrentUser, MissingProfileError } from "./supabase/auth";
+import { jsonError, jsonUnavailable } from "./api/response";
 
 /**
  * Checks if the current request is from an admin user.
  * Returns the user if admin, or a JSON error response.
  */
 export async function requireAdmin() {
-  const user = await getCurrentUser();
+  let user;
+  try {
+    user = await getCurrentUser({ strict: true });
+  } catch (error) {
+    if (error instanceof MissingProfileError) {
+      return { user: null, error: jsonError("Forbidden: admin access required", 403) };
+    }
+    return { user: null, error: jsonUnavailable("Administrator verification temporarily unavailable") };
+  }
 
   if (!user) {
     return { user: null, error: jsonError("Not authenticated", 401) };

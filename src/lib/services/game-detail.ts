@@ -1,3 +1,5 @@
+import { gameBuildRecord } from './game-build-input';
+import { GAME_DETAIL_COLUMNS } from './document-contract';
 import { compactPublicCache } from './compact-public-cache';
 import { editionMarker } from '@/lib/utils/provider-title.mjs';
 import { editionPlatforms, reviewedNintendoEdition } from '@/lib/utils/reviewed-nintendo-release.mjs';
@@ -6,10 +8,10 @@ import { purchaserSummary } from "./steam-purchaser-summary";
 import { unstable_cache } from "next/cache";
 import { cache } from "react";
 import { withdrawnCatalogueFallback } from "@/lib/catalogue-withdrawal-fallback";
-import { boundedHomepageRead, currentHomepageSignal, homepageSignal } from "@/lib/services/homepage-budget";
-import { RelatedDependencyError, relatedDatabaseError } from "@/lib/services/related-errors";
+import { boundedHomepageRead, createBudgetedPublicRead, currentHomepageSignal, homepageSignal } from "@/lib/services/homepage-budget";
+import { RELATED_TARGET_BUDGET_MS, RelatedDependencyError, relatedDatabaseError } from "@/lib/services/related-errors";
 import { createRelatedReadCoalescer } from "@/lib/services/related-read";
-import { mapGameRow } from "@/lib/db/mappers";
+import { mapGameRow, steamActivityIdentity } from "@/lib/db/mappers";
 import { getReviewedReleaseTiming, readReleaseTimings } from '@/lib/services/release-timing';
 import { getReviewedStoreLaunch } from '@/lib/utils/reviewed-release-timing';
 import { relatedDeveloperFor } from '@/lib/utils/related-gameplay';
@@ -51,19 +53,6 @@ const VALID_SLUG_PATTERN = /^[a-z0-9-]{1,100}$/i;
 // Only the public mapper and identity/release checks consume this record.
 // Keep fallback descriptions and rating/observation evidence while leaving
 // unused refresh state and stored generated prose out.
-const GAME_DETAIL_COLUMNS = [
-  "id", "rawg_id", "igdb_id", "slug", "title", "subtitle", "cover_image", "header_image",
-  "screenshots", "platforms", "genres", "tags", "developer", "publisher", "release_date",
-  "release_status", "is_provisional", "is_adult", "description", "igdb_summary", "wikipedia_excerpt",
-  "score", "verdict_label", "verdict_score", "confidence", "community_score", "critic_score",
-  "rawg_metacritic", "rawg_rating", "steam_total_count", "review_count", "user_score", "pros", "cons",
-  "monetization", "monetization_notes", "performance_notes", "steam_url", "play_store_url", "steam_app_id",
-  "featured", "trending", "price_current", "price_currency", "price_lowest", "price_deal_url", "is_free",
-  "current_players", "peak_players_24h", "players_updated_at", "momentum", "trailer_url", "trailer_thumbnail",
-  "igdb_rating", "igdb_url", "wikipedia_url", "metacritic_url", "website_url", "reddit_url", "steam_rating_label",
-  "score_source", "last_enriched_at", "enrichment_sources", "hltb_main", "hltb_extras", "hltb_completionist",
-  "franchise", "is_featured_manual", "is_trending_manual",
-] satisfies readonly (keyof GameRow)[];
 const gameDetailProjection = GAME_DETAIL_COLUMNS.join(",");
 
 type MobileStoreListing = {
@@ -88,6 +77,7 @@ export type GameDetailLookupResult =
       redirectSlug: string | null;
       publishedFields?: boolean;
       refreshableFields?: boolean;
+      deferredActivity?: boolean;
       /** Only set for a complete export. Null means this generation has no matching hub. */
       publishedDeveloperSlug?: string | null;
       edgeActivity?: NonNullable<Awaited<ReturnType<typeof readLatestPlayerActivity>>>;
@@ -367,12 +357,17 @@ async function projectGameRecord(row: GameRow, includePublishedFields: boolean, 
     refreshableFields: refreshableFields || optionalMobile || needsReleaseEvidence };
 }
 
-const coalesceGameRecord = createRelatedReadCoalescer<GameRow | null>();
+type CatalogueLookup = {
+  record: GameRow | null;
+  confirmDocumentMiss?: () => Promise<GameRow | null>;
+};
+
+const coalesceGameRecord = createRelatedReadCoalescer<CatalogueLookup>();
 
 async function getCachedGameRecord(args: {
   slug?: string | null;
   rawgId?: number | null;
-}, documentRead = false): Promise<GameRow | null> {
+}, documentRead = false): Promise<CatalogueLookup> {
   const key = [
     "game-detail-v6",
     args.slug ?? "slug:null",
@@ -383,18 +378,25 @@ async function getCachedGameRecord(args: {
   // A pending long-window lookup must never satisfy a short-window caller.
   const lifetime = documentRead ? GAME_DOCUMENT_REVALIDATE_SECONDS : GAME_DETAIL_REVALIDATE_SECONDS;
   return coalesceGameRecord(JSON.stringify([key, lifetime]), async () => {
-    let queriedSource = false;
-    const fetchRecord = async () => {
-      queriedSource = true;
-      return fetchGameRecord(args);
-    };
+    let pending: Promise<GameRow | null> | undefined;
+    const fetchRecord = () => pending ??= fetchGameRecord(args);
     const read = (revalidate: number) => compactPublicCache(fetchRecord, key, { revalidate })();
-    const record = await read(lifetime);
-    if (record || queriedSource) return record;
+    const cached = await read(lifetime);
+    // Next can return the previous value when a stale entry fails to
+    // refresh. If this render started a source read, use its outcome so
+    // ISR keeps the old document stale and retries after recovery.
+    const record = documentRead && pending ? await pending : cached;
+    if (record) return { record };
 
-    // A signed discovery may become visible after a visitor cached its absence.
-    // Reuse the same Next cache entry and shorten its stale check only on a miss.
-    return read(GAME_DETAIL_MISS_REVALIDATE_SECONDS);
+    const checkMiss = () => read(GAME_DETAIL_MISS_REVALIDATE_SECONDS);
+    // An older negative may now resolve to an admitted game. Check the same
+    // entry before consulting the preview provider, as on the API path.
+    if (!pending) return { record: await checkMiss() };
+
+    // A cold null used to give the first HTML 404 a six-hour lifetime.
+    // Defer the short window until a real preview has also been ruled out.
+    // Reuse the original source promise even if the cache drops its write.
+    return documentRead ? { record, confirmDocumentMiss: checkMiss } : { record };
   });
 }
 
@@ -463,7 +465,7 @@ async function loadGameDetailUncached(args: {
   if (args.publication && (redirectSlug || rawgId != null)) return missing;
 
   if (rawgId != null && !blockedRequestedSlug && !redirectSlug) {
-    const record = await getCachedGameRecord({ rawgId });
+    const { record } = await getCachedGameRecord({ rawgId });
 
     if (record) {
       if (withdrawnGame(record.slug) || !isPublicSafeGame(record)) return restricted;
@@ -493,15 +495,18 @@ async function loadGameDetailUncached(args: {
     };
   }
 
-  const record = await getCachedGameRecord({ slug: lookupSlug }, !args.includePublishedFields && !args.publication);
+  const documentRead = !args.includePublishedFields && !args.publication;
+  const built = documentRead ? await gameBuildRecord(lookupSlug) : undefined;
+  const lookup: CatalogueLookup = built ? { record: built.record }
+    : await getCachedGameRecord({ slug: lookupSlug }, documentRead);
 
+  let { record } = lookup;
   if (record && (withdrawnGame(record.slug) || !isPublicSafeGame(record))) return restricted;
   if (args.publication && record?.slug !== requestedSlug) return missing;
   if (!record) {
     // Catalogue-only installations have no preview provider. A configured
     // provider's timeout or failure must still propagate as unavailable.
-    if (!process.env.RAWG_API_KEY) return missing;
-    const previewRecord = rawgId != null
+    const previewRecord = !process.env.RAWG_API_KEY ? null : rawgId != null
       ? await getCachedRawgPreviewRecordByRawgId(rawgId)
       : await getCachedRawgPreviewRecordBySlug(lookupSlug);
 
@@ -519,12 +524,9 @@ async function loadGameDetailUncached(args: {
       };
     }
 
-    return {
-      status: "not-found",
-      requestedSlug,
-      blockedRequestedSlug,
-      redirectSlug,
-    };
+    record = await lookup.confirmDocumentMiss?.() ?? null;
+    if (!record) return missing;
+    if (withdrawnGame(record.slug) || !isPublicSafeGame(record)) return restricted;
   }
 
   const projection = await projectGameRecord(record, args.includePublishedFields, args.publication);
@@ -533,6 +535,8 @@ async function loadGameDetailUncached(args: {
   return {
     status: "ok",
     ...projection,
+    ...(built && { deferredActivity: built.hasPlayerSample &&
+      game.steamAppId === record.steam_app_id && !steamActivityIdentity(record).sharedLegacy }),
     requestedSlug,
     canonicalSlug: game.slug,
     shouldRedirect: game.slug !== requestedSlug,
@@ -586,17 +590,23 @@ async function fetchRelatedGameTarget(slug: string): Promise<RelatedGameTarget |
   }
 }
 
-const coalesceRelatedTarget = createRelatedReadCoalescer<RelatedGameTarget | null>();
+const shareTargetSource = createBudgetedPublicRead<RelatedGameTarget | null>();
+const coalesceRelatedTarget = (key: string, read: () => Promise<RelatedGameTarget | null>) =>
+  shareTargetSource(key, () => boundedHomepageRead(RELATED_TARGET_BUDGET_MS, read));
 const readCachedRelatedTarget = unstable_cache(
   (target: string) => coalesceRelatedTarget(target, () => fetchRelatedGameTarget(target)),
   ["related-target-v3"],
   { revalidate: 300 },
 );
 
+// The dynamic public panel is the sole consumer. Share the cache lookup
+// too, so simultaneous cold panel requests schedule one persistence write.
+const shareTargetLookup = createBudgetedPublicRead<RelatedGameTarget | null>();
 export function loadRelatedGameTarget(slug: string): Promise<RelatedGameTarget | null> {
   const canonical = Object.hasOwn(GAME_DETAIL_SLUG_REDIRECTS, slug) ? GAME_DETAIL_SLUG_REDIRECTS[slug] : undefined;
   if (!VALID_SLUG_PATTERN.test(slug) || (GAME_DETAIL_BLOCKED_SLUGS.has(slug) && !canonical)) return Promise.resolve(null);
   if (withdrawnGame(slug) || (canonical && withdrawnGame(canonical))) return Promise.resolve(null);
-  return readCachedRelatedTarget(canonical ?? slug).then(target =>
+  const key = canonical ?? slug;
+  return shareTargetLookup(key, () => readCachedRelatedTarget(key)).then(target =>
     target && !withdrawnGame(target.slug) ? target : null);
 }

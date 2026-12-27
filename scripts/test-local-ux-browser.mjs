@@ -536,8 +536,10 @@ try {
       try {
         await Promise.all([
           page.waitForRequest(request => isOutageSearch(new URL(request.url()))),
-          searchField.fill(outageQuery),
+          searchField.fill(`  ${outageQuery}% `),
         ]);
+        assert.equal(await page.locator('[data-search-pending]').count(), 0, 'Normalized input finishes debouncing');
+        assert.equal(await searchField.inputValue(), `  ${outageQuery}% `);
         // Keep the simulated request pending until the loading state is visible.
         await page.getByRole('status', { name: 'Loading games', exact: true }).waitFor({ state: 'visible' });
         const outageResponse = page.waitForResponse(response => isOutageSearch(new URL(response.url())));
@@ -586,6 +588,22 @@ try {
       assert.equal(await heroArt.getAttribute('alt'), '', 'Decorative hero does not repeat the adjacent game title');
       assert.ok(await heroArt.evaluate(image => image.naturalWidth > 1), 'Hero artwork decoded');
       await page.screenshot({ path: `${output}/clair-hero-${theme}-768.png` });
+      // A provider outage must keep the current game's own portrait intact.
+      await page.setViewportSize({ width: 320, height: 720 });
+      await page.route(url => url.hostname === 'images.igdb.com' && /\/co9gam\./.test(url.pathname),
+        route => route.fulfill({ contentType: 'image/svg+xml',
+          body: '<svg xmlns="http://www.w3.org/2000/svg" width="120" height="160"><rect width="120" height="160" fill="purple"/></svg>' }));
+      await page.route(url => url.hostname === 'res.cloudinary.com', route => route.abort());
+      await page.reload({ waitUntil: 'domcontentloaded' });
+      const fallback = page.locator('main section').filter({ has: page.getByRole('heading', { name: /Clair Obscur/, level: 1 }) })
+        .last().locator('img[src*="co9gam"]').first();
+      await fallback.evaluate(image => image.decode());
+      assert.equal(await fallback.evaluate(image => getComputedStyle(image).objectFit), 'contain');
+      const links = page.getByRole('navigation', { name: 'On this game page' }).locator('a');
+      assert.ok(await links.count() >= 3);
+      assert.ok(await links.evaluateAll(items => items.every(link =>
+        document.getElementById(link.hash.slice(1)) && link.getBoundingClientRect().height >= 44)));
+      assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false);
       console.log(`PASS ${theme}: explicit reduced motion, missing artwork/long title, slow search and outage recovery`);
       await context.close();
     }

@@ -143,7 +143,7 @@ export default function MediaCarousel({
             <button
               type="button"
               onClick={goPrevious}
-              className="absolute left-2 top-1/2 -translate-y-1/2 w-8 h-8 rounded-full bg-black/60 backdrop-blur-md border border-white/10 flex items-center justify-center text-white hover:bg-black/80 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/60"
+              className="absolute left-2 top-1/2 -translate-y-1/2 size-11 rounded-full text-2xl leading-none bg-black/60 backdrop-blur-md border border-white/10 flex items-center justify-center text-white hover:bg-black/80 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/60"
               aria-label="Previous image"
               aria-controls={`${carouselId}-viewport`}
             >
@@ -152,7 +152,7 @@ export default function MediaCarousel({
             <button
               type="button"
               onClick={goNext}
-              className="absolute right-2 top-1/2 -translate-y-1/2 w-8 h-8 rounded-full bg-black/60 backdrop-blur-md border border-white/10 flex items-center justify-center text-white hover:bg-black/80 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/60"
+              className="absolute right-2 top-1/2 -translate-y-1/2 size-11 rounded-full text-2xl leading-none bg-black/60 backdrop-blur-md border border-white/10 flex items-center justify-center text-white hover:bg-black/80 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/60"
               aria-label="Next image"
               aria-controls={`${carouselId}-viewport`}
             >
@@ -179,10 +179,10 @@ export default function MediaCarousel({
               type="button"
               onClick={() => goTo(i)}
               className={cn(
-                "relative shrink-0 w-20 h-12 rounded-lg overflow-hidden border transition-all focus-visible:outline-2 focus-visible:-outline-offset-4 focus-visible:outline-accent",
+                "relative shrink-0 w-20 h-12 rounded-lg overflow-hidden border transition-[filter,border-color] motion-reduce:transition-none focus-visible:outline-2 focus-visible:-outline-offset-4 focus-visible:outline-accent",
                 i === activeIndex
                   ? "border-accent ring-1 ring-accent/50"
-                  : "border-white/10 opacity-60 hover:opacity-100"
+                  : "border-border brightness-75 hover:brightness-100 focus-visible:brightness-100"
               )}
               role="tab"
               id={`${carouselId}-tab-${i}`}
@@ -194,7 +194,8 @@ export default function MediaCarousel({
               <HeroImage
                 src={src}
                 alt={`${alt} thumbnail ${i + 1}`}
-                className="w-full h-full object-cover"
+                className="w-full h-full"
+                screenshotTab
                 sizes="80px"
                 fallbackClassName="bg-black/30"
               />

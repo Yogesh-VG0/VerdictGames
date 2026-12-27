@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { compareEditorialGames, annualReleaseTiming, editorialExclusion, selectEditorialIds, withVerifiedEditorialModes } from '../editorial-eligibility.mjs';
+import { compareEditorialGames, annualReleaseTiming, annualSourceEvidence, editorialExclusion, selectEditorialIds, withVerifiedEditorialModes } from '../editorial-eligibility.mjs';
 
 const today = '2026-11-20';
 const base = {
@@ -48,6 +48,17 @@ describe('system collection eligibility', () => {
       { release_date: '2026-12-31' }, { release_date: '2027-01-15' }, { release_status: 'released' },
       { release_status: 'cancelled' }, { release_status: 'early_access' }, { release_status: null }]) {
       expect(reason(overrides)).toBeTruthy();
+    }
+  });
+
+  it('rejects ambiguous or mismatched IGDB claims independently of query order', () => {
+    const exact = { game_id: 'g', source_game_id: '42', provider_id: 42, release_dates: [] };
+    const stale = { game_id: 'g', source_game_id: '43', provider_id: null, release_dates: null };
+    for (const rows of [[exact, stale], [stale, exact], [exact, exact, exact],
+      [{ ...exact, source_game_id: '43' }], [{ ...exact, provider_id: '42' }]]) {
+      const evidence = annualSourceEvidence([...rows, { ...exact, game_id: 'other', source_game_id: '44', provider_id: 44 }]);
+      expect(evidence.get('g')).toBeUndefined();
+      expect(evidence.get('other')).toEqual({ id: 44, release_dates: [] });
     }
   });
 

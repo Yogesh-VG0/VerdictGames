@@ -1,10 +1,13 @@
 "use client";
 
+import { rememberGameLinkScroll, restoreGameLinkScroll } from "./GameLinkScroll";
 import { rawgRatingEvidence } from "@/lib/utils/preview-evidence";
-import { reconcileDetailObservations } from "@/lib/services/game-detail-observations";
+import { steamPanelApp, matchingSteamPanel } from "@/lib/services/steam-panel";
+import { detailPlayerObservation, reconcileDetailObservations, type PlayerObservation as PanelObservation } from "@/lib/services/game-detail-observations";
 
 import { useState, useCallback, useRef, useEffect, useLayoutEffect, useSyncExternalStore } from "react";
 import Link from "next/link";
+import EditorialBody from './EditorialBody';
 import PCPriceCheck from '@/components/PCPriceCheck';
 import { useQuery } from "@tanstack/react-query";
 import { motion } from "framer-motion";
@@ -30,6 +33,9 @@ import { formatDate, scoreColor, cn, scoreGlowClass, formatTimeAgo } from "@/lib
 import { displaySteamReviewEvidence, verdictConfidencePercent } from '@/lib/utils/scoring';
 import { formatReviewedSteamModes } from '@/lib/utils/reviewed-discovery-modes.mjs';
 import PlatformIcon, { PlatformMarks } from "@/components/ui/PlatformIcon";
+import { isProviderHeroArtwork } from "@/lib/utils/artwork-policy.mjs";
+import { igdbHeroImageLoader } from "@/lib/utils/image-loader";
+import { artworkKind } from "@/lib/utils/artwork";
 import HeroImage from "@/components/ui/HeroImage";
 import SafeImage from "@/components/ui/SafeImage";
 import ScoreRing from "@/components/ui/ScoreRing";
@@ -41,6 +47,7 @@ import GameGrid from "@/components/GameGrid";
 import SectionHeader from "@/components/SectionHeader";
 import FadeInSection from "@/components/FadeInSection";
 import ScoreChips from "@/components/ScoreChips";
+import GameDetailLoading from "@/components/GameDetailLoading";
 import { Skeleton } from "@/components/ui/Skeleton";
 import LibraryStatusSelector from "@/components/LibraryStatusSelector";
 import ReviewForm from "@/components/ReviewForm";
@@ -66,7 +73,8 @@ interface GameDetailClientPageProps {
   initialGame: Game;
   refreshInitialGame?: boolean;
   publishedDeveloperSlug?: string | null;
-  initialReviewsData?: PaginatedResponse<Review>;
+  initialReviewsData?: PaginatedResponse<Review> & { observation?: PanelObservation };
+  deferredActivity?: boolean;
   initialRelated?: Game[];
   initialNewsData?: SteamNewsData;
   initialAchievementsData?: SteamAchievementsData;
@@ -78,6 +86,54 @@ interface GameDetailClientPageProps {
 const SteamReviews = dynamic(() => import('@/components/SteamReviews'));
 
 /** Visual stat bar component */
+// Use the same record's portrait only after its landscape sources fail.
+// The frame stays fixed even when no artwork can be retrieved.
+function DetailHeroFallback({ poster }: { poster?: string }) {
+  const mark = <Gamepad2 aria-hidden="true" className="absolute right-[12%] top-[16%] size-20 text-violet-200/35 md:size-36" />;
+  return (
+    <div aria-hidden="true" className="absolute inset-0 bg-[radial-gradient(ellipse_at_76%_22%,#564189,transparent_58%),linear-gradient(120deg,#0b1227,#172946)]">
+      {poster ? (
+        <div className="absolute right-[8%] top-[6%] h-[56%] max-h-40 aspect-[3/4] md:right-[10%] md:h-[78%] md:max-h-80">
+          <SafeImage src={poster} alt="" fill sizes="(min-width: 768px) 324px, 120px"
+            className="rounded-lg object-contain drop-shadow-xl" fallback={mark} />
+        </div>
+      ) : mark}
+    </div>
+  );
+}
+
+// The two IGDB image sizes share one original. A failed server-rendered
+// image can finish before hydration. Check it at mount without rewriting src.
+function DetailScene({ scene, alternate, poster }: { scene?: string; alternate?: string; poster?: string }) {
+  const [source, setSource] = useState<"responsive" | "original" | "missing">("responsive");
+  const inspect = useCallback((image: HTMLImageElement | null) => {
+    if (image?.complete && !image.naturalWidth) setSource("original");
+  }, []);
+  const fallback = <DetailHeroFallback poster={poster} />;
+  if (!scene) return fallback;
+  if (!scene.startsWith("https://images.igdb.com/") || !isProviderHeroArtwork(scene)) {
+    return <HeroImage src={scene} alt="" alternate={alternate} priority fallback={fallback} />;
+  }
+  const small = igdbHeroImageLoader({ src: scene, width: 720 });
+  const large = igdbHeroImageLoader({ src: scene, width: 1920 });
+  if (source === "missing") return fallback;
+  if (source === "original") {
+    if (alternate) return <HeroImage src={alternate} alt="" eager fallback={fallback} />;
+    if (scene === small || scene === large) return fallback;
+    return (
+      // eslint-disable-next-line @next/next/no-img-element
+      <img key="original" alt="" className="absolute inset-0 size-full object-cover"
+        src={scene} decoding="async" onError={() => setSource("missing")} />
+    );
+  }
+  return (
+    // eslint-disable-next-line @next/next/no-img-element
+    <img ref={inspect} alt="" className="absolute inset-0 size-full object-cover" fetchPriority="high"
+      decoding="async" sizes="100vw" srcSet={small === large ? undefined : small + " 1280w, " + large + " 1920w"}
+      src={large} onError={() => setSource("original")} />
+  );
+}
+
 function StatBar({ value, max, label, color }: { value: number; max: number; label: string; color: string }) {
   const pct = Math.min((value / max) * 100, 100);
   return (
@@ -140,6 +196,7 @@ export default function GameDetailClientPage({
   rawgId = null,
   initialGame,
   refreshInitialGame = false,
+  deferredActivity = false,
   publishedDeveloperSlug,
   initialReviewsData,
   initialRelated,
@@ -163,6 +220,8 @@ export default function GameDetailClientPage({
   const loadSecondary = secondarySlug === slug;
 
   useLayoutEffect(() => {
+    const restore = restoreGameLinkScroll();
+    if (restore) return restore;
     if (window.location.hash || performance.getEntriesByType('navigation').some(entry => (entry as PerformanceNavigationTiming).type === 'back_forward')) return;
     window.scrollTo({ top: 0, left: 0, behavior: "auto" });
 
@@ -213,7 +272,7 @@ export default function GameDetailClientPage({
     };
   }, [shareOpen]);
 
-  const { data: game, isLoading, isRefetchError, refetch: refetchGame } = useQuery({
+  const { data: game, isLoading, isFetching: fetchingDetail, isRefetchError, refetch: refetchGame } = useQuery({
     queryKey: ["game", slug, rawgId ?? null],
     queryFn: async ({ signal, client, queryKey }) => {
       const incoming = await refreshGameDetail(initialGame, undefined, signal);
@@ -224,7 +283,13 @@ export default function GameDetailClientPage({
     initialDataUpdatedAt: refreshInitialGame ? 0 : undefined,
     refetchOnMount: query => {
       const snapshot = query.state.data;
-      if (!snapshot?.steamAppId) return true;
+      if (!snapshot?.steamAppId || (deferredActivity && !snapshot.playersUpdatedAt)) return true;
+      // A successful detail read may legitimately have no player sample.
+      // Keep the initial lookup and error retries, then use the normal
+      // 60-second stale window on Back. Never treat absence as zero players.
+      if (!snapshot.playersUpdatedAt && query.state.status === "success" &&
+          query.state.dataUpdateCount > 0 && snapshot.id === initialGame.id &&
+          snapshot.slug === slug && snapshot.steamAppId === initialGame.steamAppId) return true;
       const age = Date.now() - Date.parse(snapshot.playersUpdatedAt ?? '');
       return Number.isFinite(age) && age >= 0 && age < LIVE_PLAYER_FRESHNESS_MS ? true : 'always';
     },
@@ -278,21 +343,25 @@ export default function GameDetailClientPage({
   });
   const related = relatedQuery.data;
 
+  // Steam-only calls cannot resolve a missing or shared listing. A fresh
+  // detail response can change the mapping while the page is mounted.
+  const steamApp = steamPanelApp(game);
+  const loadSteam = loadSecondary && !initialGame.isPreview && steamApp !== null;
   const newsQuery = useQuery({
-    queryKey: ["gameNews", slug],
-    queryFn: ({ signal }) => getGameNews(slug, 5, signal),
-    enabled: !!game && loadSecondary && !initialGame.isPreview,
-    initialData: initialNewsData,
+    queryKey: ["gameNews", slug, steamApp],
+    queryFn: ({ signal }) => getGameNews(slug, 5, signal).then(data => matchingSteamPanel(steamApp, data)),
+    enabled: loadSteam,
+    initialData: steamApp !== null && initialNewsData?.steamAppId === steamApp ? initialNewsData : undefined,
     staleTime: 10 * 60 * 1000,
     retry: false,
   });
   const newsData = newsQuery.data;
 
   const achievementsQuery = useQuery({
-    queryKey: ["gameAchievements", slug],
-    queryFn: ({ signal }) => getGameAchievements(slug, 50, signal),
-    enabled: !!game && loadSecondary && !initialGame.isPreview,
-    initialData: initialAchievementsData,
+    queryKey: ["gameAchievements", slug, steamApp],
+    queryFn: ({ signal }) => getGameAchievements(slug, 50, signal).then(data => matchingSteamPanel(steamApp, data)),
+    enabled: loadSteam,
+    initialData: steamApp !== null && initialAchievementsData?.steamAppId === steamApp ? initialAchievementsData : undefined,
     staleTime: 10 * 60 * 1000,
     retry: false,
   });
@@ -300,10 +369,10 @@ export default function GameDetailClientPage({
   const achievementsData = Array.isArray(achievementsResponse?.achievements) ? achievementsResponse : undefined;
 
   const { data: sysReqData, isLoading: isSystemRequirementsLoading, isError: hasSystemRequirementsError, refetch: refetchSystemRequirements } = useQuery({
-    queryKey: ["systemRequirements", slug],
-    queryFn: ({ signal }) => getSystemRequirements(slug, signal),
-    enabled: !!game && loadSecondary && !initialGame.isPreview && !!game.platforms?.includes("PC"),
-    initialData: initialSystemRequirements,
+    queryKey: ["systemRequirements", slug, steamApp],
+    queryFn: ({ signal }) => getSystemRequirements(slug, signal).then(data => matchingSteamPanel(steamApp, data)),
+    enabled: loadSteam && !!game?.platforms?.includes("PC"),
+    initialData: steamApp !== null && initialSystemRequirements?.steamAppId === steamApp ? initialSystemRequirements : undefined,
     staleTime: 60 * 60 * 1000,
     retry: false,
   });
@@ -435,79 +504,7 @@ export default function GameDetailClientPage({
     );
   }, [achievementsData, achievementsPage]);
 
-  if (isLoading) {
-    return (
-      <div className="space-y-0">
-        <section className="relative">
-          <Skeleton className="w-full h-[17.5rem] md:h-[clamp(20rem,48vh,32rem)] rounded-none" />
-          <div className="absolute bottom-0 left-0 right-0">
-            <div className="max-w-6xl mx-auto px-4 pb-4 md:pb-12 space-y-3">
-              <div className="flex gap-2">
-                <Skeleton className="h-7 w-20 rounded-lg" />
-                <Skeleton className="h-7 w-20 rounded-lg" />
-              </div>
-              <Skeleton className="h-10 md:h-14 w-80 max-w-full rounded-xl" />
-              <Skeleton className="h-4 w-64 rounded-lg" />
-            </div>
-          </div>
-        </section>
-        <div className="max-w-[1400px] mx-auto px-4 py-8">
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-8">
-            <div className="lg:col-span-8 space-y-8">
-              <div className="rounded-2xl border border-border bg-surface overflow-hidden">
-                <div className="p-5 md:p-6">
-                  <div className="flex items-start gap-5">
-                    <Skeleton className="w-[72px] h-[72px] sm:w-[88px] sm:h-[88px] rounded-xl shrink-0" />
-                    <div className="flex-1 space-y-2">
-                      <Skeleton className="h-6 w-28 rounded-full" />
-                      <Skeleton className="h-4 w-full rounded-lg" />
-                      <Skeleton className="h-4 w-3/4 rounded-lg" />
-                    </div>
-                  </div>
-                </div>
-                <div className="grid grid-cols-2 divide-x divide-border/30">
-                  {[0, 1].map((col) => (
-                    <div key={col} className="p-5 space-y-2.5">
-                      <Skeleton className="h-4 w-24 rounded-lg" />
-                      <Skeleton className="h-3 w-full rounded" />
-                      <Skeleton className="h-3 w-5/6 rounded" />
-                    </div>
-                  ))}
-                </div>
-              </div>
-              <div className="rounded-2xl border border-border bg-surface p-5 space-y-3">
-                <Skeleton className="h-4 w-24 rounded-lg" />
-                <Skeleton className="h-3 w-full rounded" />
-                <Skeleton className="h-3 w-full rounded" />
-                <Skeleton className="h-3 w-3/4 rounded" />
-              </div>
-              <div className="rounded-2xl border border-border bg-surface p-5 space-y-3">
-                <Skeleton className="h-4 w-16 rounded-lg" />
-                <Skeleton className="aspect-video w-full rounded-xl" />
-              </div>
-            </div>
-            <div className="lg:col-span-4 space-y-6">
-              <Skeleton className="h-12 w-full rounded-xl" />
-              <div className="rounded-2xl border border-border bg-surface p-5 space-y-3">
-                <Skeleton className="h-4 w-28 rounded-lg" />
-                <Skeleton className="h-12 w-full rounded-xl" />
-                <Skeleton className="h-12 w-full rounded-xl" />
-              </div>
-              <div className="rounded-2xl border border-border bg-surface p-5 space-y-3">
-                <Skeleton className="h-4 w-16 rounded-lg" />
-                {Array.from({ length: 5 }).map((_, i) => (
-                  <div key={i} className="flex justify-between">
-                    <Skeleton className="h-3 w-20 rounded" />
-                    <Skeleton className="h-3 w-24 rounded" />
-                  </div>
-                ))}
-              </div>
-            </div>
-          </div>
-        </div>
-      </div>
-    );
-  }
+  if (isLoading) return <GameDetailLoading />;
 
   if (!game) {
     return (
@@ -526,8 +523,13 @@ export default function GameDetailClientPage({
 
 
   const isPreviewGame = game.isPreview === true;
-  const hasRequirements = !!game.performanceNotes || (!isPreviewGame && !!game.steamAppId && game.platforms.includes("PC"));
-  const hasStores = !!(game.steamUrl || game.playStoreUrl || game.appStoreUrl || game.websiteUrl || (game.steamAppId && !isPreviewGame && !game.isFree));
+  const poster = [game.coverImage, game.headerImage, game.heroArtworkFallback]
+    .find(url => url && artworkKind(url) === "cover") ?? undefined;
+  const scenes = [game.headerImage, game.heroArtworkFallback]
+    .filter((url): url is string => !!url && artworkKind(url) !== "cover");
+  const hasRequirements = !!game.performanceNotes || (steamApp !== null && game.platforms.includes("PC"));
+  const priceApp = !isPreviewGame && !game.isFree && !game.steamOfferRemoved ? game.steamAppId : undefined;
+  const hasStores = !!(game.steamUrl || game.playStoreUrl || game.appStoreUrl || game.websiteUrl || priceApp);
   const previewRating = isPreviewGame && !game.isProvisional && game.previewSource === 'rawg'
     ? rawgRatingEvidence(game.rawgRating, game.reviewCount) : null;
   const isProvisional = game.isProvisional || game.releaseStatus === "upcoming" || game.verdictLabel === "COMING SOON";
@@ -538,7 +540,9 @@ export default function GameDetailClientPage({
       ? aWayOutDeveloper.slug : developerName && slugify(developerName);
   const hubSlug = publishedDeveloperSlug === undefined ? developerSlug : publishedDeveloperSlug;
   const developerHref = hubSlug ? `/developers/${encodeURIComponent(hubSlug)}` : null;
-  const observedPlayerCount = Number.isFinite(Date.parse(game.playersUpdatedAt ?? '')) ? game.currentPlayers : undefined;
+  const observation = detailPlayerObservation(game, publicReviews.data?.observation);
+  const observedPlayerCount = observation?.currentPlayers;
+  const missingObservation = deferredActivity && observedPlayerCount === undefined;
   const steamReviewSummary = game.steamReviewSummary;
   const reviewConfidence = verdictConfidencePercent(game);
   const reviewedSteamModes = formatReviewedSteamModes(game);
@@ -549,28 +553,30 @@ export default function GameDetailClientPage({
 
   return (
     <div className="space-y-0">
-      {isRefetchError && <div role="status" className="px-4 py-2">
-        <div className="mx-auto max-w-[1400px] px-4"><PanelRetry label="Updated game details" retry={() => void refetchGame()} /></div>
-      </div>}
       {/* ═══════════════ HERO ═══════════════ */}
-      <section className="relative isolate flex min-h-[17.5rem] flex-col justify-end bg-slate-950 pt-16 md:min-h-[clamp(20rem,48vh,32rem)]">
+      <section className="relative isolate flex min-h-[17.5rem] flex-col bg-slate-950 md:min-h-[clamp(20rem,48vh,32rem)]">
         <div className="absolute inset-0 -z-10 overflow-hidden">
-          {game.headerImage ? (
-            <HeroImage
-              src={game.headerImage}
-              alt=""
-              alternate={game.heroArtworkFallback}
-              priority
-            />
-          ) : (
-            <div className="w-full h-full bg-gradient-to-br from-accent/20 via-surface to-pixel-cyan/10 flex items-center justify-center">
-              <Gamepad2 aria-hidden="true" className="size-16 text-accent/30" />
-            </div>
-          )}
+          <DetailScene key={scenes[0]} scene={scenes[0]} alternate={scenes[1] !== scenes[0] ? scenes[1] : undefined} poster={poster} />
           {/* Multi-layer gradients — always dark so images stay vibrant */}
           <div className="absolute inset-0 hero-gradient-bottom" />
           <div className="absolute inset-0 hero-gradient-right" />
           <div className="absolute inset-0 hero-gradient-vignette" />
+        </div>
+
+        {/* The hero already reserves this space. Keep actions still on a failed refresh. */}
+        <div role="status" className="mx-auto mb-auto flex min-h-16 w-full max-w-[1400px] items-center px-4">
+          {isRefetchError && (
+            <button
+              type="button"
+              disabled={fetchingDetail}
+              onClick={() => void refetchGame({ cancelRefetch: false })}
+              className="min-h-11 max-w-[50%] rounded-xl bg-slate-950/90 px-2 py-1 text-left text-sm text-white focus-visible:outline-2 focus-visible:outline-white"
+            >
+              {fetchingDetail ? "Refreshing details…" : (
+                <>Refresh failed. <span className="whitespace-nowrap font-semibold text-violet-200 underline underline-offset-4">Try again</span></>
+              )}
+            </button>
+          )}
         </div>
 
         {/* Hero content overlaid at bottom */}
@@ -615,6 +621,7 @@ export default function GameDetailClientPage({
                 {developerName && developerHref ? (
                   <Link
                     href={developerHref}
+                    onClick={rememberGameLinkScroll}
                     prefetch={false}
                     className="group inline-flex items-center gap-2 rounded-full border border-white/30 bg-black/60 px-3 py-1.5 text-white transition-all hover:border-accent hover:bg-black/80 hover:shadow-[0_0_20px_-10px_rgba(34,211,238,0.65)]"
                   >
@@ -715,18 +722,23 @@ export default function GameDetailClientPage({
           </div>
           </div>
         </div>
-        <nav aria-label="On this game page" className="mb-4 flex flex-wrap items-center gap-x-4 border-b border-border sm:mb-6 sm:gap-x-6">
+        <nav aria-label="On this game page" className="mb-4 border-b border-border max-md:text-balance sm:mb-6 md:flex md:flex-wrap md:items-center md:gap-x-6">
           {[
             { id: "game-verdict", label: "Verdict" },
             { id: "game-overview", label: "Overview" },
             { id: "game-details", label: "Details" },
             ...(game.screenshots.length || game.trailerUrl ? [{ id: "game-media", label: "Media" }] : []),
-            ...(hasStores ? [{ id: "game-stores", label: "Where to play" }] : []),
+            ...(hasStores ? [{ id: "game-stores", label: "Where to play", short: "Stores" }] : []),
             ...(hasRequirements ? [{ id: "game-requirements", label: "Requirements" }] : []),
-            ...(!isPreviewGame ? [{ id: "game-reviews", label: "Player reviews" }] : []),
-          ].map(({ id, label }) => (
-            <a key={id} href={`#${id}`} className="inline-flex min-h-11 items-center text-sm font-medium text-secondary hover:text-accent focus-visible:outline-2 focus-visible:outline-accent">
-              {label}
+            ...(!isPreviewGame ? [{ id: "game-reviews", label: "Player reviews", short: "Reviews" }] : []),
+          ].map(({ id, label, ...option }) => (
+            <a key={id} href={`#${id}`} className="inline-flex min-h-11 items-center max-md:me-4 max-md:last:me-0 text-sm font-medium text-secondary hover:text-accent focus-visible:outline-2 focus-visible:outline-accent">
+              {"short" in option ? (
+                <>
+                  <span className="sm:hidden">{option.short}</span>
+                  <span className="hidden sm:inline">{label}</span>
+                </>
+              ) : label}
             </a>
           ))}
         </nav>
@@ -925,9 +937,7 @@ export default function GameDetailClientPage({
                       )}
 
                       {/* Content */}
-                      <div className="text-secondary text-sm leading-relaxed whitespace-pre-wrap">
-                        {review.content}
-                      </div>
+                      <EditorialBody content={review.content} steamAppId={game.steamAppId} />
 
                       {/* Pros/Cons */}
                       {(review.pros.length > 0 || review.cons.length > 0) && (
@@ -1046,7 +1056,7 @@ export default function GameDetailClientPage({
                 {game.performanceNotes && <p className="text-secondary text-sm leading-relaxed">{game.performanceNotes}</p>}
                 {/* A panel stays in place while Steam answers, so later sections do not jump. */}
                 {!game.performanceNotes && !sysReqData?.requirements?.pc && !hasSystemRequirementsError && (
-                  <p className="text-sm text-secondary">{game.steamAppId && (isSystemRequirementsLoading || !loadSecondary) ? 'Loading requirements…' : 'The store doesn’t list PC requirements for this game.'}</p>
+                  <p className="text-sm text-secondary">{steamApp && (isSystemRequirementsLoading || !loadSecondary) ? 'Loading requirements…' : 'The store doesn’t list PC requirements for this game.'}</p>
                 )}
                 {/* System requirements from Steam API — side-by-side on desktop */}
                 {sysReqData?.requirements?.pc && (
@@ -1085,7 +1095,7 @@ export default function GameDetailClientPage({
                 {/* Fallback link to Steam */}
                 {hasSystemRequirementsError && !sysReqData &&
                   <PanelRetry label="System requirements" retry={() => void refetchSystemRequirements()} />}
-                {loadSecondary && !isSystemRequirementsLoading && !hasSystemRequirementsError && !sysReqData?.requirements?.pc && game.platforms.includes("PC") && game.steamAppId && game.steamUrl && (
+                {loadSecondary && !isSystemRequirementsLoading && !hasSystemRequirementsError && !sysReqData?.requirements?.pc && game.platforms.includes("PC") && steamApp && game.steamUrl && (
                   <a
                     href={`${game.steamUrl}#sysreq_content`}
                     target="_blank"
@@ -1249,7 +1259,7 @@ export default function GameDetailClientPage({
                         </a>
                       )}
                     </div>
-                    {game.steamAppId && !game.isFree && !game.isPreview && <PCPriceCheck slug={game.slug} app={game.steamAppId} />}
+                    {priceApp && <PCPriceCheck slug={game.slug} app={priceApp} />}
                   </section>
                 )}
               </FadeInSection>
@@ -1267,6 +1277,7 @@ export default function GameDetailClientPage({
                         {developerName && developerHref ? (
                           <Link
                             href={developerHref}
+                            onClick={rememberGameLinkScroll}
                             prefetch={false}
                             className="inline-flex min-h-6 items-center font-medium text-accent underline-offset-4 hover:underline"
                           >
@@ -1314,7 +1325,7 @@ export default function GameDetailClientPage({
 
               {/* ── Live Stats ── */}
               <FadeInSection>
-                {!isPreviewGame && (observedPlayerCount !== undefined || steamReviewCount > 0 || game.score > 0 || game.communityScore != null || game.criticScore != null) && (
+                {!isPreviewGame && (missingObservation || observedPlayerCount !== undefined || steamReviewCount > 0 || game.score > 0 || game.communityScore != null || game.criticScore != null) && (
                   <section className="rounded-2xl border border-border bg-surface p-5 space-y-4">
                     <h3 className="text-sm font-bold text-foreground uppercase tracking-wider section-title-line flex items-center gap-2">
                       <BarChart3 className="w-4 h-4 text-accent" /> Live Stats
@@ -1347,8 +1358,21 @@ export default function GameDetailClientPage({
                     </div>
 
                     {/* Player counts */}
+                    {missingObservation && (
+                      <div data-steam-activity="deferred" className="min-h-16 border-t border-border/50 pt-3 text-xs text-secondary" role="status">
+                        {publicReviews.isPending || publicReviews.isFetching || fetchingDetail ? 'Loading Steam activity…' : (
+                          <button type="button" className="min-h-11 text-accent underline underline-offset-4"
+                            onClick={() => {
+                              if (publicReviews.isError) void publicReviews.refetch({ cancelRefetch: false });
+                              else void refetchGame({ cancelRefetch: false });
+                            }}>
+                            Steam activity unavailable. Try again
+                          </button>
+                        )}
+                      </div>
+                    )}
                     {observedPlayerCount !== undefined && (
-                      <PlayerObservation count={observedPlayerCount} observedAt={game.playersUpdatedAt} />
+                      <PlayerObservation count={observedPlayerCount} observedAt={observation?.playersUpdatedAt} />
                     )}
                     {steamReviewCount > 0 && (
                       <div className="flex items-baseline justify-between text-sm">
@@ -1545,7 +1569,7 @@ export default function GameDetailClientPage({
             )}
 
             {/* ── Steam Player Reviews ── */}
-            {!isPreviewGame && (
+            {!isPreviewGame && steamApp !== null && (
               <FadeInSection>
                 <section className="empty:hidden rounded-2xl border border-border bg-surface p-5 md:p-6">
                   {steamReviewSummary && (
@@ -1554,7 +1578,7 @@ export default function GameDetailClientPage({
                       {' out of '}{steamReviewSummary.total.toLocaleString()} reviews from Steam purchasers across all languages
                     </p>
                   )}
-                  {(loadSecondary || initialSteamReviewsData) && <SteamReviews slug={slug} initialData={initialSteamReviewsData} />}
+                  {(loadSecondary || initialSteamReviewsData) && <SteamReviews key={steamApp} appId={steamApp} slug={slug} initialData={initialSteamReviewsData} />}
                 </section>
               </FadeInSection>
             )}

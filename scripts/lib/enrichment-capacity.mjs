@@ -127,9 +127,15 @@ export async function inspectRotationJournal(sql) {
           AND NOT EXISTS (SELECT FROM catalogue_mutation.scoped_withdrawal w WHERE w.game_id=g.id)
         GROUP BY g.id, g.last_enriched_at
       )
-      SELECT (SELECT count(*)::int FROM public.games) AS total,
-        (SELECT count(*)::int FROM catalogue_mutation.rotation_undo
-          WHERE reverted_at IS NULL AND due_after IS NULL AND lease<now()-interval '1 hour') AS unsealed,
+      SELECT (SELECT jsonb_build_object(
+          'entries',count(*),
+          'leases24h',count(*) FILTER (WHERE lease>now()-interval '24 hours' AND lease<=now()),
+          'leases7d',count(*) FILTER (WHERE lease>now()-interval '7 days' AND lease<=now()),
+          'games7d',count(DISTINCT game_id) FILTER (WHERE lease>now()-interval '7 days' AND lease<=now()),
+          'unsealed',count(*) FILTER (WHERE reverted_at IS NULL AND due_after IS NULL AND lease<now()-interval '1 hour'))
+          FROM catalogue_mutation.rotation_undo) AS storage,
+        array_agg(greatest(1,ceil(extract(epoch FROM
+          (observed + interval '1080 hours' - now())) / 86400)::int)) AS expiry_days,
         count(*)::int AS fresh,
         count(*) FILTER (WHERE observed>now()-interval '24 hours')::int AS day,
         count(*) FILTER (WHERE observed>=now()-interval '7 days')::int AS week,
@@ -137,8 +143,43 @@ export async function inspectRotationJournal(sql) {
         count(*) FILTER (WHERE observed<=now()-interval '38 days')::int AS expiring_week,
         pg_total_relation_size('catalogue_mutation.rotation_undo')::int AS journal_bytes
       FROM verified`;
-    return journalReport(row);
+    const { expiry_days, storage, ...counts } = row;
+    const expiring = Array(45).fill(0);
+    for (const day of expiry_days ?? []) {
+      if (!Number.isInteger(day) || day < 1 || day > 45) throw Error('Invalid expiry day');
+      expiring[day-1]++;
+    }
+    if ((expiry_days ?? []).length !== counts.fresh)
+      throw Error('Incomplete journal expiry inventory');
+    // Keep the proof and full denominator on one snapshot. A catalogue count
+    // can dominate the proof query's statement budget on a cold database.
+    // Never return partial coverage if either statement fails.
+    const [{ total }] = await tx`SELECT count(id)::int AS total FROM public.games`;
+    const report = journalReport({ ...counts, total, expiring, unsealed:storage?.unsealed });
+    // Count work by lease time, including reversals and incomplete attempts.
+    // Only the verified observation query above can establish freshness.
+    const {leases7d, games7d} = storage;
+    if (![leases7d,games7d].every(n=>Number.isSafeInteger(n) && n>=0) ||
+        leases7d>storage.entries || leases7d<storage.leases24h || games7d>leases7d ||
+        (leases7d>0 && games7d===0)) throw Error('Invalid weekly lease inventory');
+    const weeklyLeases={total:leases7d,distinct:games7d,repeated:leases7d-games7d};
+    return { ...report, weeklyLeases, storage:journalRunway(report, storage) };
   });
+}
+
+// Physical allocations include indexes, TOAST, pages awaiting reuse and
+// reverted leases. They are not evidence of distinct completed refreshes.
+// Stress one maintenance cycle at the larger of observed and target volume.
+export function journalRunway(report, { entries, leases24h }) {
+  const { journal_bytes:bytes, journal_limit:limit, unsealed, fresh, required_per_day:required } = report;
+  if (![entries, leases24h, bytes, limit, unsealed, fresh, required].every(n => Number.isSafeInteger(n) && n >= 0)
+      || entries < leases24h || entries < fresh + unsealed || !limit || !required || (entries && !bytes))
+    throw Error('Invalid journal storage inventory');
+  const remaining = Math.max(0, limit - bytes);
+  const daily = Math.max(220, required, leases24h);
+  const perEntry = entries ? Math.ceil(bytes / entries) : null;
+  const days = !remaining ? 0 : perEntry ? Math.floor(remaining / perEntry / daily) : null;
+  return { entries, leases24h, remaining, daily, perEntry, days };
 }
 
 export function journalReport(row) {
@@ -160,6 +201,55 @@ export function journalReport(row) {
   };
 }
 
+// Optimistic envelope, never a completion promise. Existing observations
+// expire on their actual day. New distinct work can survive to day 45.
+// No credit for repeats, partial passes, or hypothetical identity fixes.
+export function rotationOutlook(journal, reach, { weekly = journal.week, growth = 0 } = {}) {
+  const { total, fresh, expiring } = journalReport(journal);
+  const eligible = reach?.total === total ? reach.eligible : null;
+  if (![eligible ?? total, weekly, growth].every(n => Number.isSafeInteger(n) && n >= 0)
+    || (eligible !== null && eligible > total) || !Array.isArray(expiring) || expiring.length !== 45
+    || expiring.some(n => !Number.isSafeInteger(n) || n < 0)
+    || expiring.reduce((a,b) => a+b,0) !== fresh
+    || expiring[0] !== journal.expiring_day
+    || expiring.slice(0,7).reduce((a,b) => a+b,0) !== journal.expiring_week)
+    throw Error('Invalid rotation forecast inputs');
+  let retained = fresh;
+  const horizon = expiring.map((expires, i) => {
+    retained -= expires;
+    const days = i + 1;
+    const additions = Math.ceil(days * growth / 7);
+    const population = total + additions;
+    // A now-blocked game may still carry earlier proof until it expires.
+    const ceiling = Math.min(population, retained + Math.min(
+      (eligible ?? total) + additions, Math.floor(days * weekly / 7)));
+    return { days, population, expires, ceiling, gap: population - ceiling };
+  });
+  const required = Math.ceil(horizon[44].population / 45);
+  return { required, blocked: eligible === null ? null : total - eligible, horizon };
+}
+
+// Stress the two currently scheduled storefront admission opportunities.
+// A daily cohort is distinct within that day only. Reusing it across days
+// consumes capacity without extending coverage to another game.
+export function rotationGrowthStress(journal, reach) {
+  const growth = 14;
+  const weekly = rotationOutlook(journal, reach, { growth });
+  const daily = rotationOutlook(journal, reach, { growth, weekly: journal.day * 7 });
+  const population = weekly.horizon[44].population;
+  const margin = journal.day * 45 - population;
+  return {
+    admissionsPerDay: growth / 7,
+    population,
+    required: weekly.required,
+    weeklyPaceGap: weekly.horizon[44].gap,
+    dailyPaceGap: daily.horizon[44].gap,
+    identityFloor: weekly.blocked,
+    capacityShortfall: Math.max(0, -margin),
+    repeatAllowance: Math.max(0, margin),
+  };
+}
+
 // Separate games waiting for a turn from records no turn can reach. Without
 // this split the permanently ineligible tail looks like missing throughput.
 export async function rotationReach(sql) {
@@ -168,7 +258,13 @@ export async function rotationReach(sql) {
       await tx`SELECT set_config('lock_timeout','250ms',true),
         set_config('statement_timeout','1200ms',true),set_config('transaction_timeout','4500ms',true)`;
       const [row] = await tx`
-        WITH scope AS (
+        WITH identities AS MATERIALIZED (
+          SELECT id, last_enriched_at, is_adult, rawg_id, igdb_id, steam_app_id
+          FROM public.games
+        ), claims AS MATERIALIZED (
+          SELECT game_id, source_name, source_game_id FROM public.game_sources
+          WHERE source_name IN ('rawg','igdb','steam')
+        ), scope AS MATERIALIZED (
           SELECT g.last_enriched_at AS at, coalesce(s.failures,0) AS failures,
             g.is_adult IS DISTINCT FROM false OR EXISTS (
               SELECT FROM catalogue_mutation.scoped_withdrawal w WHERE w.game_id=g.id) AS unsafe,
@@ -179,14 +275,14 @@ export async function rotationReach(sql) {
             coalesce(g.rawg_id,0)<=0 OR coalesce(g.igdb_id,0)<=0 AS unmapped,
             r.game_id IS NULL OR i.game_id IS NULL OR
               (g.steam_app_id IS NOT NULL AND (g.steam_app_id<=0 OR t.game_id IS NULL)) AS unclaimed,
-            (g.rawg_id IN (SELECT rawg_id FROM public.games GROUP BY rawg_id HAVING count(*)>1)
-              OR g.igdb_id IN (SELECT igdb_id FROM public.games GROUP BY igdb_id HAVING count(*)>1)
-              OR g.steam_app_id IN (SELECT steam_app_id FROM public.games GROUP BY steam_app_id HAVING count(*)>1)
+            (g.rawg_id IN (SELECT rawg_id FROM identities GROUP BY rawg_id HAVING count(*)>1)
+              OR g.igdb_id IN (SELECT igdb_id FROM identities GROUP BY igdb_id HAVING count(*)>1)
+              OR g.steam_app_id IN (SELECT steam_app_id FROM identities GROUP BY steam_app_id HAVING count(*)>1)
             ) IS TRUE AS shared
-          FROM public.games g
-          LEFT JOIN public.game_sources r ON r.source_name='rawg' AND r.source_game_id=g.rawg_id::text AND r.game_id=g.id
-          LEFT JOIN public.game_sources i ON i.source_name='igdb' AND i.source_game_id=g.igdb_id::text AND i.game_id=g.id
-          LEFT JOIN public.game_sources t ON t.source_name='steam' AND t.source_game_id=g.steam_app_id::text AND t.game_id=g.id
+          FROM identities g
+          LEFT JOIN claims r ON r.source_name='rawg' AND r.source_game_id=g.rawg_id::text AND r.game_id=g.id
+          LEFT JOIN claims i ON i.source_name='igdb' AND i.source_game_id=g.igdb_id::text AND i.game_id=g.id
+          LEFT JOIN claims t ON t.source_name='steam' AND t.source_game_id=g.steam_app_id::text AND t.game_id=g.id
           LEFT JOIN public.maintenance_item_due_state s ON s.game_id=g.id AND s.job='re-enrich'
         )
         SELECT count(*)::int AS total, count(*) FILTER (WHERE unsafe)::int AS unsafe,
@@ -199,7 +295,7 @@ export async function rotationReach(sql) {
           count(*) FILTER (WHERE NOT (unsafe OR unmapped OR unclaimed) AND shared)::int AS shared,
           count(*) FILTER (WHERE NOT (unsafe OR unmapped OR unclaimed OR shared))::int AS eligible,
           count(*) FILTER (WHERE NOT (unsafe OR unmapped OR unclaimed OR shared) AND failures=0
-            AND (at IS NULL OR at<now()-interval '45 days'))::int AS waiting,
+            AND (at IS NULL OR at>now() OR at<now()-interval '45 days'))::int AS waiting,
           count(*) FILTER (WHERE NOT (unsafe OR unmapped OR unclaimed OR shared) AND failures>0)::int AS rejected,
           floor(extract(epoch FROM now()-min(at) FILTER (WHERE NOT (unsafe OR unmapped OR unclaimed OR shared)
             AND failures=0 AND at<now()-interval '45 days'))/3600)::int AS oldest_waiting_hours
@@ -259,7 +355,7 @@ export function deepRotationCandidates(sql, { excluded, priority, slots, lockCut
   const mapping = scoped ? sql`` : sql`LEFT JOIN public.game_sources m
       ON m.game_id=g.id AND m.source_name='igdb' AND m.source_game_id=g.igdb_id::text`;
   const order = scoped ? sql`
-    SELECT id,title,igdb_id,last_enriched_at,unmapped,steam_overdue FROM due
+    SELECT id,title,igdb_id,rawg_id,steam_app_id,last_enriched_at,last_enriched_at::text AS queued_enriched_at,unmapped,steam_overdue FROM due
     WHERE due_at<=now() ORDER BY due_at,id LIMIT ${slots}` : sql`
     , ranked AS (
       SELECT *, row_number() OVER (PARTITION BY needs_rawg ORDER BY due_at,id) AS n,
@@ -270,7 +366,7 @@ export function deepRotationCandidates(sql, { excluded, priority, slots, lockCut
     ORDER BY (needs_rawg AND n<=${Math.floor(slots/2)}) DESC, due_at,id LIMIT ${slots}) picked ORDER BY due_at,id`;
   return sql`
     WITH due AS (
-      SELECT g.id,g.title,g.igdb_id,g.last_enriched_at, (g.rawg_id IS NULL OR g.rawg_id<=0) AS unmapped,
+      SELECT g.id,g.title,g.igdb_id,g.rawg_id,g.steam_app_id,g.last_enriched_at, (g.rawg_id IS NULL OR g.rawg_id<=0) AS unmapped,
         ${rotationDueAt(sql, admitted, scoped)} AS due_at,
         ${scoped ? sql`(g.steam_app_id>0 AND g.score_source='steam'
           AND g.steam_total_count=g.review_count AND g.review_count>0

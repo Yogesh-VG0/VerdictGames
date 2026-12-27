@@ -1,4 +1,5 @@
-﻿import type { Metadata } from "next";
+﻿import { gameBuildParams } from '@/lib/services/game-build-input';
+import type { Metadata } from "next";
 import { notFound, redirect } from "next/navigation";
 import GameDetailClientPage from "@/components/GameDetailClientPage";
 import {
@@ -14,7 +15,7 @@ export const maxDuration = 30;
 
 // Generate on first visit, then serve cached HTML. Query strings do not change
 // the canonical game; RAWG ID resolution remains available through the API.
-export function generateStaticParams() { return []; }
+export function generateStaticParams() { return gameBuildParams(); }
 
 if (GAME_DOCUMENT_REVALIDATE_SECONDS !== revalidate) {
   throw new Error("Game detail page revalidate must stay aligned with the shared game detail loader contract.");
@@ -102,6 +103,14 @@ export default async function GameDetailPage({ params }: GameDetailPageProps) {
   // The public detail API keeps its existing shape. The SSR client receives
   // only what the page needs, without enrichment timestamps or feed badges.
   const initialGame = { ...game };
+  // The anonymous reviews panel reads the same identity after hydration.
+  // A changing Steam sample should not rewrite HTML, Flight and segments.
+  const deferredActivity = Boolean(!game.isPreview && game.steamAppId &&
+    (detail.deferredActivity || (game.currentPlayers != null && game.playersUpdatedAt)));
+  if (deferredActivity) {
+    delete initialGame.currentPlayers;
+    delete initialGame.playersUpdatedAt;
+  }
   delete initialGame.lastEnrichedAt;
   delete initialGame.trendingReason;
   delete initialGame.momentum;
@@ -128,6 +137,7 @@ export default async function GameDetailPage({ params }: GameDetailPageProps) {
         slug={canonicalSlug}
         rawgId={game.rawgId ?? null}
         initialGame={initialGame}
+        deferredActivity={deferredActivity}
         refreshInitialGame={detail.refreshableFields}
         publishedDeveloperSlug={detail.publishedDeveloperSlug}
       />

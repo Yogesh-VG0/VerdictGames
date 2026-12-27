@@ -1,8 +1,12 @@
+import { boundedHomepageRead } from "./homepage-budget";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
-  cache: new Map<string, unknown>(), calls: [] as string[], fail: "", missing: false,
+  gate: null as Promise<void> | null, withdrawn: '', cache: new Map<string, unknown>(), calls: [] as string[], fail: "", missing: false,
   rows: [] as Array<Record<string, unknown>>,
+}));
+vi.mock("@/lib/catalogue-withdrawal-fallback", () => ({
+  withdrawnCatalogueFallback: (path: string) => path === mocks.withdrawn ? {} : null,
 }));
 vi.mock("next/cache", () => ({
   unstable_cache: (fn: (...args: unknown[]) => Promise<unknown>, keys: string[]) => async (...args: unknown[]) => {
@@ -20,7 +24,7 @@ vi.mock("@/lib/supabase/public", () => ({
       let matches: (row: Record<string, unknown>) => boolean = () => true;
       let limit = Infinity;
       const builder = {
-        select: () => builder, neq: (column: string, id: string) => {
+        select: (columns: string) => { expect(columns.split(",")).toContain("is_adult"); return builder; }, neq: (column: string, id: string) => {
           if (column === "id") mocks.calls.push("exclude:" + id);
           return builder;
         },
@@ -36,7 +40,11 @@ vi.mock("@/lib/supabase/public", () => ({
           return builder;
         },
         limit: (count: number) => { limit = count; return builder; },
-        abortSignal: async () => {
+        abortSignal: async (signal: AbortSignal) => {
+          if (mocks.gate) {
+            await mocks.gate;
+            signal.throwIfAborted();
+          }
           mocks.calls.push("candidate");
           if (mocks.fail === "malformed") return { data: null, error: null };
           if (mocks.fail && mocks.calls.filter(x => x === "candidate").length === 2) {
@@ -50,6 +58,7 @@ vi.mock("@/lib/supabase/public", () => ({
   }),
 }));
 
+import { decodePublic } from "./compact-public-cache";
 import * as mappers from "@/lib/db/mappers";
 import { getRelatedGamesForGame, precomputeRelatedGames, precomputeRelatedRankings } from "./relatedGames";
 import type { GameRow } from "@/lib/supabase/types";
@@ -78,6 +87,8 @@ function row(id: string, label: string, quality: boolean, extra = {}) {
 }
 
 beforeEach(() => {
+  mocks.gate = null;
+  mocks.withdrawn = "";
   mocks.cache.clear();
   mocks.calls.length = 0;
   mocks.fail = "";
@@ -141,7 +152,22 @@ describe("related-games candidate", () => {
       expect(games.map(candidate => candidate.id), "limit " + limit).toEqual(pool.slice(0, limit));
     }
     expect(mocks.calls.filter(x => x === "candidate")).toHaveLength(7);
-    expect([...mocks.cache.keys()].filter(key => key.includes("related-games-v9"))).toHaveLength(1);
+    expect([...mocks.cache.keys()].filter(key => key.includes("related-games-v10"))).toHaveLength(1);
+  });
+
+  it.each([11, 12])("retains the live fallback only when reachable with %i quality cards", async count => {
+    const quality = Array.from({ length: count }, (_, i) => row("quality-" + i, "Adventure " + i, true));
+    mocks.rows = [row("studio", "Studio Adventure", false), ...quality];
+    const result = await getRelatedGamesForGame(game, 100);
+    expect(result).toHaveLength(12);
+    expect(result.some(card => card.id === "studio")).toBe(count < 12);
+    expect(await getRelatedGamesForGame(game, 11)).toEqual(result.filter(card => card.id !== "studio").slice(0, 11));
+    const stored = decodePublic([...mocks.cache.values()][0] as Parameters<typeof decodePublic>[0]);
+    expect(stored).toMatchObject({
+      quality: expect.arrayContaining(quality.map(({ id }) => expect.objectContaining({ id }))),
+      all: count < 12 ? expect.arrayContaining([expect.objectContaining({ id: "studio" })]) : [],
+    });
+    expect(mocks.calls.filter(call => call === "candidate")).toHaveLength(7);
   });
 
   it("ranks a shared genre and gameplay signals above an unrelated game from the same developer", async () => {
@@ -161,6 +187,30 @@ describe("related-games candidate", () => {
     ];
     expect((await getRelatedGamesForGame(target)).map(candidate => candidate.id)).toEqual(["survival", "broad"]);
     expect(mocks.calls.filter(call => call === "candidate")).toHaveLength(7);
+  });
+
+  it("learns a bounded genre window without retaining candidates or relaxing the release cutoff", async () => {
+    const genres = ["Simulation"];
+    const target = { ...game, genres, tags: [], developer: "", franchise: undefined };
+    const set = (future: number) => {
+      mocks.rows = Array.from({ length: 60 }, (_, i) => row("sim-" + i, "Sim " + i, true, {
+        genres, release_date: i < future ? "2099-01-01" : "2020-01-01",
+      }));
+    };
+    const lookup = async (id: string, calls: number) => {
+      mocks.calls.length = 0;
+      const games = await getRelatedGamesForGame({ ...target, id });
+      expect(mocks.calls.filter(x => x === "candidate")).toHaveLength(calls);
+      expect(games.every(g => g.id !== id && g.releaseDate === "2020-01-01")).toBe(true);
+      expect(games).toHaveLength(4);
+    };
+    set(3);
+    await lookup("sim-4", 2);
+    await lookup("sim-5", 1);
+    set(45);
+    await lookup("sim-6", 2);
+    set(0);
+    await lookup("sim-7", 1);
   });
 
   it("uses the exact released query when a full genre prefix is not sufficient", async () => {
@@ -187,7 +237,7 @@ describe("related-games candidate", () => {
       status: "rejected",
       reason: expect.objectContaining({ reason: "database-query-cancelled", selection: expect.stringMatching(/^(developer|genre)$/), elapsedMs: expect.any(Number) }),
     })));
-    expect([...mocks.cache.keys()].some(key => key.includes("related-games-v9"))).toBe(false);
+    expect([...mocks.cache.keys()].some(key => key.includes("related-games-v10"))).toBe(false);
     expect(mocks.calls.filter(x => x === "candidate")).toHaveLength(2);
     mocks.fail = "";
     await expect(getRelatedGamesForGame(game, 4)).resolves.toHaveLength(4);
@@ -205,7 +255,7 @@ describe("related-games candidate", () => {
     mocks.rows = mocks.rows.filter(row => row.id !== "q0");
     const updated = await getRelatedGamesForGame({ ...game, publisher: "New Publisher" }, 4);
     expect(updated.map(row => row.id)).not.toContain("q0");
-    expect([...mocks.cache.keys()].filter(key => key.includes("related-games-v9"))).toHaveLength(2);
+    expect([...mocks.cache.keys()].filter(key => key.includes("related-games-v10"))).toHaveLength(2);
     expect(mocks.calls.filter(x => x === "candidate")).toHaveLength(14);
   });
 
@@ -243,4 +293,35 @@ describe("related-games candidate", () => {
     expect(relatedFailureReason("candidate-lookup", relatedDatabaseError({ code: "PGRST000" }, clear))).toBe("database-unavailable");
     expect(relatedDatabaseError({}, clear, AbortSignal.abort(timeout))).toBe(timeout);
   });
+});
+
+it("filters flagged candidates and rechecks withdrawals on cached quality-only rankings", async () => {
+  mocks.rows = [row("restricted", "Restricted", true, { is_adult: true, verdict_score: 99 }),
+    ...Array.from({length: 12}, (_, i) => row("allowed-" + i, "Allowed " + i, true))];
+  const first = await getRelatedGamesForGame(game, 12);
+  expect(first).toHaveLength(12);
+  expect(first.some(card => card.id === "restricted")).toBe(false);
+  const reads = mocks.calls.length;
+  mocks.withdrawn = "/game/" + first[0].slug;
+  expect(await getRelatedGamesForGame(game, 12)).toEqual(first.slice(1));
+  expect(mocks.calls).toHaveLength(reads);
+});
+
+it.each([false, true])("keeps a later ranking caller alive after the first expires (distinct target %s)", async distinct => {
+  let release!: () => void;
+  mocks.gate = new Promise<void>(resolve => { release = resolve; });
+  const first = boundedHomepageRead(40, () => getRelatedGamesForGame(game, 4));
+  const peer = distinct ? { ...game, id: "second", slug: "second" } : game;
+  const second = boundedHomepageRead(1500, () => getRelatedGamesForGame(peer, 4));
+  // Observe both promises before advancing the pending database response.
+  const observed = Promise.allSettled([first, second]);
+  try {
+    await expect(first).rejects.toMatchObject({ name: "TimeoutError" });
+  } finally {
+    release();
+  }
+  const [, result] = await observed;
+  expect(result.status).toBe("fulfilled");
+  if (result.status === "fulfilled") expect(result.value).toHaveLength(4);
+  expect(mocks.calls.filter(x => x === "candidate")).toHaveLength(7);
 });

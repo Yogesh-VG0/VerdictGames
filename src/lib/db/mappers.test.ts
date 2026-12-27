@@ -9,6 +9,20 @@ import type { GameRow } from "../supabase/types";
 import { hasConflictingIgdbIdentity } from '../utils/reviewed-game-metadata.mjs';
 import { isLegacySharedSteamListing } from '../utils/steam-identity.mjs';
 
+it('retains the original Knockout City identity without advertising its removed Steam offer', () => {
+  const row = makeGameRow({id:'55ef4fdd-01c6-414f-bdd5-938417c60ccc', slug:'knockout-city',
+    steam_app_id:1301210, steam_url:'https://store.steampowered.com/app/1301210/',
+    monetization:'Free', is_free:true, price_current:0, price_lowest:0, price_deal_url:'https://example.org/'});
+  const game = mapGameRow(row);
+  expect(game.steamAppId).toBe(1301210);
+  expect(game.steamOfferRemoved).toBe(true);
+  expect(game.monetization).toBe('Unknown');
+  for (const value of [game.isFree, game.priceCurrent, game.priceLowest, game.priceDealUrl, game.steamUrl])
+    expect(value).toBeUndefined();
+  for (const change of [{slug:'edition'}, {steam_app_id:1}, {id:'another'}])
+    expect(mapGameRow({...row,...change}).isFree).toBe(true);
+});
+
 it('fences the unavailable Lunistice Steam mapping while leaving the verified app eligible', () => {
   expect(isLegacySharedSteamListing('lunistice', 1327120)).toBe(true);
   expect(isLegacySharedSteamListing('lunistice', 1701800)).toBe(false);

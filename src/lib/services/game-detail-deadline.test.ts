@@ -156,6 +156,25 @@ describe('game-detail slug deadline with the installed SDK and Next cache', () =
     expect(attempts).toHaveLength(3);
   });
 
+  it('does not certify an expired document for another six hours after a failed row refresh', async () => {
+    const { loadGameDetail } = await import('./game-detail');
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    const readPage = () => workAsyncStorage.run({ route: '/game/[slug]', incrementalCache },
+      () => loadGameDetail({ slug: 'hades', includePublishedFields: false }));
+    const attempts = useTransport({ after: 10 }, { after: 10, status: 400 }, { after: 10 });
+    const first = readPage();
+    await vi.advanceTimersByTimeAsync(10);
+    expect((await first).status).toBe('ok');
+    await vi.advanceTimersByTimeAsync(21600_001);
+    const failed = readPage().then(() => false, () => true);
+    await vi.advanceTimersByTimeAsync(20);
+    expect(await failed).toBe(true);
+    const recovered = readPage();
+    await vi.advanceTimersByTimeAsync(20);
+    expect((await recovered).status).toBe('ok');
+    expect(attempts).toHaveLength(3);
+  });
+
   it('leaves the optional uncached projection to the API when rendering an ISR page', async () => {
     const { default: render, generateMetadata } = await import('@/app/game/[slug]/page');
     const provider = 'https://fixture.index.workers.dev';
@@ -291,6 +310,37 @@ describe('game-detail slug deadline with the installed SDK and Next cache', () =
       { started: 10, ended: 5010, retry: null },
     ]);
   });
+
+  it.each(['absent', 'published', 'preview', 'dropped-write'] as const)(
+    'bounds the first document lifetime for %s without repeating its source read', async kind => {
+      const { loadGameDetail } = await import('./game-detail');
+      const { workUnitAsyncStorage } = require('next/dist/server/app-render/work-unit-async-storage.external');
+      const render = { type: 'prerender-legacy', phase: 'render', revalidate: 21600, tags: null };
+      const store = { route: '/game/[slug]', incrementalCache, pendingRevalidates: {} };
+      vi.stubEnv('RAWG_API_KEY', kind === 'preview' ? 'isolated-preview' : '');
+      if (kind === 'dropped-write') vi.spyOn(incrementalCache, 'set').mockResolvedValue(undefined);
+      const attempts = useTransport({ after: 10, rows: kind === 'published' ? [game] : [] });
+      if (kind === 'preview') {
+        const database = fetch;
+        vi.stubGlobal('fetch', (input: string | URL | Request, init?: RequestInit) => {
+          const url = new URL(typeof input === 'string' ? input : input instanceof URL ? input.href : input.url);
+          if (url.origin !== 'https://api.rawg.io') return database(input, init);
+          return Promise.resolve(Response.json(url.pathname === '/api/games/hades'
+            ? { id: 73, slug: 'hades', name: 'Hades', platforms: [], genres: [], tags: [] }
+            : { results: [], count: 0 }));
+        });
+      }
+      const pending = workAsyncStorage.run(store, () => workUnitAsyncStorage.run(render,
+        () => loadGameDetail({ slug: 'hades', includePublishedFields: false })));
+      await vi.advanceTimersByTimeAsync(20);
+      const result = await pending;
+      await Promise.all(Object.values(store.pendingRevalidates));
+      expect(attempts).toHaveLength(1);
+      expect(result.status).toBe(kind === 'published' || kind === 'preview' ? 'ok' : 'not-found');
+      expect(render.revalidate).toBe(kind === 'published' ? 21600 : kind === 'preview' ? 3600 : 60);
+      if (kind === 'dropped-write') expect(entries.size).toBe(0);
+    },
+  );
 
   it('refreshes a cached miss after the source publishes the exact game', async () => {
     vi.stubEnv('RAWG_API_KEY', 'isolated-rawg-fixture');

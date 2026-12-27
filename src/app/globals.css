@@ -987,6 +987,11 @@ input.vg-select {
   font: 700 .9375rem/1.35 var(--font-space-grotesk), sans-serif;
   font-variant-numeric: tabular-nums;
 }
+/* Keep short and long genres on the same baseline in small grid and rail cards. */
+.catalogue-card-facts { container-type: inline-size; }
+@container (max-width: 9rem) {
+  .catalogue-card-facts > span:last-child:not(:first-child) { flex-basis: 100%; }
+}
 .catalogue-card-title, .discovery-title {
   min-height: 2lh;
   overflow-wrap: anywhere;
@@ -1015,4 +1020,25 @@ input.vg-select {
   .discovery-sidebar select.vg-select { padding-inline: .625rem 1.75rem; font-size: .8125rem; }
   .discovery-sidebar .sheet select.vg-select { font-size: 1rem; }
   .discovery-sidebar #discovery-filters { padding-inline: .625rem; gap: .375rem; }
+}
+
+/* Opaque even with reduced motion and theme transparency. */
+.catalogue-history-check[open] {
+  position: fixed;
+  inset: 0;
+  margin: auto;
+  max-width: min(26rem, 90vw);
+  padding: 1.25rem;
+  border: 0;
+  background: var(--background, Canvas);
+  color: var(--foreground, CanvasText);
+  text-align: center;
+}
+.catalogue-history-check::backdrop { background: Canvas; opacity: 1; }
+.catalogue-history-check button {
+  margin-top: 1rem;
+  padding: .75rem 1rem;
+  background: var(--foreground, CanvasText);
+  color: var(--background, Canvas);
+  border-radius: .625rem;
 }

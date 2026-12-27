@@ -99,3 +99,8 @@ test('source evidence binds the exact request, revision and counts with no full 
     assert.equal(verify({...player,url:bad}),null);
   assert.deepEqual(verify({...player,url}).fields,{current_players:0});
 });
+
+test('invalid calendar dates are never rolled forward into eligibility',()=>{
+  const {games,index}=setup([{...game,release_date:'2026-02-30'}]);
+  assert.deepEqual(reviewQueue(games,index,[],now),[]);
+});

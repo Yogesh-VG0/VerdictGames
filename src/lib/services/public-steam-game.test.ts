@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { loadPublicSteamGame } from './public-steam-game';
 
 const fixture = vi.hoisted(() => ({
+  gate: null as Promise<void> | null, reads: 0,
   row: {
     id: 'game-id', steam_app_id: 123, title: 'Fixture Game', cover_image: null,
     header_image: null, steam_total_count: 12, is_adult: false,
@@ -12,9 +13,15 @@ const fixture = vi.hoisted(() => ({
 vi.mock('@/lib/supabase/public', () => ({
   hasPublicSupabaseEnv: () => true,
   getPublicSupabase: () => {
+    let signal: AbortSignal;
     const query = {
-      select: () => query, eq: () => query, abortSignal: () => query,
-      maybeSingle: async () => ({ data: fixture.row, error: null }),
+      select: () => query, eq: () => query, abortSignal: (value: AbortSignal) => { signal = value; return query; },
+      maybeSingle: async () => {
+        fixture.reads++;
+        if (fixture.gate) await fixture.gate;
+        signal.throwIfAborted();
+        return { data: fixture.row, error: null };
+      },
     };
     return { from: () => query };
   },
@@ -22,7 +29,24 @@ vi.mock('@/lib/supabase/public', () => ({
 
 describe('public Steam supplements', () => {
   beforeEach(() => {
+    fixture.reads = 0;
+    fixture.gate = null;
     fixture.row = { ...fixture.row, title: 'Fixture Game', steam_app_id: 123, is_adult: false };
+  });
+
+  it('finishes the shared Steam lookup for another panel when the first one times out', async () => {
+    const { boundedHomepageRead } = await import('./homepage-budget');
+    let release!: () => void;
+    fixture.gate = new Promise<void>(resolve => { release = resolve; });
+    const first = boundedHomepageRead(30, () => loadPublicSteamGame('fixture'));
+    const other = loadPublicSteamGame('fixture');
+    try {
+      await expect(first).rejects.toMatchObject({ name: 'TimeoutError' });
+    } finally {
+      release();
+    }
+    await expect(other).resolves.toMatchObject({ steam_app_id: 123 });
+    expect(fixture.reads).toBe(1);
   });
 
   it('preserves Steam data for a mainstream game with ordinary warnings', async () => {
@@ -36,6 +60,15 @@ describe('public Steam supplements', () => {
   ])('does not serve base app supplements for %s', async (slug, appId) => {
     fixture.row = { ...fixture.row, steam_app_id: appId };
     await expect(loadPublicSteamGame(slug)).resolves.toMatchObject({ steam_app_id: null });
+  });
+
+  it('keeps reviewed spelling aliases separate from the source owner', async () => {
+    fixture.row = { ...fixture.row, id: '772c8c70-a53a-4cd3-ad83-ed4f16323069', steam_app_id: 1875830 };
+    await expect(loadPublicSteamGame('shin-megami-tensei-v-vengeance-digital-deluxe-edition'))
+      .resolves.toMatchObject({ steam_app_id: null });
+    fixture.row = { ...fixture.row, id: 'other' };
+    await expect(loadPublicSteamGame('shin-megami-tensei-v-vengeance'))
+      .resolves.toMatchObject({ steam_app_id: 1875830 });
   });
 
   it('rejects withdrawn source rows and reviewed adult-only identities before returning Steam data', async () => {

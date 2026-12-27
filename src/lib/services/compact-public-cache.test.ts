@@ -138,3 +138,87 @@ it('bounds pending keys and releases them after a burst', async () => {
   await Promise.all([get('x'.repeat(17_000)), get('x'.repeat(17_000))]);
   expect(read).toHaveBeenCalledTimes(37);
 });
+
+it('shares a cold public API fill across separate request stores, including the persistence write', async () => {
+  const { workAsyncStorage } = createRequire(import.meta.url)('next/dist/server/app-render/work-async-storage.external');
+  const { createBudgetedPublicRead, boundedHomepageRead } = await import('./homepage-budget');
+  const read = vi.fn(async (key: string) => ({ slug: key }));
+  const get = compactPublicCache(read, ['api-related-test'], { revalidate: 300 },
+    createBudgetedPublicRead<{slug: string}>(32));
+  const stores = Array.from({ length: 12 }, () => ({
+    route: '/api/games/[slug]/related', incrementalCache: cache, pendingRevalidates: {},
+  }));
+  const results = await Promise.all(stores.map(store =>
+    workAsyncStorage.run(store, () => boundedHomepageRead(3500, () => get('portal-2')))));
+  await Promise.all(stores.flatMap(store => Object.values(store.pendingRevalidates)));
+  expect(results).toEqual(stores.map(() => ({ slug: 'portal-2' })));
+  expect(read).toHaveBeenCalledTimes(1);
+  expect(cache.set).toHaveBeenCalledTimes(1);
+  expect(cache.get).toHaveBeenCalledTimes(1);
+});
+
+it('rejects whole-lookup sharing when render tags must be attached independently', async () => {
+  const { createBudgetedPublicRead } = await import('./homepage-budget');
+  expect(() => compactPublicCache(async () => 'public', ['tagged'], { revalidate: 60, tags: ['home'] },
+    createBudgetedPublicRead<string>())).toThrow('Cannot share tagged');
+});
+
+it('never renews a stale ISR result after a failed foreground refresh', async () => {
+  const require = createRequire(import.meta.url);
+  const { workAsyncStorage } = require('next/dist/server/app-render/work-async-storage.external');
+  const { workUnitAsyncStorage } = require('next/dist/server/app-render/work-unit-async-storage.external');
+  const read = vi.fn(async () => 'new').mockRejectedValueOnce(new Error('hub unavailable'));
+  const load = compactPublicCache(read, ['hub'], { revalidate: 21600, awaitSourceRefresh: true });
+  const render = () => workAsyncStorage.run(
+    { route: '/developers/test', incrementalCache: cache, pendingRevalidates: {} },
+    () => workUnitAsyncStorage.run({ type: 'prerender-legacy', revalidate: Infinity, tags: [] }, load),
+  );
+  const value = { kind: 'FETCH', data: { body: '{"json":"old"}' } };
+  cache.get.mockResolvedValue({ value, isStale: true });
+  const logged = vi.spyOn(console, 'error').mockImplementation(() => {});
+  try {
+    await expect(render()).rejects.toThrow('hub unavailable');
+    expect(cache.set).not.toHaveBeenCalled();
+    expect(read).toHaveBeenCalledTimes(1);
+    await expect(render()).resolves.toBe('new');
+    expect(cache.set).toHaveBeenCalledTimes(1);
+    cache.get.mockResolvedValue({ value, isStale: false });
+    await expect(render()).resolves.toBe('old');
+    expect(read).toHaveBeenCalledTimes(2);
+  } finally {
+    logged.mockRestore();
+  }
+});
+
+it('preserves the API stale response while a failed background refresh settles', async () => {
+  const { workAsyncStorage } = createRequire(import.meta.url)('next/dist/server/app-render/work-async-storage.external');
+  const read = vi.fn(async () => { throw new Error('directory unavailable'); });
+  const load = compactPublicCache(read, ['directory'], { revalidate: 21600 });
+  const store = { route: '/api/developers/test', incrementalCache: cache, pendingRevalidates: {} };
+  cache.get.mockResolvedValue({
+    value: { kind: 'FETCH', data: { body: '{"json":"previous"}' } }, isStale: true,
+  });
+  const logged = vi.spyOn(console, 'error').mockImplementation(() => {});
+  try {
+    await expect(workAsyncStorage.run(store, load)).resolves.toBe('previous');
+    await Promise.all(Object.values(store.pendingRevalidates));
+    expect(cache.set).not.toHaveBeenCalled();
+    expect(read).toHaveBeenCalledTimes(1);
+  } finally {
+    logged.mockRestore();
+  }
+});
+
+it('encodes one compressed payload per cold read while keeping independent Next lookups', async () => {
+  const payload = 'archive'.repeat(5000);
+  const serialize = vi.fn(() => ({ payload }));
+  const read = vi.fn(async () => ({ toJSON: serialize }));
+  const get = compactPublicCache(read, ['public-burst'], { revalidate: 60 });
+  const results = await Promise.all(Array.from({length:12}, () => get()));
+  expect(results).toEqual(Array(12).fill({payload}));
+  expect(cache.get).toHaveBeenCalledTimes(12);
+  expect(read).toHaveBeenCalledTimes(1);
+  expect(serialize).toHaveBeenCalledTimes(1);
+  await get();
+  expect(serialize).toHaveBeenCalledTimes(2);
+});

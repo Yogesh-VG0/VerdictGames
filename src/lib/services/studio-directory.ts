@@ -10,6 +10,8 @@ type StudioSource = Parameters<typeof isPublicContentAllowed>[0] & {
   cover_image?: string | null;
   review_count?: number | null;
   developer?: string | null;
+  igdb_id?: number | null;
+  rawg_id?: number | null;
 };
 
 export type StudioEntry = { name: string; slug: string; count: number; sample: string };
@@ -25,8 +27,8 @@ export function buildStudioDirectory(rows: StudioSource[]) {
     if (!row.title || !row.cover_image || !/^[a-z0-9-]{1,100}$/.test(row.slug) ||
       Object.hasOwn(GAME_DETAIL_SLUG_REDIRECTS, row.slug) || !isPublicContentAllowed(row)) continue;
     const credited = new Set<string>();
-    const { id, slug: gameSlug, steam_app_id, developer } = row;
-    for (const credit of developerHubCredits({ id, slug: gameSlug, steam_app_id, developer })) {
+    // Preserve title and provider evidence used to reject conflicting studio credits.
+    for (const credit of developerHubCredits(row)) {
       const name = studioDisplayName(credit);
       if (!listedStudioName(name)) continue;
       const slug = slugify(name);

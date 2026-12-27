@@ -108,28 +108,37 @@ export function discoveryOutcome(selected,created,existing,failed,failedLists) {
 // The active Vercel writer requires a rollback receipt for every full update. Distinct current games come from games,
 // not the sum of run counts (one game can be refreshed in multiple slots).
 export function inspectFullSlots(rows) {
+  return checkFullSlots(rows);
+}
+
+function checkFullSlots(rows, reject = () => {}, accept = () => {}) {
   const slotsSeen = new Set(), runs = new Set(), digests = new Set();
   let verified = 0, rotating = 0, invalid = 0;
   for (const {metadata:m, started_at:start, rows_updated:updates} of rows) {
     const proof = m?.fullReadback, counters = m?.selectedMetadataCoverage;
     const slot = m?.nominal_slot, time = parseUtcMinute(slot);
     const run = m?.github_run_id;
+    let reason;
     if (!Number.isFinite(time) || !Object.entries(slots).some(([cron,[name]]) =>
           name === 're-enrich' && matchesSlot(cron,time)) ||
         !(start instanceof Date && start >= time && start <= time + maxSlotAgeMs) ||
-        typeof run !== 'string' || !/^[1-9]\d{0,19}$/.test(run) ||
-        m?.fullOnly !== true || !Number.isSafeInteger(proof?.verified) ||
+        typeof run !== 'string' || !/^[1-9]\d{0,19}$/.test(run)) reason = 'slotOrRun';
+    else if (m?.fullOnly !== true || !proof) reason = 'missingProof';
+    else if (!Number.isSafeInteger(proof.verified) ||
         proof.verified < 1 || proof.verified > 124 || proof.verified !== updates ||
-        proof.journalVerified!==proof.verified ||
-        !Number.isSafeInteger(proof.steamVerified) || proof.steamVerified<0 || proof.steamVerified>updates ||
+        proof.journalVerified !== proof.verified) reason = 'journalCount';
+    else if (!Number.isSafeInteger(proof.steamVerified) || proof.steamVerified<0 || proof.steamVerified>updates ||
         counters?.compactSuccess !== 0 || counters.fullSuccess !== proof.verified ||
         !Number.isSafeInteger(proof.rotating) || proof.rotating < 0 || proof.rotating > updates ||
-        counters.fullRotationSuccess !== proof.rotating ||
-        typeof proof.digest !== 'string' || !/^[a-f0-9]{64}$/.test(proof.digest) ||
-        slotsSeen.has(slot) || runs.has(run) || digests.has(proof.digest)) {
+        counters.fullRotationSuccess !== proof.rotating) reason = 'cohortCounts';
+    else if (typeof proof.digest !== 'string' || !/^[a-f0-9]{64}$/.test(proof.digest)) reason = 'digest';
+    else if (slotsSeen.has(slot) || runs.has(run) || digests.has(proof.digest)) reason = 'duplicate';
+    if (reason) {
       invalid++;
+      reject(reason);
       continue;
     }
+    accept(proof.verified);
     slotsSeen.add(slot);
     runs.add(run);
     digests.add(proof.digest);
@@ -145,8 +154,10 @@ export function inspectEnrichmentWindow(rows) {
   const complete = inspectFullSlots(successful);
   const pending = [...successful, ...rows.filter(row => row.status === 'deferred')];
   const deferred = inspectFullSlots(pending);
-  const all = inspectFullSlots([...pending, ...rows.filter(row => row.status === 'error')]);
-  return {...complete, invalid:all.invalid,
+  const rejected = {};
+  const all = checkFullSlots([...pending, ...rows.filter(row => row.status === 'error')],
+    reason => { rejected[reason] = (rejected[reason] ?? 0) + 1; });
+  return {...complete, invalid:all.invalid, ...(all.invalid ? { rejected } : {}),
     deferredSlots:deferred.slots-complete.slots, deferredWrites:deferred.verified-complete.verified,
     errorSlots:all.slots-deferred.slots, errorWrites:all.verified-deferred.verified};
 }
@@ -157,12 +168,11 @@ export function inspectEnrichmentWindow(rows) {
 export function slotPace(rows, requiredPerDay) {
   if (!Number.isSafeInteger(requiredPerDay) || requiredPerDay < 1) return null;
   const pace = {paced:0, low:0};
-  for (const row of rows) {
-    if (!['success','deferred'].includes(row.status)) continue;
-    const {verified, invalid} = inspectFullSlots([row]);
-    if (invalid) continue;
+  // Share the window's duplicate checks and success-first precedence.
+  checkFullSlots([...rows.filter(row => row.status === 'success'),
+    ...rows.filter(row => row.status === 'deferred')], undefined, verified => {
     pace[verified * 2 >= requiredPerDay ? 'paced' : 'low']++;
-  }
+  });
   return pace;
 }
 

@@ -1,3 +1,7 @@
+// Foreground callers and detached Next revalidations use the same limits.
+export const RELATED_TARGET_BUDGET_MS = 4500;
+export const RELATED_RANKING_BUDGET_MS = 3500;
+
 export type RelatedStage = "game-resolution" | "candidate-lookup";
 type RelatedReason = "database-transport-timeout" | "database-query-cancelled" | "database-unavailable" | "provider-failure";
 

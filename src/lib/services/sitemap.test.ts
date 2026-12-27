@@ -1,5 +1,10 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
+const denied = vi.hoisted(() => new Set<string>());
+vi.mock('@/lib/catalogue-withdrawal-fallback', () => ({
+  withdrawalRevision: 'fixture-revision',
+  withdrawnCatalogueFallback: (path: string) => denied.has(path) ? {} : null,
+}));
 const { from } = vi.hoisted(() => ({ from: vi.fn() }));
 vi.mock('@/lib/supabase/server', () => ({
   getServerSupabase: () => ({
@@ -13,14 +18,17 @@ vi.mock('@/lib/supabase/server', () => ({
     }),
   }),
 }));
-const cache = vi.hoisted(() => vi.fn((read: unknown, _keys: string[]) => read));
+const cache = vi.hoisted(() => vi.fn((read: unknown, keys: string[]) => {
+  expect(keys.length).toBeGreaterThan(0);
+  return read;
+}));
 vi.mock('next/cache', () => ({ unstable_cache: cache }));
 vi.mock('@/lib/supabase/public', () => ({ getPublicSupabase: () => ({ from }) }));
-vi.mock('@/lib/services/game-detail', () => ({ GAME_DETAIL_SLUG_REDIRECTS: {} }));
 import { loadSitemap } from './sitemap';
 
 describe('cold sitemap reads', () => {
   afterEach(() => {
+    denied.clear();
     vi.unstubAllEnvs();
     from.mockReset();
     cache.mockClear();
@@ -35,6 +43,43 @@ describe('cold sitemap reads', () => {
     expect(urls).not.toContain('/developers/unknown');
     expect(urls.filter(path => /^\/(profile|lists)\//.test(path))).toEqual([]);
     expect(from).not.toHaveBeenCalled();
+  });
+
+  it('filters settled withdrawals from certified game and studio URLs', async () => {
+    vi.stubEnv('SITEMAP_SNAPSHOT_ENABLED', 'true');
+    denied.add('/game/public');
+    denied.add('/developers/studio');
+    const paths = (await loadSitemap()).map(page => new URL(page.url).pathname);
+    expect(paths).not.toContain('/game/public');
+    expect(paths).not.toContain('/developers/studio');
+  });
+
+  it('checks explicit safety flags and withdrawals before deriving studios or caching the directory', async () => {
+    vi.stubEnv('NEXT_PUBLIC_SUPABASE_URL', 'https://fixture.invalid');
+    vi.stubEnv('NEXT_PUBLIC_SUPABASE_ANON_KEY', 'fixture');
+    vi.stubEnv('SITEMAP_SNAPSHOT_ENABLED', 'false');
+    denied.add('/game/removed');
+    denied.add('/developers/retired');
+    const rows = ['removed', 'hidden', 'eligible', 'second', 'third'].map((slug, i) => ({
+      id: String(i), title: slug, slug, developer: i === 2 ? 'Retired' : slug, cover_image: '/art',
+      score: [80, 50, 49, 50, 80][i], is_adult: i === 1,
+    }));
+    let selected: string[] = [];
+    const query = {
+      select: (s: string) => { selected = s.split(',').map(column => column.trim()); return query; },
+      order: () => query, limit: () => query,
+      abortSignal: async () => ({ data: rows.map(row => Object.fromEntries(
+        Object.entries(row).filter(([key]) => selected.includes(key)))), error: null }),
+    };
+    from.mockReturnValue(query);
+    const entries = (await loadSitemap()).filter(row => /^\/(game|developers)\//.test(new URL(row.url).pathname));
+    expect(entries.map(row => [new URL(row.url).pathname, row.priority, row.changeFrequency])).toEqual([
+      ['/game/eligible', 0.7, 'weekly'], ['/game/second', 0.8, 'weekly'], ['/game/third', 0.9, 'weekly'],
+      ['/developers/second', 0.6, 'weekly'], ['/developers/third', 0.6, 'weekly'],
+    ]);
+    expect(selected).toContain('rawg_id');
+    expect(selected).toContain('igdb_id');
+    expect(cache.mock.calls[0][1]).toContain('fixture-revision');
   });
 
   it('changes the catalogue key at the UTC boundary even on a quiet site', async () => {

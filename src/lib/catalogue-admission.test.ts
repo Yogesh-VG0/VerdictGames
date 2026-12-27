@@ -17,6 +17,26 @@ test('covers aggregate pages, aliases, RSC, panels, sitemap and nested paths bef
   }
   expect(unstable_doesMiddlewareMatch({config,url:'/_next/static/a.js'})).toBe(false);
 });
+test('a correct proof received after the two second timeout cannot authorize a catalogue read',async()=>{
+  const controller = new AbortController();
+  const timeout = vi.spyOn(AbortSignal,'timeout').mockReturnValue(controller.signal);
+  try {
+    const result = await catalogueAdmission('/',env,async (_url,init)=>{
+      const challenge = new Headers(init?.headers).get('X-Visibility-Challenge')!;
+      controller.abort();
+      return new Response(null,{status:204,headers:{
+        'X-Visibility-Challenge':challenge,'X-Visibility-Epoch':'4',
+        'X-Visibility-Exclusions':expected,'Cache-Control':'private, no-store',
+      }});
+    });
+    expect(timeout).toHaveBeenCalledWith(2000);
+    expect(result?.status).toBe(503);
+    expect(result?.headers.get('cache-control')).toBe('private, no-store');
+  } finally {
+    timeout.mockRestore();
+  }
+});
+
 test('security decisions do not depend on the age of a metadata snapshot',async()=>{
   const send = vi.fn(async (_url: string | URL | Request,init?: RequestInit)=>{
     expect(init?.cache).toBe('no-store');
@@ -103,4 +123,35 @@ test('only exact public brand files bypass the visibility lookup',()=>{
     expect(unstable_doesMiddlewareMatch({config,url}),url).toBe(false);
   for(const url of ['/icon-32.png/private','/og-default.png.json','/game/icon-32.png','/api/icon-192.png','/sitemap.xml'])
     expect(unstable_doesMiddlewareMatch({config,url}),url).toBe(true);
+});
+
+test('history HEAD verifies the current revision without rendering or caching the destination',async()=>{
+  const send = vi.fn(async (_url: string | URL | Request, init?: RequestInit) =>
+    new Response(null,{status:204,headers:{
+      'X-Visibility-Challenge':new Headers(init?.headers).get('X-Visibility-Challenge')!,
+      'X-Visibility-Epoch':'4','X-Visibility-Exclusions':expected,'Cache-Control':'private, no-store',
+    }}));
+  try {
+    vi.stubGlobal('fetch',send);
+    for(const [key,value] of Object.entries(env)) vi.stubEnv(key,value);
+    const nonce = 'e164b603-e81c-4ce1-89d7-926fb97ca924';
+    const probe=()=>proxy(new NextRequest('https://www.verdict.games/game/edenwound',{
+      method:'HEAD', headers:{'X-Verdict-History':nonce},
+    }));
+    const r=await probe();
+    expect(r.status).toBe(204);
+    expect(r.headers.get('cache-control')).toBe('private, no-store');
+    expect(r.headers.get('x-verdict-revision')).toBe('4.'+expected);
+    expect(r.headers.get('x-verdict-history')).toBe(nonce);
+    expect(r.headers.has('x-middleware-next')).toBe(false);
+    expect(send).toHaveBeenCalledTimes(1);
+    send.mockRejectedValueOnce(Error('unavailable'));
+    const refused=await probe();
+    expect(refused.status).toBe(503);
+    expect(refused.headers.has('x-verdict-revision')).toBe(false);
+    expect(refused.headers.has('x-verdict-history')).toBe(false);
+  } finally {
+    vi.unstubAllGlobals();
+    vi.unstubAllEnvs();
+  }
 });

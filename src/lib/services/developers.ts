@@ -1,5 +1,11 @@
+import { withdrawnCatalogueFallback } from '@/lib/catalogue-withdrawal-fallback';
 import { studioAverage } from '@/lib/utils/display-score';
 import { studioDisplayName } from '@/lib/utils/studio-display.mjs';
+import { studioBuildIndex } from './studio-build-index';
+import { parseStudios, developerCardColumns } from './studio-contract.mjs';
+import { readFile } from 'node:fs/promises';
+import { PHASE_PRODUCTION_BUILD } from 'next/constants';
+import { visibilityExclusions } from '../catalogue-admission';
 import { cache } from 'react';
 import { compactPublicCache } from './compact-public-cache';
 import type { DeveloperHub } from '@/lib/api';
@@ -20,11 +26,21 @@ export const DEVELOPER_PAGE_REVALIDATE_SECONDS = 21600;
 const DEVELOPER_API_REVALIDATE_SECONDS = 3600;
 
 // Description is read for public-content filtering and never serialized.
-const developerCardColumns = 'id,slug,title,description,developer,steam_app_id,cover_image,platforms,genres,tags,release_date,release_status,is_provisional,score,verdict_label,verdict_score,confidence,review_count,critic_score,igdb_rating,rawg_metacritic,steam_total_count,user_score,score_source';
+
 
 const PUBLIC_DATABASE_READ_TIMEOUT_MS = 10_000;
 
-const loadDeveloperDirectorySnapshot = compactPublicCache(coalesceCatalogueRead(async () => {
+// Keep API stale-while-revalidate behavior. Both callers share the same
+// persisted key, and only the document must wait for a refresh it starts.
+function directoryReader<T>(
+  read: () => Promise<T>, keys: string[], options: { revalidate: number; tags?: string[] },
+) {
+  const api = compactPublicCache(read, keys, options);
+  const document = compactPublicCache(read, keys, { ...options, awaitSourceRefresh: true });
+  return (documentRead: boolean) => documentRead ? document() : api();
+}
+
+const loadDeveloperDirectorySnapshot = directoryReader(coalesceCatalogueRead(async () => {
   const { data, error } = await getServerSupabase().from('gx_cache').select('payload')
     .eq('feed_key', developerDirectoryKey).abortSignal(AbortSignal.timeout(1500)).maybeSingle();
   const payload = data?.payload;
@@ -32,21 +48,83 @@ const loadDeveloperDirectorySnapshot = compactPublicCache(coalesceCatalogueRead(
   return payload as { generatedAt: number; groups: Record<string, string[]> };
 }), ['developer-alias-snapshot-v1'], { revalidate: 300 });
 
-// A cold directory reads every studio name. Resolve one plain ASCII slug
-// directly so its page does not wait for that. Filter by the exact slug, and
-// let the directory keep authority over accents, aliases and unknown names.
+// The slugger can drop punctuation within a word, expand & to a whole
+// 'and' token and lowercase non-ASCII letters to i or k. Only use required
+// ASCII characters as a coarse filter. Exact slug equality remains mandatory.
 export async function findStudioNames(slug: string, read: (pattern: string) => Promise<string[]>) {
-  if (!/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(slug)) return undefined;
-  const names = [...new Set(await read('%' + slug.replaceAll('-', '%') + '%'))].filter(name => slugify(name) === slug).sort();
+  if (slug.length > 150 || !/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(slug)) return undefined;
+  const letters = slug.split('-').filter(word => word !== 'and').join('').replace(/[ik]/g, '');
+  // Short subsequences overmatch hundreds of names. For at most eight
+  // characters use a bounded, generated PostgreSQL expression. Slug input
+  // cannot supply regex syntax. Exact matches may contain ignored punctuation.
+  let pattern = '%' + [...letters.slice(0, 12)].join('%') + '%';
+  if (letters.length <= 6 && slug.length <= 8 && !slug.split('-').includes('and')) {
+    const sequence = [...slug.replaceAll('-', '')].map(c =>
+      c === 'i' ? '[iIİ]' : c === 'k' ? '[kKK]' : '[' + c + c.toUpperCase() + ']');
+    pattern = '^[^a-zA-Z0-9_]*' + sequence.join('[^a-zA-Z0-9_]*') + '[^a-zA-Z0-9_]*$';
+  } else if (!letters) return undefined;
+  const candidates = await read(pattern);
+  if (candidates.length > 400) return undefined;
+  const names = [...new Set(candidates)].filter(name => slugify(name) === slug)
+    .sort((a, b) => Buffer.compare(Buffer.from(a), Buffer.from(b)));
   return names.length ? names : undefined;
 }
-const readStudioNames = (pattern: string) => Promise.resolve(getPublicSupabase().from('games').select('d:developer')
-  .ilike('developer', pattern).limit(400).abortSignal(AbortSignal.timeout(2500)).then(({ data, error }) => {
+const readStudioNames = (pattern: string, signal: AbortSignal) => Promise.resolve(getPublicSupabase().from('games').select('d:developer')
+  .filter('developer', pattern.startsWith('^') ? 'match' : 'ilike', pattern).limit(401).abortSignal(AbortSignal.any([signal, AbortSignal.timeout(2500)])).then(({ data, error }) => {
     if (error) throw error;
+    // A truncated result could silently cache an incomplete studio for hours.
+    if (data && data.length > 400) return [];
     return (data ?? []).flatMap(row => row.d ? [row.d] : []);
   }));
 
-const loadDeveloperDirectory = compactPublicCache(coalesceCatalogueRead(async () => {
+// A slow optional lookup must never hold up a completed directory. Only
+// cancel the private fallback, since other requests can share the directory.
+export async function resolveStudioNames(
+  slug: string, directory: Promise<Record<string, string[]>>,
+  read: (pattern: string, signal: AbortSignal) => Promise<string[]>,
+) {
+  const primary = directory.then(groups => Object.hasOwn(groups, slug) ? groups[slug] : undefined);
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const fallback = new AbortController();
+  try {
+    const delay = new Promise<void>(resolve => { timer = setTimeout(resolve, 600); });
+    const start = primary.then(() => false, () => true);
+    if (!await Promise.race([start, delay.then(() => true)])) return await primary;
+    const alternate = findStudioNames(slug, pattern => read(pattern, fallback.signal))
+      .catch(() => undefined).then(names => names ?? primary);
+    return await Promise.race([primary.catch(() => alternate), alternate]);
+  } finally {
+    clearTimeout(timer);
+    fallback.abort();
+  }
+}
+
+function groupDeveloperNames(names: Iterable<string>) {
+  const namesBySlug = Object.create(null) as Record<string, string[]>;
+  for (const name of names) {
+    const slug = slugify(name);
+    if (!(slug in namesBySlug)) namesBySlug[slug] = [];
+    namesBySlug[slug].push(name);
+  }
+  return namesBySlug;
+}
+
+// Opt in only after the invoker function has been independently qualified.
+// The array is one scalar result, not a PostgREST row page. Never sort again
+// in JS: the database collation determines the preferred spelling.
+const loadDistinctDirectory = directoryReader(async () => {
+  const { data, error } = await getPublicSupabase().rpc('studio_directory_names_v1')
+    .abortSignal(AbortSignal.timeout(PUBLIC_DATABASE_READ_TIMEOUT_MS));
+  if (error) throw error;
+  if (!Array.isArray(data) || data.length > 20_000 ||
+      !data.every(name => typeof name === 'string' && name.length > 0 && name.length <= 1_000) ||
+      new Set(data).size !== data.length) {
+    throw new Error('Invalid or incomplete studio directory');
+  }
+  return groupDeveloperNames(data);
+}, ['developer-distinct-v1'], { revalidate: DEVELOPER_PAGE_REVALIDATE_SECONDS, tags: ['public-explore'] });
+
+const loadDeveloperDirectory = directoryReader(coalesceCatalogueRead(async () => {
   const db = getPublicSupabase();
   const names = new Set<string>();
   let after: string | undefined;
@@ -63,19 +141,13 @@ const loadDeveloperDirectory = compactPublicCache(coalesceCatalogueRead(async ()
     after = last;
   }
 
-  const namesBySlug = Object.create(null) as Record<string, string[]>;
-  for (const name of names) {
-    const slug = slugify(name);
-    if (!(slug in namesBySlug)) namesBySlug[slug] = [];
-    namesBySlug[slug].push(name);
-  }
-  return namesBySlug;
+  return groupDeveloperNames(names);
 }).bind(null), ['developer-directory-v3'], { revalidate: DEVELOPER_PAGE_REVALIDATE_SECONDS, tags: ['public-explore'] });
 
 // A newly published developer can be linked between alias scans.
 // Share a bounded miss lookup across all slugs. Only the ordinary public
 // directory uses it. A protected snapshot remains authoritative when enabled.
-const recentDevelopers = compactPublicCache(coalesceCatalogueRead(async () => {
+const recentDevelopers = directoryReader(coalesceCatalogueRead(async () => {
   const now = Date.now();
   const day = (offset: number) => new Date(now + offset * 86400000).toISOString().slice(0, 10);
   const { data, error } = await getPublicSupabase().from('games').select('d:developer')
@@ -86,8 +158,36 @@ const recentDevelopers = compactPublicCache(coalesceCatalogueRead(async () => {
   return [...new Set((data ?? []).flatMap(row => row.d?.trim() ? [row.d] : []))];
 }).bind(null), ['developer-recent-v2'], { revalidate: 300, tags: ['public-explore'] });
 
+async function openStudios(fingerprint: string) {
+  if (!/^[a-f0-9]{64}$/.test(fingerprint)) throw Error('Invalid studio fingerprint');
+  const bytes = await readFile('.verdict-build/studios.json');
+  const { studios, rows } = parseStudios(bytes, fingerprint, visibilityExclusions) as {
+    studios: string[], rows: GameRow[]
+  };
+  if (studios.some(slug => withdrawnCatalogueFallback('/developers/' + slug)) ||
+      rows.some(row => withdrawnCatalogueFallback('/game/' + row.slug) || !isPublicSafeGame(row))) {
+    throw Error('Excluded studio input');
+  }
+  const index = studioBuildIndex(rows);
+  const groups = groupDeveloperNames(index.names.sort((a,b) => Buffer.compare(Buffer.from(a),Buffer.from(b))));
+  return { groups, index, studios: new Set(studios) };
+}
+
+let opening: ReturnType<typeof openStudios> | undefined;
+function studioInput() {
+  const fp = process.env.VERDICT_BUILD_STUDIO_FINGERPRINT;
+  if (process.env.NEXT_PHASE !== PHASE_PRODUCTION_BUILD || fp === undefined) return undefined;
+  return opening ??= openStudios(fp);
+}
+
+export async function studioBuildParams() {
+  const source = await studioInput();
+  return source ? [...source.studios].map(slug => ({ slug })) : [];
+}
+
 const fetchDeveloperHub = async (slug: string, names: string[]): Promise<DeveloperHub | null> => {
-  const rows = await collectSitemapRows(async (after, size) => {
+  const source = await studioInput();
+  const rows = source ? source.index.members(names) : await collectSitemapRows(async (after, size) => {
     let query = getPublicSupabase().from('games').select(developerCardColumns)
       .in('developer', names).order('id', { ascending: true }).limit(size);
     if (after) query = query.gt('id', after);
@@ -99,7 +199,7 @@ const fetchDeveloperHub = async (slug: string, names: string[]): Promise<Develop
   // only the reviewed IDs, never all games published by the previous name.
   const ids = reviewedHubMemberships.filter(entry => slugify(entry[4]) === slug).map(entry => entry[0]);
   if (ids.length) {
-    const { data, error } = await getPublicSupabase().from('games').select(developerCardColumns)
+    const { data, error } = source ? { data: source.index.credits(ids), error: null } : await getPublicSupabase().from('games').select(developerCardColumns)
       .in('id', ids).abortSignal(AbortSignal.timeout(PUBLIC_DATABASE_READ_TIMEOUT_MS));
     if (error) throw error;
     for (const row of (data ?? []) as unknown as GameRow[]) {
@@ -125,48 +225,57 @@ const fetchDeveloperHub = async (slug: string, names: string[]): Promise<Develop
   return { name, slug, gameCount: games.length,
     averageScore: studioAverage(games), games };
 };
-const hubReader = (revalidate: number) => compactPublicCache(fetchDeveloperHub.bind(null),
-  ['developer-hub-v10', evidenceRevision], { revalidate, tags: ['public-explore'] });
-const cachedDeveloperHub = hubReader(DEVELOPER_PAGE_REVALIDATE_SECONDS);
+const hubReader = (revalidate: number, awaitSourceRefresh = false) => compactPublicCache(fetchDeveloperHub.bind(null),
+  ['developer-hub-v11', evidenceRevision], { revalidate, awaitSourceRefresh, tags: ['public-explore'] });
+const cachedDeveloperHub = hubReader(DEVELOPER_PAGE_REVALIDATE_SECONDS, true);
 const apiDeveloperHub = hubReader(DEVELOPER_API_REVALIDATE_SECONDS);
 
+const coalesceStudioNames = createRelatedReadCoalescer<string[] | undefined>();
 const coalesceDeveloperHub = createRelatedReadCoalescer<DeveloperHub | null>();
 
 export const loadDeveloperHub = cache(async (slug: string, documentRead = false): Promise<DeveloperHub | null> => {
-  if (!/^[a-z0-9_-]{1,150}$/.test(slug)) return null;
+  if (!/^[a-z0-9_-]{1,150}$/.test(slug) || withdrawnCatalogueFallback('/developers/' + slug)) return null;
   let names: string[] | undefined;
-  if (process.env.DEVELOPER_DIRECTORY_SNAPSHOT_ENABLED === 'true') {
-    const directory = await loadDeveloperDirectorySnapshot();
+  const source = await studioInput();
+  if (source) {
+    if (!source.studios.has(slug)) throw Error('Unknown studio build path');
+    names = source.groups[slug];
+  } else if (process.env.DEVELOPER_DIRECTORY_SNAPSHOT_ENABLED === 'true') {
+    const directory = await loadDeveloperDirectorySnapshot(documentRead);
     if (Date.now() - directory.generatedAt >= developerDirectoryMaxAge) {
       throw new Error('Developer directory snapshot expired');
     }
     names = Object.hasOwn(directory.groups, slug) ? directory.groups[slug] : undefined;
+  } else if (process.env.DEVELOPER_DISTINCT_RPC_ENABLED === 'true') {
+    // Avoid starting a second scan or returning a partial spelling match
+    // while a single authoritative read is pending.
+    const directory = await loadDistinctDirectory(documentRead);
+    names = Object.hasOwn(directory, slug) ? directory[slug] : undefined;
   } else {
     // Index every spelling once per shared directory refresh, retaining their
     // original order for the canonical name and membership query.
-    const pending = loadDeveloperDirectory();
-    pending.catch(() => undefined);
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    const quick = await Promise.race([pending, new Promise<undefined>(resolve => { timer = setTimeout(resolve, 600, undefined); })])
-      .catch(() => undefined).finally(() => clearTimeout(timer));
-    if (quick) names = Object.hasOwn(quick, slug) ? quick[slug] : undefined;
-    else {
-      names = await findStudioNames(slug, readStudioNames).catch(() => undefined);
-      if (!names) {
-        const directory = await pending;
-        names = Object.hasOwn(directory, slug) ? directory[slug] : undefined;
-      }
-    }
+    // Share the race, including its cancellation controller. Keep document
+    // reads separate so they cannot inherit a stale API response.
+    names = await coalesceStudioNames(JSON.stringify([slug, documentRead]), () =>
+      resolveStudioNames(slug, loadDeveloperDirectory(documentRead), readStudioNames));
   }
   if (slug === valheimDeveloper.slug) names = [...new Set([valheimDeveloper.name, ...names ?? [], valheimDeveloper.oldName])];
   const reviewed = reviewedHubMemberships.find(entry => slugify(entry[4]) === slug);
   if (reviewed) names = [...new Set([reviewed[4], ...names ?? []])];
-  if (!names && process.env.DEVELOPER_DIRECTORY_SNAPSHOT_ENABLED !== 'true') {
-    const recent = await recentDevelopers();
+  if (!source && !names && process.env.DEVELOPER_DIRECTORY_SNAPSHOT_ENABLED !== 'true') {
+    const recent = await recentDevelopers(documentRead);
     names = recent.filter(name => slugify(name) === slug);
   }
+  if (source && !names?.length) throw Error('Missing studio build membership');
   if (!names?.length) return null;
   const aliases = names;
-  const read = documentRead ? cachedDeveloperHub : apiDeveloperHub;
-  return coalesceDeveloperHub(JSON.stringify([slug, aliases, documentRead]), () => read(slug, aliases));
+  const read = source ? fetchDeveloperHub : documentRead ? cachedDeveloperHub : apiDeveloperHub;
+  const hub = await coalesceDeveloperHub(JSON.stringify([slug, aliases, documentRead]), () => read(slug, aliases));
+  if (source && !hub) throw Error('Empty studio build membership');
+  if (!hub) return null;
+  // A public cache entry can survive a change to the settled withdrawal set.
+  const games = hub.games.filter(card => !withdrawnCatalogueFallback('/game/' + card.slug));
+  if (!games.length) return null;
+  return games.length === hub.games.length ? hub :
+    { ...hub, games, gameCount: games.length, averageScore: studioAverage(games) };
 });

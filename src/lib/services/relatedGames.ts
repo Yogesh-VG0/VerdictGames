@@ -1,3 +1,4 @@
+import { withdrawnCatalogueFallback } from '@/lib/catalogue-withdrawal-fallback';
 import { compactPublicCache } from './compact-public-cache';
 import { REVIEWED_CARD_COLUMNS_WITH_DESC } from "@/lib/db/columns";
 import { mapGameRowAt } from "@/lib/db/mappers";
@@ -11,16 +12,15 @@ import { isPublicSafeGame } from "@/lib/utils/publicSafety";
 import { hasUnreleasedStatus } from "@/lib/utils/release-status";
 import { confidenceWeightedScore, isQualityGame } from "@/lib/utils/quality";
 import { normalizeTitle } from "@/lib/utils/slugify";
-import { currentHomepageSignal, homepageSignal } from "@/lib/services/homepage-budget";
+import { boundedHomepageRead, createBudgetedPublicRead, currentHomepageSignal, homepageSignal } from "@/lib/services/homepage-budget";
 import type { RelatedGameTarget } from "@/lib/services/game-detail";
-import { RelatedDependencyError, relatedDatabaseError, type RelatedCandidateSource } from "@/lib/services/related-errors";
-import { createRelatedReadCoalescer } from "@/lib/services/related-read";
+import { RELATED_RANKING_BUDGET_MS, RelatedDependencyError, relatedDatabaseError, type RelatedCandidateSource } from "@/lib/services/related-errors";
 import { isRelatedGameplayTag, relatedDeveloperFor } from "@/lib/utils/related-gameplay";
 
 export const RELATED_GAMES_REVALIDATE_SECONDS = 300;
 export const RELATED_GAMES_API_CACHE_CONTROL = `s-maxage=${RELATED_GAMES_REVALIDATE_SECONDS}, stale-while-revalidate=300`;
 
-const SELECT_COLUMNS = `${REVIEWED_CARD_COLUMNS_WITH_DESC},franchise`;
+const SELECT_COLUMNS = `${REVIEWED_CARD_COLUMNS_WITH_DESC},franchise,is_adult`;
 const LOW_SIGNAL_TAGS = new Set([
   "singleplayer",
   "multiplayer",
@@ -50,9 +50,11 @@ type RelatedCandidateBucket = {
   sources: Set<RelatedCandidateSource>;
 };
 
+const MAX_RELATED_GAMES = 12;
+
 function clampLimit(limit: number): number {
   if (!Number.isFinite(limit)) return 4;
-  return Math.min(Math.max(Math.trunc(limit), 1), 12);
+  return Math.min(Math.max(Math.trunc(limit), 1), MAX_RELATED_GAMES);
 }
 
 function normalizeSignal(value: string | null | undefined): string {
@@ -237,7 +239,7 @@ async function fetchCandidateSelection(args: CandidateSelection): Promise<GameRo
   return data;
 }
 
-const coalesceCandidateSelection = createRelatedReadCoalescer<GameRow[]>();
+const coalesceCandidateSelection = createBudgetedPublicRead<GameRow[]>();
 
 function candidateSelections(game: RelatedGameTarget, today: string) {
   const targetGenres = uniqueStrings(game.genres).slice(0, 3);
@@ -288,6 +290,11 @@ function candidateSelections(game: RelatedGameTarget, today: string) {
   return queries;
 }
 
+// Only remember how many dated rows were missing from the leading pool.
+// Never reuse games or eligibility across reads. A stale hint can change
+// the query size by at most three rows, never its result or release cutoff.
+const genreSlack = new Map<string, number>();
+
 async function fetchCandidateRows(game: RelatedGameTarget, today: string): Promise<RelatedCandidateBucket[]> {
   if (!hasPublicSupabaseEnv()) throw new RelatedDependencyError("database-unavailable");
   const queries = candidateSelections(game, today);
@@ -324,14 +331,21 @@ async function fetchCandidateRows(game: RelatedGameTarget, today: string): Promi
           if (stopped) return;
         }
         currentHomepageSignal()?.throwIfAborted();
-        if (selection === firstGenre && fallback) {
+        if (selection === firstGenre && selection.contains && fallback) {
           // Same predicate and order except for the release cutoff. A short
           // read is exhaustive. For a full window, prove the released prefix
           // is complete after self exclusion or ask Postgres for it exactly.
-          const rows = await read({ ...selection, limit: fallback.limit });
+          const genre = selection.contains.value;
+          const window = fallback.limit + (genreSlack.get(genre) ?? 0);
+          const rows = await read({ ...selection, limit: window });
           groups[index] = { source: selection.source, rows: take(rows, selection.limit) };
-          let released = take(rows.filter(row => row.release_date && row.release_date <= today), fallback.limit);
-          if (rows.length > fallback.limit && released.length < fallback.limit) {
+          const dated = rows.filter(row => row.release_date && row.release_date <= today);
+          const extra = rows.length > fallback.limit ? rows.length - dated.length : 0;
+          if (!extra || extra > 3) genreSlack.delete(genre);
+          else if (genreSlack.size < 64 || genreSlack.has(genre)) genreSlack.set(genre, extra);
+
+          let released = take(dated, fallback.limit);
+          if (rows.length > window && released.length < fallback.limit) {
             if (stopped) return;
             currentHomepageSignal()?.throwIfAborted();
             released = take(await read(fallback), fallback.limit);
@@ -414,11 +428,11 @@ function rankCandidates(game: RelatedGameTarget, buckets: RelatedCandidateBucket
   const all: Game[] = [], quality: Game[] = [];
   for (const { row } of eligible) {
     const qualifies = isQualityGame(row, "generic");
-    if (!qualifies && all.length >= 12) continue;
+    if (!qualifies && all.length >= MAX_RELATED_GAMES) continue;
     const card = projectCard(row, now);
-    if (all.length < 12) all.push(card);
+    if (all.length < MAX_RELATED_GAMES) all.push(card);
     if (qualifies) quality.push(card);
-    if (quality.length === 12) break;
+    if (quality.length === MAX_RELATED_GAMES) break;
   }
   return { all, quality };
 }
@@ -426,7 +440,10 @@ function rankCandidates(game: RelatedGameTarget, buckets: RelatedCandidateBucket
 async function fetchRelatedRankings(game: RelatedGameTarget): Promise<RelatedRankings> {
   const now = Date.now();
   const today = new Date(now).toISOString().slice(0, 10);
-  return rankCandidates(game, await fetchCandidateRows(game, today), now, today);
+  const rankings = rankCandidates(game, await fetchCandidateRows(game, today), now, today);
+  // A full quality pool satisfies every supported API limit. Skip serializing,
+  // compressing and decoding an unreachable fallback on the live path only.
+  return rankings.quality.length === MAX_RELATED_GAMES ? { all: [], quality: rankings.quality } : rankings;
 }
 
 /** Build live-equivalent pools from a certified snapshot. Treat cards as read-only
@@ -476,11 +493,11 @@ export function precomputeRelatedGames(rows: GameRow[], now: number) {
     [id, (rankings.quality.length >= 4 ? rankings.quality : rankings.all).slice(0, 4).map(game => game.id)] as const);
 }
 
-const coalesceRelatedRankings = createRelatedReadCoalescer<RelatedRankings>();
 const readCachedRelatedRankings = compactPublicCache(
-  (game: RelatedGameTarget) => coalesceRelatedRankings(JSON.stringify(game), () => fetchRelatedRankings(game)),
-  ["related-games-v9"],
+  (game: RelatedGameTarget) => boundedHomepageRead(RELATED_RANKING_BUDGET_MS, () => fetchRelatedRankings(game)),
+  ["related-games-v10"],
   { revalidate: RELATED_GAMES_REVALIDATE_SECONDS },
+  createBudgetedPublicRead<RelatedRankings>(32),
 );
 
 export async function getRelatedGamesForGame(game: RelatedGameTarget, limit = 4): Promise<Game[]> {
@@ -488,5 +505,10 @@ export async function getRelatedGamesForGame(game: RelatedGameTarget, limit = 4)
   // Ranking inputs invalidate previously scored lists for the same identity
   // after the shorter tracked target refresh has observed their update.
   const rankings = await readCachedRelatedRankings(game);
-  return (rankings.quality.length >= safeLimit ? rankings.quality : rankings.all).slice(0, safeLimit);
+  // Recheck settled withdrawals even on cache hits. Preserve the ranked
+  // prefix when a full quality pool legitimately omitted its fallback.
+  const visible = (card: Game) => !withdrawnCatalogueFallback('/game/' + card.slug);
+  const quality = rankings.quality.filter(visible);
+  const pool = quality.length >= safeLimit || !rankings.all.length ? quality : rankings.all.filter(visible);
+  return pool.slice(0, safeLimit);
 }

@@ -1,7 +1,7 @@
 "use client";
 
 import { hasRealScore } from '@/lib/utils/display-score';
-import { Gamepad2 } from "lucide-react";
+import { ArrowRight, Gamepad2 } from "lucide-react";
 import type { GameCardData } from "@/lib/types";
 import { verdictConfidencePercent } from "@/lib/utils/scoring";
 import { scoreColor, cn, sourceLabel, scoreGlowClass, getStableYear } from "@/lib/utils";
@@ -22,7 +22,7 @@ interface GameCardProps {
   belowHero?: boolean;
   prefetch?: boolean;
   className?: string;
-  variant?: "default" | "spotlight" | "compact";
+  variant?: "default" | "spotlight" | "compact" | "studio";
   position?: number;
 }
 
@@ -126,7 +126,7 @@ export default function GameCard({
     game.title,
     position != null && `Result ${position}`,
     game.isPreview && 'Preview',
-    variant === 'compact' && game.platforms.join(', '),
+    (variant === 'compact' || variant === 'studio') && game.platforms.join(', '),
     showEvidence && (reviews ? `${reviews} scoring review${count === 1 ? '' : 's'}` : 'Review count unavailable'),
     confidence != null && `${confidence}% confidence`,
     status,
@@ -138,6 +138,39 @@ export default function GameCard({
     className="after:absolute after:inset-0 after:z-10 after:rounded-xl focus-visible:after:outline-2 focus-visible:after:-outline-offset-2 focus-visible:after:outline-accent">
     {game.title}
   </CatalogueCardDestination> : game.title;
+  if (variant === "studio") {
+    const year = status === 'Date TBA' ? null : yearFromGame(game);
+    return (
+      <CatalogueCardDestination href={href} label={label} prefetch={prefetch}
+        className="group block rounded-2xl focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-accent">
+        <article className="grid items-center gap-5 overflow-hidden rounded-2xl border border-border bg-surface transition-colors group-hover:border-accent sm:grid-cols-[40%_1fr] sm:gap-0">
+          <div className="catalogue-poster-frame relative mx-auto w-full overflow-hidden">
+            {game.coverImage ? (
+              <OrientedCardImage layout="portrait" image={game.coverImage} alt="" priority={priority}
+                sizes="(min-width: 896px) 346px, (min-width: 640px) 40vw, (min-width: 320px) 286px, 92vw" />
+            ) : <Gamepad2 aria-hidden="true" className="absolute inset-0 m-auto size-12 text-secondary" />}
+          </div>
+          <div className="flex min-w-0 flex-col items-start gap-3 px-5 pb-4 sm:gap-5 sm:p-7 md:gap-6 md:p-10">
+            {rated && <div title={ratingTitle} className="flex items-center gap-2 text-sm font-semibold">
+              <span className={cn("score-stamp text-xl", scoreColor(game.score))}>{game.score}</span>
+              {ratingLabel}
+              {game.confidence != null && game.confidence < 0.3 && <span className="text-xs text-secondary">Limited evidence</span>}
+            </div>}
+            <div className="space-y-2">
+              <h2 className="text-2xl font-bold leading-tight tracking-tight text-foreground [overflow-wrap:anywhere] md:text-4xl">{game.title}</h2>
+              <p className="text-sm leading-relaxed text-secondary [overflow-wrap:anywhere]">
+                {[game.isPreview && 'Preview', status, year, ...game.genres.slice(0,3)].filter(Boolean).join(' · ')}
+              </p>
+            </div>
+            <PlatformMarks platforms={game.platforms} size={18} limit={6} className="flex-wrap" />
+            <span className="inline-flex min-h-11 items-center gap-2 rounded-xl bg-accent/10 px-4 text-sm font-semibold text-accent group-hover:bg-accent/20">
+              View game <ArrowRight aria-hidden="true" className="size-4 motion-safe:transition-transform motion-safe:group-hover:translate-x-1" />
+            </span>
+          </div>
+        </article>
+      </CatalogueCardDestination>
+    );
+  }
   if (variant === "compact") {
     const established = game.trendingReason === 'Established Popularity'
       && Number.isSafeInteger(game.steamReviewCount) && (game.steamReviewCount ?? 0) > 0;
@@ -280,7 +313,7 @@ export default function GameCard({
           <h3 title={game.title} className="catalogue-card-title break-words text-sm font-semibold leading-5 text-foreground group-hover:text-accent transition-colors">
             {title}
           </h3>
-          <p className="flex min-h-6 min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-xs font-medium text-secondary">
+          <p className="catalogue-card-facts flex min-h-6 min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-xs font-medium text-secondary">
             {game.isPreview && <span className="font-semibold text-accent">Preview</span>}
             {hasRealScore(game) && <span className={cn("score-stamp", scoreColor(game.score))} title={ratingTitle}>
               {game.score}{game.isPreview && <span className="text-xs font-medium"> {ratingLabel}</span>}</span>}

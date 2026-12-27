@@ -28,12 +28,20 @@ vi.mock('@/lib/supabase/public', () => ({
   getPublicSupabase: () => ({ from: (table:string) => {
     expect(table).toBe('games');
     let ids:string[]|undefined;
+    let select = '';
     const query:Record<string,unknown> = {};
     for (const method of ['select','neq','or','gte','filter','not','gt','lte','order','abortSignal','limit'])
       query[method]=()=>query;
+    query.select = (columns:string)=>{ select=columns; return query; };
     query.in = (key:string,list:string[])=>{ expect(key).toBe('id'); ids=list; return query; };
     query.then = (resolve:(value:unknown)=>unknown) => {
-      if (!ids) return resolve({data:rows,error:null});
+      if (!ids) {
+        const columns = select.split(',').map(field=>field.split(':'));
+        expect(columns.map(([,name])=>name)).toEqual(expect.arrayContaining(
+          ['id','slug','description','is_adult','review_count','steam_app_id','verdict_score']));
+        return resolve({data:rows.map(row=>Object.fromEntries(columns.map(([alias,name])=>
+          [alias,row[name as keyof typeof row] ?? null]))),error:null});
+      }
       if (ids === correctedScoreIds)
         return resolve({data:[],error:state.failure ? new Error('Review unavailable') : null});
       state.batches.push(ids.length);

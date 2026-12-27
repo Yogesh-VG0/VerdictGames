@@ -168,13 +168,13 @@ export default function ExplorePage({ initialDay, initialData, initialKey = '', 
   const currentData = queryKey === initialKey && initialDay === day ? initialData : undefined;
   const result = useQuery({
     queryKey: ["rawg-list", queryKey, day],
-    queryFn: () => getRawgList(activeTab, {
+    queryFn: ({ signal }) => getRawgList(activeTab, {
       page,
       pageSize: PAGE_SIZE,
       year: activeTab === "popular-in-year" ? year : undefined,
       genre: activeTab === "genre" ? selectedGenre : undefined,
       sort, platform,
-    }),
+    }, signal),
     staleTime: 60 * 60_000,
     initialData: currentData,
     retry: false,

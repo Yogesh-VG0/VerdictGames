@@ -22,7 +22,7 @@ const rows = Array.from({length:1000}, (_, index) => ({
   score:90, verdict_score:90, confidence:0.9, review_count:1000000, steam_total_count:1000000,
   steam_positive_count:950000, current_players:1000, momentum:0.2, is_provisional:false, verdict_label:'MUST PLAY',
   players_updated_at:'2026-11-19T11:59:00Z',
-  explore_primary_safe:true as boolean|null,
+  explore_primary_safe:true as boolean|null, is_adult:false,
 }));
 vi.mock('@/lib/supabase/public', () => ({hasPublicSupabaseEnv:()=>true, getPublicSupabase:()=>({from:()=>{
   const query:Record<string,unknown> = {};
@@ -59,6 +59,19 @@ import {loadSearchResults, readAuthoritativePreparedBrowse} from './search';
 
 const request = {query:'',platform:'All',genre:'',year:'',monetization:'All',sort:'recently-added',page:1} as const;
 describe('bounded Recently Added cohort',()=>{
+  it('honours an explicit adult-only flag even when the stored classifier says safe', async () => {
+    rows[0].is_adult = true;
+    try {
+      const result = await loadSearchResults(request);
+      expect(result.items.map(game => game.id)).not.toContain('game-0');
+      expect(result.items[0].id).toBe('game-1');
+      expect(state.calls[0].columns.split(',')).toContain('is_adult');
+      expect(state.calls.some(call => call.ids?.includes('game-0'))).toBe(false);
+      expect(state.calls.find(call => call.ids)?.columns.split(',')).toContain('is_adult');
+    } finally {
+      rows[0].is_adult = false;
+    }
+  });
   it('looks up exact canonical slugs for punctuation-free title searches', async () => {
     await loadSearchResults({ ...request, query: 'Zeus Poseidon', sort: 'relevance' });
     expect(state.calls[0].filters).toContainEqual(['or', expect.stringContaining(',slug.eq.zeus-poseidon')]);
@@ -222,6 +235,17 @@ describe('bounded Recently Added cohort',()=>{
     expect((await loadSearchResults(trending)).items).toEqual([]);
     expect((await loadSearchResults({...trending,activity:'past'})).items[0]?.trendingReason).toBe('Past Momentum');
     expect(state.calls.map(call=>call.ids?.length)).toEqual([25,25]);
+  });
+
+  it('quarantines the removed Knockout City offer even with a stale positive free flag', async()=>{
+    const id='55ef4fdd-01c6-414f-bdd5-938417c60ccc';
+    await loadSearchResults({...request,monetization:'Free'});
+    expect(state.calls[0].filters).toContainEqual(['or',
+      `id.neq.${id},slug.neq.knockout-city,steam_app_id.is.null,steam_app_id.neq.1301210`]);
+    const before=state.calls.length;
+    await loadSearchResults({...request,monetization:'Unknown'});
+    expect(state.calls[before].filters).toContainEqual(['or',
+      expect.stringContaining(`and(id.eq.${id},slug.eq.knockout-city,steam_app_id.eq.1301210,monetization.eq.Free)`)]);
   });
 
   it('uses the same unlisted offer evidence for Free and Unknown on every Browse read',async()=>{

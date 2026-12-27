@@ -10,7 +10,7 @@ export async function steamRefreshPriority(sql, priority, {excluded, batchLimit,
   if (excluded.length !== 7 || new Set(excluded).size !== 7) throw Error('Unexpected rotation exclusions');
   const limit = Math.min(4, batchLimit - 120);
   const candidates = await sql`
-    SELECT g.id, g.title, g.igdb_id, g.last_enriched_at, false AS unmapped
+    SELECT g.id, g.title, g.igdb_id, g.rawg_id, g.steam_app_id, g.last_enriched_at, g.last_enriched_at::text AS queued_enriched_at, false AS unmapped
     FROM catalogue_score_maintenance.queue q
     JOIN public.games g ON g.id=q.game_id
     LEFT JOIN public.maintenance_item_due_state s ON s.game_id=g.id AND s.job='re-enrich'
@@ -54,7 +54,7 @@ export async function reviewedSteamNominations(sql, excluded, now = Date.now()) 
       ('c0e2524e-712a-4455-bbfe-21fb58ef9423'::uuid,'borderlands-3',397540,58617,19164,131049,161903,'2026-12-23 05:14:38.374544+00'::timestamptz),
       ('1dd9ef7e-3348-42f6-abcb-cacee60e2684'::uuid,'going-medieval',1029780,295080,115555,18154,20314,'2026-12-22 09:14:44.786632+00'::timestamptz)
     )
-    SELECT g.id,g.title,g.igdb_id,g.last_enriched_at,false AS unmapped
+    SELECT g.id,g.title,g.igdb_id,g.rawg_id,g.steam_app_id,g.last_enriched_at,g.last_enriched_at::text AS queued_enriched_at,false AS unmapped
     FROM observed a JOIN public.games g ON g.id=a.id
     LEFT JOIN public.maintenance_item_due_state s ON s.game_id=g.id AND s.job='re-enrich'
     WHERE statement_timestamp() BETWEEN '2026-12-23 16:58Z' AND '2026-12-25 16:30Z'
@@ -86,7 +86,7 @@ export async function overdueSteamDiscrepancies(sql,excluded,limit,now=Date.now(
         manual_score,is_refreshing,release_date,release_status
       FROM public.games WHERE id>=${start}::uuid ORDER BY id LIMIT 192
     )
-    SELECT g.id,g.title,g.igdb_id,g.last_enriched_at,false AS unmapped
+    SELECT g.id,g.title,g.igdb_id,g.rawg_id,g.steam_app_id,g.last_enriched_at,g.last_enriched_at::text AS queued_enriched_at,false AS unmapped
     FROM steam_window g
     LEFT JOIN public.maintenance_item_due_state s ON s.game_id=g.id AND s.job='re-enrich'
     WHERE g.id <> ALL(${excluded}::uuid[])

@@ -255,7 +255,7 @@ export async function loadCalendarMonth(month: string, limit = CALENDAR_DEFAULT_
     if (response?.ok) {
       const payload = await response.json();
       if (payload?.success === true && payload.data?.month === month && Array.isArray(payload.data.items)) {
-        return payload.data;
+        return project(payload.data);
       }
     }
     return { ...createEmptyCalendarMonthResponse(month), unavailable: true };

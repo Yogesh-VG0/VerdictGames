@@ -33,7 +33,7 @@ import { buildSeedHash, publishManagedList } from './lib/curated-publisher.mjs';
 import { nextRegularCuratedList, readCuratedCandidateWindow } from './lib/curated-candidate-window.mjs';
 import { chooseRegularCuratedPlacements, matchesReviewedEdition, reviewedOrder, readAutomaticCuratedPlacements, readCuratedAppearanceCounts,
   refreshSharedCuratedCandidates } from './lib/shared-curated-candidates.mjs';
-import { ANNUAL_LIST_TARGET, annualReleaseTiming, compareEditorialGames, editorialAnticipation, editorialExclusion, EDITORIAL_GAME_COLUMNS, EDITORIAL_UPCOMING_SNAPSHOT_KEY, matchesEditorialAnticipation, selectEditorialIds } from "../src/lib/utils/editorial-eligibility.mjs";
+import { ANNUAL_LIST_TARGET, annualReleaseTiming, annualSourceEvidence, compareEditorialGames, editorialAnticipation, editorialExclusion, EDITORIAL_GAME_COLUMNS, EDITORIAL_UPCOMING_SNAPSHOT_KEY, matchesEditorialAnticipation, selectEditorialIds } from "../src/lib/utils/editorial-eligibility.mjs";
 import { startRun, finishRun, acquireLock, releaseLock, isInfrastructureDbError } from './lib/scheduler-logger.mjs';
 import { connectDb, closeDb } from './lib/db-connect.mjs';
 import { isFreshSlot } from '../ops/maintenance-cron/slots.mjs';
@@ -663,9 +663,10 @@ async function readCanonicalGames(sql, ids, slug, anticipation) {
   `;
   const annual = /^most-wanted-\d{4}$/.test(slug);
   if (annual && rows.length) {
-    const sources = await sql`SELECT game_id, jsonb_build_object('id', raw_data->'id', 'release_dates', raw_data->'release_dates') AS evidence
-      FROM game_sources WHERE game_id = ANY(${rows.map(row => row.id)}::uuid[]) AND source_name = 'igdb' AND raw_data ? 'release_dates'`;
-    const byId = new Map(sources.map(row => [row.game_id, row.evidence]));
+    const sources = await sql`SELECT game_id, source_game_id, raw_data->'id' AS provider_id,
+        raw_data->'release_dates' AS release_dates
+      FROM public.game_sources WHERE game_id = ANY(${rows.map(row => row.id)}::uuid[]) AND source_name = 'igdb'`;
+    const byId = annualSourceEvidence(sources);
     for (const row of rows) row.releaseTiming = annualReleaseTiming(row, byId.get(row.id), anticipation.get(row.rawg_id)?.date);
   }
   const eligible = rows.filter(row => !editorialExclusion(slug, row)

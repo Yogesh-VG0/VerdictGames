@@ -1,7 +1,8 @@
 import {slotPace,inspectSlotOutcomes,rotationGateAlerts,reserveYield,enrichmentAlerts,inspectEnrichmentWindow,inspectSteamCollection,inspectStorefrontReceipts} from './lib/catalogue-receipts.mjs';
 import {vercelRotation} from '../ops/maintenance-cron/vercel-rotation.mjs';
+import { maintenanceAccess, maintenanceAccessDrift } from './lib/maintenance-access.mjs';
 import { inspectReviewSnapshot } from './lib/review-rotation.mjs';
-import { inspectCoverageSnapshot, inspectRotationJournal, rotationReach } from './lib/enrichment-capacity.mjs';
+import { inspectCoverageSnapshot, inspectRotationJournal, rotationReach, rotationOutlook, rotationGrowthStress } from './lib/enrichment-capacity.mjs';
 import { essentialClaims, readClaimAudit } from '../ops/maintenance-cron/audit-slots.mjs';
 import { appendFileSync } from 'node:fs';
 import { connectDb, closeDb } from './lib/db-connect.mjs';
@@ -33,6 +34,22 @@ if (process.env.CATALOGUE_MOBILE_CRON_ENABLED === 'true') {
 }
 const sql = connectDb('maintenance-health');
 try {
+  // A diagnostic must never abort the separate job receipt transaction.
+  if (process.env.CATALOGUE_INDEPENDENT_HEALTH === 'true') {
+    try {
+      const access = await sql.begin('read only', async tx => {
+        await tx`SET LOCAL lock_timeout='100ms'`;
+        await tx`SET LOCAL statement_timeout='900ms'`;
+        await tx`SET LOCAL transaction_timeout='2000ms'`;
+        return maintenanceAccess(tx);
+      });
+      const drift = maintenanceAccessDrift(access);
+      console.log(JSON.stringify({ maintenanceAccess: access, accessDrift: drift }));
+      if (drift.length) console.warn('::warning title=Maintenance access baseline changed::Review before any permission change. Differences in ' + drift.join(', '));
+    } catch {
+      console.warn('::warning::Maintenance caller privileges could not be established.');
+    }
+  }
   const { rows, receipts, fullSlots, collection } = await sql.begin('isolation level repeatable read read only', async tx => {
     await tx`SET LOCAL lock_timeout='250ms'`;
     await tx`SET LOCAL statement_timeout='1200ms'`;
@@ -63,7 +80,9 @@ try {
       ORDER BY started_at DESC LIMIT 6`) : null;
     return { rows, receipts, fullSlots, collection };
   });
-  const reviews = await inspectReviewSnapshot(sql);
+  const reviews = await inspectReviewSnapshot(sql, reviewDeadline => {
+    console.warn(JSON.stringify({ reviewDeadline }));
+  });
   const summary = ['Successful job receipts cover the last ten days. Reported row changes may include repeat updates. Publication requires a separate receipt.', '',
     '| Worker | Last success (UTC) | Last success reporting changes (UTC) | Rows reported changed in 24h | Last failure or deferral (UTC) |',
     '| --- | --- | --- | --- | --- |'];
@@ -145,6 +164,11 @@ try {
     }
   }
   if (fullSlots) {
+    if (fullSlots.invalid) {
+      console.warn(JSON.stringify({ rejectedEnrichmentReceipts:fullSlots.rejected }));
+      summary.push('', 'Rejected enrichment receipts', '',
+        ...Object.entries(fullSlots.rejected).map(([reason, count]) => `- ${reason} (${count})`));
+    }
     const reserve = fullSlots.reserve;
     if (!reserve) stale.push('unverifiable enrichment reserve yield');
     else if (reserve.measured) {
@@ -169,8 +193,13 @@ try {
       console.warn('::warning title=Steam excerpt backlog::Check rotation throughput, eligibility, quarantines and provider failures.');
     }
   }
+  // The bounded player companion intentionally lacks the writer context.
+  // Read its sealed evidence independently, without inheriting any write gate.
+  const companion = process.env.PRIMARY_JOB === 'refresh-player-counts' &&
+    process.env.CATALOGUE_HOSTED_HEALTH_CHECK === 'true' &&
+    process.env.CATALOGUE_SCOPED_PUBLICATION_HOLD === 'true';
   let journal;
-  if (activeRotation) {
+  if (activeRotation || companion) {
     try {
       journal = await inspectRotationJournal(sql);
       console.log(JSON.stringify({rotationJournal:journal}));
@@ -178,8 +207,16 @@ try {
         '', `${journal.fresh}/${journal.total} distinct games in 45 days. ${journal.unproven} lack current proof. ${journal.expiring_day} expire within 24 hours and ${journal.expiring_week} within seven days.`,
         '', `${journal.day} in 24 hours against ${journal.required_per_day} required. Shortfall ${journal.daily_shortfall}. Seven-day count ${journal.week}. At that pace the remaining games would need ${journal.days_at_weekly_pace ?? 'an unknown number of'} days even ignoring expirations and eligibility limits.`,
         '', `Journal size ${journal.journal_bytes} of ${journal.journal_limit} bytes. ${journal.unsealed} unreverted entries still unsealed after an hour.`);
+      const storage = journal.storage;
+      const leases = journal.weeklyLeases;
+      summary.push('', `Seven days of journal activity recorded ${leases.total} leases for ${leases.distinct} games, including ${leases.repeated} repeat leases. These counts include reversals and incomplete attempts.`);
+      summary.push('', `${storage.entries} journal entries including repeats and reversals. ${storage.leases24h} leases in 24 hours. ${storage.remaining} bytes of headroom.`,
+        storage.perEntry === null ? 'Insufficient history for a storage estimate.' :
+          `At ${storage.daily} leases per day and ${storage.perEntry} allocated bytes per entry, estimated headroom is ${storage.days} whole days. Row sizes and page reuse can vary.`);
       if (journal.unsealed) stale.push('unsealed refresh journal entries');
       if (journal.journal_bytes >= journal.journal_limit) stale.push('refresh journal capacity exhausted');
+      else if (storage.days !== null && storage.days < 45)
+        console.warn('::warning title=Refresh journal runway::Estimated headroom below one maintenance cycle. Review recovery and retention before the writer stops.');
       else if (journal.journal_bytes >= journal.journal_limit * 0.8)
         console.warn('::warning title=Refresh journal capacity::At least 80% used. Review retention and recovery before the writer reaches its limit.');
       if (journal.unproven && journal.daily_shortfall && journal.week * 45 < journal.total * 7)
@@ -202,12 +239,29 @@ try {
       '', `${reach.waiting} overdue and waiting, ${reach.rejected} in retry after a rejected attempt. Oldest waiting ${reach.oldest_waiting_hours ?? 'none'} h.`);
     if (reach.eligible < reach.total) console.warn(`::warning title=Games outside the rotation::${reach.total-reach.eligible} records need identity review before enrichment can reach them.`);
   }
+  if (journal) {
+    const { horizon, blocked } = rotationOutlook(journal, reach);
+    summary.push('', '### Rolling coverage outlook', '',
+      'Assumes the last seven days of distinct full refreshes repeat without overlap and no admissions. Actual expirations included. These are upper bounds.',
+      ...[6, 29, 44].map(i => `- Day ${i+1}: at most ${horizon[i].ceiling}/${journal.total} fresh, at least ${horizon[i].gap} without proof.`),
+      '', blocked === null ? 'Matching eligibility unavailable. Projection ignores identity limits.'
+        : `${blocked} games cannot renew under current identity and visibility checks.`);
+    const stress = rotationGrowthStress(journal, reach);
+    summary.push('', '#### If both daily admission slots add a game',
+      '', `At day 45, ${stress.population} games would require ${stress.required} distinct complete refreshes per day. The weekly pace leaves at least ${stress.weeklyPaceGap} games without current proof. Repeating the latest daily volume leaves at least ${stress.dailyPaceGap} without proof.`,
+      '', stress.capacityShortfall
+        ? `Even with no overlap, the latest daily volume falls short by ${stress.capacityShortfall} completions across 45 days.`
+        : `At that daily volume at most ${stress.repeatAllowance} cross-day repeats fit in 45 days, assuming every identity can be refreshed. This is a capacity limit, not observed overlap.`);
+    console.log(JSON.stringify({ day45: horizon[44], blocked, stress }));
+  }
   if (!coverage) {
     summary.push('', 'Full enrichment coverage unavailable. The snapshot exceeded its deadline. No partial counts accepted.');
     stale.push('full enrichment coverage unavailable');
   } else {
     const held=process.env.CATALOGUE_SCOPED_PUBLICATION_HOLD==='true';
-    console.log(JSON.stringify({fullEnrichment:coverage,publicationHeld:held,activeRotation}));
+    console.log(JSON.stringify({timestampCoverage:coverage,publicationHeld:held,
+      activeRotation:companion && !activeRotation ? null : activeRotation,
+      verifiedComplete45:journal?.fresh ?? null}));
     summary.push('', '### Enrichment timestamps from all writers',
       '', `${coverage.fresh}/${coverage.total} current within 45 days. ${coverage.backlog} overdue or unknown, ${coverage.unknown} missing or future dated, ${coverage.ancient} older than 90 days.`,
       '', `Compact only job observations: ${coverage.compact_week} games in seven days, ${coverage.compact_fresh} in 45 days. Core coverage from either pass: ${coverage.core_fresh}/${coverage.total} distinct games in 45 days. Compact passes never advance full coverage.`,

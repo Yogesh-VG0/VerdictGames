@@ -978,6 +978,7 @@ export interface Database {
           p_revision: string; p_patch: Json; p_outcome: string };
         Returns: boolean;
       };
+      studio_directory_names_v1: { Args: Record<string, never>; Returns: string[] };
       read_certified_sitemap: { Args: Record<string, never>; Returns: Json };
       newest_browse_ids: {
         Args: { p_day: string; p_reviewed_slugs: string[] };

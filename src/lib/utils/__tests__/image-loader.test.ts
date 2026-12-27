@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { providerImageLoader, supportsProviderImageLoader } from '../image-loader';
+import { providerImageLoader, screenshotThumbnail, supportsProviderImageLoader } from '../image-loader';
 
 describe('provider-side responsive images', () => {
   it('bounds RAWG images at the provider without stacking resize paths', () => {
@@ -32,5 +32,26 @@ describe('provider-side responsive images', () => {
     const other = src.replace('images.igdb.com', 'example.com');
     expect(supportsProviderImageLoader(other)).toBe(false);
     expect(providerImageLoader({ src: other, width: 500 })).toBe(other);
+  });
+});
+
+describe('fixed screenshot tabs', () => {
+  const origin = 'https://images.igdb.com/igdb/image/upload/';
+  it('keeps the exact screenshot ID across common landscape sources', () => {
+    for (const rendition of ['720p', '1080p', 'screenshot_big', 'screenshot_huge', 'screenshot_med']) {
+      expect(screenshotThumbnail(origin + 't_' + rendition + '/scoqi1.jpg')).toBe(origin + 't_logo_med/scoqi1.webp');
+    }
+  });
+  it('accepts legacy hash IDs only on explicit screenshot paths', () => {
+    const id = 'vc9g72u1x287dvabgx7c';
+    expect(screenshotThumbnail(origin + 't_screenshot_big/' + id + '.jpg')).toBe(origin + 't_logo_med/' + id + '.webp');
+    expect(screenshotThumbnail(origin + 't_720p/' + id + '.jpg')).toBeUndefined();
+  });
+  it('leaves unrelated formats, origins, queries and artwork untouched', () => {
+    const src = origin + 't_720p/scoqi1.webp';
+    for (const other of [src + '?t=1', src + '#x', src.replace('scoqi1','aroqi1'),
+      src.replace('igdb.com','igdb.com.invalid'), src.replace('720p','cover_big'), src.replace('sc','../sc')]) {
+      expect(screenshotThumbnail(other)).toBeUndefined();
+    }
   });
 });

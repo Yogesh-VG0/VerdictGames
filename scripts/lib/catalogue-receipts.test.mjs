@@ -224,6 +224,19 @@ test('pace replaces the success label only with complete journal proof',async()=
       fullReadback:{verified:n,journalVerified:n,steamVerified:0,rotating:n,digest:digest.repeat(64)},
       selectedMetadataCoverage:{compactSuccess:0,fullSuccess:n,fullRotationSuccess:n}}});
   const good=slot('deferred',95), low=slot('deferred',80,'13','b');
+  const duplicate = slot('success',80,'06','b');
+  assert.deepEqual(slotPace([good,duplicate],186),{paced:0,low:1});
+  assert.deepEqual(inspect([good,duplicate]).rejected,{duplicate:1});
+  assert.deepEqual(slotPace([good,good],186),{paced:1,low:0});
+  const missing = {...low,metadata:{...low.metadata,fullReadback:null}};
+  const digest = slot('deferred',95,'13','z');
+  const count = {...good,rows_updated:99};
+  const cohort = slot('deferred',95);
+  cohort.metadata.selectedMetadataCoverage.compactSuccess=1;
+  const bad = [missing,digest,count,cohort,{...good,metadata:null}];
+  assert.deepEqual(inspect(bad).rejected,{missingProof:1,digest:1,journalCount:1,cohortCounts:1,slotOrRun:1});
+  assert.equal(inspect(bad).invalid,5);
+  assert.deepEqual(slotPace(bad,186),{paced:0,low:0});
   assert.deepEqual(slotPace([good,low],186),{paced:1,low:1});
   assert.deepEqual(alerts(inspect([good]),slotPace([good],186)),[]);
   assert.deepEqual(alerts(inspect([good,low]),slotPace([good,low],186)),['full enrichment slot below the required pace']);

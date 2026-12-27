@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { identityIndex, reviewNextRawg } from './admission-reconciliation.mjs';
 import { createRequire } from 'node:module';
-import { pairedReviewEnabled, pairedReviewInputs } from './paired-review-slot.mjs';
+import { pairedReviewEnabled, pairedReviewInputs, confirmPublishedPair } from './paired-review-slot.mjs';
 
 test('paired evidence is opt-in and uses only spare capacity on the protected slot',()=>{
   const slot='2026-12-26T02:53:00.000Z',now=Date.parse(slot)+60000;
@@ -53,7 +53,7 @@ test('paired review binds publication, guards and stored claims under read-only 
       ('later','refresh-upcoming-snapshot','success','{"paired_review":{"id":"one","status":"store-conflict"}}',now());
   `);
   const read=()=>pairedReviewInputs({begin:(mode,fn)=>pg.transaction(async tx=>{
-    assert.equal(mode,'read only');
+    assert.equal(mode,'isolation level repeatable read read only');
     await tx.exec('SET TRANSACTION READ ONLY');
     return fn(async parts=>(await tx.query(parts[0])).rows);
   })});
@@ -74,6 +74,27 @@ test('paired review binds publication, guards and stored claims under read-only 
   assert.equal(await reviewNextRawg({...input,receipts:saved.receipts}),null);
   const retry=await reviewNextRawg({...input,receipts:saved.receipts,now:input.now+14*86400000});
   assert.equal(retry.version,receipt.version);
+  const candidate={...receipt,status:'candidate-for-review',igdbId:1,steamAppId:2,rawgId:42};
+  const snapshot={begin:(mode,fn)=>{
+    assert.equal(mode,'isolation level repeatable read read only');
+    return fn(async (parts,...args)=>(await pg.query(
+      parts.reduce((out,s,i)=>out+(i?'$'+i:'')+s,''),args)).rows);
+  }};
+  assert.deepEqual(await confirmPublishedPair(snapshot,candidate),candidate);
+  assert.equal(await confirmPublishedPair(null,receipt),receipt);
+  for(const change of ["INSERT INTO games(id,rawg_id) VALUES ('rival',42)",
+    "INSERT INTO game_sources VALUES ('rival','rawg','42')",
+    "UPDATE games SET updated_at=now()+interval '1 second'",
+    "DELETE FROM game_sources WHERE source_name='igdb'",
+    "INSERT INTO catalogue_mutation.scoped_withdrawal VALUES ('one')"]) {
+    await pg.exec('BEGIN; '+change);
+    try {
+      const denied=await confirmPublishedPair(snapshot,candidate);
+      assert.equal(denied.status,'snapshot-changed',change);
+      assert.equal(denied.rawgId,undefined);
+      assert.equal(denied.fullRefresh,false);
+    } finally {await pg.exec('ROLLBACK');}
+  }
   for (const query of [
     "INSERT INTO catalogue_mutation.scoped_withdrawal VALUES ('one')",
     "UPDATE games SET is_adult=true", "UPDATE games SET title='Changed'",
@@ -88,4 +109,10 @@ test('paired review binds publication, guards and stored claims under read-only 
       assert.equal(input.rows.length,0,query);
     } finally {await pg.exec('ROLLBACK');}
   }
+});
+
+test('initial and final snapshots both enforce the 512 pair limit',async()=>{
+  const db={begin:(_mode,fn)=>fn(async ([sql])=>sql.includes('LIMIT 513')?Array(513).fill({}):[])};
+  await assert.rejects(pairedReviewInputs(db),/scope needs requalification/);
+  await assert.rejects(confirmPublishedPair(db,{status:'candidate-for-review'}),/scope needs requalification/);
 });

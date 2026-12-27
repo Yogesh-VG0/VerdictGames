@@ -1,3 +1,4 @@
+import { createRelatedReadCoalescer } from './related-read';
 import { compactPublicCache } from './compact-public-cache';
 import { editionPlatforms } from '@/lib/utils/reviewed-nintendo-release.mjs';
 import { previewVerdict } from '@/lib/utils/preview-evidence';
@@ -25,7 +26,7 @@ import { applyPublishedIgdb, applyPublishedSteamCover, readEdgePreparedBrowse, u
 import { selectPublicPopularity } from './homepage-popularity';
 import { measureBrowsePhase } from './homepage-timing';
 import { evidenceRevision } from './evidence-revision';
-import { reviewedDelistedOffers, reviewedExpiredFreeIds, reviewedPaidIds, reviewedPlatformGames } from '@/lib/utils/reviewed-game-metadata.mjs';
+import { removedSteamOffers, reviewedDelistedOffers, reviewedExpiredFreeIds, reviewedPaidIds, reviewedPlatformGames } from '@/lib/utils/reviewed-game-metadata.mjs';
 
 export { getBrowseTopRatedScore, isBrowseTopRatedEligible } from "@/lib/services/catalogue-discovery-ranking";
 
@@ -36,10 +37,13 @@ export const SEARCH_REVALIDATE_SECONDS = 300;
 const RANKED_POOL_REVALIDATE_SECONDS = 1800;
 export const SEARCH_API_CACHE_CONTROL = `s-maxage=${SEARCH_REVALIDATE_SECONDS}, stale-while-revalidate=300`;
 export const SEARCH_PAGE_SIZE = 25;
-const SEARCH_RESULTS_CACHE_NAMESPACE = "search-results-v20";
+const SEARCH_RESULTS_CACHE_NAMESPACE = "search-results-v21";
+// The text classifier is independent of the explicit adult-only flag.
+// Keep the flag on both the ranked cohort and the later visible-card read.
+const browseCardColumns = GAME_CARD_COLUMNS_WITH_DESC + ',is_adult';
 // Ranking and eligibility need evidence and safety metadata, not display copy,
 // prices or hero flags. Hydrate full card fields only for the visible page.
-const BROWSE_POOL_COLUMNS = GAME_CARD_COLUMNS_WITH_DESC.split(',').filter(column => ![
+const BROWSE_POOL_COLUMNS = browseCardColumns.split(',').filter(column => ![
   'subtitle', 'header_image', 'verdict_summary', 'price_current', 'price_currency',
   'price_deal_url', 'price_lowest', 'featured', 'is_featured_manual',
   'steam_rating_label', 'updated_at',
@@ -52,7 +56,7 @@ const RECENT_POOL_COLUMNS = [
   'id','title','cover_image','release_date','created_at','steam_app_id',
   'review_count','steam_total_count','rawg_rating','score_source','user_score',
   'score','verdict_score','confidence','current_players','players_updated_at','is_provisional',
-  'verdict_label','release_status','developer','publisher','explore_primary_safe',
+  'verdict_label','release_status','developer','publisher','explore_primary_safe','is_adult',
 ].join(',');
 // The unfiltered Relevance cohort only needs ranking inputs and canonical
 // identity. Read display copy for visible cards and classifier-null rows.
@@ -60,7 +64,7 @@ const RELEVANCE_POOL_COLUMNS = RECENT_POOL_COLUMNS + ',franchise,momentum';
 const UPCOMING_POOL_COLUMNS = [
   'id','slug','title','cover_image','header_image','platforms','genres','tags','developer','publisher','franchise',
   'release_date','release_status','monetization','rawg_id','igdb_id','steam_app_id','score','verdict_score',
-  'confidence','review_count','current_players','explore_primary_safe',
+  'confidence','review_count','current_players','explore_primary_safe','is_adult',
 ].join(',');
 const NEWEST_EVIDENCE_COLUMNS = ',rawg_id,igdb_id';
 // Literal date bounds let PostgreSQL use the existing release-date index.
@@ -180,11 +184,15 @@ function createSearchQueryFactory(state: SearchGamesState, filterOnly = false) {
       if (monetization === 'Free') {
         query = query.eq('monetization', 'Free').or(`id.not.in.(${reviewed}),is_free.not.is.false`)
           .not('id', 'in', `(${reviewedExpiredFreeIds.join(',')})`);
+        for (const {id, slug, app} of removedSteamOffers)
+          query = query.or(`id.neq.${id},slug.neq.${slug},steam_app_id.is.null,steam_app_id.neq.${app}`);
         for (const {id, slug, app} of reviewedDelistedOffers)
           query = query.or(`id.neq.${id},slug.neq.${slug},steam_app_id.is.null,steam_app_id.neq.${app},is_free.not.is.false`);
       } else if (monetization === 'Unknown') {
         const conflicts = reviewedDelistedOffers.map(({id, slug, app}) =>
           `and(id.eq.${id},slug.eq.${slug},steam_app_id.eq.${app},monetization.eq.Free,is_free.is.false)`);
+        for (const {id, slug, app} of removedSteamOffers)
+          conflicts.push(`and(id.eq.${id},slug.eq.${slug},steam_app_id.eq.${app},monetization.eq.Free)`);
         query = query.or(['monetization.eq.Unknown', ...conflicts].join(','));
       } else if (monetization === 'Paid') {
         query = query.or(`monetization.eq.Paid,and(monetization.eq.Free,is_free.is.false,id.in.(${reviewed})),and(monetization.eq.Free,id.in.(${reviewedExpiredFreeIds.join(',')}))`);
@@ -378,7 +386,7 @@ async function fetchSearchResults(state: SearchGamesState,poolOnly=false): Promi
   const signal = AbortSignal.any([AbortSignal.timeout(10_000), controller.signal]);
   const columns = compactRecentPool ? RECENT_POOL_COLUMNS : compactRelevancePool ? RELEVANCE_POOL_COLUMNS
     : isUpcoming ? UPCOMING_POOL_COLUMNS
-    : (poolOnly ? BROWSE_POOL_COLUMNS : GAME_CARD_COLUMNS_WITH_DESC) + (isNewest ? NEWEST_EVIDENCE_COLUMNS : '');
+    : (poolOnly ? BROWSE_POOL_COLUMNS : browseCardColumns) + (isNewest ? NEWEST_EVIDENCE_COLUMNS : '');
   let data: GameRow[] | null;
   let returnedCount: number;
   let phase = 'initial-query';
@@ -537,9 +545,9 @@ const buildRankedBrowsePool = async (sort: SearchGamesState['sort'], window?: nu
   if (!['relevance','newest','upcoming','recently-added','top-rated','trending'].includes(sort)) throw new Error('Invalid public browse sort');
   return readSharedBrowsePool({ query: '', platform: 'All', genre: '', year: '', monetization: 'All', sort, page: 1 }, window);
 };
-const readRankedPool = compactPublicCache(buildRankedBrowsePool.bind(null), ['public-browse-ranked-ids-v18', evidenceRevision],
+const readRankedPool = compactPublicCache(buildRankedBrowsePool.bind(null), ['public-browse-ranked-ids-v19', evidenceRevision],
   { revalidate: RANKED_POOL_REVALIDATE_SECONDS, tags: ['public-search'] });
-const readActivityPool = compactPublicCache(buildRankedBrowsePool.bind(null), ['public-browse-activity-ids-v1', evidenceRevision],
+const readActivityPool = compactPublicCache(buildRankedBrowsePool.bind(null), ['public-browse-activity-ids-v2', evidenceRevision],
   { revalidate: SEARCH_REVALIDATE_SECONDS, tags: ['public-search'] });
 const readRankedBrowsePool = (sort: SearchGamesState['sort'], window?: number) =>
   (sort === 'trending' ? readActivityPool : readRankedPool)(sort, window);
@@ -563,7 +571,7 @@ function browseFreshnessWindow(sort: SearchGamesState['sort']): number | undefin
 
 const readScopedBrowsePool = compactPublicCache(
   readSharedBrowsePool.bind(null),
-  ['scoped-browse-ranked-ids-v3', evidenceRevision],
+  ['scoped-browse-ranked-ids-v4', evidenceRevision],
   { revalidate: RANKED_POOL_REVALIDATE_SECONDS, tags: ['public-search'] },
 );
 
@@ -594,7 +602,7 @@ export async function readRankedCards(platform: string, page: number, size: numb
 async function readBrowseCards(ids: string[], projection?: 'newest' | 'trending' | 'upcoming', scope?: SearchGamesState,
   published?: Map<string, PublishedBrowseIdentity>): Promise<Game[]> {
   const hasRating = published && [...published.values()].some(item => item.publishedIgdb);
-  const columns = GAME_CARD_COLUMNS_WITH_DESC + (projection === 'newest' || (scope && chartFor(scope.sort)) ? NEWEST_EVIDENCE_COLUMNS : hasRating ? ',igdb_id' : '') +
+  const columns = browseCardColumns + (projection === 'newest' || (scope && chartFor(scope.sort)) ? NEWEST_EVIDENCE_COLUMNS : hasRating ? ',igdb_id' : '') +
     (hasRating ? ',igdb_rating' : '') + (published?.size ? ',last_enriched_at' : '');
   const signal = AbortSignal.timeout(5000);
   let data: GameRow[];
@@ -636,7 +644,7 @@ function readSharedBrowseCards(ids: string[], projection?: 'newest' | 'trending'
   return read;
 }
 
-const readCachedBrowseCards = compactPublicCache(readSharedBrowseCards.bind(null), ['public-browse-cards-v6', evidenceRevision], {
+const readCachedBrowseCards = compactPublicCache(readSharedBrowseCards.bind(null), ['public-browse-cards-v7', evidenceRevision], {
   revalidate: SEARCH_REVALIDATE_SECONDS, tags: ['public-search'],
 });
 
@@ -722,6 +730,11 @@ export async function readAuthoritativePreparedBrowse(state: SearchGamesState): 
   }
 }
 
+// The per-filter cache below is constructed per request. Coalesce misses
+// at module scope, inside the loader, so every render still sees Next's
+// lifecycle and a later request always rechecks the cache.
+const shareFilteredRead = createRelatedReadCoalescer<PaginatedResponse<Game>>();
+
 export async function loadSearchResults(state: SearchGamesState): Promise<PaginatedResponse<Game>> {
   if (hasDiscoveryScope(state)) {
     if (state.discoveryError || discoveryScopeError(state)) throw new Error('Unsupported Browse filters.');
@@ -748,7 +761,7 @@ export async function loadSearchResults(state: SearchGamesState): Promise<Pagina
     const {loadUpcomingSearch}=await import('./upcoming-search');
     const scoped = state.query || state.platform !== 'All' || state.genre || state.year || state.monetization !== 'All';
     const current = await measureBrowsePhase('browse_upcoming', () =>
-      loadUpcomingSearch(state, scoped ? fetchSearchResults(state, true) : readRankedBrowsePool('upcoming')));
+      loadUpcomingSearch(state, scoped ? readSharedBrowsePool(state) : readRankedBrowsePool('upcoming')));
     if (current.total || current.totalIsExact || !usesEdgePreparedBrowse(state)) return current;
     const saved = await readAuthoritativePreparedBrowse(state);
     return saved?.total ? { ...saved, totalIsExact: false, notice: 'Upcoming discovery is temporarily unavailable. Showing saved catalogue games.' } : current;
@@ -765,7 +778,7 @@ export async function loadSearchResults(state: SearchGamesState): Promise<Pagina
     }
     const cacheKey = JSON.stringify(searchGamesStateToFilters(state));
     return compactPublicCache(
-      (() => fetchSearchResults(state)).bind(null),
+      (() => shareFilteredRead(cacheKey, () => fetchSearchResults(state))).bind(null),
       [SEARCH_RESULTS_CACHE_NAMESPACE, evidenceRevision, cacheKey],
       { revalidate: SEARCH_REVALIDATE_SECONDS }
     )();

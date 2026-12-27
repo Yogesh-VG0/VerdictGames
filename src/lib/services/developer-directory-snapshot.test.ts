@@ -3,7 +3,7 @@ import { slugify } from '@/lib/utils/slugify';
 import { buildDeveloperDirectory } from './developer-directory-snapshot.mjs';
 
 const fakes = vi.hoisted(() => ({
-  directory: vi.fn(), hub: vi.fn(), rows: vi.fn(),
+  distinct: vi.fn(), directory: vi.fn(), hub: vi.fn(), rows: vi.fn(),
 }));
 vi.mock('next/cache', () => ({ unstable_cache: (fn: () => unknown) => fn }));
 vi.mock('@/lib/supabase/server', () => ({
@@ -17,6 +17,10 @@ vi.mock('@/lib/supabase/server', () => ({
 }));
 vi.mock('@/lib/supabase/public', () => ({
   getPublicSupabase: () => ({
+    rpc: (name: string) => {
+      expect(name).toBe('studio_directory_names_v1');
+      return { abortSignal: fakes.distinct };
+    },
     from: (table: string) => {
       if (table !== 'games') throw new Error('Unexpected hub table');
       let filter = "";
@@ -26,9 +30,15 @@ vi.mock('@/lib/supabase/public', () => ({
           return query;
         },
         in: (_column: string, names: string[]) => { filter = _column; fakes.hub(names); return query; },
+        filter: (column: string, operator: string, pattern: string) => {
+          expect(column).toBe('developer');
+          expect(operator).toBe(pattern.startsWith('^') ? 'match' : 'ilike');
+          filter = 'pattern';
+          return query;
+        },
         not: () => query, neq: () => query, gte: () => query, lte: () => query,
         order: (key: string) => { if (!filter) filter = key; return query; }, limit: () => query,
-        abortSignal: async () => ({ data: fakes.rows(filter) ?? [safe, { ...safe, id: 'unsafe', description: 'Hentai game.' }], error: null }),
+        abortSignal: async () => ({ data: (await fakes.rows(filter)) ?? [safe, { ...safe, id: 'unsafe', description: 'Hentai game.' }], error: null }),
       };
       return query;
     },
@@ -48,6 +58,7 @@ const directory = (instant: number) => buildDeveloperDirectory([
 afterEach(() => {
   vi.unstubAllEnvs();
   fakes.rows.mockReset();
+  fakes.distinct.mockReset();
   vi.clearAllMocks();
 });
 
@@ -141,4 +152,87 @@ it('never fabricates a studio or admits an unsafe game on a directory miss', asy
   expect(await loadDeveloperHub('unrelated')).toBeNull();
   expect(fakes.hub).not.toHaveBeenCalled();
   expect(await loadDeveloperHub('new-developer')).toBeNull();
+});
+
+it('shares one invoker read across concurrent studios and preserves database spelling order', async () => {
+  vi.stubEnv('DEVELOPER_DISTINCT_RPC_ENABLED', 'true');
+  vi.stubEnv('DEVELOPER_DIRECTORY_SNAPSHOT_ENABLED', 'false');
+  fakes.distinct.mockResolvedValue({ data: ['Studio-A', 'Studio A', 'Other'] });
+  const hubs = await Promise.all(['studio-a', 'other'].map(slug => loadDeveloperHub(slug)));
+  expect(fakes.distinct).toHaveBeenCalledTimes(1);
+  expect(fakes.hub).toHaveBeenCalledWith(['Studio-A', 'Studio A']);
+  expect(fakes.hub).toHaveBeenCalledWith(['Other']);
+  expect(hubs[0]?.games.map(game => game.id)).toEqual(['game-id']);
+  expect(fakes.directory).not.toHaveBeenCalled();
+});
+
+it('keeps a protected snapshot authoritative even if both switches are set', async () => {
+  vi.stubEnv('DEVELOPER_DISTINCT_RPC_ENABLED', 'true');
+  vi.stubEnv('DEVELOPER_DIRECTORY_SNAPSHOT_ENABLED', 'true');
+  fakes.directory.mockResolvedValue({ data: { payload: directory(Date.now() - 3600_001) } });
+  await expect(loadDeveloperHub('studio-a')).rejects.toThrow('snapshot unavailable');
+  expect(fakes.distinct).not.toHaveBeenCalled();
+});
+
+it('rejects truncated, corrupt or failed reads without scanning again and recovers on retry', async () => {
+  vi.stubEnv('DEVELOPER_DISTINCT_RPC_ENABLED', 'true');
+  vi.stubEnv('DEVELOPER_DIRECTORY_SNAPSHOT_ENABLED', 'false');
+  for (const data of [null, {}, ['Studio A', null], [''], ['Studio A', 'Studio A'],
+    ['a'.repeat(1001)], Array.from({ length: 20_001 }, (_, i) => String(i))]) {
+    fakes.distinct.mockResolvedValueOnce({ data });
+    await expect(loadDeveloperHub('studio-a')).rejects.toThrow('incomplete studio directory');
+  }
+  fakes.distinct.mockResolvedValueOnce({ error: new Error('statement timeout') });
+  await expect(loadDeveloperHub('studio-a')).rejects.toThrow('statement timeout');
+  expect(fakes.rows).not.toHaveBeenCalled();
+  expect(fakes.hub).not.toHaveBeenCalled();
+  fakes.distinct.mockResolvedValueOnce({ data: ['Studio A'] });
+  expect((await loadDeveloperHub('studio-a'))?.gameCount).toBe(1);
+});
+
+it('waits for the complete directory when the slow-path pattern lookup reaches the overflow row', async () => {
+  vi.stubEnv('DEVELOPER_DISTINCT_RPC_ENABLED', 'false');
+  vi.stubEnv('DEVELOPER_DIRECTORY_SNAPSHOT_ENABLED', 'false');
+  vi.useFakeTimers();
+  try {
+    fakes.rows.mockImplementation(filter => {
+      if (filter === 'pattern') return Array(401).fill({ d: 'Studio A' });
+      if (filter === 'developer' && !fakes.hub.mock.calls.length) {
+        return new Promise(resolve => setTimeout(() => resolve([{ d: 'Studio A' }, { d: 'Studio-A' }]), 800));
+      }
+      return [safe];
+    });
+    const result = loadDeveloperHub('studio-a');
+    await vi.advanceTimersByTimeAsync(650);
+    expect(fakes.rows).toHaveBeenCalledWith('pattern');
+    expect(fakes.hub).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(200);
+    expect((await result)?.gameCount).toBe(1);
+    expect(fakes.hub).toHaveBeenCalledExactlyOnceWith(['Studio A', 'Studio-A']);
+    expect(fakes.distinct).not.toHaveBeenCalled();
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it('shares the optional alias query per slug and freshness mode during a cold burst', async () => {
+  vi.stubEnv('DEVELOPER_DISTINCT_RPC_ENABLED', 'false');
+  vi.stubEnv('DEVELOPER_DIRECTORY_SNAPSHOT_ENABLED', 'false');
+  vi.useFakeTimers();
+  try {
+    fakes.rows.mockImplementation(filter => {
+      if (filter === 'pattern') return [{ d: 'Studio A' }];
+      if (!fakes.hub.mock.calls.length) {
+        return new Promise(resolve => setTimeout(() => resolve([{ d: 'Studio A' }]), 800));
+      }
+      return [safe];
+    });
+    const reads = Promise.all(Array.from({ length: 12 }, (_, i) => loadDeveloperHub('studio-a', i % 2 === 0)));
+    await vi.advanceTimersByTimeAsync(650);
+    expect((await reads).every(hub => hub?.games[0]?.id === safe.id)).toBe(true);
+    await vi.advanceTimersByTimeAsync(200);
+    expect(fakes.rows.mock.calls.filter(([filter]) => filter === 'pattern')).toHaveLength(2);
+  } finally {
+    vi.useRealTimers();
+  }
 });

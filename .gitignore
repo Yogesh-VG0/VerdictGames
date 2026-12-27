@@ -91,3 +91,6 @@ AUDIT_FINDINGS.md
 # Generated audit captures stay local; compact acceptance receipts are committed.
 /docs/audits/**/screenshots/**/*.png
 /output/**/*.png
+
+# Temporary public prebuild inputs
+/.verdict-build/

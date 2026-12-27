@@ -207,17 +207,21 @@ export async function getPersonalizedGames(limit = 12, trendingCache?: Game[]): 
    REVIEW QUERIES
    ═══════════════════════════════════════════════════ */
 
+type GameReviewsPage = PaginatedResponse<Review> & {
+  observation?: import('./services/game-detail-observations').PlayerObservation;
+};
+
 /** Get reviews for a specific game. */
 export async function getGameReviews(
   slug: string,
   options?: { sort?: "newest" | "helpful"; page?: number; publicOnly?: boolean; signal?: AbortSignal }
-): Promise<PaginatedResponse<Review>> {
+): Promise<GameReviewsPage> {
   const params = new URLSearchParams();
   if (options?.sort) params.set("sort", options.sort);
   if (options?.page) params.set("page", String(options.page));
 
   if (options?.publicOnly) params.set("public", "1");
-  const data = await apiFetchOrThrow<PaginatedResponse<Review>>(
+  const data = await apiFetchOrThrow<GameReviewsPage>(
     `/api/games/${encodeURIComponent(slug)}/reviews?${params.toString()}`,
     { signal: boundedClientSignal(options?.signal), ...(options?.publicOnly ? { credentials: "omit" } : {}) }
   );
@@ -271,7 +275,7 @@ export interface EditorialReviewWithGame extends EditorialReview {
 }
 
 /** Get all published editorial reviews. */
-export async function getAllEditorialReviews(page: number = 1): Promise<{
+export async function getAllEditorialReviews(page: number = 1, signal?: AbortSignal): Promise<{
   reviews: EditorialReviewWithGame[];
   total: number;
   page: number;
@@ -282,7 +286,7 @@ export async function getAllEditorialReviews(page: number = 1): Promise<{
     total: number;
     page: number;
     pageSize: number;
-  }>(`/api/editorial-reviews?page=${page}`);
+  }>(`/api/editorial-reviews?page=${page}`, { signal: boundedClientSignal(signal) });
   if (!Array.isArray(data?.reviews) || data.page !== page || !Number.isSafeInteger(data.total) || data.total < 0 ||
       !Number.isSafeInteger(data.pageSize) || data.pageSize < 1 ||
       data.reviews.length !== Math.min(data.pageSize, Math.max(0, data.total - (page - 1) * data.pageSize)) ||
@@ -391,14 +395,14 @@ export async function getGlobalReviews(options?: {
   sort?: "newest" | "helpful";
   platform?: Platform | "All";
   page?: number;
-}): Promise<PaginatedResponse<Review>> {
+}, signal?: AbortSignal): Promise<PaginatedResponse<Review>> {
   const params = new URLSearchParams();
   if (options?.sort) params.set("sort", options.sort);
   if (options?.platform) params.set("platform", options.platform);
   if (options?.page) params.set("page", String(options.page));
 
   return apiFetchOrThrow<PaginatedResponse<Review>>(
-    `/api/reviews?${params.toString()}`
+    `/api/reviews?${params.toString()}`, { signal: boundedClientSignal(signal) }
   );
 }
 
@@ -847,7 +851,8 @@ export type ExploreSort = 'default' | 'rating' | 'popular' | 'want-to-play' | 'n
 
 export async function getRawgList(
   type: RawgListType,
-  opts: { page?: number; pageSize?: number; year?: number; genre?: string; sort?: ExploreSort; platform?: string } = {}
+  opts: { page?: number; pageSize?: number; year?: number; genre?: string; sort?: ExploreSort; platform?: string } = {},
+  signal?: AbortSignal
 ): Promise<RawgListResponse> {
   const params = new URLSearchParams({ type });
   if (opts.page) params.set("page", String(opts.page));
@@ -857,5 +862,5 @@ export async function getRawgList(
   if (opts.sort) params.set('sort', opts.sort);
   if (opts.platform) params.set('platform', opts.platform);
 
-  return apiFetchOrThrow<RawgListResponse>(`/api/rawg/lists?${params}`, { credentials: "omit", headers: { "X-Verdict-Public": "discovery" } });
+  return apiFetchOrThrow<RawgListResponse>(`/api/rawg/lists?${params}`, { credentials: "omit", signal: boundedClientSignal(signal), headers: { "X-Verdict-Public": "discovery" } });
 }

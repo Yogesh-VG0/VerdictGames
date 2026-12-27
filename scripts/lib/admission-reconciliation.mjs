@@ -51,12 +51,13 @@ function eligible(g, index, now) {
   return g.withdrawn === false && g.policyHold === false && g.is_adult === false &&
     g.baseConfirmed === true && g.release_status === 'released' &&
     /^\d{4}-\d{2}-\d{2}$/.test(g.release_date) && Date.parse(g.release_date) <= now &&
+    new Date(g.release_date).toISOString().slice(0,10) === g.release_date &&
     Array.isArray(g.platforms) && g.platforms.includes('PC') &&
     norm(g.title) && g.title.length <= 160 && norm(g.developer) &&
     Number.isFinite(Date.parse(g.updated_at)) && index.paired(g);
 }
 
-const delays = new Map([['provider-failure',1],['no-match',14],['no-store-link',14],
+const delays = new Map([['snapshot-changed',1],['provider-failure',1],['no-match',14],['no-store-link',14],
   ['detail-unavailable',7],['incomplete-response',7]]);
 
 // Oldest due first. Changed evidence starts a new review. A completed
