@@ -33,7 +33,7 @@ import { matchReviewedCatalogueRelease, matchReviewedPendingCatalogueRelease } f
 import { unstable_cache } from "next/cache";
 import { HOME_DOCUMENT_SECONDS } from "./homepage-isr";
 import { getPublicSupabase } from "@/lib/supabase/public";
-import { readCachedUpcomingSnapshot } from '@/lib/services/upcoming-snapshot';
+import { readPublishedOnly } from '@/lib/services/upcoming-snapshot';
 import { readHomepageReleaseRanking } from '@/lib/services/community-ranking';
 import {hasEarlyAccessSignal,hasUnreleasedStatus,hasKnownFullRelease,hasUnavailableStatus} from '@/lib/utils/release-status';
 import { isPrimaryDiscoveryGame } from '@/lib/utils/discovery';
@@ -584,7 +584,7 @@ export async function fetchHeroCandidates(limit = HOMEPAGE_HERO_FETCH_TARGET): P
   try {
     return await boundedHomepageRead(2200, async () => {
       const [discovery,releaseRanking] = await measureHomepagePhase('provider_snapshot', () =>
-        Promise.allSettled([readCachedUpcomingSnapshot(),readHomepageReleaseRanking()]));
+        Promise.allSettled([readPublishedOnly(),readHomepageReleaseRanking()]));
       const snapshot=[...(discovery.status==='fulfilled'?discovery.value.results:[]),...(releaseRanking.status==='fulfilled'?releaseRanking.value?.results || []:[])];
       const upcoming = selectHeroDiscoveryCandidates(snapshot,today);
       if(!upcoming.length)return fallback;

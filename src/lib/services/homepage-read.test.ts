@@ -5,7 +5,7 @@ import HeroCarousel from '@/components/HeroCarousel';
 import { withCachedHomeRender } from './homepage-budget';
 import { createHomepageSlots } from './homepage-slots';
 const state=vi.hoisted(()=>({ids:[] as string[][],responses:[] as unknown[],discovery:[] as unknown[], intervals:[] as number[], cacheSteps:[] as string[]}));
-vi.mock('@/lib/services/upcoming-snapshot',()=>({readCachedUpcomingSnapshot:async()=>({results:state.discovery})}));
+vi.mock('@/lib/services/upcoming-snapshot',()=>({readPublishedOnly:async()=>({results:state.discovery})}));
 vi.mock('@/lib/services/community-ranking',()=>({readHomepageReleaseRanking:async()=>null}));
 vi.mock('next/cache',()=>({unstable_cache:(read:(...args:unknown[])=>unknown, keys:string[], options:{revalidate:number}) =>
   (...args:unknown[]) => { state.intervals.push(options.revalidate); state.cacheSteps.push(keys[0]); return read(...args); }}));
