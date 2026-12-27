@@ -528,7 +528,8 @@ export default function GameDetailClientPage({
   const scenes = [game.headerImage, game.heroArtworkFallback]
     .filter((url): url is string => !!url && artworkKind(url) !== "cover");
   const hasRequirements = !!game.performanceNotes || (steamApp !== null && game.platforms.includes("PC"));
-  const hasStores = !!(game.steamUrl || game.playStoreUrl || game.appStoreUrl || game.websiteUrl || (game.steamAppId && !isPreviewGame && !game.isFree));
+  const priceApp = !isPreviewGame && !game.isFree && !game.steamOfferRemoved ? game.steamAppId : undefined;
+  const hasStores = !!(game.steamUrl || game.playStoreUrl || game.appStoreUrl || game.websiteUrl || priceApp);
   const previewRating = isPreviewGame && !game.isProvisional && game.previewSource === 'rawg'
     ? rawgRatingEvidence(game.rawgRating, game.reviewCount) : null;
   const isProvisional = game.isProvisional || game.releaseStatus === "upcoming" || game.verdictLabel === "COMING SOON";
@@ -1258,7 +1259,7 @@ export default function GameDetailClientPage({
                         </a>
                       )}
                     </div>
-                    {game.steamAppId && !game.isFree && !game.isPreview && <PCPriceCheck slug={game.slug} app={game.steamAppId} />}
+                    {priceApp && <PCPriceCheck slug={game.slug} app={priceApp} />}
                   </section>
                 )}
               </FadeInSection>

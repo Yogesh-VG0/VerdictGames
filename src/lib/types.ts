@@ -65,6 +65,7 @@ export interface Game {
 
   // External links
   steamUrl?: string;
+  steamOfferRemoved?: boolean;
   playStoreUrl?: string;
   appStoreUrl?: string;
 

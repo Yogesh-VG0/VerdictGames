@@ -45,6 +45,17 @@ const zeusGallery = ['1cb10ca7b48813ec8efbf7c505f9e10184392688', '5f57540d8fc246
   '334c3d900f8923dde9de3883b68d7e24fd3bde45', '11bc6a980dcf08e095b01c7fd30e8dd04375ade4']
   .map(image => 'https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/566050/ss_' + image + '.1920x1080.jpg?t=1626116105');
 
+// Steam removal notice checked 2026-12-27 at https://store.steampowered.com/app/1301210/
+// The separately distributed Private Server Edition does not restore this offer.
+export const removedSteamOffers = [
+  {id:'55ef4fdd-01c6-414f-bdd5-938417c60ccc', slug:'knockout-city', app:1301210},
+];
+
+export function removedFreeOffer(id, slug, app, monetization) {
+  return monetization === 'Free' && removedSteamOffers.some(item =>
+    item.id === id && item.slug === slug && item.app === app);
+}
+
 // Steam's exact /app/<id>/ pages carried a removal notice on 2026-12-14.
 // Quarantine conflicting Free claims only. Delisting does not establish a price.
 export const reviewedDelistedOffers = [
@@ -167,12 +178,16 @@ export const reviewedPublishers = [
 
 /**
  * @param {{id?: string, slug?: string, title?: string | null, steam_app_id?: number | null, steam_url?: string | null, rawg_id?: number | null, igdb_id?: number | null, release_date?: string | null, description?: string | null, screenshots?: string[] | null, header_image?: string | null, is_featured_manual?: boolean | null, developer?: string | null, publisher?: string | null, platforms?: string[] | null, monetization?: string | null, is_free?: boolean | null}} row
- * @returns {{title?: string, price_current?: null, price_lowest?: null, price_deal_url?: null, developer?: string, publisher?: string, description?: string, cover_image?: string, header_image?: string, is_free?: boolean, release_status?: string, monetization?: 'Paid'|'Free'|'Unknown', platforms?: string[], release_date?: string, steam_app_id?: null, steam_url?: string | null, reviewed_full_release_month?: string, reviewed_identity_release_date?: string, igdb_id?: null, igdb_url?: null, igdb_rating?: null, igdb_summary?: null, screenshots?: string[], critic_score?: number | null, critic_source_count?: number, confidence?: number, score?: number, verdict_score?: number}}
+ * @returns {{title?: string, price_current?: null, price_lowest?: null, price_deal_url?: null, developer?: string, publisher?: string, description?: string, cover_image?: string, header_image?: string, is_free?: boolean, steamOfferRemoved?: boolean, release_status?: string, monetization?: 'Paid'|'Free'|'Unknown', platforms?: string[], release_date?: string, steam_app_id?: null, steam_url?: string | null, reviewed_full_release_month?: string, reviewed_identity_release_date?: string, igdb_id?: null, igdb_url?: null, igdb_rating?: null, igdb_summary?: null, screenshots?: string[], critic_score?: number | null, critic_source_count?: number, confidence?: number, score?: number, verdict_score?: number}}
  */
 export function reviewedGameMetadata(row) {
   const studio = reviewedStoreDevelopers.find(([id, slug, app, previous]) =>
     row.id === id && row.slug === slug && row.steam_app_id === app && row.developer === previous);
   const patch = { ...reviewedFields(row), ...storeReleasePatch(row) };
+  if (removedFreeOffer(row.id, row.slug, row.steam_app_id, row.monetization)) {
+    Object.assign(patch, {monetization:'Unknown', steamOfferRemoved:true, steam_url:null,
+      price_current:null, price_lowest:null, price_deal_url:null});
+  }
   if (studio) patch.developer = studio[4];
   const exact = entry => entry.id === row.id && entry.slug === row.slug && entry.app === row.steam_app_id;
   const renamed = reviewedTitles.find(entry => exact(entry) && entry.previous === row.title);

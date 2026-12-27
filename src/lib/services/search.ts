@@ -26,7 +26,7 @@ import { applyPublishedIgdb, applyPublishedSteamCover, readEdgePreparedBrowse, u
 import { selectPublicPopularity } from './homepage-popularity';
 import { measureBrowsePhase } from './homepage-timing';
 import { evidenceRevision } from './evidence-revision';
-import { reviewedDelistedOffers, reviewedExpiredFreeIds, reviewedPaidIds, reviewedPlatformGames } from '@/lib/utils/reviewed-game-metadata.mjs';
+import { removedSteamOffers, reviewedDelistedOffers, reviewedExpiredFreeIds, reviewedPaidIds, reviewedPlatformGames } from '@/lib/utils/reviewed-game-metadata.mjs';
 
 export { getBrowseTopRatedScore, isBrowseTopRatedEligible } from "@/lib/services/catalogue-discovery-ranking";
 
@@ -184,11 +184,15 @@ function createSearchQueryFactory(state: SearchGamesState, filterOnly = false) {
       if (monetization === 'Free') {
         query = query.eq('monetization', 'Free').or(`id.not.in.(${reviewed}),is_free.not.is.false`)
           .not('id', 'in', `(${reviewedExpiredFreeIds.join(',')})`);
+        for (const {id, slug, app} of removedSteamOffers)
+          query = query.or(`id.neq.${id},slug.neq.${slug},steam_app_id.is.null,steam_app_id.neq.${app}`);
         for (const {id, slug, app} of reviewedDelistedOffers)
           query = query.or(`id.neq.${id},slug.neq.${slug},steam_app_id.is.null,steam_app_id.neq.${app},is_free.not.is.false`);
       } else if (monetization === 'Unknown') {
         const conflicts = reviewedDelistedOffers.map(({id, slug, app}) =>
           `and(id.eq.${id},slug.eq.${slug},steam_app_id.eq.${app},monetization.eq.Free,is_free.is.false)`);
+        for (const {id, slug, app} of removedSteamOffers)
+          conflicts.push(`and(id.eq.${id},slug.eq.${slug},steam_app_id.eq.${app},monetization.eq.Free)`);
         query = query.or(['monetization.eq.Unknown', ...conflicts].join(','));
       } else if (monetization === 'Paid') {
         query = query.or(`monetization.eq.Paid,and(monetization.eq.Free,is_free.is.false,id.in.(${reviewed})),and(monetization.eq.Free,id.in.(${reviewedExpiredFreeIds.join(',')}))`);

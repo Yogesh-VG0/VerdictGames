@@ -237,6 +237,17 @@ describe('bounded Recently Added cohort',()=>{
     expect(state.calls.map(call=>call.ids?.length)).toEqual([25,25]);
   });
 
+  it('quarantines the removed Knockout City offer even with a stale positive free flag', async()=>{
+    const id='55ef4fdd-01c6-414f-bdd5-938417c60ccc';
+    await loadSearchResults({...request,monetization:'Free'});
+    expect(state.calls[0].filters).toContainEqual(['or',
+      `id.neq.${id},slug.neq.knockout-city,steam_app_id.is.null,steam_app_id.neq.1301210`]);
+    const before=state.calls.length;
+    await loadSearchResults({...request,monetization:'Unknown'});
+    expect(state.calls[before].filters).toContainEqual(['or',
+      expect.stringContaining(`and(id.eq.${id},slug.eq.knockout-city,steam_app_id.eq.1301210,monetization.eq.Free)`)]);
+  });
+
   it('uses the same unlisted offer evidence for Free and Unknown on every Browse read',async()=>{
     const id='4211a9ca-92c8-4d03-b236-b5578ef9e927';
     await loadSearchResults({...request,monetization:'Free'});
