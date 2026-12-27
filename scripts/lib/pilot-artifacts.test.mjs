@@ -63,6 +63,9 @@ test('pilot receipts bind source, visibility, HTML, Flight, segment bytes and tr
     put(name,restore);
   }
   assert.deepEqual(inspect(),before);
+  put('server/route-cache/APP_PAGE/old.html','stale');
+  assert.throws(inspect);
+  rmSync(join(root,'server/route-cache'),{recursive:true});
   put('server/app/game/unexpected.html','extra');
   assert.throws(inspect);
 });

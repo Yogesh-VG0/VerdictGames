@@ -38,6 +38,14 @@ export function inspectPilot(root, { head, inventory, revision, studios = [], st
   }
   requirePilot(offset === data.length && ids.size === 12);
   const expected = inventory.map(row => '/game/' + row.slug).concat(studios.map(name => '/developers/' + name));
+  // Run before starting Next. Runtime cache files can contain older route
+  // variants which are absent from the build manifest.
+  const server = join(root, 'server');
+  requirePilot(lstatSync(server).isDirectory());
+  if (readdirSync(server).includes('route-cache')) {
+    const runtime = join(server, 'route-cache');
+    requirePilot(lstatSync(runtime).isDirectory() && !readdirSync(runtime).length);
+  }
   const files = {};
   let bodyBytes = 0, blocks8KiB = 0;
   const forbidden = new Set([fingerprint, dataDigest, studioFingerprint]);
