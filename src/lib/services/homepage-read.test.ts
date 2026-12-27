@@ -16,9 +16,34 @@ vi.mock('@/lib/supabase/public',()=>({getPublicSupabase:()=>({from:()=>{
   chain.then=(resolve:(value:unknown)=>unknown,reject:(error:unknown)=>unknown)=>Promise.resolve(state.responses.shift()).then(resolve,reject);
   return chain;
 }})}));
-import {fetchHomepageTrendingCandidates,fetchHomepageRecommendations,fetchNewReleases,fetchHeroCandidates,fetchHomepageTopRated,readSharedActivityCandidates,rotateHomepageOpening} from './homepage';
+import {selectEvergreenMembers,fetchHomepageTrendingCandidates,fetchHomepageRecommendations,fetchNewReleases,fetchHeroCandidates,fetchHomepageTopRated,readSharedActivityCandidates,rotateHomepageOpening} from './homepage';
 describe('homepage trending read failures',()=>{
  beforeEach(()=>{state.ids=[];state.responses=[];state.discovery=[];state.intervals=[];state.cacheSteps=[]});
+ it('retains canonical collisions and applies the evergreen floor after ranking',()=>{
+   const row=(id:string,steam_app_id:number,title:string,current_players=0)=>({id,title,steam_app_id,current_players,updated_at:'2026-12-20T00:00:00Z'});
+   const pool=[row('floor',12,'Floor',500),row('quiet',13,'Quiet',499),
+    row('older',14,'Older'),row('newer',14,'Newer'),row('first',15,'Twin'),row('second',16,'Twin'),
+    row('classic',10,'Classic'),row('modern',730,'Modern')];
+   expect(selectEvergreenMembers(pool)?.ids).toEqual(['floor','older','newer','first','second','classic','modern']);
+   expect(selectEvergreenMembers([pool[1]])?.ids).toEqual([]);
+   expect(selectEvergreenMembers([{...pool[0],updated_at:''},pool[1]])).toBeNull();
+   expect(selectEvergreenMembers([...Array.from({length:106},(_,i)=>row(String(i),10000+i,'Title '+i,501)),pool[1]])).toBeNull();
+ });
+ it('rechecks evergreen membership on drift and skips the wide read for an empty selection',async()=>{
+   const member={id:'first',title:'First',steam_app_id:71000,current_players:501,updated_at:'2026-12-20T00:00:00Z'};
+   const quiet={...member,id:'quiet',title:'Quiet',steam_app_id:71001,current_players:1};
+   const miss={data:[],error:null};
+   const initial=[miss,miss,miss];
+   const selection=selectEvergreenMembers([member,quiet]);
+   expect(selection?.ids).toEqual(['first']);
+   state.responses=[...initial,{data:[{...member,updated_at:'changed'}],error:null},miss];
+   expect(await fetchHomepageTopRated(20,undefined,selection)).toEqual([]);
+   expect(state.ids).toEqual([['first']]);
+   expect(state.responses).toHaveLength(0);
+   state.responses=[...initial,miss];
+   expect(await fetchHomepageTopRated(20,undefined,selectEvergreenMembers([quiet]))).toEqual([]);
+   expect(state.responses).toHaveLength(1);
+ });
  it('refills one preferred Top Rated slot from twenty qualified rows without admitting weak or unreleased records',async()=>{
    const released=new Date(Date.now()-46*86400000).toISOString().slice(0,10);
    const base={release_date:released,release_status:'released',description:'A complete standalone action adventure with independent rating evidence and detailed coverage.',

@@ -36,7 +36,7 @@ import { getPublicSupabase } from "@/lib/supabase/public";
 import { readPublishedOnly } from '@/lib/services/upcoming-snapshot';
 import { readHomepageReleaseRanking } from '@/lib/services/community-ranking';
 import {hasEarlyAccessSignal,hasUnreleasedStatus,hasKnownFullRelease,hasUnavailableStatus} from '@/lib/utils/release-status';
-import { isPrimaryDiscoveryGame } from '@/lib/utils/discovery';
+import { getDiscoveryCanonicalTitle, isPrimaryDiscoveryGame } from '@/lib/utils/discovery';
 import { mapGameRow } from "@/lib/db/mappers";
 import { GAME_CARD_COLUMNS_WITH_DESC, REVIEWED_CARD_COLUMNS_WITH_DESC } from "@/lib/db/columns";
 import { admitCataloguePayload, coalesceCatalogueRead, IncompleteCatalogueRead, readCachedCatalogue } from '@/lib/db/cached-catalogue';
@@ -54,7 +54,7 @@ import {
 } from "@/lib/utils/quality";
 import { isPublicSafeGame } from "@/lib/utils/publicSafety";
 import { hasUsableCardImage } from "@/lib/utils/mediaReadiness";
-import { dedupePublicCanonicalRows } from "@/lib/utils/publicCanonical";
+import { dedupePublicCanonicalRows, getPublicCanonicalGroup } from "@/lib/utils/publicCanonical";
 import { diversifyRecommendations, removeRecommendationVariants, withoutShownEditions } from '@/lib/utils/recommendation-selection';
 import type { ReleaseTiming } from '@/lib/utils/release-timing';
 import { getHomepageHeroScore, hasRecentHeroActivity, hasWideHeroArtwork, isHomepageHeroAutoCandidate, selectHeroDiscoveryCandidates } from "@/lib/utils/homepageHero";
@@ -334,7 +334,7 @@ export function isHomepageTopRatedEvergreenBackfillCandidate(row: GameRow): bool
   }
 
   if (evidenceReviewCount >= 300000) {
-    return currentPlayers >= 500;
+    return currentPlayers >= evergreenPlayerFloor;
   }
 
   if (evidenceReviewCount >= 100000) {
@@ -953,8 +953,39 @@ function evergreenLimit(limit: number) {
   return Math.max(getHomepageQueryFetchLimit(limit, 5), HOMEPAGE_TOP_RATED_EVERGREEN_FETCH_TARGET);
 }
 
-function evergreenPool(columns: string, evergreenCutoff: string, today: string, count: number) {
-  return getPublicSupabase()
+type EvergreenMember = Pick<GameRow, 'id' | 'updated_at' | 'title' | 'steam_app_id' | 'current_players'>;
+type EvergreenSelection = { ids: string[]; revision: string };
+
+const evergreenPlayerFloor = 500;
+
+// Apply the necessary player floor only AFTER ranking the entire original pool.
+// A sibling that cannot qualify itself may still displace a canonical game.
+// Keep every collision, including special Steam groups and packaging editions.
+export function selectEvergreenMembers(rows: EvergreenMember[]): EvergreenSelection | null {
+  if (!rows.length || rows.some(row => !row.id || !row.updated_at || !row.title)) return null;
+  const keys = rows.map(row => [
+    'canonical:' + getDiscoveryCanonicalTitle(row.title),
+    getPublicCanonicalGroup({ ...row, franchise: null }),
+    ...(row.steam_app_id == null ? [] : ['app:' + row.steam_app_id]),
+  ]);
+  const seen = new Set<string>();
+  const shared = new Set<string>();
+  for (const group of keys) {
+    for (const key of group) {
+      if (seen.has(key)) shared.add(key);
+      seen.add(key);
+    }
+  }
+  const keep = rows.filter((row, i) =>
+    (row.current_players ?? 0) >= evergreenPlayerFloor || keys[i].some(key => shared.has(key)));
+  // Use the original single read for large lists instead of splitting a request.
+  if (keep.length > 105 || keep.length === rows.length) return null;
+  const membership = rankedMembership(keep);
+  return { ids: membership.ids, revision: membership.revision ?? '' };
+}
+
+function evergreenPool(columns: string, evergreenCutoff: string, today: string, count: number, ids?: string[]) {
+  const query = getPublicSupabase()
     .from("games")
     .select(columns)
     .not("release_date", "is", null)
@@ -964,19 +995,37 @@ function evergreenPool(columns: string, evergreenCutoff: string, today: string, 
     .neq("cover_image", "")
     .gte("score", 75)
     .gte("confidence", 0.4)
-    .gte("review_count", 500)
+    .gte("review_count", 500);
+  return (ids ? query.in("id", ids) : query)
     .order("verdict_score", { ascending: false, nullsFirst: false })
     .order("confidence", { ascending: false, nullsFirst: false })
     .order("score", { ascending: false })
     .limit(count);
 }
 
-const readEvergreenRevision = homepageCache(async (cutoff: string, today: string, count: number) =>
+const readEvergreenMembership = homepageCache(async (cutoff: string, today: string, count: number) =>
   withHomepageRailSlot(async () => {
-    const { data, error } = await evergreenPool('id,updated_at', cutoff, today, count);
+    const { data, error } = await evergreenPool('id,updated_at,title,steam_app_id,current_players', cutoff, today, count);
     if (error) throw error;
-    return rankedMembership(data).revision;
-  }), ['homepage-evergreen-revision-v1'], { revalidate: 15 * 60 });
+    const rows = (data ?? []) as unknown as EvergreenMember[];
+    return { revision: rankedMembership(rows).revision, selection: selectEvergreenMembers(rows) };
+  }), ['homepage-evergreen-membership-v2'], { revalidate: 15 * 60 });
+
+async function readEvergreenRows(cutoff: string, today: string, count: number, selection?: EvergreenSelection | null) {
+  const read = (ids?: string[]) => evergreenPool(HERO_GAME_COLUMNS, cutoff, today, ids?.length ?? count, ids) as unknown as PromiseLike<{ data: GameRow[] | null; error: unknown }>;
+  if (selection) {
+    if (!selection.ids.length) return { data: [], error: null };
+    const result = await read(selection.ids);
+    if (result.error) return result;
+    const byId = new Map(result.data?.map(row => [row.id, row]));
+    const ordered = selection.ids.flatMap(id => byId.get(id) ?? []);
+    if (ordered.length === selection.ids.length && rankedMembership(ordered).revision === selection.revision) {
+      return { data: ordered, error: null };
+    }
+    // Membership changed between reads. Re-evaluate the original bounded pool.
+  }
+  return await read();
+}
 
 const readTopRatedMembership = homepageCache(async (cutoff: string, today: string, count: number) =>
   withHomepageRailSlot(async () => {
@@ -1004,7 +1053,7 @@ async function readTopRatedRows(cutoff: string, today: string, count: number, id
 }
 
 /** Homepage Top Rated retains its existing evidence and wider-cohort fallbacks. */
-export async function fetchHomepageTopRated(limit = 20, candidateIds?: readonly string[]): Promise<Game[]> {
+export async function fetchHomepageTopRated(limit = 20, candidateIds?: readonly string[], selection?: EvergreenSelection | null): Promise<Game[]> {
   const supabase = getPublicSupabase();
   const fetchLimit = Math.max(getHomepageQueryFetchLimit(limit), HOMEPAGE_TOP_RATED_FETCH_TARGET);
   const cutoff = monthsAgoISO(HOMEPAGE_TOP_RATED_MONTHS);
@@ -1091,7 +1140,7 @@ export async function fetchHomepageTopRated(limit = 20, candidateIds?: readonly 
   if (primaryPool.length < desiredCount) {
     const evergreenCutoff = monthsAgoISO(HOMEPAGE_TOP_RATED_EVERGREEN_MONTHS);
     const evergreen = await measureHomepagePhase('database', () =>
-      evergreenPool(HERO_GAME_COLUMNS, evergreenCutoff, today, evergreenLimit(limit))
+      readEvergreenRows(evergreenCutoff, today, evergreenLimit(limit), selection)
     ) as { data: GameRow[] | null; error: unknown };
 
     if (!evergreen.error && evergreen.data) {
@@ -1440,8 +1489,9 @@ export const readSharedActivityCandidates = cachedTrending;
 const cachedNewReleases = cacheHomepageRail('homepage-new-v7', 'refresh_new_releases', () => fetchNewReleases(HOMEPAGE_SECTION_FETCH_TARGET));
 // Keep the previous short fallback when a version check is unavailable.
 // Changing UTC dates also changes eligibility even without a database write.
-const cachedTopRatedRows = cacheHomepageRail('homepage-top-v8', 'refresh_top_rated',
-  ({ ids }: { ids: readonly string[]; revision: string }) => fetchHomepageTopRated(HOMEPAGE_SECTION_FETCH_TARGET, ids), 3600);
+const cachedTopRatedRows = cacheHomepageRail('homepage-top-v9', 'refresh_top_rated',
+  ({ ids, selection }: { ids: readonly string[]; revision: string; selection: EvergreenSelection | null }) =>
+    fetchHomepageTopRated(HOMEPAGE_SECTION_FETCH_TARGET, ids, selection), 3600);
 const fallbackTopRated = cacheHomepageRail('homepage-top-v7', 'refresh_top_rated',
   (ids?: readonly string[]) => fetchHomepageTopRated(HOMEPAGE_SECTION_FETCH_TARGET, ids), 900);
 const cachedTopRated = async () => {
@@ -1451,11 +1501,11 @@ const cachedTopRated = async () => {
     measureHomepagePhase('database', () =>
       readTopRatedMembership(monthsAgoISO(HOMEPAGE_TOP_RATED_MONTHS), today, limit)).catch(() => null),
     measureHomepagePhase('database', () =>
-      readEvergreenRevision(monthsAgoISO(HOMEPAGE_TOP_RATED_EVERGREEN_MONTHS), today,
+      readEvergreenMembership(monthsAgoISO(HOMEPAGE_TOP_RATED_EVERGREEN_MONTHS), today,
         evergreenLimit(HOMEPAGE_SECTION_FETCH_TARGET))).catch(() => null),
   ]);
-  if (!recent?.revision || !evergreen) return fallbackTopRated(recent?.ids);
-  return cachedTopRatedRows({ ids: recent.ids, revision: today + recent.revision + evergreen });
+  if (!recent?.revision || !evergreen?.revision) return fallbackTopRated(recent?.ids);
+  return cachedTopRatedRows({ ids: recent.ids, revision: today + recent.revision + evergreen.revision, selection: evergreen.selection });
 };
 const cachedRecommendationRows = cacheHomepageRail('homepage-recommendations-v10', 'refresh_recommendations',
   ({ ids }: { ids: readonly string[]; revision: string }) => fetchHomepageRecommendations(HOMEPAGE_SECTION_FETCH_TARGET, ids), 3600);
