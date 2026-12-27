@@ -47,6 +47,29 @@ export function pilotWindowReceipt(input) {
   };
 }
 
+// Access can set a per-application CSRF cookie and an optional binding
+// alongside the browser token. Never authenticate from these strings.
+// Drop them at the boundary, and reject unknown or ambiguous credentials.
+function accessCookiesOnly(raw) {
+  if (raw === null) return true;
+  if (!raw || raw.length > 8192) return false;
+  const seen = new Set();
+  for (const field of raw.split(';', 4)) {
+    const part = field.trim();
+    const equals = part.indexOf('=');
+    if (equals <= 0) return false;
+    const name = part.slice(0, equals);
+    const value = part.slice(equals + 1);
+    if (seen.has(name)) return false;
+    if (name === 'CF_Authorization') {
+      if (!/^[a-zA-Z0-9_.-]+$/.test(value)) return false;
+    } else if ((name !== 'CF_AppSession' && name !== 'CF_Binding') ||
+        !/^[\x21\x23-\x2B\x2D-\x3A\x3C-\x5B\x5D-\x7E]+$/.test(value)) return false;
+    seen.add(name);
+  }
+  return seen.has('CF_Authorization');
+}
+
 export function offlinePilotAccess(input) {
   const { index, capturedAt, audience, files } = input;
   const scope = accessScope(input);
@@ -64,7 +87,7 @@ export function offlinePilotAccess(input) {
         return deny(404);
       const h = request.headers;
       const cookies = h.get('cookie');
-      if ((cookies !== null && !/^CF_Authorization=[a-zA-Z0-9_.-]+$/.test(cookies)) ||
+      if (!accessCookiesOnly(cookies) ||
           h.has('authorization') || h.has('range') || h.has('next-action')) return deny(503);
       if (env.GENERATION !== generation || expired()) return deny(503);
 

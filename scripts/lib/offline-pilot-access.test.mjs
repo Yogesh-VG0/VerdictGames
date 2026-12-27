@@ -193,3 +193,28 @@ test('a reviewed window serves only after a fresh ledger check, including condit
   assert.equal((await get()).status, 503);
   assert.equal(calls, 3);
 });
+
+test('Access app cookies are stripped only after the platform admits the exact audience', async () => {
+  const { send, env } = setup();
+  let reads = 0;
+  env.ASSETS.fetch = (url, options) => {
+    assert.equal(url, 'https://pilot.invalid' + path);
+    assert.equal(options.headers, undefined);
+    reads++;
+    return new Response('body');
+  };
+  const csrf = 'CF_AppSession=test%2Fvalue==';
+  const binding = 'CF_Binding=local.test';
+  for (const value of [csrf, binding, cookie + '; ' + cookie, cookie + '; ' + csrf + '; ' + csrf,
+    cookie + '; CF_AppSession=', cookie + '; CF_Session=test', cookie + '; CF_AppSession=bad, session=x',
+    cookie + '; CF_AppSession=bad value', cookie + '; ' + csrf + '; ' + binding + '; session=x',
+    cookie + '; CF_Binding=' + 'x'.repeat(8192), cookie + '; sb-auth-token=private']) {
+    assert.equal((await send(allowed, { cookie: value })).status, 503);
+  }
+  for (const value of [cookie + '; ' + csrf, binding + '; ' + cookie, [csrf, cookie, binding].join('; ')]) {
+    assert.equal((await send({}, { cookie: value })).status, 403);
+    assert.equal((await send({access:{aud:'wrong'}}, { cookie: value })).status, 403);
+    assert.equal((await send(allowed, { cookie: value })).status, 200);
+  }
+  assert.equal(reads, 3);
+});
