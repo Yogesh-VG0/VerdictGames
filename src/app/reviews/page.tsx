@@ -281,8 +281,8 @@ export default function ReviewsPage() {
           </p>
           {/* Game search */}
           <form
-            className="flex gap-2"
-            onBlur={(e) => { if (!e.currentTarget.contains(e.relatedTarget)) setShowSuggestions(false); }}
+            className="grid grid-cols-[minmax(0,1fr)_auto] gap-2"
+            onBlur={(e) => { if (!e.currentTarget.contains(e.relatedTarget)) { setShowSuggestions(false); setResolveEdition(false); } }}
             onKeyDown={(e) => {
               if (e.key !== "Escape" || !showSuggestions) return;
               steamSearch.current?.focus();
@@ -294,7 +294,7 @@ export default function ReviewsPage() {
               const query = steamGameQuery.trim().toLowerCase();
               const matches = suggestions.filter(game => game.title.toLowerCase() === query || game.slug === query);
               if (matches.length === 1) selectSteamGame(matches[0]);
-              else if (query) { setShowSuggestions(true); setResolveEdition(true); }
+              else { setShowSuggestions(true); setResolveEdition(true); }
             }}
           >
             <div className="relative flex-1">
@@ -305,46 +305,46 @@ export default function ReviewsPage() {
                 name="gameQuery"
                 type="text"
                 value={steamGameQuery}
-                onChange={(e) => { setSteamGameQuery(e.target.value); setShowSuggestions(true); setResolveEdition(false); }}
+                onChange={(e) => { setSteamGameQuery(e.target.value); setSteamGameSlug(null); setSteamReviewPage(1); setShowSuggestions(true); setResolveEdition(false); }}
                 onFocus={() => setShowSuggestions(true)}
-                placeholder="Enter a game title e.g. Elden Ring…"
+                placeholder="Game title"
                 aria-label="Search games for Steam reviews"
                 aria-describedby={resolveEdition ? "steam-reviews-search-status" : undefined}
-                className="w-full pl-9 pr-4 py-2.5 text-sm rounded-xl border border-border bg-surface-2 text-foreground placeholder:text-tertiary focus:outline-none focus:ring-2 focus:ring-accent/30 focus:border-accent/50"
+                className="min-h-11 w-full pl-9 pr-3 py-2 text-base sm:text-sm rounded-xl border border-border bg-surface-2 text-foreground placeholder:text-tertiary focus:outline-none focus:ring-2 focus:ring-accent/30 focus:border-accent/50"
               />
-              {/* Suggestions dropdown */}
-              {suggestions.length > 0 && (
-                <div role="group" aria-label="Matching catalogue games" className="absolute top-full left-0 right-0 mt-1 z-50 rounded-xl border border-border bg-surface shadow-xl max-h-48 overflow-y-auto">
-                  {suggestions.slice(0, 6).map((game) => (
-                    <button
-                      key={game.id}
-                      type="button"
-                      onClick={() => {
-                        steamSearch.current?.focus();
-                        selectSteamGame(game);
-                      }}
-                      className="w-full flex items-center gap-2.5 px-3 py-2 text-left hover:bg-surface-2 focus-visible:bg-surface-2 transition-colors text-sm"
-                    >
-                      {game.coverImage && (
-                        <SafeImage src={game.coverImage} alt="" width={24} height={32} className="rounded object-cover shrink-0" />
-                      )}
-                      <span className="text-foreground truncate">{game.title}</span>
-                      {game.score > 0 && (
-                        <span className="ml-auto text-[10px] text-tertiary shrink-0">{game.score}</span>
-                      )}
-                    </button>
-                  ))}
-                </div>
-              )}
             </div>
             <button
               type="submit"
-              className="px-4 py-2.5 text-sm font-medium rounded-xl bg-action text-action-foreground hover:bg-action-hover transition-colors"
+              className="min-h-11 px-4 py-2.5 text-sm font-medium rounded-xl bg-action text-action-foreground hover:bg-action-hover transition-colors"
             >
               Search
             </button>
+            {/* Edition matches */}
+            {suggestions.length > 0 && (
+              <div role="group" aria-label="Matching catalogue games" className="col-span-full divide-y divide-border rounded-xl border border-border bg-surface max-h-72 overflow-y-auto">
+                {suggestions.slice(0, 6).map((game) => (
+                  <button
+                    key={game.id}
+                    type="button"
+                    onClick={() => {
+                      steamSearch.current?.focus();
+                      selectSteamGame(game);
+                    }}
+                    className="min-h-12 w-full flex items-center gap-2.5 px-3 py-2 text-left hover:bg-surface-2 focus-visible:bg-surface-2 transition-colors text-sm"
+                  >
+                    {game.coverImage && (
+                      <SafeImage src={game.coverImage} alt="" width={24} height={32} className="h-8 w-6 rounded object-cover shrink-0" />
+                    )}
+                    <span className="min-w-0 break-words font-medium text-foreground">{game.title}</span>
+                    {!game.releaseDateTba && /^\d{4}-/.test(game.releaseDate) && (
+                      <span className="ml-auto text-xs tabular-nums text-secondary shrink-0">{game.releaseDate.slice(0, 4)}</span>
+                    )}
+                  </button>
+                ))}
+              </div>
+            )}
           </form>
-          {resolveEdition && (
+          {(resolveEdition || (suggest && !suggestions.length)) && showSuggestions && (
             <p id="steam-reviews-search-status" role="status" className="text-sm text-secondary">
               {steamGameQuery.trim().length < 2 ? "Enter at least two characters."
                 : debouncedSteamQuery !== steamGameQuery.trim() || suggestionsQuery.isFetching
@@ -491,11 +491,6 @@ export default function ReviewsPage() {
             </div>
           )}
 
-          {!steamGameSlug && (
-            <div className="text-center py-10 rounded-xl border border-dashed border-border text-secondary text-sm">
-              Search for a game above to see its Steam player reviews.
-            </div>
-          )}
         </div>
       )}
 
