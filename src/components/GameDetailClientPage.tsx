@@ -552,17 +552,30 @@ export default function GameDetailClientPage({
 
   return (
     <div className="space-y-0">
-      {isRefetchError && <div role="status" className="px-4 py-2">
-        <div className="mx-auto max-w-[1400px] px-4"><PanelRetry label="Updated game details" retry={() => void refetchGame()} /></div>
-      </div>}
       {/* ═══════════════ HERO ═══════════════ */}
-      <section className="relative isolate flex min-h-[17.5rem] flex-col justify-end bg-slate-950 pt-16 md:min-h-[clamp(20rem,48vh,32rem)]">
+      <section className="relative isolate flex min-h-[17.5rem] flex-col bg-slate-950 md:min-h-[clamp(20rem,48vh,32rem)]">
         <div className="absolute inset-0 -z-10 overflow-hidden">
           <DetailScene key={scenes[0]} scene={scenes[0]} alternate={scenes[1] !== scenes[0] ? scenes[1] : undefined} poster={poster} />
           {/* Multi-layer gradients — always dark so images stay vibrant */}
           <div className="absolute inset-0 hero-gradient-bottom" />
           <div className="absolute inset-0 hero-gradient-right" />
           <div className="absolute inset-0 hero-gradient-vignette" />
+        </div>
+
+        {/* The hero already reserves this space. Keep actions still on a failed refresh. */}
+        <div role="status" className="mx-auto mb-auto flex min-h-16 w-full max-w-[1400px] items-center px-4">
+          {isRefetchError && (
+            <button
+              type="button"
+              disabled={fetchingDetail}
+              onClick={() => void refetchGame({ cancelRefetch: false })}
+              className="min-h-11 max-w-[50%] rounded-xl bg-slate-950/90 px-2 py-1 text-left text-sm text-white focus-visible:outline-2 focus-visible:outline-white"
+            >
+              {fetchingDetail ? "Refreshing details…" : (
+                <>Refresh failed. <span className="whitespace-nowrap font-semibold text-violet-200 underline underline-offset-4">Try again</span></>
+              )}
+            </button>
+          )}
         </div>
 
         {/* Hero content overlaid at bottom */}
