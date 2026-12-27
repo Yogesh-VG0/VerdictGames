@@ -90,6 +90,42 @@ describe('synthetic catalogue lifecycle', () => {
     }
   });
 
+  it('retains reviewed ports during a pending correction without inventing missing platforms', () => {
+    const previous = {
+      id:'25aa0a6e-052d-4ce5-9e0c-97471f3cceee', slug:'herdling', steam_app_id:3047750,
+      platforms:['PC','PlayStation 5','Nintendo Switch'],
+    };
+    for (const platforms of [['PC'], ['PC','Nintendo Switch 2'], ['Nintendo Switch','PlayStation 5']]) {
+      const partial = { platforms, score:80 };
+      preserveRefreshEvidence(partial,previous);
+      expect(partial).toEqual({score:80});
+    }
+    for (const platforms of [previous.platforms, [...previous.platforms,'Nintendo Switch 2']]) {
+      const observed = {platforms};
+      preserveRefreshEvidence(observed, previous);
+      expect(observed.platforms).toEqual(platforms);
+    }
+    const other = {platforms:['PC']};
+    preserveRefreshEvidence(other,{...previous,steam_app_id:1});
+    expect(other.platforms).toEqual(['PC']);
+  });
+
+  it('requires complete edition evidence before removing an older platform list', () => {
+    const previous = {
+      id:'0762ef80-12f5-4d10-b7ae-d5f4780d7f56',slug:'nierautomata-game-of-the-yorha-edition',
+      steam_app_id:524220,platforms:['PlayStation 4','Xbox Series X|S','Xbox One','Nintendo Switch','PC'],
+    };
+    const partial = {platforms:['PC']};
+    preserveRefreshEvidence(partial,previous);
+    expect(partial).toEqual({});
+    const differentEdition = {platforms:[...previous.platforms,'Nintendo Switch 2']};
+    preserveRefreshEvidence(differentEdition,previous);
+    expect(differentEdition).toEqual({});
+    const complete = {platforms:['PC','PlayStation 4']};
+    preserveRefreshEvidence(complete,previous);
+    expect(complete.platforms).toEqual(['PC','PlayStation 4']);
+  });
+
   it('retains previously recorded modes on a partial response without promoting unrelated tags', () => {
     const previous = {tags:['Action', 'Co-op', 'Multiplayer', 'Singleplayer']};
     const partial = {tags:['Indie', 'CoOp']};
