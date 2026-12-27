@@ -2,7 +2,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { connection } from "next/server";
 import { withCachedHomeRender } from "@/lib/services/homepage-budget";
-import { requireCompleteHome, verifiedVercelHome } from "@/lib/services/homepage-isr";
+import { HOME_DOCUMENT_SECONDS, requireCompleteHome, verifiedVercelHome } from "@/lib/services/homepage-isr";
 import { CalendarDays, ChevronRight, Flame, Scale, Trophy } from "lucide-react";
 import HeroCarousel from "@/components/HeroCarousel";
 import FadeInSection from "@/components/FadeInSection";
@@ -15,18 +15,17 @@ import HomepageClientSections from "@/components/HomepageClientSections";
 import HomepageNewsSection from "@/components/HomepageNewsSection";
 import { getHomepagePopularityForDisplay } from "@/lib/services/homepage-popularity";
 import {
-  HOMEPAGE_REVALIDATE_SECONDS,
   loadHomepageDataWithStatus,
   loadHomepageMostAnticipatedWithStatus,
 } from "@/lib/services/homepage";
 import { HOME_DESCRIPTION, HOME_TITLE, serializeJsonLd, SITE_NAME, SITE_URL } from "@/lib/seo";
 
 const CARD_WIDTH = "shrink-0 w-44 sm:w-52 md:w-56 lg:w-60";
-export const revalidate = 300;
+export const revalidate = 2400;
 export const maxDuration = 30;
 
-if (HOMEPAGE_REVALIDATE_SECONDS !== revalidate) {
-  throw new Error("Homepage page revalidate must stay aligned with the shared homepage loader contract.");
+if (HOME_DOCUMENT_SECONDS !== revalidate) {
+  throw new Error("Homepage route and document cache intervals must match.");
 }
 
 export const metadata: Metadata = {

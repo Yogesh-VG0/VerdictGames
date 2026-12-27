@@ -2,12 +2,13 @@ import {beforeEach,describe,expect,it,vi} from 'vitest';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import HeroCarousel from '@/components/HeroCarousel';
+import { withCachedHomeRender } from './homepage-budget';
 import { createHomepageSlots } from './homepage-slots';
-const state=vi.hoisted(()=>({ids:[] as string[][],responses:[] as unknown[],discovery:[] as unknown[], cacheSteps:[] as string[]}));
+const state=vi.hoisted(()=>({ids:[] as string[][],responses:[] as unknown[],discovery:[] as unknown[], intervals:[] as number[], cacheSteps:[] as string[]}));
 vi.mock('@/lib/services/upcoming-snapshot',()=>({readCachedUpcomingSnapshot:async()=>({results:state.discovery})}));
 vi.mock('@/lib/services/community-ranking',()=>({readHomepageReleaseRanking:async()=>null}));
-vi.mock('next/cache',()=>({unstable_cache:(read:(...args:unknown[])=>unknown, keys:string[]) =>
-  (...args:unknown[]) => { state.cacheSteps.push(keys[0]); return read(...args); }}));
+vi.mock('next/cache',()=>({unstable_cache:(read:(...args:unknown[])=>unknown, keys:string[], options:{revalidate:number}) =>
+  (...args:unknown[]) => { state.intervals.push(options.revalidate); state.cacheSteps.push(keys[0]); return read(...args); }}));
 vi.mock('@/lib/supabase/public',()=>({getPublicSupabase:()=>({from:()=>{
   const chain:Record<string,unknown>={};
   for(const key of ['select','eq','not','neq','gte','lte','lt','gt','order','limit','in','or','abortSignal'])chain[key]=()=>chain;
@@ -17,7 +18,7 @@ vi.mock('@/lib/supabase/public',()=>({getPublicSupabase:()=>({from:()=>{
 }})}));
 import {fetchHomepageTrendingCandidates,fetchHomepageRecommendations,fetchNewReleases,fetchHeroCandidates,fetchHomepageTopRated,readSharedActivityCandidates,rotateHomepageOpening} from './homepage';
 describe('homepage trending read failures',()=>{
- beforeEach(()=>{state.ids=[];state.responses=[];state.discovery=[];state.cacheSteps=[]});
+ beforeEach(()=>{state.ids=[];state.responses=[];state.discovery=[];state.intervals=[];state.cacheSteps=[]});
  it('refills one preferred Top Rated slot from twenty qualified rows without admitting weak or unreleased records',async()=>{
    const released=new Date(Date.now()-46*86400000).toISOString().slice(0,10);
    const base={release_date:released,release_status:'released',description:'A complete standalone action adventure with independent rating evidence and detailed coverage.',
@@ -184,6 +185,34 @@ describe('homepage trending read failures',()=>{
     {data:[{id:'popular'}],error:null},{data:[established],error:null},{data:[editorial],error:null}];
   await expect(readSharedActivityCandidates()).resolves.toEqual([fresh,{id:'popular'},established,editorial]);
   expect(state.cacheSteps).toEqual(['homepage-established-trending-ids-v2','homepage-trending-v6']);
+ });
+ it('keeps five-minute interactive reads independent from the generated homepage',async()=>{
+  vi.stubEnv('VERCEL_ENV','production');
+  vi.stubEnv('VERDICT_VERIFIED_HOME','1');
+  try {
+   const read = async () => {
+    state.responses = Array.from({length:4}, () => ({data:[],error:null}));
+    await readSharedActivityCandidates();
+   };
+   await withCachedHomeRender(read);
+   await read();
+   expect(state.intervals).toEqual([14400,2400,14400,300]);
+   expect(state.cacheSteps.slice(0,2)).toEqual(state.cacheSteps.slice(2));
+   expect(state.responses).toHaveLength(0);
+  } finally { vi.unstubAllEnvs(); }
+ });
+ it('applies the document interval to both recommendation membership checks only during prerender',async()=>{
+  vi.stubEnv('VERCEL_ENV','preview');
+  vi.stubEnv('VERDICT_VERIFIED_HOME','1');
+  try {
+   const read = async () => {
+    state.responses = [{data:[],error:null},{data:[],error:null}];
+    await fetchHomepageRecommendations();
+   };
+   await withCachedHomeRender(read);
+   await read();
+   expect(state.intervals).toEqual([2400,2400,900,900]);
+  } finally { vi.unstubAllEnvs(); }
  });
  it('keeps the primary recommendation pool on discovery failure and ranks only fresh member rows',async()=>{
   state.responses=[{data:[{id:'cached'}],error:null},{data:null,error:{code:'57014'}},
