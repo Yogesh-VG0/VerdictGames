@@ -156,12 +156,12 @@ describe('homepage rail cache using the installed Next.js implementation', () =>
       // must still run, but unchanged candidates should skip all card reads.
       const expireMemberships = () => {
         const keys = [...entries.keys()].filter(key =>
-          key.includes('membership-v2') || key.includes('homepage-evergreen-revision-v1'));
+          key.includes('membership-v2'));
         expect(keys).toHaveLength(4);
         for (const key of keys) entries.delete(key);
       };
       const countVersions = (rail: string) => [...entries.keys()].filter(key => key.includes(rail)).length;
-      expect(countVersions('homepage-top-v8')).toBe(1);
+      expect(countVersions('homepage-top-v9')).toBe(1);
       expect(countVersions('homepage-recommendations-v10')).toBe(1);
       expireMemberships();
       const beforeRefresh = state.reads;
@@ -174,7 +174,7 @@ describe('homepage rail cache using the installed Next.js implementation', () =>
       const beforeChange = state.reads;
       await request(loadHomepageDataWithStatus);
       expect(state.reads - beforeChange).toBeGreaterThan(5);
-      expect(countVersions('homepage-top-v8')).toBe(2);
+      expect(countVersions('homepage-top-v9')).toBe(2);
       expect(countVersions('homepage-recommendations-v10')).toBe(2);
 
       state.rows = original.map((row, i) => i ? row : { ...row, updated_at: null });
