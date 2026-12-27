@@ -536,8 +536,10 @@ try {
       try {
         await Promise.all([
           page.waitForRequest(request => isOutageSearch(new URL(request.url()))),
-          searchField.fill(outageQuery),
+          searchField.fill(`  ${outageQuery}% `),
         ]);
+        assert.equal(await page.locator('[data-search-pending]').count(), 0, 'Normalized input finishes debouncing');
+        assert.equal(await searchField.inputValue(), `  ${outageQuery}% `);
         // Keep the simulated request pending until the loading state is visible.
         await page.getByRole('status', { name: 'Loading games', exact: true }).waitFor({ state: 'visible' });
         const outageResponse = page.waitForResponse(response => isOutageSearch(new URL(response.url())));

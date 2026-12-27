@@ -266,18 +266,17 @@ function SearchClientPageContent({
     });
   };
 
+  // Preserve the literal input for editing. Only a changed search term
+  // needs a timer, a pending indicator or a reset to the first page.
+  const normalizedQuery = normalizeSearchGamesState({ query }).query;
   useEffect(() => {
-    const normalizedQuery = normalizeSearchGamesState({ query }).query;
+    if (normalizedQuery === debouncedQuery) return;
     const timer = setTimeout(() => {
-      if (normalizedQuery === debouncedQuery) {
-        return;
-      }
-
       setDebouncedQuery(normalizedQuery);
       resetGamePage();
     }, 400);
     return () => clearTimeout(timer);
-  }, [debouncedQuery, query, resetGamePage]);
+  }, [debouncedQuery, normalizedQuery, resetGamePage]);
 
   const normalizedGamesState = useMemo(
     () => normalizeSearchGamesState({ ...advanced, query: debouncedQuery, platform, genre, year, monetization, sort, activity, page, minReviews, mode, after }),
@@ -705,7 +704,7 @@ function SearchClientPageContent({
             value={query}
             onChange={(e) => {
               setQuery(e.target.value);
-              if (discovery && e.target.value.trim()) {
+              if (discovery && normalizeSearchGamesState({ query: e.target.value }).query) {
                 setMode(undefined);
                 setMinReviews(undefined);
                 setAdvanced({});
@@ -715,15 +714,15 @@ function SearchClientPageContent({
             }}
             placeholder="Games or studios"
             aria-label="Search games"
-            className="w-full h-11 pl-10 pr-4 text-sm rounded-xl border border-border bg-surface-2 text-foreground placeholder:text-tertiary focus:outline-none focus:border-accent/50 focus:ring-1 focus:ring-accent/20 transition-all"
+            className="w-full h-11 pl-10 pr-14 text-sm rounded-xl border border-border bg-surface-2 text-foreground placeholder:text-tertiary focus:outline-none focus:border-accent/50 focus:ring-1 focus:ring-accent/20 transition-all"
             autoFocus={false}
           />
-          {query !== debouncedQuery && (
-            <div className="absolute right-3 top-1/2 -translate-y-1/2">
+          {normalizedQuery !== debouncedQuery && (
+            <div aria-hidden="true" data-search-pending className="pointer-events-none absolute right-8 top-1/2 -translate-y-1/2">
               <div className="flex gap-0.5">
-                <span className="w-1.5 h-1.5 bg-accent rounded-full animate-bounce" style={{ animationDelay: "0ms" }} />
-                <span className="w-1.5 h-1.5 bg-accent rounded-full animate-bounce" style={{ animationDelay: "150ms" }} />
-                <span className="w-1.5 h-1.5 bg-accent rounded-full animate-bounce" style={{ animationDelay: "300ms" }} />
+                <span className="w-1.5 h-1.5 bg-accent rounded-full animate-bounce motion-reduce:animate-none" style={{ animationDelay: "0ms" }} />
+                <span className="w-1.5 h-1.5 bg-accent rounded-full animate-bounce motion-reduce:animate-none" style={{ animationDelay: "150ms" }} />
+                <span className="w-1.5 h-1.5 bg-accent rounded-full animate-bounce motion-reduce:animate-none" style={{ animationDelay: "300ms" }} />
               </div>
             </div>
           )}
