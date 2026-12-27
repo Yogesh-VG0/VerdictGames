@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { compactPublicCache } from './compact-public-cache';
 import { movedReleases } from '../utils/store-release-history.mjs';
 import { createHomepageSlots } from '@/lib/services/homepage-slots';
@@ -931,12 +932,51 @@ function rankRecentTopRated(columns: string, cutoff: string, today: string, coun
     .limit(count);
 }
 
+// Keep the 15-minute selection cadence. Only reuse expensive card results
+// while both the ordered membership and each source revision still match.
+function rankedMembership(rows: unknown[] | null) {
+  const members = (rows ?? []) as Pick<GameRow, 'id' | 'updated_at'>[];
+  const revision = members.length && members.every(row => row.updated_at)
+    ? createHash('sha256').update(JSON.stringify(members.map(row => [row.id, row.updated_at]))).digest('hex')
+    : null;
+  return { ids: members.map(row => row.id), revision };
+}
+
+function evergreenLimit(limit: number) {
+  return Math.max(getHomepageQueryFetchLimit(limit, 5), HOMEPAGE_TOP_RATED_EVERGREEN_FETCH_TARGET);
+}
+
+function evergreenPool(columns: string, evergreenCutoff: string, today: string, count: number) {
+  return getPublicSupabase()
+    .from("games")
+    .select(columns)
+    .not("release_date", "is", null)
+    .gte("release_date", evergreenCutoff)
+    .lte("release_date", today)
+    .not("cover_image", "is", null)
+    .neq("cover_image", "")
+    .gte("score", 75)
+    .gte("confidence", 0.4)
+    .gte("review_count", 500)
+    .order("verdict_score", { ascending: false, nullsFirst: false })
+    .order("confidence", { ascending: false, nullsFirst: false })
+    .order("score", { ascending: false })
+    .limit(count);
+}
+
+const readEvergreenRevision = unstable_cache(async (cutoff: string, today: string, count: number) =>
+  withHomepageRailSlot(async () => {
+    const { data, error } = await evergreenPool('id,updated_at', cutoff, today, count);
+    if (error) throw error;
+    return rankedMembership(data).revision;
+  }), ['homepage-evergreen-revision-v1'], { revalidate: 15 * 60 });
+
 const readTopRatedMembership = unstable_cache(async (cutoff: string, today: string, count: number) =>
   withHomepageRailSlot(async () => {
-    const { data, error } = await rankRecentTopRated('id', cutoff, today, count);
+    const { data, error } = await rankRecentTopRated('id,updated_at', cutoff, today, count);
     if (error) throw error;
-    return (data ?? []).map(row => (row as unknown as { id: string }).id);
-  }), ['homepage-top-rated-membership-v1'], { revalidate: 15 * 60 });
+    return rankedMembership(data);
+  }), ['homepage-top-rated-membership-v2'], { revalidate: 15 * 60 });
 
 async function readTopRatedRows(cutoff: string, today: string, count: number, ids?: readonly string[]) {
   if (!ids) {
@@ -1043,21 +1083,9 @@ export async function fetchHomepageTopRated(limit = 20, candidateIds?: readonly 
 
   if (primaryPool.length < desiredCount) {
     const evergreenCutoff = monthsAgoISO(HOMEPAGE_TOP_RATED_EVERGREEN_MONTHS);
-    const evergreen = await measureHomepagePhase('database', () => supabase
-      .from("games")
-      .select(HERO_GAME_COLUMNS)
-      .not("release_date", "is", null)
-      .gte("release_date", evergreenCutoff)
-      .lte("release_date", new Date().toISOString().slice(0, 10))
-      .not("cover_image", "is", null)
-      .neq("cover_image", "")
-      .gte("score", 75)
-      .gte("confidence", 0.4)
-      .gte("review_count", 500)
-      .order("verdict_score", { ascending: false, nullsFirst: false })
-      .order("confidence", { ascending: false, nullsFirst: false })
-      .order("score", { ascending: false })
-      .limit(Math.max(getHomepageQueryFetchLimit(limit, 5), HOMEPAGE_TOP_RATED_EVERGREEN_FETCH_TARGET))) as { data: GameRow[] | null; error: unknown };
+    const evergreen = await measureHomepagePhase('database', () =>
+      evergreenPool(HERO_GAME_COLUMNS, evergreenCutoff, today, evergreenLimit(limit))
+    ) as { data: GameRow[] | null; error: unknown };
 
     if (!evergreen.error && evergreen.data) {
       const evergreenReady = deduplicateBySteamAppId(evergreen.data.filter((r) =>
@@ -1114,38 +1142,41 @@ function recommendationCandidates(today: string, columns: string, minimumReviews
 }
 
 const readPrimaryRecommendationIds = unstable_cache(async (today: string) => withHomepageRailSlot(async () => {
-  const { data, error } = await recommendationCandidates(today, 'id')
+  const { data, error } = await recommendationCandidates(today, 'id,updated_at')
     .order("verdict_score", { ascending: false, nullsFirst: false })
     .order("score", { ascending: false })
     .order("id")
     .limit(150);
   if (error) throw error;
-  return (data ?? []).map(row => (row as unknown as { id: string }).id);
-}), ['homepage-recommendation-primary-membership-v1'], { revalidate: 15 * 60 });
+  return rankedMembership(data);
+}), ['homepage-recommendation-primary-membership-v2'], { revalidate: 15 * 60 });
 
 const readDiscoveryRecommendationIds = unstable_cache(async (today: string) => withHomepageRailSlot(async () => {
   // The score range excludes nulls. Match the existing index's ordering so
   // PostgreSQL can sort ties incrementally and stop at the candidate limit.
-  const { data, error } = await recommendationCandidates(today, 'id', 250)
+  const { data, error } = await recommendationCandidates(today, 'id,updated_at', 250)
     .gte('verdict_score', 82).lt('verdict_score', 92)
     .lte('review_count', 35_000).order('verdict_score', { ascending: false, nullsFirst: false })
     .order('release_date', { ascending: false }).order('id').limit(60);
   if (error) throw error;
-  return (data ?? []).map(row => (row as unknown as { id: string }).id);
-}), ['homepage-recommendation-discovery-membership-v1'], { revalidate: 15 * 60 });
+  return rankedMembership(data);
+}), ['homepage-recommendation-discovery-membership-v2'], { revalidate: 15 * 60 });
 
 async function readRecommendationIds(today: string) {
   // Independent membership reads share the existing three-slot limiter.
   const [primary, discovery] = await Promise.all([
     measureHomepagePhase('database', () => readPrimaryRecommendationIds(today)),
-    measureHomepagePhase('database', () => readDiscoveryRecommendationIds(today)).catch(() => []),
+    measureHomepagePhase('database', () => readDiscoveryRecommendationIds(today)).catch(() => null),
   ]);
-  return [...new Set([...primary, ...discovery])];
+  return {
+    ids: [...new Set([...primary.ids, ...(discovery?.ids ?? [])])],
+    revision: primary.revision && discovery?.revision ? primary.revision + discovery.revision : null,
+  };
 }
 
 export async function fetchHomepageRecommendations(limit = 20, candidateIds?: readonly string[]): Promise<Game[]> {
   const today = new Date().toISOString().slice(0, 10);
-  const ids = candidateIds ?? await measureHomepagePhase('database', () => readRecommendationIds(today));
+  const ids = candidateIds ?? (await measureHomepagePhase('database', () => readRecommendationIds(today))).ids;
   if (!ids.length) return [];
   const byId = new Map<string, GameRow>();
   for (let offset = 0; offset < ids.length; offset += 105) {
@@ -1381,21 +1412,33 @@ const cachedTrending = async () => {
 };
 export const readSharedActivityCandidates = cachedTrending;
 const cachedNewReleases = cacheHomepageRail('homepage-new-v7', 'refresh_new_releases', () => fetchNewReleases(HOMEPAGE_SECTION_FETCH_TARGET));
-const cachedTopRatedRows = cacheHomepageRail('homepage-top-v7', 'refresh_top_rated',
+// Keep the previous short fallback when a version check is unavailable.
+// Changing UTC dates also changes eligibility even without a database write.
+const cachedTopRatedRows = cacheHomepageRail('homepage-top-v8', 'refresh_top_rated',
+  ({ ids }: { ids: readonly string[]; revision: string }) => fetchHomepageTopRated(HOMEPAGE_SECTION_FETCH_TARGET, ids), 3600);
+const fallbackTopRated = cacheHomepageRail('homepage-top-v7', 'refresh_top_rated',
   (ids?: readonly string[]) => fetchHomepageTopRated(HOMEPAGE_SECTION_FETCH_TARGET, ids), 900);
 const cachedTopRated = async () => {
   const today = new Date().toISOString().slice(0, 10);
   const limit = Math.max(getHomepageQueryFetchLimit(HOMEPAGE_SECTION_FETCH_TARGET), HOMEPAGE_TOP_RATED_FETCH_TARGET);
-  const ids = await measureHomepagePhase('database', () =>
-    readTopRatedMembership(monthsAgoISO(HOMEPAGE_TOP_RATED_MONTHS), today, limit)).catch(() => undefined);
-  return cachedTopRatedRows(ids);
+  const [recent, evergreen] = await Promise.all([
+    measureHomepagePhase('database', () =>
+      readTopRatedMembership(monthsAgoISO(HOMEPAGE_TOP_RATED_MONTHS), today, limit)).catch(() => null),
+    measureHomepagePhase('database', () =>
+      readEvergreenRevision(monthsAgoISO(HOMEPAGE_TOP_RATED_EVERGREEN_MONTHS), today,
+        evergreenLimit(HOMEPAGE_SECTION_FETCH_TARGET))).catch(() => null),
+  ]);
+  if (!recent?.revision || !evergreen) return fallbackTopRated(recent?.ids);
+  return cachedTopRatedRows({ ids: recent.ids, revision: today + recent.revision + evergreen });
 };
-const cachedRecommendationRows = cacheHomepageRail('homepage-recommendations-v9', 'refresh_recommendations',
+const cachedRecommendationRows = cacheHomepageRail('homepage-recommendations-v10', 'refresh_recommendations',
+  ({ ids }: { ids: readonly string[]; revision: string }) => fetchHomepageRecommendations(HOMEPAGE_SECTION_FETCH_TARGET, ids), 3600);
+const fallbackRecommendations = cacheHomepageRail('homepage-recommendations-v9', 'refresh_recommendations',
   (ids: readonly string[]) => fetchHomepageRecommendations(HOMEPAGE_SECTION_FETCH_TARGET, ids), 900);
 const cachedRecommendations = async () => {
   const today = new Date().toISOString().slice(0, 10);
-  const ids = await measureHomepagePhase('database', () => readRecommendationIds(today));
-  return cachedRecommendationRows(ids);
+  const { ids, revision } = await measureHomepagePhase('database', () => readRecommendationIds(today));
+  return revision ? cachedRecommendationRows({ ids, revision: today + revision }) : fallbackRecommendations(ids);
 };
 
 const readHomepageData = coalesceCatalogueRead(fetchHomepageData);
