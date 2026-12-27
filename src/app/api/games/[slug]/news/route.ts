@@ -9,8 +9,11 @@ import { NextRequest } from "next/server";
 import { jsonBadRequest, jsonOk, jsonNotFound, jsonUnavailable } from "@/lib/api/response";
 import { getSteamNews } from "@/lib/external/steam";
 import { isGamePageNews } from "@/lib/utils/news-relevance";
-import type { GameRow } from "@/lib/supabase/types";
-import { isLegacySharedSteamListing } from "@/lib/utils/steam-identity.mjs";
+import { gameApiFailureReason } from "@/lib/services/game-api-errors";
+import { loadPublicSteamGame } from "@/lib/services/public-steam-game";
+import { createBudgetedPublicRead } from "@/lib/services/homepage-budget";
+
+const readNews = createBudgetedPublicRead<Awaited<ReturnType<typeof getSteamNews>>>();
 
 export async function GET(
   request: NextRequest,
@@ -20,29 +23,18 @@ export async function GET(
   const count = Number(request.nextUrl.searchParams.get("count") ?? "5");
   if (!Number.isSafeInteger(count) || count < 1) return jsonBadRequest("Invalid news item count.");
 
+  let stage = "game-resolution";
   try {
-    if (!process.env.NEXT_PUBLIC_SUPABASE_URL || !process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY) {
-      return jsonUnavailable("Game news temporarily unavailable.");
-    }
-
-    const { getPublicSupabase } = await import("@/lib/supabase/public");
-    const supabase = getPublicSupabase();
-
-    // Fetch game to get steam_app_id
-    const { data: game, error } = await supabase
-      .from("games")
-      .select("steam_app_id, title")
-      .eq("slug", slug)
-      .maybeSingle() as { data: Pick<GameRow, "steam_app_id" | "title"> | null; error: unknown };
-
-    if (error) throw error;
+    const game = await loadPublicSteamGame(slug);
     if (!game) return jsonNotFound("Game");
-    if (!game.steam_app_id || isLegacySharedSteamListing(slug, game.steam_app_id)) {
+    if (!game.steam_app_id) {
       return jsonOk({ title: game.title, news: [], message: "No Steam App ID — news not available." });
     }
 
     // Read one full page so filtered regional posts don't leave a short panel.
-    const newsItems = (await getSteamNews(game.steam_app_id, 20, 600))
+    stage = "steam-news";
+    const appId = game.steam_app_id;
+    const newsItems = (await readNews(String(appId), () => getSteamNews(appId, 20, 600)))
       .filter(isGamePageNews).slice(0, count);
 
     const news = newsItems.map((item) => ({
@@ -62,7 +54,7 @@ export async function GET(
       news,
     });
   } catch (err) {
-    console.error(`[API] /games/${slug}/news error:`, err);
+    console.error("[API] Game news unavailable", { stage, reason: gameApiFailureReason(err) });
     return jsonUnavailable("Game news temporarily unavailable.");
   }
 }

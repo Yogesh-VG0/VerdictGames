@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { Game } from '@/lib/types';
 import { displaySteamReviewEvidence } from '@/lib/utils/scoring';
-import { reconcileDetailObservations } from './game-detail-observations';
+import { detailPlayerObservation, reconcileDetailObservations } from './game-detail-observations';
 
 const now = Date.parse('2026-12-24T12:44:30Z');
 const id = '7ccd3c11-2d98-482d-a313-09827119f2fc';
@@ -52,5 +52,25 @@ describe('independent game page and API cache observations', () => {
     }
     expect(reconcileDetailObservations(rendered, api, now+86_400_000)?.steamReviewCount).toBe(56008);
     expect(reconcileDetailObservations(game(now+1, 10, 9, 1), api, now)).toBe(api);
+  });
+});
+
+describe('activity received with public reviews', () => {
+  const api = game(now - 2000, 10, 9, 17);
+  const panel = game(now - 1000, 10, 9, 0);
+  const document = { ...api, playersUpdatedAt: undefined, currentPlayers: undefined };
+  it('accepts a measured zero and preserves a newer API result', () => {
+    expect(detailPlayerObservation(document, panel, now)).toBe(panel);
+    expect(detailPlayerObservation(api, panel, now)).toBe(panel);
+    expect(detailPlayerObservation(panel, api, now)).toBe(panel);
+    expect(detailPlayerObservation(document, undefined, now)).toBeUndefined();
+  });
+  it('refuses another listing, previews, future samples and invalid counts', () => {
+    for (const patch of [{ id: 'other' }, { slug: 'other' }, { steamAppId: 1 },
+      { playersUpdatedAt: 'invalid' }, { playersUpdatedAt: new Date(now + 1).toISOString() },
+      { currentPlayers: -1 }, { currentPlayers: 1.1 }, { currentPlayers: 2147483648 }]) {
+      expect(detailPlayerObservation(document, { ...panel, ...patch }, now)).toBeUndefined();
+    }
+    expect(detailPlayerObservation({ ...document, isPreview: true }, panel, now)).toBeUndefined();
   });
 });

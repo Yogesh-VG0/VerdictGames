@@ -1,5 +1,6 @@
 "use client";
 
+import { matchingSteamPanel } from "@/lib/services/steam-panel";
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { getSteamReviews, type SteamPlayerReview } from "@/lib/api";
@@ -7,6 +8,7 @@ import { cn, formatDate } from "@/lib/utils";
 import { ChevronLeft, ChevronRight, ThumbsDown, ThumbsUp } from "lucide-react";
 
 interface SteamReviewsProps {
+  appId: number;
   slug: string;
   className?: string;
   initialData?: Awaited<ReturnType<typeof getSteamReviews>>;
@@ -143,14 +145,14 @@ function NumberedPagination({
 
 const REVIEWS_PER_PAGE = 3;
 
-export default function SteamReviews({ slug, className, initialData }: SteamReviewsProps) {
+export default function SteamReviews({ appId, slug, className, initialData }: SteamReviewsProps) {
   const [page, setPage] = useState(1);
 
   const { data, isLoading, isError, refetch } = useQuery({
-    queryKey: ["steam-reviews", slug],
-    queryFn: ({ signal }) => getSteamReviews(slug, 21, signal),
+    queryKey: ["steam-reviews", slug, appId],
+    queryFn: ({ signal }) => getSteamReviews(slug, 21, signal).then(data => matchingSteamPanel(appId, data)),
     retry: false,
-    initialData,
+    initialData: initialData?.steamAppId === appId ? initialData : undefined,
     staleTime: 30 * 60 * 1000,
   });
 

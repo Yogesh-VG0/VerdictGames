@@ -207,17 +207,21 @@ export async function getPersonalizedGames(limit = 12, trendingCache?: Game[]): 
    REVIEW QUERIES
    ═══════════════════════════════════════════════════ */
 
+type GameReviewsPage = PaginatedResponse<Review> & {
+  observation?: import('./services/game-detail-observations').PlayerObservation;
+};
+
 /** Get reviews for a specific game. */
 export async function getGameReviews(
   slug: string,
   options?: { sort?: "newest" | "helpful"; page?: number; publicOnly?: boolean; signal?: AbortSignal }
-): Promise<PaginatedResponse<Review>> {
+): Promise<GameReviewsPage> {
   const params = new URLSearchParams();
   if (options?.sort) params.set("sort", options.sort);
   if (options?.page) params.set("page", String(options.page));
 
   if (options?.publicOnly) params.set("public", "1");
-  const data = await apiFetchOrThrow<PaginatedResponse<Review>>(
+  const data = await apiFetchOrThrow<GameReviewsPage>(
     `/api/games/${encodeURIComponent(slug)}/reviews?${params.toString()}`,
     { signal: boundedClientSignal(options?.signal), ...(options?.publicOnly ? { credentials: "omit" } : {}) }
   );

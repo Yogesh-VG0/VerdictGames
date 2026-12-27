@@ -133,7 +133,7 @@ describe('game-detail slug deadline with the installed SDK and Next cache', () =
   it('shares one persisted row but checks API freshness before the quieter HTML window', async () => {
     const { loadGameDetail, GAME_DOCUMENT_REVALIDATE_SECONDS } = await import('./game-detail');
     const { revalidate } = await import('@/app/game/[slug]/page');
-    expect(revalidate).toBe(6 * 3600);
+    expect(revalidate).toBe(24 * 3600);
     expect(revalidate).toBe(GAME_DOCUMENT_REVALIDATE_SECONDS);
     const readPage = () => workAsyncStorage.run({ route: '/game/[slug]', incrementalCache },
       () => loadGameDetail({ slug: 'hades', includePublishedFields: false }));
@@ -149,7 +149,7 @@ describe('game-detail slug deadline with the installed SDK and Next cache', () =
     await (await fresh).revalidations;
     expect(attempts).toHaveLength(2);
     expect(entries.size).toBe(1);
-    await vi.advanceTimersByTimeAsync(21600_001);
+    await vi.advanceTimersByTimeAsync(86400_001);
     const afterWindow = readPage();
     await vi.advanceTimersByTimeAsync(20);
     expect((await afterWindow).status).toBe('ok');

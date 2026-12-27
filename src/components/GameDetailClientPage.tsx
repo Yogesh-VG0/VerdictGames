@@ -1,7 +1,8 @@
 "use client";
 
 import { rawgRatingEvidence } from "@/lib/utils/preview-evidence";
-import { reconcileDetailObservations } from "@/lib/services/game-detail-observations";
+import { steamPanelApp, matchingSteamPanel } from "@/lib/services/steam-panel";
+import { detailPlayerObservation, reconcileDetailObservations, type PlayerObservation as PanelObservation } from "@/lib/services/game-detail-observations";
 
 import { useState, useCallback, useRef, useEffect, useLayoutEffect, useSyncExternalStore } from "react";
 import Link from "next/link";
@@ -66,7 +67,8 @@ interface GameDetailClientPageProps {
   initialGame: Game;
   refreshInitialGame?: boolean;
   publishedDeveloperSlug?: string | null;
-  initialReviewsData?: PaginatedResponse<Review>;
+  initialReviewsData?: PaginatedResponse<Review> & { observation?: PanelObservation };
+  deferredActivity?: boolean;
   initialRelated?: Game[];
   initialNewsData?: SteamNewsData;
   initialAchievementsData?: SteamAchievementsData;
@@ -140,6 +142,7 @@ export default function GameDetailClientPage({
   rawgId = null,
   initialGame,
   refreshInitialGame = false,
+  deferredActivity = false,
   publishedDeveloperSlug,
   initialReviewsData,
   initialRelated,
@@ -157,6 +160,8 @@ export default function GameDetailClientPage({
   const [copied, setCopied] = useState(false);
   const [copyFailed, setCopyFailed] = useState(false);
   const shareRef = useRef<HTMLDivElement>(null);
+  const supplementSection = useRef<HTMLDivElement>(null);
+  const [supplementSlug, setSupplementSlug] = useState<string | null>(null);
   const relatedSection = useRef<HTMLDivElement>(null);
   const [relatedSlug, setRelatedSlug] = useState<string | null>(null);
   const [secondarySlug, setSecondarySlug] = useState<string | null>(null);
@@ -213,7 +218,7 @@ export default function GameDetailClientPage({
     };
   }, [shareOpen]);
 
-  const { data: game, isLoading, isRefetchError, refetch: refetchGame } = useQuery({
+  const { data: game, isLoading, isFetching: fetchingDetail, isRefetchError, refetch: refetchGame } = useQuery({
     queryKey: ["game", slug, rawgId ?? null],
     queryFn: async ({ signal, client, queryKey }) => {
       const incoming = await refreshGameDetail(initialGame, undefined, signal);
@@ -224,7 +229,13 @@ export default function GameDetailClientPage({
     initialDataUpdatedAt: refreshInitialGame ? 0 : undefined,
     refetchOnMount: query => {
       const snapshot = query.state.data;
-      if (!snapshot?.steamAppId) return true;
+      if (!snapshot?.steamAppId || (deferredActivity && !snapshot.playersUpdatedAt)) return true;
+      // A successful detail read may legitimately have no player sample.
+      // Keep the initial lookup and error retries, then use the normal
+      // 60-second stale window on Back. Never treat absence as zero players.
+      if (!snapshot.playersUpdatedAt && query.state.status === "success" &&
+          query.state.dataUpdateCount > 0 && snapshot.id === initialGame.id &&
+          snapshot.slug === slug && snapshot.steamAppId === initialGame.steamAppId) return true;
       const age = Date.now() - Date.parse(snapshot.playersUpdatedAt ?? '');
       return Number.isFinite(age) && age >= 0 && age < LIVE_PLAYER_FRESHNESS_MS ? true : 'always';
     },
@@ -250,6 +261,23 @@ export default function GameDetailClientPage({
   });
   const reviewsData = privateReviews.data ?? publicReviews.data;
   const isReviewsLoading = publicReviews.isLoading || (!loadSecondary && !initialReviewsData);
+
+  useEffect(() => {
+    const section = supplementSection.current;
+    if (!section || initialGame.isPreview || supplementSlug === slug) return;
+    if (typeof IntersectionObserver === 'undefined') {
+      const frame = requestAnimationFrame(() => setSupplementSlug(slug));
+      return () => cancelAnimationFrame(frame);
+    }
+    const observer = new IntersectionObserver(([entry]) => {
+      if (entry?.isIntersecting) {
+        setSupplementSlug(slug);
+        observer.disconnect();
+      }
+    }, { rootMargin: '240px' });
+    observer.observe(section);
+    return () => observer.disconnect();
+  }, [initialGame.isPreview, supplementSlug, slug]);
 
   useEffect(() => {
     const section = relatedSection.current;
@@ -278,21 +306,27 @@ export default function GameDetailClientPage({
   });
   const related = relatedQuery.data;
 
+  // Steam-only calls cannot resolve a missing or shared listing. A fresh
+  // detail response can change the mapping while the page is mounted.
+  const steamApp = steamPanelApp(game);
+  // Keep the public review and activity request independent of scrolling.
+  const loadSupplements = loadSecondary && supplementSlug === slug;
+  const loadSteam = loadSupplements && !initialGame.isPreview && steamApp !== null;
   const newsQuery = useQuery({
-    queryKey: ["gameNews", slug],
-    queryFn: ({ signal }) => getGameNews(slug, 5, signal),
-    enabled: !!game && loadSecondary && !initialGame.isPreview,
-    initialData: initialNewsData,
+    queryKey: ["gameNews", slug, steamApp],
+    queryFn: ({ signal }) => getGameNews(slug, 5, signal).then(data => matchingSteamPanel(steamApp, data)),
+    enabled: loadSteam,
+    initialData: steamApp !== null && initialNewsData?.steamAppId === steamApp ? initialNewsData : undefined,
     staleTime: 10 * 60 * 1000,
     retry: false,
   });
   const newsData = newsQuery.data;
 
   const achievementsQuery = useQuery({
-    queryKey: ["gameAchievements", slug],
-    queryFn: ({ signal }) => getGameAchievements(slug, 50, signal),
-    enabled: !!game && loadSecondary && !initialGame.isPreview,
-    initialData: initialAchievementsData,
+    queryKey: ["gameAchievements", slug, steamApp],
+    queryFn: ({ signal }) => getGameAchievements(slug, 50, signal).then(data => matchingSteamPanel(steamApp, data)),
+    enabled: loadSteam,
+    initialData: steamApp !== null && initialAchievementsData?.steamAppId === steamApp ? initialAchievementsData : undefined,
     staleTime: 10 * 60 * 1000,
     retry: false,
   });
@@ -300,10 +334,10 @@ export default function GameDetailClientPage({
   const achievementsData = Array.isArray(achievementsResponse?.achievements) ? achievementsResponse : undefined;
 
   const { data: sysReqData, isLoading: isSystemRequirementsLoading, isError: hasSystemRequirementsError, refetch: refetchSystemRequirements } = useQuery({
-    queryKey: ["systemRequirements", slug],
-    queryFn: ({ signal }) => getSystemRequirements(slug, signal),
-    enabled: !!game && loadSecondary && !initialGame.isPreview && !!game.platforms?.includes("PC"),
-    initialData: initialSystemRequirements,
+    queryKey: ["systemRequirements", slug, steamApp],
+    queryFn: ({ signal }) => getSystemRequirements(slug, signal).then(data => matchingSteamPanel(steamApp, data)),
+    enabled: loadSteam && !!game?.platforms?.includes("PC"),
+    initialData: steamApp !== null && initialSystemRequirements?.steamAppId === steamApp ? initialSystemRequirements : undefined,
     staleTime: 60 * 60 * 1000,
     retry: false,
   });
@@ -311,7 +345,7 @@ export default function GameDetailClientPage({
   const editorialQuery = useQuery({
     queryKey: ["editorialReviews", slug],
     queryFn: ({ signal }) => getEditorialReviews(slug, signal),
-    enabled: !!game && loadSecondary && !initialGame.isPreview,
+    enabled: !!game && loadSupplements && !initialGame.isPreview,
     initialData: initialEditorialReviews,
     staleTime: 60 * 60 * 1000,
     retry: false,
@@ -526,7 +560,7 @@ export default function GameDetailClientPage({
 
 
   const isPreviewGame = game.isPreview === true;
-  const hasRequirements = !!game.performanceNotes || (!isPreviewGame && !!game.steamAppId && game.platforms.includes("PC"));
+  const hasRequirements = !!game.performanceNotes || (steamApp !== null && game.platforms.includes("PC"));
   const hasStores = !!(game.steamUrl || game.playStoreUrl || game.appStoreUrl || game.websiteUrl || (game.steamAppId && !isPreviewGame && !game.isFree));
   const previewRating = isPreviewGame && !game.isProvisional && game.previewSource === 'rawg'
     ? rawgRatingEvidence(game.rawgRating, game.reviewCount) : null;
@@ -538,7 +572,9 @@ export default function GameDetailClientPage({
       ? aWayOutDeveloper.slug : developerName && slugify(developerName);
   const hubSlug = publishedDeveloperSlug === undefined ? developerSlug : publishedDeveloperSlug;
   const developerHref = hubSlug ? `/developers/${encodeURIComponent(hubSlug)}` : null;
-  const observedPlayerCount = Number.isFinite(Date.parse(game.playersUpdatedAt ?? '')) ? game.currentPlayers : undefined;
+  const observation = detailPlayerObservation(game, publicReviews.data?.observation);
+  const observedPlayerCount = observation?.currentPlayers;
+  const missingObservation = deferredActivity && observedPlayerCount === undefined;
   const steamReviewSummary = game.steamReviewSummary;
   const reviewConfidence = verdictConfidencePercent(game);
   const reviewedSteamModes = formatReviewedSteamModes(game);
@@ -880,6 +916,7 @@ export default function GameDetailClientPage({
             ))}
 
             {/* ── Verdict Review (Editorial) ── */}
+            <div ref={supplementSection} aria-hidden="true" className="h-0" />
             {editorialQuery.isError && !editorialReviews &&
               <PanelRetry label="Editorial reviews" retry={() => void editorialQuery.refetch()} />}
             {editorialReviews && editorialReviews.length > 0 && (
@@ -1046,7 +1083,7 @@ export default function GameDetailClientPage({
                 {game.performanceNotes && <p className="text-secondary text-sm leading-relaxed">{game.performanceNotes}</p>}
                 {/* A panel stays in place while Steam answers, so later sections do not jump. */}
                 {!game.performanceNotes && !sysReqData?.requirements?.pc && !hasSystemRequirementsError && (
-                  <p className="text-sm text-secondary">{game.steamAppId && (isSystemRequirementsLoading || !loadSecondary) ? 'Loading requirements…' : 'The store doesn’t list PC requirements for this game.'}</p>
+                  <p className="text-sm text-secondary">{steamApp && (isSystemRequirementsLoading || !loadSupplements) ? 'Loading requirements…' : 'The store doesn’t list PC requirements for this game.'}</p>
                 )}
                 {/* System requirements from Steam API — side-by-side on desktop */}
                 {sysReqData?.requirements?.pc && (
@@ -1085,7 +1122,7 @@ export default function GameDetailClientPage({
                 {/* Fallback link to Steam */}
                 {hasSystemRequirementsError && !sysReqData &&
                   <PanelRetry label="System requirements" retry={() => void refetchSystemRequirements()} />}
-                {loadSecondary && !isSystemRequirementsLoading && !hasSystemRequirementsError && !sysReqData?.requirements?.pc && game.platforms.includes("PC") && game.steamAppId && game.steamUrl && (
+                {loadSupplements && !isSystemRequirementsLoading && !hasSystemRequirementsError && !sysReqData?.requirements?.pc && game.platforms.includes("PC") && steamApp && game.steamUrl && (
                   <a
                     href={`${game.steamUrl}#sysreq_content`}
                     target="_blank"
@@ -1314,7 +1351,7 @@ export default function GameDetailClientPage({
 
               {/* ── Live Stats ── */}
               <FadeInSection>
-                {!isPreviewGame && (observedPlayerCount !== undefined || steamReviewCount > 0 || game.score > 0 || game.communityScore != null || game.criticScore != null) && (
+                {!isPreviewGame && (missingObservation || observedPlayerCount !== undefined || steamReviewCount > 0 || game.score > 0 || game.communityScore != null || game.criticScore != null) && (
                   <section className="rounded-2xl border border-border bg-surface p-5 space-y-4">
                     <h3 className="text-sm font-bold text-foreground uppercase tracking-wider section-title-line flex items-center gap-2">
                       <BarChart3 className="w-4 h-4 text-accent" /> Live Stats
@@ -1347,8 +1384,21 @@ export default function GameDetailClientPage({
                     </div>
 
                     {/* Player counts */}
+                    {missingObservation && (
+                      <div data-steam-activity="deferred" className="min-h-16 border-t border-border/50 pt-3 text-xs text-secondary" role="status">
+                        {publicReviews.isPending || publicReviews.isFetching || fetchingDetail ? 'Loading Steam activity…' : (
+                          <button type="button" className="min-h-11 text-accent underline underline-offset-4"
+                            onClick={() => {
+                              if (publicReviews.isError) void publicReviews.refetch({ cancelRefetch: false });
+                              else void refetchGame({ cancelRefetch: false });
+                            }}>
+                            Steam activity unavailable. Try again
+                          </button>
+                        )}
+                      </div>
+                    )}
                     {observedPlayerCount !== undefined && (
-                      <PlayerObservation count={observedPlayerCount} observedAt={game.playersUpdatedAt} />
+                      <PlayerObservation count={observedPlayerCount} observedAt={observation?.playersUpdatedAt} />
                     )}
                     {steamReviewCount > 0 && (
                       <div className="flex items-baseline justify-between text-sm">
@@ -1545,7 +1595,7 @@ export default function GameDetailClientPage({
             )}
 
             {/* ── Steam Player Reviews ── */}
-            {!isPreviewGame && (
+            {!isPreviewGame && steamApp !== null && (
               <FadeInSection>
                 <section className="empty:hidden rounded-2xl border border-border bg-surface p-5 md:p-6">
                   {steamReviewSummary && (
@@ -1554,7 +1604,7 @@ export default function GameDetailClientPage({
                       {' out of '}{steamReviewSummary.total.toLocaleString()} reviews from Steam purchasers across all languages
                     </p>
                   )}
-                  {(loadSecondary || initialSteamReviewsData) && <SteamReviews slug={slug} initialData={initialSteamReviewsData} />}
+                  {(loadSupplements || initialSteamReviewsData) && <SteamReviews key={steamApp} appId={steamApp} slug={slug} initialData={initialSteamReviewsData} />}
                 </section>
               </FadeInSection>
             )}

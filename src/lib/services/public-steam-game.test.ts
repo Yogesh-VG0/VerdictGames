@@ -38,6 +38,15 @@ describe('public Steam supplements', () => {
     await expect(loadPublicSteamGame(slug)).resolves.toMatchObject({ steam_app_id: null });
   });
 
+  it('keeps reviewed spelling aliases separate from the source owner', async () => {
+    fixture.row = { ...fixture.row, id: '772c8c70-a53a-4cd3-ad83-ed4f16323069', steam_app_id: 1875830 };
+    await expect(loadPublicSteamGame('shin-megami-tensei-v-vengeance-digital-deluxe-edition'))
+      .resolves.toMatchObject({ steam_app_id: null });
+    fixture.row = { ...fixture.row, id: 'other' };
+    await expect(loadPublicSteamGame('shin-megami-tensei-v-vengeance'))
+      .resolves.toMatchObject({ steam_app_id: 1875830 });
+  });
+
   it('rejects withdrawn source rows and reviewed adult-only identities before returning Steam data', async () => {
     fixture.row = { ...fixture.row, is_adult: true };
     await expect(loadPublicSteamGame('withdrawn')).resolves.toBeNull();
