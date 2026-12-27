@@ -652,4 +652,4 @@ jobs:
         env:
           EXPECTED_CATALOGUE_GENERATION: ${{ needs.catalogue-serving-activation.outputs.accepted_generation }}
           PLAYWRIGHT_MODULE_PATH: ${{ runner.temp }}/catalogue-health/node_modules/playwright/index.mjs
-        run: node scripts/check-game-route-health.mjs
+        run: xvfb-run -a node scripts/check-game-route-health.mjs
