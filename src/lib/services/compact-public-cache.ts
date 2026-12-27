@@ -46,6 +46,10 @@ export function compactPublicCache<Args extends unknown[], T>(
   // Share only concurrent source work within this public namespace. Never
   // retain a settled result, including a cached miss or a withdrawn record.
   const pending = new Map<string, Promise<T>>();
+  // Each render must still perform its own cache lookup and register its
+  // tags. Only share serialization for callers of the same in-flight read.
+  // A later miss gets a new promise, even for identical arguments.
+  const encoded = new WeakMap<Promise<T>, Promise<Stored<T>>>();
   const source = (args: Args) => {
     if (sharePublicApiRead) return Promise.resolve().then(() => read(...args));
     const key = JSON.stringify(args);
@@ -62,7 +66,11 @@ export function compactPublicCache<Args extends unknown[], T>(
     let attempt: Promise<T> | undefined;
     const fill = async (...params: Args) => {
       attempt ??= source(params);
-      return encodePublic(await attempt);
+      const existing = encoded.get(attempt);
+      if (existing) return existing;
+      const entry = attempt.then(value => encodePublic(value));
+      encoded.set(attempt, entry);
+      return entry;
     };
     // Keep the existing bound source, explicit keys and argument vector.
     // Next includes all three in its cross-deployment cache key.

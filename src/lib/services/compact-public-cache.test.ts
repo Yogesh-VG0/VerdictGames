@@ -208,3 +208,17 @@ it('preserves the API stale response while a failed background refresh settles',
     logged.mockRestore();
   }
 });
+
+it('encodes one compressed payload per cold read while keeping independent Next lookups', async () => {
+  const payload = 'archive'.repeat(5000);
+  const serialize = vi.fn(() => ({ payload }));
+  const read = vi.fn(async () => ({ toJSON: serialize }));
+  const get = compactPublicCache(read, ['public-burst'], { revalidate: 60 });
+  const results = await Promise.all(Array.from({length:12}, () => get()));
+  expect(results).toEqual(Array(12).fill({payload}));
+  expect(cache.get).toHaveBeenCalledTimes(12);
+  expect(read).toHaveBeenCalledTimes(1);
+  expect(serialize).toHaveBeenCalledTimes(1);
+  await get();
+  expect(serialize).toHaveBeenCalledTimes(2);
+});
